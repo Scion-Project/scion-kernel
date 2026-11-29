@@ -168,6 +168,20 @@ struct apple80211_assoc {
 #define CIPHER_PMK              6
 #define CIPHER_PASSPHRASE       10
 
+/*
+ * The noise a signal is heard against, while the radio's own floor is not read (brcmfmac's phy noise): a typical indoor
+ * floor. Given wherever iOS 27 reads a noise and an SNR -- the network joined (CURRENT_NETWORK), the link event, NOISE and
+ * the RSSI event: a zero there (no noise known, SNR 0) is what wifid took for a network heard at nothing, and the status
+ * bar's bars with it.
+ */
+#define HAKIOS_STAND_IN_NOISE (-92)     /* dBm */
+
+static int16_t
+snr_of(int rssi)
+{
+	return (int16_t)(rssi > HAKIOS_STAND_IN_NOISE ? rssi - HAKIOS_STAND_IN_NOISE : 0);
+}
+
 /* the link event's data (at least 32 bytes, or the framework drops the event) */
 struct apple80211_link_changed {
 	uint8_t down, unused_0[3];
@@ -288,6 +302,9 @@ give_network(const struct apple80211req *request, const struct hakios_sta_bss *b
 	result->version = 1;
 	channel_fill(&result->channel, bss->frequency, 0);
 	result->rssi = bss->rssi;
+	result->noise_known = 1;
+	result->noise = HAKIOS_STAND_IN_NOISE;
+	result->snr = snr_of(bss->rssi);
 	result->beacon_interval = bss->beacon_interval;
 	result->capability = bss->capability;
 	memcpy(result->bssid, bss->bssid, sizeof(result->bssid));
@@ -500,6 +517,16 @@ get(struct apple80211req *request)
 			int32_t each[4], all, each_ext[4], all_ext;
 		} answer = { .version = 1, .radios = 1, .each = { state->bss.rssi }, .all = state->bss.rssi,
 			     .each_ext = { state->bss.rssi }, .all_ext = state->bss.rssi };
+
+		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+		break;
+	}
+	case 17: {                              /* the noise it is heard against: as RSSI (16), in dBm */
+		struct {
+			uint32_t version, radios, unit;
+			int32_t each[4], all, each_ext[4], all_ext;
+		} answer = { .version = 1, .radios = 1, .each = { HAKIOS_STAND_IN_NOISE }, .all = HAKIOS_STAND_IN_NOISE,
+			     .each_ext = { HAKIOS_STAND_IN_NOISE }, .all_ext = HAKIOS_STAND_IN_NOISE };
 
 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
 		break;
@@ -727,6 +754,10 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		if (state != NULL) {
 			hakios_sta_state(state);
 			link.rssi = status == 1 ? state->bss.rssi : 0;
+			if (status == 1) {
+				link.noise = (uint16_t)(int16_t)HAKIOS_STAND_IN_NOISE;
+				link.snr = (uint16_t)snr_of(state->bss.rssi);
+			}
 			kfree_data(state, sizeof(*state));
 		}
 		post(EVENT_SSID_CHANGED, NULL, 0);
@@ -737,8 +768,6 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 	}
 }
 
-#define HAKIOS_STAND_IN_NOISE (-92)     /* dBm */
-
 /* How the network joined is heard now (drivers/wifi/hakios.sta.c, on its thread): what wifid scales the status bar's bars from. */
 void
 hakios_apple80211_quality(const struct hakios_sta_quality *quality)
@@ -748,11 +777,15 @@ hakios_apple80211_quality(const struct hakios_sta_quality *quality)
 	 * Noise is a stand-in until the radio's own floor is read (brcmfmac's phy noise): -92 dBm is a typical
 	 * indoor floor. SNR is what the radio hears above it.
 	 */
+	/*
+	 * As IO80211 of 27.2 reads it (__dispatchlqmChangedEvent): RSSI, the per-core RSSI (one core: the second 0x80, none),
+	 * SNR and noise, each with its flag; nothing else set. 27.2 has the CCA and the frame counts where 16.5 had its
+	 * counters and rates (from 0x12; the frame counts from 0x64), so the rates are no longer written there.
+	 */
 	struct apple80211_rssi_changed event = { .has_rssi = 1, .rssi = quality->rssi,
-		                                 .has_snr = 1, .snr = (int16_t)(quality->rssi - HAKIOS_STAND_IN_NOISE),
-		                                 .has_noise = 1, .noise = HAKIOS_STAND_IN_NOISE,
-		                                 .tx_rate = quality->tx_rate, .tx_fallback_rate = quality->tx_rate,
-		                                 .rx_rate = quality->rx_rate };
+		                                 .has_per_core = 1, .per_core = { (uint8_t)(int8_t)quality->rssi, 0x80 },
+		                                 .has_snr = 1, .snr = snr_of(quality->rssi),
+		                                 .has_noise = 1, .noise = HAKIOS_STAND_IN_NOISE };
 
 	/* (the first few, then now and then) */
 	if (said < 40 || said % 60 == 0) {
