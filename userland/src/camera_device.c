@@ -398,6 +398,15 @@ static const struct camera {
 	int             formats[2][3];  /* sensor width, height, frames a second of "Photo" and of a video format */
 	uint32_t        fallback;       /* the sensor whose frames stand in when the kernel's is gone (0: none) ... */
 	float           fallback_zoom;  /* ... zoomed this much more, so that the picture is the same part of the scene */
+	/*
+	 * The zoom the camera's own picture is at, in the units the graph asks in (ZoomFactor). With the identity an
+	 * iPhone 11, Camera.app sees a dual wide camera: 1.0 is the ultra-wide's picture, and its "1x" asks the wide
+	 * camera for 2.0 -- which was taken as a digital zoom of 2 on the wide sensor: every picture, the photograph too,
+	 * the middle quarter of the sensor, and the preview made the slow way, bilinearly between cells, at 9 a second
+	 * (28.11). 0: 1. (Scion: none of the Galaxy S9's cameras below sets it, so their zoom is as it was: the S9's
+	 * wide and telephoto lenses are lens_zoom's.)
+	 */
+	double          base_zoom;
 } cameras[3] = {
 #ifdef HAKIOS_CAMERA_N104
 	/* iOS 27 (N104's plist): the streams offer tools/ios27/camera/camera_formats.c's formats; the lenses are the iPhone X's */
@@ -478,6 +487,7 @@ struct stream {
 	int             format_index;
 	double          min_fps, max_fps;
 	float           zoom;           /* ZoomFactor: the picture is the middle 1/zoom of the sensor each way */
+	float           zoom_asked;     /* ...and the ZoomFactor itself, in the graph's units (cameras[].base_zoom) */
 	const struct camera *camera;
 	CFStringRef     port;
 	bool            af_now;         /* a focus asked for (AutoFocusNow and the like): a search at the next frame */
@@ -493,6 +503,7 @@ struct stream {
 	int             torch;
 	float           torch_level;    /* TorchLevel as last taken by the kernel (0 to 1) */
 	uint64_t        frames, stills_given;
+	uint32_t        stills_pending;         /* photographs on their own queue, not made yet (still_queue) */
 };
 
 static struct stream *
@@ -718,9 +729,14 @@ stream_set_property(CMBaseObjectRef o, CFStringRef key, CFTypeRef value)
 		if (value != NULL && CFGetTypeID(value) == CFNumberGetTypeID()) {
 			CFNumberGetValue(value, kCFNumberDoubleType, &zoom);
 		}
+		/* (in the sensor's own terms: what the graph asked over the camera's base zoom, never less than the whole sensor) */
+		double base = s->camera->base_zoom > 0 ? s->camera->base_zoom : 1;
+
+		s->zoom_asked = (float)zoom;
+		zoom = zoom / base;
 		zoom = zoom < 1 ? 1 : zoom > MAX_ZOOM ? MAX_ZOOM : zoom;
 		if (fabs(zoom - s->zoom) >= 0.25 || (zoom == 1) != (s->zoom == 1)) {
-			say("stream: zoom %.2fx", zoom);
+			say("stream: zoom %.2fx asked, %.2fx of the sensor", s->zoom_asked, zoom);
 		}
 		s->zoom = (float)zoom;
 		return 0;
@@ -987,7 +1003,8 @@ md_put(CFMutableDictionaryRef m, int key, CFTypeRef value)
 
 /* the frame's metadata, as H10ISP's stream gives them (see md_names) */
 static CFDictionaryRef
-frame_metadata(const struct isp *isp, const struct hakios_camera_frame *f, const struct isp_stats *st, CFStringRef port)
+frame_metadata(const struct isp *isp, const struct hakios_camera_frame *f, const struct isp_stats *st, CFStringRef port,
+    const struct stream *st_of)
 {
 	CFMutableDictionaryRef m;
 	double exposure = f->exposure_lines * (double)f->line_ns / 1e9, analog = f->gain_unity ? (double)f->gain / f->gain_unity : 1;
@@ -1021,19 +1038,39 @@ frame_metadata(const struct isp *isp, const struct hakios_camera_frame *f, const
 	 * (-[BWMultiStreamCameraSourceNode _ispAppliedZoomFactorFromSampleBufferMetadataDictionary:outputIndex:])
 	 * and would make up the rest of what was asked for itself; without it, a zoomed preview stood still.
 	 */
-	md_put(m, MD_ZOOM, number_f(isp->zoom * (isp->lens_zoom > 0 ? isp->lens_zoom : 1)));
+	/*
+	 * (in the units it asked in: the sensor's zoom times the camera's base, or what it asked when that was less --
+	 * for a camera with a base zoom; the S9's have none, and say the sensor's zoom times the lens's, as before)
+	 */
+	if (st_of != NULL && st_of->camera->base_zoom > 0) {
+		double asked = st_of->zoom_asked, applied = isp->zoom * st_of->camera->base_zoom;
+
+		md_put(m, MD_ZOOM, number_f(asked > 0 && asked < applied ? asked : applied));
+	} else {
+		md_put(m, MD_ZOOM, number_f(isp->zoom * (isp->lens_zoom > 0 ? isp->lens_zoom : 1)));
+	}
 	return m;
 }
 
 /* True: a picture went to the output (no buffer free, or one of a shape this does not draw: false) */
 static bool
 deliver(struct stream *s, struct output *out, const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw,
-    CFDictionaryRef metadata)
+    CFDictionaryRef metadata, pthread_mutex_t *lock, dispatch_qos_class_t qos)
 {
-	CVPixelBufferRef pb = output_buffer(out);
+	CVPixelBufferRef pb = NULL;
 	uint32_t pf, width, height;
 
-	(void)s;
+	/*
+	 * (LOCK: the stream's, taken here for the graph's pool and for its handler and nothing else, the picture made
+	 * without it -- a photograph made on its own queue, the frames going on meanwhile; NULL: the caller holds it)
+	 */
+	if (lock != NULL) {
+		pthread_mutex_lock(lock);
+		pb = s->graph_running && out->handler != NULL && out->config != NULL ? output_buffer(out) : NULL;
+		pthread_mutex_unlock(lock);
+	} else {
+		pb = output_buffer(out);
+	}
 	if (pb == NULL) {
 		return false;
 	}
@@ -1064,7 +1101,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	struct render_job job = { isp, f, raw, draw, drawn, width, height, 8, strcmp(out->name, "StillImage") == 0 && drawn != PF_BGRA };
 	uint64_t began = mach_absolute_time();
 
-	dispatch_apply_f(job.pieces, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), &job, render_piece);
+	dispatch_apply_f(job.pieces, dispatch_get_global_queue(qos, 0), &job, render_piece);
 	if (job.still) {
 		static mach_timebase_info_data_t tb;
 
@@ -1098,7 +1135,15 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 
 	CMTime pts = CMClockMakeHostTimeFromSystemUnits(f->time);
 
-	((pixel_buffer_handler)out->handler)(pb, pts);
+	if (lock != NULL) {
+		pthread_mutex_lock(lock);
+		if (s->graph_running && out->handler != NULL) {
+			((pixel_buffer_handler)out->handler)(pb, pts);
+		}
+		pthread_mutex_unlock(lock);
+	} else {
+		((pixel_buffer_handler)out->handler)(pb, pts);
+	}
 	/*
 	 * The moving picture's buffers are kept for HELD frames after they are given. The preview's pool
 	 * would otherwise hand a buffer straight back -- the graph lets go of it as soon as it has passed
@@ -1119,6 +1164,65 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 		say("%s: the first picture given (%ux%u %c%c%c%c)", out->name, width, height, pf >> 24, pf >> 16 & 255,
 		    pf >> 8 & 255, pf & 255);
 	}
+	return true;
+}
+
+/*
+ * A photograph made on a queue of its own: the whole sensor, every pixel demosaiced, 4224x2376 in some 225 ms -- made
+ * on the frames' thread it held them up for that long, seven frames of the preview lost at every photograph, and its
+ * pieces took the big cores from the preview's for the seconds after (28.11). Here the frame's raw words are copied and
+ * the photograph made at utility QoS, the frames going on: 5 of some 92 frames lost in the 3 s after the shutter, where
+ * at user-initiated (the photograph in 0.45-0.9 s rather than 1-2.9) it was 12 and 24; the stream's stop waits for it.
+ */
+struct still_job {
+	struct stream *s;
+	struct output *out;
+	struct isp isp;
+	struct hakios_camera_frame f;
+	uint8_t *raw;
+	CFDictionaryRef metadata;
+};
+
+static void
+still_work(void *context)
+{
+	struct still_job *j = context;
+
+	deliver(j->s, j->out, &j->isp, &j->f, j->raw, j->metadata, &j->s->lock, QOS_CLASS_UTILITY);
+	say("the photograph is given (%llu so far)", (unsigned long long)__atomic_add_fetch(&j->s->stills_given, 1, __ATOMIC_RELAXED));
+	free(j->raw);
+	if (j->metadata != NULL) {
+		CFRelease(j->metadata);
+	}
+	__atomic_sub_fetch(&j->s->stills_pending, 1, __ATOMIC_RELEASE);
+	free(j);
+}
+
+/* (the frame's thread, holding the stream's lock: false if it could not be queued -- then made here, as before) */
+static bool
+still_queue(struct stream *s, struct output *out, const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw,
+    CFDictionaryRef metadata)
+{
+	static dispatch_queue_t q;
+	static dispatch_once_t once;
+	size_t bytes = (size_t)f->stride * f->height;
+	struct still_job *j = calloc(1, sizeof(*j));
+
+	dispatch_once(&once, ^{
+		q = dispatch_queue_create("hakios-camera-still", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+	});
+	if (j == NULL || q == NULL || (j->raw = malloc(bytes)) == NULL) {
+		free(j);
+		return false;
+	}
+	memcpy(j->raw, raw, bytes);
+	j->s = s;
+	j->out = out;
+	j->isp = *isp;
+	j->f = *f;
+	j->metadata = metadata != NULL ? CFRetain(metadata) : NULL;
+	__atomic_add_fetch(&s->stills_pending, 1, __ATOMIC_ACQUIRE);
+	dispatch_async_f(q, j, still_work);
 	return true;
 }
 
@@ -1204,6 +1308,7 @@ struct af {
 	bool            sweep;          /* ... and the whole travel measured */
 	float           sum_sharpness, sum_level;
 	unsigned        measured;
+	unsigned        tick;           /* (frames while watching: a measurement every 4th) */
 };
 
 static void
@@ -1245,6 +1350,13 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 	}
 	if (af->at != af->target) {
 		af_go(device, af, af->target);          /* (the next step of a longer way) */
+		return;
+	}
+	/*
+	 * In focus and watching for the scene to change, every 4th frame is enough to see it (an eighth of a second):
+	 * measuring every one took 3.8 ms of each frame on the phone, 28.11. A focus being looked for measures every frame.
+	 */
+	if (af->state == AF_WATCH && !af->now && (++af->tick & 3) != 0) {
 		return;
 	}
 	sharpness = isp_sharpness(f, raw, window[0], window[1], window[2], window[3], &level);
@@ -1548,6 +1660,12 @@ worker(void *context)
 	uint64_t us_read = 0, us_stats = 0, us_pictures = 0, us_frames = 0, t_read = 0;
 
 	pthread_setname_np("hakios-camera");
+	/*
+	 * The frames' pump, at the interface's QoS: as a plain thread (timeshare 31) it was the first to go without a core when
+	 * a photograph's processing and the window server took all there were -- read() held up 190 ms, seven frames of the
+	 * preview lost at a time (28.11); its pictures' pieces were the interface's already
+	 */
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	if (device < 0) {
 		say("no %s (%s): no frames", HAKIOS_CAMERA_DEVICE, strerror(errno));
 		return NULL;
@@ -1692,7 +1810,7 @@ worker(void *context)
 		af_frame(device, &af, f, raw, s->af_window, s->af_locked);
 		s->frames++;
 
-		CFDictionaryRef metadata = frame_metadata(&isp, f, &st, s->port);
+		CFDictionaryRef metadata = frame_metadata(&isp, f, &st, s->port, s);
 		uint64_t t_pictures = camera_now_us();
 
 		us_stats += camera_thread_cpu_us() - t_stats;
@@ -1751,13 +1869,16 @@ worker(void *context)
 			if (!still && !picture) {
 				continue;       /* (cam_pace: thinned out while hot; the photograph never is) */
 			}
-			/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
-			if (!deliver(s, out, &isp, f, raw, metadata)) {
+			if (still && still_queue(s, out, &isp, f, raw, metadata)) {
+				say("a photograph queued");
+			} else if (!deliver(s, out, &isp, f, raw, metadata, NULL, QOS_CLASS_USER_INTERACTIVE)) {
+				/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
 				still = false;
+			} else if (still) {
+				say("the photograph is given (%llu so far)", (unsigned long long)__atomic_add_fetch(&s->stills_given, 1, __ATOMIC_RELAXED));
 			}
 			if (still) {
 				s->stills_wanted--;
-				say("the photograph is given (%llu so far)", (unsigned long long)++s->stills_given);
 			}
 		}
 		/*
@@ -1879,6 +2000,10 @@ stream_stop(CMBaseObjectRef o)
 	hakios_camera_trace_callers("stream: Stop", s->camera->name);
 	say("stream: stop (%llu frames, %llu pictures given)", (unsigned long long)s->frames,
 	    (unsigned long long)s->out[0].delivered);
+	/* (a photograph still being made gets its buffer and handler as it was asked for, at most a second's wait) */
+	for (int waited = 0; __atomic_load_n(&s->stills_pending, __ATOMIC_ACQUIRE) != 0 && waited < 1000; waited++) {
+		usleep(1000);
+	}
 	pthread_mutex_lock(&s->lock);
 	s->graph_running = false;
 	for (int i = 0; i < OUTPUTS; i++) {
