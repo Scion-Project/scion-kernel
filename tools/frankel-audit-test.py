@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Exercise the Pixel 10 image audit's fail-closed storage rules on temporary configs."""
 from pathlib import Path
 import re
