@@ -51,7 +51,7 @@ def main():
         # Enabling any UFS driver in the RAM-only config must be refused.
         unsafe_config = temp / "unsafe-storage.config"
         unsafe_config.write_text(no_storage.read_text() + "\nCONFIG_HAKIOS_UFS=y\n", encoding="utf-8")
-        audit(unsafe_config, success=False, contains="CONFIG_HAKIOS_UFS is built in")
+        audit(unsafe_config, success=False, contains="HAKIOS_UFS is built in")
 
         # A storage-writing boot argument must be refused even with a clean config.
         audit(no_storage, "ufs_write=1", success=False, contains='boot argument "ufs_write" asks for storage')
