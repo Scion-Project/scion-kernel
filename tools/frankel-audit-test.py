@@ -67,7 +67,7 @@ def main():
 
         # A source change that removes the LGA driver's read-only declaration must fail too.
         source = UFS_SOURCE.read_text(encoding="utf-8")
-        changed, count = re.subn(r'(\\{\\s*\\.name = "lga",.*?\\.read_only = )true', r'\\1false',
+        changed, count = re.subn(r'(\{\s*\.name = "lga",.*?\.read_only = )true', r'\1false',
                                  source, count=1, flags=re.S)
         if count != 1:
             raise SystemExit("frankel-audit-test: could not locate the LGA read-only declaration")
