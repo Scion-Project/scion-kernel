@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # SPDX-License-Identifier: MIT-0
 # Firmware-free QEMU smoke test for the Frankel UFSHCI path.
 # Uses a synthetic 64 MiB UFS logical unit, read-only on the host and in XNU.
