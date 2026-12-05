@@ -19,12 +19,14 @@ driver UFS
 	help    the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller
 	help    driven from the kernel (ufs_native=): beside UEFI's (1, the POCO), or its own for the run (4; QEMU's -device
 	help    ufs, the S9's with ufs_native_soc=exynos9810 as UEFI left it, never reset: on the phone through ufs=3), in steps (ufs_native_step=1
-	help    look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 the GPTs; the S9's default 1). THE ONLY CODE OF THE KERNEL THAT MAY WRITE TO THE
-	help    PHONE (ufs_write=1, the partition `darwin` only; ufs_native_write=, one partition, never EFS, BOOT, PARAM ...):
+	help    look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 the GPTs; the S9's default 1). Kernel writes are limited to explicit
+	help    routes: ufs_write=1 to `darwin`, ufs_native_write= to one permitted partition, and Frankel's opt-in filevol path
+	help    (system_apfs=filevol ufs_native=4 ufs_native_ro=0) to the validated system-file extents in userdata only:
 	help    see tools/provenance.allow. ufs=3 (the S9's default, seen working on the phone): the loader serves as with ufs=2, and the
 	help    kernel's own driver takes the controller after a self-test against the loader's reads (LBA 0, the GPTs, three
 	help    blocks of every partition), falling back to ufs=2 on any difference; every write fenced in the whitelist itself
-	help    (USERDATA only, with ufs_write=1; never EFS, RADIO, BOOT, the GPTs, LBA 0-5, a boot unit); ufs_native_ro=1 all read only.
+	help    (USERDATA only, with ufs_write=1; never EFS, RADIO, BOOT, the GPTs, LBA 0-5, a boot unit); ufs_native_ro=1 forces
+	help    all UFS writes off. Filevol writes are not QEMU-validated yet; see docs/no-wipe-filevol.md.
 	help    And a file of one of its ext4 partitions, read only (hakios.ext4.c: the S9's
 	help    VENDOR, where its Wi-Fi and Bluetooth firmware is, read at run time; tools/ext4-test.py)
 
