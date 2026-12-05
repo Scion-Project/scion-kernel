@@ -10,6 +10,12 @@ usage: mkpayload.py -o payload.bin name=file [name=file ...] [--cmdline "..."]
 """
 import argparse, struct
 
+PAYLOAD_MAX_SIZE = 0x04000000
+PAYLOAD_RESERVED_TAIL = 0x00100000
+PAYLOAD_HEADER_SIZE = 8
+PAYLOAD_ENTRY_SIZE = 24
+PAYLOAD_BODY_MAX = PAYLOAD_MAX_SIZE - PAYLOAD_RESERVED_TAIL - PAYLOAD_HEADER_SIZE
+
 ap = argparse.ArgumentParser()
 ap.add_argument('-o', '--output', required=True)
 ap.add_argument('--cmdline', default='')
@@ -25,10 +31,25 @@ ap.add_argument('items', nargs='*')
 args = ap.parse_args()
 
 body = b''
+names = set()
 def add(name, data):
     global body
-    body += struct.pack('<16sII', name.encode(), len(data), 0) + data + b'\0' * (-len(data) % 16)
-
+    try:
+        encoded = name.encode('ascii')
+    except UnicodeEncodeError as exc:
+        raise SystemExit('mkpayload.py: entry names must be ASCII') from exc
+    if not encoded or len(encoded) > 15 or b'\0' in encoded:
+        raise SystemExit('mkpayload.py: entry names must contain 1..15 ASCII bytes')
+    if name in names:
+        raise SystemExit('mkpayload.py: duplicate entry name: ' + name)
+    if len(data) > 0xffffffff:
+        raise SystemExit('mkpayload.py: entry is larger than the XNUP format permits: ' + name)
+    padded = (len(data) + 15) & ~15
+    needed = PAYLOAD_ENTRY_SIZE + padded
+    if len(body) + needed + PAYLOAD_ENTRY_SIZE > PAYLOAD_BODY_MAX:
+        raise SystemExit('mkpayload.py: payload exceeds the loader reserved area')
+    names.add(name)
+    body += struct.pack('<16sII', encoded, len(data), 0) + data + b'\0' * (padded - len(data))
 for item in args.items:
     name, path = item.split('=', 1)
     add(name, open(path, 'rb').read())
@@ -55,6 +76,8 @@ if not args.no_version:
             print('mkpayload.py: no kernel.ver (tools/kernel-version.py failed: %s)' % e, file=sys.stderr)
     if version:
         add('kernel.ver', version.encode() + b'\0')
-body += b'\0' * 24
+body += b'\\0' * PAYLOAD_ENTRY_SIZE
+if len(body) > PAYLOAD_BODY_MAX:
+    raise SystemExit('mkpayload.py: payload exceeds the loader reserved area')
 open(args.output, 'wb').write(struct.pack('<II', 0x50554E58, len(body)) + body)
 print(f'{args.output}: {len(body) + 8} bytes')
