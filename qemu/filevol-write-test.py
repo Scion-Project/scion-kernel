@@ -104,7 +104,7 @@ def run_qemu():
     required = (
         "ufs: own: lga-qemu: step 5 of 5",
         "filevol: /dev/filevol is writable within mapped extents",
-        "FILEVOL-QEMU-TEST: PASS in-range write/read-back",
+        "FILEVOL-QEMU-TEST: PASS in-range write/read-back and unmapped LBA ",
     )
     missing = [marker for marker in required if marker not in log]
     if missing or "no usable userdata GPT partition" in log:
