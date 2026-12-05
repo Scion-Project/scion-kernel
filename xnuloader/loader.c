@@ -723,15 +723,6 @@ parse_number_checked(const char *c, unsigned base, uint64_t *out)
 	return 1;
 }
 
-/* How many bytes after the header the walk over a payload's entries may cover: the header's size, but never more than fits */
-static uint64_t
-payload_walk_size(uint32_t header_size)
-{
-	uint64_t most = PAYLOAD_MAX_SIZE - 0x100000ULL - sizeof(struct payload_header);
-
-	return header_size < most ? header_size : most;
-}
-
 static int
 parse_payload(struct payload_info *pi, int verbose)
 {
