@@ -43,9 +43,12 @@ without flashing or erasing any partition. This note is the implementation brief
    write outside mapped extents fails; `system_file_write=1` without `ufs_native_ro=0`
    context fails; mapped extents overlapping another partition fails; a preallocated size
    smaller than `system_file_size` fails.
-4. Host tool `tools/filevol-extents.py`: FIEMAP the system file on the phone (from a
-   RAM-booted environment or adb root shell), emit the extent list plus a SHA-256 of the
-   extent map; the boot payload embeds that list.
+4. Host tool `tools/filevol-extents.py`: FIEMAP the system file while `userdata` is
+   unmounted (for example from a RAM-booted recovery environment), emit absolute UFS LU
+   LBAs plus a SHA-256 of the canonical map. Linux documents that using FIEMAP locations
+   to access a file while its filesystem is mounted is undefined. The exporter only reads
+   FIEMAP metadata; it never opens the raw block device. Structured XNUP embedding and the
+   kernel handoff for this map remain required before the driver can consume it.
 5. QEMU validation first: `qemu/` gains a case that attaches a synthetic LU, passes a
    synthetic extent list, mounts the APFS container from the file volume read-write,
    writes inside it, verifies the write landed only within extents, and that an
