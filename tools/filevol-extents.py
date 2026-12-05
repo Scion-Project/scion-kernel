@@ -52,8 +52,11 @@ def _fiemap(fd, start, length, count=MAX_EXTENTS_PER_CALL):
     return result
 
 
-def build_map(fd, file_size, partition_start_lba, partition_blocks, lba_size=4096):
+def build_map(fd, file_size, partition_start_lba, partition_blocks, lba_size=4096,
+              partition_name="userdata"):
     """Build and validate a dense byte-for-byte mapping of the file to UFS LBAs."""
+    if partition_name != "userdata":
+        raise MapError("the Frankel system file must be inside the userdata partition")
     if lba_size <= 0 or file_size <= 0 or file_size % lba_size:
         raise MapError("file size must be nonzero and aligned to the UFS logical block size")
     if partition_start_lba < 0 or partition_blocks <= 0:
@@ -122,6 +125,7 @@ def build_map(fd, file_size, partition_start_lba, partition_blocks, lba_size=409
 
     manifest = {
         "format": "scion-filevol-extents-v1",
+        "partition_name": partition_name,
         "lba_size": lba_size,
         "file_size": file_size,
         "partition_start_lba": partition_start_lba,
@@ -141,6 +145,8 @@ def main(argv=None):
                     help="userdata partition's first LBA on the UFS logical unit")
     ap.add_argument("--partition-blocks", required=True, type=int,
                     help="userdata partition length in UFS logical blocks")
+    ap.add_argument("--partition-name", default="userdata",
+                    help="must be userdata (default: userdata; other partitions are refused)")
     ap.add_argument("--lba-size", type=int, default=4096, help="UFS logical block size (default: 4096)")
     ap.add_argument("-o", "--output", help="write JSON here; default is stdout")
     args = ap.parse_args(argv)
@@ -150,7 +156,7 @@ def main(argv=None):
             if not stat.S_ISREG(st.st_mode):
                 raise MapError("input must be a regular file")
             result = build_map(source.fileno(), st.st_size, args.partition_start_lba,
-                               args.partition_blocks, args.lba_size)
+                               args.partition_blocks, args.lba_size, args.partition_name)
         rendered = json.dumps(result, indent=2, sort_keys=True) + "\n"
         if args.output:
             if os.path.exists(args.output) and os.path.samefile(args.file, args.output):

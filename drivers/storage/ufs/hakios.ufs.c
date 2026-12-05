@@ -1499,6 +1499,35 @@ ufs_entry(const char *name)
 }
 
 /*
+ * Exact GPT bounds for a named partition. File-backed volumes use this to bind a
+ * boot-payload extent map to the live partition table before translating its LU LBAs
+ * into partition-relative reads. Whole-LU pseudo-entries are never accepted.
+ */
+int
+hakios_ufs_partition_info(const char *name, uint64_t *start_lba, uint64_t *blocks, uint32_t *block_size)
+{
+	uint32_t part;
+
+	if (ufs_page == NULL) {
+		return ENXIO;
+	}
+	if (name == NULL || start_lba == NULL || blocks == NULL || block_size == NULL) {
+		return EINVAL;
+	}
+	part = ufs_entry(name);
+	if (part == BLOCK_MAX_PARTS) {
+		return ENOENT;
+	}
+	if (ufs_page->part[part].flags & BLOCK_PART_UNIT) {
+		return EINVAL;
+	}
+	*start_lba = ufs_page->part[part].start_lba;
+	*blocks = ufs_page->part[part].blocks;
+	*block_size = ufs_page->part[part].block_size;
+	return 0;
+}
+
+/*
  * For the kernel's own drivers (the modem's file systems, drivers/modem/hakios.mpss.c): bytes
  * [offset, offset + len) of the partition of that name (or of its _a or _b slot), and how big it
  * is. ENXIO without the storage, ENOENT without the partition; nothing is written.
@@ -2306,6 +2335,7 @@ out:
 }
 
 static uint32_t ufs_make_nodes(void);
+extern void hakios_filevol_init(void);
 
 /* ufs_native=4: this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look) */
 static void
@@ -3497,6 +3527,9 @@ hakios_ufs_init(void)
 		/* the loader was not asked for ufs=2: nothing to read through, unless this kernel has the controller */
 		if (native == 4 || native == 5) {
 			ufs_own_init(native);
+			if (native == 4) {
+				hakios_filevol_init();
+			}
 		}
 		return;
 	}

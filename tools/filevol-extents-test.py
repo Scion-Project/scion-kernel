@@ -49,6 +49,12 @@ def run():
     refused([(0, 0x100000, 4096, 0x4), (4096, 0x200000, 4096, module.FIEMAP_EXTENT_LAST)])  # delayed allocation
     refused([(0, 0x100000, 8192, module.FIEMAP_EXTENT_LAST)], blocks=1)  # partition overrun
     refused([(0, 0x100000, 4096, 0), (4096, 0x100000, 4096, module.FIEMAP_EXTENT_LAST)])  # overlap
+    try:
+        module.build_map(0, 4096, 100, 1000, partition_name="boot")
+    except module.MapError:
+        pass
+    else:
+        raise AssertionError("non-userdata partition was accepted")
 
     # Pagination must resume after the last logical byte returned by a full batch.
     calls = []
@@ -72,7 +78,7 @@ def run():
         temp = Path(temp)
         ramroot = temp / "ramroot"
         (ramroot / "share").mkdir(parents=True)
-        manifest = {"format": "scion-filevol-extents-v1", "lba_size": 4096,
+        manifest = {"format": "scion-filevol-extents-v1", "partition_name": "userdata", "lba_size": 4096,
                     "file_size": 4096, "partition_start_lba": 100, "partition_blocks": 100,
                     "extents": [{"file_lba": 0, "lba": 101, "blocks": 1}], "sha256": "0" * 64}
         expected = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
@@ -83,7 +89,7 @@ def run():
         got = subprocess.run([sys.executable, str(root / "tools/apfs/apfs.py"), "cat", str(image),
                               "/share/system-extents.json"], check=True, capture_output=True).stdout
         assert got == expected
-    print("filevol-extents-test: 8 synthetic safety and RAM-payload cases passed")
+    print("filevol-extents-test: 9 synthetic safety and RAM-payload cases passed")
 
 
 if __name__ == "__main__":
