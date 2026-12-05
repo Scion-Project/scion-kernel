@@ -45,6 +45,7 @@ in_image(const char *path)
 
 /* the root is the Darwin volume: its /sbin/launchd is Apple's, there is no launchd.darwin */
 static int flash_root_mode;
+static bool system_root_writable, filevol_selftest;
 
 static void check(int ok, const char *what);
 
@@ -298,6 +299,11 @@ system_root(const char *dev)
 	}
 	chdir("/");
 	base = "/redwood";
+	system_root_writable = writable;
+	{
+		const char *arg = writable ? boot_arg("filevol_selftest") : NULL;
+		filevol_selftest = arg != NULL && strcmp(arg, "1") == 0;
+	}
 }
 
 static void
@@ -425,6 +431,47 @@ list_tree(const char *path, int depth)
 }
 
 static void
+test_filevol_write(void)
+{
+	static const char payload[] = "SCION-FILEVOL-APFS-WRITE-READ-UNLINK";
+	char path[256], back[sizeof(payload)];
+	const char *p = in_image("/share/.scion-filevol-selftest");
+	int fd, good = 1, created = 0;
+	ssize_t n;
+
+	strcpy(path, p);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0) {
+		good = 0;
+	} else {
+		created = 1;
+		if (write(fd, payload, sizeof(payload)) != (ssize_t)sizeof(payload) || fsync(fd) != 0) {
+			good = 0;
+		}
+		if (close(fd) != 0) {
+			good = 0;
+		}
+	}
+	fd = good ? open(path, O_RDONLY, 0) : -1;
+	n = fd >= 0 ? read(fd, back, sizeof(back)) : -1;
+	if (fd >= 0 && close(fd) != 0) {
+		good = 0;
+	}
+	if (n != (ssize_t)sizeof(payload) || memcmp(back, payload, sizeof(payload)) != 0) {
+		good = 0;
+	}
+	if (created && unlink(path) != 0) {
+		good = 0;
+	}
+	if (good) {
+		printf("FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root\\n");
+	} else {
+		printf("FILEVOL-APFS-TEST: FAIL write/read/unlink through the file-backed APFS root\\n");
+	}
+	check(good, "write, read back and unlink a file through the file-backed APFS root");
+}
+
+static void
 test_files(void)
 {
 	static unsigned char buf[65536];
@@ -435,7 +482,7 @@ test_files(void)
 	unsigned long done;
 	unsigned char *map;
 
-	printf("\n-- read-only filesystem --\n");
+	printf("\n-- filesystem --\n");
 	check(list_tree(*base ? base : "/", 3) >= 8, "walk our image (readdir, lstat, readlink)");
 	check(stat("/usr/lib/dyld", &st) != 0 || st.st_size > 100000, "the system image has the dynamic linker");
 
@@ -448,7 +495,14 @@ test_files(void)
 
 	check(stat("/tmp", &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR, "follow a symlink to a directory");
 	check(open("/nonexistent", O_RDONLY, 0) < 0 && errno == 2, "missing file gives ENOENT");
-	check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30, "creating a file gives EROFS");
+	if (system_root_writable) {
+		if (filevol_selftest) {
+			test_filevol_write();
+		}
+	} else {
+		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
+		    "creating a file gives EROFS");
+	}
 
 	fd = open(in_image("/share/pattern.bin"), O_RDONLY, 0);
 	good = fd >= 0 && fstat(fd, &st) == 0 && st.st_size == PATTERN_SIZE;
