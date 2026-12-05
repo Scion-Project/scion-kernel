@@ -800,7 +800,7 @@ parse_payload(struct payload_info *pi, int verbose)
 		/* Text entries are consumed as C strings later; require an in-entry terminator. */
 		if (str_eq(e->name, "cmdline") || str_eq(e->name, "physbase") || str_eq(e->name, "rdres") ||
 		    str_eq(e->name, "checkpoint") || str_eq(e->name, "kernel.ver") || str_eq(e->name, "usb")) {
-			if (e->size == 0 || text[e->size - 1] != 0 || memcmp(text, "", 0) != 0) {
+			if (e->size == 0 || text[e->size - 1] != 0) {
 				print("payload text entry '%s' is not NUL terminated\n", e->name);
 				return 0;
 			}
