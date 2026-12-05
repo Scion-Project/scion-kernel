@@ -1138,7 +1138,11 @@ if [ -n "$FILEVOL_EXTENTS" ]; then
 	cp "$FILEVOL_EXTENTS" root/share/system-extents.json
 	echo "build.sh: file-volume extent manifest embedded in root.apfs (md1:/redwood/share/system-extents.json)"
 fi
-python3 ../tools/apfs/mkapfs.py -z --plain fw -o root.apfs redwood=root | tail -1
+APFS_ARGS=(-z --plain fw)
+# Keep the file-volume manifest as one exact 4 KiB data block. Its contents contain the
+# final image size and extent map, but changing those values must not change the image size.
+[ -z "$FILEVOL_EXTENTS" ] || APFS_ARGS+=(--plain share)
+python3 ../tools/apfs/mkapfs.py "${APFS_ARGS[@]}" -o root.apfs redwood=root | tail -1
 [ -z "$CHECK" ] || ../tools/apfs/check-image.sh root.apfs redwood=root
 
 # --- the RAM part of a boot off the flash: FLASHBOOT=1 -> flashboot.apfs --------------------------------
