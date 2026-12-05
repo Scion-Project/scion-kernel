@@ -2259,6 +2259,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	return 1;
 }
 
+/* fastboot.c is text-included here and uses the checked parser below. */
+static int parse_number_checked(const char *, unsigned, uint64_t *);
+
 #include "fastboot.c"
 
 /* ------------------------------------------------------------------------ */
