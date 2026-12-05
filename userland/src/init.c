@@ -464,9 +464,9 @@ test_filevol_write(void)
 		good = 0;
 	}
 	if (good) {
-		printf("FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root\\n");
+		printf("FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root\n");
 	} else {
-		printf("FILEVOL-APFS-TEST: FAIL write/read/unlink through the file-backed APFS root\\n");
+		printf("FILEVOL-APFS-TEST: FAIL write/read/unlink through the file-backed APFS root\n");
 	}
 	check(good, "write, read back and unlink a file through the file-backed APFS root");
 }
