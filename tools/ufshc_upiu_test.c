@@ -369,7 +369,13 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 
 	CHECK(dd != UTRD_DD_MASK, "%s: direction 3 passes", pol_name[pi]);
 	CHECK((dw0 & UTRD_CT_MASK) == UTRD_CT_UFS, "%s: command type %08x passes", pol_name[pi], dw0);
-	CHECK(!(p->ro && (dd == UTRD_DD_OUT || (type == UPIU_COMMAND && (flags & UPIU_FLAG_WRITE)))),
+	bool filevol_write = false;
+	if (type == UPIU_COMMAND && (cdb[0] == 0x2a || cdb[0] == 0x8a)) {
+		uint64_t lba = cdb[0] == 0x2a ? rd_be(cdb + 2, 4) : rd_be(cdb + 2, 8);
+		uint64_t blocks = cdb[0] == 0x2a ? rd_be(cdb + 7, 2) : rd_be(cdb + 10, 4);
+		filevol_write = hc_filevol_contains(p, lun, lba, blocks);
+	}
+	CHECK(!(p->ro && !filevol_write && (dd == UTRD_DD_OUT || (type == UPIU_COMMAND && (flags & UPIU_FLAG_WRITE)))),
 	    "%s: data to the device while read only", pol_name[pi]);
 	if (type == UPIU_NOP_OUT || type == UPIU_QUERY) {
 		CHECK(p->control && dd == UTRD_DD_NONE, "%s: a %s passes", pol_name[pi], type ? "query" : "NOP OUT");
@@ -406,7 +412,9 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 		break;
 	}
 	case 0x35:
-		CHECK(p->window && !p->ro && lun == p->w_lun && !(p->deny_luns & (1u << lun)) && dd == UTRD_DD_NONE,
+		CHECK(((p->window && !p->ro && lun == p->w_lun) ||
+		    (p->filevol_window && !p->force_ro && lun == p->filevol_lun)) &&
+		    !(p->deny_luns & (1u << lun)) && dd == UTRD_DD_NONE,
 		    "%s: SYNCHRONIZE CACHE of LUN %u passes", pol_name[pi], lun);
 		break;
 	case 0x00:
@@ -430,7 +438,7 @@ test_mutated(void)
 	struct hc_cmd seeds[8];
 	unsigned long passed = 0;
 
-	hc_make_rw(&seeds[0], 0, 1, 4000, 8, true);
+	hc_make_rw(&seeds[0], 0, 1, 4000, 1, true);
 	hc_make_rw(&seeds[1], 0, 1, 5005, 1, true);
 	hc_make_rw(&seeds[2], 0, 1, UINT64_MAX - 12, 4, true);
 	hc_make_rw(&seeds[3], 1, 1, 77, 16, false);
