@@ -553,13 +553,23 @@ fv_qemu_write_test(void)
 	test_offset = fv_file_size - FV_LBA_SIZE;
 	error = fv_read(test_offset, original, FV_LBA_SIZE);
 	if (error == 0) {
+		write_attempted = true;
 		error = fv_write(test_offset, pattern, FV_LBA_SIZE);
 	}
 	if (error == 0) {
 		error = fv_read(test_offset, back, FV_LBA_SIZE);
 	}
 	if (error != 0 || memcmp(pattern, back, FV_LBA_SIZE) != 0) {
-		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\n", error);
+		if (write_attempted && hakios_ufs_filevol_writable()) {
+			int restore = fv_write(test_offset, original, FV_LBA_SIZE);
+			if (restore == 0) {
+				restore = fv_read(test_offset, back, FV_LBA_SIZE);
+			}
+			if (restore != 0 || memcmp(original, back, FV_LBA_SIZE) != 0) {
+				printf("FILEVOL-QEMU-TEST: FAILED to restore APFS slack block after write error (%d)\\n", restore);
+			}
+		}
+		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\\n", error);
 		kfree_data(buffers, 3 * FV_LBA_SIZE);
 		return;
 	}
