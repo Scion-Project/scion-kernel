@@ -286,7 +286,7 @@ if [ -n "$ALONE" ]; then
 	cp obj/init root/sbin/launchd
 	ln -s / root/redwood
 	ln -s private/var/tmp root/tmp          # as iOS's own root has it (the system image's, otherwise)
-	mkdir -p root/flash                     # where init mounts the system image off the flash (system_apfs=)
+	mkdir -p root/flash root/dev root/private/var  # system image mount, devfs and the memory-backed /private/var
 fi
 # The data volume into the flash and back (src/var_store.c), and the job that saves it when a run
 # ends: the program and its job together, away from the Darwin job list below, which several working
