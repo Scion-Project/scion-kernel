@@ -20,7 +20,7 @@ BASELINE = OUT / "ufs-lun0.before.img"
 ROOT_IMG = OUT / "root.apfs"
 MANIFEST = OUT / "system-extents.json"
 LOG = OUT / "filevol-qemu.log"
-QEMU_LOG = OUT / "run" / "filevol-qemu.log"
+QEMU_LOG = LOG
 BLOCK = 4096
 DISK_BLOCKS = (64 * 1024 * 1024) // BLOCK
 PART_START = 2048
@@ -130,10 +130,12 @@ def run_qemu():
         "OUT": str(OUT / "run"),
         "ROOT_IMG": str(ROOT_IMG),
         "KERNEL": str(TOP / "hakios-kernel"),
+        "QEMU_CPU": "max",
+        "QEMU_MEM": "7G",
         "QEMU_EXTRA": "-drive file=%s,if=none,id=lu0,format=raw -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0" % DISK,
     })
-    cmd = ["bash", str(TOP / "socs" / "lga" / "shim" / "qemu-test.sh"), "90",
-           "cpus=8", "bootcpu=2", "loader_return_after=60", "ufs_native=4", "ufs_native_soc=lga-qemu",
+    cmd = ["bash", str(TOP / "socs" / "lga" / "shim" / "qemu-test.sh"), "60",
+           "cpus=8", "bootcpu=7", "core0=2", "small_cores_after=0", "ufs_native=4", "ufs_native_soc=lga-qemu",
            "ufs_native_ro=0", "ufs_native_step=5", "system_apfs=filevol", "filevol_qemu_test=1",
            "filevol_selftest=1"]
     with LOG.open("wb") as out:
