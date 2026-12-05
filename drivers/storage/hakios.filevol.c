@@ -1,11 +1,10 @@
 /*
- * A read-only block device over one regular file in Frankel's userdata partition.
+ * A block device over one regular file in Frankel's userdata partition.
  *
  * tools/filevol-extents.py creates /share/system-extents.json in the boot RAM APFS
  * image. We bind its physical extents to the live userdata GPT bounds, verify the
  * manifest digest, and expose only the file's logical byte range as /dev/filevol.
- * The UFS read API remains partition-relative and read-only; this driver has no write
- * method or write command path.
+ * Writes, when explicitly requested, are limited to validated file extents by the UFS policy.
  */
 #include <kern/kalloc.h>
 #include <libkern/crypto/sha2.h>
@@ -19,6 +18,7 @@
 #include <sys/disk.h>
 #include <sys/errno.h>
 #include <sys/systm.h>
+#include "hakios.ufshc.h"
 
 #define FV_LBA_SIZE            4096u
 #define FV_SECTOR_SIZE         512u
@@ -44,10 +44,12 @@ struct fv_json {
 };
 
 static struct fv_extent *fv_extents;
+static struct hc_write_range *fv_write_ranges;
 static uint32_t fv_extent_count;
 static uint64_t fv_file_size;
 static uint64_t fv_partition_start;
 static bool fv_ready;
+static bool fv_write_requested;
 static bool fv_said_refusal;
 static uint32_t fv_block_size = FV_LBA_SIZE;
 static int fv_bmajor = -1;
@@ -55,6 +57,10 @@ static int fv_bmajor = -1;
 extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 extern int hakios_ufs_partition_info(const char *name, uint64_t *start_lba, uint64_t *blocks, uint32_t *block_size);
 extern int hakios_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes);
+extern int hakios_ufs_filevol_write_enable(const struct hc_write_range *ranges, uint32_t count);
+extern int hakios_ufs_write_filevol(uint64_t offset, const uint8_t *src, uint64_t len);
+extern int hakios_ufs_sync_filevol(void);
+extern bool hakios_ufs_filevol_writable(void);
 
 static void
 fv_ws(struct fv_json *j)
@@ -373,6 +379,15 @@ fv_manifest(const uint8_t *data, uint64_t size, uint64_t gpt_start, uint64_t gpt
 			goto fail;
 		}
 	}
+	fv_write_ranges = kalloc_data(count * sizeof(*fv_write_ranges), Z_WAITOK | Z_ZERO);
+	if (fv_write_ranges == NULL) {
+		error = ENOMEM;
+		goto fail;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		fv_write_ranges[i].first = ranges[i].first;
+		fv_write_ranges[i].blocks = ranges[i].end - ranges[i].first;
+	}
 	kfree_data(ranges, count * sizeof(*ranges));
 	fv_extent_count = count;
 	fv_file_size = file_size;
@@ -382,6 +397,10 @@ fv_manifest(const uint8_t *data, uint64_t size, uint64_t gpt_start, uint64_t gpt
 fail:
 	if (ranges != NULL) {
 		kfree_data(ranges, count * sizeof(*ranges));
+	}
+	if (fv_write_ranges != NULL) {
+		kfree_data(fv_write_ranges, count * sizeof(*fv_write_ranges));
+		fv_write_ranges = NULL;
 	}
 	if (fv_extents != NULL) {
 		kfree_data(fv_extents, FV_EXTENTS_MAX * sizeof(*fv_extents));
@@ -440,12 +459,49 @@ static int
 fv_open(__unused dev_t dev, int flags, __unused int devtype, __unused proc_t p)
 {
 	if (!fv_ready) return ENXIO;
-	return flags & FWRITE ? EROFS : 0;
+	return (flags & FWRITE) && !hakios_ufs_filevol_writable() ? EROFS : 0;
 }
 
 static int
 fv_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 {
+	return hakios_ufs_filevol_writable() ? hakios_ufs_sync_filevol() : 0;
+}
+
+static int
+fv_write(uint64_t offset, const uint8_t *src, uint64_t len)
+{
+	if (!hakios_ufs_filevol_writable() || offset % FV_LBA_SIZE != 0 || len == 0 || len % FV_LBA_SIZE != 0 ||
+	    offset > fv_file_size || len > fv_file_size - offset) return EINVAL;
+	while (len != 0) {
+		uint64_t file_lba = offset / FV_LBA_SIZE;
+		uint32_t lo = 0, hi = fv_extent_count;
+		const struct fv_extent *e = NULL;
+		uint64_t in_extent, take, rel_lba, byte_offset;
+		int error;
+		while (lo < hi) {
+			uint32_t mid = lo + (hi - lo) / 2;
+			const struct fv_extent *m = &fv_extents[mid];
+			if (file_lba < m->file_lba) hi = mid;
+			else if (file_lba >= m->file_lba + m->blocks) lo = mid + 1;
+			else { e = m; break; }
+		}
+		if (e == NULL) return EIO;
+		in_extent = offset - e->file_lba * FV_LBA_SIZE;
+		take = e->blocks * FV_LBA_SIZE - in_extent;
+		if (take > len) take = len;
+		if (take > (1u << 20)) take = 1u << 20;
+		rel_lba = e->lba - fv_partition_start;
+		if (rel_lba > ~0ULL / FV_LBA_SIZE) return EOVERFLOW;
+		byte_offset = rel_lba * FV_LBA_SIZE;
+		if (in_extent > ~0ULL - byte_offset) return EOVERFLOW;
+		byte_offset += in_extent;
+		error = hakios_ufs_write_filevol(byte_offset, src, take);
+		if (error != 0) return error;
+		offset += take;
+		src += take;
+		len -= take;
+	}
 	return 0;
 }
 
@@ -462,7 +518,7 @@ fv_strategy(buf_t bp)
 		buf_biodone(bp);
 		return;
 	}
-	if (!(buf_flags(bp) & B_READ)) {
+	if (!(buf_flags(bp) & B_READ) && !hakios_ufs_filevol_writable()) {
 		if (!fv_said_refusal) {
 			fv_said_refusal = true;
 			printf("filevol: write refused; /dev/filevol is read only\n");
@@ -480,7 +536,7 @@ fv_strategy(buf_t bp)
 	len = buf_count(bp);
 	if (offset >= fv_file_size) {
 		buf_setresid(bp, buf_count(bp));
-		buf_seterror(bp, offset == fv_file_size ? 0 : EINVAL);
+		buf_seterror(bp, offset == fv_file_size && ((buf_flags(bp) & B_READ) || len == 0) ? 0 : EINVAL);
 		buf_biodone(bp);
 		return;
 	}
@@ -494,7 +550,13 @@ fv_strategy(buf_t bp)
 		}
 		mapped = true;
 	}
-	error = fv_read(offset, (uint8_t *)dst, len);
+	if (buf_flags(bp) & B_READ) {
+		error = fv_read(offset, (uint8_t *)dst, len);
+	} else if (offset % FV_LBA_SIZE != 0 || len != buf_count(bp) || len % FV_LBA_SIZE != 0) {
+		error = EINVAL;
+	} else {
+		error = fv_write(offset, (const uint8_t *)dst, len);
+	}
 	if (mapped) (void)buf_unmap(bp);
 	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
 	if (error) buf_seterror(bp, error);
@@ -521,8 +583,11 @@ fv_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unu
 		*(uint64_t *)data = fv_file_size / fv_block_size;
 		return 0;
 	case DKIOCISWRITABLE:
-		*(uint32_t *)data = 0;
+		*(uint32_t *)data = hakios_ufs_filevol_writable() ? 1 : 0;
 		return 0;
+	case DKIOCSYNCHRONIZE:
+	case DKIOCSYNCHRONIZECACHE:
+		return hakios_ufs_filevol_writable() ? hakios_ufs_sync_filevol() : 0;
 	case DKIOCGETMAXBLOCKCOUNTREAD:
 		*(uint64_t *)data = (1u << 20) / fv_block_size;
 		return 0;
@@ -553,12 +618,14 @@ hakios_filevol_init(void)
 	char selected[32];
 	const uint8_t *manifest;
 	uint64_t manifest_size = 0, part_start = 0, part_blocks = 0;
-	uint32_t part_bsize = 0;
+	uint32_t part_bsize = 0, ro = 0;
 	int error;
 
+	// system_apfs=DEV: filevol selects /dev/filevol, a userdata file with an extent-checked writer.
 	if (!PE_parse_boot_arg_str("system_apfs", selected, sizeof(selected)) || strcmp(selected, "filevol") != 0) {
 		return;
 	}
+	fv_write_requested = PE_parse_boot_argn("ufs_native_ro", &ro, sizeof(ro)) && ro == 0;
 	if ((error = hakios_ufs_partition_info(FV_PARTITION_NAME, &part_start, &part_blocks, &part_bsize)) != 0 ||
 	    part_bsize != FV_LBA_SIZE) {
 		printf("filevol: no usable userdata GPT partition (%d, block size %u)\n", error, part_bsize);
@@ -573,6 +640,10 @@ hakios_filevol_init(void)
 		printf("filevol: extent manifest refused (%d); no device exposed\n", error);
 		return;
 	}
+	if (fv_write_requested && hakios_ufs_filevol_write_enable(fv_write_ranges, fv_extent_count) != 0) {
+		printf("filevol: ufs_native_ro=0 requested writes but userdata extent whitelist could not be opened; no device exposed\n");
+		return;
+	}
 	fv_bmajor = bdevsw_add(-1, &fv_bdevsw);
 	if (fv_bmajor < 0 || devfs_make_node(makedev(fv_bmajor, 0), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0600,
 	    "filevol") == NULL) {
@@ -580,7 +651,7 @@ hakios_filevol_init(void)
 		return;
 	}
 	fv_ready = true;
-	printf("filevol: /dev/filevol is read only: %llu bytes, %u extents in userdata LBA %llu..%llu\n",
-	    (unsigned long long)fv_file_size, fv_extent_count, (unsigned long long)part_start,
+	printf("filevol: /dev/filevol is %s: %llu bytes, %u extents in userdata LBA %llu..%llu\n",
+	    hakios_ufs_filevol_writable() ? "writable within mapped extents" : "read only", (unsigned long long)fv_file_size, fv_extent_count, (unsigned long long)part_start,
 	    (unsigned long long)(part_start + part_blocks - 1));
 }

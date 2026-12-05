@@ -10,6 +10,10 @@ CONFIG_TOOL = ROOT / "tools" / "hakios-config.py"
 AUDIT = ROOT / "devices" / "frankel" / "audit-image.py"
 SHIM = ROOT / "socs" / "lga" / "shim"
 UFS_SOURCE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc.c"
+UFS_POLICY = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc_upiu.h"
+UFS_GLUE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufs.c"
+FILEVOL = ROOT / "drivers" / "storage" / "hakios.filevol.c"
+USER_INIT = ROOT / "userland" / "src" / "init.c"
 
 
 def run(args, *, success=True, contains=None):
@@ -64,6 +68,45 @@ def main():
         audit(ufs_ro, "ufs_native=4 ufs_native_soc=lga ufs_native_ro=0 ufs_native_step=1",
               ufs_root=ROOT, success=False, contains='ufs_native_ro=0')
 
+        # Audit the new exception independently of the pinned device-repository audit:
+        # only filevol may request it, and every controller WRITE must fit one extent.
+        policy = UFS_POLICY.read_text(encoding="utf-8")
+        glue = UFS_GLUE.read_text(encoding="utf-8")
+        filevol = FILEVOL.read_text(encoding="utf-8")
+        user_init = USER_INIT.read_text(encoding="utf-8")
+        required = {
+            "extent containment check": "hc_filevol_contains(p, lun, lba, blocks)",
+            "read-only latch": "p->force_ro || (p->ro && !filevol)",
+            "extent-only refusal": "a write outside the file-volume extents",
+        }
+        for label, snippet in required.items():
+            if snippet not in policy:
+                raise SystemExit("frankel-audit-test: missing UFS policy %s" % label)
+        controller = UFS_SOURCE.read_text(encoding="utf-8")
+        if "(!hc_pol.window && !hc_pol.filevol_window)" not in controller or \
+                'hc_scsi0(lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false)' not in controller:
+            raise SystemExit("frankel-audit-test: filevol writes do not flush the selected UFS LUN")
+        for snippet in (
+                "!ufs_filevol_selected", "!ufs_native_ro_present", "ufs_native_ro_value != 0",
+                'strcmp(soc, "lga") != 0', 'strcmp(soc, "lga-qemu") != 0',
+                "ufshc_open_filevol_window(ufs_lun[part], ranges, count)",
+                "ufshc_sync() != 0",
+                "memcmp(back, src, (size_t)len) != 0",
+                "ufs_filevol_write_ready = false",
+                "ufshc_force_ro();",
+                "ufs_native_write=%s refused with system_apfs=filevol"):
+            if snippet not in glue:
+                raise SystemExit("frankel-audit-test: missing UFS filevol gate %r" % snippet)
+        for snippet in (
+                'strcmp(selected, "filevol") != 0',
+                'PE_parse_boot_argn("ufs_native_ro", &ro, sizeof(ro)) && ro == 0',
+                "hakios_ufs_filevol_write_enable(fv_write_ranges, fv_extent_count)",
+                "hakios_ufs_filevol_writable()"):
+            if snippet not in filevol:
+                raise SystemExit("frankel-audit-test: missing filevol device gate %r" % snippet)
+        if 'filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0' not in user_init:
+            raise SystemExit("frankel-audit-test: userland does not require the explicit filevol write mode")
+
         # A source change that removes the LGA driver's read-only declaration must fail too.
         source = UFS_SOURCE.read_text(encoding="utf-8")
         changed, count = re.subn(r'(\{\s*\.name = "lga",.*?\.read_only = )true', r'\1false',
@@ -77,7 +120,7 @@ def main():
         audit(ufs_ro, ro_args, ufs_root=altered_root, success=False,
               contains="the lga entry of hakios.ufshc.c is not .read_only = true")
 
-    print("frankel-audit-test: 6 storage-safety cases passed")
+    print("frankel-audit-test: storage-safety cases and filevol write gates passed")
 
 
 if __name__ == "__main__":

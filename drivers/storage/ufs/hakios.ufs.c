@@ -249,6 +249,12 @@ static const char *nufs_pname(uint32_t part);
 static bool ufs_own;
 static int ufs_own_write_part = -1;             /* the partition ufs_native_write= names; -1: none */
 static struct loader_block *ufs_own_table;
+static bool ufs_filevol_write_ready;
+static int ufs_filevol_part = -1;
+// ufs_native_ro  Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window.
+static bool ufs_native_ro_present;
+static uint32_t ufs_native_ro_value;
+static bool ufs_filevol_selected;
 
 static LCK_GRP_DECLARE(ufs_lck_grp, "hakios-ufs");
 static LCK_MTX_DECLARE(ufs_lock, &ufs_lck_grp);
@@ -1527,6 +1533,88 @@ hakios_ufs_partition_info(const char *name, uint64_t *start_lba, uint64_t *block
 	return 0;
 }
 
+/* Open only the validated userdata extents for the file-backed APFS device. */
+int
+hakios_ufs_filevol_write_enable(const struct hc_write_range *ranges, uint32_t count)
+{
+	char soc[32] = "";
+	uint32_t part;
+
+	if (!ufs_ready || !ufs_own || !ufs_filevol_selected || !ufs_native_ro_present || ufs_native_ro_value != 0 ||
+	    ranges == NULL || count == 0) {
+		return EROFS;
+	}
+	(void)PE_parse_boot_arg_str("ufs_native_soc", soc, sizeof(soc));
+	if (strcmp(soc, "lga") != 0 && strcmp(soc, "lga-qemu") != 0) {
+		return EROFS;
+	}
+	part = ufs_entry("userdata");
+	if (part == BLOCK_MAX_PARTS || (ufs_page->part[part].flags & BLOCK_PART_UNIT) != 0 ||
+	    ufs_page->part[part].block_size != 4096 || ufs_lun[part] == 0xff || ufs_filevol_write_ready) {
+		return ENXIO;
+	}
+	if (ufshc_open_filevol_window(ufs_lun[part], ranges, count) != 0) {
+		return EROFS;
+	}
+	ufs_filevol_part = (int)part;
+	ufs_filevol_write_ready = true;
+	printf("ufs: filevol: writes enabled only for the validated userdata file extents on LUN %u\n", ufs_lun[part]);
+	return 0;
+}
+
+bool
+hakios_ufs_filevol_writable(void)
+{
+	return ufs_filevol_write_ready;
+}
+
+/* Write one aligned request, flush it, and compare it with a controller read-back. */
+int
+hakios_ufs_write_filevol(uint64_t offset, const uint8_t *src, uint64_t len)
+{
+	uint8_t *back;
+	uint64_t size;
+	int error = 0;
+
+	if (!ufs_filevol_write_ready || ufs_filevol_part < 0 || src == NULL || len == 0 || len > ufs_buffer_size ||
+	    offset % 4096 != 0 || len % 4096 != 0) {
+		return EROFS;
+	}
+	size = ufs_part_bytes((uint32_t)ufs_filevol_part);
+	if (offset > size || len > size - offset) return EINVAL;
+	back = kalloc_data((vm_size_t)len, Z_WAITOK);
+	if (back == NULL) return ENOMEM;
+	lck_mtx_lock(&ufs_write_mtx);
+	if (!ufs_filevol_write_ready) {
+		error = EROFS;
+	} else if (ufshc_write(ufs_lun[ufs_filevol_part], ufs_lun_offset[ufs_filevol_part] + offset, src, len) != 0 ||
+	    ufshc_sync() != 0 || ufshc_read(ufs_lun[ufs_filevol_part], ufs_lun_offset[ufs_filevol_part] + offset, back, len) != 0 ||
+	    memcmp(back, src, (size_t)len) != 0) {
+		error = EIO;
+		ufs_filevol_write_ready = false;
+		ufshc_force_ro();
+		printf("ufs: filevol: write/flush/read-back failed; controller latched read-only\n");
+	}
+	lck_mtx_unlock(&ufs_write_mtx);
+	kfree_data(back, (vm_size_t)len);
+	return error;
+}
+
+int
+hakios_ufs_sync_filevol(void)
+{
+	int error;
+	if (!ufs_filevol_write_ready) return EROFS;
+	lck_mtx_lock(&ufs_write_mtx);
+	error = ufs_filevol_write_ready ? ufshc_sync() : EROFS;
+	if (error != 0 && error != EROFS) {
+		ufs_filevol_write_ready = false;
+		ufshc_force_ro();
+	}
+	lck_mtx_unlock(&ufs_write_mtx);
+	return error;
+}
+
 /*
  * For the kernel's own drivers (the modem's file systems, drivers/modem/hakios.mpss.c): bytes
  * [offset, offset + len) of the partition of that name (or of its _a or _b slot), and how big it
@@ -2395,7 +2483,9 @@ ufs_own_init(uint32_t mode)
 	}
 
 	/* ufs_native_write=NAME: own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...) */
-	if (PE_parse_boot_arg_str("ufs_native_write", wname, sizeof(wname)) && wname[0] != 0) {
+	if (PE_parse_boot_arg_str("ufs_native_write", wname, sizeof(wname)) && wname[0] != 0 && ufs_filevol_selected) {
+		printf("ufs: own: ufs_native_write=%s refused with system_apfs=filevol; raw partition writes stay disabled\n", wname);
+	} else if (wname[0] != 0) {
 		uint32_t part = ufs_entry(wname);
 		const char *why = part == BLOCK_MAX_PARTS ? "there is no partition of that name" : ufs_own_unwritable(part);
 
@@ -3510,9 +3600,13 @@ hakios_ufs_init(void)
 {
 	uint64_t pa = 0, buffer_pa;
 	uint32_t check = 0, made = 0, native = 0;
+	char system_apfs[32] = "";
 	vm_offset_t base;
 
 	PE_parse_boot_argn("ufs_native", &native, sizeof(native));
+	ufs_native_ro_present = PE_parse_boot_argn("ufs_native_ro", &ufs_native_ro_value, sizeof(ufs_native_ro_value));
+	ufs_filevol_selected = PE_parse_boot_arg_str("system_apfs", system_apfs, sizeof(system_apfs)) &&
+	    strcmp(system_apfs, "filevol") == 0;
 	/* ufs=3: the loader serves as with ufs=2, and this kernel's own driver takes over after its self-test */
 	check = 0;
 	ufs_nufs = PE_parse_boot_argn("ufs", &check, sizeof(check)) && check == 3;

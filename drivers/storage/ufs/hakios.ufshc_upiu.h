@@ -71,10 +71,18 @@ struct hc_policy {
 	bool window;                            /* own mode: writes into [w_first, w_first + w_blocks) of w_lun */
 	uint8_t w_lun;
 	uint64_t w_first, w_blocks;
+	/* Additional exception to a SoC's read-only policy: validated filevol extents only. */
+	bool filevol_window;
+	uint8_t filevol_lun;
+	const struct hc_write_range *filevol_ranges;
+	uint32_t filevol_range_count;
+	/* A boot-argument or runtime fail-closed read-only latch cannot be bypassed. */
+	bool force_ro;
 	/*
 	 * ufs=3 (hakios.ufs.c): checked on every write and SYNCHRONIZE CACHE after the window's own
-	 * check, so that a window opened wrong can still not reach them. ro: no write at all
-	 * (ufs_native_ro=1); deny_luns: whole logical units never written (every unit but the one
+	 * check, so that a window opened wrong can still not reach them. ro: SoC/default write refusal
+	 * except for validated filevol extents; force_ro is an unconditional read-only latch.
+	 * deny_luns: whole logical units never written (every unit but the one
 	 * USERDATA is on: the others hold the boot loaders); deny: ranges of blocks never written,
 	 * whatever the window says (LBA 0-5, both GPTs, EFS, RADIO, BOOT and the rest, by name).
 	 */
@@ -111,7 +119,7 @@ be64(const volatile uint8_t *p)
 static const char *
 hc_protected(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
 {
-	if (p->ro) {
+	if (p->force_ro) {
 		return "a write, and everything is read only (ufs_native_ro=1, or no write asked for)";
 	}
 	if (lun >= UFSHC_LUNS || (p->deny_luns & (1u << lun))) {
@@ -131,6 +139,31 @@ hc_protected(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t bloc
 	return NULL;
 }
 
+/* Require one command to fit wholly inside a single validated backing-file extent. */
+static bool
+hc_filevol_contains(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
+{
+	uint32_t lo = 0, hi = p->filevol_range_count;
+
+	if (!p->filevol_window || p->filevol_ranges == NULL || p->filevol_range_count == 0 || lun != p->filevol_lun ||
+	    blocks == 0) {
+		return false;
+	}
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+		if (p->filevol_ranges[mid].first <= lba) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	if (lo == 0) {
+		return false;
+	}
+	const struct hc_write_range *r = &p->filevol_ranges[lo - 1];
+	return lba - r->first < r->blocks && blocks <= r->blocks - (lba - r->first);
+}
+
 static const char *
 hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool any_command_type)
 {
@@ -141,9 +174,6 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 
 	if (dd == UTRD_DD_MASK) {
 		return "data direction 3";
-	}
-	if (p->ro && (dd == UTRD_DD_OUT || (type == UPIU_COMMAND && (flags & UPIU_FLAG_WRITE)))) {
-		return "data to the device, and everything is read only (ufs_native_ro=1, or no write asked for)";
 	}
 	if (!any_command_type && (dw0 & UTRD_CT_MASK) != UTRD_CT_UFS) {
 		return "not a UFS storage command type";
@@ -210,11 +240,15 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	case 0x8a: {    /* WRITE(16) */
 		uint64_t lba = cdb[0] == 0x2a ? be32(cdb + 2) : be64(cdb + 2);
 		uint64_t blocks = cdb[0] == 0x2a ? ((uint64_t)cdb[7] << 8 | cdb[8]) : be32(cdb + 10);
+		bool filevol = hc_filevol_contains(p, lun, lba, blocks);
 
-		if (!p->window) {
+		if (p->force_ro || (p->ro && !filevol)) {
+			return "data to the device, and everything is read only (ufs_native_ro=1, or no write asked for)";
+		}
+		if (!p->window && !filevol) {
 			return "a write, and no window is open";
 		}
-		if (lun != p->w_lun) {
+		if (p->window && lun != p->w_lun) {
 			return "a write to a logical unit other than the window's";
 		}
 		if (dd != UTRD_DD_OUT || (flags & UPIU_FLAG_WRITE) == 0 || (flags & UPIU_FLAG_READ)) {
@@ -226,16 +260,20 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 		if (blocks == 0 || expected != blocks * BLOCK) {
 			return "a write whose length is not what the UPIU expects";
 		}
-		if (lba < p->w_first || lba - p->w_first >= p->w_blocks || blocks > p->w_blocks - (lba - p->w_first)) {
+		if (p->window && (lba < p->w_first || lba - p->w_first >= p->w_blocks ||
+		    blocks > p->w_blocks - (lba - p->w_first))) {
 			return "a write outside the window";
+		}
+		if (p->filevol_window && !filevol && (!p->window || lun == p->filevol_lun)) {
+			return "a write outside the file-volume extents";
 		}
 		return hc_protected(p, lun, lba, blocks);
 	}
 	case 0x35:      /* SYNCHRONIZE CACHE(10) */
-		if (!p->window || lun != p->w_lun) {
+		if ((!p->window || lun != p->w_lun) && (!p->filevol_window || lun != p->filevol_lun)) {
 			return "SYNCHRONIZE CACHE outside the window's unit";
 		}
-		if (p->ro || (p->deny_luns & (1u << lun))) {
+		if (p->force_ro || (p->ro && !p->filevol_window) || (p->deny_luns & (1u << lun))) {
 			return "SYNCHRONIZE CACHE, and nothing is written (read only, or a unit never written)";
 		}
 		return dd == UTRD_DD_NONE && flags == 0 && expected == 0 ? NULL : "SYNCHRONIZE CACHE with data";

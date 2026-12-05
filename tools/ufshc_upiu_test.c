@@ -51,7 +51,12 @@ static const struct hc_deny fences[] = {
 	{ .lun = 0, .first = UINT64_MAX - 9, .blocks = 10, .what = "protected: the last ten blocks" },
 };
 
-enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_COUNT };
+static const struct hc_write_range filevol_ranges[] = {
+	{ .first = 4000, .blocks = 4 },
+	{ .first = 6000, .blocks = 8 },
+};
+
+enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_FILEVOL, P_FILEVOL_FORCE_RO, P_COUNT };
 
 static struct hc_policy pol[P_COUNT] = {
 	[P_SHARED] = { .read_luns = 1 },
@@ -65,9 +70,14 @@ static struct hc_policy pol[P_COUNT] = {
 	/* a window that ends at the very top of the block space, with the last ten blocks fenced */
 	[P_TOP] = { .read_luns = 1, .control = true, .window = true, .w_lun = 0, .w_first = UINT64_MAX - 999,
 		    .w_blocks = 1000, .deny = fences, .ndeny = 3 },
+	[P_FILEVOL] = { .read_luns = 1, .control = true, .ro = true, .filevol_window = true, .filevol_lun = 0,
+			.filevol_ranges = filevol_ranges, .filevol_range_count = 2 },
+	[P_FILEVOL_FORCE_RO] = { .read_luns = 1, .control = true, .ro = true, .force_ro = true,
+			  .filevol_window = true, .filevol_lun = 0, .filevol_ranges = filevol_ranges, .filevol_range_count = 2 },
 };
 
-static const char *const pol_name[P_COUNT] = { "shared", "own", "enabling", "fenced", "read only", "denied unit", "top" };
+static const char *const pol_name[P_COUNT] = { "shared", "own", "enabling", "fenced", "read only", "denied unit", "top",
+	"filevol extents", "filevol forced read only" };
 
 /* ---- what a command says, read here independently of the header ---- */
 
@@ -86,12 +96,29 @@ rd_be(const uint8_t *p, int n)
 static bool
 write_allowed(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
 {
-	if (p->ro || !p->window || lun != p->w_lun || lun >= UFSHC_LUNS || (p->deny_luns & (1u << lun)) || blocks == 0) {
+	bool filevol = false;
+	if (p->filevol_window && lun == p->filevol_lun && blocks != 0) {
+		unsigned __int128 end = (unsigned __int128)lba + blocks;
+		for (uint32_t i = 0; i < p->filevol_range_count; i++) {
+			unsigned __int128 range_end = (unsigned __int128)p->filevol_ranges[i].first + p->filevol_ranges[i].blocks;
+			if (lba >= p->filevol_ranges[i].first && end <= range_end) {
+				filevol = true;
+				break;
+			}
+		}
+	}
+	if (p->force_ro || (p->ro && !filevol) || (!p->window && !filevol) ||
+	    (p->window && lun != p->w_lun) || lun >= UFSHC_LUNS || (p->deny_luns & (1u << lun)) || blocks == 0) {
 		return false;
 	}
-	/* in the window, worked out in 128 bits so that nothing wraps */
-	unsigned __int128 end = (unsigned __int128)lba + blocks, w_end = (unsigned __int128)p->w_first + p->w_blocks;
-	if (lba < p->w_first || end > w_end) {
+	if (p->window) {
+		/* in the window, worked out in 128 bits so that nothing wraps */
+		unsigned __int128 end = (unsigned __int128)lba + blocks, w_end = (unsigned __int128)p->w_first + p->w_blocks;
+		if (lba < p->w_first || end > w_end) {
+			return false;
+		}
+	}
+	if (p->filevol_window && !filevol && (!p->window || lun == p->filevol_lun)) {
 		return false;
 	}
 	for (uint32_t i = 0; i < p->ndeny; i++) {
@@ -248,6 +275,25 @@ test_by_hand(void)
 	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_RO), "read only: SYNCHRONIZE CACHE");
 	cmd(u, UPIU_COMMAND, 0, 2, 0, sync10, sizeof(sync10));
 	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_DENIED_UNIT), "a unit never written: SYNCHRONIZE CACHE");
+	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, BLOCK, write10, sizeof(write10));
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: write first block in extent despite SoC read-only policy");
+	u[20] = 0x0f; u[21] = 0xa3; /* LBA 4003, last block in first extent */
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: write last block in extent");
+	u[21] = 0xa4; /* LBA 4004, just outside */
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: refuse first block after extent");
+	u[21] = 0xa2; u[23] = 0; u[24] = 2; /* LBA 4002, two blocks: crosses extent end */
+	u[15] = 0; u[14] = 0; u[13] = 0x20; u[12] = 0; /* 8192 expected bytes */
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: refuse write crossing extent end");
+	u[20] = 0; u[21] = 0; u[23] = 0; u[24] = 1; /* LBA 0 */
+	u[15] = 0; u[14] = 0; u[13] = 0x10; u[12] = 0; /* restore one-block data length */
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: refuse GPT block");
+	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 1, BLOCK, write10, sizeof(write10));
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL), "filevol: refuse another LUN");
+	cmd(u, UPIU_COMMAND, 0, 0, 0, sync10, sizeof(sync10));
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_FILEVOL), "filevol: allow SYNCHRONIZE CACHE");
+	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, BLOCK, write10, sizeof(write10));
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL_FORCE_RO), "filevol: explicit read-only latch blocks an in-range WRITE");
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_FILEVOL_FORCE_RO), "filevol: explicit read-only latch blocks cache sync");
 	const uint8_t *const never[] = { unmap, format, wbuf, sec_out, vendor, sai_other };
 	for (int p = 0; p < P_COUNT; p++) {
 		for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
@@ -283,11 +329,12 @@ static void
 test_windows(void)
 {
 	struct hc_cmd c;
-	static const int ps[] = { P_OWN, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_SHARED };
+	static const int ps[] = { P_OWN, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_SHARED, P_FILEVOL, P_FILEVOL_FORCE_RO };
 
 	for (unsigned k = 0; k < sizeof(ps) / sizeof(ps[0]); k++) {
 		const struct hc_policy *p = &pol[ps[k]];
-		uint64_t centres[] = { p->w_first, p->w_first + p->w_blocks, 0, 5000, 5010, UINT64_MAX - 9, UINT64_MAX };
+		uint64_t centres[] = { p->w_first, p->w_first + p->w_blocks, 0, 4000, 4004, 6000, 6008, 5000, 5010,
+		    UINT64_MAX - 9, UINT64_MAX };
 		for (unsigned ci = 0; ci < sizeof(centres) / sizeof(centres[0]); ci++) {
 			for (int64_t d = -20; d <= 20; d++) {
 				uint64_t lba = centres[ci] + (uint64_t)d;

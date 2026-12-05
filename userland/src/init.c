@@ -16,6 +16,7 @@
  */
 #include "mini.h"
 #include "scion_bootline.h"
+#include <stdbool.h>
 
 #define PATTERN_SIZE    300000
 #define RB_HALT         0x08
@@ -260,7 +261,7 @@ flash_root(const char *dev)
 
 /*
  * system_apfs=DEV: the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
- * only -- the Galaxy S9's: its 4 GB have no room for 2.5 GB of RAM disk beside iOS, so the installer writes the image to
+ * only unless this is the explicitly writable filevol -- the Galaxy S9's: its 4 GB have no room for 2.5 GB of RAM disk beside iOS, so the installer writes the image to
  * a partition of the flash, which the kernel reads through the loader (ufs=2). The kernel has started off this image
  * alone (build.sh ALONE=1, md0): the system image is mounted on /flash and becomes the root, and this image goes to
  * its /redwood, where stage0 mounts it in a RAM boot. From there on the boot is a RAM boot's.
@@ -269,15 +270,21 @@ static void
 system_root(const char *dev)
 {
 	char devpath[96];
+	bool filevol = strcmp(dev, "filevol") == 0;
+	const char *ro_arg;
+	bool writable;
 	int ok;
 
-	printf("\n-- the system image on /dev/%s as the root --\n", dev);
 	strcpy(devpath, join("/dev/", dev, ""));
-	ok = mount("apfs", "/flash", MNT_RDONLY, devpath) == 0;
+	ro_arg = filevol ? boot_arg("ufs_native_ro") : NULL;
+	writable = filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0;
+	printf("\n-- the system image on %s as the root --\n", devpath);
+	ok = mount("apfs", "/flash", writable ? 0 : MNT_RDONLY, devpath) == 0;
 	if (!ok) {
 		printf("  mount %s: %s\n", devpath, strerror(errno));
 	}
-	check(ok, "mount the system image read only");
+	check(ok, writable ? "mount the file-backed system image read-write within its mapped extents" :
+	    "mount the system image read only");
 	if (!ok) {
 		return;
 	}
