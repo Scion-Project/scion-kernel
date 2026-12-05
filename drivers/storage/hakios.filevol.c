@@ -261,7 +261,7 @@ fv_digest_manifest(uint64_t file_size, uint32_t lba_size, uint64_t part_start, u
 {
 	SHA256_CTX ctx;
 	uint8_t got[SHA256_DIGEST_LENGTH];
-	char line[128];
+	char line[256];
 
 	SHA256_Init(&ctx);
 	fv_hash_add(&ctx, "{\"extents\":[");
@@ -269,15 +269,21 @@ fv_digest_manifest(uint64_t file_size, uint32_t lba_size, uint64_t part_start, u
 		if (i != 0) {
 			fv_hash_add(&ctx, ",");
 		}
-		snprintf(line, sizeof(line), "{\"blocks\":%llu,\"file_lba\":%llu,\"lba\":%llu}",
+		int n = snprintf(line, sizeof(line), "{\"blocks\":%llu,\"file_lba\":%llu,\"lba\":%llu}",
 		    (unsigned long long)extents[i].blocks, (unsigned long long)extents[i].file_lba,
 		    (unsigned long long)extents[i].lba);
+		if (n < 0 || (size_t)n >= sizeof(line)) {
+			return EOVERFLOW;
+		}
 		fv_hash_add(&ctx, line);
 	}
-	snprintf(line, sizeof(line), "],\"file_size\":%llu,\"format\":\"%s\",\"lba_size\":%u,"
+	int n = snprintf(line, sizeof(line), "],\"file_size\":%llu,\"format\":\"%s\",\"lba_size\":%u,"
 	    "\"partition_blocks\":%llu,\"partition_name\":\"%s\",\"partition_start_lba\":%llu}",
 	    (unsigned long long)file_size, FV_MANIFEST_FORMAT, lba_size, (unsigned long long)part_blocks,
 	    FV_PARTITION_NAME, (unsigned long long)part_start);
+	if (n < 0 || (size_t)n >= sizeof(line)) {
+		return EOVERFLOW;
+	}
 	fv_hash_add(&ctx, line);
 	SHA256_Final(got, &ctx);
 	return memcmp(got, expected, sizeof(got)) == 0 ? 0 : EBADMSG;
