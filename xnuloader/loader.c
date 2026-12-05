@@ -79,6 +79,9 @@ struct boot_args {
 };
 
 #define MH_MAGIC_64      0xFEEDFACFu
+#define MH_EXECUTE       0x2u
+#define CPU_TYPE_ARM64   0x0100000cu
+#define VM_PROT_EXECUTE  0x4u
 #define LC_SEGMENT_64    0x19
 #define LC_UNIXTHREAD    0x5
 
@@ -1221,8 +1224,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	const uint8_t *kernel = pi.kernel;
 	const struct mach_header_64 *mh = (const struct mach_header_64 *)kernel;
-	if (pi.kernel_size < sizeof(*mh) || mh->magic != MH_MAGIC_64) {
-		print("kernel is not a 64-bit Mach-O\n");
+	if (pi.kernel_size < sizeof(*mh) || mh->magic != MH_MAGIC_64 ||
+	    mh->cputype != CPU_TYPE_ARM64 || mh->filetype != MH_EXECUTE) {
+		print("kernel is not an executable arm64 64-bit Mach-O\n");
 		return 0;
 	}
 	/* the load commands must lie inside the kernel entry, or the walk below reads whatever follows it */
@@ -1233,6 +1237,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 
 	/* --- kernel extent -------------------------------------------------- */
 	uint64_t vm_lo = ~0ULL, vm_hi = 0, entry_va = 0;
+	uint32_t thread_commands = 0;
 	const struct load_command *lc = (const struct load_command *)(mh + 1);
 	for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const uint8_t *)lc + lc->cmdsize)) {
 		/*
@@ -1271,15 +1276,32 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			if (sg->vmaddr + sg->vmsize > vm_hi) {
 				vm_hi = sg->vmaddr + sg->vmsize;
 			}
-		} else if (lc->cmd == LC_UNIXTHREAD && lc->cmdsize >= 16 + 33 * 8) {
-			/* cmd, cmdsize, flavor, count, x0..x28, fp, lr, sp, pc (a command too short to hold pc gives no entry) */
+		} else if (lc->cmd == LC_UNIXTHREAD) {
+			const uint32_t *thread = (const uint32_t *)((const uint8_t *)lc + 8);
+			if (lc->cmdsize < 16 + 33 * 8 || thread_commands++ != 0 || thread[1] < 33) {
+				print("kernel: malformed or duplicate ARM64 UNIXTHREAD command\n");
+				return 0;
+			}
+			/* ARM_THREAD_STATE64: x0..x28, fp, lr, sp, pc. */
 			entry_va = ((const uint64_t *)((const uint8_t *)lc + 16))[32];
 		}
 	}
+	int entry_executable = 0;
+	lc = (const struct load_command *)(mh + 1);
+	for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const uint8_t *)lc + lc->cmdsize)) {
+		if (lc->cmd == LC_SEGMENT_64) {
+			const struct segment_command_64 *sg = (const void *)lc;
+			if ((sg->initprot & VM_PROT_EXECUTE) != 0 && entry_va >= sg->vmaddr &&
+			    entry_va - sg->vmaddr < sg->vmsize) {
+				entry_executable = 1;
+				break;
+			}
+		}
+	}
 	print("kernel va %x..%x entry %x\n", vm_lo, vm_hi, entry_va);
-	/* (a kernel that reaches more than the largest window past the virtual base is no kernel of this loader's) */
-	if (vm_lo < KERNEL_VIRT_BASE + KERNEL_LINK_OFFSET || entry_va == 0 || vm_hi < vm_lo ||
-	    vm_hi - KERNEL_VIRT_BASE > MAX_MEM_SIZE) {
+	/* The entry must be inside an executable segment, not merely somewhere in the mapped window. */
+	if (vm_lo == ~0ULL || vm_lo < KERNEL_VIRT_BASE + KERNEL_LINK_OFFSET || thread_commands != 1 ||
+	    entry_va == 0 || !entry_executable || vm_hi < vm_lo || vm_hi - KERNEL_VIRT_BASE > MAX_MEM_SIZE) {
 		print("unexpected kernel layout\n");
 		return 0;
 	}
