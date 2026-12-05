@@ -518,12 +518,12 @@ static void
 fv_qemu_write_test(void)
 {
 	char soc[32];
-	uint8_t pattern[FV_LBA_SIZE], back[FV_LBA_SIZE];
-	uint64_t part_start, part_blocks, outside;
+	uint8_t *buffers, *pattern, *original, *back;
+	uint64_t part_start, part_blocks, outside, test_offset;
 	uint32_t block_size, requested = 0;
 	int error;
 
-	/* filevol_qemu_test=1: on lga-qemu, verify one mapped 4 KiB write and an unmapped-block refusal. */
+	/* filevol_qemu_test=1: on lga-qemu, verify a mapped write, restore it, then refuse an unmapped block. */
 	if (!PE_parse_boot_argn("filevol_qemu_test", &requested, sizeof(requested)) || requested != 1) {
 		return;
 	}
@@ -532,18 +532,47 @@ fv_qemu_write_test(void)
 		printf("FILEVOL-QEMU-TEST: refused; requires lga-qemu and the explicit writable filevol mode\n");
 		return;
 	}
-	for (uint32_t i = 0; i < sizeof(pattern); i++) {
+	if (fv_file_size < FV_LBA_SIZE) {
+		printf("FILEVOL-QEMU-TEST: FAILED file is smaller than one logical block\n");
+		return;
+	}
+	buffers = kalloc_data(3 * FV_LBA_SIZE, Z_WAITOK);
+	if (buffers == NULL) {
+		printf("FILEVOL-QEMU-TEST: FAILED to allocate test buffers\n");
+		return;
+	}
+	pattern = buffers;
+	original = buffers + FV_LBA_SIZE;
+	back = buffers + 2 * FV_LBA_SIZE;
+	for (uint32_t i = 0; i < FV_LBA_SIZE; i++) {
 		pattern[i] = (uint8_t)(i * 7 + 3);
 	}
 	memcpy(pattern, "SCION-FILEVOL-QEMU-TEST", 23);
-	error = fv_write(0, pattern, sizeof(pattern));
+	/* Use the final APFS slack block, not its superblock; restore it before APFS is mounted. */
+	test_offset = fv_file_size - FV_LBA_SIZE;
+	error = fv_read(test_offset, original, FV_LBA_SIZE);
 	if (error == 0) {
-		error = fv_read(0, back, sizeof(back));
+		error = fv_write(test_offset, pattern, FV_LBA_SIZE);
 	}
-	if (error != 0 || memcmp(pattern, back, sizeof(pattern)) != 0) {
+	if (error == 0) {
+		error = fv_read(test_offset, back, FV_LBA_SIZE);
+	}
+	if (error != 0 || memcmp(pattern, back, FV_LBA_SIZE) != 0) {
 		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\n", error);
+		kfree_data(buffers, 3 * FV_LBA_SIZE);
 		return;
 	}
+	/* The probe must leave the APFS image byte-for-byte as it was before the test. */
+	error = fv_write(test_offset, original, FV_LBA_SIZE);
+	if (error == 0) {
+		error = fv_read(test_offset, back, FV_LBA_SIZE);
+	}
+	if (error != 0 || memcmp(original, back, FV_LBA_SIZE) != 0) {
+		printf("FILEVOL-QEMU-TEST: FAILED to restore the APFS slack block (%d)\n", error);
+		kfree_data(buffers, 3 * FV_LBA_SIZE);
+		return;
+	}
+	kfree_data(buffers, 3 * FV_LBA_SIZE);
 	if (hakios_ufs_partition_info(FV_PARTITION_NAME, &part_start, &part_blocks, &block_size) != 0 ||
 	    block_size != FV_LBA_SIZE || part_start > ~0ULL - part_blocks) {
 		printf("FILEVOL-QEMU-TEST: FAILED to recheck userdata bounds\n");
@@ -567,7 +596,7 @@ fv_qemu_write_test(void)
 		printf("FILEVOL-QEMU-TEST: FAILED unmapped block policy result %d (expected EPERM)\n", error);
 		return;
 	}
-	printf("FILEVOL-QEMU-TEST: PASS in-range write/read-back and unmapped LBA %llu refused before issue\n",
+	printf("FILEVOL-QEMU-TEST: PASS in-range write/read-back, restore, and unmapped LBA %llu refused before issue\n",
 	    (unsigned long long)outside);
 }
 
