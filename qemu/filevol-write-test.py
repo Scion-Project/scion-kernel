@@ -97,15 +97,22 @@ def run_qemu():
     })
     cmd = ["bash", str(TOP / "socs" / "lga" / "shim" / "qemu-test.sh"), "30",
            "cpus=8", "bootcpu=2", "hello_wait=90", "ufs_native=4", "ufs_native_soc=lga-qemu",
-           "ufs_native_ro=0", "ufs_native_step=4", "system_apfs=filevol", "filevol_qemu_test=1"]
+           "ufs_native_ro=0", "ufs_native_step=5", "system_apfs=filevol", "filevol_qemu_test=1"]
     with LOG.open("wb") as out:
         subprocess.run(cmd, cwd=TOP, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
     log = LOG.read_text(errors="replace")
-    if "FILEVOL-QEMU-TEST: PASS in-range write/read-back" not in log:
+    required = (
+        "ufs: own: lga-qemu: step 5 of 5",
+        "filevol: /dev/filevol is writable within mapped extents",
+        "FILEVOL-QEMU-TEST: PASS in-range write/read-back",
+    )
+    missing = [marker for marker in required if marker not in log]
+    if missing or "no usable userdata GPT partition" in log:
+        print("filevol-write-test: missing required kernel evidence: " + repr(missing), file=sys.stderr)
         print("filevol-write-test: QEMU guest log (last 240 lines):", file=sys.stderr)
         for line in log.splitlines()[-240:]:
             print(line, file=sys.stderr)
-        raise SystemExit("filevol-write-test: kernel did not report a passing extent-confined write test; see " + str(LOG))
+        raise SystemExit("filevol-write-test: full GPT-backed writable filevol validation did not pass; see " + str(LOG))
 
 
 def verify_disk():
