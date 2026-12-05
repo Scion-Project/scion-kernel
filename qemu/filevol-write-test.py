@@ -102,6 +102,9 @@ def run_qemu():
         subprocess.run(cmd, cwd=TOP, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
     log = LOG.read_text(errors="replace")
     if "FILEVOL-QEMU-TEST: PASS in-range write/read-back" not in log:
+        print("filevol-write-test: QEMU guest log (last 240 lines):", file=sys.stderr)
+        for line in log.splitlines()[-240:]:
+            print(line, file=sys.stderr)
         raise SystemExit("filevol-write-test: kernel did not report a passing extent-confined write test; see " + str(LOG))
 
 
