@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: MIT-0
 """Synthetic, no-device tests for tools/filevol-extents.py."""
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
 PATH = Path(__file__).with_name("filevol-extents.py")
 spec = importlib.util.spec_from_file_location("filevol_extents", PATH)
@@ -60,7 +64,26 @@ def run():
         assert len(paginated["extents"]) == 2
     finally:
         module._fiemap = original
-    print("filevol-extents-test: 7 synthetic safety cases passed")
+
+    # The kernel can obtain this structured manifest from the already-loaded RAM APFS image,
+    # so it does not need a long/truncated boot argument or a loader ABI extension.
+    root = PATH.parents[1]
+    with tempfile.TemporaryDirectory(prefix="filevol-payload-") as temp:
+        temp = Path(temp)
+        ramroot = temp / "ramroot"
+        (ramroot / "share").mkdir(parents=True)
+        manifest = {"format": "scion-filevol-extents-v1", "lba_size": 4096,
+                    "file_size": 4096, "partition_start_lba": 100, "partition_blocks": 100,
+                    "extents": [{"file_lba": 0, "lba": 101, "blocks": 1}], "sha256": "0" * 64}
+        expected = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+        (ramroot / "share" / "system-extents.json").write_bytes(expected)
+        image = temp / "root.apfs"
+        subprocess.run([sys.executable, str(root / "tools/apfs/mkapfs.py"), "-o", str(image),
+                        "redwood=" + str(ramroot)], check=True, capture_output=True)
+        got = subprocess.run([sys.executable, str(root / "tools/apfs/apfs.py"), "cat", str(image),
+                              "/share/system-extents.json"], check=True, capture_output=True).stdout
+        assert got == expected
+    print("filevol-extents-test: 8 synthetic safety and RAM-payload cases passed")
 
 
 if __name__ == "__main__":

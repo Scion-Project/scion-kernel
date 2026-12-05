@@ -47,8 +47,11 @@ without flashing or erasing any partition. This note is the implementation brief
    unmounted (for example from a RAM-booted recovery environment), emit absolute UFS LU
    LBAs plus a SHA-256 of the canonical map. Linux documents that using FIEMAP locations
    to access a file while its filesystem is mounted is undefined. The exporter only reads
-   FIEMAP metadata; it never opens the raw block device. Structured XNUP embedding and the
-   kernel handoff for this map remain required before the driver can consume it.
+   FIEMAP metadata; it never opens the raw block device. `FILEVOL_EXTENTS=FILE
+   userland/build.sh` embeds the JSON as `/share/system-extents.json` in `root.apfs`, which
+   the loader carries as the secondary RAM disk (`md1`). The existing `hakios_image_file()`
+   reader can fetch this before root mount; the kernel-side schema parser and device
+   initialization are still required.
 5. QEMU validation first: `qemu/` gains a case that attaches a synthetic LU, passes a
    synthetic extent list, mounts the APFS container from the file volume read-write,
    writes inside it, verifies the write landed only within extents, and that an
