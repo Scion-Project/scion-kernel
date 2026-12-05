@@ -566,10 +566,10 @@ fv_qemu_write_test(void)
 				restore = fv_read(test_offset, back, FV_LBA_SIZE);
 			}
 			if (restore != 0 || memcmp(original, back, FV_LBA_SIZE) != 0) {
-				printf("FILEVOL-QEMU-TEST: FAILED to restore APFS slack block after write error (%d)\\n", restore);
+				printf("FILEVOL-QEMU-TEST: FAILED to restore APFS slack block after write error (%d)\n", restore);
 			}
 		}
-		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\\n", error);
+		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\n", error);
 		kfree_data(buffers, 3 * FV_LBA_SIZE);
 		return;
 	}
