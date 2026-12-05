@@ -521,6 +521,7 @@ fv_qemu_write_test(void)
 	uint8_t *buffers, *pattern, *original, *back;
 	uint64_t part_start, part_blocks, outside, test_offset;
 	uint32_t block_size, requested = 0;
+	bool write_attempted = false;
 	int error;
 
 	/* filevol_qemu_test=1: on lga-qemu, verify a mapped write, restore it, then refuse an unmapped block. */
