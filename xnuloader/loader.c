@@ -726,6 +726,14 @@ parse_number_checked(const char *c, unsigned base, uint64_t *out)
 	return 1;
 }
 
+/* Return the declared payload-entry area only when its header size is safe. */
+static uint64_t
+payload_walk_size(uint32_t size)
+{
+	const uint64_t max = PAYLOAD_MAX_SIZE - 0x100000ULL - sizeof(struct payload_header);
+	return (size >= sizeof(struct payload_entry) && size <= max) ? size : 0;
+}
+
 static int
 parse_payload(struct payload_info *pi, int verbose)
 {
@@ -784,7 +792,7 @@ parse_payload(struct payload_info *pi, int verbose)
 			return 0;
 		}
 		padded = ((uint64_t)e->size + 15ULL) & ~15ULL;
-		if (padded > (uint64_t)(pend - text)) {
+		if (padded > (uint64_t)(pend - (const uint8_t *)text)) {
 			print("payload entry '%s' exceeds the payload boundary\n", e->name);
 			return 0;
 		}
@@ -851,7 +859,7 @@ parse_payload(struct payload_info *pi, int verbose)
 			pi->usb_mode = 1;
 		}
 #undef PAYLOAD_ONCE
-		p = text + padded;
+		p = (const uint8_t *)text + padded;
 	}
 	if (!terminated) {
 		print("payload has no complete terminator entry\n");
@@ -2495,7 +2503,7 @@ payload_move(void)
 	const struct payload_header *ph = (const struct payload_header *)PAYLOAD_BASE;
 	uint64_t home = 0, bytes;
 
-	if (PLAT->payload_home != 0 && ph->magic == PAYLOAD_MAGIC) {
+	if (PLAT->payload_home != 0 && ph->magic == PAYLOAD_MAGIC && payload_walk_size(ph->size) != 0) {
 		bytes = (sizeof(*ph) + payload_walk_size(ph->size) + 15) & ~15ULL;
 		for (int i = 0; i < 4 && home == 0; i++) {
 			uint64_t at = PLAT->payload_home + (uint64_t)i * PAYLOAD_MAX_SIZE;
