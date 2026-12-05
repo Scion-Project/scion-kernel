@@ -14,6 +14,7 @@ UFS_POLICY = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc_upiu.h"
 UFS_GLUE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufs.c"
 FILEVOL = ROOT / "drivers" / "storage" / "hakios.filevol.c"
 USER_INIT = ROOT / "userland" / "src" / "init.c"
+FILEVOL_QEMU_TEST = ROOT / "qemu" / "filevol-write-test.py"
 
 
 def run(args, *, success=True, contains=None):
@@ -74,6 +75,7 @@ def main():
         glue = UFS_GLUE.read_text(encoding="utf-8")
         filevol = FILEVOL.read_text(encoding="utf-8")
         user_init = USER_INIT.read_text(encoding="utf-8")
+        qemu_test = FILEVOL_QEMU_TEST.read_text(encoding="utf-8")
         required = {
             "extent containment check": "hc_filevol_contains(p, lun, lba, blocks)",
             "read-only latch": "p->force_ro || (p->ro && !filevol)",
@@ -106,6 +108,18 @@ def main():
                 raise SystemExit("frankel-audit-test: missing filevol device gate %r" % snippet)
         if 'filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0' not in user_init:
             raise SystemExit("frankel-audit-test: userland does not require the explicit filevol write mode")
+        for snippet in (
+                'strcmp(soc, "lga-qemu") != 0',
+                'PE_parse_boot_argn("filevol_qemu_test"',
+                'hakios_ufs_filevol_test_refusal(outside)',
+                'error != EPERM'):
+            if snippet not in filevol:
+                raise SystemExit("frankel-audit-test: missing QEMU-only filevol test gate %r" % snippet)
+        if '"ufs_native_ro=0"' not in qemu_test or '"system_apfs=filevol"' not in qemu_test or \
+                '"ufs_native_soc=lga-qemu"' not in qemu_test:
+            raise SystemExit("frankel-audit-test: QEMU test does not opt into only the synthetic filevol path")
+        if "if not start <= i < end" not in qemu_test or "if not changed" not in qemu_test:
+            raise SystemExit("frankel-audit-test: QEMU test does not compare all bytes outside the file extent")
 
         # A source change that removes the LGA driver's read-only declaration must fail too.
         source = UFS_SOURCE.read_text(encoding="utf-8")

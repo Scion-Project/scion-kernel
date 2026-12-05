@@ -97,8 +97,8 @@ static bool
 write_allowed(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
 {
 	bool filevol = false;
+	unsigned __int128 end = (unsigned __int128)lba + blocks;
 	if (p->filevol_window && lun == p->filevol_lun && blocks != 0) {
-		unsigned __int128 end = (unsigned __int128)lba + blocks;
 		for (uint32_t i = 0; i < p->filevol_range_count; i++) {
 			unsigned __int128 range_end = (unsigned __int128)p->filevol_ranges[i].first + p->filevol_ranges[i].blocks;
 			if (lba >= p->filevol_ranges[i].first && end <= range_end) {
@@ -113,7 +113,7 @@ write_allowed(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blo
 	}
 	if (p->window) {
 		/* in the window, worked out in 128 bits so that nothing wraps */
-		unsigned __int128 end = (unsigned __int128)lba + blocks, w_end = (unsigned __int128)p->w_first + p->w_blocks;
+		unsigned __int128 w_end = (unsigned __int128)p->w_first + p->w_blocks;
 		if (lba < p->w_first || end > w_end) {
 			return false;
 		}

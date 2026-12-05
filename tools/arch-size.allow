@@ -44,7 +44,7 @@ drivers/soc/exynos/hakios.exynos_acpm.c                    881
 drivers/soc/exynos/hakios.exynos_m3.c                      907
 drivers/soc/exynos/hakios.exynos_tee.c                    1232
 drivers/storage/hakios.apfs_check.c                       1872
-drivers/storage/ufs/hakios.ufs.c                          3882  # +94 lines: filevol admission/write uses private GPT and writer state; split after QEMU validation
+drivers/storage/ufs/hakios.ufs.c                          3894  # +106 lines: filevol admission/write and QEMU policy probe share private GPT/writer state; split after QEMU validation
 drivers/storage/ufs/hakios.ufshc.c                        3796  # +55 lines: extent whitelist must share the controller's private policy and lock
 drivers/storage/ufs/hakios.ufshc.lga.h                     817
 drivers/usb/hakios.dwc3.c                                 2302  # +4: hakios_usb_gadget_host() for the charger guard (a computer on the link)

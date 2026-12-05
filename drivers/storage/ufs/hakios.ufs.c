@@ -1568,6 +1568,16 @@ hakios_ufs_filevol_writable(void)
 	return ufs_filevol_write_ready;
 }
 
+int
+hakios_ufs_filevol_test_refusal(uint64_t lba)
+{
+	if (!ufs_filevol_write_ready || ufs_filevol_part < 0 || lba < ufs_page->part[ufs_filevol_part].start_lba ||
+	    lba - ufs_page->part[ufs_filevol_part].start_lba >= ufs_page->part[ufs_filevol_part].blocks) {
+		return EINVAL;
+	}
+	return ufshc_selftest_refusal(ufs_lun[ufs_filevol_part], lba);
+}
+
 /* Write one aligned request, flush it, and compare it with a controller read-back. */
 int
 hakios_ufs_write_filevol(uint64_t offset, const uint8_t *src, uint64_t len)

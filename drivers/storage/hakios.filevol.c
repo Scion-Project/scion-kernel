@@ -61,6 +61,7 @@ extern int hakios_ufs_filevol_write_enable(const struct hc_write_range *ranges, 
 extern int hakios_ufs_write_filevol(uint64_t offset, const uint8_t *src, uint64_t len);
 extern int hakios_ufs_sync_filevol(void);
 extern bool hakios_ufs_filevol_writable(void);
+extern int hakios_ufs_filevol_test_refusal(uint64_t lba);
 
 static void
 fv_ws(struct fv_json *j)
@@ -505,6 +506,65 @@ fv_write(uint64_t offset, const uint8_t *src, uint64_t len)
 	return 0;
 }
 
+/* Explicit synthetic-QEMU probe: write one mapped block, verify it, then dry-run an
+ * otherwise valid WRITE to the first unmapped block in userdata. */
+static void
+fv_qemu_write_test(void)
+{
+	char soc[32];
+	uint8_t pattern[FV_LBA_SIZE], back[FV_LBA_SIZE];
+	uint64_t part_start, part_blocks, outside;
+	uint32_t block_size, requested = 0;
+	int error;
+
+	/* filevol_qemu_test=1: on lga-qemu, verify one mapped 4 KiB write and an unmapped-block refusal. */
+	if (!PE_parse_boot_argn("filevol_qemu_test", &requested, sizeof(requested)) || requested != 1) {
+		return;
+	}
+	if (!PE_parse_boot_arg_str("ufs_native_soc", soc, sizeof(soc)) || strcmp(soc, "lga-qemu") != 0 ||
+	    !fv_write_requested || !hakios_ufs_filevol_writable()) {
+		printf("FILEVOL-QEMU-TEST: refused; requires lga-qemu and the explicit writable filevol mode\n");
+		return;
+	}
+	for (uint32_t i = 0; i < sizeof(pattern); i++) {
+		pattern[i] = (uint8_t)(i * 7 + 3);
+	}
+	memcpy(pattern, "SCION-FILEVOL-QEMU-TEST", 23);
+	error = fv_write(0, pattern, sizeof(pattern));
+	if (error == 0) {
+		error = fv_read(0, back, sizeof(back));
+	}
+	if (error != 0 || memcmp(pattern, back, sizeof(pattern)) != 0) {
+		printf("FILEVOL-QEMU-TEST: FAILED in-range write/read-back (%d)\n", error);
+		return;
+	}
+	if (hakios_ufs_partition_info(FV_PARTITION_NAME, &part_start, &part_blocks, &block_size) != 0 ||
+	    block_size != FV_LBA_SIZE || part_start > ~0ULL - part_blocks) {
+		printf("FILEVOL-QEMU-TEST: FAILED to recheck userdata bounds\n");
+		return;
+	}
+	outside = part_start;
+	for (uint32_t i = 0; i < fv_extent_count; i++) {
+		if (outside < fv_write_ranges[i].first) {
+			break;
+		}
+		if (outside - fv_write_ranges[i].first < fv_write_ranges[i].blocks) {
+			outside = fv_write_ranges[i].first + fv_write_ranges[i].blocks;
+		}
+	}
+	if (outside < part_start || outside - part_start >= part_blocks) {
+		printf("FILEVOL-QEMU-TEST: FAILED no safe unmapped probe block\n");
+		return;
+	}
+	error = hakios_ufs_filevol_test_refusal(outside);
+	if (error != EPERM) {
+		printf("FILEVOL-QEMU-TEST: FAILED unmapped block policy result %d (expected EPERM)\n", error);
+		return;
+	}
+	printf("FILEVOL-QEMU-TEST: PASS in-range write/read-back and unmapped LBA %llu refused before issue\n",
+	    (unsigned long long)outside);
+}
+
 static void
 fv_strategy(buf_t bp)
 {
@@ -654,4 +714,5 @@ hakios_filevol_init(void)
 	printf("filevol: /dev/filevol is %s: %llu bytes, %u extents in userdata LBA %llu..%llu\n",
 	    hakios_ufs_filevol_writable() ? "writable within mapped extents" : "read only", (unsigned long long)fv_file_size, fv_extent_count, (unsigned long long)part_start,
 	    (unsigned long long)(part_start + part_blocks - 1));
+	fv_qemu_write_test();
 }
