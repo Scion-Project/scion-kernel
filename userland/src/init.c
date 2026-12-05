@@ -1888,6 +1888,16 @@ main(int argc, char **argv, char **envp)
 	}
 
 	show_system();
+	if (filevol_selftest) {
+		/* A focused end-to-end filevol boot: the root is the APFS image on UFS, not the RAM copy. */
+		test_files();
+		printf("\\n=== %d checks, %d failed ===\\n", checks, failures);
+		chmod("/dev/console", 0666);
+		run_rc(in_image("/etc/rc"));
+		printf("\\n=== filevol init: done ===\\n");
+		reboot(RB_HALT);
+		return failures != 0;
+	}
 	mount_writable();
 	restore_seed();
 	restore_var();
