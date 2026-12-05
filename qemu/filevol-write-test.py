@@ -66,7 +66,11 @@ def build_root():
     })
     # Build init from the current source, not a possibly stale prebuilt binary.
     env.pop("PREBUILT", None)
-    subprocess.run(["bash", "build.sh"], cwd=TOP / "userland", env=env, check=True)
+    result = subprocess.run(["bash", "build.sh"], cwd=TOP / "userland", env=env, check=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    sys.stdout.write(result.stdout)
+    if "not compiling, using the programs in prebuilt/userland" in result.stdout:
+        raise SystemExit("filevol-write-test: refusing to test a stale prebuilt init; the current XNU toolchain must build userland/src/init.c")
     source = TOP / "userland" / "root.apfs"
     if not source.is_file():
         raise SystemExit("filevol-write-test: userland/build.sh did not produce root.apfs")
