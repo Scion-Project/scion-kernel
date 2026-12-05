@@ -20,6 +20,7 @@ BASELINE = OUT / "ufs-lun0.before.img"
 ROOT_IMG = OUT / "root.apfs"
 MANIFEST = OUT / "system-extents.json"
 LOG = OUT / "filevol-qemu.log"
+QEMU_LOG = OUT / "run" / "filevol-qemu.log"
 BLOCK = 4096
 DISK_BLOCKS = (64 * 1024 * 1024) // BLOCK
 PART_START = 2048
@@ -137,7 +138,8 @@ def run_qemu():
            "filevol_selftest=1"]
     with LOG.open("wb") as out:
         subprocess.run(cmd, cwd=TOP, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
-    log = LOG.read_text(errors="replace")
+    log_path = QEMU_LOG if QEMU_LOG.is_file() else LOG
+    log = log_path.read_text(errors="replace")
     required = (
         "ufs: own: lga-qemu: step 5 of 5",
         "filevol: /dev/filevol is writable within mapped extents",
@@ -153,7 +155,7 @@ def run_qemu():
         print("filevol-write-test: QEMU guest log (last 260 lines):", file=sys.stderr)
         for line in log.splitlines()[-260:]:
             print(line, file=sys.stderr)
-        raise SystemExit("filevol-write-test: writable APFS root integration did not pass; see " + str(LOG))
+        raise SystemExit("filevol-write-test: writable APFS root integration did not pass; see " + str(log_path))
     if "Panicked task" in log:
         raise SystemExit("filevol-write-test: XNU panicked before the loader returned; see " + str(LOG))
 
