@@ -1278,7 +1278,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			}
 		} else if (lc->cmd == LC_UNIXTHREAD) {
 			const uint32_t *thread = (const uint32_t *)((const uint8_t *)lc + 8);
-			if (lc->cmdsize < 16 + 33 * 8 || thread_commands++ != 0 || thread[1] < 33) {
+			if (lc->cmdsize < 16 + 33 * 8 || thread_commands++ != 0 || thread[1] < 66) {
 				print("kernel: malformed or duplicate ARM64 UNIXTHREAD command\n");
 				return 0;
 			}
