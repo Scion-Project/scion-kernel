@@ -1909,7 +1909,7 @@ main(int argc, char **argv, char **envp)
 	test_devices();
 	test_time();
 
-		printf("\n=== %d checks, %d failed ===\n", checks, failures);
+	printf("\n=== %d checks, %d failed ===\n", checks, failures);
 	/* daemons that do not run as root get the console as their standard error too */
 	chmod("/dev/console", 0666);
 	configure_inject();
