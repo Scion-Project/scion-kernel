@@ -76,7 +76,7 @@ if not args.no_version:
             print('mkpayload.py: no kernel.ver (tools/kernel-version.py failed: %s)' % e, file=sys.stderr)
     if version:
         add('kernel.ver', version.encode() + b'\0')
-body += b'\\0' * PAYLOAD_ENTRY_SIZE
+body += b'\0' * PAYLOAD_ENTRY_SIZE
 if len(body) > PAYLOAD_BODY_MAX:
     raise SystemExit('mkpayload.py: payload exceeds the loader reserved area')
 open(args.output, 'wb').write(struct.pack('<II', 0x50554E58, len(body)) + body)
