@@ -33,7 +33,9 @@ filevol_test_write(void)
 	if (fd >= 0 && close(fd) != 0) {
 		good = 0;
 	}
-	if (n != (ssize_t)sizeof(payload) || memcmp(back, payload, sizeof(payload)) != 0) {
+	if (n != (ssize_t)sizeof(payload)) {
+		good = 0;
+	} else if (memcmp(back, payload, sizeof(payload)) != 0) {
 		good = 0;
 	}
 	if (created && unlink(path) != 0) {
