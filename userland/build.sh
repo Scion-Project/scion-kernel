@@ -252,7 +252,9 @@ else
 	$CC -Ilibmini -c libmini/mini.c -o obj/mini.o
 	$CC -c libmini/start.S -o obj/start.o
 	for prog in init child stage0 var_store; do
-		$CC -Ilibmini $LD -o obj/$prog.new src/$prog.c obj/mini.o obj/start.o
+		sources="src/$prog.c"
+		if [ "$prog" = init ]; then sources="$sources src/filevol_test.c src/tree_test.c"; fi
+		$CC -Ilibmini $LD -o obj/$prog.new $sources obj/mini.o obj/start.o
 		# keep the old file (and its time stamp) when nothing changed: system.apfs depends on stage0
 		cmp -s obj/$prog.new obj/$prog && rm obj/$prog.new || mv obj/$prog.new obj/$prog
 	done
