@@ -11,7 +11,7 @@ int
 filevol_test_write(void)
 {
 	static const char payload[] = "SCION-FILEVOL-APFS-WRITE-READ-UNLINK";
-	static const char path[] = "/System/Library/Caches/.scion-filevol-selftest";
+	static const char path[] = "/share/.scion-filevol-selftest";
 	char back[sizeof(payload)];
 	int fd, good = 1, created = 0;
 	ssize_t n;
