@@ -8,22 +8,15 @@
 #include "mini.h"
 
 int
-filevol_test_write(const char *base)
+filevol_test_write(void)
 {
 	static const char payload[] = "SCION-FILEVOL-APFS-WRITE-READ-UNLINK";
-	static const char suffix[] = "/share/.scion-filevol-selftest";
-	char path[256], back[sizeof(payload)];
-	size_t nbase = strlen(base);
+	static const char path[] = "/System/Library/Caches/.scion-filevol-selftest";
+	char back[sizeof(payload)];
 	int fd, good = 1, created = 0;
 	ssize_t n;
 
-	if (nbase + sizeof(suffix) > sizeof(path)) {
-		good = 0;
-	} else {
-		strcpy(path, base);
-		strcpy(path + nbase, suffix);
-	}
-	fd = good ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600) : -1;
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) {
 		good = 0;
 	} else {
