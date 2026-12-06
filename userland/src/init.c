@@ -48,7 +48,7 @@ static int flash_root_mode;
 static bool system_root_writable, filevol_selftest;
 
 static void check(int ok, const char *what);
-int filevol_test_write(const char *base);
+int filevol_test_write(void);
 int list_tree(const char *path, int depth);
 
 /* dst = a + b + c (each call's result only until the next) */
@@ -373,7 +373,7 @@ test_files(void)
 	check(open("/nonexistent", O_RDONLY, 0) < 0 && errno == 2, "missing file gives ENOENT");
 	if (system_root_writable) {
 		if (filevol_selftest) {
-			check(filevol_test_write(base), "write, read back and unlink a file through the file-backed APFS root");
+			check(filevol_test_write(), "write, read back and unlink a file through the file-backed APFS root");
 		}
 	} else {
 		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
