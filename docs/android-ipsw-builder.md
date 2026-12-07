@@ -64,3 +64,6 @@ network permission and does not upload the IPSW.
 - Fail closed on unknown build, device family, missing/duplicate members, corrupt archive, insufficient storage, or failed APFS verification.
 - Write only into the app's selected workspace and export location. Do not alter Android boot slots, partitions, or userdata outside the separately audited Scion file-volume design.
 - Keep extraction streaming and memory-bounded; the Pixel must not need the entire root filesystem resident in RAM.
+
+
+Current APFS outputs are static/read-only volumes. The kernel APFS VFS has no create/unlink transaction path; writable runtime state remains in the bounded var_store mechanism until a complete APFS write implementation exists.

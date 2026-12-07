@@ -14,7 +14,7 @@ This is the native Android application module for the Pixel 10-local IPSW workfl
 - Strict allow-list for iOS 16.5 build 20F66, iPhone10,3 / iPhone10,6 and the exact payload members used by the current recipe.
 - Synthetic JVM tests for the supported profile, unknown version/build/product, unexpected archive size and missing member.
 
-The IPSW is never uploaded. The app declares no network permission. It does not modify Android boot slots or raw partitions.
+The IPSW is never uploaded. The app declares no network permission. It does not modify Android boot slots or raw partitions. The current APFS images are static/read-only; this app milestone does not add APFS write support.
 
 ## Remaining image-builder work
 
