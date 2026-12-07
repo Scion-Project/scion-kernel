@@ -101,9 +101,9 @@ tick(thread_call_param_t a __unused, thread_call_param_t b __unused)
 }
 
 /*
- * Read the active FE0 layer-0 bank for a one-shot framebuffer inventory. Google
- * uses the same read-source selector around dc_hw_reg_dump(), restoring its
- * original value afterwards. Only the FE0 register-read mux is changed here;
+ * Read all enabled FE0/FE1 layers for a one-shot framebuffer inventory. Google
+ * uses the same read-source selectors around dc_hw_reg_dump(), restoring their
+ * original values afterwards. Only the FE0/FE1 register-read muxes are changed;
  * no plane, output, panel, clock or SMMU programming is performed.
  */
 static void
