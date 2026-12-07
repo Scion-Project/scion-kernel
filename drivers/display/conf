@@ -21,7 +21,6 @@ driver S6E3HA8
 
 driver LGA_DPU
 	file    bsd/dev/hakios.lga_dpu.c
-	file    bsd/dev/hakios.lga_fb_regs.h
 	default n
 	help    the Pixel 10's DC9x00 display path: lga_fb_dump=1 inventories all enabled FE0/FE1 planes, their framebuffer layouts
 	help    and SMMU stream IDs without reconfiguring scan-out; lga_kick=HZ starts command-mode panel frames through OUTPUT0_START
