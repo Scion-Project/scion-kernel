@@ -1767,6 +1767,8 @@ main(int argc, char **argv, char **envp)
 	if (filevol_selftest) {
 		/* A focused end-to-end filevol boot: the root is the APFS image on UFS, not the RAM copy. */
 		test_files();
+		printf("FILEVOL-APFS-TEST: %s write/read/unlink through the file-backed APFS root\\n",
+		    failures == 0 ? "PASS" : "FAIL");
 		printf("\n=== %d checks, %d failed ===\n", checks, failures);
 		chmod("/dev/console", 0666);
 		/* The APFS file volume is now root: run its rc, not through the outgoing RAM root at /redwood. */
