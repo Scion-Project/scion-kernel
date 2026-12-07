@@ -115,7 +115,7 @@ hsr_component(uint32_t argb, unsigned shift)
 static inline uint32_t
 hsr_pack(const struct hsr_surface *s, uint32_t argb)
 {
-	unsigned rs, gs, bs, as;
+	unsigned rs, gs, bs, as = 0;
 	uint32_t v;
 	(void)hsr_channel_shift(s->red_mask, &rs);
 	(void)hsr_channel_shift(s->green_mask, &gs);
@@ -133,7 +133,7 @@ hsr_pack(const struct hsr_surface *s, uint32_t argb)
 static inline uint32_t
 hsr_unpack(const struct hsr_surface *s, uint32_t pixel)
 {
-	unsigned rs, gs, bs, as;
+	unsigned rs, gs, bs, as = 0;
 	uint32_t a = 0xffu;
 	(void)hsr_channel_shift(s->red_mask, &rs);
 	(void)hsr_channel_shift(s->green_mask, &gs);
