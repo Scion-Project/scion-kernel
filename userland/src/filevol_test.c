@@ -1,17 +1,15 @@
 /*
- * End-to-end write test for the bounded APFS file volume.
+ * Read-only APFS root test for the bounded file volume.
  *
- * This runs only when init receives filevol_qemu_test=1 on a writable
- * file-backed APFS root. The kernel's UFS policy still confines writes to
- * the validated extents of the system image.
+ * The UFS file-volume device can perform extent-confined block writes when explicitly
+ * enabled, but the APFS VFS in this XNU port deliberately mounts read-only. This test
+ * verifies that a create request is refused with EROFS and never changes the APFS image.
  */
 #include "mini.h"
 
 void
 filevol_test_progress(const char *stage)
 {
-	static const char path[] = "/etc/.scion-filevol-progress";
-	int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
 	int console = open("/dev/console", O_WRONLY, 0);
 
 	if (console >= 0) {
@@ -19,68 +17,33 @@ filevol_test_progress(const char *stage)
 		(void)write(console, stage, strlen(stage));
 		close(console);
 	}
-	if (fd < 0) {
-		return;
-	}
-	(void)write(fd, stage, strlen(stage));
-	(void)fsync(fd);
-	close(fd);
-	if (strcmp(stage, "INIT:TEST_FILES_DONE\n") == 0) {
-		(void)unlink(path);
-	}
 }
 
 int
-filevol_test_write(void)
+filevol_test_readonly(void)
 {
-	static const char payload[] = "SCION-FILEVOL-APFS-WRITE-READ-UNLINK";
-	static const char path[] = "/etc/.scion-filevol-selftest";
-	char back[sizeof(payload)];
-	int fd, good = 1, created = 0, create_error = 0;
-	ssize_t n;
+	static const char path[] = "/.scion-filevol-selftest";
+	int fd, error;
 
 	filevol_test_progress("APFS_TEST:BEGIN\n");
-	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
 	if (fd < 0) {
-		create_error = errno;
-		printf("filevol-test: create %s: %s (%d)\n", path, strerror(create_error), create_error);
-		filevol_test_progress("APFS_TEST:CREATE_OPEN_FAIL\n");
-		good = 0;
-	} else {
-		filevol_test_progress("APFS_TEST:CREATE_OPEN_OK\n");
-		created = 1;
-		if (write(fd, payload, sizeof(payload)) != (ssize_t)sizeof(payload) || fsync(fd) != 0) {
-			filevol_test_progress("APFS_TEST:WRITE_FSYNC_FAIL\n");
-			good = 0;
-		} else {
-			filevol_test_progress("APFS_TEST:WRITE_FSYNC_OK\n");
+		error = errno;
+		printf("filevol-test: create %s refused: %s (%d)\n", path, strerror(error), error);
+		if (error == EROFS) {
+			filevol_test_progress("APFS_TEST:READONLY_REFUSAL\n");
+			return 1;
 		}
-		if (close(fd) != 0) {
-			good = 0;
-		}
+		filevol_test_progress("APFS_TEST:UNEXPECTED_ERRNO\n");
+		return 0;
 	}
-	filevol_test_progress("APFS_TEST:CREATE_CLOSE_DONE\n");
-	fd = good ? open(path, O_RDONLY, 0) : -1;
-	n = fd >= 0 ? read(fd, back, sizeof(back)) : -1;
-	if (fd >= 0 && close(fd) != 0) {
-		good = 0;
-	}
-	filevol_test_progress(n == (ssize_t)sizeof(payload) ? "APFS_TEST:READ_DONE\n" : "APFS_TEST:READ_FAIL\n");
-	if (n != (ssize_t)sizeof(payload)) {
-		good = 0;
-	} else if (memcmp(back, payload, sizeof(payload)) != 0) {
-		good = 0;
-	}
-	if (created && unlink(path) != 0) {
-		filevol_test_progress("APFS_TEST:UNLINK_FAIL\n");
-		good = 0;
-	} else if (created) {
-		filevol_test_progress("APFS_TEST:UNLINK_OK\n");
-	}
-	if (good) {
-		printf("FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root\n");
+	(void)close(fd);
+	if (unlink(path) != 0) {
+		printf("filevol-test: unexpected writable root; cleanup of %s failed: %s (%d)\n",
+		    path, strerror(errno), errno);
 	} else {
-		printf("FILEVOL-APFS-TEST: FAIL write/read/unlink through the file-backed APFS root\n");
+		printf("filevol-test: unexpected writable APFS root; removed %s\n", path);
 	}
-	return good;
+	filevol_test_progress("APFS_TEST:WRITE_WAS_ALLOWED\n");
+	return 0;
 }

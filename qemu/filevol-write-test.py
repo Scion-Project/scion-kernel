@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
-"""Boot a writable APFS system image stored in one bounded userdata extent on synthetic QEMU UFS."""
+"""Boot a read-only APFS system image stored in one bounded userdata extent on synthetic QEMU UFS."""
 import hashlib
 import json
 import os
@@ -150,9 +150,9 @@ def run_qemu():
         "ufs: own: lga-qemu: step 5 of 5",
         "filevol: /dev/filevol is writable within mapped extents",
         "FILEVOL-QEMU-TEST: PASS in-range write/read-back, restore, and unmapped LBA ",
-        "[ ok ] mount the file-backed system image read-write within its mapped extents",
+        "[ ok ] mount the file-backed system image read-only",
         "[ ok ] the system image is the root, this image on /redwood",
-        "FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root",
+        "FILEVOL-APFS-TEST: PASS read-only APFS root refuses create with EROFS",
         "kernel returned: log at",
     )
     missing = [marker for marker in required if marker not in log]
@@ -182,11 +182,9 @@ def verify_disk(missing):
     progress_names = [
         "INIT:ROOT_READY", "INIT:TEST_FILES_BEGIN", "TEST_FILES:BEGIN",
         "TEST_FILES:LIST_DONE", "TEST_FILES:DYLD_STAT_DONE",
-        "TEST_FILES:FILEVOL_WRITE_BEGIN", "APFS_TEST:BEGIN",
-        "APFS_TEST:CREATE_OPEN_OK", "APFS_TEST:CREATE_OPEN_FAIL",
-        "APFS_TEST:WRITE_FSYNC_OK", "APFS_TEST:WRITE_FSYNC_FAIL",
-        "APFS_TEST:CREATE_CLOSE_DONE", "APFS_TEST:READ_DONE", "APFS_TEST:READ_FAIL",
-        "APFS_TEST:UNLINK_OK", "APFS_TEST:UNLINK_FAIL", "TEST_FILES:FILEVOL_WRITE_DONE",
+        "TEST_FILES:APFS_READONLY_BEGIN", "APFS_TEST:BEGIN",
+        "APFS_TEST:READONLY_REFUSAL", "APFS_TEST:UNEXPECTED_ERRNO",
+        "APFS_TEST:WRITE_WAS_ALLOWED", "TEST_FILES:APFS_READONLY_DONE",
         "TEST_FILES:PATTERN_READ_DONE", "TEST_FILES:MMAP_DONE",
         "INIT:TEST_FILES_DONE", "INIT:BEFORE_RC", "INIT:AFTER_RC",
     ]
@@ -198,6 +196,7 @@ def verify_disk(missing):
         "final_check_summary_present": bool(re.search(r"=== \d+ checks, 0 failed ===", log)),
         "disk_size": len(after),
         "changed_bytes": changed,
+        "disk_unchanged": changed == 0,
         "changed_first_offset": first,
         "changed_last_offset": last,
         "mapped_extent_start": start,
@@ -210,11 +209,11 @@ def verify_disk(missing):
     print("filevol-write-test: diagnostic evidence: " + json.dumps(report, sort_keys=True))
     if outside:
         raise SystemExit("filevol-write-test: changed disk bytes fall outside the mapped APFS file extent")
-    if not changed:
-        raise SystemExit("filevol-write-test: QEMU changed no bytes in the mapped APFS file extent")
+    if changed:
+        raise SystemExit("filevol-write-test: read-only APFS test or UFS restore changed the synthetic disk image")
     if missing or not report["final_check_summary_present"]:
-        raise SystemExit("filevol-write-test: writable APFS root integration did not pass; see " + str(LOG))
-    print("filevol-write-test: synthetic QEMU UFS changed only within the mapped APFS file extent")
+        raise SystemExit("filevol-write-test: read-only APFS root integration did not pass; see " + str(LOG))
+    print("filevol-write-test: synthetic QEMU UFS unchanged after bounded block write/read-back/restore and read-only APFS test")
 
 
 def main():

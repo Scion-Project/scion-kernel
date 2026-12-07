@@ -45,10 +45,10 @@ in_image(const char *path)
 
 /* the root is the Darwin volume: its /sbin/launchd is Apple's, there is no launchd.darwin */
 static int flash_root_mode;
-static bool system_root_writable, filevol_selftest;
+static bool filevol_device_writable, filevol_selftest;
 
 static void check(int ok, const char *what);
-int filevol_test_write(void);
+int filevol_test_readonly(void);
 void filevol_test_progress(const char *stage);
 int list_tree(const char *path, int depth);
 
@@ -283,7 +283,7 @@ system_root(const char *dev)
 	ro_arg = filevol ? boot_arg("ufs_native_ro") : NULL;
 	writable = filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0;
 	printf("\n-- the system image on %s as the root --\n", devpath);
-	ok = mount("apfs", "/flash", writable ? 0 : MNT_RDONLY, devpath) == 0;
+	ok = mount("apfs", "/flash", MNT_RDONLY, devpath) == 0;
 	if (!ok) {
 		printf("  mount %s: %s\n", devpath, strerror(errno));
 	}
@@ -302,7 +302,7 @@ system_root(const char *dev)
 	}
 	chdir("/");
 	base = "/redwood";
-	system_root_writable = writable;
+	filevol_device_writable = writable;
 	{
 		/* filevol_qemu_test=1: write, read and unlink a file through the mounted APFS image (synthetic QEMU only). */
 		const char *arg = writable ? boot_arg("filevol_qemu_test") : NULL;
@@ -376,15 +376,13 @@ test_files(void)
 
 	check(stat("/tmp", &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR, "follow a symlink to a directory");
 	check(open("/nonexistent", O_RDONLY, 0) < 0 && errno == 2, "missing file gives ENOENT");
-	if (system_root_writable) {
-		if (filevol_selftest) {
-			if (filevol_selftest) filevol_test_progress("TEST_FILES:FILEVOL_WRITE_BEGIN\n");
-			int filevol_ok = filevol_test_write();
-			if (filevol_selftest) filevol_test_progress("TEST_FILES:FILEVOL_WRITE_DONE\n");
-			check(filevol_ok, "write, read back and unlink a file through the file-backed APFS root");
-		}
-	} else {
-		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
+	if (filevol_selftest) {
+		filevol_test_progress("TEST_FILES:APFS_READONLY_BEGIN\n");
+		int apfs_readonly_ok = filevol_test_readonly();
+		filevol_test_progress("TEST_FILES:APFS_READONLY_DONE\n");
+		check(apfs_readonly_ok, "the file-backed APFS root refuses file creation with EROFS");
+	} else if (!filevol_device_writable) {
+		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == EROFS,
 		    "creating a file gives EROFS");
 	}
 
@@ -1780,7 +1778,7 @@ main(int argc, char **argv, char **envp)
 		filevol_test_progress("INIT:TEST_FILES_BEGIN\n");
 		test_files();
 		filevol_test_progress("INIT:TEST_FILES_DONE\n");
-		printf("FILEVOL-APFS-TEST: %s write/read/unlink through the file-backed APFS root\\n",
+		printf("FILEVOL-APFS-TEST: %s read-only APFS root refuses create with EROFS\\n",
 		    failures == 0 ? "PASS" : "FAIL");
 		printf("\n=== %d checks, %d failed ===\n", checks, failures);
 		chmod("/dev/console", 0666);
