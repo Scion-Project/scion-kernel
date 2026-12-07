@@ -63,6 +63,17 @@ struct lga_fb_layer0_info {
 	bool linear;
 };
 
+/* Direct CPU rasterization is possible only for an enabled, linear, unrotated 32-bit RGB layer. */
+static inline bool
+lga_fb_layer0_cpu_32(const struct lga_fb_layer0_info *info)
+{
+	if (info == 0 || !info->enabled || !info->linear || info->rotation != 0 ||
+	    (info->format != LGA_DPU_FORMAT_A8R8G8B8 && info->format != LGA_DPU_FORMAT_X8R8G8B8)) {
+		return false;
+	}
+	return info->stride_bytes >= info->width * 4u;
+}
+
 /* Decode fields without assuming the layer is enabled, linear, or CPU-readable. */
 static inline bool
 lga_fb_layer0_decode(const struct lga_fb_layer0_raw *raw, struct lga_fb_layer0_info *out)
