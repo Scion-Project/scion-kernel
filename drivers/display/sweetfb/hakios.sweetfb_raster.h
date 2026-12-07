@@ -255,6 +255,7 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 	uint64_t sw, sh, skip_x = 0, skip_y = 0;
 	size_t source_stride_bytes, source_bytes;
 	uint32_t x, y;
+	bool wrote = false;
 	struct hsr_rect changed;
 	if (!hsr_surface_valid(dst) || src == NULL || src->pixels == NULL ||
 	    src->width == 0 || src->height == 0 || width == 0 || height == 0 ||
@@ -289,8 +290,11 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 			if (a == 0) continue;
 			if (a != 255u) pixel = hsr_blend(pixel, hsr_unpack(dst, hsr_load_pixel(dst, px, py)));
 			hsr_store_pixel(dst, px, py, hsr_pack(dst, pixel));
+			wrote = true;
 		}
 	}
+	/* A fully transparent source changes no framebuffer pixels and creates no damage. */
+	if (!wrote) return false;
 	hsr_damage_add(damage, changed);
 	return true;
 }

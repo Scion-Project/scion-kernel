@@ -77,6 +77,20 @@ test_blit_clipping_and_alpha(void)
 }
 
 static void
+test_fully_transparent_blit_is_noop(void)
+{
+	uint32_t dstmem[2] = {0xff123456u, 0xffabcdefu};
+	const uint32_t srcmem[2] = {0x00010203u, 0x00000000u};
+	struct hsr_surface dst = {(uint8_t *)dstmem, sizeof(dstmem), 2, 1, 8, R, G, B, 0};
+	struct hsr_image src = {srcmem, sizeof(srcmem), 2, 1, 2};
+	struct hsr_damage damage = {0};
+
+	assert(!hsr_blit(&dst, 0, 0, &src, 0, 0, 2, 1, &damage));
+	assert(dstmem[0] == 0xff123456u && dstmem[1] == 0xffabcdefu);
+	assert(!damage.valid);
+}
+
+static void
 test_damage_union(void)
 {
 	struct hsr_damage d = {0};
@@ -116,6 +130,7 @@ main(void)
 	test_fill_clip_and_padding();
 	test_alpha_and_channel_order();
 	test_blit_clipping_and_alpha();
+	test_fully_transparent_blit_is_noop();
 	test_damage_union();
 	test_reject_bad_surface();
 	puts("sweetfb raster: format, bounds, clipping, alpha, blit, damage and invalid inputs passed");
