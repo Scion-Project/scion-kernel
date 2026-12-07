@@ -222,6 +222,10 @@ lga_kick_init(void)
 	period_ms = 1000 / hz;
 	reported_at = mach_absolute_time();
 	call = thread_call_allocate(tick, NULL);
+	if (call == NULL) {
+		say("lga_kick: cannot allocate the frame scheduling call; output left untouched\\n");
+		return;
+	}
 	say("lga_kick: a frame of output 0 every %u ms\\n", period_ms);
 	tick(NULL, NULL);
 }
