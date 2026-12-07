@@ -112,7 +112,9 @@ lga_fb_dump(void)
 	struct lga_fb_layer0_info info;
 	vm_offset_t smmu;
 	uint32_t cr0 = 0, cr0ack = 0;
+	uint32_t red_mask = 0, green_mask = 0, blue_mask = 0, alpha_mask = 0;
 	bool smmu_known = false, smmu_enabled = false;
+	bool masks_known;
 
 	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
 		wr(LGA_DPU_FE0_REG_READ_SRC, selector | LGA_DPU_READ_BANK_ACTIVE);
@@ -137,9 +139,13 @@ lga_fb_dump(void)
 		smmu_known = true;
 		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0;
 	}
+	masks_known = lga_fb_layer0_masks(&info, &red_mask, &green_mask, &blue_mask, &alpha_mask);
 	say("lga_fb_dump: FE0 active layer0 addr=%llx stride=%u size=%ux%u enabled=%u format=%u swizzle=%u tile=%u rotation=%u linear=%u cpu_layout32=%u selector=%x restored\\n",
 	    info.address, info.stride_bytes, info.width, info.height, info.enabled, info.format, info.swizzle,
-	    info.tile_mode, info.rotation, info.linear, lga_fb_layer0_cpu_32(&info), selector);
+	    info.tile_mode, info.rotation, info.linear, masks_known, selector);
+	if (masks_known) {
+		say("lga_fb_dump: CPU channel masks R=%x G=%x B=%x A=%x\\n", red_mask, green_mask, blue_mask, alpha_mask);
+	}
 	if (smmu_known) {
 		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x enabled=%u address_kind=%s\\n", cr0, cr0ack,
 		    smmu_enabled, smmu_enabled ? "IOVA" : "physical-candidate");
