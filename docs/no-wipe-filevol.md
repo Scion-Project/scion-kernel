@@ -25,22 +25,19 @@ filesystem while XNU is running.
 - Userland mounts the file-backed APFS system read-write only when it receives that
   explicit zero value. All other system image mounts stay read-only.
 
-## Validation status (2026-12-07)
+## Validation status (2026-12-07, QEMU run #201)
 
 The current evidence is limited to synthetic QEMU:
 
-- The Frankel UFS path reaches the GPT-discovery step.
+- The Frankel UFS path reaches GPT discovery.
 - The bounded file-volume block test passes an in-range write/read-back/restore and refuses an unmapped LBA before issuing the request.
-- In the latest inspected run, the VFS root pivot also completed with error 0.
-- The APFS-root userland write/read/unlink test has **not** passed: its required
-  `FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root`
-  marker and the final zero-failure check summary were absent before the QEMU timeout.
+- The APFS image mounts read-write and the VFS root pivot completes with error 0.
+- The APFS userland test reaches its create attempt. Run #201 logs APFS_TEST:CREATE_OPEN_FAIL, followed by APFS_TEST:READ_FAIL; the other filesystem checks continue and the final summary is 12 checks, 1 failed.
+- The test and progress helper were targeting /share, while the trace's directory walk shows the RAM boot image's share directory at /redwood/share. After the root pivot, that is not the same path as /share on the APFS root. The test path is being moved to an existing /etc directory on the new root, and the open errno is being logged.
+- The host diagnostic aggregator previously searched the disk image for progress strings but not the QEMU console log. It now checks both sources, so the next report can identify the last userland stage even if a temporary progress file is removed.
 
-Consequently, do not describe the APFS file-backed root as writable/validated, and do
-not run physical-device write tests. The QEMU result is not evidence for the Pixel's
-physical UFS controller. The next test must establish where the userland path stops,
-produce the required APFS marker, and prove that host-side changed bytes remain entirely
-inside the mapped APFS file extent.
+The APFS-root write/read/unlink test has NOT passed. Do not describe the file-backed APFS root as writable/validated, and do not run physical-device write tests. The QEMU result is not evidence for the Pixel's physical UFS controller. A passing run must show the APFS marker, a zero-failure check summary, and changed bytes confined entirely to the mapped APFS file extent.
+
 
 The extent manifest must be reacquired after Android relocates the file, and the file
 must be preallocated before mapping. The APFS file size remains its hard upper bound;

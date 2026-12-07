@@ -10,7 +10,7 @@
 void
 filevol_test_progress(const char *stage)
 {
-	static const char path[] = "/share/.scion-filevol-progress";
+	static const char path[] = "/etc/.scion-filevol-progress";
 	int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
 	int console = open("/dev/console", O_WRONLY, 0);
 
@@ -25,20 +25,25 @@ filevol_test_progress(const char *stage)
 	(void)write(fd, stage, strlen(stage));
 	(void)fsync(fd);
 	close(fd);
+	if (strcmp(stage, "INIT:TEST_FILES_DONE\n") == 0) {
+		(void)unlink(path);
+	}
 }
 
 int
 filevol_test_write(void)
 {
 	static const char payload[] = "SCION-FILEVOL-APFS-WRITE-READ-UNLINK";
-	static const char path[] = "/share/.scion-filevol-selftest";
+	static const char path[] = "/etc/.scion-filevol-selftest";
 	char back[sizeof(payload)];
-	int fd, good = 1, created = 0;
+	int fd, good = 1, created = 0, create_error = 0;
 	ssize_t n;
 
 	filevol_test_progress("APFS_TEST:BEGIN\n");
 	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) {
+		create_error = errno;
+		printf("filevol-test: create %s: %s (%d)\n", path, strerror(create_error), create_error);
 		filevol_test_progress("APFS_TEST:CREATE_OPEN_FAIL\n");
 		good = 0;
 	} else {

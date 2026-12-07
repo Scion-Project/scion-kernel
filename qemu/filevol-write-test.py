@@ -189,8 +189,9 @@ def verify_disk(missing):
         "TEST_FILES:PATTERN_READ_DONE", "TEST_FILES:MMAP_DONE",
         "INIT:TEST_FILES_DONE", "INIT:BEFORE_RC", "INIT:AFTER_RC",
     ]
-    found = [name for name in progress_names if name.encode("ascii") in after]
     log = LOG.read_text(errors="replace") if LOG.exists() else ""
+    evidence = after + log.encode("utf-8", errors="replace")
+    found = [name for name in progress_names if name.encode("ascii") in evidence]
     report = {
         "missing_required_markers": missing,
         "final_check_summary_present": bool(re.search(r"=== \d+ checks, 0 failed ===", log)),
