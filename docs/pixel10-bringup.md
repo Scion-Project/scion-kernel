@@ -5,8 +5,7 @@
 ([docs/soc-support.md](soc-support.md)). `scion-frankel` and `scion-soc-lga` are written and seen in QEMU only. The Pixel 6a results quoted are
 [PixOS](https://github.com/PixOS-Project/pixelios-kernel)'s.
 
-The goal is one picture drawn by iOS's CPU on a Pixel 10 (`frankel`, Tensor G5 "laguna"), without a GPU driver and without a display
-driver if the boot loader's output can be inherited.
+The first graphical milestone is CPU software rendering: it must not depend on a working PowerVR driver. It still needs a real, verified framebuffer and a working display presentation path (either a safely inherited ABL pipeline or a complete DPU/DSI/panel driver); a software rasterizer cannot make an unverified physical display work.
 
 ## The route
 
@@ -31,6 +30,12 @@ fastboot boot xnu-frankel.img  ->  ABL  ->  socs/lga/shim  ->  xnuloader ("frank
 | 8. The system image | SpringBoard | read-only UFS driver for Google's host, GPT, mount, to the home screen in QEMU (below) | whether ABL leaves the host up; DMA; everything on the phone |
 
 No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a second route, below ("Storage: the system image off `userdata`").
+
+## CPU rasterizer: portable core, not yet connected to the Pixel
+
+`drivers/display/sweetfb/hakios.sweetfb_raster.h` is the first implementation step. It is a host-testable C rasterizer core with explicit 32-bit channel masks, stride and backing-length validation, clipped fills, canonical-ARGB image blits, alpha composition and accumulated damage rectangles. Its host tests exercise XRGB/BGRA layouts, row padding, clipping, transparent and half-alpha pixels, blit source padding, damage union and malformed descriptors under address/undefined-behaviour sanitizers.
+
+This code deliberately does **not** guess the Pixel 10's framebuffer format or address. It does not discover ABL's layer buffer, establish cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. It is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
 
 ## Can the boot loader's framebuffer be inherited?
 
