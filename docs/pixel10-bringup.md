@@ -23,8 +23,8 @@ fastboot boot xnu-frankel.img  ->  ABL  ->  socs/lga/shim  ->  xnuloader ("frank
 | 1. Unlock, record `ro.bootloader` | `fastboot flashing unlock` done | `devices/frankel/README.md`, Bring-up | a phone whose data is expendable |
 | 2. A serial log, if possible | ABL's lines on a 1.8 V UART | README: USB-C SBU, `fastboot oem uart enable`; **assumed** from the Pixel 6a | not checked on a Pixel 10 |
 | 3. `fastboot boot` accepted | the phone leaves fastboot | `mkimage.sh`, `mkxnuimg.py`, the AVB footer. PixOS: a 6a ignores an unsigned image | unknown on this boot loader's version |
-| 4. The shim runs | a blue band on the panel | `shim/`, its bands, watchdogs stopped | the framebuffer has to be found: below |
-| 5. The loader runs | green, then yellow; its banner | `platform_frankel`, unchanged `xnuloader` | |
+| 4. The shim runs | the shim's boot banner on the inherited console | `shim/` handoff, watchdogs stopped; no synthetic panel pattern is used | the framebuffer has to be found: below |
+| 5. The loader runs | the loader's real boot banner text | `platform_frankel`, unchanged `xnuloader` | |
 | 6. XNU to `launchd` | `-v` on the panel | GICv4 frames in `gic_v3_irq.c`; PSCI by HVC through the shim; core 0 alone first; root in RAM | whether ARMv9.2 cores run XNU 8796 unchanged is unknown |
 | 7. Picture from CoreAnimation | the lock screen | **guess**: the software route is QEMU's; the kernel's frame kicker (below) | whether its two writes start a frame |
 | 8. The system image | SpringBoard | read-only UFS driver for Google's host, GPT, mount, to the home screen in QEMU (below) | whether ABL leaves the host up; DMA; everything on the phone |
@@ -33,7 +33,9 @@ No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a sec
 
 ## CPU rasterizer: portable core, not yet connected to the Pixel
 
-`drivers/display/sweetfb/hakios.sweetfb_raster.h` is the first implementation step. It is a host-testable C rasterizer core with explicit 32-bit channel masks, stride and backing-length validation, clipped fills, canonical-ARGB image blits, alpha composition and accumulated damage rectangles. Its host tests exercise XRGB/BGRA layouts, row padding, clipping, transparent and half-alpha pixels, blit source padding, damage union, fully transparent no-op blits, tight damage bounds around nontransparent pixels and malformed descriptors under address/undefined-behaviour sanitizers.
+`drivers/display/sweetfb/hakios.sweetfb_raster.h` is the first implementation step. It is a host-testable C rasterizer core with explicit 32-bit channel masks, stride and backing-length validation, clipped fills, canonical-ARGB image blits, alpha composition and accumulated damage rectangles. Its host tests exercise XRGB/BGRA layouts, row padding, clipping, transparent and half-alpha pixels, blit source padding, damage union and malformed descriptors under address/undefined-behaviour sanitizers.
+
+The QEMU display smoke captures the real boot console after PID 1 starts; it does not draw a synthetic checkerboard or color bands. The former QEMU-only red/green IOSurface pattern has been removed. This intentionally does not claim that CoreAnimation can yet present a real desktop: the production compositor and physical panel path still need implementation and validation.
 
 The rasterizer deliberately does **not** guess the Pixel 10's framebuffer format or address. The separate one-shot DPU inventory can read the active layer's register metadata, but it does not establish CPU memory ownership, cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. The rasterizer is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
 
