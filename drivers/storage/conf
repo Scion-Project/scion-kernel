@@ -26,7 +26,7 @@ driver UFS
 	help    kernel's own driver takes the controller after a self-test against the loader's reads (LBA 0, the GPTs, three
 	help    blocks of every partition), falling back to ufs=2 on any difference; every write fenced in the whitelist itself
 	help    (USERDATA only, with ufs_write=1; never EFS, RADIO, BOOT, the GPTs, LBA 0-5, a boot unit); ufs_native_ro=1 forces
-	help    all UFS writes off. Filevol writes are not QEMU-validated yet; see docs/no-wipe-filevol.md.
+	help    all UFS writes off. Synthetic QEMU validates the bounded UFS file write/read-back and out-of-range refusal; the APFS-root userland write/read/unlink integration still needs validation (docs/no-wipe-filevol.md).
 	help    And a file of one of its ext4 partitions, read only (hakios.ext4.c: the S9's
 	help    VENDOR, where its Wi-Fi and Bluetooth firmware is, read at run time; tools/ext4-test.py)
 
