@@ -53,14 +53,41 @@ class IpswInspectorTest {
         }
     }
 
-    private fun makeIpsw(version: String, build: String, omit: String? = null): File {
+
+    @Test(expected = IpswInspectionException::class)
+    fun rejectsAnUnknownProductType() {
+        val file = makeIpsw("16.5", "20F66", products = listOf("iPhone10,3", "iPhone10,4"))
+        try {
+            IpswInspector.inspect(file, file.length())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test(expected = IpswInspectionException::class)
+    fun rejectsAnUnexpectedArchiveSize() {
+        val file = makeIpsw("16.5", "20F66")
+        try {
+            IpswInspector.inspect(file, file.length() + 1L)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun makeIpsw(
+        version: String,
+        build: String,
+        omit: String? = null,
+        products: List<String> = listOf("iPhone10,3", "iPhone10,6"),
+    ): File {
         val file = File.createTempFile("scion-profile-", ".ipsw")
+        val productXml = products.joinToString("") { "<string>" + it + "</string>" }
         val plist = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>ProductVersion</key><string>${version}</string>
 <key>ProductBuildVersion</key><string>${build}</string>
-<key>SupportedProductTypes</key><array><string>iPhone10,3</string><string>iPhone10,6</string></array>
+<key>SupportedProductTypes</key><array>${productXml}</array>
 </dict></plist>"""
         ZipOutputStream(file.outputStream()).use { zip ->
             for (name in IpswInspector.requiredMembers) {
