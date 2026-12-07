@@ -51,6 +51,12 @@ struct hsr_image {
 };
 
 static inline bool
+hsr_size_mul(size_t a, size_t b, size_t *out)
+{
+	return !__builtin_mul_overflow(a, b, out);
+}
+
+static inline bool
 hsr_channel_shift(uint32_t mask, unsigned *shift)
 {
 	unsigned n = 0;
@@ -72,7 +78,7 @@ static inline bool
 hsr_surface_valid(const struct hsr_surface *s)
 {
 	size_t row_bytes, total;
-	unsigned rs, gs, bs, as;
+	unsigned rs, gs, bs, as = 0;
 	uint32_t used;
 	if (s == NULL || s->pixels == NULL || s->width == 0 || s->height == 0) {
 		return false;
@@ -92,15 +98,11 @@ hsr_surface_valid(const struct hsr_surface *s)
 	    used == 0) {
 		return false;
 	}
-	if ((size_t)s->width > SIZE_MAX / 4u) {
+	if (!hsr_size_mul((size_t)s->width, 4u, &row_bytes) ||
+	    (size_t)s->stride < row_bytes ||
+	    !hsr_size_mul((size_t)s->height, (size_t)s->stride, &total)) {
 		return false;
 	}
-	row_bytes = (size_t)s->width * 4u;
-	if ((size_t)s->stride < row_bytes ||
-	    (size_t)s->height > SIZE_MAX / (size_t)s->stride) {
-		return false;
-	}
-	total = (size_t)s->height * (size_t)s->stride;
 	return total <= s->length;
 }
 
@@ -251,16 +253,17 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 {
 	int64_t left = dx, top = dy, right, bottom;
 	uint64_t sw, sh, skip_x = 0, skip_y = 0;
+	size_t source_stride_bytes, source_bytes;
 	uint32_t x, y;
 	struct hsr_rect changed;
 	if (!hsr_surface_valid(dst) || src == NULL || src->pixels == NULL ||
 	    src->width == 0 || src->height == 0 || width == 0 || height == 0 ||
-	    src->stride < src->width || (size_t)src->stride > SIZE_MAX / sizeof(uint32_t) ||
-	    (size_t)src->height > SIZE_MAX / ((size_t)src->stride * sizeof(uint32_t))) {
+	    src->stride < src->width ||
+	    !hsr_size_mul((size_t)src->stride, sizeof(uint32_t), &source_stride_bytes) ||
+	    !hsr_size_mul((size_t)src->height, source_stride_bytes, &source_bytes)) {
 		return false;
 	}
-	if ((size_t)src->height * (size_t)src->stride * sizeof(uint32_t) > src->length ||
-	    sx >= src->width || sy >= src->height) return false;
+	if (source_bytes > src->length || sx >= src->width || sy >= src->height) return false;
 	sw = src->width - sx;
 	sh = src->height - sy;
 	if (width > sw) width = (uint32_t)sw;
