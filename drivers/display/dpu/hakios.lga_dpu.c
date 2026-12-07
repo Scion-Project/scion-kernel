@@ -24,6 +24,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.lga_fb_regs.h"
 
 #define LGA_DPU_PA              0x0EE00000ULL           /* sswrp_dpu 0x0EC00000 + dc9x00@200000 */
 #define LGA_DPU_SIZE            0xB8000                 /* through the frame counter */
@@ -37,6 +38,11 @@
 #define DPU_OUT0_CLK_EN         0x0B60B4
 #define DPU_DSI0_FRAME_CNT      0x0B6434
 #define DPU_CHIP_ID_DC9X00      0x9400
+#define LGA_DPU_SMMU_PA          0x0ED80000ULL
+#define LGA_DPU_SMMU_SIZE        0x1000
+#define SMMU_CR0                 0x020
+#define SMMU_CR0ACK              0x024
+#define SMMU_CR0_SMMUEN          (1u << 0)
 #define KICK_LOGGED             8                       /* kicks whose writes are each logged */
 #define KICK_STALL_TICKS        4                       /* periods without a frame after which the next kick goes anyway */
 #define KICK_REPORT_SECS        5
@@ -92,15 +98,67 @@ tick(thread_call_param_t a __unused, thread_call_param_t b __unused)
 	thread_call_enter_delayed(call, deadline);
 }
 
+/*
+ * Read the active FE0 layer-0 bank for a one-shot framebuffer inventory. Google
+ * uses the same read-source selector around dc_hw_reg_dump(), restoring its
+ * original value afterwards. Only the FE0 register-read mux is changed here;
+ * no plane, output, panel, clock or SMMU programming is performed.
+ */
+static void
+lga_fb_dump(void)
+{
+	uint32_t selector = rd(LGA_DPU_FE0_REG_READ_SRC);
+	struct lga_fb_layer0_raw raw;
+	struct lga_fb_layer0_info info;
+	vm_offset_t smmu;
+	uint32_t cr0 = 0, cr0ack = 0;
+	bool smmu_known = false, smmu_enabled = false;
+
+	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
+		wr(LGA_DPU_FE0_REG_READ_SRC, selector | LGA_DPU_READ_BANK_ACTIVE);
+	}
+	raw.address_low = rd(LGA_DPU_FE0_LAYER0_ADDRESS);
+	raw.address_high = rd(LGA_DPU_FE0_LAYER0_HIGH_ADDR);
+	raw.stride = rd(LGA_DPU_FE0_LAYER0_STRIDE);
+	raw.size = rd(LGA_DPU_FE0_LAYER0_SIZE);
+	raw.config = rd(LGA_DPU_FE0_LAYER0_CONFIG);
+	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
+		wr(LGA_DPU_FE0_REG_READ_SRC, selector);
+	}
+	if (!lga_fb_layer0_decode(&raw, &info)) {
+		say("lga_fb_dump: invalid layer0 registers: addr=%x:%x stride=%x size=%x config=%x; selector restored=%x\\n",
+		    raw.address_high, raw.address_low, raw.stride, raw.size, raw.config, selector);
+		return;
+	}
+	smmu = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
+	if (smmu != 0) {
+		cr0 = *(volatile uint32_t *)(smmu + SMMU_CR0);
+		cr0ack = *(volatile uint32_t *)(smmu + SMMU_CR0ACK);
+		smmu_known = true;
+		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0;
+	}
+	say("lga_fb_dump: FE0 active layer0 addr=%llx stride=%u size=%ux%u enabled=%u format=%u swizzle=%u tile=%u rotation=%u linear=%u cpu_layout32=%u selector=%x restored\\n",
+	    info.address, info.stride_bytes, info.width, info.height, info.enabled, info.format, info.swizzle,
+	    info.tile_mode, info.rotation, info.linear, lga_fb_layer0_cpu_32(&info), selector);
+	if (smmu_known) {
+		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x enabled=%u address_kind=%s\\n", cr0, cr0ack,
+		    smmu_enabled, smmu_enabled ? "IOVA" : "physical-candidate");
+	} else {
+		say("lga_fb_dump: DPU SMMU mapping unavailable; framebuffer address kind unknown\\n");
+	}
+}
+
 __startup_func
 static void
 lga_kick_init(void)
 {
-	uint32_t hz = 0;
+	uint32_t hz = 0, dump = 0;
 	uint64_t base = LGA_DPU_PA;
 	uint32_t id;
+	bool do_kick = PE_parse_boot_argn("lga_kick", &hz, sizeof(hz)) && hz != 0;
+	bool do_dump = PE_parse_boot_argn("lga_fb_dump", &dump, sizeof(dump)) && dump != 0;
 
-	if (!PE_parse_boot_argn("lga_kick", &hz, sizeof(hz)) || hz == 0) {
+	if (!do_kick && !do_dump) {
 		return;
 	}
 	PE_parse_boot_argn("lga_dpu", &base, sizeof(base));
@@ -109,25 +167,31 @@ lga_kick_init(void)
 	}
 	dpu = ml_io_map((vm_offset_t)base, LGA_DPU_SIZE);
 	if (dpu == 0) {
-		say("lga_kick: no mapping of %llx: nothing started\n", base);
+		say("lga_dpu: no mapping of %llx: nothing started\\n", base);
 		return;
 	}
 	id = rd(DPU_CHIP_ID);
-	say("lga_kick: %llx: chip %x rev %x customer %x product %x; out0 start %x sw_config %x mode %x clk_en %x; frames %u\n", base,
+	say("lga_dpu: %llx: chip %x rev %x customer %x product %x; out0 start %x sw_config %x mode %x clk_en %x; frames %u\\n", base,
 	    id, rd(DPU_CHIP_REV), rd(DPU_CHIP_CUSTOMER), rd(DPU_PRODUCT_ID), rd(DPU_OUT0_START), rd(DPU_OUT0_SW_CONFIG),
 	    rd(DPU_OUT0_MODE), rd(DPU_OUT0_CLK_EN), rd(DPU_DSI0_FRAME_CNT));
 	if (id != DPU_CHIP_ID_DC9X00) {
-		say("lga_kick: chip id is not the DC9x00's %x: nothing written\n", DPU_CHIP_ID_DC9X00);
+		say("lga_dpu: chip id is not the DC9x00's %x: no register writes\\n", DPU_CHIP_ID_DC9X00);
+		return;
+	}
+	if (do_dump) {
+		lga_fb_dump();
+	}
+	if (!do_kick) {
 		return;
 	}
 	if ((rd(DPU_OUT0_MODE) & 2) == 0) {
-		say("lga_kick: output 0 is not in command mode: nothing written\n");
+		say("lga_kick: output 0 is not in command mode: nothing started\\n");
 		return;
 	}
 	period_ms = 1000 / hz;
 	reported_at = mach_absolute_time();
 	call = thread_call_allocate(tick, NULL);
-	say("lga_kick: a frame of output 0 every %u ms\n", period_ms);
+	say("lga_kick: a frame of output 0 every %u ms\\n", period_ms);
 	tick(NULL, NULL);
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_kick_init);
