@@ -29,7 +29,7 @@ test_fill_clip_and_padding(void)
 	assert(hsr_fill_rect(&s, (struct hsr_rect){-1, 0, 3, 2}, 0xff123456u, &d));
 	assert(pixel(&s, 0, 0) == 0xff123456u);
 	assert(pixel(&s, 1, 0) == 0xff123456u);
-	assert(pixel(&s, 2, 0) == 0xff000000u);
+	assert(pixel(&s, 2, 0) == 0xffccccccu);
 	assert(pixel(&s, 0, 1) == 0xff123456u);
 	assert(pixel(&s, 1, 1) == 0xff123456u);
 	assert(memory[12] == 0xcc && memory[28] == 0xcc); /* row padding untouched */
@@ -43,12 +43,12 @@ test_fill_clip_and_padding(void)
 static void
 test_alpha_and_channel_order(void)
 {
-	uint32_t memory[2] = {0x00302010u, 0};
+	uint32_t memory[2] = {0x00302010u, 0xff000000u};
 	struct hsr_surface s = {(uint8_t *)memory, sizeof(memory), 2, 1, 8, B, G, R, A};
 	assert(hsr_surface_valid(&s));
 	assert(hsr_fill_rect(&s, (struct hsr_rect){0, 0, 1, 1}, 0x8080a0c0u, NULL));
 	assert(pixel(&s, 0, 0) == 0xff486078u);
-	assert(memory[1] == 0);
+	assert(memory[1] == 0xff000000u);
 	assert(hsr_fill_rect(&s, (struct hsr_rect){1, 0, 1, 1}, 0x00ffffffu, NULL) == false);
 	assert(pixel(&s, 1, 0) == 0xff000000u);
 }
