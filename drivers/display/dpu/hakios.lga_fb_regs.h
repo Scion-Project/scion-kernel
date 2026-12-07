@@ -15,11 +15,16 @@
 #include <stdint.h>
 
 #define LGA_DPU_FE0_REG_READ_SRC       0x000140u
-#define LGA_DPU_FE0_LAYER0_ADDRESS    0x01802cu
-#define LGA_DPU_FE0_LAYER0_HIGH_ADDR  0x018030u
-#define LGA_DPU_FE0_LAYER0_STRIDE     0x018044u
-#define LGA_DPU_FE0_LAYER0_SIZE       0x01805cu
-#define LGA_DPU_FE0_LAYER0_CONFIG     0x018088u
+#define LGA_DPU_FE1_REG_READ_SRC       0x040140u
+#define LGA_DPU_FE0_LAYER0_BASE       0x018000u
+#define LGA_DPU_FE1_LAYER8_BASE       0x058000u
+#define LGA_DPU_LAYER_BLOCK_STRIDE    0x004000u
+#define LGA_DPU_LAYER_ADDRESS_OFFSET  0x00002cu
+#define LGA_DPU_LAYER_HIGH_ADDR_OFFSET 0x000030u
+#define LGA_DPU_LAYER_STRIDE_OFFSET   0x000044u
+#define LGA_DPU_LAYER_SIZE_OFFSET     0x00005cu
+#define LGA_DPU_LAYER_CONFIG_OFFSET   0x000088u
+#define LGA_DPU_FE_LAYER_COUNT        6u
 
 #define LGA_DPU_READ_BANK_ACTIVE      1u
 #define LGA_DPU_LAYER_ENABLE          (1u << 0)
@@ -42,7 +47,7 @@
 #define LGA_DPU_FORMAT_A8R8G8B8       0x00u
 #define LGA_DPU_FORMAT_X8R8G8B8       0x01u
 
-struct lga_fb_layer0_raw {
+struct lga_fb_layer_raw {
 	uint32_t address_low;
 	uint32_t address_high;
 	uint32_t stride;
@@ -50,7 +55,25 @@ struct lga_fb_layer0_raw {
 	uint32_t config;
 };
 
-struct lga_fb_layer0_info {
+static inline uint32_t
+lga_fb_layer_base(uint32_t hardware_layer_id)
+{
+	if (hardware_layer_id < LGA_DPU_FE_LAYER_COUNT) {
+		return LGA_DPU_FE0_LAYER0_BASE + hardware_layer_id * LGA_DPU_LAYER_BLOCK_STRIDE;
+	}
+	if (hardware_layer_id >= 8u && hardware_layer_id < 8u + LGA_DPU_FE_LAYER_COUNT) {
+		return LGA_DPU_FE1_LAYER8_BASE + (hardware_layer_id - 8u) * LGA_DPU_LAYER_BLOCK_STRIDE;
+	}
+	return 0;
+}
+
+static inline uint32_t
+lga_fb_layer_sid(uint32_t hardware_layer_id)
+{
+	return lga_fb_layer_base(hardware_layer_id) != 0 ? hardware_layer_id + 1u : 0;
+}
+
+struct lga_fb_layer_info {
 	uint64_t address;      /* physical address or IOVA; caller determines which */
 	uint32_t stride_bytes;
 	uint32_t width;
@@ -65,7 +88,7 @@ struct lga_fb_layer0_info {
 
 /* Direct CPU rasterization is possible only for an enabled, linear, unrotated 32-bit RGB layer. */
 static inline bool
-lga_fb_layer0_cpu_32(const struct lga_fb_layer0_info *info)
+lga_fb_layer_cpu_32(const struct lga_fb_layer_info *info)
 {
 	if (info == 0 || !info->enabled || !info->linear || info->rotation != 0 ||
 	    (info->format != LGA_DPU_FORMAT_A8R8G8B8 && info->format != LGA_DPU_FORMAT_X8R8G8B8)) {
@@ -76,11 +99,11 @@ lga_fb_layer0_cpu_32(const struct lga_fb_layer0_info *info)
 
 /* Convert the four documented DPU swizzle modes to native 32-bit pixel masks. */
 static inline bool
-lga_fb_layer0_masks(const struct lga_fb_layer0_info *info,
+lga_fb_layer_masks(const struct lga_fb_layer_info *info,
     uint32_t *red, uint32_t *green, uint32_t *blue, uint32_t *alpha)
 {
 	bool has_alpha;
-	if (!lga_fb_layer0_cpu_32(info) || red == 0 || green == 0 || blue == 0 || alpha == 0) {
+	if (!lga_fb_layer_cpu_32(info) || red == 0 || green == 0 || blue == 0 || alpha == 0) {
 		return false;
 	}
 	has_alpha = info->format == LGA_DPU_FORMAT_A8R8G8B8;
@@ -109,7 +132,7 @@ lga_fb_layer0_masks(const struct lga_fb_layer0_info *info,
 
 /* Decode fields without assuming the layer is enabled, linear, or CPU-readable. */
 static inline bool
-lga_fb_layer0_decode(const struct lga_fb_layer0_raw *raw, struct lga_fb_layer0_info *out)
+lga_fb_layer_decode(const struct lga_fb_layer_raw *raw, struct lga_fb_layer_info *out)
 {
 	if (raw == 0 || out == 0) return false;
 	out->address = ((uint64_t)(raw->address_high & LGA_DPU_LAYER_ADDRESS_HI_MASK) << 32) |
