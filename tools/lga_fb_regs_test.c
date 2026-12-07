@@ -11,7 +11,7 @@ test_active_linear_xrgb(void)
 	struct lga_fb_layer0_raw raw = {
 		.address_low = 0x12345678u,
 		.address_high = 0x000000abu,
-		.stride = 0x00000120u,
+		.stride = 4352u,
 		.size = (2424u << 16) | 1080u,
 		.config = LGA_DPU_LAYER_ENABLE |
 		    (LGA_DPU_SWIZZLE_BGRA << LGA_DPU_LAYER_SWIZZLE_SHIFT) |
@@ -20,12 +20,13 @@ test_active_linear_xrgb(void)
 	struct lga_fb_layer0_info info;
 	assert(lga_fb_layer0_decode(&raw, &info));
 	assert(info.address == 0xab12345678ull);
-	assert(info.stride_bytes == 0x120u);
+	assert(info.stride_bytes == 4352u);
 	assert(info.width == 1080u && info.height == 2424u);
 	assert(info.enabled && info.linear);
 	assert(info.format == LGA_DPU_FORMAT_X8R8G8B8);
 	assert(info.swizzle == LGA_DPU_SWIZZLE_BGRA);
 	assert(info.tile_mode == LGA_DPU_TILE_LINEAR && info.rotation == 0);
+	assert(lga_fb_layer0_cpu_32(&info));
 }
 
 static void
@@ -45,6 +46,7 @@ test_disabled_tiled_argb(void)
 	assert(!info.enabled && !info.linear);
 	assert(info.tile_mode == 2 && info.rotation == 3);
 	assert(info.format == LGA_DPU_FORMAT_A8R8G8B8);
+	assert(!lga_fb_layer0_cpu_32(&info));
 }
 
 static void
