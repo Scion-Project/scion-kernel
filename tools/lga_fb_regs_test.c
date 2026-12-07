@@ -27,6 +27,11 @@ test_active_linear_xrgb(void)
 	assert(info.swizzle == LGA_DPU_SWIZZLE_BGRA);
 	assert(info.tile_mode == LGA_DPU_TILE_LINEAR && info.rotation == 0);
 	assert(lga_fb_layer0_cpu_32(&info));
+	{
+		uint32_t r, g, b, a;
+		assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+		assert(r == 0x0000ff00u && g == 0x00ff0000u && b == 0xff000000u && a == 0);
+	}
 }
 
 static void
@@ -50,6 +55,36 @@ test_disabled_tiled_argb(void)
 }
 
 static void
+test_swizzle_masks(void)
+{
+	struct lga_fb_layer0_info info = {0};
+	uint32_t r, g, b, a;
+	info.enabled = true;
+	info.linear = true;
+	info.width = 100;
+	info.height = 50;
+	info.stride_bytes = 400;
+	info.format = LGA_DPU_FORMAT_A8R8G8B8;
+	info.swizzle = LGA_DPU_SWIZZLE_ARGB;
+	assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+	assert(r == 0x00ff0000u && g == 0x0000ff00u && b == 0x000000ffu && a == 0xff000000u);
+	info.swizzle = LGA_DPU_SWIZZLE_RGBA;
+	assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+	assert(r == 0xff000000u && g == 0x00ff0000u && b == 0x0000ff00u && a == 0x000000ffu);
+	info.swizzle = LGA_DPU_SWIZZLE_ABGR;
+	assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+	assert(r == 0x000000ffu && g == 0x0000ff00u && b == 0x00ff0000u && a == 0xff000000u);
+	info.swizzle = LGA_DPU_SWIZZLE_BGRA;
+	assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+	assert(r == 0x0000ff00u && g == 0x00ff0000u && b == 0xff000000u && a == 0x000000ffu);
+	info.format = LGA_DPU_FORMAT_X8R8G8B8;
+	assert(lga_fb_layer0_masks(&info, &r, &g, &b, &a) && a == 0);
+	info.tile_mode = 1;
+	info.linear = false;
+	assert(!lga_fb_layer0_masks(&info, &r, &g, &b, &a));
+}
+
+static void
 test_invalid_register_sets(void)
 {
 	struct lga_fb_layer0_raw raw = {0};
@@ -69,6 +104,7 @@ main(void)
 {
 	test_active_linear_xrgb();
 	test_disabled_tiled_argb();
+	test_swizzle_masks();
 	test_invalid_register_sets();
 	puts("lga framebuffer registers: address, geometry, stride, format, swizzle, tile and invalid inputs passed");
 	return 0;
