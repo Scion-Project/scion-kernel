@@ -24,7 +24,7 @@ driver LGA_DPU
 	default n
 	help    the Pixel 10's DC9x00 display path: lga_fb_dump=1 inventories all enabled FE0/FE1 planes, their framebuffer layouts
 	help    and SMMU stream IDs without reconfiguring scan-out; lga_kick=HZ starts command-mode panel frames through OUTPUT0_START
-	help    and OUTPUT0_SW_CONFIG, with the frame counter read back. Both are off unless explicitly requested. The Pixel 10's alone
+	help    and OUTPUT0_SW_CONFIG, with the frame counter read back. Both are off unless explicitly requested.
 
 driver LGA_PANEL
 	file    bsd/dev/hakios.lga_panel.c
