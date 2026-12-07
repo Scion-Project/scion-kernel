@@ -108,7 +108,7 @@ tick(thread_call_param_t a __unused, thread_call_param_t b __unused)
  */
 static void
 lga_fb_dump_bank(const char *engine, uint32_t selector_offset, uint32_t first_layer_id,
-    bool smmu_known, bool smmu_enabled)
+    bool smmu_known, bool smmu_enabled, bool smmu_uncertain)
 {
 	uint32_t selector = rd(selector_offset);
 	uint32_t i;
@@ -148,7 +148,7 @@ lga_fb_dump_bank(const char *engine, uint32_t selector_offset, uint32_t first_la
 			say("lga_fb_dump: %s layer%u CPU channel masks R=%x G=%x B=%x A=%x\\n",
 			    engine, layer_id, red_mask, green_mask, blue_mask, alpha_mask);
 		}
-		if (smmu_known && smmu_enabled) {
+		if (smmu_known && (smmu_enabled || smmu_uncertain)) {
 			say("lga_fb_dump: %s layer%u address requires DPU SMMU SID %u STE audit\\n", engine, layer_id, sid);
 		}
 	}
@@ -162,19 +162,21 @@ lga_fb_dump(void)
 {
 	vm_offset_t smmu = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
 	uint32_t cr0 = 0, cr0ack = 0;
-	bool smmu_known = false, smmu_enabled = false;
+	bool smmu_known = false, smmu_enabled = false, smmu_uncertain = false;
 
 	if (smmu != 0) {
 		cr0 = *(volatile uint32_t *)(smmu + SMMU_CR0);
 		cr0ack = *(volatile uint32_t *)(smmu + SMMU_CR0ACK);
 		smmu_known = true;
-		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0;
-		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x global_enabled=%u\\n", cr0, cr0ack, smmu_enabled);
+		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0 && (cr0ack & SMMU_CR0_SMMUEN) != 0;
+		smmu_uncertain = ((cr0 ^ cr0ack) & SMMU_CR0_SMMUEN) != 0;
+		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x global_active=%u enable_ack_mismatch=%u\\n",
+		    cr0, cr0ack, smmu_enabled, smmu_uncertain);
 	} else {
 		say("lga_fb_dump: DPU SMMU mapping unavailable; address translation unknown\\n");
 	}
-	lga_fb_dump_bank("FE0", LGA_DPU_FE0_REG_READ_SRC, 0, smmu_known, smmu_enabled);
-	lga_fb_dump_bank("FE1", LGA_DPU_FE1_REG_READ_SRC, 8, smmu_known, smmu_enabled);
+	lga_fb_dump_bank("FE0", LGA_DPU_FE0_REG_READ_SRC, 0, smmu_known, smmu_enabled, smmu_uncertain);
+	lga_fb_dump_bank("FE1", LGA_DPU_FE1_REG_READ_SRC, 8, smmu_known, smmu_enabled, smmu_uncertain);
 }
 
 __startup_func
