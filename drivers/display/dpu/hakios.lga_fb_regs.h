@@ -74,6 +74,39 @@ lga_fb_layer0_cpu_32(const struct lga_fb_layer0_info *info)
 	return info->stride_bytes >= info->width * 4u;
 }
 
+/* Convert the four documented DPU swizzle modes to native 32-bit pixel masks. */
+static inline bool
+lga_fb_layer0_masks(const struct lga_fb_layer0_info *info,
+    uint32_t *red, uint32_t *green, uint32_t *blue, uint32_t *alpha)
+{
+	bool has_alpha;
+	if (!lga_fb_layer0_cpu_32(info) || red == 0 || green == 0 || blue == 0 || alpha == 0) {
+		return false;
+	}
+	has_alpha = info->format == LGA_DPU_FORMAT_A8R8G8B8;
+	switch (info->swizzle) {
+	case LGA_DPU_SWIZZLE_ARGB:
+		*red = 0x00ff0000u; *green = 0x0000ff00u; *blue = 0x000000ffu;
+		*alpha = has_alpha ? 0xff000000u : 0;
+		break;
+	case LGA_DPU_SWIZZLE_RGBA:
+		*red = 0xff000000u; *green = 0x00ff0000u; *blue = 0x0000ff00u;
+		*alpha = has_alpha ? 0x000000ffu : 0;
+		break;
+	case LGA_DPU_SWIZZLE_ABGR:
+		*red = 0x000000ffu; *green = 0x0000ff00u; *blue = 0x00ff0000u;
+		*alpha = has_alpha ? 0xff000000u : 0;
+		break;
+	case LGA_DPU_SWIZZLE_BGRA:
+		*red = 0x0000ff00u; *green = 0x00ff0000u; *blue = 0xff000000u;
+		*alpha = has_alpha ? 0x000000ffu : 0;
+		break;
+	default:
+		return false;
+	}
+	return true;
+}
+
 /* Decode fields without assuming the layer is enabled, linear, or CPU-readable. */
 static inline bool
 lga_fb_layer0_decode(const struct lga_fb_layer0_raw *raw, struct lga_fb_layer0_info *out)
