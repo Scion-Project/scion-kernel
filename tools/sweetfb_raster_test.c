@@ -90,6 +90,25 @@ test_fully_transparent_blit_is_noop(void)
 	assert(!damage.valid);
 }
 
+
+static void
+test_transparent_edges_tighten_damage(void)
+{
+	uint32_t dstmem[3] = {0xff000000u, 0xff000000u, 0xff000000u};
+	const uint32_t srcmem[3] = {0x00000000u, 0xffff0000u, 0x00000000u};
+	struct hsr_surface dst = {(uint8_t *)dstmem, sizeof(dstmem), 3, 1, 12, R, G, B, 0};
+	struct hsr_image src = {srcmem, sizeof(srcmem), 3, 1, 3};
+	struct hsr_damage damage = {0};
+
+	assert(hsr_blit(&dst, 0, 0, &src, 0, 0, 3, 1, &damage));
+	assert(damage.valid);
+	assert(damage.bounds.x == 1 && damage.bounds.y == 0);
+	assert(damage.bounds.width == 1 && damage.bounds.height == 1);
+	assert(pixel(&dst, 0, 0) == 0xff000000u);
+	assert(pixel(&dst, 1, 0) == 0xffff0000u);
+	assert(pixel(&dst, 2, 0) == 0xff000000u);
+}
+
 static void
 test_damage_union(void)
 {
@@ -131,6 +150,7 @@ main(void)
 	test_alpha_and_channel_order();
 	test_blit_clipping_and_alpha();
 	test_fully_transparent_blit_is_noop();
+	test_transparent_edges_tighten_damage();
 	test_damage_union();
 	test_reject_bad_surface();
 	puts("sweetfb raster: format, bounds, clipping, alpha, blit, damage and invalid inputs passed");
