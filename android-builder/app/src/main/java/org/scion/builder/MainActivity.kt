@@ -1,6 +1,6 @@
 package org.scion.builder
 
-import android.app.Activity
+import android.view.View
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
@@ -8,10 +8,11 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var viewModel: BuilderViewModel
     private lateinit var chooseButton: Button
     private lateinit var progressBar: ProgressBar
@@ -34,7 +35,7 @@ class MainActivity : Activity() {
         buildLayout()
         viewModel.state.observe(this) { state ->
             chooseButton.isEnabled = !state.busy
-            progressBar.visibility = if (state.busy) ProgressBar.VISIBLE else ProgressBar.GONE
+            progressBar.visibility = if (state.busy) View.VISIBLE else View.GONE
             progressBar.progress = state.progress
             status.text = state.message
         }
@@ -61,7 +62,7 @@ class MainActivity : Activity() {
         }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            visibility = ProgressBar.GONE
+            visibility = View.GONE
         }
         status = TextView(this).apply {
             textSize = 14f
