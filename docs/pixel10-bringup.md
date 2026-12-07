@@ -39,25 +39,25 @@ The rasterizer deliberately does **not** guess the Pixel 10's framebuffer format
 
 ## Reading the Pixel 10's active framebuffer metadata
 
-The public Google DC9x00 source gives enough register definitions to decode the current layer-0 layout, without assuming that ABL uses a particular format:
+The public Google DC9x00 source gives enough register definitions to inventory all display planes without assuming which one ABL uses:
 
 | Register | Offset from DC9x00 base | Meaning |
 |---|---:|---|
-| FE0 read-source selector | `0x140` | bit 0: 0 = shadow bank, 1 = active bank |
-| Layer 0 address low/high | `0x1802c` / `0x18030` | 40-bit address |
-| Layer 0 stride | `0x18044` | bytes per row |
-| Layer 0 size | `0x1805c` | width in bits 15:0, height in bits 31:16 |
-| Layer 0 config | `0x18088` | enable, swizzle, tile mode, rotation and format |
+| FE0 / FE1 read-source selectors | `0x140` / `0x40140` | bit 0: 0 = shadow bank, 1 = active bank |
+| Layer address low/high | layer base + `0x2c` / `0x30` | 40-bit address |
+| Layer stride | layer base + `0x44` | bytes per row |
+| Layer size | layer base + `0x5c` | width in bits 15:0, height in bits 31:16 |
+| Layer config | layer base + `0x88` | enable, swizzle, tile mode, rotation and format |
 
-The DPU node is at `0x0EC00000 + 0x200000 = 0x0EE00000`. The config format codes include `0x00` A8R8G8B8 and `0x01` X8R8G8B8; tile mode 0 is linear. Swizzle values 0–3 are ARGB, RGBA, ABGR and BGRA. Google's `vs_dc_hw.c:dc_hw_reg_dump()` saves the FE0/FE1/BE read-source selectors, switches the requested bank, reads the registers, and restores the original selectors. The new one-shot `lga_fb_dump=1` follows that read-bank-only pattern for FE0 and restores the exact original selector; it does not reprogram a plane, output, panel, DSI link or SMMU.
+FE0 has hardware layers 0–5, based at `0x18000 + layer_id * 0x4000`; FE1 has layers 8–13, based at `0x58000 + (layer_id - 8) * 0x4000`. The DPU node is at `0x0EC00000 + 0x200000 = 0x0EE00000`. The config format codes include `0x00` A8R8G8B8 and `0x01` X8R8G8B8; tile mode 0 is linear. Swizzle values 0–3 are ARGB, RGBA, ABGR and BGRA. Google's `vs_dc_hw.c:dc_hw_reg_dump()` saves the FE0/FE1/BE read-source selectors, switches the requested bank, reads the registers, and restores the original selectors. The new one-shot `lga_fb_dump=1` follows that read-bank-only pattern for both FE0 and FE1, restores both exact original selectors, and logs each enabled layer; it does not reprogram a plane, output, panel, DSI link or SMMU.
 
-The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. The device tree assigns layer 0 stream ID 1 (`iommus = <&dpu_smmu 1>`). A globally enabled SMMU does **not** by itself prove that this stream is translated: its stream-table entry must be inspected to distinguish stage-1/stage-2 translation from bypass. The diagnostic therefore reports `inspect-SID1-STE` when globally enabled, not `IOVA`. If globally disabled, the layer address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
+The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. The device tree assigns layer 0–5 stream IDs 1–6 and layer 8–13 stream IDs 9–14. A globally enabled SMMU does **not** by itself prove that a stream is translated: each active layer's stream-table entry must be inspected to distinguish stage-1/stage-2 translation from bypass. The diagnostic logs the stream ID requiring that audit, not an assumed `IOVA`. If globally disabled, a layer address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
 
 Implemented:
-- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes the layer-0 register words and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
+- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
 - It converts the four documented swizzles into explicit channel masks; the rasterizer still receives masks rather than guessing a format.
-- `lga_fb_dump=1` logs the active layer's address, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU state once at startup.
-- Host tests cover address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
+- `lga_fb_dump=1` scans all 12 FE0/FE1 hardware layers, logging each enabled layer's address, SID, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU global state once at startup.
+- Host tests cover FE0/FE1 base offsets and SIDs, address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
 
 **Evidence boundary:** these are source-derived register facts and host-tested decoding, not a Pixel 10 register dump. No framebuffer address, active format, SMMU state, CPU mapping, cache coherency or successful panel update has yet been observed on the phone. The diagnostic boot argument has not been run on hardware.
 
