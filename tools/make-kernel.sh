@@ -63,6 +63,7 @@ if [ "$BUILDER" != dxb-ios ] && [ -d "$SRC" ] && grep -qF "# HakiOS drivers: mad
 fi
 if [ "$BUILDER" != dxb-ios ] && [ -f "$SRC/bsd/vfs/vfs_subr.c" ]; then
 	python3 tools/trace-vfs-switch-root.py "$SRC" || exit 1
+	python3 tools/trace-vfs-cache.py "$SRC" || exit 1
 fi
 export XNU_SRC=${XNU_SRC:-$PWD/$SRC}
 log=${KERNEL_LOG:-xnu-build.log}
