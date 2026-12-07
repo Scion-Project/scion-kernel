@@ -44,6 +44,7 @@ display/dpu bsd/dev/hakios.lga_fb_regs.h
 display/panel bsd/dev/hakios.lga_panel.c
 display/panel bsd/dev/hakios.lga_panel.h
 display/panel bsd/dev/hakios.gs_panels.h
+display/dpu bsd/dev/hakios.lga_fb_regs.h
 media/mfc bsd/dev/hakios.exynos_mfc.c
 media/mfc bsd/dev/hakios.exynos_mfc_test.h
 media/mfc bsd/dev/hakios.mfc_check.h
