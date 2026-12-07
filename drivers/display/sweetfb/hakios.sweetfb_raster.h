@@ -251,12 +251,12 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
     const struct hsr_image *src, uint32_t sx, uint32_t sy, uint32_t width, uint32_t height,
     struct hsr_damage *damage)
 {
-	int64_t left = dx, top = dy, right, bottom;
+	int64_t left = dx, top = dy;
 	uint64_t sw, sh, skip_x = 0, skip_y = 0;
 	size_t source_stride_bytes, source_bytes;
 	uint32_t x, y;
+	uint32_t min_x = 0, min_y = 0, max_x = 0, max_y = 0;
 	bool wrote = false;
-	struct hsr_rect changed;
 	if (!hsr_surface_valid(dst) || src == NULL || src->pixels == NULL ||
 	    src->width == 0 || src->height == 0 || width == 0 || height == 0 ||
 	    src->stride < src->width ||
@@ -279,9 +279,6 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 	width -= (uint32_t)skip_x;
 	height -= (uint32_t)skip_y;
 	if (width == 0 || height == 0) return false;
-	right = left + width;
-	bottom = top + height;
-	changed = (struct hsr_rect){(int32_t)left, (int32_t)top, (uint32_t)(right-left), (uint32_t)(bottom-top)};
 	for (y = 0; y < height; y++) {
 		for (x = 0; x < width; x++) {
 			uint32_t pixel = src->pixels[(size_t)(sy + (uint32_t)skip_y + y) * src->stride + sx + (uint32_t)skip_x + x];
@@ -290,12 +287,22 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 			if (a == 0) continue;
 			if (a != 255u) pixel = hsr_blend(pixel, hsr_unpack(dst, hsr_load_pixel(dst, px, py)));
 			hsr_store_pixel(dst, px, py, hsr_pack(dst, pixel));
-			wrote = true;
+			if (!wrote) {
+				min_x = max_x = px;
+				min_y = max_y = py;
+				wrote = true;
+			} else {
+				if (px < min_x) min_x = px;
+				if (py < min_y) min_y = py;
+				if (px > max_x) max_x = px;
+				if (py > max_y) max_y = py;
+			}
 		}
 	}
 	/* A fully transparent source changes no framebuffer pixels and creates no damage. */
 	if (!wrote) return false;
-	hsr_damage_add(damage, changed);
+	hsr_damage_add(damage, (struct hsr_rect){(int32_t)min_x, (int32_t)min_y,
+	    max_x - min_x + 1u, max_y - min_y + 1u});
 	return true;
 }
 
