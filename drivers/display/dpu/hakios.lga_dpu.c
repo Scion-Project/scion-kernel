@@ -107,53 +107,74 @@ tick(thread_call_param_t a __unused, thread_call_param_t b __unused)
  * no plane, output, panel, clock or SMMU programming is performed.
  */
 static void
-lga_fb_dump(void)
+lga_fb_dump_bank(const char *engine, uint32_t selector_offset, uint32_t first_layer_id,
+    bool smmu_known, bool smmu_enabled)
 {
-	uint32_t selector = rd(LGA_DPU_FE0_REG_READ_SRC);
-	struct lga_fb_layer0_raw raw;
-	struct lga_fb_layer0_info info;
-	vm_offset_t smmu;
-	uint32_t cr0 = 0, cr0ack = 0;
-	uint32_t red_mask = 0, green_mask = 0, blue_mask = 0, alpha_mask = 0;
-	bool smmu_known = false, smmu_enabled = false;
-	bool masks_known;
+	uint32_t selector = rd(selector_offset);
+	uint32_t i;
 
 	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
-		wr(LGA_DPU_FE0_REG_READ_SRC, selector | LGA_DPU_READ_BANK_ACTIVE);
+		wr(selector_offset, selector | LGA_DPU_READ_BANK_ACTIVE);
 	}
-	raw.address_low = rd(LGA_DPU_FE0_LAYER0_ADDRESS);
-	raw.address_high = rd(LGA_DPU_FE0_LAYER0_HIGH_ADDR);
-	raw.stride = rd(LGA_DPU_FE0_LAYER0_STRIDE);
-	raw.size = rd(LGA_DPU_FE0_LAYER0_SIZE);
-	raw.config = rd(LGA_DPU_FE0_LAYER0_CONFIG);
+	for (i = 0; i < LGA_DPU_FE_LAYER_COUNT; i++) {
+		uint32_t layer_id = first_layer_id + i;
+		uint32_t base = lga_fb_layer_base(layer_id);
+		struct lga_fb_layer_raw raw;
+		struct lga_fb_layer_info info;
+		uint32_t red_mask = 0, green_mask = 0, blue_mask = 0, alpha_mask = 0;
+		bool masks_known;
+		uint32_t sid = lga_fb_layer_sid(layer_id);
+
+		raw.address_low = rd(base + LGA_DPU_LAYER_ADDRESS_OFFSET);
+		raw.address_high = rd(base + LGA_DPU_LAYER_HIGH_ADDR_OFFSET);
+		raw.stride = rd(base + LGA_DPU_LAYER_STRIDE_OFFSET);
+		raw.size = rd(base + LGA_DPU_LAYER_SIZE_OFFSET);
+		raw.config = rd(base + LGA_DPU_LAYER_CONFIG_OFFSET);
+		if (!lga_fb_layer_decode(&raw, &info)) {
+			if ((raw.config & LGA_DPU_LAYER_ENABLE) != 0) {
+				say("lga_fb_dump: %s layer%u SID=%u invalid registers addr=%x:%x stride=%x size=%x config=%x\\n",
+				    engine, layer_id, sid, raw.address_high, raw.address_low, raw.stride, raw.size, raw.config);
+			}
+			continue;
+		}
+		if (!info.enabled) {
+			continue;
+		}
+		masks_known = lga_fb_layer_masks(&info, &red_mask, &green_mask, &blue_mask, &alpha_mask);
+		say("lga_fb_dump: %s layer%u SID=%u addr=%llx stride=%u size=%ux%u format=%u swizzle=%u tile=%u rotation=%u linear=%u cpu_layout32=%u\\n",
+		    engine, layer_id, sid, info.address, info.stride_bytes, info.width, info.height, info.format,
+		    info.swizzle, info.tile_mode, info.rotation, info.linear, masks_known);
+		if (masks_known) {
+			say("lga_fb_dump: %s layer%u CPU channel masks R=%x G=%x B=%x A=%x\\n",
+			    engine, layer_id, red_mask, green_mask, blue_mask, alpha_mask);
+		}
+		if (smmu_known && smmu_enabled) {
+			say("lga_fb_dump: %s layer%u address requires DPU SMMU SID %u STE audit\\n", engine, layer_id, sid);
+		}
+	}
 	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
-		wr(LGA_DPU_FE0_REG_READ_SRC, selector);
+		wr(selector_offset, selector);
 	}
-	if (!lga_fb_layer0_decode(&raw, &info)) {
-		say("lga_fb_dump: invalid layer0 registers: addr=%x:%x stride=%x size=%x config=%x; selector restored=%x\\n",
-		    raw.address_high, raw.address_low, raw.stride, raw.size, raw.config, selector);
-		return;
-	}
-	smmu = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
+}
+
+static void
+lga_fb_dump(void)
+{
+	vm_offset_t smmu = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
+	uint32_t cr0 = 0, cr0ack = 0;
+	bool smmu_known = false, smmu_enabled = false;
+
 	if (smmu != 0) {
 		cr0 = *(volatile uint32_t *)(smmu + SMMU_CR0);
 		cr0ack = *(volatile uint32_t *)(smmu + SMMU_CR0ACK);
 		smmu_known = true;
 		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0;
-	}
-	masks_known = lga_fb_layer0_masks(&info, &red_mask, &green_mask, &blue_mask, &alpha_mask);
-	say("lga_fb_dump: FE0 active layer0 addr=%llx stride=%u size=%ux%u enabled=%u format=%u swizzle=%u tile=%u rotation=%u linear=%u cpu_layout32=%u selector=%x restored\\n",
-	    info.address, info.stride_bytes, info.width, info.height, info.enabled, info.format, info.swizzle,
-	    info.tile_mode, info.rotation, info.linear, masks_known, selector);
-	if (masks_known) {
-		say("lga_fb_dump: CPU channel masks R=%x G=%x B=%x A=%x\\n", red_mask, green_mask, blue_mask, alpha_mask);
-	}
-	if (smmu_known) {
-		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x enabled=%u address_kind=%s\\n", cr0, cr0ack,
-		    smmu_enabled, smmu_enabled ? "inspect-SID1-STE" : "physical-candidate");
+		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x global_enabled=%u\\n", cr0, cr0ack, smmu_enabled);
 	} else {
-		say("lga_fb_dump: DPU SMMU mapping unavailable; framebuffer address kind unknown\\n");
+		say("lga_fb_dump: DPU SMMU mapping unavailable; address translation unknown\\n");
 	}
+	lga_fb_dump_bank("FE0", LGA_DPU_FE0_REG_READ_SRC, 0, smmu_known, smmu_enabled);
+	lga_fb_dump_bank("FE1", LGA_DPU_FE1_REG_READ_SRC, 8, smmu_known, smmu_enabled);
 }
 
 __startup_func
