@@ -12,7 +12,13 @@ filevol_test_progress(const char *stage)
 {
 	static const char path[] = "/share/.scion-filevol-progress";
 	int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+	int console = open("/dev/console", O_WRONLY, 0);
 
+	if (console >= 0) {
+		(void)write(console, "FILEVOL-TRACE: ", 15);
+		(void)write(console, stage, strlen(stage));
+		close(console);
+	}
 	if (fd < 0) {
 		return;
 	}

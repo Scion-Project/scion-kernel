@@ -204,7 +204,7 @@ def verify_disk(missing):
         "userland_progress_markers_found": found,
         "root_apfs_size": ROOT_IMG.stat().st_size if ROOT_IMG.exists() else None,
     }
-    (OUT / "filevol-diagnostics.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    (OUT / "filevol-diagnostics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("filevol-write-test: diagnostic evidence: " + json.dumps(report, sort_keys=True))
     if outside:
         raise SystemExit("filevol-write-test: changed disk bytes fall outside the mapped APFS file extent")
