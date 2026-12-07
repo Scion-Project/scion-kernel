@@ -7,6 +7,8 @@
  */
 #include "mini.h"
 
+enum { SCION_EROFS = 30 };
+
 void
 filevol_test_progress(const char *stage)
 {
@@ -30,7 +32,7 @@ filevol_test_readonly(void)
 	if (fd < 0) {
 		error = errno;
 		printf("filevol-test: create %s refused: %s (%d)\n", path, strerror(error), error);
-		if (error == EROFS) {
+		if (error == SCION_EROFS) {
 			filevol_test_progress("APFS_TEST:READONLY_REFUSAL\n");
 			return 1;
 		}

@@ -381,7 +381,7 @@ test_files(void)
 		filevol_test_progress("TEST_FILES:APFS_READONLY_DONE\n");
 		check(apfs_readonly_ok, "the file-backed APFS root refuses file creation with EROFS");
 	} else if (!filevol_device_writable) {
-		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == EROFS,
+		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
 		    "creating a file gives EROFS");
 	}
 
