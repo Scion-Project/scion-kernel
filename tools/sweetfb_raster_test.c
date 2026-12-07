@@ -43,7 +43,7 @@ test_fill_clip_and_padding(void)
 static void
 test_alpha_and_channel_order(void)
 {
-	uint32_t memory[2] = {0x00102030u, 0};
+	uint32_t memory[2] = {0x00302010u, 0};
 	struct hsr_surface s = {(uint8_t *)memory, sizeof(memory), 2, 1, 8, B, G, R, A};
 	assert(hsr_surface_valid(&s));
 	assert(hsr_fill_rect(&s, (struct hsr_rect){0, 0, 1, 1}, 0x8080a0c0u, NULL));
@@ -71,7 +71,7 @@ test_blit_clipping_and_alpha(void)
 	assert(hsr_damage_take(&damage, &changed));
 	assert(changed.x == 0 && changed.y == 0 && changed.width == 1 && changed.height == 2);
 	assert(hsr_blit(&dst, 1, 0, &src, 0, 1, 2, 1, NULL));
-	assert(pixel(&dst, 1, 0) == 0xff00007fu); /* half-alpha blue over black */
+	assert(pixel(&dst, 1, 0) == 0xff000080u); /* half-alpha blue over black */
 	assert(pixel(&dst, 2, 0) == 0xff000000u); /* source padding is not copied */
 	assert(!hsr_blit(&dst, 0, 0, &src, 2, 0, 1, 1, NULL));
 }
