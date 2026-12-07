@@ -161,22 +161,57 @@ def run_qemu():
         print("filevol-write-test: QEMU guest log (last 260 lines):", file=sys.stderr)
         for line in log.splitlines()[-260:]:
             print(line, file=sys.stderr)
-        raise SystemExit("filevol-write-test: writable APFS root integration did not pass; see " + str(log_path))
     if "Panicked task" in log:
-        raise SystemExit("filevol-write-test: XNU panicked before the loader returned; see " + str(LOG))
+        print("filevol-write-test: XNU panicked before the loader returned", file=sys.stderr)
+    return missing
 
 
-def verify_disk():
+def verify_disk(missing):
     before, after = BASELINE.read_bytes(), DISK.read_bytes()
     start, end = PART_START * BLOCK, (PART_START + FILE_BLOCKS) * BLOCK
-    changed = False
+    changed = 0
+    outside = 0
+    first = last = None
     for i, (a, b) in enumerate(zip(before, after)):
         if a != b:
+            changed += 1
+            first = i if first is None else first
+            last = i
             if not start <= i < end:
-                raise SystemExit("filevol-write-test: changed disk bytes fall outside the mapped APFS file extent")
-            changed = True
+                outside += 1
+    progress_names = [
+        "INIT:ROOT_READY", "INIT:TEST_FILES_BEGIN", "TEST_FILES:BEGIN",
+        "TEST_FILES:LIST_DONE", "TEST_FILES:DYLD_STAT_DONE",
+        "TEST_FILES:FILEVOL_WRITE_BEGIN", "APFS_TEST:BEGIN",
+        "APFS_TEST:CREATE_OPEN_OK", "APFS_TEST:WRITE_FSYNC_OK",
+        "APFS_TEST:CREATE_CLOSE_DONE", "APFS_TEST:READ_DONE",
+        "APFS_TEST:UNLINK_OK", "TEST_FILES:FILEVOL_WRITE_DONE",
+        "TEST_FILES:PATTERN_READ_DONE", "TEST_FILES:MMAP_DONE",
+        "INIT:TEST_FILES_DONE", "INIT:BEFORE_RC", "INIT:AFTER_RC",
+    ]
+    found = [name for name in progress_names if name.encode("ascii") in after]
+    log = LOG.read_text(errors="replace") if LOG.exists() else ""
+    report = {
+        "missing_required_markers": missing,
+        "final_check_summary_present": bool(re.search(r"=== \d+ checks, 0 failed ===", log)),
+        "disk_size": len(after),
+        "changed_bytes": changed,
+        "changed_first_offset": first,
+        "changed_last_offset": last,
+        "mapped_extent_start": start,
+        "mapped_extent_end_exclusive": end,
+        "changed_bytes_outside_extent": outside,
+        "userland_progress_markers_found": found,
+        "root_apfs_size": ROOT_IMG.stat().st_size if ROOT_IMG.exists() else None,
+    }
+    (OUT / "filevol-diagnostics.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    print("filevol-write-test: diagnostic evidence: " + json.dumps(report, sort_keys=True))
+    if outside:
+        raise SystemExit("filevol-write-test: changed disk bytes fall outside the mapped APFS file extent")
     if not changed:
-        raise SystemExit("filevol-write-test: APFS write/read/unlink self-test changed no bytes in the mapped extent")
+        raise SystemExit("filevol-write-test: QEMU changed no bytes in the mapped APFS file extent")
+    if missing or not report["final_check_summary_present"]:
+        raise SystemExit("filevol-write-test: writable APFS root integration did not pass; see " + str(LOG))
     print("filevol-write-test: synthetic QEMU UFS changed only within the mapped APFS file extent")
 
 
@@ -184,8 +219,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     build_self_referential_root()
     make_disk()
-    run_qemu()
-    verify_disk()
+    missing = run_qemu()
+    verify_disk(missing)
 
 
 if __name__ == "__main__":

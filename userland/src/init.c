@@ -49,6 +49,7 @@ static bool system_root_writable, filevol_selftest;
 
 static void check(int ok, const char *what);
 int filevol_test_write(void);
+void filevol_test_progress(const char *stage);
 int list_tree(const char *path, int depth);
 
 /* dst = a + b + c (each call's result only until the next) */
@@ -359,8 +360,12 @@ test_files(void)
 	unsigned char *map;
 
 	printf("\n-- filesystem --\n");
-	check(list_tree(*base ? base : "/", 3) >= 8, "walk our image (readdir, lstat, readlink)");
+	filevol_test_progress("TEST_FILES:BEGIN\n");
+	int tree_entries = list_tree(*base ? base : "/", 3);
+	filevol_test_progress("TEST_FILES:LIST_DONE\n");
+	check(tree_entries >= 8, "walk our image (readdir, lstat, readlink)");
 	check(stat("/usr/lib/dyld", &st) != 0 || st.st_size > 100000, "the system image has the dynamic linker");
+	filevol_test_progress("TEST_FILES:DYLD_STAT_DONE\n");
 
 	fd = open(in_image("/etc/motd"), O_RDONLY, 0);
 	n = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
@@ -373,7 +378,10 @@ test_files(void)
 	check(open("/nonexistent", O_RDONLY, 0) < 0 && errno == 2, "missing file gives ENOENT");
 	if (system_root_writable) {
 		if (filevol_selftest) {
-			check(filevol_test_write(), "write, read back and unlink a file through the file-backed APFS root");
+			filevol_test_progress("TEST_FILES:FILEVOL_WRITE_BEGIN\n");
+			int filevol_ok = filevol_test_write();
+			filevol_test_progress("TEST_FILES:FILEVOL_WRITE_DONE\n");
+			check(filevol_ok, "write, read back and unlink a file through the file-backed APFS root");
 		}
 	} else {
 		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
@@ -395,6 +403,7 @@ test_files(void)
 		}
 	}
 	check(good && done == PATTERN_SIZE, "read a 300 KB file and verify every byte");
+	filevol_test_progress("TEST_FILES:PATTERN_READ_DONE\n");
 
 	good = fd >= 0 && lseek(fd, 123457, SEEK_SET) == 123457 && read(fd, buf, 1000) == 1000;
 	for (int i = 0; good && i < 1000; i++) {
@@ -408,6 +417,7 @@ test_files(void)
 		good = map[i] == pattern(i);
 	}
 	check(good, "mmap the file and verify every byte (page-in)");
+	filevol_test_progress("TEST_FILES:MMAP_DONE\n");
 	if (map != MAP_FAILED) {
 		munmap(map, PATTERN_SIZE);
 	}
@@ -1766,13 +1776,18 @@ main(int argc, char **argv, char **envp)
 	show_system();
 	if (filevol_selftest) {
 		/* A focused end-to-end filevol boot: the root is the APFS image on UFS, not the RAM copy. */
+		filevol_test_progress("INIT:ROOT_READY\n");
+		filevol_test_progress("INIT:TEST_FILES_BEGIN\n");
 		test_files();
+		filevol_test_progress("INIT:TEST_FILES_DONE\n");
 		printf("FILEVOL-APFS-TEST: %s write/read/unlink through the file-backed APFS root\\n",
 		    failures == 0 ? "PASS" : "FAIL");
 		printf("\n=== %d checks, %d failed ===\n", checks, failures);
 		chmod("/dev/console", 0666);
 		/* The APFS file volume is now root: run its rc, not through the outgoing RAM root at /redwood. */
+		filevol_test_progress("INIT:BEFORE_RC\n");
 		run_rc("/etc/rc");
+		filevol_test_progress("INIT:AFTER_RC\n");
 		printf("\n=== filevol init: done ===\n");
 		reboot(RB_HALT);
 		return failures != 0;
