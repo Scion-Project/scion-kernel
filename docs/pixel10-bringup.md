@@ -35,7 +35,7 @@ No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a sec
 
 `drivers/display/sweetfb/hakios.sweetfb_raster.h` is the first implementation step. It is a host-testable C rasterizer core with explicit 32-bit channel masks, stride and backing-length validation, clipped fills, canonical-ARGB image blits, alpha composition and accumulated damage rectangles. Its host tests exercise XRGB/BGRA layouts, row padding, clipping, transparent and half-alpha pixels, blit source padding, damage union and malformed descriptors under address/undefined-behaviour sanitizers.
 
-This code deliberately does **not** guess the Pixel 10's framebuffer format or address. It does not discover ABL's layer buffer, establish cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. It is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
+The rasterizer deliberately does **not** guess the Pixel 10's framebuffer format or address. The separate one-shot DPU inventory can read the active layer's register metadata, but it does not establish CPU memory ownership, cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. The rasterizer is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
 
 ## Reading the Pixel 10's active framebuffer metadata
 
