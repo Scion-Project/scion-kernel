@@ -25,18 +25,18 @@ filesystem while XNU is running.
 - Userland mounts the file-backed APFS system read-write only when it receives that
   explicit zero value. All other system image mounts stay read-only.
 
-## Validation status (2026-12-07, QEMU run #201)
+## Validation status (2026-12-07, QEMU run #202)
 
 The current evidence is limited to synthetic QEMU:
 
 - The Frankel UFS path reaches GPT discovery.
 - The bounded file-volume block test passes an in-range write/read-back/restore and refuses an unmapped LBA before issuing the request.
-- The APFS image mounts read-write and the VFS root pivot completes with error 0.
-- The APFS userland test reaches its create attempt. Run #201 logs APFS_TEST:CREATE_OPEN_FAIL, followed by APFS_TEST:READ_FAIL; the other filesystem checks continue and the final summary is 12 checks, 1 failed.
-- The test and progress helper were targeting /share, while the trace's directory walk shows the RAM boot image's share directory at /redwood/share. After the root pivot, that is not the same path as /share on the APFS root. The test path is being moved to an existing /etc directory on the new root, and the open errno is being logged.
-- The host diagnostic aggregator previously searched the disk image for progress strings but not the QEMU console log. It now checks both sources, so the next report can identify the last userland stage even if a temporary progress file is removed.
+- The APFS image mounts successfully and the VFS root pivot completes with error 0.
+- The APFS VFS in this XNU fork deliberately mounts every APFS volume read-only: apfs_vfsops.c sets MNT_RDONLY | MNT_LOCAL, and the vnode operation table has no write/create/unlink implementation. apfs_write.c contains an in-place helper that is not connected to VFS; the mount's device write callback is NULL, and that helper cannot create or unlink files.
+- Run #202 returned EROFS for a create request on the APFS root. This is the intended current behavior, not a UFS/filevol failure. The earlier test incorrectly expected APFS create/write/read/unlink to work.
+- The corrected QEMU test verifies the EROFS refusal and requires the complete synthetic disk image to be byte-for-byte unchanged after the bounded UFS write/read-back/restore test.
 
-The APFS-root write/read/unlink test has NOT passed. Do not describe the file-backed APFS root as writable/validated, and do not run physical-device write tests. The QEMU result is not evidence for the Pixel's physical UFS controller. A passing run must show the APFS marker, a zero-failure check summary, and changed bytes confined entirely to the mapped APFS file extent.
+Do not describe APFS file creation, modification or unlink as implemented. The file-volume block device can write only within its manifest-validated extents when explicitly enabled; the APFS filesystem layered on it remains read-only. No physical-device write test has been run. A writable APFS implementation would need a VFS write operation, a device write callback, cache invalidation and, for create/unlink, a complete transactional metadata writer including the space manager and checkpoint map. Persistent runtime state remains on the separately audited bounded var_store path until then.
 
 
 The extent manifest must be reacquired after Android relocates the file, and the file

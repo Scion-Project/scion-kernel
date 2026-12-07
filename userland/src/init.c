@@ -287,8 +287,7 @@ system_root(const char *dev)
 	if (!ok) {
 		printf("  mount %s: %s\n", devpath, strerror(errno));
 	}
-	check(ok, writable ? "mount the file-backed system image read-write within its mapped extents" :
-	    "mount the system image read only");
+	check(ok, "mount the file-backed system image read-only");
 	if (!ok) {
 		return;
 	}
