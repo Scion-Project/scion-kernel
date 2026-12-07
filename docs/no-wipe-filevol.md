@@ -25,15 +25,27 @@ filesystem while XNU is running.
 - Userland mounts the file-backed APFS system read-write only when it receives that
   explicit zero value. All other system image mounts stay read-only.
 
-## Required validation before use
+## Validation status (2026-12-07)
 
-The UFS whitelist and filevol write path are not yet validated by a native kernel build,
-the filevol QEMU write test, or a full audit that permits the narrowly scoped
-`ufs_native_ro=0` mode. The normal read-only QEMU test does not cover them. No physical
-device write test has been run. Keep physical storage tests out of scope until the
-synthetic QEMU test proves in-range write/read-back, refusal outside every extent, and
-unchanged bytes around the file. The extent manifest must be reacquired after Android
-relocates the file, and the file must be preallocated before mapping.
+The current evidence is limited to synthetic QEMU:
+
+- The Frankel UFS path reaches the GPT-discovery step.
+- The bounded file-volume block test passes an in-range write/read-back/restore and refuses an unmapped LBA before issuing the request.
+- In the latest inspected run, the VFS root pivot also completed with error 0.
+- The APFS-root userland write/read/unlink test has **not** passed: its required
+  `FILEVOL-APFS-TEST: PASS write/read/unlink through the file-backed APFS root`
+  marker and the final zero-failure check summary were absent before the QEMU timeout.
+
+Consequently, do not describe the APFS file-backed root as writable/validated, and do
+not run physical-device write tests. The QEMU result is not evidence for the Pixel's
+physical UFS controller. The next test must establish where the userland path stops,
+produce the required APFS marker, and prove that host-side changed bytes remain entirely
+inside the mapped APFS file extent.
+
+The extent manifest must be reacquired after Android relocates the file, and the file
+must be preallocated before mapping. The APFS file size remains its hard upper bound;
+APFS must not grow beyond it. The FIEMAP must be produced while `userdata` is unmounted;
+the exporter never writes the file or opens the raw block device.
 
 The APFS file size is the volume's hard upper bound. APFS must not grow beyond that size.
 The FIEMAP must be produced while `userdata` is unmounted; the exporter never writes the
