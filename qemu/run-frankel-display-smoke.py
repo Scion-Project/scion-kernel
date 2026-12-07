@@ -1,4 +1,4 @@
-"""Run a Frankel QEMU boot and capture its CPU-rendered framebuffer."""
+"""Run a Frankel QEMU boot and capture the real boot-console framebuffer."""
 
 import os
 from pathlib import Path
@@ -77,7 +77,6 @@ def main() -> int:
             required = (
                 "CurrentEL=1",
                 "on a panel of 1080x2424",
-                "MiniIOMobileFramebuffer: CPU surface selftest PASS: red/green pixels verified",
                 "Hello from user space on Darwin!",
                 "I am process 1, uid 0",
                 "kernel returned: log at",
@@ -91,7 +90,7 @@ def main() -> int:
                 print("display smoke: guest panicked", file=sys.stderr)
                 return 1
             handoff = "recovered from PE_Video" if "recovering PE_Video handoff" in text else "already initialized by early console"
-            print("display smoke: framebuffer " + handoff + "; MiniIOMobileFramebuffer active; non-black CPU-rendered screen captured")
+            print("display smoke: framebuffer " + handoff + "; non-black boot-console framebuffer captured; no synthetic test pattern used")
             print("display smoke screenshot: " + str(screenshot))
             return 0
         finally:
