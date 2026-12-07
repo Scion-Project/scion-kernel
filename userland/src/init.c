@@ -1777,7 +1777,7 @@ main(int argc, char **argv, char **envp)
 		filevol_test_progress("INIT:TEST_FILES_BEGIN\n");
 		test_files();
 		filevol_test_progress("INIT:TEST_FILES_DONE\n");
-		printf("FILEVOL-APFS-TEST: %s read-only APFS root refuses create with EROFS\\n",
+		printf("FILEVOL-APFS-TEST: %s read-only APFS root refuses create with EROFS\n",
 		    failures == 0 ? "PASS" : "FAIL");
 		printf("\n=== %d checks, %d failed ===\n", checks, failures);
 		chmod("/dev/console", 0666);
