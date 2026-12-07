@@ -303,8 +303,8 @@ system_root(const char *dev)
 	base = "/redwood";
 	system_root_writable = writable;
 	{
-		/* filevol_selftest=1: write, read and unlink a file through the mounted APFS image (QEMU only). */
-		const char *arg = writable ? boot_arg("filevol_selftest") : NULL;
+		/* filevol_qemu_test=1: write, read and unlink a file through the mounted APFS image (synthetic QEMU only). */
+		const char *arg = writable ? boot_arg("filevol_qemu_test") : NULL;
 		filevol_selftest = arg != NULL && strcmp(arg, "1") == 0;
 	}
 }
@@ -1769,7 +1769,8 @@ main(int argc, char **argv, char **envp)
 		test_files();
 		printf("\n=== %d checks, %d failed ===\n", checks, failures);
 		chmod("/dev/console", 0666);
-		run_rc(in_image("/etc/rc"));
+		/* The APFS file volume is now root: run its rc, not through the outgoing RAM root at /redwood. */
+		run_rc("/etc/rc");
 		printf("\n=== filevol init: done ===\n");
 		reboot(RB_HALT);
 		return failures != 0;

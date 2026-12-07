@@ -60,6 +60,7 @@ python3 tools/os-profile.py require || exit 1
 if [ "$BUILDER" != dxb-ios ] && [ -d "$SRC" ] && grep -qF "# HakiOS drivers: made by tools/hakios-config.py kernel" "$SRC/bsd/conf/files"; then
 	xnu/sync-drivers.sh "$SRC" || exit 1
 	python3 tools/hakios-config.py kernel --tree "$SRC" || exit 1
+	python3 xnu/patches/display-handoff/apply.py "$SRC" || exit 1
 fi
 if [ "$BUILDER" != dxb-ios ] && [ -f "$SRC/bsd/vfs/vfs_subr.c" ]; then
 	python3 tools/trace-vfs-switch-root.py "$SRC" || exit 1

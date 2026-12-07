@@ -1,7 +1,7 @@
 /*
  * End-to-end write test for the bounded APFS file volume.
  *
- * This runs only when init receives filevol_selftest=1 on a writable
+ * This runs only when init receives filevol_qemu_test=1 on a writable
  * file-backed APFS root. The kernel's UFS policy still confines writes to
  * the validated extents of the system image.
  */

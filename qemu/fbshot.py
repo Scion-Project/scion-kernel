@@ -22,8 +22,8 @@ def main(argv):
     stride = int(argv[6]) if len(argv) > 6 else w * 4
     raw = tempfile.mktemp(prefix='fbshot-')
     s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
     s.connect(sock)
-    s.settimeout(30)
     s.recv(4096)
     s.sendall(('pmemsave %#x %d "%s"\n' % (base, stride * h, raw)).encode())
     for _ in range(300):
@@ -36,8 +36,10 @@ def main(argv):
     data = open(raw, 'rb').read()
     os.unlink(raw)
     rows = []
+    visible = False
     for y in range(h):
         line = data[y * stride:y * stride + w * 4]
+        visible |= any(line[0::4]) or any(line[1::4]) or any(line[2::4])
         px = bytearray(w * 3)
         px[0::3], px[1::3], px[2::3] = line[2::4], line[1::4], line[0::4]
         rows.append(b'\0' + bytes(px))
@@ -47,7 +49,9 @@ def main(argv):
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + \
         chunk(b'IDAT', zlib.compress(b''.join(rows), 6)) + chunk(b'IEND', b'')
     open(out, 'wb').write(png)
-    print('fbshot: %s: %dx%d' % (out, w, h))
+    print('fbshot: %s: %dx%d; visible RGB=%s' % (out, w, h, visible))
+    if os.environ.get('FBSHOT_REQUIRE_VISIBLE') == '1' and not visible:
+        sys.exit('fbshot: framebuffer contains only black RGB pixels')
 
 
 main(sys.argv)

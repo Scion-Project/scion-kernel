@@ -138,10 +138,10 @@ def run_qemu():
         "QEMU_MEM": "7G",
         "QEMU_EXTRA": "-drive file=%s,if=none,id=lu0,format=raw -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0" % DISK,
     })
-    cmd = ["bash", str(TOP / "socs" / "lga" / "shim" / "qemu-test.sh"), "60",
+    cmd = ["bash", str(TOP / "socs" / "lga" / "shim" / "qemu-test.sh"), "60", "-v",
            "cpus=8", "bootcpu=7", "core0=2", "small_cores_after=0", "ufs_native=4", "ufs_native_soc=lga-qemu",
            "ufs_native_ro=0", "ufs_native_step=5", "system_apfs=filevol", "filevol_qemu_test=1",
-           "filevol_selftest=1"]
+           ]
     with LOG.open("wb") as out:
         subprocess.run(cmd, cwd=TOP, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
     log_path = QEMU_LOG if QEMU_LOG.is_file() else LOG
