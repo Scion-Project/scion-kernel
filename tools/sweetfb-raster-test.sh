@@ -1,4 +1,3 @@
-#!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # Run the portable framebuffer rasterizer under address and undefined-behaviour sanitizers.
 set -eu
