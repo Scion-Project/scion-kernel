@@ -150,7 +150,7 @@ lga_fb_dump(void)
 	}
 	if (smmu_known) {
 		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x enabled=%u address_kind=%s\\n", cr0, cr0ack,
-		    smmu_enabled, smmu_enabled ? "IOVA" : "physical-candidate");
+		    smmu_enabled, smmu_enabled ? "inspect-SID1-STE" : "physical-candidate");
 	} else {
 		say("lga_fb_dump: DPU SMMU mapping unavailable; framebuffer address kind unknown\\n");
 	}
