@@ -37,6 +37,32 @@ No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a sec
 
 This code deliberately does **not** guess the Pixel 10's framebuffer format or address. It does not discover ABL's layer buffer, establish cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. It is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
 
+## Reading the Pixel 10's active framebuffer metadata
+
+The public Google DC9x00 source gives enough register definitions to decode the current layer-0 layout, without assuming that ABL uses a particular format:
+
+| Register | Offset from DC9x00 base | Meaning |
+|---|---:|---|
+| FE0 read-source selector | `0x140` | bit 0: 0 = shadow bank, 1 = active bank |
+| Layer 0 address low/high | `0x1802c` / `0x18030` | 40-bit address |
+| Layer 0 stride | `0x18044` | bytes per row |
+| Layer 0 size | `0x1805c` | width in bits 15:0, height in bits 31:16 |
+| Layer 0 config | `0x18088` | enable, swizzle, tile mode, rotation and format |
+
+The DPU node is at `0x0EC00000 + 0x200000 = 0x0EE00000`. The config format codes include `0x00` A8R8G8B8 and `0x01` X8R8G8B8; tile mode 0 is linear. Swizzle values 0–3 are ARGB, RGBA, ABGR and BGRA. Google's `vs_dc_hw.c:dc_hw_reg_dump()` saves the FE0/FE1/BE read-source selectors, switches the requested bank, reads the registers, and restores the original selectors. The new one-shot `lga_fb_dump=1` follows that read-bank-only pattern for FE0 and restores the exact original selector; it does not reprogram a plane, output, panel, DSI link or SMMU.
+
+The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. If enabled, the layer address is an IOVA, not a CPU physical address. If disabled, the address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
+
+Implemented:
+- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes the layer-0 register words and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
+- It converts the four documented swizzles into explicit channel masks; the rasterizer still receives masks rather than guessing a format.
+- `lga_fb_dump=1` logs the active layer's address, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU state once at startup.
+- Host tests cover address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
+
+**Evidence boundary:** these are source-derived register facts and host-tested decoding, not a Pixel 10 register dump. No framebuffer address, active format, SMMU state, CPU mapping, cache coherency or successful panel update has yet been observed on the phone. The diagnostic boot argument has not been run on hardware.
+
+Sources: [Google DC9x00 register dump and active-bank selection](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_hw.c), [FE0 layer registers](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_reg_fe0.h), [format and swizzle selection](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_pre.c), [LGA DPU and SMMU device tree](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/devices/google/lga/dts/lga-dpu.dtsi), [LGA SMMU device tree](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/devices/google/lga/dts/lga-smmu.dtsi), [ARM SMMUv3 register definitions](https://github.com/torvalds/linux/blob/master/drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.h).
+
 ## Can the boot loader's framebuffer be inherited?
 
 **Evidence levels in this section: *source-read* is Google's driver and device trees read, nothing run; *guess* is inference from
