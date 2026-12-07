@@ -22,8 +22,7 @@ filesystem while XNU is running.
   `ufs_native_ro=0`, on `lga` or `lga-qemu`. Generic `/dev/ufs_*` and `/dev/rufs_*`
   writes remain disabled. Every write is aligned, split at extent boundaries, flushed,
   and compared with a controller read-back. Errors latch the controller read-only.
-- Userland mounts the file-backed APFS system read-write only when it receives that
-  explicit zero value. All other system image mounts stay read-only.
+- The explicit zero enables bounded writes to the UFS file-volume block device only. The APFS VFS still mounts the system image read-only; it does not gain file-level write support.
 
 ## Validation status (2026-12-07, QEMU run #202)
 
@@ -44,6 +43,3 @@ must be preallocated before mapping. The APFS file size remains its hard upper b
 APFS must not grow beyond it. The FIEMAP must be produced while `userdata` is unmounted;
 the exporter never writes the file or opens the raw block device.
 
-The APFS file size is the volume's hard upper bound. APFS must not grow beyond that size.
-The FIEMAP must be produced while `userdata` is unmounted; the exporter never writes the
-file or opens the raw block device.
