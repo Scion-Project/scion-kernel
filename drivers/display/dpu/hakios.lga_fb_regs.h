@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * Pixel 10 DC9x00 FE0 layer-0 register decoding.
+ *
+ * Register meanings and bit positions are transcribed from Google's public
+ * vsi-drm DC9x00 register definitions at azagramac/pixel10-kernel-aosp,
+ * commit 6f689be7fa23ce6c6a30a5895e290c3892706486. Facts only; no GPL code
+ * is copied. The caller must select the active register bank and determine
+ * whether the address is a physical address or an IOVA (DPU SMMU state).
+ */
+#ifndef HAKIOS_LGA_FB_REGS_H
+#define HAKIOS_LGA_FB_REGS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define LGA_DPU_FE0_REG_READ_SRC       0x000140u
+#define LGA_DPU_FE0_LAYER0_ADDRESS    0x01802cu
+#define LGA_DPU_FE0_LAYER0_HIGH_ADDR  0x018030u
+#define LGA_DPU_FE0_LAYER0_STRIDE     0x018044u
+#define LGA_DPU_FE0_LAYER0_SIZE       0x01805cu
+#define LGA_DPU_FE0_LAYER0_CONFIG     0x018088u
+
+#define LGA_DPU_READ_BANK_ACTIVE      1u
+#define LGA_DPU_LAYER_ENABLE          (1u << 0)
+#define LGA_DPU_LAYER_SWIZZLE_SHIFT   12u
+#define LGA_DPU_LAYER_SWIZZLE_MASK    0x3u
+#define LGA_DPU_LAYER_TILE_SHIFT      16u
+#define LGA_DPU_LAYER_TILE_MASK       0xfu
+#define LGA_DPU_LAYER_ROT_SHIFT       20u
+#define LGA_DPU_LAYER_ROT_MASK        0x7u
+#define LGA_DPU_LAYER_FORMAT_SHIFT    24u
+#define LGA_DPU_LAYER_FORMAT_MASK     0x3fu
+#define LGA_DPU_LAYER_STRIDE_MASK     0x3ffffu
+#define LGA_DPU_LAYER_ADDRESS_HI_MASK 0xffu
+
+#define LGA_DPU_TILE_LINEAR           0u
+#define LGA_DPU_SWIZZLE_ARGB          0u
+#define LGA_DPU_SWIZZLE_RGBA          1u
+#define LGA_DPU_SWIZZLE_ABGR          2u
+#define LGA_DPU_SWIZZLE_BGRA          3u
+#define LGA_DPU_FORMAT_A8R8G8B8       0x00u
+#define LGA_DPU_FORMAT_X8R8G8B8       0x01u
+
+struct lga_fb_layer0_raw {
+	uint32_t address_low;
+	uint32_t address_high;
+	uint32_t stride;
+	uint32_t size;
+	uint32_t config;
+};
+
+struct lga_fb_layer0_info {
+	uint64_t address;      /* physical address or IOVA; caller determines which */
+	uint32_t stride_bytes;
+	uint32_t width;
+	uint32_t height;
+	uint8_t format;
+	uint8_t swizzle;
+	uint8_t tile_mode;
+	uint8_t rotation;
+	bool enabled;
+	bool linear;
+};
+
+/* Decode fields without assuming the layer is enabled, linear, or CPU-readable. */
+static inline bool
+lga_fb_layer0_decode(const struct lga_fb_layer0_raw *raw, struct lga_fb_layer0_info *out)
+{
+	if (raw == 0 || out == 0) return false;
+	out->address = ((uint64_t)(raw->address_high & LGA_DPU_LAYER_ADDRESS_HI_MASK) << 32) |
+	    raw->address_low;
+	out->stride_bytes = raw->stride & LGA_DPU_LAYER_STRIDE_MASK;
+	out->width = raw->size & 0xffffu;
+	out->height = raw->size >> 16;
+	out->enabled = (raw->config & LGA_DPU_LAYER_ENABLE) != 0;
+	out->swizzle = (uint8_t)((raw->config >> LGA_DPU_LAYER_SWIZZLE_SHIFT) & LGA_DPU_LAYER_SWIZZLE_MASK);
+	out->tile_mode = (uint8_t)((raw->config >> LGA_DPU_LAYER_TILE_SHIFT) & LGA_DPU_LAYER_TILE_MASK);
+	out->rotation = (uint8_t)((raw->config >> LGA_DPU_LAYER_ROT_SHIFT) & LGA_DPU_LAYER_ROT_MASK);
+	out->format = (uint8_t)((raw->config >> LGA_DPU_LAYER_FORMAT_SHIFT) & LGA_DPU_LAYER_FORMAT_MASK);
+	out->linear = out->tile_mode == LGA_DPU_TILE_LINEAR;
+	return out->address != 0 && out->stride_bytes != 0 && out->width != 0 && out->height != 0;
+}
+
+#endif /* HAKIOS_LGA_FB_REGS_H */
