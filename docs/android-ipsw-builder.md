@@ -21,15 +21,40 @@ The current userland/build.sh recipe creates two distinct APFS containers:
 
 They are not interchangeable and neither is the Android boot.img. A complete boot package also needs the separately built XNU kernel, loader and payload.
 
-## Android implementation sequence
+## Android implementation status
 
-1. Native Kotlin UI and Storage Access Framework picker; show the detected iOS build and compatibility before starting.
-2. A resumable, bounded workspace manager. Check free space before copying or extracting; never load a multi-gigabyte member into RAM. Keep the original IPSW read-only.
-3. Port the archive-member extraction path to Android and package the required decompressor (7z/LZBITMAP) as audited arm64 native components. Do not invoke a host shell script that assumes Linux utilities or a compiler.
-4. Reuse the existing selection and metadata logic (select-system.py, mkvarskel.py) and the APFS image writer (tools/apfs/mkapfs.py) through a bundled, version-pinned runtime or a verified native port. Do not maintain a second, divergent APFS format implementation.
-5. Assemble system.apfs and root.apfs using the same recipe and profile as userland/build.sh; include the file-volume extent manifest only when the corresponding kernel path is enabled.
-6. Verify each output with apfsck and the kernel's APFS reader/census, then calculate SHA-256 and export through Android's document picker.
-7. Build a signed/debug APK in CI and test it on the Pixel 10 with a synthetic IPSW first, then a user-provided supported IPSW. No IPSW or extracted Apple payload may enter CI artifacts.
+The native Kotlin application now has its first source implementation milestone in
+android-builder/:
+
+- Native Android activity with the Storage Access Framework IPSW picker.
+- Persistable URI permission where the selected provider supports it.
+- Bounded 1 MiB streaming import into the app-private workspace.
+- Resume of an interrupted import when the same document URI and exact size are selected again.
+- Free-space check that reserves the current 8 GiB extraction/build working allowance.
+- SHA-256 calculation during the copy, including resumed data.
+- ZIP64 central-directory inspection and bounded parsing of the two property lists.
+- Strict allow-list for iOS 16.5 build 20F66, iPhone10,3 / iPhone10,6 and the exact payload members used by the current recipe.
+- Synthetic JVM tests and a dedicated workflow that builds a debug APK artifact.
+
+This milestone is source-complete but is NOT yet CI-validated or device-tested. It is
+only the intake/preflight stage; it does not yet extract the root filesystem/cryptexes,
+decompress LZBITMAP, create APFS images, verify them, or export them. The app has no
+network permission and does not upload the IPSW.
+
+## Remaining Android implementation sequence
+
+1. Run the new Gradle/JVM tests and build the debug APK in CI; fix any compile or test failures.
+2. Port bounded ZIP member extraction and LZBITMAP decompression to Android arm64. Do not
+   invoke a host shell script that assumes Linux utilities or a compiler.
+3. Reuse the existing selection and metadata logic (select-system.py, mkvarskel.py)
+   and APFS image writer (tools/apfs/mkapfs.py) through a bundled, version-pinned
+   runtime or a verified native port. Do not maintain a second APFS implementation.
+4. Assemble system.apfs and root.apfs using the same recipe/profile as userland/build.sh;
+   include the file-volume extent manifest only when the matching kernel path is enabled.
+5. Verify each output with apfsck and the kernel's APFS reader/census, calculate SHA-256,
+   and export through Android's document picker.
+6. Install the APK on the Pixel 10 and test first with synthetic input, then with a
+   user-provided supported IPSW. No IPSW or extracted Apple payload may enter CI artifacts.
 
 ## Safety and failure rules
 
