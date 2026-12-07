@@ -255,7 +255,8 @@ hsr_blit(struct hsr_surface *dst, int32_t dx, int32_t dy,
 	struct hsr_rect changed;
 	if (!hsr_surface_valid(dst) || src == NULL || src->pixels == NULL ||
 	    src->width == 0 || src->height == 0 || width == 0 || height == 0 ||
-	    src->stride < src->width || (size_t)src->height > SIZE_MAX / ((size_t)src->stride * sizeof(uint32_t))) {
+	    src->stride < src->width || (size_t)src->stride > SIZE_MAX / sizeof(uint32_t) ||
+	    (size_t)src->height > SIZE_MAX / ((size_t)src->stride * sizeof(uint32_t))) {
 		return false;
 	}
 	if ((size_t)src->height * (size_t)src->stride * sizeof(uint32_t) > src->length ||
