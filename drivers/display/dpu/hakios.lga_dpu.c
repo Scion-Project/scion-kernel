@@ -12,8 +12,8 @@
  * last one has moved the counter (or has had a few periods to).
  *
  * lga_kick=HZ writes the two frame-start registers only after the chip id is 0x9400 and output 0 is in command mode
- * (0xB6008 bit 1). lga_fb_dump=1 is a separate one-shot inventory: it selects the active FE0 register-read bank and restores
- * the original selector, then reads layer-0 metadata and the DPU SMMU control/ack registers. It does not configure scan-out.
+ * (0xB6008 bit 1). lga_fb_dump=1 is a separate one-shot inventory: it selects the active FE0 and FE1 register-read banks and
+ * restores both original selectors, then reads all enabled plane metadata and the DPU SMMU control/ack registers. It does not configure scan-out.
  * lga_dpu=BASE overrides the DPU MMIO base for a RAM-backed test. Built into the Pixel 10's kernel alone (configs/lga.config),
  * off unless lga_kick= or lga_fb_dump= asks. Neither path has been run on a physical Pixel 10.
  */
