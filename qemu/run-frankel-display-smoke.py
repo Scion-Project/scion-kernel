@@ -40,7 +40,7 @@ def main() -> int:
             ready = False
             while time.monotonic() < deadline:
                 text = log.read_text(errors="replace") if log.exists() else ""
-                if ("MiniIOMobileFramebuffer: display 1080x2424" in text and
+                if ("on a panel of 1080x2424" in text and
                         "I am process 1, uid 0" in text):
                     ready = True
                     break
@@ -76,7 +76,7 @@ def main() -> int:
             text = log.read_text(errors="replace")
             required = (
                 "CurrentEL=1",
-                "MiniIOMobileFramebuffer: display 1080x2424",
+                "on a panel of 1080x2424",
                 "MiniIOMobileFramebuffer: CPU surface selftest PASS: red/green pixels verified",
                 "Hello from user space on Darwin!",
                 "I am process 1, uid 0",
