@@ -22,8 +22,17 @@ The IPSW is never uploaded. The app declares no network permission. It does not 
 
 ## Remaining image-builder work
 
-This APK is not yet a complete image builder. The new bounded extraction stage is implemented for the root filesystem/cryptex DMGs and DeviceTree, but its Android CI validation is pending. It does not yet unpack APFS filesystems or invoke the native LZBITMAP expander across an extracted APFS tree. The LZBITMAP engine is not yet validated against a compressed donor-file vector. APFS image creation, APFS verification and image export are also not implemented. The UI states this explicitly. Those stages must be ported and tested separately.
+The donor images can now be read on the device: DmgReader.kt opens the UDIF container of
+each recipe DMG, and ApfsReader.kt walks an APFS volume and extracts a chosen part of its
+tree through the kernel's own APFS reading code (cpp/apfs, the same sources the kernel and
+tools/apfs/apfs-tool.c run, verified against tools/apfs/apfs.py by tools/apfs/run-tests.sh).
+LZBITMAP and decmpfs-compressed files come out decompressed through apfs_read_file.
 
+Not yet implemented: the selection logic of sysimage/select-system.py and mkvarskel.py
+(which parts of the tree go into system.apfs and root.apfs), the APFS image writer
+(tools/apfs/mkapfs.py), APFS verification and the final image export. The census and
+extraction commands are bound over JNI but not yet exercised on a real image; their
+first on-device run must be against synthetic input, per the safety rules.
 ## Build
 
 With JDK 17, Android SDK platform 35 and Gradle 8.9, run:
