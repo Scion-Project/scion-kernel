@@ -44,10 +44,9 @@ BRCM=drivers/net/wireless/broadcom/brcm80211
 W=$ROOT/wifi/lx
 mkdir -p "$B"
 cd "$B"
-archive() {		# archive FILE URL SHA256: here, from mk-ath11k.sh's directory or from the network
-	[ -f "$1" ] || { [ -f "$A/$1" ] && ln "$A/$1" "$1" 2>/dev/null || cp "$A/$1" "$1"; } 2>/dev/null ||
-		curl -sL --fail -o "$1" "$2"
-	echo "$3  $1" | sha256sum -c --quiet
+. "$ROOT/tools/fetch-archive.sh"
+archive() {		# archive FILE URL SHA256: here, from mk-ath11k.sh's directory or from the network (a wrong copy fetched again)
+	fetch_archive "$1" "$2" "$3" "$A" || { echo "mk-brcmfmac.sh: no $1 with SHA-256 $3" >&2; exit 1; }
 }
 
 BPATCHES=$(cat "$W"/brcmfmac/patches/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
