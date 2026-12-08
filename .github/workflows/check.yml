@@ -52,6 +52,8 @@ jobs:
         run: python3 tools/ios27/firehose-ios-test.py
       - name: "The build's source archives: a download cut short is fetched again, a wrong one is removed and said (tools/fetch-archive.sh, a pretend curl)"
         run: bash tools/fetch-archive-test.sh
+      - name: "The iOS 27 install tools write only BOOT and USERDATA, whatever the by-name links say: a pretend S9 with bent links, swapped names and a protected partition changing mid-write (flash.sh, fastflash-root.py, s9guard.py)"
+        run: python3 tools/ios27/s9/flash-guard-test.py
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
         run: python3 tools/ios27/s9/cmdline-inject-test.py
       - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"

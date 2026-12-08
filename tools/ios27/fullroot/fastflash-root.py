@@ -2,15 +2,24 @@
 """SPDX-License-Identifier: MIT-0
 fastflash-root.py ADB IMG STATE : write a raw root image to USERDATA through TWRP's adb, 64 MiB chunks pushed raw
 (no gzip: USB is faster than the Mac's gzip), zero runs written from /dev/zero on the phone, every chunk read back and
-compared (SHA-256). STATE lists finished chunk numbers (same format as starlte-flash-root.py): an interrupted run resumes."""
+compared (SHA-256). STATE lists finished chunk numbers (same format as starlte-flash-root.py): an interrupted run resumes.
+USERDATA is the device s9guard.py resolves and checks from the whole partition table (never the by-name link as it points),
+and the protected partitions (EFS, RADIO, RECOVERY, ...) are hashed before the first write and after the last: a change
+there is reported as the failure it is."""
 import hashlib, os, subprocess, sys, tempfile, time
-DEV = '/dev/block/by-name/USERDATA'; CHUNK = 64 << 20; MIB = 1 << 20
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import s9guard
+CHUNK = 64 << 20; MIB = 1 << 20
 ADB, IMG, STATE = sys.argv[1], sys.argv[2], sys.argv[3]
 def adb(args):
     p = subprocess.run([ADB, *args], capture_output=True, text=True)
     if p.returncode: raise SystemExit('adb %s failed: %s' % (' '.join(args)[:120], p.stderr[:300]))
     return p.stdout
 if adb(['get-state']).strip() != 'recovery': raise SystemExit('not in TWRP')
+try:
+    DEV = s9guard.resolve(ADB, 'USERDATA'); PROTECTED_BEFORE = s9guard.hashes(ADB)
+except s9guard.Refused as e:
+    raise SystemExit('s9guard: refused: %s. Nothing was written.' % e)
 if adb(['shell', "mount | grep -c ' /data ' || true"]).strip() != '0': raise SystemExit('/data is mounted')
 size = int(adb(['shell', 'blockdev --getsize64 ' + DEV]).strip())
 done = {int(x) for x in open(STATE).read().split()} if os.path.exists(STATE) else set()
@@ -42,4 +51,8 @@ with open(IMG, 'rb') as f, tempfile.TemporaryDirectory() as tmp:
         index += 1
     if run is not None: clear(run, index)
 adb(['shell', 'rm -f /tmp/chunk.bin; sync'])
+if s9guard.hashes(ADB) != PROTECTED_BEFORE:
+    raise SystemExit('A PROTECTED PARTITION CHANGED during the write (EFS, RADIO, RECOVERY, ...): do not reboot; restore it from '
+                     'your TWRP backup. Before:\n%s\nafter:\n%s' % (PROTECTED_BEFORE, s9guard.hashes(ADB)))
+print('protected partitions unchanged (%d hashed)' % len(PROTECTED_BEFORE.splitlines()), flush=True)
 print('DONE: %d chunks, %d written now, %d zero, %.0f s' % (index, wrote, zeros, time.time() - t0), flush=True)
