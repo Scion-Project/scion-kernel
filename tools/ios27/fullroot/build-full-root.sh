@@ -167,10 +167,9 @@ flash)
     pin=$(mktemp /tmp/adbpin.XXXX); printf '#!/bin/sh\ncase "$1" in kill-server|start-server) exit 0;; esac\nexec %s -s %s "$@"\n' "$ADB" "$SERIAL" > "$pin"; chmod +x "$pin"
     python3 "${FASTFLASH:-$HERE/fastflash-root.py}" "$pin" "$IMG" "${IMG}.flash-$SERIAL.state"
     if [[ -n $BOOT ]]; then
-        N=$(stat -f %z "$BOOT"); L=$(shasum -a 256 "$BOOT" | cut -c1-64)
-        $A push "$BOOT" /tmp/boot.img >/dev/null; [[ $($A shell sha256sum /tmp/boot.img | cut -c1-64) == "$L" ]] || { echo "push mismatch" >&2; exit 1; }
-        $A shell "dd if=/tmp/boot.img of=/dev/block/by-name/BOOT bs=1048576 2>/dev/null; sync"
-        [[ $($A shell "head -c $N /dev/block/by-name/BOOT | sha256sum" | cut -c1-64) == "$L" ]] || { echo "BOOT read-back mismatch" >&2; exit 1; }
+        # BOOT through flash.sh: the device s9guard.py resolves, the protected partitions hashed before and after
+        L=$(shasum -a 256 "$BOOT" | cut -c1-64)
+        ADB=$ADB bash "$HERE/../s9/flash.sh" "$SERIAL" boot "$BOOT" || { echo "BOOT not written or not verified" >&2; exit 1; }
         echo "FLASH-VERIFIED $L"
     fi
     rm -f "$pin"; echo "flashed (not rebooted): $A reboot"

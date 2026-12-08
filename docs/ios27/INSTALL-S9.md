@@ -256,7 +256,10 @@ The phone in TWRP (hold Volume Up + Bixby + Power from off), on USB:
     tools/ios27/s9/flash.sh $SERIAL root tools/ios27/fullroot/out/root-full.img    # asks for the word ERASE; erases Android's data
     tools/ios27/s9/flash.sh $SERIAL boot out/xnu-boot-ios27.img reboot
 
-Every write is read back and compared. Only `BOOT` and `USERDATA` are written. The first boot of a fresh root takes about two
+Every write is read back and compared. Only `BOOT` and `USERDATA` are written: each write goes to the device
+`tools/ios27/fullroot/s9guard.py` resolves from the phone's whole partition table, checked against the kernel's own name for
+that partition (refused if a link is bent, two names share a device, or the sizes are wrong), and EFS, RADIO, RECOVERY,
+PARAM and the other protected partitions are hashed before and after (`flash.sh SERIAL info` shows the checks, reading only). The first boot of a fresh root takes about two
 minutes to the first picture (later boots 20 to 40 seconds). The log is on the USB console: `screen /dev/cu.usbmodem*` on the Mac.
 
 Of this sequence, `info` and the `boot` line were run on a phone with an image built by this page's commands (section 3). The
