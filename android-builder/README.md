@@ -15,12 +15,13 @@ This is the native Android application module for the Pixel 10-local IPSW workfl
 - Streaming extraction of the three recipe DMGs and DeviceTree into a private payload directory, with ZIP64 central-directory size checks, per-member and aggregate limits, CRC verification, fsync plus atomic rename, and an 8 GiB free-space reserve.
 - Synthetic JVM tests for XML and binary plists, the supported profile, unknown version/build/product, unexpected archive size and missing member.
 - Synthetic payload extraction tests for the allow-list, path traversal exclusion, missing members and insufficient free space.
+- An Android NDK/JNI LZBITMAP expander using bounded 64 KiB output blocks, validated resource-fork offsets, output-size caps, fsync and atomic replacement. A host C smoke test exercises the decompressor's framing, output limit and malformed-header rejection; compressed donor vectors and APFS tree integration remain to be tested.
 
 The IPSW is never uploaded. The app declares no network permission. It does not modify Android boot slots or raw partitions. The current APFS images are static/read-only; this app milestone does not add APFS write support.
 
 ## Remaining image-builder work
 
-This APK is not yet a complete image builder. The new bounded extraction stage is implemented for the root filesystem/cryptex DMGs and DeviceTree, but its Android CI validation is pending. It does not yet unpack APFS filesystems, decompress LZBITMAP, create system.apfs or root.apfs, run APFS verification, or export generated images. The UI states this explicitly. Those stages must be ported and tested separately.
+This APK is not yet a complete image builder. The new bounded extraction stage is implemented for the root filesystem/cryptex DMGs and DeviceTree, but its Android CI validation is pending. It does not yet unpack APFS filesystems or invoke the native LZBITMAP expander across an extracted APFS tree. The LZBITMAP engine is not yet validated against a compressed donor-file vector. APFS image creation, APFS verification and image export are also not implemented. The UI states this explicitly. Those stages must be ported and tested separately.
 
 ## Build
 
@@ -29,3 +30,7 @@ With JDK 17, Android SDK platform 35 and Gradle 8.9, run:
     gradle testDebugUnitTest assembleDebug
 
 The debug APK is written to app/build/outputs/apk/debug/app-debug.apk.
+
+## Native LZBITMAP engine
+
+The app includes an Android NDK/JNI port of the repository's existing libzbitmap decoder. It handles the 7z-style decmpfs header and resource-fork offset table, processes at most one 64 KiB output block at a time, bounds each compressed input block, checks the exact declared output length, and writes to a private temporary file before replacement. The current host fixture validates an uncompressed chunk and malformed/bounds cases; a real compressed-block fixture and integration with APFS tree extraction are still required.
