@@ -42,12 +42,12 @@ ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 B=$ROOT/xnu-deps/build/ath11k
 ATH=drivers/net/wireless/ath
 mkdir -p "$B"
+. "$ROOT/tools/fetch-archive.sh"
 cd "$B"
 
 if [ "$(cat src/.release 2>/dev/null)" != "$VERSION $SHA256" ]; then
-	[ -f linux-$VERSION.tar.xz ] || curl -sL --fail -o linux-$VERSION.tar.xz \
-		https://cdn.kernel.org/pub/linux/kernel/v${VERSION%%.*}.x/linux-$VERSION.tar.xz
-	echo "$SHA256  linux-$VERSION.tar.xz" | sha256sum -c --quiet
+	fetch_archive linux-$VERSION.tar.xz https://cdn.kernel.org/pub/linux/kernel/v${VERSION%%.*}.x/linux-$VERSION.tar.xz \
+		$SHA256 || { echo "mk-ath11k.sh: no linux-$VERSION.tar.xz with SHA-256 $SHA256" >&2; exit 1; }
 	rm -rf src unpacked
 	mkdir unpacked
 	tar xJf linux-$VERSION.tar.xz -C unpacked --strip-components=1 linux-$VERSION/$ATH/ath11k \
@@ -79,9 +79,8 @@ FSYS="compat/linuxkpi sys arm64/include net net80211 netinet netinet6 vm kern to
 	contrib/ck/include contrib/dev/acpica/include contrib/libnv"
 PATCHES=$(cat "$W"/patches/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
 if [ "$(cat freebsd/.release 2>/dev/null)" != "$FREEBSD $FREEBSD_SHA256 $PATCHES" ]; then
-	[ -f freebsd-$FREEBSD-src.txz ] || curl -sL --fail -o freebsd-$FREEBSD-src.txz \
-		https://download.freebsd.org/releases/amd64/$FREEBSD-RELEASE/src.txz
-	echo "$FREEBSD_SHA256  freebsd-$FREEBSD-src.txz" | sha256sum -c --quiet
+	fetch_archive freebsd-$FREEBSD-src.txz https://download.freebsd.org/releases/amd64/$FREEBSD-RELEASE/src.txz \
+		$FREEBSD_SHA256 || { echo "mk-ath11k.sh: no freebsd-$FREEBSD-src.txz with SHA-256 $FREEBSD_SHA256" >&2; exit 1; }
 	rm -rf freebsd gen obj
 	mkdir freebsd
 	tar xJf freebsd-$FREEBSD-src.txz -C freebsd --strip-components=2 usr/src/COPYRIGHT \
