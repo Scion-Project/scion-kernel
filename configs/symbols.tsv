@@ -341,6 +341,10 @@ KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
+LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
+LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
+LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
+LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
 LOADER_PLATFORM	arg	loader_platform	Loader	l	loader.c	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	
 M2V_UTRACE	arg	m2v_utrace	User space	u	HakiosMetalCA.m	Turnip's GPU trace of every render pass (u_trace) into a file, printed during the run

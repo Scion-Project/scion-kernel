@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 789 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 794 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (61)
+# Drivers built in (62)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -78,6 +78,9 @@ CONFIG_HAKIOS_S6E3HA8=y
 
 # the Pixel 10's frame kicker: a frame of the command-mode panel started every 1/lga_kick seconds (the display ... [hakios.lga_dpu.c]
 # CONFIG_HAKIOS_LGA_DPU is not set
+
+# the Pixel 10's panel (Google's flea or fleb) as iOS's brightness: who the panel is and the level the boot loader ... [hakios.lga_panel.c]
+# CONFIG_HAKIOS_LGA_PANEL is not set
 
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
 CONFIG_HAKIOS_ADRENO=y
@@ -1398,7 +1401,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SOC_SMEM is not set
 
 #
-# Cameras (41)
+# Cameras (42)
 #
 
 # the cameras (5 is what the README uses) [needs fw-camera/ from the phone]
@@ -1472,6 +1475,9 @@ CONFIG_MODEM_AGAIN=y
 
 # the risky reads too, for the log: CMU_ISPPRE's whole Q-channel sweep with each DBG_NFO (+0x4000)
 # CONFIG_CAM_S9_PROBE is not set
+
+# the rear frames turned half round for user space (default 0: the sensor flips itself)
+# CONFIG_CAM_S9_REAR_TURN is not set
 
 # camshot's colour saturation in per cent (default 140; 100: none; at most 300)
 # CONFIG_CAM_S9_SAT is not set
@@ -1714,7 +1720,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (210)
+# User space (213)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -1908,9 +1914,6 @@ CONFIG_MODEM_AGAIN=y
 
 # the rear sensor's MIPI CCS test pattern (0x0600: 1 solid colour, 2 colour bars) for its picture
 # CONFIG_CAM_S9_REAR_TP is not set
-
-# the rear frames turned half round for user space (default 0: the sensor flips itself)
-# CONFIG_CAM_S9_REAR_TURN is not set
 
 # the tele frames' Bayer order (default 1, GRBG: fimc-is-cis-3m3.c's GR_BG)
 # CONFIG_CAM_S9_TELE_BAYER is not set
@@ -2133,6 +2136,18 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_KICK is not set
+
+# read by hakios.lga_panel.c (kernel)
+# CONFIG_LGA_PANEL is not set
+
+# with lga_panel=2, the level set once the panel has answered
+# CONFIG_LGA_PANEL_BRIGHTNESS is not set
+
+# the DSI host elsewhere (a QEMU test with RAM there)
+# CONFIG_LGA_PANEL_DSI is not set
+
+# read by hakios.lga_panel.c (kernel)
+# CONFIG_LGA_PANEL_KIND is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set

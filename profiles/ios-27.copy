@@ -43,6 +43,10 @@ drivers/storage/ufs/hakios.ufshc.h bsd/dev/hakios.ufshc.h
 drivers/storage/ufs/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
 drivers/storage/ufs/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
 drivers/display/dpu/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
+# the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
+drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
+drivers/display/panel/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
+drivers/display/panel/hakios.gs_panels.h bsd/dev/hakios.gs_panels.h
 drivers/audio/abox/hakios.exynos_abox.c bsd/dev/hakios.exynos_abox.c
 drivers/audio/codec/hakios.max98512.c bsd/dev/hakios.max98512.c
 drivers/audio/codec/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
