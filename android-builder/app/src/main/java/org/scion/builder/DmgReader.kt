@@ -371,8 +371,9 @@ class DmgReader(
 
     companion object {
         private const val KOLY_TRAILER = 512
-        private const val KOLY_MAGIC = 0x6B6F6C79u // 'koly'
-        private const val MISH_MAGIC = 0x6D697368u // 'mish'
+        // (not "const": Kotlin's const val does not take unsigned types)
+        private val KOLY_MAGIC: UInt = 0x6B6F6C79u // 'koly'
+        private val MISH_MAGIC: UInt = 0x6D697368u // 'mish'
 
         fun u32be(buffer: ByteArray, offset: Int): UInt =
             (((buffer[offset].toLong() and 0xFF) shl 24) or
