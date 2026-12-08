@@ -43,19 +43,21 @@ network permission and does not upload the IPSW.
 
 ## Remaining Android implementation sequence
 
-1. Run the new Gradle/JVM tests and build the debug APK in CI; fix any compile or test failures.
-2. Port bounded ZIP member extraction and LZBITMAP decompression to Android arm64. Do not
-   invoke a host shell script that assumes Linux utilities or a compiler.
-3. Reuse the existing selection and metadata logic (select-system.py, mkvarskel.py)
-   and APFS image writer (tools/apfs/mkapfs.py) through a bundled, version-pinned
-   runtime or a verified native port. Do not maintain a second APFS implementation.
-4. Assemble system.apfs and root.apfs using the same recipe/profile as userland/build.sh;
-   include the file-volume extent manifest only when the matching kernel path is enabled.
-5. Verify each output with apfsck and the kernel's APFS reader/census, calculate SHA-256,
-   and export through Android's document picker.
+1. Run the Gradle/JVM tests and build the debug APK in CI; fix any compile or test failures.
+2. Donor reading is done: DmgReader.kt opens the UDIF container of the recipe DMGs, and
+   ApfsReader.kt (cpp/apfs: the kernel's own APFS reader, committed from the pinned fork,
+   user-approved 2026-12-08) walks a volume and extracts a chosen part of its tree, with
+   LZBITMAP and decmpfs files coming out decompressed. Its census and extraction still
+   need their first on-device validation with synthetic input.
+3. Port the selection logic (select-system.py, mkvarskel.py) that decides which census
+   paths go into system.apfs and root.apfs, on top of ApfsReader.
+4. Port the APFS image writer (tools/apfs/mkapfs.py) or its verified equivalent; assemble
+   system.apfs and root.apfs with the same recipe as userland/build.sh, including the
+   file-volume extent manifest when the matching kernel path is enabled.
+5. Verify each output with the kernel's APFS reader/census, calculate SHA-256, and export
+   through Android's document picker.
 6. Install the APK on the Pixel 10 and test first with synthetic input, then with a
    user-provided supported IPSW. No IPSW or extracted Apple payload may enter CI artifacts.
-
 ## Safety and failure rules
 
 - The IPSW is read-only. Never patch, re-sign, or rewrite its contents.
