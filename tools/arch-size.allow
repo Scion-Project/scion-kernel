@@ -85,7 +85,7 @@ tools/metal/owesclass.py                                  1002
 tools/modem/shannon_test.c                                 982
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
-userland/src/HakiosMetalCA.m                              8692
+userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
 userland/src/audio_plugin.c                               1100
 userland/src/camera_device.c                              2076  # upstream sync 22 Nov (HakiOS camera fixes; PR open)
 userland/src/camera_isp.c                                 1235  # upstream sync 22 Nov (HakiOS 741b7010; PR open)
