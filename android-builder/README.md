@@ -12,13 +12,15 @@ This is the native Android application module for the Pixel 10-local IPSW workfl
 - SHA-256 calculation during the copy, including resumed data.
 - ZIP64 central-directory inspection and bounded property-list parsing.
 - Strict allow-list for iOS 16.5 build 20F66, iPhone10,3 / iPhone10,6 and the exact payload members used by the current recipe.
+- Streaming extraction of the three recipe DMGs and DeviceTree into a private payload directory, with ZIP64 central-directory size checks, per-member and aggregate limits, CRC verification, fsync plus atomic rename, and an 8 GiB free-space reserve.
 - Synthetic JVM tests for XML and binary plists, the supported profile, unknown version/build/product, unexpected archive size and missing member.
+- Synthetic payload extraction tests for the allow-list, path traversal exclusion, missing members and insufficient free space.
 
 The IPSW is never uploaded. The app declares no network permission. It does not modify Android boot slots or raw partitions. The current APFS images are static/read-only; this app milestone does not add APFS write support.
 
 ## Remaining image-builder work
 
-This APK is not yet a complete image builder. It does not yet extract the root filesystem/cryptexes, decompress LZBITMAP, create system.apfs or root.apfs, run APFS verification, or export generated images. The UI states this explicitly. Those stages must be ported and tested separately.
+This APK is not yet a complete image builder. It now extracts the root filesystem/cryptexes and DeviceTree into private storage, but does not yet unpack APFS filesystems, decompress LZBITMAP, create system.apfs or root.apfs, run APFS verification, or export generated images. The UI states this explicitly. Those stages must be ported and tested separately.
 
 ## Build
 

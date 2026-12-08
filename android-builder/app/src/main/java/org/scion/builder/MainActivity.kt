@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: BuilderViewModel
     private lateinit var chooseButton: Button
+    private lateinit var extractButton: Button
     private lateinit var progressBar: ProgressBar
     private lateinit var status: TextView
 
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
         buildLayout()
         viewModel.state.observe(this) { state ->
             chooseButton.isEnabled = !state.busy
+            extractButton.isEnabled = state.canExtract && !state.busy
             progressBar.visibility = if (state.busy) View.VISIBLE else View.GONE
             progressBar.progress = state.progress
             status.text = state.message
@@ -60,6 +62,11 @@ class MainActivity : ComponentActivity() {
             text = "Choisir un IPSW"
             setOnClickListener { openDocument.launch(arrayOf("*/*")) }
         }
+        extractButton = Button(this).apply {
+            text = "Extraire les payloads"
+            isEnabled = false
+            setOnClickListener { viewModel.extractPayloads() }
+        }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
@@ -71,6 +78,7 @@ class MainActivity : ComponentActivity() {
         root.addView(title, matchWrap())
         root.addView(description, matchWrap())
         root.addView(chooseButton, matchWrap())
+        root.addView(extractButton, matchWrap())
         root.addView(progressBar, matchWrap())
         root.addView(status, matchWrap())
         setContentView(root)
