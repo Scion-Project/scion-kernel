@@ -118,7 +118,8 @@ def main():
         if '"ufs_native_ro=0"' not in qemu_test or '"system_apfs=filevol"' not in qemu_test or \
                 '"ufs_native_soc=lga-qemu"' not in qemu_test:
             raise SystemExit("frankel-audit-test: QEMU test does not opt into only the synthetic filevol path")
-        if "if not start <= i < end" not in qemu_test or "if not changed" not in qemu_test:
+        if "if not start <= i < end" not in qemu_test or "if changed:" not in qemu_test or \
+                '"disk_unchanged": changed == 0' not in qemu_test:
             raise SystemExit("frankel-audit-test: QEMU test does not compare all bytes outside the file extent")
 
         # A source change that removes the LGA driver's read-only declaration must fail too.
