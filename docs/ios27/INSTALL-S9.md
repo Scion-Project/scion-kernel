@@ -149,7 +149,8 @@ its ARMv8.0 big cores). The kernel emulates what traps; to make the phone usable
 time in a copy of your system's shared library cache and in every program of the root (`docs/ios27/AOT-REWRITE.md`,
 `docs/ios27/TEXT-DATA.md`). It also applies five one-word changes to that cache (`tools/ios27/s9/patches-24B156.txt`, each
 checked against your cache first), removes the launchd jobs for hardware the port does not drive, marks Setup as done, and
-installs `overlay/`. The result is a raw HFS+ volume image, 32 GiB sparse with about 20 GiB used.
+installs `overlay/`. The result is a raw HFS+ volume image, 32 GiB sparse with about 20 GiB used. `flash.sh root` (section 6)
+grows it to fill your phone's `USERDATA` before writing it.
 
 `sudo` passes on only the variables named on its own command line: give it every one the build is to see.
 
@@ -256,10 +257,14 @@ The phone in TWRP (hold Volume Up + Bixby + Power from off), on USB:
     tools/ios27/s9/flash.sh $SERIAL root tools/ios27/fullroot/out/root-full.img    # asks for the word ERASE; erases Android's data
     tools/ios27/s9/flash.sh $SERIAL boot out/xnu-boot-ios27.img reboot
 
-Every write is read back and compared. Only `BOOT` and `USERDATA` are written: each write goes to the device
-`tools/ios27/fullroot/s9guard.py` resolves from the phone's whole partition table, checked against the kernel's own name for
-that partition (refused if a link is bent, two names share a device, or the sizes are wrong), and EFS, RADIO, RECOVERY,
-PARAM and the other protected partitions are hashed before and after (`flash.sh SERIAL info` shows the checks, reading only). The first boot of a fresh root takes about two
+Before it writes the root, `flash.sh root` grows the image's volume in place to the size of your phone's `USERDATA`, less its
+last 64 MiB, where the kernel keeps its console log (`tools/ios27/s9/hfs-grow.py --fit`; about 52 GiB on a 64 GB S9, so iOS
+has all of it, not 32 GiB). The image file stays sparse, and its SHA-256 changes. `KEEP_SIZE=1` writes the image as it is; a
+resumed write never grows it. Every write is read back and compared. Only `BOOT` and `USERDATA` are written: each write goes to
+the device `tools/ios27/fullroot/s9guard.py` resolves from the phone's whole partition table, checked against the kernel's own
+name for that partition (refused if a link is bent, two names share a device, or the sizes are wrong), and EFS, RADIO,
+RECOVERY, PARAM and the other protected partitions are hashed before and after (`flash.sh SERIAL info` shows the checks,
+reading only). The first boot of a fresh root takes about two
 minutes to the first picture (later boots 20 to 40 seconds). The log is on the USB console: `screen /dev/cu.usbmodem*` on the Mac.
 
 Of this sequence, `info` and the `boot` line were run on a phone with an image built by this page's commands (section 3). The

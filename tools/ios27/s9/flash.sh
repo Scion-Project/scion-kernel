@@ -12,7 +12,11 @@
 #   flash.sh SERIAL boot IMG [reboot]         write IMG to BOOT, read it back, compare SHA-256; `reboot` then starts it
 #   flash.sh SERIAL root IMG                  write the raw root image to USERDATA in 64 MiB pieces, each read back and compared;
 #                                             an interrupted run resumes (state file beside IMG). Asks for the word ERASE first
-#                                             (ERASE=yes skips the question).
+#                                             (ERASE=yes skips the question). Before the first piece, the image's volume is
+#                                             grown in place to fill USERDATA but its last 64 MiB, where the kernel keeps its
+#                                             console log (hfs-grow.py --fit: the root is built as 32 GiB, a 64 GB S9's USERDATA
+#                                             is about 52 GiB); KEEP_SIZE=1 writes it as it is. The
+#                                             image's SHA-256 changes with it. A resumed run never grows it.
 #   flash.sh SERIAL info                      model, recovery state, sizes of BOOT and USERDATA; s9guard's checks and hashes (reads only)
 # ADB=<adb> if it is not on PATH (Android platform-tools).
 set -euo pipefail
@@ -68,7 +72,11 @@ root)
 		printf 'This overwrites USERDATA of %s (%s): everything Android stored on the phone is lost. Type ERASE to go on: ' "$SERIAL" "$model"
 		read -r answer; [ "$answer" = ERASE ] || die "not confirmed"
 	fi
-	python3 "$HERE/../fullroot/fastflash-root.py" "$pin" "$IMG" "$IMG.flash-$SERIAL.state"
+	state="$IMG.flash-$SERIAL.state"
+	if [ "${KEEP_SIZE:-}" != 1 ] && [ ! -s "$state" ]; then
+		python3 "$HERE/hfs-grow.py" --fit "$ud" "$IMG" || die "could not grow $IMG to fill USERDATA (KEEP_SIZE=1 writes it as it is)"
+	fi
+	python3 "$HERE/../fullroot/fastflash-root.py" "$pin" "$IMG" "$state"
 	echo "USERDATA written (not rebooted)" ;;
 *) die "unknown command $CMD (pull-template, backup-boot, boot, root, info)" ;;
 esac
