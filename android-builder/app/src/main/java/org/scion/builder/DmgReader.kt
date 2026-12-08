@@ -272,7 +272,7 @@ class DmgReader(
                 val n = inflater.inflate(out, done, out.size - done)
                 if (n == 0) {
                     if (inflater.finished() || inflater.needsInput()) break
-                    continue
+                    throw DmgException("Chunk ZLIB bloque a l'offset " + chunk.outOffset + ".")
                 }
                 done += n
             }
