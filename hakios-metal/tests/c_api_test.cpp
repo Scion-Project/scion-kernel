@@ -1,8 +1,10 @@
 // The C interface the plug-in uses, on the fake GPU.
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "hakios-metal/hakios_metal.h"
