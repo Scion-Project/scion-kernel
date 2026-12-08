@@ -69,7 +69,7 @@ test_blit_clipping_and_alpha(void)
 	assert(pixel(&dst, 0, 0) == 0xff00ff00u); /* source column 1 */
 	assert(pixel(&dst, 0, 1) == 0xff000000u); /* transparent source */
 	assert(hsr_damage_take(&damage, &changed));
-	assert(changed.x == 0 && changed.y == 0 && changed.width == 1 && changed.height == 2);
+	assert(changed.x == 0 && changed.y == 0 && changed.width == 1 && changed.height == 1); /* transparent source pixel at (0,1) is skipped */
 	assert(hsr_blit(&dst, 1, 0, &src, 0, 1, 2, 1, NULL));
 	assert(pixel(&dst, 1, 0) == 0xff000080u); /* half-alpha blue over black */
 	assert(pixel(&dst, 2, 0) == 0xff000000u); /* source padding is not copied */
