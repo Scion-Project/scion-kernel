@@ -1,8 +1,10 @@
 // The C interface the plug-in uses, on the fake GPU.
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "hakios-metal/hakios_metal.h"
@@ -112,6 +114,41 @@ TEST(c_api_a_deferred_buffer_freed_in_its_callback_is_safe) {
     CHECK_EQ(done.load(), 20);
     hakios_metal_queue_set_deferred(q, 0);
     hakios_metal_queue_free(q);
+    hakios_metal_close(d);
+}
+
+namespace {
+// the last owner of the queue let go inside a command buffer's completion, as the plug-in does when an application
+// released its MTLCommandQueue with a buffer still in flight (-[HakiosMetalCommandBuffer dealloc] releasing the queue
+// in hm_completed, on the queue's own waiting thread): MercuryPosterExtension's std::terminate, the queue's destructor
+// joining the thread it ran on, in a tree without the queue's lifetime tied to its buffers
+struct LastOwner {
+    hakios_metal_queue* q;
+    std::atomic<int> done{0};
+};
+void freeQueueToo(hakios_metal_cb* cb, void* context) {
+    auto* o = static_cast<LastOwner*>(context);
+    hakios_metal_cb_free(cb);
+    hakios_metal_queue_free(o->q);
+    o->done.fetch_add(1);
+}
+}  // namespace
+
+TEST(c_api_a_queue_freed_inside_its_last_buffers_callback) {
+    hakios_metal_device* d = hakios_metal_open_fake();
+    hakios_metal_buffer* b = hakios_metal_buffer_new(d, 4096);
+    for (int round = 0; round < 20; round++) {
+        LastOwner o;
+        o.q = hakios_metal_queue_new(d);
+        hakios_metal_cb* c = hakios_metal_cb_new(o.q);
+        hakios_metal_cb_fill(c, b, 0, 64, uint8_t(round));
+        hakios_metal_cb_commit(c, freeQueueToo, &o);
+        for (int spin = 0; spin < 2000 && o.done.load() == 0; spin++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK_EQ(o.done.load(), 1);
+    }
+    // (the queues are let go on threads of their own: give them the time to finish before the device closes)
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    hakios_metal_buffer_free(b);
     hakios_metal_close(d);
 }
 
