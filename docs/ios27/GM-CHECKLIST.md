@@ -56,7 +56,7 @@ Phones: phone 1 = 2ab4dd7d2a037ece, phone 2 = 23edfb2021027ece (both SM-G960F, T
 | scion-kernel #410 status bar laid out for the iPhone X notch | - | open; cosmetic |
 | INSTALL-S9.md "Known problems": rare hard hang (24 h return to TWRP), lock screen clock not drawn, wallpaper picker, four Control Centre controls, volume slider, no crash reports | - | open; listed in the release notes |
 | INSTALL-S9.md section 4 (the root's userland: sbca, Metal bundle, m.dylib, b.dylib, wallpapers) has no single command and two libraries have no public recipe | gm / owner | **blocked**: without it a user's root draws nothing past the console. Needed for "installable by someone else" |
-| scion-installer #28 (S9+ won't boot), #16 (64 GB not used): iOS 16.5 | - | not iOS 27; open |
+| scion-installer #28 (S9+ won't boot): iOS 16.5. #16 (64 GB not used): the iOS 27 root was written at its built 32 GiB; `flash.sh root` now grows it to fill USERDATA (hfs-grow.py) | - | #28 open; #16 fixed at the desk, needs a phone install |
 | scion-kernel #402 (no speaker sound, iOS 16.5) | - | not iOS 27; open |
 
 ## 4. Installer

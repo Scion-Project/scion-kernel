@@ -54,6 +54,10 @@ jobs:
         run: bash tools/fetch-archive-test.sh
       - name: "The iOS 27 install tools write only BOOT and USERDATA, whatever the by-name links say: a pretend S9 with bent links, swapped names and a protected partition changing mid-write (flash.sh, fastflash-root.py, s9guard.py)"
         run: python3 tools/ios27/s9/flash-guard-test.py
+      - name: "The iOS 27 root is grown to fill the S9's USERDATA (hfs-grow.py): fsck finds each grown volume sound, the console log's end of USERDATA is left out, and every refusal writes nothing"
+        run: |
+          command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
+          python3 tools/ios27/s9/hfs-grow-test.py
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
         run: python3 tools/ios27/s9/cmdline-inject-test.py
       - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"
