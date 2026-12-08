@@ -20,7 +20,7 @@ The IPSW is never uploaded. The app declares no network permission. It does not 
 
 ## Remaining image-builder work
 
-This APK is not yet a complete image builder. It now extracts the root filesystem/cryptexes and DeviceTree into private storage, but does not yet unpack APFS filesystems, decompress LZBITMAP, create system.apfs or root.apfs, run APFS verification, or export generated images. The UI states this explicitly. Those stages must be ported and tested separately.
+This APK is not yet a complete image builder. The new bounded extraction stage is implemented for the root filesystem/cryptex DMGs and DeviceTree, but its Android CI validation is pending. It does not yet unpack APFS filesystems, decompress LZBITMAP, create system.apfs or root.apfs, run APFS verification, or export generated images. The UI states this explicitly. Those stages must be ported and tested separately.
 
 ## Build
 

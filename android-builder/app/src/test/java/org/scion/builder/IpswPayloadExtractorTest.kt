@@ -30,7 +30,7 @@ class IpswPayloadExtractorTest {
                 reserveBytes = 0,
             )
             assertEquals(4, result.files.size)
-            assertEquals(32 + 33 + 34 + 35, result.totalBytes)
+            assertEquals(134L, result.totalBytes)
             assertTrue(result.files.all { it.isFile && it.parentFile == result.directory })
             assertTrue(!File(root, "outside.txt").exists())
             assertEquals("096-04088-077.dmg", result.files.first().name)
