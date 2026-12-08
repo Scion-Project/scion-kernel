@@ -40,6 +40,16 @@ In the repository:
   author's own, MIT by their headers ("Copyright (c) 2026 hackios contributors" as the source states it), used in Scion with
   the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
   UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
+- Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
+  common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
+  6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
+  ranges and the revision decode, under their MIT terms (the notice in the file; LICENSES/MIT-Google-gs_panel.txt). No code of
+  those drivers is copied; the driver that uses the table, hakios.lga_panel.c/.h, is ours (MIT-0).
+- Facts, not code, for the Pixel 10's DSI host: the command interface's registers from Linux's generic Synopsys DSI2 driver
+  (drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi2.c, GPL-2.0+), and the header word's low-power, read and long bits and the
+  host's address as the Pixel 10 Pro port's shim used them on a phone (Scion-Project/scion-blazer shim/tgl_dcs.c, MIT,
+  Anders Madsen, with his permission): drivers/display/panel/hakios.lga_panel.h. Google's VeriSilicon DC9x00 driver
+  (GPL-2.0) remains a source of facts only (docs/pixel10-bringup.md).
 - libdeflate (Eric Biggers), scion/xnu-8796:bsd/miscfs/apfs/libdeflate/: MIT, see its COPYING.
 - Monocypher 4.0.2 (Loup Vaillant and others), scion/xnu-8796:osfmk/minicrypto/third_party/monocypher.*: CC0-1.0 or BSD-2-Clause.
 - BearSSL (Thomas Pornin), scion/xnu-8796:osfmk/minicrypto/third_party/bearssl_*: MIT.

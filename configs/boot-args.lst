@@ -358,6 +358,10 @@ ksample	k
 ksample_us	k
 lga_dpu	k
 lga_kick	k
+lga_panel	k
+lga_panel_brightness	k
+lga_panel_dsi	k
+lga_panel_kind	k
 loader_platform	l
 loader_return_after	kl
 m2m	k

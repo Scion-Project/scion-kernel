@@ -25,3 +25,11 @@ driver LGA_DPU
 	help    the Pixel 10's frame kicker: a frame of the command-mode panel started every 1/lga_kick seconds (the display controller's
 	help    OUTPUT0_START and OUTPUT0_SW_CONFIG, each write logged, the frame counter read back), so that the buffer the boot loader
 	help    left reaches the glass. Only with lga_kick=HZ, and only on a controller that says it is a DC9x00. The Pixel 10's alone
+
+driver LGA_PANEL
+	file    bsd/dev/hakios.lga_panel.c
+	default n
+	help    the Pixel 10's panel (Google's flea or fleb) as iOS's brightness: who the panel is and the level the boot loader set,
+	help    read through the DSI host's command interface (lga_panel=1), and with lga_panel=2 a level of 0-255 sent as DCS 0x51
+	help    inside the panel's normal range (lga_panel_kind=1 flea, 2 fleb; without it the range both share). Nothing else is
+	help    sent: the boot loader's init stays. The Pixel 10's alone; not run on a phone

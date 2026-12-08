@@ -68,7 +68,7 @@ and writes its log to ramoops' console zone. What it cannot say: why a frame did
   shim's `scion.kick=1` gets the stage bands and the loader's banner to the panel, and the kernel's own picture does not appear.
 - **Whether ABL turns the display off at hand-over**, as PixOS found it does to UFS on a 6a (`soc/google/gs101/docs/08-abl-ufs-shutdown.md`):
   2 says Google's own kernel finds it on after ABL, not that `fastboot boot` leaves it on.
-- **Which panel a frankel has** (1): `flea`, `fleb` or `bmea`; the identity ABL reads is passed on in the tree (`gs_panel_read_extinfo`).
+- **Which panel a frankel has** (1): `flea` or `fleb` (`bmea` is the 10 Pro's; `lga-frankel-display.dtsi` lists only these two for an MP frankel). `lga_panel=1` reads the identity (below, "The panel's brightness").
 
 ## Sources for a DC9x00 driver
 
@@ -92,6 +92,58 @@ QEMU (`qemu/run-lga-ufs.sh`): RAM stands where the controller would be (`lga_dpu
 The log shows the identity line, `a frame of output 0 every 33 ms`, `kick 1: wrote b6000 <- 1, b6004 <- 1; frame counter 0 before, 0 after` for eight kicks, then
 about 30 kicks per five seconds with the counter at 0: nothing counts frames in RAM, so QEMU shows the writes and the reporting, and **nothing about whether a
 frame starts**. That is the phone's to say.
+
+## The panel's brightness (`lga_panel=`)
+
+`drivers/display/panel/hakios.lga_panel.c`, with its arithmetic in `hakios.lga_panel.h` and the panels' facts in `hakios.gs_panels.h`. Built into the
+Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`, `default n`), off until `lga_panel=` asks. **Written and host-tested; not run on a Pixel 10.**
+
+**Which panel.** A frankel carries one of two panels, and its device tree lists both (`lga-frankel-display.dtsi`: `google,gs-flea` and `google,gs-fleb`,
+DSI at 756 Mbps); the boot loader picks one. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
+differ in their vendor command sets, their DSC slice height (flea 101 lines, fleb 24), their porches and their brightness ranges:
+
+| | flea | fleb |
+|---|---|---|
+| Porches (HFP/HSA/HBP, VFP/VSA/VBP) | 32/12/16, 8/2/16 | 32/12/16, 12/4/15 |
+| TE width, 60 / 120 Hz | 8606 / 276 us | 8390 / 275 us |
+| Normal range, MP (DBV) | 128-3499 (1-1400 nits) | 1-3826 (1-1400 nits) |
+| High brightness (DBV, never used here) | 3500-4095 (to 2000 nits) | 3827-4095 (to 2000 nits) |
+| 140 nits | DBV 1225 | DBV 1870 |
+
+Source: Google's panel drivers `panels/muzel/panel-gs-flea.c` and `panel-gs-fleb.c`, and `common/gs_panel/` (**MIT**, each file's SPDX line; Copyright 2023
+Google LLC), in `azagramac/pixel10-kernel-aosp` at 6f689be7fa23. The table keeps their notice (NOTICE, `LICENSES/MIT-Google-gs_panel.txt`); no code of those
+drivers is copied. The revision is the build code's (DCS 0xDB) as `gs_panel_get_panel_rev()` reads it (0xA0: MP); for an MP phone Google's driver takes the
+first brightness configuration of each panel, and so does this.
+
+**What it does.** The boot loader initialises the panel and Google's own kernel does not send its init sequence again (fact 2 above), so neither does this.
+It uses the command interface (CRI) of the DSI host the boot loader left running (a Synopsys DSI2 host at 0x0EFD8000):
+
+| `lga_panel=` | What |
+|---|---|
+| 1 | read only: the host's id, version and status; the panel's power mode (DCS 0x0A), identity (0xDA, 0xDB, 0xDC) and the brightness the boot loader set (0x52), in the log |
+| 2 | the same, then it registers as the panel's brightness (`hakios_panel_register`): a level 0-255 becomes DCS 0x51 with a DBV inside the panel's normal range, high byte first; the first four are read back with 0x52 |
+
+`lga_panel_kind=1` says flea, `=2` fleb. Without it only the DBVs inside every normal range of both panels are sent (184-3427), so a wrong guess cannot
+reach high brightness mode on either. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the panel answers its power
+mode with "sleep out, display on"; the only stores are to the CRI's header and payload FIFOs; the only command sent is 0x51. Level 0 is the range's bottom,
+not "pixels off" as in Google's drivers.
+
+**The DSI host's command interface**: CORE_STATUS 0x20 (bit 16 busy, bit 18 read data available), TX header 0x2C0, TX payload 0x2C4, RX header 0x2C8, RX
+payload 0x2CC, from Linux's generic Synopsys DSI2 driver (`dw-mipi-dsi2.c` at c720af66fe0f, GPL-2.0+: facts only); the header word's bit 24 (low power), 28
+(read) and 29 (long packet) and the host's address as the Pixel 10 Pro port's shim used them on a phone (`Scion-Project/scion-blazer` `shim/tgl_dcs.c`, MIT,
+Anders Madsen, with his permission; nothing copied): it read DCS 0x0A and 0x05 and wrote a 0x51 that read back as sent, on a Pixel 10 Pro (Tensor G5, the
+same display block, a different panel).
+
+**Checked on the host** (`tools/lga-panel-test.sh`, sanitizers, in CI): the table against itself (slices tile the picture, high brightness starts where normal
+ends, 12-bit DBVs); the revision decode for every build code; every level's DBV, for every panel and revision and for "either", inside the normal range,
+never in high brightness mode, never darker for a higher level; the 0x51 bytes against the 0x51 commands Google's drivers send whole (flea's AOD levels 0x016D
+and 0x02F5, fleb's 0x0EF2 = 3826, its normal top); the CRI words. **Not checked anywhere**: that this host takes CRI commands while the boot loader's frames
+run (on the 10 Pro it did); the replies' exact data types on this panel; which panel a given phone has; the panel's brightness curve between the range's ends.
+
+**First run on a Pixel 10** (after the bring-up checklist's steps 1 to 7, on a phone whose data is expendable): boot with `lga_panel=1` and read the log's
+`lga_panel:` lines (power mode, extinfo, revision, DBV now). If the power mode reads with bits 4 and 2 set, boot again with `lga_panel=2
+lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. Record the
+extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set.
 
 ## Storage: the system image off `userdata`, read only
 
