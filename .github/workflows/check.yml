@@ -68,6 +68,10 @@ jobs:
         run: python3 tools/ios27/a64e/fips-seal-test.py
       - name: shared-cache header facts for the AOT rewrite
         run: python3 tools/ios27/fullroot/pipeline/cache/aot/dsc_header_test.py
+      - name: The data-in-__text rules of the cache rewrite, rule E included (textdata-guard.py, a made-up section)
+        run: |
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
+          python3 tools/ios27/fullroot/pipeline/cache/textdata-guard-test.py
       - name: The S9's firmware in the iOS 27 root build is complete and checked or the build stops, and the root says what it has (made-up files)
         run: bash tools/ios27/fullroot/firmware-test.sh
       - name: One iOS 27 root build at a time per work directory and per image (the lock, in a scratch directory)

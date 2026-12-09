@@ -54,9 +54,18 @@ put('pad1', [0] * 12)
 put('tiny', [0xd2800020, RET])                                      # MOV X0,#1; RET between two runs of zero padding
 put('pad2', [0] * 12)
 put('code3', CODE + [0xd2800000, RET])
+put('pad3', [0] * 12)
+LDADD = 0xf8290108                                                  # LDADD X9, X8, [X8] (made from its fields)
+put('leaf', [0x91002108, 0x52800029, LDADD, RET])                   # a listed leaf function between zeros: rule E
+put('pad4', [0] * 12)
+put('ftab', U[:1] + [0x91002108, LDADD, RET] + U)                   # a "function start" that begins with a data word
+put('pad5', [0] * 12)
+put('nofol', [0x91002108, LDADD, RET, 0x12345678] + U)             # its block end is followed by neither zero nor a start
+put('pad6', [0] * 12)
 w = np.array(words, dtype='<u4')
 n = len(w)
-fidx = np.array([idx['code1'], idx['code2'], idx['code3']], dtype=np.int64)    # LC_FUNCTION_STARTS (the tiny one is not listed)
+fidx = np.array([idx['code1'], idx['code2'], idx['code3'], idx['leaf'], idx['ftab'], idx['nofol']], dtype=np.int64)
+#   (LC_FUNCTION_STARTS; the tiny one is not listed)
 T = idx['table']
 table_words = [T + 4, T + 9, T + 14]
 tiny = [idx['tiny'], idx['tiny'] + 1]
@@ -86,7 +95,12 @@ c, d = G.rules_cd(w, inv, np.arange(n, dtype=np.int64), fidx)
 flag = c | d
 check(all(flag[i] for i in table_words), 'a table word is not flagged')
 check(not any(flag[i] for i in code_words), 'ordinary code is flagged')
-check(all(flag[i] for i in tiny), 'the tiny function between zero padding is a known candidate')
+check(all(flag[i] for i in tiny), 'the tiny function between zero padding (not a listed function start) is a known candidate')
+check(not any(flag[idx['leaf'] + i] for i in range(4)), 'rule E: a listed leaf function between zeros is code')
+check(flag[idx['ftab'] + 2], 'rule E must not take a word whose run from the function start meets an undecodable word')
+check(flag[idx['nofol'] + 1], 'rule E must not take a run whose block end is followed by a non-zero word that starts nothing')
+e = G.rule_e(w, inv, np.array([idx['leaf'] + 2, idx['ftab'] + 2, idx['nofol'] + 1, idx['tiny']]), fidx)
+check(list(e) == [True, False, False, False], 'rule_e %r' % list(e))
 
 # --- the skip map of the section
 skip = G.section_skip(addr(0), w, undef, fidx)
