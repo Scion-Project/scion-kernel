@@ -123,10 +123,14 @@ phone test of the second version (in its PR) samples chronod too (`sweetsample=`
 bridge library's), PanVK's pipeline data in the content directory beside them (named by the SPIR-V, the pipeline state and PanVK's cache
 UUID, `driver.rs`). PanVK itself cannot compile on the Mac for the Mali-G72 (it needs the kernel's GPU), so a warm cache is harvested from a
 phone: boot the bundle that will ship, open Settings, Display, Appearance (Liquid Glass), the app switcher and Control Center until the
-`PANVK: ... NIR instructions` lines stop, copy `/private/var/local/m2v-cache` off, run `tools/ios27/metal2/harvest-m2v-cache.sh PULLED`
-(it keeps the newest build directory and the content directory of each `u<uid>/`, into `tools/ios27/fullroot/warm-m2v`, which is not in git),
-and build the root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another
-build finds none of it and compiles as before.
+`PANVK: ... NIR instructions` lines stop, copy `/private/var/local/m2v-cache` off, run `tools/ios27/metal2/harvest-m2v-cache.sh PULLED [OUT
+[BUNDLE]]` (it keeps the build directories written in the warm-up and the content directory of each `u<uid>/`, into
+`tools/ios27/fullroot/warm-m2v`, which is not in git, and writes `MANIFEST` there: the sha256 of the bundle's StarbiteMetal and
+PanVK, BUNDLE defaulting to `build/metal27/stage/StarbiteMetal.bundle`, and each directory's entry count and size), and build the
+root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another build finds
+none of it and compiles as before, so since 9 December step 81 compares the manifest with the bundle step 80 installed and prints a
+framed `WARNING: THE WARM CACHE DOES NOT MATCH THIS ROOT'S BUNDLE` when they differ (`WARM_M2V_STRICT=1` stops the build instead;
+the entries are installed either way, being verified on load). Host test: `tools/ios27/metal2/tests/warm-cache-test.sh` (CI).
 
 **Format 500 is `MTLPixelFormatYCBCR8_420_2P`** (metal2vulkan's `generated.rs`), not an unknown format: the runtime has it (`pixel_format_info.rs`,
 `bind/ycbcr_convert`, converted in the shader), and the frontend's texture over an IOSurface passes the surface's YCbCr matrix on. The
