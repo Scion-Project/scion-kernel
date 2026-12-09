@@ -6668,6 +6668,13 @@ interface_read:
 
    nir_index_ssa_defs(nir_shader_get_entrypoint(c.nir));
 
+   /* The constant data again, after the passes: nir_opt_constant_folding above (function constants) rebuilds
+    * nir->constant_data, freeing the block the info was pointed at before them, and keep_info would copy from freed
+    * memory -- ASan in mali-metal's mm-pipelines over QuartzCore's specialized fixed_* functions, which the phone runs
+    * with whatever the freed bytes have become. */
+   c.info->constant_data = c.nir->constant_data;
+   c.info->constant_data_size = c.nir->constant_data_size;
+
    if (info) {
       device_writes_from_ir(c.nir, info);
       keep_info(mem_ctx, info);

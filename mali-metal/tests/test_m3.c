@@ -128,7 +128,7 @@ test_device_queries(void)
    CHECK(!mmd_device_answer(dev, "minimumLinearTextureAlignmentForPixelFormat:", 0, &v) && m3_refusal.calls == 0,
          "no linear texture of format 0: a failure, not a refusal");
 
-   char text[512];
+   char text[1024];
    CHECK(mmd_device_vendor_name(dev, text, sizeof(text)) == 3 && !strcmp(text, "ARM"), "vendor %s", text);
    const size_t len = mmd_device_family_waivers(dev, text, sizeof(text));
    CHECK(len > 0 && strstr(text, "Apple3: ") && strstr(text, "depth and stencil"), "waivers: %s", text);

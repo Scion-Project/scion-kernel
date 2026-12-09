@@ -71,6 +71,11 @@ struct mm_gpu {
    bool sync_by_caller;
    uint64_t gpu_id;
    uint32_t tiler_features;
+   /* For a kernel's threadgroup memory (workgroup local storage), as Mesa's pan_kmod_dev_props has them: the shader
+    * cores present and the thread limits. 0: the kernel did not say (src/encoder.c then assumes the most a Bifrost v6
+    * part has, which can only over-allocate). */
+   uint64_t shader_present;
+   uint32_t max_threads_per_core, max_threads_per_wg, max_tasks_per_core;
 };
 
 /* ---- the fake GPU (host tests) ---------------------------------------------------------------------------------- */
@@ -157,6 +162,10 @@ struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t 
 uint64_t mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
 struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                                      unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
+/* A 1D image (one_d: MTLTextureType1D, height 1, a 1D descriptor) or a 2D one; mm_image_is_1d says which. */
+struct mm_image *mm_image_new_dim(struct mm_device *, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
+                                  unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
+bool mm_image_is_1d(const struct mm_image *);
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
@@ -299,6 +308,47 @@ struct mm_pass_stats {
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* ---- compute (M3): a kernel function, and a pass of dispatches --------------------------------------------------- */
+
+/* A kernel compiled for every threadgroup size: the size and the grid are read from the driver's table at run time,
+ * so one binary serves every dispatch. Device buffers are global memory at the addresses in that table. */
+struct mm_kernel;
+struct mm_kernel *mm_kernel_new(struct mm_device *, const struct mm_air_function *);
+void mm_kernel_destroy(struct mm_kernel *);
+struct mm_kernel_props {
+   uint32_t static_threadgroup_bytes; /* the kernel's own threadgroup arrays */
+   bool threadgroup_arg;              /* a [[threadgroup(0)]] argument, sized by setThreadgroupMemoryLength: */
+   uint32_t threadgroup_arg_base;     /* where it starts, past the arrays */
+   uint32_t device_buffers;           /* bit n: buffer n is a `device` argument (read or written) */
+   uint32_t constant_buffers;         /* bit n: buffer n is a `constant` argument */
+   uint32_t textures, samplers;       /* the tables' lengths */
+   uint32_t work_registers, scratch_bytes;
+};
+void mm_kernel_get_props(const struct mm_kernel *, struct mm_kernel_props *);
+
+#define MM_DISPATCH_MAX_THREADS 256 /* Metal's maxTotalThreadsPerThreadgroup here (objects.c's MO_THREADS_PER_GROUP) */
+#define MM_DISPATCH_MAX_WLS 32768   /* Metal's maxThreadgroupMemoryLength here (objects.c's device answer, PanVK's maxComputeSharedMemorySize) */
+struct mm_dispatch {
+   const struct mm_kernel *kernel;
+   uint32_t groups[3];          /* threadgroups in the grid */
+   uint32_t group_size[3];      /* threads in a threadgroup */
+   uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
+   struct mm_buffer_binding buffers[MM_MAX_BUFFERS];
+   struct mm_image *textures[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   uint32_t texture_count, sampler_count;
+};
+/* A compute pass: dispatches only, in one vertex/tiler chain of COMPUTE jobs, each after the one before (Metal's serial
+ * dispatch). mm_pass_end gives that chain and no fragment chain. */
+struct mm_pass *mm_compute_begin(struct mm_device *);
+bool mm_pass_dispatch(struct mm_pass *, const struct mm_dispatch *);
+/* The words of a dispatch's job, for the tests: the COMPUTE job, its thread storage and its driver table. */
+struct mm_dispatch_report {
+   uint64_t job, thread_storage, table, wls, scratch;
+   uint32_t wls_size, wls_instances, wls_total;
+};
+bool mm_pass_dispatch_report(const struct mm_pass *, unsigned dispatch, struct mm_dispatch_report *);
+
 /* The memory the pass reads and writes (its targets, the textures and buffers its draws name), for the caller's cache
  * maintenance of imported memory; *all when there were more ranges than the list holds (then sync everything). */
 #define MM_PASS_MAX_USES 128

@@ -150,6 +150,11 @@ drmIoctl(int fd, unsigned long request, void *arg)
       case DRM_PANFROST_PARAM_GPU_PROD_ID: p->value = 0x6221; return 0;
       case DRM_PANFROST_PARAM_GPU_REVISION: p->value = 0x0010; return 0; /* the phone's (N1, 9 December) */
       case DRM_PANFROST_PARAM_TILER_FEATURES: p->value = 0x809; return 0;
+      /* what a kernel's threadgroup memory is sized by: the stand-in's own values, not read off the phone */
+      case DRM_PANFROST_PARAM_SHADER_PRESENT: p->value = 0x3f3f3f; return 0;
+      case DRM_PANFROST_PARAM_MAX_THREADS: p->value = 384; return 0;
+      case DRM_PANFROST_PARAM_THREAD_MAX_WORKGROUP_SZ: p->value = 384; return 0;
+      case DRM_PANFROST_PARAM_THREAD_FEATURES: p->value = 0x02000000 | 0x8000; return 0;
       default: return errno = EINVAL, -1;
       }
    }
@@ -282,7 +287,7 @@ test_frame_on_drm(void)
    k_reset();
    mm_test_frame("panfrost", kernel_memory);
 
-   CHECK(K.params == 3, "GET_PARAM: product, revision, tiler features (%u)", K.params);
+   CHECK(K.params == 7, "GET_PARAM: product, revision, tiler features, then cores and thread limits (%u)", K.params);
    CHECK(K.bad == 0, "%u requests the kernel would refuse", K.bad);
    CHECK(K.imports == 1 && K.misaligned == 0, "one IMPORT_HOST, 16 KiB aligned (%u, %u misaligned)", K.imports,
          K.misaligned);

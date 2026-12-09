@@ -15,6 +15,7 @@
 #include "mmt_tables.h"
 
 #include "compiler/nir/nir_builder.h"
+#include "lib/pan_format.h"
 #include "lib/pan_shader.h"
 #include "util/u_dynarray.h"
 
@@ -33,18 +34,69 @@ mm_pipe_format(uint64_t mtl_format)
 enum pipe_format
 mm_vertex_pipe_format(uint32_t mtl_vertex_format)
 {
-   switch (mtl_vertex_format) {
-   case 28: /* MTLVertexFormatFloat */
-      return PIPE_FORMAT_R32_FLOAT;
-   case 29: /* Float2 */
-      return PIPE_FORMAT_R32G32_FLOAT;
-   case 30: /* Float3 */
-      return PIPE_FORMAT_R32G32B32_FLOAT;
-   case 31: /* Float4 */
-      return PIPE_FORMAT_R32G32B32A32_FLOAT;
-   default:
+   /* MTLVertexFormat's values (the SDK's public enum) and the Gallium format a Vulkan driver gives the same layout --
+    * PanVK packs an attribute as GENX(pan_format_from_pipe_format)(vk_format_to_pipe_format(f))->hw, and so does the
+    * encoder. QuartzCore's vertices are Float2/Float4 positions and coordinates and Half4 colours (N5's replay). */
+   static const enum pipe_format formats[] = {
+      [1] = PIPE_FORMAT_R8G8_UINT,           /* UChar2 */
+      [2] = PIPE_FORMAT_R8G8B8_UINT,         /* UChar3 */
+      [3] = PIPE_FORMAT_R8G8B8A8_UINT,       /* UChar4 */
+      [4] = PIPE_FORMAT_R8G8_SINT,           /* Char2 */
+      [5] = PIPE_FORMAT_R8G8B8_SINT,         /* Char3 */
+      [6] = PIPE_FORMAT_R8G8B8A8_SINT,       /* Char4 */
+      [7] = PIPE_FORMAT_R8G8_UNORM,          /* UChar2Normalized */
+      [8] = PIPE_FORMAT_R8G8B8_UNORM,        /* UChar3Normalized */
+      [9] = PIPE_FORMAT_R8G8B8A8_UNORM,      /* UChar4Normalized */
+      [10] = PIPE_FORMAT_R8G8_SNORM,         /* Char2Normalized */
+      [11] = PIPE_FORMAT_R8G8B8_SNORM,       /* Char3Normalized */
+      [12] = PIPE_FORMAT_R8G8B8A8_SNORM,     /* Char4Normalized */
+      [13] = PIPE_FORMAT_R16G16_UINT,        /* UShort2 */
+      [14] = PIPE_FORMAT_R16G16B16_UINT,     /* UShort3 */
+      [15] = PIPE_FORMAT_R16G16B16A16_UINT,  /* UShort4 */
+      [16] = PIPE_FORMAT_R16G16_SINT,        /* Short2 */
+      [17] = PIPE_FORMAT_R16G16B16_SINT,     /* Short3 */
+      [18] = PIPE_FORMAT_R16G16B16A16_SINT,  /* Short4 */
+      [19] = PIPE_FORMAT_R16G16_UNORM,       /* UShort2Normalized */
+      [20] = PIPE_FORMAT_R16G16B16_UNORM,    /* UShort3Normalized */
+      [21] = PIPE_FORMAT_R16G16B16A16_UNORM, /* UShort4Normalized */
+      [22] = PIPE_FORMAT_R16G16_SNORM,       /* Short2Normalized */
+      [23] = PIPE_FORMAT_R16G16B16_SNORM,    /* Short3Normalized */
+      [24] = PIPE_FORMAT_R16G16B16A16_SNORM, /* Short4Normalized */
+      [25] = PIPE_FORMAT_R16G16_FLOAT,       /* Half2 */
+      [26] = PIPE_FORMAT_R16G16B16_FLOAT,    /* Half3 */
+      [27] = PIPE_FORMAT_R16G16B16A16_FLOAT, /* Half4 */
+      [28] = PIPE_FORMAT_R32_FLOAT,          /* Float */
+      [29] = PIPE_FORMAT_R32G32_FLOAT,       /* Float2 */
+      [30] = PIPE_FORMAT_R32G32B32_FLOAT,    /* Float3 */
+      [31] = PIPE_FORMAT_R32G32B32A32_FLOAT, /* Float4 */
+      [32] = PIPE_FORMAT_R32_SINT,           /* Int */
+      [33] = PIPE_FORMAT_R32G32_SINT,        /* Int2 */
+      [34] = PIPE_FORMAT_R32G32B32_SINT,     /* Int3 */
+      [35] = PIPE_FORMAT_R32G32B32A32_SINT,  /* Int4 */
+      [36] = PIPE_FORMAT_R32_UINT,           /* UInt */
+      [37] = PIPE_FORMAT_R32G32_UINT,        /* UInt2 */
+      [38] = PIPE_FORMAT_R32G32B32_UINT,     /* UInt3 */
+      [39] = PIPE_FORMAT_R32G32B32A32_UINT,  /* UInt4 */
+      [40] = PIPE_FORMAT_R10G10B10A2_SNORM,  /* Int1010102Normalized */
+      [41] = PIPE_FORMAT_R10G10B10A2_UNORM,  /* UInt1010102Normalized */
+      [42] = PIPE_FORMAT_B8G8R8A8_UNORM,     /* UChar4Normalized_BGRA */
+      [45] = PIPE_FORMAT_R8_UINT,            /* UChar */
+      [46] = PIPE_FORMAT_R8_SINT,            /* Char */
+      [47] = PIPE_FORMAT_R8_UNORM,           /* UCharNormalized */
+      [48] = PIPE_FORMAT_R8_SNORM,           /* CharNormalized */
+      [49] = PIPE_FORMAT_R16_UINT,           /* UShort */
+      [50] = PIPE_FORMAT_R16_SINT,           /* Short */
+      [51] = PIPE_FORMAT_R16_UNORM,          /* UShortNormalized */
+      [52] = PIPE_FORMAT_R16_SNORM,          /* ShortNormalized */
+      [53] = PIPE_FORMAT_R16_FLOAT,          /* Half */
+   };
+   if (mtl_vertex_format >= ARRAY_SIZE(formats) || formats[mtl_vertex_format] == PIPE_FORMAT_NONE)
       return PIPE_FORMAT_NONE;
-   }
+   /* and only what Bifrost fetches as a vertex attribute (pan_format's VTX bind) */
+   const struct pan_format *pf = GENX(pan_format_from_pipe_format)(formats[mtl_vertex_format]);
+   if (!pf || !(pf->bind & PAN_BIND_VERTEX_BUFFER))
+      return PIPE_FORMAT_NONE;
+   return formats[mtl_vertex_format];
 }
 
 /* load_viewport_scale / load_viewport_offset -> push uniforms (the driver-reserved FAU range). */

@@ -316,8 +316,10 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
       mmd_encoder_discard(fenc);
       mmd_fence_release(fe);
    }
-   CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
-         "compute refused: %s", mmd_last_error());
+   NmbEncoder *ce = mmd_compute_encoder_new(cb2);
+   CHECK(ce && !mmd_render_draw(ce, 3, 0, 3, 1, 0) && strstr(mmd_last_error(), "a draw in a compute encoder"),
+         "a compute encoder draws nothing: %s", mmd_last_error());
+   mmd_encoder_discard(ce);
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",
          mmd_last_error());
    CHECK(mmd_command_buffer_uses_buffer(cb2, vbo) == -1, "an unknown dependency is -1 (the caller waits)");
@@ -386,13 +388,14 @@ test_refusal_hook(void)
          "device_open's refusal: %u %s %s", refusal.calls, refusal.call, refusal.reason);
    /* a call src/objects.c does not define: its generated stub */
    for (unsigned i = 0; i < mmd_abi_count; i++) {
-      if (!mmd_abi[i].implemented && !strcmp(mmd_abi[i].name, "nmb_compute_pipeline_new")) {
-         NmbComputePipeline *(*fn)(NmbDevice *, NmbFunction *) = (void *)mmd_abi[i].fn;
-         CHECK(!fn(dev, NULL) && refusal.calls == 2 && !strcmp(refusal.call, "compute_pipeline_new"),
+      if (!mmd_abi[i].implemented && !strcmp(mmd_abi[i].name, "nmb_function_constant_air")) {
+         const void *(*fn)(size_t *) = (void *)mmd_abi[i].fn;
+         size_t n = 1;
+         CHECK(!fn(&n) && refusal.calls == 2 && !strcmp(refusal.call, "function_constant_air"),
                "a stub's refusal: %u %s", refusal.calls, refusal.call);
       }
    }
-   CHECK(refusal.calls == 2, "the stub of nmb_compute_pipeline_new was found and refused");
+   CHECK(refusal.calls == 2, "the stub of nmb_function_constant_air was found and refused");
    mm_set_error("mali-metal: out of memory");
    CHECK(refusal.calls == 2, "a failure that is not a refusal does not reach the hook");
    mm_set_refusal_hook(NULL);

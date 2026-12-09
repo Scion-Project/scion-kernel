@@ -206,9 +206,12 @@ struct NmbCommandBuffer {
 struct NmbEncoder {
    NmbCommandBuffer *cb;
    struct mm_pass *pass; /* NULL: a blit encoder */
+   bool compute;         /* a compute encoder: pass is mm_compute_begin's, its bindings are slot 0's */
    NmbRenderPipeline *pipeline;
+   NmbComputePipeline *kernel;
+   uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
    uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
-   /* Metal's buffer argument tables, [0] vertex [1] fragment: the buffer (for setBuffer offsets) and what the draw
+   /* Metal's buffer argument tables, [0] vertex (or a compute encoder's kernel) [1] fragment: the buffer (for setBuffer offsets) and what the draw
     * binds; setBytes: copies live in bytes[][] (malloc'd, freed with the encoder) until the draw copies them on. */
    NmbBuffer *buffer[2][MM_MAX_BUFFERS];
    struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
@@ -471,7 +474,7 @@ static const struct {
 };
 static const char mo_waived[] =
    "depth and stencil attachments; MSAA targets and resolve; texture arrays, cube and 3D textures; compressed "
-   "formats (PVRTC, ETC2, ASTC); compute; instanced draws; occlusion queries; visibility results; YCbCr planes";
+   "formats (PVRTC, ETC2, ASTC); kernel texture writes, SIMD-group functions; instanced draws; occlusion queries; visibility results; YCbCr planes";
 
 const char *
 mmd_device_answer_selector(size_t index, uint32_t *kind)
@@ -737,19 +740,21 @@ mmd_buffer_gpu_address(const NmbBuffer *b)
 
 /* ---- textures ---------------------------------------------------------------------------------------------- */
 
-/* M2 textures: 2D, one sample, uncompressed one-plane colour formats, linear; levels where the driver allocates the
- * memory (the glass backdrop's 5-level target), one level over a buffer's bytes or an IOSurface. */
+/* Textures: 2D, or 1D (a row: height 1; QuartzCore's lookup tables, N5), one sample, uncompressed one-plane colour
+ * formats, linear; levels where the driver allocates the memory (the glass backdrop's 5-level target), one level over a
+ * buffer's bytes or an IOSurface. */
 static bool
 mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool levels_ok)
 {
    uint64_t max_levels = 1; /* floor(log2(the larger side)) + 1 */
    for (uint64_t side = t->width > t->height ? t->width : t->height; side > 1; side >>= 1)
       max_levels++;
-   if (t->type != 2 /* MTLTextureType2D */ || !mo_bytes_per_pixel(t->format) ||
+   if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */) ||
+       (t->type == 0 && t->height != 1) || !mo_bytes_per_pixel(t->format) ||
        (t->levels > 1 && (!levels_ok || t->levels > max_levels)) || t->samples > 1 ||
        (t->depth && t->depth != 1) || t->array_length > 1 || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M2: 2D, uncompressed one-plane colour formats, one sample; levels on the driver's own memory)",
+                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels on the driver's own memory)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -769,8 +774,8 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    }
    const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
    /* levels: Mesa's layout of them (row pitch 0); one level: the row pitch the frontend and the buffer were given */
-   t->image = mm_image_new_levels(d->dev, desc->format, desc->width, desc->height, levels, base,
-                                  levels > 1 ? 0 : row_pitch);
+   t->image = mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width, desc->height,
+                               levels, base, levels > 1 ? 0 : row_pitch);
    if (!t->image) {
       free(t);
       return NULL;
@@ -873,9 +878,11 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       return NULL;
    }
    const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
-   if (!whole && (kind != 2 /* MTLTextureType2D */ || slices[0] != 0 || slices[1] != 1)) {
-      MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu (M2: 2D views of the one slice)",
-                 (unsigned long long)kind, (unsigned long long)slices[0], (unsigned long long)slices[1]);
+   if (!whole && (kind != t->desc.type || (kind != 2 /* MTLTextureType2D */ && kind != 0 /* 1D */) || slices[0] != 0 ||
+                  slices[1] != 1)) {
+      MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu of a texture of type %llu (M3: 2D "
+                 "views of a 2D texture's one slice, 1D views of a 1D texture)", (unsigned long long)kind,
+                 (unsigned long long)slices[0], (unsigned long long)slices[1], (unsigned long long)t->desc.type);
       return NULL;
    }
    if (!mo_bytes_per_pixel(format) || mo_bytes_per_pixel(format) != mo_bytes_per_pixel(t->desc.format) || !count ||
@@ -1940,6 +1947,11 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const struct NmbPassAttachment *c = &desc->colors[i];
       if (!c->texture)
          continue;
+      if (c->texture->desc.type == 0 /* MTLTextureType1D */) {
+         MMD_REFUSE("mali-metal: not supported: a 1D texture as colour attachment %u (Metal renders into 2D and "
+                    "array textures; a 1D one is for sampling and blits here)", i);
+         return NULL;
+      }
       struct mm_image *img = mo_texture_level_image(c->texture, c->level);
       if (!img || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
          MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
@@ -2011,20 +2023,32 @@ mmd_encoder_end(NmbEncoder *e)
    return true;
 }
 
-/* stage: 0 compute, 1 vertex, 2 fragment. M0's shaders read no buffers but vertex buffers. */
+/* The binding table of a stage (0 compute, 1 vertex, 2 fragment) in this encoder: a render encoder's vertex and
+ * fragment tables, a compute encoder's kernel table (slot 0); -1 for any other. */
+static int
+mo_stage_slot(const NmbEncoder *e, uint32_t stage)
+{
+   if (!e || !e->pass)
+      return -1; /* a blit encoder binds nothing */
+   if (e->compute)
+      return stage == 0 ? 0 : -1;
+   return stage == 1 || stage == 2 ? (int)stage - 1 : -1;
+}
+
+/* stage: 0 compute, 1 vertex, 2 fragment. */
 bool
 mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t offset, uint32_t index)
 {
-   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS) {
-      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30)", index,
-                 stage);
+   const int s = mo_stage_slot(e, stage);
+   if (s < 0 || index >= MM_MAX_BUFFERS) {
+      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
+                 "compute encoders: the kernel's 0..30)", index, stage);
       return false;
    }
    if (b && offset > b->length) {
       MMD_REFUSE("mali-metal: buffer %u's offset %llu is past its length", index, (unsigned long long)offset);
       return false;
    }
-   const unsigned s = stage - 1;
    e->buffer[s][index] = b;
    e->bind[s][index] = (struct mm_buffer_binding){
       .gpu = b ? b->bo.gpu + offset : 0,
@@ -2041,12 +2065,13 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
 bool
 mmd_encoder_set_buffer_offset(NmbEncoder *e, uint32_t stage, uint64_t offset, uint32_t index)
 {
-   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS) {
-      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30)", index,
-                 stage);
+   const int s = mo_stage_slot(e, stage);
+   if (s < 0 || index >= MM_MAX_BUFFERS) {
+      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
+                 "compute encoders: the kernel's 0..30)", index, stage);
       return false;
    }
-   NmbBuffer *b = e->buffer[stage - 1][index];
+   NmbBuffer *b = e->buffer[s][index];
    if (!b) {
       MMD_REFUSE("mali-metal: an offset for buffer %u, which no setBuffer bound", index);
       return false;
@@ -2058,12 +2083,12 @@ mmd_encoder_set_buffer_offset(NmbEncoder *e, uint32_t stage, uint64_t offset, ui
 bool
 mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t length, uint32_t index)
 {
-   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS || length > 4096 || (length && !bytes)) {
-      MMD_REFUSE("mali-metal: not supported: %zu bytes at buffer %u of stage %u (vertex and fragment, up to 4 KiB)",
-                 length, index, stage);
+   const int s = mo_stage_slot(e, stage);
+   if (s < 0 || index >= MM_MAX_BUFFERS || length > 4096 || (length && !bytes)) {
+      MMD_REFUSE("mali-metal: not supported: %zu bytes at buffer %u of stage %u (vertex and fragment, or a kernel's, "
+                 "up to 4 KiB)", length, index, stage);
       return false;
    }
-   const unsigned s = stage - 1;
    void *copy = realloc(e->bytes[s][index], length ? length : 1);
    if (!copy) {
       MMD_REFUSE("mali-metal: out of memory");
@@ -2083,8 +2108,8 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
 bool
 mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t index)
 {
-   if (stage != 2 || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment textures 0..%u)", index, stage,
+   if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment or kernel textures 0..%u)", index, stage,
                  MM_MAX_TEXTURES - 1);
       return false;
    }
@@ -2095,8 +2120,8 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
 bool
 mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t index)
 {
-   if (stage != 2 || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (fragment samplers 0..%u)", index, stage,
+   if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (fragment or kernel samplers 0..%u)", index, stage,
                  MM_MAX_TEXTURES - 1);
       return false;
    }
@@ -2277,6 +2302,10 @@ mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint6
 static bool
 mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_instance)
 {
+   if (!e->pass || e->compute) {
+      MMD_REFUSE("mali-metal: a draw in a %s encoder", e->compute ? "compute" : "blit");
+      return false;
+   }
    if (instances != 1 || base_instance != 0) {
       MMD_REFUSE("mali-metal: not supported: instanced draws (M0)");
       return false;
@@ -3084,4 +3113,274 @@ mmd_texture_new_linear(NmbBuffer *b, const struct NmbTextureDescriptor *desc, ui
    if (!t)
       mm_set_call("texture_new_linear");
    return t;
+}
+
+/* ---- compute (M3) ------------------------------------------------------------------------------------------ */
+
+/* A kernel, compiled once for every threadgroup size (src/air.c mm_compile_air_kernel): the size and the grid come from
+ * the driver's table at each dispatch, device buffers are global memory at the addresses there. What it does not do
+ * is refused by name when the pipeline is made: texture writes (v6's attribute images), SIMD-group functions (a
+ * Bifrost group is 4 threads), a device buffer chosen at run time. */
+struct NmbComputePipeline {
+   NmbDevice *device;
+   struct mm_kernel *k;
+   uint64_t max_threads;
+};
+
+#define MO_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */
+
+static NmbComputePipeline *
+mo_compute_pipeline(NmbDevice *d, NmbFunction *fn, uint64_t max_threads)
+{
+   if (!fn || !fn->air || mm_air_function_type(fn->air) != 3) {
+      MO_REFUSE("compute_pipeline_new", "mali-metal: %s",
+                !fn ? "a compute pipeline without a function"
+                    : "not supported: a compute pipeline of a function that is not a kernel");
+      return NULL;
+   }
+   NmbComputePipeline *cp = calloc(1, sizeof(*cp));
+   if (!cp) {
+      MO_REFUSE("compute_pipeline_new", "mali-metal: out of memory");
+      return NULL;
+   }
+   mm_set_call("compute_pipeline_new");
+   if (!(cp->k = mm_kernel_new(d->dev, fn->air))) {
+      free(cp);
+      return NULL;
+   }
+   mm_set_call(NULL);
+   cp->device = d;
+   cp->max_threads = max_threads && max_threads < MO_THREADS_PER_GROUP ? max_threads : MO_THREADS_PER_GROUP;
+   return cp;
+}
+
+NmbComputePipeline *
+mmd_compute_pipeline_new(NmbDevice *d, NmbFunction *fn)
+{
+   const double t0 = mo_now();
+   NmbComputePipeline *cp = mo_compute_pipeline(d, fn, 0);
+   mo_count_pipeline(d, t0, cp != NULL);
+   return cp;
+}
+
+NmbComputePipeline *
+mmd_compute_pipeline_new_with_options(NmbDevice *d, NmbFunction *fn, const struct NmbPipelineOptions *options)
+{
+   if (options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */)) {
+      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
+                 "its shader cache keeps them)", (unsigned long long)options->flags);
+      return NULL;
+   }
+   return mmd_compute_pipeline_new(d, fn);
+}
+
+/* MTLComputePipelineDescriptor: maxTotalThreadsPerThreadgroup lowers the pipeline's maximum;
+ * threadGroupSizeIsMultipleOfThreadExecutionWidth and the buffers' mutability are hints. */
+NmbComputePipeline *
+mmd_compute_pipeline_new_with_descriptor(NmbDevice *d, const struct NmbComputePipelineDescriptor *desc,
+                                         const struct NmbPipelineOptions *options)
+{
+   if (!desc) {
+      MMD_REFUSE("mali-metal: a compute pipeline without a descriptor");
+      return NULL;
+   }
+   if (desc->linked.function_count || desc->indirect || desc->adding_binary_functions) {
+      MO_REFUSE("compute_pipeline_new_with_descriptor", "mali-metal: not supported: this compute pipeline (%s)",
+                desc->indirect ? "indirect command buffers" : "linked or binary functions");
+      return NULL;
+   }
+   if (options && (options->flags & 4)) {
+      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
+                 "its shader cache keeps them)", (unsigned long long)options->flags);
+      return NULL;
+   }
+   const double t0 = mo_now();
+   NmbComputePipeline *cp = mo_compute_pipeline(d, desc->function, desc->max_threads);
+   mo_count_pipeline(d, t0, cp != NULL);
+   return cp;
+}
+
+void
+mmd_compute_pipeline_release(NmbComputePipeline *cp)
+{
+   if (!cp)
+      return;
+   mm_kernel_destroy(cp->k);
+   free(cp);
+}
+
+uint64_t
+mmd_compute_pipeline_max_threads(const NmbComputePipeline *cp)
+{
+   return cp ? cp->max_threads : 0;
+}
+
+uint64_t
+mmd_compute_pipeline_execution_width(const NmbComputePipeline *cp)
+{
+   return cp ? MO_EXECUTION_WIDTH : 0;
+}
+
+uint64_t
+mmd_compute_pipeline_static_threadgroup_memory(const NmbComputePipeline *cp)
+{
+   struct mm_kernel_props p;
+   if (!cp)
+      return 0;
+   mm_kernel_get_props(cp->k, &p);
+   return p.static_threadgroup_bytes;
+}
+
+/* requiredThreadsPerThreadgroup: none (0, 0, 0), as Metal answers for a kernel that sets none. */
+bool
+mmd_compute_pipeline_required_threads(const NmbComputePipeline *cp, uint64_t out[3])
+{
+   if (!cp || !out) {
+      MMD_REFUSE("mali-metal: requiredThreadsPerThreadgroup without a pipeline or an answer");
+      return false;
+   }
+   out[0] = out[1] = out[2] = 0;
+   return true;
+}
+
+bool
+mmd_binary_archive_add_compute(NmbBinaryArchive *a, NmbFunction *fn)
+{
+   NmbComputePipeline *cp = mmd_compute_pipeline_new(a->device, fn);
+   if (!cp)
+      return false;
+   mmd_compute_pipeline_release(cp);
+   a->compute++;
+   return true;
+}
+
+bool
+mmd_binary_archive_add_compute_descriptor(NmbBinaryArchive *a, const struct NmbComputePipelineDescriptor *desc)
+{
+   NmbComputePipeline *cp = mmd_compute_pipeline_new_with_descriptor(a->device, desc, NULL);
+   if (!cp)
+      return false;
+   mmd_compute_pipeline_release(cp);
+   a->compute++;
+   return true;
+}
+
+/* A compute encoder is a pass of its own: its dispatches in one chain of COMPUTE jobs, submitted and waited for as a
+ * render pass is, between the passes before and after it. */
+NmbEncoder *
+mmd_compute_encoder_new(NmbCommandBuffer *cb)
+{
+   if (cb->committed || cb->open) {
+      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      return NULL;
+   }
+   NmbEncoder *e = calloc(1, sizeof(*e));
+   if (!e) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   if (!(e->pass = mm_compute_begin(cb->queue->device->dev))) {
+      free(e);
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   e->compute = true;
+   e->cb = cb;
+   cb->open = e;
+   return e;
+}
+
+bool
+mmd_compute_set_pipeline(NmbEncoder *e, NmbComputePipeline *cp)
+{
+   if (!e || !e->compute) {
+      MMD_REFUSE("mali-metal: setComputePipelineState: outside a compute encoder");
+      return false;
+   }
+   e->kernel = cp;
+   return true;
+}
+
+/* setThreadgroupMemoryLength:atIndex: -- the kernel's [[threadgroup(0)]] argument (the front end takes one, at
+ * index 0); Metal wants a multiple of 16 bytes. */
+bool
+mmd_compute_set_threadgroup_memory(NmbEncoder *e, uint32_t length, uint32_t index)
+{
+   if (!e || !e->compute) {
+      MMD_REFUSE("mali-metal: setThreadgroupMemoryLength: outside a compute encoder");
+      return false;
+   }
+   if (index != 0) {
+      MMD_REFUSE("mali-metal: not supported: threadgroup memory at index %u (a kernel's [[threadgroup(0)]] only)",
+                 index);
+      return false;
+   }
+   if (length % 16 || length > MM_DISPATCH_MAX_WLS) {
+      MMD_REFUSE("mali-metal: %u bytes of threadgroup memory (a multiple of 16, at most %u)", length,
+                 MM_DISPATCH_MAX_WLS);
+      return false;
+   }
+   e->threadgroup_length = length;
+   return true;
+}
+
+/* dispatchThreadgroups: (threads false: size is the grid in threadgroups) and dispatchThreads: (true: in threads).
+ * A grid of threads that is not whole threadgroups needs non-uniform threadgroups, which Metal has from Apple4; this
+ * device claims Apple2, so that is refused by name rather than rounded up into threads the kernel would not expect. */
+bool
+mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_group[3], bool threads)
+{
+   if (!e || !e->compute) {
+      MMD_REFUSE("mali-metal: a dispatch outside a compute encoder");
+      return false;
+   }
+   if (!e->kernel) {
+      MMD_REFUSE("mali-metal: a dispatch without a compute pipeline state");
+      return false;
+   }
+   struct mm_dispatch d = {.kernel = e->kernel->k, .threadgroup_length = e->threadgroup_length};
+   uint64_t threads_in_group = 1;
+   for (unsigned i = 0; i < 3; i++) {
+      if (!per_group[i] || per_group[i] > MO_THREADS_PER_GROUP) {
+         MMD_REFUSE("mali-metal: a threadgroup of %llux%llux%llu threads", (unsigned long long)per_group[0],
+                    (unsigned long long)per_group[1], (unsigned long long)per_group[2]);
+         return false;
+      }
+      threads_in_group *= per_group[i];
+      uint64_t groups = size[i];
+      if (threads) {
+         if (size[i] % per_group[i]) {
+            MMD_REFUSE("mali-metal: not supported: dispatchThreads: of %llux%llux%llu in threadgroups of "
+                       "%llux%llux%llu (non-uniform threadgroups: Apple4 and later)", (unsigned long long)size[0],
+                       (unsigned long long)size[1], (unsigned long long)size[2], (unsigned long long)per_group[0],
+                       (unsigned long long)per_group[1], (unsigned long long)per_group[2]);
+            return false;
+         }
+         groups = size[i] / per_group[i];
+      }
+      if (groups > UINT32_MAX) {
+         MMD_REFUSE("mali-metal: a grid of %llu threadgroups along %c", (unsigned long long)groups, "xyz"[i]);
+         return false;
+      }
+      d.groups[i] = (uint32_t)groups;
+      d.group_size[i] = (uint32_t)per_group[i];
+   }
+   if (threads_in_group > e->kernel->max_threads) {
+      MMD_REFUSE("mali-metal: %llu threads in a threadgroup, past the pipeline's %llu",
+                 (unsigned long long)threads_in_group, (unsigned long long)e->kernel->max_threads);
+      return false;
+   }
+   memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
+   d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
+   while (d.texture_count && !e->textures[d.texture_count - 1])
+      d.texture_count--;
+   while (d.sampler_count && !e->samplers[d.sampler_count - 1])
+      d.sampler_count--;
+   memcpy(d.textures, e->textures, sizeof(d.textures));
+   memcpy(d.samplers, e->samplers, sizeof(d.samplers));
+   mm_set_call("compute_dispatch");
+   if (!mm_pass_dispatch(e->pass, &d))
+      return false;
+   mm_set_call(NULL);
+   return true;
 }

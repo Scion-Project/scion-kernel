@@ -37,7 +37,7 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 4 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
+#define MM_CACHE_VERSION 5 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
                             * 4: a fragment function's key holds its targets' formats (framebuffer fetch) */
 static const char mm_cache_magic[8] = "mmshade1";
 
@@ -344,6 +344,10 @@ lower_viewport(nir_builder *b, nir_intrinsic_instr *intr, void *data)
       offset = 0;
    else if (intr->intrinsic == nir_intrinsic_load_viewport_offset)
       offset = 16;
+   else if (intr->intrinsic == nir_intrinsic_load_raw_vertex_offset_pan)
+      offset = 12; /* [[vertex_id]] on v6: the hardware's id from the job's offset_start, plus offset_start */
+   else if (intr->intrinsic == nir_intrinsic_load_base_instance)
+      offset = 28; /* [[instance_id]] and [[base_instance]]: Metal's instance id counts from the base instance */
    else
       return false;
    b->cursor = nir_before_instr(&intr->instr);
@@ -379,12 +383,50 @@ lower_rt_conversion(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
+/* Metal's SIMD-group functions (simd_sum, simd_ballot, simd_shuffle, quad_*...) as NIR has them. */
+static bool
+mm_simd_group_intrinsic(nir_intrinsic_op op)
+{
+   switch (op) {
+   case nir_intrinsic_load_subgroup_size:
+   case nir_intrinsic_load_subgroup_invocation:
+   case nir_intrinsic_load_subgroup_id:
+   case nir_intrinsic_load_num_subgroups:
+   case nir_intrinsic_ballot:
+   case nir_intrinsic_ballot_relaxed:
+   case nir_intrinsic_vote_all:
+   case nir_intrinsic_vote_any:
+   case nir_intrinsic_vote_feq:
+   case nir_intrinsic_vote_ieq:
+   case nir_intrinsic_elect:
+   case nir_intrinsic_read_invocation:
+   case nir_intrinsic_read_first_invocation:
+   case nir_intrinsic_shuffle:
+   case nir_intrinsic_shuffle_up:
+   case nir_intrinsic_shuffle_down:
+   case nir_intrinsic_shuffle_xor:
+   case nir_intrinsic_reduce:
+   case nir_intrinsic_inclusive_scan:
+   case nir_intrinsic_exclusive_scan:
+   case nir_intrinsic_quad_broadcast:
+   case nir_intrinsic_quad_swap_horizontal:
+   case nir_intrinsic_quad_swap_vertical:
+   case nir_intrinsic_quad_swap_diagonal:
+      return true;
+   default:
+      return false;
+   }
+}
+
 /* What this path does not bind yet, found before the Bifrost compiler asserts on it: refused instead. Constant
  * buffers are bound (the encoder's uniform buffer table, by Metal buffer index): *ubo_mask is the ones read. */
 static const char *
 mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
 {
    *ubo_mask = 0;
+   if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.num_images)
+      return "texture writes and read-write textures (v6 has them as attribute images, which the encoder does not "
+             "bind)";
    if (nir->info.num_ssbos || nir->info.num_images)
       return "device buffers or images (the encoder binds constant buffers, textures and samplers)";
    if (nir->info.num_ubos > MM_MAX_BUFFERS)
@@ -394,6 +436,13 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
          nir_foreach_instr(instr, block) {
             if (instr->type == nir_instr_type_intrinsic) {
                nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+               if (mm_simd_group_intrinsic(intr->intrinsic))
+                  return "SIMD-group functions (Bifrost's groups are 4 threads, and a kernel written for Apple's 32 "
+                         "sizes its arrays by that)";
+               if (nir_intrinsic_infos[intr->intrinsic].name &&
+                   strstr(nir_intrinsic_infos[intr->intrinsic].name, "image"))
+                  return "texture writes and read-write textures (v6 has them as attribute images, which the encoder "
+                         "does not bind)";
                if (intr->intrinsic == nir_intrinsic_load_constant)
                   return "constant data left after its lowering to a uniform buffer";
                if (intr->intrinsic == nir_intrinsic_load_ubo) {
@@ -414,6 +463,29 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
    return NULL;
 }
 
+/* The vertex outputs the fragment function reads [[center_no_perspective]] (or any no_perspective qualifier), as
+ * bits from VARYING_SLOT_VAR0 of the vertex function's slots: what Bifrost's pan_nir_lower_noperspective_vs asks for
+ * with load_noperspective_varyings_pan, and what PanVK inlines from the linked fragment shader (panvk_vX_shader.c,
+ * nir_inline_sysval). Metal's qualifiers are the fragment function's, linked by name. */
+static uint32_t
+mm_noperspective_mask(const struct mm_air_function *vs_fn, const struct mm_air_function *fs_fn)
+{
+   uint32_t mask = 0;
+   if (!fs_fn)
+      return 0;
+   for (unsigned i = 0; i < fs_fn->info.num_varyings; i++) {
+      const struct air_varying *f = &fs_fn->info.varyings[i];
+      if (!f->no_perspective || f->flat || !f->name)
+         continue;
+      for (unsigned j = 0; j < vs_fn->info.num_varyings; j++) {
+         const struct air_varying *v = &vs_fn->info.varyings[j];
+         if (v->name && !strcmp(v->name, f->name) && v->slot >= VARYING_SLOT_VAR0 && v->slot < VARYING_SLOT_VAR0 + 32)
+            mask |= BITFIELD_BIT(v->slot - VARYING_SLOT_VAR0);
+      }
+   }
+   return mask;
+}
+
 bool
 mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
@@ -421,6 +493,8 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
 {
    const uint64_t gpu_id = dev->gpu->gpu_id;
    const mesa_shader_stage stage = fn->stage;
+   /* a vertex function's linked function is its fragment function (or none): its no_perspective inputs */
+   const uint32_t noperspective = stage == MESA_SHADER_VERTEX ? mm_noperspective_mask(fn, vs_fn) : 0;
    if (stage != MESA_SHADER_VERTEX && stage != MESA_SHADER_FRAGMENT) {
       mm_set_error("mali-metal: not supported: %s functions in a render pipeline (%s)",
                    stage == MESA_SHADER_COMPUTE ? "kernel" : "library", fn->entry);
@@ -451,6 +525,8 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
          _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
       }
    }
+   if (stage == MESA_SHADER_VERTEX)
+      _mesa_blake3_update(&b, &noperspective, sizeof(noperspective));
    if (stage == MESA_SHADER_FRAGMENT) {
       /* the targets' formats: a framebuffer fetch converts from them in the binary */
       enum pipe_format formats[MM_MAX_COLORS] = {0};
@@ -548,8 +624,14 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
          inputs.varying_layout = vs_layout;
       }
       pan_postprocess_nir(nir, &inputs, &out->info);
-      if (stage == MESA_SHADER_VERTEX)
+      if (stage == MESA_SHADER_VERTEX) {
+         /* Bifrost asks every vertex shader that writes position.w which outputs are noperspective (it has no such
+          * interpolation: it multiplies them by w here and divides in the fragment shader); a sysval left in the
+          * shader is an intrinsic the back end cannot emit (N5's replay: "Unhandled intrinsic
+          * load_noperspective_varyings_pan"). The pipeline knows: inline it, as PanVK does. */
+         NIR_PASS(_, nir, nir_inline_sysval, nir_intrinsic_load_noperspective_varyings_pan, noperspective);
          NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_viewport, nir_metadata_control_flow, NULL);
+      }
       if (stage == MESA_SHADER_FRAGMENT) {
          struct mm_rt_conv conv = {.rt_formats = rt_formats, .missing = -1};
          NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_rt_conversion, nir_metadata_control_flow, &conv);
@@ -615,6 +697,224 @@ compiled:
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);
    }
    return true;
+fail:
+   util_dynarray_fini(&binary);
+   return false;
+}
+
+/* ---- kernels (M3) ------------------------------------------------------------------------------------------ */
+
+/* What Metal gives a kernel at dispatch time, from the driver's table (MM_KT_*): the threadgroup size and the grid,
+ * which Bifrost has only as the job's INVOCATION fields, and each `device` buffer's address and length. nir_lower_ssbo
+ * has made every device access a global one at load_ssbo_address(index) + offset. */
+struct mm_kernel_lower {
+   int table;
+   uint32_t buffers;
+   bool dynamic_index;
+};
+
+static bool
+lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   struct mm_kernel_lower *st = data;
+   unsigned offset, comps, bits;
+   switch (intr->intrinsic) {
+   case nir_intrinsic_load_workgroup_size:
+      offset = MM_KT_GROUP_SIZE, comps = 3, bits = 32;
+      break;
+   case nir_intrinsic_load_num_workgroups:
+      offset = MM_KT_GROUPS, comps = 3, bits = 32;
+      break;
+   case nir_intrinsic_load_ssbo_address:
+   case nir_intrinsic_get_ssbo_size: {
+      if (!nir_src_is_const(intr->src[0])) {
+         st->dynamic_index = true;
+         return false;
+      }
+      const unsigned index = nir_src_as_uint(intr->src[0]);
+      if (index >= MM_MAX_BUFFERS) {
+         st->dynamic_index = true;
+         return false;
+      }
+      st->buffers |= BITFIELD_BIT(index);
+      const bool address = intr->intrinsic == nir_intrinsic_load_ssbo_address;
+      offset = MM_KT_BUFFERS + 16 * index + (address ? 0 : 8), comps = 1, bits = address ? 64 : 32;
+      if (address && !(nir_src_is_const(intr->src[1]) && nir_src_as_uint(intr->src[1]) == 0)) {
+         st->dynamic_index = true; /* nir_lower_ssbo without native offsets gives 0 */
+         return false;
+      }
+      break;
+   }
+   default:
+      return false;
+   }
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *v = nir_load_ubo(b, comps, bits, nir_imm_int(b, st->table), nir_imm_int(b, offset), .align_mul = 16,
+                             .align_offset = offset % 16, .range_base = 0, .range = MM_KT_BYTES);
+   if (intr->def.num_components != comps || intr->def.bit_size != bits) {
+      if (intr->def.bit_size != bits)
+         v = nir_u2uN(b, v, intr->def.bit_size);
+      v = nir_trim_vector(b, v, intr->def.num_components);
+   }
+   nir_def_replace(&intr->def, v);
+   return true;
+}
+
+#define MM_KERNEL_TRAILER 5 /* words: table ubo, device buffers, static bytes, threadgroup argument (0/1), its base */
+
+bool
+mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, struct mm_kernel *out)
+{
+   const uint64_t gpu_id = dev->gpu->gpu_id;
+   memset(out, 0, sizeof(*out));
+   out->dev = dev;
+   if (fn->stage != MESA_SHADER_COMPUTE) {
+      mm_set_error("mali-metal: %s is not a kernel function", fn->entry);
+      return false;
+   }
+
+   blake3_hash key;
+   struct mesa_blake3 b;
+   const uint32_t sizes[4] = {MM_CACHE_VERSION, sizeof(struct pan_shader_info), MM_KT_BYTES, MM_KERNEL_TRAILER};
+   const mesa_shader_stage stage = MESA_SHADER_COMPUTE;
+   _mesa_blake3_init(&b);
+   _mesa_blake3_update(&b, "mali-metal air kernel", 21);
+   _mesa_blake3_update(&b, sizes, sizeof(sizes));
+   _mesa_blake3_update(&b, &gpu_id, sizeof(gpu_id));
+   _mesa_blake3_update(&b, &stage, sizeof(stage));
+   _mesa_blake3_update(&b, fn->entry, strlen(fn->entry) + 1);
+   _mesa_blake3_update(&b, fn->bitcode, fn->size);
+   if (fn->specialized) {
+      _mesa_blake3_update(&b, "specialized", 11);
+      _mesa_blake3_update(&b, fn->fc_hash, sizeof(fn->fc_hash));
+   } else {
+      for (unsigned i = 0; i < fn->num_constants; i++) {
+         _mesa_blake3_update(&b, &fn->constants[i].index, sizeof(fn->constants[i].index));
+         _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
+      }
+   }
+   _mesa_blake3_final(&b, key);
+
+   struct util_dynarray binary;
+   util_dynarray_init(&binary, NULL);
+   struct pan_varying_layout layout;
+   memset(&layout, 0, sizeof(layout));
+
+   if (!mm_cache_load(dev, key, &out->cs.info, &layout, &binary)) {
+      void *ctx = ralloc_context(NULL);
+      const char *err = NULL;
+      struct air_to_nir_options opts = {0};
+      struct air_shader_info info;
+      nir_shader *nir;
+      if (fn->specialized) {
+         nir = air_to_nir_specialized(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info,
+                                      fn->fc_values, fn->num_fc_values, &err);
+      } else {
+         opts.constants = fn->constants;
+         opts.num_constants = fn->num_constants;
+         nir = air_to_nir(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info, &err);
+      }
+      if (!nir) {
+         mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, err ? err : "untranslatable");
+         goto fail_ctx;
+      }
+      /* Metal sizes the threadgroup at dispatch: the binary reads the size from the table, not from the shader. */
+      nir->info.workgroup_size_variable = true;
+      nir->info.shared_size = info.threadgroup_bytes;
+      air_lower_panfrost_nir(nir);
+      const int const_ubo = air_lower_constant_data_to_ubo(nir, &info);
+      if (nir->info.num_images) {
+         mm_set_error("mali-metal: not supported: function %s: texture writes and read-write textures (v6 has them "
+                      "as attribute images, which the encoder does not bind)", fn->entry);
+         goto fail_ctx;
+      }
+      struct mm_kernel_lower kl = {.table = (int)nir->info.num_ubos};
+      NIR_PASS(_, nir, nir_lower_ssbo, NULL);
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_kernel_table, nir_metadata_control_flow, &kl);
+      if (kl.dynamic_index) {
+         mm_set_error("mali-metal: not supported: function %s: a device buffer chosen at run time", fn->entry);
+         goto fail_ctx;
+      }
+      nir->info.num_ubos = kl.table + 1;
+      nir->info.num_ssbos = 0;
+      uint32_t ubo_mask;
+      const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
+      if (unsupported) {
+         mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, unsupported);
+         goto fail_ctx;
+      }
+      struct pan_compile_inputs inputs = {.gpu_id = gpu_id};
+      pan_preprocess_nir(nir, gpu_id);
+      pan_postprocess_nir(nir, &inputs, &out->cs.info);
+      pan_shader_compile(nir, &inputs, &binary, &out->cs.info);
+      out->cs.info.ubo_mask = ubo_mask;
+      if (binary.size == 0) {
+         mm_set_error("mali-metal: the Bifrost compiler gave no code for %s", fn->entry);
+         goto fail_ctx;
+      }
+      const uint32_t csize = const_ubo >= 0 ? info.constant_data_size : 0;
+      const int32_t cubo = csize ? const_ubo : -1;
+      if (csize)
+         util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
+      const uint32_t trailer[MM_KERNEL_TRAILER] = {(uint32_t)kl.table, kl.buffers, info.threadgroup_bytes,
+                                                   info.has_threadgroup_arg, info.threadgroup_arg_base};
+      util_dynarray_append_array(&binary, uint32_t, trailer, MM_KERNEL_TRAILER);
+      util_dynarray_append(&binary, csize);
+      util_dynarray_append(&binary, cubo);
+      ralloc_free(ctx);
+      mm_cache_store(dev, key, &out->cs.info, &layout, &binary);
+      dev->air_compiles++;
+      goto compiled;
+   fail_ctx:
+      ralloc_free(ctx);
+      goto fail;
+   }
+compiled:;
+   uint32_t csize;
+   int32_t cubo;
+   const uint32_t tail = 8 + 4 * MM_KERNEL_TRAILER;
+   if (binary.size < tail)
+      goto broken;
+   memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
+   memcpy(&cubo, (const uint8_t *)binary.data + binary.size - 4, 4);
+   uint32_t trailer[MM_KERNEL_TRAILER];
+   memcpy(trailer, (const uint8_t *)binary.data + binary.size - tail, sizeof(trailer));
+   if (csize > binary.size - tail || (csize && (cubo < 0 || cubo >= (int32_t)out->cs.info.ubo_count)) ||
+       trailer[0] >= out->cs.info.ubo_count || trailer[3] > 1)
+      goto broken;
+   out->table_ubo = (int)trailer[0];
+   out->device_buffers = trailer[1];
+   out->static_wls = trailer[2];
+   out->tg_arg = trailer[3];
+   out->tg_arg_base = trailer[4];
+   const uint32_t code_size = binary.size - tail - csize;
+   out->cs.const_ubo = csize ? cubo : -1;
+   out->cs.const_size = csize;
+   if (csize) {
+      struct pan_ptr cd = pan_pool_alloc_aligned(&dev->state.base, ALIGN_POT(csize, 16), 16);
+      if (!cd.cpu)
+         goto fail;
+      memset(cd.cpu, 0, ALIGN_POT(csize, 16));
+      memcpy(cd.cpu, (const uint8_t *)binary.data + code_size, csize);
+      out->cs.const_data = cd.gpu;
+   }
+   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, code_size, 128);
+   struct pan_ptr rsd = pan_pool_alloc_desc(&dev->state.base, RENDERER_STATE);
+   if (!code.cpu || !rsd.cpu)
+      goto fail;
+   memcpy(code.cpu, binary.data, code_size);
+   out->cs.code = code.gpu;
+   out->cs.code_size = code_size;
+   util_dynarray_fini(&binary);
+   /* panvk_shader_upload's RSD of a compute shader */
+   pan_pack(&out->cs.rsd, RENDERER_STATE, cfg) {
+      pan_shader_prepare_rsd(&out->cs.info, out->cs.code, &cfg);
+   }
+   memcpy(rsd.cpu, &out->cs.rsd, pan_size(RENDERER_STATE));
+   out->rsd = rsd.gpu;
+   return true;
+broken:
+   mm_set_error("mali-metal: the binary of %s has a broken trailer", fn->entry);
 fail:
    util_dynarray_fini(&binary);
    return false;
