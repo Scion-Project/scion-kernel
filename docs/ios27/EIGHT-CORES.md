@@ -79,14 +79,14 @@ sites as fit, the ones in `--hot` (hot-sites.py's output) first.
 
     PY=<python3 with numpy> tools/ios27/lse/macho-lse.py census /Volumes/<root>                  sites, bytes needed and free, per file
     tools/ios27/lse/hot-sites.py /Volumes/<root> con-*.log --out hot.txt                           where the phone traps (private: vendor offsets)
-    sudo tools/ios27/fullroot/apply-step.sh ROOT.img tools/ios27/fullroot/steps.d/96-macho-lse.sh PY=... ENABLE_MACHO_LSE=1 MACHO_LSE_HOT=hot.txt
+    sudo tools/ios27/fullroot/apply-step.sh ROOT.img tools/ios27/fullroot/steps.d/96-macho-lse.sh PY=... MACHO_LSE_HOT=hot.txt   (on by default; ENABLE_MACHO_LSE=0 off)
     ... steps.d/96-macho-lse.sh ... undo                                                           every logged site back (thunks stay unused)
 
 On a clone of phone 1's root of 9 December: 63,363 sites in 292 files; 12,896 rewritten (all of `bluetoothd`, `fseventsd`, `mDNSResponder`,
 `ContextService`, `safetyalertsd`; 290 files touched), 50,466 without room, most in files that do not run on the S9 (`CommCenter` 26 k, out of
 the root's jobs; the cryptex's `libglInterpose` 9.6 k; MapsOfflineService, pipelined) and the cold part of `locationd` and `VirtualAudio`; every one
 of the 3.14 million traps the logs attribute to a file outside the cache was at a rewritten site. `verify` 12,896 ok, a second run
-rewrites nothing, `restore` 12,896 ok. **Not run on a phone yet.** What is left: the files whose padding is too small need a segment of
+rewrites nothing, `restore` 12,896 ok. On by default in `build-full-root.sh` once the phone test passed. What is left: the files whose padding is too small need a segment of
 their own (an owner decision, AOT-STATUS.md).
 
 ## Soft A55 pins: `sweetm3unpin=N` (`starlte/0425`)
