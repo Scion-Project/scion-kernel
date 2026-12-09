@@ -20,6 +20,10 @@
 #include "mmt_tables.h"
 #include "genxml/decode.h"
 #include "pan_samples.h"
+#include "lib/pan_format.h"
+#include "lib/pan_shader.h"
+#include "lib/pan_encoder.h"
+#include "lib/pan_earlyzs.h"
 #include "lib/pan_blend.h"
 
 #define W 256
@@ -410,6 +414,214 @@ static const struct twin twins[] = {
    {"vertex shader pointing at data", mut_vertex_shader, false},
 };
 
+/* ---- PanVK's emission as the reference (N1d) ------------------------------------------------------------------ */
+
+/* N1d's triangle was binned and never written: the fragment RSD's depth function was NEVER (a zero field). The draw's
+ * descriptors are compared here word by word with what PanVK v6 packs for the same state -- Metal's defaults: no
+ * depth/stencil attachment or test, one sample, no culling, depth clip on, viewport [0,1] -- built from the same
+ * Mesa helpers and the same shader (panvk_draw_prepare_fs_rsd, panvk_vX_blend.c's emit_blend_desc,
+ * panvk_emit_tiler_primitive, panvk_emit_tiler_dcd). Pointers are taken from ours: they are where things are, not how. */
+static void
+words_differ(struct checker *c, const char *what, const void *ours, const void *ref, unsigned bytes)
+{
+   const uint32_t *a = ours, *b = ref;
+   for (unsigned i = 0; i < bytes / 4; i++) {
+      if (a[i] != b[i])
+         PROBLEM(c, "%s word %u: 0x%08x, PanVK packs 0x%08x", what, i, a[i], b[i]);
+   }
+}
+
+static void
+check_panvk(struct checker *c, uint64_t vtc, const struct mm_pipeline *p, unsigned vertex_count, unsigned w, unsigned h)
+{
+   const void *job = NULL;
+   for (uint64_t va = vtc; va;) {
+      const void *j = at(c, va, pan_size(JOB_HEADER), "job");
+      if (!j)
+         return;
+      pan_section_unpack(j, COMPUTE_JOB, HEADER, hd);
+      if (hd.type == MALI_JOB_TYPE_TILER) {
+         job = at(c, va, pan_size(TILER_JOB), "tiler job");
+         break;
+      }
+      va = hd.next;
+   }
+   if (!job)
+      return;
+   pan_section_unpack(job, TILER_JOB, DRAW, d);
+   const struct pan_shader_info *fi = &p->fs.info;
+
+   /* the RSD */
+   const uint8_t *rsd = at(c, d.state, pan_size(RENDERER_STATE) + p->rt_count * pan_size(BLEND), "fragment RSD");
+   if (!rsd)
+      return;
+   uint8_t rt_written = 0, rt_bound = 0;
+   bool dest_read = false;
+   for (unsigned rt = 0; rt < p->rt_count; rt++) {
+      if (p->rt_formats[rt] == PIPE_FORMAT_NONE)
+         continue;
+      rt_bound |= 1u << rt;
+      if ((fi->outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1 && p->blend[rt].color_mask)
+         rt_written |= 1u << rt;
+      dest_read |= p->blend[rt].load_destination;
+   }
+   struct mali_renderer_state_packed ref;
+   pan_pack(&ref, RENDERER_STATE, cfg) {
+      pan_shader_prepare_rsd(fi, p->fs.code, &cfg);
+      cfg.properties.allow_forward_pixel_to_kill =
+         fi->fs.can_fpk && !(rt_bound & ~rt_written) && !fi->fs.outputs_read && !dest_read;
+      const struct pan_earlyzs_state ez = pan_earlyzs_get(pan_earlyzs_analyze(fi, PAN_ARCH), false, false, true,
+                                                          PAN_EARLYZS_ZS_TILEBUF_NOT_READ);
+      cfg.properties.allow_forward_pixel_to_be_killed = !fi->writes_global && ez.kill != MALI_PIXEL_KILL_FORCE_LATE;
+      cfg.properties.pixel_kill_operation = ez.kill;
+      cfg.properties.zs_update_operation = ez.update;
+      cfg.multisample_misc.multisample_enable = false;
+      cfg.multisample_misc.sample_mask = 0xFFFF;
+      cfg.multisample_misc.depth_function = MALI_FUNC_ALWAYS;
+      cfg.multisample_misc.depth_write_mask = false;
+      cfg.multisample_misc.fixed_function_near_discard = true;
+      cfg.multisample_misc.fixed_function_far_discard = true;
+      cfg.multisample_misc.fixed_function_depth_range_fixed = true;
+      cfg.multisample_misc.shader_depth_range_fixed = true;
+      cfg.stencil_mask_misc.stencil_enable = false;
+      cfg.stencil_mask_misc.alpha_to_coverage = false;
+      cfg.stencil_mask_misc.alpha_test_compare_function = MALI_FUNC_ALWAYS;
+      cfg.stencil_mask_misc.stencil_mask_front = 0xFF; /* MTLStencilDescriptor's default masks */
+      cfg.stencil_mask_misc.stencil_mask_back = 0xFF;
+      cfg.stencil_front.mask = 0xFF;
+      cfg.stencil_back.mask = 0xFF;
+   }
+   words_differ(c, "fragment RSD", rsd, &ref, pan_size(RENDERER_STATE));
+
+   /* the blend records: emit_blend_desc without a blend shader, not dithered */
+   for (unsigned rt = 0; rt < p->rt_count; rt++) {
+      struct mali_blend_packed rb;
+      const struct mm_blend_state *b = &p->blend[rt];
+      const enum pipe_format fmt = p->rt_formats[rt];
+      pan_pack(&rb, BLEND, cfg) {
+         if (!(rt_written & (1u << rt))) {
+            cfg.enable = false;
+            cfg.internal.mode = MALI_BLEND_MODE_OFF;
+            continue;
+         }
+         struct mali_blend_equation_packed eqp;
+         memcpy(&eqp, &b->equation, sizeof(eqp));
+         pan_unpack(&eqp, BLEND_EQUATION, eq);
+         cfg.srgb = util_format_is_srgb(fmt);
+         cfg.load_destination = b->load_destination;
+         cfg.round_to_fb_precision = true;
+         cfg.internal.mode = b->opaque ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_FIXED_FUNCTION;
+         cfg.equation = eq;
+         cfg.internal.fixed_function.num_comps = 4;
+         cfg.internal.fixed_function.conversion.memory_format = GENX(pan_dithered_format_from_pipe_format)(fmt, false);
+         cfg.internal.fixed_function.rt = rt;
+         cfg.internal.fixed_function.conversion.register_format = pan_blend_type_from_nir(fi->bifrost.blend[rt].type);
+         if (!b->opaque) {
+            cfg.internal.fixed_function.alpha_zero_nop = b->alpha_zero_nop;
+            cfg.internal.fixed_function.alpha_one_store = b->alpha_one_store;
+         }
+      }
+      char what[32];
+      snprintf(what, sizeof(what), "blend %u", rt);
+      words_differ(c, what, rsd + pan_size(RENDERER_STATE) + rt * pan_size(BLEND), &rb, pan_size(BLEND));
+   }
+
+   /* the primitive and the draw */
+   pan_section_unpack(job, TILER_JOB, PRIMITIVE, prim);
+   struct mali_primitive_packed rp;
+   pan_pack(&rp, PRIMITIVE, cfg) {
+      cfg.draw_mode = prim.draw_mode;
+      cfg.first_provoking_vertex = true;
+      cfg.job_task_split = 6;
+      cfg.index_type = MALI_INDEX_TYPE_NONE;
+      cfg.index_count = vertex_count;
+      cfg.low_depth_cull = cfg.high_depth_cull = true;
+      cfg.secondary_shader = false;
+   }
+   words_differ(c, "primitive", pan_section_ptr((void *)job, TILER_JOB, PRIMITIVE), &rp, pan_size(PRIMITIVE));
+   struct mali_draw_packed rd;
+   pan_pack(&rd, DRAW, cfg) {
+      cfg.front_face_ccw = d.front_face_ccw; /* the winding is checked by the pixels; the y flip is ours */
+      cfg.cull_front_face = cfg.cull_back_face = false;
+      cfg.position = d.position;
+      cfg.state = d.state;
+      cfg.attributes = d.attributes;
+      cfg.attribute_buffers = d.attribute_buffers;
+      cfg.viewport = d.viewport;
+      cfg.varyings = d.varyings;
+      cfg.varying_buffers = d.varying_buffers;
+      cfg.thread_storage = d.thread_storage;
+      cfg.offset_start = d.offset_start;
+      cfg.instance_size = 1;
+      const unsigned per_prim = prim.draw_mode == MALI_DRAW_MODE_TRIANGLES || prim.draw_mode == MALI_DRAW_MODE_TRIANGLE_STRIP ? 3 : 2;
+      cfg.instance_primitive_size = pan_padded_vertex_count(DIV_ROUND_UP(vertex_count, per_prim));
+      cfg.uniform_buffers = d.uniform_buffers;
+      cfg.push_uniforms = d.push_uniforms;
+      cfg.textures = d.textures;
+      cfg.samplers = d.samplers;
+   }
+   words_differ(c, "tiler draw", pan_section_ptr((void *)job, TILER_JOB, DRAW), &rd, pan_size(DRAW));
+
+   /* the viewport: the whole target, depth [0, 1] */
+   const void *vp = at(c, d.viewport, pan_size(VIEWPORT), "viewport");
+   struct mali_viewport_packed rv;
+   pan_pack(&rv, VIEWPORT, cfg) {
+      cfg.scissor_minimum_x = 0;
+      cfg.scissor_minimum_y = 0;
+      cfg.scissor_maximum_x = w - 1;
+      cfg.scissor_maximum_y = h - 1;
+      cfg.minimum_z = 0;
+      cfg.maximum_z = 1;
+   }
+   if (vp)
+      words_differ(c, "viewport", vp, &rv, pan_size(VIEWPORT));
+}
+
+static void
+mut_depth_never(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+   void *t = mm_fake_gpu_cpu(f, h.next, pan_size(TILER_JOB));
+   pan_section_unpack(t, TILER_JOB, DRAW, d);
+   void *rsd = mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE));
+   pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+   r.multisample_misc.depth_function = MALI_FUNC_NEVER; /* N1d's */
+   MALI_RENDERER_STATE_pack((struct mali_renderer_state_packed *)rsd, &r);
+}
+
+static void
+mut_overdraw_alpha0(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+   void *t = mm_fake_gpu_cpu(f, h.next, pan_size(TILER_JOB));
+   pan_section_unpack(t, TILER_JOB, DRAW, d);
+   void *rsd = mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE));
+   pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+   r.multisample_misc.overdraw_alpha0 = true; /* an opaque target's alpha-0 pixels dropped */
+   MALI_RENDERER_STATE_pack((struct mali_renderer_state_packed *)rsd, &r);
+}
+
+static void
+mut_viewport_z(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+   void *t = mm_fake_gpu_cpu(f, h.next, pan_size(TILER_JOB));
+   pan_section_unpack(t, TILER_JOB, DRAW, d);
+   void *vp = mm_fake_gpu_cpu(f, d.viewport, pan_size(VIEWPORT));
+   pan_cast_and_unpack(vp, VIEWPORT, cfg);
+   cfg.minimum_z = 0.5f; /* z = 0 clipped */
+   MALI_VIEWPORT_pack((struct mali_viewport_packed *)vp, &cfg);
+}
+
+static const struct twin panvk_twins[] = {
+   {"depth function NEVER (N1d)", mut_depth_never, false},
+   {"overdraw alpha0 on an opaque target", mut_overdraw_alpha0, false},
+   {"viewport depth range excluding z 0", mut_viewport_z, false},
+};
+
 /* ---- the passes ----------------------------------------------------------------------------------------------- */
 
 struct fixture {
@@ -581,6 +793,30 @@ test_textured_draw(void)
    check_vtc(&again, vtc, &st, &e);
    check_frag(&again, frag, &st, &e);
    CHECK(again.problems == 0, "restored chains: %u problems", again.problems);
+
+   /* PanVK's emission for the same draw, word by word, and its twins */
+   struct checker pk = {.f = x.f};
+   check_panvk(&pk, vtc, pipe, 4, W, H);
+   CHECK(pk.problems == 0, "the draw differs from PanVK's emission in %u words", pk.problems);
+   for (unsigned i = 0; i < ARRAY_SIZE(panvk_twins); i++) {
+      uint8_t *saved[MM_FAKE_MAX_BOS] = {0};
+      for (unsigned b = 0; b < x.f->nr_bos; b++) {
+         if (x.f->live[b]) {
+            saved[b] = malloc(x.f->bos[b].size);
+            memcpy(saved[b], x.f->bos[b].cpu, x.f->bos[b].size);
+         }
+      }
+      panvk_twins[i].fn(x.f, &st, vtc, frag);
+      struct checker t = {.f = x.f, .quiet = true};
+      check_panvk(&t, vtc, pipe, 4, W, H);
+      CHECK(t.problems > 0, "twin \"%s\": the PanVK comparison did not see it", panvk_twins[i].name);
+      for (unsigned b = 0; b < x.f->nr_bos; b++) {
+         if (saved[b]) {
+            memcpy(x.f->bos[b].cpu, saved[b], x.f->bos[b].size);
+            free(saved[b]);
+         }
+      }
+   }
 
    /* Refusals the encoder owes the fallback: points, unbound vertex buffers, a missing texture. */
    struct mm_pass *p2 = mm_pass_begin(x.dev, &pd);

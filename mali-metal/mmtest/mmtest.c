@@ -35,6 +35,13 @@
  * before the submit, and after the wait the framebuffer descriptor, the fragment job, the tiler context and heap and
  * each draw's positions as the GPU left them (0xeeeeeeee: not written); `probe` runs WRITE_VALUE jobs into the
  * driver's memory, a no-copy page and the job buffer, with no tiler, shader or framebuffer in between.
+ *
+ * N1e (N1d: the clear right, the triangle binned -- the tiler allocated its polygon list -- and never written): the
+ * fragment RSD's depth function was a zero field, NEVER, and the tile buffer's depth test runs without a depth
+ * attachment too; it is ALWAYS now, with the rest of PanVK's state for no depth/stencil test (alpha test ALWAYS, depth
+ * clip, no overdraw hints). --verbose adds each draw's vertex and tiler jobs, primitive, viewport, fragment RSD and
+ * blend records (every word and the fields that decide visibility) and the polygon list from the tiler context's
+ * pointer to the heap's bottom.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -47,7 +54,7 @@
 #include "mmd_abi.h"
 
 /* Which build this is, in the first line of every run (the phone sheet's expected lines name it). */
-#define MMTEST_TAG "n1d"
+#define MMTEST_TAG "n1e"
 
 static bool use_builtin, use_m2, target_texture;
 

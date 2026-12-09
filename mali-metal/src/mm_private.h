@@ -122,6 +122,7 @@ struct mm_pass {
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];
+   uint64_t dbg_vertex_job[4], dbg_tiler_job[4]; /* N1e: the draws' jobs, for mm_pass_dump */
    unsigned dbg_draws;
 };
 

@@ -28,6 +28,7 @@
 #include "drm-uapi/drm_fourcc.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_earlyzs.h"
+#include "lib/pan_encoder.h"
 #include "lib/pan_format.h"
 #include "lib/pan_mod.h"
 #include "lib/pan_props.h"
@@ -473,17 +474,14 @@ mm_pack_fs_state(struct mm_pipeline *p)
 
    /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, colour targets blended by the
     * fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). Forward pixel kill only when every
-    * target the function writes is written whole and nothing reads the destination (pan_allow_forward_pixel_to_kill),
-    * and the overdraw hints only when they hold for every target. */
-   bool fpk = fs->fs.can_fpk && !fs->fs.outputs_read, alpha0 = true, alpha1 = true;
+    * target the function writes is written whole and nothing reads the destination (pan_allow_forward_pixel_to_kill). */
+   bool fpk = fs->fs.can_fpk && !fs->fs.outputs_read;
    for (unsigned rt = 0; rt < p->rt_count; rt++) {
       const struct mm_blend_state *b = &p->blend[rt];
       const bool writes = p->rt_formats[rt] != PIPE_FORMAT_NONE && ((fs->outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1);
       if (!writes || b->color_mask == 0)
          continue;
       fpk &= !b->load_destination && b->color_mask == 0xf;
-      alpha0 &= b->opaque || b->alpha_zero_nop;
-      alpha1 &= b->opaque || b->alpha_one_store;
    }
    fpk &= (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
    const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH), false, false, true,
@@ -493,10 +491,27 @@ mm_pack_fs_state(struct mm_pipeline *p)
       cfg.properties.pixel_kill_operation = earlyzs.kill;
       cfg.properties.zs_update_operation = earlyzs.update;
       cfg.properties.allow_forward_pixel_to_kill = fpk;
+      /* early ZS check for FPK is the driver's on v6 (panvk_draw_prepare_fs_rsd) */
+      cfg.properties.allow_forward_pixel_to_be_killed = !fs->writes_global && earlyzs.kill != MALI_PIXEL_KILL_FORCE_LATE;
       cfg.multisample_misc.sample_mask = 0xFFFF;
-      cfg.multisample_misc.overdraw_alpha0 = alpha0;
-      cfg.multisample_misc.overdraw_alpha1 = alpha1;
+      /* no overdraw hints (PanVK v6 sets none): alpha0 lets the GPU drop a fragment of alpha 0, which an opaque
+       * (replace) target must still write -- a compositor's transparent pixels */
+      /* N1d: the tile buffer's depth test runs with no depth attachment too, and its function is a field whose zero
+       * is NEVER: left at zero every fragment failed it and the triangle was binned but never written. PanVK's state
+       * for no depth/stencil test and Metal's default depthClipMode (clip): */
+      cfg.multisample_misc.depth_function = MALI_FUNC_ALWAYS;
+      cfg.multisample_misc.depth_write_mask = false;
+      cfg.multisample_misc.fixed_function_near_discard = true;
+      cfg.multisample_misc.fixed_function_far_discard = true;
+      cfg.multisample_misc.fixed_function_depth_range_fixed = true;
+      cfg.multisample_misc.shader_depth_range_fixed = true;
+      cfg.stencil_mask_misc.stencil_enable = false;
       cfg.stencil_mask_misc.alpha_to_coverage = false;
+      cfg.stencil_mask_misc.alpha_test_compare_function = MALI_FUNC_ALWAYS;
+      cfg.stencil_mask_misc.stencil_mask_front = 0xFF;
+      cfg.stencil_mask_misc.stencil_mask_back = 0xFF;
+      cfg.stencil_front.mask = 0xFF;
+      cfg.stencil_back.mask = 0xFF;
    }
    pan_merge(&rsd, &p->fs.rsd, RENDERER_STATE);
    memcpy(t.cpu, &rsd, sizeof(rsd));
@@ -778,6 +793,13 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    }
    pass->tiler_ctx.bifrost.desc = pass->tiler_ctx_desc.gpu;
    return pass;
+}
+
+/* mesa_vertices_per_prim() of Metal's primitive types */
+static unsigned
+mm_vertices_per_prim(uint32_t primitive)
+{
+   return primitive == MM_PRIM_POINT ? 1 : primitive <= MM_PRIM_LINE_STRIP ? 2 : 3;
 }
 
 static enum mali_draw_mode
@@ -1164,6 +1186,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.thread_storage = pass->tls.gpu;
       cfg.offset_start = first;
       cfg.instance_size = 1;
+      /* panvk_emit_tiler_dcd: the primitives of an instance, padded as a vertex count is */
+      cfg.instance_primitive_size = pan_padded_vertex_count(DIV_ROUND_UP(d->vertex_count, mm_vertices_per_prim(d->primitive)));
       cfg.uniform_buffers = ubos[1];
       cfg.textures = textures;
       cfg.samplers = samplers;
@@ -1173,6 +1197,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    const unsigned vertex_index =
       pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_VERTEX, false, false, 0, 0, &vertex, false);
    pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_TILER, false, false, vertex_index, 0, &tiler, false);
+   if (pass->dbg_draws && pass->dbg_draws <= ARRAY_SIZE(pass->dbg_tiler_job)) {
+      pass->dbg_vertex_job[pass->dbg_draws - 1] = vertex.gpu;
+      pass->dbg_tiler_job[pass->dbg_draws - 1] = tiler.gpu;
+   }
    pass->jobs += 2;
    pass->draws++;
    return true;
@@ -1351,10 +1379,51 @@ mm_dump_words(FILE *f, const char *what, uint64_t gpu, const void *cpu, unsigned
    fprintf(f, "%s\n", shown ? "" : " all zero");
 }
 
+/* Any buffer of the pass's or its device's: the descriptors of a draw live in both (the RSD is the pipeline's). */
+static const void *
+mm_dump_cpu(const struct mm_pass *pass, uint64_t gpu, uint64_t size)
+{
+   const struct mm_pool *pools[] = {&pass->pool, &pass->dev->state, &pass->dev->code};
+   for (unsigned k = 0; k < ARRAY_SIZE(pools); k++) {
+      for (unsigned i = 0; i < pools[k]->nr_bos; i++) {
+         const struct mm_bo *bo = &pools[k]->bos[i];
+         if (gpu >= bo->gpu && gpu + size <= bo->gpu + bo->size)
+            return (const char *)bo->cpu + (gpu - bo->gpu);
+      }
+   }
+   const struct mm_bo *h = &pass->dev->tiler_heap;
+   if (gpu >= h->gpu && gpu + size <= h->gpu + h->size)
+      return (const char *)h->cpu + (gpu - h->gpu);
+   return NULL;
+}
+
+/* N1e: what the tiler wrote. The tiler context's polygon list pointer (words 0-1, the GPU's) and the heap's bottom
+ * (the heap descriptor's words 4-5: how far the tiler allocated): the bytes between, and the non-zero words of the
+ * heap's first 32 KiB (the hierarchy's headers). */
+static void
+mm_dump_polygon_list(const struct mm_pass *pass, FILE *f)
+{
+   const struct mm_bo *h = &pass->dev->tiler_heap;
+   uint64_t plist = 0, bottom = 0;
+   memcpy(&plist, pass->tiler_ctx_desc.cpu, 8);
+   memcpy(&bottom, (const char *)pass->tiler_heap_desc.cpu + 16, 8);
+   fprintf(f, "mali-metal:   tiler: polygon list 0x%llx, heap 0x%llx..0x%llx, bottom now 0x%llx\n",
+           (unsigned long long)plist, (unsigned long long)h->gpu, (unsigned long long)(h->gpu + h->size),
+           (unsigned long long)bottom);
+   const uint64_t lo = plist & 0xffffffffffull;
+   if (lo >= h->gpu && lo < h->gpu + h->size) {
+      const uint64_t end = bottom > lo && bottom <= h->gpu + h->size ? bottom : lo + 0x800;
+      const unsigned n = (unsigned)MIN2(end - lo + 0x80, 0x1000);
+      mm_dump_words(f, "polygon list (from the context's pointer)", lo, (const char *)h->cpu + (lo - h->gpu), n);
+   } else {
+      fprintf(f, "mali-metal:   the polygon list pointer is outside the heap\n");
+   }
+   mm_dump_words(f, "tiler heap headers (first 32 KiB)", h->gpu, h->cpu, (unsigned)MIN2(h->size, 0x8000));
+}
+
 void
 mm_pass_dump(const struct mm_pass *pass, FILE *f)
 {
-   const struct mm_device *dev = pass->dev;
    fprintf(f, "mali-metal:   tile size %u px, hierarchy mask 0x%x, tiling area (%u,%u)-(%u,%u)\n",
            pass->layout.tile_size_px, pass->hierarchy_mask, pass->layout.tiling_area_px.min_x,
            pass->layout.tiling_area_px.min_y, pass->layout.tiling_area_px.max_x, pass->layout.tiling_area_px.max_y);
@@ -1363,8 +1432,7 @@ mm_pass_dump(const struct mm_pass *pass, FILE *f)
    mm_dump_words(f, "fragment job", pass->frag_job.gpu, pass->frag_job.cpu, pan_size(FRAGMENT_JOB));
    mm_dump_words(f, "tiler context", pass->tiler_ctx_desc.gpu, pass->tiler_ctx_desc.cpu, pan_size(TILER_CONTEXT));
    mm_dump_words(f, "tiler heap descriptor", pass->tiler_heap_desc.gpu, pass->tiler_heap_desc.cpu, pan_size(TILER_HEAP));
-   mm_dump_words(f, "tiler heap (first 256 bytes)", dev->tiler_heap.gpu, dev->tiler_heap.cpu,
-                 (unsigned)MIN2(dev->tiler_heap.size, 256));
+   mm_dump_polygon_list(pass, f);
    mm_dump_words(f, "thread storage", pass->tls.gpu, pass->tls.cpu, pan_size(LOCAL_STORAGE));
    for (unsigned d = 0; d < pass->dbg_draws; d++) {
       const float *pos = mm_pass_cpu(pass, pass->dbg_positions[d], (uint64_t)pass->dbg_counts[d] * 16);
@@ -1375,6 +1443,54 @@ mm_pass_dump(const struct mm_pass *pass, FILE *f)
          memcpy(raw, pos + 4 * v, 16);
          fprintf(f, "mali-metal:     vertex %u: (%g, %g, %g, %g) = %08x %08x %08x %08x\n", v, pos[4 * v],
                  pos[4 * v + 1], pos[4 * v + 2], pos[4 * v + 3], raw[0], raw[1], raw[2], raw[3]);
+      }
+      if (d >= ARRAY_SIZE(pass->dbg_tiler_job) || !pass->dbg_tiler_job[d])
+         continue;
+      /* N1e: the draw's descriptors, every word, as the GPU left them */
+      const void *vj = mm_dump_cpu(pass, pass->dbg_vertex_job[d], pan_size(COMPUTE_JOB));
+      const void *tj = mm_dump_cpu(pass, pass->dbg_tiler_job[d], pan_size(TILER_JOB));
+      mm_dump_words(f, "vertex job", pass->dbg_vertex_job[d], vj, pan_size(COMPUTE_JOB));
+      mm_dump_words(f, "tiler job (header, invocation, primitive, size, tiler, draw)", pass->dbg_tiler_job[d], tj,
+                    pan_size(TILER_JOB));
+      if (!tj)
+         continue;
+      pan_section_unpack(tj, TILER_JOB, DRAW, dd);
+      pan_section_unpack(tj, TILER_JOB, PRIMITIVE, pr);
+      fprintf(f, "mali-metal:     primitive: mode %u, index type %u, count %u, provoking first %d, depth cull %d/%d; "
+                 "draw: cull front %d back %d, ccw %d, offset %d, instance size %u, primitive size %u\n",
+              pr.draw_mode, pr.index_type, (unsigned)pr.index_count, pr.first_provoking_vertex, pr.low_depth_cull,
+              pr.high_depth_cull, dd.cull_front_face, dd.cull_back_face, dd.front_face_ccw, (int)dd.offset_start,
+              dd.instance_size, dd.instance_primitive_size);
+      const void *vp = mm_dump_cpu(pass, dd.viewport, pan_size(VIEWPORT));
+      mm_dump_words(f, "viewport", dd.viewport, vp, pan_size(VIEWPORT));
+      if (vp) {
+         pan_cast_and_unpack(vp, VIEWPORT, v);
+         fprintf(f, "mali-metal:     viewport: scissor (%u,%u)-(%u,%u), z %g..%g\n", v.scissor_minimum_x,
+                 v.scissor_minimum_y, v.scissor_maximum_x, v.scissor_maximum_y, v.minimum_z, v.maximum_z);
+      }
+      const void *rsd = mm_dump_cpu(pass, dd.state, pan_size(RENDERER_STATE) + pass->layout.rt_count * pan_size(BLEND));
+      mm_dump_words(f, "fragment RSD + blends", dd.state, rsd,
+                    pan_size(RENDERER_STATE) + pass->layout.rt_count * pan_size(BLEND));
+      if (rsd) {
+         pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+         fprintf(f, "mali-metal:     fragment RSD: shader 0x%llx, depth function %u, alpha test %u, sample mask 0x%x, "
+                    "fpk %d/%d, kill %u update %u, stencil %d\n",
+                 (unsigned long long)r.shader.shader, r.multisample_misc.depth_function,
+                 r.stencil_mask_misc.alpha_test_compare_function, r.multisample_misc.sample_mask,
+                 r.properties.allow_forward_pixel_to_kill, r.properties.allow_forward_pixel_to_be_killed,
+                 r.properties.pixel_kill_operation, r.properties.zs_update_operation,
+                 r.stencil_mask_misc.stencil_enable);
+         for (unsigned rt = 0; rt < pass->layout.rt_count; rt++) {
+            pan_cast_and_unpack((const char *)rsd + pan_size(RENDERER_STATE) + rt * pan_size(BLEND), BLEND, b);
+            fprintf(f, "mali-metal:     blend %u: enable %d, mode %u, colour mask 0x%x, rt %u, register format %u\n", rt,
+                    b.enable, b.internal.mode, b.equation.color_mask, b.internal.fixed_function.rt,
+                    b.internal.fixed_function.conversion.register_format);
+         }
+      }
+      if (vj) {
+         pan_section_unpack(vj, COMPUTE_JOB, DRAW, vd);
+         mm_dump_words(f, "vertex RSD", vd.state, mm_dump_cpu(pass, vd.state, pan_size(RENDERER_STATE)),
+                       pan_size(RENDERER_STATE));
       }
    }
 }
