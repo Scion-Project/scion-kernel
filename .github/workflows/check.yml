@@ -86,6 +86,15 @@ jobs:
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
         run: bash tools/ios27/metal2/tests/warm-cache-test.sh
+      - name: "mali-metal, the native Metal driver (M0, off by default): a clear and a textured draw encoded as Bifrost job chains for the G72, decoded by Mesa's pandecode, checked and mutated; a frame through the Metal ABI; every nmb_* has its mmd_* (sanitizers; the Mesa half skips, saying so, when the PanVK pin's Mesa cannot be fetched)"
+        run: |
+          missing=""
+          for t in ninja flex bison; do command -v $t >/dev/null || missing="$missing $t"; done
+          [ -f /usr/include/zlib.h ] || missing="$missing zlib"
+          if [ -n "$missing" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build flex bison zlib1g-dev || echo "mali-metal: could not install$missing"
+          fi
+          sh tools/mali-metal-test.sh
       - name: The backup tool only reads, copies exactly, and proves every copy
         run: python3 tools/backup-partitions-test.py
       - name: Saved var archives use the newest intact slot

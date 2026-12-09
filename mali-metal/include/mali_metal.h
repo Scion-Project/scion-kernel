@@ -1,0 +1,190 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * mali-metal: a native Metal driver for the Galaxy S9's Mali-G72 (Bifrost v6, job manager), M0.
+ *
+ * This header is the driver's own C interface below the Metal ABI: the GPU backend (where buffers and job chains go),
+ * the render-pass encoder (Metal's render pass and draws as Bifrost job chains and a framebuffer descriptor) and the
+ * pipeline/texture/sampler objects it encodes from. The Metal ABI itself is the bridge's nmb_* ABI
+ * (tools/ios27/metal2/bridge/NativeMetalObjects.h) under the prefix mmd_*, in src/objects.c; nothing in the frontend
+ * changes shape when the per-process switch picks this driver instead of metal2vulkan.
+ *
+ * Plain C11; the Mesa types stay inside src/ (built with -DPAN_ARCH=6 against Mesa's genxml packers).
+ */
+#ifndef MALI_METAL_H
+#define MALI_METAL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* GPU_ID as Mesa 26.2.6 takes it (product id << 16 | revision): Mali-G72, the Exynos 9810's (r0p1). */
+#define MM_G72_GPU_ID 0x62210001ull
+/* TILER_FEATURES of the G72: bin size log2 9, max levels 8 (what panfrost reads from the register). */
+#define MM_G72_TILER_FEATURES 0x809u
+
+/* A buffer object: CPU mapping and GPU address. */
+struct mm_bo {
+   void *cpu;
+   uint64_t gpu;
+   uint64_t size;
+   bool exec;
+   bool imported; /* memory the caller owns (newBufferWithBytesNoCopy:, an IOSurface's pages) */
+   const char *name;
+};
+
+/* The GPU underneath: on the host, the fake GPU (src/fake_gpu.c); on the phone (M1), starbite-drm's panfrost
+ * requests (DRM_PANFROST_CREATE_BO / MMAP_BO / SUBMIT / WAIT_BO). */
+struct mm_gpu_ops {
+   bool (*bo_new)(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out);
+   /* Maps caller-owned, page-aligned memory for the GPU (the IOSurface path); NULL where the backend cannot. */
+   bool (*bo_import)(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out);
+   void (*bo_free)(void *impl, struct mm_bo *bo);
+   /* One submission: the vertex/tiler chain (0: none), then the fragment chain (0: none). seqno: for wait. */
+   bool (*submit)(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno);
+   /* 0 done, 1 timed out, -1 failed (fault). */
+   int (*wait)(void *impl, uint64_t seqno, uint64_t timeout_ns);
+};
+
+struct mm_gpu {
+   const struct mm_gpu_ops *ops;
+   void *impl;
+   uint64_t gpu_id;
+   uint32_t tiler_features;
+};
+
+/* ---- the fake GPU (host tests) ---------------------------------------------------------------------------------- */
+
+#define MM_FAKE_MAX_BOS 512
+#define MM_FAKE_MAX_SUBMITS 64
+
+struct mm_fake_submit {
+   uint64_t vtc_jc, frag_jc;
+};
+
+struct mm_fake_gpu {
+   struct mm_gpu gpu;
+   struct mali_va *va;
+   struct mm_bo bos[MM_FAKE_MAX_BOS];
+   bool live[MM_FAKE_MAX_BOS];
+   unsigned nr_bos;
+   struct mm_fake_submit submits[MM_FAKE_MAX_SUBMITS];
+   unsigned nr_submits;
+   uint64_t bytes_live;
+};
+
+struct mm_fake_gpu *mm_fake_gpu_new(void);
+void mm_fake_gpu_destroy(struct mm_fake_gpu *);
+/* The buffer that holds [va, va + size), or NULL. */
+const struct mm_bo *mm_fake_gpu_find(const struct mm_fake_gpu *, uint64_t va, uint64_t size);
+/* The CPU address of a GPU address inside a live buffer, or NULL. */
+void *mm_fake_gpu_cpu(const struct mm_fake_gpu *, uint64_t va, uint64_t size);
+
+/* ---- objects the encoder reads ------------------------------------------------------------------------------- */
+
+struct mm_device;      /* device-wide: tiler heap, sample positions, descriptor arena, shader arena */
+struct mm_shader;      /* one compiled Bifrost program and its packed state */
+struct mm_pipeline;    /* a render pipeline: VS + FS, colour formats, blend, vertex layout, linked varyings */
+struct mm_image;       /* a texture or render target: linear 2D, one level (M0) */
+struct mm_sampler;     /* a packed SAMPLER */
+struct mm_pass;        /* one render pass being encoded */
+
+/* Metal values the encoder understands directly (MTLLoadAction / MTLStoreAction / MTLPixelFormat subset). */
+enum { MM_LOAD_DONT_CARE = 0, MM_LOAD_LOAD = 1, MM_LOAD_CLEAR = 2 };
+enum { MM_STORE_DONT_CARE = 0, MM_STORE_STORE = 1 };
+enum { MM_FMT_RGBA8_UNORM = 70, MM_FMT_BGRA8_UNORM = 80 };
+enum { MM_PRIM_POINT = 0, MM_PRIM_LINE = 1, MM_PRIM_LINE_STRIP = 2, MM_PRIM_TRIANGLE = 3, MM_PRIM_TRIANGLE_STRIP = 4 };
+
+struct mm_device *mm_device_new(struct mm_gpu *gpu);
+void mm_device_destroy(struct mm_device *);
+struct mm_gpu *mm_device_gpu(struct mm_device *);
+const char *mm_last_error(void);
+void mm_set_error(const char *fmt, ...);
+
+/* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). */
+struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                              uint64_t gpu_base, uint32_t row_pitch);
+void mm_image_destroy(struct mm_image *);
+uint64_t mm_image_gpu(const struct mm_image *);
+uint32_t mm_image_row_pitch(const struct mm_image *);
+
+/* MTLSamplerMinMagFilter (0 nearest, 1 linear) and MTLSamplerAddressMode (0 clamp to edge, 2 repeat, 3 mirror). */
+struct mm_sampler *mm_sampler_new(struct mm_device *, uint32_t min_filter, uint32_t mag_filter, uint32_t s_address,
+                                  uint32_t t_address);
+void mm_sampler_destroy(struct mm_sampler *);
+
+/* Shaders: M0 builds its two test programs with nir_builder (src/shaders.c); M0.5 brings AIR -> NIR. */
+enum mm_builtin_shader { MM_VS_POS_UV = 1, MM_FS_TEXTURED = 2, MM_FS_SOLID = 3 };
+
+struct mm_vertex_attribute {
+   uint32_t format; /* MTLVertexFormat: 29 float2, 30 float3, 31 float4 */
+   uint32_t offset;
+   uint32_t buffer;
+};
+
+struct mm_pipeline_desc {
+   enum mm_builtin_shader vs, fs;
+   uint64_t color_format; /* MTLPixelFormat of colour attachment 0 */
+   uint32_t attribute_count;
+   struct mm_vertex_attribute attributes[8];
+   uint32_t buffer_stride[4];
+   float solid_color[4]; /* MM_FS_SOLID only */
+};
+
+struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
+void mm_pipeline_destroy(struct mm_pipeline *);
+/* What the pipeline compiled to, for the tests. */
+uint32_t mm_pipeline_vs_size(const struct mm_pipeline *);
+uint32_t mm_pipeline_fs_size(const struct mm_pipeline *);
+
+/* ---- the render-pass encoder ----------------------------------------------------------------------------------- */
+
+struct mm_pass_desc {
+   struct mm_image *color; /* attachment 0 (M0: one colour target, no depth) */
+   uint32_t load, store;   /* MM_LOAD_*, MM_STORE_* */
+   float clear[4];
+   uint32_t width, height;
+};
+
+struct mm_draw {
+   struct mm_pipeline *pipeline;
+   uint32_t primitive; /* MM_PRIM_* */
+   uint32_t vertex_start, vertex_count;
+   uint64_t vertex_buffers[4]; /* GPU addresses (Metal setVertexBuffer:offset: resolved) */
+   uint64_t vertex_buffer_size[4];
+   struct mm_image *textures[4];
+   struct mm_sampler *samplers[4];
+   uint32_t texture_count, sampler_count;
+   double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
+   uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
+};
+
+struct mm_pass *mm_pass_begin(struct mm_device *, const struct mm_pass_desc *);
+bool mm_pass_draw(struct mm_pass *, const struct mm_draw *);
+/* Ends the pass: the vertex/tiler chain (0 when the pass drew nothing) and the fragment chain. The pass's
+ * descriptors stay alive (and readable for the tests) until mm_pass_destroy. */
+bool mm_pass_end(struct mm_pass *, uint64_t *vtc_jc, uint64_t *frag_jc);
+void mm_pass_destroy(struct mm_pass *);
+/* What the pass encoded, for the tests and the pass log. */
+struct mm_pass_stats {
+   uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
+   uint64_t fbd, tiler_ctx, tiler_heap, sample_positions;
+};
+void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+
+/* ---- the Metal ABI's objects (src/objects.c) --------------------------------------------------------------- */
+
+/* The fake GPU under a device opened with nmb_device_open("fake", ...): for the host tests' decoding. NULL otherwise. */
+struct NmbDevice;
+struct mm_fake_gpu *mm_objects_fake_gpu(struct NmbDevice *);
+/* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid) until the
+ * AIR front end (M0.5) reads metallibs. */
+#define MM_BUILTIN_LIBRARY "mali-metal:builtin"
+
+#ifdef __cplusplus
+}
+#endif
+#endif

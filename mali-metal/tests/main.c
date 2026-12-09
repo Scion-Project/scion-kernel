@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: MIT */
+#include <stdlib.h>
+
+#include "mm_test.h"
+
+unsigned mm_test_failures, mm_test_checks;
+
+int
+main(void)
+{
+   mm_test_encoder();
+   mm_test_objects();
+   if (mm_test_failures) {
+      fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
+      return 1;
+   }
+   printf("mali-metal: all %u checks passed\n", mm_test_checks);
+   return 0;
+}

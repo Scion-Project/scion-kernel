@@ -1,0 +1,545 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The encoder's job chains on the fake GPU, checked three ways:
+ *   1. Mesa's pandecode decodes every chain without a complaint (in a child: a wild pointer may crash it);
+ *   2. structure: the chain's links and dependencies, every descriptor pointer inside a live buffer, and the
+ *      descriptors unpacked and compared with what the pass asked for (size, target, pitch, clear, tiler context,
+ *      vertex buffers, shaders);
+ *   3. mutation twins: the same checks over deliberately broken copies must fail, so a check that cannot fail
+ *      does not pass for one that holds.
+ */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "mm_private.h"
+#include "mm_test.h"
+#include "genxml/decode.h"
+#include "pan_samples.h"
+
+#define W 256
+#define H 128
+
+/* ---- pandecode ------------------------------------------------------------------------------------------------ */
+
+bool
+mm_test_decode(struct mm_fake_gpu *f, uint64_t jc, char **text)
+{
+   char path[] = "/tmp/mali-metal-decode-XXXXXX";
+   int fd = mkstemp(path);
+   *text = NULL;
+   if (fd < 0)
+      return false;
+   fflush(stdout);
+   fflush(stderr);
+   pid_t pid = fork();
+   if (pid == 0) {
+      dup2(fd, 2);
+      struct pandecode_context *ctx = pandecode_create_context(false);
+      ctx->dump_stream = fdopen(dup(fd), "w");
+      for (unsigned i = 0; i < f->nr_bos; i++) {
+         if (f->live[i])
+            pandecode_inject_mmap(ctx, f->bos[i].gpu, f->bos[i].cpu, (unsigned)f->bos[i].size, f->bos[i].name);
+      }
+      pandecode_jc(ctx, jc, f->gpu.gpu_id);
+      fflush(ctx->dump_stream);
+      _exit(0);
+   }
+   int status = 0;
+   while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+      ;
+   FILE *in = fdopen(fd, "r");
+   fseek(in, 0, SEEK_END);
+   long n = ftell(in);
+   rewind(in);
+   *text = calloc(1, n + 1);
+   if (fread(*text, 1, n, in) != (size_t)n)
+      (*text)[0] = 0;
+   fclose(in);
+   unlink(path);
+   const char *bad[] = {"XXX", "unknown memory", "Incomplete job", "invalid", "overrun", "Assertion", "ERROR"};
+   bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+   for (unsigned i = 0; ok && i < ARRAY_SIZE(bad); i++)
+      ok = !strstr(*text, bad[i]);
+   return ok;
+}
+
+void
+mm_test_dump(const char *what, const char *text)
+{
+   if (getenv("MM_TEST_DUMP"))
+      fprintf(stderr, "==== pandecode: %s ====\n%s\n", what, text);
+}
+
+/* ---- structural checks ---------------------------------------------------------------------------------------- */
+
+struct checker {
+   struct mm_fake_gpu *f;
+   bool quiet; /* a mutation twin: problems are expected, not printed */
+   unsigned problems;
+};
+
+#define PROBLEM(c, ...)                                                                                        \
+   do {                                                                                                         \
+      (c)->problems++;                                                                                          \
+      if (!(c)->quiet) {                                                                                        \
+         fprintf(stderr, "  chain: ");                                                                          \
+         fprintf(stderr, __VA_ARGS__);                                                                          \
+         fputc('\n', stderr);                                                                                   \
+      }                                                                                                         \
+   } while (0)
+
+static const void *
+at(struct checker *c, uint64_t va, uint64_t size, const char *what)
+{
+   const void *p = va ? mm_fake_gpu_cpu(c->f, va, size) : NULL;
+   if (!p)
+      PROBLEM(c, "%s at 0x%llx (+%llu) is outside every buffer", what, (unsigned long long)va,
+              (unsigned long long)size);
+   return p;
+}
+
+static void
+in_code(struct checker *c, uint64_t va, const char *what)
+{
+   const struct mm_bo *bo = mm_fake_gpu_find(c->f, va & ~0xfull, 16);
+   if (!bo || !bo->exec)
+      PROBLEM(c, "%s at 0x%llx is not in an executable buffer", what, (unsigned long long)va);
+}
+
+struct expect {
+   uint64_t target, vbo, vbo_size, texture;
+   uint32_t row_pitch, stride;
+   uint32_t clear_word; /* RT_CLEAR.color_0 */
+   uint32_t first;      /* the draw's first vertex */
+   bool draws;
+};
+
+static void
+check_draw(struct checker *c, const void *job, const char *what, bool vertex, const struct expect *e)
+{
+   const unsigned off = vertex ? pan_section_offset(COMPUTE_JOB, DRAW) : pan_section_offset(TILER_JOB, DRAW);
+   struct MALI_DRAW d;
+   MALI_DRAW_unpack((const struct mali_draw_packed *)((const uint8_t *)job + off), &d);
+
+   const void *rsd = at(c, d.state, pan_size(RENDERER_STATE), "renderer state");
+   if (rsd) {
+      pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+      in_code(c, r.shader.shader, vertex ? "vertex shader" : "fragment shader");
+   }
+   at(c, d.thread_storage, pan_size(LOCAL_STORAGE), "local storage");
+   at(c, d.varyings, pan_size(ATTRIBUTE), "varyings");
+   at(c, d.varying_buffers, pan_size(ATTRIBUTE_BUFFER), "varying buffers");
+   if (d.offset_start != e->first)
+      PROBLEM(c, "%s job starts at vertex %lld, the draw at %u", what, (long long)d.offset_start, e->first);
+   if (vertex) {
+      /* The vertex job writes positions through its varying records; position and viewport are the tiler's. */
+      if (d.position || d.viewport)
+         PROBLEM(c, "the vertex job has a position buffer or viewport");
+      at(c, d.push_uniforms, 32, "push uniforms (viewport transform)");
+      const void *ab = at(c, d.attribute_buffers, 2 * pan_size(ATTRIBUTE_BUFFER), "attribute buffers");
+      const void *a = at(c, d.attributes, 2 * pan_size(ATTRIBUTE), "attributes");
+      if (ab && a) {
+         pan_cast_and_unpack(ab, ATTRIBUTE_BUFFER, b0);
+         pan_cast_and_unpack(a, ATTRIBUTE, a0);
+         pan_cast_and_unpack((const uint8_t *)a + pan_size(ATTRIBUTE), ATTRIBUTE, a1);
+         if (b0.pointer + a0.offset != e->vbo)
+            PROBLEM(c, "attribute 0 reads 0x%llx, the vertex buffer is at 0x%llx",
+                    (unsigned long long)(b0.pointer + a0.offset), (unsigned long long)e->vbo);
+         if (b0.pointer + a1.offset != e->vbo + 8)
+            PROBLEM(c, "attribute 1 reads 0x%llx, not the vertex buffer + 8", (unsigned long long)(b0.pointer + a1.offset));
+         if (b0.stride != e->stride)
+            PROBLEM(c, "vertex stride %llu, not %u", (unsigned long long)b0.stride, e->stride);
+         if (b0.pointer + b0.size > e->vbo + e->vbo_size || !at(c, b0.pointer, b0.size, "vertex buffer"))
+            PROBLEM(c, "the vertex buffer record runs past the buffer");
+         pan_cast_and_unpack((const uint8_t *)ab + pan_size(ATTRIBUTE_BUFFER), ATTRIBUTE_BUFFER, b1);
+         if (b1.pointer || b1.size)
+            PROBLEM(c, "no empty attribute buffer after the last one");
+      }
+   } else {
+      at(c, d.position, 16 * 4, "position buffer");
+      at(c, d.viewport, pan_size(VIEWPORT), "viewport");
+      const void *t = at(c, d.textures, pan_size(TEXTURE), "texture table");
+      at(c, d.samplers, pan_size(SAMPLER), "sampler table");
+      if (t) {
+         pan_cast_and_unpack(t, TEXTURE, tex);
+         if (tex.width != 64 || tex.height != 64)
+            PROBLEM(c, "the texture is %ux%u, not 64x64", tex.width, tex.height);
+         const uint64_t *surf = at(c, tex.surfaces, 16, "texture surfaces");
+         if (surf && surf[0] != e->texture)
+            PROBLEM(c, "the texture's surface is 0x%llx, the texture is at 0x%llx", (unsigned long long)surf[0],
+                    (unsigned long long)e->texture);
+      }
+   }
+}
+
+/* The vertex/tiler chain: vertex then tiler jobs, each tiler job depending on its vertex job, indices 1.., next
+ * links inside buffers, the tiler context the pass's. Returns the number of jobs. */
+static unsigned
+check_vtc(struct checker *c, uint64_t jc, const struct mm_pass_stats *st, const struct expect *e)
+{
+   unsigned n = 0;
+   uint32_t last_vertex = 0;
+   for (uint64_t va = jc; va; n++) {
+      const void *job = at(c, va, pan_size(JOB_HEADER), "job");
+      if (!job || n > 64)
+         break;
+      pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+      if (h.index != n + 1)
+         PROBLEM(c, "job %u has index %u", n, h.index);
+      if (h.type == MALI_JOB_TYPE_VERTEX) {
+         if (!at(c, va, pan_size(COMPUTE_JOB), "vertex job"))
+            break;
+         last_vertex = h.index;
+         check_draw(c, job, "vertex", true, e);
+      } else if (h.type == MALI_JOB_TYPE_TILER) {
+         if (!at(c, va, pan_size(TILER_JOB), "tiler job"))
+            break;
+         if (!last_vertex || h.dependency_1 != last_vertex)
+            PROBLEM(c, "tiler job %u depends on %u, not on its vertex job %u", h.index, h.dependency_1, last_vertex);
+         pan_section_unpack(job, TILER_JOB, TILER, tp);
+         if (tp.address != st->tiler_ctx)
+            PROBLEM(c, "tiler job %u's tiler context is 0x%llx, the pass's is 0x%llx", h.index,
+                    (unsigned long long)tp.address, (unsigned long long)st->tiler_ctx);
+         pan_section_unpack(job, TILER_JOB, PRIMITIVE, prim);
+         if (prim.draw_mode != MALI_DRAW_MODE_TRIANGLE_STRIP || prim.index_count != 4)
+            PROBLEM(c, "tiler job %u draws mode %u, %llu vertices", h.index, prim.draw_mode,
+                    (unsigned long long)prim.index_count);
+         check_draw(c, job, "tiler", false, e);
+      } else {
+         PROBLEM(c, "job %u is of type %u in the vertex/tiler chain", n, h.type);
+      }
+      va = h.next;
+   }
+
+   const void *tc = at(c, st->tiler_ctx, pan_size(TILER_CONTEXT), "tiler context");
+   if (tc) {
+      pan_cast_and_unpack(tc, TILER_CONTEXT, t);
+      if (t.fb_width != W || t.fb_height != H)
+         PROBLEM(c, "tiler context for %ux%u", t.fb_width, t.fb_height);
+      if (t.hierarchy_mask != st->tiler_hierarchy_mask || !t.hierarchy_mask)
+         PROBLEM(c, "hierarchy mask 0x%x", t.hierarchy_mask);
+      const void *hp = at(c, t.heap, pan_size(TILER_HEAP), "tiler heap descriptor");
+      if (hp) {
+         pan_cast_and_unpack(hp, TILER_HEAP, heap);
+         if (!at(c, heap.base, heap.size, "tiler heap") || heap.top != heap.base + heap.size)
+            PROBLEM(c, "tiler heap 0x%llx..0x%llx", (unsigned long long)heap.base, (unsigned long long)heap.top);
+      }
+   }
+   return n;
+}
+
+/* The fragment chain: one fragment job over the whole target, its framebuffer descriptor and render target. */
+static void
+check_frag(struct checker *c, uint64_t jc, const struct mm_pass_stats *st, const struct expect *e)
+{
+   const void *job = at(c, jc, pan_size(FRAGMENT_JOB), "fragment job");
+   if (!job)
+      return;
+   pan_section_unpack(job, FRAGMENT_JOB, HEADER, h);
+   if (h.type != MALI_JOB_TYPE_FRAGMENT || h.next || h.index != 1)
+      PROBLEM(c, "fragment job: type %u, index %u, next 0x%llx", h.type, h.index, (unsigned long long)h.next);
+   pan_section_unpack(job, FRAGMENT_JOB, PAYLOAD, p);
+   if ((p.framebuffer & ~63ull) != st->fbd)
+      PROBLEM(c, "fragment job's framebuffer 0x%llx, the pass's is 0x%llx", (unsigned long long)p.framebuffer,
+              (unsigned long long)st->fbd);
+   if (p.bound_min_x || p.bound_min_y || p.bound_max_x != (W - 1) >> MALI_TILE_SHIFT ||
+       p.bound_max_y != (H - 1) >> MALI_TILE_SHIFT)
+      PROBLEM(c, "fragment bounds %u,%u..%u,%u", p.bound_min_x, p.bound_min_y, p.bound_max_x, p.bound_max_y);
+
+   const uint8_t *fbd = at(c, p.framebuffer & ~63ull, pan_size(FRAMEBUFFER) + pan_size(RENDER_TARGET), "framebuffer");
+   if (!fbd)
+      return;
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   if (fb.width != W || fb.height != H || fb.bound_max_x != W - 1 || fb.bound_max_y != H - 1)
+      PROBLEM(c, "framebuffer %ux%u, bounds to %u,%u", fb.width, fb.height, fb.bound_max_x, fb.bound_max_y);
+   if (fb.render_target_count != 1 || fb.sample_count != 1 || fb.has_zs_crc_extension)
+      PROBLEM(c, "framebuffer: %u targets, %u samples, zs/crc %d", fb.render_target_count, fb.sample_count,
+              fb.has_zs_crc_extension);
+   if (fb.sample_locations != st->sample_positions + pan_sample_positions_offset(MALI_SAMPLE_PATTERN_SINGLE_SAMPLED))
+      PROBLEM(c, "sample locations 0x%llx", (unsigned long long)fb.sample_locations);
+   if (!fb.effective_tile_size || fb.effective_tile_size != st->tile_size)
+      PROBLEM(c, "tile size %u (the pass chose %u)", fb.effective_tile_size, st->tile_size);
+   if (fb.pre_frame_0 != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER || fb.post_frame != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
+      PROBLEM(c, "frame shaders %u/%u where the pass loads nothing", fb.pre_frame_0, fb.post_frame);
+   at(c, fb.frame_shader_dcds ? fb.frame_shader_dcds : st->fbd, 1, "frame shader DCDs");
+
+   pan_cast_and_unpack(fbd + pan_size(FRAMEBUFFER), RGB_RENDER_TARGET, rt);
+   if (!rt.write_enable || rt.writeback_buffer.base != e->target || rt.writeback_buffer.row_stride != e->row_pitch ||
+       rt.writeback_block_format != MALI_BLOCK_FORMAT_LINEAR)
+      PROBLEM(c, "render target: write %d to 0x%llx, %llu a row, block format %u", rt.write_enable,
+              (unsigned long long)rt.writeback_buffer.base, (unsigned long long)rt.writeback_buffer.row_stride,
+              rt.writeback_block_format);
+   if (rt.clear.color_0 != e->clear_word)
+      PROBLEM(c, "clear word 0x%llx, not 0x%x", (unsigned long long)rt.clear.color_0, e->clear_word);
+   if (!at(c, rt.writeback_buffer.base, (uint64_t)e->row_pitch * H, "render target memory"))
+      return;
+}
+
+/* A mutation twin: break one thing, expect the checker (and pandecode where it reads the broken thing) to see it,
+ * restore. */
+typedef void (*mutate_fn)(struct mm_fake_gpu *, const struct mm_pass_stats *, uint64_t vtc, uint64_t frag);
+
+static void
+mut_tiler_dependency(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+   void *t = mm_fake_gpu_cpu(f, h.next, pan_size(TILER_JOB));
+   pan_section_unpack(t, TILER_JOB, HEADER, th);
+   th.dependency_1 = 0;
+   MALI_JOB_HEADER_pack(pan_section_ptr(t, TILER_JOB, HEADER), &th);
+}
+
+static void
+mut_attribute_buffers(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, DRAW, d);
+   d.attribute_buffers = 0x1000; /* below every buffer the allocator hands out */
+   MALI_DRAW_pack(pan_section_ptr(v, COMPUTE_JOB, DRAW), &d);
+}
+
+static void
+mut_fb_width(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *fbd = mm_fake_gpu_cpu(f, st->fbd, pan_size(FRAMEBUFFER));
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   fb.width = W / 2;
+   MALI_FRAMEBUFFER_PARAMETERS_pack(pan_section_ptr(fbd, FRAMEBUFFER, PARAMETERS), &fb);
+}
+
+static void
+mut_rt_base(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *rtp = mm_fake_gpu_cpu(f, st->fbd + pan_size(FRAMEBUFFER), pan_size(RENDER_TARGET));
+   pan_cast_and_unpack(rtp, RGB_RENDER_TARGET, rt);
+   rt.writeback_buffer.base += 4096;
+   MALI_RGB_RENDER_TARGET_pack((struct mali_rgb_render_target_packed *)rtp, &rt);
+}
+
+static void
+mut_vertex_shader(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *v = mm_fake_gpu_cpu(f, vtc, pan_size(COMPUTE_JOB));
+   pan_section_unpack(v, COMPUTE_JOB, DRAW, d);
+   void *rsd = mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE));
+   pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+   r.shader.shader = st->fbd; /* a descriptor, not code */
+   MALI_RENDERER_STATE_pack((struct mali_renderer_state_packed *)rsd, &r);
+}
+
+struct twin {
+   const char *name;
+   mutate_fn fn;
+   bool decode_sees_it; /* pandecode follows the broken pointer (it does not judge values) */
+};
+
+static const struct twin twins[] = {
+   {"tiler job without its dependency", mut_tiler_dependency, false},
+   {"attribute buffers outside memory", mut_attribute_buffers, true},
+   {"framebuffer half as wide", mut_fb_width, false},
+   {"render target moved", mut_rt_base, false},
+   {"vertex shader pointing at data", mut_vertex_shader, false},
+};
+
+/* ---- the passes ----------------------------------------------------------------------------------------------- */
+
+struct fixture {
+   struct mm_fake_gpu *f;
+   struct mm_device *dev;
+   struct mm_bo target, vbo, tex;
+   struct mm_image *rt, *texture;
+   struct mm_sampler *sampler;
+};
+
+static bool
+fixture_init(struct fixture *x)
+{
+   memset(x, 0, sizeof(*x));
+   x->f = mm_fake_gpu_new();
+   struct mm_gpu *g = &x->f->gpu;
+   x->dev = mm_device_new(g);
+   CHECK(x->dev, "device: %s", mm_last_error());
+   if (!x->dev)
+      return false;
+   CHECK(g->ops->bo_new(g->impl, W * 4 * H, false, "target", &x->target), "target");
+   CHECK(g->ops->bo_new(g->impl, 4096, false, "vertices", &x->vbo), "vbo");
+   CHECK(g->ops->bo_new(g->impl, 64 * 4 * 64, false, "texture", &x->tex), "texture");
+   x->rt = mm_image_new(x->dev, MM_FMT_BGRA8_UNORM, W, H, x->target.gpu, W * 4);
+   x->texture = mm_image_new(x->dev, MM_FMT_RGBA8_UNORM, 64, 64, x->tex.gpu, 64 * 4);
+   x->sampler = mm_sampler_new(x->dev, 1, 1, 0, 0);
+   CHECK(x->rt && x->texture && x->sampler, "images/sampler: %s", mm_last_error());
+   /* A strip over the whole target: (pos.xy, uv) per vertex. */
+   const float v[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   memcpy(x->vbo.cpu, v, sizeof(v));
+   return x->rt && x->texture && x->sampler;
+}
+
+static void
+fixture_finish(struct fixture *x)
+{
+   mm_sampler_destroy(x->sampler);
+   mm_image_destroy(x->rt);
+   mm_image_destroy(x->texture);
+   mm_device_destroy(x->dev);
+   mm_fake_gpu_destroy(x->f);
+}
+
+static void
+test_clear(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pass_desc pd = {.color = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE, .clear = {0.25f, 0.5f, 0.75f, 1}};
+   struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+   CHECK(pass, "begin: %s", mm_last_error());
+   uint64_t vtc = 1, frag = 0;
+   CHECK(pass && mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+   CHECK(vtc == 0 && frag, "a clear is a fragment chain only (vtc 0x%llx frag 0x%llx)", (unsigned long long)vtc,
+         (unsigned long long)frag);
+   struct mm_pass_stats st;
+   mm_pass_get_stats(pass, &st);
+   CHECK(st.draws == 0 && st.jobs == 1, "clear: %u draws, %u jobs", st.draws, st.jobs);
+
+   char *text;
+   CHECK(mm_test_decode(x.f, frag, &text), "pandecode of the clear:\n%s", text);
+   mm_test_dump("clear", text);
+   CHECK(strstr(text, "Fragment Job") || strstr(text, "FRAGMENT"), "no fragment job decoded");
+   free(text);
+
+   /* Clear (r,g,b,a) = (.25,.5,.75,1): the tile buffer holds RGBA, R in the low byte, whatever the target's order
+    * (the BGRA swizzle is the writeback's). */
+   struct expect e = {.target = x.target.gpu, .row_pitch = W * 4, .clear_word = 0xffbf8040};
+   struct checker c = {.f = x.f};
+   check_frag(&c, frag, &st, &e);
+   CHECK(c.problems == 0, "the clear's fragment chain has %u problems", c.problems);
+
+   /* MTLLoadActionLoad is M2 (the preload frame shader): refused, not mis-encoded. */
+   pd.load = MM_LOAD_LOAD;
+   CHECK(!mm_pass_begin(x.dev, &pd) && strstr(mm_last_error(), "MTLLoadActionLoad"), "load refused: %s",
+         mm_last_error());
+   mm_pass_destroy(pass);
+   fixture_finish(&x);
+}
+
+static void
+test_textured_draw(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV,
+      .fs = MM_FS_TEXTURED,
+      .color_format = MM_FMT_BGRA8_UNORM,
+      .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}},
+      .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+   CHECK(pipe, "pipeline: %s", mm_last_error());
+   if (!pipe) {
+      fixture_finish(&x);
+      return;
+   }
+   CHECK(mm_pipeline_vs_size(pipe) && mm_pipeline_fs_size(pipe), "empty shaders");
+
+   struct mm_pass_desc pd = {.color = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE, .clear = {0, 0, 0, 1}};
+   struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+   struct mm_draw d = {
+      .pipeline = pipe,
+      .primitive = MM_PRIM_TRIANGLE_STRIP,
+      .vertex_count = 4,
+      .vertex_buffers = {x.vbo.gpu},
+      .vertex_buffer_size = {64},
+      .textures = {x.texture},
+      .samplers = {x.sampler},
+      .texture_count = 1,
+      .sampler_count = 1,
+   };
+   CHECK(pass && mm_pass_draw(pass, &d), "draw: %s", mm_last_error());
+   uint64_t vtc = 0, frag = 0;
+   CHECK(pass && mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+   CHECK(vtc && frag, "a draw makes both chains");
+   CHECK(!mm_pass_draw(pass, &d), "a draw after the end is refused");
+   struct mm_pass_stats st;
+   mm_pass_get_stats(pass, &st);
+   CHECK(st.draws == 1 && st.jobs == 3, "draw pass: %u draws, %u jobs", st.draws, st.jobs);
+
+   char *text;
+   CHECK(mm_test_decode(x.f, vtc, &text), "pandecode of the vertex/tiler chain:\n%s", text);
+   mm_test_dump("vertex/tiler", text);
+   CHECK(strstr(text, "Vertex") && strstr(text, "Tiler"), "vertex and tiler jobs not both decoded");
+   free(text);
+   CHECK(mm_test_decode(x.f, frag, &text), "pandecode of the fragment chain:\n%s", text);
+   mm_test_dump("fragment", text);
+   free(text);
+
+   struct expect e = {
+      .target = x.target.gpu, .row_pitch = W * 4, .clear_word = 0xff000000, .vbo = x.vbo.gpu,
+      .vbo_size = x.vbo.size, .texture = x.tex.gpu, .stride = 16, .draws = true,
+   };
+   struct checker c = {.f = x.f};
+   unsigned jobs = check_vtc(&c, vtc, &st, &e);
+   check_frag(&c, frag, &st, &e);
+   CHECK(jobs == 2 && c.problems == 0, "the draw's chains: %u jobs, %u problems", jobs, c.problems);
+
+   /* The twins. */
+   for (unsigned i = 0; i < ARRAY_SIZE(twins); i++) {
+      uint8_t *saved[MM_FAKE_MAX_BOS] = {0};
+      for (unsigned b = 0; b < x.f->nr_bos; b++) {
+         if (x.f->live[b]) {
+            saved[b] = malloc(x.f->bos[b].size);
+            memcpy(saved[b], x.f->bos[b].cpu, x.f->bos[b].size);
+         }
+      }
+      twins[i].fn(x.f, &st, vtc, frag);
+      struct checker t = {.f = x.f, .quiet = true};
+      check_vtc(&t, vtc, &st, &e);
+      check_frag(&t, frag, &st, &e);
+      CHECK(t.problems > 0, "twin \"%s\": the checks did not see it", twins[i].name);
+      if (twins[i].decode_sees_it) {
+         bool clean = mm_test_decode(x.f, vtc, &text);
+         CHECK(!clean, "twin \"%s\": pandecode did not see it", twins[i].name);
+         free(text);
+      }
+      for (unsigned b = 0; b < x.f->nr_bos; b++) {
+         if (saved[b]) {
+            memcpy(x.f->bos[b].cpu, saved[b], x.f->bos[b].size);
+            free(saved[b]);
+         }
+      }
+   }
+   struct checker again = {.f = x.f};
+   check_vtc(&again, vtc, &st, &e);
+   check_frag(&again, frag, &st, &e);
+   CHECK(again.problems == 0, "restored chains: %u problems", again.problems);
+
+   /* Refusals the encoder owes the fallback: points, unbound vertex buffers, a missing texture. */
+   struct mm_pass *p2 = mm_pass_begin(x.dev, &pd);
+   struct mm_draw bad = d;
+   bad.primitive = MM_PRIM_POINT;
+   CHECK(!mm_pass_draw(p2, &bad), "points refused");
+   bad = d;
+   bad.vertex_buffers[0] = 0;
+   CHECK(!mm_pass_draw(p2, &bad), "an unbound vertex buffer refused");
+   bad = d;
+   bad.texture_count = 0;
+   CHECK(!mm_pass_draw(p2, &bad), "a missing texture refused");
+   mm_pass_destroy(p2);
+
+   mm_pass_destroy(pass);
+   mm_pipeline_destroy(pipe);
+   fixture_finish(&x);
+}
+
+void
+mm_test_encoder(void)
+{
+   test_clear();
+   test_textured_draw();
+}

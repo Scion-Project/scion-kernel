@@ -1,0 +1,70 @@
+# mali-metal: the native Metal driver for the Mali-G72 (M0), and its host tests.
+#
+#   make test        build the encoder, the object skeleton and the tests against a host build of the PanVK pin's Mesa
+#                    (tools/mesa-host.sh makes it under out/mesa; MESA_OUT= points elsewhere) and run them: the job
+#                    chains of a clear pass and of a textured draw, generated into the fake GPU's address space and
+#                    decoded by Mesa's pandecode, plus the structural checks and their mutation twins (tests/)
+#   make abi         only the object layer and the check that every mmd_* has the type of its nmb_* (no Mesa needed)
+#   make clean       out/host (the Mesa build stays; rm -rf out/mesa removes it)
+#
+# Mesa is not in this tree: tools/mesa-host.sh fetches the release tarball the bundle build pins
+# (tools/ios27/metal/mk-panvk27.sh), checks its sha256 and applies the same patches.
+CC        ?= cc
+MESA_OUT  ?= out/mesa
+OUT        = out/host
+MESA_CFLAGS = $(shell cat $(MESA_OUT)/mali-metal.cflags 2>/dev/null)
+MESA_LIBS   = $(shell cat $(MESA_OUT)/mali-metal.libs 2>/dev/null)
+# Mesa's headers are not -Wextra clean; our files are held to -Wall -Werror with what Mesa's own build turns off.
+CFLAGS    ?= -O1 -g
+override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc
+SAN       ?= address,undefined
+ifneq ($(SAN),)
+override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
+override LDFLAGS += -fsanitize=$(SAN)
+endif
+
+SRC   = src/encoder.c src/shaders.c src/objects.c src/fake_gpu.c
+TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c
+GEN   = $(OUT)/gen
+OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
+BRIDGE = ../tools/ios27/metal2/bridge
+INCS  = -I$(BRIDGE) -I$(GEN)
+
+.PHONY: test abi clean
+.DELETE_ON_ERROR:
+.DEFAULT_GOAL := test
+
+$(MESA_OUT)/mali-metal.cflags:
+	@echo "mali-metal: no Mesa host build at $(MESA_OUT): run tools/mesa-host.sh first"; exit 1
+
+# The ABI from the bridge's header: every nmb_* declared as mmd_* (a definition of another type does not compile)
+# and a refusing stub for each one src/objects.c does not define, so a new nmb_* cannot be missed (tools/gen-stubs.py).
+$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
+	@mkdir -p $(GEN)
+	python3 tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h src/objects.c $(GEN)
+	@touch $@
+$(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
+
+$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h $(GEN)/mmd_abi.h $(MESA_OUT)/mali-metal.cflags
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
+
+$(OUT)/gen/stubs.o: $(GEN)/stubs.c include/mali_metal.h
+	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
+
+$(OUT)/mali_metal_test: $(OBJS)
+	$(CC) $(LDFLAGS) $(OBJS) $(MESA_LIBS) -lstdc++ -o $@
+
+test: $(OUT)/mali_metal_test
+	$(OUT)/mali_metal_test
+
+# No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
+# the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
+abi: $(GEN)/.stamp
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only src/objects.c
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/stubs.c
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/abi_check.c
+	@echo "mali-metal: every mmd_* has its nmb_*'s type"
+
+clean:
+	rm -rf $(OUT)

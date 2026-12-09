@@ -3,6 +3,7 @@
 # is named here.
 /*
 !/hakios-metal/
+!/mali-metal/
 *.ipsw
 !/.gitignore
 !/.gitattributes

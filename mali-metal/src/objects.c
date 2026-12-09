@@ -1,0 +1,925 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The Metal objects: the bridge's nmb_* ABI (tools/ios27/metal2/bridge/NativeMetalObjects.h) as mmd_*, over the
+ * encoder (src/encoder.c). Every mmd_* has its nmb_*'s type exactly (out/host/gen/mmd_abi.h is generated from the
+ * header and declares them), so the frontend's per-process switch can take either table.
+ *
+ * What M1 needs is here: the device, buffers (also over caller memory: the IOSurface path), linear 2D textures and
+ * their uploads, samplers, the built-in library, render pipelines, queues, command buffers with completion,
+ * render encoders with vertex buffers, fragment textures and samplers, viewport, scissor and non-indexed draws.
+ * Everything else is generated (out/host/gen/stubs.c) and refuses with "mali-metal: not supported: <name>"; a
+ * refusal is the frontend's cue to fall back to metal2vulkan for the process (docs/ios27/NATIVE-METAL.md, §7).
+ *
+ * Plain C11 over include/mali_metal.h: no Mesa type is visible here.
+ */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "mali_metal.h"
+#include "mmd_abi.h"
+
+#define MMD_REFUSE(...)                                                                                        \
+   do {                                                                                                         \
+      mm_set_error(__VA_ARGS__);                                                                                \
+   } while (0)
+
+/* A library made from these bytes is the built-in one (the host tests' and the M1 phone test's shaders) until
+ * the AIR front end (M0.5) takes real metallibs. */
+static const char mmd_builtin_magic[] = MM_BUILTIN_LIBRARY;
+static const struct {
+   const char *name;
+   enum mm_builtin_shader kind;
+   uint64_t type; /* MTLFunctionType */
+} mmd_builtins[] = {
+   {"mm_vs_pos_uv", MM_VS_POS_UV, 1},
+   {"mm_fs_textured", MM_FS_TEXTURED, 2},
+   {"mm_fs_solid", MM_FS_SOLID, 2},
+};
+
+struct NmbDevice {
+   struct mm_fake_gpu *fake;
+   struct mm_gpu *gpu;
+   struct mm_device *dev;
+};
+
+struct NmbBuffer {
+   NmbDevice *device;
+   struct mm_bo bo;
+   uint64_t length;
+};
+
+struct NmbTexture {
+   NmbDevice *device;
+   struct mm_bo bo; /* owned storage (size 0 when on a buffer) */
+   NmbBuffer *on; /* the buffer it is a view of, or NULL */
+   uint64_t base, row_pitch;
+   struct NmbTextureDescriptor desc;
+   struct mm_image *image;
+};
+
+struct NmbSampler {
+   struct mm_sampler *s;
+};
+
+struct NmbLibrary {
+   NmbDevice *device;
+};
+
+struct NmbFunction {
+   enum mm_builtin_shader kind;
+   uint64_t type;
+};
+
+struct NmbRenderPipeline {
+   struct mm_pipeline *p;
+   uint32_t slot_buffer[4]; /* encoder vertex buffer index (Metal's) of each of the pipeline's buffer slots */
+   uint32_t slots;
+};
+
+struct NmbQueue {
+   NmbDevice *device;
+};
+
+struct mmd_pass {
+   struct mm_pass *pass;
+   uint64_t vtc_jc, frag_jc;
+};
+
+struct NmbCommandBuffer {
+   NmbQueue *queue;
+   struct mmd_pass *passes;
+   unsigned nr_passes, cap_passes;
+   void (*on_completed[4])(void *);
+   void *on_completed_ctx[4];
+   unsigned nr_on_completed;
+   uint64_t status; /* MTLCommandBufferStatus */
+   char error[160];
+   bool committed, thread_started;
+   pthread_t thread;
+   pthread_mutex_t lock;
+   pthread_cond_t done;
+   NmbEncoder *open;
+};
+
+#define MMD_MAX_VB 31
+struct NmbEncoder {
+   NmbCommandBuffer *cb;
+   struct mm_pass *pass;
+   NmbRenderPipeline *pipeline;
+   uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
+   struct mm_image *textures[4];
+   struct mm_sampler *samplers[4];
+   double viewport[6];
+   uint32_t scissor[4];
+};
+
+const char *
+mmd_last_error(void)
+{
+   return mm_last_error();
+}
+
+/* ---- device ------------------------------------------------------------------------------------------------- */
+
+/* loader: "fake" opens the host tests' fake GPU. The phone's backend (starbite-drm's panfrost requests) is M1. */
+NmbDevice *
+mmd_device_open(const char *loader, const char *cache)
+{
+   (void)cache;
+   if (!loader || strcmp(loader, "fake") != 0) {
+      MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (M0 has the fake GPU only; the panfrost DRM "
+                 "backend is M1)",
+                 loader ? loader : "(null)");
+      return NULL;
+   }
+   NmbDevice *d = calloc(1, sizeof(*d));
+   if (!d || !(d->fake = mm_fake_gpu_new())) {
+      free(d);
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   d->gpu = &d->fake->gpu;
+   if (!(d->dev = mm_device_new(d->gpu))) {
+      mm_fake_gpu_destroy(d->fake);
+      free(d);
+      return NULL;
+   }
+   return d;
+}
+
+struct mm_fake_gpu *
+mm_objects_fake_gpu(struct NmbDevice *d)
+{
+   return d ? d->fake : NULL;
+}
+
+void
+mmd_device_release(NmbDevice *d)
+{
+   if (!d)
+      return;
+   mm_device_destroy(d->dev);
+   mm_fake_gpu_destroy(d->fake);
+   free(d);
+}
+
+size_t
+mmd_device_name(const NmbDevice *d, char *out, size_t size)
+{
+   static const char name[] = "Mali-G72 MP18 (mali-metal)";
+   (void)d;
+   if (out && size) {
+      strncpy(out, name, size - 1);
+      out[size - 1] = 0;
+   }
+   return sizeof(name) - 1;
+}
+
+uint64_t
+mmd_device_max_buffer_length(const NmbDevice *d)
+{
+   (void)d;
+   return 256ull << 20; /* what one GPU address range below 4 GB gives a buffer here */
+}
+
+static uint32_t
+mo_bytes_per_pixel(uint64_t format)
+{
+   return (format == MM_FMT_RGBA8_UNORM || format == MM_FMT_BGRA8_UNORM) ? 4 : 0;
+}
+
+uint64_t
+mmd_device_linear_bytes_per_row(const NmbDevice *d, uint64_t format, uint64_t width)
+{
+   (void)d;
+   const uint32_t bpp = mo_bytes_per_pixel(format);
+   if (!bpp || width == 0 || width > 8192) {
+      MMD_REFUSE("mali-metal: not supported: linear rows of format %llu", (unsigned long long)format);
+      return 0;
+   }
+   return (width * bpp + 63) & ~63ull; /* Bifrost's linear row alignment */
+}
+
+/* ---- buffers ----------------------------------------------------------------------------------------------- */
+
+NmbBuffer *
+mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *bytes)
+{
+   (void)options; /* every buffer is shared CPU/GPU memory on this SoC */
+   if (length == 0 || length > mmd_device_max_buffer_length(d)) {
+      MMD_REFUSE("mali-metal: a buffer of %llu bytes", (unsigned long long)length);
+      return NULL;
+   }
+   NmbBuffer *b = calloc(1, sizeof(*b));
+   if (!b) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   if (!d->gpu->ops->bo_new(d->gpu->impl, (length + 4095) & ~4095ull, false, "mmd-buffer", &b->bo)) {
+      free(b);
+      return NULL;
+   }
+   b->device = d;
+   b->length = length;
+   if (bytes)
+      memcpy(b->bo.cpu, bytes, length);
+   return b;
+}
+
+NmbBuffer *
+mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t options)
+{
+   (void)options;
+   if (!d->gpu->ops->bo_import) {
+      MMD_REFUSE("mali-metal: not supported: caller memory on this GPU backend");
+      return NULL;
+   }
+   NmbBuffer *b = calloc(1, sizeof(*b));
+   if (!b) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   if (!d->gpu->ops->bo_import(d->gpu->impl, pointer, length, "mmd-buffer-no-copy", &b->bo)) {
+      free(b);
+      return NULL;
+   }
+   b->device = d;
+   b->length = length;
+   return b;
+}
+
+void
+mmd_buffer_release(NmbBuffer *b)
+{
+   if (!b)
+      return;
+   b->device->gpu->ops->bo_free(b->device->gpu->impl, &b->bo);
+   free(b);
+}
+
+void *
+mmd_buffer_contents(const NmbBuffer *b)
+{
+   return b->bo.cpu;
+}
+
+uint64_t
+mmd_buffer_length(const NmbBuffer *b)
+{
+   return b->length;
+}
+
+uint64_t
+mmd_buffer_gpu_address(const NmbBuffer *b)
+{
+   return b->bo.gpu;
+}
+
+/* ---- textures ---------------------------------------------------------------------------------------------- */
+
+/* M0 textures: 2D, one level, one sample, RGBA8/BGRA8, linear. */
+static bool
+mo_texture_desc_ok(const struct NmbTextureDescriptor *t)
+{
+   if (t->type != 2 /* MTLTextureType2D */ || !mo_bytes_per_pixel(t->format) || t->levels > 1 || t->samples > 1 ||
+       (t->depth && t->depth != 1) || t->array_length > 1 || t->width == 0 || t->height == 0) {
+      MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
+                 "(M0: 2D RGBA8/BGRA8, one level, one sample)",
+                 (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
+                 (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
+                 (unsigned long long)t->samples);
+      return false;
+   }
+   return true;
+}
+
+static NmbTexture *
+mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer *on, uint64_t base,
+                 uint64_t row_pitch, struct mm_bo *owned)
+{
+   NmbTexture *t = calloc(1, sizeof(*t));
+   if (!t) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   t->image = mm_image_new(d->dev, desc->format, desc->width, desc->height, base, row_pitch);
+   if (!t->image) {
+      free(t);
+      return NULL;
+   }
+   t->device = d;
+   t->on = on;
+   t->base = base;
+   t->row_pitch = row_pitch;
+   t->desc = *desc;
+   t->desc.levels = t->desc.depth = t->desc.samples = t->desc.array_length = 1;
+   if (owned)
+      t->bo = *owned;
+   return t;
+}
+
+NmbTexture *
+mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
+{
+   if (!mo_texture_desc_ok(desc))
+      return NULL;
+   const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
+   struct mm_bo bo;
+   if (!d->gpu->ops->bo_new(d->gpu->impl, (pitch * desc->height + 4095) & ~4095ull, false, "mmd-texture", &bo))
+      return NULL;
+   NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, pitch, &bo);
+   if (!t)
+      d->gpu->ops->bo_free(d->gpu->impl, &bo);
+   return t;
+}
+
+/* A linear texture over a buffer's bytes: an IOSurface's base and row pitch arrive here. */
+NmbTexture *
+mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset,
+                          uint64_t bytes_per_row, bool iosurface)
+{
+   (void)iosurface;
+   if (!mo_texture_desc_ok(desc))
+      return NULL;
+   if (bytes_per_row * desc->height > b->length || offset > b->length - bytes_per_row * desc->height) {
+      MMD_REFUSE("mali-metal: a %llux%llu texture at %llu, %llu bytes a row, past a %llu-byte buffer",
+                 (unsigned long long)desc->width, (unsigned long long)desc->height, (unsigned long long)offset,
+                 (unsigned long long)bytes_per_row, (unsigned long long)b->length);
+      return NULL;
+   }
+   return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL);
+}
+
+void
+mmd_texture_release(NmbTexture *t)
+{
+   if (!t)
+      return;
+   mm_image_destroy(t->image);
+   if (t->bo.size)
+      t->device->gpu->ops->bo_free(t->device->gpu->impl, &t->bo);
+   free(t);
+}
+
+void
+mmd_texture_describe(const NmbTexture *t, struct NmbTextureDescriptor *out)
+{
+   *out = t->desc;
+}
+
+static uint8_t *
+mo_texture_cpu(const NmbTexture *t)
+{
+   return t->on ? (uint8_t *)t->on->bo.cpu + (t->base - t->on->bo.gpu) : t->bo.cpu;
+}
+
+static bool
+mo_texture_region(const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
+                   uint64_t bytes_per_row, uint64_t length)
+{
+   const uint64_t x = region[0], y = region[1], w = region[3], h = region[4];
+   if (level || slice || region[2] || region[5] > 1 || x > t->desc.width || w > t->desc.width - x ||
+       y > t->desc.height || h > t->desc.height - y || bytes_per_row < w * 4 || (h && bytes_per_row * (h - 1) + w * 4 > length)) {
+      MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
+      return false;
+   }
+   return true;
+}
+
+bool
+mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice, const void *bytes,
+                    uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length)
+{
+   (void)bytes_per_image;
+   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
+      return false;
+   uint8_t *dst = mo_texture_cpu(t);
+   for (uint64_t r = 0; r < region[4]; r++)
+      memcpy(dst + (region[1] + r) * t->row_pitch + region[0] * 4, (const uint8_t *)bytes + r * bytes_per_row,
+             region[3] * 4);
+   return true;
+}
+
+bool
+mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, uint64_t bytes_per_image,
+                      uint64_t length, const uint64_t region[6], uint64_t level, uint64_t slice)
+{
+   (void)bytes_per_image;
+   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
+      return false;
+   const uint8_t *src = mo_texture_cpu(t);
+   for (uint64_t r = 0; r < region[4]; r++)
+      memcpy((uint8_t *)bytes + r * bytes_per_row, src + (region[1] + r) * t->row_pitch + region[0] * 4,
+             region[3] * 4);
+   return true;
+}
+
+/* ---- samplers ---------------------------------------------------------------------------------------------- */
+
+NmbSampler *
+mmd_sampler_new(NmbDevice *d, const struct NmbSamplerDescriptor *desc)
+{
+   if (desc->mip_filter || desc->compare || desc->max_anisotropy > 1 || desc->normalized == 0 ||
+       desc->min_filter > 1 || desc->mag_filter > 1) {
+      MMD_REFUSE("mali-metal: not supported: this sampler (M0: nearest/linear, no mipmaps, no compare, normalized)");
+      return NULL;
+   }
+   NmbSampler *s = calloc(1, sizeof(*s));
+   if (!s || !(s->s = mm_sampler_new(d->dev, desc->min_filter, desc->mag_filter, desc->s_address, desc->t_address))) {
+      free(s);
+      return NULL;
+   }
+   return s;
+}
+
+void
+mmd_sampler_release(NmbSampler *s)
+{
+   if (!s)
+      return;
+   mm_sampler_destroy(s->s);
+   free(s);
+}
+
+/* ---- the library ------------------------------------------------------------------------------------------- */
+
+NmbLibrary *
+mmd_library_new(NmbDevice *d, const void *bytes, size_t length, bool air)
+{
+   (void)air;
+   if (!bytes || length != sizeof(mmd_builtin_magic) - 1 || memcmp(bytes, mmd_builtin_magic, length) != 0) {
+      MMD_REFUSE("mali-metal: not supported: metallib/AIR libraries (the AIR -> NIR front end is M0.5)");
+      return NULL;
+   }
+   NmbLibrary *l = calloc(1, sizeof(*l));
+   if (!l) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   l->device = d;
+   return l;
+}
+
+void
+mmd_library_release(NmbLibrary *l)
+{
+   free(l);
+}
+
+uint32_t
+mmd_library_function_count(const NmbLibrary *l)
+{
+   (void)l;
+   return sizeof(mmd_builtins) / sizeof(mmd_builtins[0]);
+}
+
+size_t
+mmd_library_function_name(const NmbLibrary *l, uint32_t index, char *out, size_t size)
+{
+   if (index >= mmd_library_function_count(l))
+      return 0;
+   const char *n = mmd_builtins[index].name;
+   if (out && size) {
+      strncpy(out, n, size - 1);
+      out[size - 1] = 0;
+   }
+   return strlen(n);
+}
+
+NmbFunction *
+mmd_function_new(NmbLibrary *l, const char *name)
+{
+   for (uint32_t i = 0; i < mmd_library_function_count(l); i++) {
+      if (name && strcmp(name, mmd_builtins[i].name) == 0) {
+         NmbFunction *f = calloc(1, sizeof(*f));
+         if (!f) {
+            MMD_REFUSE("mali-metal: out of memory");
+            return NULL;
+         }
+         f->kind = mmd_builtins[i].kind;
+         f->type = mmd_builtins[i].type;
+         return f;
+      }
+   }
+   MMD_REFUSE("mali-metal: no function \"%s\" in the library", name ? name : "(null)");
+   return NULL;
+}
+
+void
+mmd_function_release(NmbFunction *f)
+{
+   free(f);
+}
+
+uint64_t
+mmd_function_type(const NmbFunction *f)
+{
+   return f->type;
+}
+
+/* ---- render pipelines -------------------------------------------------------------------------------------- */
+
+NmbRenderPipeline *
+mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
+{
+   const struct NmbColorAttachment *c = &desc->colors[0];
+   if (!desc->vertex || !desc->fragment) {
+      MMD_REFUSE("mali-metal: not supported: a render pipeline without a vertex and a fragment function");
+      return NULL;
+   }
+   for (unsigned i = 1; i < 8; i++) {
+      if (desc->colors[i].format) {
+         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M0: one)", i);
+         return NULL;
+      }
+   }
+   if (c->blending || (c->write_mask & 0xf) != 0xf || desc->depth_format || desc->stencil_format ||
+       desc->samples > 1 || desc->vertex_linked.function_count || desc->fragment_linked.function_count) {
+      MMD_REFUSE("mali-metal: not supported: this render pipeline (M0: no blending, all channels written, no "
+                 "depth/stencil, one sample, no linked functions)");
+      return NULL;
+   }
+
+   struct mm_pipeline_desc pd = {
+      .vs = desc->vertex->kind,
+      .fs = desc->fragment->kind,
+      .color_format = c->format,
+      .solid_color = {1, 1, 1, 1},
+   };
+   NmbRenderPipeline *rp = calloc(1, sizeof(*rp));
+   if (!rp) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   /* Metal's vertex buffer indices (0..30) folded onto the encoder's four buffer slots, in first-use order. */
+   if (desc->vertex_inputs) {
+      for (unsigned i = 0; i < 31; i++) {
+         const struct NmbVertexAttribute *a = &desc->attributes[i];
+         if (!a->format)
+            continue;
+         if (i >= 8 || a->buffer >= 31) {
+            MMD_REFUSE("mali-metal: not supported: vertex attribute %u on buffer %llu (M0: attributes 0..7)", i,
+                       (unsigned long long)a->buffer);
+            goto fail;
+         }
+         const struct NmbVertexLayout *lay = &desc->layouts[a->buffer];
+         if (lay->step_function != 1 /* per vertex */ || lay->stride == 0) {
+            MMD_REFUSE("mali-metal: not supported: vertex buffer %llu's step function %llu (M0: per vertex)",
+                       (unsigned long long)a->buffer, (unsigned long long)lay->step_function);
+            goto fail;
+         }
+         unsigned slot = 0;
+         while (slot < rp->slots && rp->slot_buffer[slot] != a->buffer)
+            slot++;
+         if (slot == rp->slots) {
+            if (rp->slots == 4) {
+               MMD_REFUSE("mali-metal: not supported: more than four vertex buffers");
+               goto fail;
+            }
+            rp->slot_buffer[rp->slots++] = (uint32_t)a->buffer;
+            pd.buffer_stride[slot] = (uint32_t)lay->stride;
+         }
+         pd.attributes[i] = (struct mm_vertex_attribute){(uint32_t)a->format, (uint32_t)a->offset, slot};
+         pd.attribute_count = i + 1 > pd.attribute_count ? i + 1 : pd.attribute_count;
+      }
+   }
+   if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
+      goto fail;
+   return rp;
+fail:
+   free(rp);
+   return NULL;
+}
+
+void
+mmd_render_pipeline_release(NmbRenderPipeline *rp)
+{
+   if (!rp)
+      return;
+   mm_pipeline_destroy(rp->p);
+   free(rp);
+}
+
+/* ---- queues and command buffers ---------------------------------------------------------------------------- */
+
+NmbQueue *
+mmd_queue_new(NmbDevice *d)
+{
+   NmbQueue *q = calloc(1, sizeof(*q));
+   if (!q) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   q->device = d;
+   return q;
+}
+
+void
+mmd_queue_release(NmbQueue *q)
+{
+   free(q);
+}
+
+NmbCommandBuffer *
+mmd_command_buffer_new(NmbQueue *q)
+{
+   NmbCommandBuffer *cb = calloc(1, sizeof(*cb));
+   if (!cb) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   cb->queue = q;
+   pthread_mutex_init(&cb->lock, NULL);
+   pthread_cond_init(&cb->done, NULL);
+   return cb;
+}
+
+void
+mmd_command_buffer_release(NmbCommandBuffer *cb)
+{
+   if (!cb)
+      return;
+   if (cb->thread_started)
+      pthread_join(cb->thread, NULL);
+   if (cb->open)
+      mmd_encoder_discard(cb->open);
+   for (unsigned i = 0; i < cb->nr_passes; i++)
+      mm_pass_destroy(cb->passes[i].pass);
+   free(cb->passes);
+   pthread_mutex_destroy(&cb->lock);
+   pthread_cond_destroy(&cb->done);
+   free(cb);
+}
+
+bool
+mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *context), void *context)
+{
+   if (cb->committed || cb->nr_on_completed == 4) {
+      MMD_REFUSE("mali-metal: a completion handler after commit (or a fifth one)");
+      return false;
+   }
+   cb->on_completed[cb->nr_on_completed] = handler;
+   cb->on_completed_ctx[cb->nr_on_completed++] = context;
+   return true;
+}
+
+/* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
+ * job-done events). It submits the passes in order, waits for each, then runs the handlers. */
+static void *
+mo_complete(void *arg)
+{
+   NmbCommandBuffer *cb = arg;
+   struct mm_gpu *gpu = cb->queue->device->gpu;
+   uint64_t status = 4; /* completed */
+
+   for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
+      uint64_t seqno;
+      if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno) ||
+          gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) != 0) {
+         snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
+         status = 5;
+      }
+   }
+   pthread_mutex_lock(&cb->lock);
+   cb->status = status;
+   pthread_cond_broadcast(&cb->done);
+   pthread_mutex_unlock(&cb->lock);
+   for (unsigned i = 0; i < cb->nr_on_completed; i++)
+      cb->on_completed[i](cb->on_completed_ctx[i]);
+   return NULL;
+}
+
+bool
+mmd_command_buffer_commit(NmbCommandBuffer *cb)
+{
+   if (cb->committed || cb->open) {
+      MMD_REFUSE("mali-metal: commit of a committed command buffer or one with an open encoder");
+      return false;
+   }
+   cb->committed = true;
+   cb->status = 2; /* committed */
+   if (pthread_create(&cb->thread, NULL, mo_complete, cb) != 0) {
+      cb->status = 5;
+      MMD_REFUSE("mali-metal: no completion thread");
+      return false;
+   }
+   cb->thread_started = true;
+   return true;
+}
+
+int
+mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
+{
+   (void)timeout_ms; /* the fake GPU completes at once; M1 bounds this with the kernel's wait */
+   if (!cb->committed)
+      return 1;
+   pthread_mutex_lock(&cb->lock);
+   while (cb->status < 4)
+      pthread_cond_wait(&cb->done, &cb->lock);
+   pthread_mutex_unlock(&cb->lock);
+   return 0;
+}
+
+uint64_t
+mmd_command_buffer_status(const NmbCommandBuffer *cb)
+{
+   NmbCommandBuffer *m = (NmbCommandBuffer *)cb;
+   pthread_mutex_lock(&m->lock);
+   uint64_t s = m->status;
+   pthread_mutex_unlock(&m->lock);
+   return s;
+}
+
+size_t
+mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
+{
+   const size_t n = strlen(cb->error);
+   if (out && size) {
+      strncpy(out, cb->error, size - 1);
+      out[size - 1] = 0;
+   }
+   return n;
+}
+
+/* ---- render encoders --------------------------------------------------------------------------------------- */
+
+NmbEncoder *
+mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescriptor *desc)
+{
+   const struct NmbPassAttachment *c = &desc->colors[0];
+   if (cb->committed || cb->open) {
+      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      return NULL;
+   }
+   for (unsigned i = 1; i < 8; i++) {
+      if (desc->colors[i].texture) {
+         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M0: one)", i);
+         return NULL;
+      }
+   }
+   if (!c->texture || desc->depth.texture || desc->stencil.texture || desc->visibility || desc->samples > 1 ||
+       desc->array_length > 1 || c->level || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
+      MMD_REFUSE("mali-metal: not supported: this render pass (M0: colour attachment 0 only, no depth/stencil, no "
+                 "visibility buffer, one sample, store or don't care)");
+      return NULL;
+   }
+   NmbEncoder *e = calloc(1, sizeof(*e));
+   if (!e) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   struct mm_pass_desc pd = {
+      .color = c->texture->image,
+      .load = (uint32_t)c->load,
+      .store = (uint32_t)c->store,
+      .clear = {(float)c->clear[0], (float)c->clear[1], (float)c->clear[2], (float)c->clear[3]},
+      .width = (uint32_t)desc->width,
+      .height = (uint32_t)desc->height,
+   };
+   if (!(e->pass = mm_pass_begin(cb->queue->device->dev, &pd))) {
+      free(e);
+      return NULL;
+   }
+   e->cb = cb;
+   cb->open = e;
+   return e;
+}
+
+void
+mmd_encoder_discard(NmbEncoder *e)
+{
+   if (!e)
+      return;
+   mm_pass_destroy(e->pass);
+   e->cb->open = NULL;
+   free(e);
+}
+
+bool
+mmd_encoder_end(NmbEncoder *e)
+{
+   NmbCommandBuffer *cb = e->cb;
+   struct mmd_pass rec = {.pass = e->pass};
+   if (!mm_pass_end(e->pass, &rec.vtc_jc, &rec.frag_jc)) {
+      mmd_encoder_discard(e);
+      return false;
+   }
+   if (cb->nr_passes == cb->cap_passes) {
+      unsigned cap = cb->cap_passes ? cb->cap_passes * 2 : 4;
+      struct mmd_pass *n = realloc(cb->passes, cap * sizeof(*n));
+      if (!n) {
+         mmd_encoder_discard(e);
+         MMD_REFUSE("mali-metal: out of memory");
+         return false;
+      }
+      cb->passes = n;
+      cb->cap_passes = cap;
+   }
+   cb->passes[cb->nr_passes++] = rec;
+   cb->open = NULL;
+   free(e);
+   return true;
+}
+
+/* stage: 0 compute, 1 vertex, 2 fragment. M0's shaders read no buffers but vertex buffers. */
+bool
+mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t offset, uint32_t index)
+{
+   if (stage != 1 || index >= MMD_MAX_VB || (b && offset > b->length)) {
+      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (M0: vertex buffers)", index, stage);
+      return false;
+   }
+   e->vb[index] = b ? b->bo.gpu + offset : 0;
+   e->vb_size[index] = b ? b->length - offset : 0;
+   return true;
+}
+
+bool
+mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t index)
+{
+   if (stage != 2 || index >= 4) {
+      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (M0: fragment textures 0..3)", index, stage);
+      return false;
+   }
+   e->textures[index] = t ? t->image : NULL;
+   return true;
+}
+
+bool
+mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t index)
+{
+   if (stage != 2 || index >= 4) {
+      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (M0: fragment samplers 0..3)", index, stage);
+      return false;
+   }
+   e->samplers[index] = s ? s->s : NULL;
+   return true;
+}
+
+bool
+mmd_render_set_pipeline(NmbEncoder *e, NmbRenderPipeline *rp)
+{
+   e->pipeline = rp;
+   return true;
+}
+
+bool
+mmd_render_set_viewport(NmbEncoder *e, const double viewport[6])
+{
+   memcpy(e->viewport, viewport, sizeof(e->viewport));
+   return true;
+}
+
+bool
+mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
+{
+   for (unsigned i = 0; i < 4; i++) {
+      if (rect[i] > 8192) {
+         MMD_REFUSE("mali-metal: a scissor past 8192");
+         return false;
+      }
+      e->scissor[i] = (uint32_t)rect[i];
+   }
+   if (e->scissor[2] == 0 || e->scissor[3] == 0) {
+      MMD_REFUSE("mali-metal: not supported: an empty scissor");
+      return false;
+   }
+   return true;
+}
+
+bool
+mmd_render_draw(NmbEncoder *e, uint64_t primitive, uint32_t start, uint32_t count, uint32_t instances,
+                uint32_t base_instance)
+{
+   if (instances != 1 || base_instance != 0) {
+      MMD_REFUSE("mali-metal: not supported: instanced draws (M0)");
+      return false;
+   }
+   if (!e->pipeline) {
+      MMD_REFUSE("mali-metal: a draw without a render pipeline state");
+      return false;
+   }
+   struct mm_draw d = {
+      .pipeline = e->pipeline->p,
+      .primitive = (uint32_t)primitive,
+      .vertex_start = start,
+      .vertex_count = count,
+      .texture_count = 4,
+      .sampler_count = 4,
+   };
+   for (unsigned s = 0; s < e->pipeline->slots; s++) {
+      d.vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
+      d.vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
+   }
+   while (d.texture_count && !e->textures[d.texture_count - 1])
+      d.texture_count--;
+   while (d.sampler_count && !e->samplers[d.sampler_count - 1])
+      d.sampler_count--;
+   memcpy(d.textures, e->textures, sizeof(d.textures));
+   memcpy(d.samplers, e->samplers, sizeof(d.samplers));
+   memcpy(d.viewport, e->viewport, sizeof(d.viewport));
+   memcpy(d.scissor, e->scissor, sizeof(d.scissor));
+   return mm_pass_draw(e->pass, &d);
+}
