@@ -22,6 +22,7 @@ storage/ufs bsd/dev/hakios.ufs.c
 storage/ufs bsd/dev/hakios.ufshc.c
 storage/ufs bsd/dev/hakios.ufshc.h
 storage/ufs bsd/dev/hakios.ufshc_upiu.h
+storage/ufs bsd/dev/hakios.ufs_wfilter.h
 storage/ufs bsd/dev/hakios.ufshc.lga.h
 storage  bsd/dev/hakios.ext4.c
 storage/sd bsd/dev/hakios.exynos_sd.c
