@@ -53,6 +53,9 @@ struct mm_shader {
    struct pan_shader_info info;
    uint64_t code;      /* GPU address of the binary */
    uint32_t code_size;
+   int const_ubo;        /* the uniform buffer holding the function's constant data, -1: none */
+   uint32_t const_size;
+   uint64_t const_data;  /* GPU address of it */
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 

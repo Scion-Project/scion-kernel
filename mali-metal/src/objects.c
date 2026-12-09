@@ -612,6 +612,66 @@ mmd_function_new(NmbLibrary *l, const char *name)
    return NULL;
 }
 
+/* newFunctionWithName:constantValues:error: and newFunctionWithDescriptor:error: (its constant values; a specialized
+ * name is only a label, and options ask nothing a render function needs here). */
+NmbFunction *
+mmd_function_new_specialized(NmbLibrary *l, const char *name, const struct NmbConstant *constants, uint32_t count)
+{
+   if (!l->air) {
+      MMD_REFUSE("mali-metal: not supported: function constants for the built-in functions");
+      return NULL;
+   }
+   if (count > 256) {
+      MMD_REFUSE("mali-metal: not supported: %u function constant values", count);
+      return NULL;
+   }
+   struct mm_function_constant *v = calloc(count ? count : 1, sizeof(*v));
+   NmbFunction *f = calloc(1, sizeof(*f));
+   if (!v || !f) {
+      free(v);
+      free(f);
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   for (uint32_t i = 0; i < count; i++) {
+      const struct NmbConstant *c = &constants[i];
+      if (c->length > sizeof(v[i].bytes) || (c->length && !c->bytes) || c->index > UINT32_MAX || c->type > UINT32_MAX) {
+         MMD_REFUSE("mali-metal: not supported: function constant %u (%llu bytes of type %llu)", i,
+                    (unsigned long long)c->length, (unsigned long long)c->type);
+         free(v);
+         free(f);
+         return NULL;
+      }
+      v[i].index = (uint32_t)c->index;
+      v[i].name = c->name;
+      v[i].type = (uint32_t)c->type;
+      if (c->length)
+         memcpy(v[i].bytes, c->bytes, c->length);
+   }
+   MMD_CALL();
+   f->air = mm_air_function_specialize(l->air, name, v, count);
+   free(v);
+   if (!f->air) {
+      free(f);
+      return NULL;
+   }
+   mm_set_call(NULL);
+   f->type = mm_air_function_type(f->air);
+   return f;
+}
+
+NmbFunction *
+mmd_function_new_with_descriptor(NmbLibrary *l, const char *name, const char *specialized_name, uint64_t options,
+                                 const struct NmbConstant *constants, uint32_t count, bool has_constants)
+{
+   (void)specialized_name;
+   if (options & ~1ull) { /* MTLFunctionOptionCompileToBinary: compiled at pipeline creation anyway */
+      MMD_REFUSE("mali-metal: not supported: function options 0x%llx", (unsigned long long)options);
+      return NULL;
+   }
+   return has_constants ? mmd_function_new_specialized(l, name, constants, count) : mmd_function_new(l, name);
+}
+
 void
 mmd_function_release(NmbFunction *f)
 {
@@ -730,6 +790,20 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
 fail:
    free(rp);
    return NULL;
+}
+
+/* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns, and a binary
+ * archive is only a cache (none here: the shader cache does that); failing on an archive miss is refused. */
+NmbRenderPipeline *
+mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc,
+                                     const struct NmbPipelineOptions *options)
+{
+   if (options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */)) {
+      MMD_REFUSE("mali-metal: not supported: pipeline options 0x%llx (binary archives)",
+                 (unsigned long long)options->flags);
+      return NULL;
+   }
+   return mmd_render_pipeline_new(d, desc);
 }
 
 void

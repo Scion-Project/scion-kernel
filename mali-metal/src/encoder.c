@@ -969,7 +969,15 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             }
          }
       }
+      const struct mm_shader *sh = stage ? &p->fs : &p->vs;
       u_foreach_bit(i, used) {
+         if ((int)i == sh->const_ubo) {
+            pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
+               cfg.entries = DIV_ROUND_UP(sh->const_size, 16);
+               cfg.pointer = sh->const_data;
+            }
+            continue;
+         }
          const struct mm_buffer_binding *b = i < MM_MAX_BUFFERS ? &d->buffers[stage][i] : NULL;
          if (!b || !b->size) {
             mm_set_error("mali-metal: the %s function reads constant buffer %u, which the draw does not bind",

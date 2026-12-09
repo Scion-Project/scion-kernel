@@ -36,7 +36,7 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 2 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2) */
+#define MM_CACHE_VERSION 3 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data */
 static const char mm_cache_magic[8] = "mmshade1";
 
 struct mm_air_library {
@@ -56,6 +56,11 @@ struct mm_air_function {
    struct air_shader_info info; /* the interface: stage, varyings, attributes, resources */
    struct air_constant_value *constants;
    unsigned num_constants;
+   /* specialized (nmb_function_new_specialized): the values, and the hash of (bitcode, entry, values) for the key */
+   struct air_function_constant_value *fc_values;
+   unsigned num_fc_values;
+   bool specialized;
+   uint8_t fc_hash[32];
 };
 
 static const nir_shader_compiler_options *
@@ -162,6 +167,39 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
    /* Function constants: the module's own list, each at zero until nmb_function_new_specialized (M2) gives values. */
    f->num_constants = air_module_function_constants(ctx, f->bitcode, f->size, &f->constants);
    return f;
+}
+
+struct mm_air_function *
+mm_air_function_specialize(const struct mm_air_library *l, const char *name, const struct mm_function_constant *values,
+                           unsigned count)
+{
+   struct mm_air_function *f = mm_air_function_new(l, name);
+   if (!f)
+      return NULL;
+   f->fc_values = rzalloc_array(f->ctx, struct air_function_constant_value, count ? count : 1);
+   for (unsigned i = 0; i < count; i++) {
+      f->fc_values[i].index = values[i].index;
+      f->fc_values[i].name = values[i].name ? ralloc_strdup(f->ctx, values[i].name) : NULL;
+      f->fc_values[i].type = values[i].type;
+      memcpy(f->fc_values[i].bytes, values[i].bytes, sizeof(f->fc_values[i].bytes));
+   }
+   f->num_fc_values = count;
+   f->specialized = true;
+   /* air_function_constants_hash checks what Metal checks: every required constant set, each value's type */
+   const char *err = NULL;
+   if (!air_function_constants_hash(f->ctx, f->bitcode, f->size, f->entry, f->fc_values, count, f->fc_hash, &err)) {
+      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
+                   err ? err : "refused");
+      mm_air_function_destroy(f);
+      return NULL;
+   }
+   return f;
+}
+
+unsigned
+mm_air_function_constant_count(const struct mm_air_function *f)
+{
+   return f->num_constants;
 }
 
 void
@@ -318,8 +356,6 @@ static const char *
 mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
 {
    *ubo_mask = 0;
-   if (nir->constant_data_size)
-      return "constant data (a UBO the encoder does not bind yet)";
    if (nir->info.num_ssbos || nir->info.num_images)
       return "device buffers or images (the encoder binds constant buffers, textures and samplers)";
    if (nir->info.num_ubos > MM_MAX_BUFFERS)
@@ -329,6 +365,8 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
          nir_foreach_instr(instr, block) {
             if (instr->type == nir_instr_type_intrinsic) {
                nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+               if (intr->intrinsic == nir_intrinsic_load_constant)
+                  return "constant data left after its lowering to a uniform buffer";
                if (intr->intrinsic == nir_intrinsic_load_ubo) {
                   if (!nir_src_is_const(intr->src[0]))
                      return "a constant buffer chosen at run time";
@@ -375,9 +413,14 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    _mesa_blake3_update(&b, &stage, sizeof(stage));
    _mesa_blake3_update(&b, fn->entry, strlen(fn->entry) + 1);
    _mesa_blake3_update(&b, fn->bitcode, fn->size);
-   for (unsigned i = 0; i < fn->num_constants; i++) {
-      _mesa_blake3_update(&b, &fn->constants[i].index, sizeof(fn->constants[i].index));
-      _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
+   if (fn->specialized) {
+      _mesa_blake3_update(&b, "specialized", 11);
+      _mesa_blake3_update(&b, fn->fc_hash, sizeof(fn->fc_hash));
+   } else {
+      for (unsigned i = 0; i < fn->num_constants; i++) {
+         _mesa_blake3_update(&b, &fn->constants[i].index, sizeof(fn->constants[i].index));
+         _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
+      }
    }
    if (stage == MESA_SHADER_FRAGMENT) {
       _mesa_blake3_update(&b, vs_layout, sizeof(*vs_layout));
@@ -398,10 +441,17 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    if (!mm_cache_load(dev, key, &out->info, &layout, &binary)) {
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
-      struct air_to_nir_options opts = {.constants = fn->constants, .num_constants = fn->num_constants};
+      struct air_to_nir_options opts = {0};
       struct air_shader_info info;
-      nir_shader *nir = air_to_nir(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info,
-                                   &err);
+      nir_shader *nir;
+      if (fn->specialized) {
+         nir = air_to_nir_specialized(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info,
+                                      fn->fc_values, fn->num_fc_values, &err);
+      } else {
+         opts.constants = fn->constants;
+         opts.num_constants = fn->num_constants;
+         nir = air_to_nir(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info, &err);
+      }
       if (!nir) {
          mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, err ? err : "untranslatable");
          goto fail_ctx;
@@ -440,6 +490,9 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       }
 
       air_lower_panfrost_nir(nir);
+      /* Constant data (a module's constant arrays): one more uniform buffer, past the function's own, which the
+       * encoder binds to the blob kept with the binary. */
+      const int const_ubo = air_lower_constant_data_to_ubo(nir, &info);
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
@@ -465,11 +518,18 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
          NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_viewport, nir_metadata_control_flow, NULL);
       pan_shader_compile(nir, &inputs, &binary, &out->info);
       out->info.ubo_mask = ubo_mask; /* the compiler's is every UBO when it pushes none: the encoder binds these */
-      ralloc_free(ctx);
       if (binary.size == 0) {
          mm_set_error("mali-metal: the Bifrost compiler gave no code for %s", fn->entry);
-         goto fail;
+         goto fail_ctx;
       }
+      /* The binary's trailer, cached with it: the constant data, its size and its uniform buffer (-1: none). */
+      const uint32_t csize = const_ubo >= 0 ? info.constant_data_size : 0;
+      const int32_t cubo = csize ? const_ubo : -1;
+      if (csize)
+         util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
+      util_dynarray_append(&binary, csize);
+      util_dynarray_append(&binary, cubo);
+      ralloc_free(ctx);
       mm_cache_store(dev, key, &out->info, &layout, &binary);
       dev->air_compiles++;
       goto compiled;
@@ -480,12 +540,33 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
 compiled:
    if (stage == MESA_SHADER_VERTEX && vs_layout_out)
       *vs_layout_out = layout;
-   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
+   uint32_t csize;
+   int32_t cubo;
+   if (binary.size < 8)
+      goto fail;
+   memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
+   memcpy(&cubo, (const uint8_t *)binary.data + binary.size - 4, 4);
+   if (csize > binary.size - 8 || (csize && (cubo < 0 || cubo >= (int32_t)out->info.ubo_count))) {
+      mm_set_error("mali-metal: the binary of %s has a broken constant-data trailer", fn->entry);
+      goto fail;
+   }
+   const uint32_t code_size = binary.size - 8 - csize;
+   out->const_ubo = csize ? cubo : -1;
+   out->const_size = csize;
+   if (csize) {
+      struct pan_ptr cd = pan_pool_alloc_aligned(&dev->state.base, ALIGN_POT(csize, 16), 16);
+      if (!cd.cpu)
+         goto fail;
+      memset(cd.cpu, 0, ALIGN_POT(csize, 16));
+      memcpy(cd.cpu, (const uint8_t *)binary.data + code_size, csize);
+      out->const_data = cd.gpu;
+   }
+   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, code_size, 128);
    if (!code.cpu)
       goto fail;
-   memcpy(code.cpu, binary.data, binary.size);
+   memcpy(code.cpu, binary.data, code_size);
    out->code = code.gpu;
-   out->code_size = binary.size;
+   out->code_size = code_size;
    util_dynarray_fini(&binary);
    pan_pack(&out->rsd, RENDERER_STATE, cfg) {
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);

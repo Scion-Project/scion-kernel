@@ -137,7 +137,10 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
     * shader and are refused by name. */
    rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf, .blending = 1, .source_rgb = 1,
                                                 .destination_rgb = 5, .source_alpha = 1, .destination_alpha = 5};
-   NmbRenderPipeline *blended = mmd_render_pipeline_new(dev, rpd);
+   const struct NmbPipelineOptions reflect = {.flags = 3}, miss = {.flags = 4};
+   NmbRenderPipeline *blended = mmd_render_pipeline_new_with_options(dev, rpd, &reflect);
+   CHECK(!mmd_render_pipeline_new_with_options(dev, rpd, &miss) && strstr(mmd_last_error(), "binary archives"),
+         "FailOnBinaryArchiveMiss refused");
    CHECK(blended, "premultiplied over: %s", mmd_last_error());
    mmd_render_pipeline_release(blended);
    rpd->colors[0].rgb_operation = 3; /* MTLBlendOperationMin */
@@ -510,6 +513,37 @@ test_llvm23_modules(void)
    mmd_device_release(dev);
 }
 
+/* newFunctionWithName:constantValues: and newFunctionWithDescriptor: through the ABI, as the frontend calls them. */
+static void
+test_specialized_functions(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   NmbLibrary *lib = dev ? mmd_library_new(dev, mm_fc_fs_bc, mm_fc_fs_bc_size, true) : NULL;
+   CHECK(lib, "library: %s", mmd_last_error());
+   if (!lib) {
+      mmd_device_release(dev);
+      return;
+   }
+   const uint8_t no = 0;
+   const int32_t one = 1;
+   const struct NmbConstant c[2] = {{.type = 53, .index = 0, .bytes = &no, .length = 1},
+                                    {.type = 29, .name = "pick", .bytes = &one, .length = 4}};
+   NmbFunction *f = mmd_function_new_specialized(lib, "mm_fc_fs", c, 2);
+   CHECK(f && mmd_function_type(f) == 2, "specialized: %s", mmd_last_error());
+   mmd_function_release(f);
+   f = mmd_function_new_with_descriptor(lib, "mm_fc_fs", "label", 1, c, 2, true);
+   CHECK(f, "with a descriptor (compile to binary): %s", mmd_last_error());
+   mmd_function_release(f);
+   CHECK(!mmd_function_new_with_descriptor(lib, "mm_fc_fs", NULL, 4, c, 2, true) &&
+            strstr(mmd_last_error(), "not supported: function options"), "other options refused");
+   CHECK(!mmd_function_new_specialized(lib, "mm_fc_fs", c, 1) && strstr(mmd_last_error(), "not supported"),
+         "a required constant missing refused: %s", mmd_last_error());
+   const struct NmbConstant big = {.type = 3, .index = 1, .bytes = &one, .length = 64};
+   CHECK(!mmd_function_new_specialized(lib, "mm_fc_fs", &big, 1), "a 64-byte value refused");
+   mmd_library_release(lib);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -519,4 +553,5 @@ mm_test_objects(void)
    test_air_cache();
    test_m2_draws();
    test_llvm23_modules();
+   test_specialized_functions();
 }
