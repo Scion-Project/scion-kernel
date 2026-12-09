@@ -60,6 +60,7 @@ struct mm_pipeline {
    struct mm_device *dev;
    struct mm_shader vs, fs;
    enum pipe_format rt_format;
+   struct mm_blend_state blend;
    struct pan_varying_layout vs_layout;
    /* Packed once: the VS RSD, the FS RSD + BLEND, the varying ATTRIBUTE records (VS then FS). */
    uint64_t vs_rsd, fs_rsd, varyings;

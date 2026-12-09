@@ -16,6 +16,7 @@
 
 #include "mm_private.h"
 #include "mm_test.h"
+#include "mmt_tables.h"
 #include "genxml/decode.h"
 #include "pan_samples.h"
 
@@ -539,9 +540,103 @@ test_textured_draw(void)
    fixture_finish(&x);
 }
 
+/* Metal's premultiplied "over" (CoreAnimation's layers: one, one minus source alpha) through mali-metal/tables onto
+ * the fixed-function unit: the fragment RSD's BLEND says FIXED_FUNCTION, reads the destination, carries the table's
+ * equation; blending off with a partial write mask keeps the channels it must. */
+static void
+test_blended_draw(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mmt_pixel_format_info fi;
+   struct mmt_blend_result over, masked;
+   CHECK(mmt_pixel_format(MM_FMT_BGRA8_UNORM, &fi) && fi.blendable_hw, "BGRA8 blendable");
+   CHECK(mmt_blend_translate(true, MMT_MTL_BLEND_OPERATION_ADD, MMT_MTL_BLEND_FACTOR_ONE,
+                             MMT_MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_ALPHA, MMT_MTL_BLEND_OPERATION_ADD,
+                             MMT_MTL_BLEND_FACTOR_ONE, MMT_MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_ALPHA,
+                             MMT_MTL_COLOR_WRITE_MASK_ALL, true, false, &over) &&
+            !over.needs_shader && !over.opaque && over.load_destination,
+         "premultiplied over: fixed function, reads the destination");
+   CHECK(mmt_blend_translate(false, 0, 1, 0, 0, 1, 0, MMT_MTL_COLOR_WRITE_MASK_RED | MMT_MTL_COLOR_WRITE_MASK_ALPHA,
+                             true, false, &masked) && !masked.needs_shader && masked.mali_color_mask == 0x9,
+         "a write mask of red and alpha: Mali mask 0x%x", masked.mali_color_mask);
+   const struct mmt_blend_result *cases[2] = {&over, &masked};
+   for (unsigned k = 0; k < 2; k++) {
+      const struct mmt_blend_result *br = cases[k];
+      struct mm_pipeline_desc pdesc = {
+         .vs = MM_VS_POS_UV,
+         .fs = MM_FS_TEXTURED,
+         .color_format = MM_FMT_BGRA8_UNORM,
+         .attribute_count = 2,
+         .attributes = {{29, 0, 0}, {29, 8, 0}},
+         .buffer_stride = {16},
+         .blend = {.set = true, .equation = br->equation_word, .color_mask = br->mali_color_mask,
+                   .opaque = br->opaque, .load_destination = br->load_destination,
+                   .alpha_zero_nop = br->alpha_zero_nop, .alpha_one_store = br->alpha_one_store},
+      };
+      struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+      CHECK(pipe, "blended pipeline: %s", mm_last_error());
+      if (!pipe)
+         break;
+      struct mm_pass_desc pd = {.color = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE};
+      struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+      struct mm_draw d = {
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+         .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+         .textures = {x.texture}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
+      };
+      uint64_t vtc = 0, frag = 0;
+      CHECK(pass && mm_pass_draw(pass, &d), "blended draw: %s", mm_last_error());
+      CHECK(pass && mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+      char *text;
+      CHECK(vtc && mm_test_decode(x.f, vtc, &text), "pandecode of the blended draw:\n%s", text);
+      mm_test_dump("blended vertex/tiler", text);
+      free(text);
+      /* the tiler job's draw: its renderer state is the fragment shader's, the BLEND record right after it */
+      void *v = vtc ? mm_fake_gpu_cpu(x.f, vtc, pan_size(COMPUTE_JOB)) : NULL;
+      if (v) {
+         pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+         void *t = mm_fake_gpu_cpu(x.f, h.next, pan_size(TILER_JOB));
+         pan_section_unpack(t, TILER_JOB, DRAW, td);
+         const uint8_t *rsd = mm_fake_gpu_cpu(x.f, td.state, pan_size(RENDERER_STATE) + pan_size(BLEND));
+         CHECK(rsd, "the fragment RSD and BLEND");
+         if (rsd) {
+            pan_cast_and_unpack(rsd + pan_size(RENDERER_STATE), BLEND, bl);
+            pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+            uint32_t word;
+            memcpy(&word, rsd + pan_size(RENDERER_STATE) + 4, 4);
+            const bool want_ff = !br->opaque;
+            CHECK(bl.enable && word == br->equation_word &&
+                     bl.internal.mode == (want_ff ? MALI_BLEND_MODE_FIXED_FUNCTION : MALI_BLEND_MODE_OPAQUE) &&
+                     bl.load_destination == br->load_destination && bl.equation.color_mask == br->mali_color_mask,
+                  "case %u: BLEND enable %d, mode %u, load %d, mask 0x%x, equation 0x%08x (want 0x%08x)", k,
+                  bl.enable, bl.internal.mode, bl.load_destination, bl.equation.color_mask, word,
+                  br->equation_word);
+            CHECK(!r.properties.allow_forward_pixel_to_kill,
+                  "case %u: forward pixel kill must be off when the destination is read or channels kept", k);
+            /* the mutation: an opaque BLEND where Metal blends is what the check above must catch */
+            if (want_ff) {
+               struct mali_blend_packed mutated;
+               pan_pack(&mutated, BLEND, m) {
+                  m = bl;
+                  m.internal.mode = MALI_BLEND_MODE_OPAQUE;
+               }
+               pan_cast_and_unpack(&mutated, BLEND, mb);
+               CHECK(mb.internal.mode != MALI_BLEND_MODE_FIXED_FUNCTION, "the opaque twin differs");
+            }
+         }
+      }
+      mm_pass_destroy(pass);
+      mm_pipeline_destroy(pipe);
+   }
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
    test_clear();
    test_textured_draw();
+   test_blended_draw();
 }

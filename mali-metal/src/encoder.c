@@ -223,7 +223,7 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
    enum pipe_format format = mm_pipe_format(mtl_format);
 
    if (format == PIPE_FORMAT_NONE) {
-      mm_set_error("mali-metal: not supported: MTLPixelFormat %llu (M0: RGBA8Unorm, BGRA8Unorm)",
+      mm_set_error("mali-metal: not supported: MTLPixelFormat %llu (M2: uncompressed one-plane colour formats)",
                    (unsigned long long)mtl_format);
       return NULL;
    }
@@ -469,44 +469,43 @@ mm_pack_fs_state(struct mm_pipeline *p)
    if (!t.cpu)
       return false;
 
-   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, one colour target written
-    * whole, no blending (Metal's blendingEnabled = NO) -- the blend unit in OPAQUE mode. */
+   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, one colour target, blended
+    * by the fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). */
+   const struct mm_blend_state *b = &p->blend;
+   const bool writes_rt0 = (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
+   const bool on = writes_rt0 && b->color_mask != 0;
+   const bool reads_dst = on && b->load_destination;
    const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH), false, false, true,
                                                             PAN_EARLYZS_ZS_TILEBUF_NOT_READ);
-   const bool writes_rt0 = (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
    struct mali_renderer_state_packed rsd;
    pan_pack(&rsd, RENDERER_STATE, cfg) {
       cfg.properties.pixel_kill_operation = earlyzs.kill;
       cfg.properties.zs_update_operation = earlyzs.update;
-      cfg.properties.allow_forward_pixel_to_kill = fs->fs.can_fpk && writes_rt0;
+      /* pan_allow_forward_pixel_to_kill(): not when the blend reads the destination or a channel is kept */
+      cfg.properties.allow_forward_pixel_to_kill = fs->fs.can_fpk && writes_rt0 && !reads_dst && b->color_mask == 0xf;
       cfg.multisample_misc.sample_mask = 0xFFFF;
-      cfg.multisample_misc.overdraw_alpha0 = true;
-      cfg.multisample_misc.overdraw_alpha1 = true;
+      cfg.multisample_misc.overdraw_alpha0 = b->opaque || b->alpha_zero_nop;
+      cfg.multisample_misc.overdraw_alpha1 = b->opaque || b->alpha_one_store;
       cfg.stencil_mask_misc.alpha_to_coverage = false;
    }
    pan_merge(&rsd, &p->fs.rsd, RENDERER_STATE);
    memcpy(t.cpu, &rsd, sizeof(rsd));
 
-   /* panfrost_emit_blend() for one target, fixed function, opaque. */
+   /* panfrost_emit_blend() for one target, fixed function */
    struct mali_blend_packed *blend = (struct mali_blend_packed *)((char *)t.cpu + pan_size(RENDERER_STATE));
-   const struct pan_blend_equation eq = {
-      .blend_enable = false,
-      .rgb_func = PIPE_BLEND_ADD,
-      .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
-      .rgb_dst_factor = PIPE_BLENDFACTOR_ZERO,
-      .alpha_func = PIPE_BLEND_ADD,
-      .alpha_src_factor = PIPE_BLENDFACTOR_ONE,
-      .alpha_dst_factor = PIPE_BLENDFACTOR_ZERO,
-      .color_mask = 0xf,
-   };
+   struct mali_blend_equation_packed eqp;
+   memcpy(&eqp, &b->equation, sizeof(eqp));
+   pan_unpack(&eqp, BLEND_EQUATION, eq);
    pan_pack(blend, BLEND, cfg) {
       cfg.srgb = util_format_is_srgb(p->rt_format);
-      cfg.load_destination = false;
+      cfg.load_destination = reads_dst;
       cfg.round_to_fb_precision = true;
-      cfg.enable = writes_rt0;
-      pan_blend_to_fixed_function_equation(eq, &cfg.equation);
-      cfg.internal.mode = writes_rt0 ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_OFF;
+      cfg.enable = on;
+      cfg.equation = eq;
+      cfg.internal.mode = !on ? MALI_BLEND_MODE_OFF : b->opaque ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_FIXED_FUNCTION;
       cfg.internal.fixed_function.num_comps = 4;
+      cfg.internal.fixed_function.alpha_zero_nop = !b->opaque && b->alpha_zero_nop;
+      cfg.internal.fixed_function.alpha_one_store = !b->opaque && b->alpha_one_store;
       cfg.internal.fixed_function.conversion.memory_format =
          GENX(pan_dithered_format_from_pipe_format)(p->rt_format, false);
       cfg.internal.fixed_function.rt = 0;
@@ -536,6 +535,23 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
    }
    p->dev = dev;
    p->rt_format = rt_format;
+   if (desc->blend.set) {
+      p->blend = desc->blend;
+   } else {
+      /* blending off, every channel: pan_pack_blend() of Metal's default equation */
+      const struct pan_blend_equation eq = {
+         .rgb_func = PIPE_BLEND_ADD,
+         .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
+         .rgb_dst_factor = PIPE_BLENDFACTOR_ZERO,
+         .alpha_func = PIPE_BLEND_ADD,
+         .alpha_src_factor = PIPE_BLENDFACTOR_ONE,
+         .alpha_dst_factor = PIPE_BLENDFACTOR_ZERO,
+         .color_mask = 0xf,
+      };
+      p->blend.equation = pan_pack_blend(eq);
+      p->blend.color_mask = 0xf;
+      p->blend.opaque = true;
+   }
 
    if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, NULL, NULL, &p->vs_layout, &p->vs)
                       : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
