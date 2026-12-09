@@ -19,9 +19,9 @@ PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa
 # backboardd died so at libvulkan_panfrost+0x3225c (vkCmdDrawIndexed's indirect record) on phone 1, 9-10 December. The draws
 # stop recording into a command buffer in error and every written allocation is checked; metal2vulkan sees vkEndCommandBuffer
 # fail and drops that command buffer (tools/ios27/metal/panvk-alloc-fail-test.sh).
-# mesa26-panvk-cache-id (9 December): PANVK_CACHE_ID=content (NOT the default until a phone has booted it) names the build by what it is
+# mesa26-panvk-cache-id (9 December): PANVK_CACHE_ID=content (the default; PANVK_CACHE_ID=version for the old UUID) names the build by what it is
 # made of (panvk-build-id.sh: the tarball, PATCHES, the meson options), so PanVK's pipeline cache UUID, and with it metal2vulkan's
-# records of PanVK's pipeline data, change when and only when a compile can come out otherwise. Unset: the UUID of every 26.2.6 build
+# records of PanVK's pipeline data, change when and only when a compile can come out otherwise. PANVK_CACHE_ID=version: the UUID of every 26.2.6 build
 # is the same, as before (a PanVK with another compiler patch then loads the binaries an older one compiled). The first boot of a
 # bundle whose UUID moved compiles PanVK's half of every pipeline again: ship it with a warm cache harvested from that bundle.
 # mesa26-panvk-cpu-desc-copy (18 November): the descriptor copies on the CPU at submission with STARBITE_PANVK_CPU_DESC=1 (off
@@ -104,7 +104,7 @@ VKOPTS="--prefix=/usr/local/starbite --libdir=lib --buildtype=release -Db_ndebug
 # starbite_build_id.h (mesa26-panvk-cache-id.patch), rewritten only when it changes so ninja rebuilds only then. The options are the
 # ones the build directory was set up with (meson setup runs once), recorded beside it.
 H=$M/src/panfrost/vulkan/starbite_build_id.h
-if [ "${PANVK_CACHE_ID:-}" = content ]; then
+if [ "${PANVK_CACHE_ID:-content}" = content ]; then
 	grep -q STARBITE_PANVK_BUILD_ID $M/src/panfrost/vulkan/panvk_instance.c || { echo "mk-panvk27: PANVK_CACHE_ID=content, but $M"
 		echo "  was made without mesa26-panvk-cache-id.patch: rm -rf $M and run again"; exit 1; }
 	opts=$(cat build-vk26/.scion-options 2>/dev/null || printf '%s' "$VKOPTS")
@@ -112,7 +112,7 @@ if [ "${PANVK_CACHE_ID:-}" = content ]; then
 	printf '/* mk-panvk27.sh, PANVK_CACHE_ID=content: tools/ios27/metal/panvk-build-id.sh */\n#define STARBITE_PANVK_BUILD_ID "%s"\n' "$id" > $H.new
 	echo "mk-panvk27: PanVK build ID $id (the pipeline cache UUID follows it)"
 else
-	printf '/* mk-panvk27.sh: PANVK_CACHE_ID unset, the cache UUID comes from the version alone, as before */\n' > $H.new
+	printf '/* mk-panvk27.sh: PANVK_CACHE_ID=version, the cache UUID comes from the version alone, as before */\n' > $H.new
 fi
 cmp -s $H.new $H 2>/dev/null && rm -f $H.new || mv $H.new $H
 nice -n 10 ninja -j8 -C build-vk26 > ninja-vk26.log 2>&1 || { grep -B2 -A12 FAILED ninja-vk26.log | head -60; exit 1; }
