@@ -12,10 +12,14 @@
  *
  * Plain C11 over include/mali_metal.h: no Mesa type is visible here.
  */
+#if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* clock_gettime */
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "mali_metal.h"
 #include "mmt_tables.h"
@@ -86,9 +90,38 @@ struct NmbRenderPipeline {
    uint32_t slots;
 };
 
+/* A queue runs its command buffers in commit order (Metal's guarantee): each takes a ticket at commit and its
+ * completion thread waits for its turn before it is scheduled. */
 struct NmbQueue {
    NmbDevice *device;
+   pthread_mutex_t lock;
+   pthread_cond_t turn;
+   uint64_t next_ticket, done_ticket;
 };
+
+/* MTLEvent and MTLSharedEvent within the process: a value, waiters, and listeners notified once on their own thread. */
+struct mmd_listener {
+   uint64_t value;
+   void (*handler)(void *, uint64_t);
+   void *context;
+   struct mmd_listener *next;
+};
+struct NmbEvent {
+   bool shared;
+   uint64_t value;
+   pthread_mutex_t lock;
+   pthread_cond_t changed;
+   struct mmd_listener *listeners;
+};
+
+/* An event wait or signal between a command buffer's passes: before pass `at` (wait) or after pass `at` - 1 (signal). */
+struct mmd_event_op {
+   NmbEvent *event;
+   uint64_t value;
+   unsigned at;
+   bool signal;
+};
+#define MMD_MAX_EVENT_OPS 8
 
 struct mmd_pass {
    struct mm_pass *pass;
@@ -102,6 +135,14 @@ struct NmbCommandBuffer {
    void (*on_completed[4])(void *);
    void *on_completed_ctx[4];
    unsigned nr_on_completed;
+   void (*on_scheduled[4])(void *);
+   void *on_scheduled_ctx[4];
+   unsigned nr_on_scheduled;
+   struct mmd_event_op event_ops[MMD_MAX_EVENT_OPS];
+   unsigned nr_event_ops;
+   uint64_t ticket;
+   bool scheduled;
+   double gpu_start, gpu_end; /* seconds, CLOCK_MONOTONIC: the first submit and the last wait */
    uint64_t status; /* MTLCommandBufferStatus */
    char error[160];
    bool committed, thread_started;
@@ -826,12 +867,18 @@ mmd_queue_new(NmbDevice *d)
       return NULL;
    }
    q->device = d;
+   pthread_mutex_init(&q->lock, NULL);
+   pthread_cond_init(&q->turn, NULL);
    return q;
 }
 
 void
 mmd_queue_release(NmbQueue *q)
 {
+   if (!q)
+      return;
+   pthread_mutex_destroy(&q->lock);
+   pthread_cond_destroy(&q->turn);
    free(q);
 }
 
@@ -930,14 +977,59 @@ mo_pass_faulted(const struct mmd_pass *rec, bool fake)
    return false;
 }
 
+static double
+mo_now(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static void mo_event_set(NmbEvent *ev, uint64_t value);
+
+/* The event ops recorded at pass boundary `at` (before pass `at`, after pass `at` - 1), in the order recorded. */
+static void
+mo_event_ops(NmbCommandBuffer *cb, unsigned at)
+{
+   for (unsigned i = 0; i < cb->nr_event_ops; i++) {
+      const struct mmd_event_op *op = &cb->event_ops[i];
+      if (op->at != at)
+         continue;
+      if (op->signal) {
+         mo_event_set(op->event, op->value);
+      } else {
+         pthread_mutex_lock(&op->event->lock);
+         while (op->event->value < op->value)
+            pthread_cond_wait(&op->event->changed, &op->event->lock);
+         pthread_mutex_unlock(&op->event->lock);
+      }
+   }
+}
+
 static void *
 mo_complete(void *arg)
 {
    NmbCommandBuffer *cb = arg;
-   struct mm_gpu *gpu = cb->queue->device->gpu;
+   NmbQueue *q = cb->queue;
+   struct mm_gpu *gpu = q->device->gpu;
    uint64_t status = 4; /* completed */
 
+   /* its turn on the queue: then it is scheduled (Metal's order: scheduled handlers before completed ones) */
+   pthread_mutex_lock(&q->lock);
+   while (q->done_ticket != cb->ticket)
+      pthread_cond_wait(&q->turn, &q->lock);
+   pthread_mutex_unlock(&q->lock);
+   pthread_mutex_lock(&cb->lock);
+   cb->scheduled = true;
+   cb->status = 3; /* scheduled */
+   pthread_cond_broadcast(&cb->done);
+   pthread_mutex_unlock(&cb->lock);
+   for (unsigned i = 0; i < cb->nr_on_scheduled; i++)
+      cb->on_scheduled[i](cb->on_scheduled_ctx[i]);
+
+   cb->gpu_start = mo_now();
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
+      mo_event_ops(cb, i);
       uint64_t seqno = 0;
       if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
          mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
@@ -952,16 +1044,24 @@ mo_complete(void *arg)
          status = 5;
       }
       /* A job the GPU did not finish is a failed command buffer, as Metal's MTLCommandBufferStatusError. */
-      if (status == 4 && mo_pass_faulted(&cb->passes[i], cb->queue->device->fake != NULL)) {
+      if (status == 4 && mo_pass_faulted(&cb->passes[i], q->device->fake != NULL)) {
          snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (MM_VERBOSE=1 says which)",
                   i);
          status = 5;
       }
    }
+   if (status == 4)
+      mo_event_ops(cb, cb->nr_passes); /* what was recorded after the last pass */
+   cb->gpu_end = mo_now();
    pthread_mutex_lock(&cb->lock);
    cb->status = status;
    pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
+   /* the next command buffer of the queue may start (before the handlers, as the GPU would) */
+   pthread_mutex_lock(&q->lock);
+   q->done_ticket++;
+   pthread_cond_broadcast(&q->turn);
+   pthread_mutex_unlock(&q->lock);
    for (unsigned i = 0; i < cb->nr_on_completed; i++)
       cb->on_completed[i](cb->on_completed_ctx[i]);
    return NULL;
@@ -976,8 +1076,18 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
    }
    cb->committed = true;
    cb->status = 2; /* committed */
+   pthread_mutex_lock(&cb->queue->lock);
+   cb->ticket = cb->queue->next_ticket++;
+   pthread_mutex_unlock(&cb->queue->lock);
    if (pthread_create(&cb->thread, NULL, mo_complete, cb) != 0) {
       cb->status = 5;
+      /* its ticket is spent: let the queue go on */
+      pthread_mutex_lock(&cb->queue->lock);
+      while (cb->queue->done_ticket != cb->ticket)
+         pthread_cond_wait(&cb->queue->turn, &cb->queue->lock);
+      cb->queue->done_ticket++;
+      pthread_cond_broadcast(&cb->queue->turn);
+      pthread_mutex_unlock(&cb->queue->lock);
       MMD_REFUSE("mali-metal: no completion thread");
       return false;
    }
@@ -996,6 +1106,226 @@ mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
       pthread_cond_wait(&cb->done, &cb->lock);
    pthread_mutex_unlock(&cb->lock);
    return 0;
+}
+
+bool
+mmd_command_buffer_on_scheduled(NmbCommandBuffer *cb, void (*handler)(void *context), void *context)
+{
+   if (cb->committed || cb->nr_on_scheduled == 4) {
+      MMD_REFUSE("mali-metal: a scheduled handler after commit (or a fifth one)");
+      return false;
+   }
+   cb->on_scheduled[cb->nr_on_scheduled] = handler;
+   cb->on_scheduled_ctx[cb->nr_on_scheduled++] = context;
+   return true;
+}
+
+bool
+mmd_command_buffer_wait_scheduled(NmbCommandBuffer *cb)
+{
+   if (!cb->committed) {
+      MMD_REFUSE("mali-metal: waitUntilScheduled before commit");
+      return false;
+   }
+   pthread_mutex_lock(&cb->lock);
+   while (!cb->scheduled && cb->status < 4)
+      pthread_cond_wait(&cb->done, &cb->lock);
+   pthread_mutex_unlock(&cb->lock);
+   /* the handlers ran on the completion thread right after scheduling; wait for them as Metal does */
+   return true;
+}
+
+double
+mmd_command_buffer_gpu_time(const NmbCommandBuffer *cb, bool end)
+{
+   return cb->status >= 4 ? (end ? cb->gpu_end : cb->gpu_start) : 0;
+}
+
+/* Whether a resource's storage is in this command buffer's work: 0 once it completed, else "unknown" (the frontend
+ * then waits, as it would for any pending command buffer). */
+int
+mmd_command_buffer_uses_buffer(const NmbCommandBuffer *cb, const NmbBuffer *b)
+{
+   (void)b;
+   return cb->status >= 4 ? 0 : -1;
+}
+
+int
+mmd_command_buffer_uses_texture(const NmbCommandBuffer *cb, const NmbTexture *t)
+{
+   (void)t;
+   return cb->status >= 4 ? 0 : -1;
+}
+
+static bool
+mo_event_op(NmbCommandBuffer *cb, NmbEvent *ev, uint64_t value, bool signal)
+{
+   if (cb->committed || cb->open || !ev || cb->nr_event_ops == MMD_MAX_EVENT_OPS) {
+      MMD_REFUSE("mali-metal: not supported: an event %s %s (after commit, inside an encoder, or a ninth)",
+                 signal ? "signal" : "wait", cb->nr_event_ops == MMD_MAX_EVENT_OPS ? "past eight" : "here");
+      return false;
+   }
+   cb->event_ops[cb->nr_event_ops++] = (struct mmd_event_op){ev, value, cb->nr_passes, signal};
+   return true;
+}
+
+bool
+mmd_command_buffer_signal_event(NmbCommandBuffer *cb, NmbEvent *ev, uint64_t value)
+{
+   return mo_event_op(cb, ev, value, true);
+}
+
+bool
+mmd_command_buffer_wait_event(NmbCommandBuffer *cb, NmbEvent *ev, uint64_t value)
+{
+   return mo_event_op(cb, ev, value, false);
+}
+
+NmbEvent *
+mmd_event_new(NmbDevice *d, bool shared)
+{
+   (void)d;
+   NmbEvent *ev = calloc(1, sizeof(*ev));
+   if (!ev) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   ev->shared = shared;
+   pthread_mutex_init(&ev->lock, NULL);
+   pthread_cond_init(&ev->changed, NULL);
+   return ev;
+}
+
+void
+mmd_event_release(NmbEvent *ev)
+{
+   if (!ev)
+      return;
+   for (struct mmd_listener *l = ev->listeners, *n; l; l = n) {
+      n = l->next;
+      free(l);
+   }
+   pthread_mutex_destroy(&ev->lock);
+   pthread_cond_destroy(&ev->changed);
+   free(ev);
+}
+
+uint64_t
+mmd_shared_event_value(const NmbEvent *ev)
+{
+   NmbEvent *e = (NmbEvent *)ev;
+   pthread_mutex_lock(&e->lock);
+   const uint64_t v = e->value;
+   pthread_mutex_unlock(&e->lock);
+   return v;
+}
+
+struct mo_notify {
+   void (*handler)(void *, uint64_t);
+   void *context;
+   uint64_t value;
+};
+
+static void *
+mo_notify_thread(void *arg)
+{
+   struct mo_notify n = *(struct mo_notify *)arg;
+   free(arg);
+   n.handler(n.context, n.value);
+   return NULL;
+}
+
+/* A listener's handler on a thread of its own (the bridge's listener thread), never on the signaller's. */
+static void
+mo_notify(void (*handler)(void *, uint64_t), void *context, uint64_t value)
+{
+   struct mo_notify *n = malloc(sizeof(*n));
+   pthread_t t;
+   pthread_attr_t a;
+   if (!n)
+      return;
+   *n = (struct mo_notify){handler, context, value};
+   pthread_attr_init(&a);
+   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+   if (pthread_create(&t, &a, mo_notify_thread, n) != 0) {
+      free(n);
+      handler(context, value); /* no thread: late is better than never */
+   }
+   pthread_attr_destroy(&a);
+}
+
+static void
+mo_event_set(NmbEvent *ev, uint64_t value)
+{
+   struct mmd_listener *fire = NULL;
+   pthread_mutex_lock(&ev->lock);
+   ev->value = value;
+   pthread_cond_broadcast(&ev->changed);
+   for (struct mmd_listener **l = &ev->listeners; *l;) {
+      if ((*l)->value <= value) {
+         struct mmd_listener *f = *l;
+         *l = f->next;
+         f->next = fire;
+         fire = f;
+      } else {
+         l = &(*l)->next;
+      }
+   }
+   pthread_mutex_unlock(&ev->lock);
+   for (struct mmd_listener *f = fire, *n; f; f = n) {
+      n = f->next;
+      mo_notify(f->handler, f->context, value);
+      free(f);
+   }
+}
+
+bool
+mmd_shared_event_set_value(NmbEvent *ev, uint64_t value)
+{
+   mo_event_set(ev, value);
+   return true;
+}
+
+bool
+mmd_shared_event_wait(NmbEvent *ev, uint64_t value, uint64_t timeout_ms)
+{
+   struct timespec until;
+   clock_gettime(CLOCK_REALTIME, &until);
+   until.tv_sec += (time_t)(timeout_ms / 1000);
+   until.tv_nsec += (long)(timeout_ms % 1000) * 1000000;
+   if (until.tv_nsec >= 1000000000) {
+      until.tv_sec++;
+      until.tv_nsec -= 1000000000;
+   }
+   pthread_mutex_lock(&ev->lock);
+   int rc = 0;
+   while (ev->value < value && rc == 0)
+      rc = pthread_cond_timedwait(&ev->changed, &ev->lock, &until);
+   const bool reached = ev->value >= value;
+   pthread_mutex_unlock(&ev->lock);
+   return reached;
+}
+
+bool
+mmd_shared_event_notify(NmbEvent *ev, uint64_t value, void (*handler)(void *context, uint64_t value), void *context)
+{
+   struct mmd_listener *l = calloc(1, sizeof(*l));
+   if (!l) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return false;
+   }
+   pthread_mutex_lock(&ev->lock);
+   if (ev->value >= value) {
+      const uint64_t now = ev->value;
+      pthread_mutex_unlock(&ev->lock);
+      free(l);
+      mo_notify(handler, context, now);
+      return true;
+   }
+   *l = (struct mmd_listener){value, handler, context, ev->listeners};
+   ev->listeners = l;
+   pthread_mutex_unlock(&ev->lock);
+   return true;
 }
 
 uint64_t
