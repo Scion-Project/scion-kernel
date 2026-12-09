@@ -202,3 +202,9 @@ eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limi
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fc_test.c" \
    -o "$WORK/air_fc_test" $LFLAGS $LFLAGS -lz -lm -lpthread
 "$WORK/air_fc_test" "$BC_DIR/fc_specialize_fs.bc"
+
+echo "== AIR shader constant data check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_const_test.c" \
+   -o "$WORK/air_const_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_const_test" "$BC_DIR/const_table_dyn_fs.bc" "$BC_DIR/tri_hcolor_fs.bc"
