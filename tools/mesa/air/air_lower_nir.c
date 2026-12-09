@@ -70,3 +70,64 @@ air_lower_panfrost_nir(nir_shader *nir)
             nir_metadata_control_flow, NULL);
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
 }
+
+struct constant_to_ubo_state {
+   unsigned ubo_idx;
+   uint32_t range;
+   bool lowered;
+};
+
+static bool
+lower_constant_to_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   if (intr->intrinsic != nir_intrinsic_load_constant)
+      return false;
+
+   struct constant_to_ubo_state *state = data;
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *off = nir_iadd_imm(b, intr->src[0].ssa, nir_intrinsic_base(intr));
+   nir_def *val = nir_load_ubo(b, intr->def.num_components, intr->def.bit_size,
+                               nir_imm_int(b, state->ubo_idx), off,
+                               .align_mul = nir_intrinsic_align_mul(intr),
+                               .align_offset = nir_intrinsic_align_offset(intr),
+                               .range_base = 0,
+                               .range = state->range);
+   nir_def_replace(&intr->def, val);
+   state->lowered = true;
+   return true;
+}
+
+int
+air_lower_constant_data_to_ubo(nir_shader *nir, struct air_shader_info *info)
+{
+   if (!nir || !nir->constant_data || nir->constant_data_size == 0) {
+      if (info)
+         info->constant_data_ubo = -1;
+      return -1;
+   }
+
+   struct constant_to_ubo_state state = {
+      .ubo_idx = nir->info.num_ubos,
+      .range = nir->constant_data_size,
+      .lowered = false,
+   };
+   NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_constant_to_ubo,
+            nir_metadata_control_flow, &state);
+   if (!state.lowered) {
+      if (info)
+         info->constant_data_ubo = -1;
+      return -1;
+   }
+
+   nir->info.num_ubos = state.ubo_idx + 1;
+   if (info) {
+      /* The blob the UBO is read from is nir's as it is now: a pass between air_to_nir and here (Panfrost's
+       * preprocessing, nir_opt_large_constants) may have rewritten it, at the same size or another. Always a copy,
+       * owned where the one air_to_nir made was (else beside nir), so it outlives nir as nir_air.h promises. */
+      void *owner = info->constant_data ? ralloc_parent(info->constant_data) : ralloc_parent(nir);
+      info->constant_data = ralloc_memdup(owner, nir->constant_data, nir->constant_data_size);
+      info->constant_data_size = nir->constant_data_size;
+      info->constant_data_ubo = (int)state.ubo_idx;
+   }
+   return (int)state.ubo_idx;
+}

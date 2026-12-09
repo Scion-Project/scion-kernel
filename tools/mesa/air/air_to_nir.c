@@ -6353,6 +6353,13 @@ keep_info(void *mem_ctx, struct air_shader_info *info)
          info->notes[i] = ralloc_strdup(mem_ctx, info->notes[i]);
    }
    info->entry_point = ralloc_strdup(mem_ctx, info->entry_point);
+   if (info->constant_data && info->constant_data_size) {
+      info->constant_data =
+         ralloc_memdup(mem_ctx, info->constant_data, info->constant_data_size);
+   } else {
+      info->constant_data = NULL;
+      info->constant_data_size = 0;
+   }
 }
 
 nir_shader *
@@ -6372,6 +6379,7 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
       .null_texture_index = -1,
    };
    memset(c.info, 0, sizeof(*c.info));
+   c.info->constant_data_ubo = -1;
 
    const char *read_error = NULL;
    c.m = air_module_read(ctx, bitcode, size, &read_error);
@@ -6588,6 +6596,9 @@ interface_read:
    c.nir->scratch_size = c.scratch_size;
    c.nir->info.shared_size = c.shared_size;
    c.info->threadgroup_bytes = c.shared_size;
+   c.info->constant_data = c.nir->constant_data;
+   c.info->constant_data_size = c.nir->constant_data_size;
+   c.info->constant_data_ubo = -1;
    c.nir->info.io_lowered = false;
    if (stage == MESA_SHADER_COMPUTE) {
       /* the threadgroup size is a dispatch argument, not a shader constant */

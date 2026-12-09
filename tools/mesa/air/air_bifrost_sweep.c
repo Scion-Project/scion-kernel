@@ -81,25 +81,6 @@ slurp(const char *path, size_t *out_size)
 }
 
 static bool
-lower_constant_to_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *data)
-{
-   if (intr->intrinsic != nir_intrinsic_load_constant)
-      return false;
-
-   unsigned *ubo_idx = data;
-   b->cursor = nir_before_instr(&intr->instr);
-   nir_def *off = nir_iadd_imm(b, intr->src[0].ssa, nir_intrinsic_base(intr));
-   nir_def *val = nir_load_ubo(b, intr->def.num_components, intr->def.bit_size,
-                               nir_imm_int(b, *ubo_idx), off,
-                               .align_mul = nir_intrinsic_align_mul(intr),
-                               .align_offset = nir_intrinsic_align_offset(intr),
-                               .range_base = 0,
-                               .range = ~0u);
-   nir_def_replace(&intr->def, val);
-   return true;
-}
-
-static bool
 lower_pan_sysvals(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 {
    unsigned *fau_off = data;
@@ -208,12 +189,7 @@ compile_module(const char *name, const void *bc, size_t size,
 
    set_phase(PHASE_LOWER);
    air_lower_panfrost_nir(nir);
-
-   if (nir->constant_data_size > 0) {
-      unsigned const_ubo = nir->info.num_ubos++;
-      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_constant_to_ubo,
-               nir_metadata_control_flow, &const_ubo);
-   }
+   air_lower_constant_data_to_ubo(nir, &ainfo);
 
    nir_validate_shader(nir, "after air_lower_panfrost_nir");
    if (getenv("AIR_SWEEP_PRINT"))
