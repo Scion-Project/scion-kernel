@@ -194,6 +194,12 @@ mm_test_replay(void)
       }
       NmbTexture *src = ps->src == SRC_DRAWABLE ? drawable : ps->src == SRC_WALLPAPER ? wallpaper
                         : ps->src == SRC_ICONS ? icons : targets[ps->src];
+      NmbTexture *level_src = NULL;
+      if (ps->target_of >= 0 && src) {
+         /* the downsample into level n reads level n-1: a view of it (CoreAnimation samples with no mip filter) */
+         const uint64_t lv[2] = {ps->level - 1, 1}, sl[2] = {0, 1};
+         src = level_src = mmd_texture_new_view(src, FMT_BGRA8, 2, lv, sl, false);
+      }
       const double vp[6] = {0, 0, w, h, 0, 1};
       bool ok = src != NULL;
       for (unsigned i = 0; ok && i < ps->draws; i++) {
@@ -205,6 +211,7 @@ mm_test_replay(void)
          ok = ok && mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0);
          draws += ok;
       }
+      mmd_texture_release(level_src); /* each draw copied its descriptor (the surfaces stay in the device pool) */
       if (!ok) {
          snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s draw (%s)", *refused ? "; " : "",
                   ps->name, mmd_last_error());
@@ -231,9 +238,10 @@ mm_test_replay(void)
    }
    printf("mali-metal: replay of backboardd's heavy frame: %u of 15 encoders encoded (%u draws), %u submissions decoded "
           "clean%s%s\n", encoded, draws, clean, *refused ? "; refused: " : "", refused);
-   /* The coverage today (NATIVE-METAL.md §8.2): every pass but the 5-level glass backdrop target of e7-e11. */
-   CHECK(encoded == 10 && draws == 98 && clean == encoded, "replay coverage: %u encoders, %u draws", encoded, draws);
-   CHECK(strstr(refused, "e7 (") && strstr(refused, "level"), "e7's mipmapped target refused by name: %s", refused);
+   /* The coverage today (NATIVE-METAL.md §8.2): every pass of the frame, e8-e11 rendering into a level of e7's target
+    * and sampling a view of the level before. */
+   CHECK(encoded == 15 && draws == 103 && clean == encoded && !*refused, "replay coverage: %u encoders, %u draws",
+         encoded, draws);
    mmd_command_buffer_release(cb);
    mmd_queue_release(q);
    for (unsigned e = 0; e < ARRAY_SIZE(frame); e++) {

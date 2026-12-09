@@ -112,7 +112,7 @@ void *mm_fake_gpu_cpu(const struct mm_fake_gpu *, uint64_t va, uint64_t size);
 struct mm_device;      /* device-wide: tiler heap, sample positions, descriptor arena, shader arena */
 struct mm_shader;      /* one compiled Bifrost program and its packed state */
 struct mm_pipeline;    /* a render pipeline: VS + FS, colour formats, blend, vertex layout, linked varyings */
-struct mm_image;       /* a texture or render target: linear 2D, one level (M0) */
+struct mm_image;       /* a texture or render target, or a view of one: linear 2D, one or more levels */
 struct mm_sampler;     /* a packed SAMPLER */
 struct mm_pass;        /* one render pass being encoded */
 
@@ -138,6 +138,16 @@ void mm_set_call(const char *call);
  * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */
 struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                               uint64_t gpu_base, uint32_t row_pitch);
+/* Levels: an image of `levels` in Mesa's linear layout (row_pitch 0; mm_image_size says how much memory), a view of
+ * some levels (as a format of the same size, mtl_format 0: the image's), what a level of the view is. */
+uint64_t mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                     unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
+struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
+                                   unsigned last_level);
+unsigned mm_image_levels(const struct mm_image *);
+void mm_image_level(const struct mm_image *, unsigned level, uint32_t *width, uint32_t *height, uint64_t *offset,
+                    uint32_t *row_pitch);
 void mm_image_destroy(struct mm_image *);
 uint64_t mm_image_gpu(const struct mm_image *);
 uint32_t mm_image_row_pitch(const struct mm_image *);

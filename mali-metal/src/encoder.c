@@ -217,77 +217,170 @@ mm_device_gpu(struct mm_device *dev)
 
 /* ---- images ---------------------------------------------------------------------------------------------------- */
 
-struct mm_image *
-mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, uint64_t gpu_base,
-             uint32_t row_pitch)
+/* The pipe format of a Metal pixel format the images take, or NONE with the refusal set. */
+static enum pipe_format
+mm_image_format(uint64_t mtl_format)
 {
    enum pipe_format format = mm_pipe_format(mtl_format);
-
-   if (format == PIPE_FORMAT_NONE) {
+   if (format == PIPE_FORMAT_NONE)
       mm_set_error("mali-metal: not supported: MTLPixelFormat %llu (M2: uncompressed one-plane colour formats)",
                    (unsigned long long)mtl_format);
-      return NULL;
-   }
+   return format;
+}
+
+/* A linear 2D image's props and layout. An explicit row pitch (an IOSurface, a buffer's bytes) is one level, the
+ * layout an imported image has (what pan_image_layout_init gives a linear image with wsi_row_pitch_B set); a row pitch
+ * of 0 is Mesa's own layout of the levels (pan_image_layout_init, no constraints: each level's rows aligned as the
+ * format needs, each level at a 64-byte boundary after the one before), the textures of levels the driver allocates. */
+static bool
+mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format, uint32_t width,
+                uint32_t height, unsigned levels, uint32_t row_pitch)
+{
    const unsigned bpp = util_format_get_blocksize(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
-   if (width == 0 || height == 0 || width > 8192 || height > 8192 || row_pitch < width * bpp ||
-       row_pitch % row_align != 0 || row_pitch % bpp != 0 || gpu_base % 64 != 0) {
-      mm_set_error("mali-metal: a %ux%u linear image at 0x%llx, %u bytes a row, is not one the GPU takes", width,
-                   height, (unsigned long long)gpu_base, row_pitch);
+   const unsigned max_levels = util_logbase2(MAX2(width, height)) + 1;
+   if (width == 0 || height == 0 || width > 8192 || height > 8192 || levels == 0 || levels > max_levels ||
+       (row_pitch && (levels > 1 || row_pitch < width * bpp || row_pitch % row_align != 0 || row_pitch % bpp != 0))) {
+      mm_set_error("mali-metal: a %ux%u linear image of %u levels, %u bytes a row, is not one the GPU takes", width,
+                   height, levels, row_pitch);
+      return false;
+   }
+   *image = (struct pan_image){
+      .props =
+         {
+            .modifier = DRM_FORMAT_MOD_LINEAR,
+            .format = format,
+            .extent_px = {.width = width, .height = height, .depth = 1},
+            .nr_samples = 1,
+            .dim = MALI_TEXTURE_DIMENSION_2D,
+            .nr_slices = levels,
+            .array_size = 1,
+         },
+      .mod_handler = GENX(pan_mod_get_handler)(DRM_FORMAT_MOD_LINEAR),
+   };
+   *plane = (struct pan_image_plane){0};
+   image->planes[0] = plane;
+   if (!row_pitch) {
+      if (!pan_image_layout_init(PAN_ARCH, image, 0, NULL)) {
+         mm_set_error("mali-metal: no linear layout for a %ux%u image of %u levels", width, height, levels);
+         return false;
+      }
+      return true;
+   }
+   const uint64_t surface = (uint64_t)row_pitch * height;
+   plane->layout.slices[0].offset_B = 0;
+   plane->layout.slices[0].size_B = surface;
+   plane->layout.slices[0].tiled_or_linear.row_stride_B = row_pitch;
+   plane->layout.slices[0].tiled_or_linear.surface_stride_B = surface;
+   plane->layout.data_size_B = surface;
+   plane->layout.array_stride_B = surface;
+   return true;
+}
+
+uint64_t
+mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   struct pan_image image;
+   struct pan_image_plane plane;
+   if (format == PIPE_FORMAT_NONE || !mm_image_layout(&image, &plane, format, width, height, levels, 0))
+      return 0;
+   return plane.layout.data_size_B;
+}
+
+/* The texture descriptor of the image's view, packed once: a draw copies its 32 bytes into the draw's texture table. */
+static bool
+mm_image_emit(struct mm_image *img)
+{
+   struct pan_ptr payload =
+      pan_pool_alloc_aligned(&img->dev->state.base, GENX(pan_texture_estimate_payload_size)(&img->view),
+                             GENX(pan_texture_get_payload_alignment)(&img->view));
+   if (!payload.cpu)
+      return false;
+   GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
+   img->payload = payload.gpu;
+   return true;
+}
+
+struct mm_image *
+mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels,
+                    uint64_t gpu_base, uint32_t row_pitch)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   if (format == PIPE_FORMAT_NONE)
+      return NULL;
+   if (gpu_base % 64 != 0) {
+      mm_set_error("mali-metal: a linear image at 0x%llx is not one the GPU takes", (unsigned long long)gpu_base);
       return NULL;
    }
-
    struct mm_image *img = calloc(1, sizeof(*img));
    if (!img) {
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
+   if (!mm_image_layout(&img->image, &img->plane, format, width, height, levels, row_pitch)) {
+      free(img);
+      return NULL;
+   }
    img->dev = dev;
    img->memoryless = gpu_base == 0; /* the tile buffer only: a target never loaded, stored or sampled */
-   img->image.props = (struct pan_image_props){
-      .modifier = DRM_FORMAT_MOD_LINEAR,
-      .format = format,
-      .extent_px = {.width = width, .height = height, .depth = 1},
-      .nr_samples = 1,
-      .dim = MALI_TEXTURE_DIMENSION_2D,
-      .nr_slices = 1,
-      .array_size = 1,
-   };
-   img->image.mod_handler = GENX(pan_mod_get_handler)(DRM_FORMAT_MOD_LINEAR);
-   /* The explicit layout an imported IOSurface has (what pan_image_layout_init gives a linear image with
-    * wsi_row_pitch_B set): one level, one surface. */
-   const uint64_t surface = (uint64_t)row_pitch * height;
    img->plane.base = gpu_base;
-   img->plane.layout.slices[0].offset_B = 0;
-   img->plane.layout.slices[0].size_B = surface;
-   img->plane.layout.slices[0].tiled_or_linear.row_stride_B = row_pitch;
-   img->plane.layout.slices[0].tiled_or_linear.surface_stride_B = surface;
-   img->plane.layout.data_size_B = surface;
-   img->plane.layout.array_stride_B = surface;
-   img->image.planes[0] = &img->plane;
-
    img->view = (struct pan_image_view){
       .format = format,
       .dim = MALI_TEXTURE_DIMENSION_2D,
       .first_level = 0,
-      .last_level = 0,
+      .last_level = levels - 1,
       .first_layer_or_z_slice = 0,
       .last_layer_or_z_slice = 0,
       .swizzle = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W},
       .planes = {{.image = &img->image, .plane_idx = 0}},
       .nr_samples = 1,
    };
-
-   /* The texture descriptor, packed once: a draw copies its 32 bytes into the draw's texture table. */
-   struct pan_ptr payload =
-      pan_pool_alloc_aligned(&dev->state.base, GENX(pan_texture_estimate_payload_size)(&img->view),
-                             GENX(pan_texture_get_payload_alignment)(&img->view));
-   if (!payload.cpu) {
+   if (!mm_image_emit(img)) {
       free(img);
       return NULL;
    }
-   GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
-   img->payload = payload.gpu;
+   return img;
+}
+
+struct mm_image *
+mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, uint64_t gpu_base,
+             uint32_t row_pitch)
+{
+   return mm_image_new_levels(dev, mtl_format, width, height, 1, gpu_base, row_pitch);
+}
+
+/* A view of levels first..last of an image (newTextureViewWithPixelFormat:textureType:levels:slices:, and the one level
+ * a render pass attachment names) as a format of the same size: the same memory and layout, its own descriptor. Its
+ * level 0 is the image's level first: what it samples with no mip filter, what a pass renders into. */
+struct mm_image *
+mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first_level, unsigned last_level)
+{
+   const enum pipe_format format = mtl_format ? mm_image_format(mtl_format) : of->view.format;
+   if (format == PIPE_FORMAT_NONE)
+      return NULL;
+   const unsigned levels = of->view.last_level - of->view.first_level + 1;
+   if (first_level > last_level || last_level >= levels ||
+       util_format_get_blocksize(format) != util_format_get_blocksize(of->view.format)) {
+      mm_set_error("mali-metal: a view of levels %u..%u as %s of an image of %u levels as %s", first_level, last_level,
+                   util_format_short_name(format), levels, util_format_short_name(of->view.format));
+      return NULL;
+   }
+   struct mm_image *img = malloc(sizeof(*img));
+   if (!img) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   *img = *of;
+   img->image.planes[0] = &img->plane;
+   img->view.planes[0].image = &img->image;
+   img->view.format = format;
+   img->view.first_level = of->view.first_level + first_level;
+   img->view.last_level = of->view.first_level + last_level;
+   if (!mm_image_emit(img)) {
+      free(img);
+      return NULL;
+   }
    return img;
 }
 
@@ -297,16 +390,39 @@ mm_image_destroy(struct mm_image *img)
    free(img);
 }
 
+unsigned
+mm_image_levels(const struct mm_image *img)
+{
+   return img->view.last_level - img->view.first_level + 1;
+}
+
+/* Level `level` of the view: its size, its place from the image's base, its row pitch. */
+void
+mm_image_level(const struct mm_image *img, unsigned level, uint32_t *width, uint32_t *height, uint64_t *offset,
+               uint32_t *row_pitch)
+{
+   const unsigned l = img->view.first_level + level;
+   const struct pan_image_slice_layout *slice = &img->plane.layout.slices[l];
+   if (width)
+      *width = u_minify(img->image.props.extent_px.width, l);
+   if (height)
+      *height = u_minify(img->image.props.extent_px.height, l);
+   if (offset)
+      *offset = slice->offset_B;
+   if (row_pitch)
+      *row_pitch = slice->tiled_or_linear.row_stride_B;
+}
+
 uint64_t
 mm_image_gpu(const struct mm_image *img)
 {
-   return img->plane.base;
+   return img->plane.base + img->plane.layout.slices[img->view.first_level].offset_B;
 }
 
 uint32_t
 mm_image_row_pitch(const struct mm_image *img)
 {
-   return img->plane.layout.slices[0].tiled_or_linear.row_stride_B;
+   return img->plane.layout.slices[img->view.first_level].tiled_or_linear.row_stride_B;
 }
 
 /* ---- samplers -------------------------------------------------------------------------------------------------- */
@@ -683,18 +799,19 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
       return NULL;
    }
-   const struct pan_image_props *props = &c0->image.props;
-   const uint32_t width = desc->width ? desc->width : props->extent_px.width;
-   const uint32_t height = desc->height ? desc->height : props->extent_px.height;
+   uint32_t w0, h0;
+   mm_image_level(c0, 0, &w0, &h0, NULL, NULL);
+   const uint32_t width = desc->width ? desc->width : w0;
+   const uint32_t height = desc->height ? desc->height : h0;
    unsigned rt_count = 0;
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
       const struct mm_pass_color *c = &desc->colors[rt];
       if (!c->image)
          continue;
-      const struct pan_image_props *cp = &c->image->image.props;
-      if (width > cp->extent_px.width || height > cp->extent_px.height) {
-         mm_set_error("mali-metal: a %ux%u pass on a %ux%u target (attachment %u)", width, height,
-                      cp->extent_px.width, cp->extent_px.height, rt);
+      uint32_t cw, ch; /* the level the attachment's view starts at */
+      mm_image_level(c->image, 0, &cw, &ch, NULL, NULL);
+      if (width > cw || height > ch) {
+         mm_set_error("mali-metal: a %ux%u pass on a %ux%u target (attachment %u)", width, height, cw, ch, rt);
          return NULL;
       }
       if (c->load > MM_LOAD_CLEAR || c->store > MM_STORE_STORE) {

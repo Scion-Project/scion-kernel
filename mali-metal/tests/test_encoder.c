@@ -1501,6 +1501,101 @@ out:
    fixture_finish(&x);
 }
 
+
+/* Levels (the glass backdrop's 480x464 BGRA8 target of 5 levels): Mesa's linear layout of them, a pass rendering into
+ * one level (the RENDER_TARGET writes back at that level's place and row pitch), and a view of some levels sampled (the
+ * TEXTURE starts at the view's first level: its size, its level count, its first surface). */
+static void
+test_levels(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_gpu *g = &x.f->gpu;
+   const uint32_t LW = 480, LH = 464;
+   const uint64_t size = mm_image_size(MM_FMT_BGRA8_UNORM, LW, LH, 5);
+   CHECK(size > LW * LH * 4 && size < LW * LH * 4 * 3 / 2, "5 levels of 480x464 BGRA8: %llu bytes",
+         (unsigned long long)size);
+   CHECK(!mm_image_size(MM_FMT_BGRA8_UNORM, LW, LH, 10) && strstr(mm_last_error(), "10 levels"),
+         "10 levels of 480x464 refused (9 at most): %s", mm_last_error());
+   struct mm_bo bo;
+   CHECK(g->ops->bo_new(g->impl, (size + 4095) & ~4095ull, false, "levels", &bo), "levels bo");
+   struct mm_image *img = mm_image_new_levels(x.dev, MM_FMT_BGRA8_UNORM, LW, LH, 5, bo.gpu, 0);
+   CHECK(img && mm_image_levels(img) == 5, "a 5-level image: %s", mm_last_error());
+   if (!img) {
+      fixture_finish(&x);
+      return;
+   }
+   uint64_t prev_end = 0;
+   for (unsigned l = 0; l < 5; l++) {
+      uint32_t w, h, pitch;
+      uint64_t off;
+      mm_image_level(img, l, &w, &h, &off, &pitch);
+      CHECK(w == MAX2(LW >> l, 1) && h == MAX2(LH >> l, 1) && off % 64 == 0 && off >= prev_end && pitch >= w * 4 &&
+               pitch % 64 == 0 && off + (uint64_t)pitch * h <= size,
+            "level %u: %ux%u at %llu, %u bytes a row", l, w, h, (unsigned long long)off, pitch);
+      prev_end = off + (uint64_t)pitch * h;
+   }
+
+   /* a pass into level 2 */
+   struct mm_image *l2 = mm_image_new_view(img, 0, 2, 2);
+   uint32_t w2, h2, pitch2;
+   uint64_t off2;
+   mm_image_level(img, 2, &w2, &h2, &off2, &pitch2);
+   CHECK(l2 && mm_image_levels(l2) == 1 && mm_image_gpu(l2) == bo.gpu + off2 && mm_image_row_pitch(l2) == pitch2,
+         "the view of level 2: %s", mm_last_error());
+   struct mm_pass_desc pd = {
+      .colors[0] = {.image = l2, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE, .clear = {0, 0, 0, 1}},
+   };
+   struct mm_pass *pass = l2 ? mm_pass_begin(x.dev, &pd) : NULL;
+   uint64_t vtc = 0, frag = 0;
+   CHECK(pass && mm_pass_end(pass, &vtc, &frag), "a pass into level 2: %s", mm_last_error());
+   if (pass) {
+      struct mm_pass_stats st;
+      mm_pass_get_stats(pass, &st);
+      void *fbd = mm_fake_gpu_cpu(x.f, st.fbd, pan_size(FRAMEBUFFER));
+      pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fp);
+      void *rtp = mm_fake_gpu_cpu(x.f, st.fbd + pan_size(FRAMEBUFFER), pan_size(RENDER_TARGET));
+      pan_cast_and_unpack(rtp, RGB_RENDER_TARGET, rt);
+      CHECK(fp.width == w2 && fp.height == h2 && rt.writeback_buffer.base == bo.gpu + off2 &&
+               rt.writeback_buffer.row_stride == pitch2,
+            "level 2's pass: %ux%u, writes back at 0x%llx (want 0x%llx), %u bytes a row (want %u)", fp.width, fp.height,
+            (unsigned long long)rt.writeback_buffer.base, (unsigned long long)(bo.gpu + off2),
+            (unsigned)rt.writeback_buffer.row_stride, pitch2);
+      char *text = NULL;
+      CHECK(mm_test_decode(x.f, frag, &text), "level 2's pass decodes clean:\n%s", text ? text : "");
+      free(text);
+      /* the twin: the level-0 view's pass writes back elsewhere */
+      CHECK(rt.writeback_buffer.base != bo.gpu, "level 2 is not level 0");
+      mm_pass_destroy(pass);
+   }
+
+   /* a view of levels 1..4, sampled */
+   struct mm_image *v14 = mm_image_new_view(img, 0, 1, 4);
+   CHECK(v14 && mm_image_levels(v14) == 4, "the view of levels 1..4: %s", mm_last_error());
+   if (v14) {
+      pan_unpack(&v14->texture, TEXTURE, t);
+      uint64_t off1;
+      uint32_t pitch1;
+      mm_image_level(img, 1, NULL, NULL, &off1, &pitch1);
+      const void *surf = mm_fake_gpu_cpu(x.f, t.surfaces, pan_size(SURFACE_WITH_STRIDE));
+      bool first_ok = false;
+      if (surf) {
+         pan_unpack((const struct mali_surface_with_stride_packed *)surf, SURFACE_WITH_STRIDE, s0);
+         first_ok = s0.pointer == bo.gpu + off1 && s0.row_stride == (int)pitch1;
+      }
+      CHECK(t.width == LW / 2 && t.height == LH / 2 && t.levels == 4 && first_ok,
+            "levels 1..4's TEXTURE: %ux%u, %u levels, its first surface level 1's", t.width, t.height, t.levels);
+   }
+   CHECK(!mm_image_new_view(img, 0, 4, 5), "a view past the levels refused");
+   CHECK(!mm_image_new_view(img, 115 /* RGBA16Float: 8 bytes */, 0, 0), "a view as a format of another size refused");
+   mm_image_destroy(v14);
+   mm_image_destroy(l2);
+   mm_image_destroy(img);
+   g->ops->bo_free(g->impl, &bo);
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
@@ -1510,4 +1605,5 @@ mm_test_encoder(void)
    test_function_constants();
    test_load();
    test_mrt();
+   test_levels();
 }
