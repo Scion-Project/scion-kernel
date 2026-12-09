@@ -1521,8 +1521,8 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
    e->buffer[s][index] = NULL;
    e->bind[s][index] = (struct mm_buffer_binding){.cpu = copy, .size = (uint32_t)length};
    if (stage == 1) {
-      e->vb[index] = 0; /* vertex data by setVertexBytes: is not a vertex buffer the attributes can read (yet) */
-      e->vb_size[index] = 0;
+      e->vb[index] = 0; /* vertex data by setVertexBytes: the pass copies it at the draw (mm_draw.vertex_bytes) */
+      e->vb_size[index] = length;
    }
    return true;
 }
@@ -1625,6 +1625,7 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
    for (unsigned s = 0; s < e->pipeline->slots; s++) {
       d->vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
       d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
+      d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : e->bind[0][e->pipeline->slot_buffer[s]].cpu;
    }
    while (d->texture_count && !e->textures[d->texture_count - 1])
       d->texture_count--;

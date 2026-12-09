@@ -11,6 +11,7 @@ main(void)
    mm_test_encoder();
    mm_test_objects();
    mm_test_drm();
+   mm_test_replay();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

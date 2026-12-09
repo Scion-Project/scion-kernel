@@ -35,5 +35,6 @@ void mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(struct NmbD
 void mm_test_encoder(void);
 void mm_test_objects(void);
 void mm_test_drm(void);
+void mm_test_replay(void);
 
 #endif

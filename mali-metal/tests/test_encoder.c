@@ -818,6 +818,36 @@ test_textured_draw(void)
       }
    }
 
+   /* setVertexBytes: (CoreAnimation's quads): no GPU address, the bytes; the pass copies them into its own memory and
+    * the attribute buffer points there. */
+   {
+      struct mm_pass *p3 = mm_pass_begin(x.dev, &pd);
+      struct mm_draw vb = d;
+      uint8_t bytes[64];
+      memcpy(bytes, x.vbo.cpu, sizeof(bytes));
+      vb.vertex_buffers[0] = 0;
+      vb.vertex_bytes[0] = bytes;
+      uint64_t vtc3 = 0, frag3 = 0;
+      bool ok = p3 && mm_pass_draw(p3, &vb) && mm_pass_end(p3, &vtc3, &frag3);
+      CHECK(ok, "a draw from vertex bytes: %s", mm_last_error());
+      if (ok) {
+         memset(bytes, 0, sizeof(bytes)); /* copied at the draw, not read later */
+         void *v = mm_fake_gpu_cpu(x.f, vtc3, pan_size(COMPUTE_JOB));
+         pan_section_unpack(v, COMPUTE_JOB, DRAW, dr);
+         void *ab = mm_fake_gpu_cpu(x.f, dr.attribute_buffers, pan_size(ATTRIBUTE_BUFFER));
+         pan_unpack((struct mali_attribute_buffer_packed *)ab, ATTRIBUTE_BUFFER, b0);
+         const void *copy = mm_fake_gpu_cpu(x.f, b0.pointer, 64);
+         CHECK(b0.pointer && b0.pointer != x.vbo.gpu && b0.size >= 64 && copy && !memcmp(copy, x.vbo.cpu, 64),
+               "vertex bytes: attribute buffer 0x%llx (%u bytes) holds a copy of the vertices",
+               (unsigned long long)b0.pointer, (unsigned)b0.size);
+         char *t3 = NULL;
+         CHECK(mm_test_decode(x.f, vtc3, &t3), "vertex bytes: the chain decodes clean:\n%s", t3 ? t3 : "");
+         free(t3);
+      }
+      if (p3)
+         mm_pass_destroy(p3);
+   }
+
    /* Refusals the encoder owes the fallback: points, unbound vertex buffers, a missing texture. */
    struct mm_pass *p2 = mm_pass_begin(x.dev, &pd);
    struct mm_draw bad = d;

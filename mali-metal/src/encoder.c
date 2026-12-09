@@ -858,7 +858,25 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
                    p->fs.info.texture_count, p->fs.info.sampler_count, d->texture_count, d->sampler_count);
       return false;
    }
+   struct mm_draw vd;
+   bool copied = false;
    for (unsigned b = 0; b < p->attribute_buffer_count; b++) {
+      if (!d->vertex_buffers[b] && d->vertex_bytes[b] && d->vertex_buffer_size[b]) {
+         /* setVertexBytes (CoreAnimation's quads): the bytes into the pass, as panvk's push of a CPU buffer */
+         if (!copied) {
+            vd = *d;
+            d = &vd;
+            copied = true;
+         }
+         struct pan_ptr t = pan_pool_alloc_aligned(&pass->pool.base, ALIGN_POT(vd.vertex_buffer_size[b], 64), 64);
+         if (!t.cpu) {
+            mm_set_error("mali-metal: out of memory for %llu bytes of vertices",
+                         (unsigned long long)vd.vertex_buffer_size[b]);
+            return false;
+         }
+         memcpy(t.cpu, vd.vertex_bytes[b], vd.vertex_buffer_size[b]);
+         vd.vertex_buffers[b] = t.gpu;
+      }
       if (!d->vertex_buffers[b]) {
          mm_set_error("mali-metal: vertex buffer %u is not bound", b);
          return false;

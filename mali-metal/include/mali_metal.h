@@ -239,6 +239,7 @@ struct mm_draw {
    uint32_t vertex_start, vertex_count; /* indexed: vertex_count is the index count, vertex_start unused */
    uint64_t vertex_buffers[4]; /* GPU addresses (Metal setVertexBuffer:offset: resolved) */
    uint64_t vertex_buffer_size[4];
+   const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
    struct mm_image *textures[4];
    struct mm_sampler *samplers[4];
    uint32_t texture_count, sampler_count;

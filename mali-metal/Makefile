@@ -27,7 +27,7 @@ endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c
-TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c
+TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c tests/test_replay.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
