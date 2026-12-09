@@ -51,7 +51,7 @@ enum {
    MODULE_CODE_GCNAME = 11,
    MODULE_CODE_VSTOFFSET = 13,
    MODULE_CODE_SOURCE_FILENAME = 16,
-   MODULE_CODE_HASH = 17,
+   MODULE_CODE_HASH = 17, MODULE_CODE_GUIDLIST = 20, /* GUIDLIST: LLVM 21 on, GUIDs for summaries (llvm-as 23 writes it) */
 };
 
 /* type records */
@@ -1825,7 +1825,7 @@ read_module_block(struct reader *r)
          break;
       case MODULE_CODE_VSTOFFSET:
       case MODULE_CODE_HASH:
-      case MODULE_CODE_GCNAME:
+      case MODULE_CODE_GCNAME: case MODULE_CODE_GUIDLIST:
          break;
       default:
          return fail(r, "unsupported module record %u", e.id);

@@ -55,7 +55,10 @@ $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
 # The test frame's Metal shaders (shaders/*.ll, AIR written by hand) as bitcode arrays: llvm-as, any LLVM >= 15.
 LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15 2>/dev/null))
-$(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/embed.py
+# shaders/llvm23/*.bc: the same four as Homebrew's llvm-as 23 writes them on the Mac mini (mk-mmtest.sh's), kept so the
+# AIR reader is tested on what the phone's mmtest carries (LLVM 21 on add a module record, GUIDLIST, N1b of 9 December).
+LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
+$(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/embed.py $(LLVM23)
 	@mkdir -p $(GEN)
 	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
 	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
@@ -63,7 +66,9 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 	$(LLVM_AS) shaders/mm_tint_vs.ll -o $(GEN)/mm_tint_vs.bc
 	$(LLVM_AS) shaders/mm_tint_fs.ll -o $(GEN)/mm_tint_fs.bc
 	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
-		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc
+		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc \
+		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
+		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
 $(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
