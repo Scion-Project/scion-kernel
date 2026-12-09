@@ -128,6 +128,13 @@ phone: boot the bundle that will ship, open Settings, Display, Appearance (Liqui
 and build the root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another
 build finds none of it and compiles as before.
 
+**A translator layer (9 December, off by default).** The build directory hashes the runtime's sources as well as the translator's,
+so every bridge rebuild that changed only the runtime (most of `bridge/patches/`) threw away the translated functions and pipelines
+although nothing that makes them had changed. `bridge/patches/0110-translator-layer-key.patch` with `SWEET_M2V_CACHE_SPLIT=1`
+(mtl2-env) keeps those three kinds under a build named by the translator's sources and format versions only; the runtime's memos
+and PanVK's data stay where they were. An entry of the old layout is verified and moved on first use, so the switch costs nothing
+with a warm cache; `translator_migrated` in the cache statistics counts the moves.
+
 **Format 500 is `MTLPixelFormatYCBCR8_420_2P`** (metal2vulkan's `generated.rs`), not an unknown format: the runtime has it (`pixel_format_info.rs`,
 `bind/ycbcr_convert`, converted in the shader), and the frontend's texture over an IOSurface passes the surface's YCbCr matrix on. The
 `texture memory fmt 500` line is that path (`how` is "memory" for textures over an IOSurface or a buffer: they have no device upload, by
