@@ -56,7 +56,7 @@
  *
  * Writes in own mode go to one partition only, the one ufs_native_write=NAME names, through its
  * character device /dev/rufs_NAME, in whole blocks, and only if NAME is not one that must never be
- * written (ufs_never_written below: the S9's EFS, SEC_EFS, BOOT, RECOVERY, PARAM and the rest of its
+ * written (ufs_never_written, hakios.ufs_wfilter.h: the S9's EFS, SEC_EFS, BOOT, RECOVERY, PARAM and the rest of its
  * boot chain and device-unique data, the POCO's modem file systems and boot images, any name with
  * "efs" in it) and its unit is neither a boot unit nor write protected. The controller's driver is
  * told the partition's blocks (ufshc_open_window) and refuses any write outside them on its own.
@@ -86,6 +86,7 @@
 #include <stdarg.h>
 #include <vm/memory_types.h>
 #include "hakios.ufshc.h"
+#include "hakios.ufs_wfilter.h"
 #include <sys/hakios.xnu.h>
 
 extern int sync_internal(void);          /* bsd/vfs/vfs_syscalls.c: a shutdown's sync, bounded */
@@ -288,6 +289,9 @@ static int ufs_var_busy_pid;
 /* ufs_write=1 and the one partition it is for: everything else answers EROFS as it always did */
 static int ufs_write_part = -1;
 static uint64_t ufs_write_first = UFS_WRITE_FIRST;     /* its first block a write may reach: darwin's, or 0 (USERDATA) */
+/* its size when it was chosen: a write is bounded by this and by what the loader's table says now, the smaller */
+static uint64_t ufs_write_boot_blocks;
+static uint32_t ufs_write_boot_bs;
 static volatile bool ufs_write_busy;            /* a write of ours has this kernel's list out: not a failure */
 static bool ufs_write_out, ufs_write_was_native;        /* the list is out for writing, and was in before */
 static uint64_t ufs_writes, ufs_write_bytes, ufs_write_errors, ufs_write_refused;
@@ -742,19 +746,23 @@ ufs_write(uint32_t op, uint32_t part, uint64_t offset, const uint8_t *src, uint6
 	uint64_t nbs, per;
 	int error = 0;
 
-	if (!ufs_ready || ufs_write_part < 0 || part != (uint32_t)ufs_write_part) {
+	/* the decision is ufs_wf_check()'s (hakios.ufs_wfilter.h, host-tested by tools/ufs-write-filter-test.sh) */
+	nbs = (ufs_ready && ufs_write_part >= 0 && part == (uint32_t)ufs_write_part) ? ufs_page->part[part].block_size : 0;
+	switch (ufs_wf_check(ufs_ready, ufs_write_part, part, nbs,
+	    nbs == 0 ? 0 : ufs_wf_bound(ufs_write_boot_blocks, ufs_write_boot_bs, ufs_page->part[part].blocks, (uint32_t)nbs),
+	    ufs_write_first, offset, len)) {
+	case UFS_WF_OK:
+		break;
+	case UFS_WF_NO_PART:
 		ufs_write_refused++;
 		nufs_refused("a write to %s: %s", nufs_pname(part), ufs_write_part < 0 ? "nothing takes writes in this run" :
 		    "not the partition that takes writes");
 		return EROFS;
-	}
-	nbs = ufs_page->part[part].block_size;
-	if (len == 0 || offset % nbs != 0 || len % nbs != 0) {
+	case UFS_WF_NOT_WHOLE:
 		return EINVAL;          /* whole blocks only: nothing is read before a write */
-	}
-	if (offset / nbs < ufs_write_first || offset > ufs_part_bytes(part) ||
-	    len > ufs_part_bytes(part) - offset) {
-		/* the Darwin volume, the cryptexes, and anything past the partition's end: never */
+	case UFS_WF_OUTSIDE:
+	default:
+		/* the Darwin volume, the cryptexes, and anything past the partition's end (as it was at boot): never */
 		ufs_write_refused++;
 		nufs_refused("a write to %s at byte %llu: outside the blocks it takes writes in", nufs_pname(part), offset);
 		return EROFS;
@@ -1922,31 +1930,7 @@ SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_fallbacks, CTLFLAG_RD | CTLFLAG_L
 
 /* ---- own mode (ufs_native=4): the GPTs read here, one partition that takes writes ---- */
 
-/*
- * Never written, whatever ufs_native_write= says. The Galaxy S9's: EFS (the IMEI and the radio's
- * calibration: losing it is permanent), SEC_EFS, BOOT, RECOVERY, PARAM -- and with them, as a
- * precaution, the other partitions of a Samsung phone's boot chain and device-unique data. The
- * POCO's: its modem file systems, persist and the boot chain's images. Compared without case; a
- * slot suffix (_a, _b) does not make a name another. Any name with "efs" in it is refused too.
- */
-static const char *const ufs_never_written[] = {
-	"EFS", "SEC_EFS", "CPEFS", "BOOT", "RECOVERY", "PARAM", "UP_PARAM", "BOTA0", "BOTA1", "RADIO", "CP_DEBUG",
-	"PERSISTENT", "STEADY", "KEYSTORAGE", "KEYREFUGE", "DNT", "NAD_REFER", "DQMDBG", "VBMETA", "DTBO", "DTB",
-	"modemst1", "modemst2", "fsg", "fsc", "persist", "modem", "xbl", "xbl_config", "abl", "aop", "tz", "hyp",
-	"devcfg", "keymaster", "cmnlib", "cmnlib64", "qupfw", "uefisecapp", "imagefv", "shrm", "cpucp", "vendor_boot",
-	"init_boot", "vbmeta_system", "frp", "devinfo", "secdata", "logdump",
-};
-
-static bool
-ufs_name_is(const char *name, const char *ref)
-{
-	size_t n = strlen(ref);
-
-	if (strncasecmp(name, ref, n) != 0) {
-		return false;
-	}
-	return name[n] == 0 || (name[n] == '_' && (name[n + 1] == 'a' || name[n + 1] == 'b') && name[n + 2] == 0);
-}
+/* Never written, whatever ufs_native_write= says: ufs_never_written and ufs_name_is(), hakios.ufs_wfilter.h. */
 
 /* why the partition may not take writes; NULL: it may */
 static const char *
@@ -2603,31 +2587,11 @@ nufs_summary_thread(__unused void *arg, __unused wait_result_t wr)
 	}
 }
 
-/* The partitions that are never written, whatever is asked (and ufs_never_written's besides) */
-static const char *const ufs_nufs_protected[] = {
-	"EFS", "SEC_EFS", "CPEFS", "RADIO", "CP_DEBUG", "PERSISTENT", "KEYSTORAGE", "PARAM", "UP_PARAM", "STEADY",
-	"BOTA0", "BOTA1", "BOTA2", "DTB", "DTBO", "BOOT", "RECOVERY", "NAD_REFER", "OMR", "HIDDEN",
-};
-
+/* The partitions that are never written, whatever is asked: ufs_wf_protected() (hakios.ufs_wfilter.h) */
 static bool
 ufs_nufs_is_protected(const char *name)
 {
-	for (unsigned i = 0; i < sizeof(ufs_nufs_protected) / sizeof(ufs_nufs_protected[0]); i++) {
-		if (ufs_name_is(name, ufs_nufs_protected[i])) {
-			return true;
-		}
-	}
-	for (unsigned i = 0; i < sizeof(ufs_never_written) / sizeof(ufs_never_written[0]); i++) {
-		if (ufs_name_is(name, ufs_never_written[i])) {
-			return true;
-		}
-	}
-	for (const char *c = name; *c != 0; c++) {
-		if (strncasecmp(c, "efs", 3) == 0) {
-			return true;
-		}
-	}
-	return false;
+	return ufs_wf_protected(name);
 }
 
 #define NUFS_HEAD_MAX      64u                  /* blocks of a unit's head kept: MBR, header, table */
@@ -3589,28 +3553,27 @@ hakios_ufs_init(void)
 			printf("ufs: the loader offers no partition to write into (ufs_write=1 on its command "
 			    "line too, and a loader that knows about writes)\n");
 		}
-		for (uint32_t i = 0; offered != 0 && i < ufs_parts; i++) {
-			const char *name = (const char *)ufs_page->part[i].name, *why = NULL;
-			bool darwin = strncmp(name, "darwin", 7) == 0;
+		/* the decision is ufs_wf_select()'s (hakios.ufs_wfilter.h): the table copied out of the loader's page once */
+		static struct ufs_wf_part wf[BLOCK_MAX_PARTS];
+		static char wf_names[BLOCK_MAX_PARTS][sizeof(ufs_page->part[0].name) + 1];
 
-			if (!darwin && strncmp(name, UFS_DATA_PART, sizeof(UFS_DATA_PART)) != 0) {
+		for (uint32_t i = 0; i < ufs_parts && i < BLOCK_MAX_PARTS; i++) {
+			memcpy(wf_names[i], (const char *)ufs_page->part[i].name, sizeof(ufs_page->part[0].name));
+			wf_names[i][sizeof(ufs_page->part[0].name)] = 0;
+			wf[i].name = wf_names[i];
+			wf[i].block_size = ufs_page->part[i].block_size;
+			wf[i].blocks = ufs_page->part[i].blocks;
+			wf[i].start_lba = ufs_page->part[i].start_lba;
+			wf[i].unit = ufs_page->part[i].unit;
+			wf[i].flags = ufs_page->part[i].flags;
+		}
+		for (uint32_t i = 0; offered != 0 && i < ufs_parts; i++) {
+			const char *name = wf[i].name, *why;
+			bool darwin = strncmp(name, "darwin", 7) == 0, skip;
+
+			why = ufs_wf_select(wf, ufs_parts, i, offered, ufs_page->write_first, &skip);
+			if (skip) {
 				continue;
-			}
-			if (i != offered - 1) {
-				why = "the loader offers another partition";
-			} else if (ufs_page->write_first != (darwin ? UFS_WRITE_FIRST : 0)) {
-				why = "the loader would write it from another block";
-			} else if (ufs_page->part[i].flags & BLOCK_PART_UNIT) {
-				why = "it is a whole logical unit, not the partition";
-			} else if (ufs_page->part[i].unit != 0) {
-				/* the first unit UEFI lists, which this kernel's own driver reads as LUN 0 and
-				 * has compared with the loader's reads; the device path this firmware gives
-				 * says no logical unit number at all, so part[].lun is 0xff for every unit */
-				why = "it is not on the first logical unit";
-			} else if (ufs_page->part[i].blocks < (darwin ? UFS_DARWIN_MIN : UFS_DATA_PART_MIN)) {
-				why = darwin ? "it is smaller than the layout's 20 GiB" : "it is smaller than 1 GiB";
-			} else if (ufs_page->part[i].block_size != 4096) {
-				why = "its blocks are not 4096 bytes";
 			}
 			if (why != NULL) {
 				printf("ufs: %s: no write will be asked for: %s\n", name, why);
@@ -3618,6 +3581,8 @@ hakios_ufs_init(void)
 			}
 			ufs_write_part = (int)i;
 			ufs_write_first = darwin ? UFS_WRITE_FIRST : 0;
+			ufs_write_boot_blocks = wf[i].blocks;
+			ufs_write_boot_bs = wf[i].block_size;
 		}
 		if (ufs_write_part >= 0) {
 			const char *name = (const char *)ufs_page->part[ufs_write_part].name;
