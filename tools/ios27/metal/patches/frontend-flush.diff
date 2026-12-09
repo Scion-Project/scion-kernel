@@ -82,7 +82,7 @@
 + if(!self.failedLocally)flushSurfaces(_writtenSurfaces,true);
   // Actual GPU completion (or a local refusal that never submitted) is the
   // release point. A retained completed command must not pin every old frame.
-  [_surfaces removeAllObjects];[_writtenSurfaces removeAllObjects];[_resourceOwners removeAllObjects];
+  if(_lazyTextures.count){NSArray *lazy=[_lazyTextures allObjects];[_lazyTextures removeAllObjects];[NBTexture lazySurfacesDone:lazy];}[_surfaces removeAllObjects];[_writtenSurfaces removeAllObjects];[_resourceOwners removeAllObjects];
 @@ -2745,6 +2802,8 @@
   row("J surface cache n=%llu bytes=%llu dup=%llu us=%llu max=%llu",(unsigned long long)gTimeSurfaceFlush.count.load(),
    (unsigned long long)gSurfaceFlushBytes.load(),(unsigned long long)gSurfaceFlushDuplicates.load(),
