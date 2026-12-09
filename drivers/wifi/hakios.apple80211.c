@@ -182,6 +182,25 @@ snr_of(int rssi)
 	return (int16_t)(rssi > HAKIOS_STAND_IN_NOISE ? rssi - HAKIOS_STAND_IN_NOISE : 0);
 }
 
+/*
+ * wifi_noise=1 (9 December 2026; off, 0, by default until a phone has run it): the noise and SNR above are told to wifid
+ * (CURRENT_NETWORK and scan results, the link event, NOISE (17), and the RSSI event with its per-core RSSI and without the
+ * 16.5 rate fields). Without it everything is as before: no noise in CURRENT_NETWORK or the link event, NOISE refused,
+ * the RSSI event as it was.
+ */
+static bool
+noise_told(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		uint32_t value = 0;
+
+		on = PE_parse_boot_argn("wifi_noise", &value, sizeof(value)) && value != 0 ? 1 : 0;
+	}
+	return on == 1;
+}
+
 /* the link event's data (at least 32 bytes, or the framework drops the event) */
 struct apple80211_link_changed {
 	uint8_t down, unused_0[3];
@@ -302,9 +321,11 @@ give_network(const struct apple80211req *request, const struct hakios_sta_bss *b
 	result->version = 1;
 	channel_fill(&result->channel, bss->frequency, 0);
 	result->rssi = bss->rssi;
-	result->noise_known = 1;
-	result->noise = HAKIOS_STAND_IN_NOISE;
-	result->snr = snr_of(bss->rssi);
+	if (noise_told()) {
+		result->noise_known = 1;
+		result->noise = HAKIOS_STAND_IN_NOISE;
+		result->snr = snr_of(bss->rssi);
+	}
 	result->beacon_interval = bss->beacon_interval;
 	result->capability = bss->capability;
 	memcpy(result->bssid, bss->bssid, sizeof(result->bssid));
@@ -528,7 +549,7 @@ get(struct apple80211req *request)
 		} answer = { .version = 1, .radios = 1, .each = { HAKIOS_STAND_IN_NOISE }, .all = HAKIOS_STAND_IN_NOISE,
 			     .each_ext = { HAKIOS_STAND_IN_NOISE }, .all_ext = HAKIOS_STAND_IN_NOISE };
 
-		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+		error = !noise_told() ? EOPNOTSUPP : state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
 		break;
 	}
 	case 103:                               /* all of it, as a scan's result */
@@ -754,7 +775,7 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		if (state != NULL) {
 			hakios_sta_state(state);
 			link.rssi = status == 1 ? state->bss.rssi : 0;
-			if (status == 1) {
+			if (status == 1 && noise_told()) {
 				link.noise = (uint16_t)(int16_t)HAKIOS_STAND_IN_NOISE;
 				link.snr = (uint16_t)snr_of(state->bss.rssi);
 			}
@@ -786,6 +807,20 @@ hakios_apple80211_quality(const struct hakios_sta_quality *quality)
 		                                 .has_per_core = 1, .per_core = { (uint8_t)(int8_t)quality->rssi, 0x80 },
 		                                 .has_snr = 1, .snr = snr_of(quality->rssi),
 		                                 .has_noise = 1, .noise = HAKIOS_STAND_IN_NOISE };
+
+	if (!noise_told()) {
+		/* (wifi_noise=0, the default: the event as before 9 December) */
+		bzero(&event, sizeof(event));
+		event.has_rssi = 1;
+		event.rssi = quality->rssi;
+		event.has_snr = 1;
+		event.snr = (int16_t)(quality->rssi - HAKIOS_STAND_IN_NOISE);
+		event.has_noise = 1;
+		event.noise = HAKIOS_STAND_IN_NOISE;
+		event.tx_rate = quality->tx_rate;
+		event.tx_fallback_rate = quality->tx_rate;
+		event.rx_rate = quality->rx_rate;
+	}
 
 	/* (the first few, then now and then) */
 	if (said < 40 || said % 60 == 0) {
