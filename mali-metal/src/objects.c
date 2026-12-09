@@ -15,6 +15,7 @@
 #if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #endif
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -141,6 +142,20 @@ struct mmd_event_op {
    uint64_t value;
    unsigned at;
    bool signal;
+   unsigned seq; /* the command buffer's order of event and blit operations */
+};
+
+/* A blit, recorded with the pass boundary it sits at (`at`: after pass at - 1, before pass at) and run there by the
+ * completion thread on the CPU (see the blit encoder below). */
+enum mmd_blit_kind { MMD_BLIT_COPY_BUFFER, MMD_BLIT_FILL, MMD_BLIT_COPY_TEXTURE, MMD_BLIT_BUFFER_TO_TEXTURE,
+                     MMD_BLIT_TEXTURE_TO_BUFFER, MMD_BLIT_MIPMAPS };
+struct mmd_blit_op {
+   enum mmd_blit_kind kind;
+   unsigned at, seq;
+   NmbBuffer *sb, *db;
+   NmbTexture *st, *dt;
+   uint64_t so, dof, size, bpr, sl, dl, sx, sy, dx, dy, w, h;
+   uint8_t value;
 };
 #define MMD_MAX_EVENT_OPS 8
 
@@ -161,6 +176,8 @@ struct NmbCommandBuffer {
    unsigned nr_on_scheduled;
    struct mmd_event_op event_ops[MMD_MAX_EVENT_OPS];
    unsigned nr_event_ops;
+   struct mmd_blit_op *blits;
+   unsigned nr_blits, cap_blits, seq;
    uint64_t ticket;
    bool scheduled;
    double gpu_start, gpu_end; /* seconds, CLOCK_MONOTONIC: the first submit and the last wait */
@@ -176,7 +193,7 @@ struct NmbCommandBuffer {
 #define MMD_MAX_VB 31
 struct NmbEncoder {
    NmbCommandBuffer *cb;
-   struct mm_pass *pass;
+   struct mm_pass *pass; /* NULL: a blit encoder */
    NmbRenderPipeline *pipeline;
    uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
    /* Metal's buffer argument tables, [0] vertex [1] fragment: the buffer (for setBuffer offsets) and what the draw
@@ -190,6 +207,14 @@ struct NmbEncoder {
    uint32_t scissor[4];
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
    bool scissor_empty;                      /* setScissorRect: of width or height 0: draws are skipped */
+   /* State that only acts on a depth/stencil attachment (none can be made yet: such a pass refuses at
+    * render_encoder_new), or that no pipeline reads (a blend constant needs a blend shader, refused at the pipeline):
+    * recorded, so the calls are not refusals, and so the draw can use them the day the attachment exists. */
+   struct mmt_depth_stencil_state ds;
+   bool ds_set;
+   uint32_t stencil_ref[2]; /* front, back */
+   float depth_bias[3];     /* bias, slope scale, clamp */
+   float blend_color[4];
 };
 
 static void
@@ -1372,6 +1397,7 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
    for (unsigned i = 0; i < cb->nr_passes; i++)
       mm_pass_destroy(cb->passes[i].pass);
    free(cb->passes);
+   free(cb->blits);
    pthread_mutex_destroy(&cb->lock);
    pthread_cond_destroy(&cb->done);
    free(cb);
@@ -1481,12 +1507,25 @@ mo_now(void)
 
 static void mo_event_set(NmbEvent *ev, uint64_t value);
 
-/* The event ops recorded at pass boundary `at` (before pass `at`, after pass `at` - 1), in the order recorded. */
-static void
+static bool mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op);
+
+/* What was recorded at pass boundary `at` (before pass `at`, after pass `at` - 1): event signals and waits and blits,
+ * in the order recorded. False when a blit failed (its error is the command buffer's). */
+static bool
 mo_event_ops(NmbCommandBuffer *cb, unsigned at)
 {
-   for (unsigned i = 0; i < cb->nr_event_ops; i++) {
-      const struct mmd_event_op *op = &cb->event_ops[i];
+   unsigned i = 0, j = 0;
+   while (i < cb->nr_event_ops || j < cb->nr_blits) {
+      const bool ev = j == cb->nr_blits || (i < cb->nr_event_ops && cb->event_ops[i].seq < cb->blits[j].seq);
+      if (!ev) {
+         const struct mmd_blit_op *b = &cb->blits[j++];
+         if (b->at == at && !mo_blit_run(cb->queue->device, b)) {
+            snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
+            return false;
+         }
+         continue;
+      }
+      const struct mmd_event_op *op = &cb->event_ops[i++];
       if (op->at != at)
          continue;
       if (op->signal) {
@@ -1498,6 +1537,7 @@ mo_event_ops(NmbCommandBuffer *cb, unsigned at)
          pthread_mutex_unlock(&op->event->lock);
       }
    }
+   return true;
 }
 
 static void *
@@ -1523,7 +1563,10 @@ mo_complete(void *arg)
 
    cb->gpu_start = mo_now();
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
-      mo_event_ops(cb, i);
+      if (!mo_event_ops(cb, i)) {
+         status = 5;
+         break;
+      }
       uint64_t seqno = 0;
       if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
          mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
@@ -1547,8 +1590,8 @@ mo_complete(void *arg)
          status = 5;
       }
    }
-   if (status == 4)
-      mo_event_ops(cb, cb->nr_passes); /* what was recorded after the last pass */
+   if (status == 4 && !mo_event_ops(cb, cb->nr_passes)) /* what was recorded after the last pass */
+      status = 5;
    cb->gpu_end = mo_now();
    pthread_mutex_lock(&cb->lock);
    cb->status = status;
@@ -1662,7 +1705,7 @@ mo_event_op(NmbCommandBuffer *cb, NmbEvent *ev, uint64_t value, bool signal)
                  signal ? "signal" : "wait", cb->nr_event_ops == MMD_MAX_EVENT_OPS ? "past eight" : "here");
       return false;
    }
-   cb->event_ops[cb->nr_event_ops++] = (struct mmd_event_op){ev, value, cb->nr_passes, signal};
+   cb->event_ops[cb->nr_event_ops++] = (struct mmd_event_op){ev, value, cb->nr_passes, signal, cb->seq++};
    return true;
 }
 
@@ -1906,7 +1949,8 @@ mmd_encoder_discard(NmbEncoder *e)
 {
    if (!e)
       return;
-   mm_pass_destroy(e->pass);
+   if (e->pass)
+      mm_pass_destroy(e->pass);
    e->cb->open = NULL;
    mo_encoder_free(e);
 }
@@ -1915,6 +1959,11 @@ bool
 mmd_encoder_end(NmbEncoder *e)
 {
    NmbCommandBuffer *cb = e->cb;
+   if (!e->pass) { /* a blit encoder: its operations are already in the command buffer */
+      cb->open = NULL;
+      mo_encoder_free(e);
+      return true;
+   }
    struct mmd_pass rec = {.pass = e->pass};
    if (!mm_pass_end(e->pass, &rec.vtc_jc, &rec.frag_jc)) {
       mmd_encoder_discard(e);
@@ -2059,6 +2108,124 @@ mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
    if (!e->scissor_empty)
       for (unsigned i = 0; i < 4; i++)
          e->scissor[i] = (uint32_t)rect[i];
+   return true;
+}
+
+/* ---- depth / stencil state, and the render state that needs no hardware yet ------------------------------ */
+
+struct NmbDepthStencil {
+   struct mmt_depth_stencil_state st;
+};
+
+/* A side's stencil is off when it is Metal's default (nil): compare Always, every operation Keep. */
+static bool
+mo_stencil_enabled(const struct NmbStencil *s)
+{
+   return !(s->compare == 7 && s->failure == 0 && s->depth_failure == 0 && s->pass == 0);
+}
+
+/* newDepthStencilStateWithDescriptor:, through mali-metal/tables (checked against Mesa's Panfrost depth/stencil
+ * packing). Values outside Metal's enums refuse by name. */
+NmbDepthStencil *
+mmd_depth_stencil_new(NmbDevice *d, const struct NmbDepthStencilDescriptor *desc)
+{
+   (void)d;
+   const struct NmbStencil *f = &desc->front, *b = &desc->back;
+   struct mmt_depth_stencil_state st;
+   bool ok = desc->compare <= 7 && desc->write <= 1;
+   const uint64_t v[] = {f->compare, f->failure, f->depth_failure, f->pass, b->compare, b->failure, b->depth_failure, b->pass};
+   for (unsigned i = 0; i < 8; i++)
+      ok = ok && v[i] <= 7;
+   ok = ok && mmt_depth_stencil_translate((uint32_t)desc->compare, desc->write != 0, mo_stencil_enabled(f),
+                                          (uint32_t)f->compare, (uint32_t)f->failure, (uint32_t)f->depth_failure,
+                                          (uint32_t)f->pass, (uint8_t)f->read_mask, (uint8_t)f->write_mask,
+                                          mo_stencil_enabled(b), (uint32_t)b->compare, (uint32_t)b->failure,
+                                          (uint32_t)b->depth_failure, (uint32_t)b->pass, (uint8_t)b->read_mask,
+                                          (uint8_t)b->write_mask, 0, 0, 0, false, false, 0 /* clip */, &st);
+   if (!ok) {
+      MMD_REFUSE("mali-metal: not supported: a depth/stencil state outside Metal's values (compare %llu, write %llu, "
+                 "stencil front %llu/%llu/%llu/%llu, back %llu/%llu/%llu/%llu)",
+                 (unsigned long long)desc->compare, (unsigned long long)desc->write, (unsigned long long)f->compare,
+                 (unsigned long long)f->failure, (unsigned long long)f->depth_failure, (unsigned long long)f->pass,
+                 (unsigned long long)b->compare, (unsigned long long)b->failure, (unsigned long long)b->depth_failure,
+                 (unsigned long long)b->pass);
+      return NULL;
+   }
+   NmbDepthStencil *ds = calloc(1, sizeof(*ds));
+   if (ds)
+      ds->st = st;
+   return ds;
+}
+
+void
+mmd_depth_stencil_release(NmbDepthStencil *ds)
+{
+   free(ds);
+}
+
+/* setDepthStencilState: (nil: the default, no test, no writes). Metal applies it only with a depth or stencil
+ * attachment; a pass with one refuses at render_encoder_new until mali-metal draws into one, so here it is recorded. */
+bool
+mmd_render_set_depth_stencil(NmbEncoder *e, NmbDepthStencil *ds)
+{
+   e->ds_set = ds != NULL;
+   if (ds)
+      e->ds = ds->st;
+   else
+      memset(&e->ds, 0, sizeof(e->ds));
+   return true;
+}
+
+bool
+mmd_render_set_stencil_reference(NmbEncoder *e, uint32_t front, uint32_t back)
+{
+   e->stencil_ref[0] = front & 0xff;
+   e->stencil_ref[1] = back & 0xff;
+   return true;
+}
+
+/* setDepthBias:slopeScale:clamp: acts on depth only: recorded, as the depth/stencil state. */
+bool
+mmd_render_set_depth_bias(NmbEncoder *e, float bias, float slope_scale, float clamp)
+{
+   e->depth_bias[0] = bias;
+   e->depth_bias[1] = slope_scale;
+   e->depth_bias[2] = clamp;
+   return true;
+}
+
+/* setBlendColorRed:green:blue:alpha:. Only a pipeline with a constant blend factor reads it, and such a pipeline
+ * refuses at render_pipeline_new (on Bifrost v6 it needs a blend shader), so recording it is exact. */
+bool
+mmd_render_set_blend_color(NmbEncoder *e, const float color[4])
+{
+   memcpy(e->blend_color, color, sizeof(e->blend_color));
+   return true;
+}
+
+/* The private setLineWidth:. Lines draw one pixel wide; 1 is accepted, any other width refuses by name. */
+bool
+mmd_render_set_line_width(NmbEncoder *e, float width)
+{
+   (void)e;
+   if (width != 1.0f) {
+      MMD_REFUSE("mali-metal: not supported: line width %g (lines are drawn 1 pixel wide)", (double)width);
+      return false;
+   }
+   return true;
+}
+
+/* setVisibilityResultMode:offset:. Disabled (0) is what a pass without a visibility buffer has; Boolean and
+ * Counting need the G72's occlusion counters and a resolve, not written: refused by name. */
+bool
+mmd_render_set_visibility_mode(NmbEncoder *e, uint64_t mode, uint64_t offset)
+{
+   (void)e;
+   if (mode != 0) {
+      MMD_REFUSE("mali-metal: not supported: visibility result mode %llu (offset %llu): occlusion queries",
+                 (unsigned long long)mode, (unsigned long long)offset);
+      return false;
+   }
    return true;
 }
 
@@ -2228,5 +2395,354 @@ mmd_encoder_wait_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
       MMD_REFUSE("mali-metal: waitForFence: without an encoder or a fence");
       return false;
    }
+   return true;
+}
+
+/* ---- blit encoder ------------------------------------------------------------------------------------------ */
+
+/* Every blit runs on the CPU, on the command buffer's completion thread, at its place between the passes: after
+ * each earlier pass of the command buffer has been waited for, before any later one is submitted. That makes it
+ * exact on this tile-based GPU: a pass's colour reaches memory only when its fragment job completes, which the wait
+ * already waits for, and nothing of a later pass is in flight. Imported memory (IOSurfaces, no-copy buffers:
+ * cacheable pages the Mali does not snoop) is cleaned and invalidated around the copy, as around a pass.
+ * The cost is the copy's: memcpy speed for buffers and rows, a box filter per level for mipmaps. That is cheap for
+ * the small uploads and levels CoreAnimation blits, and about a millisecond for a full-screen texture; a GPU copy
+ * pass is the later step if the phone shows big ones. Textures are 2D, slice 0, as everything else here. */
+
+NmbEncoder *
+mmd_blit_encoder_new(NmbCommandBuffer *cb)
+{
+   if (cb->committed || cb->open) {
+      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      return NULL;
+   }
+   NmbEncoder *e = calloc(1, sizeof(*e));
+   if (!e) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   e->cb = cb;
+   cb->open = e;
+   return e;
+}
+
+static bool
+mo_blit_add(NmbEncoder *e, const char *call, struct mmd_blit_op op)
+{
+   NmbCommandBuffer *cb = e ? e->cb : NULL;
+   if (!e || e->pass || cb->open != e) {
+      MO_REFUSE(call, "mali-metal: a blit outside an open blit encoder");
+      return false;
+   }
+   if (cb->nr_blits == cb->cap_blits) {
+      const unsigned cap = cb->cap_blits ? cb->cap_blits * 2 : 8;
+      struct mmd_blit_op *n = realloc(cb->blits, cap * sizeof(*n));
+      if (!n) {
+         MO_REFUSE(call, "mali-metal: out of memory");
+         return false;
+      }
+      cb->blits = n;
+      cb->cap_blits = cap;
+   }
+   op.at = cb->nr_passes;
+   op.seq = cb->seq++;
+   cb->blits[cb->nr_blits++] = op;
+   return true;
+}
+
+static uint8_t *
+mo_buffer_cpu(const NmbBuffer *b)
+{
+   return b ? b->bo.cpu : NULL;
+}
+
+/* A level's place: its size, its offset from mo_texture_cpu() and its row pitch (one-level textures over a buffer or
+ * an IOSurface: the pitch they were made with). */
+static bool
+mo_texture_level(const NmbTexture *t, uint64_t level, uint32_t *w, uint32_t *h, uint64_t *offset, uint32_t *pitch)
+{
+   if (!t || level >= t->desc.levels || !t->image)
+      return false;
+   mm_image_level(t->image, (unsigned)level, w, h, offset, pitch);
+   if (!t->of && t->desc.levels == 1) {
+      *offset = 0;
+      *pitch = (uint32_t)t->row_pitch;
+   }
+   return true;
+}
+
+/* A region [x, x + w) x [y, y + h) of slice 0 of a level, origin z 0, depth 1 */
+static bool
+mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t level, const uint64_t origin[3],
+               const uint64_t size[3])
+{
+   uint32_t lw = 0, lh = 0, pitch;
+   uint64_t off;
+   if (!t || !mo_bytes_per_pixel(t->desc.format) || !mo_texture_cpu(t)) {
+      MO_REFUSE(call, "mali-metal: not supported: a blit with a texture that is memoryless or of format %llu",
+                t ? (unsigned long long)t->desc.format : 0ull);
+      return false;
+   }
+   if (slice || origin[2] || size[2] != 1) {
+      MO_REFUSE(call, "mali-metal: not supported: a blit of slice %llu, z %llu, depth %llu (2D textures: slice 0)",
+                (unsigned long long)slice, (unsigned long long)origin[2], (unsigned long long)size[2]);
+      return false;
+   }
+   if (!mo_texture_level(t, level, &lw, &lh, &off, &pitch) || origin[0] > lw || size[0] > lw - origin[0] ||
+       origin[1] > lh || size[1] > lh - origin[1]) {
+      MO_REFUSE(call, "mali-metal: a blit region outside level %llu of the texture", (unsigned long long)level);
+      return false;
+   }
+   return true;
+}
+
+static bool
+mo_blit_buffer_range(const char *call, const NmbBuffer *b, uint64_t offset, uint64_t size)
+{
+   if (!mo_buffer_cpu(b) || offset > b->length || size > b->length - offset) {
+      MO_REFUSE(call, "mali-metal: a blit range [%llu, +%llu) outside its buffer", (unsigned long long)offset,
+                (unsigned long long)size);
+      return false;
+   }
+   return true;
+}
+
+bool
+mmd_blit_copy_buffer(NmbEncoder *e, NmbBuffer *source, uint64_t source_offset, NmbBuffer *destination,
+                     uint64_t destination_offset, uint64_t size)
+{
+   if (!mo_blit_buffer_range("blit_copy_buffer", source, source_offset, size) ||
+       !mo_blit_buffer_range("blit_copy_buffer", destination, destination_offset, size))
+      return false;
+   return mo_blit_add(e, "blit_copy_buffer", (struct mmd_blit_op){.kind = MMD_BLIT_COPY_BUFFER, .sb = source,
+                      .db = destination, .so = source_offset, .dof = destination_offset, .size = size});
+}
+
+bool
+mmd_blit_fill_buffer(NmbEncoder *e, NmbBuffer *b, uint64_t start, uint64_t end, uint8_t value)
+{
+   if (end < start || !mo_blit_buffer_range("blit_fill_buffer", b, start, end - start))
+      return false;
+   return mo_blit_add(e, "blit_fill_buffer", (struct mmd_blit_op){.kind = MMD_BLIT_FILL, .db = b, .dof = start,
+                      .size = end - start, .value = value});
+}
+
+bool
+mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, uint64_t source_level,
+                      const uint64_t source_origin[3], const uint64_t size[3], NmbTexture *destination,
+                      uint64_t destination_slice, uint64_t destination_level, const uint64_t destination_origin[3])
+{
+   const char *call = "blit_copy_texture";
+   if (!mo_blit_region(call, source, source_slice, source_level, source_origin, size) ||
+       !mo_blit_region(call, destination, destination_slice, destination_level, destination_origin, size))
+      return false;
+   if (mo_bytes_per_pixel(source->desc.format) != mo_bytes_per_pixel(destination->desc.format)) {
+      MO_REFUSE(call, "mali-metal: a texture copy between formats %llu and %llu of other sizes",
+                (unsigned long long)source->desc.format, (unsigned long long)destination->desc.format);
+      return false;
+   }
+   return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_COPY_TEXTURE, .st = source, .dt = destination,
+                      .sl = source_level, .dl = destination_level, .sx = source_origin[0], .sy = source_origin[1],
+                      .dx = destination_origin[0], .dy = destination_origin[1], .w = size[0], .h = size[1]});
+}
+
+bool
+mmd_blit_buffer_to_texture(NmbEncoder *e, NmbBuffer *source, uint64_t offset, uint64_t bytes_per_row,
+                           uint64_t bytes_per_image, const uint64_t size[3], NmbTexture *destination, uint64_t slice,
+                           uint64_t level, const uint64_t origin[3])
+{
+   (void)bytes_per_image;
+   const char *call = "blit_buffer_to_texture";
+   if (!mo_blit_region(call, destination, slice, level, origin, size))
+      return false;
+   const uint64_t row = size[0] * mo_bytes_per_pixel(destination->desc.format);
+   if (bytes_per_row < row ||
+       !mo_blit_buffer_range(call, source, offset, size[1] ? bytes_per_row * (size[1] - 1) + row : 0))
+      return false;
+   return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_BUFFER_TO_TEXTURE, .sb = source, .dt = destination,
+                      .so = offset, .bpr = bytes_per_row, .dl = level, .dx = origin[0], .dy = origin[1],
+                      .w = size[0], .h = size[1]});
+}
+
+bool
+mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, uint64_t level, const uint64_t origin[3],
+                           const uint64_t size[3], NmbBuffer *destination, uint64_t offset, uint64_t bytes_per_row,
+                           uint64_t bytes_per_image)
+{
+   (void)bytes_per_image;
+   const char *call = "blit_texture_to_buffer";
+   if (!mo_blit_region(call, source, slice, level, origin, size))
+      return false;
+   const uint64_t row = size[0] * mo_bytes_per_pixel(source->desc.format);
+   if (bytes_per_row < row ||
+       !mo_blit_buffer_range(call, destination, offset, size[1] ? bytes_per_row * (size[1] - 1) + row : 0))
+      return false;
+   return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_TEXTURE_TO_BUFFER, .st = source, .db = destination,
+                      .dof = offset, .bpr = bytes_per_row, .sl = level, .sx = origin[0], .sy = origin[1],
+                      .w = size[0], .h = size[1]});
+}
+
+/* The formats generateMipmapsForTexture: filters here: every channel an 8-bit normalized one (unorm, or sRGB, which
+ * is averaged in linear light, as the GPU's own filtering of it is). */
+static bool
+mo_mipmap_format(uint64_t format, unsigned *channels, bool *srgb)
+{
+   struct mmt_pixel_format_info fi;
+   if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || fi.block_w != 1 ||
+       fi.planes != 1 || fi.depth_stencil || fi.held_as_rgba16f || !fi.linear_filter)
+      return false;
+   switch (format) {
+   case 10: case 11:                          /* R8Unorm, R8Unorm_sRGB */
+      *channels = 1; break;
+   case 30: case 31:                          /* RG8Unorm, RG8Unorm_sRGB */
+      *channels = 2; break;
+   case 70: case 71: case 80: case 81:        /* RGBA8Unorm(_sRGB), BGRA8Unorm(_sRGB) */
+      *channels = 4; break;
+   default:
+      return false;
+   }
+   *srgb = fi.srgb;
+   return fi.bytes_per_block == *channels;
+}
+
+bool
+mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
+{
+   unsigned channels;
+   bool srgb;
+   if (!t || !mo_texture_cpu(t) || !mo_mipmap_format(t->desc.format, &channels, &srgb)) {
+      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of format %llu (8-bit "
+                "normalized formats: R8, RG8, RGBA8, BGRA8, unorm or sRGB)", t ? (unsigned long long)t->desc.format : 0ull);
+      return false;
+   }
+   return mo_blit_add(e, "blit_generate_mipmaps", (struct mmd_blit_op){.kind = MMD_BLIT_MIPMAPS, .dt = t});
+}
+
+static float mo_srgb_lut[256];
+static pthread_once_t mo_srgb_once = PTHREAD_ONCE_INIT;
+
+static void
+mo_srgb_init(void)
+{
+   for (unsigned i = 0; i < 256; i++) {
+      const float c = (float)i / 255.0f;
+      mo_srgb_lut[i] = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+   }
+}
+
+static uint8_t
+mo_srgb_encode(float l)
+{
+   const float c = l <= 0.0031308f ? l * 12.92f : 1.055f * powf(l, 1.0f / 2.4f) - 0.055f;
+   const float v = c * 255.0f + 0.5f;
+   return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)v;
+}
+
+/* Level l + 1 from level l: the mean of each 2x2 block (a 1-texel edge, where a size is odd or 1, is clamped). */
+static void
+mo_mipmap_level(uint8_t *base, const NmbTexture *t, unsigned level, unsigned channels, bool srgb)
+{
+   uint32_t sw, sh, dw, dh, sp, dp;
+   uint64_t so, dof;
+   mo_texture_level(t, level, &sw, &sh, &so, &sp);
+   mo_texture_level(t, level + 1, &dw, &dh, &dof, &dp);
+   for (uint32_t y = 0; y < dh; y++) {
+      const uint32_t y0 = y * 2 < sh ? y * 2 : sh - 1, y1 = y * 2 + 1 < sh ? y * 2 + 1 : y0;
+      const uint8_t *r0 = base + so + (uint64_t)y0 * sp, *r1 = base + so + (uint64_t)y1 * sp;
+      uint8_t *d = base + dof + (uint64_t)y * dp;
+      for (uint32_t x = 0; x < dw; x++) {
+         const uint32_t x0 = x * 2 < sw ? x * 2 : sw - 1, x1 = x * 2 + 1 < sw ? x * 2 + 1 : x0;
+         for (unsigned c = 0; c < channels; c++) {
+            const uint8_t a = r0[x0 * channels + c], b = r0[x1 * channels + c], p = r1[x0 * channels + c],
+                          q = r1[x1 * channels + c];
+            /* alpha (the 4th channel) is linear in sRGB formats */
+            if (srgb && !(channels == 4 && c == 3))
+               d[x * channels + c] = mo_srgb_encode(
+                  (mo_srgb_lut[a] + mo_srgb_lut[b] + mo_srgb_lut[p] + mo_srgb_lut[q]) * 0.25f);
+            else
+               d[x * channels + c] = (uint8_t)((a + b + p + q + 2) >> 2);
+         }
+      }
+   }
+}
+
+/* What the processors wrote or are about to read of imported memory: cleaned and invalidated (the pages are
+ * cacheable and the Mali does not snoop them). Memory mali-metal allocated needs nothing. */
+static void
+mo_blit_sync(NmbDevice *d, const struct mm_bo *bo)
+{
+   struct mm_gpu *gpu = d->gpu;
+   if (!bo || !bo->imported || !gpu->sync_by_caller || !gpu->ops->sync)
+      return;
+   const struct mm_range r = {.gpu = bo->gpu, .size = bo->size, .written = true};
+   gpu->ops->sync(gpu->impl, &r, 1);
+}
+
+static const struct mm_bo *
+mo_texture_bo(const NmbTexture *t)
+{
+   if (!t)
+      return NULL;
+   if (t->of)
+      return mo_texture_bo(t->of);
+   return t->on ? &t->on->bo : &t->bo;
+}
+
+static bool
+mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
+{
+   const struct mm_bo *in[2] = {op->sb ? &op->sb->bo : NULL, mo_texture_bo(op->st)};
+   const struct mm_bo *out[2] = {op->db ? &op->db->bo : NULL, mo_texture_bo(op->dt)};
+   for (unsigned i = 0; i < 2; i++) {
+      mo_blit_sync(d, in[i]);
+      mo_blit_sync(d, out[i]);
+   }
+   uint32_t w, h, sp = 0, dp = 0;
+   uint64_t so = 0, dof = 0;
+   const uint8_t *src = NULL;
+   uint8_t *dst = NULL;
+   uint64_t bpp = 0;
+   switch (op->kind) {
+   case MMD_BLIT_COPY_BUFFER:
+      memmove(mo_buffer_cpu(op->db) + op->dof, mo_buffer_cpu(op->sb) + op->so, op->size);
+      break;
+   case MMD_BLIT_FILL:
+      memset(mo_buffer_cpu(op->db) + op->dof, op->value, op->size);
+      break;
+   case MMD_BLIT_COPY_TEXTURE:
+   case MMD_BLIT_BUFFER_TO_TEXTURE:
+   case MMD_BLIT_TEXTURE_TO_BUFFER:
+      if (op->st) {
+         mo_texture_level(op->st, op->sl, &w, &h, &so, &sp);
+         src = mo_texture_cpu(op->st) + so + op->sy * sp;
+         bpp = mo_bytes_per_pixel(op->st->desc.format);
+         src += op->sx * bpp;
+      } else {
+         src = mo_buffer_cpu(op->sb) + op->so;
+         sp = 0;
+      }
+      if (op->dt) {
+         mo_texture_level(op->dt, op->dl, &w, &h, &dof, &dp);
+         dst = mo_texture_cpu(op->dt) + dof + op->dy * dp;
+         bpp = mo_bytes_per_pixel(op->dt->desc.format);
+         dst += op->dx * bpp;
+      } else {
+         dst = mo_buffer_cpu(op->db) + op->dof;
+      }
+      for (uint64_t r = 0; r < op->h; r++)
+         memmove(dst + r * (op->dt ? dp : op->bpr), src + r * (op->st ? sp : op->bpr), op->w * bpp);
+      break;
+   case MMD_BLIT_MIPMAPS: {
+      unsigned channels;
+      bool srgb;
+      mo_mipmap_format(op->dt->desc.format, &channels, &srgb);
+      pthread_once(&mo_srgb_once, mo_srgb_init);
+      for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++)
+         mo_mipmap_level(mo_texture_cpu(op->dt), op->dt, l, channels, srgb);
+      break;
+   }
+   }
+   for (unsigned i = 0; i < 2; i++)
+      mo_blit_sync(d, out[i]);
    return true;
 }

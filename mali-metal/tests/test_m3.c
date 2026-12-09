@@ -327,7 +327,19 @@ test_scissor_and_slots(void)
    pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
    pass->width = pass->height = 64;
    struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
-   for (unsigned round = 0; round < 2 && rp; round++) {
+   mm_set_refusal_hook(m3_on_refusal);
+   struct NmbDepthStencilDescriptor dsd = {.compare = 7, .write = 0}, dsl = {.compare = 1, .write = 1};
+   dsd.front = dsd.back = (struct NmbStencil){7, 0, 0, 0, 0xff, 0xff};
+   dsl.front = (struct NmbStencil){3, 0, 1, 2, 0xff, 0x0f};
+   dsl.back = dsd.front;
+   NmbDepthStencil *ds_default = mmd_depth_stencil_new(dev, &dsd), *ds_less = mmd_depth_stencil_new(dev, &dsl);
+   CHECK(ds_default && ds_less, "depth/stencil states (none, and Less with a stencil replace): %s", mmd_last_error());
+   struct NmbDepthStencilDescriptor bad = dsl;
+   bad.front.pass = 8;
+   m3_refusal.calls = 0;
+   CHECK(!mmd_depth_stencil_new(dev, &bad) && m3_refusal.calls == 1 && !strcmp(m3_refusal.call, "depth_stencil_new"),
+         "a stencil operation outside Metal's refuses by name (%s)", m3_refusal.call);
+   for (unsigned round = 0; round < 3 && rp; round++) {
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       NmbEncoder *enc = mmd_render_encoder_new(cb, pass);
       const uint64_t empty[4] = {8, 8, 0, 16}, real[4] = {0, 0, 32, 32};
@@ -335,7 +347,23 @@ test_scissor_and_slots(void)
             "encoder: %s", mmd_last_error());
       CHECK(mmd_render_set_scissor(enc, empty), "an empty scissor is taken: %s", mmd_last_error());
       CHECK(mmd_render_draw(enc, 4, 0, 4, 1, 0), "a draw inside an empty scissor: %s", mmd_last_error());
-      if (round == 1) {
+      if (round == 2) {
+         /* state that acts only on a depth/stencil attachment or a constant blend factor: taken, the draw unchanged */
+         const float bc[4] = {0.25f, 0.5f, 0.75f, 1};
+         CHECK(mmd_render_set_depth_stencil(enc, ds_less) && mmd_render_set_stencil_reference(enc, 0x80, 1) &&
+                  mmd_render_set_depth_bias(enc, 1, 2, 0) && mmd_render_set_blend_color(enc, bc) &&
+                  mmd_render_set_line_width(enc, 1) && mmd_render_set_visibility_mode(enc, 0, 0) &&
+                  mmd_render_set_depth_stencil(enc, NULL) && mmd_render_set_depth_stencil(enc, ds_default),
+               "depth/stencil, stencil reference, depth bias, blend colour, line width 1, visibility off: %s",
+               mmd_last_error());
+         m3_refusal.calls = 0;
+         CHECK(!mmd_render_set_line_width(enc, 2) && m3_refusal.calls == 1 && !strcmp(m3_refusal.call, "render_set_line_width"),
+               "line width 2 refuses by name (%s)", m3_refusal.call);
+         CHECK(!mmd_render_set_visibility_mode(enc, 1, 0) && m3_refusal.calls == 2 &&
+                  !strcmp(m3_refusal.call, "render_set_visibility_mode"),
+               "visibility Boolean refuses by name (%s)", m3_refusal.call);
+      }
+      if (round >= 1) {
          CHECK(mmd_render_set_scissor(enc, real), "a scissor again: %s", mmd_last_error());
          CHECK(mmd_render_draw(enc, 4, 0, 4, 1, 0), "a draw: %s", mmd_last_error());
       }
@@ -348,15 +376,18 @@ test_scissor_and_slots(void)
       const unsigned k = f ? f->nr_submits : 0;
       CHECK(k == round + 1 && (round == 0 ? f->submits[k - 1].vtc_jc == 0 : f->submits[k - 1].vtc_jc != 0),
             "round %u: the empty scissor's draw is skipped, the next one drawn", round);
-      if (round == 1 && k == 2) {
+      if (round >= 1 && k == round + 1) {
          char *text = NULL;
-         CHECK(mm_test_decode(f, f->submits[1].vtc_jc, &text), "pandecode after an empty scissor:\n%s", text);
+         CHECK(mm_test_decode(f, f->submits[round].vtc_jc, &text), "pandecode, round %u:\n%s", round, text);
          free(text);
       }
       mmd_command_buffer_release(cb);
    }
    free(pass);
    free(rpd);
+   mmd_depth_stencil_release(ds_default);
+   mmd_depth_stencil_release(ds_less);
+   mm_set_refusal_hook(NULL);
    mmd_queue_release(q);
    mmd_render_pipeline_release(rp);
    mmd_function_release(vs);
@@ -368,10 +399,275 @@ test_scissor_and_slots(void)
    mmd_device_release(dev);
 }
 
+
+/* ---- blits: CPU operations at their place between the passes ---------------------------------------------------- */
+
+static const struct mm_gpu_ops *blit_orig_ops;
+static struct mm_gpu_ops blit_ops;
+static const uint8_t *blit_watch;
+static uint8_t blit_seen[8][2];
+static unsigned blit_submits, blit_syncs_of_watch;
+static uint64_t blit_watch_gpu;
+
+static bool
+blit_submit(void *impl, uint64_t vtc, uint64_t frag, uint64_t *seqno)
+{
+   if (blit_submits < 8) { /* what the passes' submissions see of the destination buffer */
+      blit_seen[blit_submits][0] = blit_watch[0];
+      blit_seen[blit_submits][1] = blit_watch[32];
+   }
+   blit_submits++;
+   return blit_orig_ops->submit(impl, vtc, frag, seqno);
+}
+
+static void
+blit_sync(void *impl, const struct mm_range *ranges, unsigned n)
+{
+   (void)impl;
+   for (unsigned i = 0; i < n && ranges; i++)
+      if (ranges[i].gpu == blit_watch_gpu)
+         blit_syncs_of_watch++;
+}
+
+/* The CPU reference: level l + 1 of an 8-bit level as the mean of 2x2 (gamma: averaged as stored, the twin of sRGB) */
+static uint8_t
+ref_srgb_encode(double l)
+{
+   const double c = l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055;
+   const double v = c * 255 + 0.5;
+   return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)v;
+}
+
+static double
+ref_srgb_decode(uint8_t v)
+{
+   const double c = v / 255.0;
+   return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static void
+ref_mip(const uint8_t *src, unsigned sw, unsigned sh, uint8_t *dst, unsigned ch, bool srgb)
+{
+   const unsigned dw = sw > 1 ? sw / 2 : 1, dh = sh > 1 ? sh / 2 : 1;
+   for (unsigned y = 0; y < dh; y++)
+      for (unsigned x = 0; x < dw; x++)
+         for (unsigned c = 0; c < ch; c++) {
+            const unsigned x0 = 2 * x < sw ? 2 * x : sw - 1, x1 = 2 * x + 1 < sw ? 2 * x + 1 : x0;
+            const unsigned y0 = 2 * y < sh ? 2 * y : sh - 1, y1 = 2 * y + 1 < sh ? 2 * y + 1 : y0;
+            const uint8_t v[4] = {src[(y0 * sw + x0) * ch + c], src[(y0 * sw + x1) * ch + c],
+                                  src[(y1 * sw + x0) * ch + c], src[(y1 * sw + x1) * ch + c]};
+            if (srgb && !(ch == 4 && c == 3))
+               dst[(y * dw + x) * ch + c] = ref_srgb_encode(
+                  (ref_srgb_decode(v[0]) + ref_srgb_decode(v[1]) + ref_srgb_decode(v[2]) + ref_srgb_decode(v[3])) / 4);
+            else
+               dst[(y * dw + x) * ch + c] = (uint8_t)((v[0] + v[1] + v[2] + v[3] + 2) / 4);
+         }
+}
+
+static bool
+run_cb(NmbCommandBuffer *cb)
+{
+   return mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4;
+}
+
+static void
+test_blits(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   mm_set_refusal_hook(m3_on_refusal);
+   blit_orig_ops = f->gpu.ops;
+   blit_ops = *f->gpu.ops;
+   blit_ops.submit = blit_submit;
+   blit_ops.sync = blit_sync;
+   f->gpu.ops = &blit_ops;
+   f->gpu.sync_by_caller = true;
+   NmbQueue *q = mmd_queue_new(dev);
+
+   /* 1. buffers, and the place of a blit among the passes */
+   uint8_t pattern[256];
+   for (unsigned i = 0; i < 256; i++)
+      pattern[i] = (uint8_t)(i * 7 + 3);
+   NmbBuffer *src = mmd_buffer_new(dev, 256, 0, pattern), *dst = mmd_buffer_new(dev, 256, 0, NULL);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   blit_watch = mmd_buffer_contents(dst);
+   blit_submits = 0;
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   NmbEncoder *b1 = mmd_blit_encoder_new(cb);
+   CHECK(b1 && mmd_blit_fill_buffer(b1, dst, 0, 16, 0xaa) && mmd_encoder_end(b1), "blit encoder, fill: %s",
+         mmd_last_error());
+   NmbEncoder *r = mmd_render_encoder_new(cb, pass);
+   CHECK(r && mmd_encoder_end(r), "a clear pass between the blits: %s", mmd_last_error());
+   NmbEncoder *b2 = mmd_blit_encoder_new(cb);
+   CHECK(b2 && mmd_blit_copy_buffer(b2, src, 16, dst, 32, 32) && mmd_blit_fill_buffer(b2, dst, 0, 8, 0x11) &&
+            mmd_blit_copy_buffer(b2, dst, 32, dst, 40, 8) && mmd_encoder_end(b2),
+         "copies and a fill: %s", mmd_last_error());
+   CHECK(run_cb(cb), "the command buffer completes: %s", mmd_last_error());
+   CHECK(blit_submits == 1 && blit_seen[0][0] == 0xaa && blit_seen[0][1] == 0,
+         "the pass's submission sees the first encoder's fill and not the second's copy (%u submits, %02x %02x)",
+         blit_submits, blit_seen[0][0], blit_seen[0][1]);
+   uint8_t want[256] = {0};
+   memset(want, 0xaa, 16);
+   memcpy(want + 32, pattern + 16, 32);
+   memset(want, 0x11, 8);
+   memmove(want + 40, want + 32, 8);
+   CHECK(!memcmp(mmd_buffer_contents(dst), want, 256), "the buffer after fill, copy, fill, overlapping copy in order");
+   uint8_t twin[256] = {0}; /* the twin: the second encoder's operations in the other order */
+   memset(twin, 0xaa, 16);
+   memset(twin, 0x11, 8);
+   memmove(twin + 40, twin + 32, 8);
+   memcpy(twin + 32, pattern + 16, 32);
+   CHECK(memcmp(twin, want, 256) != 0 && memcmp(mmd_buffer_contents(dst), twin, 256) != 0,
+         "twin: the copies out of order differ and are detected");
+   mmd_command_buffer_release(cb);
+
+   /* 2. textures: an upload with padded rows, mipmaps, a read back of each level, a copy into another texture */
+   struct NmbTextureDescriptor md = {.type = 2, .format = 70, .width = 13, .height = 9, .levels = 4, .samples = 1};
+   NmbTexture *mip = mmd_texture_new(dev, &md);
+   struct NmbTextureDescriptor cd = {.type = 2, .format = 70, .width = 16, .height = 16, .levels = 1, .samples = 1};
+   NmbTexture *copy = mmd_texture_new(dev, &cd);
+   enum { ROW = 13 * 4 + 12 };
+   uint8_t up[ROW * 9];
+   for (unsigned i = 0; i < sizeof(up); i++)
+      up[i] = (uint8_t)(i * 31 + (i >> 3));
+   NmbBuffer *upload = mmd_buffer_new(dev, sizeof(up), 0, up), *back = mmd_buffer_new(dev, 4096, 0, NULL);
+   CHECK(mip && copy && upload && back, "textures and buffers: %s", mmd_last_error());
+   cb = mmd_command_buffer_new(q);
+   NmbEncoder *b = mmd_blit_encoder_new(cb);
+   const uint64_t o0[3] = {0, 0, 0}, s0[3] = {13, 9, 1}, so[3] = {2, 3, 0}, sz[3] = {4, 2, 1}, dofs[3] = {5, 6, 0};
+   CHECK(b && mmd_blit_buffer_to_texture(b, upload, 0, ROW, 0, s0, mip, 0, 0, o0) && mmd_blit_generate_mipmaps(b, mip) &&
+            mmd_blit_copy_texture(b, mip, 0, 0, so, sz, copy, 0, 0, dofs), "upload, mipmaps, copy: %s", mmd_last_error());
+   uint64_t at = 0;
+   unsigned w = 13, h = 9;
+   for (unsigned l = 0; l < 4; l++) {
+      const uint64_t lsz[3] = {w, h, 1};
+      CHECK(mmd_blit_texture_to_buffer(b, mip, 0, l, o0, lsz, back, at, w * 4 + 4, 0), "read back level %u: %s", l,
+            mmd_last_error());
+      at += (w * 4 + 4) * h;
+      w = w > 1 ? w / 2 : 1;
+      h = h > 1 ? h / 2 : 1;
+   }
+   CHECK(mmd_encoder_end(b) && run_cb(cb), "texture blits complete: %s", mmd_last_error());
+   uint8_t lv[4][13 * 9 * 4];
+   for (unsigned y = 0; y < 9; y++)
+      memcpy(lv[0] + y * 13 * 4, up + y * ROW, 13 * 4);
+   w = 13;
+   h = 9;
+   for (unsigned l = 0; l + 1 < 4; l++) {
+      ref_mip(lv[l], w, h, lv[l + 1], 4, false);
+      w = w > 1 ? w / 2 : 1;
+      h = h > 1 ? h / 2 : 1;
+   }
+   const uint8_t *got = mmd_buffer_contents(back);
+   at = 0;
+   w = 13;
+   h = 9;
+   for (unsigned l = 0; l < 4; l++) {
+      unsigned bad = 0;
+      for (unsigned y = 0; y < h; y++)
+         bad += memcmp(got + at + y * (w * 4 + 4), lv[l] + y * w * 4, w * 4) != 0;
+      CHECK(bad == 0, "level %u (%ux%u) equals the CPU reference's 2x2 means (%u rows differ)", l, w, h, bad);
+      at += (w * 4 + 4) * h;
+      w = w > 1 ? w / 2 : 1;
+      h = h > 1 ? h / 2 : 1;
+   }
+   uint8_t cp[16 * 16 * 4];
+   const uint64_t all[6] = {0, 0, 0, 16, 16, 1};
+   CHECK(mmd_texture_get_bytes(copy, cp, 64, 0, sizeof(cp), all, 0, 0), "get bytes: %s", mmd_last_error());
+   unsigned bad = 0;
+   for (unsigned y = 0; y < 16; y++)
+      for (unsigned x = 0; x < 16; x++) {
+         const bool in = x >= 5 && x < 9 && y >= 6 && y < 8;
+         for (unsigned c = 0; c < 4; c++)
+            bad += cp[(y * 16 + x) * 4 + c] != (in ? up[(y - 6 + 3) * ROW + (x - 5 + 2) * 4 + c] : 0);
+      }
+   CHECK(bad == 0, "copyFromTexture: the 4x2 region at (5,6), the rest untouched (%u bytes differ)", bad);
+   mmd_command_buffer_release(cb);
+
+   /* 3. sRGB: averaged in linear light (the twin: averaged as stored gives 128, not 188) */
+   struct NmbTextureDescriptor sd = {.type = 2, .format = 71, .width = 2, .height = 2, .levels = 2, .samples = 1};
+   NmbTexture *srgb = mmd_texture_new(dev, &sd);
+   const uint8_t px[16] = {0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255};
+   const uint64_t reg[6] = {0, 0, 0, 2, 2, 1};
+   CHECK(srgb && mmd_texture_replace(srgb, reg, 0, 0, px, 8, 0, sizeof(px)), "sRGB texture: %s", mmd_last_error());
+   cb = mmd_command_buffer_new(q);
+   b = mmd_blit_encoder_new(cb);
+   CHECK(b && mmd_blit_generate_mipmaps(b, srgb) && mmd_encoder_end(b) && run_cb(cb), "sRGB mipmaps: %s",
+         mmd_last_error());
+   uint8_t one[4];
+   const uint64_t reg1[6] = {0, 0, 0, 1, 1, 1};
+   CHECK(mmd_texture_get_bytes(srgb, one, 4, 0, 4, reg1, 1, 0) && one[0] == 188 && one[1] == 188 && one[2] == 188 &&
+            one[3] == 128, "sRGB level 1: colour 188 (linear mean), alpha 128: %u %u %u %u", one[0], one[1], one[2],
+         one[3]);
+   mmd_command_buffer_release(cb);
+
+   /* 4. refusals by name, and failures that are not refusals */
+   struct NmbTextureDescriptor hd = {.type = 2, .format = 115, .width = 8, .height = 8, .levels = 2, .samples = 1};
+   NmbTexture *half = mmd_texture_new(dev, &hd);
+   cb = mmd_command_buffer_new(q);
+   b = mmd_blit_encoder_new(cb);
+   m3_refusal.calls = 0;
+   CHECK(half && !mmd_blit_generate_mipmaps(b, half) && m3_refusal.calls == 1 &&
+            !strcmp(m3_refusal.call, "blit_generate_mipmaps") && strstr(m3_refusal.reason, "not supported"),
+         "mipmaps of RGBA16Float refuse by name (%s: %s)", m3_refusal.call, m3_refusal.reason);
+   const uint64_t z1[3] = {0, 0, 1}, big[3] = {17, 1, 1};
+   CHECK(!mmd_blit_copy_texture(b, mip, 0, 0, z1, sz, copy, 0, 0, o0) && !strcmp(m3_refusal.call, "blit_copy_texture") &&
+            strstr(m3_refusal.reason, "not supported"), "a copy at z 1 refuses by name (%s)", m3_refusal.reason);
+   const unsigned before = m3_refusal.calls;
+   CHECK(!mmd_blit_copy_texture(b, copy, 0, 0, o0, big, copy, 0, 0, o0) && !strstr(mmd_last_error(), "not supported") &&
+            m3_refusal.calls == before, "a region outside the texture fails without the refusal mark (%s)",
+         mmd_last_error());
+   CHECK(!mmd_blit_fill_buffer(b, dst, 200, 300, 0), "a fill past the buffer fails");
+   CHECK(!mmd_blit_fill_buffer(NULL, dst, 0, 1, 0), "a blit with no encoder fails");
+   mmd_encoder_end(b);
+   CHECK(run_cb(cb), "an empty blit encoder commits");
+   mmd_command_buffer_release(cb);
+
+   /* 5. imported memory: cleaned and invalidated around a blit into it, as around a pass */
+   void *mem = NULL;
+   if (posix_memalign(&mem, 16384, 16384) == 0) {
+      memset(mem, 0, 16384);
+      NmbBuffer *nc = mmd_buffer_new_no_copy(dev, mem, 16384, 0);
+      blit_watch_gpu = nc ? mmd_buffer_gpu_address(nc) : 0;
+      blit_syncs_of_watch = 0;
+      cb = mmd_command_buffer_new(q);
+      b = mmd_blit_encoder_new(cb);
+      CHECK(nc && b && mmd_blit_copy_buffer(b, src, 0, nc, 100, 50) && mmd_encoder_end(b) && run_cb(cb),
+            "a copy into a no-copy buffer: %s", mmd_last_error());
+      CHECK(!memcmp((uint8_t *)mem + 100, pattern, 50) && blit_syncs_of_watch >= 2,
+            "the bytes are in the caller's memory, synced before and after (%u)", blit_syncs_of_watch);
+      mmd_command_buffer_release(cb);
+      mmd_buffer_release(nc);
+      free(mem);
+   }
+   f->gpu.ops = blit_orig_ops;
+   f->gpu.sync_by_caller = false;
+   mm_set_refusal_hook(NULL);
+   mmd_texture_release(half);
+   mmd_texture_release(srgb);
+   mmd_texture_release(mip);
+   mmd_texture_release(copy);
+   mmd_texture_release(target);
+   mmd_buffer_release(upload);
+   mmd_buffer_release(back);
+   mmd_buffer_release(src);
+   mmd_buffer_release(dst);
+   free(pass);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_m3(void)
 {
    test_device_queries();
    test_samplers();
    test_scissor_and_slots();
+   test_blits();
 }
