@@ -137,6 +137,12 @@ compiler made (`mesa26-panvk-fps60-diag.patch` changes the UUID by hand for this
 and core mask, which a compile reads into a binary, in the UUID too. The first boot of a bundle whose UUID moved compiles PanVK's half
 of every pipeline again, so it ships with a warm cache harvested from that bundle. `mk-panvk27.sh` also refuses to build a Mesa tree
 that was patched with another `PATCHES` set (the tree is made once; a patch added later was silently missing from it).
+**A translator layer (9 December, off by default).** The build directory hashes the runtime's sources as well as the translator's,
+so every bridge rebuild that changed only the runtime (most of `bridge/patches/`) threw away the translated functions and pipelines
+although nothing that makes them had changed. `bridge/patches/0110-translator-layer-key.patch` with `SWEET_M2V_CACHE_SPLIT=1`
+(mtl2-env) keeps those three kinds under a build named by the translator's sources and format versions only; the runtime's memos
+and PanVK's data stay where they were. An entry of the old layout is verified and moved on first use, so the switch costs nothing
+with a warm cache; `translator_migrated` in the cache statistics counts the moves.
 
 **Format 500 is `MTLPixelFormatYCBCR8_420_2P`** (metal2vulkan's `generated.rs`), not an unknown format: the runtime has it (`pixel_format_info.rs`,
 `bind/ycbcr_convert`, converted in the shader), and the frontend's texture over an IOSurface passes the surface's YCbCr matrix on. The
