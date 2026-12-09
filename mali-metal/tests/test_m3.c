@@ -5,8 +5,10 @@
  * for word with PanVK v6's packing of the same state, empty scissors, the texture table's sixteen slots.
  */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "genxml/gen_macros.h"
 #include "lib/pan_encoder.h"
@@ -663,6 +665,129 @@ test_blits(void)
    mmd_device_release(dev);
 }
 
+
+/* ---- heaps as budgets, binary archives without binaries, linear textures --------------------------------------- */
+
+static void
+test_heaps_archives_linear(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   mm_set_refusal_hook(m3_on_refusal);
+   m3_refusal.calls = 0;
+   uint64_t sa[2] = {0};
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   struct NmbTextureDescriptor mtd = {.type = 2, .format = 80, .width = 100, .height = 60, .levels = 7, .samples = 1};
+   CHECK(mmd_device_heap_buffer_size_and_align(dev, 1000, 0, sa) && sa[0] == 16384 && sa[1] == 16384,
+         "a 1000-byte buffer takes a page of a heap (%llu, %llu)", (unsigned long long)sa[0], (unsigned long long)sa[1]);
+   CHECK(mmd_device_heap_texture_size_and_align(dev, &td, sa) && sa[0] == 16384, "64x64 BGRA8: 16 KiB (%llu)",
+         (unsigned long long)sa[0]);
+   CHECK(mmd_device_heap_texture_size_and_align(dev, &mtd, sa) &&
+            sa[0] == ((mm_image_size(80, 100, 60, 7) + 16383) & ~16383ull) && sa[0] >= 100 * 4 * 60,
+         "a mipmapped texture: its levels' layout, page rounded (%llu)", (unsigned long long)sa[0]);
+
+   /* an automatic heap of 64 KiB */
+   NmbHeap *h = mmd_heap_new(dev, 0, 65536, 0);
+   CHECK(h && mmd_heap_size(h) == 65536 && mmd_heap_used_size(h) == 0, "an automatic heap");
+   NmbBuffer *b1 = mmd_heap_new_buffer(h, 1000, 0, UINT64_MAX), *b2 = mmd_heap_new_buffer(h, 20000, 0, UINT64_MAX);
+   CHECK(b1 && b2 && mmd_heap_used_size(h) == 16384 + 32768 && mmd_buffer_heap_offset(b1) == 0 &&
+            mmd_buffer_heap_offset(b2) == 16384 && mmd_buffer_length(b2) == 20000,
+         "two buffers placed one after the other (used %llu)", (unsigned long long)mmd_heap_used_size(h));
+   CHECK(!mmd_heap_new_buffer(h, 20000, 0, UINT64_MAX) && !strstr(mmd_last_error(), "not supported"),
+         "a buffer past the heap's size fails, without the refusal mark");
+   CHECK(!mmd_buffer_is_aliasable(b1) && mmd_buffer_make_aliasable(b1) && mmd_buffer_is_aliasable(b1) &&
+            mmd_heap_used_size(h) == 32768 && mmd_heap_max_available_size(h, 256) == 32768,
+         "makeAliasable gives the buffer's bytes back (used %llu)", (unsigned long long)mmd_heap_used_size(h));
+   NmbTexture *ht = mmd_heap_new_texture(h, &td, UINT64_MAX);
+   CHECK(ht && mmd_heap_used_size(h) == 49152 && mmd_texture_heap_offset(ht) == 32768 && !mmd_texture_is_aliasable(ht),
+         "a texture from the heap (used %llu)", (unsigned long long)mmd_heap_used_size(h));
+   memset(mmd_buffer_contents(b2), 0x5a, 20000); /* each resource has its own memory */
+   CHECK(mmd_heap_set_purgeable_state(h, 3) == 2 && mmd_heap_set_purgeable_state(h, 1) == 3, "a heap's purgeable state");
+   mmd_heap_release(h); /* the frontend lets go first: its resources keep it */
+   CHECK(((uint8_t *)mmd_buffer_contents(b2))[19999] == 0x5a, "a resource outlives its heap's release");
+   mmd_texture_release(ht);
+   mmd_buffer_release(b1);
+   mmd_buffer_release(b2);
+
+   /* a placement heap: offsets as given, aliases allowed (each its own memory: aliases' contents are undefined) */
+   NmbHeap *p = mmd_heap_new(dev, 1, 65536, 0);
+   NmbBuffer *pb = p ? mmd_heap_new_buffer(p, 4096, 0, 16384) : NULL;
+   NmbTexture *pt = p ? mmd_heap_new_texture(p, &td, 16384) : NULL;
+   CHECK(pb && pt && mmd_buffer_heap_offset(pb) == 16384 && mmd_texture_heap_offset(pt) == 16384,
+         "a placement heap: a buffer and a texture at the offset they asked for");
+   CHECK(p && !mmd_heap_new_buffer(p, 4096, 0, UINT64_MAX), "a placement heap without an offset fails");
+   CHECK(p && !mmd_heap_new_buffer(p, 4096, 0, 65536), "an offset at the heap's end fails");
+   mmd_buffer_release(pb);
+   mmd_texture_release(pt);
+   mmd_heap_release(p);
+   m3_refusal.calls = 0;
+   CHECK(!mmd_heap_new(dev, 2, 4096, 0) && m3_refusal.calls == 1 && !strcmp(m3_refusal.call, "heap_new"),
+         "a heap type past placement refuses by name");
+
+   /* binary archives */
+   char path[256];
+   snprintf(path, sizeof(path), "%s/mm-archive-%d.bin", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+   NmbBinaryArchive *a = mmd_binary_archive_new(dev, NULL);
+   NmbLibrary *lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL, *fs = lib ? mmd_function_new(lib, "mm_fs_solid") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   CHECK(a && mmd_binary_archive_add_render(a, rpd) && mmd_binary_archive_serialize(a, path), "an archive: add, serialize: %s",
+         mmd_last_error());
+   size_t n = 0;
+   FILE *f = fopen(path, "r");
+   char line[256] = {0};
+   if (f) {
+      n = fread(line, 1, sizeof(line) - 1, f);
+      fclose(f);
+   }
+   CHECK(n && strstr(line, "1 render and 0 compute"), "the archive's file says what was added: %s", line);
+   NmbBinaryArchive *a2 = mmd_binary_archive_new(dev, path);
+   CHECK(a2, "an archive from that file: %s", mmd_last_error());
+   unlink(path);
+   const unsigned before = m3_refusal.calls;
+   CHECK(!mmd_binary_archive_new(dev, path) && m3_refusal.calls == before, "a missing file fails, not a refusal");
+   NmbBinaryArchive *const archives[1] = {a};
+   const struct NmbPipelineOptions with = {.flags = 0, .archives = archives, .archive_count = 1};
+   NmbRenderPipeline *rp = mmd_render_pipeline_new_with_options(dev, rpd, &with);
+   CHECK(rp, "a pipeline with an archive named (no fail-on-miss) is made: %s", mmd_last_error());
+   mmd_render_pipeline_release(rp);
+   mmd_binary_archive_release(a);
+   mmd_binary_archive_release(a2);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+
+   /* linear textures over a buffer: the same bytes, the row pitch given */
+   NmbBuffer *lb = mmd_buffer_new(dev, 64 * 320 + 128, 0, NULL);
+   uint8_t *lbytes = mmd_buffer_contents(lb);
+   for (unsigned i = 0; i < 64 * 320 + 128; i++)
+      lbytes[i] = (uint8_t)(i * 13);
+   struct NmbTextureDescriptor ld = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *lt = mmd_texture_new_linear(lb, &ld, 128, 320, 0);
+   uint8_t px[64 * 4 * 64];
+   const uint64_t all[6] = {0, 0, 0, 64, 64, 1};
+   CHECK(lt && mmd_texture_get_bytes(lt, px, 256, 0, sizeof(px), all, 0, 0), "a linear texture: %s", mmd_last_error());
+   unsigned bad = 0;
+   for (unsigned y = 0; lt && y < 64; y++)
+      bad += memcmp(px + y * 256, lbytes + 128 + y * 320, 256) != 0;
+   CHECK(lt && bad == 0, "its rows are the buffer's, 320 bytes apart from offset 128 (%u rows differ)", bad);
+   CHECK(!mmd_texture_new_linear(lb, &ld, 32, 320, 0) && !strstr(mmd_last_error(), "not supported"),
+         "an offset off the 64-byte alignment fails, without the refusal mark");
+   mmd_texture_release(lt);
+   mmd_buffer_release(lb);
+   mm_set_refusal_hook(NULL);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_m3(void)
 {
@@ -670,4 +795,5 @@ mm_test_m3(void)
    test_samplers();
    test_scissor_and_slots();
    test_blits();
+   test_heaps_archives_linear();
 }
