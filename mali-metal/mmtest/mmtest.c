@@ -29,6 +29,12 @@
  * the framebuffer descriptor names it; a no-copy target is read three times (at completion, 100 ms later, after mmtest's
  * own DC CIVAC); --target texture draws into the driver's own write-combined memory instead, where no cache line can be
  * stale, to tell a coherence fault from a GPU that wrote nothing.
+ *
+ * N1d (N1c's GPU wrote nothing, even into its own memory): a clear now writes every tile (clean tile write enable, as
+ * panvk's LOAD_OP_CLEAR; without it a pass of no draws writes nothing back); --verbose also prints each job's status
+ * before the submit, and after the wait the framebuffer descriptor, the fragment job, the tiler context and heap and
+ * each draw's positions as the GPU left them (0xeeeeeeee: not written); `probe` runs WRITE_VALUE jobs into the
+ * driver's memory, a no-copy page and the job buffer, with no tiler, shader or framebuffer in between.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -41,7 +47,7 @@
 #include "mmd_abi.h"
 
 /* Which build this is, in the first line of every run (the phone sheet's expected lines name it). */
-#define MMTEST_TAG "n1c"
+#define MMTEST_TAG "n1d"
 
 static bool use_builtin, use_m2, target_texture;
 
@@ -244,6 +250,21 @@ cmd_device(NmbDevice *dev)
    return 0;
 }
 
+/* N1d: WRITE_VALUE jobs into the driver's memory, into a 16 KiB aligned no-copy page and into the job buffer itself:
+ * whether a GPU write reaches what the CPU reads, without a tiler, a shader or a framebuffer in between. */
+static int
+cmd_probe(NmbDevice *dev)
+{
+   void *mem = NULL;
+   if (posix_memalign(&mem, 16384, 16384) != 0)
+      return 1;
+   printf("mali-metal: mmtest %s, probe\n", MMTEST_TAG);
+   fflush(stdout);
+   const int rc = mm_write_probe(mm_objects_gpu(dev), mem, 16384, stdout);
+   free(mem);
+   return rc;
+}
+
 static unsigned
 count_clear(const struct target *t, const void *ctx)
 {
@@ -441,6 +462,7 @@ static int
 usage(void)
 {
    fprintf(stderr, "usage: mmtest [--backend panfrost|fake] [--verbose] device\n"
+                   "       mmtest [--verbose] probe\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] clear W H R G B A [out.bgra]\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2]\n"
                    "              triangle W H [out.bgra]\n"
@@ -516,6 +538,8 @@ main(int argc, char **argv)
    int rc;
    if (strcmp(cmd, "device") == 0 && left == 0) {
       rc = cmd_device(dev);
+   } else if (strcmp(cmd, "probe") == 0 && left == 0 && !fake) {
+      rc = cmd_probe(dev);
    } else if (strcmp(cmd, "clear") == 0 && (left == 6 || left == 7) && dims(argv[i], argv[i + 1], &w, &h)) {
       const double c[4] = {atof(argv[i + 2]), atof(argv[i + 3]), atof(argv[i + 4]), atof(argv[i + 5])};
       rc = cmd_clear(dev, q, w, h, c, left == 7 ? argv[i + 6] : NULL, fake);

@@ -101,6 +101,10 @@ struct mm_pass {
    uint32_t jobs;
    bool ended;
    uint32_t hierarchy_mask;
+   /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
+   uint64_t dbg_positions[4];
+   uint32_t dbg_counts[4];
+   unsigned dbg_draws;
 };
 
 /* src/shaders.c */
