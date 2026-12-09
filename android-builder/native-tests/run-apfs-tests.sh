@@ -26,7 +26,7 @@ cat > "$TMP/manifest.txt" <<'EOF'
 100755	33	33	bin/true.sh
 40700	0	0	private/var/db
 40755	0	0	private/var/empty
-120777	0	80	System/Library/link-to-big
+120777	0	80	System/Library/link-to-big	../big
 EOF
 
 python3 "$ROOT/tools/apfs/mkapfs.py" -o "$TMP/test.apfs" -z "vol0=$SRC,manifest=$TMP/manifest.txt"
