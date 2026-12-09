@@ -3801,8 +3801,8 @@ home_screen_layout(void)
  * Bluetooth, 2-4 frames (01.12: 2 of 18 such closes, the commits logged in SpringBoard, the frames recorded). So a
  * clip that jumps with no modifiers and no animation of its own keeps its old bounds and position on screen (an
  * animation from the old value to the old value) until its first modifier comes, 0.6 s at most.
- * Off by default until a phone has run it (9 Dec 2026): the file /private/var/tmp/hakios-clip-hold turns it on (read once
- * per SpringBoard start: touch it, then respring).
+ * On by default since a phone ran it: the file /private/var/tmp/hakios-no-clip-hold turns it off (read once per
+ * SpringBoard start: touch it, then respring).
  */
 #define SB_HOLD_SECONDS 0.6
 static void (*sb_uiview_set_bounds)(id, SEL, CGRect);
@@ -3813,7 +3813,7 @@ static bool
 sb_hold_off(void)
 {
 	static int off = -1;
-	if (off < 0) off = access("/private/var/tmp/hakios-clip-hold", F_OK) != 0;
+	if (off < 0) off = access("/private/var/tmp/hakios-no-clip-hold", F_OK) == 0;
 	return off;
 }
 
