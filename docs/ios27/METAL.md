@@ -119,6 +119,13 @@ synchronous XPC message to chronod (`-[CHSChronoServicesConnection _subscribeToE
 committed nothing new; neither SpringBoard nor chronod had opened the Metal device. That stall is not explained by the frontend; the
 phone test of the second version (in its PR) samples chronod too (`sweetsample=`) in case it comes back.
 
+**What the cache did, once per process (9 December).** `patches/hotmetal2-cache-line.diff`: 120 s after a process opened the
+Metal device (`SWEET_MTL2_CACHE_LINE_S`, 0 = none) it logs one `MTL2[pid name]: cache at 120 s: artifacts hit H miss M rejected R
+io F wrote W (failed X) evicted E; driver hit h miss m saved s truncated t mismatched x; made ...` line, and backboardd adds the
+cache directory's file count, size and number of `v1/` directories. `miss` is a key not there (new, or of another build: many
+`v1/` directories mean other bundles' leftovers), `rejected` one there but failing verification (corrupt, torn, another
+format version; removed), `evicted` the LRU's removals by this process; `made` needs `SWEET_MTL2_LOG_PIPELINES=1`.
+
 **A warm cache.** The runtime's entries are named by content: translated functions and pipelines under `v1/<build>/` (the build is the
 bridge library's), PanVK's pipeline data in the content directory beside them (named by the SPIR-V, the pipeline state and PanVK's cache
 UUID, `driver.rs`). PanVK itself cannot compile on the Mac for the Mali-G72 (it needs the kernel's GPU), so a warm cache is harvested from a
