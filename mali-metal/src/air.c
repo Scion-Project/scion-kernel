@@ -36,7 +36,7 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 1
+#define MM_CACHE_VERSION 2 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2) */
 static const char mm_cache_magic[8] = "mmshade1";
 
 struct mm_air_library {
@@ -312,17 +312,29 @@ lower_viewport(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
-/* What this M1 path does not bind yet, found before the Bifrost compiler asserts on it: refused instead. */
+/* What this path does not bind yet, found before the Bifrost compiler asserts on it: refused instead. Constant
+ * buffers are bound (the encoder's uniform buffer table, by Metal buffer index): *ubo_mask is the ones read. */
 static const char *
-mm_air_unsupported(nir_shader *nir)
+mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
 {
+   *ubo_mask = 0;
    if (nir->constant_data_size)
       return "constant data (a UBO the encoder does not bind yet)";
-   if (nir->info.num_ubos || nir->info.num_ssbos || nir->info.num_images)
-      return "buffers or images (the encoder binds textures and samplers only)";
+   if (nir->info.num_ssbos || nir->info.num_images)
+      return "device buffers or images (the encoder binds constant buffers, textures and samplers)";
+   if (nir->info.num_ubos > MM_MAX_BUFFERS)
+      return "a constant buffer past Metal's 31";
    nir_foreach_function_impl(impl, nir) {
       nir_foreach_block(block, impl) {
          nir_foreach_instr(instr, block) {
+            if (instr->type == nir_instr_type_intrinsic) {
+               nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+               if (intr->intrinsic == nir_intrinsic_load_ubo) {
+                  if (!nir_src_is_const(intr->src[0]))
+                     return "a constant buffer chosen at run time";
+                  *ubo_mask |= BITFIELD_BIT(nir_src_as_uint(intr->src[0]));
+               }
+            }
             if (instr->type == nir_instr_type_tex) {
                nir_tex_instr *tex = nir_instr_as_tex(instr);
                if (tex->op == nir_texop_txs || tex->op == nir_texop_query_levels ||
@@ -428,7 +440,8 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       }
 
       air_lower_panfrost_nir(nir);
-      const char *unsupported = mm_air_unsupported(nir);
+      uint32_t ubo_mask;
+      const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
          mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, unsupported);
          goto fail_ctx;
@@ -451,6 +464,7 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       if (stage == MESA_SHADER_VERTEX)
          NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_viewport, nir_metadata_control_flow, NULL);
       pan_shader_compile(nir, &inputs, &binary, &out->info);
+      out->info.ubo_mask = ubo_mask; /* the compiler's is every UBO when it pushes none: the encoder binds these */
       ralloc_free(ctx);
       if (binary.size == 0) {
          mm_set_error("mali-metal: the Bifrost compiler gave no code for %s", fn->entry);

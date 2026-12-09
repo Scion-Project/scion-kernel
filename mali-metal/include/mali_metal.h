@@ -176,10 +176,19 @@ struct mm_pass_desc {
    uint32_t width, height;
 };
 
+/* A buffer a function reads as `constant` (Metal's buffer argument table, one per stage): a uniform buffer to Bifrost.
+ * gpu 0 (setBytes:) or an address off 16 bytes copies cpu's bytes into the pass; otherwise the buffer is read in place. */
+#define MM_MAX_BUFFERS 31
+struct mm_buffer_binding {
+   uint64_t gpu;
+   const void *cpu;
+   uint32_t size; /* 0: not bound */
+};
+
 struct mm_draw {
    struct mm_pipeline *pipeline;
    uint32_t primitive; /* MM_PRIM_* */
-   uint32_t vertex_start, vertex_count;
+   uint32_t vertex_start, vertex_count; /* indexed: vertex_count is the index count, vertex_start unused */
    uint64_t vertex_buffers[4]; /* GPU addresses (Metal setVertexBuffer:offset: resolved) */
    uint64_t vertex_buffer_size[4];
    struct mm_image *textures[4];
@@ -187,6 +196,15 @@ struct mm_draw {
    uint32_t texture_count, sampler_count;
    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
+   struct mm_buffer_binding buffers[2][MM_MAX_BUFFERS]; /* [0] vertex, [1] fragment, by Metal buffer index */
+   /* Indexed draws: index_size 2 or 4 (0: not indexed). The indices are read on the CPU for their range (Metal's
+    * shared buffers are mapped), as PanVK's STARBITE_PANVK_CPU_DIRECT path; strips restart at the all-ones index. */
+   uint32_t index_size;
+   uint64_t index_gpu;
+   const void *index_cpu;
+   int32_t base_vertex;
+   /* setCullMode: and setFrontFacingWinding: */
+   bool cull_front, cull_back, front_ccw;
 };
 
 struct mm_pass *mm_pass_begin(struct mm_device *, const struct mm_pass_desc *);

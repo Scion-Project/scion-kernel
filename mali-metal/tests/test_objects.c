@@ -122,7 +122,7 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
       CHECK(mmd_encoder_set_sampler(enc, 2, smp, 0), "set sampler");
       CHECK(mmd_render_set_viewport(enc, vp), "viewport");
       CHECK(!mmd_render_draw(enc, 4, 0, 4, 2, 0), "instanced draws refused");
-      CHECK(!mmd_encoder_set_buffer(enc, 2, vbo, 0, 0), "fragment buffers refused (M0.5)");
+      CHECK(!mmd_encoder_set_buffer(enc, 0, vbo, 0, 0), "compute-stage buffers refused in a render encoder");
       CHECK(mmd_render_draw(enc, 4, 0, 4, 1, 0), "draw: %s", mmd_last_error());
       CHECK(mmd_encoder_end(enc), "end: %s", mmd_last_error());
    }
@@ -190,7 +190,7 @@ test_abi_table(void)
       implemented += mmd_abi[i].implemented;
    }
    CHECK(bad == 0, "%u malformed or repeated ABI entries", bad);
-   printf("mali-metal: the ABI has %u calls: %u implemented (M1's set), %u refuse with \"not supported\"\n",
+   printf("mali-metal: the ABI has %u calls: %u implemented (M2's set), %u refuse with \"not supported\"\n",
           mmd_abi_count, implemented, mmd_abi_count - implemented);
    CHECK(mmd_abi_count >= 100 && implemented >= 40, "%u calls, %u implemented", mmd_abi_count, implemented);
 }
@@ -311,6 +311,117 @@ test_air_cache(void)
    CHECK(system(cmd) == 0, "cleanup");
 }
 
+/* M2: what backboardd's composite passes draw with. Constant buffers (in place, by setBytes:, and at an offset off
+ * 16 bytes, copied), cull mode and winding, indexed draws (a list, and a strip that restarts), and their refusals;
+ * the submission decoded by pandecode. */
+static void
+test_m2_draws(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev, "device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   const float v[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(v), 0, v);
+   const uint16_t list[] = {0, 1, 2, 2, 1, 3};
+   const uint16_t strip[] = {7, 7, 0, 1, 2, 0xffff, 1, 2, 3}; /* drawn from offset 4: 0, 1, 2, restart, 1, 2, 3 */
+   NmbBuffer *ibo = mmd_buffer_new(dev, sizeof(list), 0, list);
+   NmbBuffer *ibo2 = mmd_buffer_new(dev, sizeof(strip), 0, strip);
+   const float tint[8] = {0, 0, 0, 0, 1, 0.5f, 0.25f, 1}; /* the tint at offset 16 */
+   NmbBuffer *ubo = mmd_buffer_new(dev, sizeof(tint), 0, tint);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbTexture *tex = mmd_texture_new(dev, &td);
+   struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   NmbLibrary *lib = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *lib2 = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_tint_vs") : NULL;
+   NmbFunction *fs = lib2 ? mmd_function_new(lib2, "mm_tint_fs") : NULL;
+   CHECK(vbo && ibo && ibo2 && ubo && target && tex && smp && vs && fs, "M2 objects: %s", mmd_last_error());
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "a pipeline of functions that read constant buffers: %s", mmd_last_error());
+
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   NmbEncoder *enc = rp ? mmd_render_encoder_new(cb, pass) : NULL;
+   CHECK(enc, "encoder: %s", mmd_last_error());
+   if (enc) {
+      const float offset[2] = {0.25f, -0.25f};
+      CHECK(mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
+               mmd_encoder_set_texture(enc, 2, tex, 0) && mmd_encoder_set_sampler(enc, 2, smp, 0),
+            "bindings: %s", mmd_last_error());
+      CHECK(!mmd_render_draw(enc, 4, 0, 4, 1, 0) && strstr(mmd_last_error(), "constant buffer 1"),
+            "a draw without the vertex function's constant buffer: %s", mmd_last_error());
+      CHECK(mmd_encoder_set_bytes(enc, 1, offset, sizeof(offset), 1), "setVertexBytes: %s", mmd_last_error());
+      CHECK(!mmd_render_draw(enc, 4, 0, 4, 1, 0) && strstr(mmd_last_error(), "constant buffer 0"),
+            "nor the fragment function's: %s", mmd_last_error());
+      CHECK(mmd_encoder_set_buffer(enc, 2, ubo, 16, 0), "setFragmentBuffer: %s", mmd_last_error());
+      CHECK(mmd_render_set_raster(enc, 2, 1, 0), "cull back faces, counter-clockwise front: %s", mmd_last_error());
+      CHECK(!mmd_render_set_raster(enc, 0, 0, 1) && strstr(mmd_last_error(), "not supported"), "lines fill refused");
+      CHECK(mmd_render_draw(enc, 4, 0, 4, 1, 0), "a plain strip: %s", mmd_last_error());
+      CHECK(mmd_render_draw_indexed(enc, 3, 6, 0, ibo, 0, 1, 0, 0), "an indexed list: %s", mmd_last_error());
+      CHECK(mmd_encoder_set_buffer_offset(enc, 2, 4, 0), "an offset off 16 bytes: %s", mmd_last_error());
+      CHECK(mmd_render_draw_indexed(enc, 4, 7, 0, ibo2, 4, 1, 0, 0), "an indexed strip that restarts: %s",
+            mmd_last_error());
+      CHECK(!mmd_render_draw_indexed(enc, 3, 6, 0, ibo, 2, 1, 0, 0) && strstr(mmd_last_error(), "do not fit"),
+            "indices past the buffer refused: %s", mmd_last_error());
+      CHECK(!mmd_render_draw_indexed(enc, 3, 3, 0, ibo, 0, 1, -1, 0) && strstr(mmd_last_error(), "base vertex"),
+            "a base vertex below vertex 0 refused: %s", mmd_last_error());
+      CHECK(!mmd_render_draw_indexed(enc, 3, 3, 2, ibo, 0, 1, 0, 0), "an unknown index type refused");
+      CHECK(!mmd_encoder_set_bytes(enc, 2, tint, 8192, 0) && strstr(mmd_last_error(), "4 KiB"), "setBytes past 4 KiB");
+      CHECK(mmd_encoder_end(enc), "end: %s", mmd_last_error());
+   }
+   CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0, "commit: %s", mmd_last_error());
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   char *text = NULL;
+   if (f && f->nr_submits == 1) {
+      const bool ok = mm_test_decode(f, f->submits[0].vtc_jc, &text);
+      CHECK(ok, "pandecode of the M2 draws:\n%s", text);
+      unsigned ubos = 0, indexed = 0, culled = 0;
+      for (const char *t = text; t && (t = strstr(t, "Uniform buffers: 0x")); t++)
+         ubos++;
+      for (const char *t = text; t && (t = strstr(t, "Index type: UINT16")); t++)
+         indexed++;
+      for (const char *t = text; t && (t = strstr(t, "Cull back face: true")); t++)
+         culled++;
+      CHECK(ubos == 6 && indexed == 2 && culled == 3, "decoded: %u UBO tables (6), %u indexed draws (2), %u culled (3)",
+            ubos, indexed, culled);
+      CHECK(text && strstr(text, "Primitive restart: Implicit") && strstr(text, "Front face CCW: true"),
+            "the strip restarts, the front is counter-clockwise");
+      free(text);
+   }
+   CHECK(f && f->nr_submits == 1, "one submission");
+   mmd_command_buffer_release(cb);
+   free(pass);
+   free(rpd);
+   mmd_queue_release(q);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+   mmd_library_release(lib2);
+   mmd_sampler_release(smp);
+   mmd_texture_release(tex);
+   mmd_texture_release(target);
+   mmd_buffer_release(ubo);
+   mmd_buffer_release(ibo2);
+   mmd_buffer_release(ibo);
+   mmd_buffer_release(vbo);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -318,4 +429,5 @@ mm_test_objects(void)
    test_abi_table();
    test_refusal_hook();
    test_air_cache();
+   test_m2_draws();
 }

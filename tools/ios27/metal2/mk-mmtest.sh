@@ -48,14 +48,16 @@ open(out, "w").write(" ".join(keep) + "\n")
 EOF
 MESA_CFLAGS=$(cat "$O/mesa.cflags")
 AIR=$SB/tools/mesa/air
-FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
+FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$MM/tables/include -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
 # The test frame's Metal shaders (mali-metal/shaders/mm_tri_*.ll, AIR written by hand) as bitcode arrays. Xcode has no
 # llvm-as: LLVM_AS names one (Homebrew's LLVM by default).
 LLVM_AS=${LLVM_AS:-/opt/homebrew/opt/llvm/bin/llvm-as}
 [ -x "$LLVM_AS" ] || command -v "$LLVM_AS" >/dev/null 2>&1 || { echo "mk-mmtest: no llvm-as at $LLVM_AS (set LLVM_AS=)"; exit 1; }
-"$LLVM_AS" "$MM/shaders/mm_tri_vs.ll" -o "$O/gen/mm_tri_vs.bc"
-"$LLVM_AS" "$MM/shaders/mm_tri_fs.ll" -o "$O/gen/mm_tri_fs.bc"
-python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri_vs.bc" mm_tri_fs_bc="$O/gen/mm_tri_fs.bc"
+for s in mm_tri_vs mm_tri_fs mm_tint_vs mm_tint_fs; do
+	"$LLVM_AS" "$MM/shaders/$s.ll" -o "$O/gen/$s.bc"
+done
+python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri_vs.bc" mm_tri_fs_bc="$O/gen/mm_tri_fs.bc" \
+	mm_tint_vs_bc="$O/gen/mm_tint_vs.bc" mm_tint_fs_bc="$O/gen/mm_tint_fs.bc"
 # compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
 compile() {
 	src=$1; obj=$2; shift 2
@@ -66,7 +68,8 @@ compile() {
 
 TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c"; do
+for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
+	"$MM/tables/src/mmt_raster.c"; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
 done
