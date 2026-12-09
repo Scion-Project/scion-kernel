@@ -51,7 +51,9 @@ and libBNNS stayed untranslated, and the libBNNS one trapped on the M3s up to 9,
 all the LSE emulation of two 13-hour sessions on 29 November ([AOT-STATUS.md](AOT-STATUS.md)). The SHA-256 constant
 tables (`dyld`, `libMobileGestalt`, `libcorecrypto`), the `libsystem_m` tables and the `AudioCodecs` words rule C was
 made for are not such runs and stay in the map (checked on 24B156 one by one). Because C or D must hold first and the
-run must start at a listed function start, E cannot reach a word in the middle of a long table.
+run must start at a listed function start, E cannot reach a word in the middle of a long table. **Off until a cache built
+with it has booted on an S9:** set `TEXTDATA_RULE_E=1` for the whole `cache-pipeline.sh` run (the map of step 0b and the
+check of step 8 must use the same rules).
 
 ### Step 0b: the skip map
 
