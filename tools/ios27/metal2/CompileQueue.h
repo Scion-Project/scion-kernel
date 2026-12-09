@@ -15,6 +15,10 @@
 //     the handler gets the earlier failure at once. Only the asynchronous path uses this; a synchronous call always compiles.
 //  4. Nothing is called with the lock held: a make() or a done() may call sync() or async() again (a completion handler that asks for
 //     the next pipeline, a worker compile that goes through the synchronous entry point).
+//  5. (9 Dec, optional `limit`) The number of workers may be lowered while the queue runs (the frontend's thermal back-off): it is
+//     asked before a worker starts and between a worker's tasks, is taken as at most `slots` and at least 1, and a worker past it
+//     stops after the task it has; one worker always goes on while anything is pending, so every handler is still called once.
+//     When the limit rises again, a worker that finishes a task starts the missing ones. Without `limit`: `slots`, as before.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -30,16 +34,20 @@ using Make = std::function<void *(std::string &error)>;                 // compi
 using Done = std::function<void(void *handle, const std::string &error)>; // owns the handle it is given
 using Spawn = std::function<void(std::function<void()>)>;                // run a task on another thread
 using Clock = std::function<uint64_t()>;                                 // microseconds, monotonic
+using Limit = std::function<unsigned()>;                                 // workers allowed now (rule 5); called without the lock
 
 struct Stats {
 	std::atomic<uint64_t> syncCalls{0}, asyncCalls{0}, asyncStarted{0}, asyncDone{0}, asyncRefusedNegative{0}, makeExceptions{0};
 	std::atomic<int> asyncRunning{0}, asyncRunningMax{0};
+	std::atomic<uint64_t> workersStopped{0};   // rule 5: workers that stopped because the limit fell
 };
 
 class Compiler {
 public:
-	Compiler(unsigned slots, Spawn spawn, Clock now, uint64_t slowFailureUs = 10000000ull, uint64_t negativeTtlUs = 600000000ull)
-		: slots_(slots ? slots : 1), spawn_(std::move(spawn)), now_(std::move(now)), slowFailureUs_(slowFailureUs), negativeTtlUs_(negativeTtlUs) {}
+	Compiler(unsigned slots, Spawn spawn, Clock now, uint64_t slowFailureUs = 10000000ull, uint64_t negativeTtlUs = 600000000ull,
+		 Limit limit = nullptr)
+		: slots_(slots ? slots : 1), spawn_(std::move(spawn)), now_(std::move(now)), slowFailureUs_(slowFailureUs), negativeTtlUs_(negativeTtlUs),
+		  limit_(std::move(limit)) {}
 
 	// Rule 1.
 	void *sync(const Make &make, std::string &error) {
@@ -65,10 +73,11 @@ public:
 			return;
 		}
 		bool start = false;
+		const unsigned allowed = workers();
 		{
 			std::lock_guard<std::mutex> g(lock_);
 			pending_.push_back(Task{key, std::move(make), std::move(done)});
-			if (running_ < slots_) { running_++; start = true; }
+			if (running_ < allowed) { running_++; start = true; }
 		}
 		if (start) spawn_([this] { drain(); });
 	}
@@ -92,15 +101,27 @@ private:
 	}
 
 	// One worker: take the oldest pending task, compile, report, and go on while there is work; give the slot back when there is none.
+	// Rule 5: the workers allowed now, within [1, slots].
+	unsigned workers() {
+		unsigned n = limit_ ? limit_() : slots_;
+		return n < 1 ? 1 : n > slots_ ? slots_ : n;
+	}
+
 	void drain() {
 		for (;;) {
 			Task task;
+			unsigned more = 0;
+			const unsigned allowed = workers();
 			{
 				std::lock_guard<std::mutex> g(lock_);
 				if (pending_.empty()) { running_--; return; }
+				if (running_ > allowed) { running_--; stats.workersStopped++; return; }   // never the last one: allowed >= 1
 				task = std::move(pending_.front());
 				pending_.pop_front();
+				// the limit rose: start the workers missing for what is left
+				while (running_ < allowed && pending_.size() > more) { running_++; more++; }
 			}
+			for (unsigned i = 0; i < more; i++) spawn_([this] { drain(); });
 			int now = ++stats.asyncRunning;
 			for (int seen = stats.asyncRunningMax.load(); now > seen && !stats.asyncRunningMax.compare_exchange_weak(seen, now);) {}
 			stats.asyncStarted++;
@@ -124,6 +145,7 @@ private:
 	Spawn spawn_;
 	Clock now_;
 	const uint64_t slowFailureUs_, negativeTtlUs_;
+	Limit limit_;
 	std::mutex lock_;
 	std::deque<Task> pending_;
 	unsigned running_ = 0;
