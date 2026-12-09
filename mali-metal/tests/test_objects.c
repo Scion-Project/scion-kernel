@@ -422,6 +422,52 @@ test_m2_draws(void)
    mmd_device_release(dev);
 }
 
+/* The test shaders as Homebrew's llvm-as 23 writes them (mk-mmtest.sh on the Mac mini): the AIR reader takes LLVM 21's
+ * GUIDLIST module record (N1b on the phone stopped at "unsupported module record 20"), and they compile as the host's. */
+static void
+test_llvm23_modules(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   static const struct {
+      const unsigned char *bc;
+      size_t size;
+      const char *name;
+      uint64_t type;
+   } mods[] = {
+      {mm_tri_vs_llvm23_bc, sizeof(mm_tri_vs_llvm23_bc), "mm_tri_vs", 1},
+      {mm_tri_fs_llvm23_bc, sizeof(mm_tri_fs_llvm23_bc), "mm_tri_fs", 2},
+      {mm_tint_vs_llvm23_bc, sizeof(mm_tint_vs_llvm23_bc), "mm_tint_vs", 1},
+      {mm_tint_fs_llvm23_bc, sizeof(mm_tint_fs_llvm23_bc), "mm_tint_fs", 2},
+   };
+   NmbLibrary *lib[4];
+   NmbFunction *fn[4];
+   for (unsigned i = 0; i < 4; i++) {
+      lib[i] = mmd_library_new(dev, mods[i].bc, mods[i].size, true);
+      fn[i] = lib[i] ? mmd_function_new(lib[i], mods[i].name) : NULL;
+      CHECK(fn[i] && mmd_function_type(fn[i]) == mods[i].type, "LLVM 23's %s: %s", mods[i].name,
+            fn[i] ? "ok" : mmd_last_error());
+   }
+   for (unsigned p = 0; p < 2; p++) {
+      struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+      rpd->vertex = fn[2 * p];
+      rpd->fragment = fn[2 * p + 1];
+      rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+      rpd->vertex_inputs = 1;
+      rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+      rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+      rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+      NmbRenderPipeline *rp = fn[2 * p] && fn[2 * p + 1] ? mmd_render_pipeline_new(dev, rpd) : NULL;
+      CHECK(rp, "a pipeline of LLVM 23's %s + %s: %s", mods[2 * p].name, mods[2 * p + 1].name, mmd_last_error());
+      mmd_render_pipeline_release(rp);
+      free(rpd);
+   }
+   for (unsigned i = 0; i < 4; i++) {
+      mmd_function_release(fn[i]);
+      mmd_library_release(lib[i]);
+   }
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -430,4 +476,5 @@ mm_test_objects(void)
    test_refusal_hook();
    test_air_cache();
    test_m2_draws();
+   test_llvm23_modules();
 }

@@ -76,6 +76,25 @@ mm_set_error(const char *fmt, ...)
    mm_call = NULL;
 }
 
+int mm_verbose;
+
+void
+mm_cache_clean_invalidate(const void *cpu, uint64_t size)
+{
+#if defined(__aarch64__)
+   /* The S9's kernel leaves SCTLR_EL1.UCI clear with the M3s up, so each DC CIVAC traps and the kernel does it for us
+    * (about 0.67 us a 64-byte line, docs/metal.md): correct, if slow, as the Metal frontend's sys_dcache_flush. */
+   uintptr_t a = (uintptr_t)cpu & ~(uintptr_t)63;
+   const uintptr_t end = (uintptr_t)cpu + size;
+   for (; a < end; a += 64)
+      __asm__ volatile("dc civac, %0" ::"r"(a) : "memory");
+   __asm__ volatile("dsb sy" ::: "memory");
+#else
+   (void)cpu;
+   (void)size;
+#endif
+}
+
 /* ---- the pool Mesa's pan_pool_alloc_* draw from ------------------------------------------------------------------ */
 
 void
@@ -144,6 +163,8 @@ mm_device_new(struct mm_gpu *gpu)
       return NULL;
    }
    dev->gpu = gpu;
+   if (getenv("MM_VERBOSE") && getenv("MM_VERBOSE")[0] == '1')
+      mm_verbose = 1;
    dev->model = pan_get_model(gpu->gpu_id, 0);
    if (!dev->model || pan_arch(gpu->gpu_id) != 6) {
       mm_set_error("mali-metal: GPU 0x%llx is not a Bifrost v6 GPU Mesa knows", (unsigned long long)gpu->gpu_id);
@@ -1107,6 +1128,91 @@ mm_pass_destroy(struct mm_pass *pass)
       return;
    mm_pool_finish(&pass->pool);
    free(pass);
+}
+
+/* The CPU address of [gpu, gpu + size) in the pass's descriptor pool, or NULL. */
+static const void *
+mm_pass_cpu(const struct mm_pass *pass, uint64_t gpu, uint64_t size)
+{
+   for (unsigned i = 0; i < pass->pool.nr_bos; i++) {
+      const struct mm_bo *bo = &pass->pool.bos[i];
+      if (gpu >= bo->gpu && gpu + size <= bo->gpu + bo->size)
+         return (const char *)bo->cpu + (gpu - bo->gpu);
+   }
+   return NULL;
+}
+
+unsigned
+mm_pass_job_reports(const struct mm_pass *pass, uint64_t first_job, struct mm_job_report *out, unsigned max)
+{
+   unsigned n = 0;
+   for (uint64_t job = first_job; job && n < max;) {
+      const void *cpu = mm_pass_cpu(pass, job, pan_size(JOB_HEADER));
+      if (!cpu)
+         break;
+      pan_unpack((const struct mali_job_header_packed *)cpu, JOB_HEADER, h);
+      out[n++] = (struct mm_job_report){
+         .gpu = job,
+         .type = h.type,
+         .index = h.index,
+         .exception = h.exception_status,
+         .first_incomplete = h.first_incomplete_task,
+         .fault = h.fault_pointer,
+      };
+      if (h.next == job)
+         break;
+      job = h.next;
+   }
+   return n;
+}
+
+const char *
+mm_exception_name(uint32_t status)
+{
+   switch (status & 0xff) {
+   case 0x00: return "not run";
+   case 0x01: return "done";
+   case 0x02: return "interrupted";
+   case 0x03: return "stopped";
+   case 0x04: return "terminated";
+   case 0x08: return "active";
+   case 0x40: return "job config fault";
+   case 0x41: return "job power fault";
+   case 0x42: return "job read fault";
+   case 0x43: return "job write fault";
+   case 0x44: return "job affinity fault";
+   case 0x48: return "job bus fault";
+   case 0x50: return "instr invalid pc";
+   case 0x51: return "instr invalid enc";
+   case 0x52: return "instr type mismatch";
+   case 0x53: return "instr operand fault";
+   case 0x54: return "instr tls fault";
+   case 0x55: return "instr barrier fault";
+   case 0x56: return "instr align fault";
+   case 0x58: return "data invalid fault";
+   case 0x59: return "tile range fault";
+   case 0x5a: return "address range fault";
+   case 0x60: return "out of memory";
+   default: return "unknown";
+   }
+}
+
+bool
+mm_pass_rt_report(const struct mm_pass *pass, unsigned rt, struct mm_rt_report *out)
+{
+   if (!pass->fbd.cpu || rt >= pass->layout.rt_count)
+      return false;
+   const char *rts = (const char *)pass->fbd.cpu + ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET));
+   pan_unpack((const struct mali_rgb_render_target_packed *)(rts + rt * pan_size(RENDER_TARGET)), RGB_RENDER_TARGET,
+              r);
+   *out = (struct mm_rt_report){
+      .base = r.writeback_buffer.base,
+      .row_stride = r.writeback_buffer.row_stride,
+      .writeback_format = r.writeback_format,
+      .internal_format = r.internal_format,
+      .write_enable = r.write_enable,
+   };
+   return true;
 }
 
 void

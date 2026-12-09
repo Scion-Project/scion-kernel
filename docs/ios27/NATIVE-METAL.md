@@ -132,6 +132,11 @@ What it does change:
   Mappings are **cacheable**. Starbite found that write-combined mappings make LSE atomics fault on the 9810, and the kernel's cleans at
   submit, from LIQUID-GLASS.md, handle coherence.
 - No-copy buffers come from `SBM_IMPORT_HOST` (process pages). The read-only case is copied as the frontend's `frontend-nocopy-readonly.diff` does.
+  Those pages stay cacheable, the Mali does not snoop the processors' caches, and StarbiteMali does no cache maintenance on
+  them (HakiosMali's request 0x7a has no StarbiteMali twin). So the driver cleans and invalidates (`DC CIVAC`, trapped and done
+  by the kernel, about 0.67 µs a line) every imported buffer before a submission and again after its wait. Without that, the
+  first phone run (N1, 9 December) read its own 0x5a fill back out of the cache over the target the GPU had cleared. M2 narrows
+  it to the buffers a command buffer names. For backboardd's megabytes of no-copy buffers, a kernel request like 0x7a is needed.
 - **IOSurface-backed textures (the drawable and every layer image)** use `SBM_SURFACE`: a BO over the surface's own pages. The render target
   writes straight into it, so there is no copy. CoreAnimation's compression is already off on this root, so surfaces are linear.
   The driver reads the plane layout (bytes per row, offset) from the surface and writes them into the render target or texture descriptor.

@@ -747,6 +747,55 @@ mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *cont
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
  * job-done events). It submits the passes in order, waits for each, then runs the handlers. */
+/* What the GPU left in a pass's job headers (MM_VERBOSE=1, mmtest --verbose): the phone's first runs said nothing. */
+static void
+mo_report_chain(const struct mm_pass *pass, const char *name, uint64_t first)
+{
+   struct mm_job_report jobs[64];
+   const unsigned n = first ? mm_pass_job_reports(pass, first, jobs, 64) : 0;
+   if (!first)
+      fprintf(stderr, "mali-metal:   %s chain: none\n", name);
+   for (unsigned j = 0; j < n; j++)
+      fprintf(stderr, "mali-metal:   %s job %u at 0x%llx: type %u index %u, exception status 0x%02x (%s), first incomplete "
+              "task %u, fault pointer 0x%llx\n", name, j, (unsigned long long)jobs[j].gpu, jobs[j].type, jobs[j].index,
+              jobs[j].exception, mm_exception_name(jobs[j].exception), jobs[j].first_incomplete,
+              (unsigned long long)jobs[j].fault);
+}
+
+static void
+mo_report_pass(unsigned i, const struct mmd_pass *rec, bool submitted, uint64_t seqno, int waited)
+{
+   struct mm_pass_stats st;
+   struct mm_rt_report rt;
+   mm_pass_get_stats(rec->pass, &st);
+   fprintf(stderr, "mali-metal: pass %u: %u draws, %u jobs; submit %s, seqno %llu; wait -> %d (0 done, 1 timed out, -1 "
+           "failed)\n", i, st.draws, st.jobs, submitted ? "ok" : "FAILED", (unsigned long long)seqno, waited);
+   if (mm_pass_rt_report(rec->pass, 0, &rt))
+      fprintf(stderr, "mali-metal:   fbd 0x%llx: rt0 base 0x%llx, row stride %u, write enable %d, writeback format %u, "
+              "internal format %u\n", (unsigned long long)st.fbd, (unsigned long long)rt.base, rt.row_stride,
+              rt.write_enable, rt.writeback_format, rt.internal_format);
+   mo_report_chain(rec->pass, "vertex/tiler", rec->vtc_jc);
+   mo_report_chain(rec->pass, "fragment", rec->frag_jc);
+}
+
+/* Whether a job of the pass did not complete. Only where the GPU writes the headers: the fake GPU runs nothing. */
+static bool
+mo_pass_faulted(const struct mmd_pass *rec, bool fake)
+{
+   if (fake)
+      return false;
+   struct mm_job_report jobs[64];
+   const uint64_t chains[2] = {rec->vtc_jc, rec->frag_jc};
+   for (unsigned c = 0; c < 2; c++) {
+      const unsigned n = chains[c] ? mm_pass_job_reports(rec->pass, chains[c], jobs, 64) : 0;
+      for (unsigned j = 0; j < n; j++) {
+         if (jobs[j].exception != 0x01)
+            return true;
+      }
+   }
+   return false;
+}
+
 static void *
 mo_complete(void *arg)
 {
@@ -755,10 +804,19 @@ mo_complete(void *arg)
    uint64_t status = 4; /* completed */
 
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
-      uint64_t seqno;
-      if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno) ||
-          gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) != 0) {
+      uint64_t seqno = 0;
+      const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
+      const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
+      if (mm_verbose)
+         mo_report_pass(i, &cb->passes[i], submitted, seqno, waited);
+      if (!submitted || waited != 0) {
          snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
+         status = 5;
+      }
+      /* A job the GPU did not finish is a failed command buffer, as Metal's MTLCommandBufferStatusError. */
+      if (status == 4 && mo_pass_faulted(&cb->passes[i], cb->queue->device->fake != NULL)) {
+         snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (MM_VERBOSE=1 says which)",
+                  i);
          status = 5;
       }
    }

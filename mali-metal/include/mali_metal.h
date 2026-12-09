@@ -21,8 +21,10 @@
 extern "C" {
 #endif
 
-/* GPU_ID as Mesa 26.2.6 takes it (product id << 16 | revision): Mali-G72, the Exynos 9810's (r0p1). */
-#define MM_G72_GPU_ID 0x62210001ull
+/* GPU_ID as Mesa 26.2.6 takes it (product id << 16 | revision): Mali-G72, the Exynos 9810's, as the phone's kernel
+ * answers GPU_PROD_ID 0x6221 and GPU_REVISION 0x0010 (r0p1: VERSION_MAJOR 15:12, VERSION_MINOR 11:4, STATUS 3:0).
+ * Mesa looks models up by product id; the revision only gates anisotropic filtering (from r0p3), which is refused. */
+#define MM_G72_GPU_ID 0x62210010ull
 /* TILER_FEATURES of the G72: bin size log2 9, max levels 8 (what panfrost reads from the register). */
 #define MM_G72_TILER_FEATURES 0x809u
 
@@ -80,6 +82,22 @@ struct mm_fake_gpu {
 
 struct mm_gpu *mm_drm_gpu_open(void);
 void mm_drm_gpu_close(struct mm_gpu *);
+/* What the backend did (mmtest --verbose, the host tests). host_sync_bytes: imported (cached, caller-owned) memory whose
+ * processor cache lines were cleaned and invalidated (DC CIVAC) around the GPU's use of it: the Mali does not snoop the
+ * processors' caches, so a no-copy buffer or texture the GPU writes is read back from memory only after this. */
+struct mm_drm_stats {
+   uint64_t submits, waits, host_syncs, host_sync_bytes;
+   int last_submit_vtc, last_submit_frag; /* the ioctls' return values (0, or -1 with errno) */
+   int last_submit_errno, last_wait, last_wait_errno;
+   uint64_t last_wait_us;
+};
+void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
+/* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
+ * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
+void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
+
+/* Diagnostics: 1 prints every submission, wait and job status on stderr (mmtest --verbose, MM_VERBOSE=1). */
+extern int mm_verbose;
 
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);
@@ -219,6 +237,22 @@ struct mm_pass_stats {
    uint64_t fbd, tiler_ctx, tiler_heap, sample_positions;
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* After the GPU ran a pass: each job of a chain as the GPU left its header (exception status 0x01 = done, 0 = never
+ * run; a fault's code otherwise), walked from the chain's first job through the pass's own descriptors. */
+struct mm_job_report {
+   uint64_t gpu;
+   uint32_t type, index, exception, first_incomplete;
+   uint64_t fault;
+};
+unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
+const char *mm_exception_name(uint32_t status);
+/* Render target 0 as the framebuffer descriptor names it (after mm_pass_end). */
+struct mm_rt_report {
+   uint64_t base;
+   uint32_t row_stride, writeback_format, internal_format;
+   bool write_enable;
+};
+bool mm_pass_rt_report(const struct mm_pass *, unsigned rt, struct mm_rt_report *out);
 
 /* ---- the Metal ABI's objects (src/objects.c) --------------------------------------------------------------- */
 
