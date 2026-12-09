@@ -13,7 +13,7 @@ SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}
 # shim of that day, except for the two braces mesa26-panvk-batch-stats.patch restores in panvk_vX_cmd_query.c.
 PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa26-bifrost-ra-multispill mesa26-panvk-host-images
 	mesa26-panvk-tiler-heap-halves mesa26-panvk-batch-stats mesa26-panvk-cpu-desc-copy mesa26-panvk-cpu-minmax mesa26-panvk-cpu-direct
-	mesa26-panvk-compile-budget mesa26-panvk-cache-id"
+	mesa26-panvk-compile-budget mesa26-panvk-fp16-knob mesa26-panvk-cache-id"
 # mesa26-panvk-cache-id (9 December): PANVK_CACHE_ID=content (NOT the default until a phone has booted it) names the build by what it is
 # made of (panvk-build-id.sh: the tarball, PATCHES, the meson options), so PanVK's pipeline cache UUID, and with it metal2vulkan's
 # records of PanVK's pipeline data, change when and only when a compile can come out otherwise. Unset: the UUID of every 26.2.6 build

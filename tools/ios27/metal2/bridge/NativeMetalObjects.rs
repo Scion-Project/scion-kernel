@@ -154,6 +154,44 @@ impl NmbDevice {
     }
 }
 
+/// Scion's frame-rate A/B switches in the bridge (9 December 2026; NOT RUN ON A PHONE): the boot argument `sbpv=N`, which
+/// the S9's kernel shows as `kern.hakios.sbpv` (backboardd cannot read `kern.bootargs`), or `SWEET_M2V_KNOBS=N` in
+/// mtl2-env, which wins. 0, the default (no argument, no variable, no sysctl): today's device, unchanged.
+///   0x100  the device's own linear filter for 8-bit unorm textures: `Unorm8LinearFilterPolicy::DeviceWithinOneCode`, which
+///          takes patch 0104's PanVK row; else metal2vulkan emulates Metal's filter with four fetches and their weights at
+///          every such sample (about 574 instructions a sample site, the bulk of CoreAnimation's fragment code). The
+///          profile, and so the shader cache's keys, change with it: the first boot with it compiles every pipeline anew.
+///   0x200  read by PanVK, not here (`mesa26-panvk-fp16-knob.patch`: shaderFloat16 on the Mali-G72).
+/// Bits 1, 2 and 4 belong to the fps60 diagnostic PanVK (`mesa26-panvk-fps60-diag.patch`, never shipped).
+fn scion_knobs() -> u32 {
+    static KNOBS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *KNOBS.get_or_init(|| {
+        if let Some(v) = std::env::var_os("SWEET_M2V_KNOBS") {
+            let v = v.to_string_lossy().into_owned();
+            let v = v.trim();
+            return match v.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16).unwrap_or(0),
+                None => v.parse().unwrap_or(0),
+            };
+        }
+        let mut value: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: a NUL-terminated name and a buffer of `size` bytes.
+        let read = unsafe {
+            libc::sysctlbyname(c"kern.hakios.sbpv".as_ptr(), (&mut value as *mut libc::c_int).cast(), &mut size, std::ptr::null_mut(), 0)
+        };
+        if read == 0 { value as u32 } else { 0 }
+    })
+}
+
+/// One line on the console (backboardd's standard error goes nowhere on the phone).
+fn console_line(text: &str) {
+    use std::io::Write;
+    if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
+        let _ = writeln!(console, "{text}");
+    }
+}
+
 /// # Safety
 /// `loader` and `cache` are C strings.
 #[unsafe(no_mangle)]
@@ -173,6 +211,18 @@ pub unsafe extern "C" fn nmb_device_open(loader: *const c_char, cache: *const c_
             // and skip encoder replay-call logging since this frontend never calls `rebind_bytes_no_copy` (`0013`).
             options.policy.padded_reads = metal2vulkan::device::PaddedReadsPolicy::AliasWrites;
             options.refuse_rebinds = true;
+            let knobs = scion_knobs();
+            if knobs & 0x100 != 0 {
+                options.policy.unorm8_linear_filter = metal2vulkan::device::Unorm8LinearFilterPolicy::DeviceWithinOneCode;
+            }
+            if knobs != 0 {
+                console_line(&format!(
+                    "SCION M2V[{}]: knobs {:#x}: 8-bit linear filter {}",
+                    std::process::id(),
+                    knobs,
+                    if knobs & 0x100 != 0 { "the device's (0x100)" } else { "emulated (today's)" }
+                ));
+            }
         }
         // The re-pinned runtime (metal2vulkan 46e7cc96 with AdrenoMetal's 0063/0064, M2V_REPIN=1): imported surfaces and
         // padded buffers in place, written ones too where their tile stores stay within their rows, which is upstream's form

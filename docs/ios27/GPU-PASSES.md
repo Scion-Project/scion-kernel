@@ -170,3 +170,40 @@ traffic per draw per tile. The light 30-a-second frames are SpringBoard's choice
   the CPU copy until reboot. The kernel now sets the address before every sample, and issues counter commands only with the GPU
   idle (nothing at a chain's start).
 - First boots after a root push reached 82 C (to TWRP at 80 C, cooled to 34 C, the second boot peaked at 77 C).
+
+## 6. Where the shader code comes from: Metal's 8-bit linear filter, emulated (9 December, desk; NOT measured on a phone)
+
+Read in metal2vulkan's source at the pinned commit (720ef1ce; `crates/metal2vulkan/src/lower/sampler/native.rs`,
+`device/policy.rs`, `device/driver_facts.rs`), I = inferred:
+
+- **Every linear sample of a 2D 8-bit unorm texture is emulated.** Under the default `Unorm8LinearFilterPolicy::Exact`, and on
+  every device not in metal2vulkan's table of measured filters (NVIDIA, RADV, ANV and lavapipe are; PanVK is not), Metal's
+  filter is computed in the shader: the four texels fetched and weighed at Metal's 1/256 footprint step, "about 574
+  instructions per sample site, the bulk of a large fragment function's size". The texture's class is a run-time value, so
+  every linear sample site carries the emulation whatever is bound; a BGRA8 or RGBA8 texture (CoreAnimation's layer
+  contents, the icons, the wallpaper's snapshots) runs it.
+- **It fits the counters of section 5 (I):** 4.2 texture instructions per quad (four fetches of one emulated sample), 60
+  instructions issued per quad, shader binaries of 5.9 KB on average and up to 70 KB (`SBFS`), "other" L2 reads that look like
+  instruction fetch, and a pass that fell only 5 % when every texture was a 4x4 one (the emulation's instructions stay).
+- **The switch** (`sbpv=0x100`, `tools/ios27/metal2/bridge/NativeMetalObjects.rs` and `bridge/patches/0104`): the policy
+  `DeviceWithinOneCode`, which hands such a sample to the Mali's own bilinear filter at the centre of Metal's step: one texture
+  instruction instead of four and the weights. metal2vulkan's bound for the devices it measured is under one code (1/255) a
+  channel; the G72 has not been measured, so the phone test's screenshots are the measurement: a pixel difference of at
+  most 1 in 255 against the same screen with the switch off (the clock and other moving parts masked).
+  The module keeps both arms (the class is read at run time): the gain is GPU time and instruction fetch, not module size.
+- **The `half` rounding** (`sbpv=0x200`, `mesa26-panvk-fp16-knob.patch`): PanVK reports `shaderFloat16` only from v10, so on
+  the G72 metal2vulkan rounds each `half` result by `OpQuantizeToF16` (a flush-to-zero pair; Bifrost's flush is a clause flag)
+  and then rounds a result below the smallest normal `half` again, exactly. With the bit PanVK reports the feature and the
+  rounding is the device's own conversion pair. Smaller gain expected (a few instructions per `half` result).
+
+Both switches change metal2vulkan's profile and so the keys of its shader cache: the first boot with a switch compiles every
+CoreAnimation pipeline anew (heat: the first boot after a root push already reached 77-82 C); measure on the second boot.
+
+## 7. The display's tick while swiping (from the fps60 r2 run, 29 Nov; switches already in the fork)
+
+In the R0 window (phone 2, `sweetfb_prof=1`) the framebuffer's own lines while swiping: `ticks avg 19186 us (max 39697)`,
+`tick slept for the GPU avg 9818 us (max 35303)`, swap to shown avg 18-20 ms (max 40.7 ms); at idle the ticks are 16667 us.
+The vsync tick sleeps for the frame's GPU chains and holds the timer, so the display's own cadence falls to about 52 a second
+while swiping and a frame can wait 35-40 ms: those are the dropped frames between the GPU-bound ones. The fork has the fix,
+never run on a phone: `sweetfb_nowait=1` (`PRESENT.md` section 6), and the present by the DPP's scaler instead of the GPU's
+scaled copy, `sweetfb_dpp=1` (`PRESENT.md` section 2), which also takes 1.8-2.6 ms of scaling off the GPU each frame.
