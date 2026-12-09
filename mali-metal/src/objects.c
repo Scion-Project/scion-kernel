@@ -54,6 +54,7 @@ struct NmbBuffer {
    NmbDevice *device;
    struct mm_bo bo;
    uint64_t length;
+   uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
 };
 
 struct NmbTexture {
@@ -63,6 +64,14 @@ struct NmbTexture {
    uint64_t base, row_pitch;
    struct NmbTextureDescriptor desc;
    struct mm_image *image;
+   NmbTexture *of;                /* a texture view: the texture it views (held until the view goes) */
+   uint64_t purgeable;            /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
+   unsigned refs;                 /* the frontend's reference and one for each view of it */
+   struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
+};
+
+struct NmbFence {
+   NmbDevice *device;
 };
 
 struct NmbSampler {
@@ -228,6 +237,8 @@ mmd_device_open(const char *loader, const char *cache)
       return NULL;
    }
    mm_device_set_cache(d->dev, cache);
+   /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
+   d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
 }
 
@@ -378,14 +389,19 @@ mmd_buffer_gpu_address(const NmbBuffer *b)
 
 /* ---- textures ---------------------------------------------------------------------------------------------- */
 
-/* M0 textures: 2D, one level, one sample, RGBA8/BGRA8, linear. */
+/* M2 textures: 2D, one sample, uncompressed one-plane colour formats, linear; levels where the driver allocates the
+ * memory (the glass backdrop's 5-level target), one level over a buffer's bytes or an IOSurface. */
 static bool
-mo_texture_desc_ok(const struct NmbTextureDescriptor *t)
+mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool levels_ok)
 {
-   if (t->type != 2 /* MTLTextureType2D */ || !mo_bytes_per_pixel(t->format) || t->levels > 1 || t->samples > 1 ||
+   uint64_t max_levels = 1; /* floor(log2(the larger side)) + 1 */
+   for (uint64_t side = t->width > t->height ? t->width : t->height; side > 1; side >>= 1)
+      max_levels++;
+   if (t->type != 2 /* MTLTextureType2D */ || !mo_bytes_per_pixel(t->format) ||
+       (t->levels > 1 && (!levels_ok || t->levels > max_levels)) || t->samples > 1 ||
        (t->depth && t->depth != 1) || t->array_length > 1 || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M2: 2D, uncompressed one-plane colour formats, one level, one sample)",
+                 "(M2: 2D, uncompressed one-plane colour formats, one sample; levels on the driver's own memory)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -403,7 +419,10 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   t->image = mm_image_new(d->dev, desc->format, desc->width, desc->height, base, row_pitch);
+   const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
+   /* levels: Mesa's layout of them (row pitch 0); one level: the row pitch the frontend and the buffer were given */
+   t->image = mm_image_new_levels(d->dev, desc->format, desc->width, desc->height, levels, base,
+                                  levels > 1 ? 0 : row_pitch);
    if (!t->image) {
       free(t);
       return NULL;
@@ -412,8 +431,10 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    t->on = on;
    t->base = base;
    t->row_pitch = row_pitch;
+   t->refs = 1;
    t->desc = *desc;
-   t->desc.levels = t->desc.depth = t->desc.samples = t->desc.array_length = 1;
+   t->desc.depth = t->desc.samples = t->desc.array_length = 1;
+   t->desc.levels = levels;
    if (owned)
       t->bo = *owned;
    return t;
@@ -422,11 +443,21 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
-   if (!mo_texture_desc_ok(desc))
+   if (!mo_texture_desc_ok(desc, true))
       return NULL;
    const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
+   uint64_t size = pitch * desc->height;
+   if (desc->levels > 1 && !(size = mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                                  (unsigned)desc->levels))) {
+      mm_set_call("texture_new");
+      return NULL;
+   }
+   if (((desc->options >> 4) & 0xf) == 3) {
+      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2) */
+      return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
+   }
    struct mm_bo bo;
-   if (!d->gpu->ops->bo_new(d->gpu->impl, (pitch * desc->height + 4095) & ~4095ull, false, "mmd-texture", &bo))
+   if (!d->gpu->ops->bo_new(d->gpu->impl, (size + 4095) & ~4095ull, false, "mmd-texture", &bo))
       return NULL;
    NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, pitch, &bo);
    if (!t)
@@ -440,7 +471,7 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
                           uint64_t bytes_per_row, bool iosurface)
 {
    (void)iosurface;
-   if (!mo_texture_desc_ok(desc))
+   if (!mo_texture_desc_ok(desc, false))
       return NULL;
    if (bytes_per_row * desc->height > b->length || offset > b->length - bytes_per_row * desc->height) {
       MMD_REFUSE("mali-metal: a %llux%llu texture at %llu, %llu bytes a row, past a %llu-byte buffer",
@@ -474,11 +505,78 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    return mmd_texture_new_on_buffer(b, desc, sp->offset, sp->bytes_per_row, true);
 }
 
+/* newTextureViewWithPixelFormat:[textureType:levels:slices:] -- the same memory, some of its levels, as a format of the
+ * same size; a 2D view of the one slice. The view holds its texture until it goes. */
+NmbTexture *
+mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64_t levels[2], const uint64_t slices[2],
+                     bool whole)
+{
+   if (!t) {
+      MMD_REFUSE("mali-metal: a view of no texture");
+      return NULL;
+   }
+   const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
+   if (!whole && (kind != 2 /* MTLTextureType2D */ || slices[0] != 0 || slices[1] != 1)) {
+      MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu (M2: 2D views of the one slice)",
+                 (unsigned long long)kind, (unsigned long long)slices[0], (unsigned long long)slices[1]);
+      return NULL;
+   }
+   if (!mo_bytes_per_pixel(format) || mo_bytes_per_pixel(format) != mo_bytes_per_pixel(t->desc.format) || !count ||
+       first >= t->desc.levels || count > t->desc.levels - first) {
+      MMD_REFUSE("mali-metal: not supported: a view of levels %llu+%llu as format %llu of a texture of %llu levels "
+                 "as format %llu (M2: levels it has, a format of the same size)", (unsigned long long)first,
+                 (unsigned long long)count, (unsigned long long)format, (unsigned long long)t->desc.levels,
+                 (unsigned long long)t->desc.format);
+      return NULL;
+   }
+   NmbTexture *v = calloc(1, sizeof(*v));
+   if (!v || !(v->image = mm_image_new_view(t->image, format, (unsigned)first, (unsigned)(first + count - 1)))) {
+      if (v)
+         mm_set_call("texture_new_view");
+      else
+         MMD_REFUSE("mali-metal: out of memory");
+      free(v);
+      return NULL;
+   }
+   v->device = t->device;
+   v->on = t->on;
+   v->base = t->base;
+   v->of = t;
+   v->refs = 1;
+   t->refs++;
+   v->desc = t->desc;
+   v->desc.format = format;
+   v->desc.levels = count;
+   uint32_t w, h, pitch;
+   mm_image_level(v->image, 0, &w, &h, NULL, &pitch);
+   v->desc.width = w;
+   v->desc.height = h;
+   v->row_pitch = pitch;
+   return v;
+}
+
+/* The one level of a render pass attachment: the texture's own image for its level 0, a view made once for another. */
+static struct mm_image *
+mo_texture_level_image(NmbTexture *t, uint64_t level)
+{
+   if (level >= t->desc.levels || level >= sizeof(t->level_view) / sizeof(t->level_view[0]))
+      return NULL;
+   if (t->desc.levels == 1)
+      return t->image;
+   if (!t->level_view[level])
+      t->level_view[level] = mm_image_new_view(t->image, 0, (unsigned)level, (unsigned)level);
+   return t->level_view[level];
+}
+
 void
 mmd_texture_release(NmbTexture *t)
 {
-   if (!t)
+   if (!t || --t->refs)
       return;
+   for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
+      mm_image_destroy(t->level_view[l]);
+   if (t->of)
+      mmd_texture_release(t->of);
    mm_image_destroy(t->image);
    if (t->bo.size)
       t->device->gpu->ops->bo_free(t->device->gpu->impl, &t->bo);
@@ -491,23 +589,33 @@ mmd_texture_describe(const NmbTexture *t, struct NmbTextureDescriptor *out)
    *out = t->desc;
 }
 
+/* The CPU address of a texture's memory (a view's: its texture's), NULL for a memoryless one. */
 static uint8_t *
 mo_texture_cpu(const NmbTexture *t)
 {
+   if (t->of)
+      return mo_texture_cpu(t->of);
    return t->on ? (uint8_t *)t->on->bo.cpu + (t->base - t->on->bo.gpu) : t->bo.cpu;
 }
 
+/* A region of a level: inside the level and the caller's bytes; where the level is and its row pitch. */
 static bool
 mo_texture_region(const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
-                   uint64_t bytes_per_row, uint64_t length)
+                  uint64_t bytes_per_row, uint64_t length, uint64_t *offset, uint32_t *row_pitch)
 {
    const uint64_t x = region[0], y = region[1], w = region[3], h = region[4], bpp = mo_bytes_per_pixel(t->desc.format);
-   if (level || slice || region[2] || region[5] > 1 || x > t->desc.width || w > t->desc.width - x ||
-       y > t->desc.height || h > t->desc.height - y || bytes_per_row < w * bpp ||
-       (h && bytes_per_row * (h - 1) + w * bpp > length)) {
+   uint32_t lw = 0, lh = 0;
+   if (level < t->desc.levels)
+      mm_image_level(t->image, (unsigned)level, &lw, &lh, offset, row_pitch);
+   if (level >= t->desc.levels || slice || region[2] || region[5] > 1 || x > lw || w > lw - x || y > lh ||
+       h > lh - y || bytes_per_row < w * bpp || (h && bytes_per_row * (h - 1) + w * bpp > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
       return false;
    }
+   if (t->of || t->desc.levels > 1)
+      return true;
+   *offset = 0; /* one level over a buffer or an IOSurface: the row pitch it was made with */
+   *row_pitch = (uint32_t)t->row_pitch;
    return true;
 }
 
@@ -516,12 +624,19 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
                     uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length)
 {
    (void)bytes_per_image;
-   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
+   uint64_t offset;
+   uint32_t pitch;
+   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length, &offset, &pitch))
       return false;
    uint8_t *dst = mo_texture_cpu(t);
+   if (!dst) {
+      MMD_REFUSE("mali-metal: replaceRegion: on a memoryless texture");
+      return false;
+   }
+   dst += offset;
    const uint64_t bpp = mo_bytes_per_pixel(t->desc.format);
    for (uint64_t r = 0; r < region[4]; r++)
-      memcpy(dst + (region[1] + r) * t->row_pitch + region[0] * bpp, (const uint8_t *)bytes + r * bytes_per_row,
+      memcpy(dst + (region[1] + r) * pitch + region[0] * bpp, (const uint8_t *)bytes + r * bytes_per_row,
              region[3] * bpp);
    return true;
 }
@@ -531,12 +646,19 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
                       uint64_t length, const uint64_t region[6], uint64_t level, uint64_t slice)
 {
    (void)bytes_per_image;
-   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
+   uint64_t offset;
+   uint32_t pitch;
+   if (!mo_texture_region(t, region, level, slice, bytes_per_row, length, &offset, &pitch))
       return false;
    const uint8_t *src = mo_texture_cpu(t);
+   if (!src) {
+      MMD_REFUSE("mali-metal: getBytes: on a memoryless texture");
+      return false;
+   }
+   src += offset;
    const uint64_t bpp = mo_bytes_per_pixel(t->desc.format);
    for (uint64_t r = 0; r < region[4]; r++)
-      memcpy((uint8_t *)bytes + r * bytes_per_row, src + (region[1] + r) * t->row_pitch + region[0] * bpp,
+      memcpy((uint8_t *)bytes + r * bytes_per_row, src + (region[1] + r) * pitch + region[0] * bpp,
              region[3] * bpp);
    return true;
 }
@@ -732,16 +854,19 @@ mmd_function_type(const NmbFunction *f)
 NmbRenderPipeline *
 mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
-   const struct NmbColorAttachment *c = &desc->colors[0];
    if (!desc->vertex || !desc->fragment) {
       MMD_REFUSE("mali-metal: not supported: a render pipeline without a vertex and a fragment function");
       return NULL;
    }
-   for (unsigned i = 1; i < 8; i++) {
+   for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].format) {
-         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M0: one)", i);
+         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
          return NULL;
       }
+   }
+   if (!desc->colors[0].format) {
+      MMD_REFUSE("mali-metal: not supported: a render pipeline without colour attachment 0");
+      return NULL;
    }
    if (desc->depth_format || desc->stencil_format || desc->samples > 1 || desc->vertex_linked.function_count ||
        desc->fragment_linked.function_count) {
@@ -749,43 +874,47 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
                  "functions)");
       return NULL;
    }
-   /* Blending through mali-metal/tables: the fixed-function unit's equation, or a refusal where v6 needs a blend
-    * shader (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
-   struct mmt_pixel_format_info fi;
-   struct mmt_blend_result br;
-   if (!mmt_pixel_format((uint32_t)c->format, &fi) || !fi.supported || !fi.render_target) {
-      MMD_REFUSE("mali-metal: not supported: colour format %llu (%s)", (unsigned long long)c->format,
-                 fi.reason ? fi.reason : "not a colour render target");
-      return NULL;
-   }
-   if (c->write_mask > 0xf ||
-       !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
-                            (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
-                            (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
-      MMD_REFUSE("mali-metal: a blend state outside Metal's values (operations %llu/%llu, factors %llu %llu %llu %llu, "
-                 "mask %llu)", (unsigned long long)c->rgb_operation, (unsigned long long)c->alpha_operation,
-                 (unsigned long long)c->source_rgb, (unsigned long long)c->destination_rgb,
-                 (unsigned long long)c->source_alpha, (unsigned long long)c->destination_alpha,
-                 (unsigned long long)c->write_mask);
-      return NULL;
-   }
-   if (br.needs_shader) {
-      MMD_REFUSE("mali-metal: not supported: blending into colour attachment 0 (format %llu) needs a blend shader: %s",
-                 (unsigned long long)c->format, br.reason);
-      return NULL;
-   }
-
    struct mm_pipeline_desc pd = {
       .vs = desc->vertex->kind,
       .fs = desc->fragment->kind,
       .vs_air = desc->vertex->air,
       .fs_air = desc->fragment->air,
-      .color_format = c->format,
       .solid_color = {1, 1, 1, 1},
-      .blend = {.set = true, .equation = br.equation_word, .color_mask = br.mali_color_mask, .opaque = br.opaque,
-                .load_destination = br.load_destination, .alpha_zero_nop = br.alpha_zero_nop,
-                .alpha_one_store = br.alpha_one_store},
    };
+   /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a refusal where v6
+    * needs a blend shader (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
+      const struct NmbColorAttachment *c = &desc->colors[i];
+      if (!c->format)
+         continue;
+      struct mmt_pixel_format_info fi;
+      struct mmt_blend_result br;
+      if (!mmt_pixel_format((uint32_t)c->format, &fi) || !fi.supported || !fi.render_target) {
+         MMD_REFUSE("mali-metal: not supported: colour format %llu on attachment %u (%s)",
+                    (unsigned long long)c->format, i, fi.reason ? fi.reason : "not a colour render target");
+         return NULL;
+      }
+      if (c->write_mask > 0xf ||
+          !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
+                               (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
+                               (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
+         MMD_REFUSE("mali-metal: a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
+                    "factors %llu %llu %llu %llu, mask %llu)", i, (unsigned long long)c->rgb_operation,
+                    (unsigned long long)c->alpha_operation, (unsigned long long)c->source_rgb,
+                    (unsigned long long)c->destination_rgb, (unsigned long long)c->source_alpha,
+                    (unsigned long long)c->destination_alpha, (unsigned long long)c->write_mask);
+         return NULL;
+      }
+      if (br.needs_shader) {
+         MMD_REFUSE("mali-metal: not supported: blending into colour attachment %u (format %llu) needs a blend "
+                    "shader: %s", i, (unsigned long long)c->format, br.reason);
+         return NULL;
+      }
+      pd.color_formats[i] = c->format;
+      pd.blend[i] = (struct mm_blend_state){.set = true, .equation = br.equation_word, .color_mask = br.mali_color_mask,
+                                            .opaque = br.opaque, .load_destination = br.load_destination,
+                                            .alpha_zero_nop = br.alpha_zero_nop, .alpha_one_store = br.alpha_one_store};
+   }
    NmbRenderPipeline *rp = calloc(1, sizeof(*rp));
    if (!rp) {
       MMD_REFUSE("mali-metal: out of memory");
@@ -925,6 +1054,36 @@ mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *cont
    return true;
 }
 
+/* Imported memory (IOSurfaces, no-copy buffers: cacheable pages the Mali does not snoop) around one pass: before the
+ * submit every range it uses is cleaned (what the processors wrote reaches memory) and invalidated; after the wait the
+ * ranges it wrote are invalidated (the processors read what the GPU wrote, not lines they held). DC CIVAC from EL0 runs
+ * at about 10 GB/s on iOS 27 (N1e: 128 KiB in 13 us), so a full-screen target costs about half a millisecond a side. */
+static void
+mo_sync(struct mm_gpu *gpu, const struct mm_pass *pass, bool after)
+{
+   if (!gpu->sync_by_caller || !gpu->ops->sync)
+      return;
+   const struct mm_range *ranges;
+   bool all;
+   const unsigned n = mm_pass_uses(pass, &ranges, &all);
+   if (all) {
+      gpu->ops->sync(gpu->impl, NULL, 0);
+      return;
+   }
+   if (!after) {
+      if (n)
+         gpu->ops->sync(gpu->impl, ranges, n);
+      return;
+   }
+   struct mm_range written[MM_PASS_MAX_USES];
+   unsigned w = 0;
+   for (unsigned i = 0; i < n; i++)
+      if (ranges[i].written)
+         written[w++] = ranges[i];
+   if (w)
+      gpu->ops->sync(gpu->impl, written, w);
+}
+
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
  * job-done events). It submits the passes in order, waits for each, then runs the handlers. */
 /* What the GPU left in a pass's job headers (MM_VERBOSE=1, mmtest --verbose): the phone's first runs said nothing. */
@@ -1035,8 +1194,11 @@ mo_complete(void *arg)
          mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
          mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
       }
+      mo_sync(gpu, cb->passes[i].pass, false);
       const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
       const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
+      if (waited == 0)
+         mo_sync(gpu, cb->passes[i].pass, true);
       if (mm_verbose)
          mo_report_pass(i, &cb->passes[i], submitted, seqno, waited);
       if (!submitted || waited != 0) {
@@ -1354,36 +1516,47 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
 NmbEncoder *
 mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescriptor *desc)
 {
-   const struct NmbPassAttachment *c = &desc->colors[0];
    if (cb->committed || cb->open) {
       MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
-   for (unsigned i = 1; i < 8; i++) {
+   for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].texture) {
-         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M0: one)", i);
+         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
          return NULL;
       }
    }
-   if (!c->texture || desc->depth.texture || desc->stencil.texture || desc->visibility || desc->samples > 1 ||
-       desc->array_length > 1 || c->level || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
-      MMD_REFUSE("mali-metal: not supported: this render pass (M0: colour attachment 0 only, no depth/stencil, no "
-                 "visibility buffer, one sample, store or don't care)");
+   if (!desc->colors[0].texture || desc->depth.texture || desc->stencil.texture || desc->visibility ||
+       desc->samples > 1 || desc->array_length > 1) {
+      MMD_REFUSE("mali-metal: not supported: this render pass (M2: colour attachments 0..%u with 0 set, no "
+                 "depth/stencil, no visibility buffer, one sample, one layer)", MM_MAX_COLORS - 1);
       return NULL;
+   }
+   struct mm_pass_desc pd = {.width = (uint32_t)desc->width, .height = (uint32_t)desc->height};
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
+      const struct NmbPassAttachment *c = &desc->colors[i];
+      if (!c->texture)
+         continue;
+      struct mm_image *img = mo_texture_level_image(c->texture, c->level);
+      if (!img || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
+         MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
+                    "store %llu (M2: a level it has, slice 0, load, clear or don't care, store or don't care)", i,
+                    (unsigned long long)c->level, (unsigned long long)c->slice, (unsigned long long)c->depth_plane,
+                    (unsigned long long)c->load, (unsigned long long)c->store);
+         return NULL;
+      }
+      pd.colors[i] = (struct mm_pass_color){
+         .image = img,
+         .load = (uint32_t)c->load,
+         .store = (uint32_t)c->store,
+         .clear = {(float)c->clear[0], (float)c->clear[1], (float)c->clear[2], (float)c->clear[3]},
+      };
    }
    NmbEncoder *e = calloc(1, sizeof(*e));
    if (!e) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   struct mm_pass_desc pd = {
-      .color = c->texture->image,
-      .load = (uint32_t)c->load,
-      .store = (uint32_t)c->store,
-      .clear = {(float)c->clear[0], (float)c->clear[1], (float)c->clear[2], (float)c->clear[3]},
-      .width = (uint32_t)desc->width,
-      .height = (uint32_t)desc->height,
-   };
    if (!(e->pass = mm_pass_begin(cb->queue->device->dev, &pd))) {
       free(e);
       return NULL;
@@ -1492,8 +1665,8 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
    e->buffer[s][index] = NULL;
    e->bind[s][index] = (struct mm_buffer_binding){.cpu = copy, .size = (uint32_t)length};
    if (stage == 1) {
-      e->vb[index] = 0; /* vertex data by setVertexBytes: is not a vertex buffer the attributes can read (yet) */
-      e->vb_size[index] = 0;
+      e->vb[index] = 0; /* vertex data by setVertexBytes: the pass copies it at the draw (mm_draw.vertex_bytes) */
+      e->vb_size[index] = length;
    }
    return true;
 }
@@ -1596,6 +1769,7 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
    for (unsigned s = 0; s < e->pipeline->slots; s++) {
       d->vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
       d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
+      d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : e->bind[0][e->pipeline->slot_buffer[s]].cpu;
    }
    while (d->texture_count && !e->textures[d->texture_count - 1])
       d->texture_count--;
@@ -1642,4 +1816,77 @@ mmd_render_draw_indexed(NmbEncoder *e, uint64_t primitive, uint32_t count, uint6
       .base_vertex = base_vertex,
    };
    return mo_draw(e, &d, instances, base_instance);
+}
+
+/* ---- purgeable state, fences ------------------------------------------------------------------------------------- */
+
+/* setPurgeableState: answers the state before. The driver never purges: a volatile or empty resource keeps its memory
+ * and its bytes (what Metal allows: the contents of an emptied resource are undefined, not gone), so the state is only
+ * remembered. MTLPurgeableState: 1 keep current (a query), 2 non-volatile, 3 volatile, 4 empty. */
+static uint64_t
+mo_purgeable(uint64_t *slot, uint64_t state)
+{
+   const uint64_t before = *slot ? *slot : 2;
+   if (state < 1 || state > 4) {
+      MMD_REFUSE("mali-metal: MTLPurgeableState %llu", (unsigned long long)state);
+      return 0;
+   }
+   if (state != 1)
+      *slot = state;
+   return before;
+}
+
+uint64_t
+mmd_texture_set_purgeable_state(const NmbTexture *t, uint64_t state)
+{
+   return t ? mo_purgeable(&((NmbTexture *)t)->purgeable, state) : 0;
+}
+
+uint64_t
+mmd_buffer_set_purgeable_state(const NmbBuffer *b, uint64_t state)
+{
+   return b ? mo_purgeable(&((NmbBuffer *)b)->purgeable, state) : 0;
+}
+
+/* MTLFence: the completion thread submits a command buffer's passes one after another and waits for each before the
+ * next, and a queue's command buffers in commit order (Metal's fences order encoders of one queue), so whatever an
+ * encoder updates a fence after is done before any later encoder that waits on it starts. A fence is an object to hold; updating and waiting have nothing to add. */
+NmbFence *
+mmd_fence_new(NmbDevice *d)
+{
+   NmbFence *f = calloc(1, sizeof(*f));
+   if (!f) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   f->device = d;
+   return f;
+}
+
+void
+mmd_fence_release(NmbFence *f)
+{
+   free(f);
+}
+
+bool
+mmd_encoder_update_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
+{
+   (void)stages;
+   if (!e || !f) {
+      MMD_REFUSE("mali-metal: updateFence: without an encoder or a fence");
+      return false;
+   }
+   return true;
+}
+
+bool
+mmd_encoder_wait_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
+{
+   (void)stages;
+   if (!e || !f) {
+      MMD_REFUSE("mali-metal: waitForFence: without an encoder or a fence");
+      return false;
+   }
+   return true;
 }

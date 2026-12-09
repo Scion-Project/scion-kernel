@@ -41,6 +41,13 @@ struct mm_bo {
 
 /* The GPU underneath: on the host, the fake GPU (src/fake_gpu.c); on the phone (M1), starbite-drm's panfrost
  * requests (DRM_PANFROST_CREATE_BO / MMAP_BO / SUBMIT / WAIT_BO). */
+/* A range of GPU memory a pass uses: read (a texture, a vertex or constant buffer, a loaded target) or written (a
+ * stored target, a buffer a shader writes). */
+struct mm_range {
+   uint64_t gpu, size;
+   bool written;
+};
+
 struct mm_gpu_ops {
    bool (*bo_new)(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out);
    /* Maps caller-owned, page-aligned memory for the GPU (the IOSurface path); NULL where the backend cannot. */
@@ -50,11 +57,18 @@ struct mm_gpu_ops {
    bool (*submit)(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno);
    /* 0 done, 1 timed out, -1 failed (fault). */
    int (*wait)(void *impl, uint64_t seqno, uint64_t timeout_ns);
+   /* The caller's own memory (bo_import) kept coherent by hand, the Mali not snooping the processors' caches: the
+    * imported lines of these GPU ranges cleaned and invalidated (DC CIVAC) -- before a submission, the ranges it uses;
+    * after its wait, the ones it wrote. ranges NULL: every imported buffer. NULL where the backend needs none. */
+   void (*sync)(void *impl, const struct mm_range *ranges, unsigned n);
 };
 
 struct mm_gpu {
    const struct mm_gpu_ops *ops;
    void *impl;
+   /* true: the caller syncs imported memory per submission (ops->sync with the pass's ranges, mm_pass_uses); false:
+    * submit and wait sync every imported buffer themselves (the probe, M1's way) */
+   bool sync_by_caller;
    uint64_t gpu_id;
    uint32_t tiler_features;
 };
@@ -112,7 +126,7 @@ void *mm_fake_gpu_cpu(const struct mm_fake_gpu *, uint64_t va, uint64_t size);
 struct mm_device;      /* device-wide: tiler heap, sample positions, descriptor arena, shader arena */
 struct mm_shader;      /* one compiled Bifrost program and its packed state */
 struct mm_pipeline;    /* a render pipeline: VS + FS, colour formats, blend, vertex layout, linked varyings */
-struct mm_image;       /* a texture or render target: linear 2D, one level (M0) */
+struct mm_image;       /* a texture or render target, or a view of one: linear 2D, one or more levels */
 struct mm_sampler;     /* a packed SAMPLER */
 struct mm_pass;        /* one render pass being encoded */
 
@@ -120,6 +134,7 @@ struct mm_pass;        /* one render pass being encoded */
 enum { MM_LOAD_DONT_CARE = 0, MM_LOAD_LOAD = 1, MM_LOAD_CLEAR = 2 };
 enum { MM_STORE_DONT_CARE = 0, MM_STORE_STORE = 1 };
 enum { MM_FMT_RGBA8_UNORM = 70, MM_FMT_BGRA8_UNORM = 80 };
+#define MM_MAX_COLORS 4 /* colour attachments a pass and a pipeline take (backboardd's drawable passes use three) */
 enum { MM_PRIM_POINT = 0, MM_PRIM_LINE = 1, MM_PRIM_LINE_STRIP = 2, MM_PRIM_TRIANGLE = 3, MM_PRIM_TRIANGLE_STRIP = 4 };
 
 struct mm_device *mm_device_new(struct mm_gpu *gpu);
@@ -133,9 +148,20 @@ void mm_set_error(const char *fmt, ...);
 void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
 void mm_set_call(const char *call);
 
-/* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). */
+/* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). A gpu_base
+ * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */
 struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                               uint64_t gpu_base, uint32_t row_pitch);
+/* Levels: an image of `levels` in Mesa's linear layout (row_pitch 0; mm_image_size says how much memory), a view of
+ * some levels (as a format of the same size, mtl_format 0: the image's), what a level of the view is. */
+uint64_t mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                     unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
+struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
+                                   unsigned last_level);
+unsigned mm_image_levels(const struct mm_image *);
+void mm_image_level(const struct mm_image *, unsigned level, uint32_t *width, uint32_t *height, uint64_t *offset,
+                    uint32_t *row_pitch);
 void mm_image_destroy(struct mm_image *);
 uint64_t mm_image_gpu(const struct mm_image *);
 uint32_t mm_image_row_pitch(const struct mm_image *);
@@ -186,19 +212,19 @@ void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsign
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
    const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
-   uint64_t color_format; /* MTLPixelFormat of colour attachment 0 */
+   uint64_t color_formats[MM_MAX_COLORS]; /* MTLPixelFormat of each colour attachment, 0: none (0 must be set) */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
-   /* Colour attachment 0's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
+   /* Each colour attachment's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
     * blending off with every channel written). */
    struct mm_blend_state {
       bool set;
       uint32_t equation; /* packed MALI_BLEND_EQUATION, the colour mask included */
       uint32_t color_mask; /* R 1, G 2, B 4, A 8; 0 turns the target's blend unit off */
       bool opaque, load_destination, alpha_zero_nop, alpha_one_store;
-   } blend;
+   } blend[MM_MAX_COLORS];
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
@@ -209,10 +235,16 @@ uint32_t mm_pipeline_fs_size(const struct mm_pipeline *);
 
 /* ---- the render-pass encoder ----------------------------------------------------------------------------------- */
 
-struct mm_pass_desc {
-   struct mm_image *color; /* attachment 0 (M0: one colour target, no depth) */
-   uint32_t load, store;   /* MM_LOAD_*, MM_STORE_* */
+/* A colour attachment: its image (NULL: none), load and store actions, clear colour. A memoryless image takes a
+ * clear or don't-care load and a don't-care store only (Metal's rule). */
+struct mm_pass_color {
+   struct mm_image *image;
+   uint32_t load, store; /* MM_LOAD_*, MM_STORE_* */
    float clear[4];
+};
+
+struct mm_pass_desc {
+   struct mm_pass_color colors[MM_MAX_COLORS]; /* attachment 0 must be set; no depth or stencil (M2) */
    uint32_t width, height;
 };
 
@@ -231,6 +263,7 @@ struct mm_draw {
    uint32_t vertex_start, vertex_count; /* indexed: vertex_count is the index count, vertex_start unused */
    uint64_t vertex_buffers[4]; /* GPU addresses (Metal setVertexBuffer:offset: resolved) */
    uint64_t vertex_buffer_size[4];
+   const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
    struct mm_image *textures[4];
    struct mm_sampler *samplers[4];
    uint32_t texture_count, sampler_count;
@@ -257,8 +290,14 @@ void mm_pass_destroy(struct mm_pass *);
 struct mm_pass_stats {
    uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
    uint64_t fbd, tiler_ctx, tiler_heap, sample_positions;
+   uint64_t frame_shader; /* the colour load's pre-frame shader (MTLLoadActionLoad), 0: none */
+   uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* The memory the pass reads and writes (its targets, the textures and buffers its draws name), for the caller's cache
+ * maintenance of imported memory; *all when there were more ranges than the list holds (then sync everything). */
+#define MM_PASS_MAX_USES 128
+unsigned mm_pass_uses(const struct mm_pass *, const struct mm_range **ranges, bool *all);
 /* After the GPU ran a pass: each job of a chain as the GPU left its header (exception status 0x01 = done, 0 = never
  * run; a fault's code otherwise), walked from the chain's first job through the pass's own descriptors. */
 struct mm_job_report {

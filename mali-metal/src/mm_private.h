@@ -33,6 +33,14 @@ struct mm_pool {
 void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
 void mm_pool_finish(struct mm_pool *pool);
 
+/* A colour load's pre-frame shader (src/frame.c): Mesa's pan_get_fb_shader for one key, compiled once a device. */
+struct mm_frame_shader {
+   struct pan_fb_shader_key key;
+   struct pan_shader_info info;
+   uint64_t code;
+   uint32_t code_size;
+};
+
 struct mm_device {
    struct mm_gpu *gpu;
    const struct pan_model *model;
@@ -43,6 +51,8 @@ struct mm_device {
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
    unsigned cache_hits, cache_stores, air_compiles;
+   struct mm_frame_shader frame_shaders[8]; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
+   unsigned frame_shader_count;
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
@@ -62,8 +72,9 @@ struct mm_shader {
 struct mm_pipeline {
    struct mm_device *dev;
    struct mm_shader vs, fs;
-   enum pipe_format rt_format;
-   struct mm_blend_state blend;
+   enum pipe_format rt_formats[MM_MAX_COLORS]; /* PIPE_FORMAT_NONE: no attachment */
+   unsigned rt_count;                            /* the last attachment + 1 */
+   struct mm_blend_state blend[MM_MAX_COLORS];
    struct pan_varying_layout vs_layout;
    /* Packed once: the VS RSD, the FS RSD + BLEND, the varying ATTRIBUTE records (VS then FS). */
    uint64_t vs_rsd, fs_rsd, varyings;
@@ -84,6 +95,7 @@ struct mm_image {
    struct pan_image_plane plane;
    struct pan_image_view view;
    struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
+   bool memoryless;                    /* no memory: a target that lives in the tile buffer only */
    uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
 };
 
@@ -105,19 +117,27 @@ struct mm_pass {
    uint32_t jobs;
    bool ended;
    uint32_t hierarchy_mask;
+   const struct mm_image *load_images[PAN_MAX_RTS]; /* MTLLoadActionLoad: the images the frame shader reads */
+   struct mm_range uses[MM_PASS_MAX_USES];          /* what the pass reads and writes (mm_pass_uses) */
+   unsigned nr_uses;
+   bool uses_all;                                    /* more than uses[] holds: every imported buffer is synced */
+   uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];
+   uint64_t dbg_vertex_job[4], dbg_tiler_job[4]; /* N1e: the draws' jobs, for mm_pass_dump */
    unsigned dbg_draws;
 };
 
+/* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
+bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
 /* src/shaders.c */
 bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
                         struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);
 /* src/air.c: a vertex function, or a fragment function against its vertex function's layout and names */
 bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
-                    struct mm_shader *out);
+                    const enum pipe_format *rt_formats, struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
 

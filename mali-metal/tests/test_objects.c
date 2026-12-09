@@ -195,9 +195,126 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
 
    /* The refusals the fallback relies on: each NULL/false with a reason that says so. */
    NmbCommandBuffer *cb2 = mmd_command_buffer_new(q);
-   pass->colors[0].load = 1;
-   CHECK(!mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "MTLLoadActionLoad"), "load refused: %s",
-         mmd_last_error());
+   pass->colors[0].load = 1; /* MTLLoadActionLoad (M2): encoded, the pre-frame shader reads the target back */
+   NmbEncoder *le = mmd_render_encoder_new(cb2, pass);
+   CHECK(le, "load: %s", mmd_last_error());
+   mmd_encoder_discard(le);
+   /* backboardd's drawable pass (M2): colour 0 loaded and stored, colours 1 (RGBA16Float) and 2 (R32Float)
+    * memoryless (MTLStorageModeMemoryless: options bits 4..7 = 3) -- cleared or don't-care, never stored, never
+    * replaced or read back. */
+   {
+      struct NmbTextureDescriptor md = {.type = 2, .format = 115, .width = 256, .height = 128, .levels = 1, .samples = 1,
+                                        .options = 3 << 4};
+      NmbTexture *m1 = mmd_texture_new(dev, &md);
+      md.format = 55;
+      NmbTexture *m2 = mmd_texture_new(dev, &md);
+      CHECK(m1 && m2, "memoryless textures: %s", mmd_last_error());
+      uint8_t b[8] = {0};
+      const uint64_t one[6] = {0, 0, 0, 1, 1, 1};
+      CHECK(m1 && !mmd_texture_replace(m1, one, 0, 0, b, 8, 0, 8) && strstr(mmd_last_error(), "memoryless"),
+            "replaceRegion of a memoryless texture refused: %s", mmd_last_error());
+      CHECK(m1 && !mmd_texture_get_bytes(m1, b, 8, 0, 8, one, 0, 0) && strstr(mmd_last_error(), "memoryless"),
+            "getBytes of a memoryless texture refused");
+      pass->colors[1] = (struct NmbPassAttachment){.texture = m1, .load = 2, .store = 0};
+      pass->colors[2] = (struct NmbPassAttachment){.texture = m2, .load = 0, .store = 0};
+      NmbEncoder *me = m1 && m2 ? mmd_render_encoder_new(cb2, pass) : NULL;
+      CHECK(me, "three attachments, two memoryless: %s", mmd_last_error());
+      mmd_encoder_discard(me);
+      pass->colors[1].store = 1;
+      CHECK(m1 && m2 && !mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "memoryless"),
+            "a memoryless attachment stored refused: %s", mmd_last_error());
+      pass->colors[1].store = 0;
+      pass->colors[1].load = 1;
+      CHECK(m1 && m2 && !mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "memoryless"),
+            "a memoryless attachment loaded refused: %s", mmd_last_error());
+      memset(&pass->colors[1], 0, 2 * sizeof(pass->colors[1]));
+      /* a pipeline for the three formats; a fifth colour attachment refused by name */
+      rpd->colors[1] = (struct NmbColorAttachment){.format = 115, .write_mask = 0xf};
+      rpd->colors[2] = (struct NmbColorAttachment){.format = 55, .write_mask = 0xf};
+      NmbRenderPipeline *p3 = mmd_render_pipeline_new(dev, rpd);
+      CHECK(p3, "a pipeline of three colour formats: %s", mmd_last_error());
+      mmd_render_pipeline_release(p3);
+      rpd->colors[4] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+      CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "4"), "colour attachment 4 refused: %s",
+            mmd_last_error());
+      memset(&rpd->colors[1], 0, 4 * sizeof(rpd->colors[1]));
+      mmd_texture_release(m1);
+      mmd_texture_release(m2);
+   }
+   /* Levels and views (M2, the glass backdrop): a 5-level 120x60 texture, a level's bytes in and out, a pass into a
+    * level, views of levels; the view holds its texture; levels past the texture, a view of another size, a slice
+    * refused. */
+   {
+      struct NmbTextureDescriptor ld = {.type = 2, .format = 80, .width = 120, .height = 60, .levels = 5, .samples = 1};
+      NmbTexture *lt = mmd_texture_new(dev, &ld);
+      struct NmbTextureDescriptor got = {0};
+      if (lt)
+         mmd_texture_describe(lt, &got);
+      CHECK(lt && got.levels == 5 && got.width == 120, "a 5-level texture: %s", mmd_last_error());
+      ld.levels = 8; /* 120x60: 7 at most */
+      CHECK(!mmd_texture_new(dev, &ld) && strstr(mmd_last_error(), "8 levels"), "8 levels of 120x60 refused: %s",
+            mmd_last_error());
+      const uint64_t r2[6] = {0, 0, 0, 30, 15, 1}, r2big[6] = {0, 0, 0, 31, 15, 1};
+      uint32_t lb[30 * 15];
+      CHECK(lt && mmd_texture_replace(lt, r2, 2, 0, px, 30 * 4, 0, sizeof(lb)) &&
+               mmd_texture_get_bytes(lt, lb, 30 * 4, 0, sizeof(lb), r2, 2, 0) && !memcmp(lb, px, sizeof(lb)),
+            "level 2's bytes round trip: %s", mmd_last_error());
+      CHECK(lt && !mmd_texture_replace(lt, r2big, 2, 0, px, 31 * 4, 0, 31 * 15 * 4), "a region past level 2 refused");
+      CHECK(lt && !mmd_texture_replace(lt, r2, 5, 0, px, 30 * 4, 0, sizeof(lb)), "level 5 of 5 refused");
+      /* a view of levels 2..3 reads level 2 as its level 0 */
+      const uint64_t lv[2] = {2, 2}, sl[2] = {0, 1};
+      NmbTexture *v = lt ? mmd_texture_new_view(lt, 81 /* BGRA8Unorm_sRGB */, 2, lv, sl, false) : NULL;
+      struct NmbTextureDescriptor vd = {0};
+      if (v)
+         mmd_texture_describe(v, &vd);
+      memset(lb, 0, sizeof(lb));
+      CHECK(v && vd.levels == 2 && vd.width == 30 && vd.height == 15 && vd.format == 81 &&
+               mmd_texture_get_bytes(v, lb, 30 * 4, 0, sizeof(lb), r2, 0, 0) && !memcmp(lb, px, sizeof(lb)),
+            "a view of levels 2..3: %llux%llu, %llu levels, its level 0 is level 2: %s", (unsigned long long)vd.width,
+            (unsigned long long)vd.height, (unsigned long long)vd.levels, mmd_last_error());
+      const uint64_t lv_bad[2] = {4, 2}, sl_bad[2] = {1, 1};
+      CHECK(lt && !mmd_texture_new_view(lt, 80, 2, lv_bad, sl, false) && strstr(mmd_last_error(), "levels 4+2"),
+            "a view past the levels refused: %s", mmd_last_error());
+      CHECK(lt && !mmd_texture_new_view(lt, 115, 2, lv, sl, false) && strstr(mmd_last_error(), "same size"),
+            "a view as a format of another size refused: %s", mmd_last_error());
+      CHECK(lt && !mmd_texture_new_view(lt, 80, 2, lv, sl_bad, false) && strstr(mmd_last_error(), "slices"),
+            "a view of slice 1 refused: %s", mmd_last_error());
+      /* a pass into level 3 (15x7); level 5 refused */
+      struct NmbRenderPassDescriptor *lp = calloc(1, sizeof(*lp));
+      lp->colors[0] = (struct NmbPassAttachment){.texture = lt, .level = 3, .load = 2, .store = 1};
+      NmbEncoder *le3 = lt ? mmd_render_encoder_new(cb2, lp) : NULL;
+      CHECK(le3, "a pass into level 3: %s", mmd_last_error());
+      mmd_encoder_discard(le3);
+      lp->colors[0].level = 5;
+      CHECK(lt && !mmd_render_encoder_new(cb2, lp) && strstr(mmd_last_error(), "a level it has"),
+            "a pass into level 5 of 5 refused: %s", mmd_last_error());
+      free(lp);
+      /* the texture released first: the view still reads it (under ASan, a use after free would show here) */
+      mmd_texture_release(lt);
+      memset(lb, 0, sizeof(lb));
+      CHECK(v && mmd_texture_get_bytes(v, lb, 30 * 4, 0, sizeof(lb), r2, 0, 0) && !memcmp(lb, px, sizeof(lb)),
+            "the view outlives its texture's release");
+      mmd_texture_release(v);
+   }
+   /* setPurgeableState: answers the state before (non-volatile at first); a query (keep current) changes nothing; the
+    * bytes stay. A fence: held, updated, waited on (the passes run one after another). */
+   {
+      NmbBuffer *pb = mmd_buffer_new(dev, 64, 0, NULL);
+      CHECK(pb && mmd_buffer_set_purgeable_state(pb, 1) == 2 && mmd_buffer_set_purgeable_state(pb, 3) == 2 &&
+               mmd_buffer_set_purgeable_state(pb, 1) == 3 && mmd_buffer_set_purgeable_state(pb, 4) == 3 &&
+               mmd_buffer_set_purgeable_state(pb, 2) == 4 && mmd_buffer_set_purgeable_state(pb, 9) == 0,
+            "a buffer's purgeable states");
+      CHECK(tex && mmd_texture_set_purgeable_state(tex, 3) == 2 && mmd_texture_set_purgeable_state(tex, 2) == 3,
+            "a texture's purgeable states");
+      mmd_buffer_release(pb);
+      NmbFence *fe = mmd_fence_new(dev);
+      NmbEncoder *fenc = mmd_render_encoder_new(cb2, pass);
+      CHECK(fe && fenc && mmd_encoder_update_fence(fenc, fe, 2) && mmd_encoder_wait_fence(fenc, fe, 1) &&
+               !mmd_encoder_wait_fence(fenc, NULL, 1),
+            "a fence updated and waited on: %s", mmd_last_error());
+      mmd_encoder_discard(fenc);
+      mmd_fence_release(fe);
+   }
    CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
          "compute refused: %s", mmd_last_error());
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",

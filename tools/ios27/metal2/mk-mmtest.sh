@@ -53,11 +53,12 @@ FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/inc
 # llvm-as: LLVM_AS names one (Homebrew's LLVM by default).
 LLVM_AS=${LLVM_AS:-/opt/homebrew/opt/llvm/bin/llvm-as}
 [ -x "$LLVM_AS" ] || command -v "$LLVM_AS" >/dev/null 2>&1 || { echo "mk-mmtest: no llvm-as at $LLVM_AS (set LLVM_AS=)"; exit 1; }
-for s in mm_tri_vs mm_tri_fs mm_tint_vs mm_tint_fs; do
+for s in mm_tri_vs mm_tri_fs mm_tint_vs mm_tint_fs mm_fc_fs mm_mrt_fs mm_fetch_fs; do
 	"$LLVM_AS" "$MM/shaders/$s.ll" -o "$O/gen/$s.bc"
 done
 python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri_vs.bc" mm_tri_fs_bc="$O/gen/mm_tri_fs.bc" \
-	mm_tint_vs_bc="$O/gen/mm_tint_vs.bc" mm_tint_fs_bc="$O/gen/mm_tint_fs.bc"
+	mm_tint_vs_bc="$O/gen/mm_tint_vs.bc" mm_tint_fs_bc="$O/gen/mm_tint_fs.bc" \
+	mm_fc_fs_bc="$O/gen/mm_fc_fs.bc" mm_mrt_fs_bc="$O/gen/mm_mrt_fs.bc" mm_fetch_fs_bc="$O/gen/mm_fetch_fs.bc"
 # compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
 compile() {
 	src=$1; obj=$2; shift 2
@@ -68,7 +69,7 @@ compile() {
 
 TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
+for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
 	"$MM/tables/src/mmt_raster.c" "$MM/tables/src/mmt_blend.c" "$MM/tables/src/mmt_format.c"; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
