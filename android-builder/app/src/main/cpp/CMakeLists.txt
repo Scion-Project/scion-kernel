@@ -25,6 +25,7 @@ target_link_libraries(scionlzfse log)
 # the arch headers, so the portable libdeflate decoder runs, as on the host.
 add_library(scionapfs SHARED
     apfs_jni.c
+    apfs_tasks.c
     apfs/apfs_lib.c
     apfs/apfs_write.c
     apfs/apfs_store.c
