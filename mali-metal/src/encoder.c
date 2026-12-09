@@ -629,10 +629,6 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
       return NULL;
    }
-   if (desc->load == MM_LOAD_LOAD) {
-      mm_set_error("mali-metal: not supported: MTLLoadActionLoad (the preload frame shader is M2)");
-      return NULL;
-   }
    const struct pan_image_props *props = &desc->color->image.props;
    const uint32_t width = desc->width ? desc->width : props->extent_px.width;
    const uint32_t height = desc->height ? desc->height : props->extent_px.height;
@@ -676,6 +672,11 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          .always = true,
       };
       memcpy(pass->load.rts[0].clear.color.f, desc->clear, sizeof(desc->clear));
+   }
+   if (desc->load == MM_LOAD_LOAD) {
+      /* MTLLoadActionLoad: the pre-frame shader of src/frame.c reads the target back into the tiles the draws touch. */
+      pass->load.rts[0] = pan_fb_load_iview(&desc->color->view);
+      pass->load_images[0] = desc->color;
    }
    if (desc->store == MM_STORE_STORE)
       pass->store.rts[0] = pan_fb_store_iview(&desc->color->view);
@@ -1120,8 +1121,13 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    if (!pass->fbd.cpu || !pass->frag_job.cpu)
       return false;
 
+   struct pan_fb_frame_shaders frame_shaders;
+   if (!mm_pass_frame_shaders(pass, &frame_shaders))
+      return false;
+
    const struct pan_fb_desc_info info = {
       .fb = &pass->layout,
+      .frame_shaders = frame_shaders,
       .load = &pass->load,
       .store = &pass->store,
       .sample_pos_array_pointer = dev->sample_positions.gpu + pan_sample_positions_offset(pan_sample_pattern(1)),
@@ -1310,6 +1316,8 @@ mm_pass_get_stats(const struct mm_pass *pass, struct mm_pass_stats *out)
       .tiler_ctx = pass->tiler_ctx_desc.gpu,
       .tiler_heap = pass->tiler_heap_desc.gpu,
       .sample_positions = pass->dev->sample_positions.gpu,
+      .frame_shader = pass->frame_shader_code,
+      .frame_shaders_compiled = pass->dev->frame_shader_count,
    };
 }
 

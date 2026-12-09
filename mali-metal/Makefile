@@ -25,7 +25,7 @@ override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recov
 override LDFLAGS += -fsanitize=$(SAN)
 endif
 
-SRC   = src/encoder.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
+SRC   = src/encoder.c src/frame.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c
 TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c
 GEN   = $(OUT)/gen

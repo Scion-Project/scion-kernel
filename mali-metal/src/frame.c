@@ -1,0 +1,267 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Frame shaders: MTLLoadActionLoad. The G72 starts every tile from its clear colour, so a target whose contents must
+ * survive the pass is read back into the tile buffer by a pre-frame shader, before the tile's own draws. Built as
+ * PanVK builds it (panvk_vX_cmd_frame_shaders.c, cmd_preload_color_attachments and the v6 cmd_emit_dcd): Mesa's
+ * own shader for the load (GENX(pan_fb_load_shader_key_fill), GENX(pan_get_fb_shader), lib/pan_fb_nir.c), its
+ * system values (the render area) in push uniforms, one texture per loaded target, a nearest sampler, and the
+ * DRAW descriptor the framebuffer descriptor points at (pre_frame_0).
+ *
+ * Mode INTERSECT: only the tiles a draw touches are loaded. A tile no draw touches is neither loaded nor written
+ * back, so the target keeps what it had, which is what Metal's load and store mean.
+ */
+#include <string.h>
+
+#include "mm_private.h"
+
+#include "compiler/nir/nir_builder.h"
+#include "lib/pan_format.h"
+#include "lib/pan_shader.h"
+#include "lib/pan_texture.h"
+#include "util/bitscan.h"
+#include "util/u_dynarray.h"
+
+/* The frame shader's push uniforms, as PanVK's panvk_fb_sysvals: the render area in pixels (inclusive). One layer, so
+ * no layer id; no depth or stencil, so no clear values. */
+struct mm_fb_sysvals {
+   struct pan_fb_bbox render_area_px;
+   uint32_t pad[2];
+};
+
+/* Locations the key writes (FRAG_RESULT_DATA0 + rt), in the order their textures sit in the texture table. */
+static uint32_t
+mm_key_locations(const struct pan_fb_shader_key *key)
+{
+   uint32_t locations = 0;
+   for (unsigned rt = 0; rt < PAN_MAX_RTS; rt++) {
+      if (pan_fb_shader_key_target_written(&key->rts[rt]))
+         locations |= BITFIELD_BIT(FRAG_RESULT_DATA0 + rt);
+   }
+   return locations;
+}
+
+static bool
+mm_frame_lower(nir_builder *b, nir_instr *instr, void *data)
+{
+   const struct pan_fb_shader_key *key = data;
+
+   if (instr->type == nir_instr_type_tex) {
+      /* The texture table holds the written targets' textures, in location order (panvk's compact_tex_indices). */
+      nir_tex_instr *tex = nir_instr_as_tex(instr);
+      const uint32_t locations = mm_key_locations(key);
+      tex->texture_index = util_bitcount(locations & BITFIELD_MASK(tex->texture_index));
+      tex->sampler_index = 0;
+      return true;
+   }
+   if (instr->type != nir_instr_type_intrinsic)
+      return false;
+
+   nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *val;
+   switch (intr->intrinsic) {
+   case nir_intrinsic_load_fb_render_area_pan:
+      val = nir_load_push_constant(b, 4, 16, nir_imm_int(b, offsetof(struct mm_fb_sysvals, render_area_px)));
+      break;
+   case nir_intrinsic_load_layer_id:
+      val = nir_imm_int(b, 0); /* one layer */
+      break;
+   default:
+      return false;
+   }
+   nir_def_replace(&intr->def, val);
+   return true;
+}
+
+/* The compiled load shader for a key, compiled once a device (the keys are few: one per colour format set). */
+static const struct mm_frame_shader *
+mm_frame_shader(struct mm_device *dev, const struct pan_fb_shader_key *key)
+{
+   for (unsigned i = 0; i < dev->frame_shader_count; i++) {
+      if (!memcmp(&dev->frame_shaders[i].key, key, sizeof(*key)))
+         return &dev->frame_shaders[i];
+   }
+   if (dev->frame_shader_count == ARRAY_SIZE(dev->frame_shaders)) {
+      mm_set_error("mali-metal: not supported: more than %u kinds of colour load in one device",
+                   (unsigned)ARRAY_SIZE(dev->frame_shaders));
+      return NULL;
+   }
+
+   const uint64_t gpu_id = dev->gpu->gpu_id;
+   const nir_shader_compiler_options *options =
+      pan_get_nir_shader_compiler_options(pan_arch(gpu_id), MESA_SHADER_FRAGMENT, false);
+   nir_shader *nir = GENX(pan_get_fb_shader)(key, options);
+   NIR_PASS(_, nir, nir_shader_instructions_pass, mm_frame_lower, nir_metadata_control_flow, (void *)key);
+   nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+
+   struct pan_compile_inputs inputs = {
+      .gpu_id = gpu_id,
+      .is_blit = true,
+      .fau.reserved = DIV_ROUND_UP(sizeof(struct mm_fb_sysvals), 4),
+   };
+   struct mm_frame_shader *fs = &dev->frame_shaders[dev->frame_shader_count];
+   memset(fs, 0, sizeof(*fs));
+   fs->key = *key;
+
+   pan_preprocess_nir(nir, gpu_id);
+   pan_postprocess_nir(nir, &inputs, &fs->info);
+   struct util_dynarray binary;
+   util_dynarray_init(&binary, NULL);
+   pan_shader_compile(nir, &inputs, &binary, &fs->info);
+   ralloc_free(nir);
+   if (binary.size == 0) {
+      util_dynarray_fini(&binary);
+      mm_set_error("mali-metal: the Bifrost compiler gave no code for the colour load");
+      return NULL;
+   }
+   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
+   if (!code.cpu) {
+      util_dynarray_fini(&binary);
+      return NULL;
+   }
+   memcpy(code.cpu, binary.data, binary.size);
+   fs->code = code.gpu;
+   fs->code_size = binary.size;
+   util_dynarray_fini(&binary);
+   dev->frame_shader_count++;
+   return fs;
+}
+
+static enum mali_register_file_format
+mm_reg_fmt(enum pan_fb_shader_data_type data_type)
+{
+   switch (data_type) {
+   case PAN_FB_SHADER_DATA_TYPE_U32:
+      return MALI_REGISTER_FILE_FORMAT_U32;
+   case PAN_FB_SHADER_DATA_TYPE_I32:
+      return MALI_REGISTER_FILE_FORMAT_I32;
+   default:
+      return MALI_REGISTER_FILE_FORMAT_F32;
+   }
+}
+
+bool
+mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out)
+{
+   *out = (struct pan_fb_frame_shaders){.dcd_pointer = 0};
+
+   struct pan_fb_shader_key key;
+   if (!GENX(pan_fb_load_shader_key_fill)(&key, &pass->layout, &pass->load, false))
+      return true; /* nothing to load */
+
+   const struct mm_frame_shader *fs = mm_frame_shader(pass->dev, &key);
+   if (!fs)
+      return false;
+
+   const uint32_t locations = mm_key_locations(&key);
+   const unsigned tex_count = util_bitcount(locations);
+   const unsigned rt_count = pass->layout.rt_count;
+   struct pan_pool *pool = &pass->pool.base;
+
+   /* The renderer state and one BLEND per target: opaque into the targets loaded, off elsewhere (panvk's fill_bds). */
+   struct pan_ptr rsd = pan_pool_alloc_desc_aggregate(pool, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(rt_count, BLEND));
+   struct pan_ptr vpd = pan_pool_alloc_desc(pool, VIEWPORT);
+   struct pan_ptr sampler = pan_pool_alloc_desc(pool, SAMPLER);
+   struct pan_ptr textures = pan_pool_alloc_desc_array(pool, tex_count, TEXTURE);
+   struct pan_ptr dcds = pan_pool_alloc_desc_array(pool, 3, DRAW); /* pre-frame 0 (colour), 1 (Z/S), post-frame */
+   struct pan_ptr faus = pan_pool_alloc_aligned(pool, sizeof(struct mm_fb_sysvals), 16);
+   if (!rsd.cpu || !vpd.cpu || !sampler.cpu || !textures.cpu || !dcds.cpu || !faus.cpu)
+      return false;
+
+   pan_cast_and_pack(rsd.cpu, RENDERER_STATE, cfg) {
+      pan_shader_prepare_rsd(&fs->info, fs->code, &cfg);
+      cfg.shader.texture_count = tex_count;
+      cfg.shader.sampler_count = 1;
+      cfg.multisample_misc.sample_mask = 0xFFFF;
+      cfg.multisample_misc.multisample_enable = pass->layout.sample_count > 1;
+      cfg.multisample_misc.evaluate_per_sample = fs->info.fs.sample_shading;
+      cfg.multisample_misc.depth_function = MALI_FUNC_ALWAYS;
+      cfg.stencil_mask_misc.stencil_mask_front = 0xFF;
+      cfg.stencil_mask_misc.stencil_mask_back = 0xFF;
+      cfg.stencil_front.compare_function = MALI_FUNC_ALWAYS;
+      cfg.stencil_front.stencil_fail = MALI_STENCIL_OP_REPLACE;
+      cfg.stencil_front.depth_fail = MALI_STENCIL_OP_REPLACE;
+      cfg.stencil_front.depth_pass = MALI_STENCIL_OP_REPLACE;
+      cfg.stencil_front.mask = 0xFF;
+      cfg.stencil_back = cfg.stencil_front;
+      /* Skipping ATEST requires forcing Z/S early; a colour load may be killed by the draws over it (v6). */
+      cfg.properties.zs_update_operation = MALI_PIXEL_KILL_FORCE_EARLY;
+      cfg.properties.pixel_kill_operation = MALI_PIXEL_KILL_FORCE_EARLY;
+      cfg.properties.allow_forward_pixel_to_kill = true;
+      cfg.properties.allow_forward_pixel_to_be_killed = true;
+   }
+   struct mali_blend_packed *bds = (void *)((char *)rsd.cpu + pan_size(RENDERER_STATE));
+   for (unsigned i = 0; i < rt_count; i++) {
+      pan_pack(&bds[i], BLEND, cfg) {
+         if (!pan_fb_shader_key_target_written(&key.rts[i]) || pass->layout.rt_formats[i] == PIPE_FORMAT_NONE) {
+            cfg.enable = false;
+            cfg.internal.mode = MALI_BLEND_MODE_OFF;
+            continue;
+         }
+         cfg.round_to_fb_precision = true;
+         cfg.srgb = util_format_is_srgb(pass->layout.rt_formats[i]);
+         cfg.internal.mode = MALI_BLEND_MODE_OPAQUE;
+         cfg.equation.rgb.a = MALI_BLEND_OPERAND_A_SRC;
+         cfg.equation.rgb.b = MALI_BLEND_OPERAND_B_SRC;
+         cfg.equation.rgb.c = MALI_BLEND_OPERAND_C_ZERO;
+         cfg.equation.alpha.a = MALI_BLEND_OPERAND_A_SRC;
+         cfg.equation.alpha.b = MALI_BLEND_OPERAND_B_SRC;
+         cfg.equation.alpha.c = MALI_BLEND_OPERAND_C_ZERO;
+         cfg.equation.color_mask = 0xf;
+         cfg.internal.fixed_function.num_comps = 4;
+         cfg.internal.fixed_function.conversion.memory_format =
+            GENX(pan_dithered_format_from_pipe_format)(pass->layout.rt_formats[i], false);
+         cfg.internal.fixed_function.rt = i;
+         cfg.internal.fixed_function.conversion.register_format = mm_reg_fmt(key.rts[i].data_type);
+      }
+   }
+
+   /* The whole render area, on 32x32 tiles. */
+   const struct pan_fb_bbox bbox = pan_fb_bbox_align(pass->layout.render_area_px, 32, 32);
+   pan_cast_and_pack(vpd.cpu, VIEWPORT, cfg) {
+      cfg.scissor_minimum_x = bbox.min_x;
+      cfg.scissor_minimum_y = bbox.min_y;
+      cfg.scissor_maximum_x = bbox.max_x;
+      cfg.scissor_maximum_y = bbox.max_y;
+   }
+   pan_cast_and_pack(sampler.cpu, SAMPLER, cfg) {
+      cfg.seamless_cube_map = false;
+      cfg.normalized_coordinates = false;
+      cfg.clamp_integer_array_indices = false;
+      cfg.minify_nearest = true;
+      cfg.magnify_nearest = true;
+   }
+
+   /* One texture per loaded target, in location order: each target's own descriptor, packed with its image. */
+   unsigned idx = 0;
+   u_foreach_bit(loc, locations) {
+      const struct mm_image *img = pass->load_images[loc - FRAG_RESULT_DATA0];
+      if (!img) {
+         mm_set_error("mali-metal: a colour load without its image");
+         return false;
+      }
+      memcpy((char *)textures.cpu + idx++ * pan_size(TEXTURE), &img->texture, pan_size(TEXTURE));
+   }
+
+   const struct mm_fb_sysvals sysvals = {.render_area_px = pass->layout.render_area_px};
+   memcpy(faus.cpu, &sysvals, sizeof(sysvals));
+
+   memset(dcds.cpu, 0, 3 * pan_size(DRAW));
+   pan_cast_and_pack(dcds.cpu, DRAW, cfg) {
+      cfg.thread_storage = pass->tls.gpu;
+      cfg.state = rsd.gpu;
+      cfg.viewport = vpd.gpu;
+      cfg.textures = textures.gpu;
+      cfg.samplers = sampler.gpu;
+      cfg.push_uniforms = faus.gpu;
+      cfg.clean_fragment_write = true; /* untouched tiles are never written back */
+   }
+
+   bool always = false;
+   for (unsigned rt = 0; rt < PAN_MAX_RTS; rt++)
+      always |= pan_fb_shader_key_target_written(&key.rts[rt]) && pass->load.rts[rt].always;
+   out->dcd_pointer = dcds.gpu;
+   out->modes[0] = always ? MALI_PRE_POST_FRAME_SHADER_MODE_ALWAYS : MALI_PRE_POST_FRAME_SHADER_MODE_INTERSECT;
+   pass->frame_shader_code = fs->code;
+   return true;
+}

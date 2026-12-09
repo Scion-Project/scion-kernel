@@ -257,6 +257,8 @@ void mm_pass_destroy(struct mm_pass *);
 struct mm_pass_stats {
    uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
    uint64_t fbd, tiler_ctx, tiler_heap, sample_positions;
+   uint64_t frame_shader; /* the colour load's pre-frame shader (MTLLoadActionLoad), 0: none */
+   uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
 /* After the GPU ran a pass: each job of a chain as the GPU left its header (exception status 0x01 = done, 0 = never

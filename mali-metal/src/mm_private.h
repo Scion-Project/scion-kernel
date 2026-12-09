@@ -33,6 +33,14 @@ struct mm_pool {
 void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
 void mm_pool_finish(struct mm_pool *pool);
 
+/* A colour load's pre-frame shader (src/frame.c): Mesa's pan_get_fb_shader for one key, compiled once a device. */
+struct mm_frame_shader {
+   struct pan_fb_shader_key key;
+   struct pan_shader_info info;
+   uint64_t code;
+   uint32_t code_size;
+};
+
 struct mm_device {
    struct mm_gpu *gpu;
    const struct pan_model *model;
@@ -43,6 +51,8 @@ struct mm_device {
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
    unsigned cache_hits, cache_stores, air_compiles;
+   struct mm_frame_shader frame_shaders[8]; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
+   unsigned frame_shader_count;
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
@@ -105,12 +115,16 @@ struct mm_pass {
    uint32_t jobs;
    bool ended;
    uint32_t hierarchy_mask;
+   const struct mm_image *load_images[PAN_MAX_RTS]; /* MTLLoadActionLoad: the images the frame shader reads */
+   uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];
    unsigned dbg_draws;
 };
 
+/* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
+bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
 /* src/shaders.c */
 bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
                         struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);

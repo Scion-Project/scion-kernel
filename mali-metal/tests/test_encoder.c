@@ -117,7 +117,65 @@ struct expect {
    uint32_t clear_word; /* RT_CLEAR.color_0 */
    uint32_t first;      /* the draw's first vertex */
    bool draws;
+   bool load;           /* MTLLoadActionLoad of colour 0: a pre-frame shader reading the target */
 };
+
+/* The colour load's pre-frame DRAW: Mesa's load shader in code, one texture (the target itself), a nearest sampler,
+ * an opaque BLEND into target 0, the whole render area in its push uniforms, clean tiles not written back. */
+static void
+check_preload(struct checker *c, uint64_t dcds, const struct mm_pass_stats *st, const struct expect *e)
+{
+   const void *dp = at(c, dcds, 3 * pan_size(DRAW), "frame shader DCDs");
+   if (!dp)
+      return;
+   pan_cast_and_unpack(dp, DRAW, d);
+   const uint8_t *rsd = at(c, d.state, pan_size(RENDERER_STATE) + pan_size(BLEND), "the load's renderer state");
+   if (rsd) {
+      pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+      in_code(c, r.shader.shader, "the load's shader");
+      if ((r.shader.shader & ~0xfull) != st->frame_shader)
+         PROBLEM(c, "the load's shader 0x%llx is not the pass's 0x%llx", (unsigned long long)r.shader.shader,
+                 (unsigned long long)st->frame_shader);
+      if (r.shader.texture_count != 1 || r.shader.sampler_count != 1)
+         PROBLEM(c, "the load reads %u textures, %u samplers", r.shader.texture_count, r.shader.sampler_count);
+      if (r.properties.zs_update_operation != MALI_PIXEL_KILL_FORCE_EARLY)
+         PROBLEM(c, "the load's Z/S update is not forced early (it skips ATEST)");
+      pan_cast_and_unpack(rsd + pan_size(RENDERER_STATE), BLEND, bl);
+      if (bl.internal.mode != MALI_BLEND_MODE_OPAQUE || bl.internal.fixed_function.rt != 0 ||
+          bl.equation.color_mask != 0xf ||
+          bl.internal.fixed_function.conversion.register_format != MALI_REGISTER_FILE_FORMAT_F32)
+         PROBLEM(c, "the load's BLEND: mode %u, rt %u, mask 0x%x, register format %u", bl.internal.mode,
+                 bl.internal.fixed_function.rt, bl.equation.color_mask,
+                 bl.internal.fixed_function.conversion.register_format);
+   }
+   const void *t = at(c, d.textures, pan_size(TEXTURE), "the load's texture");
+   if (t) {
+      pan_cast_and_unpack(t, TEXTURE, tex);
+      const uint64_t *surf = at(c, tex.surfaces, 16, "the load's texture surfaces");
+      if (tex.width != W || tex.height != H || (surf && surf[0] != e->target))
+         PROBLEM(c, "the load reads a %ux%u texture at 0x%llx, not the %ux%u target at 0x%llx", tex.width, tex.height,
+                 surf ? (unsigned long long)surf[0] : 0ull, W, H, (unsigned long long)e->target);
+   }
+   const void *sp = at(c, d.samplers, pan_size(SAMPLER), "the load's sampler");
+   if (sp) {
+      pan_cast_and_unpack(sp, SAMPLER, smp);
+      if (!smp.minify_nearest || !smp.magnify_nearest || smp.normalized_coordinates)
+         PROBLEM(c, "the load's sampler filters or normalizes");
+   }
+   const uint16_t *area = at(c, d.push_uniforms, 8, "the load's push uniforms");
+   if (area && (area[0] || area[1] || area[2] != W - 1 || area[3] != H - 1))
+      PROBLEM(c, "the load's render area %u,%u..%u,%u", area[0], area[1], area[2], area[3]);
+   at(c, d.thread_storage, pan_size(LOCAL_STORAGE), "the load's local storage");
+   const void *vp = at(c, d.viewport, pan_size(VIEWPORT), "the load's viewport");
+   if (vp) {
+      pan_cast_and_unpack(vp, VIEWPORT, v);
+      if (v.scissor_minimum_x || v.scissor_minimum_y || v.scissor_maximum_x < W - 1 || v.scissor_maximum_y < H - 1)
+         PROBLEM(c, "the load's scissor %u,%u..%u,%u", v.scissor_minimum_x, v.scissor_minimum_y,
+                 v.scissor_maximum_x, v.scissor_maximum_y);
+   }
+   if (!d.clean_fragment_write)
+      PROBLEM(c, "the load's DRAW writes clean tiles back");
+}
 
 static void
 check_draw(struct checker *c, const void *job, const char *what, bool vertex, const struct expect *e)
@@ -264,9 +322,13 @@ check_frag(struct checker *c, uint64_t jc, const struct mm_pass_stats *st, const
       PROBLEM(c, "sample locations 0x%llx", (unsigned long long)fb.sample_locations);
    if (!fb.effective_tile_size || fb.effective_tile_size != st->tile_size)
       PROBLEM(c, "tile size %u (the pass chose %u)", fb.effective_tile_size, st->tile_size);
-   if (fb.pre_frame_0 != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER || fb.post_frame != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
-      PROBLEM(c, "frame shaders %u/%u where the pass loads nothing", fb.pre_frame_0, fb.post_frame);
+   if (fb.pre_frame_0 != (e->load ? MALI_PRE_POST_FRAME_SHADER_MODE_INTERSECT : MALI_PRE_POST_FRAME_SHADER_MODE_NEVER) ||
+       fb.pre_frame_1 != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER || fb.post_frame != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
+      PROBLEM(c, "frame shaders %u/%u/%u where the pass %s", fb.pre_frame_0, fb.pre_frame_1, fb.post_frame,
+              e->load ? "loads colour 0 (intersect/never/never)" : "loads nothing");
    at(c, fb.frame_shader_dcds ? fb.frame_shader_dcds : st->fbd, 1, "frame shader DCDs");
+   if (e->load)
+      check_preload(c, fb.frame_shader_dcds, st, e);
 
    pan_cast_and_unpack(fbd + pan_size(FRAMEBUFFER), RGB_RENDER_TARGET, rt);
    if (!rt.write_enable || rt.writeback_buffer.base != e->target || rt.writeback_buffer.row_stride != e->row_pitch ||
@@ -422,10 +484,6 @@ test_clear(void)
    check_frag(&c, frag, &st, &e);
    CHECK(c.problems == 0, "the clear's fragment chain has %u problems", c.problems);
 
-   /* MTLLoadActionLoad is M2 (the preload frame shader): refused, not mis-encoded. */
-   pd.load = MM_LOAD_LOAD;
-   CHECK(!mm_pass_begin(x.dev, &pd) && strstr(mm_last_error(), "MTLLoadActionLoad"), "load refused: %s",
-         mm_last_error());
    mm_pass_destroy(pass);
    fixture_finish(&x);
 }
@@ -725,6 +783,134 @@ out:
    fixture_finish(&x);
 }
 
+/* Load twins: the frame shader's DCD broken in the ways that would load the wrong thing or nothing. */
+static uint64_t
+preload_dcds(struct mm_fake_gpu *f, const struct mm_pass_stats *st)
+{
+   void *fbd = mm_fake_gpu_cpu(f, st->fbd, pan_size(FRAMEBUFFER));
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   return fb.frame_shader_dcds;
+}
+
+static void
+mut_preload_never(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *fbd = mm_fake_gpu_cpu(f, st->fbd, pan_size(FRAMEBUFFER));
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   fb.pre_frame_0 = MALI_PRE_POST_FRAME_SHADER_MODE_NEVER;
+   MALI_FRAMEBUFFER_PARAMETERS_pack(pan_section_ptr(fbd, FRAMEBUFFER, PARAMETERS), &fb);
+}
+
+static void
+mut_preload_texture(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *dp = mm_fake_gpu_cpu(f, preload_dcds(f, st), pan_size(DRAW));
+   pan_cast_and_unpack(dp, DRAW, d);
+   void *t = mm_fake_gpu_cpu(f, d.textures, pan_size(TEXTURE));
+   pan_cast_and_unpack(t, TEXTURE, tex);
+   tex.width = W / 2;
+   MALI_TEXTURE_pack((struct mali_texture_packed *)t, &tex);
+}
+
+static void
+mut_preload_area(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *dp = mm_fake_gpu_cpu(f, preload_dcds(f, st), pan_size(DRAW));
+   pan_cast_and_unpack(dp, DRAW, d);
+   uint16_t *area = mm_fake_gpu_cpu(f, d.push_uniforms, 8);
+   area[2] = 0; /* a render area of one column: the load's in-bounds test fails everywhere else */
+}
+
+static void
+mut_preload_shader(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t vtc, uint64_t frag)
+{
+   void *dp = mm_fake_gpu_cpu(f, preload_dcds(f, st), pan_size(DRAW));
+   pan_cast_and_unpack(dp, DRAW, d);
+   void *rsd = mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE));
+   pan_cast_and_unpack(rsd, RENDERER_STATE, r);
+   r.shader.shader = st->fbd;
+   MALI_RENDERER_STATE_pack((struct mali_renderer_state_packed *)rsd, &r);
+}
+
+static const struct twin load_twins[] = {
+   {"colour load never run", mut_preload_never, false},
+   {"colour load reads half the target", mut_preload_texture, false},
+   {"colour load's render area one column", mut_preload_area, false},
+   {"colour load's shader pointing at data", mut_preload_shader, false},
+};
+
+/* MTLLoadActionLoad (M2): the pass keeps colour 0's contents under its draws. The pre-frame shader is Mesa's load
+ * (pan_get_fb_shader), compiled once a device for each kind of load; the pass without a draw still encodes it (the
+ * GPU runs it on no tile: INTERSECT). */
+static void
+test_load(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV, .fs = MM_FS_TEXTURED, .color_format = MM_FMT_BGRA8_UNORM, .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+   CHECK(pipe, "pipeline: %s", mm_last_error());
+   for (unsigned k = 0; pipe && k < 2; k++) {
+      struct mm_pass_desc pd = {.color = x.rt, .load = MM_LOAD_LOAD, .store = MM_STORE_STORE};
+      struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+      CHECK(pass, "load pass %u: %s", k, mm_last_error());
+      if (!pass)
+         break;
+      struct mm_draw d = {
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+         .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+         .textures = {x.texture}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
+      };
+      uint64_t vtc = 0, frag = 0;
+      CHECK(k == 1 || mm_pass_draw(pass, &d), "draw over the load: %s", mm_last_error());
+      CHECK(mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+      struct mm_pass_stats st;
+      mm_pass_get_stats(pass, &st);
+      CHECK(st.frame_shader && st.frame_shaders_compiled == 1,
+            "pass %u: frame shader 0x%llx, %u compiled (the second pass reuses the first's)", k,
+            (unsigned long long)st.frame_shader, st.frame_shaders_compiled);
+
+      char *text;
+      CHECK(frag && mm_test_decode(x.f, frag, &text), "pandecode of the load's fragment chain:\n%s", text);
+      mm_test_dump(k ? "load, no draw" : "load under a draw", text);
+      CHECK(strstr(text, "Pre Frame 0: Intersect"), "pandecode shows no colour load (Pre Frame 0)");
+      CHECK(strstr(text, "Clean Tile Write Enable: false"), "a load writes back clean tiles");
+      free(text);
+
+      struct expect e = {.target = x.target.gpu, .row_pitch = W * 4, .load = true};
+      struct checker c = {.f = x.f};
+      check_frag(&c, frag, &st, &e);
+      CHECK(c.problems == 0, "the load's fragment chain has %u problems", c.problems);
+
+      for (unsigned i = 0; k == 0 && i < ARRAY_SIZE(load_twins); i++) {
+         uint8_t *saved[MM_FAKE_MAX_BOS] = {0};
+         for (unsigned b = 0; b < x.f->nr_bos; b++) {
+            if (x.f->live[b]) {
+               saved[b] = malloc(x.f->bos[b].size);
+               memcpy(saved[b], x.f->bos[b].cpu, x.f->bos[b].size);
+            }
+         }
+         load_twins[i].fn(x.f, &st, vtc, frag);
+         struct checker tc = {.f = x.f, .quiet = true};
+         check_frag(&tc, frag, &st, &e);
+         CHECK(tc.problems > 0, "twin \"%s\": the checker did not see it", load_twins[i].name);
+         for (unsigned b = 0; b < x.f->nr_bos; b++) {
+            if (saved[b]) {
+               memcpy(x.f->bos[b].cpu, saved[b], x.f->bos[b].size);
+               free(saved[b]);
+            }
+         }
+      }
+      mm_pass_destroy(pass);
+   }
+   mm_pipeline_destroy(pipe);
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
@@ -732,4 +918,5 @@ mm_test_encoder(void)
    test_textured_draw();
    test_blended_draw();
    test_function_constants();
+   test_load();
 }

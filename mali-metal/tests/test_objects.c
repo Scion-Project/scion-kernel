@@ -195,9 +195,10 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
 
    /* The refusals the fallback relies on: each NULL/false with a reason that says so. */
    NmbCommandBuffer *cb2 = mmd_command_buffer_new(q);
-   pass->colors[0].load = 1;
-   CHECK(!mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "MTLLoadActionLoad"), "load refused: %s",
-         mmd_last_error());
+   pass->colors[0].load = 1; /* MTLLoadActionLoad (M2): encoded, the pre-frame shader reads the target back */
+   NmbEncoder *le = mmd_render_encoder_new(cb2, pass);
+   CHECK(le, "load: %s", mmd_last_error());
+   mmd_encoder_discard(le);
    CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
          "compute refused: %s", mmd_last_error());
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",
