@@ -37,7 +37,8 @@ every image but 16 cold ones (WebCore, WebKit, JavaScriptCore, WebKitLegacy, Rec
 VisualLogger, AMSKitInternal, ANECompiler, GeoServices, AGXMetalA13: 538 k sites that keep trapping when they run, because their padding is too
 small). All of libsystem_*, libdispatch, libobjc, libc++, CoreFoundation, Foundation, the Swift runtime, QuartzCore, UIKitCore, CoreGraphics, the
 SpringBoard and BackBoard family, dyld and Network are covered. The 112 daemon executables (10.6 k sites) are not: they are outside the cache and
-would need re-signing; they trap.
+would need re-signing; they trap. (Since then: the sixteen cold images are rewritten too, into grown text mappings, by `cache-pipeline.sh` step 6
+([AOT-REWRITE.md](AOT-REWRITE.md)), and the files outside the cache by root step 96, below.)
 
     PY=<python3 with numpy> tools/ios27/lse/apply-lse-root.sh /Volumes/<root>          rewrite, then verify (writes a log)
     PY=... tools/ios27/lse/restore-lse-root.sh /Volumes/<root> LOG                      put every original word back
@@ -58,6 +59,36 @@ M3 beyond that boot, loops on Normal-NC memory (an LL/SC loop on such a page cou
 If a process sits at 100 % in `STARLTE TOP`, boot `cpus=4` on the same root: the rewrite then runs on the A55s only, which separates a wrong
 rewrite from a wrong M3.
 
+## Outside the cache: `tools/ios27/lse/macho-lse.py`, root step 96
+
+On 29 November two phones ran 13 hours each with the 24B156 root (cache fully rewritten: 27 LSE words left in 932 million instructions)
+and the M4 kernel: `STARLTE A64E` read 0 the whole time, and the M3s still emulated 0.7 and 1.4 million LSE atomics (`STARLTE LSE (M3)`,
+peaks of 53 k per ten seconds). `tools/ios27/lse/hot-sites.py ROOT LOG...` finds where they come from: 97 % from files outside the cache
+(`bluetoothd` 41 %, `fseventsd` 35 %, Apple's `VirtualAudio` HAL plug-in in `audiomxd` 19 %, `locationd` 1.4 %, then `adid`,
+`mDNSResponder`, `ContextService`, `safetyalertsd`, `dyld`), 3 % from one libBNNS leaf in the cache (TEXT-DATA.md, rule E).
+[AOT-STATUS.md](AOT-STATUS.md) has the table.
+
+`macho-lse.py` gives the files outside the cache the same rewrite: every LSE site becomes `B thunk`, with the thunk and the shared
+dual body of `lse-rewrite.py` (so the M1 proofs above hold for it word for word; `test/run-macho.sh` repeats them on a binary rewritten
+the way a daemon is). The space is the zero padding inside each file's own `__TEXT` segment: after the last `__TEXT` section, and between
+the load commands (+256 bytes kept free) and the first section. Nothing is added to the file: no segment, load command or signature blob,
+the size stays. The rewritten pages no longer match the signature's page hashes, exactly like the PAC rewrite of step 10, which edits the
+same files and boots with the command line that allows it (`cs_enforcement_disable=1 cs_integrity_skip=1`); this adds nothing to that.
+Data in `__text` is left alone (`LC_DATA_IN_CODE`, rule C without an oracle, with rule E). A file whose padding is too small gets as many
+sites as fit, the ones in `--hot` (hot-sites.py's output) first.
+
+    PY=<python3 with numpy> tools/ios27/lse/macho-lse.py census /Volumes/<root>                  sites, bytes needed and free, per file
+    tools/ios27/lse/hot-sites.py /Volumes/<root> con-*.log --out hot.txt                           where the phone traps (private: vendor offsets)
+    sudo tools/ios27/fullroot/apply-step.sh ROOT.img tools/ios27/fullroot/steps.d/96-macho-lse.sh PY=... MACHO_LSE_HOT=hot.txt
+    ... steps.d/96-macho-lse.sh ... undo                                                           every logged site back (thunks stay unused)
+
+On a clone of phone 1's root of 9 December: 63,363 sites in 292 files; 12,896 rewritten (all of `bluetoothd`, `fseventsd`, `mDNSResponder`,
+`ContextService`, `safetyalertsd`; 290 files touched), 50,466 without room, most in files that do not run on the S9 (`CommCenter` 26 k, out of
+the root's jobs; the cryptex's `libglInterpose` 9.6 k; MapsOfflineService, pipelined) and the cold part of `locationd` and `VirtualAudio`; every one
+of the 3.14 million traps the logs attribute to a file outside the cache was at a rewritten site. `verify` 12,896 ok, a second run
+rewrites nothing, `restore` 12,896 ok. **Not run on a phone yet.** What is left: the files whose padding is too small need a segment of
+their own (an owner decision, AOT-STATUS.md).
+
 ## Soft A55 pins: `sweetm3unpin=N` (`starlte/0425`)
 
 A thread that runs FP16, DotProd or RDM on an M3 is bound to an A55 for the rest of its life. With `sweetm3unpin=N` (milliseconds, default 0 =
@@ -71,6 +102,6 @@ booted. Use it only if the line shows pins piling up (`N threads pinned to A55`)
 
 - XNU's asymmetric scheduling (`__AMP__`) is compiled only for Apple SoCs: the STARLTE kernel schedules the eight cores symmetrically, and the
   device tree still says one cluster type. An A55 pin is a hard bind to one A55.
-- The daemon executables and the sixteen cold images (above): they need re-signing with their entitlements, or an extra mapping in the shared region
-  (a kernel and dyld change).
+- The sites of the files outside the cache that do not fit in their `__TEXT` padding (50 k, nearly all in files that do not run or in
+  cold code; above).
 - Eight cores with the CPU governor (`cpufreq_gov=1`, patch `0421`): not stacked yet.
