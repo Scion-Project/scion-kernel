@@ -411,14 +411,14 @@ static const struct camera {
 #ifdef HAKIOS_CAMERA_N104
 	/* iOS 27 (N104's plist): the streams offer tools/ios27/camera/camera_formats.c's formats; the lenses are the iPhone X's */
 	{ 1, "Back Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:0", false, 4.0, 1.8, 1.22, 65.0,
-	  { { 4224, 3168, 60 }, { 4224, 2384, 60 } }, 0, 1 },  /* "Photo", "Video-60" */
+	  { { 4224, 3168, 60 }, { 4224, 2384, 60 } }, 0, 1, 0 },  /* "Photo", "Video-60" */
 	{ 2, "Front Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:1", false, 2.87, 2.2, 1.0, 70.0,
-	  { { 4032, 3024, 30 }, { 4032, 2272, 30 } }, 0, 1 },  /* "Photo", "Video-30" */
+	  { { 4032, 3024, 30 }, { 4032, 2272, 30 } }, 0, 1, 0 },  /* "Photo", "Video-30" */
 #else
 	{ 1, "Back Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:0", false, 4.0, 1.8, 1.22, 65.0,
-	  { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 0, 1 },  /* "Photo", "Video-60" */
+	  { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 0, 1, 0 },  /* "Photo", "Video-60" */
 	{ 2, "Front Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:1", false, 2.87, 2.2, 1.0, 70.0,
-	  { { 3088, 2320, 30 }, { 3840, 2160, 30 } }, 0, 1 },  /* "Photo", "Video-30" */
+	  { { 3088, 2320, 30 }, { 3840, 2160, 30 } }, 0, 1, 0 },  /* "Photo", "Video-30" */
 #endif
 	/*
 	 * Star2's telephoto (the kernel's sensor 4, S5K3M3 on CSIS2) as D22's "Back Telephoto Camera" (built-in_video:2,
@@ -427,7 +427,7 @@ static const struct camera {
 	 * If the kernel's telephoto fails (kern.hakios.camera_tele = 0), the wide camera's frames at twice the zoom.
 	 */
 	{ HAKIOS_CAMERA_SENSOR_TELE, "Back Telephoto Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:2", false,
-	  6.0, 2.4, 1.0, 35.0, { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 1, 2 },
+	  6.0, 2.4, 1.0, 35.0, { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 1, 2, 0 },
 };
 #define CAMERAS (sizeof(cameras) / sizeof(cameras[0]))
 
@@ -1098,7 +1098,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	CVPixelBufferLockBaseAddress(draw, 0);
 
 	uint32_t drawn = draw == pb ? pf : PF_420F;
-	struct render_job job = { isp, f, raw, draw, drawn, width, height, 8, strcmp(out->name, "StillImage") == 0 && drawn != PF_BGRA };
+	struct render_job job = { isp, f, raw, draw, drawn, width, height, 8, strcmp(out->name, "StillImage") == 0 && drawn != PF_BGRA, 0, 0 };
 	uint64_t began = mach_absolute_time();
 
 	dispatch_apply_f(job.pieces, dispatch_get_global_queue(qos, 0), &job, render_piece);
