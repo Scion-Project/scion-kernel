@@ -353,8 +353,9 @@ air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
    void *ctx = ralloc_context(mem_ctx);
    const char *err = NULL;
    struct air_module *m = air_module_read(ctx, bitcode, size, &err);
-   *out = NULL;
-   if (!m) {
+   if (out)
+      *out = NULL;
+   if (!m || !out) {
       ralloc_free(ctx);
       return 0;
    }
