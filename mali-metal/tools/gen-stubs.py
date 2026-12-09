@@ -117,7 +117,7 @@ def main():
             if mmd in defined:
                 continue
             sep = "" if ret.endswith("*") else " "
-            c.write(f"{ret}{sep}{mmd}({named(args)})\n{{\n   mm_set_error(\"mali-metal: not supported: {name}\");\n")
+            c.write(f"{ret}{sep}{mmd}({named(args)})\n{{\n   mm_set_call(\"{name[4:]}\");\n   mm_set_error(\"mali-metal: not supported: {name}\");\n")
             body = failure(ret, name)
             if body:
                 c.write(f"   {body}\n")
@@ -138,4 +138,5 @@ def main():
           file=sys.stderr)
 
 
-main()
+if __name__ == "__main__":
+    main()

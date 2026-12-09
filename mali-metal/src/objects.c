@@ -22,6 +22,7 @@
 
 #define MMD_REFUSE(...)                                                                                        \
    do {                                                                                                         \
+      mm_set_call(__func__ + 4);                                                                                \
       mm_set_error(__VA_ARGS__);                                                                                \
    } while (0)
 

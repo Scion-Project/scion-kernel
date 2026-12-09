@@ -108,6 +108,11 @@ void mm_device_destroy(struct mm_device *);
 struct mm_gpu *mm_device_gpu(struct mm_device *);
 const char *mm_last_error(void);
 void mm_set_error(const char *fmt, ...);
+/* Refusals: an error that starts "mali-metal: not supported" also goes to the hook, with the ABI call that refused
+ * (its name without the nmb_/mmd_ prefix, set by mm_set_call just before; NULL when the encoder refused below a call).
+ * The frontend's dispatch (tools/ios27/metal/gen-native-dispatch.py) installs it; nothing else does. */
+void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
+void mm_set_call(const char *call);
 
 /* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). */
 struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,

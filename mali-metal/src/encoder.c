@@ -45,6 +45,21 @@ mm_last_error(void)
    return mm_error;
 }
 
+static _Thread_local const char *mm_call;
+static void (*mm_refusal)(const char *call, const char *reason);
+
+void
+mm_set_refusal_hook(void (*hook)(const char *call, const char *reason))
+{
+   mm_refusal = hook;
+}
+
+void
+mm_set_call(const char *call)
+{
+   mm_call = call;
+}
+
 void
 mm_set_error(const char *fmt, ...)
 {
@@ -52,6 +67,12 @@ mm_set_error(const char *fmt, ...)
    va_start(ap, fmt);
    vsnprintf(mm_error, sizeof(mm_error), fmt, ap);
    va_end(ap);
+   /* A refusal (something this driver does not do, as opposed to a failure such as running out of memory): the
+    * frontend's hook logs it once and keeps the process on metal2vulkan from its next launch (NATIVE-METAL.md, §7). */
+   static const char refused[] = "mali-metal: not supported";
+   if (mm_refusal && !strncmp(mm_error, refused, sizeof(refused) - 1))
+      mm_refusal(mm_call, mm_error);
+   mm_call = NULL;
 }
 
 /* ---- the pool Mesa's pan_pool_alloc_* draw from ------------------------------------------------------------------ */

@@ -183,9 +183,49 @@ test_abi_table(void)
    CHECK(mmd_abi_count >= 100 && implemented >= 40, "%u calls, %u implemented", mmd_abi_count, implemented);
 }
 
+static struct {
+   unsigned calls;
+   char call[64], reason[256];
+} refusal;
+
+static void
+on_refusal(const char *call, const char *reason)
+{
+   refusal.calls++;
+   snprintf(refusal.call, sizeof(refusal.call), "%s", call ? call : "(encoder)");
+   snprintf(refusal.reason, sizeof(refusal.reason), "%s", reason);
+}
+
+/* The hook the frontend's dispatch installs: a refusal (a generated stub, an implemented call's MMD_REFUSE, the
+ * encoder's "not supported") reaches it with the call; a failure that is not a refusal does not. */
+static void
+test_refusal_hook(void)
+{
+   mm_set_refusal_hook(on_refusal);
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev && refusal.calls == 0, "a device opened without a refusal");
+   CHECK(!mmd_device_open("vulkan", NULL) && refusal.calls == 1 && !strcmp(refusal.call, "device_open") &&
+            strstr(refusal.reason, "not supported"),
+         "device_open's refusal: %u %s %s", refusal.calls, refusal.call, refusal.reason);
+   /* a call src/objects.c does not define: its generated stub */
+   for (unsigned i = 0; i < mmd_abi_count; i++) {
+      if (!mmd_abi[i].implemented && !strcmp(mmd_abi[i].name, "nmb_compute_pipeline_new")) {
+         NmbComputePipeline *(*fn)(NmbDevice *, NmbFunction *) = (void *)mmd_abi[i].fn;
+         CHECK(!fn(dev, NULL) && refusal.calls == 2 && !strcmp(refusal.call, "compute_pipeline_new"),
+               "a stub's refusal: %u %s", refusal.calls, refusal.call);
+      }
+   }
+   CHECK(refusal.calls == 2, "the stub of nmb_compute_pipeline_new was found and refused");
+   mm_set_error("mali-metal: out of memory");
+   CHECK(refusal.calls == 2, "a failure that is not a refusal does not reach the hook");
+   mm_set_refusal_hook(NULL);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
    mm_test_frame("fake", mm_objects_fake_gpu);
    test_abi_table();
+   test_refusal_hook();
 }

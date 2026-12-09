@@ -2,6 +2,9 @@
 # Starbite's tools/ios27/metal2/build-starbite-metal.sh for iOS 27: StarbiteMetal.bundle (HotMetal2.mm + NativeBridgeMetalFrontend.mm + the bridge +
 # PanVK, arm64, ad hoc signed) and m2vtest -> $W/stage (unstripped copies in $W/sym).
 #   DEVELOPER_DIR=<Xcode 16.4> tools/ios27/metal/mk-bundle27.sh   (after bridge.sh and mk-panvk27.sh)
+#   NATIVE_METAL=1 ...: also mali-metal, the native Metal driver (docs/ios27/NATIVE-METAL.md), as libmali_metal.dylib in the
+#   bundle (tools/ios27/metal2/mk-mmtest.sh). Inert either way until /var/local/mtl2-native lists a process: the frontend's
+#   switch (patches/frontend-native-dispatch.diff, tools/ios27/metal/gen-native-dispatch.py) gives every other process metal2vulkan.
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
@@ -14,7 +17,7 @@ rm -rf "$B" && mkdir -p "$B" $W/sym $W/stage
 # the frontend and HotMetal2 are built from a copy with patches/frontend-dexr.diff, hotmetal2-diag.diff, frontend-flush.diff and
 # frontend-turned.diff, frontend-dexr-surfaces.diff, frontend-nocopy-diag.diff, frontend-passlog.diff and frontend-nocopy-readonly.diff applied, in that order (NOPATCH=1: as they are in tools/ios27/metal2)
 rm -rf $W/src27 && mkdir -p $W/src27/tools/ios27 && cp -R tools/ios27/metal2 $W/src27/tools/ios27/
-[ -n "${NOPATCH:-}" ] || for p in frontend-dexr hotmetal2-diag frontend-flush frontend-turned frontend-dexr-surfaces frontend-nocopy-diag frontend-passlog frontend-nocopy-readonly frontend-async-compile hotmetal2-shared-cache hotmetal2-cache-line; do patch -s -p1 -d $W/src27 < tools/ios27/metal/patches/$p.diff || exit 1; done
+[ -n "${NOPATCH:-}" ] || for p in frontend-dexr hotmetal2-diag frontend-flush frontend-turned frontend-dexr-surfaces frontend-nocopy-diag frontend-passlog frontend-nocopy-readonly frontend-async-compile hotmetal2-shared-cache hotmetal2-cache-line frontend-native-dispatch; do patch -s -p1 -d $W/src27 < tools/ios27/metal/patches/$p.diff || exit 1; done
 M2=$W/src27/tools/ios27/metal2
 # frontend-turned.diff includes TurnShaders.inc: tools/ios27/metal2/TurnShaders.metal (the pass that writes a turned texture into its
 # surface) compiled by the same Xcode's Metal compiler and held as bytes
@@ -33,8 +36,15 @@ xcrun -sdk iphoneos metallib $W/src27/ycc-probe.air -o $W/src27/ycc-probe.metall
 xcrun -sdk iphoneos metal -mios-version-min=16.0 -c $M2/FetchProbe.metal -o $W/src27/fetch-probe.air || exit 1
 xcrun -sdk iphoneos metallib $W/src27/fetch-probe.air -o $W/src27/fetch-probe.metallib || exit 1
 { echo "static const unsigned char sweet_fetch_probe_metallib[] = {"; xxd -i < $W/src27/fetch-probe.metallib; echo "};"; } > $M2/FetchProbe.inc
+# frontend-native-dispatch.diff includes NativeMetalDispatch.h: the per-process switch's table, generated from the bridge's header
+NMD_OBJ=""
+if [ -z "${NOPATCH:-}" ]; then
+	python3 tools/ios27/metal/gen-native-dispatch.py $M2/bridge/NativeMetalObjects.h $M2 || exit 1
+	$CC -std=c11 -O2 -g -Wall -Werror -I$M2 -c $M2/NativeMetalDispatch.c -o $W/src27/nmd.o || exit 1
+	NMD_OBJ=$W/src27/nmd.o
+fi
 $CC -x objective-c++ -std=c++17 -fobjc-arc -O2 -g -Wall -Wno-deprecated-declarations -Wno-unused-function -bundle \
-	-o "$B/StarbiteMetal" $M2/HotMetal2.mm $M2/NativeBridgeMetalFrontend.mm -x none "$BRIDGE" \
+	-o "$B/StarbiteMetal" $M2/HotMetal2.mm $M2/NativeBridgeMetalFrontend.mm -x none $NMD_OBJ "$BRIDGE" \
 	-Wl,-dead_strip -lc++ -framework Foundation -framework Metal -framework IOSurface -framework IOKit \
 	-framework CoreFoundation 2>&1 | grep -v "was built for newer 'iOS' version" | grep -E "error|warning: unused" | head -20 || true
 [ -f "$B/StarbiteMetal" ] || exit 1
@@ -52,6 +62,10 @@ cp "$PANVK" "$B/libvulkan_panfrost.dylib"
 install_name_tool -id @loader_path/libvulkan_panfrost.dylib "$B/libvulkan_panfrost.dylib" 2>/dev/null
 xcrun strip -x "$B/libvulkan_panfrost.dylib"
 codesign -f -s - "$B/libvulkan_panfrost.dylib" 2>/dev/null
+if [ -n "${NATIVE_METAL:-}" ]; then
+	TARGETS=dylib W=$W tools/ios27/metal2/mk-mmtest.sh || exit 1
+	cp $W/stage/libmali_metal.dylib "$B/libmali_metal.dylib"
+fi
 codesign -f -s - "$B" 2>/dev/null
 $CC -O2 -Wall -o $W/stage/m2vtest tools/ios27/metal2/m2vtest.c "$BRIDGE" -Wl,-dead_strip -lc++ 2>&1 | grep -E "error" || true
 xcrun strip -x $W/stage/m2vtest && codesign -f -s - $W/stage/m2vtest

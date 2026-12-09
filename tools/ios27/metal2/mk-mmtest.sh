@@ -7,6 +7,9 @@
 #   DEVELOPER_DIR=<Xcode 16.4> [W=...] tools/ios27/metal2/mk-mmtest.sh   (after mk-panvk27.sh)
 #   SYNTAX_ONLY=1 ... : compile every file with -fsyntax-only and stop (no Mesa build needed beyond its source and the
 #                       generated headers of build-vk26; the check the Mac mini can run in a few MB)
+#   TARGETS="mmtest dylib" ...: also (or with TARGETS=dylib only) $W/stage/libmali_metal.dylib, the driver as the bundle's
+#                       frontend opens it when /var/local/mtl2-native lists a process (mk-bundle27.sh with NATIVE_METAL=1):
+#                       exports mmd_abi, mmd_abi_count and mm_set_refusal_hook only (tools/ios27/metal/gen-native-dispatch.py)
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
@@ -53,8 +56,9 @@ compile() {
 	objs="$objs $obj"
 }
 
+TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" "$MM/mmtest/mmtest.c"; do
+for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c"; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
 done
@@ -64,6 +68,9 @@ for f in starbite_drm starbite_diag; do
 	# shellcheck disable=SC2086
 	compile "$DRM/$f.c" "$O/$f.o" -O2 -g -Wall -I$DRM $MESA_CFLAGS
 done
+drv_objs=$objs
+# shellcheck disable=SC2086
+compile "$MM/mmtest/mmtest.c" "$O/mmtest.o" $FLAGS $MESA_CFLAGS
 if [ -n "${SYNTAX_ONLY:-}" ]; then
 	echo "mk-mmtest: every file compiles for iOS arm64 (syntax only)"
 	rm -rf "$O"
@@ -81,9 +88,20 @@ for l in src/panfrost/lib/libpan-arch-v6.a src/panfrost/lib/libpan-format-v6.a s
 	src/util/blake3/libblake3.a src/c11/impl/libmesa_util_c11.a; do
 	if [ -f "$MB/$l" ]; then libs="$libs $MB/$l"; else echo "mk-mmtest: (no $l in the bundle's Mesa build; linking without it)"; fi
 done
-# shellcheck disable=SC2086
-$CC -o $W/sym/mmtest $objs $libs -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
-cp $W/sym/mmtest $W/stage/mmtest
-xcrun strip -x $W/stage/mmtest && codesign -f -s - $W/stage/mmtest
+case " $TARGETS " in *" mmtest "*)
+	# shellcheck disable=SC2086
+	$CC -o $W/sym/mmtest $objs $libs -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
+	cp $W/sym/mmtest $W/stage/mmtest
+	xcrun strip -x $W/stage/mmtest && codesign -f -s - $W/stage/mmtest
+	ls -la $W/stage/mmtest ;;
+esac
+case " $TARGETS " in *" dylib "*)
+	printf '_mmd_abi\n_mmd_abi_count\n_mm_set_refusal_hook\n' > "$O/exports"
+	# shellcheck disable=SC2086
+	$CC -dynamiclib -install_name @loader_path/libmali_metal.dylib -o $W/sym/libmali_metal.dylib $drv_objs $libs \
+		-exported_symbols_list "$O/exports" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
+	cp $W/sym/libmali_metal.dylib $W/stage/libmali_metal.dylib
+	xcrun strip -x $W/stage/libmali_metal.dylib && codesign -f -s - $W/stage/libmali_metal.dylib
+	ls -la $W/stage/libmali_metal.dylib ;;
+esac
 rm -rf "$O"
-ls -la $W/stage/mmtest
