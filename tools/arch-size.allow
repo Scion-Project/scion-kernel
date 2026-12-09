@@ -15,7 +15,7 @@ drivers/audio/hakios.sound.c                              1532
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2222  # +34: bt_vsc= translations through kctl_send, addresses masked on the console; split next
 drivers/camera/exynos/hakios.ak737x.c                      991  # 901 today, and the growth of open pull request #334
-drivers/camera/exynos/hakios.exynos_camera.c              4054  # 3692 today, the growth of #334, and the rear turn (GM, 28 Nov)
+drivers/camera/exynos/hakios.exynos_camera.c              4069  # 3692 today, the growth of #334, and the rear turn (GM, 28 Nov); the orientation knobs (9 Dec)
 drivers/camera/exynos/hakios.exynos_camera_rear.c         1404  # 1395 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_camera_star2.c        4483
 drivers/camera/exynos/hakios.exynos_iris.c                1721
@@ -50,7 +50,7 @@ drivers/storage/ufs/hakios.ufshc.lga.h                     817
 drivers/usb/hakios.dwc3.c                                 2302  # +4: hakios_usb_gadget_host() for the charger guard (a computer on the link)
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                 999
-drivers/wifi/hakios.apple80211.c                           844
+drivers/wifi/hakios.apple80211.c                           912  # 9 Dec: the noise and SNR told to wifid (S9 Wi-Fi bars, f93ee78 in part; wifi_noise=1)
 drivers/wifi/hakios.wifi.c                                4432
 tools/air/argbufcheck.py                                  1096
 tools/air/intrincheck.py                                  2452
@@ -70,7 +70,7 @@ tools/ios27/fullroot/pipeline/cache/aot/rewrite-grow.py   1047
 tools/ios27/lse/lse-rewrite.py                             826
 tools/ios27/mesa-ios/starbite-drm/starbite_drm.c           985
 tools/ios27/metal2/NativeBridgeMetalFrontend.mm           2779  # +2: LazySurface.h hooked in (its include, the handle getter); the lazy code itself is in LazySurface.h
-tools/ios27/metal2/bridge/NativeMetalObjects.rs           2440
+tools/ios27/metal2/bridge/NativeMetalObjects.rs           2483  # +31: the frame-rate switches, +12: the shader-cache split switch (9 Dec)
 tools/mesa/air/air_intrinsics.c                           2716
 tools/mesa/air/air_metal.c                                7072
 tools/mesa/air/air_metal.h                                1313
@@ -86,8 +86,8 @@ tools/modem/shannon_test.c                                 982
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
-userland/src/audio_plugin.c                               1100
-userland/src/camera_device.c                              2076  # upstream sync 22 Nov (HakiOS camera fixes; PR open)
+userland/src/audio_plugin.c                               1172  # 9 Dec: the speaker node opened again (#402)
+userland/src/camera_device.c                              2176  # upstream sync 22 Nov; 9 Dec: cam_idle_stop
 userland/src/camera_isp.c                                 1235  # upstream sync 22 Nov (HakiOS 741b7010; PR open)
 userland/src/eagl.c                                       4845  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open)
 userland/src/gfx/gfx_gl.c                                 1083
@@ -98,7 +98,7 @@ userland/src/hakiosmetal_air.m                            6337
 userland/src/init.c                                       1851  # upstream sync 22 Nov (HakiOS 341c9eaf, 3df45a05; PR open)
 userland/src/inject.c                                     2018
 userland/src/inject_media.c                                1084
-userland/src/inject_sb.c                                  3924  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92; PR open)
+userland/src/inject_sb.c                                  4150  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410)
 userland/src/metal_drv_test.m                             7737
 userland/src/metal_stubdev.m                               877
 userland/src/metalvk/NativeBridgeMetalFrontend.mm         2664
