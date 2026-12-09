@@ -83,8 +83,8 @@ void
 mm_cache_clean_invalidate(const void *cpu, uint64_t size)
 {
 #if defined(__aarch64__)
-   /* The S9's kernel leaves SCTLR_EL1.UCI clear with the M3s up, so each DC CIVAC traps and the kernel does it for us
-    * (about 0.67 us a 64-byte line, docs/metal.md): correct, if slow, as the Metal frontend's sys_dcache_flush. */
+   /* From EL0. On iOS 27 it is not trapped: N1e measured 128 KiB in 13 us, about 10 GB/s (iOS 16.5's kernel trapped it,
+    * about 0.67 us a 64-byte line, docs/metal.md). What keeps it cheap is syncing only a pass's ranges (mm_pass_uses). */
    uintptr_t a = (uintptr_t)cpu & ~(uintptr_t)63;
    const uintptr_t end = (uintptr_t)cpu + size;
    for (; a < end; a += 64)

@@ -133,10 +133,15 @@ What it does change:
   submit, from LIQUID-GLASS.md, handle coherence.
 - No-copy buffers come from `SBM_IMPORT_HOST` (process pages). The read-only case is copied as the frontend's `frontend-nocopy-readonly.diff` does.
   Those pages stay cacheable, the Mali does not snoop the processors' caches, and StarbiteMali does no cache maintenance on
-  them (HakiosMali's request 0x7a has no StarbiteMali twin). So the driver cleans and invalidates (`DC CIVAC`, trapped and done
-  by the kernel, about 0.67 µs a line) every imported buffer before a submission and again after its wait. Without that, the
-  first phone run (N1, 9 December) read its own 0x5a fill back out of the cache over the target the GPU had cleared. M2 narrows
-  it to the buffers a command buffer names. For backboardd's megabytes of no-copy buffers, a kernel request like 0x7a is needed.
+  them (HakiosMali's request 0x7a has no StarbiteMali twin). So the driver cleans and invalidates them itself (`DC CIVAC` from
+  EL0). Without that, the first phone run (N1, 9 December) read its own 0x5a fill back out of the cache over the target the GPU
+  had cleared. On iOS 27 the instruction is not trapped: N1e measured 128 KiB in 13 µs, about 10 GB/s (the 0.67 µs a line of
+  earlier notes was iOS 16.5's trap), so no kernel request is needed. What M1 did wrong was the amount: every imported buffer at
+  every submit and every wait, which for backboardd (a 5.6 MB drawable, a 4.4 MB wallpaper, hundreds of no-copy buffers, about
+  15 passes a frame) is hundreds of megabytes a frame. Since M2 each pass records the ranges it uses (`mm_pass_uses`: loaded or
+  stored targets, sampled textures, vertex, index and bound buffers, each marked written or not), and the completion thread cleans
+  and invalidates only those before the submit and only the written ones after the wait (`ops->sync`, clipped to each import).
+  A full-screen drawable costs about 0.5 ms each way. Past 128 ranges a pass falls back to every import.
 - **IOSurface-backed textures (the drawable and every layer image)** use `SBM_SURFACE`: a BO over the surface's own pages. The render target
   writes straight into it, so there is no copy. CoreAnimation's compression is already off on this root, so surfaces are linear.
   The driver reads the plane layout (bytes per row, offset) from the surface and writes them into the render target or texture descriptor.
@@ -171,8 +176,17 @@ What it does change:
     driver hands that refusal to the hook the frontend installed (`mm_set_refusal_hook`). The frontend logs it once and writes
     `/var/local/mtl2-native-refused/<process>` with the reason. The process stays on mali-metal (no switch in the middle of a frame;
     the refused call returns its failure value). The next launch of that process sees the marker and uses the bridge. A refused device
-    open goes to the bridge at once and writes the marker too. A missing feature therefore costs one restart of one process, never
-    a boot loop. `tools/ios27/metal/native-dispatch-test.sh` (a step of check.yml) runs these cases against stand-in libraries.
+    open goes to the bridge at once and writes the marker too. A command buffer that fails on the GPU (status 5, seen when the
+    frontend releases it) is treated the same way.
+  - **A crash leaves the marker too.** It is written ("armed") before mali-metal is loaded, saying this launch has not ended
+    cleanly, and is kept up to date with the number of command buffers that completed (at 1, 10, 100, ...). Only a clean exit
+    (`exit()` or a return from `main`) with no refusal and no failed command buffer removes it. A crash, a kill, a hang the
+    watchdog ends, a kernel panic or a reboot leaves it, and the next launch is the bridge's. When the marker cannot be written,
+    the process does not try mali-metal at all. So a missing feature or a crash costs one restart of one process, never a boot loop.
+    backboardd never exits cleanly, so after any end of a native backboardd (a reboot included) the next one is on the bridge
+    until the marker is deleted: deliberate, while the native path is on trial.
+  - `tools/ios27/metal/native-dispatch-test.sh` (a step of check.yml) runs these cases against stand-in libraries: a refusal, a
+    refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker.
   - Every call the native back end does not implement returns the bridge's failure value with that reason, as M0's skeleton does.
 
 ## 8. What the M0 code is (this pull request)
@@ -225,34 +239,37 @@ What it does change:
 
 ### 8.2 The ABI: implemented or refused, and what backboardd calls per frame
 
-69 of the 139 `nmb_*` calls are implemented; the other 70 refuse with `mali-metal: not supported: <name>`. "Per frame" is what
-backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the frontend's methods). It is inferred,
-not counted: the pass log does not count calls.
+76 of the 139 `nmb_*` calls are implemented; the other 63 refuse with `mali-metal: not supported: <name>` (gen-stubs, main
+`1ed6102`). "Per frame" is what backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the
+frontend's methods). It is inferred, not counted: the pass log does not count calls.
 
 | Calls | mali-metal | backboardd per frame |
 |---|---|---|
 | `command_buffer_new` `_commit` `_on_completed` `_release` `_status` `_error` `_wait` | implemented | yes, once a frame (`wait`: no) |
-| `render_encoder_new`, `encoder_end`, `encoder_discard` | implemented. Colour attachment 0 only, load Clear or DontCare, no depth/stencil, one sample | yes, 15 a frame. **Refuses today**: e5/e12/e14 have three colours (two memoryless) and load colour 0; e0-e11/e13 load nothing (supported) |
+| `render_encoder_new`, `encoder_end`, `encoder_discard` | implemented. Colours 0..3, each loaded (Load), cleared or not, stored or not; memoryless colours live in the tile buffer only; a target can be one level of a mipmapped texture; no depth/stencil, one sample | yes, 15 a frame, all 15 encoded by the replay (below) |
 | `render_set_pipeline`, `render_set_viewport`, `render_set_scissor` | implemented | yes, every draw |
-| `encoder_set_buffer` `_buffer_offset` `_bytes` | implemented: vertex and fragment 0..30. Constant buffers as UBOs; vertex buffers by the pipeline's layouts | yes, every draw |
+| `encoder_set_buffer` `_buffer_offset` `_bytes` | implemented: vertex and fragment 0..30. Constant buffers as UBOs; vertex buffers by the pipeline's layouts; `setVertexBytes` copied into the pass at the draw | yes, every draw |
 | `encoder_set_texture`, `encoder_set_sampler` | implemented: fragment 0..3 | yes |
 | `render_draw`, `render_draw_indexed` | implemented, one instance (instancing refuses). Indexed: shared or managed index buffers (read on the CPU) | yes, 100-130 a heavy frame |
 | `render_set_raster` | implemented. Lines fill refuses | likely (CA sets cull none) |
 | `render_set_blend_color` | refuses | rarely |
-| `render_pipeline_new` | implemented: one colour, AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask; MIN/MAX, a blend colour and targets the tile buffer cannot blend refuse: blend shaders) | setup and when a new layer kind appears. CA's premultiplied over is fixed function |
+| `render_pipeline_new` | implemented: colours 0..3, framebuffer fetch (`[[color(n)]]`), AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask; MIN/MAX, a blend colour and targets the tile buffer cannot blend refuse: blend shaders) | setup and when a new layer kind appears. CA's premultiplied over is fixed function |
 | `function_new` | implemented | setup |
 | `function_new_specialized`, `function_new_with_descriptor`, `render_pipeline_new_with_options` | implemented: values by index or name through `air_to_nir_specialized` (#481), the cache keyed by `air_function_constants_hash`; a missing required constant or a wrong type refuses; options other than compile-to-binary, and failing on a binary-archive miss, refuse. A function's constant data (#482) is one more uniform buffer, kept with the binary in the cache | setup, for every CA pipeline |
 | `texture_new_iosurface` | implemented for one-plane surfaces (the frontend's import of the surface's pages, the plane's offset and row); a plane of a YCbCr surface refuses | yes: the drawable (e5, e12, e14), a new one as the swap chain turns |
-| `texture_new`, `_new_on_buffer`, `_replace`, `_get_bytes`, `_describe`, `_release`; `buffer_*` (new, no-copy, contents, length, GPU address, release) | implemented: 2D, one level, every uncompressed one-plane colour format of `mali-metal/tables` (compressed, depth/stencil, the XR formats refuse) | private targets of e0-e13 at setup, buffers of vertices and constants |
-| `texture_new_view`, `texture_new_linear`, purgeable and aliasable states, `heap_*`, `binary_archive_*` | refuse | heaps and views: likely for CA's transient targets (not measured) |
-| `command_buffer_on_scheduled`, `_wait_scheduled`, `_gpu_time`, `_uses_buffer`, `_uses_texture`, events, shared events (value, set, wait, notify, a command buffer's signal and wait) | implemented. A queue runs its command buffers in commit order (a ticket each), scheduled handlers before completed ones; listeners on a thread of their own; `uses_*` answer 0 once complete, else unknown (the frontend waits). Fences refuse | every frame: the frontend's commit registers a scheduled handler each time (before this, every commit refused) |
+| `texture_new`, `_new_on_buffer`, `_replace`, `_get_bytes`, `_describe`, `_release`; `buffer_*` (new, no-copy, contents, length, GPU address, release) | implemented: 2D, mipmapped (Mesa's linear layout; `replace`/`get_bytes` per level), every uncompressed one-plane colour format of `mali-metal/tables` (compressed, depth/stencil, the XR formats refuse) | private targets of e0-e13 at setup (e6-e11's level chains), buffers of vertices and constants |
+| `texture_new_view` | implemented: 2D views of slice 0, a range of levels, a format of the same size; a view keeps its parent alive | yes: e8-e11 sample a level of the glass chain |
+| `texture_set_purgeable_state`, `buffer_set_purgeable_state`, `fence_*`, `encoder_update_fence` `_wait_fence` | implemented. Purgeable: the previous state is returned and the new one recorded (nothing is purged). Fences cost nothing: passes run in order | likely: CoreAnimation's texture pool (not measured) |
+| `texture_new_linear`, aliasable states, `heap_*`, `binary_archive_*` | refuse | heaps: not seen in the pass log |
+| `command_buffer_on_scheduled`, `_wait_scheduled`, `_gpu_time`, `_uses_buffer`, `_uses_texture`, events, shared events (value, set, wait, notify, a command buffer's signal and wait) | implemented. A queue runs its command buffers in commit order (a ticket each), scheduled handlers before completed ones; listeners on a thread of their own; `uses_*` answer 0 once complete, else unknown (the frontend waits) | every frame: the frontend's commit registers a scheduled handler each time (before this, every commit refused) |
 | `blit_*`, `compute_*`, `depth_stencil_*`, `render_set_depth_stencil` `_stencil_reference` `_depth_bias` `_line_width` `_visibility_mode` | refuse | blits: mipmaps of e6-e11's levels are drawn, not generated (as far as GPU-PASSES shows); compute: Settings only |
 | device queries (`device_name`, `_max_buffer_length`, `_linear_bytes_per_row`, `last_error`, ...) | the M0 set implemented, the diagnostic ones refuse | setup |
 
-The simplest backboardd pass is e13: one draw into a private 174x174 BGRA8 target, copying the drawable. What it still needs: the
-drawable as an IOSurface texture (`texture_new_iosurface`), CA's specialized pipelines (function constants), and, if its draw is
-indexed, an index buffer the CPU can read (shared or managed; a private one refuses). The other calls it needs are implemented
-(from §1 of GPU-PASSES and the frontend; not yet seen on the phone).
+**The replay** (`mali-metal/tests/test_replay.c`): backboardd's heavy frame from the pass log's metadata (GPU-PASSES §1: the 15
+encoders' targets, sizes, formats, load and store actions, memoryless colours, draw counts, the samplers and the levels e6-e11
+draw into), through the ABI on the fake GPU. All 15 encoders encode, 103 draws, every submission pandecode-clean, no refusal.
+What the replay cannot know: the frame's exact shaders (it uses built-in ones of the same interfaces) and any call the pass log
+does not record. Those show up on the phone as refusals, by name (phone sheet N4).
 
 ## 9. Milestones
 
@@ -278,13 +295,14 @@ M1's state (9 Dec): written and green on the host. That covers:
 - the frontend's dispatch, the switch and the refusal path;
 - `mmtest` (N1b) and the bundle with `libmali_metal.dylib`, both linked for iOS on the Mac mini.
 
-Not yet run on a phone: phone sheet N1b and N2. M2 has begun (§8.1, §8.2). backboardd's passes still need these, in order:
-1. IOSurface textures.
-2. Function constants.
-3. Fixed-function blending (premultiplied over: `mali-metal/tables`' blend translation is ready).
-4. Three colour targets, with load of colour 0.
-5. Memoryless targets and framebuffer fetch.
-6. Scheduled handlers and shared events.
+N1e (9 Dec, phone 1) passed every run: clear, probe, the built-in and the AIR triangle, the cache, `--m2`, texture targets; the
+pictures byte-exact, no fault.
+
+M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
+textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer
+fetch, scheduled handlers and shared events, `setVertexBytes`, mipmapped textures with passes into a level, texture views,
+fences and purgeable states, and the per-pass cache maintenance (§6). On the phone next: N3 (`mmtest features`, each of these
+against the CPU's answer), then N4 (backboardd on the native back end, with the crash-proof marker of §7).
 
 Phone time starts at M1. M0 and M0.5 are desk-only, and M0.5 is the go/no-go gate: if QuartzCore's library does not compile through
 our front end onto Bifrost, M2's size grows by the front end work it names.

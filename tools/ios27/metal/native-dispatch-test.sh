@@ -1,8 +1,9 @@
 #!/bin/sh
 # tools/ios27/metal/native-dispatch-test.sh: the frontend's per-process driver switch (gen-native-dispatch.py, NATIVE-METAL.md §7)
 # on the host, against a stand-in bridge (every nmb_* fails, but for a device named "bridge") and a stand-in mali-metal (the
-# generated mmd_abi[] of mali-metal/tools/gen-stubs.py over a three-call objects file: its device is named "mali-metal"; the
-# other 136 calls are the real generated refusals). No Mesa, no Metal: cc, python3 and a POSIX shell.
+# generated mmd_abi[] of mali-metal/tools/gen-stubs.py over an eight-call objects file: its device is named "mali-metal", its
+# command buffers report the status FAKE_CB_STATUS says; the other 131 calls are the real generated refusals). No Mesa, no
+# Metal: cc, python3 and a POSIX shell.
 #   sh tools/ios27/metal/native-dispatch-test.sh   (exit 1 on any failed check)
 set -e
 M=$(cd "$(dirname "$0")" && pwd); SB=$(cd "$M/../../.." && pwd)
@@ -79,12 +80,43 @@ mmd_last_error(void)
 {
    return err;
 }
+/* command buffers: FAKE_CB_STATUS is the status each reports (4 completed by default, 5 an error; 2 running until
+ * waited for) */
+static int cb_, waited_;
+NmbCommandBuffer *
+mmd_command_buffer_new(NmbQueue *q)
+{
+   return (NmbCommandBuffer *)&cb_;
+}
+void
+mmd_command_buffer_release(NmbCommandBuffer *cb)
+{
+   printf("RELEASED\n");
+}
+uint64_t
+mmd_command_buffer_status(const NmbCommandBuffer *cb)
+{
+   return getenv("FAKE_CB_STATUS") && !waited_ ? strtoull(getenv("FAKE_CB_STATUS"), NULL, 0) : 4;
+}
+int
+mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
+{
+   printf("WAITED\n");
+   waited_ = 1;
+   return 0;
+}
+size_t
+mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
+{
+   return (size_t)snprintf(out, size, "GPU fault 0x58 (stand-in)");
+}
 EOF
 python3 "$SB/mali-metal/tools/gen-stubs.py" "$H" "$T/native/objects.c" "$T/native" 2>/dev/null
 NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
 $CC $NF -shared -o "$T/lib/libmali_metal.so" "$T/native/objects.c" "$T/native/stubs.c"
 
 cat > "$T/main.c" <<'EOF'
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,6 +135,15 @@ int main(int argc, char **argv)
          printf("CALL compute %s\n", nmb_compute_pipeline_new(d, NULL) ? "ok" : "refused");
       if (!strcmp(argv[i], "buffer"))
          printf("CALL buffer %s\n", nmb_buffer_new(d, 64, 0, NULL) ? "ok" : "refused");
+      /* cbN: N command buffers made and released; crash, kill: the process ends without a clean exit */
+      if (!strncmp(argv[i], "cb", 2))
+         for (int k = atoi(argv[i] + 2); k > 0; k--)
+            nmb_command_buffer_release(nmb_command_buffer_new(NULL));
+      fflush(stdout);
+      if (!strcmp(argv[i], "crash"))
+         abort();
+      if (!strcmp(argv[i], "kill"))
+         raise(SIGKILL);
    }
    return 0;
 }
@@ -133,7 +174,7 @@ check "not listed: the bridge, silently" "$out" '^DEVICE bridge native=0' '!nati
 echo "* -dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
 check "-name wins over *" "$out" '^DEVICE bridge native=0' '!native-metal'
 echo "backboardd dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
-check "listed: mali-metal" "$out" '^DEVICE mali-metal native=1' 'native-metal: mali-metal for this process .* 3 of [0-9]+ calls'
+check "listed: mali-metal" "$out" '^DEVICE mali-metal native=1' 'native-metal: mali-metal for this process .* 8 of [0-9]+ calls'
 [ ! -e "$MARK" ] || { echo "FAIL: a marker without a refusal"; bad=1; }
 run "$LOADER" compute compute buffer
 check "a refusal: logged once, the process stays on mali-metal" "$out" '^DEVICE mali-metal native=1' \
@@ -142,12 +183,42 @@ check "a refusal: logged once, the process stays on mali-metal" "$out" '^DEVICE 
 grep -q '^nmb_compute_pipeline_new: mali-metal: not supported' "$MARK" 2>/dev/null || { echo "FAIL: no marker $MARK"; bad=1; }
 run "$LOADER" compute
 check "the next launch: the bridge, with the marker's reason" "$out" '^DEVICE bridge native=0' \
-	'refused on an earlier launch .*nmb_compute_pipeline_new' '!refused: nmb_'
+	'refused on an earlier launch.*nmb_compute_pipeline_new' '!refused: nmb_'
 rm -f "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
 check "the device refused: the bridge now, marked" "$out" '^DEVICE bridge native=0' 'mali-metal refused the device \(mali-metal: no Panfrost'
 grep -q '^nmb_device_open: ' "$MARK" 2>/dev/null || { echo "FAIL: no marker after the device's refusal"; bad=1; }
 rm -f "$MARK"; run "$T/elsewhere/libvulkan_panfrost.so"
 check "no library beside the loader: the bridge, not marked" "$out" '^DEVICE bridge native=0' 'does not load'
 [ ! -e "$MARK" ] || { echo "FAIL: marked for a missing library"; bad=1; }
+
+# a crash, a kill, a failed command buffer: the armed marker stays, the next launch is the bridge's
+marker() { what=$1; shift; n=$((n+1)); for p in "$@"; do grep -qE -- "$p" "$MARK" 2>/dev/null ||
+	{ echo "FAIL $what: the marker has no /$p/"; sed 's/^/    /' "$MARK" 2>/dev/null || echo "    (no marker)"; bad=1; }; done; }
+rm -f "$MARK"; run "$LOADER" cb1 crash
+check "a crash on mali-metal" "$out" '^DEVICE mali-metal native=1' 'stays until a clean exit' '^RELEASED'
+marker "a crash leaves the armed marker" 'did not end cleanly .* 1 command buffers had completed'
+run "$LOADER"
+check "after a crash: the bridge, with the marker's line" "$out" '^DEVICE bridge native=0' \
+	'or that launch did not end cleanly .*did not end cleanly .*1 command buffers' 'delete the file'
+rm -f "$MARK"; run "$LOADER" cb12 kill
+marker "a kill (SIGKILL: no handler runs) leaves the armed marker, counted at 10" '10 command buffers had completed'
+run "$LOADER"; check "after a kill: the bridge" "$out" '^DEVICE bridge native=0'
+rm -f "$MARK"; run "$LOADER" crash
+marker "a crash before any command buffer" ' 0 command buffers had completed'
+rm -f "$MARK"; FAKE_CB_STATUS=2 run "$LOADER" cb1 crash
+check "a command buffer released while it runs is waited for, then counted" "$out" '^WAITED' '^RELEASED'
+marker "... and counted" ' 1 command buffers had completed'
+rm -f "$MARK"; run "$LOADER" cb100
+check "a clean exit after 100 command buffers" "$out" '^DEVICE mali-metal native=1'
+[ ! -e "$MARK" ] || { echo "FAIL: a clean exit kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
+FAKE_CB_STATUS=5 run "$LOADER" cb2
+check "a command buffer that failed on the GPU: logged once" "$out" \
+	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58'
+[ "$(grep -c 'refused:' "$out")" = 1 ] || { echo "FAIL: the failure was logged $(grep -c 'refused:' "$out") times"; bad=1; }
+marker "a failed command buffer is marked, and a clean exit keeps it" '^nmb_command_buffer_commit: .*GPU fault 0x58'
+run "$LOADER"; check "after a failed command buffer: the bridge" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
+rm -f "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
+check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
+rm -f "$T/var/mtl2-native-refused"
 [ $bad -eq 0 ] || { echo "native-dispatch-test: FAILED"; exit 1; }
-echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
+echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal, a failed command buffer, a crash or a kill is marked, the next launch is metal2vulkan's"

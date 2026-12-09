@@ -17,8 +17,9 @@
  * maps them for the GPU and does no cache maintenance on them; HakiosMali's 0x7a request has no StarbiteMali twin). So
  * every imported buffer's lines are cleaned and invalidated (DC CIVAC) before a submission, for what the processors wrote,
  * and again after its wait, so that the processors read what the GPU wrote rather than lines they held before: the first
- * phone run (N1, 9 December) read back its own 0x5a fill from the cache over a correctly cleared target. M2 narrows
- * this to the buffers a command buffer names.
+ * phone run (N1, 9 December) read back its own 0x5a fill from the cache over a correctly cleared target. Since M2 the
+ * caller syncs (gpu.sync_by_caller): only the ranges each pass names, through ops->sync, clipped to each import; submit
+ * and wait sync everything only when the caller does not (the probe).
  *
  * The host tests link this file against a stand-in kernel (tests/test_drm.c) instead of starbite-drm.
  */

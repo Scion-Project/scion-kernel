@@ -13,13 +13,21 @@ nmb_* functions themselves). nmd_device_open() decides once per process, before 
     bridge, and nothing is logged (the default);
   - listed, but /var/local/mtl2-native-refused/<process> exists (mali-metal refused something on an earlier launch): the
     bridge, logged with the marker's reason (delete the marker to try mali-metal again);
-  - listed: libmali_metal.dylib beside the loader (the bundle's PanVK) is opened, its mmd_abi[] table fills ours by name
-    (a library that lacks any call of this frontend's ABI is not used), and its device is opened. When that device is
-    refused, this launch uses the bridge and the marker is written.
+  - listed: the marker is written first ("armed": this launch on mali-metal has not ended cleanly yet; when it cannot be
+    written, the bridge), then libmali_metal.dylib beside the loader (the bundle's PanVK) is opened, its mmd_abi[] table
+    fills ours by name (a library that lacks any call of this frontend's ABI is not used, and the marker is removed), and
+    its device is opened. When that device is refused, this launch uses the bridge and the marker says why.
 
-From then on, the first refusal of any call (mali-metal's "not supported", through mm_set_refusal_hook) is logged once,
-with the call and the reason, and writes the marker: the process carries on with mali-metal for the rest of its life (no
-switch in the middle of a frame or with live objects) and gets the bridge from its next launch.
+From then on, the first refusal of any call (mali-metal's "not supported", through mm_set_refusal_hook) or the first
+command buffer that failed on the GPU is logged once, with the call and the reason, and rewrites the marker: the process
+carries on with mali-metal for the rest of its life (no switch in the middle of a frame or with live objects) and gets
+the bridge from its next launch.
+
+The armed marker is removed only by a clean exit (exit() or a return from main) with no refusal and no failed command
+buffer. Whatever else ends the process - a crash, a kill, a hang the watchdog ends, a kernel panic, a reboot - leaves it,
+so the next launch is the bridge's, and says so. While the process runs, the marker counts the command buffers that
+completed on mali-metal (at 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the
+marker is how mali-metal is tried again.
 
 No code of metal2vulkan's is copied here: the bridge is called through its own C ABI, as the frontend always has.
 """
@@ -93,6 +101,13 @@ nmd_marker_path(char *out, size_t size)
    snprintf(out, size, "%s/mtl2-native-refused/%s", NMD_VAR, nmd_process());
 }
 
+static int nmd_refused;
+static int nmd_is_native;
+/* Writes to the marker: the refusal, the armed line and its count, and the clean exit's removal. */
+static pthread_mutex_t nmd_marker_lock = PTHREAD_MUTEX_INITIALIZER;
+static char nmd_launch[64];
+static unsigned long nmd_completed;
+
 static void
 nmd_mark(const char *call, const char *reason)
 {
@@ -101,17 +116,37 @@ nmd_mark(const char *call, const char *reason)
    mkdir(dir, 0777);
    chmod(dir, 0777);
    nmd_marker_path(path, sizeof(path));
+   pthread_mutex_lock(&nmd_marker_lock);
    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
    if (fd < 0) {
+      pthread_mutex_unlock(&nmd_marker_lock);
       nmd_log("native-metal: cannot write %s (%s): this process will try mali-metal again on its next launch", path,
               strerror(errno));
       return;
    }
    dprintf(fd, "nmb_%s: %s\n", call ? call : "?", reason ? reason : "");
    close(fd);
+   pthread_mutex_unlock(&nmd_marker_lock);
 }
 
-static int nmd_refused;
+/* The armed marker: this launch is on mali-metal and has not ended cleanly yet. Called with nmd_marker_lock held, or
+ * before the process is native. False when it cannot be written. */
+static bool
+nmd_arm(unsigned long completed)
+{
+   char dir[256], path[512];
+   snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
+   mkdir(dir, 0777);
+   chmod(dir, 0777);
+   nmd_marker_path(path, sizeof(path));
+   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+   if (fd < 0)
+      return false;
+   int n = dprintf(fd, "nmb_device_open: the launch of %s (pid %d) on mali-metal did not end cleanly (a crash, a kill, "
+                   "a hang, a panic or a reboot); %lu command buffers had completed\n", nmd_launch, (int)getpid(),
+                   completed);
+   return close(fd) == 0 && n > 0;
+}
 
 /* mali-metal's refusal hook: the first refusal of the process is logged and marked; the rest only counted. */
 static void
@@ -126,7 +161,53 @@ nmd_on_refusal(const char *call, const char *reason)
    nmd_mark(call, reason);
 }
 
-static int nmd_is_native;
+/* mali-metal's command buffers, as the frontend releases them: a failed one is a refusal of the process, a completed one
+ * is counted in the armed marker (at 1, 10, 100, ...). */
+static void (*nmd_mm_release)(NmbCommandBuffer *);
+static uint64_t (*nmd_mm_status)(const NmbCommandBuffer *);
+static size_t (*nmd_mm_error)(const NmbCommandBuffer *, char *, size_t);
+static int (*nmd_mm_wait)(NmbCommandBuffer *, uint64_t);
+
+static void
+nmd_command_buffer_release(NmbCommandBuffer *cb)
+{
+   uint64_t status = cb ? nmd_mm_status(cb) : 0;
+   if (status == 2 || status == 3) { /* committed, still running: mali-metal's release waits for it anyway */
+      nmd_mm_wait(cb, 0);
+      status = nmd_mm_status(cb);
+   }
+   if (status == 5) {
+      char why[256] = "", reason[320];
+      nmd_mm_error(cb, why, sizeof(why));
+      snprintf(reason, sizeof(reason), "mali-metal: a command buffer failed on the GPU: %s",
+               why[0] ? why : "no reason given");
+      nmd_on_refusal("command_buffer_commit", reason);
+   } else if (status == 4) {
+      unsigned long n = __atomic_add_fetch(&nmd_completed, 1, __ATOMIC_SEQ_CST), p = 1;
+      while (p < n && p <= (unsigned long)-1 / 10)
+         p *= 10;
+      if (p == n) {
+         pthread_mutex_lock(&nmd_marker_lock);
+         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST))
+            nmd_arm(n);
+         pthread_mutex_unlock(&nmd_marker_lock);
+      }
+   }
+   nmd_mm_release(cb);
+}
+
+/* A clean exit with no refusal and no failed command buffer: the armed marker goes, the next launch tries again. */
+static void
+nmd_clean_exit(void)
+{
+   char path[512];
+   pthread_mutex_lock(&nmd_marker_lock);
+   if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST)) {
+      nmd_marker_path(path, sizeof(path));
+      unlink(path);
+   }
+   pthread_mutex_unlock(&nmd_marker_lock);
+}
 
 int
 nmd_native(void)
@@ -138,6 +219,8 @@ NmbDevice *
 nmd_device_open(const char *loader, const char *cache)
 {
    char path[512];
+   if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST))
+      return nmd.device_open("starbite", cache); /* a second device of the process: mali-metal's, as the first */
    if (!nmd_listed(NMD_VAR "/mtl2-native"))
       return nmb_device_open(loader, cache);
    nmd_marker_path(path, sizeof(path));
@@ -148,8 +231,17 @@ nmd_device_open(const char *loader, const char *cache)
          why[0] = 0;
       fclose(m);
       why[strcspn(why, "\n")] = 0;
-      nmd_log("native-metal: listed in mtl2-native, but mali-metal refused on an earlier launch (%s: %s): metal2vulkan",
-              path, why);
+      nmd_log("native-metal: listed in mtl2-native, but mali-metal refused on an earlier launch, or that launch did not "
+              "end cleanly (%s: %s): metal2vulkan; delete the file to try mali-metal again", path, why);
+      return nmb_device_open(loader, cache);
+   }
+   /* armed before the first call into mali-metal: from here a crash anywhere, the library's load included, leaves it */
+   const time_t now = time(NULL);
+   struct tm tm;
+   strftime(nmd_launch, sizeof(nmd_launch), "%Y-%m-%d %H:%M:%S UTC", gmtime_r(&now, &tm));
+   if (!nmd_arm(0)) {
+      nmd_log("native-metal: listed in mtl2-native, but %s cannot be written (%s): metal2vulkan (without it a crash on "
+              "mali-metal would come back at every launch)", path, strerror(errno));
       return nmb_device_open(loader, cache);
    }
    const char *slash = loader ? strrchr(loader, '/') : NULL;
@@ -158,6 +250,7 @@ nmd_device_open(const char *loader, const char *cache)
    void *h = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
    if (!h) {
       nmd_log("native-metal: listed in mtl2-native, but %s does not load (%s): metal2vulkan", lib, dlerror());
+      unlink(path);
       return nmb_device_open(loader, cache);
    }
    struct nmd_abi_entry {
@@ -171,6 +264,7 @@ nmd_device_open(const char *loader, const char *cache)
       (void (*)(void (*)(const char *, const char *)))dlsym(h, "mm_set_refusal_hook");
    if (!abi || !count || !hook) {
       nmd_log("native-metal: %s has no mmd_abi/mm_set_refusal_hook: metal2vulkan", lib);
+      unlink(path);
       dlclose(h);
       return nmb_device_open(loader, cache);
    }
@@ -184,6 +278,7 @@ nmd_device_open(const char *loader, const char *cache)
          /* a library built from an older header than this frontend's: not used */
          nmd_log("native-metal: %s lacks %s (built from another NativeMetalObjects.h): metal2vulkan", lib,
                  nmd_names[i].name);
+         unlink(path);
          dlclose(h);
          return nmb_device_open(loader, cache);
       }
@@ -205,10 +300,17 @@ nmd_device_open(const char *loader, const char *cache)
       hook(NULL);
       return nmb_device_open(loader, cache);
    }
+   nmd_mm_release = t.command_buffer_release;
+   nmd_mm_status = t.command_buffer_status;
+   nmd_mm_error = t.command_buffer_error;
+   nmd_mm_wait = t.command_buffer_wait;
+   t.command_buffer_release = nmd_command_buffer_release;
    nmd = t;
-   nmd_is_native = 1;
-   nmd_log("native-metal: mali-metal for this process (%s; %u of %u calls implemented, the rest refuse)", lib,
-           implemented, (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])));
+   __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
+   atexit(nmd_clean_exit);
+   nmd_log("native-metal: mali-metal for this process (%s; %u of %u calls implemented, the rest refuse); %s stays until "
+           "a clean exit, so a crash, a kill or a reboot makes the next launch metal2vulkan's", lib, implemented,
+           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path);
    return d;
 }
 '''
@@ -239,7 +341,8 @@ def main():
         c.write("/* Generated by tools/ios27/metal/gen-native-dispatch.py from NativeMetalObjects.h: do not edit. */\n")
         c.write("#define _GNU_SOURCE\n#define NMD_NO_MACROS\n")
         c.write("#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdarg.h>\n#include <stdio.h>\n")
-        c.write("#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <unistd.h>\n")
+        c.write("#include <pthread.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <time.h>\n")
+        c.write("#include <unistd.h>\n")
         c.write("#include \"NativeMetalDispatch.h\"\n\n")
         c.write("struct nmd_table nmd = {\n")
         for _, name, _ in protos:
