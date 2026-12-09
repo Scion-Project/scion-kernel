@@ -8,7 +8,7 @@
 #   MACHO_LSE_HOT   "RELPATH VMADDR" list of the sites the phone traps on most (tools/ios27/lse/hot-sites.py from its console
 #                   logs): rewritten first where a file's padding cannot take all of its sites. Default
 #                   $IOS27_PRIVATE/macho-lse-hot.txt when it exists (it names offsets in vendor binaries: not in the repository).
-#   ENABLE_MACHO_LSE=0 off.   undo: every logged site gets its original word back (the thunks stay as unused bytes).
+#   ENABLE_MACHO_LSE=1 on; OFF by default until a phone has booted it (build-full-root.sh runs every step).   undo: every logged site gets its original word back (the thunks stay as unused bytes).
 # The log is ROOT/private/var/local/macho-lse.log (check-root.sh verifies against it). Idempotent: a second run finds no site
 # left that fits. docs/ios27/EIGHT-CORES.md, "Outside the cache". NOT run on a phone yet.
 set -euo pipefail
@@ -21,7 +21,7 @@ if [[ ${2:-} == undo ]]; then
     mv -f "$LOG" "$LOG.undone"
     exit 0
 fi
-[[ ${ENABLE_MACHO_LSE:-1} == 1 ]] || { echo "96-macho-lse: off (ENABLE_MACHO_LSE=0)"; exit 0; }
+[[ ${ENABLE_MACHO_LSE:-0} == 1 ]] || { echo "96-macho-lse: off (ENABLE_MACHO_LSE=1 turns it on; not yet booted on a phone)"; exit 0; }
 mkdir -p "$(dirname "$LOG")"
 ARGS=()
 O=${OVERLAY:-${IOS27_PRIVATE:-$H/../private}/overlay}

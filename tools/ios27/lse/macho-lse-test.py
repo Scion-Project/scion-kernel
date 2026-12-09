@@ -82,7 +82,7 @@ def program():
     return w, starts, dic, exp, tab
 
 
-def macho(words, starts, dic, textsize=0x8000, textoff=0x1000, cpusub=2):
+def macho(words, starts, dic, textsize=0x8000, textoff=0x1000, cpusub=2, crypt=False):
     """a thin MH_EXECUTE: __TEXT (header, padding, __text at textoff), __LINKEDIT (function starts, data in code)"""
     code = struct.pack(f'<{len(words)}I', *words)
     fs = bytearray()
@@ -103,7 +103,9 @@ def macho(words, starts, dic, textsize=0x8000, textoff=0x1000, cpusub=2):
     cmds += struct.pack('<II16sQQQQiiII', 0x19, 72, b'__LINKEDIT', BASE + textsize, 0x4000, leoff, len(le), 1, 1, 0, 0)
     cmds += struct.pack('<IIII', 0x26, 16, leoff, len(fs))
     cmds += struct.pack('<IIII', 0x29, 16, leoff + len(fs), len(dicb))
-    hdr = struct.pack('<IiiIIIII', 0xFEEDFACF, 0x0100000C, cpusub, 2, 4, len(cmds), 0x200085, 0)
+    if crypt:                                            # LC_ENCRYPTION_INFO_64, cryptid 1 (an App Store binary)
+        cmds += struct.pack('<IIIIII', 0x2C, 24, textoff, len(code), 1, 0)
+    hdr = struct.pack('<IiiIIIII', 0xFEEDFACF, 0x0100000C, cpusub, 2, 5 if crypt else 4, len(cmds), 0x200085, 0)
     f = bytearray(max(textsize + len(le), 0x1000))      # (the tools skip files under 4 KiB)
     f[:len(hdr)] = hdr
     f[32:32 + len(cmds)] = cmds
@@ -156,10 +158,11 @@ def main():
         thin = macho(words, starts, dic)
         paths = {'thin': 'usr/libexec/thind', 'fat': 'usr/libexec/fatd', 'var': 'private/var/x/vard',
                  'cache': 'System/Library/Caches/com.apple.dyld/notme', 'small': 'usr/libexec/smalld',
-                 'excl': 'usr/libexec/excluded'}
+                 'excl': 'usr/libexec/excluded', 'enc': 'usr/libexec/encd'}
         soff = 0x240                                         # no head room (load commands + 256 reach the section)
         small = macho(words, starts, dic, textsize=((soff + 4 * n + 63) & ~63) + 0x180, textoff=soff)
-        blobs = {'thin': thin, 'fat': fat(thin), 'var': thin, 'cache': thin, 'small': small, 'excl': thin}
+        blobs = {'thin': thin, 'fat': fat(thin), 'var': thin, 'cache': thin, 'small': small, 'excl': thin,
+                 'enc': macho(words, starts, dic, crypt=True)}
         for k, p in paths.items():
             open(os.path.join(root, p), 'wb').write(blobs[k])
         os.chmod(os.path.join(root, paths['thin']), 0o4555)           # read-only, set-uid: edited, mode kept
@@ -174,13 +177,16 @@ def main():
         nsites = sum(1 for k in exp.values() if k in 'TS')
         ok(f'{nsites} need' not in out and f'      {nsites} need' in out or f' {nsites} need' in out, f'census: {nsites} sites per file')
 
+        rc, dout = run('root', root, '--dry-run', '--hot', hot, '--exclude', excl)
+        ok(rc == 0 and all(open(os.path.join(root, p), 'rb').read() == blobs[k] for k, p in paths.items()), 'dry run changes nothing')
         log = os.path.join(tmp, 'lse.log')
         rc, out = run('root', root, '--log', log, '--hot', hot, '--exclude', excl)
         ok(rc == 0, 'root run exits 0: ' + out.strip().splitlines()[-1])
+        ok(dout.strip().splitlines()[-1] == out.strip().splitlines()[-1], 'the dry run counts what the run does (--hot sites once)')
         after = {k: open(os.path.join(root, p), 'rb').read() for k, p in paths.items()}
         ok(all(len(after[k]) == len(blobs[k]) for k in paths), 'file sizes unchanged')
         ok(os.stat(os.path.join(root, paths['thin'])).st_mode & 0o7777 == 0o4555, 'a read-only set-uid file keeps its mode')
-        for k in ('var', 'cache', 'excl'):
+        for k in ('var', 'cache', 'excl', 'enc'):
             ok(after[k] == blobs[k], f'{paths[k]} untouched')
         for k, base in (('thin', 0), ('fat', 0x8000)):
             a = after[k]

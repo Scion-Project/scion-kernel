@@ -22,7 +22,7 @@ Code signing: the rewritten pages no longer match the page hashes in the file's 
 steps.d/10-macho-a64e.sh, which edits the same files in place; the root boots with the command line that already allows
 that (cs_enforcement_disable=1, cs_integrity_skip=1). Nothing here adds to it.
 
-Data inside __text is left alone: the words of LC_DATA_IN_CODE ranges, and the words for which rule C of textdata-guard.py
+Encrypted slices (LC_ENCRYPTION_INFO with cryptid != 0) are left alone entirely. Data inside __text is left alone: the words of LC_DATA_IN_CODE ranges, and the words for which rule C of textdata-guard.py
 holds without an oracle (an undecodable word - reserved top-level encoding group, or high half zero - within 8 words before
 AND after), unless rule E proves them code: the word lies in the straight run that starts at a function start
 (LC_FUNCTION_STARTS) and ends, within 16 words and with every word decodable, at an unconditional branch / return whose next
@@ -38,6 +38,7 @@ takes for a table entry). Such words are logged "SITE WORD D" and counted as dat
 LOG lines: "F RELPATH SLICE_OFFSET" opens a file, then "SITE WORD T THUNK BODY" | "SITE WORD S STUB N" | "SITE WORD D"
 (VM addresses of the file's own link-time layout). The log is appended to, so a second run (which finds nothing left to
 do) keeps the first run's lines. --hot LIST: lines "RELPATH VMADDR", sites rewritten before the others of that file.
+(a fat file's slice at offset N > 0: "RELPATH@N VMADDR", as hot-sites.py writes it).
 --exclude LIST: relative paths to leave alone (e.g. the overlay's MANIFEST.sha256, whose files check-root.sh compares).
 Files are modified in place: run it on a copy or a clone of the root (cp -c).
 """
@@ -105,6 +106,7 @@ class Slice:
         lc = bytes(data[base + 32:base + 32 + self.sizeofcmds])
         self.lc = lc
         self.segs, self.text, fst, dic = [], None, None, None
+        self.encrypted = False
         textsects = []
         off = 0
         for _ in range(self.ncmds):
@@ -124,9 +126,11 @@ class Slice:
                 fst = struct.unpack_from('<II', lc, off + 8)
             elif cmd == 0x29:
                 dic = struct.unpack_from('<II', lc, off + 8)
+            elif cmd in (0x21, 0x2C) and struct.unpack_from('<I', lc, off + 16)[0]:
+                self.encrypted = True                               # LC_ENCRYPTION_INFO{,_64} cryptid != 0: __TEXT is ciphertext
             off += csz
         self.textsects = sorted(textsects)
-        self.code = list(L.text_sections(lc, self.ncmds))           # (addr, size, fileoff) of pure-instruction sections
+        self.code = [] if self.encrypted else list(L.text_sections(lc, self.ncmds))   # (addr, size, fileoff) of pure-instruction sections
         self.fstarts = np.zeros(0, np.int64)
         if fst and fst[1] and self.text:
             self.fstarts = np.array(uleb_starts(bytes(data[base + fst[0]:base + fst[0] + fst[1]]), self.text[0]), np.int64)
@@ -153,7 +157,7 @@ class Slice:
 
     def regions(self):
         """free zero-filled ranges [start, end) of __TEXT (VM addresses), 64-byte aligned starts"""
-        if not self.text or not self.textsects:
+        if not self.text or not self.textsects or self.encrypted:
             return []
         va, vs, fo, fs = self.text
         segend = va + min(vs, fs)
@@ -296,7 +300,10 @@ def rewrite_slice(sl, dry, log, hot=()):
                 i = (h - addr) // 4
                 if i in set(keep.tolist()):
                     continue
+                before = sum(stats.get(k, 0) for k in ('cas', 'casp', 'ldop', 'swp'))
                 L.rewrite_section(w[i:i + 1], h, pool, write_at, stats, log, dry, bodies)
+                if dry and sum(stats.get(k, 0) for k in ('cas', 'casp', 'ldop', 'swp')) > before:
+                    w[i] = L.b(0)             # dry run: w is a copy; keep the main pass from counting the site again
     for addr, w, keep in secs:
         L.rewrite_section(w, addr, pool, write_at, stats, log, dry, bodies, keep=keep)
     stats['pool_left'] = pool.left()
@@ -370,7 +377,7 @@ def _do_file(p, rel, dry, log, hot, tot):
         sl = Slice(data, base)
         if log:
             log.write(f'F {rel} {base}\n')
-        st = rewrite_slice(sl, dry, log, hot.get(rel, ()))
+        st = rewrite_slice(sl, dry, log, hot.get(rel if base == 0 else f'{rel}@{base}', ()))
         for k, v in st.items():
             tot[k] = tot.get(k, 0) + v
         n += sum(st.get(k, 0) for k in ('cas', 'casp', 'ldop', 'swp'))
