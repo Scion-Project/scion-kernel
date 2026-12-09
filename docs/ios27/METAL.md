@@ -119,14 +119,49 @@ synchronous XPC message to chronod (`-[CHSChronoServicesConnection _subscribeToE
 committed nothing new; neither SpringBoard nor chronod had opened the Metal device. That stall is not explained by the frontend; the
 phone test of the second version (in its PR) samples chronod too (`sweetsample=`) in case it comes back.
 
+**Compile policy (9 December, off by default).** `SWEET_MTL2_COMPILE_POLICY=1` (mtl2-env) changes only the completion-handler
+path: its workers run on a concurrent queue at UTILITY QoS (enforced, so a QoS-inheriting caller cannot lift them onto the big cores;
+the scheduler places UTILITY work on the A55s first), at most `SWEET_MTL2_COMPILE_SLOTS` (1-3, default 2) at a time, and down to one
+while `kern.hakios.thermal_max_mc` reads 70 °C or more (back to the slots below 65 °C; read at most once a second; logged as
+`native-metal: compile workers 1 (SoC 70.x C)` and back, at most eight times a process). A worker that finds more workers than allowed finishes its compile and stops; a rise in the limit starts the
+missing ones. The synchronous calls are untouched: a pipeline the current frame needs still compiles at once on the caller's thread,
+ahead of anything queued, and the render server never waits on a queued compile. Host test: `metal2/tests/run.sh` (limit falls and
+rises, limit clamped, under TSan too).
+**What the cache did, once per process (9 December).** `patches/hotmetal2-cache-line.diff`: with `SWEET_MTL2_CACHE_LINE_S=120` in
+mtl2-env (unset or 0, the default until a phone has run it: no line), 120 s after a process opened the Metal device it logs one `MTL2[pid name]: cache at 120 s: artifacts hit H miss M rejected R
+io F wrote W (failed X) evicted E; driver hit h miss m saved s truncated t mismatched x; made ...` line, and backboardd adds the
+cache directory's file count, size and number of `v1/` directories. `miss` is a key not there (new, or of another build: many
+`v1/` directories mean other bundles' leftovers), `rejected` one there but failing verification (corrupt, torn, another
+format version; removed), `evicted` the LRU's removals by this process; `made` needs `SWEET_MTL2_LOG_PIPELINES=1`.
+
 **A warm cache.** The runtime's entries are named by content: translated functions and pipelines under `v1/<build>/` (the build is the
 bridge library's), PanVK's pipeline data in the content directory beside them (named by the SPIR-V, the pipeline state and PanVK's cache
 UUID, `driver.rs`). PanVK itself cannot compile on the Mac for the Mali-G72 (it needs the kernel's GPU), so a warm cache is harvested from a
 phone: boot the bundle that will ship, open Settings, Display, Appearance (Liquid Glass), the app switcher and Control Center until the
-`PANVK: ... NIR instructions` lines stop, copy `/private/var/local/m2v-cache` off, run `tools/ios27/metal2/harvest-m2v-cache.sh PULLED`
-(it keeps the newest build directory and the content directory of each `u<uid>/`, into `tools/ios27/fullroot/warm-m2v`, which is not in git),
-and build the root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another
-build finds none of it and compiles as before.
+`PANVK: ... NIR instructions` lines stop, copy `/private/var/local/m2v-cache` off, run `tools/ios27/metal2/harvest-m2v-cache.sh PULLED [OUT
+[BUNDLE]]` (it keeps the build directories written in the warm-up and the content directory of each `u<uid>/`, into
+`tools/ios27/fullroot/warm-m2v`, which is not in git, and writes `MANIFEST` there: the sha256 of the bundle's StarbiteMetal and
+PanVK, BUNDLE defaulting to `build/metal27/stage/StarbiteMetal.bundle`, and each directory's entry count and size), and build the
+root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another build finds
+none of it and compiles as before, so since 9 December step 81 compares the manifest with the bundle step 80 installed and prints a
+framed `WARNING: THE WARM CACHE DOES NOT MATCH THIS ROOT'S BUNDLE` when they differ (`WARM_M2V_STRICT=1` stops the build instead;
+the entries are installed either way, being verified on load). Host test: `tools/ios27/metal2/tests/warm-cache-test.sh` (CI).
+
+**PanVK's cache UUID did not follow PanVK (9 December).** On iOS there is no ELF build-id, so `mesa26-panvk-ios.patch` named every
+build "starbite-panvk-26.2.6": every PanVK built from Mesa 26.2.6 had the same pipeline cache UUID, and metal2vulkan's records of
+PanVK's pipeline data (named by that UUID) were loaded by a PanVK built with another compiler patch, which then used binaries an older
+compiler made (`mesa26-panvk-fps60-diag.patch` changes the UUID by hand for this reason). `mesa26-panvk-cache-id.patch` with
+`PANVK_CACHE_ID=content` in `mk-panvk27.sh` (opt-in until a phone has booted it) names the build by what it is made of
+(`tools/ios27/metal/panvk-build-id.sh`: the tarball, each patch in order, the meson options; not the DRM shim) and puts the GPU variant
+and core mask, which a compile reads into a binary, in the UUID too. The first boot of a bundle whose UUID moved compiles PanVK's half
+of every pipeline again, so it ships with a warm cache harvested from that bundle. `mk-panvk27.sh` also refuses to build a Mesa tree
+that was patched with another `PATCHES` set (the tree is made once; a patch added later was silently missing from it).
+**A translator layer (9 December, off by default).** The build directory hashes the runtime's sources as well as the translator's,
+so every bridge rebuild that changed only the runtime (most of `bridge/patches/`) threw away the translated functions and pipelines
+although nothing that makes them had changed. `bridge/patches/0110-translator-layer-key.patch` with `SWEET_M2V_CACHE_SPLIT=1`
+(mtl2-env) keeps those three kinds under a build named by the translator's sources and format versions only; the runtime's memos
+and PanVK's data stay where they were. An entry of the old layout is verified and moved on first use, so the switch costs nothing
+with a warm cache; `translator_migrated` in the cache statistics counts the moves.
 
 **Format 500 is `MTLPixelFormatYCBCR8_420_2P`** (metal2vulkan's `generated.rs`), not an unknown format: the runtime has it (`pixel_format_info.rs`,
 `bind/ycbcr_convert`, converted in the shader), and the frontend's texture over an IOSurface passes the surface's YCbCr matrix on. The

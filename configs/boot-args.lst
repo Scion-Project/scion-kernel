@@ -140,6 +140,7 @@ cam_frames	k
 cam_front_af	u
 cam_fusion	u
 cam_gain	k
+cam_idle_stop	u
 cam_keep_mb	k
 cam_metal	u
 cam_mode	k
@@ -159,6 +160,7 @@ cam_s9_bayer	k
 cam_s9_cached	k
 cam_s9_dgain	k
 cam_s9_exp	k
+cam_s9_front_xform	k
 cam_s9_gain	k
 cam_s9_ipclk	k
 cam_s9_ispdiv	k
@@ -172,6 +174,7 @@ cam_s9_rear_ispdiv	k
 cam_s9_rear_probe	k
 cam_s9_rear_tp	k
 cam_s9_rear_turn	k
+cam_s9_rear_xform	k
 cam_s9_sat	k
 cam_s9_selfread	k
 cam_s9_selfread_focus	k
@@ -516,6 +519,7 @@ s6sy761_ldo	k
 s6sy761_pri	k
 s6sy761_steps	k
 s6sy761_trace	k
+sb_bar	u
 sb_delay	u
 sb_fps	u
 sbc3s	u
@@ -581,6 +585,7 @@ sound_secs	k
 speaker_probe	k
 splash	kl
 splash_lines	k
+sta_rejoin	k
 surf_clear	k
 surf_wrap	k
 surftrace	k
@@ -706,6 +711,7 @@ wifi_lx_step	k
 wifi_mac	k
 wifi_mission	k
 wifi_new	k
+wifi_noise	k
 wifi_nvram	k
 wifi_pause	k
 wifi_pcie	k
