@@ -28,7 +28,9 @@ next_id = int(next_el.get('value')) if next_el is not None else 0
 next_id = max(next_id, max(int(i['id']) for i in installs if i['id'].isdigit()) + 1)
 iid = str(next_id)
 settings = dict(first['settings'])          # same keys and value types as install 1's
-settings.update({'backend': 'avf', 'security': 'bringup', 'ram_gb': 4, 'smp': 1, 'extra_args': ''})
+# avf_display: the Experimental AVF display (the shared framebuffer and touch). Without it the VM runs headless, its console
+# only, and avf.properties' gpu=scgpu has no window to draw into; the install is for the screen, so it starts on.
+settings.update({'backend': 'avf', 'security': 'bringup', 'ram_gb': 4, 'smp': 1, 'extra_args': '', 'avf_display': True})
 shared_base = os.path.dirname(first['shared_dir'].rstrip('/'))
 if os.path.basename(shared_base) != 'installs':
     shared_base = os.path.join(shared_base, 'installs')
