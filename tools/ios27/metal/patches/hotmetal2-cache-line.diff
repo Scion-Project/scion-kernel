@@ -13,8 +13,8 @@
  			dladdr(vk, &tu);
  		sm2_log("images: StarbiteMetal %p, libvulkan_panfrost %p", self.dli_fbase, tu.dli_fbase);
 +		/*
-+		 * One line per process with what the shader cache did (on by default: logging only). SWEET_MTL2_CACHE_LINE_S (mtl2-env)
-+		 * seconds after the device opened (default 120; 0: none): the artifact layer (translated functions and pipelines: hit,
++		 * One line per process with what the shader cache did (off by default until a phone has run it). SWEET_MTL2_CACHE_LINE_S
++		 * (mtl2-env, e.g. 120) seconds after the device opened (unset or 0: none): the artifact layer (translated functions and pipelines: hit,
 +		 * miss = not there, rejected = there but failing verification, i.e. corrupt, torn or of another version, then removed;
 +		 * io = read failures; evicted by this process), the driver layer (PanVK's pipeline data: hit, miss, saved, truncated,
 +		 * mismatched), the pipelines made and their time (with SWEET_MTL2_LOG_PIPELINES=1 only, else "-"), and in backboardd the
@@ -23,7 +23,7 @@
 +		 */
 +		if (device) {
 +			const char *ls = getenv("SWEET_MTL2_CACHE_LINE_S");
-+			int after = ls ? atoi(ls) : 120;
++			int after = ls ? atoi(ls) : 0;
 +			if (after > 0) {
 +				char *dir = strdup(cache);
 +				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)after * NSEC_PER_SEC),

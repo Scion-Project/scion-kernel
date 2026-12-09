@@ -127,8 +127,8 @@ while `kern.hakios.thermal_max_mc` reads 70 °C or more (back to the slots below
 missing ones. The synchronous calls are untouched: a pipeline the current frame needs still compiles at once on the caller's thread,
 ahead of anything queued, and the render server never waits on a queued compile. Host test: `metal2/tests/run.sh` (limit falls and
 rises, limit clamped, under TSan too).
-**What the cache did, once per process (9 December).** `patches/hotmetal2-cache-line.diff`: 120 s after a process opened the
-Metal device (`SWEET_MTL2_CACHE_LINE_S`, 0 = none) it logs one `MTL2[pid name]: cache at 120 s: artifacts hit H miss M rejected R
+**What the cache did, once per process (9 December).** `patches/hotmetal2-cache-line.diff`: with `SWEET_MTL2_CACHE_LINE_S=120` in
+mtl2-env (unset or 0, the default until a phone has run it: no line), 120 s after a process opened the Metal device it logs one `MTL2[pid name]: cache at 120 s: artifacts hit H miss M rejected R
 io F wrote W (failed X) evicted E; driver hit h miss m saved s truncated t mismatched x; made ...` line, and backboardd adds the
 cache directory's file count, size and number of `v1/` directories. `miss` is a key not there (new, or of another build: many
 `v1/` directories mean other bundles' leftovers), `rejected` one there but failing verification (corrupt, torn, another
