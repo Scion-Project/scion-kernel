@@ -21,6 +21,9 @@ Where this tree comes from:
   2026), ported under their authors' names (vcvkk), and the queue-lifetime part of d7170b7f (shimoku74, 18 November 2026):
   in hakios-metal/ and userland/src/HakiosMetalCA.m. Upstream keeps both in components/metal/plugin/, whose LICENSE is MIT
   ("Copyright (c) 2025-2026 the HakiOS authors"), so those lines are MIT.
+  From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `229d893` (vcvkk), ported under its author's
+  name in userland/src/inject_sb.c and rwtouch.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
+  sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
 
 In the repository:
 
