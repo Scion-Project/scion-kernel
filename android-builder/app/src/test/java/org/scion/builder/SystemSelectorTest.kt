@@ -208,4 +208,21 @@ class SystemSelectorTest {
             assertEquals("usr", ok[0].path)
         }
     }
-}
+
+    @Test
+    fun `var skeleton keeps var dirs and links, skips staged apps, adds the daemon directories`() {
+        val s = SystemSelector.varSkeleton(SystemSelector.parseCensus(census(
+            e("private/var/db", 4, 0x41ED, uid = 0, gid = 0),
+            e("private/var/staged_system_apps/Maps.app", 4, 0x41ED),
+            e("private/var/MobileAsset/VoiceTrigger", 4, 0x41ED),
+            e("private/var/msgs", 10, 0xA1ED, linkTarget = "../tmp/msgs"),
+        )))
+        assertTrue(s.contains("d\t40755\t0\t0\t/private/var/db"))
+        assertTrue(s.contains("l\t../tmp/msgs\t/private/var/msgs"))
+        assertTrue(s.contains("l\t/usr/share/zoneinfo\t/private/var/db/timezone/zoneinfo"))
+        assertTrue(s.contains("/private/var/containers"))     // the EXTRA daemon directories
+        assertTrue(!s.contains("staged_system_apps"))
+        assertTrue(!s.contains("MobileAsset"))
+        assertTrue(!s.contains("\n/private/var\n"))
+    }
+}}
