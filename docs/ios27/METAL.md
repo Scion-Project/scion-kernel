@@ -119,6 +119,15 @@ synchronous XPC message to chronod (`-[CHSChronoServicesConnection _subscribeToE
 committed nothing new; neither SpringBoard nor chronod had opened the Metal device. That stall is not explained by the frontend; the
 phone test of the second version (in its PR) samples chronod too (`sweetsample=`) in case it comes back.
 
+**Compile policy (9 December, off by default).** `SWEET_MTL2_COMPILE_POLICY=1` (mtl2-env) changes only the completion-handler
+path: its workers run on a concurrent queue at UTILITY QoS (enforced, so a QoS-inheriting caller cannot lift them onto the big cores;
+the scheduler places UTILITY work on the A55s first), at most `SWEET_MTL2_COMPILE_SLOTS` (1-3, default 2) at a time, and down to one
+while `kern.hakios.thermal_max_mc` reads 70 °C or more (back to the slots below 65 °C; read at most once a second; logged as
+`native-metal: compile workers 1 (SoC 70.x C)` and back, at most eight times a process). A worker that finds more workers than allowed finishes its compile and stops; a rise in the limit starts the
+missing ones. The synchronous calls are untouched: a pipeline the current frame needs still compiles at once on the caller's thread,
+ahead of anything queued, and the render server never waits on a queued compile. Host test: `metal2/tests/run.sh` (limit falls and
+rises, limit clamped, under TSan too).
+
 **A warm cache.** The runtime's entries are named by content: translated functions and pipelines under `v1/<build>/` (the build is the
 bridge library's), PanVK's pipeline data in the content directory beside them (named by the SPIR-V, the pipeline state and PanVK's cache
 UUID, `driver.rs`). PanVK itself cannot compile on the Mac for the Mali-G72 (it needs the kernel's GPU), so a warm cache is harvested from a
