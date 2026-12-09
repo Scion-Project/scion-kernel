@@ -1,0 +1,449 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The Galaxy S9's thermal governor (drivers/power/exynos/hakios.thermal_gov.h: the state machine the iOS 27 kernel's TMU
+ * driver runs on every reading, whose caps its CPU governor and GPU driver apply) checked on this machine:
+ *
+ *   cc -O1 -Wall -Wextra tools/thermal_gov_test.c -o thermal_gov_test && ./thermal_gov_test
+ * (tools/thermal-gov-test.sh does that under the sanitizers.)
+ *
+ * What is checked:
+ *   - the defaults hold together, the caps only ever fall as the level rises and are levels of the S9's tables;
+ *   - trip: a rise enters each level on the reading that reaches its trip, several at once on a jump;
+ *   - hysteresis: a level holds down to its trip less 5 C, any time; it falls one level after 5 readings in a row under
+ *     that, never two at once; a reading that wanders around a trip changes the level once, not each time;
+ *   - release: from the top to nothing as it cools, one level each 5 readings;
+ *   - a failing sensor: a reading or two missing changes nothing; three in a row put the level at the fail-safe (3) or
+ *     keep it where it is if higher, never lower and never nothing; good readings again release it as usual;
+ *   - absurd readings (under -20 C, over 125, a jump of more than 25 C a reading) are not believed, counted, and fail safe
+ *     the same way; a real jump gets through on the second reading;
+ *   - the TMU driver stopping: tgov_effective() gives the fail-safe after 5 s without a step; off gives nothing;
+ *   - the battery: its trips, its 2 C hysteresis, never the top level, its odd readings left out;
+ *   - the boot-arguments' lists: what reads, what does not, and that nothing is written on a failure;
+ *   - a million random readings (good, missing, absurd, battery or not): the invariants above at every step.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../drivers/power/exynos/hakios.thermal_gov.h"
+
+static int failures, checks;
+
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { if (failures++ < 40) { printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+	printf(__VA_ARGS__); printf("\n"); } } } while (0)
+
+static const struct tgov_cfg dflt = TGOV_CFG_DEFAULT;
+
+/* the S9's levels (exynos9810-starlte_eur_open_26.dts; the APM's table has the same) */
+static const uint32_t big_levels[] = { 2886000, 2860000, 2704000, 2652000, 2496000, 2314000, 2106000, 2002000, 1924000,
+	                               1794000, 1690000, 1586000, 1469000, 1261000, 1170000, 1066000, 962000, 858000, 741000,
+	                               650000, 598000 };
+static const uint32_t lit_levels[] = { 1950000, 1794000, 1690000, 1456000, 1248000, 1053000, 949000, 832000, 715000, 598000,
+	                               455000 };
+static const uint32_t gpu_levels[] = { 572000, 546000, 455000, 338000, 299000, 260000 };
+
+static int
+in_table(uint32_t khz, const uint32_t *t, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (t[i] == khz) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static struct tgov_in
+soc(int32_t mc)
+{
+	return (struct tgov_in){ .soc_mc = mc, .batt_dc = TGOV_NOT_READ_DC };
+}
+
+static struct tgov_in
+both(int32_t mc, int32_t dc)
+{
+	return (struct tgov_in){ .soc_mc = mc, .batt_dc = dc };
+}
+
+/* n readings of the same */
+static void
+feed(struct tgov *g, struct tgov_in in, int n)
+{
+	for (int i = 0; i < n; i++) {
+		(void)tgov_step(g, &dflt, in);
+	}
+}
+
+static void
+test_defaults(void)
+{
+	CHECK(tgov_cfg_ok(&dflt), "the defaults hold together");
+	for (int k = 1; k < TGOV_LEVELS; k++) {
+		const struct tgov_caps *a = &tgov_caps_of[k - 1], *b = &tgov_caps_of[k];
+
+		CHECK(b->big_khz != 0, "level %d caps the M3s", k);
+		CHECK(a->big_khz == 0 || b->big_khz <= a->big_khz, "M3 cap falls or holds at level %d", k);
+		CHECK(a->lit_khz == 0 || (b->lit_khz != 0 && b->lit_khz <= a->lit_khz), "A55 cap falls or holds at level %d", k);
+		CHECK(a->gpu_khz == 0 || (b->gpu_khz != 0 && b->gpu_khz <= a->gpu_khz), "GPU cap falls or holds at level %d", k);
+		CHECK(in_table(b->big_khz, big_levels, sizeof(big_levels) / sizeof(big_levels[0])), "level %d M3 cap %u in the table", k,
+		    b->big_khz);
+		CHECK(b->big_khz >= 650000, "never under the M3s' min-freq");
+		CHECK(b->lit_khz == 0 || in_table(b->lit_khz, lit_levels, sizeof(lit_levels) / sizeof(lit_levels[0])), "A55 cap in table");
+		CHECK(b->gpu_khz == 0 || in_table(b->gpu_khz, gpu_levels, sizeof(gpu_levels) / sizeof(gpu_levels[0])), "GPU cap in table");
+		CHECK(b->big_khz < 1794000, "level %d below today's ceiling", k);
+		CHECK(b->m3_park == (k == TGOV_TOP), "parking only at the top level");
+	}
+	CHECK(tgov_caps_of[0].big_khz == 0 && tgov_caps_of[0].lit_khz == 0 && tgov_caps_of[0].gpu_khz == 0, "level 0 caps nothing");
+	CHECK(dflt.soc_mc[TGOV_TOP] < 110000, "the top trip under the 110 C end of the run");
+	CHECK(dflt.batt_dc[TGOV_TOP] == 0, "the battery never reaches the top level");
+
+	struct tgov_cfg c = dflt;
+	c.soc_mc[3] = c.soc_mc[2];
+	CHECK(!tgov_cfg_ok(&c), "equal trips refused");
+	c = dflt;
+	c.soc_mc[5] = 110000;
+	CHECK(!tgov_cfg_ok(&c), "a trip at 110 refused");
+	c = dflt;
+	c.soc_mc[1] = 40000;
+	CHECK(!tgov_cfg_ok(&c), "a trip at 40 refused");
+	c = dflt;
+	c.batt_dc[5] = 500;
+	CHECK(!tgov_cfg_ok(&c), "a battery trip into the top level refused");
+	c = dflt;
+	c.batt_dc[1] = c.batt_dc[2] = c.batt_dc[3] = c.batt_dc[4] = 0;
+	CHECK(tgov_cfg_ok(&c), "no battery trips is fine");
+	c = dflt;
+	c.failsafe = 0;
+	CHECK(!tgov_cfg_ok(&c), "a fail-safe of nothing refused");
+	c = dflt;
+	c.dwell = 0;
+	CHECK(!tgov_cfg_ok(&c), "no dwell refused");
+}
+
+static void
+test_trip(void)
+{
+	struct tgov g = TGOV_INIT;
+	uint32_t expect = 0;
+
+	feed(&g, soc(45000), 10);
+	CHECK(g.level == 0 && g.cause == TGOV_NONE, "cool: nothing (level %u)", g.level);
+	for (int32_t mc = 45000; mc <= 100000; mc += 500) {
+		bool changed = tgov_step(&g, &dflt, soc(mc));
+
+		for (uint32_t k = 1; k < TGOV_LEVELS; k++) {
+			if (mc >= dflt.soc_mc[k]) {
+				expect = k > expect ? k : expect;
+			}
+		}
+		CHECK(g.level == expect, "rising at %d mC: level %u, expected %u", mc, g.level, expect);
+		CHECK(changed == (mc % 5000 == 0 && mc >= 70000 && mc <= 95000 && mc != 90000), "a change said at %d mC exactly", mc);
+		CHECK(g.level == 0 || g.cause == TGOV_SOC, "cause SoC");
+	}
+	CHECK(g.changes == 5, "five changes on the way up (%u)", g.changes);
+
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, soc(65000), 3);
+	CHECK(tgov_step(&g, &dflt, soc(86000)) && g.level == 4, "a 21 C jump: level 4 at once (%u)", g.level);
+	g = (struct tgov)TGOV_INIT;
+	CHECK(tgov_step(&g, &dflt, soc(96000)) && g.level == 5, "a first reading at 96 C: the top at once");
+}
+
+static void
+test_hysteresis(void)
+{
+	struct tgov g = TGOV_INIT;
+
+	feed(&g, soc(60000), 2);
+	(void)tgov_step(&g, &dflt, soc(80000));
+	CHECK(g.level == 3, "80 C: level 3");
+	feed(&g, soc(75000), 200);
+	CHECK(g.level == 3, "75 C (80 less 5) holds level 3 for good (%u)", g.level);
+	feed(&g, soc(74900), 4);
+	CHECK(g.level == 3, "four readings under: still 3");
+	(void)tgov_step(&g, &dflt, soc(74900));
+	CHECK(g.level == 2, "the fifth: level 2 (%u)", g.level);
+	feed(&g, soc(74900), 100);
+	CHECK(g.level == 2, "74.9 holds level 2 (70 less 5 is 65) (%u)", g.level);
+
+	/* the dwell starts again when a reading is back over */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, soc(80000));
+	feed(&g, soc(74000), 4);
+	(void)tgov_step(&g, &dflt, soc(75500));
+	feed(&g, soc(74000), 4);
+	CHECK(g.level == 3, "a reading back over the release point restarts the dwell (%u)", g.level);
+	(void)tgov_step(&g, &dflt, soc(74000));
+	CHECK(g.level == 2, "then five under: 2");
+
+	/* wandering around a trip: one change */
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, soc(60000), 2);
+	for (int i = 0; i < 1000; i++) {
+		(void)tgov_step(&g, &dflt, soc(i % 2 ? 69000 : 71000));
+	}
+	CHECK(g.changes == 1 && g.level == 1, "69/71 C alternating: one change (%u), level 1", g.changes);
+	g = (struct tgov)TGOV_INIT;
+	for (int i = 0; i < 1000; i++) {
+		(void)tgov_step(&g, &dflt, soc(79000 + (i * 7919 % 3) * 1000));      /* 79, 80, 81 C */
+	}
+	CHECK(g.changes == 2 && g.level == 3, "79-81 C from cold: 2 then 3, and no more changes (%u), level 3", g.changes);
+	/* noise of 5 C around 72: level 1 only, once */
+	g = (struct tgov)TGOV_INIT;
+	srand(7);
+	for (int i = 0; i < 10000; i++) {
+		(void)tgov_step(&g, &dflt, soc(72000 + rand() % 5001 - 2500));
+	}
+	CHECK(g.changes <= 3, "72 +- 2.5 C: %u changes", g.changes);
+}
+
+static void
+test_release(void)
+{
+	struct tgov g = TGOV_INIT;
+	uint32_t last;
+	int steps = 0;
+
+	(void)tgov_step(&g, &dflt, soc(97000));
+	CHECK(g.level == 5, "the top");
+	/* cooling fast (the jump allowance: by 20 C a reading) */
+	(void)tgov_step(&g, &dflt, soc(77000));
+	(void)tgov_step(&g, &dflt, soc(57000));
+	CHECK(g.level == 5, "two readings: still the top (%u)", g.level);
+	last = g.level;
+	for (int i = 0; i < 100 && g.level != 0; i++) {
+		(void)tgov_step(&g, &dflt, soc(40000));
+		CHECK(g.level == last || g.level == last - 1, "one level at a time (%u after %u)", g.level, last);
+		if (g.level != last) {
+			steps++;
+		}
+		last = g.level;
+	}
+	CHECK(g.level == 0 && steps == 5 && g.cause == TGOV_NONE, "released to nothing in five steps (%u, %d)", g.level, steps);
+
+	/* each level takes the dwell: 5 levels in 5 * 5 readings under the release point exactly (77 and 57 count) */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, soc(97000));
+	(void)tgov_step(&g, &dflt, soc(77000));
+	(void)tgov_step(&g, &dflt, soc(57000));
+	feed(&g, soc(40000), 22);
+	CHECK(g.level == 1, "after 24 readings under: level 1 (%u)", g.level);
+	feed(&g, soc(40000), 1);
+	CHECK(g.level == 0, "after 25: nothing (%u)", g.level);
+}
+
+static void
+test_failure(void)
+{
+	struct tgov g = TGOV_INIT;
+
+	feed(&g, soc(50000), 5);
+	feed(&g, soc(TGOV_NOT_READ_MC), 2);
+	CHECK(g.level == 0, "two readings missing change nothing");
+	CHECK(tgov_step(&g, &dflt, soc(TGOV_NOT_READ_MC)) && g.level == 3 && g.cause == TGOV_FAILSAFE,
+	    "the third: the fail-safe (%u, %s)", g.level, tgov_cause_name(g.cause));
+	feed(&g, soc(TGOV_NOT_READ_MC), 1000);
+	CHECK(g.level == 3, "and it stays (%u)", g.level);
+	feed(&g, soc(50000), 4);
+	CHECK(g.level == 3, "good readings: the dwell first");
+	feed(&g, soc(50000), 11);
+	CHECK(g.level == 0, "then released level by level (%u)", g.level);
+
+	/* never from no reading at all to nothing */
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, soc(TGOV_NOT_READ_MC), 3);
+	CHECK(g.level == 3, "a sensor that never reads: the fail-safe (%u)", g.level);
+
+	/* failing while higher: held there, not lowered to the fail-safe */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, soc(86000));
+	feed(&g, soc(TGOV_NOT_READ_MC), 100);
+	CHECK(g.level == 4, "failing at level 4: kept at 4 (%u)", g.level);
+	(void)tgov_step(&g, &dflt, soc(96000));
+	CHECK(g.level == 5, "the allowance has grown: 96 C believed after 100 missing (%u)", g.level);
+
+	/* the stale rule */
+	CHECK(tgov_effective(true, 0, 6000, &dflt) == 3, "no step for 6 s: the fail-safe");
+	CHECK(tgov_effective(true, 4, 6000, &dflt) == 4, "no step for 6 s at 4: 4");
+	CHECK(tgov_effective(true, 1, 4000, &dflt) == 1, "fresh: the level");
+	CHECK(tgov_effective(false, 5, 60000, &dflt) == 0, "off: nothing");
+	CHECK(tgov_effective(true, 0, UINT64_MAX, &dflt) == 3, "never stepped at all: the fail-safe");
+}
+
+static void
+test_absurd(void)
+{
+	static const int32_t bad[] = { 200000, -100000, 126000, -21000, 160000, INT32_MAX, INT32_MIN };
+	struct tgov g = TGOV_INIT;
+
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		g = (struct tgov)TGOV_INIT;
+		feed(&g, soc(50000), 3);
+		(void)tgov_step(&g, &dflt, soc(bad[i]));
+		CHECK(g.level == 0 && g.rejected == 1, "%d mC not believed (level %u, rejected %u)", bad[i], g.level, g.rejected);
+		feed(&g, soc(bad[i]), 2);
+		CHECK(g.level == 3 && g.cause == TGOV_FAILSAFE, "three of %d mC: the fail-safe, not the top (%u)", bad[i], g.level);
+	}
+	/* a spike up and down */
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, soc(60000), 3);
+	(void)tgov_step(&g, &dflt, soc(112000));
+	CHECK(g.level == 0 && g.rejected == 1, "60 -> 112 C in a reading: not believed");
+	(void)tgov_step(&g, &dflt, soc(61000));
+	CHECK(g.level == 0, "back to 61: nothing happened");
+	/* a real jump: believed the second time */
+	(void)tgov_step(&g, &dflt, soc(100000));
+	CHECK(g.level == 0, "61 -> 100 C: not yet");
+	(void)tgov_step(&g, &dflt, soc(100000));
+	CHECK(g.level == 5, "100 again: believed (%u)", g.level);
+	/* a spike down while hot keeps the level */
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, soc(90000), 2);
+	feed(&g, soc(30000), 2);
+	CHECK(g.level == 4, "90 -> 30 C twice: still 4 (%u)", g.level);
+	/* the first reading of all is believed if in range */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, soc(30000));
+	CHECK(g.seen && g.rejected == 0 && g.level == 0, "a first reading of 30 C");
+}
+
+static void
+test_battery(void)
+{
+	struct tgov g = TGOV_INIT;
+
+	feed(&g, both(50000, 380), 3);
+	CHECK(g.level == 0, "battery 38.0: nothing");
+	CHECK(tgov_step(&g, &dflt, both(50000, 400)) && g.level == 1 && g.cause == TGOV_BATTERY, "40.0: level 1, battery");
+	(void)tgov_step(&g, &dflt, both(50000, 465));
+	CHECK(g.level == 4 && g.cause == TGOV_BATTERY, "46.5: level 4 (%u)", g.level);
+	(void)tgov_step(&g, &dflt, both(50000, 700));
+	CHECK(g.level == 4, "70.0: still 4, the battery never takes the top (%u)", g.level);
+	feed(&g, both(50000, 440), 50);
+	CHECK(g.level == 4, "44.0 holds 4 (46 less 2)");
+	feed(&g, both(50000, 439), 5);
+	CHECK(g.level == 3, "43.9 for 5: 3 (%u)", g.level);
+	feed(&g, both(50000, 399), 30);
+	CHECK(g.level == 1, "39.9 holds 1 (40 less 2 is 38) (%u)", g.level);
+	feed(&g, both(50000, 379), 5);
+	CHECK(g.level == 0, "37.9: released (%u)", g.level);
+	/* odd battery readings are left out, not failed safe */
+	g = (struct tgov)TGOV_INIT;
+	feed(&g, both(50000, 950), 20);
+	CHECK(g.level == 0 && g.rejected == 0, "95.0 C battery: ignored (%u)", g.level);
+	feed(&g, both(50000, -300), 20);
+	CHECK(g.level == 0, "-30.0 C battery: ignored");
+	feed(&g, both(50000, TGOV_NOT_READ_DC), 20);
+	CHECK(g.level == 0, "no battery: nothing");
+	/* the battery gone while it held a level: released as it would be */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, both(50000, 425));
+	feed(&g, soc(50000), 10);
+	CHECK(g.level == 0, "the battery reading gone: released (%u)", g.level);
+	/* SoC and battery both: the higher */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &dflt, both(81000, 410));
+	CHECK(g.level == 3 && g.cause == TGOV_SOC, "81 C SoC, 41 C battery: 3, SoC");
+	feed(&g, both(60000, 445), 5);
+	CHECK(g.level == 3 && g.cause == TGOV_BATTERY, "60 C SoC, 44.5 battery: 3, battery (%u %s)", g.level, tgov_cause_name(g.cause));
+	/* no battery trips */
+	struct tgov_cfg c = dflt;
+	c.batt_dc[1] = c.batt_dc[2] = c.batt_dc[3] = c.batt_dc[4] = 0;
+	g = (struct tgov)TGOV_INIT;
+	for (int i = 0; i < 10; i++) {
+		(void)tgov_step(&g, &c, both(50000, 600));
+	}
+	CHECK(g.level == 0, "thermgov_batt=0: the battery plays no part");
+}
+
+static void
+test_parse(void)
+{
+	int32_t t[TGOV_LEVELS] = { 0 };
+
+	CHECK(tgov_parse_trips("70,75,80,85,95", t, 5, 1000, false) && t[1] == 70000 && t[5] == 95000, "the defaults read");
+	CHECK(tgov_parse_trips("40.5,42,44,46", t, 4, 10, true) && t[1] == 405 && t[2] == 420 && t[4] == 460, "tenths read");
+	CHECK(tgov_parse_trips("66,72,78.5,84,92", t, 5, 1000, false) && t[3] == 78500, "a tenth in millidegrees");
+	CHECK(tgov_parse_trips("0", t, 4, 10, true) && t[1] == 0 && t[4] == 0, "0: none");
+	t[1] = 1234;
+	static const char *const bad[] = { "", "70,75,80,85", "70,75,80,85,95,100", "70,,75,80,85", "70,75,80,85,95,", ",70,75,80,85",
+		                           "a", "70 ,75,80,85,95", "70,75,80,85,9x", "99999,1,2,3,4", "70.,75,80,85,95", "70.55,75,80,85,95",
+		                           "-70,75,80,85,95", "0" };
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		CHECK(!tgov_parse_trips(bad[i], t, 5, 1000, false), "\"%s\" refused", bad[i]);
+	}
+	CHECK(t[1] == 1234, "nothing written on a refusal");
+	CHECK(!tgov_parse_trips(NULL, t, 5, 1000, false), "NULL refused");
+	CHECK(!tgov_parse_trips("1,2,3,4,5,6", t, 6, 1000, false), "too many levels refused");
+}
+
+static uint32_t rng = 12345;
+
+static uint32_t
+rnd(uint32_t n)
+{
+	rng = rng * 1103515245u + 12345u;
+	return (rng >> 8) % n;
+}
+
+static void
+test_random(void)
+{
+	struct tgov g = TGOV_INIT;
+	int32_t t = 50000;
+	uint32_t down_run = 0;
+
+	for (long i = 0; i < 1000000; i++) {
+		struct tgov_in in;
+		struct tgov before = g;
+		uint32_t r = rnd(100);
+		bool changed;
+
+		if (rnd(3000) == 0) {
+			t = 30000 + (int32_t)rnd(80000);
+		}
+		t += (int32_t)rnd(2001) - 1000;
+		t = t < 20000 ? 20000 : t > 120000 ? 120000 : t;
+		in.soc_mc = r < 3 ? TGOV_NOT_READ_MC : r < 4 ? (int32_t)rnd(400000) - 200000 : t;
+		in.batt_dc = rnd(2) ? TGOV_NOT_READ_DC : 250 + (int32_t)rnd(300);
+		changed = tgov_step(&g, &dflt, in);
+		CHECK(g.level <= TGOV_TOP, "level in range");
+		CHECK(changed == (g.level != before.level), "a change said exactly when it happens");
+		CHECK(g.level + 1 >= before.level, "never two levels down at once (%u -> %u)", before.level, g.level);
+		if (g.level < before.level) {
+			CHECK(down_run + 1 >= dflt.dwell, "a fall only after the dwell (%u)", down_run);
+		}
+		down_run = g.level < before.level || g.level > before.level ? 0 : down_run + 1;
+		if (g.missed >= dflt.fail_reads) {
+			CHECK(g.level >= dflt.failsafe, "failing: at least the fail-safe (%u)", g.level);
+		}
+		if (g.missed == 0) {
+			for (uint32_t k = 1; k < TGOV_LEVELS; k++) {
+				if (in.soc_mc >= dflt.soc_mc[k]) {
+					CHECK(g.level >= k, "a reading used at %d: at least level %u (%u)", in.soc_mc, k, g.level);
+				}
+			}
+		}
+		CHECK(g.level == 0 || g.cause != TGOV_NONE, "a level has a cause");
+		CHECK(g.level != 0 || g.cause == TGOV_NONE, "no level, no cause");
+		if (failures > 40) {
+			break;
+		}
+	}
+}
+
+int
+main(void)
+{
+	test_defaults();
+	test_trip();
+	test_hysteresis();
+	test_release();
+	test_failure();
+	test_absurd();
+	test_battery();
+	test_parse();
+	test_random();
+	printf("thermal_gov_test: %d checks, %d failures\n", checks, failures);
+	return failures != 0;
+}
