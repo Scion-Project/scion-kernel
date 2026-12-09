@@ -73,6 +73,7 @@
 #include <unistd.h>
 #include "hakios.audio.h"
 #include "hakios_audio_level.h"      /* the level meter: a test switch, off by default */
+#include "hakios_audio_sink.h"       /* the node opened again when the first open failed (#402) */
 
 /* ---- the AudioServerPlugIn interface (macOS: CoreAudio/AudioServerPlugIn.h, AudioHardwareBase.h) ---- */
 
@@ -252,6 +253,8 @@ static Boolean inactive[OBJECT_LAST + 1];       /* streams the HAL has switched 
 static Float32 volume = 1.0f;           /* the speaker's volume control, 0 to 1 (Darwin sets it once it routes there) */
 static Boolean route_known;             /* the kernel answers HAKIOS_AUDIO_GET_ROUTE: the speaker has a jack */
 static struct hakios_audio_route route; /* what it answered last */
+static struct sink_retry sink_retries;  /* the tries to open the node again (hakios_audio_sink.h) */
+static Boolean sink_gave_up_said;
 
 static void
 say(const char *format, ...)
@@ -387,25 +390,81 @@ route_watch(__unused void *unused)
 	return NULL;
 }
 
+/* the jack: only where the kernel knows one, and says where the sound goes (once the node is open; at most once a boot) */
+static void
+jack_watch(void)
+{
+	pthread_t watcher;
+
+	if (sink < 0 || route_known || ioctl(sink, HAKIOS_AUDIO_GET_ROUTE, &route) != 0) {
+		return;
+	}
+	route_known = true;
+	say("hakios: audio: the speaker has a jack (%s)\n", route.jack ? "plugged in" : "empty");
+	if (pthread_create(&watcher, NULL, route_watch, NULL) == 0) {
+		pthread_detach(watcher);
+	}
+}
+
+static int
+sink_open(void)
+{
+	return open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
+}
+
+/*
+ * A stream starts and the node is not open (initialize()'s open failed): one more try, when one is due (hakios_audio_sink.h).
+ * With the lock held. Once open, the volume the HAL set meanwhile goes to the kernel, and the jack is watched.
+ */
+static void
+sink_reopen(void)
+{
+	int fd = -1;
+
+	/* (nanoseconds: ticks_per_frame x HAKIOS_AUDIO_RATE is mach_absolute_time's ticks a second) */
+	uint64_t now_ns = (uint64_t)((Float64)mach_absolute_time() * 1e9 / (ticks_per_frame * HAKIOS_AUDIO_RATE));
+
+	switch (sink_retry(&sink_retries, now_ns, sink_open, &fd)) {
+	case SINK_RETRY_OPENED:
+		sink = fd;
+		say("hakios: audio: the speaker's node opened at try %u (%s: open); it had failed until now\n", sink_retries.tries,
+		    HAKIOS_AUDIO_DEVICE);
+		volume_to_kernel();
+		jack_watch();
+		break;
+	case SINK_RETRY_FAILED:
+		if (sink_retry_say(&sink_retries)) {
+			say("hakios: audio: the speaker's node, try %u of %u: %s\n", sink_retries.tries, SINK_RETRY_TRIES,
+			    strerror(sink_retries.error));
+		}
+		break;
+	case SINK_RETRY_GAVE_UP:
+		if (!sink_gave_up_said) {
+			sink_gave_up_said = true;
+			say("hakios: audio: the speaker's node: no more tries this boot (last: %s); nothing is played\n",
+			    strerror(sink_retries.error));
+		}
+		break;
+	case SINK_RETRY_NOT_NOW:
+		break;
+	}
+}
+
 static OSStatus
 initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
 {
 	mach_timebase_info_data_t timebase;
-	pthread_t watcher;
 
 	host = the_host;
 	mach_timebase_info(&timebase);
 	ticks_per_frame = 1e9 * timebase.denom / timebase.numer / HAKIOS_AUDIO_RATE;
 	sink = open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
 	say("hakios: audio: the speaker is with the HAL (%s: %s)\n", HAKIOS_AUDIO_DEVICE, sink < 0 ? strerror(errno) : "open");
-	/* the jack: only where the kernel knows one, and says where the sound goes */
-	if (sink >= 0 && ioctl(sink, HAKIOS_AUDIO_GET_ROUTE, &route) == 0) {
-		route_known = true;
-		say("hakios: audio: the speaker has a jack (%s)\n", route.jack ? "plugged in" : "empty");
-		if (pthread_create(&watcher, NULL, route_watch, NULL) == 0) {
-			pthread_detach(watcher);
-		}
+	if (sink < 0) {
+		say("hakios: audio: the speaker's node is tried again when a sound starts (at most %u times, %llu ms apart)\n",
+		    SINK_RETRY_TRIES, SINK_RETRY_GAP_NS / 1000000ull);
 	}
+	jack_watch();
 	return 0;
 }
 
@@ -952,6 +1011,9 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 		d->periods = 0;
 		if (d->output != 0) {
 			written = refused = 0;
+			if (sink < 0 && d->object == OBJECT_SPEAKER) {
+				sink_reopen();
+			}
 			say("hakios: audio: playing%s\n", level_start());
 		}
 		if (d->object == OBJECT_CODEC) {
