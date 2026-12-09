@@ -174,3 +174,7 @@ jobs:
           python3 tools/soc-args-test-reg.py
           # ... and tools/new-device.py makes a port's directory from a phone's tree, and refuses what it should
           python3 tools/new-device-test.py
+      - name: "AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 (skips when Mesa 26.2.6 pin is unavailable)"
+        env:
+          MESA_OFFLINE: "1"
+        run: bash tools/mesa/air/bifrost-check.sh
