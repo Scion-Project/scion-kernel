@@ -13,7 +13,12 @@ SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}
 # shim of that day, except for the two braces mesa26-panvk-batch-stats.patch restores in panvk_vX_cmd_query.c.
 PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa26-bifrost-ra-multispill mesa26-panvk-host-images
 	mesa26-panvk-tiler-heap-halves mesa26-panvk-batch-stats mesa26-panvk-cpu-desc-copy mesa26-panvk-cpu-minmax mesa26-panvk-cpu-direct
-	mesa26-panvk-compile-budget"
+	mesa26-panvk-compile-budget mesa26-panvk-fp16-knob mesa26-panvk-cache-id"
+# mesa26-panvk-cache-id (9 December): PANVK_CACHE_ID=content (NOT the default until a phone has booted it) names the build by what it is
+# made of (panvk-build-id.sh: the tarball, PATCHES, the meson options), so PanVK's pipeline cache UUID, and with it metal2vulkan's
+# records of PanVK's pipeline data, change when and only when a compile can come out otherwise. Unset: the UUID of every 26.2.6 build
+# is the same, as before (a PanVK with another compiler patch then loads the binaries an older one compiled). The first boot of a
+# bundle whose UUID moved compiles PanVK's half of every pipeline again: ship it with a warm cache harvested from that bundle.
 # mesa26-panvk-cpu-desc-copy (18 November): the descriptor copies on the CPU at submission with STARBITE_PANVK_CPU_DESC=1 (off
 # without it), and the draw and copy counters of the shim's statistics line (docs/ios27/PERFORMANCE.md section 7).
 # mesa26-panvk-cpu-direct (18 November): with STARBITE_PANVK_CPU_DIRECT=1 an indexed draw whose range the CPU found is recorded
@@ -54,6 +59,16 @@ if [ ! -d $M ]; then
 	tar xJf "$T" -C $B
 	for p in $PATCHES; do patch -s -p1 -d $M < $SB/tools/ios27/mesa-ios/$p.patch || { echo "patch $p failed"; exit 1; }; done
 	find $M -name '*.orig' -delete
+	# what the tree was patched with: a later run with other PATCHES (or a changed patch) must not build this tree as if it had them
+	$SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "" $PATCHES > $M/.scion-patches
+fi
+# The source tree is made once; patches added or edited since are NOT in it. Refuse to build a tree made from other patches.
+want=$($SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "" $PATCHES)
+if [ -f $M/.scion-patches ]; then
+	[ "$(cat $M/.scion-patches)" = "$want" ] || { echo "mk-panvk27: $M was patched with another PATCHES set (or a patch changed since):"
+		echo "  remove it (rm -rf $M) and run again, so the dylib is built from the patches this script names"; exit 1; }
+else
+	echo "mk-panvk27: WARNING: $M has no record of its patches (made before 9 December); if PATCHES changed since, rm -rf $M"
 fi
 rm -rf $M/src/starbite-drm && cp -R $SB/tools/ios27/mesa-ios/starbite-drm $M/src/starbite-drm && rm -rf $M/src/starbite-drm/test
 HT=${HOST_TOOLS:-$B/build-clc-host}
@@ -71,9 +86,24 @@ if [ -z "${HOST_TOOLS:-}" ]; then
 fi
 echo HOST-TOOLS-OK
 export PATH=$HT/src/compiler/clc:$HT/src/compiler/spirv:$HT/src/panfrost/clc:/opt/homebrew/opt/bison/bin:$W/venv/bin:/opt/homebrew/bin:$PATH
-[ -f build-vk26/build.ninja ] || meson setup build-vk26 $M --cross-file $W/cross.ini --wrap-mode=nofallback \
-	--prefix=/usr/local/starbite --libdir=lib --buildtype=release -Db_ndebug=true $COMMON -Dvulkan-drivers=panfrost \
-	-Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dshader-cache=disabled -Dlmsensors=disabled > meson-vk26.log 2>&1 || { tail -30 meson-vk26.log; exit 1; }
+VKOPTS="--prefix=/usr/local/starbite --libdir=lib --buildtype=release -Db_ndebug=true $COMMON -Dvulkan-drivers=panfrost
+	-Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dshader-cache=disabled -Dlmsensors=disabled"
+[ -f build-vk26/build.ninja ] || { meson setup build-vk26 $M --cross-file $W/cross.ini --wrap-mode=nofallback $VKOPTS > meson-vk26.log 2>&1 &&
+	printf '%s\n' "$VKOPTS" > build-vk26/.scion-options; } || { tail -30 meson-vk26.log; exit 1; }
+# starbite_build_id.h (mesa26-panvk-cache-id.patch), rewritten only when it changes so ninja rebuilds only then. The options are the
+# ones the build directory was set up with (meson setup runs once), recorded beside it.
+H=$M/src/panfrost/vulkan/starbite_build_id.h
+if [ "${PANVK_CACHE_ID:-}" = content ]; then
+	grep -q STARBITE_PANVK_BUILD_ID $M/src/panfrost/vulkan/panvk_instance.c || { echo "mk-panvk27: PANVK_CACHE_ID=content, but $M"
+		echo "  was made without mesa26-panvk-cache-id.patch: rm -rf $M and run again"; exit 1; }
+	opts=$(cat build-vk26/.scion-options 2>/dev/null || printf '%s' "$VKOPTS")
+	id=$($SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "$opts" $PATCHES)
+	printf '/* mk-panvk27.sh, PANVK_CACHE_ID=content: tools/ios27/metal/panvk-build-id.sh */\n#define STARBITE_PANVK_BUILD_ID "%s"\n' "$id" > $H.new
+	echo "mk-panvk27: PanVK build ID $id (the pipeline cache UUID follows it)"
+else
+	printf '/* mk-panvk27.sh: PANVK_CACHE_ID unset, the cache UUID comes from the version alone, as before */\n' > $H.new
+fi
+cmp -s $H.new $H 2>/dev/null && rm -f $H.new || mv $H.new $H
 nice -n 10 ninja -j8 -C build-vk26 > ninja-vk26.log 2>&1 || { grep -B2 -A12 FAILED ninja-vk26.log | head -60; exit 1; }
 ls -la build-vk26/src/panfrost/vulkan/libvulkan_panfrost.dylib
 echo PANVK-OK

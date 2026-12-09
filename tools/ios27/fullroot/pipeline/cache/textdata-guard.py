@@ -17,6 +17,15 @@ all-zero-high-half words count as undecodable too):
           not the function's start (LC_FUNCTION_STARTS) and not an instruction that ends a block (B, BR, RET, BRK...).
           Code is entered at a function start or after such an instruction; a table entry sits behind table entries.
 
+One rule takes words back out (since 9 December 2026): rule E, a word proven code. It lies in the straight run that
+starts at a function start (LC_FUNCTION_STARTS) and ends, fewer than 16 words later, at an unconditional block end (B,
+BR, RET, BRK, ...), every word of the run decodable, and the word after that block end is zero, another function start or
+the end of the section. Small leaf functions between alignment zeros ("ADD; MOV W9, #1; LDADD X9, X8, [X8]; RET") met
+rule C and stayed untranslated: on 24B156 nine such LSE leaves in GeoServices, CoreML and libBNNS, one of them trapping
+up to 9,800 times in 10 s in audiomxd. The SHA-256 constant tables and the libm tables rule C was made for are not runs
+from a function start to a block end, and stay in the map. Rule E is OFF unless TEXTDATA_RULE_E=1 is in the environment
+(of the whole cache-pipeline.sh run: map and check must agree) until a cache built with it has booted on a phone.
+
 Words whose stock value is an exact pointer-authentication opcode (RETAA/RETAB, BRAA.., BLRAA.., PAC*/AUT*/XPAC*, the
 hint space) are exempt (reported by scan only with --pac): a table word is never exactly one of those by accident often
 enough to matter, and code that follows vendor-specific instructions the decoder does not know would flood the report.
@@ -178,9 +187,32 @@ def undecodable(w, undef):
     return inv
 
 
+def rule_e(w, inv, d, fidx, maxlen=16):
+    """rule E for the words at indexes d: proven code (see the top). -> bool array"""
+    n = len(w)
+    if not n or not len(d) or not len(fidx):
+        return np.zeros(len(d), bool)
+    brk = inv | block_end(w)
+    ar = np.arange(n, dtype=np.int64)
+    last = np.maximum.accumulate(np.where(brk, ar, -1))                     # last block end / undecodable word <= i
+    nxt = np.minimum.accumulate(np.where(brk, ar, n)[::-1])[::-1]          # first one >= i (n: none)
+    k = np.searchsorted(fidx, d, side='right') - 1
+    f = np.where(k >= 0, fidx[np.maximum(k, 0)], -1)
+    before = np.where(d > 0, last[np.maximum(d - 1, 0)], -1)
+    t = nxt[d]
+    tt = np.minimum(t, n - 1)
+    after = t + 1
+    fs = np.zeros(n + 1, bool)
+    fin = fidx[(fidx >= 0) & (fidx < n)]
+    fs[fin] = True
+    follow = (after >= n) | (w[np.minimum(after, n - 1)] == 0) | fs[np.minimum(after, n)]
+    return ((f >= 0) & (before < f) & ~inv[d] & (t < n) & ~inv[tt] & (t - f < maxlen) & follow)
+
+
 def rules_cd(w, inv, d, fidx):
     """rules C and D for the words at indexes d of the section words w (stock values); inv = undecodable(w);
-    fidx = function start indexes (sorted, may lie outside the section). -> (C bool array, D bool array)"""
+    fidx = function start indexes (sorted, may lie outside the section). -> (C bool array, D bool array); a word rule E
+    proves code is in neither"""
     n = len(w)
     cs = np.concatenate(([0], np.cumsum(inv)))
     c = ((cs[d] - cs[np.maximum(d - 8, 0)]) >= 1) & ((cs[np.minimum(d + 9, n)] - cs[np.minimum(d + 1, n)]) >= 1)
@@ -190,6 +222,11 @@ def rules_cd(w, inv, d, fidx):
     k = np.searchsorted(fidx, d, side='right') - 1
     fstart = np.maximum(np.where(k >= 0, fidx[np.maximum(k, 0)], 0), 0) if len(fidx) else np.zeros(len(d), np.int64)
     dd = (j >= fstart) & (j >= 0) & inv[np.maximum(j, 0)]
+    fl = np.flatnonzero(c | dd) if os.environ.get('TEXTDATA_RULE_E', '0') == '1' else ()
+    if len(fl):
+        e = rule_e(w, inv, d[fl], np.asarray(fidx, dtype=np.int64))
+        c[fl[e]] = False
+        dd[fl[e]] = False
     return c, dd
 
 

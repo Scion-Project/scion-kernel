@@ -51,9 +51,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 #include "camera_isp.h"
 #include "camera_say.h"
+#include "scion_bootline.h"
 #ifdef HAKIOS_CAMERA_N104
 #include "camera_formats.h"     /* tools/ios27/camera: the streams' formats on iOS 27 */
 #endif
@@ -1043,7 +1045,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 #ifdef HAKIOS_CAMERA_N104
 	if (pf == PF_XF20 && width > 0 && height > 0 && (draw = scioncam_tenbit_scratch(pb)) == NULL) {
 		CVPixelBufferRelease(pb);
-		return;
+		return false;
 	}
 #endif
 	if (width == 0 || height == 0 || (pf != PF_420F && pf != PF_420V && pf != PF_BGRA && draw == pb)) {
@@ -1410,6 +1412,62 @@ load_tuning(struct isp *isp, uint32_t sensor)
 	}
 }
 
+/*
+ * cam_idle_stop=MS (or the file /private/var/hakios/camera/idle-stop holding MS): the frame worker stops by itself once the
+ * capture graph has not run this stream for MS milliseconds. 0, the default, keeps today's worker, which reads and measures
+ * every frame from the moment the graph reserves the stream (RequestStreams) until a Stop that, where the graph never
+ * started the stream, never comes: the Camera app left with no viewfinder had cameracaptured at 124-151 % of a core for
+ * as long as the phone stayed up (GM soak, 28 Nov: read() copying each 6 MB frame out of the write-combined ring, then
+ * the exposure, white balance and focus statistics). A later start or reservation makes a new worker (stream_begin()),
+ * which settles the exposure again over its first frames. Written 9 December 2026; NOT RUN ON A PHONE.
+ */
+#define CAMERA_IDLE_STOP_FILE   "/private/var/hakios/camera/idle-stop"
+
+static long
+camera_idle_stop_ms(void)
+{
+	char file[16] = "";
+	int fd = open(CAMERA_IDLE_STOP_FILE, O_RDONLY);
+
+	if (fd >= 0) {
+		ssize_t got = read(fd, file, sizeof(file) - 1);
+
+		close(fd);
+		if (got > 0) {
+			file[got] = 0;
+			return strtol(file, NULL, 0) > 0 ? strtol(file, NULL, 0) : 0;
+		}
+	}
+	return scion_boot_arg_number("cam_idle_stop", 0) > 0 ? (long)scion_boot_arg_number("cam_idle_stop", 0) : 0;
+}
+
+static uint64_t
+camera_now_us(void)
+{
+	static mach_timebase_info_data_t tb;
+
+	if (tb.denom == 0) {
+		mach_timebase_info(&tb);
+	}
+	return mach_absolute_time() * tb.numer / tb.denom / 1000u;
+}
+
+/* the calling thread's CPU time, user and system (a read()'s copy is system time), microseconds */
+static uint64_t
+camera_thread_cpu_us(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+static uint64_t
+camera_now_ms(void)
+{
+	return camera_now_us() / 1000u;
+}
+
 static void *
 worker(void *context)
 {
@@ -1426,6 +1484,12 @@ worker(void *context)
 	float lux = -1, cct = -1;
 	struct af af = { 0 };
 	int device = open(HAKIOS_CAMERA_DEVICE, O_RDWR), failures = 0;
+	long idle_stop_ms = camera_idle_stop_ms();      /* 0: never (today's worker) */
+	uint64_t idle_since = 0;                        /* when the graph was last seen not running this stream; 0: it is */
+	/* where a frame's time goes, microseconds summed since the last "frame N" line: read() (this thread's CPU time in it: the
+	 * copy out of the kernel's ring, not the wait for the frame), the statistics (exposure, white balance, focus, metadata;
+	 * CPU time), the pictures given (the ISP's render on eight threads at once: wall time) */
+	uint64_t us_read = 0, us_stats = 0, us_pictures = 0, us_frames = 0, t_read = 0;
 
 	pthread_setname_np("hakios-camera");
 	if (device < 0) {
@@ -1477,6 +1541,7 @@ worker(void *context)
 			say("frames of %ux%u from the kernel (the %s)", head.width, head.height, s->camera->name);
 			continue;
 		}
+		t_read = camera_thread_cpu_us();
 		n = read(device, buffer, bytes);
 
 		const struct hakios_camera_frame *f = (const void *)buffer;
@@ -1531,6 +1596,9 @@ worker(void *context)
 			continue;
 		}
 
+		uint64_t t_stats = camera_thread_cpu_us();
+
+		us_read += t_stats - t_read;
 		isp_measure(&isp, f, raw, &st);
 		isp_awb(&isp, &st);
 		if (f->sensor != tuned_for) {
@@ -1569,6 +1637,9 @@ worker(void *context)
 		s->frames++;
 
 		CFDictionaryRef metadata = frame_metadata(&isp, f, &st, s->port);
+		uint64_t t_pictures = camera_now_us();
+
+		us_stats += camera_thread_cpu_us() - t_stats;
 
 		/*
 		 * Only once the graph has started the stream. Its PixelBufferHandler blocks hand the buffer
@@ -1611,14 +1682,33 @@ worker(void *context)
 				say("the photograph is given (%llu so far)", (unsigned long long)++s->stills_given);
 			}
 		}
+		/*
+		 * cam_idle_stop: decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
+		 * first (and the worker goes on) or finds `running' false and makes a new worker.
+		 */
+		if (idle_stop_ms > 0 && s->graph_running) {
+			idle_since = 0;
+		} else if (idle_stop_ms > 0 && idle_since == 0) {
+			idle_since = camera_now_ms();
+		} else if (idle_stop_ms > 0 && camera_now_ms() - idle_since >= (uint64_t)idle_stop_ms) {
+			say("the frames stop: the graph has not run the %s's stream for %ld ms (cam_idle_stop)", s->camera->name,
+			    idle_stop_ms);
+			s->running = false;
+		}
 		pthread_mutex_unlock(&s->lock);
 		if (metadata != NULL) {
 			CFRelease(metadata);
 		}
+		us_pictures += camera_now_us() - t_pictures;
+		us_frames++;
 		if (s->frames == 1 || s->frames % 300 == 0) {
 			say("frame %llu: exposure %.1f ms, gain %.1fx, digital %.2fx, green %.0f above black; white balance R %.2f "
 			    "B %.2f, lux index %.0f, about %.0f K", f->sequence, f->exposure_lines * (double)f->line_ns / 1e6,
 			    (double)f->gain / f->gain_unity, isp.digital, st.mean[1], isp.wb[0], isp.wb[2], lux, cct);
+			say("frame %llu: per frame over %llu frames: read() %.1f ms CPU, statistics %.1f ms CPU, pictures %.1f ms (graph %s)",
+			    f->sequence, (unsigned long long)us_frames, us_read / 1000.0 / us_frames, us_stats / 1000.0 / us_frames,
+			    us_pictures / 1000.0 / us_frames, s->graph_running ? "running" : "not running");
+			us_read = us_stats = us_pictures = us_frames = 0;
 		}
 	}
 	free(buffer);
@@ -1648,14 +1738,24 @@ stream_begin(CMBaseObjectRef o, bool graph)
 {
 	struct stream *s = stream_of(o);
 
+	bool running;
+
+	pthread_mutex_lock(&s->lock);
 	if (graph) {
-		pthread_mutex_lock(&s->lock);
 		s->graph_running = true;
-		pthread_mutex_unlock(&s->lock);
+	}
+	running = s->running;
+	pthread_mutex_unlock(&s->lock);
+	if (graph) {
 		say("stream: the graph starts the stream (format %d)", s->format_index);
 	}
-	if (s->running) {
+	if (running) {
 		return 0;
+	}
+	if (s->worker_started) {
+		/* a worker that stopped by itself (cam_idle_stop): gone before another is made */
+		pthread_join(s->worker, NULL);
+		s->worker_started = false;
 	}
 	/*
 	 * one camera at a time: the kernel gives one sensor's frames (the other stream's worker stopped first). The lock is
