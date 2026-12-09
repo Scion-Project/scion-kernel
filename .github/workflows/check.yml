@@ -68,12 +68,24 @@ jobs:
         run: python3 tools/ios27/a64e/fips-seal-test.py
       - name: shared-cache header facts for the AOT rewrite
         run: python3 tools/ios27/fullroot/pipeline/cache/aot/dsc_header_test.py
+      - name: The LSE rewrite of the Mach-O files outside the shared cache (macho-lse.py, made-up thin and fat files)
+        run: |
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
+          python3 tools/ios27/lse/macho-lse-test.py
+      - name: The data-in-__text rules of the cache rewrite, rule E included (textdata-guard.py, a made-up section)
+        run: |
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
+          python3 tools/ios27/fullroot/pipeline/cache/textdata-guard-test.py
       - name: The S9's firmware in the iOS 27 root build is complete and checked or the build stops, and the root says what it has (made-up files)
         run: bash tools/ios27/fullroot/firmware-test.sh
       - name: One iOS 27 root build at a time per work directory and per image (the lock, in a scratch directory)
         run: bash tools/ios27/fullroot/build-lock-test.sh
       - name: "Metal frontend: a synchronous pipeline call always compiles and returns its result (no timeout refusal), completion handlers run on at most 3 workers, each once (host test of CompileQueue.h)"
         run: sh tools/ios27/metal2/tests/run.sh
+      - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
+        run: sh tools/ios27/metal/panvk-build-id-test.sh
+      - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
+        run: bash tools/ios27/metal2/tests/warm-cache-test.sh
       - name: The backup tool only reads, copies exactly, and proves every copy
         run: python3 tools/backup-partitions-test.py
       - name: Saved var archives use the newest intact slot
@@ -104,12 +116,16 @@ jobs:
           python3 tools/docs-check.py
       - name: The Metal plug-in's reading of a .metallib refuses every file cut short or bent (sanitizers)
         run: sh tools/metallib-test.sh
+      - name: "Metal bundle: mk-bundle27.sh's patches apply to tools/ios27/metal2 in its order, with no rejected hunk and no fuzz"
+        run: sh tools/ios27/metal/bundle-patches-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
         run: sh tools/s6e3ha8-gamma-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
         run: sh tools/lga-panel-test.sh
       - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)
         run: sh tools/mfc-check-test.sh
+      - name: "HakiosAudio.driver opens the speaker's node again when its first open failed: tries spaced and bounded, the failures said (issue #402)"
+        run: sh tools/audio-sink-test.sh
       - name: The Galaxy S9's Bluetooth H4 framing, HCI events, .hcd reading and UART divisor hold together (sanitizers)
         run: sh tools/bcm-hci-test.sh
       - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
@@ -140,6 +156,8 @@ jobs:
         run: sh tools/usb-acm-test.sh
       - name: The UFS driver's commands and the whitelist every one passes before it reaches the flash (hakios.ufshc_upiu.h) hold against mutated commands (sanitizers)
         run: sh tools/ufshc-upiu-test.sh
+      - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
+        run: sh tools/ufs-write-filter-test.sh
       - name: The warm restart's re-entry record, the payload's SHA-256 and the kernel slot's sizes (xnuloader/sboot/warm_record.c, tools/warm_slot.c, a packed BOOT) (sanitizers)
         run: sh tools/warm-restart-test.sh
       - name: The commits of the fork of XNU that the profiles pin can be fetched

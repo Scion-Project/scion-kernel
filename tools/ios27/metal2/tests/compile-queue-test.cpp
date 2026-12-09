@@ -165,6 +165,56 @@ static void negativeCacheAsyncOnly() {
 	CHECK(eventually([&] { return c.idle(); }), "workers still running at the end");
 }
 
+// Rule 5 (9 Dec): the frontend's thermal back-off lowers the workers to 1 while compiles run and raises them again. Every handler
+// is still called once, never more workers run than the limit allowed when they took their task, and none at all is never the case.
+static void limitFallsAndRises() {
+	std::printf("async: the worker limit falls to 1 and rises to 3 mid-run: each handler once, the limit kept, nothing stranded\n");
+	static std::atomic<unsigned> limit{3};
+	static std::atomic<unsigned> *lim = &limit;   // the compiler outlives this function (a worker may still unlock its mutex)
+	Compiler &c = *new Compiler(3, threads(), realNow, 10000000ull, 600000000ull, [] { return lim->load(); });
+	const int N = 120;
+	std::vector<std::atomic<int>> calls(N);
+	std::atomic<int> concurrent{0}, worstWhileLow{0};
+	std::atomic<bool> low{false};
+	for (int i = 0; i < N; i++) {
+		c.async((uint64_t)i, [&, i](std::string &) -> void * {
+			int now = ++concurrent;
+			if (low.load() && i >= 60)   // tasks taken well after the fall: at most one may run then
+				for (int w = worstWhileLow.load(); now > w && !worstWhileLow.compare_exchange_weak(w, now);) {}
+			std::this_thread::sleep_for(microseconds(300));
+			concurrent--;
+			return H(1 + i);
+		}, [&, i](void *h, const std::string &) { calls[i]++; CHECK(h == H(1 + i), "job %d got %p", i, h); });
+		if (i == 20) { limit = 1; low = true; }
+		if (i == 100) { std::this_thread::sleep_for(milliseconds(20)); low = false; limit = 3; }
+	}
+	CHECK(eventually([&] { return c.stats.asyncDone.load() == (uint64_t)N; }, 10000), "done %llu of %d", (unsigned long long)c.stats.asyncDone.load(), N);
+	for (int i = 0; i < N; i++) CHECK(calls[i].load() == 1, "handler %d called %d times", i, calls[i].load());
+	CHECK(worstWhileLow.load() <= 1, "%d compiles at once while the limit was 1", worstWhileLow.load());
+	CHECK(c.stats.asyncRunningMax.load() <= 3, "%d at once (slots 3)", c.stats.asyncRunningMax.load());
+	CHECK(eventually([&] { return c.idle(); }), "workers still running at the end");
+}
+
+// A limit of 0 (a bad reading) is 1, and one above the slots is the slots: a queue is never left without a worker.
+static void limitClamped() {
+	std::printf("async: a limit of 0 still runs one worker; a limit of 9 runs at most the 2 slots\n");
+	for (unsigned l : {0u, 9u}) {
+		Compiler &c = *new Compiler(2, threads(), realNow, 10000000ull, 600000000ull, [l] { return l; });   // kept: see above
+		std::atomic<int> concurrent{0}, worst{0}, done{0};
+		for (int i = 0; i < 30; i++)
+			c.async((uint64_t)i, [&](std::string &) -> void * {
+				int now = ++concurrent;
+				for (int w = worst.load(); now > w && !worst.compare_exchange_weak(w, now);) {}
+				std::this_thread::sleep_for(microseconds(300));
+				concurrent--;
+				return H(1);
+			}, [&](void *, const std::string &) { done++; });
+		CHECK(eventually([&] { return done.load() == 30; }, 10000), "limit %u: done %d of 30", l, done.load());
+		CHECK(worst.load() <= (l == 0 ? 1 : 2), "limit %u: %d at once", l, worst.load());
+		CHECK(eventually([&] { return c.idle(); }), "limit %u: workers still running at the end", l);
+	}
+}
+
 int main() {
 	syncNeverTimesOut();
 	syncPassesRealError();
@@ -173,6 +223,8 @@ int main() {
 	reentrancy();
 	throwingHandlerKeepsSlot();
 	negativeCacheAsyncOnly();
+	limitFallsAndRises();
+	limitClamped();
 	std::printf(failures ? "compile-queue-test: %d FAILED\n" : "compile-queue-test: all passed\n", failures);
 	return failures ? 1 : 0;
 }
