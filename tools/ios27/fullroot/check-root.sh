@@ -118,7 +118,7 @@ case $r in *"'ret': 0, 'br': 0, 'blr': 0, 'pac': 0,"*"errors 0") ok "Mach-O a64e
 if [[ -f $R/private/var/local/macho-lse.log ]]; then
     r=$("$PY" -I "$H/../lse/macho-lse.py" verify "$R" --log "$R/private/var/local/macho-lse.log" 2>&1 | tail -1)
     case $r in "verify: "*" ok, 0 bad") ok "Mach-O LSE rewrite: $r";; *) bad "Mach-O LSE rewrite: $r";; esac
-else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run: it is off unless ENABLE_MACHO_LSE=1)"; fi
+else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run, or run with ENABLE_MACHO_LSE=0)"; fi
 # the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
 # marker directory it can write (the launch guard), else it never gets the native back end
 if [[ -s $R/private/var/local/mtl2-native ]]; then
