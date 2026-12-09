@@ -181,8 +181,6 @@ cond_const(struct air_ctx *c, nir_def *def, bool *val)
  */
 static struct air_global_plan *foldable_global_plan(struct air_ctx *c,
                                                     const struct air_value *v);
-static const char *function_constant_decl(struct air_ctx *c, unsigned index,
-                                          bool *required);
 
 /* -- translation-time slots ---------------------------------------------- */
 
@@ -955,80 +953,11 @@ air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type,
       res = nir_load_constant(&c->b, comps, bits, off, .base = 0, .range = c->nir->constant_data_size,
                               .align_mul = align);
       break;
-   case AIR_PTR_FUNCTION_CONSTANT: {
-      /* its value is known at pipeline creation, so the load is that value */
-      const struct air_constant_value *v = NULL;
-      for (unsigned i = 0; c->options && i < c->options->num_constants; i++)
-         if (c->options->constants[i].index == ptr.binding)
-            v = &c->options->constants[i];
-      if (!v)
-         return air_error(c, "interface: function constant %u has no value", ptr.binding), NULL;
-      /* READ, AND NOBODY SUPPLIED IT. air_module_function_constants registers
-       * every constant a module DECLARES, with bits = 0 and supplied = false
-       * (nir_air.h), so a load here answers zero whether or not a pipeline ever
-       * chose one -- and this frontend now SPECIALISES on that zero
-       * (plan_global_folding), which turns it from a number in an expression
-       * into which blocks exist.
-       *
-       * air_metal.c says this on a refusal, with a count and two names; this is
-       * the other half, and it is here rather than there because it lands in
-       * the corpus report and so becomes countable instead of anecdotal. One
-       * note per constant per module (air_note drops a repeat), so the report's
-       * row for a name is the number of modules that read it unsupplied.
-       *
-       * Required-ness is in the sentence because it is what decides whether the
-       * zero is a defect or a legal default: a declaration ending `i1 true` is
-       * one Metal obliges the pipeline to supply, and `i1 false` is one the
-       * module is supposed to ask about with air.is_function_constant_defined
-       * first. The second is ordinary; the first means a pipeline left out
-       * something it had to give.
-       */
-      if (!v->supplied) {
-         bool required = false;
-         const char *fcname = function_constant_decl(c, ptr.binding, &required);
-         /* SHORT ON PURPOSE. 70 of these appear over the corpus, one per
-          * constant, and the row that matters is the name beside the number of
-          * modules -- a census. Repeating what it means 70 times would bury
-          * exactly that, so the consequence is said once in docs/air.md 3 and
-          * what is here is the fact.
-          */
-         air_note(c, "the function constant %s (index %u, %s) is read and no pipeline "
-                     "supplied a value, so it was taken as zero",
-                  fcname ? fcname : "(unnamed)", ptr.binding,
-                  required ? "i1 true, which Metal obliges a pipeline to supply"
-                           : "i1 false, so absent is legal");
-      }
-      if (comps == 1) {
-         res = nir_imm_intN_t(&c->b, v->bits, as_bool ? 8 : bits);
-         break;
-      }
-      /* A VECTOR function constant. Metal allows one and the GL-on-Metal
-       * fragment shaders use two: `uchar3` opcode triples for the texture
-       * combiners (`fc_color_opcodes0/1`, declared `<3 x i8>`).
-       *
-       * air_constant_value carries one 64-bit word per constant, so the
-       * components have to be fields of it, and the packing is this frontend's
-       * own interface with the runtime rather than something read out of
-       * Apple's: component i sits at bit i*width, which is the word a memcpy
-       * of the value would produce on this little-endian target. NOTHING HERE
-       * MEASURES THAT -- every harness in tools/air supplies zero for every
-       * constant, so all components are zero whatever the packing, and the
-       * first thing that would tell a wrong packing from a right one is a
-       * pipeline that sets one of these two constants.
-       */
-      if (comps * bits > 64)
-         return air_error(c, "interface: a function constant of %u components of %u bits, "
-                             "which does not fit the one word air_constant_value carries",
-                          comps, bits), NULL;
-      nir_def *fields[NIR_MAX_VEC_COMPONENTS];
-      for (unsigned i = 0; i < comps; i++) {
-         uint64_t mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
-         fields[i] = nir_imm_intN_t(&c->b, (v->bits >> (i * bits)) & mask,
-                                    as_bool ? 8 : bits);
-      }
-      res = nir_vec(&c->b, fields, comps);
+   case AIR_PTR_FUNCTION_CONSTANT:
+      res = air_fc_load(c, ptr, comps, bits, as_bool);
+      if (!res)
+         return NULL;
       break;
-   }
    case AIR_PTR_ARGBUF:
       /* argbuf_load answers a load through an argument buffer before it gets
        * here, so this is a load that resolution could not make: through a
@@ -1253,39 +1182,11 @@ air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char **c
    }
 
    int stage = module_stage(m, NULL);
+   if (error) {
+      *error = stage < 0 ? ralloc_strdup(mem_ctx, "stage: no entry point metadata") : NULL;
+   }
    ralloc_free(ctx);
    return stage;
-}
-
-unsigned
-air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
-                              struct air_constant_value **out)
-{
-   void *ctx = ralloc_context(mem_ctx);
-   const char *err;
-   struct air_module *m = air_module_read(ctx, bitcode, size, &err);
-   *out = NULL;
-   if (!m) {
-      ralloc_free(ctx);
-      return 0;
-   }
-   const struct air_named_md *n = named_md(m, "air.function_constants");
-   unsigned num = 0;
-   if (n && n->num_ops) {
-      *out = rzalloc_array(mem_ctx, struct air_constant_value, n->num_ops);
-      for (unsigned i = 0; i < n->num_ops; i++) {
-         const struct air_md *node = n->ops[i];
-         for (unsigned k = 1; k < (node ? node->num_ops : 0); k++) {
-            uint64_t idx;
-            if (md_int(node, k, &idx)) {
-               (*out)[num++].index = idx;
-               break;
-            }
-         }
-      }
-   }
-   ralloc_free(ctx);
-   return num;
 }
 
 /* -- the interface ------------------------------------------------------ */
@@ -3283,6 +3184,8 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       nir_def *i = air_get_ssa(c, in->operands[1]);
       if (!v || !i)
          return false;
+      if (i->num_components != 1)
+         return air_error(c, "instruction: extractelement with vector index"), false;
       /* A BOOLEAN index. `extractelement <2 x i1> %54, i1 %55` is in
        * RenderBox's stroke shaders -- the line's two caps picked by which end
        * of the segment the pixel is nearer -- and `u2u32` is the wrong
@@ -3302,6 +3205,8 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       nir_def *i = air_get_ssa(c, in->operands[2]);
       if (!v || !x || !i)
          return false;
+      if (x->num_components != 1 || i->num_components != 1 || x->bit_size != v->bit_size)
+         return air_error(c, "instruction: mismatched insertelement operands"), false;
       /* AN INDEX DECIDED WHILE THE SHADER RUNS, which NIR has its own lowering
        * for: nir_vector_insert builds `bcsel(i == {0,1,2,3}, scalar, vec)`,
        * one comparison per component, and takes the constant path when the
@@ -3748,9 +3653,11 @@ static unsigned
 reverse_post_order(struct air_ctx *c, const struct air_function *f, unsigned *order)
 {
    unsigned n = f->num_blocks;
-   uint8_t *state = rzalloc_array(c->mem_ctx, uint8_t, MAX2(n, 1)); /* 0 new, 1 open, 2 done */
-   unsigned *stack = rzalloc_array(c->mem_ctx, unsigned, MAX2(n, 1));
-   unsigned *next_succ = rzalloc_array(c->mem_ctx, unsigned, MAX2(n, 1));
+   if (!n || !f->blocks)
+      return 0;
+   uint8_t *state = rzalloc_array(c->mem_ctx, uint8_t, n); /* 0 new, 1 open, 2 done */
+   unsigned *stack = rzalloc_array(c->mem_ctx, unsigned, n);
+   unsigned *next_succ = rzalloc_array(c->mem_ctx, unsigned, n);
    unsigned sp = 0, num_post = 0;
 
    stack[sp++] = 0;
@@ -5400,6 +5307,8 @@ translate_body(struct air_ctx *c)
    /* NIR's first block is the function's first; the rest are made as they
     * are reached, and nir_lower_goto_ifs puts them in order afterwards
     */
+   if (!f->num_blocks || !f->blocks)
+      return air_error(c, "reader: function has no basic blocks"), false;
    _mesa_hash_table_insert(c->blocks, &f->blocks[0], nir_start_block(c->b.impl));
 
    unsigned *order = rzalloc_array(c->mem_ctx, unsigned, MAX2(f->num_blocks, 1));
@@ -5720,46 +5629,6 @@ function_constant_index(struct air_ctx *c, const struct air_global *g)
       return -1;
    }
    return -1;
-}
-
-/* The NAME and the required-ness of a function constant, by index: the other
- * direction from function_constant_index, and needed where only the index is
- * in hand -- the load path, which has a binding and not a global.
- *
- * `!{ptr @g, !"uint", !"name", i32 index, i1 required}`: the name is the last
- * string before the first integer, and the required flag the boolean after it.
- * Matched that way rather than by position, because the two keys this reads
- * are the two whose places are attested across the corpus and nothing says the
- * node cannot grow an operand.
- */
-static const char *
-function_constant_decl(struct air_ctx *c, unsigned index, bool *required)
-{
-   const struct air_named_md *n = named_md(c->m, "air.function_constants");
-   for (unsigned i = 0; i < (n ? n->num_ops : 0); i++) {
-      const struct air_md *node = n->ops[i];
-      if (!node || node->kind != AIR_MD_NODE)
-         continue;
-      const char *name = NULL;
-      for (unsigned k = 0; k < node->num_ops; k++) {
-         const char *str = md_str(node, k);
-         if (str) {
-            name = str;
-            continue;
-         }
-         uint64_t idx;
-         if (!md_int(node, k, &idx))
-            continue;
-         if (idx != index)
-            break;         /* a different constant: on to the next node */
-         if (required) {
-            uint64_t req = 0;
-            *required = md_int(node, k + 1, &req) && req != 0;
-         }
-         return name;
-      }
-   }
-   return NULL;
 }
 
 /* Decide what every global is: once per shader, because this appends inline
@@ -6484,6 +6353,13 @@ keep_info(void *mem_ctx, struct air_shader_info *info)
          info->notes[i] = ralloc_strdup(mem_ctx, info->notes[i]);
    }
    info->entry_point = ralloc_strdup(mem_ctx, info->entry_point);
+   if (info->constant_data && info->constant_data_size) {
+      info->constant_data =
+         ralloc_memdup(mem_ctx, info->constant_data, info->constant_data_size);
+   } else {
+      info->constant_data = NULL;
+      info->constant_data_size = 0;
+   }
 }
 
 nir_shader *
@@ -6503,6 +6379,7 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
       .null_texture_index = -1,
    };
    memset(c.info, 0, sizeof(*c.info));
+   c.info->constant_data_ubo = -1;
 
    const char *read_error = NULL;
    c.m = air_module_read(ctx, bitcode, size, &read_error);
@@ -6647,6 +6524,8 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
    }
 
    if (!c.error[0])
+      air_fc_resolve(&c);
+   if (!c.error[0])
       plan_globals(&c);
    if (!c.error[0] && c.tg_param_plus1) {
       /* the threadgroup argument past the static arrays, 16-aligned as Metal
@@ -6717,6 +6596,9 @@ interface_read:
    c.nir->scratch_size = c.scratch_size;
    c.nir->info.shared_size = c.shared_size;
    c.info->threadgroup_bytes = c.shared_size;
+   c.info->constant_data = c.nir->constant_data;
+   c.info->constant_data_size = c.nir->constant_data_size;
+   c.info->constant_data_ubo = -1;
    c.nir->info.io_lowered = false;
    if (stage == MESA_SHADER_COMPUTE) {
       /* the threadgroup size is a dispatch argument, not a shader constant */
@@ -6766,6 +6648,22 @@ interface_read:
       NIR_PASS(_, c.nir, nir_lower_var_copies);
       NIR_PASS(_, c.nir, nir_lower_vars_to_ssa);
       NIR_PASS(_, c.nir, nir_opt_dce);
+   }
+
+   if (options && (options->require_function_constants || options->num_fc_values)) {
+      bool progress;
+      unsigned rounds = 0;
+      do {
+         progress = false;
+         NIR_PASS(progress, c.nir, nir_opt_copy_prop);
+         NIR_PASS(progress, c.nir, nir_opt_constant_folding);
+         NIR_PASS(progress, c.nir, nir_opt_dce);
+         NIR_PASS(progress, c.nir, nir_lower_vars_to_ssa);
+         NIR_PASS(progress, c.nir, nir_opt_dead_cf);
+         NIR_PASS(progress, c.nir, nir_opt_if, nir_opt_if_optimize_phi_true_false);
+         NIR_PASS(progress, c.nir, nir_opt_shrink_vectors, false);
+      } while (progress && ++rounds < 16);
+      nir_shader_gather_info(c.nir, nir_shader_get_entrypoint(c.nir));
    }
 
    nir_index_ssa_defs(nir_shader_get_entrypoint(c.nir));

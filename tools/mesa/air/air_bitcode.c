@@ -118,7 +118,12 @@ blockinfo_for(struct air_bitstream *bs, unsigned block_id, bool create)
 static struct air_abbrev *
 read_abbrev(struct air_bitstream *bs)
 {
-   unsigned n = read_vbr(bs, 5);
+   uint64_t raw_n = read_vbr(bs, 5);
+   if (raw_n > (1u << 16)) {
+      bs_fail(bs, "abbreviation with %" PRIu64 " operands", raw_n);
+      raw_n = 0;
+   }
+   unsigned n = (unsigned)raw_n;
    struct air_abbrev *a = rzalloc(bs->mem_ctx, struct air_abbrev);
    a->ops = rzalloc_array(bs->mem_ctx, struct air_abbrev_op, MAX2(n, 1));
    for (unsigned i = 0; i < n && !bs->error[0]; i++) {
@@ -209,14 +214,20 @@ read_abbreviated(struct air_bitstream *bs, const struct air_abbrev *a)
             bs_fail(bs, "array not second to last in its abbreviation");
             break;
          }
-         unsigned len = read_vbr(bs, 6);
-         for (unsigned j = 0; j < len && !bs->error[0]; j++)
+         uint64_t len = read_vbr(bs, 6);
+         if (len > (1u << 20) ||
+             (a->ops[i + 1].kind != AIR_ABBREV_LITERAL && len > bs->size_bits - bs->pos)) {
+            bs_fail(bs, "abbreviated array too long (%" PRIu64 ")", len);
+            break;
+         }
+         for (uint64_t j = 0; j < len && !bs->error[0]; j++)
             push_op(bs, &n, read_scalar(bs, &a->ops[i + 1]));
          break;
       } else if (op->kind == AIR_ABBREV_BLOB) {
          uint64_t len = read_vbr(bs, 6);
          align32(bs);
-         if (bs->pos + len * 8 > bs->size_bits) {
+         uint64_t rem_bytes = bs->size_bits >= bs->pos ? (bs->size_bits - bs->pos) / 8 : 0;
+         if (len > rem_bytes) {
             bs_fail(bs, "blob past the end");
             break;
          }
@@ -269,8 +280,12 @@ read_blockinfo(struct air_bitstream *bs, unsigned width, uint64_t end)
 {
    struct air_abbrev_list *target = NULL;
    for (;;) {
-      if (bs->error[0] || bs->pos >= end)
+      if (bs->error[0])
          return false;
+      if (bs->pos >= end) {
+         bs_fail(bs, "BLOCKINFO runs past its end");
+         return false;
+      }
       unsigned id = read_fixed(bs, width);
       if (id == ABBREV_ID_END_BLOCK) {
          align32(bs);
@@ -284,9 +299,13 @@ read_blockinfo(struct air_bitstream *bs, unsigned width, uint64_t end)
          list_add(bs->mem_ctx, target, a);
       } else if (id == ABBREV_ID_UNABBREV_RECORD) {
          unsigned code = read_vbr(bs, 6);
-         unsigned n = read_vbr(bs, 6);
+         uint64_t count = read_vbr(bs, 6);
+         if (count > (bs->size_bits - bs->pos) / 6 + 1) {
+            bs_fail(bs, "BLOCKINFO record too long (%" PRIu64 ")", count);
+            return false;
+         }
          uint64_t first = 0;
-         for (unsigned i = 0; i < n; i++) {
+         for (uint64_t i = 0; i < count && !bs->error[0]; i++) {
             uint64_t v = read_vbr(bs, 6);
             if (i == 0)
                first = v;
@@ -336,14 +355,20 @@ air_bs_next(struct air_bitstream *bs)
 
       case ABBREV_ID_ENTER_SUBBLOCK: {
          unsigned block_id = read_vbr(bs, 8);
-         bs->pending_width = read_vbr(bs, 4);
+         uint64_t width = read_vbr(bs, 4);
+         if (width < 2 || width > 32) {
+            bs_fail(bs, "invalid subblock abbreviation width %" PRIu64, width);
+            return e;
+         }
+         bs->pending_width = (unsigned)width;
          align32(bs);
          uint64_t words = read_fixed(bs, 32);
-         bs->pending_end = bs->pos + words * 32;
-         if (bs->pending_end > bs->size_bits) {
+         uint64_t rem_bits = s->end_bit >= bs->pos ? s->end_bit - bs->pos : 0;
+         if (words > rem_bits / 32) {
             bs_fail(bs, "block %u longer than the stream", block_id);
             return e;
          }
+         bs->pending_end = bs->pos + words * 32;
          if (block_id == BLOCKINFO_BLOCK_ID) {
             if (!read_blockinfo(bs, bs->pending_width, bs->pending_end))
                return e;
@@ -362,8 +387,12 @@ air_bs_next(struct air_bitstream *bs)
          unsigned n = 0;
          e.kind = AIR_BS_RECORD;
          e.id = read_vbr(bs, 6);
-         unsigned count = read_vbr(bs, 6);
-         for (unsigned i = 0; i < count && !bs->error[0]; i++)
+         uint64_t count = read_vbr(bs, 6);
+         if (count > (bs->size_bits - bs->pos) / 6 + 1) {
+            bs_fail(bs, "unabbreviated record too long (%" PRIu64 ")", count);
+            return e;
+         }
+         for (uint64_t i = 0; i < count && !bs->error[0]; i++)
             push_op(bs, &n, read_vbr(bs, 6));
          e.num_ops = n;
          e.ops = bs->ops;
@@ -385,6 +414,10 @@ air_bs_next(struct air_bitstream *bs)
 bool
 air_bs_enter(struct air_bitstream *bs, unsigned block_id)
 {
+   if (bs->depth + 1 >= 256) {
+      bs_fail(bs, "block nesting deeper than 256");
+      return false;
+   }
    if (bs->depth + 1 == bs->scope_cap) {
       bs->scope_cap *= 2;
       bs->scopes = reralloc(bs->mem_ctx, bs->scopes, struct air_bs_scope, bs->scope_cap);

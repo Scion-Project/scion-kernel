@@ -187,4 +187,24 @@ echo "== AIR -> NIR (validated) -> Mali-G72 Bifrost v6 sweep =="
 
 summary=$(grep '^SWEEP_SUMMARY ' "$WORK/sweep.log")
 ok=$(printf '%s\n' "$summary" | sed -n 's/.*ok=\([0-9]*\).*/\1/p')
-[ "${ok:-0}" -ge 78 ] || { echo "bifrost-check: expected >= 78 compiled shaders, got ${ok:-0}" >&2; exit 1; }
+asserted=$(printf '%s\n' "$summary" | sed -n 's/.*asserted=\([0-9]*\).*/\1/p')
+[ "${ok:-0}" -ge 83 ] || { echo "bifrost-check: expected >= 83 compiled shaders, got ${ok:-0}" >&2; exit 1; }
+[ "${asserted:-1}" -eq 0 ] || { echo "bifrost-check: expected 0 asserted shaders, got ${asserted:-?}" >&2; exit 1; }
+
+echo "== AIR bitcode & metallib fuzz robustness check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \
+   -o "$WORK/air_fuzz_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_fuzz_test" "$BC_DIR" 2000
+
+echo "== AIR function constant specialisation check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fc_test.c" \
+   -o "$WORK/air_fc_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_fc_test" "$BC_DIR/fc_specialize_fs.bc"
+
+echo "== AIR shader constant data check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_const_test.c" \
+   -o "$WORK/air_const_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_const_test" "$BC_DIR/const_table_dyn_fs.bc" "$BC_DIR/tri_hcolor_fs.bc"

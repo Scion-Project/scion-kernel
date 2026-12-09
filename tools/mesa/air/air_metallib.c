@@ -62,6 +62,12 @@ bool
 air_metallib_parse(void *mem_ctx, const void *data, size_t size, struct air_metallib *lib,
                    const char **error)
 {
+   memset(lib, 0, sizeof(*lib));
+   *error = NULL;
+   if (!data && size > 0) {
+      *error = "null metallib buffer";
+      return false;
+   }
    const uint8_t *b = data;
    if (size >= 8 && rd32be(b) == 0xcafebabeu) {
       uint32_t n = rd32be(b + 4);
@@ -75,7 +81,7 @@ air_metallib_parse(void *mem_ctx, const void *data, size_t size, struct air_meta
          const uint8_t *a = b + 8 + i * 20;
          uint64_t off = rd32be(a + 8), len = rd32be(a + 12);
          const char *e = NULL;
-         if (off + len > size || !metallib_parse_one(mem_ctx, b + off, len, lib, &e)) {
+         if (off > size || len > size - off || !metallib_parse_one(mem_ctx, b + off, len, lib, &e)) {
             last = e ? e : "fat metallib slice runs past the file";
             continue;
          }
@@ -109,7 +115,8 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
    uint64_t funcs = rd64(b + 0x18);
    uint64_t bc_off = rd64(b + 0x48);
    uint64_t bc_len = rd64(b + 0x50);
-   if (total > size || funcs + 4 > size || bc_off + bc_len > size) {
+   if (total > size || funcs > size || size - funcs < 4 ||
+       bc_off > size || bc_len > size - bc_off) {
       *error = "MTLB header points past the file";
       return false;
    }
@@ -117,18 +124,22 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
    const uint8_t *p = b + funcs;
    uint32_t count = rd32(p);
    p += 4;
+   if (count > (size - (size_t)funcs - 4) / 4) {
+      *error = "MTLB function count exceeds file size";
+      return false;
+   }
    lib->functions = rzalloc_array(mem_ctx, struct air_metallib_function, count ? count : 1);
    for (uint32_t i = 0; i < count; i++) {
-      if (p + 4 > b + size) {
+      if ((size_t)(b + size - p) < 4) {
          *error = "function list runs past the file";
          return false;
       }
       uint32_t len = rd32(p);
-      const uint8_t *q = p + 4, *end = p + len;
-      if (len < 4 || end > b + size) {
+      if (len < 4 || (size_t)(b + size - p) < len) {
          *error = "function entry runs past the file";
          return false;
       }
+      const uint8_t *q = p + 4, *end = p + len;
       struct air_metallib_function *f = &lib->functions[lib->num_functions++];
       f->type = -1;
       uint64_t module_off = 0, module_size = 0;
@@ -156,7 +167,7 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
          *error = "function entry without NAME, OFFT or MDSZ";
          return false;
       }
-      if (module_off + module_size > bc_len) {
+      if (module_off > bc_len || module_size > bc_len - module_off) {
          *error = "function module outside the bitcode section";
          return false;
       }

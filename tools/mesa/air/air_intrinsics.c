@@ -886,13 +886,7 @@ fc_defined_op(struct air_ctx *c, const struct air_inst *in)
     * constants of the corpus ask is exactly the one that was being answered wrongly:
     * each is guarded by this intrinsic and has a branch for not having been supplied.
     */
-   bool defined = false;
-   for (unsigned i = 0; c->options && i < c->options->num_constants; i++) {
-      if (c->options->constants[i].index == p->ptr.binding) {
-         defined = c->options->constants[i].supplied;
-         break;
-      }
-   }
+   bool defined = air_fc_is_defined(c, p->ptr.binding);
    air_set(c, &in->base, air_val_ssa(c, nir_imm_bool(&c->b, defined)));
    return true;
 }
