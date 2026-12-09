@@ -1045,7 +1045,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 #ifdef HAKIOS_CAMERA_N104
 	if (pf == PF_XF20 && width > 0 && height > 0 && (draw = scioncam_tenbit_scratch(pb)) == NULL) {
 		CVPixelBufferRelease(pb);
-		return;
+		return false;
 	}
 #endif
 	if (width == 0 || height == 0 || (pf != PF_420F && pf != PF_420V && pf != PF_BGRA && draw == pb)) {
