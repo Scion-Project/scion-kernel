@@ -76,6 +76,11 @@ struct mm_fake_gpu {
    uint64_t bytes_live;
 };
 
+/* ---- the phone's GPU (src/drm_gpu.c: Panfrost's DRM requests through starbite-drm) ---------------------------- */
+
+struct mm_gpu *mm_drm_gpu_open(void);
+void mm_drm_gpu_close(struct mm_gpu *);
+
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);
 /* The buffer that holds [va, va + size), or NULL. */
@@ -180,6 +185,8 @@ void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
 /* The fake GPU under a device opened with nmb_device_open("fake", ...): for the host tests' decoding. NULL otherwise. */
 struct NmbDevice;
 struct mm_fake_gpu *mm_objects_fake_gpu(struct NmbDevice *);
+/* The GPU under a device (mmtest prints its id). */
+struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid) until the
  * AIR front end (M0.5) reads metallibs. */
 #define MM_BUILTIN_LIBRARY "mali-metal:builtin"

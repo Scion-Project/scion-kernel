@@ -1,0 +1,87 @@
+#!/bin/sh
+# mmtest for the phone (M1 of docs/ios27/NATIVE-METAL.md): mali-metal (the native Metal driver's encoder and objects) and
+# mali-metal/mmtest/mmtest.c, linked against the Panfrost libraries of the bundle's own Mesa build (mk-panvk27.sh's
+# build-vk26: the same Mesa 26.2.6 and patches) and the repository's starbite-drm, arm64, ad hoc signed -> $W/stage/mmtest
+# (unstripped copy in $W/sym). Nothing of it goes into the bundle or the root: it is pushed to /private/var/tmp for the test
+# (notes: phone sheet N1). Off by default in every sense: no process loads mali-metal from this.
+#   DEVELOPER_DIR=<Xcode 16.4> [W=...] tools/ios27/metal2/mk-mmtest.sh   (after mk-panvk27.sh)
+#   SYNTAX_ONLY=1 ... : compile every file with -fsyntax-only and stop (no Mesa build needed beyond its source and the
+#                       generated headers of build-vk26; the check the Mac mini can run in a few MB)
+set -e
+W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
+: "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
+CC="xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=16.0"
+MB=$W/build/mesa/build-vk26
+MM=$SB/mali-metal
+DRM=$SB/tools/ios27/mesa-ios/starbite-drm
+O=$W/mmtest
+[ -f "$MB/compile_commands.json" ] || { echo "mk-mmtest: no $MB (run tools/ios27/metal/mk-panvk27.sh first)"; exit 1; }
+rm -rf "$O" && mkdir -p "$O/gen" $W/stage $W/sym
+
+# The generated ABI (every nmb_* of the bridge, a refusing stub for each one mali-metal does not implement).
+python3 "$MM/tools/gen-stubs.py" tools/ios27/metal2/bridge/NativeMetalObjects.h "$MM/src/objects.c" "$O/gen"
+
+# Mesa's include paths and definitions for Panfrost v6, from the compile command of pan_desc.c in the v6 library (as
+# mali-metal/tools/mesa-host.sh takes them for the host).
+python3 - "$MB" "$O/mesa.cflags" <<'EOF'
+import json, os, shlex, sys
+build, out = sys.argv[1], sys.argv[2]
+for e in json.load(open(os.path.join(build, "compile_commands.json"))):
+    if e["file"].endswith("src/panfrost/lib/pan_desc.c") and "libpan-arch-v6" in e.get("command", e.get("output", "")):
+        args = shlex.split(e["command"])
+        break
+else:
+    sys.exit("mk-mmtest: no compile command for the v6 descriptor library in " + build)
+keep = []
+for a in args:
+    if a.startswith("-I"):
+        keep.append("-I" + os.path.normpath(os.path.join(e["directory"], a[2:])))
+    elif a.startswith("-D") and not a.startswith("-DPAN_ARCH"):
+        keep.append(a)
+keep.append("-I" + os.path.join(build, "src/panfrost/lib"))
+open(out, "w").write(" ".join(shlex.quote(k) for k in keep) + "\n")
+EOF
+MESA_CFLAGS=$(cat "$O/mesa.cflags")
+FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$DRM -Itools/ios27/metal2/bridge -I$O/gen"
+# compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
+compile() {
+	src=$1; obj=$2; shift 2
+	# shellcheck disable=SC2086
+	if [ -n "${SYNTAX_ONLY:-}" ]; then $CC "$@" -fsyntax-only "$src"; else $CC "$@" -c "$src" -o "$obj"; fi
+	objs="$objs $obj"
+}
+
+objs=""
+for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" "$MM/mmtest/mmtest.c"; do
+	# shellcheck disable=SC2086
+	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
+done
+# shellcheck disable=SC2086
+compile "$O/gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror -I$MM/include -Itools/ios27/metal2/bridge -I$O/gen
+for f in starbite_drm starbite_diag; do
+	# shellcheck disable=SC2086
+	compile "$DRM/$f.c" "$O/$f.o" -O2 -g -Wall -I$DRM $MESA_CFLAGS
+done
+if [ -n "${SYNTAX_ONLY:-}" ]; then
+	echo "mk-mmtest: every file compiles for iOS arm64 (syntax only)"
+	rm -rf "$O"
+	exit 0
+fi
+
+# The Panfrost libraries mali-metal uses, from the bundle's Mesa build (the list of mesa-host.sh, where they exist).
+libs=""
+for l in src/panfrost/lib/libpan-arch-v6.a src/panfrost/lib/libpan-format-v6.a src/panfrost/lib/libpanfrost_lib.a \
+	src/panfrost/compiler/bifrost/libpanfrost_bifrost.a src/panfrost/compiler/midgard/libpanfrost_midgard.a \
+	src/panfrost/compiler/libpanfrost_compiler.a src/panfrost/compiler/bifrost/libpanfrost_bifrost_disasm.a \
+	src/panfrost/compiler/bifrost/valhall/libpanfrost_valhall_disasm.a src/panfrost/compiler/midgard/libpanfrost_midgard_disasm.a \
+	src/panfrost/genxml/libpanfrost_decode.a src/panfrost/genxml/libpandecode-arch-v6.a src/panfrost/model/libpanfrost_model_lib.a \
+	src/panfrost/shared/libpanfrost_shared.a src/compiler/nir/libnir.a src/compiler/libcompiler.a src/util/libmesa_util.a \
+	src/util/blake3/libblake3.a src/c11/impl/libmesa_util_c11.a; do
+	if [ -f "$MB/$l" ]; then libs="$libs $MB/$l"; else echo "mk-mmtest: (no $l in the bundle's Mesa build; linking without it)"; fi
+done
+# shellcheck disable=SC2086
+$CC -o $W/sym/mmtest $objs $libs -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
+cp $W/sym/mmtest $W/stage/mmtest
+xcrun strip -x $W/stage/mmtest && codesign -f -s - $W/stage/mmtest
+rm -rf "$O"
+ls -la $W/stage/mmtest

@@ -28,7 +28,12 @@ bool mm_test_decode(struct mm_fake_gpu *gpu, uint64_t jc, char **text);
 /* Prints the decode of a chain to stderr (MM_TEST_DUMP=1). */
 void mm_test_dump(const char *what, const char *text);
 
+struct NmbDevice;
+/* A frame through the ABI on a backend, its submission decoded from memory(device)'s buffers (tests/test_objects.c). */
+void mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(struct NmbDevice *));
+
 void mm_test_encoder(void);
 void mm_test_objects(void);
+void mm_test_drm(void);
 
 #endif

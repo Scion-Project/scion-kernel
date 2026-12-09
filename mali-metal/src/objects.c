@@ -121,28 +121,46 @@ mmd_last_error(void)
    return mm_last_error();
 }
 
+static void
+mo_gpu_close(NmbDevice *d)
+{
+   if (d->fake)
+      mm_fake_gpu_destroy(d->fake);
+   else
+      mm_drm_gpu_close(d->gpu);
+}
+
 /* ---- device ------------------------------------------------------------------------------------------------- */
 
-/* loader: "fake" opens the host tests' fake GPU. The phone's backend (starbite-drm's panfrost requests) is M1. */
+/* loader: "fake" opens the host tests' fake GPU; NULL, "panfrost" or "starbite" the phone's (src/drm_gpu.c: Panfrost's
+ * DRM requests through starbite-drm to StarbiteMali). */
 NmbDevice *
 mmd_device_open(const char *loader, const char *cache)
 {
    (void)cache;
-   if (!loader || strcmp(loader, "fake") != 0) {
-      MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (M0 has the fake GPU only; the panfrost DRM "
-                 "backend is M1)",
-                 loader ? loader : "(null)");
+   const bool fake = loader && strcmp(loader, "fake") == 0;
+   if (!fake && loader && strcmp(loader, "panfrost") != 0 && strcmp(loader, "starbite") != 0) {
+      MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (fake, panfrost or starbite)", loader);
       return NULL;
    }
    NmbDevice *d = calloc(1, sizeof(*d));
-   if (!d || !(d->fake = mm_fake_gpu_new())) {
-      free(d);
+   if (!d) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   d->gpu = &d->fake->gpu;
+   if (fake) {
+      if (!(d->fake = mm_fake_gpu_new())) {
+         free(d);
+         MMD_REFUSE("mali-metal: out of memory");
+         return NULL;
+      }
+      d->gpu = &d->fake->gpu;
+   } else if (!(d->gpu = mm_drm_gpu_open())) {
+      free(d);
+      return NULL;
+   }
    if (!(d->dev = mm_device_new(d->gpu))) {
-      mm_fake_gpu_destroy(d->fake);
+      mo_gpu_close(d);
       free(d);
       return NULL;
    }
@@ -155,13 +173,19 @@ mm_objects_fake_gpu(struct NmbDevice *d)
    return d ? d->fake : NULL;
 }
 
+struct mm_gpu *
+mm_objects_gpu(struct NmbDevice *d)
+{
+   return d ? d->gpu : NULL;
+}
+
 void
 mmd_device_release(NmbDevice *d)
 {
    if (!d)
       return;
    mm_device_destroy(d->dev);
-   mm_fake_gpu_destroy(d->fake);
+   mo_gpu_close(d);
    free(d);
 }
 

@@ -25,10 +25,12 @@ on_done(void *ctx)
    d->calls++;
 }
 
-static void
-test_frame(void)
+/* The frame, on a backend: "fake" (memory: the device's fake GPU) or the phone's panfrost backend over the stand-in
+ * kernel of tests/test_drm.c (memory: the kernel's). */
+void
+mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
 {
-   NmbDevice *dev = mmd_device_open("fake", NULL);
+   NmbDevice *dev = mmd_device_open(loader, NULL);
    CHECK(dev, "device: %s", mmd_last_error());
    if (!dev)
       return;
@@ -44,7 +46,7 @@ test_frame(void)
 
    /* The render target over caller memory, as an IOSurface arrives: a no-copy buffer and a texture on it. */
    void *surface;
-   CHECK(posix_memalign(&surface, 4096, 256 * 4 * 128) == 0, "surface memory");
+   CHECK(posix_memalign(&surface, 16384, 256 * 4 * 128) == 0, "surface memory");
    NmbBuffer *sbuf = mmd_buffer_new_no_copy(dev, surface, 256 * 4 * 128, 0);
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 256, .height = 128, .levels = 1, .samples = 1};
    NmbTexture *target = sbuf ? mmd_texture_new_on_buffer(sbuf, &td, 0, 1024, true) : NULL;
@@ -120,7 +122,7 @@ test_frame(void)
    CHECK(!mmd_command_buffer_commit(cb), "a second commit refused");
    CHECK(mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4, "completed (status %llu)",
          (unsigned long long)mmd_command_buffer_status(cb));
-   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   struct mm_fake_gpu *f = memory(dev);
    CHECK(f && f->nr_submits == 1 && f->submits[0].vtc_jc && f->submits[0].frag_jc, "one submission of both chains");
    char *text = NULL;
    if (f && f->nr_submits == 1) {
@@ -144,7 +146,7 @@ test_frame(void)
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "M0.5"), "metallibs refused (M0.5)");
    CHECK(mmd_command_buffer_uses_buffer(cb2, vbo) == -1, "an unknown dependency is -1 (the caller waits)");
    mmd_command_buffer_release(cb2);
-   CHECK(!mmd_device_open("libvulkan.so", NULL) && strstr(mmd_last_error(), "M1"), "no phone backend in M0");
+   CHECK(!mmd_device_open("libvulkan.so", NULL) && strstr(mmd_last_error(), "not supported"), "an unknown backend");
 
    free(pass);
    free(rpd);
@@ -160,7 +162,7 @@ test_frame(void)
    mmd_texture_release(target);
    mmd_buffer_release(sbuf);
    mmd_buffer_release(vbo);
-   CHECK(f->bytes_live > 0, "the device's own buffers remain until it goes");
+   CHECK(f && f->bytes_live > 0, "the device's own buffers remain until it goes");
    mmd_device_release(dev);
    free(surface);
 }
@@ -184,6 +186,6 @@ test_abi_table(void)
 void
 mm_test_objects(void)
 {
-   test_frame();
+   mm_test_frame("fake", mm_objects_fake_gpu);
    test_abi_table();
 }

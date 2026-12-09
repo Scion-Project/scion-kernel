@@ -4,6 +4,8 @@
 #                    (tools/mesa-host.sh makes it under out/mesa; MESA_OUT= points elsewhere) and run them: the job
 #                    chains of a clear pass and of a textured draw, generated into the fake GPU's address space and
 #                    decoded by Mesa's pandecode, plus the structural checks and their mutation twins (tests/)
+#                    (tests/test_drm.c: the phone backend, src/drm_gpu.c, against a stand-in starbite-drm kernel)
+#   make mmtest      the phone's test program on the host (fake GPU, and the reference picture)
 #   make abi         only the object layer and the check that every mmd_* has the type of its nmb_* (no Mesa needed)
 #   make clean       out/host (the Mesa build stays; rm -rf out/mesa removes it)
 #
@@ -23,14 +25,20 @@ override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recov
 override LDFLAGS += -fsanitize=$(SAN)
 endif
 
-SRC   = src/encoder.c src/shaders.c src/objects.c src/fake_gpu.c
-TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c
+SRC   = src/encoder.c src/shaders.c src/objects.c src/fake_gpu.c src/drm_gpu.c
+TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
 INCS  = -I$(BRIDGE) -I$(GEN)
+# starbite-drm's xf86drm.h (the phone's libdrm) ahead of any system libdrm; on the host the stand-in kernel of
+# tests/test_drm.c answers its calls, with the "mmap offset" as the address as on iOS.
+DRM   = ../tools/ios27/mesa-ios/starbite-drm
+DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
-.PHONY: test abi clean
+MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+
+.PHONY: test abi mmtest clean
 .DELETE_ON_ERROR:
 .DEFAULT_GOAL := test
 
@@ -45,9 +53,9 @@ $(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
 	@touch $@
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
-$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h $(GEN)/mmd_abi.h $(MESA_OUT)/mali-metal.cflags
+$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
 
 $(OUT)/gen/stubs.o: $(GEN)/stubs.c include/mali_metal.h
 	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
@@ -57,6 +65,19 @@ $(OUT)/mali_metal_test: $(OBJS)
 
 test: $(OUT)/mali_metal_test
 	$(OUT)/mali_metal_test
+
+# mmtest (the phone's M1 test) on the host: --backend fake (encodes, nothing executes) and --reference (the CPU's
+# picture the phone's must equal). The phone's build: tools/ios27/metal2/mk-mmtest.sh.
+$(OUT)/bin/mmtest: $(MMTEST_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) $(MMTEST_OBJS) $(MESA_LIBS) -lstdc++ -o $@
+
+mmtest: $(OUT)/bin/mmtest
+	$(OUT)/bin/mmtest --backend fake device
+	$(OUT)/bin/mmtest --backend fake clear 256 128 0.25 0.5 0.75 1
+	$(OUT)/bin/mmtest --backend fake triangle 256 128
+	$(OUT)/bin/mmtest --reference triangle 256 128 $(OUT)/mmtest-tri-reference.bgra
+	! $(OUT)/bin/mmtest device 2>/dev/null
 
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).

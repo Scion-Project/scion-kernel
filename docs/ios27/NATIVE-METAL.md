@@ -205,6 +205,10 @@ rule (80 °C held 20 s or 86 °C once: stop and cool; phone sheet §0).
 | **M3** | the full CoreAnimation pass set: offscreen passes, mipmapped targets, blits (copy, generate mipmaps), DEXR formats, YCbCr, heaps and aliasing, events; then measure against the bridge (the phone sheet's N0 numbers, again) | app switcher, Control Center, Settings, app open/close draw correctly; the comparison numbers | 15-25 | 6-10 |
 | **M4** | Liquid Glass blur passes tuned, compute dispatch (Settings' large compute shader), apps' Metal, IDVS, AFBC for private targets, binary archives | open-ended; each item measured | 20-60 | many |
 
+M1's state: the phone backend (`mali-metal/src/drm_gpu.c`: starbite-drm's CREATE_BO / MMAP_BO / IMPORT_HOST / SUBMIT pairs linked by a
+sync object), its host test against a stand-in kernel, `mmtest` and its iOS build (`tools/ios27/metal2/mk-mmtest.sh`, syntax-checked
+with the iOS SDK) are written and green on the host; the frontend's dispatch table and the `mtl2-native` switch are what remains of M1.
+
 Phone time starts at M1. M0 and M0.5 are desk-only, and M0.5 is the go/no-go gate: if QuartzCore's library does not compile through
 our front end onto Bifrost, M2's size grows by the front end work it names.
 

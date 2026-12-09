@@ -7,7 +7,7 @@
 # usage: mali-metal/tools/mesa-host.sh [OUT]          (OUT: default mali-metal/out/mesa)
 #   MESA_TARBALL=<path>   use this tarball instead of downloading (its sha256 is still checked)
 #   MESA_OFFLINE=1        never download; exit 2 when the tarball is not there (the check.yml step skips on 2)
-# Needs: cc, meson >= 1.4, ninja, python3 with mako, pyyaml and packaging, zlib. About 450 MB of disk (the build, the source, a venv when meson is missing).
+# Needs: cc, meson >= 1.4, ninja, python3 with mako, pyyaml and packaging, zlib. About 300 MB of disk (the build without debug info, asserts kept; the source; a venv when meson is missing).
 #
 # Writes OUT/mali-metal.cflags and OUT/mali-metal.libs, which mali-metal/Makefile reads.
 set -e
@@ -58,7 +58,7 @@ fi
 if [ ! -f "$B/build.ninja" ]; then
 	# softpipe and opengl are configured, never built: without a graphics driver Mesa makes NIR a stub library
 	# (meson.build's with_gfx_compute), and softpipe is the one driver that needs neither LLVM nor CLC.
-	meson setup "$B" "$M" --buildtype=debugoptimized -Dplatforms= -Dgallium-drivers=softpipe -Dvulkan-drivers= \
+	meson setup "$B" "$M" --buildtype=release -Db_ndebug=false -Dplatforms= -Dgallium-drivers=softpipe -Dvulkan-drivers= \
 		-Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=true -Dgles1=disabled -Dgles2=disabled \
 		-Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
 		-Dglvnd=disabled -Dvideo-codecs= -Dtools=panfrost -Dbuild-tests=false -Dllvm=disabled \
