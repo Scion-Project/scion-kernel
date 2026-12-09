@@ -10,7 +10,8 @@ for f in sbin/launchd System/Library/CoreServices/SpringBoard.app/SpringBoard us
     [[ -e $R/$f ]] && ok "present $f" || bad "missing $f"; done
 # the media library's directory (steps.d/45-media-library.sh): without it MusicLibrary raises and Settings and atc abort (docs/ios27/SETTINGS.md)
 M=$R/private/var/mobile/Media/iTunes_Control
-if [[ -d $M && $(stat -f %u "$M") == 501 ]]; then ok "iTunes_Control owned by mobile"; else info "no iTunes_Control owned by mobile (Settings and atc abort in MusicLibrary; steps.d/45-media-library.sh)"; fi
+# (a hard check since 9 Dec 2026: a root built before 18 Nov lacked it and Settings > General > About aborted on phone 1 again)
+if [[ -d $M && $(stat -f %u "$M") == 501 ]]; then ok "iTunes_Control owned by mobile"; else bad "no iTunes_Control owned by mobile (Settings > About and atc abort in MusicLibrary; steps.d/45-media-library.sh)"; fi
 # the wallpaper stand-in and the brightness library: the phone starts without them (docs/ios27/INSTALL-S9.md, section 4)
 for f in usr/lib/m.dylib usr/lib/b.dylib; do [[ -e $R/$f ]] && ok "present $f" || info "absent $f (optional: wallpaper stand-in / brightness slider)"; done
 # full-ness: nothing trimmed, symbols out
@@ -47,7 +48,9 @@ for k, j in jobs.items():
     if p and not (os.path.lexists(r + p)): miss.append((j.get('Label'), p))
 print('info  jobs whose executable is not on the root: %d %s' % (len(miss), [m[0] for m in miss][:12]))
 both = [dis[k].get('Label') for k in dis if k in jobs]; print('ok    disabled jobs not in launchd.plist' if not both else 'FAIL  in both: %s' % both); bad |= bool(both)
-for need in ('com.apple.backboardd', 'com.apple.SpringBoard', 'com.apple.configd', 'com.apple.lsd', 'com.apple.runningboardd', 'com.herolte.autorun'):
+# com.apple.medialibraryd: Settings > General > About and atc abort in MusicLibrary without it (docs/ios27/SETTINGS.md)
+for need in ('com.apple.backboardd', 'com.apple.SpringBoard', 'com.apple.configd', 'com.apple.lsd', 'com.apple.runningboardd', 'com.herolte.autorun',
+             'com.apple.medialibraryd'):
     has = any(j.get('Label') == need for j in jobs.values()); print(('ok    ' if has else 'FAIL  ') + 'job ' + need); bad |= (not has)
 ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plist', 'rb'))
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs

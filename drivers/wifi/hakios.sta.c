@@ -21,6 +21,13 @@
  * again whenever the radio is turned back on (Settings' switch), until somebody asks for
  * another network -- as Darwin itself rejoins the networks it knows. If that other network cannot
  * be joined (a wrong passphrase), the standing one is joined again.
+ *
+ * sta_rejoin=N (off, 0, unless given): when the standing network's join does not come through
+ * (the access point refused or did not answer the association, or was not heard), it is asked for
+ * again, up to N times, 3, 10, 30, then 60 s apart -- as wpa_supplicant and Darwin's own wifid go on
+ * trying a network they know. Without it one refused association at boot (status 16, seen on about
+ * 1 boot in 90 of the S9's logs) leaves the phone without Wi-Fi until somebody turns the radio off and
+ * on. Anything else asked for (a power change, a leave, another network) ends the waiting.
  */
 #include <stdarg.h>
 #include <kern/clock.h>
@@ -30,6 +37,7 @@
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
+#include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/hakios.input.h>
 #include <sys/hakios.sta.h>
@@ -69,6 +77,13 @@ static bool sta_linked;
 static uint64_t quality_due;                    /* mach_absolute_time() */
 static bool quality_told;                       /* ... since the network was joined (only the thread) */
 
+/* the standing network asked for again after its join failed (sta_rejoin=N; all under sta_lock) */
+static unsigned rejoin_most;                    /* N: 0 = never (the default) */
+static unsigned rejoin_count;                   /* tries since it was last asked for by anybody */
+static bool rejoin_waiting;
+static uint64_t rejoin_due;                     /* mach_absolute_time() */
+static const unsigned rejoin_after_s[] = { 3, 10, 30, 60 };
+
 /* (under sta_lock) */
 static bool
 quality_can(void)
@@ -80,6 +95,28 @@ static void
 quality_after(unsigned seconds)
 {
 	clock_interval_to_deadline(seconds, NSEC_PER_SEC, &quality_due);
+}
+
+/* (under sta_lock) */
+static bool
+rejoin_now(void)
+{
+	return rejoin_waiting && mach_absolute_time() >= rejoin_due;
+}
+
+/* (under sta_lock) anybody's request ends the waiting and the count */
+static void
+rejoin_forget(void)
+{
+	rejoin_waiting = false;
+	rejoin_count = 0;
+}
+
+/* (under sta_lock) is what failed worth another try: the air, not the configuration */
+static bool
+rejoin_worth(int error)
+{
+	return error == ECONNREFUSED || error == ETIMEDOUT || error == ENOENT;
 }
 
 /* Measured, on the thread; said to Darwin when it has moved, and now and then when it has not. */
@@ -122,18 +159,34 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 	for (;;) {
 		const struct hakios_sta_ops *ops;
 		bool power = false, power_on = false, leave = false, do_join = false, do_scan = false, do_quality = false;
+		bool join_standing = false, rejoin_asked = false;
 		int error = 0;
 
 		lck_mtx_lock(&sta_lock);
-		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan ||
+		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan || rejoin_now() ||
 		    (quality_can() && mach_absolute_time() >= quality_due))) {
-			if (quality_can()) {
-				lck_mtx_sleep_deadline(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT, quality_due);
+			if (quality_can() || rejoin_waiting) {
+				uint64_t due = quality_can() ? quality_due : rejoin_due;
+
+				if (rejoin_waiting && rejoin_due < due) {
+					due = rejoin_due;
+				}
+				lck_mtx_sleep_deadline(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT, due);
 			} else {
 				lck_mtx_sleep(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT);
 			}
 		}
 		ops = sta_ops;
+		if (rejoin_now()) {
+			/* the standing network again, unless something else has been asked for meanwhile */
+			rejoin_waiting = false;
+			if (sta_on && standing.ssid_length != 0 && !asked_join && !asked_leave && !asked_power) {
+				asked_join_what = standing;
+				asked_join = true;
+				rejoin_count++;
+				rejoin_asked = true;
+			}
+		}
 		/* one thing at a time, in the order that makes sense when several wait */
 		if (asked_power) {
 			power = true;
@@ -146,6 +199,8 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			sta_linked = false;
 		} else if (asked_join) {
 			do_join = true;
+			join_standing = standing.ssid_length != 0 && asked_join_what.ssid_length == standing.ssid_length &&
+			    memcmp(asked_join_what.ssid, standing.ssid, standing.ssid_length) == 0;
 			join = asked_join_what;
 			bzero(&asked_join_what, sizeof(asked_join_what));
 			asked_join = false;
@@ -161,6 +216,10 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 		}
 		sta_calls = true;
 		lck_mtx_unlock(&sta_lock);
+		if (rejoin_asked) {
+			hakios_wifi_tell("wifi: the standing network asked for again (try %u of sta_rejoin=%u)\n", rejoin_count,
+			    rejoin_most);
+		}
 
 		if (power) {
 			struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
@@ -204,7 +263,32 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				asked_join = true;
 			}
 			bzero(&fallback, sizeof(fallback));
-			lck_mtx_unlock(&sta_lock);
+			{
+				unsigned tries = rejoin_count, after = 0;
+				bool said = rejoin_most != 0 && join_standing;
+
+				if (error == 0 || !join_standing) {
+					rejoin_count = 0;
+				} else if (rejoin_count < rejoin_most && rejoin_worth(error) && sta_on && standing.ssid_length != 0 &&
+				    !asked_join && !asked_leave && !asked_power) {
+					unsigned last = sizeof(rejoin_after_s) / sizeof(rejoin_after_s[0]) - 1;
+
+					after = rejoin_after_s[rejoin_count < last ? rejoin_count : last];
+					rejoin_waiting = true;
+					clock_interval_to_deadline(after, NSEC_PER_SEC, &rejoin_due);
+				}
+				lck_mtx_unlock(&sta_lock);
+				if (said && error == 0 && tries != 0) {
+					hakios_wifi_tell("wifi: the standing network is joined, at try %u of sta_rejoin=%u\n", tries,
+					    rejoin_most);
+				} else if (said && error != 0 && after != 0) {
+					hakios_wifi_tell("wifi: the standing network is not joined (%d): asked for again in %u s (%u of "
+					    "sta_rejoin=%u tried)\n", error, after, tries, rejoin_most);
+				} else if (said && error != 0) {
+					hakios_wifi_tell("wifi: the standing network is not joined (%d): no more tries (%u of "
+					    "sta_rejoin=%u)\n", error, tries, rejoin_most);
+				}
+			}
 		} else if (do_scan) {
 			error = ops->scan(&scan);
 			lck_mtx_lock(&sta_lock);
@@ -235,6 +319,7 @@ hakios_sta_attach(const struct hakios_sta_ops *ops)
 		sta_ops = NULL;
 		asked_power = asked_scan = asked_join = asked_leave = false;
 		sta_linked = false;
+		rejoin_forget();
 		while (sta_calls || sta_reads != 0) {
 			lck_mtx_sleep(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_calls, THREAD_UNINT);
 		}
@@ -259,6 +344,9 @@ hakios_sta_attach(const struct hakios_sta_ops *ops)
 		sta_thread_made = true;
 	}
 	channel_count = ops->channels(channels, CHANNELS_MOST);
+	if (!PE_parse_boot_argn("sta_rejoin", &rejoin_most, sizeof(rejoin_most))) {
+		rejoin_most = 0;
+	}
 	lck_mtx_lock(&sta_lock);
 	sta_ops = ops;
 	sta_on = true;
@@ -311,6 +399,7 @@ hakios_sta_ask_power(bool on)
 	}
 	sta_on = on;
 	asked_power = true;
+	rejoin_forget();
 	asked_power_on = on;
 	if (!on) {
 		asked_scan = asked_join = asked_leave = false;
@@ -356,6 +445,7 @@ hakios_sta_ask_join(const struct hakios_sta_join *what)
 		lck_mtx_unlock(&sta_lock);
 		return sta_ops == NULL ? ENXIO : ENETDOWN;
 	}
+	rejoin_forget();
 	if (standing.ssid_length != 0) {
 		fallback = standing;
 	}
@@ -378,6 +468,7 @@ hakios_sta_ask_leave(void)
 	}
 	asked_leave = true;
 	asked_join = false;
+	rejoin_forget();
 	bzero(&asked_join_what, sizeof(asked_join_what));
 	bzero(&fallback, sizeof(fallback));
 	lck_mtx_unlock(&sta_lock);

@@ -82,6 +82,10 @@ jobs:
         run: bash tools/ios27/fullroot/build-lock-test.sh
       - name: "Metal frontend: a synchronous pipeline call always compiles and returns its result (no timeout refusal), completion handlers run on at most 3 workers, each once (host test of CompileQueue.h)"
         run: sh tools/ios27/metal2/tests/run.sh
+      - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
+        run: sh tools/ios27/metal/panvk-build-id-test.sh
+      - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
+        run: bash tools/ios27/metal2/tests/warm-cache-test.sh
       - name: The backup tool only reads, copies exactly, and proves every copy
         run: python3 tools/backup-partitions-test.py
       - name: Saved var archives use the newest intact slot
@@ -146,6 +150,8 @@ jobs:
         run: sh tools/exynos-tee-der-test.sh
       - name: The rule that holds the Galaxy S9's M3s at 1794 MHz unless the over-current guard's stage two allows more (hakios.exynos_cpufreq_ceiling.h) (sanitizers)
         run: sh tools/exynos-cpufreq-ceiling-test.sh
+      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
+        run: sh tools/thermal-gov-test.sh
       - name: The Galaxy S9's charging rules, its charger guard and the fast-charge path's conditions (hakios.max77705_charge.h) (sanitizers)
         run: sh tools/max77705-charge-test.sh
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)

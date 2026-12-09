@@ -43,6 +43,7 @@ bool nmb_device_work_stats(const NmbDevice *, uint64_t out[10]);
 struct NmbShaderCacheStats {
     uint64_t hits, misses, rejected, read_failures, writes, write_failures, evictions;
     uint64_t driver_loads, driver_hits, driver_misses, driver_saves, driver_truncated, driver_mismatched, driver_unchanged;
+    uint64_t translator_migrated; /* Scion 0110: translator artifacts moved from the old layout (SWEET_M2V_CACHE_SPLIT=1) */
 };
 bool nmb_device_shader_cache_stats(const NmbDevice *, struct NmbShaderCacheStats *);
 size_t nmb_last_warning(char *out, size_t size);
