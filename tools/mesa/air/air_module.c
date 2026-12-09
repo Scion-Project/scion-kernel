@@ -51,7 +51,7 @@ enum {
    MODULE_CODE_GCNAME = 11,
    MODULE_CODE_VSTOFFSET = 13,
    MODULE_CODE_SOURCE_FILENAME = 16,
-   MODULE_CODE_HASH = 17,
+   MODULE_CODE_HASH = 17, MODULE_CODE_GUIDLIST = 20, /* GUIDLIST: LLVM 21 on, GUIDs for summaries (llvm-as 23 writes it) */
 };
 
 /* type records */
@@ -269,6 +269,11 @@ read_type_block(struct reader *r)
       if (e.id == TYPE_CODE_NUMENTRY) {
          if (e.num_ops < 1)
             return fail(r, "NUMENTRY without a count");
+         if (m->types)
+            return fail(r, "duplicate NUMENTRY");
+         uint64_t max_types = r->bs.size_bits ? (r->bs.size_bits / 2 + 16) : 16;
+         if (e.ops[0] > max_types || e.ops[0] > (1u << 20))
+            return fail(r, "NUMENTRY count %" PRIu64 " too large", e.ops[0]);
          m->num_types = e.ops[0];
          m->types = rzalloc_array(m, struct air_type, MAX2(m->num_types, 1));
          for (unsigned i = 0; i < m->num_types; i++) {
@@ -405,7 +410,7 @@ static uint64_t
 truncate_to(const struct air_type *t, uint64_t v)
 {
    const struct air_type *s = air_type_scalar(t);
-   if (s->kind == AIR_TYPE_INT && s->bits < 64)
+   if (s && s->kind == AIR_TYPE_INT && s->bits < 64)
       return v & ((1ull << s->bits) - 1);
    return v;
 }
@@ -644,7 +649,7 @@ read_md_strings(struct reader *r, const struct air_bs_entry *e)
       return fail(r, "METADATA_STRINGS without counts or blob");
    unsigned count = e->ops[0];
    size_t lengths_size = e->ops[1];
-   if (lengths_size > e->blob_size)
+   if (e->ops[0] > (1u << 22) || lengths_size > e->blob_size)
       return fail(r, "METADATA_STRINGS offsets past the blob");
 
    /* the lengths are a little bitstream of VBR6 values */
@@ -655,11 +660,13 @@ read_md_strings(struct reader *r, const struct air_bs_entry *e)
    };
    const char *chars = (const char *)e->blob + lengths_size;
    size_t avail = e->blob_size - lengths_size;
+   if (count > avail + 1 && lengths_size == 0)
+      return fail(r, "METADATA_STRINGS count %" PRIu64 " past the blob", e->ops[0]);
    size_t off = 0;
    for (unsigned i = 0; i < count; i++) {
       uint64_t len = 0, shift = 0, chunk;
       do {
-         if (lens.pos + 6 > lens.size_bits)
+         if (lens.pos + 6 > lens.size_bits || shift >= 60)
             return fail(r, "METADATA_STRINGS lengths run out");
          chunk = 0;
          for (unsigned b = 0; b < 6; b++, lens.pos++)
@@ -667,7 +674,7 @@ read_md_strings(struct reader *r, const struct air_bs_entry *e)
          len |= (chunk & 31) << shift;
          shift += 5;
       } while (chunk & 32);
-      if (off + len > avail)
+      if (len > avail - off)
          return fail(r, "METADATA_STRINGS string past the blob");
       struct air_md *md = new_md(r, AIR_MD_STRING);
       md->str = chars + off;
@@ -752,6 +759,8 @@ read_metadata_block(struct reader *r)
       case METADATA_KIND: {
          if (e.num_ops < 1)
             return fail(r, "METADATA_KIND without an id");
+         if (e.ops[0] >= (1u << 16))
+            return fail(r, "METADATA_KIND id %" PRIu64 " out of range", e.ops[0]);
          struct air_module *m = r->m;
          unsigned id = e.ops[0];
          if (id >= m->num_md_kinds) {
@@ -838,6 +847,8 @@ read_metadata_kind_block(struct reader *r)
       if (e.kind != AIR_BS_RECORD)
          return check_bs(r) && fail(r, "metadata kind block ends early");
       if (e.id == METADATA_KIND && e.num_ops >= 1) {
+         if (e.ops[0] >= (1u << 16))
+            return fail(r, "METADATA_KIND id %" PRIu64 " out of range", e.ops[0]);
          struct air_module *m = r->m;
          unsigned id = e.ops[0];
          if (id >= m->num_md_kinds) {
@@ -902,6 +913,8 @@ read_globalvar(struct reader *r, const struct air_bs_entry *e1)
    g->base.type = pointer_to(r, g->value_type, g->addrspace);
    g->init_id = e->ops[4];
    g->linkage = e->ops[5];
+   if (e->ops[6] > 32)
+      return fail(r, "GLOBALVAR alignment %" PRIu64 " too large", e->ops[6]);
    g->align = e->ops[6] ? 1u << (e->ops[6] - 1) : 0;
    if (e->ops[7]) {
       if (e->ops[7] - 1 >= m->num_section_names)
@@ -948,8 +961,10 @@ read_function_record(struct reader *r, const struct air_bs_entry *e1)
    f->is_declaration = e->ops[4];
    f->linkage = e->ops[5];
    f->paramattr = e->ops[6];
+   if (e->ops[7] > 32)
+      return fail(r, "FUNCTION alignment %" PRIu64 " too large", e->ops[7]);
    f->align = e->ops[7] ? 1u << (e->ops[7] - 1) : 0;
-   if (e->ops[8]) {
+   if (e->num_ops > 8 && e->ops[8]) {
       if (e->ops[8] - 1 >= m->num_section_names)
          return fail(r, "FUNCTION names section %" PRIu64, e->ops[8] - 1);
       f->section = m->section_names[e->ops[8] - 1];
@@ -1010,6 +1025,11 @@ take_value_type(struct reader *r, struct rec *rc)
    unsigned id = (uint32_t)r->num_values - (uint32_t)take(rc);
    if (id >= r->num_values) {
       const struct air_type *t = type_by_id(r, take(rc));
+      uint64_t fwd_limit = (uint64_t)r->num_values + (r->bs.size_bits / 2) + 1024;
+      if (id >= (1u << 22) || id > fwd_limit) {
+         fail(r, "forward reference %u out of range", id);
+         return 0;
+      }
       if (id >= r->cap_fwd) {
          unsigned cap = MAX2(id + 1, MAX2(64, r->cap_fwd * 2));
          r->fwd = rerzalloc(r->m, r->fwd, const struct air_type *, r->cap_fwd, cap);
@@ -1036,6 +1056,8 @@ new_inst(struct reader *r, enum air_opcode op, const struct air_type *type, unsi
 static const struct air_type *
 type_of_id(struct reader *r, unsigned id)
 {
+   if (r->m->error[0])
+      return NULL;
    if (id < r->num_values && r->values[id])
       return r->values[id]->type;
    if (id < r->cap_fwd && r->fwd[id])
@@ -1074,9 +1096,12 @@ gep_result_type(struct reader *r, const struct air_type *src, const struct air_t
          return NULL;
       }
    }
-   unsigned as = air_type_scalar(ptr_type)->addrspace;
-   if (ptr_type->kind == AIR_TYPE_VECTOR)
+   if (!t || !ptr_type || ptr_type->kind == AIR_TYPE_VECTOR)
       return NULL; /* vector GEPs: not in AIR */
+   const struct air_type *ps = air_type_scalar(ptr_type);
+   if (!ps)
+      return NULL;
+   unsigned as = ps->addrspace;
    return pointer_to(r, t, as);
 }
 
@@ -1264,8 +1289,8 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
       for (unsigned i = 0; i < m->num_types; i++) {
          const struct air_type *x = &m->types[i];
          if (t->kind == AIR_TYPE_VECTOR) {
-            if (x->kind == AIR_TYPE_VECTOR && x->count == t->count && x->elem->kind == AIR_TYPE_INT &&
-                x->elem->bits == 1) {
+            if (x->kind == AIR_TYPE_VECTOR && x->count == t->count && x->elem &&
+                x->elem->kind == AIR_TYPE_INT && x->elem->bits == 1) {
                rt = x;
                break;
             }
@@ -1353,6 +1378,8 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
       in = new_inst(r, AIR_OP_UNREACHABLE, NULL, 0);
       break;
    case FUNC_CODE_INST_PHI: {
+      if (e->num_ops < 1)
+         return fail(r, "phi too short");
       const struct air_type *t = type_by_id(r, take(&rc));
       if (!t)
          return false;
@@ -1360,9 +1387,13 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
       in = new_inst(r, AIR_OP_PHI, t, n);
       in->num_targets = n;
       in->target_ids = ralloc_array(m, unsigned, MAX2(n, 1));
+      uint64_t fwd_limit = (uint64_t)r->num_values + (r->bs.size_bits / 2) + 1024;
       for (unsigned i = 0; i < n; i++) {
          int64_t rel = decode_signed(take(&rc));
-         in->operand_ids[i] = (uint32_t)((int64_t)r->num_values - rel);
+         int64_t vid = (rel == INT64_MIN) ? -1 : ((int64_t)r->num_values - rel);
+         if (vid < 0 || (uint64_t)vid > fwd_limit || (uint64_t)vid >= (1u << 22))
+            return fail(r, "phi operand id out of range");
+         in->operand_ids[i] = (uint32_t)vid;
          in->target_ids[i] = take(&rc);
       }
       if (more(&rc))
@@ -1372,18 +1403,25 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
    case FUNC_CODE_INST_ALLOCA: {
       uint64_t ty = take(&rc), opty = take(&rc), size = take(&rc), align = take(&rc);
       (void)opty;
+      if (rc.bad)
+         return fail(r, "alloca too short");
       const struct air_type *t = type_by_id(r, ty);
       if (!t)
          return false;
       bool explicit_type = align & (1u << 6);
+      if (!explicit_type && t->kind != AIR_TYPE_POINTER)
+         return fail(r, "alloca of a non-pointer type");
       const struct air_type *allocated = explicit_type ? t : t->elem;
       if (!allocated)
          return fail(r, "alloca without an allocated type");
       unsigned as = more(&rc) ? take(&rc) : 0;
+      uint64_t a_enc = (align & 31) | ((align >> 8) << 5);
+      if (a_enc > 32)
+         return fail(r, "alloca alignment %" PRIu64 " too large", a_enc);
       in = new_inst(r, AIR_OP_ALLOCA, pointer_to(r, allocated, as), 1);
       in->aux_type = allocated;
       in->operand_ids[0] = size; /* absolute, unlike other operands */
-      in->align = ((align & 31) | ((align >> 8) << 5)) ? 1u << (((align & 31) | ((align >> 8) << 5)) - 1) : 0;
+      in->align = a_enc ? 1u << (a_enc - 1) : 0;
       break;
    }
    case FUNC_CODE_INST_LOAD: {
@@ -1393,7 +1431,7 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
          t = type_by_id(r, take(&rc));
       } else {
          const struct air_type *pt = type_of_id(r, a);
-         t = pt ? pt->elem : NULL;
+         t = (pt && pt->kind == AIR_TYPE_POINTER) ? pt->elem : NULL;
       }
       if (!t)
          return fail(r, "load of unknown type");
@@ -1416,8 +1454,8 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
    case FUNC_CODE_INST_EXTRACTVAL: {
       a = take_value_type(r, &rc);
       const struct air_type *t = type_of_id(r, a);
-      if (!t)
-         return false;
+      if (!t || rc.bad || rc.i > e->num_ops)
+         return t ? fail(r, "extractvalue too short") : false;
       unsigned n = e->num_ops - rc.i;
       uint32_t *idx = ralloc_array(m, uint32_t, MAX2(n, 1));
       for (unsigned i = 0; i < n; i++) {
@@ -1439,8 +1477,8 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
       a = take_value_type(r, &rc);
       b = take_value_type(r, &rc);
       const struct air_type *t = type_of_id(r, a);
-      if (!t)
-         return false;
+      if (!t || rc.bad || rc.i > e->num_ops)
+         return t ? fail(r, "insertvalue too short") : false;
       unsigned n = e->num_ops - rc.i;
       in = new_inst(r, AIR_OP_INSERTVAL, t, 2);
       in->operand_ids[0] = a;
@@ -1472,7 +1510,7 @@ read_instruction(struct reader *r, const struct air_bs_entry *e, struct air_bloc
       if (n >= ARRAY_SIZE(ids))
          return fail(r, "call of %u arguments", n);
       for (unsigned i = 0; i < n; i++) {
-         if (fty->members[i]->kind == AIR_TYPE_LABEL)
+         if (fty->members[i] && fty->members[i]->kind == AIR_TYPE_LABEL)
             return fail(r, "call with a label argument");
          ids[i] = take_value(r, &rc);
       }
@@ -1533,17 +1571,17 @@ read_attachments(struct reader *r)
          continue;
       if (e.num_ops % 2 == 0)
          continue; /* attachments of the function itself */
-      unsigned inst = e.ops[0];
+      uint64_t inst = e.ops[0];
       if (inst >= r->num_fn_insts)
-         return fail(r, "attachment to instruction %u of %u", inst, r->num_fn_insts);
+         return fail(r, "attachment to instruction %" PRIu64 " of %u", inst, r->num_fn_insts);
       struct air_inst *in = r->fn_insts[inst];
       unsigned n = (e.num_ops - 1) / 2;
       in->attachments = ralloc_array(r->m, __typeof__(*in->attachments), n);
       in->num_attachments = n;
       for (unsigned i = 0; i < n; i++) {
-         unsigned id = e.ops[2 + 2 * i];
+         uint64_t id = e.ops[2 + 2 * i];
          if (id >= r->num_md)
-            return fail(r, "attachment of !%u of %u", id, r->num_md);
+            return fail(r, "attachment of !%" PRIu64 " of %u", id, r->num_md);
          in->attachments[i].kind = e.ops[1 + 2 * i];
          in->attachments[i].md = r->md[id];
       }
@@ -1564,9 +1602,9 @@ read_function_vst(struct reader *r, unsigned first_local)
          continue;
       const char *name = air_bs_ops_to_string(r->m, e.ops + 1, e.num_ops - 1);
       if (e.id == VST_CODE_ENTRY) {
-         if (e.ops[0] < first_local)
+         if (e.ops[0] < first_local || e.ops[0] > UINT32_MAX)
             continue;
-         struct air_value *v = value_by_id(r, e.ops[0]);
+         struct air_value *v = value_by_id(r, (unsigned)e.ops[0]);
          if (!v)
             return false;
          v->name = name;
@@ -1651,6 +1689,9 @@ read_function_block(struct reader *r)
       if (e.id == FUNC_CODE_DECLAREBLOCKS) {
          if (e.num_ops < 1 || f->blocks)
             return fail(r, "bad DECLAREBLOCKS");
+         uint64_t max_blocks = r->bs.size_bits ? (r->bs.size_bits / 2 + 16) : 16;
+         if (e.ops[0] > max_blocks || e.ops[0] > (1u << 20))
+            return fail(r, "too many basic blocks (%" PRIu64 ")", e.ops[0]);
          f->num_blocks = e.ops[0];
          f->blocks = rzalloc_array(r->m, struct air_block, MAX2(f->num_blocks, 1));
          for (unsigned i = 0; i < f->num_blocks; i++)
@@ -1666,7 +1707,8 @@ read_function_block(struct reader *r)
    for (unsigned i = 0; i < r->num_fn_insts; i++) {
       struct air_inst *in = r->fn_insts[i];
       for (unsigned k = 0; k < in->num_operands; k++) {
-         if (in->op == AIR_OP_CALL && k > 0 && k - 1 < in->aux_type->num_members &&
+         if (in->op == AIR_OP_CALL && in->aux_type && k > 0 && k - 1 < in->aux_type->num_members &&
+             in->aux_type->members[k - 1] &&
              in->aux_type->members[k - 1]->kind == AIR_TYPE_METADATA) {
             /* a metadata argument: the id is a metadata id */
             unsigned id = in->operand_ids[k];
@@ -1694,6 +1736,8 @@ read_function_block(struct reader *r)
       in->operand_ids = NULL;
       in->target_ids = NULL;
    }
+   if (!f->blocks || f->num_blocks == 0)
+      return fail(r, "function body has no basic blocks");
    for (unsigned i = 0; i < f->num_blocks; i++) {
       if (f->blocks[i].num_insts == 0)
          return fail(r, "block %u of a function is empty", i);
@@ -1727,7 +1771,9 @@ read_module_vst(struct reader *r)
       unsigned skip = e.id == VST_CODE_ENTRY ? 1 : e.id == VST_CODE_FNENTRY ? 2 : 0;
       if (!skip || e.num_ops < skip)
          continue;
-      struct air_value *v = value_by_id(r, e.ops[0]);
+      if (e.ops[0] > UINT32_MAX)
+         return fail(r, "symbol table value id %" PRIu64 " out of range", e.ops[0]);
+      struct air_value *v = value_by_id(r, (unsigned)e.ops[0]);
       if (!v)
          return false;
       v->name = air_bs_ops_to_string(r->m, e.ops + skip, e.num_ops - skip);
@@ -1825,7 +1871,7 @@ read_module_block(struct reader *r)
          break;
       case MODULE_CODE_VSTOFFSET:
       case MODULE_CODE_HASH:
-      case MODULE_CODE_GCNAME:
+      case MODULE_CODE_GCNAME: case MODULE_CODE_GUIDLIST:
          break;
       default:
          return fail(r, "unsupported module record %u", e.id);
@@ -1845,7 +1891,8 @@ read_module_block(struct reader *r)
    /* global initializers name module-level constants */
    for (unsigned i = 0; i < m->num_globals; i++) {
       struct air_global *g = m->globals[i];
-      if (g->init_id && !(g->init = value_by_id(r, g->init_id - 1)))
+      if (g->init_id &&
+          (g->init_id - 1 > UINT32_MAX || !(g->init = value_by_id(r, (unsigned)(g->init_id - 1)))))
          return false;
    }
    if (r->num_bodies_read != 0) {
@@ -1891,7 +1938,7 @@ read_identification_block(struct reader *r)
 static const char *
 strtab_name(struct reader *r, uint64_t off, uint64_t size)
 {
-   if (!r->strtab || off + size > r->strtab_size) {
+   if (!r->strtab || size > r->strtab_size || off > r->strtab_size - size) {
       fail(r, "name at %" PRIu64 "+%" PRIu64 " outside the string table", off, size);
       return NULL;
    }
@@ -1904,6 +1951,11 @@ air_module_read(void *mem_ctx, const void *data, size_t size, const char **error
    struct air_module *m = rzalloc(mem_ctx, struct air_module);
    struct reader r = { .m = m };
    m->mem_ctx = m;
+
+   if (!data && size > 0) {
+      fail(&r, "null bitcode buffer");
+      goto out;
+   }
 
    const uint8_t *p = data;
    if (size >= 20 && p[0] == 0xde && p[1] == 0xc0 && p[2] == 0x17 && p[3] == 0x0b) {
@@ -1928,7 +1980,8 @@ air_module_read(void *mem_ctx, const void *data, size_t size, const char **error
       if (e.kind == AIR_BS_END)
          break;
       if (e.kind != AIR_BS_ENTER_BLOCK) {
-         (void)(check_bs(&r) || fail(&r, "a record at the top level"));
+         if (check_bs(&r))
+            fail(&r, "a record at the top level");
          goto out;
       }
       bool ok;
