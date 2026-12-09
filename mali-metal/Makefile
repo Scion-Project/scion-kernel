@@ -38,8 +38,9 @@ DRM   = ../tools/ios27/mesa-ios/starbite-drm
 DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
 MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
 
-.PHONY: test abi mmtest clean
+.PHONY: test abi mmtest pipelines clean
 .DELETE_ON_ERROR:
 .DEFAULT_GOAL := test
 
@@ -101,6 +102,19 @@ mmtest: $(OUT)/bin/mmtest
 	$(OUT)/bin/mmtest --backend fake triangle 256 128
 	$(OUT)/bin/mmtest --reference triangle 256 128 $(OUT)/mmtest-tri-reference.bgra
 	! $(OUT)/bin/mmtest device 2>/dev/null
+
+# mm-pipelines (mmtest/pipelines.c): a pipeline journal made again through mali-metal with the library it names. The
+# check here: the built-in functions and tests/pipelines-sample.log (a built line, its repeat, a refused one, a bad one).
+$(OUT)/bin/mm-pipelines: $(PIPELINES_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) $(PIPELINES_OBJS) $(MESA_LIBS) -lstdc++ -o $@
+
+pipelines: $(OUT)/bin/mm-pipelines
+	$(OUT)/bin/mm-pipelines builtin
+	$(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-sample.out; test $$? -eq 1
+	grep -q '4 R lines, 3 distinct pipelines: 1 built, 1 refused, 0 failed, 1 unreadable lines' $(OUT)/pipelines-sample.out
+	grep -q 'mali-metal agrees on 2 of 2' $(OUT)/pipelines-sample.out
+	grep -q '1 x mali-metal: not supported: .*depth' $(OUT)/pipelines-sample.out
 
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).

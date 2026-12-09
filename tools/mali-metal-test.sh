@@ -64,3 +64,13 @@ if ! make -s -C "$M" MESA_OUT="$OUT" mmtest > "$M/out/host/mmtest.log" 2>&1; the
 	fi
 fi
 cat "$M/out/host/mmtest.log"
+echo "-- mali-metal: mm-pipelines (a pipeline journal made again through the driver) on its sample journal"
+if ! make -s -C "$M" MESA_OUT="$OUT" pipelines > "$M/out/host/pipelines.log" 2>&1; then
+	if grep -q 'unexpected memory mapping\|DEADLYSIGNAL' "$M/out/host/pipelines.log" && command -v setarch >/dev/null 2>&1; then
+		setarch "$(uname -m)" -R make -s -C "$M" MESA_OUT="$OUT" pipelines > "$M/out/host/pipelines.log" 2>&1 || { cat "$M/out/host/pipelines.log"; exit 1; }
+	else
+		cat "$M/out/host/pipelines.log"
+		exit 1
+	fi
+fi
+cat "$M/out/host/pipelines.log" "$M/out/host/pipelines-sample.out"
