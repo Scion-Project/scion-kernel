@@ -239,17 +239,16 @@ What it does change:
 
 ### 8.2 The ABI: implemented or refused, and what backboardd calls per frame
 
-76 of the 139 `nmb_*` calls are implemented; the other 63 refuse with `mali-metal: not supported: <name>` (gen-stubs, main
-`1ed6102`). "Per frame" is what backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the
+86 of the 139 `nmb_*` calls are implemented; the other 53 refuse with `mali-metal: not supported: <name>` (gen-stubs, #492). "Per frame" is what backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the
 frontend's methods). It is inferred, not counted: the pass log does not count calls.
 
 | Calls | mali-metal | backboardd per frame |
 |---|---|---|
 | `command_buffer_new` `_commit` `_on_completed` `_release` `_status` `_error` `_wait` | implemented | yes, once a frame (`wait`: no) |
 | `render_encoder_new`, `encoder_end`, `encoder_discard` | implemented. Colours 0..3, each loaded (Load), cleared or not, stored or not; memoryless colours live in the tile buffer only; a target can be one level of a mipmapped texture; no depth/stencil, one sample | yes, 15 a frame, all 15 encoded by the replay (below) |
-| `render_set_pipeline`, `render_set_viewport`, `render_set_scissor` | implemented | yes, every draw |
+| `render_set_pipeline`, `render_set_viewport`, `render_set_scissor` | implemented; an empty scissor skips the draws inside it (#492) | yes, every draw |
 | `encoder_set_buffer` `_buffer_offset` `_bytes` | implemented: vertex and fragment 0..30. Constant buffers as UBOs; vertex buffers by the pipeline's layouts; `setVertexBytes` copied into the pass at the draw | yes, every draw |
-| `encoder_set_texture`, `encoder_set_sampler` | implemented: fragment 0..3 | yes |
+| `encoder_set_texture`, `encoder_set_sampler` | implemented: fragment 0..15 (vertex textures refuse). Samplers through `mali-metal/tables`' `mmt_sampler_translate`: mip filters, LOD clamps, every address mode and border, compare functions, pixel coordinates; anisotropy is isotropic on this r0p1 G72, `lodAverage` not honoured (#492) | yes |
 | `render_draw`, `render_draw_indexed` | implemented, one instance (instancing refuses). Indexed: shared or managed index buffers (read on the CPU) | yes, 100-130 a heavy frame |
 | `render_set_raster` | implemented. Lines fill refuses | likely (CA sets cull none) |
 | `render_set_blend_color` | refuses | rarely |
@@ -263,7 +262,8 @@ frontend's methods). It is inferred, not counted: the pass log does not count ca
 | `texture_new_linear`, aliasable states, `heap_*`, `binary_archive_*` | refuse | heaps: not seen in the pass log |
 | `command_buffer_on_scheduled`, `_wait_scheduled`, `_gpu_time`, `_uses_buffer`, `_uses_texture`, events, shared events (value, set, wait, notify, a command buffer's signal and wait) | implemented. A queue runs its command buffers in commit order (a ticket each), scheduled handlers before completed ones; listeners on a thread of their own; `uses_*` answer 0 once complete, else unknown (the frontend waits) | every frame: the frontend's commit registers a scheduled handler each time (before this, every commit refused) |
 | `blit_*`, `compute_*`, `depth_stencil_*`, `render_set_depth_stencil` `_stencil_reference` `_depth_bias` `_line_width` `_visibility_mode` | refuse | blits: mipmaps of e6-e11's levels are drawn, not generated (as far as GPU-PASSES shows); compute: Settings only |
-| device queries (`device_name`, `_max_buffer_length`, `_linear_bytes_per_row`, `last_error`, ...) | the M0 set implemented, the diagnostic ones refuse | setup |
+| device queries (`device_name`, `_max_buffer_length`, `_linear_bytes_per_row`, `last_error`, ...); `device_answer_selector` / `_answer` (the frontend's installAnswers at device open), `_vendor_name`, `_family_waivers`, `_max_threads_per_threadgroup`, `_work_stats`, `_shader_cache_stats`, `_work_counts_text`, `last_warning`, `take_message` | implemented (#492): the bridge's selector list answered for this G72 (private counts and flags, public queries, families as over the bridge with the rows not met listed by the waivers); an unknown selector fails without refusing. Before #492 the selector list refused at device open, so every native process was marked before its first frame | setup (device open), the status overlay |
+| `device_heap_*_size_and_align` | refuse | heaps |
 
 **The replay** (`mali-metal/tests/test_replay.c`): backboardd's heavy frame from the pass log's metadata (GPU-PASSES §1: the 15
 encoders' targets, sizes, formats, load and store actions, memoryless colours, draw counts, the samplers and the levels e6-e11
