@@ -121,10 +121,12 @@ air_lower_constant_data_to_ubo(nir_shader *nir, struct air_shader_info *info)
 
    nir->info.num_ubos = state.ubo_idx + 1;
    if (info) {
-      if (!info->constant_data || info->constant_data_size != nir->constant_data_size) {
-         info->constant_data = nir->constant_data;
-         info->constant_data_size = nir->constant_data_size;
-      }
+      /* The blob the UBO is read from is nir's as it is now: a pass between air_to_nir and here (Panfrost's
+       * preprocessing, nir_opt_large_constants) may have rewritten it, at the same size or another. Always a copy,
+       * owned where the one air_to_nir made was (else beside nir), so it outlives nir as nir_air.h promises. */
+      void *owner = info->constant_data ? ralloc_parent(info->constant_data) : ralloc_parent(nir);
+      info->constant_data = ralloc_memdup(owner, nir->constant_data, nir->constant_data_size);
+      info->constant_data_size = nir->constant_data_size;
       info->constant_data_ubo = (int)state.ubo_idx;
    }
    return (int)state.ubo_idx;

@@ -116,6 +116,9 @@ main(int argc, char **argv)
    int ubo = air_lower_constant_data_to_ubo(nir, &info);
    assert(ubo == 1);
    assert(info.constant_data_ubo == 1);
+   /* a copy of nir's blob as lowering found it, never nir's own (nir is freed below) */
+   assert(info.constant_data != nir->constant_data);
+   assert(memcmp(info.constant_data, nir->constant_data, info.constant_data_size) == 0);
    assert(nir->info.num_ubos == 2);
    assert(count_intrinsic(nir, nir_intrinsic_load_constant, -1, NULL) == 0);
    bool dyn_off = false;
