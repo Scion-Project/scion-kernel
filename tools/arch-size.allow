@@ -98,7 +98,7 @@ userland/src/hakiosmetal_air.m                            6337
 userland/src/init.c                                       1851  # upstream sync 22 Nov (HakiOS 341c9eaf, 3df45a05; PR open)
 userland/src/inject.c                                     2018
 userland/src/inject_media.c                                1084
-userland/src/inject_sb.c                                  3924  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92; PR open)
+userland/src/inject_sb.c                                  4083  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92) and 9 Dec (229d893: the card clip held)
 userland/src/metal_drv_test.m                             7737
 userland/src/metal_stubdev.m                               877
 userland/src/metalvk/NativeBridgeMetalFrontend.mm         2664
