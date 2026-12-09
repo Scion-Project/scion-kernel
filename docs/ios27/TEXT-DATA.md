@@ -42,6 +42,19 @@ Two rules, either one flags a word of a pure-instruction section as *not provabl
 Exact pointer-authentication opcodes are exempt (a table word is not exactly `RETAB` by accident, and code next to
 vendor-specific instructions the decoder does not know would flood the report).
 
+**Rule E (9 December 2026): proven code.** A word flagged by C or D is taken back out when it lies in the straight run
+that starts at a function start (`LC_FUNCTION_STARTS`) and ends at an unconditional block end (`B`, `BR`, `RET`, `BRK`, ...)
+with every word of the run decodable, and the word after that block end is zero, another function start or the end of
+the section. That is a small leaf function between alignment zeros, which rule C took for a table entry: on 24B156 nine
+`LDADD` leaves (`ADD X8, X8, #8; MOV W9, #1; LDADD X9, X8, [X8]; RET`, a reference-count increment) in GeoServices, CoreML
+and libBNNS stayed untranslated, and the libBNNS one trapped on the M3s up to 9,800 times in 10 s in `audiomxd`, 3 % of
+all the LSE emulation of two 13-hour sessions on 29 November ([AOT-STATUS.md](AOT-STATUS.md)). The SHA-256 constant
+tables (`dyld`, `libMobileGestalt`, `libcorecrypto`), the `libsystem_m` tables and the `AudioCodecs` words rule C was
+made for are not such runs and stay in the map (checked on 24B156 one by one). Because C or D must hold first and the
+run must start at a listed function start, E cannot reach a word in the middle of a long table. **Off until a cache built
+with it has booted on an S9:** set `TEXTDATA_RULE_E=1` for the whole `cache-pipeline.sh` run (the map of step 0b and the
+check of step 8 must use the same rules).
+
 ### Step 0b: the skip map
 
     textdata-guard.py map STOCK/dyld_shared_cache_arm64e --undef undef.txt [--reviewed textdata-reviewed.list] --out skip.npy
