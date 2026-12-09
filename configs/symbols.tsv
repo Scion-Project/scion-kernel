@@ -491,6 +491,7 @@ S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c
 S6SY761_PRI	arg	s6sy761_pri	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_STEPS	arg	s6sy761_steps	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_TRACE	arg	s6sy761_trace	Touch and buttons	k	hakios.s6sy761.c	say the first N finger events, with their time (ms, from the 24 MHz counter), to measure the rate
+SB_BAR	arg	sb_bar	User space	u	inject_sb.c	
 SB_FPS	arg	sb_fps	User space	u	inject_sb.c	
 SBC3S	arg	sbc3s	User space	u	sbca.c	
 SBGL	arg	sbgl	User space	u	sbca.c	load nothing, CoreAnimation keeps its CPU renderer

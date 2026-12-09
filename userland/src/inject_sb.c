@@ -3345,6 +3345,70 @@ brightness_bridge(const char *arguments)
  */
 static double screen_width, screen_height, screen_scale;
 
+/*
+ * Issue #410: the S9 has no notch, and the Split layouts above squeeze the time and the icons into the "ears" of one. To try
+ * a layout without a notch on a phone with no rebuild and no new boot image, a provider can be named instead of the Split
+ * choice, in this order:
+ *   the file /private/var/local/hakios-status-bar (its first line; read at every start of SpringBoard, so a change takes at
+ *   the next one: `killall -9 SpringBoard`), then the boot argument sb_bar=.
+ * Its value: "split" (or nothing, or no file: today's choice, unchanged), "legacy" (the 20-point bar of the phones before
+ * the X: _UIStatusBarVisualProvider_LegacyPhone, else _UIStatusBarVisualProvider_Phone), "pad" (the rounded-corner iPad's,
+ * time at the left and battery at the right: _UIStatusBarVisualProvider_RoundedPad_ForcedCellular, else
+ * _UIStatusBarVisualProvider_Pad_ForcedCellular), or the full name of any _UIStatusBarVisualProvider_ class. A name this
+ * build of UIKit has no class for is said and today's choice stays: never the pink "rdar:45025538" strip from here.
+ * NOT RUN ON A PHONE (9 December 2026). The screen's safe area is not changed: it stays the X's 44 points at the top.
+ */
+#define STATUS_BAR_SWITCH       "/private/var/local/hakios-status-bar"
+
+static const char *
+status_bar_named(void)
+{
+	static const char *const legacy[] = { "_UIStatusBarVisualProvider_LegacyPhone", "_UIStatusBarVisualProvider_Phone", NULL };
+	static const char *const pad[] = { "_UIStatusBarVisualProvider_RoundedPad_ForcedCellular",
+		"_UIStatusBarVisualProvider_Pad_ForcedCellular", NULL };
+	static char asked[128];
+	const char *const *candidates = NULL;
+	const char *one[2] = { asked, NULL };
+	const char *from = STATUS_BAR_SWITCH;
+	int fd = open(STATUS_BAR_SWITCH, O_RDONLY);
+
+	asked[0] = 0;
+	if (fd >= 0) {
+		ssize_t got = read(fd, asked, sizeof(asked) - 1);
+
+		close(fd);
+		asked[got > 0 ? got : 0] = 0;
+	}
+	if (asked[0] == 0) {
+		from = "sb_bar=";
+		(void)scion_boot_arg_copy("sb_bar", asked, sizeof(asked));
+	}
+	asked[strcspn(asked, " \t\r\n")] = 0;
+	if (asked[0] == 0 || strcmp(asked, "split") == 0 || strcmp(asked, "auto") == 0) {
+		return NULL;
+	}
+	if (strcmp(asked, "legacy") == 0) {
+		candidates = legacy;
+	} else if (strcmp(asked, "pad") == 0) {
+		candidates = pad;
+	} else if (strncmp(asked, "_UIStatusBarVisualProvider_", 27) == 0) {
+		candidates = one;
+	} else {
+		say("hakios: SpringBoard: the status bar: '%s' (%s) is not split, legacy, pad or a provider's name: today's choice stays\n",
+		    asked, from);
+		return NULL;
+	}
+	for (unsigned i = 0; candidates[i] != NULL; i++) {
+		if (objc_getClass(candidates[i]) != NULL) {
+			say("hakios: SpringBoard: the status bar: %s asked for (%s): %s\n", asked, from, candidates[i]);
+			return candidates[i];
+		}
+		say("hakios: SpringBoard: the status bar: %s asked for (%s), but UIKit has no %s\n", asked, from, candidates[i]);
+	}
+	say("hakios: SpringBoard: the status bar: no class for %s: today's choice stays\n", asked);
+	return NULL;
+}
+
 static void
 status_bar_provider(void)
 {
@@ -3410,7 +3474,9 @@ status_bar_provider(void)
 	screen_width = width;
 	screen_height = height;
 	screen_scale = scale;
-	if (width != 1125 || height != 2436 || scale != 3) {
+	if ((choice = status_bar_named()) != NULL) {
+		/* (#410: named by the switch above, not measured) */
+	} else if (width != 1125 || height != 2436 || scale != 3) {
 		for (unsigned i = 0; i < sizeof(splits) / sizeof(splits[0]); i++) {
 			double d = width / scale - splits[i].points;
 
