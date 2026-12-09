@@ -84,6 +84,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/run.sh
       - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
         run: sh tools/ios27/metal/panvk-build-id-test.sh
+      - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
+        run: bash tools/ios27/metal2/tests/warm-cache-test.sh
       - name: The backup tool only reads, copies exactly, and proves every copy
         run: python3 tools/backup-partitions-test.py
       - name: Saved var archives use the newest intact slot
