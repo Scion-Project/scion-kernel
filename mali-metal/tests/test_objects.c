@@ -51,8 +51,39 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    CHECK(posix_memalign(&surface, 16384, 256 * 4 * 128) == 0, "surface memory");
    NmbBuffer *sbuf = mmd_buffer_new_no_copy(dev, surface, 256 * 4 * 128, 0);
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 256, .height = 128, .levels = 1, .samples = 1};
-   NmbTexture *target = sbuf ? mmd_texture_new_on_buffer(sbuf, &td, 0, 1024, true) : NULL;
-   CHECK(target, "target on a no-copy buffer: %s", mmd_last_error());
+   NmbTexture *on = sbuf ? mmd_texture_new_on_buffer(sbuf, &td, 0, 1024, true) : NULL;
+   CHECK(on, "a texture on a no-copy buffer: %s", mmd_last_error());
+   mmd_texture_release(on);
+   /* newTextureWithDescriptor:iosurface:plane: as the frontend passes it: the surface's pages and the plane's place */
+   const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = 1024};
+   NmbTexture *target = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+   CHECK(target, "target over an IOSurface: %s", mmd_last_error());
+   const struct NmbSurfacePlane yuv = {.bytes_per_row = 256, .planar = true, .has_ycbcr = true, .pixel_format = 0x34323076};
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &yuv) && strstr(mmd_last_error(), "not supported: plane 0 of a planar"),
+         "a YCbCr plane refused by name: %s", mmd_last_error());
+   const struct NmbSurfacePlane narrow = {.bytes_per_row = 512};
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &narrow), "rows narrower than the texture refused");
+   const struct NmbSurfacePlane past = {.offset = 4096, .bytes_per_row = 1024};
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &past), "a plane past the surface's pages refused");
+
+   /* The table's other uncompressed formats: RGBA16Float (backboardd's memoryless colour 1) and R32Float (colour 2)
+    * round-trip through replace/getBytes at their own sizes; a compressed format is refused by name. */
+   static const uint64_t fmts[2][2] = {{115, 8}, {55, 4}};
+   for (unsigned k = 0; k < 2; k++) {
+      struct NmbTextureDescriptor fd = {.type = 2, .format = fmts[k][0], .width = 7, .height = 3, .levels = 1, .samples = 1};
+      NmbTexture *ft = mmd_texture_new(dev, &fd);
+      uint8_t in[7 * 3 * 8], out[7 * 3 * 8] = {0};
+      for (unsigned i = 0; i < sizeof(in); i++)
+         in[i] = (uint8_t)(i * 37 + k);
+      const uint64_t rg[6] = {0, 0, 0, 7, 3, 1};
+      const uint64_t row = 7 * fmts[k][1];
+      CHECK(ft && mmd_texture_replace(ft, rg, 0, 0, in, row, 0, row * 3) &&
+               mmd_texture_get_bytes(ft, out, row, 0, row * 3, rg, 0, 0) && !memcmp(in, out, row * 3),
+            "format %llu: %s", (unsigned long long)fmts[k][0], mmd_last_error());
+      mmd_texture_release(ft);
+   }
+   struct NmbTextureDescriptor bc = {.type = 2, .format = 130 /* BC1_RGBA */, .width = 8, .height = 8, .levels = 1, .samples = 1};
+   CHECK(!mmd_texture_new(dev, &bc) && strstr(mmd_last_error(), "not supported"), "BC1 refused (compressed: later)");
 
    struct NmbTextureDescriptor tt = {.type = 2, .format = 70, .width = 64, .height = 64, .levels = 1, .samples = 1};
    NmbTexture *tex = mmd_texture_new(dev, &tt);
@@ -102,9 +133,20 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    rpd->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
    NmbRenderPipeline *rp = mmd_render_pipeline_new(dev, rpd);
    CHECK(rp, "pipeline: %s", mmd_last_error());
-   rpd->colors[0].blending = 1;
-   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "not supported"), "blending refused (M2)");
-   rpd->colors[0].blending = 0;
+   /* CoreAnimation's premultiplied over blends in the fixed-function unit; MIN and a blend colour need a blend
+    * shader and are refused by name. */
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf, .blending = 1, .source_rgb = 1,
+                                                .destination_rgb = 5, .source_alpha = 1, .destination_alpha = 5};
+   NmbRenderPipeline *blended = mmd_render_pipeline_new(dev, rpd);
+   CHECK(blended, "premultiplied over: %s", mmd_last_error());
+   mmd_render_pipeline_release(blended);
+   rpd->colors[0].rgb_operation = 3; /* MTLBlendOperationMin */
+   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "not supported") &&
+            strstr(mmd_last_error(), "blend shader"), "MIN refused: %s", mmd_last_error());
+   rpd->colors[0].rgb_operation = 0;
+   rpd->colors[0].destination_rgb = 12; /* MTLBlendFactorOneMinusBlendColor */
+   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "blend shader"), "a blend colour refused");
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
 
    NmbQueue *q = mmd_queue_new(dev);
    NmbCommandBuffer *cb = mmd_command_buffer_new(q);

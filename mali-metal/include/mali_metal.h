@@ -177,6 +177,14 @@ struct mm_pipeline_desc {
    struct mm_vertex_attribute attributes[8];
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
+   /* Colour attachment 0's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
+    * blending off with every channel written). */
+   struct mm_blend_state {
+      bool set;
+      uint32_t equation; /* packed MALI_BLEND_EQUATION, the colour mask included */
+      uint32_t color_mask; /* R 1, G 2, B 4, A 8; 0 turns the target's blend unit off */
+      bool opaque, load_destination, alpha_zero_nop, alpha_one_store;
+   } blend;
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);

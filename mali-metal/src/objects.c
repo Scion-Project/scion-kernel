@@ -240,7 +240,12 @@ mmd_device_max_buffer_length(const NmbDevice *d)
 static uint32_t
 mo_bytes_per_pixel(uint64_t format)
 {
-   return (format == MM_FMT_RGBA8_UNORM || format == MM_FMT_BGRA8_UNORM) ? 4 : 0;
+   struct mmt_pixel_format_info fi;
+   /* the formats mm_pipe_format() takes: uncompressed, one plane, colour, not held as RGBA16F */
+   if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || fi.block_w != 1 ||
+       fi.block_h != 1 || fi.planes != 1 || fi.held_as_rgba16f || fi.depth_stencil)
+      return 0;
+   return fi.bytes_per_block;
 }
 
 uint64_t
@@ -339,7 +344,7 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t)
    if (t->type != 2 /* MTLTextureType2D */ || !mo_bytes_per_pixel(t->format) || t->levels > 1 || t->samples > 1 ||
        (t->depth && t->depth != 1) || t->array_length > 1 || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M0: 2D RGBA8/BGRA8, one level, one sample)",
+                 "(M2: 2D, uncompressed one-plane colour formats, one level, one sample)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -405,6 +410,29 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL);
 }
 
+/* newTextureWithDescriptor:iosurface:plane: -- the frontend imports the surface's pages as a no-copy buffer
+ * (its base rounded down to a page) and passes the plane's place in it. One-plane surfaces only: a plane of a
+ * planar (YCbCr) surface is refused by name. */
+NmbTexture *
+mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const struct NmbSurfacePlane *sp)
+{
+   if (!b || !desc || !sp) {
+      MMD_REFUSE("mali-metal: an IOSurface texture without a buffer, a descriptor or a plane");
+      return NULL;
+   }
+   if (sp->planar || sp->has_ycbcr) {
+      MMD_REFUSE("mali-metal: not supported: plane %llu of a planar IOSurface (pixel format 0x%08x)",
+                 (unsigned long long)sp->plane, sp->pixel_format);
+      return NULL;
+   }
+   if (!sp->bytes_per_row || sp->bytes_per_row < desc->width * mo_bytes_per_pixel(desc->format)) {
+      MMD_REFUSE("mali-metal: an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
+                 (unsigned long long)sp->bytes_per_row, (unsigned long long)desc->width);
+      return NULL;
+   }
+   return mmd_texture_new_on_buffer(b, desc, sp->offset, sp->bytes_per_row, true);
+}
+
 void
 mmd_texture_release(NmbTexture *t)
 {
@@ -432,9 +460,10 @@ static bool
 mo_texture_region(const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
                    uint64_t bytes_per_row, uint64_t length)
 {
-   const uint64_t x = region[0], y = region[1], w = region[3], h = region[4];
+   const uint64_t x = region[0], y = region[1], w = region[3], h = region[4], bpp = mo_bytes_per_pixel(t->desc.format);
    if (level || slice || region[2] || region[5] > 1 || x > t->desc.width || w > t->desc.width - x ||
-       y > t->desc.height || h > t->desc.height - y || bytes_per_row < w * 4 || (h && bytes_per_row * (h - 1) + w * 4 > length)) {
+       y > t->desc.height || h > t->desc.height - y || bytes_per_row < w * bpp ||
+       (h && bytes_per_row * (h - 1) + w * bpp > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
       return false;
    }
@@ -449,9 +478,10 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
    if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
       return false;
    uint8_t *dst = mo_texture_cpu(t);
+   const uint64_t bpp = mo_bytes_per_pixel(t->desc.format);
    for (uint64_t r = 0; r < region[4]; r++)
-      memcpy(dst + (region[1] + r) * t->row_pitch + region[0] * 4, (const uint8_t *)bytes + r * bytes_per_row,
-             region[3] * 4);
+      memcpy(dst + (region[1] + r) * t->row_pitch + region[0] * bpp, (const uint8_t *)bytes + r * bytes_per_row,
+             region[3] * bpp);
    return true;
 }
 
@@ -463,9 +493,10 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
    if (!mo_texture_region(t, region, level, slice, bytes_per_row, length))
       return false;
    const uint8_t *src = mo_texture_cpu(t);
+   const uint64_t bpp = mo_bytes_per_pixel(t->desc.format);
    for (uint64_t r = 0; r < region[4]; r++)
-      memcpy((uint8_t *)bytes + r * bytes_per_row, src + (region[1] + r) * t->row_pitch + region[0] * 4,
-             region[3] * 4);
+      memcpy((uint8_t *)bytes + r * bytes_per_row, src + (region[1] + r) * t->row_pitch + region[0] * bpp,
+             region[3] * bpp);
    return true;
 }
 
@@ -611,10 +642,35 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          return NULL;
       }
    }
-   if (c->blending || (c->write_mask & 0xf) != 0xf || desc->depth_format || desc->stencil_format ||
-       desc->samples > 1 || desc->vertex_linked.function_count || desc->fragment_linked.function_count) {
-      MMD_REFUSE("mali-metal: not supported: this render pipeline (M0: no blending, all channels written, no "
-                 "depth/stencil, one sample, no linked functions)");
+   if (desc->depth_format || desc->stencil_format || desc->samples > 1 || desc->vertex_linked.function_count ||
+       desc->fragment_linked.function_count) {
+      MMD_REFUSE("mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
+                 "functions)");
+      return NULL;
+   }
+   /* Blending through mali-metal/tables: the fixed-function unit's equation, or a refusal where v6 needs a blend
+    * shader (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
+   struct mmt_pixel_format_info fi;
+   struct mmt_blend_result br;
+   if (!mmt_pixel_format((uint32_t)c->format, &fi) || !fi.supported || !fi.render_target) {
+      MMD_REFUSE("mali-metal: not supported: colour format %llu (%s)", (unsigned long long)c->format,
+                 fi.reason ? fi.reason : "not a colour render target");
+      return NULL;
+   }
+   if (c->write_mask > 0xf ||
+       !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
+                            (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
+                            (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
+      MMD_REFUSE("mali-metal: a blend state outside Metal's values (operations %llu/%llu, factors %llu %llu %llu %llu, "
+                 "mask %llu)", (unsigned long long)c->rgb_operation, (unsigned long long)c->alpha_operation,
+                 (unsigned long long)c->source_rgb, (unsigned long long)c->destination_rgb,
+                 (unsigned long long)c->source_alpha, (unsigned long long)c->destination_alpha,
+                 (unsigned long long)c->write_mask);
+      return NULL;
+   }
+   if (br.needs_shader) {
+      MMD_REFUSE("mali-metal: not supported: blending into colour attachment 0 (format %llu) needs a blend shader: %s",
+                 (unsigned long long)c->format, br.reason);
       return NULL;
    }
 
@@ -625,6 +681,9 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
       .fs_air = desc->fragment->air,
       .color_format = c->format,
       .solid_color = {1, 1, 1, 1},
+      .blend = {.set = true, .equation = br.equation_word, .color_mask = br.mali_color_mask, .opaque = br.opaque,
+                .load_destination = br.load_destination, .alpha_zero_nop = br.alpha_zero_nop,
+                .alpha_one_store = br.alpha_one_store},
    };
    NmbRenderPipeline *rp = calloc(1, sizeof(*rp));
    if (!rp) {

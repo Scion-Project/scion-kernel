@@ -12,22 +12,22 @@
 #include <string.h>
 
 #include "mm_private.h"
+#include "mmt_tables.h"
 
 #include "compiler/nir/nir_builder.h"
 #include "lib/pan_shader.h"
 #include "util/u_dynarray.h"
 
+/* A Metal pixel format the encoder takes as a linear image or a colour target: mali-metal/tables' uncompressed,
+ * one-plane colour formats (compressed, planar, depth/stencil and the XR formats held as RGBA16F come later). */
 enum pipe_format
 mm_pipe_format(uint64_t mtl_format)
 {
-   switch (mtl_format) {
-   case MM_FMT_RGBA8_UNORM:
-      return PIPE_FORMAT_R8G8B8A8_UNORM;
-   case MM_FMT_BGRA8_UNORM:
-      return PIPE_FORMAT_B8G8R8A8_UNORM;
-   default:
+   struct mmt_pixel_format_info fi;
+   if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported ||
+       fi.block_w != 1 || fi.block_h != 1 || fi.planes != 1 || fi.held_as_rgba16f || fi.depth_stencil)
       return PIPE_FORMAT_NONE;
-   }
+   return (enum pipe_format)fi.pipe_format;
 }
 
 enum pipe_format
