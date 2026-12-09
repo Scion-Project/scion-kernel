@@ -225,7 +225,7 @@ What it does change:
 
 ### 8.2 The ABI: implemented or refused, and what backboardd calls per frame
 
-53 of the 139 `nmb_*` calls are implemented; the other 86 refuse with `mali-metal: not supported: <name>`. "Per frame" is what
+56 of the 139 `nmb_*` calls are implemented; the other 83 refuse with `mali-metal: not supported: <name>`. "Per frame" is what
 backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the frontend's methods). It is inferred,
 not counted: the pass log does not count calls.
 
@@ -239,9 +239,9 @@ not counted: the pass log does not count calls.
 | `render_draw`, `render_draw_indexed` | implemented, one instance (instancing refuses). Indexed: shared or managed index buffers (read on the CPU) | yes, 100-130 a heavy frame |
 | `render_set_raster` | implemented. Lines fill refuses | likely (CA sets cull none) |
 | `render_set_blend_color` | refuses | rarely |
-| `render_pipeline_new` | implemented: one colour, AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask; MIN/MAX, a blend colour and targets the tile buffer cannot blend refuse: blend shaders) | setup and when a new layer kind appears. CA's premultiplied over is fixed function; **refuses today** as CA's pipelines are specialized |
+| `render_pipeline_new` | implemented: one colour, AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask; MIN/MAX, a blend colour and targets the tile buffer cannot blend refuse: blend shaders) | setup and when a new layer kind appears. CA's premultiplied over is fixed function |
 | `function_new` | implemented | setup |
-| `function_new_specialized`, `function_new_with_descriptor`, `render_pipeline_new_with_options` | refuse (no function constants yet) | setup, for every CA pipeline |
+| `function_new_specialized`, `function_new_with_descriptor`, `render_pipeline_new_with_options` | implemented: values by index or name through `air_to_nir_specialized` (#481), the cache keyed by `air_function_constants_hash`; a missing required constant or a wrong type refuses; options other than compile-to-binary, and failing on a binary-archive miss, refuse. A function's constant data (#482) is one more uniform buffer, kept with the binary in the cache | setup, for every CA pipeline |
 | `texture_new_iosurface` | implemented for one-plane surfaces (the frontend's import of the surface's pages, the plane's offset and row); a plane of a YCbCr surface refuses | yes: the drawable (e5, e12, e14), a new one as the swap chain turns |
 | `texture_new`, `_new_on_buffer`, `_replace`, `_get_bytes`, `_describe`, `_release`; `buffer_*` (new, no-copy, contents, length, GPU address, release) | implemented: 2D, one level, every uncompressed one-plane colour format of `mali-metal/tables` (compressed, depth/stencil, the XR formats refuse) | private targets of e0-e13 at setup, buffers of vertices and constants |
 | `texture_new_view`, `texture_new_linear`, purgeable and aliasable states, `heap_*`, `binary_archive_*` | refuse | heaps and views: likely for CA's transient targets (not measured) |

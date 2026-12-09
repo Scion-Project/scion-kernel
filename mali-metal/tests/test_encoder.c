@@ -16,6 +16,7 @@
 
 #include "mm_private.h"
 #include "mm_test.h"
+#include "mm_tri_air.h"
 #include "mmt_tables.h"
 #include "genxml/decode.h"
 #include "pan_samples.h"
@@ -633,10 +634,102 @@ test_blended_draw(void)
    fixture_finish(&x);
 }
 
+/* Function constants and constant data (M2): mm_fc_fs specialized (swap = false by index, pick = 1 by name) reads its
+ * table at a run-time index, so the table stays constant data: a uniform buffer of its own past the function's, bound
+ * to the table's bytes. A required constant left out, or a value of the wrong type, is refused by name. */
+static void
+test_function_constants(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_air_library *vl = mm_air_library_new(mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   struct mm_air_library *fl = mm_air_library_new(mm_fc_fs_bc, mm_fc_fs_bc_size, true);
+   CHECK(vl && fl, "AIR libraries: %s", mm_last_error());
+   struct mm_air_function *vs = vl ? mm_air_function_new(vl, "mm_tri_vs") : NULL;
+   struct mm_function_constant fc[2] = {{.index = 0, .type = 53 /* MTLDataTypeBool */}, {.name = "pick", .type = 29}};
+   const int32_t one = 1;
+   memcpy(fc[1].bytes, &one, 4);
+   struct mm_air_function *fs = fl ? mm_air_function_specialize(fl, "mm_fc_fs", fc, 2) : NULL;
+   CHECK(vs && fs && mm_air_function_constant_count(fs) == 2, "specialized: %s", mm_last_error());
+   CHECK(fl && !mm_air_function_specialize(fl, "mm_fc_fs", fc, 1) && strstr(mm_last_error(), "not supported"),
+         "a required constant left out refused: %s", mm_last_error());
+   struct mm_function_constant wrong[2] = {fc[0], fc[1]};
+   wrong[1].type = 3; /* MTLDataTypeFloat for an int */
+   CHECK(fl && !mm_air_function_specialize(fl, "mm_fc_fs", wrong, 2), "a value of the wrong type refused");
+   if (!vs || !fs)
+      goto out;
+
+   struct mm_pipeline_desc pdesc = {
+      .vs_air = vs, .fs_air = fs, .color_format = MM_FMT_BGRA8_UNORM,
+      .attribute_count = 2, .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+   CHECK(pipe, "specialized pipeline: %s", mm_last_error());
+   if (!pipe)
+      goto out;
+   struct mm_pass_desc pd = {.color = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE};
+   struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+   const int32_t k = 0;
+   struct mm_draw d = {
+      .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+      .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+      .textures = {x.texture}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
+   };
+   d.buffers[1][0] = (struct mm_buffer_binding){.cpu = &k, .size = 4};
+   uint64_t vtc = 0, frag = 0;
+   CHECK(pass && mm_pass_draw(pass, &d) && mm_pass_end(pass, &vtc, &frag), "draw: %s", mm_last_error());
+   char *text = NULL;
+   CHECK(vtc && mm_test_decode(x.f, vtc, &text), "pandecode of the specialized draw:\n%s", text);
+   mm_test_dump("specialized vertex/tiler", text);
+   free(text);
+   /* the tiler job's uniform buffers: 0 the setBytes, then the table */
+   static const float lut[16] = {0, 0, 0, 0, 1, 1, 1, 1, 0.5f, 0.5f, 0.5f, 0.5f, 2, 2, 2, 2};
+   void *v = vtc ? mm_fake_gpu_cpu(x.f, vtc, pan_size(COMPUTE_JOB)) : NULL;
+   bool table = false, bytes = false;
+   unsigned n = pipe->fs.info.ubo_count;
+   if (v) {
+      pan_section_unpack(v, COMPUTE_JOB, HEADER, h);
+      void *t = mm_fake_gpu_cpu(x.f, h.next, pan_size(TILER_JOB));
+      pan_section_unpack(t, TILER_JOB, DRAW, td);
+      const struct mali_uniform_buffer_packed *u =
+         td.uniform_buffers ? mm_fake_gpu_cpu(x.f, td.uniform_buffers, n * pan_size(UNIFORM_BUFFER)) : NULL;
+      for (unsigned i = 0; u && i < n; i++) {
+         pan_unpack(&u[i], UNIFORM_BUFFER, ub);
+         const void *data = mm_fake_gpu_cpu(x.f, ub.pointer, ub.entries * 16);
+         if ((int)i == pipe->fs.const_ubo)
+            table = data && ub.entries == 4 && !memcmp(data, lut, sizeof(lut));
+         if (i == 0)
+            bytes = data && ub.entries == 1 && !memcmp(data, &k, 4);
+      }
+   }
+   CHECK(pipe->fs.const_ubo >= 1 && pipe->fs.const_size == sizeof(lut) && table && bytes,
+         "constant data: uniform buffer %d of %u, %u bytes, table %s, setBytes %s", pipe->fs.const_ubo, n,
+         pipe->fs.const_size, table ? "bound" : "WRONG", bytes ? "bound" : "WRONG");
+   /* the twin: the same specialization twice is one cache key (no second compile when a cache is set) and a different
+    * value is another pipeline that still compiles */
+   fc[1].bytes[0] = 2;
+   struct mm_air_function *fs2 = mm_air_function_specialize(fl, "mm_fc_fs", fc, 2);
+   pdesc.fs_air = fs2;
+   struct mm_pipeline *pipe2 = fs2 ? mm_pipeline_new(x.dev, &pdesc) : NULL;
+   CHECK(pipe2, "pick = 2: %s", mm_last_error());
+   mm_pipeline_destroy(pipe2);
+   mm_air_function_destroy(fs2);
+   mm_pass_destroy(pass);
+   mm_pipeline_destroy(pipe);
+out:
+   mm_air_function_destroy(vs);
+   mm_air_function_destroy(fs);
+   mm_air_library_destroy(vl);
+   mm_air_library_destroy(fl);
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
    test_clear();
    test_textured_draw();
    test_blended_draw();
+   test_function_constants();
 }

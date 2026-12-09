@@ -145,6 +145,7 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
    }
 
    memset(out, 0, sizeof(*out));
+   out->const_ubo = -1;
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
 
    struct pan_compile_inputs inputs = {

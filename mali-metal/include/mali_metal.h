@@ -163,6 +163,19 @@ void mm_air_library_destroy(struct mm_air_library *);
 unsigned mm_air_library_count(const struct mm_air_library *);
 const char *mm_air_library_name(const struct mm_air_library *, unsigned index);
 struct mm_air_function *mm_air_function_new(const struct mm_air_library *, const char *name);
+/* A function specialized with Metal's function constant values (newFunctionWithName:constantValues:error:): by name,
+ * or by [[function_constant(index)]] when name is NULL; type is MTLDataType, bytes the value, little-endian. A
+ * required constant left unset or a type that does not match is refused. */
+struct mm_function_constant {
+   uint32_t index;
+   const char *name;
+   uint32_t type;
+   uint8_t bytes[32];
+};
+struct mm_air_function *mm_air_function_specialize(const struct mm_air_library *, const char *name,
+                                                   const struct mm_function_constant *, unsigned count);
+/* How many function constants the function declares (the tests). */
+unsigned mm_air_function_constant_count(const struct mm_air_function *);
 void mm_air_function_destroy(struct mm_air_function *);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
 /* Where compiled shaders are kept: DIR/mali-metal (nmb_device_open's cache directory); NULL or "": nowhere. */

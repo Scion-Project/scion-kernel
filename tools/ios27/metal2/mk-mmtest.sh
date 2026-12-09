@@ -75,7 +75,7 @@ for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/object
 done
 # The AIR front end (tools/mesa/air: its meson.build's libair list; the bundle's Mesa build does not have it), with
 # Mesa's own warning set rather than -Werror.
-for f in air_bitcode air_layout air_metallib air_module air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
+for f in air_bitcode air_fc air_layout air_metallib air_module air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
 	# shellcheck disable=SC2086
 	compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option -I$AIR $MESA_CFLAGS
 done
