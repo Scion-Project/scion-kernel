@@ -43,7 +43,7 @@ tiles; the counters' cost is per tile):
 
 (b) is not something iOS can be asked for (UIKit's scale is an integer; iPhones only use 2 and 3). (c) saves nothing that
 counts: the cost is in the two passes over the whole drawable, not in the offscreen ones. **(a) at 375 points is the one
-honest option**, and it needs no new kernel code. This branch's `make-boot-image.sh --canvas 375pt` makes the image and sets
+honest option**, and it needs no new kernel code. `make-boot-image.sh --canvas 375pt` (scion-kernel #467) makes the image and sets
 the default line's `sweetfb_lw=750 sweetfb_lh=1542`.
 
 The status bar is the one open risk. UIKit picks a notched status bar by the screen's exact pixel width, and the iPhone 11
@@ -182,10 +182,10 @@ been tied to an open/close yet (the D3 windows are flicks). It is the first capt
 
 | Switch | Where | PR | Expected | Visual cost |
 |---|---|---|---|---|
-| `--canvas 375pt` | `tools/ios27/s9/make-boot-image.sh` | scion-kernel (perf/canvas-375pt-1209) | -18 % fragment work: -3.2 ms in the long passes, -4 ms a frame | larger, softer UI (section 1) |
-| `SCION_REDUCE_TRANSPARENCY=1`, `SCION_REDUCE_MOTION=1`, `SCION_CA_DEEP=0`, `SCION_STATUSBAR_PROVIDER` | `tools/ios27/fullroot/steps.d/edit-prefs.py` | scion-kernel (perf/effects-prefs-1209) | RT -3 to -4 ms (G); RM fewer heavy frames; deep: transitions | Apple's own reduced look |
-| `sweetfb_rate=30` | fork `SweetFramebuffer.cpp` | xnu (perf/fb-rate30-1209) | an even 33.3 ms cadence | 30 a second everywhere |
-| `stargpu_mv=N` | fork `starlte_gpu.c` | xnu (perf/gpu-vdd-1209) | -33 % GPU dynamic power, no 85 C clock step | none |
+| `--canvas 375pt` | `tools/ios27/s9/make-boot-image.sh` | [scion-kernel #467](https://github.com/Scion-Project/scion-kernel/pull/467) | -18 % fragment work: -3.2 ms in the long passes, -4 ms a frame | larger, softer UI (section 1) |
+| `SCION_REDUCE_TRANSPARENCY=1`, `SCION_REDUCE_MOTION=1`, `SCION_CA_DEEP=0`, `SCION_STATUSBAR_PROVIDER` | `tools/ios27/fullroot/steps.d/edit-prefs.py` | [scion-kernel #468](https://github.com/Scion-Project/scion-kernel/pull/468) | RT -3 to -4 ms (G); RM fewer heavy frames; deep: transitions | Apple's own reduced look |
+| `sweetfb_rate=30` | fork `SweetFramebuffer.cpp` | [xnu #81](https://github.com/Scion-Project/xnu/pull/81) | an even 33.3 ms cadence | 30 a second everywhere |
+| `stargpu_mv=N` | fork `starlte_gpu.c` | [xnu #82](https://github.com/Scion-Project/xnu/pull/82) | -33 % GPU dynamic power, no 85 C clock step | none |
 | `sweetfb_dpp=1`, `sweetfb_nowait=1` | fork, already built | (existing) | -0.9 ms present, no tearing; no sleeping tick | none |
 | `gov_boost_big=1794000 gov_frame_big=1794000` | existing arguments | - | the encode, once the GPU is not the limit | heat |
 
