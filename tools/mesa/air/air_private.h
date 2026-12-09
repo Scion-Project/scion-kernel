@@ -132,6 +132,15 @@ struct air_argbuf {
    struct air_argbuf_member *members;
 };
 
+struct air_fc_resolved {
+   const char *name;
+   uint32_t index;
+   uint32_t type;       /* MTLDataType */
+   bool required;
+   bool supplied;
+   uint8_t bytes[32];
+};
+
 struct air_ctx {
    void *mem_ctx;
    const struct air_module *m;
@@ -267,6 +276,10 @@ struct air_ctx {
    /* module-scope variables, by their air_global */
    struct hash_table *globals;
 
+   /* resolved function constants (air_fc.c) */
+   struct air_fc_resolved *fc_resolved;
+   unsigned num_fc_resolved;
+
    char error[256];
 };
 
@@ -307,6 +320,12 @@ nir_def *air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_ty
                       unsigned align);
 bool air_store_ptr(struct air_ctx *c, struct air_ptr ptr, nir_def *value, unsigned align);
 struct air_ptr air_ptr_add(struct air_ctx *c, struct air_ptr ptr, nir_def *bytes);
+
+/* air_fc.c: function constant resolution, lookup, and folding */
+bool air_fc_resolve(struct air_ctx *c);
+bool air_fc_is_defined(const struct air_ctx *c, unsigned index);
+nir_def *air_fc_load(struct air_ctx *c, struct air_ptr ptr, unsigned comps,
+                     unsigned bits, bool as_bool);
 
 /* air.* and llvm.* calls; the result is set on the instruction by the callee */
 bool air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *name);

@@ -516,9 +516,33 @@ unsigned air_stitch_functions_of(void *mem_ctx, const struct air_stitch_graph *g
                                  struct air_stitch_function **out,
                                  char *error, size_t esize);
 
+struct air_function_constant_value {
+   uint32_t index;        /* [[function_constant(N)]] index, used when name == NULL */
+   const char *name;      /* or NULL: match by index */
+   uint32_t type;         /* MTLDataType (bool 53..56, char 45..48, uchar 49..52,
+                             short 37..40, ushort 41..44, int 29..32, uint 33..36,
+                             long 81..84, ulong 85..88, half 16..19, bfloat 121..124,
+                             float 3..6) */
+   uint8_t bytes[32];     /* little-endian packed value (up to 4x64-bit) */
+};
+
+struct air_function_constant_info {
+   const char *name;
+   uint32_t index;
+   uint32_t type;         /* MTLDataType (0 if unknown) */
+   bool required;
+};
+
 struct air_to_nir_options {
    const struct air_constant_value *constants;
    unsigned num_constants;
+
+   /* Typed specialisation values (Metal MTLFunctionConstantValues). When
+    * require_function_constants is set (e.g. via air_to_nir_specialized),
+    * unset required constants fail with an error and dead branches are folded. */
+   const struct air_function_constant_value *fc_values;
+   unsigned num_fc_values;
+   bool require_function_constants;
 
    /* Translate an air.visible library function by generating an entry point
     * that calls it: argument i read from device buffer 0 at byte 16*i, the
@@ -586,6 +610,36 @@ nir_shader *air_to_nir(void *mem_ctx, const void *bitcode, size_t size,
  */
 unsigned air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
                                        struct air_constant_value **out);
+
+/* Full reflection info for the function constants a module declares (name,
+ * [[function_constant(N)]] index, MTLDataType, required). Returns how many
+ * there are, or 0 on empty/error (setting *error when non-NULL on error). */
+unsigned air_module_function_constant_info(void *mem_ctx, const void *bitcode, size_t size,
+                                           struct air_function_constant_info **out,
+                                           const char **error);
+
+/* Specialise an AIR module with MTLFunctionConstantValues, folding constants
+ * and pruning dead branches. Unset optional constants default to zero with
+ * is_function_constant_defined == false; unset required constants or type
+ * mismatches fail with NULL and *error set. */
+nir_shader *air_to_nir_specialized(void *mem_ctx, const void *bitcode, size_t size,
+                                   const char *entry_point,
+                                   const struct air_to_nir_options *options,
+                                   const nir_shader_compiler_options *nir_options,
+                                   struct air_shader_info *info,
+                                   const struct air_function_constant_value *values,
+                                   unsigned count,
+                                   const char **error);
+
+/* Stable 32-byte BLAKE3 content hash of (bitcode, function, values) for
+ * pipeline cache keys. Fails with *error on invalid bitcode, missing required
+ * constants, or type mismatch. */
+bool air_function_constants_hash(void *mem_ctx, const void *bitcode, size_t size,
+                                 const char *entry_point,
+                                 const struct air_function_constant_value *values,
+                                 unsigned count,
+                                 uint8_t out_hash[32],
+                                 const char **error);
 
 /* What the module is, without translating it: the stage from its metadata
  * (MESA_SHADER_NONE for visible functions, -1 when unknown) and the air.*
