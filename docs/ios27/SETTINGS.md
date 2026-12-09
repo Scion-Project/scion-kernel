@@ -75,6 +75,17 @@ About** (the tap that aborts it), Bluetooth, a home swipe and Settings again; ex
 in the order above (the database file, which only `medialibraryd` or a writer makes) is the one to look at, and putting
 `com.apple.medialibraryd` back (`edit-launchd.py --keep`) is the next test.
 
+## 9 December 2026: the same abort on a root built before the fix
+
+Phone 1, BOOT L1 (scion-kernel c71c9d15), a fresh `root-24B156.img` built on 17 Nov from fa6bdda and grown by #437 to 55.7 GB:
+General > About aborted Settings twice (17:05:53, 17:06:35), the same ten frames, frames 7-9 in MusicLibrary (unslid
+`0x1d1c091b4`, `0x1d1c11800`, `0x1d1c11a14`, read against that root's own cache). That root predates `45-media-library.sh`
+(999206c4, 18 Nov) and the medialibraryd keep (19f1b9ba, 18 Nov): read-only, it has no `iTunes_Control` and
+`com.apple.medialibraryd` sits in `launchd-disabled.plist`; the owner's root (About opens) has both. The grown size and the
+injected `s.dylib` (17 Nov vs 24 Nov) are not the cause. `check-root.sh` now fails such a root (both were soft before). Fix for a
+root of that age: rebuild it from current main, or run `45-media-library.sh` and `edit-launchd.py --keep com.apple.medialibraryd`
+on its mounted image.
+
 ## Also seen on 24B156, separate
 
 - About 30 to 70 app-extension aborts a boot (SettingsImportExtension, the Spotlight index extensions of Music, TV, Books,
