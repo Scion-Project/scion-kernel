@@ -75,7 +75,7 @@ tools/mesa/air/air_intrinsics.c                           2758  # +42: the Mesa 
 tools/mesa/air/air_metal.c                                7072
 tools/mesa/air/air_metal.h                                1313
 tools/mesa/air/air_metal_test.c                           6765
-tools/mesa/air/air_module.c                               2058  # +53: bounds/overflow/alignment checks against malformed bitcode
+tools/mesa/air/air_module.c                               2060  # +53: bounds/overflow/alignment checks against malformed bitcode; +2: MODULE_CODE_GUIDLIST
 tools/mesa/air/air_print.c                                 912
 tools/mesa/air/air_run.c                                  2685
 tools/mesa/air/air_to_nir.c                               6793  # +19: the Mesa 26.2.6 port (#474); +9: a fragment input links by the name after air.fragment_input; +12: reader/CFG/vector bounds checks
