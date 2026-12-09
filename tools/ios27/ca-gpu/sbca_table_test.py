@@ -93,6 +93,8 @@ def made_up_cache(d, t, functions, break_=None):
 
     ptr(v['QC_RENDERER_SLOT'], v['QC_ACCEL_RENDERER'] + (4 if break_ == 'slot' else 0), auth=True)
     ptr(v['QC_GLES_CONTEXT_VTABLE'] + v['QC_FUNCTION_SUPPORTED_AT'], v['QC_FUNCTION_SUPPORTED'], auth=True)
+    if 'QC_METAL_WARMUP_SLOT' in v:
+        ptr(v['QC_METAL_WARMUP_SLOT'], v['QC_METAL_WARMUP_SHADERS'] + (4 if break_ == 'warmup' else 0), auth=True)
     word(v['QC_PUSH_SURFACE_FOUND_BR'], v['PUSH_SURFACE_CBNZ'])
     for i, w in enumerate(v['FRAMEBUFFER_FORMAT_WAS']):
         word(v['QC_FRAMEBUFFER_PIXEL_FORMAT'] + 4 * i, w)
@@ -182,6 +184,12 @@ def main():
                 res = T.verify(t, T.Cache(path), None, functions)
                 check(any(s == 'FAIL' and needle in w for s, w in res), '%s: a cache with a wrong %s fails (%s)' %
                       (b, what, needle))
+        if 'QC_METAL_WARMUP_SLOT' in t:
+            with tempfile.TemporaryDirectory() as d:
+                path, _ = made_up_cache(d, t, functions, break_='warmup')
+                res = T.verify(t, T.Cache(path), None, functions)
+                check(any(s == 'FAIL' and 'QC_METAL_WARMUP_SLOT holds' in w for s, w in res),
+                      '%s: a cache with a wrong warm-up entry fails (QC_METAL_WARMUP_SLOT holds)' % b)
     # anchors against a symbol list: a wrong symbol address is a FAIL, a missing list leaves them unverified
     t = tables.get('24B156')
     if t:

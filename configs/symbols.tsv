@@ -500,6 +500,7 @@ SBC3S	arg	sbc3s	User space	u	sbca.c
 SBGL	arg	sbgl	User space	u	sbca.c	load nothing, CoreAnimation keeps its CPU renderer
 SBPROF	arg	sbprof	User space	u	sbca.c	off. sbprof=NAME[,NAME...] (a process name each): on in those processes only, whatever else the line
 SBSHOT	arg	sbshot	User space	u	sbca.c	
+SBWARM	arg	sbwarm	User space	u	sbca_warmup.h	CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
 SCCAM_ADDR	arg	sccam.addr	Cameras	k	hakios.camera.c,hakios.sccam_torch.c	the app's camera (above), whatever cam= says
 SCCAM_H	arg	sccam.h	Cameras	k	hakios.camera.c	
 SCCAM_SIZE	arg	sccam.size	Cameras	k	hakios.camera.c	

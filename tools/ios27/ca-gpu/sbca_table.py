@@ -44,6 +44,10 @@ EMIT = ADDRESSES + ['QC_FUNCTION_SUPPORTED_AT', 'QC_FUNCTION_SUPPORTED', 'QC_TEX
                     'CONTEXT_SET_COMPRESSION', 'QC_EDR_CLIENT']
 # Names only the checks use: where the number was seen, and the words sbca.c checks itself before it patches.
 EVIDENCE = ['QC_CARENDERER_INIT_EAGL', 'QC_PUSH_SURFACE', 'QC_TEXTURE_FUNCTION_CODES', 'EDR_CLIENT_WAS']
+# Names a build's table may carry or not: emitted when present, and sbca.c builds the feature only where they are defined.
+# QC_METAL_WARMUP_SLOT: CA::OGL::MetalContext's virtual-table entry for warmup_shaders(bool), which must hold
+# QC_METAL_WARMUP_SHADERS (sbca_warmup.h, sbwarm=1).
+OPTIONAL = ['QC_METAL_WARMUP_SLOT', 'QC_METAL_WARMUP_SHADERS']
 WORDS = {'FRAMEBUFFER_FORMAT_WAS': 3, 'EDR_CLIENT_WAS': 2}
 FUNCTION_C3S = 20            # sbca.c: the texture function whose shader slot it fills (empty in QuartzCore)
 WINDOW = 0x200               # bytes of a function the instruction patterns are looked for in
@@ -68,7 +72,7 @@ def parse(path):
         if len(f) < 3:
             raise TableError('%s:%d: want NAME VALUE ANCHOR [evidence]' % (path, n))
         name, value, anchor = f[0], f[1], f[2]
-        if name not in EMIT and name not in EVIDENCE:
+        if name not in EMIT and name not in EVIDENCE and name not in OPTIONAL:
             raise TableError('%s:%d: unknown name %s' % (path, n, name))
         if name in out:
             raise TableError('%s:%d: %s twice' % (path, n, name))
@@ -123,6 +127,9 @@ def header(build, t):
     L.append('#define %-24s (*(void **)((d) + 0x%x))' % ('DISPLAY_RENDERER(d)', v['DISPLAY_RENDERER_AT']))
     L.append('#define %-24s 0x%x' % ('CONTEXT_SET_COMPRESSION', v['CONTEXT_SET_COMPRESSION']))
     L.append('#define %-24s 0x%xUL' % ('QC_EDR_CLIENT', v['QC_EDR_CLIENT']))
+    for k in OPTIONAL:
+        if k in v:
+            L.append('#define %-24s 0x%xUL' % (k, v[k]))
     return '\n'.join(L) + '\n'
 
 
@@ -287,6 +294,12 @@ def verify(t, cache, syms=None, functions=None):
     p = cache.pointer(v['QC_GLES_CONTEXT_VTABLE'] + v['QC_FUNCTION_SUPPORTED_AT'])
     say(p == v['QC_FUNCTION_SUPPORTED'], 'QC_GLES_CONTEXT_VTABLE + QC_FUNCTION_SUPPORTED_AT holds %s (want %#x)' %
         (hex(p) if p else p, v['QC_FUNCTION_SUPPORTED']))
+    if ('QC_METAL_WARMUP_SLOT' in v) != ('QC_METAL_WARMUP_SHADERS' in v):
+        say(False, 'QC_METAL_WARMUP_SLOT and QC_METAL_WARMUP_SHADERS come together')
+    elif 'QC_METAL_WARMUP_SLOT' in v:
+        p = cache.pointer(v['QC_METAL_WARMUP_SLOT'])
+        say(p == v['QC_METAL_WARMUP_SHADERS'], 'QC_METAL_WARMUP_SLOT holds %s (want QC_METAL_WARMUP_SHADERS %#x)' %
+            (hex(p) if p else p, v['QC_METAL_WARMUP_SHADERS']))
     # the instruction words sbca checks before it patches
     w = cache.word(v['QC_PUSH_SURFACE_FOUND_BR'])
     say(w == v['PUSH_SURFACE_CBNZ'], 'QC_PUSH_SURFACE_FOUND_BR: %s (want PUSH_SURFACE_CBNZ %08x)' %

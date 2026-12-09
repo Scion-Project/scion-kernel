@@ -2284,6 +2284,9 @@ CONFIG_MODEM_AGAIN=y
 # read by sbca.c (user space)
 # CONFIG_SBSHOT is not set
 
+# CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
+# CONFIG_SBWARM is not set
+
 # read by hakios.vgpu3d_xnu.c (kernel)
 # CONFIG_SCGPU_ADDR is not set
 

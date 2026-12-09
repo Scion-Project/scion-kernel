@@ -30,3 +30,5 @@ static const uint32_t framebuffer_format_bgra[3] = { 0x528a4820u, 0x72a848e0u, 0
 #define DISPLAY_RENDERER(d)      (*(void **)((d) + 0x158))
 #define CONTEXT_SET_COMPRESSION  0xf0
 #define QC_EDR_CLIENT            0x18467d73cUL
+#define QC_METAL_WARMUP_SLOT     0x1e224e010UL
+#define QC_METAL_WARMUP_SHADERS  0x1845d5db8UL

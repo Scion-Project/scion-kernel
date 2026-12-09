@@ -27,6 +27,10 @@ Where this tree comes from:
   From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `229d893` (vcvkk), ported under its author's
   name in userland/src/inject_sb.c and rwtouch.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
   sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
+  From 9 December 2026: `236d342` (vcvkk), in part, in userland/src/sbca_warmup.h (CoreAnimation's shader warm-up off
+  backboardd's main thread, sbwarm=1): its cause, its two QuartzCore addresses and its approach, written anew for sbca.c's
+  virtual-table replacement on the iOS 27 root. Treated as upstream's userland/ lines are: Apple Public Source License 2.0
+  (LICENSE.APSL), as `common`'s NOTICE.md sets, so that file is APSL 2.0.
 
 In the repository:
 
