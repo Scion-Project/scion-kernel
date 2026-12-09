@@ -115,6 +115,7 @@ big cores 56-61 C. Open/close is the worst phase: 43 % of its frames take 3 refr
 | xnu PR 79 (StarbiteMali createBO without the client lock) | 29.6 / 31.2 / 21.2 / 28.3; submit max 55 ms (baseline 62-110) | neutral |
 | xnu PR 80 (`sweetfb_dpp=1` with a mailbox flip, no latch wait) | 30.3 / 31.6 / 21.2 / 29.6; 0 flips waited for | fixes dpp's flicks, lands on the baseline |
 | PR 457 (metal2vulkan's containment and guest isolation off), 3 boots | 29.6-30.7 / 30.9-31.2 / 20.1-21.1 / 26.2-29.1 | neutral |
+| metal2vulkan without the software half-denormal path (not a PR yet), 2 boots | 20.9-21.8 / 34.6-35.2 / 22.0-22.2 / 31.6-31.8; flick motion 39-40 fps but 57 gaps >100 ms | Settings faster, pixel-exact; flicks stall |
 | PR 452 `sbpv=512` (PanVK reports `shaderFloat16`) | **31.4 / 37.8 / 23.2 / 32.9** | **faster, not pixel-exact** |
 | PR 452 `sbpv=768` (both), 2 boots | **32.6-33.7 / 36.5-38.2 / 23.1-23.9 / 32.2-33.8** | **faster, not pixel-exact** |
 
