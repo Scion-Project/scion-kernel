@@ -188,3 +188,9 @@ echo "== AIR -> NIR (validated) -> Mali-G72 Bifrost v6 sweep =="
 summary=$(grep '^SWEEP_SUMMARY ' "$WORK/sweep.log")
 ok=$(printf '%s\n' "$summary" | sed -n 's/.*ok=\([0-9]*\).*/\1/p')
 [ "${ok:-0}" -ge 78 ] || { echo "bifrost-check: expected >= 78 compiled shaders, got ${ok:-0}" >&2; exit 1; }
+
+echo "== AIR bitcode & metallib fuzz robustness check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \
+   -o "$WORK/air_fuzz_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_fuzz_test" "$BC_DIR" 2000

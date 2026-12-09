@@ -1253,6 +1253,9 @@ air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char **c
    }
 
    int stage = module_stage(m, NULL);
+   if (error) {
+      *error = stage < 0 ? ralloc_strdup(mem_ctx, "stage: no entry point metadata") : NULL;
+   }
    ralloc_free(ctx);
    return stage;
 }
@@ -1264,8 +1267,9 @@ air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
    void *ctx = ralloc_context(mem_ctx);
    const char *err;
    struct air_module *m = air_module_read(ctx, bitcode, size, &err);
-   *out = NULL;
-   if (!m) {
+   if (out)
+      *out = NULL;
+   if (!m || !out) {
       ralloc_free(ctx);
       return 0;
    }
@@ -3283,6 +3287,8 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       nir_def *i = air_get_ssa(c, in->operands[1]);
       if (!v || !i)
          return false;
+      if (i->num_components != 1)
+         return air_error(c, "instruction: extractelement with vector index"), false;
       /* A BOOLEAN index. `extractelement <2 x i1> %54, i1 %55` is in
        * RenderBox's stroke shaders -- the line's two caps picked by which end
        * of the segment the pixel is nearer -- and `u2u32` is the wrong
@@ -3302,6 +3308,8 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       nir_def *i = air_get_ssa(c, in->operands[2]);
       if (!v || !x || !i)
          return false;
+      if (x->num_components != 1 || i->num_components != 1 || x->bit_size != v->bit_size)
+         return air_error(c, "instruction: mismatched insertelement operands"), false;
       /* AN INDEX DECIDED WHILE THE SHADER RUNS, which NIR has its own lowering
        * for: nir_vector_insert builds `bcsel(i == {0,1,2,3}, scalar, vec)`,
        * one comparison per component, and takes the constant path when the
@@ -3748,9 +3756,11 @@ static unsigned
 reverse_post_order(struct air_ctx *c, const struct air_function *f, unsigned *order)
 {
    unsigned n = f->num_blocks;
-   uint8_t *state = rzalloc_array(c->mem_ctx, uint8_t, MAX2(n, 1)); /* 0 new, 1 open, 2 done */
-   unsigned *stack = rzalloc_array(c->mem_ctx, unsigned, MAX2(n, 1));
-   unsigned *next_succ = rzalloc_array(c->mem_ctx, unsigned, MAX2(n, 1));
+   if (!n || !f->blocks)
+      return 0;
+   uint8_t *state = rzalloc_array(c->mem_ctx, uint8_t, n); /* 0 new, 1 open, 2 done */
+   unsigned *stack = rzalloc_array(c->mem_ctx, unsigned, n);
+   unsigned *next_succ = rzalloc_array(c->mem_ctx, unsigned, n);
    unsigned sp = 0, num_post = 0;
 
    stack[sp++] = 0;
@@ -5400,6 +5410,8 @@ translate_body(struct air_ctx *c)
    /* NIR's first block is the function's first; the rest are made as they
     * are reached, and nir_lower_goto_ifs puts them in order afterwards
     */
+   if (!f->num_blocks || !f->blocks)
+      return air_error(c, "reader: function has no basic blocks"), false;
    _mesa_hash_table_insert(c->blocks, &f->blocks[0], nir_start_block(c->b.impl));
 
    unsigned *order = rzalloc_array(c->mem_ctx, unsigned, MAX2(f->num_blocks, 1));
