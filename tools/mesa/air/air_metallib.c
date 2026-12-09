@@ -37,8 +37,62 @@ rd16(const uint8_t *p)
    return p[0] | p[1] << 8;
 }
 
+static uint32_t
+rd32be(const uint8_t *p)
+{
+   return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+static bool metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_metallib *lib,
+                               const char **error);
+
+/* Whether a function's module is LLVM bitcode (the wrapper 0x0B17C0DE or a bare 'BC' 0xC0DE). */
+static bool
+is_bitcode(const struct air_metallib_function *f)
+{
+   static const uint8_t wrapper[4] = {0xde, 0xc0, 0x17, 0x0b}, bare[4] = {'B', 'C', 0xc0, 0xde};
+   return f->bitcode_size >= 4 &&
+          (!memcmp(f->bitcode, wrapper, 4) || !memcmp(f->bitcode, bare, 4));
+}
+
+/* A universal ("fat") metallib, as the system's libraries since iOS 26 ship: a Mach-O fat header (big-endian
+ * 0xCAFEBABE, 32-bit fat_arch records of cputype, cpusubtype, offset, size, align) over MTLB slices, one of AIR
+ * bitcode and others of a GPU's own binaries. The slice whose functions are bitcode is the one taken. */
 bool
 air_metallib_parse(void *mem_ctx, const void *data, size_t size, struct air_metallib *lib,
+                   const char **error)
+{
+   const uint8_t *b = data;
+   if (size >= 8 && rd32be(b) == 0xcafebabeu) {
+      uint32_t n = rd32be(b + 4);
+      if (n == 0 || n > 16 || 8 + (uint64_t)n * 20 > size) {
+         memset(lib, 0, sizeof(*lib));
+         *error = "fat metallib header runs past the file";
+         return false;
+      }
+      const char *last = "fat metallib without an AIR bitcode slice";
+      for (uint32_t i = 0; i < n; i++) {
+         const uint8_t *a = b + 8 + i * 20;
+         uint64_t off = rd32be(a + 8), len = rd32be(a + 12);
+         const char *e = NULL;
+         if (off + len > size || !metallib_parse_one(mem_ctx, b + off, len, lib, &e)) {
+            last = e ? e : "fat metallib slice runs past the file";
+            continue;
+         }
+         if (lib->num_functions && is_bitcode(&lib->functions[0])) {
+            *error = NULL;
+            return true;
+         }
+      }
+      memset(lib, 0, sizeof(*lib));
+      *error = last;
+      return false;
+   }
+   return metallib_parse_one(mem_ctx, data, size, lib, error);
+}
+
+static bool
+metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_metallib *lib,
                    const char **error)
 {
    const uint8_t *b = data;

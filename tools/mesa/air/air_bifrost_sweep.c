@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,6 +28,25 @@
 
 /* Mali-G72 (Galaxy S9 Exynos 9810): Bifrost arch 6.2, product 1 */
 #define MALI_G72_GPU_ID 0x62010000ull
+
+/* How far the current function got, written by the child before each phase and read by the parent when the child
+ * dies, so a crash is attributed to the phase it happened in (MAP_SHARED, set up before the first fork). */
+enum sweep_phase {
+   PHASE_TRANSLATE,  /* air_to_nir */
+   PHASE_VALIDATE,   /* nir_validate_shader on the front end's output */
+   PHASE_LOWER,      /* air_lower_panfrost_nir + validation */
+   PHASE_COMPILE,    /* pan_preprocess_nir .. pan_shader_compile */
+   PHASE_COUNT,
+};
+static const char *const phase_name[PHASE_COUNT] = {"translate", "validate", "lower", "compile"};
+static volatile int *sweep_phase;
+
+static void
+set_phase(enum sweep_phase p)
+{
+   if (sweep_phase)
+      *sweep_phase = p;
+}
 
 enum sweep_rc {
    SWEEP_OK = 0,
@@ -125,8 +145,10 @@ lower_v6_tex_size(nir_builder *b, nir_instr *instr, void *data)
    if (instr->type != nir_instr_type_tex)
       return false;
 
+   /* Bifrost v6 has no instruction for a texture's size, level count or sample count: a driver passes them as
+    * sysvals (gallium's PAN_SYSVAL_TEXTURE_SIZE). Here each becomes its own push constant. */
    nir_tex_instr *tex = nir_instr_as_tex(instr);
-   if (tex->op != nir_texop_txs)
+   if (tex->op != nir_texop_txs && tex->op != nir_texop_query_levels && tex->op != nir_texop_texture_samples)
       return false;
 
    unsigned *fau_off = data;
@@ -157,6 +179,7 @@ compile_module(const char *name, const void *bc, size_t size,
       pan_get_nir_shader_compiler_options(6, MESA_SHADER_FRAGMENT, false);
 
    struct air_shader_info ainfo;
+   set_phase(PHASE_TRANSLATE);
    nir_shader *nir = air_to_nir(ctx, bc, size, entry, &air_opts, nir_opts,
                                 &ainfo, &err);
    if (!nir) {
@@ -166,6 +189,7 @@ compile_module(const char *name, const void *bc, size_t size,
       return SWEEP_REFUSED;
    }
 
+   set_phase(PHASE_VALIDATE);
    nir_validate_shader(nir, "after air_to_nir");
 
    if (nir->info.stage == MESA_SHADER_NONE) {
@@ -182,6 +206,7 @@ compile_module(const char *name, const void *bc, size_t size,
       nir->info.workgroup_size_variable = false;
    }
 
+   set_phase(PHASE_LOWER);
    air_lower_panfrost_nir(nir);
 
    if (nir->constant_data_size > 0) {
@@ -191,6 +216,8 @@ compile_module(const char *name, const void *bc, size_t size,
    }
 
    nir_validate_shader(nir, "after air_lower_panfrost_nir");
+   if (getenv("AIR_SWEEP_PRINT"))
+      nir_print_shader(nir, stdout);
 
    if (validate_only) {
       printf("VALID %s stage=%s\n", name, mesa_shader_stage_name(nir->info.stage));
@@ -198,6 +225,7 @@ compile_module(const char *name, const void *bc, size_t size,
       return SWEEP_OK;
    }
 
+   set_phase(PHASE_COMPILE);
    struct pan_compile_inputs inputs = {
       .gpu_id = MALI_G72_GPU_ID,
       .no_idvs = true,
@@ -240,25 +268,62 @@ compile_module(const char *name, const void *bc, size_t size,
 
 static int
 run_isolated(const char *name, const void *bc, size_t size,
-             const char *entry, bool validate_only)
+             const char *entry, bool validate_only, int *phase_out)
 {
+   int err[2];
    fflush(NULL);
-   pid_t pid = fork();
-   if (pid < 0)
+   if (getenv("AIR_SWEEP_NOFORK")) /* debugging: one function in this process, its whole stderr shown */
       return compile_module(name, bc, size, entry, validate_only);
+   if (pipe(err) != 0)
+      return compile_module(name, bc, size, entry, validate_only);
+   *sweep_phase = PHASE_TRANSLATE;
+   pid_t pid = fork();
+   if (pid < 0) {
+      close(err[0]);
+      close(err[1]);
+      return compile_module(name, bc, size, entry, validate_only);
+   }
    if (pid == 0) {
+      close(err[0]);
+      dup2(err[1], STDERR_FILENO);
       int r = compile_module(name, bc, size, entry, validate_only);
-      fflush(stdout);
+      fflush(NULL);
       _exit(r);
    }
+   close(err[1]);
+   /* The child's last line on stderr is the assertion or validation message that killed it. */
+   char buf[4096], last[256] = "";
+   size_t have = 0;
+   ssize_t n;
+   while ((n = read(err[0], buf + have, sizeof(buf) - 1 - have)) > 0) {
+      have += (size_t)n;
+      buf[have] = 0;
+      char *nl;
+      while ((nl = strchr(buf, '\n'))) {
+         *nl = 0;
+         if (buf[0])
+            snprintf(last, sizeof(last), "%s", buf);
+         memmove(buf, nl + 1, have - (size_t)(nl + 1 - buf) + 1);
+         have -= (size_t)(nl + 1 - buf);
+      }
+      if (have == sizeof(buf) - 1)
+         have = 0;
+   }
+   if (have && buf[0])
+      snprintf(last, sizeof(last), "%s", buf);
+   close(err[0]);
    int status = 0;
    if (waitpid(pid, &status, 0) < 0)
       return 2;
+   *phase_out = *sweep_phase;
    if (WIFEXITED(status))
       return WEXITSTATUS(status);
    if (WIFSIGNALED(status)) {
-      printf("ASSERT %s signal=%d (%s)\n",
-             name, WTERMSIG(status), strsignal(WTERMSIG(status)));
+      for (char *q = last; *q; q++)
+         if (*q == '"')
+            *q = '\'';
+      printf("ASSERT %s phase=%s signal=%d (%s) msg=\"%s\"\n", name, phase_name[*sweep_phase],
+             WTERMSIG(status), strsignal(WTERMSIG(status)), last);
       return 3;
    }
    return 2;
@@ -266,11 +331,11 @@ run_isolated(const char *name, const void *bc, size_t size,
 
 struct stats {
    unsigned ok, refused, skipped, asserted;
-   uint64_t total_instrs;
+   unsigned died_in[PHASE_COUNT];
 };
 
 static void
-tally(struct stats *st, int rc)
+tally(struct stats *st, int rc, int phase)
 {
    if (rc == SWEEP_OK)
       st->ok++;
@@ -278,8 +343,11 @@ tally(struct stats *st, int rc)
       st->refused++;
    else if (rc == SWEEP_SKIP_LIB)
       st->skipped++;
-   else
+   else {
       st->asserted++;
+      if (phase >= 0 && phase < PHASE_COUNT)
+         st->died_in[phase]++;
+   }
 }
 
 int
@@ -312,6 +380,11 @@ main(int argc, char **argv)
       return 2;
    }
 
+   sweep_phase = mmap(NULL, sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+   if (sweep_phase == MAP_FAILED) {
+      fprintf(stderr, "air_bifrost_sweep: mmap: %s\n", strerror(errno));
+      return 2;
+   }
    glsl_type_singleton_init_or_ref();
    const struct pan_model *m = pan_get_model(MALI_G72_GPU_ID, 0);
    if (!m || pan_arch(MALI_G72_GPU_ID) != 6) {
@@ -330,7 +403,8 @@ main(int argc, char **argv)
          return 2;
       }
 
-      if (size >= 4 && memcmp(raw, "MTLB", 4) == 0) {
+      static const uint8_t fat[4] = {0xca, 0xfe, 0xba, 0xbe};
+      if (size >= 4 && (memcmp(raw, "MTLB", 4) == 0 || memcmp(raw, fat, 4) == 0)) {
          void *mctx = ralloc_context(NULL);
          struct air_metallib ml;
          const char *merr = NULL;
@@ -346,17 +420,29 @@ main(int argc, char **argv)
             if (only_func && (!f->name || strcmp(f->name, only_func) != 0))
                continue;
             const char *fname = f->name ? f->name : "?";
-            tally(&st, run_isolated(fname, f->bitcode, f->bitcode_size, NULL, validate_only));
+            int phase = -1;
+            int rc = run_isolated(fname, f->bitcode, f->bitcode_size, NULL, validate_only, &phase);
+            tally(&st, rc, phase);
          }
          ralloc_free(mctx);
       } else {
-         tally(&st, run_isolated(path, raw, size, only_func, validate_only));
+         int phase = -1;
+         int rc = run_isolated(path, raw, size, only_func, validate_only, &phase);
+         tally(&st, rc, phase);
       }
       free(raw);
    }
 
+   /* translated: air_to_nir gave a shader; validated: it passed nir_validate_shader before and after the panfrost
+    * lowering; compiled: Bifrost code came out. A crash is counted in the phase it happened in. */
+   unsigned total = st.ok + st.refused + st.asserted;
+   unsigned translated = total - st.refused - st.died_in[PHASE_TRANSLATE];
+   unsigned validated = translated - st.died_in[PHASE_VALIDATE] - st.died_in[PHASE_LOWER];
    printf("SWEEP_SUMMARY ok=%u refused=%u skipped_lib=%u asserted=%u gpu=%s\n",
           st.ok, st.refused, st.skipped, st.asserted, m->name);
+   printf("SWEEP_PHASES functions=%u translated=%u validated=%u compiled=%u (died in translate=%u validate=%u "
+          "lower=%u compile=%u)\n", total, translated, validated, st.ok, st.died_in[PHASE_TRANSLATE],
+          st.died_in[PHASE_VALIDATE], st.died_in[PHASE_LOWER], st.died_in[PHASE_COMPILE]);
 
    glsl_type_singleton_decref();
    if (strict && (st.refused > 0 || st.asserted > 0))

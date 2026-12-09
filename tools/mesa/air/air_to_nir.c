@@ -1464,17 +1464,21 @@ io_is_boolean(const struct air_type *t)
    return s->kind == AIR_TYPE_INT && s->bits == 1;
 }
 
+static const struct glsl_type *
+make_io_type(struct air_ctx *c, const struct air_type *t)
+{
+   unsigned comps = air_nir_components(t);
+   unsigned bits = air_nir_bit_size(c, t);
+   if (air_type_is_float(air_type_scalar(t)))
+      return bits == 16 ? glsl_f16vec_type(comps) : glsl_vec_type(comps);
+   return glsl_vector_type(bits == 16 ? GLSL_TYPE_INT16 : GLSL_TYPE_INT, comps);
+}
+
 static nir_variable *
 make_io_var(struct air_ctx *c, nir_variable_mode mode, const struct air_type *t,
             unsigned location, const char *name)
 {
-   const struct glsl_type *gt;
-   unsigned comps = air_nir_components(t);
-   unsigned bits = air_nir_bit_size(c, t);
-   if (air_type_is_float(air_type_scalar(t)))
-      gt = bits == 16 ? glsl_f16vec_type(comps) : glsl_vec_type(comps);
-   else
-      gt = glsl_vector_type(bits == 16 ? GLSL_TYPE_INT16 : GLSL_TYPE_INT, comps);
+   const struct glsl_type *gt = make_io_type(c, t);
 
    nir_variable *var = nir_variable_create(c->nir, mode, gt, name ? name : "io");
    var->data.location = location;
@@ -2631,6 +2635,21 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
       return air_error(c, "interface: an output (%s), declared %s, that arrives as a "
                           "struct of %u members, which this frontend has no varying for",
                        name ? name : "unnamed", tn ? tn : "an aggregate", t->num_members);
+   }
+
+   /* A built-in output declared twice: CoreAnimation's fixed_vert_* functions return two `air.point_size` members
+    * (point_size_per and point_size_lin, both written). Two variables at one location give two driver locations for
+    * one slot, which Panfrost's varying walk refuses (pan_nir_collect_varyings.c) and no back end can lay out. They
+    * share one variable; the return stores the members in order, so the last one written is the value, the
+    * order a store to one register would give. User varyings (VAR*) and render targets never share a location. */
+   if (location < VARYING_SLOT_VAR0 && c->nir->info.stage != MESA_SHADER_FRAGMENT) {
+      for (unsigned i = 0; i < field; i++) {
+         if (c->outputs[i].var && c->outputs[i].location == location &&
+             c->outputs[i].var->type == make_io_type(c, t)) {
+            c->outputs[field] = c->outputs[i];
+            return true;
+         }
+      }
    }
 
    nir_variable *var = make_io_var(c, nir_var_shader_out, t, location, name);
