@@ -25,7 +25,9 @@ PATCHES=$(sed -n '/^PATCHES="/,/"$/p' "$pin" | sed -e 's/^PATCHES="//' -e 's/"$/
 M=$OUT/mesa-26.2.6
 B=$OUT/build
 stamp=$OUT/.pin
-want="$MESA_SHA256 $PATCHES"
+# Scion's AIR front end (tools/mesa/air, MIT) is built as Mesa builds it for the phone: linked in as src/compiler/air
+# and reached by the one meson line of tools/mesa/air-frontend.patch. Part of the stamp, so an older tree is rebuilt.
+want="$MESA_SHA256 $PATCHES air-frontend"
 
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
 	rm -rf "$M" "$B" "$stamp"
@@ -51,6 +53,8 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
 	for p in $PATCHES; do
 		patch -s -p1 -d "$M" < "$here/tools/ios27/mesa-ios/$p.patch" || { echo "mesa-host: patch $p failed"; exit 1; }
 	done
+	patch -s -p1 -d "$M" < "$here/tools/mesa/air-frontend.patch" || { echo "mesa-host: air-frontend.patch failed"; exit 1; }
+	ln -sfn "$here/tools/mesa/air" "$M/src/compiler/air"
 	[ -n "$MESA_TARBALL" ] || rm -f "$T"
 	echo "$want" > "$stamp"
 fi
@@ -65,7 +69,7 @@ if [ ! -f "$B/build.ninja" ]; then
 		-Dshader-cache=disabled -Dlmsensors=disabled >"$OUT/meson.log" 2>&1 || { tail -20 "$OUT/meson.log"; exit 1; }
 fi
 
-LIBS="src/panfrost/lib/libpan-arch-v6.a src/panfrost/lib/libpan-format-v6.a src/panfrost/lib/libpanfrost_lib.a
+LIBS="src/compiler/air/libair.a src/panfrost/lib/libpan-arch-v6.a src/panfrost/lib/libpan-format-v6.a src/panfrost/lib/libpanfrost_lib.a
 src/panfrost/compiler/bifrost/libpanfrost_bifrost.a src/panfrost/compiler/midgard/libpanfrost_midgard.a src/panfrost/compiler/libpanfrost_compiler.a
 src/panfrost/compiler/bifrost/libpanfrost_bifrost_disasm.a src/panfrost/compiler/bifrost/valhall/libpanfrost_valhall_disasm.a
 src/panfrost/compiler/midgard/libpanfrost_midgard_disasm.a
@@ -75,11 +79,11 @@ src/panfrost/genxml/libpandecode-arch-v10.a src/panfrost/genxml/libpandecode-arc
 src/panfrost/genxml/libpandecode-arch-v14.a src/panfrost/model/libpanfrost_model_lib.a src/panfrost/shared/libpanfrost_shared.a
 src/compiler/nir/libnir.a src/compiler/libcompiler.a src/util/libmesa_util.a src/util/blake3/libblake3.a
 src/c11/impl/libmesa_util_c11.a"
-(cd "$B" && ninja $LIBS >"$OUT/ninja.log" 2>&1) || { tail -30 "$OUT/ninja.log"; exit 1; }
+(cd "$B" && ninja $LIBS src/compiler/air/air2nir >"$OUT/ninja.log" 2>&1) || { tail -30 "$OUT/ninja.log"; exit 1; }
 
 # The flags Mesa compiles its own v6 descriptor library with (include paths made absolute), and the archives in link
 # order (the static archives repeated once: pandecode and the descriptor library call into each other).
-python3 - "$B" "$OUT/mali-metal.cflags" <<'EOF'
+python3 - "$B" "$OUT/mali-metal.cflags" "$here/tools/mesa/air" <<'EOF'
 import json, os, shlex, sys
 build, out = sys.argv[1], sys.argv[2]
 for e in json.load(open(os.path.join(build, "compile_commands.json"))):
@@ -96,6 +100,7 @@ for a in args:
     elif a.startswith("-D") and not a.startswith("-DPAN_ARCH"):
         keep.append(a)
 keep.append("-I" + os.path.join(build, "src/panfrost/lib"))
+keep.append("-I" + sys.argv[3])
 open(out, "w").write(" ".join(shlex.quote(k) for k in keep) + "\n")
 EOF
 libs=""

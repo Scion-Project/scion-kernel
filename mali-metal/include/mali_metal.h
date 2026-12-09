@@ -135,8 +135,25 @@ struct mm_vertex_attribute {
    uint32_t buffer;
 };
 
+/* Metal shaders (src/air.c): the functions of a library, a metallib (MTLB, or a universal file with an AIR slice) or
+ * one bare AIR module, through the AIR front end (tools/mesa/air) and Mesa's Bifrost compiler. */
+struct mm_air_library;
+struct mm_air_function;
+struct mm_air_library *mm_air_library_new(const void *bytes, size_t size, bool bare_air);
+void mm_air_library_destroy(struct mm_air_library *);
+unsigned mm_air_library_count(const struct mm_air_library *);
+const char *mm_air_library_name(const struct mm_air_library *, unsigned index);
+struct mm_air_function *mm_air_function_new(const struct mm_air_library *, const char *name);
+void mm_air_function_destroy(struct mm_air_function *);
+uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
+/* Where compiled shaders are kept: DIR/mali-metal (nmb_device_open's cache directory); NULL or "": nowhere. */
+void mm_device_set_cache(struct mm_device *, const char *dir);
+/* What the shader cache did since the device opened (the tests). */
+void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsigned *hits, unsigned *stores);
+
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
+   const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
    uint64_t color_format; /* MTLPixelFormat of colour attachment 0 */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];
@@ -192,8 +209,10 @@ struct NmbDevice;
 struct mm_fake_gpu *mm_objects_fake_gpu(struct NmbDevice *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
-/* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid) until the
- * AIR front end (M0.5) reads metallibs. */
+/* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
+void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
+/* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
+ * written with nir_builder); any other bytes are a metallib or bare AIR (src/air.c). */
 #define MM_BUILTIN_LIBRARY "mali-metal:builtin"
 
 #ifdef __cplusplus

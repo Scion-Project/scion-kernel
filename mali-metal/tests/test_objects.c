@@ -5,11 +5,13 @@
  * render encoder, draw, commit, completion on another thread; the submission decoded by pandecode. Then the
  * refusals the per-process fallback depends on, and the generated table that holds the whole ABI.
  */
+#include <dirent.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "mm_test.h"
+#include "mm_tri_air.h"
 #include "mmd_abi.h"
 
 struct done {
@@ -75,11 +77,19 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    NmbSampler *smp = mmd_sampler_new(dev, &sd);
    CHECK(smp, "sampler: %s", mmd_last_error());
 
-   NmbLibrary *lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
-   CHECK(lib && mmd_library_function_count(lib) == 3, "built-in library: %s", mmd_last_error());
-   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
-   NmbFunction *fs = lib ? mmd_function_new(lib, "mm_fs_textured") : NULL;
-   CHECK(vs && fs && mmd_function_type(vs) == 1 && mmd_function_type(fs) == 2, "functions");
+   NmbLibrary *builtin = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+   CHECK(builtin && mmd_library_function_count(builtin) == 3, "built-in library: %s", mmd_last_error());
+   mmd_library_release(builtin);
+   /* The frame's shaders are Metal's: two bare AIR modules (shaders/mm_tri_*.ll) through the AIR front end. */
+   NmbLibrary *lib = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *lib2 = mmd_library_new(dev, mm_tri_fs_bc, mm_tri_fs_bc_size, true);
+   char fname[32] = "";
+   CHECK(lib && lib2 && mmd_library_function_count(lib) == 1 &&
+            mmd_library_function_name(lib, 0, fname, sizeof(fname)) == 9 && !strcmp(fname, "mm_tri_vs"),
+         "AIR libraries: %s (%s)", mmd_last_error(), fname);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_tri_vs") : NULL;
+   NmbFunction *fs = lib2 ? mmd_function_new(lib2, "mm_tri_fs") : NULL;
+   CHECK(vs && fs && mmd_function_type(vs) == 1 && mmd_function_type(fs) == 2, "functions: %s", mmd_last_error());
    CHECK(lib && !mmd_function_new(lib, "main0"), "an unknown function refused");
 
    struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
@@ -143,7 +153,8 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
          mmd_last_error());
    CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
          "compute refused: %s", mmd_last_error());
-   CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "M0.5"), "metallibs refused (M0.5)");
+   CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",
+         mmd_last_error());
    CHECK(mmd_command_buffer_uses_buffer(cb2, vbo) == -1, "an unknown dependency is -1 (the caller waits)");
    mmd_command_buffer_release(cb2);
    CHECK(!mmd_device_open("libvulkan.so", NULL) && strstr(mmd_last_error(), "not supported"), "an unknown backend");
@@ -157,6 +168,7 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    mmd_function_release(vs);
    mmd_function_release(fs);
    mmd_library_release(lib);
+   mmd_library_release(lib2);
    mmd_sampler_release(smp);
    mmd_texture_release(tex);
    mmd_texture_release(target);
@@ -222,10 +234,88 @@ test_refusal_hook(void)
    mmd_device_release(dev);
 }
 
+/* A pipeline of the frame's two AIR functions on a device with a cache directory; returns whether it was made. */
+static bool
+air_pipeline(const char *cache, unsigned *compiled, unsigned *hits, unsigned *stores)
+{
+   NmbDevice *dev = mmd_device_open("fake", cache);
+   if (!dev)
+      return false;
+   NmbLibrary *lib = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *lib2 = mmd_library_new(dev, mm_tri_fs_bc, mm_tri_fs_bc_size, true);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_tri_vs") : NULL;
+   NmbFunction *fs = lib2 ? mmd_function_new(lib2, "mm_tri_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   mm_objects_shader_stats(dev, compiled, hits, stores);
+   free(rpd);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+   mmd_library_release(lib2);
+   mmd_device_release(dev);
+   return rp != NULL;
+}
+
+/* The disk cache beside the frontend's: written on the first compile, read back (and verified) after, a damaged
+ * entry is a miss that is rewritten, and no temporary file is left behind. */
+static void
+test_air_cache(void)
+{
+   char dir[] = "/tmp/mm-cache-XXXXXX";
+   CHECK(mkdtemp(dir), "a cache directory");
+   unsigned c, h, st;
+   CHECK(air_pipeline(dir, &c, &h, &st) && c == 2 && h == 0 && st == 2, "first run: %u compiled, %u hits, %u stored",
+         c, h, st);
+   CHECK(air_pipeline(dir, &c, &h, &st) && c == 0 && h == 2 && st == 0, "second run: %u compiled, %u hits, %u stored",
+         c, h, st);
+   char sub[64], path[600];
+   snprintf(sub, sizeof(sub), "%s/mali-metal", dir);
+   DIR *d = opendir(sub);
+   unsigned entries = 0, tmp = 0;
+   path[0] = 0;
+   for (struct dirent *e; d && (e = readdir(d));) {
+      if (e->d_name[0] == '.')
+         continue;
+      entries++;
+      tmp += strstr(e->d_name, ".tmp") != NULL;
+      snprintf(path, sizeof(path), "%s/%s", sub, e->d_name);
+   }
+   if (d)
+      closedir(d);
+   CHECK(entries == 2 && tmp == 0, "%u entries, %u temporary files", entries, tmp);
+   /* one byte of one entry's code flipped: that entry is a miss, compiled and stored again */
+   FILE *f = path[0] ? fopen(path, "r+b") : NULL;
+   CHECK(f, "an entry to damage");
+   if (f) {
+      fseek(f, -1, SEEK_END);
+      int byte = fgetc(f);
+      fseek(f, -1, SEEK_END);
+      fputc(byte ^ 0x40, f);
+      fclose(f);
+   }
+   CHECK(air_pipeline(dir, &c, &h, &st) && c == 1 && h == 1 && st == 1,
+         "a damaged entry: %u compiled, %u hits, %u stored", c, h, st);
+   CHECK(air_pipeline(dir, &c, &h, &st) && c == 0 && h == 2, "and rewritten: %u compiled, %u hits", c, h);
+   CHECK(air_pipeline(NULL, &c, &h, &st) && c == 2 && h == 0 && st == 0, "no cache directory: compiled, not stored");
+   char cmd[128];
+   snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+   CHECK(system(cmd) == 0, "cleanup");
+}
+
 void
 mm_test_objects(void)
 {
    mm_test_frame("fake", mm_objects_fake_gpu);
    test_abi_table();
    test_refusal_hook();
+   test_air_cache();
 }

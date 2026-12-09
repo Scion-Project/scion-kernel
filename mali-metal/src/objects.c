@@ -26,8 +26,8 @@
       mm_set_error(__VA_ARGS__);                                                                                \
    } while (0)
 
-/* A library made from these bytes is the built-in one (the host tests' and the M1 phone test's shaders) until
- * the AIR front end (M0.5) takes real metallibs. */
+/* A library made from these bytes is the built-in one (shaders written with nir_builder, src/shaders.c); any other
+ * bytes are a metallib or, with nmb_library_new's air flag, one bare AIR module (src/air.c). */
 static const char mmd_builtin_magic[] = MM_BUILTIN_LIBRARY;
 static const struct {
    const char *name;
@@ -66,12 +66,18 @@ struct NmbSampler {
 
 struct NmbLibrary {
    NmbDevice *device;
+   struct mm_air_library *air; /* NULL: the built-in library */
 };
 
 struct NmbFunction {
    enum mm_builtin_shader kind;
    uint64_t type;
+   struct mm_air_function *air; /* NULL: a built-in function */
 };
+
+/* The call a refusal below this point belongs to (mm_set_refusal_hook), for errors raised in src/air.c and the
+ * encoder; cleared when the call succeeds. */
+#define MMD_CALL() mm_set_call(__func__ + 4)
 
 struct NmbRenderPipeline {
    struct mm_pipeline *p;
@@ -138,7 +144,6 @@ mo_gpu_close(NmbDevice *d)
 NmbDevice *
 mmd_device_open(const char *loader, const char *cache)
 {
-   (void)cache;
    const bool fake = loader && strcmp(loader, "fake") == 0;
    if (!fake && loader && strcmp(loader, "panfrost") != 0 && strcmp(loader, "starbite") != 0) {
       MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (fake, panfrost or starbite)", loader);
@@ -165,6 +170,7 @@ mmd_device_open(const char *loader, const char *cache)
       free(d);
       return NULL;
    }
+   mm_device_set_cache(d->dev, cache);
    return d;
 }
 
@@ -172,6 +178,12 @@ struct mm_fake_gpu *
 mm_objects_fake_gpu(struct NmbDevice *d)
 {
    return d ? d->fake : NULL;
+}
+
+void
+mm_objects_shader_stats(NmbDevice *d, unsigned *compiled, unsigned *hits, unsigned *stores)
+{
+   mm_device_shader_stats(d->dev, compiled, hits, stores);
 }
 
 struct mm_gpu *
@@ -473,30 +485,36 @@ mmd_sampler_release(NmbSampler *s)
 NmbLibrary *
 mmd_library_new(NmbDevice *d, const void *bytes, size_t length, bool air)
 {
-   (void)air;
-   if (!bytes || length != sizeof(mmd_builtin_magic) - 1 || memcmp(bytes, mmd_builtin_magic, length) != 0) {
-      MMD_REFUSE("mali-metal: not supported: metallib/AIR libraries (the AIR -> NIR front end is M0.5)");
-      return NULL;
-   }
    NmbLibrary *l = calloc(1, sizeof(*l));
    if (!l) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
    l->device = d;
+   if (!bytes || length != sizeof(mmd_builtin_magic) - 1 || memcmp(bytes, mmd_builtin_magic, length) != 0) {
+      MMD_CALL();
+      if (!(l->air = mm_air_library_new(bytes, length, air))) {
+         free(l);
+         return NULL;
+      }
+      mm_set_call(NULL);
+   }
    return l;
 }
 
 void
 mmd_library_release(NmbLibrary *l)
 {
+   if (l)
+      mm_air_library_destroy(l->air);
    free(l);
 }
 
 uint32_t
 mmd_library_function_count(const NmbLibrary *l)
 {
-   (void)l;
+   if (l->air)
+      return mm_air_library_count(l->air);
    return sizeof(mmd_builtins) / sizeof(mmd_builtins[0]);
 }
 
@@ -505,7 +523,7 @@ mmd_library_function_name(const NmbLibrary *l, uint32_t index, char *out, size_t
 {
    if (index >= mmd_library_function_count(l))
       return 0;
-   const char *n = mmd_builtins[index].name;
+   const char *n = l->air ? mm_air_library_name(l->air, index) : mmd_builtins[index].name;
    if (out && size) {
       strncpy(out, n, size - 1);
       out[size - 1] = 0;
@@ -516,6 +534,21 @@ mmd_library_function_name(const NmbLibrary *l, uint32_t index, char *out, size_t
 NmbFunction *
 mmd_function_new(NmbLibrary *l, const char *name)
 {
+   if (l->air) {
+      NmbFunction *f = calloc(1, sizeof(*f));
+      if (!f) {
+         MMD_REFUSE("mali-metal: out of memory");
+         return NULL;
+      }
+      MMD_CALL();
+      if (!(f->air = mm_air_function_new(l->air, name))) {
+         free(f);
+         return NULL;
+      }
+      mm_set_call(NULL);
+      f->type = mm_air_function_type(f->air);
+      return f;
+   }
    for (uint32_t i = 0; i < mmd_library_function_count(l); i++) {
       if (name && strcmp(name, mmd_builtins[i].name) == 0) {
          NmbFunction *f = calloc(1, sizeof(*f));
@@ -535,6 +568,8 @@ mmd_function_new(NmbLibrary *l, const char *name)
 void
 mmd_function_release(NmbFunction *f)
 {
+   if (f)
+      mm_air_function_destroy(f->air);
    free(f);
 }
 
@@ -570,6 +605,8 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
    struct mm_pipeline_desc pd = {
       .vs = desc->vertex->kind,
       .fs = desc->fragment->kind,
+      .vs_air = desc->vertex->air,
+      .fs_air = desc->fragment->air,
       .color_format = c->format,
       .solid_color = {1, 1, 1, 1},
    };
@@ -610,8 +647,10 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          pd.attribute_count = i + 1 > pd.attribute_count ? i + 1 : pd.attribute_count;
       }
    }
+   MMD_CALL();
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
+   mm_set_call(NULL);
    return rp;
 fail:
    free(rp);

@@ -5,8 +5,13 @@
  *
  *   mmtest [--backend panfrost|fake] device
  *   mmtest [--backend ...] clear W H R G B A [out.bgra]      clear a W x H BGRA8 target and read it back
- *   mmtest [--backend ...] triangle W H [out.bgra]           one textured triangle over the clear colour
+ *   mmtest [--backend ...] [--cache DIR] [--builtin] triangle W H [out.bgra]
+ *                                                            one textured triangle over the clear colour
  *   mmtest --reference triangle W H out.bgra                 the CPU's picture of the same (no GPU), for comparison
+ *
+ * The triangle's shaders are Metal's: mm_tri_vs and mm_tri_fs (mali-metal/shaders/mm_tri_*.ll, AIR assembled at build time),
+ * through the AIR front end and Mesa's Bifrost compiler in this process; --cache DIR keeps the binaries in
+ * DIR/mali-metal (a second run takes them from there), --builtin uses the nir_builder versions of M0 instead.
  *
  * The target is a no-copy buffer over 16 KiB aligned memory, as an IOSurface arrives. The triangle covers the target's
  * upper-left half: corners (0,0), (W,0), (0,H) in pixels, so with W = 2H no pixel centre lies on an edge and the
@@ -20,7 +25,10 @@
 #include <string.h>
 
 #include "mali_metal.h"
+#include "mm_tri_air.h"
 #include "mmd_abi.h"
+
+static bool use_builtin;
 
 enum { FMT_RGBA8 = 70, FMT_BGRA8 = 80, LOAD_CLEAR = 2, STORE_STORE = 1, PRIM_TRIANGLE = 3, FLOAT2 = 29 };
 
@@ -194,7 +202,7 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
    NmbBuffer *vbo = NULL;
    NmbTexture *tex = NULL;
    NmbSampler *smp = NULL;
-   NmbLibrary *lib = NULL;
+   NmbLibrary *lib = NULL, *lib2 = NULL;
    NmbFunction *vs = NULL, *fs = NULL;
    NmbRenderPipeline *rp = NULL;
    NmbCommandBuffer *cb = NULL;
@@ -214,9 +222,17 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
    const uint64_t region[6] = {0, 0, 0, 64, 64, 1};
    struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 0, .normalized = 1, .lod_max = 1000};
    smp = mmd_sampler_new(dev, &sd);
-   lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
-   vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
-   fs = lib ? mmd_function_new(lib, "mm_fs_textured") : NULL;
+   if (use_builtin) {
+      lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+      vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
+      fs = lib ? mmd_function_new(lib, "mm_fs_textured") : NULL;
+   } else {
+      /* two bare AIR modules, one function each */
+      lib = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+      lib2 = mmd_library_new(dev, mm_tri_fs_bc, mm_tri_fs_bc_size, true);
+      vs = lib ? mmd_function_new(lib, "mm_tri_vs") : NULL;
+      fs = lib2 ? mmd_function_new(lib2, "mm_tri_fs") : NULL;
+   }
    struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
    if (rpd && vs && fs) {
       rpd->vertex = vs;
@@ -227,6 +243,12 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
       rpd->attributes[1] = (struct NmbVertexAttribute){FLOAT2, 8, 0};
       rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
       rp = mmd_render_pipeline_new(dev, rpd);
+   }
+   if (rp) {
+      unsigned compiled, hits, stores;
+      mm_objects_shader_stats(dev, &compiled, &hits, &stores);
+      printf("mali-metal: shaders %s: %u compiled, %u from the cache, %u stored\n",
+             use_builtin ? "built-in (nir_builder)" : "AIR (mm_tri_vs, mm_tri_fs)", compiled, hits, stores);
    }
    free(rpd);
    if (!vbo || !tex || !mmd_texture_replace(tex, region, 0, 0, tex_px, 256, 0, 64 * 64 * 4) || !smp || !rp) {
@@ -266,6 +288,7 @@ out:
    mmd_function_release(vs);
    mmd_function_release(fs);
    mmd_library_release(lib);
+   mmd_library_release(lib2);
    mmd_sampler_release(smp);
    mmd_texture_release(tex);
    mmd_buffer_release(vbo);
@@ -280,7 +303,7 @@ usage(void)
 {
    fprintf(stderr, "usage: mmtest [--backend panfrost|fake] device\n"
                    "       mmtest [--backend panfrost|fake] clear W H R G B A [out.bgra]\n"
-                   "       mmtest [--backend panfrost|fake] triangle W H [out.bgra]\n"
+                   "       mmtest [--backend panfrost|fake] [--cache DIR] [--builtin] triangle W H [out.bgra]\n"
                    "       mmtest --reference triangle W H out.bgra\n");
    return 2;
 }
@@ -296,7 +319,7 @@ dims(const char *ws, const char *hs, uint32_t *w, uint32_t *h)
 int
 main(int argc, char **argv)
 {
-   const char *backend = "panfrost";
+   const char *backend = "panfrost", *cache = NULL;
    bool ref = false;
    int i = 1;
    for (; i < argc && argv[i][0] == '-'; i++) {
@@ -304,6 +327,10 @@ main(int argc, char **argv)
          backend = argv[++i];
       else if (strcmp(argv[i], "--reference") == 0)
          ref = true;
+      else if (strcmp(argv[i], "--cache") == 0 && i + 1 < argc)
+         cache = argv[++i];
+      else if (strcmp(argv[i], "--builtin") == 0)
+         use_builtin = true;
       else
          return usage();
    }
@@ -327,7 +354,7 @@ main(int argc, char **argv)
       return ok ? 0 : 1;
    }
 
-   NmbDevice *dev = mmd_device_open(backend, NULL);
+   NmbDevice *dev = mmd_device_open(backend, cache);
    if (!dev) {
       fprintf(stderr, "mali-metal: no device: %s\n", mmd_last_error());
       return 1;

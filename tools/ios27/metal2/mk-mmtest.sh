@@ -47,7 +47,15 @@ keep.append("-I" + os.path.join(build, "src/panfrost/lib"))
 open(out, "w").write(" ".join(keep) + "\n")
 EOF
 MESA_CFLAGS=$(cat "$O/mesa.cflags")
-FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$DRM -Itools/ios27/metal2/bridge -I$O/gen"
+AIR=$SB/tools/mesa/air
+FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
+# The test frame's Metal shaders (mali-metal/shaders/mm_tri_*.ll, AIR written by hand) as bitcode arrays. Xcode has no
+# llvm-as: LLVM_AS names one (Homebrew's LLVM by default).
+LLVM_AS=${LLVM_AS:-/opt/homebrew/opt/llvm/bin/llvm-as}
+[ -x "$LLVM_AS" ] || command -v "$LLVM_AS" >/dev/null 2>&1 || { echo "mk-mmtest: no llvm-as at $LLVM_AS (set LLVM_AS=)"; exit 1; }
+"$LLVM_AS" "$MM/shaders/mm_tri_vs.ll" -o "$O/gen/mm_tri_vs.bc"
+"$LLVM_AS" "$MM/shaders/mm_tri_fs.ll" -o "$O/gen/mm_tri_fs.bc"
+python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri_vs.bc" mm_tri_fs_bc="$O/gen/mm_tri_fs.bc"
 # compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
 compile() {
 	src=$1; obj=$2; shift 2
@@ -58,9 +66,15 @@ compile() {
 
 TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c"; do
+for f in "$MM/src/encoder.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c"; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
+done
+# The AIR front end (tools/mesa/air: its meson.build's libair list; the bundle's Mesa build does not have it), with
+# Mesa's own warning set rather than -Werror.
+for f in air_bitcode air_layout air_metallib air_module air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
+	# shellcheck disable=SC2086
+	compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option -I$AIR $MESA_CFLAGS
 done
 # shellcheck disable=SC2086
 compile "$O/gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror -I$MM/include -Itools/ios27/metal2/bridge -I$O/gen

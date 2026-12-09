@@ -165,6 +165,14 @@ mm_device_new(struct mm_gpu *gpu)
 }
 
 void
+mm_device_shader_stats(const struct mm_device *dev, unsigned *compiles, unsigned *hits, unsigned *stores)
+{
+   *compiles = dev->air_compiles;
+   *hits = dev->cache_hits;
+   *stores = dev->cache_stores;
+}
+
+void
 mm_device_destroy(struct mm_device *dev)
 {
    if (!dev)
@@ -507,8 +515,15 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
    p->dev = dev;
    p->rt_format = rt_format;
 
-   if (!mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs) ||
-       !mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs))
+   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, NULL, NULL, &p->vs_layout, &p->vs)
+                      : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
+      goto fail;
+   if (desc->fs_air && !desc->vs_air) {
+      mm_set_error("mali-metal: not supported: an AIR fragment function after a built-in vertex function");
+      goto fail;
+   }
+   if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, &p->fs)
+                      : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
       goto fail;
    if (p->vs.info.stage != MESA_SHADER_VERTEX || p->fs.info.stage != MESA_SHADER_FRAGMENT) {
       mm_set_error("mali-metal: a pipeline needs a vertex and a fragment function");
