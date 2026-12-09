@@ -78,7 +78,7 @@ tools/mesa/air/air_metal_test.c                           6765
 tools/mesa/air/air_module.c                               2005
 tools/mesa/air/air_print.c                                 912
 tools/mesa/air/air_run.c                                  2685
-tools/mesa/air/air_to_nir.c                               6781  # +19: the Mesa 26.2.6 port (#474); +9: a fragment input links by the name after air.fragment_input
+tools/mesa/air/air_to_nir.c                               6792  # +19: the Mesa 26.2.6 port (#474); +9: a fragment input links by the name after air.fragment_input; +11: constant_data in air_shader_info
 tools/mesa/hakios-drm/hakios.drm.c                        1761
 tools/metal/bridge/NativeMetalObjects.rs                  2618
 tools/metal/owesclass.py                                  1002

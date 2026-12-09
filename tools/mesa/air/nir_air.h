@@ -406,6 +406,15 @@ struct air_shader_info {
     */
    bool has_threadgroup_arg;
    unsigned threadgroup_arg_base;
+
+   /* Constant array / lookup-table data emitted into nir->constant_data by
+    * air_to_nir() (for module-scope constant globals). Owned under mem_ctx so
+    * it stays valid after nir is freed; air_lower_constant_data_to_ubo() sets
+    * constant_data_ubo to the UBO binding index holding this blob (-1 if none).
+    */
+   const void *constant_data;
+   uint32_t constant_data_size;
+   int constant_data_ubo;
 };
 
 /* The word, field by field. A runtime that holds only `sampler_state` can call
@@ -600,6 +609,14 @@ int air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char
  * it to a UBO or buffer.
  */
 void air_lower_panfrost_nir(nir_shader *nir);
+
+/* Lowers nir->constant_data / nir_intrinsic_load_constant reads into
+ * nir_load_ubo at a newly appended UBO binding (nir->info.num_ubos++). Returns
+ * the assigned UBO index, or -1 if the shader has no constant_data reads.
+ * When info is non-NULL, updates info->constant_data, info->constant_data_size,
+ * and info->constant_data_ubo.
+ */
+int air_lower_constant_data_to_ubo(nir_shader *nir, struct air_shader_info *info);
 
 #ifdef __cplusplus
 }
