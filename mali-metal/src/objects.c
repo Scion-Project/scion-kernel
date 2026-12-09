@@ -54,6 +54,7 @@ struct NmbBuffer {
    NmbDevice *device;
    struct mm_bo bo;
    uint64_t length;
+   uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
 };
 
 struct NmbTexture {
@@ -64,8 +65,13 @@ struct NmbTexture {
    struct NmbTextureDescriptor desc;
    struct mm_image *image;
    NmbTexture *of;                /* a texture view: the texture it views (held until the view goes) */
+   uint64_t purgeable;            /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    unsigned refs;                 /* the frontend's reference and one for each view of it */
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
+};
+
+struct NmbFence {
+   NmbDevice *device;
 };
 
 struct NmbSampler {
@@ -1775,4 +1781,77 @@ mmd_render_draw_indexed(NmbEncoder *e, uint64_t primitive, uint32_t count, uint6
       .base_vertex = base_vertex,
    };
    return mo_draw(e, &d, instances, base_instance);
+}
+
+/* ---- purgeable state, fences ------------------------------------------------------------------------------------- */
+
+/* setPurgeableState: answers the state before. The driver never purges: a volatile or empty resource keeps its memory
+ * and its bytes (what Metal allows: the contents of an emptied resource are undefined, not gone), so the state is only
+ * remembered. MTLPurgeableState: 1 keep current (a query), 2 non-volatile, 3 volatile, 4 empty. */
+static uint64_t
+mo_purgeable(uint64_t *slot, uint64_t state)
+{
+   const uint64_t before = *slot ? *slot : 2;
+   if (state < 1 || state > 4) {
+      MMD_REFUSE("mali-metal: MTLPurgeableState %llu", (unsigned long long)state);
+      return 0;
+   }
+   if (state != 1)
+      *slot = state;
+   return before;
+}
+
+uint64_t
+mmd_texture_set_purgeable_state(const NmbTexture *t, uint64_t state)
+{
+   return t ? mo_purgeable(&((NmbTexture *)t)->purgeable, state) : 0;
+}
+
+uint64_t
+mmd_buffer_set_purgeable_state(const NmbBuffer *b, uint64_t state)
+{
+   return b ? mo_purgeable(&((NmbBuffer *)b)->purgeable, state) : 0;
+}
+
+/* MTLFence: the completion thread submits a command buffer's passes one after another and waits for each before the
+ * next, and a queue's command buffers in commit order (Metal's fences order encoders of one queue), so whatever an
+ * encoder updates a fence after is done before any later encoder that waits on it starts. A fence is an object to hold; updating and waiting have nothing to add. */
+NmbFence *
+mmd_fence_new(NmbDevice *d)
+{
+   NmbFence *f = calloc(1, sizeof(*f));
+   if (!f) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   f->device = d;
+   return f;
+}
+
+void
+mmd_fence_release(NmbFence *f)
+{
+   free(f);
+}
+
+bool
+mmd_encoder_update_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
+{
+   (void)stages;
+   if (!e || !f) {
+      MMD_REFUSE("mali-metal: updateFence: without an encoder or a fence");
+      return false;
+   }
+   return true;
+}
+
+bool
+mmd_encoder_wait_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
+{
+   (void)stages;
+   if (!e || !f) {
+      MMD_REFUSE("mali-metal: waitForFence: without an encoder or a fence");
+      return false;
+   }
+   return true;
 }

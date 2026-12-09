@@ -296,6 +296,25 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
             "the view outlives its texture's release");
       mmd_texture_release(v);
    }
+   /* setPurgeableState: answers the state before (non-volatile at first); a query (keep current) changes nothing; the
+    * bytes stay. A fence: held, updated, waited on (the passes run one after another). */
+   {
+      NmbBuffer *pb = mmd_buffer_new(dev, 64, 0, NULL);
+      CHECK(pb && mmd_buffer_set_purgeable_state(pb, 1) == 2 && mmd_buffer_set_purgeable_state(pb, 3) == 2 &&
+               mmd_buffer_set_purgeable_state(pb, 1) == 3 && mmd_buffer_set_purgeable_state(pb, 4) == 3 &&
+               mmd_buffer_set_purgeable_state(pb, 2) == 4 && mmd_buffer_set_purgeable_state(pb, 9) == 0,
+            "a buffer's purgeable states");
+      CHECK(tex && mmd_texture_set_purgeable_state(tex, 3) == 2 && mmd_texture_set_purgeable_state(tex, 2) == 3,
+            "a texture's purgeable states");
+      mmd_buffer_release(pb);
+      NmbFence *fe = mmd_fence_new(dev);
+      NmbEncoder *fenc = mmd_render_encoder_new(cb2, pass);
+      CHECK(fe && fenc && mmd_encoder_update_fence(fenc, fe, 2) && mmd_encoder_wait_fence(fenc, fe, 1) &&
+               !mmd_encoder_wait_fence(fenc, NULL, 1),
+            "a fence updated and waited on: %s", mmd_last_error());
+      mmd_encoder_discard(fenc);
+      mmd_fence_release(fe);
+   }
    CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
          "compute refused: %s", mmd_last_error());
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",
