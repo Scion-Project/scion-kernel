@@ -177,6 +177,9 @@
  *   cam_s9_bayer=N     camshot's Bayer order: 0 RGGB, 1 GRBG (the default, the sensor's), 2 GBRG, 3 BGGR
  *   cam_s9_rear_turn=0 the rear camera's frames as the sensor sends them; by default (1, since 28 November 2026) read()
  *                      turns them half a turn, as it does the front camera's, so that iOS's preview is the right way up
+ *   cam_s9_front_xform=N, cam_s9_rear_xform=N  how read() gives that camera's frames: 0 as the sensor sends them, 1 the
+ *                      columns reversed, 2 the rows reversed, 3 both (half a turn: the front's default, and the rear's
+ *                      unless cam_s9_rear_turn=0). For the phone test of the pictures' orientation (frame_xform below)
  *   cam_s9_stride=B    camshot's bytes a line of the frame (default 3264: the WDMA's RAW10 is a pixel in 16 bits)
  *   cam_s9_ispdiv=D    CLKCMU_ISPPRE_BUS (CSIS1's and its WDMA's clock) = SHARED1_DIV4, 466 MHz, / (D + 1); default
  *                      1, 233 MHz (Android's own is 466 MHz, D = 0). The boot leaves it at about 50 MHz, too slow:
@@ -895,8 +898,17 @@ static uint32_t dma_mux_off;                    /* SYSREG_ISPPRE: the WDMA's inp
 static uint32_t dma_mux_found;
 static bool dma_mux_mine;
 static bool sensor_hold = true;                 /* the sensor takes the grouped parameter hold (0x0104) */
-static bool frame_turn = true;                  /* read() turns the frame half a turn (the front sensor's mounting) */
+/*
+ * How read() gives the frame: bit 0 its columns reversed, bit 1 its rows reversed; 3 is half a turn (the front sensor's
+ * mounting, and the rear's since 28 November). cam_s9_front_xform=N and cam_s9_rear_xform=N (0 to 3) choose another for
+ * a camera, so that a phone test can try each without a new kernel (9 December 2026; NOT RUN ON A PHONE): 0 as the
+ * sensor sends it, 1 columns reversed, 2 rows reversed, 3 both. The Bayer order the frame's header gives follows (a
+ * reversed column swaps the pattern's columns, bit 0; a reversed row its rows, bit 1). Unset, everything is as before.
+ */
+static uint32_t frame_xform = 3;
 static uint32_t cam_rear_turn = 1;              /* the rear camera's frames turned too (cam_s9_rear_turn=0: as the sensor sends them) */
+static uint32_t cam_front_xform = 3;            /* cam_s9_front_xform */
+static uint32_t cam_rear_xform = ~0u;           /* cam_s9_rear_xform (unset: cam_s9_rear_turn's 3 or 0) */
 static const char *csis_name = "CSIS1", *cam_name = "the front camera";
 #define PMU_DPHY_ISO_CSIS1      iso_off         /* (CSIS1 and CSIS3's M0S4S2: 0x730; CSIS0's M4S4, the display's too: 0x70C) */
 #define PMU_DPU_STATUS          EXYNOS_CAM_PMU_DPU_STATUS          /* pd-dpu, pd-isppre's parent */
@@ -3083,7 +3095,7 @@ s9dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	uint64_t since = mach_absolute_time(), up, running, generation;
 	uint32_t w, h, line_bytes, raw10_line;
 	vm_offset_t slot_off;
-	bool turn;
+	uint32_t xform;
 	int32_t slot;
 	int error = 0;
 
@@ -3121,7 +3133,7 @@ s9dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	 */
 	w = FRAME_W;
 	h = FRAME_H;
-	turn = frame_turn;
+	xform = frame_xform;
 	line_bytes = LINE_BYTES;
 	raw10_line = RAW10_LINE;
 	slot_off = (vm_offset_t)((uint64_t)slot * SLOT_BYTES);
@@ -3133,7 +3145,7 @@ s9dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	f.height = FRAME_H;
 	f.stride = RAW10_LINE;
 	f.format = 1;
-	f.bayer = frame_turn ? 3 - (cam_bayer & 3) : (cam_bayer & 3);  /* (turned half a turn below: the pattern's order reversed) */
+	f.bayer = (cam_bayer & 3) ^ (xform & 3);        /* (reversed below: half a turn, 3, reverses the pattern's order) */
 	f.black = BLACK_LEVEL;
 	f.sequence = slot_info[slot].sequence;
 	f.time = slot_info[slot].time;
@@ -3169,13 +3181,13 @@ s9dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		uint64_t t0 = mach_absolute_time(), t1, t2;
 
 		memcpy(pack_line, (const void *)((buffer_cached ? buffer_cached : buffer) + slot_off +
-		    (uint64_t)(turn ? h - 1 - y : y) * line_bytes), line_bytes);
+		    (uint64_t)(xform & 2 ? h - 1 - y : y) * line_bytes), line_bytes);
 		t1 = mach_absolute_time();
 		for (uint32_t x = 0, o = 0; x < w; x += 4, o += 5) {
 			uint32_t v[4];
 
 			for (uint32_t k = 0; k < 4; k++) {
-				uint32_t p = turn ? w - 1 - (x + k) : x + k;
+				uint32_t p = xform & 1 ? w - 1 - (x + k) : x + k;
 
 				v[k] = ((uint32_t)pack_line[2 * p] | ((uint32_t)pack_line[2 * p + 1] << 8)) & 0x3ff;
 				packed[o + k] = (uint8_t)(v[k] >> 2);
@@ -3845,7 +3857,7 @@ rear_side(void)
 	 * preview upside down, as the front one did before it was turned (the owner, phone 1, 28 November 2026: "camera looks
 	 * good, still upside down"). cam_s9_rear_turn=0 gives the frames as the sensor sends them.
 	 */
-	frame_turn = cam_rear_turn != 0;
+	frame_xform = cam_rear_xform <= 3 ? cam_rear_xform : (cam_rear_turn != 0 ? 3 : 0);
 	csis_name = "CSIS0";
 	cam_name = "the rear camera";
 	asked_sensor = 1;
@@ -3891,7 +3903,7 @@ front_side(void)
 	mode_margin = 4;
 	line_ns = 26283;
 	sensor_hold = true;
-	frame_turn = true;
+	frame_xform = cam_front_xform & 3;
 	csis_name = "CSIS1";
 	cam_name = "the front camera";
 }
@@ -3956,6 +3968,9 @@ hakios_exynos_camera_init(void)
 	}
 	cam_switch = cam_switch != 0;
 	PE_parse_boot_argn("cam_s9_rear_turn", &cam_rear_turn, sizeof(cam_rear_turn));      /* before rear_side() reads it */
+	PE_parse_boot_argn("cam_s9_rear_xform", &cam_rear_xform, sizeof(cam_rear_xform));
+	PE_parse_boot_argn("cam_s9_front_xform", &cam_front_xform, sizeof(cam_front_xform));
+	frame_xform = cam_front_xform & 3;      /* the front camera's, until rear_side() says the rear's */
 	cam_rear = hakios_s9rear_setup(ipclk, say, cam_switch);
 	if (cam_rear) {
 		sbus = hakios_s9rear_bus(&sensor_addr);
