@@ -128,6 +128,15 @@ phone: boot the bundle that will ship, open Settings, Display, Appearance (Liqui
 and build the root: step 81 installs it, owner-only, owned by the uid. It holds for that bundle and that PanVK (about 33 MB); another
 build finds none of it and compiles as before.
 
+**PanVK's cache UUID did not follow PanVK (9 December).** On iOS there is no ELF build-id, so `mesa26-panvk-ios.patch` named every
+build "starbite-panvk-26.2.6": every PanVK built from Mesa 26.2.6 had the same pipeline cache UUID, and metal2vulkan's records of
+PanVK's pipeline data (named by that UUID) were loaded by a PanVK built with another compiler patch, which then used binaries an older
+compiler made (`mesa26-panvk-fps60-diag.patch` changes the UUID by hand for this reason). `mesa26-panvk-cache-id.patch` with
+`PANVK_CACHE_ID=content` in `mk-panvk27.sh` (opt-in until a phone has booted it) names the build by what it is made of
+(`tools/ios27/metal/panvk-build-id.sh`: the tarball, each patch in order, the meson options; not the DRM shim) and puts the GPU variant
+and core mask, which a compile reads into a binary, in the UUID too. The first boot of a bundle whose UUID moved compiles PanVK's half
+of every pipeline again, so it ships with a warm cache harvested from that bundle. `mk-panvk27.sh` also refuses to build a Mesa tree
+that was patched with another `PATCHES` set (the tree is made once; a patch added later was silently missing from it).
 **A translator layer (9 December, off by default).** The build directory hashes the runtime's sources as well as the translator's,
 so every bridge rebuild that changed only the runtime (most of `bridge/patches/`) threw away the translated functions and pipelines
 although nothing that makes them had changed. `bridge/patches/0110-translator-layer-key.patch` with `SWEET_M2V_CACHE_SPLIT=1`

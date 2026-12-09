@@ -38,9 +38,9 @@
  - (id<MTLBuffer>)buffer {return _surface?nil:(id<MTLBuffer>)_buffer;}
  - (NSUInteger)bufferOffset {return _offset;}
 @@ -388,7 +395,7 @@
- - (MTLResourceID)gpuResourceID {return sweetResourceID(_handle);}
+ - (MTLResourceID)gpuResourceID {return sweetResourceID(self.handle);}
  - (NSUInteger)resourceIndex {return 0;}
- - (NSUInteger)uniqueIdentifier {return (NSUInteger)(uintptr_t)_handle;}
+ - (NSUInteger)uniqueIdentifier {return (NSUInteger)(uintptr_t)self;}
 -- (NSUInteger)rotation {return 0;}
 +- (NSUInteger)rotation {return _turn;}
  - (NSUInteger)allocatedSize {
@@ -53,7 +53,7 @@
 +@property(nonatomic,strong) NSMutableSet *turned;   // turned textures this buffer drew into or copied with (see sweetEncodeTurns)
  // Runtime handles retain GPU storage, but only the Objective-C owner retains
  // a no-copy deallocator, its memory owner and texture/heap ancestry.
- @property(nonatomic,strong) NSMutableSet *resourceOwners;
+ @property(nonatomic,strong) NSMutableSet *resourceOwners,*lazyTextures;   // lazyTextures: LazySurface.h
 @@ -956,7 +964,9 @@
  @property(nonatomic) BOOL schedulingDelivered;
  @property(nonatomic,strong) NSMutableDictionary *userDict;
@@ -141,7 +141,7 @@
 +}
  @implementation NBCommandBuffer
  - (instancetype)init {
-  if((self=[super init])){_scheduledHandlers=[NSMutableArray array];_completedHandlers=[NSMutableArray array];_surfaces=[NSMutableSet set];_writtenSurfaces=[NSMutableSet set];_resourceOwners=[NSMutableSet set];_handlers=dispatch_group_create();_schedulingHandlers=dispatch_group_create();}
+  if((self=[super init])){_scheduledHandlers=[NSMutableArray array];_completedHandlers=[NSMutableArray array];_surfaces=[NSMutableSet set];_writtenSurfaces=[NSMutableSet set];_resourceOwners=[NSMutableSet set];_lazyTextures=[NSMutableSet set];_handlers=dispatch_group_create();_schedulingHandlers=dispatch_group_create();}
 @@ -1419,6 +1493,15 @@
  - (void)refuse:(NSString *)what {
   if(!self.encodeFailure){self.encodeFailure=what;NBLOG(@"native-metal: command buffer refused: %@",what);}
