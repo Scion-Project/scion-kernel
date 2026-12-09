@@ -1,7 +1,7 @@
 # The Galaxy S9's thermal governor under iOS 27 (9 December 2026; built and host-tested, NOT run on a phone)
 
 Scion's iOS 27 kernel already cooled the Exynos 9810 in three separate places. This page explains what each did and what
-was missing. It then describes the governor added on top of them (`thermgov=`, **on by default**) and the reasons for its
+was missing. It then describes the governor added on top of them (`thermgov=`; **log-only by default, `thermgov=2`, until a phone has run it**: it steps and says its levels but caps nothing; `thermgov=1` applies the caps) and the reasons for its
 numbers. It also lists its boot arguments, sysctls and log lines, and what it costs.
 
 The rule is the plain C header [`drivers/power/exynos/hakios.thermal_gov.h`](../../drivers/power/exynos/hakios.thermal_gov.h),
@@ -84,7 +84,7 @@ charger has to stop. They end at 46 C, Samsung's `chg_high_temp`. A hot battery 
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `thermgov=` | `1` | 0 off; 1 on; 2 steps and logs, caps nothing |
+| `thermgov=` | `2` | 0 off; 1 on (caps); 2 steps and logs, caps nothing (the default until a phone has run `thermgov=1`) |
 | `thermgov_trips=` | `70,75,80,85,95` | Five SoC trips, C, ascending, 50–105, top under `tmu_stop=` |
 | `thermgov_batt=` | `40,42,44,46` | Four battery trips, C (one decimal allowed); `0` ignores the battery |
 | `thermgov_hyst=` | `5` | SoC hysteresis, C (1–10) |
@@ -122,4 +122,6 @@ cpufreq_gov: thermgov: NO STEP FROM THE TMU DRIVER FOR 5 s: its fail-safe: level
   compile queue, app launches and the AOT work.
 - A phone that settled at 82–86 C should now settle in the high 70s, around level 2–3.
 
-To undo everything: boot with `thermgov=0`, or with `thermgov=2` to watch what it would do.
+The default, `thermgov=2`, only watches: every line above is said (with "(thermgov=2: said only, nothing capped)"), the
+sysctls show the level, and nothing is capped, the GPU and the fail-safe included. `thermgov=1` applies the caps;
+`thermgov=0` turns the governor off.
