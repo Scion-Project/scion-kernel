@@ -11,15 +11,16 @@
  #include <initializer_list>
  #include <mutex>
  #include <set>
-@@ -28,6 +32,7 @@
+@@ -28,6 +32,8 @@
  #include "bridge/NativeMetalObjects.h"
  #include "NativeBridgeMetalFrontend.h"
  #include "PassLog.h"
 +#include "CompileQueue.h"
++#include <sys/sysctl.h>
  
  extern "C" void sys_dcache_flush(void *start, size_t length);
  
-@@ -2203,22 +2208,85 @@
+@@ -2203,22 +2209,125 @@
   if(error)*error=nil;return YES;
  }
  @end
@@ -43,9 +44,49 @@
 + dispatch_once(&once,^{queue=dispatch_queue_create("starbite.m2v.compile",DISPATCH_QUEUE_CONCURRENT);});
 + return queue;
 +}
++// SWEET_MTL2_COMPILE_POLICY=1 (mtl2-env; 9 Dec, NOT the default until a phone has run it): the completion-handler compiles run at
++// utility QoS whatever the caller's (on this kernel utility/background run on the A55s, so a cold start does not heat the big cores
++// while the synchronous compiles a frame waits for keep them), on SWEET_MTL2_COMPILE_SLOTS workers (1 to 3, default 2), and on one
++// worker while the SoC is at or above 70 C (kern.hakios.thermal_max_mc, read at most once a second) until it is back under 65 C
++// (CompileQueue.h rule 5: a worker past the limit stops after its task; one always goes on). Unset: 3 workers at the caller's QoS.
++static bool compilePolicy() {
++ static int on=-1;
++ if(on<0){const char *e=getenv("SWEET_MTL2_COMPILE_POLICY");on=e&&e[0]=='1';}
++ return on==1;
++}
++static unsigned compileSlots() {
++ static unsigned n=0;
++ if(!n){const char *e=getenv("SWEET_MTL2_COMPILE_SLOTS");long v=e?strtol(e,nullptr,10):2;n=(unsigned)(v<1?1:v>3?3:v);}
++ return n;
++}
++static unsigned compileLimit() {
++ static std::atomic<uint64_t> readAt{0};static std::atomic<bool> hot{false};static std::atomic<int> said{0};
++ const uint64_t now=nowUs();uint64_t last=readAt.load();
++ if(now-last>=1000000&&readAt.compare_exchange_strong(last,now)) {
++  int mc=0;size_t size=sizeof(mc);
++  if(sysctlbyname("kern.hakios.thermal_max_mc",&mc,&size,nullptr,0)==0&&mc>0) {
++   const bool was=hot.load(),is=was?mc>=65000:mc>=70000;
++   if(is!=was){hot=is;if(said.fetch_add(1)<8)NBLOG(@"native-metal: compile workers %u (SoC %d.%d C)",is?1u:compileSlots(),mc/1000,(mc%1000)/100);}
++  }
++ }
++ return hot.load()?1u:compileSlots();
++}
++static dispatch_queue_t utilityCompileQueue() {
++ static dispatch_queue_t queue;static dispatch_once_t once;
++ dispatch_once(&once,^{queue=dispatch_queue_create("starbite.m2v.compile.utility",
++  dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT,QOS_CLASS_UTILITY,0));});
++ return queue;
++}
 +static sbcompile::Compiler gCompiler(3,[](std::function<void()> task) {
++ if(compilePolicy()) {
++  // the block's own QoS (enforced), not the asking thread's: a compile asked for by the render server still runs on the A55s
++  auto *f=new std::function<void()>(std::move(task));
++  dispatch_block_t block=dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS,QOS_CLASS_UTILITY,0,^{(*f)();delete f;});
++  dispatch_async(utilityCompileQueue(),block);
++  return;
++ }
 + dispatch_async_f(compileQueue(),new std::function<void()>(std::move(task)),[](void *p){auto *f=(std::function<void()> *)p;(*f)();delete f;});
-+},[]{return nowUs();});
++},[]{return nowUs();},10000000ull,600000000ull,[]{return compilePolicy()?compileLimit():3u;});
 +// What a completion-handler compile hands back: the state the synchronous method made (or nil) and its error, as the handler wants them.
 +struct AsyncPipelineResult {
 + __strong id state=nil;__strong NSError *error=nil;__strong id reflection=nil;
@@ -112,7 +153,7 @@
   NBRenderPipeline *state=[NBRenderPipeline new];state.handle=handle;gPipelines++;if(error)*error=nil;
   state.passName=d.fragmentFunction.name?:(d.label?:@"-");
   if(held){state.dexrColors=held;state.dexrDescriptor=[d copy];state.dexrOptions=options;}
-@@ -2688,10 +2756,15 @@
+@@ -2688,10 +2797,15 @@
                                                           reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError **)error {
   if(reflection)*reflection=nil;
   if(![(id)function isKindOfClass:[NBFunction class]]){if(error)*error=nbError(@"foreign function");return nil;}
@@ -131,7 +172,7 @@
   NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.passName=[(NBFunction *)function name];gPipelines++;if(error)*error=nil;
   return (id<MTLComputePipelineState>)state;
  }
-@@ -2701,45 +2774,107 @@
+@@ -2701,45 +2815,107 @@
  - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError **)error {
   if(reflection)*reflection=nil;

@@ -1,0 +1,450 @@
+Scion: an optional shader-cache layer keyed by the translator alone (9 December 2026; off by default, NOT RUN ON A PHONE).
+
+The runtime names every entry under one build directory, this_build(), which hashes the translator's sources AND the runtime's
+(M2V_RUNTIME_SOURCE_ID). Function, compute-pipeline and render-pipeline artifacts are made by the translator crate alone, from
+inputs that are all in their keys (AIR hash, entry, constants, profile, lowering inputs, linked functions), so a bridge rebuilt
+with only runtime changes (most of Scion's patches) threw away a whole warm translation cache for nothing.
+
+With ShaderCacheOptions::translator_layer (the bridge sets it from SWEET_M2V_CACHE_SPLIT=1) those three kinds live under
+translator_build() = sha256(tag, ARTIFACT_FORMAT_VERSION, SEMANTICS_VERSION, SOURCE_DIGEST) instead; every other kind (the
+runtime's creation memos, the driver's pipeline data) stays where it was. A miss in the translator directory reads the entry of
+the old layout in the current build, verifies it as before, and copies it over (statistics: translator_migrated), so turning the
+switch on with a warm cache translates nothing again. Entries are verified on load exactly as before (versions, kind, key,
+profile, checksum), so a stale or torn file is a miss, never a wrong draw. Tests: src/tests/scion_translator_layer.rs.
+Proposed upstream rather than kept here for ever.
+
+diff --git a/crates/metal2vulkan-runtime/src/shader_cache/mod.rs b/crates/metal2vulkan-runtime/src/shader_cache/mod.rs
+index 513fe37..984cbcc 100644
+--- a/crates/metal2vulkan-runtime/src/shader_cache/mod.rs
++++ b/crates/metal2vulkan-runtime/src/shader_cache/mod.rs
+@@ -79,6 +79,16 @@ pub struct ShaderCacheOptions {
+     /// recently used are dropped. A live pipeline state keeps what it uses whatever this says.
+     /// Not zero.
+     pub memory_capacity: u64,
++    /// Scion (0110-translator-layer-key.patch): keep the translator's artifacts (translated
++    /// functions, compute and render pipelines) under the translator's own build
++    /// ([`translator_build`]: the artifact versions and the translator's source digest) instead of
++    /// the runtime's ([`this_build`], which adds the runtime's version and source digest), so a
++    /// build that changed only the runtime finds them. An artifact is a function of the
++    /// translator's sources, its key and the profile fingerprint alone (its key and the profile are
++    /// in its name and checked again at load), so no runtime source can change what is found
++    /// under that name. A miss there reads the entry the runtime's build named (the layout
++    /// before), keeps it under the new name, and counts it a hit. `false` by default: as before.
++    pub translator_layer: bool,
+ }
+ 
+ impl Default for ShaderCacheOptions {
+@@ -87,6 +97,7 @@ impl Default for ShaderCacheOptions {
+             directory: None,
+             capacity: DEFAULT_CAPACITY,
+             memory_capacity: DEFAULT_MEMORY_CAPACITY,
++            translator_layer: false,
+         }
+     }
+ }
+@@ -184,6 +195,9 @@ pub struct ShaderCacheStatistics {
+     /// for byte: nothing written. With [`driver_saves`](Self::driver_saves) and the two refusals,
+     /// one read per making the runtime finished while the process was not exiting.
+     pub driver_data_unchanged: u64,
++    /// Scion: translator artifacts found under the runtime build's name (the layout before
++    /// [`ShaderCacheOptions::translator_layer`]) and kept under the translator's; each also a hit.
++    pub translator_migrated: u64,
+ }
+ 
+ /// What an entry holds, in its name.
+@@ -220,6 +234,31 @@ pub(crate) fn this_build() -> Hash256 {
+     hash.finalize().into()
+ }
+ 
++/// Scion: the build of the translator alone, under which [`ShaderCacheOptions::translator_layer`]
++/// keeps its artifacts: the SHA-256 of both artifact versions and the translator's source digest
++/// (`metal2vulkan`'s and its AIR front end's manifests and sources, `build_support.rs`). Not the
++/// runtime's version or sources, which no artifact is made by; never equal to [`this_build`]
++/// (another domain tag).
++pub(crate) fn translator_build() -> Hash256 {
++    let mut hash = Sha256::new();
++    hash.update(b"metal2vulkan shader cache translator build\0");
++    hash.update(metal2vulkan::cache::ARTIFACT_FORMAT_VERSION.to_le_bytes());
++    hash.update(metal2vulkan::cache::SEMANTICS_VERSION.to_le_bytes());
++    hash.update(metal2vulkan::cache::SOURCE_DIGEST.as_bytes());
++    hash.finalize().into()
++}
++
++impl EntryKind {
++    /// Scion: whether the translator alone makes what an entry of this kind holds (the keys of
++    /// [`ShaderCacheOptions::translator_layer`]); the creation memo's answers are the runtime's.
++    pub(crate) fn translator_made(self) -> bool {
++        matches!(
++            self,
++            EntryKind::Function | EntryKind::ComputePipeline | EntryKind::RenderPipeline
++        )
++    }
++}
++
+ /// The platform's per-user cache directory for this crate.
+ fn default_directory() -> Result<PathBuf, ShaderCacheError> {
+     let absolute = |name: &str| {
+@@ -251,6 +290,8 @@ fn default_directory() -> Result<PathBuf, ShaderCacheError> {
+ pub(super) struct CacheSetup {
+     directory: Directory,
+     memory_capacity: u64,
++    /// Scion: [`translator_build`] where [`ShaderCacheOptions::translator_layer`] asks for it.
++    translator: Option<Hash256>,
+ }
+ 
+ impl CacheSetup {
+@@ -278,6 +319,7 @@ impl CacheSetup {
+         Ok(CacheSetup {
+             directory,
+             memory_capacity: options.memory_capacity,
++            translator: options.translator_layer.then(translator_build),
+         })
+     }
+ }
+@@ -397,6 +439,8 @@ pub(super) struct ShaderCache {
+     /// Whether a making reports whether the driver found its pipeline in its cache
+     /// (`VK_EXT_pipeline_creation_feedback`).
+     driver_reports: bool,
++    /// Scion: the build the translator's artifacts are kept under, where not the runtime's.
++    translator: Option<Hash256>,
+ }
+ 
+ impl ShaderCache {
+@@ -416,6 +460,7 @@ impl ShaderCache {
+         let CacheSetup {
+             directory,
+             memory_capacity,
++            translator,
+         } = setup;
+         let store = Arc::new(Store::new(directory, sink));
+         let worker = Worker::start(Arc::clone(&store))?;
+@@ -430,6 +475,7 @@ impl ShaderCache {
+                 profile,
+             },
+             driver_reports: feedback,
++            translator,
+         })
+     }
+ 
+@@ -568,20 +614,33 @@ impl ShaderCache {
+         kind: EntryKind,
+         key: &Hash256,
+         compile: &metal2vulkan::device::Device,
+-        decode: impl FnOnce(&[u8]) -> Result<T, E>,
++        decode: impl Fn(&[u8]) -> Result<T, E>,
+     ) -> Option<(T, u64)> {
+         let counters = &self.store.counters;
+-        let name = entry_name(
+-            self.store.directory().build(),
+-            kind,
+-            key,
+-            &compile.profile_fingerprint(),
+-        );
+-        let found = match self.store.load(&name, |bytes| {
+-            decode(bytes).map(|value| (value, bytes.len() as u64))
+-        }) {
+-            Lookup::Hit(found) => Some(found),
+-            Lookup::Absent | Lookup::Unreadable | Lookup::Rejected => None,
++        let profile = compile.profile_fingerprint();
++        let own = *self.store.directory().build();
++        let found = match self.translator.filter(|_| kind.translator_made()) {
++            // Scion: under the translator's build; else the entry the runtime's build named
++            // (the layout before), kept under the translator's name for the next process.
++            Some(translator) => {
++                let name = entry_name(&translator, kind, key, &profile);
++                let old = entry_name(&own, kind, key, &profile);
++                match self.store.load_moving(&translator, &name, &old, |bytes| {
++                    decode(bytes).map(|value| (value, bytes.len() as u64))
++                }) {
++                    Lookup::Hit(found) => Some(found),
++                    Lookup::Absent | Lookup::Unreadable | Lookup::Rejected => None,
++                }
++            }
++            None => {
++                let name = entry_name(&own, kind, key, &profile);
++                match self.store.load(&name, |bytes| {
++                    decode(bytes).map(|value| (value, bytes.len() as u64))
++                }) {
++                    Lookup::Hit(found) => Some(found),
++                    Lookup::Absent | Lookup::Unreadable | Lookup::Rejected => None,
++                }
++            }
+         };
+         count(if found.is_some() {
+             &counters.hits
+@@ -600,13 +659,18 @@ impl ShaderCache {
+         bytes: &[u8],
+     ) -> u64 {
+         let counters = &self.store.counters;
+-        let name = entry_name(
+-            self.store.directory().build(),
+-            kind,
+-            key,
+-            &compile.profile_fingerprint(),
+-        );
+-        match self.store.write(&name, |out| out.write_all(bytes)) {
++        let profile = compile.profile_fingerprint();
++        let written = match self.translator.filter(|_| kind.translator_made()) {
++            Some(translator) => {
++                let name = entry_name(&translator, kind, key, &profile);
++                self.store.write_in(&translator, &name, |out| out.write_all(bytes))
++            }
++            None => {
++                let name = entry_name(self.store.directory().build(), kind, key, &profile);
++                self.store.write(&name, |out| out.write_all(bytes))
++            }
++        };
++        match written {
+             Ok(_) => count(&counters.writes),
+             Err(_) => self.store.write_failed(),
+         }
+@@ -635,6 +699,7 @@ impl ShaderCache {
+             driver_data_truncated: read(&counters.driver_data_truncated),
+             driver_data_mismatched: read(&counters.driver_data_mismatched),
+             driver_data_unchanged: read(&counters.driver_data_unchanged),
++            translator_migrated: read(&counters.translator_migrated),
+         }
+     }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/shader_cache/store.rs b/crates/metal2vulkan-runtime/src/shader_cache/store.rs
+index 98e82e1..f417fdf 100644
+--- a/crates/metal2vulkan-runtime/src/shader_cache/store.rs
++++ b/crates/metal2vulkan-runtime/src/shader_cache/store.rs
+@@ -113,6 +113,12 @@ impl Directory {
+         self.build_dir().join(&name[..2]).join(name)
+     }
+ 
++    /// Scion: the path of the entry named `name` under the build `build` (the translator's,
++    /// `ShaderCacheOptions::translator_layer`), beside this build's directory.
++    pub(crate) fn entry_path_in(&self, build: &Hash256, name: &str) -> PathBuf {
++        self.layout_dir().join(hex(build)).join(&name[..2]).join(name)
++    }
++
+     /// The path of the record named `name` in the content directory.
+     pub(crate) fn record_path(&self, name: &str) -> PathBuf {
+         self.layout_dir()
+@@ -196,6 +202,7 @@ pub(crate) struct Counters {
+     pub(crate) driver_data_truncated: AtomicU64,
+     pub(crate) driver_data_mismatched: AtomicU64,
+     pub(crate) driver_data_unchanged: AtomicU64,
++    pub(crate) translator_migrated: AtomicU64,
+ }
+ 
+ impl Counters {
+@@ -315,6 +322,61 @@ impl Store {
+         self.load_at(&self.directory.entry_path(name), decode)
+     }
+ 
++    /// Scion: [`Store::load`] of the entry named `name` under the build `build`.
++    pub(crate) fn load_in<T, E>(
++        &self,
++        build: &Hash256,
++        name: &str,
++        decode: impl FnOnce(&[u8]) -> Result<T, E>,
++    ) -> Lookup<T> {
++        self.load_at(&self.directory.entry_path_in(build, name), decode)
++    }
++
++    /// Scion (`ShaderCacheOptions::translator_layer`): the entry named `name` under the build
++    /// `translator`, as `decode` accepts it; where there is none usable, the entry named `old`
++    /// in this store's own build (the layout before), which `decode` must accept just the same,
++    /// written under `name` too (counted in `translator_migrated`; a failed write is counted as
++    /// any). Refused contents are removed under either name, as [`Store::load`] does.
++    pub(crate) fn load_moving<T, E>(
++        &self,
++        translator: &Hash256,
++        name: &str,
++        old: &str,
++        decode: impl Fn(&[u8]) -> Result<T, E>,
++    ) -> Lookup<T> {
++        let first = self.load_in(translator, name, &decode);
++        if let Lookup::Hit(_) = first {
++            return first;
++        }
++        let mut bytes_found: Option<Vec<u8>> = None;
++        let moved = self.load(old, |bytes| {
++            decode(bytes).map(|value| {
++                bytes_found = Some(bytes.to_vec());
++                value
++            })
++        });
++        if let (Lookup::Hit(_), Some(bytes)) = (&moved, bytes_found) {
++            match self.write_in(translator, name, |out| out.write_all(&bytes)) {
++                Ok(_) => count(&self.counters.translator_migrated),
++                Err(_) => self.write_failed(),
++            }
++        }
++        match moved {
++            Lookup::Absent => first,
++            other => other,
++        }
++    }
++
++    /// Scion: [`Store::write`] of the entry named `name` under the build `build`.
++    pub(crate) fn write_in(
++        &self,
++        build: &Hash256,
++        name: &str,
++        body: impl FnOnce(&mut dyn Write) -> io::Result<()>,
++    ) -> io::Result<u64> {
++        self.write_at(&self.directory.entry_path_in(build, name), name, body)
++    }
++
+     /// The entry named `name` in the content directory, read and counted as [`Store::load`]
+     /// reads and counts a build's entry: a making's pipeline cache data, which no build owns.
+     /// `decode` takes the bytes read, which the value may keep.
+diff --git a/crates/metal2vulkan-runtime/src/tests/mod.rs b/crates/metal2vulkan-runtime/src/tests/mod.rs
+index f579adc..6047d7c 100644
+--- a/crates/metal2vulkan-runtime/src/tests/mod.rs
++++ b/crates/metal2vulkan-runtime/src/tests/mod.rs
+@@ -108,6 +108,7 @@ mod sampler;
+ mod sampler_sets;
+ mod scheduler;
+ mod shader_cache;
++mod scion_translator_layer;
+ mod shadow;
+ mod shadow_stencil;
+ mod sorted_chunks;
+diff --git a/crates/metal2vulkan-runtime/src/tests/scion_translator_layer.rs b/crates/metal2vulkan-runtime/src/tests/scion_translator_layer.rs
+new file mode 100644
+index 0000000..0683901
+--- /dev/null
++++ b/crates/metal2vulkan-runtime/src/tests/scion_translator_layer.rs
+@@ -0,0 +1,137 @@
++//! Scion (0110-translator-layer-key.patch): the translator's artifacts kept under the
++//! translator's own build (`ShaderCacheOptions::translator_layer`).
++use super::shader_cache::{store, Scratch, BUILD};
++use crate::shader_cache::store::{entry_name, Lookup};
++use crate::shader_cache::{this_build, translator_build, EntryKind};
++use std::fs;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++const RUNTIME_REBUILT: [u8; 32] = [8; 32];
++const TRANSLATOR: [u8; 32] = [9; 32];
++const OTHER_TRANSLATOR: [u8; 32] = [10; 32];
++const PROFILE: [u8; 32] = [2; 32];
++
++/// What a translated artifact looks like to the store: its key, then its body; `decode`
++/// refuses another key's, as `from_bytes_for_key` does.
++fn artifact(key: u8, body: &[u8]) -> Vec<u8> {
++    let mut bytes = vec![key; 32];
++    bytes.extend_from_slice(body);
++    bytes
++}
++
++fn decoder(key: u8) -> impl Fn(&[u8]) -> Result<Vec<u8>, ()> {
++    move |bytes: &[u8]| {
++        if bytes.len() >= 32 && bytes[..32].iter().all(|b| *b == key) {
++            Ok(bytes[32..].to_vec())
++        } else {
++            Err(())
++        }
++    }
++}
++
++fn name(build: &[u8; 32], key: u8) -> String {
++    entry_name(build, EntryKind::Function, &[key; 32], &PROFILE)
++}
++
++#[test]
++fn the_translator_build_is_its_own_and_stable() {
++    assert_eq!(translator_build(), translator_build());
++    assert_ne!(translator_build(), this_build());
++}
++
++#[test]
++fn only_the_translators_artifacts_take_its_build() {
++    for kind in [
++        EntryKind::Function,
++        EntryKind::ComputePipeline,
++        EntryKind::RenderPipeline,
++    ] {
++        assert!(kind.translator_made(), "{kind:?}");
++    }
++    for kind in [
++        EntryKind::PipelineData,
++        EntryKind::LinkedAnswers,
++        EntryKind::RenderReflection,
++        EntryKind::VariantPipeline,
++    ] {
++        assert!(!kind.translator_made(), "{kind:?}");
++    }
++}
++
++/// An entry of the old layout (under the runtime's build) is found, moved, and then found by a
++/// rebuilt runtime with the same translator; another translator finds nothing.
++#[test]
++fn old_entries_move_and_survive_a_runtime_rebuild() {
++    let scratch = Scratch::new();
++    let before = store(scratch.path(), BUILD, 1 << 20);
++    let old = name(&BUILD, 1);
++    before
++        .write(&old, |out| out.write_all(&artifact(1, b"spirv")))
++        .unwrap();
++    let new = name(&TRANSLATOR, 1);
++    assert_eq!(
++        before.load_moving(&TRANSLATOR, &new, &old, decoder(1)),
++        Lookup::Hit(b"spirv".to_vec())
++    );
++    assert_eq!(before.counters.translator_migrated.load(Ordering::Relaxed), 1);
++    let moved = before.directory().entry_path_in(&TRANSLATOR, &new);
++    assert!(moved.is_file());
++    // found where it was moved to: no second move
++    assert_eq!(
++        before.load_moving(&TRANSLATOR, &new, &old, decoder(1)),
++        Lookup::Hit(b"spirv".to_vec())
++    );
++    assert_eq!(before.counters.translator_migrated.load(Ordering::Relaxed), 1);
++
++    // a runtime rebuilt with the same translator: its own build directory is empty
++    let after = store(scratch.path(), RUNTIME_REBUILT, 1 << 20);
++    let old_after = name(&RUNTIME_REBUILT, 1);
++    assert_eq!(
++        after.load_moving(&TRANSLATOR, &new, &old_after, decoder(1)),
++        Lookup::Hit(b"spirv".to_vec())
++    );
++    // the sweep of the new build keeps the translator's directory (used just now)
++    after.sweep(&AtomicBool::new(false));
++    assert!(moved.is_file());
++
++    // another translator: nothing
++    let other = name(&OTHER_TRANSLATOR, 1);
++    assert_eq!(
++        after.load_moving(&OTHER_TRANSLATOR, &other, &old_after, decoder(1)),
++        Lookup::Absent
++    );
++}
++
++/// A corrupt or foreign entry under the translator's name is a miss and is removed; an old-layout
++/// entry the decoder refuses is never moved.
++#[test]
++fn refused_entries_are_misses_and_never_moved() {
++    let scratch = Scratch::new();
++    let s = store(scratch.path(), BUILD, 1 << 20);
++    let new = name(&TRANSLATOR, 1);
++    let old = name(&BUILD, 1);
++    s.write_in(&TRANSLATOR, &new, |out| out.write_all(&artifact(2, b"x")))
++        .unwrap();
++    let path = s.directory().entry_path_in(&TRANSLATOR, &new);
++    assert_eq!(
++        s.load_moving(&TRANSLATOR, &new, &old, decoder(1)),
++        Lookup::Rejected
++    );
++    assert!(!path.exists());
++    s.write(&old, |out| out.write_all(&artifact(3, b"y"))).unwrap();
++    assert_eq!(
++        s.load_moving(&TRANSLATOR, &new, &old, decoder(1)),
++        Lookup::Rejected
++    );
++    assert!(!path.exists());
++    assert!(!s.directory().entry_path(&old).exists());
++    assert_eq!(s.counters.translator_migrated.load(Ordering::Relaxed), 0);
++    // a truncated translator entry
++    s.write_in(&TRANSLATOR, &new, |out| out.write_all(&artifact(1, b"z")[..20]))
++        .unwrap();
++    assert_eq!(
++        s.load_moving(&TRANSLATOR, &new, &old, decoder(1)),
++        Lookup::Rejected
++    );
++    let _ = fs::metadata(scratch.path());
++}
