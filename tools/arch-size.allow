@@ -86,7 +86,7 @@ tools/modem/shannon_test.c                                 982
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
-userland/src/audio_plugin.c                               1162  # 9 Dec: the speaker node opened again (#402)
+userland/src/audio_plugin.c                               1172  # 9 Dec: the speaker node opened again (#402)
 userland/src/camera_device.c                              2076  # upstream sync 22 Nov (HakiOS camera fixes; PR open)
 userland/src/camera_isp.c                                 1235  # upstream sync 22 Nov (HakiOS 741b7010; PR open)
 userland/src/eagl.c                                       4845  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open)
