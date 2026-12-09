@@ -1,0 +1,103 @@
+# mali-metal: the native Metal driver for the Mali-G72 (M0), and its host tests.
+#
+#   make test        build the encoder, the object skeleton and the tests against a host build of the PanVK pin's Mesa
+#                    (tools/mesa-host.sh makes it under out/mesa; MESA_OUT= points elsewhere) and run them: the job
+#                    chains of a clear pass and of a textured draw, generated into the fake GPU's address space and
+#                    decoded by Mesa's pandecode, plus the structural checks and their mutation twins (tests/)
+#                    (tests/test_drm.c: the phone backend, src/drm_gpu.c, against a stand-in starbite-drm kernel)
+#   make mmtest      the phone's test program on the host (fake GPU, and the reference picture)
+#   make abi         only the object layer and the check that every mmd_* has the type of its nmb_* (no Mesa needed)
+#   make clean       out/host (the Mesa build stays; rm -rf out/mesa removes it)
+#
+# Mesa is not in this tree: tools/mesa-host.sh fetches the release tarball the bundle build pins
+# (tools/ios27/metal/mk-panvk27.sh), checks its sha256 and applies the same patches.
+CC        ?= cc
+MESA_OUT  ?= out/mesa
+OUT        = out/host
+MESA_CFLAGS = $(shell cat $(MESA_OUT)/mali-metal.cflags 2>/dev/null)
+MESA_LIBS   = $(shell cat $(MESA_OUT)/mali-metal.libs 2>/dev/null)
+# Mesa's headers are not -Wextra clean; our files are held to -Wall -Werror with what Mesa's own build turns off.
+CFLAGS    ?= -O1 -g
+override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc
+SAN       ?= address,undefined
+ifneq ($(SAN),)
+override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
+override LDFLAGS += -fsanitize=$(SAN)
+endif
+
+SRC   = src/encoder.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c
+TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c
+GEN   = $(OUT)/gen
+OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
+BRIDGE = ../tools/ios27/metal2/bridge
+INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
+# starbite-drm's xf86drm.h (the phone's libdrm) ahead of any system libdrm; on the host the stand-in kernel of
+# tests/test_drm.c answers its calls, with the "mmap offset" as the address as on iOS.
+DRM   = ../tools/ios27/mesa-ios/starbite-drm
+DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
+
+MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+
+.PHONY: test abi mmtest clean
+.DELETE_ON_ERROR:
+.DEFAULT_GOAL := test
+
+$(MESA_OUT)/mali-metal.cflags:
+	@echo "mali-metal: no Mesa host build at $(MESA_OUT): run tools/mesa-host.sh first"; exit 1
+
+# The ABI from the bridge's header: every nmb_* declared as mmd_* (a definition of another type does not compile)
+# and a refusing stub for each one src/objects.c does not define, so a new nmb_* cannot be missed (tools/gen-stubs.py).
+$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
+	@mkdir -p $(GEN)
+	python3 tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h src/objects.c $(GEN)
+	@touch $@
+$(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
+
+# The test frame's Metal shaders (shaders/*.ll, AIR written by hand) as bitcode arrays: llvm-as, any LLVM >= 15.
+LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15 2>/dev/null))
+$(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/embed.py
+	@mkdir -p $(GEN)
+	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
+	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
+	$(LLVM_AS) shaders/mm_tri_fs.ll -o $(GEN)/mm_tri_fs.bc
+	$(LLVM_AS) shaders/mm_tint_vs.ll -o $(GEN)/mm_tint_vs.bc
+	$(LLVM_AS) shaders/mm_tint_fs.ll -o $(GEN)/mm_tint_fs.bc
+	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
+		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc
+
+$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
+
+$(OUT)/gen/stubs.o: $(GEN)/stubs.c include/mali_metal.h
+	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
+
+$(OUT)/mali_metal_test: $(OBJS)
+	$(CC) $(LDFLAGS) $(OBJS) $(MESA_LIBS) -lstdc++ -o $@
+
+test: $(OUT)/mali_metal_test
+	$(OUT)/mali_metal_test
+
+# mmtest (the phone's M1 test) on the host: --backend fake (encodes, nothing executes) and --reference (the CPU's
+# picture the phone's must equal). The phone's build: tools/ios27/metal2/mk-mmtest.sh.
+$(OUT)/bin/mmtest: $(MMTEST_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) $(MMTEST_OBJS) $(MESA_LIBS) -lstdc++ -o $@
+
+mmtest: $(OUT)/bin/mmtest
+	$(OUT)/bin/mmtest --backend fake device
+	$(OUT)/bin/mmtest --backend fake clear 256 128 0.25 0.5 0.75 1
+	$(OUT)/bin/mmtest --backend fake triangle 256 128
+	$(OUT)/bin/mmtest --reference triangle 256 128 $(OUT)/mmtest-tri-reference.bgra
+	! $(OUT)/bin/mmtest device 2>/dev/null
+
+# No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
+# the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
+abi: $(GEN)/.stamp
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only src/objects.c
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/stubs.c
+	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/abi_check.c
+	@echo "mali-metal: every mmd_* has its nmb_*'s type"
+
+clean:
+	rm -rf $(OUT)

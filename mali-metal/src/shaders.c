@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Shaders for M0: the two programs a textured draw needs, written with nir_builder and compiled by Mesa's Bifrost
+ * compiler in this process, through the pipeline Mesa 26.2.6 asks every driver to follow (pan_compiler.h:
+ * preprocess, postprocess, sysvals, compile). M0.5 puts the AIR front end (tools/mesa/air) in front of the same
+ * pipeline; what comes out of it is the same struct mm_shader.
+ *
+ * The vertex shader's viewport transform is lowered by the compiler (bifrost_nir.c, nir_lower_viewport_transform);
+ * the scale and offset it asks for become push uniforms at FAU words 0..2 and 4..6, filled per draw from
+ * MTLViewport (as PanVK's graphics sysvals do).
+ */
+#include <string.h>
+
+#include "mm_private.h"
+
+#include "compiler/nir/nir_builder.h"
+#include "lib/pan_shader.h"
+#include "util/u_dynarray.h"
+
+enum pipe_format
+mm_pipe_format(uint64_t mtl_format)
+{
+   switch (mtl_format) {
+   case MM_FMT_RGBA8_UNORM:
+      return PIPE_FORMAT_R8G8B8A8_UNORM;
+   case MM_FMT_BGRA8_UNORM:
+      return PIPE_FORMAT_B8G8R8A8_UNORM;
+   default:
+      return PIPE_FORMAT_NONE;
+   }
+}
+
+enum pipe_format
+mm_vertex_pipe_format(uint32_t mtl_vertex_format)
+{
+   switch (mtl_vertex_format) {
+   case 28: /* MTLVertexFormatFloat */
+      return PIPE_FORMAT_R32_FLOAT;
+   case 29: /* Float2 */
+      return PIPE_FORMAT_R32G32_FLOAT;
+   case 30: /* Float3 */
+      return PIPE_FORMAT_R32G32B32_FLOAT;
+   case 31: /* Float4 */
+      return PIPE_FORMAT_R32G32B32A32_FLOAT;
+   default:
+      return PIPE_FORMAT_NONE;
+   }
+}
+
+/* load_viewport_scale / load_viewport_offset -> push uniforms (the driver-reserved FAU range). */
+static bool
+lower_vs_sysvals(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   (void)data;
+   unsigned offset;
+
+   if (intr->intrinsic == nir_intrinsic_load_viewport_scale)
+      offset = 0;
+   else if (intr->intrinsic == nir_intrinsic_load_viewport_offset)
+      offset = 16;
+   else
+      return false;
+
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *val = nir_load_push_constant(b, intr->def.num_components, intr->def.bit_size, nir_imm_int(b, offset));
+   nir_def_replace(&intr->def, val);
+   return true;
+}
+
+static nir_shader *
+build_vs_pos_uv(const nir_shader_compiler_options *options)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, options, "mm_vs_pos_uv");
+   nir_def *pos = nir_load_input(&b, 2, 32, nir_imm_int(&b, 0), .base = 0, .dest_type = nir_type_float32,
+                                 .io_semantics.location = VERT_ATTRIB_GENERIC0, .io_semantics.num_slots = 1);
+   nir_def *uv = nir_load_input(&b, 2, 32, nir_imm_int(&b, 0), .base = 1, .dest_type = nir_type_float32,
+                                .io_semantics.location = VERT_ATTRIB_GENERIC1, .io_semantics.num_slots = 1);
+   nir_def *clip = nir_vec4(&b, nir_channel(&b, pos, 0), nir_channel(&b, pos, 1), nir_imm_float(&b, 0.0),
+                            nir_imm_float(&b, 1.0));
+   nir_store_output(&b, clip, nir_imm_int(&b, 0), .base = 0, .src_type = nir_type_float32,
+                    .io_semantics.location = VARYING_SLOT_POS, .io_semantics.num_slots = 1, .write_mask = 0xf);
+   nir_store_output(&b, uv, nir_imm_int(&b, 0), .base = 1, .src_type = nir_type_float32,
+                    .io_semantics.location = VARYING_SLOT_VAR0, .io_semantics.num_slots = 1, .write_mask = 0x3);
+   return b.shader;
+}
+
+static nir_shader *
+build_fs_textured(const nir_shader_compiler_options *options)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, options, "mm_fs_textured");
+   nir_def *bary = nir_load_barycentric(&b, nir_intrinsic_load_barycentric_pixel, INTERP_MODE_SMOOTH);
+   nir_def *uv = nir_load_interpolated_input(&b, 2, 32, bary, nir_imm_int(&b, 0), .base = 0,
+                                             .dest_type = nir_type_float32,
+                                             .io_semantics.location = VARYING_SLOT_VAR0, .io_semantics.num_slots = 1);
+   nir_tex_instr *tex = nir_tex_instr_create(b.shader, 1);
+   tex->op = nir_texop_tex;
+   tex->dest_type = nir_type_float32;
+   tex->texture_index = 0;
+   tex->sampler_index = 0;
+   tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
+   tex->coord_components = 2;
+   tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, uv);
+   nir_def_init(&tex->instr, &tex->def, 4, 32);
+   nir_builder_instr_insert(&b, &tex->instr);
+   nir_store_output(&b, &tex->def, nir_imm_int(&b, 0), .base = 0, .src_type = nir_type_float32,
+                    .io_semantics.location = FRAG_RESULT_DATA0, .io_semantics.num_slots = 1, .write_mask = 0xf);
+   BITSET_SET(b.shader->info.textures_used, 0);
+   BITSET_SET(b.shader->info.samplers_used, 0);
+   return b.shader;
+}
+
+static nir_shader *
+build_fs_solid(const nir_shader_compiler_options *options, const float c[4])
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, options, "mm_fs_solid");
+   nir_store_output(&b, nir_imm_vec4(&b, c[0], c[1], c[2], c[3]), nir_imm_int(&b, 0), .base = 0,
+                    .src_type = nir_type_float32, .io_semantics.location = FRAG_RESULT_DATA0,
+                    .io_semantics.num_slots = 1, .write_mask = 0xf);
+   return b.shader;
+}
+
+bool
+mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
+                   struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out)
+{
+   const uint64_t gpu_id = dev->gpu->gpu_id;
+   const unsigned arch = pan_arch(gpu_id);
+   const mesa_shader_stage stage = which == MM_VS_POS_UV ? MESA_SHADER_VERTEX : MESA_SHADER_FRAGMENT;
+   const nir_shader_compiler_options *options = pan_get_nir_shader_compiler_options(arch, stage, false);
+   nir_shader *nir;
+
+   switch (which) {
+   case MM_VS_POS_UV:
+      nir = build_vs_pos_uv(options);
+      break;
+   case MM_FS_TEXTURED:
+      nir = build_fs_textured(options);
+      break;
+   case MM_FS_SOLID:
+      nir = build_fs_solid(options, solid);
+      break;
+   default:
+      mm_set_error("mali-metal: no builtin shader %d", (int)which);
+      return false;
+   }
+
+   memset(out, 0, sizeof(*out));
+   nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+
+   struct pan_compile_inputs inputs = {
+      .gpu_id = gpu_id,
+      .no_idvs = true, /* M0 draws are a VERTEX job + a TILER job, as Gallium's non-IDVS path */
+   };
+
+   pan_preprocess_nir(nir, gpu_id);
+
+   struct pan_varying_layout layout;
+   if (stage == MESA_SHADER_VERTEX) {
+      memset(&layout, 0, sizeof(layout));
+      pan_varying_collect_formats(&layout, nir, gpu_id, false, false);
+      pan_build_varying_layout_compact(&layout, nir, gpu_id);
+      inputs.varying_layout = &layout;
+      inputs.fau.reserved = MM_VS_FAU_WORDS;
+      if (vs_layout_out)
+         *vs_layout_out = layout;
+   } else {
+      inputs.varying_layout = vs_layout; /* linked: the FS reads what the VS laid out */
+   }
+
+   pan_postprocess_nir(nir, &inputs, &out->info);
+   if (stage == MESA_SHADER_VERTEX)
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_vs_sysvals, nir_metadata_control_flow, NULL);
+
+   struct util_dynarray binary;
+   util_dynarray_init(&binary, NULL);
+   pan_shader_compile(nir, &inputs, &binary, &out->info);
+   ralloc_free(nir);
+
+   if (binary.size == 0) {
+      util_dynarray_fini(&binary);
+      mm_set_error("mali-metal: the Bifrost compiler gave no code");
+      return false;
+   }
+
+   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
+   if (!code.cpu) {
+      util_dynarray_fini(&binary);
+      return false;
+   }
+   memcpy(code.cpu, binary.data, binary.size);
+   out->code = code.gpu;
+   out->code_size = binary.size;
+   util_dynarray_fini(&binary);
+
+   pan_pack(&out->rsd, RENDERER_STATE, cfg) {
+      pan_shader_prepare_rsd(&out->info, out->code, &cfg);
+   }
+   return true;
+}

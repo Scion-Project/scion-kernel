@@ -1,0 +1,190 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for the AIR -> NIR -> Mali-G72 (Bifrost v6) shader pipeline.
+# Builds libair + Mesa 26.2.6 NIR/Bifrost (matching tools/ios27/metal/mk-panvk27.sh),
+# verifies existing reader/interface checks over repo .ll shaders, validates NIR,
+# and records Bifrost v6 (Mali-G72) instruction counts.
+#
+# Skips cleanly with exit 0 when the Mesa 26.2.6 pin is unavailable offline.
+# Optional: --metallib PATH   also sweep a runtime .metallib (e.g. QuartzCore)
+set -e
+
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)
+AIR_DIR="$ROOT/tools/mesa/air"
+PIN="$ROOT/tools/ios27/metal/mk-panvk27.sh"
+
+METALLIB=""
+while [ $# -gt 0 ]; do
+   case "$1" in
+   --metallib)
+      METALLIB="${2:-}"
+      [ -n "$METALLIB" ] || { echo "bifrost-check: --metallib requires a path" >&2; exit 2; }
+      shift 2
+      ;;
+   *)
+      echo "usage: $0 [--metallib PATH]" >&2
+      exit 2
+      ;;
+   esac
+done
+
+LLVM_AS=${LLVM_AS:-$(command -v llvm-as-18 || command -v llvm-as || true)}
+LLVM_DIS=${LLVM_DIS:-$(command -v llvm-dis-18 || command -v llvm-dis || true)}
+if [ -n "$LLVM_AS" ]; then
+   export PATH="$(dirname "$(readlink -f "$LLVM_AS")"):$PATH"
+fi
+
+find_mesa() {
+   if [ -n "${AIR_MESA_BUILD:-}" ] && [ -n "${AIR_MESA_SRC:-}" ] &&
+      [ -f "$AIR_MESA_BUILD/compile_commands.json" ]; then
+      MESA_SRC="$AIR_MESA_SRC"
+      MESA_BUILD="$AIR_MESA_BUILD"
+      return 0
+   fi
+
+   OUT=${AIR_BIFROST_OUT:-$ROOT/build/air-bifrost}
+   MESA_SHA256=$(sed -n 's/^MESA_SHA256=\([0-9a-f]*\)$/\1/p' "$PIN")
+   PATCHES=$(sed -n '/^PATCHES="/,/"$/p' "$PIN" | sed -e 's/^PATCHES="//' -e 's/"$//' | tr '\n\t' '  ')
+   [ -n "$MESA_SHA256" ] && [ -n "$PATCHES" ] || {
+      echo "bifrost-check: SKIP (cannot read MESA_SHA256/PATCHES from $PIN)"
+      return 1
+   }
+
+   MESA_SRC="$OUT/mesa-26.2.6"
+   MESA_BUILD="$OUT/build"
+   stamp="$OUT/.pin"
+   want="$MESA_SHA256 $PATCHES air-frontend"
+
+   if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
+      mkdir -p "$OUT"
+      OUT=$(cd "$OUT" && pwd)
+      MESA_SRC="$OUT/mesa-26.2.6"
+      MESA_BUILD="$OUT/build"
+      T=${MESA_TARBALL:-$OUT/mesa-26.2.6.tar.xz}
+      if [ ! -f "$T" ]; then
+         if [ -n "${MESA_OFFLINE:-}" ]; then
+            echo "bifrost-check: SKIP (Mesa 26.2.6 tarball not present at $T with MESA_OFFLINE=1)"
+            return 1
+         fi
+         if ! curl -sL --fail -o "$T.part" https://archive.mesa3d.org/mesa-26.2.6.tar.xz; then
+            rm -f "$T.part"
+            echo "bifrost-check: SKIP (could not fetch Mesa 26.2.6 tarball)"
+            return 1
+         fi
+         mv "$T.part" "$T"
+      fi
+      sum=$(sha256sum "$T" | cut -d' ' -f1)
+      [ "$sum" = "$MESA_SHA256" ] || { echo "bifrost-check: sha256 mismatch ($sum)" >&2; exit 1; }
+      rm -rf "$MESA_SRC" "$MESA_BUILD" "$stamp"
+      tar xJf "$T" -C "$OUT" \
+         --exclude='mesa-26.2.6/src/gallium/drivers/[a-o]*' --exclude='mesa-26.2.6/src/gallium/drivers/[q-r]*' --exclude='mesa-26.2.6/src/gallium/drivers/[t-z]*' \
+         --exclude='mesa-26.2.6/src/amd' --exclude='mesa-26.2.6/src/intel' --exclude='mesa-26.2.6/src/nouveau' \
+         --exclude='mesa-26.2.6/src/freedreno' --exclude='mesa-26.2.6/src/imagination' \
+         --exclude='mesa-26.2.6/src/broadcom' --exclude='mesa-26.2.6/src/asahi' \
+         --exclude='mesa-26.2.6/src/microsoft' --exclude='mesa-26.2.6/src/virtio' \
+         --exclude='mesa-26.2.6/src/etnaviv' --exclude='mesa-26.2.6/src/kosmickrisp'
+      tar tJf "$T" | grep '/$' | (cd "$OUT" && xargs mkdir -p)
+      for p in $PATCHES; do
+         patch -s -p1 -d "$MESA_SRC" < "$ROOT/tools/ios27/mesa-ios/$p.patch"
+      done
+      patch -s -p1 -d "$MESA_SRC" < "$ROOT/tools/mesa/air-frontend.patch"
+      ln -sfn "$AIR_DIR" "$MESA_SRC/src/compiler/air"
+      [ -n "${MESA_TARBALL:-}" ] || rm -f "$T"
+      echo "$want" > "$stamp"
+   fi
+
+   if [ ! -f "$MESA_BUILD/build.ninja" ]; then
+      meson setup "$MESA_BUILD" "$MESA_SRC" --buildtype=debugoptimized -Dplatforms= \
+         -Dgallium-drivers=softpipe -Dvulkan-drivers= -Dglx=disabled -Degl=disabled \
+         -Dgbm=disabled -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Dzstd=disabled \
+         -Dxmlconfig=disabled -Dexpat=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
+         -Dglvnd=disabled -Dvideo-codecs= -Dtools=panfrost -Dbuild-tests=false \
+         -Dllvm=disabled -Dshader-cache=disabled -Dlmsensors=disabled >"$OUT/meson.log" 2>&1 || {
+         tail -30 "$OUT/meson.log" >&2
+         exit 1
+      }
+   fi
+}
+
+if ! find_mesa; then
+   exit 0
+fi
+
+LIBS="src/compiler/air/libair.a \
+src/panfrost/compiler/bifrost/libpanfrost_bifrost.a \
+src/panfrost/compiler/midgard/libpanfrost_midgard.a \
+src/panfrost/compiler/libpanfrost_compiler.a \
+src/panfrost/compiler/bifrost/libpanfrost_bifrost_disasm.a \
+src/panfrost/compiler/bifrost/valhall/libpanfrost_valhall_disasm.a \
+src/panfrost/compiler/midgard/libpanfrost_midgard_disasm.a \
+src/panfrost/lib/libpan-arch-v6.a \
+src/panfrost/lib/libpan-format-v6.a \
+src/panfrost/lib/libpanfrost_lib.a \
+src/panfrost/genxml/libpanfrost_decode.a \
+src/panfrost/genxml/libpandecode-arch-v6.a \
+src/panfrost/model/libpanfrost_model_lib.a \
+src/panfrost/shared/libpanfrost_shared.a \
+src/compiler/nir/libnir.a \
+src/compiler/libcompiler.a \
+src/util/libmesa_util.a \
+src/util/blake3/libblake3.a \
+src/c11/impl/libmesa_util_c11.a"
+
+ninja -C "$MESA_BUILD" src/compiler/air/air2nir $LIBS
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+CFLAGS=$(python3 - "$MESA_BUILD" "$AIR_DIR" <<'EOF'
+import json, os, shlex, sys
+build, air_dir = sys.argv[1], sys.argv[2]
+for e in json.load(open(os.path.join(build, "compile_commands.json"))):
+    if e["file"].endswith("src/panfrost/lib/pan_desc.c") and "libpan-arch-v6" in e["command"]:
+        args = shlex.split(e["command"])
+        break
+else:
+    sys.exit("bifrost-check: no v6 compile command in compile_commands.json")
+keep = []
+for a in args:
+    if a.startswith("-I"):
+        keep.append("-I" + os.path.normpath(os.path.join(e["directory"], a[2:])))
+    elif a.startswith("-D") and not a.startswith("-DPAN_ARCH"):
+        keep.append(a)
+keep.append("-I" + os.path.join(build, "src/panfrost/lib"))
+keep.append("-I" + air_dir)
+print(" ".join(shlex.quote(k) for k in keep))
+EOF
+)
+
+LFLAGS=""
+for l in $LIBS; do LFLAGS="$LFLAGS $MESA_BUILD/$l"; done
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_bifrost_sweep.c" \
+   -o "$WORK/air_bifrost_sweep" $LFLAGS $LFLAGS -lz -lm -lpthread
+
+if [ -n "$METALLIB" ]; then
+   "$WORK/air_bifrost_sweep" "$METALLIB"
+   exit 0
+fi
+
+[ -n "$LLVM_AS" ] || { echo "bifrost-check: llvm-as not found" >&2; exit 1; }
+
+BC_DIR="$WORK/bc"
+mkdir -p "$BC_DIR"
+for f in $(find "$ROOT/tools/metal/air" "$ROOT/tools/air" "$ROOT/hakios-metal/tools/kernels" -name '*.ll' | sort); do
+   b=$(basename "$f" .ll)
+   "$LLVM_AS" -o "$BC_DIR/$b.bc" "$f"
+done
+
+export AIR2NIR="$MESA_BUILD/src/compiler/air/air2nir"
+export LLVM_DIS
+echo "== AIR frontend reader check =="
+bash "$ROOT/tools/air/reader-check.sh" "$BC_DIR" | tail -4
+echo "== AIR argument buffer layout check =="
+python3 "$ROOT/tools/air/argbuflen.py" "$BC_DIR"/*.bc
+echo "== AIR -> NIR (validated) -> Mali-G72 Bifrost v6 sweep =="
+"$WORK/air_bifrost_sweep" "$BC_DIR"/*.bc | tee "$WORK/sweep.log"
+
+summary=$(grep '^SWEEP_SUMMARY ' "$WORK/sweep.log")
+ok=$(printf '%s\n' "$summary" | sed -n 's/.*ok=\([0-9]*\).*/\1/p')
+[ "${ok:-0}" -ge 78 ] || { echo "bifrost-check: expected >= 78 compiled shaders, got ${ok:-0}" >&2; exit 1; }

@@ -86,6 +86,18 @@ jobs:
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
         run: bash tools/ios27/metal2/tests/warm-cache-test.sh
+      - name: "mali-metal, the native Metal driver (M0, off by default): a clear and a textured draw encoded as Bifrost job chains for the G72, decoded by Mesa's pandecode, checked and mutated; a frame through the Metal ABI; every nmb_* has its mmd_* (sanitizers; the Mesa half skips, saying so, when the PanVK pin's Mesa cannot be fetched)"
+        run: |
+          missing=""
+          for t in ninja flex bison; do command -v $t >/dev/null || missing="$missing $t"; done
+          [ -f /usr/include/zlib.h ] || missing="$missing zlib"
+          if [ -n "$missing" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build flex bison zlib1g-dev || echo "mali-metal: could not install$missing"
+          fi
+          sh tools/mali-metal-test.sh
+
+      - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"
+        run: sh tools/mali-metal-tables-test.sh
       - name: The backup tool only reads, copies exactly, and proves every copy
         run: python3 tools/backup-partitions-test.py
       - name: Saved var archives use the newest intact slot
@@ -118,6 +130,8 @@ jobs:
         run: sh tools/metallib-test.sh
       - name: "Metal bundle: mk-bundle27.sh's patches apply to tools/ios27/metal2 in its order, with no rejected hunk and no fuzz"
         run: sh tools/ios27/metal/bundle-patches-test.sh
+      - name: "The frontend's per-process switch to the native Metal driver (off by default): /var/local/mtl2-native picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
+        run: sh tools/ios27/metal/native-dispatch-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
         run: sh tools/s6e3ha8-gamma-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
@@ -176,3 +190,7 @@ jobs:
           python3 tools/soc-args-test-reg.py
           # ... and tools/new-device.py makes a port's directory from a phone's tree, and refuses what it should
           python3 tools/new-device-test.py
+      - name: "AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 (skips when Mesa 26.2.6 pin is unavailable)"
+        env:
+          MESA_OFFLINE: "1"
+        run: bash tools/mesa/air/bifrost-check.sh

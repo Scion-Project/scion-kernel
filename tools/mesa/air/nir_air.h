@@ -332,7 +332,7 @@ struct air_vertex_attribute {
 };
 
 struct air_shader_info {
-   gl_shader_stage stage;     /* MESA_SHADER_NONE for an air.visible function */
+   mesa_shader_stage stage;   /* MESA_SHADER_NONE for an air.visible function */
    const char *entry_point;
    unsigned num_resources;
    struct air_resource *resources;
@@ -593,6 +593,13 @@ unsigned air_module_function_constants(void *mem_ctx, const void *bitcode, size_
  */
 int air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char **calls,
                      const char **error);
+
+/* Lowers the variable-based I/O, system values, and 16-bit image stores emitted
+ * by air_to_nir() into intrinsics ready for pan_preprocess_nir(). Leaves
+ * load_constant intact when nir->constant_data_size > 0 so the driver can bind
+ * it to a UBO or buffer.
+ */
+void air_lower_panfrost_nir(nir_shader *nir);
 
 #ifdef __cplusplus
 }

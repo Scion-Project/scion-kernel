@@ -208,8 +208,8 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    *handled = true;
 
    /* fast math is what every one of these means: Metal's "fast" library */
-   bool was_exact = c->b.exact;
-   c->b.exact = false;
+   uint32_t was_fp_math_ctrl = c->b.fp_math_ctrl;
+   c->b.fp_math_ctrl = nir_fp_fast_math;
 
    if (!strcmp(op, "fast_fabs") || !strcmp(op, "fabs")) {
       r = nir_fabs(&c->b, a[0]);
@@ -485,11 +485,11 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
                                             nir_imm_floatN_t(&c->b, bits > 16 ? -10.0 : -4.2, bits)),
                             nir_imm_floatN_t(&c->b, bits > 16 ? 10.0 : 4.2, bits));
       nir_def *ex = nir_fexp(&c->b, x), *enx = nir_fexp(&c->b, nir_fneg(&c->b, x));
-      bool was = c->b.exact;
-      c->b.exact = true;
+      uint32_t was = c->b.fp_math_ctrl;
+      c->b.fp_math_ctrl = nir_fp_exact;
       nir_def *regular = nir_fge_imm(&c->b, nir_fabs(&c->b, a[0]),
                                      bits > 16 ? 0x1p-12 : 0x1p-5);
-      c->b.exact = was;
+      c->b.fp_math_ctrl = was;
       r = nir_bcsel(&c->b, regular,
                     nir_fdiv(&c->b, nir_fsub(&c->b, ex, enx), nir_fadd(&c->b, ex, enx)),
                     a[0]);
@@ -790,7 +790,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * fast-math this function turns on for everything else has no business
        * reassociating the one multiply it contains
        */
-      c->b.exact = true;
+      c->b.fp_math_ctrl = nir_fp_exact;
       nir_def *acc = nir_imm_int(&c->b, 0);
       for (unsigned k = 0; k < 3; k++) {
          nir_def *x = nir_channel(&c->b, a[0], k);
@@ -805,7 +805,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    } else if (!strcmp(op, "convert")) {
       /* air.convert.<dst sign>.<dst type>.<src sign>.<src type> */
       if (n->num < 5) {
-         c->b.exact = was_exact;
+         c->b.fp_math_ctrl = was_fp_math_ctrl;
          return air_error(c, "intrinsic: %s (a convert without both types)", op);
       }
       const struct air_type *dt = in->base.type;
@@ -841,7 +841,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
       *handled = false;
    }
 
-   c->b.exact = was_exact;
+   c->b.fp_math_ctrl = was_fp_math_ctrl;
    if (!*handled)
       return true;
    if (!r)
@@ -1190,7 +1190,7 @@ discard_op(struct air_ctx *c, const struct air_inst *in)
 {
    if (c->nir->info.stage != MESA_SHADER_FRAGMENT)
       return air_error(c, "intrinsic: air.discard_fragment in a %s shader",
-                       gl_shader_stage_name(c->nir->info.stage));
+                       mesa_shader_stage_name(c->nir->info.stage));
    nir_demote(&c->b);
    c->nir->info.fs.uses_discard = true;
    return true;
@@ -1274,7 +1274,7 @@ simd_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n,
       if (c->nir->info.stage != MESA_SHADER_FRAGMENT)
          return air_error(c, "intrinsic: air.simd_is_helper_thread in a %s shader "
                              "(there are no helper threads outside the fragment "
-                             "stage)", gl_shader_stage_name(c->nir->info.stage));
+                             "stage)", mesa_shader_stage_name(c->nir->info.stage));
       air_set(c, &in->base, air_val_ssa(c, nir_is_helper_invocation(&c->b, 1)));
       return true;
    }
@@ -1757,6 +1757,20 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
       if (!a)
          return false;
       air_set(c, &in->base, air_val_ssa(c, nir_fabs(&c->b, a)));
+      return true;
+   }
+   /* llvm.{u,s}{max,min}.<type>: the integer min/max LLVM 12+ makes of a compare and a select (CoreAnimation's
+    * stroke_arc_instanced_vert_* clamp an index with one). Same bit size in and out, any vector width. */
+   if (!strncmp(name, "llvm.umax.", 10) || !strncmp(name, "llvm.umin.", 10) ||
+       !strncmp(name, "llvm.smax.", 10) || !strncmp(name, "llvm.smin.", 10)) {
+      nir_def *a = air_get_ssa(c, in->operands[1]);
+      nir_def *b = air_get_ssa(c, in->operands[2]);
+      if (!a || !b)
+         return false;
+      const bool is_max = name[7] == 'a', is_unsigned = name[5] == 'u';
+      nir_def *r = is_unsigned ? (is_max ? nir_umax(&c->b, a, b) : nir_umin(&c->b, a, b))
+                               : (is_max ? nir_imax(&c->b, a, b) : nir_imin(&c->b, a, b));
+      air_set(c, &in->base, air_val_ssa(c, r));
       return true;
    }
    if (!strcmp(name, "llvm.trap"))
@@ -2369,10 +2383,31 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       return true;
    }
 
+   /* The read sampler of the iOS 26+ read form (see air.get_read_sampler): a constant-space pointer where the
+    * coordinate would be, which the older form does not have. */
+   bool read_with_sampler = false;
+   if (!strcmp(t.op, "read") && in->num_operands > arg && in->operands[arg]->type &&
+       in->operands[arg]->type->kind == AIR_TYPE_POINTER && in->operands[arg]->type->addrspace == 2) {
+      read_with_sampler = true;
+      arg++;
+   }
+
    /* sample, gather, read: a texture instruction, or an image load */
    nir_def *coord = tex_coord_and_layer(c, in, &t, n, &arg, ncoord);
    if (!coord)
       return false;
+
+   /* ...and that form has an integer texel offset after the coordinate (then the level or sample, then the access).
+    * Every call in iOS 27.2's QuartzCore passes zero; any other offset is refused by name rather than guessed at. */
+   if (read_with_sampler && !t.is_ms) {
+      if (in->num_operands <= arg)
+         return air_error(c, "intrinsic: air.%s (a read with a sampler and no offset)", n->part[0]);
+      nir_def *off = air_get_ssa(c, in->operands[arg++]);
+      if (!off)
+         return false;
+      if (!all_zero(off))
+         return air_error(c, "intrinsic: air.%s with a non-zero texel offset", n->part[0]);
+   }
 
    if (!strcmp(t.op, "read") && tex.is_image) {
       uint64_t extra;
@@ -2634,6 +2669,13 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
       return atomic_op(c, in, &n);
    if (!strcmp(n.part[0], "discard_fragment"))
       return discard_op(c, in);
+   /* air.get_read_sampler(): the sampler operand the iOS 26+ form of air.read_texture_* carries (texture, read
+    * sampler, coordinate, ...). A read takes no filtering and no addressing, so the value means nothing to a texel
+    * fetch: it is given a placeholder here and texture_op skips the operand. */
+   if (!strcmp(n.part[0], "get_read_sampler") && n.num == 1) {
+      air_set(c, &in->base, air_val_ssa(c, nir_imm_int(&c->b, 0)));
+      return true;
+   }
 
    bool handled = false;
    /* before math_op, which resolves every argument as a number: these take a

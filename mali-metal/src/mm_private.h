@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: MIT */
+/* mali-metal's objects as the encoder sees them. Built only with -DPAN_ARCH=6 (Mesa's genxml for Bifrost v6). */
+#ifndef MM_PRIVATE_H
+#define MM_PRIVATE_H
+
+#include "mali_metal.h"
+
+#include "genxml/gen_macros.h"
+#include "compiler/pan_compiler.h"
+#include "lib/pan_image.h"
+#include "lib/pan_jc.h"
+#include "lib/pan_pool.h"
+#include "lib/pan_desc.h"
+#include "lib/pan_fb.h"
+
+#if PAN_ARCH != 6
+#error "mali-metal is built for Bifrost v6 (Mali-G72) only"
+#endif
+
+/* A bump allocator over GPU buffers, the pool Mesa's pan_pool_alloc_* draw from. Device-lifetime objects (packed
+ * pipeline state, texture descriptors, shader code) and per-pass transient descriptors each have one. */
+struct mm_pool {
+   struct pan_pool base;
+   struct mm_gpu *gpu;
+   bool exec;
+   const char *name;
+   struct mm_bo bos[64];
+   unsigned nr_bos;
+   uint64_t used; /* in bos[nr_bos - 1] */
+   uint64_t total;
+};
+
+void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
+void mm_pool_finish(struct mm_pool *pool);
+
+struct mm_device {
+   struct mm_gpu *gpu;
+   const struct pan_model *model;
+   unsigned tiler_max_levels;
+   struct mm_bo tiler_heap;
+   struct mm_bo sample_positions;
+   struct mm_pool state; /* pipelines, textures, samplers: packed once */
+   struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
+   char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
+   unsigned cache_hits, cache_stores, air_compiles;
+};
+
+/* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
+ * offset (4..6), as PanVK's graphics sysvals. */
+#define MM_VS_FAU_WORDS 8
+
+struct mm_shader {
+   struct pan_shader_info info;
+   uint64_t code;      /* GPU address of the binary */
+   uint32_t code_size;
+   struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
+};
+
+struct mm_pipeline {
+   struct mm_device *dev;
+   struct mm_shader vs, fs;
+   enum pipe_format rt_format;
+   struct pan_varying_layout vs_layout;
+   /* Packed once: the VS RSD, the FS RSD + BLEND, the varying ATTRIBUTE records (VS then FS). */
+   uint64_t vs_rsd, fs_rsd, varyings;
+   uint32_t vs_varying_count, fs_varying_count;
+   unsigned present;        /* PAN_VARY_* buffers the draw provides */
+   uint32_t general_stride; /* bytes per vertex in the general varying buffer */
+   /* Vertex attributes (Metal's vertex descriptor): ATTRIBUTE records per draw, as a buffer's address is only known
+    * then and Bifrost wants the record's offset to carry the address's misalignment below 64 bytes. */
+   struct mm_vertex_attribute attrs[8];
+   uint32_t attribute_count;
+   uint32_t attribute_buffer_count;
+   uint32_t buffer_stride[4];
+};
+
+struct mm_image {
+   struct mm_device *dev;
+   struct pan_image image;
+   struct pan_image_plane plane;
+   struct pan_image_view view;
+   struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
+   uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
+};
+
+struct mm_sampler {
+   struct mali_sampler_packed packed;
+};
+
+struct mm_pass {
+   struct mm_device *dev;
+   struct mm_pool pool; /* descriptors for this pass only */
+   struct pan_fb_layout layout;
+   struct pan_fb_load load;
+   struct pan_fb_store store;
+   struct pan_tls_info tls_info;
+   struct pan_tiler_context tiler_ctx;
+   struct pan_jc vtc_jc;
+   struct pan_ptr tls, tiler_heap_desc, tiler_ctx_desc, fbd, frag_job;
+   uint32_t draws;
+   uint32_t jobs;
+   bool ended;
+   uint32_t hierarchy_mask;
+};
+
+/* src/shaders.c */
+bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
+                        struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);
+/* src/air.c: a vertex function, or a fragment function against its vertex function's layout and names */
+bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                    const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                    struct mm_shader *out);
+enum pipe_format mm_pipe_format(uint64_t mtl_format);
+enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
+
+#endif

@@ -1928,7 +1928,7 @@ air_module_read(void *mem_ctx, const void *data, size_t size, const char **error
       if (e.kind == AIR_BS_END)
          break;
       if (e.kind != AIR_BS_ENTER_BLOCK) {
-         check_bs(&r) || fail(&r, "a record at the top level");
+         (void)(check_bs(&r) || fail(&r, "a record at the top level"));
          goto out;
       }
       bool ok;
