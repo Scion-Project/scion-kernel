@@ -972,6 +972,8 @@ gl_wanted(void)
 	return !scion_boot_arg_is("sbgl", "0");
 }
 
+#include "sbca_warmup.h"      /* sbwarm=1: CoreAnimation's shader warm-up off the main thread (chronod's abort) */
+
 __attribute__((constructor))
 static void
 sbca_init(void)
@@ -1016,6 +1018,7 @@ sbca_init(void)
 		patch_instruction("EDRClient::client -> 0 (ret)", QC_EDR_CLIENT + 4, 0xd10143ffu, 0xd65f03c0u);
 		patch_instruction("EDRClient::client -> 0 (mov w0, #0)", QC_EDR_CLIENT, 0xd503237fu, 0x52800000u);
 	}
+	warmup_off_the_main_thread();
 #endif
 #if SBCA_IOS26
 	/* both renderers need it, so before sbgl=0 is looked at */

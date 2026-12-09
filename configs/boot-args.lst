@@ -526,6 +526,7 @@ sbc3s	u
 sbgl	u
 sbprof	u
 sbshot	u
+sbwarm	u
 sccam.addr	k
 sccam.h	k
 sccam.size	k
