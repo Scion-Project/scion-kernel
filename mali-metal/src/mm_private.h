@@ -72,8 +72,9 @@ struct mm_shader {
 struct mm_pipeline {
    struct mm_device *dev;
    struct mm_shader vs, fs;
-   enum pipe_format rt_format;
-   struct mm_blend_state blend;
+   enum pipe_format rt_formats[MM_MAX_COLORS]; /* PIPE_FORMAT_NONE: no attachment */
+   unsigned rt_count;                            /* the last attachment + 1 */
+   struct mm_blend_state blend[MM_MAX_COLORS];
    struct pan_varying_layout vs_layout;
    /* Packed once: the VS RSD, the FS RSD + BLEND, the varying ATTRIBUTE records (VS then FS). */
    uint64_t vs_rsd, fs_rsd, varyings;
@@ -94,6 +95,7 @@ struct mm_image {
    struct pan_image_plane plane;
    struct pan_image_view view;
    struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
+   bool memoryless;                    /* no memory: a target that lives in the tile buffer only */
    uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
 };
 
@@ -131,7 +133,7 @@ bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, con
 /* src/air.c: a vertex function, or a fragment function against its vertex function's layout and names */
 bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
-                    struct mm_shader *out);
+                    const enum pipe_format *rt_formats, struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
 

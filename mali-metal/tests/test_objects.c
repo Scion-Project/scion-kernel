@@ -199,6 +199,48 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    NmbEncoder *le = mmd_render_encoder_new(cb2, pass);
    CHECK(le, "load: %s", mmd_last_error());
    mmd_encoder_discard(le);
+   /* backboardd's drawable pass (M2): colour 0 loaded and stored, colours 1 (RGBA16Float) and 2 (R32Float)
+    * memoryless (MTLStorageModeMemoryless: options bits 4..7 = 3) -- cleared or don't-care, never stored, never
+    * replaced or read back. */
+   {
+      struct NmbTextureDescriptor md = {.type = 2, .format = 115, .width = 256, .height = 128, .levels = 1, .samples = 1,
+                                        .options = 3 << 4};
+      NmbTexture *m1 = mmd_texture_new(dev, &md);
+      md.format = 55;
+      NmbTexture *m2 = mmd_texture_new(dev, &md);
+      CHECK(m1 && m2, "memoryless textures: %s", mmd_last_error());
+      uint8_t b[8] = {0};
+      const uint64_t one[6] = {0, 0, 0, 1, 1, 1};
+      CHECK(m1 && !mmd_texture_replace(m1, one, 0, 0, b, 8, 0, 8) && strstr(mmd_last_error(), "memoryless"),
+            "replaceRegion of a memoryless texture refused: %s", mmd_last_error());
+      CHECK(m1 && !mmd_texture_get_bytes(m1, b, 8, 0, 8, one, 0, 0) && strstr(mmd_last_error(), "memoryless"),
+            "getBytes of a memoryless texture refused");
+      pass->colors[1] = (struct NmbPassAttachment){.texture = m1, .load = 2, .store = 0};
+      pass->colors[2] = (struct NmbPassAttachment){.texture = m2, .load = 0, .store = 0};
+      NmbEncoder *me = m1 && m2 ? mmd_render_encoder_new(cb2, pass) : NULL;
+      CHECK(me, "three attachments, two memoryless: %s", mmd_last_error());
+      mmd_encoder_discard(me);
+      pass->colors[1].store = 1;
+      CHECK(m1 && m2 && !mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "memoryless"),
+            "a memoryless attachment stored refused: %s", mmd_last_error());
+      pass->colors[1].store = 0;
+      pass->colors[1].load = 1;
+      CHECK(m1 && m2 && !mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "memoryless"),
+            "a memoryless attachment loaded refused: %s", mmd_last_error());
+      memset(&pass->colors[1], 0, 2 * sizeof(pass->colors[1]));
+      /* a pipeline for the three formats; a fifth colour attachment refused by name */
+      rpd->colors[1] = (struct NmbColorAttachment){.format = 115, .write_mask = 0xf};
+      rpd->colors[2] = (struct NmbColorAttachment){.format = 55, .write_mask = 0xf};
+      NmbRenderPipeline *p3 = mmd_render_pipeline_new(dev, rpd);
+      CHECK(p3, "a pipeline of three colour formats: %s", mmd_last_error());
+      mmd_render_pipeline_release(p3);
+      rpd->colors[4] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+      CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "4"), "colour attachment 4 refused: %s",
+            mmd_last_error());
+      memset(&rpd->colors[1], 0, 4 * sizeof(rpd->colors[1]));
+      mmd_texture_release(m1);
+      mmd_texture_release(m2);
+   }
    CHECK(!mmd_compute_encoder_new(cb2) && strcmp(mmd_last_error(), "mali-metal: not supported: nmb_compute_encoder_new") == 0,
          "compute refused: %s", mmd_last_error());
    CHECK(!mmd_library_new(dev, "MTLB", 4, false) && strstr(mmd_last_error(), "metallib"), "a cut metallib refused: %s",

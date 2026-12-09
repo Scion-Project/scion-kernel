@@ -120,6 +120,7 @@ struct mm_pass;        /* one render pass being encoded */
 enum { MM_LOAD_DONT_CARE = 0, MM_LOAD_LOAD = 1, MM_LOAD_CLEAR = 2 };
 enum { MM_STORE_DONT_CARE = 0, MM_STORE_STORE = 1 };
 enum { MM_FMT_RGBA8_UNORM = 70, MM_FMT_BGRA8_UNORM = 80 };
+#define MM_MAX_COLORS 4 /* colour attachments a pass and a pipeline take (backboardd's drawable passes use three) */
 enum { MM_PRIM_POINT = 0, MM_PRIM_LINE = 1, MM_PRIM_LINE_STRIP = 2, MM_PRIM_TRIANGLE = 3, MM_PRIM_TRIANGLE_STRIP = 4 };
 
 struct mm_device *mm_device_new(struct mm_gpu *gpu);
@@ -133,7 +134,8 @@ void mm_set_error(const char *fmt, ...);
 void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
 void mm_set_call(const char *call);
 
-/* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). */
+/* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). A gpu_base
+ * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */
 struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                               uint64_t gpu_base, uint32_t row_pitch);
 void mm_image_destroy(struct mm_image *);
@@ -186,19 +188,19 @@ void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsign
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
    const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
-   uint64_t color_format; /* MTLPixelFormat of colour attachment 0 */
+   uint64_t color_formats[MM_MAX_COLORS]; /* MTLPixelFormat of each colour attachment, 0: none (0 must be set) */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
-   /* Colour attachment 0's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
+   /* Each colour attachment's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
     * blending off with every channel written). */
    struct mm_blend_state {
       bool set;
       uint32_t equation; /* packed MALI_BLEND_EQUATION, the colour mask included */
       uint32_t color_mask; /* R 1, G 2, B 4, A 8; 0 turns the target's blend unit off */
       bool opaque, load_destination, alpha_zero_nop, alpha_one_store;
-   } blend;
+   } blend[MM_MAX_COLORS];
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
@@ -209,10 +211,16 @@ uint32_t mm_pipeline_fs_size(const struct mm_pipeline *);
 
 /* ---- the render-pass encoder ----------------------------------------------------------------------------------- */
 
-struct mm_pass_desc {
-   struct mm_image *color; /* attachment 0 (M0: one colour target, no depth) */
-   uint32_t load, store;   /* MM_LOAD_*, MM_STORE_* */
+/* A colour attachment: its image (NULL: none), load and store actions, clear colour. A memoryless image takes a
+ * clear or don't-care load and a don't-care store only (Metal's rule). */
+struct mm_pass_color {
+   struct mm_image *image;
+   uint32_t load, store; /* MM_LOAD_*, MM_STORE_* */
    float clear[4];
+};
+
+struct mm_pass_desc {
+   struct mm_pass_color colors[MM_MAX_COLORS]; /* attachment 0 must be set; no depth or stencil (M2) */
    uint32_t width, height;
 };
 

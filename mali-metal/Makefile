@@ -60,7 +60,7 @@ LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-
 # AIR reader is tested on what the phone's mmtest carries (LLVM 21 on add a module record, GUIDLIST, N1b of 9 December).
 LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
 $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/mm_fc_fs.ll \
-                    shaders/embed.py $(LLVM23)
+                    shaders/mm_mrt_fs.ll shaders/mm_fetch_fs.ll shaders/embed.py $(LLVM23)
 	@mkdir -p $(GEN)
 	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
 	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
@@ -68,8 +68,11 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 	$(LLVM_AS) shaders/mm_tint_vs.ll -o $(GEN)/mm_tint_vs.bc
 	$(LLVM_AS) shaders/mm_tint_fs.ll -o $(GEN)/mm_tint_fs.bc
 	$(LLVM_AS) shaders/mm_fc_fs.ll -o $(GEN)/mm_fc_fs.bc
+	$(LLVM_AS) shaders/mm_mrt_fs.ll -o $(GEN)/mm_mrt_fs.bc
+	$(LLVM_AS) shaders/mm_fetch_fs.ll -o $(GEN)/mm_fetch_fs.bc
 	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
 		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc mm_fc_fs_bc=$(GEN)/mm_fc_fs.bc \
+		mm_mrt_fs_bc=$(GEN)/mm_mrt_fs.bc mm_fetch_fs_bc=$(GEN)/mm_fetch_fs.bc \
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 

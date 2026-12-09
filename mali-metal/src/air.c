@@ -29,6 +29,7 @@
 #include "mm_private.h"
 
 #include "compiler/nir/nir_builder.h"
+#include "lib/pan_blend.h"
 #include "lib/pan_shader.h"
 #include "nir_air.h"
 #include "util/mesa-blake3.h"
@@ -36,7 +37,8 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 3 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data */
+#define MM_CACHE_VERSION 4 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
+                            * 4: a fragment function's key holds its targets' formats (framebuffer fetch) */
 static const char mm_cache_magic[8] = "mmshade1";
 
 struct mm_air_library {
@@ -350,6 +352,33 @@ lower_viewport(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
+/* Framebuffer fetch (Metal's `[[color(n)]]`): Bifrost reads the tile buffer with LD_TILE, converting from target n's
+ * format by the descriptor load_rt_conversion_pan asks for. The pipeline knows its targets' formats, so the
+ * descriptor is an immediate, as Gallium's RT_CONVERSION sysval holds it (pan_blend_get_internal_desc's high word).
+ * A fetch of a target the pipeline does not have is refused by name rather than read as format NONE. */
+struct mm_rt_conv {
+   const enum pipe_format *rt_formats;
+   int missing; /* the target asked for that the pipeline lacks, -1: none */
+};
+
+static bool
+lower_rt_conversion(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   struct mm_rt_conv *conv = data;
+   if (intr->intrinsic != nir_intrinsic_load_rt_conversion_pan)
+      return false;
+   const unsigned rt = nir_intrinsic_base(intr);
+   const unsigned size = nir_alu_type_get_type_size(nir_intrinsic_src_type(intr));
+   if (rt >= MM_MAX_COLORS || !conv->rt_formats || conv->rt_formats[rt] == PIPE_FORMAT_NONE) {
+      conv->missing = (int)rt;
+      return false;
+   }
+   b->cursor = nir_before_instr(&intr->instr);
+   const uint32_t word = (uint32_t)(GENX(pan_blend_get_internal_desc)(conv->rt_formats[rt], rt, size, false) >> 32);
+   nir_def_replace(&intr->def, nir_imm_int(b, (int)word));
+   return true;
+}
+
 /* What this path does not bind yet, found before the Bifrost compiler asserts on it: refused instead. Constant
  * buffers are bound (the encoder's uniform buffer table, by Metal buffer index): *ubo_mask is the ones read. */
 static const char *
@@ -388,7 +417,7 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
 bool
 mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
-               struct mm_shader *out)
+               const enum pipe_format *rt_formats, struct mm_shader *out)
 {
    const uint64_t gpu_id = dev->gpu->gpu_id;
    const mesa_shader_stage stage = fn->stage;
@@ -423,6 +452,11 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       }
    }
    if (stage == MESA_SHADER_FRAGMENT) {
+      /* the targets' formats: a framebuffer fetch converts from them in the binary */
+      enum pipe_format formats[MM_MAX_COLORS] = {0};
+      if (rt_formats)
+         memcpy(formats, rt_formats, sizeof(formats));
+      _mesa_blake3_update(&b, formats, sizeof(formats));
       _mesa_blake3_update(&b, vs_layout, sizeof(*vs_layout));
       for (unsigned i = 0; i < vs_fn->info.num_varyings; i++) {
          const struct air_varying *v = &vs_fn->info.varyings[i];
@@ -516,6 +550,15 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       pan_postprocess_nir(nir, &inputs, &out->info);
       if (stage == MESA_SHADER_VERTEX)
          NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_viewport, nir_metadata_control_flow, NULL);
+      if (stage == MESA_SHADER_FRAGMENT) {
+         struct mm_rt_conv conv = {.rt_formats = rt_formats, .missing = -1};
+         NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_rt_conversion, nir_metadata_control_flow, &conv);
+         if (conv.missing >= 0) {
+            mm_set_error("mali-metal: not supported: function %s reads colour attachment %d ([[color(%d)]]), which "
+                         "the pipeline does not have", fn->entry, conv.missing, conv.missing);
+            goto fail_ctx;
+         }
+      }
       pan_shader_compile(nir, &inputs, &binary, &out->info);
       out->info.ubo_mask = ubo_mask; /* the compiler's is every UBO when it pushes none: the encoder binds these */
       if (binary.size == 0) {

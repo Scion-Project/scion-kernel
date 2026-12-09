@@ -230,7 +230,7 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
    const unsigned bpp = util_format_get_blocksize(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
    if (width == 0 || height == 0 || width > 8192 || height > 8192 || row_pitch < width * bpp ||
-       row_pitch % row_align != 0 || row_pitch % bpp != 0 || gpu_base % 64 != 0 || gpu_base == 0) {
+       row_pitch % row_align != 0 || row_pitch % bpp != 0 || gpu_base % 64 != 0) {
       mm_set_error("mali-metal: a %ux%u linear image at 0x%llx, %u bytes a row, is not one the GPU takes", width,
                    height, (unsigned long long)gpu_base, row_pitch);
       return NULL;
@@ -242,6 +242,7 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
       return NULL;
    }
    img->dev = dev;
+   img->memoryless = gpu_base == 0; /* the tile buffer only: a target never loaded, stored or sampled */
    img->image.props = (struct pan_image_props){
       .modifier = DRM_FORMAT_MOD_LINEAR,
       .format = format,
@@ -465,52 +466,73 @@ static bool
 mm_pack_fs_state(struct mm_pipeline *p)
 {
    const struct pan_shader_info *fs = &p->fs.info;
-   struct pan_ptr t = pan_pool_alloc_desc_aggregate(&p->dev->state.base, PAN_DESC(RENDERER_STATE), PAN_DESC(BLEND));
+   struct pan_ptr t =
+      pan_pool_alloc_desc_aggregate(&p->dev->state.base, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(p->rt_count, BLEND));
    if (!t.cpu)
       return false;
 
-   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, one colour target, blended
-    * by the fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). */
-   const struct mm_blend_state *b = &p->blend;
-   const bool writes_rt0 = (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
-   const bool on = writes_rt0 && b->color_mask != 0;
-   const bool reads_dst = on && b->load_destination;
+   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, colour targets blended by the
+    * fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). Forward pixel kill only when every
+    * target the function writes is written whole and nothing reads the destination (pan_allow_forward_pixel_to_kill),
+    * and the overdraw hints only when they hold for every target. */
+   bool fpk = fs->fs.can_fpk && !fs->fs.outputs_read, alpha0 = true, alpha1 = true;
+   for (unsigned rt = 0; rt < p->rt_count; rt++) {
+      const struct mm_blend_state *b = &p->blend[rt];
+      const bool writes = p->rt_formats[rt] != PIPE_FORMAT_NONE && ((fs->outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1);
+      if (!writes || b->color_mask == 0)
+         continue;
+      fpk &= !b->load_destination && b->color_mask == 0xf;
+      alpha0 &= b->opaque || b->alpha_zero_nop;
+      alpha1 &= b->opaque || b->alpha_one_store;
+   }
+   fpk &= (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
    const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH), false, false, true,
                                                             PAN_EARLYZS_ZS_TILEBUF_NOT_READ);
    struct mali_renderer_state_packed rsd;
    pan_pack(&rsd, RENDERER_STATE, cfg) {
       cfg.properties.pixel_kill_operation = earlyzs.kill;
       cfg.properties.zs_update_operation = earlyzs.update;
-      /* pan_allow_forward_pixel_to_kill(): not when the blend reads the destination or a channel is kept */
-      cfg.properties.allow_forward_pixel_to_kill = fs->fs.can_fpk && writes_rt0 && !reads_dst && b->color_mask == 0xf;
+      cfg.properties.allow_forward_pixel_to_kill = fpk;
       cfg.multisample_misc.sample_mask = 0xFFFF;
-      cfg.multisample_misc.overdraw_alpha0 = b->opaque || b->alpha_zero_nop;
-      cfg.multisample_misc.overdraw_alpha1 = b->opaque || b->alpha_one_store;
+      cfg.multisample_misc.overdraw_alpha0 = alpha0;
+      cfg.multisample_misc.overdraw_alpha1 = alpha1;
       cfg.stencil_mask_misc.alpha_to_coverage = false;
    }
    pan_merge(&rsd, &p->fs.rsd, RENDERER_STATE);
    memcpy(t.cpu, &rsd, sizeof(rsd));
 
-   /* panfrost_emit_blend() for one target, fixed function */
-   struct mali_blend_packed *blend = (struct mali_blend_packed *)((char *)t.cpu + pan_size(RENDERER_STATE));
-   struct mali_blend_equation_packed eqp;
-   memcpy(&eqp, &b->equation, sizeof(eqp));
-   pan_unpack(&eqp, BLEND_EQUATION, eq);
-   pan_pack(blend, BLEND, cfg) {
-      cfg.srgb = util_format_is_srgb(p->rt_format);
-      cfg.load_destination = reads_dst;
-      cfg.round_to_fb_precision = true;
-      cfg.enable = on;
-      cfg.equation = eq;
-      cfg.internal.mode = !on ? MALI_BLEND_MODE_OFF : b->opaque ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_FIXED_FUNCTION;
-      cfg.internal.fixed_function.num_comps = 4;
-      cfg.internal.fixed_function.alpha_zero_nop = !b->opaque && b->alpha_zero_nop;
-      cfg.internal.fixed_function.alpha_one_store = !b->opaque && b->alpha_one_store;
-      cfg.internal.fixed_function.conversion.memory_format =
-         GENX(pan_dithered_format_from_pipe_format)(p->rt_format, false);
-      cfg.internal.fixed_function.rt = 0;
-      cfg.internal.fixed_function.conversion.register_format =
-         pan_blend_type_from_nir(fs->bifrost.blend[0].type);
+   /* panfrost_emit_blend(), fixed function, one record per target; a target the function does not write (or a
+    * missing one) has its unit off. */
+   for (unsigned rt = 0; rt < p->rt_count; rt++) {
+      const struct mm_blend_state *b = &p->blend[rt];
+      const enum pipe_format format = p->rt_formats[rt];
+      const bool writes = format != PIPE_FORMAT_NONE && ((fs->outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1);
+      const bool on = writes && b->color_mask != 0;
+      struct mali_blend_packed *blend =
+         (struct mali_blend_packed *)((char *)t.cpu + pan_size(RENDERER_STATE) + rt * pan_size(BLEND));
+      struct mali_blend_equation_packed eqp;
+      memcpy(&eqp, &b->equation, sizeof(eqp));
+      pan_unpack(&eqp, BLEND_EQUATION, eq);
+      pan_pack(blend, BLEND, cfg) {
+         if (format == PIPE_FORMAT_NONE) {
+            cfg.enable = false;
+            cfg.internal.mode = MALI_BLEND_MODE_OFF;
+            continue;
+         }
+         cfg.srgb = util_format_is_srgb(format);
+         cfg.load_destination = on && b->load_destination;
+         cfg.round_to_fb_precision = true;
+         cfg.enable = on;
+         cfg.equation = eq;
+         cfg.internal.mode = !on ? MALI_BLEND_MODE_OFF : b->opaque ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_FIXED_FUNCTION;
+         cfg.internal.fixed_function.num_comps = 4;
+         cfg.internal.fixed_function.alpha_zero_nop = !b->opaque && b->alpha_zero_nop;
+         cfg.internal.fixed_function.alpha_one_store = !b->opaque && b->alpha_one_store;
+         cfg.internal.fixed_function.conversion.memory_format = GENX(pan_dithered_format_from_pipe_format)(format, false);
+         cfg.internal.fixed_function.rt = rt;
+         cfg.internal.fixed_function.conversion.register_format =
+            writes ? pan_blend_type_from_nir(fs->bifrost.blend[rt].type) : MALI_REGISTER_FILE_FORMAT_F32;
+      }
    }
    p->fs_rsd = t.gpu;
    return true;
@@ -519,9 +541,22 @@ mm_pack_fs_state(struct mm_pipeline *p)
 struct mm_pipeline *
 mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 {
-   enum pipe_format rt_format = mm_pipe_format(desc->color_format);
-   if (rt_format == PIPE_FORMAT_NONE) {
-      mm_set_error("mali-metal: not supported: colour format %llu", (unsigned long long)desc->color_format);
+   enum pipe_format rt_formats[MM_MAX_COLORS] = {PIPE_FORMAT_NONE, PIPE_FORMAT_NONE, PIPE_FORMAT_NONE,
+                                                 PIPE_FORMAT_NONE};
+   unsigned rt_count = 0;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
+      if (!desc->color_formats[rt])
+         continue;
+      rt_formats[rt] = mm_pipe_format(desc->color_formats[rt]);
+      if (rt_formats[rt] == PIPE_FORMAT_NONE) {
+         mm_set_error("mali-metal: not supported: colour format %llu (attachment %u)",
+                      (unsigned long long)desc->color_formats[rt], rt);
+         return NULL;
+      }
+      rt_count = rt + 1;
+   }
+   if (rt_formats[0] == PIPE_FORMAT_NONE) {
+      mm_set_error("mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
    if (desc->attribute_count > ARRAY_SIZE(desc->attributes)) {
@@ -534,33 +569,36 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       return NULL;
    }
    p->dev = dev;
-   p->rt_format = rt_format;
-   if (desc->blend.set) {
-      p->blend = desc->blend;
-   } else {
-      /* blending off, every channel: pan_pack_blend() of Metal's default equation */
-      const struct pan_blend_equation eq = {
-         .rgb_func = PIPE_BLEND_ADD,
-         .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
-         .rgb_dst_factor = PIPE_BLENDFACTOR_ZERO,
-         .alpha_func = PIPE_BLEND_ADD,
-         .alpha_src_factor = PIPE_BLENDFACTOR_ONE,
-         .alpha_dst_factor = PIPE_BLENDFACTOR_ZERO,
-         .color_mask = 0xf,
-      };
-      p->blend.equation = pan_pack_blend(eq);
-      p->blend.color_mask = 0xf;
-      p->blend.opaque = true;
+   memcpy(p->rt_formats, rt_formats, sizeof(rt_formats));
+   p->rt_count = rt_count;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
+      if (desc->blend[rt].set) {
+         p->blend[rt] = desc->blend[rt];
+      } else {
+         /* blending off, every channel: pan_pack_blend() of Metal's default equation */
+         const struct pan_blend_equation eq = {
+            .rgb_func = PIPE_BLEND_ADD,
+            .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
+            .rgb_dst_factor = PIPE_BLENDFACTOR_ZERO,
+            .alpha_func = PIPE_BLEND_ADD,
+            .alpha_src_factor = PIPE_BLENDFACTOR_ONE,
+            .alpha_dst_factor = PIPE_BLENDFACTOR_ZERO,
+            .color_mask = 0xf,
+         };
+         p->blend[rt].equation = pan_pack_blend(eq);
+         p->blend[rt].color_mask = 0xf;
+         p->blend[rt].opaque = true;
+      }
    }
 
-   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, NULL, NULL, &p->vs_layout, &p->vs)
+   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, NULL, NULL, &p->vs_layout, NULL, &p->vs)
                       : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
       goto fail;
    if (desc->fs_air && !desc->vs_air) {
       mm_set_error("mali-metal: not supported: an AIR fragment function after a built-in vertex function");
       goto fail;
    }
-   if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, &p->fs)
+   if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats, &p->fs)
                       : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
       goto fail;
    if (p->vs.info.stage != MESA_SHADER_VERTEX || p->fs.info.stage != MESA_SHADER_FRAGMENT) {
@@ -625,17 +663,36 @@ mm_pipeline_fs_size(const struct mm_pipeline *p)
 struct mm_pass *
 mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
 {
-   if (!desc->color) {
+   const struct mm_image *c0 = desc->colors[0].image;
+   if (!c0) {
       mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
       return NULL;
    }
-   const struct pan_image_props *props = &desc->color->image.props;
+   const struct pan_image_props *props = &c0->image.props;
    const uint32_t width = desc->width ? desc->width : props->extent_px.width;
    const uint32_t height = desc->height ? desc->height : props->extent_px.height;
-   if (width > props->extent_px.width || height > props->extent_px.height) {
-      mm_set_error("mali-metal: a %ux%u pass on a %ux%u target", width, height, props->extent_px.width,
-                   props->extent_px.height);
-      return NULL;
+   unsigned rt_count = 0;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
+      const struct mm_pass_color *c = &desc->colors[rt];
+      if (!c->image)
+         continue;
+      const struct pan_image_props *cp = &c->image->image.props;
+      if (width > cp->extent_px.width || height > cp->extent_px.height) {
+         mm_set_error("mali-metal: a %ux%u pass on a %ux%u target (attachment %u)", width, height,
+                      cp->extent_px.width, cp->extent_px.height, rt);
+         return NULL;
+      }
+      if (c->load > MM_LOAD_CLEAR || c->store > MM_STORE_STORE) {
+         mm_set_error("mali-metal: not supported: load action %u, store action %u (attachment %u)", c->load, c->store,
+                      rt);
+         return NULL;
+      }
+      if (c->image->memoryless && (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)) {
+         mm_set_error("mali-metal: a memoryless attachment %u %s", rt,
+                      c->load == MM_LOAD_LOAD ? "cannot be loaded" : "cannot be stored");
+         return NULL;
+      }
+      rt_count = rt + 1;
    }
 
    struct mm_pass *pass = calloc(1, sizeof(*pass));
@@ -646,40 +703,51 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    pass->dev = dev;
    mm_pool_init(&pass->pool, dev->gpu, 64 * 1024, false, "mm-pass");
 
-   /* The layout, as panvk's CmdBeginRendering: one colour target, no depth, a tile buffer budget from the model. */
+   /* The layout, as panvk's CmdBeginRendering: the colour targets, no depth, a tile buffer budget from the model (the
+    * targets' bytes a pixel choose the tile size: 16 bytes of BGRA8 + RGBA16F + R32F give 16x16 tiles). */
    pass->layout = (struct pan_fb_layout){
       .width_px = width,
       .height_px = height,
       .render_area_px = pan_fb_bbox_from_xywh(0, 0, width, height),
       .tiling_area_px = pan_fb_bbox_from_xywh(0, 0, width, height),
       .sample_count = 1,
-      .rt_count = 1,
-      .rt_formats = {props->format},
+      .rt_count = rt_count,
       .z_format = PIPE_FORMAT_NONE,
       .s_format = PIPE_FORMAT_NONE,
       .tile_rt_budget_B = pan_query_optimal_tib_size(PAN_ARCH, dev->model),
       .tile_z_budget_B = pan_query_optimal_z_tib_size(PAN_ARCH, dev->model),
    };
+   for (unsigned rt = 0; rt < rt_count; rt++) {
+      const struct mm_image *img = desc->colors[rt].image;
+      pass->layout.rt_formats[rt] = img ? img->image.props.format : PIPE_FORMAT_NONE;
+   }
    GENX(pan_select_fb_tile_size)(&pass->layout);
 
-   if (desc->load == MM_LOAD_CLEAR) {
-      pass->load.rts[0] = (struct pan_fb_load_target){
-         .in_bounds_load = PAN_FB_LOAD_CLEAR,
-         .border_load = PAN_FB_LOAD_CLEAR,
-         .msaa = PAN_FB_MSAA_COPY_ALL,
-         /* Every tile, drawn on or not (clean tile write enable), as panvk's VK_ATTACHMENT_LOAD_OP_CLEAR: without it the
-          * GPU writes back only the tiles a primitive touched, and a pass of no draws writes nothing at all (N1c). */
-         .always = true,
-      };
-      memcpy(pass->load.rts[0].clear.color.f, desc->clear, sizeof(desc->clear));
+   for (unsigned rt = 0; rt < rt_count; rt++) {
+      const struct mm_pass_color *c = &desc->colors[rt];
+      if (!c->image)
+         continue;
+      if (c->load == MM_LOAD_CLEAR) {
+         pass->load.rts[rt] = (struct pan_fb_load_target){
+            .in_bounds_load = PAN_FB_LOAD_CLEAR,
+            .border_load = PAN_FB_LOAD_CLEAR,
+            .msaa = PAN_FB_MSAA_COPY_ALL,
+            /* Every tile, drawn on or not (clean tile write enable), as panvk's VK_ATTACHMENT_LOAD_OP_CLEAR: without
+             * it the GPU writes back only the tiles a primitive touched, and a pass of no draws writes nothing at
+             * all (N1c). */
+            .always = true,
+         };
+         memcpy(pass->load.rts[rt].clear.color.f, c->clear, sizeof(c->clear));
+      } else if (c->load == MM_LOAD_LOAD) {
+         /* MTLLoadActionLoad: the pre-frame shader of src/frame.c reads the target back into the tiles the draws
+          * touch. */
+         pass->load.rts[rt] = pan_fb_load_iview(&c->image->view);
+         pass->load_images[rt] = c->image;
+      }
+      /* a memoryless target, or a don't-care store: nothing is written back (the tile buffer only) */
+      if (c->store == MM_STORE_STORE)
+         pass->store.rts[rt] = pan_fb_store_iview(&c->image->view);
    }
-   if (desc->load == MM_LOAD_LOAD) {
-      /* MTLLoadActionLoad: the pre-frame shader of src/frame.c reads the target back into the tiles the draws touch. */
-      pass->load.rts[0] = pan_fb_load_iview(&desc->color->view);
-      pass->load_images[0] = desc->color;
-   }
-   if (desc->store == MM_STORE_STORE)
-      pass->store.rts[0] = pan_fb_store_iview(&desc->color->view);
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
 
    /* Thread storage: M0's shaders spill nothing (tls.size 0), as Gallium emits it for a batch without scratch. */
@@ -749,9 +817,12 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       mm_set_error("mali-metal: a draw without a render pipeline state");
       return false;
    }
-   if (p->rt_format != pass->layout.rt_formats[0]) {
-      mm_set_error("mali-metal: the pipeline's colour format is not the pass's");
-      return false;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
+      const enum pipe_format pass_format = rt < pass->layout.rt_count ? pass->layout.rt_formats[rt] : PIPE_FORMAT_NONE;
+      if (p->rt_formats[rt] != pass_format) {
+         mm_set_error("mali-metal: the pipeline's colour attachment %u format is not the pass's", rt);
+         return false;
+      }
    }
    const enum mali_draw_mode mode = mm_draw_mode(d->primitive);
    if (mode == MALI_DRAW_MODE_NONE || d->primitive == MM_PRIM_POINT) {
@@ -933,6 +1004,11 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          const void *src = d->textures[i] ? &d->textures[i]->texture : NULL;
          if (!src) {
             mm_set_error("mali-metal: fragment texture %u is not bound", i);
+            return false;
+         }
+         if (d->textures[i]->memoryless) {
+            mm_set_error("mali-metal: fragment texture %u is memoryless (a target read with [[color(n)]], not sampled)",
+                         i);
             return false;
          }
          memcpy((char *)t.cpu + i * pan_size(TEXTURE), src, pan_size(TEXTURE));
