@@ -140,6 +140,7 @@ cam_frames	k
 cam_front_af	u
 cam_fusion	u
 cam_gain	k
+cam_idle_stop	u
 cam_keep_mb	k
 cam_metal	u
 cam_mode	k

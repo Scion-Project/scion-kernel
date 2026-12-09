@@ -134,6 +134,7 @@ CAM_FRAMES	arg	cam_frames	Cameras	k	hakios.camera.c
 CAM_FRONT_AF	arg	cam_front_af	User space	u	inject_media.c	
 CAM_FUSION	arg	cam_fusion	User space	u	camera_stills.c	
 CAM_GAIN	arg	cam_gain	Cameras	k	hakios.camera.c	
+CAM_IDLE_STOP	arg	cam_idle_stop	User space	u	camera_device.c	decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
 CAM_KEEP_MB	arg	cam_keep_mb	Cameras	k	hakios.camera.c	
 CAM_METAL	arg	cam_metal	User space	u	camera_metal.c	
 CAM_MODE	arg	cam_mode	Cameras	k	hakios.camera.c	
