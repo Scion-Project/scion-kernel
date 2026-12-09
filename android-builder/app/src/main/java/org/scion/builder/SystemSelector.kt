@@ -276,4 +276,63 @@ object SystemSelector {
         }
         return Selection(lines, manifest.toString(), files.toString(), count, total)
     }
-}
+
+    /**
+     * Skeleton of the data volume, faithful port of sysimage/mkvarskel.py: the
+     * directories and symbolic links of the /private/var template that init
+     * re-creates at every boot. The staged applications and the mobile assets
+     * of the template are left out; a few directories that daemons expect but
+     * only a running Darwin creates are added at the end.
+     */
+    fun varSkeleton(census: List<Entry>): String {
+        val skip = arrayOf(STAGED_APPS.removeSuffix("/"), "private/var/MobileAsset/")
+        val extra = arrayOf(
+            arrayOf("/private/var/db/uuidtext", 0o755, 272, 272),                      // logd
+            arrayOf("/private/var/db/diagnostics/timesync", 0o755, 272, 272),
+            arrayOf("/private/var/containers", 0o755, 0, 0),                           // containermanagerd
+            arrayOf("/private/var/containers/Data", 0o755, 0, 0),
+            arrayOf("/private/var/containers/Shared", 0o755, 0, 0),
+            arrayOf("/private/var/containers/Bundle", 0o755, 0, 0),
+            arrayOf("/private/var/mobile/Containers", 0o755, 501, 501),
+            arrayOf("/private/var/mobile/Containers/Data", 0o755, 501, 501),
+            arrayOf("/private/var/mobile/Containers/Shared", 0o755, 501, 501),
+            arrayOf("/private/var/mobile/Library/Caches", 0o755, 501, 501),
+            arrayOf("/private/var/mobile/Library/Preferences", 0o755, 501, 501),
+            arrayOf("/private/var/mobile/Library/Logs", 0o755, 501, 501),
+            arrayOf("/private/var/root/Library/Caches", 0o700, 0, 0),
+            arrayOf("/private/var/root/Library/Preferences", 0o700, 0, 0),
+            arrayOf("/private/var/root/Library/Logs", 0o700, 0, 0),
+        )
+        val dirs = LinkedHashMap<String, Triple<Int, Int, Int>>()
+        val links = ArrayList<Pair<String, String>>()
+        for (e in census) {
+            if (!e.path.startsWith("private/var")) continue
+            if (skip.any(e.path::startsWith)) continue
+            val kind = e.mode and S_IFMT
+            if (kind == S_IFDIR) {
+                dirs["/" + e.path] = Triple(e.mode and 0o7777, e.uid, e.gid)
+            } else if (kind == S_IFLNK) {
+                links.add(Pair(e.linkTarget, "/" + e.path))
+            }
+        }
+        for (row in extra) {
+            val path = row[0] as String
+            if (!dirs.containsKey(path)) {
+                dirs[path] = Triple(row[1] as Int, row[2] as Int, row[3] as Int)
+            }
+        }
+        dirs.remove("/private/var")        // the mount point itself: init sets it up
+        val out = StringBuilder()
+        for (path in dirs.keys.sorted()) {
+            val (mode, uid, gid) = dirs[path]!!
+            out.append("d\t").append(mode.toString(8)).append('\t').append(uid)
+                .append('\t').append(gid).append('\t').append(path).append('\n')
+        }
+        for ((target, path) in links) {
+            out.append("l\t").append(target).append('\t').append(path).append('\n')
+        }
+        // the time zone database is on the system volume
+        out.append("l\t/usr/share/zoneinfo\t/private/var/db/timezone/zoneinfo\n")
+        return out.toString()
+    }
+}}
