@@ -232,6 +232,13 @@ pub unsafe extern "C" fn nmb_device_open(loader: *const c_char, cache: *const c_
             options.policy.host_page_textures = metal2vulkan::device::HostPageTexturePolicy::InPlaceWrites;
         }
         options.shader_cache = metal2vulkan_runtime::ShaderCacheOptions::in_directory(cache.to_string_lossy().into_owned());
+        // Scion (patch 0110): SWEET_M2V_CACHE_SPLIT=1 (mtl2-env) keeps the translator's artifacts under the translator's own build, so
+        // a bridge rebuilt with only runtime changes finds them; off (unset or 0) the layout is as before. Entries of the old layout
+        // are read and moved on a miss, so turning it on with a warm cache costs no translation.
+        #[cfg(not(m2v_repin))]
+        {
+            options.shader_cache.translator_layer = std::env::var_os("SWEET_M2V_CACHE_SPLIT").is_some_and(|v| v == "1");
+        }
         options.messages = Some(MessageSink::new(observe_message));
         Ok(boxed(NmbDevice(Device::system_default_with(&options).map_err(e("device"))?, std::sync::OnceLock::new(), std::sync::Mutex::new(()))))
     })
@@ -339,6 +346,7 @@ pub struct NmbShaderCacheStats {
     pub driver_truncated: u64,
     pub driver_mismatched: u64,
     pub driver_unchanged: u64,
+    pub translator_migrated: u64,
 }
 
 #[unsafe(no_mangle)]
@@ -352,6 +360,10 @@ pub extern "C" fn nmb_device_shader_cache_stats(device: *const NmbDevice, out: *
             driver_loads: stats.driver_loads, driver_hits: stats.driver_pipeline_hits, driver_misses: stats.driver_pipeline_misses,
             driver_saves: stats.driver_saves, driver_truncated: stats.driver_data_truncated,
             driver_mismatched: stats.driver_data_mismatched, driver_unchanged: stats.driver_data_unchanged,
+            #[cfg(not(m2v_repin))]
+            translator_migrated: stats.translator_migrated,
+            #[cfg(m2v_repin)]
+            translator_migrated: 0,
         };
         Ok(true)
     })

@@ -104,6 +104,11 @@ n=0; while IFS= read -r l; do h=${l%% *}; f=${l#*  }; f=${f#./}
 # the same rewriter steps.d/10-macho-a64e.sh runs (tools/ios27/a64e/a64e-rewrite.py; there is none under pipeline/cache)
 r=$("$PY" -I "${IOS27_PIPELINE:-$H/pipeline}/root/macho-rewrite.py" "${A64E:-$H/../a64e/a64e-rewrite.py}" "$R" --dry-run 2>&1 | tail -1); echo "info  Mach-O a64e dry run: $r"
 case $r in *"'ret': 0, 'br': 0, 'blr': 0, 'pac': 0,"*"errors 0") ok "Mach-O a64e rewrite is complete (0 sites left, 0 errors)";; *) bad "Mach-O a64e rewrite incomplete";; esac
+# the LSE rewrite of the files outside the caches (steps.d/96-macho-lse.sh): every logged site still holds its thunk
+if [[ -f $R/private/var/local/macho-lse.log ]]; then
+    r=$("$PY" -I "$H/../lse/macho-lse.py" verify "$R" --log "$R/private/var/local/macho-lse.log" 2>&1 | tail -1)
+    case $r in "verify: "*" ok, 0 bad") ok "Mach-O LSE rewrite: $r";; *) bad "Mach-O LSE rewrite: $r";; esac
+else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run: it is off unless ENABLE_MACHO_LSE=1)"; fi
 # the package manager (steps.d/60-sileo.sh): all of it or none of it, and nothing it must not bring
 if [[ -d $R/jb ]]; then
     for f in jb/usr/bin/dpkg jb/usr/bin/apt-get jb/prep.sh jb/.scion-stamp usr/local/bin/jb_seed usr/local/bin/var_sync; do

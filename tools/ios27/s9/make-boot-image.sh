@@ -24,11 +24,15 @@
 #                   FIRMWARE_OFFLINE=1, FIRMWARE_DIR=DIR as there), and a file missing or wrong stops this; none: a tree
 #                   without it (shub=4 and up then find no image: no sensors, no rotation). The image then carries
 #                   Broadcom's and Samsung's file: it is private anyway (below).
-#   [--canvas WxH|iphone11]  the screen iOS draws (the device tree's /arm-io/disp0 canvas, mkadt_starlte.py --canvas).
+#   [--canvas WxH|iphone11|414pt|375pt]  the screen iOS draws (the device tree's /arm-io/disp0 canvas, mkadt_starlte.py --canvas).
 #                   Default (since 28 November 2026, the first gold master): 828x1702, the S9 panel's own shape
 #                   (docs/ios27/PRESENT.md), which every test phone boots; the default line says the same (sweetfb_lh=1702;
 #                   sweetfb_lw=828 is built in). This refuses a line whose sweetfb_lw/sweetfb_lh differ from the canvas.
 #                   iphone11: the iPhone 11's own 828x1792, no --canvas to mkadt_starlte.py (the default before 28 November).
+#                   375pt (OFF unless named; docs/ios27/SMOOTH.md): 750x1542, the panel's shape at 375 points @2x (the iPhone
+#                   SE / 11 Pro width) instead of 414: 0.82 x the pixels for every full-screen pass, the UI 10 % larger and a
+#                   little softer, screenshots 750 wide. 414pt names the default. With the default line (no --cmdline) the
+#                   line's sweetfb_lw/sweetfb_lh are set to the canvas; a --cmdline of your own must say them itself.
 #   [--loader I]    default xnuloader/sboot/out/xnu_boot.Image (tools/ios27/s9/build-loader.sh)
 #   [--out O]       default out/xnu-boot-ios27.img (out/ is not in git; the image holds your IPSW's device identity: never share it)
 #   [--loader-kind sboot|scion]   sboot (the default, unchanged): the loader above with the payload appended. scion: the
@@ -72,7 +76,7 @@ while [ $# -gt 0 ]; do
 	--scion-entry) SCION_ENTRIES+=("$2"); shift ;;
 	--scion-chain-sboot) SCION_CHAIN=1 ;;
 	--payload) PAYLOAD=$2; shift ;;
-	-h | --help) sed -n '3,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) sed -n '3,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "make-boot-image: unknown argument $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -101,9 +105,10 @@ scion)
 *) die "--loader-kind sboot or scion (got '$LOADER_KIND')" ;;
 esac
 [ "$CANVAS" != iphone11 ] || CANVAS=
+case "$CANVAS" in 375pt) CANVAS=750x1542 ;; 414pt) CANVAS=828x1702 ;; esac
 [ -z "$PAYLOAD" ] || CANVAS=   # --payload: the payload's own tree, as it stands
-case "$CANVAS" in '' | [1-9]*x[1-9]*) ;; *) die "--canvas WxH or iphone11 (got '$CANVAS')" ;; esac
-case "$CANVAS" in *[!0-9x]* | *x*x*) die "--canvas WxH or iphone11 (got '$CANVAS')" ;; esac
+case "$CANVAS" in '' | [1-9]*x[1-9]*) ;; *) die "--canvas WxH, iphone11, 414pt or 375pt (got '$CANVAS')" ;; esac
+case "$CANVAS" in *[!0-9x]* | *x*x*) die "--canvas WxH, iphone11, 414pt or 375pt (got '$CANVAS')" ;; esac
 mkdir -p "$(dirname "$OUT")"
 W=$(mktemp -d "${TMPDIR:-/tmp}/bootimg.XXXXXX"); trap 'rm -rf "$W"' EXIT
 if [ -n "$PAYLOAD" ]; then
@@ -135,6 +140,12 @@ none) echo "make-boot-image: --firmware none: no sensor hub image in the device 
 esac
 if [ -n "$LINEFILE" ]; then [ -f "$LINEFILE" ] || die "no command line file $LINEFILE"; LINE=$(cat "$LINEFILE"); fi
 case "$LINE" in *$'\n'*) die "the command line has more than one line" ;; esac
+# the default line and a canvas other than its own: the line's framebuffer size follows the canvas (a line of your own does not)
+if [ -n "$CANVAS" ] && [ "$CANVAS" != 828x1702 ] && [ "$LINEFILE" = "$T27/cmdline/starlte-rc.txt" ]; then
+	LINE=$(printf ' %s ' "$LINE" | tr ' ' '\n' | grep -v -e '^sweetfb_lw=' -e '^sweetfb_lh=' -e '^$' | tr '\n' ' ')
+	LINE="${LINE}sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
+	echo "make-boot-image: canvas $CANVAS: the default line's framebuffer is sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
+fi
 # the calendar's floor: the time this image was made, unless the line has its own (the kernel's clock starts there until the
 # PMIC's clock or the network says better; without it every boot starts in 1970)
 case " $LINE " in *" sweetepoch="*) ;; *) LINE="$LINE sweetepoch=$(date +%s)" ;; esac

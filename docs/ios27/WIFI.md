@@ -72,5 +72,22 @@ built-in boot-args (fork commit c1cfa83) keep `sweetreboot`, so a panic resets i
 that has never booted has none (the root build's output), so the first Wi-Fi boot of a fresh root has DHCP wait some
 minutes once, as on 13 November. `64-wifi-nettest.sh` is a test root's job and is never run by the root build.
 
+## A join refused at boot (`sta_rejoin=`, off by default)
+
+The network given to the kernel (`network`, or the ADT) is a standing request (`drivers/wifi/hakios.sta.c`): joined once
+the station is up, and again when the radio is turned back on. Until 9 December nothing asked for it a second time when
+that first join failed. In the saved console logs of phone 1 and phone 2 (17 Nov - 9 Dec, 262 boots that tried the join)
+the first join failed on 3 boots (L1 9 Dec 15:12, L6bt-d2s 23 Nov 00:49, cs5 18 Nov 18:32), each time the same way:
+brcmfmac's SET_SSID event with status 1 (fail) 380-450 ms after the connect, no LINK event, `lx: THE NETWORK IS NOT
+JOINED: the association is refused or lost (status 16)` (16 is the status brcmfmac gives cfg80211 for every failed
+connect, not the access point's), and then no Wi-Fi for the rest of the boot: wifid never asked for a join on its own.
+Signal does not separate them (-74, -72 dBm; joins at -78 succeeded) and the next boot joined each time.
+
+`sta_rejoin=N` asks for the standing network again after such a failure (refused, timed out, or not heard), up to N
+times, 3, 10, 30, then 60 s apart; a power change, a leave or another network asked for ends the waiting. Console:
+`wifi: the standing network is not joined (61): asked for again in 3 s (0 of sta_rejoin=3 tried)`, then
+`wifi: the standing network asked for again (try 1 of sta_rejoin=3)` and, when it comes through,
+`wifi: the standing network is joined, at try 1 of sta_rejoin=3`. Not yet run on a phone.
+
 Test images that join a network take it from the ADT (`tools/ios27/wifi/adt-wifi-network.py`; the kernel removes it from the
 registry and never logs it); such images are private.

@@ -87,6 +87,7 @@ power/exynos bsd/dev/hakios.exynos_cpufreq_ceiling.h
 power/exynos bsd/dev/hakios.scion_gov.c
 power/exynos bsd/dev/hakios.exynos_tmu.c
 power/exynos bsd/dev/hakios.exynos_tmu.h
+power/exynos bsd/dev/hakios.thermal_gov.h
 power/exynos bsd/dev/hakios.exynos_poweroff.c
 power    bsd/dev/hakios.cpufreq.c
 
