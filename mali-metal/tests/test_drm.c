@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "drm-uapi/panfrost_drm.h"
 #include "mm_test.h"
@@ -39,6 +40,8 @@ static struct {
    unsigned nr_subs;
    bool sync_live[K_MAX_SYNCS], sync_signalled[K_MAX_SYNCS];
    uint32_t nr_syncs;
+   int64_t last_timeout;
+   bool leave_jobs; /* the GPU ran nothing: job headers left as encoded */
 } K;
 
 static unsigned
@@ -121,6 +124,16 @@ k_submit(struct drm_panfrost_submit *s)
    } else if (m->nr_submits < MM_FAKE_MAX_SUBMITS) {
       m->submits[m->nr_submits++] = (struct mm_fake_submit){s->jc, 0};
    }
+   /* The GPU marks each job it ran done in its header (exception status 0x01), as the driver checks after the wait. */
+   for (uint64_t job = s->jc; job && !K.leave_jobs;) {
+      uint32_t *hdr = mm_fake_gpu_cpu(m, job, 32);
+      if (!hdr)
+         break;
+      hdr[0] = 0x01;
+      uint64_t next;
+      memcpy(&next, hdr + 6, sizeof(next));
+      job = next == job ? 0 : next;
+   }
    K.sync_signalled[s->out_sync] = true;
    return 0;
 }
@@ -135,7 +148,7 @@ drmIoctl(int fd, unsigned long request, void *arg)
       K.params++;
       switch (p->param) {
       case DRM_PANFROST_PARAM_GPU_PROD_ID: p->value = 0x6221; return 0;
-      case DRM_PANFROST_PARAM_GPU_REVISION: p->value = 0x0001; return 0;
+      case DRM_PANFROST_PARAM_GPU_REVISION: p->value = 0x0010; return 0; /* the phone's (N1, 9 December) */
       case DRM_PANFROST_PARAM_TILER_FEATURES: p->value = 0x809; return 0;
       default: return errno = EINVAL, -1;
       }
@@ -232,7 +245,7 @@ int
 drmSyncobjWait(int fd, uint32_t *handles, unsigned num_handles, int64_t timeout_nsec, unsigned flags,
                uint32_t *first_signaled)
 {
-   (void)timeout_nsec;
+   K.last_timeout = timeout_nsec; /* absolute, CLOCK_MONOTONIC (starbite-drm's relative_timeout()) */
    (void)flags;
    (void)first_signaled;
    if (fd != K_FD)
@@ -306,7 +319,7 @@ test_failures(void)
 
    k_reset();
    struct mm_gpu *g = mm_drm_gpu_open();
-   CHECK(g && g->gpu_id == 0x62210001 && g->tiler_features == 0x809, "the G72's id and tiler features");
+   CHECK(g && g->gpu_id == 0x62210010 && g->tiler_features == 0x809, "the G72's id and tiler features");
    if (!g)
       return;
    struct mm_bo bo;
@@ -314,7 +327,28 @@ test_failures(void)
    uint64_t seqno = 0;
    CHECK(g->ops->submit(g->impl, bo.gpu, 0, &seqno) && g->ops->wait(g->impl, seqno, 1000000) == 0,
          "a vertex-only submission completes");
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   const int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+   CHECK(K.last_timeout >= now + 900000 && K.last_timeout <= now + 1000000, "a 1 ms wait: an absolute deadline 1 ms on (%lld)",
+         (long long)(K.last_timeout - now));
+   CHECK(g->ops->wait(g->impl, seqno, UINT64_MAX) == 0 && K.last_timeout == INT64_MAX, "no timeout: INT64_MAX");
    CHECK(g->ops->wait(g->impl, seqno + 1, 0) == -1, "a wait for a submission never made fails");
+   /* Imported pages are cached and the Mali does not snoop: their lines are cleaned and invalidated around the GPU. */
+   void *host = aligned_alloc(16384, 32768);
+   struct mm_bo hb;
+   struct mm_drm_stats st0, st1;
+   mm_drm_gpu_stats(g, &st0);
+   CHECK(host && g->ops->bo_import(g->impl, host, 32768, "host", &hb) && hb.imported, "a no-copy buffer");
+   CHECK(g->ops->submit(g->impl, bo.gpu, 0, &seqno) && g->ops->wait(g->impl, seqno, 1000000) == 0, "a submission");
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * 32768,
+         "the imported pages synced before the submit and after the wait (%llu, %llu bytes)",
+         (unsigned long long)(st1.host_syncs - st0.host_syncs), (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+   CHECK(st1.submits - st0.submits == 1 && st1.waits - st0.waits == 1 && st1.last_submit_vtc == 0 && st1.last_wait == 0,
+         "the submit and wait return values kept for mmtest --verbose");
+   g->ops->bo_free(g->impl, &hb);
+   free(host);
    K.fail_submit = true;
    CHECK(!g->ops->submit(g->impl, 0, bo.gpu, &seqno) && strstr(mm_last_error(), "SUBMIT of the fragment chain"),
          "a refused SUBMIT: %s", mm_last_error());
@@ -331,9 +365,53 @@ test_failures(void)
    K.mem = NULL;
 }
 
+/* A pass whose jobs the GPU did not finish fails its command buffer by name (the phone's first runs said "faults 0"). */
+static void
+test_unfinished_jobs(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   CHECK(dev != NULL, "a device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbQueue *q = mmd_queue_new(dev);
+   const uint32_t w = 64, h = 32, pitch = (uint32_t)mmd_device_linear_bytes_per_row(dev, 80, w);
+   void *mem = aligned_alloc(16384, 16384);
+   NmbBuffer *buf = mmd_buffer_new_no_copy(dev, mem, 16384, 0);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = w, .height = h, .levels = 1, .samples = 1};
+   NmbTexture *tex = buf ? mmd_texture_new_on_buffer(buf, &td, 0, pitch, true) : NULL;
+   for (unsigned leave = 0; leave < 2 && tex; leave++) {
+      K.leave_jobs = leave;
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = tex, .load = 2, .store = 1, .clear = {0, 0, 0, 1}};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      CHECK(enc && mmd_encoder_end(enc) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+            "a clear committed");
+      char err[160] = "";
+      mmd_command_buffer_error(cb, err, sizeof(err));
+      if (leave)
+         CHECK(mmd_command_buffer_status(cb) == 5 && strstr(err, "did not complete"),
+               "a job the GPU left unfinished fails the command buffer: %s", err);
+      else
+         CHECK(mmd_command_buffer_status(cb) == 4, "jobs the GPU marked done complete it (%s)", err);
+      mmd_command_buffer_release(cb);
+   }
+   K.leave_jobs = false;
+   mmd_texture_release(tex);
+   mmd_buffer_release(buf);
+   free(mem);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   CHECK(k_live_bos() == 0, "closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
    test_frame_on_drm();
    test_failures();
+   test_unfinished_jobs();
 }

@@ -76,6 +76,25 @@ mm_set_error(const char *fmt, ...)
    mm_call = NULL;
 }
 
+int mm_verbose;
+
+void
+mm_cache_clean_invalidate(const void *cpu, uint64_t size)
+{
+#if defined(__aarch64__)
+   /* The S9's kernel leaves SCTLR_EL1.UCI clear with the M3s up, so each DC CIVAC traps and the kernel does it for us
+    * (about 0.67 us a 64-byte line, docs/metal.md): correct, if slow, as the Metal frontend's sys_dcache_flush. */
+   uintptr_t a = (uintptr_t)cpu & ~(uintptr_t)63;
+   const uintptr_t end = (uintptr_t)cpu + size;
+   for (; a < end; a += 64)
+      __asm__ volatile("dc civac, %0" ::"r"(a) : "memory");
+   __asm__ volatile("dsb sy" ::: "memory");
+#else
+   (void)cpu;
+   (void)size;
+#endif
+}
+
 /* ---- the pool Mesa's pan_pool_alloc_* draw from ------------------------------------------------------------------ */
 
 void
@@ -144,6 +163,8 @@ mm_device_new(struct mm_gpu *gpu)
       return NULL;
    }
    dev->gpu = gpu;
+   if (getenv("MM_VERBOSE") && getenv("MM_VERBOSE")[0] == '1')
+      mm_verbose = 1;
    dev->model = pan_get_model(gpu->gpu_id, 0);
    if (!dev->model || pan_arch(gpu->gpu_id) != 6) {
       mm_set_error("mali-metal: GPU 0x%llx is not a Bifrost v6 GPU Mesa knows", (unsigned long long)gpu->gpu_id);
@@ -634,6 +655,9 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          .in_bounds_load = PAN_FB_LOAD_CLEAR,
          .border_load = PAN_FB_LOAD_CLEAR,
          .msaa = PAN_FB_MSAA_COPY_ALL,
+         /* Every tile, drawn on or not (clean tile write enable), as panvk's VK_ATTACHMENT_LOAD_OP_CLEAR: without it the
+          * GPU writes back only the tiles a primitive touched, and a pass of no draws writes nothing at all (N1c). */
+         .always = true,
       };
       memcpy(pass->load.rts[0].clear.color.f, desc->clear, sizeof(desc->clear));
    }
@@ -686,6 +710,8 @@ mm_varying_buffer(struct mm_pass *pass, struct mali_attribute_buffer_packed *slo
    struct pan_ptr t = pan_pool_alloc_aligned(&pass->pool.base, size, 64);
    if (!t.cpu)
       return 0;
+   if (mm_verbose)
+      memset(t.cpu, 0xee, size); /* what the GPU did not write reads 0xeeeeeeee in the dump */
    pan_pack(slot, ATTRIBUTE_BUFFER, cfg) {
       cfg.stride = stride;
       cfg.size = size;
@@ -827,6 +853,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       mm_varying_buffer(pass, &vb[mm_varying_index(p->present, PAN_VARY_POSITION)], sizeof(float) * 4, count);
    if (!positions)
       return false;
+   if (pass->dbg_draws < ARRAY_SIZE(pass->dbg_positions)) {
+      pass->dbg_positions[pass->dbg_draws] = positions;
+      pass->dbg_counts[pass->dbg_draws++] = count;
+   }
 
    /* Push uniforms: the vertex function's viewport transform (MTLViewport: y down in the target, NDC y up), then
     * any constant the compiler promoted. */
@@ -1109,6 +1139,140 @@ mm_pass_destroy(struct mm_pass *pass)
    free(pass);
 }
 
+/* The CPU address of [gpu, gpu + size) in the pass's descriptor pool, or NULL. */
+static const void *
+mm_pass_cpu(const struct mm_pass *pass, uint64_t gpu, uint64_t size)
+{
+   for (unsigned i = 0; i < pass->pool.nr_bos; i++) {
+      const struct mm_bo *bo = &pass->pool.bos[i];
+      if (gpu >= bo->gpu && gpu + size <= bo->gpu + bo->size)
+         return (const char *)bo->cpu + (gpu - bo->gpu);
+   }
+   return NULL;
+}
+
+unsigned
+mm_pass_job_reports(const struct mm_pass *pass, uint64_t first_job, struct mm_job_report *out, unsigned max)
+{
+   unsigned n = 0;
+   for (uint64_t job = first_job; job && n < max;) {
+      const void *cpu = mm_pass_cpu(pass, job, pan_size(JOB_HEADER));
+      if (!cpu)
+         break;
+      pan_unpack((const struct mali_job_header_packed *)cpu, JOB_HEADER, h);
+      out[n++] = (struct mm_job_report){
+         .gpu = job,
+         .type = h.type,
+         .index = h.index,
+         .exception = h.exception_status,
+         .first_incomplete = h.first_incomplete_task,
+         .fault = h.fault_pointer,
+      };
+      if (h.next == job)
+         break;
+      job = h.next;
+   }
+   return n;
+}
+
+const char *
+mm_exception_name(uint32_t status)
+{
+   switch (status & 0xff) {
+   case 0x00: return "not run";
+   case 0x01: return "done";
+   case 0x02: return "interrupted";
+   case 0x03: return "stopped";
+   case 0x04: return "terminated";
+   case 0x08: return "active";
+   case 0x40: return "job config fault";
+   case 0x41: return "job power fault";
+   case 0x42: return "job read fault";
+   case 0x43: return "job write fault";
+   case 0x44: return "job affinity fault";
+   case 0x48: return "job bus fault";
+   case 0x50: return "instr invalid pc";
+   case 0x51: return "instr invalid enc";
+   case 0x52: return "instr type mismatch";
+   case 0x53: return "instr operand fault";
+   case 0x54: return "instr tls fault";
+   case 0x55: return "instr barrier fault";
+   case 0x56: return "instr align fault";
+   case 0x58: return "data invalid fault";
+   case 0x59: return "tile range fault";
+   case 0x5a: return "address range fault";
+   case 0x60: return "out of memory";
+   default: return "unknown";
+   }
+}
+
+bool
+mm_pass_rt_report(const struct mm_pass *pass, unsigned rt, struct mm_rt_report *out)
+{
+   if (!pass->fbd.cpu || rt >= pass->layout.rt_count)
+      return false;
+   const char *rts = (const char *)pass->fbd.cpu + ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET));
+   pan_unpack((const struct mali_rgb_render_target_packed *)(rts + rt * pan_size(RENDER_TARGET)), RGB_RENDER_TARGET,
+              r);
+   *out = (struct mm_rt_report){
+      .base = r.writeback_buffer.base,
+      .row_stride = r.writeback_buffer.row_stride,
+      .writeback_format = r.writeback_format,
+      .internal_format = r.internal_format,
+      .write_enable = r.write_enable,
+   };
+   return true;
+}
+
+/* The non-zero 32-bit words of [gpu, gpu + bytes), as the CPU reads them now. */
+static void
+mm_dump_words(FILE *f, const char *what, uint64_t gpu, const void *cpu, unsigned bytes)
+{
+   fprintf(f, "mali-metal:   %s at 0x%llx (%u bytes):", what, (unsigned long long)gpu, bytes);
+   if (!cpu) {
+      fprintf(f, " not mapped\n");
+      return;
+   }
+   unsigned shown = 0;
+   for (unsigned i = 0; i < bytes / 4; i++) {
+      uint32_t w;
+      memcpy(&w, (const char *)cpu + 4 * i, 4);
+      if (w) {
+         fprintf(f, "%s w%u=%08x", shown && shown % 8 == 0 ? "\nmali-metal:     " : "", i, w);
+         shown++;
+      }
+   }
+   fprintf(f, "%s\n", shown ? "" : " all zero");
+}
+
+void
+mm_pass_dump(const struct mm_pass *pass, FILE *f)
+{
+   const struct mm_device *dev = pass->dev;
+   fprintf(f, "mali-metal:   tile size %u px, hierarchy mask 0x%x, tiling area (%u,%u)-(%u,%u)\n",
+           pass->layout.tile_size_px, pass->hierarchy_mask, pass->layout.tiling_area_px.min_x,
+           pass->layout.tiling_area_px.min_y, pass->layout.tiling_area_px.max_x, pass->layout.tiling_area_px.max_y);
+   mm_dump_words(f, "framebuffer descriptor", pass->fbd.gpu, pass->fbd.cpu,
+                 ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) + pan_size(RENDER_TARGET));
+   mm_dump_words(f, "fragment job", pass->frag_job.gpu, pass->frag_job.cpu, pan_size(FRAGMENT_JOB));
+   mm_dump_words(f, "tiler context", pass->tiler_ctx_desc.gpu, pass->tiler_ctx_desc.cpu, pan_size(TILER_CONTEXT));
+   mm_dump_words(f, "tiler heap descriptor", pass->tiler_heap_desc.gpu, pass->tiler_heap_desc.cpu, pan_size(TILER_HEAP));
+   mm_dump_words(f, "tiler heap (first 256 bytes)", dev->tiler_heap.gpu, dev->tiler_heap.cpu,
+                 (unsigned)MIN2(dev->tiler_heap.size, 256));
+   mm_dump_words(f, "thread storage", pass->tls.gpu, pass->tls.cpu, pan_size(LOCAL_STORAGE));
+   for (unsigned d = 0; d < pass->dbg_draws; d++) {
+      const float *pos = mm_pass_cpu(pass, pass->dbg_positions[d], (uint64_t)pass->dbg_counts[d] * 16);
+      fprintf(f, "mali-metal:   draw %u: %u positions at 0x%llx%s\n", d, pass->dbg_counts[d],
+              (unsigned long long)pass->dbg_positions[d], pos ? "" : " (not mapped)");
+      for (unsigned v = 0; pos && v < MIN2(pass->dbg_counts[d], 6); v++) {
+         uint32_t raw[4];
+         memcpy(raw, pos + 4 * v, 16);
+         fprintf(f, "mali-metal:     vertex %u: (%g, %g, %g, %g) = %08x %08x %08x %08x\n", v, pos[4 * v],
+                 pos[4 * v + 1], pos[4 * v + 2], pos[4 * v + 3], raw[0], raw[1], raw[2], raw[3]);
+      }
+   }
+}
+
 void
 mm_pass_get_stats(const struct mm_pass *pass, struct mm_pass_stats *out)
 {
@@ -1123,4 +1287,87 @@ mm_pass_get_stats(const struct mm_pass *pass, struct mm_pass_stats *out)
       .tiler_heap = pass->tiler_heap_desc.gpu,
       .sample_positions = pass->dev->sample_positions.gpu,
    };
+}
+
+/* ---- N1d: does a GPU write reach the memory the CPU reads? ------------------------------------------------------ */
+
+int
+mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f)
+{
+   enum { SIZE = 64 * 1024, MAX_JOBS = 6 };
+   struct mm_bo jobs = {0}, target = {0}, imp = {0};
+   if (!gpu->ops->bo_new(gpu->impl, SIZE, false, "probe-jobs", &jobs)) {
+      fprintf(f, "mali-metal: probe: no job buffer: %s\n", mm_last_error());
+      return 1;
+   }
+   if (!gpu->ops->bo_new(gpu->impl, SIZE, false, "probe-target", &target)) {
+      fprintf(f, "mali-metal: probe: no target buffer: %s\n", mm_last_error());
+      gpu->ops->bo_free(gpu->impl, &jobs);
+      return 1;
+   }
+   const bool have_imp = import && import_size >= 16 && gpu->ops->bo_import &&
+                         gpu->ops->bo_import(gpu->impl, import, import_size, "probe-import", &imp);
+   if (import && !have_imp)
+      fprintf(f, "mali-metal: probe: the caller's memory could not be imported: %s\n", mm_last_error());
+   memset(jobs.cpu, 0, SIZE);
+   memset(target.cpu, 0x5a, SIZE);
+   if (have_imp) {
+      memset(import, 0x5a, import_size);
+      mm_cache_clean_invalidate(import, import_size);
+   }
+
+   struct {
+      const char *where;
+      uint64_t gpu;
+      volatile const uint64_t *cpu;
+   } dst[MAX_JOBS] = {
+      {"the job buffer itself", jobs.gpu + 0x8000, (const uint64_t *)((char *)jobs.cpu + 0x8000)},
+      {"a driver buffer, first word", target.gpu, (const uint64_t *)target.cpu},
+      {"a driver buffer, last word", target.gpu + SIZE - 8, (const uint64_t *)((char *)target.cpu + SIZE - 8)},
+   };
+   unsigned n = 3;
+   if (have_imp) {
+      dst[n++] = (__typeof__(dst[0])){"imported memory, first word", imp.gpu, (const uint64_t *)import};
+      dst[n++] = (__typeof__(dst[0])){"imported memory, last word", imp.gpu + import_size - 8,
+                                     (const uint64_t *)((char *)import + import_size - 8)};
+   }
+
+   struct pan_jc jc = {0};
+   for (unsigned k = 0; k < n; k++) {
+      const struct pan_ptr job = {.cpu = (char *)jobs.cpu + 0x100 * k, .gpu = jobs.gpu + 0x100 * k};
+      pan_section_pack(job.cpu, WRITE_VALUE_JOB, PAYLOAD, cfg) {
+         cfg.address = dst[k].gpu;
+         cfg.type = MALI_WRITE_VALUE_TYPE_IMMEDIATE_64;
+         cfg.immediate_value = 0xc0de000000000000ull | (0x1111ull * (k + 1));
+      }
+      pan_jc_add_job(&jc, MALI_JOB_TYPE_WRITE_VALUE, false, false, 0, 0, &job, false);
+   }
+   __atomic_thread_fence(__ATOMIC_SEQ_CST);
+
+   uint64_t seqno = 0;
+   const bool submitted = gpu->ops->submit(gpu->impl, jc.first_job, 0, &seqno);
+   const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, 1000000000ull) : -1;
+   fprintf(f, "mali-metal: probe: a chain of %u WRITE_VALUE jobs at 0x%llx (job slot 1): submit %s, wait -> %d\n", n,
+           (unsigned long long)jc.first_job, submitted ? "ok" : mm_last_error(), waited);
+   int wrong = submitted && waited == 0 ? 0 : 1;
+   for (unsigned k = 0; k < n; k++) {
+      uint32_t status;
+      memcpy(&status, (char *)jobs.cpu + 0x100 * k, 4);
+      const uint64_t want = 0xc0de000000000000ull | (0x1111ull * (k + 1)), got = *dst[k].cpu;
+      fprintf(f, "mali-metal: probe: job %u, exception status 0x%02x (%s): %s at GPU 0x%llx reads 0x%016llx: %s\n", k,
+              status, mm_exception_name(status), dst[k].where, (unsigned long long)dst[k].gpu, (unsigned long long)got,
+              got == want ? "right" : "WRONG");
+      wrong += got != want;
+   }
+   if (have_imp) {
+      mm_cache_clean_invalidate(import, import_size);
+      fprintf(f, "mali-metal: probe: after a DC CIVAC, imported memory reads 0x%016llx and 0x%016llx\n",
+              (unsigned long long)*(volatile const uint64_t *)import,
+              (unsigned long long)*(volatile const uint64_t *)((char *)import + import_size - 8));
+      gpu->ops->bo_free(gpu->impl, &imp);
+   }
+   fprintf(f, "mali-metal: probe: %u of %u values arrived\n", n - MIN2((unsigned)wrong, n), n);
+   gpu->ops->bo_free(gpu->impl, &target);
+   gpu->ops->bo_free(gpu->impl, &jobs);
+   return wrong ? 1 : 0;
 }

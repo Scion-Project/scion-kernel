@@ -13,10 +13,19 @@
  *   wait       the fragment chain's sync object (StarbiteMali completes a chain inside SUBMIT today, so this returns at
  *              once; with an asynchronous kernel it is the real wait)
  *
+ * Imported memory is the caller's own, cacheable pages, and the Mali does not snoop the processors' caches (StarbiteMali
+ * maps them for the GPU and does no cache maintenance on them; HakiosMali's 0x7a request has no StarbiteMali twin). So
+ * every imported buffer's lines are cleaned and invalidated (DC CIVAC) before a submission, for what the processors wrote,
+ * and again after its wait, so that the processors read what the GPU wrote rather than lines they held before: the first
+ * phone run (N1, 9 December) read back its own 0x5a fill from the cache over a correctly cleared target. M2 narrows
+ * this to the buffers a command buffer names.
+ *
  * The host tests link this file against a stand-in kernel (tests/test_drm.c) instead of starbite-drm.
  */
 #include <errno.h>
 #include <pthread.h>
+#include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -39,6 +48,7 @@ struct mm_drm_bo {
    void *cpu;
    uint64_t size;
    bool mapped; /* mmap()'d by us (not iOS, not an import) */
+   bool host;   /* the caller's own pages (IMPORT_HOST): cached, kept coherent by hand */
 };
 
 struct mm_drm_gpu {
@@ -51,7 +61,37 @@ struct mm_drm_gpu {
    /* The buffer list and the sync objects: buffers come and go on the encoding threads while the completion
     * threads submit. */
    pthread_mutex_t lock;
+   struct mm_drm_stats stats;
 };
+
+static uint64_t
+now_us(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+/* Every imported buffer's lines out of the processors' caches (called with the lock held). */
+static void
+drm_host_sync(struct mm_drm_gpu *g, const char *when)
+{
+   uint64_t bytes = 0;
+   const uint64_t t0 = now_us();
+   for (unsigned i = 0; i < g->nr_bos; i++) {
+      if (g->bos[i].host && g->bos[i].cpu) {
+         mm_cache_clean_invalidate(g->bos[i].cpu, g->bos[i].size);
+         bytes += g->bos[i].size;
+      }
+   }
+   if (bytes) {
+      g->stats.host_syncs++;
+      g->stats.host_sync_bytes += bytes;
+   }
+   if (mm_verbose && bytes)
+      fprintf(stderr, "mali-metal: drm: %s: cleaned and invalidated %llu bytes of imported memory in %llu us\n", when,
+              (unsigned long long)bytes, (unsigned long long)(now_us() - t0));
+}
 
 static bool
 drm_param(struct mm_drm_gpu *g, uint32_t param, uint64_t *value)
@@ -134,7 +174,7 @@ static bool
 drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out)
 {
    struct mm_drm_gpu *g = impl;
-   struct mm_drm_bo bo = {.cpu = cpu, .size = size};
+   struct mm_drm_bo bo = {.cpu = cpu, .size = size, .host = true};
    if (starbite_drm_import_host(g->fd, cpu, size, &bo.handle)) {
       mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: %s", (unsigned long long)size, cpu, strerror(errno));
       return false;
@@ -190,6 +230,10 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
    }
    for (unsigned i = 0; i < g->nr_bos; i++)
       handles[i] = g->bos[i].handle;
+   drm_host_sync(g, "before the submit");
+   g->stats.submits++;
+   g->stats.last_submit_vtc = g->stats.last_submit_frag = 0;
+   g->stats.last_submit_errno = 0;
    if (drmSyncobjCreate(g->fd, 0, &vtc_done) || drmSyncobjCreate(g->fd, 0, &frag_done)) {
       mm_set_error("mali-metal: no sync object: %s", strerror(errno));
       goto out;
@@ -201,7 +245,13 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
          .bo_handles = (uintptr_t)handles,
          .bo_handle_count = g->nr_bos,
       };
-      if (drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s)) {
+      const int r = drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s);
+      g->stats.last_submit_vtc = r;
+      if (mm_verbose)
+         fprintf(stderr, "mali-metal: drm: SUBMIT vertex/tiler chain 0x%llx, %u buffers -> %d%s%s\n",
+                 (unsigned long long)vtc_jc, g->nr_bos, r, r ? ": " : "", r ? strerror(errno) : "");
+      if (r) {
+         g->stats.last_submit_errno = errno;
          mm_set_error("mali-metal: SUBMIT of the vertex/tiler chain: %s", strerror(errno));
          goto out;
       }
@@ -216,7 +266,13 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
          .bo_handle_count = g->nr_bos,
          .requirements = PANFROST_JD_REQ_FS,
       };
-      if (drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s)) {
+      const int r = drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s);
+      g->stats.last_submit_frag = r;
+      if (mm_verbose)
+         fprintf(stderr, "mali-metal: drm: SUBMIT fragment chain 0x%llx (after the vertex/tiler chain: %s) -> %d%s%s\n",
+                 (unsigned long long)frag_jc, vtc_jc ? "yes" : "none", r, r ? ": " : "", r ? strerror(errno) : "");
+      if (r) {
+         g->stats.last_submit_errno = errno;
          mm_set_error("mali-metal: SUBMIT of the fragment chain: %s", strerror(errno));
          goto out;
       }
@@ -257,11 +313,33 @@ drm_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    }
    if (last - seqno >= MM_DRM_MAX_INFLIGHT / 2)
       return 0; /* its sync object may be reused already: it was waited for (or the chain is long done) */
-   const int64_t t = timeout_ns > INT64_MAX ? INT64_MAX : (int64_t)timeout_ns;
-   if (drmSyncobjWait(g->fd, &h, 1, t, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL)) {
-      if (errno == ETIME || errno == ETIMEDOUT)
+   /* drmSyncobjWait's timeout is an absolute CLOCK_MONOTONIC time (starbite-drm's relative_timeout()). */
+   int64_t t = INT64_MAX;
+   if (timeout_ns < (uint64_t)INT64_MAX) {
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      const int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+      t = (int64_t)timeout_ns > INT64_MAX - now ? INT64_MAX : now + (int64_t)timeout_ns;
+   }
+   const uint64_t t0 = now_us();
+   const int r = drmSyncobjWait(g->fd, &h, 1, t, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL);
+   const int err = r ? errno : 0;
+   pthread_mutex_lock(&g->lock);
+   g->stats.waits++;
+   g->stats.last_wait = r;
+   g->stats.last_wait_errno = err;
+   g->stats.last_wait_us = now_us() - t0;
+   if (mm_verbose)
+      fprintf(stderr, "mali-metal: drm: wait for submission %llu (sync object %u) -> %d%s%s in %llu us\n",
+              (unsigned long long)seqno, h, r, r ? ": " : "", r ? strerror(err) : "",
+              (unsigned long long)g->stats.last_wait_us);
+   if (r == 0)
+      drm_host_sync(g, "after the wait");
+   pthread_mutex_unlock(&g->lock);
+   if (r) {
+      if (err == ETIME || err == ETIMEDOUT)
          return 1;
-      mm_set_error("mali-metal: waiting for submission %llu: %s", (unsigned long long)seqno, strerror(errno));
+      mm_set_error("mali-metal: waiting for submission %llu: %s", (unsigned long long)seqno, strerror(err));
       return -1;
    }
    return 0;
@@ -306,6 +384,15 @@ mm_drm_gpu_open(void)
       .tiler_features = (uint32_t)tiler,
    };
    return &g->gpu;
+}
+
+void
+mm_drm_gpu_stats(struct mm_gpu *gpu, struct mm_drm_stats *out)
+{
+   struct mm_drm_gpu *g = gpu->impl;
+   pthread_mutex_lock(&g->lock);
+   *out = g->stats;
+   pthread_mutex_unlock(&g->lock);
 }
 
 void

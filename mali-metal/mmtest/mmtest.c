@@ -3,9 +3,10 @@
  * mmtest: the M1 test of the native Metal driver, a command-line program that opens the device itself (no process is
  * switched to the native driver). It goes through the same calls the frontend makes (the mmd_* ABI).
  *
- *   mmtest [--backend panfrost|fake] device
- *   mmtest [--backend ...] clear W H R G B A [out.bgra]      clear a W x H BGRA8 target and read it back
- *   mmtest [--backend ...] [--cache DIR] [--builtin|--m2] triangle W H [out.bgra]
+ *   mmtest [--backend panfrost|fake] [--verbose] device
+ *   mmtest [--backend ...] [--target buffer|texture] clear W H R G B A [out.bgra]
+ *                                                            clear a W x H BGRA8 target and read it back
+ *   mmtest [--backend ...] [--target ...] [--cache DIR] [--builtin|--m2] triangle W H [out.bgra]
  *                                                            one textured triangle over the clear colour
  *   mmtest --reference triangle W H out.bgra                 the CPU's picture of the same (no GPU), for comparison
  *
@@ -22,25 +23,42 @@
  * rasterisation rule does not matter; its texture is the 64x64 pattern of the host tests, sampled nearest, (u,v) =
  * (x/W, y/H), so no sample lands on a texel boundary either. The GPU's picture therefore has to match the CPU's
  * exactly. With --backend fake nothing executes: the program only proves the encoding path on the host.
+ *
+ * N1c (after the first phone run read its own 0x5a fill back): --verbose prints every SUBMIT's and wait's return value,
+ * each job's header as the GPU left it (exception status, first incomplete task, fault pointer) and render target 0 as
+ * the framebuffer descriptor names it; a no-copy target is read three times (at completion, 100 ms later, after mmtest's
+ * own DC CIVAC); --target texture draws into the driver's own write-combined memory instead, where no cache line can be
+ * stale, to tell a coherence fault from a GPU that wrote nothing.
+ *
+ * N1d (N1c's GPU wrote nothing, even into its own memory): a clear now writes every tile (clean tile write enable, as
+ * panvk's LOAD_OP_CLEAR; without it a pass of no draws writes nothing back); --verbose also prints each job's status
+ * before the submit, and after the wait the framebuffer descriptor, the fragment job, the tiler context and heap and
+ * each draw's positions as the GPU left them (0xeeeeeeee: not written); `probe` runs WRITE_VALUE jobs into the
+ * driver's memory, a no-copy page and the job buffer, with no tiler, shader or framebuffer in between.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "mali_metal.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
 
-static bool use_builtin, use_m2;
+/* Which build this is, in the first line of every run (the phone sheet's expected lines name it). */
+#define MMTEST_TAG "n1d"
+
+static bool use_builtin, use_m2, target_texture;
 
 enum { FMT_RGBA8 = 70, FMT_BGRA8 = 80, LOAD_CLEAR = 2, STORE_STORE = 1, PRIM_TRIANGLE = 3, FLOAT2 = 29 };
 
 struct target {
-   void *mem;
+   void *mem; /* the no-copy buffer's pages; with --target texture, where its bytes are read back to */
    NmbBuffer *buf;
    NmbTexture *tex;
    uint32_t w, h, pitch;
+   size_t size;
 };
 
 static uint32_t
@@ -104,15 +122,83 @@ target_new(NmbDevice *dev, uint32_t w, uint32_t h, struct target *t)
    memset(t, 0, sizeof(*t));
    t->w = w;
    t->h = h;
-   t->pitch = (uint32_t)mmd_device_linear_bytes_per_row(dev, FMT_BGRA8, w);
-   const size_t size = ((size_t)t->pitch * h + 16383) & ~(size_t)16383;
-   if (posix_memalign(&t->mem, 16384, size) != 0)
-      return false;
-   memset(t->mem, 0x5a, size); /* not the clear colour: an unwritten pixel shows */
-   t->buf = mmd_buffer_new_no_copy(dev, t->mem, size, 0);
    struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = w, .height = h, .levels = 1, .samples = 1};
+   if (target_texture) {
+      /* the driver's own memory (CREATE_BO, mapped write-combined: no cache line of it is ever stale) */
+      t->pitch = w * 4;
+      t->size = (size_t)t->pitch * h;
+      t->mem = malloc(t->size);
+      if (!t->mem)
+         return false;
+      memset(t->mem, 0x5a, t->size);
+      t->tex = mmd_texture_new(dev, &td);
+      return t->tex != NULL;
+   }
+   t->pitch = (uint32_t)mmd_device_linear_bytes_per_row(dev, FMT_BGRA8, w);
+   t->size = ((size_t)t->pitch * h + 16383) & ~(size_t)16383;
+   if (posix_memalign(&t->mem, 16384, t->size) != 0)
+      return false;
+   memset(t->mem, 0x5a, t->size); /* not the clear colour: an unwritten pixel shows */
+   t->buf = mmd_buffer_new_no_copy(dev, t->mem, t->size, 0);
    t->tex = t->buf ? mmd_texture_new_on_buffer(t->buf, &td, 0, t->pitch, true) : NULL;
    return t->tex != NULL;
+}
+
+static void
+target_describe(const struct target *t)
+{
+   if (target_texture)
+      printf("mali-metal: mmtest %s, target: the driver's texture (read back with getBytes)\n", MMTEST_TAG);
+   else
+      printf("mali-metal: mmtest %s, target: a no-copy buffer at %p, GPU 0x%llx, %u bytes a row, %zu bytes\n", MMTEST_TAG,
+             t->mem, t->buf ? (unsigned long long)mmd_buffer_gpu_address(t->buf) : 0ull, t->pitch, t->size);
+}
+
+/* Where the GPU's pixels are for the CPU: a texture's copied out (getBytes), a no-copy buffer's in place. */
+static bool
+target_read(struct target *t)
+{
+   if (!target_texture)
+      return true;
+   const uint64_t region[6] = {0, 0, 0, t->w, t->h, 1};
+   return mmd_texture_get_bytes(t->tex, t->mem, t->pitch, t->size, t->size, region, 0, 0);
+}
+
+static void
+sleep_ms(unsigned ms)
+{
+   struct timespec ts = {.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000};
+   nanosleep(&ts, NULL);
+}
+
+/* The driver cleaned and invalidated the no-copy buffer's lines after the wait; a second and a third read say whether
+ * a late GPU write or a stale line were the trouble: after 100 ms, then after mmtest's own DC CIVAC over the target. */
+typedef unsigned (*count_fn)(const struct target *, const void *ctx);
+
+static void
+target_reread(struct target *t, count_fn count, const void *ctx, const char *what)
+{
+   if (target_texture)
+      return;
+   sleep_ms(100);
+   printf("mali-metal: read-back after 100 ms: %u %s\n", count(t, ctx), what);
+   mm_cache_clean_invalidate(t->mem, t->size);
+   printf("mali-metal: read-back after mmtest's own DC CIVAC: %u %s\n", count(t, ctx), what);
+}
+
+/* --verbose: what the kernel interface said */
+static void
+drm_report(NmbDevice *dev, bool fake)
+{
+   if (!mm_verbose || fake)
+      return;
+   struct mm_drm_stats st;
+   mm_drm_gpu_stats(mm_objects_gpu(dev), &st);
+   printf("mali-metal: drm: %llu submits (last: vertex/tiler %d, fragment %d, errno %d), %llu waits (last: %d, errno %d, "
+          "%llu us), imported memory synced %llu times, %llu bytes\n", (unsigned long long)st.submits,
+          st.last_submit_vtc, st.last_submit_frag, st.last_submit_errno, (unsigned long long)st.waits, st.last_wait,
+          st.last_wait_errno, (unsigned long long)st.last_wait_us, (unsigned long long)st.host_syncs,
+          (unsigned long long)st.host_sync_bytes);
 }
 
 static void
@@ -121,6 +207,7 @@ target_free(struct target *t)
    mmd_texture_release(t->tex);
    mmd_buffer_release(t->buf);
    free(t->mem);
+   t->mem = NULL;
 }
 
 /* Commits, waits; 0 when the command buffer completed, 1 when it faulted or failed. */
@@ -157,9 +244,42 @@ cmd_device(NmbDevice *dev)
    char name[96];
    const struct mm_gpu *g = mm_objects_gpu(dev);
    mmd_device_name(dev, name, sizeof(name));
+   printf("mali-metal: mmtest %s\n", MMTEST_TAG);
    printf("mali-metal: device %s, gpu_id 0x%08llx, tiler levels %u\n", name, (unsigned long long)g->gpu_id,
           (g->tiler_features >> 8) & 0xf);
    return 0;
+}
+
+/* N1d: WRITE_VALUE jobs into the driver's memory, into a 16 KiB aligned no-copy page and into the job buffer itself:
+ * whether a GPU write reaches what the CPU reads, without a tiler, a shader or a framebuffer in between. */
+static int
+cmd_probe(NmbDevice *dev)
+{
+   void *mem = NULL;
+   if (posix_memalign(&mem, 16384, 16384) != 0)
+      return 1;
+   printf("mali-metal: mmtest %s, probe\n", MMTEST_TAG);
+   fflush(stdout);
+   const int rc = mm_write_probe(mm_objects_gpu(dev), mem, 16384, stdout);
+   free(mem);
+   return rc;
+}
+
+static unsigned
+count_clear(const struct target *t, const void *ctx)
+{
+   const uint32_t want = *(const uint32_t *)ctx, *px = t->mem;
+   unsigned good = 0;
+   for (uint32_t y = 0; y < t->h; y++)
+      for (uint32_t x = 0; x < t->w; x++)
+         good += px[y * (t->pitch / 4) + x] == want;
+   return good;
+}
+
+static unsigned
+count_triangle(const struct target *t, const void *ctx)
+{
+   return count_differ(ctx, t->mem, t->w, t->h, t->pitch / 4);
 }
 
 static int
@@ -170,6 +290,7 @@ cmd_clear(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const double c[4]
       fprintf(stderr, "mali-metal: target: %s\n", mmd_last_error());
       return 1;
    }
+   target_describe(&t);
    NmbCommandBuffer *cb = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
    pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
@@ -181,14 +302,18 @@ cmd_clear(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const double c[4]
    else
       faults = run(cb);
    const uint32_t want = clear_word(c), *px = t.mem;
-   unsigned good = 0;
-   for (uint32_t y = 0; y < h; y++)
-      for (uint32_t x = 0; x < w; x++)
-         good += px[y * (t.pitch / 4) + x] == want;
+   if (!target_read(&t))
+      fprintf(stderr, "mali-metal: getBytes: %s\n", mmd_last_error());
+   const unsigned good = count_clear(&t, &want);
    printf("mali-metal: clear %ux%u BGRA8: %u/%u pixels 0x%08x (bytes B G R A = %02x %02x %02x %02x)%s\n", w, h, good,
           w * h, want, want & 0xff, (want >> 8) & 0xff, (want >> 16) & 0xff, want >> 24,
           fake ? " (fake GPU: nothing executes)" : "");
+   if (good != w * h)
+      printf("mali-metal: first pixel 0x%08x, last 0x%08x\n", px[0], px[(h - 1) * (t.pitch / 4) + w - 1]);
+   if (!fake)
+      target_reread(&t, count_clear, &want, "pixels right");
    printf("mali-metal: faults %d\n", faults);
+   drm_report(dev, fake);
    if (out && !write_file(out, px, w, h, t.pitch / 4))
       fprintf(stderr, "mali-metal: cannot write %s\n", out);
    mmd_command_buffer_release(cb);
@@ -275,6 +400,7 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
       goto out;
    }
 
+   target_describe(&t);
    cb = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
    pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
@@ -303,10 +429,15 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
    if (!want)
       goto out;
    reference(want, w, h, t.pitch / 4, clear_word(clear));
+   if (!target_read(&t))
+      fprintf(stderr, "mali-metal: getBytes: %s\n", mmd_last_error());
    const unsigned differ = count_differ(want, t.mem, w, h, t.pitch / 4);
    printf("mali-metal: triangle %ux%u: %u pixels differ from the host reference%s\n", w, h, differ,
           fake ? " (fake GPU: nothing executes)" : "");
+   if (!fake)
+      target_reread(&t, count_triangle, want, "pixels differ");
    printf("mali-metal: faults %d\n", faults);
+   drm_report(dev, fake);
    if (out && !write_file(out, t.mem, w, h, t.pitch / 4))
       fprintf(stderr, "mali-metal: cannot write %s\n", out);
    rc = faults || (!fake && differ != 0);
@@ -330,10 +461,14 @@ out:
 static int
 usage(void)
 {
-   fprintf(stderr, "usage: mmtest [--backend panfrost|fake] device\n"
-                   "       mmtest [--backend panfrost|fake] clear W H R G B A [out.bgra]\n"
-                   "       mmtest [--backend panfrost|fake] [--cache DIR] [--builtin|--m2] triangle W H [out.bgra]\n"
-                   "       mmtest --reference triangle W H out.bgra\n");
+   fprintf(stderr, "usage: mmtest [--backend panfrost|fake] [--verbose] device\n"
+                   "       mmtest [--verbose] probe\n"
+                   "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] clear W H R G B A [out.bgra]\n"
+                   "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2]\n"
+                   "              triangle W H [out.bgra]\n"
+                   "       mmtest --reference triangle W H out.bgra\n"
+                   "  --verbose: every submit's and wait's return value, each job's status, the render target's address\n"
+                   "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n");
    return 2;
 }
 
@@ -362,6 +497,12 @@ main(int argc, char **argv)
          use_builtin = true;
       else if (strcmp(argv[i], "--m2") == 0)
          use_m2 = true;
+      else if (strcmp(argv[i], "--verbose") == 0)
+         mm_verbose = 1;
+      else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc && !strcmp(argv[i + 1], "texture"))
+         target_texture = true, i++;
+      else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc && !strcmp(argv[i + 1], "buffer"))
+         target_texture = false, i++;
       else
          return usage();
    }
@@ -397,6 +538,8 @@ main(int argc, char **argv)
    int rc;
    if (strcmp(cmd, "device") == 0 && left == 0) {
       rc = cmd_device(dev);
+   } else if (strcmp(cmd, "probe") == 0 && left == 0 && !fake) {
+      rc = cmd_probe(dev);
    } else if (strcmp(cmd, "clear") == 0 && (left == 6 || left == 7) && dims(argv[i], argv[i + 1], &w, &h)) {
       const double c[4] = {atof(argv[i + 2]), atof(argv[i + 3]), atof(argv[i + 4]), atof(argv[i + 5])};
       rc = cmd_clear(dev, q, w, h, c, left == 7 ? argv[i + 6] : NULL, fake);
