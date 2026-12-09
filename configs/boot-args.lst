@@ -519,6 +519,7 @@ s6sy761_ldo	k
 s6sy761_pri	k
 s6sy761_steps	k
 s6sy761_trace	k
+sb_bar	u
 sb_delay	u
 sb_fps	u
 sbc3s	u
@@ -709,6 +710,7 @@ wifi_lx_step	k
 wifi_mac	k
 wifi_mission	k
 wifi_new	k
+wifi_noise	k
 wifi_nvram	k
 wifi_pause	k
 wifi_pcie	k

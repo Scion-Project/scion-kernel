@@ -41,6 +41,28 @@ Checked on the VPS: hakios-metal's host tests built with `c++ -std=c++17 -Wall -
 -Wno-error=unused-function` (the warning main has too): 264 tests, 0 failed (263 on main), and clean under ASan and TSan.
 The iOS build of the plug-in (`make ios`, `METAL_PLUGIN=ca`) was not run: it needs the iOS SDK.
 
+## 9 December: the thirteen "waiting" commits
+
+Each read again against Scion's copies of its files and ported by hand where it applies, its author kept (cherry-pick
+with the conflicts resolved in favour of Scion's working code). Nothing here is merged before a phone test where it
+changes the Galaxy S9.
+
+| Upstream | Decision | Changes the S9? |
+|---|---|---|
+| `9b8b928` | ported: user-space part (camera base zoom, photographs on their own queue, nearest/bilinear preview paths, every haptic burst said) in [#446](https://github.com/Scion-Project/scion-kernel/pull/446); its kernel half (`hakios_camera.c`, `hakios_haptic.c`, `hakios_torch.c`) is upstream's kernel overlay, not Scion's | yes: cam.dylib and HakiosAudio.driver of the iOS 27 root (and mediaserverd on 16.5); needs a phone test |
+| `32f64f9` | left out: its `init.c`/`var_store.c` half drives a kernel APFS writer (`bsd/miscfs/apfs/apfs_w.c` and kin, 13 000 lines) and a `/dev/ufs_darwin_var` window in the POCO's darwin partition that neither of Scion's kernels has (the S9 has no darwin partition); and `var_store.c` here is older than upstream's base for it (chronod and MobileGestalt cache skips, the LaunchServices store rule, all not taken): 13 conflicts where Scion's side is the older code. Taking it means porting those earlier commits and the writer first: a project of its own, not a port | - |
+| `06ac006` | left out: backboardd services for `sys/hakios_motion.h` (the Qualcomm sensor hub) and `/dev/hakios-hid` (bluetoothd's HID devices), kernel interfaces neither Scion kernel has; 17 conflicts in `inject.c` | - |
+| `409135e` | left out: libEDR's server started in backboardd at a place of upstream's iOS 26/27 path that Scion's `inject.c` (the iOS 16.5 line) does not have, with a job change (`root26-darwin.sh`) Scion's 16.5 root has no counterpart for; the S9's iOS 27 does not load `inject.c` | - |
+| `236d342` | left out here: it patches iOS 27.2's CoreAnimation at fixed addresses from `inject.c`, which Scion loads only on iOS 16.5, so it could never run. Its symptom (chronod and others aborting in `query_displays` while the window server warms its shaders) may be the S9's iOS 27 "chronod crash every boot": worth a port into the iOS 27 root's own backboardd library (tools/ios27), not done | - |
+| `161f1d0` | left out: its `inject.c` part reworks `06ac006`'s code for upstream's host workbench; the rest is upstream's workbench and boards | - |
+| `e85a4a8` | left out: built on upstream's display-link rate machinery (`set_fps`, `dl_max`, `display_link_rates()`) that Scion's `inject_sb.c` does not have, and on `06ac006`'s CoreMotion fix | - |
+| `229d893` | ported in [#447](https://github.com/Scion-Project/scion-kernel/pull/447) (only the include lists conflicted) | iOS 16.5 line only (SpringBoard's library); needs a phone test |
+| `308ad99` | left out: its only `mkjobs.py` change fixes the version test of the iOS 26+ deny list, which Scion's `mkjobs.py` does not have; the rest is upstream's image tools | - |
+| `6744161` | nothing of its own to port: the merge's changes to files Scion shares are those of the commits above | - |
+| `f93ee78` | ported in part in [#448](https://github.com/Scion-Project/scion-kernel/pull/448): the noise and SNR in CURRENT_NETWORK, the link and RSSI events, NOISE answered (the S9's Wi-Fi bars). Its `lx_80211.c` half is ath11k's mac80211 layer, which the S9's brcmfmac does not build, and needs new fields of `struct hakios_sta_state` in the fork's `bsd/sys/hakios.sta.h` (both kernel branches); its join retry and leave (`hakios.sta.c`, `hakios.wifi.c`) conflict (11 hunks). Not taken | #448: yes (kernel); the rest cannot affect the S9 |
+| `22e6af7` | left out: needs `forgetSurfaceBuffer()` and the surface bookkeeping of `f5d98b6d` ("the second Metal device", Metal development), not a contained fix; Adreno only | no (the S9's Mali never runs the plug-in) |
+| `09c1253` | left out: fixes the kept-translation list (`gKept`) that `f5d98b6d` brought; Scion's `compiler.cpp` has none | no |
+
 ## Every upstream commit
 
 | Upstream | Date | Author | Subject | Decision |

@@ -47,12 +47,12 @@
  }
  - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format {
 + if(self.pixelFormat==MTLPixelFormatRGBA16Float)format=dexr(format);
-  return [self view:nmb_texture_new_view(_handle,format,0,nullptr,nullptr,true)];
+  return [self view:nmb_texture_new_view(self.handle,format,0,nullptr,nullptr,true)];
  }
  - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format textureType:(MTLTextureType)type levels:(NSRange)levels slices:(NSRange)slices {
   const uint64_t l[2]={levels.location,levels.length},s[2]={slices.location,slices.length};
 + if(self.pixelFormat==MTLPixelFormatRGBA16Float)format=dexr(format);
-  id<MTLTexture> v=[self view:nmb_texture_new_view(_handle,format,type,l,s,false)];
+  id<MTLTexture> v=[self view:nmb_texture_new_view(self.handle,format,type,l,s,false)];
   if(v){((NBTexture *)v).parentRelativeLevel=levels.location;((NBTexture *)v).parentRelativeSlice=slices.location;}
   return v;
 @@ -414,7 +439,7 @@
