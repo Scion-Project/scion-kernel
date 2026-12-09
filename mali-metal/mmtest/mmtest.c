@@ -42,6 +42,11 @@
  * clip, no overdraw hints). --verbose adds each draw's vertex and tiler jobs, primitive, viewport, fragment RSD and
  * blend records (every word and the fields that decide visibility) and the polygon list from the tiler context's
  * pointer to the heap's bottom.
+ *
+ * N3 (M2): `features W H` runs M2's features on the GPU, each against the CPU's answer: MTLLoadActionLoad (the
+ * triangle over a background the pass loads), setVertexBytes: (the triangle's vertices by value), backboardd's drawable
+ * pass (colours 1 and 2 memoryless, a draw writing colours 0 and 1, one reading [[color(1)]] back), and a 5-level
+ * texture (a pass into each level, a view of level 1 drawn into level 3, a fence between); then setPurgeableState.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -54,7 +59,7 @@
 #include "mmd_abi.h"
 
 /* Which build this is, in the first line of every run (the phone sheet's expected lines name it). */
-#define MMTEST_TAG "n1e"
+#define MMTEST_TAG "n3"
 
 static bool use_builtin, use_m2, target_texture;
 
@@ -465,6 +470,294 @@ out:
    return rc;
 }
 
+
+/* ---- N3: M2's features on the GPU, each against the CPU's answer --------------------------------------------------- */
+
+enum { FMT_RGBA16F = 115, FMT_R32F = 55, LOAD_LOAD = 1, LOAD_DONT_CARE = 0, STORE_DONT_CARE = 0 };
+
+static NmbRenderPipeline *
+feature_pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs, bool three)
+{
+   struct NmbRenderPipelineDescriptor *d = calloc(1, sizeof(*d));
+   if (!d)
+      return NULL;
+   d->vertex = vs;
+   d->fragment = fs;
+   d->colors[0] = (struct NmbColorAttachment){.format = FMT_BGRA8, .write_mask = 0xf};
+   if (three) {
+      d->colors[1] = (struct NmbColorAttachment){.format = FMT_RGBA16F, .write_mask = 0xf};
+      d->colors[2] = (struct NmbColorAttachment){.format = FMT_R32F, .write_mask = 0xf};
+   }
+   d->vertex_inputs = 1;
+   d->attributes[0] = (struct NmbVertexAttribute){FLOAT2, 0, 0};
+   d->attributes[1] = (struct NmbVertexAttribute){FLOAT2, 8, 0};
+   d->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *p = mmd_render_pipeline_new(dev, d);
+   free(d);
+   return p;
+}
+
+/* The background a loaded target starts with: not the clear colour, not the pattern, different in every pixel. */
+static uint32_t
+background(uint32_t x, uint32_t y)
+{
+   return 0xff000000u | (x * 37u + y * 101u) * 2654435761u >> 8;
+}
+
+static unsigned
+channel_off(uint32_t a, uint32_t b)
+{
+   unsigned worst = 0;
+   for (unsigned s = 0; s < 32; s += 8) {
+      const int d = (int)((a >> s) & 0xff) - (int)((b >> s) & 0xff);
+      const unsigned m = (unsigned)(d < 0 ? -d : d);
+      worst = m > worst ? m : worst;
+   }
+   return worst;
+}
+
+static int
+cmd_features(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, bool fake)
+{
+   static const double clear[4] = {0.25, 0.5, 0.75, 1};
+   const char *nothing = fake ? " (fake GPU: nothing executes)" : "";
+   /* the triangle of `triangle` (pos, uv), and one over the whole viewport */
+   static const float tri[] = {-1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1};
+   static const float full[] = {-1, 1, 0, 0, 3, 1, 2, 0, -1, -3, 0, 2};
+   int faults = 0, rc = 1;
+   unsigned bad_load = ~0u, bad_vbytes = ~0u, bad_mrt = ~0u, bad_levels = ~0u, level_px = 0;
+   struct target t;
+   uint32_t *tex_px = malloc(64 * 64 * 4), *want = NULL;
+   NmbLibrary *lv = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *lf = mmd_library_new(dev, mm_tri_fs_bc, mm_tri_fs_bc_size, true);
+   NmbLibrary *lm = mmd_library_new(dev, mm_mrt_fs_bc, mm_mrt_fs_bc_size, true);
+   NmbLibrary *lx = mmd_library_new(dev, mm_fetch_fs_bc, mm_fetch_fs_bc_size, true);
+   NmbFunction *vs = lv ? mmd_function_new(lv, "mm_tri_vs") : NULL, *fs = lf ? mmd_function_new(lf, "mm_tri_fs") : NULL;
+   NmbFunction *mfs = lm ? mmd_function_new(lm, "mm_mrt_fs") : NULL, *xfs = lx ? mmd_function_new(lx, "mm_fetch_fs") : NULL;
+   NmbRenderPipeline *ptex = vs && fs ? feature_pipeline(dev, vs, fs, false) : NULL;
+   NmbRenderPipeline *pmrt = vs && mfs ? feature_pipeline(dev, vs, mfs, true) : NULL;
+   NmbRenderPipeline *pfetch = vs && xfs ? feature_pipeline(dev, vs, xfs, true) : NULL;
+   struct NmbTextureDescriptor tt = {.type = 2, .format = FMT_RGBA8, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *tex = mmd_texture_new(dev, &tt);
+   struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 0, .normalized = 1, .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   struct NmbTextureDescriptor md = {.type = 2, .format = FMT_RGBA16F, .width = w, .height = h, .levels = 1,
+                                     .samples = 1, .usage = 4, .options = 3 << 4 /* memoryless */};
+   NmbTexture *m1 = mmd_texture_new(dev, &md);
+   md.format = FMT_R32F;
+   NmbTexture *m2 = mmd_texture_new(dev, &md);
+   /* the levels: 128x64 BGRA8, 5 levels, in the driver's memory */
+   struct NmbTextureDescriptor ld = {.type = 2, .format = FMT_BGRA8, .width = 128, .height = 64, .levels = 5,
+                                     .samples = 1, .usage = 5};
+   NmbTexture *lt = mmd_texture_new(dev, &ld);
+   const uint64_t view_levels[2] = {1, 1}, view_slices[2] = {0, 1};
+   NmbTexture *view1 = lt ? mmd_texture_new_view(lt, FMT_BGRA8, 2, view_levels, view_slices, false) : NULL;
+   NmbFence *fence = mmd_fence_new(dev);
+   const uint64_t region[6] = {0, 0, 0, 64, 64, 1};
+   printf("mali-metal: mmtest %s, features %ux%u\n", MMTEST_TAG, w, h);
+   if (!tex_px || !ptex || !pmrt || !pfetch || !tex || !smp || !m1 || !m2 || !lt || !view1 || !fence ||
+       !target_new(dev, w, h, &t)) {
+      fprintf(stderr, "mali-metal: setup: %s\n", mmd_last_error());
+      goto out;
+   }
+   for (unsigned i = 0; i < 64 * 64; i++)
+      tex_px[i] = pattern(i);
+   const size_t want_size = (size_t)t.pitch * h > 128 * 64 * 4 ? (size_t)t.pitch * h : 128 * 64 * 4;
+   if (!(want = malloc(want_size)) || !mmd_texture_replace(tex, region, 0, 0, tex_px, 256, 0, 64 * 64 * 4)) {
+      target_free(&t);
+      fprintf(stderr, "mali-metal: setup: %s\n", mmd_last_error());
+      goto out;
+   }
+   const double vp[6] = {0, 0, w, h, 0, 1};
+   const uint32_t pitch_px = t.pitch / 4;
+
+   /* 1. MTLLoadActionLoad: the target holds a background, a pass loads it and draws the triangle; the tiles the
+    * triangle touches are written back whole, so the background must come back where the triangle is not. */
+   {
+      uint32_t *px = t.mem;
+      for (uint32_t y = 0; y < h; y++)
+         for (uint32_t x = 0; x < w; x++)
+            px[y * pitch_px + x] = background(x, y);
+      const uint64_t all[6] = {0, 0, 0, w, h, 1};
+      if (target_texture && !mmd_texture_replace(t.tex, all, 0, 0, t.mem, t.pitch, 0, t.size))
+         faults = 1;
+      NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(tri), 0, tri);
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_LOAD, .store = STORE_STORE};
+      NmbEncoder *enc = vbo ? mmd_render_encoder_new(cb, &pass) : NULL;
+      int f = !enc || !mmd_render_set_pipeline(enc, ptex) || !mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) ||
+              !mmd_encoder_set_texture(enc, 2, tex, 0) || !mmd_encoder_set_sampler(enc, 2, smp, 0) ||
+              !mmd_render_set_viewport(enc, vp) || !mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0) ||
+              !mmd_encoder_end(enc);
+      if (f)
+         fprintf(stderr, "mali-metal: load: %s\n", mmd_last_error());
+      else
+         f = run(cb);
+      faults |= f;
+      reference(want, w, h, pitch_px, 0);
+      for (uint32_t y = 0; y < h; y++)
+         for (uint32_t x = 0; x < w; x++)
+            if ((x + 0.5) / w + (y + 0.5) / h >= 1.0)
+               want[y * pitch_px + x] = background(x, y);
+      target_read(&t);
+      bad_load = count_differ(want, t.mem, w, h, pitch_px);
+      printf("mali-metal: load (MTLLoadActionLoad, the triangle over a background): %u pixels differ from the host "
+             "reference%s\n", bad_load, nothing);
+      mmd_command_buffer_release(cb);
+      mmd_buffer_release(vbo);
+   }
+
+   /* 2. setVertexBytes: the triangle's vertices by value (CoreAnimation's quads), over the clear colour. */
+   {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
+      memcpy(pass.colors[0].clear, clear, sizeof(clear));
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      int f = !enc || !mmd_render_set_pipeline(enc, ptex) || !mmd_encoder_set_bytes(enc, 1, tri, sizeof(tri), 0) ||
+              !mmd_encoder_set_texture(enc, 2, tex, 0) || !mmd_encoder_set_sampler(enc, 2, smp, 0) ||
+              !mmd_render_set_viewport(enc, vp) || !mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0) ||
+              !mmd_encoder_end(enc);
+      if (f)
+         fprintf(stderr, "mali-metal: vertex bytes: %s\n", mmd_last_error());
+      else
+         f = run(cb);
+      faults |= f;
+      reference(want, w, h, pitch_px, clear_word(clear));
+      target_read(&t);
+      bad_vbytes = count_differ(want, t.mem, w, h, pitch_px);
+      printf("mali-metal: vertex bytes (setVertexBytes: triangle): %u pixels differ from the host reference%s\n",
+             bad_vbytes, nothing);
+      mmd_command_buffer_release(cb);
+   }
+
+   /* 3. backboardd's drawable pass: colour 0 the target, colours 1 (RGBA16Float) and 2 (R32Float) memoryless; a draw
+    * writes colours 0 and 1, a second reads [[color(1)]] back and writes colour 0:
+    * m = (0.25, v, u, 0.5), colour 0 = (u, v, 0, 1) * 0.5 + m = (0.5u + 0.25, 1.5v, u, 1) inside, clear outside. */
+   {
+      static const double black[4] = {0, 0, 0, 1};
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
+      memcpy(pass.colors[0].clear, black, sizeof(black));
+      pass.colors[1] = (struct NmbPassAttachment){.texture = m1, .load = LOAD_CLEAR, .store = STORE_DONT_CARE};
+      pass.colors[2] = (struct NmbPassAttachment){.texture = m2, .load = LOAD_DONT_CARE, .store = STORE_DONT_CARE};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      int f = !enc || !mmd_render_set_viewport(enc, vp) || !mmd_encoder_set_bytes(enc, 1, tri, sizeof(tri), 0) ||
+              !mmd_render_set_pipeline(enc, pmrt) || !mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0) ||
+              !mmd_render_set_pipeline(enc, pfetch) || !mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0) ||
+              !mmd_encoder_end(enc);
+      if (f)
+         fprintf(stderr, "mali-metal: colours and fetch: %s\n", mmd_last_error());
+      else
+         f = run(cb);
+      faults |= f;
+      target_read(&t);
+      const uint32_t *px = t.mem;
+      unsigned worst = 0;
+      bad_mrt = 0;
+      for (uint32_t y = 0; y < h; y++) {
+         for (uint32_t x = 0; x < w; x++) {
+            const double u = (x + 0.5) / w, v = (y + 0.5) / h;
+            const double c[4] = {0.5 * u + 0.25, 1.5 * v, u, 1};
+            const uint32_t expect = u + v < 1.0 ? clear_word(c) : clear_word(black);
+            const unsigned off = channel_off(expect, px[y * pitch_px + x]);
+            bad_mrt += off > 1;
+            worst = off > worst ? off : worst;
+         }
+      }
+      printf("mali-metal: colours 0-2 (two memoryless) and a [[color(1)]] fetch: %u pixels off by more than 1 "
+             "(worst %u)%s\n", bad_mrt, worst, nothing);
+      mmd_command_buffer_release(cb);
+   }
+
+   /* 4. Levels and a view: each level of a 5-level texture cleared to its own colour by a pass into it; then a pass
+    * into level 3 draws a view of level 1 over the whole level (nearest, one colour); a fence between the two. Read
+    * back with getBytes level by level: levels 0, 1, 2, 4 their colours, level 3 level 1's. */
+   {
+      static const double colour[5][4] = {
+         {1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 0, 1}, {0, 1, 1, 1},
+      };
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      int f = 0;
+      for (unsigned l = 0; l < 5 && !f; l++) {
+         struct NmbRenderPassDescriptor pass = {.width = 128 >> l, .height = 64 >> l};
+         pass.colors[0] = (struct NmbPassAttachment){.texture = lt, .level = l, .load = LOAD_CLEAR,
+                                                     .store = STORE_STORE};
+         memcpy(pass.colors[0].clear, colour[l], sizeof(colour[l]));
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+         f = !enc || (l == 4 && !mmd_encoder_update_fence(enc, fence, 2)) || !mmd_encoder_end(enc);
+      }
+      if (!f) {
+         struct NmbRenderPassDescriptor pass = {.width = 16, .height = 8};
+         pass.colors[0] = (struct NmbPassAttachment){.texture = lt, .level = 3, .load = LOAD_DONT_CARE,
+                                                     .store = STORE_STORE};
+         const double vp3[6] = {0, 0, 16, 8, 0, 1};
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+         f = !enc || !mmd_encoder_wait_fence(enc, fence, 2) || !mmd_render_set_pipeline(enc, ptex) ||
+             !mmd_encoder_set_bytes(enc, 1, full, sizeof(full), 0) || !mmd_encoder_set_texture(enc, 2, view1, 0) ||
+             !mmd_encoder_set_sampler(enc, 2, smp, 0) || !mmd_render_set_viewport(enc, vp3) ||
+             !mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0) || !mmd_encoder_end(enc);
+      }
+      if (f)
+         fprintf(stderr, "mali-metal: levels: %s\n", mmd_last_error());
+      else
+         f = run(cb);
+      faults |= f;
+      bad_levels = 0;
+      for (unsigned l = 0; l < 5; l++) {
+         const uint32_t lw = 128 >> l, lh = 64 >> l;
+         const uint64_t lr[6] = {0, 0, 0, lw, lh, 1};
+         memset(want, 0, (size_t)lw * lh * 4);
+         if (!mmd_texture_get_bytes(lt, want, lw * 4, 0, (uint64_t)lw * lh * 4, lr, l, 0)) {
+            fprintf(stderr, "mali-metal: levels: getBytes: %s\n", mmd_last_error());
+            faults = 1;
+         }
+         const uint32_t expect = clear_word(colour[l == 3 ? 1 : l]);
+         unsigned wrong = 0;
+         for (uint32_t i = 0; i < lw * lh; i++)
+            wrong += want[i] != expect;
+         if (wrong)
+            printf("mali-metal: level %u (%ux%u): %u pixels not 0x%08x (first 0x%08x)\n", l, lw, lh, wrong, expect,
+                   want[0]);
+         bad_levels += wrong;
+         level_px += lw * lh;
+      }
+      printf("mali-metal: levels (5 levels: a pass into each, a view of level 1 drawn into level 3, a fence): %u of %u "
+             "pixels wrong%s\n", bad_levels, level_px, nothing);
+      mmd_command_buffer_release(cb);
+   }
+   const uint64_t was = mmd_texture_set_purgeable_state(lt, 3), then = mmd_texture_set_purgeable_state(lt, 2);
+   printf("mali-metal: purgeable state: %llu, then %llu\n", (unsigned long long)was, (unsigned long long)then);
+   printf("mali-metal: faults %d\n", faults);
+   drm_report(dev, fake);
+   rc = faults || (!fake && (bad_load || bad_vbytes || bad_mrt || bad_levels));
+   target_free(&t);
+out:
+   mmd_fence_release(fence);
+   mmd_texture_release(view1);
+   mmd_texture_release(lt);
+   mmd_texture_release(m1);
+   mmd_texture_release(m2);
+   mmd_texture_release(tex);
+   mmd_sampler_release(smp);
+   mmd_render_pipeline_release(ptex);
+   mmd_render_pipeline_release(pmrt);
+   mmd_render_pipeline_release(pfetch);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_function_release(mfs);
+   mmd_function_release(xfs);
+   mmd_library_release(lv);
+   mmd_library_release(lf);
+   mmd_library_release(lm);
+   mmd_library_release(lx);
+   free(tex_px);
+   free(want);
+   return rc;
+}
+
 static int
 usage(void)
 {
@@ -473,6 +766,7 @@ usage(void)
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] clear W H R G B A [out.bgra]\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2]\n"
                    "              triangle W H [out.bgra]\n"
+                   "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] features W H\n"
                    "       mmtest --reference triangle W H out.bgra\n"
                    "  --verbose: every submit's and wait's return value, each job's status, the render target's address\n"
                    "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n");
@@ -552,6 +846,8 @@ main(int argc, char **argv)
       rc = cmd_clear(dev, q, w, h, c, left == 7 ? argv[i + 6] : NULL, fake);
    } else if (strcmp(cmd, "triangle") == 0 && (left == 2 || left == 3) && dims(argv[i], argv[i + 1], &w, &h)) {
       rc = cmd_triangle(dev, q, w, h, left == 3 ? argv[i + 2] : NULL, fake);
+   } else if (strcmp(cmd, "features") == 0 && left == 2 && dims(argv[i], argv[i + 1], &w, &h)) {
+      rc = cmd_features(dev, q, w, h, fake);
    } else {
       rc = usage();
    }
