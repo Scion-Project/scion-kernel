@@ -25,7 +25,7 @@ built 28 November from fork commit 03ac856), from the console logs on the build 
 | `M3 RESIDUAL` classes seen | ldop, cas, casp, swp only | ldop, cas, casp, swp only |
 | threads pinned to an A55 | 0 | 0 |
 
-Where those LSE traps come from (`tools/ios27/lse/hot-sites.py` over those two logs and six phone-1 boots of 28 November: 3.24 million
+Where those LSE traps come from (`hot-sites.py` of PR 450 over those two logs and six phone-1 boots of 28 November: 3.24 million
 traps in the hot lists, 97 % matched to a file and a site):
 
 | file | traps | share | note |
@@ -33,7 +33,7 @@ traps in the hot lists, 97 % matched to a file and a site):
 | `/usr/sbin/bluetoothd` | 1,319,013 | 40.7 % | 4 sites, a loop of `LDADD`s |
 | `/usr/libexec/fseventsd` | 1,136,623 | 35.1 % | |
 | `VirtualAudio.plugin` (HAL plug-in, in `audiomxd`) | 628,856 | 19.4 % | one site 519 k |
-| libBNNS in the shared cache (in `audiomxd`) | 99,476 | 3.1 % | a leaf the data guard kept (rule E) |
+| libBNNS in the shared cache (in `audiomxd`) | 99,476 | 3.1 % | a leaf the data guard kept (PR 451) |
 | `/usr/libexec/locationd` | 44,978 | 1.4 % | |
 | `adid`, `mDNSResponder`, `ContextService`, `safetyalertsd`, `dyld` | 12,000 | 0.4 % | |
 
@@ -48,8 +48,8 @@ purpose: corecrypto's FIPS self-test MACs its own `__text`. PR 384 rewrites it a
 census` now fails a build that leaves an image untranslated. Since then `STARLTE A64E` reads 0 (845 k per ten seconds before, on 18 Nov).
 
 The same kind of miss, found now: the cache's data guard (rule C of `textdata-guard.py`) kept nine small leaf functions untranslated
-because they sit between alignment zeros, and one of them (libBNNS) is the 3 % above. Rule E (TEXT-DATA.md) takes such leaves back out of
-the skip map; the next cache build rewrites them. On 24B156 rule E takes exactly those nine LSE words and 50 FP16 words (small libBNNS
+because they sit between alignment zeros, and one of them (libBNNS) is the 3 % above. Rule E of `textdata-guard.py` (PR 451, waiting for a
+boot on an S9) takes such leaves back out of the skip map; the next cache build rewrites them. On 24B156 rule E takes exactly those nine LSE words and 50 FP16 words (small libBNNS
 vector leaves, `FADD V0.8H, ...; RET`) out of the map, and no table word.
 
 ## Step 2: thunk space for the images whose padding is too small
@@ -63,7 +63,7 @@ the unloaded `libcorecrypto_noasm`/`_trace` variants).
 
 ## Step 3: the Mach-O files outside the cache
 
-`tools/ios27/lse/macho-lse.py` and root step `96-macho-lse.sh` (EIGHT-CORES.md, "Outside the cache"): the same thunks and bodies, in
+`tools/ios27/lse/macho-lse.py` and root step `96-macho-lse.sh` (PR 450, waiting for a boot on an S9): the same thunks and bodies, in
 the zero padding of each file's own `__TEXT`, nothing added to the file, the signature treated as root step 10 already treats it. On a
 clone of phone 1's root: 12,896 of 63,363 sites rewritten, and every site the logs above blame on a file outside the cache among them.
 The other 50 k are in files without the room; nearly all do not run on the S9 or are cold.
@@ -109,7 +109,7 @@ not the site's, in a crash log; and an exclusive loop on Normal-NC memory could 
 
 ## How close to zero emulation
 
-With PR 384 (merged) the A64E counter is at zero. With root step 96 and rule E on the phone's root, every LSE site the logs show as hot
+With PR 384 (merged) the A64E counter is at zero. With PR 450 (root step 96) and PR 451 (rule E) on the phone's root, every LSE site the logs show as hot
 is rewritten: the `STARLTE LSE (M3)` line should drop from 15-30 a second to the few-per-minute range of cold code (the 50 k sites without
 room, run rarely). The remaining emulation is then the cold tail, JIT code (JavaScriptCore generates LSE at run time; the kernel's
 emulation covers it), and the 5 `x30` words. What can make it exactly zero: a segment for the files without room (owner decision) and
