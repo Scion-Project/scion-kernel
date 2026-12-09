@@ -41,6 +41,8 @@ struct mm_device {
    struct mm_bo sample_positions;
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
+   char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
+   unsigned cache_hits, cache_stores, air_compiles;
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
@@ -104,6 +106,10 @@ struct mm_pass {
 /* src/shaders.c */
 bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
                         struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);
+/* src/air.c: a vertex function, or a fragment function against its vertex function's layout and names */
+bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                    const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                    struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
 

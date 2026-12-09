@@ -25,12 +25,12 @@ override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recov
 override LDFLAGS += -fsanitize=$(SAN)
 endif
 
-SRC   = src/encoder.c src/shaders.c src/objects.c src/fake_gpu.c src/drm_gpu.c
+SRC   = src/encoder.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c
 TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
-INCS  = -I$(BRIDGE) -I$(GEN)
+INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
 # starbite-drm's xf86drm.h (the phone's libdrm) ahead of any system libdrm; on the host the stand-in kernel of
 # tests/test_drm.c answers its calls, with the "mmap offset" as the address as on iOS.
 DRM   = ../tools/ios27/mesa-ios/starbite-drm
@@ -53,7 +53,19 @@ $(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
 	@touch $@
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
-$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(MESA_OUT)/mali-metal.cflags
+# The test frame's Metal shaders (shaders/*.ll, AIR written by hand) as bitcode arrays: llvm-as, any LLVM >= 15.
+LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15 2>/dev/null))
+$(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/embed.py
+	@mkdir -p $(GEN)
+	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
+	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
+	$(LLVM_AS) shaders/mm_tri_fs.ll -o $(GEN)/mm_tri_fs.bc
+	$(LLVM_AS) shaders/mm_tint_vs.ll -o $(GEN)/mm_tint_vs.bc
+	$(LLVM_AS) shaders/mm_tint_fs.ll -o $(GEN)/mm_tint_fs.bc
+	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
+		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc
+
+$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
 

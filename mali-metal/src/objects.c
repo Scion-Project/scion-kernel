@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "mali_metal.h"
+#include "mmt_tables.h"
 #include "mmd_abi.h"
 
 #define MMD_REFUSE(...)                                                                                        \
@@ -26,8 +27,8 @@
       mm_set_error(__VA_ARGS__);                                                                                \
    } while (0)
 
-/* A library made from these bytes is the built-in one (the host tests' and the M1 phone test's shaders) until
- * the AIR front end (M0.5) takes real metallibs. */
+/* A library made from these bytes is the built-in one (shaders written with nir_builder, src/shaders.c); any other
+ * bytes are a metallib or, with nmb_library_new's air flag, one bare AIR module (src/air.c). */
 static const char mmd_builtin_magic[] = MM_BUILTIN_LIBRARY;
 static const struct {
    const char *name;
@@ -66,12 +67,18 @@ struct NmbSampler {
 
 struct NmbLibrary {
    NmbDevice *device;
+   struct mm_air_library *air; /* NULL: the built-in library */
 };
 
 struct NmbFunction {
    enum mm_builtin_shader kind;
    uint64_t type;
+   struct mm_air_function *air; /* NULL: a built-in function */
 };
+
+/* The call a refusal below this point belongs to (mm_set_refusal_hook), for errors raised in src/air.c and the
+ * encoder; cleared when the call succeeds. */
+#define MMD_CALL() mm_set_call(__func__ + 4)
 
 struct NmbRenderPipeline {
    struct mm_pipeline *p;
@@ -110,11 +117,26 @@ struct NmbEncoder {
    struct mm_pass *pass;
    NmbRenderPipeline *pipeline;
    uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
+   /* Metal's buffer argument tables, [0] vertex [1] fragment: the buffer (for setBuffer offsets) and what the draw
+    * binds; setBytes: copies live in bytes[][] (malloc'd, freed with the encoder) until the draw copies them on. */
+   NmbBuffer *buffer[2][MM_MAX_BUFFERS];
+   struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
+   void *bytes[2][MM_MAX_BUFFERS];
    struct mm_image *textures[4];
    struct mm_sampler *samplers[4];
    double viewport[6];
    uint32_t scissor[4];
+   uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
 };
+
+static void
+mo_encoder_free(NmbEncoder *e)
+{
+   for (unsigned s = 0; s < 2; s++)
+      for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
+         free(e->bytes[s][i]);
+   free(e);
+}
 
 const char *
 mmd_last_error(void)
@@ -138,7 +160,6 @@ mo_gpu_close(NmbDevice *d)
 NmbDevice *
 mmd_device_open(const char *loader, const char *cache)
 {
-   (void)cache;
    const bool fake = loader && strcmp(loader, "fake") == 0;
    if (!fake && loader && strcmp(loader, "panfrost") != 0 && strcmp(loader, "starbite") != 0) {
       MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (fake, panfrost or starbite)", loader);
@@ -165,6 +186,7 @@ mmd_device_open(const char *loader, const char *cache)
       free(d);
       return NULL;
    }
+   mm_device_set_cache(d->dev, cache);
    return d;
 }
 
@@ -172,6 +194,12 @@ struct mm_fake_gpu *
 mm_objects_fake_gpu(struct NmbDevice *d)
 {
    return d ? d->fake : NULL;
+}
+
+void
+mm_objects_shader_stats(NmbDevice *d, unsigned *compiled, unsigned *hits, unsigned *stores)
+{
+   mm_device_shader_stats(d->dev, compiled, hits, stores);
 }
 
 struct mm_gpu *
@@ -473,30 +501,36 @@ mmd_sampler_release(NmbSampler *s)
 NmbLibrary *
 mmd_library_new(NmbDevice *d, const void *bytes, size_t length, bool air)
 {
-   (void)air;
-   if (!bytes || length != sizeof(mmd_builtin_magic) - 1 || memcmp(bytes, mmd_builtin_magic, length) != 0) {
-      MMD_REFUSE("mali-metal: not supported: metallib/AIR libraries (the AIR -> NIR front end is M0.5)");
-      return NULL;
-   }
    NmbLibrary *l = calloc(1, sizeof(*l));
    if (!l) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
    l->device = d;
+   if (!bytes || length != sizeof(mmd_builtin_magic) - 1 || memcmp(bytes, mmd_builtin_magic, length) != 0) {
+      MMD_CALL();
+      if (!(l->air = mm_air_library_new(bytes, length, air))) {
+         free(l);
+         return NULL;
+      }
+      mm_set_call(NULL);
+   }
    return l;
 }
 
 void
 mmd_library_release(NmbLibrary *l)
 {
+   if (l)
+      mm_air_library_destroy(l->air);
    free(l);
 }
 
 uint32_t
 mmd_library_function_count(const NmbLibrary *l)
 {
-   (void)l;
+   if (l->air)
+      return mm_air_library_count(l->air);
    return sizeof(mmd_builtins) / sizeof(mmd_builtins[0]);
 }
 
@@ -505,7 +539,7 @@ mmd_library_function_name(const NmbLibrary *l, uint32_t index, char *out, size_t
 {
    if (index >= mmd_library_function_count(l))
       return 0;
-   const char *n = mmd_builtins[index].name;
+   const char *n = l->air ? mm_air_library_name(l->air, index) : mmd_builtins[index].name;
    if (out && size) {
       strncpy(out, n, size - 1);
       out[size - 1] = 0;
@@ -516,6 +550,21 @@ mmd_library_function_name(const NmbLibrary *l, uint32_t index, char *out, size_t
 NmbFunction *
 mmd_function_new(NmbLibrary *l, const char *name)
 {
+   if (l->air) {
+      NmbFunction *f = calloc(1, sizeof(*f));
+      if (!f) {
+         MMD_REFUSE("mali-metal: out of memory");
+         return NULL;
+      }
+      MMD_CALL();
+      if (!(f->air = mm_air_function_new(l->air, name))) {
+         free(f);
+         return NULL;
+      }
+      mm_set_call(NULL);
+      f->type = mm_air_function_type(f->air);
+      return f;
+   }
    for (uint32_t i = 0; i < mmd_library_function_count(l); i++) {
       if (name && strcmp(name, mmd_builtins[i].name) == 0) {
          NmbFunction *f = calloc(1, sizeof(*f));
@@ -535,6 +584,8 @@ mmd_function_new(NmbLibrary *l, const char *name)
 void
 mmd_function_release(NmbFunction *f)
 {
+   if (f)
+      mm_air_function_destroy(f->air);
    free(f);
 }
 
@@ -570,6 +621,8 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
    struct mm_pipeline_desc pd = {
       .vs = desc->vertex->kind,
       .fs = desc->fragment->kind,
+      .vs_air = desc->vertex->air,
+      .fs_air = desc->fragment->air,
       .color_format = c->format,
       .solid_color = {1, 1, 1, 1},
    };
@@ -610,8 +663,10 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          pd.attribute_count = i + 1 > pd.attribute_count ? i + 1 : pd.attribute_count;
       }
    }
+   MMD_CALL();
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
+   mm_set_call(NULL);
    return rp;
 fail:
    free(rp);
@@ -819,7 +874,7 @@ mmd_encoder_discard(NmbEncoder *e)
       return;
    mm_pass_destroy(e->pass);
    e->cb->open = NULL;
-   free(e);
+   mo_encoder_free(e);
 }
 
 bool
@@ -844,7 +899,7 @@ mmd_encoder_end(NmbEncoder *e)
    }
    cb->passes[cb->nr_passes++] = rec;
    cb->open = NULL;
-   free(e);
+   mo_encoder_free(e);
    return true;
 }
 
@@ -852,12 +907,68 @@ mmd_encoder_end(NmbEncoder *e)
 bool
 mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t offset, uint32_t index)
 {
-   if (stage != 1 || index >= MMD_MAX_VB || (b && offset > b->length)) {
-      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (M0: vertex buffers)", index, stage);
+   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS) {
+      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30)", index,
+                 stage);
       return false;
    }
-   e->vb[index] = b ? b->bo.gpu + offset : 0;
-   e->vb_size[index] = b ? b->length - offset : 0;
+   if (b && offset > b->length) {
+      MMD_REFUSE("mali-metal: buffer %u's offset %llu is past its length", index, (unsigned long long)offset);
+      return false;
+   }
+   const unsigned s = stage - 1;
+   e->buffer[s][index] = b;
+   e->bind[s][index] = (struct mm_buffer_binding){
+      .gpu = b ? b->bo.gpu + offset : 0,
+      .cpu = b && b->bo.cpu ? (const char *)b->bo.cpu + offset : NULL,
+      .size = b ? (uint32_t)(b->length - offset > UINT32_MAX ? UINT32_MAX : b->length - offset) : 0,
+   };
+   if (stage == 1) {
+      e->vb[index] = e->bind[0][index].gpu;
+      e->vb_size[index] = b ? b->length - offset : 0;
+   }
+   return true;
+}
+
+bool
+mmd_encoder_set_buffer_offset(NmbEncoder *e, uint32_t stage, uint64_t offset, uint32_t index)
+{
+   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS) {
+      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30)", index,
+                 stage);
+      return false;
+   }
+   NmbBuffer *b = e->buffer[stage - 1][index];
+   if (!b) {
+      MMD_REFUSE("mali-metal: an offset for buffer %u, which no setBuffer bound", index);
+      return false;
+   }
+   return mmd_encoder_set_buffer(e, stage, b, offset, index);
+}
+
+/* setVertexBytes: and setFragmentBytes: (Metal: up to 4 KiB), copied now as Metal does. */
+bool
+mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t length, uint32_t index)
+{
+   if ((stage != 1 && stage != 2) || index >= MM_MAX_BUFFERS || length > 4096 || (length && !bytes)) {
+      MMD_REFUSE("mali-metal: not supported: %zu bytes at buffer %u of stage %u (vertex and fragment, up to 4 KiB)",
+                 length, index, stage);
+      return false;
+   }
+   const unsigned s = stage - 1;
+   void *copy = realloc(e->bytes[s][index], length ? length : 1);
+   if (!copy) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return false;
+   }
+   memcpy(copy, bytes, length);
+   e->bytes[s][index] = copy;
+   e->buffer[s][index] = NULL;
+   e->bind[s][index] = (struct mm_buffer_binding){.cpu = copy, .size = (uint32_t)length};
+   if (stage == 1) {
+      e->vb[index] = 0; /* vertex data by setVertexBytes: is not a vertex buffer the attributes can read (yet) */
+      e->vb_size[index] = 0;
+   }
    return true;
 }
 
@@ -914,9 +1025,28 @@ mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
    return true;
 }
 
+/* setCullMode:, setFrontFacingWinding: and setTriangleFillMode:, translated at the draw by mali-metal/tables (culling
+ * applies to triangles only). Lines fill has no Bifrost v6 equivalent: refused. */
 bool
-mmd_render_draw(NmbEncoder *e, uint64_t primitive, uint32_t start, uint32_t count, uint32_t instances,
-                uint32_t base_instance)
+mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint64_t fill_mode)
+{
+   struct mmt_draw_state st;
+   if (cull_mode > UINT32_MAX || winding > UINT32_MAX || fill_mode > UINT32_MAX ||
+       !mmt_draw_state_translate((uint32_t)cull_mode, (uint32_t)winding, (uint32_t)fill_mode, true, &st) ||
+       st.fill_unsupported) {
+      MMD_REFUSE("mali-metal: not supported: cull mode %llu, winding %llu, fill mode %llu%s%s",
+                 (unsigned long long)cull_mode, (unsigned long long)winding, (unsigned long long)fill_mode,
+                 st.reason ? ": " : "", st.reason ? st.reason : "");
+      return false;
+   }
+   e->cull_mode = (uint32_t)cull_mode;
+   e->winding = (uint32_t)winding;
+   e->fill_mode = (uint32_t)fill_mode;
+   return true;
+}
+
+static bool
+mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_instance)
 {
    if (instances != 1 || base_instance != 0) {
       MMD_REFUSE("mali-metal: not supported: instanced draws (M0)");
@@ -926,25 +1056,64 @@ mmd_render_draw(NmbEncoder *e, uint64_t primitive, uint32_t start, uint32_t coun
       MMD_REFUSE("mali-metal: a draw without a render pipeline state");
       return false;
    }
-   struct mm_draw d = {
-      .pipeline = e->pipeline->p,
-      .primitive = (uint32_t)primitive,
-      .vertex_start = start,
-      .vertex_count = count,
-      .texture_count = 4,
-      .sampler_count = 4,
-   };
-   for (unsigned s = 0; s < e->pipeline->slots; s++) {
-      d.vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
-      d.vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
+   d->pipeline = e->pipeline->p;
+   d->texture_count = 4;
+   d->sampler_count = 4;
+   struct mmt_draw_state st;
+   const bool polygon = d->primitive == MM_PRIM_TRIANGLE || d->primitive == MM_PRIM_TRIANGLE_STRIP;
+   if (mmt_draw_state_translate(e->cull_mode, e->winding, e->fill_mode, polygon, &st)) {
+      d->cull_front = st.cull_front;
+      d->cull_back = st.cull_back;
+      d->front_ccw = st.front_face_ccw;
    }
-   while (d.texture_count && !e->textures[d.texture_count - 1])
-      d.texture_count--;
-   while (d.sampler_count && !e->samplers[d.sampler_count - 1])
-      d.sampler_count--;
-   memcpy(d.textures, e->textures, sizeof(d.textures));
-   memcpy(d.samplers, e->samplers, sizeof(d.samplers));
-   memcpy(d.viewport, e->viewport, sizeof(d.viewport));
-   memcpy(d.scissor, e->scissor, sizeof(d.scissor));
-   return mm_pass_draw(e->pass, &d);
+   memcpy(d->buffers, e->bind, sizeof(d->buffers));
+   for (unsigned s = 0; s < e->pipeline->slots; s++) {
+      d->vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
+      d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
+   }
+   while (d->texture_count && !e->textures[d->texture_count - 1])
+      d->texture_count--;
+   while (d->sampler_count && !e->samplers[d->sampler_count - 1])
+      d->sampler_count--;
+   memcpy(d->textures, e->textures, sizeof(d->textures));
+   memcpy(d->samplers, e->samplers, sizeof(d->samplers));
+   memcpy(d->viewport, e->viewport, sizeof(d->viewport));
+   memcpy(d->scissor, e->scissor, sizeof(d->scissor));
+   return mm_pass_draw(e->pass, d);
+}
+
+bool
+mmd_render_draw(NmbEncoder *e, uint64_t primitive, uint32_t start, uint32_t count, uint32_t instances,
+                uint32_t base_instance)
+{
+   struct mm_draw d = {.primitive = (uint32_t)primitive, .vertex_start = start, .vertex_count = count};
+   return mo_draw(e, &d, instances, base_instance);
+}
+
+/* index_type: MTLIndexTypeUInt16 (0) or UInt32 (1). The indices' range is read on the CPU (mm_pass_draw): the buffer
+ * must be mapped, as Metal's shared and managed buffers are. */
+bool
+mmd_render_draw_indexed(NmbEncoder *e, uint64_t primitive, uint32_t count, uint64_t index_type, NmbBuffer *indices,
+                        uint64_t offset, uint32_t instances, int32_t base_vertex, uint32_t base_instance)
+{
+   const uint32_t size = index_type == 0 ? 2 : index_type == 1 ? 4 : 0;
+   if (!size || !indices) {
+      MMD_REFUSE("mali-metal: an indexed draw with index type %llu and %s index buffer", (unsigned long long)index_type,
+                 indices ? "an" : "no");
+      return false;
+   }
+   if (offset % size || offset > indices->length || (uint64_t)count * size > indices->length - offset) {
+      MMD_REFUSE("mali-metal: %u indices at offset %llu do not fit the index buffer (%llu bytes)", count,
+                 (unsigned long long)offset, (unsigned long long)indices->length);
+      return false;
+   }
+   struct mm_draw d = {
+      .primitive = (uint32_t)primitive,
+      .vertex_count = count,
+      .index_size = size,
+      .index_gpu = indices->bo.gpu + offset,
+      .index_cpu = indices->bo.cpu ? (const char *)indices->bo.cpu + offset : NULL,
+      .base_vertex = base_vertex,
+   };
+   return mo_draw(e, &d, instances, base_instance);
 }

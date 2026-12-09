@@ -2527,8 +2527,17 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
          var->data.interpolation = INTERP_MODE_SMOOTH;
       var->data.centroid = md_key(node, "air.centroid") >= 0;
       var->data.sample = md_key(node, "air.sample") >= 0;
-      if (c->nir->info.stage == MESA_SHADER_FRAGMENT)
-         add_varying(c, name, slot, air_nir_components(t), node);
+      if (c->nir->info.stage == MESA_SHADER_FRAGMENT) {
+         /* The name a fragment input links by is the one after air.fragment_input (generated(...) or user(...)),
+          * the same string the vertex function's air.vertex_output carries -- not air.arg_name, which is only the
+          * parameter's name in the source and differs between the two functions as soon as they are written apart.
+          * Metal matches the two by it; the arg name stays the fallback for a module without one. */
+         int k = md_key(node, "air.fragment_input");
+         const char *link = k >= 0 ? md_str(node, k + 1) : NULL;
+         if (link && !strncmp(link, "air.", 4))
+            link = NULL;
+         add_varying(c, link ? link : name, slot, air_nir_components(t), node);
+      }
       nir_def *loaded = nir_load_var(&c->b, var);
       if (io_is_boolean(t))
          loaded = nir_ine_imm(&c->b, loaded, 0);   /* see io_is_boolean */
