@@ -835,6 +835,7 @@ mo_report_pass(unsigned i, const struct mmd_pass *rec, bool submitted, uint64_t 
               rt.write_enable, rt.writeback_format, rt.internal_format);
    mo_report_chain(rec->pass, "vertex/tiler", rec->vtc_jc);
    mo_report_chain(rec->pass, "fragment", rec->frag_jc);
+   mm_pass_dump(rec->pass, stderr);
 }
 
 /* Whether a job of the pass did not complete. Only where the GPU writes the headers: the fake GPU runs nothing. */
@@ -864,6 +865,10 @@ mo_complete(void *arg)
 
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
       uint64_t seqno = 0;
+      if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
+         mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
+         mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
+      }
       const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
       const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
       if (mm_verbose)

@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -254,6 +255,12 @@ struct mm_job_report {
 };
 unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
 const char *mm_exception_name(uint32_t status);
+/* N1d (--verbose): what the GPU left in the pass's descriptors -- FBD, fragment job, tiler context and heap, the first
+ * draws' positions -- as the CPU reads them after the wait. */
+void mm_pass_dump(const struct mm_pass *, FILE *f);
+/* N1d: WRITE_VALUE jobs (immediate 64) into a buffer of the driver's, into `import` (caller memory, 16 KiB aligned,
+ * when not NULL), and into the job buffer itself; prints what the CPU reads back. 0: every value arrived. */
+int mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f);
 /* Render target 0 as the framebuffer descriptor names it (after mm_pass_end). */
 struct mm_rt_report {
    uint64_t base;

@@ -410,6 +410,8 @@ test_clear(void)
    CHECK(mm_test_decode(x.f, frag, &text), "pandecode of the clear:\n%s", text);
    mm_test_dump("clear", text);
    CHECK(strstr(text, "Fragment Job") || strstr(text, "FRAGMENT"), "no fragment job decoded");
+   /* N1c: without clean tile writes the GPU writes back only the tiles a primitive touched -- a clear, none */
+   CHECK(strstr(text, "Clean Tile Write Enable: true"), "a clear without clean tile writes writes nothing back");
    free(text);
 
    /* Clear (r,g,b,a) = (.25,.5,.75,1): the tile buffer holds RGBA, R in the low byte, whatever the target's order
