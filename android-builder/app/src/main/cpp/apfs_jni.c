@@ -218,8 +218,23 @@ static int census_cb(void *ctx, const char *name, size_t name_len,
     if (apfs_inode_size(cs->vol, &ino, &size) != 0) {
         size = ino.size;
     }
-    fprintf(cs->out, "%s\t%u\t%06o\t%u\t%u\t%" PRIu64 "\n",
+    fprintf(cs->out, "%s\t%u\t%06o\t%u\t%u\t%" PRIu64,
         cs->path, d_type, ino.mode, ino.owner, ino.group, size);
+    if (d_type == APFS_DT_LNK) {
+        /* the manifest carries the target, as select-system's 7z listing did:
+           the manifest of the rebuilt system is written from it */
+        char target[MAX_PATH_BYTES];
+        size_t got = 0;
+        if (apfs_readlink(cs->vol, file_id, target, sizeof(target), &got) == 0 &&
+            got > 0 && got < sizeof(target) && strlen(target) == got &&
+            memchr(target, '\n', got) == NULL) {
+            fprintf(cs->out, "\t%s", target);
+        }
+        /* an unreadable target stays empty: the entry is kept in the manifest,
+           and extraction of that link will fail loudly instead of silently
+           pointing somewhere else */
+    }
+    fprintf(cs->out, "\n");
 
     if (d_type == APFS_DT_DIR) {
         size_t i;
