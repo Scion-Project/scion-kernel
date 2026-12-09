@@ -197,8 +197,8 @@
  *                      N frames (30 to 3000), as the Camera app's button would, and checks every frame's header against
  *                      the camera asked for: a frame of the other one after the ask, or of the wrong size, is counted
  *                      and said ("selfread: WRONG ...")
- *   cam_s9_cached=1    read() copies the frame through a second, cached mapping of the ring (see cam_cached below):
- *                      off by default
+ *   cam_s9_cached=N    read() copies the frame through a second, cached mapping of the ring (see cam_cached below);
+ *                      0 uses the uncached mapping instead (default 1)
  *   cam_rear=1         the camera of the run is the rear one, a Samsung S5K2L3 on CSIS0 (hakios.exynos_camera_rear.c,
  *                      which reads the cam_rear_* ones; rear_side() below): 2016 x 1512 RAW10 at 30 frames a second
  *   cam_switch=1       with 7: both cameras in one run, one streaming at a time, switched by the reader's SENSOR command.
@@ -1075,14 +1075,14 @@ static uint32_t cam_exp = 1000, cam_gain = 0x40, cam_pack12;
 static uint32_t cam_probe, cam_mmu_probe;      /* cam_s9_probe, cam_s9_mmu_probe: the risky reads, off by default */
 
 /*
- * cam_s9_cached=1: read() takes the frame through a second, cached mapping of the ring (hakios_physmap_cached()), read
+ * cam_s9_cached: read() takes the frame through a second, cached mapping of the ring (hakios_physmap_cached()), read
  * only, each frame's cache lines dropped (DC IVAC) before its lines are copied: what the WDMA wrote is fetched again
  * from memory, and nothing is ever written through this mapping, so no line of it is ever dirty. The write-combined
- * mapping stays the one everything else uses (the fill, the meter, the lens's measure, camshot). Without it a read
- * copies the frame out of the uncached mapping at about 60 MB a second: 102 ms for the rear camera's 6.1 MB (the phone,
- * 12 November), longer than the ring's four frames last.
+ * mapping stays the one everything else uses (the fill, the meter, the lens's measure, camshot). cam_s9_cached=0 uses
+ * that uncached mapping instead, which copied at about 60 MB a second: 102 ms for the rear camera's 6.1 MB (the phone,
+ * 12 November), longer than the ring's four frames last. Cached reads gave 450 of 450 frames at 29.6 a second.
  */
-static uint32_t cam_cached;
+static uint32_t cam_cached = 1;
 static vm_offset_t buffer_cached;
 
 /* the SysMMU found translating; never read unless cam_s9_mmu_probe=1 (else taken as off: pass-through) */
