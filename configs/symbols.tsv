@@ -154,6 +154,7 @@ CAM_S9_BAYER	arg	cam_s9_bayer	Cameras	k	hakios.exynos_camera.c,hakios.exynos_cam
 CAM_S9_CACHED	arg	cam_s9_cached	Cameras	k	hakios.exynos_camera.c	read() copies the frame through a second, cached mapping of the ring (see cam_cached below)
 CAM_S9_DGAIN	arg	cam_s9_dgain	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	the most digital gain the auto-exposure may use, 0x100 being 1x (default 0x400, at most 0x1000)
 CAM_S9_EXP	arg	cam_s9_exp	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	the first exposure of step 5's frame in lines of 26.3 us (default 1000, at most 1262)
+CAM_S9_FRONT_XFORM	arg	cam_s9_front_xform	Cameras	k	hakios.exynos_camera.c	
 CAM_S9_GAIN	arg	cam_s9_gain	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	the first analog gain of step 5's frame, 0x20 being 1x (default 0x40, at most 0x200)
 CAM_S9_IPCLK	arg	cam_s9_ipclk	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	
 CAM_S9_ISPDIV	arg	cam_s9_ispdiv	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	CLKCMU_ISPPRE_BUS (CSIS1's and its WDMA's clock) = SHARED1_DIV4, 466 MHz, / (D + 1); default
@@ -165,6 +166,7 @@ CAM_S9_REAR_EXP	arg	cam_s9_rear_exp	User space	k	hakios.exynos_camera_star2.c	th
 CAM_S9_REAR_ISPDIV	arg	cam_s9_rear_ispdiv	User space	k	hakios.exynos_camera_star2.c	the ISPPRE bus clock for the rear stream, 466 MHz / (D + 1); default 0, Android's rate
 CAM_S9_REAR_TP	arg	cam_s9_rear_tp	User space	k	hakios.exynos_camera_star2.c	the rear sensor's MIPI CCS test pattern (0x0600: 1 solid colour, 2 colour bars) for its picture
 CAM_S9_REAR_TURN	arg	cam_s9_rear_turn	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	the rear frames turned half round for user space (default 0: the sensor flips itself)
+CAM_S9_REAR_XFORM	arg	cam_s9_rear_xform	Cameras	k	hakios.exynos_camera.c	
 CAM_S9_SAT	arg	cam_s9_sat	Cameras	k	hakios.exynos_camera.c,hakios.exynos_camera_star2.c	camshot's colour saturation in per cent (default 140; 100: none; at most 300)
 CAM_S9_SELFREAD	arg	cam_s9_selfread	Cameras	k	hakios.exynos_camera.c	
 CAM_S9_SELFREAD_FOCUS	arg	cam_s9_selfread_focus	Cameras	k	hakios.exynos_camera.c	the reader also writes HAKIOS_CAMERA_FOCUS, as a capture device would (cam_af=4): after its
