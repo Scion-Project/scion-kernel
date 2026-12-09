@@ -72,16 +72,30 @@ now_us(void)
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
-/* Every imported buffer's lines out of the processors' caches (called with the lock held). */
+/* Imported buffers' lines out of the processors' caches (called with the lock held): every one (ranges NULL), or the
+ * part of each that the ranges cover. */
 static void
-drm_host_sync(struct mm_drm_gpu *g, const char *when)
+drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_range *ranges, unsigned n)
 {
    uint64_t bytes = 0;
    const uint64_t t0 = now_us();
    for (unsigned i = 0; i < g->nr_bos; i++) {
-      if (g->bos[i].host && g->bos[i].cpu) {
-         mm_cache_clean_invalidate(g->bos[i].cpu, g->bos[i].size);
-         bytes += g->bos[i].size;
+      const struct mm_drm_bo *bo = &g->bos[i];
+      if (!bo->host || !bo->cpu)
+         continue;
+      if (!ranges) {
+         mm_cache_clean_invalidate(bo->cpu, bo->size);
+         bytes += bo->size;
+         continue;
+      }
+      for (unsigned r = 0; r < n; r++) {
+         const uint64_t lo = ranges[r].gpu > bo->gpu ? ranges[r].gpu : bo->gpu;
+         const uint64_t hi_r = ranges[r].gpu + ranges[r].size, hi_b = bo->gpu + bo->size;
+         const uint64_t hi = hi_r < hi_b ? hi_r : hi_b;
+         if (lo < hi) {
+            mm_cache_clean_invalidate((const char *)bo->cpu + (lo - bo->gpu), hi - lo);
+            bytes += hi - lo;
+         }
       }
    }
    if (bytes) {
@@ -91,6 +105,23 @@ drm_host_sync(struct mm_drm_gpu *g, const char *when)
    if (mm_verbose && bytes)
       fprintf(stderr, "mali-metal: drm: %s: cleaned and invalidated %llu bytes of imported memory in %llu us\n", when,
               (unsigned long long)bytes, (unsigned long long)(now_us() - t0));
+}
+
+static void
+drm_host_sync(struct mm_drm_gpu *g, const char *when)
+{
+   if (!g->gpu.sync_by_caller)
+      drm_host_sync_ranges(g, when, NULL, 0);
+}
+
+/* ops->sync: the caller's ranges (a pass's), under the buffer list's lock */
+static void
+drm_sync(void *impl, const struct mm_range *ranges, unsigned n)
+{
+   struct mm_drm_gpu *g = impl;
+   pthread_mutex_lock(&g->lock);
+   drm_host_sync_ranges(g, ranges ? "a pass's ranges" : "every imported buffer", ranges, n);
+   pthread_mutex_unlock(&g->lock);
 }
 
 static bool
@@ -351,6 +382,7 @@ static const struct mm_gpu_ops drm_ops = {
    .bo_free = drm_bo_free,
    .submit = drm_submit,
    .wait = drm_wait,
+   .sync = drm_sync,
 };
 
 struct mm_gpu *

@@ -1567,6 +1567,12 @@ test_levels(void)
       free(text);
       /* the twin: the level-0 view's pass writes back elsewhere */
       CHECK(rt.writeback_buffer.base != bo.gpu, "level 2 is not level 0");
+      /* what the pass names for the cache maintenance of imported memory: the image, written */
+      const struct mm_range *ur;
+      bool all;
+      const unsigned nu = mm_pass_uses(pass, &ur, &all);
+      CHECK(nu == 1 && !all && ur[0].gpu == bo.gpu && ur[0].size == size && ur[0].written,
+            "level 2's pass uses the image, written (%u ranges)", nu);
       mm_pass_destroy(pass);
    }
 
@@ -1586,6 +1592,37 @@ test_levels(void)
       }
       CHECK(t.width == LW / 2 && t.height == LH / 2 && t.levels == 4 && first_ok,
             "levels 1..4's TEXTURE: %ux%u, %u levels, its first surface level 1's", t.width, t.height, t.levels);
+   }
+   /* a draw sampling the view of levels 1..4 into a level-2 pass: the image read and written, the vertex buffer read */
+   if (v14 && l2) {
+      struct mm_pipeline_desc pdesc = {
+         .vs = MM_VS_POS_UV,
+         .fs = MM_FS_TEXTURED,
+         .color_formats = {MM_FMT_BGRA8_UNORM},
+         .attribute_count = 2,
+         .attributes = {{29, 0, 0}, {29, 8, 0}},
+         .buffer_stride = {16},
+      };
+      struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+      struct mm_pass *p2 = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
+      struct mm_draw d = {
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+         .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+         .textures = {v14}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
+      };
+      CHECK(p2 && mm_pass_draw(p2, &d), "a draw of the view: %s", mm_last_error());
+      if (p2) {
+         const struct mm_range *ur;
+         bool all;
+         const unsigned nu = mm_pass_uses(p2, &ur, &all);
+         bool vbo_read = false;
+         for (unsigned i = 0; i < nu; i++)
+            vbo_read |= ur[i].gpu == x.vbo.gpu && ur[i].size == 64 && !ur[i].written;
+         CHECK(nu == 2 && ur[0].gpu == bo.gpu && ur[0].written && vbo_read,
+               "the draw's pass: the image (written, sampled once), the vertex buffer read (%u ranges)", nu);
+         mm_pass_destroy(p2);
+      }
+      mm_pipeline_destroy(pipe);
    }
    CHECK(!mm_image_new_view(img, 0, 4, 5), "a view past the levels refused");
    CHECK(!mm_image_new_view(img, 115 /* RGBA16Float: 8 bytes */, 0, 0), "a view as a format of another size refused");

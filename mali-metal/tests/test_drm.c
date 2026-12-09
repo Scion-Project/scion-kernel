@@ -347,6 +347,21 @@ test_failures(void)
          (unsigned long long)(st1.host_syncs - st0.host_syncs), (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
    CHECK(st1.submits - st0.submits == 1 && st1.waits - st0.waits == 1 && st1.last_submit_vtc == 0 && st1.last_wait == 0,
          "the submit and wait return values kept for mmtest --verbose");
+   /* M2: the caller syncs a pass's ranges (sync_by_caller): submit and wait sync nothing, ops->sync only the part of
+    * each import a range covers (here the second 16 KiB of the 32, and a range in no import). */
+   g->sync_by_caller = true;
+   mm_drm_gpu_stats(g, &st0);
+   CHECK(g->ops->submit(g->impl, bo.gpu, 0, &seqno) && g->ops->wait(g->impl, seqno, 1000000) == 0, "a submission");
+   const struct mm_range part[2] = {{.gpu = hb.gpu + 16384, .size = 65536, .written = true}, {.gpu = bo.gpu, .size = 64}};
+   g->ops->sync(g->impl, part, 2);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == 16384,
+         "synced by the caller: only the range's part of the import (%llu, %llu bytes)",
+         (unsigned long long)(st1.host_syncs - st0.host_syncs), (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+   g->ops->sync(g->impl, NULL, 0);
+   mm_drm_gpu_stats(g, &st0);
+   CHECK(st0.host_sync_bytes - st1.host_sync_bytes == 32768, "synced by the caller, every import: all of it");
+   g->sync_by_caller = false;
    g->ops->bo_free(g->impl, &hb);
    free(host);
    K.fail_submit = true;

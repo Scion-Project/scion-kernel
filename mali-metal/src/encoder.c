@@ -791,6 +791,41 @@ mm_pipeline_fs_size(const struct mm_pipeline *p)
 
 /* ---- the render pass ------------------------------------------------------------------------------------------- */
 
+/* A range the pass reads or writes, once (a second use of the same range only adds a write). */
+static void
+mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
+{
+   if (!gpu || !size)
+      return;
+   for (unsigned i = 0; i < pass->nr_uses; i++) {
+      if (pass->uses[i].gpu == gpu && pass->uses[i].size == size) {
+         pass->uses[i].written |= written;
+         return;
+      }
+   }
+   if (pass->nr_uses == MM_PASS_MAX_USES) {
+      pass->uses_all = true;
+      return;
+   }
+   pass->uses[pass->nr_uses++] = (struct mm_range){.gpu = gpu, .size = size, .written = written};
+}
+
+/* The whole of an image's memory (every level; a view's image is its texture's). */
+static void
+mm_pass_use_image(struct mm_pass *pass, const struct mm_image *img, bool written)
+{
+   if (img && !img->memoryless)
+      mm_pass_use(pass, img->plane.base, img->plane.layout.data_size_B, written);
+}
+
+unsigned
+mm_pass_uses(const struct mm_pass *pass, const struct mm_range **ranges, bool *all)
+{
+   *ranges = pass->uses;
+   *all = pass->uses_all;
+   return pass->nr_uses;
+}
+
 struct mm_pass *
 mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
 {
@@ -879,6 +914,8 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       /* a memoryless target, or a don't-care store: nothing is written back (the tile buffer only) */
       if (c->store == MM_STORE_STORE)
          pass->store.rts[rt] = pan_fb_store_iview(&c->image->view);
+      if (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)
+         mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE);
    }
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
 
@@ -1337,6 +1374,22 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       pass->dbg_tiler_job[pass->dbg_draws - 1] = tiler.gpu;
    }
    pass->jobs += 2;
+   /* What the draw reads (its textures, vertex buffers and buffers bound by address) and what its shaders may write
+    * (a buffer, where a stage writes global memory), for the caller's cache maintenance of imported memory. The
+    * copies the pass made (setBytes:, setVertexBytes:) are the pass's own memory. */
+   for (unsigned i = 0; i < d->texture_count; i++)
+      mm_pass_use_image(pass, d->textures[i], false);
+   if (d->index_size)
+      mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false);
+   for (unsigned b = 0; b < p->attribute_buffer_count; b++)
+      if (!d->vertex_bytes[b])
+         mm_pass_use(pass, d->vertex_buffers[b], d->vertex_buffer_size[b], false);
+   for (unsigned s = 0; s < 2; s++) {
+      const bool writes = s ? p->fs.info.writes_global : p->vs.info.writes_global;
+      for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
+         if (d->buffers[s][i].size)
+            mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size, writes);
+   }
    pass->draws++;
    return true;
 }
@@ -1704,8 +1757,11 @@ mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f)
    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 
    uint64_t seqno = 0;
+   const bool caller_synced = gpu->sync_by_caller;
+   gpu->sync_by_caller = false; /* the probe's submit and wait sync every imported buffer, as M1's did */
    const bool submitted = gpu->ops->submit(gpu->impl, jc.first_job, 0, &seqno);
    const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, 1000000000ull) : -1;
+   gpu->sync_by_caller = caller_synced;
    fprintf(f, "mali-metal: probe: a chain of %u WRITE_VALUE jobs at 0x%llx (job slot 1): submit %s, wait -> %d\n", n,
            (unsigned long long)jc.first_job, submitted ? "ok" : mm_last_error(), waited);
    int wrong = submitted && waited == 0 ? 0 : 1;

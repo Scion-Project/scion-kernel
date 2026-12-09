@@ -237,6 +237,8 @@ mmd_device_open(const char *loader, const char *cache)
       return NULL;
    }
    mm_device_set_cache(d->dev, cache);
+   /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
+   d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
 }
 
@@ -1052,6 +1054,36 @@ mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *cont
    return true;
 }
 
+/* Imported memory (IOSurfaces, no-copy buffers: cacheable pages the Mali does not snoop) around one pass: before the
+ * submit every range it uses is cleaned (what the processors wrote reaches memory) and invalidated; after the wait the
+ * ranges it wrote are invalidated (the processors read what the GPU wrote, not lines they held). DC CIVAC from EL0 runs
+ * at about 10 GB/s on iOS 27 (N1e: 128 KiB in 13 us), so a full-screen target costs about half a millisecond a side. */
+static void
+mo_sync(struct mm_gpu *gpu, const struct mm_pass *pass, bool after)
+{
+   if (!gpu->sync_by_caller || !gpu->ops->sync)
+      return;
+   const struct mm_range *ranges;
+   bool all;
+   const unsigned n = mm_pass_uses(pass, &ranges, &all);
+   if (all) {
+      gpu->ops->sync(gpu->impl, NULL, 0);
+      return;
+   }
+   if (!after) {
+      if (n)
+         gpu->ops->sync(gpu->impl, ranges, n);
+      return;
+   }
+   struct mm_range written[MM_PASS_MAX_USES];
+   unsigned w = 0;
+   for (unsigned i = 0; i < n; i++)
+      if (ranges[i].written)
+         written[w++] = ranges[i];
+   if (w)
+      gpu->ops->sync(gpu->impl, written, w);
+}
+
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
  * job-done events). It submits the passes in order, waits for each, then runs the handlers. */
 /* What the GPU left in a pass's job headers (MM_VERBOSE=1, mmtest --verbose): the phone's first runs said nothing. */
@@ -1162,8 +1194,11 @@ mo_complete(void *arg)
          mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
          mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
       }
+      mo_sync(gpu, cb->passes[i].pass, false);
       const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
       const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
+      if (waited == 0)
+         mo_sync(gpu, cb->passes[i].pass, true);
       if (mm_verbose)
          mo_report_pass(i, &cb->passes[i], submitted, seqno, waited);
       if (!submitted || waited != 0) {

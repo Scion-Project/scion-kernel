@@ -41,6 +41,13 @@ struct mm_bo {
 
 /* The GPU underneath: on the host, the fake GPU (src/fake_gpu.c); on the phone (M1), starbite-drm's panfrost
  * requests (DRM_PANFROST_CREATE_BO / MMAP_BO / SUBMIT / WAIT_BO). */
+/* A range of GPU memory a pass uses: read (a texture, a vertex or constant buffer, a loaded target) or written (a
+ * stored target, a buffer a shader writes). */
+struct mm_range {
+   uint64_t gpu, size;
+   bool written;
+};
+
 struct mm_gpu_ops {
    bool (*bo_new)(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out);
    /* Maps caller-owned, page-aligned memory for the GPU (the IOSurface path); NULL where the backend cannot. */
@@ -50,11 +57,18 @@ struct mm_gpu_ops {
    bool (*submit)(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno);
    /* 0 done, 1 timed out, -1 failed (fault). */
    int (*wait)(void *impl, uint64_t seqno, uint64_t timeout_ns);
+   /* The caller's own memory (bo_import) kept coherent by hand, the Mali not snooping the processors' caches: the
+    * imported lines of these GPU ranges cleaned and invalidated (DC CIVAC) -- before a submission, the ranges it uses;
+    * after its wait, the ones it wrote. ranges NULL: every imported buffer. NULL where the backend needs none. */
+   void (*sync)(void *impl, const struct mm_range *ranges, unsigned n);
 };
 
 struct mm_gpu {
    const struct mm_gpu_ops *ops;
    void *impl;
+   /* true: the caller syncs imported memory per submission (ops->sync with the pass's ranges, mm_pass_uses); false:
+    * submit and wait sync every imported buffer themselves (the probe, M1's way) */
+   bool sync_by_caller;
    uint64_t gpu_id;
    uint32_t tiler_features;
 };
@@ -280,6 +294,10 @@ struct mm_pass_stats {
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* The memory the pass reads and writes (its targets, the textures and buffers its draws name), for the caller's cache
+ * maintenance of imported memory; *all when there were more ranges than the list holds (then sync everything). */
+#define MM_PASS_MAX_USES 128
+unsigned mm_pass_uses(const struct mm_pass *, const struct mm_range **ranges, bool *all);
 /* After the GPU ran a pass: each job of a chain as the GPU left its header (exception status 0x01 = done, 0 = never
  * run; a fault's code otherwise), walked from the chain's first job through the pass's own descriptors. */
 struct mm_job_report {
