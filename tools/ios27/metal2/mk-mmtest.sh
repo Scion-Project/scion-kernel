@@ -70,7 +70,8 @@ compile() {
 TARGETS=${TARGETS:-mmtest}
 objs=""
 for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.c" "$MM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
-	"$MM/tables/src/mmt_raster.c" "$MM/tables/src/mmt_blend.c" "$MM/tables/src/mmt_format.c"; do
+	"$MM/tables/src/mmt_raster.c" "$MM/tables/src/mmt_blend.c" "$MM/tables/src/mmt_format.c" \
+	"$MM/tables/src/mmt_sampler.c" "$MM/tables/src/mmt_depth.c" "$MM/tables/src/mmt_pass.c"; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
 done
