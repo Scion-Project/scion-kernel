@@ -8,11 +8,14 @@ unsigned mm_test_failures, mm_test_checks;
 int
 main(void)
 {
+   mm_test_scratch();
    mm_test_encoder();
    mm_test_objects();
    mm_test_drm();
    mm_test_replay();
    mm_test_m3();
+   mm_test_compute();
+   mm_test_n5();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

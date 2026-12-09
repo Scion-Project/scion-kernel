@@ -416,6 +416,20 @@ mm_drm_gpu_open(void)
       .gpu_id = (prod << 16) | (rev & 0xffff),
       .tiler_features = (uint32_t)tiler,
    };
+   /* What workgroup local storage is sized by (panfrost_kmod.c's queries). Optional: a kernel that does not answer
+    * leaves 0 and the encoder's Bifrost maxima, which over-allocate and never under-allocate. */
+   struct drm_panfrost_get_param p = {.param = DRM_PANFROST_PARAM_SHADER_PRESENT};
+   if (!drmIoctl(g->fd, DRM_IOCTL_PANFROST_GET_PARAM, &p))
+      g->gpu.shader_present = p.value;
+   p = (struct drm_panfrost_get_param){.param = DRM_PANFROST_PARAM_MAX_THREADS};
+   if (!drmIoctl(g->fd, DRM_IOCTL_PANFROST_GET_PARAM, &p))
+      g->gpu.max_threads_per_core = (uint32_t)p.value;
+   p = (struct drm_panfrost_get_param){.param = DRM_PANFROST_PARAM_THREAD_MAX_WORKGROUP_SZ};
+   if (!drmIoctl(g->fd, DRM_IOCTL_PANFROST_GET_PARAM, &p))
+      g->gpu.max_threads_per_wg = (uint32_t)p.value;
+   p = (struct drm_panfrost_get_param){.param = DRM_PANFROST_PARAM_THREAD_FEATURES};
+   if (!drmIoctl(g->fd, DRM_IOCTL_PANFROST_GET_PARAM, &p))
+      g->gpu.max_tasks_per_core = (uint32_t)(p.value >> 24);
    return &g->gpu;
 }
 

@@ -25,6 +25,7 @@
 #include "mm_private.h"
 #include "mmt_tables.h"
 
+#include "compiler/glsl_types.h"
 #include "drm-uapi/drm_fourcc.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_earlyzs.h"
@@ -172,6 +173,12 @@ mm_device_new(struct mm_gpu *gpu)
       free(dev);
       return NULL;
    }
+   /* Mesa's GLSL type cache, for as long as the device can compile: Bifrost's own passes build GLSL types
+    * (nir_lower_scratch_to_var in bifrost_postprocess_nir makes array types for a shader's private arrays), and without
+    * the cache that is a NULL dereference -- N5's backboardd, SIGSEGV at 4 in linear_zalloc_child. PanVK holds it from
+    * vk_instance; this is the same reference count, so metal2vulkan in the same process shares it. */
+   glsl_type_singleton_init_or_ref();
+   dev->glsl_types = true;
    /* As pan_query_tiler_features(): bits 8..11 of TILER_FEATURES are the hierarchy's maximum levels. */
    dev->tiler_max_levels = (gpu->tiler_features >> 8) & 0xf;
    mm_pool_init(&dev->state, gpu, 64 * 1024, false, "mm-state");
@@ -202,6 +209,8 @@ mm_device_destroy(struct mm_device *dev)
       return;
    mm_pool_finish(&dev->state);
    mm_pool_finish(&dev->code);
+   if (dev->glsl_types)
+      glsl_type_singleton_decref();
    if (dev->tiler_heap.size)
       dev->gpu->ops->bo_free(dev->gpu->impl, &dev->tiler_heap);
    if (dev->sample_positions.size)
@@ -233,13 +242,14 @@ mm_image_format(uint64_t mtl_format)
  * of 0 is Mesa's own layout of the levels (pan_image_layout_init, no constraints: each level's rows aligned as the
  * format needs, each level at a 64-byte boundary after the one before), the textures of levels the driver allocates. */
 static bool
-mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format, uint32_t width,
-                uint32_t height, unsigned levels, uint32_t row_pitch)
+mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format,
+                enum mali_texture_dimension dim, uint32_t width, uint32_t height, unsigned levels, uint32_t row_pitch)
 {
    const unsigned bpp = util_format_get_blocksize(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
    const unsigned max_levels = util_logbase2(MAX2(width, height)) + 1;
    if (width == 0 || height == 0 || width > 8192 || height > 8192 || levels == 0 || levels > max_levels ||
+       (dim == MALI_TEXTURE_DIMENSION_1D && height != 1) ||
        (row_pitch && (levels > 1 || row_pitch < width * bpp || row_pitch % row_align != 0 || row_pitch % bpp != 0))) {
       mm_set_error("mali-metal: a %ux%u linear image of %u levels, %u bytes a row, is not one the GPU takes", width,
                    height, levels, row_pitch);
@@ -252,7 +262,7 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
             .format = format,
             .extent_px = {.width = width, .height = height, .depth = 1},
             .nr_samples = 1,
-            .dim = MALI_TEXTURE_DIMENSION_2D,
+            .dim = dim,
             .nr_slices = levels,
             .array_size = 1,
          },
@@ -283,7 +293,8 @@ mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned lev
    const enum pipe_format format = mm_image_format(mtl_format);
    struct pan_image image;
    struct pan_image_plane plane;
-   if (format == PIPE_FORMAT_NONE || !mm_image_layout(&image, &plane, format, width, height, levels, 0))
+   if (format == PIPE_FORMAT_NONE ||
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, levels, 0))
       return 0;
    return plane.layout.data_size_B;
 }
@@ -302,10 +313,13 @@ mm_image_emit(struct mm_image *img)
    return true;
 }
 
+/* dim: 2D, or 1D (MTLTextureType1D: a row, height 1) as PanVK makes a VK_IMAGE_TYPE_1D image and its 1D view -- a 1D
+ * descriptor for the shader's 1D sample (one coordinate), the same linear layout as a 2D image one row high. */
 struct mm_image *
-mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels,
-                    uint64_t gpu_base, uint32_t row_pitch)
+mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
+                 unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
 {
+   const enum mali_texture_dimension dim = one_d ? MALI_TEXTURE_DIMENSION_1D : MALI_TEXTURE_DIMENSION_2D;
    const enum pipe_format format = mm_image_format(mtl_format);
    if (format == PIPE_FORMAT_NONE)
       return NULL;
@@ -318,7 +332,7 @@ mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, 
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
-   if (!mm_image_layout(&img->image, &img->plane, format, width, height, levels, row_pitch)) {
+   if (!mm_image_layout(&img->image, &img->plane, format, dim, width, height, levels, row_pitch)) {
       free(img);
       return NULL;
    }
@@ -327,7 +341,7 @@ mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, 
    img->plane.base = gpu_base;
    img->view = (struct pan_image_view){
       .format = format,
-      .dim = MALI_TEXTURE_DIMENSION_2D,
+      .dim = dim,
       .first_level = 0,
       .last_level = levels - 1,
       .first_layer_or_z_slice = 0,
@@ -341,6 +355,19 @@ mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, 
       return NULL;
    }
    return img;
+}
+
+struct mm_image *
+mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels,
+                    uint64_t gpu_base, uint32_t row_pitch)
+{
+   return mm_image_new_dim(dev, mtl_format, false, width, height, levels, gpu_base, row_pitch);
+}
+
+bool
+mm_image_is_1d(const struct mm_image *img)
+{
+   return img->view.dim == MALI_TEXTURE_DIMENSION_1D;
 }
 
 struct mm_image *
@@ -743,7 +770,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       }
    }
 
-   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, NULL, NULL, &p->vs_layout, NULL, &p->vs)
+   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, desc->fs_air, NULL, &p->vs_layout, NULL, &p->vs)
                       : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
       goto fail;
    if (desc->fs_air && !desc->vs_air) {
@@ -1181,6 +1208,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       if (stage == 0) {
          const float sysvals[8] = {vw / 2, -vh / 2, zf - zn, 0, vx + vw / 2, vy + vh / 2, zn, 0};
          memcpy(w, sysvals, MIN2(sizeof(sysvals), words * 4));
+         if (words > 3)
+            w[3] = first; /* raw vertex offset: Metal's vertexStart, or the lowest index plus baseVertex, as PanVK */
+         if (words > 7)
+            w[7] = 0; /* base instance: one instance from 0 (mo_draw refuses others) */
       }
       pan_fau_foreach_imm(&info->fau, i)
          w[i] = info->fau.words[i].constant;
@@ -1425,6 +1456,11 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
       return false;
    }
    pass->ended = true;
+   if (pass->compute) { /* dispatches only: their chain, and no fragment job */
+      *vtc_jc = pass->vtc_jc.first_job;
+      *frag_jc = 0;
+      return true;
+   }
 
    /* The framebuffer descriptor and its render target, by Mesa's own emitter (as panvk_vX_cmd_buffer.c). */
    const unsigned fbd_size = ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) +
@@ -1470,6 +1506,316 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 
    *vtc_jc = pass->vtc_jc.first_job;
    *frag_jc = frag.first_job;
+   return true;
+}
+
+/* ---- compute (M3) ----------------------------------------------------------------------------------------- */
+
+struct mm_kernel *
+mm_kernel_new(struct mm_device *dev, const struct mm_air_function *fn)
+{
+   struct mm_kernel *k = calloc(1, sizeof(*k));
+   if (!k) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   if (!mm_compile_air_kernel(dev, fn, k)) {
+      free(k);
+      return NULL;
+   }
+   return k;
+}
+
+void
+mm_kernel_destroy(struct mm_kernel *k)
+{
+   free(k); /* its code and state stay in the device's pools, as a pipeline's */
+}
+
+void
+mm_kernel_get_props(const struct mm_kernel *k, struct mm_kernel_props *out)
+{
+   uint32_t constant = k->cs.info.ubo_mask & ~BITFIELD_BIT(k->table_ubo);
+   if (k->cs.const_ubo >= 0)
+      constant &= ~BITFIELD_BIT(k->cs.const_ubo);
+   *out = (struct mm_kernel_props){
+      .static_threadgroup_bytes = k->static_wls,
+      .threadgroup_arg = k->tg_arg,
+      .threadgroup_arg_base = k->tg_arg_base,
+      .device_buffers = k->device_buffers,
+      .constant_buffers = constant,
+      .textures = k->cs.info.texture_count,
+      .samplers = k->cs.info.sampler_count,
+      .work_registers = k->cs.info.work_reg_count,
+      .scratch_bytes = k->cs.info.tls_size,
+   };
+}
+
+struct mm_pass *
+mm_compute_begin(struct mm_device *dev)
+{
+   struct mm_pass *pass = calloc(1, sizeof(*pass));
+   if (!pass) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   pass->dev = dev;
+   pass->compute = true;
+   mm_pool_init(&pass->pool, dev->gpu, 64 * 1024, false, "mm-compute");
+   return pass;
+}
+
+/* What a G72's shader cores are, where the kernel did not say (mm_gpu): the most a Bifrost v6 part has -- 32 core
+ * ids, 384 threads a core (panfrost_kmod.c's v6 default) -- which can only over-allocate local storage. */
+static struct pan_kmod_dev_props
+mm_wls_props(const struct mm_gpu *gpu)
+{
+   struct pan_kmod_dev_props p = {
+      .gpu_id = gpu->gpu_id,
+      .shader_present = gpu->shader_present ? gpu->shader_present : 0xffffffffull,
+      .max_threads_per_core = gpu->max_threads_per_core ? gpu->max_threads_per_core : 384,
+      .max_tasks_per_core = MAX2(gpu->max_tasks_per_core, 1),
+   };
+   p.max_threads_per_wg = gpu->max_threads_per_wg ? gpu->max_threads_per_wg : p.max_threads_per_core;
+   return p;
+}
+
+bool
+mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
+{
+   const struct mm_kernel *k = d->kernel;
+   if (!pass->compute || pass->ended) {
+      mm_set_error("mali-metal: a dispatch %s", pass->ended ? "after the pass ended" : "in a render pass");
+      return false;
+   }
+   if (!k) {
+      mm_set_error("mali-metal: a dispatch without a compute pipeline state");
+      return false;
+   }
+   const uint32_t *g = d->groups, *l = d->group_size;
+   if (!l[0] || !l[1] || !l[2] || (uint64_t)l[0] * l[1] * l[2] > MM_DISPATCH_MAX_THREADS) {
+      mm_set_error("mali-metal: a threadgroup of %ux%ux%u threads (1 to %u)", l[0], l[1], l[2],
+                   MM_DISPATCH_MAX_THREADS);
+      return false;
+   }
+   if (!g[0] || !g[1] || !g[2])
+      return true; /* an empty grid: Metal runs nothing */
+   /* INVOCATION packs the six counts minus one into 32 bits, each in ceil(log2) of them (pan_pack_work_groups_compute) */
+   unsigned bits = 0;
+   for (unsigned i = 0; i < 3; i++)
+      bits += util_logbase2_ceil(l[i]) + util_logbase2_ceil(g[i]);
+   if (bits > 32) {
+      mm_set_error("mali-metal: not supported: a grid of %ux%ux%u threadgroups of %ux%ux%u (more than the job's "
+                   "32 bits of invocation)", g[0], g[1], g[2], l[0], l[1], l[2]);
+      return false;
+   }
+   const struct pan_shader_info *info = &k->cs.info;
+   if (d->texture_count < info->texture_count || d->sampler_count < info->sampler_count) {
+      mm_set_error("mali-metal: the kernel samples %u textures with %u samplers; the dispatch binds %u and %u",
+                   info->texture_count, info->sampler_count, d->texture_count, d->sampler_count);
+      return false;
+   }
+   const uint32_t wls = k->static_wls + (k->tg_arg ? d->threadgroup_length : 0);
+   if (wls > MM_DISPATCH_MAX_WLS) {
+      mm_set_error("mali-metal: %u bytes of threadgroup memory (at most %u)", wls, MM_DISPATCH_MAX_WLS);
+      return false;
+   }
+   struct pan_pool *pool = &pass->pool.base;
+
+   /* The driver's table (MM_KT_*). */
+   struct pan_ptr table = pan_pool_alloc_aligned(pool, MM_KT_BYTES, 16);
+   if (!table.cpu)
+      return false;
+   memset(table.cpu, 0, MM_KT_BYTES);
+   uint32_t *tw = table.cpu;
+   memcpy(tw + MM_KT_GROUP_SIZE / 4, l, 12);
+   memcpy(tw + MM_KT_GROUPS / 4, g, 12);
+   u_foreach_bit(i, k->device_buffers) {
+      const struct mm_buffer_binding *b = &d->buffers[i];
+      uint64_t addr = b->gpu;
+      if (!b->size) {
+         mm_set_error("mali-metal: the kernel uses device buffer %u, which the dispatch does not bind", i);
+         return false;
+      }
+      if (!addr) { /* setBytes: the bytes, copied into the pass; the kernel's writes to them go nowhere, as Metal's */
+         struct pan_ptr c = pan_pool_alloc_aligned(pool, ALIGN_POT(b->size, 16), 16);
+         if (!c.cpu)
+            return false;
+         memset(c.cpu, 0, ALIGN_POT(b->size, 16));
+         memcpy(c.cpu, b->cpu, b->size);
+         addr = c.gpu;
+      }
+      const uint32_t entry[4] = {(uint32_t)addr, (uint32_t)(addr >> 32), b->size, 0};
+      memcpy(tw + (MM_KT_BUFFERS + 16 * i) / 4, entry, sizeof(entry));
+   }
+
+   /* Textures and samplers, as a draw's. */
+   uint64_t textures = 0, samplers = 0;
+   if (info->texture_count) {
+      struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->texture_count, TEXTURE);
+      if (!t.cpu)
+         return false;
+      for (unsigned i = 0; i < info->texture_count; i++) {
+         if (!d->textures[i] || d->textures[i]->memoryless) {
+            mm_set_error("mali-metal: kernel texture %u is %s", i, d->textures[i] ? "memoryless" : "not bound");
+            return false;
+         }
+         memcpy((char *)t.cpu + i * pan_size(TEXTURE), &d->textures[i]->texture, pan_size(TEXTURE));
+      }
+      textures = t.gpu;
+   }
+   if (info->sampler_count) {
+      struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->sampler_count, SAMPLER);
+      if (!t.cpu)
+         return false;
+      for (unsigned i = 0; i < info->sampler_count; i++) {
+         if (!d->samplers[i]) {
+            mm_set_error("mali-metal: kernel sampler %u is not bound", i);
+            return false;
+         }
+         memcpy((char *)t.cpu + i * pan_size(SAMPLER), &d->samplers[i]->packed, pan_size(SAMPLER));
+      }
+      samplers = t.gpu;
+   }
+
+   /* Uniform buffers: the kernel's constant buffers by Metal index, its constant data, the driver's table. */
+   uint64_t ubos = 0;
+   if (info->ubo_count) {
+      struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->ubo_count, UNIFORM_BUFFER);
+      struct pan_ptr z = pan_pool_alloc_aligned(pool, 16, 16);
+      if (!t.cpu || !z.cpu)
+         return false;
+      memset(z.cpu, 0, 16);
+      struct mali_uniform_buffer_packed *u = t.cpu;
+      for (unsigned i = 0; i < info->ubo_count; i++) {
+         uint64_t addr = z.gpu;
+         uint32_t size = 16;
+         if ((int)i == k->table_ubo) {
+            addr = table.gpu;
+            size = MM_KT_BYTES;
+         } else if ((int)i == k->cs.const_ubo) {
+            addr = k->cs.const_data;
+            size = k->cs.const_size;
+         } else if (info->ubo_mask & BITFIELD_BIT(i)) {
+            const struct mm_buffer_binding *b = i < MM_MAX_BUFFERS ? &d->buffers[i] : NULL;
+            if (!b || !b->size) {
+               mm_set_error("mali-metal: the kernel reads constant buffer %u, which the dispatch does not bind", i);
+               return false;
+            }
+            size = MIN2(b->size, 16u << 12);
+            addr = b->gpu;
+            if (!addr || (addr & 15)) {
+               if (!b->cpu) {
+                  mm_set_error("mali-metal: not supported: constant buffer %u at an address off 16 bytes, not "
+                               "mapped", i);
+                  return false;
+               }
+               struct pan_ptr c = pan_pool_alloc_aligned(pool, ALIGN_POT(size, 16), 16);
+               if (!c.cpu)
+                  return false;
+               memset(c.cpu, 0, ALIGN_POT(size, 16));
+               memcpy(c.cpu, b->cpu, size);
+               addr = c.gpu;
+            }
+         }
+         pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
+            cfg.entries = DIV_ROUND_UP(size, 16);
+            cfg.pointer = addr;
+         }
+      }
+      ubos = t.gpu;
+   }
+
+   /* Push uniforms: what the compiler promoted to immediates. */
+   uint64_t push = 0;
+   if (info->fau.count) {
+      const unsigned words = ALIGN_POT(info->fau.count, 2);
+      struct pan_ptr t = pan_pool_alloc_aligned(pool, words * 4, 16);
+      if (!t.cpu)
+         return false;
+      uint32_t *w = t.cpu;
+      memset(w, 0, words * 4);
+      pan_fau_foreach_imm(&info->fau, i)
+         w[i] = info->fau.words[i].constant;
+      push = t.gpu;
+   }
+
+   /* Thread storage, as panvk_per_arch(cmd_dispatch_prepare_tls) and cmd_close_batch: scratch for spills, and the
+    * workgroup local storage (Metal's threadgroup memory) of as many workgroups as the cores run at once. One
+    * descriptor a dispatch: PanVK gives each dispatch a batch of its own for this. */
+   const struct pan_kmod_dev_props props = mm_wls_props(pass->dev->gpu);
+   const unsigned core_id_range = pan_query_core_id_range(&props);
+   struct pan_tls_info tls = {0};
+   struct mm_dispatch_report rep = {0};
+   struct pan_ptr tsd = pan_pool_alloc_desc(pool, LOCAL_STORAGE);
+   struct pan_ptr job = pan_pool_alloc_desc(pool, COMPUTE_JOB);
+   if (!tsd.cpu || !job.cpu)
+      return false;
+   if (info->tls_size) {
+      tls.tls.size = info->tls_size;
+      const unsigned size =
+         pan_get_total_stack_size(info->tls_size, pan_query_thread_tls_alloc(&props), core_id_range);
+      struct pan_ptr scratch = pan_pool_alloc_aligned(pool, size, 4096);
+      if (!scratch.cpu)
+         return false;
+      tls.tls.ptr = rep.scratch = scratch.gpu;
+   }
+   if (wls) {
+      const struct pan_compute_dim local = {l[0], l[1], l[2]}, dim = {g[0], g[1], g[2]};
+      tls.wls.size = wls;
+      tls.wls.instances = pan_calc_wls_instances(&local, &props, &dim);
+      const unsigned total = pan_calc_total_wls_size(wls, tls.wls.instances, core_id_range);
+      struct pan_ptr mem = pan_pool_alloc_aligned(pool, total, 4096);
+      if (!mem.cpu)
+         return false;
+      tls.wls.ptr = rep.wls = mem.gpu;
+      rep.wls_size = wls;
+      rep.wls_instances = tls.wls.instances;
+      rep.wls_total = total;
+   }
+   GENX(pan_emit_tls)(&tls, tsd.cpu);
+
+   /* panvk_per_arch(cmd_dispatch), direct. */
+   pan_pack_work_groups_compute(pan_section_ptr(job.cpu, COMPUTE_JOB, INVOCATION), g[0], g[1], g[2], l[0], l[1], l[2],
+                                false, false);
+   pan_section_pack(job.cpu, COMPUTE_JOB, PARAMETERS, cfg) {
+      cfg.job_task_split =
+         util_logbase2_ceil(l[0] + 1) + util_logbase2_ceil(l[1] + 1) + util_logbase2_ceil(l[2] + 1);
+   }
+   pan_section_pack(job.cpu, COMPUTE_JOB, DRAW, cfg) {
+      cfg.state = k->rsd;
+      cfg.thread_storage = tsd.gpu;
+      cfg.uniform_buffers = ubos;
+      cfg.push_uniforms = push;
+      cfg.textures = textures;
+      cfg.samplers = samplers;
+   }
+   /* Metal's serial dispatch: each job waits for every one before it (the job barrier). */
+   pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_COMPUTE, true, false, 0, 0, &job, false);
+   pass->jobs++;
+   rep.job = job.gpu;
+   rep.thread_storage = tsd.gpu;
+   rep.table = table.gpu;
+   if (pass->dispatches < ARRAY_SIZE(pass->dbg_dispatch))
+      pass->dbg_dispatch[pass->dispatches] = rep;
+   pass->dispatches++;
+
+   /* What it reads and may write, for the cache maintenance of imported memory. */
+   for (unsigned i = 0; i < info->texture_count; i++)
+      mm_pass_use_image(pass, d->textures[i], false);
+   for (unsigned i = 0; i < MM_MAX_BUFFERS; i++) {
+      if (d->buffers[i].size && d->buffers[i].gpu)
+         mm_pass_use(pass, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1);
+   }
+   return true;
+}
+
+bool
+mm_pass_dispatch_report(const struct mm_pass *pass, unsigned dispatch, struct mm_dispatch_report *out)
+{
+   if (!pass->compute || dispatch >= MIN2(pass->dispatches, ARRAY_SIZE(pass->dbg_dispatch)))
+      return false;
+   *out = pass->dbg_dispatch[dispatch];
    return true;
 }
 
@@ -1633,6 +1979,20 @@ mm_dump_polygon_list(const struct mm_pass *pass, FILE *f)
 void
 mm_pass_dump(const struct mm_pass *pass, FILE *f)
 {
+   if (pass->compute) {
+      for (unsigned d = 0; d < MIN2(pass->dispatches, ARRAY_SIZE(pass->dbg_dispatch)); d++) {
+         const struct mm_dispatch_report *r = &pass->dbg_dispatch[d];
+         fprintf(f, "mali-metal:   dispatch %u: job 0x%llx, threadgroup memory %u bytes x %u instances (%u bytes at "
+                 "0x%llx), scratch 0x%llx\n", d, (unsigned long long)r->job, r->wls_size, r->wls_instances,
+                 r->wls_total, (unsigned long long)r->wls, (unsigned long long)r->scratch);
+         mm_dump_words(f, "compute job", r->job, mm_pass_cpu(pass, r->job, pan_size(COMPUTE_JOB)),
+                       pan_size(COMPUTE_JOB));
+         mm_dump_words(f, "thread storage", r->thread_storage,
+                       mm_pass_cpu(pass, r->thread_storage, pan_size(LOCAL_STORAGE)), pan_size(LOCAL_STORAGE));
+         mm_dump_words(f, "driver table", r->table, mm_pass_cpu(pass, r->table, MM_KT_BYTES), MM_KT_BYTES);
+      }
+      return;
+   }
    fprintf(f, "mali-metal:   tile size %u px, hierarchy mask 0x%x, tiling area (%u,%u)-(%u,%u)\n",
            pass->layout.tile_size_px, pass->hierarchy_mask, pass->layout.tiling_area_px.min_x,
            pass->layout.tiling_area_px.min_y, pass->layout.tiling_area_px.max_x, pass->layout.tiling_area_px.max_y);

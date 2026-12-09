@@ -45,6 +45,7 @@ struct mm_device {
    struct mm_gpu *gpu;
    const struct pan_model *model;
    unsigned tiler_max_levels;
+   bool glsl_types; /* holds a reference on Mesa's GLSL type cache */
    struct mm_bo tiler_heap;
    struct mm_bo sample_positions;
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
@@ -56,7 +57,9 @@ struct mm_device {
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
- * offset (4..6), as PanVK's graphics sysvals. */
+ * offset (4..6), as PanVK's graphics sysvals, and in word 3 the raw vertex offset (PanVK's vs.raw_vertex_offset: the
+ * vertex job's offset_start, which pan_nir_lower_vertex_id adds to the hardware's vertex id for [[vertex_id]]), in
+ * word 7 the base instance (PanVK's vs.base_instance; 0 while instanced draws refuse). */
 #define MM_VS_FAU_WORDS 8
 
 struct mm_shader {
@@ -116,6 +119,9 @@ struct mm_pass {
    uint32_t draws;
    uint32_t jobs;
    bool ended;
+   bool compute;        /* mm_compute_begin: dispatches, no targets */
+   uint32_t dispatches; /* and their reports (mm_pass_dispatch_report): the first ones */
+   struct mm_dispatch_report dbg_dispatch[8];
    uint32_t hierarchy_mask;
    const struct mm_image *load_images[PAN_MAX_RTS]; /* MTLLoadActionLoad: the images the frame shader reads */
    struct mm_range uses[MM_PASS_MAX_USES];          /* what the pass reads and writes (mm_pass_uses) */
@@ -129,12 +135,32 @@ struct mm_pass {
    unsigned dbg_draws;
 };
 
+/* A kernel (mm_kernel_new). The driver's table, one more uniform buffer past the function's own, holds what Metal
+ * gives a kernel at dispatch time: the threadgroup size at byte 0 and the grid in threadgroups at byte 16 (three words
+ * each), then from byte 32, 16 bytes a Metal buffer index, the address and the length of a `device` buffer. */
+#define MM_KT_GROUP_SIZE 0
+#define MM_KT_GROUPS 16
+#define MM_KT_BUFFERS 32
+#define MM_KT_BYTES (MM_KT_BUFFERS + 16 * MM_MAX_BUFFERS)
+struct mm_kernel {
+   struct mm_device *dev;
+   struct mm_shader cs;
+   uint64_t rsd;             /* its RENDERER_STATE, in the device's state pool */
+   int table_ubo;            /* the driver's table's uniform buffer */
+   uint32_t device_buffers;  /* bit n: Metal buffer n is read or written as `device` memory */
+   uint32_t static_wls;      /* bytes of the kernel's own threadgroup arrays */
+   bool tg_arg;              /* a [[threadgroup(0)]] argument, at tg_arg_base */
+   uint32_t tg_arg_base;
+};
+bool mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, struct mm_kernel *out);
+
 /* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
 bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
 /* src/shaders.c */
 bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
                         struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);
-/* src/air.c: a vertex function, or a fragment function against its vertex function's layout and names */
+/* src/air.c: a vertex function (vs_fn: its fragment function, or NULL -- what it reads without perspective), or a
+ * fragment function against its vertex function's layout and names */
 bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                     const enum pipe_format *rt_formats, struct mm_shader *out);

@@ -215,12 +215,55 @@ parse_r(char *line, struct r_line *r)
    return parse_function(segs[1] + 2, &r->v) && parse_function(segs[2] + 2, &r->f);
 }
 
+/* The journal's S lines: "name=BASE->ALIAS" -- a function the process specialized (newFunctionWithName:
+ * constantValues:) under a name of its own (QuartzCore's VfxXh is fixed_vert_lph_spc with its constants; the R lines
+ * carry the constants and name the alias). The alias is what an R line says; the library has BASE. */
+#define MAX_ALIASES 256
+static struct {
+   char alias[96], base[96];
+} aliases[MAX_ALIASES];
+static unsigned nr_aliases;
+
+static void
+read_aliases(const char *text)
+{
+   for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+      if (strncmp(p, "S ", 2))
+         continue;
+      const char *name = strstr(p, " name=");
+      const char *eol = strchr(p, '\n');
+      if (!name || (eol && name > eol))
+         continue;
+      char base[96], alias[96];
+      if (sscanf(name + 6, "%95[^- \n]->%95[^ \n]", base, alias) != 2)
+         continue;
+      bool known = false;
+      for (unsigned i = 0; i < nr_aliases && !known; i++)
+         known = !strcmp(aliases[i].alias, alias);
+      if (known || nr_aliases == MAX_ALIASES)
+         continue;
+      snprintf(aliases[nr_aliases].alias, sizeof(aliases[0].alias), "%s", alias);
+      snprintf(aliases[nr_aliases].base, sizeof(aliases[0].base), "%s", base);
+      nr_aliases++;
+   }
+}
+
+static const char *
+base_name(const char *name)
+{
+   for (unsigned i = 0; i < nr_aliases; i++)
+      if (!strcmp(aliases[i].alias, name))
+         return aliases[i].base;
+   return name;
+}
+
 static NmbFunction *
 make_function(NmbLibrary *lib, const struct fn_spec *fs)
 {
    if (!strcmp(fs->name, "-"))
       return NULL;
-   return fs->count ? mmd_function_new_specialized(lib, fs->name, fs->c, fs->count) : mmd_function_new(lib, fs->name);
+   const char *name = base_name(fs->name);
+   return fs->count ? mmd_function_new_specialized(lib, name, fs->c, fs->count) : mmd_function_new(lib, name);
 }
 
 /* ---- the two modes -------------------------------------------------------------------------------------------- */
@@ -232,6 +275,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    double total = 0, longest = 0;
    char **seen = NULL;
    unsigned nr_seen = 0;
+   read_aliases(text);
    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
       if (strncmp(line, "R ", 2))
          continue;
@@ -287,8 +331,8 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (unsigned i = 0; i < nr_seen; i++)
       free(seen[i]);
    free(seen);
-   printf("mm-pipelines: %u R lines, %u distinct pipelines: %u built, %u refused, %u failed, %u unreadable lines\n",
-          lines, unique, built, refused, failed, bad);
+   printf("mm-pipelines: %u R lines, %u distinct pipelines: %u built, %u refused, %u failed, %u unreadable lines "
+          "(%u specialized names from S lines)\n", lines, unique, built, refused, failed, bad, nr_aliases);
    printf("mm-pipelines: the journal's own outcome: %u of %u made on the phone; mali-metal agrees on %u of %u\n",
           journal_ok, unique - bad, agree, unique - bad);
    if (unique > bad)
