@@ -9,6 +9,8 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <stdint.h>
 
 #include "mm_test.h"
 #include "mm_tri_air.h"
@@ -544,6 +546,84 @@ test_specialized_functions(void)
    mmd_device_release(dev);
 }
 
+/* Scheduling, order and events (the frontend's commit registers a scheduled handler every time): a queue runs its
+ * command buffers in commit order, scheduled before completed; a command buffer waiting on a shared event holds the
+ * queue until the CPU sets it; listeners run on their own thread, at once when the value is already there. */
+static int order[16];
+static int nr_order;
+static pthread_mutex_t order_lock = PTHREAD_MUTEX_INITIALIZER;
+static void
+note(void *ctx)
+{
+   pthread_mutex_lock(&order_lock);
+   if (nr_order < 16)
+      order[nr_order++] = (int)(intptr_t)ctx;
+   pthread_mutex_unlock(&order_lock);
+}
+static uint64_t heard;
+static pthread_t heard_on;
+static void
+listen(void *ctx, uint64_t value)
+{
+   (void)ctx;
+   pthread_mutex_lock(&order_lock);
+   heard = value;
+   heard_on = pthread_self();
+   pthread_mutex_unlock(&order_lock);
+}
+
+static void
+test_sync(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   NmbQueue *q = dev ? mmd_queue_new(dev) : NULL;
+   NmbEvent *ev = q ? mmd_event_new(dev, true) : NULL;
+   CHECK(ev, "a shared event: %s", mmd_last_error());
+   if (!ev)
+      return;
+   nr_order = 0;
+   NmbCommandBuffer *a = mmd_command_buffer_new(q), *b = mmd_command_buffer_new(q);
+   /* a waits for 5 and signals 7; b only completes */
+   CHECK(mmd_command_buffer_wait_event(a, ev, 5) && mmd_command_buffer_signal_event(a, ev, 7), "event ops");
+   CHECK(mmd_command_buffer_on_scheduled(a, note, (void *)1) && mmd_command_buffer_on_completed(a, note, (void *)2) &&
+            mmd_command_buffer_on_scheduled(b, note, (void *)3) && mmd_command_buffer_on_completed(b, note, (void *)4),
+         "handlers: %s", mmd_last_error());
+   CHECK(mmd_command_buffer_commit(a) && mmd_command_buffer_commit(b), "commits");
+   CHECK(!mmd_command_buffer_on_scheduled(a, note, NULL), "a scheduled handler after commit refused");
+   CHECK(mmd_command_buffer_wait_scheduled(a), "a scheduled");
+   struct timespec ms20 = {0, 20000000};
+   nanosleep(&ms20, NULL);
+   CHECK(mmd_command_buffer_status(a) == 3 && mmd_command_buffer_status(b) == 2,
+         "a holds the queue on the event: status %llu, %llu", (unsigned long long)mmd_command_buffer_status(a),
+         (unsigned long long)mmd_command_buffer_status(b));
+   CHECK(!mmd_shared_event_wait(ev, 7, 10), "not reached within 10 ms");
+   CHECK(mmd_shared_event_notify(ev, 6, listen, NULL), "listener");
+   CHECK(mmd_shared_event_set_value(ev, 5), "set 5");
+   CHECK(mmd_command_buffer_wait(b, 0) == 0 && mmd_command_buffer_status(a) == 4 && mmd_command_buffer_status(b) == 4,
+         "both complete");
+   CHECK(mmd_shared_event_wait(ev, 7, 1000) && mmd_shared_event_value(ev) == 7, "a signalled 7");
+   for (int i = 0; i < 100 && !heard; i++)
+      nanosleep(&ms20, NULL);
+   CHECK(heard == 7 && !pthread_equal(heard_on, pthread_self()), "the listener heard %llu on its own thread",
+         (unsigned long long)heard);
+   heard = 0;
+   CHECK(mmd_shared_event_notify(ev, 3, listen, NULL), "a listener for a value already reached");
+   for (int i = 0; i < 100 && !heard; i++)
+      nanosleep(&ms20, NULL);
+   CHECK(heard == 7, "heard at once: %llu", (unsigned long long)heard);
+   CHECK(mmd_command_buffer_gpu_time(b, true) >= mmd_command_buffer_gpu_time(b, false) &&
+            mmd_command_buffer_gpu_time(b, false) > 0, "GPU times");
+   mmd_command_buffer_release(a);
+   mmd_command_buffer_release(b);
+   pthread_mutex_lock(&order_lock);
+   CHECK(nr_order == 4 && order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 4,
+         "scheduled a, completed a, scheduled b, completed b: %d %d %d %d", order[0], order[1], order[2], order[3]);
+   pthread_mutex_unlock(&order_lock);
+   mmd_event_release(ev);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -554,4 +634,5 @@ mm_test_objects(void)
    test_m2_draws();
    test_llvm23_modules();
    test_specialized_functions();
+   test_sync();
 }

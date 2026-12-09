@@ -225,7 +225,7 @@ What it does change:
 
 ### 8.2 The ABI: implemented or refused, and what backboardd calls per frame
 
-56 of the 139 `nmb_*` calls are implemented; the other 83 refuse with `mali-metal: not supported: <name>`. "Per frame" is what
+69 of the 139 `nmb_*` calls are implemented; the other 70 refuse with `mali-metal: not supported: <name>`. "Per frame" is what
 backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the frontend's methods). It is inferred,
 not counted: the pass log does not count calls.
 
@@ -245,7 +245,7 @@ not counted: the pass log does not count calls.
 | `texture_new_iosurface` | implemented for one-plane surfaces (the frontend's import of the surface's pages, the plane's offset and row); a plane of a YCbCr surface refuses | yes: the drawable (e5, e12, e14), a new one as the swap chain turns |
 | `texture_new`, `_new_on_buffer`, `_replace`, `_get_bytes`, `_describe`, `_release`; `buffer_*` (new, no-copy, contents, length, GPU address, release) | implemented: 2D, one level, every uncompressed one-plane colour format of `mali-metal/tables` (compressed, depth/stencil, the XR formats refuse) | private targets of e0-e13 at setup, buffers of vertices and constants |
 | `texture_new_view`, `texture_new_linear`, purgeable and aliasable states, `heap_*`, `binary_archive_*` | refuse | heaps and views: likely for CA's transient targets (not measured) |
-| `command_buffer_on_scheduled`, `_wait_scheduled`, `_gpu_time`, `_uses_buffer`, `_uses_texture`, events, shared events, fences | refuse | scheduled handler and shared events: likely every frame (the frontend's present path) |
+| `command_buffer_on_scheduled`, `_wait_scheduled`, `_gpu_time`, `_uses_buffer`, `_uses_texture`, events, shared events (value, set, wait, notify, a command buffer's signal and wait) | implemented. A queue runs its command buffers in commit order (a ticket each), scheduled handlers before completed ones; listeners on a thread of their own; `uses_*` answer 0 once complete, else unknown (the frontend waits). Fences refuse | every frame: the frontend's commit registers a scheduled handler each time (before this, every commit refused) |
 | `blit_*`, `compute_*`, `depth_stencil_*`, `render_set_depth_stencil` `_stencil_reference` `_depth_bias` `_line_width` `_visibility_mode` | refuse | blits: mipmaps of e6-e11's levels are drawn, not generated (as far as GPU-PASSES shows); compute: Settings only |
 | device queries (`device_name`, `_max_buffer_length`, `_linear_bytes_per_row`, `last_error`, ...) | the M0 set implemented, the diagnostic ones refuse | setup |
 
