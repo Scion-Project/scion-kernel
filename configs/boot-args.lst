@@ -585,6 +585,7 @@ sound_secs	k
 speaker_probe	k
 splash	kl
 splash_lines	k
+sta_rejoin	k
 surf_clear	k
 surf_wrap	k
 surftrace	k
