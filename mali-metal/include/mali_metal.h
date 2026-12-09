@@ -167,6 +167,9 @@ uint64_t mm_image_gpu(const struct mm_image *);
 uint32_t mm_image_row_pitch(const struct mm_image *);
 
 /* MTLSamplerMinMagFilter (0 nearest, 1 linear) and MTLSamplerAddressMode (0 clamp to edge, 2 repeat, 3 mirror). */
+struct mm_sampler *mm_sampler_new_packed(struct mm_device *, const uint32_t words[8]);
+/* The packed SAMPLER's eight words (tests). */
+const uint32_t *mm_sampler_words(const struct mm_sampler *);
 struct mm_sampler *mm_sampler_new(struct mm_device *, uint32_t min_filter, uint32_t mag_filter, uint32_t s_address,
                                   uint32_t t_address);
 void mm_sampler_destroy(struct mm_sampler *);
@@ -251,6 +254,8 @@ struct mm_pass_desc {
 /* A buffer a function reads as `constant` (Metal's buffer argument table, one per stage): a uniform buffer to Bifrost.
  * gpu 0 (setBytes:) or an address off 16 bytes copies cpu's bytes into the pass; otherwise the buffer is read in place. */
 #define MM_MAX_BUFFERS 31
+/* Fragment textures and samplers a draw binds, by Metal index (CoreAnimation's functions sample at most a few) */
+#define MM_MAX_TEXTURES 16
 struct mm_buffer_binding {
    uint64_t gpu;
    const void *cpu;
@@ -264,8 +269,8 @@ struct mm_draw {
    uint64_t vertex_buffers[4]; /* GPU addresses (Metal setVertexBuffer:offset: resolved) */
    uint64_t vertex_buffer_size[4];
    const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
-   struct mm_image *textures[4];
-   struct mm_sampler *samplers[4];
+   struct mm_image *textures[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_TEXTURES];
    uint32_t texture_count, sampler_count;
    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */

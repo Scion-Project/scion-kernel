@@ -445,6 +445,21 @@ mm_wrap(uint32_t mtl_address)
    }
 }
 
+/* A sampler packed by mali-metal/tables (mmt_sampler_translate: Metal's sampler descriptor as v6's SAMPLER, checked
+ * there against Mesa's own packing). */
+struct mm_sampler *
+mm_sampler_new_packed(struct mm_device *dev, const uint32_t words[8])
+{
+   (void)dev;
+   struct mm_sampler *s = calloc(1, sizeof(*s));
+   if (!s) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   memcpy(&s->packed, words, sizeof(s->packed));
+   return s;
+}
+
 struct mm_sampler *
 mm_sampler_new(struct mm_device *dev, uint32_t min_filter, uint32_t mag_filter, uint32_t s_address,
                uint32_t t_address)
@@ -472,6 +487,12 @@ mm_sampler_new(struct mm_device *dev, uint32_t min_filter, uint32_t mag_filter, 
          cfg.round_to_nearest_even = false;
    }
    return s;
+}
+
+const uint32_t *
+mm_sampler_words(const struct mm_sampler *s)
+{
+   return (const uint32_t *)&s->packed;
 }
 
 void

@@ -31,6 +31,13 @@
       mm_set_error(__VA_ARGS__);                                                                                \
    } while (0)
 
+/* A refusal on behalf of a named call (for helpers the mmd_* entry points share) */
+#define MO_REFUSE(call, ...)                                                                                   \
+   do {                                                                                                         \
+      mm_set_call(call);                                                                                        \
+      mm_set_error(__VA_ARGS__);                                                                                \
+   } while (0)
+
 /* A library made from these bytes is the built-in one (shaders written with nir_builder, src/shaders.c); any other
  * bytes are a metallib or, with nmb_library_new's air flag, one bare AIR module (src/air.c). */
 static const char mmd_builtin_magic[] = MM_BUILTIN_LIBRARY;
@@ -48,7 +55,12 @@ struct NmbDevice {
    struct mm_fake_gpu *fake;
    struct mm_gpu *gpu;
    struct mm_device *dev;
+   /* nmb_device_work_stats: render and compute pipelines made (count, total and longest microseconds, failed) */
+   pthread_mutex_t stats_lock;
+   uint64_t pipelines, pipeline_us, pipeline_max_us, pipelines_failed;
 };
+
+static double mo_now(void);
 
 struct NmbBuffer {
    NmbDevice *device;
@@ -172,11 +184,12 @@ struct NmbEncoder {
    NmbBuffer *buffer[2][MM_MAX_BUFFERS];
    struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
    void *bytes[2][MM_MAX_BUFFERS];
-   struct mm_image *textures[4];
-   struct mm_sampler *samplers[4];
+   struct mm_image *textures[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_TEXTURES];
    double viewport[6];
    uint32_t scissor[4];
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
+   bool scissor_empty;                      /* setScissorRect: of width or height 0: draws are skipped */
 };
 
 static void
@@ -237,6 +250,7 @@ mmd_device_open(const char *loader, const char *cache)
       return NULL;
    }
    mm_device_set_cache(d->dev, cache);
+   pthread_mutex_init(&d->stats_lock, NULL);
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
@@ -267,6 +281,7 @@ mmd_device_release(NmbDevice *d)
       return;
    mm_device_destroy(d->dev);
    mo_gpu_close(d);
+   pthread_mutex_destroy(&d->stats_lock);
    free(d);
 }
 
@@ -310,6 +325,302 @@ mmd_device_linear_bytes_per_row(const NmbDevice *d, uint64_t format, uint64_t wi
       return 0;
    }
    return (width * bpp + 63) & ~63ull; /* Bifrost's linear row alignment */
+}
+
+/* ---- device queries ------------------------------------------------------------------------------------------ */
+
+/* What this driver can say about itself, by Metal selector (nmb_device_answer_selector / nmb_device_answer). The
+ * frontend installs every selector listed here as a method of its device class at device open, so a refusal here
+ * is a refusal of every process at its first frame: the list is the bridge's (Apple's private counts and flags the
+ * frontend asks for, and the public queries), and each value is what mali-metal on this G72 does -- not what an
+ * Apple GPU does, and not what metal2vulkan answers where the two differ. Where the answer is about the frontend
+ * rather than the back end (the frontend implements it the same way over either), it is the frontend's. */
+enum { MO_COUNT = 0, MO_FLAG = 1, MO_COUNT_ARG = 2, MO_FLAG_ARG = 3 };
+#define MO_LINEAR_ALIGN 64 /* a texture's base and rows over a buffer or a surface: what the driver's own use */
+#define MO_MAX_TEXTURE_SIDE 16384
+#define MO_THREADS_PER_GROUP 256 /* compute: Bifrost runs 256 threads a workgroup at any register count */
+static const struct {
+   const char *selector;
+   uint32_t kind;
+   uint64_t value;
+} mo_answers[] = {
+   /* Apple's private counts */
+   {"gpuCoreCount", MO_COUNT, 18}, /* MP18 */
+   {"maxVertexAmplificationCount", MO_COUNT, 1},
+   {"deviceLinearTextureAlignmentBytes", MO_COUNT, MO_LINEAR_ALIGN},
+   {"linearTextureAlignmentBytes", MO_COUNT, MO_LINEAR_ALIGN},
+   {"iosurfaceTextureAlignmentBytes", MO_COUNT, MO_LINEAR_ALIGN},
+   {"iosurfaceReadOnlyTextureAlignmentBytes", MO_COUNT, MO_LINEAR_ALIGN},
+   {"maxVertexBuffers", MO_COUNT, MM_MAX_BUFFERS},
+   {"maxFragmentBuffers", MO_COUNT, MM_MAX_BUFFERS},
+   {"maxComputeBuffers", MO_COUNT, MM_MAX_BUFFERS},
+   {"maxTileBuffers", MO_COUNT, 0}, /* no tile shaders */
+   {"maxVertexTextures", MO_COUNT, 0}, /* fragment textures only */
+   {"maxFragmentTextures", MO_COUNT, MM_MAX_TEXTURES},
+   {"maxComputeTextures", MO_COUNT, MM_MAX_TEXTURES},
+   {"maxTileTextures", MO_COUNT, 0},
+   {"maxVertexSamplers", MO_COUNT, 0},
+   {"maxFragmentSamplers", MO_COUNT, MM_MAX_TEXTURES},
+   {"maxComputeSamplers", MO_COUNT, MM_MAX_TEXTURES},
+   {"maxTileSamplers", MO_COUNT, 0},
+   {"maxComputeThreadgroupMemory", MO_COUNT, 32768}, /* Bifrost's shared memory, as PanVK's maxComputeSharedMemorySize */
+   {"maxComputeThreadgroupMemoryAlignmentBytes", MO_COUNT, 16},
+   {"maxRasterizationRateLayerCount", MO_COUNT, 0},
+   {"maxTextureWidth2D", MO_COUNT, MO_MAX_TEXTURE_SIDE},
+   {"maxTextureHeight2D", MO_COUNT, MO_MAX_TEXTURE_SIDE},
+   {"maxTextureLayers", MO_COUNT, 1}, /* 2D textures of one slice */
+   {"maxTotalComputeThreadsPerThreadgroup", MO_COUNT, MO_THREADS_PER_GROUP},
+   {"maxViewportCount", MO_COUNT, 1},
+   /* Apple's private flags */
+   {"isFramebufferReadSupported", MO_FLAG, 1}, /* [[color(n)]]: Bifrost's tile reads */
+   {"isLargeMRTSupported", MO_FLAG, 0},
+   {"isRGB10A2GammaSupported", MO_FLAG, 0},
+   {"supportsBufferWithAddressRanges", MO_FLAG, 0},
+   {"supportsBufferWithIOSurface", MO_FLAG, 0},
+   {"supportsCommandBufferJump", MO_FLAG, 0},
+   {"supportsComputeCompressedTextureWrite", MO_FLAG, 0},
+   {"supportsConditionalLoadStore", MO_FLAG, 0},
+   {"supportsDynamicAttributeStride", MO_FLAG, 0},
+   {"supportsExtendedXR10Formats", MO_FLAG, 0},
+   {"supportsFloat16BCubicFiltering", MO_FLAG, 0},
+   {"supportsHeapWithAddressRanges", MO_FLAG, 0},
+   {"supportsImageBlocks", MO_FLAG, 0},
+   {"supportsMemoryOrderAtomics", MO_FLAG, 0},
+   {"supportsNativeHardwareFP16", MO_FLAG, 1}, /* Bifrost's 16-bit ALU, which the compiler uses for half */
+   {"supportsNonSquareTileShaders", MO_FLAG, 0},
+   {"supportsProgrammableSamplePositions", MO_FLAG, 0},
+   {"supportsResourceDetachBacking", MO_FLAG, 0},
+   {"supportsSharedTextureHandles", MO_FLAG, 0},
+   {"supportsSIMDReduction", MO_FLAG, 0},
+   {"supportsSIMDShuffleAndFill", MO_FLAG, 0},
+   {"supportsTexture2DMultisampleArray", MO_FLAG, 0},
+   {"supportsTileShaders", MO_FLAG, 0},
+   /* the public queries */
+   {"maxThreadgroupMemoryLength", MO_COUNT, 32768},
+   {"argumentBuffersSupport", MO_COUNT, 0}, /* MTLArgumentBuffersTier1 */
+   {"readWriteTextureSupport", MO_COUNT, 0}, /* MTLReadWriteTextureTierNone */
+   {"maxColorAttachments", MO_COUNT, MM_MAX_COLORS},
+   {"minConstantBufferAlignmentBytes", MO_COUNT, 4}, /* any offset: a misaligned one is copied into the pass */
+   {"deviceLinearReadOnlyTextureAlignmentBytes", MO_COUNT, MO_LINEAR_ALIGN},
+   {"areRasterOrderGroupsSupported", MO_FLAG, 0},
+   {"supportsRasterOrderGroups", MO_FLAG, 0},
+   {"isDepth24Stencil8PixelFormatSupported", MO_FLAG, 0},
+   {"areProgrammableSamplePositionsSupported", MO_FLAG, 0},
+   {"supports32BitFloatFiltering", MO_FLAG, 0},
+   {"supportsMemorylessRenderTargets", MO_FLAG, 1},
+   {"supportsSamplerReductionMode", MO_FLAG, 0},
+   {"supportsYCBCRFormats12", MO_FLAG, 0},
+   {"supportsYCBCRPackedFormats12", MO_FLAG, 0},
+   {"supportsSIMDGroup", MO_FLAG, 0},
+   {"minimumLinearTextureAlignmentForPixelFormat:", MO_COUNT_ARG, 0},
+   {"supportsTextureSampleCount:", MO_FLAG_ARG, 0},
+   {"supportsVertexAmplificationCount:", MO_FLAG_ARG, 0},
+   {"supportsRasterizationRateMapWithLayerCount:", MO_FLAG_ARG, 0},
+   {"supportsFamily:", MO_FLAG_ARG, 0},
+   {"supportsPrimitiveType:", MO_FLAG_ARG, 0},
+   {"supportsTextureWriteRoundingMode:", MO_FLAG_ARG, 0},
+};
+
+/* The GPU families supportsFamily: answers true: the target hardware's (iPad7,1's Apple3 and the families below it),
+ * as over the bridge. The OS was built against them and takes its only working path through them (Core Image's
+ * Metal context needs Apple2; QuartzCore splits a frame into command buffers of 128 draws where Apple3 is false).
+ * Each row of those families this driver does not meet stays a refusal by name where it is used, and
+ * nmb_device_family_waivers lists them. */
+static const struct {
+   int64_t raw;
+   const char *name;
+} mo_families[] = {
+   {1001, "Apple1"}, {1002, "Apple2"}, {1003, "Apple3"}, {3001, "Common1"}, {3002, "Common2"},
+};
+static const char mo_waived[] =
+   "depth and stencil attachments; MSAA targets and resolve; texture arrays, cube and 3D textures; compressed "
+   "formats (PVRTC, ETC2, ASTC); compute; blit encoders; instanced draws; occlusion queries; visibility results; "
+   "heaps; YCbCr planes";
+
+const char *
+mmd_device_answer_selector(size_t index, uint32_t *kind)
+{
+   if (index >= sizeof(mo_answers) / sizeof(mo_answers[0]))
+      return NULL;
+   if (kind)
+      *kind = mo_answers[index].kind;
+   return mo_answers[index].selector;
+}
+
+bool
+mmd_device_answer(const NmbDevice *d, const char *selector, uint64_t arg, uint64_t *out)
+{
+   (void)d;
+   if (!selector || !out) {
+      MMD_REFUSE("mali-metal: a device query without a selector or an answer");
+      return false;
+   }
+   unsigned i = 0;
+   const unsigned n = sizeof(mo_answers) / sizeof(mo_answers[0]);
+   while (i < n && strcmp(mo_answers[i].selector, selector) != 0)
+      i++;
+   if (i == n) {
+      /* not "not supported": the frontend asks only what the list above names; anything else is its mistake */
+      MMD_REFUSE("mali-metal: %s is not a device query of mali-metal", selector);
+      return false;
+   }
+   uint64_t v = mo_answers[i].value;
+   if (!strcmp(selector, "minimumLinearTextureAlignmentForPixelFormat:")) {
+      if (!mo_bytes_per_pixel(arg)) {
+         MMD_REFUSE("mali-metal: no linear texture of pixel format %llu", (unsigned long long)arg);
+         return false;
+      }
+      v = MO_LINEAR_ALIGN;
+   } else if (!strcmp(selector, "supportsTextureSampleCount:")) {
+      v = arg == 1;
+   } else if (!strcmp(selector, "supportsVertexAmplificationCount:")) {
+      v = arg == 1;
+   } else if (!strcmp(selector, "supportsRasterizationRateMapWithLayerCount:")) {
+      v = 0;
+   } else if (!strcmp(selector, "supportsFamily:")) {
+      v = 0;
+      for (unsigned f = 0; f < sizeof(mo_families) / sizeof(mo_families[0]); f++)
+         v |= mo_families[f].raw == (int64_t)arg;
+   } else if (!strcmp(selector, "supportsPrimitiveType:")) {
+      uint32_t mode;
+      v = arg <= UINT32_MAX && mmt_draw_mode((uint32_t)arg, &mode); /* points, lines, strips, triangles */
+   } else if (!strcmp(selector, "supportsTextureWriteRoundingMode:")) {
+      v = arg == 0; /* MTLTextureWriteRoundingModeNative */
+   }
+   *out = v;
+   return true;
+}
+
+size_t
+mmd_device_vendor_name(const NmbDevice *d, char *out, size_t size)
+{
+   (void)d;
+   static const char name[] = "ARM";
+   if (out && size) {
+      strncpy(out, name, size - 1);
+      out[size - 1] = 0;
+   }
+   return sizeof(name) - 1;
+}
+
+/* The rows of the target families (mo_families) this driver does not meet, one family per line. */
+size_t
+mmd_device_family_waivers(const NmbDevice *d, char *out, size_t size)
+{
+   (void)d;
+   char text[2048];
+   size_t len = 0;
+   for (unsigned f = 0; f < sizeof(mo_families) / sizeof(mo_families[0]) && len < sizeof(text); f++)
+      len += (size_t)snprintf(text + len, sizeof(text) - len, "%s: %s\n", mo_families[f].name, mo_waived);
+   if (len >= sizeof(text))
+      len = sizeof(text) - 1;
+   if (out && size) {
+      const size_t k = len < size - 1 ? len : size - 1;
+      memcpy(out, text, k);
+      out[k] = 0;
+   }
+   return len;
+}
+
+bool
+mmd_device_max_threads_per_threadgroup(const NmbDevice *d, uint64_t out[3])
+{
+   (void)d;
+   if (!out) {
+      MMD_REFUSE("mali-metal: maxThreadsPerThreadgroup without an answer");
+      return false;
+   }
+   out[0] = out[1] = out[2] = MO_THREADS_PER_GROUP;
+   return true;
+}
+
+/* A render or compute pipeline made (or not) since t0, for nmb_device_work_stats. */
+static void
+mo_count_pipeline(NmbDevice *d, double t0, bool made)
+{
+   const uint64_t us = (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_lock(&d->stats_lock);
+   d->pipelines++;
+   d->pipeline_us += us;
+   if (us > d->pipeline_max_us)
+      d->pipeline_max_us = us;
+   d->pipelines_failed += !made;
+   pthread_mutex_unlock(&d->stats_lock);
+}
+
+/* The bridge's ten words: pipeline makings (count, total us, longest us, waited us, failed), runtime messages (info,
+ * warning+: mali-metal keeps none), shader cache hits / misses (AIR compiles) / writes. */
+bool
+mmd_device_work_stats(const NmbDevice *d, uint64_t out[10])
+{
+   if (!d || !out) {
+      MMD_REFUSE("mali-metal: work stats of no device");
+      return false;
+   }
+   unsigned compiled = 0, hits = 0, stores = 0;
+   mm_device_shader_stats(d->dev, &compiled, &hits, &stores);
+   pthread_mutex_lock((pthread_mutex_t *)&d->stats_lock);
+   out[0] = d->pipelines;
+   out[1] = d->pipeline_us;
+   out[2] = d->pipeline_max_us;
+   out[3] = 0; /* pipelines are made on the caller's thread: nobody waits for another's */
+   out[4] = d->pipelines_failed;
+   pthread_mutex_unlock((pthread_mutex_t *)&d->stats_lock);
+   out[5] = out[6] = 0;
+   out[7] = hits;
+   out[8] = compiled;
+   out[9] = stores;
+   return true;
+}
+
+bool
+mmd_device_shader_cache_stats(const NmbDevice *d, struct NmbShaderCacheStats *out)
+{
+   if (!d || !out) {
+      MMD_REFUSE("mali-metal: shader cache stats of no device");
+      return false;
+   }
+   unsigned compiled = 0, hits = 0, stores = 0;
+   mm_device_shader_stats(d->dev, &compiled, &hits, &stores);
+   memset(out, 0, sizeof(*out));
+   out->hits = hits;
+   out->misses = compiled;
+   out->writes = stores;
+   return true;
+}
+
+size_t
+mmd_device_work_counts_text(const NmbDevice *d, char *out, size_t size)
+{
+   uint64_t w[10];
+   if (!mmd_device_work_stats(d, w))
+      return 0;
+   char text[160];
+   const int n = snprintf(text, sizeof(text), "mali-metal pipelines %llu (%llu failed), shader compiles %llu, cache hits "
+                          "%llu, stores %llu", (unsigned long long)w[0], (unsigned long long)w[4],
+                          (unsigned long long)w[8], (unsigned long long)w[7], (unsigned long long)w[9]);
+   if (out && size) {
+      strncpy(out, text, size - 1);
+      out[size - 1] = 0;
+   }
+   return n > 0 ? (size_t)n : 0;
+}
+
+/* mali-metal keeps no runtime messages: its refusals reach the frontend's hook, its errors nmb_last_error. */
+size_t
+mmd_last_warning(char *out, size_t size)
+{
+   if (out && size)
+      out[0] = 0;
+   return 0;
+}
+
+size_t
+mmd_take_message(char *out, size_t size)
+{
+   if (out && size)
+      out[0] = 0;
+   return 0;
 }
 
 /* ---- buffers ----------------------------------------------------------------------------------------------- */
@@ -665,16 +976,30 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
 
 /* ---- samplers ---------------------------------------------------------------------------------------------- */
 
+/* A sampler through mali-metal/tables (mmt_sampler_translate): filters, mipmaps (nearest or linear between levels,
+ * the descriptor's LOD clamps), every address mode with its border colour, compare functions, pixel coordinates.
+ * Anisotropy is a ceiling Metal lets a device lower: this G72 (r0p1) is below the revision Mesa's model gives
+ * anisotropic filtering (min_rev_anisotropic r0p3), so it samples isotropically, as Panfrost does there.
+ * lodAverage is a quality hint for the quad's LOD; it is not honoured. */
 NmbSampler *
 mmd_sampler_new(NmbDevice *d, const struct NmbSamplerDescriptor *desc)
 {
-   if (desc->mip_filter || desc->compare || desc->max_anisotropy > 1 || desc->normalized == 0 ||
-       desc->min_filter > 1 || desc->mag_filter > 1) {
-      MMD_REFUSE("mali-metal: not supported: this sampler (M0: nearest/linear, no mipmaps, no compare, normalized)");
+   struct mmt_sampler_desc packed;
+   if (!desc || desc->min_filter > 1 || desc->mag_filter > 1 || desc->mip_filter > 2 || desc->compare > 7 ||
+       !mmt_sampler_translate((uint32_t)desc->min_filter, (uint32_t)desc->mag_filter, (uint32_t)desc->mip_filter,
+                              (uint32_t)desc->s_address, (uint32_t)desc->t_address, (uint32_t)desc->r_address,
+                              (uint32_t)desc->compare, desc->lod_min, desc->lod_max, 0.0f, 1,
+                              (uint32_t)desc->border_color, desc->normalized != 0, &packed)) {
+      MMD_REFUSE("mali-metal: not supported: this sampler (filters %llu/%llu, mip filter %llu, address %llu/%llu/%llu, "
+                 "compare %llu, border colour %llu)", desc ? (unsigned long long)desc->min_filter : 0,
+                 desc ? (unsigned long long)desc->mag_filter : 0, desc ? (unsigned long long)desc->mip_filter : 0,
+                 desc ? (unsigned long long)desc->s_address : 0, desc ? (unsigned long long)desc->t_address : 0,
+                 desc ? (unsigned long long)desc->r_address : 0, desc ? (unsigned long long)desc->compare : 0,
+                 desc ? (unsigned long long)desc->border_color : 0);
       return NULL;
    }
    NmbSampler *s = calloc(1, sizeof(*s));
-   if (!s || !(s->s = mm_sampler_new(d->dev, desc->min_filter, desc->mag_filter, desc->s_address, desc->t_address))) {
+   if (!s || !(s->s = mm_sampler_new_packed(d->dev, packed.opaque))) {
       free(s);
       return NULL;
    }
@@ -851,26 +1176,26 @@ mmd_function_type(const NmbFunction *f)
 
 /* ---- render pipelines -------------------------------------------------------------------------------------- */
 
-NmbRenderPipeline *
-mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
+static NmbRenderPipeline *
+mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
    if (!desc->vertex || !desc->fragment) {
-      MMD_REFUSE("mali-metal: not supported: a render pipeline without a vertex and a fragment function");
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex and a fragment function");
       return NULL;
    }
    for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].format) {
-         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
+         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
          return NULL;
       }
    }
    if (!desc->colors[0].format) {
-      MMD_REFUSE("mali-metal: not supported: a render pipeline without colour attachment 0");
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
    if (desc->depth_format || desc->stencil_format || desc->samples > 1 || desc->vertex_linked.function_count ||
        desc->fragment_linked.function_count) {
-      MMD_REFUSE("mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
                  "functions)");
       return NULL;
    }
@@ -890,7 +1215,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
       struct mmt_pixel_format_info fi;
       struct mmt_blend_result br;
       if (!mmt_pixel_format((uint32_t)c->format, &fi) || !fi.supported || !fi.render_target) {
-         MMD_REFUSE("mali-metal: not supported: colour format %llu on attachment %u (%s)",
+         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour format %llu on attachment %u (%s)",
                     (unsigned long long)c->format, i, fi.reason ? fi.reason : "not a colour render target");
          return NULL;
       }
@@ -898,7 +1223,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
           !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
                                (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
                                (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
-         MMD_REFUSE("mali-metal: a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
+         MO_REFUSE("render_pipeline_new", "mali-metal: a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
                     "factors %llu %llu %llu %llu, mask %llu)", i, (unsigned long long)c->rgb_operation,
                     (unsigned long long)c->alpha_operation, (unsigned long long)c->source_rgb,
                     (unsigned long long)c->destination_rgb, (unsigned long long)c->source_alpha,
@@ -906,7 +1231,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          return NULL;
       }
       if (br.needs_shader) {
-         MMD_REFUSE("mali-metal: not supported: blending into colour attachment %u (format %llu) needs a blend "
+         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: blending into colour attachment %u (format %llu) needs a blend "
                     "shader: %s", i, (unsigned long long)c->format, br.reason);
          return NULL;
       }
@@ -917,7 +1242,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
    }
    NmbRenderPipeline *rp = calloc(1, sizeof(*rp));
    if (!rp) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MO_REFUSE("render_pipeline_new", "mali-metal: out of memory");
       return NULL;
    }
    /* Metal's vertex buffer indices (0..30) folded onto the encoder's four buffer slots, in first-use order. */
@@ -927,13 +1252,13 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          if (!a->format)
             continue;
          if (i >= 8 || a->buffer >= 31) {
-            MMD_REFUSE("mali-metal: not supported: vertex attribute %u on buffer %llu (M0: attributes 0..7)", i,
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: vertex attribute %u on buffer %llu (M0: attributes 0..7)", i,
                        (unsigned long long)a->buffer);
             goto fail;
          }
          const struct NmbVertexLayout *lay = &desc->layouts[a->buffer];
          if (lay->step_function != 1 /* per vertex */ || lay->stride == 0) {
-            MMD_REFUSE("mali-metal: not supported: vertex buffer %llu's step function %llu (M0: per vertex)",
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: vertex buffer %llu's step function %llu (M0: per vertex)",
                        (unsigned long long)a->buffer, (unsigned long long)lay->step_function);
             goto fail;
          }
@@ -942,7 +1267,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
             slot++;
          if (slot == rp->slots) {
             if (rp->slots == 4) {
-               MMD_REFUSE("mali-metal: not supported: more than four vertex buffers");
+               MO_REFUSE("render_pipeline_new", "mali-metal: not supported: more than four vertex buffers");
                goto fail;
             }
             rp->slot_buffer[rp->slots++] = (uint32_t)a->buffer;
@@ -952,7 +1277,7 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
          pd.attribute_count = i + 1 > pd.attribute_count ? i + 1 : pd.attribute_count;
       }
    }
-   MMD_CALL();
+   mm_set_call("render_pipeline_new");
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
    mm_set_call(NULL);
@@ -960,6 +1285,16 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
 fail:
    free(rp);
    return NULL;
+}
+
+/* newRenderPipelineStateWithDescriptor: -- timed for nmb_device_work_stats (count, total, longest, failed). */
+NmbRenderPipeline *
+mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
+{
+   const double t0 = mo_now();
+   NmbRenderPipeline *rp = mo_render_pipeline(d, desc);
+   mo_count_pipeline(d, t0, rp != NULL);
+   return rp;
 }
 
 /* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns, and a binary
@@ -1674,8 +2009,9 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
 bool
 mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t index)
 {
-   if (stage != 2 || index >= 4) {
-      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (M0: fragment textures 0..3)", index, stage);
+   if (stage != 2 || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment textures 0..%u)", index, stage,
+                 MM_MAX_TEXTURES - 1);
       return false;
    }
    e->textures[index] = t ? t->image : NULL;
@@ -1685,8 +2021,9 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
 bool
 mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t index)
 {
-   if (stage != 2 || index >= 4) {
-      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (M0: fragment samplers 0..3)", index, stage);
+   if (stage != 2 || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (fragment samplers 0..%u)", index, stage,
+                 MM_MAX_TEXTURES - 1);
       return false;
    }
    e->samplers[index] = s ? s->s : NULL;
@@ -1711,16 +2048,17 @@ bool
 mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
 {
    for (unsigned i = 0; i < 4; i++) {
-      if (rect[i] > 8192) {
-         MMD_REFUSE("mali-metal: a scissor past 8192");
+      if (rect[i] > 16384) {
+         MMD_REFUSE("mali-metal: a scissor past 16384");
          return false;
       }
-      e->scissor[i] = (uint32_t)rect[i];
    }
-   if (e->scissor[2] == 0 || e->scissor[3] == 0) {
-      MMD_REFUSE("mali-metal: not supported: an empty scissor");
-      return false;
-   }
+   /* An empty scissor (Metal allows a width or height of 0) passes nothing: the draws until the next scissor are
+    * skipped, and the encoder's last real scissor is kept (the encoder's width 0 means "no scissor"). */
+   e->scissor_empty = rect[2] == 0 || rect[3] == 0;
+   if (!e->scissor_empty)
+      for (unsigned i = 0; i < 4; i++)
+         e->scissor[i] = (uint32_t)rect[i];
    return true;
 }
 
@@ -1756,8 +2094,10 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       return false;
    }
    d->pipeline = e->pipeline->p;
-   d->texture_count = 4;
-   d->sampler_count = 4;
+   if (e->scissor_empty)
+      return true; /* an empty scissor: nothing of the draw is inside it */
+   d->texture_count = MM_MAX_TEXTURES;
+   d->sampler_count = MM_MAX_TEXTURES;
    struct mmt_draw_state st;
    const bool polygon = d->primitive == MM_PRIM_TRIANGLE || d->primitive == MM_PRIM_TRIANGLE_STRIP;
    if (mmt_draw_state_translate(e->cull_mode, e->winding, e->fill_mode, polygon, &st)) {

@@ -36,5 +36,6 @@ void mm_test_encoder(void);
 void mm_test_objects(void);
 void mm_test_drm(void);
 void mm_test_replay(void);
+void mm_test_m3(void);
 
 #endif
