@@ -9,6 +9,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "mm_test.h"
 #include "mm_tri_air.h"
@@ -61,6 +62,14 @@ static const struct pass frame[15] = {
    {"e13", 174, 174, 1, 0, -1, 1, SRC_DRAWABLE, {COPY}},
    {"e14", 0, 0, 0, 0, -1, 35, 13, {OVER, MRT, FETCH}},
 };
+
+static double
+replay_now_us(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return ts.tv_sec * 1e6 + ts.tv_nsec * 1e-3;
+}
 
 static NmbRenderPipeline *
 pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs, bool drawable, bool over)
@@ -149,6 +158,7 @@ mm_test_replay(void)
    NmbCommandBuffer *cb = mmd_command_buffer_new(q);
    const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
    unsigned encoded = 0, draws = 0;
+   double draw_us = 0, end_us = 0;
    char refused[512] = "";
    for (unsigned e = 0; e < ARRAY_SIZE(frame); e++) {
       const struct pass *ps = &frame[e];
@@ -202,6 +212,7 @@ mm_test_replay(void)
       }
       const double vp[6] = {0, 0, w, h, 0, 1};
       bool ok = src != NULL;
+      const double d0 = replay_now_us();
       for (unsigned i = 0; ok && i < ps->draws; i++) {
          const enum draw_kind k = ps->kinds[i % 3] ? ps->kinds[i % 3] : ps->kinds[0];
          ok = mmd_render_set_pipeline(enc, pp[on_drawable][k]) && mmd_render_set_viewport(enc, vp) &&
@@ -211,6 +222,7 @@ mm_test_replay(void)
          ok = ok && mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0);
          draws += ok;
       }
+      draw_us += replay_now_us() - d0;
       mmd_texture_release(level_src); /* each draw copied its descriptor (the surfaces stay in the device pool) */
       if (!ok) {
          snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s draw (%s)", *refused ? "; " : "",
@@ -218,7 +230,9 @@ mm_test_replay(void)
          mmd_encoder_discard(enc);
          continue;
       }
+      const double e0 = replay_now_us();
       CHECK(mmd_encoder_end(enc), "%s end: %s", ps->name, mmd_last_error());
+      end_us += replay_now_us() - e0;
       encoded++;
    }
    CHECK(mmd_command_buffer_commit(cb), "commit: %s", mmd_last_error());
@@ -238,6 +252,11 @@ mm_test_replay(void)
    }
    printf("mali-metal: replay of backboardd's heavy frame: %u of 15 encoders encoded (%u draws), %u submissions decoded "
           "clean%s%s\n", encoded, draws, clean, *refused ? "; refused: " : "", refused);
+   /* The CPU cost of encoding on this host and build (the sanitizers' build is several times an -O2 one): each draw's
+    * calls (pipeline, viewport, vertex bytes, texture, sampler, draw) and each pass's end (its job chains). */
+   if (draws && encoded)
+      printf("mali-metal: replay encode cost: %.1f us a draw (its state and the draw), %.1f us a pass end; %.2f ms the "
+             "frame's draws and ends\n", draw_us / draws, end_us / encoded, (draw_us + end_us) / 1000);
    /* The coverage today (NATIVE-METAL.md §8.2): every pass of the frame, e8-e11 rendering into a level of e7's target
     * and sampling a view of the level before. */
    CHECK(encoded == 15 && draws == 103 && clean == encoded && !*refused, "replay coverage: %u encoders, %u draws",

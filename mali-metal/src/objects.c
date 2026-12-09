@@ -63,11 +63,22 @@ struct NmbDevice {
 
 static double mo_now(void);
 
+struct NmbHeap;
+/* What a resource made from a heap keeps: the heap, the place it asked for (placement heaps), the bytes it counts
+ * in the heap, and whether it was made aliasable (its bytes then count no more). */
+struct mo_heap_ref {
+   struct NmbHeap *heap;
+   uint64_t offset, bytes;
+   bool aliasable;
+};
+static void mo_heap_drop(struct mo_heap_ref *r);
+
 struct NmbBuffer {
    NmbDevice *device;
    struct mm_bo bo;
    uint64_t length;
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
+   struct mo_heap_ref heap;
 };
 
 struct NmbTexture {
@@ -80,6 +91,7 @@ struct NmbTexture {
    NmbTexture *of;                /* a texture view: the texture it views (held until the view goes) */
    uint64_t purgeable;            /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    unsigned refs;                 /* the frontend's reference and one for each view of it */
+   struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
 };
 
@@ -459,8 +471,7 @@ static const struct {
 };
 static const char mo_waived[] =
    "depth and stencil attachments; MSAA targets and resolve; texture arrays, cube and 3D textures; compressed "
-   "formats (PVRTC, ETC2, ASTC); compute; blit encoders; instanced draws; occlusion queries; visibility results; "
-   "heaps; YCbCr planes";
+   "formats (PVRTC, ETC2, ASTC); compute; instanced draws; occlusion queries; visibility results; YCbCr planes";
 
 const char *
 mmd_device_answer_selector(size_t index, uint32_t *kind)
@@ -701,6 +712,7 @@ mmd_buffer_release(NmbBuffer *b)
 {
    if (!b)
       return;
+   mo_heap_drop(&b->heap);
    b->device->gpu->ops->bo_free(b->device->gpu->impl, &b->bo);
    free(b);
 }
@@ -776,15 +788,24 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    return t;
 }
 
+/* The bytes a texture of this descriptor takes: one level, rows of the linear pitch; levels, Mesa's layout of them */
+static uint64_t
+mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
+{
+   const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
+   if (desc->levels > 1)
+      return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
+   return pitch * desc->height;
+}
+
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
    if (!mo_texture_desc_ok(desc, true))
       return NULL;
    const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
-   uint64_t size = pitch * desc->height;
-   if (desc->levels > 1 && !(size = mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
-                                                  (unsigned)desc->levels))) {
+   const uint64_t size = mo_texture_bytes(d, desc);
+   if (!size) {
       mm_set_call("texture_new");
       return NULL;
    }
@@ -914,6 +935,7 @@ mmd_texture_release(NmbTexture *t)
    if (t->of)
       mmd_texture_release(t->of);
    mm_image_destroy(t->image);
+   mo_heap_drop(&t->heap);
    if (t->bo.size)
       t->device->gpu->ops->bo_free(t->device->gpu->impl, &t->bo);
    free(t);
@@ -1328,9 +1350,12 @@ NmbRenderPipeline *
 mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc,
                                      const struct NmbPipelineOptions *options)
 {
+   /* Failing on a binary archive miss: mali-metal's archives hold no binaries (its shader cache does, for every
+    * pipeline), so each lookup misses. Metal answers a miss with nil and an error, and the caller makes the pipeline
+    * without the option: a failure, not a refusal. */
    if (options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */)) {
-      MMD_REFUSE("mali-metal: not supported: pipeline options 0x%llx (binary archives)",
-                 (unsigned long long)options->flags);
+      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
+                 "its shader cache keeps them)", (unsigned long long)options->flags);
       return NULL;
    }
    return mmd_render_pipeline_new(d, desc);
@@ -2745,4 +2770,318 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
    for (unsigned i = 0; i < 2; i++)
       mo_blit_sync(d, out[i]);
    return true;
+}
+
+/* ---- binary archives ------------------------------------------------------------------------------------------ */
+
+/* A binary archive here keeps no binaries: mali-metal's shader cache (the device's cache directory) keeps every
+ * compiled function, keyed by its AIR and constants, whether or not an archive named it. Adding a pipeline makes it
+ * (so its shaders are compiled and cached, as Metal's add does) and counts it; serializing writes a short text file
+ * saying so; an archive opened from a file takes any file (another driver's archive included) as an empty archive. */
+struct NmbBinaryArchive {
+   NmbDevice *device;
+   uint64_t render, compute;
+};
+
+NmbBinaryArchive *
+mmd_binary_archive_new(NmbDevice *d, const char *path)
+{
+   if (path) {
+      FILE *f = fopen(path, "rb");
+      if (!f) {
+         MMD_REFUSE("mali-metal: binary archive %s cannot be opened", path);
+         return NULL;
+      }
+      fclose(f);
+   }
+   NmbBinaryArchive *a = calloc(1, sizeof(*a));
+   if (!a) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   a->device = d;
+   return a;
+}
+
+void
+mmd_binary_archive_release(NmbBinaryArchive *a)
+{
+   free(a);
+}
+
+bool
+mmd_binary_archive_add_render(NmbBinaryArchive *a, const struct NmbRenderPipelineDescriptor *desc)
+{
+   NmbRenderPipeline *rp = mmd_render_pipeline_new(a->device, desc);
+   if (!rp)
+      return false; /* its refusal or failure, by the pipeline's name */
+   mmd_render_pipeline_release(rp);
+   a->render++;
+   return true;
+}
+
+bool
+mmd_binary_archive_serialize(NmbBinaryArchive *a, const char *path)
+{
+   FILE *f = path ? fopen(path, "w") : NULL;
+   if (!f) {
+      MMD_REFUSE("mali-metal: binary archive %s cannot be written", path ? path : "(no path)");
+      return false;
+   }
+   fprintf(f, "mali-metal binary archive: %llu render and %llu compute pipelines were added; the binaries are in "
+           "mali-metal's shader cache, not here\n", (unsigned long long)a->render, (unsigned long long)a->compute);
+   const bool ok = fclose(f) == 0;
+   if (!ok)
+      MMD_REFUSE("mali-metal: binary archive %s cannot be written", path);
+   return ok;
+}
+
+/* ---- heaps ---------------------------------------------------------------------------------------------------- */
+
+/* A heap here is a budget, not one allocation: each resource made from it is its own allocation, counted against the
+ * heap's size. Metal allows it: resources of a heap that alias each other have undefined contents once another
+ * alias is written, so separate memory is a valid answer, with more memory used than the heap's size suggests.
+ * makeAliasable gives a resource's bytes back to the heap's count (its memory is freed with the resource). A
+ * placement heap takes the offsets it is given (heapOffset answers them); an automatic heap places at the next
+ * aligned byte of its count. */
+struct NmbHeap {
+   NmbDevice *device;
+   uint64_t type, size, used, purgeable;
+   unsigned refs; /* the frontend's, and one for each resource made from it */
+};
+
+#define MO_HEAP_ALIGN 16384ull /* a page: what every allocation of this driver is rounded to */
+
+static uint64_t
+mo_heap_round(uint64_t bytes)
+{
+   return (bytes + MO_HEAP_ALIGN - 1) & ~(MO_HEAP_ALIGN - 1);
+}
+
+static void
+mo_heap_unref(struct NmbHeap *h)
+{
+   if (h && !--h->refs)
+      free(h);
+}
+
+static void
+mo_heap_drop(struct mo_heap_ref *r)
+{
+   if (!r->heap)
+      return;
+   if (!r->aliasable)
+      r->heap->used -= r->bytes;
+   mo_heap_unref(r->heap);
+   r->heap = NULL;
+}
+
+bool
+mmd_device_heap_buffer_size_and_align(const NmbDevice *d, uint64_t length, uint64_t options, uint64_t out[2])
+{
+   (void)d;
+   (void)options;
+   out[0] = mo_heap_round(length ? length : 1);
+   out[1] = MO_HEAP_ALIGN;
+   return true;
+}
+
+bool
+mmd_device_heap_texture_size_and_align(const NmbDevice *d, const struct NmbTextureDescriptor *desc, uint64_t out[2])
+{
+   if (!mo_texture_desc_ok(desc, true))
+      return false;
+   const uint64_t bytes = mo_texture_bytes((NmbDevice *)d, desc);
+   if (!bytes) {
+      mm_set_call("device_heap_texture_size_and_align");
+      return false;
+   }
+   out[0] = mo_heap_round(bytes);
+   out[1] = MO_HEAP_ALIGN;
+   return true;
+}
+
+NmbHeap *
+mmd_heap_new(NmbDevice *d, uint64_t type, uint64_t size, uint64_t options)
+{
+   (void)options;
+   if (type > 1 || size == 0) {
+      MMD_REFUSE("mali-metal: not supported: a heap of type %llu and %llu bytes (automatic 0 and placement 1)",
+                 (unsigned long long)type, (unsigned long long)size);
+      return NULL;
+   }
+   NmbHeap *h = calloc(1, sizeof(*h));
+   if (!h) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return NULL;
+   }
+   h->device = d;
+   h->type = type;
+   h->size = mo_heap_round(size);
+   h->refs = 1;
+   return h;
+}
+
+void
+mmd_heap_release(NmbHeap *h)
+{
+   mo_heap_unref(h);
+}
+
+uint64_t
+mmd_heap_size(const NmbHeap *h)
+{
+   return h->size;
+}
+
+uint64_t
+mmd_heap_used_size(const NmbHeap *h)
+{
+   return h->used;
+}
+
+uint64_t
+mmd_heap_allocated_size(const NmbHeap *h)
+{
+   return h->size;
+}
+
+uint64_t
+mmd_heap_max_available_size(const NmbHeap *h, uint64_t alignment)
+{
+   (void)alignment; /* every place is page aligned, past any alignment Metal asks for */
+   return h->used >= h->size ? 0 : h->size - h->used;
+}
+
+uint64_t
+mmd_heap_set_purgeable_state(const NmbHeap *h, uint64_t state)
+{
+   NmbHeap *m = (NmbHeap *)h;
+   const uint64_t before = m->purgeable ? m->purgeable : 2;
+   if (state >= 2 && state <= 4)
+      m->purgeable = state;
+   return before;
+}
+
+/* Room for `bytes` at `offset` (UINT64_MAX: the heap places it): placement heaps take the offset they are given */
+static bool
+mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, struct mo_heap_ref *r)
+{
+   const uint64_t need = mo_heap_round(bytes);
+   if (h->type == 1 && offset == UINT64_MAX) {
+      MO_REFUSE(call, "mali-metal: a resource of a placement heap without an offset");
+      return false;
+   }
+   const uint64_t at = h->type == 1 ? offset : h->used;
+   if (at > h->size || need > h->size - at || (h->type == 0 && need > h->size - h->used)) {
+      MO_REFUSE(call, "mali-metal: %llu bytes at %llu do not fit a heap of %llu (%llu used)", (unsigned long long)need,
+                (unsigned long long)at, (unsigned long long)h->size, (unsigned long long)h->used);
+      return false;
+   }
+   h->used += need;
+   h->refs++;
+   *r = (struct mo_heap_ref){.heap = h, .offset = at, .bytes = need};
+   return true;
+}
+
+NmbBuffer *
+mmd_heap_new_buffer(const NmbHeap *h, uint64_t length, uint64_t options, uint64_t offset)
+{
+   NmbHeap *m = (NmbHeap *)h;
+   struct mo_heap_ref r;
+   if (!mo_heap_take(m, "heap_new_buffer", length, offset, &r))
+      return NULL;
+   NmbBuffer *b = mmd_buffer_new(m->device, length, options, NULL);
+   if (!b) {
+      mo_heap_drop(&r);
+      return NULL;
+   }
+   b->heap = r;
+   return b;
+}
+
+NmbTexture *
+mmd_heap_new_texture(const NmbHeap *h, const struct NmbTextureDescriptor *desc, uint64_t offset)
+{
+   NmbHeap *m = (NmbHeap *)h;
+   uint64_t sa[2];
+   struct mo_heap_ref r;
+   if (!mmd_device_heap_texture_size_and_align(m->device, desc, sa) ||
+       !mo_heap_take(m, "heap_new_texture", sa[0], offset, &r))
+      return NULL;
+   NmbTexture *t = mmd_texture_new(m->device, desc);
+   if (!t) {
+      mo_heap_drop(&r);
+      return NULL;
+   }
+   t->heap = r;
+   return t;
+}
+
+bool
+mmd_buffer_make_aliasable(const NmbBuffer *b)
+{
+   struct mo_heap_ref *r = (struct mo_heap_ref *)&b->heap;
+   if (r->heap && !r->aliasable) {
+      r->aliasable = true;
+      r->heap->used -= r->bytes;
+   }
+   return true;
+}
+
+bool
+mmd_buffer_is_aliasable(const NmbBuffer *b)
+{
+   return b->heap.aliasable;
+}
+
+uint64_t
+mmd_buffer_heap_offset(const NmbBuffer *b)
+{
+   return b->heap.heap ? b->heap.offset : 0;
+}
+
+bool
+mmd_texture_make_aliasable(const NmbTexture *t)
+{
+   struct mo_heap_ref *r = (struct mo_heap_ref *)&t->heap;
+   if (r->heap && !r->aliasable) {
+      r->aliasable = true;
+      r->heap->used -= r->bytes;
+   }
+   return true;
+}
+
+bool
+mmd_texture_is_aliasable(const NmbTexture *t)
+{
+   return t->heap.aliasable;
+}
+
+uint64_t
+mmd_texture_heap_offset(const NmbTexture *t)
+{
+   return t->heap.heap ? t->heap.offset : 0;
+}
+
+/* newLinearTextureWithDescriptor:offset:bytesPerRow:bytesPerImage: (private): a 2D texture over a buffer's bytes, as
+ * newTextureWithDescriptor:offset:bytesPerRow:, at the linear alignment the device answers (64 bytes). */
+NmbTexture *
+mmd_texture_new_linear(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset, uint64_t bytes_per_row,
+                       uint64_t bytes_per_image)
+{
+   (void)bytes_per_image; /* one slice */
+   if (!b || !desc) {
+      MMD_REFUSE("mali-metal: a linear texture without a buffer or a descriptor");
+      return NULL;
+   }
+   if (offset % 64 || bytes_per_row % 64) {
+      MMD_REFUSE("mali-metal: a linear texture at %llu, %llu bytes a row: not at the device's 64-byte alignment",
+                 (unsigned long long)offset, (unsigned long long)bytes_per_row);
+      return NULL;
+   }
+   NmbTexture *t = mmd_texture_new_on_buffer(b, desc, offset, bytes_per_row, false);
+   if (!t)
+      mm_set_call("texture_new_linear");
+   return t;
 }
