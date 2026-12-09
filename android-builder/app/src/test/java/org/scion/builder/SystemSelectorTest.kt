@@ -15,9 +15,9 @@ class SystemSelectorTest {
                   uid: Int = 0, gid: Int = 80): SystemSelector.Entry =
         SystemSelector.Entry(path, dType, mode, uid, gid, size)
 
-    private val REG = 0o100644
-    private val DIR = 0o040755
-    private val LNK = 0o120755
+    private val REG = 0x81A4
+    private val DIR = 0x41ED
+    private val LNK = 0xA1ED
 
     private fun census(vararg entries: SystemSelector.Entry): String =
         entries.joinToString("") { ent ->

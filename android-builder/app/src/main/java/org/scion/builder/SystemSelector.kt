@@ -127,10 +127,10 @@ object SystemSelector {
     private val KEEP_LANG = setOf("en", "Base", "English", "en_US", "en_GB")
 
     // mode type bits (Python's stat module)
-    private const val S_IFMT = 0o170000
-    private const val S_IFREG = 0o100000
-    private const val S_IFDIR = 0o040000
-    private const val S_IFLNK = 0o120000
+    private const val S_IFMT = 0xF000
+    private const val S_IFREG = 0x8000
+    private const val S_IFDIR = 0x4000
+    private const val S_IFLNK = 0xA000
 
     // APFS d_type values from the census
     private const val DT_DIR = 4
@@ -287,21 +287,21 @@ object SystemSelector {
     fun varSkeleton(census: List<Entry>): String {
         val skip = arrayOf(STAGED_APPS.removeSuffix("/"), "private/var/MobileAsset/")
         val extra = arrayOf(
-            arrayOf("/private/var/db/uuidtext", 0o755, 272, 272),                      // logd
-            arrayOf("/private/var/db/diagnostics/timesync", 0o755, 272, 272),
-            arrayOf("/private/var/containers", 0o755, 0, 0),                           // containermanagerd
-            arrayOf("/private/var/containers/Data", 0o755, 0, 0),
-            arrayOf("/private/var/containers/Shared", 0o755, 0, 0),
-            arrayOf("/private/var/containers/Bundle", 0o755, 0, 0),
-            arrayOf("/private/var/mobile/Containers", 0o755, 501, 501),
-            arrayOf("/private/var/mobile/Containers/Data", 0o755, 501, 501),
-            arrayOf("/private/var/mobile/Containers/Shared", 0o755, 501, 501),
-            arrayOf("/private/var/mobile/Library/Caches", 0o755, 501, 501),
-            arrayOf("/private/var/mobile/Library/Preferences", 0o755, 501, 501),
-            arrayOf("/private/var/mobile/Library/Logs", 0o755, 501, 501),
-            arrayOf("/private/var/root/Library/Caches", 0o700, 0, 0),
-            arrayOf("/private/var/root/Library/Preferences", 0o700, 0, 0),
-            arrayOf("/private/var/root/Library/Logs", 0o700, 0, 0),
+            arrayOf("/private/var/db/uuidtext", 493, 272, 272),                      // logd
+            arrayOf("/private/var/db/diagnostics/timesync", 493, 272, 272),
+            arrayOf("/private/var/containers", 493, 0, 0),                           // containermanagerd
+            arrayOf("/private/var/containers/Data", 493, 0, 0),
+            arrayOf("/private/var/containers/Shared", 493, 0, 0),
+            arrayOf("/private/var/containers/Bundle", 493, 0, 0),
+            arrayOf("/private/var/mobile/Containers", 493, 501, 501),
+            arrayOf("/private/var/mobile/Containers/Data", 493, 501, 501),
+            arrayOf("/private/var/mobile/Containers/Shared", 493, 501, 501),
+            arrayOf("/private/var/mobile/Library/Caches", 493, 501, 501),
+            arrayOf("/private/var/mobile/Library/Preferences", 493, 501, 501),
+            arrayOf("/private/var/mobile/Library/Logs", 493, 501, 501),
+            arrayOf("/private/var/root/Library/Caches", 448, 0, 0),
+            arrayOf("/private/var/root/Library/Preferences", 448, 0, 0),
+            arrayOf("/private/var/root/Library/Logs", 448, 0, 0),
         )
         val dirs = LinkedHashMap<String, Triple<Int, Int, Int>>()
         val links = ArrayList<Pair<String, String>>()
@@ -310,7 +310,7 @@ object SystemSelector {
             if (skip.any(e.path::startsWith)) continue
             val kind = e.mode and S_IFMT
             if (kind == S_IFDIR) {
-                dirs["/" + e.path] = Triple(e.mode and 0o7777, e.uid, e.gid)
+                dirs["/" + e.path] = Triple(e.mode and 0xFFF, e.uid, e.gid)
             } else if (kind == S_IFLNK) {
                 links.add(Pair(e.linkTarget, "/" + e.path))
             }
