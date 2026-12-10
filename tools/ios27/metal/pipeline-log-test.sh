@@ -38,7 +38,8 @@ check() {
 }
 
 build "$T/with" $list
-without=$(echo "$list" | sed 's/ *frontend-pipeline-log//')
+# the twin: the patches before frontend-pipeline-log only (a later one may take its context: frontend-texture-log does)
+without=$(echo "$list" | sed 's/ *frontend-pipeline-log.*//')
 build "$T/without" $without
 F=tools/ios27/metal2/NativeBridgeMetalFrontend.mm
 fail=0

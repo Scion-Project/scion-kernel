@@ -572,3 +572,220 @@ mm_test_n11_xr(void)
    test_xr_round_trip();
    test_xr_cost();
 }
+
+/* N12: Settings' search bar is a two-plane 'b3a8' IOSurface (CoreVideo's kCVPixelFormatType_30RGBLE_8A_BiPlanar:
+ * plane 0 the colour words of 'w30r', plane 1 an 8-bit alpha byte a pixel) that Core Animation draws and samples as
+ * RGB10A8_2P_XR10 (550) over plane 0; N11 refused it ("plane 0 of a planar IOSurface"), and the refusal marker sent
+ * the next launch to metal2vulkan. Here: a 13x5 surface, plane 0 at 64 bytes a row, plane 1 at 32 bytes a row after
+ * a gap; sampled, stored, the planes' bytes between rows and between planes untouched, the cache maintenance of each
+ * plane's rows. */
+enum { B3A8_CPITCH = 64, B3A8_APITCH = 32, B3A8_ALPHA = 4096 + 16 * 64 }; /* plane 1 past a gap after plane 0 */
+static const struct NmbSurfacePlane n12_b3a8 = {.offset = 4096, .bytes_per_row = B3A8_CPITCH, .planar = true,
+                                                .has_ycbcr = true, .pixel_format = 0x62336138, .plane = 0,
+                                                .width = W, .height = H, .chroma_offset = B3A8_ALPHA,
+                                                .chroma_bytes_per_row = B3A8_APITCH};
+
+static void
+test_b3a8_sample(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   uint8_t *mem = NULL;
+   CHECK(posix_memalign((void **)&mem, 16384, 16384) == 0, "surface memory");
+   memset(mem, 0xa5, 16384);
+   for (unsigned y = 0; y < H; y++)
+      for (unsigned x = 0; x < W; x++) {
+         unsigned c[3];
+         n11_codes(y * W + x, 1, c);
+         const uint32_t w = n11_w30r(c[0], c[1], c[2]);
+         memcpy(mem + n12_b3a8.offset + y * B3A8_CPITCH + x * 4, &w, 4);
+         mem[B3A8_ALPHA + y * B3A8_APITCH + x] = (uint8_t)(y * 50 + x * 3); /* 0..249 */
+      }
+   NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, 16384, 0);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 550, .width = W, .height = H, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &n12_b3a8) : NULL;
+   CHECK(t, "RGB10A8_2P_XR10 over plane 0 of a 'b3a8' IOSurface builds: %s", mmd_last_error());
+   struct NmbTextureDescriptor ttd = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(fr.dev, &ttd);
+   NmbRenderPipeline *rp = n11_pipeline(&fr, 80);
+   unsigned sub = 0;
+   CHECK(t && target && rp && n11_pass(&fr, rp, target, 2, 1, t, &sub), "a pass sampling it: %s", mmd_last_error());
+   void *shadow = NULL;
+   uint64_t sgpu = 0, spitch = 0;
+   struct mm_xr_stats st = {0};
+   if (t)
+      mm_objects_texture_xr(t, &shadow, &sgpu, &spitch, &st);
+   unsigned colour = 0, alpha = 0, alpha_one = 0;
+   for (unsigned y = 0; shadow && y < H; y++)
+      for (unsigned x = 0; x < W; x++) {
+         unsigned c[3];
+         n11_codes(y * W + x, 1, c);
+         const uint16_t *px = (const uint16_t *)((const uint8_t *)shadow + y * spitch) + x * 4;
+         bool ok = true;
+         for (unsigned k = 0; k < 3; k++)
+            ok &= n11_half_is(px[k], ((float)c[k] - 384.0f) / 510.0f);
+         colour += ok;
+         alpha += n11_half_is(px[3], (float)(y * 50 + x * 3) / 255.0f);
+         alpha_one += px[3] == 0x3c00;
+      }
+   CHECK(st.loads == 1 && st.rows_converted == H, "both planes converted before the pass (%llu rows)",
+         (unsigned long long)st.rows_converted);
+   CHECK(colour == W * H, "plane 0: (code - 384) / 510 of each colour channel (%u of %u)", colour, W * H);
+   CHECK(alpha == W * H, "plane 1: alpha byte / 255 (%u of %u)", alpha, W * H);
+   CHECK(alpha_one <= 1, "twin: alpha is not BGR10_XR's 1.0 (%u pixels read 1.0)", alpha_one);
+   /* another process changes only an alpha byte: the next pass converts that row */
+   mem[B3A8_ALPHA + 2 * B3A8_APITCH + 4] = 255;
+   CHECK(t && n11_pass(&fr, rp, target, 2, 1, t, &sub), "a second pass: %s", mmd_last_error());
+   if (t)
+      mm_objects_texture_xr(t, &shadow, &sgpu, &spitch, &st);
+   const uint16_t *p24 = shadow ? (const uint16_t *)((const uint8_t *)shadow + 2 * spitch) + 4 * 4 : NULL;
+   CHECK(p24 && p24[3] == 0x3c00 && st.rows_converted == H + 1,
+         "a changed alpha byte reaches the shadow (%04x), one row converted (%llu)", p24 ? p24[3] : 0,
+         (unsigned long long)st.rows_converted);
+   /* the cache maintenance: each plane's rows, not the gap between them */
+   struct mm_range r[2];
+   const unsigned nr = t ? mm_objects_texture_xr_ranges(t, r) : 0;
+   const uint64_t base = sbuf ? mmd_buffer_gpu_address(sbuf) : 0;
+   CHECK(nr == 2 && r[0].gpu == base + 4096 && r[0].size == B3A8_CPITCH * H && r[1].gpu == base + B3A8_ALPHA &&
+            r[1].size == B3A8_APITCH * H,
+         "cache maintenance of plane 0's rows and plane 1's rows (%u ranges)", nr);
+   CHECK(nr != 2 || !(r[0].gpu <= base + B3A8_ALPHA - 1 && r[0].gpu + r[0].size > base + 4096 + B3A8_CPITCH * H),
+         "twin: not one range over both planes and the gap");
+
+   /* plane 1 alone as R8Unorm (Core Animation's own reads of the alpha plane): a plain texture over its bytes */
+   struct NmbSurfacePlane p1 = n12_b3a8;
+   p1.plane = 1;
+   p1.offset = B3A8_ALPHA;
+   p1.bytes_per_row = B3A8_APITCH;
+   struct NmbTextureDescriptor r8 = td;
+   r8.format = 10;
+   NmbTexture *a8 = sbuf ? mmd_texture_new_iosurface(sbuf, &r8, &p1) : NULL;
+   uint8_t got[W] = {0};
+   const uint64_t row1[6] = {0, 1, 0, W, 1, 1};
+   CHECK(a8 && mmd_texture_get_bytes(a8, got, W, 0, W, row1, 0, 0) && got[0] == 50 && got[3] == 59,
+         "plane 1 as R8Unorm reads the alpha plane's own bytes (%u %u): %s", got[0], got[3], mmd_last_error());
+   mmd_texture_release(a8);
+
+   /* refused by name: over plane 1, over another OSType, over a surface without a second plane, an alpha plane that
+    * starts inside the colour plane or runs past the surface */
+   struct NmbSurfacePlane bad = n12_b3a8;
+   bad.plane = 1;
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &bad) && strstr(mmd_last_error(), "plane 1"),
+         "550 over plane 1 refused: %s", mmd_last_error());
+   bad = n12_b3a8;
+   bad.pixel_format = 0x34323076; /* 420v */
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &bad) && strstr(mmd_last_error(), "'420v'"),
+         "550 over a '420v' surface refused naming it: %s", mmd_last_error());
+   bad = n12_b3a8;
+   bad.has_ycbcr = false;
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &bad), "550 without plane 1's facts refused");
+   bad = n12_b3a8;
+   bad.chroma_offset = 4096 + 2 * B3A8_CPITCH;
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &bad) && strstr(mmd_last_error(), "overlaps"),
+         "an alpha plane inside the colour plane refused: %s", mmd_last_error());
+   bad = n12_b3a8;
+   bad.chroma_offset = 16384 - 64;
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &bad), "an alpha plane past the surface refused");
+   CHECK(sbuf && !mmd_texture_new_on_buffer(sbuf, &td, 0, 64, true) && strstr(mmd_last_error(), "two-plane"),
+         "550 over a buffer (no alpha plane) refused by name: %s", mmd_last_error());
+
+   mmd_render_pipeline_release(rp);
+   mmd_texture_release(target);
+   mmd_texture_release(t);
+   mmd_buffer_release(sbuf);
+   free(mem);
+   n11_close(&fr);
+}
+
+/* Rendered into: after a storing pass both planes hold the shadow's values -- colour codes as BGR10_XR's, bits 30-31
+ * zero; alpha round(a * 255) of a clamped to [0, 1] -- the bytes past each row and between the planes untouched; a
+ * load-and-store round-trips every byte; 551 (sRGB) keeps alpha linear. */
+static void
+test_b3a8_store(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   static const uint64_t fmts[2] = {550, 551};
+   NmbRenderPipeline *rp = n11_pipeline(&fr, 550);
+   CHECK(rp, "a pipeline for RGB10A8_2P_XR10: %s", mmd_last_error());
+   for (unsigned f = 0; f < 2; f++) {
+      uint8_t *mem = NULL;
+      CHECK(posix_memalign((void **)&mem, 16384, 16384) == 0, "surface memory");
+      memset(mem, 0xa5, 16384);
+      NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, 16384, 0);
+      struct NmbTextureDescriptor td = {.type = 2, .format = fmts[f], .width = W, .height = H, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &n12_b3a8) : NULL;
+      void *shadow = NULL;
+      uint64_t sgpu = 0, spitch = 0;
+      struct mm_xr_stats st = {0};
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &sgpu, &spitch, &st);
+      static const uint16_t av[] = {0x0000, 0x3c00, 0x3800 /* 0.5 */, 0xbc00 /* -1 */, 0x4000 /* 2 */, 0x2c00 /* 1/16 */};
+      for (unsigned y = 0; shadow && y < H; y++)
+         for (unsigned x = 0; x < W; x++) {
+            uint16_t *px = (uint16_t *)((uint8_t *)shadow + y * spitch) + x * 4;
+            px[0] = 0x3800; /* 0.5 */
+            px[1] = 0x0000;
+            px[2] = 0x3c00;
+            px[3] = av[(y * W + x) % 6];
+         }
+      unsigned sub = 0;
+      CHECK(t && rp && n11_pass(&fr, rp, t, 0, 1, NULL, &sub), "format %llu: a pass storing it: %s",
+            (unsigned long long)fmts[f], mmd_last_error());
+      static const uint8_t want_a[] = {0, 255, 128, 0, 255, 16};
+      unsigned colour = 0, alpha = 0, pad = 0, gap = 0;
+      for (unsigned y = 0; y < H; y++) {
+         for (unsigned x = 0; x < W; x++) {
+            uint32_t w;
+            memcpy(&w, mem + n12_b3a8.offset + y * B3A8_CPITCH + x * 4, 4);
+            const unsigned r = (w >> 20) & 1023, g = (w >> 10) & 1023, b = w & 1023;
+            colour += (w >> 30) == 0 && g == 384 && b == 894 && (f ? r > 639 : r == 639); /* sRGB 0.5 encodes higher */
+            alpha += mem[B3A8_ALPHA + y * B3A8_APITCH + x] == want_a[(y * W + x) % 6];
+         }
+         for (unsigned b = W * 4; b < B3A8_CPITCH; b++)
+            pad += mem[n12_b3a8.offset + y * B3A8_CPITCH + b] == 0xa5;
+         for (unsigned b = W; b < B3A8_APITCH; b++)
+            pad += mem[B3A8_ALPHA + y * B3A8_APITCH + b] == 0xa5;
+      }
+      for (unsigned b = n12_b3a8.offset + H * B3A8_CPITCH; b < B3A8_ALPHA; b++)
+         gap += mem[b] == 0xa5;
+      CHECK(colour == W * H, "format %llu: plane 0's colour words (%u of %u)", (unsigned long long)fmts[f], colour,
+            W * H);
+      CHECK(alpha == W * H, "format %llu: plane 1's alpha bytes, round(a * 255) clamped, linear (%u of %u)",
+            (unsigned long long)fmts[f], alpha, W * H);
+      CHECK(pad == (B3A8_CPITCH - W * 4 + B3A8_APITCH - W) * H && gap == B3A8_ALPHA - 4096 - H * B3A8_CPITCH,
+            "the rows' padding and the gap between the planes untouched (%u, %u)", pad, gap);
+      CHECK(mem[n12_b3a8.offset + W * 4] == 0xa5 && mem[B3A8_ALPHA + W] == 0xa5,
+            "twin: the store wrote no wider than the texture's rows");
+      /* load and store: every byte of both planes round-trips */
+      for (unsigned i = 0; i < H * B3A8_APITCH; i++)
+         if (i % B3A8_APITCH < W)
+            mem[B3A8_ALPHA + i] = (uint8_t)(i * 13 + 7);
+      uint8_t before[16384];
+      memcpy(before, mem, 16384);
+      CHECK(t && n11_pass(&fr, rp, t, 1, 1, NULL, &sub) && !memcmp(before, mem, 16384),
+            "format %llu: loaded and stored, both planes round-trip byte for byte", (unsigned long long)fmts[f]);
+      mmd_texture_release(t);
+      mmd_buffer_release(sbuf);
+      free(mem);
+   }
+   mmd_render_pipeline_release(rp);
+   n11_close(&fr);
+}
+
+void
+mm_test_n12_planes(void)
+{
+   test_b3a8_sample();
+   test_b3a8_store();
+}
