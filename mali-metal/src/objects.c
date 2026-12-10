@@ -392,6 +392,37 @@ mo_held_format(uint64_t format)
    return fi.held_as_rgba16f ? 115 /* MTLPixelFormatRGBA16Float */ : format;
 }
 
+/* A pipeline's colour format as mali-metal renders it: what the bridge makes a pipeline for, mali-metal makes one for
+ * (Core Animation builds pipelines for formats ahead of any texture of them: N8.2's 550). A held format renders as its
+ * texture is held (mo_held_format); the two-plane YCbCr formats (Metal's 500-620, every one the bridge has a pipeline
+ * for) as RGBA16Float, the frontend's converted colour (a YCbCr texture itself is refused by name, so no pass renders
+ * into one: v6 renders into no two-plane image here); the bfloat formats as the float32 ones that hold every bfloat value exactly; RGBX8Snorm
+ * as RGBA8Snorm, the 8-bit snorm target v6 has. */
+static bool
+mo_two_plane_ycbcr(uint64_t format)
+{
+   static const uint16_t first[] = {500, 502, 505, 520, 525, 540, 564, 580, 591, 608, 615};
+   static const uint16_t last[] = {500, 503, 510, 523, 530, 548, 575, 585, 602, 613, 620};
+   for (unsigned i = 0; i < sizeof(first) / sizeof(first[0]); i++)
+      if (format >= first[i] && format <= last[i])
+         return format != 521 && format != 524; /* the one-plane 4:2:2 and 4:4:4 between them */
+   return false;
+}
+
+static uint64_t
+mo_pipeline_format(uint64_t format)
+{
+   if (mo_two_plane_ycbcr(format))
+      return 115; /* MTLPixelFormatRGBA16Float */
+   switch (format) {
+   case 26: return 55;   /* R16Bfloat: R32Float */
+   case 66: return 105;  /* RG16Bfloat: RG32Float */
+   case 116: return 125; /* RGBA16Bfloat: RGBA32Float */
+   case 302: return 72;  /* RGBX8Snorm: RGBA8Snorm */
+   default: return mo_held_format(format);
+   }
+}
+
 /* The format of a texture's memory: its own, or the one it is held in */
 static uint64_t
 mo_texture_format(const NmbTexture *t)
@@ -1449,7 +1480,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
          continue;
       struct mmt_pixel_format_info fi;
       struct mmt_blend_result br;
-      const uint64_t format = mo_held_format(c->format); /* an XR target is the RGBA16Float its texture is held in */
+      const uint64_t format = mo_pipeline_format(c->format);
       if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || !fi.render_target) {
          MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour format %llu on attachment %u (%s)",
                     (unsigned long long)c->format, i, fi.reason ? fi.reason : "not a colour render target");

@@ -22,7 +22,12 @@
  *     texture refuses by name, its bytes being RGBA16Float's;
  *   - the format audit against what the bridge accepts: ARGB8 (84, 85) and the RGBX family (300-325), private formats
  *     metal2vulkan holds as RGBA with a rotated or x-channel view, are formats v6 has (A8R8G8B8, R8G8B8X8, ...); mali-metal
- *     refused them as unknown.
+ *     refused them as unknown;
+ *   - a pipeline's colour format, by the same standard: Core Animation builds pipelines for formats before any texture
+ *     of them exists (N8.2's 550 came right after its five probe textures), and the bridge makes one for every
+ *     two-plane YCbCr format (rendering the converted colour, its pass refused where it cannot) and the bfloat ones;
+ *     mali-metal makes them too, with a stand-in target (RGBA16Float for YCbCr, float32 for bfloat); a YCbCr texture
+ *     stays refused by name, so no pass renders into one.
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -778,6 +783,66 @@ test_private_formats(void)
    mmd_device_release(dev);
 }
 
+static void
+test_pipeline_formats(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   NmbLibrary *vl = mmd_library_new(dev, mm_vid_vs_bc, mm_vid_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_np_fs_bc, mm_np_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_vid_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_np_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   /* every colour format the bridge makes a float pipeline for, by Metal's numbers: the uncompressed float/unorm
+    * targets, the private ARGB8/RGBX ones, the held XR ones, the two-plane YCbCr ones and bfloat */
+   static const uint16_t accepted[] = {
+      1,   10,  11,  12,  20,  22,  25,  26,  30,  31,  32,  40,  42,  43,  55,  60,  62,  65,  66,  70,  71,  72,
+      80,  81,  84,  85,  90,  92,  94,  105, 110, 112, 115, 116, 125, 300, 301, 302, 315, 325, 500, 502, 503, 505,
+      506, 507, 508, 509, 510, 520, 522, 523, 525, 526, 527, 528, 529, 530, 540, 541, 542, 543, 544, 545, 546, 547,
+      548, 550, 551, 552, 553, 554, 555, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 580, 581, 582,
+      583, 584, 585, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 608, 609, 610, 611, 612, 613, 615,
+      616, 617, 618, 619, 620};
+   unsigned made = 0;
+   for (unsigned i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
+      rpd->colors[0] = (struct NmbColorAttachment){.format = accepted[i], .write_mask = 0xf, .blending = 1,
+                                                    .source_rgb = 4, .destination_rgb = 5, .source_alpha = 1,
+                                                    .destination_alpha = 5};
+      NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+      CHECK(rp, "a pipeline whose colour 0 is %u (the bridge makes one): %s", accepted[i], mmd_last_error());
+      made += rp != NULL;
+      mmd_render_pipeline_release(rp);
+   }
+   CHECK(made == sizeof(accepted) / sizeof(accepted[0]), "%u of %zu pipelines made", made,
+         sizeof(accepted) / sizeof(accepted[0]));
+   /* twins: formats the bridge makes no colour target of (or this GPU has none of) stay refused by name */
+   static const uint16_t refused[] = {41 /* A1BGR5 */, 93 /* RGB9E5 */, 160 /* PVRTC */, 180 /* ETC2 */,
+                                      252 /* Depth32Float */, 501 /* one-plane 4:2:2 */, 556 /* RGBA16Float_XR */,
+                                      576 /* R10Unorm_X6 */, 624 /* RGB10A8_2P */, 699 /* nothing */};
+   for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+      rpd->colors[0] = (struct NmbColorAttachment){.format = refused[i], .write_mask = 0xf};
+      NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+      CHECK(!rp && strstr(mmd_last_error(), "not supported: colour format"), "twin: colour format %u refused (%s)",
+            refused[i], mmd_last_error());
+      mmd_render_pipeline_release(rp);
+   }
+   /* no pass renders into a YCbCr target: a YCbCr texture is refused by name where it is made (bind its planes) */
+   struct NmbTextureDescriptor yd = {.type = 2, .format = 500, .width = 64, .height = 64, .depth = 1, .levels = 1,
+                                     .samples = 1, .usage = 5};
+   NmbTexture *yt = mmd_texture_new(dev, &yd);
+   CHECK(!yt && strstr(mmd_last_error(), "not supported"), "twin: a YCbCr texture refused by name (%s)",
+         mmd_last_error());
+   mmd_texture_release(yt);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n8(void)
 {
@@ -786,4 +851,5 @@ mm_test_n8(void)
    test_texture_3d();
    test_held_xr();
    test_private_formats();
+   test_pipeline_formats();
 }
