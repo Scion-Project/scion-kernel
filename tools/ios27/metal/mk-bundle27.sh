@@ -2,9 +2,10 @@
 # Starbite's tools/ios27/metal2/build-starbite-metal.sh for iOS 27: StarbiteMetal.bundle (HotMetal2.mm + NativeBridgeMetalFrontend.mm + the bridge +
 # PanVK, arm64, ad hoc signed) and m2vtest -> $W/stage (unstripped copies in $W/sym).
 #   DEVELOPER_DIR=<Xcode 16.4> tools/ios27/metal/mk-bundle27.sh   (after bridge.sh and mk-panvk27.sh)
-#   NATIVE_METAL=1 ...: also mali-metal, the native Metal driver (docs/ios27/NATIVE-METAL.md), as libmali_metal.dylib in the
-#   bundle (tools/ios27/metal2/mk-mmtest.sh). Inert either way until /var/local/mtl2-native lists a process: the frontend's
-#   switch (patches/frontend-native-dispatch.diff, tools/ios27/metal/gen-native-dispatch.py) gives every other process metal2vulkan.
+#   mali-metal, the native Metal driver (docs/ios27/NATIVE-METAL.md), is built into the bundle as libmali_metal.dylib by default
+#   (tools/ios27/metal2/mk-mmtest.sh; since 10 Dec the root turns it on for backboardd, steps.d/82-mtl2-native.sh); NATIVE_METAL=0
+#   leaves it out. It is used only by the processes /var/local/mtl2-native lists: the frontend's switch
+#   (patches/frontend-native-dispatch.diff, tools/ios27/metal/gen-native-dispatch.py) gives every other process metal2vulkan.
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
@@ -62,7 +63,7 @@ cp "$PANVK" "$B/libvulkan_panfrost.dylib"
 install_name_tool -id @loader_path/libvulkan_panfrost.dylib "$B/libvulkan_panfrost.dylib" 2>/dev/null
 xcrun strip -x "$B/libvulkan_panfrost.dylib"
 codesign -f -s - "$B/libvulkan_panfrost.dylib" 2>/dev/null
-if [ -n "${NATIVE_METAL:-}" ]; then
+if [ "${NATIVE_METAL:-1}" != 0 ]; then
 	TARGETS=dylib W=$W tools/ios27/metal2/mk-mmtest.sh || exit 1
 	cp $W/stage/libmali_metal.dylib "$B/libmali_metal.dylib"
 fi

@@ -140,6 +140,8 @@ jobs:
         run: sh tools/ios27/metal/pipeline-log-test.sh
       - name: "The frontend's per-process switch to the native Metal driver (off by default): /var/local/mtl2-native picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
         run: sh tools/ios27/metal/native-dispatch-test.sh
+      - name: "The root turns the native Metal driver on for backboardd (steps.d/82-mtl2-native.sh): the marker directory, an old driver's markers removed, the shader cache only when made from the root's QuartzCore library, and MTL2_NATIVE=0 / no dylib / the GL compositor leave it off"
+        run: bash tools/ios27/fullroot/mtl2-native-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
         run: sh tools/s6e3ha8-gamma-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)

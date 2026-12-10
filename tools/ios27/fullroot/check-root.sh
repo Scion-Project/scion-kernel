@@ -117,6 +117,15 @@ if [[ -f $R/private/var/local/macho-lse.log ]]; then
     r=$("$PY" -I "$H/../lse/macho-lse.py" verify "$R" --log "$R/private/var/local/macho-lse.log" 2>&1 | tail -1)
     case $r in "verify: "*" ok, 0 bad") ok "Mach-O LSE rewrite: $r";; *) bad "Mach-O LSE rewrite: $r";; esac
 else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run: it is off unless ENABLE_MACHO_LSE=1)"; fi
+# the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
+# marker directory it can write (the launch guard), else it never gets the native back end
+if [[ -s $R/private/var/local/mtl2-native ]]; then
+    N=$R/private/var/local/mtl2-native-refused
+    [[ -f $R/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib ]] && ok "native Metal for: $(tr '\n' ' ' < "$R/private/var/local/mtl2-native")(libmali_metal.dylib in the bundle)" || bad "mtl2-native names processes but StarbiteMetal.bundle has no libmali_metal.dylib (steps.d/82-mtl2-native.sh)"
+    [[ -d $N && $(stat -f %Lp "$N" 2>/dev/null || stat -c %a "$N") == 777 ]] && ok "mtl2-native-refused/ is 0777 (the launch guard can write its markers)" || bad "mtl2-native-refused/ missing or not 0777: the native processes cannot arm their launch guard"
+    n=$(find "$N" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '); [[ $n == 0 ]] && ok "no launch-guard markers on the root" || info "$n launch-guard marker(s) on the root: those processes start on metal2vulkan"
+    c=$(find "$R/private/var/local/m2v-cache/u501/mali-metal" -name '*.bin' 2>/dev/null | wc -l | tr -d ' '); info "native shader cache for uid 501: $c entries"
+else info "no native Metal on this root (no /private/var/local/mtl2-native: MTL2_NATIVE=0, or steps.d/82-mtl2-native.sh found no libmali_metal.dylib)"; fi
 # the package manager (steps.d/60-sileo.sh): all of it or none of it, and nothing it must not bring
 if [[ -d $R/jb ]]; then
     for f in jb/usr/bin/dpkg jb/usr/bin/apt-get jb/prep.sh jb/.scion-stamp usr/local/bin/jb_seed usr/local/bin/var_sync; do
