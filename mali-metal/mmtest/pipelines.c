@@ -16,6 +16,12 @@
  *
  * MM_PIPELINES_LIST=1 lists each function's type (1 vertex, 2 fragment, 3 kernel; 0 refused) and name.
  *
+ * MM_PIPELINES_CACHE=DIR gives the device DIR as its shader cache, as the frontend gives a process its cache directory
+ * (/var/local/m2v-cache/u<uid> on the phone): the binaries land in DIR/mali-metal/<key>.bin, named by their content
+ * alone (the G72's gpu_id, the function's bitcode, its constant values, the targets, the linked layout), so a cache
+ * made here from a phone's journal is the one that phone's first launch would have written -- with the same Mesa pin
+ * and patches, and the same MM_CACHE_VERSION. The last line says how many were written and found.
+ *
  * Exit status: 0 when every pipeline (or function) was made, 1 when some were not, 2 on a usage or input error.
  */
 #include <stdbool.h>
@@ -384,7 +390,8 @@ main(int argc, char **argv)
       fprintf(stderr, "usage: mm-pipelines LIBRARY.metallib|builtin [pipelines.log]\n");
       return 2;
    }
-   NmbDevice *dev = mmd_device_open("fake", NULL);
+   const char *cache = getenv("MM_PIPELINES_CACHE");
+   NmbDevice *dev = mmd_device_open("fake", cache && *cache ? cache : NULL);
    if (!dev) {
       fprintf(stderr, "mm-pipelines: no device: %s\n", mmd_last_error());
       return 2;
@@ -417,6 +424,12 @@ main(int argc, char **argv)
       free(text);
    } else {
       rc = sweep_functions(lib);
+   }
+   if (cache && *cache) {
+      struct NmbShaderCacheStats c;
+      if (mmd_device_shader_cache_stats(dev, &c))
+         printf("mm-pipelines: shader cache %s/mali-metal: %llu compiled, %llu written, %llu found\n", cache,
+                (unsigned long long)c.misses, (unsigned long long)c.writes, (unsigned long long)c.hits);
    }
    mmd_library_release(lib);
    free(bytes);
