@@ -52,6 +52,14 @@ both = [dis[k].get('Label') for k in dis if k in jobs]; print('ok    disabled jo
 for need in ('com.apple.backboardd', 'com.apple.SpringBoard', 'com.apple.configd', 'com.apple.lsd', 'com.apple.runningboardd', 'com.herolte.autorun',
              'com.apple.medialibraryd'):
     has = any(j.get('Label') == need for j in jobs.values()); print(('ok    ' if has else 'FAIL  ') + 'job ' + need); bad |= (not has)
+# Settings > General > iPhone Storage: storagedatad, storagekitd, spaceattributiond and CacheDelete's deleted (com.apple.cache_delete);
+# spaceattributiond's job is limited to an APFS device tree (filesystems:e-apfs), which the S9's ADT is not, so launchd
+# refuses it ("error = 138") unless steps.d/47-storage.sh took the key out (docs/ios27/SETTINGS.md, "iPhone Storage")
+for need in ('com.apple.storagedatad', 'com.apple.storagekitd', 'com.apple.spaceattributiond', 'com.apple.cache_delete'):
+    has = any(j.get('Label') == need for j in jobs.values()); print(('ok    ' if has else 'FAIL  ') + 'job ' + need + ' (iPhone Storage)'); bad |= (not has)
+lim = [j['_LimitLoadToDeviceTree'] for j in jobs.values() if j.get('Label') == 'com.apple.spaceattributiond' and '_LimitLoadToDeviceTree' in j]
+print('ok    com.apple.spaceattributiond loadable on the S9 (no APFS device-tree limit)' if not lim else
+      'FAIL  com.apple.spaceattributiond limited to %s: launchd will not load it on the S9 (steps.d/47-storage.sh)' % lim[0]); bad |= bool(lim)
 ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plist', 'rb'))
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs
 # bluetoothd through hakios-inject with the S9's Bluetooth library)
