@@ -506,6 +506,7 @@ bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);

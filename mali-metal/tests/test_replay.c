@@ -407,10 +407,10 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
           (unsigned long long)frame_syncs, (unsigned long long)(frame_sync_bytes / 1024),
           (unsigned long long)frame_syncs_total);
    CHECK(frame_waits_sched == 0 && frame_waits == 1 && frame_submits == 30 &&
-            frame_syncs == 0 && frame_syncs_total == 0 && frame_sync_bytes == 0,
-         "heavy frame chains 15 passes (30 submits, 1 wait off sched, 0 warm IOSurface syncs): %llu submits, %llu waits (%llu sched), %llu/%llu syncs",
+            frame_creates == 0 && frame_syncs == 0 && frame_syncs_total == 0 && frame_sync_bytes == 0,
+         "heavy frame chains 15 passes (30 submits, 1 wait off sched, 0 warm creates, 0 warm syncs): %llu submits, %llu waits (%llu sched), %llu creates, %llu/%llu syncs",
          (unsigned long long)frame_submits, (unsigned long long)frame_waits, (unsigned long long)frame_waits_sched,
-         (unsigned long long)frame_syncs, (unsigned long long)frame_syncs_total);
+         (unsigned long long)frame_creates, (unsigned long long)frame_syncs, (unsigned long long)frame_syncs_total);
 
    mmd_queue_release(q);
    gpu->ops = rt_model.real;

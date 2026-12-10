@@ -52,6 +52,14 @@ static const struct {
    {"mm_fs_solid", MM_FS_SOLID, 2},
 };
 
+struct mo_res_cache {
+   pthread_mutex_t lock;
+   struct mm_bo *bos;
+   unsigned count, cap;
+   uint64_t bytes, limit;
+   uint64_t creates, reuses, trims;
+};
+
 struct NmbDevice {
    struct mm_fake_gpu *fake;
    struct mm_gpu *gpu;
@@ -64,6 +72,7 @@ struct NmbDevice {
    struct mm_drm_stats perf_last;
    pthread_mutex_t imports_lock;
    NmbBuffer *imports_head;
+   struct mo_res_cache res_cache;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
    struct mm_image *null_image;
@@ -396,6 +405,121 @@ mo_gpu_close(NmbDevice *d)
 
 /* ---- device ------------------------------------------------------------------------------------------------- */
 
+static uint64_t
+mo_bo_class_size(uint64_t min_bytes)
+{
+   const uint64_t aligned = min_bytes ? ((min_bytes + 4095ull) & ~4095ull) : 4096ull;
+   if (aligned <= 16384ull)
+      return aligned;
+   const uint64_t pages = aligned >> 12;
+   const unsigned msb = 63u - (unsigned)__builtin_clzll(pages);
+   const uint64_t gran = 1ull << (msb >= 2 ? msb - 2 : 0);
+   return ((pages + gran - 1) & ~(gran - 1)) << 12;
+}
+
+static bool
+mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, struct mm_bo *out)
+{
+   struct mo_res_cache *c = &d->res_cache;
+   const uint64_t aligned = min_bytes ? ((min_bytes + 4095ull) & ~4095ull) : 4096ull;
+   const uint64_t cls = mo_bo_class_size(aligned);
+
+   pthread_mutex_lock(&c->lock);
+   const bool enabled = c->limit > 0 && cls <= c->limit;
+   int best = -1;
+   if (enabled) {
+      for (unsigned i = c->count; i > 0; i--) {
+         const struct mm_bo *b = &c->bos[i - 1];
+         if (b->size >= aligned && b->size <= cls && (best < 0 || b->size < c->bos[best].size)) {
+            best = (int)(i - 1);
+            if (b->size == cls)
+               break;
+         }
+      }
+      if (best >= 0) {
+         *out = c->bos[best];
+         c->bytes -= out->size;
+         memmove(&c->bos[best], &c->bos[best + 1], (c->count - (unsigned)best - 1) * sizeof(*c->bos));
+         c->count--;
+         c->reuses++;
+      }
+   }
+   pthread_mutex_unlock(&c->lock);
+
+   if (best >= 0) {
+      if (need_zero && out->cpu)
+         memset(out->cpu, 0, min_bytes <= out->size ? min_bytes : out->size);
+      return true;
+   }
+   const uint64_t alloc_size = enabled ? cls : aligned;
+   if (!d->gpu->ops->bo_new(d->gpu->impl, alloc_size, false, name, out))
+      return false;
+   pthread_mutex_lock(&c->lock);
+   c->creates++;
+   pthread_mutex_unlock(&c->lock);
+   return true;
+}
+
+static void
+mo_bo_put(NmbDevice *d, struct mm_bo *bo)
+{
+   if (!d || !bo->size)
+      return;
+   if (bo->imported) {
+      d->gpu->ops->bo_free(d->gpu->impl, bo);
+      return;
+   }
+   struct mo_res_cache *c = &d->res_cache;
+   pthread_mutex_lock(&c->lock);
+   bool kept = false;
+   if (c->limit && bo->size <= c->limit) {
+      if (c->count == c->cap) {
+         const unsigned cap = c->cap ? c->cap * 2 : 32;
+         struct mm_bo *bos = realloc(c->bos, cap * sizeof(*bos));
+         if (bos) {
+            c->bos = bos;
+            c->cap = cap;
+         }
+      }
+      if (c->count < c->cap) {
+         c->bos[c->count++] = *bo;
+         c->bytes += bo->size;
+         kept = true;
+      }
+   }
+   struct mm_bo trimmed[64];
+   unsigned nt = 0;
+   while (c->count && c->bytes > c->limit) {
+      struct mm_bo old = c->bos[0];
+      c->bytes -= old.size;
+      memmove(&c->bos[0], &c->bos[1], (c->count - 1) * sizeof(*c->bos));
+      c->count--;
+      c->trims++;
+      if (nt < sizeof(trimmed) / sizeof(trimmed[0]))
+         trimmed[nt++] = old;
+      else
+         d->gpu->ops->bo_free(d->gpu->impl, &old);
+   }
+   pthread_mutex_unlock(&c->lock);
+   for (unsigned i = 0; i < nt; i++)
+      d->gpu->ops->bo_free(d->gpu->impl, &trimmed[i]);
+   if (!kept)
+      d->gpu->ops->bo_free(d->gpu->impl, bo);
+}
+
+static void
+mo_res_cache_finish(NmbDevice *d)
+{
+   struct mo_res_cache *c = &d->res_cache;
+   for (unsigned i = 0; i < c->count; i++)
+      d->gpu->ops->bo_free(d->gpu->impl, &c->bos[i]);
+   free(c->bos);
+   c->bos = NULL;
+   c->count = c->cap = 0;
+   c->bytes = 0;
+   pthread_mutex_destroy(&c->lock);
+}
+
 /* loader: "fake" opens the host tests' fake GPU; NULL, "panfrost" or "starbite" the phone's (src/drm_gpu.c: Panfrost's
  * DRM requests through starbite-drm to StarbiteMali). */
 NmbDevice *
@@ -431,6 +555,8 @@ mmd_device_open(const char *loader, const char *cache)
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
    pthread_mutex_init(&d->imports_lock, NULL);
+   pthread_mutex_init(&d->res_cache.lock, NULL);
+   d->res_cache.limit = 32ull << 20;
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
@@ -461,9 +587,37 @@ mm_objects_bo_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
 }
 
 void
+mm_objects_res_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
+{
+   struct mo_res_cache *c = &d->res_cache;
+   pthread_mutex_lock(&c->lock);
+   *out = (struct mm_bo_cache_stats){c->creates, c->reuses, c->trims, c->bytes, c->count};
+   pthread_mutex_unlock(&c->lock);
+}
+
+void
 mm_objects_bo_cache_limit(NmbDevice *d, uint64_t bytes)
 {
    mm_device_bo_cache_limit(d->dev, bytes);
+   struct mo_res_cache *c = &d->res_cache;
+   struct mm_bo trimmed[64];
+   unsigned nt = 0;
+   pthread_mutex_lock(&c->lock);
+   c->limit = bytes;
+   while (c->count && c->bytes > c->limit) {
+      struct mm_bo old = c->bos[0];
+      c->bytes -= old.size;
+      memmove(&c->bos[0], &c->bos[1], (c->count - 1) * sizeof(*c->bos));
+      c->count--;
+      c->trims++;
+      if (nt < sizeof(trimmed) / sizeof(trimmed[0]))
+         trimmed[nt++] = old;
+      else
+         d->gpu->ops->bo_free(d->gpu->impl, &old);
+   }
+   pthread_mutex_unlock(&c->lock);
+   for (unsigned i = 0; i < nt; i++)
+      d->gpu->ops->bo_free(d->gpu->impl, &trimmed[i]);
 }
 
 static void
@@ -537,6 +691,7 @@ mmd_device_release(NmbDevice *d)
       return;
    mmd_texture_release(d->null_texture);
    mmd_texture_release(d->null_texture_3d);
+   mo_res_cache_finish(d);
    mm_device_destroy(d->dev);
    mo_gpu_close(d);
    pthread_mutex_destroy(&d->stats_lock);
@@ -1016,7 +1171,7 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   if (!d->gpu->ops->bo_new(d->gpu->impl, (length + 4095) & ~4095ull, false, "mmd-buffer", &b->bo)) {
+   if (!mo_bo_take(d, length, bytes == NULL, "mmd-buffer", &b->bo)) {
       free(b);
       return NULL;
    }
@@ -1074,7 +1229,7 @@ mmd_buffer_release(NmbBuffer *b)
       pthread_mutex_unlock(&d->imports_lock);
    }
    mo_heap_drop(&b->heap);
-   b->device->gpu->ops->bo_free(b->device->gpu->impl, &b->bo);
+   mo_bo_put(d, &b->bo);
    free(b);
 }
 
@@ -1227,11 +1382,11 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
       return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
    }
    struct mm_bo bo;
-   if (!d->gpu->ops->bo_new(d->gpu->impl, (size + 4095) & ~4095ull, false, "mmd-texture", &bo))
+   if (!mo_bo_take(d, size, false, "mmd-texture", &bo))
       return NULL;
    NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, pitch, &bo);
    if (!t)
-      d->gpu->ops->bo_free(d->gpu->impl, &bo);
+      mo_bo_put(d, &bo);
    return t;
 }
 
@@ -1747,7 +1902,7 @@ mmd_texture_release(NmbTexture *t)
    mm_image_destroy(t->image);
    mo_heap_drop(&t->heap);
    if (t->bo.size)
-      t->device->gpu->ops->bo_free(t->device->gpu->impl, &t->bo);
+      mo_bo_put(t->device, &t->bo);
    free(t);
 }
 
