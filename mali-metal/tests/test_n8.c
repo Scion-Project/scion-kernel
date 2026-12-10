@@ -107,6 +107,74 @@ test_scheduled_after_submit(void)
    mmd_device_release(dev);
 }
 
+static int sig_b_scheduled;
+
+static void
+on_sig_b_scheduled(void *ctx)
+{
+   (void)ctx;
+   __atomic_store_n(&sig_b_scheduled, 1, __ATOMIC_RELEASE);
+}
+
+/* P8: frame A ends with an event signal and nothing else to do on the CPU; frame B follows. With A's GPU work still
+ * running (the fake GPU held), B is scheduled at once, and A's event is set only once A is done. Twin
+ * (MM_QM_SIGNALS_SYNCED: P7's, A run synced): B's commitAndWaitUntilSubmitted waits for A's GPU work. */
+static void
+test_signals_after(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *t = mmd_texture_new(dev, &td);
+   NmbEvent *ev = mmd_event_new(dev, true);
+   for (unsigned twin = 0; twin < 2 && t && ev && q; twin++) {
+      if (twin)
+         mm_queue_mutation |= MM_QM_SIGNALS_SYNCED;
+      __atomic_store_n(&sig_b_scheduled, 0, __ATOMIC_RELEASE);
+      const uint64_t value = 1 + twin;
+      mm_fake_gpu_hold(f, true);
+      NmbCommandBuffer *a = mmd_command_buffer_new(q), *b = mmd_command_buffer_new(q);
+      bool ok = a && b && clear_pass(a, t) && mmd_command_buffer_signal_event(a, ev, value) &&
+                mmd_command_buffer_commit(a) && clear_pass(b, t) &&
+                mmd_command_buffer_on_scheduled(b, on_sig_b_scheduled, NULL) && mmd_command_buffer_commit(b);
+      CHECK(ok, "signals after: committed: %s", mmd_last_error());
+      int sched = 0;
+      for (int i = 0; i < 40 && ok && !(sched = __atomic_load_n(&sig_b_scheduled, __ATOMIC_ACQUIRE)); i++)
+         nanosleep(&(struct timespec){0, 5000000}, NULL);
+      const uint64_t held_value = mmd_shared_event_value(ev);
+      mm_fake_gpu_hold(f, false);
+      const bool done = ok && mmd_command_buffer_wait(a, 1000) == 0 && mmd_command_buffer_wait(b, 1000) == 0 &&
+                        mmd_command_buffer_status(a) == 4 && mmd_command_buffer_status(b) == 4;
+      const uint64_t after = mmd_shared_event_value(ev);
+      mm_queue_mutation &= ~(unsigned)MM_QM_SIGNALS_SYNCED;
+      printf("mali-metal: signals after the passes%s: with A on the GPU, B scheduled %s, the event %llu; after: %llu\n",
+             twin ? " (twin: A synced)" : "", sched ? "yes" : "no (200 ms)", (unsigned long long)held_value,
+             (unsigned long long)after);
+      if (!twin)
+         CHECK(sched && held_value == value - 1 && done && after == value,
+               "P8: B scheduled while A runs, A's event set once A is done (%d, %llu, %llu)", sched,
+               (unsigned long long)held_value, (unsigned long long)after);
+      else
+         CHECK(!sched && held_value == value - 1 && done && after == value,
+               "P8 twin: B waits for A's GPU work to be scheduled (%d)", sched);
+      if (a)
+         mmd_command_buffer_release(a);
+      if (b)
+         mmd_command_buffer_release(b);
+   }
+   mm_fake_gpu_hold(f, false);
+   if (ev)
+      mmd_event_release(ev);
+   if (t)
+      mmd_texture_release(t);
+   if (q)
+      mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 /* ---- instanced draws ---------------------------------------------------------------------------------------------- */
 
 static const void *
@@ -847,6 +915,7 @@ void
 mm_test_n8(void)
 {
    test_scheduled_after_submit();
+   test_signals_after();
    test_instanced();
    test_texture_3d();
    test_held_xr();

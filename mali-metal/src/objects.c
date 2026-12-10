@@ -129,6 +129,7 @@ static struct {
     * buffers ran synced (a blit, an event op, an XR or YCbCr store), how long the submit thread waited for the earlier
     * ones to complete before each, and how long it then ran them (their passes waited for, their CPU steps) */
    uint64_t synced_blits, synced_events, synced_xr, flow_wait_us, synced_run_us;
+   uint64_t signals_after; /* P8: command buffers whose signals came after their passes, not synced */
    uint64_t longest_us;
    char longest[96];
 } mo_cpu = {.lock = PTHREAD_MUTEX_INITIALIZER};
@@ -348,6 +349,7 @@ struct NmbCommandBuffer {
    bool committed;
    bool released;    /* released before it finished: the completion thread destroys it after its handlers (P1) */
    bool ran_synced;  /* run on the submit thread (mo_run_synced_cb): the completion thread only finishes it */
+   bool signals_after; /* P8: only event signals: a plain one, its signals set by the completion thread */
    uint64_t synced_status;
    pthread_mutex_t lock;
    pthread_cond_t done;
@@ -1138,8 +1140,8 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    /* P7: the completion thread's CPU work between passes */
    {
       static uint64_t last_n[MO_CPU_KINDS], last_us[MO_CPU_KINDS], last_bytes[MO_CPU_KINDS], last_synced, last_wc;
-      static uint64_t last_gb, last_gp, last_why[3], last_fw, last_sr;
-      uint64_t why[3], fw, sr;
+      static uint64_t last_gb, last_gp, last_why[3], last_fw, last_sr, last_sa;
+      uint64_t why[3], fw, sr, sa;
       uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], by[MO_CPU_KINDS], synced, wc, longest, gb, gp;
       char lw[96];
       pthread_mutex_lock(&mo_cpu.lock);
@@ -1165,6 +1167,8 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
          why[k] = now_why[k] - last_why[k];
          last_why[k] = now_why[k];
       }
+      sa = mo_cpu.signals_after - last_sa;
+      last_sa = mo_cpu.signals_after;
       fw = mo_cpu.flow_wait_us - last_fw;
       sr = mo_cpu.synced_run_us - last_sr;
       last_fw = mo_cpu.flow_wait_us;
@@ -1175,11 +1179,11 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       mm_log("mali-metal: cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
              "%llu from write-combined memory), %s %.1f (%.2f ms, %.0f KiB); blits on the GPU %.1f (%.1f passes); "
              "synced command buffers %.1f (blits %.1f, events %.1f, XR/YCbCr stores %.1f; waited for the earlier ones "
-             "%.2f ms, ran %.2f ms); longest %.1f ms (%s)",
+             "%.2f ms, ran %.2f ms); signals after the passes, not synced %.1f; longest %.1f ms (%s)",
              mo_cpu_names[MO_CPU_LOAD], n[0] / f, us[0] / 1e3 / f, by[0] / 1024.0 / f, mo_cpu_names[MO_CPU_STORE],
              n[1] / f, us[1] / 1e3 / f, by[1] / 1024.0 / f, (unsigned long long)wc, mo_cpu_names[MO_CPU_BLIT], n[2] / f,
              us[2] / 1e3 / f, by[2] / 1024.0 / f, gb / f, gp / f, synced / f, why[0] / f, why[1] / f, why[2] / f,
-             fw / 1e3 / f, sr / 1e3 / f, longest / 1e3, lw);
+             fw / 1e3 / f, sr / 1e3 / f, sa / f, longest / 1e3, lw);
    }
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
@@ -4365,6 +4369,25 @@ mo_cb_needs_sync_steps(const NmbCommandBuffer *cb)
    return false;
 }
 
+/* P8: a command buffer whose only steps are event signals (no wait, no blit, no XR write) needs nothing from the CPU
+ * between its passes: it goes as a plain one, and the completion thread sets its events once its passes are done, in
+ * order, before the flow lets a later synced command buffer start. Run synced (P7's, MM_QM_SIGNALS_SYNCED), the submit
+ * thread waited for every earlier command buffer and then for this one's GPU work before it took the next: the next
+ * frame's commitAndWaitUntilSubmitted waited for it. */
+static bool
+mo_cb_signals_only(const NmbCommandBuffer *cb)
+{
+   if ((mm_queue_mutation & MM_QM_SIGNALS_SYNCED) || !cb->nr_event_ops || cb->nr_blits)
+      return false;
+   for (unsigned i = 0; i < cb->nr_event_ops; i++)
+      if (!cb->event_ops[i].signal)
+         return false;
+   for (unsigned i = 0; i < cb->nr_passes; i++)
+      if (mo_pass_has_xr_write(&cb->passes[i]))
+         return false;
+   return true;
+}
+
 /* Submits pass `i` into the kernel's queue after any XR shadow load. */
 /* P3: passes whose job headers read differently from what the encoder wrote: before the submit, after the wait */
 static uint64_t mo_changed_before_submit, mo_changed_while_queued;
@@ -4518,6 +4541,17 @@ mo_complete_thread(void *arg)
          bool hang_logged = false;
          status = mo_retire_passes(cb, gpu, fake, 0, cb->submitted_passes, cb->last_seqno, cb->has_gpu_wait,
                                    cb->submit_failed ? 5 : 4, &hang_logged);
+         /* P8: its signals, now that its passes are done (mo_cb_signals_only) */
+         if (cb->signals_after && status == 4) {
+            for (unsigned at = 0; at <= cb->nr_passes; at++)
+               if (!mo_event_ops(cb, at)) {
+                  status = 5;
+                  break;
+               }
+            pthread_mutex_lock(&mo_cpu.lock);
+            mo_cpu.signals_after++;
+            pthread_mutex_unlock(&mo_cpu.lock);
+         }
       }
       /* its GPU work is done: the submit thread need not wait for its handlers (a completed handler that commits a
        * command buffer and waits for it to be scheduled would otherwise wait for itself) */
@@ -4614,7 +4648,8 @@ mo_submit_thread(void *arg)
       if (!q->sub_head)
          q->sub_tail = NULL;
       cb->qnext = NULL;
-      const bool synced = mo_cb_needs_sync_steps(cb);
+      cb->signals_after = mo_cb_signals_only(cb);
+      const bool synced = !cb->signals_after && mo_cb_needs_sync_steps(cb);
       const double flow_t0 = mo_now();
       if (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS) {
          q->flow_wait = true;

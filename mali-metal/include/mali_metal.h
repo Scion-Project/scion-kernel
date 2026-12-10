@@ -99,7 +99,11 @@ struct mm_fake_gpu {
    uint64_t bytes_live;
    /* the queue's submit and completion threads submit and wait while a render thread makes and frees buffers */
    pthread_mutex_t lock;
+   /* P8 tests: while held, a wait for a submission does not return (a GPU still running) */
+   bool held;
+   pthread_cond_t released;
 };
+void mm_fake_gpu_hold(struct mm_fake_gpu *, bool held);
 
 /* ---- the phone's GPU (src/drm_gpu.c: Panfrost's DRM requests through starbite-drm) ---------------------------- */
 
@@ -223,6 +227,7 @@ enum {
    MM_QM_UNREF_JOINS = 4,          /* a queue's last release on its own thread waits for its threads to leave */
    MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
    MM_QM_SKIP_GPU_WAIT = 16,       /* retirement does not wait for the GPU (the in-flight guard's twin) */
+   MM_QM_SIGNALS_SYNCED = 32,      /* a command buffer whose only steps are event signals runs synced (P7's) */
 };
 extern unsigned mm_queue_mutation;
 
