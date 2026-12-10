@@ -56,7 +56,8 @@ $(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
 # The test frame's Metal shaders (shaders/*.ll, AIR written by hand) as bitcode arrays: llvm-as, any LLVM >= 15.
-LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15 2>/dev/null))
+# One name at a time: dash's `command -v a b ...` (make's /bin/sh on Debian) looks up only the first name.
+LLVM_AS ?= $(shell for t in llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15; do command -v $$t && break; done 2>/dev/null)
 # shaders/llvm23/*.bc: the same four as Homebrew's llvm-as 23 writes them on the Mac mini (mk-mmtest.sh's), kept so the
 # AIR reader is tested on what the phone's mmtest carries (LLVM 21 on add a module record, GUIDLIST, N1b of 9 December).
 LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
