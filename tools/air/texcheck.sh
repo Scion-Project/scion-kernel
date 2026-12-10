@@ -36,6 +36,9 @@ if [ ${#LIBS[@]} = 0 ]; then
 	)
 fi
 
+names=$(mktemp "${TMPDIR:-/tmp}/texcheck.names.XXXXXX")
+trap 'rm -f "$names"' EXIT
+
 exact=0 other=0 refused=0 total=0
 for lib in "${LIBS[@]}"; do
 	[ -f "$lib" ] || continue
@@ -43,7 +46,7 @@ for lib in "${LIBS[@]}"; do
 	"$AIR2NIR" --report "$lib" 2>/dev/null | while IFS= read -r line; do
 		case "$line" in *$'\t'calls=*texture*) ;; *) continue ;; esac
 		printf '%s\n' "${line%%$'\t'*}" | sed 's/^module=//'
-	done > /tmp/texcheck.names
+	done > "$names"
 	while IFS= read -r fn; do
 		[ -n "$fn" ] || continue
 		total=$((total + 1))
@@ -71,9 +74,8 @@ for lib in "${LIBS[@]}"; do
 			printf 'other   %-44s %s\n' "$fn" "$got"
 			other=$((other + 1))
 		fi
-	done < /tmp/texcheck.names
+	done < "$names"
 done
-rm -f /tmp/texcheck.names
 
 echo
 echo "texcheck: $total texture shaders run: $exact returned the expected texel exactly,"
