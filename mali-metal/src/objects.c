@@ -89,6 +89,10 @@ struct NmbDevice {
    uint64_t sync_why_max;
    unsigned sync_why_max_k;
    struct mm_range sync_why_max_use; /* P8: the use that gave the largest one most of its bytes */
+   /* P10: syncs before a submit so far; texture reads of plain imports found clean (kept) and cleaned, and what the
+    * last perf line saw; how many syncs a cleaned range stays clean (0: until the CPU writes it) */
+   uint64_t syncs_before, tex_kept, tex_cleaned, tex_kept_last, tex_cleaned_last;
+   unsigned tex_clean_refresh;
    struct mo_res_cache res_cache;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    struct mo_gpu_blit *gpu_blit; /* P7: blits as passes (mo_gpu_blit_get), made at the first */
@@ -168,6 +172,8 @@ struct mo_heap_ref {
 };
 static void mo_heap_drop(struct mo_heap_ref *r);
 
+enum { MO_TEX_CLEAN_MAX = 8 };
+
 struct NmbBuffer {
    NmbDevice *device;
    struct mm_bo bo;
@@ -175,6 +181,12 @@ struct NmbBuffer {
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
+   /* P10: what textures read of this plain import and a sync cleaned since the CPU last wrote it as far as the driver
+    * can tell, each with the sync it was cleaned at (mo_sync_segment; imports_lock) */
+   struct {
+      uint64_t lo, hi, at;
+   } tex_clean[MO_TEX_CLEAN_MAX];
+   unsigned nr_tex_clean;
    /* P7: an XR or YCbCr texture's shadow (mo_shadow_new): the driver's own pages, cached. Its CPU writes (a load's rows)
     * are cleaned where they are made; after a pass every range the pass wrote is invalidated, for the store to read. */
    bool shadow;
@@ -183,6 +195,8 @@ struct NmbBuffer {
    unsigned gpu_writes;
    NmbBuffer *imp_prev, *imp_next;
 };
+
+static void mo_tex_clean_drop(NmbBuffer *b);
 
 struct NmbTexture {
    NmbDevice *device;
@@ -928,6 +942,9 @@ mmd_device_open(const char *loader, const char *cache)
       d->idle_keep_res = MM_IDLE_KEEP_RES_DEFAULT;
       d->deep_keep_pass = MM_IDLE_DEEP_KEEP_PASS_DEFAULT;
       d->deep_keep_res = MM_IDLE_DEEP_KEEP_RES_DEFAULT;
+      /* P10: MM_TEX_CLEAN_REFRESH (syncs; 0: never) */
+      const char *tr = getenv("MM_TEX_CLEAN_REFRESH");
+      d->tex_clean_refresh = tr ? (unsigned)strtoul(tr, NULL, 10) : MM_TEX_CLEAN_REFRESH_DEFAULT;
       const char *dm = getenv("MM_IDLE_DEEP_MS");
       d->idle_deep_ms = dm ? (unsigned)strtoul(dm, NULL, 10) : MM_IDLE_DEEP_MS_DEFAULT;
       const char *dk = getenv("MM_IDLE_DEEP_KEEP_KIB");
@@ -1281,6 +1298,9 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    max_k = d->sync_why_max_k;
    const struct mm_range max_use = d->sync_why_max_use;
    d->sync_why_max = 0;
+   const uint64_t tk = d->tex_kept - d->tex_kept_last, tc = d->tex_cleaned - d->tex_cleaned_last;
+   d->tex_kept_last = d->tex_kept;
+   d->tex_cleaned_last = d->tex_cleaned;
    pthread_mutex_unlock(&d->imports_lock);
    char wl[600];
    size_t wa = 0;
@@ -1293,8 +1313,10 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       snprintf(mu, sizeof(mu), "; most of it (%.1f KiB) in a range named for %s %u (%.1f KiB from that use)",
                (double)max_use.size / 1024.0, max_use.kind < MM_USE_KINDS ? mm_use_kind_names[max_use.kind] : "?",
                max_use.slot, (double)max_use.big / 1024.0);
-   mm_log("mali-metal: sync why (KiB/f): %s; largest one buffer %.1f KiB (%s%s)", wl, (double)max / 1024.0,
-          max ? mm_sync_why_names[max_k] : "none", mu);
+   mm_log("mali-metal: sync why (KiB/f): %s; largest one buffer %.1f KiB (%s%s); textures over plain buffers: cleaned "
+          "%.1f, found clean %.1f",
+          wl, (double)max / 1024.0, max ? mm_sync_why_names[max_k] : "none", mu, (double)tc / 1024.0 / f,
+          (double)tk / 1024.0 / f);
 }
 
 const char *const mm_sync_why_names[MM_SYNC_WHYS] = {
@@ -1308,6 +1330,19 @@ const char *const mm_sync_why_names[MM_SYNC_WHYS] = {
    [MM_SYNC_AFTER_EXPOSED] = "CPU-reachable IOSurfaces",
    [MM_SYNC_AFTER_FIRST_WRITES] = "IOSurfaces' first writes",
 };
+
+void
+mm_objects_tex_clean(NmbDevice *d, unsigned refresh, uint64_t *kept, uint64_t *cleaned)
+{
+   pthread_mutex_lock(&d->imports_lock);
+   if (refresh != ~0u)
+      d->tex_clean_refresh = refresh;
+   if (kept)
+      *kept = d->tex_kept;
+   if (cleaned)
+      *cleaned = d->tex_cleaned;
+   pthread_mutex_unlock(&d->imports_lock);
+}
 
 void
 mm_objects_sync_why(NmbDevice *d, uint64_t out[MM_SYNC_WHYS])
@@ -1963,6 +1998,8 @@ mmd_buffer_contents(const NmbBuffer *b)
       pthread_mutex_lock(&m->device->imports_lock);
       __atomic_store_n(&m->cpu_exposed, true, __ATOMIC_RELEASE);
       m->cpu_dirty = true;
+      if (mm_tex_clean_mutation != 2)
+         mo_tex_clean_drop(m); /* P10: the CPU may write what textures read of it */
       pthread_mutex_unlock(&m->device->imports_lock);
    }
    return b->bo.cpu;
@@ -3372,6 +3409,7 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
       pthread_mutex_lock(&root->device->imports_lock);
       root->on->cpu_dirty = true;
       root->on->gpu_writes = 0;
+      mo_tex_clean_drop(root->on);
       pthread_mutex_unlock(&root->device->imports_lock);
    }
    mm_write_barrier(); /* P8: the rows out to the GPU before another thread commits a pass that reads them */
@@ -4128,6 +4166,106 @@ mo_cmp_range(const void *a, const void *b)
  * swap-chain surfaces, written every frame, pay nothing in the steady state. (The bridge's every-64th refresh is left
  * out: a reader of a surface written for the 70th time gains nothing from a refresh at the 64th.) */
 enum { MO_GPU_ONLY_AFTER = 4 };
+
+/* P10: a growable range list for mo_sync_segment (on the stack first) */
+struct mo_rlist {
+   struct mm_range *r, *stack;
+   unsigned n, cap;
+};
+
+static bool
+mo_rlist_add(struct mo_rlist *l, struct mm_range r)
+{
+   if (l->n == l->cap) {
+      const unsigned ncap = l->cap * 2;
+      struct mm_range *g = l->r == l->stack ? malloc(ncap * sizeof(*g)) : realloc(l->r, ncap * sizeof(*g));
+      if (!g)
+         return false;
+      if (l->r == l->stack)
+         memcpy(g, l->stack, l->n * sizeof(*g));
+      l->r = g;
+      l->cap = ncap;
+   }
+   l->r[l->n++] = r;
+   return true;
+}
+
+static void
+mo_rlist_free(struct mo_rlist *l)
+{
+   if (l->r != l->stack)
+      free(l->r);
+}
+
+/* sorted and overlapping ones merged, each named for its largest use */
+static void
+mo_rlist_merge(struct mo_rlist *l)
+{
+   if (!l->n)
+      return;
+   qsort(l->r, l->n, sizeof(*l->r), mo_cmp_range);
+   unsigned merged = 0;
+   for (unsigned i = 0; i < l->n; i++) {
+      struct mm_range *in = l->r;
+      if (merged && in[i].gpu <= in[merged - 1].gpu + in[merged - 1].size) {
+         const uint64_t hi_prev = in[merged - 1].gpu + in[merged - 1].size;
+         const uint64_t hi_cur = in[i].gpu + in[i].size;
+         if (hi_cur > hi_prev)
+            in[merged - 1].size = hi_cur - in[merged - 1].gpu;
+         in[merged - 1].written |= in[i].written;
+         mm_range_take_why(&in[merged - 1], &in[i]);
+      } else {
+         in[merged++] = in[i];
+      }
+   }
+   l->n = merged;
+}
+
+/* P10: what textures read of a plain import (a texture over a no-copy buffer: Core Animation's images, 4379 KiB of the
+ * idle Home Screen's every frame on P8b, phone 2) is cleaned once, then again only when the CPU may have written it as
+ * far as the driver can tell -- -[MTLBuffer contents] handed out, replaceRegion on a texture over it, a pass that wrote
+ * it -- or, as a bound on a writer the driver cannot see (the caller's own pointer to no-copy memory), when it was last
+ * cleaned MM_TEX_CLEAN_REFRESH syncs ago. imports_lock held. */
+static void
+mo_tex_clean_drop(NmbBuffer *b)
+{
+   b->nr_tex_clean = 0;
+}
+
+static bool
+mo_tex_clean_has(const NmbBuffer *b, uint64_t lo, uint64_t hi, uint64_t now, unsigned refresh)
+{
+   for (unsigned i = 0; i < b->nr_tex_clean; i++)
+      if (b->tex_clean[i].lo <= lo && hi <= b->tex_clean[i].hi && (!refresh || now - b->tex_clean[i].at < refresh))
+         return true;
+   return false;
+}
+
+static void
+mo_tex_clean_note(NmbBuffer *b, uint64_t lo, uint64_t hi, uint64_t now)
+{
+   unsigned slot = b->nr_tex_clean;
+   for (unsigned i = 0; i < b->nr_tex_clean; i++) {
+      if (b->tex_clean[i].lo >= lo && b->tex_clean[i].hi <= hi) { /* one this covers: replaced */
+         slot = i;
+         break;
+      }
+   }
+   if (slot == MO_TEX_CLEAN_MAX) { /* full: the oldest goes */
+      slot = 0;
+      for (unsigned i = 1; i < MO_TEX_CLEAN_MAX; i++)
+         if (b->tex_clean[i].at < b->tex_clean[slot].at)
+            slot = i;
+   }
+   b->tex_clean[slot].lo = lo;
+   b->tex_clean[slot].hi = hi;
+   b->tex_clean[slot].at = now;
+   if (slot == b->nr_tex_clean)
+      b->nr_tex_clean++;
+}
+
+unsigned mm_tex_clean_mutation;
+
 static void
 mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
 {
@@ -4140,9 +4278,11 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
    if (!has_imports)
       return;
 
-   struct mm_range stack_in[64], stack_out[64];
-   struct mm_range *in = stack_in, *out = stack_out;
-   unsigned cap_in = 64, nr_in = 0, cap_out = 64, nr_out = 0;
+   /* in: every use; tin (P10): what textures read, kept apart so a plain import's can be found clean already */
+   struct mm_range stack_in[64], stack_tin[64], stack_out[64];
+   struct mo_rlist in = {stack_in, stack_in, 0, 64}, tin = {stack_tin, stack_tin, 0, 64};
+   struct mo_rlist out = {stack_out, stack_out, 0, 64};
+   const bool tex_once = !after && mm_tex_clean_mutation != 1;
    bool all = false;
 
    for (unsigned p = first; p < end && !all; p++) {
@@ -4156,54 +4296,41 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
       for (unsigned i = 0; i < n; i++) {
          if (after && !ranges[i].written)
             continue;
-         if (nr_in == cap_in) {
-            const unsigned ncap = cap_in * 2;
-            struct mm_range *g = in == stack_in ? malloc(ncap * sizeof(*g)) : realloc(in, ncap * sizeof(*g));
-            if (!g) {
-               all = true;
-               break;
-            }
-            if (in == stack_in)
-               memcpy(g, stack_in, nr_in * sizeof(*g));
-            in = g;
-            cap_in = ncap;
+         const bool tex = tex_once && ranges[i].kind == MM_USE_TEXTURE && !ranges[i].written;
+         if (!mo_rlist_add(tex ? &tin : &in, ranges[i])) {
+            all = true;
+            break;
          }
-         in[nr_in++] = ranges[i];
       }
    }
    if (all) {
       gpu->ops->sync(gpu->impl, NULL, 0);
       pthread_mutex_lock(&d->imports_lock);
+      if (!after)
+         d->syncs_before++;
       for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
          mo_sync_why_add(d, after ? MM_SYNC_AFTER_ALL : MM_SYNC_BEFORE_ALL, b->bo.size, NULL);
          if (!after && b->is_iosurface && !b->cpu_exposed && b->length >= (1u << 20))
             b->cpu_dirty = false;
+         if (after)
+            mo_tex_clean_drop(b); /* (a pass may have written it) */
       }
       pthread_mutex_unlock(&d->imports_lock);
-      if (in != stack_in)
-         free(in);
+      mo_rlist_free(&in);
+      mo_rlist_free(&tin);
       return;
    }
-   if (!nr_in)
+   if (!in.n && !tin.n)
       return;
+   mo_rlist_merge(&in);
+   mo_rlist_merge(&tin);
 
-   qsort(in, nr_in, sizeof(*in), mo_cmp_range);
-   unsigned merged = 0;
-   for (unsigned i = 0; i < nr_in; i++) {
-      if (merged && in[i].gpu <= in[merged - 1].gpu + in[merged - 1].size) {
-         const uint64_t hi_prev = in[merged - 1].gpu + in[merged - 1].size;
-         const uint64_t hi_cur = in[i].gpu + in[i].size;
-         if (hi_cur > hi_prev)
-            in[merged - 1].size = hi_cur - in[merged - 1].gpu;
-         in[merged - 1].written |= in[i].written;
-         mm_range_take_why(&in[merged - 1], &in[i]);
-      } else {
-         in[merged++] = in[i];
-      }
-   }
-
+   bool failed = false;
+   uint64_t kept = 0, tex_cleaned = 0;
    pthread_mutex_lock(&d->imports_lock);
-   for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
+   const uint64_t now = after ? d->syncs_before : ++d->syncs_before;
+   const unsigned refresh = d->tex_clean_refresh;
+   for (NmbBuffer *b = d->imports_head; b && !failed; b = b->imp_next) {
       const bool iosurface_only = b->is_iosurface && !b->cpu_exposed;
       /* P7: a shadow's CPU writes are cleaned by the load that makes them; what a pass wrote is invalidated, always */
       if (b->shadow && (!after || mm_shadow_mutation == 2))
@@ -4217,56 +4344,65 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
                            : after          ? MM_SYNC_AFTER_FIRST_WRITES
                            : b->length < (1u << 20) ? MM_SYNC_BEFORE_SMALL
                                                     : MM_SYNC_BEFORE_DIRTY;
+      /* P10: only a plain import's texture reads are found clean (an IOSurface keeps its own rules) */
+      const bool once = !b->is_iosurface;
       uint64_t why_bytes = 0, best_bytes = 0;
       struct mm_range best = {0};
       bool used = false;
-      for (unsigned i = 0; i < merged; i++) {
-         const uint64_t lo = in[i].gpu > blo ? in[i].gpu : blo;
-         const uint64_t hi_r = in[i].gpu + in[i].size;
-         const uint64_t hi = hi_r < bhi ? hi_r : bhi;
-         if (lo >= hi)
-            continue;
-         used = true;
-         why_bytes += hi - lo;
-         if (hi - lo > best_bytes) {
-            best_bytes = hi - lo;
-            best = in[i];
-            best.size = hi - lo; /* (its bytes in this buffer) */
-         }
-         if (nr_out == cap_out) {
-            const unsigned ncap = cap_out * 2;
-            struct mm_range *g = out == stack_out ? malloc(ncap * sizeof(*g)) : realloc(out, ncap * sizeof(*g));
-            if (!g) {
-               pthread_mutex_unlock(&d->imports_lock);
-               gpu->ops->sync(gpu->impl, NULL, 0);
-               if (in != stack_in)
-                  free(in);
-               if (out != stack_out)
-                  free(out);
-               return;
+      for (unsigned l = 0; l < 2 && !failed; l++) {
+         const struct mo_rlist *list = l ? &tin : &in;
+         for (unsigned i = 0; i < list->n; i++) {
+            const struct mm_range *r = &list->r[i];
+            const uint64_t lo = r->gpu > blo ? r->gpu : blo;
+            const uint64_t hi_r = r->gpu + r->size;
+            const uint64_t hi = hi_r < bhi ? hi_r : bhi;
+            if (lo >= hi)
+               continue;
+            if (l && once) {
+               if (mo_tex_clean_has(b, lo, hi, now, refresh)) {
+                  kept += hi - lo;
+                  continue;
+               }
+               mo_tex_clean_note(b, lo, hi, now);
+               tex_cleaned += hi - lo;
             }
-            if (out == stack_out)
-               memcpy(g, stack_out, nr_out * sizeof(*g));
-            out = g;
-            cap_out = ncap;
+            used = true;
+            why_bytes += hi - lo;
+            if (hi - lo > best_bytes) {
+               best_bytes = hi - lo;
+               best = *r;
+               best.size = hi - lo; /* (its bytes in this buffer) */
+            }
+            if (!mo_rlist_add(&out, (struct mm_range){.gpu = lo, .size = hi - lo, .written = r->written})) {
+               failed = true;
+               break;
+            }
          }
-         out[nr_out++] = (struct mm_range){.gpu = lo, .size = hi - lo, .written = in[i].written};
       }
       if (used)
          mo_sync_why_add(d, why, why_bytes, &best);
       if (used && !after && iosurface_only && b->length >= (1u << 20))
          b->cpu_dirty = false;
-      if (used && after && iosurface_only)
-         b->gpu_writes++;
+      if (used && after) {
+         if (iosurface_only)
+            b->gpu_writes++;
+         mo_tex_clean_drop(b); /* a pass wrote it */
+      }
    }
+   d->tex_kept += kept;
+   d->tex_cleaned += tex_cleaned;
+   if (failed) /* (no memory for the list: whatever a later sync finds is cleaned again) */
+      for (NmbBuffer *b = d->imports_head; b; b = b->imp_next)
+         mo_tex_clean_drop(b);
    pthread_mutex_unlock(&d->imports_lock);
 
-   if (nr_out)
-      gpu->ops->sync(gpu->impl, out, nr_out);
-   if (in != stack_in)
-      free(in);
-   if (out != stack_out)
-      free(out);
+   if (failed)
+      gpu->ops->sync(gpu->impl, NULL, 0);
+   else if (out.n)
+      gpu->ops->sync(gpu->impl, out.r, out.n);
+   mo_rlist_free(&in);
+   mo_rlist_free(&tin);
+   mo_rlist_free(&out);
 }
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
