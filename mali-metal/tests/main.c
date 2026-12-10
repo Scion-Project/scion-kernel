@@ -1,16 +1,26 @@
 /* SPDX-License-Identifier: MIT */
+#if !defined(__APPLE__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "mm_test.h"
 
 unsigned mm_test_failures, mm_test_checks;
 
 int
-main(void)
+main(int argc, char **argv)
 {
+   if (argc > 1 && !strcmp(argv[1], "--queue-case"))
+      return mm_test_queue_child(argc, argv);
+   static char self[4096];
+   mm_test_self = realpath(argv[0], self) ? self : argv[0];
    mm_test_scratch();
    mm_test_encoder();
    mm_test_objects();
+   mm_test_queue();
    mm_test_drm();
    mm_test_replay();
    mm_test_m3();

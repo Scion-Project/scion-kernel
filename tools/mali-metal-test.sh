@@ -54,6 +54,9 @@ if ! "$M/out/host/mali_metal_test" > "$M/out/host/test.log" 2>&1; then
 	fi
 fi
 cat "$M/out/host/test.log"
+echo "-- mali-metal: the same under ThreadSanitizer (the queue's threads and their handlers)"
+make -s -C "$M" MESA_OUT="$OUT" tsan > "$M/out/host/tsan.log" 2>&1 || { cat "$M/out/host/tsan.log"; exit 1; }
+tail -n 1 "$M/out/host/tsan.log"
 echo "-- mali-metal: mmtest (the phone's M1 test) on the host"
 if ! make -s -C "$M" MESA_OUT="$OUT" mmtest > "$M/out/host/mmtest.log" 2>&1; then
 	if grep -q 'unexpected memory mapping\|DEADLYSIGNAL' "$M/out/host/mmtest.log" && command -v setarch >/dev/null 2>&1; then

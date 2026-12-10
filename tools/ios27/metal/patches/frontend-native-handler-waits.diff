@@ -1,0 +1,56 @@
+--- a/tools/ios27/metal2/NativeBridgeMetalFrontend.mm	2026-12-10 12:27:21.034060319 +0000
++++ b/tools/ios27/metal2/NativeBridgeMetalFrontend.mm	2026-12-10 12:27:39.542009628 +0000
+@@ -1638,6 +1638,9 @@
+  }
+  [commandBuffer.turned removeAllObjects];      // (the pass above reads the picture: it is not a new write of it)
+ }
++// The command buffer whose handlers this thread is running (didSchedule's and finish's blocks). A handler that waits on
++// that command buffer does not wait for its handlers to end: they are its callers (P1, mali-metal's queue threads).
++static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
+ @implementation NBCommandBuffer
+ - (instancetype)init {
+  if((self=[super init])){_scheduledHandlers=[NSMutableArray array];_completedHandlers=[NSMutableArray array];_surfaces=[NSMutableSet set];_writtenSurfaces=[NSMutableSet set];_resourceOwners=[NSMutableSet set];_lazyTextures=[NSMutableSet set];_handlers=dispatch_group_create();_schedulingHandlers=dispatch_group_create();}
+@@ -1799,7 +1802,9 @@
+   _schedulingDelivered=YES;handlers=[_scheduledHandlers copy];[_scheduledHandlers removeAllObjects];
+  }
+  void (^run)(void)=^{
++  NBCommandBuffer *outer=tRunningHandlersOf;tRunningHandlersOf=self;
+   for(MTLCommandBufferHandler block in handlers)block((id<MTLCommandBuffer>)self);
++  tRunningHandlersOf=outer;
+   dispatch_group_leave(self->_schedulingHandlers);
+  };
+  // Run on the runtime's scheduled-handler thread, preserving its ordering and own-wait
+@@ -1820,7 +1825,9 @@
+   completedHandlers=[_completedHandlers copy];[_completedHandlers removeAllObjects];
+  }
+  void (^run)(void)=^{
++  NBCommandBuffer *outer=tRunningHandlersOf;tRunningHandlersOf=self;
+   for(MTLCommandBufferHandler block in completedHandlers)block((id<MTLCommandBuffer>)self);
++  tRunningHandlersOf=outer;
+   dispatch_group_leave(self->_handlers);
+  };
+  dispatch_queue_t queue=_queue.completionQueue;
+@@ -1858,8 +1865,12 @@
+ - (void)waitUntilCompleted {
+  if(!self.committed)return;
+  const uint64_t began=nowUs();
+- if(!self.failedLocally)nmb_command_buffer_wait(_handle,0);
+- dispatch_group_wait(_handlers,DISPATCH_TIME_FOREVER);
++ // mali-metal does not wait, from a handler on its queue's thread, for what only that thread would bring about (1):
++ // nor do its handlers, then
++ if(!self.failedLocally && nmb_command_buffer_wait(_handle,0)!=0 && nmd_native()){
++  NBLOG(@"native-metal: waitUntilCompleted not waited: %@",lastError());return;
++ }
++ if(tRunningHandlersOf!=self)dispatch_group_wait(_handlers,DISPATCH_TIME_FOREVER);
+  gTimeWaitCompleted.add(began);
+ }
+ - (void)waitUntilScheduled {
+@@ -1868,7 +1879,7 @@
+  if(!self.failedLocally && !nmb_command_buffer_wait_scheduled(_handle)){
+   NBLOG(@"native-metal: waitUntilScheduled refused: %@",lastError());return;
+  }
+- dispatch_group_wait(_schedulingHandlers,DISPATCH_TIME_FOREVER);
++ if(tRunningHandlersOf!=self)dispatch_group_wait(_schedulingHandlers,DISPATCH_TIME_FOREVER);
+  gTimeWaitScheduled.add(began);
+ }
+ @end

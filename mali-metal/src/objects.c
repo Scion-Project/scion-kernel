@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "mali_metal.h"
 #include "mmt_tables.h"
@@ -77,6 +78,11 @@ struct NmbDevice {
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
    struct mm_image *null_image;
    struct mm_image *null_image_3d;
+   /* Its queues alive. A device released while one is (a handler that drops the last references to its command
+    * buffer, queue and device: the queue's threads still run) goes when the last of them does (mo_device_queue_gone). */
+   pthread_mutex_t life_lock;
+   unsigned live_queues;
+   bool release_pending;
 };
 
 static double mo_now(void);
@@ -169,9 +175,22 @@ struct NmbQueue {
    NmbCommandBuffer *sub_head, *sub_tail;
    NmbCommandBuffer *cmp_head, *cmp_tail;
    uint64_t next_ticket;
-   unsigned in_complete;
+   unsigned in_complete; /* handed to the completion thread and not yet retired (their GPU work not waited for) */
    bool threads_started, threads_failed, stopping;
    pthread_t sub_thread, cmp_thread;
+   unsigned threads_alive;
+   bool self_reap; /* the last reference went on one of the queue's own threads: the last thread to leave frees it */
+   /* A queue thread (by mo_role) blocked in a wait for one of this queue's command buffers, from a handler; the submit
+    * thread waiting for the completion thread to retire command buffers (MO_MAX_INFLIGHT_CBS, or before a synced
+    * one). With the queue's lock. mo_wait_own reads them to see a wait that could only end by its own thread. */
+   NmbCommandBuffer *blocked[3]; /* what it waits for */
+   bool blocked_completed[3];    /* ... to be completed (else scheduled) */
+   bool flow_wait, flow_synced;  /* the submit thread's wait, for a synced command buffer (in_complete 0) */
+   /* The watchdog's view (atomics): each thread's state (enum mo_state), its command buffer and since when; any change
+    * of state is progress (CLOCK_MONOTONIC ns). */
+   int state[3];
+   uint64_t state_ticket[3], state_since[3];
+   uint64_t progress;
 };
 
 /* MTLEvent and MTLSharedEvent within the process: a value, waiters, and listeners notified once on their own thread. */
@@ -251,6 +270,9 @@ struct NmbCommandBuffer {
    uint64_t status; /* MTLCommandBufferStatus */
    char error[160];
    bool committed;
+   bool released;    /* released before it finished: the completion thread destroys it after its handlers (P1) */
+   bool ran_synced;  /* run on the submit thread (mo_run_synced_cb): the completion thread only finishes it */
+   uint64_t synced_status;
    pthread_mutex_t lock;
    pthread_cond_t done;
    NmbEncoder *open;
@@ -555,6 +577,7 @@ mmd_device_open(const char *loader, const char *cache)
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
    pthread_mutex_init(&d->imports_lock, NULL);
+   pthread_mutex_init(&d->life_lock, NULL);
    pthread_mutex_init(&d->res_cache.lock, NULL);
    d->res_cache.limit = 32ull << 20;
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
@@ -684,11 +707,9 @@ mm_objects_gpu(struct NmbDevice *d)
    return d ? d->gpu : NULL;
 }
 
-void
-mmd_device_release(NmbDevice *d)
+static void
+mo_device_destroy(NmbDevice *d)
 {
-   if (!d)
-      return;
    mmd_texture_release(d->null_texture);
    mmd_texture_release(d->null_texture_3d);
    mo_res_cache_finish(d);
@@ -696,7 +717,32 @@ mmd_device_release(NmbDevice *d)
    mo_gpu_close(d);
    pthread_mutex_destroy(&d->stats_lock);
    pthread_mutex_destroy(&d->imports_lock);
+   pthread_mutex_destroy(&d->life_lock);
    free(d);
+}
+
+void
+mmd_device_release(NmbDevice *d)
+{
+   if (!d)
+      return;
+   pthread_mutex_lock(&d->life_lock);
+   const bool later = d->live_queues > 0;
+   d->release_pending = later;
+   pthread_mutex_unlock(&d->life_lock);
+   if (!later)
+      mo_device_destroy(d);
+}
+
+/* A queue of the device is gone: a device released before it goes now. */
+static void
+mo_device_queue_gone(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->life_lock);
+   const bool last = --d->live_queues == 0 && d->release_pending;
+   pthread_mutex_unlock(&d->life_lock);
+   if (last)
+      mo_device_destroy(d);
 }
 
 size_t
@@ -2578,6 +2624,100 @@ mmd_render_pipeline_release(NmbRenderPipeline *rp)
 
 /* ---- queues and command buffers ---------------------------------------------------------------------------- */
 
+/* A queue's two threads (mo_submit_thread, mo_complete_thread) run the command buffers' handlers: the scheduled ones on
+ * the submit thread, the completed ones on the completion thread. A handler may release its command buffer (Core
+ * Animation's completed handler drops the frontend's last reference to it, and so to its queue and device, every
+ * frame), commit another, wait for one, or release the queue or the device; none of that may wait for the thread it
+ * runs on. P1 (10 Dec, the first native backboardd): the completed handler's release waited for that handler to
+ * return, the queue stopped, and backboardd's render thread waited for "scheduled" for good. So: a command buffer
+ * released before it finished is destroyed by the completion thread once its handlers return; a queue whose last
+ * reference goes on one of its own threads is freed by the last of them to leave; a device released while a queue
+ * lives goes with the last queue; and a wait from a queue thread for its own queue's command buffers waits only for
+ * what the other thread can still bring about (mo_wait_own), never for itself. */
+enum mo_role { MO_ROLE_NONE, MO_ROLE_SUBMIT, MO_ROLE_COMPLETE };
+enum { MO_SCHEDULED, MO_COMPLETED, MO_FINISHED }; /* what a wait waits for (mo_reached) */
+static _Thread_local NmbQueue *mo_tls_queue;  /* the queue whose thread this is */
+static _Thread_local enum mo_role mo_tls_role;
+static _Thread_local uint64_t mo_tls_ticket;  /* the command buffer that thread is working on */
+
+/* What a queue thread is doing (the watchdog's report) */
+enum mo_state { MO_IDLE, MO_FLOW_WAIT, MO_SUBMITTING, MO_EVENT_WAIT, MO_GPU_WAIT, MO_SCHEDULED_HANDLERS,
+                MO_COMPLETED_HANDLERS, MO_WAITING_OWN };
+static const char *const mo_state_names[] = {
+   "idle", "waiting for the completion thread to retire command buffers", "submitting passes",
+   "waiting for an event", "waiting for the GPU", "running scheduled handlers", "running completed handlers",
+   "waiting, in a handler, for a command buffer of its own queue"};
+
+unsigned mm_queue_mutation;
+static unsigned mo_queues_alive;
+
+unsigned
+mm_queues_alive(void)
+{
+   return __atomic_load_n(&mo_queues_alive, __ATOMIC_SEQ_CST);
+}
+
+static uint64_t
+mo_now_ns(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* pthread_cond_timedwait for at most rel_ns (Darwin has no pthread_condattr_setclock: its relative wait instead) */
+static void
+mo_cond_wait_ns(pthread_cond_t *c, pthread_mutex_t *m, uint64_t rel_ns)
+{
+#ifdef __APPLE__
+   struct timespec ts = {(time_t)(rel_ns / 1000000000ull), (long)(rel_ns % 1000000000ull)};
+   pthread_cond_timedwait_relative_np(c, m, &ts);
+#else
+   struct timespec ts;
+   clock_gettime(CLOCK_REALTIME, &ts);
+   uint64_t ns = (uint64_t)ts.tv_nsec + rel_ns % 1000000000ull;
+   ts.tv_sec += (time_t)(rel_ns / 1000000000ull + ns / 1000000000ull);
+   ts.tv_nsec = (long)(ns % 1000000000ull);
+   pthread_cond_timedwait(c, m, &ts);
+#endif
+}
+
+static void
+mo_state(NmbQueue *q, enum mo_role role, enum mo_state state, uint64_t ticket)
+{
+   const uint64_t now = mo_now_ns();
+   __atomic_store_n(&q->state[role], (int)state, __ATOMIC_RELAXED);
+   __atomic_store_n(&q->state_ticket[role], ticket, __ATOMIC_RELAXED);
+   __atomic_store_n(&q->state_since[role], now, __ATOMIC_RELAXED);
+   __atomic_store_n(&q->progress, now, __ATOMIC_RELEASE);
+}
+
+static void
+mo_queue_free(NmbQueue *q)
+{
+   NmbDevice *d = q->device;
+   pthread_mutex_destroy(&q->lock);
+   pthread_cond_destroy(&q->sub_cond);
+   pthread_cond_destroy(&q->cmp_cond);
+   pthread_cond_destroy(&q->idle_cond);
+   free(q);
+   __atomic_sub_fetch(&mo_queues_alive, 1, __ATOMIC_SEQ_CST);
+   mo_device_queue_gone(d);
+}
+
+/* A queue thread leaves its loop: when the queue's last reference went on one of its threads (self_reap), the last
+ * thread out frees it. */
+static void
+mo_thread_leaves(NmbQueue *q)
+{
+   pthread_mutex_lock(&q->lock);
+   const bool reap = --q->threads_alive == 0 && q->self_reap;
+   pthread_cond_broadcast(&q->idle_cond);
+   pthread_mutex_unlock(&q->lock);
+   if (reap)
+      mo_queue_free(q);
+}
+
 static void
 mo_queue_unref(NmbQueue *q)
 {
@@ -2586,23 +2726,32 @@ mo_queue_unref(NmbQueue *q)
    pthread_mutex_lock(&q->lock);
    const bool last = --q->refs == 0;
    const bool started = q->threads_started;
+   const bool own = mo_tls_queue == q;
    if (last && started) {
       q->stopping = true;
+      q->self_reap = own && !(mm_queue_mutation & MM_QM_UNREF_JOINS);
       pthread_cond_broadcast(&q->sub_cond);
       pthread_cond_broadcast(&q->cmp_cond);
+   }
+   if (last && started && own && (mm_queue_mutation & MM_QM_UNREF_JOINS)) {
+      /* the mutation twin: wait for the threads to leave as a join would, this one included (it never does) */
+      while (q->threads_alive)
+         pthread_cond_wait(&q->idle_cond, &q->lock);
    }
    pthread_mutex_unlock(&q->lock);
    if (!last)
       return;
+   if (started && own) {
+      /* a handler dropped the last reference: this thread cannot join itself; the threads free the queue as they go */
+      pthread_detach(q->sub_thread);
+      pthread_detach(q->cmp_thread);
+      return;
+   }
    if (started) {
       pthread_join(q->sub_thread, NULL);
       pthread_join(q->cmp_thread, NULL);
    }
-   pthread_mutex_destroy(&q->lock);
-   pthread_cond_destroy(&q->sub_cond);
-   pthread_cond_destroy(&q->cmp_cond);
-   pthread_cond_destroy(&q->idle_cond);
-   free(q);
+   mo_queue_free(q);
 }
 
 NmbQueue *
@@ -2619,6 +2768,10 @@ mmd_queue_new(NmbDevice *d)
    pthread_cond_init(&q->sub_cond, NULL);
    pthread_cond_init(&q->cmp_cond, NULL);
    pthread_cond_init(&q->idle_cond, NULL);
+   pthread_mutex_lock(&d->life_lock);
+   d->live_queues++;
+   pthread_mutex_unlock(&d->life_lock);
+   __atomic_add_fetch(&mo_queues_alive, 1, __ATOMIC_SEQ_CST);
    return q;
 }
 
@@ -2645,17 +2798,9 @@ mmd_command_buffer_new(NmbQueue *q)
    return cb;
 }
 
-void
-mmd_command_buffer_release(NmbCommandBuffer *cb)
+static void
+mo_cb_destroy(NmbCommandBuffer *cb)
 {
-   if (!cb)
-      return;
-   if (cb->committed) {
-      pthread_mutex_lock(&cb->lock);
-      while (!cb->finished)
-         pthread_cond_wait(&cb->done, &cb->lock);
-      pthread_mutex_unlock(&cb->lock);
-   }
    if (cb->open)
       mmd_encoder_discard(cb->open);
    /* a command buffer that completed (status 4: every job done, none faulted or timed out) or was never committed gives
@@ -2673,6 +2818,33 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
    NmbQueue *q = cb->queue;
    free(cb);
    mo_queue_unref(q);
+}
+
+static void mo_wait_watched(NmbCommandBuffer *cb, int what);
+
+/* A command buffer still running is not freed under the GPU. Released on a queue thread (a handler: its own, or
+ * another command buffer's), it is marked and the completion thread destroys it once its completed handlers have
+ * returned: that thread may be this one. From any other thread the release waits for it to finish, as it always has
+ * (the frontend's last reference goes after its completed handler has returned, so that is the time the handler takes
+ * to return), so it is gone when the release returns; that wait is watched (mo_wait_watched). */
+void
+mmd_command_buffer_release(NmbCommandBuffer *cb)
+{
+   if (!cb)
+      return;
+   if (cb->committed) {
+      if (!mo_tls_queue)
+         mo_wait_watched(cb, MO_FINISHED);
+      pthread_mutex_lock(&cb->lock);
+      while (!cb->finished && (mm_queue_mutation & MM_QM_RELEASE_WAITS)) /* the twin: before P1's fix */
+         pthread_cond_wait(&cb->done, &cb->lock);
+      const bool later = !cb->finished;
+      cb->released = later;
+      pthread_mutex_unlock(&cb->lock);
+      if (later)
+         return;
+   }
+   mo_cb_destroy(cb);
 }
 
 bool
@@ -2916,10 +3088,15 @@ mo_event_ops(NmbCommandBuffer *cb, unsigned at)
       if (op->signal) {
          mo_event_set(op->event, op->value);
       } else {
+         NmbQueue *q = cb->queue;
+         if (mo_tls_queue == q)
+            mo_state(q, mo_tls_role, MO_EVENT_WAIT, cb->ticket);
          pthread_mutex_lock(&op->event->lock);
          while (op->event->value < op->value)
             pthread_cond_wait(&op->event->changed, &op->event->lock);
          pthread_mutex_unlock(&op->event->lock);
+         if (mo_tls_queue == q)
+            mo_state(q, mo_tls_role, MO_SUBMITTING, cb->ticket);
       }
    }
    return true;
@@ -2944,12 +3121,18 @@ mo_scheduled(NmbCommandBuffer *cb)
    pthread_mutex_unlock(&cb->lock);
    if (already)
       return;
+   NmbQueue *q = cb->queue;
+   const bool own = mo_tls_queue == q;
+   if (own && cb->nr_on_scheduled)
+      mo_state(q, mo_tls_role, MO_SCHEDULED_HANDLERS, cb->ticket);
    for (unsigned i = 0; i < cb->nr_on_scheduled; i++)
       cb->on_scheduled[i](cb->on_scheduled_ctx[i]);
    pthread_mutex_lock(&cb->lock);
    cb->scheduled = true;
    pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
+   if (own)
+      mo_state(q, mo_tls_role, MO_SUBMITTING, cb->ticket);
 }
 
 /* an event wait recorded at AT (before pass AT; at nr_passes, after the last) */
@@ -3051,23 +3234,41 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
    return status;
 }
 
+/* On the completion thread, in commit order: the status, the completed handlers, then (released before it finished)
+ * the command buffer's end. */
 static void
 mo_finish_cb(NmbCommandBuffer *cb, uint64_t status)
 {
+   NmbQueue *q = cb->queue;
    mo_scheduled(cb);
-   cb->gpu_end = mo_now();
    if (cb->submitted_passes > 0 || cb->nr_passes > 0)
-      mo_perf_tick(cb->queue->device, false, true);
+      mo_perf_tick(q->device, false, true);
    pthread_mutex_lock(&cb->lock);
+   cb->gpu_end = mo_now();
    cb->status = status;
    pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
+   if (cb->nr_on_completed)
+      mo_state(q, MO_ROLE_COMPLETE, MO_COMPLETED_HANDLERS, cb->ticket);
    for (unsigned i = 0; i < cb->nr_on_completed; i++)
       cb->on_completed[i](cb->on_completed_ctx[i]);
    pthread_mutex_lock(&cb->lock);
    cb->finished = true;
+   const bool reap = cb->released;
    pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
+   if (reap)
+      mo_cb_destroy(cb); /* may drop the queue's last reference: its threads then free it as they leave */
+}
+
+/* The submit thread may hand on more command buffers: one retired (its GPU work waited for). */
+static void
+mo_flow_release(NmbQueue *q)
+{
+   pthread_mutex_lock(&q->lock);
+   q->in_complete--;
+   pthread_cond_broadcast(&q->idle_cond);
+   pthread_mutex_unlock(&q->lock);
 }
 
 static void *
@@ -3076,6 +3277,8 @@ mo_complete_thread(void *arg)
    NmbQueue *q = arg;
    struct mm_gpu *gpu = q->device->gpu;
    const bool fake = q->device->fake != NULL;
+   mo_tls_queue = q;
+   mo_tls_role = MO_ROLE_COMPLETE;
    for (;;) {
       pthread_mutex_lock(&q->lock);
       while (!q->cmp_head && !q->stopping)
@@ -3091,17 +3294,27 @@ mo_complete_thread(void *arg)
       cb->qnext = NULL;
       pthread_mutex_unlock(&q->lock);
 
-      bool hang_logged = false;
-      const uint64_t status = mo_retire_passes(cb, gpu, fake, 0, cb->submitted_passes, cb->last_seqno,
-                                               cb->has_gpu_wait, cb->submit_failed ? 5 : 4, &hang_logged);
+      mo_tls_ticket = cb->ticket;
+      uint64_t status = cb->synced_status;
+      if (!cb->ran_synced) {
+         mo_state(q, MO_ROLE_COMPLETE, MO_GPU_WAIT, cb->ticket);
+         bool hang_logged = false;
+         status = mo_retire_passes(cb, gpu, fake, 0, cb->submitted_passes, cb->last_seqno, cb->has_gpu_wait,
+                                   cb->submit_failed ? 5 : 4, &hang_logged);
+      }
+      /* its GPU work is done: the submit thread need not wait for its handlers (a completed handler that commits a
+       * command buffer and waits for it to be scheduled would otherwise wait for itself) */
+      const bool flow_after = mm_queue_mutation & MM_QM_FLOW_AFTER_HANDLERS;
+      if (!flow_after)
+         mo_flow_release(q);
       mo_finish_cb(cb, status);
-
-      pthread_mutex_lock(&q->lock);
-      q->in_complete--;
-      if (q->in_complete < MO_MAX_INFLIGHT_CBS)
-         pthread_cond_broadcast(&q->idle_cond);
-      pthread_mutex_unlock(&q->lock);
+      if (flow_after)
+         mo_flow_release(q);
+      mo_tls_ticket = 0;
+      mo_state(q, MO_ROLE_COMPLETE, MO_IDLE, 0);
    }
+   mo_tls_queue = NULL;
+   mo_thread_leaves(q);
    return NULL;
 }
 
@@ -3158,7 +3371,10 @@ mo_run_synced_cb(NmbCommandBuffer *cb)
       mo_scheduled(cb);
    if (status == 4 && !mo_event_ops(cb, cb->nr_passes))
       status = 5;
-   mo_finish_cb(cb, status);
+   mo_scheduled(cb);
+   /* finished by the completion thread, in commit order, so that every completed handler runs there */
+   cb->synced_status = status;
+   cb->ran_synced = true;
 }
 
 static void *
@@ -3166,6 +3382,8 @@ mo_submit_thread(void *arg)
 {
    NmbQueue *q = arg;
    struct mm_gpu *gpu = q->device->gpu;
+   mo_tls_queue = q;
+   mo_tls_role = MO_ROLE_SUBMIT;
    for (;;) {
       pthread_mutex_lock(&q->lock);
       while (!q->sub_head && !q->stopping)
@@ -3180,32 +3398,41 @@ mo_submit_thread(void *arg)
          q->sub_tail = NULL;
       cb->qnext = NULL;
       const bool synced = mo_cb_needs_sync_steps(cb);
-      while (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS)
-         pthread_cond_wait(&q->idle_cond, &q->lock);
+      if (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS) {
+         q->flow_wait = true;
+         q->flow_synced = synced;
+         mo_state(q, MO_ROLE_SUBMIT, MO_FLOW_WAIT, cb->ticket);
+         while (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS)
+            pthread_cond_wait(&q->idle_cond, &q->lock);
+         q->flow_wait = false;
+      }
       pthread_mutex_unlock(&q->lock);
+      mo_tls_ticket = cb->ticket;
+      mo_state(q, MO_ROLE_SUBMIT, MO_SUBMITTING, cb->ticket);
 
       if (synced) {
          mo_run_synced_cb(cb);
-         continue;
-      }
-
-      cb->gpu_start = mo_now();
-      const uint32_t limit = mm_switch_pass_limit();
-      const unsigned sync_end = cb->nr_passes < limit ? cb->nr_passes : limit;
-      mo_sync_segment(cb, gpu, 0, sync_end, false);
-      for (unsigned i = 0; i < cb->nr_passes; i++) {
-         if (i >= limit)
-            continue;
-         uint64_t seqno = 0;
-         if (!mo_submit_pass(cb, gpu, i, &seqno)) {
-            cb->submit_failed = true;
-            break;
+      } else {
+         cb->gpu_start = mo_now();
+         const uint32_t limit = mm_switch_pass_limit();
+         const unsigned sync_end = cb->nr_passes < limit ? cb->nr_passes : limit;
+         mo_sync_segment(cb, gpu, 0, sync_end, false);
+         for (unsigned i = 0; i < cb->nr_passes; i++) {
+            if (i >= limit)
+               continue;
+            uint64_t seqno = 0;
+            if (!mo_submit_pass(cb, gpu, i, &seqno)) {
+               cb->submit_failed = true;
+               break;
+            }
+            cb->last_seqno = seqno;
+            cb->has_gpu_wait = true;
+            cb->submitted_passes = i + 1;
+            mo_state(q, MO_ROLE_SUBMIT, MO_SUBMITTING, cb->ticket);
          }
-         cb->last_seqno = seqno;
-         cb->has_gpu_wait = true;
-         cb->submitted_passes = i + 1;
+         mo_scheduled(cb);
       }
-      mo_scheduled(cb);
+      /* from here the completion thread owns it (it may destroy it, released, after its handlers) */
       pthread_mutex_lock(&q->lock);
       q->in_complete++;
       if (q->cmp_tail)
@@ -3215,10 +3442,15 @@ mo_submit_thread(void *arg)
       q->cmp_tail = cb;
       pthread_cond_signal(&q->cmp_cond);
       pthread_mutex_unlock(&q->lock);
+      mo_tls_ticket = 0;
+      mo_state(q, MO_ROLE_SUBMIT, MO_IDLE, 0);
    }
+   mo_tls_queue = NULL;
+   mo_thread_leaves(q);
    return NULL;
 }
 
+/* With the queue's lock */
 static bool
 mo_queue_start_threads(NmbQueue *q)
 {
@@ -3226,11 +3458,15 @@ mo_queue_start_threads(NmbQueue *q)
       return true;
    if (q->threads_failed)
       return false;
+   q->threads_alive = 1;
    if (pthread_create(&q->sub_thread, NULL, mo_submit_thread, q) != 0) {
+      q->threads_alive = 0;
       q->threads_failed = true;
       return false;
    }
+   q->threads_alive = 2;
    if (pthread_create(&q->cmp_thread, NULL, mo_complete_thread, q) != 0) {
+      q->threads_alive = 1;
       q->stopping = true;
       pthread_cond_broadcast(&q->sub_cond);
       pthread_mutex_unlock(&q->lock);
@@ -3265,7 +3501,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: no completion thread");
       return false;
    }
-   cb->ticket = q->next_ticket++;
+   cb->ticket = ++q->next_ticket; /* from 1: a queue thread between command buffers works on ticket 0 */
    cb->qnext = NULL;
    if (q->sub_tail)
       q->sub_tail->qnext = cb;
@@ -3277,16 +3513,224 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
    return true;
 }
 
+/* With cb->lock: whether the command buffer is scheduled (or further), completed, or finished (its completed handlers
+ * returned) */
+static bool
+mo_reached(const NmbCommandBuffer *cb, int what)
+{
+   return what == MO_FINISHED ? cb->finished : what == MO_COMPLETED ? cb->status >= 4 : cb->scheduled || cb->status >= 4;
+}
+
+/* A wait from a queue thread (a handler) that would wait for itself: not waited, said once a process. */
+static void
+mo_gave_up(const NmbCommandBuffer *cb, bool completed, const char *why)
+{
+   static int said;
+   mm_set_error("mali-metal: a %s handler waited for command buffer %llu of its own queue to be %s, which %s: not "
+                "waited", mo_tls_role == MO_ROLE_SUBMIT ? "scheduled" : "completed", (unsigned long long)cb->ticket,
+                completed ? "completed" : "scheduled", why);
+   if (!__atomic_exchange_n(&said, 1, __ATOMIC_SEQ_CST))
+      mm_log("%s (in command buffer %llu's handler; said once)", mm_last_error(), (unsigned long long)mo_tls_ticket);
+}
+
+/* A wait on one of the queue's threads, from a handler, for a command buffer of that queue. The submit thread
+ * schedules command buffers in commit order and the completion thread completes them in commit order, so what only
+ * the waiting thread could bring about is not waited for: on the completion thread, any completion (it already set
+ * the status of the one whose handlers run); on the submit thread, the scheduling of a later command buffer or the
+ * completion of this or a later one. What the other thread brings about is waited for while that thread is not itself
+ * blocked on this one (a wait of its own, or the submit thread waiting for the completion thread to retire). True when
+ * it was reached. */
+static bool
+mo_wait_own(NmbCommandBuffer *cb, bool completed)
+{
+   NmbQueue *q = cb->queue;
+   const enum mo_role role = mo_tls_role;
+   const uint64_t cur = mo_tls_ticket;
+   pthread_mutex_lock(&cb->lock);
+   bool reached = mo_reached(cb, completed ? MO_COMPLETED : MO_SCHEDULED) || (!completed && role == MO_ROLE_SUBMIT && cb->sched_started);
+   if (!reached && (mm_queue_mutation & MM_QM_HANDLER_WAITS_BLOCK)) { /* the mutation twin: wait as any thread */
+      while (!mo_reached(cb, completed ? MO_COMPLETED : MO_SCHEDULED))
+         pthread_cond_wait(&cb->done, &cb->lock);
+      reached = true;
+   }
+   pthread_mutex_unlock(&cb->lock);
+   if (reached)
+      return true;
+   if (completed && role == MO_ROLE_COMPLETE) {
+      mo_gave_up(cb, completed, "only this thread completes");
+      return false;
+   }
+   if (role == MO_ROLE_SUBMIT && (!completed || cb->ticket >= cur)) {
+      mo_gave_up(cb, completed, "only this thread hands on");
+      return false;
+   }
+   pthread_mutex_lock(&q->lock);
+   q->blocked[role] = cb;
+   q->blocked_completed[role] = completed;
+   pthread_mutex_unlock(&q->lock);
+   mo_state(q, role, MO_WAITING_OWN, cur);
+   const enum mo_role other = role == MO_ROLE_SUBMIT ? MO_ROLE_COMPLETE : MO_ROLE_SUBMIT;
+   bool stuck = false;
+   for (;;) {
+      /* the other thread waits for this one: in a handler's wait that has not been reached (the command buffer it
+       * waits for cannot go meanwhile: only the completion thread destroys one, and that thread is one of the two
+       * waiting), or (the submit thread) for retirements only the completion thread makes */
+      pthread_mutex_lock(&q->lock);
+      NmbCommandBuffer *ot = q->blocked[other];
+      const bool oc = q->blocked_completed[other];
+      stuck = role == MO_ROLE_COMPLETE && q->flow_wait &&
+              (q->flow_synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS);
+      pthread_mutex_unlock(&q->lock);
+      if (ot && !stuck) {
+         pthread_mutex_lock(&ot->lock);
+         stuck = !mo_reached(ot, oc ? MO_COMPLETED : MO_SCHEDULED);
+         pthread_mutex_unlock(&ot->lock);
+      }
+      pthread_mutex_lock(&cb->lock);
+      reached = mo_reached(cb, completed ? MO_COMPLETED : MO_SCHEDULED);
+      if (!reached && !stuck) {
+         mo_cond_wait_ns(&cb->done, &cb->lock, 20000000ull); /* and look at the other thread again */
+         reached = mo_reached(cb, completed ? MO_COMPLETED : MO_SCHEDULED);
+      }
+      pthread_mutex_unlock(&cb->lock);
+      if (reached || stuck)
+         break;
+   }
+   pthread_mutex_lock(&q->lock);
+   q->blocked[role] = NULL;
+   pthread_mutex_unlock(&q->lock);
+   mo_state(q, role, role == MO_ROLE_SUBMIT ? MO_SCHEDULED_HANDLERS : MO_COMPLETED_HANDLERS, cur);
+   if (!reached)
+      mo_gave_up(cb, completed, "the other thread of the queue waits for this one");
+   return reached;
+}
+
+/* ---- the watchdog: a wait for "scheduled" or "completed" that sees its queue make no progress ---------------------- */
+
+static pthread_once_t mo_watchdog_once = PTHREAD_ONCE_INIT;
+static uint64_t mo_watchdog_bound_ns;
+
+static void
+mo_watchdog_read(void)
+{
+   uint64_t ns = 5000000000ull;
+   const char *v = getenv("MM_WATCHDOG_S");
+   if (v && *v) {
+      char *end;
+      const double sec = strtod(v, &end);
+      if (!*end && sec >= 0 && sec < 1e6)
+         ns = (uint64_t)(sec * 1e9);
+   }
+   __atomic_store_n(&mo_watchdog_bound_ns, ns, __ATOMIC_SEQ_CST);
+}
+
+static uint64_t
+mo_watchdog_ns(void)
+{
+   pthread_once(&mo_watchdog_once, mo_watchdog_read);
+   return __atomic_load_n(&mo_watchdog_bound_ns, __ATOMIC_SEQ_CST);
+}
+
+void
+mm_queue_watchdog_seconds(double seconds)
+{
+   pthread_once(&mo_watchdog_once, mo_watchdog_read);
+   __atomic_store_n(&mo_watchdog_bound_ns, (uint64_t)(seconds * 1e9), __ATOMIC_SEQ_CST);
+}
+
+static void
+mo_watchdog_fire(NmbCommandBuffer *cb, int what, uint64_t quiet_ns)
+{
+   static const char *const whats[] = {"scheduled", "completed", "finished (its completed handlers returned)"};
+   static const char *const calls[] = {"command_buffer_wait_scheduled", "command_buffer_wait", "command_buffer_release"};
+   static int fired;
+   if (__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST))
+      return;
+   NmbQueue *q = cb->queue;
+   const uint64_t now = mo_now_ns();
+   pthread_mutex_lock(&q->lock);
+   unsigned to_submit = 0, to_complete = 0;
+   for (NmbCommandBuffer *c = q->sub_head; c; c = c->qnext)
+      to_submit++;
+   for (NmbCommandBuffer *c = q->cmp_head; c; c = c->qnext)
+      to_complete++;
+   const unsigned in_complete = q->in_complete;
+   const uint64_t last_ticket = q->next_ticket;
+   const bool blocked_sub = q->blocked[MO_ROLE_SUBMIT] != NULL, blocked_cmp = q->blocked[MO_ROLE_COMPLETE] != NULL;
+   pthread_mutex_unlock(&q->lock);
+   pthread_mutex_lock(&cb->lock);
+   const uint64_t status = cb->status;
+   const bool sched = cb->scheduled, sched_started = cb->sched_started;
+   pthread_mutex_unlock(&cb->lock);
+   mm_log("mali-metal: watchdog: a wait for command buffer %llu to be %s (status %llu, scheduled %d, handlers started "
+          "%d) has seen its queue make no progress for %.1f s (MM_WATCHDOG_S=%.1f): the queue's threads",
+          (unsigned long long)cb->ticket, whats[what], (unsigned long long)status, sched,
+          sched_started, quiet_ns / 1e9, mo_watchdog_ns() / 1e9);
+   static const char *const names[3] = {"", "submit", "completion"};
+   for (int r = MO_ROLE_SUBMIT; r <= MO_ROLE_COMPLETE; r++) {
+      const int st = __atomic_load_n(&q->state[r], __ATOMIC_RELAXED);
+      const uint64_t t = __atomic_load_n(&q->state_ticket[r], __ATOMIC_RELAXED);
+      const uint64_t since = __atomic_load_n(&q->state_since[r], __ATOMIC_RELAXED);
+      mm_log("mali-metal: watchdog:   %s thread: %s, command buffer %llu, for %.1f s", names[r],
+             st >= 0 && st <= MO_WAITING_OWN ? mo_state_names[st] : "?", (unsigned long long)t,
+             since && now > since ? (now - since) / 1e9 : 0.0);
+   }
+   mm_log("mali-metal: watchdog:   %u to submit, %u to complete, %u not yet retired; last committed %llu; blocked in a "
+          "handler's wait: submit %d, completion %d", to_submit, to_complete, in_complete,
+          (unsigned long long)last_ticket, blocked_sub, blocked_cmp);
+   char why[200];
+   snprintf(why, sizeof(why), "mali-metal: watchdog: command buffer %llu not %s, its queue still for %.1f s (a hang)",
+            (unsigned long long)cb->ticket, whats[what], quiet_ns / 1e9);
+   /* the marker first (the frontend's refusal hook writes it), then the end a failed command buffer has (N10) */
+   mm_refuse_now(calls[what], why);
+   const char *stay = getenv("MTL2_NATIVE_FAILED_EXIT");
+   if (stay && !strcmp(stay, "0")) {
+      mm_log("mali-metal: watchdog: MTL2_NATIVE_FAILED_EXIT=0: the process stays and waits on");
+      return;
+   }
+   mm_log("mali-metal: watchdog: the process exits (status 70) so that it is started again, on metal2vulkan (the "
+          "marker)");
+   _exit(70);
+}
+
+/* A wait from any thread but the queue's own (backboardd's render thread): for as long as it takes while the queue
+ * makes progress; once it has made none for MM_WATCHDOG_S (5 s; 0: never), the watchdog. */
+static void
+mo_wait_watched(NmbCommandBuffer *cb, int what)
+{
+   NmbQueue *q = cb->queue;
+   uint64_t bound = mo_watchdog_ns();
+   const uint64_t start = mo_now_ns();
+   pthread_mutex_lock(&cb->lock);
+   while (!mo_reached(cb, what)) {
+      if (!bound) {
+         pthread_cond_wait(&cb->done, &cb->lock);
+         continue;
+      }
+      const uint64_t p = __atomic_load_n(&q->progress, __ATOMIC_ACQUIRE);
+      const uint64_t from = p > start ? p : start;
+      const uint64_t now = mo_now_ns();
+      if (now < from + bound) {
+         mo_cond_wait_ns(&cb->done, &cb->lock, from + bound - now);
+         continue;
+      }
+      pthread_mutex_unlock(&cb->lock);
+      mo_watchdog_fire(cb, what, now - from);
+      bound = 0; /* it stayed (MTL2_NATIVE_FAILED_EXIT=0), or another wait fired it: wait on */
+      pthread_mutex_lock(&cb->lock);
+   }
+   pthread_mutex_unlock(&cb->lock);
+}
+
 int
 mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
 {
-   (void)timeout_ms; /* the fake GPU completes at once; M1 bounds this with the kernel's wait */
+   (void)timeout_ms; /* the GPU's own end is the kernel's wait (a hung job fails the command buffer); the watchdog's */
    if (!cb->committed)
       return 1;
-   pthread_mutex_lock(&cb->lock);
-   while (cb->status < 4)
-      pthread_cond_wait(&cb->done, &cb->lock);
-   pthread_mutex_unlock(&cb->lock);
+   if (mo_tls_queue == cb->queue) /* UINT64_MAX: native dispatch's release, which need not wait (release defers) */
+      return timeout_ms == UINT64_MAX ? 1 : mo_wait_own(cb, true) ? 0 : 1;
+   mo_wait_watched(cb, MO_COMPLETED);
    return 0;
 }
 
@@ -3309,11 +3753,10 @@ mmd_command_buffer_wait_scheduled(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: waitUntilScheduled before commit");
       return false;
    }
-   pthread_mutex_lock(&cb->lock);
-   while (!cb->scheduled && cb->status < 4)
-      pthread_cond_wait(&cb->done, &cb->lock);
-   pthread_mutex_unlock(&cb->lock);
-   /* the handlers ran on the completion thread right after scheduling; wait for them as Metal does */
+   if (mo_tls_queue == cb->queue)
+      return mo_wait_own(cb, false);
+   /* until its scheduled handlers have run (on the submit thread), as Metal's does */
+   mo_wait_watched(cb, MO_SCHEDULED);
    return true;
 }
 

@@ -5,6 +5,7 @@
  * across a 16 MB line), and a submission is recorded, not run. The tests read the chains back through these
  * buffers and hand them to Mesa's pandecode.
  */
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,11 @@ fake_bo_add(struct mm_fake_gpu *f, void *host, uint64_t size, bool exec, const c
 static bool
 fake_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out)
 {
-   return fake_bo_add(impl, NULL, size, exec, name, out);
+   struct mm_fake_gpu *f = impl;
+   pthread_mutex_lock(&f->lock);
+   const bool ok = fake_bo_add(f, NULL, size, exec, name, out);
+   pthread_mutex_unlock(&f->lock);
+   return ok;
 }
 
 static bool
@@ -60,7 +65,11 @@ fake_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm
       mm_set_error("fake GPU: an import must be whole pages");
       return false;
    }
-   return fake_bo_add(impl, cpu, size, false, name, out);
+   struct mm_fake_gpu *f = impl;
+   pthread_mutex_lock(&f->lock);
+   const bool ok = fake_bo_add(f, cpu, size, false, name, out);
+   pthread_mutex_unlock(&f->lock);
+   return ok;
 }
 
 static void
@@ -68,6 +77,7 @@ fake_bo_free(void *impl, struct mm_bo *bo)
 {
    struct mm_fake_gpu *f = impl;
 
+   pthread_mutex_lock(&f->lock);
    for (unsigned i = 0; i < f->nr_bos; i++) {
       if (f->live[i] && f->bos[i].gpu == bo->gpu) {
          mali_va_free(f->va, bo->gpu, bo->size);
@@ -76,9 +86,10 @@ fake_bo_free(void *impl, struct mm_bo *bo)
          f->live[i] = false;
          f->bytes_live -= bo->size;
          memset(bo, 0, sizeof(*bo));
-         return;
+         break;
       }
    }
+   pthread_mutex_unlock(&f->lock);
 }
 
 static bool
@@ -86,13 +97,16 @@ fake_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
 {
    struct mm_fake_gpu *f = impl;
 
+   pthread_mutex_lock(&f->lock);
    if ((vtc_jc && !mm_fake_gpu_find(f, vtc_jc, 32)) || (frag_jc && !mm_fake_gpu_find(f, frag_jc, 32))) {
+      pthread_mutex_unlock(&f->lock);
       mm_set_error("fake GPU: a job chain outside every buffer");
       return false;
    }
    /* the last MM_FAKE_MAX_SUBMITS are kept: submission n (from 1) at submits[(n - 1) % MM_FAKE_MAX_SUBMITS] */
    f->submits[f->nr_submits % MM_FAKE_MAX_SUBMITS] = (struct mm_fake_submit){vtc_jc, frag_jc};
    *seqno = ++f->nr_submits;
+   pthread_mutex_unlock(&f->lock);
    return true;
 }
 
@@ -101,7 +115,10 @@ fake_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
 {
    struct mm_fake_gpu *f = impl;
    (void)timeout_ns;
-   return seqno <= f->nr_submits ? 0 : -1;
+   pthread_mutex_lock(&f->lock);
+   const int r = seqno <= f->nr_submits ? 0 : -1;
+   pthread_mutex_unlock(&f->lock);
+   return r;
 }
 
 static const struct mm_gpu_ops fake_ops = {
@@ -129,6 +146,7 @@ mm_fake_gpu_new(void)
       .gpu_id = MM_G72_GPU_ID,
       .tiler_features = MM_G72_TILER_FEATURES,
    };
+   pthread_mutex_init(&f->lock, NULL);
    return f;
 }
 
@@ -142,6 +160,7 @@ mm_fake_gpu_destroy(struct mm_fake_gpu *f)
          free(f->bos[i].cpu);
    }
    free(f->va);
+   pthread_mutex_destroy(&f->lock);
    free(f);
 }
 

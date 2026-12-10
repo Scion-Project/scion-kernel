@@ -13,6 +13,7 @@
 #ifndef MALI_METAL_H
 #define MALI_METAL_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -96,6 +97,8 @@ struct mm_fake_gpu {
    struct mm_fake_submit submits[MM_FAKE_MAX_SUBMITS];
    unsigned nr_submits;
    uint64_t bytes_live;
+   /* the queue's submit and completion threads submit and wait while a render thread makes and frees buffers */
+   pthread_mutex_t lock;
 };
 
 /* ---- the phone's GPU (src/drm_gpu.c: Panfrost's DRM requests through starbite-drm) ---------------------------- */
@@ -179,6 +182,24 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
 void mm_set_log_hook(void (*hook)(const char *line));
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void mm_set_call(const char *call);
+/* The refusal hook (mm_set_refusal_hook) for `call` with `reason` now, whatever the reason says: the watchdog's mark. */
+void mm_refuse_now(const char *call, const char *reason);
+
+/* Queues (src/objects.c). The watchdog: a wait for a command buffer to be scheduled or completed, from any thread but its
+ * queue's own, that sees the queue make no progress for MM_WATCHDOG_S seconds (5; 0 never) logs the queue's threads,
+ * marks the process (the refusal hook) and _exit(70)s (MTL2_NATIVE_FAILED_EXIT=0: logs and waits on). Tests set the
+ * bound here. */
+void mm_queue_watchdog_seconds(double seconds);
+/* Queues not yet freed (a queue whose last reference went in one of its handlers is freed by its threads as they leave) */
+unsigned mm_queues_alive(void);
+/* Test only: mutation twins of the P1 fixes (tests/test_queue.c); 0 in every build that ships */
+enum {
+   MM_QM_RELEASE_WAITS = 1,        /* a command buffer's release waits for it to finish (P1's deadlock) */
+   MM_QM_HANDLER_WAITS_BLOCK = 2,  /* a handler's wait for its own queue blocks as any thread's */
+   MM_QM_UNREF_JOINS = 4,          /* a queue's last release on its own thread waits for its threads to leave */
+   MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
+};
+extern unsigned mm_queue_mutation;
 
 /* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). A gpu_base
  * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */

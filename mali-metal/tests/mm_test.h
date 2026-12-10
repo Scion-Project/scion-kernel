@@ -34,6 +34,10 @@ void mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(struct NmbD
 
 void mm_test_encoder(void);
 void mm_test_objects(void);
+/* tests/test_queue.c: the queue's handler cases, each in a child of this program (its path) */
+extern const char *mm_test_self;
+void mm_test_queue(void);
+int mm_test_queue_child(int argc, char **argv);
 void mm_test_drm(void);
 void mm_test_replay(void);
 void mm_test_m3(void);

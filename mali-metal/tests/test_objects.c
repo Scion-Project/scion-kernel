@@ -704,8 +704,8 @@ listen(void *ctx, uint64_t value)
 {
    (void)ctx;
    pthread_mutex_lock(&order_lock);
-   heard = value;
    heard_on = pthread_self();
+   __atomic_store_n(&heard, value, __ATOMIC_SEQ_CST); /* after heard_on: the test reads heard_on once heard is set */
    pthread_mutex_unlock(&order_lock);
 }
 
@@ -739,22 +739,30 @@ test_sync(void)
    CHECK(mmd_command_buffer_wait(b, 0) == 0 && mmd_command_buffer_status(a) == 4 && mmd_command_buffer_status(b) == 4,
          "both complete");
    CHECK(mmd_shared_event_wait(ev, 7, 1000) && mmd_shared_event_value(ev) == 7, "a signalled 7");
-   for (int i = 0; i < 100 && !heard; i++)
+   for (int i = 0; i < 100 && !__atomic_load_n(&heard, __ATOMIC_SEQ_CST); i++)
       nanosleep(&ms20, NULL);
-   CHECK(heard == 7 && !pthread_equal(heard_on, pthread_self()), "the listener heard %llu on its own thread",
-         (unsigned long long)heard);
-   heard = 0;
+   CHECK(__atomic_load_n(&heard, __ATOMIC_SEQ_CST) == 7 && !pthread_equal(heard_on, pthread_self()), "the listener heard %llu on its own thread",
+         (unsigned long long)__atomic_load_n(&heard, __ATOMIC_SEQ_CST));
+   __atomic_store_n(&heard, 0, __ATOMIC_SEQ_CST);
    CHECK(mmd_shared_event_notify(ev, 3, listen, NULL), "a listener for a value already reached");
-   for (int i = 0; i < 100 && !heard; i++)
+   for (int i = 0; i < 100 && !__atomic_load_n(&heard, __ATOMIC_SEQ_CST); i++)
       nanosleep(&ms20, NULL);
-   CHECK(heard == 7, "heard at once: %llu", (unsigned long long)heard);
+   CHECK(__atomic_load_n(&heard, __ATOMIC_SEQ_CST) == 7, "heard at once: %llu", (unsigned long long)__atomic_load_n(&heard, __ATOMIC_SEQ_CST));
    CHECK(mmd_command_buffer_gpu_time(b, true) >= mmd_command_buffer_gpu_time(b, false) &&
             mmd_command_buffer_gpu_time(b, false) > 0, "GPU times");
    mmd_command_buffer_release(a);
    mmd_command_buffer_release(b);
    pthread_mutex_lock(&order_lock);
-   CHECK(nr_order == 4 && order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 4,
-         "scheduled a, completed a, scheduled b, completed b: %d %d %d %d", order[0], order[1], order[2], order[3]);
+   /* every completed handler runs on the completion thread (P1's fix), so b may be scheduled before a's completed
+    * handler runs; each kind stays in commit order and each command buffer's scheduled comes before its completed */
+   int at[5] = {0};
+   for (int i = 0; i < nr_order && i < 4; i++)
+      if (order[i] >= 1 && order[i] <= 4)
+         at[order[i]] = i + 1;
+   CHECK(nr_order == 4 && at[1] && at[2] && at[3] && at[4] && at[1] < at[2] && at[3] < at[4] && at[1] < at[3] &&
+            at[2] < at[4],
+         "scheduled a before completed a and before scheduled b, completed a before completed b: %d %d %d %d", order[0],
+         order[1], order[2], order[3]);
    pthread_mutex_unlock(&order_lock);
    mmd_event_release(ev);
    mmd_queue_release(q);
