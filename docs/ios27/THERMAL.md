@@ -1,7 +1,7 @@
 # The Galaxy S9's thermal governor under iOS 27 (9 December 2026; built and host-tested, NOT run on a phone)
 
 Scion's iOS 27 kernel already cooled the Exynos 9810 in three separate places. This page explains what each did and what
-was missing. It then describes the governor added on top of them (`thermgov=`; `thermgov=1`, which applies the caps, is the default in Scion-Project/xnu once its PR from 10 Dec is merged, after a phone run of the tuned release; `thermgov=2` steps and says its levels but caps nothing) and the reasons for its
+was missing. It then describes the governor added on top of them (`thermgov=`; `thermgov=1`, which applies the caps, is the kernel's default since 10 Dec (xnu#85, with the tuned release of #536; the tuned release has been replayed on phone 1's readings, not yet run on a phone; `thermgov=0` turns it off); `thermgov=2` steps and says its levels but caps nothing) and the reasons for its
 numbers. It also lists its boot arguments, sysctls and log lines, and what it costs.
 
 The rule is the plain C header [`drivers/power/exynos/hakios.thermal_gov.h`](../../drivers/power/exynos/hakios.thermal_gov.h),
