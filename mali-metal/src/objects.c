@@ -124,6 +124,10 @@ static struct {
    pthread_mutex_t lock;
    uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], bytes[MO_CPU_KINDS], synced, wc_stores;
    uint64_t gpu_blits, gpu_passes; /* P7: blits made passes, and the passes they took */
+   /* P7 (the close path: phone 1's render thread 1.0-1.5 s of each 3 s close in waitUntilScheduled): why command
+    * buffers ran synced (a blit, an event op, an XR or YCbCr store), how long the submit thread waited for the earlier
+    * ones to complete before each, and how long it then ran them (their passes waited for, their CPU steps) */
+   uint64_t synced_blits, synced_events, synced_xr, flow_wait_us, synced_run_us;
    uint64_t longest_us;
    char longest[96];
 } mo_cpu = {.lock = PTHREAD_MUTEX_INITIALIZER};
@@ -1066,7 +1070,8 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    /* P7: the completion thread's CPU work between passes */
    {
       static uint64_t last_n[MO_CPU_KINDS], last_us[MO_CPU_KINDS], last_bytes[MO_CPU_KINDS], last_synced, last_wc;
-      static uint64_t last_gb, last_gp;
+      static uint64_t last_gb, last_gp, last_why[3], last_fw, last_sr;
+      uint64_t why[3], fw, sr;
       uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], by[MO_CPU_KINDS], synced, wc, longest, gb, gp;
       char lw[96];
       pthread_mutex_lock(&mo_cpu.lock);
@@ -1087,15 +1092,26 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       gp = mo_cpu.gpu_passes - last_gp;
       last_gb = mo_cpu.gpu_blits;
       last_gp = mo_cpu.gpu_passes;
+      const uint64_t now_why[3] = {mo_cpu.synced_blits, mo_cpu.synced_events, mo_cpu.synced_xr};
+      for (unsigned k = 0; k < 3; k++) {
+         why[k] = now_why[k] - last_why[k];
+         last_why[k] = now_why[k];
+      }
+      fw = mo_cpu.flow_wait_us - last_fw;
+      sr = mo_cpu.synced_run_us - last_sr;
+      last_fw = mo_cpu.flow_wait_us;
+      last_sr = mo_cpu.synced_run_us;
       snprintf(lw, sizeof(lw), "%s", longest ? mo_cpu.longest : "none");
       mo_cpu.longest_us = 0;
       pthread_mutex_unlock(&mo_cpu.lock);
       mm_log("mali-metal: cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
              "%llu from write-combined memory), %s %.1f (%.2f ms, %.0f KiB); blits on the GPU %.1f (%.1f passes); "
-             "synced command buffers %.1f; longest %.1f ms (%s)",
+             "synced command buffers %.1f (blits %.1f, events %.1f, XR/YCbCr stores %.1f; waited for the earlier ones "
+             "%.2f ms, ran %.2f ms); longest %.1f ms (%s)",
              mo_cpu_names[MO_CPU_LOAD], n[0] / f, us[0] / 1e3 / f, by[0] / 1024.0 / f, mo_cpu_names[MO_CPU_STORE],
              n[1] / f, us[1] / 1e3 / f, by[1] / 1024.0 / f, (unsigned long long)wc, mo_cpu_names[MO_CPU_BLIT], n[2] / f,
-             us[2] / 1e3 / f, by[2] / 1024.0 / f, gb / f, gp / f, synced / f, longest / 1e3, lw);
+             us[2] / 1e3 / f, by[2] / 1024.0 / f, gb / f, gp / f, synced / f, why[0] / f, why[1] / f, why[2] / f,
+             fw / 1e3 / f, sr / 1e3 / f, longest / 1e3, lw);
    }
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
@@ -4525,6 +4541,7 @@ mo_submit_thread(void *arg)
          q->sub_tail = NULL;
       cb->qnext = NULL;
       const bool synced = mo_cb_needs_sync_steps(cb);
+      const double flow_t0 = mo_now();
       if (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS) {
          q->flow_wait = true;
          q->flow_synced = synced;
@@ -4538,8 +4555,19 @@ mo_submit_thread(void *arg)
       mo_state(q, MO_ROLE_SUBMIT, MO_SUBMITTING, cb->ticket);
 
       if (synced) {
-         __atomic_fetch_add(&mo_cpu.synced, 1, __ATOMIC_RELAXED);
+         const double run_t0 = mo_now();
          mo_run_synced_cb(cb);
+         pthread_mutex_lock(&mo_cpu.lock);
+         mo_cpu.synced++;
+         if (cb->nr_blits)
+            mo_cpu.synced_blits++;
+         else if (cb->nr_event_ops)
+            mo_cpu.synced_events++;
+         else
+            mo_cpu.synced_xr++;
+         mo_cpu.flow_wait_us += (uint64_t)((run_t0 - flow_t0) * 1e6);
+         mo_cpu.synced_run_us += (uint64_t)((mo_now() - run_t0) * 1e6);
+         pthread_mutex_unlock(&mo_cpu.lock);
       } else {
          cb->gpu_start = mo_now();
          const uint32_t limit = mm_switch_pass_limit();
