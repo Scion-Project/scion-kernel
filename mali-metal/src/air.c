@@ -37,8 +37,11 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 5 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
-                            * 4: a fragment function's key holds its targets' formats (framebuffer fetch) */
+#define MM_CACHE_VERSION 7 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
+                            * 4: a fragment function's key holds its targets' formats (framebuffer fetch);
+                            * 5: noperspective from the linked fragment function; 6: render functions' device
+                            * buffers (the trailer's table and buffer words); 7: fragment functions reserve FAU
+                            * words 0-3 (the blend colour) */
 static const char mm_cache_magic[8] = "mmshade1";
 
 struct mm_air_library {
@@ -427,8 +430,11 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
    if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.num_images)
       return "texture writes and read-write textures (v6 has them as attribute images, which the encoder does not "
              "bind)";
-   if (nir->info.num_ssbos || nir->info.num_images)
-      return "device buffers or images (the encoder binds constant buffers, textures and samplers)";
+   if (nir->info.num_images)
+      return "texture writes and read-write textures (v6 has them as attribute images, which the encoder does not "
+             "bind)";
+   if (nir->info.num_ssbos)
+      return "device buffers left after their lowering to the driver's table";
    if (nir->info.num_ubos > MM_MAX_BUFFERS)
       return "a constant buffer past Metal's 31";
    nir_foreach_function_impl(impl, nir) {
@@ -484,6 +490,62 @@ mm_noperspective_mask(const struct mm_air_function *vs_fn, const struct mm_air_f
       }
    }
    return mask;
+}
+
+/* What Metal gives a kernel at dispatch time, from the driver's table (MM_KT_*): the threadgroup size and the grid,
+ * which Bifrost has only as the job's INVOCATION fields, and each `device` buffer's address and length. nir_lower_ssbo
+ * has made every device access a global one at load_ssbo_address(index) + offset. */
+struct mm_kernel_lower {
+   int table;
+   uint32_t buffers;
+   bool dynamic_index;
+};
+
+static bool
+lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   struct mm_kernel_lower *st = data;
+   unsigned offset, comps, bits;
+   switch (intr->intrinsic) {
+   case nir_intrinsic_load_workgroup_size:
+      offset = MM_KT_GROUP_SIZE, comps = 3, bits = 32;
+      break;
+   case nir_intrinsic_load_num_workgroups:
+      offset = MM_KT_GROUPS, comps = 3, bits = 32;
+      break;
+   case nir_intrinsic_load_ssbo_address:
+   case nir_intrinsic_get_ssbo_size: {
+      if (!nir_src_is_const(intr->src[0])) {
+         st->dynamic_index = true;
+         return false;
+      }
+      const unsigned index = nir_src_as_uint(intr->src[0]);
+      if (index >= MM_MAX_BUFFERS) {
+         st->dynamic_index = true;
+         return false;
+      }
+      st->buffers |= BITFIELD_BIT(index);
+      const bool address = intr->intrinsic == nir_intrinsic_load_ssbo_address;
+      offset = MM_KT_BUFFERS + 16 * index + (address ? 0 : 8), comps = 1, bits = address ? 64 : 32;
+      if (address && !(nir_src_is_const(intr->src[1]) && nir_src_as_uint(intr->src[1]) == 0)) {
+         st->dynamic_index = true; /* nir_lower_ssbo without native offsets gives 0 */
+         return false;
+      }
+      break;
+   }
+   default:
+      return false;
+   }
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *v = nir_load_ubo(b, comps, bits, nir_imm_int(b, st->table), nir_imm_int(b, offset), .align_mul = 16,
+                             .align_offset = offset % 16, .range_base = 0, .range = MM_KT_BYTES);
+   if (intr->def.num_components != comps || intr->def.bit_size != bits) {
+      if (intr->def.bit_size != bits)
+         v = nir_u2uN(b, v, intr->def.bit_size);
+      v = nir_trim_vector(b, v, intr->def.num_components);
+   }
+   nir_def_replace(&intr->def, v);
+   return true;
 }
 
 bool
@@ -603,6 +665,23 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       /* Constant data (a module's constant arrays): one more uniform buffer, past the function's own, which the
        * encoder binds to the blob kept with the binary. */
       const int const_ubo = air_lower_constant_data_to_ubo(nir, &info);
+      /* `device` buffers (N5's fixed_vert_lph_spc reads one per vertex): global memory at an address the driver's
+       * table gives, one more uniform buffer past the constant data's, as a kernel's (lower_kernel_table). */
+      struct mm_kernel_lower kl = {.table = -1};
+      if (nir->info.num_ssbos) {
+         kl.table = (int)nir->info.num_ubos;
+         NIR_PASS(_, nir, nir_lower_ssbo, NULL);
+         NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_kernel_table, nir_metadata_control_flow, &kl);
+         if (kl.dynamic_index) {
+            mm_set_error("mali-metal: not supported: function %s: a device buffer chosen at run time", fn->entry);
+            goto fail_ctx;
+         }
+         if (kl.buffers)
+            nir->info.num_ubos = kl.table + 1;
+         else
+            kl.table = -1; /* declared, never read (QuartzCore's fixed_frag_lph_cph): no table */
+         nir->info.num_ssbos = 0;
+      }
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
@@ -622,6 +701,7 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
          inputs.fau.reserved = MM_VS_FAU_WORDS;
       } else {
          inputs.varying_layout = vs_layout;
+         inputs.fau.reserved = MM_FS_FAU_WORDS;
       }
       pan_postprocess_nir(nir, &inputs, &out->info);
       if (stage == MESA_SHADER_VERTEX) {
@@ -652,6 +732,8 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       const int32_t cubo = csize ? const_ubo : -1;
       if (csize)
          util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
+      util_dynarray_append(&binary, kl.table);
+      util_dynarray_append(&binary, kl.buffers);
       util_dynarray_append(&binary, csize);
       util_dynarray_append(&binary, cubo);
       ralloc_free(ctx);
@@ -665,17 +747,24 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
 compiled:
    if (stage == MESA_SHADER_VERTEX && vs_layout_out)
       *vs_layout_out = layout;
-   uint32_t csize;
-   int32_t cubo;
-   if (binary.size < 8)
+   /* The trailer: the driver's table's uniform buffer (-1: none), the device buffers, the constant data's size and
+    * its uniform buffer (-1: none). */
+   uint32_t csize, buffers;
+   int32_t cubo, table;
+   if (binary.size < 16)
       goto fail;
+   memcpy(&table, (const uint8_t *)binary.data + binary.size - 16, 4);
+   memcpy(&buffers, (const uint8_t *)binary.data + binary.size - 12, 4);
    memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
    memcpy(&cubo, (const uint8_t *)binary.data + binary.size - 4, 4);
-   if (csize > binary.size - 8 || (csize && (cubo < 0 || cubo >= (int32_t)out->info.ubo_count))) {
-      mm_set_error("mali-metal: the binary of %s has a broken constant-data trailer", fn->entry);
+   if (csize > binary.size - 16 || (csize && (cubo < 0 || cubo >= (int32_t)out->info.ubo_count)) ||
+       table < -1 || table >= (int32_t)out->info.ubo_count || (table < 0) != !buffers) {
+      mm_set_error("mali-metal: the binary of %s has a broken trailer", fn->entry);
       goto fail;
    }
-   const uint32_t code_size = binary.size - 8 - csize;
+   out->table_ubo = table;
+   out->device_buffers = buffers;
+   const uint32_t code_size = binary.size - 16 - csize;
    out->const_ubo = csize ? cubo : -1;
    out->const_size = csize;
    if (csize) {
@@ -703,62 +792,6 @@ fail:
 }
 
 /* ---- kernels (M3) ------------------------------------------------------------------------------------------ */
-
-/* What Metal gives a kernel at dispatch time, from the driver's table (MM_KT_*): the threadgroup size and the grid,
- * which Bifrost has only as the job's INVOCATION fields, and each `device` buffer's address and length. nir_lower_ssbo
- * has made every device access a global one at load_ssbo_address(index) + offset. */
-struct mm_kernel_lower {
-   int table;
-   uint32_t buffers;
-   bool dynamic_index;
-};
-
-static bool
-lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
-{
-   struct mm_kernel_lower *st = data;
-   unsigned offset, comps, bits;
-   switch (intr->intrinsic) {
-   case nir_intrinsic_load_workgroup_size:
-      offset = MM_KT_GROUP_SIZE, comps = 3, bits = 32;
-      break;
-   case nir_intrinsic_load_num_workgroups:
-      offset = MM_KT_GROUPS, comps = 3, bits = 32;
-      break;
-   case nir_intrinsic_load_ssbo_address:
-   case nir_intrinsic_get_ssbo_size: {
-      if (!nir_src_is_const(intr->src[0])) {
-         st->dynamic_index = true;
-         return false;
-      }
-      const unsigned index = nir_src_as_uint(intr->src[0]);
-      if (index >= MM_MAX_BUFFERS) {
-         st->dynamic_index = true;
-         return false;
-      }
-      st->buffers |= BITFIELD_BIT(index);
-      const bool address = intr->intrinsic == nir_intrinsic_load_ssbo_address;
-      offset = MM_KT_BUFFERS + 16 * index + (address ? 0 : 8), comps = 1, bits = address ? 64 : 32;
-      if (address && !(nir_src_is_const(intr->src[1]) && nir_src_as_uint(intr->src[1]) == 0)) {
-         st->dynamic_index = true; /* nir_lower_ssbo without native offsets gives 0 */
-         return false;
-      }
-      break;
-   }
-   default:
-      return false;
-   }
-   b->cursor = nir_before_instr(&intr->instr);
-   nir_def *v = nir_load_ubo(b, comps, bits, nir_imm_int(b, st->table), nir_imm_int(b, offset), .align_mul = 16,
-                             .align_offset = offset % 16, .range_base = 0, .range = MM_KT_BYTES);
-   if (intr->def.num_components != comps || intr->def.bit_size != bits) {
-      if (intr->def.bit_size != bits)
-         v = nir_u2uN(b, v, intr->def.bit_size);
-      v = nir_trim_vector(b, v, intr->def.num_components);
-   }
-   nir_def_replace(&intr->def, v);
-   return true;
-}
 
 #define MM_KERNEL_TRAILER 5 /* words: table ubo, device buffers, static bytes, threadgroup argument (0/1), its base */
 
@@ -889,6 +922,7 @@ compiled:;
    out->tg_arg_base = trailer[4];
    const uint32_t code_size = binary.size - tail - csize;
    out->cs.const_ubo = csize ? cubo : -1;
+   out->cs.table_ubo = -1; /* the kernel's own (out->table_ubo) is filled at dispatch */
    out->cs.const_size = csize;
    if (csize) {
       struct pan_ptr cd = pan_pool_alloc_aligned(&dev->state.base, ALIGN_POT(csize, 16), 16);

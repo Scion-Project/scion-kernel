@@ -136,7 +136,7 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    NmbRenderPipeline *rp = mmd_render_pipeline_new(dev, rpd);
    CHECK(rp, "pipeline: %s", mmd_last_error());
    /* CoreAnimation's premultiplied over blends in the fixed-function unit; MIN and a blend colour need a blend
-    * shader and are refused by name. */
+    * shader on v6, which the pipeline makes (M3; test_n5.c's test_blend_shaders reads the records). */
    rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf, .blending = 1, .source_rgb = 1,
                                                 .destination_rgb = 5, .source_alpha = 1, .destination_alpha = 5};
    const struct NmbPipelineOptions reflect = {.flags = 3}, miss = {.flags = 4};
@@ -147,11 +147,14 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    CHECK(blended, "premultiplied over: %s", mmd_last_error());
    mmd_render_pipeline_release(blended);
    rpd->colors[0].rgb_operation = 3; /* MTLBlendOperationMin */
-   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "not supported") &&
-            strstr(mmd_last_error(), "blend shader"), "MIN refused: %s", mmd_last_error());
+   NmbRenderPipeline *bs = mmd_render_pipeline_new(dev, rpd);
+   CHECK(bs, "MIN builds, with a blend shader: %s", mmd_last_error());
+   mmd_render_pipeline_release(bs);
    rpd->colors[0].rgb_operation = 0;
    rpd->colors[0].destination_rgb = 12; /* MTLBlendFactorOneMinusBlendColor */
-   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "blend shader"), "a blend colour refused");
+   bs = mmd_render_pipeline_new(dev, rpd);
+   CHECK(bs, "a blend colour builds, with a blend shader: %s", mmd_last_error());
+   mmd_render_pipeline_release(bs);
    rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
 
    NmbQueue *q = mmd_queue_new(dev);

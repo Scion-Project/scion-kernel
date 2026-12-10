@@ -236,6 +236,11 @@ struct mm_pipeline_desc {
       uint32_t equation; /* packed MALI_BLEND_EQUATION, the colour mask included */
       uint32_t color_mask; /* R 1, G 2, B 4, A 8; 0 turns the target's blend unit off */
       bool opaque, load_destination, alpha_zero_nop, alpha_one_store;
+      /* shader: what v6's fixed-function unit cannot blend (a float target, MIN/MAX, a blend colour): a blend shader
+       * of Metal's equation -- its operations and factors as MTLBlendOperation / MTLBlendFactor (rgb op, source,
+       * destination, then alpha's) -- and `equation` unused */
+      bool shader;
+      uint8_t metal[6];
    } blend[MM_MAX_COLORS];
 };
 
@@ -292,6 +297,8 @@ struct mm_draw {
    int32_t base_vertex;
    /* setCullMode: and setFrontFacingWinding: */
    bool cull_front, cull_back, front_ccw;
+   /* setBlendColor: (FAU words 0-3 of the fragment function, read by a blend shader) */
+   float blend_color[4];
 };
 
 struct mm_pass *mm_pass_begin(struct mm_device *, const struct mm_pass_desc *);
@@ -381,6 +388,9 @@ bool mm_pass_rt_report(const struct mm_pass *, unsigned rt, struct mm_rt_report 
 /* The fake GPU under a device opened with nmb_device_open("fake", ...): for the host tests' decoding. NULL otherwise. */
 struct NmbDevice;
 struct mm_fake_gpu *mm_objects_fake_gpu(struct NmbDevice *);
+/* The encoder's pipeline under a render pipeline, for the host tests. */
+struct NmbRenderPipeline;
+struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */

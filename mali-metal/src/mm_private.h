@@ -12,6 +12,7 @@
 #include "lib/pan_pool.h"
 #include "lib/pan_desc.h"
 #include "lib/pan_fb.h"
+#include "lib/pan_blend.h"
 
 #if PAN_ARCH != 6
 #error "mali-metal is built for Bifrost v6 (Mali-G72) only"
@@ -41,6 +42,13 @@ struct mm_frame_shader {
    uint32_t code_size;
 };
 
+/* Blend shaders made, by key (pan_blend_shader_key), each device's: an attachment Bifrost v6 cannot blend in fixed
+ * function (a float target, MIN/MAX, a blend colour) */
+struct mm_blend_shader {
+   struct pan_blend_shader_key key;
+   uint64_t code;
+};
+
 struct mm_device {
    struct mm_gpu *gpu;
    const struct pan_model *model;
@@ -54,6 +62,8 @@ struct mm_device {
    unsigned cache_hits, cache_stores, air_compiles;
    struct mm_frame_shader frame_shaders[8]; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
    unsigned frame_shader_count;
+   struct mm_blend_shader blend_shaders[32];
+   unsigned blend_shader_count, blend_shaders_compiled;
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and
@@ -61,6 +71,9 @@ struct mm_device {
  * vertex job's offset_start, which pan_nir_lower_vertex_id adds to the hardware's vertex id for [[vertex_id]]), in
  * word 7 the base instance (PanVK's vs.base_instance; 0 while instanced draws refuse). */
 #define MM_VS_FAU_WORDS 8
+/* Every fragment function's FAU words 0-3: the blend colour (setBlendColor:), which a blend shader reads, as PanVK
+ * reserves them in every fragment shader. */
+#define MM_FS_FAU_WORDS 4
 
 struct mm_shader {
    struct pan_shader_info info;
@@ -69,6 +82,8 @@ struct mm_shader {
    int const_ubo;        /* the uniform buffer holding the function's constant data, -1: none */
    uint32_t const_size;
    uint64_t const_data;  /* GPU address of it */
+   int table_ubo;           /* render functions: the driver's table's uniform buffer (MM_KT_BUFFERS), -1: none */
+   uint32_t device_buffers; /* bit n: Metal buffer n is read or written as `device` memory, through the table */
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 
@@ -81,6 +96,7 @@ struct mm_pipeline {
    struct pan_varying_layout vs_layout;
    /* Packed once: the VS RSD, the FS RSD + BLEND, the varying ATTRIBUTE records (VS then FS). */
    uint64_t vs_rsd, fs_rsd, varyings;
+   uint64_t blend_shader[MM_MAX_COLORS]; /* an attachment's blend shader (BLEND_MODE_SHADER), 0: none */
    uint32_t vs_varying_count, fs_varying_count;
    unsigned present;        /* PAN_VARY_* buffers the draw provides */
    uint32_t general_stride; /* bytes per vertex in the general varying buffer */
