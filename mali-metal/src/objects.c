@@ -2472,10 +2472,10 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       MMD_REFUSE("mali-metal: a draw in a %s encoder", e->compute ? "compute" : "blit");
       return false;
    }
-   if (instances != 1 || base_instance != 0) {
-      MMD_REFUSE("mali-metal: not supported: instanced draws (M0)");
-      return false;
-   }
+   if (instances == 0)
+      return true; /* Metal draws nothing */
+   d->instance_count = instances;
+   d->base_instance = base_instance;
    if (!e->pipeline) {
       MMD_REFUSE("mali-metal: a draw without a render pipeline state");
       return false;
