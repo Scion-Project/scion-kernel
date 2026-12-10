@@ -175,7 +175,7 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
       CHECK(mmd_encoder_set_texture(enc, 2, tex, 0), "set texture");
       CHECK(mmd_encoder_set_sampler(enc, 2, smp, 0), "set sampler");
       CHECK(mmd_render_set_viewport(enc, vp), "viewport");
-      CHECK(!mmd_render_draw(enc, 4, 0, 4, 2, 0), "instanced draws refused");
+      CHECK(mmd_render_draw(enc, 4, 0, 4, 0, 0), "a draw of no instance: accepted, nothing drawn (instanced draws: test_n8.c)");
       CHECK(!mmd_encoder_set_buffer(enc, 0, vbo, 0, 0), "compute-stage buffers refused in a render encoder");
       CHECK(mmd_render_draw(enc, 4, 0, 4, 1, 0), "draw: %s", mmd_last_error());
       CHECK(mmd_encoder_end(enc), "end: %s", mmd_last_error());

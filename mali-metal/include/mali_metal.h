@@ -329,6 +329,10 @@ struct mm_draw {
    uint64_t index_gpu;
    const void *index_cpu;
    int32_t base_vertex;
+   /* Instanced draws (CoreAnimation's path_blit, buffer_image_blit and image_rect_blit vertex functions read
+    * [[instance_id]]): 0 or 1 is one instance; the base is Metal's baseInstance, added to [[instance_id]] by the
+    * front end (FAU word 7). */
+   uint32_t instance_count, base_instance;
    /* setCullMode: and setFrontFacingWinding: */
    bool cull_front, cull_back, front_ccw;
    /* setBlendColor: (FAU words 0-3 of the fragment function, read by a blend shader) */

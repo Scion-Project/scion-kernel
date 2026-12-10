@@ -6,7 +6,12 @@
  *     until scheduled) and then names the frame's surface in its swap; the kernel's present waits for the chains in
  *     its queue when the swap came (docs/ios27/PRESENT.md). mali-metal said "scheduled" before it submitted anything,
  *     so a swap could name a surface none of whose passes the kernel had. Scheduled now comes once the last pass is
- *     submitted, and earlier only before an event wait (the CPU may set the event once it is scheduled: test_sync).
+ *     submitted, and earlier only before an event wait (the CPU may set the event once it is scheduled: test_sync);
+ *   - instanced draws: QuartzCore's path_blit, buffer_image_blit and image_rect_blit vertex functions read
+ *     [[instance_id]] (N7.1 built 11 path_blit pipelines), and mali-metal refused every draw of more than one
+ *     instance or a base instance. As PanVK's and Gallium's v6 draws: the vertex job shades range x instances, each
+ *     instance a padded vertex count apart (instance_size), per-vertex buffers repeat with that period (1D_MODULUS),
+ *     and the base instance is FAU word 7, which the front end adds to [[instance_id]].
  */
 #include <pthread.h>
 #include <stdlib.h>
@@ -16,6 +21,8 @@
 #include "mm_private.h"
 #include "mm_test.h"
 #include "mmd_abi.h"
+#include "mm_tri_air.h"
+#include "lib/pan_encoder.h"
 
 static struct mm_fake_gpu *sched_gpu;
 static unsigned sched_submits[4], nr_sched;
@@ -83,8 +90,220 @@ test_scheduled_after_submit(void)
    mmd_device_release(dev);
 }
 
+/* ---- instanced draws ---------------------------------------------------------------------------------------------- */
+
+static const void *
+n8_cpu(struct mm_fake_gpu *f, uint64_t gpu, uint64_t size)
+{
+   const struct mm_bo *bo = mm_fake_gpu_find(f, gpu, size);
+   return bo ? (const char *)bo->cpu + (gpu - bo->gpu) : NULL;
+}
+
+struct n8_jobs {
+   const void *vertex, *tiler;
+};
+
+/* the first vertex and tiler jobs past submission FROM */
+static bool
+n8_jobs(struct mm_fake_gpu *f, unsigned from, struct n8_jobs *j)
+{
+   j->vertex = j->tiler = NULL;
+   for (unsigned s = from; s < f->nr_submits; s++)
+      for (uint64_t jc = f->submits[s % MM_FAKE_MAX_SUBMITS].vtc_jc; jc;) {
+         const void *job = n8_cpu(f, jc, pan_size(COMPUTE_JOB));
+         if (!job)
+            return false;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == MALI_JOB_TYPE_TILER && !n8_cpu(f, jc, pan_size(TILER_JOB)))
+            return false;
+         if (h.type == MALI_JOB_TYPE_VERTEX && !j->vertex)
+            j->vertex = job;
+         else if (h.type == MALI_JOB_TYPE_TILER && !j->tiler)
+            j->tiler = job;
+         if (j->vertex && j->tiler)
+            return true;
+         jc = h.next;
+      }
+   return false;
+}
+
+/* one draw of PRIMITIVE through RP: plain (indexed false) or of IB's three 16-bit indices. The command buffer
+ * comes back in *CBP: its chains live until the caller releases it. */
+static bool
+n8_draw(NmbDevice *dev, NmbQueue *q, NmbTexture *target, NmbRenderPipeline *rp, bool indexed, NmbBuffer *ib,
+        NmbBuffer *vbo, uint32_t instances, uint32_t base_instance, unsigned *subs, NmbCommandBuffer **cbp)
+{
+   (void)dev;
+   struct NmbRenderPassDescriptor pass = {0};
+   pass.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass.width = pass.height = 64;
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   NmbEncoder *e = mmd_render_encoder_new(cb, &pass);
+   const float offset[2] = {0, 0}, tint[4] = {1, 1, 1, 1};
+   *subs = mm_objects_fake_gpu(dev)->nr_submits;
+   bool ok = e && mmd_render_set_pipeline(e, rp) &&
+             (!vbo || (mmd_encoder_set_buffer(e, 1, vbo, 0, 0) && mmd_encoder_set_bytes(e, 1, offset, 8, 1) &&
+                       mmd_encoder_set_bytes(e, 2, tint, sizeof(tint), 0))) &&
+             (indexed ? mmd_render_draw_indexed(e, 3, 3, 0 /* UInt16 */, ib, 0, instances, 2, base_instance)
+                      : mmd_render_draw(e, 3, 5, 3, instances, base_instance)) &&
+             mmd_encoder_end(e) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0;
+   *cbp = cb;
+   return ok;
+}
+
+static void
+test_instanced(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_vid_vs_bc, mm_vid_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_np_fs_bc, mm_np_fs_bc_size, true);
+   NmbLibrary *tvl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *tfl = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_vid_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_np_fs") : NULL;
+   NmbFunction *tvs = tvl ? mmd_function_new(tvl, "mm_tint_vs") : NULL;
+   NmbFunction *tfs = tfl ? mmd_function_new(tfl, "mm_tint_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   rpd->vertex = tvs;
+   rpd->fragment = tfs;
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *trp = tvs && tfs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp && trp, "pipelines of mm_vid_vs ([[instance_id]]) and mm_tint_vs (a vertex buffer): %s", mmd_last_error());
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   const uint16_t idx[3] = {7, 9, 8};
+   NmbBuffer *ib = mmd_buffer_new(dev, sizeof(idx), 0, idx);
+   float pos[64];
+   for (unsigned i = 0; i < 64; i++)
+      pos[i] = (float)(i % 4) / 4;
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   NmbQueue *q = mmd_queue_new(dev);
+
+   /* 0: 4 instances from 2, plain; 1: indexed, 2 instances from 1; 2, the twin: one instance, as before */
+   const struct {
+      bool indexed;
+      uint32_t instances, base, range, first;
+   } runs[3] = {{false, 4, 2, 3, 5}, {true, 2, 1, 3, 7 + 2}, {false, 1, 0, 3, 5}};
+   for (unsigned r = 0; r < 3 && rp; r++) {
+      unsigned subs = 0;
+      NmbCommandBuffer *cb = NULL;
+      CHECK(n8_draw(dev, q, target, rp, runs[r].indexed, ib, NULL, runs[r].instances, runs[r].base, &subs, &cb),
+            "run %u: %u instance(s) from %u%s (before: \"not supported: instanced draws\"): %s", r, runs[r].instances,
+            runs[r].base, runs[r].indexed ? ", indexed" : "", mmd_last_error());
+      struct n8_jobs j;
+      if (!n8_jobs(f, subs, &j)) {
+         CHECK(false, "run %u: the vertex and tiler jobs", r);
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      const unsigned padded = runs[r].instances > 1 ? pan_padded_vertex_count(runs[r].range) : runs[r].range;
+      struct mali_invocation_packed want;
+      pan_pack_work_groups_compute(&want, 1, runs[r].range, runs[r].instances, 1, 1, 1, true, false);
+      pan_section_unpack(j.vertex, COMPUTE_JOB, DRAW, vd);
+      pan_section_unpack(j.tiler, TILER_JOB, DRAW, td2);
+      CHECK(!memcmp(pan_section_ptr(j.vertex, COMPUTE_JOB, INVOCATION), &want, pan_size(INVOCATION)) &&
+               !memcmp(pan_section_ptr(j.tiler, TILER_JOB, INVOCATION), &want, pan_size(INVOCATION)),
+            "run %u: both jobs shade %u vertices x %u instances (pan_pack_work_groups_compute's invocation)", r,
+            runs[r].range, runs[r].instances);
+      CHECK(vd.instance_size == (runs[r].instances > 1 ? padded : 1) && td2.instance_size == vd.instance_size &&
+               vd.offset_start == runs[r].first && td2.offset_start == runs[r].first,
+            "run %u: instance size %u (want %u, the padded count), offset %lld", r, vd.instance_size,
+            runs[r].instances > 1 ? padded : 1, (long long)vd.offset_start);
+      const uint32_t *w = vd.push_uniforms ? n8_cpu(f, vd.push_uniforms, 32) : NULL;
+      CHECK(w && w[7] == runs[r].base && w[3] == runs[r].first,
+            "run %u: FAU word 7, the base instance the front end adds to [[instance_id]], is %u (%u)", r,
+            runs[r].base, w ? w[7] : 0);
+      /* the positions: one 16-byte record a vertex of every instance */
+      const struct mali_attribute_buffer_packed *vb =
+         td2.varying_buffers ? n8_cpu(f, td2.varying_buffers, 2 * pan_size(ATTRIBUTE_BUFFER)) : NULL;
+      bool sized = false;
+      for (unsigned b = 0; vb && b < 2; b++) {
+         pan_unpack(&vb[b], ATTRIBUTE_BUFFER, ab);
+         sized |= ab.pointer == td2.position && ab.size >= 16 * (runs[r].first + padded * runs[r].instances);
+      }
+      CHECK(sized, "run %u: the position buffer holds %u instances of %u vertices", r, runs[r].instances, padded);
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text), "run %u: pandecode:\n%s", r,
+            text ? text : "");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+
+   /* a vertex buffer: per vertex, repeating every padded count when instanced (1D_MODULUS), plain otherwise */
+   for (unsigned r = 0; r < 2 && trp; r++) {
+      const uint32_t instances = r ? 1 : 3;
+      unsigned subs = 0;
+      NmbCommandBuffer *cb = NULL;
+      CHECK(n8_draw(dev, q, target, trp, false, NULL, vbo, instances, 0, &subs, &cb), "stage_in, %u instance(s): %s",
+            instances, mmd_last_error());
+      struct n8_jobs j;
+      if (!n8_jobs(f, subs, &j)) {
+         CHECK(false, "stage_in, %u instance(s): the vertex and tiler jobs", instances);
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      pan_section_unpack(j.vertex, COMPUTE_JOB, DRAW, vd);
+      const struct mali_attribute_buffer_packed *ab0 =
+         vd.attribute_buffers ? n8_cpu(f, vd.attribute_buffers, pan_size(ATTRIBUTE_BUFFER)) : NULL;
+      if (!ab0) {
+         CHECK(false, "the vertex job's attribute buffers");
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      pan_unpack(ab0, ATTRIBUTE_BUFFER, a);
+      if (!r)
+         CHECK(a.type == MALI_ATTRIBUTE_TYPE_1D_MODULUS && a.divisor == pan_padded_vertex_count(3) && a.stride == 16,
+               "3 instances: buffer 0 repeats every %u vertices (type %u, divisor %u)", pan_padded_vertex_count(3),
+               a.type, a.divisor);
+      else
+         CHECK(a.type == MALI_ATTRIBUTE_TYPE_1D && a.stride == 16, "twin, one instance: buffer 0 is plain 1D (%u)",
+               a.type);
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text), "stage_in: pandecode:\n%s",
+            text ? text : "");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+
+   /* no instance: Metal draws nothing */
+   unsigned subs = 0;
+   struct n8_jobs j;
+   NmbCommandBuffer *cb = NULL;
+   CHECK(rp && n8_draw(dev, q, target, rp, false, NULL, NULL, 0, 0, &subs, &cb) && !n8_jobs(f, subs, &j),
+         "0 instances: no vertex job: %s", mmd_last_error());
+   mmd_command_buffer_release(cb);
+
+   mmd_queue_release(q);
+   mmd_buffer_release(vbo);
+   mmd_buffer_release(ib);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_render_pipeline_release(trp);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_function_release(tvs);
+   mmd_function_release(tfs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_library_release(tvl);
+   mmd_library_release(tfl);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n8(void)
 {
    test_scheduled_after_submit();
+   test_instanced();
 }

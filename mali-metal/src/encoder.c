@@ -1367,6 +1367,16 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       range = hi - lo + 1;
    }
 
+   /* Instances (PanVK's jm draw and Gallium's, non-IDVS): the vertex job shades instances x range vertices, each
+    * instance `padded` apart in the varyings (pan_padded_vertex_count, a size the hardware can divide by); the
+    * per-vertex attributes repeat with that period (1D_MODULUS). One instance keeps the plain layout. */
+   const uint32_t instances = MAX2(d->instance_count, 1);
+   const unsigned padded = instances > 1 ? pan_padded_vertex_count(range) : range;
+   if (instances > 1 && (uint64_t)padded * instances + first >= INT32_MAX) {
+      mm_set_error("mali-metal: %u instances of %u vertices", instances, range);
+      return false;
+   }
+
    struct pan_pool *pool = &pass->pool.base;
    struct pan_ptr vertex = pan_pool_alloc_desc(pool, COMPUTE_JOB);
    struct pan_ptr tiler = pan_pool_alloc_desc(pool, TILER_JOB);
@@ -1388,7 +1398,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       const uint64_t addr = d->vertex_buffers[b];
       misalign[b] = addr & 63;
       pan_pack(&ab[b], ATTRIBUTE_BUFFER, cfg) {
-         cfg.type = MALI_ATTRIBUTE_TYPE_1D;
+         /* every buffer steps per vertex (a per-instance step function refuses at the pipeline) */
+         cfg.type = instances > 1 ? MALI_ATTRIBUTE_TYPE_1D_MODULUS : MALI_ATTRIBUTE_TYPE_1D;
+         if (instances > 1)
+            cfg.divisor = padded;
          cfg.pointer = addr & ~63ull;
          cfg.stride = p->buffer_stride[b];
          cfg.size = d->vertex_buffer_size[b] + misalign[b];
@@ -1414,7 +1427,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    /* Varying buffers (panfrost_bi_emit_varying_descriptor): the general section, then the positions; the records
     * that point into them were packed with the pipeline. */
    struct mali_attribute_buffer_packed *vb = vary_bufs.cpu;
-   const unsigned count = first + range; /* the VS writes at the vertex id, from 0 */
+   /* the VS writes at the vertex id, from 0; instances `padded` apart (PanVK: padded x instances; `first` more kept) */
+   const unsigned count = first + (instances > 1 ? padded * instances : range);
    memset(&vb[nr_vary_bufs], 0, sizeof(*vb));
    if (p->present & BITFIELD_BIT(PAN_VARY_GENERAL)) {
       if (!mm_varying_buffer(pass, &vb[mm_varying_index(p->present, PAN_VARY_GENERAL)], p->general_stride, count))
@@ -1452,7 +1466,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          if (words > 3)
             w[3] = first; /* raw vertex offset: Metal's vertexStart, or the lowest index plus baseVertex, as PanVK */
          if (words > 7)
-            w[7] = 0; /* base instance: one instance from 0 (mo_draw refuses others) */
+            w[7] = d->base_instance; /* base instance: the front end adds it to [[instance_id]] */
       } else {
          memcpy(w, d->blend_color, MIN2(sizeof(d->blend_color), words * 4)); /* MM_FS_FAU_WORDS: a blend shader's */
       }
@@ -1623,16 +1637,20 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       ubos[stage] = t.gpu;
    }
 
-   /* jm_launch_draw(), non-instanced, non-IDVS: the vertex job shades the range, from `first`. */
+   /* jm_launch_draw(), non-IDVS: the vertex job shades the range, from `first`, once an instance. */
    struct mali_invocation_packed invocation;
-   pan_pack(&invocation, INVOCATION, cfg) {
-      cfg.invocations = range - 1;
-      cfg.size_y_shift = 0;
-      cfg.size_z_shift = 0;
-      cfg.workgroups_x_shift = 0;
-      cfg.workgroups_y_shift = 0;
-      cfg.workgroups_z_shift = 32;
-      cfg.thread_group_split = MALI_SPLIT_MIN_EFFICIENT;
+   if (instances > 1) {
+      pan_pack_work_groups_compute(&invocation, 1, range, instances, 1, 1, 1, true, false);
+   } else {
+      pan_pack(&invocation, INVOCATION, cfg) {
+         cfg.invocations = range - 1;
+         cfg.size_y_shift = 0;
+         cfg.size_z_shift = 0;
+         cfg.workgroups_x_shift = 0;
+         cfg.workgroups_y_shift = 0;
+         cfg.workgroups_z_shift = 32;
+         cfg.thread_group_split = MALI_SPLIT_MIN_EFFICIENT;
+      }
    }
 
    memcpy(pan_section_ptr(vertex.cpu, COMPUTE_JOB, INVOCATION), &invocation, pan_size(INVOCATION));
@@ -1647,7 +1665,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.varying_buffers = cfg.varyings ? vary_bufs.gpu : 0;
       cfg.thread_storage = pass->tls.gpu;
       cfg.offset_start = first; /* both jobs, as panvk: the vertex job shades the vertices the tiler reads */
-      cfg.instance_size = 1;
+      cfg.instance_size = instances > 1 ? padded : 1;
       cfg.uniform_buffers = ubos[0];
       cfg.push_uniforms = push[0];
    }
@@ -1694,9 +1712,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.varying_buffers = cfg.varyings ? vary_bufs.gpu : 0;
       cfg.thread_storage = pass->tls.gpu;
       cfg.offset_start = first;
-      cfg.instance_size = 1;
+      cfg.instance_size = instances > 1 ? padded : 1;
       /* panvk_emit_tiler_dcd: the primitives of an instance, padded as a vertex count is */
-      cfg.instance_primitive_size = pan_padded_vertex_count(DIV_ROUND_UP(d->vertex_count, mm_vertices_per_prim(d->primitive)));
+      cfg.instance_primitive_size = pan_padded_vertex_count(
+         DIV_ROUND_UP(instances > 1 ? padded : d->vertex_count, mm_vertices_per_prim(d->primitive)));
       cfg.uniform_buffers = ubos[1];
       cfg.textures = textures;
       cfg.samplers = samplers;
