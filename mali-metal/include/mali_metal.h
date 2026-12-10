@@ -520,6 +520,7 @@ struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
  * shadow was written back (stores), and the microseconds each side took. False for any other texture. */
 struct mm_xr_stats {
    uint64_t loads, rows_converted, stores, load_us, store_us;
+   uint64_t rows_stored, store_ranges; /* a two-plane YCbCr store's rows written (changed ones only) and cache ranges */
 };
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,

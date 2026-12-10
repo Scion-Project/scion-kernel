@@ -1374,8 +1374,10 @@ test_ycbcr_refusals(void)
    NmbTexture *ok = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
    CHECK(ok, "the same surface as 500: %s", mmd_last_error());
    const uint64_t lv[2] = {0, 1}, sl[2] = {0, 1};
-   CHECK(ok && !mmd_texture_new_view(ok, 520, 2, lv, sl, true) && strstr(mmd_last_error(), "two-plane YCbCr"),
-         "a view of 500 as 520 refused by name: %s", mmd_last_error());
+   CHECK(ok && !mmd_texture_new_view(ok, 540, 2, lv, sl, true) && strstr(mmd_last_error(), "two-plane YCbCr"),
+         "a view of 500 as 540 (codes) refused by name: %s", mmd_last_error());
+   CHECK(ok && !mmd_texture_new_view(ok, 520, 2, lv, sl, false) && strstr(mmd_last_error(), "_sRGB twin"),
+         "a view of 500 as 520 by levels and slices (not whole) refused by name: %s", mmd_last_error());
    CHECK(ok && !mmd_texture_new_view(ok, 115, 2, lv, sl, true), "a view of 500 as RGBA16Float refused");
    NmbTexture *same = ok ? mmd_texture_new_view(ok, 500, 2, lv, sl, true) : NULL;
    CHECK(same, "a view of 500 as 500: %s", mmd_last_error());
@@ -1404,6 +1406,264 @@ test_ycbcr_refusals(void)
    n11_close(&fr);
 }
 
+/* The bridge's two more readings: a converted texture viewed whole as its _sRGB twin (another conversion over the
+ * same planes: the view's texels are the sRGB reference, the texture's stay the linear one), and a texture over plane
+ * 1 of an unpacked surface whose chroma is not halved vertically ('_RB4' as widget snapshots make it, '422v', '444f'):
+ * plane 1's codes as luma, the chroma codes zero. Twins: the view does not read as the linear reference, plane 1 does
+ * not read as plane 0 nor with neutral chroma. Refused by name: plane 1 of a 4:2:0 or packed surface, a plane-1
+ * texture whose plane is not the surface's chroma plane, a pass into one. */
+static void
+test_ycbcr_twin_plane1(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   struct NmbTextureDescriptor ttd = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(fr.dev, &ttd);
+   NmbRenderPipeline *rp = n11_pipeline(&fr, 80);
+   uint8_t *mem = NULL;
+   CHECK(posix_memalign((void **)&mem, 16384, YMEM) == 0, "surface memory");
+   const uint64_t lv[2] = {0, 1}, sl[2] = {0, 1};
+   /* twins: 500 <-> 520, 507 <-> 527, video and full, BT.709 */
+   static const unsigned pairs[][2] = {{0, 9}, {5, 14}, {9, 0}};
+   for (unsigned pi = 0; pi < 3; pi++) {
+      const struct n13_case *c = &n13_cases[pairs[pi][0]], *v = &n13_cases[pairs[pi][1]];
+      const bool video = pi != 1;
+      struct n13_planes p;
+      n13_fill(c, &p, mem, 70 + pi);
+      NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, YMEM, 0);
+      const struct NmbSurfacePlane sp = {.offset = YLUMA, .bytes_per_row = p.lpitch, .planar = true, .has_ycbcr = true,
+                                         .pixel_format = n13_ostype(c, video), .width = YW, .height = YH,
+                                         .chroma_offset = p.coff, .chroma_bytes_per_row = p.cpitch,
+                                         .matrix = "ITU_R_709_2"};
+      struct NmbTextureDescriptor td = {.type = 2, .format = c->format, .width = YW, .height = YH, .levels = 1,
+                                        .samples = 1, .usage = 1};
+      NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+      NmbTexture *view = t ? mmd_texture_new_view(t, v->format, 2, lv, sl, true) : NULL;
+      unsigned sub = 0;
+      CHECK(view && n11_pass(&fr, rp, target, 2, 1, view, &sub) && n11_pass(&fr, rp, target, 2, 1, t, &sub),
+            "format %llu viewed as %llu: made and both sampled: %s", (unsigned long long)c->format,
+            (unsigned long long)v->format, mmd_last_error());
+      struct NmbTextureDescriptor vd = {0};
+      if (view)
+         mmd_texture_describe(view, &vd);
+      CHECK(vd.format == v->format && vd.width == YW && vd.height == YH, "the view describes as %llu %llux%llu",
+            (unsigned long long)vd.format, (unsigned long long)vd.width, (unsigned long long)vd.height);
+      void *vs = NULL, *ts = NULL;
+      uint64_t g = 0, vp = 0, tp = 0;
+      struct mm_xr_stats st = {0};
+      if (view)
+         mm_objects_texture_xr(view, &vs, &g, &vp, &st);
+      if (t)
+         mm_objects_texture_xr(t, &ts, &g, &tp, &st);
+      unsigned good_v = 0, good_t = 0, twin = 0, n = 0;
+      for (unsigned y = 0; vs && ts && y < YH; y++)
+         for (unsigned x = 0; x < YW; x++) {
+            const unsigned Cb = n13_chroma(c, &p, p.cb, x, y), Cr = n13_chroma(c, &p, p.cr, x, y);
+            double ref_v[3], ref_t[3];
+            n13_ref(v->out, c->bits, video, 1, p.luma[y][x], Cb, Cr, ref_v);
+            n13_ref(c->out, c->bits, video, 1, p.luma[y][x], Cb, Cr, ref_t);
+            const uint16_t *pv = (const uint16_t *)((const uint8_t *)vs + y * vp) + x * 4,
+                           *pt = (const uint16_t *)((const uint8_t *)ts + y * tp) + x * 4;
+            good_v += n13_fits(pv, ref_v, false, v->out == 1 ? 0.0045 : 3.0 / 2048);
+            good_t += n13_fits(pt, ref_t, false, c->out == 1 ? 0.0045 : 3.0 / 2048);
+            const bool differ = !n13_fits(pv, ref_t, false, 0.01) || !n13_fits(pt, ref_v, false, 0.01);
+            twin += !differ; /* the mutation: the view read as the texture's own conversion */
+            n++;
+         }
+      CHECK(n && good_v == n && good_t == n, "%llu as %llu: the view %u of %u, the texture %u of %u as their references",
+            (unsigned long long)c->format, (unsigned long long)v->format, good_v, n, good_t, n);
+      CHECK(twin < n / 2, "%llu as %llu twin: the view is not the texture's conversion (%u of %u alike)",
+            (unsigned long long)c->format, (unsigned long long)v->format, twin, n);
+      mmd_texture_release(t); /* the view holds it */
+      CHECK(view && n11_pass(&fr, rp, target, 2, 1, view, &sub), "the view sampled after its texture's release: %s",
+            mmd_last_error());
+      mmd_texture_release(view);
+      mmd_buffer_release(sbuf);
+   }
+   /* plane 1: 542 over '_RB4' (codes), 503 over '444v' and 500 over '422f' (converted) */
+   static const struct {
+      unsigned ci;
+      const char *os;
+      bool video;
+      unsigned ssub; /* the surface's subsampling: 1 4:2:2, 2 4:4:4 */
+   } p1[] = {{20, "_RB4", false, 2}, {2, "444v", true, 2}, {0, "422f", false, 1}};
+   for (unsigned k = 0; k < 3; k++) {
+      const struct n13_case *c = &n13_cases[p1[k].ci];
+      struct n13_case sc = *c;
+      sc.sub = p1[k].ssub;
+      struct n13_planes p;
+      n13_fill(&sc, &p, mem, 90 + k);
+      NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, YMEM, 0);
+      const struct NmbSurfacePlane sp = {.offset = p.coff, .bytes_per_row = p.cpitch, .planar = true,
+                                         .has_ycbcr = true, .pixel_format = n13_cc(p1[k].os), .plane = 1,
+                                         .width = YW, .height = YH, .chroma_offset = p.coff,
+                                         .chroma_bytes_per_row = p.cpitch, .matrix = "ITU_R_2020"};
+      struct NmbTextureDescriptor td = {.type = 2, .format = c->format, .width = YW, .height = YH, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+      unsigned sub = 0;
+      CHECK(t && n11_pass(&fr, rp, target, 2, 1, t, &sub), "format %llu over plane 1 of '%s': made and sampled: %s",
+            (unsigned long long)c->format, p1[k].os, mmd_last_error());
+      struct mm_range r[2];
+      CHECK(t && mm_objects_texture_xr_ranges(t, r) == 1 && r[0].gpu && r[0].size == p.cpitch * (YH - 1) + p.cpitch,
+            "format %llu over plane 1: one cache range, plane 1's rows", (unsigned long long)c->format);
+      void *ts = NULL;
+      uint64_t g = 0, tp = 0;
+      struct mm_xr_stats st = {0};
+      if (t)
+         mm_objects_texture_xr(t, &ts, &g, &tp, &st);
+      unsigned good = 0, as_plane0 = 0, neutral = 0, n = 0;
+      const unsigned mid = 1u << (c->bits - 1);
+      for (unsigned y = 0; ts && y < YH; y++)
+         for (unsigned x = 0; x < YW; x++) {
+            /* plane 1's x-th code of row y: Cb/Cr interleaved */
+            const unsigned code = (x & 1) ? p.cr[y][x / 2] : p.cb[y][x / 2];
+            double ref[3], alt[3], neu[3];
+            n13_ref(c->out, c->bits, p1[k].video, 2, code, 0, 0, ref);
+            n13_ref(c->out, c->bits, p1[k].video, 2, p.luma[y][x], 0, 0, alt);
+            n13_ref(c->out, c->bits, p1[k].video, 2, code, mid, mid, neu);
+            const uint16_t *px = (const uint16_t *)((const uint8_t *)ts + y * tp) + x * 4;
+            const double tol = c->out == 2 ? 0.0006 : 3.0 / 2048;
+            good += n13_fits(px, ref, false, tol);
+            as_plane0 += n13_fits(px, alt, false, tol);
+            neutral += n13_fits(px, neu, false, tol);
+            n++;
+         }
+      CHECK(n && good == n, "format %llu over plane 1 of '%s': %u of %u texels plane 1's codes as luma, chroma zero",
+            (unsigned long long)c->format, p1[k].os, good, n);
+      CHECK(as_plane0 < n / 2 && neutral < n / 2, "format %llu over plane 1 twins: not plane 0 (%u), not neutral "
+            "chroma (%u)", (unsigned long long)c->format, as_plane0, neutral);
+      NmbRenderPipeline *tp1 = n11_pipeline(&fr, c->format);
+      CHECK(t && tp1 && !n11_pass(&fr, tp1, t, 0, 1, NULL, &sub) && strstr(mmd_last_error(), "plane 1"),
+            "a pass into a plane-1 texture refused by name: %s", mmd_last_error());
+      mmd_render_pipeline_release(tp1);
+      if (k == 0) {
+         struct NmbSurfacePlane bad = sp;
+         bad.offset = p.coff + p.cpitch;
+         CHECK(!mmd_texture_new_iosurface(sbuf, &td, &bad), "a plane-1 texture not at the chroma plane refused");
+         bad = sp;
+         bad.pixel_format = n13_cc("420f");
+         struct NmbTextureDescriptor t500 = td;
+         t500.format = 500;
+         CHECK(!mmd_texture_new_iosurface(sbuf, &t500, &bad) && strstr(mmd_last_error(), "plane 1"),
+               "plane 1 of a 4:2:0 surface refused by name: %s", mmd_last_error());
+         bad.pixel_format = n13_cc("pf22");
+         struct NmbTextureDescriptor t509 = td;
+         t509.format = 509;
+         CHECK(!mmd_texture_new_iosurface(sbuf, &t509, &bad) && strstr(mmd_last_error(), "plane 1"),
+               "plane 1 of a packed surface refused by name: %s", mmd_last_error());
+      }
+      mmd_texture_release(t);
+      mmd_buffer_release(sbuf);
+   }
+   mmd_render_pipeline_release(rp);
+   mmd_texture_release(target);
+   free(mem);
+   n11_close(&fr);
+}
+
+/* A store writes only the rows that changed (N13): a pass that changes one texel row of a 4:4:4 target writes one luma
+ * and one chroma row, in one cache range each, and leaves every other byte of the planes as it was; the twin -- the
+ * mirror forgotten by a pass that does not store -- writes every row again. A 4:2:0 target's one changed row writes it
+ * and the chroma row it shares. */
+static void
+test_ycbcr_changed_rows(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   uint8_t *mem = NULL;
+   CHECK(posix_memalign((void **)&mem, 16384, YMEM) == 0, "surface memory");
+   static const unsigned which[] = {20, 0}; /* 542 over '_RB4', 500 over '420v' */
+   for (unsigned wi = 0; wi < 2; wi++) {
+      const struct n13_case *c = &n13_cases[which[wi]];
+      const unsigned w = wi ? 12 : YW, h = wi ? 6 : YH;
+      struct n13_planes p;
+      n13_fill(c, &p, mem, 110 + wi);
+      NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, YMEM, 0);
+      const struct NmbSurfacePlane sp = {.offset = YLUMA, .bytes_per_row = p.lpitch, .planar = true, .has_ycbcr = true,
+                                         .pixel_format = n13_cc(wi ? "420v" : "_RB4"), .width = w, .height = h,
+                                         .chroma_offset = p.coff, .chroma_bytes_per_row = p.cpitch};
+      struct NmbTextureDescriptor td = {.type = 2, .format = c->format, .width = w, .height = h, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+      NmbRenderPipeline *rp = n11_pipeline(&fr, c->format);
+      void *shadow = NULL;
+      uint64_t g = 0, spitch = 0;
+      struct mm_xr_stats s0 = {0}, s1 = {0}, s2 = {0}, s3 = {0};
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &g, &spitch, &s0);
+      for (unsigned y = 0; shadow && y < h; y++)
+         for (unsigned x = 0; x < w; x++) {
+            uint16_t *px = (uint16_t *)((uint8_t *)shadow + y * spitch) + x * 4;
+            for (unsigned k = 0; k < 3; k++)
+               px[k] = n13_half_of((n13_rand() % 1025) / 1024.0f);
+            px[3] = 0x3c00;
+         }
+      unsigned sub = 0;
+      CHECK(t && rp && n11_pass(&fr, rp, t, 1 /* load */, 1, NULL, &sub), "format %llu: a first store: %s",
+            (unsigned long long)c->format, mmd_last_error());
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &g, &spitch, &s1);
+      /* the load converted every row into the shadow over what was set: set it again, then one row changes */
+      uint8_t before[YMEM];
+      memcpy(before, mem, YMEM);
+      CHECK(t && n11_pass(&fr, rp, t, 1, 1, NULL, &sub), "format %llu: a pass that changes nothing: %s",
+            (unsigned long long)c->format, mmd_last_error());
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &g, &spitch, &s2);
+      CHECK(s2.rows_stored == s1.rows_stored && s2.store_ranges == s1.store_ranges && !memcmp(before, mem, YMEM),
+            "format %llu: a store of the planes' own rows writes none (%llu rows)", (unsigned long long)c->format,
+            (unsigned long long)(s2.rows_stored - s1.rows_stored));
+      const unsigned row = 3;
+      for (unsigned x = 0; shadow && x < w; x++) {
+         uint16_t *px = (uint16_t *)((uint8_t *)shadow + row * spitch) + x * 4;
+         px[0] = px[1] = px[2] = n13_half_of(x & 1 ? 1.0f : 0.0f);
+      }
+      /* the shadow as the tile buffer leaves it: a pass that neither loads nor clears it (don't care) and stores */
+      CHECK(t && n11_pass(&fr, rp, t, 0, 1, NULL, &sub), "format %llu: a pass changing row %u: %s",
+            (unsigned long long)c->format, row, mmd_last_error());
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &g, &spitch, &s3);
+      const unsigned crow = wi ? row / 2 : row;
+      unsigned outside = 0, inside = 0;
+      for (uint64_t i = 0; i < YMEM; i++) {
+         const bool lrow = i >= YLUMA + row * p.lpitch && i < YLUMA + (row + 1) * p.lpitch;
+         const bool crw = i >= p.coff + crow * p.cpitch && i < p.coff + (crow + 1) * p.cpitch;
+         if (mem[i] != before[i])
+            *(lrow || crw ? &inside : &outside) += 1;
+      }
+      CHECK(s3.rows_stored - s2.rows_stored == 2 && s3.store_ranges - s2.store_ranges == 2 && inside && !outside,
+            "format %llu: one changed row writes its luma row and chroma row %u (%llu rows, %llu ranges; %u bytes "
+            "changed in them, %u elsewhere)", (unsigned long long)c->format, crow,
+            (unsigned long long)(s3.rows_stored - s2.rows_stored),
+            (unsigned long long)(s3.store_ranges - s2.store_ranges), inside, outside);
+      /* twin: a pass that discards forgets the mirror; the next store writes every row */
+      CHECK(t && n11_pass(&fr, rp, t, 1, 0 /* don't care */, NULL, &sub) && n11_pass(&fr, rp, t, 0, 1, NULL, &sub),
+            "format %llu: a discarding pass, then a storing one: %s", (unsigned long long)c->format, mmd_last_error());
+      struct mm_xr_stats s4 = {0};
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &g, &spitch, &s4);
+      const uint64_t all = h + (wi ? h / 2 : h);
+      CHECK(s4.rows_stored - s3.rows_stored == all && s4.store_ranges - s3.store_ranges == 2,
+            "format %llu twin: after a discard every row is written again (%llu of %llu, %llu ranges)",
+            (unsigned long long)c->format, (unsigned long long)(s4.rows_stored - s3.rows_stored),
+            (unsigned long long)all, (unsigned long long)(s4.store_ranges - s3.store_ranges));
+      mmd_render_pipeline_release(rp);
+      mmd_texture_release(t);
+      mmd_buffer_release(sbuf);
+   }
+   free(mem);
+   n11_close(&fr);
+}
+
 void
 mm_test_n13_ycbcr(void)
 {
@@ -1411,4 +1671,6 @@ mm_test_n13_ycbcr(void)
    test_ycbcr_rows();
    test_ycbcr_store();
    test_ycbcr_refusals();
+   test_ycbcr_twin_plane1();
+   test_ycbcr_changed_rows();
 }
