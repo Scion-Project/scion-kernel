@@ -129,6 +129,15 @@ uint64_t mm_readable_bytes(const void *cpu, uint64_t size);
 /* A fingerprint of the readable VM mappings backing [cpu, cpu + size), 0 if any gap/unreadable page. Used to
  * invalidate cached imports if the owner unmaps or remaps at the same virtual address. */
 uint64_t mm_mapping_tag(const void *cpu, uint64_t size);
+/* N13: the tag of [cpu, cpu + size) over region records (a test's, or the walk's): runs of one object at consecutive
+ * offsets and one protection (prot: 1 read, 2 write, 4 execute, 8 shared) -- not the regions' bounds nor counts */
+struct mm_map_rec {
+   uint64_t lo, hi, object, offset;
+   uint32_t prot;
+   uint64_t refs; /* the object's reference count and share mode (Darwin's TOP_INFO): carried, never hashed */
+   uint32_t share;
+};
+uint64_t mm_mapping_tag_of(const struct mm_map_rec *recs, unsigned n, const void *cpu, uint64_t size);
 /* The host tests' stand-in for DC CIVAC (which faults on memory the process may not read): when set, called instead. */
 extern void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
 
@@ -520,6 +529,7 @@ struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
  * shadow was written back (stores), and the microseconds each side took. False for any other texture. */
 struct mm_xr_stats {
    uint64_t loads, rows_converted, stores, load_us, store_us;
+   uint64_t rows_stored, store_ranges; /* a two-plane YCbCr store's rows written (changed ones only) and cache ranges */
 };
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
@@ -531,6 +541,9 @@ unsigned mm_objects_texture_xr_ranges(struct NmbTexture *, struct mm_range out[2
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
 void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+/* N13: recycled texture memory zeroed before a first use that reads it (textures, bytes), and textures whose first use
+ * wrote all of it (a whole-target clear or store, a full replace), nothing zeroed */
+void mm_objects_texture_zero_stats(struct NmbDevice *, uint64_t *zeroed, uint64_t *zeroed_bytes, uint64_t *overwritten);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);

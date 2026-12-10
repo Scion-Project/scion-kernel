@@ -408,6 +408,34 @@ functions number and the compiler then empties. No instruction reads them; they 
 reads. With both fixed, 74 of 74 draw, 148 of 148 chains decode clean, all from N8's cache (the fixes change no shader).
 The tests and their twins are `test_null_textures` and `test_varying_holes` (`tests/test_n71.c`). N8.1 ships them.
 
+N13 (10 Dec, desk) closes six things the N11/N12 logs and reviews raised. Each has host tests with a mutation twin
+(`tests/test_n11_xr.c`, `tests/test_drm.c`, `tests/test_replay.c`).
+- **Two-plane YCbCr (500-548, `'_RB4'`).** Held in an RGBA16Float shadow converted at pass boundaries (src/ycbcr.h), every
+  format and matrix checked against the test's own reference. As the bridge does: a converted texture's `_sRGB` twin
+  (500<->520 ... 510<->530) is a view over the same planes; plane 1 of an unpacked surface not halved vertically
+  (`'_RB4'`, `'422v'`, `'444f'`) reads its codes as luma, chroma 0, and is not a render target. Render targets: the
+  bridge's 500, 502, 503, 505-507, plus 542/545 and Load. A store converts every row, compares it with the mirror and
+  writes and cleans only the rows that changed, each plane's own ranges (16 at most, else one bounding range).
+- **Recycled memory.** #529 stopped zeroing reused texture memory; it is zeroed again, per level, unless the level's
+  first use provably writes all of it (a pass that does not load, stores, and covers the level; a whole-level replace;
+  a blit or a CPU read). Replay frame 4: 8 recycled targets, 12 levels overwritten, 0 zeroed.
+- **GPU-only IOSurfaces (#527).** The post-wait invalidate was skipped for surfaces only the GPU writes. Another process
+  that reads one with its CPU (a screenshot, a snapshot) can then read stale lines from its own earlier reads. A clean
+  or invalidate by VA is broadcast to every core, so the writer's invalidate serves every reader. The bridge invalidates
+  the first 4 GPU writes in a row and then 1 in 64. mali-metal now invalidates the first 4 a surface has (counted again
+  after a CPU replace) and then none: the steady flick frame still pays 0 syncs (replay: frame 1 one call, frame 4 none).
+- **Import cache (#531).** It keyed on the mapping's reference count, which another process changes. It now keys on the
+  VM object, its offset and protection, merged over a run (`mm_mapping_tag_of`); a changing count keeps the hit.
+- **Settings card black at the top (N11).** The top ~40 % was the navigation bar's glass backdrop: a `'b3a8'`
+  RGB10A8_2P_XR10 (550) texture over an IOSurface, refused natively in the N11 log, so its pass drew nothing. #530
+  (N12) accepts it. The first lock frame's black came from a cold pipeline cache (N10.1: 16-20 archive misses on
+  `glass_background_*_lph`; N10.2: none and a whole frame).
+- **Formats over IOSurfaces (audit).** All 71 one-plane formats the bridge makes over a surface plane are made here, and each
+  that Metal renders to is rendered to and stored. R10Unorm_X6 and RG10Unorm_X12 (576-579) are new: held in the
+  extended-range shadow, code / 1023. Known gaps, each refused by name: the bfloat formats (26, 66, 116) as textures, depth
+  formats over a surface, GBGR422/BGRG422 (240/241) over `'2vuy'`/`'yuvs'`, compressed formats over a surface, and
+  RGBX8Snorm as a render target. No N-session log shows Core Animation using them.
+
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer
 fetch, scheduled handlers and shared events, `setVertexBytes`, mipmapped textures with passes into a level, texture views,

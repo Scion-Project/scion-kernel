@@ -24,7 +24,7 @@
 
 #define K_FD        K.fd
 #define K_MAX_BOS   1536
-#define K_MAX_SUBS  16
+#define K_MAX_SUBS  64
 #define K_MAX_SYNCS 256
 
 struct k_submit {
@@ -1060,6 +1060,24 @@ test_import_cache(void)
 
    g->ops->bo_free(g->impl, &b2);
    CHECK(k_live_bos() == base_bos + 1, "old mapping BO closed when its last owner freed it (%u live)", k_live_bos());
+   /* N13: another mapping of the same object (its reference count up, as another process mapping an IOSurface makes
+    * it) leaves the import a hit */
+   {
+      CHECK(mmap(va, P, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdB, 0) == va, "head of B restored");
+      struct mm_bo h1 = {0}, h2 = {0};
+      CHECK(g->ops->bo_import(g->impl, va, P, "h1", &h1), "import of B's head");
+      void *again = mmap(NULL, 4 * P, PROT_READ, MAP_SHARED, fdB, 0);
+      mm_drm_gpu_stats(g, &st0);
+      CHECK(again != MAP_FAILED && g->ops->bo_import(g->impl, va, P, "h2", &h2), "B mapped again elsewhere, re-import");
+      mm_drm_gpu_stats(g, &st1);
+      CHECK(st1.import_hits - st0.import_hits == 1 && st1.imports == st0.imports && h1.gpu == h2.gpu,
+            "a second mapping of the object (more references) keeps the cached import a hit (hits +%llu)",
+            (unsigned long long)(st1.import_hits - st0.import_hits));
+      g->ops->bo_free(g->impl, &h1);
+      g->ops->bo_free(g->impl, &h2);
+      if (again != MAP_FAILED)
+         munmap(again, 4 * P);
+   }
    g->ops->bo_free(g->impl, &b3);
    CHECK(k_live_bos() == base_bos, "new mapping BO closed (%u live)", k_live_bos());
 
@@ -1093,8 +1111,10 @@ test_import_cache(void)
    K.mem = NULL;
 }
 
-/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write and skip post-wait invalidate;
- * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean on next frame;
+/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write; N13: the first 4 command buffers that
+ * write one invalidate it after the wait (another process may read it with its CPU: a screenshot, a snapshot), the
+ * ones after (the swap chain's steady state) do not;
+ * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean and the invalidates again;
  * twin B: non-IOSurface CPU-exposed target cleans pre-submit and invalidates post-wait (2 syncs); getBytes invalidates IOSurface on demand. */
 static void
 test_sync_reduction(void)
@@ -1123,7 +1143,7 @@ test_sync_reduction(void)
    CHECK(t_io && t_cpu, "sync reduction textures");
 
    struct mm_drm_stats st0, st1;
-   for (unsigned fr = 0; fr < 2; fr++) {
+   for (unsigned fr = 0; fr < 6; fr++) {
       mm_drm_gpu_stats(g, &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
@@ -1135,14 +1155,19 @@ test_sync_reduction(void)
       mmd_command_buffer_release(cb);
       mm_drm_gpu_stats(g, &st1);
       if (fr == 0)
-         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-               "fresh >=1MiB IOSurface 6-pass cb syncs once pre-submit (%llu syncs, %llu B)",
+         CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+               "fresh >=1MiB IOSurface 6-pass cb cleans once pre-submit and invalidates once after (%llu syncs, %llu B)",
                (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+      else if (fr < 4)
+         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+               "write %u of a >=1MiB IOSurface: no repeat clean, invalidated after for a CPU reader elsewhere (%llu "
+               "syncs, %llu B)", fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
       else
          CHECK(st1.host_syncs - st0.host_syncs == 0 && st1.host_sync_bytes - st0.host_sync_bytes == 0,
-               "steady >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
-               (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               "steady (write %u) >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
+               fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
    }
 
@@ -1159,8 +1184,8 @@ test_sync_reduction(void)
          "replace cb");
    mmd_command_buffer_release(cb_rep);
    mm_drm_gpu_stats(g, &st1);
-   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-         "twin A: texture_replace triggers 1 pre-submit clean (%llu syncs, %llu B)",
+   CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+         "twin A: texture_replace triggers 1 pre-submit clean and the post-wait invalidates again (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
 
@@ -1270,9 +1295,55 @@ test_res_bo_cache(void)
    K.mem = NULL;
 }
 
+/* N13: the import cache's key over region records: a reference count or share mode that changes (another process maps
+ * the surface) keeps the tag; a region split at the same object and offsets keeps it; another object, another offset
+ * (a remap), another protection, a hole or an unreadable region changes it (0 for the last two). */
+static void
+test_mapping_tag_records(void)
+{
+   const uintptr_t base = 0x7f0000100000ull;
+   const void *cpu = (const void *)(base + 0x4000);
+   const uint64_t size = 0x18000;
+   struct mm_map_rec one[1] = {{.lo = base, .hi = base + 0x40000, .object = 77, .offset = 0x8000, .prot = 3,
+                                .refs = 1, .share = 2}};
+   const uint64_t t0 = mm_mapping_tag_of(one, 1, cpu, size);
+   struct mm_map_rec more = one[0];
+   more.refs = 9;
+   more.share = 3;
+   const uint64_t t1 = mm_mapping_tag_of(&more, 1, cpu, size);
+   CHECK(t0 && t0 == t1, "a changing reference count and share mode keep the tag (%llx %llx)", (unsigned long long)t0,
+         (unsigned long long)t1);
+   struct mm_map_rec split[2] = {one[0], one[0]};
+   split[0].hi = base + 0x10000;
+   split[1].lo = base + 0x10000;
+   split[1].offset = 0x8000 + 0x10000;
+   split[1].refs = 4;
+   CHECK(mm_mapping_tag_of(split, 2, cpu, size) == t0, "a region split at the same object and offsets keeps the tag");
+   struct mm_map_rec other = one[0];
+   other.object = 78;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another object changes the tag");
+   other = one[0];
+   other.offset = 0xc000;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another offset into the object (a remap) changes it");
+   other = one[0];
+   other.prot = 1;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another protection changes it");
+   struct mm_map_rec seam[2] = {split[0], split[1]};
+   seam[1].offset += 0x4000;
+   CHECK(mm_mapping_tag_of(seam, 2, cpu, size) != t0, "twin: a split whose second half maps other pages changes it");
+   struct mm_map_rec hole[2] = {split[0], split[1]};
+   hole[1].lo += 0x4000;
+   CHECK(mm_mapping_tag_of(hole, 2, cpu, size) == 0, "a hole gives 0 (never a hit)");
+   other = one[0];
+   other.prot = 2;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) == 0, "an unreadable region gives 0");
+   CHECK(mm_mapping_tag_of(one, 1, (const void *)(base + 0x30000), 0x20000) == 0, "past the region's end gives 0");
+}
+
 void
 mm_test_drm(void)
 {
+   test_mapping_tag_records();
    test_frame_on_drm();
    test_many_buffers();
    test_unmapped_import();

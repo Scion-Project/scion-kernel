@@ -351,8 +351,12 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
    double sched_wall_ms = 0, render_wall_ms = 0, phone_render_ms = 0;
    uint64_t frame_submits = 0, frame_waits = 0, frame_waits_sched = 0, frame_creates = 0;
    uint64_t frame_syncs = 0, frame_syncs_total = 0, frame_sync_bytes = 0;
-   /* Frame 0 warms pass descriptor caches; frame 1 measures steady state. */
-   for (unsigned fr = 0; fr < 2; fr++) {
+   uint64_t z0[3] = {0}, z1[3] = {0}, frame_zeroed = 0, frame_zero_bytes = 0, frame_overwritten = 0;
+   struct mm_bo_cache_stats rc0 = {0}, rc1 = {0};
+   /* Frame 0 warms pass descriptor caches; N13: the drawable (an IOSurface) is invalidated after the first 4 frames
+    * that write it (a CPU reader elsewhere), so frame 4 measures the steady state; frame 1 says what an early one pays */
+   uint64_t early_syncs_total = 0;
+   for (unsigned fr = 0; fr < 5; fr++) {
       pthread_mutex_lock(&rt_model.lock);
       rt_model.submits = rt_model.waits = rt_model.waits_before_sched = 0;
       rt_model.creates = rt_model.closes = rt_model.imports = 0;
@@ -361,6 +365,8 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
       rt_model.scheduled_seen = false;
       pthread_mutex_unlock(&rt_model.lock);
 
+      mm_objects_texture_zero_stats(ctx->dev, &z0[0], &z0[1], &z0[2]);
+      mm_objects_res_cache_stats(ctx->dev, &rc0);
       const double t_frame0 = replay_now_us();
       NmbTexture *targets[15] = {0};
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
@@ -379,7 +385,9 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
       const double sync_us_pre = rt_model.sync_us;
       pthread_mutex_unlock(&rt_model.lock);
       CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "pacing wait");
-      if (fr == 1) {
+      if (fr == 1)
+         early_syncs_total = rt_model.sync_calls;
+      if (fr == 4) {
          sched_wall_ms = (t_sched - t_commit0) / 1000.0;
          render_wall_ms = (t_sched - t_frame0) / 1000.0;
          const double encode_ms = (t_commit0 - t_frame0) / 1000.0;
@@ -398,8 +406,28 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
          if (targets[e] && frame[e].target_of < 0)
             mmd_texture_release(targets[e]);
       }
+      if (fr == 4) {
+         mm_objects_texture_zero_stats(ctx->dev, &z1[0], &z1[1], &z1[2]);
+         mm_objects_res_cache_stats(ctx->dev, &rc1);
+         frame_zeroed = z1[0] - z0[0];
+         frame_zero_bytes = z1[1] - z0[1];
+         frame_overwritten = z1[2] - z0[2];
+      }
    }
-   printf("mali-metal: replay pacing (frame 1, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
+   printf("mali-metal: replay drawable invalidate after the wait: frame 1 %llu sync calls, frame 4 %llu\n",
+          (unsigned long long)early_syncs_total, (unsigned long long)frame_syncs_total);
+   CHECK(early_syncs_total == 1, "an early frame invalidates the drawable it wrote once (%llu)",
+         (unsigned long long)early_syncs_total);
+   /* N13: frame 4's private targets are frame 3's recycled memory; every level is stored whole before it is sampled,
+    * so none of it is zeroed */
+   printf("mali-metal: replay recycled targets (frame 4): %llu reused, %llu levels overwritten, %llu zeroed (%llu KiB)\n",
+          (unsigned long long)(rc1.reuses - rc0.reuses), (unsigned long long)frame_overwritten,
+          (unsigned long long)frame_zeroed, (unsigned long long)(frame_zero_bytes / 1024));
+   CHECK(rc1.reuses > rc0.reuses && frame_overwritten > 0 && frame_zeroed == 0 && frame_zero_bytes == 0,
+         "steady state: recycled targets reused (%llu) and overwritten (%llu levels), nothing zeroed (%llu, %llu B)",
+         (unsigned long long)(rc1.reuses - rc0.reuses), (unsigned long long)frame_overwritten,
+         (unsigned long long)frame_zeroed, (unsigned long long)frame_zero_bytes);
+   printf("mali-metal: replay pacing (frame 4, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
           "submits=%llu waits=%llu (before sched=%llu) creates=%llu syncs=%llu (%llu KiB pre-sched, %llu total)\n",
           render_wall_ms, sched_wall_ms, phone_render_ms,
           (unsigned long long)frame_submits, (unsigned long long)frame_waits,
