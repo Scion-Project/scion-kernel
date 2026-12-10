@@ -151,7 +151,7 @@ the entries are installed either way, being verified on load). Host test: `tools
 build "starbite-panvk-26.2.6": every PanVK built from Mesa 26.2.6 had the same pipeline cache UUID, and metal2vulkan's records of
 PanVK's pipeline data (named by that UUID) were loaded by a PanVK built with another compiler patch, which then used binaries an older
 compiler made (`mesa26-panvk-fps60-diag.patch` changes the UUID by hand for this reason). `mesa26-panvk-cache-id.patch` with
-`PANVK_CACHE_ID=content` in `mk-panvk27.sh` (opt-in until a phone has booted it) names the build by what it is made of
+`PANVK_CACHE_ID=content` in `mk-panvk27.sh` (the default; `PANVK_CACHE_ID=version` keeps the old UUID) names the build by what it is made of
 (`tools/ios27/metal/panvk-build-id.sh`: the tarball, each patch in order, the meson options; not the DRM shim) and puts the GPU variant
 and core mask, which a compile reads into a binary, in the UUID too. The first boot of a bundle whose UUID moved compiles PanVK's half
 of every pipeline again, so it ships with a warm cache harvested from that bundle. `mk-panvk27.sh` also refuses to build a Mesa tree

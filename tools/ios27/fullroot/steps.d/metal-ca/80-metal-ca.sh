@@ -8,6 +8,9 @@
 #       helper compute job before it: vertex/tiler GPU time -55 %, home-screen swipes +15 %, a Settings list +37 % on phone 2,
 #       docs/ios27/PERFORMANCE.md 9.1); METAL_CA_PANVK_DIRECT=0 leaves those two out (a PanVK built without
 #       mesa26-panvk-cpu-minmax/-cpu-direct ignores them either way)
+#     - mtl2-env: SWEET_M2V_CACHE_SPLIT=1 (enable set of 9 Dec; delete the line in the root to turn it off)
+#     - mtl2-env: SWEET_MTL2_COMPILE_POLICY=1 (enable set of 9 Dec; delete the line in the root to turn it off)
+#     - mtl2-env: SWEET_MTL2_CACHE_LINE_S=120 (enable set of 9 Dec; delete the line in the root to turn it off)
 #     - /private/var/local/mtl2-clients = exactly $METAL_CA_CLIENTS (default "backboardd"): the list is the gate, a process
 #       that is not on it gets no Metal device. Every Metal client wires >= 57 MiB of GPU memory when its device is made, so the
 #       poster renderers are NOT on it by default; to give ONE of them Metal: METAL_CA_CLIENTS="backboardd CollectionsPoster".
@@ -43,10 +46,13 @@ if [[ $ON == 1 ]]; then
     put "$F/StarbiteMetal.bundle/_CodeSignature/CodeResources" "$B/_CodeSignature/CodeResources" 644
     chown -R 0:0 "$B" 2>/dev/null || true
     # mtl2-env: these lines, once each, whatever else is there
-    T=$(mktemp); grep -v '^SWEET_MTL2_DEXR=\|^SWEET_MTL2_FLUSH=\|^STARBITE_DRM_LEAKS=\|^STARBITE_PANVK_CPU_MINMAX=\|^STARBITE_PANVK_CPU_DIRECT=' \
+    T=$(mktemp); grep -v '^SWEET_MTL2_DEXR=\|^SWEET_MTL2_FLUSH=\|^STARBITE_DRM_LEAKS=\|^STARBITE_PANVK_CPU_MINMAX=\|^STARBITE_PANVK_CPU_DIRECT=\|^SWEET_M2V_CACHE_SPLIT=\|^SWEET_MTL2_COMPILE_POLICY=\|^SWEET_MTL2_CACHE_LINE_S=' \
         "$L/mtl2-env" > "$T" || true
     printf 'SWEET_MTL2_DEXR=1\nSWEET_MTL2_FLUSH=%s\nSTARBITE_DRM_LEAKS=0\n' "${METAL_CA_FLUSH:-2}" >> "$T"
     [[ ${METAL_CA_PANVK_DIRECT:-1} == 1 ]] && printf 'STARBITE_PANVK_CPU_MINMAX=1\nSTARBITE_PANVK_CPU_DIRECT=1\n' >> "$T"
+    printf 'SWEET_M2V_CACHE_SPLIT=1\n' >> "$T"   # (enable set, 9 Dec)
+    printf 'SWEET_MTL2_COMPILE_POLICY=1\n' >> "$T"   # (enable set, 9 Dec)
+    printf 'SWEET_MTL2_CACHE_LINE_S=120\n' >> "$T"   # (enable set, 9 Dec)
     cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
     case " $CLIENTS " in *" backboardd "*) ;; *) CLIENTS="backboardd $CLIENTS";; esac
     same "$CLIENTS" "$L/mtl2-clients"

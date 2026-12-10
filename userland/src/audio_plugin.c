@@ -407,10 +407,10 @@ jack_watch(void)
 }
 
 /*
- * The tries to open the node again are off by default until a phone has run them (9 Dec 2026): the file
- * /private/var/local/hakios-audio-reopen (any content) turns them on, read once, when initialize() finds the node not open.
+ * The tries to open the node again are on by default since a phone ran them: the file
+ * /private/var/local/hakios-no-audio-reopen (any content) turns them off, read once, when initialize() finds the node not open.
  */
-#define SINK_RETRY_SWITCH       "/private/var/local/hakios-audio-reopen"
+#define SINK_RETRY_SWITCH       "/private/var/local/hakios-no-audio-reopen"
 static Boolean sink_retry_on;
 
 static int
@@ -468,7 +468,7 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 	sink = open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
 	say("hakios: audio: the speaker is with the HAL (%s: %s)\n", HAKIOS_AUDIO_DEVICE, sink < 0 ? strerror(errno) : "open");
 	if (sink < 0) {
-		sink_retry_on = access(SINK_RETRY_SWITCH, F_OK) == 0;
+		sink_retry_on = access(SINK_RETRY_SWITCH, F_OK) != 0;
 		if (sink_retry_on) {
 			say("hakios: audio: the speaker's node is tried again when a sound starts (at most %u times, %llu ms apart)\n",
 			    SINK_RETRY_TRIES, SINK_RETRY_GAP_NS / 1000000ull);

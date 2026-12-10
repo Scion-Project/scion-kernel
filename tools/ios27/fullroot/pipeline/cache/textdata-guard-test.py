@@ -91,10 +91,10 @@ def check(cond, msg):
 # --- rules C and D
 inv = G.undecodable(w, undef)
 check(inv[idx['pad1']] and inv[T] and not inv[idx['code1']], 'undecodable()')
-os.environ.pop('TEXTDATA_RULE_E', None)
+os.environ['TEXTDATA_RULE_E'] = '0'
 c, d = G.rules_cd(w, inv, np.arange(n, dtype=np.int64), fidx)
-check((c | d)[idx['leaf'] + 2], 'rule E is off without TEXTDATA_RULE_E=1')
-os.environ['TEXTDATA_RULE_E'] = '1'
+check((c | d)[idx['leaf'] + 2], 'rule E is off with TEXTDATA_RULE_E=0')
+os.environ.pop('TEXTDATA_RULE_E', None)   # the default: on
 c, d = G.rules_cd(w, inv, np.arange(n, dtype=np.int64), fidx)
 flag = c | d
 check(all(flag[i] for i in table_words), 'a table word is not flagged')
