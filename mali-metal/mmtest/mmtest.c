@@ -54,10 +54,12 @@
  * of attribute 2 was past it. On N10 that job never completed (js_status 0x8 at the kernel's 2 s). From N10.1 the
  * count is the last index read + 1, and the picture must equal --m2's.
  */
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 
 #include "mali_metal.h"
@@ -928,6 +930,97 @@ out:
    return rc;
 }
 
+/* (c) on the phone: the kernel's IMPORT_DIRTY answers for an import of 16 pages, against what this process did to
+ * them: every page at the first ask; nothing at the next; the pages written since (here and from another thread), and
+ * not a page only read; a page under mlock (a wired PTE: its bit cannot be cleared, so it is reported every time); and
+ * a page given back with MADV_FREE_REUSABLE then written (the VM clears refmod there: the hole the design names). */
+struct dirty_write {
+   volatile uint8_t *p;
+};
+
+static void *
+dirty_writer(void *arg)
+{
+   ((struct dirty_write *)arg)->p[0] = 5;
+   return NULL;
+}
+
+static unsigned
+dirty_ask(struct mm_gpu *g, uint64_t gpu, unsigned pages, int *rc)
+{
+   uint8_t bits[4] = {0};
+   *rc = g->ops->cpu_dirty(g->impl, gpu, (uint64_t)pages * MM_DIRTY_PAGE, bits);
+   return (unsigned)bits[0] | (unsigned)bits[1] << 8 | (unsigned)bits[2] << 16 | (unsigned)bits[3] << 24;
+}
+
+static int
+cmd_dirty(NmbDevice *dev)
+{
+   struct mm_gpu *g = mm_objects_gpu(dev);
+   enum { PAGES = 16 };
+   const size_t pg = MM_DIRTY_PAGE;
+   printf("mali-metal: mmtest %s, dirty\n", MMTEST_TAG);
+   if (!g || !g->ops->cpu_dirty) {
+      printf("mali-metal: dirty: this backend has no cpu_dirty\n");
+      return 1;
+   }
+   volatile uint8_t *mem = mmap(NULL, PAGES * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   if (mem == MAP_FAILED)
+      return 1;
+   for (unsigned i = 0; i < PAGES; i++)
+      mem[i * pg] = 1;
+   struct mm_bo bo;
+   if (!g->ops->bo_import(g->impl, (void *)mem, PAGES * pg, "mmtest-dirty", &bo)) {
+      printf("mali-metal: dirty: import: %s\n", mmd_last_error());
+      munmap((void *)mem, PAGES * pg);
+      return 1;
+   }
+   int r[8] = {0};
+   const unsigned first = dirty_ask(g, bo.gpu, PAGES, &r[0]);
+   const unsigned again = dirty_ask(g, bo.gpu, PAGES, &r[1]);
+   mem[3 * pg + 100] = 2;
+   mem[9 * pg + pg - 1] = 2;
+   struct dirty_write w = {mem + 5 * pg + 7};
+   pthread_t t;
+   const bool th = pthread_create(&t, NULL, dirty_writer, &w) == 0 && pthread_join(t, NULL) == 0;
+   volatile uint8_t sink = mem[7 * pg + 9]; /* a read only */
+   (void)sink;
+   const unsigned written = dirty_ask(g, bo.gpu, PAGES, &r[2]);
+   /* mlock: a wired PTE */
+   const bool locked = mlock((const void *)(mem + 11 * pg), pg) == 0;
+   mem[11 * pg] = 3;
+   const unsigned lock1 = dirty_ask(g, bo.gpu, PAGES, &r[3]);
+   const unsigned lock2 = dirty_ask(g, bo.gpu, PAGES, &r[4]);
+   if (locked)
+      munlock((const void *)(mem + 11 * pg), pg);
+   /* MADV_FREE_REUSABLE, then written (and the same after MADV_FREE_REUSE) */
+   unsigned reus = 0, reuse2 = 0;
+   bool madv = false;
+#if defined(MADV_FREE_REUSABLE) && defined(MADV_FREE_REUSE)
+   (void)dirty_ask(g, bo.gpu, PAGES, &r[5]);
+   madv = madvise((void *)(mem + 13 * pg), pg, MADV_FREE_REUSABLE) == 0;
+   mem[13 * pg + 1] = 4;
+   reus = dirty_ask(g, bo.gpu, PAGES, &r[6]);
+   madv = madv && madvise((void *)(mem + 13 * pg), pg, MADV_FREE_REUSABLE) == 0 &&
+          madvise((void *)(mem + 13 * pg), pg, MADV_FREE_REUSE) == 0;
+   mem[13 * pg + 2] = 4;
+   reuse2 = dirty_ask(g, bo.gpu, PAGES, &r[7]);
+#endif
+   const bool asked = !r[0] && !r[1] && !r[2] && !r[3] && !r[4] && !r[5] && !r[6] && !r[7];
+   const bool ok_first = first == 0xffffu, ok_again = again == 0, ok_written = th && written == (1u << 3 | 1u << 5 | 1u << 9);
+   const bool ok_lock = lock1 & 1u << 11, ok_madv = !madv || ((reus & 1u << 13) && (reuse2 & 1u << 13));
+   printf("mali-metal: dirty: answers %s; first ask 0x%04x (want 0xffff) %s; again 0x%04x (want 0) %s; after writes to "
+          "pages 3, 9 and (another thread) 5, a read of 7: 0x%04x %s; mlock'd page 11 written: 0x%04x, asked again "
+          "0x%04x (%s, %s); MADV_FREE_REUSABLE page 13 written: 0x%04x, after REUSE written: 0x%04x (%s)\n",
+          asked ? "yes" : "NO (the kernel does not have IMPORT_DIRTY)", first, ok_first ? "ok" : "WRONG", again,
+          ok_again ? "ok" : "WRONG", written, ok_written ? "ok" : "WRONG", lock1, lock2,
+          locked ? "locked" : "mlock refused", ok_lock ? "reported" : "NOT REPORTED", reus, reuse2,
+          !madv ? "madvise refused or absent" : ok_madv ? "reported" : "NOT REPORTED: the VM's clear hides a write");
+   g->ops->bo_free(g->impl, &bo);
+   munmap((void *)mem, PAGES * pg);
+   return asked && ok_first && ok_again && ok_written && ok_lock && ok_madv ? 0 : 1;
+}
+
 static int
 usage(void)
 {
@@ -940,6 +1033,7 @@ usage(void)
                    "       mmtest --reference triangle W H out.bgra\n"
                    "       mmtest [--backend panfrost|fake] [--target buffer|texture] stress W H PASSES [MAXDRAWS [IDLE_US\n"
                    "              [TRIM_EVERY [SEED]]]] (defaults 300 2000 8 1)\n"
+                   "       mmtest dirty    (the kernel's IMPORT_DIRTY answers against this process's own writes)\n"
                    "  --verbose: every submit's and wait's return value, each job's status, the render target's address\n"
                    "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n"
                    "  --hole: --m2's draw with a vertex function that reads attributes 0 and 2 (N10's hung job)\n");
@@ -1027,6 +1121,8 @@ main(int argc, char **argv)
                       left > 4 ? (unsigned)strtoul(argv[i + 4], NULL, 0) : 2000,
                       left > 5 ? (unsigned)strtoul(argv[i + 5], NULL, 0) : 8,
                       left > 6 ? (uint32_t)strtoul(argv[i + 6], NULL, 0) : 1, fake);
+   } else if (strcmp(cmd, "dirty") == 0 && left == 0 && !fake) {
+      rc = cmd_dirty(dev);
    } else if (strcmp(cmd, "features") == 0 && left == 2 && dims(argv[i], argv[i + 1], &w, &h)) {
       rc = cmd_features(dev, q, w, h, fake);
    } else {
