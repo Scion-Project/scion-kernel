@@ -192,6 +192,10 @@ static const struct mmt_format_entry mmt_formats[] = {
 
    { MMT_MTL_PIXEL_FORMAT_YCBCR8_420_2P, PIPE_FORMAT_R8_UNORM, F_YUV_2P },
 
+   { MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10, PIPE_FORMAT_NONE, F_HELD_RGBA16F,
+     "no Mali-G72 format: two-plane XR10 is held as RGBA16Float, as metal2vulkan holds it in one image" },
+   { MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10_SRGB, PIPE_FORMAT_NONE, F_HELD_RGBA16F,
+     "no Mali-G72 format: two-plane XR10 is held as RGBA16Float, as metal2vulkan holds it in one image" },
    { MMT_MTL_PIXEL_FORMAT_BGRA10_XR, PIPE_FORMAT_NONE, F_HELD_RGBA16F,
      "no Mali-G72 format: device-memory XR is held as RGBA16Float (SWEET_MTL2_DEXR)" },
    { MMT_MTL_PIXEL_FORMAT_BGRA10_XR_SRGB, PIPE_FORMAT_NONE, F_HELD_RGBA16F,
