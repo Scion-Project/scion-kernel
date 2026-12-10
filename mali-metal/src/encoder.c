@@ -764,6 +764,21 @@ mm_pool_finish(struct mm_pool *pool)
    pool->locked = false;
 }
 
+unsigned mm_zero_mutation;
+
+/* P6: the bytes up to `end` of the pool's current buffer read zero, and the 128 after it (a record the GPU prefetches
+ * past), each byte zeroed once a use of the buffer. */
+static void
+mm_pool_zero_to(struct mm_pool *pool, const struct mm_bo *bo, uint64_t end)
+{
+   end = MIN2(end + 128, bo->size);
+   if (pool->zeroed_to >= end)
+      return;
+   memset((char *)bo->cpu + pool->zeroed_to, 0, end - pool->zeroed_to);
+   pool->zeroed += end - pool->zeroed_to;
+   pool->zeroed_to = end;
+}
+
 static struct pan_ptr
 mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
 {
@@ -777,6 +792,7 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
       if (at + sz <= bo->size) {
          pool->used = at + sz;
          pool->total += sz;
+         mm_pool_zero_to(pool, bo, pool->used);
          return (struct pan_ptr){.cpu = (char *)bo->cpu + at, .gpu = bo->gpu + at};
       }
    }
@@ -795,9 +811,16 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
    uint64_t size = MAX2(pool->base.slab_size, ALIGN_POT(sz + alignment, 4096));
    struct mm_bo *bo = &pool->bos[pool->nr_bos];
    if (pool->cache && mm_bo_cache_take(pool->cache, size, pool->exec, bo)) {
-      /* a finished pass's buffer: no kernel call; zeroed, as a new one is (some records are packed in part) */
-      memset(bo->cpu, 0, bo->size);
+      /* a finished pass's buffer: no kernel call; zeroed, as a new one is (some records are packed in part), but only
+       * as far as it is handed out (mm_pool_zero_to): P5's flick passes use a few KiB of a 64 KiB buffer, and the
+       * whole-buffer memset was the render thread's bzero */
+      pool->zeroed_to = mm_zero_mutation ? bo->size : 0;
+      if (mm_zero_mutation) {
+         memset(bo->cpu, 0, bo->size);
+         pool->zeroed += bo->size;
+      }
    } else {
+      pool->zeroed_to = UINT64_MAX; /* the kernel's new buffer reads zero */
       if (!pool->gpu->ops->bo_new(pool->gpu->impl, size, pool->exec, pool->name, bo))
          return none;
       if (pool->cache) {
@@ -811,6 +834,7 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
    /* GPU buffers are at least 64 KB aligned: the alignment holds at offset 0. */
    pool->used = sz;
    pool->total += sz;
+   mm_pool_zero_to(pool, bo, pool->used);
    return (struct pan_ptr){.cpu = bo->cpu, .gpu = bo->gpu};
 }
 
@@ -2315,6 +2339,36 @@ mm_varying_buffer(struct mm_pass *pass, struct mali_attribute_buffer_packed *slo
    return t.gpu;
 }
 
+/* P5: a constant buffer the GPU cannot read in place (setBytes:, or bound at an offset off 16 bytes: a UNIFORM_BUFFER
+ * record's address is in 16-byte units), copied into the pass. Only what the function can read of it is copied
+ * (`bound`: its air.buffer_size, mm_shader.ubo_read), not the rest of the buffer: N12.1's render thread spent 76 % of
+ * its samples in this memcpy (spindump, 10 Dec), up to 64 KiB a draw read out of the buffer's own memory -- Core
+ * Animation binds a 48-byte block deep in a megabyte of uniforms. An unknown bound (a pointer the function indexes)
+ * keeps the old copy, counted (mm_draw_stats.ubo_unbounded). The copy is written once, front to back, and the pass's
+ * memory is never read. *size: in, what is bound (at most 64 KiB); out, what the record covers. 0: out of memory. */
+static uint64_t
+mm_ubo_copy(struct mm_pass *pass, const struct mm_buffer_binding *b, uint32_t bound, uint32_t *size)
+{
+   uint32_t n = *size;
+   if (bound && bound < n)
+      n = bound;
+   else if (!bound && b->gpu)
+      pass->stats.ubo_unbounded++;
+   const uint32_t aligned = ALIGN_POT(MAX2(n, 1u), 16);
+   struct pan_ptr c = pan_pool_alloc_aligned(&pass->pool.base, aligned, 16);
+   if (!c.cpu)
+      return 0;
+   memcpy(c.cpu, b->cpu, n);
+   if (aligned > n)
+      memset((uint8_t *)c.cpu + n, 0, aligned - n);
+   pass->stats.ubo_copies++;
+   pass->stats.ubo_copy_bytes += n;
+   if (b->gpu)
+      pass->stats.buffer_read_bytes += n; /* out of a GPU buffer's mapping (write-combined on the phone) */
+   *size = n;
+   return c.gpu;
+}
+
 /* An experiment's draw left out (mm_sw), counted and said once a pipeline-and-reason. */
 static bool
 mm_switch_skips(struct mm_pass *pass, const struct mm_pipeline *p, const struct mm_draw *d)
@@ -2436,6 +2490,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          mm_set_error("mali-metal: not supported: indices the CPU cannot read (a private index buffer)");
          return false;
       }
+      pass->stats.index_read_bytes += (uint64_t)d->vertex_count * d->index_size;
       const bool strip = d->primitive == MM_PRIM_LINE_STRIP || d->primitive == MM_PRIM_TRIANGLE_STRIP;
       const uint32_t restart = d->index_size == 2 ? UINT16_MAX : UINT32_MAX;
       uint32_t lo = UINT32_MAX, hi = 0;
@@ -2641,6 +2696,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
     * sysval UBO: ours are pushed). The compiler pushes none of them (no pushable_ubos), so every load reads the table.
     * Bytes the GPU cannot read in place (setBytes:, or an offset off 16 bytes) are copied into the pass. */
    uint64_t ubos[2] = {0};
+   /* P6: what the GPU reads in place of each constant buffer (mm_pass_use below); a copied one it does not read */
+   uint32_t ubo_in_place[2] = {0}, ubo_gpu_read[2][MM_MAX_BUFFERS];
    for (unsigned stage = 0; stage < 2; stage++) {
       const struct pan_shader_info *info = stage ? &p->fs.info : &p->vs.info;
       if (!info->ubo_count)
@@ -2729,21 +2786,18 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
                          stage ? "fragment" : "vertex", i);
             return false;
          }
-         const uint32_t size = MIN2(b->size, 16u << 12); /* the descriptor's 4096 16-byte entries */
+         uint32_t size = MIN2(b->size, 16u << 12); /* the descriptor's 4096 16-byte entries */
          uint64_t addr = b->gpu;
          if (!addr || (addr & 15)) {
             if (!b->cpu) {
                mm_set_error("mali-metal: not supported: constant buffer %u at an address off 16 bytes, not mapped", i);
                return false;
             }
-            const uint32_t aligned = ALIGN_POT(size, 16);
-            struct pan_ptr c = pan_pool_alloc_aligned(pool, aligned, 16);
-            if (!c.cpu)
+            if (!(addr = mm_ubo_copy(pass, b, sh->ubo_read[i], &size)))
                return false;
-            memcpy(c.cpu, b->cpu, size);
-            if (aligned > size)
-               memset((uint8_t *)c.cpu + size, 0, aligned - size);
-            addr = c.gpu;
+         } else if (i < MM_MAX_BUFFERS) {
+            ubo_in_place[stage] |= 1u << i;
+            ubo_gpu_read[stage][i] = sh->ubo_read[i] ? MIN2(size, sh->ubo_read[i]) : size;
          }
          pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
             cfg.entries = DIV_ROUND_UP(size, 16);
@@ -2867,30 +2921,45 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    pass->jobs += mm_sw.no_tiler ? 1 : 2;
    /* What the draw reads (its textures, vertex buffers and buffers bound by address) and what its shaders may write
     * (a buffer, where a stage writes global memory), for the caller's cache maintenance of imported memory. The
-    * copies the pass made (setBytes:, setVertexBytes:) are the pass's own memory. */
+    * copies the pass made (setBytes:, setVertexBytes:, a constant buffer off 16 bytes) are the pass's own memory.
+    * P6: only the bytes the GPU reads -- the vertices drawn of a vertex buffer, what a function reads of a constant
+    * buffer in place (air.buffer_size), nothing of a binding no function reads (a vertex descriptor's buffer is read
+    * through its attributes) -- not the rest of each binding: Core Animation draws out of one 4.3 MiB no-copy buffer,
+    * and P4's "sync why" (phone 2, 10 Dec) found the whole of it cleaned before every submit, idle or not. A
+    * `device` buffer keeps its whole binding (the function indexes it). */
    for (unsigned i = 0; i < d->texture_count; i++)
       mm_pass_use_image(pass, d->textures[i], false);
    if (d->index_size)
       mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false);
-   for (unsigned b = 0; b < p->attribute_buffer_count; b++)
-      if (!d->vertex_bytes[b])
-         mm_pass_use(pass, d->vertex_buffers[b], d->vertex_buffer_size[b], false);
+   for (unsigned b = 0; b < p->attribute_buffer_count; b++) {
+      if (d->vertex_bytes[b] || mm_sync_mutation == 2)
+         continue;
+      uint64_t lo = 0, hi = d->vertex_buffer_size[b];
+      if (mm_sync_mutation != 1) {
+         uint32_t end = 0; /* the furthest byte of a vertex its attributes read */
+         for (unsigned a = 0; a < p->attribute_count; a++)
+            if (p->attrs[a].format && p->attrs[a].buffer == b)
+               end = MAX2(end, p->attrs[a].offset +
+                                  util_format_get_blocksize(mm_vertex_pipe_format(p->attrs[a].format)));
+         const uint64_t stride = b < ARRAY_SIZE(p->buffer_stride) ? p->buffer_stride[b] : 0;
+         lo = stride * first;
+         hi = MIN2(hi, end ? stride * (first + range - 1) + end : 0);
+      }
+      if (lo < hi)
+         mm_pass_use(pass, d->vertex_buffers[b] + lo, hi - lo, false);
+   }
    for (unsigned s = 0; s < 2; s++) {
       const struct mm_shader *sh = s ? &p->fs : &p->vs;
-      if (d->buffer_mask_valid) {
-         uint32_t mask = d->buffer_mask[s];
-         while (mask) {
-            const unsigned i = (unsigned)__builtin_ctz(mask);
-            mask &= mask - 1;
-            if (i < MM_MAX_BUFFERS && d->buffers[s][i].size && d->buffers[s][i].gpu)
-               mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size,
-                           sh->info.writes_global && ((sh->device_buffers >> i) & 1));
-         }
-      } else {
-         for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
-            if (d->buffers[s][i].size && d->buffers[s][i].gpu)
-               mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size,
-                           sh->info.writes_global && ((sh->device_buffers >> i) & 1));
+      const uint32_t mask = d->buffer_mask_valid ? d->buffer_mask[s] : BITFIELD_MASK(MM_MAX_BUFFERS);
+      u_foreach_bit(i, mask) {
+         if (i >= MM_MAX_BUFFERS || !d->buffers[s][i].size || !d->buffers[s][i].gpu)
+            continue;
+         const bool device = (sh->device_buffers >> i) & 1;
+         uint64_t size = d->buffers[s][i].size;
+         if (!device && mm_sync_mutation != 1)
+            size = (ubo_in_place[s] >> i) & 1 ? ubo_gpu_read[s][i] : 0;
+         if (size)
+            mm_pass_use(pass, d->buffers[s][i].gpu, size, sh->info.writes_global && device);
       }
    }
    pass->max_tls = MAX3(pass->max_tls, p->vs.info.tls_size, p->fs.info.tls_size);
@@ -2932,6 +3001,8 @@ mm_pass_scratch(struct mm_pass *pass)
    return true;
 }
 
+static void mm_pass_fold_stats(struct mm_pass *pass);
+
 bool
 mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 {
@@ -2943,6 +3014,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    }
    pass->ended = true;
    mm_pass_uses_finalize(pass);
+   mm_pass_fold_stats(pass);
    if (pass->compute) { /* dispatches only: their chain, and no fragment job */
       *vtc_jc = pass->vtc_jc.first_job;
       *frag_jc = 0;
@@ -3232,12 +3304,8 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
                                "mapped", i);
                   return false;
                }
-               struct pan_ptr c = pan_pool_alloc_aligned(pool, ALIGN_POT(size, 16), 16);
-               if (!c.cpu)
+               if (!(addr = mm_ubo_copy(pass, b, k->cs.ubo_read[i], &size)))
                   return false;
-               memset(c.cpu, 0, ALIGN_POT(size, 16));
-               memcpy(c.cpu, b->cpu, size);
-               addr = c.gpu;
             }
          }
          pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
@@ -3663,6 +3731,39 @@ mm_pass_dump(const struct mm_pass *pass, FILE *f)
                        pan_size(RENDERER_STATE));
       }
    }
+}
+
+unsigned mm_ubo_mutation;
+unsigned mm_sync_mutation;
+
+void
+mm_pass_draw_stats(const struct mm_pass *pass, struct mm_draw_stats *out)
+{
+   *out = pass->stats;
+   out->passes = 1;
+   out->draws = pass->compute ? pass->dispatches : pass->draws;
+   out->pass_bytes = pass->pool.total;
+   out->pass_zeroed = pass->pool.zeroed;
+}
+
+void
+mm_device_draw_stats(struct mm_device *dev, struct mm_draw_stats *out)
+{
+   const uint64_t *src = (const uint64_t *)&dev->draw_stats;
+   uint64_t *dst = (uint64_t *)out;
+   for (unsigned i = 0; i < sizeof(*out) / sizeof(uint64_t); i++)
+      dst[i] = __atomic_load_n(&src[i], __ATOMIC_RELAXED);
+}
+
+static void
+mm_pass_fold_stats(struct mm_pass *pass)
+{
+   struct mm_draw_stats st;
+   mm_pass_draw_stats(pass, &st);
+   const uint64_t *src = (const uint64_t *)&st;
+   uint64_t *dst = (uint64_t *)&pass->dev->draw_stats;
+   for (unsigned i = 0; i < sizeof(st) / sizeof(uint64_t); i++)
+      __atomic_fetch_add(&dst[i], src[i], __ATOMIC_RELAXED);
 }
 
 void

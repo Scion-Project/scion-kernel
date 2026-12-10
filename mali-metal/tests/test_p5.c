@@ -1,0 +1,721 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * P5: what one of Core Animation's draws costs the CPU in bytes. N12.1's spindump (phone 1, 10 December) put 76 % of
+ * the render thread's samples in one memmove called from mm_pass_draw: a constant buffer bound at an offset off 16
+ * bytes (Core Animation's uniform blocks, ~48 bytes each deep in a megabyte ring) was copied into the pass whole, the
+ * rest of the buffer up to 64 KiB, read out of the buffer's own mapping -- write-combined on the phone, so the copy
+ * stalled on every load. The copy is now cut to what the function can read (air.buffer_size).
+ *
+ * The test draws a flick-like pass of Core Animation's shape (indexed quads from a shared index buffer, vertices in a
+ * buffer ring, a vertex and a fragment uniform block each bound at an unaligned offset into a 1 MiB ring, a texture)
+ * and measures, a draw at a time:
+ *   - the bytes the driver copied out of buffers (mm_draw_stats.buffer_read_bytes) and wrote to pass memory;
+ *   - with the pages of every buffer and of the pass's memory protected before each draw, which pages the draw READ
+ *     and which it WROTE (a fault handler tells the two apart, opens the page and counts it): the pass's memory must
+ *     never be read (it is write-combined on the phone), and a buffer only for the few bytes a function reads.
+ * Its mutation twin (mm_ubo_mutation: every air.buffer_size forgotten) brings the old copy back and must fail the
+ * ceilings. The pass decodes clean through pandecode in both.
+ */
+#if !defined(__APPLE__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <pthread.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#if defined(__linux__) && defined(__aarch64__)
+#include <asm/sigcontext.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/ucontext.h>
+#elif defined(__linux__)
+#include <ucontext.h>
+#endif
+
+#include "mm_test.h"
+#include "mm_tri_air.h"
+#include "mmd_abi.h"
+
+#if defined(__SANITIZE_THREAD__)
+#define P5_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define P5_TSAN 1
+#endif
+#endif
+#ifndef P5_TSAN
+#define P5_TSAN 0
+#endif
+
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+
+enum { P5_DRAWS = 64, P5_MAX_REGIONS = 512 };
+
+/* ---- the watch: every buffer the driver makes is page-aligned memory the test can protect ---------------------- */
+
+struct p5_region {
+   char *cpu;
+   uint64_t size, gpu;
+   bool pass; /* a pass's descriptor memory (mm-pass); else a Metal buffer (mmd-buffer) */
+   bool live;
+};
+
+static struct {
+   const struct mm_gpu_ops *real;
+   void *real_impl;
+   pthread_mutex_t lock;
+   struct p5_region regions[P5_MAX_REGIONS];
+   size_t page;
+   volatile sig_atomic_t armed;
+   pthread_t thread;
+   /* a draw's faults on the encoding thread: pages first read / first written */
+   volatile unsigned pass_reads, pass_writes, buffer_reads, buffer_writes, unknown;
+   volatile uintptr_t first_pass_read;
+   bool kinds_known; /* the platform says whether a fault was a read or a write */
+} p5w = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static bool
+p5_watched_name(const char *name, bool *pass)
+{
+   if (!name)
+      return false;
+   *pass = !strncmp(name, "mm-pass", 7);
+   return *pass || !strncmp(name, "mmd-buffer", 10);
+}
+
+static bool
+p5_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   bool pass = false;
+   if (!p5_watched_name(name, &pass))
+      return p5w.real->bo_new(p5w.real_impl, size, exec, name, out);
+   const uint64_t len = (size + p5w.page - 1) & ~(uint64_t)(p5w.page - 1);
+   void *cpu = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   if (cpu == MAP_FAILED)
+      return false;
+   if (!p5w.real->bo_import(p5w.real_impl, cpu, len, name, out)) {
+      munmap(cpu, len);
+      return false;
+   }
+   out->imported = false; /* the driver's own buffer, as bo_new's; the fake keeps it as caller memory (not freed) */
+   pthread_mutex_lock(&p5w.lock);
+   for (unsigned i = 0; i < P5_MAX_REGIONS; i++) {
+      if (!p5w.regions[i].live) {
+         p5w.regions[i] = (struct p5_region){.cpu = cpu, .size = len, .gpu = out->gpu, .pass = pass, .live = true};
+         break;
+      }
+   }
+   pthread_mutex_unlock(&p5w.lock);
+   return true;
+}
+
+static void
+p5_bo_free(void *impl, struct mm_bo *bo)
+{
+   (void)impl;
+   void *cpu = NULL;
+   uint64_t len = 0;
+   pthread_mutex_lock(&p5w.lock);
+   for (unsigned i = 0; i < P5_MAX_REGIONS; i++) {
+      if (p5w.regions[i].live && p5w.regions[i].gpu == bo->gpu) {
+         cpu = p5w.regions[i].cpu;
+         len = p5w.regions[i].size;
+         p5w.regions[i].live = false;
+         break;
+      }
+   }
+   pthread_mutex_unlock(&p5w.lock);
+   p5w.real->bo_free(p5w.real_impl, bo);
+   if (cpu)
+      munmap(cpu, len);
+}
+
+static bool
+p5_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   return p5w.real->bo_import(p5w.real_impl, cpu, size, name, out);
+}
+
+static bool
+p5_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
+{
+   (void)impl;
+   return p5w.real->submit(p5w.real_impl, vtc_jc, frag_jc, seqno);
+}
+
+static int
+p5_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
+{
+   (void)impl;
+   return p5w.real->wait(p5w.real_impl, seqno, timeout_ns);
+}
+
+/* P6: what the driver asks to clean or invalidate, a frame's worth (ops->sync; NULL ranges: everything) */
+enum { P6_MAX_RANGES = 4096 };
+static struct {
+   uint64_t bytes;
+   unsigned calls, n;
+   bool all, overflow;
+   struct mm_range r[P6_MAX_RANGES];
+} p6s;
+
+static void
+p5_sync(void *impl, const struct mm_range *ranges, unsigned n)
+{
+   (void)impl;
+   p6s.calls++;
+   if (!ranges)
+      p6s.all = true;
+   for (unsigned i = 0; ranges && i < n; i++) {
+      p6s.bytes += ranges[i].size;
+      if (p6s.n < P6_MAX_RANGES)
+         p6s.r[p6s.n++] = ranges[i];
+      else
+         p6s.overflow = true;
+   }
+   if (p5w.real->sync)
+      p5w.real->sync(p5w.real_impl, ranges, n);
+}
+
+static const struct mm_gpu_ops p5_ops = {
+   .bo_new = p5_bo_new,
+   .bo_import = p5_bo_import,
+   .bo_free = p5_bo_free,
+   .submit = p5_submit,
+   .wait = p5_wait,
+   .sync = p5_sync,
+};
+
+/* 1 a write, 0 a read, -1 the platform does not say */
+static int
+p5_fault_is_write(void *ucv)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+   const ucontext_t *uc = ucv;
+   return (uc->uc_mcontext->__es.__esr >> 6) & 1; /* ESR_ELx.WnR of the data abort */
+#elif defined(__APPLE__) && defined(__x86_64__)
+   const ucontext_t *uc = ucv;
+   return (uc->uc_mcontext->__es.__err >> 1) & 1;
+#elif defined(__linux__) && defined(__x86_64__)
+   const ucontext_t *uc = ucv;
+   return (uc->uc_mcontext.gregs[REG_ERR] >> 1) & 1;
+#elif defined(__linux__) && defined(__aarch64__)
+   const ucontext_t *uc = ucv;
+   const struct _aarch64_ctx *h = (const struct _aarch64_ctx *)uc->uc_mcontext.__reserved;
+   while (h->magic && (const char *)h < (const char *)uc->uc_mcontext.__reserved + sizeof(uc->uc_mcontext.__reserved)) {
+      if (h->magic == ESR_MAGIC)
+         return (((const struct esr_context *)h)->esr >> 6) & 1;
+      h = (const struct _aarch64_ctx *)((const char *)h + h->size);
+   }
+   return -1;
+#else
+   (void)ucv;
+   return -1;
+#endif
+}
+
+static void
+p5_fault(int sig, siginfo_t *si, void *ucv)
+{
+   const uintptr_t a = (uintptr_t)si->si_addr;
+   const struct p5_region *r = NULL;
+   for (unsigned i = 0; p5w.armed && i < P5_MAX_REGIONS && !r; i++)
+      if (p5w.regions[i].live && a >= (uintptr_t)p5w.regions[i].cpu && a < (uintptr_t)p5w.regions[i].cpu + p5w.regions[i].size)
+         r = &p5w.regions[i];
+   if (!r) { /* not ours: the default action, on the instruction's retry */
+      signal(sig, SIG_DFL);
+      return;
+   }
+   if (pthread_equal(pthread_self(), p5w.thread)) {
+      const int w = p5_fault_is_write(ucv);
+      if (w < 0)
+         p5w.unknown++;
+      else if (r->pass && w)
+         p5w.pass_writes++;
+      else if (r->pass) {
+         if (!p5w.first_pass_read)
+            p5w.first_pass_read = a;
+         p5w.pass_reads++;
+      } else if (w)
+         p5w.buffer_writes++;
+      else
+         p5w.buffer_reads++;
+   }
+   mprotect((void *)(a & ~(uintptr_t)(p5w.page - 1)), p5w.page, PROT_READ | PROT_WRITE);
+}
+
+static void
+p5_protect_all(int prot)
+{
+   pthread_mutex_lock(&p5w.lock);
+   for (unsigned i = 0; i < P5_MAX_REGIONS; i++)
+      if (p5w.regions[i].live)
+         mprotect(p5w.regions[i].cpu, p5w.regions[i].size, prot);
+   pthread_mutex_unlock(&p5w.lock);
+}
+
+/* ---- the flick pass --------------------------------------------------------------------------------------------- */
+
+struct p5_frame {
+   double draw_us;            /* the draws' calls (state and draw), on this host */
+   unsigned draws;            /* drawn */
+   struct mm_draw_stats st;   /* the device's, for the pass */
+   unsigned pass_reads, pass_writes, buffer_reads, buffer_writes, unknown; /* pages, every draw's */
+   unsigned max_buffer_reads; /* the most buffer pages one draw read */
+   uintptr_t first_pass_read;
+   bool decoded;
+};
+
+static double
+p5_now_us(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+
+static unsigned p5_ndraws = P5_DRAWS; /* a flick pass's draws */
+
+struct p5_ctx {
+   NmbDevice *dev;
+   NmbRenderPipeline *rp;
+   NmbBuffer *index, *verts, *uniforms;
+   NmbTexture *target, *tex;
+   NmbSampler *sampler;
+};
+
+/* Core Animation's way, per draw: the pipeline, the vertex ring at the quad's slot, the uniform ring at the draw's
+ * block (vertex block at an offset of 12 mod 16, fragment block 8 bytes on), the layer's texture, an indexed quad
+ * from the shared index buffer. watch: protect buffer and pass memory around each draw. */
+static void
+p5_flick_pass(const struct p5_ctx *c, bool watch, struct p5_frame *out)
+{
+   memset(out, 0, sizeof(*out));
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor rp = {.width = 256, .height = 256};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2 /* clear */, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &rp) : NULL;
+   struct mm_draw_stats s0, s1;
+   mm_objects_draw_stats(c->dev, &s0);
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(c->dev);
+   const unsigned subs = f ? f->nr_submits : 0;
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && mmd_render_set_viewport(e, vp);
+   p5w.thread = pthread_self();
+   for (unsigned i = 0; ok && i < p5_ndraws; i++) {
+      /* 56-byte blocks from 1164: every vertex block at 12 or 4 mod 16 and every fragment block (+8) at 4 or 12, never on a
+       * 16-byte boundary, as Core Animation's are not */
+      const uint64_t block = 1164 + 56ull * i;
+      if (watch) {
+         p5w.pass_reads = p5w.pass_writes = p5w.buffer_reads = p5w.buffer_writes = p5w.unknown = 0;
+         p5w.first_pass_read = 0;
+         p5w.armed = 1;
+         p5_protect_all(PROT_NONE);
+      }
+      const double t0 = p5_now_us();
+      ok = mmd_render_set_pipeline(e, c->rp) && mmd_encoder_set_buffer(e, 1, c->verts, 64ull * i, 0) &&
+           mmd_encoder_set_buffer(e, 1, c->uniforms, block, 1) &&
+           mmd_encoder_set_buffer(e, 2, c->uniforms, block + 8, 0) && mmd_encoder_set_texture(e, 2, c->tex, 0) &&
+           mmd_encoder_set_sampler(e, 2, c->sampler, 0) &&
+           mmd_render_draw_indexed(e, 3 /* triangle */, 6, 0 /* uint16 */, c->index, 0, 1, 0, 0);
+      out->draw_us += p5_now_us() - t0;
+      if (watch) {
+         p5_protect_all(PROT_READ | PROT_WRITE);
+         p5w.armed = 0;
+         out->pass_reads += p5w.pass_reads;
+         out->pass_writes += p5w.pass_writes;
+         out->buffer_reads += p5w.buffer_reads;
+         out->buffer_writes += p5w.buffer_writes;
+         out->unknown += p5w.unknown;
+         if (p5w.buffer_reads > out->max_buffer_reads)
+            out->max_buffer_reads = p5w.buffer_reads;
+         if (!out->first_pass_read)
+            out->first_pass_read = p5w.first_pass_read;
+      }
+      out->draws += ok;
+   }
+   CHECK(ok, "P5: the flick pass's draws: %s", mmd_last_error());
+   ok = ok && mmd_encoder_end(e);
+   e = NULL;
+   ok = ok && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P5: the flick pass ran: %s", mmd_last_error());
+   mm_objects_draw_stats(c->dev, &s1);
+   const uint64_t *a = (const uint64_t *)&s0, *b = (const uint64_t *)&s1;
+   uint64_t *d = (uint64_t *)&out->st;
+   for (unsigned i = 0; i < sizeof(s0) / sizeof(uint64_t); i++)
+      d[i] = b[i] - a[i];
+   out->decoded = true;
+   for (unsigned i = subs; ok && f && i < f->nr_submits; i++) {
+      const struct mm_fake_submit *sub = &f->submits[i % MM_FAKE_MAX_SUBMITS];
+      char *text = NULL;
+      bool v = !sub->vtc_jc || mm_test_decode(f, sub->vtc_jc, &text);
+      free(text);
+      text = NULL;
+      bool g = !sub->frag_jc || mm_test_decode(f, sub->frag_jc, &text);
+      CHECK(v && g, "P5: the flick pass decodes clean:\n%s", text ? text : "");
+      free(text);
+      out->decoded = out->decoded && v && g;
+   }
+   if (e)
+      mmd_encoder_discard(e);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+}
+
+static NmbRenderPipeline *
+p5_pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs)
+{
+   struct NmbRenderPipelineDescriptor *d = calloc(1, sizeof(*d));
+   d->vertex = vs;
+   d->fragment = fs;
+   d->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf, .blending = 1, .source_rgb = 1,
+                                              .destination_rgb = 5, .source_alpha = 1, .destination_alpha = 5};
+   d->vertex_inputs = 1;
+   d->attributes[0] = (struct NmbVertexAttribute){29 /* float2 */, 0, 0};
+   d->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   d->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *p = mmd_render_pipeline_new(dev, d);
+   free(d);
+   return p;
+}
+
+static void
+p5_report(const char *what, const struct p5_frame *fr, bool watched)
+{
+   const double n = fr->draws ? fr->draws : 1;
+   printf("mali-metal: P5 flick pass (%s): %u draws, %.0f B/draw to pass memory (%.0f B/draw zeroed), constant copies "
+          "%.1f/draw (%.0f B/draw, %.0f B/draw out of buffers, %llu unbounded), indices read %.0f B/draw; %.1f us/draw",
+          what, fr->draws, fr->st.pass_bytes / n, fr->st.pass_zeroed / n, fr->st.ubo_copies / n, fr->st.ubo_copy_bytes / n,
+          fr->st.buffer_read_bytes / n, (unsigned long long)fr->st.ubo_unbounded, fr->st.index_read_bytes / n,
+          fr->draw_us / n);
+   if (watched)
+      printf("; pages a draw touched: pass memory read %.2f, written %.2f; buffers read %.2f (at most %u), written %.2f",
+             fr->pass_reads / n, fr->pass_writes / n, fr->buffer_reads / n, fr->max_buffer_reads,
+             fr->buffer_writes / n);
+   printf("\n");
+}
+
+
+/* ---- P6: what a frame syncs ------------------------------------------------------------------------------------ */
+
+/* P4's "sync why" (phone 2, 10 Dec): the Home Screen's frames, idle or in a flick, clean 4.7-7.3 MiB of plain
+ * buffers before every submit, all but a few KiB of it one 4379 KiB no-copy buffer -- Core Animation's shared
+ * vertex, index and uniform memory -- because each draw named the rest of every binding (from its offset to the
+ * buffer's end) and the ranges merged into the whole buffer. A frame of that shape here: one 4480 KiB no-copy
+ * buffer holding the indices, a vertex ring and a uniform ring; 64 quads, each with its 64 bytes of vertices, a
+ * vertex and a fragment uniform block -- half of them on 16 bytes (read in place by the GPU), half off (copied by
+ * the CPU, not read by the GPU). The bytes handed to ops->sync must cover every byte the GPU reads (checked range by
+ * range) and be few; the twin (mm_sync_mutation) syncs every binding's rest again and must break the ceiling. */
+enum { P6_BUFFER = 4480 * 1024, P6_VERTS = 64 * 1024, P6_UNIFORMS = 1024 * 1024 };
+
+struct p6_frame {
+   uint64_t bytes;   /* handed to ops->sync */
+   unsigned ranges, calls;
+   bool all, covered;
+   uint64_t missed;  /* the first GPU read not covered, buffer offset + 1 */
+};
+
+static bool
+p6_covered(uint64_t lo, uint64_t hi)
+{
+   /* every byte of [lo, hi) in some range of the frame's (ranges may abut: walk forward) */
+   uint64_t at = lo;
+   bool moved = true;
+   while (at < hi && moved) {
+      moved = false;
+      for (unsigned i = 0; i < p6s.n; i++) {
+         if (p6s.r[i].gpu <= at && at < p6s.r[i].gpu + p6s.r[i].size) {
+            at = p6s.r[i].gpu + p6s.r[i].size;
+            moved = true;
+         }
+      }
+   }
+   return at >= hi;
+}
+
+static void
+p6_sync_frame(const struct p5_ctx *c, NmbBuffer *shared, struct p6_frame *out)
+{
+   memset(out, 0, sizeof(*out));
+   memset(&p6s, 0, sizeof(p6s));
+   const uint64_t base = mmd_buffer_gpu_address(shared);
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor rp = {.width = 256, .height = 256};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &rp) : NULL;
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && mmd_render_set_viewport(e, vp);
+   for (unsigned i = 0; ok && i < P5_DRAWS; i++) {
+      const uint64_t vo = P6_VERTS + 64ull * i;
+      const uint64_t block = (i & 1) ? P6_UNIFORMS + 1164 + 56ull * i : P6_UNIFORMS + 8192 + 64ull * i;
+      const uint64_t fblock = (i & 1) ? block + 8 : block + 16;
+      ok = mmd_render_set_pipeline(e, c->rp) && mmd_encoder_set_buffer(e, 1, shared, vo, 0) &&
+           mmd_encoder_set_buffer(e, 1, shared, block, 1) && mmd_encoder_set_buffer(e, 2, shared, fblock, 0) &&
+           mmd_encoder_set_texture(e, 2, c->tex, 0) && mmd_encoder_set_sampler(e, 2, c->sampler, 0) &&
+           mmd_render_draw_indexed(e, 3, 6, 0, shared, 0, 1, 0, 0);
+   }
+   CHECK(ok, "P6: the frame's draws: %s", mmd_last_error());
+   ok = ok && mmd_encoder_end(e);
+   e = NULL;
+   ok = ok && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P6: the frame ran: %s", mmd_last_error());
+   out->bytes = p6s.bytes;
+   out->ranges = p6s.n;
+   out->calls = p6s.calls;
+   out->all = p6s.all || p6s.overflow;
+   /* what the GPU reads of the shared buffer: the indices, each quad's vertices, the in-place uniform blocks */
+   bool cov = p6_covered(base, base + 12);
+   if (!cov)
+      out->missed = 1;
+   for (unsigned i = 0; i < P5_DRAWS; i++) {
+      const uint64_t vo = P6_VERTS + 64ull * i;
+      bool v = p6_covered(base + vo, base + vo + 64);
+      bool u = true;
+      if (!(i & 1)) {
+         const uint64_t block = P6_UNIFORMS + 8192 + 64ull * i;
+         u = p6_covered(base + block, base + block + 8) && p6_covered(base + block + 16, base + block + 32);
+      }
+      if ((!v || !u) && !out->missed)
+         out->missed = (v ? P6_UNIFORMS + 8192 + 64ull * i : vo) + 1;
+      cov = cov && v && u;
+   }
+   out->covered = p6s.all || cov;
+   if (e)
+      mmd_encoder_discard(e);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+}
+
+static void
+p6_report(const char *what, const struct p6_frame *fr)
+{
+   printf("mali-metal: P6 frame out of one %u KiB no-copy buffer (%s): %u draws, synced %.1f KiB (%.0f B/draw) in %u "
+          "ranges, %u calls%s; every byte the GPU reads covered: %s\n", P6_BUFFER / 1024, what, P5_DRAWS,
+          fr->bytes / 1024.0, (double)fr->bytes / P5_DRAWS, fr->ranges, fr->calls, fr->all ? ", EVERYTHING" : "",
+          fr->covered ? "yes" : "NO");
+}
+
+static void
+p6_test(struct p5_ctx *c, struct mm_gpu *gpu)
+{
+   void *mem = mmap(NULL, P6_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   CHECK(mem != MAP_FAILED, "P6: the shared buffer's memory");
+   if (mem == MAP_FAILED)
+      return;
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   memcpy(mem, quad, sizeof(quad));
+   for (unsigned i = 0; i < P5_DRAWS; i++) {
+      const float x = -1 + (i % 8) * 0.25f, y = -1 + (i / 8) * 0.25f;
+      const float q[16] = {x, y, 0, 0, x + 0.25f, y, 1, 0, x, y + 0.25f, 0, 1, x + 0.25f, y + 0.25f, 1, 1};
+      memcpy((char *)mem + P6_VERTS + 64 * i, q, sizeof(q));
+   }
+   for (unsigned i = 0; i < (P6_BUFFER - P6_UNIFORMS) / 4; i++)
+      ((float *)((char *)mem + P6_UNIFORMS))[i] = 0.5f;
+   NmbBuffer *shared = mmd_buffer_new_no_copy(c->dev, mem, P6_BUFFER, 0);
+   CHECK(shared, "P6: the no-copy buffer: %s", mmd_last_error());
+   const bool by_caller = gpu->sync_by_caller;
+   gpu->sync_by_caller = true; /* the DRM backend's way: the caller names each submission's ranges */
+   if (shared) {
+      struct p6_frame warm, fixed, twin;
+      p6_sync_frame(c, shared, &warm);
+      p6_sync_frame(c, shared, &fixed);
+      p6_report("fixed", &fixed);
+      CHECK(!fixed.all && fixed.covered, "P6: the frame's ranges cover every byte the GPU reads (first missed: buffer "
+            "offset %llu)", (unsigned long long)(fixed.missed ? fixed.missed - 1 : 0));
+      /* the indices, 64 x 64 bytes of vertices, 32 x 24 bytes of uniforms in place: about 4.9 KiB */
+      CHECK(fixed.bytes <= 8 * 1024, "P6: a frame syncs at most 8 KiB of the shared buffer (%llu bytes)",
+            (unsigned long long)fixed.bytes);
+      mm_sync_mutation = 1;
+      p6_sync_frame(c, shared, &twin);
+      mm_sync_mutation = 0;
+      p6_report("twin: every binding's rest", &twin);
+      CHECK(twin.bytes >= 4ull << 20, "P6 twin: the old ranges sync the shared buffer whole again (%.1f KiB)",
+            twin.bytes / 1024.0);
+      struct p6_frame under;
+      mm_sync_mutation = 2;
+      p6_sync_frame(c, shared, &under);
+      mm_sync_mutation = 0;
+      p6_report("twin: vertices not named", &under);
+      CHECK(!under.covered, "P6 twin: the coverage check sees the vertices the GPU reads go unsynced");
+      (void)warm;
+      mmd_buffer_release(shared);
+   }
+   gpu->sync_by_caller = by_caller;
+   munmap(mem, P6_BUFFER);
+}
+
+void
+mm_test_p5(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev, "P5 device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   struct mm_gpu *gpu = mm_objects_gpu(dev);
+   p5w.page = (size_t)sysconf(_SC_PAGESIZE);
+   p5w.real = gpu->ops;
+   p5w.real_impl = gpu->impl;
+   gpu->ops = &p5_ops;
+
+   struct p5_ctx c = {.dev = dev};
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tint_fs") : NULL;
+   CHECK(vs && fs, "P5: mm_tint_vs and mm_tint_fs: %s", mmd_last_error());
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   c.index = mmd_buffer_new(dev, sizeof(quad), 0, quad);
+   c.verts = mmd_buffer_new(dev, 64 * 1024, 0, NULL);
+   c.uniforms = mmd_buffer_new(dev, 1024 * 1024, 0, NULL); /* Core Animation's megabyte of uniforms */
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 256, .height = 256, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   c.target = mmd_texture_new(dev, &td);
+   td.usage = 1;
+   td.width = td.height = 64;
+   c.tex = mmd_texture_new(dev, &td);
+   struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000};
+   c.sampler = mmd_sampler_new(dev, &sd);
+   if (c.verts) { /* each quad its 64 bytes of (position, uv): a corner of the target */
+      float *v = mmd_buffer_contents(c.verts);
+      for (unsigned i = 0; i < P5_DRAWS; i++) {
+         const float x = -1 + (i % 8) * 0.25f, y = -1 + (i / 8) * 0.25f;
+         const float q[16] = {x, y, 0, 0, x + 0.25f, y, 1, 0, x, y + 0.25f, 0, 1, x + 0.25f, y + 0.25f, 1, 1};
+         memcpy(v + 16 * i, q, sizeof(q));
+      }
+   }
+   if (c.uniforms) {
+      float *u = mmd_buffer_contents(c.uniforms);
+      for (unsigned i = 0; i < 1024 * 1024 / 4; i++)
+         u[i] = 0.5f;
+   }
+   c.rp = vs && fs ? p5_pipeline(dev, vs, fs) : NULL;
+   CHECK(c.index && c.verts && c.uniforms && c.target && c.tex && c.sampler && c.rp, "P5: the frame's objects: %s",
+         mmd_last_error());
+   if (!(c.index && c.verts && c.uniforms && c.target && c.tex && c.sampler && c.rp))
+      goto out;
+
+   struct p5_frame warm, fixed, twin;
+   p5_flick_pass(&c, false, &warm); /* the pass buffers made once */
+   p5_flick_pass(&c, false, &fixed);
+   p5_report("timed", &fixed, false);
+
+   /* The ceilings, a draw: the two blocks the functions read (8 + 16 bytes) out of the uniform ring, nothing
+    * unbounded; the pass memory a draw writes (jobs, records, varyings, two 16-byte constant copies). */
+   const double n = fixed.draws ? fixed.draws : 1;
+   CHECK(fixed.draws == P5_DRAWS && fixed.decoded, "P5: %u of %u draws, decoded clean", fixed.draws, P5_DRAWS);
+   CHECK(fixed.st.ubo_copies == 2ull * fixed.draws && fixed.st.buffer_read_bytes == 24ull * fixed.draws &&
+            !fixed.st.ubo_unbounded,
+         "P5: each draw copies its two uniform blocks, 8 + 16 bytes, out of the ring (copies %llu, %llu bytes, %llu "
+         "unbounded)", (unsigned long long)fixed.st.ubo_copies, (unsigned long long)fixed.st.buffer_read_bytes,
+         (unsigned long long)fixed.st.ubo_unbounded);
+   CHECK(fixed.st.pass_bytes / n <= 2048, "P5: a draw writes at most 2 KiB of pass memory (%.0f B)",
+         fixed.st.pass_bytes / n);
+   /* P6: the pass's buffer came from the cache (the warm pass's): zeroed as far as it was handed out, not whole */
+   /* (handed out plus the records' alignment and 128 bytes a buffer: well under a whole 64 KiB buffer a pass) */
+   CHECK(fixed.st.pass_zeroed <= fixed.st.pass_bytes * 5 / 4 + 4096, "P6: pass memory zeroed only as handed out (%llu bytes "
+         "zeroed, %llu handed out)", (unsigned long long)fixed.st.pass_zeroed, (unsigned long long)fixed.st.pass_bytes);
+
+   /* P6: a small pass (4 draws, as most of Core Animation's are) from a recycled 64 KiB buffer: zeroed as far as it
+    * is handed out; its twin (mm_zero_mutation) zeroes the whole buffer, as before */
+   {
+      struct p5_frame small, small_twin;
+      p5_ndraws = 4;
+      p5_flick_pass(&c, false, &small);
+      p5_report("small pass", &small, false);
+      mm_zero_mutation = 1;
+      p5_flick_pass(&c, false, &small_twin);
+      mm_zero_mutation = 0;
+      p5_report("small pass, twin: buffer zeroed whole", &small_twin, false);
+      p5_ndraws = P5_DRAWS;
+      CHECK(small.draws == 4 && small.st.pass_zeroed <= small.st.pass_bytes * 5 / 4 + 4096,
+            "P6: a 4-draw pass zeroes what it uses (%llu bytes zeroed, %llu handed out)",
+            (unsigned long long)small.st.pass_zeroed, (unsigned long long)small.st.pass_bytes);
+      CHECK(small_twin.st.pass_zeroed >= 64 * 1024, "P6 twin: the whole buffer zeroed (%llu bytes)",
+            (unsigned long long)small_twin.st.pass_zeroed);
+   }
+
+#if !P5_TSAN
+   struct sigaction sa = {0}, old_segv, old_bus;
+   sa.sa_sigaction = p5_fault;
+   sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+   sigemptyset(&sa.sa_mask);
+   sigaction(SIGSEGV, &sa, &old_segv);
+   sigaction(SIGBUS, &sa, &old_bus);
+   struct p5_frame watched;
+   p5_flick_pass(&c, true, &watched);
+   p5_report("watched", &watched, true);
+   const double wn = watched.draws ? watched.draws : 1;
+   p5w.kinds_known = watched.unknown == 0;
+   if (p5w.kinds_known) {
+      CHECK(watched.pass_reads == 0, "P5: no draw reads pass memory (%u pages read, the first at %p)",
+            watched.pass_reads, (void *)watched.first_pass_read);
+      CHECK(watched.pass_writes > 0, "P5: the watch sees the draws write pass memory (%u pages)", watched.pass_writes);
+      /* a draw reads the page or two of the uniform ring its blocks are on and one of the index buffer, at most */
+      CHECK(watched.max_buffer_reads <= 3, "P5: a draw reads at most 3 pages of buffer memory (the most: %u, %.2f a "
+            "draw)", watched.max_buffer_reads, watched.buffer_reads / wn);
+   } else {
+      printf("mali-metal: P5: this platform's faults do not say read or write: pages counted, kinds not checked\n");
+   }
+#endif
+
+   /* The twin: air.buffer_size forgotten, the old copy -- the rest of the ring, 64 KiB, a block -- comes back, and
+    * every ceiling above is broken by it. */
+   mm_ubo_mutation = 1;
+   NmbRenderPipeline *keep = c.rp;
+   c.rp = p5_pipeline(dev, vs, fs);
+   CHECK(c.rp, "P5 twin: the pipeline: %s", mmd_last_error());
+   if (c.rp) {
+      p5_flick_pass(&c, false, &twin);
+      p5_report("twin: no air.buffer_size", &twin, false);
+      const double tn = twin.draws ? twin.draws : 1;
+      CHECK(twin.st.buffer_read_bytes / tn >= 64.0 * 1024 && twin.st.ubo_unbounded == 2ull * twin.draws &&
+               twin.st.pass_bytes / tn > 2048,
+            "P5 twin: the old copy breaks the ceilings (%.0f B/draw out of buffers, %llu unbounded, %.0f B/draw of "
+            "pass memory)", twin.st.buffer_read_bytes / tn, (unsigned long long)twin.st.ubo_unbounded,
+            twin.st.pass_bytes / tn);
+#if !P5_TSAN
+      if (p5w.kinds_known) {
+         struct p5_frame tw;
+         p5_flick_pass(&c, true, &tw);
+         CHECK(tw.max_buffer_reads > 3, "P5 twin: the watch sees a draw read %u pages of buffer memory",
+               tw.max_buffer_reads);
+      }
+#endif
+      mmd_render_pipeline_release(c.rp);
+   }
+   mm_ubo_mutation = 0;
+   c.rp = keep;
+   p6_test(&c, gpu);
+#if !P5_TSAN
+   sigaction(SIGSEGV, &old_segv, NULL);
+   sigaction(SIGBUS, &old_bus, NULL);
+#endif
+   (void)warm;
+out:
+   mmd_render_pipeline_release(c.rp);
+   mmd_sampler_release(c.sampler);
+   mmd_texture_release(c.tex);
+   mmd_texture_release(c.target);
+   mmd_buffer_release(c.uniforms);
+   mmd_buffer_release(c.verts);
+   mmd_buffer_release(c.index);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+   gpu = NULL;
+}

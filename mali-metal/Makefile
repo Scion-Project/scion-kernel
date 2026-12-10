@@ -27,7 +27,7 @@ endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
-TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c
+TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c tests/test_p5.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
@@ -56,7 +56,8 @@ $(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
 # The test frame's Metal shaders (shaders/*.ll, AIR written by hand) as bitcode arrays: llvm-as, any LLVM >= 15.
-LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15 2>/dev/null))
+# One name at a time: dash's `command -v a b ...` (make's /bin/sh on Debian) looks up only the first name.
+LLVM_AS ?= $(shell for t in llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15; do command -v $$t && break; done 2>/dev/null)
 # shaders/llvm23/*.bc: the same four as Homebrew's llvm-as 23 writes them on the Mac mini (mk-mmtest.sh's), kept so the
 # AIR reader is tested on what the phone's mmtest carries (LLVM 21 on add a module record, GUIDLIST, N1b of 9 December).
 LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
