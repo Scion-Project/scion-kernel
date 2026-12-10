@@ -26,6 +26,7 @@
 #include "mmt_tables.h"
 
 #include "compiler/glsl_types.h"
+#include "compiler/nir/nir_builder.h"
 #include "drm-uapi/drm_fourcc.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_earlyzs.h"
@@ -627,6 +628,134 @@ mm_link_varyings(struct mm_pipeline *p)
    return true;
 }
 
+/* ---- blend shaders (M3): what v6's fixed-function blend unit cannot do ------------------------------------------ */
+
+/* MTLBlendOperation (Add, Subtract, ReverseSubtract, Min, Max) and MTLBlendFactor as Gallium's, for pan_blend */
+static bool
+mm_pipe_blend_func(uint8_t op, enum pipe_blend_func *out)
+{
+   static const enum pipe_blend_func f[] = {PIPE_BLEND_ADD, PIPE_BLEND_SUBTRACT, PIPE_BLEND_REVERSE_SUBTRACT,
+                                            PIPE_BLEND_MIN, PIPE_BLEND_MAX};
+   if (op >= ARRAY_SIZE(f))
+      return false;
+   *out = f[op];
+   return true;
+}
+
+static bool
+mm_pipe_blend_factor(uint8_t factor, enum pipe_blendfactor *out)
+{
+   static const enum pipe_blendfactor f[] = {
+      PIPE_BLENDFACTOR_ZERO,          PIPE_BLENDFACTOR_ONE,           PIPE_BLENDFACTOR_SRC_COLOR,
+      PIPE_BLENDFACTOR_INV_SRC_COLOR, PIPE_BLENDFACTOR_SRC_ALPHA,     PIPE_BLENDFACTOR_INV_SRC_ALPHA,
+      PIPE_BLENDFACTOR_DST_COLOR,     PIPE_BLENDFACTOR_INV_DST_COLOR, PIPE_BLENDFACTOR_DST_ALPHA,
+      PIPE_BLENDFACTOR_INV_DST_ALPHA, PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE,
+      PIPE_BLENDFACTOR_CONST_COLOR,   PIPE_BLENDFACTOR_INV_CONST_COLOR, PIPE_BLENDFACTOR_CONST_ALPHA,
+      PIPE_BLENDFACTOR_INV_CONST_ALPHA, PIPE_BLENDFACTOR_SRC1_COLOR,  PIPE_BLENDFACTOR_INV_SRC1_COLOR,
+      PIPE_BLENDFACTOR_SRC1_ALPHA,    PIPE_BLENDFACTOR_INV_SRC1_ALPHA,
+   };
+   if (factor >= ARRAY_SIZE(f))
+      return false;
+   *out = f[factor];
+   return true;
+}
+
+/* Metal's equation of a blend-shader attachment as pan_blend's (blending on: tables asks for a shader only then) */
+static bool
+mm_blend_equation(const struct mm_blend_state *b, enum pipe_format format, struct pan_blend_equation *eq)
+{
+   enum pipe_blend_func rf, af;
+   enum pipe_blendfactor rs, rd, as, ad;
+   if (!mm_pipe_blend_func(b->metal[0], &rf) || !mm_pipe_blend_factor(b->metal[1], &rs) ||
+       !mm_pipe_blend_factor(b->metal[2], &rd) || !mm_pipe_blend_func(b->metal[3], &af) ||
+       !mm_pipe_blend_factor(b->metal[4], &as) || !mm_pipe_blend_factor(b->metal[5], &ad))
+      return false;
+   memset(eq, 0, sizeof(*eq));
+   eq->blend_enable = true;
+   eq->is_float = util_format_is_float(format);
+   eq->rgb_func = rf;
+   eq->rgb_src_factor = rs;
+   eq->rgb_dst_factor = rd;
+   eq->alpha_func = af;
+   eq->alpha_src_factor = as;
+   eq->alpha_dst_factor = ad;
+   eq->color_mask = b->color_mask;
+   return true;
+}
+
+/* panvk's lower_load_blend_const: the blend colour is FAU words 0-3 */
+static bool
+mm_lower_blend_const(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   (void)data;
+   if (intr->intrinsic != nir_intrinsic_load_blend_const_color_rgba)
+      return false;
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def_replace(&intr->def, nir_load_push_constant(b, intr->def.num_components, intr->def.bit_size,
+                                                      nir_imm_int(b, 0)));
+   return true;
+}
+
+/* panvk's get_blend_shader: GENX(pan_blend_create_shader) compiled as a blend shader, one per key and device */
+static uint64_t
+mm_blend_shader(struct mm_device *dev, enum pipe_format format, const struct pan_blend_equation *eq,
+                nir_alu_type src0_type, nir_alu_type src1_type, unsigned rt)
+{
+   struct pan_blend_shader_key key;
+   memset(&key, 0, sizeof(key));
+   key.format = format;
+   key.src0_type = src0_type;
+   key.src1_type = src1_type;
+   key.rt = rt;
+   key.nr_samples = 1;
+   key.equation = *eq;
+   for (unsigned i = 0; i < dev->blend_shader_count; i++)
+      if (!memcmp(&dev->blend_shaders[i].key, &key, sizeof(key)))
+         return dev->blend_shaders[i].code;
+
+   struct pan_blend_state state;
+   memset(&state, 0, sizeof(state));
+   state.rt_count = rt + 1;
+   state.rts[rt].format = format;
+   state.rts[rt].nr_samples = 1;
+   state.rts[rt].equation = *eq;
+   nir_shader *nir = GENX(pan_blend_create_shader)(&state, src0_type, src1_type, rt);
+   if (!nir) {
+      mm_set_error("mali-metal: no blend shader for colour attachment %u", rt);
+      return 0;
+   }
+   NIR_PASS(_, nir, nir_shader_intrinsics_pass, mm_lower_blend_const, nir_metadata_control_flow, NULL);
+   struct pan_compile_inputs inputs = {
+      .gpu_id = dev->gpu->gpu_id,
+      .is_blend = true,
+      .fau.reserved = MM_FS_FAU_WORDS, /* the blend colour, the fragment function's words 0-3 */
+   };
+   struct pan_shader_info info;
+   struct util_dynarray binary;
+   util_dynarray_init(&binary, NULL);
+   pan_preprocess_nir(nir, inputs.gpu_id);
+   pan_postprocess_nir(nir, &inputs, &info);
+   pan_shader_compile(nir, &inputs, &binary, &info);
+   ralloc_free(nir);
+   uint64_t code = 0;
+   if (binary.size) {
+      struct pan_ptr c = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
+      if (c.cpu) {
+         memcpy(c.cpu, binary.data, binary.size);
+         code = c.gpu;
+      }
+   }
+   util_dynarray_fini(&binary);
+   if (!code) {
+      mm_set_error("mali-metal: the Bifrost compiler gave no blend shader for colour attachment %u", rt);
+      return 0;
+   }
+   dev->blend_shaders_compiled++;
+   if (dev->blend_shader_count < ARRAY_SIZE(dev->blend_shaders))
+      dev->blend_shaders[dev->blend_shader_count++] = (struct mm_blend_shader){.key = key, .code = code};
+   return code;
+}
+
 static bool
 mm_pack_fs_state(struct mm_pipeline *p)
 {
@@ -702,6 +831,15 @@ mm_pack_fs_state(struct mm_pipeline *p)
          cfg.load_destination = on && b->load_destination;
          cfg.round_to_fb_precision = true;
          cfg.enable = on;
+         if (on && p->blend_shader[rt]) {
+            /* emit_blend_desc with a blend shader: the shader's address, and where it returns to (0: the BLEND
+             * that called it ends the fragment shader, and so the thread); no fixed-function fields */
+            const uint32_t ret = fs->bifrost.blend[rt].return_offset;
+            cfg.internal.mode = MALI_BLEND_MODE_SHADER;
+            cfg.internal.shader.pc = (uint32_t)p->blend_shader[rt];
+            cfg.internal.shader.return_value = ret ? (uint32_t)(p->fs.code + ret) : 0;
+            continue;
+         }
          cfg.equation = eq;
          cfg.internal.mode = !on ? MALI_BLEND_MODE_OFF : b->opaque ? MALI_BLEND_MODE_OPAQUE : MALI_BLEND_MODE_FIXED_FUNCTION;
          cfg.internal.fixed_function.num_comps = 4;
@@ -809,6 +947,34 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       goto fail;
    memcpy(vs_rsd.cpu, &p->vs.rsd, sizeof(p->vs.rsd));
    p->vs_rsd = vs_rsd.gpu;
+
+   /* Blend shaders: an attachment the fixed-function unit cannot blend, the function writing it */
+   for (unsigned rt = 0; rt < p->rt_count; rt++) {
+      struct mm_blend_state *b = &p->blend[rt];
+      const bool writes = p->rt_formats[rt] != PIPE_FORMAT_NONE &&
+                          ((p->fs.info.outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1);
+      if (!b->shader || !writes || !b->color_mask)
+         continue;
+      struct pan_blend_equation eq;
+      if (!mm_blend_equation(b, p->rt_formats[rt], &eq)) {
+         mm_set_error("mali-metal: a blend equation outside Metal's on colour attachment %u", rt);
+         goto fail;
+      }
+      b->load_destination = pan_blend_reads_dest(eq);
+      b->opaque = false;
+      p->blend_shader[rt] = mm_blend_shader(dev, p->rt_formats[rt], &eq, p->fs.info.bifrost.blend[rt].type,
+                                            p->fs.info.bifrost.blend_src1_type, rt);
+      if (!p->blend_shader[rt])
+         goto fail;
+      /* Bifrost: the blend shader and the fragment shader in one 4 GB region, 16-byte aligned; the fragment shader's
+       * return address 8-byte aligned (emit_blend_desc's assertions) */
+      if ((p->blend_shader[rt] >> 32) != (p->fs.code >> 32) || (p->blend_shader[rt] & 15) || (p->fs.code & 7)) {
+         mm_set_error("mali-metal: the blend shader of colour attachment %u (0x%llx) and its fragment shader "
+                      "(0x%llx) are not in one 4 GB region", rt, (unsigned long long)p->blend_shader[rt],
+                      (unsigned long long)p->fs.code);
+         goto fail;
+      }
+   }
 
    if (!mm_link_varyings(p) || !mm_pack_fs_state(p))
       goto fail;
@@ -1212,6 +1378,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             w[3] = first; /* raw vertex offset: Metal's vertexStart, or the lowest index plus baseVertex, as PanVK */
          if (words > 7)
             w[7] = 0; /* base instance: one instance from 0 (mo_draw refuses others) */
+      } else {
+         memcpy(w, d->blend_color, MIN2(sizeof(d->blend_color), words * 4)); /* MM_FS_FAU_WORDS: a blend shader's */
       }
       pan_fau_foreach_imm(&info->fau, i)
          w[i] = info->fau.words[i].constant;
@@ -1307,6 +1475,37 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
                cfg.entries = DIV_ROUND_UP(sh->const_size, 16);
                cfg.pointer = sh->const_data;
+            }
+            continue;
+         }
+         if ((int)i == sh->table_ubo) {
+            /* The driver's table (MM_KT_BUFFERS): each `device` buffer's address and length, as a kernel's. */
+            struct pan_ptr table = pan_pool_alloc_aligned(pool, MM_KT_BYTES, 16);
+            if (!table.cpu)
+               return false;
+            memset(table.cpu, 0, MM_KT_BYTES);
+            u_foreach_bit(j, sh->device_buffers) {
+               const struct mm_buffer_binding *b = &d->buffers[stage][j];
+               uint64_t addr = b->gpu;
+               if (!b->size) {
+                  mm_set_error("mali-metal: the %s function uses device buffer %u, which the draw does not bind",
+                               stage ? "fragment" : "vertex", j);
+                  return false;
+               }
+               if (!addr) { /* setVertexBytes: and its kind: the bytes, copied into the pass */
+                  struct pan_ptr c = pan_pool_alloc_aligned(pool, ALIGN_POT(b->size, 16), 16);
+                  if (!c.cpu)
+                     return false;
+                  memset(c.cpu, 0, ALIGN_POT(b->size, 16));
+                  memcpy(c.cpu, b->cpu, b->size);
+                  addr = c.gpu;
+               }
+               const uint32_t entry[4] = {(uint32_t)addr, (uint32_t)(addr >> 32), b->size, 0};
+               memcpy((uint8_t *)table.cpu + MM_KT_BUFFERS + 16 * j, entry, sizeof(entry));
+            }
+            pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
+               cfg.entries = MM_KT_BYTES / 16;
+               cfg.pointer = table.gpu;
             }
             continue;
          }
@@ -1437,10 +1636,11 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       if (!d->vertex_bytes[b])
          mm_pass_use(pass, d->vertex_buffers[b], d->vertex_buffer_size[b], false);
    for (unsigned s = 0; s < 2; s++) {
-      const bool writes = s ? p->fs.info.writes_global : p->vs.info.writes_global;
+      const struct mm_shader *sh = s ? &p->fs : &p->vs;
       for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
-         if (d->buffers[s][i].size)
-            mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size, writes);
+         if (d->buffers[s][i].size && d->buffers[s][i].gpu)
+            mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size,
+                        sh->info.writes_global && ((sh->device_buffers >> i) & 1));
    }
    pass->draws++;
    return true;

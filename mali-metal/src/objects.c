@@ -223,8 +223,8 @@ struct NmbEncoder {
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
    bool scissor_empty;                      /* setScissorRect: of width or height 0: draws are skipped */
    /* State that only acts on a depth/stencil attachment (none can be made yet: such a pass refuses at
-    * render_encoder_new), or that no pipeline reads (a blend constant needs a blend shader, refused at the pipeline):
-    * recorded, so the calls are not refusals, and so the draw can use them the day the attachment exists. */
+    * render_encoder_new), recorded, so the calls are not refusals and the draw can use them the day the attachment
+    * exists; and the blend colour, which each draw passes to its fragment function's FAU (a blend shader reads it). */
    struct mmt_depth_stencil_state ds;
    bool ds_set;
    uint32_t stencil_ref[2]; /* front, back */
@@ -300,6 +300,12 @@ struct mm_fake_gpu *
 mm_objects_fake_gpu(struct NmbDevice *d)
 {
    return d ? d->fake : NULL;
+}
+
+struct mm_pipeline *
+mm_objects_pipeline(struct NmbRenderPipeline *rp)
+{
+   return rp ? rp->p : NULL;
 }
 
 void
@@ -1260,8 +1266,8 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .fs_air = desc->fragment->air,
       .solid_color = {1, 1, 1, 1},
    };
-   /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a refusal where v6
-    * needs a blend shader (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
+   /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
+    * v6 needs one (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
    for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
       const struct NmbColorAttachment *c = &desc->colors[i];
       if (!c->format)
@@ -1284,12 +1290,15 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
                     (unsigned long long)c->destination_alpha, (unsigned long long)c->write_mask);
          return NULL;
       }
-      if (br.needs_shader) {
-         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: blending into colour attachment %u (format %llu) needs a blend "
-                    "shader: %s", i, (unsigned long long)c->format, br.reason);
-         return NULL;
-      }
       pd.color_formats[i] = c->format;
+      if (br.needs_shader) {
+         /* v6's fixed-function unit cannot (br.reason): a blend shader of Metal's equation, made with the pipeline */
+         pd.blend[i] = (struct mm_blend_state){
+            .set = true, .shader = true, .color_mask = br.mali_color_mask,
+            .metal = {(uint8_t)c->rgb_operation, (uint8_t)c->source_rgb, (uint8_t)c->destination_rgb,
+                      (uint8_t)c->alpha_operation, (uint8_t)c->source_alpha, (uint8_t)c->destination_alpha}};
+         continue;
+      }
       pd.blend[i] = (struct mm_blend_state){.set = true, .equation = br.equation_word, .color_mask = br.mali_color_mask,
                                             .opaque = br.opaque, .load_destination = br.load_destination,
                                             .alpha_zero_nop = br.alpha_zero_nop, .alpha_one_store = br.alpha_one_store};
@@ -2244,8 +2253,8 @@ mmd_render_set_depth_bias(NmbEncoder *e, float bias, float slope_scale, float cl
    return true;
 }
 
-/* setBlendColorRed:green:blue:alpha:. Only a pipeline with a constant blend factor reads it, and such a pipeline
- * refuses at render_pipeline_new (on Bifrost v6 it needs a blend shader), so recording it is exact. */
+/* setBlendColorRed:green:blue:alpha:. Only a pipeline with a constant blend factor reads it: on Bifrost v6 through a
+ * blend shader, from the fragment function's FAU words 0-3, which each draw fills. */
 bool
 mmd_render_set_blend_color(NmbEncoder *e, const float color[4])
 {
@@ -2327,6 +2336,7 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       d->front_ccw = st.front_face_ccw;
    }
    memcpy(d->buffers, e->bind, sizeof(d->buffers));
+   memcpy(d->blend_color, e->blend_color, sizeof(d->blend_color));
    for (unsigned s = 0; s < e->pipeline->slots; s++) {
       d->vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
       d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];

@@ -8,7 +8,11 @@
  *     its fragment function (as PanVK inlines it); without, "Unhandled intrinsic load_noperspective_varyings_pan";
  *   - [[vertex_id]] and [[instance_id]] on v6: the raw vertex offset and the base instance, FAU words 3 and 7;
  *   - vertex formats past Float1..4 (QuartzCore's colours are Half4);
- *   - a specialized function whose constant data the front end's folding rebuilds (a use-after-free under ASan).
+ *   - a specialized function whose constant data the front end's folding rebuilds (a use-after-free under ASan);
+ *   - `device` buffers in render functions (23 of the replay's 35 pipelines, QuartzCore's fixed_vert_lph_spc): the
+ *     driver's table, one more uniform buffer, as a kernel's;
+ *   - blending into an RGBA16Float attachment (the replay's other 6 pipelines), MIN and a blend colour: blend shaders,
+ *     as PanVK's (GENX(pan_blend_create_shader), FAU words 0-3 the blend colour).
  *
  * The GLSL type cache (the crash N5 died of) is test_compute.c's mm_test_scratch, run first.
  */
@@ -20,6 +24,7 @@
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
 
+#include "lib/pan_blend.h"
 #include "lib/pan_format.h"
 #include "util/format/u_format.h"
 
@@ -230,10 +235,428 @@ test_vertex_formats(void)
    mmd_device_release(dev);
 }
 
+/* a draw's job of `type` in the first submission past `from`: its uniform buffer table's entry `ubo`, as GPU memory */
+static const uint8_t *
+draw_ubo(struct mm_fake_gpu *f, unsigned from, enum mali_job_type type, unsigned ubo, uint32_t *entries)
+{
+   for (unsigned s = from; s < f->nr_submits; s++) {
+      for (uint64_t jc = f->submits[s].vtc_jc; jc;) {
+         const void *job = n5_cpu(f, jc, pan_size(TILER_JOB));
+         if (!job)
+            return NULL;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == type) {
+            uint64_t ubos;
+            if (type == MALI_JOB_TYPE_TILER) {
+               pan_section_unpack(job, TILER_JOB, DRAW, d);
+               ubos = d.uniform_buffers;
+            } else {
+               pan_section_unpack(job, COMPUTE_JOB, DRAW, d);
+               ubos = d.uniform_buffers;
+            }
+            const void *u = ubos ? n5_cpu(f, ubos + ubo * pan_size(UNIFORM_BUFFER), pan_size(UNIFORM_BUFFER)) : NULL;
+            if (!u)
+               return NULL;
+            pan_unpack((const struct mali_uniform_buffer_packed *)u, UNIFORM_BUFFER, ub);
+            *entries = ub.entries;
+            return n5_cpu(f, ub.pointer, (uint64_t)ub.entries * 16);
+         }
+         jc = h.next;
+      }
+   }
+   return NULL;
+}
+
+static bool
+table_entry(const uint8_t *t, unsigned i, uint64_t addr, uint32_t size)
+{
+   uint32_t e[4];
+   memcpy(e, t + MM_KT_BUFFERS + 16 * i, sizeof(e));
+   return e[0] == (uint32_t)addr && e[1] == (uint32_t)(addr >> 32) && e[2] == size && e[3] == 0;
+}
+
+static void
+test_device_buffers(void)
+{
+   /* the compiler: the table past the function's own uniform buffers, the device buffers named */
+   struct mm_fake_gpu *fg = mm_fake_gpu_new();
+   struct mm_device *mdev = mm_device_new(&fg->gpu);
+   char cdir[] = "/tmp/mm-devbuf-XXXXXX";
+   const bool cached = mkdtemp(cdir) != NULL;
+   if (cached)
+      mm_device_set_cache(mdev, cdir);
+   struct mm_air_library *vl0 = mm_air_library_new(mm_devbuf_vs_bc, mm_devbuf_vs_bc_size, true);
+   struct mm_air_library *fl0 = mm_air_library_new(mm_devbuf_fs_bc, mm_devbuf_fs_bc_size, true);
+   struct mm_air_function *v0 = vl0 ? mm_air_function_new(vl0, "mm_devbuf_vs") : NULL;
+   struct mm_air_function *f0 = fl0 ? mm_air_function_new(fl0, "mm_devbuf_fs") : NULL;
+   struct pan_varying_layout layout;
+   struct mm_shader vsh, fsh;
+   const enum pipe_format rts[MM_MAX_COLORS] = {PIPE_FORMAT_B8G8R8A8_UNORM};
+   const bool vok = v0 && f0 && mm_compile_air(mdev, v0, f0, NULL, &layout, NULL, &vsh);
+   CHECK(vok && vsh.table_ubo == 2 && vsh.device_buffers == BITFIELD_BIT(2) && (vsh.info.ubo_mask & 0x6) == 0x6 &&
+            !vsh.info.writes_global,
+         "mm_devbuf_vs: the table is uniform buffer 2 (past constant buffer 1), device buffer 2 read (table %d, "
+         "buffers 0x%x, ubo mask 0x%x): %s", vok ? vsh.table_ubo : 0, vok ? vsh.device_buffers : 0,
+         vok ? vsh.info.ubo_mask : 0, mm_last_error());
+   const bool fok = vok && mm_compile_air(mdev, f0, v0, &layout, NULL, rts, &fsh);
+   CHECK(fok && fsh.table_ubo == 0 && fsh.device_buffers == (BITFIELD_BIT(0) | BITFIELD_BIT(3)) &&
+            fsh.info.writes_global,
+         "mm_devbuf_fs: the table is uniform buffer 0, device buffers 0 and 3, and it writes global memory (table "
+         "%d, buffers 0x%x): %s", fok ? fsh.table_ubo : 0, fok ? fsh.device_buffers : 0, mm_last_error());
+   /* again from the cache: the trailer gives the same */
+   struct mm_shader again;
+   const unsigned hits = mdev->cache_hits;
+   CHECK(vok && cached && mm_compile_air(mdev, v0, f0, NULL, &layout, NULL, &again) && mdev->cache_hits == hits + 1 &&
+            again.table_ubo == vsh.table_ubo && again.device_buffers == vsh.device_buffers,
+         "the cached binary's trailer keeps the table and the buffers: %s", mm_last_error());
+   /* a device buffer declared and never read: no table (QuartzCore's fixed_frag_lph_cph; a "broken trailer" else) */
+   struct mm_air_library *ul = mm_air_library_new(mm_devbuf_unused_fs_bc, mm_devbuf_unused_fs_bc_size, true);
+   struct mm_air_function *uf = ul ? mm_air_function_new(ul, "mm_devbuf_unused_fs") : NULL;
+   struct mm_shader ush;
+   for (unsigned pass = 0; pass < 2; pass++)
+      CHECK(vok && uf && mm_compile_air(mdev, uf, v0, &layout, NULL, rts, &ush) && ush.table_ubo == -1 &&
+               ush.device_buffers == 0,
+            "a device buffer declared and not read: no table, %s: %s", pass ? "from the cache" : "compiled",
+            mm_last_error());
+   mm_air_function_destroy(uf);
+   mm_air_library_destroy(ul);
+   if (cached) {
+      char cmd[96];
+      snprintf(cmd, sizeof(cmd), "rm -rf %s", cdir);
+      CHECK(system(cmd) == 0, "the cache directory removed");
+   }
+   mm_air_function_destroy(v0);
+   mm_air_function_destroy(f0);
+   mm_air_library_destroy(vl0);
+   mm_air_library_destroy(fl0);
+   mm_device_destroy(mdev);
+   mm_fake_gpu_destroy(fg);
+
+   /* through the ABI: a draw, its tables read back from the jobs, pandecode over the chain */
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_devbuf_vs_bc, mm_devbuf_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_devbuf_fs_bc, mm_devbuf_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_devbuf_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_devbuf_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "a pipeline whose vertex and fragment functions use device buffers builds (N5's replay: refused): %s",
+         mmd_last_error());
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   const float pos[12] = {-1, -1, 0, 1, 1, -1, 0, 1, 0, 1, 0, 1};
+   const float k[8] = {0, 0, 0, 0, 1, 0.5f, 0.25f, 1};
+   const float tint[4] = {1, 0, 0, 1};
+   NmbBuffer *pb = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   NmbBuffer *kb = mmd_buffer_new(dev, sizeof(k), 0, k);
+   NmbBuffer *nb = mmd_buffer_new(dev, 64, 0, NULL);
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   for (unsigned twin = 0; twin < 2 && rp; twin++) {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      NmbEncoder *e = mmd_render_encoder_new(cb, pass);
+      const unsigned subs = f->nr_submits;
+      bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, pb, 16, 2) &&
+                mmd_encoder_set_bytes(e, 1, tint, sizeof(tint), 1) && mmd_encoder_set_buffer(e, 2, kb, 0, 0) &&
+                (twin || mmd_encoder_set_buffer(e, 2, nb, 0, 3));
+      if (twin) {
+         /* the twin: device buffer 3 not bound, an error naming it, no draw */
+         CHECK(ok && !mmd_render_draw(e, 3, 0, 3, 1, 0) &&
+                  strstr(mmd_last_error(), "fragment function uses device buffer 3, which the draw does not bind"),
+               "twin: a device buffer the function uses and the draw does not bind is named: %s", mmd_last_error());
+         mmd_encoder_discard(e);
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      CHECK(ok && mmd_render_draw(e, 3, 0, 3, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+               mmd_command_buffer_wait(cb, 1000) == 0,
+            "a draw with device buffers: %s", mmd_last_error());
+      uint32_t ve = 0, fe = 0;
+      const uint8_t *vt = draw_ubo(f, subs, MALI_JOB_TYPE_VERTEX, 2, &ve);
+      const uint8_t *ft = draw_ubo(f, subs, MALI_JOB_TYPE_TILER, 0, &fe);
+      CHECK(vt && ve == MM_KT_BYTES / 16 && table_entry(vt, 2, mmd_buffer_gpu_address(pb) + 16, sizeof(pos) - 16),
+            "the vertex job's uniform buffer 2 is the driver's table, entry 2 the position buffer at its offset (%u "
+            "entries)", ve);
+      CHECK(ft && fe == MM_KT_BYTES / 16 && table_entry(ft, 0, mmd_buffer_gpu_address(kb), sizeof(k)) &&
+               table_entry(ft, 3, mmd_buffer_gpu_address(nb), 64) && table_entry(ft, 1, 0, 0),
+            "the tiler job's uniform buffer 0 is the fragment table: entries 0 and 3 the buffers, 1 empty");
+      char *text = NULL;
+      CHECK(subs < f->nr_submits && mm_test_decode(f, f->submits[subs].vtc_jc, &text),
+            "pandecode of the draw with device buffers:\n%s", text ? text : "");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+   free(pass);
+   free(rpd);
+   mmd_queue_release(q);
+   mmd_buffer_release(pb);
+   mmd_buffer_release(kb);
+   mmd_buffer_release(nb);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
+/* the draw's fragment RSD (the tiler job's state) in the first submission past `from`: its BLEND records */
+static const struct mali_blend_packed *
+draw_blends(struct mm_fake_gpu *f, unsigned from, unsigned count, uint64_t *fs_push)
+{
+   for (unsigned s = from; s < f->nr_submits; s++) {
+      for (uint64_t jc = f->submits[s].vtc_jc; jc;) {
+         const void *job = n5_cpu(f, jc, pan_size(TILER_JOB));
+         if (!job)
+            return NULL;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == MALI_JOB_TYPE_TILER) {
+            pan_section_unpack(job, TILER_JOB, DRAW, d);
+            *fs_push = d.push_uniforms;
+            return n5_cpu(f, d.state + pan_size(RENDERER_STATE), count * pan_size(BLEND));
+         }
+         jc = h.next;
+      }
+   }
+   return NULL;
+}
+
+/* PanVK's emit_blend_desc (panvk_vX_blend.c), its blend-shader branch, v6: for a word-for-word comparison */
+static void
+panvk_blend_shader_desc(const struct pan_blend_equation eq, enum pipe_format format, uint64_t fs_code,
+                        uint32_t ret_offset, uint64_t blend_shader, struct mali_blend_packed *bd)
+{
+   pan_pack(bd, BLEND, cfg) {
+      cfg.srgb = util_format_is_srgb(format);
+      cfg.load_destination = pan_blend_reads_dest(eq);
+      cfg.round_to_fb_precision = true;
+      cfg.blend_constant = 0;
+      cfg.internal.mode = MALI_BLEND_MODE_SHADER;
+      cfg.internal.shader.pc = (uint32_t)blend_shader;
+      cfg.internal.shader.return_value = ret_offset ? fs_code + ret_offset : 0;
+   }
+}
+
+static NmbRenderPipeline *
+mrt_pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs, uint64_t rgb_op, uint64_t dst_rgb, uint64_t rgb_op0)
+{
+   struct NmbRenderPipelineDescriptor *d = calloc(1, sizeof(*d));
+   d->vertex = vs;
+   d->fragment = fs;
+   /* QuartzCore's drawable pipelines (the replay's TcimA3S1Xhfu_Isrc): BGRA8 premultiplied over, an RGBA16Float
+    * second attachment blended the same way */
+   d->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf, .blending = 1, .rgb_operation = rgb_op0,
+                                              .source_rgb = 1, .destination_rgb = 5, .source_alpha = 1,
+                                              .destination_alpha = 5};
+   d->colors[1] = (struct NmbColorAttachment){.format = 115, .write_mask = 0xf, .blending = 1, .rgb_operation = rgb_op,
+                                              .source_rgb = 1, .destination_rgb = dst_rgb, .source_alpha = 1,
+                                              .destination_alpha = 5};
+   d->vertex_inputs = 1;
+   d->attributes[0] = (struct NmbVertexAttribute){29, 0, 30};
+   d->attributes[1] = (struct NmbVertexAttribute){29, 8, 30};
+   d->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *p = mmd_render_pipeline_new(dev, d);
+   free(d);
+   return p;
+}
+
+static void
+test_blend_shaders(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *ml = mmd_library_new(dev, mm_mrt_fs_bc, mm_mrt_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tri_vs") : NULL;
+   NmbFunction *fs = ml ? mmd_function_new(ml, "mm_mrt_fs") : NULL;
+   NmbRenderPipeline *rp = vs && fs ? mrt_pipeline(dev, vs, fs, 0, 5, 0) : NULL;
+   CHECK(rp, "premultiplied over into an RGBA16Float attachment builds (the replay: \"needs a blend shader\"): %s",
+         mmd_last_error());
+   NmbRenderPipeline *same = rp ? mrt_pipeline(dev, vs, fs, 0, 5, 0) : NULL;
+   NmbRenderPipeline *minp = rp ? mrt_pipeline(dev, vs, fs, 3 /* Min */, 5, 0) : NULL;
+   NmbRenderPipeline *konst = rp ? mrt_pipeline(dev, vs, fs, 0, 12 /* OneMinusBlendColor */, 0) : NULL;
+   /* a blend shader on attachment 0 too: its BLEND is not the fragment shader's last, so the shader returns */
+   NmbRenderPipeline *min0 = rp ? mrt_pipeline(dev, vs, fs, 0, 5, 3) : NULL;
+   CHECK(same && minp && konst && min0, "MIN and a blend colour into it build too: %s", mmd_last_error());
+
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   NmbTexture *t0 = mmd_texture_new(dev, &td);
+   td.format = 115;
+   NmbTexture *t1 = mmd_texture_new(dev, &td);
+   const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   NmbBuffer *vb = mmd_buffer_new(dev, sizeof(quad), 0, quad);
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = t0, .load = 2, .store = 1};
+   pass->colors[1] = (struct NmbPassAttachment){.texture = t1, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   NmbRenderPipeline *order[5] = {rp, same, minp, konst, min0};
+   uint32_t pcs[5] = {0};
+   const float color[4] = {0.25f, 0.5f, 0.75f, 1};
+   for (unsigned i = 0; i < 5 && t0 && t1 && order[i]; i++) {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      NmbEncoder *e = mmd_render_encoder_new(cb, pass);
+      const unsigned subs = f->nr_submits;
+      CHECK(e && mmd_render_set_pipeline(e, order[i]) && mmd_render_set_blend_color(e, color) &&
+               mmd_encoder_set_buffer(e, 1, vb, 0, 30) && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) &&
+               mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+            "draw %u: %s", i, mmd_last_error());
+      uint64_t push = 0;
+      const struct mali_blend_packed *b = draw_blends(f, subs, 2, &push);
+      if (!b) {
+         CHECK(false, "draw %u: its BLEND records", i);
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      pan_unpack(&b[0], BLEND, b0);
+      pan_unpack(&b[1], BLEND, b1);
+      pcs[i] = b1.internal.shader.pc;
+      CHECK(b0.internal.mode == (i == 4 ? MALI_BLEND_MODE_SHADER : MALI_BLEND_MODE_FIXED_FUNCTION) &&
+               b1.internal.mode == MALI_BLEND_MODE_SHADER,
+            "draw %u: attachment 0 blends in %s, attachment 1 in a blend shader (modes %u, %u)", i,
+            i == 4 ? "a blend shader (MIN)" : "the fixed-function unit", b0.internal.mode, b1.internal.mode);
+      if (i == 4) {
+         const struct mm_pipeline *mp0 = mm_objects_pipeline(order[i]);
+         const struct pan_blend_equation eq0 = {
+            .blend_enable = true, .rgb_func = PIPE_BLEND_MIN, .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
+            .rgb_dst_factor = PIPE_BLENDFACTOR_INV_SRC_ALPHA, .alpha_func = PIPE_BLEND_ADD,
+            .alpha_src_factor = PIPE_BLENDFACTOR_ONE, .alpha_dst_factor = PIPE_BLENDFACTOR_INV_SRC_ALPHA,
+            .color_mask = 0xf};
+         const uint32_t ret0 = mp0->fs.info.bifrost.blend[0].return_offset;
+         struct mali_blend_packed want0;
+         panvk_blend_shader_desc(eq0, PIPE_FORMAT_B8G8R8A8_UNORM, mp0->fs.code, ret0, mp0->blend_shader[0], &want0);
+         CHECK(ret0 && b0.internal.shader.return_value == (uint32_t)(mp0->fs.code + ret0) &&
+                  !memcmp(&want0, &b[0], sizeof(want0)),
+               "attachment 0's blend shader returns into the fragment shader (offset %u), PanVK's record word for "
+               "word", ret0);
+      }
+      /* PanVK's record for the same shader, equation and fragment shader */
+      const struct mm_pipeline *mp = mm_objects_pipeline(order[i]);
+      struct pan_blend_equation eq = {
+         .blend_enable = true, .is_float = true, .rgb_func = i == 2 ? PIPE_BLEND_MIN : PIPE_BLEND_ADD,
+         .rgb_src_factor = PIPE_BLENDFACTOR_ONE,
+         .rgb_dst_factor = i == 3 ? PIPE_BLENDFACTOR_INV_CONST_COLOR : PIPE_BLENDFACTOR_INV_SRC_ALPHA,
+         .alpha_func = PIPE_BLEND_ADD, .alpha_src_factor = PIPE_BLENDFACTOR_ONE,
+         .alpha_dst_factor = PIPE_BLENDFACTOR_INV_SRC_ALPHA, .color_mask = 0xf};
+      struct mali_blend_packed want;
+      panvk_blend_shader_desc(eq, PIPE_FORMAT_R16G16B16A16_FLOAT, mp->fs.code,
+                              mp->fs.info.bifrost.blend[1].return_offset, mp->blend_shader[1], &want);
+      CHECK(!memcmp(&want, &b[1], sizeof(want)), "draw %u: attachment 1's record is PanVK's emit_blend_desc's, word "
+            "for word (return offset %u)", i, mp->fs.info.bifrost.blend[1].return_offset);
+      CHECK((mp->blend_shader[1] >> 32) == (mp->fs.code >> 32) && !(mp->blend_shader[1] & 15),
+            "draw %u: the blend shader in the fragment shader's 4 GB, 16-byte aligned", i);
+      const float *w = push ? n5_cpu(f, push, 16) : NULL;
+      CHECK(w && !memcmp(w, color, 16) && mp->fs.info.fau.count >= MM_FS_FAU_WORDS,
+            "draw %u: the fragment function's FAU words 0-3 are the blend colour (%u words)", i,
+            mp->fs.info.fau.count);
+      char *text = NULL;
+      CHECK(subs < f->nr_submits && mm_test_decode(f, f->submits[subs].vtc_jc, &text),
+            "draw %u: pandecode clean, the blend shader disassembled:\n%s", i, text ? text : "");
+      if (i == 0)
+         CHECK(text && strstr(text, "Blend") != NULL, "pandecode saw the blend shader record");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+   CHECK(pcs[0] && pcs[0] == pcs[1] && pcs[4] == pcs[0] && pcs[2] != pcs[0] && pcs[3] != pcs[0] && pcs[2] != pcs[3],
+         "one blend shader per equation and format, kept by the device (0x%x 0x%x 0x%x 0x%x)", pcs[0], pcs[1],
+         pcs[2], pcs[3]);
+   free(pass);
+   mmd_queue_release(q);
+   mmd_buffer_release(vb);
+   mmd_texture_release(t0);
+   mmd_texture_release(t1);
+   mmd_render_pipeline_release(rp);
+   mmd_render_pipeline_release(same);
+   mmd_render_pipeline_release(minp);
+   mmd_render_pipeline_release(konst);
+   mmd_render_pipeline_release(min0);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(ml);
+   mmd_device_release(dev);
+}
+
+/* N5's backboardd, before it died (n5-backboardd-lines-phone1-1209.txt): every call it made that the phone's build
+ * refused, in its order -- a depth/stencil state, a blit encoder, seven 1D textures -- each now made, no refusal */
+static struct {
+   unsigned calls;
+   char call[64], reason[256];
+} n5_refusal;
+
+static void
+n5_on_refusal(const char *call, const char *reason)
+{
+   n5_refusal.calls++;
+   snprintf(n5_refusal.call, sizeof(n5_refusal.call), "%s", call ? call : "(encoder)");
+   snprintf(n5_refusal.reason, sizeof(n5_refusal.reason), "%s", reason);
+}
+
+static void
+test_n5_calls(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   n5_refusal.calls = 0;
+   mm_set_refusal_hook(n5_on_refusal);
+   /* nmb_depth_stencil_new: the journal has no descriptor; Metal's default (Always, no write, no stencil) and
+    * CoreAnimation's likeliest (LessEqual, written) */
+   struct NmbDepthStencilDescriptor dflt = {.compare = 7}, lequal = {.compare = 3, .write = 1};
+   dflt.front = dflt.back = lequal.front = lequal.back = (struct NmbStencil){7, 0, 0, 0, 0xff, 0xff};
+   NmbDepthStencil *ds0 = mmd_depth_stencil_new(dev, &dflt), *ds1 = mmd_depth_stencil_new(dev, &lequal);
+   CHECK(ds0 && ds1, "nmb_depth_stencil_new (N5: refused, the first refusal): %s", mmd_last_error());
+   /* nmb_blit_encoder_new on a command buffer, ended and committed empty */
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   NmbEncoder *b = cb ? mmd_blit_encoder_new(cb) : NULL;
+   CHECK(b && mmd_encoder_end(b) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+         "nmb_blit_encoder_new (N5: \"command buffer refused: blitCommandEncoder\"): %s", mmd_last_error());
+   /* the seven type-0 textures, in the journal's order */
+   static const struct {
+      uint64_t format, width;
+   } tex[7] = {{23, 3072}, {23, 3072}, {23, 3072}, {25, 4096}, {55, 1024}, {55, 4096}, {105, 1024}};
+   NmbTexture *t[7] = {0};
+   unsigned made = 0;
+   for (unsigned i = 0; i < 7; i++) {
+      struct NmbTextureDescriptor td = {.type = 0, .format = tex[i].format, .width = tex[i].width, .height = 1,
+                                        .depth = 1, .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+      t[i] = mmd_texture_new(dev, &td);
+      made += t[i] != NULL;
+      CHECK(t[i], "texture type 0 format %llu %llux1x1 (N5: refused): %s", (unsigned long long)tex[i].format,
+            (unsigned long long)tex[i].width, mmd_last_error());
+   }
+   CHECK(made == 7 && n5_refusal.calls == 0, "N5's refused calls: all made, no refusal (%u made; %u refusals, the "
+         "last %s: %s)", made, n5_refusal.calls, n5_refusal.call, n5_refusal.reason);
+   mm_set_refusal_hook(NULL);
+   for (unsigned i = 0; i < 7; i++)
+      mmd_texture_release(t[i]);
+   mmd_command_buffer_release(cb);
+   mmd_queue_release(q);
+   mmd_depth_stencil_release(ds0);
+   mmd_depth_stencil_release(ds1);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n5(void)
 {
    test_noperspective();
    test_vertex_id();
    test_vertex_formats();
+   test_device_buffers();
+   test_blend_shaders();
+   test_n5_calls();
 }

@@ -198,6 +198,7 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
 
    memset(out, 0, sizeof(*out));
    out->const_ubo = -1;
+   out->table_ubo = -1;
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
 
    struct pan_compile_inputs inputs = {
@@ -218,6 +219,7 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
          *vs_layout_out = layout;
    } else {
       inputs.varying_layout = vs_layout; /* linked: the FS reads what the VS laid out */
+      inputs.fau.reserved = MM_FS_FAU_WORDS;
    }
 
    pan_postprocess_nir(nir, &inputs, &out->info);

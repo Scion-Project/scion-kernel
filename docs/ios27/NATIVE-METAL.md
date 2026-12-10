@@ -118,7 +118,9 @@ What it does change:
 - **Framebuffer fetch** (`*_IsrcM1`, `TbdsA3Xhf_Isup_Isrc`) reads the tile buffer with Bifrost's tile loads. Pixel kill becomes late
   and forward pixel kill goes off **for those pipelines only**; metal2vulkan marks every pipeline rasterization-order, PanVK follows.
 - **Blending** is fixed function in the blend descriptor (CoreAnimation: premultiplied over) with a blend shader only for what the
-  fixed-function unit cannot do (as `pan_blend`).
+  fixed-function unit cannot do (as `pan_blend`): a float target such as RGBA16Float, MIN/MAX, a blend colour. The shader is
+  `GENX(pan_blend_create_shader)` compiled as PanVK's `get_blend_shader`, one per equation, format and attachment, kept by the
+  device; every fragment function reserves FAU words 0-3 for the blend colour, as PanVK's do.
 - **MSAA.** CoreAnimation uses one sample. Multisample targets and resolve are M4, using v6's MSAA tile-buffer layout.
 - **Formats.** BGRA8 (drawables), RGBA16F, R32F, the extended-range formats (held as RGBA16F, as the frontend's `SWEET_MTL2_DEXR`; XR10
   stays withheld from the device's answers), and YCbCr 4:2:0 two-plane (format 500) as two textures and a conversion in the shader.
@@ -221,8 +223,9 @@ What it does change:
 - **Shaders through AIR** (`src/air.c`). `nmb_library_new` takes a metallib or bare AIR. A function is translated by `air_to_nir`
   (`tools/mesa/air`, Mesa 26.2.6). Vertex inputs are put at their Metal attribute index, and fragment inputs at the vertex output of
   the same name. Then `air_lower_panfrost_nir`, Panfrost's pre/post passes, the compact varying layout and the Bifrost compiler, as
-  PanVK does. What the encoder cannot bind yet is refused before the compiler sees it: constant data, device buffers, images,
-  v6 texture size queries.
+  PanVK does. Device buffers (a vertex or fragment function's `device` pointers) are global memory at addresses in a driver
+  table, one uniform buffer past the function's own, filled per draw, as a kernel's. What the encoder cannot bind yet is refused
+  before the compiler sees it: images, device buffers chosen at run time, v6 texture size queries.
 - **The shader cache**: `<cache>/mali-metal/<blake3>.bin`. The key covers the bitcode, the entry, the stage, the GPU, the struct
   sizes and (for a fragment function) the vertex function's layout. Each file is written to a temporary name and renamed into
   place, and checked against its own blake3 sum on every load: a damaged entry is a miss and is rewritten.
@@ -239,7 +242,7 @@ What it does change:
 
 ### 8.2 The ABI: implemented or refused, and what backboardd calls per frame
 
-137 of the 139 `nmb_*` calls are implemented; the other 2 refuse with `mali-metal: not supported: <name>` (gen-stubs): the test fixtures `fixture_air` and `function_constant_air`. What is implemented may still refuse a case by name (depth/stencil attachments, instancing, MSAA, YCbCr planes, device buffers in a render function, blending that needs a blend shader, kernel texture writes, SIMD-group functions). "Per frame" is what backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the
+137 of the 139 `nmb_*` calls are implemented; the other 2 refuse with `mali-metal: not supported: <name>` (gen-stubs): the test fixtures `fixture_air` and `function_constant_air`. What is implemented may still refuse a case by name (depth/stencil attachments, instancing, MSAA, YCbCr planes, kernel texture writes, SIMD-group functions). "Per frame" is what backboardd's heavy frame needs (from [GPU-PASSES.md](GPU-PASSES.md) §1's 15 encoders and the
 frontend's methods). It is inferred, not counted: the pass log does not count calls.
 
 | Calls | mali-metal | backboardd per frame |
@@ -251,8 +254,8 @@ frontend's methods). It is inferred, not counted: the pass log does not count ca
 | `encoder_set_texture`, `encoder_set_sampler` | implemented: fragment 0..15 (vertex textures refuse). Samplers through `mali-metal/tables`' `mmt_sampler_translate`: mip filters, LOD clamps, every address mode and border, compare functions, pixel coordinates; anisotropy is isotropic on this r0p1 G72, `lodAverage` not honoured (#492) | yes |
 | `render_draw`, `render_draw_indexed` | implemented, one instance (instancing refuses). Indexed: shared or managed index buffers (read on the CPU) | yes, 100-130 a heavy frame |
 | `render_set_raster` | implemented. Lines fill refuses | likely (CA sets cull none) |
-| `render_set_blend_color` | recorded (#493): only a pipeline with a constant blend factor reads it, and such a pipeline refuses (blend shader) | rarely |
-| `render_pipeline_new` | implemented: colours 0..3, framebuffer fetch (`[[color(n)]]`), AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask; MIN/MAX, a blend colour and targets the tile buffer cannot blend refuse: blend shaders). Every Metal vertex format Bifrost fetches (QuartzCore's colours are Half4). `[[vertex_id]]` and `[[instance_id]]` (v6's raw vertex offset and base instance in FAU words 3 and 7, as PanVK's sysvals); `[[center_no_perspective]]` (the vertex function compiled against its fragment function's no-perspective inputs, as PanVK inlines the sysval). Device buffers in a vertex or fragment function refuse by name (QuartzCore's `fixed_vert_lph_spc`: the next step) | setup and when a new layer kind appears. CA's premultiplied over is fixed function |
+| `render_set_blend_color` | implemented: each draw puts it in its fragment function's FAU words 0-3, where a blend shader reads it (v6 has no blend constant in fixed function) | rarely |
+| `render_pipeline_new` | implemented: colours 0..3, framebuffer fetch (`[[color(n)]]`), AIR or built-in functions; blending by `mali-metal/tables` in the fixed-function unit (any write mask), and in a blend shader where v6 cannot (MIN/MAX, a blend colour, RGBA16Float and the other targets the tile buffer cannot blend; PanVK's `emit_blend_desc` record, word for word). Every Metal vertex format Bifrost fetches (QuartzCore's colours are Half4). `[[vertex_id]]` and `[[instance_id]]` (v6's raw vertex offset and base instance in FAU words 3 and 7, as PanVK's sysvals); `[[center_no_perspective]]` (the vertex function compiled against its fragment function's no-perspective inputs, as PanVK inlines the sysval). Device buffers in a vertex or fragment function through the driver table (QuartzCore's `fixed_vert_lph_spc`); one chosen at run time refuses by name | setup and when a new layer kind appears. CA's premultiplied over is fixed function |
 | `function_new` | implemented | setup |
 | `function_new_specialized`, `function_new_with_descriptor`, `render_pipeline_new_with_options` | implemented: values by index or name through `air_to_nir_specialized` (#481), the cache keyed by `air_function_constants_hash`; a missing required constant or a wrong type refuses; options other than compile-to-binary, and failing on a binary-archive miss, refuse. A function's constant data (#482) is one more uniform buffer, kept with the binary in the cache | setup, for every CA pipeline |
 | `texture_new_iosurface` | implemented for one-plane surfaces (the frontend's import of the surface's pages, the plane's offset and row); a plane of a YCbCr surface refuses | yes: the drawable (e5, e12, e14), a new one as the swap chain turns |
@@ -278,8 +281,10 @@ compile: `nir_lower_scratch_to_var` (Bifrost's postprocess) building a GLSL arra
 QuartzCore's `default.metallib`, read in place) then stopped on three more: the noperspective sysval of any vertex function
 with a computed w, `[[vertex_id]]`/`[[instance_id]]` on v6, and a use-after-free of a specialized function's constant data in
 the AIR front end (ASan). Each has a shader of that shape and a twin in `tests/test_n5.c` and `tests/test_compute.c`. The
-journal's 35 pipelines now: 6 build, 29 refuse by name, none fail or crash. 23 refuse at a device buffer in a render function
-(`fixed_vert_lph_spc`, `VfxXh`/`VfxU10Xh`/`VfxU11Xh`), 6 at blending into RGBA16Float (Bifrost blends it in a blend shader).
+journal's 35 pipelines then: 6 built, 23 refused at a device buffer in a render function (`fixed_vert_lph_spc`,
+`VfxXh`/`VfxU10Xh`/`VfxU11Xh`), 6 at blending into RGBA16Float. With device buffers through the driver table and blend shaders
+(10 Dec) all 35 build, none refuse, fail or crash; the calls backboardd made before it died (a depth/stencil state, a blit
+encoder, seven 1D textures) are each made with no refusal (`tests/test_n5.c`, `test_n5_calls`).
 
 ## 9. Milestones
 
@@ -311,8 +316,10 @@ pictures byte-exact, no fault.
 M3's state (10 Dec): on the host, compute pipelines and dispatch, 1D textures, every vertex format, the blit encoder and
 depth/stencil state (#493), heaps, archives and linear textures (#495), and the four N5 fixes above; 137 of 139 calls. N5
 (phone 1) is the first backboardd launch on mali-metal: device open in 35 ms, then the compile crash; the fallback relaunched on
-metal2vulkan cleanly. What stands between this and the Home Screen on mali-metal: device buffers in render functions (23 of
-backboardd's 35 pipelines), blend shaders (6), then whatever the phone names next.
+metal2vulkan cleanly. Device buffers in render functions and blend shaders followed (10 Dec): the replay of N5's journal with
+QuartzCore's library builds all 35 pipelines. N7 carries this to the phone; what stands between it and the Home Screen is what
+the phone names next, and the first launch's compile time (35 pipelines compiled before the first frame; the shader cache makes
+the next launch's loads).
 
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer
