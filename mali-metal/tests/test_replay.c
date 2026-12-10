@@ -696,6 +696,85 @@ mm_test_replay(void)
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
+   /* Render-pass load/store hygiene + mutation twin:
+    * 1) Pass with opaque draw + MTLLoadActionLoad + MTLStoreActionDontCare elides redundant pre-frame load;
+    *    MM_NO_LOAD_HYGIENE=1 emits it (mutation twin).
+    * 2) MTLLoadActionClear with 0 draws is never elided. */
+   {
+      NmbQueue *q = mmd_queue_new(dev);
+      struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+      const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+      const double vp[6] = {0, 0, 64, 64, 0, 1};
+      for (int twin = 0; twin < 2; twin++) {
+         if (twin)
+            setenv("MM_NO_LOAD_HYGIENE", "1", 1);
+         else
+            unsetenv("MM_NO_LOAD_HYGIENE");
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         const unsigned s0 = f->nr_submits;
+         struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+         rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_LOAD, .store = STORE_DONT_CARE};
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+         CHECK(enc != NULL, "hygiene load+dontcare encoder");
+         CHECK(mmd_render_set_pipeline(enc, ctx.pp[0][COPY]) && mmd_render_set_viewport(enc, vp) &&
+               mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30) &&
+               mmd_encoder_set_texture(enc, STAGE_FRAGMENT, ctx.wallpaper, 0) &&
+               mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, ctx.linear, 0) &&
+               mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0), "hygiene opaque draw");
+         mmd_encoder_end(enc);
+         CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene load+dontcare commit");
+         char *text = NULL;
+         CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene decode");
+         const bool has_preframe = text && strstr(text, "Pre Frame 0: Intersect") != NULL;
+         if (!twin)
+            CHECK(!has_preframe, "load/store hygiene elides pre-frame load on unread dont-care store");
+         else
+            CHECK(has_preframe, "mutation twin: MM_NO_LOAD_HYGIENE=1 emits pre-frame load");
+         free(text);
+         mmd_command_buffer_release(cb);
+      }
+      unsetenv("MM_NO_LOAD_HYGIENE");
+      /* What must never be elided: a pre-frame load whose target a draw blends with (it reads the destination), and one
+       * whose target is stored after a draw that may cover only part of a tile (the rest is the loaded contents). */
+      for (int k = 0; k < 2; k++) {
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         const unsigned s0 = f->nr_submits;
+         struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+         rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_LOAD,
+                                                   .store = k == 0 ? STORE_DONT_CARE : STORE_STORE};
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+         CHECK(enc != NULL, "hygiene keep encoder %d", k);
+         CHECK(mmd_render_set_pipeline(enc, ctx.pp[0][k == 0 ? OVER : COPY]) && mmd_render_set_viewport(enc, vp) &&
+               mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30) &&
+               mmd_encoder_set_texture(enc, STAGE_FRAGMENT, ctx.wallpaper, 0) &&
+               mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, ctx.linear, 0) &&
+               mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0), "hygiene keep draw %d", k);
+         mmd_encoder_end(enc);
+         CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene keep commit %d", k);
+         char *text = NULL;
+         CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene keep decode %d", k);
+         CHECK(text && strstr(text, "Pre Frame 0: Intersect") != NULL,
+               k == 0 ? "a blended draw keeps the pre-frame load (load, don't-care store)"
+                      : "a stored target keeps the pre-frame load after an opaque draw (load, store)");
+         free(text);
+         mmd_command_buffer_release(cb);
+      }
+      /* Clear with 0 draws must still preserve clean tile write */
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      const unsigned s0 = f->nr_submits;
+      struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+      rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_CLEAR, .store = STORE_STORE};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+      CHECK(enc != NULL, "hygiene clear encoder");
+      mmd_encoder_end(enc);
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene clear commit");
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene clear decode");
+      CHECK(text && strstr(text, "Clean Tile Write Enable: true") != NULL, "clear with 0 draws keeps clean tile write");
+      free(text);
+      mmd_command_buffer_release(cb);
+      mmd_queue_release(q);
+   }
    for (unsigned a = 0; a < 2; a++)
       for (unsigned k = 0; k < 4; k++)
          if (ctx.pp[a][k])
