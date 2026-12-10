@@ -483,6 +483,164 @@ out:
 }
 
 
+/* ---- GPU fault hunt (10 December): many passes whose job chains cross slabs, slabs recycled and given back ------- */
+
+/* A small LCG: the same sequence of draw counts on every run of the same seed. */
+static uint32_t
+stress_rand(uint32_t *state)
+{
+   *state = *state * 1664525u + 1013904223u;
+   return *state >> 8;
+}
+
+/* `mmtest stress W H PASSES [MAXDRAWS [IDLE_US [TRIM_EVERY [SEED]]]]`: PASSES one-pass command buffers, each the same
+ * textured triangle drawn 1..MAXDRAWS times (so its vertex/tiler chain ends in a different slab, at a different job, every
+ * pass). The main thread encodes and commits; the queue's submit thread submits, as for an app. After each commit the
+ * encoding thread sleeps IDLE_US before it waits: a processor that wrote the pass's last jobs (often the first job of a
+ * fresh slab) and then goes idle. Every TRIM_EVERY passes the pass cache is given back to the kernel (as the idle trim
+ * does after an app closes), so the next passes take fresh buffers, often at GPU addresses just freed. Each pass's
+ * picture is checked against the CPU's. MM_NO_PASS_DSB=1 leaves out the encoder's barrier (the fix) for an A/B run. */
+static int
+cmd_stress(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, unsigned passes, unsigned max_draws, unsigned idle_us,
+           unsigned trim_every, uint32_t seed, bool fake)
+{
+   static const double clear[4] = {0.25, 0.5, 0.75, 1};
+   int rc = 1;
+   struct target t;
+   uint32_t *tex_px = malloc(64 * 64 * 4), *want = NULL;
+   NmbBuffer *vbo = NULL;
+   NmbTexture *tex = NULL;
+   NmbSampler *smp = NULL;
+   NmbLibrary *lib = NULL, *lib2 = NULL;
+   NmbFunction *vs = NULL, *fs = NULL;
+   NmbRenderPipeline *rp = NULL;
+
+   if (!tex_px || !target_new(dev, w, h, &t)) {
+      fprintf(stderr, "mali-metal: target: %s\n", mmd_last_error());
+      free(tex_px);
+      return 1;
+   }
+   const float v[] = {-1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1};
+   vbo = mmd_buffer_new(dev, sizeof(v), 0, v);
+   for (unsigned i = 0; i < 64 * 64; i++)
+      tex_px[i] = pattern(i);
+   struct NmbTextureDescriptor tt = {.type = 2, .format = FMT_RGBA8, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   tex = mmd_texture_new(dev, &tt);
+   const uint64_t region[6] = {0, 0, 0, 64, 64, 1};
+   struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 0, .normalized = 1, .lod_max = 1000};
+   smp = mmd_sampler_new(dev, &sd);
+   lib = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   lib2 = mmd_library_new(dev, mm_tri_fs_bc, mm_tri_fs_bc_size, true);
+   vs = lib ? mmd_function_new(lib, "mm_tri_vs") : NULL;
+   fs = lib2 ? mmd_function_new(lib2, "mm_tri_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   if (rpd && vs && fs) {
+      rpd->vertex = vs;
+      rpd->fragment = fs;
+      rpd->colors[0] = (struct NmbColorAttachment){.format = FMT_BGRA8, .write_mask = 0xf};
+      rpd->vertex_inputs = 1;
+      rpd->attributes[0] = (struct NmbVertexAttribute){FLOAT2, 0, 0};
+      rpd->attributes[1] = (struct NmbVertexAttribute){FLOAT2, 8, 0};
+      rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+      rp = mmd_render_pipeline_new(dev, rpd);
+   }
+   free(rpd);
+   want = malloc((size_t)t.pitch * h);
+   if (!vbo || !tex || !mmd_texture_replace(tex, region, 0, 0, tex_px, 256, 0, 64 * 64 * 4) || !smp || !rp || !want) {
+      fprintf(stderr, "mali-metal: setup: %s\n", mmd_last_error());
+      goto out;
+   }
+   reference(want, w, h, t.pitch / 4, clear_word(clear));
+   target_describe(&t);
+   const char *nodsb = getenv("MM_NO_PASS_DSB");
+   printf("mali-metal: stress: %u passes of 1..%u draws at %ux%u, encoder idle %u us after each commit, trim every %u "
+          "passes, seed %u, encoder barrier %s\n", passes, max_draws, w, h, idle_us, trim_every, seed,
+          nodsb && nodsb[0] && nodsb[0] != '0' ? "OFF (MM_NO_PASS_DSB)" : "on");
+   fflush(stdout);
+
+   uint32_t rnd = seed ? seed : 1;
+   unsigned failed = 0, wrong = 0, trims = 0, said = 0;
+   uint64_t draws = 0;
+   const double vp[6] = {0, 0, w, h, 0, 1};
+   struct timespec start, end;
+   clock_gettime(CLOCK_MONOTONIC, &start);
+   for (unsigned p = 0; p < passes; p++) {
+      const unsigned n = 1 + stress_rand(&rnd) % (max_draws ? max_draws : 1);
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = w, .height = h};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
+      memcpy(pass.colors[0].clear, clear, sizeof(clear));
+      NmbEncoder *enc = cb ? mmd_render_encoder_new(cb, &pass) : NULL;
+      bool ok = enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
+                mmd_encoder_set_texture(enc, 2, tex, 0) && mmd_encoder_set_sampler(enc, 2, smp, 0) &&
+                mmd_render_set_viewport(enc, vp);
+      for (unsigned d = 0; ok && d < n; d++)
+         ok = mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0);
+      ok = ok && mmd_encoder_end(enc);
+      if (!ok) {
+         fprintf(stderr, "mali-metal: stress: pass %u: encoding: %s\n", p, mmd_last_error());
+         mmd_command_buffer_release(cb);
+         goto out;
+      }
+      draws += n;
+      const bool committed = mmd_command_buffer_commit(cb);
+      if (idle_us) {
+         const struct timespec idle = {.tv_sec = idle_us / 1000000, .tv_nsec = (long)(idle_us % 1000000) * 1000};
+         nanosleep(&idle, NULL);
+      }
+      int st = -1;
+      if (!committed || mmd_command_buffer_wait(cb, 5000) != 0 || (st = (int)mmd_command_buffer_status(cb)) != 4) {
+         char err[256] = "";
+         mmd_command_buffer_error(cb, err, sizeof(err));
+         failed++;
+         printf("mali-metal: stress: pass %u (%u draws) FAILED (status %d): %s\n", p, n, st, err);
+      } else if (!fake) {
+         if (!target_read(&t))
+            fprintf(stderr, "mali-metal: getBytes: %s\n", mmd_last_error());
+         const unsigned differ = count_differ(want, t.mem, w, h, t.pitch / 4);
+         if (differ) {
+            wrong++;
+            if (said++ < 20)
+               printf("mali-metal: stress: pass %u (%u draws): %u pixels differ\n", p, n, differ);
+         }
+      }
+      mmd_command_buffer_release(cb);
+      if (trim_every && (p + 1) % trim_every == 0) {
+         mm_objects_trim(dev, "mmtest stress");
+         trims++;
+      }
+      if ((p + 1) % 500 == 0) {
+         printf("mali-metal: stress: %u passes, %u failed, %u wrong\n", p + 1, failed, wrong);
+         fflush(stdout);
+      }
+   }
+   clock_gettime(CLOCK_MONOTONIC, &end);
+   struct mm_bo_cache_stats pc = {0};
+   mm_device_bo_cache_stats(mm_objects_mm_device(dev), &pc);
+   uint64_t before = 0, queued = 0;
+   mm_objects_pass_changes(&before, &queued);
+   printf("mali-metal: stress: %u passes (%llu draws) in %.1f s: %u failed, %u with wrong pixels; %u trims; pass buffers "
+          "made %llu, reused %llu; pass memory changed: before the submit %llu, while queued %llu\n", passes,
+          (unsigned long long)draws, (double)(end.tv_sec - start.tv_sec) + (double)(end.tv_nsec - start.tv_nsec) / 1e9,
+          failed, wrong, trims, (unsigned long long)pc.creates, (unsigned long long)pc.reuses,
+          (unsigned long long)before, (unsigned long long)queued);
+   drm_report(dev, fake);
+   rc = failed != 0 || wrong != 0 || queued != 0 || before != 0;
+out:
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+   mmd_library_release(lib2);
+   mmd_sampler_release(smp);
+   mmd_texture_release(tex);
+   mmd_buffer_release(vbo);
+   target_free(&t);
+   free(want);
+   free(tex_px);
+   return rc;
+}
+
 /* ---- N3: M2's features on the GPU, each against the CPU's answer --------------------------------------------------- */
 
 enum { FMT_RGBA16F = 115, FMT_R32F = 55, LOAD_LOAD = 1, LOAD_DONT_CARE = 0, STORE_DONT_CARE = 0 };
@@ -780,6 +938,8 @@ usage(void)
                    "              triangle W H [out.bgra]\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] features W H\n"
                    "       mmtest --reference triangle W H out.bgra\n"
+                   "       mmtest [--backend panfrost|fake] [--target buffer|texture] stress W H PASSES [MAXDRAWS [IDLE_US\n"
+                   "              [TRIM_EVERY [SEED]]]] (defaults 300 2000 8 1)\n"
                    "  --verbose: every submit's and wait's return value, each job's status, the render target's address\n"
                    "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n"
                    "  --hole: --m2's draw with a vertex function that reads attributes 0 and 2 (N10's hung job)\n");
@@ -861,6 +1021,12 @@ main(int argc, char **argv)
       rc = cmd_clear(dev, q, w, h, c, left == 7 ? argv[i + 6] : NULL, fake);
    } else if (strcmp(cmd, "triangle") == 0 && (left == 2 || left == 3) && dims(argv[i], argv[i + 1], &w, &h)) {
       rc = cmd_triangle(dev, q, w, h, left == 3 ? argv[i + 2] : NULL, fake);
+   } else if (strcmp(cmd, "stress") == 0 && left >= 3 && left <= 7 && dims(argv[i], argv[i + 1], &w, &h)) {
+      rc = cmd_stress(dev, q, w, h, (unsigned)strtoul(argv[i + 2], NULL, 0),
+                      left > 3 ? (unsigned)strtoul(argv[i + 3], NULL, 0) : 300,
+                      left > 4 ? (unsigned)strtoul(argv[i + 4], NULL, 0) : 2000,
+                      left > 5 ? (unsigned)strtoul(argv[i + 5], NULL, 0) : 8,
+                      left > 6 ? (uint32_t)strtoul(argv[i + 6], NULL, 0) : 1, fake);
    } else if (strcmp(cmd, "features") == 0 && left == 2 && dims(argv[i], argv[i + 1], &w, &h)) {
       rc = cmd_features(dev, q, w, h, fake);
    } else {
