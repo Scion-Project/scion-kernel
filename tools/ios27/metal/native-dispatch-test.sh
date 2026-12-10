@@ -221,6 +221,23 @@ marker "... and counted" ' 1 command buffers had completed'
 rm -f "$MARK"; run "$LOADER" cb100
 check "a clean exit after 100 command buffers" "$out" '^DEVICE mali-metal native=1'
 [ ! -e "$MARK" ] || { echo "FAIL: a clean exit kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
+# the proof: a launch with enough completed command buffers and time is not armed again, so a kill (a reboot, a
+# kickstart: what ends a daemon such as backboardd) does not send its next launch to the bridge
+rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 run "$LOADER" cb12 kill
+check "proven at 5 command buffers" "$out" 'this launch is proven \(5 command buffers completed in 0 s\)' \
+	'until this launch is proven \(5 command buffers and 0 s\)'
+[ ! -e "$MARK" ] || { echo "FAIL: a proven launch that was killed kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
+run "$LOADER"; check "after a proven launch was killed: mali-metal again" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
+rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=3600 run "$LOADER" cb12 kill
+check "not proven before its time" "$out" '!this launch is proven \([0-9]+ command buffers completed'
+marker "... so a kill leaves the armed marker" '10 command buffers had completed'
+rm -f "$MARK"; run "$LOADER" cb12 kill
+check "the default proof (600 command buffers, 15 s) is not reached by 12" "$out" '!this launch is proven \([0-9]+ command buffers completed' \
+	'until this launch is proven \(600 command buffers and 15 s\)'
+marker "... and the kill leaves the marker" '10 command buffers had completed'
+rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 FAKE_CB_STATUS=5 run "$LOADER" cb2
+marker "a failed command buffer marks (nothing completed, so nothing proven)" '^nmb_command_buffer_commit: .*GPU fault 0x58'
+rm -f "$MARK"
 FAKE_CB_STATUS=5 MTL2_NATIVE_FAILED_EXIT=0 run "$LOADER" cb2
 check "a command buffer that failed on the GPU, MTL2_NATIVE_FAILED_EXIT=0: logged once, the process stays" "$out" \
 	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58' \
