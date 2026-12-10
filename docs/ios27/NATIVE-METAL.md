@@ -26,11 +26,13 @@ To run more processes natively: `MTL2_NATIVE_PROCESSES="backboardd SpringBoard"`
 root uses the OpenGL ES compositor (`ENABLE_METAL_CA=0`) or the bundle has no `libmali_metal.dylib` (it says so loudly).
 `check-root.sh` checks the dylib and the marker directory whenever `mtl2-native` names a process.
 
-The safety net is unchanged (§7, "Fallback"): the launch guard's marker is armed before mali-metal loads, and a refusal, a
-GPU-failed command buffer, a crash, a hang the watchdog ends or **a reboot** leaves it, so the next launch of that process is
-metal2vulkan's. backboardd never exits cleanly, so as things are a root is native until backboardd's first end (a respring,
-a fault, a reboot), then on the bridge until `/private/var/local/mtl2-native-refused/backboardd` is deleted. Whether a boot
-should clear a marker that only says "armed" (an unclean end, not a refusal) is an open decision; nothing does today.
+The safety net (§7, "Fallback"): the launch guard's marker is armed before mali-metal loads. A refusal or a GPU-failed
+command buffer always leaves it. A crash, a kill, a hang the watchdog ends or a reboot leaves it **until the launch is
+proven**: 600 command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`
+in `mtl2-env`). The proven launch removes its marker and does not arm it again, so an ordinary reboot, a respring or a
+`launchctl kickstart -k` of a backboardd that drew its first frames does not send the next boot to the bridge (backboardd
+never exits cleanly; before the proof, 10 December, every reboot did). A launch that dies early is still marked, so a
+crash at start costs one restart, never a boot loop.
 
 **The native shader cache.** It is compiled from Apple's shader library, so it is never in git. Make it on the Mac mini (the
 phone's dylib is built with its clang, §8) from a phone's pipeline journal (`SWEET_MTL2_LOG_PIPELINES=1` in `mtl2-env`) and
@@ -281,14 +283,16 @@ What it does change:
     open goes to the bridge at once and writes the marker too. A command buffer that fails on the GPU (status 5, seen when the
     frontend releases it) is treated the same way.
   - **A crash leaves the marker too.** It is written ("armed") before mali-metal is loaded, saying this launch has not ended
-    cleanly, and is kept up to date with the number of command buffers that completed (at 1, 10, 100, ...). Only a clean exit
-    (`exit()` or a return from `main`) with no refusal and no failed command buffer removes it. A crash, a kill, a hang the
-    watchdog ends, a kernel panic or a reboot leaves it, and the next launch is the bridge's. When the marker cannot be written,
-    the process does not try mali-metal at all. So a missing feature or a crash costs one restart of one process, never a boot loop.
-    backboardd never exits cleanly, so after any end of a native backboardd (a reboot included) the next one is on the bridge
-    until the marker is deleted: deliberate, while the native path is on trial.
+    cleanly, and is kept up to date with the number of command buffers that completed (at 1, 10, 100, ...). A clean exit
+    (`exit()` or a return from `main`) with no refusal and no failed command buffer removes it, and so does the proof: 600
+    command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`), after
+    which the launch is not armed again. Before the proof a crash, a kill, a hang the watchdog ends, a kernel panic or a
+    reboot leaves it, and the next launch is the bridge's; after it only a refusal or a failed command buffer marks. When the
+    marker cannot be written, the process does not try mali-metal at all. So a missing feature or a crash at start costs one
+    restart of one process, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every
+    reboot sent its next launch to the bridge.
   - `tools/ios27/metal/native-dispatch-test.sh` (a step of check.yml) runs these cases against stand-in libraries: a refusal, a
-    refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker.
+    refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker, the proof.
   - Every call the native back end does not implement returns the bridge's failure value with that reason, as M0's skeleton does.
 
 ## 8. What the M0 code is (this pull request)
