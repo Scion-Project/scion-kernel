@@ -210,6 +210,86 @@ mm_readable_bytes(const void *cpu, uint64_t size)
    return total;
 }
 
+static uint64_t
+mm_fnv1a(uint64_t h, const void *data, size_t len)
+{
+   const uint8_t *p = data;
+   for (size_t i = 0; i < len; i++) {
+      h ^= p[i];
+      h *= 1099511628211ull;
+   }
+   return h;
+}
+
+uint64_t
+mm_mapping_tag(const void *cpu, uint64_t size)
+{
+   if (!cpu || !size)
+      return 0;
+   const uintptr_t a = (uintptr_t)cpu;
+   const uintptr_t end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size;
+   uint64_t h = 14695981039346656037ull;
+#if defined(__APPLE__)
+   for (uintptr_t at = a; at < end;) {
+      vm_address_t r = (vm_address_t)at;
+      vm_size_t rs = 0;
+      vm_region_basic_info_data_64_t basic;
+      mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+      mach_port_t obj = MACH_PORT_NULL;
+      if (vm_region_64(mach_task_self(), &r, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&basic, &cnt, &obj) !=
+          KERN_SUCCESS)
+         return 0;
+      if (obj != MACH_PORT_NULL)
+         mach_port_deallocate(mach_task_self(), obj);
+      if ((uintptr_t)r > at || !rs || !(basic.protection & VM_PROT_READ))
+         return 0;
+      vm_address_t er = r;
+      vm_size_t ers = 0;
+      vm_region_extended_info_data_t ext = {0};
+      mach_msg_type_number_t ecnt = VM_REGION_EXTENDED_INFO_COUNT;
+      mach_port_t eobj = MACH_PORT_NULL;
+      if (vm_region_64(mach_task_self(), &er, &ers, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&ext, &ecnt, &eobj) ==
+          KERN_SUCCESS) {
+         if (eobj != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), eobj);
+      }
+      const uint64_t rec[5] = {
+         (uint64_t)r, (uint64_t)basic.offset, (uint64_t)basic.protection, (uint64_t)ext.object_id,
+         (uint64_t)ext.user_tag | ((uint64_t)ext.share_mode << 16),
+      };
+      h = mm_fnv1a(h, rec, sizeof(rec));
+      const uintptr_t re = (uintptr_t)r + rs;
+      at = re > at && re < end ? re : end;
+   }
+#elif defined(__linux__)
+   FILE *m = fopen("/proc/self/maps", "r");
+   if (!m)
+      return 1;
+   char line[512];
+   uintptr_t at = a;
+   while (at < end && fgets(line, sizeof(line), m)) {
+      unsigned long lo = 0, hi = 0, off = 0, ino = 0;
+      char perms[8] = "", dev[32] = "";
+      if (sscanf(line, "%lx-%lx %7s %lx %31s %lu", &lo, &hi, perms, &off, dev, &ino) < 5 || hi <= at)
+         continue;
+      if (lo > at || perms[0] != 'r') {
+         fclose(m);
+         return 0;
+      }
+      h = mm_fnv1a(h, &lo, sizeof(lo));
+      h = mm_fnv1a(h, &off, sizeof(off));
+      h = mm_fnv1a(h, &ino, sizeof(ino));
+      h = mm_fnv1a(h, dev, strlen(dev));
+      h = mm_fnv1a(h, perms, 3);
+      at = hi < end ? hi : end;
+   }
+   fclose(m);
+   if (at < end)
+      return 0;
+#endif
+   return h ? h : 1;
+}
+
 uint64_t
 mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped)
 {

@@ -1004,6 +1004,95 @@ test_chained_passes(void)
    K.mem = NULL;
 }
 
+/* Item 2: import cache keyed by address+length with VM mapping check (no duplicate IMPORT_HOST for live imports);
+ * twin A: owner unmap+remap at the exact same VA invalidates the cached association and triggers a fresh import;
+ * twin B: tail unmap is refused before IMPORT_HOST; perf log reports exact per-frame kernel calls and sync bytes. */
+static void
+test_import_cache(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   struct mm_gpu *g = dev ? mm_objects_gpu(dev) : NULL;
+   CHECK(dev && g, "import cache device: %s", mmd_last_error());
+   if (!dev || !g)
+      return;
+
+   const size_t P = 16384;
+   char pA[] = "/tmp/mm-impA-XXXXXX", pB[] = "/tmp/mm-impB-XXXXXX";
+   const int fdA = mkstemp(pA), fdB = mkstemp(pB);
+   CHECK(fdA >= 0 && fdB >= 0 && ftruncate(fdA, 4 * P) == 0 && ftruncate(fdB, 4 * P) == 0, "backing files");
+   unlink(pA);
+   unlink(pB);
+   void *va = mmap(NULL, 4 * P, PROT_READ | PROT_WRITE, MAP_SHARED, fdA, 0);
+   CHECK(va != MAP_FAILED, "mapped A");
+
+   struct mm_drm_stats st0, st1;
+   const unsigned base_bos = k_live_bos();
+   mm_drm_gpu_stats(g, &st0);
+   struct mm_bo b1 = {0}, b2 = {0}, b3 = {0};
+   CHECK(g->ops->bo_import(g->impl, va, 3 * P, "a1", &b1) && g->ops->bo_import(g->impl, va, 3 * P, "a2", &b2),
+         "two live imports of the same mapping");
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(b1.gpu == b2.gpu && K.imports == 1 && st1.imports - st0.imports == 1 && st1.import_hits - st0.import_hits == 1 &&
+            k_live_bos() == base_bos + 1,
+         "cache hit: 1 IMPORT_HOST, 1 hit, same GPU VA (%u live BO)", k_live_bos());
+
+   /* Dropping the first reference must keep the kernel BO alive while the second owner holds it. */
+   g->ops->bo_free(g->impl, &b1);
+   CHECK(k_live_bos() == base_bos + 1, "one reference dropped: BO stays live for second owner (%u live)", k_live_bos());
+
+   /* Mutation twin A: remap fdB at the exact same VA and length -> different VM mapping tag must miss cache! */
+   void *va2 = mmap(va, 3 * P, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdB, 0);
+   CHECK(va2 == va, "remapped B at exact same VA");
+   mm_drm_gpu_stats(g, &st0);
+   CHECK(g->ops->bo_import(g->impl, va, 3 * P, "b3", &b3), "re-import after remap: %s", mmd_last_error());
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(K.imports == 2 && st1.imports - st0.imports == 1 && st1.import_hits == st0.import_hits && b3.gpu != b2.gpu,
+         "remap twin: VA remap invalidated cached import (imports=%u, hits_delta=%llu)", K.imports,
+         (unsigned long long)(st1.import_hits - st0.import_hits));
+
+   /* Mutation twin B: unmap tail -> must refuse before calling IMPORT_HOST. */
+   CHECK(munmap((char *)va + P, 2 * P) == 0, "unmap tail");
+   struct mm_bo bad = {0};
+   const unsigned imp_before = K.imports;
+   CHECK(!g->ops->bo_import(g->impl, va, 3 * P, "unmapped", &bad) && K.imports == imp_before,
+         "unmap twin: tail unmap refused before kernel (%s)", mm_last_error());
+
+   g->ops->bo_free(g->impl, &b2);
+   CHECK(k_live_bos() == base_bos + 1, "old mapping BO closed when its last owner freed it (%u live)", k_live_bos());
+   g->ops->bo_free(g->impl, &b3);
+   CHECK(k_live_bos() == base_bos, "new mapping BO closed (%u live)", k_live_bos());
+
+   /* 10 s perf summary line format check through mm_log hook. */
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor rp = {.width = 32, .height = 32};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   CHECK(mmd_encoder_end(mmd_render_encoder_new(cb, &rp)) && mmd_command_buffer_commit(cb) &&
+            mmd_command_buffer_wait(cb, 1000) == 0,
+         "perf frame completed");
+   mmd_command_buffer_release(cb);
+   mm_set_log_hook(k_log);
+   k_log_reset();
+   mm_objects_perf_report(dev);
+   mm_set_log_hook(NULL);
+   CHECK(strstr(L.text, "mali-metal: perf (") && strstr(L.text, "frames): create ") && strstr(L.text, "import ") &&
+            strstr(L.text, "sync "),
+         "perf summary line emitted: %.160s", L.text);
+
+   mmd_texture_release(target);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   munmap(va, 4 * P);
+   close(fdA);
+   close(fdB);
+   CHECK(k_live_bos() == 0 && K.bad == 0, "import cache test closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1014,6 +1103,7 @@ mm_test_drm(void)
    test_unfinished_jobs();
    test_hang_report();
    test_chained_passes();
+   test_import_cache();
    test_switches();
    test_log_copy();
 }
