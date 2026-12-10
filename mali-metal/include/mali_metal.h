@@ -503,6 +503,9 @@ struct mm_xr_stats {
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
                            struct mm_xr_stats *stats);
+/* The ranges the CPU's cache maintenance of such a texture covers around a conversion (N12): its colour plane's rows,
+ * and a two-plane RGB10A8_2P_XR10 texture's alpha plane's rows; 0 for any other texture. */
+unsigned mm_objects_texture_xr_ranges(struct NmbTexture *, struct mm_range out[2]);
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);

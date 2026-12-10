@@ -62,8 +62,18 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
    NmbTexture *target = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
    CHECK(target, "target over an IOSurface: %s", mmd_last_error());
    const struct NmbSurfacePlane yuv = {.bytes_per_row = 256, .planar = true, .has_ycbcr = true, .pixel_format = 0x34323076};
-   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &yuv) && strstr(mmd_last_error(), "not supported: plane 0 of a planar"),
-         "a YCbCr plane refused by name: %s", mmd_last_error());
+   /* N12: a plane of a planar surface as a one-plane format (Core Animation's R8 luma) builds over the plane's bytes;
+    * the plane as a two-plane YCbCr format (one texture of both planes) is refused by name */
+   struct NmbTextureDescriptor luma = td;
+   luma.format = 10; /* R8Unorm */
+   NmbTexture *lt = sbuf ? mmd_texture_new_iosurface(sbuf, &luma, &yuv) : NULL;
+   CHECK(lt, "an R8 texture over plane 0 of a '420v' surface: %s", mmd_last_error());
+   mmd_texture_release(lt);
+   struct NmbTextureDescriptor ycc = luma;
+   ycc.format = 500; /* YCBCR8_420_2P */
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &ycc, &yuv) && strstr(mmd_last_error(), "two-plane YCbCr"),
+         "a two-plane YCbCr texture over the planes refused by name: %s", mmd_last_error());
+   CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &yuv), "twin: BGRA8 over the 256-byte rows of the plane refused");
    const struct NmbSurfacePlane narrow = {.bytes_per_row = 512};
    CHECK(sbuf && !mmd_texture_new_iosurface(sbuf, &td, &narrow), "rows narrower than the texture refused");
    const struct NmbSurfacePlane past = {.offset = 4096, .bytes_per_row = 1024};
