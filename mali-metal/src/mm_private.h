@@ -93,6 +93,7 @@ struct mm_device {
    struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */
    char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
    unsigned cache_hits, cache_stores, air_compiles;
+   unsigned cache_upgrades; /* P7: entries compiled again for their constant buffers' extents (mm_ubo_ext) */
    /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,
     * passes encoded on others): under tables_lock. Each grows as needed. */
    struct mm_draw_stats draw_stats; /* P5: every ended pass's (mm_device_draw_stats), added atomically */

@@ -19,6 +19,7 @@
 #if !defined(__APPLE__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
+#include <dirent.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -35,6 +36,7 @@
 #include <ucontext.h>
 #endif
 
+#include "mm_private.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
@@ -406,6 +408,151 @@ p5_report(const char *what, const struct p5_frame *fr, bool watched)
 }
 
 
+/* ---- P7: the phone's unbounded copies --------------------------------------------------------------------------- */
+
+/* P5 on phone 1 (spindump, 10 Dec), the Home Screen idle: "constant copies 10.0 (576.00 KiB, 576.00 KiB out of
+ * buffers, 9.0 unbounded)" a frame, 56 KiB of pass memory a draw, and the memcpy 82-94 % of the render thread. Core
+ * Animation reaches its uniforms through pointers (`constant T *`), which have no air.buffer_size, so P5 copied the
+ * rest of the buffer, 64 KiB, for each. That shape here: mm_ptint_vs and mm_ptint_fs, each reading one element of a
+ * pointer argument (bytes 8-15 and 32-47), both blocks bound off 16 bytes in the megabyte ring. Every draw must copy
+ * exactly what the two loads reach (16 + 48 bytes, from each binding's offset), nothing unbounded, and write at most
+ * 2 KiB of pass memory; the twin (mm_ubo_mutation 2: the loads' extents not used) copies 64 KiB a binding again. */
+static void
+p7_pointer_uniforms(struct p5_ctx *c)
+{
+   NmbLibrary *vl = mmd_library_new(c->dev, mm_ptint_vs_bc, mm_ptint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(c->dev, mm_ptint_fs_bc, mm_ptint_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_ptint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_ptint_fs") : NULL;
+   CHECK(vs && fs, "P7: mm_ptint_vs and mm_ptint_fs: %s", mmd_last_error());
+   NmbRenderPipeline *keep = c->rp;
+   for (unsigned twin = 0; vs && fs && twin < 2; twin++) {
+      mm_ubo_mutation = twin ? 2 : 0;
+      c->rp = p5_pipeline(c->dev, vs, fs);
+      CHECK(c->rp, "P7%s: the pipeline: %s", twin ? " twin" : "", mmd_last_error());
+      if (!c->rp)
+         continue;
+      struct p5_frame fr;
+      p5_flick_pass(c, false, &fr);
+      p5_report(twin ? "P7 twin, uniforms through pointers, extents unused" : "P7, uniforms through pointers", &fr,
+                false);
+      const double n = fr.draws ? fr.draws : 1;
+      if (!twin) {
+         CHECK(fr.draws == P5_DRAWS && fr.decoded, "P7: %u of %u draws, decoded clean", fr.draws, P5_DRAWS);
+         CHECK(fr.st.ubo_copies == 2ull * fr.draws && fr.st.buffer_read_bytes == (16ull + 48) * fr.draws &&
+                  !fr.st.ubo_unbounded,
+               "P7: each draw copies what its loads reach through the two pointers, 16 + 48 bytes (copies %llu, %llu "
+               "bytes, %llu unbounded)", (unsigned long long)fr.st.ubo_copies,
+               (unsigned long long)fr.st.buffer_read_bytes, (unsigned long long)fr.st.ubo_unbounded);
+         CHECK(fr.st.pass_bytes / n <= 2048, "P7: a draw writes at most 2 KiB of pass memory (%.0f B)",
+               fr.st.pass_bytes / n);
+      } else {
+         CHECK(fr.st.ubo_unbounded == 2ull * fr.draws && fr.st.buffer_read_bytes / n >= 2 * 64.0 * 1024 &&
+                  fr.st.pass_bytes / n > 2048,
+               "P7 twin: the pointers unbounded again, 64 KiB a binding (%llu unbounded, %.0f B/draw out of "
+               "buffers, %.0f B/draw of pass memory)", (unsigned long long)fr.st.ubo_unbounded,
+               fr.st.buffer_read_bytes / n, fr.st.pass_bytes / n);
+      }
+      mmd_render_pipeline_release(c->rp);
+   }
+   mm_ubo_mutation = 0;
+   c->rp = keep;
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+}
+
+struct p7_cached {
+   bool ok;
+   uint64_t hits, compiles, writes;
+   uint32_t vs_read, fs_read; /* the vertex function's bound of buffer 1, the fragment function's of buffer 0 */
+};
+
+/* mm_ptint_vs and mm_ptint_fs as one pipeline on a device whose shader cache is DIR */
+static struct p7_cached
+p7_cache_pipeline(const char *dir)
+{
+   struct p7_cached r = {0};
+   NmbDevice *dev = mmd_device_open("fake", dir);
+   NmbLibrary *vl = dev ? mmd_library_new(dev, mm_ptint_vs_bc, mm_ptint_vs_bc_size, true) : NULL;
+   NmbLibrary *fl = dev ? mmd_library_new(dev, mm_ptint_fs_bc, mm_ptint_fs_bc_size, true) : NULL;
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_ptint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_ptint_fs") : NULL;
+   NmbRenderPipeline *rp = vs && fs ? p5_pipeline(dev, vs, fs) : NULL;
+   struct NmbShaderCacheStats st = {0};
+   const struct mm_pipeline *p = rp ? mm_objects_pipeline(rp) : NULL;
+   if (p && mmd_device_shader_cache_stats(dev, &st)) {
+      r.ok = true;
+      r.hits = st.hits;
+      r.compiles = st.misses;
+      r.writes = st.writes;
+      r.vs_read = p->vs.ubo_read[1];
+      r.fs_read = p->fs.ubo_read[0];
+   }
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+   return r;
+}
+
+static void
+p7_rm(const char *dir)
+{
+   char sub[600], path[900];
+   snprintf(sub, sizeof(sub), "%s/mali-metal", dir);
+   DIR *d = opendir(sub);
+   for (struct dirent *e; d && (e = readdir(d));) {
+      if (e->d_name[0] == '.')
+         continue;
+      snprintf(path, sizeof(path), "%s/%s", sub, e->d_name);
+      unlink(path);
+   }
+   if (d)
+      closedir(d);
+   rmdir(sub);
+   rmdir(dir);
+}
+
+/* P7: the phones' caches hold every Core Animation pipeline already (P2-P6, MM_CACHE_VERSION 8, all found), made
+ * before the extents. Such an entry, of a function reading through a pointer, is compiled once more and stored with
+ * them; from then on it is found and bounded. Made here by the twin (mutation 2 stores no extents): the next device
+ * compiles both functions again (nothing found) and bounds them, the one after finds both and bounds them. The
+ * entries of functions whose constant buffers have their own sizes are left as they are (test_n5's golden entries,
+ * made before P7, are still found as they are). */
+static void
+p7_cache(void)
+{
+   char dir[] = "/tmp/mm-p7-cache-XXXXXX";
+   if (!mkdtemp(dir)) {
+      CHECK(false, "P7: a cache directory");
+      return;
+   }
+   mm_ubo_mutation = 2;
+   const struct p7_cached old = p7_cache_pipeline(dir);
+   mm_ubo_mutation = 0;
+   const struct p7_cached up = p7_cache_pipeline(dir), again = p7_cache_pipeline(dir);
+   printf("mali-metal: P7 cache: before the extents %llu compiled, bounds %u/%u; then %llu found, %llu compiled, "
+          "bounds %u/%u; then %llu found, %llu compiled, bounds %u/%u\n",
+          (unsigned long long)old.compiles, old.vs_read, old.fs_read, (unsigned long long)up.hits,
+          (unsigned long long)up.compiles, up.vs_read, up.fs_read, (unsigned long long)again.hits,
+          (unsigned long long)again.compiles, again.vs_read, again.fs_read);
+   CHECK(old.ok && old.compiles == 2 && old.writes == 2 && !old.vs_read && !old.fs_read,
+         "P7 twin: entries without the extents, the pointers unbounded (%llu compiled, bounds %u/%u)",
+         (unsigned long long)old.compiles, old.vs_read, old.fs_read);
+   CHECK(up.ok && up.hits == 0 && up.compiles == 2 && up.writes == 2 && up.vs_read == 16 && up.fs_read == 48,
+         "P7: an entry without the extents compiled again, once, and stored with them (%llu found, %llu compiled, "
+         "%llu written, bounds %u/%u)", (unsigned long long)up.hits, (unsigned long long)up.compiles,
+         (unsigned long long)up.writes, up.vs_read, up.fs_read);
+   CHECK(again.ok && again.hits == 2 && again.compiles == 0 && again.vs_read == 16 && again.fs_read == 48,
+         "P7: then found, bounded from the cache (%llu found, %llu compiled, bounds %u/%u)",
+         (unsigned long long)again.hits, (unsigned long long)again.compiles, again.vs_read, again.fs_read);
+   p7_rm(dir);
+}
+
 /* ---- P6: what a frame syncs ------------------------------------------------------------------------------------ */
 
 /* P4's "sync why" (phone 2, 10 Dec): the Home Screen's frames, idle or in a flick, clean 4.7-7.3 MiB of plain
@@ -698,6 +845,8 @@ mm_test_p5(void)
    }
    mm_ubo_mutation = 0;
    c.rp = keep;
+   p7_pointer_uniforms(&c);
+   p7_cache();
    p6_test(&c, gpu);
 #if !P5_TSAN
    sigaction(SIGSEGV, &old_segv, NULL);

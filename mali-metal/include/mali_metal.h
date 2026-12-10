@@ -463,14 +463,32 @@ struct mm_draw_stats {
 };
 void mm_pass_draw_stats(const struct mm_pass *, struct mm_draw_stats *);
 void mm_device_draw_stats(struct mm_device *, struct mm_draw_stats *);
-/* Test only: the mutation twin of P5's bounded constant copies (every constant buffer's air.buffer_size forgotten:
- * the copy is the rest of the buffer again); 0 in every build that ships */
+/* Test only: the mutation twins of P5's bounded constant copies. 1: every constant buffer's air.buffer_size
+ * forgotten (the copy is the rest of the buffer again); 2 (P7): the extents of the NIR's loads neither made, stored,
+ * read nor brought into an older cache entry (a constant buffer read through a pointer copied whole again). 0 in
+ * every build that ships */
 extern unsigned mm_ubo_mutation;
 /* P6's twins: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset); 2, its
  * vertex buffers not named at all (the GPU's reads uncovered) */
 extern unsigned mm_sync_mutation;
 /* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
 extern unsigned mm_zero_mutation;
+/* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
+ * 2: in cached memory but neither cleaned after a load nor invalidated after a pass that writes it. */
+extern unsigned mm_shadow_mutation;
+/* Test only: P7's GPU blits twin -- 1: every blit stays on the CPU (copies and mipmaps included), as before P7. */
+extern unsigned mm_gpu_blit_mutation;
+/* Tests: blits made passes on the fake GPU too (which runs no shader: off, they stay on the CPU there) */
+extern unsigned mm_gpu_blit_on_fake;
+/* P7: the CPU work between passes since the process started: blits run on the CPU, blits made passes and the passes
+ * they took, command buffers run synced */
+struct mm_cpu_stats {
+   uint64_t cpu_blits, gpu_blits, gpu_passes, synced;
+};
+void mm_objects_cpu_stats(struct mm_cpu_stats *out);
+/* Tests: a texture's GPU address (its memory's first byte; a view's, its texture's level 0) */
+struct NmbTexture;
+uint64_t mm_objects_texture_base(const struct NmbTexture *);
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
@@ -591,6 +609,9 @@ struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 struct mm_xr_stats {
    uint64_t loads, rows_converted, stores, load_us, store_us;
    uint64_t rows_stored, store_ranges; /* a two-plane YCbCr store's rows written (changed ones only) and cache ranges */
+   /* P7: the shadow's memory is cached (the process's own pages, imported), and the bytes of it a load cleaned */
+   bool shadow_cached;
+   uint64_t shadow_cleaned;
 };
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
