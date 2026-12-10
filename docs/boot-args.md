@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **740 arguments**: 629 read by the kernel, 24 by the loader, 105 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **741 arguments**: 629 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -612,7 +612,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (216)
+## User space (217)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -664,7 +664,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cam_front_af` | U | `inject_media.c` | `CONFIG_CAM_FRONT_AF` |  |
 | `cam_fusion` | U | `camera_stills.c` | `CONFIG_CAM_FUSION` |  |
 | `cam_idle_stop` | U | `camera_device.c` | `CONFIG_CAM_IDLE_STOP` |  |
-| `cam_metal` | U | `camera_metal.c` | `CONFIG_CAM_METAL` |  |
+| `cam_metal` | U | `camera_device.c`, `camera_metal.c` | `CONFIG_CAM_METAL` |  |
+| `cam_pace` | U | `camera_device.c` | `CONFIG_CAM_PACE` |  |
 | `cam_rear` | K | `hakios.exynos_camera_rear.c` | `CONFIG_CAM_REAR` |  |
 | `cam_rear_addr` | K | `hakios.exynos_camera_rear.c` | `CONFIG_CAM_REAR_ADDR` |  |
 | `cam_rear_ap` | K | `hakios.exynos_camera_rear.c` | `CONFIG_CAM_REAR_AP` |  |
