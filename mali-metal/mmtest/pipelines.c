@@ -17,6 +17,14 @@
  * MM_PIPELINES_DRAW=1 also draws with every pipeline it builds (draw_pipeline below): a pass, the functions' bindings,
  * one triangle, committed on the fake GPU and its job chains through pandecode -- the draw-time half of a frame.
  *
+ * MM_PIPELINES_FRAME=1 also replays a first frame with them (frame_* below): every built pipeline in ONE command buffer
+ * of the shape backboardd's frames have (docs/ios27/GPU-PASSES.md §1): offscreen passes into private targets of each
+ * pipeline's colour formats, a 5-level target drawn level by level from views of the level before, and the drawable --
+ * 828x1702 BGRA8 over an IOSurface, its extra colours memoryless -- loaded, drawn and stored last; each function's
+ * textures are the targets of earlier passes where it samples a 2D one. The command buffer is committed as Core
+ * Animation's server commits a frame (commitAndWaitUntilSubmitted: scheduled once the last pass is in the kernel's
+ * queue), waited for, and every chain goes through pandecode. Any refusal or unclean chain fails the run.
+ *
  * MM_PIPELINES_LIST=1 lists each function's type (1 vertex, 2 fragment, 3 kernel; 0 refused) and name.
  *
  * MM_PIPELINES_CACHE=DIR gives the device DIR as its shader cache, as the frontend gives a process its cache directory
@@ -490,6 +498,352 @@ draw_finish(void)
    mmd_sampler_release(drw.sampler);
 }
 
+/* ---- a first frame (MM_PIPELINES_FRAME=1) --------------------------------------------------------------------- */
+
+#define FRAME_MAX 512
+#define FRAME_DW 828
+#define FRAME_DH 1702
+
+static struct {
+   unsigned n;
+   struct {
+      NmbRenderPipeline *rp;
+      struct NmbRenderPipelineDescriptor d;
+      NmbFunction *vf, *ff;
+      char example[96];
+   } p[FRAME_MAX];
+   char refused[1024];
+   unsigned passes, draws, pipelines_drawn;
+} frm;
+
+static bool
+frame_wanted(void)
+{
+   return getenv("MM_PIPELINES_FRAME") && *getenv("MM_PIPELINES_FRAME") == '1';
+}
+
+static bool
+frame_keep(NmbRenderPipeline *rp, const struct NmbRenderPipelineDescriptor *d, NmbFunction *vf, NmbFunction *ff,
+           const char *example)
+{
+   if (frm.n == FRAME_MAX)
+      return false;
+   frm.p[frm.n].rp = rp;
+   frm.p[frm.n].d = *d;
+   frm.p[frm.n].vf = vf;
+   frm.p[frm.n].ff = ff;
+   snprintf(frm.p[frm.n].example, sizeof(frm.p[0].example), "%s", example);
+   frm.n++;
+   return true;
+}
+
+static void
+frame_refused(const char *what, const char *example)
+{
+   const size_t len = strlen(frm.refused);
+   snprintf(frm.refused + len, sizeof(frm.refused) - len, "%s%s [%s]: %s", len ? "; " : "", what, example,
+            mmd_last_error());
+   count_reason(mmd_last_error(), example);
+}
+
+/* the colour formats of a pipeline, as a key: two pipelines of one key draw in one pass */
+static bool
+frame_same_targets(const struct NmbRenderPipelineDescriptor *a, const struct NmbRenderPipelineDescriptor *b)
+{
+   for (unsigned i = 0; i < 8; i++)
+      if (a->colors[i].format != b->colors[i].format)
+         return false;
+   return true;
+}
+
+/* a function's bindings: buffers, samplers, and textures -- 1D and 3D ones of their kind, a 2D one SOURCE */
+static bool
+frame_bind(NmbEncoder *e, uint32_t stage, const NmbFunction *fn, NmbTexture *source, NmbTexture *tex3d)
+{
+   struct mm_air_binding b[96];
+   const unsigned n = mm_air_function_bindings(mm_function_air(fn), b, 96);
+   bool ok = true;
+   for (unsigned i = 0; i < n && ok; i++) {
+      if (b[i].kind == 0 && b[i].size > DRAW_BUFFER)
+         continue;
+      const bool three_d = b[i].type_name && strstr(b[i].type_name, "texture3d");
+      ok = b[i].kind == 0   ? mmd_encoder_set_buffer(e, stage, drw.buffer, 0, b[i].index)
+           : b[i].kind == 1 ? mmd_encoder_set_texture(e, stage, b[i].one_d ? drw.tex1d : three_d ? tex3d : source,
+                                                      b[i].index)
+                            : mmd_encoder_set_sampler(e, stage, drw.sampler, b[i].index);
+   }
+   return ok;
+}
+
+/* draw with pipeline I in E: its bindings, a viewport, its vertex buffers, a triangle */
+static bool
+frame_draw(NmbEncoder *e, unsigned i, NmbTexture *source, NmbTexture *tex3d, unsigned w, unsigned h)
+{
+   const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
+   const double vp[6] = {0, 0, w, h, 0, 1};
+   bool ok = mmd_render_set_pipeline(e, frm.p[i].rp) && mmd_render_set_viewport(e, vp) &&
+             frame_bind(e, 1, frm.p[i].vf, source, tex3d) &&
+             (!frm.p[i].ff || frame_bind(e, 2, frm.p[i].ff, source, tex3d));
+   for (unsigned b = 0; b < 31 && ok && d->vertex_inputs; b++)
+      if (d->layouts[b].stride)
+         ok = mmd_encoder_set_buffer(e, 1, drw.buffer, 0, b);
+   ok = ok && mmd_render_draw(e, 3 /* MTLPrimitiveTypeTriangle */, 0, 3, 1, 0);
+   frm.draws += ok;
+   return ok;
+}
+
+static void
+frame_on_scheduled(void *ctx)
+{
+   struct mm_fake_gpu *f = ctx;
+   __atomic_store_n(&frm.passes, f->nr_submits | 0x80000000u, __ATOMIC_RELEASE); /* the submissions so far */
+}
+
+static int
+frame_replay(NmbDevice *dev, NmbQueue *q)
+{
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   if (!frm.n || !f || !drw.buffer) {
+      if (!drw.buffer) { /* the draws' shared buffer, textures and sampler (draw_pipeline makes them) */
+         const struct NmbTextureDescriptor t2 = {.type = 2, .format = 70, .width = 16, .height = 16, .depth = 1,
+                                                 .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+         const struct NmbTextureDescriptor t1 = {.type = 0, .format = 55, .width = 256, .height = 1, .depth = 1,
+                                                 .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+         const struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1,
+                                                 .max_anisotropy = 1, .lod_max = 1000.0f};
+         drw.buffer = mmd_buffer_new(dev, DRAW_BUFFER, 0, NULL);
+         drw.tex2d = mmd_texture_new(dev, &t2);
+         drw.tex1d = mmd_texture_new(dev, &t1);
+         drw.sampler = mmd_sampler_new(dev, &sd);
+      }
+      if (!frm.n || !f || !drw.buffer) {
+         printf("mm-pipelines: frame: no pipelines to draw\n");
+         return 1;
+      }
+   }
+   /* the drawable: an IOSurface's bytes (the frontend's import), the wallpaper over a buffer, a colour cube */
+   const uint64_t row = mmd_device_linear_bytes_per_row(dev, 80, FRAME_DW);
+   const size_t surface_size = (size_t)((row * FRAME_DH + 16383) & ~16383ull);
+   void *surface = NULL;
+   if (posix_memalign(&surface, 16384, surface_size))
+      surface = NULL;
+   NmbBuffer *sbuf = surface ? mmd_buffer_new_no_copy(dev, surface, surface_size, 0) : NULL;
+   const struct NmbTextureDescriptor dd = {.type = 2, .format = 80, .width = FRAME_DW, .height = FRAME_DH, .depth = 1,
+                                           .levels = 1, .samples = 1, .array_length = 1, .usage = 5};
+   const struct NmbSurfacePlane plane = {.offset = 0, .bytes_per_row = row};
+   NmbTexture *drawable = sbuf ? mmd_texture_new_iosurface(sbuf, &dd, &plane) : NULL;
+   const uint64_t wrow = mmd_device_linear_bytes_per_row(dev, 80, 920);
+   NmbBuffer *wbuf = mmd_buffer_new(dev, wrow * 1208, 0, NULL);
+   const struct NmbTextureDescriptor wd = {.type = 2, .format = 80, .width = 920, .height = 1208, .depth = 1,
+                                           .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+   NmbTexture *wallpaper = wbuf ? mmd_texture_new_on_buffer(wbuf, &wd, 0, wrow, false) : NULL;
+   const struct NmbTextureDescriptor cd = {.type = 7, .format = 70, .width = 16, .height = 16, .depth = 16,
+                                           .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+   NmbTexture *cube = mmd_texture_new(dev, &cd);
+   if (!drawable || !wallpaper || !cube) {
+      frame_refused("the frame's textures", "drawable, wallpaper, colour cube");
+      printf("mm-pipelines: frame: its textures: %s\n", mmd_last_error());
+      return 1;
+   }
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   const unsigned first = f->nr_submits;
+   frm.passes = 0;
+   NmbTexture *made[FRAME_MAX + 16] = {NULL};
+   unsigned nr_made = 0, passes = 0, offscreen = 0, chained = 0;
+   bool *drawn = calloc(frm.n, sizeof(bool));
+   NmbTexture *source = wallpaper; /* what the next pass samples: the last offscreen target */
+
+   /* 1. offscreen: one pass per set of colour formats that is not the drawable's, into private targets of them */
+   for (unsigned i = 0; i < frm.n && cb && drawn; i++) {
+      const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
+      if (drawn[i] || d->colors[0].format == 80)
+         continue;
+      struct NmbRenderPassDescriptor pass = {.width = 414, .height = 404, .array_length = 1, .samples = 1};
+      bool ok = true;
+      NmbTexture *first_target = NULL;
+      for (unsigned c = 0; c < 8 && ok; c++) {
+         if (!d->colors[c].format)
+            continue;
+         const struct NmbTextureDescriptor td = {.type = 2, .format = d->colors[c].format, .width = 414,
+                                                 .height = 404, .depth = 1, .levels = 1, .samples = 1,
+                                                 .array_length = 1, .usage = 5, .options = 2 << 4};
+         NmbTexture *t = mmd_texture_new(dev, &td);
+         ok = t != NULL;
+         if (!ok) {
+            frame_refused("an offscreen target", frm.p[i].example);
+            break;
+         }
+         made[nr_made++] = t;
+         first_target = first_target ? first_target : t;
+         pass.colors[c] = (struct NmbPassAttachment){.texture = t, .load = 2 /* clear */, .store = 1};
+      }
+      NmbEncoder *e = ok ? mmd_render_encoder_new(cb, &pass) : NULL;
+      if (ok && !e)
+         frame_refused("an offscreen pass", frm.p[i].example);
+      for (unsigned j = i; e && j < frm.n; j++) {
+         if (drawn[j] || !frame_same_targets(&frm.p[j].d, d))
+            continue;
+         drawn[j] = true;
+         if (!frame_draw(e, j, source, cube, 414, 404)) {
+            frame_refused("an offscreen draw", frm.p[j].example);
+            mmd_encoder_discard(e);
+            e = NULL;
+         }
+      }
+      if (e && !mmd_encoder_end(e))
+         frame_refused("an offscreen pass end", frm.p[i].example);
+      else if (e) {
+         passes++;
+         offscreen++;
+         struct NmbTextureDescriptor got;
+         mmd_texture_describe(first_target, &got);
+         if (got.format != 115 && got.format != 55 && got.format != 30 && got.format != 10)
+            source = first_target; /* sample what a BGRA/RGBA pass made, as the backdrop passes do */
+      }
+   }
+
+   /* 2. the glass backdrop's chain: a 5-level target, level n drawn from a view of level n-1, with a pipeline whose one
+    *    target is BGRA8 and whose fragment function samples a 2D texture */
+   int chain = -1;
+   for (unsigned i = 0; i < frm.n && chain < 0; i++) {
+      const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
+      bool one = d->colors[0].format == 80;
+      for (unsigned c = 1; c < 8; c++)
+         one = one && !d->colors[c].format;
+      if (one)
+         chain = (int)i;
+   }
+   if (chain >= 0 && cb) {
+      const struct NmbTextureDescriptor ld = {.type = 2, .format = 80, .width = 480, .height = 464, .depth = 1,
+                                              .levels = 5, .samples = 1, .array_length = 1, .usage = 5,
+                                              .options = 2 << 4};
+      NmbTexture *levels = mmd_texture_new(dev, &ld);
+      if (!levels)
+         frame_refused("the level chain's target", frm.p[chain].example);
+      else
+         made[nr_made++] = levels;
+      for (unsigned l = 0; levels && l < 5; l++) {
+         const unsigned w = 480 >> l, h = 464 >> l;
+         struct NmbRenderPassDescriptor pass = {.width = w, .height = h, .array_length = 1, .samples = 1};
+         pass.colors[0] = (struct NmbPassAttachment){.texture = levels, .level = l, .load = 0, .store = 1};
+         const uint64_t lv[2] = {l ? l - 1 : 0, 1}, sl[2] = {0, 1};
+         NmbTexture *view = l ? mmd_texture_new_view(levels, 80, 2, lv, sl, false) : NULL;
+         NmbEncoder *e = (!l || view) ? mmd_render_encoder_new(cb, &pass) : NULL;
+         if (!e || !frame_draw(e, (unsigned)chain, l ? view : source, cube, w, h)) {
+            frame_refused("a level of the chain", frm.p[chain].example);
+            if (e)
+               mmd_encoder_discard(e);
+         } else if (!mmd_encoder_end(e))
+            frame_refused("a level pass end", frm.p[chain].example);
+         else
+            passes++, chained++;
+         mmd_texture_release(view);
+      }
+      if (levels)
+         source = levels;
+   }
+
+   /* 3. the drawable, loaded: every pipeline into BGRA8 at colour 0, the extra colours memoryless */
+   for (unsigned i = 0; i < frm.n && cb && drawn; i++) {
+      const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
+      if (drawn[i])
+         continue;
+      struct NmbRenderPassDescriptor pass = {.width = FRAME_DW, .height = FRAME_DH, .array_length = 1, .samples = 1};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = drawable, .load = 1, .store = 1};
+      bool ok = true;
+      for (unsigned c = 1; c < 8 && ok; c++) {
+         if (!d->colors[c].format)
+            continue;
+         const struct NmbTextureDescriptor md = {.type = 2, .format = d->colors[c].format, .width = FRAME_DW,
+                                                 .height = FRAME_DH, .depth = 1, .levels = 1, .samples = 1,
+                                                 .array_length = 1, .usage = 4, .options = 3 << 4};
+         NmbTexture *t = mmd_texture_new(dev, &md);
+         ok = t != NULL;
+         if (!ok) {
+            frame_refused("a memoryless colour", frm.p[i].example);
+            break;
+         }
+         made[nr_made++] = t;
+         pass.colors[c] = (struct NmbPassAttachment){.texture = t, .load = 0, .store = 0};
+      }
+      NmbEncoder *e = ok ? mmd_render_encoder_new(cb, &pass) : NULL;
+      if (ok && !e)
+         frame_refused("a drawable pass", frm.p[i].example);
+      for (unsigned j = i; e && j < frm.n; j++) {
+         if (drawn[j] || !frame_same_targets(&frm.p[j].d, d))
+            continue;
+         drawn[j] = true;
+         if (!frame_draw(e, j, (j % 2) ? source : wallpaper, cube, FRAME_DW, FRAME_DH)) {
+            frame_refused("a drawable draw", frm.p[j].example);
+            mmd_encoder_discard(e);
+            e = NULL;
+         }
+      }
+      if (e && !mmd_encoder_end(e))
+         frame_refused("a drawable pass end", frm.p[i].example);
+      else if (e)
+         passes++;
+   }
+   for (unsigned i = 0; drawn && i < frm.n; i++)
+      frm.pipelines_drawn += drawn[i];
+
+   /* 4. committed as commitAndWaitUntilSubmitted, then the present's wait for completion */
+   bool scheduled_ok = false, completed = false;
+   unsigned clean = 0, chains = 0, submitted = 0;
+   if (cb && mmd_command_buffer_on_scheduled(cb, frame_on_scheduled, f) && mmd_command_buffer_commit(cb) &&
+       mmd_command_buffer_wait_scheduled(cb)) {
+      completed = mmd_command_buffer_wait(cb, 20000) == 0 && mmd_command_buffer_status(cb) == 4;
+      for (int i = 0; i < 400 && !__atomic_load_n(&frm.passes, __ATOMIC_ACQUIRE); i++)
+         nanosleep(&(struct timespec){0, 5000000}, NULL);
+      submitted = f->nr_submits - first;
+      scheduled_ok = (frm.passes & 0x80000000u) && (frm.passes & 0x7fffffffu) == f->nr_submits;
+      for (unsigned s = first; s < f->nr_submits; s++) {
+         const struct mm_fake_submit *sub = &f->submits[s % MM_FAKE_MAX_SUBMITS];
+         const uint64_t jcs[2] = {sub->vtc_jc, sub->frag_jc};
+         bool ok = true;
+         for (unsigned j = 0; j < 2; j++) {
+            char *text = NULL;
+            if (!jcs[j])
+               continue;
+            chains++;
+            if (!mm_test_decode(f, jcs[j], &text)) {
+               ok = false;
+               if (getenv("MM_PIPELINES_DUMP"))
+                  fprintf(stderr, "==== frame submission %u ====\n%s\n", s - first, text ? text : "");
+            }
+            free(text);
+         }
+         clean += ok;
+      }
+   } else {
+      frame_refused("the commit", "the frame's command buffer");
+   }
+   const bool ok = !*frm.refused && completed && scheduled_ok && clean == submitted && submitted == passes &&
+                   frm.pipelines_drawn == frm.n && submitted <= MM_FAKE_MAX_SUBMITS;
+   printf("mm-pipelines: frame: %u passes (%u offscreen, %u levels of a chain, %u on the drawable), %u draws with %u of "
+          "%u pipelines, one command buffer: %u submissions, %s, %s, %u of %u decoded clean (%u chains)%s%s\n",
+          passes, offscreen, chained, passes - offscreen - chained, frm.draws, frm.pipelines_drawn, frm.n, submitted,
+          scheduled_ok ? "scheduled once all were in the kernel's queue" : "NOT scheduled after the last submission",
+          completed ? "completed" : "NOT completed", clean, submitted, chains, *frm.refused ? "; refused: " : "",
+          frm.refused);
+   mmd_command_buffer_release(cb);
+   for (unsigned i = 0; i < nr_made; i++)
+      mmd_texture_release(made[i]);
+   for (unsigned i = 0; i < frm.n; i++) {
+      mmd_render_pipeline_release(frm.p[i].rp);
+      mmd_function_release(frm.p[i].vf);
+      mmd_function_release(frm.p[i].ff);
+   }
+   free(drawn);
+   mmd_texture_release(cube);
+   mmd_texture_release(wallpaper);
+   mmd_texture_release(drawable);
+   mmd_buffer_release(wbuf);
+   mmd_buffer_release(sbuf);
+   free(surface);
+   return ok ? 0 : 1;
+}
+
 /* ---- the two modes -------------------------------------------------------------------------------------------- */
 
 static int
@@ -544,6 +898,10 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
          agree += r->journal_ok == 1;
          if (draws && q)
             draw_pipeline(dev, q, rp, &r->d, example);
+         if (frame_wanted() && frame_keep(rp, &r->d, vf, ff, example)) {
+            free(r);
+            continue; /* the frame owns the pipeline and its functions now */
+         }
       } else {
          const char *why = mmd_last_error();
          if (strstr(why, "not supported"))
@@ -561,6 +919,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (unsigned i = 0; i < nr_seen; i++)
       free(seen[i]);
    free(seen);
+   const int frame_status = frame_wanted() && q ? frame_replay(dev, q) : 0;
    draw_finish();
    mmd_queue_release(q);
    if (tex.lines)
@@ -581,7 +940,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
       printf("mm-pipelines:   %4u x %s  [e.g. %s]\n", reasons[i].count, reasons[i].text, reasons[i].example);
    const bool draws_ok = drw.drawn == drw.tried && !drw.undecodable;
    return lines == 0 && !tex.lines ? 2
-          : built == unique - bad && !bad && !tex.failed && !tex.mip_refused && draws_ok ? 0 : 1;
+          : built == unique - bad && !bad && !tex.failed && !tex.mip_refused && draws_ok && !frame_status ? 0 : 1;
 }
 
 static int
