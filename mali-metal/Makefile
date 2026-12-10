@@ -113,7 +113,8 @@ mmtest: $(OUT)/bin/mmtest
 # check here: the built-in functions and tests/pipelines-sample.log (a built line, its repeat, a refused one, a bad one;
 # seven texture shapes of N7.1's console: BGR5A1 and an extended-range one held as RGBA16Float mipmapped, a memoryless
 # one made, a 1D LUT, RGBA8Uint, whose mipmaps refuse, one from a heap and one over a buffer's bytes); and with
-# MM_PIPELINES_DRAW=1 the built pipeline drawn once, its job chains through pandecode.
+# MM_PIPELINES_DRAW=1 the built pipeline drawn once, its job chains through pandecode; with MM_PIPELINES_FRAME=1 a
+# first frame of it: the chain's five levels and the IOSurface drawable in one command buffer, scheduled after the last.
 $(OUT)/bin/mm-pipelines: $(PIPELINES_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) $(PIPELINES_OBJS) $(MESA_LIBS) -lstdc++ -o $@
@@ -127,6 +128,8 @@ pipelines: $(OUT)/bin/mm-pipelines
 	grep -q '7 texture shapes: 7 made, 0 not (failed or refused); mipmaps generated for 2, refused for 1' $(OUT)/pipelines-sample.out
 	MM_PIPELINES_DRAW=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-draw.out; test $$? -eq 1
 	grep -q 'draws: 1 of 1 built pipelines drawn, 0 refused, 0 failed; 2 job chains through pandecode, 0 not accepted' $(OUT)/pipelines-draw.out
+	MM_PIPELINES_FRAME=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-frame.out; test $$? -eq 1
+	grep -q 'frame: 6 passes (0 offscreen, 5 levels of a chain, 1 on the drawable), 6 draws with 1 of 1 pipelines, one command buffer: 6 submissions, scheduled once all were in the kernel.s queue, completed, 6 of 6 decoded clean' $(OUT)/pipelines-frame.out
 
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
