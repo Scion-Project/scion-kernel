@@ -1278,8 +1278,8 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       goto fail;
    }
    if (p->vs.info.attribute_count > desc->attribute_count) {
-      mm_set_error("mali-metal: the vertex function reads %u attributes, the vertex descriptor gives %u",
-                   p->vs.info.attribute_count, desc->attribute_count);
+      mm_set_error("mali-metal: the vertex function reads attribute %u, the vertex descriptor gives %u",
+                   p->vs.info.attribute_count - 1, desc->attribute_count);
       goto fail;
    }
 

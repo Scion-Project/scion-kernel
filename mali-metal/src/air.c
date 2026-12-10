@@ -1003,6 +1003,16 @@ compiled:
       goto fail;
    out->code_size = code_size;
    util_dynarray_fini(&binary);
+   if (stage == MESA_SHADER_VERTEX) {
+      /* The renderer state's attribute count bounds the index an LD_ATTR may use. The records keep Metal's holes (NIR
+       * base = attribute index, above), but pan_shader_update_info counts the attributes read: QuartzCore's
+       * fixed_vert_lph_spc reads 0, 1 and 3, so the count said 3 and the load of attribute 3 was past it -- N10's
+       * hung vertex job (job 4 of every frame, never completed). The last index read + 1, PanVK's patch of the
+       * same count (panvk_vX_shader.c: "We leave holes in the attribute locations"). After the cache, as the
+       * count is not part of the binary. */
+      out->info.attribute_count =
+         util_last_bit64((out->info.attributes_read & VERT_BIT_GENERIC_ALL) >> VERT_ATTRIB_GENERIC0);
+   }
    pan_pack(&out->rsd, RENDERER_STATE, cfg) {
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);
    }
