@@ -176,7 +176,8 @@ test_texture_sizes(void)
    struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
    pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
    pass->width = pass->height = 64;
-   /* 0: the texture (40x24, 4 levels); 1: its view of levels 1-2 (20x12, 2 levels); 2, the twin: texture 1 unbound */
+   /* 0: the texture (40x24, 4 levels); 1: its view of levels 1-2 (20x12, 2 levels); 2, the twin: texture 1 unbound,
+    * which reads Metal's null texture (mo_null_image): 1x1, one level */
    for (unsigned run = 0; run < 3 && rp; run++) {
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       NmbEncoder *e = mmd_render_encoder_new(cb, pass);
@@ -184,16 +185,6 @@ test_texture_sizes(void)
       bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
                 mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) && mmd_encoder_set_texture(e, 2, t0, 0) &&
                 mmd_encoder_set_sampler(e, 2, smp, 0) && (run == 2 || mmd_encoder_set_texture(e, 2, run ? mview : m, 1));
-      if (run == 2) {
-         /* (the encoder's count of the function's textures names it first; the table's own check is behind it) */
-         CHECK(ok && !mmd_render_draw(e, 4, 0, 4, 1, 0) &&
-                  (strstr(mmd_last_error(), "queries the size of texture 1, which the draw does not bind") ||
-                   strstr(mmd_last_error(), "samples 2 textures with 2 samplers; the draw binds 1 and")),
-               "twin: the size of a texture the draw does not bind is named: %s", mmd_last_error());
-         mmd_encoder_discard(e);
-         mmd_command_buffer_release(cb);
-         continue;
-      }
       CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
                mmd_command_buffer_wait(cb, 1000) == 0,
             "a draw that queries texture 1's size: %s", mmd_last_error());
@@ -202,6 +193,9 @@ test_texture_sizes(void)
       if (!run)
          CHECK(t && n == MM_KT_BYTES / 16 && size_entry(t, 1, 40, 24, 1, 4),
                "the tiler job's uniform buffer 0 is the table: texture 1's entry is 40x24, 1 layer, 4 levels");
+      else if (run == 2)
+         CHECK(t && size_entry(t, 1, 1, 1, 1, 1),
+               "twin: texture 1 unbound, its size is the null texture's, 1x1 and 1 level (before: the draw failed)");
       else
          CHECK(t && n == MM_KT_BYTES / 16 && size_entry(t, 1, 20, 12, 1, 2) && !size_entry(t, 1, 40, 24, 1, 4),
                "a view of levels 1-2: its own size, 20x12 and 2 levels (the twin: the texture's 40x24, 4)");
@@ -284,7 +278,7 @@ test_own_samplers(void)
    struct mmt_sampler_desc own, api;
    const bool packed = mmt_sampler_translate(1, 1, 2, 0, 0, 0, 0, 0.0f, 65504.0f, 0.0f, 1, 0, true, &own) &&
                        mmt_sampler_translate(0, 0, 0, 2, 2, 0, 0, 0.0f, 1000.0f, 0.0f, 1, 0, true, &api);
-   /* 0: the API's sampler 0 bound; 1, the twin: not bound, which the encoder names */
+   /* 0: the API's sampler 0 bound; 1, the twin: not bound, which reads with the filler (nearest, clamp; never named) */
    for (unsigned run = 0; run < 2 && rp && packed; run++) {
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       NmbEncoder *e = mmd_render_encoder_new(cb, pass);
@@ -292,13 +286,6 @@ test_own_samplers(void)
       const bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
                       mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) && mmd_encoder_set_texture(e, 2, t0, 0) &&
                       mmd_encoder_set_texture(e, 2, t1, 1) && (run || mmd_encoder_set_sampler(e, 2, smp, 0));
-      if (run) {
-         CHECK(ok && !mmd_render_draw(e, 4, 0, 4, 1, 0) && strstr(mmd_last_error(), "fragment sampler 0 is not bound"),
-               "twin: the API's sampler the function declares, not bound, is named: %s", mmd_last_error());
-         mmd_encoder_discard(e);
-         mmd_command_buffer_release(cb);
-         continue;
-      }
       CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
                mmd_command_buffer_wait(cb, 1000) == 0,
             "a draw with the function's own sampler at index 1 (before: \"fragment sampler 1 is not bound\"): %s",
@@ -309,9 +296,17 @@ test_own_samplers(void)
       if (getenv("MM_TEST_VERBOSE"))
          for (unsigned i = 0; i < 8; i++)
             fprintf(stderr, "sampler word %u: %08x %08x / %08x %08x\n", i, w0[i], api.opaque[i], w1[i], own.opaque[i]);
-      CHECK(tiler_sampler(f, subs, 0, w0) && tiler_sampler(f, subs, 1, w1) && !memcmp(w0, api.opaque, 32) &&
-               !memcmp(w1, own.opaque, 32) && memcmp(w0, w1, 32),
-            "the draw's samplers: 0 the API's (nearest, repeat), 1 the function's own (linear, linear mips, clamp)");
+      if (!run)
+         CHECK(tiler_sampler(f, subs, 0, w0) && tiler_sampler(f, subs, 1, w1) && !memcmp(w0, api.opaque, 32) &&
+                  !memcmp(w1, own.opaque, 32) && memcmp(w0, w1, 32),
+               "the draw's samplers: 0 the API's (nearest, repeat), 1 the function's own (linear, linear mips, clamp)");
+      else {
+         pan_unpack((const struct mali_sampler_packed *)w0, SAMPLER, fl);
+         CHECK(tiler_sampler(f, subs, 0, w0) && tiler_sampler(f, subs, 1, w1) && memcmp(w0, api.opaque, 32) &&
+                  fl.magnify_nearest && fl.minify_nearest && fl.wrap_mode_s == MALI_WRAP_MODE_CLAMP_TO_EDGE &&
+                  fl.wrap_mode_t == MALI_WRAP_MODE_CLAMP_TO_EDGE && !memcmp(w1, own.opaque, 32),
+               "twin: sampler 0 unbound reads with the filler (nearest, clamp), not the API's; 1 is still the own");
+      }
       mmd_command_buffer_release(cb);
    }
    free(pass);
@@ -321,6 +316,224 @@ test_own_samplers(void)
    mmd_sampler_release(smp);
    mmd_texture_release(t0);
    mmd_texture_release(t1);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
+/* ---- Metal's null texture, and texture slots a draw leaves empty --------------------------------------------- */
+
+/* the first tiler job past submission FROM: its texture table's entry I */
+static bool
+tiler_texture(struct mm_fake_gpu *f, unsigned from, unsigned i, uint8_t out[64])
+{
+   for (unsigned s = from; s < f->nr_submits; s++)
+      for (uint64_t jc = f->submits[s].vtc_jc; jc;) {
+         const void *job = n71_cpu(f, jc, pan_size(TILER_JOB));
+         if (!job)
+            return false;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == MALI_JOB_TYPE_TILER) {
+            pan_section_unpack(job, TILER_JOB, DRAW, d);
+            const void *w = d.textures ? n71_cpu(f, d.textures + i * pan_size(TEXTURE), pan_size(TEXTURE)) : NULL;
+            if (w)
+               memcpy(out, w, pan_size(TEXTURE));
+            return w != NULL;
+         }
+         jc = h.next;
+      }
+   return false;
+}
+
+/* N8's draw replay (mm-pipelines MM_PIPELINES_DRAW=1, the owner's QuartzCore library): 62 of 74 pipelines could not
+ * draw. 21 sample one texture at an index above 0 (image_rect_blit_frag: texture 3 alone), and Bifrost counts textures
+ * up to the highest used, so slots 0-2 needed a descriptor nothing bound ("fragment texture 0 is not bound"); 41 read
+ * the AIR front end's null texture (air.get_null_texture_*, a slot past their own textures 0..14) that mali-metal never
+ * bound ("samples 16 textures ...; the draw binds 15"). Every empty slot now reads mo_null_image. */
+static void
+test_null_textures(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tex3_fs_bc, mm_tex3_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tex3_fs") : NULL;
+   CHECK(vs && fs, "mm_tex3_fs (texture 3 alone and the null texture): %s", mmd_last_error());
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "the pipeline builds: %s", mmd_last_error());
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td), *t3 = mmd_texture_new(dev, &td);
+   struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   const float pos[16] = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   const float offset[2] = {0, 0};
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   /* 0: texture 3 and sampler 0 bound, as QuartzCore binds them; 1, the twin: texture 3 left unbound as well */
+   for (unsigned run = 0; run < 2 && rp; run++) {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      NmbEncoder *e = mmd_render_encoder_new(cb, pass);
+      const unsigned subs = f->nr_submits;
+      const bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
+                      mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) && mmd_encoder_set_sampler(e, 2, smp, 0) &&
+                      (run || mmd_encoder_set_texture(e, 2, t3, 3));
+      CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+               mmd_command_buffer_wait(cb, 1000) == 0,
+            "%s: a draw binding %s (before: \"fragment texture 0 is not bound\"): %s", run ? "twin" : "draw",
+            run ? "no texture" : "texture 3 alone", mmd_last_error());
+      uint8_t d[5][64];
+      bool read = true;
+      for (unsigned i = 0; i < 5; i++)
+         read = read && tiler_texture(f, subs, i, d[i]);
+      const size_t n = pan_size(TEXTURE);
+      CHECK(read && !memcmp(d[0], d[1], n) && !memcmp(d[0], d[2], n) && !memcmp(d[0], d[4], n),
+            "%s: slots 0-2 and the null texture's slot 4 hold one descriptor, the null texture's", run ? "twin" : "draw");
+      if (read) {
+         pan_unpack((const struct mali_texture_packed *)d[0], TEXTURE, nt);
+         pan_unpack((const struct mali_texture_packed *)d[3], TEXTURE, bt);
+         CHECK(nt.width == 1 && nt.height == 1, "the null texture is 1x1 (%ux%u)", nt.width, nt.height);
+         if (!run)
+            CHECK(bt.width == 64 && bt.height == 64 && memcmp(d[3], d[0], n), "slot 3 is the bound 64x64 texture");
+         else
+            CHECK(!memcmp(d[3], d[0], n), "twin: slot 3 unbound reads the null texture, never another's memory");
+      }
+      char *text = NULL;
+      CHECK(subs < f->nr_submits && mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text),
+            "pandecode accepts the draw's chain:\n%s", text ? text : "");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+   free(pass);
+   free(rpd);
+   mmd_queue_release(q);
+   mmd_buffer_release(vbo);
+   mmd_sampler_release(smp);
+   mmd_texture_release(t3);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
+/* ---- varying records for slots the compiler emptied ------------------------------------------------------- */
+
+/* the first vertex and tiler jobs past submission FROM: their varying records' addresses */
+static bool
+job_varyings(struct mm_fake_gpu *f, unsigned from, uint64_t *vertex, uint64_t *tiler)
+{
+   *vertex = *tiler = 0;
+   for (unsigned s = from; s < f->nr_submits; s++)
+      for (uint64_t jc = f->submits[s].vtc_jc; jc;) {
+         const void *job = n71_cpu(f, jc, pan_size(TILER_JOB));
+         if (!job)
+            return false;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == MALI_JOB_TYPE_VERTEX) {
+            pan_section_unpack(job, COMPUTE_JOB, DRAW, d);
+            *vertex = d.varyings;
+         } else if (h.type == MALI_JOB_TYPE_TILER) {
+            pan_section_unpack(job, TILER_JOB, DRAW, d);
+            *tiler = d.varyings;
+            return *vertex != 0;
+         }
+         jc = h.next;
+      }
+   return false;
+}
+
+/* N8's draw replay, past the null texture: pandecode refused 28 of 148 job chains, 181 varying records of format 0
+ * ("XXX: INVALID") -- the slots QuartzCore's Vfx vertex functions number and the compiler then empties (an output
+ * left undefined). No instruction reads such a record; it now holds the record of a varying nobody reads. */
+static void
+test_varying_holes(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_hole_vs_bc, mm_hole_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_hole_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tint_fs") : NULL;
+   CHECK(vs && fs, "mm_hole_vs (an output it never writes) and mm_tint_fs: %s", mmd_last_error());
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "the pipeline builds: %s", mmd_last_error());
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   const float pos[16] = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   const float offset[2] = {0, 0}, tint[4] = {1, 1, 1, 1};
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   NmbCommandBuffer *cb = rp ? mmd_command_buffer_new(q) : NULL;
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, pass) : NULL;
+   const unsigned subs = f->nr_submits;
+   const bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
+                   mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) &&
+                   mmd_encoder_set_bytes(e, 2, tint, sizeof(tint), 0);
+   CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+            mmd_command_buffer_wait(cb, 1000) == 0,
+         "the draw: %s", mmd_last_error());
+   uint64_t vr = 0, tr = 0;
+   const bool found = ok && job_varyings(f, subs, &vr, &tr);
+   const unsigned n = found && tr > vr ? (unsigned)((tr - vr) / pan_size(ATTRIBUTE)) : 0;
+   /* the vertex function's records come first, the fragment function's after them: their gap counts the former */
+   CHECK(n == 3, "the vertex function has 3 varying slots (position, the empty one, uv), %u", n);
+   unsigned constant = 0, invalid = 0;
+   for (unsigned i = 0; i < n; i++) {
+      const void *w = n71_cpu(f, vr + i * pan_size(ATTRIBUTE), pan_size(ATTRIBUTE));
+      if (!w) {
+         invalid++;
+         continue;
+      }
+      pan_unpack((const struct mali_attribute_packed *)w, ATTRIBUTE, a);
+      invalid += (a.format >> 12) == 0;
+      constant += (a.format >> 12) == MALI_CONSTANT;
+   }
+   CHECK(n && !invalid && constant == 1,
+         "every vertex record has a format; the empty slot's is CONSTANT (%u invalid, %u CONSTANT; before: 1 of "
+         "format 0)", invalid, constant);
+   char *text = NULL;
+   CHECK(subs < f->nr_submits && mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text),
+         "pandecode accepts the chain (before: \"Format (v6): XXX: INVALID\"):\n%s", text ? text : "");
+   free(text);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   free(pass);
+   free(rpd);
+   mmd_queue_release(q);
+   mmd_buffer_release(vbo);
    mmd_texture_release(target);
    mmd_render_pipeline_release(rp);
    mmd_function_release(vs);
@@ -551,4 +764,6 @@ mm_test_n71(void)
    test_own_samplers();
    test_archive_miss();
    test_mipmaps();
+   test_null_textures();
+   test_varying_holes();
 }

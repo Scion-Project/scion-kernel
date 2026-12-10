@@ -346,6 +346,18 @@ replays the console's texture lines: the texture is made as the frontend made it
 generated when it has levels. With the owner's library, N7.1's journal gives 74 of 74 pipelines built, 0 refused, and 45 of 45
 texture shapes made, mipmaps for 12; N5's 35 all come from the same cache. N8 ships that 66-entry cache.
 
+Building a pipeline is not drawing with it, so `mm-pipelines` now also draws (`MM_PIPELINES_DRAW=1`): one triangle a built
+pipeline, into a target of each colour format, with a buffer, a 2D and a 1D texture and a sampler bound at every index the
+functions declare, each draw's job chains through pandecode. On N7.1's journal with the owner's library it found two things
+before the phone did. 62 of 74 pipelines could not draw. 21 sample one texture above index 0 (`image_rect_blit_frag`:
+texture 3 alone) while Bifrost counts textures up to the highest used, and 41 read the AIR front end's null texture
+(`air.get_null_texture_*`, a slot past the function's own) that mali-metal never bound. Every texture slot a draw or dispatch
+leaves empty now reads Metal's null texture, a 1x1 texture of zeros made once a device, and every sampler slot without a
+sampler reads the filler. Then pandecode refused 28 chains: 181 varying records of format 0, the slots the Vfx vertex
+functions number and the compiler then empties. No instruction reads them; they now hold the record of a varying nobody
+reads. With both fixed, 74 of 74 draw, 148 of 148 chains decode clean, all from N8's cache (the fixes change no shader).
+The tests and their twins are `test_null_textures` and `test_varying_holes` (`tests/test_n71.c`). N8.1 ships them.
+
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer
 fetch, scheduled handlers and shared events, `setVertexBytes`, mipmapped textures with passes into a level, texture views,

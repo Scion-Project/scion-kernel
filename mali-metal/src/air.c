@@ -72,6 +72,35 @@ struct mm_air_function {
 
 /* ---- samplers -------------------------------------------------------------------------------------------- */
 
+unsigned
+mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding *out, unsigned max)
+{
+   unsigned n = 0;
+   for (unsigned i = 0; fn && i < fn->info.num_resources && n < max; i++) {
+      const struct air_resource *r = &fn->info.resources[i];
+      struct mm_air_binding b = {.index = r->index, .size = r->size, .air_kind = r->kind, .type_name = r->type_name};
+      switch (r->kind) {
+      case AIR_RESOURCE_CONSTANT_BUFFER:
+      case AIR_RESOURCE_DEVICE_BUFFER:
+         b.kind = 0;
+         break;
+      case AIR_RESOURCE_TEXTURE:
+         b.kind = 1;
+         b.one_d = r->type_name && strstr(r->type_name, "texture1d");
+         break;
+      case AIR_RESOURCE_SAMPLER:
+         if (r->inline_sampler)
+            continue; /* the function's own (constexpr) sampler */
+         b.kind = 2;
+         break;
+      default:
+         continue;
+      }
+      out[n++] = b;
+   }
+   return n;
+}
+
 /* A `constexpr sampler` is a module global holding a state word (air_decode_sampler_state); the translator gives it
  * the sampler index past the API's. Its fields into MTLSamplerDescriptor's values, as air_metal.c's
  * sampler_state_from_air: the word's compare_func is NOT MTLCompareFunction's order (its default, 8, is never). */

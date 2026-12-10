@@ -81,7 +81,7 @@ struct mm_gpu {
 /* ---- the fake GPU (host tests) ---------------------------------------------------------------------------------- */
 
 #define MM_FAKE_MAX_BOS 512
-#define MM_FAKE_MAX_SUBMITS 64
+#define MM_FAKE_MAX_SUBMITS 64 /* the submission log keeps the last 64: submits[(n - 1) % 64] for submission n */
 
 struct mm_fake_submit {
    uint64_t vtc_jc, frag_jc;
@@ -236,6 +236,20 @@ struct mm_own_sampler {
  * this GPU cannot sample with. */
 bool mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
                               struct mm_own_sampler states[16 /* MM_MAX_TEXTURES */]);
+/* A function's API bindings, for host tools that bind something at each (mm-pipelines' draws): buffers (constant and
+ * device), sampled textures (one_d: a 1D texture) and the API's samplers; its own samplers, threadgroup memory and
+ * storage images are not listed. Returns how many were written to out (at most max). */
+struct mm_air_binding {
+   uint32_t kind; /* 0 buffer, 1 texture, 2 sampler */
+   uint32_t index, size;
+   bool one_d;
+   uint32_t air_kind; /* the front end's enum air_resource_kind, for a tool's diagnosis */
+   const char *type_name;
+};
+unsigned mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding *out, unsigned max);
+/* The AIR function behind an nmb function (NULL: a built-in one), for the same host tools */
+struct NmbFunction;
+const struct mm_air_function *mm_function_air(const struct NmbFunction *);
 /* Where compiled shaders are kept: DIR/mali-metal (nmb_device_open's cache directory); NULL or "": nowhere. */
 void mm_device_set_cache(struct mm_device *, const char *dir);
 /* What the shader cache did since the device opened (the tests). */

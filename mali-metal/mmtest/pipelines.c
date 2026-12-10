@@ -14,6 +14,9 @@
  * and the result is counted: built, or refused with its reason. Without a journal, every function of the library is
  * made on its own (nmb_function_new): what a pipeline needs first.
  *
+ * MM_PIPELINES_DRAW=1 also draws with every pipeline it builds (draw_pipeline below): a pass, the functions' bindings,
+ * one triangle, committed on the fake GPU and its job chains through pandecode -- the draw-time half of a frame.
+ *
  * MM_PIPELINES_LIST=1 lists each function's type (1 vertex, 2 fragment, 3 kernel; 0 refused) and name.
  *
  * MM_PIPELINES_CACHE=DIR gives the device DIR as its shader cache, as the frontend gives a process its cache directory
@@ -33,6 +36,7 @@
 
 #include "mali_metal.h"
 #include "mmd_abi.h"
+#include "../tests/mm_test.h"
 
 #define MAX_REASONS 64
 
@@ -341,6 +345,151 @@ replay_texture(NmbDevice *dev, NmbQueue *q, const char *line)
    mmd_heap_release(heap);
 }
 
+/* ---- draws (MM_PIPELINES_DRAW=1) ------------------------------------------------------------------------------ */
+
+/* Each built pipeline drawn once, as a frame would: a pass into targets of its colour formats (loaded, so framebuffer
+ * fetch has something to read), a buffer at every buffer index its two functions and its vertex descriptor name, a
+ * texture at every texture index (1D where the function samples a 1D texture), a sampler at every API sampler index,
+ * one triangle. The command buffer is committed and waited for, and every job chain it submitted goes through
+ * pandecode. What this finds is what the phone would refuse or the GPU would fault on at the first frame that draws
+ * with the pipeline: the draw-time half of a frame, for every pipeline the journal names. Buffers are zeros (the
+ * vertices degenerate), so nothing is rendered; what is checked is the encoding. */
+static struct {
+   unsigned tried, drawn, refused, failed, undecodable, chains;
+   NmbBuffer *buffer;
+   NmbTexture *tex2d, *tex1d;
+   NmbSampler *sampler;
+} drw;
+
+#define DRAW_W 64
+#define DRAW_H 64
+#define DRAW_BUFFER (256 * 1024)
+
+static void
+draw_count_error(const char *example)
+{
+   const char *why = mmd_last_error();
+   if (strstr(why, "not supported"))
+      drw.refused++;
+   else
+      drw.failed++;
+   count_reason(why, example);
+}
+
+static void
+draw_bind(NmbEncoder *e, uint32_t stage, const NmbFunction *fn, bool *ok)
+{
+   struct mm_air_binding b[96];
+   const unsigned n = mm_air_function_bindings(mm_function_air(fn), b, 96);
+   if (getenv("MM_PIPELINES_BINDINGS")) {
+      for (unsigned i = 0; i < n; i++)
+         fprintf(stderr, "mm-pipelines: stage %u binding kind %u (AIR %u) index %u size %u %s\n", stage, b[i].kind,
+                 b[i].air_kind, b[i].index, b[i].size, b[i].type_name ? b[i].type_name : "");
+   }
+   for (unsigned i = 0; i < n && *ok; i++) {
+      if (b[i].kind == 0 && b[i].size > DRAW_BUFFER) {
+         fprintf(stderr, "mm-pipelines: buffer %u of %u bytes is past the draws' %u\n", b[i].index, b[i].size,
+                 DRAW_BUFFER);
+         continue;
+      }
+      *ok = b[i].kind == 0   ? mmd_encoder_set_buffer(e, stage, drw.buffer, 0, b[i].index)
+            : b[i].kind == 1 ? mmd_encoder_set_texture(e, stage, b[i].one_d ? drw.tex1d : drw.tex2d, b[i].index)
+                             : mmd_encoder_set_sampler(e, stage, drw.sampler, b[i].index);
+   }
+}
+
+static void
+draw_pipeline(NmbDevice *dev, NmbQueue *q, NmbRenderPipeline *rp, const struct NmbRenderPipelineDescriptor *d,
+              const char *example)
+{
+   drw.tried++;
+   if (getenv("MM_PIPELINES_BINDINGS"))
+      fprintf(stderr, "mm-pipelines: draw %s\n", example);
+   if (!drw.buffer) {
+      const struct NmbTextureDescriptor t2 = {.type = 2, .format = 70, .width = 16, .height = 16, .depth = 1,
+                                              .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+      const struct NmbTextureDescriptor t1 = {.type = 0, .format = 55, .width = 256, .height = 1, .depth = 1,
+                                              .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+      const struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .max_anisotropy = 1,
+                                              .lod_max = 1000.0f};
+      drw.buffer = mmd_buffer_new(dev, DRAW_BUFFER, 0, NULL);
+      drw.tex2d = mmd_texture_new(dev, &t2);
+      drw.tex1d = mmd_texture_new(dev, &t1);
+      drw.sampler = mmd_sampler_new(dev, &sd);
+   }
+   struct NmbRenderPassDescriptor pass = {.width = DRAW_W, .height = DRAW_H, .array_length = 1, .samples = 1};
+   NmbTexture *targets[8] = {NULL};
+   bool ok = drw.buffer && drw.tex2d && drw.tex1d && drw.sampler;
+   for (unsigned i = 0; i < 8 && ok; i++) {
+      if (!d->colors[i].format)
+         continue;
+      const struct NmbTextureDescriptor td = {.type = 2, .format = d->colors[i].format, .width = DRAW_W,
+                                              .height = DRAW_H, .depth = 1, .levels = 1, .samples = 1,
+                                              .array_length = 1, .usage = 0x5, .options = 2 << 4};
+      ok = (targets[i] = mmd_texture_new(dev, &td)) != NULL;
+      pass.colors[i] = (struct NmbPassAttachment){.texture = targets[i], .load = 1 /* load */, .store = 1};
+   }
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   const unsigned first = f ? f->nr_submits : 0;
+   NmbCommandBuffer *cb = ok ? mmd_command_buffer_new(q) : NULL;
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &pass) : NULL;
+   ok = e && mmd_render_set_pipeline(e, rp);
+   const double viewport[6] = {0, 0, DRAW_W, DRAW_H, 0, 1};
+   ok = ok && mmd_render_set_viewport(e, viewport);
+   draw_bind(e, 1, d->vertex, &ok);
+   draw_bind(e, 2, d->fragment, &ok);
+   for (unsigned i = 0; i < 31 && ok && d->vertex_inputs; i++) {
+      if (d->layouts[i].stride)
+         ok = mmd_encoder_set_buffer(e, 1, drw.buffer, 0, i);
+   }
+   ok = ok && mmd_render_draw(e, 3 /* MTLPrimitiveTypeTriangle */, 0, 3, 1, 0);
+   if (!ok)
+      draw_count_error(example);
+   if (e && !mmd_encoder_end(e) && ok) {
+      ok = false;
+      draw_count_error(example);
+   }
+   if (cb && ok) {
+      if (!mmd_command_buffer_commit(cb) || mmd_command_buffer_wait(cb, 5000) != 0) {
+         ok = false;
+         draw_count_error(example);
+      }
+   }
+   if (ok) {
+      drw.drawn++;
+      for (unsigned s = first; f && s < f->nr_submits; s++) {
+         const struct mm_fake_submit *sub = &f->submits[s % MM_FAKE_MAX_SUBMITS];
+         const uint64_t jcs[2] = {sub->vtc_jc, sub->frag_jc};
+         for (unsigned j = 0; j < 2; j++) {
+            char *text = NULL;
+            if (!jcs[j])
+               continue;
+            drw.chains++;
+            if (!mm_test_decode(f, jcs[j], &text)) {
+               drw.undecodable++;
+               count_reason(j ? "pandecode: a fragment chain it does not accept" :
+                                "pandecode: a vertex/tiler chain it does not accept", example);
+               if (getenv("MM_PIPELINES_DUMP"))
+                  fprintf(stderr, "==== %s ====\n%s\n", example, text ? text : "");
+            }
+            free(text);
+         }
+      }
+   }
+   mmd_command_buffer_release(cb);
+   for (unsigned i = 0; i < 8; i++)
+      mmd_texture_release(targets[i]);
+}
+
+static void
+draw_finish(void)
+{
+   mmd_buffer_release(drw.buffer);
+   mmd_texture_release(drw.tex2d);
+   mmd_texture_release(drw.tex1d);
+   mmd_sampler_release(drw.sampler);
+}
+
 /* ---- the two modes -------------------------------------------------------------------------------------------- */
 
 static int
@@ -352,6 +501,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    unsigned nr_seen = 0;
    read_aliases(text);
    NmbQueue *q = mmd_queue_new(dev);
+   const bool draws = getenv("MM_PIPELINES_DRAW") && *getenv("MM_PIPELINES_DRAW") == '1';
    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
       if (strstr(line, "native-metal: texture ") && q)
          replay_texture(dev, q, line);
@@ -392,6 +542,8 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
       if (rp) {
          built++;
          agree += r->journal_ok == 1;
+         if (draws && q)
+            draw_pipeline(dev, q, rp, &r->d, example);
       } else {
          const char *why = mmd_last_error();
          if (strstr(why, "not supported"))
@@ -409,6 +561,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (unsigned i = 0; i < nr_seen; i++)
       free(seen[i]);
    free(seen);
+   draw_finish();
    mmd_queue_release(q);
    if (tex.lines)
       printf("mm-pipelines: %u texture shapes: %u made, %u not (failed or refused); mipmaps generated for %u, "
@@ -420,9 +573,15 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    if (unique > bad)
       printf("mm-pipelines: made in %.0f ms, %.1f ms a pipeline, the longest %.0f ms (this host's build: its "
              "compiler flags and sanitizers, not the phone's)\n", total, total / (unique - bad), longest);
+   if (draws)
+      printf("mm-pipelines: draws: %u of %u built pipelines drawn, %u refused, %u failed; %u job chains through "
+             "pandecode, %u not accepted\n", drw.drawn, drw.tried, drw.refused, drw.failed, drw.chains,
+             drw.undecodable);
    for (unsigned i = 0; i < nr_reasons; i++)
       printf("mm-pipelines:   %4u x %s  [e.g. %s]\n", reasons[i].count, reasons[i].text, reasons[i].example);
-   return lines == 0 && !tex.lines ? 2 : built == unique - bad && !bad && !tex.failed && !tex.mip_refused ? 0 : 1;
+   const bool draws_ok = drw.drawn == drw.tried && !drw.undecodable;
+   return lines == 0 && !tex.lines ? 2
+          : built == unique - bad && !bad && !tex.failed && !tex.mip_refused && draws_ok ? 0 : 1;
 }
 
 static int

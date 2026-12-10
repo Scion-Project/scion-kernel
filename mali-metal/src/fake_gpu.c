@@ -86,15 +86,12 @@ fake_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
 {
    struct mm_fake_gpu *f = impl;
 
-   if (f->nr_submits == MM_FAKE_MAX_SUBMITS) {
-      mm_set_error("fake GPU: submission log full");
-      return false;
-   }
    if ((vtc_jc && !mm_fake_gpu_find(f, vtc_jc, 32)) || (frag_jc && !mm_fake_gpu_find(f, frag_jc, 32))) {
       mm_set_error("fake GPU: a job chain outside every buffer");
       return false;
    }
-   f->submits[f->nr_submits] = (struct mm_fake_submit){vtc_jc, frag_jc};
+   /* the last MM_FAKE_MAX_SUBMITS are kept: submission n (from 1) at submits[(n - 1) % MM_FAKE_MAX_SUBMITS] */
+   f->submits[f->nr_submits % MM_FAKE_MAX_SUBMITS] = (struct mm_fake_submit){vtc_jc, frag_jc};
    *seqno = ++f->nr_submits;
    return true;
 }
