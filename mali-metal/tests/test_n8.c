@@ -802,9 +802,9 @@ test_pipeline_formats(void)
       1,   10,  11,  12,  20,  22,  25,  26,  30,  31,  32,  40,  42,  43,  55,  60,  62,  65,  66,  70,  71,  72,
       80,  81,  84,  85,  90,  92,  94,  105, 110, 112, 115, 116, 125, 300, 301, 302, 315, 325, 500, 502, 503, 505,
       506, 507, 508, 509, 510, 520, 522, 523, 525, 526, 527, 528, 529, 530, 540, 541, 542, 543, 544, 545, 546, 547,
-      548, 550, 551, 552, 553, 554, 555, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 580, 581, 582,
-      583, 584, 585, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 608, 609, 610, 611, 612, 613, 615,
-      616, 617, 618, 619, 620};
+      548, 550, 551, 552, 553, 554, 555, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577, 578,
+      579, 580, 581, 582, 583, 584, 585, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 608, 609, 610,
+      611, 612, 613, 615, 616, 617, 618, 619, 620};
    unsigned made = 0;
    for (unsigned i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
       rpd->colors[0] = (struct NmbColorAttachment){.format = accepted[i], .write_mask = 0xf, .blending = 1,
@@ -820,7 +820,7 @@ test_pipeline_formats(void)
    /* twins: formats the bridge makes no colour target of (or this GPU has none of) stay refused by name */
    static const uint16_t refused[] = {41 /* A1BGR5 */, 93 /* RGB9E5 */, 160 /* PVRTC */, 180 /* ETC2 */,
                                       252 /* Depth32Float */, 501 /* one-plane 4:2:2 */, 556 /* RGBA16Float_XR */,
-                                      576 /* R10Unorm_X6 */, 624 /* RGB10A8_2P */, 699 /* nothing */};
+                                      603 /* R12Unorm_X4 */, 624 /* RGB10A8_2P */, 699 /* nothing */};
    for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
       rpd->colors[0] = (struct NmbColorAttachment){.format = refused[i], .write_mask = 0xf};
       NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;

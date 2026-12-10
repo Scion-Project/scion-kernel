@@ -1764,9 +1764,227 @@ test_recycled_zero(void)
    n11_close(&fr);
 }
 
+/* the test's own sRGB decode (not the driver's) */
+static float
+n13_srgb_lin(float s)
+{
+   return s <= 0.04045f ? s / 12.92f : powf((s + 0.055f) / 1.055f, 2.4f);
+}
+
+/* R10Unorm_X6 / RG10Unorm_X12 (576-579) over an IOSurface: a 10-bit code in bits 6-15 of each 16-bit word, read as
+ * code / 1023 (577 sRGB-decoded; 579 read as 578, the bridge's measurement of Metal), the low 6 bits unread; a store
+ * writes round(v * 1023) of v clamped to [0, 1], the low 6 bits zero. Twins: code / 1024 is not what is read, and the
+ * low bits are not kept. */
+static void
+test_x6_formats(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   enum { XW = 33, XH = 32, XP = 192 }; /* 33 * 4 = 132 bytes a row of RG10Unorm_X12 */
+   static const uint64_t fmts[] = {576, 577, 578, 579};
+   for (unsigned fi = 0; fi < 4; fi++) {
+      const uint64_t fmt = fmts[fi];
+      const unsigned bpp = fmt >= 578 ? 4 : 2, nch = bpp / 2;
+      const bool srgb = fmt == 577;
+      uint8_t *mem = NULL;
+      if (posix_memalign((void **)&mem, 16384, 16384))
+         mem = NULL;
+      CHECK(mem, "surface memory");
+      if (!mem)
+         break;
+      memset(mem, 0xa5, 16384);
+      /* every code 0..1023 among the pixels' channels, with the low 6 bits set to junk */
+      for (unsigned y = 0; y < XH; y++)
+         for (unsigned x = 0; x < XW; x++)
+            for (unsigned k = 0; k < nch; k++) {
+               const uint16_t w = (uint16_t)((((y * XW + x) * nch + k) % 1024) << 6 | 0x2a);
+               memcpy(mem + y * XP + x * bpp + k * 2, &w, 2);
+            }
+      uint8_t orig[XP * XH];
+      memcpy(orig, mem, sizeof(orig));
+      NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr.dev, mem, 16384, 0);
+      struct NmbTextureDescriptor td = {.type = 2, .format = fmt, .width = XW, .height = XH, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = XP,
+                                         .pixel_format = bpp == 2 ? 0x4c303130u /* 'L010' */ : 0x32433130u};
+      NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+      NmbRenderPipeline *rp = n11_pipeline(&fr, fmt);
+      CHECK(t && rp, "format %llu over an IOSurface, and a pipeline for it: %s", (unsigned long long)fmt,
+            mmd_last_error());
+      void *shadow = NULL;
+      uint64_t sgpu = 0, spitch = 0;
+      struct mm_xr_stats st = {0};
+      unsigned sub = 0;
+      /* a pass that loads it (and does not store): the shadow holds the decoded codes */
+      CHECK(t && n11_pass(&fr, rp, t, 1, 0, NULL, &sub), "%llu: a loading pass: %s", (unsigned long long)fmt,
+            mmd_last_error());
+      if (t)
+         mm_objects_texture_xr(t, &shadow, &sgpu, &spitch, &st);
+      unsigned good = 0, twin = 0;
+      for (unsigned y = 0; shadow && y < XH; y++)
+         for (unsigned x = 0; x < XW; x++) {
+            const uint16_t *px = (const uint16_t *)((const uint8_t *)shadow + y * spitch) + x * 4;
+            bool ok = px[2] == 0 && px[3] == 0x3c00 && (nch == 2 || px[1] == 0), tw = true;
+            for (unsigned k = 0; k < nch; k++) {
+               const unsigned c = ((y * XW + x) * nch + k) % 1024;
+               const float v = (float)c / 1023.0f;
+               ok &= n11_half_is(px[k], srgb ? n13_srgb_lin(v) : v);
+               const float w = (float)c / 1024.0f;
+               tw &= n11_half_is(px[k], srgb ? n13_srgb_lin(w) : w);
+            }
+            good += ok;
+            twin += tw;
+         }
+      CHECK(good == XW * XH, "%llu: the shadow holds code / 1023%s, absent channels 0, alpha 1: %u of %u",
+            (unsigned long long)fmt, srgb ? " sRGB-decoded" : "", good, XW * XH);
+      CHECK(twin < XW * XH / 2, "%llu twin: not code / 1024 (%u of %u)", (unsigned long long)fmt, twin, XW * XH);
+      CHECK(!memcmp(orig, mem, sizeof(orig)), "%llu: a pass that does not store leaves the surface alone",
+            (unsigned long long)fmt);
+      /* load and store: every code round-trips, the low 6 bits written zero (twin: the junk is not kept) */
+      CHECK(t && n11_pass(&fr, rp, t, 1, 1, NULL, &sub), "%llu: a loading and storing pass", (unsigned long long)fmt);
+      unsigned rt = 0, junk = 0, pad = 0;
+      for (unsigned y = 0; y < XH; y++) {
+         for (unsigned x = 0; x < XW; x++)
+            for (unsigned k = 0; k < nch; k++) {
+               uint16_t w;
+               memcpy(&w, mem + y * XP + x * bpp + k * 2, 2);
+               rt += w == (uint16_t)((((y * XW + x) * nch + k) % 1024) << 6);
+               junk += (w & 63) == 0x2a;
+            }
+         for (unsigned b = XW * bpp; b < XP; b++)
+            pad += mem[y * XP + b] == 0xa5;
+      }
+      CHECK(rt == XW * XH * nch && junk == 0, "%llu: every code round-trips, the low bits zero: %u of %u (%u junk)",
+            (unsigned long long)fmt, rt, XW * XH * nch, junk);
+      CHECK(pad == (XP - XW * bpp) * XH, "%llu: the rows' padding is untouched", (unsigned long long)fmt);
+      /* a store of what the GPU wrote: values in and out of [0, 1] clamp */
+      static const uint16_t hv[] = {0x0000, 0x3c00, 0x3800 /* 0.5 */, 0xb800 /* -0.5 */, 0x4000 /* 2 */,
+                                    0x7e00 /* NaN */, 0x3400 /* 0.25 */};
+      static const unsigned want_lin[] = {0, 1023, 512, 0, 1023, 0, 256}, want_srgb[] = {0, 1023, 752, 0, 1023, 0,
+                                                                                        549};
+      for (unsigned y = 0; shadow && y < XH; y++)
+         for (unsigned x = 0; x < XW; x++) {
+            uint16_t *px = (uint16_t *)((uint8_t *)shadow + y * spitch) + x * 4;
+            px[0] = hv[(x + y) % 7];
+            px[1] = hv[(x + y + 3) % 7];
+         }
+      CHECK(t && n11_pass(&fr, rp, t, 0, 1, NULL, &sub), "%llu: a storing pass", (unsigned long long)fmt);
+      unsigned sv = 0;
+      for (unsigned y = 0; y < XH; y++)
+         for (unsigned x = 0; x < XW; x++)
+            for (unsigned k = 0; k < nch; k++) {
+               uint16_t w;
+               memcpy(&w, mem + y * XP + x * bpp + k * 2, 2);
+               const unsigned i = (x + y + 3 * k) % 7;
+               sv += w == (uint16_t)((srgb ? want_srgb[i] : want_lin[i]) << 6);
+            }
+      CHECK(sv == XW * XH * nch, "%llu: a store writes round(v * 1023)%s of v clamped to [0, 1], a NaN 0: %u of %u",
+            (unsigned long long)fmt, srgb ? " sRGB-encoded" : "", sv, XW * XH * nch);
+      mmd_render_pipeline_release(rp);
+      mmd_texture_release(t);
+      mmd_buffer_release(sbuf);
+      free(mem);
+   }
+   /* a texture of the format without memory: refused by name, as Metal refuses it */
+   struct NmbTextureDescriptor td = {.type = 2, .format = 576, .width = 8, .height = 8, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   NmbTexture *t = mmd_texture_new(fr.dev, &td);
+   CHECK(!t && strstr(mmd_last_error(), "576"), "576 without memory is refused by name: %s", mmd_last_error());
+   mmd_texture_release(t);
+   n11_close(&fr);
+}
+
+/* N13 item 6: every pixel format metal2vulkan makes a texture of over an IOSurface plane (its make_texture_over: any
+ * format with a byte layout of its own, whatever the OSType; the extended-range formats; the bfloat formats), made by
+ * mali-metal over a plain surface plane, and each that Metal renders to rendered to and stored by a pass. (The two-
+ * plane YCbCr and 'b3a8' formats are tested above, over their planes.) Twins: a format neither accepts, refused by
+ * name; and the not-renderable RGB9E5Float refused as a pass's target. */
+static void
+test_iosurface_format_audit(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   static const uint16_t fmts[] = {
+      1, 10, 11, 12, 13, 14, 20, 22, 23, 24, 25, 30, 31, 32, 33, 34, 40, 42, 43, 53, 54, 55, 60, 62, 63, 64,
+      65, 70, 71, 72, 73, 74, 80, 81, 84, 85, 90, 91, 92, 93, 94, 103, 104, 105, 110, 112, 113, 114, 115,
+      123, 124, 125, 300, 301, 302, 303, 304, 313, 314, 315, 323, 324, 325, 552, 553, 554, 555, 576, 577, 578, 579};
+   const unsigned n = sizeof(fmts) / sizeof(fmts[0]);
+   uint8_t *mem = NULL;
+   if (posix_memalign((void **)&mem, 16384, 16384))
+      mem = NULL;
+   NmbBuffer *sbuf = mem ? mmd_buffer_new_no_copy(fr.dev, mem, 16384, 0) : NULL;
+   unsigned made = 0, rendered = 0;
+   char failed[512] = "";
+   for (unsigned i = 0; sbuf && i < n; i++) {
+      memset(mem, 0, 16384);
+      struct NmbTextureDescriptor td = {.type = 2, .format = fmts[i], .width = 16, .height = 8, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = 256, .pixel_format = 0x42475241 /* 'BGRA' */};
+      NmbTexture *t = mmd_texture_new_iosurface(sbuf, &td, &sp);
+      unsigned sub = 0;
+      if (t)
+         made++;
+      else
+         snprintf(failed + strlen(failed), sizeof(failed) - strlen(failed), " %u(make: %.60s)", fmts[i],
+                  mmd_last_error());
+      if (t && fmts[i] != 93 && fmts[i] != 302) {
+         if (n11_pass(&fr, NULL, t, 1, 1, NULL, &sub))
+            rendered++;
+         else
+            snprintf(failed + strlen(failed), sizeof(failed) - strlen(failed), " %u(pass: %.60s)", fmts[i],
+                     mmd_last_error());
+      }
+      if (t && (fmts[i] == 93 || fmts[i] == 302))
+         CHECK(!n11_pass(&fr, NULL, t, 1, 1, NULL, &sub) && strstr(mmd_last_error(), "rendering into"),
+               "%u is sampled, not rendered to, by name (RGB9E5Float: Metal does not render it either; RGBX8Snorm: "
+               "a known gap, its image is RGBX8_SNORM, which v6's tile buffer has not): %s", fmts[i], mmd_last_error());
+      mmd_texture_release(t);
+   }
+   CHECK(made == n && rendered == n - 2, "every format the bridge accepts over an IOSurface plane: %u of %u made, %u "
+         "of %u rendered and stored:%s", made, n, rendered, n - 2, failed);
+   /* the known gaps, refused by name (docs/ios27/NATIVE-METAL.md, N13 item 6), so that a change shows: the bfloat
+    * formats (the bridge holds them raw; no texture of them here), the depth formats over a surface plane, and the
+    * 4:2:2 one-plane GBGR422/BGRG422 (240, 241) over a '2vuy'/'yuvs' surface. Core Animation's logs show none. */
+   static const uint16_t gaps[] = {26, 66, 116, 250, 252, 260, 240, 241};
+   unsigned named = 0;
+   for (unsigned i = 0; sbuf && i < sizeof(gaps) / sizeof(gaps[0]); i++) {
+      struct NmbTextureDescriptor gd = {.type = 2, .format = gaps[i], .width = 16, .height = 8, .levels = 1,
+                                        .samples = 1, .usage = 1};
+      const struct NmbSurfacePlane gp = {.offset = 0, .bytes_per_row = 256, .pixel_format = 0x42475241};
+      NmbTexture *g = mmd_texture_new_iosurface(sbuf, &gd, &gp);
+      char num[8];
+      snprintf(num, sizeof(num), "%u", gaps[i]);
+      named += !g && strstr(mmd_last_error(), num);
+      mmd_texture_release(g);
+   }
+   CHECK(named == sizeof(gaps) / sizeof(gaps[0]), "the known gaps are refused by name: %u of %zu", named,
+         sizeof(gaps) / sizeof(gaps[0]));
+   /* twin: ASTC 4x4 (186) over a plain surface, refused by name */
+   struct NmbTextureDescriptor td = {.type = 2, .format = 186, .width = 16, .height = 8, .levels = 1, .samples = 1,
+                                     .usage = 1};
+   const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = 256, .pixel_format = 0x42475241};
+   NmbTexture *t = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+   CHECK(!t && strstr(mmd_last_error(), "186"), "twin: a compressed format over a surface is refused by name: %s",
+         mmd_last_error());
+   mmd_texture_release(t);
+   mmd_buffer_release(sbuf);
+   free(mem);
+   n11_close(&fr);
+}
+
 void
 mm_test_n13_ycbcr(void)
 {
+   test_x6_formats();
+   test_iosurface_format_audit();
    test_recycled_zero();
    test_ycbcr_sample();
    test_ycbcr_rows();

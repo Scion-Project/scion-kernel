@@ -970,6 +970,8 @@ mo_held_format(uint64_t format)
       return format;
    if (mo_ycc_format(format, NULL))
       return 115; /* a two-plane YCbCr texture's shadow (N13: src/ycbcr.h) */
+   if (format >= 576 && format <= 579)
+      return 115; /* R10Unorm_X6 / RG10Unorm_X12 (N13): a 10-bit code in a 16-bit word's top bits, no G72 format */
    mmt_pixel_format((uint32_t)format, &fi);
    return fi.held_as_rgba16f ? 115 /* MTLPixelFormatRGBA16Float */ : format;
 }
@@ -1544,6 +1546,11 @@ mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
    if (mo_ycc_elsewhere(desc, "texture_new"))
       return NULL;
+   if (desc && desc->format >= 576 && desc->format <= 579) {
+      MMD_REFUSE("mali-metal: not supported: a texture of format %llu without memory (Metal makes R10Unorm_X6 and "
+                 "RG10Unorm_X12 over an IOSurface's plane or a buffer only)", (unsigned long long)desc->format);
+      return NULL;
+   }
    if (!desc || mo_held_format(desc->format) == desc->format)
       return mo_texture_new_held(d, desc);
    struct NmbTextureDescriptor held = *desc;
@@ -1613,6 +1620,9 @@ struct mo_xr {
    uint64_t gpu, pitch;     /* its GPU address (the import's cache maintenance) and bytes a row */
    uint32_t bpp;            /* 4 (BGR10_XR, and the colour plane of RGB10A8_2P_XR10) or 8 (BGRA10_XR) */
    bool srgb;
+   /* R10Unorm_X6 / RG10Unorm_X12 (576-579, N13): bpp 2 or 4, one or two 16-bit words, each a 10-bit unorm code in
+    * bits 6-15 (code / 1023), the low 6 bits unread and written zero */
+   bool x6;
    /* RGB10A8_2P_XR10 (550, 551): its alpha plane, one byte a pixel; NULL for the one-plane formats */
    uint8_t *alpha_cpu;
    uint64_t alpha_gpu, alpha_pitch;
@@ -1646,6 +1656,8 @@ mo_xr_bytes_per_pixel(uint64_t format)
    case 552: case 553: return 8; /* BGRA10_XR(_sRGB) */
    case 554: case 555: return 4; /* BGR10_XR(_sRGB) */
    case 550: case 551: return 4; /* RGB10A8_2P_XR10(_sRGB): plane 0's colour word (plane 1: a byte) */
+   case 576: case 577: return 2; /* R10Unorm_X6(_sRGB): a 16-bit word, the code in bits 6-15 */
+   case 578: case 579: return 4; /* RG10Unorm_X12(_sRGB): two such words, red then green */
    default: return 0;
    }
 }
@@ -1718,6 +1730,10 @@ static struct {
    uint16_t to_code[3][65536];
    uint16_t a8_to_half[256];  /* RGB10A8_2P_XR10's alpha byte: byte / 255 */
    uint8_t half_to_a8[65536]; /* and back: round(a * 255), a clamped to [0, 1], a NaN 0 */
+   /* R10Unorm_X6 / RG10Unorm_X12: [0] code / 1023, [1] the sRGB decode of code / 1023; to_x6 a half to its code,
+    * the value clamped to [0, 1] (a NaN 0), [1] encoded first, rounded to nearest */
+   uint16_t x6_to_half[2][1024];
+   uint16_t to_x6[2][65536];
 } mo_xr_tables;
 static pthread_once_t mo_xr_tables_once = PTHREAD_ONCE_INIT;
 
@@ -1756,6 +1772,16 @@ mo_xr_tables_make(void)
       a = a != a || a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
       mo_xr_tables.half_to_a8[h] = (uint8_t)lrintf(a * 255.0f);
    }
+   for (unsigned k = 0; k < 2; k++) {
+      for (unsigned c = 0; c < 1024; c++)
+         mo_xr_tables.x6_to_half[k][c] = mo_half_from_float(k ? mo_srgb_to_linear((float)c / 1023.0f)
+                                                              : (float)c / 1023.0f);
+      for (unsigned h = 0; h < 65536; h++) {
+         float v = mo_half_to_float((uint16_t)h);
+         v = v != v || v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+         mo_xr_tables.to_x6[k][h] = (uint16_t)lrintf((k ? mo_linear_to_srgb(v) : v) * 1023.0f);
+      }
+   }
 }
 
 /* One row of packed XR into RGBA16Float, and back */
@@ -1763,6 +1789,18 @@ static void
 mo_xr_row_to_half(const struct mo_xr *xr, const uint8_t *in, const uint8_t *alpha, uint16_t *out, uint64_t width)
 {
    const uint16_t *c = mo_xr_tables.to_half[xr->srgb], *a = mo_xr_tables.to_half[2];
+   if (xr->x6) {
+      const uint16_t *k = mo_xr_tables.x6_to_half[xr->srgb];
+      for (uint64_t x = 0; x < width; x++, out += 4) {
+         uint16_t ch[2] = {0, 0};
+         memcpy(ch, in + x * xr->bpp, xr->bpp);
+         out[0] = k[ch[0] >> 6];
+         out[1] = xr->bpp == 4 ? k[ch[1] >> 6] : 0;
+         out[2] = 0;
+         out[3] = 0x3c00; /* a channel the format lacks reads 0, alpha 1 */
+      }
+      return;
+   }
    for (uint64_t x = 0; x < width; x++, out += 4) {
       if (xr->bpp == 4) {
          uint32_t w;
@@ -1786,6 +1824,14 @@ static void
 mo_xr_row_from_half(const struct mo_xr *xr, const uint16_t *in, uint8_t *out, uint8_t *alpha, uint64_t width)
 {
    const uint16_t *c = mo_xr_tables.to_code[xr->srgb], *a = mo_xr_tables.to_code[2];
+   if (xr->x6) {
+      const uint16_t *k = mo_xr_tables.to_x6[xr->srgb];
+      for (uint64_t x = 0; x < width; x++, in += 4) {
+         const uint16_t ch[2] = {(uint16_t)(k[in[0]] << 6), (uint16_t)(k[in[1]] << 6)};
+         memcpy(out + x * xr->bpp, ch, xr->bpp);
+      }
+      return;
+   }
    for (uint64_t x = 0; x < width; x++, in += 4) {
       if (xr->bpp == 4) {
          const uint32_t w = (uint32_t)c[in[2]] | (uint32_t)c[in[1]] << 10 | (uint32_t)c[in[0]] << 20;
@@ -2012,7 +2058,9 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    xr->gpu = b->bo.gpu + offset;
    xr->pitch = bytes_per_row;
    xr->bpp = bpp;
-   xr->srgb = desc->format == 553 || desc->format == 555 || desc->format == 551;
+   xr->x6 = desc->format >= 576 && desc->format <= 579;
+   /* 577 decodes sRGB; 579 reads code / 1023 as 578 does (the bridge's measurement of Metal), and is written as 578 */
+   xr->srgb = desc->format == 553 || desc->format == 555 || desc->format == 551 || desc->format == 577;
    if (planes) {
       xr->alpha_cpu = (uint8_t *)b->bo.cpu + alpha_offset;
       xr->alpha_gpu = b->bo.gpu + alpha_offset;
