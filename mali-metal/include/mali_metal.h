@@ -486,6 +486,15 @@ struct NmbEncoder;
 void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
+/* An extended-range texture over a buffer (N11, src/objects.c): its RGBA16Float shadow and what its conversions did --
+ * passes before which the buffer was read (loads) and rows that differed and were converted, passes after which the
+ * shadow was written back (stores), and the microseconds each side took. False for any other texture. */
+struct mm_xr_stats {
+   uint64_t loads, rows_converted, stores, load_us, store_us;
+};
+struct NmbTexture;
+bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
+                           struct mm_xr_stats *stats);
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);

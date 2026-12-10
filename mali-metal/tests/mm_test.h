@@ -45,5 +45,6 @@ void mm_test_n8(void);
 void mm_test_n9(void);
 void mm_test_n10(void);
 void mm_test_n11(void);
+void mm_test_n11_xr(void);
 
 #endif

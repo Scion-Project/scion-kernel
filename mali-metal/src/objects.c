@@ -95,6 +95,7 @@ struct NmbTexture {
    unsigned refs;                 /* the frontend's reference and one for each view of it */
    struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
+   struct mo_xr *xr;                /* an extended-range texture over a buffer: its packed memory (N11) */
 };
 
 struct NmbFence {
@@ -185,9 +186,19 @@ struct mmd_blit_op {
 };
 #define MMD_MAX_EVENT_OPS 8
 
+/* An extended-range texture over a buffer (N11) that a pass reads (its shadow is filled from the buffer before the pass)
+ * or writes (the buffer is filled from its shadow after it). The pass holds a reference to the texture. */
+struct mmd_xr_use {
+   NmbTexture *t;
+   bool load, store;
+   bool discard; /* a colour attachment not stored: the GPU leaves the shadow other than the buffer */
+};
+
 struct mmd_pass {
    struct mm_pass *pass;
    uint64_t vtc_jc, frag_jc;
+   struct mmd_xr_use *xr;
+   unsigned nr_xr;
 };
 
 struct NmbCommandBuffer {
@@ -244,7 +255,11 @@ struct NmbEncoder {
    uint32_t stencil_ref[2]; /* front, back */
    float depth_bias[3];     /* bias, slope scale, clamp */
    float blend_color[4];
+   struct mmd_xr_use *xr; /* the extended-range textures over buffers the pass reads or writes (N11) */
+   unsigned nr_xr;
 };
+
+static void mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n);
 
 static void
 mo_encoder_free(NmbEncoder *e)
@@ -252,6 +267,7 @@ mo_encoder_free(NmbEncoder *e)
    for (unsigned s = 0; s < 2; s++)
       for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
          free(e->bytes[s][i]);
+   mo_xr_uses_release(e->xr, e->nr_xr);
    free(e);
 }
 
@@ -1032,12 +1048,385 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    return t;
 }
 
-/* A linear texture over a buffer's bytes: an IOSurface's base and row pitch arrive here. */
+/* ---- extended-range textures over a buffer (N11) ------------------------------------------------------------------
+ *
+ * An IOSurface (or a buffer) of an extended-range format -- BGR10_XR (554, 'w30r': 32 bits, blue in bits 0-9, green
+ * 10-19, red 20-29, 30-31 zero) or BGRA10_XR (552, 64 bits: blue, green, red, alpha in 16-bit chunks, each its 10 bits
+ * in bits 6-15) -- keeps its packed memory: other processes read and write it. No Mali-G72 format reads it, so the
+ * texture is held (mo_held_format) in a shadow, RGBA16Float in the driver's own memory, and the GPU only ever sees the
+ * shadow. The completion thread converts on the CPU at pass boundaries:
+ *  - before a pass that reads the texture (samples it, or loads it as a colour attachment), the buffer's rows into the
+ *    shadow -- only the rows that differ from the mirror, a copy of the packed bytes as last converted, so an
+ *    unchanged surface costs a compare and no conversion;
+ *  - after a pass that writes it (stores it as a colour attachment, or a kernel's writable texture), the shadow into
+ *    the buffer, and the mirror with it.
+ * An XR code x is the value (x - 384) / 510 (Metal's MTLPixelFormat documentation): 384 is 0.0, 894 is 1.0, the rest
+ * of 0..1023 the extended range [-0.75294, 1.25294]. Writing rounds to the nearest code and clamps to 0..1023; alpha
+ * (BGRA10_XR) is clamped to [0, 1] both ways, as Metal clamps it; BGR10_XR reads alpha 1. The _sRGB variants (553, 555)
+ * hold sRGB-encoded codes: the shadow holds linear values, through the sRGB curve extended to negative values by
+ * symmetry. Every code survives a round trip through RGBA16Float exactly (a half's error is below half a code).
+ * The two-plane RGB10A8_2P_XR10 family (550, 551) is refused over a buffer by name. */
+
+struct mo_xr {
+   pthread_mutex_t lock;
+   const NmbBuffer *buffer; /* the packed memory: the frontend's buffer over the surface's pages */
+   uint8_t *cpu;            /* its first row in the buffer's mapping */
+   uint64_t gpu, pitch;     /* its GPU address (the import's cache maintenance) and bytes a row */
+   uint32_t bpp;            /* 4 (BGR10_XR) or 8 (BGRA10_XR) */
+   bool srgb;
+   uint8_t *mirror; /* the packed rows as last converted, width * bpp bytes each */
+   bool mirror_valid;
+   struct mm_xr_stats stats;
+};
+
+/* Bytes a pixel of an extended-range format the driver converts over a buffer; 0 for any other format. */
+static uint32_t
+mo_xr_bytes_per_pixel(uint64_t format)
+{
+   switch (format) {
+   case 552: case 553: return 8; /* BGRA10_XR(_sRGB) */
+   case 554: case 555: return 4; /* BGR10_XR(_sRGB) */
+   default: return 0;
+   }
+}
+
+/* The texture whose memory a texture (or a view of it) is, when that is an XR texture over a buffer */
+static NmbTexture *
+mo_xr_root(NmbTexture *t)
+{
+   while (t && t->of)
+      t = t->of;
+   return t && t->xr ? t : NULL;
+}
+
+static uint16_t
+mo_half_from_float(float f)
+{
+   union { float f; uint32_t u; } v = {f};
+   const uint16_t sign = (uint16_t)((v.u >> 16) & 0x8000);
+   const float a = fabsf(f);
+   if (a != a)
+      return 0x7e00;
+   if (a == 0.0f)
+      return sign;
+   if (a >= 65520.0f)
+      return sign | 0x7c00;
+   if (a < 6.103515625e-05f) /* a subnormal half: a multiple of 2^-24 */
+      return sign | (uint16_t)lrintf(a * 16777216.0f);
+   int e;
+   const float m = frexpf(a, &e); /* a = m * 2^e, m in [0.5, 1) */
+   uint32_t mant = (uint32_t)lrintf((m * 2.0f - 1.0f) * 1024.0f), exp = (uint32_t)(e - 1 + 15);
+   if (mant == 1024) {
+      mant = 0;
+      exp++;
+   }
+   return sign | (uint16_t)(exp << 10) | (uint16_t)mant;
+}
+
+static float
+mo_half_to_float(uint16_t h)
+{
+   const uint32_t exp = (h >> 10) & 31, mant = h & 1023;
+   float v;
+   if (exp == 0)
+      v = ldexpf((float)mant, -24);
+   else if (exp == 31)
+      v = mant ? NAN : INFINITY;
+   else
+      v = ldexpf((float)(mant | 1024), (int)exp - 25);
+   return (h & 0x8000) ? -v : v;
+}
+
+static float
+mo_srgb_to_linear(float v)
+{
+   const float a = fabsf(v), l = a <= 0.04045f ? a / 12.92f : powf((a + 0.055f) / 1.055f, 2.4f);
+   return v < 0 ? -l : l;
+}
+
+static float
+mo_linear_to_srgb(float v)
+{
+   const float a = fabsf(v), s = a <= 0.0031308f ? a * 12.92f : 1.055f * powf(a, 1.0f / 2.4f) - 0.055f;
+   return v < 0 ? -s : s;
+}
+
+/* The conversion tables, made once: an XR code to a half and a half to an XR code, for colour (linear and sRGB) and
+ * alpha. 3 * 128 KiB + 6 KiB. */
+static struct {
+   uint16_t to_half[3][1024]; /* [0] colour, [1] sRGB colour, [2] alpha */
+   uint16_t to_code[3][65536];
+} mo_xr_tables;
+static pthread_once_t mo_xr_tables_once = PTHREAD_ONCE_INIT;
+
+static uint16_t
+mo_xr_code(float v, unsigned kind)
+{
+   if (v != v)
+      v = 0.0f;
+   if (kind == 2)
+      v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+   else if (kind == 1)
+      v = mo_linear_to_srgb(v);
+   const float c = v * 510.0f + 384.0f;
+   return c <= 0.0f ? 0 : c >= 1023.0f ? 1023 : (uint16_t)lrintf(c);
+}
+
+static void
+mo_xr_tables_make(void)
+{
+   for (unsigned k = 0; k < 3; k++) {
+      for (unsigned x = 0; x < 1024; x++) {
+         float v = ((float)x - 384.0f) / 510.0f;
+         if (k == 1)
+            v = mo_srgb_to_linear(v);
+         else if (k == 2)
+            v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+         mo_xr_tables.to_half[k][x] = mo_half_from_float(v);
+      }
+      for (unsigned h = 0; h < 65536; h++)
+         mo_xr_tables.to_code[k][h] = mo_xr_code(mo_half_to_float((uint16_t)h), k);
+   }
+}
+
+/* One row of packed XR into RGBA16Float, and back */
+static void
+mo_xr_row_to_half(const struct mo_xr *xr, const uint8_t *in, uint16_t *out, uint64_t width)
+{
+   const uint16_t *c = mo_xr_tables.to_half[xr->srgb], *a = mo_xr_tables.to_half[2];
+   for (uint64_t x = 0; x < width; x++, out += 4) {
+      if (xr->bpp == 4) {
+         uint32_t w;
+         memcpy(&w, in + x * 4, 4);
+         out[0] = c[(w >> 20) & 1023];
+         out[1] = c[(w >> 10) & 1023];
+         out[2] = c[w & 1023];
+         out[3] = 0x3c00; /* 1.0 */
+      } else {
+         uint16_t ch[4];
+         memcpy(ch, in + x * 8, 8);
+         out[0] = c[ch[2] >> 6];
+         out[1] = c[ch[1] >> 6];
+         out[2] = c[ch[0] >> 6];
+         out[3] = a[ch[3] >> 6];
+      }
+   }
+}
+
+static void
+mo_xr_row_from_half(const struct mo_xr *xr, const uint16_t *in, uint8_t *out, uint64_t width)
+{
+   const uint16_t *c = mo_xr_tables.to_code[xr->srgb], *a = mo_xr_tables.to_code[2];
+   for (uint64_t x = 0; x < width; x++, in += 4) {
+      if (xr->bpp == 4) {
+         const uint32_t w = (uint32_t)c[in[2]] | (uint32_t)c[in[1]] << 10 | (uint32_t)c[in[0]] << 20;
+         memcpy(out + x * 4, &w, 4);
+      } else {
+         const uint16_t ch[4] = {(uint16_t)(c[in[2]] << 6), (uint16_t)(c[in[1]] << 6), (uint16_t)(c[in[0]] << 6),
+                                 (uint16_t)(a[in[3]] << 6)};
+         memcpy(out + x * 8, ch, 8);
+      }
+   }
+}
+
+/* The packed memory's lines out of the processors' caches (cacheable pages the Mali does not snoop: another process's
+ * GPU reads or wrote them), before the CPU reads it and after it wrote it. */
+static void
+mo_xr_sync(NmbDevice *d, const struct mo_xr *xr, uint64_t height)
+{
+   struct mm_gpu *gpu = d->gpu;
+   if (!xr->buffer->bo.imported || !gpu->sync_by_caller || !gpu->ops->sync)
+      return;
+   const struct mm_range r = {.gpu = xr->gpu, .size = xr->pitch * height, .written = true};
+   gpu->ops->sync(gpu->impl, &r, 1);
+}
+
+/* Before a pass that reads it: the rows of the buffer that changed since they were last converted, into the shadow. */
+static void
+mo_xr_load(NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   const double t0 = mo_now();
+   const uint64_t w = t->desc.width, h = t->desc.height, row = w * xr->bpp;
+   pthread_mutex_lock(&xr->lock);
+   mo_xr_sync(t->device, xr, h);
+   unsigned rows = 0;
+   for (uint64_t y = 0; y < h; y++) {
+      uint8_t *m = xr->mirror + y * row;
+      const uint8_t *src = xr->cpu + y * xr->pitch;
+      if (xr->mirror_valid && !memcmp(m, src, row))
+         continue;
+      memcpy(m, src, row); /* converted from the copy: one consistent row, whatever another process does meanwhile */
+      mo_xr_row_to_half(xr, m, (uint16_t *)((uint8_t *)t->bo.cpu + y * t->row_pitch), w);
+      rows++;
+   }
+   xr->mirror_valid = true;
+   xr->stats.loads++;
+   xr->stats.rows_converted += rows;
+   xr->stats.load_us += (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_unlock(&xr->lock);
+   if (mm_verbose)
+      fprintf(mm_verbose_out(), "mali-metal: XR texture %llux%llu fmt %llu: %u rows into its shadow\n",
+              (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
+}
+
+/* After a pass that wrote it: the shadow into the buffer (and the mirror), where other processes read it. */
+static void
+mo_xr_store(NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   const double t0 = mo_now();
+   const uint64_t w = t->desc.width, h = t->desc.height, row = w * xr->bpp;
+   pthread_mutex_lock(&xr->lock);
+   for (uint64_t y = 0; y < h; y++) {
+      uint8_t *m = xr->mirror + y * row;
+      mo_xr_row_from_half(xr, (const uint16_t *)((const uint8_t *)t->bo.cpu + y * t->row_pitch), m, w);
+      memcpy(xr->cpu + y * xr->pitch, m, row);
+   }
+   mo_xr_sync(t->device, xr, h);
+   xr->mirror_valid = true;
+   xr->stats.stores++;
+   xr->stats.store_us += (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_unlock(&xr->lock);
+}
+
+/* The XR textures a pass uses, at its boundaries: loads before it (after == false), stores after it. A colour
+ * attachment the pass does not store leaves the shadow as the tile buffer left it, which is not the buffer: the
+ * mirror is forgotten, and the next pass that reads the texture converts every row again. */
+static void
+mo_xr_pass(const struct mmd_pass *rec, bool after)
+{
+   for (unsigned i = 0; i < rec->nr_xr; i++) {
+      struct mo_xr *xr = rec->xr[i].t->xr;
+      if (!after && rec->xr[i].load)
+         mo_xr_load(rec->xr[i].t);
+      if (after && rec->xr[i].store)
+         mo_xr_store(rec->xr[i].t);
+      else if (after && rec->xr[i].discard) {
+         pthread_mutex_lock(&xr->lock);
+         xr->mirror_valid = false;
+         pthread_mutex_unlock(&xr->lock);
+      }
+   }
+}
+
+/* An encoder's note that its pass reads (load) or writes (store) a texture: kept when it is an XR texture over a
+ * buffer (or a view of one), with a reference until the command buffer goes. */
+static bool
+mo_xr_note(NmbEncoder *e, NmbTexture *t, bool load, bool store, bool discard)
+{
+   NmbTexture *root = mo_xr_root(t);
+   if (!root || (!load && !store && !discard))
+      return true;
+   for (unsigned i = 0; i < e->nr_xr; i++)
+      if (e->xr[i].t == root) {
+         e->xr[i].load |= load;
+         e->xr[i].store |= store;
+         e->xr[i].discard |= discard;
+         return true;
+      }
+   struct mmd_xr_use *n = realloc(e->xr, (e->nr_xr + 1) * sizeof(*n));
+   if (!n) {
+      MMD_REFUSE("mali-metal: out of memory");
+      return false;
+   }
+   e->xr = n;
+   root->refs++;
+   e->xr[e->nr_xr++] = (struct mmd_xr_use){root, load, store, discard};
+   return true;
+}
+
+static void
+mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n)
+{
+   for (unsigned i = 0; i < n; i++)
+      mmd_texture_release(xr[i].t);
+   free(xr);
+}
+
+static void
+mo_xr_free(struct mo_xr *xr)
+{
+   if (!xr)
+      return;
+   pthread_mutex_destroy(&xr->lock);
+   free(xr->mirror);
+   free(xr);
+}
+
+/* An XR texture over a buffer: a shadow of RGBA16Float in the driver's own memory, the buffer's packed rows converted
+ * into it before the first pass that reads it. */
+static NmbTexture *
+mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset, uint64_t bytes_per_row)
+{
+   const uint32_t bpp = mo_xr_bytes_per_pixel(desc->format);
+   struct NmbTextureDescriptor held = *desc;
+   held.format = mo_held_format(desc->format);
+   held.options &= ~0xf0ull; /* the shadow is the driver's memory, whatever storage mode the buffer's texture has */
+   if (!mo_texture_desc_ok(&held, false))
+      return NULL;
+   if (bytes_per_row < desc->width * bpp || bytes_per_row * desc->height > b->length ||
+       offset > b->length - bytes_per_row * desc->height || !b->bo.cpu) {
+      MMD_REFUSE("mali-metal: an extended-range %llux%llu texture of format %llu at %llu, %llu bytes a row, outside a "
+                 "%llu-byte buffer (or one the CPU cannot read)", (unsigned long long)desc->width,
+                 (unsigned long long)desc->height, (unsigned long long)desc->format, (unsigned long long)offset,
+                 (unsigned long long)bytes_per_row, (unsigned long long)b->length);
+      return NULL;
+   }
+   pthread_once(&mo_xr_tables_once, mo_xr_tables_make);
+   struct mo_xr *xr = calloc(1, sizeof(*xr));
+   if (xr)
+      xr->mirror = malloc(desc->width * bpp * desc->height);
+   NmbTexture *t = xr && xr->mirror ? mo_texture_new_held(b->device, &held) : NULL;
+   if (!t) {
+      if (!xr || !xr->mirror)
+         MMD_REFUSE("mali-metal: out of memory");
+      else
+         mm_set_call("texture_new_iosurface");
+      mo_xr_free(xr);
+      return NULL;
+   }
+   pthread_mutex_init(&xr->lock, NULL);
+   xr->buffer = b;
+   xr->cpu = (uint8_t *)b->bo.cpu + offset;
+   xr->gpu = b->bo.gpu + offset;
+   xr->pitch = bytes_per_row;
+   xr->bpp = bpp;
+   xr->srgb = desc->format == 553 || desc->format == 555;
+   t->xr = xr;
+   t->desc.format = desc->format;
+   return t;
+}
+
+bool
+mm_objects_texture_xr(struct NmbTexture *t, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
+                      struct mm_xr_stats *stats)
+{
+   if (!t || !t->xr)
+      return false;
+   *shadow = t->bo.cpu;
+   *shadow_gpu = t->bo.gpu;
+   *shadow_pitch = t->row_pitch;
+   pthread_mutex_lock(&t->xr->lock);
+   *stats = t->xr->stats;
+   pthread_mutex_unlock(&t->xr->lock);
+   return true;
+}
+
+/* A linear texture over a buffer's bytes: an IOSurface's base and row pitch arrive here. An extended-range format
+ * (BGR10_XR, BGRA10_XR) keeps the buffer's packed bytes and is held in a shadow (mo_texture_new_xr). */
 NmbTexture *
 mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset,
                           uint64_t bytes_per_row, bool iosurface)
 {
    (void)iosurface;
+   if (desc && mo_xr_bytes_per_pixel(desc->format))
+      return mo_texture_new_xr(b, desc, offset, bytes_per_row);
+   if (desc && (desc->format == 550 || desc->format == 551)) {
+      MMD_REFUSE("mali-metal: not supported: a two-plane extended-range texture (format %llu) over a buffer or an "
+                 "IOSurface (N11: BGR10_XR and BGRA10_XR only)", (unsigned long long)desc->format);
+      return NULL;
+   }
    if (!mo_texture_desc_ok(desc, false))
       return NULL;
    if (bytes_per_row * desc->height > b->length || offset > b->length - bytes_per_row * desc->height) {
@@ -1064,7 +1453,9 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
                  (unsigned long long)sp->plane, sp->pixel_format);
       return NULL;
    }
-   if (!sp->bytes_per_row || sp->bytes_per_row < desc->width * mo_bytes_per_pixel(desc->format)) {
+   const uint32_t bpp = mo_xr_bytes_per_pixel(desc->format) ? mo_xr_bytes_per_pixel(desc->format)
+                                                             : mo_bytes_per_pixel(desc->format);
+   if (!sp->bytes_per_row || sp->bytes_per_row < desc->width * bpp) {
       MMD_REFUSE("mali-metal: an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
                  (unsigned long long)sp->bytes_per_row, (unsigned long long)desc->width);
       return NULL;
@@ -1158,6 +1549,7 @@ mmd_texture_release(NmbTexture *t)
       mm_image_destroy(t->level_view[l]);
    if (t->of)
       mmd_texture_release(t->of);
+   mo_xr_free(t->xr);
    mm_image_destroy(t->image);
    mo_heap_drop(&t->heap);
    if (t->bo.size)
@@ -1774,8 +2166,10 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
    /* a command buffer that completed (status 4: every job done, none faulted or timed out) or was never committed gives
     * its passes' buffers to the device's cache; one that errored gives them back to the kernel */
    const bool gpu_done = cb->status == 4 || cb->status < 2;
-   for (unsigned i = 0; i < cb->nr_passes; i++)
+   for (unsigned i = 0; i < cb->nr_passes; i++) {
       mm_pass_destroy_done(cb->passes[i].pass, gpu_done);
+      mo_xr_uses_release(cb->passes[i].xr, cb->passes[i].nr_xr);
+   }
    free(cb->passes);
    free(cb->blits);
    pthread_mutex_destroy(&cb->lock);
@@ -1998,13 +2392,16 @@ mo_complete(void *arg)
          mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
          mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
       }
+      mo_xr_pass(&cb->passes[i], false);
       mo_sync(gpu, cb->passes[i].pass, false);
       const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
       if (submitted && i + 1 == cb->nr_passes)
          mo_scheduled(cb); /* the last pass is in the kernel's queue */
       const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
-      if (waited == 0)
+      if (waited == 0) {
          mo_sync(gpu, cb->passes[i].pass, true);
+         mo_xr_pass(&cb->passes[i], true);
+      }
       if (mm_verbose)
          mo_report_pass(i, &cb->passes[i], submitted, seqno, waited);
       if (!submitted || waited != 0) {
@@ -2400,6 +2797,15 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       return NULL;
    }
    e->cb = cb;
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
+      const struct NmbPassAttachment *c = &desc->colors[i];
+      if (c->texture && !mo_xr_note(e, c->texture, c->load == 1 /* MTLLoadActionLoad */,
+                                    c->store == 1 /* MTLStoreActionStore */, c->store != 1)) {
+         mm_pass_destroy(e->pass);
+         mo_encoder_free(e);
+         return NULL;
+      }
+   }
    cb->open = e;
    return e;
 }
@@ -2424,7 +2830,7 @@ mmd_encoder_end(NmbEncoder *e)
       mo_encoder_free(e);
       return true;
    }
-   struct mmd_pass rec = {.pass = e->pass};
+   struct mmd_pass rec = {.pass = e->pass, .xr = e->xr, .nr_xr = e->nr_xr};
    if (!mm_pass_end(e->pass, &rec.vtc_jc, &rec.frag_jc)) {
       mmd_encoder_discard(e);
       return false;
@@ -2441,6 +2847,8 @@ mmd_encoder_end(NmbEncoder *e)
       cb->cap_passes = cap;
    }
    cb->passes[cb->nr_passes++] = rec;
+   e->xr = NULL; /* the pass's now */
+   e->nr_xr = 0;
    cb->open = NULL;
    mo_encoder_free(e);
    return true;
@@ -2536,6 +2944,9 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
                  MM_MAX_TEXTURES - 1);
       return false;
    }
+   /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
+   if (t && !mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
+      return false;
    e->textures[index] = t ? t->image : NULL;
    return true;
 }
@@ -2986,6 +3397,12 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
    uint32_t lw = 0, lh = 0, ld = 1, pitch;
    uint64_t off, zs;
    uint32_t bw, bh;
+   if (mo_xr_root((NmbTexture *)t)) {
+      /* its shadow is filled and drained at pass boundaries only (N11); a blit on the CPU would see neither */
+      MO_REFUSE(call, "mali-metal: not supported: a blit with an extended-range texture over a buffer (format %llu)",
+                (unsigned long long)t->desc.format);
+      return false;
+   }
    if (!t || !mo_block(mo_texture_format(t), &bw, &bh) || !mo_texture_cpu(t)) {
       MO_REFUSE(call, "mali-metal: not supported: a blit with a texture that is memoryless or of format %llu",
                 t ? (unsigned long long)t->desc.format : 0ull);
