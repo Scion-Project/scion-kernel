@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 794 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 801 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -1081,7 +1081,7 @@ CONFIG_SOUND=4
 # CONFIG_VIRTIO_SOUND is not set
 
 #
-# Wi-Fi (51)
+# Wi-Fi (53)
 #
 
 # Wi-Fi: the radio, its driver, a connection (also fw-wifi/mac and fw-wifi/network) [needs fw-wifi/ from the phone]
@@ -1101,6 +1101,9 @@ CONFIG_WIFI=y
 
 # the rings' indices stay in the chip's RAM, not written into ours by its DMA (lx-state.patch)
 # CONFIG_BRCMFMAC_TCM_IDX is not set
+
+# read by hakios.sta.c (kernel)
+# CONFIG_STA_REJOIN is not set
 
 # start the DSP although the one before it was shut down without having acknowledged a stop: THAT HAS RESET THE PHONE, ...
 # CONFIG_WIFI_AGAIN is not set
@@ -1164,6 +1167,9 @@ CONFIG_WIFI=y
 
 # steps K and later have not been seen to work (default: the last one)
 # CONFIG_WIFI_NEW is not set
+
+# read by hakios.apple80211.c (kernel)
+# CONFIG_WIFI_NOISE is not set
 
 # the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
 # CONFIG_WIFI_NVRAM is not set
@@ -1401,7 +1407,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SOC_SMEM is not set
 
 #
-# Cameras (42)
+# Cameras (44)
 #
 
 # the cameras (5 is what the README uses) [needs fw-camera/ from the phone]
@@ -1458,6 +1464,9 @@ CONFIG_MODEM_AGAIN=y
 # the first exposure of step 5's frame in lines of 26.3 us (default 1000, at most 1262)
 # CONFIG_CAM_S9_EXP is not set
 
+# read by hakios.exynos_camera.c (kernel)
+# CONFIG_CAM_S9_FRONT_XFORM is not set
+
 # the first analog gain of step 5's frame, 0x20 being 1x (default 0x40, at most 0x200)
 # CONFIG_CAM_S9_GAIN is not set
 
@@ -1478,6 +1487,9 @@ CONFIG_MODEM_AGAIN=y
 
 # the rear frames turned half round for user space (default 0: the sensor flips itself)
 # CONFIG_CAM_S9_REAR_TURN is not set
+
+# read by hakios.exynos_camera.c (kernel)
+# CONFIG_CAM_S9_REAR_XFORM is not set
 
 # camshot's colour saturation in per cent (default 140; 100: none; at most 300)
 # CONFIG_CAM_S9_SAT is not set
@@ -1720,7 +1732,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (213)
+# User space (216)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -1881,6 +1893,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by camera_stills.c (user space)
 # CONFIG_CAM_FUSION is not set
+
+# decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
+# CONFIG_CAM_IDLE_STOP is not set
 
 # read by camera_metal.c (user space)
 # CONFIG_CAM_METAL is not set
@@ -2268,6 +2283,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 # CONFIG_RTC_PMIC is not set
+
+# read by inject_sb.c (user space)
+# CONFIG_SB_BAR is not set
 
 # read by inject_sb.c (user space)
 # CONFIG_SB_FPS is not set
