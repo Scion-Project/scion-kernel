@@ -84,6 +84,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/run.sh
       - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
         run: sh tools/ios27/metal/panvk-build-id-test.sh
+      - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"
+        run: sh tools/ios27/metal/panvk-spare-slabs-test.sh
       - name: "PanVK: an allocation the kernel refuses leaves the command buffer in error, never a store through NULL (mesa26-panvk-alloc-fail in PATCHES after every patch editing its files, the draw paths guarded)"
         run: sh tools/ios27/metal/panvk-alloc-fail-test.sh
       - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"

@@ -11,7 +11,7 @@ W=${W:-$PWD/build/metal27}; B=$W/build/mesa; M=$B/mesa-26.2.6
 SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}
 # The libvulkan_panfrost.dylib of phone 1's c2 bundle (cc241e55..., 14 November) was built from exactly these patches, with the
 # shim of that day, except for the two braces mesa26-panvk-batch-stats.patch restores in panvk_vX_cmd_query.c.
-PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa26-bifrost-ra-multispill mesa26-bifrost-v6-clper-read-invocation mesa26-panvk-host-images
+PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa26-bifrost-ra-multispill mesa26-bifrost-v6-clper-read-invocation mesa26-panvk-host-images mesa26-panvk-spare-slabs
 	mesa26-panvk-tiler-heap-halves mesa26-panvk-batch-stats mesa26-panvk-cpu-desc-copy mesa26-panvk-cpu-minmax mesa26-panvk-cpu-direct
 	mesa26-panvk-compile-budget mesa26-panvk-fp16-knob mesa26-panvk-cache-id mesa26-panvk-alloc-fail"
 # mesa26-panvk-alloc-fail (10 December, on: a crash fix): when the kernel refuses a buffer (StarbiteMali's per-client cap) PanVK
@@ -28,6 +28,12 @@ PATCHES="mesa26-panvk-ios mesa26-panvk-null-vs mesa26-panvk-shader-size-cap mesa
 # without it), and the draw and copy counters of the shim's statistics line (docs/ios27/PERFORMANCE.md section 7).
 # mesa26-panvk-cpu-direct (18 November): with STARBITE_PANVK_CPU_DIRECT=1 an indexed draw whose range the CPU found is recorded
 # as a direct draw, without the helper compute job before it (docs/ios27/PERFORMANCE.md section 9; off without the variable).
+# mesa26-panvk-spare-slabs (10 December, OFF unless STARBITE_PANVK_SPARE_KB=<KiB> is set; not run on a phone yet): PanVK keeps a
+# reset command buffer's 64 KiB descriptor/TLS/varying slabs on its command pool's free lists until the pool is destroyed, and
+# metal2vulkan never destroys its pools, so a process's slabs only grow to its worst frame: backboardd went from 105 to 2670 of
+# them (about 167 MiB) through a Camera/Photos loop and hit StarbiteMali's 514 MiB per-client cap. With the variable, the free
+# slabs above that many KiB (all pools of the process together) go back to the kernel when a command buffer is reset; a line
+# "PanVK[pid] spare slabs: ..." goes to the kernel log at the first release and every 1024th. Counting is always on, release not.
 MESA_SHA256=b9436b3e1a8be76fbd4823dc884f90596ab7c6ac5e1867a305e66ffccfb31a92
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"
 IOS_SDK=${IOS_SDK:-$DEVELOPER_DIR/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk}
