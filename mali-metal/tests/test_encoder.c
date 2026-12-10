@@ -1766,6 +1766,69 @@ test_scratch(void)
    fixture_finish(&x);
 }
 
+/* Item 4: a pass referencing >128 distinct buffers/ranges defers quadratic linear scans to a single O(N log N)
+ * sort+merge in mm_pass_end; mutation twin: overlapping/adjacent subranges collapse cleanly without duplicates. */
+static void
+test_many_pass_ranges(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV, .fs = MM_FS_SOLID, .color_formats = {MM_FMT_BGRA8_UNORM},
+      .blend = {{.set = true, .opaque = true, .color_mask = 0xf}}, .solid_color = {1, 0, 0, 1},
+      .attribute_count = 2, .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+   struct mm_pass_desc pd = {.colors = {{.image = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
+   struct mm_pass *pass = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
+   CHECK(pipe && pass, "many ranges setup");
+
+   struct mm_gpu *g = &x.f->gpu;
+   struct mm_bo bufs[160];
+   unsigned made = 0;
+   for (unsigned i = 0; i < 160; i++) {
+      if (!g->ops->bo_new(g->impl, 4096, false, "vb", &bufs[i]))
+         break;
+      made++;
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+                          .vertex_buffers = {bufs[i].gpu}, .vertex_buffer_size = {256}};
+      CHECK(mm_pass_draw(pass, &d), "draw range %u", i);
+      if (i % 4 == 0) {
+         /* Mutation twin: overlapping & bridging slice `[gpu + 128, gpu + 512)` must merge cleanly into [gpu, gpu+512). */
+         struct mm_draw ov = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+                              .vertex_buffers = {bufs[i].gpu + 128}, .vertex_buffer_size = {384}};
+         CHECK(mm_pass_draw(pass, &ov), "overlap range %u", i);
+      }
+   }
+   uint64_t vtc = 0, frag = 0;
+   CHECK(made == 160 && mm_pass_end(pass, &vtc, &frag), "many ranges ended cleanly");
+   const struct mm_range *ur = NULL;
+   bool all = true;
+   const unsigned nu = mm_pass_uses(pass, &ur, &all);
+   bool sorted = true, merged_ok = true;
+   for (unsigned i = 1; i < nu; i++) {
+      if (ur[i].gpu <= ur[i - 1].gpu + ur[i - 1].size)
+         sorted = false;
+   }
+   for (unsigned i = 0; i < 160; i += 4) {
+      bool found = false;
+      for (unsigned j = 0; j < nu; j++)
+         if (ur[j].gpu == bufs[i].gpu && ur[j].size == 512)
+            found = true;
+      merged_ok &= found;
+   }
+   CHECK(!all && nu == 161 && sorted && merged_ok,
+         "160 distinct VBOs + overlaps merged into 161 sorted ranges (%u, sorted=%d, merged=%d)",
+         nu, sorted, merged_ok);
+
+   for (unsigned i = 0; i < made; i++)
+      g->ops->bo_free(g->impl, &bufs[i]);
+   mm_pass_destroy(pass);
+   mm_pipeline_destroy(pipe);
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
@@ -1778,4 +1841,5 @@ mm_test_encoder(void)
    test_levels();
    test_scratch();
    test_vertex_textures();
+   test_many_pass_ranges();
 }

@@ -66,6 +66,8 @@ struct NmbDevice {
    NmbBuffer *imports_head;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
+   struct mm_image *null_image;
+   struct mm_image *null_image_3d;
 };
 
 static double mo_now(void);
@@ -143,6 +145,7 @@ struct NmbRenderPipeline {
    uint32_t slots;
    struct mo_samplers fs_samplers;
    uint32_t fs_3d; /* bit n: the fragment function's texture n is a texture3d (mo_textures_3d) */
+   uint32_t fs_tex_count, fs_samp_count;
 };
 
 /* A queue runs its command buffers in commit order (Metal's guarantee): a persistent submit thread hands each pure-GPU
@@ -242,6 +245,7 @@ struct NmbCommandBuffer {
    pthread_mutex_t lock;
    pthread_cond_t done;
    NmbEncoder *open;
+   NmbEncoder *free_enc; /* one cached encoder per CB so multi-pass frames avoid per-pass calloc/free */
 };
 
 #define MMD_MAX_VB 31
@@ -252,14 +256,8 @@ struct NmbEncoder {
    NmbRenderPipeline *pipeline;
    NmbComputePipeline *kernel;
    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
-   uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
-   /* Metal's buffer argument tables, [0] vertex (or a compute encoder's kernel) [1] fragment: the buffer (for setBuffer offsets) and what the draw
-    * binds; setBytes: copies live in bytes[][] (malloc'd, freed with the encoder) until the draw copies them on. */
-   NmbBuffer *buffer[2][MM_MAX_BUFFERS];
-   struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
-   void *bytes[2][MM_MAX_BUFFERS];
-   struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   uint32_t bind_mask[2], bytes_mask[2], vb_mask;
+   uint16_t tex_mask, samp_mask;
    double viewport[6];
    uint32_t scissor[4];
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
@@ -274,18 +272,111 @@ struct NmbEncoder {
    float blend_color[4];
    struct mmd_xr_use *xr; /* the extended-range textures over buffers the pass reads or writes (N11) */
    unsigned nr_xr;
+   /* Larger per-slot tables at the tail; only active indices in the bitmasks are zeroed on encoder reuse. */
+   uint64_t vb[MMD_MAX_VB], vb_size[MMD_MAX_VB];
+   /* Metal's buffer argument tables, [0] vertex (or a compute encoder's kernel) [1] fragment: the buffer (for setBuffer offsets) and what the draw
+    * binds; setBytes: copies live in bytes[][] (reused across passes in a CB) until the draw copies them on. */
+   NmbBuffer *buffer[2][MM_MAX_BUFFERS];
+   struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
+   void *bytes[2][MM_MAX_BUFFERS];
+   size_t bytes_cap[2][MM_MAX_BUFFERS];
+   struct mm_image *textures[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_TEXTURES];
 };
 
 static void mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n);
 
 static void
-mo_encoder_free(NmbEncoder *e)
+mo_encoder_destroy(NmbEncoder *e)
 {
-   for (unsigned s = 0; s < 2; s++)
-      for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
+   if (!e)
+      return;
+   for (unsigned s = 0; s < 2; s++) {
+      uint32_t m = e->bytes_mask[s];
+      while (m) {
+         const unsigned i = (unsigned)__builtin_ctz(m);
+         m &= m - 1;
          free(e->bytes[s][i]);
+      }
+   }
    mo_xr_uses_release(e->xr, e->nr_xr);
    free(e);
+}
+
+static NmbEncoder *
+mo_encoder_take(NmbCommandBuffer *cb)
+{
+   NmbEncoder *e = cb->free_enc;
+   if (e) {
+      cb->free_enc = NULL;
+      e->cb = cb;
+      return e;
+   }
+   e = calloc(1, sizeof(*e));
+   if (e)
+      e->cb = cb;
+   return e;
+}
+
+static void
+mo_encoder_return(NmbCommandBuffer *cb, NmbEncoder *e)
+{
+   if (!e)
+      return;
+   if (!cb || cb->free_enc) {
+      mo_encoder_destroy(e);
+      return;
+   }
+   for (unsigned s = 0; s < 2; s++) {
+      uint32_t m = e->bind_mask[s];
+      while (m) {
+         const unsigned i = (unsigned)__builtin_ctz(m);
+         m &= m - 1;
+         e->buffer[s][i] = NULL;
+         e->bind[s][i] = (struct mm_buffer_binding){0};
+      }
+      e->bind_mask[s] = 0;
+   }
+   uint32_t vm = e->vb_mask;
+   while (vm) {
+      const unsigned i = (unsigned)__builtin_ctz(vm);
+      vm &= vm - 1;
+      e->vb[i] = 0;
+      e->vb_size[i] = 0;
+   }
+   e->vb_mask = 0;
+   uint32_t tm = e->tex_mask;
+   while (tm) {
+      const unsigned i = (unsigned)__builtin_ctz(tm);
+      tm &= tm - 1;
+      e->textures[i] = NULL;
+   }
+   e->tex_mask = 0;
+   uint32_t sm = e->samp_mask;
+   while (sm) {
+      const unsigned i = (unsigned)__builtin_ctz(sm);
+      sm &= sm - 1;
+      e->samplers[i] = NULL;
+   }
+   e->samp_mask = 0;
+   mo_xr_uses_release(e->xr, e->nr_xr);
+   e->xr = NULL;
+   e->nr_xr = 0;
+   e->pass = NULL;
+   e->compute = false;
+   e->pipeline = NULL;
+   e->kernel = NULL;
+   e->threadgroup_length = 0;
+   memset(e->viewport, 0, sizeof(e->viewport));
+   memset(e->scissor, 0, sizeof(e->scissor));
+   e->cull_mode = e->winding = e->fill_mode = 0;
+   e->scissor_empty = false;
+   memset(&e->ds, 0, sizeof(e->ds));
+   e->ds_set = false;
+   e->stencil_ref[0] = e->stencil_ref[1] = 0;
+   memset(e->depth_bias, 0, sizeof(e->depth_bias));
+   memset(e->blend_color, 0, sizeof(e->blend_color));
+   cb->free_enc = e;
 }
 
 const char *
@@ -993,7 +1084,7 @@ mmd_buffer_contents(const NmbBuffer *b)
    NmbBuffer *m = (NmbBuffer *)b;
    if (m->bo.imported) {
       pthread_mutex_lock(&m->device->imports_lock);
-      m->cpu_exposed = true;
+      __atomic_store_n(&m->cpu_exposed, true, __ATOMIC_RELEASE);
       m->cpu_dirty = true;
       pthread_mutex_unlock(&m->device->imports_lock);
    }
@@ -1535,7 +1626,7 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
       if (iosurface)
          b->is_iosurface = true;
       else
-         b->cpu_exposed = true;
+         __atomic_store_n(&b->cpu_exposed, true, __ATOMIC_RELEASE);
       pthread_mutex_unlock(&b->device->imports_lock);
    }
    return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL);
@@ -1731,10 +1822,20 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
    uint32_t bw, bh;
    const uint64_t bb = mo_block(t->desc.format, &bw, &bh), depth = region[5] ? region[5] : 1;
    const uint64_t rows = (region[4] + bh - 1) / bh, row = (region[3] + bw - 1) / bw * bb; /* rows of blocks */
-   for (uint64_t z = 0; z < depth; z++)
-      for (uint64_t r = 0; r < rows; r++)
-         memcpy(dst + (region[2] + z) * zs + (region[1] / bh + r) * pitch + region[0] / bw * bb,
-                (const uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row, row);
+   if (region[0] == 0 && row == pitch && bytes_per_row == pitch) {
+      const uint64_t dst_y0 = (region[1] / bh) * pitch;
+      if (depth == 1 || bytes_per_image == zs) {
+         memcpy(dst + region[2] * zs + dst_y0, bytes, depth * rows * pitch);
+      } else {
+         for (uint64_t z = 0; z < depth; z++)
+            memcpy(dst + (region[2] + z) * zs + dst_y0, (const uint8_t *)bytes + z * bytes_per_image, rows * pitch);
+      }
+   } else {
+      for (uint64_t z = 0; z < depth; z++)
+         for (uint64_t r = 0; r < rows; r++)
+            memcpy(dst + (region[2] + z) * zs + (region[1] / bh + r) * pitch + region[0] / bw * bb,
+                   (const uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row, row);
+   }
    const NmbTexture *root = t->of ? t->of : t;
    if (root->on && root->on->bo.imported) {
       pthread_mutex_lock(&root->device->imports_lock);
@@ -2043,12 +2144,10 @@ mo_samplers_free(struct mo_samplers *s)
  * reads with the filler's nearest-filtered clamp, as a texture slot left empty reads mo_null_image). */
 static void
 mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
-                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t *count)
+                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n)
 {
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
+   for (uint32_t i = 0; i < n; i++)
       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
-   }
-   *count = MM_MAX_TEXTURES;
 }
 
 static NmbRenderPipeline *
@@ -2160,6 +2259,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
    rp->fs_3d = mo_textures_3d(desc->fragment->air);
+   mm_pipeline_counts(rp->p, &rp->fs_tex_count, &rp->fs_samp_count);
    if (!mo_samplers_make(d, "render_pipeline_new", desc->fragment->air, &rp->fs_samplers))
       goto fail;
    mm_set_call(NULL);
@@ -2319,6 +2419,7 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
    }
    free(cb->passes);
    free(cb->blits);
+   mo_encoder_destroy(cb->free_enc);
    pthread_mutex_destroy(&cb->lock);
    pthread_cond_destroy(&cb->done);
    NmbQueue *q = cb->queue;
@@ -3243,22 +3344,22 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
          .clear = {(float)c->clear[0], (float)c->clear[1], (float)c->clear[2], (float)c->clear[3]},
       };
    }
-   NmbEncoder *e = calloc(1, sizeof(*e));
+   NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
    if (!(e->pass = mm_pass_begin(cb->queue->device->dev, &pd))) {
-      free(e);
+      mo_encoder_return(cb, e);
       return NULL;
    }
-   e->cb = cb;
    for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
       const struct NmbPassAttachment *c = &desc->colors[i];
       if (c->texture && !mo_xr_note(e, c->texture, c->load == 1 /* MTLLoadActionLoad */,
                                     c->store == 1 /* MTLStoreActionStore */, c->store != 1)) {
          mm_pass_destroy(e->pass);
-         mo_encoder_free(e);
+         e->pass = NULL;
+         mo_encoder_return(cb, e);
          return NULL;
       }
    }
@@ -3271,10 +3372,13 @@ mmd_encoder_discard(NmbEncoder *e)
 {
    if (!e)
       return;
-   if (e->pass)
+   if (e->pass) {
       mm_pass_destroy(e->pass);
-   e->cb->open = NULL;
-   mo_encoder_free(e);
+      e->pass = NULL;
+   }
+   NmbCommandBuffer *cb = e->cb;
+   cb->open = NULL;
+   mo_encoder_return(cb, e);
 }
 
 bool
@@ -3283,7 +3387,7 @@ mmd_encoder_end(NmbEncoder *e)
    NmbCommandBuffer *cb = e->cb;
    if (!e->pass) { /* a blit encoder: its operations are already in the command buffer */
       cb->open = NULL;
-      mo_encoder_free(e);
+      mo_encoder_return(cb, e);
       return true;
    }
    struct mmd_pass rec = {.pass = e->pass, .xr = e->xr, .nr_xr = e->nr_xr};
@@ -3305,8 +3409,9 @@ mmd_encoder_end(NmbEncoder *e)
    cb->passes[cb->nr_passes++] = rec;
    e->xr = NULL; /* the pass's now */
    e->nr_xr = 0;
+   e->pass = NULL;
    cb->open = NULL;
-   mo_encoder_free(e);
+   mo_encoder_return(cb, e);
    return true;
 }
 
@@ -3337,9 +3442,9 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
       return false;
    }
    e->buffer[s][index] = b;
-   if (b && b->bo.imported) {
+   if (b && b->bo.imported && !__atomic_load_n(&b->cpu_exposed, __ATOMIC_ACQUIRE)) {
       pthread_mutex_lock(&b->device->imports_lock);
-      b->cpu_exposed = true;
+      __atomic_store_n(&b->cpu_exposed, true, __ATOMIC_RELEASE);
       b->cpu_dirty = true;
       pthread_mutex_unlock(&b->device->imports_lock);
    }
@@ -3348,9 +3453,15 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
       .cpu = b && b->bo.cpu ? (const char *)b->bo.cpu + offset : NULL,
       .size = b ? (uint32_t)(b->length - offset > UINT32_MAX ? UINT32_MAX : b->length - offset) : 0,
    };
+   if (b)
+      e->bind_mask[s] |= 1u << index;
+   else
+      e->bind_mask[s] &= ~(1u << index);
    if (stage == 1) {
       e->vb[index] = e->bind[0][index].gpu;
       e->vb_size[index] = b ? b->length - offset : 0;
+      if (b)
+         e->vb_mask |= 1u << index;
    }
    return true;
 }
@@ -3382,18 +3493,27 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
                  "up to 4 KiB)", length, index, stage);
       return false;
    }
-   void *copy = realloc(e->bytes[s][index], length ? length : 1);
-   if (!copy) {
-      MMD_REFUSE("mali-metal: out of memory");
-      return false;
+   const size_t need = length ? length : 1;
+   void *copy = e->bytes[s][index];
+   if (need > e->bytes_cap[s][index]) {
+      copy = realloc(copy, need);
+      if (!copy) {
+         MMD_REFUSE("mali-metal: out of memory");
+         return false;
+      }
+      e->bytes[s][index] = copy;
+      e->bytes_cap[s][index] = need;
+      e->bytes_mask[s] |= 1u << index;
    }
-   memcpy(copy, bytes, length);
-   e->bytes[s][index] = copy;
+   if (length)
+      memcpy(copy, bytes, length);
    e->buffer[s][index] = NULL;
    e->bind[s][index] = (struct mm_buffer_binding){.cpu = copy, .size = (uint32_t)length};
+   e->bind_mask[s] |= 1u << index;
    if (stage == 1) {
       e->vb[index] = 0; /* vertex data by setVertexBytes: the pass copies it at the draw (mm_draw.vertex_bytes) */
       e->vb_size[index] = length;
+      e->vb_mask |= 1u << index;
    }
    return true;
 }
@@ -3410,6 +3530,10 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    if (t && !mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
       return false;
    e->textures[index] = t ? t->image : NULL;
+   if (t)
+      e->tex_mask |= (uint16_t)(1u << index);
+   else
+      e->tex_mask &= (uint16_t)~(1u << index);
    return true;
 }
 
@@ -3422,6 +3546,10 @@ mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t i
       return false;
    }
    e->samplers[index] = s ? s->s : NULL;
+   if (s)
+      e->samp_mask |= (uint16_t)(1u << index);
+   else
+      e->samp_mask &= (uint16_t)~(1u << index);
    return true;
 }
 
@@ -3608,6 +3736,10 @@ mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint6
 static struct mm_image *
 mo_null_image(NmbDevice *d, bool three_d)
 {
+   struct mm_image *cached =
+      __atomic_load_n(three_d ? &d->null_image_3d : &d->null_image, __ATOMIC_ACQUIRE);
+   if (cached)
+      return cached;
    pthread_mutex_lock(&d->stats_lock);
    NmbTexture **slot = three_d ? &d->null_texture_3d : &d->null_texture;
    if (!*slot) {
@@ -3619,6 +3751,8 @@ mo_null_image(NmbDevice *d, bool three_d)
          memset((*slot)->bo.cpu, 0, (*slot)->bo.size);
    }
    struct mm_image *image = *slot ? (*slot)->image : NULL;
+   if (image)
+      __atomic_store_n(three_d ? &d->null_image_3d : &d->null_image, image, __ATOMIC_RELEASE);
    pthread_mutex_unlock(&d->stats_lock);
    return image;
 }
@@ -3638,32 +3772,48 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       MMD_REFUSE("mali-metal: a draw without a render pipeline state");
       return false;
    }
-   d->pipeline = e->pipeline->p;
+   NmbRenderPipeline *rp = e->pipeline;
+   d->pipeline = rp->p;
    if (e->scissor_empty)
       return true; /* an empty scissor: nothing of the draw is inside it */
-   d->texture_count = MM_MAX_TEXTURES;
-   d->sampler_count = MM_MAX_TEXTURES;
    struct mmt_draw_state st;
    const bool polygon = d->primitive == MM_PRIM_TRIANGLE || d->primitive == MM_PRIM_TRIANGLE_STRIP;
+   d->cull_front = d->cull_back = d->front_ccw = false;
    if (mmt_draw_state_translate(e->cull_mode, e->winding, e->fill_mode, polygon, &st)) {
       d->cull_front = st.cull_front;
       d->cull_back = st.cull_back;
       d->front_ccw = st.front_face_ccw;
    }
-   memcpy(d->buffers, e->bind, sizeof(d->buffers));
-   memcpy(d->blend_color, e->blend_color, sizeof(d->blend_color));
-   for (unsigned s = 0; s < e->pipeline->slots; s++) {
-      d->vertex_buffers[s] = e->vb[e->pipeline->slot_buffer[s]];
-      d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
-      d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : e->bind[0][e->pipeline->slot_buffer[s]].cpu;
+   d->buffer_mask_valid = true;
+   for (unsigned s = 0; s < 2; s++) {
+      uint32_t m = e->bind_mask[s];
+      d->buffer_mask[s] = m;
+      while (m) {
+         const unsigned i = (unsigned)__builtin_ctz(m);
+         m &= m - 1;
+         d->buffers[s][i] = e->bind[s][i];
+      }
    }
-   struct mm_image *null_image = mo_null_image(e->cb->queue->device, false);
-   struct mm_image *null_3d = e->pipeline->fs_3d ? mo_null_image(e->cb->queue->device, true) : null_image;
-   if (!null_image || !null_3d)
-      return false;
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
-      d->textures[i] = e->textures[i] ? e->textures[i] : (e->pipeline->fs_3d >> i) & 1 ? null_3d : null_image;
-   mo_samplers_bind(&e->pipeline->fs_samplers, e->samplers, d->samplers, &d->sampler_count);
+   memcpy(d->blend_color, e->blend_color, sizeof(d->blend_color));
+   for (unsigned s = 0; s < rp->slots; s++) {
+      const uint32_t idx = rp->slot_buffer[s];
+      d->vertex_buffers[s] = e->vb[idx];
+      d->vertex_buffer_size[s] = e->vb_size[idx];
+      d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : ((e->bind_mask[0] >> idx) & 1 ? e->bind[0][idx].cpu : NULL);
+   }
+   const uint32_t ntex = rp->fs_tex_count, nsamp = rp->fs_samp_count;
+   d->texture_count = ntex;
+   d->sampler_count = nsamp;
+   if (ntex) {
+      struct mm_image *null_image = mo_null_image(e->cb->queue->device, false);
+      struct mm_image *null_3d = rp->fs_3d ? mo_null_image(e->cb->queue->device, true) : null_image;
+      if (!null_image || !null_3d)
+         return false;
+      for (uint32_t i = 0; i < ntex; i++)
+         d->textures[i] = e->textures[i] ? e->textures[i] : ((rp->fs_3d >> i) & 1 ? null_3d : null_image);
+   }
+   if (nsamp)
+      mo_samplers_bind(&rp->fs_samplers, e->samplers, d->samplers, nsamp);
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
    return mm_pass_draw(e->pass, d);
@@ -3673,7 +3823,14 @@ bool
 mmd_render_draw(NmbEncoder *e, uint64_t primitive, uint32_t start, uint32_t count, uint32_t instances,
                 uint32_t base_instance)
 {
-   struct mm_draw d = {.primitive = (uint32_t)primitive, .vertex_start = start, .vertex_count = count};
+   struct mm_draw d;
+   d.primitive = (uint32_t)primitive;
+   d.vertex_start = start;
+   d.vertex_count = count;
+   d.index_size = 0;
+   d.index_gpu = 0;
+   d.index_cpu = NULL;
+   d.base_vertex = 0;
    return mo_draw(e, &d, instances, base_instance);
 }
 
@@ -3694,14 +3851,14 @@ mmd_render_draw_indexed(NmbEncoder *e, uint64_t primitive, uint32_t count, uint6
                  (unsigned long long)offset, (unsigned long long)indices->length);
       return false;
    }
-   struct mm_draw d = {
-      .primitive = (uint32_t)primitive,
-      .vertex_count = count,
-      .index_size = size,
-      .index_gpu = indices->bo.gpu + offset,
-      .index_cpu = indices->bo.cpu ? (const char *)indices->bo.cpu + offset : NULL,
-      .base_vertex = base_vertex,
-   };
+   struct mm_draw d;
+   d.primitive = (uint32_t)primitive;
+   d.vertex_start = 0;
+   d.vertex_count = count;
+   d.index_size = size;
+   d.index_gpu = indices->bo.gpu + offset;
+   d.index_cpu = indices->bo.cpu ? (const char *)indices->bo.cpu + offset : NULL;
+   d.base_vertex = base_vertex;
    return mo_draw(e, &d, instances, base_instance);
 }
 
@@ -3796,12 +3953,11 @@ mmd_blit_encoder_new(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
-   NmbEncoder *e = calloc(1, sizeof(*e));
+   NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   e->cb = cb;
    cb->open = e;
    return e;
 }
@@ -4684,18 +4840,17 @@ mmd_compute_encoder_new(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
-   NmbEncoder *e = calloc(1, sizeof(*e));
+   NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
    if (!(e->pass = mm_compute_begin(cb->queue->device->dev))) {
-      free(e);
+      mo_encoder_return(cb, e);
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
    e->compute = true;
-   e->cb = cb;
    cb->open = e;
    return e;
 }
@@ -4788,7 +4943,7 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       return false;
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) /* mo_null_image */
       d.textures[i] = e->textures[i] ? e->textures[i] : (e->kernel->textures_3d >> i) & 1 ? null_3d : null_image;
-   mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, &d.sampler_count);
+   mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, d.sampler_count);
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))
       return false;
