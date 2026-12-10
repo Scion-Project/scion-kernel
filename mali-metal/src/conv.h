@@ -81,7 +81,8 @@ uint64_t mm_conv_emulate(const struct mm_conv_key *key, const struct mm_conv_pla
 
 /* Test mutations (0: none): 1 the luma's rounding term dropped, 2 an XR store's red and blue swapped, 3 the chroma
  * filter's far weight 0 (the arithmetic: both builds take it); 4 a converted use's flags kept (objects.c: the CPU
- * converts too and the command buffer runs synced); 5 no shadow counted current (a load before every reading pass).
+ * converts too and the command buffer runs synced); 5 no shadow counted current (a load before every reading pass);
+ * 6 two held textures over the same planes not seen as sharing them (an _sRGB twin reads before the other's store).
  * Mutation-twin tests only. */
 extern unsigned mm_conv_mutation;
 
