@@ -143,7 +143,10 @@ What it does change:
   15 passes a frame) is hundreds of megabytes a frame. Since M2 each pass records the ranges it uses (`mm_pass_uses`: loaded or
   stored targets, sampled textures, vertex, index and bound buffers, each marked written or not), and the completion thread cleans
   and invalidates only those before the submit and only the written ones after the wait (`ops->sync`, clipped to each import).
-  A full-screen drawable costs about 0.5 ms each way. Past 128 ranges a pass falls back to every import.
+  A full-screen drawable costs about 0.5 ms each way. Until N10.2 a pass of more than 128 ranges fell back to every import,
+  whole: N10.1's backboardd took SIGSEGV in `DC CIVAC` over a 1.13 MiB import whose owner had unmapped it. The list grows now
+  (overlapping or touching ranges merged), every walk covers only what `vm_region` says is mapped readable (the rest is counted
+  in `host_sync_unmapped` and named in the log), and an import of a length past the caller's mapping is refused.
 - **IOSurface-backed textures (the drawable and every layer image)** use `SBM_SURFACE`: a BO over the surface's own pages. The render target
   writes straight into it, so there is no copy. CoreAnimation's compression is already off on this root, so surfaces are linear.
   The driver reads the plane layout (bytes per row, offset) from the surface and writes them into the render target or texture descriptor.

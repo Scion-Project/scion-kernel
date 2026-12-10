@@ -21,6 +21,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 #include "mm_private.h"
 #include "mmt_tables.h"
@@ -112,9 +115,15 @@ mm_set_error(const char *fmt, ...)
 
 int mm_verbose;
 
+void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
+
 void
 mm_cache_clean_invalidate(const void *cpu, uint64_t size)
 {
+   if (mm_cache_clean_hook) {
+      mm_cache_clean_hook(cpu, size);
+      return;
+   }
 #if defined(__aarch64__)
    /* From EL0. On iOS 27 it is not trapped: N1e measured 128 KiB in 13 us, about 10 GB/s (iOS 16.5's kernel trapped it,
     * about 0.67 us a 64-byte line, docs/metal.md). What keeps it cheap is syncing only a pass's ranges (mm_pass_uses). */
@@ -127,6 +136,99 @@ mm_cache_clean_invalidate(const void *cpu, uint64_t size)
    (void)cpu;
    (void)size;
 #endif
+}
+
+/* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
+ * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
+ * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
+ * something else was mapped at its address by then): a length is never trusted beyond what is mapped. */
+static uint64_t
+mm_readable_run(uintptr_t a, uintptr_t end, uintptr_t *next)
+{
+#if defined(__APPLE__)
+   vm_address_t r = (vm_address_t)a;
+   vm_size_t rs = 0;
+   vm_region_basic_info_data_64_t info;
+   mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+   mach_port_t obj = MACH_PORT_NULL;
+   if (vm_region_64(mach_task_self(), &r, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &cnt, &obj) !=
+       KERN_SUCCESS) {
+      *next = end; /* nothing mapped at or after a */
+      return 0;
+   }
+   if (obj != MACH_PORT_NULL)
+      mach_port_deallocate(mach_task_self(), obj);
+   if ((uintptr_t)r > a) {
+      *next = (uintptr_t)r < end ? (uintptr_t)r : end;
+      return 0;
+   }
+   const uintptr_t re = (uintptr_t)r + rs;
+   *next = re > a && re < end ? re : end;
+   return (info.protection & VM_PROT_READ) ? *next - a : 0;
+#elif defined(__linux__)
+   FILE *m = fopen("/proc/self/maps", "r");
+   char line[512];
+   *next = end;
+   if (!m)
+      return end - a; /* no way to tell: as before */
+   uint64_t run = 0;
+   while (fgets(line, sizeof(line), m)) {
+      unsigned long lo, hi;
+      char perms[8];
+      if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3 || hi <= a)
+         continue;
+      if (lo > a) {
+         *next = lo < end ? lo : end;
+         break;
+      }
+      *next = hi < end ? hi : end;
+      run = perms[0] == 'r' ? *next - a : 0;
+      break;
+   }
+   fclose(m);
+   return run;
+#else
+   *next = end;
+   return end - a;
+#endif
+}
+
+uint64_t
+mm_readable_bytes(const void *cpu, uint64_t size)
+{
+   const uintptr_t a = (uintptr_t)cpu;
+   const uintptr_t end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size;
+   uint64_t total = 0;
+   for (uintptr_t at = a; at < end;) {
+      uintptr_t next = end;
+      const uint64_t run = mm_readable_run(at, end, &next);
+      if (!run)
+         break;
+      total += run;
+      at += run;
+   }
+   return total;
+}
+
+uint64_t
+mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped)
+{
+   const uintptr_t a = (uintptr_t)cpu;
+   const uintptr_t end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size;
+   uint64_t done = 0;
+   for (uintptr_t at = a; at < end;) {
+      uintptr_t next = end;
+      const uint64_t run = mm_readable_run(at, end, &next);
+      if (run)
+         mm_cache_clean_invalidate((const void *)at, run);
+      done += run;
+      if (next <= at)
+         break;
+      at = next;
+   }
+   if (skipped)
+      *skipped = (uint64_t)(end - a) - done;
+   return done;
 }
 
 /* ---- the pool Mesa's pan_pool_alloc_* draw from ------------------------------------------------------------------ */
@@ -1360,21 +1462,35 @@ mm_pipeline_fs_size(const struct mm_pipeline *p)
 
 /* ---- the render pass ------------------------------------------------------------------------------------------- */
 
-/* A range the pass reads or writes, once (a second use of the same range only adds a write). */
+/* A range the pass reads or writes, once: a range that overlaps or touches one already listed widens it (their union
+ * is contiguous, so it covers nothing the pass does not use), a written one marks it written. The list grows: before
+ * N10.2 a pass of more than 128 ranges synced every imported buffer of the process instead, whatever its owner had
+ * done with it (N10.1's SIGSEGV: one its owner had unmapped). Out of memory, *all as before (each walk is clamped to
+ * the mapping, mm_cache_clean_invalidate_mapped). */
 static void
 mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
 {
-   if (!gpu || !size)
+   if (!gpu || !size || size > UINT64_MAX - gpu)
       return;
    for (unsigned i = 0; i < pass->nr_uses; i++) {
-      if (pass->uses[i].gpu == gpu && pass->uses[i].size == size) {
-         pass->uses[i].written |= written;
+      struct mm_range *u = &pass->uses[i];
+      if (gpu <= u->gpu + u->size && u->gpu <= gpu + size) {
+         const uint64_t lo = MIN2(u->gpu, gpu), hi = MAX2(u->gpu + u->size, gpu + size);
+         u->gpu = lo;
+         u->size = hi - lo;
+         u->written |= written;
          return;
       }
    }
-   if (pass->nr_uses == MM_PASS_MAX_USES) {
-      pass->uses_all = true;
-      return;
+   if (pass->nr_uses == pass->cap_uses) {
+      const unsigned cap = pass->cap_uses ? 2 * pass->cap_uses : 32;
+      struct mm_range *grown = realloc(pass->uses, cap * sizeof(*grown));
+      if (!grown) {
+         pass->uses_all = true;
+         return;
+      }
+      pass->uses = grown;
+      pass->cap_uses = cap;
    }
    pass->uses[pass->nr_uses++] = (struct mm_range){.gpu = gpu, .size = size, .written = written};
 }
@@ -2516,6 +2632,7 @@ mm_pass_destroy(struct mm_pass *pass)
       return;
    mm_pool_finish(&pass->pool);
    free(pass->notes);
+   free(pass->uses);
    free(pass);
 }
 
@@ -2797,7 +2914,7 @@ mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f)
    memset(target.cpu, 0x5a, SIZE);
    if (have_imp) {
       memset(import, 0x5a, import_size);
-      mm_cache_clean_invalidate(import, import_size);
+      mm_cache_clean_invalidate_mapped(import, import_size, NULL);
    }
 
    struct {
@@ -2847,7 +2964,7 @@ mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f)
       wrong += got != want;
    }
    if (have_imp) {
-      mm_cache_clean_invalidate(import, import_size);
+      mm_cache_clean_invalidate_mapped(import, import_size, NULL);
       fprintf(f, "mali-metal: probe: after a DC CIVAC, imported memory reads 0x%016llx and 0x%016llx\n",
               (unsigned long long)*(volatile const uint64_t *)import,
               (unsigned long long)*(volatile const uint64_t *)((char *)import + import_size - 8));

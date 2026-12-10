@@ -1718,13 +1718,16 @@ mo_sync(struct mm_gpu *gpu, const struct mm_pass *pass, bool after)
          gpu->ops->sync(gpu->impl, ranges, n);
       return;
    }
-   struct mm_range written[MM_PASS_MAX_USES];
+   struct mm_range *written = n ? malloc(n * sizeof(*written)) : NULL;
    unsigned w = 0;
-   for (unsigned i = 0; i < n; i++)
+   for (unsigned i = 0; written && i < n; i++)
       if (ranges[i].written)
          written[w++] = ranges[i];
    if (w)
       gpu->ops->sync(gpu->impl, written, w);
+   else if (n && !written)
+      gpu->ops->sync(gpu->impl, ranges, n); /* out of memory: every range the pass used, written or read */
+   free(written);
 }
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's

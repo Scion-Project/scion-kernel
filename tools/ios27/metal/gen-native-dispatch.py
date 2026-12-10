@@ -348,9 +348,12 @@ nmd_device_open(const char *loader, const char *cache)
    nmd = t;
    __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
    atexit(nmd_clean_exit);
-   nmd_log("native-metal: mali-metal for this process (%s; %u of %u calls implemented, the rest refuse); %s stays until "
-           "a clean exit, so a crash, a kill or a reboot makes the next launch metal2vulkan's", lib, implemented,
-           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path);
+   /* N10.2: where the library is loaded, so a crash report's addresses symbolize (atos -l <this>) */
+   Dl_info where;
+   const void *base = dladdr((const void *)abi, &where) ? where.dli_fbase : NULL;
+   nmd_log("native-metal: mali-metal for this process (%s at %p; %u of %u calls implemented, the rest refuse); %s stays "
+           "until a clean exit, so a crash, a kill or a reboot makes the next launch metal2vulkan's", lib, base,
+           implemented, (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path);
    return d;
 }
 '''

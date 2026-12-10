@@ -107,6 +107,8 @@ void mm_drm_gpu_close(struct mm_gpu *);
  * processors' caches, so a no-copy buffer or texture the GPU writes is read back from memory only after this. */
 struct mm_drm_stats {
    uint64_t submits, waits, host_syncs, host_sync_bytes;
+   /* N10.2: imported bytes a sync or an import found not mapped readable (their owner unmapped them), not touched */
+   uint64_t host_sync_unmapped;
    int last_submit_vtc, last_submit_frag; /* the ioctls' return values (0, or -1 with errno) */
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
@@ -115,6 +117,13 @@ void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
  * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
 void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
+/* N10.2: the same over the parts of [cpu, cpu + size) mapped readable in this process now (Darwin: vm_region; Linux:
+ * /proc/self/maps); the rest is not touched. Returns the bytes cleaned, *skipped (when not NULL) the bytes left. */
+uint64_t mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped);
+/* How many bytes from cpu, up to size, are mapped readable without a gap. */
+uint64_t mm_readable_bytes(const void *cpu, uint64_t size);
+/* The host tests' stand-in for DC CIVAC (which faults on memory the process may not read): when set, called instead. */
+extern void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
 
 /* Diagnostics: 1 prints every submission, wait and job status on stderr (mmtest --verbose, MM_VERBOSE=1). */
 extern int mm_verbose;
@@ -424,8 +433,8 @@ struct mm_dispatch_report {
 bool mm_pass_dispatch_report(const struct mm_pass *, unsigned dispatch, struct mm_dispatch_report *);
 
 /* The memory the pass reads and writes (its targets, the textures and buffers its draws name), for the caller's cache
- * maintenance of imported memory; *all when there were more ranges than the list holds (then sync everything). */
-#define MM_PASS_MAX_USES 128
+ * maintenance of imported memory: overlapping or touching ranges merged, as many as it uses (N10.2: no limit but
+ * memory's); *all only when that memory ran out (then sync everything). */
 unsigned mm_pass_uses(const struct mm_pass *, const struct mm_range **ranges, bool *all);
 /* After the GPU ran a pass: each job of a chain as the GPU left its header (exception status 0x01 = done, 0 = never
  * run; a fault's code otherwise), walked from the chain's first job through the pass's own descriptors. */
