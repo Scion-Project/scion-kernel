@@ -1109,6 +1109,10 @@ test_import_cache(void)
       CHECK(m && strstr(m, "texture 1 (0.0 MiB)") && strstr(m, "state ") && strstr(m, "pass cache ") &&
                strstr(m, "owned twice 0, put twice 0") && strstr(m, "while queued 0"),
             "P3: the memory line names the live buffers by kind and the pass cache's refusals: %.400s", m ? m : L.text);
+      const char *w = strstr(L.text, "mali-metal: sync why (KiB/f): before the submit: everything ");
+      CHECK(w && strstr(w, "; after the wait: everything ") && strstr(w, "IOSurfaces' first writes ") &&
+               strstr(w, "largest one buffer "),
+            "P4: the sync-why line: %.400s", w ? w : L.text);
       /* its twin: a texture more is counted */
       NmbTexture *more = mmd_texture_new(dev, &td);
       NmbCommandBuffer *cb2 = mmd_command_buffer_new(q); /* a frame, for the line to be due */
@@ -1168,7 +1172,10 @@ test_sync_reduction(void)
    CHECK(t_io && t_cpu, "sync reduction textures");
 
    struct mm_drm_stats st0, st1;
+   uint64_t w0[MM_SYNC_WHYS], w1[MM_SYNC_WHYS];
+#define WHY(k) (w1[k] - w0[k])
    for (unsigned fr = 0; fr < 6; fr++) {
+      mm_objects_sync_why(dev, w0);
       mm_drm_gpu_stats(g, &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
@@ -1179,6 +1186,20 @@ test_sync_reduction(void)
             "iosurface cb frame %u", fr);
       mmd_command_buffer_release(cb);
       mm_drm_gpu_stats(g, &st1);
+      mm_objects_sync_why(dev, w1);
+      {
+         uint64_t sum = 0;
+         for (unsigned k = 0; k < MM_SYNC_WHYS; k++)
+            sum += WHY(k);
+         CHECK(sum == st1.host_sync_bytes - st0.host_sync_bytes,
+               "P4: frame %u: the reasons account for every synced byte (%llu of %llu)", fr, (unsigned long long)sum,
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+         CHECK(WHY(MM_SYNC_BEFORE_DIRTY) == (fr == 0 ? surf_sz : 0) &&
+                  WHY(MM_SYNC_AFTER_FIRST_WRITES) == (fr < 4 ? surf_sz : 0),
+               "P4: frame %u: a new IOSurface's clean is put down to the CPU's writes (%llu), its first writes' "
+               "invalidates to them (%llu)", fr, (unsigned long long)WHY(MM_SYNC_BEFORE_DIRTY),
+               (unsigned long long)WHY(MM_SYNC_AFTER_FIRST_WRITES));
+      }
       if (fr == 0)
          CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
                "fresh >=1MiB IOSurface 6-pass cb cleans once pre-submit and invalidates once after (%llu syncs, %llu B)",
@@ -1215,6 +1236,7 @@ test_sync_reduction(void)
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
 
    /* Twin B: non-IOSurface CPU-exposed target syncs pre-submit + post-wait (2 syncs); getBytes invalidates IOSurface. */
+   mm_objects_sync_why(dev, w0);
    mm_drm_gpu_stats(g, &st0);
    NmbCommandBuffer *cb_cpu = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor rp_cpu = {.width = W, .height = H};
@@ -1224,6 +1246,28 @@ test_sync_reduction(void)
          "cpu-exposed cb");
    mmd_command_buffer_release(cb_cpu);
    mm_drm_gpu_stats(g, &st1);
+   mm_objects_sync_why(dev, w1);
+   CHECK(WHY(MM_SYNC_BEFORE_PLAIN) == surf_sz && WHY(MM_SYNC_AFTER_PLAIN) == surf_sz && WHY(MM_SYNC_BEFORE_ALL) == 0 &&
+            WHY(MM_SYNC_AFTER_ALL) == 0,
+         "P4: a plain buffer's clean and invalidate are put down to it being plain (%llu, %llu)",
+         (unsigned long long)WHY(MM_SYNC_BEFORE_PLAIN), (unsigned long long)WHY(MM_SYNC_AFTER_PLAIN));
+   /* its twin: with the attribution broken (mutation 8) the same frame reads as "everything" and the check above
+    * would fail */
+   {
+      NmbCommandBuffer *cb_m = mmd_command_buffer_new(q);
+      mm_cache_mutation |= 8;
+      mm_objects_sync_why(dev, w0);
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb_m, &rp_cpu)) && mmd_command_buffer_commit(cb_m) &&
+               mmd_command_buffer_wait(cb_m, 1000) == 0,
+            "P4 twin cb");
+      mmd_command_buffer_release(cb_m);
+      mm_objects_sync_why(dev, w1);
+      mm_cache_mutation &= ~8u;
+      CHECK(WHY(MM_SYNC_BEFORE_PLAIN) == 0 && WHY(MM_SYNC_BEFORE_ALL) == surf_sz,
+            "P4 twin: misattributed, the plain-buffer check sees 0 (%llu) and everything %llu",
+            (unsigned long long)WHY(MM_SYNC_BEFORE_PLAIN), (unsigned long long)WHY(MM_SYNC_BEFORE_ALL));
+   }
+#undef WHY
    CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
          "twin B: CPU-exposed buffer cleans pre-submit and invalidates post-wait (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),

@@ -529,7 +529,7 @@ void mm_device_payload_stats(struct mm_device *, unsigned *free_count, uint64_t 
 void mm_device_bo_cache_put_test(struct mm_device *, struct mm_bo *);
 bool mm_device_bo_cache_take_test(struct mm_device *, uint64_t size, struct mm_bo *);
 void mm_device_bo_cache_disown_test(struct mm_device *, uint64_t gpu);
-extern unsigned mm_cache_mutation;
+extern unsigned mm_cache_mutation; /* P4: 8 = every sync is put down to its pass naming no ranges (the sync-why twin) */
 /* P3: how many passes read differently from what the encoder wrote, before their submit and after their wait */
 void mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued);
 unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
@@ -590,6 +590,26 @@ uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
 void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
 /* P3: trims so far: on idle, on memory pressure, and their bytes */
 void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
+/* P4: why imported memory went through the processors' caches (bytes so far, by reason), and the largest one buffer's
+ * part of one segment's maintenance with its reason. Before the submit: a pass that could not name its ranges
+ * (everything), a buffer that is not an IOSurface (plain), an IOSurface this process's CPU can reach (contents), one
+ * under 1 MiB, one the CPU wrote since its last clean (a new import, replaceRegion). After the wait: everything, plain,
+ * CPU-reachable, and an IOSurface's first MO_GPU_ONLY_AFTER writes. Mutually exclusive: the bytes sum to what the
+ * driver asked the kernel side to maintain. */
+enum mm_sync_why {
+   MM_SYNC_BEFORE_ALL,
+   MM_SYNC_BEFORE_PLAIN,
+   MM_SYNC_BEFORE_EXPOSED,
+   MM_SYNC_BEFORE_SMALL,
+   MM_SYNC_BEFORE_DIRTY,
+   MM_SYNC_AFTER_ALL,
+   MM_SYNC_AFTER_PLAIN,
+   MM_SYNC_AFTER_EXPOSED,
+   MM_SYNC_AFTER_FIRST_WRITES,
+   MM_SYNC_WHYS
+};
+extern const char *const mm_sync_why_names[MM_SYNC_WHYS];
+void mm_objects_sync_why(struct NmbDevice *, uint64_t out[MM_SYNC_WHYS]);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
