@@ -146,6 +146,30 @@ mm_cache_clean_invalidate(const void *cpu, uint64_t size)
 #endif
 }
 
+/*
+ * GPU fault hunt (10 December, faults A-D on both phones): the pass's job descriptors are written through a
+ * write-combined (Normal non-cacheable) mapping, and the pass goes to the GPU from another thread (the queue's submit
+ * thread) after a mutex: that orders the writes for the other processors (DMB ISH), not for the GPU, which is outside
+ * the inner shareable domain; the kernel's barriers run on the submitting processor, not on this one. A DSB SY here,
+ * on the processor that wrote them, has every write out of its write buffers before the pass leaves it: at a pass's
+ * end and at the commit. MM_NO_PASS_DSB=1 leaves it out (A/B runs: mmtest stress).
+ */
+void
+mm_pass_barrier(void)
+{
+#if defined(__aarch64__)
+   static int off = -1;
+   int v = __atomic_load_n(&off, __ATOMIC_RELAXED);
+   if (v < 0) {
+      const char *e = getenv("MM_NO_PASS_DSB");
+      v = e && e[0] && e[0] != '0';
+      __atomic_store_n(&off, v, __ATOMIC_RELAXED);
+   }
+   if (!v)
+      __asm__ volatile("dsb sy" ::: "memory");
+#endif
+}
+
 /* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
  * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
  * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
@@ -2994,6 +3018,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    if (pass->compute) { /* dispatches only: their chain, and no fragment job */
       *vtc_jc = pass->vtc_jc.first_job;
       *frag_jc = 0;
+      mm_pass_barrier();
       return true;
    }
 
@@ -3065,6 +3090,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 
    *vtc_jc = pass->vtc_jc.first_job;
    *frag_jc = frag.first_job;
+   mm_pass_barrier();
    return true;
 }
 

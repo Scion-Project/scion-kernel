@@ -1468,6 +1468,60 @@ camera_now_ms(void)
 	return camera_now_us() / 1000u;
 }
 
+/*
+ * cam_pace (10 December 2026; on by default only with cam_metal=1; cam_pace=0 off, cam_pace=1 on with or without it): the
+ * pictures given to the graph's moving-picture outputs (the scalers; never the photograph) are thinned out as the phone
+ * heats: every frame under 72 C (kern.hakios.temp.max_mc, the hottest zone), every second one (15 a second) from 72 C, every
+ * third (10) from 80 C; back a step 4 C under. Every frame is still read and measured (the exposure, white balance and
+ * focus go on at 30 a second); only the picture's render (the ISP on eight threads) and what the graph does with it are
+ * left out of the frames skipped.
+ * Why (phone 1, 10 Dec, image CM, cam_metal=1): with the preview pipeline running, cameracaptured rose to 203-247 % of a
+ * core and backboardd to 79-88 %; the GPU was 92-94 % busy on ~2100 chains a second, nearly all backboardd's (drm[57]: 20838
+ * in 10 s), 40 ms queued on average; the big cores reached 81-84 C in 15 s. After the Home button SpringBoard stayed at 0 %
+ * (12 % after the same press in C1) and the graph never stopped the stream (C0 and C1: "stream: stop" within a second of
+ * Home), so the worker went on at 30 a second until the heat rule ended the run. Half or a third of the pictures is half or
+ * a third of that GPU and ISP work. NOT RUN ON A PHONE.
+ */
+struct pace {
+	int every;              /* a picture each this many frames: 1, 2 or 3 */
+	uint64_t checked_ms;    /* the hottest zone last read */
+	uint64_t skipped;       /* frames whose pictures were left out, since the last "frame N" line */
+};
+
+static bool
+camera_pace_on(void)
+{
+	long v = scion_boot_arg_number("cam_pace", -1);
+
+	return v >= 0 ? v != 0 : scion_boot_arg_is("cam_metal", "1");
+}
+
+/* the hottest zone, millidegrees (kern.hakios.temp.max_mc; -273000 or a failed read: not known) */
+static int32_t
+camera_hottest_mc(void)
+{
+	int v = -273000;
+	size_t n = sizeof(v);
+
+	return sysctlbyname("kern.hakios.temp.max_mc", &v, &n, NULL, 0) == 0 && n == sizeof(v) ? (int32_t)v : -273000;
+}
+
+/* the step for the hottest zone MC from the step EVERY (up at 72 and 80 C, down 4 C under each) */
+static int
+camera_pace_every(int every, int32_t mc)
+{
+	if (mc <= -273000) {
+		return every;   /* (not known: as it was) */
+	}
+	if (mc >= 80000) {
+		return 3;
+	}
+	if (mc >= 72000) {
+		return every == 3 && mc >= 76000 ? 3 : 2;
+	}
+	return every >= 2 && mc >= 68000 ? 2 : 1;
+}
+
 static void *
 worker(void *context)
 {
@@ -1485,6 +1539,8 @@ worker(void *context)
 	struct af af = { 0 };
 	int device = open(HAKIOS_CAMERA_DEVICE, O_RDWR), failures = 0;
 	long idle_stop_ms = camera_idle_stop_ms();      /* 0: never (today's worker) */
+	bool pacing = camera_pace_on();
+	struct pace pace = { .every = 1 };
 	uint64_t idle_since = 0;                        /* when the graph was last seen not running this stream; 0: it is */
 	/* where a frame's time goes, microseconds summed since the last "frame N" line: read() (this thread's CPU time in it: the
 	 * copy out of the kernel's ring, not the wait for the frame), the statistics (exposure, white balance, focus, metadata;
@@ -1656,6 +1712,25 @@ worker(void *context)
 			s->metadata = CFRetain(metadata);
 			pthread_mutex_unlock(&s->metadata_lock);
 		}
+		bool picture = true;            /* (cam_pace: this frame's moving pictures given) */
+
+		if (pacing) {
+			uint64_t now_ms = camera_now_ms();
+
+			if (now_ms - pace.checked_ms >= 1000) {
+				int32_t mc = camera_hottest_mc();
+				int every = camera_pace_every(pace.every, mc);
+
+				pace.checked_ms = now_ms;
+				if (every != pace.every) {
+					say("pace: a picture each %d frame%s now (%d a second): the hottest zone at %.1f C (cam_pace)", every,
+					    every == 1 ? "" : "s", 30 / every, mc / 1000.0);
+					pace.every = every;
+				}
+			}
+			picture = pace.every == 1 || s->frames % (uint64_t)pace.every == 0;
+			pace.skipped += !picture && s->graph_running;
+		}
 		pthread_mutex_lock(&s->lock);
 		for (int i = 0; s->graph_running && i < OUTPUTS; i++) {
 			struct output *out = &s->out[i];
@@ -1672,6 +1747,9 @@ worker(void *context)
 			}
 			if (still && s->stills_wanted == 0) {
 				continue;
+			}
+			if (!still && !picture) {
+				continue;       /* (cam_pace: thinned out while hot; the photograph never is) */
 			}
 			/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
 			if (!deliver(s, out, &isp, f, raw, metadata)) {
@@ -1705,10 +1783,16 @@ worker(void *context)
 			say("frame %llu: exposure %.1f ms, gain %.1fx, digital %.2fx, green %.0f above black; white balance R %.2f "
 			    "B %.2f, lux index %.0f, about %.0f K", f->sequence, f->exposure_lines * (double)f->line_ns / 1e6,
 			    (double)f->gain / f->gain_unity, isp.digital, st.mean[1], isp.wb[0], isp.wb[2], lux, cct);
-			say("frame %llu: per frame over %llu frames: read() %.1f ms CPU, statistics %.1f ms CPU, pictures %.1f ms (graph %s)",
+			char paced[64] = "";
+
+			if (pacing) {
+				snprintf(paced, sizeof(paced), "; pictures skipped by cam_pace: %llu", (unsigned long long)pace.skipped);
+			}
+			say("frame %llu: per frame over %llu frames: read() %.1f ms CPU, statistics %.1f ms CPU, pictures %.1f ms (graph %s%s)",
 			    f->sequence, (unsigned long long)us_frames, us_read / 1000.0 / us_frames, us_stats / 1000.0 / us_frames,
-			    us_pictures / 1000.0 / us_frames, s->graph_running ? "running" : "not running");
+			    us_pictures / 1000.0 / us_frames, s->graph_running ? "running" : "not running", paced);
 			us_read = us_stats = us_pictures = us_frames = 0;
+			pace.skipped = 0;
 		}
 	}
 	free(buffer);

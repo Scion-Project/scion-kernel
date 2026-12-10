@@ -144,6 +144,7 @@ cam_idle_stop	u
 cam_keep_mb	k
 cam_metal	u
 cam_mode	k
+cam_pace	u
 cam_pattern	k
 cam_rear	k
 cam_rear_addr	k
