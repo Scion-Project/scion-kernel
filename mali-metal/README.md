@@ -49,6 +49,11 @@ What they hold:
   every data buffer, IMPORT_HOST's 16 KiB rule, the fragment chain submitted with `PANFROST_JD_REQ_FS` and waiting on
   the vertex/tiler chain's sync object, every live buffer in each list, nothing left open when the device goes) and
   the chains it submitted decoded by pandecode; and its failures (no device, a refused SUBMIT, misaligned memory);
+- **compressed textures** (`tests/test_n11.c`): the 2D ASTC formats (Metal's 186-236: sRGB, LDR and HDR, every block
+  size) as sampled textures in the driver's own memory, linear, rows of blocks -- Core Animation's 828x1702 ASTC 4x4
+  snapshot uploaded and read back block for block, heap sizes, blits and views in whole blocks of the same format, a
+  draw sampling it whose TEXTURE descriptor and surface (the block size in the pointer's low bits) pandecode reads;
+  twins: regions off the block grid, short rows, other formats, targets, 1D and buffer-backed ones refused by name;
 - the generated ABI: every `nmb_*` has an `mmd_*` of the same type (a compile-time check), 48 implemented and the
   rest refusing with `mali-metal: not supported: <name>`.
 
