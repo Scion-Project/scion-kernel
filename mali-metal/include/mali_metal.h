@@ -723,6 +723,9 @@ struct mm_frame_timing {
 };
 void mm_objects_frame_timing(struct NmbDevice *, struct mm_frame_timing *out, bool reset);
 extern unsigned mm_timing_mutation;
+/* Tests only: 1 cleans what a texture reads of a plain import only the first time (P10's way, reverted: #570), the
+ * twin of the missed-write tests (CPU writes the driver is not told of must be cleaned in the next frame) */
+extern unsigned mm_tex_once_mutation;
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

@@ -187,6 +187,7 @@ struct NmbBuffer {
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
+   bool tex_synced; /* mm_tex_once_mutation (tests only): a texture of it was cleaned once */
    /* P7: an XR or YCbCr texture's shadow (mo_shadow_new): the driver's own pages, cached. Its CPU writes (a load's rows)
     * are cleaned where they are made; after a pass every range the pass wrote is invalidated, for the store to read. */
    bool shadow;
@@ -4284,6 +4285,11 @@ mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, un
          const uint64_t hi = hi_r < bhi ? hi_r : bhi;
          if (lo >= hi)
             continue;
+         /* the missed-write tests' twin: P10's way, a texture over a plain import cleaned only the first time */
+         if (mm_tex_once_mutation && !after && !b->is_iosurface && in[i].kind == MM_USE_TEXTURE && b->tex_synced)
+            continue;
+         if (mm_tex_once_mutation && !after && !b->is_iosurface && in[i].kind == MM_USE_TEXTURE)
+            b->tex_synced = true;
          used = true;
          why_bytes += hi - lo;
          if (hi - lo > best_bytes) {
@@ -4630,6 +4636,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
 
 /* P10b: a finished command buffer with passes, for the frame timing line (mm_objects_frame_timing) */
 unsigned mm_timing_mutation;
+unsigned mm_tex_once_mutation;
 
 static float
 mo_ms_clamp(double ms)

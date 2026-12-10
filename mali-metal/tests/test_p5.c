@@ -988,6 +988,75 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
          ft.p50[MM_FT_SUBMIT]);
 }
 
+/* P10's misses (phone 2, 10 Dec: Settings icons blank, Spotlight suggestions stale): the CPU writes an image over a
+ * no-copy buffer by paths Metal never reports. Each must be cleaned before the next frame that samples it. Paths: a
+ * pointer from -[MTLBuffer contents] kept from before the first frame; the caller's own pointer (no contents call at
+ * all); a write from another thread; replaceRegion. Twin: mm_tex_once_mutation 1 (P10's way) misses them. */
+struct p11_write {
+   uint8_t *p;
+   size_t at;
+};
+
+static void *
+p11_writer(void *arg)
+{
+   const struct p11_write *w = arg;
+   memset(w->p + w->at, 0x37, 64);
+   return NULL;
+}
+
+static unsigned
+p11_paths(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *tex, uint8_t *imem, bool *caught)
+{
+   const uint64_t ib = mmd_buffer_gpu_address(img);
+   uint8_t *kept = mmd_buffer_contents(img); /* (taken once, before the frames, as Core Animation's atlases do) */
+   unsigned missed = 0;
+   for (unsigned path = 0; path < 4; path++) {
+      const size_t at = P10_OFFSET + 4096ull * (100 + 200 * path) + 128; /* a row of the image, a line of it */
+      p10b_frame(c, shared, tex, 0, 0); /* clean as of now */
+      bool ok = true;
+      if (path == 0)
+         memset(kept + at, 0x11, 64);
+      else if (path == 1)
+         memset(imem + at, 0x22, 64);
+      else if (path == 2) {
+         struct p11_write w = {kept, at};
+         pthread_t t;
+         ok = pthread_create(&t, NULL, p11_writer, &w) == 0 && pthread_join(t, NULL) == 0;
+      } else {
+         uint32_t px[16];
+         memset(px, 0x44, sizeof(px));
+         const uint64_t region[6] = {32, 100 + 200 * path, 0, 16, 1, 1};
+         ok = mmd_texture_replace(tex, region, 0, 0, px, sizeof(px), 0, sizeof(px));
+      }
+      memset(&p6s, 0, sizeof(p6s));
+      ok = ok && p10b_frame(c, shared, tex, 0, 0);
+      caught[path] = ok && (p6s.all || p6_covered(ib + at, ib + at + 64));
+      missed += !caught[path];
+   }
+   return missed;
+}
+
+static void
+p11_test(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *tex, uint8_t *imem)
+{
+   static const char *const names[4] = {"a kept contents pointer", "the caller's own pointer", "another thread",
+                                         "replaceRegion"};
+   bool caught[4], twin[4];
+   const unsigned missed = p11_paths(c, shared, img, tex, imem, caught);
+   mm_tex_once_mutation = 1;
+   const unsigned twin_missed = p11_paths(c, shared, img, tex, imem, twin);
+   mm_tex_once_mutation = 0;
+   printf("mali-metal: P11 CPU writes to an image over a no-copy buffer, cleaned before the next frame: %s %s, %s %s, "
+          "%s %s, %s %s; twin (P10's way): %u of 4 missed\n", names[0], caught[0] ? "yes" : "NO", names[1],
+          caught[1] ? "yes" : "NO", names[2], caught[2] ? "yes" : "NO", names[3], caught[3] ? "yes" : "NO", twin_missed);
+   for (unsigned i = 0; i < 4; i++)
+      CHECK(caught[i], "P11: a CPU write through %s is cleaned before the next frame samples it", names[i]);
+   CHECK(missed == 0 && twin_missed >= 3 && !twin[0] && !twin[1] && !twin[2],
+         "P11 twin: P10's way misses the kept pointer, the caller's pointer and the other thread (%u missed)",
+         twin_missed);
+}
+
 static void
 p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
 {
@@ -1012,9 +1081,15 @@ p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
                                            .samples = 1, .usage = 1};
    NmbTexture *tex = img ? mmd_texture_new_linear(img, &td, P10_OFFSET, 4096, 0) : NULL;
    CHECK(shared && img && tex, "P10b: the no-copy buffers and the image over one: %s", mmd_last_error());
-   (void)gpu;
-   if (shared && img && tex)
+   if (shared && img && tex) {
       p10b_test(c, shared, tex);
+      /* the DRM backend's way, as P6 and P8: the caller names each submission's ranges (off, nothing is handed to
+       * ops->sync and every path reads as missed) */
+      const bool by_caller = gpu->sync_by_caller;
+      gpu->sync_by_caller = true;
+      p11_test(c, shared, img, tex, imem);
+      gpu->sync_by_caller = by_caller;
+   }
    if (tex)
       mmd_texture_release(tex);
    if (img)
