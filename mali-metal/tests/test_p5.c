@@ -884,6 +884,147 @@ out:
    mmd_library_release(fl);
 }
 
+/* ---- P10b: frame timing ------------------------------------------------------------------------------------------ */
+
+/* The frames are P10's shape (P10 itself was reverted: #570): a 1024 x 1094 BGRA8 linear texture from 101 KiB into a
+ * 4480 KiB no-copy buffer, drawn by quads whose vertices and uniforms are in a second no-copy buffer (the P6 frame's). */
+enum { P10_BUFFER = 4480 * 1024, P10_OFFSET = 101 * 1024, P10_W = 1024, P10_H = 1094, P10_QUADS = 11 };
+
+/* P10b: one frame for the frame timing line: `encode_ms` between the command buffer's making and its commit, the fake
+ * GPU held `hold_ms` past its submit (the completion's wait blocks on it), waitUntilScheduled called in between */
+static void
+p10b_sleep_ms(unsigned ms)
+{
+   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+   while (nanosleep(&ts, &ts) != 0)
+      ;
+}
+
+static bool
+p10b_frame(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex, unsigned encode_ms, unsigned hold_ms)
+{
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor rp = {.width = 256, .height = 256};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &rp) : NULL;
+   struct mm_fake_gpu *fg = mm_objects_fake_gpu(c->dev);
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && fg && mmd_render_set_viewport(e, vp) && mmd_render_set_pipeline(e, c->rp) &&
+             mmd_encoder_set_buffer(e, 1, shared, P6_VERTS, 0) && mmd_encoder_set_buffer(e, 1, shared, P6_UNIFORMS + 8192, 1) &&
+             mmd_encoder_set_buffer(e, 2, shared, P6_UNIFORMS + 8192 + 16, 0) && mmd_encoder_set_texture(e, 2, tex, 0) &&
+             mmd_encoder_set_sampler(e, 2, c->sampler, 0) && mmd_render_draw_indexed(e, 3, 6, 0, shared, 0, 1, 0, 0) &&
+             mmd_encoder_end(e);
+   p10b_sleep_ms(encode_ms);
+   if (ok)
+      mm_fake_gpu_hold(fg, true);
+   ok = ok && mmd_command_buffer_commit(cb);
+   if (ok)
+      mmd_command_buffer_wait_scheduled(cb);
+   p10b_sleep_ms(hold_ms);
+   if (fg)
+      mm_fake_gpu_hold(fg, false);
+   ok = ok && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P10b: the frame ran: %s", mmd_last_error());
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+   return ok;
+}
+
+static void
+p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
+{
+   struct mm_frame_timing ft;
+   p10b_sleep_ms(60); /* (the first gap counted from the frames above) */
+   mm_objects_frame_timing(c->dev, &ft, true); /* a new interval */
+   bool ok = true;
+   for (unsigned i = 0; i < 6 && ok; i++) {
+      ok = p10b_frame(c, shared, tex, 6, 30);
+      p10b_sleep_ms(20); /* commits about 56 ms apart: three refreshes or more */
+   }
+   mm_objects_frame_timing(c->dev, &ft, true);
+   printf("mali-metal: P10b frame timing, 6 frames (6 ms encoding, the GPU held 30 ms, 56 ms apart): n %u; new to "
+          "commit p50 %.1f; submits p50 %.1f max %.1f; scheduled to done p50 %.1f; new to done p50 %.1f; since "
+          "the last commit p50 %.1f; waitUntilScheduled max %.1f; gaps 0/1/2/3+ refreshes %u/%u/%u/%u; slowest %.1f, "
+          "%.1f, %.1f\n", ft.n, ft.p50[MM_FT_ENCODE], ft.p50[MM_FT_SUBMIT], ft.max[MM_FT_SUBMIT], ft.p50[MM_FT_GPU],
+          ft.p50[MM_FT_TOTAL], ft.p50[MM_FT_INTERVAL], ft.max[MM_FT_WAIT], ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2],
+          ft.vsyncs[3], ft.slow[0].ms[MM_FT_INTERVAL], ft.slow[1].ms[MM_FT_INTERVAL], ft.slow[2].ms[MM_FT_INTERVAL]);
+   CHECK(ok && ft.n == 6, "P10b: 6 command buffers with passes recorded (%u)", ft.n);
+   CHECK(ft.p50[MM_FT_ENCODE] >= 5.5f && ft.p50[MM_FT_ENCODE] < ft.p50[MM_FT_TOTAL],
+         "P10b: new to commit holds the encoding time (p50 %.1f ms)", ft.p50[MM_FT_ENCODE]);
+   CHECK(ft.p50[MM_FT_GPU] >= 25.0f && ft.p50[MM_FT_SUBMIT] < ft.p50[MM_FT_GPU] / 2,
+         "P10b: the held GPU is in scheduled to done (p50 %.1f ms), not submits (p50 %.1f ms)",
+         ft.p50[MM_FT_GPU], ft.p50[MM_FT_SUBMIT]);
+   CHECK(ft.passes_p50 == 1 && ft.passes_max == 1 && ft.slow[0].passes == 1 && ft.max[MM_FT_SYNC] < ft.p50[MM_FT_GPU],
+         "P10b: one pass each (p50 %u, max %u); the cache sync took %.1f ms at most", ft.passes_p50, ft.passes_max,
+         ft.max[MM_FT_SYNC]);
+   CHECK(ft.p50[MM_FT_TOTAL] >= ft.p50[MM_FT_GPU] + 5.0f, "P10b: new to done covers both (p50 %.1f ms)",
+         ft.p50[MM_FT_TOTAL]);
+   CHECK(ft.vsyncs[3] == 6 && ft.vsyncs[0] + ft.vsyncs[1] + ft.vsyncs[2] == 0 && ft.p50[MM_FT_INTERVAL] >= 50.0f,
+         "P10b: commits about 56 ms apart count as 3+ refreshes (%u of 6; p50 %.1f ms)", ft.vsyncs[3],
+         ft.p50[MM_FT_INTERVAL]);
+   CHECK(ft.nslow == 3 && ft.slow[0].ms[MM_FT_INTERVAL] >= ft.slow[1].ms[MM_FT_INTERVAL] &&
+             ft.slow[1].ms[MM_FT_INTERVAL] >= ft.slow[2].ms[MM_FT_INTERVAL] &&
+             ft.slow[2].ms[MM_FT_INTERVAL] >= ft.p50[MM_FT_INTERVAL],
+         "P10b: the three slowest gaps, longest first");
+   CHECK(ft.max[MM_FT_WAIT] < ft.p50[MM_FT_GPU] && ft.max[MM_FT_COMPILE] == 0.0f,
+         "P10b: waitUntilScheduled did not wait for the GPU (max %.1f ms) and nothing compiled (%.1f ms)", ft.max[MM_FT_WAIT],
+         ft.max[MM_FT_COMPILE]);
+   mm_objects_frame_timing(c->dev, &ft, true);
+   CHECK(ft.n == 0, "P10b: a reset starts a new interval (%u)", ft.n);
+
+   /* twin: the scheduled time not taken -- the held GPU lands in submits, which the check above catches */
+   mm_timing_mutation = 1;
+   for (unsigned i = 0; i < 3 && ok; i++)
+      ok = p10b_frame(c, shared, tex, 0, 30);
+   mm_timing_mutation = 0;
+   mm_objects_frame_timing(c->dev, &ft, true);
+   printf("mali-metal: P10b twin (scheduled time not taken): submits p50 %.1f, scheduled to done p50 %.1f\n",
+          ft.p50[MM_FT_SUBMIT], ft.p50[MM_FT_GPU]);
+   CHECK(ok && ft.n == 3 && ft.p50[MM_FT_SUBMIT] >= 25.0f && ft.p50[MM_FT_GPU] < 1.0f,
+         "P10b twin: without the scheduled time the GPU's 30 ms read as submits (p50 %.1f)",
+         ft.p50[MM_FT_SUBMIT]);
+}
+
+static void
+p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
+{
+   void *smem = mmap(NULL, P6_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   void *imem = mmap(NULL, P10_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   CHECK(smem != MAP_FAILED && imem != MAP_FAILED, "P10b: the buffers' memory");
+   if (smem == MAP_FAILED || imem == MAP_FAILED)
+      return;
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   memcpy(smem, quad, sizeof(quad));
+   for (unsigned i = 0; i < P10_QUADS; i++) {
+      const float x = -1 + (i % 4) * 0.5f, y = -1 + (i / 4) * 0.5f;
+      const float q[16] = {x, y, 0, 0, x + 0.5f, y, 1, 0, x, y + 0.5f, 0, 1, x + 0.5f, y + 0.5f, 1, 1};
+      memcpy((char *)smem + P6_VERTS + 64 * i, q, sizeof(q));
+   }
+   for (unsigned i = 0; i < (P6_BUFFER - P6_UNIFORMS) / 4; i++)
+      ((float *)((char *)smem + P6_UNIFORMS))[i] = 0.5f;
+   memset(imem, 0x80, P10_BUFFER); /* the image, written once */
+   NmbBuffer *shared = mmd_buffer_new_no_copy(c->dev, smem, P6_BUFFER, 0);
+   NmbBuffer *img = mmd_buffer_new_no_copy(c->dev, imem, P10_BUFFER, 0);
+   const struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = P10_W, .height = P10_H, .levels = 1,
+                                           .samples = 1, .usage = 1};
+   NmbTexture *tex = img ? mmd_texture_new_linear(img, &td, P10_OFFSET, 4096, 0) : NULL;
+   CHECK(shared && img && tex, "P10b: the no-copy buffers and the image over one: %s", mmd_last_error());
+   (void)gpu;
+   if (shared && img && tex)
+      p10b_test(c, shared, tex);
+   if (tex)
+      mmd_texture_release(tex);
+   if (img)
+      mmd_buffer_release(img);
+   if (shared)
+      mmd_buffer_release(shared);
+   munmap(smem, P6_BUFFER);
+   munmap(imem, P10_BUFFER);
+}
+
 /* P8: the phones' caches hold fixed_vert_lph_spc already, made before the device extents: such an entry (a vertex
  * function with device buffers) is compiled once more and stored with them, then found bounded. Made here by the twin
  * (mutation 2 stores none). */
@@ -1086,6 +1227,7 @@ mm_test_p5(void)
    p7_cache();
    p6_test(&c, gpu);
    p8_test(&c, gpu);
+   p10b_run(&c, gpu);
    p8_cache();
 #if !P5_TSAN
    sigaction(SIGSEGV, &old_segv, NULL);
