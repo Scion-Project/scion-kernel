@@ -31,5 +31,16 @@ for p in $list; do
 	n=$((n+1))
 done
 [ -z "$(find "$T/src27" -name '*.rej')" ] || bad=1
+# N12 (frontend-native-seed.diff): on the native path a commit still cleans a big IOSurface whose seed moved (another process's
+# CPU writes into a surface a long-lived texture reads); only the after-GPU phase is left to mali-metal. The P2 form returned
+# at once for every phase under nmd_native(), so a texture over such a surface showed stale pixels until it was re-created.
+if [ $bad -eq 0 ]; then
+	FE="$T/src27/tools/ios27/metal2/NativeBridgeMetalFrontend.mm"
+	fs=$(sed -n '/^static void flushSurfaces(/,/^}/p' "$FE")
+	if echo "$fs" | grep -q 'if(nmd_native() || !surfaces.count)return;' || ! echo "$fs" | grep -q '(native && finish))return;' ||
+	   ! echo "$fs" | grep -q 'surfaceNeedsFlush(surface,finish,native)'; then
+		echo "FAIL: flushSurfaces skips the commit-time seed check on the native path (frontend-native-seed.diff missing or undone)"; bad=1
+	fi
+fi
 [ $bad -eq 0 ] || { echo "bundle-patches-test: the Metal bundle's patches do not apply to tools/ios27/metal2 (refresh the hunk against the file as it is now)"; exit 1; }
 echo "bundle-patches-test: $n patches apply to tools/ios27/metal2 in mk-bundle27.sh's order, no reject, no fuzz:"; echo "  $list" | tr -s ' '
