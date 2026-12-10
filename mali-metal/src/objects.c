@@ -3268,6 +3268,7 @@ struct NmbHeap {
    NmbDevice *device;
    uint64_t type, size, used, purgeable;
    unsigned refs; /* the frontend's, and one for each resource made from it */
+   unsigned full; /* resources an automatic heap had no room for (logged: the first) */
 };
 
 #define MO_HEAP_ALIGN 16384ull /* a page: what every allocation of this driver is rounded to */
@@ -3396,7 +3397,20 @@ mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, stru
       return false;
    }
    const uint64_t at = h->type == 1 ? offset : h->used;
-   if (at > h->size || need > h->size - at || (h->type == 0 && need > h->size - h->used)) {
+   if (h->type == 0 && need > h->size - (h->used < h->size ? h->used : h->size)) {
+      /* N11: a full automatic heap is Metal's answer, not a refusal: nil, and the caller (Core Animation) makes the
+       * resource elsewhere -- what maxAvailableSizeWithAlignment: told it. The error says OutOfMemory(Heap), the
+       * frontend's mark for an answer it does not log (the old path's words); the first of each heap is logged here,
+       * so the phone still sees a heap fill up once. */
+      if (!h->full++)
+         mm_log("mali-metal: %s: an automatic heap of %llu bytes is full: %llu used, %llu asked (a nil, as Metal; "
+                "later ones of this heap not logged)",
+                call, (unsigned long long)h->size, (unsigned long long)h->used, (unsigned long long)need);
+      mm_set_error("mali-metal: OutOfMemory(Heap): %llu bytes do not fit a heap of %llu (%llu used)",
+                   (unsigned long long)need, (unsigned long long)h->size, (unsigned long long)h->used);
+      return false;
+   }
+   if (at > h->size || need > h->size - at) {
       MO_REFUSE(call, "mali-metal: %llu bytes at %llu do not fit a heap of %llu (%llu used)", (unsigned long long)need,
                 (unsigned long long)at, (unsigned long long)h->size, (unsigned long long)h->used);
       return false;

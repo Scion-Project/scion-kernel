@@ -30,6 +30,16 @@ m3_on_refusal(const char *call, const char *reason)
    snprintf(m3_refusal.reason, sizeof(m3_refusal.reason), "%s", reason);
 }
 
+static unsigned m3_logs;
+static char m3_log[512];
+
+static void
+m3_on_log(const char *line)
+{
+   m3_logs++;
+   snprintf(m3_log, sizeof(m3_log), "%s", line);
+}
+
 /* ---- device queries: as the frontend's installAnswers() and askAnswer() call them ---------------------------------- */
 
 typedef const char *(*selector_fn)(size_t, uint32_t *);
@@ -713,6 +723,52 @@ test_heaps_archives_linear(void)
    mmd_buffer_release(b1);
    mmd_buffer_release(b2);
 
+   /* N11: a full automatic heap. The phone's backboardd met it 12 times in 40 s ("heap texture refused: ... do not
+    * fit a heap of 11534336 (11534336 used)"), each logged as a refusal: it is Metal's answer (nil, the caller makes
+    * the resource elsewhere), so the error carries the frontend's OutOfMemory(Heap) mark, the refusal hook is not
+    * called, and only the first of each heap is logged. Space given back (release, makeAliasable) is reused. */
+   {
+      NmbHeap *fh = mmd_heap_new(dev, 0, 65536, 0);
+      NmbTexture *t4[4] = {0};
+      for (unsigned i = 0; fh && i < 4; i++)
+         t4[i] = mmd_heap_new_texture(fh, &td, UINT64_MAX);
+      CHECK(fh && t4[3] && mmd_heap_used_size(fh) == 65536 && mmd_heap_max_available_size(fh, 256) == 0,
+            "four 16 KiB textures fill a 64 KiB heap (used %llu)", fh ? (unsigned long long)mmd_heap_used_size(fh) : 0);
+      m3_logs = 0;
+      mm_set_log_hook(m3_on_log);
+      const unsigned refusals = m3_refusal.calls;
+      NmbTexture *x = fh ? mmd_heap_new_texture(fh, &td, UINT64_MAX) : NULL;
+      CHECK(!x && strstr(mmd_last_error(), "OutOfMemory(Heap)") && m3_refusal.calls == refusals && m3_logs == 1 &&
+               strstr(m3_log, "is full"),
+            "a fifth: nil, OutOfMemory(Heap) (%s), no refusal (%u), logged once (%u: %s)", mmd_last_error(),
+            m3_refusal.calls - refusals, m3_logs, m3_log);
+      NmbTexture *y = fh ? mmd_heap_new_texture(fh, &td, UINT64_MAX) : NULL;
+      CHECK(!y && m3_logs == 1, "a sixth: nil, not logged again (%u)", m3_logs);
+      mm_set_log_hook(NULL);
+      mmd_texture_release(t4[1]); /* released: its bytes come back */
+      CHECK(mmd_heap_used_size(fh) == 49152 && mmd_heap_max_available_size(fh, 256) == 16384,
+            "a released texture gives its 16 KiB back (used %llu)", (unsigned long long)mmd_heap_used_size(fh));
+      t4[1] = mmd_heap_new_texture(fh, &td, UINT64_MAX);
+      CHECK(t4[1] && mmd_heap_used_size(fh) == 65536, "and a new one fits again");
+      mmd_texture_make_aliasable(t4[2]);
+      mmd_texture_make_aliasable(t4[2]); /* twice: given back once */
+      CHECK(mmd_heap_used_size(fh) == 49152, "makeAliasable gives 16 KiB back once (used %llu)",
+            (unsigned long long)mmd_heap_used_size(fh));
+      mmd_texture_release(t4[2]); /* an aliasable texture's release gives nothing back again */
+      CHECK(mmd_heap_used_size(fh) == 49152, "nor does its release (used %llu)", (unsigned long long)mmd_heap_used_size(fh));
+      /* every size sizeAndAlign answers within maxAvailableSize fits: the answers agree */
+      uint64_t fsa[2];
+      CHECK(mmd_device_heap_texture_size_and_align(dev, &td, fsa) && fsa[0] <= mmd_heap_max_available_size(fh, fsa[1]),
+            "sizeAndAlign within maxAvailableSize");
+      t4[2] = mmd_heap_new_texture(fh, &td, UINT64_MAX);
+      CHECK(t4[2], "so the texture fits: %s", mmd_last_error());
+      for (unsigned i = 0; i < 4; i++)
+         mmd_texture_release(t4[i]);
+      CHECK(fh && mmd_heap_used_size(fh) == 0, "all released: the heap is empty (used %llu)",
+            fh ? (unsigned long long)mmd_heap_used_size(fh) : 0);
+      mmd_heap_release(fh);
+   }
+
    /* a placement heap: offsets as given, aliases allowed (each its own memory: aliases' contents are undefined) */
    NmbHeap *p = mmd_heap_new(dev, 1, 65536, 0);
    NmbBuffer *pb = p ? mmd_heap_new_buffer(p, 4096, 0, 16384) : NULL;
@@ -720,7 +776,8 @@ test_heaps_archives_linear(void)
    CHECK(pb && pt && mmd_buffer_heap_offset(pb) == 16384 && mmd_texture_heap_offset(pt) == 16384,
          "a placement heap: a buffer and a texture at the offset they asked for");
    CHECK(p && !mmd_heap_new_buffer(p, 4096, 0, UINT64_MAX), "a placement heap without an offset fails");
-   CHECK(p && !mmd_heap_new_buffer(p, 4096, 0, 65536), "an offset at the heap's end fails");
+   CHECK(p && !mmd_heap_new_buffer(p, 4096, 0, 65536) && !strstr(mmd_last_error(), "OutOfMemory"),
+         "an offset at the heap's end fails, a caller's error, not a full heap (%s)", mmd_last_error());
    mmd_buffer_release(pb);
    mmd_texture_release(pt);
    mmd_heap_release(p);

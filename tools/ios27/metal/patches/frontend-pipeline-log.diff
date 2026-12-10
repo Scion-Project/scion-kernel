@@ -1,0 +1,93 @@
+--- a/tools/ios27/metal2/NativeBridgeMetalFrontend.mm
++++ b/tools/ios27/metal2/NativeBridgeMetalFrontend.mm
+@@ -78,6 +78,11 @@
+ extern "C" void sm2_logs(const char *);
+ static std::atomic<uint64_t> gLoggedCount;
+ #define NBLOG(...) do{NSString *nbText=[NSString stringWithFormat:__VA_ARGS__];if(gLoggedCount.fetch_add(1,std::memory_order_relaxed)<64)sm2_logs(nbText.UTF8String);noteProblem(nbText);}while(0)
++// N11: every pipeline that fails to build is logged with its reason, under a budget of its own. N10.2's abort ("Metal failed to
++// build render pipeline", backboardd on Control Centre) came after NBLOG's 64 lines were spent on texture refusals: its reason was
++// found only in a scan of the process's memory.
++static std::atomic<uint64_t> gPipelineLogged;
++#define NBLOG_PIPELINE(...) do{NSString *nbText=[NSString stringWithFormat:__VA_ARGS__];if(gPipelineLogged.fetch_add(1,std::memory_order_relaxed)<256)sm2_logs(nbText.UTF8String);noteProblem(nbText);}while(0)
+ // The pixel formats textures were asked for (first eight distinct), with how many were refused: native_bridge_metal_formats.
+ static uint32_t gFormats[8];static unsigned gFormatCount;static std::atomic<uint64_t> gTextureRefusals;
+ static void noteFormat(uint32_t format,bool made) {
+@@ -2324,10 +2329,12 @@
+ // A render pipeline of `d`, its colors in `keep` (bit i, color i) as the descriptor asks and the others through dexr().
+ // A pipeline that dexr() changed keeps a copy of the descriptor for sweetExactPipeline.
+ static NBRenderPipeline *sweetRenderPipeline(MTLRenderPipelineDescriptor *d,MTLPipelineOption options,unsigned keep,NSError **error) {
+- auto b=std::make_shared<BuiltRenderDescriptor>();unsigned held=0;
+- if(!renderDescriptor(d,b.get(),error,keep,&held))return nil;
++ auto b=std::make_shared<BuiltRenderDescriptor>();unsigned held=0;NSError *early=nil;
+  std::vector<NmbBinaryArchive *> archives;
+- if(!pipelineArchives(d.binaryArchives,archives,error))return nil;
++ if(!renderDescriptor(d,b.get(),&early,keep,&held) || !pipelineArchives(d.binaryArchives,archives,&early)){
++  NBLOG_PIPELINE(@"native-metal: render pipeline (%@, %@) refused: %@",d.vertexFunction.name,d.fragmentFunction.name,early.localizedDescription);
++  if(error)*error=early;return nil;
++ }
+  const uint64_t pipelineBegan=nowUs();
+  const bool logJournal=!gJournalPath.empty();
+  const NBCost costBegan=logJournal?NBCost::now():NBCost{};
+@@ -2342,7 +2349,7 @@
+   return made;
+  },why);gTimePipeline.add(pipelineBegan);
+  if(logJournal)journalRenderPipeline(d,pipelineBegan,handle?nullptr:why.c_str(),NBCost::now().since(costBegan));
+- if(!handle){NBLOG(@"native-metal: render pipeline refused: %s",why.c_str());return (NBRenderPipeline *)nbFailed(error,@"render pipeline",why);}
++ if(!handle){NBLOG_PIPELINE(@"native-metal: render pipeline (%@, %@) refused: %s",d.vertexFunction.name,d.fragmentFunction.name,why.c_str());return (NBRenderPipeline *)nbFailed(error,@"render pipeline",why);}
+  NBRenderPipeline *state=[NBRenderPipeline new];state.handle=handle;gPipelines++;if(error)*error=nil;
+  state.passName=d.fragmentFunction.name?:(d.label?:@"-");
+  if(held){state.dexrColors=held;state.dexrDescriptor=[d copy];state.dexrOptions=options;}
+@@ -2358,7 +2365,7 @@
+   NSError *error=nil;
+   NBRenderPipeline *made=sweetRenderPipeline(pipeline.dexrDescriptor,pipeline.dexrOptions,keep,&error);
+   static std::atomic<unsigned> lines{0};
+-  if(!made)NBLOG(@"native-metal: render pipeline with colors %#x in their extended-range format refused: %@",keep,error);
++  if(!made)NBLOG_PIPELINE(@"native-metal: render pipeline with colors %#x in their extended-range format refused: %@",keep,error);
+   else if(lines.fetch_add(1)<8)
+    sm2_logs([NSString stringWithFormat:@"native-metal: render pipeline made again with colors %#x in their extended-range format (a pass over a surface)",keep].UTF8String);
+   if(made)pipeline.exact[@(keep)]=made;
+@@ -2812,7 +2819,10 @@
+ - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)function options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError **)error {
+  if(reflection)*reflection=nil;
+- if(![(id)function isKindOfClass:[NBFunction class]]){if(error)*error=nbError(@"foreign function");return nil;}
++ if(![(id)function isKindOfClass:[NBFunction class]]){
++  NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: a foreign function",[(id)function name]);
++  if(error)*error=nbError(@"foreign function");return nil;
++ }
+  const uint64_t pipelineBegan=nowUs();
+  NBFunction *fn=(NBFunction *)function;std::string why;
+  NmbComputePipeline *handle=(NmbComputePipeline *)gCompiler.sync([fn,options](std::string &err)->void * {
+@@ -2821,7 +2831,7 @@
+   if(!made)err=nmb_last_error();
+   return made;
+  },why);gTimePipeline.add(pipelineBegan);
+- if(!handle){NBLOG(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
++ if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
+  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.passName=[(NBFunction *)function name];gPipelines++;if(error)*error=nil;
+  return (id<MTLComputePipelineState>)state;
+ }
+@@ -2831,9 +2841,12 @@
+ - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)options
+                                                        reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError **)error {
+  if(reflection)*reflection=nil;
+- auto b=std::make_shared<BuiltComputeDescriptor>();if(!computeDescriptor(d,b.get(),error))return nil;
++ auto b=std::make_shared<BuiltComputeDescriptor>();NSError *early=nil;
+  std::vector<NmbBinaryArchive *> archives;
+- if(!pipelineArchives(d.binaryArchives,archives,error))return nil;
++ if(!computeDescriptor(d,b.get(),&early) || !pipelineArchives(d.binaryArchives,archives,&early)){
++  NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %@",d.computeFunction.name,early.localizedDescription);
++  if(error)*error=early;return nil;
++ }
+  const uint64_t pipelineBegan=nowUs();
+  NSArray *archiveObjects=[d.binaryArchives copy];   // kept by the compile (it may outlive this call)
+  NBFunction *fn=(NBFunction *)d.computeFunction;std::string why;
+@@ -2844,7 +2857,7 @@
+   if(!made)err=nmb_last_error();
+   return made;
+  },why);gTimePipeline.add(pipelineBegan);
+- if(!handle){NBLOG(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
++ if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
+  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.label=d.label;state.passName=d.computeFunction.name?:d.label;gPipelines++;
+  if(error)*error=nil;return (id<MTLComputePipelineState>)state;
+ }
