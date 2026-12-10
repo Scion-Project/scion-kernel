@@ -377,6 +377,38 @@ mo_bytes_per_pixel(uint64_t format)
    return fi.bytes_per_block;
 }
 
+/* The formats mali-metal holds in another (mali-metal/tables' held_as_rgba16f): the extended-range BGRA10_XR, BGR10_XR
+ * and RGB10A8_2P_XR10 families (550-555), which no Mali-G72 format has, held as RGBA16Float in the driver's own
+ * memory and as a pipeline's colour format -- what the frontend's SWEET_MTL2_DEXR does to 552-555 before a back end
+ * sees them, where metal2vulkan (which holds them raw) accepts all six. A held texture keeps its Metal format in its
+ * descriptor; its bytes are RGBA16Float's, not Metal's, so the CPU's access and buffer blits of it refuse by name. */
+static uint64_t
+mo_held_format(uint64_t format)
+{
+   struct mmt_pixel_format_info fi = {0};
+   if (format > UINT32_MAX)
+      return format;
+   mmt_pixel_format((uint32_t)format, &fi);
+   return fi.held_as_rgba16f ? 115 /* MTLPixelFormatRGBA16Float */ : format;
+}
+
+/* The format of a texture's memory: its own, or the one it is held in */
+static uint64_t
+mo_texture_format(const NmbTexture *t)
+{
+   return mo_held_format(t->desc.format);
+}
+
+static bool
+mo_texture_held(const NmbTexture *t, const char *call, const char *what)
+{
+   if (mo_texture_format(t) == t->desc.format)
+      return false;
+   MO_REFUSE(call, "mali-metal: not supported: %s a texture of format %llu, held as RGBA16Float (its bytes are not "
+             "Metal's)", what, (unsigned long long)t->desc.format);
+   return true;
+}
+
 uint64_t
 mmd_device_linear_bytes_per_row(const NmbDevice *d, uint64_t format, uint64_t width)
 {
@@ -842,8 +874,24 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    return pitch * desc->height;
 }
 
+static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
+
+/* newTextureWithDescriptor: in the driver's own memory; a held format (mo_held_format) in the format it is held in */
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
+{
+   if (!desc || mo_held_format(desc->format) == desc->format)
+      return mo_texture_new_held(d, desc);
+   struct NmbTextureDescriptor held = *desc;
+   held.format = mo_held_format(desc->format);
+   NmbTexture *t = mo_texture_new_held(d, &held);
+   if (t)
+      t->desc.format = desc->format;
+   return t;
+}
+
+static NmbTexture *
+mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
    if (!mo_texture_desc_ok(desc, true))
       return NULL;
@@ -917,6 +965,10 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       return NULL;
    }
    const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
+   /* held formats (mo_held_format) on both sides of a view: a held format views RGBA16Float memory (a held texture's or
+    * an RGBA16Float one's, as the frontend's DEXR does), and a held texture is viewed only as RGBA16Float or held */
+   const uint64_t held = mo_held_format(format), memory = mo_texture_format(t);
+   const bool held_ok = (held == format || memory == 115) && (memory == t->desc.format || held == 115);
    if (!whole && (kind != t->desc.type || (kind != 2 /* MTLTextureType2D */ && kind != 0 /* 1D */) || slices[0] != 0 ||
                   slices[1] != 1)) {
       MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu of a texture of type %llu (M3: 2D "
@@ -924,7 +976,8 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                  (unsigned long long)slices[0], (unsigned long long)slices[1], (unsigned long long)t->desc.type);
       return NULL;
    }
-   if (!mo_bytes_per_pixel(format) || mo_bytes_per_pixel(format) != mo_bytes_per_pixel(t->desc.format) || !count ||
+   if (!mo_bytes_per_pixel(held) || mo_bytes_per_pixel(held) != mo_bytes_per_pixel(mo_texture_format(t)) ||
+       !held_ok || !count ||
        first >= t->desc.levels || count > t->desc.levels - first) {
       MMD_REFUSE("mali-metal: not supported: a view of levels %llu+%llu as format %llu of a texture of %llu levels "
                  "as format %llu (M2: levels it has, a format of the same size)", (unsigned long long)first,
@@ -933,7 +986,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       return NULL;
    }
    NmbTexture *v = calloc(1, sizeof(*v));
-   if (!v || !(v->image = mm_image_new_view(t->image, format, (unsigned)first, (unsigned)(first + count - 1)))) {
+   if (!v || !(v->image = mm_image_new_view(t->image, held, (unsigned)first, (unsigned)(first + count - 1)))) {
       if (v)
          mm_set_call("texture_new_view");
       else
@@ -1006,10 +1059,12 @@ mo_texture_cpu(const NmbTexture *t)
  * of its z slices. A 1D or 2D texture's region is at z 0, one deep; a 3D one's z slices are bytes_per_image apart in
  * the caller's bytes. */
 static bool
-mo_texture_region(const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
+mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
                   uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length, uint64_t *offset,
                   uint32_t *row_pitch, uint64_t *z_stride)
 {
+   if (mo_texture_held(t, call, "the CPU's access to"))
+      return false;
    const uint64_t x = region[0], y = region[1], z = region[2], w = region[3], h = region[4], bpp =
       mo_bytes_per_pixel(t->desc.format);
    const uint64_t d = region[5] ? region[5] : 1;
@@ -1039,7 +1094,8 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
 {
    uint64_t offset, zs;
    uint32_t pitch;
-   if (!mo_texture_region(t, region, level, slice, bytes_per_row, bytes_per_image, length, &offset, &pitch, &zs))
+   if (!mo_texture_region("texture_replace", t, region, level, slice, bytes_per_row, bytes_per_image, length, &offset,
+                          &pitch, &zs))
       return false;
    uint8_t *dst = mo_texture_cpu(t);
    if (!dst) {
@@ -1061,7 +1117,8 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
 {
    uint64_t offset, zs;
    uint32_t pitch;
-   if (!mo_texture_region(t, region, level, slice, bytes_per_row, bytes_per_image, length, &offset, &pitch, &zs))
+   if (!mo_texture_region("texture_get_bytes", t, region, level, slice, bytes_per_row, bytes_per_image, length,
+                          &offset, &pitch, &zs))
       return false;
    const uint8_t *src = mo_texture_cpu(t);
    if (!src) {
@@ -1392,7 +1449,8 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
          continue;
       struct mmt_pixel_format_info fi;
       struct mmt_blend_result br;
-      if (!mmt_pixel_format((uint32_t)c->format, &fi) || !fi.supported || !fi.render_target) {
+      const uint64_t format = mo_held_format(c->format); /* an XR target is the RGBA16Float its texture is held in */
+      if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || !fi.render_target) {
          MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour format %llu on attachment %u (%s)",
                     (unsigned long long)c->format, i, fi.reason ? fi.reason : "not a colour render target");
          return NULL;
@@ -1408,7 +1466,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
                     (unsigned long long)c->destination_alpha, (unsigned long long)c->write_mask);
          return NULL;
       }
-      pd.color_formats[i] = c->format;
+      pd.color_formats[i] = format;
       if (br.needs_shader) {
          /* v6's fixed-function unit cannot (br.reason): a blend shader of Metal's equation, made with the pipeline */
          pd.blend[i] = (struct mm_blend_state){
@@ -2754,7 +2812,7 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
 {
    uint32_t lw = 0, lh = 0, ld = 1, pitch;
    uint64_t off, zs;
-   if (!t || !mo_bytes_per_pixel(t->desc.format) || !mo_texture_cpu(t)) {
+   if (!t || !mo_bytes_per_pixel(mo_texture_format(t)) || !mo_texture_cpu(t)) {
       MO_REFUSE(call, "mali-metal: not supported: a blit with a texture that is memoryless or of format %llu",
                 t ? (unsigned long long)t->desc.format : 0ull);
       return false;
@@ -2815,7 +2873,7 @@ mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, 
    if (!mo_blit_region(call, source, source_slice, source_level, source_origin, size) ||
        !mo_blit_region(call, destination, destination_slice, destination_level, destination_origin, size))
       return false;
-   if (mo_bytes_per_pixel(source->desc.format) != mo_bytes_per_pixel(destination->desc.format)) {
+   if (mo_bytes_per_pixel(mo_texture_format(source)) != mo_bytes_per_pixel(mo_texture_format(destination))) {
       MO_REFUSE(call, "mali-metal: a texture copy between formats %llu and %llu of other sizes",
                 (unsigned long long)source->desc.format, (unsigned long long)destination->desc.format);
       return false;
@@ -2832,7 +2890,8 @@ mmd_blit_buffer_to_texture(NmbEncoder *e, NmbBuffer *source, uint64_t offset, ui
                            uint64_t level, const uint64_t origin[3])
 {
    const char *call = "blit_buffer_to_texture";
-   if (!mo_blit_region(call, destination, slice, level, origin, size))
+   if (!mo_blit_region(call, destination, slice, level, origin, size) ||
+       mo_texture_held(destination, call, "a buffer's bytes into"))
       return false;
    const uint64_t row = size[0] * mo_bytes_per_pixel(destination->desc.format);
    if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * size[1]) ||
@@ -2851,7 +2910,7 @@ mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, ui
                            uint64_t bytes_per_image)
 {
    const char *call = "blit_texture_to_buffer";
-   if (!mo_blit_region(call, source, slice, level, origin, size))
+   if (!mo_blit_region(call, source, slice, level, origin, size) || mo_texture_held(source, call, "the bytes of"))
       return false;
    const uint64_t row = size[0] * mo_bytes_per_pixel(source->desc.format);
    if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * size[1]) ||
@@ -2893,7 +2952,7 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
    unsigned channels;
    bool srgb;
    if (!t || !mo_texture_cpu(t) ||
-       (!mo_mipmap_format(t->desc.format, &channels, &srgb) && !mm_mipmap_format_ok(t->desc.format))) {
+       (!mo_mipmap_format(mo_texture_format(t), &channels, &srgb) && !mm_mipmap_format_ok(mo_texture_format(t)))) {
       MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of %s %llu (filterable "
                 "colour formats with memory: not integer, depth/stencil, compressed, planar or memoryless)",
                 t && !mo_texture_cpu(t) ? "a memoryless texture of format" : "format",
@@ -3008,7 +3067,7 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
          mo_texture_level(op->st, op->sl, &w, &h, &so, &sp);
          mm_image_level_3d(op->st->image, (unsigned)op->sl, &ld, &szs);
          src = mo_texture_cpu(op->st) + so + op->sz * szs + op->sy * sp;
-         bpp = mo_bytes_per_pixel(op->st->desc.format);
+         bpp = mo_bytes_per_pixel(mo_texture_format(op->st));
          src += op->sx * bpp;
       } else {
          src = mo_buffer_cpu(op->sb) + op->so;
@@ -3019,7 +3078,7 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
          mo_texture_level(op->dt, op->dl, &w, &h, &dof, &dp);
          mm_image_level_3d(op->dt->image, (unsigned)op->dl, &ld, &dzs);
          dst = mo_texture_cpu(op->dt) + dof + op->dz * dzs + op->dy * dp;
-         bpp = mo_bytes_per_pixel(op->dt->desc.format);
+         bpp = mo_bytes_per_pixel(mo_texture_format(op->dt));
          dst += op->dx * bpp;
       } else {
          dst = mo_buffer_cpu(op->db) + op->dof;
@@ -3034,7 +3093,7 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
    case MMD_BLIT_MIPMAPS: {
       unsigned channels;
       bool srgb;
-      if (mo_mipmap_format(op->dt->desc.format, &channels, &srgb)) {
+      if (mo_mipmap_format(mo_texture_format(op->dt), &channels, &srgb)) {
          /* 8-bit unorm and sRGB: integer means, sRGB through a table (exact, and the common case) */
          pthread_once(&mo_srgb_once, mo_srgb_init);
          for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++)
@@ -3048,7 +3107,7 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
          uint64_t so, dof;
          mo_texture_level(op->dt, l, &sw, &sh, &so, &sp);
          mo_texture_level(op->dt, l + 1, &dw, &dh, &dof, &dp);
-         mm_mipmap_level_cpu(op->dt->desc.format, base + so, sw, sh, sp, base + dof, dw, dh, dp);
+         mm_mipmap_level_cpu(mo_texture_format(op->dt), base + so, sw, sh, sp, base + dof, dw, dh, dp);
       }
       break;
    }
@@ -3173,8 +3232,11 @@ mmd_device_heap_buffer_size_and_align(const NmbDevice *d, uint64_t length, uint6
 }
 
 bool
-mmd_device_heap_texture_size_and_align(const NmbDevice *d, const struct NmbTextureDescriptor *desc, uint64_t out[2])
+mmd_device_heap_texture_size_and_align(const NmbDevice *d, const struct NmbTextureDescriptor *in, uint64_t out[2])
 {
+   struct NmbTextureDescriptor held_desc = in ? *in : (struct NmbTextureDescriptor){0};
+   held_desc.format = mo_held_format(held_desc.format); /* a held format's size is RGBA16Float's (mmd_texture_new) */
+   const struct NmbTextureDescriptor *desc = in ? &held_desc : NULL;
    if (!mo_texture_desc_ok(desc, true))
       return false;
    const uint64_t bytes = mo_texture_bytes((NmbDevice *)d, desc);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "mmt_test.h"
 
-/* Every MTLPixelFormat enum constant in mmt_metal.h (134 entries), used to enforce complete coverage. */
+/* Every MTLPixelFormat enum constant in mmt_metal.h (142 entries), used to enforce complete coverage. */
 const uint32_t mmt_all_pixel_formats[] = {
    MMT_MTL_PIXEL_FORMAT_INVALID,
    MMT_MTL_PIXEL_FORMAT_A8_UNORM,
@@ -139,6 +139,8 @@ const uint32_t mmt_all_pixel_formats[] = {
    MMT_MTL_PIXEL_FORMAT_X32_STENCIL8,
    MMT_MTL_PIXEL_FORMAT_X24_STENCIL8,
    MMT_MTL_PIXEL_FORMAT_YCBCR8_420_2P,
+   MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10,
+   MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10_SRGB,
    MMT_MTL_PIXEL_FORMAT_BGRA10_XR,
    MMT_MTL_PIXEL_FORMAT_BGRA10_XR_SRGB,
    MMT_MTL_PIXEL_FORMAT_BGR10_XR,
@@ -157,7 +159,7 @@ is_expected_unsupported(uint32_t mtl)
    if (mtl >= MMT_MTL_PIXEL_FORMAT_PVRTC_RGB_2BPP &&
        mtl <= MMT_MTL_PIXEL_FORMAT_PVRTC_RGBA_4BPP_SRGB)
       return true;
-   if (mtl >= MMT_MTL_PIXEL_FORMAT_BGRA10_XR && mtl <= MMT_MTL_PIXEL_FORMAT_BGR10_XR_SRGB)
+   if (mtl >= MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10 && mtl <= MMT_MTL_PIXEL_FORMAT_BGR10_XR_SRGB)
       return true;
    return false;
 }
@@ -264,6 +266,11 @@ mmt_test_format(void)
    /* XR formats: unsupported on HW, marked held_as_rgba16f. */
    CHECK(!mmt_pixel_format(MMT_MTL_PIXEL_FORMAT_BGR10_XR, &info) && info.held_as_rgba16f,
          "BGR10_XR held_as_rgba16f mismatch");
+   /* 550/551, the private two-plane XR10 CoreAnimation renders its XR layers into (N8.2's refusal): held the same way */
+   CHECK(!mmt_pixel_format(MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10, &info) && info.held_as_rgba16f,
+         "RGB10A8_2P_XR10 held_as_rgba16f mismatch");
+   CHECK(!mmt_pixel_format(MMT_MTL_PIXEL_FORMAT_RGB10A8_2P_XR10_SRGB, &info) && info.held_as_rgba16f,
+         "RGB10A8_2P_XR10_sRGB held_as_rgba16f mismatch");
 
    /* MSAA sample counts from 8 KiB tile buffer budget. */
    CHECK(mmt_pixel_format(MMT_MTL_PIXEL_FORMAT_BGRA8_UNORM, &info) &&

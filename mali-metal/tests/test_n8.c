@@ -14,9 +14,15 @@
  *     and the base instance is FAU word 7, which the front end adds to [[instance_id]];
  *   - 3D textures: QuartzCore's colour cubes (fixed_frag_*_cp*, 24 of N7.1's pipelines, sample a texture3d), refused
  *     at creation ("texture type 7"); now PanVK's linear 3D image, filled z slice by z slice, and an empty texture3d
- *     slot reads a 3D null texture.
+ *     slot reads a 3D null texture;
+ *   - the extended-range formats: N8.2's backboardd built pipelines whose colour 0 is 550, the private
+ *     RGB10A8_2P_XR10 Core Animation renders XR layers into, and mali-metal refused them ("unknown MTLPixelFormat");
+ *     the bridge holds 550-555 in a format it has. mali-metal holds all six as RGBA16Float (SWEET_MTL2_DEXR's choice
+ *     for 552-555): a pipeline's colour format, a texture's memory and the views of it; the CPU's access to such a
+ *     texture refuses by name, its bytes being RGBA16Float's.
  */
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -494,10 +500,212 @@ test_texture_3d(void)
    mmd_device_release(dev);
 }
 
+/* ---- extended-range formats held as RGBA16Float ------------------------------------------------------------------ */
+
+static char n8_refused_call[64];
+
+static void
+n8_on_refusal(const char *call, const char *reason)
+{
+   (void)reason;
+   snprintf(n8_refused_call, sizeof(n8_refused_call), "%s", call ? call : "(encoder)");
+}
+
+/* the render target a clear pass into TARGET packs */
+static bool
+n8_target(NmbDevice *dev, NmbQueue *q, NmbTexture *target, struct MALI_RGB_RENDER_TARGET *rt)
+{
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   const unsigned subs = f->nr_submits;
+   bool ok = clear_pass(cb, target) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 &&
+             f->nr_submits > subs;
+   const void *job = ok ? n8_cpu(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].frag_jc, pan_size(FRAGMENT_JOB)) : NULL;
+   const uint8_t *fbd = NULL;
+   if (job) {
+      pan_section_unpack(job, FRAGMENT_JOB, PAYLOAD, p);
+      fbd = n8_cpu(f, p.framebuffer & ~63ull, pan_size(FRAMEBUFFER) + pan_size(RENDER_TARGET));
+   }
+   if (fbd) {
+      pan_cast_and_unpack(fbd + pan_size(FRAMEBUFFER), RGB_RENDER_TARGET, t);
+      *rt = t;
+   }
+   mmd_command_buffer_release(cb);
+   return fbd;
+}
+
+static void
+test_held_xr(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_vid_vs_bc, mm_vid_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_np_fs_bc, mm_np_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_vid_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_np_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 115, .write_mask = 0xf};
+   NmbRenderPipeline *f16 = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(f16, "a pipeline into RGBA16Float: %s", mmd_last_error());
+   struct NmbTextureDescriptor ftd = {.type = 2, .format = 115, .width = 64, .height = 64, .depth = 1, .levels = 1,
+                                      .samples = 1};
+   NmbTexture *ft = mmd_texture_new(dev, &ftd);
+   struct MALI_RGB_RENDER_TARGET want = {0}, got = {0};
+   CHECK(ft && n8_target(dev, q, ft, &want), "a pass into an RGBA16Float texture: %s", mmd_last_error());
+
+   /* every held format: the pipeline, the texture and a draw into it are RGBA16Float's */
+   static const uint64_t held[] = {550, 551, 552, 553, 554, 555};
+   for (unsigned i = 0; i < sizeof(held) / sizeof(held[0]); i++) {
+      rpd->colors[0].format = held[i];
+      NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+      CHECK(rp, "a pipeline whose colour 0 is %llu builds (N8.2: 550 refused, unknown MTLPixelFormat): %s",
+            (unsigned long long)held[i], mmd_last_error());
+      struct NmbTextureDescriptor td = ftd;
+      td.format = held[i];
+      td.levels = 2;
+      td.usage = 5; /* ShaderRead | RenderTarget */
+      NmbTexture *t = mmd_texture_new(dev, &td);
+      struct NmbTextureDescriptor d = {0};
+      if (t)
+         mmd_texture_describe(t, &d);
+      CHECK(t && d.format == held[i], "a texture of %llu is made and keeps its format (%llu): %s",
+            (unsigned long long)held[i], (unsigned long long)d.format, mmd_last_error());
+      memset(&got, 0xa5, sizeof(got));
+      CHECK(t && n8_target(dev, q, t, &got) && got.internal_format == want.internal_format &&
+               got.writeback_format == want.writeback_format && got.swizzle == want.swizzle,
+            "a pass into %llu writes RGBA16Float (internal %u, writeback %u; RGBA16Float: %u, %u)",
+            (unsigned long long)held[i], got.internal_format, got.writeback_format, want.internal_format,
+            want.writeback_format);
+      if (t && rp) {
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         struct NmbRenderPassDescriptor pass = {0};
+         pass.colors[0] = (struct NmbPassAttachment){.texture = t, .load = 2, .store = 1};
+         pass.width = pass.height = 64;
+         NmbEncoder *e = mmd_render_encoder_new(cb, &pass);
+         CHECK(e && mmd_render_set_pipeline(e, rp) && mmd_render_draw(e, 3, 0, 3, 1, 0) && mmd_encoder_end(e) &&
+                  mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+               "a draw through the %llu pipeline into the %llu texture: %s", (unsigned long long)held[i],
+               (unsigned long long)held[i], mmd_last_error());
+         mmd_command_buffer_release(cb);
+         /* a held texture's mipmaps are RGBA16Float's */
+         cb = mmd_command_buffer_new(q);
+         e = mmd_blit_encoder_new(cb);
+         CHECK(e && mmd_blit_generate_mipmaps(e, t) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+                  mmd_command_buffer_wait(cb, 1000) == 0,
+               "mipmaps of a %llu texture: %s", (unsigned long long)held[i], mmd_last_error());
+         mmd_command_buffer_release(cb);
+      }
+      mmd_texture_release(t);
+      mmd_render_pipeline_release(rp);
+   }
+
+   /* the views: held on both sides is RGBA16Float memory either way, and DEXR's view of an RGBA16Float texture as
+    * XR; a held texture as anything else, or a texture that is not RGBA16Float as XR, refused */
+   struct NmbTextureDescriptor xtd = ftd;
+   xtd.format = 550;
+   NmbTexture *xt = mmd_texture_new(dev, &xtd);
+   struct NmbTextureDescriptor btd = ftd;
+   btd.format = 105; /* RG32Float: 8 bytes, not RGBA16Float */
+   NmbTexture *bt = mmd_texture_new(dev, &btd);
+   const uint64_t lv[2] = {0, 1}, sl[2] = {0, 1};
+   const struct {
+      NmbTexture *of;
+      uint64_t as;
+      bool ok;
+      const char *what;
+   } views[] = {
+      {xt, 115, true, "550 as RGBA16Float"},  {xt, 554, true, "550 as BGR10_XR"},
+      {ft, 552, true, "RGBA16Float as 552"},  {ft, 551, true, "RGBA16Float as 551"},
+      {xt, 105, false, "twin: 550 as RG32Float"}, {xt, 113, false, "twin: 550 as RGBA16Uint"},
+      {bt, 554, false, "twin: RG32Float as 554"},
+   };
+   for (unsigned i = 0; i < sizeof(views) / sizeof(views[0]); i++) {
+      NmbTexture *v = views[i].of ? mmd_texture_new_view(views[i].of, views[i].as, 2, lv, sl, false) : NULL;
+      struct NmbTextureDescriptor d = {0};
+      if (v)
+         mmd_texture_describe(v, &d);
+      CHECK(views[i].of && !v == !views[i].ok && (!v || d.format == views[i].as), "a view of %s: %s (%s)",
+            views[i].what, views[i].ok ? "made" : "refused", v ? "made" : mmd_last_error());
+      if (v && views[i].as != 105 && views[i].as != 113) {
+         memset(&got, 0xa5, sizeof(got));
+         CHECK(n8_target(dev, q, v, &got) && got.internal_format == want.internal_format &&
+                  got.writeback_format == want.writeback_format,
+               "a pass into the view of %s writes RGBA16Float", views[i].what);
+      }
+      mmd_texture_release(v);
+   }
+
+   /* the CPU's access and buffer blits: refused by name (RGBA16Float's bytes are not Metal's XR bytes); a
+    * texture-to-texture copy moves RGBA16Float to RGBA16Float */
+   mm_set_refusal_hook(n8_on_refusal);
+   uint8_t bytes[64 * 8] = {0};
+   const uint64_t region[6] = {0, 0, 0, 8, 1, 1}, origin[3] = {0, 0, 0}, size[3] = {8, 1, 1};
+   CHECK(xt && !mmd_texture_replace(xt, region, 0, 0, bytes, 64, 0, sizeof(bytes)) &&
+            strstr(mmd_last_error(), "held as RGBA16Float") && !strcmp(n8_refused_call, "texture_replace"),
+         "twin: replaceRegion of a 550 texture refused by name (%s: %s)", n8_refused_call, mmd_last_error());
+   CHECK(xt && !mmd_texture_get_bytes(xt, bytes, 64, 0, sizeof(bytes), region, 0, 0) &&
+            strstr(mmd_last_error(), "held as RGBA16Float") && !strcmp(n8_refused_call, "texture_get_bytes"),
+         "twin: getBytes of a 550 texture refused by name (%s: %s)", n8_refused_call, mmd_last_error());
+   CHECK(ft && mmd_texture_replace(ft, region, 0, 0, bytes, 64, 0, sizeof(bytes)),
+         "replaceRegion of the RGBA16Float texture: %s", mmd_last_error());
+   NmbBuffer *buf = mmd_buffer_new(dev, sizeof(bytes), 0, bytes);
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   NmbEncoder *e = mmd_blit_encoder_new(cb);
+   CHECK(e && !mmd_blit_buffer_to_texture(e, buf, 0, 64, 0, size, xt, 0, 0, origin) &&
+            strstr(mmd_last_error(), "held as RGBA16Float"),
+         "twin: a buffer into a 550 texture refused by name (%s)", mmd_last_error());
+   CHECK(e && !mmd_blit_texture_to_buffer(e, xt, 0, 0, origin, size, buf, 0, 64, 0) &&
+            strstr(mmd_last_error(), "held as RGBA16Float"),
+         "twin: a 550 texture into a buffer refused by name (%s)", mmd_last_error());
+   CHECK(e && mmd_blit_copy_texture(e, ft, 0, 0, origin, size, xt, 0, 0, origin) &&
+            mmd_blit_copy_texture(e, xt, 0, 0, origin, size, ft, 0, 0, origin) && mmd_encoder_end(e) &&
+            mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+         "texture copies between RGBA16Float and 550: %s", mmd_last_error());
+   mmd_command_buffer_release(cb);
+
+   /* a heap's texture of a held format: sized and made as RGBA16Float (backboardd's heaps, N8.2: one of 80) */
+   NmbHeap *heap = mmd_heap_new(dev, 0, 1 << 20, 0);
+   uint64_t sa[2] = {0}, fsa[2] = {0};
+   NmbTexture *ht = heap && mmd_device_heap_texture_size_and_align(dev, &xtd, sa) &&
+                          mmd_device_heap_texture_size_and_align(dev, &ftd, fsa) && sa[0] == fsa[0]
+                       ? mmd_heap_new_texture(heap, &xtd, UINT64_MAX)
+                       : NULL;
+   CHECK(ht, "a heap's 550 texture, RGBA16Float's size (%llu, %llu): %s", (unsigned long long)sa[0],
+         (unsigned long long)fsa[0], mmd_last_error());
+   mmd_texture_release(ht);
+   mmd_heap_release(heap);
+
+   /* twins: a format nobody holds stays refused by name */
+   rpd->colors[0].format = 549;
+   NmbRenderPipeline *bad = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(!bad && strstr(mmd_last_error(), "colour format 549"), "twin: colour format 549 refused (%s)",
+         mmd_last_error());
+   mmd_render_pipeline_release(bad);
+   mm_set_refusal_hook(NULL);
+
+   mmd_buffer_release(buf);
+   mmd_texture_release(bt);
+   mmd_texture_release(xt);
+   mmd_texture_release(ft);
+   mmd_render_pipeline_release(f16);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n8(void)
 {
    test_scheduled_after_submit();
    test_instanced();
    test_texture_3d();
+   test_held_xr();
 }
