@@ -1012,21 +1012,21 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (unsigned long long)ds, ds / f, (unsigned long long)dw, dw / f, (unsigned long long)dy, dy / f,
           (double)db / 1024.0 / f);
    /* P5: what encoding cost, by the bytes it wrote and read (mm_draw_stats) */
-   struct mm_draw_stats ds, dp;
-   mm_device_draw_stats(d->dev, &ds);
+   struct mm_draw_stats es, ep;
+   mm_device_draw_stats(d->dev, &es);
    pthread_mutex_lock(&d->stats_lock);
-   dp = d->perf_draw_last;
-   d->perf_draw_last = ds;
+   ep = d->perf_draw_last;
+   d->perf_draw_last = es;
    pthread_mutex_unlock(&d->stats_lock);
-   const double ndraws = ds.draws > dp.draws ? (double)(ds.draws - dp.draws) : 0.0;
+   const double ndraws = es.draws > ep.draws ? (double)(es.draws - ep.draws) : 0.0;
    mm_log("mali-metal: encode (per frame): passes %.1f, draws %.1f, pass memory %.1f KiB (%.0f B/draw); constant copies "
           "%.1f (%.2f KiB, %.2f KiB out of buffers, %.1f unbounded); indices read %.2f KiB",
-          (double)(ds.passes - dp.passes) / f, ndraws / f, (double)(ds.pass_bytes - dp.pass_bytes) / 1024.0 / f,
-          ndraws > 0 ? (double)(ds.pass_bytes - dp.pass_bytes) / ndraws : 0.0, (double)(ds.ubo_copies - dp.ubo_copies) / f,
-          (double)(ds.ubo_copy_bytes - dp.ubo_copy_bytes) / 1024.0 / f,
-          (double)(ds.buffer_read_bytes - dp.buffer_read_bytes) / 1024.0 / f,
-          (double)(ds.ubo_unbounded - dp.ubo_unbounded) / f,
-          (double)(ds.index_read_bytes - dp.index_read_bytes) / 1024.0 / f);
+          (double)(es.passes - ep.passes) / f, ndraws / f, (double)(es.pass_bytes - ep.pass_bytes) / 1024.0 / f,
+          ndraws > 0 ? (double)(es.pass_bytes - ep.pass_bytes) / ndraws : 0.0, (double)(es.ubo_copies - ep.ubo_copies) / f,
+          (double)(es.ubo_copy_bytes - ep.ubo_copy_bytes) / 1024.0 / f,
+          (double)(es.buffer_read_bytes - ep.buffer_read_bytes) / 1024.0 / f,
+          (double)(es.ubo_unbounded - ep.ubo_unbounded) / f,
+          (double)(es.index_read_bytes - ep.index_read_bytes) / 1024.0 / f);
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
    size_t at = 0;
