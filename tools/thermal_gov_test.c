@@ -19,7 +19,12 @@
  *   - the TMU driver stopping: tgov_effective() gives the fail-safe after 5 s without a step; off gives nothing;
  *   - the battery: its trips, its 2 C hysteresis, never the top level, its odd readings left out;
  *   - the boot-arguments' lists: what reads, what does not, and that nothing is written on a failure;
- *   - a million random readings (good, missing, absurd, battery or not): the invariants above at every step.
+ *   - a million random readings (good, missing, absurd, battery or not): the invariants above at every step;
+ *   - the tuned defaults (8 C, 10 readings, a 30-reading hold, the release average): a level is kept its hold, a dip of a
+ *     second does not release it, the entry is still on the first reading over a trip;
+ *   - replay: phone 1's own readings (tools/thermal-traces/, the BIG and LITTLE zones' hotter, a reading a second, from the
+ *     9-10 Dec console logs) through the first and the tuned parameters: the number of level changes, and that the tuned
+ *     level is at every reading at least the first one's (no cap later, none lifted sooner).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,7 +37,10 @@ static int failures, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { if (failures++ < 40) { printf("FAIL %s:%d: ", __FILE__, __LINE__); \
 	printf(__VA_ARGS__); printf("\n"); } } } while (0)
 
-static const struct tgov_cfg dflt = TGOV_CFG_DEFAULT;
+/* the mechanism tests below run on the first parameters (5 C, 5 readings, no hold, no average), whose numbers they spell
+ * out; the tuned defaults have tests of their own (test_tuned, test_replay) */
+static const struct tgov_cfg dflt = TGOV_CFG_FIRST;
+static const struct tgov_cfg tuned = TGOV_CFG_DEFAULT;
 
 /* the S9's levels (exynos9810-starlte_eur_open_26.dts; the APM's table has the same) */
 static const uint32_t big_levels[] = { 2886000, 2860000, 2704000, 2652000, 2496000, 2314000, 2106000, 2002000, 1924000,
@@ -432,6 +440,134 @@ test_random(void)
 	}
 }
 
+static void
+test_tuned(void)
+{
+	struct tgov g = TGOV_INIT;
+	struct tgov_cfg c = tuned;
+
+	CHECK(tgov_cfg_ok(&tuned), "the tuned defaults hold together");
+	c.filter = 5;
+	CHECK(!tgov_cfg_ok(&c), "an average over 2^5 refused");
+	c = tuned;
+	c.hold = 601;
+	CHECK(!tgov_cfg_ok(&c), "a hold of 601 readings refused");
+
+	/* the entry is not filtered: 50 C then one reading at 70 C is level 1 at once */
+	for (int i = 0; i < 20; i++) {
+		(void)tgov_step(&g, &tuned, soc(50000));
+	}
+	CHECK(tgov_step(&g, &tuned, soc(70000)) && g.level == 1, "70 C after 50: level 1 on that reading (%u)", g.level);
+	/* the hold: 30 readings at 40 C do not release it (the 31st may start the dwell) */
+	for (int i = 0; i < 30; i++) {
+		(void)tgov_step(&g, &tuned, soc(40000));
+	}
+	CHECK(g.level == 1, "held its 30 readings at 40 C (%u)", g.level);
+	for (int i = 0; i < 10; i++) {
+		(void)tgov_step(&g, &tuned, soc(40000));
+	}
+	CHECK(g.level == 0, "then the dwell of 10: released (%u)", g.level);
+
+	/* bursts: 6 s at 71 C, 6 s at 58 C, for a long time: one change (the average stays over 62 C) */
+	g = (struct tgov)TGOV_INIT;
+	for (int i = 0; i < 3000; i++) {
+		(void)tgov_step(&g, &tuned, soc(i % 12 < 6 ? 71000 : 58000));
+	}
+	CHECK(g.changes == 1 && g.level == 1, "71/58 C bursts of 6 s: one change (%u), level 1 (%u)", g.changes, g.level);
+	/* the first parameters change on each burst there */
+	g = (struct tgov)TGOV_INIT;
+	for (int i = 0; i < 3000; i++) {
+		(void)tgov_step(&g, &dflt, soc(i % 12 < 6 ? 71000 : 58000));
+	}
+	CHECK(g.changes > 100, "the first parameters: %u changes on the same", g.changes);
+
+	/* a rise during the hold still goes up at once */
+	g = (struct tgov)TGOV_INIT;
+	(void)tgov_step(&g, &tuned, soc(70000));
+	(void)tgov_step(&g, &tuned, soc(80000));
+	CHECK(g.level == 3, "a rise within the hold: level 3 at once (%u)", g.level);
+	/* the fail-safe is not delayed by the hold */
+	for (int i = 0; i < 3; i++) {
+		(void)tgov_step(&g, &tuned, soc(TGOV_NOT_READ_MC));
+	}
+	CHECK(g.level >= 3 && g.cause == TGOV_FAILSAFE, "three missing: the fail-safe (%u)", g.level);
+}
+
+/* one phone trace: n readings (mC), one a line */
+static int
+read_trace(const char *name, int32_t *out, int max)
+{
+	char path[256];
+	FILE *f;
+	int n = 0;
+	long v;
+
+	snprintf(path, sizeof(path), "tools/thermal-traces/%s.trace", name);
+	f = fopen(path, "r");
+	if (f == NULL) {
+		return -1;
+	}
+	while (n < max && fscanf(f, "%ld", &v) == 1) {
+		out[n++] = (int32_t)v;
+	}
+	fclose(f);
+	return n;
+}
+
+static void
+test_replay(void)
+{
+	static const struct {
+		const char *name, *what;
+		int32_t trips[TGOV_LEVELS];
+		uint32_t first_changes, tuned_most;
+	} runs[] = {
+		/* T1: thermgov=1, the default trips; 23 minutes with an 8-minute UI load. The kernel logged 20 level lines over the
+		 * same; the replay of the CPU zones alone gives 28 (the kernel also saw the G3D and ISP zones, which held level 1
+		 * from 23:46:36; before that the replay gives the kernel's 17 changes to the second) */
+		{ "T1-1209-2336", "T1 (70,75,80,85,95)", { 0, 70000, 75000, 80000, 85000, 95000 }, 28, 4 },
+		{ "T2-1210-0001", "T2 (60,65,70,75,95)", { 0, 60000, 65000, 70000, 75000, 95000 }, 35, 12 },
+		/* log-only boots (thermgov=2: what the levels would have been; no cap acted on these readings) */
+		{ "M1P-1209-2210", "M1P (log only)", { 0, 70000, 75000, 80000, 85000, 95000 }, 20, 15 },
+		{ "CM-1210-0040", "CM (log only, camera through Metal)", { 0, 70000, 75000, 80000, 85000, 95000 }, 11, 9 },
+	};
+	static int32_t t[4000];
+
+	for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
+		struct tgov_cfg a = dflt, b = tuned;
+		struct tgov ga = TGOV_INIT, gb = TGOV_INIT;
+		int n = read_trace(runs[r].name, t, 4000), below = 0, at_a = 0, at_b = 0;
+		int32_t peak = 0;
+		uint32_t top_a = 0, top_b = 0;
+
+		CHECK(n > 200, "%s: the trace reads (%d readings)", runs[r].name, n);
+		if (n <= 0) {
+			continue;
+		}
+		memcpy(a.soc_mc, runs[r].trips, sizeof(a.soc_mc));
+		memcpy(b.soc_mc, runs[r].trips, sizeof(b.soc_mc));
+		for (int i = 0; i < n; i++) {
+			(void)tgov_step(&ga, &a, soc(t[i]));
+			(void)tgov_step(&gb, &b, soc(t[i]));
+			below += gb.level < ga.level;
+			at_a += ga.level != 0;
+			at_b += gb.level != 0;
+			top_a = ga.level > top_a ? ga.level : top_a;
+			top_b = gb.level > top_b ? gb.level : top_b;
+			peak = t[i] > peak ? t[i] : peak;
+		}
+		printf("replay %-40s %4d s, peak %.1f C: first %2u changes (%.1f per 23 min), top level %u, %4d s capped | tuned %2u "
+		    "changes (%.1f per 23 min), top level %u, %4d s capped\n", runs[r].what, n, peak / 1000.0, ga.changes,
+		    ga.changes * 1380.0 / n, top_a, at_a, gb.changes, gb.changes * 1380.0 / n, top_b, at_b);
+		CHECK(ga.changes == runs[r].first_changes, "%s: the first parameters give %u changes (expected %u)", runs[r].name,
+		    ga.changes, runs[r].first_changes);
+		CHECK(gb.changes <= runs[r].tuned_most, "%s: tuned, %u changes (at most %u)", runs[r].name, gb.changes,
+		    runs[r].tuned_most);
+		CHECK(below == 0, "%s: the tuned level never under the first one's (%d readings under)", runs[r].name, below);
+		CHECK(top_a == top_b, "%s: the same top level (%u, %u)", runs[r].name, top_a, top_b);
+	}
+}
+
 int
 main(void)
 {
@@ -444,6 +580,8 @@ main(void)
 	test_battery();
 	test_parse();
 	test_random();
+	test_tuned();
+	test_replay();
 	printf("thermal_gov_test: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
 }
