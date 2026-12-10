@@ -33,6 +33,12 @@ struct mm_bo_cache {
    unsigned n, cap;
    uint64_t bytes, limit;
    uint64_t creates, reuses, trims; /* kernel buffers made for passes, taken from the cache, given back over the limit */
+   /* P3: the buffers live passes own, by GPU address (open addressing, 0 empty): a buffer handed to a second pass, or
+    * put in the cache twice, is refused and counted instead (the 22-minute fault of N12.1 looked like two passes
+    * writing one buffer) */
+   uint64_t *owned;
+   unsigned owned_cap, owned_n;
+   uint64_t double_owned, double_put;
 };
 
 struct mm_pool {
@@ -197,6 +203,8 @@ struct mm_pass {
    bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
+   struct mm_job_expect *expect;                     /* P3: every job's header as the encoder left it (mm_pass_record_jobs) */
+   unsigned nr_expect;
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];

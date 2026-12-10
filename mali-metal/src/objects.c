@@ -627,6 +627,12 @@ mm_objects_bo_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
    mm_device_bo_cache_stats(d->dev, out);
 }
 
+struct mm_device *
+mm_objects_mm_device(NmbDevice *d)
+{
+   return d->dev;
+}
+
 void
 mm_objects_res_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
 {
@@ -811,6 +817,31 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (unsigned long long)dl, dl / f, (unsigned long long)di, di / f, (unsigned long long)dh,
           (unsigned long long)ds, ds / f, (unsigned long long)dw, dw / f, (unsigned long long)dy, dy / f,
           (double)db / 1024.0 / f);
+   /* P3: where the memory is, and whether any pass's memory changed under it */
+   char kinds[400];
+   size_t at = 0;
+   uint64_t nb = 0, bytes = 0;
+   for (unsigned k = 0; k < MM_BO_KINDS; k++) {
+      nb += cur.live_bos[k];
+      bytes += cur.live_bytes[k];
+      if (cur.live_bos[k] && at < sizeof(kinds))
+         at += (size_t)snprintf(kinds + at, sizeof(kinds) - at, "%s%s %llu (%.1f MiB)", at ? ", " : "",
+                                mm_bo_kind_names[k], (unsigned long long)cur.live_bos[k],
+                                (double)cur.live_bytes[k] / 1048576.0);
+   }
+   if (!at)
+      kinds[0] = 0;
+   struct mm_bo_cache_stats pc = {0}, rc = {0};
+   mm_device_bo_cache_stats(d->dev, &pc);
+   mm_objects_res_cache_stats(d, &rc);
+   uint64_t owned = 0, put = 0, before = 0, queued = 0;
+   mm_device_bo_cache_refusals(d->dev, &owned, &put);
+   mm_objects_pass_changes(&before, &queued);
+   mm_log("mali-metal: memory: %llu buffers (%.1f MiB): %s; pass cache %u (%.1f MiB), resource cache %u (%.1f MiB); "
+          "refused: owned twice %llu, put twice %llu; pass memory changed: before the submit %llu, while queued %llu",
+          (unsigned long long)nb, (double)bytes / 1048576.0, kinds, pc.count, (double)pc.bytes / 1048576.0, rc.count,
+          (double)rc.bytes / 1048576.0, (unsigned long long)owned, (unsigned long long)put, (unsigned long long)before,
+          (unsigned long long)queued);
 }
 
 void
@@ -3793,6 +3824,33 @@ mo_cb_needs_sync_steps(const NmbCommandBuffer *cb)
 }
 
 /* Submits pass `i` into the kernel's queue after any XR shadow load. */
+/* P3: passes whose job headers read differently from what the encoder wrote: before the submit, after the wait */
+static uint64_t mo_changed_before_submit, mo_changed_while_queued;
+static unsigned mo_changed_logged;
+
+static void
+mo_pass_changed(const struct mmd_pass *rec, unsigned i, const NmbCommandBuffer *cb, bool queued)
+{
+   char first[320];
+   const unsigned n = mm_pass_check_jobs(rec->pass, first, sizeof(first));
+   if (!n)
+      return;
+   __atomic_fetch_add(queued ? &mo_changed_while_queued : &mo_changed_before_submit, 1, __ATOMIC_RELAXED);
+   if (__atomic_fetch_add(&mo_changed_logged, 1, __ATOMIC_RELAXED) < 20)
+      mm_log("mali-metal: pass memory changed %s: pass %u of %u of command buffer %llu, %u job headers: %s",
+             queued ? "while queued (read after the wait)" : "between the pass's end and its submit", i, cb->nr_passes,
+             (unsigned long long)cb->ticket, n, first);
+}
+
+void
+mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued)
+{
+   if (before_submit)
+      *before_submit = __atomic_load_n(&mo_changed_before_submit, __ATOMIC_RELAXED);
+   if (while_queued)
+      *while_queued = __atomic_load_n(&mo_changed_while_queued, __ATOMIC_RELAXED);
+}
+
 static bool
 mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *seqno)
 {
@@ -3801,6 +3859,7 @@ mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *s
       mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
    }
    mo_xr_pass(&cb->passes[i], false);
+   mo_pass_changed(&cb->passes[i], i, cb, false);
    if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, seqno)) {
       snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
       if (mm_verbose)
@@ -3817,7 +3876,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
                  bool has_seqno, uint64_t status, bool *hang_logged)
 {
    int waited = 0;
-   if (has_seqno) {
+   if (has_seqno && !(mm_queue_mutation & MM_QM_SKIP_GPU_WAIT)) {
       waited = gpu->ops->wait(gpu->impl, last_seqno, UINT64_MAX);
       if (waited != 0 && status == 4) {
          snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
@@ -3827,6 +3886,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
    if (has_seqno && waited == 0 && status == 4)
       mo_sync_segment(cb, gpu, first, end, true);
    for (unsigned i = first; i < end; i++) {
+      mo_pass_changed(&cb->passes[i], i, cb, true);
       if (has_seqno && waited == 0 && status == 4)
          mo_xr_pass(&cb->passes[i], true);
       if (mm_verbose)
@@ -4717,6 +4777,7 @@ mmd_encoder_end(NmbEncoder *e)
       mmd_encoder_discard(e);
       return false;
    }
+   (void)mm_pass_record_jobs(e->pass, rec.vtc_jc, rec.frag_jc); /* P3: checked at the submit and after the wait */
    if (cb->nr_passes == cb->cap_passes) {
       unsigned cap = cb->cap_passes ? cb->cap_passes * 2 : 4;
       struct mmd_pass *n = realloc(cb->passes, cap * sizeof(*n));

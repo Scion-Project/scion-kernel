@@ -1829,9 +1829,68 @@ test_many_pass_ranges(void)
    fixture_finish(&x);
 }
 
+
+/* P3: the pass cache hands a buffer to one pass at a time. A buffer put back twice is kept once; a buffer a live pass
+ * owns is never handed out again. The twin (mm_cache_mutation) turns the checks off: the same buffer then goes to two
+ * passes, which is what the checks are for. */
+static unsigned
+cache_ownership_case(bool twin)
+{
+   struct mm_fake_gpu *f = mm_fake_gpu_new();
+   struct mm_gpu *g = &f->gpu;
+   struct mm_device *dev = mm_device_new(g);
+   CHECK(dev, "device: %s", mm_last_error());
+   if (!dev) {
+      mm_fake_gpu_destroy(f);
+      return 0;
+   }
+   mm_cache_mutation = twin;
+   unsigned handed_twice = 0;
+   struct mm_bo a = {0}, b = {0}, copy;
+   CHECK(g->ops->bo_new(g->impl, 65536, false, "mm-pass", &a), "bo");
+   copy = a;
+   mm_device_bo_cache_put_test(dev, &a);
+   mm_device_bo_cache_put_test(dev, &copy); /* the same buffer again: a double put */
+   struct mm_bo t1 = {0}, t2 = {0};
+   const bool got1 = mm_device_bo_cache_take_test(dev, 65536, &t1);
+   const bool got2 = mm_device_bo_cache_take_test(dev, 65536, &t2);
+   handed_twice += got1 && got2 && t1.gpu == t2.gpu;
+   /* a buffer a live pass owns (t1, taken above) put in by mistake while it is owned, then taken: refused */
+   if (got1) {
+      struct mm_bo again = t1;
+      mm_device_bo_cache_put_test(dev, &again);
+      struct mm_bo t3 = {0};
+      const bool got3 = mm_device_bo_cache_take_test(dev, 65536, &t3);
+      handed_twice += got3 && t3.gpu == t1.gpu;
+   }
+   uint64_t owned = 0, put = 0;
+   mm_device_bo_cache_refusals(dev, &owned, &put);
+   if (!twin)
+      CHECK(got1 && !got2 && put == 1 && owned == 1 && !handed_twice,
+            "P3: a buffer put back twice is kept once (%llu refused) and one a pass owns is not handed out again "
+            "(%llu refused, %u handed twice)", (unsigned long long)put, (unsigned long long)owned, handed_twice);
+   (void)b;
+   mm_device_bo_cache_disown_test(dev, t1.gpu);
+   if (got1)
+      g->ops->bo_free(g->impl, &t1); /* ours: the cache holds no copy (the checks) or one (the twin's: freed with it) */
+   mm_cache_mutation = 0;
+   mm_device_destroy(dev);
+   mm_fake_gpu_destroy(f);
+   return handed_twice;
+}
+
+static void
+test_cache_ownership(void)
+{
+   cache_ownership_case(false);
+   const unsigned twin = cache_ownership_case(true);
+   CHECK(twin > 0, "P3 twin: without the checks one buffer is handed to two passes (%u times)", twin);
+}
+
 void
 mm_test_encoder(void)
 {
+   test_cache_ownership();
    test_clear();
    test_textured_draw();
    test_blended_draw();

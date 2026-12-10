@@ -1104,6 +1104,26 @@ test_import_cache(void)
    CHECK(strstr(L.text, "mali-metal: perf (") && strstr(L.text, "frames): create ") && strstr(L.text, "import ") &&
             strstr(L.text, "sync "),
          "perf summary line emitted: %.160s", L.text);
+   {
+      const char *m = strstr(L.text, "mali-metal: memory: ");
+      CHECK(m && strstr(m, "texture 1 (0.0 MiB)") && strstr(m, "state ") && strstr(m, "pass cache ") &&
+               strstr(m, "owned twice 0, put twice 0") && strstr(m, "while queued 0"),
+            "P3: the memory line names the live buffers by kind and the pass cache's refusals: %.400s", m ? m : L.text);
+      /* its twin: a texture more is counted */
+      NmbTexture *more = mmd_texture_new(dev, &td);
+      NmbCommandBuffer *cb2 = mmd_command_buffer_new(q); /* a frame, for the line to be due */
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb2, &rp)) && mmd_command_buffer_commit(cb2) &&
+               mmd_command_buffer_wait(cb2, 1000) == 0,
+            "second perf frame completed");
+      mmd_command_buffer_release(cb2);
+      mm_set_log_hook(k_log);
+      k_log_reset();
+      mm_objects_perf_report(dev);
+      mm_set_log_hook(NULL);
+      m = strstr(L.text, "mali-metal: memory: ");
+      CHECK(m && strstr(m, "texture 2 (0.0 MiB)"), "P3: a second texture is counted: %.400s", m ? m : L.text);
+      mmd_texture_release(more);
+   }
 
    mmd_texture_release(target);
    mmd_queue_release(q);

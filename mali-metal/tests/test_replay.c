@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "mm_guard.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
@@ -333,6 +334,167 @@ replay_encode_heavy_frame(const struct replay_frame_ctx *ctx, NmbCommandBuffer *
    if (end_us_out)
       *end_us_out = end_us;
    return encoded == ARRAY_SIZE(frame);
+}
+
+/* N12.1's fault (10 December): a stream of heavy frames, several command buffers in flight, under the guard's slow GPU
+ * (tests/test_guard.c), the caches held small so that they trim all the time, textures of shifting sizes made and
+ * released between frames, half the command buffers released from their completed handlers (Core Animation's way)
+ * and half from this thread. No chain may see its memory change or go before it has run. */
+struct inflight_frame {
+   NmbCommandBuffer *cb;
+   NmbTexture *targets[15];
+   bool released_by_handler;
+};
+
+static unsigned inflight_outstanding, inflight_completed, inflight_errors, inflight_scribble;
+
+static void
+inflight_done(void *context)
+{
+   struct inflight_frame *f = context;
+   for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+      if (f->targets[e] && frame[e].target_of < 0)
+         mmd_texture_release(f->targets[e]);
+   const int st = mmd_command_buffer_status(f->cb);
+   __atomic_fetch_add(&inflight_completed, st == 4, __ATOMIC_SEQ_CST);
+   __atomic_fetch_add(&inflight_errors, st == 5, __ATOMIC_SEQ_CST);
+   if (f->released_by_handler) {
+      mmd_command_buffer_release(f->cb);
+      free(f);
+   }
+   __atomic_fetch_sub(&inflight_outstanding, 1, __ATOMIC_SEQ_CST);
+}
+
+static unsigned
+inflight_frames(void)
+{
+   const char *e = getenv("MM_GUARD_FRAMES");
+   const long n = e ? strtol(e, NULL, 10) : 0;
+   return n > 0 ? (unsigned)n : 300;
+}
+
+static void
+test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, unsigned frames, unsigned fail_every,
+                     const char *what, struct mm_guard_stats *out)
+{
+   struct mm_gpu *gpu = mm_objects_gpu(ctx->dev);
+   mm_objects_bo_cache_limit(ctx->dev, cache_limit);
+   mm_guard_install(gpu, 20, 300);
+   mm_guard_fail_creates(fail_every, "mm-pass");
+   mm_guard_scribble(inflight_scribble);
+   NmbQueue *q = mmd_queue_new(ctx->dev);
+   enum { WINDOW = 4 };
+   struct inflight_frame *mine[WINDOW] = {0}; /* the ones this thread releases, by slot */
+   const unsigned n = frames ? frames : inflight_frames();
+   unsigned encoded_all = 0;
+   uint32_t rnd = 777;
+   inflight_outstanding = inflight_completed = inflight_errors = 0;
+   for (unsigned i = 0; i < n + WINDOW; i++) {
+      struct inflight_frame **slot = &mine[i % WINDOW];
+      if (*slot) { /* the frame WINDOW before, released here once done */
+         CHECK(mmd_command_buffer_wait((*slot)->cb, 20000) == 0, "in-flight frame wait");
+         while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+            replay_sleep_ns(50000);
+         mmd_command_buffer_release((*slot)->cb);
+         free(*slot);
+         *slot = NULL;
+      }
+      if (i >= n)
+         continue;
+      while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+         replay_sleep_ns(50000);
+      /* churn: textures of shifting sizes made and dropped while frames are queued */
+      NmbTexture *churn[3] = {0};
+      for (unsigned c = 0; c < 3; c++) {
+         rnd = rnd * 1103515245u + 12345u;
+         struct NmbTextureDescriptor d = {.type = 2, .format = FMT_BGRA8, .width = 16 + (rnd >> 8) % 700,
+                                          .height = 8 + (rnd >> 20) % 300, .levels = 1, .samples = 1, .usage = 5};
+         churn[c] = mmd_texture_new(ctx->dev, &d);
+      }
+      struct inflight_frame *f = calloc(1, sizeof(*f));
+      f->cb = mmd_command_buffer_new(q);
+      f->released_by_handler = i & 1;
+      encoded_all += replay_encode_heavy_frame(ctx, f->cb, f->targets, NULL, NULL, NULL, NULL, NULL, 0) || fail_every;
+      CHECK(mmd_command_buffer_on_completed(f->cb, inflight_done, f), "on completed: %s", mmd_last_error());
+      __atomic_fetch_add(&inflight_outstanding, 1, __ATOMIC_SEQ_CST);
+      if (!f->released_by_handler)
+         *slot = f;
+      CHECK(mmd_command_buffer_commit(f->cb), "commit: %s", mmd_last_error());
+      for (unsigned c = 0; c < 3; c++)
+         mmd_texture_release(churn[c]);
+   }
+   while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST))
+      replay_sleep_ns(50000);
+   /* an empty command buffer after them: once it is done and released here, every earlier one is gone (the completion
+    * thread ends them in order), so this thread's release is the queue's last and joins its threads before the guard
+    * gives the ops back */
+   NmbCommandBuffer *fence = mmd_command_buffer_new(q);
+   CHECK(fence && mmd_command_buffer_commit(fence) && mmd_command_buffer_wait(fence, 20000) == 0, "in-flight fence");
+   mmd_command_buffer_release(fence);
+   mmd_queue_release(q);
+   mm_guard_stats(out);
+   mm_guard_remove();
+   mm_objects_bo_cache_limit(ctx->dev, 32ull << 20);
+   const unsigned ok = __atomic_load_n(&inflight_completed, __ATOMIC_SEQ_CST);
+   const unsigned failed = __atomic_load_n(&inflight_errors, __ATOMIC_SEQ_CST);
+   printf("mali-metal: in-flight guard (%s): %u frames (%u completed, %u failed whole), %llu creates refused, %llu submissions (queue up to %llu deep), %llu descriptor ranges "
+          "watched, %llu buffers made and %llu freed; freed in flight %llu, rewritten in flight %llu%s%s\n",
+          what, n, ok, failed, (unsigned long long)out->failed_creates, (unsigned long long)out->submits,
+          (unsigned long long)out->deepest, (unsigned long long)out->ranges,
+          (unsigned long long)out->creates, (unsigned long long)out->frees, (unsigned long long)out->freed_in_flight,
+          (unsigned long long)out->rewritten_in_flight, out->first[0] ? ": first " : "", out->first);
+   if (!fail_every)
+      CHECK(ok == n && encoded_all == n, "in-flight frames completed (%u of %u, %u encoded whole)", ok, n, encoded_all);
+   else
+      CHECK(ok + failed == n, "with refused buffers every frame completes or fails whole (%u + %u of %u)", ok, failed, n);
+}
+
+
+/* P3's leak test: buffers the fake GPU holds now, and their bytes */
+static unsigned
+replay_live_bos(NmbDevice *dev, uint64_t *bytes)
+{
+   struct mm_fake_gpu *f = mm_objects_gpu(dev)->impl;
+   unsigned n = 0;
+   uint64_t b = 0;
+   for (unsigned i = 0; i < f->nr_bos; i++)
+      if (f->live[i]) {
+         n++;
+         b += f->bos[i].size;
+      }
+   if (bytes)
+      *bytes = b;
+   return n;
+}
+
+/* Steady churn holds its memory flat: after a warm-up run the same run again leaves as many buffers, as many bytes, as
+ * large a state pool. Twin (mm_cache_mutation 2: passes leak their buffers): the second run's growth is seen. */
+static void
+test_replay_leaks(const struct replay_frame_ctx *ctx)
+{
+   struct mm_guard_stats gs;
+   struct mm_device *mdev = mm_objects_mm_device(ctx->dev);
+   for (unsigned twin = 0; twin < 2; twin++) {
+      test_replay_inflight(ctx, 1u << 20, 60, 0, twin ? "leak twin: warm-up" : "leaks: warm-up", &gs);
+      uint64_t b0, sb0, sb1, b1;
+      unsigned s0, s1;
+      const unsigned n0 = replay_live_bos(ctx->dev, &b0);
+      mm_device_pool_stats(mdev, &s0, &sb0, NULL, NULL);
+      if (twin)
+         mm_cache_mutation |= 2;
+      test_replay_inflight(ctx, 1u << 20, 60, 0, twin ? "leak twin: again" : "leaks: again", &gs);
+      mm_cache_mutation &= ~2u;
+      const unsigned n1 = replay_live_bos(ctx->dev, &b1);
+      mm_device_pool_stats(mdev, &s1, &sb1, NULL, NULL);
+      printf("mali-metal: leaks%s: 60 more frames: buffers %u -> %u (%.1f -> %.1f MiB), state pool %u -> %u buffers\n",
+             twin ? " (twin: passes leak)" : "", n0, n1, b0 / 1048576.0, b1 / 1048576.0, s0, s1);
+      if (!twin)
+         CHECK(n1 <= n0 + 2 && b1 <= b0 + (128u << 10) && s1 == s0,
+               "P3: churn holds memory flat (buffers %u -> %u, %llu -> %llu bytes, state pool %u -> %u)", n0, n1,
+               (unsigned long long)b0, (unsigned long long)b1, s0, s1);
+      else
+         CHECK(n1 > n0 + 50, "P3 leak twin: passes that leak are seen (buffers %u -> %u)", n0, n1);
+   }
 }
 
 /* Renders one heavy frame (`frame[0..14]`) through the Metal ABI and measures encode, scheduled, and complete times. */
@@ -694,6 +856,46 @@ mm_test_replay(void)
          "steady state: frame 1 makes its pass buffers (%llu), frames 3 and 4 make none (%llu) and reuse (%llu)",
          (unsigned long long)(bc[1].creates - bc[0].creates), (unsigned long long)(bc[4].creates - bc[2].creates),
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
+   struct mm_guard_stats gs;
+   uint64_t ch_before0, ch_queued0, ch_before1, ch_queued1;
+   mm_objects_pass_changes(&ch_before0, &ch_queued0);
+   test_replay_inflight(&ctx, 256u << 10, 0, 0, "caches 256 KiB", &gs);
+   mm_objects_pass_changes(&ch_before1, &ch_queued1);
+   CHECK(ch_before1 == ch_before0 && ch_queued1 == ch_queued0,
+         "P3: every pass's job headers read after the wait as the encoder wrote them (%llu before the submit, %llu "
+         "after the wait differ)", (unsigned long long)(ch_before1 - ch_before0),
+         (unsigned long long)(ch_queued1 - ch_queued0));
+   /* P3's twin: a job header changed while its chain is queued is seen after the wait */
+   inflight_scribble = 7;
+   test_replay_inflight(&ctx, 256u << 10, 30, 0, "twin: a job header changed while queued", &gs);
+   inflight_scribble = 0;
+   mm_objects_pass_changes(&ch_before0, &ch_queued0);
+   CHECK(gs.scribbled > 0 && ch_queued0 - ch_queued1 == gs.scribbled && ch_before0 == ch_before1,
+         "P3 twin: the %llu headers changed while queued are the %llu passes seen changed after the wait",
+         (unsigned long long)gs.scribbled, (unsigned long long)(ch_queued0 - ch_queued1));
+   CHECK(gs.submits > 0 && gs.ranges > gs.submits && !gs.missing,
+         "the guard walked every chain (%llu submissions, %llu ranges, %llu not found)", (unsigned long long)gs.submits,
+         (unsigned long long)gs.ranges, (unsigned long long)gs.missing);
+   CHECK(!gs.freed_in_flight && !gs.rewritten_in_flight, "no queued chain's memory freed (%llu) or rewritten (%llu): %s",
+         (unsigned long long)gs.freed_in_flight, (unsigned long long)gs.rewritten_in_flight, gs.first);
+   /* out of memory: every 3rd pass buffer refused; a pass is then submitted whole or not at all, so no chain names
+    * memory that is not there (missing) and nothing queued is freed or rewritten */
+   test_replay_inflight(&ctx, 256u << 10, 120, 3, "every 3rd pass buffer refused", &gs);
+   CHECK(gs.failed_creates > 0 && !gs.missing && !gs.freed_in_flight && !gs.rewritten_in_flight,
+         "refused buffers: %llu refused, %llu ranges not found, freed %llu, rewritten %llu: %s",
+         (unsigned long long)gs.failed_creates, (unsigned long long)gs.missing, (unsigned long long)gs.freed_in_flight,
+         (unsigned long long)gs.rewritten_in_flight, gs.first);
+   /* the twin: retirement that does not wait for the GPU recycles a queued chain's pass memory, and the guard says so */
+#if !defined(__SANITIZE_THREAD__) /* the twin races by design (memory reused under a queued chain): not under TSan */
+   const unsigned saved_qm = mm_queue_mutation;
+   mm_queue_mutation |= MM_QM_SKIP_GPU_WAIT;
+   test_replay_inflight(&ctx, 256u << 10, 40, 0, "twin: no GPU wait", &gs);
+   mm_queue_mutation = saved_qm;
+   CHECK(gs.freed_in_flight + gs.rewritten_in_flight > 0,
+         "twin: the guard catches memory recycled under a queued chain (freed %llu, rewritten %llu)",
+         (unsigned long long)gs.freed_in_flight, (unsigned long long)gs.rewritten_in_flight);
+#endif
+   test_replay_leaks(&ctx);
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
    /* Render-pass load/store hygiene + mutation twin:

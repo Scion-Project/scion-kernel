@@ -116,7 +116,14 @@ struct mm_drm_stats {
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
    uint64_t creates, closes, imports, import_hits;
+   /* P3: the live buffers now, by what they are for (MM_BO_KIND_*): count and bytes */
+   uint64_t live_bos[8], live_bytes[8];
 };
+enum { MM_BO_KIND_PASS, MM_BO_KIND_STATE, MM_BO_KIND_CODE, MM_BO_KIND_TEXTURE, MM_BO_KIND_BUFFER, MM_BO_KIND_HEAP,
+       MM_BO_KIND_IMPORT, MM_BO_KIND_OTHER, MM_BO_KINDS };
+/* P3: a buffer's kind by its name ("mm-pass", "mmd-texture", ...); imports are MM_BO_KIND_IMPORT */
+unsigned mm_bo_kind(const char *name);
+extern const char *const mm_bo_kind_names[MM_BO_KINDS];
 void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
  * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
@@ -207,6 +214,7 @@ enum {
    MM_QM_HANDLER_WAITS_BLOCK = 2,  /* a handler's wait for its own queue blocks as any thread's */
    MM_QM_UNREF_JOINS = 4,          /* a queue's last release on its own thread waits for its threads to leave */
    MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
+   MM_QM_SKIP_GPU_WAIT = 16,       /* retirement does not wait for the GPU (the in-flight guard's twin) */
 };
 extern unsigned mm_queue_mutation;
 
@@ -428,6 +436,9 @@ struct mm_bo_cache_stats {
 };
 void mm_device_bo_cache_stats(struct mm_device *, struct mm_bo_cache_stats *);
 void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep nothing (default 32 MiB) */
+/* The device's own pools (kernel buffers, bytes): the state pool (pipelines, samplers, textures' descriptors) and code */
+void mm_device_pool_stats(struct mm_device *, unsigned *state_bos, uint64_t *state_bytes, unsigned *code_bos,
+                          uint64_t *code_bytes);
 /* What the pass encoded, for the tests and the pass log. */
 struct mm_pass_stats {
    uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
@@ -493,8 +504,30 @@ unsigned mm_pass_uses(const struct mm_pass *, const struct mm_range **ranges, bo
 struct mm_job_report {
    uint64_t gpu;
    uint32_t type, index, exception, first_incomplete;
-   uint64_t fault;
+   uint64_t fault, next;
+   uint32_t words[4]; /* the header's bytes 16..31 (type, index, dependencies, next): the GPU writes only 0..15 */
 };
+/* P3: a job header's bytes 16..31 as the encoder left them */
+struct mm_job_expect {
+   uint64_t gpu;
+   uint32_t words[4];
+};
+/* P3: records every job header of the pass's chains as they are now (after mm_pass_end). False: out of memory (the
+ * pass is then not checked). */
+bool mm_pass_record_jobs(struct mm_pass *, uint64_t vtc_jc, uint64_t frag_jc);
+/* P3: how many recorded job headers read differently now (0 when none were recorded); `first` (when not NULL) says
+ * which, as expected and as read. */
+unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_size);
+/* P3: the pass cache's refusals: a buffer a live pass owned handed out again, a buffer put in twice */
+void mm_device_bo_cache_refusals(struct mm_device *, uint64_t *double_owned, uint64_t *double_put);
+/* P3 tests: the device's pass cache directly (put a buffer, take one of `size`); with mm_cache_mutation set the
+ * ownership checks are off (the twin) */
+void mm_device_bo_cache_put_test(struct mm_device *, struct mm_bo *);
+bool mm_device_bo_cache_take_test(struct mm_device *, uint64_t size, struct mm_bo *);
+void mm_device_bo_cache_disown_test(struct mm_device *, uint64_t gpu);
+extern unsigned mm_cache_mutation;
+/* P3: how many passes read differently from what the encoder wrote, before their submit and after their wait */
+void mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued);
 unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
 const char *mm_exception_name(uint32_t status);
 /* N1d (--verbose): what the GPU left in the pass's descriptors -- FBD, fragment job, tiler context and heap, the first
@@ -545,6 +578,8 @@ void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
  * wrote all of it (a whole-target clear or store, a full replace), nothing zeroed */
 void mm_objects_texture_zero_stats(struct NmbDevice *, uint64_t *zeroed, uint64_t *zeroed_bytes, uint64_t *overwritten);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
+/* P3 tests: the device's encoder device (its pools and pass cache) */
+struct mm_device *mm_objects_mm_device(struct NmbDevice *);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
