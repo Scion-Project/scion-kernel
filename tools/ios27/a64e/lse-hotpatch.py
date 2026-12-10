@@ -23,7 +23,7 @@ instructions back from a previous run's output.
 
   lse-hotpatch.py CACHE_MAIN ADDR... [--dry-run]     (unslid cache addresses, e.g. 0x18ec74bbc)
 Needs build/tools/ipsw/ipsw (function bounds, register use) and the .a2s cache of that cache."""
-import argparse, glob, os, re, struct, subprocess, sys
+import argparse, glob, os, re, struct, subprocess
 
 IPSW = os.path.join(os.path.dirname(__file__), '../../../build/tools/ipsw/ipsw')
 

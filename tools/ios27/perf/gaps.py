@@ -2,7 +2,7 @@
 # gaps.py LOG START : present-gap histogram (vsync ticks between presented frames) in the windows of the scripted bench
 # (sweetspeed&4096 for the input, &16384 for the "A5XELTE FB gaps:" lines). LOG: lines "<epoch, 13 characters> <console line>".
 # "on time" = share of frames one tick after the previous; "motion fps" = 60 * frames / ticks over the frames with gaps 1-3.
-import re, sys, os
+import re, sys
 if len(sys.argv) < 3:
     sys.exit(__doc__)
 S0 = float(sys.argv[2]); L = []

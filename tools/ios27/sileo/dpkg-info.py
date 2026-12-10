@@ -6,7 +6,7 @@ regular files) and the maintainer scripts (preinst, postinst, prerm, postrm) bes
 Without the list dpkg warns "files list file for package ... missing" at every run, "dpkg --audit" names the package as
 broken, and a later upgrade or removal cannot know its files. Writes nothing but those files; a second run writes the same.
 --prefix-root DIR: check that every regular file of the list is present under DIR (the unpacked tree), and stop if not."""
-import hashlib, io, lzma, os, subprocess, sys, tarfile
+import hashlib, io, os, subprocess, sys, tarfile
 
 def members(deb):
     data = open(deb, 'rb').read()

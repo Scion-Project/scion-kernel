@@ -27,7 +27,7 @@ Files are modified in place (clone them first: cp -c). Needs Python 3 with numpy
 
 Cache mode leaves the words of the skip map alone when TEXTDATA_SKIP=skip.npy is set (textdata-guard.py map; see
 docs/ios27/TEXT-DATA.md): data words of hand-written assembly that have the bit pattern of an instruction below."""
-import argparse, glob, os, struct, sys
+import argparse, glob, os, struct
 import numpy as np
 
 NOP = 0xD503201F

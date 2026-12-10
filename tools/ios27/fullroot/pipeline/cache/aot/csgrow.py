@@ -2,7 +2,7 @@
 dyld (and the kernel's ubc_cs_is_range_codesigned) require the code signature to cover every mapped file range: in every
 subcache of the stock cache CodeDirectory.codeLimit == the end of the last mapping. We append the SHA-256 page hashes of the
 new range (16 KiB pages), raise nCodeSlots/codeLimit, and shift the blobs that follow the CodeDirectory."""
-import hashlib, struct
+import hashlib
 PG = 0x4000
 def be(b, o, n): return int.from_bytes(b[o:o + n], 'big')
 def put(b, o, n, v): b[o:o + n] = int(v).to_bytes(n, 'big')

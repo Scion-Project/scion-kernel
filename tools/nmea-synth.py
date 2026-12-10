@@ -7,7 +7,7 @@ exactly 0,0 as "no position"), drifting slowly east. Never use a real place of a
 For gnssd parse and for a FIFO nobody feeds to locationd: never give a made-up position to the live locationd (it
 takes the local Wi-Fi access points for moved and Wi-Fi positioning dies; docs/gnssd.md).
 """
-import argparse, datetime, math
+import argparse, datetime
 
 def ck(s):
     c = 0

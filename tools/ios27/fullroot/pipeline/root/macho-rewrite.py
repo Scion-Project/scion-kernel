@@ -1,5 +1,5 @@
 # a64e-rewrite every arm64e Mach-O on a mounted iOS root (outside the dyld caches)
-import os, sys, struct, importlib.util
+import os, sys, importlib.util
 spec = importlib.util.spec_from_file_location('a64e', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 root = sys.argv[2]; dry = '--dry-run' in sys.argv
 seen = set(); n = 0; tot = {}; errs = 0

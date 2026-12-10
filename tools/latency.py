@@ -25,7 +25,6 @@ The stages are averaged over the same frames and samples, and what is left betwe
 system and the frame -- the application's handling and the wait for the next frame of
 CoreAnimation's clock -- is the difference.
 """
-import re
 import struct
 import sys
 
