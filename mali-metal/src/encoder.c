@@ -37,6 +37,7 @@
 #include "lib/pan_samples.h"
 #include "lib/pan_shader.h"
 #include "lib/pan_texture.h"
+#include "util/format/u_format.h"
 #include "model/pan_model.h"
 
 /* ---- errors -------------------------------------------------------------------------------------------------- */
@@ -288,6 +289,23 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
    return true;
 }
 
+
+/* What a texture size query reads for a bound texture (MM_KT_TEXTURES): the view's level 0 width and height, its depth
+ * (3D) or layer count, and its level count -- the fields PanVK's v6 load_tex_size and load_tex_levels decode from the
+ * TEXTURE descriptor (stored minus one there; plain here). */
+void
+mm_texture_size_entry(const struct mm_image *img, uint32_t out[4])
+{
+   const struct pan_image_view *v = &img->view;
+   const struct pan_image_props *p = &img->image.props;
+   const unsigned l = v->first_level;
+   out[0] = MAX2(p->extent_px.width >> l, 1u);
+   out[1] = MAX2(p->extent_px.height >> l, 1u);
+   out[2] = v->dim == MALI_TEXTURE_DIMENSION_3D ? MAX2(p->extent_px.depth >> l, 1u)
+                                                 : v->last_layer_or_z_slice - v->first_layer_or_z_slice + 1;
+   out[3] = v->last_level - v->first_level + 1;
+}
+
 uint64_t
 mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels)
 {
@@ -439,6 +457,56 @@ mm_image_level(const struct mm_image *img, unsigned level, uint32_t *width, uint
       *offset = slice->offset_B;
    if (row_pitch)
       *row_pitch = slice->tiled_or_linear.row_stride_B;
+}
+
+/* generateMipmapsForTexture: on the CPU, for every colour format Metal lets it filter (and so lets it mipmap): each
+ * row of two source rows unpacked to floats by Mesa's util_format (sRGB to linear light, packed and float formats
+ * as the GPU's sampler reads them), the 2x2 mean, packed back (clamped and rounded as util_format packs). Pure
+ * integer, depth/stencil, compressed and multi-plane formats are not filterable: false. */
+bool
+mm_mipmap_format_ok(uint64_t mtl_format)
+{
+   struct mmt_pixel_format_info fi;
+   if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported ||
+       fi.block_w != 1 || fi.block_h != 1 || fi.planes != 1 || fi.depth_stencil || !fi.linear_filter ||
+       !fi.render_target)
+      return false;
+   const enum pipe_format pf = mm_pipe_format(mtl_format);
+   if (pf == PIPE_FORMAT_NONE || util_format_is_pure_integer(pf) || util_format_is_depth_or_stencil(pf) ||
+       util_format_is_compressed(pf) || util_format_get_blocksize(pf) != fi.bytes_per_block)
+      return false;
+   const struct util_format_unpack_description *u = util_format_unpack_description(pf);
+   const struct util_format_pack_description *k = util_format_pack_description(pf);
+   return u && u->unpack_rgba && k && k->pack_rgba_float;
+}
+
+/* Level `to` (dw x dh, pitch dp) from the level above it (sw x sh, pitch sp): the mean of each 2x2 block, a 1-texel
+ * edge (an odd or 1 size) clamped, as mo_mipmap_level's 8-bit path. */
+bool
+mm_mipmap_level_cpu(uint64_t mtl_format, const uint8_t *src, uint32_t sw, uint32_t sh, uint32_t sp, uint8_t *dst,
+                    uint32_t dw, uint32_t dh, uint32_t dp)
+{
+   if (!mm_mipmap_format_ok(mtl_format) || !sw || !sh || !dw || !dh)
+      return false;
+   const enum pipe_format pf = mm_pipe_format(mtl_format);
+
+   float *r0 = malloc(sizeof(float) * 4 * ((size_t)sw * 2 + dw));
+   if (!r0)
+      return false;
+   float *r1 = r0 + 4 * (size_t)sw, *o = r1 + 4 * (size_t)sw;
+   for (uint32_t y = 0; y < dh; y++) {
+      const uint32_t y0 = y * 2 < sh ? y * 2 : sh - 1, y1 = y * 2 + 1 < sh ? y * 2 + 1 : y0;
+      util_format_unpack_rgba(pf, r0, src + (uint64_t)y0 * sp, sw);
+      util_format_unpack_rgba(pf, r1, src + (uint64_t)y1 * sp, sw);
+      for (uint32_t x = 0; x < dw; x++) {
+         const uint32_t x0 = x * 2 < sw ? x * 2 : sw - 1, x1 = x * 2 + 1 < sw ? x * 2 + 1 : x0;
+         for (unsigned c = 0; c < 4; c++)
+            o[4 * x + c] = (r0[4 * x0 + c] + r0[4 * x1 + c] + r1[4 * x0 + c] + r1[4 * x1 + c]) * 0.25f;
+      }
+      util_format_pack_rgba(pf, dst + (uint64_t)y * dp, o, dw);
+   }
+   free(r0);
+   return true;
 }
 
 uint64_t
@@ -1484,6 +1552,17 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             if (!table.cpu)
                return false;
             memset(table.cpu, 0, MM_KT_BYTES);
+            u_foreach_bit(j, sh->texture_sizes) {
+               /* texture size queries (mm_lower_tex_queries): only fragment functions have textures here */
+               if (!stage || !d->textures[j]) {
+                  mm_set_error("mali-metal: the %s function queries the size of texture %u, which the draw does not "
+                               "bind", stage ? "fragment" : "vertex", j);
+                  return false;
+               }
+               uint32_t entry[4];
+               mm_texture_size_entry(d->textures[j], entry);
+               memcpy((uint8_t *)table.cpu + MM_KT_TEXTURES + 16 * j, entry, sizeof(entry));
+            }
             u_foreach_bit(j, sh->device_buffers) {
                const struct mm_buffer_binding *b = &d->buffers[stage][j];
                uint64_t addr = b->gpu;
@@ -1847,6 +1926,14 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
       }
       const uint32_t entry[4] = {(uint32_t)addr, (uint32_t)(addr >> 32), b->size, 0};
       memcpy(tw + (MM_KT_BUFFERS + 16 * i) / 4, entry, sizeof(entry));
+   }
+
+   u_foreach_bit(i, k->texture_sizes) {
+      if (!d->textures[i]) {
+         mm_set_error("mali-metal: the kernel queries the size of texture %u, which the dispatch does not bind", i);
+         return false;
+      }
+      mm_texture_size_entry(d->textures[i], tw + (MM_KT_TEXTURES + 16 * i) / 4);
    }
 
    /* Textures and samplers, as a draw's. */

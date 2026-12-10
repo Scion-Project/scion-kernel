@@ -142,9 +142,11 @@ mm_test_frame(const char *loader, struct mm_fake_gpu *(*memory)(NmbDevice *))
                                                 .destination_rgb = 5, .source_alpha = 1, .destination_alpha = 5};
    const struct NmbPipelineOptions reflect = {.flags = 3}, miss = {.flags = 4};
    NmbRenderPipeline *blended = mmd_render_pipeline_new_with_options(dev, rpd, &reflect);
-   CHECK(!mmd_render_pipeline_new_with_options(dev, rpd, &miss) && strstr(mmd_last_error(), "binary archive miss") &&
-            !strstr(mmd_last_error(), "not supported"),
-         "FailOnBinaryArchiveMiss: a miss (a failure the caller recovers from), not a refusal");
+   /* FailOnBinaryArchiveMiss with no archive listed: Metal (and metal2vulkan) ignore it and build; with archives, a
+    * lookup in the shader cache (built-in functions are never compiled AIR: always found). test_n71.c: AIR misses. */
+   NmbRenderPipeline *nomiss = mmd_render_pipeline_new_with_options(dev, rpd, &miss);
+   CHECK(nomiss, "FailOnBinaryArchiveMiss without archives builds, as Metal: %s", mmd_last_error());
+   mmd_render_pipeline_release(nomiss);
    CHECK(blended, "premultiplied over: %s", mmd_last_error());
    mmd_render_pipeline_release(blended);
    rpd->colors[0].rgb_operation = 3; /* MTLBlendOperationMin */

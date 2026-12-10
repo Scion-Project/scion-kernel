@@ -40,5 +40,6 @@ void mm_test_m3(void);
 void mm_test_compute(void);
 void mm_test_scratch(void);
 void mm_test_n5(void);
+void mm_test_n71(void);
 
 #endif

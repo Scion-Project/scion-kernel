@@ -172,6 +172,15 @@ unsigned mm_image_levels(const struct mm_image *);
 void mm_image_level(const struct mm_image *, unsigned level, uint32_t *width, uint32_t *height, uint64_t *offset,
                     uint32_t *row_pitch);
 void mm_image_destroy(struct mm_image *);
+/* generateMipmapsForTexture on the CPU for any filterable colour format (src/encoder.c, Mesa's util_format): whether
+ * the format can, and one level from the level above it (sizes and row pitches in bytes). */
+/* This thread's pipeline creations take only what the shader cache holds (FailOnBinaryArchiveMiss with archives);
+ * whether one missed since mm_set_cache_only. */
+void mm_set_cache_only(bool on);
+bool mm_cache_only_missed(void);
+bool mm_mipmap_format_ok(uint64_t mtl_format);
+bool mm_mipmap_level_cpu(uint64_t mtl_format, const uint8_t *src, uint32_t sw, uint32_t sh, uint32_t sp, uint8_t *dst,
+                         uint32_t dw, uint32_t dh, uint32_t dp);
 uint64_t mm_image_gpu(const struct mm_image *);
 uint32_t mm_image_row_pitch(const struct mm_image *);
 
@@ -216,6 +225,17 @@ struct mm_air_function *mm_air_function_specialize(const struct mm_air_library *
 unsigned mm_air_function_constant_count(const struct mm_air_function *);
 void mm_air_function_destroy(struct mm_air_function *);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
+/* A function's own sampler (`constexpr sampler`), in Metal's vocabulary (MTLSamplerDescriptor's values). */
+struct mm_own_sampler {
+   uint32_t min_filter, mag_filter, mip_filter, address[3], compare, max_anisotropy, border_color;
+   float lod_min, lod_max;
+   bool normalized;
+};
+/* The function's samplers: the API's it declares (*api, a mask by [[sampler(n)]]) and its own (*own, a mask by the
+ * index the translator gave each, past the API's; states[] their states). False, with the error set, for a state
+ * this GPU cannot sample with. */
+bool mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
+                              struct mm_own_sampler states[16 /* MM_MAX_TEXTURES */]);
 /* Where compiled shaders are kept: DIR/mali-metal (nmb_device_open's cache directory); NULL or "": nowhere. */
 void mm_device_set_cache(struct mm_device *, const char *dir);
 /* What the shader cache did since the device opened (the tests). */

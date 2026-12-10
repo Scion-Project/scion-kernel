@@ -84,6 +84,7 @@ struct mm_shader {
    uint64_t const_data;  /* GPU address of it */
    int table_ubo;           /* render functions: the driver's table's uniform buffer (MM_KT_BUFFERS), -1: none */
    uint32_t device_buffers; /* bit n: Metal buffer n is read or written as `device` memory, through the table */
+   uint32_t texture_sizes;  /* bit n: texture n's size or level count is queried, through the table */
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 
@@ -157,13 +158,18 @@ struct mm_pass {
 #define MM_KT_GROUP_SIZE 0
 #define MM_KT_GROUPS 16
 #define MM_KT_BUFFERS 32
-#define MM_KT_BYTES (MM_KT_BUFFERS + 16 * MM_MAX_BUFFERS)
+/* then, 16 bytes a texture slot, what a texture size query reads (as PanVK's v6 load_tex_size reads the TEXTURE
+ * descriptor's fields, and Gallium's v6 PAN_SYSVAL_TEXTURE_SIZE): the bound texture's width, height, depth or layer
+ * count, and level count (mm_texture_size_entry) */
+#define MM_KT_TEXTURES (MM_KT_BUFFERS + 16 * MM_MAX_BUFFERS)
+#define MM_KT_BYTES (MM_KT_TEXTURES + 16 * MM_MAX_TEXTURES)
 struct mm_kernel {
    struct mm_device *dev;
    struct mm_shader cs;
    uint64_t rsd;             /* its RENDERER_STATE, in the device's state pool */
    int table_ubo;            /* the driver's table's uniform buffer */
    uint32_t device_buffers;  /* bit n: Metal buffer n is read or written as `device` memory */
+   uint32_t texture_sizes;   /* bit n: texture n's size or level count is queried (MM_KT_TEXTURES) */
    uint32_t static_wls;      /* bytes of the kernel's own threadgroup arrays */
    bool tg_arg;              /* a [[threadgroup(0)]] argument, at tg_arg_base */
    uint32_t tg_arg_base;
@@ -181,6 +187,8 @@ bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, con
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                     const enum pipe_format *rt_formats, struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
+/* src/encoder.c: a bound texture's driver-table entry (MM_KT_TEXTURES): width, height, depth or layers, levels */
+void mm_texture_size_entry(const struct mm_image *img, uint32_t out[4]);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
 
 #endif

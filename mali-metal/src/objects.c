@@ -118,10 +118,20 @@ struct NmbFunction {
  * encoder; cleared when the call succeeds. */
 #define MMD_CALL() mm_set_call(__func__ + 4)
 
+/* A function's samplers past the ones the encoder binds: its own (`constexpr sampler`, made with the pipeline) and,
+ * for every index it does not declare, a filler -- the compiler counts as many samplers as textures (pan_compiler.c:
+ * sampler_count = texture_count), and Metal binds only those the function names. */
+struct mo_samplers {
+   uint32_t api;                                /* the [[sampler(n)]] the function declares: the encoder's */
+   struct mm_sampler *own[MM_MAX_TEXTURES];     /* its own, by the translator's index */
+   struct mm_sampler *filler;                   /* for the indices it declares not at all */
+};
+
 struct NmbRenderPipeline {
    struct mm_pipeline *p;
    uint32_t slot_buffer[4]; /* encoder vertex buffer index (Metal's) of each of the pipeline's buffer slots */
    uint32_t slots;
+   struct mo_samplers fs_samplers;
 };
 
 /* A queue runs its command buffers in commit order (Metal's guarantee): each takes a ticket at commit and its
@@ -1236,6 +1246,61 @@ mmd_function_type(const NmbFunction *f)
 
 /* ---- render pipelines -------------------------------------------------------------------------------------- */
 
+/* The function's own samplers, packed as an API sampler would be from the same values (mmd_sampler_new). */
+static bool
+mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *fn, struct mo_samplers *out)
+{
+   memset(out, 0, sizeof(*out));
+   if (!fn)
+      return true; /* a built-in function: what it samples, the encoder binds */
+   struct mm_own_sampler st[MM_MAX_TEXTURES];
+   uint32_t own = 0;
+   if (!mm_air_function_samplers(fn, &out->api, &own, st)) {
+      mm_set_call(call);
+      return false;
+   }
+   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
+      if (!(own & (1u << i)))
+         continue;
+      struct mmt_sampler_desc packed;
+      const struct mm_own_sampler *o = &st[i];
+      if (!mmt_sampler_translate(o->min_filter, o->mag_filter, o->mip_filter, o->address[0], o->address[1],
+                                 o->address[2], o->compare, o->lod_min, o->lod_max, 0.0f, o->max_anisotropy,
+                                 o->border_color, o->normalized, &packed) ||
+          !(out->own[i] = mm_sampler_new_packed(d->dev, packed.opaque))) {
+         MO_REFUSE(call, "mali-metal: not supported: the function's own sampler %u (filters %u/%u/%u, address "
+                   "%u/%u/%u, compare %u, border %u)", i, o->min_filter, o->mag_filter, o->mip_filter, o->address[0],
+                   o->address[1], o->address[2], o->compare, o->border_color);
+         return false;
+      }
+   }
+   out->filler = mm_sampler_new(d->dev, 0, 0, 0, 0);
+   return out->filler != NULL;
+}
+
+static void
+mo_samplers_free(struct mo_samplers *s)
+{
+   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
+      mm_sampler_destroy(s->own[i]);
+   mm_sampler_destroy(s->filler);
+   memset(s, 0, sizeof(*s));
+}
+
+/* The samplers a draw or dispatch hands the encoder: the bound ones, the function's own at theirs, the filler at the
+ * indices it never names. A sampler it declares and the encoder has not bound stays NULL: the encoder names it. */
+static void
+mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
+                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t *count)
+{
+   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
+      out[i] = s->own[i] ? s->own[i] : bound[i];
+      if (!out[i] && !(s->api & (1u << i)))
+         out[i] = s->filler;
+   }
+   *count = MM_MAX_TEXTURES;
+}
+
 static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
@@ -1343,9 +1408,13 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    mm_set_call("render_pipeline_new");
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
+   if (!mo_samplers_make(d, "render_pipeline_new", desc->fragment->air, &rp->fs_samplers))
+      goto fail;
    mm_set_call(NULL);
    return rp;
 fail:
+   mo_samplers_free(&rp->fs_samplers);
+   mm_pipeline_destroy(rp->p);
    free(rp);
    return NULL;
 }
@@ -1360,21 +1429,41 @@ mmd_render_pipeline_new(NmbDevice *d, const struct NmbRenderPipelineDescriptor *
    return rp;
 }
 
-/* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns, and a binary
- * archive is only a cache (none here: the shader cache does that); failing on an archive miss is refused. */
+/* MTLPipelineOptionFailOnBinaryArchiveMiss (0x4) with archives listed: the pipeline is made when everything it needs
+ * is in the shader cache (which keeps what Metal's archives would: every compiled function, by content), and missed
+ * otherwise -- nil and an error, as Metal's miss, a failure and not a refusal. Metal and metal2vulkan ignore the
+ * option when no archive is listed; so does this. N7.1 (10 Dec): CoreAnimation asks each pipeline with 0x4 first and,
+ * on a miss, again without it (the journal's pairs); a few (its generic precompiled ones) it asks only with 0x4 and
+ * goes on without them. */
+static bool
+mo_archive_lookup_only(const struct NmbPipelineOptions *options)
+{
+   return options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */) && options->archive_count;
+}
+
+static void
+mo_archive_missed(const char *call, const struct NmbPipelineOptions *options)
+{
+   char why[256]; /* mm_set_error writes the buffer mm_last_error reads */
+   snprintf(why, sizeof(why), "%s", mm_last_error());
+   MO_REFUSE(call, "mali-metal: a binary archive miss (pipeline options 0x%llx: not "
+             "in the shader cache; %s)", (unsigned long long)options->flags, why);
+}
+
+/* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns. */
 NmbRenderPipeline *
 mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc,
                                      const struct NmbPipelineOptions *options)
 {
-   /* Failing on a binary archive miss: mali-metal's archives hold no binaries (its shader cache does, for every
-    * pipeline), so each lookup misses. Metal answers a miss with nil and an error, and the caller makes the pipeline
-    * without the option: a failure, not a refusal. */
-   if (options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */)) {
-      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
-                 "its shader cache keeps them)", (unsigned long long)options->flags);
-      return NULL;
-   }
-   return mmd_render_pipeline_new(d, desc);
+   if (!mo_archive_lookup_only(options))
+      return mmd_render_pipeline_new(d, desc);
+   mm_set_cache_only(true);
+   NmbRenderPipeline *rp = mmd_render_pipeline_new(d, desc);
+   const bool missed = mm_cache_only_missed();
+   mm_set_cache_only(false);
+   if (!rp && missed)
+      mo_archive_missed("render_pipeline_new_with_options", options);
+   return rp;
 }
 
 void
@@ -1383,6 +1472,7 @@ mmd_render_pipeline_release(NmbRenderPipeline *rp)
    if (!rp)
       return;
    mm_pipeline_destroy(rp->p);
+   mo_samplers_free(&rp->fs_samplers);
    free(rp);
 }
 
@@ -2344,10 +2434,8 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
    }
    while (d->texture_count && !e->textures[d->texture_count - 1])
       d->texture_count--;
-   while (d->sampler_count && !e->samplers[d->sampler_count - 1])
-      d->sampler_count--;
    memcpy(d->textures, e->textures, sizeof(d->textures));
-   memcpy(d->samplers, e->samplers, sizeof(d->samplers));
+   mo_samplers_bind(&e->pipeline->fs_samplers, e->samplers, d->samplers, &d->sampler_count);
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
    return mm_pass_draw(e->pass, d);
@@ -2674,9 +2762,19 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
 {
    unsigned channels;
    bool srgb;
-   if (!t || !mo_texture_cpu(t) || !mo_mipmap_format(t->desc.format, &channels, &srgb)) {
-      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of format %llu (8-bit "
-                "normalized formats: R8, RG8, RGBA8, BGRA8, unorm or sRGB)", t ? (unsigned long long)t->desc.format : 0ull);
+   if (!t || !mo_texture_cpu(t) ||
+       (!mo_mipmap_format(t->desc.format, &channels, &srgb) && !mm_mipmap_format_ok(t->desc.format))) {
+      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of %s %llu (filterable "
+                "colour formats with memory: not integer, depth/stencil, compressed, planar or memoryless)",
+                t && !mo_texture_cpu(t) ? "a memoryless texture of format" : "format",
+                t ? (unsigned long long)t->desc.format : 0ull);
+      return false;
+   }
+   if (t->desc.type != 0 && t->desc.type != 2) {
+      /* the levels are made for slice 0 (MTLTextureType1D, 2D); an array's, a cube's or a 3D texture's other slices
+       * and depths would keep what they held */
+      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of a texture of type "
+                "%llu (1D and 2D textures)", (unsigned long long)t->desc.type);
       return false;
    }
    return mo_blit_add(e, "blit_generate_mipmaps", (struct mmd_blit_op){.kind = MMD_BLIT_MIPMAPS, .dt = t});
@@ -2799,10 +2897,22 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
    case MMD_BLIT_MIPMAPS: {
       unsigned channels;
       bool srgb;
-      mo_mipmap_format(op->dt->desc.format, &channels, &srgb);
-      pthread_once(&mo_srgb_once, mo_srgb_init);
-      for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++)
-         mo_mipmap_level(mo_texture_cpu(op->dt), op->dt, l, channels, srgb);
+      if (mo_mipmap_format(op->dt->desc.format, &channels, &srgb)) {
+         /* 8-bit unorm and sRGB: integer means, sRGB through a table (exact, and the common case) */
+         pthread_once(&mo_srgb_once, mo_srgb_init);
+         for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++)
+            mo_mipmap_level(mo_texture_cpu(op->dt), op->dt, l, channels, srgb);
+         break;
+      }
+      /* every other filterable format (BGR5A1, RGBA16Float, RGB10A2, RG11B10Float, ...): through floats */
+      uint8_t *base = mo_texture_cpu(op->dt);
+      for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++) {
+         uint32_t sw, sh, dw, dh, sp, dp;
+         uint64_t so, dof;
+         mo_texture_level(op->dt, l, &sw, &sh, &so, &sp);
+         mo_texture_level(op->dt, l + 1, &dw, &dh, &dof, &dp);
+         mm_mipmap_level_cpu(op->dt->desc.format, base + so, sw, sh, sp, base + dof, dw, dh, dp);
+      }
       break;
    }
    }
@@ -3135,6 +3245,7 @@ struct NmbComputePipeline {
    NmbDevice *device;
    struct mm_kernel *k;
    uint64_t max_threads;
+   struct mo_samplers samplers;
 };
 
 #define MO_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */
@@ -3154,7 +3265,9 @@ mo_compute_pipeline(NmbDevice *d, NmbFunction *fn, uint64_t max_threads)
       return NULL;
    }
    mm_set_call("compute_pipeline_new");
-   if (!(cp->k = mm_kernel_new(d->dev, fn->air))) {
+   if (!(cp->k = mm_kernel_new(d->dev, fn->air)) || !mo_samplers_make(d, "compute_pipeline_new", fn->air, &cp->samplers)) {
+      mo_samplers_free(&cp->samplers);
+      mm_kernel_destroy(cp->k);
       free(cp);
       return NULL;
    }
@@ -3176,12 +3289,15 @@ mmd_compute_pipeline_new(NmbDevice *d, NmbFunction *fn)
 NmbComputePipeline *
 mmd_compute_pipeline_new_with_options(NmbDevice *d, NmbFunction *fn, const struct NmbPipelineOptions *options)
 {
-   if (options && (options->flags & 4 /* MTLPipelineOptionFailOnBinaryArchiveMiss */)) {
-      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
-                 "its shader cache keeps them)", (unsigned long long)options->flags);
-      return NULL;
-   }
-   return mmd_compute_pipeline_new(d, fn);
+   if (!mo_archive_lookup_only(options))
+      return mmd_compute_pipeline_new(d, fn);
+   mm_set_cache_only(true);
+   NmbComputePipeline *cp = mmd_compute_pipeline_new(d, fn);
+   const bool missed = mm_cache_only_missed();
+   mm_set_cache_only(false);
+   if (!cp && missed)
+      mo_archive_missed("compute_pipeline_new_with_options", options);
+   return cp;
 }
 
 /* MTLComputePipelineDescriptor: maxTotalThreadsPerThreadgroup lowers the pipeline's maximum;
@@ -3199,14 +3315,18 @@ mmd_compute_pipeline_new_with_descriptor(NmbDevice *d, const struct NmbComputePi
                 desc->indirect ? "indirect command buffers" : "linked or binary functions");
       return NULL;
    }
-   if (options && (options->flags & 4)) {
-      MMD_REFUSE("mali-metal: a binary archive miss (pipeline options 0x%llx: mali-metal's archives keep no binaries; "
-                 "its shader cache keeps them)", (unsigned long long)options->flags);
-      return NULL;
-   }
+   const bool lookup = mo_archive_lookup_only(options);
+   if (lookup)
+      mm_set_cache_only(true);
    const double t0 = mo_now();
    NmbComputePipeline *cp = mo_compute_pipeline(d, desc->function, desc->max_threads);
    mo_count_pipeline(d, t0, cp != NULL);
+   if (lookup) {
+      const bool missed = mm_cache_only_missed();
+      mm_set_cache_only(false);
+      if (!cp && missed)
+         mo_archive_missed("compute_pipeline_new_with_descriptor", options);
+   }
    return cp;
 }
 
@@ -3216,6 +3336,7 @@ mmd_compute_pipeline_release(NmbComputePipeline *cp)
    if (!cp)
       return;
    mm_kernel_destroy(cp->k);
+   mo_samplers_free(&cp->samplers);
    free(cp);
 }
 
@@ -3384,10 +3505,8 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
    while (d.texture_count && !e->textures[d.texture_count - 1])
       d.texture_count--;
-   while (d.sampler_count && !e->samplers[d.sampler_count - 1])
-      d.sampler_count--;
    memcpy(d.textures, e->textures, sizeof(d.textures));
-   memcpy(d.samplers, e->samplers, sizeof(d.samplers));
+   mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, &d.sampler_count);
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))
       return false;
