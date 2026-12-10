@@ -553,6 +553,23 @@ struct air_to_nir_options {
    unsigned num_fc_values;
    bool require_function_constants;
 
+   /* Let the function-constant folding see through scratch: once it stops
+    * making progress, turn the shader's scratch back into values
+    * (nir_lower_scratch_to_var) and fold again. An `alloca` is scratch here,
+    * so a constant copied into a stack struct and branched on through it --
+    * how QuartzCore's specialized fixed_frag uber shader carries its flags --
+    * keeps every branch until the driver's own lowering, and a backend then
+    * optimises the whole dead shader first: 79,000 instructions folding to a
+    * 304-byte Bifrost binary, about 1.9 s a pipeline on an x86 host. This is
+    * the pass Bifrost's postprocess runs anyway, only moved to before the
+    * dead code is gone rather than after, so it is for a backend that would
+    * do it regardless (mali-metal sets it). Off by default: air_run's ir3
+    * column must see the shader the phone runs, scratch and all. Only the
+    * folding block uses it, so a shader with no constant values is
+    * untouched.
+    */
+   bool fold_through_scratch;
+
    /* Translate an air.visible library function by generating an entry point
     * that calls it: argument i read from device buffer 0 at byte 16*i, the
     * return value written to device buffer 1 at offset 0, one thread. Metal's
