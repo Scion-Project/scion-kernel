@@ -184,7 +184,7 @@ check "not listed: the bridge, silently" "$out" '^DEVICE bridge native=0' '!nati
 echo "* -dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
 check "-name wins over *" "$out" '^DEVICE bridge native=0' '!native-metal'
 echo "backboardd dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
-check "listed: mali-metal" "$out" '^DEVICE mali-metal native=1' 'native-metal: mali-metal for this process .* 8 of [0-9]+ calls'
+check "listed: mali-metal" "$out" '^DEVICE mali-metal native=1' 'native-metal: mali-metal for this process \([^;]* at 0x[0-9a-f]+; 8 of [0-9]+ calls'
 [ ! -e "$MARK" ] || { echo "FAIL: a marker without a refusal"; bad=1; }
 run "$LOADER" compute compute buffer
 check "a refusal: logged once, the process stays on mali-metal" "$out" '^DEVICE mali-metal native=1' \

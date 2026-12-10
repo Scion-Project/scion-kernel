@@ -10,7 +10,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -795,11 +798,140 @@ test_many_buffers(void)
    K.mem = NULL;
 }
 
+
+/* DC CIVAC's access check on the host: every 64-byte line read (DC CIVAC from EL0 faults where the process may not
+ * read, as backboardd's did). */
+static void
+k_touch_lines(const void *cpu, uint64_t size)
+{
+   for (uintptr_t a = (uintptr_t)cpu & ~(uintptr_t)63; a < (uintptr_t)cpu + size; a += 64)
+      (void)*(volatile const char *)a;
+}
+
+static void
+k_fault(int sig)
+{
+   _exit(100 + sig);
+}
+
+/* In a child: the cache maintenance through k_touch_lines; how the child ended (the fault's signal, or 0). */
+static int
+k_walk_in_child(struct mm_gpu *g, const char *buf, uint64_t size, int how)
+{
+   fflush(NULL);
+   const pid_t pid = fork();
+   if (pid == 0) {
+      /* the fault as an exit status (a sanitizer's handler would report it its own way) */
+      struct sigaction sa = {.sa_handler = k_fault};
+      sigaction(SIGSEGV, &sa, NULL);
+      sigaction(SIGBUS, &sa, NULL);
+      mm_cache_clean_hook = k_touch_lines;
+      if (how == 0)
+         mm_cache_clean_invalidate(buf, size); /* the walk before N10.2: the length as listed */
+      else if (how == 1)
+         mm_cache_clean_invalidate_mapped(buf, size, NULL);
+      else
+         g->ops->sync(g->impl, NULL, 0); /* every imported buffer, whole: N10.1's crash site */
+      _exit(0);
+   }
+   int status = 0;
+   if (pid < 0 || waitpid(pid, &status, 0) != pid)
+      return -1;
+   return WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status) > 100 ? WEXITSTATUS(status) - 100 : WEXITSTATUS(status) ? 1000 : 0;
+}
+
+/* N10.1: backboardd's completion thread took SIGSEGV in DC CIVAC (mm_cache_clean_invalidate <- drm_host_sync_ranges <-
+ * drm_sync <- mo_complete): a pass of more than 128 ranges synced the whole of every imported buffer of the process,
+ * one of them 1.13 MiB at an address where only 80 KiB of something else was mapped by then -- its owner had unmapped
+ * it while the buffer was still listed. A buffer with a guard page after it, then its owner unmapping its tail, stand
+ * in for that: the import refuses a length past the mapping, every walk stops where the mapping does. Twins: the walk
+ * as it was faults on the same memory, and nothing is trimmed while it is all mapped. */
+static void
+test_unmapped_import(void)
+{
+   k_reset();
+   struct mm_gpu *g = mm_drm_gpu_open();
+   CHECK(g, "the backend: %s", mmd_last_error());
+   if (!g)
+      return;
+   const size_t P = 16384;
+   char *raw = mmap(NULL, 6 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+   CHECK(raw != MAP_FAILED, "memory");
+   if (raw == MAP_FAILED)
+      return;
+   char *buf = (char *)(((uintptr_t)raw + P - 1) & ~(uintptr_t)(P - 1)); /* 3 pages, then the guard */
+   memset(buf, 0x5a, 3 * P);
+   CHECK(mprotect(buf + 3 * P, P, PROT_NONE) == 0, "the guard page");
+   CHECK(mm_readable_bytes(buf, 4 * P) == 3 * P && mm_readable_bytes(buf, 3 * P) == 3 * P,
+         "readable: up to the guard (%llu)", (unsigned long long)mm_readable_bytes(buf, 4 * P));
+
+   struct mm_drm_stats st0, st1;
+   struct mm_bo past = {0}, bo = {0};
+   const unsigned imports0 = K.imports;
+   CHECK(!g->ops->bo_import(g->impl, buf, 4 * P, "past", &past) &&
+            strstr(mm_last_error(), "only the first 49152 are mapped readable") && K.imports == imports0,
+         "an import of a length past the mapping: refused before the kernel (%s)", mm_last_error());
+   CHECK(g->ops->bo_import(g->impl, buf, 3 * P, "n10.1", &bo), "twin: the buffer's own length imports: %s",
+         mm_last_error());
+
+   /* all mapped: every byte cleaned, nothing skipped; the walk as it was is fine too (twin) */
+   g->sync_by_caller = true;
+   mm_drm_gpu_stats(g, &st0);
+   g->ops->sync(g->impl, NULL, 0);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_sync_bytes - st0.host_sync_bytes == 3 * P && st1.host_sync_unmapped == st0.host_sync_unmapped,
+         "all mapped: %llu bytes cleaned (want %llu), %llu skipped",
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes), (unsigned long long)(3 * P),
+         (unsigned long long)(st1.host_sync_unmapped - st0.host_sync_unmapped));
+   CHECK(k_walk_in_child(g, buf, 3 * P, 0) == 0 && k_walk_in_child(g, buf, 3 * P, 2) == 0,
+         "twin: while it is all mapped, every walk reads every line");
+
+   /* its owner unmaps pages 1 and 2 while the buffer is still listed */
+   CHECK(munmap(buf + P, 2 * P) == 0, "the owner unmaps the tail");
+   mm_drm_gpu_stats(g, &st0);
+   g->ops->sync(g->impl, NULL, 0);
+   const struct mm_range whole = {.gpu = bo.gpu, .size = 3 * P, .written = true};
+   g->ops->sync(g->impl, &whole, 1);
+   const struct mm_range head = {.gpu = bo.gpu, .size = P, .written = true};
+   g->ops->sync(g->impl, &head, 1);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_sync_bytes - st0.host_sync_bytes == 3 * P && st1.host_sync_unmapped - st0.host_sync_unmapped == 4 * P,
+         "unmapped tail: the whole walk, the buffer's range and its head cleaned %llu bytes (want %llu: the head "
+         "each time), %llu skipped (want %llu)",
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes), (unsigned long long)(3 * P),
+         (unsigned long long)(st1.host_sync_unmapped - st0.host_sync_unmapped), (unsigned long long)(4 * P));
+   CHECK(k_walk_in_child(g, buf, 3 * P, 1) == 0 && k_walk_in_child(g, buf, 3 * P, 2) == 0,
+         "the walks touch only the mapped head");
+   const int as_was = k_walk_in_child(g, buf, 3 * P, 0);
+   CHECK(as_was == SIGSEGV || as_was == SIGBUS, "twin: the walk as it was faults there (N10.1), ended by %d", as_was);
+
+   /* something else mapped at page 1 by then, unreadable (N10.1: 80 KiB of another mapping): not touched either */
+   char *other = mmap(buf + P, P, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+   CHECK(other == buf + P, "another mapping at page 1");
+   mm_drm_gpu_stats(g, &st0);
+   g->ops->sync(g->impl, NULL, 0);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_sync_bytes - st0.host_sync_bytes == P && st1.host_sync_unmapped - st0.host_sync_unmapped == 2 * P,
+         "an unreadable mapping in the buffer's place: %llu cleaned, %llu skipped",
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes),
+         (unsigned long long)(st1.host_sync_unmapped - st0.host_sync_unmapped));
+   CHECK(k_walk_in_child(g, buf, 3 * P, 2) == 0, "the whole walk does not read it");
+   g->sync_by_caller = false;
+
+   g->ops->bo_free(g->impl, &bo);
+   munmap(raw, 6 * P);
+   mm_drm_gpu_close(g);
+   CHECK(k_live_bos() == 0 && K.bad == 0, "closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
    test_frame_on_drm();
    test_many_buffers();
+   test_unmapped_import();
    test_failures();
    test_unfinished_jobs();
    test_hang_report();

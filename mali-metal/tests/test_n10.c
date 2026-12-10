@@ -144,8 +144,96 @@ test_attribute_holes(void)
    mmd_device_release(dev);
 }
 
+
+/* N10.2: a pass of more than 128 ranges (backboardd's, at the first touch after the display slept) synced the whole of
+ * every imported buffer of the process -- N10.1's SIGSEGV over one its owner had unmapped. The list grows now: 200
+ * draws of 200 vertex buffers name each one, and no "all". Twin: ranges that overlap or touch are one. */
+static void
+test_many_uses(void)
+{
+   struct mm_fake_gpu *f = mm_fake_gpu_new();
+   struct mm_gpu *g = &f->gpu;
+   struct mm_device *dev = mm_device_new(g);
+   CHECK(dev, "device: %s", mm_last_error());
+   if (!dev) {
+      mm_fake_gpu_destroy(f);
+      return;
+   }
+   enum { N = 200 };
+   struct mm_bo target = {0}, *vb = calloc(N, sizeof(*vb));
+   bool ok = g->ops->bo_new(g->impl, 64 * 64 * 4, false, "target", &target);
+   for (unsigned i = 0; ok && i < N; i++)
+      ok = g->ops->bo_new(g->impl, 4096, false, "vb", &vb[i]);
+   struct mm_image *rt = ok ? mm_image_new(dev, MM_FMT_BGRA8_UNORM, 64, 64, target.gpu, 64 * 4) : NULL;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV,
+      .fs = MM_FS_SOLID,
+      .color_formats = {MM_FMT_BGRA8_UNORM},
+      .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}},
+      .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = rt ? mm_pipeline_new(dev, &pdesc) : NULL;
+   CHECK(pipe, "the pipeline: %s", mm_last_error());
+   struct mm_pass_desc pd = {.colors = {{.image = rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
+   struct mm_pass *pass = pipe ? mm_pass_begin(dev, &pd) : NULL;
+   unsigned drawn = 0;
+   for (unsigned i = 0; pass && i < N; i++) {
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+                          .vertex_buffers = {vb[i].gpu}, .vertex_buffer_size = {64}};
+      drawn += mm_pass_draw(pass, &d);
+   }
+   CHECK(drawn == N, "%u of %u draws: %s", drawn, N, mm_last_error());
+   const struct mm_range *ur = NULL;
+   bool all = true;
+   const unsigned nu = pass ? mm_pass_uses(pass, &ur, &all) : 0;
+   unsigned covered = 0;
+   for (unsigned i = 0; i < N; i++)
+      for (unsigned j = 0; j < nu; j++)
+         if (ur[j].gpu <= vb[i].gpu && vb[i].gpu + 64 <= ur[j].gpu + ur[j].size && !ur[j].written) {
+            covered++;
+            break;
+         }
+   bool target_written = false;
+   for (unsigned j = 0; j < nu; j++)
+      target_written |= ur[j].gpu <= target.gpu && target.gpu < ur[j].gpu + ur[j].size && ur[j].written;
+   CHECK(!all && nu > 128 && covered == N && target_written,
+         "the pass names its own ranges: %u of them (more than 128), all %u vertex buffers read (%u), the target "
+         "written (%d), not every imported buffer (%d)",
+         nu, N, covered, target_written, all);
+   mm_pass_destroy(pass);
+
+   /* twin: the same buffer at overlapping and touching ranges, and a separate one: two ranges */
+   pass = pipe ? mm_pass_begin(dev, &pd) : NULL;
+   const uint64_t at[3][2] = {{vb[0].gpu, 128}, {vb[0].gpu + 64, 128}, {vb[0].gpu + 192, 64}};
+   for (unsigned i = 0; pass && i < 3; i++) {
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+                          .vertex_buffers = {at[i][0]}, .vertex_buffer_size = {(uint32_t)at[i][1]}};
+      mm_pass_draw(pass, &d);
+   }
+   const unsigned n2 = pass ? mm_pass_uses(pass, &ur, &all) : 0;
+   bool merged = false;
+   for (unsigned j = 0; j < n2; j++)
+      merged |= ur[j].gpu == vb[0].gpu && ur[j].size == 256 && !ur[j].written;
+   CHECK(n2 == 2 && merged && !all, "twin: overlapping and touching ranges are one (%u ranges, [+0, +256) %d)", n2,
+         merged);
+   mm_pass_destroy(pass);
+
+   mm_pipeline_destroy(pipe);
+   mm_image_destroy(rt);
+   for (unsigned i = 0; i < N; i++)
+      if (vb[i].gpu)
+         g->ops->bo_free(g->impl, &vb[i]);
+   free(vb);
+   if (target.gpu)
+      g->ops->bo_free(g->impl, &target);
+   mm_device_destroy(dev);
+   mm_fake_gpu_destroy(f);
+}
+
 void
 mm_test_n10(void)
 {
    test_attribute_holes();
+   test_many_uses();
 }

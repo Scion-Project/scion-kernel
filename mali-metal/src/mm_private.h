@@ -173,9 +173,9 @@ struct mm_pass {
    struct mm_dispatch_report dbg_dispatch[8];
    uint32_t hierarchy_mask;
    const struct mm_image *load_images[PAN_MAX_RTS]; /* MTLLoadActionLoad: the images the frame shader reads */
-   struct mm_range uses[MM_PASS_MAX_USES];          /* what the pass reads and writes (mm_pass_uses) */
-   unsigned nr_uses;
-   bool uses_all;                                    /* more than uses[] holds: every imported buffer is synced */
+   struct mm_range *uses;                            /* what the pass reads and writes (mm_pass_uses): grown */
+   unsigned nr_uses, cap_uses;
+   bool uses_all;                                    /* out of memory for uses: every imported buffer is synced */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];

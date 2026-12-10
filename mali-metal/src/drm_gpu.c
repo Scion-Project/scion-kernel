@@ -75,8 +75,28 @@ now_us(void)
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
+/* One walk of imported memory: only what is mapped readable now (N10.1: backboardd's SIGSEGV in DC CIVAC, a buffer of
+ * 1.13 MiB whose owner had unmapped it, 80 KiB of something else at its address). What is not is counted and named
+ * (the first few times), not touched. */
+static uint64_t
+drm_clean(struct mm_drm_gpu *g, const struct mm_drm_bo *bo, const char *when, uint64_t offset, uint64_t size)
+{
+   static int named;
+   uint64_t skipped = 0;
+   const uint64_t done = mm_cache_clean_invalidate_mapped((const char *)bo->cpu + offset, size, &skipped);
+   if (skipped) {
+      g->stats.host_sync_unmapped += skipped;
+      if (__atomic_fetch_add(&named, 1, __ATOMIC_RELAXED) < 4)
+         mm_log("mali-metal: drm: %s: %llu of %llu bytes at %p (imported buffer at %p, %llu bytes, GPU 0x%llx) are not "
+                "mapped readable now: not touched (their owner unmapped them while the buffer was still listed)",
+                when, (unsigned long long)skipped, (unsigned long long)size, (const char *)bo->cpu + offset, bo->cpu,
+                (unsigned long long)bo->size, (unsigned long long)bo->gpu);
+   }
+   return done;
+}
+
 /* Imported buffers' lines out of the processors' caches (called with the lock held): every one (ranges NULL), or the
- * part of each that the ranges cover. */
+ * part of each that the ranges cover; either way only what is mapped (drm_clean). */
 static void
 drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_range *ranges, unsigned n)
 {
@@ -87,18 +107,15 @@ drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_ran
       if (!bo->host || !bo->cpu)
          continue;
       if (!ranges) {
-         mm_cache_clean_invalidate(bo->cpu, bo->size);
-         bytes += bo->size;
+         bytes += drm_clean(g, bo, when, 0, bo->size);
          continue;
       }
       for (unsigned r = 0; r < n; r++) {
          const uint64_t lo = ranges[r].gpu > bo->gpu ? ranges[r].gpu : bo->gpu;
          const uint64_t hi_r = ranges[r].gpu + ranges[r].size, hi_b = bo->gpu + bo->size;
          const uint64_t hi = hi_r < hi_b ? hi_r : hi_b;
-         if (lo < hi) {
-            mm_cache_clean_invalidate((const char *)bo->cpu + (lo - bo->gpu), hi - lo);
-            bytes += hi - lo;
-         }
+         if (lo < hi)
+            bytes += drm_clean(g, bo, when, lo - bo->gpu, hi - lo);
       }
    }
    if (bytes) {
@@ -224,6 +241,14 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    const uintptr_t end = (uintptr_t)cpu + size;
    if (size == 0 || end < (uintptr_t)cpu || end > UINTPTR_MAX - MM_DRM_IMPORT_PAGE_MASK) {
       mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: not a range", (unsigned long long)size, cpu);
+      return false;
+   }
+   /* N10.2: the caller's length is not trusted beyond its mapping: every byte of it mapped readable, or refused */
+   const uint64_t readable = mm_readable_bytes(cpu, size);
+   if (readable < size) {
+      g->stats.host_sync_unmapped += size - readable;
+      mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: only the first %llu are mapped readable",
+                   (unsigned long long)size, cpu, (unsigned long long)readable);
       return false;
    }
    const uintptr_t hi = (end + MM_DRM_IMPORT_PAGE_MASK) & ~(uintptr_t)MM_DRM_IMPORT_PAGE_MASK;
