@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -113,6 +114,34 @@ struct NmbDevice {
 };
 
 static double mo_now(void);
+
+/* P7: the completion thread's CPU work between passes, for the perf line's "cpu between passes": XR and YCbCr
+ * conversions, blits, and command buffers run synced (each waits for every earlier one, then at each blit). */
+enum { MO_CPU_LOAD, MO_CPU_STORE, MO_CPU_BLIT, MO_CPU_KINDS };
+static const char *const mo_cpu_names[MO_CPU_KINDS] = {"conversion in", "conversion out", "blit"};
+static struct {
+   pthread_mutex_t lock;
+   uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], bytes[MO_CPU_KINDS], synced, wc_stores;
+   uint64_t longest_us;
+   char longest[96];
+} mo_cpu = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void
+mo_cpu_note(unsigned kind, double t0, uint64_t bytes, const char *what, uint64_t w, uint64_t h, uint64_t format)
+{
+   const uint64_t us = (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_lock(&mo_cpu.lock);
+   mo_cpu.n[kind]++;
+   mo_cpu.us[kind] += us;
+   mo_cpu.bytes[kind] += bytes;
+   if (us > mo_cpu.longest_us) {
+      mo_cpu.longest_us = us;
+      snprintf(mo_cpu.longest, sizeof(mo_cpu.longest), "%s %llux%llu format %llu", what, (unsigned long long)w,
+               (unsigned long long)h, (unsigned long long)format);
+   }
+   pthread_mutex_unlock(&mo_cpu.lock);
+}
+
 static const char *mo_fourcc(uint32_t code, char out[5]);
 
 struct NmbHeap;
@@ -132,6 +161,9 @@ struct NmbBuffer {
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
+   /* P7: an XR or YCbCr texture's shadow (mo_shadow_new): the driver's own pages, cached. Its CPU writes (a load's rows)
+    * are cleaned where they are made; after a pass every range the pass wrote is invalidated, for the store to read. */
+   bool shadow;
    /* N13: an IOSurface import's GPU writes (segments that wrote it) since it was imported or this process wrote it:
     * the first MO_GPU_ONLY_AFTER of them are invalidated after the wait for another process's CPU reader */
    unsigned gpu_writes;
@@ -1028,6 +1060,35 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (double)(es.ubo_unbounded - ep.ubo_unbounded) / f,
           (double)(es.index_read_bytes - ep.index_read_bytes) / 1024.0 / f,
           (double)(es.pass_zeroed - ep.pass_zeroed) / 1024.0 / f);
+   /* P7: the completion thread's CPU work between passes */
+   {
+      static uint64_t last_n[MO_CPU_KINDS], last_us[MO_CPU_KINDS], last_bytes[MO_CPU_KINDS], last_synced, last_wc;
+      uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], by[MO_CPU_KINDS], synced, wc, longest;
+      char lw[96];
+      pthread_mutex_lock(&mo_cpu.lock);
+      for (unsigned k = 0; k < MO_CPU_KINDS; k++) {
+         n[k] = mo_cpu.n[k] - last_n[k];
+         us[k] = mo_cpu.us[k] - last_us[k];
+         by[k] = mo_cpu.bytes[k] - last_bytes[k];
+         last_n[k] = mo_cpu.n[k];
+         last_us[k] = mo_cpu.us[k];
+         last_bytes[k] = mo_cpu.bytes[k];
+      }
+      synced = mo_cpu.synced - last_synced;
+      last_synced = mo_cpu.synced;
+      wc = mo_cpu.wc_stores - last_wc;
+      last_wc = mo_cpu.wc_stores;
+      longest = mo_cpu.longest_us;
+      snprintf(lw, sizeof(lw), "%s", longest ? mo_cpu.longest : "none");
+      mo_cpu.longest_us = 0;
+      pthread_mutex_unlock(&mo_cpu.lock);
+      mm_log("mali-metal: cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
+             "%llu from write-combined memory), %s %.1f (%.2f ms, %.0f KiB); synced command buffers %.1f; longest %.1f ms "
+             "(%s)",
+             mo_cpu_names[MO_CPU_LOAD], n[0] / f, us[0] / 1e3 / f, by[0] / 1024.0 / f, mo_cpu_names[MO_CPU_STORE],
+             n[1] / f, us[1] / 1e3 / f, by[1] / 1024.0 / f, (unsigned long long)wc, mo_cpu_names[MO_CPU_BLIT], n[2] / f,
+             us[2] / 1e3 / f, by[2] / 1024.0 / f, synced / f, longest / 1e3, lw);
+   }
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
    size_t at = 0;
@@ -1847,6 +1908,7 @@ mo_ycc_elsewhere(const struct NmbTextureDescriptor *desc, const char *call)
 }
 
 static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
+static uint8_t *mo_texture_cpu(const NmbTexture *t);
 
 /* newTextureWithDescriptor: in the driver's own memory; a held format (mo_held_format) in the format it is held in */
 NmbTexture *
@@ -1954,6 +2016,11 @@ struct mo_xr {
     * are the luma, the chroma codes zero (zero, a private zeroed row read at pitch 0) */
    bool ycc_plane1;
    uint8_t *zero;
+   /* P7: the shadow's memory, cached pages of this process imported as a no-copy buffer (mo_shadow_new); NULL when the
+    * shadow is the driver's write-combined memory, which the processors read back at about 25 MB/s */
+   NmbBuffer *shadow_buf;
+   void *shadow_mem;
+   uint64_t shadow_len;
 };
 
 /* Bytes a pixel of an extended-range format the driver converts over a buffer; 0 for any other format. */
@@ -2176,6 +2243,68 @@ mo_xr_sync(NmbDevice *d, const struct mo_xr *xr, uint64_t height)
    gpu->ops->sync(gpu->impl, r, mo_xr_ranges(xr, height, r));
 }
 
+unsigned mm_shadow_mutation;
+
+
+/* P7: an XR or YCbCr texture's shadow. The driver's own memory (CREATE_BO) is mapped write-combined, and every store
+ * reads the whole shadow back (RGBA16Float: 11 MiB for an 828x1702 surface) at about 25 MB/s -- near half a second a
+ * store on the phone, on the completion thread, with every later command buffer waiting behind it. The shadow is
+ * instead this process's own pages (cached), imported as a no-copy buffer: the processors read it at memory speed, and
+ * the cache maintenance is the import's: a load cleans the rows it converted (mo_shadow_clean), and after a pass the
+ * ranges it wrote are invalidated (mo_sync_segment) before the store reads them -- about a millisecond a side for a
+ * full screen. Where an import is not possible (no IMPORT_HOST), the shadow is the driver's memory as before. */
+static NmbTexture *
+mo_shadow_new(NmbDevice *d, const struct NmbTextureDescriptor *held, struct mo_xr *xr)
+{
+   if (mm_shadow_mutation == 1 || !d->gpu->ops->bo_import)
+      return mo_texture_new_held(d, held);
+   if (!mo_texture_desc_ok(held, true))
+      return NULL;
+   const uint64_t pitch = mo_row_pitch(held->format, held->width);
+   const uint64_t size = mo_texture_bytes(d, held);
+   if (!size) {
+      mm_set_call("texture_new");
+      return NULL;
+   }
+   const uint64_t len = (size + 16383) & ~(uint64_t)16383; /* whole 16 KiB pages: the kernel's import unit */
+   void *mem = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   if (mem == MAP_FAILED)
+      return mo_texture_new_held(d, held);
+   NmbBuffer *b = mmd_buffer_new_no_copy(d, mem, len, 0);
+   if (!b) {
+      munmap(mem, len);
+      return mo_texture_new_held(d, held);
+   }
+   pthread_mutex_lock(&d->imports_lock);
+   b->shadow = true;
+   b->cpu_dirty = false;
+   pthread_mutex_unlock(&d->imports_lock);
+   NmbTexture *t = mo_texture_make(d, held, b, b->bo.gpu, pitch, NULL);
+   if (!t) {
+      mmd_buffer_release(b);
+      munmap(mem, len);
+      return NULL;
+   }
+   xr->shadow_buf = b;
+   xr->shadow_mem = mem;
+   xr->shadow_len = len;
+   xr->stats.shadow_cached = true;
+   return t;
+}
+
+/* A load's converted rows [lo, hi) of a cached shadow, cleaned: the GPU reads memory, not the processors' caches. */
+static void
+mo_shadow_clean(NmbTexture *t, uint64_t lo, uint64_t hi)
+{
+   struct mo_xr *xr = t->xr;
+   struct mm_gpu *gpu = t->device->gpu;
+   if (!xr->shadow_buf || lo >= hi || mm_shadow_mutation == 2 || !gpu->sync_by_caller || !gpu->ops->sync)
+      return;
+   const struct mm_range r = {.gpu = t->base + lo * t->row_pitch, .size = (hi - lo) * t->row_pitch, .written = true};
+   gpu->ops->sync(gpu->impl, &r, 1);
+   xr->stats.shadow_cleaned += r.size;
+}
+
 unsigned
 mm_objects_texture_xr_ranges(struct NmbTexture *t, struct mm_range out[2])
 {
@@ -2199,6 +2328,7 @@ mo_xr_load(NmbTexture *t)
    pthread_mutex_lock(&xr->lock);
    mo_xr_sync(t->device, xr, h);
    unsigned rows = 0;
+   uint64_t lo = h, hi = 0;
    for (uint64_t y = 0; y < h; y++) {
       uint8_t *m = xr->mirror + y * (row + arow), *ma = arow ? m + row : NULL;
       const uint8_t *src = xr->cpu + y * xr->pitch, *asrc = arow ? xr->alpha_cpu + y * xr->alpha_pitch : NULL;
@@ -2207,14 +2337,18 @@ mo_xr_load(NmbTexture *t)
       memcpy(m, src, row); /* converted from the copy: one consistent row, whatever another process does meanwhile */
       if (arow)
          memcpy(ma, asrc, arow);
-      mo_xr_row_to_half(xr, m, ma, (uint16_t *)((uint8_t *)t->bo.cpu + y * t->row_pitch), w);
+      mo_xr_row_to_half(xr, m, ma, (uint16_t *)(mo_texture_cpu(t) + y * t->row_pitch), w);
       rows++;
+      lo = y < lo ? y : lo;
+      hi = y + 1;
    }
+   mo_shadow_clean(t, lo, hi);
    xr->mirror_valid = true;
    xr->stats.loads++;
    xr->stats.rows_converted += rows;
    xr->stats.load_us += (uint64_t)((mo_now() - t0) * 1e6);
    pthread_mutex_unlock(&xr->lock);
+   mo_cpu_note(MO_CPU_LOAD, t0, (uint64_t)rows * t->row_pitch, "XR load", w, h, t->desc.format);
    if (mm_verbose)
       fprintf(mm_verbose_out(), "mali-metal: XR texture %llux%llu fmt %llu: %u rows into its shadow\n",
               (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
@@ -2234,7 +2368,7 @@ mo_xr_store(NmbTexture *t)
    pthread_mutex_lock(&xr->lock);
    for (uint64_t y = 0; y < h; y++) {
       uint8_t *m = xr->mirror + y * (row + arow), *ma = arow ? m + row : NULL;
-      mo_xr_row_from_half(xr, (const uint16_t *)((const uint8_t *)t->bo.cpu + y * t->row_pitch), m, ma, w);
+      mo_xr_row_from_half(xr, (const uint16_t *)(mo_texture_cpu(t) + y * t->row_pitch), m, ma, w);
       memcpy(xr->cpu + y * xr->pitch, m, row);
       if (arow)
          memcpy(xr->alpha_cpu + y * xr->alpha_pitch, ma, arow);
@@ -2243,7 +2377,11 @@ mo_xr_store(NmbTexture *t)
    xr->mirror_valid = true;
    xr->stats.stores++;
    xr->stats.store_us += (uint64_t)((mo_now() - t0) * 1e6);
+   const bool wc = !xr->shadow_buf;
    pthread_mutex_unlock(&xr->lock);
+   mo_cpu_note(MO_CPU_STORE, t0, h * t->row_pitch, "XR store", w, h, t->desc.format);
+   if (wc)
+      __atomic_fetch_add(&mo_cpu.wc_stores, 1, __ATOMIC_RELAXED);
 }
 
 /* The XR textures a pass uses, at its boundaries: loads before it (after == false), stores after it. A colour
@@ -2306,6 +2444,10 @@ mo_xr_free(struct mo_xr *xr)
    if (!xr)
       return;
    pthread_mutex_destroy(&xr->lock);
+   if (xr->shadow_buf)
+      mmd_buffer_release(xr->shadow_buf);
+   if (xr->shadow_mem)
+      munmap(xr->shadow_mem, xr->shadow_len);
    free(xr->mirror);
    free(xr->dirty);
    free(xr->to_half);
@@ -2351,7 +2493,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    struct mo_xr *xr = calloc(1, sizeof(*xr));
    if (xr)
       xr->mirror = malloc(desc->width * (bpp + (planes ? 1 : 0)) * desc->height);
-   NmbTexture *t = xr && xr->mirror ? mo_texture_new_held(b->device, &held) : NULL;
+   NmbTexture *t = xr && xr->mirror ? mo_shadow_new(b->device, &held, xr) : NULL;
    if (!t) {
       if (!xr || !xr->mirror)
          MMD_REFUSE("mali-metal: out of memory");
@@ -2410,6 +2552,7 @@ mo_ycc_load(NmbTexture *t)
          memcpy(mc + r * crow, src, crow);
    }
    unsigned rows = 0;
+   uint64_t lo = h, hi = 0;
    for (uint64_t r = 0; r < h; r++) {
       bool d = dl[r];
       if (y->sy) {
@@ -2419,8 +2562,10 @@ mo_ycc_load(NmbTexture *t)
          d = d || dc[r];
       if (!d)
          continue;
-      uint16_t *out = (uint16_t *)((uint8_t *)t->bo.cpu + r * t->row_pitch);
+      uint16_t *out = (uint16_t *)(mo_texture_cpu(t) + r * t->row_pitch);
       const uint8_t *lrow = ml + r * row;
+      lo = r < lo ? r : lo;
+      hi = r + 1;
       for (uint64_t x = 0; x < w; x++, out += 4) {
          unsigned cb, cr, rgb[3];
          mo_ycc_chroma(y, mc, crow, cw, ch, x, r, &cb, &cr);
@@ -2432,11 +2577,13 @@ mo_ycc_load(NmbTexture *t)
       }
       rows++;
    }
+   mo_shadow_clean(t, lo, hi);
    xr->mirror_valid = true;
    xr->stats.loads++;
    xr->stats.rows_converted += rows;
    xr->stats.load_us += (uint64_t)((mo_now() - t0) * 1e6);
    pthread_mutex_unlock(&xr->lock);
+   mo_cpu_note(MO_CPU_LOAD, t0, (uint64_t)rows * t->row_pitch, "YCbCr load", w, h, t->desc.format);
    if (mm_verbose)
       fprintf(mm_verbose_out(), "mali-metal: YCbCr texture %llux%llu fmt %llu: %u rows into its shadow\n",
               (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
@@ -2498,9 +2645,10 @@ mo_ycc_store(NmbTexture *t)
       return;
    }
    uint8_t *ml = xr->mirror, *mc = xr->mirror + h * row, *dl = xr->dirty, *dc = xr->dirty + h;
+   const uint8_t *shadow = mo_texture_cpu(t);
    uint8_t *lout = xr->scratch, *cout = xr->scratch + row;
    const bool valid = xr->mirror_valid;
-#define MO_YCC_PX(px, py) ((const uint16_t *)((const uint8_t *)t->bo.cpu + (py) * t->row_pitch) + (px) * 4)
+#define MO_YCC_PX(px, py) ((const uint16_t *)(shadow + (py) * t->row_pitch) + (px) * 4)
 #define MO_YCC_KEEP(out, mrow, bytes, flag)                                                                            \
    do {                                                                                                                \
       flag = !valid || memcmp(mrow, out, bytes);                                                                       \
@@ -2583,7 +2731,11 @@ mo_ycc_store(NmbTexture *t)
    xr->stats.rows_stored += written;
    xr->stats.store_ranges += nr;
    xr->stats.store_us += (uint64_t)((mo_now() - t0) * 1e6);
+   const bool wc = !xr->shadow_buf;
    pthread_mutex_unlock(&xr->lock);
+   mo_cpu_note(MO_CPU_STORE, t0, h * t->row_pitch, "YCbCr store", w, h, t->desc.format);
+   if (wc)
+      __atomic_fetch_add(&mo_cpu.wc_stores, 1, __ATOMIC_RELAXED);
 }
 
 /* A two-plane YCbCr texture of desc over a plane of the surface sp names (the frontend's import of its pages, b), the
@@ -2650,7 +2802,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
       xr->zero = plane1 ? calloc(1, crow) : NULL;
    }
    const bool mem = xr && xr->mirror && xr->dirty && xr->to_half && xr->scratch && (!plane1 || xr->zero);
-   NmbTexture *t = mem ? mo_texture_new_held(b->device, &held) : NULL;
+   NmbTexture *t = mem ? mo_shadow_new(b->device, &held, xr) : NULL;
    if (!t) {
       if (!mem)
          MMD_REFUSE("mali-metal: out of memory");
@@ -2713,8 +2865,8 @@ mm_objects_texture_xr(struct NmbTexture *t, void **shadow, uint64_t *shadow_gpu,
 {
    if (!t || !t->xr)
       return false;
-   *shadow = t->bo.cpu;
-   *shadow_gpu = t->bo.gpu;
+   *shadow = mo_texture_cpu(t);
+   *shadow_gpu = t->base;
    *shadow_pitch = t->row_pitch;
    pthread_mutex_lock(&t->xr->lock);
    *stats = t->xr->stats;
@@ -3870,6 +4022,9 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
    pthread_mutex_lock(&d->imports_lock);
    for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
       const bool iosurface_only = b->is_iosurface && !b->cpu_exposed;
+      /* P7: a shadow's CPU writes are cleaned by the load that makes them; what a pass wrote is invalidated, always */
+      if (b->shadow && (!after || mm_shadow_mutation == 2))
+         continue;
       if (after ? iosurface_only && b->gpu_writes >= MO_GPU_ONLY_AFTER
                 : (iosurface_only && b->length >= (1u << 20) && !b->cpu_dirty))
          continue;
@@ -4372,6 +4527,7 @@ mo_submit_thread(void *arg)
       mo_state(q, MO_ROLE_SUBMIT, MO_SUBMITTING, cb->ticket);
 
       if (synced) {
+         __atomic_fetch_add(&mo_cpu.synced, 1, __ATOMIC_RELAXED);
          mo_run_synced_cb(cb);
       } else {
          cb->gpu_start = mo_now();
@@ -5938,6 +6094,7 @@ mo_texture_bo(const NmbTexture *t)
 static bool
 mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
 {
+   const double t0 = mo_now();
    const struct mm_bo *in[2] = {op->sb ? &op->sb->bo : NULL, mo_texture_bo(op->st)};
    const struct mm_bo *out[2] = {op->db ? &op->db->bo : NULL, mo_texture_bo(op->dt)};
    for (unsigned i = 0; i < 2; i++) {
@@ -6011,6 +6168,16 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
    }
    for (unsigned i = 0; i < 2; i++)
       mo_blit_sync(d, out[i]);
+   static const char *const kinds[] = {"blit copy buffer", "blit fill", "blit copy texture", "blit buffer to texture",
+                                       "blit texture to buffer", "blit mipmaps"};
+   const NmbTexture *tex = op->dt ? op->dt : op->st;
+   uint64_t bytes = op->size;
+   if (op->kind == MMD_BLIT_MIPMAPS && op->dt)
+      bytes = op->dt->desc.width * op->dt->desc.height * 4;
+   else if (op->kind >= MMD_BLIT_COPY_TEXTURE && op->kind <= MMD_BLIT_TEXTURE_TO_BUFFER)
+      bytes = (op->w + bw - 1) / bw * bpp * ((op->h + bh - 1) / bh) * (op->d ? op->d : 1);
+   mo_cpu_note(MO_CPU_BLIT, t0, bytes, kinds[op->kind], tex ? tex->desc.width : op->size, tex ? tex->desc.height : 1,
+               tex ? tex->desc.format : 0);
    return true;
 }
 

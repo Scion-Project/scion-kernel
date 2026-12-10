@@ -564,6 +564,201 @@ test_xr_cost(void)
    n11_close(&fr);
 }
 
+
+/* ---- P7: the shadow in cached memory ---------------------------------------------------------------------------
+ *
+ * A store reads its texture's whole shadow (RGBA16Float). Before P7 that was the driver's write-combined memory, read
+ * back at about 25 MB/s on the phone: an 828x1702 surface's 11 MiB, near half a second a store, on the completion
+ * thread. The shadow is now cached memory imported as a no-copy buffer, and so must be kept coherent by hand: a load
+ * cleans the rows it converted, and after a pass that writes the texture, the shadow's rows are invalidated before
+ * the store reads them. The fake GPU's sync is wrapped to see both. */
+static struct {
+   const struct mm_gpu_ops *real;
+   void *real_impl;
+   unsigned submits;
+   unsigned n;
+   struct {
+      struct mm_range r;
+      unsigned after_submits; /* submissions made when the range was synced */
+   } log[256];
+} p7w;
+
+static bool
+p7_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   return p7w.real->bo_new(p7w.real_impl, size, exec, name, out);
+}
+
+static bool
+p7_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   return p7w.real->bo_import(p7w.real_impl, cpu, size, name, out);
+}
+
+static void
+p7_bo_free(void *impl, struct mm_bo *bo)
+{
+   (void)impl;
+   p7w.real->bo_free(p7w.real_impl, bo);
+}
+
+static bool
+p7_submit(void *impl, uint64_t vtc, uint64_t frag, uint64_t *seqno)
+{
+   (void)impl;
+   __atomic_fetch_add(&p7w.submits, 1, __ATOMIC_SEQ_CST);
+   return p7w.real->submit(p7w.real_impl, vtc, frag, seqno);
+}
+
+static int
+p7_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
+{
+   (void)impl;
+   return p7w.real->wait(p7w.real_impl, seqno, timeout_ns);
+}
+
+static void
+p7_sync(void *impl, const struct mm_range *ranges, unsigned n)
+{
+   (void)impl;
+   for (unsigned i = 0; ranges && i < n && p7w.n < 256; i++) {
+      p7w.log[p7w.n].r = ranges[i];
+      p7w.log[p7w.n++].after_submits = __atomic_load_n(&p7w.submits, __ATOMIC_SEQ_CST);
+   }
+   if (!ranges && p7w.n < 256) {
+      p7w.log[p7w.n].r = (struct mm_range){.gpu = 0, .size = UINT64_MAX};
+      p7w.log[p7w.n++].after_submits = __atomic_load_n(&p7w.submits, __ATOMIC_SEQ_CST);
+   }
+   if (p7w.real->sync)
+      p7w.real->sync(p7w.real_impl, ranges, n);
+}
+
+static const struct mm_gpu_ops p7_ops = {
+   .bo_new = p7_bo_new,
+   .bo_import = p7_bo_import,
+   .bo_free = p7_bo_free,
+   .submit = p7_submit,
+   .wait = p7_wait,
+   .sync = p7_sync,
+};
+
+/* whether [gpu, gpu + size) is covered by one range synced with the submission count `when` (0: before the first
+ * submission of the pass, 1: after it) relative to `base` submissions */
+static bool
+p7_synced(uint64_t gpu, uint64_t size, unsigned base, bool after)
+{
+   for (unsigned i = 0; i < p7w.n; i++) {
+      const bool is_after = p7w.log[i].after_submits > base;
+      if (is_after == after && p7w.log[i].r.gpu <= gpu && gpu + size - p7w.log[i].r.gpu <= p7w.log[i].r.size)
+         return true;
+   }
+   return false;
+}
+
+struct p7_run {
+   bool built, cached, load_clean, store_inval;
+   uint64_t cleaned, store_us, shadow_bytes;
+};
+
+static void
+p7_shadow_run(struct n11_frame *fr, unsigned w, unsigned h, struct p7_run *out)
+{
+   memset(out, 0, sizeof(*out));
+   NmbRenderPipeline *rp = n11_pipeline(fr, 80), *rpx = n11_pipeline(fr, 554);
+   struct NmbTextureDescriptor ttd = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(fr->dev, &ttd);
+   const uint64_t pitch = (w * 4 + 63) & ~63u, size = (pitch * h + 16383) & ~16383ull;
+   uint8_t *mem = NULL;
+   if (posix_memalign((void **)&mem, 16384, size)) {
+      mmd_texture_release(target);
+      mmd_render_pipeline_release(rp);
+      mmd_render_pipeline_release(rpx);
+      return;
+   }
+   for (uint64_t i = 0; i < size / 4; i++)
+      ((uint32_t *)mem)[i] = (uint32_t)(i * 2654435761u) & 0x3fffffff;
+   NmbBuffer *sbuf = mmd_buffer_new_no_copy(fr->dev, mem, size, 0);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 554, .width = w, .height = h, .levels = 1, .samples = 1};
+   const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = pitch};
+   NmbTexture *xr = sbuf ? mmd_texture_new_iosurface(sbuf, &td, &sp) : NULL;
+   void *shadow = NULL;
+   uint64_t sgpu = 0, spitch = 0;
+   struct mm_xr_stats a = {0}, b = {0};
+   unsigned sub;
+   out->built = xr && target && rp && rpx && mm_objects_texture_xr(xr, &shadow, &sgpu, &spitch, &a);
+   if (out->built) {
+      out->cached = a.shadow_cached;
+      out->shadow_bytes = spitch * h;
+      /* sampled: converted into the shadow, the rows cleaned before the GPU reads them */
+      p7w.n = 0;
+      unsigned base = p7w.submits;
+      bool ok = n11_pass(fr, rp, target, 2, 1, xr, &sub) && mm_objects_texture_xr(xr, &shadow, &sgpu, &spitch, &a);
+      out->load_clean = ok && a.rows_converted == h && p7_synced(sgpu, spitch * h, base, false);
+      out->cleaned = a.shadow_cleaned;
+      /* rendered into and stored: the shadow's rows invalidated after the pass, before the store reads them */
+      p7w.n = 0;
+      base = p7w.submits;
+      ok = n11_pass(fr, rpx, xr, 0, 1, NULL, &sub) && mm_objects_texture_xr(xr, &shadow, &sgpu, &spitch, &b);
+      out->store_inval = ok && b.stores == 1 && p7_synced(sgpu, spitch * h, base, true);
+      out->store_us = b.store_us;
+   }
+   mmd_texture_release(xr);
+   mmd_buffer_release(sbuf);
+   free(mem);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_render_pipeline_release(rpx);
+}
+
+static void
+test_p7_shadow(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      n11_close(&fr);
+      return;
+   }
+   struct mm_gpu *gpu = mm_objects_gpu(fr.dev);
+   p7w.real = gpu->ops;
+   p7w.real_impl = gpu->impl;
+   p7w.submits = 0;
+   gpu->ops = &p7_ops;
+   const bool by_caller = gpu->sync_by_caller;
+   gpu->sync_by_caller = true; /* the DRM backend's way */
+
+   struct p7_run fixed, wc, unsynced, big;
+   p7_shadow_run(&fr, 207, 426, &fixed);
+   CHECK(fixed.built, "P7: an XR texture sampled and stored: %s", mmd_last_error());
+   CHECK(fixed.cached, "P7: its shadow is cached memory (the process's pages, imported), not the driver's "
+         "write-combined memory");
+   CHECK(fixed.load_clean && fixed.cleaned == fixed.shadow_bytes,
+         "P7: a load cleans the rows it converted before the pass reads them (%llu of %llu bytes)",
+         (unsigned long long)fixed.cleaned, (unsigned long long)fixed.shadow_bytes);
+   CHECK(fixed.store_inval, "P7: after a pass that renders into it, the shadow's rows are invalidated before the "
+         "store reads them");
+   mm_shadow_mutation = 1;
+   p7_shadow_run(&fr, 207, 426, &wc);
+   mm_shadow_mutation = 0;
+   CHECK(wc.built && !wc.cached, "P7 twin 1: the shadow in the driver's memory, as before, is seen");
+   mm_shadow_mutation = 2;
+   p7_shadow_run(&fr, 207, 426, &unsynced);
+   mm_shadow_mutation = 0;
+   CHECK(unsynced.built && unsynced.cached && !unsynced.load_clean && !unsynced.store_inval,
+         "P7 twin 2: a cached shadow neither cleaned nor invalidated is seen (load %d, store %d)",
+         unsynced.load_clean, unsynced.store_inval);
+   /* the phone's surface: an 828x1702 snapshot */
+   p7_shadow_run(&fr, 828, 1702, &big);
+   CHECK(big.built && big.cached && big.load_clean && big.store_inval, "P7: 828x1702 as 207x426");
+   printf("mali-metal: P7 XR 828x1702: shadow %.1f MiB, store %llu us on this host (cached); the same read from "
+          "write-combined memory at 25 MB/s: %.0f ms\n", big.shadow_bytes / 1048576.0,
+          (unsigned long long)big.store_us, big.shadow_bytes / 25e6 * 1e3);
+   gpu->sync_by_caller = by_caller;
+   gpu->ops = p7w.real;
+   n11_close(&fr);
+}
+
 void
 mm_test_n11_xr(void)
 {
@@ -571,6 +766,7 @@ mm_test_n11_xr(void)
    test_xr_store();
    test_xr_round_trip();
    test_xr_cost();
+   test_p7_shadow();
 }
 
 /* N12: Settings' search bar is a two-plane 'b3a8' IOSurface (CoreVideo's kCVPixelFormatType_30RGBLE_8A_BiPlanar:

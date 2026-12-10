@@ -469,6 +469,9 @@ extern unsigned mm_ubo_mutation;
 extern unsigned mm_sync_mutation;
 /* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
 extern unsigned mm_zero_mutation;
+/* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
+ * 2: in cached memory but neither cleaned after a load nor invalidated after a pass that writes it. */
+extern unsigned mm_shadow_mutation;
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
@@ -589,6 +592,9 @@ struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 struct mm_xr_stats {
    uint64_t loads, rows_converted, stores, load_us, store_us;
    uint64_t rows_stored, store_ranges; /* a two-plane YCbCr store's rows written (changed ones only) and cache ranges */
+   /* P7: the shadow's memory is cached (the process's own pages, imported), and the bytes of it a load cleaned */
+   bool shadow_cached;
+   uint64_t shadow_cleaned;
 };
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
