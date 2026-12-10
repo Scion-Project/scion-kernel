@@ -1,4 +1,6 @@
 /* What a device is to the loader: one struct platform per device (platforms/), told apart at boot. */
+#ifndef _XNULOADER_PLATFORM_H_
+#define _XNULOADER_PLATFORM_H_
 
 /* adt_layer=s9: the console UART node's phandle, named by /defaults "serial-device" */
 #define ADT_UART_PHANDLE 0x5c10a000u
@@ -40,3 +42,4 @@ struct platform {
 	const struct platform *sibling_of; /* not NULL: told apart from this one only by loader_platform= (platform_sibling) */
 	uint64_t dw_uart;                /* a DesignWare 16550 UART (reg-shift 2, 32-bit), for kernels that take one (adt_layer=s9), 0: none */
 };
+#endif /* _XNULOADER_PLATFORM_H_ */
