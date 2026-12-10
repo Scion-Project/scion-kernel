@@ -1081,10 +1081,14 @@ p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
                                            .samples = 1, .usage = 1};
    NmbTexture *tex = img ? mmd_texture_new_linear(img, &td, P10_OFFSET, 4096, 0) : NULL;
    CHECK(shared && img && tex, "P10b: the no-copy buffers and the image over one: %s", mmd_last_error());
-   (void)gpu;
    if (shared && img && tex) {
       p10b_test(c, shared, tex);
+      /* the DRM backend's way, as P6 and P8: the caller names each submission's ranges (off, nothing is handed to
+       * ops->sync and every path reads as missed) */
+      const bool by_caller = gpu->sync_by_caller;
+      gpu->sync_by_caller = true;
       p11_test(c, shared, img, tex, imem);
+      gpu->sync_by_caller = by_caller;
    }
    if (tex)
       mmd_texture_release(tex);
