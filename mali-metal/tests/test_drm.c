@@ -24,7 +24,7 @@
 
 #define K_FD        K.fd
 #define K_MAX_BOS   1536
-#define K_MAX_SUBS  16
+#define K_MAX_SUBS  64
 #define K_MAX_SYNCS 256
 
 struct k_submit {
@@ -1093,8 +1093,10 @@ test_import_cache(void)
    K.mem = NULL;
 }
 
-/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write and skip post-wait invalidate;
- * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean on next frame;
+/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write; N13: the first 4 command buffers that
+ * write one invalidate it after the wait (another process may read it with its CPU: a screenshot, a snapshot), the
+ * ones after (the swap chain's steady state) do not;
+ * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean and the invalidates again;
  * twin B: non-IOSurface CPU-exposed target cleans pre-submit and invalidates post-wait (2 syncs); getBytes invalidates IOSurface on demand. */
 static void
 test_sync_reduction(void)
@@ -1123,7 +1125,7 @@ test_sync_reduction(void)
    CHECK(t_io && t_cpu, "sync reduction textures");
 
    struct mm_drm_stats st0, st1;
-   for (unsigned fr = 0; fr < 2; fr++) {
+   for (unsigned fr = 0; fr < 6; fr++) {
       mm_drm_gpu_stats(g, &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
@@ -1135,14 +1137,19 @@ test_sync_reduction(void)
       mmd_command_buffer_release(cb);
       mm_drm_gpu_stats(g, &st1);
       if (fr == 0)
-         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-               "fresh >=1MiB IOSurface 6-pass cb syncs once pre-submit (%llu syncs, %llu B)",
+         CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+               "fresh >=1MiB IOSurface 6-pass cb cleans once pre-submit and invalidates once after (%llu syncs, %llu B)",
                (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+      else if (fr < 4)
+         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+               "write %u of a >=1MiB IOSurface: no repeat clean, invalidated after for a CPU reader elsewhere (%llu "
+               "syncs, %llu B)", fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
       else
          CHECK(st1.host_syncs - st0.host_syncs == 0 && st1.host_sync_bytes - st0.host_sync_bytes == 0,
-               "steady >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
-               (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               "steady (write %u) >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
+               fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
    }
 
@@ -1159,8 +1166,8 @@ test_sync_reduction(void)
          "replace cb");
    mmd_command_buffer_release(cb_rep);
    mm_drm_gpu_stats(g, &st1);
-   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-         "twin A: texture_replace triggers 1 pre-submit clean (%llu syncs, %llu B)",
+   CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+         "twin A: texture_replace triggers 1 pre-submit clean and the post-wait invalidates again (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
 

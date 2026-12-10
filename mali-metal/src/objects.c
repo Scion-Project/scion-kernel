@@ -109,6 +109,9 @@ struct NmbBuffer {
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
+   /* N13: an IOSurface import's GPU writes (segments that wrote it) since it was imported or this process wrote it:
+    * the first MO_GPU_ONLY_AFTER of them are invalidated after the wait for another process's CPU reader */
+   unsigned gpu_writes;
    NmbBuffer *imp_prev, *imp_next;
 };
 
@@ -2679,6 +2682,7 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
    if (root->on && root->on->bo.imported) {
       pthread_mutex_lock(&root->device->imports_lock);
       root->on->cpu_dirty = true;
+      root->on->gpu_writes = 0;
       pthread_mutex_unlock(&root->device->imports_lock);
    }
    return true;
@@ -3419,7 +3423,21 @@ mo_cmp_range(const void *a, const void *b)
 /* Maintains imported memory once for a whole contiguous GPU segment `[first, end)`: skips non-imported device buffers,
  * merges duplicate/overlapping ranges across passes in the segment, skips pre-submit clean on >= 1 MiB IOSurface
  * buffers that have no CPU writes since their last clean, and skips post-wait invalidate on IOSurface render targets
- * that are never CPU-exposed (getBytes invalidates on demand). */
+ * that are never CPU-exposed (getBytes invalidates on demand) once the GPU has written them MO_GPU_ONLY_AFTER times.
+ *
+ * N13, the post-wait side: another process reads some of the IOSurfaces this one renders with its CPU -- a screenshot
+ * (a new surface the render server draws the display into, which SpringBoard encodes), a scene snapshot, a widget's
+ * archive -- and calls nothing here. The Mali writes memory past the processors' caches; a line of the surface any
+ * processor still holds (the kernel's zero fill of new pages, a reader's earlier read, a prefetch) would be read
+ * instead of what the GPU wrote. DC CIVAC by address is broadcast to the inner-shareable domain and the caches are
+ * physically tagged, so the writer's invalidate after the wait is the one that serves every reader: Apple's readers
+ * (coherent GPUs) never do their own. The bridge invalidates every written surface after completion, but for one the
+ * GPU has written more than 4 times in a row with no seed change (SWEET_MTL2_FLUSH=2: the swap chain, Core Animation's
+ * own targets), then only every 64th time. Here: the first MO_GPU_ONLY_AFTER segments that write an IOSurface import
+ * (since its import, or since this process wrote it) invalidate what they wrote; later ones do not -- the display's
+ * swap-chain surfaces, written every frame, pay nothing in the steady state. (The bridge's every-64th refresh is left
+ * out: a reader of a surface written for the 70th time gains nothing from a refresh at the 64th.) */
+enum { MO_GPU_ONLY_AFTER = 4 };
 static void
 mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
 {
@@ -3496,7 +3514,8 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
    pthread_mutex_lock(&d->imports_lock);
    for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
       const bool iosurface_only = b->is_iosurface && !b->cpu_exposed;
-      if (after ? iosurface_only : (iosurface_only && b->length >= (1u << 20) && !b->cpu_dirty))
+      if (after ? iosurface_only && b->gpu_writes >= MO_GPU_ONLY_AFTER
+                : (iosurface_only && b->length >= (1u << 20) && !b->cpu_dirty))
          continue;
       const uint64_t blo = b->bo.gpu, bhi = b->bo.gpu + b->bo.size;
       bool used = false;
@@ -3528,6 +3547,8 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
       }
       if (used && !after && iosurface_only && b->length >= (1u << 20))
          b->cpu_dirty = false;
+      if (used && after && iosurface_only)
+         b->gpu_writes++;
    }
    pthread_mutex_unlock(&d->imports_lock);
 
