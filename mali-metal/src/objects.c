@@ -107,11 +107,16 @@ struct NmbDevice {
    pthread_mutex_t trim_lock;
    pthread_cond_t trim_cond;
    pthread_t trim_thread;
-   bool trim_started, trim_stop, trimmed;
+   bool trim_started, trim_stop;
+   unsigned trim_stage; /* P9: 0 none since the last commit, 1 the idle trim, 2 the deep one */
    unsigned idle_trim_ms;
    uint64_t idle_keep_pass, idle_keep_res; /* P8: what an idle trim keeps of each cache (newest first) */
+   /* P9: and after a longer sit, a second trim to smaller floors (a close after a few seconds' sit made its 50 to 80
+    * textures again when the first trim kept 8 MiB of a 31 MiB resource cache) */
+   unsigned idle_deep_ms;
+   uint64_t deep_keep_pass, deep_keep_res;
    double last_commit;
-   uint64_t trims_idle, trims_pressure, trimmed_bytes;
+   uint64_t trims_idle, trims_pressure, trimmed_bytes, trims_deep;
 #if defined(__APPLE__)
    dispatch_queue_t pressure_q;
    dispatch_source_t pressure;
@@ -704,6 +709,26 @@ mm_objects_idle_keep(NmbDevice *d, uint64_t pass_bytes, uint64_t resource_bytes)
 }
 
 void
+mm_objects_idle_deep(NmbDevice *d, unsigned ms, uint64_t pass_bytes, uint64_t resource_bytes)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   d->idle_deep_ms = ms;
+   d->deep_keep_pass = pass_bytes;
+   d->deep_keep_res = resource_bytes;
+   pthread_cond_broadcast(&d->trim_cond);
+   pthread_mutex_unlock(&d->trim_lock);
+}
+
+uint64_t
+mm_objects_trims_deep(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   const uint64_t n = d->trims_deep;
+   pthread_mutex_unlock(&d->trim_lock);
+   return n;
+}
+
+void
 mm_objects_idle_trim_ms(NmbDevice *d, unsigned ms)
 {
    pthread_mutex_lock(&d->trim_lock);
@@ -733,13 +758,17 @@ mo_trim_thread(void *arg)
    while (!d->trim_stop) {
       const unsigned ms = d->idle_trim_ms;
       const double idle = mo_now() - d->last_commit;
-      if (ms && !d->trimmed && idle * 1000.0 >= ms) {
-         d->trimmed = true;
+      const unsigned deep_ms = d->idle_deep_ms;
+      if (ms && d->trim_stage == 0 && idle * 1000.0 >= ms) {
+         d->trim_stage = 1;
          d->trims_idle++;
          /* P8: the working set of the next wake stays (a close after an app sat still made its 100 to 300 pass and
-          * texture buffers again); memory pressure still gives back all */
-         const bool keep = mm_idle_keep_mutation != 1;
-         const uint64_t kp = keep ? d->idle_keep_pass : 0, kr = keep ? d->idle_keep_res : 0;
+          * texture buffers again); memory pressure still gives back all. P9: the resource cache's floor is the
+          * cache (a close's snapshot and backdrop textures, 31 MiB on the phone); the deep trim takes it down.
+          * mm_idle_keep_mutation 1: nothing kept (P3's); 2: the deep floors at once (P8's). */
+         const bool keep = mm_idle_keep_mutation != 1, deep = mm_idle_keep_mutation == 2;
+         const uint64_t kp = !keep ? 0 : deep ? d->deep_keep_pass : d->idle_keep_pass;
+         const uint64_t kr = !keep ? 0 : deep ? d->deep_keep_res : d->idle_keep_res;
          pthread_mutex_unlock(&d->trim_lock);
          char why[64];
          snprintf(why, sizeof(why), "no commit for %u ms", ms);
@@ -747,8 +776,22 @@ mo_trim_thread(void *arg)
          pthread_mutex_lock(&d->trim_lock);
          continue;
       }
-      /* wake at the deadline, or in a second when trimmed or off (a commit or a new period wakes it at once) */
-      double wait_s = (!ms || d->trimmed) ? 1.0 : (double)ms / 1000.0 - idle;
+      if (ms && deep_ms && d->trim_stage == 1 && idle * 1000.0 >= deep_ms) {
+         d->trim_stage = 2;
+         d->trims_deep++;
+         const uint64_t kp = d->deep_keep_pass, kr = d->deep_keep_res;
+         pthread_mutex_unlock(&d->trim_lock);
+         char why[64];
+         snprintf(why, sizeof(why), "no commit for %u ms, deep", deep_ms);
+         mo_trim_keep(d, why, kp, kr);
+         pthread_mutex_lock(&d->trim_lock);
+         continue;
+      }
+      /* wake at the next deadline, or in a second when none is left or off (a commit or a new period wakes it) */
+      double wait_s = !ms                                       ? 1.0
+                      : d->trim_stage == 0                      ? (double)ms / 1000.0 - idle
+                      : d->trim_stage == 1 && deep_ms           ? (double)deep_ms / 1000.0 - idle
+                                                                : 1.0;
       if (wait_s < 0.001)
          wait_s = 0.001;
       struct timespec ts;
@@ -787,8 +830,8 @@ mo_trim_commit(NmbDevice *d)
 {
    pthread_mutex_lock(&d->trim_lock);
    d->last_commit = mo_now();
-   const bool was_trimmed = d->trimmed;
-   d->trimmed = false;
+   const bool was_trimmed = d->trim_stage != 0;
+   d->trim_stage = 0;
    const bool start = !d->trim_started;
    d->trim_started = true;
    if (start && pthread_create(&d->trim_thread, NULL, mo_trim_thread, d) != 0)
@@ -886,15 +929,27 @@ mmd_device_open(const char *loader, const char *cache)
    pthread_mutex_init(&d->imports_lock, NULL);
    pthread_mutex_init(&d->life_lock, NULL);
    pthread_mutex_init(&d->res_cache.lock, NULL);
-   d->res_cache.limit = 32ull << 20;
+   d->res_cache.limit = MM_RES_CACHE_LIMIT_DEFAULT;
    pthread_mutex_init(&d->trim_lock, NULL);
    pthread_cond_init(&d->trim_cond, NULL);
    {
       const char *e = getenv("MM_IDLE_TRIM_MS");
       d->idle_trim_ms = e ? (unsigned)strtoul(e, NULL, 10) : 3000;
-      /* P8: MM_IDLE_KEEP_KIB=pass,resource (default 16384,8192) */
-      d->idle_keep_pass = 16ull << 20;
-      d->idle_keep_res = 8ull << 20;
+      /* P8: MM_IDLE_KEEP_KIB=pass,resource; P9: MM_IDLE_DEEP_MS and MM_IDLE_DEEP_KEEP_KIB=pass,resource (defaults in
+       * mali_metal.h) */
+      d->idle_keep_pass = MM_IDLE_KEEP_PASS_DEFAULT;
+      d->idle_keep_res = MM_IDLE_KEEP_RES_DEFAULT;
+      d->deep_keep_pass = MM_IDLE_DEEP_KEEP_PASS_DEFAULT;
+      d->deep_keep_res = MM_IDLE_DEEP_KEEP_RES_DEFAULT;
+      const char *dm = getenv("MM_IDLE_DEEP_MS");
+      d->idle_deep_ms = dm ? (unsigned)strtoul(dm, NULL, 10) : MM_IDLE_DEEP_MS_DEFAULT;
+      const char *dk = getenv("MM_IDLE_DEEP_KEEP_KIB");
+      if (dk) {
+         char *end = NULL;
+         d->deep_keep_pass = (uint64_t)strtoull(dk, &end, 10) << 10;
+         if (end && *end == ',')
+            d->deep_keep_res = (uint64_t)strtoull(end + 1, NULL, 10) << 10;
+      }
       const char *k = getenv("MM_IDLE_KEEP_KIB");
       if (k) {
          char *end = NULL;

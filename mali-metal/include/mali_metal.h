@@ -683,9 +683,20 @@ uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
 /* P3: after `ms` without a commit the caches are given back (0: never; default MM_IDLE_TRIM_MS or 3000) */
 void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
 /* P8: what an idle trim keeps of the pass cache and the resource cache, newest first (default MM_IDLE_KEEP_KIB, or
- * 16 MiB and 8 MiB); memory pressure gives back all. mm_idle_keep_mutation 1: an idle trim keeps nothing (P3's). */
+ * MM_IDLE_KEEP_*_DEFAULT); memory pressure gives back all. */
 void mm_objects_idle_keep(struct NmbDevice *, uint64_t pass_bytes, uint64_t resource_bytes);
-extern unsigned mm_idle_keep_mutation;
+extern unsigned mm_idle_keep_mutation; /* 1: an idle trim keeps nothing (P3's); 2: it keeps the deep floors (P8's) */
+/* P9: after `ms` without a commit (0: never), a second trim to these floors (MM_IDLE_DEEP_MS, MM_IDLE_DEEP_KEEP_KIB) */
+void mm_objects_idle_deep(struct NmbDevice *, unsigned ms, uint64_t pass_bytes, uint64_t resource_bytes);
+uint64_t mm_objects_trims_deep(struct NmbDevice *);
+/* the resource cache's size, and the idle trims' floors: the first keeps a close's worth of textures (P9; P8 kept
+ * 8 MiB and a close after a few seconds' sit made 50 to 80 textures again), the deep one what P8's did */
+#define MM_RES_CACHE_LIMIT_DEFAULT (48ull << 20)
+#define MM_IDLE_KEEP_PASS_DEFAULT (16ull << 20)
+#define MM_IDLE_KEEP_RES_DEFAULT (48ull << 20)
+#define MM_IDLE_DEEP_MS_DEFAULT 60000u
+#define MM_IDLE_DEEP_KEEP_PASS_DEFAULT (16ull << 20)
+#define MM_IDLE_DEEP_KEEP_RES_DEFAULT (8ull << 20)
 /* P3: trims so far: on idle, on memory pressure, and their bytes */
 void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
 /* P4: why imported memory went through the processors' caches (bytes so far, by reason), and the largest one buffer's
