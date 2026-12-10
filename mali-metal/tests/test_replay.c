@@ -636,10 +636,13 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
              (unsigned long long)wake_r, (unsigned long long)base_p, (unsigned long long)base_r);
       /* (the churn's own resource creates are reported, not checked: which of its random sizes find a cached buffer
        * depends on when the completion thread gives buffers back -- TSan on an x86 host made 76 against a warm run's
-       * 67, the Mac mini the same as warm; the 8 textures of one size are the check) */
+       * 67, the Mac mini the same as warm; the 8 textures of one size are the check). Pass buffers follow the queue's
+       * depth, which is the completion thread's timing too: TSan on the VPS kept all 60 through the trim and the wake,
+       * 52 deep against the warm run's 49, made 4 (CI run 20261210-193608-5e8ec963). An eighth of the cache allows that
+       * and stays far from the twin's half. */
       if (!twin)
          CHECK(idle1 == idle0 + 1 && pc0.count > 0 && pc1.count == pc0.count && rc1.count == rc0.count &&
-                  tex_made == 0 && base_p == 0 && wake_p == 0,
+                  tex_made == 0 && base_p <= pc0.count / 8 && wake_p <= pc0.count / 8,
                "P8: an idle trim keeps the working set: the wake makes what a warm run does (textures %llu, pass %llu, "
                "resource %llu of %llu)",
                (unsigned long long)tex_made, (unsigned long long)wake_p, (unsigned long long)wake_r,
