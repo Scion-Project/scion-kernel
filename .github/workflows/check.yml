@@ -134,6 +134,8 @@ jobs:
         run: sh tools/metallib-test.sh
       - name: "Metal bundle: mk-bundle27.sh's patches apply to tools/ios27/metal2 in its order, with no rejected hunk and no fuzz"
         run: sh tools/ios27/metal/bundle-patches-test.sh
+      - name: "The bundled frontend logs every pipeline that fails to build, with its reason, under a budget of its own (N11)"
+        run: sh tools/ios27/metal/pipeline-log-test.sh
       - name: "The frontend's per-process switch to the native Metal driver (off by default): /var/local/mtl2-native picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
         run: sh tools/ios27/metal/native-dispatch-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)

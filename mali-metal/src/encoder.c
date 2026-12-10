@@ -978,6 +978,8 @@ mm_special_format(enum pan_special_varying v)
       return (MALI_SNAP_4 << 12) | pan_get_default_swizzle(4);
    case PAN_VARY_FRAGCOORD:
       return (MALI_RGBA32F << 12) | pan_get_default_swizzle(4);
+   case PAN_VARY_PSIZ:
+      return (MALI_R16F << 12) | pan_get_default_swizzle(1);
    default:
       UNREACHABLE("special varying");
    }
@@ -987,12 +989,17 @@ static void
 mm_emit_varying(struct mali_attribute_packed *out, gl_varying_slot loc, enum pipe_format format, unsigned present,
                 unsigned offset, enum pan_special_varying pos_varying)
 {
-   /* panfrost_bi_emit_varying(), without point sprites, point size or front facing (M0's shaders use none). */
+   /* panfrost_bi_emit_varying(), without point sprites or front facing (v6 reads both with LD_VAR_SPECIAL). The
+    * point size (N11), when the vertex function writes it, goes to its own fp16 buffer, the tiler's size array. */
    pan_pack(out, ATTRIBUTE, cfg) {
       cfg.offset_enable = false;
       if (loc == VARYING_SLOT_POS) {
          cfg.buffer_index = mm_varying_index(present, pos_varying);
          cfg.format = mm_special_format(pos_varying);
+         cfg.offset = 0;
+      } else if (loc == VARYING_SLOT_PSIZ && (present & BITFIELD_BIT(PAN_VARY_PSIZ))) {
+         cfg.buffer_index = mm_varying_index(present, PAN_VARY_PSIZ);
+         cfg.format = mm_special_format(PAN_VARY_PSIZ);
          cfg.offset = 0;
       } else if (format == PIPE_FORMAT_NONE) {
          cfg.buffer_index = 0;
@@ -1017,6 +1024,10 @@ mm_link_varyings(struct mm_pipeline *p)
 
    p->general_stride = vs->generic_size_B;
    p->present = BITFIELD_BIT(PAN_VARY_POSITION) | (p->general_stride ? BITFIELD_BIT(PAN_VARY_GENERAL) : 0);
+   /* Gallium's panfrost_bi_varying_present(): a function that writes the point size gets the buffer for it at every
+    * draw (2 bytes a vertex); a point draw hands it to the tiler, the others leave it unread. */
+   if (p->vs.info.vs.writes_point_size)
+      p->present |= BITFIELD_BIT(PAN_VARY_PSIZ);
    p->vs_varying_count = vs->count;
    p->fs_varying_count = fs->count;
 
@@ -1334,6 +1345,22 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       mm_set_error("mali-metal: %u vertex attributes", desc->attribute_count);
       return NULL;
    }
+   /* The vertex descriptor, before any compile: a refusal costs no compile when the caller asks again (N11: Core
+    * Animation asks for a pipeline it failed to get again). A slot the descriptor leaves unset (format 0,
+    * MTLVertexFormatInvalid) or does not reach is not refused: Metal binds no buffer there and the function reads
+    * zeros, so the draw packs a constant-zero record for it (as for an attribute past the descriptor). */
+   unsigned attribute_buffer_count = 0;
+   for (unsigned i = 0; i < desc->attribute_count; i++) {
+      const struct mm_vertex_attribute *a = &desc->attributes[i];
+      if (a->format == 0 /* MTLVertexFormatInvalid */)
+         continue;
+      if (mm_vertex_pipe_format(a->format) == PIPE_FORMAT_NONE || a->buffer >= ARRAY_SIZE(desc->buffer_stride)) {
+         mm_set_error("mali-metal: not supported: vertex attribute %u (format %u, buffer %u)", i, a->format,
+                      a->buffer);
+         return NULL;
+      }
+      attribute_buffer_count = MAX2(attribute_buffer_count, a->buffer + 1);
+   }
    struct mm_pipeline *p = calloc(1, sizeof(*p));
    if (!p) {
       mm_set_error("mali-metal: out of memory");
@@ -1379,23 +1406,9 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       mm_set_error("mali-metal: a pipeline needs a vertex and a fragment function");
       goto fail;
    }
-   if (p->vs.info.attribute_count > desc->attribute_count) {
-      mm_set_error("mali-metal: the vertex function reads attribute %u, the vertex descriptor gives %u",
-                   p->vs.info.attribute_count - 1, desc->attribute_count);
-      goto fail;
-   }
-
-   /* Vertex attributes: formats and offsets now, buffers per draw. */
+   /* Vertex attributes: formats and offsets checked before any compile, buffers per draw. */
    p->attribute_count = desc->attribute_count;
-   for (unsigned i = 0; i < desc->attribute_count; i++) {
-      const struct mm_vertex_attribute *a = &desc->attributes[i];
-      if (mm_vertex_pipe_format(a->format) == PIPE_FORMAT_NONE || a->buffer >= ARRAY_SIZE(p->buffer_stride)) {
-         mm_set_error("mali-metal: not supported: vertex attribute %u (format %u, buffer %u)", i, a->format,
-                      a->buffer);
-         goto fail;
-      }
-      p->attribute_buffer_count = MAX2(p->attribute_buffer_count, a->buffer + 1);
-   }
+   p->attribute_buffer_count = attribute_buffer_count;
    memcpy(p->buffer_stride, desc->buffer_stride, sizeof(p->buffer_stride));
    memcpy(p->attrs, desc->attributes, sizeof(p->attrs));
 
@@ -1730,8 +1743,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       }
    }
    const enum mali_draw_mode mode = mm_draw_mode(d->primitive);
-   if (mode == MALI_DRAW_MODE_NONE || d->primitive == MM_PRIM_POINT) {
-      mm_set_error("mali-metal: not supported: primitive %u (M0: lines and triangles)", d->primitive);
+   if (mode == MALI_DRAW_MODE_NONE) {
+      mm_set_error("mali-metal: not supported: primitive %u", d->primitive);
       return false;
    }
    if (d->vertex_count == 0)
@@ -1860,7 +1873,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       ;
    struct mali_attribute_packed *ar = attrs.cpu;
    for (unsigned i = 0; i < MAX2(nr_attrs, 1); i++) {
-      if (i < p->attribute_count) {
+      if (i < p->attribute_count && p->attrs[i].format != 0) {
          const struct mm_vertex_attribute *a = &p->attrs[i];
          pan_pack(&ar[i], ATTRIBUTE, cfg) {
             cfg.buffer_index = a->buffer;
@@ -1887,6 +1900,14 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       mm_varying_buffer(pass, &vb[mm_varying_index(p->present, PAN_VARY_POSITION)], sizeof(float) * 4, count);
    if (!positions)
       return false;
+   uint64_t psiz = 0;
+   if (p->present & BITFIELD_BIT(PAN_VARY_PSIZ)) {
+      psiz = mm_varying_buffer(pass, &vb[mm_varying_index(p->present, PAN_VARY_PSIZ)], 2, count);
+      if (!psiz)
+         return false;
+   }
+   /* a point's size: the function's point_size (fp16, per vertex), or Metal's default of one pixel */
+   const bool size_array = d->primitive == MM_PRIM_POINT && psiz;
    if (pass->dbg_draws < ARRAY_SIZE(pass->dbg_positions)) {
       pass->dbg_positions[pass->dbg_draws] = positions;
       pass->dbg_counts[pass->dbg_draws++] = count;
@@ -2139,9 +2160,14 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       }
       cfg.job_task_split = 6;
       cfg.secondary_shader = false;
+      if (size_array)
+         cfg.point_size_array_format = MALI_POINT_SIZE_ARRAY_FORMAT_FP16;
    }
    pan_section_pack(tiler.cpu, TILER_JOB, PRIMITIVE_SIZE, cfg) {
-      cfg.fixed_sized = 1.0f; /* line width: Metal draws lines one pixel wide */
+      if (size_array)
+         cfg.size_array = psiz;
+      else
+         cfg.fixed_sized = 1.0f; /* Metal draws lines one pixel wide, and points one pixel without point_size */
    }
    pan_section_pack(tiler.cpu, TILER_JOB, TILER, cfg) {
       cfg.address = pass->tiler_ctx_desc.gpu;

@@ -797,11 +797,12 @@ test_textured_draw(void)
          mm_pass_destroy(p3);
    }
 
-   /* Refusals the encoder owes the fallback: points, unbound vertex buffers, a missing texture. */
+   /* Refusals the encoder owes the fallback: a primitive type past Metal's, unbound vertex buffers, a missing
+    * texture (points draw since N11: test_n10's test_points). */
    struct mm_pass *p2 = mm_pass_begin(x.dev, &pd);
    struct mm_draw bad = d;
-   bad.primitive = MM_PRIM_POINT;
-   CHECK(!mm_pass_draw(p2, &bad), "points refused");
+   bad.primitive = 7;
+   CHECK(!mm_pass_draw(p2, &bad), "primitive 7 refused");
    bad = d;
    bad.vertex_buffers[0] = 0;
    CHECK(!mm_pass_draw(p2, &bad), "an unbound vertex buffer refused");
