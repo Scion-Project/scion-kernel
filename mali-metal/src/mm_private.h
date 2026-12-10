@@ -141,6 +141,10 @@ struct mm_shader {
    /* P5: bytes the function can read of constant buffer n (air.buffer_size), 0: not known. A copy of a constant
     * buffer (setBytes:, an offset off 16 bytes) is cut to it (mm_ubo_copy). */
    uint32_t ubo_read[MM_MAX_BUFFERS];
+   /* P8 (vertex functions): device buffer n, for bit n of dev_known, is reached at offsets dev_k x vertex_id + c,
+    * dev_k in [dev_kmin, dev_kmax], c from dev_cmin to dev_end (the furthest byte); the rest is synced whole */
+   uint32_t dev_known;
+   uint32_t dev_kmin[MM_MAX_BUFFERS], dev_kmax[MM_MAX_BUFFERS], dev_cmin[MM_MAX_BUFFERS], dev_end[MM_MAX_BUFFERS];
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 

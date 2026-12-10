@@ -33,6 +33,7 @@
 #include "lib/pan_shader.h"
 #include "nir_air.h"
 #include "util/half_float.h"
+#include "util/hash_table.h"
 #include "util/mesa-blake3.h"
 #include "util/ralloc.h"
 #include "util/u_dynarray.h"
@@ -183,6 +184,187 @@ mm_ubo_ext_find(const struct util_dynarray *binary, uint32_t code_size, struct m
       return false;
    memcpy(ext, (const uint8_t *)binary->data + code_size - sizeof(*ext), sizeof(*ext));
    return !memcmp(ext->magic, mm_ubo_ext_magic, sizeof(ext->magic)) && !(ext->known >> MM_MAX_BUFFERS);
+}
+
+/* P8: what a vertex function reaches of each `device` buffer, a vertex at a time. Phone 2's P7 "sync why" (10 Dec):
+ * one 4379 KiB plain buffer -- Core Animation's no-copy vertex/index/uniform memory -- still cleaned whole before every
+ * submit, idle or not, though no binding was unbounded any more: QuartzCore's fixed_vert_lph_spc reads its vertices
+ * out of a `device` buffer by [[vertex_id]] (N5), and a device binding was synced whole, from its offset to the
+ * buffer's end. Every access whose offset is k x vertex_id + c (c known, or bounded) bounds its buffer to
+ * [kmin x first + cmin, kmax x last + end) for the vertices a draw shades; one at any other offset leaves the buffer
+ * unknown and synced whole, as before. Kept beside the binary like mm_ubo_ext (before it: a build that knows only the
+ * UBO extents finds them where it looks, and uploads these as code it never reaches). */
+struct mm_dev_ext {
+   uint32_t kmin[MM_MAX_BUFFERS], kmax[MM_MAX_BUFFERS]; /* bytes per vertex id of the accesses' offsets */
+   uint32_t cmin[MM_MAX_BUFFERS], end[MM_MAX_BUFFERS];  /* the least constant part, the furthest byte past k x vid */
+   uint32_t known;                                      /* bit n: buffer n bounded so */
+   char magic[8];
+};
+static const char mm_dev_ext_magic[8] = {'m', 'm', 'd', 'e', 'v', 'e', 'x', '1'};
+
+/* s = k x vertex_id + [cmin, cmax], each below 2^30 (an offset is 32 bits: no wrap at any vertex a draw can name) */
+static bool
+mm_dev_linear(nir_shader *nir, struct hash_table *ht, nir_scalar s, unsigned depth, uint64_t *k, uint64_t *cmin,
+              uint64_t *cmax)
+{
+   const uint64_t cap = 1ull << 30;
+   if (depth > 24)
+      return false;
+   if (nir_scalar_is_const(s)) {
+      const uint64_t v = nir_scalar_as_uint(s);
+      if (v >= cap)
+         return false;
+      *k = 0, *cmin = *cmax = v;
+      return true;
+   }
+   if (nir_scalar_is_intrinsic(s) && nir_scalar_intrinsic_op(s) == nir_intrinsic_load_vertex_id) {
+      *k = 1, *cmin = *cmax = 0;
+      return true;
+   }
+   if (nir_scalar_is_alu(s)) {
+      const nir_op op = nir_scalar_alu_op(s);
+      uint64_t k0, l0, h0, k1, l1, h1;
+      switch (op) {
+      case nir_op_mov:
+      case nir_op_u2u32:
+      case nir_op_u2u64:
+      case nir_op_i2i32:
+      case nir_op_i2i64:
+         return mm_dev_linear(nir, ht, nir_scalar_chase_alu_src(s, 0), depth + 1, k, cmin, cmax);
+      case nir_op_iadd:
+         if (!mm_dev_linear(nir, ht, nir_scalar_chase_alu_src(s, 0), depth + 1, &k0, &l0, &h0) ||
+             !mm_dev_linear(nir, ht, nir_scalar_chase_alu_src(s, 1), depth + 1, &k1, &l1, &h1) ||
+             k0 + k1 >= cap || h0 + h1 >= cap)
+            return false;
+         *k = k0 + k1, *cmin = l0 + l1, *cmax = h0 + h1;
+         return true;
+      case nir_op_imul:
+      case nir_op_ishl:
+         if (!mm_dev_linear(nir, ht, nir_scalar_chase_alu_src(s, 0), depth + 1, &k0, &l0, &h0) ||
+             !mm_dev_linear(nir, ht, nir_scalar_chase_alu_src(s, 1), depth + 1, &k1, &l1, &h1))
+            break;
+         if (op == nir_op_ishl) {
+            if (k1 || l1 != h1 || l1 >= 30)
+               break;
+            k1 = 0, l1 = h1 = 1ull << l1;
+         } else if (k0 == 0 && l0 == h0) { /* the constant first: swap */
+            uint64_t t;
+            t = k0, k0 = k1, k1 = t;
+            t = l0, l0 = l1, l1 = t;
+            t = h0, h0 = h1, h1 = t;
+         }
+         if (k1 || l1 != h1 || (l1 && (k0 >= cap / l1 || h0 >= cap / l1)))
+            break;
+         *k = k0 * l1, *cmin = l0 * l1, *cmax = h0 * l1;
+         return true;
+      default:
+         break;
+      }
+   }
+   /* anything else: a term of its own, bounded by NIR's range analysis or not at all */
+   if (s.def->bit_size > 32)
+      return false;
+   const uint32_t ub = nir_unsigned_upper_bound(nir, ht, s);
+   if (ub >= cap)
+      return false;
+   *k = 0, *cmin = 0, *cmax = ub;
+   return true;
+}
+
+static void
+mm_nir_dev_extents(nir_shader *nir, struct mm_dev_ext *ext)
+{
+   uint32_t dynamic = 0, seen = 0;
+   memset(ext, 0, sizeof(*ext));
+   memcpy(ext->magic, mm_dev_ext_magic, sizeof(ext->magic));
+   struct hash_table *ht = _mesa_pointer_hash_table_create(NULL);
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+            nir_src *index, *offset;
+            unsigned bytes;
+            switch (intr->intrinsic) {
+            case nir_intrinsic_load_ssbo:
+               index = &intr->src[0], offset = &intr->src[1];
+               bytes = intr->def.num_components * DIV_ROUND_UP(intr->def.bit_size, 8);
+               break;
+            case nir_intrinsic_store_ssbo:
+               index = &intr->src[1], offset = &intr->src[2];
+               bytes = nir_src_num_components(intr->src[0]) * DIV_ROUND_UP(nir_src_bit_size(intr->src[0]), 8);
+               break;
+            case nir_intrinsic_ssbo_atomic:
+            case nir_intrinsic_ssbo_atomic_swap:
+               index = &intr->src[0], offset = &intr->src[1];
+               bytes = DIV_ROUND_UP(intr->def.bit_size, 8);
+               break;
+            case nir_intrinsic_get_ssbo_size:
+               continue; /* reads no memory */
+            default:
+               if (strstr(nir_intrinsic_infos[intr->intrinsic].name, "ssbo"))
+                  dynamic = ~0u; /* an SSBO access of a kind not read here: nothing bounded */
+               continue;
+            }
+            if (!nir_src_is_const(*index) || nir_src_as_uint(*index) >= MM_MAX_BUFFERS) {
+               dynamic = ~0u;
+               continue;
+            }
+            const unsigned i = nir_src_as_uint(*index);
+            uint64_t k, lo, hi;
+            if (nir_src_num_components(*offset) != 1 ||
+                !mm_dev_linear(nir, ht, nir_get_scalar(offset->ssa, 0), 0, &k, &lo, &hi)) {
+               dynamic |= 1u << i;
+               continue;
+            }
+            const uint32_t end = (uint32_t)(hi + bytes);
+            if (!(seen & (1u << i))) {
+               ext->kmin[i] = ext->kmax[i] = (uint32_t)k;
+               ext->cmin[i] = (uint32_t)lo;
+               ext->end[i] = end;
+               seen |= 1u << i;
+            } else {
+               ext->kmin[i] = MIN2(ext->kmin[i], (uint32_t)k);
+               ext->kmax[i] = MAX2(ext->kmax[i], (uint32_t)k);
+               ext->cmin[i] = MIN2(ext->cmin[i], (uint32_t)lo);
+               ext->end[i] = MAX2(ext->end[i], end);
+            }
+         }
+      }
+   }
+   _mesa_hash_table_destroy(ht, NULL);
+   ext->known = BITFIELD_MASK(MM_MAX_BUFFERS) & ~dynamic;
+}
+
+/* P8: the device extents at the end of a cached binary's code, if it has them */
+static bool
+mm_dev_ext_find(const struct util_dynarray *binary, uint32_t code_size, struct mm_dev_ext *ext)
+{
+   if (code_size < sizeof(*ext) + 4 || code_size > binary->size)
+      return false;
+   memcpy(ext, (const uint8_t *)binary->data + code_size - sizeof(*ext), sizeof(*ext));
+   return !memcmp(ext->magic, mm_dev_ext_magic, sizeof(ext->magic)) && !(ext->known >> MM_MAX_BUFFERS);
+}
+
+/* The code's size in a cached binary (past it: the extents, the constant data, the trailer), each extent found */
+static uint32_t
+mm_entry_code(const struct util_dynarray *binary, struct mm_ubo_ext *ubo, bool *has_ubo, struct mm_dev_ext *dev,
+              bool *has_dev)
+{
+   uint32_t csize = 0;
+   *has_ubo = *has_dev = false;
+   if (binary->size < 20)
+      return 0;
+   memcpy(&csize, (const uint8_t *)binary->data + binary->size - 8, 4);
+   if (csize > binary->size - 20)
+      return 0;
+   uint32_t code = binary->size - 20 - csize;
+   if ((*has_ubo = mm_ubo_ext_find(binary, code, ubo)))
+      code -= sizeof(*ubo);
+   if ((*has_dev = mm_dev_ext_find(binary, code, dev)))
+      code -= sizeof(*dev);
+   return code;
 }
 
 /* ---- samplers -------------------------------------------------------------------------------------------- */
@@ -933,14 +1115,20 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    memset(&layout, 0, sizeof(layout));
 
    bool hit = mm_cache_load(dev, key, &out->info, &layout, &binary);
-   if (hit && !mm_cache_only && mm_ubo_mutation != 2 && mm_ubo_ext_wanted(fn, out->info.ubo_mask)) {
+   if (hit && !mm_cache_only) {
       /* P7: an entry from before the extents (P6 and earlier) of a function that reads a constant buffer through a
-       * pointer: compiled again, once, and stored with them, or every draw of it copies 64 KiB a buffer */
-      uint32_t csize = 0;
-      struct mm_ubo_ext ext;
+       * pointer: compiled again, once, and stored with them, or every draw of it copies 64 KiB a buffer. P8: the same
+       * for a vertex function's device buffers (from before P8), or every draw of it syncs the rest of the buffer. */
+      struct mm_ubo_ext uext;
+      struct mm_dev_ext dext;
+      bool has_ubo, has_dev;
+      const uint32_t code = mm_entry_code(&binary, &uext, &has_ubo, &dext, &has_dev);
+      uint32_t buffers = 0;
       if (binary.size >= 20)
-         memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
-      if (binary.size < 20 || csize > binary.size - 20 || !mm_ubo_ext_find(&binary, binary.size - 20 - csize, &ext)) {
+         memcpy(&buffers, (const uint8_t *)binary.data + binary.size - 16, 4);
+      const bool want_ubo = mm_ubo_mutation != 2 && mm_ubo_ext_wanted(fn, out->info.ubo_mask);
+      const bool want_dev = mm_dev_mutation != 2 && stage == MESA_SHADER_VERTEX && buffers;
+      if (!code || (want_ubo && !has_ubo) || (want_dev && !has_dev)) {
          util_dynarray_clear(&binary);
          memset(&out->info, 0, sizeof(out->info));
          memset(&layout, 0, sizeof(layout));
@@ -1012,6 +1200,10 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       /* `device` buffers (N5's fixed_vert_lph_spc reads one per vertex): global memory at an address the driver's
        * table gives, one more uniform buffer past the constant data's, as a kernel's (lower_kernel_table). */
       struct mm_kernel_lower kl = {.table = -1};
+      struct mm_dev_ext dext;
+      const bool with_dev = mm_dev_mutation != 2 && stage == MESA_SHADER_VERTEX && nir->info.num_ssbos;
+      if (with_dev)
+         mm_nir_dev_extents(nir, &dext); /* P8: out of the accesses as the translator made them */
       if (nir->info.num_ssbos) {
          kl.table = (int)nir->info.num_ubos;
          NIR_PASS(_, nir, nir_lower_ssbo, NULL);
@@ -1087,6 +1279,9 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       /* The binary's trailer, cached with it: the constant data, its size and its uniform buffer (-1: none). */
       const uint32_t csize = const_ubo >= 0 ? info.constant_data_size : 0;
       const int32_t cubo = csize ? const_ubo : -1;
+      /* P8: the device extents, past the code, before the UBO extents (where P7's build looks for those) */
+      if (with_dev && kl.buffers)
+         util_dynarray_append_array(&binary, uint8_t, &dext, sizeof(dext));
       /* P7: the extents, past the code (a build before them uploads them as code it never reaches) */
       if (with_ext)
          util_dynarray_append_array(&binary, uint8_t, &ext, sizeof(ext));
@@ -1129,15 +1324,24 @@ compiled:
    out->device_buffers = buffers;
    out->texture_sizes = tex_sizes;
    mm_air_constant_sizes(fn, out->ubo_read);
-   uint32_t code_size = binary.size - 20 - csize;
    struct mm_ubo_ext ext;
-   if (mm_ubo_ext_find(&binary, code_size, &ext)) {
-      code_size -= sizeof(ext);
+   struct mm_dev_ext dext;
+   bool has_ubo, has_dev;
+   uint32_t code_size = mm_entry_code(&binary, &ext, &has_ubo, &dext, &has_dev);
+   if (has_ubo) {
       /* P7: a constant buffer with no air.buffer_size is cut to what the loads reach (16 bytes at least) */
       if (mm_ubo_mutation != 2) {
          u_foreach_bit(i, mm_ubo_ext_wanted(fn, out->info.ubo_mask) & ext.known)
             out->ubo_read[i] = MAX2(ext.read[i], 16u);
       }
+   }
+   if (has_dev && stage == MESA_SHADER_VERTEX && mm_dev_mutation != 2) {
+      /* P8: a vertex function's device buffers, bounded by the vertices a draw shades (mm_pass_draw) */
+      out->dev_known = dext.known & buffers;
+      memcpy(out->dev_kmin, dext.kmin, sizeof(dext.kmin));
+      memcpy(out->dev_kmax, dext.kmax, sizeof(dext.kmax));
+      memcpy(out->dev_cmin, dext.cmin, sizeof(dext.cmin));
+      memcpy(out->dev_end, dext.end, sizeof(dext.end));
    }
    out->const_ubo = csize ? cubo : -1;
    out->const_size = csize;
