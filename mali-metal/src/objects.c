@@ -1020,13 +1020,14 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    pthread_mutex_unlock(&d->stats_lock);
    const double ndraws = es.draws > ep.draws ? (double)(es.draws - ep.draws) : 0.0;
    mm_log("mali-metal: encode (per frame): passes %.1f, draws %.1f, pass memory %.1f KiB (%.0f B/draw); constant copies "
-          "%.1f (%.2f KiB, %.2f KiB out of buffers, %.1f unbounded); indices read %.2f KiB",
+          "%.1f (%.2f KiB, %.2f KiB out of buffers, %.1f unbounded); indices read %.2f KiB; pass memory zeroed %.1f KiB",
           (double)(es.passes - ep.passes) / f, ndraws / f, (double)(es.pass_bytes - ep.pass_bytes) / 1024.0 / f,
           ndraws > 0 ? (double)(es.pass_bytes - ep.pass_bytes) / ndraws : 0.0, (double)(es.ubo_copies - ep.ubo_copies) / f,
           (double)(es.ubo_copy_bytes - ep.ubo_copy_bytes) / 1024.0 / f,
           (double)(es.buffer_read_bytes - ep.buffer_read_bytes) / 1024.0 / f,
           (double)(es.ubo_unbounded - ep.ubo_unbounded) / f,
-          (double)(es.index_read_bytes - ep.index_read_bytes) / 1024.0 / f);
+          (double)(es.index_read_bytes - ep.index_read_bytes) / 1024.0 / f,
+          (double)(es.pass_zeroed - ep.pass_zeroed) / 1024.0 / f);
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
    size_t at = 0;

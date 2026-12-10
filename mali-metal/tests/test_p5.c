@@ -281,6 +281,8 @@ p5_now_us(void)
    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 
+static unsigned p5_ndraws = P5_DRAWS; /* a flick pass's draws */
+
 struct p5_ctx {
    NmbDevice *dev;
    NmbRenderPipeline *rp;
@@ -308,7 +310,7 @@ p5_flick_pass(const struct p5_ctx *c, bool watch, struct p5_frame *out)
    const double vp[6] = {0, 0, 256, 256, 0, 1};
    bool ok = e && mmd_render_set_viewport(e, vp);
    p5w.thread = pthread_self();
-   for (unsigned i = 0; ok && i < P5_DRAWS; i++) {
+   for (unsigned i = 0; ok && i < p5_ndraws; i++) {
       /* 56-byte blocks from 1164: every vertex block at 12 or 4 mod 16 and every fragment block (+8) at 4 or 12, never on a
        * 16-byte boundary, as Core Animation's are not */
       const uint64_t block = 1164 + 56ull * i;
@@ -391,9 +393,9 @@ static void
 p5_report(const char *what, const struct p5_frame *fr, bool watched)
 {
    const double n = fr->draws ? fr->draws : 1;
-   printf("mali-metal: P5 flick pass (%s): %u draws, %.0f B/draw to pass memory, constant copies %.1f/draw "
-          "(%.0f B/draw, %.0f B/draw out of buffers, %llu unbounded), indices read %.0f B/draw; %.1f us/draw",
-          what, fr->draws, fr->st.pass_bytes / n, fr->st.ubo_copies / n, fr->st.ubo_copy_bytes / n,
+   printf("mali-metal: P5 flick pass (%s): %u draws, %.0f B/draw to pass memory (%.0f B/draw zeroed), constant copies "
+          "%.1f/draw (%.0f B/draw, %.0f B/draw out of buffers, %llu unbounded), indices read %.0f B/draw; %.1f us/draw",
+          what, fr->draws, fr->st.pass_bytes / n, fr->st.pass_zeroed / n, fr->st.ubo_copies / n, fr->st.ubo_copy_bytes / n,
           fr->st.buffer_read_bytes / n, (unsigned long long)fr->st.ubo_unbounded, fr->st.index_read_bytes / n,
           fr->draw_us / n);
    if (watched)
@@ -621,6 +623,29 @@ mm_test_p5(void)
          (unsigned long long)fixed.st.ubo_unbounded);
    CHECK(fixed.st.pass_bytes / n <= 2048, "P5: a draw writes at most 2 KiB of pass memory (%.0f B)",
          fixed.st.pass_bytes / n);
+   /* P6: the pass's buffer came from the cache (the warm pass's): zeroed as far as it was handed out, not whole */
+   /* (handed out plus the records' alignment and 128 bytes a buffer: well under a whole 64 KiB buffer a pass) */
+   CHECK(fixed.st.pass_zeroed <= fixed.st.pass_bytes * 5 / 4 + 4096, "P6: pass memory zeroed only as handed out (%llu bytes "
+         "zeroed, %llu handed out)", (unsigned long long)fixed.st.pass_zeroed, (unsigned long long)fixed.st.pass_bytes);
+
+   /* P6: a small pass (4 draws, as most of Core Animation's are) from a recycled 64 KiB buffer: zeroed as far as it
+    * is handed out; its twin (mm_zero_mutation) zeroes the whole buffer, as before */
+   {
+      struct p5_frame small, small_twin;
+      p5_ndraws = 4;
+      p5_flick_pass(&c, false, &small);
+      p5_report("small pass", &small, false);
+      mm_zero_mutation = 1;
+      p5_flick_pass(&c, false, &small_twin);
+      mm_zero_mutation = 0;
+      p5_report("small pass, twin: buffer zeroed whole", &small_twin, false);
+      p5_ndraws = P5_DRAWS;
+      CHECK(small.draws == 4 && small.st.pass_zeroed <= small.st.pass_bytes * 5 / 4 + 4096,
+            "P6: a 4-draw pass zeroes what it uses (%llu bytes zeroed, %llu handed out)",
+            (unsigned long long)small.st.pass_zeroed, (unsigned long long)small.st.pass_bytes);
+      CHECK(small_twin.st.pass_zeroed >= 64 * 1024, "P6 twin: the whole buffer zeroed (%llu bytes)",
+            (unsigned long long)small_twin.st.pass_zeroed);
+   }
 
 #if !P5_TSAN
    struct sigaction sa = {0}, old_segv, old_bus;

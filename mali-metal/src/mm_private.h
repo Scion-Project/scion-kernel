@@ -54,6 +54,9 @@ struct mm_pool {
    pthread_mutex_t lock; /* held by mm_pool_alloc when locked */
    uint64_t used; /* in bos[nr_bos - 1] */
    uint64_t total;
+   /* P6: bos[nr_bos - 1] reads zero below this (a buffer from the cache is zeroed as it is handed out, not whole) */
+   uint64_t zeroed_to;
+   uint64_t zeroed; /* bytes zeroed, every buffer's */
 };
 
 void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);

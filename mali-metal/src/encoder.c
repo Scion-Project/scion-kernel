@@ -740,6 +740,21 @@ mm_pool_finish(struct mm_pool *pool)
    pool->locked = false;
 }
 
+unsigned mm_zero_mutation;
+
+/* P6: the bytes up to `end` of the pool's current buffer read zero, and the 128 after it (a record the GPU prefetches
+ * past), each byte zeroed once a use of the buffer. */
+static void
+mm_pool_zero_to(struct mm_pool *pool, const struct mm_bo *bo, uint64_t end)
+{
+   end = MIN2(end + 128, bo->size);
+   if (pool->zeroed_to >= end)
+      return;
+   memset((char *)bo->cpu + pool->zeroed_to, 0, end - pool->zeroed_to);
+   pool->zeroed += end - pool->zeroed_to;
+   pool->zeroed_to = end;
+}
+
 static struct pan_ptr
 mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
 {
@@ -753,6 +768,7 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
       if (at + sz <= bo->size) {
          pool->used = at + sz;
          pool->total += sz;
+         mm_pool_zero_to(pool, bo, pool->used);
          return (struct pan_ptr){.cpu = (char *)bo->cpu + at, .gpu = bo->gpu + at};
       }
    }
@@ -771,9 +787,16 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
    uint64_t size = MAX2(pool->base.slab_size, ALIGN_POT(sz + alignment, 4096));
    struct mm_bo *bo = &pool->bos[pool->nr_bos];
    if (pool->cache && mm_bo_cache_take(pool->cache, size, pool->exec, bo)) {
-      /* a finished pass's buffer: no kernel call; zeroed, as a new one is (some records are packed in part) */
-      memset(bo->cpu, 0, bo->size);
+      /* a finished pass's buffer: no kernel call; zeroed, as a new one is (some records are packed in part), but only
+       * as far as it is handed out (mm_pool_zero_to): P5's flick passes use a few KiB of a 64 KiB buffer, and the
+       * whole-buffer memset was the render thread's bzero */
+      pool->zeroed_to = mm_zero_mutation ? bo->size : 0;
+      if (mm_zero_mutation) {
+         memset(bo->cpu, 0, bo->size);
+         pool->zeroed += bo->size;
+      }
    } else {
+      pool->zeroed_to = UINT64_MAX; /* the kernel's new buffer reads zero */
       if (!pool->gpu->ops->bo_new(pool->gpu->impl, size, pool->exec, pool->name, bo))
          return none;
       if (pool->cache) {
@@ -787,6 +810,7 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
    /* GPU buffers are at least 64 KB aligned: the alignment holds at offset 0. */
    pool->used = sz;
    pool->total += sz;
+   mm_pool_zero_to(pool, bo, pool->used);
    return (struct pan_ptr){.cpu = bo->cpu, .gpu = bo->gpu};
 }
 
@@ -3693,6 +3717,7 @@ mm_pass_draw_stats(const struct mm_pass *pass, struct mm_draw_stats *out)
    out->passes = 1;
    out->draws = pass->compute ? pass->dispatches : pass->draws;
    out->pass_bytes = pass->pool.total;
+   out->pass_zeroed = pass->pool.zeroed;
 }
 
 void
