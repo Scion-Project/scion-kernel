@@ -472,6 +472,16 @@ extern unsigned mm_zero_mutation;
 /* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
  * 2: in cached memory but neither cleaned after a load nor invalidated after a pass that writes it. */
 extern unsigned mm_shadow_mutation;
+/* Test only: P7's GPU blits twin -- 1: every blit stays on the CPU (copies and mipmaps included), as before P7. */
+extern unsigned mm_gpu_blit_mutation;
+/* P7: the CPU work between passes since the process started: blits run on the CPU, blits made passes and the passes
+ * they took, command buffers run synced */
+struct mm_cpu_stats {
+   uint64_t cpu_blits, gpu_blits, gpu_passes, synced;
+};
+void mm_objects_cpu_stats(struct mm_cpu_stats *out);
+/* Tests: a texture's GPU address (its memory's first byte; a view's, its texture's level 0) */
+uint64_t mm_objects_texture_base(const struct NmbTexture *);
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
