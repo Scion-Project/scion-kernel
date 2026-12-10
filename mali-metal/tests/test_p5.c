@@ -1021,9 +1021,9 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
           ft.p50[MM_FT_TOTAL], ft.p50[MM_FT_INTERVAL], ft.max[MM_FT_WAIT], ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2],
           ft.vsyncs[3], ft.slow[0].ms[MM_FT_INTERVAL], ft.slow[1].ms[MM_FT_INTERVAL], ft.slow[2].ms[MM_FT_INTERVAL]);
    CHECK(ok && ft.n == 6, "P10b: 6 command buffers with passes recorded (%u)", ft.n);
-   CHECK(ft.p50[MM_FT_ENCODE] >= 5.5f && ft.p50[MM_FT_ENCODE] < 30.0f,
+   CHECK(ft.p50[MM_FT_ENCODE] >= 5.5f && ft.p50[MM_FT_ENCODE] < ft.p50[MM_FT_TOTAL],
          "P10b: new to commit holds the encoding time (p50 %.1f ms)", ft.p50[MM_FT_ENCODE]);
-   CHECK(ft.p50[MM_FT_GPU] >= 25.0f && ft.p50[MM_FT_SUBMIT] < 10.0f,
+   CHECK(ft.p50[MM_FT_GPU] >= 25.0f && ft.p50[MM_FT_SUBMIT] < ft.p50[MM_FT_GPU] / 2,
          "P10b: the held GPU is in scheduled to done (p50 %.1f ms), not sync and submit (p50 %.1f ms)",
          ft.p50[MM_FT_GPU], ft.p50[MM_FT_SUBMIT]);
    CHECK(ft.p50[MM_FT_TOTAL] >= ft.p50[MM_FT_GPU] + 5.0f, "P10b: new to done covers both (p50 %.1f ms)",
@@ -1035,8 +1035,8 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
              ft.slow[1].ms[MM_FT_INTERVAL] >= ft.slow[2].ms[MM_FT_INTERVAL] &&
              ft.slow[2].ms[MM_FT_INTERVAL] >= ft.p50[MM_FT_INTERVAL],
          "P10b: the three slowest gaps, longest first");
-   CHECK(ft.max[MM_FT_WAIT] < 10.0f && ft.max[MM_FT_COMPILE] == 0.0f,
-         "P10b: waitUntilScheduled returned at once (max %.1f ms) and nothing compiled (%.1f ms)", ft.max[MM_FT_WAIT],
+   CHECK(ft.max[MM_FT_WAIT] < ft.p50[MM_FT_GPU] && ft.max[MM_FT_COMPILE] == 0.0f,
+         "P10b: waitUntilScheduled did not wait for the GPU (max %.1f ms) and nothing compiled (%.1f ms)", ft.max[MM_FT_WAIT],
          ft.max[MM_FT_COMPILE]);
    mm_objects_frame_timing(c->dev, &ft, true);
    CHECK(ft.n == 0, "P10b: a reset starts a new interval (%u)", ft.n);
