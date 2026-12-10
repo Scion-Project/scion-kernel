@@ -447,6 +447,22 @@ struct mm_pass_stats {
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* P5: what encoding draws and dispatches cost the CPU, by the bytes it moves: a pass's (mm_pass_draw_stats) and the
+ * device's since it opened, every ended pass's added (mm_device_draw_stats; the perf line's "encode" line). */
+struct mm_draw_stats {
+   uint64_t passes, draws;
+   uint64_t pass_bytes;        /* descriptors and copies written to pass memory */
+   uint64_t ubo_copies;        /* constant buffers copied into the pass (setBytes:, offsets off 16 bytes) */
+   uint64_t ubo_copy_bytes;    /* their bytes */
+   uint64_t buffer_read_bytes; /* of those, read out of a GPU buffer's mapping (write-combined on the phone) */
+   uint64_t ubo_unbounded;     /* copies of a buffer with no air.buffer_size: the rest of the buffer, up to 64 KiB */
+   uint64_t index_read_bytes;  /* indices read on the CPU for an indexed draw's vertex range */
+};
+void mm_pass_draw_stats(const struct mm_pass *, struct mm_draw_stats *);
+void mm_device_draw_stats(struct mm_device *, struct mm_draw_stats *);
+/* Test only: the mutation twin of P5's bounded constant copies (every constant buffer's air.buffer_size forgotten:
+ * the copy is the rest of the buffer again); 0 in every build that ships */
+extern unsigned mm_ubo_mutation;
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
@@ -577,6 +593,8 @@ unsigned mm_objects_texture_xr_ranges(struct NmbTexture *, struct mm_range out[2
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+/* P5: the device's mm_draw_stats (every ended pass's) */
+void mm_objects_draw_stats(struct NmbDevice *, struct mm_draw_stats *);
 void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
 /* N13: recycled texture memory zeroed before a first use that reads it (textures, bytes), and textures whose first use
  * wrote all of it (a whole-target clear or store, a full replace), nothing zeroed */

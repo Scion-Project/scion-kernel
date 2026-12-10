@@ -2291,6 +2291,36 @@ mm_varying_buffer(struct mm_pass *pass, struct mali_attribute_buffer_packed *slo
    return t.gpu;
 }
 
+/* P5: a constant buffer the GPU cannot read in place (setBytes:, or bound at an offset off 16 bytes: a UNIFORM_BUFFER
+ * record's address is in 16-byte units), copied into the pass. Only what the function can read of it is copied
+ * (`bound`: its air.buffer_size, mm_shader.ubo_read), not the rest of the buffer: N12.1's render thread spent 76 % of
+ * its samples in this memcpy (spindump, 10 Dec), up to 64 KiB a draw read out of the buffer's own memory -- Core
+ * Animation binds a 48-byte block deep in a megabyte of uniforms. An unknown bound (a pointer the function indexes)
+ * keeps the old copy, counted (mm_draw_stats.ubo_unbounded). The copy is written once, front to back, and the pass's
+ * memory is never read. *size: in, what is bound (at most 64 KiB); out, what the record covers. 0: out of memory. */
+static uint64_t
+mm_ubo_copy(struct mm_pass *pass, const struct mm_buffer_binding *b, uint32_t bound, uint32_t *size)
+{
+   uint32_t n = *size;
+   if (bound && bound < n)
+      n = bound;
+   else if (!bound && b->gpu)
+      pass->stats.ubo_unbounded++;
+   const uint32_t aligned = ALIGN_POT(MAX2(n, 1u), 16);
+   struct pan_ptr c = pan_pool_alloc_aligned(&pass->pool.base, aligned, 16);
+   if (!c.cpu)
+      return 0;
+   memcpy(c.cpu, b->cpu, n);
+   if (aligned > n)
+      memset((uint8_t *)c.cpu + n, 0, aligned - n);
+   pass->stats.ubo_copies++;
+   pass->stats.ubo_copy_bytes += n;
+   if (b->gpu)
+      pass->stats.buffer_read_bytes += n; /* out of a GPU buffer's mapping (write-combined on the phone) */
+   *size = n;
+   return c.gpu;
+}
+
 /* An experiment's draw left out (mm_sw), counted and said once a pipeline-and-reason. */
 static bool
 mm_switch_skips(struct mm_pass *pass, const struct mm_pipeline *p, const struct mm_draw *d)
@@ -2412,6 +2442,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          mm_set_error("mali-metal: not supported: indices the CPU cannot read (a private index buffer)");
          return false;
       }
+      pass->stats.index_read_bytes += (uint64_t)d->vertex_count * d->index_size;
       const bool strip = d->primitive == MM_PRIM_LINE_STRIP || d->primitive == MM_PRIM_TRIANGLE_STRIP;
       const uint32_t restart = d->index_size == 2 ? UINT16_MAX : UINT32_MAX;
       uint32_t lo = UINT32_MAX, hi = 0;
@@ -2705,21 +2736,15 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
                          stage ? "fragment" : "vertex", i);
             return false;
          }
-         const uint32_t size = MIN2(b->size, 16u << 12); /* the descriptor's 4096 16-byte entries */
+         uint32_t size = MIN2(b->size, 16u << 12); /* the descriptor's 4096 16-byte entries */
          uint64_t addr = b->gpu;
          if (!addr || (addr & 15)) {
             if (!b->cpu) {
                mm_set_error("mali-metal: not supported: constant buffer %u at an address off 16 bytes, not mapped", i);
                return false;
             }
-            const uint32_t aligned = ALIGN_POT(size, 16);
-            struct pan_ptr c = pan_pool_alloc_aligned(pool, aligned, 16);
-            if (!c.cpu)
+            if (!(addr = mm_ubo_copy(pass, b, sh->ubo_read[i], &size)))
                return false;
-            memcpy(c.cpu, b->cpu, size);
-            if (aligned > size)
-               memset((uint8_t *)c.cpu + size, 0, aligned - size);
-            addr = c.gpu;
          }
          pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
             cfg.entries = DIV_ROUND_UP(size, 16);
@@ -2908,6 +2933,8 @@ mm_pass_scratch(struct mm_pass *pass)
    return true;
 }
 
+static void mm_pass_fold_stats(struct mm_pass *pass);
+
 bool
 mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 {
@@ -2919,6 +2946,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    }
    pass->ended = true;
    mm_pass_uses_finalize(pass);
+   mm_pass_fold_stats(pass);
    if (pass->compute) { /* dispatches only: their chain, and no fragment job */
       *vtc_jc = pass->vtc_jc.first_job;
       *frag_jc = 0;
@@ -3206,12 +3234,8 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
                                "mapped", i);
                   return false;
                }
-               struct pan_ptr c = pan_pool_alloc_aligned(pool, ALIGN_POT(size, 16), 16);
-               if (!c.cpu)
+               if (!(addr = mm_ubo_copy(pass, b, k->cs.ubo_read[i], &size)))
                   return false;
-               memset(c.cpu, 0, ALIGN_POT(size, 16));
-               memcpy(c.cpu, b->cpu, size);
-               addr = c.gpu;
             }
          }
          pan_pack(&u[i], UNIFORM_BUFFER, cfg) {
@@ -3637,6 +3661,37 @@ mm_pass_dump(const struct mm_pass *pass, FILE *f)
                        pan_size(RENDERER_STATE));
       }
    }
+}
+
+unsigned mm_ubo_mutation;
+
+void
+mm_pass_draw_stats(const struct mm_pass *pass, struct mm_draw_stats *out)
+{
+   *out = pass->stats;
+   out->passes = 1;
+   out->draws = pass->compute ? pass->dispatches : pass->draws;
+   out->pass_bytes = pass->pool.total;
+}
+
+void
+mm_device_draw_stats(struct mm_device *dev, struct mm_draw_stats *out)
+{
+   const uint64_t *src = (const uint64_t *)&dev->draw_stats;
+   uint64_t *dst = (uint64_t *)out;
+   for (unsigned i = 0; i < sizeof(*out) / sizeof(uint64_t); i++)
+      dst[i] = __atomic_load_n(&src[i], __ATOMIC_RELAXED);
+}
+
+static void
+mm_pass_fold_stats(struct mm_pass *pass)
+{
+   struct mm_draw_stats st;
+   mm_pass_draw_stats(pass, &st);
+   const uint64_t *src = (const uint64_t *)&st;
+   uint64_t *dst = (uint64_t *)&pass->dev->draw_stats;
+   for (unsigned i = 0; i < sizeof(st) / sizeof(uint64_t); i++)
+      __atomic_fetch_add(&dst[i], src[i], __ATOMIC_RELAXED);
 }
 
 void

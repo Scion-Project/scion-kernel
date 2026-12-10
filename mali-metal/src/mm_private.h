@@ -92,6 +92,7 @@ struct mm_device {
    unsigned cache_hits, cache_stores, air_compiles;
    /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,
     * passes encoded on others): under tables_lock. Each grows as needed. */
+   struct mm_draw_stats draw_stats; /* P5: every ended pass's (mm_device_draw_stats), added atomically */
    bool locks; /* tables_lock and code_lock made */
    pthread_mutex_t tables_lock;
    struct mm_frame_shader **frame_shaders; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
@@ -133,6 +134,9 @@ struct mm_shader {
    int table_ubo;           /* render functions: the driver's table's uniform buffer (MM_KT_BUFFERS), -1: none */
    uint32_t device_buffers; /* bit n: Metal buffer n is read or written as `device` memory, through the table */
    uint32_t texture_sizes;  /* bit n: texture n's size or level count is queried, through the table */
+   /* P5: bytes the function can read of constant buffer n (air.buffer_size), 0: not known. A copy of a constant
+    * buffer (setBytes:, an offset off 16 bytes) is cut to it (mm_ubo_copy). */
+   uint32_t ubo_read[MM_MAX_BUFFERS];
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 
@@ -213,6 +217,7 @@ struct mm_pass {
    bool uses_all;                                    /* out of memory for uses: every imported buffer is synced */
    bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
+   struct mm_draw_stats stats;                       /* P5: what its draws copied and read (mm_pass_draw_stats) */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
    struct mm_job_expect *expect;                     /* P3: every job's header as the encoder left it (mm_pass_record_jobs) */
    unsigned nr_expect;

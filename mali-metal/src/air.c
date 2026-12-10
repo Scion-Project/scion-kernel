@@ -70,6 +70,35 @@ struct mm_air_function {
    uint8_t fc_hash[32];
 };
 
+/* P5: what a function can read of each constant buffer, by Metal index: its `air.buffer_size` (a `constant T &`), 0
+ * where Apple's metadata gives none (a pointer the function indexes, an argument buffer's member) or two resources
+ * disagree. A draw that must copy a constant buffer (bound at an offset off 16 bytes) copies that much, not the rest
+ * of the buffer: Core Animation binds a 48-byte block deep in a megabyte of uniforms, and the copy of up to 64 KiB
+ * from the buffer's own memory was N12.1's render thread (spindump, 10 Dec). */
+static void
+mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BUFFERS])
+{
+   uint32_t seen = 0;
+   memset(sizes, 0, MM_MAX_BUFFERS * sizeof(*sizes));
+   for (unsigned i = 0; fn && i < fn->info.num_resources; i++) {
+      const struct air_resource *r = &fn->info.resources[i];
+      if (r->kind != AIR_RESOURCE_CONSTANT_BUFFER && r->kind != AIR_RESOURCE_DEVICE_BUFFER)
+         continue;
+      if (r->index >= MM_MAX_BUFFERS)
+         continue;
+      const uint32_t size = r->kind == AIR_RESOURCE_CONSTANT_BUFFER ? r->size : 0;
+      if ((seen >> r->index) & 1) {
+         if (sizes[r->index] != size)
+            sizes[r->index] = 0;
+         continue;
+      }
+      seen |= 1u << r->index;
+      sizes[r->index] = size;
+   }
+   if (mm_ubo_mutation)
+      memset(sizes, 0, MM_MAX_BUFFERS * sizeof(*sizes));
+}
+
 /* ---- samplers -------------------------------------------------------------------------------------------- */
 
 unsigned
@@ -988,6 +1017,7 @@ compiled:
    out->table_ubo = table;
    out->device_buffers = buffers;
    out->texture_sizes = tex_sizes;
+   mm_air_constant_sizes(fn, out->ubo_read);
    const uint32_t code_size = binary.size - 20 - csize;
    out->const_ubo = csize ? cubo : -1;
    out->const_size = csize;
@@ -1162,6 +1192,7 @@ compiled:;
    out->tg_arg = trailer[3];
    out->tg_arg_base = trailer[4];
    out->texture_sizes = trailer[5];
+   mm_air_constant_sizes(fn, out->cs.ubo_read);
    const uint32_t code_size = binary.size - tail - csize;
    out->cs.const_ubo = csize ? cubo : -1;
    out->cs.table_ubo = -1; /* the kernel's own (out->table_ubo) is filled at dispatch */
