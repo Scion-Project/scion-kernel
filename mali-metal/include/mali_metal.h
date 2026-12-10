@@ -707,23 +707,25 @@ void mm_objects_sync_largest(struct NmbDevice *, uint64_t *bytes, struct mm_rang
 void mm_objects_tex_clean(struct NmbDevice *, unsigned refresh, uint64_t *kept, uint64_t *cleaned);
 extern unsigned mm_tex_clean_mutation;
 /* P10b: where a frame's time went. For each command buffer with passes, from mmd_command_buffer_new: to its commit
- * (the application's frame and the encoding), queued (to the submit thread), sync and submit (cache maintenance and the
- * SUBMIT ioctls, to scheduled), scheduled to done (scheduled handlers, the GPU, the completion thread's wake), new to
+ * (the application's frame and the encoding), queued (to the submit thread), cache sync (the cleaning before its
+ * submits), submits (the SUBMIT ioctls, to scheduled: StarbiteMali runs one chain at a time and a SUBMIT finishes the
+ * chain before it, so this holds GPU time too), scheduled to done (scheduled handlers, the GPU, the completion thread's wake), new to
  * done, the gap since the last such commit, waitUntilScheduled on it; and the encoding thread's driver calls while it
  * was encoded: kernel buffers made, memory imported, pipelines compiled. p50/p95/max in ms, commit gaps in refreshes
  * (60 Hz), the three longest gaps whole. reset: start a new interval (the perf line does). mm_timing_mutation 1: the
- * scheduled time not taken (scheduled to done folded into sync and submit). */
-enum { MM_FT_ENCODE, MM_FT_QUEUED, MM_FT_SUBMIT, MM_FT_GPU, MM_FT_TOTAL, MM_FT_INTERVAL, MM_FT_WAIT, MM_FT_CREATE,
+ * scheduled time not taken (scheduled to done folded into submits). */
+enum { MM_FT_ENCODE, MM_FT_QUEUED, MM_FT_SYNC, MM_FT_SUBMIT, MM_FT_GPU, MM_FT_TOTAL, MM_FT_INTERVAL, MM_FT_WAIT, MM_FT_CREATE,
        MM_FT_IMPORT, MM_FT_COMPILE, MM_FT_PHASES };
 extern const char *const mm_ft_names[MM_FT_PHASES];
 struct mm_frame_record {
    float ms[MM_FT_PHASES];
-   uint16_t creates, imports, compiles;
+   uint16_t creates, imports, compiles, passes;
 };
 struct mm_frame_timing {
    unsigned n;
    float p50[MM_FT_PHASES], p95[MM_FT_PHASES], max[MM_FT_PHASES];
    unsigned vsyncs[4]; /* commit gaps: under half a refresh, 1, 2, 3 or more */
+   unsigned passes_p50, passes_max;
    unsigned nslow;
    struct mm_frame_record slow[3];
 };
