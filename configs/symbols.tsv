@@ -136,8 +136,9 @@ CAM_FUSION	arg	cam_fusion	User space	u	camera_stills.c
 CAM_GAIN	arg	cam_gain	Cameras	k	hakios.camera.c	
 CAM_IDLE_STOP	arg	cam_idle_stop	User space	u	camera_device.c	decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
 CAM_KEEP_MB	arg	cam_keep_mb	Cameras	k	hakios.camera.c	
-CAM_METAL	arg	cam_metal	User space	u	camera_metal.c	
+CAM_METAL	arg	cam_metal	User space	u	camera_device.c,camera_metal.c	
 CAM_MODE	arg	cam_mode	Cameras	k	hakios.camera.c	
+CAM_PACE	arg	cam_pace	User space	u	camera_device.c	
 CAM_PATTERN	arg	cam_pattern	Cameras	k	hakios.camera.c	
 CAM_REAR	arg	cam_rear	User space	k	hakios.exynos_camera_rear.c	the camera of this run (cam_s9=N's steps, camshot, the stream) is the rear one
 CAM_REAR_ADDR	hex	cam_rear_addr	User space	k	hakios.exynos_camera_rear.c	the sensor's 7-bit I2C address, if not 0x10 (the device tree's)

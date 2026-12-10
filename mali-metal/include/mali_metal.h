@@ -128,6 +128,8 @@ void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
  * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
 void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
+/* DSB SY on this processor: the encoder's writes out to the GPU before a pass leaves it (MM_NO_PASS_DSB=1: none) */
+void mm_pass_barrier(void);
 /* N10.2: the same over the parts of [cpu, cpu + size) mapped readable in this process now (Darwin: vm_region; Linux:
  * /proc/self/maps); the rest is not touched. Returns the bytes cleaned, *skipped (when not NULL) the bytes left. */
 uint64_t mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped);
