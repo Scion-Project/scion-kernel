@@ -70,6 +70,8 @@ mm_set_log_hook(void (*hook)(const char *line))
    mm_log_hook = hook;
 }
 
+static FILE *mm_vfile; /* MM_LOG_FILE (mm_switches_init) */
+
 void
 mm_log(const char *fmt, ...)
 {
@@ -81,7 +83,9 @@ mm_log(const char *fmt, ...)
    void (*hook)(const char *) = mm_log_hook;
    if (hook)
       hook(line);
-   else
+   if (mm_vfile) /* MM_LOG_FILE: a copy, whether or not a hook took it */
+      fprintf(mm_vfile, "%s\n", line);
+   else if (!hook)
       fprintf(stderr, "%s\n", line);
 }
 
@@ -254,7 +258,6 @@ PAN_POOL_ALLOCATOR(struct mm_pool, mm_pool_alloc)
 /* N10: the switches for experiments on a phone (mtl2-env lines, read at device open; none set changes nothing), and
  * where MM_VERBOSE's lines go: MM_LOG_FILE, up to MM_LOG_MAX_MB (16), else standard error (/dev/null in backboardd). */
 struct mm_switches mm_sw;
-static FILE *mm_vfile;
 
 FILE *
 mm_verbose_out(void)
@@ -307,11 +310,11 @@ mm_switches_init(void)
       mm_verbose = 1;
    mm_sw.log_max_bytes = (uint64_t)mm_env_uint("MM_LOG_MAX_MB", 16, 4096) << 20;
    const char *file = getenv("MM_LOG_FILE");
-   if (mm_verbose && file && *file) {
+   if (file && *file) { /* MM_VERBOSE's lines, if it is on, and the report of a hung job (mm_log) */
       mm_vfile = fopen(file, "a");
       if (mm_vfile)
          setvbuf(mm_vfile, NULL, _IOLBF, 0);
-      mm_log("mali-metal: switch: MM_VERBOSE lines to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
+      mm_log("mali-metal: switch: mali-metal's lines (the hang report, MM_VERBOSE's) also to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
              mm_vfile ? "" : strerror(errno));
    }
    const char *skip = getenv("MM_SKIP_PIPELINES");

@@ -567,6 +567,52 @@ test_hang_report(void)
 
 /* N10: the experiment switches (mtl2-env lines): each leaves out what it names and nothing else, and none set is
  * N9's driver. */
+/* N10.1: mm_log's lines (the hang report) also go to MM_LOG_FILE when it is set, hook or none: on the phone the hook was
+ * never found (the library's export list lacked it) and the report went to standard error. Twin: without MM_LOG_FILE the
+ * file is not written. */
+static char log_copy_seen[256];
+static void
+log_copy_hook(const char *line)
+{
+   snprintf(log_copy_seen, sizeof(log_copy_seen), "%s", line);
+}
+
+static void
+test_log_copy(void)
+{
+   char path[] = "/tmp/mm-logcopy-XXXXXX";
+   const int fd = mkstemp(path);
+   if (fd >= 0)
+      close(fd);
+   for (unsigned twin = 0; twin < 2; twin++) {
+      if (twin)
+         unsetenv("MM_LOG_FILE");
+      else
+         setenv("MM_LOG_FILE", path, 1);
+      mm_switches_reread();
+      log_copy_seen[0] = 0;
+      mm_set_log_hook(log_copy_hook);
+      mm_log("mali-metal: hang: probe %u", twin);
+      mm_set_log_hook(NULL);
+      mm_log("mali-metal: hang: probe %u, no hook", twin);
+      char text[512] = "";
+      FILE *f = fopen(path, "r");
+      if (f) {
+         text[fread(text, 1, sizeof(text) - 1, f)] = 0;
+         fclose(f);
+      }
+      CHECK(!strcmp(log_copy_seen, twin ? "mali-metal: hang: probe 1" : "mali-metal: hang: probe 0"),
+            "log copy %u: the hook saw \"%s\"", twin, log_copy_seen);
+      if (!twin)
+         CHECK(strstr(text, "mali-metal: hang: probe 0\n") && strstr(text, "mali-metal: hang: probe 0, no hook\n"),
+               "MM_LOG_FILE has mm_log's lines, with and without a hook: %.200s", text);
+      else
+         CHECK(!strstr(text, "probe 1"), "twin: without MM_LOG_FILE the file was written: %.200s", text);
+   }
+   unlink(path);
+   mm_switches_reread();
+}
+
 static void
 test_switches(void)
 {
@@ -758,4 +804,5 @@ mm_test_drm(void)
    test_unfinished_jobs();
    test_hang_report();
    test_switches();
+   test_log_copy();
 }
