@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 802 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 997 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (24)
+# CPU, memory and boot (119)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -222,10 +222,16 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_CPUFREQ is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG__V is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_APFS_SHARED_SPACE is not set
 
 # read by loader_return.c (kernel)
 # CONFIG_AVF_EXIT is not set
+
+# run it (0, or none: the fixed rates of cpufreq_lit= and cpufreq_big=)
+# CONFIG_CPUFREQ_GOV is not set
 
 # every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py ...
 # CONFIG_CPULOAD is not set
@@ -239,14 +245,35 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by hakios.cpufreq.c (kernel)
 # CONFIG_DDR_VOTE is not set
 
+# read by the patch to Apple's files (kernel)
+# CONFIG_DECMPFS_PATH is not set
+
 # right after ml_parse_cpu_topology(), what the kernel will match each processor's MPIDR against
 # CONFIG_EARLY_LOG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_EMMCPROBE is not set
 
 # read by loader_return.c (kernel)
 # CONFIG_ESSLOG is not set
 
+# read by the patch to Apple's files, hakios_extra_ram.h, loader.c (kernel and loader)
+# CONFIG_EXTRA_RAM is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_EXTRA_RAM_CANARY is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_EXTRA_RAM_MASK is not set
+
 # read by the patch to Apple's files (kernel)
 # CONFIG_FB_PLANES is not set
+
+# read by the patch to Apple's files, sweet_m3off.c (kernel)
+# CONFIG_M3OFF is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_M3OFF_AUTO is not set
 
 # read by GenericARMPE.cpp (kernel)
 # CONFIG_MACHINE_NAME is not set
@@ -254,8 +281,20 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by hakios.cpufreq.c (kernel)
 # CONFIG_MEMBENCH is not set
 
+# read by the patch to Apple's files, hakios.exynos_cpufreq.c (kernel)
+# CONFIG_OCP_GUARD is not set
+
+# read by the patch to Apple's files, hakios.exynos_cpufreq.c (kernel)
+# CONFIG_OCP_GUARD_FLAGS is not set
+
 # read by the patch to Apple's files (kernel)
 # CONFIG_PAN is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_PERFMAP is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_PERSONA_LAX is not set
 
 # read by the patch to Apple's files, 1100-virtio-pci-transport.patch, loader.c (kernel and loader)
 # CONFIG_RD is not set
@@ -268,6 +307,93 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by loader_return.c (kernel)
 # CONFIG_RETURN_PANIC is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_ROOTRW is not set
+
+# load nothing, CoreAnimation keeps its CPU renderer
+# CONFIG_SBGL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBM_CAP_MB is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBM_CLIENT_CAP_MB is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBM_HOLDINGS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBM_PROF is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBM_VA_QUAR_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SBPV is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SCIONUP is not set
+
+# the same, then sdhold=S seconds (default 0) on screen and a deliberate panic carrying the summary (sweetreboot: to ...
+# CONFIG_SDPROBE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_DEPTH is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_DSBALL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_DUMP is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_FLUSHMEM is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_FLUSHRED is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_IRQ is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_IRQ_US is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_NAP_US is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PC is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PIPE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PIPE_MAIN is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PIPE_SIDE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PRI is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_PROF is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_SLOTS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_SPIN_US is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_VA_SOON_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_WC_ATTR is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_WC_SH is not set
 
 # sleep_cores_after= seconds (default 10) after the screen went off, the cores of the performance
 # CONFIG_SLEEP_CORES is not set
@@ -282,7 +408,166 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_SMALL_CORES_AFTER is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_SMPBURST is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SMPBURST_AT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SMPBURST_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SMPBURST_S is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_STARGPU_COOL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_STARGPU_MV is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_STARGPU_SELFTEST is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEET_EXTKIT_UNSIGNED_CACHE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEET_PRIV_ENT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEET_SBX_EXT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEET_SR_SPEC is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEET_VMLOG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETACL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETAPPSANDBOX is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETATPATH is not set
+
+# nothing here (SweetBattery as before: the gauge alone, 25 C)
+# CONFIG_SWEETCHG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETCONTEE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETCRASHIMG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETCRASHTERSE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETEACCES is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFAST is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_CAV is not set
+
+# read by the patch to Apple's files, starlte_warm.c (kernel)
+# CONFIG_SWEETFB_DPP is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_FRAMEINFO is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_LAYERLOG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_NOWAIT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_PROF is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_RATE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_TRACE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETHALT is not set
+
+# read by the patch to Apple's files, sweet_amfi.c (kernel)
+# CONFIG_SWEETINJECT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETIOLOG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETMEMSCALE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETMSG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETNULL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETQUIET is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETSCAN is not set
+
+# scripted input for unattended test boots (screenshots of what is past the lock screen)
+# CONFIG_SWEETSWIPE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETTRACE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETTRACENAME is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETWDOG is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SYSSLEEP is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_BATT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_DWELL is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_FAILSAFE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_FILTER is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_HOLD is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_HYST is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_PARK is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_THERMGOV_TRIPS is not set
+
+# read by the patch to Apple's files, frankel_stubs.c (kernel)
+# CONFIG_UFS_ROOT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_UFSPROBE is not set
 
 #
 # Storage and APFS (58)
@@ -587,7 +872,7 @@ CONFIG_GPU=y
 # the picture is scaled to the panel nearest neighbour, as it once was
 # CONFIG_FB_FILTER is not set
 
-# read by MiniIOMobileFramebuffer.cpp (kernel)
+# read by the patch to Apple's files, MiniIOMobileFramebuffer.cpp, starlte_warm.c (kernel)
 # CONFIG_FB_FLIP is not set
 
 # read by MiniIOMobileFramebuffer.cpp (kernel)
@@ -830,7 +1115,7 @@ CONFIG_GPU=y
 # read by GenericARMPE.cpp, hakios.s6e3ha8.c (kernel)
 # CONFIG_PANEL_SLEEP is not set
 
-# read and calculate, but send no brightness packets (diagnostic override; writes default on)
+# read by hakios.s6e3ha8.c (kernel)
 # CONFIG_PANEL_WRITE is not set
 
 # read by MiniIOMobileFramebuffer.cpp (kernel)
@@ -1601,28 +1886,28 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.thermal.c (kernel)
 # CONFIG_THERMAL_TM1 is not set
 
-# the steps: 1 reads, 2 publishes, 3 acts (0, or none: nothing)
+# the steps: 1 reads, 2 publishes (0, or none: nothing mapped, nothing read; 3 is taken as 2)
 # CONFIG_TMU is not set
 
-# step 3's limit for the battery (0: not watched; 40 to 80, the BSP's temp_highlimit; 60)
+# read by hakios.exynos_tmu.c (kernel)
 # CONFIG_TMU_BATT_STOP is not set
 
-# start a block the boot left stopped (CORE_EN only; never the hardware trip)
+# read by hakios.exynos_tmu.c (kernel)
 # CONFIG_TMU_ENABLE is not set
 
 # a summary this often (0: only on a rise; 60)
 # CONFIG_TMU_LOG is not set
 
-# step 3 powers the phone off (PS_HOLD) when no charger is reported, instead of the loader's restart
+# read by hakios.exynos_tmu.c (kernel)
 # CONFIG_TMU_OFF is not set
 
 # how often to read (200 to 60000; 1000, the BIG zone's polling-delay)
 # CONFIG_TMU_POLL is not set
 
-# step 3's limit for the SoC's zones (40 to 115; 110)
+# read by the patch to Apple's files, hakios.exynos_tmu.c (kernel)
 # CONFIG_TMU_STOP is not set
 
-# open the TMU's PCLK gate if the boot left it forced shut
+# read by hakios.exynos_tmu.c (kernel)
 # CONFIG_TMU_UNGATE is not set
 
 #
@@ -1689,7 +1974,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (13)
+# Loader (12)
 #
 
 # read by loader.c (loader)
@@ -1703,9 +1988,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by loader.c (loader)
 # CONFIG_CPUMASK is not set
-
-# read by hakios_extra_ram.h, loader.c (kernel and loader)
-# CONFIG_EXTRA_RAM is not set
 
 # read by loader.c (loader)
 # CONFIG_GAMUT is not set
@@ -1732,7 +2014,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (217)
+# User space (318)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -1752,6 +2034,42 @@ CONFIG_MODEM_AGAIN=y
 
 # arguments only the kernel reads built into the kernel (HAKIOS_BUILTIN_ARGS); given on the line, an argument goes ...
 # CONFIG_BUILTIN_ARGS is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_A5FB_HZ is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_A5FB_KEEP_ON is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_A5FB_NOCONSOLE is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_A5FB_PERF is not set
+
+# read by A5XELTEGPU.cpp (kernel)
+# CONFIG_A5GPU is not set
+
+# read by a5xelte_keys.c (kernel)
+# CONFIG_A5KEYS is not set
+
+# read by a5xelte_emmc.c (kernel)
+# CONFIG_A5LOG is not set
+
+# read by a5xelte_touch.c (kernel)
+# CONFIG_A5TOUCHBUS is not set
+
+# read by a5xelte_touch.c (kernel)
+# CONFIG_A5TOUCHLOG is not set
+
+# read by a5xelte_touch.c (kernel)
+# CONFIG_A5TOUCHPROBE is not set
+
+# read by 0026-stage-hfs.patch (kernel)
+# CONFIG_AKS_DEFAULT_CLASS is not set
+
+# read by 0026-stage-hfs.patch (kernel)
+# CONFIG_AKS_VERBOSE is not set
 
 # read by inject_sb.c (user space)
 # CONFIG_ANIM_MAX is not set
@@ -2011,9 +2329,6 @@ CONFIG_MODEM_AGAIN=y
 # go on with a CP that an earlier kernel of this power-on started (after a warm restart), reading and writing its ...
 # CONFIG_CP_WARM is not set
 
-# run it (0, or none: the fixed rates of cpufreq_lit= and cpufreq_big=)
-# CONFIG_CPUFREQ_GOV is not set
-
 # read by hakios.exynos_cpufreq.c (kernel)
 # CONFIG_CPUFREQ_GOV_BIG_DUAL is not set
 
@@ -2044,7 +2359,7 @@ CONFIG_MODEM_AGAIN=y
 # the load window (20 to 200; 40)
 # CONFIG_CPUFREQ_GOV_MS is not set
 
-# the PMIC's CPU over-current warning on, and with it Samsung's star2lte limits for the M3s: 1924000 with three or ...
+# read by hakios.exynos_cpufreq.c (kernel)
 # CONFIG_CPUFREQ_OCP is not set
 
 # read by hakios.exynos_cpufreq.c (kernel)
@@ -2053,8 +2368,20 @@ CONFIG_MODEM_AGAIN=y
 # read by 1002-avf-security-level.patch (kernel)
 # CONFIG_CS_RELAX_PLATFORM_TASK_PORTS is not set
 
+# read by decmpfs_lz4.c (kernel)
+# CONFIG_DECMPFS_LZ4 is not set
+
 # read by inject_sb.c (user space)
 # CONFIG_DL_MAX is not set
+
+# read by hakios.exynos_dpu.c (kernel)
+# CONFIG_DPU_PROBE is not set
+
+# read by a5xelte_emmc.c (kernel)
+# CONFIG_EMMCROOT is not set
+
+# read by a5xelte_emmc.c (kernel)
+# CONFIG_EMMCWRITE is not set
 
 # read by hakios.exynos_dpu.c (kernel)
 # CONFIG_FB_PSR is not set
@@ -2115,6 +2442,33 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.dev_strict.h (kernel)
 # CONFIG_HAKIOS_DEV_STRICT is not set
+
+# read by herolte_battery.c (kernel)
+# CONFIG_HEROFG is not set
+
+# WRITE_VALUE on JS1 (A5XELTEGPU.cpp; done on the phone, 0226)
+# CONFIG_HEROGPU is not set
+
+# read by herolte_ufs.c (kernel)
+# CONFIG_HEROLOG is not set
+
+# read by herolte_touch.c (kernel)
+# CONFIG_HEROTOUCH is not set
+
+# read by herolte_touch.c (kernel)
+# CONFIG_HEROTOUCHSLOW is not set
+
+# read by 0026-stage-hfs.patch, sweet_hfs_iokit.c (kernel)
+# CONFIG_HFS_CORRUPTION_PANICS is not set
+
+# read by IOHIDEventServiceUserClient.cpp (kernel)
+# CONFIG_HIDQ_FORCE_USAGE_PAIR is not set
+
+# read by IOHIDEventServiceQueue.cpp (kernel)
+# CONFIG_HIDQ_NO_FULL_MSG is not set
+
+# read by IOHIDEventServiceUserClient.cpp (kernel)
+# CONFIG_HIDQ_SIZE is not set
 
 # no IOAESAccelerator at all, as the kernel was before this driver
 # CONFIG_IOAES is not set
@@ -2185,7 +2539,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.exynos_m3.c, hakios_arm_init.h, hakios_commpage.h (kernel)
 # CONFIG_M3_PREP is not set
 
-# read by mc_ce.c (kernel)
+# read by 0280-osfmk-minicrypto.patch, mc_ce.c (kernel)
 # CONFIG_MC_CE is not set
 
 # read by 1101-virtio-disk-as-md0.patch (kernel)
@@ -2260,12 +2614,6 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.exynos_mfc.c (kernel)
 # CONFIG_MFC_ZC is not set
 
-# the over-current guard, NOT run on a phone (docs/ios27/OCP.md; 0, the default: off) 1 observe, 2 and the OCP block's ...
-# CONFIG_OCP_GUARD is not set
-
-# with ocp_guard: also the S2MPS18's INT5 read each second (BUCK2 at its current limit)
-# CONFIG_OCP_GUARD_FLAGS is not set
-
 # read by passcoded.m (user space)
 # CONFIG_PASSCODE_DEBUG is not set
 
@@ -2280,6 +2628,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by poster_retry.c (user space)
 # CONFIG_POSTER_RETRY is not set
+
+# read by 0019-stage-libpthread.patch (kernel)
+# CONFIG_PTHREAD_MUTEX_DEFAULT_POLICY is not set
 
 # the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
 # CONFIG_ROOT_APFS is not set
@@ -2296,8 +2647,11 @@ CONFIG_MODEM_AGAIN=y
 # read by sbca.c (user space)
 # CONFIG_SBC3S is not set
 
-# load nothing, CoreAnimation keeps its CPU renderer
-# CONFIG_SBGL is not set
+# read by StarbiteAccelerator.cpp (kernel)
+# CONFIG_SBMTL is not set
+
+# read by starlte_overlay.c (kernel)
+# CONFIG_SBOVERLAY is not set
 
 # off. sbprof=NAME[,NAME...] (a process name each): on in those processes only, whatever else the line
 # CONFIG_SBPROF is not set
@@ -2314,17 +2668,209 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.vgpu3d_xnu.c (kernel)
 # CONFIG_SCGPU_SIZE is not set
 
+# read by starlte_guard.c (kernel)
+# CONFIG_SCION_GUARD is not set
+
 # read by hakios.scsnd.c (kernel)
 # CONFIG_SCSND_ADDR is not set
 
 # read by hakios.scsnd.c (kernel)
 # CONFIG_SCSND_SIZE is not set
 
+# MiB read by the probe's throughput test (default 16, 0 off)
+# CONFIG_SDBENCH is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDDIV is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDFIFO32 is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDHOLD is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDHS is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDLOG is not set
+
+# pN or lba:START,COUNT into sd.first / sd.count
+# CONFIG_SDROOT is not set
+
+# read by starlte_sd.c (kernel)
+# CONFIG_SDRW is not set
+
+# read by SweetHIDSensors.cpp (kernel)
+# CONFIG_SHUB_HID is not set
+
 # read by inject_sb.c (user space)
 # CONFIG_SIRI_ORB is not set
 
 # read by scion_splash.c (kernel)
 # CONFIG_SPLASH_LINES is not set
+
+# read by starlte_touch.c (kernel)
+# CONFIG_STARCPU is not set
+
+# read by starlte_gpu.c (kernel)
+# CONFIG_STARGPU is not set
+
+# read by starlte_smp.c (kernel)
+# CONFIG_STARSMPPROBE is not set
+
+# read by starlte_smp.c (kernel)
+# CONFIG_STARTOP is not set
+
+# (N > 1) the polling thread's priority (startouch=0: no touch, 1: as before)
+# CONFIG_STARTOUCH is not set
+
+# the polling period, 2..20 ms (Scion: 4; here 5 by default)
+# CONFIG_STARTOUCH_MS is not set
+
+# read by starlte_touch.c (kernel)
+# CONFIG_STARTOUCHPWR is not set
+
+# log the entitlements attached to each signature
+# CONFIG_SWEET_AMFI_DEBUG is not set
+
+# (with sweetchg=2; OFF by default) the fast-charge path: on a DCP, inside the band, the MUIC's switch opened
+# CONFIG_SWEETAFC is not set
+
+# read-only PM6150 polling every 30 seconds; voltage-derived SOC is an UNCALIBRATED estimate, not a replacement for ...
+# CONFIG_SWEETBATTERY is not set
+
+# read by sweet_c2.c (kernel)
+# CONFIG_SWEETC2 is not set
+
+# only logical CPU N (one of those sweetc2 allows), for the first tests
+# CONFIG_SWEETC2CPU is not set
+
+# arm S seconds after every core has started (default 60)
+# CONFIG_SWEETC2DELAY is not set
+
+# measure only: per core, how long each WFI was predicted (the next timer) and how long it lasted
+# CONFIG_SWEETC2DRY is not set
+
+# read by sweet_c2.c (kernel)
+# CONFIG_SWEETC2FLAGS is not set
+
+# print the counters every S seconds (default 30; 0: only kern.hakios.c2.stats)
+# CONFIG_SWEETC2LOG is not set
+
+# at most N power-downs per core, then WFI again (0, the default: no limit)
+# CONFIG_SWEETC2MAX is not set
+
+# (a test, with sweetchg=2; off by default) for the first MIN minutes (30 at most) the input held at
+# CONFIG_SWEETCHG_DRAIN is not set
+
+# read by herolte_ufs.c (kernel)
+# CONFIG_SWEETDUMPFILE is not set
+
+# a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
+# CONFIG_SWEETEPOCH is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_SWEETFB_COPYTHREADS is not set
+
+# full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
+# CONFIG_SWEETFB_GPU is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_SWEETFB_HZ is not set
+
+# read by SweetFramebuffer.cpp, SweetHID.cpp (kernel)
+# CONFIG_SWEETFB_LH is not set
+
+# read by SweetFramebuffer.cpp, SweetHID.cpp (kernel)
+# CONFIG_SWEETFB_LW is not set
+
+# read by SweetFramebuffer.cpp, SweetHID.cpp (kernel)
+# CONFIG_SWEETFB_NATIVE is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_SWEETFB_NOCONSOLE is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_SWEETFB_RELBUF is not set
+
+# the logical rect (dx,dy,w,h) at src goes to panel pixels x1.5, nearest neighbour (two source pixels become three)
+# CONFIG_SWEETFB_SCALE is not set
+
+# read by SweetFramebuffer.cpp (kernel)
+# CONFIG_SWEETFBCROP is not set
+
+# once, at the first full-screen present after N s of uptime, the layer at 1/6 scale as 12-bit colour (3 hex digits a ...
+# CONFIG_SWEETFBDUMP is not set
+
+# what is on screen, without eyes on the panel
+# CONFIG_SWEETFBSTATS is not set
+
+# read by SweetHIDSystem.cpp (kernel)
+# CONFIG_SWEETHIDSYS is not set
+
+# read by SweetHID.cpp (kernel)
+# CONFIG_SWEETHIDTEST is not set
+
+# read by sweet_keys.c (kernel)
+# CONFIG_SWEETKEYS is not set
+
+# read by sweet_ufs.c (kernel)
+# CONFIG_SWEETLOG is not set
+
+# read by sweet_a64e.c (kernel)
+# CONFIG_SWEETM3UNPIN is not set
+
+# read by sweet_prof.c (kernel)
+# CONFIG_SWEETPROF_US is not set
+
+# N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's ...
+# CONFIG_SWEETREBOOT is not set
+
+# read by sweet_sample.c (kernel)
+# CONFIG_SWEETSAMPLE is not set
+
+# read by sweet_a64e.c (kernel)
+# CONFIG_SWEETSPEED is not set
+
+# every call (first 60) with its sizes and result, for new userlands
+# CONFIG_SWEETSURFDBG is not set
+
+# read by sweet_touch.c (kernel)
+# CONFIG_SWEETTOUCH is not set
+
+# read by sweet_touch.c (kernel)
+# CONFIG_SWEETTOUCHDELAY is not set
+
+# read by sweet_touch.c (kernel)
+# CONFIG_SWEETTOUCHIRQ is not set
+
+# read by SweetHID.cpp (kernel)
+# CONFIG_SWEETTOUCHMOUSE is not set
+
+# read by SweetHID.cpp (kernel)
+# CONFIG_SWEETTOUCHREL is not set
+
+# read by SweetHID.cpp (kernel)
+# CONFIG_SWEETTOUCHSCROLL is not set
+
+# read by SweetHID.cpp (kernel)
+# CONFIG_SWEETTOUCHTEST is not set
+
+# read by sweet_usb.c (kernel)
+# CONFIG_SWEETUSB is not set
+
+# read by sweet_usb.c (kernel)
+# CONFIG_SWEETUSBLOG is not set
+
+# the USB console's "warm" and kern.sweetwarm_go / kern.sweetwarm_dry may start one
+# CONFIG_SWEETWARM is not set
+
+# read by starlte_warm.c (kernel)
+# CONFIG_SWEETWARM_SMP is not set
+
+# read by starlte_warm.c (kernel)
+# CONFIG_SWEETWARMED is not set
 
 # read by inject_sb.c (user space)
 # CONFIG_SWITCHER_WALLPAPER is not set
@@ -2347,8 +2893,35 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios_arm_init.h (kernel)
 # CONFIG_UCACHE_TRAP is not set
 
+# read by herolte_ufs.c, sweet_ufs.c (kernel)
+# CONFIG_UFSCACHE is not set
+
+# read by sweet_ufs.c (kernel)
+# CONFIG_UFSLOGSECS is not set
+
+# read by herolte_ufs.c (kernel)
+# CONFIG_UFSMULTI is not set
+
+# read by herolte_ufs.c, sweet_ufs.c (kernel)
+# CONFIG_UFSROOT is not set
+
+# read by herolte_ufs.c (kernel)
+# CONFIG_UFSROOTLEN is not set
+
+# read by herolte_ufs.c (kernel)
+# CONFIG_UFSROOTOFF is not set
+
+# read by herolte_ufs.c, sweet_ufs.c (kernel)
+# CONFIG_UFSRW is not set
+
+# read by herolte_ufs.c, sweet_ufs.c (kernel)
+# CONFIG_UFSWAIT is not set
+
 # the system's own "Reduce Transparency" and "Reduce Motion" (Settings, Accessibility), for this
 # CONFIG_UI_LITE is not set
+
+# read by starlte_muic.c (kernel)
+# CONFIG_USB_MUIC is not set
 
 # read by init.c (user space)
 # CONFIG_VAR_HFS is not set
@@ -2382,6 +2955,18 @@ CONFIG_MODEM_AGAIN=y
 
 # the Galaxy S9's hardware watchdog is not armed (a restart still goes to recovery: INFORM3 is written)
 # CONFIG_WDT is not set
+
+# read by starlte_wifi.c (kernel)
+# CONFIG_WIFI_DELAY is not set
+
+# read by starlte_wifi.c (kernel)
+# CONFIG_WIFI_DIR is not set
+
+# read by starlte_wifi.c (kernel)
+# CONFIG_WIFI_RESERVE_MB is not set
+
+# read by starlte_wifi.c (kernel)
+# CONFIG_WIFI_ROOT_WAIT is not set
 
 # read by hakios.exec.c (kernel)
 # CONFIG_XPCPROXY_IDVERSION is not set

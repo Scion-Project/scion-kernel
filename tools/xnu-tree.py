@@ -52,7 +52,7 @@ def profile_get(profile, key, required=True):
 def git(cwd, *args, check=True, capture=False):
     r = subprocess.run(["git", "-c", "advice.detachedHead=false"] + list(args), cwd=cwd, check=False,
                        stdout=subprocess.PIPE if capture else None, stderr=None if check else subprocess.DEVNULL,
-                       universal_newlines=True)
+                       encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         sys.exit("xnu-tree: git %s failed in %s" % (" ".join(args[:2]), cwd))
     return r

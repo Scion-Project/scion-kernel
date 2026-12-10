@@ -19,7 +19,7 @@ fails the build when the two files disagree with the code. It says WHICH driver 
 an argument means is in the head of that file, and for the stable ones in tools/hakios-config.py (`help SYMBOL`).
 
 What is looked for:
-  the kernel   PE_parse_boot_argn("name" ...) and PE_parse_boot_arg_str("name" ...), in the files the ios-16.5 profile's fork adds
+  the kernel   PE_parse_boot_argn("name" ...) and PE_parse_boot_arg_str("name" ...), in the files the ios-27 (and ios-16.5) profile forks add
                to Apple's XNU (tools/xnu-tree.py changed) and in the lines it adds to Apple's files, listed as `(patch)`
   the loader   starts_with(c, "name=...") on the payload's command line, in xnuloader/
   user space   a name given to the shared reader of sysctl kern.bootargs, userland/src/scion_bootline.h
@@ -134,9 +134,10 @@ HFS_PATHS = ("bsd/hfs/", "bsd/hfs_encodings/")  # Apple's HFS Plus and the port'
 
 
 CACHE_VERSION = 1       # the reading rules below: change it when they change
+DEFAULT_PROFILES = ("ios-27", "ios-16.5")
 
 
-def fork_sources(profile="ios-16.5"):
+def fork_sources(profile="ios-27"):
     """_fork_sources(), kept next to the checkout (xnu-src/fork-<12>-boot-args.json): reading the commits takes a few seconds and
     tools/hakios-config.py asks for it every time it runs."""
     xt = xnu_tree()
@@ -153,6 +154,14 @@ def fork_sources(profile="ios-16.5"):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"version": CACHE_VERSION, "sources": sources}, f)
     os.replace(tmp, cache)
+    return sources
+
+
+def all_fork_sources(profiles=DEFAULT_PROFILES):
+    """Combined fork sources across `profiles` (ios-27 first, plus ios-16.5 for legacy board compatibility)."""
+    sources = []
+    for p in profiles:
+        sources.extend(fork_sources(p))
     return sources
 
 
@@ -185,7 +194,7 @@ def scan(root, keep=None, fork=None):
     (fork_sources(): the kernel files of the fork, not tracked here; read from the fork, tools/xnu-tree.py, when not given).
     `keep`, if given, is filled with {file name: text} of every source file read (the descriptions are taken from it)."""
     if fork is None:
-        fork = fork_sources()
+        fork = all_fork_sources()
     found = collections.defaultdict(lambda: {"kernel": set(), "loader": set(), "user": set(), "str": set()})
     sources = []
     for f in tracked(root):
@@ -383,14 +392,17 @@ def main():
     ap.add_argument("--root", default=ROOT)
     ap.add_argument("--fork-dir", help="read the kernel's files from this directory (every file in it is one the fork adds; for the tests) "
                     "instead of the fork's checkout (tools/xnu-tree.py)")
+    ap.add_argument("--profile", help="scan only this OS profile's fork instead of DEFAULT_PROFILES (ios-27, ios-16.5)")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
     texts = {}
     if args.fork_dir:
         fork = [(f, text, text) for d, _, fs in sorted(os.walk(args.fork_dir)) for f in sorted(fs) if f.endswith(SOURCE)
                 for text in [open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]]
+    elif args.profile:
+        fork = fork_sources(args.profile)
     else:
-        fork = fork_sources()
+        fork = all_fork_sources()
     found = scan(root, keep=texts, fork=fork)
     config = symbols(root)
     rows = symbol_rows(found, texts, set(config))

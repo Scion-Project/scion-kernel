@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **741 arguments**: 629 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **936 arguments**: 826 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -30,9 +30,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `fb_beat` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_BEAT` |  |
 | `fb_ca_hz` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_CA_HZ` |  |
 | `fb_diff` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_DIFF` |  |
-| `fb_dpp` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_DPP` |  |
+| `fb_dpp` | K | `(patch)`, `MiniIOMobileFramebuffer.cpp`, `starlte_warm.c` | `CONFIG_FB_DPP` |  |
 | `fb_filter` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_FILTER` |  |
-| `fb_flip` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_FLIP` |  |
+| `fb_flip` | K | `(patch)`, `MiniIOMobileFramebuffer.cpp`, `starlte_warm.c` | `CONFIG_FB_FLIP` |  |
 | `fb_hz` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_HZ` |  |
 | `fb_intf` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_INTF` |  |
 | `fb_measure` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_MEASURE` |  |
@@ -110,7 +110,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mali_pll` | K | `hakios.mali.c` | `CONFIG_MALI_PLL` |  |
 | `mali_trace` | K | `hakios.mali.c` | `CONFIG_MALI_TRACE` |  |
 | `metal` | KU | `HakiosMetal.m`, `MiniIOMobileFramebuffer.cpp`, `hakios_metal_shown.c`, `inject_sb.c` | `CONFIG_METAL` |  |
-| `panel` | K | `hakios.s6e3ha8.c` | `CONFIG_PANEL` |  |
+| `panel` | K | `(patch)`, `hakios.s6e3ha8.c` | `CONFIG_PANEL` |  |
 | `panel_brightness` | K | `hakios.s6e3ha8.c` | `CONFIG_PANEL_BRIGHTNESS` |  |
 | `panel_gamma` | K | `hakios.s6e3ha8.c` | `CONFIG_PANEL_GAMMA` |  |
 | `panel_gamma_log` | K | `hakios.s6e3ha8.c` | `CONFIG_PANEL_GAMMA_LOG` |  |
@@ -140,7 +140,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `brcmfmac` | K | `hakios.bcm4361_bt.c`, `hakios.brcmfmac.c`, `lx_brcmf.c` | `CONFIG_BRCMFMAC` |  |
+| `brcmfmac` | K | `hakios.bcm4361_bt.c`, `hakios.brcmfmac.c`, `lx_brcmf.c`, `starlte_wifi.c` | `CONFIG_BRCMFMAC` |  |
 | `brcmfmac_debug` | K | `lx_brcmf.c` | `CONFIG_BRCMFMAC_DEBUG` |  |
 | `brcmfmac_poll` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL` |  |
 | `brcmfmac_poll_ms` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL_MS` |  |
@@ -171,7 +171,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_noise` | K | `hakios.apple80211.c` | `CONFIG_WIFI_NOISE` |  |
 | `wifi_nvram` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_NVRAM` |  |
 | `wifi_pause` | K | `hakios.wifi.c` | `CONFIG_WIFI_PAUSE` |  |
-| `wifi_pcie` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE` |  |
+| `wifi_pcie` | K | `(patch)`, `hakios.exynos_pcie.c`, `starlte_wifi.c` | `CONFIG_WIFI_PCIE` |  |
 | `wifi_pcie_coherent` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE_COHERENT` |  |
 | `wifi_pcie_mmu_bypass` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE_MMU_BYPASS` |  |
 | `wifi_pcie_mmu_probe` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE_MMU_PROBE` |  |
@@ -502,7 +502,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `devsh` | K | `hakios.dwc3.c` | `CONFIG_DEVSH` |  |
-| `usb_gadget` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET` |  |
+| `usb_gadget` | K | `hakios.dwc3.c`, `starlte_muic.c` | `CONFIG_USB_GADGET` |  |
 | `usb_gadget_clk` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_CLK` |  |
 | `usb_gadget_crlf` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_CRLF` |  |
 | `usb_gadget_drain` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_DRAIN` |  |
@@ -545,39 +545,134 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_log` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_LOG` |  |
 | `tmu_off` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_OFF` |  |
 | `tmu_poll` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_POLL` |  |
-| `tmu_stop` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
+| `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (26)
+## CPU, memory and boot (121)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
+| `-v` | K | `(patch)` | `CONFIG__V` |  |
 | `apfs_shared_space` | K | `(patch)` | `CONFIG_APFS_SHARED_SPACE` |  |
 | `avf_exit` | K | `loader_return.c` | `CONFIG_AVF_EXIT` |  |
 | `bootcpu` | KL | `loader.c`, `loader_return.c` | `CONFIG_BOOTCPU` |  |
 | `cpufreq` | K | `hakios.cpufreq.c` | `CONFIG_CPUFREQ` |  |
+| `cpufreq_gov` | K | `(patch)`, `hakios.exynos_cpufreq.c`, `starlte_touch.c` | `CONFIG_CPUFREQ_GOV` |  |
 | `cpuload` | K | `hakios.cpufreq.c` | `CONFIG_CPULOAD` |  |
 | `ddr` | K | `hakios.cpufreq.c` | `CONFIG_DDR` |  |
 | `ddr_rest` | K | `hakios.cpufreq.c` | `CONFIG_DDR_REST` |  |
 | `ddr_vote` | K | `hakios.cpufreq.c` | `CONFIG_DDR_VOTE` |  |
+| `decmpfs_path` | K | `(patch)` | `CONFIG_DECMPFS_PATH` |  |
 | `early_log` | K | `loader_return.c` | `CONFIG_EARLY_LOG` |  |
+| `emmcprobe` | K | `(patch)` | `CONFIG_EMMCPROBE` |  |
 | `epoch` | K | `GenericARMPE.cpp` |  | xl (the host's clock) |
 | `esslog` | K | `loader_return.c` | `CONFIG_ESSLOG` |  |
+| `extra_ram` | KL | `(patch)`, `hakios_extra_ram.h`, `loader.c` | `CONFIG_EXTRA_RAM` |  |
+| `extra_ram_canary` | K | `(patch)` | `CONFIG_EXTRA_RAM_CANARY` |  |
+| `extra_ram_mask` | K | `(patch)` | `CONFIG_EXTRA_RAM_MASK` |  |
 | `fb_planes` | K | `(patch)` | `CONFIG_FB_PLANES` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
+| `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
+| `m3off_auto` | K | `(patch)` | `CONFIG_M3OFF_AUTO` |  |
 | `machine_name` | K | `GenericARMPE.cpp` | `CONFIG_MACHINE_NAME` |  |
 | `membench` | K | `hakios.cpufreq.c` | `CONFIG_MEMBENCH` |  |
+| `ocp_guard` | K | `(patch)`, `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD` |  |
+| `ocp_guard_flags` | K | `(patch)`, `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD_FLAGS` |  |
 | `pan` | K | `(patch)` | `CONFIG_PAN` |  |
+| `perfmap` | K | `(patch)` | `CONFIG_PERFMAP` |  |
+| `persona_lax` | K | `(patch)` | `CONFIG_PERSONA_LAX` |  |
 | `rd` | KL | `(patch)`, `1100-virtio-pci-transport.patch`, `loader.c` | `CONFIG_RD` |  |
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
 | `return_panic` | K | `loader_return.c` | `CONFIG_RETURN_PANIC` |  |
+| `rootrw` | K | `(patch)` | `CONFIG_ROOTRW` |  |
+| `sbgl` | KU | `(patch)`, `sbca.c` | `CONFIG_SBGL` |  |
+| `sbm_cap_mb` | K | `(patch)` | `CONFIG_SBM_CAP_MB` |  |
+| `sbm_client_cap_mb` | K | `(patch)` | `CONFIG_SBM_CLIENT_CAP_MB` |  |
+| `sbm_holdings` | K | `(patch)` | `CONFIG_SBM_HOLDINGS` |  |
+| `sbm_prof` | K | `(patch)` | `CONFIG_SBM_PROF` |  |
+| `sbm_va_quar_ms` | K | `(patch)` | `CONFIG_SBM_VA_QUAR_MS` |  |
+| `sbpv` | K | `(patch)` | `CONFIG_SBPV` |  |
+| `scionup` | K | `(patch)` | `CONFIG_SCIONUP` |  |
+| `sdprobe` | K | `(patch)`, `starlte_sd.c` | `CONFIG_SDPROBE` |  |
+| `sgu_depth` | K | `(patch)` | `CONFIG_SGU_DEPTH` |  |
+| `sgu_dsball` | K | `(patch)` | `CONFIG_SGU_DSBALL` |  |
+| `sgu_dump` | K | `(patch)` | `CONFIG_SGU_DUMP` |  |
+| `sgu_flushmem` | K | `(patch)` | `CONFIG_SGU_FLUSHMEM` |  |
+| `sgu_flushred` | K | `(patch)` | `CONFIG_SGU_FLUSHRED` |  |
+| `sgu_irq` | K | `(patch)` | `CONFIG_SGU_IRQ` |  |
+| `sgu_irq_us` | K | `(patch)` | `CONFIG_SGU_IRQ_US` |  |
+| `sgu_nap_us` | K | `(patch)` | `CONFIG_SGU_NAP_US` |  |
+| `sgu_pc` | K | `(patch)` | `CONFIG_SGU_PC` |  |
+| `sgu_pipe` | K | `(patch)` | `CONFIG_SGU_PIPE` |  |
+| `sgu_pipe_main` | K | `(patch)` | `CONFIG_SGU_PIPE_MAIN` |  |
+| `sgu_pipe_side` | K | `(patch)` | `CONFIG_SGU_PIPE_SIDE` |  |
+| `sgu_pri` | K | `(patch)` | `CONFIG_SGU_PRI` |  |
+| `sgu_prof` | K | `(patch)` | `CONFIG_SGU_PROF` |  |
+| `sgu_slots` | K | `(patch)` | `CONFIG_SGU_SLOTS` |  |
+| `sgu_spin_us` | K | `(patch)` | `CONFIG_SGU_SPIN_US` |  |
+| `sgu_va_soon_ms` | K | `(patch)` | `CONFIG_SGU_VA_SOON_MS` |  |
+| `sgu_wc_attr` | K | `(patch)` | `CONFIG_SGU_WC_ATTR` |  |
+| `sgu_wc_sh` | K | `(patch)` | `CONFIG_SGU_WC_SH` |  |
 | `sleep_cores` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES` |  |
 | `sleep_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES_AFTER` |  |
 | `small_cores` | K | `(patch)` | `CONFIG_SMALL_CORES` |  |
 | `small_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SMALL_CORES_AFTER` |  |
+| `smpburst` | K | `(patch)` | `CONFIG_SMPBURST` |  |
+| `smpburst_at` | K | `(patch)` | `CONFIG_SMPBURST_AT` |  |
+| `smpburst_ms` | K | `(patch)` | `CONFIG_SMPBURST_MS` |  |
+| `smpburst_s` | K | `(patch)` | `CONFIG_SMPBURST_S` |  |
+| `stargpu_cool` | K | `(patch)` | `CONFIG_STARGPU_COOL` |  |
+| `stargpu_mv` | K | `(patch)` | `CONFIG_STARGPU_MV` |  |
+| `stargpu_selftest` | K | `(patch)` | `CONFIG_STARGPU_SELFTEST` |  |
+| `sweet_extkit_unsigned_cache` | K | `(patch)` | `CONFIG_SWEET_EXTKIT_UNSIGNED_CACHE` |  |
+| `sweet_priv_ent` | K | `(patch)` | `CONFIG_SWEET_PRIV_ENT` |  |
+| `sweet_sbx_ext` | K | `(patch)` | `CONFIG_SWEET_SBX_EXT` |  |
+| `sweet_sr_spec` | K | `(patch)` | `CONFIG_SWEET_SR_SPEC` |  |
+| `sweet_vmlog` | K | `(patch)` | `CONFIG_SWEET_VMLOG` |  |
+| `sweetacl` | K | `(patch)` | `CONFIG_SWEETACL` |  |
+| `sweetappsandbox` | K | `(patch)` | `CONFIG_SWEETAPPSANDBOX` |  |
+| `sweetatpath` | K | `(patch)` | `CONFIG_SWEETATPATH` |  |
+| `sweetchg` | K | `(patch)`, `starlte_charger.c` | `CONFIG_SWEETCHG` |  |
+| `sweetcontee` | K | `(patch)` | `CONFIG_SWEETCONTEE` |  |
+| `sweetcrashimg` | K | `(patch)` | `CONFIG_SWEETCRASHIMG` |  |
+| `sweetcrashterse` | K | `(patch)` | `CONFIG_SWEETCRASHTERSE` |  |
+| `sweeteacces` | K | `(patch)` | `CONFIG_SWEETEACCES` |  |
+| `sweetfast` | K | `(patch)` | `CONFIG_SWEETFAST` |  |
+| `sweetfb_cav` | K | `(patch)` | `CONFIG_SWEETFB_CAV` |  |
+| `sweetfb_dpp` | K | `(patch)`, `starlte_warm.c` | `CONFIG_SWEETFB_DPP` |  |
+| `sweetfb_frameinfo` | K | `(patch)` | `CONFIG_SWEETFB_FRAMEINFO` |  |
+| `sweetfb_layerlog` | K | `(patch)` | `CONFIG_SWEETFB_LAYERLOG` |  |
+| `sweetfb_nowait` | K | `(patch)` | `CONFIG_SWEETFB_NOWAIT` |  |
+| `sweetfb_prof` | K | `(patch)` | `CONFIG_SWEETFB_PROF` |  |
+| `sweetfb_rate` | K | `(patch)` | `CONFIG_SWEETFB_RATE` |  |
+| `sweetfb_trace` | K | `(patch)` | `CONFIG_SWEETFB_TRACE` |  |
+| `sweetfg` | K | `(patch)` | `CONFIG_SWEETFG` |  |
+| `sweethalt` | K | `(patch)` | `CONFIG_SWEETHALT` |  |
+| `sweetinject` | K | `(patch)`, `sweet_amfi.c` | `CONFIG_SWEETINJECT` |  |
+| `sweetiolog` | K | `(patch)` | `CONFIG_SWEETIOLOG` |  |
+| `sweetmemscale` | K | `(patch)` | `CONFIG_SWEETMEMSCALE` |  |
+| `sweetmsg` | K | `(patch)` | `CONFIG_SWEETMSG` |  |
+| `sweetnull` | K | `(patch)` | `CONFIG_SWEETNULL` |  |
+| `sweetquiet` | K | `(patch)` | `CONFIG_SWEETQUIET` |  |
+| `sweetscan` | K | `(patch)` | `CONFIG_SWEETSCAN` |  |
+| `sweetswipe` | K | `(patch)`, `starlte_touch.c` | `CONFIG_SWEETSWIPE` |  |
+| `sweettrace` | K | `(patch)` | `CONFIG_SWEETTRACE` |  |
+| `sweettracename` | K | `(patch)` | `CONFIG_SWEETTRACENAME` |  |
+| `sweetwdog` | K | `(patch)` | `CONFIG_SWEETWDOG` |  |
 | `syssleep` | K | `(patch)` | `CONFIG_SYSSLEEP` |  |
+| `thermgov` | K | `(patch)` | `CONFIG_THERMGOV` |  |
+| `thermgov_batt` | K | `(patch)` | `CONFIG_THERMGOV_BATT` |  |
+| `thermgov_dwell` | K | `(patch)` | `CONFIG_THERMGOV_DWELL` |  |
+| `thermgov_failsafe` | K | `(patch)` | `CONFIG_THERMGOV_FAILSAFE` |  |
+| `thermgov_filter` | K | `(patch)` | `CONFIG_THERMGOV_FILTER` |  |
+| `thermgov_hold` | K | `(patch)` | `CONFIG_THERMGOV_HOLD` |  |
+| `thermgov_hyst` | K | `(patch)` | `CONFIG_THERMGOV_HYST` |  |
+| `thermgov_park` | K | `(patch)` | `CONFIG_THERMGOV_PARK` |  |
+| `thermgov_trips` | K | `(patch)` | `CONFIG_THERMGOV_TRIPS` |  |
+| `ufs_root` | K | `(patch)`, `frankel_stubs.c` | `CONFIG_UFS_ROOT` |  |
+| `ufsprobe` | K | `(patch)` | `CONFIG_UFSPROBE` |  |
 
 ## Debugging (9)
 
@@ -593,7 +688,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ustacks_threads` | K | `user_exception_trace.c` | `CONFIG_USTACKS_THREADS` |  |
 | `ustacks_tname` | K | `user_exception_trace.c` | `CONFIG_USTACKS_TNAME` |  |
 
-## Loader (14)
+## Loader (13)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -601,8 +696,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `core0` | KL | `loader.c`, `psci_smp.c` | `CONFIG_CORE0` |  |
 | `core1` | L | `loader.c` | `CONFIG_CORE1` |  |
 | `cpumask` | L | `loader.c` | `CONFIG_CPUMASK` |  |
-| `cpus` | L | `loader.c` | `CONFIG_CPUS` |  |
-| `extra_ram` | KL | `hakios_extra_ram.h`, `loader.c` | `CONFIG_EXTRA_RAM` |  |
+| `cpus` | KL | `SweetCPU.cpp`, `loader.c` | `CONFIG_CPUS` |  |
 | `gamut` | L | `loader.c` | `CONFIG_GAMUT` |  |
 | `loader_platform` | L | `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `mfc` | KLU | `hakios.exynos_mfc.c`, `inject_media.c`, `loader.c` | `CONFIG_MFC` |  |
@@ -612,10 +706,22 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (217)
+## User space (318)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
+| `a5fb_hz` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_HZ` |  |
+| `a5fb_keep_on` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_KEEP_ON` |  |
+| `a5fb_noconsole` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_NOCONSOLE` |  |
+| `a5fb_perf` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_PERF` |  |
+| `a5gpu` | K | `A5XELTEGPU.cpp` | `CONFIG_A5GPU` |  |
+| `a5keys` | K | `a5xelte_keys.c` | `CONFIG_A5KEYS` |  |
+| `a5log` | K | `a5xelte_emmc.c` | `CONFIG_A5LOG` |  |
+| `a5touchbus` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHBUS` |  |
+| `a5touchlog` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHLOG` |  |
+| `a5touchprobe` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHPROBE` |  |
+| `aks_default_class` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_DEFAULT_CLASS` |  |
+| `aks_verbose` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_VERBOSE` |  |
 | `anim_max` | U | `inject_sb.c` | `CONFIG_ANIM_MAX` |  |
 | `applog` | K | `hakios.exec.c` | `CONFIG_APPLOG` |  |
 | `applog_name` | K | `hakios.exec.c` | `CONFIG_APPLOG_NAME` |  |
@@ -706,7 +812,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cp_vss` | K | `hakios.shannon.c` | `CONFIG_CP_VSS` |  |
 | `cp_wait` | K | `hakios.shannon.c` | `CONFIG_CP_WAIT` |  |
 | `cp_warm` | K | `hakios.shannon.c` | `CONFIG_CP_WARM` |  |
-| `cpufreq_gov` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV` |  |
 | `cpufreq_gov_big_dual` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_DUAL` |  |
 | `cpufreq_gov_big_max` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_MAX` |  |
 | `cpufreq_gov_big_min` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_MIN` |  |
@@ -720,7 +825,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cpufreq_ocp` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_OCP` |  |
 | `cpufreq_ocp_regs` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_OCP_REGS` |  |
 | `cs_relax_platform_task_ports` | K | `1002-avf-security-level.patch` | `CONFIG_CS_RELAX_PLATFORM_TASK_PORTS` |  |
+| `decmpfs_lz4` | K | `decmpfs_lz4.c` | `CONFIG_DECMPFS_LZ4` |  |
 | `dl_max` | U | `inject_sb.c` | `CONFIG_DL_MAX` |  |
+| `dpu_probe` | K | `hakios.exynos_dpu.c` | `CONFIG_DPU_PROBE` |  |
+| `emmcroot` | K | `a5xelte_emmc.c` | `CONFIG_EMMCROOT` |  |
+| `emmcwrite` | K | `a5xelte_emmc.c` | `CONFIG_EMMCWRITE` |  |
 | `fb_psr` | K | `hakios.exynos_dpu.c` | `CONFIG_FB_PSR` |  |
 | `fp_s9` | K | `hakios.exynos_iris.c` | `CONFIG_FP_S9` |  |
 | `gl` | U | `inject.c`, `inject_sb.c` | `CONFIG_GL` |  |
@@ -741,6 +850,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu3d` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D` |  |
 | `gpu3d_size` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D_SIZE` |  |
 | `hakios_dev_strict` | K | `hakios.dev_strict.h` | `CONFIG_HAKIOS_DEV_STRICT` |  |
+| `herofg` | K | `herolte_battery.c` | `CONFIG_HEROFG` |  |
+| `herogpu` | K | `herolte_gpu.c` | `CONFIG_HEROGPU` |  |
+| `herolog` | K | `herolte_ufs.c` | `CONFIG_HEROLOG` |  |
+| `herotouch` | K | `herolte_touch.c` | `CONFIG_HEROTOUCH` |  |
+| `herotouchslow` | K | `herolte_touch.c` | `CONFIG_HEROTOUCHSLOW` |  |
+| `hfs_corruption_panics` | K | `0026-stage-hfs.patch`, `sweet_hfs_iokit.c` | `CONFIG_HFS_CORRUPTION_PANICS` |  |
+| `hidq_force_usage_pair` | K | `IOHIDEventServiceUserClient.cpp` | `CONFIG_HIDQ_FORCE_USAGE_PAIR` |  |
+| `hidq_no_full_msg` | K | `IOHIDEventServiceQueue.cpp` | `CONFIG_HIDQ_NO_FULL_MSG` |  |
+| `hidq_size` | K | `IOHIDEventServiceUserClient.cpp` | `CONFIG_HIDQ_SIZE` |  |
 | `ioaes` | K | `MiniIOAESAccelerator.cpp` | `CONFIG_IOAES` |  |
 | `iris_s9` | K | `hakios.exynos_iris.c` | `CONFIG_IRIS_S9` |  |
 | `iris_s9_exp` | K | `hakios.exynos_iris.c` | `CONFIG_IRIS_S9_EXP` |  |
@@ -764,7 +882,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `m3_flush` | K | `psci_smp.c` | `CONFIG_M3_FLUSH` |  |
 | `m3_ids` | K | `psci_smp.c` | `CONFIG_M3_IDS` |  |
 | `m3_prep` | K | `hakios.exynos_m3.c`, `hakios_arm_init.h`, `hakios_commpage.h` | `CONFIG_M3_PREP` |  |
-| `mc_ce` | K | `mc_ce.c` | `CONFIG_MC_CE` |  |
+| `mc_ce` | K | `0280-osfmk-minicrypto.patch`, `mc_ce.c` | `CONFIG_MC_CE` |  |
 | `md0` | K | `1101-virtio-disk-as-md0.patch` | `CONFIG_MD0` |  |
 | `mediamtl` | U | `inject_media.c` | `CONFIG_MEDIAMTL` |  |
 | `metal_all` | U | `HakiosMetalCA.m` | `CONFIG_METAL_ALL` |  |
@@ -789,29 +907,93 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mfc_irq` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_IRQ` |  |
 | `mfc_mif_khz` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_MIF_KHZ` |  |
 | `mfc_zc` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_ZC` |  |
-| `ocp_guard` | K | `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD` |  |
-| `ocp_guard_flags` | K | `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD_FLAGS` |  |
 | `passcode_debug` | U | `passcoded.m` | `CONFIG_PASSCODE_DEBUG` |  |
 | `passcode_reset` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_RESET` |  |
 | `passcode_selftest` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_SELFTEST` |  |
 | `perfctl` | K | `hakios.perfctl.c` | `CONFIG_PERFCTL` |  |
 | `poster_retry` | U | `poster_retry.c` | `CONFIG_POSTER_RETRY` |  |
+| `pthread_mutex_default_policy` | K | `0019-stage-libpthread.patch` | `CONFIG_PTHREAD_MUTEX_DEFAULT_POLICY` |  |
 | `root_apfs` | U | `init.c` | `CONFIG_ROOT_APFS` |  |
-| `rtc_pmic` | K | `hakios.s2mps18_rtc.c` | `CONFIG_RTC_PMIC` |  |
+| `rtc_pmic` | K | `hakios.s2mps18_rtc.c`, `starlte_rtc.c` | `CONFIG_RTC_PMIC` |  |
 | `sb_bar` | U | `inject_sb.c` | `CONFIG_SB_BAR` |  |
 | `sb_delay` | U | `inject_sb.c` |  | xl (XL_SB_DELAY) |
 | `sb_fps` | U | `inject_sb.c` | `CONFIG_SB_FPS` |  |
 | `sbc3s` | U | `sbca.c` | `CONFIG_SBC3S` |  |
-| `sbgl` | U | `sbca.c` | `CONFIG_SBGL` |  |
+| `sbmtl` | K | `StarbiteAccelerator.cpp` | `CONFIG_SBMTL` |  |
+| `sboverlay` | K | `starlte_overlay.c` | `CONFIG_SBOVERLAY` |  |
 | `sbprof` | U | `sbca.c` | `CONFIG_SBPROF` |  |
 | `sbshot` | U | `sbca.c` | `CONFIG_SBSHOT` |  |
 | `sbwarm` | U | `sbca_warmup.h` | `CONFIG_SBWARM` |  |
 | `scgpu.addr` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_SCGPU_ADDR` |  |
 | `scgpu.size` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_SCGPU_SIZE` |  |
+| `scion_guard` | K | `starlte_guard.c` | `CONFIG_SCION_GUARD` |  |
 | `scsnd.addr` | K | `hakios.scsnd.c` | `CONFIG_SCSND_ADDR` |  |
 | `scsnd.size` | K | `hakios.scsnd.c` | `CONFIG_SCSND_SIZE` |  |
+| `sdbench` | K | `starlte_sd.c` | `CONFIG_SDBENCH` |  |
+| `sddiv` | K | `starlte_sd.c` | `CONFIG_SDDIV` |  |
+| `sdfifo32` | K | `starlte_sd.c` | `CONFIG_SDFIFO32` |  |
+| `sdhold` | K | `starlte_sd.c` | `CONFIG_SDHOLD` |  |
+| `sdhs` | K | `starlte_sd.c` | `CONFIG_SDHS` |  |
+| `sdlog` | K | `starlte_sd.c` | `CONFIG_SDLOG` |  |
+| `sdroot` | K | `starlte_sd.c` | `CONFIG_SDROOT` |  |
+| `sdrw` | K | `starlte_sd.c` | `CONFIG_SDRW` |  |
+| `shub_hid` | K | `SweetHIDSensors.cpp` | `CONFIG_SHUB_HID` |  |
 | `siri_orb` | U | `inject_sb.c` | `CONFIG_SIRI_ORB` |  |
 | `splash_lines` | K | `scion_splash.c` | `CONFIG_SPLASH_LINES` |  |
+| `starcpu` | K | `starlte_touch.c` | `CONFIG_STARCPU` |  |
+| `stargpu` | K | `starlte_gpu.c` | `CONFIG_STARGPU` |  |
+| `starsmpprobe` | K | `starlte_smp.c` | `CONFIG_STARSMPPROBE` |  |
+| `startop` | K | `starlte_smp.c` | `CONFIG_STARTOP` |  |
+| `startouch` | K | `starlte_touch.c` | `CONFIG_STARTOUCH` |  |
+| `startouch_ms` | K | `starlte_touch.c` | `CONFIG_STARTOUCH_MS` |  |
+| `startouchpwr` | K | `starlte_touch.c` | `CONFIG_STARTOUCHPWR` |  |
+| `sweet_amfi_debug` | K | `sweet_amfi.c` | `CONFIG_SWEET_AMFI_DEBUG` |  |
+| `sweetafc` | K | `starlte_charger.c` | `CONFIG_SWEETAFC` |  |
+| `sweetbattery` | K | `SweetBattery.cpp` | `CONFIG_SWEETBATTERY` |  |
+| `sweetc2` | K | `sweet_c2.c` | `CONFIG_SWEETC2` |  |
+| `sweetc2cpu` | K | `sweet_c2.c` | `CONFIG_SWEETC2CPU` |  |
+| `sweetc2delay` | K | `sweet_c2.c` | `CONFIG_SWEETC2DELAY` |  |
+| `sweetc2dry` | K | `sweet_c2.c` | `CONFIG_SWEETC2DRY` |  |
+| `sweetc2flags` | K | `sweet_c2.c` | `CONFIG_SWEETC2FLAGS` |  |
+| `sweetc2log` | K | `sweet_c2.c` | `CONFIG_SWEETC2LOG` |  |
+| `sweetc2max` | K | `sweet_c2.c` | `CONFIG_SWEETC2MAX` |  |
+| `sweetchg_drain` | K | `starlte_charger.c` | `CONFIG_SWEETCHG_DRAIN` |  |
+| `sweetdumpfile` | K | `herolte_ufs.c` | `CONFIG_SWEETDUMPFILE` |  |
+| `sweetepoch` | K | `starlte_rtc.c` | `CONFIG_SWEETEPOCH` |  |
+| `sweetfb_copythreads` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_COPYTHREADS` |  |
+| `sweetfb_gpu` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_GPU` |  |
+| `sweetfb_hz` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_HZ` |  |
+| `sweetfb_lh` | K | `SweetFramebuffer.cpp`, `SweetHID.cpp` | `CONFIG_SWEETFB_LH` |  |
+| `sweetfb_lw` | K | `SweetFramebuffer.cpp`, `SweetHID.cpp` | `CONFIG_SWEETFB_LW` |  |
+| `sweetfb_native` | K | `SweetFramebuffer.cpp`, `SweetHID.cpp` | `CONFIG_SWEETFB_NATIVE` |  |
+| `sweetfb_noconsole` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_NOCONSOLE` |  |
+| `sweetfb_relbuf` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_RELBUF` |  |
+| `sweetfb_scale` | K | `SweetFramebuffer.cpp`, `SweetHID.cpp` | `CONFIG_SWEETFB_SCALE` |  |
+| `sweetfbcrop` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFBCROP` |  |
+| `sweetfbdump` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFBDUMP` |  |
+| `sweetfbstats` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFBSTATS` |  |
+| `sweethidsys` | K | `SweetHIDSystem.cpp` | `CONFIG_SWEETHIDSYS` |  |
+| `sweethidtest` | K | `SweetHID.cpp` | `CONFIG_SWEETHIDTEST` |  |
+| `sweetkeys` | K | `sweet_keys.c` | `CONFIG_SWEETKEYS` |  |
+| `sweetlog` | K | `sweet_ufs.c` | `CONFIG_SWEETLOG` |  |
+| `sweetm3unpin` | K | `sweet_a64e.c` | `CONFIG_SWEETM3UNPIN` |  |
+| `sweetprof_us` | K | `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
+| `sweetreboot` | K | `herolte_ufs.c` | `CONFIG_SWEETREBOOT` |  |
+| `sweetsample` | K | `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
+| `sweetspeed` | K | `sweet_a64e.c` | `CONFIG_SWEETSPEED` |  |
+| `sweetsurfdbg` | K | `SweetSurface.cpp` | `CONFIG_SWEETSURFDBG` |  |
+| `sweettouch` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCH` |  |
+| `sweettouchdelay` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCHDELAY` |  |
+| `sweettouchirq` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCHIRQ` |  |
+| `sweettouchmouse` | K | `SweetHID.cpp` | `CONFIG_SWEETTOUCHMOUSE` |  |
+| `sweettouchrel` | K | `SweetHID.cpp` | `CONFIG_SWEETTOUCHREL` |  |
+| `sweettouchscroll` | K | `SweetHID.cpp` | `CONFIG_SWEETTOUCHSCROLL` |  |
+| `sweettouchtest` | K | `SweetHID.cpp` | `CONFIG_SWEETTOUCHTEST` |  |
+| `sweetusb` | K | `sweet_usb.c` | `CONFIG_SWEETUSB` |  |
+| `sweetusblog` | K | `sweet_usb.c` | `CONFIG_SWEETUSBLOG` |  |
+| `sweetwarm` | K | `starlte_warm.c` | `CONFIG_SWEETWARM` |  |
+| `sweetwarm_smp` | K | `starlte_warm.c` | `CONFIG_SWEETWARM_SMP` |  |
+| `sweetwarmed` | K | `starlte_warm.c` | `CONFIG_SWEETWARMED` |  |
 | `switcher_wallpaper` | U | `inject_sb.c` | `CONFIG_SWITCHER_WALLPAPER` |  |
 | `system_apfs` | U | `init.c` | `CONFIG_SYSTEM_APFS` |  |
 | `systrace_name` | K | `hakios.systrace.c` | `CONFIG_SYSTRACE_NAME` |  |
@@ -819,7 +1001,16 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touch_fault` | U | `inject.c` | `CONFIG_TOUCH_FAULT` |  |
 | `tu_debug` | U | `HakiosMetalCA.m` | `CONFIG_TU_DEBUG` |  |
 | `ucache_trap` | K | `hakios_arm_init.h` | `CONFIG_UCACHE_TRAP` |  |
+| `ufscache` | K | `herolte_ufs.c`, `sweet_ufs.c` | `CONFIG_UFSCACHE` |  |
+| `ufslogsecs` | K | `sweet_ufs.c` | `CONFIG_UFSLOGSECS` |  |
+| `ufsmulti` | K | `herolte_ufs.c` | `CONFIG_UFSMULTI` |  |
+| `ufsroot` | K | `herolte_ufs.c`, `sweet_ufs.c` | `CONFIG_UFSROOT` |  |
+| `ufsrootlen` | K | `herolte_ufs.c` | `CONFIG_UFSROOTLEN` |  |
+| `ufsrootoff` | K | `herolte_ufs.c` | `CONFIG_UFSROOTOFF` |  |
+| `ufsrw` | K | `herolte_ufs.c`, `sweet_ufs.c` | `CONFIG_UFSRW` |  |
+| `ufswait` | K | `herolte_ufs.c`, `sweet_ufs.c` | `CONFIG_UFSWAIT` |  |
 | `ui_lite` | U | `inject_sb.c` | `CONFIG_UI_LITE` |  |
+| `usb_muic` | K | `starlte_muic.c` | `CONFIG_USB_MUIC` |  |
 | `var_hfs` | U | `init.c` | `CONFIG_VAR_HFS` |  |
 | `var_seed` | U | `init.c` | `CONFIG_VAR_SEED` |  |
 | `var_store` | U | `init.c`, `var_store.c` | `CONFIG_VAR_STORE` |  |
@@ -832,4 +1023,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wallpaper_cache` | U | `inject_sb.c` | `CONFIG_WALLPAPER_CACHE` |  |
 | `wallpaper_freeze` | U | `inject_sb.c` | `CONFIG_WALLPAPER_FREEZE` |  |
 | `wdt` | L | `wdt_exynos.c` | `CONFIG_WDT` |  |
+| `wifi_delay` | K | `starlte_wifi.c` | `CONFIG_WIFI_DELAY` |  |
+| `wifi_dir` | K | `starlte_wifi.c` | `CONFIG_WIFI_DIR` |  |
+| `wifi_reserve_mb` | K | `starlte_wifi.c` | `CONFIG_WIFI_RESERVE_MB` |  |
+| `wifi_root_wait` | K | `starlte_wifi.c` | `CONFIG_WIFI_ROOT_WAIT` |  |
 | `xpcproxy_idversion` | K | `hakios.exec.c` | `CONFIG_XPCPROXY_IDVERSION` |  |
