@@ -1679,6 +1679,40 @@ mo_event_ops(NmbCommandBuffer *cb, unsigned at)
    return true;
 }
 
+/* Scheduled, once: Metal's "handed to the GPU". The frontend's commitAndWaitUntilSubmitted -- Core Animation's server
+ * commits a frame with it and only then names the surface in its swap -- is a commit and a wait for this, and the
+ * kernel's present waits for the chains queued when the swap came (PRESENT.md: the GPU queue's last chain number). So it
+ * comes once the last pass is submitted: every earlier pass is done by then (they run one at a time), the last is in the
+ * kernel's queue, and the present waits for it. Before M4 it came before the first submit, and a swap could name a
+ * surface none of whose passes the kernel had yet. It comes earlier only where waiting longer could deadlock: before a
+ * wait for an event (the CPU may signal it once this command buffer is scheduled). Scheduled handlers still run before
+ * the completed ones. */
+static void
+mo_scheduled(NmbCommandBuffer *cb)
+{
+   pthread_mutex_lock(&cb->lock);
+   const bool already = cb->scheduled;
+   cb->scheduled = true;
+   if (!already && cb->status < 3)
+      cb->status = 3; /* scheduled */
+   pthread_cond_broadcast(&cb->done);
+   pthread_mutex_unlock(&cb->lock);
+   if (already)
+      return;
+   for (unsigned i = 0; i < cb->nr_on_scheduled; i++)
+      cb->on_scheduled[i](cb->on_scheduled_ctx[i]);
+}
+
+/* an event wait recorded at AT (before pass AT; at nr_passes, after the last) */
+static bool
+mo_waits_at(const NmbCommandBuffer *cb, unsigned at)
+{
+   for (unsigned i = 0; i < cb->nr_event_ops; i++)
+      if (cb->event_ops[i].at == at && !cb->event_ops[i].signal)
+         return true;
+   return false;
+}
+
 static void *
 mo_complete(void *arg)
 {
@@ -1687,21 +1721,16 @@ mo_complete(void *arg)
    struct mm_gpu *gpu = q->device->gpu;
    uint64_t status = 4; /* completed */
 
-   /* its turn on the queue: then it is scheduled (Metal's order: scheduled handlers before completed ones) */
+   /* its turn on the queue; scheduled once its last pass is submitted (mo_scheduled) */
    pthread_mutex_lock(&q->lock);
    while (q->done_ticket != cb->ticket)
       pthread_cond_wait(&q->turn, &q->lock);
    pthread_mutex_unlock(&q->lock);
-   pthread_mutex_lock(&cb->lock);
-   cb->scheduled = true;
-   cb->status = 3; /* scheduled */
-   pthread_cond_broadcast(&cb->done);
-   pthread_mutex_unlock(&cb->lock);
-   for (unsigned i = 0; i < cb->nr_on_scheduled; i++)
-      cb->on_scheduled[i](cb->on_scheduled_ctx[i]);
 
    cb->gpu_start = mo_now();
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
+      if (mo_waits_at(cb, i))
+         mo_scheduled(cb);
       if (!mo_event_ops(cb, i)) {
          status = 5;
          break;
@@ -1713,6 +1742,8 @@ mo_complete(void *arg)
       }
       mo_sync(gpu, cb->passes[i].pass, false);
       const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
+      if (submitted && i + 1 == cb->nr_passes)
+         mo_scheduled(cb); /* the last pass is in the kernel's queue */
       const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
       if (waited == 0)
          mo_sync(gpu, cb->passes[i].pass, true);
@@ -1729,8 +1760,11 @@ mo_complete(void *arg)
          status = 5;
       }
    }
+   if (status == 4 && mo_waits_at(cb, cb->nr_passes))
+      mo_scheduled(cb);
    if (status == 4 && !mo_event_ops(cb, cb->nr_passes)) /* what was recorded after the last pass */
       status = 5;
+   mo_scheduled(cb); /* no pass, or one failed: still scheduled before completed */
    cb->gpu_end = mo_now();
    pthread_mutex_lock(&cb->lock);
    cb->status = status;
