@@ -1,3 +1,14 @@
+_V	arg	-v	CPU, memory and boot	k	(patch)	
+A5FB_HZ	arg	a5fb_hz	User space	k	SweetFramebuffer.cpp	
+A5FB_KEEP_ON	arg	a5fb_keep_on	User space	k	SweetFramebuffer.cpp	
+A5FB_NOCONSOLE	arg	a5fb_noconsole	User space	k	SweetFramebuffer.cpp	
+A5FB_PERF	arg	a5fb_perf	User space	k	SweetFramebuffer.cpp	
+A5GPU	arg	a5gpu	User space	k	A5XELTEGPU.cpp	
+A5KEYS	arg	a5keys	User space	k	a5xelte_keys.c	
+A5LOG	arg	a5log	User space	k	a5xelte_emmc.c	
+A5TOUCHBUS	arg	a5touchbus	User space	k	a5xelte_touch.c	
+A5TOUCHLOG	arg	a5touchlog	User space	k	a5xelte_touch.c	
+A5TOUCHPROBE	arg	a5touchprobe	User space	k	a5xelte_touch.c	
 ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.ufshc.lga.h	
 ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eight steps (1 only looks, 7 plays a tone, 8 serves iOS); 0 or none: left alone
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
@@ -41,6 +52,8 @@ ADSP_RETURN	arg	adsp_return	Audio and battery	k	hakios.adsp.c
 ADSP_STEP	arg	adsp_step	Audio and battery	k	hakios.adsp.c	
 ADSP_WAIT	arg	adsp_wait	Audio and battery	k	hakios.adsp.c	
 ADT_LAYER	arg	adt_layer	Loader	l	loader.c	
+AKS_DEFAULT_CLASS	arg	aks_default_class	User space	k	0026-stage-hfs.patch	
+AKS_VERBOSE	arg	aks_verbose	User space	k	0026-stage-hfs.patch	
 ANIM_MAX	arg	anim_max	User space	u	inject_sb.c	
 APFS_CHEAP	arg	apfs_cheap	Storage and APFS	k	apfs_vfsops.c	
 APFS_CHECK	arg	apfs_check	Storage and APFS	k	hakios.apfs_check.c	walk the whole volume and print only the totals
@@ -79,7 +92,7 @@ AVF_EXIT	arg	avf_exit	CPU, memory and boot	k	loader_return.c
 BACKLIGHT	arg	backlight	GPU and display	k	hakios.backlight.cpp	
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.scfb_battery.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c	every property once, for the log (which number is which on this phone's firmware)
-BRCMFMAC	arg	brcmfmac	Wi-Fi	k	hakios.bcm4361_bt.c,hakios.brcmfmac.c,lx_brcmf.c	brcmfmac's probe: its PCI device table, BAR0 and BAR1 mapped, bus mastering on, the chip's ID
+BRCMFMAC	arg	brcmfmac	Wi-Fi	k	hakios.bcm4361_bt.c,hakios.brcmfmac.c,lx_brcmf.c,starlte_wifi.c	brcmfmac's probe: its PCI device table, BAR0 and BAR1 mapped, bus mastering on, the chip's ID
 BRCMFMAC_DEBUG	arg	brcmfmac_debug	Wi-Fi	k	lx_brcmf.c	
 BRCMFMAC_POLL	arg	brcmfmac_poll	Wi-Fi	k	lx_pci.c	
 BRCMFMAC_POLL_MS	arg	brcmfmac_poll_ms	Wi-Fi	k	lx_pci.c	
@@ -208,7 +221,7 @@ CP_SIM	arg	cp_sim	User space	k	hakios.shannon.c	in low power mode, once the SIM 
 CP_VSS	arg	cp_vss	User space	k	hakios.shannon.c	the image's VSS part (the voice processor's) is not copied
 CP_WAIT	arg	cp_wait	User space	k	hakios.shannon.c	seconds the started modem is watched before it is put back in reset (20; 25 with the link)
 CP_WARM	arg	cp_warm	User space	k	hakios.shannon.c	go on with a CP that an earlier kernel of this power-on started (after a warm restart), reading and writing its memory as before 18 Nov
-CPUFREQ_GOV	arg	cpufreq_gov	User space	k	hakios.exynos_cpufreq.c	run it (0, or none: the fixed rates of cpufreq_lit= and cpufreq_big=)
+CPUFREQ_GOV	arg	cpufreq_gov	CPU, memory and boot	k	(patch),hakios.exynos_cpufreq.c,starlte_touch.c	run it (0, or none: the fixed rates of cpufreq_lit= and cpufreq_big=)
 CPUFREQ_GOV_BIG_DUAL	arg	cpufreq_gov_big_dual	User space	k	hakios.exynos_cpufreq.c	
 CPUFREQ_GOV_BIG_MAX	arg	cpufreq_gov_big_max	User space	k	hakios.exynos_cpufreq.c	
 CPUFREQ_GOV_BIG_MIN	arg	cpufreq_gov_big_min	User space	k	hakios.exynos_cpufreq.c	
@@ -219,7 +232,7 @@ CPUFREQ_GOV_LIT_MAX	arg	cpufreq_gov_lit_max	User space	k	hakios.exynos_cpufreq.c
 CPUFREQ_GOV_LIT_MIN	arg	cpufreq_gov_lit_min	User space	k	hakios.exynos_cpufreq.c	
 CPUFREQ_GOV_LOG	arg	cpufreq_gov_log	User space	k	hakios.exynos_cpufreq.c	a summary line this often (0: none; 1)
 CPUFREQ_GOV_MS	arg	cpufreq_gov_ms	User space	k	hakios.exynos_cpufreq.c	the load window (20 to 200; 40)
-CPUFREQ_OCP	arg	cpufreq_ocp	User space	k	hakios.exynos_cpufreq.c	the PMIC's CPU over-current warning on, and with it Samsung's star2lte limits for the M3s: 1924000 with three or four online, 2314000 with one or two
+CPUFREQ_OCP	arg	cpufreq_ocp	User space	k	hakios.exynos_cpufreq.c	
 CPUFREQ_OCP_REGS	arg	cpufreq_ocp_regs	User space	k	hakios.exynos_cpufreq.c	
 CPULOAD	arg	cpuload	CPU, memory and boot	k	hakios.cpufreq.c	every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture)
 CPUMASK	arg	cpumask	Loader	l	loader.c	
@@ -232,20 +245,28 @@ CS_RELAX_PLATFORM_TASK_PORTS	arg	cs_relax_platform_task_ports	User space	k	1002-
 DDR	arg	ddr	CPU, memory and boot	k	hakios.cpufreq.c	the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read
 DDR_REST	arg	ddr_rest	CPU, memory and boot	k	hakios.cpufreq.c	
 DDR_VOTE	arg	ddr_vote	CPU, memory and boot	k	hakios.cpufreq.c	
+DECMPFS_LZ4	arg	decmpfs_lz4	User space	k	decmpfs_lz4.c	
+DECMPFS_PATH	arg	decmpfs_path	CPU, memory and boot	k	(patch)	
 DEVSH	arg	devsh	USB	k	hakios.dwc3.c	
 DISPLAY_PROBE	arg	display_probe	GPU and display	k	hakios.adreno.c	before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written)
 DL_MAX	arg	dl_max	User space	u	inject_sb.c	
+DPU_PROBE	arg	dpu_probe	User space	k	hakios.exynos_dpu.c	
 EARLY_LOG	arg	early_log	CPU, memory and boot	k	loader_return.c	right after ml_parse_cpu_topology(), what the kernel will match each processor's MPIDR against
+EMMCPROBE	arg	emmcprobe	CPU, memory and boot	k	(patch)	
+EMMCROOT	arg	emmcroot	User space	k	a5xelte_emmc.c	
+EMMCWRITE	arg	emmcwrite	User space	k	a5xelte_emmc.c	
 ESSLOG	arg	esslog	CPU, memory and boot	k	loader_return.c	
-EXTRA_RAM	arg	extra_ram	Loader	kl	hakios_extra_ram.h,loader.c	
+EXTRA_RAM	arg	extra_ram	CPU, memory and boot	kl	(patch),hakios_extra_ram.h,loader.c	
+EXTRA_RAM_CANARY	arg	extra_ram_canary	CPU, memory and boot	k	(patch)	
+EXTRA_RAM_MASK	arg	extra_ram_mask	CPU, memory and boot	k	(patch)	
 EXYNOS_KEYS	arg	exynos_keys	Touch and buttons	k	hakios.exynos_keys.c	
 FB_BEAM	arg	fb_beam	GPU and display	k	MiniIOMobileFramebuffer.cpp	frames written to the panel's memory whenever their beat comes, as before
 FB_BEAT	arg	fb_beat	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_CA_HZ	arg	fb_ca_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp	the refresh rate told to CoreAnimation (IOMFBDisplayRefresh) when it is not to be fb_hz's
 FB_DIFF	arg	fb_diff	GPU and display	k	MiniIOMobileFramebuffer.cpp	which pixels of the panel each frame changed (it costs: the panel's memory is slow to read)
-FB_DPP	arg	fb_dpp	GPU and display	k	MiniIOMobileFramebuffer.cpp	three buffers of the display's size (on the S9 1125 x 2313, fb_native): a frame is copied into one, not scaled
+FB_DPP	arg	fb_dpp	GPU and display	k	(patch),MiniIOMobileFramebuffer.cpp,starlte_warm.c	three buffers of the display's size (on the S9 1125 x 2313, fb_native): a frame is copied into one, not scaled
 FB_FILTER	arg	fb_filter	GPU and display	k	MiniIOMobileFramebuffer.cpp	the picture is scaled to the panel nearest neighbour, as it once was
-FB_FLIP	arg	fb_flip	GPU and display	k	MiniIOMobileFramebuffer.cpp	
+FB_FLIP	arg	fb_flip	GPU and display	k	(patch),MiniIOMobileFramebuffer.cpp,starlte_warm.c	
 FB_HZ	arg	fb_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_INTF	arg	fb_intf	GPU and display	k	MiniIOMobileFramebuffer.cpp	the registers of the display interface the panel is on, for a port
 FB_MEASURE	arg	fb_measure	GPU and display	k	MiniIOMobileFramebuffer.cpp	how often the panel is really refreshed
@@ -330,6 +351,15 @@ GPU_VA	arg	gpu_va	GPU and display	k	hakios.adreno.c
 HAKIOS_DEV_STRICT	arg	hakios_dev_strict	User space	k	hakios.dev_strict.h	
 HALT_OFF	arg	halt_off	Chip, thermal and PMIC	k	hakios.exynos_poweroff.c	
 HAPTIC_EFFECT	arg	haptic_effect	Haptics and torch	k	hakios.haptic.c	
+HEROFG	arg	herofg	User space	k	herolte_battery.c	
+HEROGPU	arg	herogpu	User space	k	herolte_gpu.c	WRITE_VALUE on JS1 (A5XELTEGPU.cpp; done on the phone, 0226)
+HEROLOG	arg	herolog	User space	k	herolte_ufs.c	
+HEROTOUCH	arg	herotouch	User space	k	herolte_touch.c	
+HEROTOUCHSLOW	arg	herotouchslow	User space	k	herolte_touch.c	
+HFS_CORRUPTION_PANICS	arg	hfs_corruption_panics	User space	k	0026-stage-hfs.patch,sweet_hfs_iokit.c	
+HIDQ_FORCE_USAGE_PAIR	arg	hidq_force_usage_pair	User space	k	IOHIDEventServiceUserClient.cpp	
+HIDQ_NO_FULL_MSG	arg	hidq_no_full_msg	User space	k	IOHIDEventServiceQueue.cpp	
+HIDQ_SIZE	arg	hidq_size	User space	k	IOHIDEventServiceUserClient.cpp	
 IOAES	arg	ioaes	User space	k	MiniIOAESAccelerator.cpp	no IOAESAccelerator at all, as the kernel was before this driver
 IRIS_S9	arg	iris_s9	User space	k	hakios.exynos_iris.c	run the first N steps: 1 read the pins, CIS_CLK2, LDOs and the LED's ID; 2 power the sensor
 IRIS_S9_EXP	arg	iris_s9_exp	User space	k	hakios.exynos_iris.c	exposure in lines of 6.56 us (default 0x0339 = 825, at most 5075)
@@ -356,6 +386,8 @@ M3_DIAG	arg	m3_diag	User space	k	psci_smp.c
 M3_FLUSH	arg	m3_flush	User space	k	psci_smp.c	
 M3_IDS	arg	m3_ids	User space	k	psci_smp.c	
 M3_PREP	arg	m3_prep	User space	k	hakios.exynos_m3.c,hakios_arm_init.h,hakios_commpage.h	
+M3OFF	arg	m3off	CPU, memory and boot	k	(patch),sweet_m3off.c	
+M3OFF_AUTO	arg	m3off_auto	CPU, memory and boot	k	(patch)	
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	
 MALI	arg	mali	GPU and display	k	hakios.mali.c	run the first N steps (9: all, then serve)
 MALI_ACPM	arg	mali_acpm	GPU and display	k	hakios.mali.c	do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
@@ -383,7 +415,7 @@ MAX77705_USBSW	arg	max77705_usbsw	Audio and battery	k	hakios.max77705.c
 MAX77705_WDT	arg	max77705_wdt	Audio and battery	k	hakios.max77705.c	the charger's watchdog kicked, only while it is on (see the top of this file)
 MAX98512	arg	max98512	Audio and battery	k	hakios.max98512.c	a look: the bus brought up (its clocks, the USI, the pins), both chips' revisions and registers
 MAX98512_GAIN	arg	max98512_gain	Audio and battery	k	hakios.max98512.c	the bottom speaker's gain at start, 1 to 5 (+3 to +15 dB; 1); the top one's is always 1
-MC_CE	arg	mc_ce	User space	k	mc_ce.c	
+MC_CE	arg	mc_ce	User space	k	0280-osfmk-minicrypto.patch,mc_ce.c	
 MD0	arg	md0	User space	k	1101-virtio-disk-as-md0.patch	
 MEDIAMTL	arg	mediamtl	User space	u	inject_media.c	
 MEMBENCH	arg	membench	CPU, memory and boot	k	hakios.cpufreq.c	
@@ -456,24 +488,27 @@ MODEM_SIM_SWITCH_OFF	arg	modem_sim_switch_off	Cellular	k	hakios.mpss.c
 MODEM_STEP	arg	modem_step	Cellular	k	hakios.mpss.c	the steps once the root is there, then back to the loader if modem_return=1 says so
 MODEM_WAIT	arg	modem_wait	Cellular	k	hakios.mpss.c	
 MODEM_WDA_OFF	arg	modem_wda_off	Cellular	k	hakios.mpss.c	
-OCP_GUARD	arg	ocp_guard	User space	k	hakios.exynos_cpufreq.c	the over-current guard, NOT run on a phone (docs/ios27/OCP.md; 0, the default: off) 1 observe, 2 and the OCP block's registers read, 3 stage one
-OCP_GUARD_FLAGS	arg	ocp_guard_flags	User space	k	hakios.exynos_cpufreq.c	with ocp_guard: also the S2MPS18's INT5 read each second (BUCK2 at its current limit)
+OCP_GUARD	arg	ocp_guard	CPU, memory and boot	k	(patch),hakios.exynos_cpufreq.c	
+OCP_GUARD_FLAGS	arg	ocp_guard_flags	CPU, memory and boot	k	(patch),hakios.exynos_cpufreq.c	
 PAN	arg	pan	CPU, memory and boot	k	(patch)	
-PANEL	arg	panel	GPU and display	k	hakios.s6e3ha8.c	the driver: without it nothing here runs
+PANEL	arg	panel	GPU and display	k	(patch),hakios.s6e3ha8.c	the driver: without it nothing here runs
 PANEL_BRIGHTNESS	arg	panel_brightness	GPU and display	k	hakios.s6e3ha8.c	a brightness of 0-255 set once at start
 PANEL_GAMMA	arg	panel_gamma	GPU and display	k	hakios.s6e3ha8.c	gamma and AOR sent (the default)
 PANEL_GAMMA_LOG	arg	panel_gamma_log	GPU and display	k	hakios.s6e3ha8.c	all 74 rows in the log, as Android's kernel prints them at start ("gamma[nits] : ...") to set beside Android's log of the same phone
 PANEL_SLEEP	arg	panel_sleep	GPU and display	k	GenericARMPE.cpp,hakios.s6e3ha8.c	
-PANEL_WRITE	arg	panel_write	GPU and display	k	hakios.s6e3ha8.c	read and calculate, but send no brightness packets (diagnostic override; writes default on)
+PANEL_WRITE	arg	panel_write	GPU and display	k	hakios.s6e3ha8.c	
 PASSCODE_DEBUG	arg	passcode_debug	User space	u	passcoded.m	
 PASSCODE_RESET	arg	passcode_reset	User space	k	MiniAppleKeyStore.cpp	
 PASSCODE_SELFTEST	arg	passcode_selftest	User space	k	MiniAppleKeyStore.cpp	
 PERFCTL	arg	perfctl	User space	k	hakios.perfctl.c	
+PERFMAP	arg	perfmap	CPU, memory and boot	k	(patch)	
+PERSONA_LAX	arg	persona_lax	CPU, memory and boot	k	(patch)	
 PMIC_LIST	arg	pmic_list	Chip, thermal and PMIC	k	hakios.pmic.c	only the clock, not the inventory of every block
 POSTER_RETRY	arg	poster_retry	User space	u	poster_retry.c	
 PRESS_POWER	arg	press_power	Touch and buttons	k	hakios.buttons.c	a short press of the power key that many seconds after boot, and another ten seconds later, given to Darwin as the key's own are (hakios_touch_post):
 PRESS_POWER_MS	arg	press_power_ms	Touch and buttons	k	hakios.buttons.c	
 PRIVS	arg	privs	Security stand-ins	k	kern_minimac.c	
+PTHREAD_MUTEX_DEFAULT_POLICY	arg	pthread_mutex_default_policy	User space	k	0019-stage-libpthread.patch	
 RD	arg	rd	CPU, memory and boot	kl	(patch),1100-virtio-pci-transport.patch,loader.c	
 REC_MB	arg	rec_mb	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 REC_RING	arg	rec_ring	GPU and display	k	MiniIOMobileFramebuffer.cpp	
@@ -488,7 +523,8 @@ REGTRACE	arg	regtrace	CPU, memory and boot	k	(patch)
 RETURN_CPU	arg	return_cpu	CPU, memory and boot	k	loader_return.c	
 RETURN_PANIC	arg	return_panic	CPU, memory and boot	k	loader_return.c	
 ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
-RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
+ROOTRW	arg	rootrw	CPU, memory and boot	k	(patch)	
+RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c,starlte_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_IPCLK	arg	s6sy761_ipclk	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c	
@@ -498,8 +534,16 @@ S6SY761_TRACE	arg	s6sy761_trace	Touch and buttons	k	hakios.s6sy761.c	say the fir
 SB_BAR	arg	sb_bar	User space	u	inject_sb.c	
 SB_FPS	arg	sb_fps	User space	u	inject_sb.c	
 SBC3S	arg	sbc3s	User space	u	sbca.c	
-SBGL	arg	sbgl	User space	u	sbca.c	load nothing, CoreAnimation keeps its CPU renderer
+SBGL	arg	sbgl	CPU, memory and boot	ku	(patch),sbca.c	load nothing, CoreAnimation keeps its CPU renderer
+SBM_CAP_MB	arg	sbm_cap_mb	CPU, memory and boot	k	(patch)	
+SBM_CLIENT_CAP_MB	arg	sbm_client_cap_mb	CPU, memory and boot	k	(patch)	
+SBM_HOLDINGS	arg	sbm_holdings	CPU, memory and boot	k	(patch)	
+SBM_PROF	arg	sbm_prof	CPU, memory and boot	k	(patch)	
+SBM_VA_QUAR_MS	arg	sbm_va_quar_ms	CPU, memory and boot	k	(patch)	
+SBMTL	arg	sbmtl	User space	k	StarbiteAccelerator.cpp	
+SBOVERLAY	arg	sboverlay	User space	k	starlte_overlay.c	
 SBPROF	arg	sbprof	User space	u	sbca.c	off. sbprof=NAME[,NAME...] (a process name each): on in those processes only, whatever else the line
+SBPV	arg	sbpv	CPU, memory and boot	k	(patch)	
 SBSHOT	arg	sbshot	User space	u	sbca.c	
 SBWARM	arg	sbwarm	User space	u	sbca_warmup.h	CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
 SCCAM_ADDR	arg	sccam.addr	Cameras	k	hakios.camera.c,hakios.sccam_torch.c	the app's camera (above), whatever cam= says
@@ -510,11 +554,39 @@ SCCAM_W	arg	sccam.w	Cameras	k	hakios.camera.c
 SCFB_ADDR	arg	scfb.addr	GPU and display	k	MiniIOMobileFramebuffer.cpp,hakios.scfb_battery.c	
 SCGPU_ADDR	arg	scgpu.addr	User space	k	hakios.vgpu3d_xnu.c	
 SCGPU_SIZE	arg	scgpu.size	User space	k	hakios.vgpu3d_xnu.c	
+SCION_GUARD	arg	scion_guard	User space	k	starlte_guard.c	
+SCIONUP	arg	scionup	CPU, memory and boot	k	(patch)	
 SCSND_ADDR	arg	scsnd.addr	User space	k	hakios.scsnd.c	
 SCSND_SIZE	arg	scsnd.size	User space	k	hakios.scsnd.c	
+SDBENCH	arg	sdbench	User space	k	starlte_sd.c	MiB read by the probe's throughput test (default 16, 0 off)
 SDCARD	arg	sdcard	Storage and APFS	k	hakios.exynos_sd.c	the microSD slot looked at (1) or read, read only (2); off by default
+SDDIV	arg	sddiv	User space	k	starlte_sd.c	
+SDFIFO32	arg	sdfifo32	User space	k	starlte_sd.c	
+SDHOLD	arg	sdhold	User space	k	starlte_sd.c	
+SDHS	arg	sdhs	User space	k	starlte_sd.c	
+SDLOG	arg	sdlog	User space	k	starlte_sd.c	
+SDPROBE	arg	sdprobe	CPU, memory and boot	k	(patch),starlte_sd.c	the same, then sdhold=S seconds (default 0) on screen and a deliberate panic carrying the summary (sweetreboot: to TWRP)
+SDROOT	arg	sdroot	User space	k	starlte_sd.c	pN or lba:START,COUNT into sd.first / sd.count
+SDRW	arg	sdrw	User space	k	starlte_sd.c	
 SECURITY	arg	security	Security stand-ins	k	kern_minimac.c	
 SERIAL	arg	serial	Loader	l	loader.c	
+SGU_DEPTH	arg	sgu_depth	CPU, memory and boot	k	(patch)	
+SGU_DSBALL	arg	sgu_dsball	CPU, memory and boot	k	(patch)	
+SGU_DUMP	arg	sgu_dump	CPU, memory and boot	k	(patch)	
+SGU_FLUSHMEM	arg	sgu_flushmem	CPU, memory and boot	k	(patch)	
+SGU_FLUSHRED	arg	sgu_flushred	CPU, memory and boot	k	(patch)	
+SGU_IRQ	arg	sgu_irq	CPU, memory and boot	k	(patch)	
+SGU_IRQ_US	arg	sgu_irq_us	CPU, memory and boot	k	(patch)	
+SGU_NAP_US	arg	sgu_nap_us	CPU, memory and boot	k	(patch)	
+SGU_PC	arg	sgu_pc	CPU, memory and boot	k	(patch)	
+SGU_PIPE	arg	sgu_pipe	CPU, memory and boot	k	(patch)	
+SGU_PIPE_MAIN	arg	sgu_pipe_main	CPU, memory and boot	k	(patch)	
+SGU_PIPE_SIDE	arg	sgu_pipe_side	CPU, memory and boot	k	(patch)	
+SGU_PRI	arg	sgu_pri	CPU, memory and boot	k	(patch)	
+SGU_PROF	arg	sgu_prof	CPU, memory and boot	k	(patch)	
+SGU_SLOTS	arg	sgu_slots	CPU, memory and boot	k	(patch)	
+SGU_SPIN_US	arg	sgu_spin_us	CPU, memory and boot	k	(patch)	
+SGU_VA_SOON_MS	arg	sgu_va_soon_ms	CPU, memory and boot	k	(patch)	
 SHUB	arg	shub	Sensors	k	hakios.ssp.c	
 SHUB_ACC_CAL	arg	shub_acc_cal	Sensors	k	hakios.ssp.c	the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
 SHUB_ACC_POS	arg	shub_acc_pos	Sensors	k	hakios.ssp.c	the accelerometer's (and gyroscope's) position in the formation of step 5
@@ -524,6 +596,7 @@ SHUB_COLD	arg	shub_cold	Sensors	k	hakios.ssp.c
 SHUB_DIV	arg	shub_div	Sensors	k	hakios.ssp.c	
 SHUB_GYRO_CAL	arg	shub_gyro_cal	Sensors	k	hakios.ssp.c	the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
 SHUB_HELLO	arg	shub_hello	Sensors	k	hakios.ssp.c	wait for MCU_RESP before every exchange, as Samsung's driver does
+SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp	
 SHUB_KEEP	arg	shub_keep	Sensors	k	hakios.ssp.c	power the hub off again (NSTDBY low) when the steps end or one fails
 SHUB_LOG	arg	shub_log	Sensors	k	hakios.ssp.c	log the first bytes of every SPI frame (very loud)
 SHUB_MAG	arg	shub_mag	Sensors	k	hakios.ssp.c	the magnetometer's PDC matrix of the S9+'s board (Samsung's ssp-mag-array): 1 the SM-G965F
@@ -539,6 +612,10 @@ SLEEP_CORES	arg	sleep_cores	CPU, memory and boot	k	GenericARMPE.cpp	sleep_cores_
 SLEEP_CORES_AFTER	arg	sleep_cores_after	CPU, memory and boot	k	GenericARMPE.cpp	
 SMALL_CORES	arg	small_cores	CPU, memory and boot	k	(patch)	
 SMALL_CORES_AFTER	arg	small_cores_after	CPU, memory and boot	k	GenericARMPE.cpp	
+SMPBURST	arg	smpburst	CPU, memory and boot	k	(patch)	
+SMPBURST_AT	arg	smpburst_at	CPU, memory and boot	k	(patch)	
+SMPBURST_MS	arg	smpburst_ms	CPU, memory and boot	k	(patch)	
+SMPBURST_S	arg	smpburst_s	CPU, memory and boot	k	(patch)	
 SOC_CMD_DB	hex	soc_cmd_db	Cellular	k	hakios.mpss.c	
 SOC_GSI_BASE	hex	soc_gsi_base	Cellular	k	hakios.ipa.c	
 SOC_IMEM	hex	soc_imem	Cellular	k	hakios.mpss.c	
@@ -560,10 +637,102 @@ SPEAKER_PROBE	arg	speaker_probe	Audio and battery	k	hakios.speaker.c	reads regis
 SPLASH	arg	splash	Loader	kl	loader.c,scion_splash.c	
 SPLASH_LINES	arg	splash_lines	User space	k	scion_splash.c	
 STA_REJOIN	arg	sta_rejoin	Wi-Fi	k	hakios.sta.c	
+STARCPU	arg	starcpu	User space	k	starlte_touch.c	
+STARGPU	arg	stargpu	User space	k	starlte_gpu.c	
+STARGPU_COOL	arg	stargpu_cool	CPU, memory and boot	k	(patch)	
+STARGPU_MV	arg	stargpu_mv	CPU, memory and boot	k	(patch)	
+STARGPU_SELFTEST	arg	stargpu_selftest	CPU, memory and boot	k	(patch)	
+STARSMPPROBE	arg	starsmpprobe	User space	k	starlte_smp.c	
+STARTOP	arg	startop	User space	k	starlte_smp.c	
+STARTOUCH	arg	startouch	User space	k	starlte_touch.c	(N > 1) the polling thread's priority (startouch=0: no touch, 1: as before)
+STARTOUCH_MS	arg	startouch_ms	User space	k	starlte_touch.c	the polling period, 2..20 ms (Scion: 4; here 5 by default)
+STARTOUCHPWR	arg	startouchpwr	User space	k	starlte_touch.c	
 SURF_CLEAR	arg	surf_clear	GPU and display	k	MiniIOSurface.cpp	kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes)
 SURF_WRAP	arg	surf_wrap	GPU and display	k	MiniIOSurface.cpp	surfaces around the client's pictures refused, as before methodWrapClientImage (for comparing)
 SURFTRACE	arg	surftrace	GPU and display	k	MiniIOSurface.cpp	log the first N surfaces created (default 24)
 SURFTRACE_OF	arg	surftrace_of	GPU and display	k	MiniIOSurface.cpp	
+SWEET_AMFI_DEBUG	arg	sweet_amfi_debug	User space	k	sweet_amfi.c	log the entitlements attached to each signature
+SWEET_EXTKIT_UNSIGNED_CACHE	arg	sweet_extkit_unsigned_cache	CPU, memory and boot	k	(patch)	
+SWEET_PRIV_ENT	arg	sweet_priv_ent	CPU, memory and boot	k	(patch)	
+SWEET_SBX_EXT	arg	sweet_sbx_ext	CPU, memory and boot	k	(patch)	
+SWEET_SR_SPEC	arg	sweet_sr_spec	CPU, memory and boot	k	(patch)	
+SWEET_VMLOG	arg	sweet_vmlog	CPU, memory and boot	k	(patch)	
+SWEETACL	arg	sweetacl	CPU, memory and boot	k	(patch)	
+SWEETAFC	arg	sweetafc	User space	k	starlte_charger.c	(with sweetchg=2; OFF by default) the fast-charge path: on a DCP, inside the band, the MUIC's switch opened
+SWEETAPPSANDBOX	arg	sweetappsandbox	CPU, memory and boot	k	(patch)	
+SWEETATPATH	arg	sweetatpath	CPU, memory and boot	k	(patch)	
+SWEETBATTERY	arg	sweetbattery	User space	k	SweetBattery.cpp	read-only PM6150 polling every 30 seconds; voltage-derived SOC is an UNCALIBRATED estimate, not a replacement for the Linux QG algo
+SWEETC2	arg	sweetc2	User space	k	sweet_c2.c	
+SWEETC2CPU	arg	sweetc2cpu	User space	k	sweet_c2.c	only logical CPU N (one of those sweetc2 allows), for the first tests
+SWEETC2DELAY	arg	sweetc2delay	User space	k	sweet_c2.c	arm S seconds after every core has started (default 60)
+SWEETC2DRY	arg	sweetc2dry	User space	k	sweet_c2.c	measure only: per core, how long each WFI was predicted (the next timer) and how long it lasted
+SWEETC2FLAGS	arg	sweetc2flags	User space	k	sweet_c2.c	
+SWEETC2LOG	arg	sweetc2log	User space	k	sweet_c2.c	print the counters every S seconds (default 30; 0: only kern.hakios.c2.stats)
+SWEETC2MAX	arg	sweetc2max	User space	k	sweet_c2.c	at most N power-downs per core, then WFI again (0, the default: no limit)
+SWEETCHG	arg	sweetchg	CPU, memory and boot	k	(patch),starlte_charger.c	nothing here (SweetBattery as before: the gauge alone, 25 C)
+SWEETCHG_DRAIN	arg	sweetchg_drain	User space	k	starlte_charger.c	(a test, with sweetchg=2; off by default) for the first MIN minutes (30 at most) the input held at
+SWEETCONTEE	arg	sweetcontee	CPU, memory and boot	k	(patch)	
+SWEETCRASHIMG	arg	sweetcrashimg	CPU, memory and boot	k	(patch)	
+SWEETCRASHTERSE	arg	sweetcrashterse	CPU, memory and boot	k	(patch)	
+SWEETDUMPFILE	arg	sweetdumpfile	User space	k	herolte_ufs.c	
+SWEETEACCES	arg	sweeteacces	CPU, memory and boot	k	(patch)	
+SWEETEPOCH	arg	sweetepoch	User space	k	starlte_rtc.c	a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
+SWEETFAST	arg	sweetfast	CPU, memory and boot	k	(patch)	
+SWEETFB_CAV	arg	sweetfb_cav	CPU, memory and boot	k	(patch)	
+SWEETFB_COPYTHREADS	arg	sweetfb_copythreads	User space	k	SweetFramebuffer.cpp	
+SWEETFB_DPP	arg	sweetfb_dpp	CPU, memory and boot	k	(patch),starlte_warm.c	
+SWEETFB_FRAMEINFO	arg	sweetfb_frameinfo	CPU, memory and boot	k	(patch)	
+SWEETFB_GPU	arg	sweetfb_gpu	User space	k	SweetFramebuffer.cpp	full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
+SWEETFB_HZ	arg	sweetfb_hz	User space	k	SweetFramebuffer.cpp	
+SWEETFB_LAYERLOG	arg	sweetfb_layerlog	CPU, memory and boot	k	(patch)	
+SWEETFB_LH	arg	sweetfb_lh	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
+SWEETFB_LW	arg	sweetfb_lw	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
+SWEETFB_NATIVE	arg	sweetfb_native	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
+SWEETFB_NOCONSOLE	arg	sweetfb_noconsole	User space	k	SweetFramebuffer.cpp	
+SWEETFB_NOWAIT	arg	sweetfb_nowait	CPU, memory and boot	k	(patch)	
+SWEETFB_PROF	arg	sweetfb_prof	CPU, memory and boot	k	(patch)	
+SWEETFB_RATE	arg	sweetfb_rate	CPU, memory and boot	k	(patch)	
+SWEETFB_RELBUF	arg	sweetfb_relbuf	User space	k	SweetFramebuffer.cpp	
+SWEETFB_SCALE	arg	sweetfb_scale	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	the logical rect (dx,dy,w,h) at src goes to panel pixels x1.5, nearest neighbour (two source pixels become three)
+SWEETFB_TRACE	arg	sweetfb_trace	CPU, memory and boot	k	(patch)	
+SWEETFBCROP	arg	sweetfbcrop	User space	k	SweetFramebuffer.cpp	
+SWEETFBDUMP	arg	sweetfbdump	User space	k	SweetFramebuffer.cpp	once, at the first full-screen present after N s of uptime, the layer at 1/6 scale as 12-bit colour (3 hex digits a pixel, R G B nibbles), 69
+SWEETFBSTATS	arg	sweetfbstats	User space	k	SweetFramebuffer.cpp	what is on screen, without eyes on the panel
+SWEETFG	arg	sweetfg	CPU, memory and boot	k	(patch)	
+SWEETHALT	arg	sweethalt	CPU, memory and boot	k	(patch)	
+SWEETHIDSYS	arg	sweethidsys	User space	k	SweetHIDSystem.cpp	
+SWEETHIDTEST	arg	sweethidtest	User space	k	SweetHID.cpp	
+SWEETINJECT	arg	sweetinject	CPU, memory and boot	k	(patch),sweet_amfi.c	
+SWEETIOLOG	arg	sweetiolog	CPU, memory and boot	k	(patch)	
+SWEETKEYS	arg	sweetkeys	User space	k	sweet_keys.c	
+SWEETLOG	arg	sweetlog	User space	k	sweet_ufs.c	
+SWEETM3UNPIN	arg	sweetm3unpin	User space	k	sweet_a64e.c	
+SWEETMEMSCALE	arg	sweetmemscale	CPU, memory and boot	k	(patch)	
+SWEETMSG	arg	sweetmsg	CPU, memory and boot	k	(patch)	
+SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)	
+SWEETPROF_US	arg	sweetprof_us	User space	k	sweet_prof.c	
+SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)	
+SWEETREBOOT	arg	sweetreboot	User space	k	herolte_ufs.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
+SWEETSAMPLE	arg	sweetsample	User space	k	sweet_sample.c	
+SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
+SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
+SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
+SWEETSWIPE	arg	sweetswipe	CPU, memory and boot	k	(patch),starlte_touch.c	scripted input for unattended test boots (screenshots of what is past the lock screen)
+SWEETTOUCH	arg	sweettouch	User space	k	sweet_touch.c	
+SWEETTOUCHDELAY	arg	sweettouchdelay	User space	k	sweet_touch.c	
+SWEETTOUCHIRQ	arg	sweettouchirq	User space	k	sweet_touch.c	
+SWEETTOUCHMOUSE	arg	sweettouchmouse	User space	k	SweetHID.cpp	
+SWEETTOUCHREL	arg	sweettouchrel	User space	k	SweetHID.cpp	
+SWEETTOUCHSCROLL	arg	sweettouchscroll	User space	k	SweetHID.cpp	
+SWEETTOUCHTEST	arg	sweettouchtest	User space	k	SweetHID.cpp	
+SWEETTRACE	arg	sweettrace	CPU, memory and boot	k	(patch)	
+SWEETTRACENAME	arg	sweettracename	CPU, memory and boot	k	(patch)	
+SWEETUSB	arg	sweetusb	User space	k	sweet_usb.c	
+SWEETUSBLOG	arg	sweetusblog	User space	k	sweet_usb.c	
+SWEETWARM	arg	sweetwarm	User space	k	starlte_warm.c	the USB console's "warm" and kern.sweetwarm_go / kern.sweetwarm_dry may start one
+SWEETWARM_SMP	arg	sweetwarm_smp	User space	k	starlte_warm.c	
+SWEETWARMED	arg	sweetwarmed	User space	k	starlte_warm.c	
+SWEETWDOG	arg	sweetwdog	CPU, memory and boot	k	(patch)	
 SWITCHER_WALLPAPER	arg	switcher_wallpaper	User space	u	inject_sb.c	
 SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)	
 SYSTEM_APFS	arg	system_apfs	User space	u	init.c	the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
@@ -573,14 +742,23 @@ TEE_PROBE	arg	tee_probe	User space	k	hakios.exynos_tee.c	one read-only MC_FC_INF
 THERMAL_LOG	arg	thermal_log	Chip, thermal and PMIC	k	hakios.thermal.c	a summary line this often (0: only on a rise; 60)
 THERMAL_TM0	arg	thermal_tm0	Chip, thermal and PMIC	k	hakios.thermal.c	
 THERMAL_TM1	arg	thermal_tm1	Chip, thermal and PMIC	k	hakios.thermal.c	
-TMU	arg	tmu	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	the steps: 1 reads, 2 publishes, 3 acts (0, or none: nothing)
-TMU_BATT_STOP	arg	tmu_batt_stop	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	step 3's limit for the battery (0: not watched; 40 to 80, the BSP's temp_highlimit; 60)
-TMU_ENABLE	arg	tmu_enable	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	start a block the boot left stopped (CORE_EN only; never the hardware trip)
+THERMGOV	arg	thermgov	CPU, memory and boot	k	(patch)	
+THERMGOV_BATT	arg	thermgov_batt	CPU, memory and boot	k	(patch)	
+THERMGOV_DWELL	arg	thermgov_dwell	CPU, memory and boot	k	(patch)	
+THERMGOV_FAILSAFE	arg	thermgov_failsafe	CPU, memory and boot	k	(patch)	
+THERMGOV_FILTER	arg	thermgov_filter	CPU, memory and boot	k	(patch)	
+THERMGOV_HOLD	arg	thermgov_hold	CPU, memory and boot	k	(patch)	
+THERMGOV_HYST	arg	thermgov_hyst	CPU, memory and boot	k	(patch)	
+THERMGOV_PARK	arg	thermgov_park	CPU, memory and boot	k	(patch)	
+THERMGOV_TRIPS	arg	thermgov_trips	CPU, memory and boot	k	(patch)	
+TMU	arg	tmu	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	the steps: 1 reads, 2 publishes (0, or none: nothing mapped, nothing read; 3 is taken as 2)
+TMU_BATT_STOP	arg	tmu_batt_stop	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	
+TMU_ENABLE	arg	tmu_enable	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	
 TMU_LOG	arg	tmu_log	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	a summary this often (0: only on a rise; 60)
-TMU_OFF	arg	tmu_off	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	step 3 powers the phone off (PS_HOLD) when no charger is reported, instead of the loader's restart
+TMU_OFF	arg	tmu_off	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	
 TMU_POLL	arg	tmu_poll	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	how often to read (200 to 60000; 1000, the BIG zone's polling-delay)
-TMU_STOP	arg	tmu_stop	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	step 3's limit for the SoC's zones (40 to 115; 110)
-TMU_UNGATE	arg	tmu_ungate	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	open the TMU's PCLK gate if the boot left it forced shut
+TMU_STOP	arg	tmu_stop	Chip, thermal and PMIC	k	(patch),hakios.exynos_tmu.c	
+TMU_UNGATE	arg	tmu_ungate	Chip, thermal and PMIC	k	hakios.exynos_tmu.c	
 TORCH	arg	torch	Haptics and torch	kl	hakios.exynos_iris.c,hakios.s2mpb02_torch.c,hakios.sccam_torch.c,hakios.torch.c,loader.c	a look, reading only: the bus as found, the chip's ID, the flash block's registers, the two pins
 TORCH_CODE_MAX	arg	torch_code_max	Haptics and torch	k	hakios.s2mpb02_torch.c	the torch current code iOS's full level maps to (1-9, default 3: the S9's 60 mA)
 TORCH_MAX_S	arg	torch_max_s	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c	
@@ -616,9 +794,19 @@ UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs.c	own mode's t
 UFS_NATIVE_VERIFY	arg	ufs_native_verify	Storage and APFS	k	hakios.ufs.c	
 UFS_NATIVE_WRITE	arg	ufs_native_write	Storage and APFS	k	hakios.ufs.c	own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
 UFS_PROBE	arg	ufs_probe	Loader	l	loader.c	
+UFS_ROOT	arg	ufs_root	CPU, memory and boot	k	(patch),frankel_stubs.c	
 UFS_WRITE_GUID	arg	ufs_write_guid	Loader	l	loader.c	
+UFSCACHE	arg	ufscache	User space	k	herolte_ufs.c,sweet_ufs.c	
+UFSLOGSECS	arg	ufslogsecs	User space	k	sweet_ufs.c	
+UFSMULTI	arg	ufsmulti	User space	k	herolte_ufs.c	
+UFSPROBE	arg	ufsprobe	CPU, memory and boot	k	(patch)	
+UFSROOT	arg	ufsroot	User space	k	herolte_ufs.c,sweet_ufs.c	
+UFSROOTLEN	arg	ufsrootlen	User space	k	herolte_ufs.c	
+UFSROOTOFF	arg	ufsrootoff	User space	k	herolte_ufs.c	
+UFSRW	arg	ufsrw	User space	k	herolte_ufs.c,sweet_ufs.c	
+UFSWAIT	arg	ufswait	User space	k	herolte_ufs.c,sweet_ufs.c	
 UI_LITE	arg	ui_lite	User space	u	inject_sb.c	the system's own "Reduce Transparency" and "Reduce Motion" (Settings, Accessibility), for this
-USB_GADGET	arg	usb_gadget	USB	k	hakios.dwc3.c	the steps (0, or none: nothing)
+USB_GADGET	arg	usb_gadget	USB	k	hakios.dwc3.c,starlte_muic.c	the steps (0, or none: nothing)
 USB_GADGET_CLK	arg	usb_gadget_clk	USB	k	hakios.dwc3.c	the glue may open a clock the boot left shut (Android's mux, divider and gate)
 USB_GADGET_CRLF	arg	usb_gadget_crlf	USB	k	hakios.dwc3.c	send the log's line ends as they are (LF) rather than CR LF
 USB_GADGET_DRAIN	arg	usb_gadget_drain	USB	k	hakios.dwc3.c	
@@ -627,6 +815,7 @@ USB_GADGET_LDO	arg	usb_gadget_ldo	USB	k	hakios.dwc3.c	the glue puts the PHY's su
 USB_GADGET_POLL	arg	usb_gadget_poll	USB	k	hakios.dwc3.c	the poll period while a host is attached (1-50; 2)
 USB_GADGET_SOC	arg	usb_gadget_soc	USB	k	hakios.dwc3.c	
 USB_GADGET_SUSPHY	arg	usb_gadget_susphy	USB	k	hakios.dwc3.c	let the link suspend the 2.0 PHY when idle (GUSB2PHYCFG SUSPHY, as Linux does; off by default)
+USB_MUIC	arg	usb_muic	User space	k	starlte_muic.c	
 USTACKS	arg	ustacks	Debugging	k	user_exception_trace.c	
 USTACKS_AT	arg	ustacks_at	Debugging	k	user_exception_trace.c	
 USTACKS_COUNT	arg	ustacks_count	Debugging	k	user_exception_trace.c	
@@ -657,6 +846,8 @@ WIFI_AGAIN	arg	wifi_again	Wi-Fi	k	hakios.wifi.c	start the DSP although the one b
 WIFI_ASK	arg	wifi_ask	Wi-Fi	k	hakios.wifi.c	step 14 also asks that service a question (its capabilities) and writes down the beginning of an answer
 WIFI_BA	arg	wifi_ba	Wi-Fi	k	lx_80211.c	
 WIFI_CAL	arg	wifi_cal	Wi-Fi	k	hakios.wlfw.c	
+WIFI_DELAY	arg	wifi_delay	User space	k	starlte_wifi.c	
+WIFI_DIR	arg	wifi_dir	User space	k	starlte_wifi.c	
 WIFI_DIRTY	arg	wifi_dirty	Wi-Fi	k	hakios.wifi.c	
 WIFI_DMA_AT	arg	wifi_dma_at	Wi-Fi	k	hakios.lx.c	
 WIFI_ENDING	arg	wifi_ending	Wi-Fi	k	lx_bus.c	
@@ -677,7 +868,7 @@ WIFI_NEW	arg	wifi_new	Wi-Fi	k	hakios.wifi.c	steps K and later have not been seen
 WIFI_NOISE	arg	wifi_noise	Wi-Fi	k	hakios.apple80211.c	
 WIFI_NVRAM	arg	wifi_nvram	Wi-Fi	k	hakios.brcmfmac.c	the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
 WIFI_PAUSE	arg	wifi_pause	Wi-Fi	k	hakios.wifi.c	
-WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	hakios.exynos_pcie.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
+WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	(patch),hakios.exynos_pcie.c,starlte_wifi.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
 WIFI_PCIE_COHERENT	arg	wifi_pcie_coherent	Wi-Fi	k	hakios.exynos_pcie.c	
 WIFI_PCIE_MMU_BYPASS	arg	wifi_pcie_mmu_bypass	Wi-Fi	k	hakios.exynos_pcie.c	
 WIFI_PCIE_MMU_PROBE	arg	wifi_pcie_mmu_probe	Wi-Fi	k	hakios.exynos_pcie.c	
@@ -687,7 +878,9 @@ WIFI_PSK	arg	wifi_psk	Wi-Fi	k	hakios.brcmfmac.c	its passphrase, the same way (8 
 WIFI_QUIET	arg	wifi_quiet	Wi-Fi	k	lx_bus.c	
 WIFI_RADIO_READ	arg	wifi_radio_read	Wi-Fi	k	hakios.wifi.c	step 16 does read (2: whatever mode the firmware is in)
 WIFI_READY	arg	wifi_ready	Wi-Fi	k	hakios.wlfw.c	
+WIFI_RESERVE_MB	arg	wifi_reserve_mb	User space	k	starlte_wifi.c	
 WIFI_RETURN	arg	wifi_return	Wi-Fi	k	hakios.wifi.c	when all is over, go back to the loader instead of starting the system
+WIFI_ROOT_WAIT	arg	wifi_root_wait	User space	k	starlte_wifi.c	
 WIFI_RSSI_PROBE	arg	wifi_rssi_probe	Wi-Fi	k	hakios.apple80211.c	
 WIFI_SCAN	arg	wifi_scan	Wi-Fi	k	lx_bus.c	
 WIFI_SMMU	arg	wifi_smmu	Wi-Fi	k	hakios.wifi.c	before any step: read what the boot chain has set up in the SMMU for the radio's stream (smmu_look() below; nothing is written)
