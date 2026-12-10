@@ -131,6 +131,11 @@ void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
 /* DSB SY on this processor: the encoder's writes out to the GPU before a pass leaves it (MM_NO_PASS_DSB=1: none) */
 void mm_pass_barrier(void);
+/* P8: a DSB SY after GPU-read memory is written off the encoding thread (code, texture descriptors, pipeline state,
+ * XR conversions, uploads); counted in mm_write_barriers. mm_write_barrier_mutation 1: none. */
+void mm_write_barrier(void);
+extern unsigned mm_write_barrier_mutation;
+extern uint64_t mm_write_barriers;
 /* N10.2: the same over the parts of [cpu, cpu + size) mapped readable in this process now (Darwin: vm_region; Linux:
  * /proc/self/maps); the rest is not touched. Returns the bytes cleaned, *skipped (when not NULL) the bytes left. */
 uint64_t mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped);

@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "mm_guard.h"
+#include "mm_private.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
@@ -529,6 +530,49 @@ test_replay_idle_trim(const struct replay_frame_ctx *ctx)
       else
          CHECK(pc1.count == pc0.count && idle1 == idle0, "P3 twin: with the trim off the caches stay (%u -> %u)",
                pc0.count, pc1.count);
+   }
+}
+
+/* P8: memory the GPU reads, written off the encoding thread, ends with a barrier there (P6's fault on phone 2: a job
+ * header the GPU read as zeros): a texture's descriptors, an upload into it, a buffer made with bytes, shader code.
+ * Twin (mm_write_barrier_mutation 1): none. */
+static void
+test_replay_write_barriers(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      mm_write_barrier_mutation = twin;
+      const struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = 8, .height = 8, .levels = 1,
+                                              .samples = 1, .usage = 5};
+      uint32_t px[64] = {0};
+      const uint64_t region[6] = {0, 0, 0, 8, 8, 1};
+      uint8_t code[64];
+      for (unsigned i = 0; i < sizeof(code); i++)
+         code[i] = (uint8_t)(i * 7 + twin * 13 + 1);
+      const uint64_t n0 = mm_write_barriers;
+      NmbTexture *t = mmd_texture_new(ctx->dev, &td);
+      const uint64_t n1 = mm_write_barriers;
+      const bool replaced = t && mmd_texture_replace(t, region, 0, 0, px, 32, 0, sizeof(px));
+      const uint64_t n2 = mm_write_barriers;
+      NmbBuffer *b = mmd_buffer_new(ctx->dev, sizeof(px), 0, px);
+      const uint64_t n3 = mm_write_barriers;
+      const uint64_t gpu = mm_code_upload(mm_objects_mm_device(ctx->dev), code, sizeof(code));
+      const uint64_t n4 = mm_write_barriers;
+      mm_write_barrier_mutation = 0;
+      printf("mali-metal: write barriers%s: texture %llu, upload %llu, buffer with bytes %llu, code %llu\n",
+             twin ? " (twin: none)" : "", (unsigned long long)(n1 - n0), (unsigned long long)(n2 - n1),
+             (unsigned long long)(n3 - n2), (unsigned long long)(n4 - n3));
+      CHECK(t && replaced && b && gpu, "write barriers: the objects (%s)", mmd_last_error());
+      if (!twin)
+         CHECK(n1 > n0 && n2 > n1 && n3 > n2 && n4 > n3,
+               "P8: each writer of GPU-read memory off the encoding thread ends with a barrier (%llu %llu %llu %llu)",
+               (unsigned long long)(n1 - n0), (unsigned long long)(n2 - n1), (unsigned long long)(n3 - n2),
+               (unsigned long long)(n4 - n3));
+      else
+         CHECK(n4 == n0, "P8 twin: no barrier is seen (%llu)", (unsigned long long)(n4 - n0));
+      if (b)
+         mmd_buffer_release(b);
+      if (t)
+         mmd_texture_release(t);
    }
 }
 
@@ -1082,6 +1126,7 @@ mm_test_replay(void)
    test_replay_leaks(&ctx);
    test_replay_idle_trim(&ctx);
    test_replay_idle_keep(&ctx);
+   test_replay_write_barriers(&ctx);
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
    /* Render-pass load/store hygiene + mutation twin:

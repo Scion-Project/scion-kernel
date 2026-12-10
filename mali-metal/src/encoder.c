@@ -170,6 +170,20 @@ mm_pass_barrier(void)
 #endif
 }
 
+unsigned mm_write_barrier_mutation;
+uint64_t mm_write_barriers;
+
+/* P8: the same after memory the GPU reads was written off the encoding thread: code, texture descriptors, pipeline
+ * state (the pipeline threads), XR conversions (the completion thread), buffer and texture uploads (any thread). */
+void
+mm_write_barrier(void)
+{
+   if (mm_write_barrier_mutation)
+      return;
+   __atomic_fetch_add(&mm_write_barriers, 1, __ATOMIC_RELAXED);
+   mm_pass_barrier();
+}
+
 /* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
  * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
  * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
@@ -895,6 +909,7 @@ mm_code_upload(struct mm_device *dev, const void *data, uint32_t size)
       return 0;
    }
    memcpy(p.cpu, data, size);
+   mm_write_barrier(); /* P8: code is written on the pipeline threads, read by passes other threads send */
    dev->code_bytes += size;
    if (!c && (c = ralloc(dev->codes, struct mm_code))) { /* a collision keeps the first: the second is a plain copy */
       *c = (struct mm_code){.cpu = p.cpu, .gpu = p.gpu, .size = size};
@@ -1240,6 +1255,7 @@ mm_image_emit(struct mm_image *img)
       return false;
    memset(payload.cpu, 0, size);
    GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
+   mm_write_barrier(); /* P8: the descriptors out to the GPU before another thread's pass reads them */
    img->payload = payload.gpu;
    img->payload_cpu = payload.cpu;
    img->payload_size = size;
@@ -2072,6 +2088,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 
    if (!mm_link_varyings(p) || !mm_pack_fs_state(p))
       goto fail;
+   mm_write_barrier(); /* P8: its state records (attributes, renderer state) out to the GPU from the pipeline's thread */
    return p;
 
 fail:

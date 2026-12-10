@@ -1819,6 +1819,7 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
    b->length = length;
    if (bytes)
       memcpy(b->bo.cpu, bytes, length);
+   mm_write_barrier(); /* P8: the copy (or the zeroing) out to the GPU before another thread commits a pass that reads it */
    return b;
 }
 
@@ -2497,6 +2498,10 @@ mo_xr_pass(const struct mmd_pass *rec, bool after)
          pthread_mutex_unlock(&xr->lock);
       }
    }
+   /* P8: a conversion's stores out to the GPU from this thread (the completion thread's stores are read by passes the
+    * submit thread sends; a mutex orders them for processors, not for the GPU) */
+   if (rec->nr_xr)
+      mm_write_barrier();
 }
 
 /* An encoder's note that its pass reads (load) or writes (store) a texture: kept when it is an XR texture over a
@@ -3288,6 +3293,7 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
       root->on->gpu_writes = 0;
       pthread_mutex_unlock(&root->device->imports_lock);
    }
+   mm_write_barrier(); /* P8: the rows out to the GPU before another thread commits a pass that reads them */
    return true;
 }
 
