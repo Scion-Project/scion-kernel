@@ -129,6 +129,15 @@ uint64_t mm_readable_bytes(const void *cpu, uint64_t size);
 /* A fingerprint of the readable VM mappings backing [cpu, cpu + size), 0 if any gap/unreadable page. Used to
  * invalidate cached imports if the owner unmaps or remaps at the same virtual address. */
 uint64_t mm_mapping_tag(const void *cpu, uint64_t size);
+/* N13: the tag of [cpu, cpu + size) over region records (a test's, or the walk's): runs of one object at consecutive
+ * offsets and one protection (prot: 1 read, 2 write, 4 execute, 8 shared) -- not the regions' bounds nor counts */
+struct mm_map_rec {
+   uint64_t lo, hi, object, offset;
+   uint32_t prot;
+   uint64_t refs; /* the object's reference count and share mode (Darwin's TOP_INFO): carried, never hashed */
+   uint32_t share;
+};
+uint64_t mm_mapping_tag_of(const struct mm_map_rec *recs, unsigned n, const void *cpu, uint64_t size);
 /* The host tests' stand-in for DC CIVAC (which faults on memory the process may not read): when set, called instead. */
 extern void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
 

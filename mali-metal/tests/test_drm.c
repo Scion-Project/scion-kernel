@@ -1060,6 +1060,24 @@ test_import_cache(void)
 
    g->ops->bo_free(g->impl, &b2);
    CHECK(k_live_bos() == base_bos + 1, "old mapping BO closed when its last owner freed it (%u live)", k_live_bos());
+   /* N13: another mapping of the same object (its reference count up, as another process mapping an IOSurface makes
+    * it) leaves the import a hit */
+   {
+      CHECK(mmap(va, P, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdB, 0) == va, "head of B restored");
+      struct mm_bo h1 = {0}, h2 = {0};
+      CHECK(g->ops->bo_import(g->impl, va, P, "h1", &h1), "import of B's head");
+      void *again = mmap(NULL, 4 * P, PROT_READ, MAP_SHARED, fdB, 0);
+      mm_drm_gpu_stats(g, &st0);
+      CHECK(again != MAP_FAILED && g->ops->bo_import(g->impl, va, P, "h2", &h2), "B mapped again elsewhere, re-import");
+      mm_drm_gpu_stats(g, &st1);
+      CHECK(st1.import_hits - st0.import_hits == 1 && st1.imports == st0.imports && h1.gpu == h2.gpu,
+            "a second mapping of the object (more references) keeps the cached import a hit (hits +%llu)",
+            (unsigned long long)(st1.import_hits - st0.import_hits));
+      g->ops->bo_free(g->impl, &h1);
+      g->ops->bo_free(g->impl, &h2);
+      if (again != MAP_FAILED)
+         munmap(again, 4 * P);
+   }
    g->ops->bo_free(g->impl, &b3);
    CHECK(k_live_bos() == base_bos, "new mapping BO closed (%u live)", k_live_bos());
 
@@ -1277,9 +1295,55 @@ test_res_bo_cache(void)
    K.mem = NULL;
 }
 
+/* N13: the import cache's key over region records: a reference count or share mode that changes (another process maps
+ * the surface) keeps the tag; a region split at the same object and offsets keeps it; another object, another offset
+ * (a remap), another protection, a hole or an unreadable region changes it (0 for the last two). */
+static void
+test_mapping_tag_records(void)
+{
+   const uintptr_t base = 0x7f0000100000ull;
+   const void *cpu = (const void *)(base + 0x4000);
+   const uint64_t size = 0x18000;
+   struct mm_map_rec one[1] = {{.lo = base, .hi = base + 0x40000, .object = 77, .offset = 0x8000, .prot = 3,
+                                .refs = 1, .share = 2}};
+   const uint64_t t0 = mm_mapping_tag_of(one, 1, cpu, size);
+   struct mm_map_rec more = one[0];
+   more.refs = 9;
+   more.share = 3;
+   const uint64_t t1 = mm_mapping_tag_of(&more, 1, cpu, size);
+   CHECK(t0 && t0 == t1, "a changing reference count and share mode keep the tag (%llx %llx)", (unsigned long long)t0,
+         (unsigned long long)t1);
+   struct mm_map_rec split[2] = {one[0], one[0]};
+   split[0].hi = base + 0x10000;
+   split[1].lo = base + 0x10000;
+   split[1].offset = 0x8000 + 0x10000;
+   split[1].refs = 4;
+   CHECK(mm_mapping_tag_of(split, 2, cpu, size) == t0, "a region split at the same object and offsets keeps the tag");
+   struct mm_map_rec other = one[0];
+   other.object = 78;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another object changes the tag");
+   other = one[0];
+   other.offset = 0xc000;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another offset into the object (a remap) changes it");
+   other = one[0];
+   other.prot = 1;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another protection changes it");
+   struct mm_map_rec seam[2] = {split[0], split[1]};
+   seam[1].offset += 0x4000;
+   CHECK(mm_mapping_tag_of(seam, 2, cpu, size) != t0, "twin: a split whose second half maps other pages changes it");
+   struct mm_map_rec hole[2] = {split[0], split[1]};
+   hole[1].lo += 0x4000;
+   CHECK(mm_mapping_tag_of(hole, 2, cpu, size) == 0, "a hole gives 0 (never a hit)");
+   other = one[0];
+   other.prot = 2;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) == 0, "an unreadable region gives 0");
+   CHECK(mm_mapping_tag_of(one, 1, (const void *)(base + 0x30000), 0x20000) == 0, "past the region's end gives 0");
+}
+
 void
 mm_test_drm(void)
 {
+   test_mapping_tag_records();
    test_frame_on_drm();
    test_many_buffers();
    test_unmapped_import();
