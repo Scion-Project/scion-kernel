@@ -284,7 +284,10 @@ the AIR front end (ASan). Each has a shader of that shape and a twin in `tests/t
 journal's 35 pipelines then: 6 built, 23 refused at a device buffer in a render function (`fixed_vert_lph_spc`,
 `VfxXh`/`VfxU10Xh`/`VfxU11Xh`), 6 at blending into RGBA16Float. With device buffers through the driver table and blend shaders
 (10 Dec) all 35 build, none refuse, fail or crash; the calls backboardd made before it died (a depth/stencil state, a blit
-encoder, seven 1D textures) are each made with no refusal (`tests/test_n5.c`, `test_n5_calls`).
+encoder, seven 1D textures) are each made with no refusal (`tests/test_n5.c`, `test_n5_calls`). The same replay with
+`MM_PIPELINES_CACHE` writes the shader cache the phone's first launch would write: 39 entries, keyed by content alone and the
+same on the desk's x86 and on the Mac mini. N7.1 installs them in backboardd's `/var/local/m2v-cache/u501/mali-metal/` so that
+its first native launch compiles nothing (`_shader_cache_stats`: 70 found, 0 compiled; §9).
 
 ## 9. Milestones
 
