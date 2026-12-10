@@ -1556,7 +1556,7 @@ test_levels(void)
       struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
       struct mm_pass *p2 = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
       struct mm_draw d = {
-         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4, /* 4 x 16 bytes: the binding */
          .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
          .textures = {v14}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
       };
@@ -1791,12 +1791,13 @@ test_many_pass_ranges(void)
       if (!g->ops->bo_new(g->impl, 4096, false, "vb", &bufs[i]))
          break;
       made++;
-      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+      /* P6: a draw names the vertices it reads; 16 x 16 bytes, the whole binding */
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 16,
                           .vertex_buffers = {bufs[i].gpu}, .vertex_buffer_size = {256}};
       CHECK(mm_pass_draw(pass, &d), "draw range %u", i);
       if (i % 4 == 0) {
          /* Mutation twin: overlapping & bridging slice `[gpu + 128, gpu + 512)` must merge cleanly into [gpu, gpu+512). */
-         struct mm_draw ov = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+         struct mm_draw ov = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 24,
                               .vertex_buffers = {bufs[i].gpu + 128}, .vertex_buffer_size = {384}};
          CHECK(mm_pass_draw(pass, &ov), "overlap range %u", i);
       }
