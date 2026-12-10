@@ -60,6 +60,14 @@ static const struct {
    {"mm_fs_solid", MM_FS_SOLID, 2},
 };
 
+/* P10b: the driver calls a thread made while it encoded a command buffer (from mmd_command_buffer_new to its commit):
+ * kernel buffers made (a resource cache miss), memory imported, pipelines compiled -- milliseconds and counts */
+struct mo_costs {
+   double create, import, compile;
+   unsigned creates, imports, compiles;
+};
+static _Thread_local struct mo_costs mo_tls_costs;
+
 struct mo_res_cache {
    pthread_mutex_t lock;
    struct mm_bo *bos;
@@ -94,6 +102,10 @@ struct NmbDevice {
     * last perf line saw; how many syncs a cleaned range stays clean (0: until the CPU writes it) */
    uint64_t syncs_before, tex_kept, tex_cleaned, tex_kept_last, tex_cleaned_last;
    unsigned tex_clean_refresh;
+   /* P10b: each finished command buffer with passes since the last perf line (stats_lock), and the last such commit */
+   struct mm_frame_record *ft;
+   unsigned ft_n, ft_cap, ft_dropped;
+   double ft_last_commit;
    struct mo_res_cache res_cache;
    struct mo_conv_dev *conv; /* G1: the conversion passes' atlas and pipelines (mo_conv_dev_get) */
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
@@ -367,6 +379,10 @@ struct NmbCommandBuffer {
    unsigned submitted_passes;
    bool scheduled, sched_started, has_gpu_wait, submit_failed, finished;
    double gpu_start, gpu_end; /* seconds, CLOCK_MONOTONIC: the first submit and the last wait */
+   /* P10b: made, committed, scheduled (before its scheduled handlers); the gap since the device's last commit with
+    * passes; what the encoding thread's driver calls cost; the time a thread waited for it to be scheduled (cb->lock) */
+   double t_new, t_commit, t_sched, interval, wait;
+   struct mo_costs costs;
    uint64_t status; /* MTLCommandBufferStatus */
    char error[160];
    bool committed;
@@ -590,7 +606,11 @@ mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, s
       return true;
    }
    const uint64_t alloc_size = enabled ? cls : aligned;
-   if (!d->gpu->ops->bo_new(d->gpu->impl, alloc_size, false, name, out))
+   const double t0 = mo_now();
+   const bool made = d->gpu->ops->bo_new(d->gpu->impl, alloc_size, false, name, out);
+   mo_tls_costs.create += (mo_now() - t0) * 1e3;
+   mo_tls_costs.creates++;
+   if (!made)
       return false;
    pthread_mutex_lock(&c->lock);
    c->creates++;
@@ -1336,6 +1356,34 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           "%.1f, found clean %.1f",
           wl, (double)max / 1024.0, max ? mm_sync_why_names[max_k] : "none", mu, (double)tc / 1024.0 / f,
           (double)tk / 1024.0 / f);
+   /* P10b: where each frame's time went (command buffers with passes), and the longest gaps between their commits */
+   struct mm_frame_timing ft;
+   mm_objects_frame_timing(d, &ft, true);
+   if (ft.n) {
+      char tl[900];
+      size_t ta = 0;
+      for (unsigned k = 0; k < MM_FT_PHASES && ta < sizeof(tl); k++)
+         ta += (size_t)snprintf(tl + ta, sizeof(tl) - ta, "%s%s %.1f/%.1f/%.1f",
+                                k == 0 ? "" : k == MM_FT_CREATE ? "; its thread's driver calls: " : ", ", mm_ft_names[k],
+                                ft.p50[k], ft.p95[k], ft.max[k]);
+      mm_log("mali-metal: frame timing (ms, p50/p95/max of %u command buffers with passes): %s; commits apart in "
+             "refreshes: under 0.5 %u, 1 %u, 2 %u, 3+ %u",
+             ft.n, tl, ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2], ft.vsyncs[3]);
+      char sl[900];
+      size_t sa = 0;
+      for (unsigned i = 0; i < ft.nslow && sa < sizeof(sl); i++) {
+         const struct mm_frame_record *r = &ft.slow[i];
+         sa += (size_t)snprintf(sl + sa, sizeof(sl) - sa,
+                                "%s%.1f since the last commit: new to commit %.1f (creates %u in %.1f, imports %u in %.1f, "
+                                "compiles %u in %.1f), queued %.1f, sync and submit %.1f, scheduled to done %.1f, "
+                                "waitUntilScheduled %.1f",
+                                i ? "; " : "", r->ms[MM_FT_INTERVAL], r->ms[MM_FT_ENCODE], r->creates,
+                                r->ms[MM_FT_CREATE], r->imports, r->ms[MM_FT_IMPORT], r->compiles, r->ms[MM_FT_COMPILE],
+                                r->ms[MM_FT_QUEUED], r->ms[MM_FT_SUBMIT], r->ms[MM_FT_GPU], r->ms[MM_FT_WAIT]);
+      }
+      if (ft.nslow)
+         mm_log("mali-metal: slowest gaps (ms): %s", sl);
+   }
 }
 
 const char *const mm_sync_why_names[MM_SYNC_WHYS] = {
@@ -1444,6 +1492,7 @@ mo_device_destroy(NmbDevice *d)
    pthread_mutex_destroy(&d->life_lock);
    pthread_mutex_destroy(&d->trim_lock);
    pthread_cond_destroy(&d->trim_cond);
+   free(d->ft);
    free(d);
 }
 
@@ -1848,6 +1897,8 @@ static void
 mo_count_pipeline(NmbDevice *d, double t0, bool made)
 {
    const uint64_t us = (uint64_t)((mo_now() - t0) * 1e6);
+   mo_tls_costs.compile += (double)us / 1e3;
+   mo_tls_costs.compiles++;
    pthread_mutex_lock(&d->stats_lock);
    d->pipelines++;
    d->pipeline_us += us;
@@ -1972,7 +2023,11 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   if (!d->gpu->ops->bo_import(d->gpu->impl, pointer, length, "mmd-buffer-no-copy", &b->bo)) {
+   const double t0 = mo_now();
+   const bool imported = d->gpu->ops->bo_import(d->gpu->impl, pointer, length, "mmd-buffer-no-copy", &b->bo);
+   mo_tls_costs.import += (mo_now() - t0) * 1e3;
+   mo_tls_costs.imports++;
+   if (!imported) {
       free(b);
       return NULL;
    }
@@ -4109,6 +4164,8 @@ mmd_command_buffer_new(NmbQueue *q)
    q->refs++;
    pthread_mutex_unlock(&q->lock);
    cb->queue = q;
+   cb->t_new = mo_now();
+   memset(&mo_tls_costs, 0, sizeof(mo_tls_costs)); /* (what this thread's calls cost from here to the commit) */
    pthread_mutex_init(&cb->lock, NULL);
    pthread_cond_init(&cb->done, NULL);
    return cb;
@@ -4569,6 +4626,8 @@ mo_scheduled(NmbCommandBuffer *cb)
    cb->sched_started = true;
    if (!already && cb->status < 3)
       cb->status = 3; /* scheduled */
+   if (!already && mm_timing_mutation != 1)
+      cb->t_sched = mo_now();
    pthread_mutex_unlock(&cb->lock);
    if (already)
       return;
@@ -4733,6 +4792,122 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
    return status;
 }
 
+/* P10b: a finished command buffer with passes, for the frame timing line (mm_objects_frame_timing) */
+unsigned mm_timing_mutation;
+
+static float
+mo_ms_clamp(double ms)
+{
+   return ms > 0 ? (float)ms : 0.0f;
+}
+
+static void
+mo_frame_record(NmbDevice *d, NmbCommandBuffer *cb)
+{
+   const double done = mo_now();
+   pthread_mutex_lock(&cb->lock);
+   const double wait = cb->wait;
+   pthread_mutex_unlock(&cb->lock);
+   const double sched = cb->t_sched ? cb->t_sched : done;
+   const double start = cb->gpu_start && cb->gpu_start <= sched ? cb->gpu_start : sched;
+   const double commit = cb->t_commit ? cb->t_commit : start;
+   struct mm_frame_record r = {0};
+   r.ms[MM_FT_ENCODE] = mo_ms_clamp((commit - cb->t_new) * 1e3);
+   r.ms[MM_FT_QUEUED] = mo_ms_clamp((start - commit) * 1e3);
+   r.ms[MM_FT_SUBMIT] = mo_ms_clamp((sched - start) * 1e3);
+   r.ms[MM_FT_GPU] = mo_ms_clamp((done - sched) * 1e3);
+   r.ms[MM_FT_TOTAL] = mo_ms_clamp((done - cb->t_new) * 1e3);
+   r.ms[MM_FT_INTERVAL] = mo_ms_clamp(cb->interval * 1e3);
+   r.ms[MM_FT_WAIT] = mo_ms_clamp(wait);
+   r.ms[MM_FT_CREATE] = mo_ms_clamp(cb->costs.create);
+   r.ms[MM_FT_IMPORT] = mo_ms_clamp(cb->costs.import);
+   r.ms[MM_FT_COMPILE] = mo_ms_clamp(cb->costs.compile);
+   r.creates = cb->costs.creates < 65535 ? (uint16_t)cb->costs.creates : 65535;
+   r.imports = cb->costs.imports < 65535 ? (uint16_t)cb->costs.imports : 65535;
+   r.compiles = cb->costs.compiles < 65535 ? (uint16_t)cb->costs.compiles : 65535;
+   pthread_mutex_lock(&d->stats_lock);
+   if (d->ft_n == d->ft_cap && d->ft_cap < 4096) {
+      const unsigned cap = d->ft_cap ? d->ft_cap * 2 : 256;
+      struct mm_frame_record *g = realloc(d->ft, cap * sizeof(*g));
+      if (g) {
+         d->ft = g;
+         d->ft_cap = cap;
+      }
+   }
+   if (d->ft_n < d->ft_cap)
+      d->ft[d->ft_n++] = r;
+   else
+      d->ft_dropped++;
+   pthread_mutex_unlock(&d->stats_lock);
+}
+
+static int
+mo_cmp_float(const void *a, const void *b)
+{
+   const float x = *(const float *)a, y = *(const float *)b;
+   return x < y ? -1 : x > y;
+}
+
+void
+mm_objects_frame_timing(NmbDevice *d, struct mm_frame_timing *out, bool reset)
+{
+   memset(out, 0, sizeof(*out));
+   pthread_mutex_lock(&d->stats_lock);
+   const unsigned n = d->ft_n;
+   struct mm_frame_record *r = n ? malloc(n * sizeof(*r)) : NULL;
+   if (r)
+      memcpy(r, d->ft, n * sizeof(*r));
+   if (reset)
+      d->ft_n = 0;
+   pthread_mutex_unlock(&d->stats_lock);
+   if (!r)
+      return;
+   out->n = n;
+   float *v = malloc(n * sizeof(*v));
+   for (unsigned k = 0; v && k < MM_FT_PHASES; k++) {
+      for (unsigned i = 0; i < n; i++)
+         v[i] = r[i].ms[k];
+      qsort(v, n, sizeof(*v), mo_cmp_float);
+      out->p50[k] = v[n / 2];
+      out->p95[k] = v[(n * 95) / 100 < n ? (n * 95) / 100 : n - 1];
+      out->max[k] = v[n - 1];
+   }
+   free(v);
+   for (unsigned i = 0; i < n; i++) {
+      const float iv = r[i].ms[MM_FT_INTERVAL];
+      if (iv <= 0)
+         continue; /* (the first since the device was made) */
+      const double refreshes = iv / (1000.0 / 60.0);
+      out->vsyncs[refreshes < 0.5 ? 0 : refreshes < 1.5 ? 1 : refreshes < 2.5 ? 2 : 3]++;
+      /* the slowest three gaps, longest first */
+      unsigned at = out->nslow < 3 ? out->nslow : 3;
+      while (at > 0 && out->slow[at - 1].ms[MM_FT_INTERVAL] < iv)
+         at--;
+      if (at < 3) {
+         const unsigned last = out->nslow < 3 ? out->nslow : 2;
+         for (unsigned j = last; j > at; j--)
+            out->slow[j] = out->slow[j - 1];
+         out->slow[at] = r[i];
+         if (out->nslow < 3)
+            out->nslow++;
+      }
+   }
+   free(r);
+}
+
+const char *const mm_ft_names[MM_FT_PHASES] = {
+   [MM_FT_ENCODE] = "new to commit",
+   [MM_FT_QUEUED] = "queued",
+   [MM_FT_SUBMIT] = "sync and submit",
+   [MM_FT_GPU] = "scheduled to done",
+   [MM_FT_TOTAL] = "new to done",
+   [MM_FT_INTERVAL] = "since the last commit",
+   [MM_FT_WAIT] = "waitUntilScheduled",
+   [MM_FT_CREATE] = "creates",
+   [MM_FT_IMPORT] = "imports",
+   [MM_FT_COMPILE] = "compiles",
+};
+
 /* On the completion thread, in commit order: the status, the completed handlers, then (released before it finished)
  * the command buffer's end. */
 static void
@@ -4740,6 +4915,8 @@ mo_finish_cb(NmbCommandBuffer *cb, uint64_t status)
 {
    NmbQueue *q = cb->queue;
    mo_scheduled(cb);
+   if (cb->nr_passes > 0)
+      mo_frame_record(q->device, cb);
    if (cb->submitted_passes > 0 || cb->nr_passes > 0)
       mo_perf_tick(q->device, false, true);
    pthread_mutex_lock(&cb->lock);
@@ -5016,6 +5193,15 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
    NmbQueue *q = cb->queue;
    mm_pass_barrier(); /* (what this thread wrote for the passes is out to the GPU before the submit thread has them) */
    mo_trim_commit(q->device);
+   cb->t_commit = mo_now();
+   cb->costs = mo_tls_costs;
+   if (cb->nr_passes) {
+      NmbDevice *d = q->device;
+      pthread_mutex_lock(&d->stats_lock);
+      cb->interval = d->ft_last_commit ? cb->t_commit - d->ft_last_commit : 0;
+      d->ft_last_commit = cb->t_commit;
+      pthread_mutex_unlock(&d->stats_lock);
+   }
    cb->committed = true;
    cb->status = 2; /* committed */
    pthread_mutex_lock(&q->lock);
@@ -5284,7 +5470,12 @@ mmd_command_buffer_wait_scheduled(NmbCommandBuffer *cb)
    if (mo_tls_queue == cb->queue)
       return mo_wait_own(cb, false);
    /* until its scheduled handlers have run (on the submit thread), as Metal's does */
+   const double t0 = mo_now();
    mo_wait_watched(cb, MO_SCHEDULED);
+   const double waited = (mo_now() - t0) * 1e3;
+   pthread_mutex_lock(&cb->lock);
+   cb->wait += waited;
+   pthread_mutex_unlock(&cb->lock);
    return true;
 }
 
