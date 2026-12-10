@@ -106,6 +106,7 @@ mmtest: $(OUT)/bin/mmtest
 	$(OUT)/bin/mmtest --backend fake device
 	$(OUT)/bin/mmtest --backend fake clear 256 128 0.25 0.5 0.75 1
 	$(OUT)/bin/mmtest --backend fake triangle 256 128
+	$(OUT)/bin/mmtest --backend fake --hole triangle 256 128
 	$(OUT)/bin/mmtest --reference triangle 256 128 $(OUT)/mmtest-tri-reference.bgra
 	! $(OUT)/bin/mmtest device 2>/dev/null
 
