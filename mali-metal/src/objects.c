@@ -59,6 +59,9 @@ struct NmbDevice {
    /* nmb_device_work_stats: render and compute pipelines made (count, total and longest microseconds, failed) */
    pthread_mutex_t stats_lock;
    uint64_t pipelines, pipeline_us, pipeline_max_us, pipelines_failed;
+   double perf_t0;
+   uint64_t perf_frames;
+   struct mm_drm_stats perf_last;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
 };
@@ -330,6 +333,7 @@ mmd_device_open(const char *loader, const char *cache)
       return NULL;
    }
    mm_device_set_cache(d->dev, cache);
+   d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
@@ -364,6 +368,56 @@ void
 mm_objects_bo_cache_limit(NmbDevice *d, uint64_t bytes)
 {
    mm_device_bo_cache_limit(d->dev, bytes);
+}
+
+static void
+mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
+{
+   if (!d || d->fake)
+      return;
+   const double now = mo_now();
+   struct mm_drm_stats cur = {0};
+   double elapsed = 0;
+   uint64_t frames = 0;
+   struct mm_drm_stats prev = {0};
+   bool emit = false;
+
+   pthread_mutex_lock(&d->stats_lock);
+   if (count_frame)
+      d->perf_frames++;
+   if (!d->perf_t0)
+      d->perf_t0 = now;
+   elapsed = now - d->perf_t0;
+   if (d->perf_frames > 0 && (force || elapsed >= 10.0)) {
+      emit = true;
+      frames = d->perf_frames;
+      prev = d->perf_last;
+      mm_drm_gpu_stats(d->gpu, &cur);
+      d->perf_last = cur;
+      d->perf_frames = 0;
+      d->perf_t0 = now;
+   }
+   pthread_mutex_unlock(&d->stats_lock);
+
+   if (!emit)
+      return;
+   const double f = (double)frames;
+   const uint64_t dc = cur.creates - prev.creates, dl = cur.closes - prev.closes;
+   const uint64_t di = cur.imports - prev.imports, dh = cur.import_hits - prev.import_hits;
+   const uint64_t ds = cur.submits - prev.submits, dw = cur.waits - prev.waits;
+   const uint64_t dy = cur.host_syncs - prev.host_syncs, db = cur.host_sync_bytes - prev.host_sync_bytes;
+   mm_log("mali-metal: perf (%.1f s, %llu frames): create %llu (%.1f/f), close %llu (%.1f/f), import %llu (%.1f/f, "
+          "hits %llu), submit %llu (%.1f/f), wait %llu (%.1f/f), sync %llu (%.1f/f, %.1f KiB/f)",
+          elapsed > 0 ? elapsed : 0.0, (unsigned long long)frames, (unsigned long long)dc, dc / f,
+          (unsigned long long)dl, dl / f, (unsigned long long)di, di / f, (unsigned long long)dh,
+          (unsigned long long)ds, ds / f, (unsigned long long)dw, dw / f, (unsigned long long)dy, dy / f,
+          (double)db / 1024.0 / f);
+}
+
+void
+mm_objects_perf_report(NmbDevice *d)
+{
+   mo_perf_tick(d, true, false);
 }
 
 void
@@ -2503,6 +2557,8 @@ mo_finish_cb(NmbCommandBuffer *cb, uint64_t status)
 {
    mo_scheduled(cb);
    cb->gpu_end = mo_now();
+   if (cb->submitted_passes > 0 || cb->nr_passes > 0)
+      mo_perf_tick(cb->queue->device, false, true);
    pthread_mutex_lock(&cb->lock);
    cb->status = status;
    pthread_cond_broadcast(&cb->done);

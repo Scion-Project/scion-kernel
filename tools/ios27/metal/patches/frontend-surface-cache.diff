@@ -1,0 +1,53 @@
+--- a/tools/ios27/metal2/NativeBridgeMetalFrontend.mm	2026-12-10 10:56:41.767549774 +0000
++++ b/tools/ios27/metal2/NativeBridgeMetalFrontend.mm	2026-12-10 10:56:41.795549731 +0000
+@@ -237,20 +237,45 @@
+ // mapping, allocation identity or size needs a separate import; ordinary
+ // caller-owned no-copy buffers do not enter this cache.
+ static NSMapTable<NSValue *,NBBuffer *> *gSurfaceImports;
++struct NativeSurfaceEntry {uint64_t identity,address;size_t bytes;NBBuffer *buffer;};
++static std::vector<NativeSurfaceEntry> gNativeSurfaceCache;
++static size_t gNativeSurfaceCacheBytes=0;
+ static std::mutex gSurfaceImportLock;
+ static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
+  struct Key {uint64_t identity,address,bytes;};
+  const Key value={IOSurfaceGetID(surface),(uintptr_t)base,bytes};
+  NSValue *key=value.identity?[NSValue valueWithBytes:&value objCType:@encode(Key)]:nil;
+  std::lock_guard<std::mutex> lock(gSurfaceImportLock);
+- if(!gSurfaceImports)gSurfaceImports=[NSMapTable strongToWeakObjectsMapTable];
+- NBBuffer *buffer=key?[gSurfaceImports objectForKey:key]:nil;
+- if(buffer)return buffer;
++ if(nmd_native() && value.identity) {
++  for(size_t i=0;i<gNativeSurfaceCache.size();i++) {
++   if(gNativeSurfaceCache[i].identity==value.identity && gNativeSurfaceCache[i].address==value.address && gNativeSurfaceCache[i].bytes==value.bytes) {
++    NativeSurfaceEntry hit=gNativeSurfaceCache[i];
++    gNativeSurfaceCache.erase(gNativeSurfaceCache.begin()+(ptrdiff_t)i);
++    if(IOSurfaceGetBaseAddress(surface)==base && IOSurfaceGetAllocSize(surface)>=bytes) {
++     gNativeSurfaceCache.push_back(hit);
++     return hit.buffer;
++    }
++    gNativeSurfaceCacheBytes-=hit.bytes;
++    break;
++   }
++  }
++ } else {
++  if(!gSurfaceImports)gSurfaceImports=[NSMapTable strongToWeakObjectsMapTable];
++  NBBuffer *buffer=key?[gSurfaceImports objectForKey:key]:nil;
++  if(buffer)return buffer;
++ }
+  NmbBuffer *handle=nmb_buffer_new_no_copy(gDevice,base,bytes,MTLResourceStorageModeShared);
+  if(!handle){NBLOG(@"native-metal: surface import refused: %@",lastError());return nil;}
+- buffer=[NBBuffer new];buffer.handle=handle;buffer.options=MTLResourceStorageModeShared;
++ NBBuffer *buffer=[NBBuffer new];buffer.handle=handle;buffer.options=MTLResourceStorageModeShared;
+  buffer.surfaceOwner=(IOSurfaceRef)CFRetain(surface);
+- if(key) {
++ if(nmd_native() && value.identity) {
++  gNativeSurfaceCache.push_back({value.identity,value.address,value.bytes,buffer});
++  gNativeSurfaceCacheBytes+=value.bytes;
++  while(gNativeSurfaceCache.size()>48 || (gNativeSurfaceCache.size()>1 && gNativeSurfaceCacheBytes>(96ull<<20))) {
++   gNativeSurfaceCacheBytes-=gNativeSurfaceCache.front().bytes;
++   gNativeSurfaceCache.erase(gNativeSurfaceCache.begin());
++  }
++ } else if(key) {
+   // Bound metadata without retaining old frames. Evicting an association is
+   // harmless: its owners still retain the actual import until their own end.
+   if(gSurfaceImports.count>=256) {

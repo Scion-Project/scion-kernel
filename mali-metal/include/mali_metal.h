@@ -112,6 +112,7 @@ struct mm_drm_stats {
    int last_submit_vtc, last_submit_frag; /* the ioctls' return values (0, or -1 with errno) */
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
+   uint64_t creates, closes, imports, import_hits;
 };
 void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
@@ -122,6 +123,9 @@ void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
 uint64_t mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped);
 /* How many bytes from cpu, up to size, are mapped readable without a gap. */
 uint64_t mm_readable_bytes(const void *cpu, uint64_t size);
+/* A fingerprint of the readable VM mappings backing [cpu, cpu + size), 0 if any gap/unreadable page. Used to
+ * invalidate cached imports if the owner unmaps or remaps at the same virtual address. */
+uint64_t mm_mapping_tag(const void *cpu, uint64_t size);
 /* The host tests' stand-in for DC CIVAC (which faults on memory the process may not read): when set, called instead. */
 extern void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
 
@@ -499,6 +503,8 @@ bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
+/* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
+void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
  * written with nir_builder); any other bytes are a metallib or bare AIR (src/air.c). */
 #define MM_BUILTIN_LIBRARY "mali-metal:builtin"

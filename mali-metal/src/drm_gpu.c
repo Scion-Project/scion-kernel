@@ -47,11 +47,13 @@
 
 struct mm_drm_bo {
    uint32_t handle;
-   uint64_t gpu;
+   uint64_t gpu, base_gpu, lo, hi, map_tag;
    void *cpu;
    uint64_t size;
+   unsigned refs;
    bool mapped; /* mmap()'d by us (not iOS, not an import) */
    bool host;   /* the caller's own pages (IMPORT_HOST): cached, kept coherent by hand */
+   bool stale;  /* mapping changed after import: do not match in import cache */
 };
 
 struct mm_drm_gpu {
@@ -59,6 +61,9 @@ struct mm_drm_gpu {
    int fd;
    struct mm_drm_bo *bos; /* every live buffer (each submission lists them): grown as needed, no limit but memory's */
    unsigned nr_bos, cap_bos;
+   uint32_t *handles;
+   unsigned cap_handles;
+   uint32_t vtc_sync;
    uint32_t syncobj[MM_DRM_MAX_INFLIGHT]; /* per submission, the fragment chain's */
    uint64_t seqno;
    /* The buffer list and the sync objects: buffers come and go on the encoding threads while the completion
@@ -180,7 +185,10 @@ drm_close(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
    if (bo->mapped && bo->cpu)
       munmap(bo->cpu, bo->size);
 #endif
-   drmCloseBufferHandle(g->fd, bo->handle);
+   if (bo->handle) {
+      g->stats.closes++;
+      drmCloseBufferHandle(g->fd, bo->handle);
+   }
 }
 
 static bool
@@ -197,7 +205,7 @@ drm_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo 
       mm_set_error("mali-metal: CREATE_BO of %llu bytes: %s", (unsigned long long)size, strerror(errno));
       return false;
    }
-   struct mm_drm_bo bo = {.handle = c.handle, .gpu = c.offset, .size = size};
+   struct mm_drm_bo bo = {.handle = c.handle, .gpu = c.offset, .base_gpu = c.offset, .size = size, .refs = 1};
    struct drm_panfrost_mmap_bo m = {.handle = c.handle};
    if (drmIoctl(g->fd, DRM_IOCTL_PANFROST_MMAP_BO, &m)) {
       mm_set_error("mali-metal: MMAP_BO: %s", strerror(errno));
@@ -217,6 +225,7 @@ drm_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo 
    bo.mapped = true;
 #endif
    pthread_mutex_lock(&g->lock);
+   g->stats.creates++;
    const bool tracked = bo.cpu && drm_track(g, &bo);
    pthread_mutex_unlock(&g->lock);
    if (!tracked) {
@@ -231,7 +240,6 @@ static bool
 drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out)
 {
    struct mm_drm_gpu *g = impl;
-   struct mm_drm_bo bo = {.cpu = cpu, .size = size, .host = true};
    /* StarbiteMali imports whole 16 KiB pages only (a start and a length on 16 KiB, else kIOReturnBadArgument); Metal's
     * no-copy buffers start on a page but their lengths need not be whole pages (N9: 46 of them, 4096 to 1478656
     * bytes, refused). The kernel gets the 16 KiB window around the caller's bytes (pages of the caller's own mapping:
@@ -246,13 +254,37 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    /* N10.2: the caller's length is not trusted beyond its mapping: every byte of it mapped readable, or refused */
    const uint64_t readable = mm_readable_bytes(cpu, size);
    if (readable < size) {
+      pthread_mutex_lock(&g->lock);
       g->stats.host_sync_unmapped += size - readable;
+      pthread_mutex_unlock(&g->lock);
       mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: only the first %llu are mapped readable",
                    (unsigned long long)size, cpu, (unsigned long long)readable);
       return false;
    }
    const uintptr_t hi = (end + MM_DRM_IMPORT_PAGE_MASK) & ~(uintptr_t)MM_DRM_IMPORT_PAGE_MASK;
    const uint64_t skip = (uintptr_t)cpu - lo;
+   const uint64_t tag = mm_mapping_tag((const void *)lo, hi - lo);
+
+   /* Cache hit across live imports of the same 16 KiB window whose backing VM mapping has not changed. */
+   pthread_mutex_lock(&g->lock);
+   for (unsigned i = 0; i < g->nr_bos; i++) {
+      struct mm_drm_bo *b = &g->bos[i];
+      if (!b->host || b->stale || b->lo > lo || b->hi < hi)
+         continue;
+      const uint64_t cur_tag = (b->lo == lo && b->hi == hi) ? tag : mm_mapping_tag((const void *)b->lo, b->hi - b->lo);
+      if (cur_tag != 0 && b->map_tag == cur_tag) {
+         b->refs++;
+         g->stats.import_hits++;
+         const uint64_t gpu = b->base_gpu + ((uintptr_t)cpu - b->lo);
+         pthread_mutex_unlock(&g->lock);
+         *out = (struct mm_bo){.cpu = cpu, .gpu = gpu, .size = size, .imported = true, .name = name};
+         return true;
+      }
+      b->stale = true;
+   }
+   pthread_mutex_unlock(&g->lock);
+
+   struct mm_drm_bo bo = {.cpu = cpu, .size = size, .lo = lo, .hi = hi, .map_tag = tag, .refs = 1, .host = true};
    if (starbite_drm_import_host(g->fd, (void *)lo, hi - lo, &bo.handle)) {
       mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p (the %llu-byte window at %p): %s",
                    (unsigned long long)size, cpu, (unsigned long long)(hi - lo), (void *)lo, strerror(errno));
@@ -261,15 +293,22 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    struct drm_panfrost_get_bo_offset o = {.handle = bo.handle};
    if (drmIoctl(g->fd, DRM_IOCTL_PANFROST_GET_BO_OFFSET, &o)) {
       mm_set_error("mali-metal: GET_BO_OFFSET: %s", strerror(errno));
+      pthread_mutex_lock(&g->lock);
+      g->stats.imports++;
       drm_close(g, &bo);
+      pthread_mutex_unlock(&g->lock);
       return false;
    }
+   bo.base_gpu = o.offset;
    bo.gpu = o.offset + skip;
    pthread_mutex_lock(&g->lock);
+   g->stats.imports++;
    const bool tracked = drm_track(g, &bo);
    pthread_mutex_unlock(&g->lock);
    if (!tracked) {
+      pthread_mutex_lock(&g->lock);
       drm_close(g, &bo);
+      pthread_mutex_unlock(&g->lock);
       return false;
    }
    *out = (struct mm_bo){.cpu = cpu, .gpu = bo.gpu, .size = size, .imported = true, .name = name};
@@ -282,14 +321,19 @@ drm_bo_free(void *impl, struct mm_bo *bo)
    struct mm_drm_gpu *g = impl;
    pthread_mutex_lock(&g->lock);
    for (unsigned i = 0; i < g->nr_bos; i++) {
-      if (g->bos[i].gpu == bo->gpu) {
-         struct mm_drm_bo gone = g->bos[i];
+      struct mm_drm_bo *b = &g->bos[i];
+      const bool hit = b->gpu == bo->gpu ||
+                       (b->host && bo->gpu >= b->base_gpu && bo->gpu < b->base_gpu + (b->hi - b->lo));
+      if (!hit)
+         continue;
+      if (--b->refs == 0) {
+         struct mm_drm_bo gone = *b;
          g->bos[i] = g->bos[--g->nr_bos];
-         pthread_mutex_unlock(&g->lock);
          drm_close(g, &gone);
-         memset(bo, 0, sizeof(*bo));
-         return;
       }
+      pthread_mutex_unlock(&g->lock);
+      memset(bo, 0, sizeof(*bo));
+      return;
    }
    pthread_mutex_unlock(&g->lock);
 }
@@ -299,28 +343,41 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
 {
    struct mm_drm_gpu *g = impl;
    pthread_mutex_lock(&g->lock); /* one submission at a time, in seqno order */
-   uint32_t *handles = malloc(sizeof(uint32_t) * (g->nr_bos ? g->nr_bos : 1));
-   uint32_t vtc_done = 0, frag_done = 0;
-   bool ok = false;
-   if (!handles) {
-      pthread_mutex_unlock(&g->lock);
-      mm_set_error("mali-metal: out of memory");
-      return false;
+   if (g->cap_handles < g->nr_bos) {
+      const unsigned cap = g->nr_bos ? g->nr_bos : 1;
+      uint32_t *h = realloc(g->handles, cap * sizeof(uint32_t));
+      if (!h) {
+         pthread_mutex_unlock(&g->lock);
+         mm_set_error("mali-metal: out of memory");
+         return false;
+      }
+      g->handles = h;
+      g->cap_handles = cap;
    }
+   uint32_t *handles = g->handles;
+   bool ok = false;
    for (unsigned i = 0; i < g->nr_bos; i++)
       handles[i] = g->bos[i].handle;
    drm_host_sync(g, "before the submit");
    g->stats.submits++;
    g->stats.last_submit_vtc = g->stats.last_submit_frag = 0;
    g->stats.last_submit_errno = 0;
-   if (drmSyncobjCreate(g->fd, 0, &vtc_done) || drmSyncobjCreate(g->fd, 0, &frag_done)) {
+
+   const uint64_t n = g->seqno + 1;
+   uint32_t *slot = &g->syncobj[n % MM_DRM_MAX_INFLIGHT];
+   if (!*slot && drmSyncobjCreate(g->fd, 0, slot)) {
       mm_set_error("mali-metal: no sync object: %s", strerror(errno));
       goto out;
    }
+   if (vtc_jc && frag_jc && !g->vtc_sync && drmSyncobjCreate(g->fd, 0, &g->vtc_sync)) {
+      mm_set_error("mali-metal: no sync object: %s", strerror(errno));
+      goto out;
+   }
+   const uint32_t vtc_out = frag_jc ? g->vtc_sync : *slot;
    if (vtc_jc) {
       struct drm_panfrost_submit s = {
          .jc = vtc_jc,
-         .out_sync = vtc_done,
+         .out_sync = vtc_out,
          .bo_handles = (uintptr_t)handles,
          .bo_handle_count = g->nr_bos,
       };
@@ -338,9 +395,9 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
    if (frag_jc) {
       struct drm_panfrost_submit s = {
          .jc = frag_jc,
-         .in_syncs = vtc_jc ? (uintptr_t)&vtc_done : 0,
+         .in_syncs = vtc_jc ? (uintptr_t)&g->vtc_sync : 0,
          .in_sync_count = vtc_jc ? 1 : 0,
-         .out_sync = frag_done,
+         .out_sync = *slot,
          .bo_handles = (uintptr_t)handles,
          .bo_handle_count = g->nr_bos,
          .requirements = PANFROST_JD_REQ_FS,
@@ -356,24 +413,10 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
          goto out;
       }
    }
-   /* The seqno's sync object is the last chain's. */
-   const uint64_t n = ++g->seqno;
-   uint32_t *slot = &g->syncobj[n % MM_DRM_MAX_INFLIGHT];
-   if (*slot)
-      drmSyncobjDestroy(g->fd, *slot); /* a submission 64 back: waited for or never to be */
-   *slot = frag_jc ? frag_done : vtc_done;
-   if (frag_jc)
-      frag_done = 0;
-   else
-      vtc_done = 0;
+   g->seqno = n;
    *seqno = n;
    ok = true;
 out:
-   if (vtc_done)
-      drmSyncobjDestroy(g->fd, vtc_done);
-   if (frag_done)
-      drmSyncobjDestroy(g->fd, frag_done);
-   free(handles);
    pthread_mutex_unlock(&g->lock);
    return ok;
 }
@@ -495,12 +538,15 @@ mm_drm_gpu_close(struct mm_gpu *gpu)
    if (!gpu)
       return;
    struct mm_drm_gpu *g = gpu->impl;
+   if (g->vtc_sync)
+      drmSyncobjDestroy(g->fd, g->vtc_sync);
    for (unsigned i = 0; i < MM_DRM_MAX_INFLIGHT; i++) {
       if (g->syncobj[i])
          drmSyncobjDestroy(g->fd, g->syncobj[i]);
    }
    while (g->nr_bos)
       drm_close(g, &g->bos[--g->nr_bos]);
+   free(g->handles);
    free(g->bos);
    close(g->fd); /* starbite-drm's descriptor is /dev/null's; the connection stays the process's */
    pthread_mutex_destroy(&g->lock);
