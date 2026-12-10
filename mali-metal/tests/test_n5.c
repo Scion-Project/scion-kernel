@@ -35,6 +35,7 @@
 /* test_cache_portable's content keys (below); MM_TEST_PRINT_CACHE_KEYS=1 prints them */
 #define MM_TEST_CACHE_KEY_0 "90a0341f8775a45c1c8e97dcc148e225759da80e2d528c97f1d6abea41574dfa.bin"
 #define MM_TEST_CACHE_KEY_1 "bbc1839da2d463bac4e20ebbfc919943b75928ac07d7fff4fbdfffbdb06f6b8e.bin"
+#include "cache_golden.h"
 
 #include "nir_air.h"
 #include "compiler/nir/nir.h"
@@ -953,7 +954,46 @@ test_cache_portable(void)
             "an entry with one byte changed: not used, compiled again (%llu found, %llu compiled)",
             (unsigned long long)s4.hits, (unsigned long long)s4.misses);
    }
-   cache_rm(a);
+   /* made on another machine and another compiler: the two entries in cache_golden.h were written by an x86-64
+    * gcc build. Every build (the Mac mini's arm64 clang, the phone's) must find them by name and load them; it
+    * need not have compiled the same bytes (gcc and clang emit some NIR in another order, so a few of N5's
+    * entries differ between the two, equivalently), since an entry carries its own sum and nothing of the
+    * machine that made it. */
+   char g[] = "/tmp/mm-cache-g-XXXXXX";
+   if (mkdtemp(g)) {
+      char g_mm[600];
+      snprintf(g_mm, sizeof(g_mm), "%s/mali-metal", g);
+      mkdir(g_mm, 0755);
+      const struct {
+         const char *name;
+         const unsigned char *bytes;
+         unsigned size;
+      } made_elsewhere[2] = {
+         {MM_TEST_CACHE_KEY_0, mm_cache_golden_0, sizeof(mm_cache_golden_0)},
+         {MM_TEST_CACHE_KEY_1, mm_cache_golden_1, sizeof(mm_cache_golden_1)},
+      };
+      for (unsigned i = 0; i < 2; i++) {
+         char path[700];
+         snprintf(path, sizeof(path), "%s/%s", g_mm, made_elsewhere[i].name);
+         FILE *f = fopen(path, "wb");
+         if (f) {
+            fwrite(made_elsewhere[i].bytes, 1, made_elsewhere[i].size, f);
+            fclose(f);
+         }
+      }
+      struct NmbShaderCacheStats s5 = {0};
+      CHECK(cache_pipeline(g, &s5) && s5.hits == 2 && s5.misses == 0 && s5.writes == 0,
+            "entries made by another build on another machine (x86-64, gcc): both found, nothing compiled (%llu "
+            "found, %llu compiled)", (unsigned long long)s5.hits, (unsigned long long)s5.misses);
+      cache_rm(g);
+   } else {
+      CHECK(false, "a fourth cache directory");
+   }
+   /* MM_TEST_KEEP_CACHE=1 keeps the first cold cache (to remake cache_golden.h, with MM_CACHE_VERSION) */
+   if (getenv("MM_TEST_KEEP_CACHE"))
+      fprintf(stderr, "cache kept: %s/mali-metal\n", a);
+   else
+      cache_rm(a);
    cache_rm(b);
    cache_rm(c);
 }

@@ -83,7 +83,7 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
-$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
+$(OUT)/%.o: %.c src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
 

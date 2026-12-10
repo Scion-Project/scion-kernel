@@ -324,9 +324,13 @@ removes the rest. The driver's cache entries are named and checked by content al
 constant values, the targets and the linked layout, with no path, pointer, time or build id. So `mm-pipelines` with
 `MM_PIPELINES_CACHE` over a phone's journal writes the entries that phone's first launch would have written: 39 for N5's 35
 pipelines, 168 KiB. Installed as `/var/local/m2v-cache/u501/mali-metal/`, they load in about 9 ms a pipeline instead of being
-compiled. test_n5.c's test_cache_portable pins two keys, compares two cold caches byte for byte, loads a copied cache, and
-refuses a changed byte. N7.1 ships that cache made on the Mac mini, and the x86 host's is identical. What stands between N7.1
-and the Home Screen is what the phone names next.
+compiled. test_n5.c's test_cache_portable pins two keys, compares two cold caches byte for byte, loads a copied cache,
+refuses a changed byte, and loads two entries made by an x86-64 gcc build (tests/cache_golden.h) without compiling: 811 of 811
+on that host and on the Mac mini's arm64 clang build. The replay's keys are the same on both machines, 39 of 39; 35 entries
+are the same bytes and 4 are not, because gcc and clang evaluate a call's arguments in another order and NIR built inside
+those calls comes out in another order (the same constants and operations, equivalent code). The phone's dylib is built with
+the Mac mini's clang, so N7.1 ships the cache made there. What stands between N7.1 and the Home Screen is what the phone
+names next.
 
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer
