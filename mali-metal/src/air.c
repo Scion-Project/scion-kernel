@@ -74,11 +74,12 @@ struct mm_air_function {
  * where Apple's metadata gives none (a pointer the function indexes, an argument buffer's member) or two resources
  * disagree. A draw that must copy a constant buffer (bound at an offset off 16 bytes) copies that much, not the rest
  * of the buffer: Core Animation binds a 48-byte block deep in a megabyte of uniforms, and the copy of up to 64 KiB
- * from the buffer's own memory was N12.1's render thread (spindump, 10 Dec). */
+ * from the buffer's own memory was N12.1's render thread (spindump, 10 Dec). *unsized: bit n, constant buffer n has
+ * no size of its own (P7: the NIR's extents below give one). Without the mutation's knock-out. */
 static void
-mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BUFFERS])
+mm_air_constant_sizes_raw(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BUFFERS], uint32_t *unsized)
 {
-   uint32_t seen = 0;
+   uint32_t seen = 0, constant = 0;
    memset(sizes, 0, MM_MAX_BUFFERS * sizeof(*sizes));
    for (unsigned i = 0; fn && i < fn->info.num_resources; i++) {
       const struct air_resource *r = &fn->info.resources[i];
@@ -87,6 +88,8 @@ mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BU
       if (r->index >= MM_MAX_BUFFERS)
          continue;
       const uint32_t size = r->kind == AIR_RESOURCE_CONSTANT_BUFFER ? r->size : 0;
+      if (r->kind == AIR_RESOURCE_CONSTANT_BUFFER)
+         constant |= 1u << r->index;
       if ((seen >> r->index) & 1) {
          if (sizes[r->index] != size)
             sizes[r->index] = 0;
@@ -95,8 +98,91 @@ mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BU
       seen |= 1u << r->index;
       sizes[r->index] = size;
    }
-   if (mm_ubo_mutation)
+   uint32_t none = 0;
+   for (unsigned i = 0; i < MM_MAX_BUFFERS; i++)
+      if (!sizes[i])
+         none |= 1u << i;
+   if (unsized)
+      *unsized = constant & none;
+}
+
+static void
+mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BUFFERS])
+{
+   mm_air_constant_sizes_raw(fn, sizes, NULL);
+   if (mm_ubo_mutation == 1)
       memset(sizes, 0, MM_MAX_BUFFERS * sizeof(*sizes));
+}
+
+/* P7: what the function's loads reach of each constant buffer, out of the NIR the Bifrost compiler is handed.
+ * Phone 1's P5 spindump (10 Dec): 9 of the 10 constant copies of an idle frame were still "unbounded" -- Core
+ * Animation's uniforms reached through a pointer (`constant T *`), which has no air.buffer_size -- each copying 64
+ * KiB out of a write-combined buffer: the memcpy was 82-94 % of the render thread at idle. Every load_ubo with a
+ * constant offset (or a known range) bounds its buffer; one at a run-time offset with no range leaves the buffer
+ * unknown, and its copy as it was. Kept in the cache entry beside the binary (mm_ubo_ext, below), so a pipeline
+ * from the cache has it without the NIR; MM_CACHE_VERSION, the key and every entry without it are unchanged. */
+struct mm_ubo_ext {
+   uint32_t read[MM_MAX_BUFFERS]; /* bytes from the binding's offset that the function's loads reach */
+   uint32_t known;                /* bit n: read[n] holds (no load of buffer n at an offset unknown here) */
+   char magic[8];
+};
+static const char mm_ubo_ext_magic[8] = {'m', 'm', 'u', 'b', 'o', 'e', 'x', '1'};
+
+static void
+mm_nir_ubo_extents(nir_shader *nir, struct mm_ubo_ext *ext)
+{
+   uint32_t dynamic = 0;
+   memset(ext, 0, sizeof(*ext));
+   memcpy(ext->magic, mm_ubo_ext_magic, sizeof(ext->magic));
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+            if (intr->intrinsic != nir_intrinsic_load_ubo)
+               continue;
+            if (!nir_src_is_const(intr->src[0])) {
+               dynamic = ~0u;
+               continue;
+            }
+            const uint64_t i = nir_src_as_uint(intr->src[0]);
+            if (i >= MM_MAX_BUFFERS)
+               continue;
+            const uint64_t bytes = (uint64_t)intr->def.num_components * DIV_ROUND_UP(intr->def.bit_size, 8);
+            uint64_t end;
+            if (nir_src_is_const(intr->src[1]))
+               end = nir_src_as_uint(intr->src[1]) + bytes;
+            else if (nir_intrinsic_range(intr) != ~0u)
+               end = (uint64_t)nir_intrinsic_range_base(intr) + nir_intrinsic_range(intr);
+            else {
+               dynamic |= 1u << i;
+               continue;
+            }
+            ext->read[i] = (uint32_t)MAX2((uint64_t)ext->read[i], MIN2(end, (uint64_t)1 << 16));
+         }
+      }
+   }
+   ext->known = BITFIELD_MASK(MM_MAX_BUFFERS) & ~dynamic; /* a buffer no load reads: known, 0 bytes */
+}
+
+/* P7: bit n, constant buffer n is read (ubo_mask) and has no air.buffer_size: what the extents are for */
+static uint32_t
+mm_ubo_ext_wanted(const struct mm_air_function *fn, uint32_t ubo_mask)
+{
+   uint32_t sizes[MM_MAX_BUFFERS], unsized = 0;
+   mm_air_constant_sizes_raw(fn, sizes, &unsized);
+   return unsized & ubo_mask;
+}
+
+/* P7: the extents at the end of a cached binary's code (before its constant data and trailer), if it has them */
+static bool
+mm_ubo_ext_find(const struct util_dynarray *binary, uint32_t code_size, struct mm_ubo_ext *ext)
+{
+   if (code_size < sizeof(*ext) + 4 || code_size > binary->size)
+      return false;
+   memcpy(ext, (const uint8_t *)binary->data + code_size - sizeof(*ext), sizeof(*ext));
+   return !memcmp(ext->magic, mm_ubo_ext_magic, sizeof(ext->magic)) && !(ext->known >> MM_MAX_BUFFERS);
 }
 
 /* ---- samplers -------------------------------------------------------------------------------------------- */
@@ -846,7 +932,24 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    memset(out, 0, sizeof(*out));
    memset(&layout, 0, sizeof(layout));
 
-   if (!mm_cache_load(dev, key, &out->info, &layout, &binary)) {
+   bool hit = mm_cache_load(dev, key, &out->info, &layout, &binary);
+   if (hit && !mm_cache_only && mm_ubo_mutation != 2 && mm_ubo_ext_wanted(fn, out->info.ubo_mask)) {
+      /* P7: an entry from before the extents (P6 and earlier) of a function that reads a constant buffer through a
+       * pointer: compiled again, once, and stored with them, or every draw of it copies 64 KiB a buffer */
+      uint32_t csize = 0;
+      struct mm_ubo_ext ext;
+      if (binary.size >= 20)
+         memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
+      if (binary.size < 20 || csize > binary.size - 20 || !mm_ubo_ext_find(&binary, binary.size - 20 - csize, &ext)) {
+         util_dynarray_clear(&binary);
+         memset(&out->info, 0, sizeof(out->info));
+         memset(&layout, 0, sizeof(layout));
+         dev->cache_hits--;
+         dev->cache_upgrades++;
+         hit = false;
+      }
+   }
+   if (!hit) {
       if (mm_cache_only_miss(fn))
          goto fail;
       void *ctx = ralloc_context(NULL);
@@ -970,6 +1073,11 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
             goto fail_ctx;
          }
       }
+      /* P7: the constant buffers' extents, from the NIR as the compiler takes it (offsets folded) */
+      struct mm_ubo_ext ext;
+      const bool with_ext = mm_ubo_mutation != 2 && mm_ubo_ext_wanted(fn, ubo_mask);
+      if (with_ext)
+         mm_nir_ubo_extents(nir, &ext);
       pan_shader_compile(nir, &inputs, &binary, &out->info);
       out->info.ubo_mask = ubo_mask; /* the compiler's is every UBO when it pushes none: the encoder binds these */
       if (binary.size == 0) {
@@ -979,6 +1087,9 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
       /* The binary's trailer, cached with it: the constant data, its size and its uniform buffer (-1: none). */
       const uint32_t csize = const_ubo >= 0 ? info.constant_data_size : 0;
       const int32_t cubo = csize ? const_ubo : -1;
+      /* P7: the extents, past the code (a build before them uploads them as code it never reaches) */
+      if (with_ext)
+         util_dynarray_append_array(&binary, uint8_t, &ext, sizeof(ext));
       if (csize)
          util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
       util_dynarray_append(&binary, kl.table);
@@ -1018,7 +1129,16 @@ compiled:
    out->device_buffers = buffers;
    out->texture_sizes = tex_sizes;
    mm_air_constant_sizes(fn, out->ubo_read);
-   const uint32_t code_size = binary.size - 20 - csize;
+   uint32_t code_size = binary.size - 20 - csize;
+   struct mm_ubo_ext ext;
+   if (mm_ubo_ext_find(&binary, code_size, &ext)) {
+      code_size -= sizeof(ext);
+      /* P7: a constant buffer with no air.buffer_size is cut to what the loads reach (16 bytes at least) */
+      if (mm_ubo_mutation != 2) {
+         u_foreach_bit(i, mm_ubo_ext_wanted(fn, out->info.ubo_mask) & ext.known)
+            out->ubo_read[i] = MAX2(ext.read[i], 16u);
+      }
+   }
    out->const_ubo = csize ? cubo : -1;
    out->const_size = csize;
    if (csize) {
