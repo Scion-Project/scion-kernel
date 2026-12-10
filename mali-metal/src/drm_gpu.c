@@ -41,7 +41,7 @@
 #define MM_DRM_MMAP_IS_ADDRESS 1
 #endif
 
-#define MM_DRM_MAX_INFLIGHT 64
+#define MM_DRM_MAX_INFLIGHT 512
 /* StarbiteMali's IMPORT_HOST: a start and a length on 16 KiB (the kernel's page) */
 #define MM_DRM_IMPORT_PAGE_MASK 16383u
 
@@ -390,7 +390,7 @@ drm_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
       mm_set_error("mali-metal: no submission %llu", (unsigned long long)seqno);
       return -1;
    }
-   if (last - seqno >= MM_DRM_MAX_INFLIGHT / 2)
+   if (last - seqno >= MM_DRM_MAX_INFLIGHT)
       return 0; /* its sync object may be reused already: it was waited for (or the chain is long done) */
    /* drmSyncobjWait's timeout is an absolute CLOCK_MONOTONIC time (starbite-drm's relative_timeout()). */
    int64_t t = INT64_MAX;

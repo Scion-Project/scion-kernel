@@ -138,13 +138,21 @@ struct NmbRenderPipeline {
    uint32_t fs_3d; /* bit n: the fragment function's texture n is a texture3d (mo_textures_3d) */
 };
 
-/* A queue runs its command buffers in commit order (Metal's guarantee): each takes a ticket at commit and its
- * completion thread waits for its turn before it is scheduled. */
+/* A queue runs its command buffers in commit order (Metal's guarantee): a persistent submit thread hands each pure-GPU
+ * command buffer's passes to the kernel back-to-back without waits between them and fires its scheduled handlers as soon
+ * as the last pass is queued, while a persistent complete thread waits once per GPU run off the render/submit path. */
+#define MO_MAX_INFLIGHT_CBS 8
 struct NmbQueue {
    NmbDevice *device;
+   unsigned refs;
    pthread_mutex_t lock;
-   pthread_cond_t turn;
-   uint64_t next_ticket, done_ticket;
+   pthread_cond_t sub_cond, cmp_cond, idle_cond;
+   NmbCommandBuffer *sub_head, *sub_tail;
+   NmbCommandBuffer *cmp_head, *cmp_tail;
+   uint64_t next_ticket;
+   unsigned in_complete;
+   bool threads_started, threads_failed, stopping;
+   pthread_t sub_thread, cmp_thread;
 };
 
 /* MTLEvent and MTLSharedEvent within the process: a value, waiters, and listeners notified once on their own thread. */
@@ -203,6 +211,7 @@ struct mmd_pass {
 
 struct NmbCommandBuffer {
    NmbQueue *queue;
+   NmbCommandBuffer *qnext;
    struct mmd_pass *passes;
    unsigned nr_passes, cap_passes;
    void (*on_completed[4])(void *);
@@ -216,12 +225,13 @@ struct NmbCommandBuffer {
    struct mmd_blit_op *blits;
    unsigned nr_blits, cap_blits, seq;
    uint64_t ticket;
-   bool scheduled;
+   uint64_t last_seqno;
+   unsigned submitted_passes;
+   bool scheduled, sched_started, has_gpu_wait, submit_failed, finished;
    double gpu_start, gpu_end; /* seconds, CLOCK_MONOTONIC: the first submit and the last wait */
    uint64_t status; /* MTLCommandBufferStatus */
    char error[160];
-   bool committed, thread_started;
-   pthread_t thread;
+   bool committed;
    pthread_mutex_t lock;
    pthread_cond_t done;
    NmbEncoder *open;
@@ -2116,6 +2126,33 @@ mmd_render_pipeline_release(NmbRenderPipeline *rp)
 
 /* ---- queues and command buffers ---------------------------------------------------------------------------- */
 
+static void
+mo_queue_unref(NmbQueue *q)
+{
+   if (!q)
+      return;
+   pthread_mutex_lock(&q->lock);
+   const bool last = --q->refs == 0;
+   const bool started = q->threads_started;
+   if (last && started) {
+      q->stopping = true;
+      pthread_cond_broadcast(&q->sub_cond);
+      pthread_cond_broadcast(&q->cmp_cond);
+   }
+   pthread_mutex_unlock(&q->lock);
+   if (!last)
+      return;
+   if (started) {
+      pthread_join(q->sub_thread, NULL);
+      pthread_join(q->cmp_thread, NULL);
+   }
+   pthread_mutex_destroy(&q->lock);
+   pthread_cond_destroy(&q->sub_cond);
+   pthread_cond_destroy(&q->cmp_cond);
+   pthread_cond_destroy(&q->idle_cond);
+   free(q);
+}
+
 NmbQueue *
 mmd_queue_new(NmbDevice *d)
 {
@@ -2125,19 +2162,18 @@ mmd_queue_new(NmbDevice *d)
       return NULL;
    }
    q->device = d;
+   q->refs = 1;
    pthread_mutex_init(&q->lock, NULL);
-   pthread_cond_init(&q->turn, NULL);
+   pthread_cond_init(&q->sub_cond, NULL);
+   pthread_cond_init(&q->cmp_cond, NULL);
+   pthread_cond_init(&q->idle_cond, NULL);
    return q;
 }
 
 void
 mmd_queue_release(NmbQueue *q)
 {
-   if (!q)
-      return;
-   pthread_mutex_destroy(&q->lock);
-   pthread_cond_destroy(&q->turn);
-   free(q);
+   mo_queue_unref(q);
 }
 
 NmbCommandBuffer *
@@ -2148,6 +2184,9 @@ mmd_command_buffer_new(NmbQueue *q)
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
+   pthread_mutex_lock(&q->lock);
+   q->refs++;
+   pthread_mutex_unlock(&q->lock);
    cb->queue = q;
    pthread_mutex_init(&cb->lock, NULL);
    pthread_cond_init(&cb->done, NULL);
@@ -2159,8 +2198,12 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
 {
    if (!cb)
       return;
-   if (cb->thread_started)
-      pthread_join(cb->thread, NULL);
+   if (cb->committed) {
+      pthread_mutex_lock(&cb->lock);
+      while (!cb->finished)
+         pthread_cond_wait(&cb->done, &cb->lock);
+      pthread_mutex_unlock(&cb->lock);
+   }
    if (cb->open)
       mmd_encoder_discard(cb->open);
    /* a command buffer that completed (status 4: every job done, none faulted or timed out) or was never committed gives
@@ -2174,7 +2217,9 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
    free(cb->blits);
    pthread_mutex_destroy(&cb->lock);
    pthread_cond_destroy(&cb->done);
+   NmbQueue *q = cb->queue;
    free(cb);
+   mo_queue_unref(q);
 }
 
 bool
@@ -2338,16 +2383,19 @@ static void
 mo_scheduled(NmbCommandBuffer *cb)
 {
    pthread_mutex_lock(&cb->lock);
-   const bool already = cb->scheduled;
-   cb->scheduled = true;
+   const bool already = cb->sched_started;
+   cb->sched_started = true;
    if (!already && cb->status < 3)
       cb->status = 3; /* scheduled */
-   pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
    if (already)
       return;
    for (unsigned i = 0; i < cb->nr_on_scheduled; i++)
       cb->on_scheduled[i](cb->on_scheduled_ctx[i]);
+   pthread_mutex_lock(&cb->lock);
+   cb->scheduled = true;
+   pthread_cond_broadcast(&cb->done);
+   pthread_mutex_unlock(&cb->lock);
 }
 
 /* an event wait recorded at AT (before pass AT; at nr_passes, after the last) */
@@ -2360,63 +2408,86 @@ mo_waits_at(const NmbCommandBuffer *cb, unsigned at)
    return false;
 }
 
-static void *
-mo_complete(void *arg)
+static bool
+mo_has_ops_at(const NmbCommandBuffer *cb, unsigned at)
 {
-   NmbCommandBuffer *cb = arg;
-   NmbQueue *q = cb->queue;
-   struct mm_gpu *gpu = q->device->gpu;
-   uint64_t status = 4; /* completed */
+   for (unsigned i = 0; i < cb->nr_event_ops; i++)
+      if (cb->event_ops[i].at == at)
+         return true;
+   for (unsigned i = 0; i < cb->nr_blits; i++)
+      if (cb->blits[i].at == at)
+         return true;
+   return false;
+}
 
-   /* its turn on the queue; scheduled once its last pass is submitted (mo_scheduled) */
-   pthread_mutex_lock(&q->lock);
-   while (q->done_ticket != cb->ticket)
-      pthread_cond_wait(&q->turn, &q->lock);
-   pthread_mutex_unlock(&q->lock);
+static bool
+mo_pass_has_xr_write(const struct mmd_pass *rec)
+{
+   for (unsigned i = 0; i < rec->nr_xr; i++)
+      if (rec->xr[i].store || rec->xr[i].discard)
+         return true;
+   return false;
+}
 
-   cb->gpu_start = mo_now();
-   for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
-      if (i >= mm_switch_pass_limit()) { /* MM_PASS_LIMIT, an experiment: the rest are not run */
-         if (i + 1 == cb->nr_passes)
-            mo_scheduled(cb);
-         continue;
-      }
-      if (mo_waits_at(cb, i))
-         mo_scheduled(cb);
-      if (!mo_event_ops(cb, i)) {
+static bool
+mo_cb_needs_sync_steps(const NmbCommandBuffer *cb)
+{
+   if (cb->nr_event_ops || cb->nr_blits)
+      return true;
+   for (unsigned i = 0; i < cb->nr_passes; i++)
+      if (mo_pass_has_xr_write(&cb->passes[i]))
+         return true;
+   return false;
+}
+
+/* Submits pass `i` into the kernel's queue after any XR shadow load and cache sync. */
+static bool
+mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *seqno)
+{
+   if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
+      mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
+      mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
+   }
+   mo_xr_pass(&cb->passes[i], false);
+   mo_sync(gpu, cb->passes[i].pass, false);
+   if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, seqno)) {
+      snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
+      if (mm_verbose)
+         mo_report_pass(i, &cb->passes[i], false, 0, -2);
+      return false;
+   }
+   return true;
+}
+
+/* Waits once for a segment `[first, end)` whose passes chained in the kernel's queue, then syncs written ranges,
+ * updates XR shadows, and checks every submitted pass's job headers for faults. */
+static uint64_t
+mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned first, unsigned end, uint64_t last_seqno,
+                 bool has_seqno, uint64_t status, bool *hang_logged)
+{
+   int waited = 0;
+   if (has_seqno) {
+      waited = gpu->ops->wait(gpu->impl, last_seqno, UINT64_MAX);
+      if (waited != 0 && status == 4) {
+         snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
          status = 5;
-         break;
       }
-      uint64_t seqno = 0;
-      if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
-         mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
-         mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
-      }
-      mo_xr_pass(&cb->passes[i], false);
-      mo_sync(gpu, cb->passes[i].pass, false);
-      const bool submitted = gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, &seqno);
-      if (submitted && i + 1 == cb->nr_passes)
-         mo_scheduled(cb); /* the last pass is in the kernel's queue */
-      const int waited = submitted ? gpu->ops->wait(gpu->impl, seqno, UINT64_MAX) : -2;
-      if (waited == 0) {
+   }
+   for (unsigned i = first; i < end; i++) {
+      if (has_seqno && waited == 0 && status == 4) {
          mo_sync(gpu, cb->passes[i].pass, true);
          mo_xr_pass(&cb->passes[i], true);
       }
       if (mm_verbose)
-         mo_report_pass(i, &cb->passes[i], submitted, seqno, waited);
-      if (!submitted || waited != 0) {
-         snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
-         status = 5;
-      }
-      /* A job the GPU did not finish is a failed command buffer, as Metal's MTLCommandBufferStatusError. */
-      if (status == 4 && mo_pass_faulted(&cb->passes[i], q->device->fake != NULL)) {
+         mo_report_pass(i, &cb->passes[i], true, i + 1 == end ? last_seqno : 0, i + 1 == end ? waited : 0);
+      if (status == 4 && mo_pass_faulted(&cb->passes[i], fake)) {
          snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (the hang report says which)",
                   i);
          status = 5;
       }
-      /* N10: the first such pass of the process is reported whatever MM_VERBOSE says (N9 hung with nothing more than
-       * "did not complete"); later ones are counted in the error only. */
-      if (status == 5 && submitted && __atomic_fetch_add(&mo_hang_reported, 1, __ATOMIC_SEQ_CST) < mm_switch_hang_reports()) {
+      if (status == 5 && has_seqno && !*hang_logged &&
+          __atomic_fetch_add(&mo_hang_reported, 1, __ATOMIC_SEQ_CST) < mm_switch_hang_reports()) {
+         *hang_logged = true;
          char what[96];
          snprintf(what, sizeof(what), "pass %u of %u of command buffer %llu", i, cb->nr_passes,
                   (unsigned long long)cb->ticket);
@@ -2424,24 +2495,191 @@ mo_complete(void *arg)
          mm_pass_hang_report(cb->passes[i].pass, what, cb->passes[i].vtc_jc, cb->passes[i].frag_jc);
       }
    }
-   if (status == 4 && mo_waits_at(cb, cb->nr_passes))
-      mo_scheduled(cb);
-   if (status == 4 && !mo_event_ops(cb, cb->nr_passes)) /* what was recorded after the last pass */
-      status = 5;
-   mo_scheduled(cb); /* no pass, or one failed: still scheduled before completed */
+   return status;
+}
+
+static void
+mo_finish_cb(NmbCommandBuffer *cb, uint64_t status)
+{
+   mo_scheduled(cb);
    cb->gpu_end = mo_now();
    pthread_mutex_lock(&cb->lock);
    cb->status = status;
    pthread_cond_broadcast(&cb->done);
    pthread_mutex_unlock(&cb->lock);
-   /* the next command buffer of the queue may start (before the handlers, as the GPU would) */
-   pthread_mutex_lock(&q->lock);
-   q->done_ticket++;
-   pthread_cond_broadcast(&q->turn);
-   pthread_mutex_unlock(&q->lock);
    for (unsigned i = 0; i < cb->nr_on_completed; i++)
       cb->on_completed[i](cb->on_completed_ctx[i]);
+   pthread_mutex_lock(&cb->lock);
+   cb->finished = true;
+   pthread_cond_broadcast(&cb->done);
+   pthread_mutex_unlock(&cb->lock);
+}
+
+static void *
+mo_complete_thread(void *arg)
+{
+   NmbQueue *q = arg;
+   struct mm_gpu *gpu = q->device->gpu;
+   const bool fake = q->device->fake != NULL;
+   for (;;) {
+      pthread_mutex_lock(&q->lock);
+      while (!q->cmp_head && !q->stopping)
+         pthread_cond_wait(&q->cmp_cond, &q->lock);
+      NmbCommandBuffer *cb = q->cmp_head;
+      if (!cb && q->stopping) {
+         pthread_mutex_unlock(&q->lock);
+         break;
+      }
+      q->cmp_head = cb->qnext;
+      if (!q->cmp_head)
+         q->cmp_tail = NULL;
+      cb->qnext = NULL;
+      pthread_mutex_unlock(&q->lock);
+
+      bool hang_logged = false;
+      const uint64_t status = mo_retire_passes(cb, gpu, fake, 0, cb->submitted_passes, cb->last_seqno,
+                                               cb->has_gpu_wait, cb->submit_failed ? 5 : 4, &hang_logged);
+      mo_finish_cb(cb, status);
+
+      pthread_mutex_lock(&q->lock);
+      q->in_complete--;
+      if (q->in_complete < MO_MAX_INFLIGHT_CBS)
+         pthread_cond_broadcast(&q->idle_cond);
+      pthread_mutex_unlock(&q->lock);
+   }
    return NULL;
+}
+
+static void
+mo_run_synced_cb(NmbCommandBuffer *cb)
+{
+   NmbQueue *q = cb->queue;
+   struct mm_gpu *gpu = q->device->gpu;
+   const bool fake = q->device->fake != NULL;
+   const uint32_t limit = mm_switch_pass_limit();
+   uint64_t status = 4;
+   bool hang_logged = false;
+
+   cb->gpu_start = mo_now();
+   unsigned i = 0;
+   while (i < cb->nr_passes && status == 4) {
+      if (mo_waits_at(cb, i))
+         mo_scheduled(cb);
+      if (!mo_event_ops(cb, i)) {
+         status = 5;
+         break;
+      }
+      if (i >= limit) {
+         if (i + 1 == cb->nr_passes)
+            mo_scheduled(cb);
+         i++;
+         continue;
+      }
+      const unsigned first = i;
+      uint64_t last_seqno = 0;
+      bool has_seqno = false;
+      while (i < cb->nr_passes && i < limit) {
+         uint64_t seqno = 0;
+         if (!mo_submit_pass(cb, gpu, i, &seqno)) {
+            status = 5;
+            break;
+         }
+         last_seqno = seqno;
+         has_seqno = true;
+         i++;
+         if (i == cb->nr_passes || mo_has_ops_at(cb, i) || mo_pass_has_xr_write(&cb->passes[i - 1]))
+            break;
+      }
+      if (status == 4 && i == cb->nr_passes)
+         mo_scheduled(cb);
+      status = mo_retire_passes(cb, gpu, fake, first, i, last_seqno, has_seqno, status, &hang_logged);
+   }
+   if (status == 4 && mo_waits_at(cb, cb->nr_passes))
+      mo_scheduled(cb);
+   if (status == 4 && !mo_event_ops(cb, cb->nr_passes))
+      status = 5;
+   mo_finish_cb(cb, status);
+}
+
+static void *
+mo_submit_thread(void *arg)
+{
+   NmbQueue *q = arg;
+   struct mm_gpu *gpu = q->device->gpu;
+   for (;;) {
+      pthread_mutex_lock(&q->lock);
+      while (!q->sub_head && !q->stopping)
+         pthread_cond_wait(&q->sub_cond, &q->lock);
+      NmbCommandBuffer *cb = q->sub_head;
+      if (!cb && q->stopping) {
+         pthread_mutex_unlock(&q->lock);
+         break;
+      }
+      q->sub_head = cb->qnext;
+      if (!q->sub_head)
+         q->sub_tail = NULL;
+      cb->qnext = NULL;
+      const bool synced = mo_cb_needs_sync_steps(cb);
+      while (synced ? q->in_complete > 0 : q->in_complete >= MO_MAX_INFLIGHT_CBS)
+         pthread_cond_wait(&q->idle_cond, &q->lock);
+      pthread_mutex_unlock(&q->lock);
+
+      if (synced) {
+         mo_run_synced_cb(cb);
+         continue;
+      }
+
+      cb->gpu_start = mo_now();
+      const uint32_t limit = mm_switch_pass_limit();
+      for (unsigned i = 0; i < cb->nr_passes; i++) {
+         if (i >= limit)
+            continue;
+         uint64_t seqno = 0;
+         if (!mo_submit_pass(cb, gpu, i, &seqno)) {
+            cb->submit_failed = true;
+            break;
+         }
+         cb->last_seqno = seqno;
+         cb->has_gpu_wait = true;
+         cb->submitted_passes = i + 1;
+      }
+      mo_scheduled(cb);
+      pthread_mutex_lock(&q->lock);
+      q->in_complete++;
+      if (q->cmp_tail)
+         q->cmp_tail->qnext = cb;
+      else
+         q->cmp_head = cb;
+      q->cmp_tail = cb;
+      pthread_cond_signal(&q->cmp_cond);
+      pthread_mutex_unlock(&q->lock);
+   }
+   return NULL;
+}
+
+static bool
+mo_queue_start_threads(NmbQueue *q)
+{
+   if (q->threads_started)
+      return true;
+   if (q->threads_failed)
+      return false;
+   if (pthread_create(&q->sub_thread, NULL, mo_submit_thread, q) != 0) {
+      q->threads_failed = true;
+      return false;
+   }
+   if (pthread_create(&q->cmp_thread, NULL, mo_complete_thread, q) != 0) {
+      q->stopping = true;
+      pthread_cond_broadcast(&q->sub_cond);
+      pthread_mutex_unlock(&q->lock);
+      pthread_join(q->sub_thread, NULL);
+      pthread_mutex_lock(&q->lock);
+      q->stopping = false;
+      q->threads_failed = true;
+      return false;
+   }
+   q->threads_started = true;
+   return true;
 }
 
 bool
@@ -2451,24 +2689,29 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: commit of a committed command buffer or one with an open encoder");
       return false;
    }
+   NmbQueue *q = cb->queue;
    cb->committed = true;
    cb->status = 2; /* committed */
-   pthread_mutex_lock(&cb->queue->lock);
-   cb->ticket = cb->queue->next_ticket++;
-   pthread_mutex_unlock(&cb->queue->lock);
-   if (pthread_create(&cb->thread, NULL, mo_complete, cb) != 0) {
+   pthread_mutex_lock(&q->lock);
+   if (!mo_queue_start_threads(q)) {
+      pthread_mutex_unlock(&q->lock);
+      pthread_mutex_lock(&cb->lock);
       cb->status = 5;
-      /* its ticket is spent: let the queue go on */
-      pthread_mutex_lock(&cb->queue->lock);
-      while (cb->queue->done_ticket != cb->ticket)
-         pthread_cond_wait(&cb->queue->turn, &cb->queue->lock);
-      cb->queue->done_ticket++;
-      pthread_cond_broadcast(&cb->queue->turn);
-      pthread_mutex_unlock(&cb->queue->lock);
+      cb->finished = true;
+      pthread_cond_broadcast(&cb->done);
+      pthread_mutex_unlock(&cb->lock);
       MMD_REFUSE("mali-metal: no completion thread");
       return false;
    }
-   cb->thread_started = true;
+   cb->ticket = q->next_ticket++;
+   cb->qnext = NULL;
+   if (q->sub_tail)
+      q->sub_tail->qnext = cb;
+   else
+      q->sub_head = cb;
+   q->sub_tail = cb;
+   pthread_cond_signal(&q->sub_cond);
+   pthread_mutex_unlock(&q->lock);
    return true;
 }
 

@@ -7,6 +7,7 @@
  * [[color(1)]] like *_IsrcM1). Every encoder the driver takes is decoded by pandecode from the submission; one it
  * refuses must name the reason, and the set of refusals is the per-frame coverage NATIVE-METAL.md §8.2 states.
  */
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -95,6 +96,323 @@ pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs, bool drawable, bool o
    return p;
 }
 
+static void
+replay_sleep_ns(uint64_t ns)
+{
+   if (!ns)
+      return;
+   struct timespec req = {.tv_sec = (time_t)(ns / 1000000000ull), .tv_nsec = (long)(ns % 1000000000ull)};
+   while (nanosleep(&req, &req) != 0)
+      ;
+}
+
+/* Models the phone's kernel + EL0 costs over fake_gpu's mm_gpu_ops so host replay measures Core Animation's render
+ * thread (encode + commit + waitUntilScheduled) and queue worker overlap with real threads:
+ *   STARLTE GPU CALLS (N10.2 flicks): create 366 us, close 65 us, submit 7 us/chain, import 1497 us,
+ *   DC CIVAC ~10 GB/s + vm_region ~10 us/range, and Mali executes ~450 us/pass (6.75 ms/frame) + 100 us wait wake. */
+static struct {
+   const struct mm_gpu_ops *real;
+   void *real_impl;
+   pthread_mutex_t lock;
+   uint64_t gpu_free_ns;
+   uint64_t finish_ns[256];
+   bool scheduled_seen;
+   uint64_t submits, waits, creates, closes, imports, sync_calls, sync_bytes;
+   uint64_t waits_before_sched;
+   double submit_us, wait_us, create_us, sync_us;
+} rt_model;
+
+static uint64_t
+replay_now_ns(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static bool
+rt_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   pthread_mutex_lock(&rt_model.lock);
+   rt_model.creates++;
+   rt_model.create_us += 366.0;
+   pthread_mutex_unlock(&rt_model.lock);
+   return rt_model.real->bo_new(rt_model.real_impl, size, exec, name, out);
+}
+
+static bool
+rt_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_bo *out)
+{
+   (void)impl;
+   pthread_mutex_lock(&rt_model.lock);
+   rt_model.imports++;
+   rt_model.create_us += 1497.0;
+   pthread_mutex_unlock(&rt_model.lock);
+   return rt_model.real->bo_import(rt_model.real_impl, cpu, size, name, out);
+}
+
+static void
+rt_bo_free(void *impl, struct mm_bo *bo)
+{
+   (void)impl;
+   pthread_mutex_lock(&rt_model.lock);
+   rt_model.closes++;
+   pthread_mutex_unlock(&rt_model.lock);
+   rt_model.real->bo_free(rt_model.real_impl, bo);
+}
+
+static bool
+rt_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
+{
+   (void)impl;
+   const bool ok = rt_model.real->submit(rt_model.real_impl, vtc_jc, frag_jc, seqno);
+   if (ok) {
+      const uint64_t now = replay_now_ns();
+      const uint64_t chains = (vtc_jc ? 1u : 0u) + (frag_jc ? 1u : 0u);
+      pthread_mutex_lock(&rt_model.lock);
+      rt_model.submits += chains;
+      rt_model.submit_us += chains * 7.0;
+      const uint64_t start = now > rt_model.gpu_free_ns ? now : rt_model.gpu_free_ns;
+      rt_model.gpu_free_ns = start + 450000ull; /* ~450 us per pass -> ~6.75 ms heavy frame GPU time */
+      rt_model.finish_ns[*seqno & 255u] = rt_model.gpu_free_ns;
+      pthread_mutex_unlock(&rt_model.lock);
+   }
+   return ok;
+}
+
+static int
+rt_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
+{
+   (void)impl;
+   pthread_mutex_lock(&rt_model.lock);
+   const uint64_t done = rt_model.finish_ns[seqno & 255u];
+   if (!rt_model.scheduled_seen)
+      rt_model.waits_before_sched++;
+   rt_model.waits++;
+   rt_model.wait_us += 100.0; /* STARLTE GPU CALLS wait kernel overhead */
+   pthread_mutex_unlock(&rt_model.lock);
+   const uint64_t now = replay_now_ns();
+   if (done > now)
+      replay_sleep_ns(done - now);
+   return rt_model.real->wait(rt_model.real_impl, seqno, timeout_ns);
+}
+
+static void
+rt_sync(void *impl, const struct mm_range *ranges, unsigned n)
+{
+   (void)impl;
+   uint64_t bytes = 0;
+   for (unsigned i = 0; i < n; i++)
+      bytes += ranges[i].size;
+   pthread_mutex_lock(&rt_model.lock);
+   rt_model.sync_calls++;
+   rt_model.sync_bytes += bytes;
+   rt_model.sync_us += (double)bytes / 10000.0 + (double)n * 10.0; /* DC CIVAC 10 GB/s + vm_region */
+   pthread_mutex_unlock(&rt_model.lock);
+   if (rt_model.real->sync)
+      rt_model.real->sync(rt_model.real_impl, ranges, n);
+}
+
+static const struct mm_gpu_ops rt_ops = {
+   .bo_new = rt_bo_new,
+   .bo_import = rt_bo_import,
+   .bo_free = rt_bo_free,
+   .submit = rt_submit,
+   .wait = rt_wait,
+   .sync = rt_sync,
+};
+
+static void
+rt_on_scheduled(void *ctx)
+{
+   (void)ctx;
+   pthread_mutex_lock(&rt_model.lock);
+   rt_model.scheduled_seen = true;
+   pthread_mutex_unlock(&rt_model.lock);
+}
+
+/* Encodes all 15 passes (103 draws) of frame[0..14] into cb, returning owned private target textures in targets[0..14]. */
+struct replay_frame_ctx {
+   NmbDevice *dev;
+   NmbTexture *drawable, *color1, *color2, *wallpaper, *icons;
+   NmbSampler *linear;
+   NmbRenderPipeline *pp[2][4];
+};
+
+static bool
+replay_encode_heavy_frame(const struct replay_frame_ctx *ctx, NmbCommandBuffer *cb, NmbTexture *targets[15],
+                          unsigned *encoded_out, unsigned *draws_out, double *draw_us_out, double *end_us_out,
+                          char *refused, size_t refused_sz)
+{
+   const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   unsigned encoded = 0, draws = 0;
+   double draw_us = 0, end_us = 0;
+   for (unsigned e = 0; e < ARRAY_SIZE(frame); e++) {
+      const struct pass *ps = &frame[e];
+      const bool on_drawable = !ps->w && ps->target_of < 0;
+      NmbTexture *target = on_drawable ? ctx->drawable : ps->target_of >= 0 ? targets[ps->target_of] : NULL;
+      if (!on_drawable && ps->target_of < 0) {
+         struct NmbTextureDescriptor pd = {.type = 2, .format = FMT_BGRA8, .width = ps->w, .height = ps->h,
+                                           .levels = ps->levels, .samples = 1, .usage = 5, .options = 2 << 4};
+         target = targets[e] = mmd_texture_new(ctx->dev, &pd);
+         if (!target) {
+            if (refused)
+               snprintf(refused + strlen(refused), refused_sz - strlen(refused), "%s%s (%s)", *refused ? "; " : "",
+                        ps->name, mmd_last_error());
+            continue;
+         }
+      } else if (ps->target_of >= 0) {
+         targets[e] = target;
+      }
+      if (!target) {
+         if (refused)
+            snprintf(refused + strlen(refused), refused_sz - strlen(refused), "%s%s (its target was refused)",
+                     *refused ? "; " : "", ps->name);
+         continue;
+      }
+      struct NmbTextureDescriptor tdesc;
+      mmd_texture_describe(target, &tdesc);
+      const unsigned w = (unsigned)MAX2(tdesc.width >> ps->level, 1), h = (unsigned)MAX2(tdesc.height >> ps->level, 1);
+      struct NmbRenderPassDescriptor rp = {.width = w, .height = h};
+      if (on_drawable) {
+         rp.colors[0] = (struct NmbPassAttachment){.texture = ctx->drawable, .load = LOAD_LOAD, .store = STORE_STORE};
+         rp.colors[1] = (struct NmbPassAttachment){.texture = ctx->color1, .load = LOAD_DONT_CARE, .store = STORE_DONT_CARE};
+         rp.colors[2] = (struct NmbPassAttachment){.texture = ctx->color2, .load = LOAD_DONT_CARE, .store = STORE_DONT_CARE};
+      } else {
+         rp.colors[0] = (struct NmbPassAttachment){.texture = target, .level = ps->level, .load = LOAD_DONT_CARE,
+                                                   .store = STORE_STORE};
+      }
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+      if (!enc) {
+         if (refused)
+            snprintf(refused + strlen(refused), refused_sz - strlen(refused), "%s%s (%s)", *refused ? "; " : "",
+                     ps->name, mmd_last_error());
+         continue;
+      }
+      NmbTexture *src = ps->src == SRC_DRAWABLE ? ctx->drawable : ps->src == SRC_WALLPAPER ? ctx->wallpaper
+                        : ps->src == SRC_ICONS ? ctx->icons : targets[ps->src];
+      NmbTexture *level_src = NULL;
+      if (ps->target_of >= 0 && src) {
+         const uint64_t lv[2] = {ps->level - 1, 1}, sl[2] = {0, 1};
+         src = level_src = mmd_texture_new_view(src, FMT_BGRA8, 2, lv, sl, false);
+      }
+      const double vp[6] = {0, 0, w, h, 0, 1};
+      bool ok = src != NULL;
+      const double d0 = replay_now_us();
+      for (unsigned i = 0; ok && i < ps->draws; i++) {
+         const enum draw_kind k = ps->kinds[i % 3] ? ps->kinds[i % 3] : ps->kinds[0];
+         ok = mmd_render_set_pipeline(enc, ctx->pp[on_drawable][k]) && mmd_render_set_viewport(enc, vp) &&
+              mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30);
+         if (ok && k != MRT && k != FETCH)
+            ok = mmd_encoder_set_texture(enc, STAGE_FRAGMENT, src, 0) &&
+                 mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, ctx->linear, 0);
+         ok = ok && mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0);
+         draws += ok;
+      }
+      draw_us += replay_now_us() - d0;
+      mmd_texture_release(level_src);
+      if (!ok) {
+         if (refused)
+            snprintf(refused + strlen(refused), refused_sz - strlen(refused), "%s%s draw (%s)", *refused ? "; " : "",
+                     ps->name, mmd_last_error());
+         mmd_encoder_discard(enc);
+         continue;
+      }
+      const double e0 = replay_now_us();
+      CHECK(mmd_encoder_end(enc), "%s end: %s", ps->name, mmd_last_error());
+      end_us += replay_now_us() - e0;
+      encoded++;
+   }
+   if (encoded_out)
+      *encoded_out = encoded;
+   if (draws_out)
+      *draws_out = draws;
+   if (draw_us_out)
+      *draw_us_out = draw_us;
+   if (end_us_out)
+      *end_us_out = end_us;
+   return encoded == ARRAY_SIZE(frame);
+}
+
+/* Renders one heavy frame (`frame[0..14]`) through the Metal ABI and measures encode, scheduled, and complete times. */
+static void
+test_replay_pacing(const struct replay_frame_ctx *ctx)
+{
+   struct mm_gpu *gpu = mm_objects_gpu(ctx->dev);
+   memset(&rt_model, 0, sizeof(rt_model));
+   pthread_mutex_init(&rt_model.lock, NULL);
+   rt_model.real = gpu->ops;
+   rt_model.real_impl = gpu->impl;
+   gpu->ops = &rt_ops;
+   gpu->sync_by_caller = true;
+
+   NmbQueue *q = mmd_queue_new(ctx->dev);
+   double sched_wall_ms = 0, render_wall_ms = 0, phone_render_ms = 0;
+   uint64_t frame_submits = 0, frame_waits = 0, frame_waits_sched = 0, frame_creates = 0, frame_syncs = 0, frame_sync_bytes = 0;
+   /* Frame 0 warms pass descriptor caches; frame 1 measures steady state. */
+   for (unsigned fr = 0; fr < 2; fr++) {
+      pthread_mutex_lock(&rt_model.lock);
+      rt_model.submits = rt_model.waits = rt_model.waits_before_sched = 0;
+      rt_model.creates = rt_model.closes = rt_model.imports = 0;
+      rt_model.sync_calls = rt_model.sync_bytes = 0;
+      rt_model.submit_us = rt_model.wait_us = rt_model.create_us = rt_model.sync_us = 0;
+      rt_model.scheduled_seen = false;
+      pthread_mutex_unlock(&rt_model.lock);
+
+      const double t_frame0 = replay_now_us();
+      NmbTexture *targets[15] = {0};
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      replay_encode_heavy_frame(ctx, cb, targets, NULL, NULL, NULL, NULL, NULL, 0);
+      const double t_commit0 = replay_now_us();
+      CHECK(mmd_command_buffer_on_scheduled(cb, rt_on_scheduled, NULL), "scheduled hook");
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait_scheduled(cb), "commitAndWaitUntilSubmitted");
+      const double t_sched = replay_now_us();
+      pthread_mutex_lock(&rt_model.lock);
+      const uint64_t waits_pre = rt_model.waits_before_sched;
+      const uint64_t submits_pre = rt_model.submits;
+      const uint64_t syncs_pre = rt_model.sync_calls;
+      const uint64_t sync_bytes_pre = rt_model.sync_bytes;
+      const double submit_us_pre = rt_model.submit_us;
+      const double create_us_pre = rt_model.create_us;
+      const double sync_us_pre = rt_model.sync_us;
+      pthread_mutex_unlock(&rt_model.lock);
+      CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "pacing wait");
+      if (fr == 1) {
+         sched_wall_ms = (t_sched - t_commit0) / 1000.0;
+         render_wall_ms = (t_sched - t_frame0) / 1000.0;
+         const double encode_ms = (t_commit0 - t_frame0) / 1000.0;
+         const double wait_gpu_pre_ms = waits_pre ? (double)waits_pre * 0.55 : 0.0; /* 450 us GPU + 100 us wait */
+         phone_render_ms = encode_ms + (create_us_pre + submit_us_pre + sync_us_pre) / 1000.0 + wait_gpu_pre_ms;
+         frame_submits = submits_pre;
+         frame_waits = rt_model.waits;
+         frame_waits_sched = waits_pre;
+         frame_creates = rt_model.creates;
+         frame_syncs = syncs_pre;
+         frame_sync_bytes = sync_bytes_pre;
+      }
+      mmd_command_buffer_release(cb);
+      for (unsigned e = 0; e < ARRAY_SIZE(frame); e++) {
+         if (targets[e] && frame[e].target_of < 0)
+            mmd_texture_release(targets[e]);
+      }
+   }
+   printf("mali-metal: replay pacing (frame 1, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
+          "submits=%llu waits=%llu (before sched=%llu) creates=%llu syncs=%llu (%llu KiB pre-sched)\n",
+          render_wall_ms, sched_wall_ms, phone_render_ms,
+          (unsigned long long)frame_submits, (unsigned long long)frame_waits,
+          (unsigned long long)frame_waits_sched, (unsigned long long)frame_creates,
+          (unsigned long long)frame_syncs, (unsigned long long)(frame_sync_bytes / 1024));
+   CHECK(frame_waits_sched == 0 && frame_waits == 1 && frame_submits == 30,
+         "heavy frame chains 15 passes (30 submits) with 1 completion wait off the scheduled path (%llu submits, %llu waits, %llu before sched)",
+         (unsigned long long)frame_submits, (unsigned long long)frame_waits, (unsigned long long)frame_waits_sched);
+
+   mmd_queue_release(q);
+   gpu->ops = rt_model.real;
+   gpu->impl = rt_model.real_impl;
+   pthread_mutex_destroy(&rt_model.lock);
+}
+
 void
 mm_test_replay(void)
 {
@@ -141,17 +459,20 @@ mm_test_replay(void)
    NmbFunction *tfs = tl ? mmd_function_new(tl, "mm_tri_fs") : NULL;
    NmbFunction *mfs = ml ? mmd_function_new(ml, "mm_mrt_fs") : NULL;
    NmbFunction *ffs = fl ? mmd_function_new(fl, "mm_fetch_fs") : NULL;
+   struct replay_frame_ctx ctx = {
+      .dev = dev, .drawable = drawable, .color1 = color1, .color2 = color2, .wallpaper = wallpaper,
+      .icons = icons, .linear = linear,
+   };
    CHECK(vs && tfs && mfs && ffs, "the stand-in functions: %s", mmd_last_error());
    if (!drawable || !color1 || !color2 || !wallpaper || !icons || !linear || !vs || !tfs || !mfs || !ffs)
       goto out;
 
-   NmbRenderPipeline *pp[2][4] = {{0}}; /* [drawable][kind] */
-   pp[0][COPY] = pipeline(dev, vs, tfs, false, false);
-   pp[0][OVER] = pipeline(dev, vs, tfs, false, true);
-   pp[1][COPY] = pipeline(dev, vs, tfs, true, false);
-   pp[1][OVER] = pipeline(dev, vs, tfs, true, true);
-   pp[1][MRT] = pipeline(dev, vs, mfs, true, false);
-   pp[1][FETCH] = pipeline(dev, vs, ffs, true, false);
+   ctx.pp[0][COPY] = pipeline(dev, vs, tfs, false, false);
+   ctx.pp[0][OVER] = pipeline(dev, vs, tfs, false, true);
+   ctx.pp[1][COPY] = pipeline(dev, vs, tfs, true, false);
+   ctx.pp[1][OVER] = pipeline(dev, vs, tfs, true, true);
+   ctx.pp[1][MRT] = pipeline(dev, vs, mfs, true, false);
+   ctx.pp[1][FETCH] = pipeline(dev, vs, ffs, true, false);
 
    /* N11: the frame four times, as a steady stream of frames: after the first (warm-up), its passes make no kernel
     * buffer (N10.2 on the phone: 1807 creates of 366 us per 10 s, each pass creating and closing its descriptor
@@ -163,85 +484,10 @@ mm_test_replay(void)
       NmbQueue *q = mmd_queue_new(dev);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       const unsigned subs0 = mm_objects_fake_gpu(dev) ? mm_objects_fake_gpu(dev)->nr_submits : 0;
-      const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
       unsigned encoded = 0, draws = 0;
       double draw_us = 0, end_us = 0;
       char refused[512] = "";
-      for (unsigned e = 0; e < ARRAY_SIZE(frame); e++) {
-         const struct pass *ps = &frame[e];
-         const bool on_drawable = !ps->w && ps->target_of < 0;
-         NmbTexture *target = on_drawable ? drawable : ps->target_of >= 0 ? targets[ps->target_of] : NULL;
-         if (!on_drawable && ps->target_of < 0) {
-            struct NmbTextureDescriptor pd = {.type = 2, .format = FMT_BGRA8, .width = ps->w, .height = ps->h,
-                                              .levels = ps->levels, .samples = 1, .usage = 5, .options = 2 << 4 /* private */};
-            target = targets[e] = mmd_texture_new(dev, &pd);
-            if (!target) {
-               snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s (%s)", *refused ? "; " : "",
-                        ps->name, mmd_last_error());
-               continue;
-            }
-         } else if (ps->target_of >= 0) {
-            targets[e] = target;
-         }
-         if (!target) {
-            snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s (its target was refused)",
-                     *refused ? "; " : "", ps->name);
-            continue;
-         }
-         struct NmbTextureDescriptor tdesc;
-         mmd_texture_describe(target, &tdesc);
-         const unsigned w = (unsigned)MAX2(tdesc.width >> ps->level, 1), h = (unsigned)MAX2(tdesc.height >> ps->level, 1);
-         struct NmbRenderPassDescriptor *rp = calloc(1, sizeof(*rp));
-         rp->width = w;
-         rp->height = h;
-         if (on_drawable) {
-            rp->colors[0] = (struct NmbPassAttachment){.texture = drawable, .load = LOAD_LOAD, .store = STORE_STORE};
-            rp->colors[1] = (struct NmbPassAttachment){.texture = color1, .load = LOAD_DONT_CARE, .store = STORE_DONT_CARE};
-            rp->colors[2] = (struct NmbPassAttachment){.texture = color2, .load = LOAD_DONT_CARE, .store = STORE_DONT_CARE};
-         } else {
-            rp->colors[0] = (struct NmbPassAttachment){.texture = target, .level = ps->level, .load = LOAD_DONT_CARE,
-                                                       .store = STORE_STORE};
-         }
-         NmbEncoder *enc = mmd_render_encoder_new(cb, rp);
-         free(rp);
-         if (!enc) {
-            snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s (%s)", *refused ? "; " : "",
-                     ps->name, mmd_last_error());
-            continue;
-         }
-         NmbTexture *src = ps->src == SRC_DRAWABLE ? drawable : ps->src == SRC_WALLPAPER ? wallpaper
-                           : ps->src == SRC_ICONS ? icons : targets[ps->src];
-         NmbTexture *level_src = NULL;
-         if (ps->target_of >= 0 && src) {
-            /* the downsample into level n reads level n-1: a view of it (CoreAnimation samples with no mip filter) */
-            const uint64_t lv[2] = {ps->level - 1, 1}, sl[2] = {0, 1};
-            src = level_src = mmd_texture_new_view(src, FMT_BGRA8, 2, lv, sl, false);
-         }
-         const double vp[6] = {0, 0, w, h, 0, 1};
-         bool ok = src != NULL;
-         const double d0 = replay_now_us();
-         for (unsigned i = 0; ok && i < ps->draws; i++) {
-            const enum draw_kind k = ps->kinds[i % 3] ? ps->kinds[i % 3] : ps->kinds[0];
-            ok = mmd_render_set_pipeline(enc, pp[on_drawable][k]) && mmd_render_set_viewport(enc, vp) &&
-                 mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30);
-            if (ok && k != MRT && k != FETCH)
-               ok = mmd_encoder_set_texture(enc, STAGE_FRAGMENT, src, 0) && mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, linear, 0);
-            ok = ok && mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0);
-            draws += ok;
-         }
-         draw_us += replay_now_us() - d0;
-         mmd_texture_release(level_src); /* each draw copied its descriptor (the surfaces stay in the device pool) */
-         if (!ok) {
-            snprintf(refused + strlen(refused), sizeof(refused) - strlen(refused), "%s%s draw (%s)", *refused ? "; " : "",
-                     ps->name, mmd_last_error());
-            mmd_encoder_discard(enc);
-            continue;
-         }
-         const double e0 = replay_now_us();
-         CHECK(mmd_encoder_end(enc), "%s end: %s", ps->name, mmd_last_error());
-         end_us += replay_now_us() - e0;
-         encoded++;
-      }
+      replay_encode_heavy_frame(&ctx, cb, targets, &encoded, &draws, &draw_us, &end_us, refused, sizeof(refused));
       CHECK(mmd_command_buffer_commit(cb), "commit: %s", mmd_last_error());
       CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "the frame completed (status %llu)",
             (unsigned long long)mmd_command_buffer_status(cb));
@@ -289,10 +535,11 @@ mm_test_replay(void)
          "steady state: frame 1 makes its pass buffers (%llu), frames 3 and 4 make none (%llu) and reuse (%llu)",
          (unsigned long long)(bc[1].creates - bc[0].creates), (unsigned long long)(bc[4].creates - bc[2].creates),
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
+   test_replay_pacing(&ctx);
    for (unsigned a = 0; a < 2; a++)
       for (unsigned k = 0; k < 4; k++)
-         if (pp[a][k])
-            mmd_render_pipeline_release(pp[a][k]);
+         if (ctx.pp[a][k])
+            mmd_render_pipeline_release(ctx.pp[a][k]);
 out:
    mmd_function_release(vs);
    mmd_function_release(tfs);

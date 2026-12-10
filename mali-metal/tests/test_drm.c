@@ -39,13 +39,14 @@ static struct {
    bool no_device, fail_submit;
    struct mm_bo bo[K_MAX_BOS];
    bool live[K_MAX_BOS], noexec[K_MAX_BOS], imported[K_MAX_BOS];
-   unsigned nr_bos, params, bad, imports, misaligned;
+   unsigned nr_bos, params, bad, imports, misaligned, waits;
    struct k_submit sub[K_MAX_SUBS];
    unsigned nr_subs;
    bool sync_live[K_MAX_SYNCS], sync_signalled[K_MAX_SYNCS];
    uint32_t nr_syncs;
    int64_t last_timeout;
    bool leave_jobs; /* the GPU ran nothing: job headers left as encoded */
+   unsigned leave_sub_lo, leave_sub_hi; /* leave jobs unwritten for submissions in [lo, hi) (1-based) */
    unsigned stop_after; /* N10: the GPU finished this many jobs of each chain, then hung (0: no hang) */
 } K;
 
@@ -130,8 +131,9 @@ k_submit(struct drm_panfrost_submit *s)
       m->submits[m->nr_submits++] = (struct mm_fake_submit){s->jc, 0};
    }
    /* The GPU marks each job it ran done in its header (exception status 0x01), as the driver checks after the wait. */
+   const bool leave = K.leave_jobs || (K.leave_sub_hi && K.nr_subs >= K.leave_sub_lo && K.nr_subs < K.leave_sub_hi);
    unsigned ran = 0;
-   for (uint64_t job = s->jc; job && !K.leave_jobs && !(K.stop_after && ran++ == K.stop_after);) {
+   for (uint64_t job = s->jc; job && !leave && !(K.stop_after && ran++ == K.stop_after);) {
       uint32_t *hdr = mm_fake_gpu_cpu(m, job, 32);
       if (!hdr)
          break;
@@ -261,6 +263,7 @@ drmSyncobjWait(int fd, uint32_t *handles, unsigned num_handles, int64_t timeout_
    (void)first_signaled;
    if (fd != K_FD)
       return K.bad++, errno = EBADF, -1;
+   K.waits++;
    for (unsigned i = 0; i < num_handles; i++) {
       if (!k_sync(handles[i]))
          return K.bad++, errno = EINVAL, -1;
@@ -926,6 +929,81 @@ test_unmapped_import(void)
    K.mem = NULL;
 }
 
+/* P1: a multi-pass pure-GPU command buffer waits once for the whole run (not once per pass); twin A: an intervening CPU
+ * blit splits it into two waits; twin B: a job left incomplete on pass 1 of 3 still names pass 1 in the hang report. */
+static void
+test_chained_passes(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   CHECK(dev != NULL, "chained drm device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbBuffer *b0 = mmd_buffer_new(dev, 64, 0, NULL);
+   NmbBuffer *b1 = mmd_buffer_new(dev, 64, 0, NULL);
+   CHECK(q && target && b0 && b1, "chained drm objects");
+
+   for (unsigned split = 0; split < 2 && q && target && b0 && b1; split++) {
+      K.nr_subs = K.waits = 0;
+      struct mm_drm_stats st0, st1;
+      mm_drm_gpu_stats(mm_objects_gpu(dev), &st0);
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor rp = {.width = 64, .height = 32};
+      rp.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+      for (unsigned p = 0; p < 3; p++) {
+         if (split && p == 1) {
+            NmbEncoder *be = mmd_blit_encoder_new(cb);
+            CHECK(be && mmd_blit_copy_buffer(be, b0, 0, b1, 0, 16) && mmd_encoder_end(be), "split blit");
+         }
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+         CHECK(enc && mmd_encoder_end(enc), "chained pass %u", p);
+      }
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4,
+            "chained cb completed (split=%u)", split);
+      mm_drm_gpu_stats(mm_objects_gpu(dev), &st1);
+      CHECK(st1.submits - st0.submits == 3 && st1.waits - st0.waits == (split ? 2u : 1u) &&
+               K.waits == (split ? 2u : 1u),
+            "3 passes: 3 submits, %u wait(s) (split=%u: got %u waits)", split ? 2u : 1u, split, K.waits);
+      mmd_command_buffer_release(cb);
+   }
+
+   /* Twin B: middle pass (pass 1 of 3) leaves its fragment chain unwritten -> blames pass 1 of 3. */
+   if (q && target) {
+      K.nr_subs = K.waits = 0;
+      K.leave_sub_lo = 2;
+      K.leave_sub_hi = 3; /* sub 2 = pass 1's fragment submit (no vtc on a clear pass) */
+      mm_set_log_hook(k_log);
+      mm_hang_report_rearm();
+      k_log_reset();
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor rp = {.width = 64, .height = 32};
+      rp.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+      for (unsigned p = 0; p < 3; p++)
+         CHECK(mmd_encoder_end(mmd_render_encoder_new(cb, &rp)), "fault pass %u", p);
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0, "faulted cb waited");
+      char err[160] = "";
+      mmd_command_buffer_error(cb, err, sizeof(err));
+      CHECK(mmd_command_buffer_status(cb) == 5 && strstr(err, "pass 1 did not complete") &&
+               strstr(L.text, "pass 1 of 3"),
+            "chaining blames the middle pass that stalled: %s | %.120s", err, L.text);
+      K.leave_sub_lo = K.leave_sub_hi = 0;
+      mm_set_log_hook(NULL);
+      mmd_command_buffer_release(cb);
+   }
+
+   mmd_buffer_release(b1);
+   mmd_buffer_release(b0);
+   mmd_texture_release(target);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   CHECK(k_live_bos() == 0, "chained drm closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -935,6 +1013,7 @@ mm_test_drm(void)
    test_failures();
    test_unfinished_jobs();
    test_hang_report();
+   test_chained_passes();
    test_switches();
    test_log_copy();
 }
