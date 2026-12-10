@@ -19,7 +19,10 @@
  *     RGB10A8_2P_XR10 Core Animation renders XR layers into, and mali-metal refused them ("unknown MTLPixelFormat");
  *     the bridge holds 550-555 in a format it has. mali-metal holds all six as RGBA16Float (SWEET_MTL2_DEXR's choice
  *     for 552-555): a pipeline's colour format, a texture's memory and the views of it; the CPU's access to such a
- *     texture refuses by name, its bytes being RGBA16Float's.
+ *     texture refuses by name, its bytes being RGBA16Float's;
+ *   - the format audit against what the bridge accepts: ARGB8 (84, 85) and the RGBX family (300-325), private formats
+ *     metal2vulkan holds as RGBA with a rotated or x-channel view, are formats v6 has (A8R8G8B8, R8G8B8X8, ...); mali-metal
+ *     refused them as unknown.
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -701,6 +704,80 @@ test_held_xr(void)
    mmd_device_release(dev);
 }
 
+/* the private formats v6 has: textures, a cleared pass into each, and a blended draw through a pipeline of each float
+ * one (mm_np_fs writes floats) */
+static void
+test_private_formats(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_vid_vs_bc, mm_vid_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_np_fs_bc, mm_np_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_vid_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_np_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   static const struct {
+      uint64_t format;
+      bool floats;
+   } fmts[] = {{84, true},  {85, true},  {300, true},  {301, true},  {302, false}, {303, false}, {304, false},
+               {313, false}, {314, false}, {315, true}, {323, false}, {324, false}, {325, true}};
+   for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+      const unsigned long long fm = (unsigned long long)fmts[i].format;
+      struct NmbTextureDescriptor td = {.type = 2, .format = fmts[i].format, .width = 16, .height = 16, .depth = 1,
+                                        .levels = 1, .samples = 1, .usage = 5};
+      NmbTexture *t = mmd_texture_new(dev, &td);
+      CHECK(t, "a texture of format %llu (before: unknown MTLPixelFormat): %s", fm, mmd_last_error());
+      const bool renders = fmts[i].format != 302; /* RGBX8Snorm: v6 renders no snorm 8-bit target, as RGBA8Snorm */
+      if (t && renders) {
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         struct NmbRenderPassDescriptor pass = {0};
+         pass.colors[0] = (struct NmbPassAttachment){.texture = t, .load = 2, .store = 1};
+         pass.width = pass.height = 16;
+         NmbRenderPipeline *rp = NULL;
+         if (fmts[i].floats) {
+            rpd->colors[0] = (struct NmbColorAttachment){.format = fmts[i].format, .write_mask = 0xf, .blending = 1,
+                                                          .source_rgb = 4, .destination_rgb = 5, .source_alpha = 1,
+                                                          .destination_alpha = 5};
+            rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+            CHECK(rp, "a blending pipeline into %llu: %s", fm, mmd_last_error());
+         }
+         const unsigned subs = f->nr_submits;
+         NmbEncoder *e = mmd_render_encoder_new(cb, &pass);
+         CHECK(e && (!rp || (mmd_render_set_pipeline(e, rp) && mmd_render_draw(e, 3, 0, 3, 1, 0))) &&
+                  mmd_encoder_end(e) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+               "a pass into %llu%s: %s", fm, rp ? " with a blended draw" : "", mmd_last_error());
+         char *vtext = NULL, *ftext = NULL;
+         if (f->nr_submits > subs)
+            CHECK((!rp || mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &vtext)) &&
+                     mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].frag_jc, &ftext),
+                  "%llu: pandecode:\n%s%s", fm, vtext ? vtext : "", ftext ? ftext : "");
+         free(vtext);
+         free(ftext);
+         mmd_command_buffer_release(cb);
+         mmd_render_pipeline_release(rp);
+      }
+      mmd_texture_release(t);
+   }
+   /* twin: a private format v6 has none of (A1BGR5, metal2vulkan's candidates both missing on this GPU) stays refused */
+   struct NmbTextureDescriptor td = {.type = 2, .format = 41, .width = 16, .height = 16, .depth = 1, .levels = 1,
+                                     .samples = 1};
+   NmbTexture *t = mmd_texture_new(dev, &td);
+   CHECK(!t && strstr(mmd_last_error(), "not supported"), "twin: A1BGR5Unorm refused by name (%s)", mmd_last_error());
+   mmd_texture_release(t);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n8(void)
 {
@@ -708,4 +785,5 @@ mm_test_n8(void)
    test_instanced();
    test_texture_3d();
    test_held_xr();
+   test_private_formats();
 }
