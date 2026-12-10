@@ -4644,6 +4644,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       return false;
    }
    NmbQueue *q = cb->queue;
+   mm_pass_barrier(); /* (what this thread wrote for the passes is out to the GPU before the submit thread has them) */
    mo_trim_commit(q->device);
    cb->committed = true;
    cb->status = 2; /* committed */
