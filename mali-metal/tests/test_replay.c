@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "mm_guard.h"
+#include "mm_private.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
@@ -502,6 +503,7 @@ test_replay_leaks(const struct replay_frame_ctx *ctx)
 static void
 test_replay_idle_trim(const struct replay_frame_ctx *ctx)
 {
+   mm_objects_idle_keep(ctx->dev, 0, 0); /* P3's: all given back (P8's floor: test_replay_idle_keep) */
    for (unsigned twin = 0; twin < 2; twin++) {
       struct mm_guard_stats gs;
       test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle trim twin: frames" : "idle trim: frames", &gs);
@@ -529,6 +531,143 @@ test_replay_idle_trim(const struct replay_frame_ctx *ctx)
          CHECK(pc1.count == pc0.count && idle1 == idle0, "P3 twin: with the trim off the caches stay (%u -> %u)",
                pc0.count, pc1.count);
    }
+}
+
+/* P8: memory the GPU reads, written off the encoding thread, ends with a barrier there (P6's fault on phone 2: a job
+ * header the GPU read as zeros): a texture's descriptors, an upload into it, a buffer made with bytes, shader code.
+ * Twin (mm_write_barrier_mutation 1): none. */
+static void
+test_replay_write_barriers(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      mm_write_barrier_mutation = twin;
+      const struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = 8, .height = 8, .levels = 1,
+                                              .samples = 1, .usage = 5};
+      uint32_t px[64] = {0};
+      const uint64_t region[6] = {0, 0, 0, 8, 8, 1};
+      uint8_t code[64];
+      for (unsigned i = 0; i < sizeof(code); i++)
+         code[i] = (uint8_t)(i * 7 + twin * 13 + 1);
+      const uint64_t n0 = mm_write_barriers;
+      NmbTexture *t = mmd_texture_new(ctx->dev, &td);
+      const uint64_t n1 = mm_write_barriers;
+      const bool replaced = t && mmd_texture_replace(t, region, 0, 0, px, 32, 0, sizeof(px));
+      const uint64_t n2 = mm_write_barriers;
+      NmbBuffer *b = mmd_buffer_new(ctx->dev, sizeof(px), 0, px);
+      const uint64_t n3 = mm_write_barriers;
+      const uint64_t gpu = mm_code_upload(mm_objects_mm_device(ctx->dev), code, sizeof(code));
+      const uint64_t n4 = mm_write_barriers;
+      mm_write_barrier_mutation = 0;
+      printf("mali-metal: write barriers%s: texture %llu, upload %llu, buffer with bytes %llu, code %llu\n",
+             twin ? " (twin: none)" : "", (unsigned long long)(n1 - n0), (unsigned long long)(n2 - n1),
+             (unsigned long long)(n3 - n2), (unsigned long long)(n4 - n3));
+      CHECK(t && replaced && b && gpu, "write barriers: the objects (%s)", mmd_last_error());
+      if (!twin)
+         CHECK(n1 > n0 && n2 > n1 && n3 > n2 && n4 > n3,
+               "P8: each writer of GPU-read memory off the encoding thread ends with a barrier (%llu %llu %llu %llu)",
+               (unsigned long long)(n1 - n0), (unsigned long long)(n2 - n1), (unsigned long long)(n3 - n2),
+               (unsigned long long)(n4 - n3));
+      else
+         CHECK(n4 == n0, "P8 twin: no barrier is seen (%llu)", (unsigned long long)(n4 - n0));
+      if (b)
+         mmd_buffer_release(b);
+      if (t)
+         mmd_texture_release(t);
+   }
+}
+
+static void
+replay_cache_stats(NmbDevice *dev, struct mm_bo_cache_stats *pc, struct mm_bo_cache_stats *rc, uint64_t *idle)
+{
+   mm_objects_bo_cache_stats(dev, pc);
+   mm_objects_res_cache_stats(dev, rc);
+   mm_objects_trim_stats(dev, idle, NULL, NULL);
+}
+
+/* P8: an idle trim keeps the next wake's working set (a close after an app sat still for 3 s made its 100 to 300 pass
+ * and texture buffers again): the same frames after it make no kernel buffer. Twin (mm_idle_keep_mutation 1: P3's
+ * trim, all given back): they make them again. Then a floor smaller than the cache: what stays is within it. */
+static void
+test_replay_idle_keep(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      struct mm_guard_stats gs;
+      struct mm_bo_cache_stats pb, rb, pc0, rc0, pc1, rc1, pc2, rc2, pc3, rc3;
+      uint64_t idle0 = 0, idle1 = 0, idle2 = 0;
+      mm_objects_idle_keep(ctx->dev, 64ull << 20, 64ull << 20);
+      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: warm-up" : "idle keep: warm-up", &gs);
+      /* the same frames again with no trim: what they make warm (the churn's random texture sizes miss the
+       * resource cache by design) */
+      replay_cache_stats(ctx->dev, &pb, &rb, &idle0);
+      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: warm" : "idle keep: warm", &gs);
+      replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      const uint64_t base_p = pc0.creates - pb.creates, base_r = rc0.creates - rb.creates;
+      /* and 8 textures of one size, made together and dropped: the resource cache's newest (they move what the
+       * churn finds by up to 8) */
+      NmbTexture *t8[8];
+      const struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = 256, .height = 256, .levels = 1,
+                                              .samples = 1, .usage = 5};
+      for (unsigned i = 0; i < 8; i++)
+         t8[i] = mmd_texture_new(ctx->dev, &td);
+      for (unsigned i = 0; i < 8; i++)
+         mmd_texture_release(t8[i]);
+      replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      if (twin)
+         mm_idle_keep_mutation = 1;
+      mm_objects_idle_trim_ms(ctx->dev, 60);
+      replay_sleep_ns(400ull * 1000000ull);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      mm_idle_keep_mutation = 0;
+      replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
+      for (unsigned i = 0; i < 8; i++)
+         t8[i] = mmd_texture_new(ctx->dev, &td);
+      for (unsigned i = 0; i < 8; i++)
+         mmd_texture_release(t8[i]);
+      replay_cache_stats(ctx->dev, &pc2, &rc2, &idle2);
+      const uint64_t tex_made = rc2.creates - rc1.creates;
+      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: the wake" : "idle keep: the wake", &gs);
+      replay_cache_stats(ctx->dev, &pc3, &rc3, &idle2);
+      const uint64_t wake_p = pc3.creates - pc2.creates, wake_r = rc3.creates - rc2.creates;
+      printf("mali-metal: idle keep%s: pass cache %u (%.1f MiB) -> %u after the trim, resource cache %u (%.1f MiB) -> %u; "
+             "8 textures again made %llu; the wake's 20 frames made pass %llu, resource %llu (warm with no trim: %llu, "
+             "%llu)\n",
+             twin ? " (twin: all given back)" : "", pc0.count, (double)pc0.bytes / 1048576.0, pc1.count, rc0.count,
+             (double)rc0.bytes / 1048576.0, rc1.count, (unsigned long long)tex_made, (unsigned long long)wake_p,
+             (unsigned long long)wake_r, (unsigned long long)base_p, (unsigned long long)base_r);
+      if (!twin)
+         CHECK(idle1 == idle0 + 1 && pc0.count > 0 && pc1.count == pc0.count && rc1.count == rc0.count &&
+                  tex_made == 0 && base_p == 0 && wake_p == 0 && wake_r <= base_r + 8,
+               "P8: an idle trim keeps the working set: the wake makes what a warm run does (textures %llu, pass %llu, "
+               "resource %llu of %llu)",
+               (unsigned long long)tex_made, (unsigned long long)wake_p, (unsigned long long)wake_r,
+               (unsigned long long)base_r);
+      else
+         CHECK(idle1 == idle0 + 1 && pc1.count == 0 && rc1.count == 0 && tex_made == 8 && wake_p >= pc0.count / 2 &&
+                  wake_p > base_p,
+               "P8 twin: all given back, the wake makes its buffers again (textures %llu, pass %llu, %u were cached)",
+               (unsigned long long)tex_made, (unsigned long long)wake_p, pc0.count);
+   }
+   /* a floor smaller than the cache: the oldest go, what stays is within the floor and not nothing */
+   {
+      struct mm_guard_stats gs;
+      struct mm_bo_cache_stats pc0, rc0, pc1, rc1;
+      uint64_t idle0 = 0, idle1 = 0;
+      test_replay_inflight(ctx, 4u << 20, 20, 0, "idle keep floor: frames", &gs);
+      replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      const uint64_t floor = pc0.bytes / 2;
+      mm_objects_idle_keep(ctx->dev, floor, 0);
+      mm_objects_idle_trim_ms(ctx->dev, 60);
+      replay_sleep_ns(400ull * 1000000ull);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
+      printf("mali-metal: idle keep floor %.2f MiB: pass cache %.2f -> %.2f MiB (%u -> %u), resource cache %u -> %u\n",
+             (double)floor / 1048576.0, (double)pc0.bytes / 1048576.0, (double)pc1.bytes / 1048576.0, pc0.count,
+             pc1.count, rc0.count, rc1.count);
+      CHECK(idle1 == idle0 + 1 && pc1.bytes <= floor && pc1.count > 0 && pc1.count < pc0.count && rc1.count == 0,
+            "P8: a floor keeps the newest within it (%llu of %llu bytes, floor %llu)", (unsigned long long)pc1.bytes,
+            (unsigned long long)pc0.bytes, (unsigned long long)floor);
+   }
+   mm_objects_idle_keep(ctx->dev, 16ull << 20, 8ull << 20);
 }
 
 
@@ -986,6 +1125,8 @@ mm_test_replay(void)
    test_replay_payloads(&ctx);
    test_replay_leaks(&ctx);
    test_replay_idle_trim(&ctx);
+   test_replay_idle_keep(&ctx);
+   test_replay_write_barriers(&ctx);
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
    /* Render-pass load/store hygiene + mutation twin:

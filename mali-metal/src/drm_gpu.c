@@ -236,6 +236,7 @@ drm_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo 
 #endif
    pthread_mutex_lock(&g->lock);
    g->stats.creates++;
+   g->stats.creates_kind[bo.kind < MM_BO_KINDS ? bo.kind : MM_BO_KIND_OTHER]++;
    const bool tracked = bo.cpu && drm_track(g, &bo);
    pthread_mutex_unlock(&g->lock);
    if (!tracked) {

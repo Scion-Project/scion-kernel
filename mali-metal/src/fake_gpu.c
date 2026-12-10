@@ -116,6 +116,8 @@ fake_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    struct mm_fake_gpu *f = impl;
    (void)timeout_ns;
    pthread_mutex_lock(&f->lock);
+   while (f->held)
+      pthread_cond_wait(&f->released, &f->lock);
    const int r = seqno <= f->nr_submits ? 0 : -1;
    pthread_mutex_unlock(&f->lock);
    return r;
@@ -147,7 +149,17 @@ mm_fake_gpu_new(void)
       .tiler_features = MM_G72_TILER_FEATURES,
    };
    pthread_mutex_init(&f->lock, NULL);
+   pthread_cond_init(&f->released, NULL);
    return f;
+}
+
+void
+mm_fake_gpu_hold(struct mm_fake_gpu *f, bool held)
+{
+   pthread_mutex_lock(&f->lock);
+   f->held = held;
+   pthread_cond_broadcast(&f->released);
+   pthread_mutex_unlock(&f->lock);
 }
 
 void
@@ -161,6 +173,7 @@ mm_fake_gpu_destroy(struct mm_fake_gpu *f)
    }
    free(f->va);
    pthread_mutex_destroy(&f->lock);
+   pthread_cond_destroy(&f->released);
    free(f);
 }
 

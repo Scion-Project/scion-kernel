@@ -171,6 +171,20 @@ mm_pass_barrier(void)
 #endif
 }
 
+unsigned mm_write_barrier_mutation;
+uint64_t mm_write_barriers;
+
+/* P8: the same after memory the GPU reads was written off the encoding thread: code, texture descriptors, pipeline
+ * state (the pipeline threads), XR conversions (the completion thread), buffer and texture uploads (any thread). */
+void
+mm_write_barrier(void)
+{
+   if (mm_write_barrier_mutation)
+      return;
+   __atomic_fetch_add(&mm_write_barriers, 1, __ATOMIC_RELAXED);
+   mm_pass_barrier();
+}
+
 /* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
  * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
  * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
@@ -654,25 +668,48 @@ mm_device_bo_cache_refusals(struct mm_device *dev, uint64_t *double_owned, uint6
    pthread_mutex_unlock(&c->lock);
 }
 
+/* P8: gives back the oldest buffers until at most `keep` bytes stay (0: all) */
 uint64_t
-mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+mm_device_bo_cache_trim_to(struct mm_device *dev, uint64_t keep, unsigned *count)
 {
    struct mm_bo_cache *c = &dev->bo_cache;
    pthread_mutex_lock(&c->lock);
-   struct mm_bo *bos = c->bos;
-   const unsigned n = c->n;
-   const uint64_t bytes = c->bytes;
-   c->bos = NULL;
-   c->n = c->cap = 0;
-   c->bytes = 0;
+   unsigned n = 0;
+   uint64_t bytes = 0;
+   while (n < c->n && c->bytes - bytes > keep)
+      bytes += c->bos[n++].size;
+   struct mm_bo *gone = n ? malloc(n * sizeof(*gone)) : NULL;
+   if (n && !gone) {
+      pthread_mutex_unlock(&c->lock);
+      if (count)
+         *count = 0;
+      return 0;
+   }
+   if (n) {
+      memcpy(gone, c->bos, n * sizeof(*gone));
+      memmove(c->bos, c->bos + n, (c->n - n) * sizeof(*c->bos));
+   }
+   c->n -= n;
+   c->bytes -= bytes;
    c->trims += n;
+   if (!c->n) {
+      free(c->bos);
+      c->bos = NULL;
+      c->cap = 0;
+   }
    pthread_mutex_unlock(&c->lock);
    for (unsigned i = 0; i < n; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &bos[i]);
-   free(bos);
+      c->gpu->ops->bo_free(c->gpu->impl, &gone[i]);
+   free(gone);
    if (count)
       *count = n;
    return bytes;
+}
+
+uint64_t
+mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+{
+   return mm_device_bo_cache_trim_to(dev, 0, count);
 }
 
 void
@@ -873,6 +910,7 @@ mm_code_upload(struct mm_device *dev, const void *data, uint32_t size)
       return 0;
    }
    memcpy(p.cpu, data, size);
+   mm_write_barrier(); /* P8: code is written on the pipeline threads, read by passes other threads send */
    dev->code_bytes += size;
    if (!c && (c = ralloc(dev->codes, struct mm_code))) { /* a collision keeps the first: the second is a plain copy */
       *c = (struct mm_code){.cpu = p.cpu, .gpu = p.gpu, .size = size};
@@ -1218,6 +1256,7 @@ mm_image_emit(struct mm_image *img)
       return false;
    memset(payload.cpu, 0, size);
    GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
+   mm_write_barrier(); /* P8: the descriptors out to the GPU before another thread's pass reads them */
    img->payload = payload.gpu;
    img->payload_cpu = payload.cpu;
    img->payload_size = size;
@@ -2051,6 +2090,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 
    if (!mm_link_varyings(p) || !mm_pack_fs_state(p))
       goto fail;
+   mm_write_barrier(); /* P8: its state records (attributes, renderer state) out to the GPU from the pipeline's thread */
    return p;
 
 fail:
