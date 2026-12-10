@@ -1485,7 +1485,8 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    }
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
 
-   /* Thread storage: M0's shaders spill nothing (tls.size 0), as Gallium emits it for a batch without scratch. */
+   /* Thread storage: emitted here without scratch (tls.size 0), as Gallium emits it for a batch without spills, and
+    * again at the end of the pass when a draw's shader spills (mm_pass_scratch). */
    pass->tls = pan_pool_alloc_desc(&pass->pool.base, LOCAL_STORAGE);
    pass->tiler_heap_desc = pan_pool_alloc_desc(&pass->pool.base, TILER_HEAP);
    pass->tiler_ctx_desc = pan_pool_alloc_desc(&pass->pool.base, TILER_CONTEXT);
@@ -2083,7 +2084,34 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             mm_pass_use(pass, d->buffers[s][i].gpu, d->buffers[s][i].size,
                         sh->info.writes_global && ((sh->device_buffers >> i) & 1));
    }
+   pass->max_tls = MAX3(pass->max_tls, p->vs.info.tls_size, p->fs.info.tls_size);
    pass->draws++;
+   return true;
+}
+
+static struct pan_kmod_dev_props mm_wls_props(const struct mm_gpu *gpu);
+
+/* Scratch for the pass's spills, as panvk_per_arch(cmd_close_batch): once the pass's draws are known, memory for the
+ * largest spill of a thread times every thread the cores run at once, and the thread storage descriptor the vertex and
+ * tiler jobs point at written again with it (a v6 framebuffer has none of its own). Without this a shader that spills
+ * stores through address 0. */
+static bool
+mm_pass_scratch(struct mm_pass *pass)
+{
+   if (!pass->max_tls)
+      return true;
+   const struct pan_kmod_dev_props props = mm_wls_props(pass->dev->gpu);
+   const unsigned size =
+      pan_get_total_stack_size(pass->max_tls, pan_query_thread_tls_alloc(&props), pan_query_core_id_range(&props));
+   struct pan_ptr scratch = pan_pool_alloc_aligned(&pass->pool.base, size, 4096);
+   if (!scratch.cpu) {
+      mm_set_error("mali-metal: out of memory for %u bytes of scratch (the pass's shaders spill %u bytes a thread)",
+                   size, pass->max_tls);
+      return false;
+   }
+   pass->tls_info.tls.size = pass->max_tls;
+   pass->tls_info.tls.ptr = pass->scratch = scratch.gpu;
+   GENX(pan_emit_tls)(&pass->tls_info, pass->tls.cpu);
    return true;
 }
 
@@ -2102,6 +2130,9 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
       *frag_jc = 0;
       return true;
    }
+
+   if (!mm_pass_scratch(pass))
+      return false;
 
    /* The framebuffer descriptor and its render target, by Mesa's own emitter (as panvk_vX_cmd_buffer.c). */
    const unsigned fbd_size = ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) +
@@ -2948,4 +2979,6 @@ mm_pass_hang_report(const struct mm_pass *pass, const char *what, uint64_t vtc_j
           "0x%llx; frame shader 0x%llx", (unsigned long long)h->gpu, (unsigned long long)(h->gpu + h->size),
           (unsigned long long)(h->size >> 10), (unsigned long long)bottom, (unsigned long long)top,
           (unsigned long long)plist, (unsigned long long)pass->frame_shader_code);
+   mm_log("mali-metal: hang:   thread storage 0x%llx: scratch %u bytes a thread at 0x%llx", (unsigned long long)pass->tls.gpu,
+          pass->max_tls, (unsigned long long)pass->scratch);
 }

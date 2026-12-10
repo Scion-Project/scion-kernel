@@ -1582,6 +1582,137 @@ test_levels(void)
    fixture_finish(&x);
 }
 
+/* ---- scratch for shaders that spill (panvk_per_arch(cmd_close_batch)) ------------------------------------------- */
+
+/* The thread storage a pass's vertex and tiler jobs point at (a v6 framebuffer has none): PanVK's GENX(pan_emit_tls) of the largest spill of the
+ * pass's shaders with scratch for every thread the cores run, or of nothing when no shader spills. The spills are
+ * set by hand on the pipelines (the test's shaders spill nothing). */
+static unsigned
+scratch_pass(struct fixture *x, struct mm_pipeline *a, struct mm_pipeline *b, struct checker *c, bool twin)
+{
+   struct mm_pass_desc pd = {.colors = {{.image = x->rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
+   struct mm_pass *pass = mm_pass_begin(x->dev, &pd);
+   struct mm_draw d = {
+      .primitive = MM_PRIM_TRIANGLE_STRIP,
+      .vertex_count = 4,
+      .vertex_buffers = {x->vbo.gpu},
+      .vertex_buffer_size = {64},
+      .textures = {x->texture},
+      .samplers = {x->sampler},
+      .texture_count = 1,
+      .sampler_count = 1,
+   };
+   d.pipeline = a;
+   CHECK(pass && mm_pass_draw(pass, &d), "scratch: draw a: %s", mm_last_error());
+   if (b) {
+      d.pipeline = b;
+      CHECK(pass && mm_pass_draw(pass, &d), "scratch: draw b: %s", mm_last_error());
+   }
+   uint64_t vtc = 0, frag = 0;
+   CHECK(pass && mm_pass_end(pass, &vtc, &frag), "scratch: end: %s", mm_last_error());
+   if (!pass || !vtc || !frag) {
+      mm_pass_destroy(pass);
+      return 0;
+   }
+   const unsigned spill = MAX2(MAX2(a->vs.info.tls_size, a->fs.info.tls_size),
+                               b ? MAX2(b->vs.info.tls_size, b->fs.info.tls_size) : 0);
+   /* mm_wls_props for the fake GPU: what a Bifrost v6 part has at most */
+   const struct pan_kmod_dev_props props = {
+      .gpu_id = x->f->gpu.gpu_id,
+      .shader_present = x->f->gpu.shader_present ? x->f->gpu.shader_present : 0xffffffffull,
+      .max_threads_per_core = x->f->gpu.max_threads_per_core ? x->f->gpu.max_threads_per_core : 384,
+      .max_tasks_per_core = MAX2(x->f->gpu.max_tasks_per_core, 1),
+      .max_threads_per_wg = x->f->gpu.max_threads_per_wg ? x->f->gpu.max_threads_per_wg
+                            : (x->f->gpu.max_threads_per_core ? x->f->gpu.max_threads_per_core : 384),
+   };
+   struct pan_tls_info tls = {0};
+   uint64_t scratch = 0;
+   if (spill) {
+      tls.tls.size = spill;
+      tls.tls.ptr = scratch = pass->scratch;
+      const unsigned size =
+         pan_get_total_stack_size(spill, pan_query_thread_tls_alloc(&props), pan_query_core_id_range(&props));
+      if (!scratch)
+         PROBLEM(c, "the pass's shaders spill %u bytes a thread, and the pass has no scratch", spill);
+      else
+         at(c, scratch, size, "scratch for every thread");
+   }
+   struct mali_local_storage_packed want;
+   GENX(pan_emit_tls)(&tls, &want);
+   if (twin) /* the twin: the descriptor as it was before scratch, which must differ from ours when a shader spills */
+      memset(&want, 0, sizeof(want)), GENX(pan_emit_tls)(&(struct pan_tls_info){0}, &want);
+   const void *tsd = at(c, pass->tls.gpu, pan_size(LOCAL_STORAGE), "thread storage");
+   if (tsd)
+      words_differ(c, "thread storage", tsd, &want, pan_size(LOCAL_STORAGE));
+   unsigned jobs = 0;
+   for (uint64_t va = vtc; va;) {
+      const void *j = at(c, va, pan_size(JOB_HEADER), "job");
+      if (!j)
+         break;
+      pan_section_unpack(j, COMPUTE_JOB, HEADER, hd);
+      if (hd.type == MALI_JOB_TYPE_VERTEX) {
+         pan_section_unpack(j, COMPUTE_JOB, DRAW, dr);
+         if (dr.thread_storage != pass->tls.gpu)
+            PROBLEM(c, "a vertex job's thread storage is 0x%llx, not the pass's", (unsigned long long)dr.thread_storage);
+         jobs++;
+      } else if (hd.type == MALI_JOB_TYPE_TILER) {
+         pan_section_unpack(j, TILER_JOB, DRAW, dr);
+         if (dr.thread_storage != pass->tls.gpu)
+            PROBLEM(c, "a tiler job's thread storage is 0x%llx, not the pass's", (unsigned long long)dr.thread_storage);
+         jobs++;
+      }
+      va = hd.next;
+   }
+   if (jobs != (b ? 4u : 2u))
+      PROBLEM(c, "%u vertex and tiler jobs, not %u", jobs, b ? 4u : 2u);
+   mm_pass_destroy(pass);
+   return spill;
+}
+
+static void
+test_scratch(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV,
+      .fs = MM_FS_TEXTURED,
+      .color_formats = {MM_FMT_BGRA8_UNORM},
+      .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}},
+      .buffer_stride = {16},
+   };
+   struct mm_pipeline *plain = mm_pipeline_new(x.dev, &pdesc);
+   struct mm_pipeline *spills = mm_pipeline_new(x.dev, &pdesc);
+   CHECK(plain && spills, "scratch: pipelines: %s", mm_last_error());
+   if (!plain || !spills) {
+      fixture_finish(&x);
+      return;
+   }
+   CHECK(!plain->vs.info.tls_size && !plain->fs.info.tls_size, "the test's shaders spill");
+   spills->vs.info.tls_size = 48;
+   spills->fs.info.tls_size = 80;
+
+   struct checker c = {.f = x.f};
+   CHECK(scratch_pass(&x, plain, NULL, &c, false) == 0 && c.problems == 0,
+         "a pass without spills: %u problems", c.problems);
+   c.problems = 0;
+   CHECK(scratch_pass(&x, plain, spills, &c, false) == 80 && c.problems == 0,
+         "a pass whose second draw spills 48 and 80 bytes: %u problems", c.problems);
+   c.problems = 0;
+   CHECK(scratch_pass(&x, spills, plain, &c, false) == 80 && c.problems == 0,
+         "a pass whose first draw spills: %u problems", c.problems);
+   /* twin: scratch left out (the descriptor as before) is seen */
+   struct checker t = {.f = x.f, .quiet = true};
+   scratch_pass(&x, plain, spills, &t, true);
+   CHECK(t.problems >= 2, "twin: the thread storage without scratch passed (%u problems)", t.problems);
+
+   mm_pipeline_destroy(spills);
+   mm_pipeline_destroy(plain);
+   fixture_finish(&x);
+}
+
 void
 mm_test_encoder(void)
 {
@@ -1592,4 +1723,5 @@ mm_test_encoder(void)
    test_load();
    test_mrt();
    test_levels();
+   test_scratch();
 }
