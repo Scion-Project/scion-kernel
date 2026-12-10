@@ -110,7 +110,9 @@ mmtest: $(OUT)/bin/mmtest
 	! $(OUT)/bin/mmtest device 2>/dev/null
 
 # mm-pipelines (mmtest/pipelines.c): a pipeline journal made again through mali-metal with the library it names. The
-# check here: the built-in functions and tests/pipelines-sample.log (a built line, its repeat, a refused one, a bad one).
+# check here: the built-in functions and tests/pipelines-sample.log (a built line, its repeat, a refused one, a bad one;
+# seven texture shapes of N7.1's console: BGR5A1 and an extended-range one held as RGBA16Float mipmapped, a memoryless
+# one made, a 1D LUT, RGBA8Uint, whose mipmaps refuse, one from a heap and one over a buffer's bytes).
 $(OUT)/bin/mm-pipelines: $(PIPELINES_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) $(PIPELINES_OBJS) $(MESA_LIBS) -lstdc++ -o $@
@@ -121,6 +123,7 @@ pipelines: $(OUT)/bin/mm-pipelines
 	grep -q '4 R lines, 3 distinct pipelines: 1 built, 1 refused, 0 failed, 1 unreadable lines' $(OUT)/pipelines-sample.out
 	grep -q 'mali-metal agrees on 2 of 2' $(OUT)/pipelines-sample.out
 	grep -q '1 x mali-metal: not supported: .*depth' $(OUT)/pipelines-sample.out
+	grep -q '7 texture shapes: 7 made, 0 not (failed or refused); mipmaps generated for 2, refused for 1' $(OUT)/pipelines-sample.out
 
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
