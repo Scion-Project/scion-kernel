@@ -2884,10 +2884,10 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    if (d->index_size)
       mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false);
    for (unsigned b = 0; b < p->attribute_buffer_count; b++) {
-      if (d->vertex_bytes[b])
+      if (d->vertex_bytes[b] || mm_sync_mutation == 2)
          continue;
       uint64_t lo = 0, hi = d->vertex_buffer_size[b];
-      if (!mm_sync_mutation) {
+      if (mm_sync_mutation != 1) {
          uint32_t end = 0; /* the furthest byte of a vertex its attributes read */
          for (unsigned a = 0; a < p->attribute_count; a++)
             if (p->attrs[a].format && p->attrs[a].buffer == b)
@@ -2908,7 +2908,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             continue;
          const bool device = (sh->device_buffers >> i) & 1;
          uint64_t size = d->buffers[s][i].size;
-         if (!device && !mm_sync_mutation)
+         if (!device && mm_sync_mutation != 1)
             size = (ubo_in_place[s] >> i) & 1 ? ubo_gpu_read[s][i] : 0;
          if (size)
             mm_pass_use(pass, d->buffers[s][i].gpu, size, sh->info.writes_global && device);

@@ -542,6 +542,12 @@ p6_test(struct p5_ctx *c, struct mm_gpu *gpu)
       p6_report("twin: every binding's rest", &twin);
       CHECK(twin.bytes >= 4ull << 20, "P6 twin: the old ranges sync the shared buffer whole again (%.1f KiB)",
             twin.bytes / 1024.0);
+      struct p6_frame under;
+      mm_sync_mutation = 2;
+      p6_sync_frame(c, shared, &under);
+      mm_sync_mutation = 0;
+      p6_report("twin: vertices not named", &under);
+      CHECK(!under.covered, "P6 twin: the coverage check sees the vertices the GPU reads go unsynced");
       (void)warm;
       mmd_buffer_release(shared);
    }
