@@ -663,6 +663,13 @@ mm_link_varyings(struct mm_pipeline *p)
    memset(descs, 0, pan_size(ATTRIBUTE) * MAX2(vs->count + fs->count, 1));
    p->varyings = t.gpu;
 
+   /* A slot the compiler emptied (an output or input it removed after numbering them: N8's draw replay found 181 in
+    * QuartzCore's Vfx vertex functions) is read by no instruction; Gallium leaves its record as the pool left it,
+    * mali-metal writes the record of a varying nobody reads (format CONSTANT), so every record the job points at is
+    * one the hardware -- and pandecode -- can read. */
+   for (unsigned i = 0; i < vs->count + fs->count; i++)
+      mm_emit_varying(&descs[i], VARYING_SLOT_VAR0, PIPE_FORMAT_NONE, p->present, 0, PAN_VARY_POSITION);
+
    for (unsigned i = 0; i < fs->count; i++) {
       const struct pan_varying_slot *fs_slot = pan_varying_layout_slot_at(fs, i);
       if (!fs_slot)

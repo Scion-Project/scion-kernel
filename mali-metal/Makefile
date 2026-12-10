@@ -27,7 +27,7 @@ endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
-TESTS = tests/main.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c tests/test_replay.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c
+TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c tests/test_replay.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
@@ -38,7 +38,7 @@ DRM   = ../tools/ios27/mesa-ios/starbite-drm
 DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
 MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
-PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/no_drm.c tests/decode.c) $(OUT)/gen/stubs.o
 
 .PHONY: test abi mmtest pipelines clean
 .DELETE_ON_ERROR:
@@ -62,7 +62,7 @@ LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-
 LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
 $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/mm_fc_fs.ll \
                     shaders/mm_mrt_fs.ll shaders/mm_fetch_fs.ll shaders/mm_tg_cs.ll shaders/mm_sample_cs.ll \
-                    shaders/mm_texw_cs.ll shaders/mm_ballot_cs.ll shaders/mm_scratch_cs.ll shaders/mm_sample1d_cs.ll shaders/mm_vid_vs.ll shaders/mm_np_fs.ll shaders/mm_sm_fs.ll shaders/mm_fcfold_fs.ll shaders/mm_devbuf_vs.ll shaders/mm_devbuf_fs.ll shaders/mm_devbuf_unused_fs.ll shaders/mm_fcscratch_fs.ll shaders/mm_txs_fs.ll shaders/mm_ctex_fs.ll shaders/embed.py $(LLVM23)
+                    shaders/mm_texw_cs.ll shaders/mm_ballot_cs.ll shaders/mm_scratch_cs.ll shaders/mm_sample1d_cs.ll shaders/mm_vid_vs.ll shaders/mm_np_fs.ll shaders/mm_sm_fs.ll shaders/mm_fcfold_fs.ll shaders/mm_devbuf_vs.ll shaders/mm_devbuf_fs.ll shaders/mm_devbuf_unused_fs.ll shaders/mm_fcscratch_fs.ll shaders/mm_txs_fs.ll shaders/mm_ctex_fs.ll shaders/mm_tex3_fs.ll shaders/mm_hole_vs.ll shaders/embed.py $(LLVM23)
 	@mkdir -p $(GEN)
 	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
 	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
@@ -72,14 +72,14 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 	$(LLVM_AS) shaders/mm_fc_fs.ll -o $(GEN)/mm_fc_fs.bc
 	$(LLVM_AS) shaders/mm_mrt_fs.ll -o $(GEN)/mm_mrt_fs.bc
 	$(LLVM_AS) shaders/mm_fetch_fs.ll -o $(GEN)/mm_fetch_fs.bc
-	for k in mm_tg_cs mm_sample_cs mm_texw_cs mm_ballot_cs mm_scratch_cs mm_sample1d_cs mm_vid_vs mm_np_fs mm_sm_fs mm_fcfold_fs mm_devbuf_vs mm_devbuf_fs mm_devbuf_unused_fs mm_fcscratch_fs mm_txs_fs mm_ctex_fs; do $(LLVM_AS) shaders/$$k.ll -o $(GEN)/$$k.bc || exit 1; done
+	for k in mm_tg_cs mm_sample_cs mm_texw_cs mm_ballot_cs mm_scratch_cs mm_sample1d_cs mm_vid_vs mm_np_fs mm_sm_fs mm_fcfold_fs mm_devbuf_vs mm_devbuf_fs mm_devbuf_unused_fs mm_fcscratch_fs mm_txs_fs mm_ctex_fs mm_tex3_fs mm_hole_vs; do $(LLVM_AS) shaders/$$k.ll -o $(GEN)/$$k.bc || exit 1; done
 	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
 		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc mm_fc_fs_bc=$(GEN)/mm_fc_fs.bc \
 		mm_mrt_fs_bc=$(GEN)/mm_mrt_fs.bc mm_fetch_fs_bc=$(GEN)/mm_fetch_fs.bc \
 		mm_tg_cs_bc=$(GEN)/mm_tg_cs.bc mm_sample_cs_bc=$(GEN)/mm_sample_cs.bc mm_texw_cs_bc=$(GEN)/mm_texw_cs.bc \
 		mm_ballot_cs_bc=$(GEN)/mm_ballot_cs.bc \
 		mm_scratch_cs_bc=$(GEN)/mm_scratch_cs.bc mm_sample1d_cs_bc=$(GEN)/mm_sample1d_cs.bc \
-		mm_vid_vs_bc=$(GEN)/mm_vid_vs.bc mm_np_fs_bc=$(GEN)/mm_np_fs.bc mm_sm_fs_bc=$(GEN)/mm_sm_fs.bc mm_fcfold_fs_bc=$(GEN)/mm_fcfold_fs.bc mm_devbuf_vs_bc=$(GEN)/mm_devbuf_vs.bc mm_devbuf_fs_bc=$(GEN)/mm_devbuf_fs.bc mm_devbuf_unused_fs_bc=$(GEN)/mm_devbuf_unused_fs.bc mm_fcscratch_fs_bc=$(GEN)/mm_fcscratch_fs.bc mm_txs_fs_bc=$(GEN)/mm_txs_fs.bc mm_ctex_fs_bc=$(GEN)/mm_ctex_fs.bc \
+		mm_vid_vs_bc=$(GEN)/mm_vid_vs.bc mm_np_fs_bc=$(GEN)/mm_np_fs.bc mm_sm_fs_bc=$(GEN)/mm_sm_fs.bc mm_fcfold_fs_bc=$(GEN)/mm_fcfold_fs.bc mm_devbuf_vs_bc=$(GEN)/mm_devbuf_vs.bc mm_devbuf_fs_bc=$(GEN)/mm_devbuf_fs.bc mm_devbuf_unused_fs_bc=$(GEN)/mm_devbuf_unused_fs.bc mm_fcscratch_fs_bc=$(GEN)/mm_fcscratch_fs.bc mm_txs_fs_bc=$(GEN)/mm_txs_fs.bc mm_ctex_fs_bc=$(GEN)/mm_ctex_fs.bc mm_tex3_fs_bc=$(GEN)/mm_tex3_fs.bc mm_hole_vs_bc=$(GEN)/mm_hole_vs.bc \
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
@@ -112,7 +112,8 @@ mmtest: $(OUT)/bin/mmtest
 # mm-pipelines (mmtest/pipelines.c): a pipeline journal made again through mali-metal with the library it names. The
 # check here: the built-in functions and tests/pipelines-sample.log (a built line, its repeat, a refused one, a bad one;
 # seven texture shapes of N7.1's console: BGR5A1 and an extended-range one held as RGBA16Float mipmapped, a memoryless
-# one made, a 1D LUT, RGBA8Uint, whose mipmaps refuse, one from a heap and one over a buffer's bytes).
+# one made, a 1D LUT, RGBA8Uint, whose mipmaps refuse, one from a heap and one over a buffer's bytes); and with
+# MM_PIPELINES_DRAW=1 the built pipeline drawn once, its job chains through pandecode.
 $(OUT)/bin/mm-pipelines: $(PIPELINES_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) $(PIPELINES_OBJS) $(MESA_LIBS) -lstdc++ -o $@
@@ -124,6 +125,8 @@ pipelines: $(OUT)/bin/mm-pipelines
 	grep -q 'mali-metal agrees on 2 of 2' $(OUT)/pipelines-sample.out
 	grep -q '1 x mali-metal: not supported: .*depth' $(OUT)/pipelines-sample.out
 	grep -q '7 texture shapes: 7 made, 0 not (failed or refused); mipmaps generated for 2, refused for 1' $(OUT)/pipelines-sample.out
+	MM_PIPELINES_DRAW=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-draw.out; test $$? -eq 1
+	grep -q 'draws: 1 of 1 built pipelines drawn, 0 refused, 0 failed; 2 job chains through pandecode, 0 not accepted' $(OUT)/pipelines-draw.out
 
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).

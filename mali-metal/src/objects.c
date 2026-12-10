@@ -59,6 +59,7 @@ struct NmbDevice {
    /* nmb_device_work_stats: render and compute pipelines made (count, total and longest microseconds, failed) */
    pthread_mutex_t stats_lock;
    uint64_t pipelines, pipeline_us, pipeline_max_us, pipelines_failed;
+   NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
 };
 
 static double mo_now(void);
@@ -335,6 +336,7 @@ mmd_device_release(NmbDevice *d)
 {
    if (!d)
       return;
+   mmd_texture_release(d->null_texture);
    mm_device_destroy(d->dev);
    mo_gpu_close(d);
    pthread_mutex_destroy(&d->stats_lock);
@@ -1244,6 +1246,12 @@ mmd_function_type(const NmbFunction *f)
    return f->type;
 }
 
+const struct mm_air_function *
+mm_function_air(const struct NmbFunction *f)
+{
+   return f ? f->air : NULL;
+}
+
 /* ---- render pipelines -------------------------------------------------------------------------------------- */
 
 /* The function's own samplers, packed as an API sampler would be from the same values (mmd_sampler_new). */
@@ -1287,16 +1295,16 @@ mo_samplers_free(struct mo_samplers *s)
    memset(s, 0, sizeof(*s));
 }
 
-/* The samplers a draw or dispatch hands the encoder: the bound ones, the function's own at theirs, the filler at the
- * indices it never names. A sampler it declares and the encoder has not bound stays NULL: the encoder names it. */
+/* The samplers a draw or dispatch hands the encoder: the bound ones, the function's own at theirs, the filler at
+ * every other index -- one the function never names (Bifrost counts as many samplers as textures), and one it names
+ * that the application left unbound (Metal does not ask for a sampler the function does not use; one it does use
+ * reads with the filler's nearest-filtered clamp, as a texture slot left empty reads mo_null_image). */
 static void
 mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
                  struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t *count)
 {
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
-      out[i] = s->own[i] ? s->own[i] : bound[i];
-      if (!out[i] && !(s->api & (1u << i)))
-         out[i] = s->filler;
+      out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
    }
    *count = MM_MAX_TEXTURES;
 }
@@ -2398,6 +2406,31 @@ mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint6
    return true;
 }
 
+/* Metal's null texture: a 1x1 texture of zeros (transparent black), made once a device, bound at every texture slot a
+ * draw or dispatch leaves empty. Metal never asks an application to bind a texture its function does not sample, and
+ * Bifrost counts textures up to the highest index a function uses (pan_compiler.c: texture_count =
+ * BITSET_LAST_BIT(textures_used)): QuartzCore's image_rect_blit_frag samples texture 3 alone, so slots 0-2 need a
+ * descriptor although nothing is bound there. The AIR front end also reserves a slot past a function's own textures
+ * for air.get_null_texture_* (air_resource.null_texture: "the runtime owes it a 1x1 zero-filled texture") --
+ * QuartzCore's Vfx functions declare 0..14 and read 15. A slot the function does sample and the application left
+ * unbound is undefined in Metal; here it reads zero, never another texture's memory. 2D: a slot sampled as 1D or 3D
+ * reads the same descriptor (Mesa's v6 descriptor of a 1x1 2D image). */
+static struct mm_image *
+mo_null_image(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->stats_lock);
+   if (!d->null_texture) {
+      const struct NmbTextureDescriptor desc = {.type = 2, .format = 70 /* RGBA8Unorm */, .width = 1, .height = 1,
+                                                .depth = 1, .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+      d->null_texture = mmd_texture_new(d, &desc);
+      if (d->null_texture && d->null_texture->bo.cpu)
+         memset(d->null_texture->bo.cpu, 0, d->null_texture->bo.size);
+   }
+   struct mm_image *image = d->null_texture ? d->null_texture->image : NULL;
+   pthread_mutex_unlock(&d->stats_lock);
+   return image;
+}
+
 static bool
 mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_instance)
 {
@@ -2432,9 +2465,11 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       d->vertex_buffer_size[s] = e->vb_size[e->pipeline->slot_buffer[s]];
       d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : e->bind[0][e->pipeline->slot_buffer[s]].cpu;
    }
-   while (d->texture_count && !e->textures[d->texture_count - 1])
-      d->texture_count--;
-   memcpy(d->textures, e->textures, sizeof(d->textures));
+   struct mm_image *null_image = mo_null_image(e->cb->queue->device);
+   if (!null_image)
+      return false;
+   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
+      d->textures[i] = e->textures[i] ? e->textures[i] : null_image;
    mo_samplers_bind(&e->pipeline->fs_samplers, e->samplers, d->samplers, &d->sampler_count);
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
@@ -3503,9 +3538,11 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    }
    memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
    d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
-   while (d.texture_count && !e->textures[d.texture_count - 1])
-      d.texture_count--;
-   memcpy(d.textures, e->textures, sizeof(d.textures));
+   struct mm_image *null_image = mo_null_image(e->cb->queue->device);
+   if (!null_image)
+      return false;
+   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
+      d.textures[i] = e->textures[i] ? e->textures[i] : null_image; /* mo_null_image */
    mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, &d.sampler_count);
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))
