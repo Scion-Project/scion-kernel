@@ -34,3 +34,27 @@ fork_checkout() {
 	fi
 	echo "fork: $1: $url ${branch:-?} at ${FORK_COMMIT:0:12}"
 }
+
+# fork_add_drivers CALLER: copy drivers/map and external-files into the checked-out tree ($PWD) and exclude generated config files; sets NDRIVERS
+fork_add_drivers() {
+	local caller=${1:-fork.sh} sub tree src
+	NDRIVERS=0
+	while read -r sub tree _; do
+		case "$sub" in ''|'#'*) continue ;; esac
+		[ -f "$HERE/../drivers/$sub/$(basename "$tree")" ] || {
+			echo "$caller: drivers/$sub/$(basename "$tree") is in drivers/map but missing" >&2
+			return 1
+		}
+		mkdir -p "$(dirname "$tree")"
+		cp -p "$HERE/../drivers/$sub/$(basename "$tree")" "$tree"
+		NDRIVERS=$((NDRIVERS + 1))
+	done < "$HERE/../drivers/map"
+	while IFS="$(printf '\t')" read -r src tree; do
+		[ -n "$src" ] || continue
+		mkdir -p "$(dirname "$tree")"
+		cp -p "$src" "$tree"
+	done <<EOF2
+$(python3 "$HERE/../tools/hakios-config.py" external-files)
+EOF2
+	printf '%s\n' config/MASTER.hakios bsd/dev/hakios.drivers.h >> .git/info/exclude
+}

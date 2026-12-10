@@ -24,21 +24,8 @@ trap 'echo "apply.sh: failed; removing the incomplete $DIR" >&2; rm -rf "$DIR"' 
 fork_checkout "$DIR"
 # the drivers are kept by subsystem (drivers/<subsystem>/), not at their place in Apple's tree: drivers/map says where
 # each one goes, one line per file: "<subsystem> <path in the tree>"
-NDRIVERS=0
-while read -r sub tree _; do
-	case "$sub" in ''|'#'*) continue ;; esac
-	[ -f "$HERE/../drivers/$sub/$(basename "$tree")" ] || { echo "apply.sh: drivers/$sub/$(basename "$tree") is in drivers/map but missing" >&2; false; }
-	mkdir -p "$(dirname "$tree")"
-	cp -p "$HERE/../drivers/$sub/$(basename "$tree")" "$tree"
-	NDRIVERS=$((NDRIVERS + 1))
-done < "$HERE/../drivers/map"
-# the drivers of the SoC and device repositories checked out (socs/*/drivers/, devices/*/drivers/)
-python3 "$HERE/../tools/hakios-config.py" external-files | while IFS="$(printf '\t')" read -r src tree; do
-	mkdir -p "$(dirname "$tree")"
-	cp -p "$src" "$tree"
-done
+fork_add_drivers apply.sh
 # which of them are built is the configuration's (drivers/*/conf, CONFIG_HAKIOS_*): put into the tree as XNU reads it.
 # What that writes is made again for every build, so it is kept out of git status.
-printf '%s\n' config/MASTER.hakios bsd/dev/hakios.drivers.h >> .git/info/exclude
 python3 "$HERE/../tools/hakios-config.py" kernel --tree "$DIR"
 echo "apply.sh: $DIR: Scion-Project/xnu ${FORK_COMMIT:0:12} + $NDRIVERS drivers"
