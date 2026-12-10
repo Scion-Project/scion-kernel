@@ -290,7 +290,9 @@ p5_flick_pass(const struct p5_ctx *c, bool watch, struct p5_frame *out)
    bool ok = e && mmd_render_set_viewport(e, vp);
    p5w.thread = pthread_self();
    for (unsigned i = 0; ok && i < P5_DRAWS; i++) {
-      const uint64_t block = 1164 + 52ull * i; /* 1164 mod 16 = 12: off 16 bytes, as Core Animation's are */
+      /* 56-byte blocks from 1164: every vertex block at 12 or 4 mod 16 and every fragment block (+8) at 4 or 12, never on a
+       * 16-byte boundary, as Core Animation's are not */
+      const uint64_t block = 1164 + 56ull * i;
       if (watch) {
          p5w.pass_reads = p5w.pass_writes = p5w.buffer_reads = p5w.buffer_writes = p5w.unknown = 0;
          p5w.first_pass_read = 0;
