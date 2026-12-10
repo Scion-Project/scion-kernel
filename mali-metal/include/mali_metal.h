@@ -118,6 +118,15 @@ void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
 
 /* Diagnostics: 1 prints every submission, wait and job status on stderr (mmtest --verbose, MM_VERBOSE=1). */
 extern int mm_verbose;
+/* Where MM_VERBOSE's lines go: the file MM_LOG_FILE names (capped by MM_LOG_MAX_MB), else standard error. */
+FILE *mm_verbose_out(void);
+/* N10's experiment switches the command buffers read (src/encoder.c): MM_PASS_LIMIT, MM_HANG_REPORTS */
+uint32_t mm_switch_pass_limit(void);
+unsigned mm_switch_hang_reports(void);
+/* After a pass's verbose lines: past MM_LOG_MAX_MB the file stops growing. */
+void mm_verbose_check(void);
+/* The tests: the switches read again from the environment (a device open reads them once a process). */
+void mm_switches_reread(void);
 
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);
@@ -151,6 +160,11 @@ void mm_set_error(const char *fmt, ...);
  * (its name without the nmb_/mmd_ prefix, set by mm_set_call just before; NULL when the encoder refused below a call).
  * The frontend's dispatch (tools/ios27/metal/gen-native-dispatch.py) installs it; nothing else does. */
 void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
+/* Lines the driver must say whether or not MM_VERBOSE is set (the report of a job the GPU did not finish, once a
+ * process): to the hook, one line a call without its newline; standard error when none is installed. The frontend's
+ * dispatch installs its console. */
+void mm_set_log_hook(void (*hook)(const char *line));
+void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void mm_set_call(const char *call);
 
 /* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). A gpu_base
@@ -232,6 +246,7 @@ struct mm_air_function *mm_air_function_specialize(const struct mm_air_library *
 unsigned mm_air_function_constant_count(const struct mm_air_function *);
 void mm_air_function_destroy(struct mm_air_function *);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
+const char *mm_air_function_name(const struct mm_air_function *);
 /* A function's own sampler (`constexpr sampler`), in Metal's vocabulary (MTLSamplerDescriptor's values). */
 struct mm_own_sampler {
    uint32_t min_filter, mag_filter, mip_filter, address[3], compare, max_anisotropy, border_color;
@@ -360,6 +375,13 @@ struct mm_pass_stats {
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
+ * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
+ * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
+ * targets, the tiler heap and the polygon list. To mm_log, a line at a time; `what` names the pass. */
+void mm_pass_hang_report(const struct mm_pass *, const char *what, uint64_t vtc_jc, uint64_t frag_jc);
+/* The tests: the next unfinished pass is reported again. */
+void mm_hang_report_rearm(void);
 /* ---- compute (M3): a kernel function, and a pass of dispatches --------------------------------------------------- */
 
 /* A kernel compiled for every threadgroup size: the size and the grid are read from the driver's table at run time,
@@ -436,6 +458,9 @@ struct mm_fake_gpu *mm_objects_fake_gpu(struct NmbDevice *);
 /* The encoder's pipeline under a render pipeline, for the host tests. */
 struct NmbRenderPipeline;
 struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
+/* A render encoder's pass so far, for the host tests. */
+struct NmbEncoder;
+void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */

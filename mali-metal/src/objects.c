@@ -328,6 +328,14 @@ mm_objects_shader_stats(NmbDevice *d, unsigned *compiled, unsigned *hits, unsign
    mm_device_shader_stats(d->dev, compiled, hits, stores);
 }
 
+void
+mm_objects_encoder_stats(struct NmbEncoder *e, struct mm_pass_stats *out)
+{
+   memset(out, 0, sizeof(*out));
+   if (e && e->pass)
+      mm_pass_get_stats(e->pass, out);
+}
+
 struct mm_gpu *
 mm_objects_gpu(struct NmbDevice *d)
 {
@@ -1728,12 +1736,20 @@ mo_report_chain(const struct mm_pass *pass, const char *name, uint64_t first)
    struct mm_job_report jobs[64];
    const unsigned n = first ? mm_pass_job_reports(pass, first, jobs, 64) : 0;
    if (!first)
-      fprintf(stderr, "mali-metal:   %s chain: none\n", name);
+      fprintf(mm_verbose_out(), "mali-metal:   %s chain: none\n", name);
    for (unsigned j = 0; j < n; j++)
-      fprintf(stderr, "mali-metal:   %s job %u at 0x%llx: type %u index %u, exception status 0x%02x (%s), first incomplete "
+      fprintf(mm_verbose_out(), "mali-metal:   %s job %u at 0x%llx: type %u index %u, exception status 0x%02x (%s), first incomplete "
               "task %u, fault pointer 0x%llx\n", name, j, (unsigned long long)jobs[j].gpu, jobs[j].type, jobs[j].index,
               jobs[j].exception, mm_exception_name(jobs[j].exception), jobs[j].first_incomplete,
               (unsigned long long)jobs[j].fault);
+}
+
+static int mo_hang_reported; /* mm_pass_hang_report: the first unfinished pass of the process */
+
+void
+mm_hang_report_rearm(void)
+{
+   __atomic_store_n(&mo_hang_reported, 0, __ATOMIC_SEQ_CST);
 }
 
 static void
@@ -1742,15 +1758,16 @@ mo_report_pass(unsigned i, const struct mmd_pass *rec, bool submitted, uint64_t 
    struct mm_pass_stats st;
    struct mm_rt_report rt;
    mm_pass_get_stats(rec->pass, &st);
-   fprintf(stderr, "mali-metal: pass %u: %u draws, %u jobs; submit %s, seqno %llu; wait -> %d (0 done, 1 timed out, -1 "
+   fprintf(mm_verbose_out(), "mali-metal: pass %u: %u draws, %u jobs; submit %s, seqno %llu; wait -> %d (0 done, 1 timed out, -1 "
            "failed)\n", i, st.draws, st.jobs, submitted ? "ok" : "FAILED", (unsigned long long)seqno, waited);
    if (mm_pass_rt_report(rec->pass, 0, &rt))
-      fprintf(stderr, "mali-metal:   fbd 0x%llx: rt0 base 0x%llx, row stride %u, write enable %d, writeback format %u, "
+      fprintf(mm_verbose_out(), "mali-metal:   fbd 0x%llx: rt0 base 0x%llx, row stride %u, write enable %d, writeback format %u, "
               "internal format %u\n", (unsigned long long)st.fbd, (unsigned long long)rt.base, rt.row_stride,
               rt.write_enable, rt.writeback_format, rt.internal_format);
    mo_report_chain(rec->pass, "vertex/tiler", rec->vtc_jc);
    mo_report_chain(rec->pass, "fragment", rec->frag_jc);
-   mm_pass_dump(rec->pass, stderr);
+   mm_pass_dump(rec->pass, mm_verbose_out());
+   mm_verbose_check();
 }
 
 /* Whether a job of the pass did not complete. Only where the GPU writes the headers: the fake GPU runs nothing. */
@@ -1864,6 +1881,11 @@ mo_complete(void *arg)
 
    cb->gpu_start = mo_now();
    for (unsigned i = 0; i < cb->nr_passes && status == 4; i++) {
+      if (i >= mm_switch_pass_limit()) { /* MM_PASS_LIMIT, an experiment: the rest are not run */
+         if (i + 1 == cb->nr_passes)
+            mo_scheduled(cb);
+         continue;
+      }
       if (mo_waits_at(cb, i))
          mo_scheduled(cb);
       if (!mo_event_ops(cb, i)) {
@@ -1890,9 +1912,18 @@ mo_complete(void *arg)
       }
       /* A job the GPU did not finish is a failed command buffer, as Metal's MTLCommandBufferStatusError. */
       if (status == 4 && mo_pass_faulted(&cb->passes[i], q->device->fake != NULL)) {
-         snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (MM_VERBOSE=1 says which)",
+         snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (the hang report says which)",
                   i);
          status = 5;
+      }
+      /* N10: the first such pass of the process is reported whatever MM_VERBOSE says (N9 hung with nothing more than
+       * "did not complete"); later ones are counted in the error only. */
+      if (status == 5 && submitted && __atomic_fetch_add(&mo_hang_reported, 1, __ATOMIC_SEQ_CST) < mm_switch_hang_reports()) {
+         char what[96];
+         snprintf(what, sizeof(what), "pass %u of %u of command buffer %llu", i, cb->nr_passes,
+                  (unsigned long long)cb->ticket);
+         mm_log("mali-metal: hang: %s (wait -> %d): %s", what, waited, cb->error);
+         mm_pass_hang_report(cb->passes[i].pass, what, cb->passes[i].vtc_jc, cb->passes[i].frag_jc);
       }
    }
    if (status == 4 && mo_waits_at(cb, cb->nr_passes))

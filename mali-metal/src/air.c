@@ -299,6 +299,12 @@ mm_air_function_destroy(struct mm_air_function *f)
       ralloc_free(f->ctx);
 }
 
+const char *
+mm_air_function_name(const struct mm_air_function *f)
+{
+   return f && f->entry ? f->entry : "?";
+}
+
 uint64_t
 mm_air_function_type(const struct mm_air_function *f)
 {

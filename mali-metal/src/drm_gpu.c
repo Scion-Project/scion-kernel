@@ -6,7 +6,8 @@
  *
  *   bo_new     CREATE_BO (PANFROST_BO_NOEXEC unless the buffer holds code), MMAP_BO; on iOS the "mmap offset" is the
  *              address the kernel mapped the buffer at (starbite-drm's convention), elsewhere it is mmap()'d
- *   bo_import  starbite_drm_import_host (16 KiB aligned whole pages: an IOSurface's, newBufferWithBytesNoCopy:'s)
+ *   bo_import  starbite_drm_import_host of the 16 KiB pages around the caller's bytes (the kernel takes whole 16 KiB
+ *              pages only: newBufferWithBytesNoCopy:'s lengths need not be), the buffer at the caller's offset in them
  *   bo_free    munmap where we mapped, GEM_CLOSE
  *   submit     the vertex/tiler chain, then the fragment chain (PANFROST_JD_REQ_FS) waiting on the first's sync object,
  *              each with every live buffer in its list (M1; M2 lists the pass's own)
@@ -41,6 +42,8 @@
 #endif
 
 #define MM_DRM_MAX_INFLIGHT 64
+/* StarbiteMali's IMPORT_HOST: a start and a length on 16 KiB (the kernel's page) */
+#define MM_DRM_IMPORT_PAGE_MASK 16383u
 
 struct mm_drm_bo {
    uint32_t handle;
@@ -103,7 +106,7 @@ drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_ran
       g->stats.host_sync_bytes += bytes;
    }
    if (mm_verbose && bytes)
-      fprintf(stderr, "mali-metal: drm: %s: cleaned and invalidated %llu bytes of imported memory in %llu us\n", when,
+      fprintf(mm_verbose_out(), "mali-metal: drm: %s: cleaned and invalidated %llu bytes of imported memory in %llu us\n", when,
               (unsigned long long)bytes, (unsigned long long)(now_us() - t0));
 }
 
@@ -212,8 +215,22 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
 {
    struct mm_drm_gpu *g = impl;
    struct mm_drm_bo bo = {.cpu = cpu, .size = size, .host = true};
-   if (starbite_drm_import_host(g->fd, cpu, size, &bo.handle)) {
-      mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: %s", (unsigned long long)size, cpu, strerror(errno));
+   /* StarbiteMali imports whole 16 KiB pages only (a start and a length on 16 KiB, else kIOReturnBadArgument); Metal's
+    * no-copy buffers start on a page but their lengths need not be whole pages (N9: 46 of them, 4096 to 1478656
+    * bytes, refused). The kernel gets the 16 KiB window around the caller's bytes (pages of the caller's own mapping:
+    * iOS maps memory in 16 KiB pages), the buffer is the caller's part of it; the list keeps the caller's range, so
+    * bo_free finds it and the cache maintenance touches only the caller's bytes. */
+   const uintptr_t lo = (uintptr_t)cpu & ~(uintptr_t)MM_DRM_IMPORT_PAGE_MASK;
+   const uintptr_t end = (uintptr_t)cpu + size;
+   if (size == 0 || end < (uintptr_t)cpu || end > UINTPTR_MAX - MM_DRM_IMPORT_PAGE_MASK) {
+      mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p: not a range", (unsigned long long)size, cpu);
+      return false;
+   }
+   const uintptr_t hi = (end + MM_DRM_IMPORT_PAGE_MASK) & ~(uintptr_t)MM_DRM_IMPORT_PAGE_MASK;
+   const uint64_t skip = (uintptr_t)cpu - lo;
+   if (starbite_drm_import_host(g->fd, (void *)lo, hi - lo, &bo.handle)) {
+      mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p (the %llu-byte window at %p): %s",
+                   (unsigned long long)size, cpu, (unsigned long long)(hi - lo), (void *)lo, strerror(errno));
       return false;
    }
    struct drm_panfrost_get_bo_offset o = {.handle = bo.handle};
@@ -222,7 +239,7 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
       drm_close(g, &bo);
       return false;
    }
-   bo.gpu = o.offset;
+   bo.gpu = o.offset + skip;
    pthread_mutex_lock(&g->lock);
    const bool tracked = drm_track(g, &bo);
    pthread_mutex_unlock(&g->lock);
@@ -285,7 +302,7 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
       const int r = drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s);
       g->stats.last_submit_vtc = r;
       if (mm_verbose)
-         fprintf(stderr, "mali-metal: drm: SUBMIT vertex/tiler chain 0x%llx, %u buffers -> %d%s%s\n",
+         fprintf(mm_verbose_out(), "mali-metal: drm: SUBMIT vertex/tiler chain 0x%llx, %u buffers -> %d%s%s\n",
                  (unsigned long long)vtc_jc, g->nr_bos, r, r ? ": " : "", r ? strerror(errno) : "");
       if (r) {
          g->stats.last_submit_errno = errno;
@@ -306,7 +323,7 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
       const int r = drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s);
       g->stats.last_submit_frag = r;
       if (mm_verbose)
-         fprintf(stderr, "mali-metal: drm: SUBMIT fragment chain 0x%llx (after the vertex/tiler chain: %s) -> %d%s%s\n",
+         fprintf(mm_verbose_out(), "mali-metal: drm: SUBMIT fragment chain 0x%llx (after the vertex/tiler chain: %s) -> %d%s%s\n",
                  (unsigned long long)frag_jc, vtc_jc ? "yes" : "none", r, r ? ": " : "", r ? strerror(errno) : "");
       if (r) {
          g->stats.last_submit_errno = errno;
@@ -367,7 +384,7 @@ drm_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    g->stats.last_wait_errno = err;
    g->stats.last_wait_us = now_us() - t0;
    if (mm_verbose)
-      fprintf(stderr, "mali-metal: drm: wait for submission %llu (sync object %u) -> %d%s%s in %llu us\n",
+      fprintf(mm_verbose_out(), "mali-metal: drm: wait for submission %llu (sync object %u) -> %d%s%s in %llu us\n",
               (unsigned long long)seqno, h, r, r ? ": " : "", r ? strerror(err) : "",
               (unsigned long long)g->stats.last_wait_us);
    if (r == 0)
