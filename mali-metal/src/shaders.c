@@ -17,6 +17,7 @@
 #include "compiler/nir/nir_builder.h"
 #include "lib/pan_format.h"
 #include "lib/pan_shader.h"
+#include "util/format/u_format.h"
 #include "util/u_dynarray.h"
 
 /* A Metal pixel format the encoder takes as a linear image or a colour target: mali-metal/tables' uncompressed,
@@ -29,6 +30,33 @@ mm_pipe_format(uint64_t mtl_format)
        fi.block_w != 1 || fi.block_h != 1 || fi.planes != 1 || fi.held_as_rgba16f || fi.depth_stencil)
       return PIPE_FORMAT_NONE;
    return (enum pipe_format)fi.pipe_format;
+}
+
+/* A Metal pixel format the encoder takes as a sampled texture: the formats above, and the 2D ASTC ones (Metal's 186-236:
+ * LDR, sRGB and HDR, every block size) -- Bifrost v6 samples them as Mesa's pan_format v6 table says (ASTC 2D LDR or
+ * HDR, the block size in the surface pointer's low bits, pan_texture's astc_compression_tag). Never a render target. */
+enum pipe_format
+mm_texture_pipe_format(uint64_t mtl_format)
+{
+   const enum pipe_format pf = mm_pipe_format(mtl_format);
+   if (pf != PIPE_FORMAT_NONE)
+      return pf;
+   struct mmt_pixel_format_info fi;
+   if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported || !fi.texturable ||
+       fi.planes != 1 || fi.depth_stencil || fi.held_as_rgba16f)
+      return PIPE_FORMAT_NONE;
+   const struct util_format_description *d = util_format_description((enum pipe_format)fi.pipe_format);
+   if (!d || d->layout != UTIL_FORMAT_LAYOUT_ASTC || d->block.depth != 1 || d->block.width != fi.block_w ||
+       d->block.height != fi.block_h || d->block.bits / 8 != fi.bytes_per_block ||
+       !GENX(pan_format_from_pipe_format)((enum pipe_format)fi.pipe_format)->hw)
+      return PIPE_FORMAT_NONE;
+   return (enum pipe_format)fi.pipe_format;
+}
+
+bool
+mm_image_compressed_format(uint64_t mtl_format)
+{
+   return mm_pipe_format(mtl_format) == PIPE_FORMAT_NONE && mm_texture_pipe_format(mtl_format) != PIPE_FORMAT_NONE;
 }
 
 enum pipe_format

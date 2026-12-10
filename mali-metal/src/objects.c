@@ -385,6 +385,62 @@ mo_bytes_per_pixel(uint64_t format)
    return fi.bytes_per_block;
 }
 
+/* A texture format's texel block (N11): 1x1 and its bytes for mo_bytes_per_pixel's formats; for a compressed one the
+ * encoder samples (mm_texture_pipe_format: 2D ASTC -- Core Animation's snapshots are ASTC 4x4, format 204), its block
+ * footprint and bytes (mali-metal/tables' block_w, block_h, bytes_per_block). 0 for any other format. Rows of a
+ * compressed texture's memory, and of the CPU's and a buffer's bytes for it, are rows of blocks. */
+static uint32_t
+mo_block(uint64_t format, uint32_t *bw, uint32_t *bh)
+{
+   *bw = *bh = 1;
+   const uint32_t bpp = mo_bytes_per_pixel(format);
+   struct mmt_pixel_format_info fi;
+   if (bpp || !mm_image_compressed_format(format) || !mmt_pixel_format((uint32_t)format, &fi))
+      return bpp;
+   *bw = fi.block_w;
+   *bh = fi.block_h;
+   return fi.bytes_per_block;
+}
+
+static bool
+mo_compressed(uint64_t format)
+{
+   uint32_t bw, bh;
+   return mo_block(format, &bw, &bh) && (bw > 1 || bh > 1);
+}
+
+/* A region [x, x + w) x [y, y + h) of a level lw x lh of a texture of format: in whole blocks, but where it reaches the
+ * level's right or bottom edge (Metal's rule for compressed regions). Refused by name otherwise. */
+static bool
+mo_block_region(const char *call, uint64_t format, uint64_t x, uint64_t y, uint64_t w, uint64_t h, uint32_t lw,
+                uint32_t lh)
+{
+   uint32_t bw, bh;
+   mo_block(format, &bw, &bh);
+   if (x % bw || y % bh || (w % bw && x + w != lw) || (h % bh && y + h != lh)) {
+      MO_REFUSE(call, "mali-metal: not supported: a region at %llu,%llu of %llux%llu in a level %ux%u of format %llu, "
+                "whose blocks are %ux%u (N11: whole blocks, or to the level's edge)", (unsigned long long)x,
+                (unsigned long long)y, (unsigned long long)w, (unsigned long long)h, lw, lh,
+                (unsigned long long)format, bw, bh);
+      return false;
+   }
+   return true;
+}
+
+/* The row pitch of a one-level texture in the driver's memory: its rows of texel blocks at Bifrost's linear row
+ * alignment (64 bytes; Mesa's for ASTC on v6 is 16) */
+static uint64_t
+mo_row_pitch(uint64_t format, uint64_t width)
+{
+   uint32_t bw, bh;
+   const uint32_t bb = mo_block(format, &bw, &bh);
+   if (!bb || width == 0 || width > 8192) {
+      MMD_REFUSE("mali-metal: not supported: linear rows of format %llu", (unsigned long long)format);
+      return 0;
+   }
+   return ((width + bw - 1) / bw * bb + 63) & ~63ull;
+}
+
 /* The formats mali-metal holds in another (mali-metal/tables' held_as_rgba16f): the extended-range BGRA10_XR, BGR10_XR
  * and RGB10A8_2P_XR10 families (550-555), which no Mali-G72 format has, held as RGBA16Float in the driver's own
  * memory and as a pipeline's colour format -- what the frontend's SWEET_MTL2_DEXR does to 552-555 before a back end
@@ -848,15 +904,23 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       side = t->depth;
    for (; side > 1; side >>= 1)
       max_levels++;
+   uint32_t bw, bh;
+   if (mo_compressed(t->format) && (t->type != 2 || !own_memory)) {
+      mo_block(t->format, &bw, &bh);
+      MMD_REFUSE("mali-metal: not supported: a compressed texture (format %llu, %ux%u blocks) of type %llu%s (N11: 2D, "
+                 "in the driver's own memory)", (unsigned long long)t->format, bw, bh, (unsigned long long)t->type,
+                 own_memory ? "" : " over a buffer or an IOSurface");
+      return false;
+   }
    if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */ && !(three_d && own_memory)) ||
-       (t->type == 0 && t->height != 1) || !mo_bytes_per_pixel(t->format) ||
+       (t->type == 0 && t->height != 1) || !mo_block(t->format, &bw, &bh) ||
        (t->levels > 1 && (!own_memory || t->levels > max_levels)) || t->samples > 1 ||
        (!three_d && t->depth && t->depth != 1) ||
        (three_d && (t->depth == 0 || t->depth > 2048 || t->width > 2048 || t->height > 2048)) ||
        t->array_length > 1 || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
                  "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, and 3D, on the driver's "
-                 "own memory)",
+                 "own memory; N11: 2D ASTC)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -904,13 +968,16 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
 static uint64_t
 mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
-   const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
+   (void)d;
+   const uint64_t pitch = mo_row_pitch(desc->format, desc->width);
+   uint32_t bw, bh;
+   mo_block(desc->format, &bw, &bh);
    if (desc->type == 7 /* MTLTextureType3D */)
       return mm_image_size_3d(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (uint32_t)desc->depth,
                               desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->levels > 1)
       return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
-   return pitch * desc->height;
+   return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
 }
 
 static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
@@ -934,7 +1001,7 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
    if (!mo_texture_desc_ok(desc, true))
       return NULL;
-   const uint64_t pitch = mmd_device_linear_bytes_per_row(d, desc->format, desc->width);
+   const uint64_t pitch = mo_row_pitch(desc->format, desc->width);
    const uint64_t size = mo_texture_bytes(d, desc);
    if (!size) {
       mm_set_call("texture_new");
@@ -1015,8 +1082,15 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                  (unsigned long long)slices[0], (unsigned long long)slices[1], (unsigned long long)t->desc.type);
       return NULL;
    }
-   if (!mo_bytes_per_pixel(held) || mo_bytes_per_pixel(held) != mo_bytes_per_pixel(mo_texture_format(t)) ||
-       !held_ok || !count ||
+   uint32_t vbw, vbh, tbw, tbh;
+   const uint32_t vbb = mo_block(held, &vbw, &vbh), tbb = mo_block(memory, &tbw, &tbh);
+   if ((mo_compressed(format) || mo_compressed(t->desc.format)) && format != t->desc.format) {
+      MMD_REFUSE("mali-metal: not supported: a view as format %llu of a texture of format %llu (N11: a compressed "
+                 "texture is viewed as its own format only)", (unsigned long long)format,
+                 (unsigned long long)t->desc.format);
+      return NULL;
+   }
+   if (!vbb || vbb != tbb || vbw != tbw || vbh != tbh || !held_ok || !count ||
        first >= t->desc.levels || count > t->desc.levels - first) {
       MMD_REFUSE("mali-metal: not supported: a view of levels %llu+%llu as format %llu of a texture of %llu levels "
                  "as format %llu (M2: levels it has, a format of the same size)", (unsigned long long)first,
@@ -1104,8 +1178,11 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
 {
    if (mo_texture_held(t, call, "the CPU's access to"))
       return false;
-   const uint64_t x = region[0], y = region[1], z = region[2], w = region[3], h = region[4], bpp =
-      mo_bytes_per_pixel(t->desc.format);
+   uint32_t bw, bh;
+   const uint64_t x = region[0], y = region[1], z = region[2], w = region[3], h = region[4],
+                  bb = mo_block(t->desc.format, &bw, &bh);
+   /* the caller's bytes: rows of texel blocks (a compressed texture's: rows of its blocks) */
+   const uint64_t row = (w + bw - 1) / bw * bb, rows = (h + bh - 1) / bh;
    const uint64_t d = region[5] ? region[5] : 1;
    uint32_t lw = 0, lh = 0, ld = 1;
    *z_stride = 0;
@@ -1113,13 +1190,15 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
       mm_image_level(t->image, (unsigned)level, &lw, &lh, offset, row_pitch);
       mm_image_level_3d(t->image, (unsigned)level, &ld, z_stride);
    }
-   const uint64_t image = h ? bytes_per_row * (h - 1) + w * bpp : 0;
+   const uint64_t image = rows ? bytes_per_row * (rows - 1) + row : 0;
    if (level >= t->desc.levels || slice || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
-       bytes_per_row < w * bpp || (d > 1 && bytes_per_image < bytes_per_row * h) ||
+       bytes_per_row < row || (d > 1 && bytes_per_image < bytes_per_row * rows) ||
        (h && (d - 1) * bytes_per_image + image > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
       return false;
    }
+   if (!mo_block_region(call, t->desc.format, x, y, w, h, lw, lh))
+      return false;
    if (t->of || t->desc.levels > 1)
       return true;
    *offset = 0; /* one level over a buffer or an IOSurface: the row pitch it was made with */
@@ -1142,11 +1221,13 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
       return false;
    }
    dst += offset;
-   const uint64_t bpp = mo_bytes_per_pixel(t->desc.format), depth = region[5] ? region[5] : 1;
+   uint32_t bw, bh;
+   const uint64_t bb = mo_block(t->desc.format, &bw, &bh), depth = region[5] ? region[5] : 1;
+   const uint64_t rows = (region[4] + bh - 1) / bh, row = (region[3] + bw - 1) / bw * bb; /* rows of blocks */
    for (uint64_t z = 0; z < depth; z++)
-      for (uint64_t r = 0; r < region[4]; r++)
-         memcpy(dst + (region[2] + z) * zs + (region[1] + r) * pitch + region[0] * bpp,
-                (const uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row, region[3] * bpp);
+      for (uint64_t r = 0; r < rows; r++)
+         memcpy(dst + (region[2] + z) * zs + (region[1] / bh + r) * pitch + region[0] / bw * bb,
+                (const uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row, row);
    return true;
 }
 
@@ -1165,11 +1246,13 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
       return false;
    }
    src += offset;
-   const uint64_t bpp = mo_bytes_per_pixel(t->desc.format), depth = region[5] ? region[5] : 1;
+   uint32_t bw, bh;
+   const uint64_t bb = mo_block(t->desc.format, &bw, &bh), depth = region[5] ? region[5] : 1;
+   const uint64_t rows = (region[4] + bh - 1) / bh, row = (region[3] + bw - 1) / bw * bb; /* rows of blocks */
    for (uint64_t z = 0; z < depth; z++)
-      for (uint64_t r = 0; r < region[4]; r++)
+      for (uint64_t r = 0; r < rows; r++)
          memcpy((uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row,
-                src + (region[2] + z) * zs + (region[1] + r) * pitch + region[0] * bpp, region[3] * bpp);
+                src + (region[2] + z) * zs + (region[1] / bh + r) * pitch + region[0] / bw * bb, row);
    return true;
 }
 
@@ -2887,7 +2970,8 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
 {
    uint32_t lw = 0, lh = 0, ld = 1, pitch;
    uint64_t off, zs;
-   if (!t || !mo_bytes_per_pixel(mo_texture_format(t)) || !mo_texture_cpu(t)) {
+   uint32_t bw, bh;
+   if (!t || !mo_block(mo_texture_format(t), &bw, &bh) || !mo_texture_cpu(t)) {
       MO_REFUSE(call, "mali-metal: not supported: a blit with a texture that is memoryless or of format %llu",
                 t ? (unsigned long long)t->desc.format : 0ull);
       return false;
@@ -2905,7 +2989,7 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
       MO_REFUSE(call, "mali-metal: a blit region outside level %llu of the texture", (unsigned long long)level);
       return false;
    }
-   return true;
+   return mo_block_region(call, t->desc.format, origin[0], origin[1], size[0], size[1], lw, lh);
 }
 
 static bool
@@ -2948,7 +3032,15 @@ mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, 
    if (!mo_blit_region(call, source, source_slice, source_level, source_origin, size) ||
        !mo_blit_region(call, destination, destination_slice, destination_level, destination_origin, size))
       return false;
-   if (mo_bytes_per_pixel(mo_texture_format(source)) != mo_bytes_per_pixel(mo_texture_format(destination))) {
+   uint32_t sbw, sbh, dbw, dbh;
+   if ((mo_compressed(source->desc.format) || mo_compressed(destination->desc.format)) &&
+       source->desc.format != destination->desc.format) {
+      MO_REFUSE(call, "mali-metal: not supported: a texture copy between formats %llu and %llu (N11: a compressed "
+                "texture copies to and from its own format only, in blocks)", (unsigned long long)source->desc.format,
+                (unsigned long long)destination->desc.format);
+      return false;
+   }
+   if (mo_block(mo_texture_format(source), &sbw, &sbh) != mo_block(mo_texture_format(destination), &dbw, &dbh)) {
       MO_REFUSE(call, "mali-metal: a texture copy between formats %llu and %llu of other sizes",
                 (unsigned long long)source->desc.format, (unsigned long long)destination->desc.format);
       return false;
@@ -2968,11 +3060,12 @@ mmd_blit_buffer_to_texture(NmbEncoder *e, NmbBuffer *source, uint64_t offset, ui
    if (!mo_blit_region(call, destination, slice, level, origin, size) ||
        mo_texture_held(destination, call, "a buffer's bytes into"))
       return false;
-   const uint64_t row = size[0] * mo_bytes_per_pixel(destination->desc.format);
-   if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * size[1]) ||
+   uint32_t bw, bh;
+   const uint64_t bb = mo_block(destination->desc.format, &bw, &bh);
+   const uint64_t row = (size[0] + bw - 1) / bw * bb, rows = (size[1] + bh - 1) / bh; /* rows of blocks */
+   if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * rows) ||
        !mo_blit_buffer_range(call, source, offset,
-                             size[1] && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (size[1] - 1) + row
-                                                : 0))
+                             rows && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (rows - 1) + row : 0))
       return false;
    return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_BUFFER_TO_TEXTURE, .sb = source, .dt = destination,
                       .so = offset, .bpr = bytes_per_row, .dl = level, .dx = origin[0], .dy = origin[1],
@@ -2987,11 +3080,12 @@ mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, ui
    const char *call = "blit_texture_to_buffer";
    if (!mo_blit_region(call, source, slice, level, origin, size) || mo_texture_held(source, call, "the bytes of"))
       return false;
-   const uint64_t row = size[0] * mo_bytes_per_pixel(source->desc.format);
-   if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * size[1]) ||
+   uint32_t bw, bh;
+   const uint64_t bb = mo_block(source->desc.format, &bw, &bh);
+   const uint64_t row = (size[0] + bw - 1) / bw * bb, rows = (size[1] + bh - 1) / bh; /* rows of blocks */
+   if (bytes_per_row < row || (size[2] > 1 && bytes_per_image < bytes_per_row * rows) ||
        !mo_blit_buffer_range(call, destination, offset,
-                             size[1] && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (size[1] - 1) + row
-                                                : 0))
+                             rows && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (rows - 1) + row : 0))
       return false;
    return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_TEXTURE_TO_BUFFER, .st = source, .db = destination,
                       .dof = offset, .bpr = bytes_per_row, .sl = level, .sx = origin[0], .sy = origin[1],
@@ -3128,6 +3222,7 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
    const uint8_t *src = NULL;
    uint8_t *dst = NULL;
    uint64_t bpp = 0;
+   uint32_t bw = 1, bh = 1; /* the texture's texel block: 1x1, or a compressed one's (one format on both sides) */
    switch (op->kind) {
    case MMD_BLIT_COPY_BUFFER:
       memmove(mo_buffer_cpu(op->db) + op->dof, mo_buffer_cpu(op->sb) + op->so, op->size);
@@ -3141,9 +3236,9 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
       if (op->st) {
          mo_texture_level(op->st, op->sl, &w, &h, &so, &sp);
          mm_image_level_3d(op->st->image, (unsigned)op->sl, &ld, &szs);
-         src = mo_texture_cpu(op->st) + so + op->sz * szs + op->sy * sp;
-         bpp = mo_bytes_per_pixel(mo_texture_format(op->st));
-         src += op->sx * bpp;
+         bpp = mo_block(mo_texture_format(op->st), &bw, &bh);
+         src = mo_texture_cpu(op->st) + so + op->sz * szs + op->sy / bh * sp;
+         src += op->sx / bw * bpp;
       } else {
          src = mo_buffer_cpu(op->sb) + op->so;
          sp = 0;
@@ -3152,18 +3247,18 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
       if (op->dt) {
          mo_texture_level(op->dt, op->dl, &w, &h, &dof, &dp);
          mm_image_level_3d(op->dt->image, (unsigned)op->dl, &ld, &dzs);
-         dst = mo_texture_cpu(op->dt) + dof + op->dz * dzs + op->dy * dp;
-         bpp = mo_bytes_per_pixel(mo_texture_format(op->dt));
-         dst += op->dx * bpp;
+         bpp = mo_block(mo_texture_format(op->dt), &bw, &bh);
+         dst = mo_texture_cpu(op->dt) + dof + op->dz * dzs + op->dy / bh * dp;
+         dst += op->dx / bw * bpp;
       } else {
          dst = mo_buffer_cpu(op->db) + op->dof;
          dzs = op->bpi;
       }
       /* z slices: a 3D texture's surface stride, a buffer's bytes per image (one slice elsewhere: depth 1) */
       for (uint64_t z = 0; z < (op->d ? op->d : 1); z++)
-         for (uint64_t r = 0; r < op->h; r++)
+         for (uint64_t r = 0; r < (op->h + bh - 1) / bh; r++) /* rows of blocks */
             memmove(dst + z * dzs + r * (op->dt ? dp : op->bpr), src + z * szs + r * (op->st ? sp : op->bpr),
-                    op->w * bpp);
+                    (op->w + bw - 1) / bw * bpp);
       break;
    case MMD_BLIT_MIPMAPS: {
       unsigned channels;

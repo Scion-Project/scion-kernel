@@ -226,6 +226,8 @@ bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, con
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                     const enum pipe_format *rt_formats, struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
+/* mm_pipe_format's formats and the 2D ASTC ones (LDR, sRGB, HDR): what a sampled image takes; never a target */
+enum pipe_format mm_texture_pipe_format(uint64_t mtl_format);
 /* src/encoder.c: a bound texture's driver-table entry (MM_KT_TEXTURES): width, height, depth or layers, levels */
 void mm_texture_size_entry(const struct mm_image *img, uint32_t out[4]);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);

@@ -547,10 +547,10 @@ mm_device_gpu(struct mm_device *dev)
 static enum pipe_format
 mm_image_format(uint64_t mtl_format)
 {
-   enum pipe_format format = mm_pipe_format(mtl_format);
+   enum pipe_format format = mm_texture_pipe_format(mtl_format);
    if (format == PIPE_FORMAT_NONE)
-      mm_set_error("mali-metal: not supported: MTLPixelFormat %llu (M2: uncompressed one-plane colour formats)",
-                   (unsigned long long)mtl_format);
+      mm_set_error("mali-metal: not supported: MTLPixelFormat %llu (M2: uncompressed one-plane colour formats; "
+                   "N11: 2D ASTC)", (unsigned long long)mtl_format);
    return format;
 }
 
@@ -565,14 +565,18 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
                 enum mali_texture_dimension dim, uint32_t width, uint32_t height, uint32_t depth, unsigned levels,
                 uint32_t row_pitch)
 {
+   /* bytes of a texel block: one pixel, or one compressed block (ASTC: 16), whose rows of blocks are a row here */
    const unsigned bpp = util_format_get_blocksize(format);
+   const bool compressed = util_format_is_compressed(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
    const bool three_d = dim == MALI_TEXTURE_DIMENSION_3D;
    const unsigned max_levels = util_logbase2(MAX3(width, height, three_d ? depth : 1)) + 1;
    if (width == 0 || height == 0 || width > 8192 || height > 8192 || levels == 0 || levels > max_levels ||
        (dim == MALI_TEXTURE_DIMENSION_1D && height != 1) || depth == 0 || (!three_d && depth != 1) ||
        (three_d && (row_pitch || width > 2048 || height > 2048 || depth > 2048)) ||
-       (row_pitch && (levels > 1 || row_pitch < width * bpp || row_pitch % row_align != 0 || row_pitch % bpp != 0))) {
+       (compressed && dim != MALI_TEXTURE_DIMENSION_2D) ||
+       (row_pitch && (levels > 1 || row_pitch < util_format_get_nblocksx(format, width) * bpp ||
+                      row_pitch % row_align != 0 || row_pitch % bpp != 0))) {
       mm_set_error("mali-metal: a %ux%ux%u linear image of %u levels, %u bytes a row, is not one the GPU takes", width,
                    height, depth, levels, row_pitch);
       return false;
@@ -599,7 +603,7 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
       }
       return true;
    }
-   const uint64_t surface = (uint64_t)row_pitch * height;
+   const uint64_t surface = (uint64_t)row_pitch * util_format_get_nblocksy(format, height); /* rows of blocks */
    plane->layout.slices[0].offset_B = 0;
    plane->layout.slices[0].size_B = surface;
    plane->layout.slices[0].tiled_or_linear.row_stride_B = row_pitch;
@@ -701,6 +705,7 @@ mm_image_create(struct mm_device *dev, uint64_t mtl_format, enum mali_texture_di
       .swizzle = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W},
       .planes = {{.image = &img->image, .plane_idx = 0}},
       .nr_samples = 1,
+      .astc.hdr = util_format_is_astc_hdr(format), /* as PanVK's image view sets it */
    };
    if (!mm_image_emit(img)) {
       free(img);
@@ -770,8 +775,11 @@ mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first
    if (format == PIPE_FORMAT_NONE)
       return NULL;
    const unsigned levels = of->view.last_level - of->view.first_level + 1;
+   /* a compressed image is viewed as its own format only: a block is not a texel of another's */
    if (first_level > last_level || last_level >= levels ||
-       util_format_get_blocksize(format) != util_format_get_blocksize(of->view.format)) {
+       util_format_get_blocksize(format) != util_format_get_blocksize(of->view.format) ||
+       ((util_format_is_compressed(format) || util_format_is_compressed(of->view.format)) &&
+        format != of->view.format)) {
       mm_set_error("mali-metal: a view of levels %u..%u as %s of an image of %u levels as %s", first_level, last_level,
                    util_format_short_name(format), levels, util_format_short_name(of->view.format));
       return NULL;
@@ -785,6 +793,7 @@ mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first
    img->image.planes[0] = &img->plane;
    img->view.planes[0].image = &img->image;
    img->view.format = format;
+   img->view.astc.hdr = util_format_is_astc_hdr(format);
    img->view.first_level = of->view.first_level + first_level;
    img->view.last_level = of->view.first_level + last_level;
    if (!mm_image_emit(img)) {

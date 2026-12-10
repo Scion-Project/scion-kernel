@@ -180,6 +180,8 @@ void mm_set_call(const char *call);
  * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */
 struct mm_image *mm_image_new(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                               uint64_t gpu_base, uint32_t row_pitch);
+/* A compressed format the images take (N11: the 2D ASTC formats, LDR, sRGB and HDR -- sampled, never a target). */
+bool mm_image_compressed_format(uint64_t mtl_format);
 /* Levels: an image of `levels` in Mesa's linear layout (row_pitch 0; mm_image_size says how much memory), a view of
  * some levels (as a format of the same size, mtl_format 0: the image's), what a level of the view is. */
 uint64_t mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
