@@ -16,7 +16,7 @@ carries it. Nothing in this repository is specific to scion-ci.
 | main runner | the Mac mini | every step of check.yml that works on macOS (all but the Linux-only ones below) | `scion-ci/check` |
 | Linux runner | the VPS | only the steps that need Linux (listed below) | `scion-ci/check-linux` |
 | build: kernel | the Mac mini | the S9 iOS 27 kernel from main (`OS_PROFILE=ios-27 make kernel`, the pinned fork) | `scion-ci/build/kernel-s9-ios27` |
-| build: Metal bundle | the Mac mini | `StarbiteMetal.bundle` with the native driver (build-host, rust, bridge, mk-panvk27, `NATIVE_METAL=1 mk-bundle27.sh`) | `scion-ci/build/metal-bundle` |
+| build: Metal bundle | the Mac mini | `StarbiteMetal.bundle` with the native driver (build-host, rust, bridge, mk-panvk27, `mk-bundle27.sh`, native driver in by default) | `scion-ci/build/metal-bundle` |
 
 The builds run on main's new heads only (not on PR heads, for now). Each keeps only its last good artefact with its
 sha256 on the mini. A build waits (status `pending`, "waiting: an agent's build is running") rather than compete
