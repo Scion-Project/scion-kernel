@@ -16,6 +16,7 @@ main(void)
    mm_test_m3();
    mm_test_compute();
    mm_test_n5();
+   mm_test_n71();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

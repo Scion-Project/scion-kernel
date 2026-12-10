@@ -5973,6 +5973,60 @@ write_constant(struct air_ctx *c, const struct air_type *t, const struct air_val
    }
 }
 
+/* A sampler the shader declares itself (a `__air_sampler_state` global): a resource past the API's samplers, and,
+ * with PL, the global's plan. */
+static bool
+plan_inline_sampler(struct air_ctx *c, const struct air_global *g, const char *name, struct air_global_plan *pl)
+{
+   /* A sampler the shader declares itself. It needs a real index, not a
+    * sentinel: the Adreno's texture instruction holds the sampler in a
+    * four-bit field, and ~0u there asserts in ir3's encoder. The index
+    * goes after the API's samplers, and the runtime creates the sampler
+    * from the state word (docs/air.md section 7.7).
+    */
+   unsigned next = 0;
+   for (unsigned k = 0; k < c->info->num_resources; k++)
+      if (c->info->resources[k].kind == AIR_RESOURCE_SAMPLER)
+         next = MAX2(next, c->info->resources[k].index + 1);
+   if (pl) {
+      pl->class = AIR_PTR_SAMPLER;
+      pl->binding = next;
+   }
+
+   uint64_t word = 0;
+   if (g->init && !air_const_uint(g->init, &word)) {
+      /* newer AIR (macOS 26's CoreAnimation, home_affordance_base) gives the state as an aggregate: its
+       * first integer member is the 64-bit word the older form held alone (a zeroinitializer is all zero) */
+      const struct air_constant *k = air_value_as_constant(g->init);
+      bool found = k != NULL && k->ckind == AIR_CONST_NULL;
+      if (k != NULL && k->ckind == AIR_CONST_DATA && k->num_elems > 0) {
+         word = k->data[0];
+         found = true;
+      }
+      for (unsigned e = 0; !found && k != NULL && k->ckind == AIR_CONST_AGGREGATE && e < k->num_elems; e++)
+         found = air_const_uint(k->elems[e], &word);
+      if (!found) {
+         air_error(c, "interface: an inline sampler whose state is not a constant");
+         return false;
+      }
+   }
+   struct air_shader_info *info = c->info;
+   info->resources = reralloc(c->mem_ctx, info->resources, struct air_resource,
+                              info->num_resources + 1);
+   info->resources[info->num_resources++] = (struct air_resource) {
+      .kind = AIR_RESOURCE_SAMPLER, .index = next, .read = true,
+      .param = ~0u, .name = name,
+      .inline_sampler = true, .sampler_state = word,
+      .sampler = air_decode_sampler_state(word),
+      /* not through add_resource, so the "no group" value has to be
+       * written here: a zeroed field would read as group 0, and a zeroed
+       * argbuf_set as "member 0 of the set at Metal index 0" */
+      .raster_order_group = -1,
+      .argbuf_set = ~0u, .argbuf_id = ~0u,
+   };
+   return true;
+}
+
 static void
 plan_globals(struct air_ctx *c)
 {
@@ -6001,50 +6055,8 @@ plan_globals(struct air_ctx *c)
          pl->class = AIR_PTR_FUNCTION_CONSTANT;
          pl->binding = idx;
       } else if (!strncmp(name, "__air_sampler_state", 19)) {
-         /* A sampler the shader declares itself. It needs a real index, not a
-          * sentinel: the Adreno's texture instruction holds the sampler in a
-          * four-bit field, and ~0u there asserts in ir3's encoder. The index
-          * goes after the API's samplers, and the runtime creates the sampler
-          * from the state word (docs/air.md section 7.7).
-          */
-         unsigned next = 0;
-         for (unsigned k = 0; k < c->info->num_resources; k++)
-            if (c->info->resources[k].kind == AIR_RESOURCE_SAMPLER)
-               next = MAX2(next, c->info->resources[k].index + 1);
-         pl->class = AIR_PTR_SAMPLER;
-         pl->binding = next;
-
-         uint64_t word = 0;
-         if (g->init && !air_const_uint(g->init, &word)) {
-            /* newer AIR (macOS 26's CoreAnimation, home_affordance_base) gives the state as an aggregate: its
-             * first integer member is the 64-bit word the older form held alone (a zeroinitializer is all zero) */
-            const struct air_constant *k = air_value_as_constant(g->init);
-            bool found = k != NULL && k->ckind == AIR_CONST_NULL;
-            if (k != NULL && k->ckind == AIR_CONST_DATA && k->num_elems > 0) {
-               word = k->data[0];
-               found = true;
-            }
-            for (unsigned e = 0; !found && k != NULL && k->ckind == AIR_CONST_AGGREGATE && e < k->num_elems; e++)
-               found = air_const_uint(k->elems[e], &word);
-            if (!found) {
-               air_error(c, "interface: an inline sampler whose state is not a constant");
-               return;
-            }
-         }
-         struct air_shader_info *info = c->info;
-         info->resources = reralloc(c->mem_ctx, info->resources, struct air_resource,
-                                    info->num_resources + 1);
-         info->resources[info->num_resources++] = (struct air_resource) {
-            .kind = AIR_RESOURCE_SAMPLER, .index = next, .read = true,
-            .param = ~0u, .name = name,
-            .inline_sampler = true, .sampler_state = word,
-            .sampler = air_decode_sampler_state(word),
-            /* not through add_resource, so the "no group" value has to be
-             * written here: a zeroed field would read as group 0, and a zeroed
-             * argbuf_set as "member 0 of the set at Metal index 0" */
-            .raster_order_group = -1,
-            .argbuf_set = ~0u, .argbuf_id = ~0u,
-         };
+         if (!plan_inline_sampler(c, g, name, pl))
+            return;
       } else if (g->addrspace == 3) {
          /* a static threadgroup array */
          unsigned align = MAX2(g->align, air_type_abi_align(c->m, g->value_type));
@@ -6512,8 +6524,16 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
     */
    if (!c.error[0] && c.num_argbufs)
       allocate_argbuf_indices(&c);
-   if (!c.error[0] && options && options->interface_only)
+   if (!c.error[0] && options && options->interface_only) {
+      /* a shader's own samplers are module globals, which only the body's plan reads: asked for, they are added
+       * here too, as plan_globals adds them (same order, same indices) */
+      for (unsigned i = 0; options->interface_inline_samplers && i < c.m->num_globals && !c.error[0]; i++) {
+         const char *name = c.m->globals[i]->base.name ? c.m->globals[i]->base.name : "";
+         if (!strncmp(name, "__air_sampler_state", 19))
+            plan_inline_sampler(&c, c.m->globals[i], name, NULL);
+      }
       goto interface_read;
+   }
 
    /* the entry point's parameters, as the body will read them */
    for (unsigned i = 0; i < (wrap ? 0 : c.num_params) && !c.error[0]; i++) {

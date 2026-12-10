@@ -32,16 +32,18 @@
 #include "lib/pan_blend.h"
 #include "lib/pan_shader.h"
 #include "nir_air.h"
+#include "util/half_float.h"
 #include "util/mesa-blake3.h"
 #include "util/ralloc.h"
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 7 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
+#define MM_CACHE_VERSION 8 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
                             * 4: a fragment function's key holds its targets' formats (framebuffer fetch);
                             * 5: noperspective from the linked fragment function; 6: render functions' device
                             * buffers (the trailer's table and buffer words); 7: fragment functions reserve FAU
-                            * words 0-3 (the blend colour) */
+                            * words 0-3 (the blend colour); 8: texture size queries through the driver's table
+                            * (the trailer's texture word) */
 static const char mm_cache_magic[8] = "mmshade1";
 
 struct mm_air_library {
@@ -68,6 +70,60 @@ struct mm_air_function {
    uint8_t fc_hash[32];
 };
 
+/* ---- samplers -------------------------------------------------------------------------------------------- */
+
+/* A `constexpr sampler` is a module global holding a state word (air_decode_sampler_state); the translator gives it
+ * the sampler index past the API's. Its fields into MTLSamplerDescriptor's values, as air_metal.c's
+ * sampler_state_from_air: the word's compare_func is NOT MTLCompareFunction's order (its default, 8, is never). */
+bool
+mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
+                         struct mm_own_sampler states[MM_MAX_TEXTURES])
+{
+   static const uint32_t address[] = {
+      [AIR_SAMPLER_CLAMP_TO_ZERO] = 4,   /* MTLSamplerAddressModeClampToZero */
+      [AIR_SAMPLER_CLAMP_TO_EDGE] = 0,   /* ClampToEdge */
+      [AIR_SAMPLER_REPEAT] = 2,          /* Repeat */
+      [AIR_SAMPLER_MIRRORED_REPEAT] = 3, /* MirrorRepeat */
+      [AIR_SAMPLER_CLAMP_TO_BORDER] = 5, /* ClampToBorderColor */
+   };
+   static const uint32_t compare[] = {0, 1, 3, 4, 6, 2, 5, 7, 0}; /* none, less, ..., always, never */
+   *api = *own = 0;
+   for (unsigned i = 0; fn && i < fn->info.num_resources; i++) {
+      const struct air_resource *r = &fn->info.resources[i];
+      if (r->kind != AIR_RESOURCE_SAMPLER)
+         continue;
+      if (r->index >= MM_MAX_TEXTURES) {
+         mm_set_error("mali-metal: not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
+         return false;
+      }
+      if (!r->inline_sampler) {
+         *api |= 1u << r->index;
+         continue;
+      }
+      const struct air_sampler_state *a = &r->sampler;
+      bool ok = a->mag_filter <= AIR_SAMPLER_LINEAR && a->min_filter <= AIR_SAMPLER_LINEAR &&
+                a->mip_filter <= AIR_SAMPLER_MIP_LINEAR && a->compare_func < ARRAY_SIZE(compare) &&
+                a->border_color <= 2;
+      for (unsigned c = 0; c < 3; c++)
+         ok = ok && a->address[c] < ARRAY_SIZE(address);
+      if (!ok) {
+         mm_set_error("mali-metal: not supported: %s's own sampler %u (filters %u/%u/%u, address %u/%u/%u, compare %u, "
+                      "border %u)", fn->entry, r->index, a->min_filter, a->mag_filter, a->mip_filter, a->address[0],
+                      a->address[1], a->address[2], a->compare_func, a->border_color);
+         return false;
+      }
+      *own |= 1u << r->index;
+      states[r->index] = (struct mm_own_sampler){
+         .min_filter = a->min_filter, .mag_filter = a->mag_filter, .mip_filter = a->mip_filter,
+         .address = {address[a->address[0]], address[a->address[1]], address[a->address[2]]},
+         .compare = compare[a->compare_func], .max_anisotropy = a->max_anisotropy ? a->max_anisotropy : 1,
+         .border_color = a->border_color, .lod_min = _mesa_half_to_float(a->lod_min),
+         .lod_max = _mesa_half_to_float(a->lod_max), .normalized = !a->pixel_coord,
+      };
+   }
+   return true;
+}
+
 static const nir_shader_compiler_options *
 mm_air_nir_options(mesa_shader_stage stage)
 {
@@ -91,7 +147,7 @@ mm_air_library_new(const void *bytes, size_t size, bool bare_air)
       /* One module: its entry point is its name. */
       struct air_shader_info info;
       const char *err = NULL;
-      struct air_to_nir_options opts = {.interface_only = true};
+      struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
       if (!air_to_nir(ctx, copy, size, NULL, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, &err)) {
          mm_set_error("mali-metal: not supported: AIR module: %s", err ? err : "unreadable");
          ralloc_free(ctx);
@@ -161,7 +217,7 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
    f->size = l->size[i];
    f->entry = ralloc_strdup(ctx, l->names[i]);
    const char *err = NULL;
-   struct air_to_nir_options opts = {.interface_only = true};
+   struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
    if (!air_to_nir(ctx, f->bitcode, f->size, f->entry, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &f->info,
                    &err)) {
       mm_set_error("mali-metal: not supported: function %s: %s", f->entry, err ? err : "unreadable");
@@ -459,9 +515,10 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
             }
             if (instr->type == nir_instr_type_tex) {
                nir_tex_instr *tex = nir_instr_as_tex(instr);
+               /* mm_lower_tex_queries lowers them all; one left is a bug, not a feature */
                if (tex->op == nir_texop_txs || tex->op == nir_texop_query_levels ||
                    tex->op == nir_texop_texture_samples)
-                  return "texture size queries (v6 sysvals)";
+                  return "a texture size query left after its lowering to the driver's table";
             }
          }
       }
@@ -548,6 +605,119 @@ lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
+/* MTLPipelineOptionFailOnBinaryArchiveMiss with archives listed (objects.c): this thread's creation may use what the
+ * shader cache holds and nothing else; a function it would have to compile is a miss (a failure, not a refusal),
+ * which the caller answers as Metal does: nil and an error, after which CoreAnimation makes the pipeline again
+ * without the option (N7.1's journal: each miss followed by the plain creation). */
+static _Thread_local bool mm_cache_only, mm_cache_missed;
+
+void
+mm_set_cache_only(bool on)
+{
+   mm_cache_only = on;
+   mm_cache_missed = false;
+}
+
+bool
+mm_cache_only_missed(void)
+{
+   return mm_cache_missed;
+}
+
+static bool
+mm_cache_only_miss(const struct mm_air_function *fn)
+{
+   if (!mm_cache_only)
+      return false;
+   mm_cache_missed = true;
+   mm_set_error("mali-metal: a binary archive miss: function %s is not in the shader cache", fn->entry);
+   return true;
+}
+
+/* Texture size queries (Metal's get_width/get_height/get_depth/get_array_size/get_num_mip_levels/get_num_samples:
+ * NIR's txs, query_levels, texture_samples). Bifrost v6 has no instruction for them: PanVK's v6 path reads the
+ * fields out of the TEXTURE descriptor in memory (panvk_vX_nir_lower_descriptors.c, load_tex_size/load_tex_levels),
+ * Gallium's pushes them as PAN_SYSVAL_TEXTURE_SIZE. Here they are words of the driver's table (MM_KT_TEXTURES), which
+ * the encoder fills for the textures it binds: width, height, depth or layer count, level count. A query at a level
+ * shifts the size as the hardware's would (at least 1). The sample count is 1 (MSAA targets refuse). */
+struct mm_tex_query_lower {
+   int table;          /* the table's uniform buffer, assigned on the first query */
+   uint32_t textures;  /* bit n: texture n queried */
+   bool dynamic_index; /* a texture chosen at run time */
+};
+
+static bool
+lower_tex_query(nir_builder *b, nir_instr *instr, void *data)
+{
+   struct mm_tex_query_lower *st = data;
+   if (instr->type != nir_instr_type_tex)
+      return false;
+   nir_tex_instr *tex = nir_instr_as_tex(instr);
+   if (tex->op != nir_texop_txs && tex->op != nir_texop_query_levels && tex->op != nir_texop_texture_samples)
+      return false;
+   b->cursor = nir_before_instr(&tex->instr);
+   if (tex->op == nir_texop_texture_samples) {
+      nir_def_replace(&tex->def, nir_imm_intN_t(b, 1, tex->def.bit_size));
+      return true;
+   }
+   if (nir_tex_instr_src_index(tex, nir_tex_src_texture_offset) >= 0 ||
+       nir_tex_instr_src_index(tex, nir_tex_src_texture_deref) >= 0 ||
+       nir_tex_instr_src_index(tex, nir_tex_src_texture_handle) >= 0 || tex->texture_index >= MM_MAX_TEXTURES) {
+      st->dynamic_index = true;
+      return false;
+   }
+   st->textures |= BITFIELD_BIT(tex->texture_index);
+   const unsigned offset = MM_KT_TEXTURES + 16 * tex->texture_index;
+   nir_def *e = nir_load_ubo(b, 4, 32, nir_imm_int(b, st->table), nir_imm_int(b, offset), .align_mul = 16,
+                             .align_offset = 0, .range_base = 0, .range = MM_KT_BYTES);
+   nir_def *res;
+   if (tex->op == nir_texop_query_levels) {
+      res = nir_channel(b, e, 3);
+   } else {
+      const unsigned dims = glsl_get_sampler_dim_coordinate_components(tex->sampler_dim);
+      nir_def *lod = nir_steal_tex_src(tex, nir_tex_src_lod);
+      nir_def *c[4];
+      unsigned n = 0;
+      for (unsigned i = 0; i < dims && i < 3; i++) {
+         nir_def *v = nir_channel(b, e, i);
+         if (lod)
+            v = nir_umax(b, nir_ushr(b, v, nir_u2u32(b, lod)), nir_imm_int(b, 1));
+         c[n++] = v;
+      }
+      if (tex->is_array)
+         c[n++] = nir_channel(b, e, 2); /* the layer count: not shifted by the level */
+      res = nir_vec(b, c, MIN2(n, tex->def.num_components));
+      if (res->num_components < tex->def.num_components)
+         res = nir_pad_vector_imm_int(b, res, 0, tex->def.num_components);
+   }
+   if (res->bit_size != tex->def.bit_size)
+      res = nir_u2uN(b, res, tex->def.bit_size);
+   nir_def_replace(&tex->def, res);
+   return true;
+}
+
+/* Runs the lowering above with `*table` the driver table's uniform buffer, or, when there is none yet (-1), the next
+ * one past the shader's; false and the reason in mm_set_error when a query cannot be lowered. */
+static bool
+mm_lower_tex_queries(nir_shader *nir, const char *entry, int *table, uint32_t *textures)
+{
+   struct mm_tex_query_lower q = {.table = *table >= 0 ? *table : (int)nir->info.num_ubos};
+   bool progress = false;
+   NIR_PASS(progress, nir, nir_shader_instructions_pass, lower_tex_query, nir_metadata_control_flow, &q);
+   if (q.dynamic_index) {
+      mm_set_error("mali-metal: not supported: function %s: a texture size query of a texture chosen at run time",
+                   entry);
+      return false;
+   }
+   *textures = q.textures;
+   if (q.textures && *table < 0) {
+      *table = q.table;
+      nir->info.num_ubos = q.table + 1;
+   }
+   (void)progress;
+   return true;
+}
+
 bool
 mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
@@ -611,6 +781,8 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    memset(&layout, 0, sizeof(layout));
 
    if (!mm_cache_load(dev, key, &out->info, &layout, &binary)) {
+      if (mm_cache_only_miss(fn))
+         goto fail;
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
       /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
@@ -685,6 +857,14 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
             kl.table = -1; /* declared, never read (QuartzCore's fixed_frag_lph_cph): no table */
          nir->info.num_ssbos = 0;
       }
+      uint32_t tex_sizes = 0;
+      if (!mm_lower_tex_queries(nir, fn->entry, &kl.table, &tex_sizes))
+         goto fail_ctx;
+      if (tex_sizes && stage == MESA_SHADER_VERTEX) {
+         mm_set_error("mali-metal: not supported: function %s: a texture in a vertex function (its size queried)",
+                      fn->entry);
+         goto fail_ctx;
+      }
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
@@ -737,6 +917,7 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
          util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
       util_dynarray_append(&binary, kl.table);
       util_dynarray_append(&binary, kl.buffers);
+      util_dynarray_append(&binary, tex_sizes);
       util_dynarray_append(&binary, csize);
       util_dynarray_append(&binary, cubo);
       ralloc_free(ctx);
@@ -750,24 +931,27 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
 compiled:
    if (stage == MESA_SHADER_VERTEX && vs_layout_out)
       *vs_layout_out = layout;
-   /* The trailer: the driver's table's uniform buffer (-1: none), the device buffers, the constant data's size and
-    * its uniform buffer (-1: none). */
-   uint32_t csize, buffers;
+   /* The trailer: the driver's table's uniform buffer (-1: none), the device buffers, the textures whose sizes are
+    * queried, the constant data's size and its uniform buffer (-1: none). */
+   uint32_t csize, buffers, tex_sizes;
    int32_t cubo, table;
-   if (binary.size < 16)
+   if (binary.size < 20)
       goto fail;
-   memcpy(&table, (const uint8_t *)binary.data + binary.size - 16, 4);
-   memcpy(&buffers, (const uint8_t *)binary.data + binary.size - 12, 4);
+   memcpy(&table, (const uint8_t *)binary.data + binary.size - 20, 4);
+   memcpy(&buffers, (const uint8_t *)binary.data + binary.size - 16, 4);
+   memcpy(&tex_sizes, (const uint8_t *)binary.data + binary.size - 12, 4);
    memcpy(&csize, (const uint8_t *)binary.data + binary.size - 8, 4);
    memcpy(&cubo, (const uint8_t *)binary.data + binary.size - 4, 4);
-   if (csize > binary.size - 16 || (csize && (cubo < 0 || cubo >= (int32_t)out->info.ubo_count)) ||
-       table < -1 || table >= (int32_t)out->info.ubo_count || (table < 0) != !buffers) {
+   if (csize > binary.size - 20 || (csize && (cubo < 0 || cubo >= (int32_t)out->info.ubo_count)) ||
+       table < -1 || table >= (int32_t)out->info.ubo_count || (table < 0) != !(buffers | tex_sizes) ||
+       (tex_sizes >> MM_MAX_TEXTURES)) {
       mm_set_error("mali-metal: the binary of %s has a broken trailer", fn->entry);
       goto fail;
    }
    out->table_ubo = table;
    out->device_buffers = buffers;
-   const uint32_t code_size = binary.size - 16 - csize;
+   out->texture_sizes = tex_sizes;
+   const uint32_t code_size = binary.size - 20 - csize;
    out->const_ubo = csize ? cubo : -1;
    out->const_size = csize;
    if (csize) {
@@ -796,7 +980,8 @@ fail:
 
 /* ---- kernels (M3) ------------------------------------------------------------------------------------------ */
 
-#define MM_KERNEL_TRAILER 5 /* words: table ubo, device buffers, static bytes, threadgroup argument (0/1), its base */
+#define MM_KERNEL_TRAILER 6 /* words: table ubo, device buffers, static bytes, threadgroup argument (0/1), its base,
+                             * the textures whose sizes are queried */
 
 bool
 mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, struct mm_kernel *out)
@@ -837,6 +1022,8 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
    memset(&layout, 0, sizeof(layout));
 
    if (!mm_cache_load(dev, key, &out->cs.info, &layout, &binary)) {
+      if (mm_cache_only_miss(fn))
+         goto fail;
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
       /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
@@ -876,6 +1063,9 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       }
       nir->info.num_ubos = kl.table + 1;
       nir->info.num_ssbos = 0;
+      uint32_t tex_sizes = 0;
+      if (!mm_lower_tex_queries(nir, fn->entry, &kl.table, &tex_sizes))
+         goto fail_ctx;
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
@@ -896,7 +1086,8 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       if (csize)
          util_dynarray_append_array(&binary, uint8_t, info.constant_data, csize);
       const uint32_t trailer[MM_KERNEL_TRAILER] = {(uint32_t)kl.table, kl.buffers, info.threadgroup_bytes,
-                                                   info.has_threadgroup_arg, info.threadgroup_arg_base};
+                                                   info.has_threadgroup_arg, info.threadgroup_arg_base,
+                                                   tex_sizes};
       util_dynarray_append_array(&binary, uint32_t, trailer, MM_KERNEL_TRAILER);
       util_dynarray_append(&binary, csize);
       util_dynarray_append(&binary, cubo);
@@ -919,13 +1110,14 @@ compiled:;
    uint32_t trailer[MM_KERNEL_TRAILER];
    memcpy(trailer, (const uint8_t *)binary.data + binary.size - tail, sizeof(trailer));
    if (csize > binary.size - tail || (csize && (cubo < 0 || cubo >= (int32_t)out->cs.info.ubo_count)) ||
-       trailer[0] >= out->cs.info.ubo_count || trailer[3] > 1)
+       trailer[0] >= out->cs.info.ubo_count || trailer[3] > 1 || (trailer[5] >> MM_MAX_TEXTURES))
       goto broken;
    out->table_ubo = (int)trailer[0];
    out->device_buffers = trailer[1];
    out->static_wls = trailer[2];
    out->tg_arg = trailer[3];
    out->tg_arg_base = trailer[4];
+   out->texture_sizes = trailer[5];
    const uint32_t code_size = binary.size - tail - csize;
    out->cs.const_ubo = csize ? cubo : -1;
    out->cs.table_ubo = -1; /* the kernel's own (out->table_ubo) is filled at dispatch */

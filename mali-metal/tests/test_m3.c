@@ -610,14 +610,17 @@ test_blits(void)
    mmd_command_buffer_release(cb);
 
    /* 4. refusals by name, and failures that are not refusals */
-   struct NmbTextureDescriptor hd = {.type = 2, .format = 115, .width = 8, .height = 8, .levels = 2, .samples = 1};
+   /* (RGBA16Float and every other filterable format generate since N7.1: test_n71.c; an integer format cannot be
+    * filtered, so Metal cannot mipmap it either) */
+   struct NmbTextureDescriptor hd = {.type = 2, .format = 73 /* RGBA8Uint */, .width = 8, .height = 8, .levels = 2,
+                                     .samples = 1};
    NmbTexture *half = mmd_texture_new(dev, &hd);
    cb = mmd_command_buffer_new(q);
    b = mmd_blit_encoder_new(cb);
    m3_refusal.calls = 0;
    CHECK(half && !mmd_blit_generate_mipmaps(b, half) && m3_refusal.calls == 1 &&
             !strcmp(m3_refusal.call, "blit_generate_mipmaps") && strstr(m3_refusal.reason, "not supported"),
-         "mipmaps of RGBA16Float refuse by name (%s: %s)", m3_refusal.call, m3_refusal.reason);
+         "mipmaps of RGBA8Uint refuse by name (%s: %s)", m3_refusal.call, m3_refusal.reason);
    const uint64_t z1[3] = {0, 0, 1}, big[3] = {17, 1, 1};
    CHECK(!mmd_blit_copy_texture(b, mip, 0, 0, z1, sz, copy, 0, 0, o0) && !strcmp(m3_refusal.call, "blit_copy_texture") &&
             strstr(m3_refusal.reason, "not supported"), "a copy at z 1 refuses by name (%s)", m3_refusal.reason);

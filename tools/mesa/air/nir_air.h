@@ -609,6 +609,11 @@ struct air_to_nir_options {
     * air.simd_ballot), and the layout of a set is in the metadata alone.
     */
    bool interface_only;
+
+   /* With interface_only: also the shader's own samplers (`constexpr sampler`), as the full translation lists them
+    * -- module globals, which an interface read otherwise skips. A driver that makes them with the pipeline needs
+    * them when the body comes from its shader cache (mali-metal). */
+   bool interface_inline_samplers;
 };
 
 /* Translates one AIR module (one function of a .metallib). entry_point may

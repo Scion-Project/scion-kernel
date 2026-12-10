@@ -33,8 +33,8 @@
 #include "mmd_abi.h"
 
 /* test_cache_portable's content keys (below); MM_TEST_PRINT_CACHE_KEYS=1 prints them */
-#define MM_TEST_CACHE_KEY_0 "90a0341f8775a45c1c8e97dcc148e225759da80e2d528c97f1d6abea41574dfa.bin"
-#define MM_TEST_CACHE_KEY_1 "bbc1839da2d463bac4e20ebbfc919943b75928ac07d7fff4fbdfffbdb06f6b8e.bin"
+#define MM_TEST_CACHE_KEY_0 "97887b70224138fd4865c2da8560fae54bc9d17ae1fdddba64658548f07d09ea.bin"
+#define MM_TEST_CACHE_KEY_1 "acef3512cab93b3fff9bef7bc0d5becf1af2c8169f815b508ad3a00671179cee.bin"
 #include "cache_golden.h"
 
 #include "nir_air.h"
@@ -892,7 +892,7 @@ test_cache_portable(void)
    char names[8][80];
    const unsigned n = cache_entries(a, names);
    /* The names are the keys, and the keys are content: these two are what the G72 (gpu_id 0x62210010), this
-    * fixture, MM_CACHE_VERSION 7 and these struct sizes give -- on this host, on the Mac mini and on the phone. A
+    * fixture, MM_CACHE_VERSION 8 and these struct sizes give -- on this host, on the Mac mini and on the phone. A
     * build that puts a path, a pointer, a time or anything of the machine into a key moves them, and the phone's
     * first launch would then find nothing of a cache made at the desk: change them only with MM_CACHE_VERSION. */
    static const char *const golden[2] = {
