@@ -688,6 +688,56 @@ test_g1_encode(struct g1_frame *fr)
 }
 
 /* The app-close frame at the phone's size, five times */
+/* A texture written, then its _sRGB twin (the same planes) read, twice, in one command buffer: the written one's
+ * store is made before the twin's load each time (8 passes, none synced); without (mutation 6) the twin reads the
+ * planes as they were and the store waits for the commit (6 passes) */
+static unsigned
+g1_sibling_frame(struct g1_frame *fr, NmbTexture *a, NmbTexture *twin, NmbTexture *display, bool *ok)
+{
+   NmbCommandBuffer *cb = mmd_command_buffer_new(fr->q);
+   bool synced = true;
+   *ok = cb && g1_encode(fr, cb, a, 2, 1, NULL) && g1_encode(fr, cb, display, 2, 1, twin) &&
+         g1_encode(fr, cb, a, 1, 1, NULL) && g1_encode(fr, cb, display, 1, 1, twin) && g1_run(cb);
+   const unsigned n = cb ? mm_objects_command_buffer_passes(cb, &synced) : 0;
+   *ok = *ok && !synced;
+   mmd_command_buffer_release(cb);
+   return n;
+}
+
+static void
+test_g1_siblings(struct g1_frame *fr)
+{
+   struct g1_surf s;
+   struct g1_layout l;
+   const struct g1_case c = {.format = 554, .w = 207, .h = 426};
+   NmbTexture *a = g1_texture(fr->dev, &c, &s, false, &l);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 555, .width = c.w, .height = c.h, .levels = 1,
+                                     .samples = 1, .usage = 5};
+   NmbTexture *twin = a ? mmd_texture_new_on_buffer(s.buf, &td, l.off0, l.pitch0, true) : NULL;
+   td.format = 80;
+   NmbTexture *display = mmd_texture_new(fr->dev, &td);
+   CHECK(a && twin && display, "the twins: %s", mmd_last_error());
+   if (a && twin && display) {
+      uint64_t l0, s0, c0, l1, s1, c1;
+      bool ok;
+      mm_conv_counts(&l0, &s0, &c0);
+      const unsigned n = g1_sibling_frame(fr, a, twin, display, &ok);
+      mm_conv_counts(&l1, &s1, &c1);
+      CHECK(ok && n == 8 && l1 - l0 == 2 && s1 - s0 == 2 && c1 == c0,
+            "a write then its _sRGB twin read, twice: the store before each twin load (%u passes, %llu loads, %llu "
+            "stores, %llu on the CPU): %s", n, (unsigned long long)(l1 - l0), (unsigned long long)(s1 - s0),
+            (unsigned long long)(c1 - c0), ok ? "" : mmd_last_error());
+      mm_conv_mutation = 6;
+      const unsigned m = g1_sibling_frame(fr, a, twin, display, &ok);
+      mm_conv_mutation = 0;
+      CHECK(m == 6, "mutation 6 (the twins' planes not seen as shared) caught: %u passes", m);
+   }
+   mmd_texture_release(display);
+   mmd_texture_release(twin);
+   mmd_texture_release(a);
+   g1_surf_free(&s);
+}
+
 static void
 test_g1_replay(struct g1_frame *fr)
 {
@@ -741,6 +791,7 @@ mm_test_g1_conv(void)
    test_g1_mutations(&fr);
    mm_cpu_shadows = 0;
    test_g1_encode(&fr);
+   test_g1_siblings(&fr);
    test_g1_replay(&fr);
    mm_cpu_shadows = was;
    g1_close(&fr);

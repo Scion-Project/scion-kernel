@@ -7605,6 +7605,8 @@ mo_conv_cb_entry(NmbCommandBuffer *cb, NmbTexture *t)
 /* Before a pass is added (mmd_encoder_end): its held textures' conversions made passes of the command buffer -- a
  * load before it where it reads a shadow not current, a store owed where it writes one. What is left on the CPU (a
  * texture the GPU cannot take, a pass that could not be made) keeps its use's flags for mo_xr_pass. */
+static void mo_conv_siblings(NmbCommandBuffer *cb, NmbTexture *t);
+
 static void
 mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec)
 {
@@ -7623,6 +7625,8 @@ mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec)
          __atomic_fetch_add(&mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
          continue;
       }
+      if (u->load)
+         mo_conv_siblings(cb, t);
       if (u->load && (!c->current || mm_conv_mutation == 5)) {
          if (!mo_conv_pass(cb, t, &g->load, g->shadow, NULL, g->a, g->b, (uint32_t)t->desc.width,
                            (uint32_t)t->desc.height, g->push)) {
@@ -7649,6 +7653,65 @@ mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec)
    }
 }
 
+/* A held texture's store passes, encoded now: true when made (or when no pass stores its layout: the planes are left
+ * as they are, mo_ycc_store's rule); false leaves the store to the CPU */
+static bool
+mo_conv_store(NmbCommandBuffer *cb, NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   struct mo_conv_tex *g = xr->gc;
+   bool ok = true;
+   for (unsigned s = 0; s < g->nr_store && ok; s++) {
+      const bool mrt = g->store[s].kind == MM_CONV_YCC_STORE_444 || (g->store[s].kind == MM_CONV_XR_STORE &&
+                                                                      g->store[s].alpha);
+      NmbTexture *rt0 = g->store[s].kind == MM_CONV_YCC_STORE_CHROMA ? g->b : g->a;
+      ok = mo_conv_pass(cb, t, &g->store[s], rt0, mrt ? g->b : NULL, g->shadow, NULL, g->store_w[s], g->store_h[s],
+                        g->push);
+   }
+   pthread_mutex_lock(&xr->lock);
+   xr->mirror_valid = false; /* the planes are the GPU's now: a CPU load converts them all again */
+   if (g->nr_store && ok)
+      xr->stats.gpu_stores++;
+   pthread_mutex_unlock(&xr->lock);
+   if (!g->nr_store)
+      return true;
+   __atomic_fetch_add(ok ? &mo_conv_n_stores : &mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
+   return ok;
+}
+
+/* Whether two held textures' planes share bytes (an _sRGB twin, a view over plane 1 of the same surface) */
+static bool
+mo_conv_overlap(const NmbTexture *a, const NmbTexture *b)
+{
+   if (a->xr->buffer != b->xr->buffer || mm_conv_mutation == 6)
+      return false;
+   struct mm_range ra[2], rb[2];
+   const unsigned na = mo_xr_ranges(a->xr, a->desc.height, ra), nb = mo_xr_ranges(b->xr, b->desc.height, rb);
+   for (unsigned i = 0; i < na; i++)
+      for (unsigned j = 0; j < nb; j++)
+         if (ra[i].gpu < rb[j].gpu + rb[j].size && rb[j].gpu < ra[i].gpu + ra[i].size)
+            return true;
+   return false;
+}
+
+/* Before t's load: a store owed by another texture over the same planes is made now, so the load reads it, and every
+ * shadow over those planes is current no more */
+static void
+mo_conv_siblings(NmbCommandBuffer *cb, NmbTexture *t)
+{
+   for (unsigned i = 0; i < cb->nr_conv; i++) {
+      struct mo_conv_cbt *c = &cb->conv[i];
+      if (c->t == t || !c->store || !mo_conv_overlap(c->t, t))
+         continue;
+      if (!mo_conv_store(cb, c->t))
+         continue; /* left to the CPU after the last pass: t reads the planes as they were */
+      c->store = false;
+      for (unsigned k = 0; k < cb->nr_conv; k++)
+         if (k != i && mo_conv_overlap(cb->conv[k].t, c->t))
+            cb->conv[k].current = false;
+   }
+}
+
 /* At the commit: each owed store, passes at the command buffer's end. A store the GPU could not make is the CPU's
  * after the last pass (mo_xr_pass), as before G1. */
 static bool
@@ -7659,28 +7722,9 @@ mo_conv_commit(NmbCommandBuffer *cb)
       if (!c->store)
          continue;
       NmbTexture *t = c->t;
-      struct mo_xr *xr = t->xr;
-      struct mo_conv_tex *g = xr->gc;
-      bool ok = true;
-      for (unsigned s = 0; s < g->nr_store && ok; s++) {
-         const bool mrt = g->store[s].kind == MM_CONV_YCC_STORE_444 || (g->store[s].kind == MM_CONV_XR_STORE &&
-                                                                         g->store[s].alpha);
-         NmbTexture *rt0 = g->store[s].kind == MM_CONV_YCC_STORE_CHROMA ? g->b : g->a;
-         ok = mo_conv_pass(cb, t, &g->store[s], rt0, mrt ? g->b : NULL, g->shadow, NULL, g->store_w[s],
-                           g->store_h[s], g->push);
-      }
-      pthread_mutex_lock(&xr->lock);
-      xr->mirror_valid = false; /* the planes are the GPU's now: a CPU load converts them all again */
-      if (g->nr_store && ok)
-         xr->stats.gpu_stores++;
-      pthread_mutex_unlock(&xr->lock);
-      if (!g->nr_store) /* a layout no pass stores (mo_ycc_store's rule): the planes left as they are */
+      c->store = false;
+      if (mo_conv_store(cb, t))
          continue;
-      if (ok) {
-         __atomic_fetch_add(&mo_conv_n_stores, 1, __ATOMIC_RELAXED);
-         continue;
-      }
-      __atomic_fetch_add(&mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
       if (!cb->nr_passes)
          return false;
       struct mmd_pass *last = &cb->passes[cb->nr_passes - 1];
