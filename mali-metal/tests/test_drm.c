@@ -9,6 +9,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <string.h>
@@ -48,6 +49,8 @@ static struct {
    bool leave_jobs; /* the GPU ran nothing: job headers left as encoded */
    unsigned leave_sub_lo, leave_sub_hi; /* leave jobs unwritten for submissions in [lo, hi) (1-based) */
    unsigned stop_after; /* N10: the GPU finished this many jobs of each chain, then hung (0: no hang) */
+   void (*on_close)(void *ctx);
+   void *on_close_ctx;
 } K;
 
 static unsigned
@@ -213,6 +216,8 @@ drmIoctl(int fd, unsigned long request, void *arg)
 int
 drmCloseBufferHandle(int fd, uint32_t handle)
 {
+   if (K.on_close)
+      K.on_close(K.on_close_ctx);
    struct drm_gem_close c = {.handle = handle};
    return drmIoctl(fd, DRM_IOCTL_GEM_CLOSE, &c);
 }
@@ -1340,6 +1345,64 @@ test_mapping_tag_records(void)
    CHECK(mm_mapping_tag_of(one, 1, (const void *)(base + 0x30000), 0x20000) == 0, "past the region's end gives 0");
 }
 
+struct close_probe {
+   struct mm_gpu *gpu;
+   int done;
+};
+
+static void *
+close_probe_worker(void *arg)
+{
+   struct close_probe *p = arg;
+   struct mm_drm_stats st;
+   mm_drm_gpu_stats(p->gpu, &st);
+   __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
+   return NULL;
+}
+
+static void
+close_probe_hook(void *ctx)
+{
+   struct close_probe *p = ctx;
+   pthread_t th;
+   if (pthread_create(&th, NULL, close_probe_worker, p) != 0)
+      return;
+   struct timespec ts = {.tv_sec = 0, .tv_nsec = 1000000}; /* 1 ms */
+   for (int i = 0; i < 200 && !__atomic_load_n(&p->done, __ATOMIC_ACQUIRE); i++)
+      nanosleep(&ts, NULL);
+   if (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE))
+      pthread_join(th, NULL);
+   else
+      pthread_detach(th);
+}
+
+static void
+test_bo_free_unlocked(void)
+{
+   memset(&K, 0, sizeof(K));
+   K.mem = mm_fake_gpu_new();
+   struct mm_gpu *gpu = mm_drm_gpu_open();
+   CHECK(gpu, "bo_free_unlocked: drm open");
+   if (!gpu) {
+      mm_fake_gpu_destroy(K.mem);
+      K.mem = NULL;
+      return;
+   }
+   struct mm_bo bo = {0};
+   CHECK(gpu->ops->bo_new(gpu->impl, 4096, false, "close-lock-test", &bo), "bo_free_unlocked: bo_new");
+   struct close_probe probe = {.gpu = gpu, .done = 0};
+   K.on_close = close_probe_hook;
+   K.on_close_ctx = &probe;
+   gpu->ops->bo_free(gpu->impl, &bo);
+   K.on_close = NULL;
+   K.on_close_ctx = NULL;
+   CHECK(__atomic_load_n(&probe.done, __ATOMIC_ACQUIRE) == 1,
+         "bo_free releases g->lock before GEM_CLOSE so concurrent drm calls do not block");
+   mm_drm_gpu_close(gpu);
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1354,6 +1417,7 @@ mm_test_drm(void)
    test_import_cache();
    test_sync_reduction();
    test_res_bo_cache();
+   test_bo_free_unlocked();
    test_switches();
    test_log_copy();
 }
