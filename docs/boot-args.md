@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **934 arguments**: 824 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **936 arguments**: 826 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -548,7 +548,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (119)
+## CPU, memory and boot (121)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -613,6 +613,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sgu_slots` | K | `(patch)` | `CONFIG_SGU_SLOTS` |  |
 | `sgu_spin_us` | K | `(patch)` | `CONFIG_SGU_SPIN_US` |  |
 | `sgu_va_soon_ms` | K | `(patch)` | `CONFIG_SGU_VA_SOON_MS` |  |
+| `sgu_wc_attr` | K | `(patch)` | `CONFIG_SGU_WC_ATTR` |  |
+| `sgu_wc_sh` | K | `(patch)` | `CONFIG_SGU_WC_SH` |  |
 | `sleep_cores` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES` |  |
 | `sleep_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES_AFTER` |  |
 | `small_cores` | K | `(patch)` | `CONFIG_SMALL_CORES` |  |

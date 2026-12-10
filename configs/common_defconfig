@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 995 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 997 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (117)
+# CPU, memory and boot (119)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -388,6 +388,12 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SGU_VA_SOON_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_WC_ATTR is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SGU_WC_SH is not set
 
 # sleep_cores_after= seconds (default 10) after the screen went off, the cores of the performance
 # CONFIG_SLEEP_CORES is not set

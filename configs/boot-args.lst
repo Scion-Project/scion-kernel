@@ -613,6 +613,8 @@ sgu_prof	k
 sgu_slots	k
 sgu_spin_us	k
 sgu_va_soon_ms	k
+sgu_wc_attr	k
+sgu_wc_sh	k
 shub	k
 shub_acc_cal	k
 shub_acc_pos	k

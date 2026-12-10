@@ -587,6 +587,8 @@ SGU_PROF	arg	sgu_prof	CPU, memory and boot	k	(patch)
 SGU_SLOTS	arg	sgu_slots	CPU, memory and boot	k	(patch)	
 SGU_SPIN_US	arg	sgu_spin_us	CPU, memory and boot	k	(patch)	
 SGU_VA_SOON_MS	arg	sgu_va_soon_ms	CPU, memory and boot	k	(patch)	
+SGU_WC_ATTR	arg	sgu_wc_attr	CPU, memory and boot	k	(patch)	
+SGU_WC_SH	arg	sgu_wc_sh	CPU, memory and boot	k	(patch)	
 SHUB	arg	shub	Sensors	k	hakios.ssp.c	
 SHUB_ACC_CAL	arg	shub_acc_cal	Sensors	k	hakios.ssp.c	the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
 SHUB_ACC_POS	arg	shub_acc_pos	Sensors	k	hakios.ssp.c	the accelerometer's (and gyroscope's) position in the formation of step 5
