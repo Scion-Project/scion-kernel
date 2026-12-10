@@ -73,3 +73,84 @@ The GPU time of a heavy frame has to fall from 25-30 ms to under 16.7 ms, and tw
   size per flick, the page movement's own rate, the GPU waits by thread.
 - `tools/ios27/perf/frame-observers/` (diagnostics, never in a root): `cawake.m` for backboardd (its CoreAnimation threads' run
   loops), `sbpage.m` for SpringBoard (the page offset, its main run loop, the frame rate requests it makes).
+
+## 6. The distribution, and what did not move it (9 December 2026)
+
+Phone 2 (iOS 27.2.1), scion-kernel main c71c9d15 (BOOT `xnu-boot-L1`) with `sweetspeed=442353663 sweetfb_prof=1 dpu_probe=1` for
+the measurement, the owner's root. Method, the same for every run: boot, 420 s after SpringBoard (past the slow mode and the
+post-boot widget burst), then four phases, each starting the event ring (`sweetfb_trace_go`) from the USB console: **flicks**
+(20 home-screen page flicks 1.2 s apart), **settings** (open Settings, 16 list flicks), **openclose** (Settings opened and
+closed 4 times), **switcher** (open the app switcher, 12 card swipes). Every run that changes the shaders (the `sbpv` knobs,
+another Metal bundle) follows a warm-up boot with the same image (pipelines compiled). Big cores stop the run at 78 C.
+`tools/ios27/perf/frame-dist.py` turns the dumps into the distribution: frame intervals in refreshes from the DECON's frame
+counter, every interval up to 150 ms counted (a slow frame is a drop, not a pause). Frames shown a second = 60 x frames /
+refreshes (M throughout).
+
+### The baseline (two boots, B1 / B2)
+
+| Phase | Frames shown a second | > 16.7 ms | > 33.3 ms | Worst |
+|---|---|---|---|---|
+| Home flicks | 30.2-30.7 | 77-80 % | 11 % | 100 ms |
+| Settings list | 30.8-31.2 | 80 % | 10 % | 86-108 ms |
+| Settings open/close | 20.9-21.2 | 56-58 % | 43-44 % | 122-126 ms |
+| App switcher | 28.6-29.0 | 85-89 % | 12 % | 114-146 ms |
+
+Inside the movement alone (presents <= 50 ms apart) a flick is 32-33 a second: intervals 1 refresh 97, 2 refreshes 304,
+3 refreshes 20. So the flick is the 2-refresh frame almost every time, as sections 1 and 2 say; the misses beyond that (>33.3 ms)
+are 5 %. Heavy swaps take 1.69-1.84 refreshes; present 1.8 ms. While flicking: backboardd 45 % of a core, SpringBoard 33 %;
+big cores 56-61 C. Open/close is the worst phase: 43 % of its frames take 3 refreshes or more (app launch work, not drawing).
+
+### One change at a time, against that baseline (frames shown a second: flicks / settings / openclose / switcher)
+
+| Change | Result | Verdict |
+|---|---|---|
+| `sweetfb_dpp=1` (present on the DPP) | 20.7 / 31.5 / 21.2 / 29.8; flicks 51 % > 33.3 ms, worst 139 ms | worse on flicks |
+| `sweetfb_nowait=1` (do not wait for a frame's chains) | 27.1 / 12.8 / 23.7 / 27 presents in the whole phase; 87-98 frames a 5 s replaced before shown | broken |
+| `sgu_pri=92` (GPU completion thread priority) | 29.8 / 31.3 / 20.7 / 28.8 | no effect |
+| `kern.hakios.gov_frame_big=1794000` | the big cores already run at 1794 MHz minimum = maximum | no-op |
+| `STARBITE_DRM_SEQ=1` | already on as `STARBITE_DRM_FENCES=1` (console: "fences by chain number on") | not a change |
+| xnu PR 77 (fixed-cadence tick locked to the vsync phase) | 29.9 / 30.4 / 22.1 / 29.1; tick period p90 33.3 ms | neutral |
+| PR 452's Metal bundle, knobs off (control R0) | 30.5 / 31.2 / 20.5 / 28.3 | neutral (equals the baseline) |
+| PR 452 `sbpv=256` | 30.3 / 30.2 / 20.6 / 30.3; heavy swaps 1.79 refreshes | no GPU gain |
+| xnu PR 79 (StarbiteMali createBO without the client lock) | 29.6 / 31.2 / 21.2 / 28.3; submit max 55 ms (baseline 62-110) | neutral |
+| xnu PR 80 (`sweetfb_dpp=1` with a mailbox flip, no latch wait) | 30.3 / 31.6 / 21.2 / 29.6; 0 flips waited for | fixes dpp's flicks, lands on the baseline |
+| PR 457 (metal2vulkan's containment and guest isolation off), 3 boots | 29.6-30.7 / 30.9-31.2 / 20.1-21.1 / 26.2-29.1 | neutral |
+| metal2vulkan without the software half-denormal path (not a PR yet), 2 boots | 20.9-21.8 / 34.6-35.2 / 22.0-22.2 / 31.6-31.8; flick motion 39-40 fps but 57 gaps >100 ms | Settings faster, pixel-exact; flicks stall |
+| PR 452 `sbpv=512` (PanVK reports `shaderFloat16`) | **31.4 / 37.8 / 23.2 / 32.9** | **faster, not pixel-exact** |
+| PR 452 `sbpv=768` (both), 2 boots | **32.6-33.7 / 36.5-38.2 / 23.1-23.9 / 32.2-33.8** | **faster, not pixel-exact** |
+
+`shaderFloat16` is the only change that moved the numbers. Inside the movement: flicks 32-33 -> 35-37 a second, the Settings
+list 32 -> 40, the switcher 32 -> 36-37; the share of Settings frames over 16.7 ms 80 % -> 48 %; flick intervals 1:2:3
+refreshes 97:304:20 -> 134:252:16. The Mali's own bilinear filter (`sbpv=256`) did nothing measurable, though PR 452 expected
+most from it: the 8-bit filter emulation is not where the heavy frame's time goes.
+
+**Pixels** (the USB console's `shot`, 1440 x 2960, Settings' root page and Home, against the control R0; on Home the Notes
+and Clock icons are left out, as they change between two boots of the same image): two boots of one image differ by 19-31k
+px of at most 3 levels on Home and 0 px on Settings. `sbpv=256`: within that. `sbpv=512`: Settings 53,481 px differ by up
+to 3 levels, identical in three boots (deterministic); Home ~505k px, up to 8 levels. The G72's fp16 arithmetic does not
+round as metal2vulkan's fp32 + `OpQuantizeToF16` does, so under the project's pixel-exact rule it is not a default. The
+lead: find the operation(s) that differ (rounding mode, FMA, denormals), keep those in fp32, or take 16-bit storage and loads
+without 16-bit arithmetic, and measure again.
+
+### Settings' CPU spin (not a frame-time cause, but heat)
+
+From the moment Settings opens (its root page, not only iPhone Storage) `Preferences` takes 83-103 % of a core and `launchd`
+20-56 %, until Settings leaves the screen. It does not change the Settings list's frame distribution (the spin is there in
+every run above, faster or not), but it takes the big cores from 56-61 C to 66-77 C. The syscall trace
+(`sweettracename=Preferences sweettrace=200000`) shows no failing syscall and no filesystem call: the main run loop wakes
+itself about 50 times a second and makes one synchronous Mach call each time. The message dump (`sweetmsg=1`) names it: an
+XPC lookup of the Mach service `com.apple.spotlightknowledged` (`lookup-handle`), about 58 a second, each answered by
+launchd with an error, and asked again at once. The root on that phone (built 18 November) still had 112 jobs in
+`launchd-disabled.plist`, the speed trim that was withdrawn that day, among them `com.apple.spotlightknowledged.updater`, whose
+`MachServices` provide that name (and `suggestd`, `parsecd`, `spotlight.IndexAgent`, `corespotlightservice`). Today's root
+step (`fullroot/steps.d/edit-launchd.py`, `DAEMON_SET=bp`) moves out only the 18 hardware-less jobs of `daemons-bp.keys`, so
+a root built now has the service and should not spin; an older root needs that step run again.
+
+### What 60 needs
+
+The distribution says it plainly: >33.3 ms frames are 5-12 %, the rest of the misses are the steady 2-refresh frame. Every
+timing knob (where the frame waits, how it is flipped, the tick's phase, thread priorities, locks on the submit path) left
+the numbers where they were; the GPU time of the heavy frame (25-30 ms) is what sets them. Taking the heavy frame under
+16.7 ms needs the fragment passes of section 4 roughly halved; fp16 is the first measured step (heavy frames a refresh
+shorter about a third of the time). Half of the flick's frames are SpringBoard's own 30-a-second animation (section 1) and
+stay at 30 whatever the GPU does.
