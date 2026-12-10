@@ -878,10 +878,28 @@ mm_test_replay(void)
       unsigned encoded = 0, draws = 0;
       double draw_us = 0, end_us = 0;
       char refused[512] = "";
+      struct mm_draw_stats ds0, ds1;
+      mm_objects_draw_stats(dev, &ds0);
       replay_encode_heavy_frame(&ctx, cb, targets, &encoded, &draws, &draw_us, &end_us, refused, sizeof(refused));
       CHECK(mmd_command_buffer_commit(cb), "commit: %s", mmd_last_error());
       CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "the frame completed (status %llu)",
             (unsigned long long)mmd_command_buffer_status(cb));
+      mm_objects_draw_stats(dev, &ds1);
+      if (fr == 3) { /* P5: what the warm frame's encoding wrote to pass memory and read out of buffers */
+         const double nd = ds1.draws > ds0.draws ? (double)(ds1.draws - ds0.draws) : 1;
+         printf("mali-metal: replay encode bytes (warm frame): %llu passes, %llu draws; pass memory %.1f KiB (%.0f B/draw); "
+                "constant copies %llu (%llu B, %llu B out of buffers, %llu unbounded); indices read %llu B\n",
+                (unsigned long long)(ds1.passes - ds0.passes), (unsigned long long)(ds1.draws - ds0.draws),
+                (ds1.pass_bytes - ds0.pass_bytes) / 1024.0, (ds1.pass_bytes - ds0.pass_bytes) / nd,
+                (unsigned long long)(ds1.ubo_copies - ds0.ubo_copies),
+                (unsigned long long)(ds1.ubo_copy_bytes - ds0.ubo_copy_bytes),
+                (unsigned long long)(ds1.buffer_read_bytes - ds0.buffer_read_bytes),
+                (unsigned long long)(ds1.ubo_unbounded - ds0.ubo_unbounded),
+                (unsigned long long)(ds1.index_read_bytes - ds0.index_read_bytes));
+         CHECK(ds1.draws - ds0.draws == draws && !(ds1.ubo_unbounded - ds0.ubo_unbounded),
+               "P5: the replay's draws counted (%llu of %u), no constant copy unbounded",
+               (unsigned long long)(ds1.draws - ds0.draws), draws);
+      }
       struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
       unsigned clean = 0;
       for (unsigned i = subs0; f && i < f->nr_submits; i++) { /* this frame's (the log keeps the last 64) */
