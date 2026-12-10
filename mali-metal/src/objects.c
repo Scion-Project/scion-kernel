@@ -106,6 +106,7 @@ struct NmbDevice {
    pthread_t trim_thread;
    bool trim_started, trim_stop, trimmed;
    unsigned idle_trim_ms;
+   uint64_t idle_keep_pass, idle_keep_res; /* P8: what an idle trim keeps of each cache (newest first) */
    double last_commit;
    uint64_t trims_idle, trims_pressure, trimmed_bytes;
 #if defined(__APPLE__)
@@ -609,40 +610,81 @@ mo_bo_put(NmbDevice *d, struct mm_bo *bo)
       d->gpu->ops->bo_free(d->gpu->impl, bo);
 }
 
+/* P8: the oldest go back until at most `keep` bytes stay (0: all) */
 static uint64_t
-mo_res_cache_trim(NmbDevice *d, unsigned *count)
+mo_res_cache_trim_to(NmbDevice *d, uint64_t keep, unsigned *count)
 {
    struct mo_res_cache *c = &d->res_cache;
    pthread_mutex_lock(&c->lock);
-   struct mm_bo *bos = c->bos;
-   const unsigned n = c->count;
-   const uint64_t bytes = c->bytes;
-   c->bos = NULL;
-   c->count = c->cap = 0;
-   c->bytes = 0;
+   unsigned n = 0;
+   uint64_t bytes = 0;
+   while (n < c->count && c->bytes - bytes > keep)
+      bytes += c->bos[n++].size;
+   struct mm_bo *gone = n ? malloc(n * sizeof(*gone)) : NULL;
+   if (n && !gone) {
+      pthread_mutex_unlock(&c->lock);
+      if (count)
+         *count = 0;
+      return 0;
+   }
+   if (n) {
+      memcpy(gone, c->bos, n * sizeof(*gone));
+      memmove(c->bos, c->bos + n, (c->count - n) * sizeof(*c->bos));
+   }
+   c->count -= n;
+   c->bytes -= bytes;
    c->trims += n;
+   if (!c->count) {
+      free(c->bos);
+      c->bos = NULL;
+      c->cap = 0;
+   }
    pthread_mutex_unlock(&c->lock);
    for (unsigned i = 0; i < n; i++)
-      d->gpu->ops->bo_free(d->gpu->impl, &bos[i]);
-   free(bos);
+      d->gpu->ops->bo_free(d->gpu->impl, &gone[i]);
+   free(gone);
    if (count)
       *count = n;
    return bytes;
 }
 
-uint64_t
-mm_objects_trim(NmbDevice *d, const char *why)
+unsigned mm_idle_keep_mutation;
+
+/* P3/P8: gives back both caches down to a floor each (0, 0: all) */
+static uint64_t
+mo_trim_keep(NmbDevice *d, const char *why, uint64_t keep_pass, uint64_t keep_res)
 {
    unsigned np = 0, nr = 0;
-   const uint64_t bp = mm_device_bo_cache_trim(d->dev, &np);
-   const uint64_t br = mo_res_cache_trim(d, &nr);
+   const uint64_t bp = mm_device_bo_cache_trim_to(d->dev, keep_pass, &np);
+   const uint64_t br = mo_res_cache_trim_to(d, keep_res, &nr);
    pthread_mutex_lock(&d->trim_lock);
    d->trimmed_bytes += bp + br;
    pthread_mutex_unlock(&d->trim_lock);
-   if (np + nr)
-      mm_log("mali-metal: trim (%s): pass cache %u buffers (%.1f MiB), resource cache %u (%.1f MiB) given back", why,
-             np, (double)bp / 1048576.0, nr, (double)br / 1048576.0);
+   if (np + nr) {
+      struct mm_bo_cache_stats pc = {0}, rc = {0};
+      mm_device_bo_cache_stats(d->dev, &pc);
+      mm_objects_res_cache_stats(d, &rc);
+      mm_log("mali-metal: trim (%s): pass cache %u buffers (%.1f MiB), resource cache %u (%.1f MiB) given back; kept "
+             "%u (%.1f MiB) and %u (%.1f MiB)",
+             why, np, (double)bp / 1048576.0, nr, (double)br / 1048576.0, pc.count, (double)pc.bytes / 1048576.0,
+             rc.count, (double)rc.bytes / 1048576.0);
+   }
    return bp + br;
+}
+
+uint64_t
+mm_objects_trim(NmbDevice *d, const char *why)
+{
+   return mo_trim_keep(d, why, 0, 0);
+}
+
+void
+mm_objects_idle_keep(NmbDevice *d, uint64_t pass_bytes, uint64_t resource_bytes)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   d->idle_keep_pass = pass_bytes;
+   d->idle_keep_res = resource_bytes;
+   pthread_mutex_unlock(&d->trim_lock);
 }
 
 void
@@ -678,10 +720,14 @@ mo_trim_thread(void *arg)
       if (ms && !d->trimmed && idle * 1000.0 >= ms) {
          d->trimmed = true;
          d->trims_idle++;
+         /* P8: the working set of the next wake stays (a close after an app sat still made its 100 to 300 pass and
+          * texture buffers again); memory pressure still gives back all */
+         const bool keep = mm_idle_keep_mutation != 1;
+         const uint64_t kp = keep ? d->idle_keep_pass : 0, kr = keep ? d->idle_keep_res : 0;
          pthread_mutex_unlock(&d->trim_lock);
          char why[64];
          snprintf(why, sizeof(why), "no commit for %u ms", ms);
-         mm_objects_trim(d, why);
+         mo_trim_keep(d, why, kp, kr);
          pthread_mutex_lock(&d->trim_lock);
          continue;
       }
@@ -830,6 +876,16 @@ mmd_device_open(const char *loader, const char *cache)
    {
       const char *e = getenv("MM_IDLE_TRIM_MS");
       d->idle_trim_ms = e ? (unsigned)strtoul(e, NULL, 10) : 3000;
+      /* P8: MM_IDLE_KEEP_KIB=pass,resource (default 16384,8192) */
+      d->idle_keep_pass = 16ull << 20;
+      d->idle_keep_res = 8ull << 20;
+      const char *k = getenv("MM_IDLE_KEEP_KIB");
+      if (k) {
+         char *end = NULL;
+         d->idle_keep_pass = (uint64_t)strtoull(k, &end, 10) << 10;
+         if (end && *end == ',')
+            d->idle_keep_res = (uint64_t)strtoull(end + 1, NULL, 10) << 10;
+      }
    }
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
@@ -1050,6 +1106,18 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (unsigned long long)dl, dl / f, (unsigned long long)di, di / f, (unsigned long long)dh,
           (unsigned long long)ds, ds / f, (unsigned long long)dw, dw / f, (unsigned long long)dy, dy / f,
           (double)db / 1024.0 / f);
+   if (dc) {
+      /* P8: what the creates were for */
+      char ck[256];
+      size_t ca = 0;
+      for (unsigned k = 0; k < MM_BO_KINDS && ca < sizeof(ck); k++) {
+         const uint64_t n = cur.creates_kind[k] - prev.creates_kind[k];
+         if (n)
+            ca += (size_t)snprintf(ck + ca, sizeof(ck) - ca, "%s%s %llu", ca ? ", " : "", mm_bo_kind_names[k],
+                                   (unsigned long long)n);
+      }
+      mm_log("mali-metal: creates by kind: %s", ca ? ck : "none");
+   }
    /* P5: what encoding cost, by the bytes it wrote and read (mm_draw_stats) */
    struct mm_draw_stats es, ep;
    mm_device_draw_stats(d->dev, &es);

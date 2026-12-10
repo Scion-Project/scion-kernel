@@ -116,6 +116,7 @@ struct mm_drm_stats {
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
    uint64_t creates, closes, imports, import_hits;
+   uint64_t creates_kind[8]; /* P8: creates by kind (MM_BO_KIND_*) */
    /* P3: the live buffers now, by what they are for (MM_BO_KIND_*): count and bytes */
    uint64_t live_bos[8], live_bytes[8];
 };
@@ -564,6 +565,8 @@ unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_si
 void mm_device_bo_cache_refusals(struct mm_device *, uint64_t *double_owned, uint64_t *double_put);
 /* P3: every cached pass buffer given back to the kernel; the bytes (and *count, when not NULL) */
 uint64_t mm_device_bo_cache_trim(struct mm_device *, unsigned *count);
+/* P8: the oldest go back until at most `keep` bytes stay */
+uint64_t mm_device_bo_cache_trim_to(struct mm_device *, uint64_t keep, unsigned *count);
 /* P3: destroyed images' texture payloads waiting for the next image of their size, and how many were reused */
 void mm_device_payload_stats(struct mm_device *, unsigned *free_count, uint64_t *reuses);
 /* P3 tests: the device's pass cache directly (put a buffer, take one of `size`); with mm_cache_mutation set the
@@ -635,6 +638,10 @@ struct mm_device *mm_objects_mm_device(struct NmbDevice *);
 uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
 /* P3: after `ms` without a commit the caches are given back (0: never; default MM_IDLE_TRIM_MS or 3000) */
 void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
+/* P8: what an idle trim keeps of the pass cache and the resource cache, newest first (default MM_IDLE_KEEP_KIB, or
+ * 16 MiB and 8 MiB); memory pressure gives back all. mm_idle_keep_mutation 1: an idle trim keeps nothing (P3's). */
+void mm_objects_idle_keep(struct NmbDevice *, uint64_t pass_bytes, uint64_t resource_bytes);
+extern unsigned mm_idle_keep_mutation;
 /* P3: trims so far: on idle, on memory pressure, and their bytes */
 void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
 /* P4: why imported memory went through the processors' caches (bytes so far, by reason), and the largest one buffer's

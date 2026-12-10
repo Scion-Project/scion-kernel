@@ -653,25 +653,48 @@ mm_device_bo_cache_refusals(struct mm_device *dev, uint64_t *double_owned, uint6
    pthread_mutex_unlock(&c->lock);
 }
 
+/* P8: gives back the oldest buffers until at most `keep` bytes stay (0: all) */
 uint64_t
-mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+mm_device_bo_cache_trim_to(struct mm_device *dev, uint64_t keep, unsigned *count)
 {
    struct mm_bo_cache *c = &dev->bo_cache;
    pthread_mutex_lock(&c->lock);
-   struct mm_bo *bos = c->bos;
-   const unsigned n = c->n;
-   const uint64_t bytes = c->bytes;
-   c->bos = NULL;
-   c->n = c->cap = 0;
-   c->bytes = 0;
+   unsigned n = 0;
+   uint64_t bytes = 0;
+   while (n < c->n && c->bytes - bytes > keep)
+      bytes += c->bos[n++].size;
+   struct mm_bo *gone = n ? malloc(n * sizeof(*gone)) : NULL;
+   if (n && !gone) {
+      pthread_mutex_unlock(&c->lock);
+      if (count)
+         *count = 0;
+      return 0;
+   }
+   if (n) {
+      memcpy(gone, c->bos, n * sizeof(*gone));
+      memmove(c->bos, c->bos + n, (c->n - n) * sizeof(*c->bos));
+   }
+   c->n -= n;
+   c->bytes -= bytes;
    c->trims += n;
+   if (!c->n) {
+      free(c->bos);
+      c->bos = NULL;
+      c->cap = 0;
+   }
    pthread_mutex_unlock(&c->lock);
    for (unsigned i = 0; i < n; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &bos[i]);
-   free(bos);
+      c->gpu->ops->bo_free(c->gpu->impl, &gone[i]);
+   free(gone);
    if (count)
       *count = n;
    return bytes;
+}
+
+uint64_t
+mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+{
+   return mm_device_bo_cache_trim_to(dev, 0, count);
 }
 
 void
