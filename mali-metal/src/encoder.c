@@ -245,17 +245,17 @@ mm_mapping_tag(const void *cpu, uint64_t size)
          return 0;
       vm_address_t er = r;
       vm_size_t ers = 0;
-      vm_region_extended_info_data_t ext = {0};
-      mach_msg_type_number_t ecnt = VM_REGION_EXTENDED_INFO_COUNT;
+      vm_region_top_info_data_t top = {0};
+      mach_msg_type_number_t ecnt = VM_REGION_TOP_INFO_COUNT;
       mach_port_t eobj = MACH_PORT_NULL;
-      if (vm_region_64(mach_task_self(), &er, &ers, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&ext, &ecnt, &eobj) ==
+      if (vm_region_64(mach_task_self(), &er, &ers, VM_REGION_TOP_INFO, (vm_region_info_t)&top, &ecnt, &eobj) ==
           KERN_SUCCESS) {
          if (eobj != MACH_PORT_NULL)
             mach_port_deallocate(mach_task_self(), eobj);
       }
       const uint64_t rec[5] = {
-         (uint64_t)r, (uint64_t)basic.offset, (uint64_t)basic.protection, (uint64_t)ext.object_id,
-         (uint64_t)ext.user_tag | ((uint64_t)ext.share_mode << 16),
+         (uint64_t)r, (uint64_t)basic.offset, (uint64_t)basic.protection, (uint64_t)top.obj_id,
+         (uint64_t)top.ref_count | ((uint64_t)top.share_mode << 32),
       };
       h = mm_fnv1a(h, rec, sizeof(rec));
       const uintptr_t re = (uintptr_t)r + rs;
