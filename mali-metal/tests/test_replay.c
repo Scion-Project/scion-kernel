@@ -670,7 +670,82 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
             "P8: a floor keeps the newest within it (%llu of %llu bytes, floor %llu)", (unsigned long long)pc1.bytes,
             (unsigned long long)pc0.bytes, (unsigned long long)floor);
    }
-   mm_objects_idle_keep(ctx->dev, 16ull << 20, 8ull << 20);
+   mm_objects_idle_keep(ctx->dev, MM_IDLE_KEEP_PASS_DEFAULT, MM_IDLE_KEEP_RES_DEFAULT);
+}
+
+/* P9: a close after a few seconds' sit made 50 to 80 textures again (P8's idle trim kept 8 MiB of a 31 MiB resource
+ * cache). With the default floors, 24 MiB of textures of one size, made and dropped, are all found again after the
+ * idle trim; the deep trim, later, takes the cache down to its floor. Twin (mm_idle_keep_mutation 2: the idle trim
+ * keeps the deep floors, P8's): most are made again. */
+static void
+replay_textures_24(const struct replay_frame_ctx *ctx)
+{
+   NmbTexture *t[24];
+   const struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = 512, .height = 512, .levels = 1,
+                                           .samples = 1, .usage = 5};
+   for (unsigned i = 0; i < 24; i++)
+      t[i] = mmd_texture_new(ctx->dev, &td);
+   for (unsigned i = 0; i < 24; i++)
+      mmd_texture_release(t[i]);
+}
+
+static void
+test_replay_idle_deep(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      struct mm_bo_cache_stats pc0, rc0, pc1, rc1, pc2, rc2, pc3, rc3, pc4, rc4;
+      uint64_t idle0 = 0, idle1 = 0, idle2 = 0;
+      mm_objects_idle_keep(ctx->dev, MM_IDLE_KEEP_PASS_DEFAULT, MM_IDLE_KEEP_RES_DEFAULT);
+      mm_objects_idle_deep(ctx->dev, 0, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
+      /* a commit: the trims since the last one are done, the next counts from here */
+      struct mm_guard_stats gs;
+      test_replay_inflight(ctx, 4u << 20, 2, 0, twin ? "idle deep twin: frames" : "idle deep: frames", &gs);
+      replay_textures_24(ctx);
+      replay_textures_24(ctx); /* the second finds the first's */
+      replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      if (twin)
+         mm_idle_keep_mutation = 2;
+      mm_objects_idle_trim_ms(ctx->dev, 60);
+      replay_sleep_ns(400ull * 1000000ull);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      mm_idle_keep_mutation = 0;
+      replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
+      replay_textures_24(ctx);
+      replay_cache_stats(ctx->dev, &pc2, &rc2, &idle1);
+      const uint64_t made = rc2.creates - rc1.creates;
+      printf("mali-metal: idle deep%s: resource cache %u (%.1f MiB) -> %u (%.1f MiB) after the idle trim; 24 textures "
+             "of 1 MiB again made %llu\n",
+             twin ? " (twin: P8's floor at the idle trim)" : "", rc0.count, (double)rc0.bytes / 1048576.0, rc1.count,
+             (double)rc1.bytes / 1048576.0, (unsigned long long)made);
+      if (twin) {
+         CHECK(idle1 == idle0 + 1 && rc1.bytes <= MM_IDLE_DEEP_KEEP_RES_DEFAULT && made >= 16,
+               "P9 twin: an 8 MiB floor at the idle trim, the textures made again (%llu of 24)",
+               (unsigned long long)made);
+         continue;
+      }
+      CHECK(idle1 == idle0 + 1 && rc0.bytes >= (24ull << 20) && rc1.bytes == rc0.bytes && made == 0,
+            "P9: the idle trim keeps a close's worth of textures (%.1f of %.1f MiB kept, %llu of 24 made again)",
+            (double)rc1.bytes / 1048576.0, (double)rc0.bytes / 1048576.0, (unsigned long long)made);
+      /* the deep trim, after the longer sit: down to its floor, newest first */
+      const uint64_t deep0 = mm_objects_trims_deep(ctx->dev);
+      mm_objects_idle_deep(ctx->dev, 200, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
+      mm_objects_idle_trim_ms(ctx->dev, 60);
+      replay_sleep_ns(700ull * 1000000ull);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      const uint64_t deep1 = mm_objects_trims_deep(ctx->dev);
+      replay_cache_stats(ctx->dev, &pc3, &rc3, &idle2);
+      replay_textures_24(ctx);
+      replay_cache_stats(ctx->dev, &pc4, &rc4, &idle2);
+      const uint64_t made_deep = rc4.creates - rc3.creates;
+      printf("mali-metal: idle deep: after the deep trim resource cache %u (%.1f MiB), pass cache %.1f MiB; 24 textures "
+             "again made %llu\n",
+             rc3.count, (double)rc3.bytes / 1048576.0, (double)pc3.bytes / 1048576.0, (unsigned long long)made_deep);
+      CHECK(deep1 == deep0 + 1 && rc3.bytes <= MM_IDLE_DEEP_KEEP_RES_DEFAULT && rc3.count > 0 &&
+               pc3.bytes <= MM_IDLE_DEEP_KEEP_PASS_DEFAULT && made_deep >= 16,
+            "P9: the deep trim takes the resource cache to its floor (%.1f MiB, %llu of 24 made again)",
+            (double)rc3.bytes / 1048576.0, (unsigned long long)made_deep);
+   }
+   mm_objects_idle_deep(ctx->dev, MM_IDLE_DEEP_MS_DEFAULT, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
 }
 
 
@@ -1129,6 +1204,7 @@ mm_test_replay(void)
    test_replay_leaks(&ctx);
    test_replay_idle_trim(&ctx);
    test_replay_idle_keep(&ctx);
+   test_replay_idle_deep(&ctx);
    test_replay_write_barriers(&ctx);
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
