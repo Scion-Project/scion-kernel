@@ -28,8 +28,9 @@ with an agent's build on the mini; builds and checks run at low CPU and I/O prio
 2. Wait for the commit statuses **`scion-ci/check`** and **`scion-ci/check-linux`** on your PR's head commit (the
    checks list on the PR, or
    `gh api repos/Scion-Project/scion-kernel/commits/<sha>/status --jq '.statuses[]|select(.context|startswith("scion-ci/"))|.context+" "+.state+" "+.description'`).
-   A run takes about 5 minutes on the mini, 2 on the VPS; the queue is main first, then PRs, most recently updated
-   first, so expect a wait when many PRs move at once.
+   A run takes 15-20 minutes on the mini (it shares the machine with agents' builds, at low priority) and 1-5 on
+   the VPS. The queue is main's newest head first, then PRs, most recently updated first; after each main run one
+   PR goes ahead of the next main head, so PRs are not starved while main moves. Expect a wait when many PRs move.
 3. **Merge only when both are `success` on the PR's current head.** `pending` means queued or running; `failure`
    names the first failing step in its description; `error` means the run was superseded (your head moved) or the
    runner refused to run (low disk) - the description says which.
