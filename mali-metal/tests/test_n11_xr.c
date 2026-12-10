@@ -1664,9 +1664,110 @@ test_ycbcr_changed_rows(void)
    n11_close(&fr);
 }
 
+/* N13: a texture made from recycled memory (PR 529's cache: a released texture's bytes) reads zeroes, as a new kernel
+ * buffer does -- zeroed before its first use that reads any of a level, and not at all when the first use writes the
+ * whole level (a pass that does not load it and stores it whole, a full replace). The fake GPU does not render, so a
+ * level a pass "overwrote" still holds the old bytes: that is the twin, the proof that nothing was zeroed there. */
+static void
+test_recycled_zero(void)
+{
+   struct n11_frame fr;
+   if (!n11_open(&fr)) {
+      CHECK(false, "the frame: %s", mmd_last_error());
+      n11_close(&fr);
+      return;
+   }
+   NmbRenderPipeline *rp = n11_pipeline(&fr, 80);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   struct NmbTextureDescriptor ttd = td;
+   ttd.width = ttd.height = 16;
+   NmbTexture *target = mmd_texture_new(fr.dev, &ttd);
+   static uint8_t px[64 * 64 * 4], got[64 * 64 * 4];
+   const uint64_t whole[6] = {0, 0, 0, 64, 64, 1};
+   uint64_t z0[3], z1[3];
+   unsigned sub = 0;
+   /* a: filled, released, made again: sampled first -> zeroed */
+   memset(px, 0xa5, sizeof(px));
+   NmbTexture *t = mmd_texture_new(fr.dev, &td);
+   CHECK(t && mmd_texture_replace(t, whole, 0, 0, px, 256, 0, sizeof(px)), "a texture filled");
+   mmd_texture_release(t);
+   mm_objects_texture_zero_stats(fr.dev, &z0[0], &z0[1], &z0[2]);
+   t = mmd_texture_new(fr.dev, &td);
+   CHECK(t && n11_pass(&fr, rp, target, 2, 1, t, &sub), "the recycled texture sampled: %s", mmd_last_error());
+   mm_objects_texture_zero_stats(fr.dev, &z1[0], &z1[1], &z1[2]);
+   memset(got, 0x77, sizeof(got));
+   bool zero = t && mmd_texture_get_bytes(t, got, 256, 0, sizeof(got), whole, 0, 0);
+   for (size_t i = 0; i < sizeof(got); i++)
+      zero = zero && got[i] == 0;
+   CHECK(z1[0] - z0[0] == 1 && z1[1] - z0[1] >= sizeof(px) && zero,
+         "recycled memory sampled first is zeroed (%llu textures, %llu bytes; reads zero: %d)",
+         (unsigned long long)(z1[0] - z0[0]), (unsigned long long)(z1[1] - z0[1]), zero);
+   /* b (twin): filled, released, made again; first a pass that clears and stores it whole -> nothing zeroed */
+   memset(px, 0x5a, sizeof(px));
+   CHECK(t && mmd_texture_replace(t, whole, 0, 0, px, 256, 0, sizeof(px)), "filled again");
+   mmd_texture_release(t);
+   mm_objects_texture_zero_stats(fr.dev, &z0[0], &z0[1], &z0[2]);
+   t = mmd_texture_new(fr.dev, &td);
+   CHECK(t && n11_pass(&fr, rp, t, 2 /* clear */, 1, NULL, &sub) && n11_pass(&fr, rp, target, 2, 1, t, &sub),
+         "the recycled texture cleared whole, then sampled: %s", mmd_last_error());
+   mm_objects_texture_zero_stats(fr.dev, &z1[0], &z1[1], &z1[2]);
+   CHECK(t && mmd_texture_get_bytes(t, got, 256, 0, sizeof(got), whole, 0, 0) && got[0] == 0x5a &&
+            z1[0] == z0[0] && z1[2] - z0[2] == 1,
+         "twin: a first pass that stores it whole zeroes nothing (%llu zeroed, %llu overwritten; old byte %02x left for "
+         "the GPU to write)", (unsigned long long)(z1[0] - z0[0]), (unsigned long long)(z1[2] - z0[2]), got[0]);
+   /* c: a partial replace first zeroes the rest */
+   mmd_texture_release(t);
+   t = mmd_texture_new(fr.dev, &td);
+   memset(px, 0x11, 8 * 8 * 4);
+   const uint64_t part[6] = {0, 0, 0, 8, 8, 1};
+   CHECK(t && mmd_texture_replace(t, part, 0, 0, px, 32, 0, 8 * 8 * 4) &&
+            mmd_texture_get_bytes(t, got, 256, 0, sizeof(got), whole, 0, 0) && got[0] == 0x11 && got[8 * 4] == 0 &&
+            got[63 * 256 + 255] == 0,
+         "a partial replace of recycled memory: its texels and zeroes elsewhere (%02x %02x %02x)", got[0], got[32],
+         got[63 * 256 + 255]);
+   mmd_texture_release(t);
+   /* d: three levels, each filled; made again: level 0 stored whole, level 1 sampled -> level 1 alone zeroed */
+   struct NmbTextureDescriptor md = td;
+   md.levels = 3;
+   t = mmd_texture_new(fr.dev, &md);
+   memset(px, 0x33, sizeof(px));
+   for (unsigned l = 0; t && l < 3; l++) {
+      const uint64_t r[6] = {0, 0, 0, 64 >> l, 64 >> l, 1};
+      CHECK(mmd_texture_replace(t, r, l, 0, px, (64 >> l) * 4, 0, sizeof(px)), "level %u filled", l);
+   }
+   mmd_texture_release(t);
+   mm_objects_texture_zero_stats(fr.dev, &z0[0], &z0[1], &z0[2]);
+   t = mmd_texture_new(fr.dev, &md);
+   const uint64_t lv[2] = {1, 1}, sl[2] = {0, 1};
+   NmbTexture *l1 = t ? mmd_texture_new_view(t, 80, 2, lv, sl, false) : NULL;
+   CHECK(t && l1 && n11_pass(&fr, rp, t, 0, 1, NULL, &sub) && n11_pass(&fr, rp, target, 2, 1, l1, &sub),
+         "level 0 stored, level 1 sampled: %s", mmd_last_error());
+   mm_objects_texture_zero_stats(fr.dev, &z1[0], &z1[1], &z1[2]);
+   const uint64_t r1[6] = {0, 0, 0, 32, 32, 1}, r2[6] = {0, 0, 0, 16, 16, 1};
+   bool l1zero = t && mmd_texture_get_bytes(t, got, 128, 0, sizeof(got), r1, 1, 0);
+   for (size_t i = 0; i < 32 * 128; i++)
+      l1zero = l1zero && got[i] == 0;
+   const bool l0old = t && mmd_texture_get_bytes(t, got, 256, 0, sizeof(got), whole, 0, 0) && got[0] == 0x33;
+   CHECK(z1[0] - z0[0] == 1 && z1[1] - z0[1] == 32 * 128 && z1[2] - z0[2] == 1 && l1zero && l0old,
+         "levels: level 1 alone zeroed (%llu bytes), level 0 overwritten by its pass (old bytes kept: %d)",
+         (unsigned long long)(z1[1] - z0[1]), l0old);
+   uint64_t z2[3];
+   bool l2zero = t && mmd_texture_get_bytes(t, got, 64, 0, sizeof(got), r2, 2, 0) && got[0] == 0 && got[16 * 64 - 1] == 0;
+   mm_objects_texture_zero_stats(fr.dev, &z2[0], &z2[1], &z2[2]);
+   CHECK(l2zero && z2[1] - z1[1] == 16 * 64, "level 2 zeroed at its own first read (%llu bytes)",
+         (unsigned long long)(z2[1] - z1[1]));
+   mmd_texture_release(l1);
+   mmd_texture_release(t);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   n11_close(&fr);
+}
+
 void
 mm_test_n13_ycbcr(void)
 {
+   test_recycled_zero();
    test_ycbcr_sample();
    test_ycbcr_rows();
    test_ycbcr_store();

@@ -60,6 +60,9 @@ struct mo_res_cache {
    unsigned count, cap;
    uint64_t bytes, limit;
    uint64_t creates, reuses, trims;
+   /* N13: recycled texture memory zeroed before a first use that reads it (textures, bytes), and textures whose first
+    * use overwrote all of it so that nothing was zeroed */
+   uint64_t zeroed, zeroed_bytes, overwritten;
 };
 
 struct NmbDevice {
@@ -123,6 +126,11 @@ struct NmbTexture {
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
    struct mo_xr *xr;                /* an extended-range texture over a buffer: its packed memory (N11) */
    NmbTexture *keep; /* a two-plane YCbCr texture's view as its _sRGB twin: the texture it views (held until it goes) */
+   /* N13: its memory came from the cache (mo_bo_take) and holds a released texture's bytes, one bit a level (a 2D
+    * texture's levels each; bit 0 the whole memory of any other): a level is zeroed before the first use that reads
+    * any of it (mo_texture_fresh), not at all when the first use writes all of it (mo_texture_written) */
+   uint16_t stale;
+   unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
 };
 
 struct NmbFence {
@@ -443,8 +451,10 @@ mo_bo_class_size(uint64_t min_bytes)
 }
 
 static bool
-mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, struct mm_bo *out)
+mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, struct mm_bo *out, bool *recycled)
 {
+   if (recycled)
+      *recycled = false;
    struct mo_res_cache *c = &d->res_cache;
    const uint64_t aligned = min_bytes ? ((min_bytes + 4095ull) & ~4095ull) : 4096ull;
    const uint64_t cls = mo_bo_class_size(aligned);
@@ -474,6 +484,8 @@ mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, s
    if (best >= 0) {
       if (need_zero && out->cpu)
          memset(out->cpu, 0, min_bytes <= out->size ? min_bytes : out->size);
+      if (recycled)
+         *recycled = !need_zero;
       return true;
    }
    const uint64_t alloc_size = enabled ? cls : aligned;
@@ -618,6 +630,114 @@ mm_objects_res_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
    struct mo_res_cache *c = &d->res_cache;
    pthread_mutex_lock(&c->lock);
    *out = (struct mm_bo_cache_stats){c->creates, c->reuses, c->trims, c->bytes, c->count};
+   pthread_mutex_unlock(&c->lock);
+}
+
+void
+mm_objects_texture_zero_stats(NmbDevice *d, uint64_t *zeroed, uint64_t *zeroed_bytes, uint64_t *overwritten)
+{
+   struct mo_res_cache *c = &d->res_cache;
+   pthread_mutex_lock(&c->lock);
+   *zeroed = c->zeroed;
+   *zeroed_bytes = c->zeroed_bytes;
+   *overwritten = c->overwritten;
+   pthread_mutex_unlock(&c->lock);
+}
+
+/* The texture whose memory a texture (or a view of it) is */
+static NmbTexture *
+mo_texture_owner(const NmbTexture *t)
+{
+   while (t && t->of)
+      t = t->of;
+   return (NmbTexture *)t;
+}
+
+static uint32_t mo_block(uint64_t format, uint32_t *bw, uint32_t *bh);
+static uint64_t mo_texture_format(const NmbTexture *t);
+
+/* Recycled levels [first, first + count) of the texture o whose memory it is zeroed (a 2D texture's levels each, at
+ * their offsets and rows; any other texture's whole memory) */
+
+static void
+mo_texture_zero_levels(NmbTexture *o, unsigned first, unsigned count)
+{
+   uint64_t bytes = 0;
+   if (o->desc.type != 2 || o->desc.levels > 16) {
+      if (!(o->stale & 1))
+         return;
+      o->stale = 0;
+      memset(o->bo.cpu, 0, o->bo.size);
+      bytes = o->bo.size;
+   } else {
+      for (unsigned l = first; l < first + count && l < o->desc.levels; l++) {
+         if (!(o->stale & (1u << l)))
+            continue;
+         o->stale &= (uint16_t)~(1u << l);
+         uint32_t w, h, pitch;
+         uint64_t offset;
+         if (o->desc.levels == 1) {
+            memset(o->bo.cpu, 0, o->bo.size);
+            bytes += o->bo.size;
+            continue;
+         }
+         mm_image_level(o->image, l, &w, &h, &offset, &pitch);
+         uint32_t bw, bh;
+         mo_block(mo_texture_format(o), &bw, &bh);
+         const uint64_t len = (uint64_t)pitch * ((h + bh - 1) / bh);
+         if (offset < o->bo.size) {
+            const uint64_t n = len < o->bo.size - offset ? len : o->bo.size - offset;
+            memset((uint8_t *)o->bo.cpu + offset, 0, n);
+            bytes += n;
+         }
+      }
+   }
+   if (!bytes)
+      return;
+   struct mo_res_cache *c = &o->device->res_cache;
+   pthread_mutex_lock(&c->lock);
+   c->zeroed++;
+   c->zeroed_bytes += bytes;
+   pthread_mutex_unlock(&c->lock);
+}
+
+/* Before a use of levels [first, first + count) of t (a view's own levels) that reads or keeps any of their bytes:
+ * the recycled ones zeroed, as a new kernel buffer is. The memory is free of the GPU (the cache takes a buffer back
+ * only once its last command buffer completed), and every pass of a command buffer runs after its encoding, so the
+ * CPU's zeroes come before any GPU write of it. */
+static void
+mo_texture_fresh(const NmbTexture *t, unsigned first, unsigned count)
+{
+   NmbTexture *o = mo_texture_owner(t);
+   if (!o || !o->stale)
+      return;
+   mo_texture_zero_levels(o, t->first_level + first, count);
+}
+
+static void
+mo_texture_fresh_all(const NmbTexture *t)
+{
+   mo_texture_fresh(t, 0, (unsigned)t->desc.levels);
+}
+
+/* A first use that writes every byte of level l of t (a store of a whole level of a 2D texture, a replace of all of
+ * it): nothing of that level to zero */
+static void
+mo_texture_written(const NmbTexture *t, unsigned l)
+{
+   NmbTexture *o = mo_texture_owner(t);
+   if (!o || !o->stale)
+      return;
+   l += t->first_level;
+   if (o->desc.type != 2 || o->desc.levels > 16 || !(o->stale & (1u << l))) {
+      if (o->desc.type != 2 || o->desc.levels > 16)
+         mo_texture_fresh_all(t);
+      return;
+   }
+   o->stale &= (uint16_t)~(1u << l);
+   struct mo_res_cache *c = &o->device->res_cache;
+   pthread_mutex_lock(&c->lock);
+   c->overwritten++;
    pthread_mutex_unlock(&c->lock);
 }
 
@@ -1222,7 +1342,7 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
       MMD_REFUSE("mali-metal: out of memory");
       return NULL;
    }
-   if (!mo_bo_take(d, length, bytes == NULL, "mmd-buffer", &b->bo)) {
+   if (!mo_bo_take(d, length, bytes == NULL, "mmd-buffer", &b->bo, NULL)) {
       free(b);
       return NULL;
    }
@@ -1447,11 +1567,15 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
       return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
    }
    struct mm_bo bo;
-   if (!mo_bo_take(d, size, false, "mmd-texture", &bo))
+   bool recycled = false;
+   if (!mo_bo_take(d, size, false, "mmd-texture", &bo, &recycled))
       return NULL;
    NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, pitch, &bo);
    if (!t)
       mo_bo_put(d, &bo);
+   else
+      t->stale = !recycled || !bo.cpu ? 0
+                 : desc->type == 2 && desc->levels <= 16 ? (uint16_t)((1u << desc->levels) - 1) : 1;
    return t;
 }
 
@@ -1892,6 +2016,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
       xr->alpha_pitch = alpha_bytes_per_row;
    }
    t->xr = xr;
+   t->stale = 0; /* the shadow is converted in full before a pass reads it */
    t->desc.format = desc->format;
    return t;
 }
@@ -2201,6 +2326,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
    xr->row_bytes = row;
    xr->alpha_row_bytes = crow;
    t->xr = xr;
+   t->stale = 0; /* the shadow is converted in full before a pass reads it */
    t->desc.format = desc->format;
    return t;
 }
@@ -2409,6 +2535,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
    v->on = t->on;
    v->base = t->base;
    v->of = t;
+   v->first_level = t->first_level + (unsigned)first;
    v->refs = 1;
    t->refs++;
    v->desc = t->desc;
@@ -2521,6 +2648,15 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
       MMD_REFUSE("mali-metal: replaceRegion: on a memoryless texture");
       return false;
    }
+   {
+      const NmbTexture *o = mo_texture_owner(t);
+      const uint64_t lw = t->desc.width >> level, lh = t->desc.height >> level;
+      if (o->desc.type == 2 && region[0] == 0 && region[1] == 0 && region[3] >= (lw ? lw : 1) &&
+          region[4] >= (lh ? lh : 1))
+         mo_texture_written(t, (unsigned)level); /* every texel of the level: nothing of it to zero */
+      else
+         mo_texture_fresh(t, (unsigned)level, 1);
+   }
    dst += offset;
    uint32_t bw, bh;
    const uint64_t bb = mo_block(t->desc.format, &bw, &bh), depth = region[5] ? region[5] : 1;
@@ -2562,6 +2698,7 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
       const struct mm_range r = {.gpu = root->on->bo.gpu, .size = root->on->bo.size, .written = true};
       t->device->gpu->ops->sync(t->device->gpu->impl, &r, 1);
    }
+   mo_texture_fresh(t, (unsigned)level, 1);
    const uint8_t *src = mo_texture_cpu(t);
    if (!src) {
       MMD_REFUSE("mali-metal: getBytes: on a memoryless texture");
@@ -4465,6 +4602,20 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
          return NULL;
       }
    }
+   /* recycled memory (N13): a target the pass clears (or does not load) and stores whole is written all over by the
+    * tile writeback, so nothing is zeroed; one it loads, or stores in part, is zeroed first */
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
+      const struct NmbPassAttachment *c = &desc->colors[i];
+      if (!c->texture)
+         continue;
+      const NmbTexture *o = mo_texture_owner(c->texture);
+      const uint64_t lw = c->texture->desc.width >> c->level, lh = c->texture->desc.height >> c->level;
+      if (c->load != 1 && c->store == 1 && o->desc.type == 2 && desc->width >= (lw ? lw : 1) &&
+          desc->height >= (lh ? lh : 1))
+         mo_texture_written(c->texture, (unsigned)c->level);
+      else if (c->load == 1 || c->store == 1)
+         mo_texture_fresh(c->texture, (unsigned)c->level, 1);
+   }
    cb->open = e;
    return e;
 }
@@ -4631,6 +4782,8 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
    if (t && !mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
       return false;
+   if (t)
+      mo_texture_fresh_all(t);
    e->textures[index] = t ? t->image : NULL;
    if (t)
       e->tex_mask |= (uint16_t)(1u << index);
@@ -5197,6 +5350,8 @@ mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, 
                 (unsigned long long)source->desc.format, (unsigned long long)destination->desc.format);
       return false;
    }
+   mo_texture_fresh_all(source);
+   mo_texture_fresh_all(destination);
    return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_COPY_TEXTURE, .st = source, .dt = destination,
                       .sl = source_level, .dl = destination_level, .sx = source_origin[0], .sy = source_origin[1],
                       .dx = destination_origin[0], .dy = destination_origin[1], .w = size[0], .h = size[1],
@@ -5219,6 +5374,7 @@ mmd_blit_buffer_to_texture(NmbEncoder *e, NmbBuffer *source, uint64_t offset, ui
        !mo_blit_buffer_range(call, source, offset,
                              rows && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (rows - 1) + row : 0))
       return false;
+   mo_texture_fresh_all(destination);
    return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_BUFFER_TO_TEXTURE, .sb = source, .dt = destination,
                       .so = offset, .bpr = bytes_per_row, .dl = level, .dx = origin[0], .dy = origin[1],
                       .w = size[0], .h = size[1], .dz = origin[2], .d = size[2], .bpi = bytes_per_image});
@@ -5239,6 +5395,7 @@ mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, ui
        !mo_blit_buffer_range(call, destination, offset,
                              rows && size[2] ? (size[2] - 1) * bytes_per_image + bytes_per_row * (rows - 1) + row : 0))
       return false;
+   mo_texture_fresh_all(source);
    return mo_blit_add(e, call, (struct mmd_blit_op){.kind = MMD_BLIT_TEXTURE_TO_BUFFER, .st = source, .db = destination,
                       .dof = offset, .bpr = bytes_per_row, .sl = level, .sx = origin[0], .sy = origin[1],
                       .w = size[0], .h = size[1], .sz = origin[2], .d = size[2], .bpi = bytes_per_image});
@@ -5287,6 +5444,7 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
                 "%llu (1D and 2D textures)", (unsigned long long)t->desc.type);
       return false;
    }
+   mo_texture_fresh_all(t);
    return mo_blit_add(e, "blit_generate_mipmaps", (struct mmd_blit_op){.kind = MMD_BLIT_MIPMAPS, .dt = t});
 }
 

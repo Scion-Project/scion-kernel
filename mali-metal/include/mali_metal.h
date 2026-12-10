@@ -532,6 +532,9 @@ unsigned mm_objects_texture_xr_ranges(struct NmbTexture *, struct mm_range out[2
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
 void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+/* N13: recycled texture memory zeroed before a first use that reads it (textures, bytes), and textures whose first use
+ * wrote all of it (a whole-target clear or store, a full replace), nothing zeroed */
+void mm_objects_texture_zero_stats(struct NmbDevice *, uint64_t *zeroed, uint64_t *zeroed_bytes, uint64_t *overwritten);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
