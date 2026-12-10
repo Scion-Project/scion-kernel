@@ -86,6 +86,8 @@ jobs:
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"
         run: sh tools/ios27/metal/panvk-spare-slabs-test.sh
+      - name: "PanVK: an allocation the kernel refuses leaves the command buffer in error, never a store through NULL (mesa26-panvk-alloc-fail in PATCHES after every patch editing its files, the draw paths guarded)"
+        run: sh tools/ios27/metal/panvk-alloc-fail-test.sh
       - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
         run: bash tools/ios27/metal2/tests/warm-cache-test.sh
       - name: "mali-metal, the native Metal driver (M0, off by default): a clear and a textured draw encoded as Bifrost job chains for the G72, decoded by Mesa's pandecode, checked and mutated; a frame through the Metal ABI; every nmb_* has its mmd_* (sanitizers; the Mesa half skips, saying so, when the PanVK pin's Mesa cannot be fetched)"
