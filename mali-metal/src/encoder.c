@@ -170,6 +170,47 @@ mm_pass_barrier(void)
 #endif
 }
 
+/*
+ * GPU fault hunt 2 (an experiment, off by default): MM_PASS_CIVAC=1 cleans and invalidates (DC CIVAC) the pass's
+ * descriptor buffers, as far as they were used, at the pass's end; =2 also the device's state and code pools. The
+ * buffers are write-combined, but xnu (no PPL) also maps their pages write-back cacheable in its physical aperture,
+ * and a processor may hold a stale line of one from a prefetch there: maintenance by address reaches that line
+ * through any mapping of the page. Fewer faults with it: the GPU's reads were answered from such lines.
+ */
+static void
+mm_civac_pool(struct mm_pool *pool, bool last_used_only)
+{
+   if (pool->locked)
+      pthread_mutex_lock(&pool->lock);
+   for (unsigned i = 0; i < pool->nr_bos; i++) {
+      const struct mm_bo *bo = &pool->bos[i];
+      const uint64_t n = (i + 1 == pool->nr_bos && last_used_only) ? MIN2(pool->used, bo->size) : bo->size;
+      if (bo->cpu && n)
+         mm_cache_clean_invalidate(bo->cpu, n);
+   }
+   if (pool->locked)
+      pthread_mutex_unlock(&pool->lock);
+}
+
+static void
+mm_pass_civac(struct mm_pass *pass)
+{
+   static int mode = -1;
+   int v = __atomic_load_n(&mode, __ATOMIC_RELAXED);
+   if (v < 0) {
+      const char *e = getenv("MM_PASS_CIVAC");
+      v = e && e[0] ? atoi(e) : 0;
+      __atomic_store_n(&mode, v, __ATOMIC_RELAXED);
+   }
+   if (v <= 0)
+      return;
+   mm_civac_pool(&pass->pool, true);
+   if (v >= 2) {
+      mm_civac_pool(&pass->dev->state, true);
+      mm_civac_pool(&pass->dev->code, true);
+   }
+}
+
 /* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
  * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
  * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
@@ -3018,6 +3059,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    if (pass->compute) { /* dispatches only: their chain, and no fragment job */
       *vtc_jc = pass->vtc_jc.first_job;
       *frag_jc = 0;
+      mm_pass_civac(pass);
       mm_pass_barrier();
       return true;
    }
@@ -3090,6 +3132,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 
    *vtc_jc = pass->vtc_jc.first_job;
    *frag_jc = frag.first_job;
+   mm_pass_civac(pass);
    mm_pass_barrier();
    return true;
 }
