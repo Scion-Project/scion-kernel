@@ -381,7 +381,7 @@ struct NmbCommandBuffer {
    double gpu_start, gpu_end; /* seconds, CLOCK_MONOTONIC: the first submit and the last wait */
    /* P10b: made, committed, scheduled (before its scheduled handlers); the gap since the device's last commit with
     * passes; what the encoding thread's driver calls cost; the time a thread waited for it to be scheduled (cb->lock) */
-   double t_new, t_commit, t_sched, interval, wait;
+   double t_new, t_commit, t_sched, interval, wait, sync_ms;
    struct mo_costs costs;
    uint64_t status; /* MTLCommandBufferStatus */
    char error[160];
@@ -1366,20 +1366,21 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
          ta += (size_t)snprintf(tl + ta, sizeof(tl) - ta, "%s%s %.1f/%.1f/%.1f",
                                 k == 0 ? "" : k == MM_FT_CREATE ? "; its thread's driver calls: " : ", ", mm_ft_names[k],
                                 ft.p50[k], ft.p95[k], ft.max[k]);
-      mm_log("mali-metal: frame timing (ms, p50/p95/max of %u command buffers with passes): %s; commits apart in "
-             "refreshes: under 0.5 %u, 1 %u, 2 %u, 3+ %u",
-             ft.n, tl, ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2], ft.vsyncs[3]);
+      mm_log("mali-metal: frame timing (ms, p50/p95/max of %u command buffers with passes, passes each p50 %u max %u, "
+             "two SUBMITs a pass): %s; commits apart in refreshes: under 0.5 %u, 1 %u, 2 %u, 3+ %u",
+             ft.n, ft.passes_p50, ft.passes_max, tl, ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2], ft.vsyncs[3]);
       char sl[900];
       size_t sa = 0;
       for (unsigned i = 0; i < ft.nslow && sa < sizeof(sl); i++) {
          const struct mm_frame_record *r = &ft.slow[i];
          sa += (size_t)snprintf(sl + sa, sizeof(sl) - sa,
-                                "%s%.1f since the last commit: new to commit %.1f (creates %u in %.1f, imports %u in %.1f, "
-                                "compiles %u in %.1f), queued %.1f, sync and submit %.1f, scheduled to done %.1f, "
-                                "waitUntilScheduled %.1f",
-                                i ? "; " : "", r->ms[MM_FT_INTERVAL], r->ms[MM_FT_ENCODE], r->creates,
+                                "%s%.1f since the last commit: %u passes, new to commit %.1f (creates %u in %.1f, imports %u in "
+                                "%.1f, compiles %u in %.1f), queued %.1f, cache sync %.1f, submits %.1f, scheduled to done "
+                                "%.1f, waitUntilScheduled %.1f",
+                                i ? "; " : "", r->ms[MM_FT_INTERVAL], r->passes, r->ms[MM_FT_ENCODE], r->creates,
                                 r->ms[MM_FT_CREATE], r->imports, r->ms[MM_FT_IMPORT], r->compiles, r->ms[MM_FT_COMPILE],
-                                r->ms[MM_FT_QUEUED], r->ms[MM_FT_SUBMIT], r->ms[MM_FT_GPU], r->ms[MM_FT_WAIT]);
+                                r->ms[MM_FT_QUEUED], r->ms[MM_FT_SYNC], r->ms[MM_FT_SUBMIT], r->ms[MM_FT_GPU],
+                                r->ms[MM_FT_WAIT]);
       }
       if (ft.nslow)
          mm_log("mali-metal: slowest gaps (ms): %s", sl);
@@ -4363,7 +4364,7 @@ mo_tex_clean_note(NmbBuffer *b, uint64_t lo, uint64_t hi, uint64_t now)
 unsigned mm_tex_clean_mutation;
 
 static void
-mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
+mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
 {
    if (!gpu->sync_by_caller || !gpu->ops->sync || first >= end)
       return;
@@ -4499,6 +4500,16 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
    mo_rlist_free(&in);
    mo_rlist_free(&tin);
    mo_rlist_free(&out);
+}
+
+/* P10b: the time a command buffer's submit thread spends cleaning before its submits (cb->sync_ms) */
+static void
+mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
+{
+   const double t0 = after ? 0 : mo_now();
+   mo_sync_segment_run(cb, gpu, first, end, after);
+   if (!after)
+      cb->sync_ms += (mo_now() - t0) * 1e3;
 }
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
@@ -4814,7 +4825,9 @@ mo_frame_record(NmbDevice *d, NmbCommandBuffer *cb)
    struct mm_frame_record r = {0};
    r.ms[MM_FT_ENCODE] = mo_ms_clamp((commit - cb->t_new) * 1e3);
    r.ms[MM_FT_QUEUED] = mo_ms_clamp((start - commit) * 1e3);
-   r.ms[MM_FT_SUBMIT] = mo_ms_clamp((sched - start) * 1e3);
+   r.ms[MM_FT_SYNC] = mo_ms_clamp(cb->sync_ms);
+   r.ms[MM_FT_SUBMIT] = mo_ms_clamp((sched - start) * 1e3 - cb->sync_ms);
+   r.passes = cb->nr_passes < 65535 ? (uint16_t)cb->nr_passes : 65535;
    r.ms[MM_FT_GPU] = mo_ms_clamp((done - sched) * 1e3);
    r.ms[MM_FT_TOTAL] = mo_ms_clamp((done - cb->t_new) * 1e3);
    r.ms[MM_FT_INTERVAL] = mo_ms_clamp(cb->interval * 1e3);
@@ -4873,6 +4886,20 @@ mm_objects_frame_timing(NmbDevice *d, struct mm_frame_timing *out, bool reset)
       out->max[k] = v[n - 1];
    }
    free(v);
+   uint16_t *pc = malloc(n * sizeof(*pc));
+   if (pc) {
+      for (unsigned i = 0; i < n; i++)
+         pc[i] = r[i].passes;
+      for (unsigned i = 1; i < n; i++) /* (insertion sort: a few hundred) */
+         for (unsigned j = i; j > 0 && pc[j - 1] > pc[j]; j--) {
+            const uint16_t t = pc[j];
+            pc[j] = pc[j - 1];
+            pc[j - 1] = t;
+         }
+      out->passes_p50 = pc[n / 2];
+      out->passes_max = pc[n - 1];
+      free(pc);
+   }
    for (unsigned i = 0; i < n; i++) {
       const float iv = r[i].ms[MM_FT_INTERVAL];
       if (iv <= 0)
@@ -4898,7 +4925,8 @@ mm_objects_frame_timing(NmbDevice *d, struct mm_frame_timing *out, bool reset)
 const char *const mm_ft_names[MM_FT_PHASES] = {
    [MM_FT_ENCODE] = "new to commit",
    [MM_FT_QUEUED] = "queued",
-   [MM_FT_SUBMIT] = "sync and submit",
+   [MM_FT_SYNC] = "cache sync",
+   [MM_FT_SUBMIT] = "submits",
    [MM_FT_GPU] = "scheduled to done",
    [MM_FT_TOTAL] = "new to done",
    [MM_FT_INTERVAL] = "since the last commit",

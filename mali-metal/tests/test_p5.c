@@ -1015,7 +1015,7 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
    }
    mm_objects_frame_timing(c->dev, &ft, true);
    printf("mali-metal: P10b frame timing, 6 frames (6 ms encoding, the GPU held 30 ms, 56 ms apart): n %u; new to "
-          "commit p50 %.1f; sync and submit p50 %.1f max %.1f; scheduled to done p50 %.1f; new to done p50 %.1f; since "
+          "commit p50 %.1f; submits p50 %.1f max %.1f; scheduled to done p50 %.1f; new to done p50 %.1f; since "
           "the last commit p50 %.1f; waitUntilScheduled max %.1f; gaps 0/1/2/3+ refreshes %u/%u/%u/%u; slowest %.1f, "
           "%.1f, %.1f\n", ft.n, ft.p50[MM_FT_ENCODE], ft.p50[MM_FT_SUBMIT], ft.max[MM_FT_SUBMIT], ft.p50[MM_FT_GPU],
           ft.p50[MM_FT_TOTAL], ft.p50[MM_FT_INTERVAL], ft.max[MM_FT_WAIT], ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2],
@@ -1024,8 +1024,11 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
    CHECK(ft.p50[MM_FT_ENCODE] >= 5.5f && ft.p50[MM_FT_ENCODE] < ft.p50[MM_FT_TOTAL],
          "P10b: new to commit holds the encoding time (p50 %.1f ms)", ft.p50[MM_FT_ENCODE]);
    CHECK(ft.p50[MM_FT_GPU] >= 25.0f && ft.p50[MM_FT_SUBMIT] < ft.p50[MM_FT_GPU] / 2,
-         "P10b: the held GPU is in scheduled to done (p50 %.1f ms), not sync and submit (p50 %.1f ms)",
+         "P10b: the held GPU is in scheduled to done (p50 %.1f ms), not submits (p50 %.1f ms)",
          ft.p50[MM_FT_GPU], ft.p50[MM_FT_SUBMIT]);
+   CHECK(ft.passes_p50 == 1 && ft.passes_max == 1 && ft.slow[0].passes == 1 && ft.max[MM_FT_SYNC] < ft.p50[MM_FT_GPU],
+         "P10b: one pass each (p50 %u, max %u); the cache sync took %.1f ms at most", ft.passes_p50, ft.passes_max,
+         ft.max[MM_FT_SYNC]);
    CHECK(ft.p50[MM_FT_TOTAL] >= ft.p50[MM_FT_GPU] + 5.0f, "P10b: new to done covers both (p50 %.1f ms)",
          ft.p50[MM_FT_TOTAL]);
    CHECK(ft.vsyncs[3] == 6 && ft.vsyncs[0] + ft.vsyncs[1] + ft.vsyncs[2] == 0 && ft.p50[MM_FT_INTERVAL] >= 50.0f,
@@ -1041,16 +1044,16 @@ p10b_test(const struct p5_ctx *c, NmbBuffer *shared, NmbTexture *tex)
    mm_objects_frame_timing(c->dev, &ft, true);
    CHECK(ft.n == 0, "P10b: a reset starts a new interval (%u)", ft.n);
 
-   /* twin: the scheduled time not taken -- the held GPU lands in sync and submit, which the check above catches */
+   /* twin: the scheduled time not taken -- the held GPU lands in submits, which the check above catches */
    mm_timing_mutation = 1;
    for (unsigned i = 0; i < 3 && ok; i++)
       ok = p10b_frame(c, shared, tex, 0, 30);
    mm_timing_mutation = 0;
    mm_objects_frame_timing(c->dev, &ft, true);
-   printf("mali-metal: P10b twin (scheduled time not taken): sync and submit p50 %.1f, scheduled to done p50 %.1f\n",
+   printf("mali-metal: P10b twin (scheduled time not taken): submits p50 %.1f, scheduled to done p50 %.1f\n",
           ft.p50[MM_FT_SUBMIT], ft.p50[MM_FT_GPU]);
    CHECK(ok && ft.n == 3 && ft.p50[MM_FT_SUBMIT] >= 25.0f && ft.p50[MM_FT_GPU] < 1.0f,
-         "P10b twin: without the scheduled time the GPU's 30 ms read as sync and submit (p50 %.1f)",
+         "P10b twin: without the scheduled time the GPU's 30 ms read as submits (p50 %.1f)",
          ft.p50[MM_FT_SUBMIT]);
 }
 
