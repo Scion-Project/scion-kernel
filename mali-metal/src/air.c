@@ -613,7 +613,10 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    if (!mm_cache_load(dev, key, &out->info, &layout, &binary)) {
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
-      struct air_to_nir_options opts = {0};
+      /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
+       * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
+       * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
+      struct air_to_nir_options opts = {.fold_through_scratch = true};
       struct air_shader_info info;
       nir_shader *nir;
       if (fn->specialized) {
@@ -836,7 +839,10 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
    if (!mm_cache_load(dev, key, &out->cs.info, &layout, &binary)) {
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
-      struct air_to_nir_options opts = {0};
+      /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
+       * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
+       * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
+      struct air_to_nir_options opts = {.fold_through_scratch = true};
       struct air_shader_info info;
       nir_shader *nir;
       if (fn->specialized) {

@@ -62,7 +62,7 @@ LLVM_AS ?= $(firstword $(shell command -v llvm-as llvm-as-19 llvm-as-18 llvm-as-
 LLVM23 = shaders/llvm23/mm_tri_vs.bc shaders/llvm23/mm_tri_fs.bc shaders/llvm23/mm_tint_vs.bc shaders/llvm23/mm_tint_fs.bc
 $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_vs.ll shaders/mm_tint_fs.ll shaders/mm_fc_fs.ll \
                     shaders/mm_mrt_fs.ll shaders/mm_fetch_fs.ll shaders/mm_tg_cs.ll shaders/mm_sample_cs.ll \
-                    shaders/mm_texw_cs.ll shaders/mm_ballot_cs.ll shaders/mm_scratch_cs.ll shaders/mm_sample1d_cs.ll shaders/mm_vid_vs.ll shaders/mm_np_fs.ll shaders/mm_sm_fs.ll shaders/mm_fcfold_fs.ll shaders/mm_devbuf_vs.ll shaders/mm_devbuf_fs.ll shaders/mm_devbuf_unused_fs.ll shaders/embed.py $(LLVM23)
+                    shaders/mm_texw_cs.ll shaders/mm_ballot_cs.ll shaders/mm_scratch_cs.ll shaders/mm_sample1d_cs.ll shaders/mm_vid_vs.ll shaders/mm_np_fs.ll shaders/mm_sm_fs.ll shaders/mm_fcfold_fs.ll shaders/mm_devbuf_vs.ll shaders/mm_devbuf_fs.ll shaders/mm_devbuf_unused_fs.ll shaders/mm_fcscratch_fs.ll shaders/embed.py $(LLVM23)
 	@mkdir -p $(GEN)
 	@[ -n "$(LLVM_AS)" ] || { echo "mali-metal: no llvm-as (LLVM's assembler) for shaders/*.ll: install LLVM or set LLVM_AS="; exit 1; }
 	$(LLVM_AS) shaders/mm_tri_vs.ll -o $(GEN)/mm_tri_vs.bc
@@ -72,14 +72,14 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 	$(LLVM_AS) shaders/mm_fc_fs.ll -o $(GEN)/mm_fc_fs.bc
 	$(LLVM_AS) shaders/mm_mrt_fs.ll -o $(GEN)/mm_mrt_fs.bc
 	$(LLVM_AS) shaders/mm_fetch_fs.ll -o $(GEN)/mm_fetch_fs.bc
-	for k in mm_tg_cs mm_sample_cs mm_texw_cs mm_ballot_cs mm_scratch_cs mm_sample1d_cs mm_vid_vs mm_np_fs mm_sm_fs mm_fcfold_fs mm_devbuf_vs mm_devbuf_fs mm_devbuf_unused_fs; do $(LLVM_AS) shaders/$$k.ll -o $(GEN)/$$k.bc || exit 1; done
+	for k in mm_tg_cs mm_sample_cs mm_texw_cs mm_ballot_cs mm_scratch_cs mm_sample1d_cs mm_vid_vs mm_np_fs mm_sm_fs mm_fcfold_fs mm_devbuf_vs mm_devbuf_fs mm_devbuf_unused_fs mm_fcscratch_fs; do $(LLVM_AS) shaders/$$k.ll -o $(GEN)/$$k.bc || exit 1; done
 	python3 shaders/embed.py $@ mm_tri_vs_bc=$(GEN)/mm_tri_vs.bc mm_tri_fs_bc=$(GEN)/mm_tri_fs.bc \
 		mm_tint_vs_bc=$(GEN)/mm_tint_vs.bc mm_tint_fs_bc=$(GEN)/mm_tint_fs.bc mm_fc_fs_bc=$(GEN)/mm_fc_fs.bc \
 		mm_mrt_fs_bc=$(GEN)/mm_mrt_fs.bc mm_fetch_fs_bc=$(GEN)/mm_fetch_fs.bc \
 		mm_tg_cs_bc=$(GEN)/mm_tg_cs.bc mm_sample_cs_bc=$(GEN)/mm_sample_cs.bc mm_texw_cs_bc=$(GEN)/mm_texw_cs.bc \
 		mm_ballot_cs_bc=$(GEN)/mm_ballot_cs.bc \
 		mm_scratch_cs_bc=$(GEN)/mm_scratch_cs.bc mm_sample1d_cs_bc=$(GEN)/mm_sample1d_cs.bc \
-		mm_vid_vs_bc=$(GEN)/mm_vid_vs.bc mm_np_fs_bc=$(GEN)/mm_np_fs.bc mm_sm_fs_bc=$(GEN)/mm_sm_fs.bc mm_fcfold_fs_bc=$(GEN)/mm_fcfold_fs.bc mm_devbuf_vs_bc=$(GEN)/mm_devbuf_vs.bc mm_devbuf_fs_bc=$(GEN)/mm_devbuf_fs.bc mm_devbuf_unused_fs_bc=$(GEN)/mm_devbuf_unused_fs.bc \
+		mm_vid_vs_bc=$(GEN)/mm_vid_vs.bc mm_np_fs_bc=$(GEN)/mm_np_fs.bc mm_sm_fs_bc=$(GEN)/mm_sm_fs.bc mm_fcfold_fs_bc=$(GEN)/mm_fcfold_fs.bc mm_devbuf_vs_bc=$(GEN)/mm_devbuf_vs.bc mm_devbuf_fs_bc=$(GEN)/mm_devbuf_fs.bc mm_devbuf_unused_fs_bc=$(GEN)/mm_devbuf_unused_fs.bc mm_fcscratch_fs_bc=$(GEN)/mm_fcscratch_fs.bc \
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 

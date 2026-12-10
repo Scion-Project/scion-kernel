@@ -12,7 +12,9 @@
  *   - `device` buffers in render functions (23 of the replay's 35 pipelines, QuartzCore's fixed_vert_lph_spc): the
  *     driver's table, one more uniform buffer, as a kernel's;
  *   - blending into an RGBA16Float attachment (the replay's other 6 pipelines), MIN and a blend colour: blend shaders,
- *     as PanVK's (GENX(pan_blend_create_shader), FAU words 0-3 the blend colour).
+ *     as PanVK's (GENX(pan_blend_create_shader), FAU words 0-3 the blend colour);
+ *   - a function constant branched on through a stack struct (QuartzCore's fixed_frag, 29 of the replay's pipelines and
+ *     about 1.9 s each on this host): the front end's folding sees through the scratch (fold_through_scratch).
  *
  * The GLSL type cache (the crash N5 died of) is test_compute.c's mm_test_scratch, run first.
  */
@@ -24,6 +26,9 @@
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
 
+#include "nir_air.h"
+#include "compiler/nir/nir.h"
+#include "compiler/glsl_types.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_format.h"
 #include "util/format/u_format.h"
@@ -650,6 +655,124 @@ test_n5_calls(void)
    mmd_device_release(dev);
 }
 
+/* What the folding left: if-nodes, instructions, and whether any is a sine (the tinted branch's). */
+struct fcs_census {
+   unsigned ifs, instrs, sines;
+};
+
+static struct fcs_census
+fcs_count(nir_shader *nir)
+{
+   struct fcs_census c = {0};
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(b, impl) {
+         nir_cf_node *parent = b->cf_node.parent;
+         if (parent && parent->type == nir_cf_node_if && nir_if_first_then_block(nir_cf_node_as_if(parent)) == b)
+            c.ifs++;
+         nir_foreach_instr(i, b) {
+            c.instrs++;
+            if (i->type == nir_instr_type_alu && nir_instr_as_alu(i)->op == nir_op_fsin)
+               c.sines++;
+         }
+      }
+   }
+   return c;
+}
+
+static nir_shader *
+fcs_translate(void *ctx, bool tint, bool through_scratch)
+{
+   struct air_function_constant_value v = {.index = 0, .name = "tint", .type = 53 /* MTLDataTypeBool */};
+   v.bytes[0] = tint;
+   struct air_to_nir_options opts = {.fold_through_scratch = through_scratch};
+   struct air_shader_info info;
+   const char *err = NULL;
+   nir_shader *nir = air_to_nir_specialized(ctx, mm_fcscratch_fs_bc, mm_fcscratch_fs_bc_size, "mm_fcscratch_fs", &opts,
+                                            pan_get_nir_shader_compiler_options(6, MESA_SHADER_FRAGMENT, false), &info,
+                                            &v, 1, &err);
+   CHECK(nir, "mm_fcscratch_fs (tint %d, through scratch %d) translates: %s", tint, through_scratch,
+         err ? err : "?");
+   return nir;
+}
+
+static void
+test_fold_through_scratch(void)
+{
+   glsl_type_singleton_init_or_ref(); /* a device holds this; these translations run without one */
+   void *ctx = ralloc_context(NULL);
+   /* the twin first: without the option the flag stays behind its scratch round trip, the branch and the sine kept */
+   nir_shader *opaque = fcs_translate(ctx, false, false);
+   struct fcs_census o = opaque ? fcs_count(opaque) : (struct fcs_census){0};
+   CHECK(opaque && opaque->scratch_size && o.ifs == 1 && o.sines == 1,
+         "without fold_through_scratch: the scratch kept (%u bytes), one branch (%u), its sine (%u)",
+         opaque ? opaque->scratch_size : 0, o.ifs, o.sines);
+   /* tint false: no scratch, no branch, no sine, and what is stored is float4(0.25) */
+   nir_shader *off = fcs_translate(ctx, false, true);
+   struct fcs_census a = off ? fcs_count(off) : (struct fcs_census){0};
+   bool quarter = false;
+   if (off) {
+      nir_foreach_function_impl(impl, off) {
+         nir_foreach_block(b, impl) {
+            nir_foreach_instr(i, b) {
+               if (i->type != nir_instr_type_intrinsic)
+                  continue;
+               nir_intrinsic_instr *in = nir_instr_as_intrinsic(i);
+               if (in->intrinsic != nir_intrinsic_store_deref && in->intrinsic != nir_intrinsic_store_output)
+                  continue;
+               nir_src *val = in->intrinsic == nir_intrinsic_store_deref ? &in->src[1] : &in->src[0];
+               if (!nir_src_is_const(*val) || nir_src_num_components(*val) != 4)
+                  continue;
+               quarter = true;
+               for (unsigned k = 0; k < 4; k++)
+                  quarter &= nir_src_comp_as_float(*val, k) == 0.25;
+            }
+         }
+      }
+   }
+   CHECK(off && !off->scratch_size && a.ifs == 0 && a.sines == 0 && quarter,
+         "tint false through scratch: no scratch (%u), no branch (%u), no sine (%u), float4(0.25) stored (%d)",
+         off ? off->scratch_size : 0, a.ifs, a.sines, quarter);
+   /* tint true: the branch folds the other way, the sine kept and nothing else to choose */
+   nir_shader *on = fcs_translate(ctx, true, true);
+   struct fcs_census b = on ? fcs_count(on) : (struct fcs_census){0};
+   CHECK(on && !on->scratch_size && b.ifs == 0 && b.sines == 1,
+         "tint true through scratch: no scratch (%u), no branch (%u), the sine kept (%u)", on ? on->scratch_size : 0,
+         b.ifs, b.sines);
+   CHECK(a.instrs < o.instrs, "folding through scratch leaves less (%u instructions, %u without)", a.instrs, o.instrs);
+   ralloc_free(ctx);
+   glsl_type_singleton_decref();
+
+   /* and through the driver: mali-metal sets the option, both specializations build */
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   NmbLibrary *vl = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_fcscratch_fs_bc, mm_fcscratch_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tri_vs") : NULL;
+   for (int tint = 0; tint < 2; tint++) {
+      const uint8_t t = tint;
+      const struct NmbConstant k = {.type = 53 /* MTLDataTypeBool */, .name = "tint", .bytes = &t, .length = 1};
+      NmbFunction *fs = fl ? mmd_function_new_specialized(fl, "mm_fcscratch_fs", &k, 1) : NULL;
+      struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+      rpd->vertex = vs;
+      rpd->fragment = fs;
+      rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+      rpd->vertex_inputs = 1;
+      rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 30};
+      rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 30};
+      rpd->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
+      NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+      CHECK(rp, "mm_fcscratch_fs specialized (tint %d) builds through the driver: %s", tint, mmd_last_error());
+      mmd_render_pipeline_release(rp);
+      free(rpd);
+      mmd_function_release(fs);
+   }
+   mmd_function_release(vs);
+   mmd_library_release(fl);
+   mmd_library_release(vl);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n5(void)
 {
@@ -659,4 +782,5 @@ mm_test_n5(void)
    test_device_buffers();
    test_blend_shaders();
    test_n5_calls();
+   test_fold_through_scratch();
 }

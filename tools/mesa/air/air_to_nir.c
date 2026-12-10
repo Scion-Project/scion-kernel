@@ -6662,6 +6662,19 @@ interface_read:
          NIR_PASS(progress, c.nir, nir_opt_dead_cf);
          NIR_PASS(progress, c.nir, nir_opt_if, nir_opt_if_optimize_phi_true_false);
          NIR_PASS(progress, c.nir, nir_opt_shrink_vectors, false);
+         /* Only once the folding stalls: what is left of the scratch is then a fraction of what was translated
+          * (QuartzCore's fixed_frag: 39,000 instructions rather than 79,000), and the pass's own cleanup loop is the
+          * cost. See air_to_nir_options.fold_through_scratch.
+          *
+          * Then the undefined values to zero, which is the same refinement any value of an undef is: the pass
+          * widens a byte store to a read-modify-write of a word nothing wrote, so `store i8 %flag` reads back as
+          * (undef & 0xffffff00 | flag) and the byte is known to every bit while the word is not -- constant folding
+          * stops there. nir_opt_undef would NOT do: it may answer an op with an undef source as undef, which forgets
+          * the known bits and could fold the branch either way. */
+         if (!progress && options->fold_through_scratch && c.nir->scratch_size) {
+            NIR_PASS(progress, c.nir, nir_lower_scratch_to_var);
+            NIR_PASS(progress, c.nir, nir_lower_undef_to_zero, NULL);
+         }
       } while (progress && ++rounds < 16);
       nir_shader_gather_info(c.nir, nir_shader_get_entrypoint(c.nir));
    }
