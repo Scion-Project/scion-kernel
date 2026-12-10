@@ -239,22 +239,27 @@ mm_image_format(uint64_t mtl_format)
    return format;
 }
 
-/* A linear 2D image's props and layout. An explicit row pitch (an IOSurface, a buffer's bytes) is one level, the
- * layout an imported image has (what pan_image_layout_init gives a linear image with wsi_row_pitch_B set); a row pitch
- * of 0 is Mesa's own layout of the levels (pan_image_layout_init, no constraints: each level's rows aligned as the
- * format needs, each level at a 64-byte boundary after the one before), the textures of levels the driver allocates. */
+/* A linear image's props and layout. An explicit row pitch (an IOSurface, a buffer's bytes) is one level of a 1D or
+ * 2D image, the layout an imported image has (what pan_image_layout_init gives a linear image with wsi_row_pitch_B
+ * set); a row pitch of 0 is Mesa's own layout of the levels (pan_image_layout_init, no constraints: each level's rows
+ * aligned as the format needs, each level at a 64-byte boundary after the one before), the textures of levels the
+ * driver allocates. A 3D image (depth z slices) is always Mesa's layout: each level's slices surface_stride_B apart,
+ * as PanVK lays out a linear VK_IMAGE_TYPE_3D image. Metal's 3D limit is 2048 a side. */
 static bool
 mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format,
-                enum mali_texture_dimension dim, uint32_t width, uint32_t height, unsigned levels, uint32_t row_pitch)
+                enum mali_texture_dimension dim, uint32_t width, uint32_t height, uint32_t depth, unsigned levels,
+                uint32_t row_pitch)
 {
    const unsigned bpp = util_format_get_blocksize(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
-   const unsigned max_levels = util_logbase2(MAX2(width, height)) + 1;
+   const bool three_d = dim == MALI_TEXTURE_DIMENSION_3D;
+   const unsigned max_levels = util_logbase2(MAX3(width, height, three_d ? depth : 1)) + 1;
    if (width == 0 || height == 0 || width > 8192 || height > 8192 || levels == 0 || levels > max_levels ||
-       (dim == MALI_TEXTURE_DIMENSION_1D && height != 1) ||
+       (dim == MALI_TEXTURE_DIMENSION_1D && height != 1) || depth == 0 || (!three_d && depth != 1) ||
+       (three_d && (row_pitch || width > 2048 || height > 2048 || depth > 2048)) ||
        (row_pitch && (levels > 1 || row_pitch < width * bpp || row_pitch % row_align != 0 || row_pitch % bpp != 0))) {
-      mm_set_error("mali-metal: a %ux%u linear image of %u levels, %u bytes a row, is not one the GPU takes", width,
-                   height, levels, row_pitch);
+      mm_set_error("mali-metal: a %ux%ux%u linear image of %u levels, %u bytes a row, is not one the GPU takes", width,
+                   height, depth, levels, row_pitch);
       return false;
    }
    *image = (struct pan_image){
@@ -262,7 +267,7 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
          {
             .modifier = DRM_FORMAT_MOD_LINEAR,
             .format = format,
-            .extent_px = {.width = width, .height = height, .depth = 1},
+            .extent_px = {.width = width, .height = height, .depth = depth},
             .nr_samples = 1,
             .dim = dim,
             .nr_slices = levels,
@@ -313,7 +318,19 @@ mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned lev
    struct pan_image image;
    struct pan_image_plane plane;
    if (format == PIPE_FORMAT_NONE ||
-       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, levels, 0))
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, 1, levels, 0))
+      return 0;
+   return plane.layout.data_size_B;
+}
+
+uint64_t
+mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth, unsigned levels)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   struct pan_image image;
+   struct pan_image_plane plane;
+   if (format == PIPE_FORMAT_NONE ||
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, 0))
       return 0;
    return plane.layout.data_size_B;
 }
@@ -332,13 +349,13 @@ mm_image_emit(struct mm_image *img)
    return true;
 }
 
-/* dim: 2D, or 1D (MTLTextureType1D: a row, height 1) as PanVK makes a VK_IMAGE_TYPE_1D image and its 1D view -- a 1D
- * descriptor for the shader's 1D sample (one coordinate), the same linear layout as a 2D image one row high. */
-struct mm_image *
-mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
-                 unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
+/* dim: 2D, 1D (MTLTextureType1D: a row, height 1) as PanVK makes a VK_IMAGE_TYPE_1D image and its 1D view -- a 1D
+ * descriptor for the shader's 1D sample (one coordinate), the same linear layout as a 2D image one row high -- or 3D
+ * (MTLTextureType3D: QuartzCore's colour cubes), its view every z slice, as PanVK's VK_IMAGE_VIEW_TYPE_3D. */
+static struct mm_image *
+mm_image_create(struct mm_device *dev, uint64_t mtl_format, enum mali_texture_dimension dim, uint32_t width,
+                uint32_t height, uint32_t depth, unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
 {
-   const enum mali_texture_dimension dim = one_d ? MALI_TEXTURE_DIMENSION_1D : MALI_TEXTURE_DIMENSION_2D;
    const enum pipe_format format = mm_image_format(mtl_format);
    if (format == PIPE_FORMAT_NONE)
       return NULL;
@@ -351,7 +368,7 @@ mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
-   if (!mm_image_layout(&img->image, &img->plane, format, dim, width, height, levels, row_pitch)) {
+   if (!mm_image_layout(&img->image, &img->plane, format, dim, width, height, depth, levels, row_pitch)) {
       free(img);
       return NULL;
    }
@@ -364,7 +381,8 @@ mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_
       .first_level = 0,
       .last_level = levels - 1,
       .first_layer_or_z_slice = 0,
-      .last_layer_or_z_slice = 0,
+      .last_layer_or_z_slice = dim == MALI_TEXTURE_DIMENSION_3D ? depth - 1 : 0, /* PanVK's 3D view; v6's TEXTURE
+                                                                                   * takes the depth from the image */
       .swizzle = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W},
       .planes = {{.image = &img->image, .plane_idx = 0}},
       .nr_samples = 1,
@@ -374,6 +392,37 @@ mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_
       return NULL;
    }
    return img;
+}
+
+struct mm_image *
+mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
+                 unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
+{
+   return mm_image_create(dev, mtl_format, one_d ? MALI_TEXTURE_DIMENSION_1D : MALI_TEXTURE_DIMENSION_2D, width,
+                          height, 1, levels, gpu_base, row_pitch);
+}
+
+struct mm_image *
+mm_image_new_3d(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth,
+                unsigned levels, uint64_t gpu_base)
+{
+   return mm_image_create(dev, mtl_format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, gpu_base, 0);
+}
+
+bool
+mm_image_is_3d(const struct mm_image *img)
+{
+   return img->view.dim == MALI_TEXTURE_DIMENSION_3D;
+}
+
+/* A 3D image's level: its z slices and how far apart they are (1 and 0 for a 1D or 2D image) */
+void
+mm_image_level_3d(const struct mm_image *img, unsigned level, uint32_t *depth, uint64_t *z_stride)
+{
+   const unsigned l = img->view.first_level + level;
+   const bool three_d = img->image.props.dim == MALI_TEXTURE_DIMENSION_3D;
+   *depth = three_d ? u_minify(img->image.props.extent_px.depth, l) : 1;
+   *z_stride = three_d ? img->plane.layout.slices[l].tiled_or_linear.surface_stride_B : 0;
 }
 
 struct mm_image *

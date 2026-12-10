@@ -166,6 +166,13 @@ struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, ui
 struct mm_image *mm_image_new_dim(struct mm_device *, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
                                   unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
 bool mm_image_is_1d(const struct mm_image *);
+/* A 3D image (MTLTextureType3D) of `levels` in Mesa's linear layout (mm_image_size_3d says how much memory); its view
+ * covers every z slice. mm_image_level_3d: a level's z slices and their stride (1 and 0 for a 1D or 2D image). */
+struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                 uint32_t depth, unsigned levels, uint64_t gpu_base);
+uint64_t mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth, unsigned levels);
+bool mm_image_is_3d(const struct mm_image *);
+void mm_image_level_3d(const struct mm_image *, unsigned level, uint32_t *depth, uint64_t *z_stride);
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
