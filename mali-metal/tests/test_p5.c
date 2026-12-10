@@ -157,10 +157,29 @@ p5_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    return p5w.real->wait(p5w.real_impl, seqno, timeout_ns);
 }
 
+/* P6: what the driver asks to clean or invalidate, a frame's worth (ops->sync; NULL ranges: everything) */
+enum { P6_MAX_RANGES = 4096 };
+static struct {
+   uint64_t bytes;
+   unsigned calls, n;
+   bool all, overflow;
+   struct mm_range r[P6_MAX_RANGES];
+} p6s;
+
 static void
 p5_sync(void *impl, const struct mm_range *ranges, unsigned n)
 {
    (void)impl;
+   p6s.calls++;
+   if (!ranges)
+      p6s.all = true;
+   for (unsigned i = 0; ranges && i < n; i++) {
+      p6s.bytes += ranges[i].size;
+      if (p6s.n < P6_MAX_RANGES)
+         p6s.r[p6s.n++] = ranges[i];
+      else
+         p6s.overflow = true;
+   }
    if (p5w.real->sync)
       p5w.real->sync(p5w.real_impl, ranges, n);
 }
@@ -384,6 +403,152 @@ p5_report(const char *what, const struct p5_frame *fr, bool watched)
    printf("\n");
 }
 
+
+/* ---- P6: what a frame syncs ------------------------------------------------------------------------------------ */
+
+/* P4's "sync why" (phone 2, 10 Dec): the Home Screen's frames, idle or in a flick, clean 4.7-7.3 MiB of plain
+ * buffers before every submit, all but a few KiB of it one 4379 KiB no-copy buffer -- Core Animation's shared
+ * vertex, index and uniform memory -- because each draw named the rest of every binding (from its offset to the
+ * buffer's end) and the ranges merged into the whole buffer. A frame of that shape here: one 4480 KiB no-copy
+ * buffer holding the indices, a vertex ring and a uniform ring; 64 quads, each with its 64 bytes of vertices, a
+ * vertex and a fragment uniform block -- half of them on 16 bytes (read in place by the GPU), half off (copied by
+ * the CPU, not read by the GPU). The bytes handed to ops->sync must cover every byte the GPU reads (checked range by
+ * range) and be few; the twin (mm_sync_mutation) syncs every binding's rest again and must break the ceiling. */
+enum { P6_BUFFER = 4480 * 1024, P6_VERTS = 64 * 1024, P6_UNIFORMS = 1024 * 1024 };
+
+struct p6_frame {
+   uint64_t bytes;   /* handed to ops->sync */
+   unsigned ranges, calls;
+   bool all, covered;
+   uint64_t missed;  /* the first GPU read not covered, buffer offset + 1 */
+};
+
+static bool
+p6_covered(uint64_t lo, uint64_t hi)
+{
+   /* every byte of [lo, hi) in some range of the frame's (ranges may abut: walk forward) */
+   uint64_t at = lo;
+   bool moved = true;
+   while (at < hi && moved) {
+      moved = false;
+      for (unsigned i = 0; i < p6s.n; i++) {
+         if (p6s.r[i].gpu <= at && at < p6s.r[i].gpu + p6s.r[i].size) {
+            at = p6s.r[i].gpu + p6s.r[i].size;
+            moved = true;
+         }
+      }
+   }
+   return at >= hi;
+}
+
+static void
+p6_sync_frame(const struct p5_ctx *c, NmbBuffer *shared, struct p6_frame *out)
+{
+   memset(out, 0, sizeof(*out));
+   memset(&p6s, 0, sizeof(p6s));
+   const uint64_t base = mmd_buffer_gpu_address(shared);
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor rp = {.width = 256, .height = 256};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &rp) : NULL;
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && mmd_render_set_viewport(e, vp);
+   for (unsigned i = 0; ok && i < P5_DRAWS; i++) {
+      const uint64_t vo = P6_VERTS + 64ull * i;
+      const uint64_t block = (i & 1) ? P6_UNIFORMS + 1164 + 56ull * i : P6_UNIFORMS + 8192 + 64ull * i;
+      const uint64_t fblock = (i & 1) ? block + 8 : block + 16;
+      ok = mmd_render_set_pipeline(e, c->rp) && mmd_encoder_set_buffer(e, 1, shared, vo, 0) &&
+           mmd_encoder_set_buffer(e, 1, shared, block, 1) && mmd_encoder_set_buffer(e, 2, shared, fblock, 0) &&
+           mmd_encoder_set_texture(e, 2, c->tex, 0) && mmd_encoder_set_sampler(e, 2, c->sampler, 0) &&
+           mmd_render_draw_indexed(e, 3, 6, 0, shared, 0, 1, 0, 0);
+   }
+   CHECK(ok, "P6: the frame's draws: %s", mmd_last_error());
+   ok = ok && mmd_encoder_end(e);
+   e = NULL;
+   ok = ok && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P6: the frame ran: %s", mmd_last_error());
+   out->bytes = p6s.bytes;
+   out->ranges = p6s.n;
+   out->calls = p6s.calls;
+   out->all = p6s.all || p6s.overflow;
+   /* what the GPU reads of the shared buffer: the indices, each quad's vertices, the in-place uniform blocks */
+   bool cov = p6_covered(base, base + 12);
+   if (!cov)
+      out->missed = 1;
+   for (unsigned i = 0; i < P5_DRAWS; i++) {
+      const uint64_t vo = P6_VERTS + 64ull * i;
+      bool v = p6_covered(base + vo, base + vo + 64);
+      bool u = true;
+      if (!(i & 1)) {
+         const uint64_t block = P6_UNIFORMS + 8192 + 64ull * i;
+         u = p6_covered(base + block, base + block + 8) && p6_covered(base + block + 16, base + block + 32);
+      }
+      if ((!v || !u) && !out->missed)
+         out->missed = (v ? P6_UNIFORMS + 8192 + 64ull * i : vo) + 1;
+      cov = cov && v && u;
+   }
+   out->covered = p6s.all || cov;
+   if (e)
+      mmd_encoder_discard(e);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+}
+
+static void
+p6_report(const char *what, const struct p6_frame *fr)
+{
+   printf("mali-metal: P6 frame out of one %u KiB no-copy buffer (%s): %u draws, synced %.1f KiB (%.0f B/draw) in %u "
+          "ranges, %u calls%s; every byte the GPU reads covered: %s\n", P6_BUFFER / 1024, what, P5_DRAWS,
+          fr->bytes / 1024.0, (double)fr->bytes / P5_DRAWS, fr->ranges, fr->calls, fr->all ? ", EVERYTHING" : "",
+          fr->covered ? "yes" : "NO");
+}
+
+static void
+p6_test(struct p5_ctx *c, struct mm_gpu *gpu)
+{
+   void *mem = mmap(NULL, P6_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   CHECK(mem != MAP_FAILED, "P6: the shared buffer's memory");
+   if (mem == MAP_FAILED)
+      return;
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   memcpy(mem, quad, sizeof(quad));
+   for (unsigned i = 0; i < P5_DRAWS; i++) {
+      const float x = -1 + (i % 8) * 0.25f, y = -1 + (i / 8) * 0.25f;
+      const float q[16] = {x, y, 0, 0, x + 0.25f, y, 1, 0, x, y + 0.25f, 0, 1, x + 0.25f, y + 0.25f, 1, 1};
+      memcpy((char *)mem + P6_VERTS + 64 * i, q, sizeof(q));
+   }
+   for (unsigned i = 0; i < (P6_BUFFER - P6_UNIFORMS) / 4; i++)
+      ((float *)((char *)mem + P6_UNIFORMS))[i] = 0.5f;
+   NmbBuffer *shared = mmd_buffer_new_no_copy(c->dev, mem, P6_BUFFER, 0);
+   CHECK(shared, "P6: the no-copy buffer: %s", mmd_last_error());
+   const bool by_caller = gpu->sync_by_caller;
+   gpu->sync_by_caller = true; /* the DRM backend's way: the caller names each submission's ranges */
+   if (shared) {
+      struct p6_frame warm, fixed, twin;
+      p6_sync_frame(c, shared, &warm);
+      p6_sync_frame(c, shared, &fixed);
+      p6_report("fixed", &fixed);
+      CHECK(!fixed.all && fixed.covered, "P6: the frame's ranges cover every byte the GPU reads (first missed: buffer "
+            "offset %llu)", (unsigned long long)(fixed.missed ? fixed.missed - 1 : 0));
+      /* the indices, 64 x 64 bytes of vertices, 32 x 24 bytes of uniforms in place: about 4.9 KiB */
+      CHECK(fixed.bytes <= 8 * 1024, "P6: a frame syncs at most 8 KiB of the shared buffer (%llu bytes)",
+            (unsigned long long)fixed.bytes);
+      mm_sync_mutation = 1;
+      p6_sync_frame(c, shared, &twin);
+      mm_sync_mutation = 0;
+      p6_report("twin: every binding's rest", &twin);
+      CHECK(twin.bytes >= 4ull << 20, "P6 twin: the old ranges sync the shared buffer whole again (%.1f KiB)",
+            twin.bytes / 1024.0);
+      (void)warm;
+      mmd_buffer_release(shared);
+   }
+   gpu->sync_by_caller = by_caller;
+   munmap(mem, P6_BUFFER);
+}
+
 void
 mm_test_p5(void)
 {
@@ -502,6 +667,7 @@ mm_test_p5(void)
    }
    mm_ubo_mutation = 0;
    c.rp = keep;
+   p6_test(&c, gpu);
 #if !P5_TSAN
    sigaction(SIGSEGV, &old_segv, NULL);
    sigaction(SIGBUS, &old_bus, NULL);

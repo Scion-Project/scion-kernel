@@ -463,6 +463,8 @@ void mm_device_draw_stats(struct mm_device *, struct mm_draw_stats *);
 /* Test only: the mutation twin of P5's bounded constant copies (every constant buffer's air.buffer_size forgotten:
  * the copy is the rest of the buffer again); 0 in every build that ships */
 extern unsigned mm_ubo_mutation;
+/* P6's twin: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset) */
+extern unsigned mm_sync_mutation;
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
