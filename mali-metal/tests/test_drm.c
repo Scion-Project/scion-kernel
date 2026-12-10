@@ -1201,6 +1201,75 @@ test_sync_reduction(void)
    K.mem = NULL;
 }
 
+/* Item 5: size-class resource BO cache reuses per-frame intermediate buffers and textures with zero kernel creates,
+ * zeroes reused buffers only when bytes == NULL (Metal semantics), and trims under cache limit pressure. */
+static void
+test_res_bo_cache(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   struct mm_gpu *g = dev ? mm_objects_gpu(dev) : NULL;
+   CHECK(dev && g, "res cache setup: %s", mmd_last_error());
+   if (!dev || !g)
+      return;
+
+   struct mm_drm_stats ds0, ds1;
+   struct mm_bo_cache_stats rs0, rs1;
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 256, .height = 256, .levels = 1, .samples = 1,
+                                     .usage = 5};
+
+   /* Frame 0 creates the buffer and texture BOs; release returns them to size-class pools (0 closes). */
+   NmbBuffer *b0 = mmd_buffer_new(dev, 48 * 1024, 0, NULL);
+   NmbTexture *t0 = mmd_texture_new(dev, &td);
+   CHECK(b0 && t0, "res cache frame 0 objects");
+   memset(mmd_buffer_contents(b0), 0xa5, 48 * 1024);
+   mmd_buffer_release(b0);
+   mmd_texture_release(t0);
+
+   mm_drm_gpu_stats(g, &ds0);
+   mm_objects_res_cache_stats(dev, &rs0);
+
+   /* Frame 1: same size class -> 0 kernel creates, 0 closes, 2 reuses; buffer with bytes==NULL must be zeroed! */
+   NmbBuffer *b1 = mmd_buffer_new(dev, 44 * 1024, 0, NULL); /* fits same size class as 48K */
+   NmbTexture *t1 = mmd_texture_new(dev, &td);
+   CHECK(b1 && t1, "res cache frame 1 hit");
+   const uint8_t *p = mmd_buffer_contents(b1);
+   bool zero_ok = true;
+   for (size_t i = 0; i < 44 * 1024 && zero_ok; i += 512)
+      zero_ok &= (p[i] == 0);
+   mm_drm_gpu_stats(g, &ds1);
+   mm_objects_res_cache_stats(dev, &rs1);
+   CHECK(ds1.creates == ds0.creates && ds1.closes == ds0.closes && rs1.reuses - rs0.reuses == 2 && zero_ok,
+         "size-class cache hit: 0 kernel creates, 2 reuses, bytes==NULL zeroed (creates %llu->%llu, reuses +%llu)",
+         (unsigned long long)ds0.creates, (unsigned long long)ds1.creates,
+         (unsigned long long)(rs1.reuses - rs0.reuses));
+
+   /* Mutation twin A: buffer initialized from `bytes != NULL` must preserve caller bytes without wiping! */
+   static uint8_t pat[48 * 1024];
+   memset(pat, 0x5a, sizeof(pat));
+   mmd_buffer_release(b1);
+   NmbBuffer *b2 = mmd_buffer_new(dev, sizeof(pat), 0, pat);
+   CHECK(b2 && memcmp(mmd_buffer_contents(b2), pat, sizeof(pat)) == 0, "twin A: initialized buffer keeps bytes");
+   mmd_buffer_release(b2);
+   mmd_texture_release(t1);
+
+   /* Mutation twin B: shrinking limit trims LRU entries back to kernel, and limit 0 drains completely. */
+   mm_objects_res_cache_stats(dev, &rs0);
+   mm_objects_bo_cache_limit(dev, 64 * 1024);
+   mm_objects_res_cache_stats(dev, &rs1);
+   CHECK(rs1.trims > rs0.trims && rs1.bytes <= 64 * 1024, "twin B: limit trimmed excess BOs (%llu trims, %llu B left)",
+         (unsigned long long)(rs1.trims - rs0.trims), (unsigned long long)rs1.bytes);
+   mm_objects_bo_cache_limit(dev, 0);
+   mm_objects_res_cache_stats(dev, &rs1);
+   CHECK(rs1.bytes == 0 && rs1.count == 0, "twin B: limit 0 drained resource cache (%llu B, %u count)",
+         (unsigned long long)rs1.bytes, rs1.count);
+
+   mmd_device_release(dev);
+   CHECK(k_live_bos() == 0 && K.bad == 0, "res cache closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1213,6 +1282,7 @@ mm_test_drm(void)
    test_chained_passes();
    test_import_cache();
    test_sync_reduction();
+   test_res_bo_cache();
    test_switches();
    test_log_copy();
 }
