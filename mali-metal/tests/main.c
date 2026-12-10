@@ -31,10 +31,13 @@ main(int argc, char **argv)
    mm_test_n9();
    mm_test_n10();
    mm_test_n11();
+   mm_cpu_shadows = 1; /* N11-N13 check the CPU path, which MM_CPU_SHADOWS=1 keeps (G1: tests/test_g1_conv.c) */
    mm_test_n11_xr();
    mm_test_n12_planes();
    mm_test_n13_ycbcr();
    mm_test_p5();
+   mm_cpu_shadows = -1;
+   mm_test_g1_conv();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

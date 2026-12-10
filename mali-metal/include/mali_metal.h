@@ -269,7 +269,8 @@ struct mm_sampler *mm_sampler_new(struct mm_device *, uint32_t min_filter, uint3
 void mm_sampler_destroy(struct mm_sampler *);
 
 /* Shaders: M0 builds its two test programs with nir_builder (src/shaders.c); M0.5 brings AIR -> NIR. */
-enum mm_builtin_shader { MM_VS_POS_UV = 1, MM_FS_TEXTURED = 2, MM_FS_SOLID = 3 };
+/* MM_FS_CONVERT (G1): a held format's conversion, its key in mm_pipeline_desc.conv (src/conv.h) */
+enum mm_builtin_shader { MM_VS_POS_UV = 1, MM_FS_TEXTURED = 2, MM_FS_SOLID = 3, MM_FS_CONVERT = 4 };
 
 struct mm_vertex_attribute {
    uint32_t format; /* MTLVertexFormat: 29 float2, 30 float3, 31 float4 */
@@ -340,6 +341,7 @@ struct mm_pipeline_desc {
    struct mm_vertex_attribute attributes[8];
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
+   const struct mm_conv_key *conv; /* MM_FS_CONVERT only (src/conv.h): read while the pipeline is made */
    /* Each colour attachment's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
     * blending off with every channel written). */
    struct mm_blend_state {
@@ -612,7 +614,29 @@ struct mm_xr_stats {
    /* P7: the shadow's memory is cached (the process's own pages, imported), and the bytes of it a load cleaned */
    bool shadow_cached;
    uint64_t shadow_cleaned;
+   uint64_t gpu_loads, gpu_stores;      /* G1: conversions made passes (src/conv.h), each one pass (a store one or two) */
 };
+struct NmbTexture;
+/* G1: 1 keeps the held formats' conversions on the CPU (MM_CPU_SHADOWS=1), 0 makes them GPU passes; -1 (the start):
+ * read from the environment at the first conversion. Tests set it. */
+extern int mm_cpu_shadows;
+/* G1: the GPU conversions' lookup atlas (src/conv.h, MM_CONV_LUT_W x MM_CONV_LUT_H), from the CPU path's tables */
+void mm_conv_lut_fill(uint16_t *atlas);
+/* G1: conversion passes encoded, process-wide: loads, stores (passes), and conversions left on the CPU for a texture
+ * whose planes the GPU cannot take (an address or pitch a linear image refuses) */
+void mm_conv_counts(uint64_t *loads, uint64_t *stores, uint64_t *cpu_fallbacks);
+/* G1, for the tests: a held texture's conversion passes as the driver makes them -- the keys (src/conv.h), the push
+ * words, each store pass's size, and the textures they bind (GPU address, bytes a row, size, MTLPixelFormat) */
+struct mm_conv_info {
+   uint8_t load[24], store[2][24]; /* struct mm_conv_key */
+   unsigned nr_store;
+   uint32_t push[4], store_w[2], store_h[2];
+   struct mm_conv_view { uint64_t gpu, pitch, w, h, format; } shadow, a, b;
+};
+bool mm_objects_texture_conv(struct NmbTexture *, struct mm_conv_info *);
+struct NmbCommandBuffer;
+/* A command buffer's passes, and whether it ran synced (each pass waited for, the CPU between them) */
+unsigned mm_objects_command_buffer_passes(const struct NmbCommandBuffer *, bool *ran_synced);
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
                            struct mm_xr_stats *stats);

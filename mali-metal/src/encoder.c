@@ -25,6 +25,7 @@
 #include <mach/mach.h>
 #endif
 
+#include "conv.h"
 #include "mm_private.h"
 #include "mmt_tables.h"
 
@@ -2001,7 +2002,8 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       goto fail;
    }
    if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats, &p->fs)
-                      : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
+         : desc->fs == MM_FS_CONVERT ? mm_conv_compile(dev, desc->conv, &p->vs_layout, &p->fs)
+                                     : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
       goto fail;
    if (p->vs.info.stage != MESA_SHADER_VERTEX || p->fs.info.stage != MESA_SHADER_FRAGMENT) {
       mm_set_error("mali-metal: a pipeline needs a vertex and a fragment function");
