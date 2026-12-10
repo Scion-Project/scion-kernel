@@ -31,14 +31,14 @@ with an agent's build on the mini; builds and checks run at low CPU and I/O prio
    A run takes 15-20 minutes on the mini (it shares the machine with agents' builds, at low priority) and 1-5 on
    the VPS. The queue is main's newest head first, then PRs, most recently updated first; after each main run one
    PR goes ahead of the next main head, so PRs are not starved while main moves. Expect a wait when many PRs move.
-3. **Merge only when both are `success` on the PR's current head.** `pending` means queued or running; `failure`
-   names the first failing step in its description; `error` means the run was superseded (your head moved) or the
+3. **Merge only when both are `success` on the PR's current head.** `pending` means queued ("queued, N ahead", posted within 2 minutes of a push) or running; `failure`
+   names the first failing step in its description; `error` means the head was not tested (superseded on main, or the PR's head moved on) or the
    runner refused to run (low disk) - the description says which.
 4. If you push again, the old run is cancelled and the new head is tested. A rerun of the same commit:
    `scion_ci.py run <sha> --pr <n>` on the runner (see below), or ask the agent who owns the CI.
 5. After a merge, look at main's `scion-ci/build/*` statuses: they say whether main still builds.
 
-The description reads like `63 passed, 2 known, 0 failed, 5 skipped (4m48s)`:
+The description reads like `66 passed, 0 known, 0 failed, 5 skipped (linux-only) (15m14s)`:
 - **passed**: the step's script exited 0;
 - **known**: the step failed, and it is in the known-failures list below (it fails on main too, for a reason outside
   the commit);
@@ -105,10 +105,11 @@ from forks are not run.
 ### Known failures
 
 Kept in `known-failures` on both runners, one line each: `<part of the step's name> :: <reason>`. A step leaves the
-list only by an edit to that file; when a listed step passes, the run page says the entry is stale. Current list:
+list only by an edit to that file; when a listed step passes, the run page says the entry is stale.
 
-- `Configurations - defconfigs, fragments, the arguments made from them`: device-sync: configs/common_defconfig lacks CONFIG_CAM_IDLE_STOP, CAM_S9_FRONT_XFORM, CAM_S9_REAR_XFORM, SB_BAR, STA_REJOIN, WIFI_NOISE once the device repos are synced (fix: tools/hakios-config.py listing common -o configs/common_defconfig)
-- `The documentation pages made from the source are current`: device-sync: docs/reference/drivers.md is not what tools/docs-gen.py makes with devices/redwood synced (fix: python3 tools/docs-gen.py after sync)
+The list is **empty** since main 0f246bc2 (#544): the two device-sync steps that were on it (configurations,
+generated documentation) pass with the device and SoC repositories synced. A step that fails on main now shows as
+`failed` on main, and on PRs as `also failing on main` (not counted against the PR).
 
 ### Running it by hand
 
