@@ -1093,6 +1093,114 @@ test_import_cache(void)
    K.mem = NULL;
 }
 
+/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write and skip post-wait invalidate;
+ * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean on next frame;
+ * twin B: non-IOSurface CPU-exposed target cleans pre-submit and invalidates post-wait (2 syncs); getBytes invalidates IOSurface on demand. */
+static void
+test_sync_reduction(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   struct mm_gpu *g = dev ? mm_objects_gpu(dev) : NULL;
+   NmbQueue *q = dev ? mmd_queue_new(dev) : NULL;
+   CHECK(dev && g && q, "sync reduction setup: %s", mmd_last_error());
+   if (!dev || !g || !q)
+      return;
+   g->sync_by_caller = true;
+
+   const uint64_t W = 512, H = 512;
+   const uint64_t row = mmd_device_linear_bytes_per_row(dev, 80, W);
+   const size_t surf_sz = (size_t)((row * H + 16383) & ~16383ull); /* 1 MiB */
+   void *mem_io = NULL, *mem_cpu = NULL;
+   CHECK(posix_memalign(&mem_io, 16384, surf_sz) == 0 && posix_memalign(&mem_cpu, 16384, surf_sz) == 0, "aligned surfaces");
+   NmbBuffer *b_io = mmd_buffer_new_no_copy(dev, mem_io, surf_sz, 0);
+   NmbBuffer *b_cpu = mmd_buffer_new_no_copy(dev, mem_cpu, surf_sz, 0);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = W, .height = H, .levels = 1, .samples = 1,
+                                     .usage = 5};
+   const struct NmbSurfacePlane sp = {.offset = 0, .bytes_per_row = row};
+   NmbTexture *t_io = b_io ? mmd_texture_new_iosurface(b_io, &td, &sp) : NULL;
+   NmbTexture *t_cpu = b_cpu ? mmd_texture_new_on_buffer(b_cpu, &td, 0, row, false) : NULL;
+   CHECK(t_io && t_cpu, "sync reduction textures");
+
+   struct mm_drm_stats st0, st1;
+   for (unsigned fr = 0; fr < 2; fr++) {
+      mm_drm_gpu_stats(g, &st0);
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
+      rp.colors[0] = (struct NmbPassAttachment){.texture = t_io, .load = 2, .store = 1};
+      for (unsigned p = 0; p < 6; p++)
+         CHECK(mmd_encoder_end(mmd_render_encoder_new(cb, &rp)), "iosurface pass %u", p);
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4,
+            "iosurface cb frame %u", fr);
+      mmd_command_buffer_release(cb);
+      mm_drm_gpu_stats(g, &st1);
+      if (fr == 0)
+         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+               "fresh >=1MiB IOSurface 6-pass cb syncs once pre-submit (%llu syncs, %llu B)",
+               (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+      else
+         CHECK(st1.host_syncs - st0.host_syncs == 0 && st1.host_sync_bytes - st0.host_sync_bytes == 0,
+               "steady >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
+               (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+   }
+
+   /* Twin A: texture_replace marks IOSurface CPU-dirty -> next submit cleans once, then 0 again. */
+   static const uint8_t px[4] = {1, 2, 3, 4};
+   const uint64_t reg[6] = {0, 0, 0, 1, 1, 1};
+   CHECK(mmd_texture_replace(t_io, reg, 0, 0, px, 4, 4, 4), "replace marks dirty");
+   mm_drm_gpu_stats(g, &st0);
+   NmbCommandBuffer *cb_rep = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor rp_io = {.width = W, .height = H};
+   rp_io.colors[0] = (struct NmbPassAttachment){.texture = t_io, .load = 1, .store = 1};
+   CHECK(mmd_encoder_end(mmd_render_encoder_new(cb_rep, &rp_io)) &&
+            mmd_command_buffer_commit(cb_rep) && mmd_command_buffer_wait(cb_rep, 1000) == 0,
+         "replace cb");
+   mmd_command_buffer_release(cb_rep);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+         "twin A: texture_replace triggers 1 pre-submit clean (%llu syncs, %llu B)",
+         (unsigned long long)(st1.host_syncs - st0.host_syncs),
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+
+   /* Twin B: non-IOSurface CPU-exposed target syncs pre-submit + post-wait (2 syncs); getBytes invalidates IOSurface. */
+   mm_drm_gpu_stats(g, &st0);
+   NmbCommandBuffer *cb_cpu = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor rp_cpu = {.width = W, .height = H};
+   rp_cpu.colors[0] = (struct NmbPassAttachment){.texture = t_cpu, .load = 2, .store = 1};
+   CHECK(mmd_encoder_end(mmd_render_encoder_new(cb_cpu, &rp_cpu)) &&
+            mmd_command_buffer_commit(cb_cpu) && mmd_command_buffer_wait(cb_cpu, 1000) == 0,
+         "cpu-exposed cb");
+   mmd_command_buffer_release(cb_cpu);
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+         "twin B: CPU-exposed buffer cleans pre-submit and invalidates post-wait (%llu syncs, %llu B)",
+         (unsigned long long)(st1.host_syncs - st0.host_syncs),
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+
+   uint8_t out_px[4] = {0};
+   mm_drm_gpu_stats(g, &st0);
+   CHECK(mmd_texture_get_bytes(t_io, out_px, 4, 4, 4, reg, 0, 0), "getBytes on IOSurface");
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+         "twin B: getBytes invalidates IOSurface on demand (%llu syncs, %llu B)",
+         (unsigned long long)(st1.host_syncs - st0.host_syncs),
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+
+   mmd_texture_release(t_io);
+   mmd_texture_release(t_cpu);
+   mmd_buffer_release(b_io);
+   mmd_buffer_release(b_cpu);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   free(mem_io);
+   free(mem_cpu);
+   CHECK(k_live_bos() == 0 && K.bad == 0, "sync reduction closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1104,6 +1212,7 @@ mm_test_drm(void)
    test_hang_report();
    test_chained_passes();
    test_import_cache();
+   test_sync_reduction();
    test_switches();
    test_log_copy();
 }

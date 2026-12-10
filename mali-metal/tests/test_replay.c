@@ -349,7 +349,8 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
 
    NmbQueue *q = mmd_queue_new(ctx->dev);
    double sched_wall_ms = 0, render_wall_ms = 0, phone_render_ms = 0;
-   uint64_t frame_submits = 0, frame_waits = 0, frame_waits_sched = 0, frame_creates = 0, frame_syncs = 0, frame_sync_bytes = 0;
+   uint64_t frame_submits = 0, frame_waits = 0, frame_waits_sched = 0, frame_creates = 0;
+   uint64_t frame_syncs = 0, frame_syncs_total = 0, frame_sync_bytes = 0;
    /* Frame 0 warms pass descriptor caches; frame 1 measures steady state. */
    for (unsigned fr = 0; fr < 2; fr++) {
       pthread_mutex_lock(&rt_model.lock);
@@ -389,6 +390,7 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
          frame_waits_sched = waits_pre;
          frame_creates = rt_model.creates;
          frame_syncs = syncs_pre;
+         frame_syncs_total = rt_model.sync_calls;
          frame_sync_bytes = sync_bytes_pre;
       }
       mmd_command_buffer_release(cb);
@@ -398,14 +400,17 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
       }
    }
    printf("mali-metal: replay pacing (frame 1, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
-          "submits=%llu waits=%llu (before sched=%llu) creates=%llu syncs=%llu (%llu KiB pre-sched)\n",
+          "submits=%llu waits=%llu (before sched=%llu) creates=%llu syncs=%llu (%llu KiB pre-sched, %llu total)\n",
           render_wall_ms, sched_wall_ms, phone_render_ms,
           (unsigned long long)frame_submits, (unsigned long long)frame_waits,
           (unsigned long long)frame_waits_sched, (unsigned long long)frame_creates,
-          (unsigned long long)frame_syncs, (unsigned long long)(frame_sync_bytes / 1024));
-   CHECK(frame_waits_sched == 0 && frame_waits == 1 && frame_submits == 30,
-         "heavy frame chains 15 passes (30 submits) with 1 completion wait off the scheduled path (%llu submits, %llu waits, %llu before sched)",
-         (unsigned long long)frame_submits, (unsigned long long)frame_waits, (unsigned long long)frame_waits_sched);
+          (unsigned long long)frame_syncs, (unsigned long long)(frame_sync_bytes / 1024),
+          (unsigned long long)frame_syncs_total);
+   CHECK(frame_waits_sched == 0 && frame_waits == 1 && frame_submits == 30 &&
+            frame_syncs == 0 && frame_syncs_total == 0 && frame_sync_bytes == 0,
+         "heavy frame chains 15 passes (30 submits, 1 wait off sched, 0 warm IOSurface syncs): %llu submits, %llu waits (%llu sched), %llu/%llu syncs",
+         (unsigned long long)frame_submits, (unsigned long long)frame_waits, (unsigned long long)frame_waits_sched,
+         (unsigned long long)frame_syncs, (unsigned long long)frame_syncs_total);
 
    mmd_queue_release(q);
    gpu->ops = rt_model.real;
