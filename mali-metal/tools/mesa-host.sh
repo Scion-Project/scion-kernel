@@ -58,6 +58,12 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
 	[ -n "$MESA_TARBALL" ] || rm -f "$T"
 	echo "$want" > "$stamp"
 fi
+# The pin's kmod meson.build compiles starbite-drm on darwin (mk-panvk27.sh copies it in): on a Mac host the configure
+# step failed without it ("starbite-drm/starbite_drm.c does not exist"). Linux's build never reads it. Copied when
+# missing, so a tree made before this line gets it too and a present one is not touched (no rebuild).
+if [ ! -f "$M/src/starbite-drm/starbite_drm.c" ]; then
+	rm -rf "$M/src/starbite-drm" && cp -R "$here/tools/ios27/mesa-ios/starbite-drm" "$M/src/starbite-drm" && rm -rf "$M/src/starbite-drm/test"
+fi
 
 if [ ! -f "$B/build.ninja" ]; then
 	# softpipe and opengl are configured, never built: without a graphics driver Mesa makes NIR a stub library
