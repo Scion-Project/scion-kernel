@@ -170,6 +170,20 @@ mm_pass_barrier(void)
 #endif
 }
 
+unsigned mm_write_barrier_mutation;
+uint64_t mm_write_barriers;
+
+/* P8: the same after memory the GPU reads was written off the encoding thread: code, texture descriptors, pipeline
+ * state (the pipeline threads), XR conversions (the completion thread), buffer and texture uploads (any thread). */
+void
+mm_write_barrier(void)
+{
+   if (mm_write_barrier_mutation)
+      return;
+   __atomic_fetch_add(&mm_write_barriers, 1, __ATOMIC_RELAXED);
+   mm_pass_barrier();
+}
+
 /* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
  * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
  * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
@@ -653,25 +667,48 @@ mm_device_bo_cache_refusals(struct mm_device *dev, uint64_t *double_owned, uint6
    pthread_mutex_unlock(&c->lock);
 }
 
+/* P8: gives back the oldest buffers until at most `keep` bytes stay (0: all) */
 uint64_t
-mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+mm_device_bo_cache_trim_to(struct mm_device *dev, uint64_t keep, unsigned *count)
 {
    struct mm_bo_cache *c = &dev->bo_cache;
    pthread_mutex_lock(&c->lock);
-   struct mm_bo *bos = c->bos;
-   const unsigned n = c->n;
-   const uint64_t bytes = c->bytes;
-   c->bos = NULL;
-   c->n = c->cap = 0;
-   c->bytes = 0;
+   unsigned n = 0;
+   uint64_t bytes = 0;
+   while (n < c->n && c->bytes - bytes > keep)
+      bytes += c->bos[n++].size;
+   struct mm_bo *gone = n ? malloc(n * sizeof(*gone)) : NULL;
+   if (n && !gone) {
+      pthread_mutex_unlock(&c->lock);
+      if (count)
+         *count = 0;
+      return 0;
+   }
+   if (n) {
+      memcpy(gone, c->bos, n * sizeof(*gone));
+      memmove(c->bos, c->bos + n, (c->n - n) * sizeof(*c->bos));
+   }
+   c->n -= n;
+   c->bytes -= bytes;
    c->trims += n;
+   if (!c->n) {
+      free(c->bos);
+      c->bos = NULL;
+      c->cap = 0;
+   }
    pthread_mutex_unlock(&c->lock);
    for (unsigned i = 0; i < n; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &bos[i]);
-   free(bos);
+      c->gpu->ops->bo_free(c->gpu->impl, &gone[i]);
+   free(gone);
    if (count)
       *count = n;
    return bytes;
+}
+
+uint64_t
+mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+{
+   return mm_device_bo_cache_trim_to(dev, 0, count);
 }
 
 void
@@ -872,6 +909,7 @@ mm_code_upload(struct mm_device *dev, const void *data, uint32_t size)
       return 0;
    }
    memcpy(p.cpu, data, size);
+   mm_write_barrier(); /* P8: code is written on the pipeline threads, read by passes other threads send */
    dev->code_bytes += size;
    if (!c && (c = ralloc(dev->codes, struct mm_code))) { /* a collision keeps the first: the second is a plain copy */
       *c = (struct mm_code){.cpu = p.cpu, .gpu = p.gpu, .size = size};
@@ -1217,6 +1255,7 @@ mm_image_emit(struct mm_image *img)
       return false;
    memset(payload.cpu, 0, size);
    GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
+   mm_write_barrier(); /* P8: the descriptors out to the GPU before another thread's pass reads them */
    img->payload = payload.gpu;
    img->payload_cpu = payload.cpu;
    img->payload_size = size;
@@ -2049,6 +2088,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 
    if (!mm_link_varyings(p) || !mm_pack_fs_state(p))
       goto fail;
+   mm_write_barrier(); /* P8: its state records (attributes, renderer state) out to the GPU from the pipeline's thread */
    return p;
 
 fail:
@@ -2097,6 +2137,22 @@ mm_cmp_range(const void *a, const void *b)
    return ra->gpu < rb->gpu ? -1 : ra->gpu > rb->gpu ? 1 : 0;
 }
 
+const char *const mm_use_kind_names[MM_USE_KINDS] = {"target", "texture", "index buffer", "vertex buffer",
+                                                     "vertex constant buffer", "fragment constant buffer",
+                                                     "vertex device buffer", "fragment device buffer",
+                                                     "compute buffer"};
+
+/* P8: a merged range is named for the largest single use in it */
+void
+mm_range_take_why(struct mm_range *into, const struct mm_range *from)
+{
+   if (from->big > into->big) {
+      into->big = from->big;
+      into->kind = from->kind;
+      into->slot = from->slot;
+   }
+}
+
 static void
 mm_pass_uses_finalize(struct mm_pass *pass)
 {
@@ -2114,6 +2170,7 @@ mm_pass_uses_finalize(struct mm_pass *pass)
          if (hi_cur > hi_prev)
             pass->uses[merged - 1].size = hi_cur - pass->uses[merged - 1].gpu;
          pass->uses[merged - 1].written |= r.written;
+         mm_range_take_why(&pass->uses[merged - 1], &r);
       } else {
          pass->uses[merged++] = r;
       }
@@ -2123,8 +2180,10 @@ mm_pass_uses_finalize(struct mm_pass *pass)
 }
 
 static void
-mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
+mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written, unsigned kind, unsigned slot)
 {
+   const struct mm_range me = {.gpu = gpu, .size = size, .written = written, .kind = (uint8_t)kind,
+                               .slot = (uint8_t)slot, .big = size};
    if (!gpu || !size || size > UINT64_MAX - gpu)
       return;
    if (pass->nr_uses) {
@@ -2136,6 +2195,7 @@ mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
                u->gpu = lo;
                u->size = hi - lo;
                u->written |= written;
+               mm_range_take_why(u, &me);
                return;
             }
          }
@@ -2146,6 +2206,7 @@ mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
             last->gpu = lo;
             last->size = hi - lo;
             last->written |= written;
+            mm_range_take_why(last, &me);
             return;
          }
       }
@@ -2160,17 +2221,17 @@ mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written)
       pass->uses = grown;
       pass->cap_uses = cap;
    }
-   pass->uses[pass->nr_uses++] = (struct mm_range){.gpu = gpu, .size = size, .written = written};
+   pass->uses[pass->nr_uses++] = me;
    if (pass->nr_uses > 16)
       pass->uses_dirty = true;
 }
 
 /* The whole of an image's memory (every level; a view's image is its texture's). */
 static void
-mm_pass_use_image(struct mm_pass *pass, const struct mm_image *img, bool written)
+mm_pass_use_image(struct mm_pass *pass, const struct mm_image *img, bool written, unsigned kind, unsigned slot)
 {
    if (img && !img->memoryless)
-      mm_pass_use(pass, img->plane.base, img->plane.layout.data_size_B, written);
+      mm_pass_use(pass, img->plane.base, img->plane.layout.data_size_B, written, kind, slot);
 }
 
 unsigned
@@ -2272,7 +2333,7 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       if (c->store == MM_STORE_STORE)
          pass->store.rts[rt] = pan_fb_store_iview(&c->image->view);
       if (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)
-         mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE);
+         mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE, MM_USE_TARGET, rt);
    }
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
 
@@ -2926,11 +2987,12 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
     * buffer in place (air.buffer_size), nothing of a binding no function reads (a vertex descriptor's buffer is read
     * through its attributes) -- not the rest of each binding: Core Animation draws out of one 4.3 MiB no-copy buffer,
     * and P4's "sync why" (phone 2, 10 Dec) found the whole of it cleaned before every submit, idle or not. A
-    * `device` buffer keeps its whole binding (the function indexes it). */
+    * `device` buffer keeps its whole binding (the function indexes it) -- P8: unless it is a vertex function's read
+    * at k x vertex_id + c (QuartzCore's fixed_vert_lph_spc; P7's "sync why", phone 2), bounded by the vertices. */
    for (unsigned i = 0; i < d->texture_count; i++)
-      mm_pass_use_image(pass, d->textures[i], false);
+      mm_pass_use_image(pass, d->textures[i], false, MM_USE_TEXTURE, i);
    if (d->index_size)
-      mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false);
+      mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false, MM_USE_INDEX, 0);
    for (unsigned b = 0; b < p->attribute_buffer_count; b++) {
       if (d->vertex_bytes[b] || mm_sync_mutation == 2)
          continue;
@@ -2946,7 +3008,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          hi = MIN2(hi, end ? stride * (first + range - 1) + end : 0);
       }
       if (lo < hi)
-         mm_pass_use(pass, d->vertex_buffers[b] + lo, hi - lo, false);
+         mm_pass_use(pass, d->vertex_buffers[b] + lo, hi - lo, false, MM_USE_VERTEX, b);
    }
    for (unsigned s = 0; s < 2; s++) {
       const struct mm_shader *sh = s ? &p->fs : &p->vs;
@@ -2955,11 +3017,19 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          if (i >= MM_MAX_BUFFERS || !d->buffers[s][i].size || !d->buffers[s][i].gpu)
             continue;
          const bool device = (sh->device_buffers >> i) & 1;
-         uint64_t size = d->buffers[s][i].size;
+         uint64_t size = d->buffers[s][i].size, lo = 0;
          if (!device && mm_sync_mutation != 1)
             size = (ubo_in_place[s] >> i) & 1 ? ubo_gpu_read[s][i] : 0;
+         if (device && !s && ((sh->dev_known >> i) & 1) && mm_dev_mutation != 1 && mm_sync_mutation != 1) {
+            /* P8: a vertex function's device buffer, read at k x vertex_id + c: the vertices this draw shades */
+            lo = (uint64_t)sh->dev_kmin[i] * first + sh->dev_cmin[i];
+            size = MIN2(size, (uint64_t)sh->dev_kmax[i] * (first + range - 1) + sh->dev_end[i]);
+            size = size > lo ? size - lo : 0;
+         }
          if (size)
-            mm_pass_use(pass, d->buffers[s][i].gpu, size, sh->info.writes_global && device);
+            mm_pass_use(pass, d->buffers[s][i].gpu + lo, size, sh->info.writes_global && device,
+                        device ? (s ? MM_USE_FS_DEVICE : MM_USE_VS_DEVICE) : (s ? MM_USE_FS_CONSTANT : MM_USE_VS_CONSTANT),
+                        i);
       }
    }
    pass->max_tls = MAX3(pass->max_tls, p->vs.info.tls_size, p->fs.info.tls_size);
@@ -3392,10 +3462,10 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
 
    /* What it reads and may write, for the cache maintenance of imported memory. */
    for (unsigned i = 0; i < info->texture_count; i++)
-      mm_pass_use_image(pass, d->textures[i], false);
+      mm_pass_use_image(pass, d->textures[i], false, MM_USE_TEXTURE, i);
    for (unsigned i = 0; i < MM_MAX_BUFFERS; i++) {
       if (d->buffers[i].size && d->buffers[i].gpu)
-         mm_pass_use(pass, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1);
+         mm_pass_use(pass, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1, MM_USE_COMPUTE, i);
    }
    return true;
 }
@@ -3735,6 +3805,7 @@ mm_pass_dump(const struct mm_pass *pass, FILE *f)
 
 unsigned mm_ubo_mutation;
 unsigned mm_sync_mutation;
+unsigned mm_dev_mutation;
 
 void
 mm_pass_draw_stats(const struct mm_pass *pass, struct mm_draw_stats *out)

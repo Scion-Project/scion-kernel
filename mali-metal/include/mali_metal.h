@@ -47,7 +47,14 @@ struct mm_bo {
 struct mm_range {
    uint64_t gpu, size;
    bool written;
+   /* P8: what the largest single use merged into it was (MM_USE_*, its slot) and its bytes, for "sync why" */
+   uint8_t kind, slot;
+   uint64_t big;
 };
+enum { MM_USE_TARGET, MM_USE_TEXTURE, MM_USE_INDEX, MM_USE_VERTEX, MM_USE_VS_CONSTANT, MM_USE_FS_CONSTANT,
+       MM_USE_VS_DEVICE, MM_USE_FS_DEVICE, MM_USE_COMPUTE, MM_USE_KINDS };
+extern const char *const mm_use_kind_names[MM_USE_KINDS];
+void mm_range_take_why(struct mm_range *into, const struct mm_range *from);
 
 struct mm_gpu_ops {
    bool (*bo_new)(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out);
@@ -99,7 +106,11 @@ struct mm_fake_gpu {
    uint64_t bytes_live;
    /* the queue's submit and completion threads submit and wait while a render thread makes and frees buffers */
    pthread_mutex_t lock;
+   /* P8 tests: while held, a wait for a submission does not return (a GPU still running) */
+   bool held;
+   pthread_cond_t released;
 };
+void mm_fake_gpu_hold(struct mm_fake_gpu *, bool held);
 
 /* ---- the phone's GPU (src/drm_gpu.c: Panfrost's DRM requests through starbite-drm) ---------------------------- */
 
@@ -116,6 +127,7 @@ struct mm_drm_stats {
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
    uint64_t creates, closes, imports, import_hits;
+   uint64_t creates_kind[8]; /* P8: creates by kind (MM_BO_KIND_*) */
    /* P3: the live buffers now, by what they are for (MM_BO_KIND_*): count and bytes */
    uint64_t live_bos[8], live_bytes[8];
 };
@@ -130,6 +142,11 @@ void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 void mm_cache_clean_invalidate(const void *cpu, uint64_t size);
 /* DSB SY on this processor: the encoder's writes out to the GPU before a pass leaves it (MM_NO_PASS_DSB=1: none) */
 void mm_pass_barrier(void);
+/* P8: a DSB SY after GPU-read memory is written off the encoding thread (code, texture descriptors, pipeline state,
+ * XR conversions, uploads); counted in mm_write_barriers. mm_write_barrier_mutation 1: none. */
+void mm_write_barrier(void);
+extern unsigned mm_write_barrier_mutation;
+extern uint64_t mm_write_barriers;
 /* N10.2: the same over the parts of [cpu, cpu + size) mapped readable in this process now (Darwin: vm_region; Linux:
  * /proc/self/maps); the rest is not touched. Returns the bytes cleaned, *skipped (when not NULL) the bytes left. */
 uint64_t mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped);
@@ -217,6 +234,7 @@ enum {
    MM_QM_UNREF_JOINS = 4,          /* a queue's last release on its own thread waits for its threads to leave */
    MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
    MM_QM_SKIP_GPU_WAIT = 16,       /* retirement does not wait for the GPU (the in-flight guard's twin) */
+   MM_QM_SIGNALS_SYNCED = 32,      /* a command buffer whose only steps are event signals runs synced (P7's) */
 };
 extern unsigned mm_queue_mutation;
 
@@ -471,6 +489,9 @@ extern unsigned mm_ubo_mutation;
 /* P6's twins: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset); 2, its
  * vertex buffers not named at all (the GPU's reads uncovered) */
 extern unsigned mm_sync_mutation;
+/* P8's twins: 1, a vertex function's device buffer synced whole again (its extents ignored); 2, the extents neither
+ * made, stored nor brought into an older cache entry */
+extern unsigned mm_dev_mutation;
 /* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
 extern unsigned mm_zero_mutation;
 /* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
@@ -564,6 +585,8 @@ unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_si
 void mm_device_bo_cache_refusals(struct mm_device *, uint64_t *double_owned, uint64_t *double_put);
 /* P3: every cached pass buffer given back to the kernel; the bytes (and *count, when not NULL) */
 uint64_t mm_device_bo_cache_trim(struct mm_device *, unsigned *count);
+/* P8: the oldest go back until at most `keep` bytes stay */
+uint64_t mm_device_bo_cache_trim_to(struct mm_device *, uint64_t keep, unsigned *count);
 /* P3: destroyed images' texture payloads waiting for the next image of their size, and how many were reused */
 void mm_device_payload_stats(struct mm_device *, unsigned *free_count, uint64_t *reuses);
 /* P3 tests: the device's pass cache directly (put a buffer, take one of `size`); with mm_cache_mutation set the
@@ -635,6 +658,10 @@ struct mm_device *mm_objects_mm_device(struct NmbDevice *);
 uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
 /* P3: after `ms` without a commit the caches are given back (0: never; default MM_IDLE_TRIM_MS or 3000) */
 void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
+/* P8: what an idle trim keeps of the pass cache and the resource cache, newest first (default MM_IDLE_KEEP_KIB, or
+ * 16 MiB and 8 MiB); memory pressure gives back all. mm_idle_keep_mutation 1: an idle trim keeps nothing (P3's). */
+void mm_objects_idle_keep(struct NmbDevice *, uint64_t pass_bytes, uint64_t resource_bytes);
+extern unsigned mm_idle_keep_mutation;
 /* P3: trims so far: on idle, on memory pressure, and their bytes */
 void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
 /* P4: why imported memory went through the processors' caches (bytes so far, by reason), and the largest one buffer's
@@ -657,6 +684,9 @@ enum mm_sync_why {
 };
 extern const char *const mm_sync_why_names[MM_SYNC_WHYS];
 void mm_objects_sync_why(struct NmbDevice *, uint64_t out[MM_SYNC_WHYS]);
+/* P8: the largest bytes one buffer was maintained for in one sync since the last perf line, and the use that named
+ * most of them (kind, slot, its bytes in the buffer as size, the use's own bytes as big) */
+void mm_objects_sync_largest(struct NmbDevice *, uint64_t *bytes, struct mm_range *use, bool reset);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

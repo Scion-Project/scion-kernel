@@ -704,6 +704,243 @@ p6_test(struct p5_ctx *c, struct mm_gpu *gpu)
    munmap(mem, P6_BUFFER);
 }
 
+/* ---- P8: the Home Screen's shape: vertices read through a `device` buffer ------------------------------------- */
+
+/* P7's "sync why" (phone 2, 10 Dec): the encode side fixed (constant copies 0.14 KiB a frame, none unbounded) but the
+ * idle Home Screen still cleaned 4785 KiB of plain buffers before every submit, 4379 KiB of it one buffer: Core
+ * Animation's no-copy memory, which its fixed_vert_lph_spc reads its vertices out of as a `device` buffer by
+ * [[vertex_id]] -- a binding P6 kept whole (from its offset to the buffer's end). That frame here: one 4480 KiB no-copy
+ * buffer holding the indices, the vertices (from 101 KiB, so a binding's rest is the phone's 4379 KiB) and the
+ * uniforms; 11 indexed quads through mm_devbuf_vs (positions `device`, buffer 2; a 16-byte tint, buffer 1) and
+ * mm_devbuf_unused_fs (a device buffer 0 bound and never read, as QuartzCore's fixed_frag_lph_cph); half the quads at a
+ * base vertex, half moved by setVertexBufferOffset:, and the buffer also bound to a vertex slot no function reads.
+ * The bytes handed to ops->sync must cover every byte the GPU reads and stay under 4 KiB; "sync why"'s attribution
+ * must name the largest range's binding; the twin (mm_dev_mutation 1: device buffers whole again) syncs the rest of
+ * the buffer and is named "vertex device buffer 2". */
+enum { P8_BUFFER = 4480 * 1024, P8_POS = 101 * 1024, P8_UNI = 1024 * 1024, P8_QUADS = 11 };
+
+struct p8_frame {
+   struct p6_frame f;
+   uint64_t largest;
+   struct mm_range use;
+};
+
+static NmbRenderPipeline *
+p8_pipeline(NmbDevice *dev, NmbFunction *vs, NmbFunction *fs)
+{
+   struct NmbRenderPipelineDescriptor *d = calloc(1, sizeof(*d));
+   d->vertex = vs;
+   d->fragment = fs;
+   d->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   NmbRenderPipeline *p = mmd_render_pipeline_new(dev, d);
+   free(d);
+   return p;
+}
+
+static void
+p8_frame(const struct p5_ctx *c, NmbRenderPipeline *rp, NmbBuffer *shared, struct p8_frame *out)
+{
+   memset(out, 0, sizeof(*out));
+   memset(&p6s, 0, sizeof(p6s));
+   uint64_t drop;
+   struct mm_range dropu;
+   mm_objects_sync_largest(c->dev, &drop, &dropu, true);
+   const uint64_t base = mmd_buffer_gpu_address(shared);
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor pd = {.width = 256, .height = 256};
+   pd.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &pd) : NULL;
+   struct mm_fake_gpu *fg = mm_objects_fake_gpu(c->dev);
+   const unsigned subs = fg ? fg->nr_submits : 0;
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && mmd_render_set_viewport(e, vp) && mmd_render_set_pipeline(e, rp) &&
+             mmd_encoder_set_buffer(e, 1, shared, P8_POS, 2) && mmd_encoder_set_buffer(e, 1, shared, 0, 5) &&
+             mmd_encoder_set_buffer(e, 2, shared, P8_UNI + 4096, 0);
+   for (unsigned i = 0; ok && i < P8_QUADS; i++) {
+      /* the tint: on 16 bytes (read in place) or off (copied) */
+      const uint64_t tint = (i & 1) ? P8_UNI + 72ull * i + 8 : P8_UNI + 64ull * i;
+      const bool by_offset = i & 1; /* setVertexBufferOffset: to this quad's vertices, base vertex 0 */
+      ok = mmd_encoder_set_buffer(e, 1, shared, tint, 1) &&
+           (!by_offset || mmd_encoder_set_buffer_offset(e, 1, P8_POS + 64ull * i, 2)) &&
+           (by_offset || mmd_encoder_set_buffer_offset(e, 1, P8_POS, 2)) &&
+           mmd_render_draw_indexed(e, 3, 6, 0, shared, 0, 1, by_offset ? 0 : 4 * (int32_t)i, 0);
+   }
+   CHECK(ok, "P8: the frame's draws: %s", mmd_last_error());
+   ok = ok && mmd_encoder_end(e);
+   e = NULL;
+   ok = ok && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P8: the frame ran: %s", mmd_last_error());
+   CHECK(fg && subs < fg->nr_submits, "P8: the frame submitted");
+   for (unsigned i = subs; ok && fg && i < fg->nr_submits; i++) {
+      const struct mm_fake_submit *sub = &fg->submits[i % MM_FAKE_MAX_SUBMITS];
+      char *text = NULL;
+      bool v = !sub->vtc_jc || mm_test_decode(fg, sub->vtc_jc, &text);
+      free(text);
+      text = NULL;
+      bool g = !sub->frag_jc || mm_test_decode(fg, sub->frag_jc, &text);
+      CHECK(v && g, "P8: the frame decodes clean:\n%s", text ? text : "");
+      free(text);
+   }
+   out->f.bytes = p6s.bytes;
+   out->f.ranges = p6s.n;
+   out->f.calls = p6s.calls;
+   out->f.all = p6s.all || p6s.overflow;
+   bool cov = p6_covered(base, base + 12);
+   if (!cov)
+      out->f.missed = 1;
+   for (unsigned i = 0; i < P8_QUADS; i++) {
+      const uint64_t vo = P8_POS + 64ull * i;
+      bool v = p6_covered(base + vo, base + vo + 64), u = true;
+      if (!(i & 1))
+         u = p6_covered(base + P8_UNI + 64ull * i, base + P8_UNI + 64ull * i + 16);
+      if ((!v || !u) && !out->f.missed)
+         out->f.missed = (v ? P8_UNI + 64ull * i : vo) + 1;
+      cov = cov && v && u;
+   }
+   out->f.covered = p6s.all || cov;
+   mm_objects_sync_largest(c->dev, &out->largest, &out->use, true);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+}
+
+static void
+p8_report(const char *what, const struct p8_frame *fr)
+{
+   printf("mali-metal: P8 Home Screen frame out of one %u KiB no-copy buffer (%s): %u indexed quads, synced %.1f KiB in "
+          "%u ranges, %u calls%s; every byte the GPU reads covered: %s; largest one buffer %.1f KiB, most of it (%.1f "
+          "KiB) in a range named for %s %u\n", P8_BUFFER / 1024, what, P8_QUADS, fr->f.bytes / 1024.0, fr->f.ranges,
+          fr->f.calls, fr->f.all ? ", EVERYTHING" : "", fr->f.covered ? "yes" : "NO", fr->largest / 1024.0,
+          fr->use.size / 1024.0, fr->use.kind < MM_USE_KINDS ? mm_use_kind_names[fr->use.kind] : "?", fr->use.slot);
+}
+
+static void
+p8_test(struct p5_ctx *c, struct mm_gpu *gpu)
+{
+   NmbLibrary *vl = mmd_library_new(c->dev, mm_devbuf_vs_bc, mm_devbuf_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(c->dev, mm_devbuf_unused_fs_bc, mm_devbuf_unused_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_devbuf_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_devbuf_unused_fs") : NULL;
+   NmbRenderPipeline *rp = vs && fs ? p8_pipeline(c->dev, vs, fs) : NULL;
+   CHECK(rp, "P8: mm_devbuf_vs / mm_devbuf_unused_fs: %s", mmd_last_error());
+   const struct mm_pipeline *p = rp ? mm_objects_pipeline(rp) : NULL;
+   CHECK(p && (p->vs.dev_known >> 2 & 1) && p->vs.dev_kmin[2] == 16 && p->vs.dev_kmax[2] == 16 &&
+            p->vs.dev_cmin[2] == 0 && p->vs.dev_end[2] == 16,
+         "P8: mm_devbuf_vs reads device buffer 2 at 16 x vertex_id, 16 bytes (known %d, k %u-%u, c %u, end %u)",
+         p ? (int)(p->vs.dev_known >> 2 & 1) : -1, p ? p->vs.dev_kmin[2] : 0, p ? p->vs.dev_kmax[2] : 0,
+         p ? p->vs.dev_cmin[2] : 0, p ? p->vs.dev_end[2] : 0);
+   void *mem = mmap(NULL, P8_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   CHECK(mem != MAP_FAILED, "P8: the shared buffer's memory");
+   if (mem == MAP_FAILED || !rp)
+      goto out;
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   memcpy(mem, quad, sizeof(quad));
+   for (unsigned i = 0; i < P8_QUADS; i++) {
+      const float x = -1 + (i % 4) * 0.5f, y = -1 + (i / 4) * 0.5f;
+      const float v[16] = {x, y, 0, 1, x + 0.5f, y, 0, 1, x, y + 0.5f, 0, 1, x + 0.5f, y + 0.5f, 0, 1};
+      memcpy((char *)mem + P8_POS + 64 * i, v, sizeof(v));
+   }
+   for (unsigned i = 0; i < (P8_BUFFER - P8_UNI) / 4; i++)
+      ((float *)((char *)mem + P8_UNI))[i] = 0.5f;
+   NmbBuffer *shared = mmd_buffer_new_no_copy(c->dev, mem, P8_BUFFER, 0);
+   CHECK(shared, "P8: the no-copy buffer: %s", mmd_last_error());
+   const bool by_caller = gpu->sync_by_caller;
+   gpu->sync_by_caller = true;
+   if (shared) {
+      struct p8_frame warm, fixed, twin;
+      p8_frame(c, rp, shared, &warm);
+      p8_frame(c, rp, shared, &fixed);
+      p8_report("fixed", &fixed);
+      CHECK(!fixed.f.all && fixed.f.covered, "P8: the frame's ranges cover every byte the GPU reads (first missed: "
+            "buffer offset %llu)", (unsigned long long)(fixed.f.missed ? fixed.f.missed - 1 : 0));
+      /* the indices, 11 x 64 bytes of vertices, 6 tints in place: under 1 KiB */
+      CHECK(fixed.f.bytes <= 4 * 1024, "P8: a Home Screen frame syncs at most 4 KiB of the shared buffer (%llu bytes)",
+            (unsigned long long)fixed.f.bytes);
+      CHECK(fixed.largest <= 4 * 1024 && fixed.use.big && fixed.use.kind < MM_USE_KINDS,
+            "P8: sync why's largest one buffer is small and named (%llu bytes, kind %u)",
+            (unsigned long long)fixed.largest, fixed.use.kind);
+      mm_dev_mutation = 1;
+      p8_frame(c, rp, shared, &twin);
+      mm_dev_mutation = 0;
+      p8_report("twin: device buffers whole", &twin);
+      CHECK(twin.f.bytes >= 4300ull * 1024 && twin.largest >= 4300ull * 1024,
+            "P8 twin: the device binding's rest synced again, the phone's 4379 KiB (%.1f KiB, largest %.1f KiB)",
+            twin.f.bytes / 1024.0, twin.largest / 1024.0);
+      CHECK(twin.use.kind == MM_USE_VS_DEVICE && twin.use.slot == 2 && twin.use.size >= 4300ull * 1024,
+            "P8 twin: sync why names the vertex device buffer 2 for it (kind %u slot %u, %.1f KiB)", twin.use.kind,
+            twin.use.slot, twin.use.size / 1024.0);
+      (void)warm;
+      mmd_buffer_release(shared);
+   }
+   gpu->sync_by_caller = by_caller;
+   munmap(mem, P8_BUFFER);
+out:
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+}
+
+/* P8: the phones' caches hold fixed_vert_lph_spc already, made before the device extents: such an entry (a vertex
+ * function with device buffers) is compiled once more and stored with them, then found bounded. Made here by the twin
+ * (mutation 2 stores none). */
+static void
+p8_cache_one(const char *dir, uint64_t *hits, uint64_t *compiles, bool *known)
+{
+   NmbDevice *dev = mmd_device_open("fake", dir);
+   NmbLibrary *vl = dev ? mmd_library_new(dev, mm_devbuf_vs_bc, mm_devbuf_vs_bc_size, true) : NULL;
+   NmbLibrary *fl = dev ? mmd_library_new(dev, mm_devbuf_unused_fs_bc, mm_devbuf_unused_fs_bc_size, true) : NULL;
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_devbuf_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_devbuf_unused_fs") : NULL;
+   NmbRenderPipeline *rp = vs && fs ? p8_pipeline(dev, vs, fs) : NULL;
+   struct NmbShaderCacheStats st = {0};
+   const struct mm_pipeline *p = rp ? mm_objects_pipeline(rp) : NULL;
+   *hits = *compiles = 0;
+   *known = false;
+   if (p && mmd_device_shader_cache_stats(dev, &st)) {
+      *hits = st.hits;
+      *compiles = st.misses;
+      *known = (p->vs.dev_known >> 2) & 1;
+   }
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
+static void
+p8_cache(void)
+{
+   char dir[] = "/tmp/mm-p8-cache-XXXXXX";
+   if (!mkdtemp(dir)) {
+      CHECK(false, "P8: a cache directory");
+      return;
+   }
+   uint64_t h0, c0, h1, c1, h2, c2;
+   bool k0, k1, k2;
+   mm_dev_mutation = 2;
+   p8_cache_one(dir, &h0, &c0, &k0);
+   mm_dev_mutation = 0;
+   p8_cache_one(dir, &h1, &c1, &k1);
+   p8_cache_one(dir, &h2, &c2, &k2);
+   printf("mali-metal: P8 cache: before the device extents %llu compiled, bounded %d; then %llu found, %llu compiled, "
+          "bounded %d; then %llu found, %llu compiled, bounded %d\n", (unsigned long long)c0, k0,
+          (unsigned long long)h1, (unsigned long long)c1, k1, (unsigned long long)h2, (unsigned long long)c2, k2);
+   CHECK(c0 == 2 && !k0, "P8 twin: entries without the device extents, unbounded (%llu compiled)",
+         (unsigned long long)c0);
+   /* the vertex function compiled again (the fragment one, with no device buffer read, found as it is) */
+   CHECK(h1 == 1 && c1 == 1 && k1, "P8: the vertex function's entry compiled again, once, with them (%llu found, %llu "
+         "compiled)", (unsigned long long)h1, (unsigned long long)c1);
+   CHECK(h2 == 2 && c2 == 0 && k2, "P8: then both found, bounded from the cache (%llu found, %llu compiled)",
+         (unsigned long long)h2, (unsigned long long)c2);
+   p7_rm(dir);
+}
+
 void
 mm_test_p5(void)
 {
@@ -848,6 +1085,8 @@ mm_test_p5(void)
    p7_pointer_uniforms(&c);
    p7_cache();
    p6_test(&c, gpu);
+   p8_test(&c, gpu);
+   p8_cache();
 #if !P5_TSAN
    sigaction(SIGSEGV, &old_segv, NULL);
    sigaction(SIGBUS, &old_bus, NULL);
