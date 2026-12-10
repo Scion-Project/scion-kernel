@@ -26,6 +26,7 @@
 #include "mali_metal.h"
 #include "mmt_tables.h"
 #include "mmd_abi.h"
+#include "ycbcr.h"
 
 #define MMD_REFUSE(...)                                                                                        \
    do {                                                                                                         \
@@ -86,6 +87,7 @@ struct NmbDevice {
 };
 
 static double mo_now(void);
+static const char *mo_fourcc(uint32_t code, char out[5]);
 
 struct NmbHeap;
 /* What a resource made from a heap keeps: the heap, the place it asked for (placement heaps), the bytes it counts
@@ -842,6 +844,8 @@ mo_held_format(uint64_t format)
    struct mmt_pixel_format_info fi = {0};
    if (format > UINT32_MAX)
       return format;
+   if (mo_ycc_format(format, NULL))
+      return 115; /* a two-plane YCbCr texture's shadow (N13: src/ycbcr.h) */
    mmt_pixel_format((uint32_t)format, &fi);
    return fi.held_as_rgba16f ? 115 /* MTLPixelFormatRGBA16Float */ : format;
 }
@@ -1396,12 +1400,26 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
 }
 
+/* A two-plane YCbCr format (src/ycbcr.h) is made over an IOSurface's planes only: plain creation, a heap's, a linear
+ * texture's or one over a buffer answers nil in Metal (and the bridge), so here a refusal by name. */
+static bool
+mo_ycc_elsewhere(const struct NmbTextureDescriptor *desc, const char *call)
+{
+   if (!desc || !mo_ycc_format(desc->format, NULL))
+      return false;
+   MO_REFUSE(call, "mali-metal: not supported: a two-plane YCbCr texture (format %llu) but over an IOSurface's planes "
+             "(Metal makes it only with newTextureWithDescriptor:iosurface:plane:)", (unsigned long long)desc->format);
+   return true;
+}
+
 static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
 
 /* newTextureWithDescriptor: in the driver's own memory; a held format (mo_held_format) in the format it is held in */
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 {
+   if (mo_ycc_elsewhere(desc, "texture_new"))
+      return NULL;
    if (!desc || mo_held_format(desc->format) == desc->format)
       return mo_texture_new_held(d, desc);
    struct NmbTextureDescriptor held = *desc;
@@ -1473,6 +1491,14 @@ struct mo_xr {
    uint8_t *mirror; /* the packed rows as last converted, width * bpp bytes each (then width alpha bytes) */
    bool mirror_valid;
    struct mm_xr_stats stats;
+   /* a two-plane YCbCr texture (N13, src/ycbcr.h): plane 0 is the luma plane at cpu/gpu/pitch, plane 1 the chroma
+    * plane at alpha_cpu/alpha_gpu/alpha_pitch, alpha_rows rows of it; the mirror holds the luma rows (row_bytes each)
+    * then the chroma rows (alpha_row_bytes each), dirty one flag a row of each */
+   bool is_ycc;
+   struct mo_ycc ycc;
+   uint64_t alpha_rows, row_bytes, alpha_row_bytes;
+   uint8_t *dirty;
+   uint16_t *to_half; /* the half of each step of the format's grid (mo_ycc_den + 1 of them) */
 };
 
 /* Bytes a pixel of an extended-range format the driver converts over a buffer; 0 for any other format. */
@@ -1644,7 +1670,8 @@ mo_xr_ranges(const struct mo_xr *xr, uint64_t height, struct mm_range r[2])
 {
    /* each plane's own rows: the colour plane's, and the alpha plane's of a two-plane texture -- not the bytes between */
    r[0] = (struct mm_range){.gpu = xr->gpu, .size = xr->pitch * height, .written = true};
-   r[1] = (struct mm_range){.gpu = xr->alpha_gpu, .size = xr->alpha_pitch * height, .written = true};
+   r[1] = (struct mm_range){.gpu = xr->alpha_gpu, .size = xr->alpha_pitch * (xr->is_ycc ? xr->alpha_rows : height),
+                            .written = true};
    return xr->alpha_cpu ? 2 : 1;
 }
 
@@ -1665,10 +1692,17 @@ mm_objects_texture_xr_ranges(struct NmbTexture *t, struct mm_range out[2])
 }
 
 /* Before a pass that reads it: the rows of the buffer that changed since they were last converted, into the shadow. */
+static void mo_ycc_load(NmbTexture *t);
+static void mo_ycc_store(NmbTexture *t);
+
 static void
 mo_xr_load(NmbTexture *t)
 {
    struct mo_xr *xr = t->xr;
+   if (xr->is_ycc) {
+      mo_ycc_load(t);
+      return;
+   }
    const double t0 = mo_now();
    const uint64_t w = t->desc.width, h = t->desc.height, row = w * xr->bpp, arow = xr->alpha_cpu ? w : 0;
    pthread_mutex_lock(&xr->lock);
@@ -1700,6 +1734,10 @@ static void
 mo_xr_store(NmbTexture *t)
 {
    struct mo_xr *xr = t->xr;
+   if (xr->is_ycc) {
+      mo_ycc_store(t);
+      return;
+   }
    const double t0 = mo_now();
    const uint64_t w = t->desc.width, h = t->desc.height, row = w * xr->bpp, arow = xr->alpha_cpu ? w : 0;
    pthread_mutex_lock(&xr->lock);
@@ -1778,6 +1816,8 @@ mo_xr_free(struct mo_xr *xr)
       return;
    pthread_mutex_destroy(&xr->lock);
    free(xr->mirror);
+   free(xr->dirty);
+   free(xr->to_half);
    free(xr);
 }
 
@@ -1844,6 +1884,240 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    return t;
 }
 
+/* ---- two-plane YCbCr textures over an IOSurface's planes (N13; the arithmetic in src/ycbcr.h) ------------------ */
+
+static pthread_once_t mo_ycc_tables_once = PTHREAD_ONCE_INIT;
+
+/* Before a pass that reads it: the planes' rows that changed since they were last converted (a luma row, or a chroma
+ * row the texel row filters from), into the shadow. */
+static void
+mo_ycc_load(NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   const struct mo_ycc *y = &xr->ycc;
+   const double t0 = mo_now();
+   const uint64_t w = t->desc.width, h = t->desc.height, ch = xr->alpha_rows, row = xr->row_bytes,
+                  crow = xr->alpha_row_bytes, cw = mo_ycc_cw(y, w);
+   pthread_mutex_lock(&xr->lock);
+   mo_xr_sync(t->device, xr, h);
+   uint8_t *ml = xr->mirror, *mc = xr->mirror + h * row, *dl = xr->dirty, *dc = xr->dirty + h;
+   for (uint64_t r = 0; r < h; r++) {
+      const uint8_t *src = xr->cpu + r * xr->pitch;
+      dl[r] = !xr->mirror_valid || memcmp(ml + r * row, src, row);
+      if (dl[r])
+         memcpy(ml + r * row, src, row); /* converted from the copy: one consistent row, whatever another process does */
+   }
+   for (uint64_t r = 0; r < ch; r++) {
+      const uint8_t *src = xr->alpha_cpu + r * xr->alpha_pitch;
+      dc[r] = !xr->mirror_valid || memcmp(mc + r * crow, src, crow);
+      if (dc[r])
+         memcpy(mc + r * crow, src, crow);
+   }
+   unsigned rows = 0;
+   for (uint64_t r = 0; r < h; r++) {
+      bool d = dl[r];
+      if (y->sy) {
+         const uint64_t c0 = r / 2, c1 = (r & 1) ? (c0 + 1 < ch ? c0 + 1 : ch - 1) : (c0 ? c0 - 1 : 0);
+         d = d || dc[c0] || dc[c1];
+      } else
+         d = d || dc[r];
+      if (!d)
+         continue;
+      uint16_t *out = (uint16_t *)((uint8_t *)t->bo.cpu + r * t->row_pitch);
+      const uint8_t *lrow = ml + r * row;
+      for (uint64_t x = 0; x < w; x++, out += 4) {
+         unsigned cb, cr, rgb[3];
+         mo_ycc_chroma(y, mc, crow, cw, ch, x, r, &cb, &cr);
+         mo_ycc_texel(y, mo_ycc_code(y, lrow, x), cb, cr, rgb);
+         out[0] = xr->to_half[rgb[0]];
+         out[1] = xr->to_half[rgb[1]];
+         out[2] = xr->to_half[rgb[2]];
+         out[3] = 0x3c00; /* alpha 1 */
+      }
+      rows++;
+   }
+   xr->mirror_valid = true;
+   xr->stats.loads++;
+   xr->stats.rows_converted += rows;
+   xr->stats.load_us += (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_unlock(&xr->lock);
+   if (mm_verbose)
+      fprintf(mm_verbose_out(), "mali-metal: YCbCr texture %llux%llu fmt %llu: %u rows into its shadow\n",
+              (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
+}
+
+/* After a pass that stored it: every texel of the shadow into both planes (and the mirror), the bytes between the rows
+ * and the planes kept (mo_ycc_renders says which layouts get here). */
+static void
+mo_ycc_store(NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   const struct mo_ycc *y = &xr->ycc;
+   const double t0 = mo_now();
+   const uint64_t w = t->desc.width, h = t->desc.height, ch = xr->alpha_rows, row = xr->row_bytes,
+                  crow = xr->alpha_row_bytes, cw = mo_ycc_cw(y, w);
+   const unsigned max = (1u << y->bits) - 1;
+   pthread_mutex_lock(&xr->lock);
+   uint8_t *ml = xr->mirror, *mc = xr->mirror + h * row;
+   /* the rows as they are: the bytes of a unit no texel covers (none for the layouts stored) stay */
+   for (uint64_t r = 0; r < h; r++)
+      memcpy(ml + r * row, xr->cpu + r * xr->pitch, row);
+   for (uint64_t r = 0; r < ch; r++)
+      memcpy(mc + r * crow, xr->alpha_cpu + r * xr->alpha_pitch, crow);
+#define MO_YCC_PX(px, py) ((const uint16_t *)((const uint8_t *)t->bo.cpu + (py) * t->row_pitch) + (px) * 4)
+   if (y->out == MO_YCC_CODES) {
+      for (uint64_t r = 0; r < h; r++)
+         for (uint64_t x = 0; x < w; x++) {
+            const uint16_t *p = MO_YCC_PX(x, r);
+            unsigned c[3];
+            for (unsigned k = 0; k < 3; k++) {
+               const float v = mo_half_to_float(p[k]);
+               c[k] = v != v ? 0 : (unsigned)floor((double)(v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v) * max + 0.5);
+            }
+            mo_ycc_put(y, ml + r * row, x, c[1]);            /* Y: green */
+            mo_ycc_put(y, mc + r * crow, 2 * x, c[2]);       /* Cb: blue */
+            mo_ycc_put(y, mc + r * crow, 2 * x + 1, c[0]);   /* Cr: red */
+         }
+   } else {
+      int64_t c[3][3], o[3];
+      mo_ycc_rows(y, c, o);
+      const unsigned tb = y->bits == 8 ? 6 : 4, ts = 26 - tb;
+      for (uint64_t r = 0; r < h; r++)
+         for (uint64_t x = 0; x < w; x++) {
+            const uint16_t *p = MO_YCC_PX(x, r);
+            const int64_t g[3] = {mo_ycc_grid(mo_half_to_float(p[0])), mo_ycc_grid(mo_half_to_float(p[1])),
+                                  mo_ycc_grid(mo_half_to_float(p[2]))};
+            const int64_t term = (c[0][0] * g[0] + c[0][1] * g[1] + c[0][2] * g[2]) >> ts;
+            mo_ycc_put(y, ml + r * row, x, mo_ycc_clamp_code(o[0] + ((term + (1 << (tb - 1))) >> tb), max));
+         }
+      const unsigned k = y->sx + y->sy;
+      for (uint64_t cy = 0; cy < ch; cy++)
+         for (uint64_t cx = 0; cx < cw; cx++) {
+            int64_t sum[2] = {0, 0};
+            for (unsigned j = 0; j <= y->sy; j++)
+               for (unsigned i = 0; i <= y->sx; i++) {
+                  const uint16_t *p = MO_YCC_PX((cx << y->sx) + i, (cy << y->sy) + j);
+                  const int64_t g[3] = {mo_ycc_grid(mo_half_to_float(p[0])), mo_ycc_grid(mo_half_to_float(p[1])),
+                                        mo_ycc_grid(mo_half_to_float(p[2]))};
+                  for (unsigned q = 0; q < 2; q++)
+                     sum[q] += (c[q + 1][0] * g[0] + c[q + 1][1] * g[1] + c[q + 1][2] * g[2]) >> ts;
+               }
+            for (unsigned q = 0; q < 2; q++)
+               mo_ycc_put(y, mc + cy * crow, 2 * cx + q,
+                          mo_ycc_clamp_code(o[q + 1] + ((sum[q] + ((int64_t)1 << (tb - 1 + k))) >> (tb + k)), max));
+         }
+   }
+#undef MO_YCC_PX
+   for (uint64_t r = 0; r < h; r++)
+      memcpy(xr->cpu + r * xr->pitch, ml + r * row, row);
+   for (uint64_t r = 0; r < ch; r++)
+      memcpy(xr->alpha_cpu + r * xr->alpha_pitch, mc + r * crow, crow);
+   mo_xr_sync(t->device, xr, h);
+   xr->mirror_valid = true;
+   xr->stats.stores++;
+   xr->stats.store_us += (uint64_t)((mo_now() - t0) * 1e6);
+   pthread_mutex_unlock(&xr->lock);
+}
+
+/* A two-plane YCbCr texture of desc over plane 0 of the surface sp names (the frontend's import of its pages, b):
+ * held in an RGBA16Float shadow (src/ycbcr.h). Refused by name: another plane, an OSType whose codes are not the
+ * format's (bits, packing) or whose chroma plane is coarser than the format's, a matrix Metal does not read, a size
+ * other than the surface's, and planes whose rows do not hold their codes, overlap or lie outside the buffer. */
+static NmbTexture *
+mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const struct NmbSurfacePlane *sp)
+{
+   struct mo_ycc y;
+   char cc[5];
+   mo_ycc_format(desc->format, &y);
+   unsigned sbits = 0, ssx = 0, ssy = 0;
+   bool spacked = false, video = false;
+   const int matrix = mo_ycc_matrix(sp->matrix);
+   if (!sp->has_ycbcr || !mo_ycc_surface(sp->pixel_format, &sbits, &spacked, &video, &ssx, &ssy) ||
+       sbits != y.bits || spacked != y.packed || (ssx && !y.sx) || (ssy && !y.sy) || sp->plane != 0 || matrix < 0) {
+      MMD_REFUSE("mali-metal: not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
+                 "OSType '%s'%s%s%s (N13: plane 0 of a two-plane surface of the format's codes and no coarser chroma; "
+                 "matrix BT.601, BT.709, BT.2020 or SMPTE 240M)", (unsigned long long)desc->format,
+                 (unsigned long long)sp->plane, mo_fourcc(sp->pixel_format, cc),
+                 sp->has_ycbcr ? "" : " without a second plane", matrix < 0 ? ", matrix " : "",
+                 matrix < 0 ? sp->matrix : "");
+      return NULL;
+   }
+   y.video = video;
+   y.matrix = (uint8_t)matrix;
+   const uint64_t w = desc->width, h = desc->height, cw = mo_ycc_cw(&y, w), ch = mo_ycc_ch(&y, h);
+   const uint64_t row = mo_ycc_row_bytes(&y, w), crow = mo_ycc_row_bytes(&y, 2 * cw);
+   const uint64_t lend = sp->offset + sp->bytes_per_row * (h - 1) + row,
+                  cend = sp->chroma_offset + sp->chroma_bytes_per_row * (ch - 1) + crow;
+   if (!w || !h || w != sp->width || h != sp->height || desc->levels != 1 || sp->bytes_per_row < row ||
+       sp->chroma_bytes_per_row < crow || lend > b->length || cend > b->length || !b->bo.cpu ||
+       !(sp->chroma_offset >= lend || cend <= sp->offset)) {
+      MMD_REFUSE("mali-metal: not supported: a %llux%llu two-plane YCbCr texture (format %llu) over a %llux%llu "
+                 "IOSurface of OSType '%s', luma at %llu (%llu bytes a row), chroma at %llu (%llu bytes a row), in a "
+                 "%llu-byte buffer (N13: the surface's size, one level, rows that hold their codes, planes apart and "
+                 "inside the buffer)", (unsigned long long)w, (unsigned long long)h, (unsigned long long)desc->format,
+                 (unsigned long long)sp->width, (unsigned long long)sp->height, mo_fourcc(sp->pixel_format, cc),
+                 (unsigned long long)sp->offset, (unsigned long long)sp->bytes_per_row,
+                 (unsigned long long)sp->chroma_offset, (unsigned long long)sp->chroma_bytes_per_row,
+                 (unsigned long long)b->length);
+      return NULL;
+   }
+   struct NmbTextureDescriptor held = *desc;
+   held.format = 115;
+   held.options &= ~0xf0ull; /* the shadow is the driver's memory */
+   if (!mo_texture_desc_ok(&held, false))
+      return NULL;
+   pthread_once(&mo_ycc_tables_once, mo_ycc_tables_make);
+   struct mo_xr *xr = calloc(1, sizeof(*xr));
+   const unsigned den = mo_ycc_den(&y);
+   if (xr) {
+      xr->mirror = malloc(h * row + ch * crow);
+      xr->dirty = malloc(h + ch);
+      xr->to_half = malloc((den + 1) * sizeof(uint16_t));
+   }
+   NmbTexture *t = xr && xr->mirror && xr->dirty && xr->to_half ? mo_texture_new_held(b->device, &held) : NULL;
+   if (!t) {
+      if (!xr || !xr->mirror || !xr->dirty || !xr->to_half)
+         MMD_REFUSE("mali-metal: out of memory");
+      else
+         mm_set_call("texture_new_iosurface");
+      mo_xr_free(xr);
+      return NULL;
+   }
+   for (unsigned i = 0; i <= den; i++)
+      xr->to_half[i] = mo_half_from_float((float)((double)i / den));
+   pthread_mutex_init(&xr->lock, NULL);
+   xr->buffer = b;
+   xr->is_ycc = true;
+   xr->ycc = y;
+   xr->cpu = (uint8_t *)b->bo.cpu + sp->offset;
+   xr->gpu = b->bo.gpu + sp->offset;
+   xr->pitch = sp->bytes_per_row;
+   xr->alpha_cpu = (uint8_t *)b->bo.cpu + sp->chroma_offset;
+   xr->alpha_gpu = b->bo.gpu + sp->chroma_offset;
+   xr->alpha_pitch = sp->chroma_bytes_per_row;
+   xr->alpha_rows = ch;
+   xr->row_bytes = row;
+   xr->alpha_row_bytes = crow;
+   t->xr = xr;
+   t->desc.format = desc->format;
+   return t;
+}
+
+/* Whether a pass may store into the texture (or view) t: false, refused by name, for a two-plane YCbCr texture whose
+ * layout or size no store is defined for (src/ycbcr.h's mo_ycc_renders) */
+static bool
+mo_ycc_target_ok(NmbTexture *t, unsigned i)
+{
+   NmbTexture *root = mo_xr_root(t);
+   if (!root || !root->xr->is_ycc || mo_ycc_renders(&root->xr->ycc, root->desc.width, root->desc.height))
+      return true;
+   MMD_REFUSE("mali-metal: not supported: rendering into a %llux%llu two-plane YCbCr texture of format %llu on colour "
+              "attachment %u (N13: the unpacked YCBCR8/10 formats at sizes their chroma blocks tile, and RGB8/10_444_2P; "
+              "not the _sRGB twins, the packed or the subsampled code formats)", (unsigned long long)root->desc.width,
+              (unsigned long long)root->desc.height, (unsigned long long)root->desc.format, i);
+   return false;
+}
+
 bool
 mm_objects_texture_xr(struct NmbTexture *t, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
                       struct mm_xr_stats *stats)
@@ -1865,6 +2139,8 @@ NmbTexture *
 mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset,
                           uint64_t bytes_per_row, bool iosurface)
 {
+   if (mo_ycc_elsewhere(desc, "texture_new_on_buffer"))
+      return NULL;
    if (desc && (desc->format == 550 || desc->format == 551)) {
       MMD_REFUSE("mali-metal: not supported: a two-plane extended-range texture (format %llu) over a buffer or a "
                  "surface without planes (N12: over plane 0 of a two-plane 'b3a8' IOSurface only)",
@@ -1935,6 +2211,8 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
       }
       return mo_texture_new_xr(b, desc, sp->offset, sp->bytes_per_row, sp->chroma_offset, sp->chroma_bytes_per_row);
    }
+   if (mo_ycc_format(desc->format, NULL))
+      return mo_texture_new_ycc(b, desc, sp);
    if ((sp->planar || sp->has_ycbcr) && mo_two_plane_ycbcr(desc->format)) {
       MMD_REFUSE("mali-metal: not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
                  "OSType '%s' (N12: a plane as a one-plane format, R8/RG8/R16/RG16)", (unsigned long long)desc->format,
@@ -1971,6 +2249,12 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu of a texture of type %llu (M3: 2D "
                  "views of a 2D texture's one slice, 1D views of a 1D texture)", (unsigned long long)kind,
                  (unsigned long long)slices[0], (unsigned long long)slices[1], (unsigned long long)t->desc.type);
+      return NULL;
+   }
+   if ((mo_ycc_format(format, NULL) || mo_ycc_format(t->desc.format, NULL)) && format != t->desc.format) {
+      MMD_REFUSE("mali-metal: not supported: a view as format %llu of a texture of format %llu (N13: a two-plane YCbCr "
+                 "texture is viewed as its own format only)", (unsigned long long)format,
+                 (unsigned long long)t->desc.format);
       return NULL;
    }
    uint32_t vbw, vbh, tbw, tbh;
@@ -4020,6 +4304,8 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
                     fi.reason && fi.reason[0] ? fi.reason : "not a colour render target on Bifrost v6");
          return NULL;
       }
+      if (!mo_ycc_target_ok(c->texture, i))
+         return NULL;
       struct mm_image *img = mo_texture_level_image(c->texture, c->level);
       if (!img || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
          MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
@@ -5276,6 +5562,8 @@ mmd_heap_new_buffer(const NmbHeap *h, uint64_t length, uint64_t options, uint64_
 NmbTexture *
 mmd_heap_new_texture(const NmbHeap *h, const struct NmbTextureDescriptor *desc, uint64_t offset)
 {
+   if (mo_ycc_elsewhere(desc, "heap_new_texture"))
+      return NULL;
    NmbHeap *m = (NmbHeap *)h;
    uint64_t sa[2];
    struct mo_heap_ref r;
@@ -5343,6 +5631,8 @@ NmbTexture *
 mmd_texture_new_linear(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset, uint64_t bytes_per_row,
                        uint64_t bytes_per_image)
 {
+   if (mo_ycc_elsewhere(desc, "texture_new_linear"))
+      return NULL;
    (void)bytes_per_image; /* one slice */
    if (!b || !desc) {
       MMD_REFUSE("mali-metal: a linear texture without a buffer or a descriptor");
