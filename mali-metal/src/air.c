@@ -408,7 +408,9 @@ mm_cache_store(struct mm_device *dev, const blake3_hash key, const struct pan_sh
 
    char path[600], tmp[640];
    mm_cache_path(dev, key, path, sizeof(path));
-   snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid());
+   /* the process's and this store's: two threads storing one key (pipelines are made on several) write two files */
+   static unsigned stores;
+   snprintf(tmp, sizeof(tmp), "%s.%d.%u.tmp", path, (int)getpid(), __atomic_add_fetch(&stores, 1, __ATOMIC_RELAXED));
    FILE *f = fopen(tmp, "wb");
    if (!f)
       return;
@@ -991,11 +993,8 @@ compiled:
       memcpy(cd.cpu, (const uint8_t *)binary.data + code_size, csize);
       out->const_data = cd.gpu;
    }
-   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, code_size, 128);
-   if (!code.cpu)
+   if (!(out->code = mm_code_upload(dev, binary.data, code_size)))
       goto fail;
-   memcpy(code.cpu, binary.data, code_size);
-   out->code = code.gpu;
    out->code_size = code_size;
    util_dynarray_fini(&binary);
    pan_pack(&out->rsd, RENDERER_STATE, cfg) {
@@ -1159,12 +1158,10 @@ compiled:;
       memcpy(cd.cpu, (const uint8_t *)binary.data + code_size, csize);
       out->cs.const_data = cd.gpu;
    }
-   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, code_size, 128);
+   out->cs.code = mm_code_upload(dev, binary.data, code_size);
    struct pan_ptr rsd = pan_pool_alloc_desc(&dev->state.base, RENDERER_STATE);
-   if (!code.cpu || !rsd.cpu)
+   if (!out->cs.code || !rsd.cpu)
       goto fail;
-   memcpy(code.cpu, binary.data, code_size);
-   out->cs.code = code.gpu;
    out->cs.code_size = code_size;
    util_dynarray_fini(&binary);
    /* panvk_shader_upload's RSD of a compute shader */

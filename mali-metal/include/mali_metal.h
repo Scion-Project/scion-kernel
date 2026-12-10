@@ -80,7 +80,7 @@ struct mm_gpu {
 
 /* ---- the fake GPU (host tests) ---------------------------------------------------------------------------------- */
 
-#define MM_FAKE_MAX_BOS 512
+#define MM_FAKE_MAX_BOS 4096
 #define MM_FAKE_MAX_SUBMITS 64 /* the submission log keeps the last 64: submits[(n - 1) % 64] for submission n */
 
 struct mm_fake_submit {

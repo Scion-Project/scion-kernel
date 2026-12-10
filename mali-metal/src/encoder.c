@@ -38,6 +38,9 @@
 #include "lib/pan_shader.h"
 #include "lib/pan_texture.h"
 #include "util/format/u_format.h"
+#include "util/hash_table.h"
+#define XXH_INLINE_ALL
+#include "util/xxhash.h"
 #include "model/pan_model.h"
 
 /* ---- errors -------------------------------------------------------------------------------------------------- */
@@ -111,16 +114,32 @@ mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, c
    pool->name = name;
 }
 
+/* A device's pool: allocations from any thread. N7.1's journal has backboardd making pipelines on two threads at once
+ * (one a 75 ms compile while the other made seven), and textures (their descriptors are in the state pool) come from
+ * others: a bump allocator without the lock hands two callers the same bytes. */
+void
+mm_pool_init_locked(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name)
+{
+   mm_pool_init(pool, gpu, slab, exec, name);
+   pthread_mutex_init(&pool->lock, NULL);
+   pool->locked = true;
+}
+
 void
 mm_pool_finish(struct mm_pool *pool)
 {
    for (unsigned i = 0; i < pool->nr_bos; i++)
       pool->gpu->ops->bo_free(pool->gpu->impl, &pool->bos[i]);
-   pool->nr_bos = 0;
+   free(pool->bos);
+   pool->bos = NULL;
+   pool->nr_bos = pool->cap_bos = 0;
+   if (pool->locked)
+      pthread_mutex_destroy(&pool->lock);
+   pool->locked = false;
 }
 
 static struct pan_ptr
-mm_pool_alloc(struct mm_pool *pool, size_t sz, unsigned alignment)
+mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
 {
    struct pan_ptr none = {0};
 
@@ -135,9 +154,17 @@ mm_pool_alloc(struct mm_pool *pool, size_t sz, unsigned alignment)
          return (struct pan_ptr){.cpu = (char *)bo->cpu + at, .gpu = bo->gpu + at};
       }
    }
-   if (pool->nr_bos == ARRAY_SIZE(pool->bos)) {
-      mm_set_error("mali-metal: pool %s is out of buffers", pool->name);
-      return none;
+   /* No limit but memory's: a device's pools grow for as long as the process makes pipelines and textures (a fixed 64
+    * buffers of 64 KB stopped pipeline creation after about 180 of Core Animation's: an abort, not a fallback). */
+   if (pool->nr_bos == pool->cap_bos) {
+      const unsigned cap = pool->cap_bos ? 2 * pool->cap_bos : 16;
+      struct mm_bo *bos = realloc(pool->bos, cap * sizeof(*bos));
+      if (!bos) {
+         mm_set_error("mali-metal: out of memory (pool %s, %u buffers)", pool->name, pool->nr_bos);
+         return none;
+      }
+      pool->bos = bos;
+      pool->cap_bos = cap;
    }
    uint64_t size = MAX2(pool->base.slab_size, ALIGN_POT(sz + alignment, 4096));
    struct mm_bo *bo = &pool->bos[pool->nr_bos];
@@ -148,6 +175,49 @@ mm_pool_alloc(struct mm_pool *pool, size_t sz, unsigned alignment)
    pool->used = sz;
    pool->total += sz;
    return (struct pan_ptr){.cpu = bo->cpu, .gpu = bo->gpu};
+}
+
+static struct pan_ptr
+mm_pool_alloc(struct mm_pool *pool, size_t sz, unsigned alignment)
+{
+   if (!pool->locked)
+      return mm_pool_alloc_unlocked(pool, sz, alignment);
+   pthread_mutex_lock(&pool->lock);
+   const struct pan_ptr p = mm_pool_alloc_unlocked(pool, sz, alignment);
+   pthread_mutex_unlock(&pool->lock);
+   return p;
+}
+
+struct mm_code {
+   const void *cpu;
+   uint64_t gpu;
+   uint32_t size;
+};
+
+uint64_t
+mm_code_upload(struct mm_device *dev, const void *data, uint32_t size)
+{
+   const uint64_t key = XXH64(data, size, size);
+   pthread_mutex_lock(&dev->code_lock);
+   struct mm_code *c = _mesa_hash_table_u64_search(dev->codes, key);
+   if (c && c->size == size && !memcmp(c->cpu, data, size)) {
+      dev->code_bytes_shared += size;
+      pthread_mutex_unlock(&dev->code_lock);
+      return c->gpu;
+   }
+   const struct pan_ptr p = pan_pool_alloc_aligned(&dev->code.base, size, 128);
+   if (!p.cpu) {
+      pthread_mutex_unlock(&dev->code_lock);
+      return 0;
+   }
+   memcpy(p.cpu, data, size);
+   dev->code_bytes += size;
+   if (!c && (c = ralloc(dev->codes, struct mm_code))) { /* a collision keeps the first: the second is a plain copy */
+      *c = (struct mm_code){.cpu = p.cpu, .gpu = p.gpu, .size = size};
+      _mesa_hash_table_u64_insert(dev->codes, key, c);
+   }
+   pthread_mutex_unlock(&dev->code_lock);
+   return p.gpu;
 }
 
 PAN_POOL_ALLOCATOR(struct mm_pool, mm_pool_alloc)
@@ -183,8 +253,16 @@ mm_device_new(struct mm_gpu *gpu)
    dev->glsl_types = true;
    /* As pan_query_tiler_features(): bits 8..11 of TILER_FEATURES are the hierarchy's maximum levels. */
    dev->tiler_max_levels = (gpu->tiler_features >> 8) & 0xf;
-   mm_pool_init(&dev->state, gpu, 64 * 1024, false, "mm-state");
-   mm_pool_init(&dev->code, gpu, 64 * 1024, true, "mm-code");
+   mm_pool_init_locked(&dev->state, gpu, 64 * 1024, false, "mm-state");
+   mm_pool_init_locked(&dev->code, gpu, 64 * 1024, true, "mm-code");
+   pthread_mutex_init(&dev->tables_lock, NULL);
+   pthread_mutex_init(&dev->code_lock, NULL);
+   dev->locks = true;
+   if (!(dev->codes = _mesa_hash_table_u64_create(NULL))) {
+      mm_set_error("mali-metal: out of memory");
+      mm_device_destroy(dev);
+      return NULL;
+   }
 
    if (!gpu->ops->bo_new(gpu->impl, MM_TILER_HEAP_BYTES, false, "mm-tiler-heap", &dev->tiler_heap) ||
        !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions",
@@ -211,6 +289,15 @@ mm_device_destroy(struct mm_device *dev)
       return;
    mm_pool_finish(&dev->state);
    mm_pool_finish(&dev->code);
+   _mesa_hash_table_u64_destroy(dev->codes);
+   for (unsigned i = 0; i < dev->frame_shader_count; i++)
+      free(dev->frame_shaders[i]);
+   free(dev->frame_shaders);
+   free(dev->blend_shaders);
+   if (dev->locks) {
+      pthread_mutex_destroy(&dev->tables_lock);
+      pthread_mutex_destroy(&dev->code_lock);
+   }
    if (dev->glsl_types)
       glsl_type_singleton_decref();
    if (dev->tiler_heap.size)
@@ -821,6 +908,8 @@ mm_lower_blend_const(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 }
 
 /* panvk's get_blend_shader: GENX(pan_blend_create_shader) compiled as a blend shader, one per key and device */
+static uint64_t mm_blend_shader_locked(struct mm_device *dev, const struct pan_blend_shader_key *k);
+
 static uint64_t
 mm_blend_shader(struct mm_device *dev, enum pipe_format format, const struct pan_blend_equation *eq,
                 nir_alu_type src0_type, nir_alu_type src1_type, unsigned rt)
@@ -833,6 +922,23 @@ mm_blend_shader(struct mm_device *dev, enum pipe_format format, const struct pan
    key.rt = rt;
    key.nr_samples = 1;
    key.equation = *eq;
+   pthread_mutex_lock(&dev->tables_lock);
+   const uint64_t code = mm_blend_shader_locked(dev, &key);
+   pthread_mutex_unlock(&dev->tables_lock);
+   if (!code)
+      mm_set_error("mali-metal: the Bifrost compiler gave no blend shader for colour attachment %u", rt);
+   return code;
+}
+
+/* mm_blend_shader's, under the device's tables_lock */
+static uint64_t
+mm_blend_shader_locked(struct mm_device *dev, const struct pan_blend_shader_key *k)
+{
+   const struct pan_blend_shader_key key = *k;
+   const enum pipe_format format = key.format;
+   const nir_alu_type src0_type = key.src0_type, src1_type = key.src1_type;
+   const unsigned rt = key.rt;
+   const struct pan_blend_equation *eq = &key.equation;
    for (unsigned i = 0; i < dev->blend_shader_count; i++)
       if (!memcmp(&dev->blend_shaders[i].key, &key, sizeof(key)))
          return dev->blend_shaders[i].code;
@@ -844,10 +950,8 @@ mm_blend_shader(struct mm_device *dev, enum pipe_format format, const struct pan
    state.rts[rt].nr_samples = 1;
    state.rts[rt].equation = *eq;
    nir_shader *nir = GENX(pan_blend_create_shader)(&state, src0_type, src1_type, rt);
-   if (!nir) {
-      mm_set_error("mali-metal: no blend shader for colour attachment %u", rt);
+   if (!nir)
       return 0;
-   }
    NIR_PASS(_, nir, nir_shader_intrinsics_pass, mm_lower_blend_const, nir_metadata_control_flow, NULL);
    struct pan_compile_inputs inputs = {
       .gpu_id = dev->gpu->gpu_id,
@@ -861,22 +965,20 @@ mm_blend_shader(struct mm_device *dev, enum pipe_format format, const struct pan
    pan_postprocess_nir(nir, &inputs, &info);
    pan_shader_compile(nir, &inputs, &binary, &info);
    ralloc_free(nir);
-   uint64_t code = 0;
-   if (binary.size) {
-      struct pan_ptr c = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
-      if (c.cpu) {
-         memcpy(c.cpu, binary.data, binary.size);
-         code = c.gpu;
-      }
-   }
+   const uint64_t code = binary.size ? mm_code_upload(dev, binary.data, binary.size) : 0;
    util_dynarray_fini(&binary);
-   if (!code) {
-      mm_set_error("mali-metal: the Bifrost compiler gave no blend shader for colour attachment %u", rt);
+   if (!code)
       return 0;
-   }
    dev->blend_shaders_compiled++;
-   if (dev->blend_shader_count < ARRAY_SIZE(dev->blend_shaders))
-      dev->blend_shaders[dev->blend_shader_count++] = (struct mm_blend_shader){.key = key, .code = code};
+   if (dev->blend_shader_count == dev->blend_shader_cap) {
+      const unsigned cap = dev->blend_shader_cap ? 2 * dev->blend_shader_cap : 16;
+      struct mm_blend_shader *t = realloc(dev->blend_shaders, cap * sizeof(*t));
+      if (!t)
+         return code; /* made, not kept: the next pipeline that needs it makes it again */
+      dev->blend_shaders = t;
+      dev->blend_shader_cap = cap;
+   }
+   dev->blend_shaders[dev->blend_shader_count++] = (struct mm_blend_shader){.key = key, .code = code};
    return code;
 }
 

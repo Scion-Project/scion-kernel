@@ -237,15 +237,11 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
       return false;
    }
 
-   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
-   if (!code.cpu) {
-      util_dynarray_fini(&binary);
-      return false;
-   }
-   memcpy(code.cpu, binary.data, binary.size);
-   out->code = code.gpu;
+   out->code = mm_code_upload(dev, binary.data, binary.size);
    out->code_size = binary.size;
    util_dynarray_fini(&binary);
+   if (!out->code)
+      return false;
 
    pan_pack(&out->rsd, RENDERER_STATE, cfg) {
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);

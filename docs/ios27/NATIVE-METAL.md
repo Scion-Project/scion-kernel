@@ -157,6 +157,11 @@ What it does change:
 
 - **Encoding** is per command buffer and needs no device lock. Pipelines and samplers are immutable once made. Resource lifetimes are
   reference-counted and held by every command buffer that names them until it completes.
+- **Making objects** happens on any thread: N7.1's journal has backboardd making pipelines on two threads at once (a 75 ms compile on
+  one while the other made seven). The device's state and code pools are locked, and so are its tables of blend and colour-load
+  shaders. Each grows as needed: the pools had 64 buffers of 64 KB, so pipeline creation failed after about 180 pipelines; the
+  colour-load table held 8 kinds; and the backend's buffer list held 1024 live buffers. Shader code is kept once per binary
+  (`mm_code_upload`), so a device's code grows with its distinct binaries, not its pipelines (`tests/test_n9.c`).
 - **Commit** submits the command buffer's batches in order. Each batch is a vertex/tiler chain, then a fragment chain that depends on it
   (requirement bit 0). `SBM_ASYNC` returns at once. `MTLCommandBuffer` scheduled = submitted; completed = the last chain's sequence
   number reached. One completion thread per queue waits on `SBM_WAIT_SEQ` and calls handlers in commit order (hakios-metal's
@@ -248,7 +253,7 @@ frontend's methods). It is inferred, not counted: the pass log does not count ca
 | Calls | mali-metal | backboardd per frame |
 |---|---|---|
 | `command_buffer_new` `_commit` `_on_completed` `_release` `_status` `_error` `_wait` | implemented | yes, once a frame (`wait`: no) |
-| `render_encoder_new`, `encoder_end`, `encoder_discard` | implemented. Colours 0..3, each loaded (Load), cleared or not, stored or not; memoryless colours live in the tile buffer only; a target can be one level of a mipmapped texture; no depth/stencil, one sample | yes, 15 a frame, all 15 encoded by the replay (below) |
+| `render_encoder_new`, `encoder_end`, `encoder_discard` | implemented. Colours 0..3, each loaded (Load), cleared or not, stored or not; memoryless colours live in the tile buffer only; a target can be one level of a mipmapped texture; no depth/stencil, one sample; a target whose memory is a format v6 does not render (RGB9E5, RGBX8Snorm: sampled here) refuses by name | yes, 15 a frame, all 15 encoded by the replay (below) |
 | `render_set_pipeline`, `render_set_viewport`, `render_set_scissor` | implemented; an empty scissor skips the draws inside it (#492) | yes, every draw |
 | `encoder_set_buffer` `_buffer_offset` `_bytes` | implemented: vertex and fragment 0..30. Constant buffers as UBOs; vertex buffers by the pipeline's layouts; `setVertexBytes` copied into the pass at the draw | yes, every draw |
 | `encoder_set_texture`, `encoder_set_sampler` | implemented: fragment 0..15 (vertex textures refuse). Samplers through `mali-metal/tables`' `mmt_sampler_translate`: mip filters, LOD clamps, every address mode and border, compare functions, pixel coordinates; anisotropy is isotropic on this r0p1 G72, `lodAverage` not honoured (#492) | yes |

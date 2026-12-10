@@ -19,7 +19,7 @@
 #include "xf86drm.h"
 
 #define K_FD        K.fd
-#define K_MAX_BOS   256
+#define K_MAX_BOS   1536
 #define K_MAX_SUBS  16
 #define K_MAX_SYNCS 256
 
@@ -428,10 +428,37 @@ test_unfinished_jobs(void)
    K.mem = NULL;
 }
 
+/* Twin of the backend's 1024-buffer limit: a session's live buffers and textures are more than that (each its own
+ * buffer, and backboardd's layers are many); the list grows now. */
+static void
+test_many_buffers(void)
+{
+   k_reset();
+   struct mm_gpu *g = mm_drm_gpu_open();
+   CHECK(g, "the backend: %s", mmd_last_error());
+   if (!g)
+      return;
+   enum { N = 1100 };
+   struct mm_bo *bos = calloc(N, sizeof(*bos));
+   unsigned made = 0;
+   for (unsigned i = 0; i < N; i++)
+      made += g->ops->bo_new(g->impl, 4096, false, "n9", &bos[i]);
+   CHECK(made == N, "%u of %u live buffers (it stopped at 1024): %s", made, N, mmd_last_error());
+   CHECK(k_live_bos() == made, "each one the kernel's (%u)", k_live_bos());
+   for (unsigned i = 0; i < made; i++)
+      g->ops->bo_free(g->impl, &bos[i]);
+   CHECK(k_live_bos() == 0, "every one closed (%u left)", k_live_bos());
+   free(bos);
+   mm_drm_gpu_close(g);
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
    test_frame_on_drm();
+   test_many_buffers();
    test_failures();
    test_unfinished_jobs();
 }
