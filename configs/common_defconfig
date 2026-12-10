@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 801 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 802 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -1732,7 +1732,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (216)
+# User space (217)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -1897,8 +1897,11 @@ CONFIG_MODEM_AGAIN=y
 # decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
 # CONFIG_CAM_IDLE_STOP is not set
 
-# read by camera_metal.c (user space)
+# read by camera_device.c, camera_metal.c (user space)
 # CONFIG_CAM_METAL is not set
+
+# read by camera_device.c (user space)
+# CONFIG_CAM_PACE is not set
 
 # the camera of this run (cam_s9=N's steps, camshot, the stream) is the rear one
 # CONFIG_CAM_REAR is not set
