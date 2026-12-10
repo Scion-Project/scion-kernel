@@ -18,6 +18,8 @@
  *
  * sbwarm=1  CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
  */
+#ifndef _SBCA_WARMUP_H_
+#define _SBCA_WARMUP_H_
 #if defined(QC_METAL_WARMUP_SLOT) && defined(QC_METAL_WARMUP_SHADERS)
 #include <dispatch/dispatch.h>
 #include <time.h>
@@ -58,3 +60,4 @@ warmup_off_the_main_thread(void)
 {
 }
 #endif
+#endif /* _SBCA_WARMUP_H_ */
