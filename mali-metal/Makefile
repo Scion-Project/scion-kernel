@@ -27,7 +27,7 @@ endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
-TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_drm.c tests/test_replay.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c
+TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
@@ -40,7 +40,7 @@ DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
 PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/no_drm.c tests/decode.c) $(OUT)/gen/stubs.o
 
-.PHONY: test abi mmtest pipelines clean
+.PHONY: tsan test abi mmtest pipelines clean
 .DELETE_ON_ERROR:
 .DEFAULT_GOAL := test
 
@@ -95,6 +95,14 @@ $(OUT)/mali_metal_test: $(OBJS)
 
 test: $(OUT)/mali_metal_test
 	$(OUT)/mali_metal_test
+
+# The same test program under ThreadSanitizer, built apart in out/tsan (the queue's submit and completion threads, the
+# handlers on them, release from them: docs/ios27/NATIVE-METAL.md). GCC's -Wtsan (atomic_thread_fence) and the
+# format-truncation warnings TSan's -O1 build brings up are off where the compiler has them.
+TSAN_WNO = $(foreach w,-Wno-tsan -Wno-format-truncation,$(shell $(CC) -Werror $(w) -E -x c /dev/null >/dev/null 2>&1 && echo $(w)))
+tsan:
+	$(MAKE) SAN=thread OUT=out/tsan CFLAGS="-O1 -g $(TSAN_WNO)" out/tsan/mali_metal_test
+	if command -v setarch >/dev/null 2>&1; then setarch $$(uname -m) -R out/tsan/mali_metal_test; else out/tsan/mali_metal_test; fi
 
 # mmtest (the phone's M1 test) on the host: --backend fake (encodes, nothing executes) and --reference (the CPU's
 # picture the phone's must equal). The phone's build: tools/ios27/metal2/mk-mmtest.sh.

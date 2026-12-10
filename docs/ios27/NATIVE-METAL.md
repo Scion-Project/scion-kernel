@@ -170,6 +170,48 @@ What it does change:
   number reached. One completion thread per queue waits on `SBM_WAIT_SEQ` and calls handlers in commit order (hakios-metal's
   `CommandQueue` rules). `MTLEvent` and `MTLSharedEvent` waits are the same per-chain wait. `MTLFence` inside a queue costs nothing,
   because the kernel runs chains in order.
+- **The queue's threads, and handlers on them** (#525's pipelined queue; N12.1 fixed the P1 hang it brought):
+  - Each queue has a submit thread and a completion thread. The submit thread hands command buffers to the GPU in commit order,
+    runs blits, event waits and XR writes in place ("synced" command buffers, after every earlier one has retired) and runs the
+    scheduled handlers. The completion thread waits for each command buffer's last chain, retires it, then runs its completed
+    handlers, all in commit order. At most 8 command buffers are between commit and retirement.
+  - **Release never waits on the queue's own threads.** P1 (N12, the phone): Core Animation's completed handler dropped the last
+    reference to its command buffer, on the completion thread, and the release waited for that command buffer's handlers to end,
+    that is for the same thread. The render thread then waited for "scheduled" forever. Now a release from one of the queue's
+    threads, of a command buffer that has not finished, only marks it; the completion thread destroys it once its completed handlers
+    have returned. A release on any other thread still waits (watched, below) for the command buffer to finish, so nothing the GPU
+    may still read is freed. Native dispatch's release wrapper asks for its wait without waiting there too.
+  - **Waits from handlers.** `waitUntilCompleted` and `waitUntilScheduled` in a handler, on its own queue, wait only for what the
+    other thread can bring about while it is not itself waiting on this one. What only the calling thread would bring about (on the
+    completion thread, any completion; on the submit thread, a later command buffer's scheduling, or the completion of this or a
+    later one) is not waited for: the call returns at once, sets the error ("... a completed handler waited for command buffer N of
+    its own queue to be completed, which only this thread completes: not waited") and logs it once. The frontend
+    (`patches/frontend-native-handler-waits.diff`) then does not wait for that command buffer's handlers either, nor for its own
+    handler group when it is the command buffer whose handlers are running. A handler may commit new command buffers, present, and
+    release any command buffer, its own included.
+  - **A queue or device released from a handler** (or with command buffers in flight) is freed by its last thread, which then
+    leaves (detached); a device lives until its last queue is gone.
+  - **The watchdog.** A wait off the queue's threads (wait for scheduled, wait for completed, release of a running command buffer)
+    that sees its queue make no progress for `MM_WATCHDOG_S` seconds (default 5; an `mtl2-env` line, `0` turns it off) logs once,
+    through the log hook, what the queue's threads are doing, then refuses (the marker is written first) and exits with status 70,
+    as a failed command buffer does, so the next launch is metal2vulkan's. Progress is any step of either thread, so long GPU work
+    that completes command buffers does not trip it; one GPU job longer than 5 s does. The lines look like:
+
+    ```
+    mali-metal: watchdog: a wait for command buffer 812 to be completed (status 3, scheduled 1, handlers started 0) has seen its queue make no progress for 5.0 s (MM_WATCHDOG_S=5.0): the queue's threads
+    mali-metal: watchdog:   submit thread: waiting for the GPU, command buffer 813, for 5.0 s
+    mali-metal: watchdog:   completion thread: running completed handlers, command buffer 811, for 5.0 s
+    mali-metal: watchdog: the process exits (status 70) so that it is started again, on metal2vulkan (the marker)
+    ```
+
+    With `MTL2_NATIVE_FAILED_EXIT=0` it logs "... stays and waits on" instead and keeps waiting.
+  - `tests/test_queue.c` runs each case in a child with an alarm, the fix and its mutation twin (`mm_queue_mutation`: release that
+    waits, handler waits that block, queue release that joins, retirement after the handlers), so a reverted fix fails by timeout
+    instead of hanging the suite: the last reference dropped in a completed handler (the phone's case) and in a scheduled one, a
+    handler that commits, handlers that wait on other command buffers, two producer threads with many in flight, a queue released
+    from a handler, and the watchdog (fires on a stuck queue, quiet over slow work that progresses, stays with
+    `MTL2_NATIVE_FAILED_EXIT=0`). `make tsan` runs the whole test program under ThreadSanitizer (a step of
+    `tools/mali-metal-test.sh`).
 - **The switch**, off by default:
   - `/var/local/mtl2-native` lists the processes that get the native back end. It uses the syntax of `mtl2-clients` (names, `*`, `-name`).
     No file means no process.

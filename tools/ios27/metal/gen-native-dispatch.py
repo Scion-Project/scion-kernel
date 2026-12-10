@@ -202,8 +202,9 @@ static void
 nmd_command_buffer_release(NmbCommandBuffer *cb)
 {
    uint64_t status = cb ? nmd_mm_status(cb) : 0;
-   if (status == 2 || status == 3) { /* committed, still running: mali-metal's release waits for it anyway */
-      nmd_mm_wait(cb, 0);
+   if (status == 2 || status == 3) { /* committed, still running: mali-metal's release waits for it anyway (but on
+                                      * its queue's own threads, from a handler, it does not: P1; nor does this) */
+      nmd_mm_wait(cb, UINT64_MAX);
       status = nmd_mm_status(cb);
    }
    if (status == 5) {

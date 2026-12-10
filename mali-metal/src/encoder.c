@@ -99,6 +99,14 @@ mm_set_call(const char *call)
 }
 
 void
+mm_refuse_now(const char *call, const char *reason)
+{
+   void (*hook)(const char *, const char *) = mm_refusal;
+   if (hook)
+      hook(call, reason);
+}
+
+void
 mm_set_error(const char *fmt, ...)
 {
    va_list ap;
