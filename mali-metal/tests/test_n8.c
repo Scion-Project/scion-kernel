@@ -11,7 +11,10 @@
  *     [[instance_id]] (N7.1 built 11 path_blit pipelines), and mali-metal refused every draw of more than one
  *     instance or a base instance. As PanVK's and Gallium's v6 draws: the vertex job shades range x instances, each
  *     instance a padded vertex count apart (instance_size), per-vertex buffers repeat with that period (1D_MODULUS),
- *     and the base instance is FAU word 7, which the front end adds to [[instance_id]].
+ *     and the base instance is FAU word 7, which the front end adds to [[instance_id]];
+ *   - 3D textures: QuartzCore's colour cubes (fixed_frag_*_cp*, 24 of N7.1's pipelines, sample a texture3d), refused
+ *     at creation ("texture type 7"); now PanVK's linear 3D image, filled z slice by z slice, and an empty texture3d
+ *     slot reads a 3D null texture.
  */
 #include <pthread.h>
 #include <stdlib.h>
@@ -301,9 +304,200 @@ test_instanced(void)
    mmd_device_release(dev);
 }
 
+/* QuartzCore's colour cubes: fixed_frag_lph_cph and _cpf (24 of N7.1's backboardd pipelines, fc_has_color_cube0/1
+ * set) sample a texture3d, and mali-metal refused every 3D texture ("texture type 7"). As PanVK's linear
+ * VK_IMAGE_TYPE_3D image: Mesa's layout, each level's z slices surface_stride_B apart, a 3D view of every slice; filled
+ * by replaceRegion or a blit, z slices bytes_per_image apart in the caller's bytes; an empty texture3d slot reads a
+ * 1x1x1 3D null image, so the descriptor's dimension is the sample instruction's. */
+static void
+test_texture_3d(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   enum { W = 4, H = 3, D = 5 };
+   struct NmbTextureDescriptor td = {.type = 7, .format = 70 /* RGBA8Unorm */, .width = W, .height = H, .depth = D,
+                                     .levels = 1, .samples = 1, .array_length = 1, .usage = 1};
+   NmbTexture *t = mmd_texture_new(dev, &td);
+   struct NmbTextureDescriptor got = {0};
+   if (t)
+      mmd_texture_describe(t, &got);
+   CHECK(t && got.type == 7 && got.depth == D, "a %ux%ux%u RGBA8 3D texture (before: \"texture type 7\"): %s", W, H, D,
+         mmd_last_error());
+   struct NmbTextureDescriptor big = td;
+   big.depth = 2049;
+   CHECK(!mmd_texture_new(dev, &big) && strstr(mmd_last_error(), "not supported: texture type 7"),
+         "twin: 2049 deep, past Metal's 3D limit: refused by name");
+   NmbBuffer *onb = mmd_buffer_new(dev, 4096, 0, NULL);
+   CHECK(onb && !mmd_texture_new_on_buffer(onb, &td, 0, 64, false) && strstr(mmd_last_error(), "texture type 7"),
+         "twin: a 3D texture over a buffer's bytes stays refused (Mesa's layout only)");
+
+   /* replaceRegion of every texel, z slices 80 bytes apart in the caller's bytes; read back 96 apart */
+   uint8_t in[D * 80], out[D * 96];
+   memset(in, 0, sizeof(in));
+   for (unsigned z = 0; z < D; z++)
+      for (unsigned y = 0; y < H; y++)
+         for (unsigned x = 0; x < W; x++)
+            memcpy(in + z * 80 + y * 20 + x * 4, (uint8_t[4]){(uint8_t)x, (uint8_t)y, (uint8_t)z, 0x5a}, 4);
+   const uint64_t all[6] = {0, 0, 0, W, H, D};
+   bool same = t && mmd_texture_replace(t, all, 0, 0, in, 20, 80, sizeof(in)) &&
+               mmd_texture_get_bytes(t, out, 24, 96, sizeof(out), all, 0, 0);
+   for (unsigned z = 0; same && z < D; z++)
+      for (unsigned y = 0; y < H; y++)
+         same = same && !memcmp(out + z * 96 + y * 24, in + z * 80 + y * 20, W * 4);
+   CHECK(same, "replaceRegion and getBytes of every z slice, bytes_per_image apart: %s", mmd_last_error());
+   const uint64_t past[6] = {0, 0, 3, W, H, 3};
+   CHECK(t && !mmd_texture_replace(t, past, 0, 0, in, 20, 80, sizeof(in)), "twin: z 3, 3 deep, past 5 slices: refused");
+   CHECK(t && !mmd_texture_replace(t, all, 0, 0, in, 20, 40, sizeof(in)),
+         "twin: bytes_per_image 40, less than 3 rows of 20: refused");
+
+   /* a blit of z slices 1..2 from a buffer, and back out to another */
+   uint8_t z12[2 * 64];
+   for (unsigned i = 0; i < sizeof(z12); i++)
+      z12[i] = (uint8_t)(0x80 + i);
+   NmbBuffer *src = mmd_buffer_new(dev, sizeof(z12), 0, z12), *dst = mmd_buffer_new(dev, D * 48, 0, NULL);
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   NmbEncoder *e = mmd_blit_encoder_new(cb);
+   const uint64_t o12[3] = {0, 0, 1}, s12[3] = {W, H, 2}, o0[3] = {0, 0, 0}, sall[3] = {W, H, D};
+   bool blit = t && src && dst && e && mmd_blit_buffer_to_texture(e, src, 0, 16, 64, s12, t, 0, 0, o12) &&
+               mmd_blit_texture_to_buffer(e, t, 0, 0, o0, sall, dst, 0, 16, 48) && mmd_encoder_end(e) &&
+               mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0;
+   const uint8_t *back = dst ? mmd_buffer_contents(dst) : NULL;
+   for (unsigned z = 0; blit && back && z < D; z++)
+      for (unsigned y = 0; y < H; y++)
+         blit = blit && !memcmp(back + z * 48 + y * 16, z == 1 || z == 2 ? z12 + (z - 1) * 64 + y * 16 : in + z * 80 + y * 20,
+                                16);
+   CHECK(blit && back, "a buffer blit into z 1..2 (64 bytes an image), the whole texture back out (48): %s",
+         mmd_last_error());
+   mmd_command_buffer_release(cb);
+   struct NmbTextureDescriptor td2 = td;
+   td2.type = 2;
+   td2.depth = 1;
+   NmbTexture *flat = mmd_texture_new(dev, &td2);
+   cb = mmd_command_buffer_new(q);
+   e = mmd_blit_encoder_new(cb);
+   CHECK(flat && e && !mmd_blit_buffer_to_texture(e, src, 0, 16, 64, s12, flat, 0, 0, o12) &&
+            strstr(mmd_last_error(), "z 1, depth 2"),
+         "twin: z slices of a 2D texture: refused by name");
+   if (e)
+      mmd_encoder_end(e);
+   mmd_command_buffer_release(cb);
+   cb = mmd_command_buffer_new(q);
+   e = mmd_blit_encoder_new(cb);
+   CHECK(t && e && !mmd_blit_generate_mipmaps(e, t), "twin: a 3D texture's mipmaps stay refused (slice 0 only)");
+   if (e)
+      mmd_encoder_end(e);
+   mmd_command_buffer_release(cb);
+
+   /* a draw sampling texture3d 1: the bound texture's descriptor is 3D, an empty slot 1 the 3D null image's */
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tex3d_fs_bc, mm_tex3d_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tex3d_fs") : NULL;
+   CHECK(vs && fs, "mm_tex3d_fs (a texture3d at texture 1): %s", mmd_last_error());
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "the pipeline builds: %s", mmd_last_error());
+   struct NmbTextureDescriptor ttd = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &ttd);
+   struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   const float pos[16] = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   const float offset[2] = {0, 0};
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   for (unsigned run = 0; run < 2 && rp; run++) {
+      cb = mmd_command_buffer_new(q);
+      e = mmd_render_encoder_new(cb, pass);
+      const unsigned subs = f->nr_submits;
+      const bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
+                      mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) && mmd_encoder_set_sampler(e, 2, smp, 0) &&
+                      (run || mmd_encoder_set_texture(e, 2, t, 1));
+      CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+               mmd_command_buffer_wait(cb, 1000) == 0,
+            "%s: a draw sampling texture3d 1, %s: %s", run ? "twin" : "draw", run ? "unbound" : "bound",
+            mmd_last_error());
+      struct n8_jobs j;
+      const struct mali_texture_packed *tex = NULL;
+      if (n8_jobs(f, subs, &j)) {
+         pan_section_unpack(j.tiler, TILER_JOB, DRAW, dd);
+         tex = dd.textures ? n8_cpu(f, dd.textures, 2 * pan_size(TEXTURE)) : NULL;
+      }
+      if (!tex) {
+         CHECK(false, "%s: the draw's texture table", run ? "twin" : "draw");
+         mmd_command_buffer_release(cb);
+         continue;
+      }
+      pan_unpack(&tex[0], TEXTURE, t0);
+      pan_unpack(&tex[1], TEXTURE, t1);
+      CHECK(t0.dimension == MALI_TEXTURE_DIMENSION_2D && t0.width == 1, "%s: empty slot 0 is the 2D null texture (%u)",
+            run ? "twin" : "draw", t0.dimension);
+      if (!run) {
+         CHECK(t1.dimension == MALI_TEXTURE_DIMENSION_3D && t1.width == W && t1.height == H && t1.depth == D,
+               "slot 1 is the bound %ux%ux%u texture, 3D (dimension %u, %ux%ux%u)", W, H, D, t1.dimension, t1.width,
+               t1.height, t1.depth);
+         /* what the GPU reads: texel (1, 2, 3) three surface strides and two rows in, as replaceRegion put it */
+         const void *sws = t1.surfaces ? n8_cpu(f, t1.surfaces, pan_size(SURFACE_WITH_STRIDE)) : NULL;
+         bool texel = false;
+         if (sws) {
+            pan_unpack((const struct mali_surface_with_stride_packed *)sws, SURFACE_WITH_STRIDE, sf);
+            const uint8_t *px = n8_cpu(f, sf.pointer + 3 * (uint64_t)sf.surface_stride + 2 * (uint64_t)sf.row_stride + 4, 4);
+            texel = sf.surface_stride >= sf.row_stride * H && px && px[0] == 1 && px[1] == 2 && px[2] == 3 &&
+                    px[3] == 0x5a;
+         }
+         CHECK(texel, "the GPU's texel (1, 2, 3): z slices one surface stride apart in the bound memory");
+      }
+      else
+         CHECK(t1.dimension == MALI_TEXTURE_DIMENSION_3D && t1.width == 1 && t1.height == 1 && t1.depth == 1,
+               "twin: slot 1 unbound reads the 1x1x1 3D null texture (before: the 2D one; dimension %u)",
+               t1.dimension);
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text), "%s: pandecode:\n%s",
+            run ? "twin" : "draw", text ? text : "");
+      free(text);
+      mmd_command_buffer_release(cb);
+   }
+   /* a 3D texture is no colour attachment here */
+   pass->colors[0].texture = t;
+   cb = mmd_command_buffer_new(q);
+   CHECK(t && !mmd_render_encoder_new(cb, pass) && strstr(mmd_last_error(), "a 3D texture as colour attachment"),
+         "twin: a 3D texture as a colour attachment: refused by name");
+   mmd_command_buffer_release(cb);
+
+   free(pass);
+   free(rpd);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_sampler_release(smp);
+   mmd_buffer_release(vbo);
+   mmd_texture_release(target);
+   mmd_texture_release(flat);
+   mmd_queue_release(q);
+   mmd_buffer_release(src);
+   mmd_buffer_release(dst);
+   mmd_buffer_release(onb);
+   mmd_texture_release(t);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n8(void)
 {
    test_scheduled_after_submit();
    test_instanced();
+   test_texture_3d();
 }
