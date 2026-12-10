@@ -192,6 +192,8 @@ struct mm_pass {
    struct mm_range *uses;                            /* what the pass reads and writes (mm_pass_uses): grown */
    unsigned nr_uses, cap_uses;
    bool uses_all;                                    /* out of memory for uses: every imported buffer is synced */
+   bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
+   uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];

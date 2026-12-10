@@ -320,6 +320,7 @@ void mm_pipeline_destroy(struct mm_pipeline *);
 /* What the pipeline compiled to, for the tests. */
 uint32_t mm_pipeline_vs_size(const struct mm_pipeline *);
 uint32_t mm_pipeline_fs_size(const struct mm_pipeline *);
+void mm_pipeline_counts(const struct mm_pipeline *, uint32_t *fs_textures, uint32_t *fs_samplers);
 
 /* ---- the render-pass encoder ----------------------------------------------------------------------------------- */
 
@@ -374,6 +375,9 @@ struct mm_draw {
    bool cull_front, cull_back, front_ccw;
    /* setBlendColor: (FAU words 0-3 of the fragment function, read by a blend shader) */
    float blend_color[4];
+   /* Optional bitmask of valid indices in buffers[0..1] (objects.c's fast path avoids copying/scanning unused slots). */
+   bool buffer_mask_valid;
+   uint32_t buffer_mask[2];
 };
 
 struct mm_pass *mm_pass_begin(struct mm_device *, const struct mm_pass_desc *);
