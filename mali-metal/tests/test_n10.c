@@ -261,8 +261,8 @@ point_draw(NmbDevice *dev, struct mm_fake_gpu *f, NmbRenderPipeline *rp, unsigne
                                  pan_size(ATTRIBUTE_BUFFER));
          if (b) {
             pan_unpack((const struct mali_attribute_buffer_packed *)b, ATTRIBUTE_BUFFER, ab);
-            CHECK(ab.stride == 2 && ab.size >= 8, "the point size buffer: 2 bytes a vertex (%u), 4 vertices (%u)",
-                  ab.stride, ab.size);
+            CHECK(ab.stride == 2 && ab.size >= 8, "the point size buffer: 2 bytes a vertex (%llu), 4 vertices (%llu)",
+                  (unsigned long long)ab.stride, (unsigned long long)ab.size);
             r.psiz_buffer = ab.pointer;
          }
       }
