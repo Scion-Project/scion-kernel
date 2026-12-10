@@ -99,6 +99,9 @@ Every buffer StarbiteMali makes is wired kernel memory that nothing can page out
 17 MiB of varyings, 8 MiB of TLS). `sweetspeed&134217728` (or `sbm_cap_mb=`, `sbm_client_cap_mb=`) bounds the sum: all clients together 35 % of the
 memory, one client half of that (1029 and 514 MiB on a phone with 2940 MiB). A buffer beyond it is refused (the client sees an allocation failure) with
 a line on the console. backboardd peaked at 182 MiB in the runs above, so the cap never fired; it is there for the day several Metal clients start at once.
+A refused buffer is an allocation failure PanVK records in the command buffer (`VK_ERROR_OUT_OF_DEVICE_MEMORY` at `vkEndCommandBuffer`,
+and metal2vulkan drops that command buffer); before mesa26-panvk-alloc-fail (10 December) some recording paths then stored through the
+refused allocation's NULL pointer, and backboardd died at `libvulkan_panfrost+0x3225c` (vkCmdDrawIndexed) on phone 1, 9-10 December.
 Which processes get a Metal device at all is the list in `/private/var/local/mtl2-clients`; for the compositor it should hold backboardd and nothing else
 unless a process needs one (SpringBoard's renderer service asserts without a device once posters are in use).
 
