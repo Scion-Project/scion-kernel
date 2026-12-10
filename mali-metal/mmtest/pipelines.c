@@ -272,6 +272,75 @@ make_function(NmbLibrary *lib, const struct fn_spec *fs)
    return fs->count ? mmd_function_new_specialized(lib, name, fs->c, fs->count) : mmd_function_new(lib, name);
 }
 
+/* ---- texture shapes (the console's "native-metal: texture" lines) ---------------------------------------------- */
+
+static struct {
+   unsigned lines, made, failed, mipmapped, mip_refused;
+} tex;
+
+static void
+replay_texture(NmbDevice *dev, NmbQueue *q, const char *line)
+{
+   const char *t = strstr(line, "native-metal: texture ");
+   char how[16];
+   unsigned long fmt, usage, storage, type, w, h, mips;
+   if (!t || sscanf(t, "native-metal: texture %15s fmt %lu", how, &fmt) != 2)
+      return;
+   const char *u = strstr(t, " usage ");
+   if (!u || sscanf(u, " usage %lx storage %lu type %lu %lux%lu mips %lu", &usage, &storage, &type, &w, &h, &mips) != 6)
+      return;
+   if (strstr(t, "(held as RGBA16Float)"))
+      fmt = 115; /* SWEET_MTL2_DEXR's extended-range formats, held as the frontend holds them */
+   tex.lines++;
+   const struct NmbTextureDescriptor d = {.type = type, .format = fmt, .width = w, .height = h, .depth = 1,
+                                          .levels = mips, .samples = 1, .array_length = 1, .usage = usage,
+                                          .options = storage << 4};
+   /* the frontend's three ways: "device" (the driver's memory), "heap" (a heap's, as Core Animation's automatic heap
+    * places it) and "memory" (over a buffer's bytes: an IOSurface or a buffer, one level, the linear row pitch) */
+   NmbHeap *heap = NULL;
+   NmbBuffer *buffer = NULL;
+   NmbTexture *texture = NULL;
+   if (!strcmp(how, "heap")) {
+      uint64_t sa[2];
+      if (mmd_device_heap_texture_size_and_align(dev, &d, sa) && (heap = mmd_heap_new(dev, 0, sa[0], storage << 4)))
+         texture = mmd_heap_new_texture(heap, &d, UINT64_MAX);
+   } else if (!strcmp(how, "memory")) {
+      const uint64_t pitch = mmd_device_linear_bytes_per_row(dev, fmt, w);
+      if (pitch && (buffer = mmd_buffer_new(dev, pitch * h, storage << 4, NULL)))
+         texture = mmd_texture_new_on_buffer(buffer, &d, 0, pitch, true);
+   } else {
+      texture = mmd_texture_new(dev, &d);
+   }
+   char example[96];
+   snprintf(example, sizeof(example), "texture %s fmt %lu storage %lu type %lu %lux%lu mips %lu", how, fmt, storage,
+            type, w, h, mips);
+   if (!texture) {
+      tex.failed++;
+      count_reason(mmd_last_error(), example);
+      mmd_buffer_release(buffer);
+      mmd_heap_release(heap);
+      return;
+   }
+   tex.made++;
+   if (mips > 1 && storage != 3 /* memoryless: nothing to generate into */) {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      NmbEncoder *e = cb ? mmd_blit_encoder_new(cb) : NULL;
+      const bool ok = e && mmd_blit_generate_mipmaps(e, texture);
+      if (!ok) {
+         tex.mip_refused++;
+         count_reason(mmd_last_error(), example);
+      }
+      if (e)
+         mmd_encoder_end(e);
+      if (cb && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0 && ok)
+         tex.mipmapped++;
+      mmd_command_buffer_release(cb);
+   }
+   mmd_texture_release(texture);
+   mmd_buffer_release(buffer);
+   mmd_heap_release(heap);
+}
+
 /* ---- the two modes -------------------------------------------------------------------------------------------- */
 
 static int
@@ -282,7 +351,10 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    char **seen = NULL;
    unsigned nr_seen = 0;
    read_aliases(text);
+   NmbQueue *q = mmd_queue_new(dev);
    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+      if (strstr(line, "native-metal: texture ") && q)
+         replay_texture(dev, q, line);
       if (strncmp(line, "R ", 2))
          continue;
       lines++;
@@ -337,6 +409,10 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (unsigned i = 0; i < nr_seen; i++)
       free(seen[i]);
    free(seen);
+   mmd_queue_release(q);
+   if (tex.lines)
+      printf("mm-pipelines: %u texture shapes: %u made, %u not (failed or refused); mipmaps generated for %u, "
+             "refused for %u\n", tex.lines, tex.made, tex.failed, tex.mipmapped, tex.mip_refused);
    printf("mm-pipelines: %u R lines, %u distinct pipelines: %u built, %u refused, %u failed, %u unreadable lines "
           "(%u specialized names from S lines)\n", lines, unique, built, refused, failed, bad, nr_aliases);
    printf("mm-pipelines: the journal's own outcome: %u of %u made on the phone; mali-metal agrees on %u of %u\n",
@@ -346,7 +422,7 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
              "compiler flags and sanitizers, not the phone's)\n", total, total / (unique - bad), longest);
    for (unsigned i = 0; i < nr_reasons; i++)
       printf("mm-pipelines:   %4u x %s  [e.g. %s]\n", reasons[i].count, reasons[i].text, reasons[i].example);
-   return lines == 0 ? 2 : built == unique - bad && !bad ? 0 : 1;
+   return lines == 0 && !tex.lines ? 2 : built == unique - bad && !bad && !tex.failed && !tex.mip_refused ? 0 : 1;
 }
 
 static int
