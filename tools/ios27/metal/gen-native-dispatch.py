@@ -26,11 +26,17 @@ GPU that does not finish a frame's jobs left N9's backboardd alive on a black sc
 bridge. MTL2_NATIVE_FAILED_EXIT=0 keeps it running instead. mali-metal's lines that are not refusals but must be seen (its
 report of a hung job) come to the same log through mm_set_log_hook, where the library has it.
 
-The armed marker is removed only by a clean exit (exit() or a return from main) with no refusal and no failed command
-buffer. Whatever else ends the process - a crash, a kill, a hang the watchdog ends, a kernel panic, a reboot - leaves it,
-so the next launch is the bridge's, and says so. While the process runs, the marker counts the command buffers that
-completed on mali-metal (at 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the
-marker is how mali-metal is tried again.
+The armed marker is removed by a clean exit (exit() or a return from main) with no refusal and no failed command
+buffer, or once the launch is proven: MTL2_NATIVE_PROVEN_CBS command buffers (600 by default, about 10 s of frames) have
+completed on mali-metal and MTL2_NATIVE_PROVEN_S seconds (15) have passed since the device opened, with no refusal and no
+failed command buffer. A proven launch is not armed again. A daemon such as backboardd never exits cleanly: it is
+killed at a shutdown, a reboot or a launchctl kickstart, so without the proof every ordinary reboot would send its next
+launch to the bridge. Before the proof, whatever ends the process - a crash, a kill, a hang the watchdog ends, a kernel
+panic, a reboot - leaves the marker, so the next launch is the bridge's, and says so. After it, a refusal or a failed
+command buffer still marks (and a failed one still ends the process); only a crash or kill without either no longer
+does. While the process runs and is not proven, the marker counts the command buffers that completed on mali-metal (at
+1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
+tried again.
 
 No code of metal2vulkan's is copied here: the bridge is called through its own C ABI, as the frontend always has.
 """
@@ -110,6 +116,29 @@ static int nmd_is_native;
 static pthread_mutex_t nmd_marker_lock = PTHREAD_MUTEX_INITIALIZER;
 static char nmd_launch[64];
 static unsigned long nmd_completed;
+/* The proof (see the header): from here a crash or a kill of this launch no longer sends the next one to the bridge. */
+static int nmd_proven;
+static unsigned long nmd_proven_cbs = 600, nmd_proven_s = 15;
+static struct timespec nmd_t0;
+
+static unsigned long
+nmd_env_ul(const char *name, unsigned long dflt)
+{
+   const char *v = getenv(name);
+   char *end = NULL;
+   if (!v || !*v)
+      return dflt;
+   unsigned long x = strtoul(v, &end, 10);
+   return end && !*end ? x : dflt;
+}
+
+static unsigned long
+nmd_seconds(void)
+{
+   struct timespec now;
+   clock_gettime(CLOCK_MONOTONIC, &now);
+   return (unsigned long)(now.tv_sec - nmd_t0.tv_sec);
+}
 
 static void
 nmd_mark(const char *call, const char *reason)
@@ -218,9 +247,24 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
       unsigned long n = __atomic_add_fetch(&nmd_completed, 1, __ATOMIC_SEQ_CST), p = 1;
       while (p < n && p <= (unsigned long)-1 / 10)
          p *= 10;
-      if (p == n) {
+      if (!__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST) && n >= nmd_proven_cbs && nmd_seconds() >= nmd_proven_s) {
+         char path[512];
+         unsigned long secs = nmd_seconds();
+         int now_proven = 0;
          pthread_mutex_lock(&nmd_marker_lock);
-         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST))
+         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_exchange_n(&nmd_proven, 1, __ATOMIC_SEQ_CST)) {
+            nmd_marker_path(path, sizeof(path));
+            unlink(path);
+            now_proven = 1;
+         }
+         pthread_mutex_unlock(&nmd_marker_lock);
+         if (now_proven)
+            nmd_log("native-metal: this launch is proven (%lu command buffers completed in %lu s): %s is removed, so a "
+                    "reboot, a kill or a crash from here does not send the next launch to metal2vulkan (a refusal or a "
+                    "failed command buffer still does)", n, secs, path);
+      } else if (p == n) {
+         pthread_mutex_lock(&nmd_marker_lock);
+         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST))
             nmd_arm(n);
          pthread_mutex_unlock(&nmd_marker_lock);
       }
@@ -271,6 +315,9 @@ nmd_device_open(const char *loader, const char *cache)
    const time_t now = time(NULL);
    struct tm tm;
    strftime(nmd_launch, sizeof(nmd_launch), "%Y-%m-%d %H:%M:%S UTC", gmtime_r(&now, &tm));
+   clock_gettime(CLOCK_MONOTONIC, &nmd_t0);
+   nmd_proven_cbs = nmd_env_ul("MTL2_NATIVE_PROVEN_CBS", 600);
+   nmd_proven_s = nmd_env_ul("MTL2_NATIVE_PROVEN_S", 15);
    if (!nmd_arm(0)) {
       nmd_log("native-metal: listed in mtl2-native, but %s cannot be written (%s): metal2vulkan (without it a crash on "
               "mali-metal would come back at every launch)", path, strerror(errno));
@@ -353,8 +400,9 @@ nmd_device_open(const char *loader, const char *cache)
    Dl_info where;
    const void *base = dladdr((const void *)abi, &where) ? where.dli_fbase : NULL;
    nmd_log("native-metal: mali-metal for this process (%s at %p; %u of %u calls implemented, the rest refuse); %s stays "
-           "until a clean exit, so a crash, a kill or a reboot makes the next launch metal2vulkan's", lib, base,
-           implemented, (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path);
+           "until a clean exit or until this launch is proven (%lu command buffers and %lu s), so a crash, a kill or a "
+           "reboot before then makes the next launch metal2vulkan's", lib, base, implemented,
+           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path, nmd_proven_cbs, nmd_proven_s);
    return d;
 }
 '''

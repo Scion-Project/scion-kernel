@@ -6,8 +6,9 @@
 #       Same syntax as mtl2-clients: names, "*", "-name". To name more: MTL2_NATIVE_PROCESSES="backboardd SpringBoard" at build
 #       time, or edit the file on the phone (read once per process, at its Metal device open).
 #     - /private/var/local/mtl2-native-refused/ (0777, owner 501:501): the launch guard's markers. backboardd runs as uid 501 and
-#       writes its marker there before mali-metal is loaded; a refusal, a GPU-failed command buffer, a crash, a kill, a hang the
-#       watchdog ends or a reboot leaves it, and the next launch of that process is metal2vulkan's (the safety net, unchanged).
+#       writes its marker there before mali-metal is loaded; a refusal or a GPU-failed command buffer leaves it, and so does a
+#       crash, a kill, a hang the watchdog ends or a reboot before the launch is proven (600 command buffers and 15 s: then the
+#       marker goes, so an ordinary reboot keeps backboardd native); the next launch of a marked process is metal2vulkan's.
 #       Markers already on the root (an older driver's) are removed: a new build starts native.
 #     - the native shader cache: $WARM_MALI_METAL (default tools/ios27/fullroot/warm-mali-metal when it exists; git-ignored, never
 #       in git: it is compiled from Apple's shader library) holds *.bin entries as mm-pipelines writes them and a MANIFEST
