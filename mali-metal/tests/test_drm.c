@@ -9,6 +9,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <string.h>
@@ -24,7 +25,7 @@
 
 #define K_FD        K.fd
 #define K_MAX_BOS   1536
-#define K_MAX_SUBS  16
+#define K_MAX_SUBS  64
 #define K_MAX_SYNCS 256
 
 struct k_submit {
@@ -48,6 +49,8 @@ static struct {
    bool leave_jobs; /* the GPU ran nothing: job headers left as encoded */
    unsigned leave_sub_lo, leave_sub_hi; /* leave jobs unwritten for submissions in [lo, hi) (1-based) */
    unsigned stop_after; /* N10: the GPU finished this many jobs of each chain, then hung (0: no hang) */
+   void (*on_close)(void *ctx);
+   void *on_close_ctx;
 } K;
 
 static unsigned
@@ -213,6 +216,8 @@ drmIoctl(int fd, unsigned long request, void *arg)
 int
 drmCloseBufferHandle(int fd, uint32_t handle)
 {
+   if (K.on_close)
+      K.on_close(K.on_close_ctx);
    struct drm_gem_close c = {.handle = handle};
    return drmIoctl(fd, DRM_IOCTL_GEM_CLOSE, &c);
 }
@@ -1060,6 +1065,24 @@ test_import_cache(void)
 
    g->ops->bo_free(g->impl, &b2);
    CHECK(k_live_bos() == base_bos + 1, "old mapping BO closed when its last owner freed it (%u live)", k_live_bos());
+   /* N13: another mapping of the same object (its reference count up, as another process mapping an IOSurface makes
+    * it) leaves the import a hit */
+   {
+      CHECK(mmap(va, P, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdB, 0) == va, "head of B restored");
+      struct mm_bo h1 = {0}, h2 = {0};
+      CHECK(g->ops->bo_import(g->impl, va, P, "h1", &h1), "import of B's head");
+      void *again = mmap(NULL, 4 * P, PROT_READ, MAP_SHARED, fdB, 0);
+      mm_drm_gpu_stats(g, &st0);
+      CHECK(again != MAP_FAILED && g->ops->bo_import(g->impl, va, P, "h2", &h2), "B mapped again elsewhere, re-import");
+      mm_drm_gpu_stats(g, &st1);
+      CHECK(st1.import_hits - st0.import_hits == 1 && st1.imports == st0.imports && h1.gpu == h2.gpu,
+            "a second mapping of the object (more references) keeps the cached import a hit (hits +%llu)",
+            (unsigned long long)(st1.import_hits - st0.import_hits));
+      g->ops->bo_free(g->impl, &h1);
+      g->ops->bo_free(g->impl, &h2);
+      if (again != MAP_FAILED)
+         munmap(again, 4 * P);
+   }
    g->ops->bo_free(g->impl, &b3);
    CHECK(k_live_bos() == base_bos, "new mapping BO closed (%u live)", k_live_bos());
 
@@ -1081,6 +1104,30 @@ test_import_cache(void)
    CHECK(strstr(L.text, "mali-metal: perf (") && strstr(L.text, "frames): create ") && strstr(L.text, "import ") &&
             strstr(L.text, "sync "),
          "perf summary line emitted: %.160s", L.text);
+   {
+      const char *m = strstr(L.text, "mali-metal: memory: ");
+      CHECK(m && strstr(m, "texture 1 (0.0 MiB)") && strstr(m, "state ") && strstr(m, "pass cache ") &&
+               strstr(m, "owned twice 0, put twice 0") && strstr(m, "while queued 0"),
+            "P3: the memory line names the live buffers by kind and the pass cache's refusals: %.400s", m ? m : L.text);
+      const char *w = strstr(L.text, "mali-metal: sync why (KiB/f): before the submit: everything ");
+      CHECK(w && strstr(w, "; after the wait: everything ") && strstr(w, "IOSurfaces' first writes ") &&
+               strstr(w, "largest one buffer "),
+            "P4: the sync-why line: %.400s", w ? w : L.text);
+      /* its twin: a texture more is counted */
+      NmbTexture *more = mmd_texture_new(dev, &td);
+      NmbCommandBuffer *cb2 = mmd_command_buffer_new(q); /* a frame, for the line to be due */
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb2, &rp)) && mmd_command_buffer_commit(cb2) &&
+               mmd_command_buffer_wait(cb2, 1000) == 0,
+            "second perf frame completed");
+      mmd_command_buffer_release(cb2);
+      mm_set_log_hook(k_log);
+      k_log_reset();
+      mm_objects_perf_report(dev);
+      mm_set_log_hook(NULL);
+      m = strstr(L.text, "mali-metal: memory: ");
+      CHECK(m && strstr(m, "texture 2 (0.0 MiB)"), "P3: a second texture is counted: %.400s", m ? m : L.text);
+      mmd_texture_release(more);
+   }
 
    mmd_texture_release(target);
    mmd_queue_release(q);
@@ -1093,8 +1140,10 @@ test_import_cache(void)
    K.mem = NULL;
 }
 
-/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write and skip post-wait invalidate;
- * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean on next frame;
+/* Item 3: large (>= 1 MiB) IOSurface imports clean once on import/CPU write; N13: the first 4 command buffers that
+ * write one invalidate it after the wait (another process may read it with its CPU: a screenshot, a snapshot), the
+ * ones after (the swap chain's steady state) do not;
+ * twin A: mmd_texture_replace marks the IOSurface dirty again -> 1 pre-submit clean and the invalidates again;
  * twin B: non-IOSurface CPU-exposed target cleans pre-submit and invalidates post-wait (2 syncs); getBytes invalidates IOSurface on demand. */
 static void
 test_sync_reduction(void)
@@ -1123,7 +1172,10 @@ test_sync_reduction(void)
    CHECK(t_io && t_cpu, "sync reduction textures");
 
    struct mm_drm_stats st0, st1;
-   for (unsigned fr = 0; fr < 2; fr++) {
+   uint64_t w0[MM_SYNC_WHYS], w1[MM_SYNC_WHYS];
+#define WHY(k) (w1[k] - w0[k])
+   for (unsigned fr = 0; fr < 6; fr++) {
+      mm_objects_sync_why(dev, w0);
       mm_drm_gpu_stats(g, &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
@@ -1134,15 +1186,34 @@ test_sync_reduction(void)
             "iosurface cb frame %u", fr);
       mmd_command_buffer_release(cb);
       mm_drm_gpu_stats(g, &st1);
+      mm_objects_sync_why(dev, w1);
+      {
+         uint64_t sum = 0;
+         for (unsigned k = 0; k < MM_SYNC_WHYS; k++)
+            sum += WHY(k);
+         CHECK(sum == st1.host_sync_bytes - st0.host_sync_bytes,
+               "P4: frame %u: the reasons account for every synced byte (%llu of %llu)", fr, (unsigned long long)sum,
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+         CHECK(WHY(MM_SYNC_BEFORE_DIRTY) == (fr == 0 ? surf_sz : 0) &&
+                  WHY(MM_SYNC_AFTER_FIRST_WRITES) == (fr < 4 ? surf_sz : 0),
+               "P4: frame %u: a new IOSurface's clean is put down to the CPU's writes (%llu), its first writes' "
+               "invalidates to them (%llu)", fr, (unsigned long long)WHY(MM_SYNC_BEFORE_DIRTY),
+               (unsigned long long)WHY(MM_SYNC_AFTER_FIRST_WRITES));
+      }
       if (fr == 0)
-         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-               "fresh >=1MiB IOSurface 6-pass cb syncs once pre-submit (%llu syncs, %llu B)",
+         CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+               "fresh >=1MiB IOSurface 6-pass cb cleans once pre-submit and invalidates once after (%llu syncs, %llu B)",
                (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+      else if (fr < 4)
+         CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
+               "write %u of a >=1MiB IOSurface: no repeat clean, invalidated after for a CPU reader elsewhere (%llu "
+               "syncs, %llu B)", fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
       else
          CHECK(st1.host_syncs - st0.host_syncs == 0 && st1.host_sync_bytes - st0.host_sync_bytes == 0,
-               "steady >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
-               (unsigned long long)(st1.host_syncs - st0.host_syncs),
+               "steady (write %u) >=1MiB IOSurface skips repeat clean & post-wait invalidate (%llu syncs, %llu B)",
+               fr + 1, (unsigned long long)(st1.host_syncs - st0.host_syncs),
                (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
    }
 
@@ -1159,12 +1230,13 @@ test_sync_reduction(void)
          "replace cb");
    mmd_command_buffer_release(cb_rep);
    mm_drm_gpu_stats(g, &st1);
-   CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
-         "twin A: texture_replace triggers 1 pre-submit clean (%llu syncs, %llu B)",
+   CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
+         "twin A: texture_replace triggers 1 pre-submit clean and the post-wait invalidates again (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
 
    /* Twin B: non-IOSurface CPU-exposed target syncs pre-submit + post-wait (2 syncs); getBytes invalidates IOSurface. */
+   mm_objects_sync_why(dev, w0);
    mm_drm_gpu_stats(g, &st0);
    NmbCommandBuffer *cb_cpu = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor rp_cpu = {.width = W, .height = H};
@@ -1174,6 +1246,28 @@ test_sync_reduction(void)
          "cpu-exposed cb");
    mmd_command_buffer_release(cb_cpu);
    mm_drm_gpu_stats(g, &st1);
+   mm_objects_sync_why(dev, w1);
+   CHECK(WHY(MM_SYNC_BEFORE_PLAIN) == surf_sz && WHY(MM_SYNC_AFTER_PLAIN) == surf_sz && WHY(MM_SYNC_BEFORE_ALL) == 0 &&
+            WHY(MM_SYNC_AFTER_ALL) == 0,
+         "P4: a plain buffer's clean and invalidate are put down to it being plain (%llu, %llu)",
+         (unsigned long long)WHY(MM_SYNC_BEFORE_PLAIN), (unsigned long long)WHY(MM_SYNC_AFTER_PLAIN));
+   /* its twin: with the attribution broken (mutation 8) the same frame reads as "everything" and the check above
+    * would fail */
+   {
+      NmbCommandBuffer *cb_m = mmd_command_buffer_new(q);
+      mm_cache_mutation |= 8;
+      mm_objects_sync_why(dev, w0);
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb_m, &rp_cpu)) && mmd_command_buffer_commit(cb_m) &&
+               mmd_command_buffer_wait(cb_m, 1000) == 0,
+            "P4 twin cb");
+      mmd_command_buffer_release(cb_m);
+      mm_objects_sync_why(dev, w1);
+      mm_cache_mutation &= ~8u;
+      CHECK(WHY(MM_SYNC_BEFORE_PLAIN) == 0 && WHY(MM_SYNC_BEFORE_ALL) == surf_sz,
+            "P4 twin: misattributed, the plain-buffer check sees 0 (%llu) and everything %llu",
+            (unsigned long long)WHY(MM_SYNC_BEFORE_PLAIN), (unsigned long long)WHY(MM_SYNC_BEFORE_ALL));
+   }
+#undef WHY
    CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
          "twin B: CPU-exposed buffer cleans pre-submit and invalidates post-wait (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
@@ -1270,9 +1364,113 @@ test_res_bo_cache(void)
    K.mem = NULL;
 }
 
+/* N13: the import cache's key over region records: a reference count or share mode that changes (another process maps
+ * the surface) keeps the tag; a region split at the same object and offsets keeps it; another object, another offset
+ * (a remap), another protection, a hole or an unreadable region changes it (0 for the last two). */
+static void
+test_mapping_tag_records(void)
+{
+   const uintptr_t base = 0x7f0000100000ull;
+   const void *cpu = (const void *)(base + 0x4000);
+   const uint64_t size = 0x18000;
+   struct mm_map_rec one[1] = {{.lo = base, .hi = base + 0x40000, .object = 77, .offset = 0x8000, .prot = 3,
+                                .refs = 1, .share = 2}};
+   const uint64_t t0 = mm_mapping_tag_of(one, 1, cpu, size);
+   struct mm_map_rec more = one[0];
+   more.refs = 9;
+   more.share = 3;
+   const uint64_t t1 = mm_mapping_tag_of(&more, 1, cpu, size);
+   CHECK(t0 && t0 == t1, "a changing reference count and share mode keep the tag (%llx %llx)", (unsigned long long)t0,
+         (unsigned long long)t1);
+   struct mm_map_rec split[2] = {one[0], one[0]};
+   split[0].hi = base + 0x10000;
+   split[1].lo = base + 0x10000;
+   split[1].offset = 0x8000 + 0x10000;
+   split[1].refs = 4;
+   CHECK(mm_mapping_tag_of(split, 2, cpu, size) == t0, "a region split at the same object and offsets keeps the tag");
+   struct mm_map_rec other = one[0];
+   other.object = 78;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another object changes the tag");
+   other = one[0];
+   other.offset = 0xc000;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another offset into the object (a remap) changes it");
+   other = one[0];
+   other.prot = 1;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) != t0, "twin: another protection changes it");
+   struct mm_map_rec seam[2] = {split[0], split[1]};
+   seam[1].offset += 0x4000;
+   CHECK(mm_mapping_tag_of(seam, 2, cpu, size) != t0, "twin: a split whose second half maps other pages changes it");
+   struct mm_map_rec hole[2] = {split[0], split[1]};
+   hole[1].lo += 0x4000;
+   CHECK(mm_mapping_tag_of(hole, 2, cpu, size) == 0, "a hole gives 0 (never a hit)");
+   other = one[0];
+   other.prot = 2;
+   CHECK(mm_mapping_tag_of(&other, 1, cpu, size) == 0, "an unreadable region gives 0");
+   CHECK(mm_mapping_tag_of(one, 1, (const void *)(base + 0x30000), 0x20000) == 0, "past the region's end gives 0");
+}
+
+struct close_probe {
+   struct mm_gpu *gpu;
+   int done;
+};
+
+static void *
+close_probe_worker(void *arg)
+{
+   struct close_probe *p = arg;
+   struct mm_drm_stats st;
+   mm_drm_gpu_stats(p->gpu, &st);
+   __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
+   return NULL;
+}
+
+static void
+close_probe_hook(void *ctx)
+{
+   struct close_probe *p = ctx;
+   pthread_t th;
+   if (pthread_create(&th, NULL, close_probe_worker, p) != 0)
+      return;
+   struct timespec ts = {.tv_sec = 0, .tv_nsec = 1000000}; /* 1 ms */
+   for (int i = 0; i < 200 && !__atomic_load_n(&p->done, __ATOMIC_ACQUIRE); i++)
+      nanosleep(&ts, NULL);
+   if (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE))
+      pthread_join(th, NULL);
+   else
+      pthread_detach(th);
+}
+
+static void
+test_bo_free_unlocked(void)
+{
+   memset(&K, 0, sizeof(K));
+   K.mem = mm_fake_gpu_new();
+   struct mm_gpu *gpu = mm_drm_gpu_open();
+   CHECK(gpu, "bo_free_unlocked: drm open");
+   if (!gpu) {
+      mm_fake_gpu_destroy(K.mem);
+      K.mem = NULL;
+      return;
+   }
+   struct mm_bo bo = {0};
+   CHECK(gpu->ops->bo_new(gpu->impl, 4096, false, "close-lock-test", &bo), "bo_free_unlocked: bo_new");
+   struct close_probe probe = {.gpu = gpu, .done = 0};
+   K.on_close = close_probe_hook;
+   K.on_close_ctx = &probe;
+   gpu->ops->bo_free(gpu->impl, &bo);
+   K.on_close = NULL;
+   K.on_close_ctx = NULL;
+   CHECK(__atomic_load_n(&probe.done, __ATOMIC_ACQUIRE) == 1,
+         "bo_free releases g->lock before GEM_CLOSE so concurrent drm calls do not block");
+   mm_drm_gpu_close(gpu);
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
+   test_mapping_tag_records();
    test_frame_on_drm();
    test_many_buffers();
    test_unmapped_import();
@@ -1283,6 +1481,7 @@ mm_test_drm(void)
    test_import_cache();
    test_sync_reduction();
    test_res_bo_cache();
+   test_bo_free_unlocked();
    test_switches();
    test_log_copy();
 }

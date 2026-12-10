@@ -54,6 +54,7 @@ struct mm_drm_bo {
    bool mapped; /* mmap()'d by us (not iOS, not an import) */
    bool host;   /* the caller's own pages (IMPORT_HOST): cached, kept coherent by hand */
    bool stale;  /* mapping changed after import: do not match in import cache */
+   uint8_t kind; /* MM_BO_KIND_* */
 };
 
 struct mm_drm_gpu {
@@ -181,16 +182,22 @@ drm_track(struct mm_drm_gpu *g, const struct mm_drm_bo *bo)
 }
 
 static void
-drm_close(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
+drm_close_unlocked(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
 {
 #if !MM_DRM_MMAP_IS_ADDRESS
    if (bo->mapped && bo->cpu)
       munmap(bo->cpu, bo->size);
 #endif
-   if (bo->handle) {
-      g->stats.closes++;
+   if (bo->handle)
       drmCloseBufferHandle(g->fd, bo->handle);
-   }
+}
+
+static void
+drm_close(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
+{
+   if (bo->handle)
+      g->stats.closes++;
+   drm_close_unlocked(g, bo);
 }
 
 static bool
@@ -207,7 +214,8 @@ drm_bo_new(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo 
       mm_set_error("mali-metal: CREATE_BO of %llu bytes: %s", (unsigned long long)size, strerror(errno));
       return false;
    }
-   struct mm_drm_bo bo = {.handle = c.handle, .gpu = c.offset, .base_gpu = c.offset, .size = size, .refs = 1};
+   struct mm_drm_bo bo = {.handle = c.handle, .gpu = c.offset, .base_gpu = c.offset, .size = size, .refs = 1,
+                          .kind = (uint8_t)mm_bo_kind(name)};
    struct drm_panfrost_mmap_bo m = {.handle = c.handle};
    if (drmIoctl(g->fd, DRM_IOCTL_PANFROST_MMAP_BO, &m)) {
       mm_set_error("mali-metal: MMAP_BO: %s", strerror(errno));
@@ -286,7 +294,8 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    }
    pthread_mutex_unlock(&g->lock);
 
-   struct mm_drm_bo bo = {.cpu = cpu, .size = size, .lo = lo, .hi = hi, .map_tag = tag, .refs = 1, .host = true};
+   struct mm_drm_bo bo = {.cpu = cpu, .size = size, .lo = lo, .hi = hi, .map_tag = tag, .refs = 1, .host = true,
+                          .kind = MM_BO_KIND_IMPORT};
    if (starbite_drm_import_host(g->fd, (void *)lo, hi - lo, &bo.handle)) {
       mm_set_error("mali-metal: IMPORT_HOST of %llu bytes at %p (the %llu-byte window at %p): %s",
                    (unsigned long long)size, cpu, (unsigned long long)(hi - lo), (void *)lo, strerror(errno));
@@ -335,7 +344,12 @@ drm_bo_free(void *impl, struct mm_bo *bo)
          if (gone.host && g->nr_host_bos)
             g->nr_host_bos--;
          g->bos[i] = g->bos[--g->nr_bos];
-         drm_close(g, &gone);
+         if (gone.handle)
+            g->stats.closes++;
+         pthread_mutex_unlock(&g->lock);
+         drm_close_unlocked(g, &gone);
+         memset(bo, 0, sizeof(*bo));
+         return;
       }
       pthread_mutex_unlock(&g->lock);
       memset(bo, 0, sizeof(*bo));
@@ -535,7 +549,37 @@ mm_drm_gpu_stats(struct mm_gpu *gpu, struct mm_drm_stats *out)
    struct mm_drm_gpu *g = gpu->impl;
    pthread_mutex_lock(&g->lock);
    *out = g->stats;
+   memset(out->live_bos, 0, sizeof(out->live_bos));
+   memset(out->live_bytes, 0, sizeof(out->live_bytes));
+   for (unsigned i = 0; i < g->nr_bos; i++) {
+      const unsigned k = g->bos[i].kind < MM_BO_KINDS ? g->bos[i].kind : MM_BO_KIND_OTHER;
+      out->live_bos[k]++;
+      out->live_bytes[k] += g->bos[i].host ? g->bos[i].hi - g->bos[i].lo : g->bos[i].size;
+   }
    pthread_mutex_unlock(&g->lock);
+}
+
+const char *const mm_bo_kind_names[MM_BO_KINDS] = {"pass", "state", "code", "texture", "buffer", "heap", "import",
+                                                   "other"};
+
+unsigned
+mm_bo_kind(const char *name)
+{
+   if (!name)
+      return MM_BO_KIND_OTHER;
+   if (!strcmp(name, "mm-pass") || !strcmp(name, "mm-compute"))
+      return MM_BO_KIND_PASS;
+   if (!strcmp(name, "mm-state"))
+      return MM_BO_KIND_STATE;
+   if (!strcmp(name, "mm-code"))
+      return MM_BO_KIND_CODE;
+   if (!strncmp(name, "mmd-texture", 11))
+      return MM_BO_KIND_TEXTURE;
+   if (!strncmp(name, "mmd-buffer", 10))
+      return MM_BO_KIND_BUFFER;
+   if (!strcmp(name, "mm-tiler-heap"))
+      return MM_BO_KIND_HEAP;
+   return MM_BO_KIND_OTHER;
 }
 
 void

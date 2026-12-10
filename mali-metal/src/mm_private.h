@@ -33,6 +33,12 @@ struct mm_bo_cache {
    unsigned n, cap;
    uint64_t bytes, limit;
    uint64_t creates, reuses, trims; /* kernel buffers made for passes, taken from the cache, given back over the limit */
+   /* P3: the buffers live passes own, by GPU address (open addressing, 0 empty): a buffer handed to a second pass, or
+    * put in the cache twice, is refused and counted instead (the 22-minute fault of N12.1 looked like two passes
+    * writing one buffer) */
+   uint64_t *owned;
+   unsigned owned_cap, owned_n;
+   uint64_t double_owned, double_put;
 };
 
 struct mm_pool {
@@ -48,6 +54,9 @@ struct mm_pool {
    pthread_mutex_t lock; /* held by mm_pool_alloc when locked */
    uint64_t used; /* in bos[nr_bos - 1] */
    uint64_t total;
+   /* P6: bos[nr_bos - 1] reads zero below this (a buffer from the cache is zeroed as it is handed out, not whole) */
+   uint64_t zeroed_to;
+   uint64_t zeroed; /* bytes zeroed, every buffer's */
 };
 
 void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
@@ -86,6 +95,7 @@ struct mm_device {
    unsigned cache_hits, cache_stores, air_compiles;
    /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,
     * passes encoded on others): under tables_lock. Each grows as needed. */
+   struct mm_draw_stats draw_stats; /* P5: every ended pass's (mm_device_draw_stats), added atomically */
    bool locks; /* tables_lock and code_lock made */
    pthread_mutex_t tables_lock;
    struct mm_frame_shader **frame_shaders; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
@@ -95,6 +105,15 @@ struct mm_device {
    /* Shader code, one copy a binary (mm_code_upload): pipelines share their functions' binaries (Core Animation's
     * vertex functions, the cache's hits), so the code a device keeps grows with its distinct binaries. */
    pthread_mutex_t code_lock;
+   /* P3: texture payloads (surface descriptors in the state pool) of destroyed images, for the next image of the
+    * same size: the state pool grew by every texture ever made (code_lock) */
+   struct mm_payload_free {
+      uint64_t gpu;
+      void *cpu;
+      uint32_t size, align;
+   } *payload_free;
+   unsigned nr_payload_free, cap_payload_free;
+   uint64_t payload_reuses;
    struct hash_table_u64 *codes;
    uint64_t code_bytes, code_bytes_shared;
 };
@@ -118,6 +137,9 @@ struct mm_shader {
    int table_ubo;           /* render functions: the driver's table's uniform buffer (MM_KT_BUFFERS), -1: none */
    uint32_t device_buffers; /* bit n: Metal buffer n is read or written as `device` memory, through the table */
    uint32_t texture_sizes;  /* bit n: texture n's size or level count is queried, through the table */
+   /* P5: bytes the function can read of constant buffer n (air.buffer_size), 0: not known. A copy of a constant
+    * buffer (setBytes:, an offset off 16 bytes) is cut to it (mm_ubo_copy). */
+   uint32_t ubo_read[MM_MAX_BUFFERS];
    struct mali_renderer_state_packed rsd; /* VS: the whole RSD; FS: the shader's part, merged with pipeline state */
 };
 
@@ -151,6 +173,8 @@ struct mm_image {
    struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
    bool memoryless;                    /* no memory: a target that lives in the tile buffer only */
    uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
+   void *payload_cpu;
+   uint32_t payload_size, payload_align;
 };
 
 struct mm_sampler {
@@ -180,6 +204,8 @@ struct mm_pass {
    struct pan_ptr tls, tiler_heap_desc, tiler_ctx_desc, fbd, frag_job;
    uint32_t draws;
    uint32_t skipped; /* draws an experiment left out (mm_sw) */
+   uint32_t rt_written_mask; /* bit rt: at least one draw writes attachment rt with non-zero color mask */
+   uint32_t rt_read_mask;    /* bit rt: at least one draw blends or framebuffer-fetches attachment rt */
    uint32_t max_tls; /* the most scratch a thread of the pass's draws spills, bytes (0: none) */
    uint64_t scratch; /* its scratch memory, sized at the end of the pass (0: none) */
    uint32_t jobs;
@@ -194,7 +220,10 @@ struct mm_pass {
    bool uses_all;                                    /* out of memory for uses: every imported buffer is synced */
    bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
+   struct mm_draw_stats stats;                       /* P5: what its draws copied and read (mm_pass_draw_stats) */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
+   struct mm_job_expect *expect;                     /* P3: every job's header as the encoder left it (mm_pass_record_jobs) */
+   unsigned nr_expect;
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];

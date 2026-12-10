@@ -13,6 +13,7 @@
 #ifndef MALI_METAL_H
 #define MALI_METAL_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -96,6 +97,8 @@ struct mm_fake_gpu {
    struct mm_fake_submit submits[MM_FAKE_MAX_SUBMITS];
    unsigned nr_submits;
    uint64_t bytes_live;
+   /* the queue's submit and completion threads submit and wait while a render thread makes and frees buffers */
+   pthread_mutex_t lock;
 };
 
 /* ---- the phone's GPU (src/drm_gpu.c: Panfrost's DRM requests through starbite-drm) ---------------------------- */
@@ -113,7 +116,14 @@ struct mm_drm_stats {
    int last_submit_errno, last_wait, last_wait_errno;
    uint64_t last_wait_us;
    uint64_t creates, closes, imports, import_hits;
+   /* P3: the live buffers now, by what they are for (MM_BO_KIND_*): count and bytes */
+   uint64_t live_bos[8], live_bytes[8];
 };
+enum { MM_BO_KIND_PASS, MM_BO_KIND_STATE, MM_BO_KIND_CODE, MM_BO_KIND_TEXTURE, MM_BO_KIND_BUFFER, MM_BO_KIND_HEAP,
+       MM_BO_KIND_IMPORT, MM_BO_KIND_OTHER, MM_BO_KINDS };
+/* P3: a buffer's kind by its name ("mm-pass", "mmd-texture", ...); imports are MM_BO_KIND_IMPORT */
+unsigned mm_bo_kind(const char *name);
+extern const char *const mm_bo_kind_names[MM_BO_KINDS];
 void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
  * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
@@ -126,6 +136,15 @@ uint64_t mm_readable_bytes(const void *cpu, uint64_t size);
 /* A fingerprint of the readable VM mappings backing [cpu, cpu + size), 0 if any gap/unreadable page. Used to
  * invalidate cached imports if the owner unmaps or remaps at the same virtual address. */
 uint64_t mm_mapping_tag(const void *cpu, uint64_t size);
+/* N13: the tag of [cpu, cpu + size) over region records (a test's, or the walk's): runs of one object at consecutive
+ * offsets and one protection (prot: 1 read, 2 write, 4 execute, 8 shared) -- not the regions' bounds nor counts */
+struct mm_map_rec {
+   uint64_t lo, hi, object, offset;
+   uint32_t prot;
+   uint64_t refs; /* the object's reference count and share mode (Darwin's TOP_INFO): carried, never hashed */
+   uint32_t share;
+};
+uint64_t mm_mapping_tag_of(const struct mm_map_rec *recs, unsigned n, const void *cpu, uint64_t size);
 /* The host tests' stand-in for DC CIVAC (which faults on memory the process may not read): when set, called instead. */
 extern void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
 
@@ -179,6 +198,25 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
 void mm_set_log_hook(void (*hook)(const char *line));
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void mm_set_call(const char *call);
+/* The refusal hook (mm_set_refusal_hook) for `call` with `reason` now, whatever the reason says: the watchdog's mark. */
+void mm_refuse_now(const char *call, const char *reason);
+
+/* Queues (src/objects.c). The watchdog: a wait for a command buffer to be scheduled or completed, from any thread but its
+ * queue's own, that sees the queue make no progress for MM_WATCHDOG_S seconds (5; 0 never) logs the queue's threads,
+ * marks the process (the refusal hook) and _exit(70)s (MTL2_NATIVE_FAILED_EXIT=0: logs and waits on). Tests set the
+ * bound here. */
+void mm_queue_watchdog_seconds(double seconds);
+/* Queues not yet freed (a queue whose last reference went in one of its handlers is freed by its threads as they leave) */
+unsigned mm_queues_alive(void);
+/* Test only: mutation twins of the P1 fixes (tests/test_queue.c); 0 in every build that ships */
+enum {
+   MM_QM_RELEASE_WAITS = 1,        /* a command buffer's release waits for it to finish (P1's deadlock) */
+   MM_QM_HANDLER_WAITS_BLOCK = 2,  /* a handler's wait for its own queue blocks as any thread's */
+   MM_QM_UNREF_JOINS = 4,          /* a queue's last release on its own thread waits for its threads to leave */
+   MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
+   MM_QM_SKIP_GPU_WAIT = 16,       /* retirement does not wait for the GPU (the in-flight guard's twin) */
+};
+extern unsigned mm_queue_mutation;
 
 /* Textures: a linear 2D image over a GPU buffer (the IOSurface path imports exactly this: base, row pitch). A gpu_base
  * of 0 is a memoryless target (MTLStorageModeMemoryless): it lives in the tile buffer only, never loaded or stored. */
@@ -398,6 +436,9 @@ struct mm_bo_cache_stats {
 };
 void mm_device_bo_cache_stats(struct mm_device *, struct mm_bo_cache_stats *);
 void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep nothing (default 32 MiB) */
+/* The device's own pools (kernel buffers, bytes): the state pool (pipelines, samplers, textures' descriptors) and code */
+void mm_device_pool_stats(struct mm_device *, unsigned *state_bos, uint64_t *state_bytes, unsigned *code_bos,
+                          uint64_t *code_bytes);
 /* What the pass encoded, for the tests and the pass log. */
 struct mm_pass_stats {
    uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
@@ -406,6 +447,28 @@ struct mm_pass_stats {
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
+/* P5: what encoding draws and dispatches cost the CPU, by the bytes it moves: a pass's (mm_pass_draw_stats) and the
+ * device's since it opened, every ended pass's added (mm_device_draw_stats; the perf line's "encode" line). */
+struct mm_draw_stats {
+   uint64_t passes, draws;
+   uint64_t pass_bytes;        /* descriptors and copies written to pass memory */
+   uint64_t ubo_copies;        /* constant buffers copied into the pass (setBytes:, offsets off 16 bytes) */
+   uint64_t ubo_copy_bytes;    /* their bytes */
+   uint64_t buffer_read_bytes; /* of those, read out of a GPU buffer's mapping (write-combined on the phone) */
+   uint64_t ubo_unbounded;     /* copies of a buffer with no air.buffer_size: the rest of the buffer, up to 64 KiB */
+   uint64_t index_read_bytes;  /* indices read on the CPU for an indexed draw's vertex range */
+   uint64_t pass_zeroed;       /* P6: pass memory zeroed (a recycled buffer's, as far as it is handed out) */
+};
+void mm_pass_draw_stats(const struct mm_pass *, struct mm_draw_stats *);
+void mm_device_draw_stats(struct mm_device *, struct mm_draw_stats *);
+/* Test only: the mutation twin of P5's bounded constant copies (every constant buffer's air.buffer_size forgotten:
+ * the copy is the rest of the buffer again); 0 in every build that ships */
+extern unsigned mm_ubo_mutation;
+/* P6's twins: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset); 2, its
+ * vertex buffers not named at all (the GPU's reads uncovered) */
+extern unsigned mm_sync_mutation;
+/* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
+extern unsigned mm_zero_mutation;
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
@@ -463,8 +526,34 @@ unsigned mm_pass_uses(const struct mm_pass *, const struct mm_range **ranges, bo
 struct mm_job_report {
    uint64_t gpu;
    uint32_t type, index, exception, first_incomplete;
-   uint64_t fault;
+   uint64_t fault, next;
+   uint32_t words[4]; /* the header's bytes 16..31 (type, index, dependencies, next): the GPU writes only 0..15 */
 };
+/* P3: a job header's bytes 16..31 as the encoder left them */
+struct mm_job_expect {
+   uint64_t gpu;
+   uint32_t words[4];
+};
+/* P3: records every job header of the pass's chains as they are now (after mm_pass_end). False: out of memory (the
+ * pass is then not checked). */
+bool mm_pass_record_jobs(struct mm_pass *, uint64_t vtc_jc, uint64_t frag_jc);
+/* P3: how many recorded job headers read differently now (0 when none were recorded); `first` (when not NULL) says
+ * which, as expected and as read. */
+unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_size);
+/* P3: the pass cache's refusals: a buffer a live pass owned handed out again, a buffer put in twice */
+void mm_device_bo_cache_refusals(struct mm_device *, uint64_t *double_owned, uint64_t *double_put);
+/* P3: every cached pass buffer given back to the kernel; the bytes (and *count, when not NULL) */
+uint64_t mm_device_bo_cache_trim(struct mm_device *, unsigned *count);
+/* P3: destroyed images' texture payloads waiting for the next image of their size, and how many were reused */
+void mm_device_payload_stats(struct mm_device *, unsigned *free_count, uint64_t *reuses);
+/* P3 tests: the device's pass cache directly (put a buffer, take one of `size`); with mm_cache_mutation set the
+ * ownership checks are off (the twin) */
+void mm_device_bo_cache_put_test(struct mm_device *, struct mm_bo *);
+bool mm_device_bo_cache_take_test(struct mm_device *, uint64_t size, struct mm_bo *);
+void mm_device_bo_cache_disown_test(struct mm_device *, uint64_t gpu);
+extern unsigned mm_cache_mutation; /* P4: 8 = every sync is put down to its pass naming no ranges (the sync-why twin) */
+/* P3: how many passes read differently from what the encoder wrote, before their submit and after their wait */
+void mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued);
 unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
 const char *mm_exception_name(uint32_t status);
 /* N1d (--verbose): what the GPU left in the pass's descriptors -- FBD, fragment job, tiler context and heap, the first
@@ -499,6 +588,7 @@ struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
  * shadow was written back (stores), and the microseconds each side took. False for any other texture. */
 struct mm_xr_stats {
    uint64_t loads, rows_converted, stores, load_us, store_us;
+   uint64_t rows_stored, store_ranges; /* a two-plane YCbCr store's rows written (changed ones only) and cache ranges */
 };
 struct NmbTexture;
 bool mm_objects_texture_xr(struct NmbTexture *, void **shadow, uint64_t *shadow_gpu, uint64_t *shadow_pitch,
@@ -509,8 +599,41 @@ unsigned mm_objects_texture_xr_ranges(struct NmbTexture *, struct mm_range out[2
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
 void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+/* P5: the device's mm_draw_stats (every ended pass's) */
+void mm_objects_draw_stats(struct NmbDevice *, struct mm_draw_stats *);
 void mm_objects_res_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+/* N13: recycled texture memory zeroed before a first use that reads it (textures, bytes), and textures whose first use
+ * wrote all of it (a whole-target clear or store, a full replace), nothing zeroed */
+void mm_objects_texture_zero_stats(struct NmbDevice *, uint64_t *zeroed, uint64_t *zeroed_bytes, uint64_t *overwritten);
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
+/* P3 tests: the device's encoder device (its pools and pass cache) */
+struct mm_device *mm_objects_mm_device(struct NmbDevice *);
+/* P3: both caches (pass buffers, recycled resources) given back to the kernel now; `why` is logged. The bytes. */
+uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
+/* P3: after `ms` without a commit the caches are given back (0: never; default MM_IDLE_TRIM_MS or 3000) */
+void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
+/* P3: trims so far: on idle, on memory pressure, and their bytes */
+void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
+/* P4: why imported memory went through the processors' caches (bytes so far, by reason), and the largest one buffer's
+ * part of one segment's maintenance with its reason. Before the submit: a pass that could not name its ranges
+ * (everything), a buffer that is not an IOSurface (plain), an IOSurface this process's CPU can reach (contents), one
+ * under 1 MiB, one the CPU wrote since its last clean (a new import, replaceRegion). After the wait: everything, plain,
+ * CPU-reachable, and an IOSurface's first MO_GPU_ONLY_AFTER writes. Mutually exclusive: the bytes sum to what the
+ * driver asked the kernel side to maintain. */
+enum mm_sync_why {
+   MM_SYNC_BEFORE_ALL,
+   MM_SYNC_BEFORE_PLAIN,
+   MM_SYNC_BEFORE_EXPOSED,
+   MM_SYNC_BEFORE_SMALL,
+   MM_SYNC_BEFORE_DIRTY,
+   MM_SYNC_AFTER_ALL,
+   MM_SYNC_AFTER_PLAIN,
+   MM_SYNC_AFTER_EXPOSED,
+   MM_SYNC_AFTER_FIRST_WRITES,
+   MM_SYNC_WHYS
+};
+extern const char *const mm_sync_why_names[MM_SYNC_WHYS];
+void mm_objects_sync_why(struct NmbDevice *, uint64_t out[MM_SYNC_WHYS]);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

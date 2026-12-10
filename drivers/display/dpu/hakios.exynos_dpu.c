@@ -24,12 +24,12 @@
  *               frames go to the panel at most once per refresh.
  *   fb_dpp=1    Scaling in hardware. The window moves to channel VGF0 (IDMA_VGF0, channel 1 in DATA_PATH_CONTROL_1), one
  *               of the two of the six DPPs that has a scaler (SCALED_IMG_SIZE; VGF0 and VGF1 only, and VGF1 is the one
- *               with HDR). It reads the iPhone's 1125 x 2436 picture from three buffers of that size and scales it to the
- *               panel's 1440 x 2960 (8 taps across, 4 down, polyphase, 16 phases). The processor's part is a copy, not a
- *               scaling, and the flips are as above. Before the window moves, VGF0 is set up from scratch and its registers
- *               forced in (SFR_UPDATE_FORCE; it is idle). After, three refreshes are waited for and the configuration errors
- *               of its IDMA and DPP are read. On any error, or if the DECON does not take the change, the window goes back to
- *               the boot loader's channel and the boot buffer.
+ *               with HDR). It reads the caller's picture (iOS 16.5: 1125 x 2436, iOS 27: 828 x 1702) from three buffers
+ *               of that size and scales it to the panel's 1440 x 2960 (8 taps across, 4 down, polyphase, 16 phases). The
+ *               processor's part is a copy, not a scaling, and the flips are as above. Before the window moves, VGF0 is
+ *               set up from scratch and its registers forced in (SFR_UPDATE_FORCE; it is idle). After, three refreshes
+ *               are waited for and the configuration errors of its IDMA and DPP are read. On any error, or if the DECON
+ *               does not take the change, the window goes back to the boot loader's channel and the boot buffer.
  *
  *   fb_psr=<ms> The panel has its own memory in command mode. On a screen unchanged for this long (50 to 5000; 0, the
  *               default, is off), the TE trigger is masked (HW_TRIG_MASKED): no refresh, no read of DRAM over DSI. A new
@@ -64,7 +64,7 @@
  *     (8 taps) at 0x290 + 4 phase + 0x24 tap, phases 0-8, 11 bits signed, the luma bank and +0x200 the chroma one (both
  *     written, as Samsung does), the start positions YH, YV, CH, CV 0x5B0-0x5BC ((source - destination) / (2
  *     destination) in 12.20, two's complement), DYNAMIC_GATING_EN 0xA54, CFG_ERR_STATE 0xD08 (5 bits).
- *   Limits (dpp.h, dpp_drv.c): sizes 16-4096, scaling from 1/2 to 8 times; 1125 -> 1440 and 2436 -> 2960 are within.
+ *   Limits (dpp.h, dpp_drv.c): sizes 16-4096, scaling from 1/2 to 8 times; 1125x2436 and 828x1702 to 1440x2960 fit.
  *
  * Sources: Samsung's kernel for the S9, github.com/Scion-Project/android_kernel_samsung_exynos9810 (lineage-24.0),
  * drivers/video/fbdev/exynos/dpu_9810: regs-decon.h, regs-dpp.h, decon_reg.c (decon_reg_config_win_channel,
@@ -316,7 +316,7 @@ hakios_scanout_probe(uint64_t fb_phys, uint32_t width, uint32_t height, uint32_t
  * The buffers above take 34 MB at most (the fb_flip buffers of the panel's size) of their 48 MB. fb_zc has a pool of
  * its own: the window server's display surfaces are made from it (MiniIOSurface.cpp), so VGF0 scans out the surface
  * CoreAnimation drew the frame into, and nothing is copied (MiniIOMobileFramebuffer.cpp). Slots are 12 MB, one surface
- * each: the iPhone's 1125 x 2436 at 4544 or 4608 bytes a row is 11 MB. Four slots sit in the three free pieces of the
+ * each: iOS 16.5's 1125 x 2436 at 4544 or 4608 bytes a row is 11 MB. Four slots sit in the three free pieces of the
  * gap below 0xE0000000 (sys/hakios.exynos9810_mem.h). Anything drawn from 0xE0000000 up does not reach the panel: a slot
  * at 0xDF800000 that ran over it showed the bottom quarter of every other frame black. CoreAnimation keeps two display
  * surfaces, which take the first two slots, 0xDEC00000 and 0xD7000000: both are pieces the display has scanned out of

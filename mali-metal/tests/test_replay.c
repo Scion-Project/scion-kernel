@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "mm_guard.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
@@ -335,6 +336,237 @@ replay_encode_heavy_frame(const struct replay_frame_ctx *ctx, NmbCommandBuffer *
    return encoded == ARRAY_SIZE(frame);
 }
 
+/* N12.1's fault (10 December): a stream of heavy frames, several command buffers in flight, under the guard's slow GPU
+ * (tests/test_guard.c), the caches held small so that they trim all the time, textures of shifting sizes made and
+ * released between frames, half the command buffers released from their completed handlers (Core Animation's way)
+ * and half from this thread. No chain may see its memory change or go before it has run. */
+struct inflight_frame {
+   NmbCommandBuffer *cb;
+   NmbTexture *targets[15];
+   bool released_by_handler;
+};
+
+static unsigned inflight_outstanding, inflight_completed, inflight_errors, inflight_scribble;
+
+static void
+inflight_done(void *context)
+{
+   struct inflight_frame *f = context;
+   for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+      if (f->targets[e] && frame[e].target_of < 0)
+         mmd_texture_release(f->targets[e]);
+   const int st = mmd_command_buffer_status(f->cb);
+   __atomic_fetch_add(&inflight_completed, st == 4, __ATOMIC_SEQ_CST);
+   __atomic_fetch_add(&inflight_errors, st == 5, __ATOMIC_SEQ_CST);
+   if (f->released_by_handler) {
+      mmd_command_buffer_release(f->cb);
+      free(f);
+   }
+   __atomic_fetch_sub(&inflight_outstanding, 1, __ATOMIC_SEQ_CST);
+}
+
+static unsigned
+inflight_frames(void)
+{
+   const char *e = getenv("MM_GUARD_FRAMES");
+   const long n = e ? strtol(e, NULL, 10) : 0;
+   return n > 0 ? (unsigned)n : 300;
+}
+
+static void
+test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, unsigned frames, unsigned fail_every,
+                     const char *what, struct mm_guard_stats *out)
+{
+   struct mm_gpu *gpu = mm_objects_gpu(ctx->dev);
+   mm_objects_bo_cache_limit(ctx->dev, cache_limit);
+   mm_guard_install(gpu, 20, 300);
+   mm_guard_fail_creates(fail_every, "mm-pass");
+   mm_guard_scribble(inflight_scribble);
+   NmbQueue *q = mmd_queue_new(ctx->dev);
+   enum { WINDOW = 4 };
+   struct inflight_frame *mine[WINDOW] = {0}; /* the ones this thread releases, by slot */
+   const unsigned n = frames ? frames : inflight_frames();
+   unsigned encoded_all = 0;
+   uint32_t rnd = 777;
+   inflight_outstanding = inflight_completed = inflight_errors = 0;
+   for (unsigned i = 0; i < n + WINDOW; i++) {
+      struct inflight_frame **slot = &mine[i % WINDOW];
+      if (*slot) { /* the frame WINDOW before, released here once done */
+         CHECK(mmd_command_buffer_wait((*slot)->cb, 20000) == 0, "in-flight frame wait");
+         while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+            replay_sleep_ns(50000);
+         mmd_command_buffer_release((*slot)->cb);
+         free(*slot);
+         *slot = NULL;
+      }
+      if (i >= n)
+         continue;
+      while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+         replay_sleep_ns(50000);
+      /* churn: textures of shifting sizes made and dropped while frames are queued */
+      NmbTexture *churn[3] = {0};
+      for (unsigned c = 0; c < 3; c++) {
+         rnd = rnd * 1103515245u + 12345u;
+         struct NmbTextureDescriptor d = {.type = 2, .format = FMT_BGRA8, .width = 16 + (rnd >> 8) % 700,
+                                          .height = 8 + (rnd >> 20) % 300, .levels = 1, .samples = 1, .usage = 5};
+         churn[c] = mmd_texture_new(ctx->dev, &d);
+      }
+      struct inflight_frame *f = calloc(1, sizeof(*f));
+      f->cb = mmd_command_buffer_new(q);
+      f->released_by_handler = i & 1;
+      encoded_all += replay_encode_heavy_frame(ctx, f->cb, f->targets, NULL, NULL, NULL, NULL, NULL, 0) || fail_every;
+      CHECK(mmd_command_buffer_on_completed(f->cb, inflight_done, f), "on completed: %s", mmd_last_error());
+      __atomic_fetch_add(&inflight_outstanding, 1, __ATOMIC_SEQ_CST);
+      if (!f->released_by_handler)
+         *slot = f;
+      CHECK(mmd_command_buffer_commit(f->cb), "commit: %s", mmd_last_error());
+      for (unsigned c = 0; c < 3; c++)
+         mmd_texture_release(churn[c]);
+   }
+   while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST))
+      replay_sleep_ns(50000);
+   /* an empty command buffer after them: once it is done and released here, every earlier one is gone (the completion
+    * thread ends them in order), so this thread's release is the queue's last and joins its threads before the guard
+    * gives the ops back */
+   NmbCommandBuffer *fence = mmd_command_buffer_new(q);
+   CHECK(fence && mmd_command_buffer_commit(fence) && mmd_command_buffer_wait(fence, 20000) == 0, "in-flight fence");
+   mmd_command_buffer_release(fence);
+   mmd_queue_release(q);
+   mm_guard_stats(out);
+   mm_guard_remove();
+   mm_objects_bo_cache_limit(ctx->dev, 32ull << 20);
+   const unsigned ok = __atomic_load_n(&inflight_completed, __ATOMIC_SEQ_CST);
+   const unsigned failed = __atomic_load_n(&inflight_errors, __ATOMIC_SEQ_CST);
+   printf("mali-metal: in-flight guard (%s): %u frames (%u completed, %u failed whole), %llu creates refused, %llu submissions (queue up to %llu deep), %llu descriptor ranges "
+          "watched, %llu buffers made and %llu freed; freed in flight %llu, rewritten in flight %llu%s%s\n",
+          what, n, ok, failed, (unsigned long long)out->failed_creates, (unsigned long long)out->submits,
+          (unsigned long long)out->deepest, (unsigned long long)out->ranges,
+          (unsigned long long)out->creates, (unsigned long long)out->frees, (unsigned long long)out->freed_in_flight,
+          (unsigned long long)out->rewritten_in_flight, out->first[0] ? ": first " : "", out->first);
+   if (!fail_every)
+      CHECK(ok == n && encoded_all == n, "in-flight frames completed (%u of %u, %u encoded whole)", ok, n, encoded_all);
+   else
+      CHECK(ok + failed == n, "with refused buffers every frame completes or fails whole (%u + %u of %u)", ok, failed, n);
+}
+
+
+/* P3's leak test: buffers the fake GPU holds now, and their bytes */
+static unsigned
+replay_live_bos(NmbDevice *dev, uint64_t *bytes)
+{
+   struct mm_fake_gpu *f = mm_objects_gpu(dev)->impl;
+   unsigned n = 0;
+   uint64_t b = 0;
+   for (unsigned i = 0; i < f->nr_bos; i++)
+      if (f->live[i]) {
+         n++;
+         b += f->bos[i].size;
+      }
+   if (bytes)
+      *bytes = b;
+   return n;
+}
+
+/* Steady churn holds its memory flat: after a warm-up run the same run again leaves as many buffers, as many bytes, as
+ * large a state pool. Twin (mm_cache_mutation 2: passes leak their buffers): the second run's growth is seen. */
+static void
+test_replay_leaks(const struct replay_frame_ctx *ctx)
+{
+   struct mm_guard_stats gs;
+   struct mm_device *mdev = mm_objects_mm_device(ctx->dev);
+   for (unsigned twin = 0; twin < 2; twin++) {
+      test_replay_inflight(ctx, 1u << 20, 60, 0, twin ? "leak twin: warm-up" : "leaks: warm-up", &gs);
+      uint64_t b0, sb0, sb1, b1;
+      unsigned s0, s1;
+      const unsigned n0 = replay_live_bos(ctx->dev, &b0);
+      mm_device_pool_stats(mdev, &s0, &sb0, NULL, NULL);
+      if (twin)
+         mm_cache_mutation |= 2;
+      test_replay_inflight(ctx, 1u << 20, 60, 0, twin ? "leak twin: again" : "leaks: again", &gs);
+      mm_cache_mutation &= ~2u;
+      const unsigned n1 = replay_live_bos(ctx->dev, &b1);
+      mm_device_pool_stats(mdev, &s1, &sb1, NULL, NULL);
+      printf("mali-metal: leaks%s: 60 more frames: buffers %u -> %u (%.1f -> %.1f MiB), state pool %u -> %u buffers\n",
+             twin ? " (twin: passes leak)" : "", n0, n1, b0 / 1048576.0, b1 / 1048576.0, s0, s1);
+      if (!twin)
+         CHECK(n1 <= n0 + 2 && b1 <= b0 + (128u << 10) && s1 == s0,
+               "P3: churn holds memory flat (buffers %u -> %u, %llu -> %llu bytes, state pool %u -> %u)", n0, n1,
+               (unsigned long long)b0, (unsigned long long)b1, s0, s1);
+      else
+         CHECK(n1 > n0 + 50, "P3 leak twin: passes that leak are seen (buffers %u -> %u)", n0, n1);
+   }
+}
+
+
+/* P3: the caches go back to the kernel after a while without a commit; twin: with the trim off they stay */
+static void
+test_replay_idle_trim(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      struct mm_guard_stats gs;
+      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle trim twin: frames" : "idle trim: frames", &gs);
+      uint64_t idle0 = 0, idle1 = 0, bytes0 = 0, bytes1 = 0;
+      mm_objects_trim_stats(ctx->dev, &idle0, NULL, &bytes0);
+      struct mm_bo_cache_stats pc0, rc0, pc1, rc1;
+      mm_objects_bo_cache_stats(ctx->dev, &pc0);
+      mm_objects_res_cache_stats(ctx->dev, &rc0);
+      mm_objects_idle_trim_ms(ctx->dev, twin ? 0 : 60);
+      replay_sleep_ns(400ull * 1000000ull);
+      mm_objects_trim_stats(ctx->dev, &idle1, NULL, &bytes1);
+      mm_objects_bo_cache_stats(ctx->dev, &pc1);
+      mm_objects_res_cache_stats(ctx->dev, &rc1);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      printf("mali-metal: idle trim%s: pass cache %u (%llu bytes) -> %u, resource cache %u (%llu bytes) -> %u, %llu "
+             "trims, %llu bytes\n", twin ? " (twin: off)" : "", pc0.count, (unsigned long long)pc0.bytes, pc1.count,
+             rc0.count, (unsigned long long)rc0.bytes, rc1.count, (unsigned long long)(idle1 - idle0),
+             (unsigned long long)(bytes1 - bytes0));
+      if (!twin)
+         CHECK(pc0.count > 0 && pc1.count == 0 && rc1.count == 0 && idle1 == idle0 + 1 &&
+                  bytes1 - bytes0 == pc0.bytes + rc0.bytes,
+               "P3: idle 60 ms: both caches given back once (pass %u -> %u, resource %u -> %u, %llu trims)", pc0.count,
+               pc1.count, rc0.count, rc1.count, (unsigned long long)(idle1 - idle0));
+      else
+         CHECK(pc1.count == pc0.count && idle1 == idle0, "P3 twin: with the trim off the caches stay (%u -> %u)",
+               pc0.count, pc1.count);
+   }
+}
+
+
+/* P3: a texture's descriptors (its payload, in the device's state pool) go back with it: 4000 textures made and
+ * dropped grow the state pool by nothing. Twin (mm_cache_mutation 4: payloads not reused): it grows. */
+static void
+test_replay_payloads(const struct replay_frame_ctx *ctx)
+{
+   struct mm_device *mdev = mm_objects_mm_device(ctx->dev);
+   for (unsigned twin = 0; twin < 2; twin++) {
+      if (twin)
+         mm_cache_mutation |= 4;
+      uint64_t b0, b1, r0, r1;
+      unsigned s0, s1;
+      mm_device_pool_stats(mdev, &s0, &b0, NULL, NULL);
+      mm_device_payload_stats(mdev, NULL, &r0);
+      uint32_t rnd = 99;
+      for (unsigned i = 0; i < 4000; i++) {
+         rnd = rnd * 1103515245u + 12345u;
+         struct NmbTextureDescriptor d = {.type = 2, .format = FMT_BGRA8, .width = 16 + (rnd >> 8) % 64,
+                                          .height = 8 + (rnd >> 20) % 64, .levels = 1 + (rnd >> 28) % 3, .samples = 1,
+                                          .usage = 5};
+         NmbTexture *t = mmd_texture_new(ctx->dev, &d);
+         mmd_texture_release(t);
+      }
+      mm_cache_mutation &= ~4u;
+      mm_device_pool_stats(mdev, &s1, &b1, NULL, NULL);
+      mm_device_payload_stats(mdev, NULL, &r1);
+      printf("mali-metal: texture payloads%s: 4000 textures: state pool %u -> %u buffers, %llu reused\n",
+             twin ? " (twin: not reused)" : "", s0, s1, (unsigned long long)(r1 - r0));
+      if (!twin)
+         CHECK(s1 == s0 && r1 - r0 >= 3990, "P3: textures made and dropped leave the state pool as it was (%u -> %u, "
+               "%llu reused)", s0, s1, (unsigned long long)(r1 - r0));
+      else
+         CHECK(s1 > s0, "P3 twin: payloads not reused grow the state pool (%u -> %u)", s0, s1);
+   }
+}
+
 /* Renders one heavy frame (`frame[0..14]`) through the Metal ABI and measures encode, scheduled, and complete times. */
 static void
 test_replay_pacing(const struct replay_frame_ctx *ctx)
@@ -351,8 +583,12 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
    double sched_wall_ms = 0, render_wall_ms = 0, phone_render_ms = 0;
    uint64_t frame_submits = 0, frame_waits = 0, frame_waits_sched = 0, frame_creates = 0;
    uint64_t frame_syncs = 0, frame_syncs_total = 0, frame_sync_bytes = 0;
-   /* Frame 0 warms pass descriptor caches; frame 1 measures steady state. */
-   for (unsigned fr = 0; fr < 2; fr++) {
+   uint64_t z0[3] = {0}, z1[3] = {0}, frame_zeroed = 0, frame_zero_bytes = 0, frame_overwritten = 0;
+   struct mm_bo_cache_stats rc0 = {0}, rc1 = {0};
+   /* Frame 0 warms pass descriptor caches; N13: the drawable (an IOSurface) is invalidated after the first 4 frames
+    * that write it (a CPU reader elsewhere), so frame 4 measures the steady state; frame 1 says what an early one pays */
+   uint64_t early_syncs_total = 0;
+   for (unsigned fr = 0; fr < 5; fr++) {
       pthread_mutex_lock(&rt_model.lock);
       rt_model.submits = rt_model.waits = rt_model.waits_before_sched = 0;
       rt_model.creates = rt_model.closes = rt_model.imports = 0;
@@ -361,6 +597,8 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
       rt_model.scheduled_seen = false;
       pthread_mutex_unlock(&rt_model.lock);
 
+      mm_objects_texture_zero_stats(ctx->dev, &z0[0], &z0[1], &z0[2]);
+      mm_objects_res_cache_stats(ctx->dev, &rc0);
       const double t_frame0 = replay_now_us();
       NmbTexture *targets[15] = {0};
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
@@ -379,7 +617,9 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
       const double sync_us_pre = rt_model.sync_us;
       pthread_mutex_unlock(&rt_model.lock);
       CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "pacing wait");
-      if (fr == 1) {
+      if (fr == 1)
+         early_syncs_total = rt_model.sync_calls;
+      if (fr == 4) {
          sched_wall_ms = (t_sched - t_commit0) / 1000.0;
          render_wall_ms = (t_sched - t_frame0) / 1000.0;
          const double encode_ms = (t_commit0 - t_frame0) / 1000.0;
@@ -398,8 +638,28 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
          if (targets[e] && frame[e].target_of < 0)
             mmd_texture_release(targets[e]);
       }
+      if (fr == 4) {
+         mm_objects_texture_zero_stats(ctx->dev, &z1[0], &z1[1], &z1[2]);
+         mm_objects_res_cache_stats(ctx->dev, &rc1);
+         frame_zeroed = z1[0] - z0[0];
+         frame_zero_bytes = z1[1] - z0[1];
+         frame_overwritten = z1[2] - z0[2];
+      }
    }
-   printf("mali-metal: replay pacing (frame 1, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
+   printf("mali-metal: replay drawable invalidate after the wait: frame 1 %llu sync calls, frame 4 %llu\n",
+          (unsigned long long)early_syncs_total, (unsigned long long)frame_syncs_total);
+   CHECK(early_syncs_total == 1, "an early frame invalidates the drawable it wrote once (%llu)",
+         (unsigned long long)early_syncs_total);
+   /* N13: frame 4's private targets are frame 3's recycled memory; every level is stored whole before it is sampled,
+    * so none of it is zeroed */
+   printf("mali-metal: replay recycled targets (frame 4): %llu reused, %llu levels overwritten, %llu zeroed (%llu KiB)\n",
+          (unsigned long long)(rc1.reuses - rc0.reuses), (unsigned long long)frame_overwritten,
+          (unsigned long long)frame_zeroed, (unsigned long long)(frame_zero_bytes / 1024));
+   CHECK(rc1.reuses > rc0.reuses && frame_overwritten > 0 && frame_zeroed == 0 && frame_zero_bytes == 0,
+         "steady state: recycled targets reused (%llu) and overwritten (%llu levels), nothing zeroed (%llu, %llu B)",
+         (unsigned long long)(rc1.reuses - rc0.reuses), (unsigned long long)frame_overwritten,
+         (unsigned long long)frame_zeroed, (unsigned long long)frame_zero_bytes);
+   printf("mali-metal: replay pacing (frame 4, warm cache): render=%.2f ms (commit+waitScheduled=%.2f ms, phone-modeled=%.2f ms), "
           "submits=%llu waits=%llu (before sched=%llu) creates=%llu syncs=%llu (%llu KiB pre-sched, %llu total)\n",
           render_wall_ms, sched_wall_ms, phone_render_ms,
           (unsigned long long)frame_submits, (unsigned long long)frame_waits,
@@ -413,6 +673,132 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
          (unsigned long long)frame_creates, (unsigned long long)frame_syncs, (unsigned long long)frame_syncs_total);
 
    mmd_queue_release(q);
+   gpu->ops = rt_model.real;
+   gpu->impl = rt_model.real_impl;
+   pthread_mutex_destroy(&rt_model.lock);
+}
+
+/* Models phone-realistic churn that test_replay_pacing misses:
+ *   1. Two pipelined frames in flight (frame N+1 encodes before frame N completes/releases pass & target BOs).
+ *   2. Per-frame IOSurface import/release (swapchain drawable + 3 app-layer IOSurfaces imported via no-copy and
+ *      released on completion, matching NativeBridgeMetalFrontend's strongToWeak gSurfaceImports + drm_bo_free).
+ *   3. Per-frame transient staging/uniform buffers (mmd_buffer_new + release, hitting res_cache in steady state). */
+static void
+test_replay_phone_churn(const struct replay_frame_ctx *base_ctx)
+{
+   struct mm_gpu *gpu = mm_objects_gpu(base_ctx->dev);
+   memset(&rt_model, 0, sizeof(rt_model));
+   pthread_mutex_init(&rt_model.lock, NULL);
+   rt_model.real = gpu->ops;
+   rt_model.real_impl = gpu->impl;
+   gpu->ops = &rt_ops;
+   gpu->sync_by_caller = true;
+
+   const unsigned DW = 828, DH = 1702;
+   const uint64_t row = mmd_device_linear_bytes_per_row(base_ctx->dev, FMT_BGRA8, DW);
+   const size_t surf_sz = (size_t)((row * DH + 16383) & ~16383ull);
+   const uint64_t lrow = mmd_device_linear_bytes_per_row(base_ctx->dev, FMT_BGRA8, 512);
+   const size_t layer_sz = (size_t)((lrow * 512 + 16383) & ~16383ull);
+   void *swap_mem[3] = {0}, *layer_mem[3] = {0};
+   for (unsigned i = 0; i < 3; i++) {
+      CHECK(posix_memalign(&swap_mem[i], 16384, surf_sz) == 0, "churn swap %u", i);
+      CHECK(posix_memalign(&layer_mem[i], 16384, layer_sz) == 0, "churn layer %u", i);
+   }
+
+   NmbQueue *q = mmd_queue_new(base_ctx->dev);
+   struct inflight {
+      NmbCommandBuffer *cb;
+      NmbTexture *targets[15];
+      NmbBuffer *sbuf, *lbuf[3], *ubuf;
+      NmbTexture *drawable, *ltex[3];
+   } slot[2] = {{0}};
+
+   uint64_t steady_creates = 0, steady_closes = 0, steady_imports = 0;
+   double steady_create_ms = 0;
+   /* 4 frames: frames 0-1 warm the 2-deep pipeline caches; frame 3 measures steady-state pipelined churn. */
+   for (unsigned fr = 0; fr < 4; fr++) {
+      struct inflight *cur = &slot[fr & 1];
+      if (fr == 3) {
+         pthread_mutex_lock(&rt_model.lock);
+         rt_model.creates = rt_model.closes = rt_model.imports = 0;
+         rt_model.create_us = 0;
+         pthread_mutex_unlock(&rt_model.lock);
+      }
+      if (cur->cb) {
+         CHECK(mmd_command_buffer_wait(cur->cb, 5000) == 0 && mmd_command_buffer_status(cur->cb) == 4,
+               "churn frame %u wait", fr - 2);
+         mmd_command_buffer_release(cur->cb);
+         for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+            if (cur->targets[e] && frame[e].target_of < 0)
+               mmd_texture_release(cur->targets[e]);
+         for (unsigned l = 0; l < 3; l++) {
+            mmd_texture_release(cur->ltex[l]);
+            mmd_buffer_release(cur->lbuf[l]);
+         }
+         mmd_texture_release(cur->drawable);
+         mmd_buffer_release(cur->sbuf);
+         mmd_buffer_release(cur->ubuf);
+         memset(cur, 0, sizeof(*cur));
+      }
+      struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = DW, .height = DH, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      const struct NmbSurfacePlane plane = {.offset = 0, .bytes_per_row = row};
+      cur->sbuf = mmd_buffer_new_no_copy(base_ctx->dev, swap_mem[fr % 3], surf_sz, 0);
+      cur->drawable = cur->sbuf ? mmd_texture_new_iosurface(cur->sbuf, &td, &plane) : NULL;
+      struct NmbTextureDescriptor ld = {.type = 2, .format = FMT_BGRA8, .width = 512, .height = 512, .levels = 1,
+                                        .samples = 1, .usage = 1};
+      const struct NmbSurfacePlane lplane = {.offset = 0, .bytes_per_row = lrow};
+      for (unsigned l = 0; l < 3; l++) {
+         cur->lbuf[l] = mmd_buffer_new_no_copy(base_ctx->dev, layer_mem[l], layer_sz, 0);
+         cur->ltex[l] = cur->lbuf[l] ? mmd_texture_new_iosurface(cur->lbuf[l], &ld, &lplane) : NULL;
+      }
+      cur->ubuf = mmd_buffer_new(base_ctx->dev, 16384, 0, NULL);
+      CHECK(cur->drawable && cur->ltex[0] && cur->ltex[1] && cur->ltex[2] && cur->ubuf, "churn frame %u allocs", fr);
+
+      struct replay_frame_ctx ctx = *base_ctx;
+      ctx.drawable = cur->drawable;
+      ctx.icons = cur->ltex[0];
+      cur->cb = mmd_command_buffer_new(q);
+      replay_encode_heavy_frame(&ctx, cur->cb, cur->targets, NULL, NULL, NULL, NULL, NULL, 0);
+      CHECK(mmd_command_buffer_commit(cur->cb) && mmd_command_buffer_wait_scheduled(cur->cb), "churn frame %u commit", fr);
+      if (fr == 3) {
+         pthread_mutex_lock(&rt_model.lock);
+         steady_creates = rt_model.creates;
+         steady_closes = rt_model.closes;
+         steady_imports = rt_model.imports;
+         steady_create_ms = rt_model.create_us / 1000.0;
+         pthread_mutex_unlock(&rt_model.lock);
+      }
+   }
+   for (unsigned s = 0; s < 2; s++) {
+      struct inflight *cur = &slot[s];
+      if (!cur->cb)
+         continue;
+      CHECK(mmd_command_buffer_wait(cur->cb, 5000) == 0 && mmd_command_buffer_status(cur->cb) == 4, "churn drain %u", s);
+      mmd_command_buffer_release(cur->cb);
+      for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+         if (cur->targets[e] && frame[e].target_of < 0)
+            mmd_texture_release(cur->targets[e]);
+      for (unsigned l = 0; l < 3; l++) {
+         mmd_texture_release(cur->ltex[l]);
+         mmd_buffer_release(cur->lbuf[l]);
+      }
+      mmd_texture_release(cur->drawable);
+      mmd_buffer_release(cur->sbuf);
+      mmd_buffer_release(cur->ubuf);
+   }
+   printf("mali-metal: replay phone churn (2-deep pipelined, steady frame): creates=%llu closes=%llu imports=%llu "
+          "(modeled create+import=%.2f ms/frame)\n",
+          (unsigned long long)steady_creates, (unsigned long long)steady_closes, (unsigned long long)steady_imports,
+          steady_create_ms);
+   CHECK(steady_creates == 0, "pipelined steady frame reuses cached pass+target+staging BOs (creates=%llu)",
+         (unsigned long long)steady_creates);
+
+   mmd_queue_release(q);
+   for (unsigned i = 0; i < 3; i++) {
+      free(swap_mem[i]);
+      free(layer_mem[i]);
+   }
    gpu->ops = rt_model.real;
    gpu->impl = rt_model.real_impl;
    pthread_mutex_destroy(&rt_model.lock);
@@ -492,10 +878,28 @@ mm_test_replay(void)
       unsigned encoded = 0, draws = 0;
       double draw_us = 0, end_us = 0;
       char refused[512] = "";
+      struct mm_draw_stats ds0, ds1;
+      mm_objects_draw_stats(dev, &ds0);
       replay_encode_heavy_frame(&ctx, cb, targets, &encoded, &draws, &draw_us, &end_us, refused, sizeof(refused));
       CHECK(mmd_command_buffer_commit(cb), "commit: %s", mmd_last_error());
       CHECK(mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4, "the frame completed (status %llu)",
             (unsigned long long)mmd_command_buffer_status(cb));
+      mm_objects_draw_stats(dev, &ds1);
+      if (fr == 3) { /* P5: what the warm frame's encoding wrote to pass memory and read out of buffers */
+         const double nd = ds1.draws > ds0.draws ? (double)(ds1.draws - ds0.draws) : 1;
+         printf("mali-metal: replay encode bytes (warm frame): %llu passes, %llu draws; pass memory %.1f KiB (%.0f B/draw); "
+                "constant copies %llu (%llu B, %llu B out of buffers, %llu unbounded); indices read %llu B\n",
+                (unsigned long long)(ds1.passes - ds0.passes), (unsigned long long)(ds1.draws - ds0.draws),
+                (ds1.pass_bytes - ds0.pass_bytes) / 1024.0, (ds1.pass_bytes - ds0.pass_bytes) / nd,
+                (unsigned long long)(ds1.ubo_copies - ds0.ubo_copies),
+                (unsigned long long)(ds1.ubo_copy_bytes - ds0.ubo_copy_bytes),
+                (unsigned long long)(ds1.buffer_read_bytes - ds0.buffer_read_bytes),
+                (unsigned long long)(ds1.ubo_unbounded - ds0.ubo_unbounded),
+                (unsigned long long)(ds1.index_read_bytes - ds0.index_read_bytes));
+         CHECK(ds1.draws - ds0.draws == draws && !(ds1.ubo_unbounded - ds0.ubo_unbounded),
+               "P5: the replay's draws counted (%llu of %u), no constant copy unbounded",
+               (unsigned long long)(ds1.draws - ds0.draws), draws);
+      }
       struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
       unsigned clean = 0;
       for (unsigned i = subs0; f && i < f->nr_submits; i++) { /* this frame's (the log keeps the last 64) */
@@ -540,7 +944,129 @@ mm_test_replay(void)
          "steady state: frame 1 makes its pass buffers (%llu), frames 3 and 4 make none (%llu) and reuse (%llu)",
          (unsigned long long)(bc[1].creates - bc[0].creates), (unsigned long long)(bc[4].creates - bc[2].creates),
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
+   struct mm_guard_stats gs;
+   uint64_t ch_before0, ch_queued0, ch_before1, ch_queued1;
+   mm_objects_pass_changes(&ch_before0, &ch_queued0);
+   test_replay_inflight(&ctx, 256u << 10, 0, 0, "caches 256 KiB", &gs);
+   mm_objects_pass_changes(&ch_before1, &ch_queued1);
+   CHECK(ch_before1 == ch_before0 && ch_queued1 == ch_queued0,
+         "P3: every pass's job headers read after the wait as the encoder wrote them (%llu before the submit, %llu "
+         "after the wait differ)", (unsigned long long)(ch_before1 - ch_before0),
+         (unsigned long long)(ch_queued1 - ch_queued0));
+   /* P3's twin: a job header changed while its chain is queued is seen after the wait */
+   inflight_scribble = 7;
+   test_replay_inflight(&ctx, 256u << 10, 30, 0, "twin: a job header changed while queued", &gs);
+   inflight_scribble = 0;
+   mm_objects_pass_changes(&ch_before0, &ch_queued0);
+   CHECK(gs.scribbled > 0 && ch_queued0 - ch_queued1 == gs.scribbled && ch_before0 == ch_before1,
+         "P3 twin: the %llu headers changed while queued are the %llu passes seen changed after the wait",
+         (unsigned long long)gs.scribbled, (unsigned long long)(ch_queued0 - ch_queued1));
+   CHECK(gs.submits > 0 && gs.ranges > gs.submits && !gs.missing,
+         "the guard walked every chain (%llu submissions, %llu ranges, %llu not found)", (unsigned long long)gs.submits,
+         (unsigned long long)gs.ranges, (unsigned long long)gs.missing);
+   CHECK(!gs.freed_in_flight && !gs.rewritten_in_flight, "no queued chain's memory freed (%llu) or rewritten (%llu): %s",
+         (unsigned long long)gs.freed_in_flight, (unsigned long long)gs.rewritten_in_flight, gs.first);
+   /* out of memory: every 3rd pass buffer refused; a pass is then submitted whole or not at all, so no chain names
+    * memory that is not there (missing) and nothing queued is freed or rewritten */
+   test_replay_inflight(&ctx, 256u << 10, 120, 3, "every 3rd pass buffer refused", &gs);
+   CHECK(gs.failed_creates > 0 && !gs.missing && !gs.freed_in_flight && !gs.rewritten_in_flight,
+         "refused buffers: %llu refused, %llu ranges not found, freed %llu, rewritten %llu: %s",
+         (unsigned long long)gs.failed_creates, (unsigned long long)gs.missing, (unsigned long long)gs.freed_in_flight,
+         (unsigned long long)gs.rewritten_in_flight, gs.first);
+   /* the twin: retirement that does not wait for the GPU recycles a queued chain's pass memory, and the guard says so */
+#if !defined(__SANITIZE_THREAD__) /* the twin races by design (memory reused under a queued chain): not under TSan */
+   const unsigned saved_qm = mm_queue_mutation;
+   mm_queue_mutation |= MM_QM_SKIP_GPU_WAIT;
+   test_replay_inflight(&ctx, 256u << 10, 40, 0, "twin: no GPU wait", &gs);
+   mm_queue_mutation = saved_qm;
+   CHECK(gs.freed_in_flight + gs.rewritten_in_flight > 0,
+         "twin: the guard catches memory recycled under a queued chain (freed %llu, rewritten %llu)",
+         (unsigned long long)gs.freed_in_flight, (unsigned long long)gs.rewritten_in_flight);
+#endif
+   test_replay_payloads(&ctx);
+   test_replay_leaks(&ctx);
+   test_replay_idle_trim(&ctx);
    test_replay_pacing(&ctx);
+   test_replay_phone_churn(&ctx);
+   /* Render-pass load/store hygiene + mutation twin:
+    * 1) Pass with opaque draw + MTLLoadActionLoad + MTLStoreActionDontCare elides redundant pre-frame load;
+    *    MM_NO_LOAD_HYGIENE=1 emits it (mutation twin).
+    * 2) MTLLoadActionClear with 0 draws is never elided. */
+   {
+      NmbQueue *q = mmd_queue_new(dev);
+      struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+      const float quad[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+      const double vp[6] = {0, 0, 64, 64, 0, 1};
+      for (int twin = 0; twin < 2; twin++) {
+         if (twin)
+            setenv("MM_NO_LOAD_HYGIENE", "1", 1);
+         else
+            unsetenv("MM_NO_LOAD_HYGIENE");
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         const unsigned s0 = f->nr_submits;
+         struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+         rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_LOAD, .store = STORE_DONT_CARE};
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+         CHECK(enc != NULL, "hygiene load+dontcare encoder");
+         CHECK(mmd_render_set_pipeline(enc, ctx.pp[0][COPY]) && mmd_render_set_viewport(enc, vp) &&
+               mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30) &&
+               mmd_encoder_set_texture(enc, STAGE_FRAGMENT, ctx.wallpaper, 0) &&
+               mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, ctx.linear, 0) &&
+               mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0), "hygiene opaque draw");
+         mmd_encoder_end(enc);
+         CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene load+dontcare commit");
+         char *text = NULL;
+         CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene decode");
+         const bool has_preframe = text && strstr(text, "Pre Frame 0: Intersect") != NULL;
+         if (!twin)
+            CHECK(!has_preframe, "load/store hygiene elides pre-frame load on unread dont-care store");
+         else
+            CHECK(has_preframe, "mutation twin: MM_NO_LOAD_HYGIENE=1 emits pre-frame load");
+         free(text);
+         mmd_command_buffer_release(cb);
+      }
+      unsetenv("MM_NO_LOAD_HYGIENE");
+      /* What must never be elided: a pre-frame load whose target a draw blends with (it reads the destination), and one
+       * whose target is stored after a draw that may cover only part of a tile (the rest is the loaded contents). */
+      for (int k = 0; k < 2; k++) {
+         NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+         const unsigned s0 = f->nr_submits;
+         struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+         rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_LOAD,
+                                                   .store = k == 0 ? STORE_DONT_CARE : STORE_STORE};
+         NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+         CHECK(enc != NULL, "hygiene keep encoder %d", k);
+         CHECK(mmd_render_set_pipeline(enc, ctx.pp[0][k == 0 ? OVER : COPY]) && mmd_render_set_viewport(enc, vp) &&
+               mmd_encoder_set_bytes(enc, STAGE_VERTEX, quad, sizeof(quad), 30) &&
+               mmd_encoder_set_texture(enc, STAGE_FRAGMENT, ctx.wallpaper, 0) &&
+               mmd_encoder_set_sampler(enc, STAGE_FRAGMENT, ctx.linear, 0) &&
+               mmd_render_draw(enc, PRIM_TRIANGLE_STRIP, 0, 4, 1, 0), "hygiene keep draw %d", k);
+         mmd_encoder_end(enc);
+         CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene keep commit %d", k);
+         char *text = NULL;
+         CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene keep decode %d", k);
+         CHECK(text && strstr(text, "Pre Frame 0: Intersect") != NULL,
+               k == 0 ? "a blended draw keeps the pre-frame load (load, don't-care store)"
+                      : "a stored target keeps the pre-frame load after an opaque draw (load, store)");
+         free(text);
+         mmd_command_buffer_release(cb);
+      }
+      /* Clear with 0 draws must still preserve clean tile write */
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      const unsigned s0 = f->nr_submits;
+      struct NmbRenderPassDescriptor rp = {.width = 64, .height = 64};
+      rp.colors[0] = (struct NmbPassAttachment){.texture = ctx.drawable, .load = LOAD_CLEAR, .store = STORE_STORE};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &rp);
+      CHECK(enc != NULL, "hygiene clear encoder");
+      mmd_encoder_end(enc);
+      CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0, "hygiene clear commit");
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[s0 % MM_FAKE_MAX_SUBMITS].frag_jc, &text), "hygiene clear decode");
+      CHECK(text && strstr(text, "Clean Tile Write Enable: true") != NULL, "clear with 0 draws keeps clean tile write");
+      free(text);
+      mmd_command_buffer_release(cb);
+      mmd_queue_release(q);
+   }
    for (unsigned a = 0; a < 2; a++)
       for (unsigned k = 0; k < 4; k++)
          if (ctx.pp[a][k])

@@ -496,7 +496,7 @@ test_many_uses(void)
    struct mm_pass *pass = pipe ? mm_pass_begin(dev, &pd) : NULL;
    unsigned drawn = 0;
    for (unsigned i = 0; pass && i < N; i++) {
-      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4, /* the binding */
                           .vertex_buffers = {vb[i].gpu}, .vertex_buffer_size = {64}};
       drawn += mm_pass_draw(pass, &d);
    }
@@ -524,7 +524,7 @@ test_many_uses(void)
    pass = pipe ? mm_pass_begin(dev, &pd) : NULL;
    const uint64_t at[3][2] = {{vb[0].gpu, 128}, {vb[0].gpu + 64, 128}, {vb[0].gpu + 192, 64}};
    for (unsigned i = 0; pass && i < 3; i++) {
-      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = (uint32_t)at[i][1] / 16,
                           .vertex_buffers = {at[i][0]}, .vertex_buffer_size = {(uint32_t)at[i][1]}};
       mm_pass_draw(pass, &d);
    }

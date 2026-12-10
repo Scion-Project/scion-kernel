@@ -170,6 +170,48 @@ What it does change:
   number reached. One completion thread per queue waits on `SBM_WAIT_SEQ` and calls handlers in commit order (hakios-metal's
   `CommandQueue` rules). `MTLEvent` and `MTLSharedEvent` waits are the same per-chain wait. `MTLFence` inside a queue costs nothing,
   because the kernel runs chains in order.
+- **The queue's threads, and handlers on them** (#525's pipelined queue; N12.1 fixed the P1 hang it brought):
+  - Each queue has a submit thread and a completion thread. The submit thread hands command buffers to the GPU in commit order,
+    runs blits, event waits and XR writes in place ("synced" command buffers, after every earlier one has retired) and runs the
+    scheduled handlers. The completion thread waits for each command buffer's last chain, retires it, then runs its completed
+    handlers, all in commit order. At most 8 command buffers are between commit and retirement.
+  - **Release never waits on the queue's own threads.** P1 (N12, the phone): Core Animation's completed handler dropped the last
+    reference to its command buffer, on the completion thread, and the release waited for that command buffer's handlers to end,
+    that is for the same thread. The render thread then waited for "scheduled" forever. Now a release from one of the queue's
+    threads, of a command buffer that has not finished, only marks it; the completion thread destroys it once its completed handlers
+    have returned. A release on any other thread still waits (watched, below) for the command buffer to finish, so nothing the GPU
+    may still read is freed. Native dispatch's release wrapper asks for its wait without waiting there too.
+  - **Waits from handlers.** `waitUntilCompleted` and `waitUntilScheduled` in a handler, on its own queue, wait only for what the
+    other thread can bring about while it is not itself waiting on this one. What only the calling thread would bring about (on the
+    completion thread, any completion; on the submit thread, a later command buffer's scheduling, or the completion of this or a
+    later one) is not waited for: the call returns at once, sets the error ("... a completed handler waited for command buffer N of
+    its own queue to be completed, which only this thread completes: not waited") and logs it once. The frontend
+    (`patches/frontend-native-handler-waits.diff`) then does not wait for that command buffer's handlers either, nor for its own
+    handler group when it is the command buffer whose handlers are running. A handler may commit new command buffers, present, and
+    release any command buffer, its own included.
+  - **A queue or device released from a handler** (or with command buffers in flight) is freed by its last thread, which then
+    leaves (detached); a device lives until its last queue is gone.
+  - **The watchdog.** A wait off the queue's threads (wait for scheduled, wait for completed, release of a running command buffer)
+    that sees its queue make no progress for `MM_WATCHDOG_S` seconds (default 5; an `mtl2-env` line, `0` turns it off) logs once,
+    through the log hook, what the queue's threads are doing, then refuses (the marker is written first) and exits with status 70,
+    as a failed command buffer does, so the next launch is metal2vulkan's. Progress is any step of either thread, so long GPU work
+    that completes command buffers does not trip it; one GPU job longer than 5 s does. The lines look like:
+
+    ```
+    mali-metal: watchdog: a wait for command buffer 812 to be completed (status 3, scheduled 1, handlers started 0) has seen its queue make no progress for 5.0 s (MM_WATCHDOG_S=5.0): the queue's threads
+    mali-metal: watchdog:   submit thread: waiting for the GPU, command buffer 813, for 5.0 s
+    mali-metal: watchdog:   completion thread: running completed handlers, command buffer 811, for 5.0 s
+    mali-metal: watchdog: the process exits (status 70) so that it is started again, on metal2vulkan (the marker)
+    ```
+
+    With `MTL2_NATIVE_FAILED_EXIT=0` it logs "... stays and waits on" instead and keeps waiting.
+  - `tests/test_queue.c` runs each case in a child with an alarm, the fix and its mutation twin (`mm_queue_mutation`: release that
+    waits, handler waits that block, queue release that joins, retirement after the handlers), so a reverted fix fails by timeout
+    instead of hanging the suite: the last reference dropped in a completed handler (the phone's case) and in a scheduled one, a
+    handler that commits, handlers that wait on other command buffers, two producer threads with many in flight, a queue released
+    from a handler, and the watchdog (fires on a stuck queue, quiet over slow work that progresses, stays with
+    `MTL2_NATIVE_FAILED_EXIT=0`). `make tsan` runs the whole test program under ThreadSanitizer (a step of
+    `tools/mali-metal-test.sh`).
 - **The switch**, off by default:
   - `/var/local/mtl2-native` lists the processes that get the native back end. It uses the syntax of `mtl2-clients` (names, `*`, `-name`).
     No file means no process.
@@ -365,6 +407,34 @@ sampler reads the filler. Then pandecode refused 28 chains: 181 varying records 
 functions number and the compiler then empties. No instruction reads them; they now hold the record of a varying nobody
 reads. With both fixed, 74 of 74 draw, 148 of 148 chains decode clean, all from N8's cache (the fixes change no shader).
 The tests and their twins are `test_null_textures` and `test_varying_holes` (`tests/test_n71.c`). N8.1 ships them.
+
+N13 (10 Dec, desk) closes six things the N11/N12 logs and reviews raised. Each has host tests with a mutation twin
+(`tests/test_n11_xr.c`, `tests/test_drm.c`, `tests/test_replay.c`).
+- **Two-plane YCbCr (500-548, `'_RB4'`).** Held in an RGBA16Float shadow converted at pass boundaries (src/ycbcr.h), every
+  format and matrix checked against the test's own reference. As the bridge does: a converted texture's `_sRGB` twin
+  (500<->520 ... 510<->530) is a view over the same planes; plane 1 of an unpacked surface not halved vertically
+  (`'_RB4'`, `'422v'`, `'444f'`) reads its codes as luma, chroma 0, and is not a render target. Render targets: the
+  bridge's 500, 502, 503, 505-507, plus 542/545 and Load. A store converts every row, compares it with the mirror and
+  writes and cleans only the rows that changed, each plane's own ranges (16 at most, else one bounding range).
+- **Recycled memory.** #529 stopped zeroing reused texture memory; it is zeroed again, per level, unless the level's
+  first use provably writes all of it (a pass that does not load, stores, and covers the level; a whole-level replace;
+  a blit or a CPU read). Replay frame 4: 8 recycled targets, 12 levels overwritten, 0 zeroed.
+- **GPU-only IOSurfaces (#527).** The post-wait invalidate was skipped for surfaces only the GPU writes. Another process
+  that reads one with its CPU (a screenshot, a snapshot) can then read stale lines from its own earlier reads. A clean
+  or invalidate by VA is broadcast to every core, so the writer's invalidate serves every reader. The bridge invalidates
+  the first 4 GPU writes in a row and then 1 in 64. mali-metal now invalidates the first 4 a surface has (counted again
+  after a CPU replace) and then none: the steady flick frame still pays 0 syncs (replay: frame 1 one call, frame 4 none).
+- **Import cache (#531).** It keyed on the mapping's reference count, which another process changes. It now keys on the
+  VM object, its offset and protection, merged over a run (`mm_mapping_tag_of`); a changing count keeps the hit.
+- **Settings card black at the top (N11).** The top ~40 % was the navigation bar's glass backdrop: a `'b3a8'`
+  RGB10A8_2P_XR10 (550) texture over an IOSurface, refused natively in the N11 log, so its pass drew nothing. #530
+  (N12) accepts it. The first lock frame's black came from a cold pipeline cache (N10.1: 16-20 archive misses on
+  `glass_background_*_lph`; N10.2: none and a whole frame).
+- **Formats over IOSurfaces (audit).** All 71 one-plane formats the bridge makes over a surface plane are made here, and each
+  that Metal renders to is rendered to and stored. R10Unorm_X6 and RG10Unorm_X12 (576-579) are new: held in the
+  extended-range shadow, code / 1023. Known gaps, each refused by name: the bfloat formats (26, 66, 116) as textures, depth
+  formats over a surface, GBGR422/BGRG422 (240/241) over `'2vuy'`/`'yuvs'`, compressed formats over a surface, and
+  RGBX8Snorm as a render target. No N-session log shows Core Animation using them.
 
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer

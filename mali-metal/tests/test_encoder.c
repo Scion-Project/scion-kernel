@@ -1556,7 +1556,7 @@ test_levels(void)
       struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
       struct mm_pass *p2 = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
       struct mm_draw d = {
-         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4, /* 4 x 16 bytes: the binding */
          .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
          .textures = {v14}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
       };
@@ -1791,12 +1791,13 @@ test_many_pass_ranges(void)
       if (!g->ops->bo_new(g->impl, 4096, false, "vb", &bufs[i]))
          break;
       made++;
-      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+      /* P6: a draw names the vertices it reads; 16 x 16 bytes, the whole binding */
+      struct mm_draw d = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 16,
                           .vertex_buffers = {bufs[i].gpu}, .vertex_buffer_size = {256}};
       CHECK(mm_pass_draw(pass, &d), "draw range %u", i);
       if (i % 4 == 0) {
          /* Mutation twin: overlapping & bridging slice `[gpu + 128, gpu + 512)` must merge cleanly into [gpu, gpu+512). */
-         struct mm_draw ov = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE, .vertex_count = 3,
+         struct mm_draw ov = {.pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 24,
                               .vertex_buffers = {bufs[i].gpu + 128}, .vertex_buffer_size = {384}};
          CHECK(mm_pass_draw(pass, &ov), "overlap range %u", i);
       }
@@ -1829,9 +1830,68 @@ test_many_pass_ranges(void)
    fixture_finish(&x);
 }
 
+
+/* P3: the pass cache hands a buffer to one pass at a time. A buffer put back twice is kept once; a buffer a live pass
+ * owns is never handed out again. The twin (mm_cache_mutation) turns the checks off: the same buffer then goes to two
+ * passes, which is what the checks are for. */
+static unsigned
+cache_ownership_case(bool twin)
+{
+   struct mm_fake_gpu *f = mm_fake_gpu_new();
+   struct mm_gpu *g = &f->gpu;
+   struct mm_device *dev = mm_device_new(g);
+   CHECK(dev, "device: %s", mm_last_error());
+   if (!dev) {
+      mm_fake_gpu_destroy(f);
+      return 0;
+   }
+   mm_cache_mutation = twin;
+   unsigned handed_twice = 0;
+   struct mm_bo a = {0}, b = {0}, copy;
+   CHECK(g->ops->bo_new(g->impl, 65536, false, "mm-pass", &a), "bo");
+   copy = a;
+   mm_device_bo_cache_put_test(dev, &a);
+   mm_device_bo_cache_put_test(dev, &copy); /* the same buffer again: a double put */
+   struct mm_bo t1 = {0}, t2 = {0};
+   const bool got1 = mm_device_bo_cache_take_test(dev, 65536, &t1);
+   const bool got2 = mm_device_bo_cache_take_test(dev, 65536, &t2);
+   handed_twice += got1 && got2 && t1.gpu == t2.gpu;
+   /* a buffer a live pass owns (t1, taken above) put in by mistake while it is owned, then taken: refused */
+   if (got1) {
+      struct mm_bo again = t1;
+      mm_device_bo_cache_put_test(dev, &again);
+      struct mm_bo t3 = {0};
+      const bool got3 = mm_device_bo_cache_take_test(dev, 65536, &t3);
+      handed_twice += got3 && t3.gpu == t1.gpu;
+   }
+   uint64_t owned = 0, put = 0;
+   mm_device_bo_cache_refusals(dev, &owned, &put);
+   if (!twin)
+      CHECK(got1 && !got2 && put == 1 && owned == 1 && !handed_twice,
+            "P3: a buffer put back twice is kept once (%llu refused) and one a pass owns is not handed out again "
+            "(%llu refused, %u handed twice)", (unsigned long long)put, (unsigned long long)owned, handed_twice);
+   (void)b;
+   mm_device_bo_cache_disown_test(dev, t1.gpu);
+   if (got1)
+      g->ops->bo_free(g->impl, &t1); /* ours: the cache holds no copy (the checks) or one (the twin's: freed with it) */
+   mm_cache_mutation = 0;
+   mm_device_destroy(dev);
+   mm_fake_gpu_destroy(f);
+   return handed_twice;
+}
+
+static void
+test_cache_ownership(void)
+{
+   cache_ownership_case(false);
+   const unsigned twin = cache_ownership_case(true);
+   CHECK(twin > 0, "P3 twin: without the checks one buffer is handed to two passes (%u times)", twin);
+}
+
 void
 mm_test_encoder(void)
 {
+   test_cache_ownership();
    test_clear();
    test_textured_draw();
    test_blended_draw();
