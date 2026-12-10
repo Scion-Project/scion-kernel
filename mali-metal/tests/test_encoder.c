@@ -1669,6 +1669,58 @@ scratch_pass(struct fixture *x, struct mm_pipeline *a, struct mm_pipeline *b, st
    return spill;
 }
 
+/* A vertex function that samples is refused at the draw, by name: the vertex job has no texture or sampler table, and
+ * the encoder refuses vertex textures, so its descriptors would be read at address 0. Its twin draws. */
+static void
+test_vertex_textures(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_pipeline_desc pdesc = {
+      .vs = MM_VS_POS_UV,
+      .fs = MM_FS_TEXTURED,
+      .color_formats = {MM_FMT_BGRA8_UNORM},
+      .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}},
+      .buffer_stride = {16},
+   };
+   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
+   CHECK(pipe, "vertex textures: pipeline: %s", mm_last_error());
+   if (!pipe) {
+      fixture_finish(&x);
+      return;
+   }
+   struct mm_draw d = {
+      .pipeline = pipe,
+      .primitive = MM_PRIM_TRIANGLE_STRIP,
+      .vertex_count = 4,
+      .vertex_buffers = {x.vbo.gpu},
+      .vertex_buffer_size = {64},
+      .textures = {x.texture},
+      .samplers = {x.sampler},
+      .texture_count = 1,
+      .sampler_count = 1,
+   };
+   for (unsigned twin = 0; twin < 2; twin++) {
+      pipe->vs.info.texture_count = twin ? 0 : 1;
+      pipe->vs.info.sampler_count = twin ? 0 : 1;
+      struct mm_pass_desc pd = {.colors = {{.image = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
+      struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
+      const bool drew = pass && mm_pass_draw(pass, &d);
+      if (twin)
+         CHECK(drew, "twin: a vertex function that does not sample is refused: %s", mm_last_error());
+      else
+         CHECK(!drew && strstr(mm_last_error(), "the vertex function of") &&
+                  strstr(mm_last_error(), "samples (1 textures, 1 samplers)"),
+               "a vertex function that samples: %s", drew ? "drawn" : mm_last_error());
+      mm_pass_destroy(pass);
+   }
+   pipe->vs.info.texture_count = pipe->vs.info.sampler_count = 0;
+   mm_pipeline_destroy(pipe);
+   fixture_finish(&x);
+}
+
 static void
 test_scratch(void)
 {
@@ -1724,4 +1776,5 @@ mm_test_encoder(void)
    test_mrt();
    test_levels();
    test_scratch();
+   test_vertex_textures();
 }

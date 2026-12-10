@@ -1622,6 +1622,13 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       return true; /* Metal draws nothing, and so do we */
    if (mm_sw.any && mm_switch_skips(pass, p, d))
       return true;
+   if (p->vs.info.texture_count || p->vs.info.sampler_count) {
+      /* The vertex job is given no texture or sampler table (vertex textures are refused at the encoder), so a vertex
+       * function that samples reads its descriptors at address 0. */
+      mm_set_error("mali-metal: not supported: the vertex function of %s samples (%u textures, %u samplers)", p->label,
+                   p->vs.info.texture_count, p->vs.info.sampler_count);
+      return false;
+   }
    if (d->texture_count < p->fs.info.texture_count || d->sampler_count < p->fs.info.sampler_count) {
       mm_set_error("mali-metal: the fragment function samples %u textures with %u samplers; the draw binds %u and %u",
                    p->fs.info.texture_count, p->fs.info.sampler_count, d->texture_count, d->sampler_count);
@@ -2891,10 +2898,10 @@ mm_hang_draw(const struct mm_pass *pass, const char *what, const struct mm_draw_
           n->count, n->index_size == 4 ? "32-bit indices" : n->index_size ? "16-bit indices" : "vertices", n->first,
           n->range, n->instances, n->padded, n->textures);
    if (p)
-      mm_log("mali-metal: hang:   vertex shader %u bytes, %u work registers, scratch %u, %u attributes, %u varyings; "
-             "fragment shader %u bytes, %u work registers, scratch %u, %u textures, writes memory %d",
+      mm_log("mali-metal: hang:   vertex shader %u bytes, %u work registers, scratch %u, %u attributes, %u varyings, "
+             "%u textures; fragment shader %u bytes, %u work registers, scratch %u, %u textures, writes memory %d",
              p->vs.code_size, p->vs.info.work_reg_count, p->vs.info.tls_size, p->vs.info.attribute_count,
-             p->vs_varying_count, p->fs.code_size, p->fs.info.work_reg_count, p->fs.info.tls_size,
+             p->vs_varying_count, p->vs.info.texture_count + p->vs.info.sampler_count, p->fs.code_size, p->fs.info.work_reg_count, p->fs.info.tls_size,
              p->fs.info.texture_count, p->fs.info.writes_global);
 }
 
