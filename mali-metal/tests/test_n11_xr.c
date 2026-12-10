@@ -841,6 +841,7 @@ test_p7_gpu_blits(void)
       n11_close(&fr);
       return;
    }
+   mm_gpu_blit_on_fake = 1; /* the passes are what is checked here, not their pixels (the fake GPU runs no shader) */
    NmbRenderPipeline *rp = n11_pipeline(&fr, 80);
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 48, .levels = 1, .samples = 1,
                                      .usage = 0x5};
@@ -887,6 +888,7 @@ test_p7_gpu_blits(void)
    mmd_texture_release(t);
    mmd_render_pipeline_release(rp);
    n11_close(&fr);
+   mm_gpu_blit_on_fake = 0;
 }
 
 void

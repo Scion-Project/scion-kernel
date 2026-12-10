@@ -6215,6 +6215,10 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
  *
  * Every other blit stays on the CPU at its place. mm_gpu_blit_mutation (tests): 1 keeps every blit on the CPU. */
 unsigned mm_gpu_blit_mutation;
+/* The fake GPU decodes passes and runs no shader: a blit made a pass there would leave its destination unwritten, and
+ * the tests that read a blit's result back (test_m3, test_n71) compare it with the CPU's. There blits stay on the CPU
+ * unless a test that checks the passes themselves (test_n11_xr's P7) sets this. */
+unsigned mm_gpu_blit_on_fake;
 
 struct mo_gpu_blit {
    pthread_mutex_t lock;
@@ -6413,7 +6417,7 @@ mo_gpu_blit_op(NmbCommandBuffer *cb, const struct mmd_blit_op *op, unsigned *pas
 static void
 mo_blits_to_gpu(NmbCommandBuffer *cb, unsigned first)
 {
-   if (mm_gpu_blit_mutation == 1)
+   if (mm_gpu_blit_mutation == 1 || (cb->queue->device->fake && !mm_gpu_blit_on_fake))
       return;
    unsigned keep = first;
    const unsigned n = cb->nr_blits;

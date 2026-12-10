@@ -461,8 +461,10 @@ struct mm_draw_stats {
 };
 void mm_pass_draw_stats(const struct mm_pass *, struct mm_draw_stats *);
 void mm_device_draw_stats(struct mm_device *, struct mm_draw_stats *);
-/* Test only: the mutation twin of P5's bounded constant copies (every constant buffer's air.buffer_size forgotten:
- * the copy is the rest of the buffer again); 0 in every build that ships */
+/* Test only: the mutation twins of P5's bounded constant copies. 1: every constant buffer's air.buffer_size
+ * forgotten (the copy is the rest of the buffer again); 2 (P7): the extents of the NIR's loads neither made, stored,
+ * read nor brought into an older cache entry (a constant buffer read through a pointer copied whole again). 0 in
+ * every build that ships */
 extern unsigned mm_ubo_mutation;
 /* P6's twins: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset); 2, its
  * vertex buffers not named at all (the GPU's reads uncovered) */
@@ -474,6 +476,8 @@ extern unsigned mm_zero_mutation;
 extern unsigned mm_shadow_mutation;
 /* Test only: P7's GPU blits twin -- 1: every blit stays on the CPU (copies and mipmaps included), as before P7. */
 extern unsigned mm_gpu_blit_mutation;
+/* Tests: blits made passes on the fake GPU too (which runs no shader: off, they stay on the CPU there) */
+extern unsigned mm_gpu_blit_on_fake;
 /* P7: the CPU work between passes since the process started: blits run on the CPU, blits made passes and the passes
  * they took, command buffers run synced */
 struct mm_cpu_stats {
@@ -481,6 +485,7 @@ struct mm_cpu_stats {
 };
 void mm_objects_cpu_stats(struct mm_cpu_stats *out);
 /* Tests: a texture's GPU address (its memory's first byte; a view's, its texture's level 0) */
+struct NmbTexture;
 uint64_t mm_objects_texture_base(const struct NmbTexture *);
 /* A pass whose jobs the GPU did not finish, decoded enough to say which job of which draw (always, not MM_VERBOSE's
  * dump): the chains' jobs by type and exception status, the first unfinished one and the draw it belongs to (its
