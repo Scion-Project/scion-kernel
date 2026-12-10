@@ -47,6 +47,12 @@
  * triangle over a background the pass loads), setVertexBytes: (the triangle's vertices by value), backboardd's drawable
  * pass (colours 1 and 2 memoryless, a draw writing colours 0 and 1, one reading [[color(1)]] back), and a 5-level
  * texture (a pass into each level, a view of level 1 drawn into level 3, a fence between); then setPurgeableState.
+ *
+ * N10.1: `--hole triangle W H` is --m2's draw through mm_ahole_vs, which reads its uv from attribute 2, behind an
+ * attribute it never reads. That is the shape of backboardd's hung vertex job: QuartzCore's fixed_vert_lph_spc reads
+ * attributes 0, 1 and 3. The renderer state's attribute count was the number of attributes read (2 here), so the load
+ * of attribute 2 was past it. On N10 that job never completed (js_status 0x8 at the kernel's 2 s). From N10.1 the
+ * count is the last index read + 1, and the picture must equal --m2's.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -61,7 +67,7 @@
 /* Which build this is, in the first line of every run (the phone sheet's expected lines name it). */
 #define MMTEST_TAG "n3"
 
-static bool use_builtin, use_m2, target_texture;
+static bool use_builtin, use_m2, use_hole, target_texture;
 
 enum { FMT_RGBA8 = 70, FMT_BGRA8 = 80, LOAD_CLEAR = 2, STORE_STORE = 1, PRIM_TRIANGLE = 3, FLOAT2 = 29 };
 
@@ -377,9 +383,10 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
       vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
       fs = lib ? mmd_function_new(lib, "mm_fs_textured") : NULL;
    } else if (use_m2) {
-      lib = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+      lib = use_hole ? mmd_library_new(dev, mm_ahole_vs_bc, mm_ahole_vs_bc_size, true)
+                     : mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
       lib2 = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
-      vs = lib ? mmd_function_new(lib, "mm_tint_vs") : NULL;
+      vs = lib ? mmd_function_new(lib, use_hole ? "mm_ahole_vs" : "mm_tint_vs") : NULL;
       fs = lib2 ? mmd_function_new(lib2, "mm_tint_fs") : NULL;
    } else {
       /* two bare AIR modules, one function each */
@@ -396,6 +403,8 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
       rpd->vertex_inputs = 1;
       rpd->attributes[0] = (struct NmbVertexAttribute){FLOAT2, 0, 0};
       rpd->attributes[1] = (struct NmbVertexAttribute){FLOAT2, 8, 0};
+      if (use_hole) /* mm_ahole_vs: uv is attribute 2; attribute 1 is read by nobody */
+         rpd->attributes[2] = (struct NmbVertexAttribute){FLOAT2, 8, 0};
       rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
       rp = mmd_render_pipeline_new(dev, rpd);
    }
@@ -403,7 +412,10 @@ cmd_triangle(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, const char *ou
       unsigned compiled, hits, stores;
       mm_objects_shader_stats(dev, &compiled, &hits, &stores);
       printf("mali-metal: shaders %s: %u compiled, %u from the cache, %u stored\n",
-             use_builtin ? "built-in (nir_builder)" : use_m2 ? "AIR (mm_tint_vs, mm_tint_fs)" : "AIR (mm_tri_vs, mm_tri_fs)",
+             use_builtin ? "built-in (nir_builder)"
+             : use_hole  ? "AIR (mm_ahole_vs, mm_tint_fs: attributes 0 and 2)"
+             : use_m2    ? "AIR (mm_tint_vs, mm_tint_fs)"
+                         : "AIR (mm_tri_vs, mm_tri_fs)",
              compiled, hits, stores);
    }
    free(rpd);
@@ -764,12 +776,13 @@ usage(void)
    fprintf(stderr, "usage: mmtest [--backend panfrost|fake] [--verbose] device\n"
                    "       mmtest [--verbose] probe\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] clear W H R G B A [out.bgra]\n"
-                   "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2]\n"
+                   "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2|--hole]\n"
                    "              triangle W H [out.bgra]\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] features W H\n"
                    "       mmtest --reference triangle W H out.bgra\n"
                    "  --verbose: every submit's and wait's return value, each job's status, the render target's address\n"
-                   "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n");
+                   "  --target texture: draw into the driver's own memory instead of a no-copy buffer\n"
+                   "  --hole: --m2's draw with a vertex function that reads attributes 0 and 2 (N10's hung job)\n");
    return 2;
 }
 
@@ -798,6 +811,8 @@ main(int argc, char **argv)
          use_builtin = true;
       else if (strcmp(argv[i], "--m2") == 0)
          use_m2 = true;
+      else if (strcmp(argv[i], "--hole") == 0)
+         use_m2 = use_hole = true;
       else if (strcmp(argv[i], "--verbose") == 0)
          mm_verbose = 1;
       else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc && !strcmp(argv[i + 1], "texture"))
