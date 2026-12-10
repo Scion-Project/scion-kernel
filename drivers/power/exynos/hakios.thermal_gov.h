@@ -21,11 +21,21 @@
  *     3    80 C                44.0 C     962 MHz       1456 MHz       455 MHz       -
  *     4    85 C                46.0 C     650 MHz       1248 MHz       455 MHz       -
  *     5    95 C                (never)    650 MHz       1053 MHz       260 MHz       two (park=1) or four (park=2)
- * A level is entered at once, on the reading that reaches its trip (several levels at once if need be). It is left one level
- * at a time, after thermgov_dwell readings in a row (5, a reading a second) under the trip less the hysteresis (5 C for the
- * SoC, as every trip of Samsung's thermal zones for this SoC; 2 C for the battery, as Samsung's battery bands). The caps only
- * ever lower: every other ceiling (the governor's 83 C cooling, the 96 C cut, the 1794 MHz rule, the GPU's own 85/95 C) still
- * holds, and the end of the run at 110 C is unchanged.
+ * A level is entered at once, on the raw reading that reaches its trip (several levels at once if need be). It is left one
+ * level at a time, and only when all three hold:
+ *   - it has been held thermgov_hold readings (30, a reading a second) since it was entered or last changed;
+ *   - for thermgov_dwell readings in a row (10) the release value was under the trip less the hysteresis (8 C for the SoC;
+ *     2 C for the battery, as Samsung's battery bands);
+ *   - the release value is the higher of the raw reading and an average of the readings (each new one weighs 1/2^
+ *     thermgov_filter, 1/4: about 4 s), so a dip of a second or two between bursts does not count as cooling.
+ * Why (phone 1, 9 Dec, T1 with thermgov=1 and the first parameters, 5 C and 5 readings, no average, no hold): the BIG zone
+ * under a UI load swings 55-73 C within 10-30 s, so level 1 was entered at 70-73 C and left 6-26 s later at 57-63 C, 20
+ * level lines in 23 minutes. Replayed through this rule (tools/thermal_gov_test.c, tools/thermal-traces/), the same readings
+ * give 4 changes instead of 28, and the level is at every reading at least what the first rule gave, so the caps came no
+ * later and left no sooner: the peak cannot have been raised by the change (the cost: level 1 held 650 s instead of 427 s).
+ * The entry is never filtered: a level comes on the first reading over its trip, as before.
+ * The caps only ever lower: every other ceiling (the governor's 83 C cooling, the 96 C cut, the 1794 MHz rule, the GPU's own
+ * 85/95 C) still holds, and the end of the run at 110 C is unchanged.
  *
  * Failing safe. A SoC reading is not used when it is missing (the TMU read nothing), outside -20 to 125 C (the BSP clamps
  * every reading to 10-125), or more than 25 C away from the last one used per reading since (a 25 C jump in one second is
@@ -44,7 +54,7 @@
  * 39.0, chg_high_temp 46.0 / 44.0, temp_high_threshold 50.0 / 45.0, temp_highlimit 80.0. Every number in the table above
  * is a level of those tables; the trips themselves are this file's, under Samsung's (whose power allocator is not here).
  *
- * NOT run on a phone.
+ * The first parameters ran on phone 1 (9 Dec, T1 and T2); these tuned ones have NOT run on a phone.
  */
 #ifndef HAKIOS_THERMAL_GOV_H
 #define HAKIOS_THERMAL_GOV_H
@@ -71,6 +81,8 @@ struct tgov_cfg {
 	int32_t soc_hyst_mc;
 	int32_t batt_hyst_dc;
 	uint32_t dwell;                 /* readings in a row under the release point before one level down */
+	uint32_t hold;                  /* readings a level is kept at least, from its entry or last change (0: none) */
+	uint32_t filter;                /* the release average: each reading weighs 1/2^filter (0: no average, the raw reading) */
 	uint32_t fail_reads;            /* readings in a row with no SoC temperature used before the fail-safe level */
 	uint32_t failsafe;              /* that level (1-5) */
 };
@@ -78,7 +90,13 @@ struct tgov_cfg {
 #define TGOV_CFG_DEFAULT { \
 	.soc_mc = { 0, 70000, 75000, 80000, 85000, 95000 }, \
 	.batt_dc = { 0, 400, 420, 440, 460, 0 }, \
-	.soc_hyst_mc = 5000, .batt_hyst_dc = 20, .dwell = 5, .fail_reads = 3, .failsafe = 3 }
+	.soc_hyst_mc = 8000, .batt_hyst_dc = 20, .dwell = 10, .hold = 30, .filter = 2, .fail_reads = 3, .failsafe = 3 }
+
+/* the first parameters (9 Dec, run on phone 1 as T1/T2): 5 C, 5 readings, no hold, no average; they oscillated */
+#define TGOV_CFG_FIRST { \
+	.soc_mc = { 0, 70000, 75000, 80000, 85000, 95000 }, \
+	.batt_dc = { 0, 400, 420, 440, 460, 0 }, \
+	.soc_hyst_mc = 5000, .batt_hyst_dc = 20, .dwell = 5, .hold = 0, .filter = 0, .fail_reads = 3, .failsafe = 3 }
 
 /* what a level allows: 0 is "no cap from here" */
 struct tgov_caps {
@@ -104,6 +122,8 @@ struct tgov {
 	uint32_t level;
 	enum tgov_cause cause;          /* what holds the level now */
 	uint32_t below;                 /* readings in a row that allow one level down */
+	uint32_t since;                 /* readings since the level last changed */
+	int32_t avg_mc;                 /* the release average of the SoC readings used (TGOV_NOT_READ_MC: none yet) */
 	uint32_t missed;                /* readings in a row with no SoC temperature used */
 	bool seen;                      /* a SoC reading was ever used */
 	int32_t last_mc;                /* the last SoC reading used */
@@ -112,7 +132,8 @@ struct tgov {
 	uint32_t changes;
 };
 
-#define TGOV_INIT { .level = 0, .cause = TGOV_NONE, .last_mc = TGOV_NOT_READ_MC, .batt_dc = TGOV_NOT_READ_DC }
+#define TGOV_INIT { .level = 0, .cause = TGOV_NONE, .last_mc = TGOV_NOT_READ_MC, .avg_mc = TGOV_NOT_READ_MC, \
+	                  .batt_dc = TGOV_NOT_READ_DC }
 
 /* the highest level whose trip t reaches (trips of 0 are none); trips are in ascending order */
 static inline uint32_t
@@ -151,7 +172,7 @@ tgov_cfg_ok(const struct tgov_cfg *cfg)
 		last = cfg->batt_dc[k];
 	}
 	return cfg->soc_hyst_mc >= 1000 && cfg->soc_hyst_mc <= 10000 && cfg->batt_hyst_dc >= 5 && cfg->batt_hyst_dc <= 50 &&
-	       cfg->dwell >= 1 && cfg->dwell <= 60 && cfg->fail_reads >= 1 && cfg->fail_reads <= 30 && cfg->failsafe >= 1 &&
+	       cfg->dwell >= 1 && cfg->dwell <= 60 && cfg->hold <= 600 && cfg->filter <= 4 && cfg->fail_reads >= 1 && cfg->fail_reads <= 30 && cfg->failsafe >= 1 &&
 	       cfg->failsafe <= TGOV_TOP;
 }
 
@@ -175,11 +196,20 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 		g->rejected++;
 	}
 	if (soc_ok) {
+		int32_t release_mc;
+
 		g->seen = true;
 		g->last_mc = in.soc_mc;
 		g->missed = 0;
+		if (g->avg_mc == TGOV_NOT_READ_MC || cfg->filter == 0) {
+			g->avg_mc = in.soc_mc;
+		} else {
+			/* the average moves 1/2^filter of the way to the reading (rounding towards zero) */
+			g->avg_mc += (int32_t)(((int64_t)in.soc_mc - g->avg_mc) / ((int64_t)1 << cfg->filter));
+		}
+		release_mc = in.soc_mc > g->avg_mc ? in.soc_mc : g->avg_mc;
 		want_soc = tgov_level_at(cfg->soc_mc, in.soc_mc, 0);
-		hold_soc = tgov_level_at(cfg->soc_mc, in.soc_mc, cfg->soc_hyst_mc);
+		hold_soc = tgov_level_at(cfg->soc_mc, release_mc, cfg->soc_hyst_mc);
 	} else {
 		g->missed = g->missed < UINT32_MAX ? g->missed + 1 : g->missed;
 		hold_soc = g->level;    /* a reading or two missing never lets the level fall */
@@ -196,10 +226,11 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 	want = want_soc > want_batt ? want_soc : want_batt;
 	want = want > failing_level ? want : failing_level;
 	hold = hold_soc > hold_batt ? hold_soc : hold_batt;
+	g->since = g->since < UINT32_MAX ? g->since + 1 : g->since;
 	if (want > g->level) {
 		g->level = want;
 		g->below = 0;
-	} else if (hold < g->level) {
+	} else if (hold < g->level && g->since > cfg->hold) {
 		if (++g->below >= cfg->dwell) {
 			g->level--;
 			g->below = 0;
@@ -219,6 +250,7 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 		g->cause = hold_batt >= g->level ? TGOV_BATTERY : TGOV_SOC;
 	}
 	if (g->level != before) {
+		g->since = 0;
 		g->changes++;
 		return true;
 	}
