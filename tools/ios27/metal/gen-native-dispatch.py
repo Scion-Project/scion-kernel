@@ -321,6 +321,9 @@ nmd_device_open(const char *loader, const char *cache)
    void (*log_hook)(void (*)(const char *)) = (void (*)(void (*)(const char *)))dlsym(h, "mm_set_log_hook");
    if (log_hook)
       log_hook(nmd_log_line);
+   else
+      nmd_log("native-metal: %s exports no mm_set_log_hook: its report of a hung job goes to its standard error "
+              "(MM_LOG_FILE= in mtl2-env keeps a copy)", lib);
    NmbDevice *d = t.device_open("starbite", cache);
    if (!d) {
       const char *why = t.last_error();
