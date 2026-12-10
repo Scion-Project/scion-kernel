@@ -853,8 +853,8 @@ mo_held_format(uint64_t format)
 /* A pipeline's colour format as mali-metal renders it: what the bridge makes a pipeline for, mali-metal makes one for
  * (Core Animation builds pipelines for formats ahead of any texture of them: N8.2's 550). A held format renders as its
  * texture is held (mo_held_format); the two-plane YCbCr formats (Metal's 500-620, every one the bridge has a pipeline
- * for) as RGBA16Float, the frontend's converted colour (a YCbCr texture itself is refused by name, so no pass renders
- * into one: v6 renders into no two-plane image here); the bfloat formats as the float32 ones that hold every bfloat value exactly; RGBX8Snorm
+ * for) as RGBA16Float, the frontend's converted colour (a YCbCr texture is held in an RGBA16Float shadow, N13, so a pass
+ * renders into that and the store converts it back into the planes); the bfloat formats as the float32 ones that hold every bfloat value exactly; RGBX8Snorm
  * as RGBA8Snorm, the 8-bit snorm target v6 has. */
 static bool
 mo_two_plane_ycbcr(uint64_t format)
@@ -2186,8 +2186,9 @@ mo_fourcc(uint32_t code, char out[5])
  * any plane of a planar surface (N12) is that plane's bytes alone: Core Animation samples the planes of a YCbCr
  * surface ('420v', '420f', 'x420', 'xf20') as R8/RG8 (R16/RG16 for the 10-bit ones) textures with its own conversion
  * shaders, and plane 1 of a 'b3a8' as R8; the cache maintenance of a pass covers the plane's rows only. RGB10A8_2P_XR10
- * (550, 551) over plane 0 of a 'b3a8' surface reads both planes (mo_texture_new_xr). A two-plane YCbCr format as one
- * texture (Metal's 500-620) is refused by name. */
+ * (550, 551) over plane 0 of a 'b3a8' surface reads both planes (mo_texture_new_xr). A two-plane YCbCr format (500-545,
+ * N13: src/ycbcr.h) over plane 0 of a YCbCr or '_RB4' surface reads both planes through an RGBA16Float shadow
+ * (mo_texture_new_ycc); the rest of 500-620 is refused by name. */
 NmbTexture *
 mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const struct NmbSurfacePlane *sp)
 {
