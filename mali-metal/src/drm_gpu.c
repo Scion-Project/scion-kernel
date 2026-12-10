@@ -71,7 +71,19 @@ struct mm_drm_gpu {
     * threads submit. */
    pthread_mutex_t lock;
    struct mm_drm_stats stats;
+   bool no_dirty; /* IMPORT_DIRTY refused once (a kernel without it): not asked again */
 };
+
+/* StarbiteMali's IMPORT_DIRTY (version 1.4, selector 0x30: starbite-drm's drmIoctl passes DRM_COMMAND_BASE + n
+ * through as selector n, so the phones' own libvulkan_panfrost carries it) */
+struct mm_sbm_import_dirty {
+   uint32_t handle, flags;
+   uint64_t offset, size; /* of the kernel's buffer, whole 16 KiB pages */
+   uint64_t bitmap;       /* our address: a bit per page */
+   uint32_t dirty, untracked;
+};
+#define MM_DRM_SBM_IMPORT_DIRTY 0x30
+#define MM_DRM_IOCTL_IMPORT_DIRTY DRM_IOWR(DRM_COMMAND_BASE + MM_DRM_SBM_IMPORT_DIRTY, struct mm_sbm_import_dirty)
 
 static uint64_t
 now_us(void)
@@ -488,6 +500,38 @@ drm_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    return 0;
 }
 
+/* ops->cpu_dirty: the import whose kernel pages hold [gpu, gpu + size), asked of the kernel */
+static int
+drm_cpu_dirty(void *impl, uint64_t gpu, uint64_t size, uint8_t *bitmap)
+{
+   struct mm_drm_gpu *g = impl;
+   if ((gpu | size) & MM_DRM_IMPORT_PAGE_MASK)
+      return -1;
+   pthread_mutex_lock(&g->lock);
+   int rc = -1;
+   for (unsigned i = 0; i < g->nr_bos && !g->no_dirty; i++) {
+      const struct mm_drm_bo *bo = &g->bos[i];
+      if (!bo->host || gpu < bo->base_gpu || gpu + size > bo->base_gpu + (bo->hi - bo->lo))
+         continue;
+      struct mm_sbm_import_dirty q = {.handle = bo->handle, .offset = gpu - bo->base_gpu, .size = size,
+                                      .bitmap = (uint64_t)(uintptr_t)bitmap};
+      if (drmIoctl(g->fd, MM_DRM_IOCTL_IMPORT_DIRTY, &q) == 0) {
+         rc = 0;
+         if (q.untracked && mm_verbose)
+            fprintf(mm_verbose_out(), "mali-metal: drm: IMPORT_DIRTY: %u of %u pages reported cannot be tracked (a wired "
+                    "mapping): they are reported every time\n", q.untracked, q.dirty);
+      } else if (errno == ENOTTY || errno == EINVAL || errno == ENOSYS || errno == ENODEV || errno == EOPNOTSUPP ||
+                 errno == ENXIO) {
+         g->no_dirty = true;
+         mm_log("mali-metal: drm: the kernel does not answer IMPORT_DIRTY (%s): textures over plain imports are cleaned "
+                "whole, as before", strerror(errno));
+      }
+      break;
+   }
+   pthread_mutex_unlock(&g->lock);
+   return rc;
+}
+
 static const struct mm_gpu_ops drm_ops = {
    .bo_new = drm_bo_new,
    .bo_import = drm_bo_import,
@@ -495,6 +539,7 @@ static const struct mm_gpu_ops drm_ops = {
    .submit = drm_submit,
    .wait = drm_wait,
    .sync = drm_sync,
+   .cpu_dirty = drm_cpu_dirty,
 };
 
 struct mm_gpu *

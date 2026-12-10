@@ -51,7 +51,61 @@ static struct {
    unsigned stop_after; /* N10: the GPU finished this many jobs of each chain, then hung (0: no hang) */
    void (*on_close)(void *ctx);
    void *on_close_ctx;
+   /* IMPORT_DIRTY (selector 0x30): the stand-in's "modified bit" is a page's contents changed since it was last
+    * asked (a sum per 16 KiB page); no_dirty: a kernel without it */
+   bool no_dirty;
+   unsigned dirty_asks;
+   uint64_t *dsum[K_MAX_BOS];
+   uint8_t *dasked[K_MAX_BOS];
 } K;
+
+static struct mm_bo *k_bo(uint32_t handle);
+
+static uint64_t
+k_page_sum(const uint8_t *p)
+{
+   uint64_t h = 1469598103934665603ull;
+   for (unsigned i = 0; i < 16384; i++)
+      h = (h ^ p[i]) * 1099511628211ull;
+   return h;
+}
+
+/* StarbiteMali's importDirty, over the stand-in's imports */
+static int
+k_import_dirty(unsigned long request, void *arg)
+{
+   struct {
+      uint32_t handle, flags;
+      uint64_t offset, size, bitmap;
+      uint32_t dirty, untracked;
+   } *q = arg;
+   if ((request & 0xff) != 0x40 + 0x30 || K.no_dirty)
+      return K.bad++, errno = ENOSYS, -1;
+   K.dirty_asks++;
+   const struct mm_bo *bo = k_bo(q->handle);
+   if (!bo || !K.imported[q->handle - 1] || q->flags || !q->size || ((q->offset | q->size) & 16383) ||
+       q->offset > bo->size || q->size > bo->size - q->offset)
+      return errno = EINVAL, -1;
+   const unsigned h = q->handle - 1, all = (unsigned)(bo->size / 16384);
+   if (!K.dsum[h]) {
+      K.dsum[h] = calloc(all, sizeof(uint64_t));
+      K.dasked[h] = calloc((all + 7) / 8, 1);
+   }
+   uint8_t *bits = (uint8_t *)(uintptr_t)q->bitmap;
+   q->dirty = q->untracked = 0;
+   for (unsigned i = 0; i < q->size / 16384; i++) {
+      const unsigned pg = (unsigned)(q->offset / 16384) + i;
+      const uint64_t sum = k_page_sum((const uint8_t *)bo->cpu + (uint64_t)pg * 16384);
+      const bool asked = (K.dasked[h][pg / 8] >> (pg % 8)) & 1;
+      if (asked && sum == K.dsum[h][pg])
+         continue;
+      bits[i / 8] |= (uint8_t)(1u << (i % 8));
+      q->dirty++;
+      K.dsum[h][pg] = sum;
+      K.dasked[h][pg / 8] |= (uint8_t)(1u << (pg % 8));
+   }
+   return 0;
+}
 
 static unsigned
 k_live_bos(void)
@@ -199,6 +253,8 @@ drmIoctl(int fd, unsigned long request, void *arg)
    }
    if (request == DRM_IOCTL_PANFROST_SUBMIT)
       return k_submit(arg);
+   if ((request & 0xff) == 0x40 + 0x30)
+      return k_import_dirty(request, arg);
    if (request == DRM_IOCTL_GEM_CLOSE) {
       struct drm_gem_close *c = arg;
       struct mm_bo *bo = k_bo(c->handle);
@@ -1467,6 +1523,62 @@ test_bo_free_unlocked(void)
    K.mem = NULL;
 }
 
+/* (c): ops->cpu_dirty over IMPORT_DIRTY: the first ask reports every page, the next only what was written since, at the
+ * page the write was on (the kernel buffer's offset, not the caller's); misaligned or outside an import: no answer; a
+ * kernel that refuses it is asked once. */
+static void
+test_import_dirty(void)
+{
+   k_reset();
+   struct mm_gpu *g = mm_drm_gpu_open();
+   CHECK(g && g->ops->cpu_dirty, "the backend and its cpu_dirty: %s", mmd_last_error());
+   if (!g)
+      return;
+   enum { PAGES = 8 };
+   uint8_t *mem = mmap(NULL, PAGES * 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   struct mm_bo bo = {0};
+   /* the caller's buffer from byte 100 of the first page: the kernel's starts at the page */
+   const bool imported = mem != MAP_FAILED && g->ops->bo_import(g->impl, mem + 100, PAGES * 16384 - 100, "dirty", &bo);
+   CHECK(imported, "an import: %s", mmd_last_error());
+   if (imported) {
+      const uint64_t base = bo.gpu - 100;
+      uint8_t b1 = 0, b2 = 0, b3 = 0, b4 = 0;
+      const int r1 = g->ops->cpu_dirty(g->impl, base, PAGES * 16384, &b1);
+      const int r2 = g->ops->cpu_dirty(g->impl, base, PAGES * 16384, &b2);
+      mem[2 * 16384 + 5] = 1;
+      mem[6 * 16384 + 16383] = 1;
+      const int r3 = g->ops->cpu_dirty(g->impl, base, PAGES * 16384, &b3);
+      mem[3 * 16384] = 7;
+      const int r4 = g->ops->cpu_dirty(g->impl, base + 2 * 16384, 4 * 16384, &b4); /* pages 2..5: 3 is bit 1 */
+      printf("mali-metal: IMPORT_DIRTY through the backend: first ask 0x%02x, again 0x%02x, after writes to pages 2 and 6 "
+             "0x%02x, pages 2-5 after a write to 3: 0x%02x\n", b1, b2, b3, b4);
+      CHECK(r1 == 0 && b1 == 0xff && r2 == 0 && b2 == 0 && r3 == 0 && b3 == 0x44 && r4 == 0 && b4 == 0x02,
+            "IMPORT_DIRTY: every page first, then what was written, where (%d %d %d %d)", r1, r2, r3, r4);
+      uint8_t bx = 0;
+      CHECK(g->ops->cpu_dirty(g->impl, base + 100, 16384, &bx) == -1 &&
+               g->ops->cpu_dirty(g->impl, base + PAGES * 16384, 16384, &bx) == -1,
+            "IMPORT_DIRTY: off the page or outside the import, no answer");
+      K.no_dirty = true;
+      const unsigned asks = K.dirty_asks;
+      const int n1 = g->ops->cpu_dirty(g->impl, base, 16384, &bx), n2 = g->ops->cpu_dirty(g->impl, base, 16384, &bx);
+      CHECK(n1 == -1 && n2 == -1 && K.dirty_asks == asks, "IMPORT_DIRTY: a kernel without it is not asked again");
+      K.no_dirty = false;
+      K.bad = 0;
+      g->ops->bo_free(g->impl, &bo);
+   }
+   if (mem != MAP_FAILED)
+      munmap(mem, PAGES * 16384);
+   for (unsigned i = 0; i < K_MAX_BOS; i++) {
+      free(K.dsum[i]);
+      free(K.dasked[i]);
+      K.dsum[i] = NULL;
+      K.dasked[i] = NULL;
+   }
+   mm_drm_gpu_close(g);
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1482,6 +1594,7 @@ mm_test_drm(void)
    test_sync_reduction();
    test_res_bo_cache();
    test_bo_free_unlocked();
+   test_import_dirty();
    test_switches();
    test_log_copy();
 }

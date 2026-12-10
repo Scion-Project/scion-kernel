@@ -69,7 +69,15 @@ struct mm_gpu_ops {
     * imported lines of these GPU ranges cleaned and invalidated (DC CIVAC) -- before a submission, the ranges it uses;
     * after its wait, the ones it wrote. ranges NULL: every imported buffer. NULL where the backend needs none. */
    void (*sync)(void *impl, const struct mm_range *ranges, unsigned n);
+   /* The kernel's IMPORT_DIRTY: which MM_DIRTY_PAGE pages of an imported buffer's GPU range [gpu, gpu + size) (on the
+    * page, inside one import) the CPU wrote since the range was last asked, a bit each (bit i: the page at gpu + i
+    * pages), the answer clearing them; a page never asked about is reported. 0, or -1 when it cannot say: the caller
+    * then cleans the whole range. Writes through the kernel's physical-map alias are not seen: plain imports only.
+    * NULL where the backend has none. */
+   int (*cpu_dirty)(void *impl, uint64_t gpu, uint64_t size, uint8_t *bitmap);
 };
+/* The CPU's page, the unit of cpu_dirty: iOS maps memory in 16 KiB pages */
+#define MM_DIRTY_PAGE 16384u
 
 struct mm_gpu {
    const struct mm_gpu_ops *ops;
@@ -726,6 +734,18 @@ extern unsigned mm_timing_mutation;
 /* Tests only: 1 cleans what a texture reads of a plain import only the first time (P10's way, reverted: #570), the
  * twin of the missed-write tests (CPU writes the driver is not told of must be cleaned in the next frame) */
 extern unsigned mm_tex_once_mutation;
+/* (c), MM_TEX_DIRTY=1 (off by default; mm_objects_tex_dirty for tests): what textures read of plain imports is cleaned
+ * only on the pages the kernel says the CPU wrote (ops->cpu_dirty), each such page whole and for every import that
+ * shares it. Tests only, the twins: 1 cleans only the asked texture's part of a reported page; 2 takes every answer as
+ * nothing written. */
+void mm_objects_tex_dirty(struct NmbDevice *, bool on);
+extern unsigned mm_tex_dirty_mutation;
+/* (c)'s counts since the device was made: asks, pages asked, pages reported, bytes cleaned for them, asks that failed
+ * (the range cleaned whole), and buffers set to whole cleans for 60 frames (more than half reported 4 frames running) */
+struct mm_tex_dirty_stats {
+   uint64_t asks, pages, reported, bytes, failed, backoffs;
+};
+void mm_objects_tex_dirty_stats(struct NmbDevice *, struct mm_tex_dirty_stats *out);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

@@ -168,10 +168,82 @@ static struct {
    struct mm_range r[P6_MAX_RANGES];
 } p6s;
 
+/* (c)'s model of the kernel and the cache over one import (P11 with MM_TEX_DIRTY): a modified bit per MM_DIRTY_PAGE
+ * page from the import's GPU address (set by the test's writes, as the MMU's fault would; an ask reports and clears
+ * them, and any page never asked), and the 64-byte lines the CPU wrote and nothing has cleaned since (ops->sync clears
+ * them): what the GPU would read stale. */
+enum { P11M_MAX = 8u << 20 };
+static struct {
+   pthread_mutex_t lock;
+   uint64_t gpu, size; /* 0: no model */
+   uint8_t mod[P11M_MAX / MM_DIRTY_PAGE / 8], asked[P11M_MAX / MM_DIRTY_PAGE / 8];
+   uint8_t lines[P11M_MAX / 64 / 8];
+   unsigned asks;
+} p11m = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void
+p11m_touch(uint64_t at, uint64_t len)
+{
+   pthread_mutex_lock(&p11m.lock);
+   for (uint64_t pg = at / MM_DIRTY_PAGE; pg <= (at + len - 1) / MM_DIRTY_PAGE; pg++)
+      p11m.mod[pg / 8] |= (uint8_t)(1u << (pg % 8));
+   for (uint64_t l = at / 64; l <= (at + len - 1) / 64; l++)
+      p11m.lines[l / 8] |= (uint8_t)(1u << (l % 8));
+   pthread_mutex_unlock(&p11m.lock);
+}
+
+static bool
+p11m_clean(uint64_t at, uint64_t len)
+{
+   pthread_mutex_lock(&p11m.lock);
+   bool clean = true;
+   for (uint64_t l = at / 64; l <= (at + len - 1) / 64; l++)
+      clean = clean && !((p11m.lines[l / 8] >> (l % 8)) & 1);
+   pthread_mutex_unlock(&p11m.lock);
+   return clean;
+}
+
+static int
+p5_cpu_dirty(void *impl, uint64_t gpu, uint64_t size, uint8_t *bitmap)
+{
+   (void)impl;
+   pthread_mutex_lock(&p11m.lock);
+   const uint64_t end = (p11m.size + MM_DIRTY_PAGE - 1) & ~(uint64_t)(MM_DIRTY_PAGE - 1);
+   int rc = -1;
+   if (p11m.size && gpu >= p11m.gpu && gpu + size <= p11m.gpu + end && !((gpu | size) & (MM_DIRTY_PAGE - 1))) {
+      p11m.asks++;
+      for (uint64_t i = 0; i < size / MM_DIRTY_PAGE; i++) {
+         const uint64_t pg = (gpu - p11m.gpu) / MM_DIRTY_PAGE + i;
+         const bool mod = (p11m.mod[pg / 8] >> (pg % 8)) & 1, asked = (p11m.asked[pg / 8] >> (pg % 8)) & 1;
+         if (asked && !mod)
+            continue;
+         bitmap[i / 8] |= (uint8_t)(1u << (i % 8));
+         p11m.mod[pg / 8] &= (uint8_t)~(1u << (pg % 8));
+         p11m.asked[pg / 8] |= (uint8_t)(1u << (pg % 8));
+      }
+      rc = 0;
+   }
+   pthread_mutex_unlock(&p11m.lock);
+   return rc;
+}
+
 static void
 p5_sync(void *impl, const struct mm_range *ranges, unsigned n)
 {
    (void)impl;
+   pthread_mutex_lock(&p11m.lock);
+   for (unsigned i = 0; ranges && p11m.size && i < n; i++) {
+      const uint64_t lo = ranges[i].gpu > p11m.gpu ? ranges[i].gpu : p11m.gpu;
+      const uint64_t hi = ranges[i].gpu + ranges[i].size < p11m.gpu + p11m.size ? ranges[i].gpu + ranges[i].size
+                                                                                : p11m.gpu + p11m.size;
+      for (uint64_t a = lo & ~(uint64_t)63; a < hi; a += 64) {
+         const uint64_t l = (a - p11m.gpu) / 64;
+         p11m.lines[l / 8] &= (uint8_t)~(1u << (l % 8));
+      }
+   }
+   if (!ranges && p11m.size)
+      memset(p11m.lines, 0, sizeof(p11m.lines));
+   pthread_mutex_unlock(&p11m.lock);
    p6s.calls++;
    if (!ranges)
       p6s.all = true;
@@ -193,6 +265,7 @@ static const struct mm_gpu_ops p5_ops = {
    .submit = p5_submit,
    .wait = p5_wait,
    .sync = p5_sync,
+   .cpu_dirty = p5_cpu_dirty,
 };
 
 /* 1 a write, 0 a read, -1 the platform does not say */
@@ -1057,6 +1130,116 @@ p11_test(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *
          twin_missed);
 }
 
+/* P11 with (c), MM_TEX_DIRTY: the image's pages are cleaned only where the kernel says the CPU wrote. The oracle is
+ * the model's dirty lines (p11m), since a page may be cleaned in an earlier frame than the one that reads it. Paths 0-3
+ * as P11's; path 4 writes a second, small image (tex2) on the page the first one ends on, a frame samples the first,
+ * then a frame the second: the page was reported to the first and must have been cleaned whole. A quiet frame (no
+ * write) cleans the vertex and constant ranges only. Twins: 1, only the asked image's part of a reported page cleaned
+ * (path 4 missed); 2, every answer taken as nothing written (all missed). */
+enum { P11D_PATHS = 5 };
+
+static unsigned
+p11d_paths(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *tex, NmbTexture *tex2,
+           uint8_t *imem, uint64_t off2, bool *caught, uint64_t *quiet_bytes)
+{
+   uint8_t *kept = mmd_buffer_contents(img);
+   unsigned missed = 0;
+   p10b_frame(c, shared, tex, 0, 0); /* every page asked once */
+   p10b_frame(c, shared, tex2, 0, 0);
+   memset(&p6s, 0, sizeof(p6s));
+   p10b_frame(c, shared, tex, 0, 0);
+   *quiet_bytes = p6s.bytes;
+   for (unsigned path = 0; path < P11D_PATHS; path++) {
+      const size_t at = path < 4 ? P10_OFFSET + 4096ull * (100 + 200 * path) + 128 : off2 + 256;
+      bool ok = true;
+      if (path == 0 || path == 4)
+         memset(kept + at, 0x11 + path, 64);
+      else if (path == 1)
+         memset(imem + at, 0x22, 64);
+      else if (path == 2) {
+         struct p11_write w = {kept, at};
+         pthread_t t;
+         ok = pthread_create(&t, NULL, p11_writer, &w) == 0 && pthread_join(t, NULL) == 0;
+      } else {
+         uint32_t px[16];
+         memset(px, 0x44, sizeof(px));
+         const uint64_t region[6] = {32, 100 + 200 * path, 0, 16, 1, 1};
+         ok = mmd_texture_replace(tex, region, 0, 0, px, sizeof(px), 0, sizeof(px));
+      }
+      p11m_touch(at, 64); /* the MMU's part: the store's fault marks the page */
+      ok = ok && p10b_frame(c, shared, tex, 0, 0);
+      if (path == 4)
+         ok = ok && p10b_frame(c, shared, tex2, 0, 0);
+      caught[path] = ok && p11m_clean(at, 64);
+      missed += !caught[path];
+   }
+   return missed;
+}
+
+static void
+p11d_test(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *tex, uint8_t *imem)
+{
+   static const char *const names[P11D_PATHS] = {"a kept contents pointer", "the caller's own pointer",
+                                                 "another thread", "replaceRegion", "a second image on the same page"};
+   const uint64_t off2 = P10_OFFSET + (uint64_t)P10_H * 4096;
+   const struct NmbTextureDescriptor td2 = {.type = 2, .format = 80, .width = 256, .height = 1, .levels = 1,
+                                            .samples = 1, .usage = 1};
+   NmbTexture *tex2 = mmd_texture_new_linear(img, &td2, off2, 1024, 0);
+   CHECK(tex2, "P11d: the second image: %s", mmd_last_error());
+   if (!tex2)
+      return;
+   pthread_mutex_lock(&p11m.lock);
+   p11m.gpu = mmd_buffer_gpu_address(img);
+   p11m.size = P10_BUFFER;
+   memset(p11m.mod, 0, sizeof(p11m.mod));
+   memset(p11m.asked, 0, sizeof(p11m.asked));
+   memset(p11m.lines, 0, sizeof(p11m.lines));
+   p11m.asks = 0;
+   pthread_mutex_unlock(&p11m.lock);
+   bool caught[3][P11D_PATHS];
+   unsigned missed[3];
+   uint64_t quiet[3];
+   /* before: the same quiet frame cleaned as today */
+   memset(&p6s, 0, sizeof(p6s));
+   p10b_frame(c, shared, tex, 0, 0);
+   const uint64_t whole = p6s.bytes;
+   struct mm_tex_dirty_stats ds0, ds1;
+   mm_objects_tex_dirty_stats(c->dev, &ds0);
+   mm_objects_tex_dirty(c->dev, true);
+   for (unsigned m = 0; m < 3; m++) {
+      mm_tex_dirty_mutation = m;
+      pthread_mutex_lock(&p11m.lock);
+      memset(p11m.asked, 0, sizeof(p11m.asked)); /* a fresh import's view: every page reported first */
+      memset(p11m.lines, 0, sizeof(p11m.lines));
+      pthread_mutex_unlock(&p11m.lock);
+      missed[m] = p11d_paths(c, shared, img, tex, tex2, imem, off2, caught[m], &quiet[m]);
+   }
+   mm_tex_dirty_mutation = 0;
+   mm_objects_tex_dirty(c->dev, false);
+   mm_objects_tex_dirty_stats(c->dev, &ds1);
+   pthread_mutex_lock(&p11m.lock);
+   const unsigned asks = p11m.asks;
+   p11m.size = 0;
+   pthread_mutex_unlock(&p11m.lock);
+   printf("mali-metal: P11d (MM_TEX_DIRTY) CPU writes cleaned by the time a frame reads them: %s %s, %s %s, %s %s, %s %s, "
+          "%s %s; a quiet frame cleaned %.1f KiB (whole: %.1f KiB); asks %u (%llu pages, %llu reported, %llu failed); "
+          "twins missed: only the asked part %u, answers ignored %u\n",
+          names[0], caught[0][0] ? "yes" : "NO", names[1], caught[0][1] ? "yes" : "NO", names[2],
+          caught[0][2] ? "yes" : "NO", names[3], caught[0][3] ? "yes" : "NO", names[4], caught[0][4] ? "yes" : "NO",
+          quiet[0] / 1024.0, whole / 1024.0, asks, (unsigned long long)(ds1.pages - ds0.pages),
+          (unsigned long long)(ds1.reported - ds0.reported), (unsigned long long)(ds1.failed - ds0.failed), missed[1],
+          missed[2]);
+   for (unsigned i = 0; i < P11D_PATHS; i++)
+      CHECK(caught[0][i], "P11d: a CPU write through %s is cleaned by the time a frame reads it", names[i]);
+   CHECK(quiet[0] < 64 * 1024 && whole > 4000 * 1024 && asks > 0 && ds1.failed == ds0.failed,
+         "P11d: a quiet frame cleans what it reads of the image only where the CPU wrote (%llu bytes, whole %llu)",
+         (unsigned long long)quiet[0], (unsigned long long)whole);
+   CHECK(missed[1] >= 1 && !caught[1][4] && missed[2] >= 4,
+         "P11d twins: cleaning only the asked image's part misses the second image (%u missed), ignoring the answers "
+         "misses the writes (%u)", missed[1], missed[2]);
+   mmd_texture_release(tex2);
+}
+
 static void
 p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
 {
@@ -1088,6 +1271,7 @@ p10b_run(struct p5_ctx *c, struct mm_gpu *gpu)
       const bool by_caller = gpu->sync_by_caller;
       gpu->sync_by_caller = true;
       p11_test(c, shared, img, tex, imem);
+      p11d_test(c, shared, img, tex, imem);
       gpu->sync_by_caller = by_caller;
    }
    if (tex)

@@ -78,6 +78,10 @@ struct mo_res_cache {
    uint64_t zeroed, zeroed_bytes, overwritten;
 };
 
+/* (c): a buffer whose asks reported more than half its pages this many segments running is cleaned whole, unasked,
+ * for the next MO_DIRTY_BACKOFF */
+enum { MO_DIRTY_FULL_RUNS = 4, MO_DIRTY_BACKOFF = 60 };
+
 struct NmbDevice {
    struct mm_fake_gpu *fake;
    struct mm_gpu *gpu;
@@ -91,6 +95,12 @@ struct NmbDevice {
    struct mm_draw_stats perf_draw_last; /* P5: the encode line */
    pthread_mutex_t imports_lock;
    NmbBuffer *imports_head;
+   /* (c): textures over plain imports cleaned on the pages the kernel says the CPU wrote (MM_TEX_DIRTY=1). dirty_lock
+    * holds from the ask to the clean, so a page one thread's ask clears cannot be submitted by another before it is
+    * cleaned; counts under imports_lock. */
+   bool tex_dirty;
+   pthread_mutex_t dirty_lock;
+   struct mm_tex_dirty_stats dirty, dirty_last; /* (dirty_last: what the last perf line saw) */
    /* P4: bytes of imported memory maintained, by reason (under imports_lock), what the last perf line saw, and the
     * largest one buffer's share of one segment since then */
    uint64_t sync_why[MM_SYNC_WHYS], sync_why_last[MM_SYNC_WHYS];
@@ -188,6 +198,10 @@ struct NmbBuffer {
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
    bool tex_synced; /* mm_tex_once_mutation (tests only): a texture of it was cleaned once */
+   /* (c): segments running whose ask reported more than half the pages, and segments left to clean it whole without
+    * asking (a buffer the CPU rewrites every frame takes no write faults that way) */
+   uint8_t dirty_full;
+   uint8_t dirty_skip;
    /* P7: an XR or YCbCr texture's shadow (mo_shadow_new): the driver's own pages, cached. Its CPU writes (a load's rows)
     * are cleaned where they are made; after a pass every range the pass wrote is invalidated, for the store to read. */
    bool shadow;
@@ -935,6 +949,11 @@ mmd_device_open(const char *loader, const char *cache)
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
    pthread_mutex_init(&d->imports_lock, NULL);
+   pthread_mutex_init(&d->dirty_lock, NULL);
+   {
+      const char *e = getenv("MM_TEX_DIRTY");
+      d->tex_dirty = e && e[0] == '1';
+   }
    pthread_mutex_init(&d->life_lock, NULL);
    pthread_mutex_init(&d->res_cache.lock, NULL);
    d->res_cache.limit = MM_RES_CACHE_LIMIT_DEFAULT;
@@ -1197,6 +1216,19 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       }
       mm_log("mali-metal: creates by kind: %s", ca ? ck : "none");
    }
+   if (__atomic_load_n(&d->tex_dirty, __ATOMIC_ACQUIRE)) {
+      /* (c): the kernel's answers for textures over plain imports */
+      pthread_mutex_lock(&d->imports_lock);
+      const struct mm_tex_dirty_stats t = d->dirty, l = d->dirty_last;
+      d->dirty_last = d->dirty;
+      pthread_mutex_unlock(&d->imports_lock);
+      mm_log("mali-metal: texture pages asked (MM_TEX_DIRTY): %llu asks over %llu pages, %llu written (%.1f KiB/f "
+             "cleaned for them), %llu unanswered (cleaned whole), %llu buffers cleaned whole for %u frames",
+             (unsigned long long)(t.asks - l.asks), (unsigned long long)(t.pages - l.pages),
+             (unsigned long long)(t.reported - l.reported), (double)(t.bytes - l.bytes) / 1024.0 / f,
+             (unsigned long long)(t.failed - l.failed), (unsigned long long)(t.backoffs - l.backoffs),
+             (unsigned)MO_DIRTY_BACKOFF);
+   }
    /* P5: what encoding cost, by the bytes it wrote and read (mm_draw_stats) */
    struct mm_draw_stats es, ep;
    mm_device_draw_stats(d->dev, &es);
@@ -1436,6 +1468,7 @@ mo_device_destroy(NmbDevice *d)
    mo_gpu_close(d);
    pthread_mutex_destroy(&d->stats_lock);
    pthread_mutex_destroy(&d->imports_lock);
+   pthread_mutex_destroy(&d->dirty_lock);
    pthread_mutex_destroy(&d->life_lock);
    pthread_mutex_destroy(&d->trim_lock);
    pthread_cond_destroy(&d->trim_cond);
@@ -4187,8 +4220,120 @@ mo_cmp_range(const void *a, const void *b)
  * swap-chain surfaces, written every frame, pay nothing in the steady state. (The bridge's every-64th refresh is left
  * out: a reader of a surface written for the 70th time gains nothing from a refresh at the 64th.) */
 enum { MO_GPU_ONLY_AFTER = 4 };
+
+/* one more range out (grown on the heap past the stack's); false: no memory */
+static bool
+mo_out_push(struct mm_range **out, unsigned *nr, unsigned *cap, struct mm_range *stack, struct mm_range r)
+{
+   if (*nr == *cap) {
+      const unsigned ncap = *cap * 2;
+      struct mm_range *g = *out == stack ? malloc(ncap * sizeof(*g)) : realloc(*out, ncap * sizeof(*g));
+      if (!g)
+         return false;
+      if (*out == stack)
+         memcpy(g, stack, *nr * sizeof(*g));
+      *out = g;
+      *cap = ncap;
+   }
+   (*out)[(*nr)++] = r;
+   return true;
+}
+
+/* (c): the texture-read part of b, [*lo, *hi), on whole pages, asked of the kernel (imports_lock held). true: bits has
+ * the answer, a bit per page from *lo; false: not asked, or no answer (the caller cleans as before). */
+static bool
+mo_dirty_ask(NmbDevice *d, struct mm_gpu *gpu, NmbBuffer *b, const struct mm_range *in, unsigned n, uint64_t *lo,
+             uint64_t *hi, uint8_t **bits, uint8_t *stack_bits, size_t stack_bytes)
+{
+   const uint64_t blo = b->bo.gpu, bhi = b->bo.gpu + b->bo.size;
+   uint64_t tlo = UINT64_MAX, thi = 0;
+   for (unsigned i = 0; i < n; i++) {
+      if (in[i].kind != MM_USE_TEXTURE)
+         continue;
+      const uint64_t l = in[i].gpu > blo ? in[i].gpu : blo;
+      const uint64_t h = in[i].gpu + in[i].size < bhi ? in[i].gpu + in[i].size : bhi;
+      if (l >= h)
+         continue;
+      tlo = l < tlo ? l : tlo;
+      thi = h > thi ? h : thi;
+   }
+   if (tlo >= thi)
+      return false;
+   if (b->dirty_skip) {
+      b->dirty_skip--;
+      return false;
+   }
+   *lo = tlo & ~(uint64_t)(MM_DIRTY_PAGE - 1);
+   *hi = (thi + MM_DIRTY_PAGE - 1) & ~(uint64_t)(MM_DIRTY_PAGE - 1);
+   const uint64_t pages = (*hi - *lo) / MM_DIRTY_PAGE;
+   const size_t bytes = (size_t)((pages + 7) / 8);
+   *bits = bytes <= stack_bytes ? stack_bits : calloc(1, bytes);
+   if (!*bits)
+      return false;
+   memset(*bits, 0, bytes);
+   d->dirty.asks++;
+   d->dirty.pages += pages;
+   if (gpu->ops->cpu_dirty(gpu->impl, *lo, *hi - *lo, *bits) != 0) {
+      d->dirty.failed++;
+      if (*bits != stack_bits)
+         free(*bits);
+      return false;
+   }
+   if (mm_tex_dirty_mutation == 2)
+      memset(*bits, 0, bytes);
+   uint64_t reported = 0;
+   for (uint64_t p = 0; p < pages; p++)
+      reported += ((*bits)[p / 8] >> (p % 8)) & 1;
+   d->dirty.reported += reported;
+   if (reported * 2 > pages) {
+      if (++b->dirty_full >= MO_DIRTY_FULL_RUNS) {
+         b->dirty_full = 0;
+         b->dirty_skip = MO_DIRTY_BACKOFF;
+         d->dirty.backoffs++;
+      }
+   } else {
+      b->dirty_full = 0;
+   }
+   return true;
+}
+
+/* (c): a page the kernel reported, cleaned whole for every plain import over it (the bit was the physical page's: the
+ * import that asked cleared it for all of them); twin 1, only the part b's textures read (imports_lock held) */
+static bool
+mo_dirty_page_out(NmbDevice *d, NmbBuffer *b, uint64_t page_gpu, const struct mm_range *in, unsigned n,
+                  struct mm_range **out, unsigned *nr, unsigned *cap, struct mm_range *stack)
+{
+   if (mm_tex_dirty_mutation == 1) {
+      for (unsigned i = 0; i < n; i++) {
+         const uint64_t l = in[i].gpu > page_gpu ? in[i].gpu : page_gpu;
+         const uint64_t h = in[i].gpu + in[i].size < page_gpu + MM_DIRTY_PAGE ? in[i].gpu + in[i].size
+                                                                              : page_gpu + MM_DIRTY_PAGE;
+         if (in[i].kind != MM_USE_TEXTURE || l >= h)
+            continue;
+         d->dirty.bytes += h - l;
+         if (!mo_out_push(out, nr, cap, stack, (struct mm_range){.gpu = l, .size = h - l}))
+            return false;
+      }
+      return true;
+   }
+   const uintptr_t cp = (uintptr_t)b->bo.cpu + (uintptr_t)(page_gpu - b->bo.gpu); /* (wraps below cpu: unsigned) */
+   const uintptr_t ce = cp + MM_DIRTY_PAGE;
+   for (NmbBuffer *o = d->imports_head; o; o = o->imp_next) {
+      if (o->is_iosurface || o->shadow || !o->bo.cpu)
+         continue;
+      const uintptr_t olo = (uintptr_t)o->bo.cpu, ohi = olo + o->bo.size;
+      const uintptr_t l = olo > cp ? olo : cp, h = ohi < ce ? ohi : ce;
+      if (l >= h)
+         continue;
+      d->dirty.bytes += h - l;
+      if (!mo_out_push(out, nr, cap, stack, (struct mm_range){.gpu = o->bo.gpu + (l - olo), .size = h - l}))
+         return false;
+   }
+   return true;
+}
+
 static void
-mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
+mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after, bool ask)
 {
    if (!gpu->sync_by_caller || !gpu->ops->sync || first >= end)
       return;
@@ -4279,6 +4424,29 @@ mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, un
       uint64_t why_bytes = 0, best_bytes = 0;
       struct mm_range best = {0};
       bool used = false;
+      /* (c): the kernel's answer for what b's textures read, if asked */
+      uint8_t dstack[64], *dbits = NULL;
+      uint64_t dlo = 0, dhi = 0;
+      const bool dknown = ask && !b->is_iosurface &&
+                          mo_dirty_ask(d, gpu, b, in, merged, &dlo, &dhi, &dbits, dstack, sizeof(dstack));
+      if (dknown) {
+         bool ok = true;
+         for (uint64_t pg = 0; ok && pg < (dhi - dlo) / MM_DIRTY_PAGE; pg++) {
+            if ((dbits[pg / 8] >> (pg % 8)) & 1)
+               ok = mo_dirty_page_out(d, b, dlo + pg * MM_DIRTY_PAGE, in, merged, &out, &nr_out, &cap_out, stack_out);
+         }
+         if (dbits != dstack)
+            free(dbits);
+         if (!ok) {
+            pthread_mutex_unlock(&d->imports_lock);
+            gpu->ops->sync(gpu->impl, NULL, 0);
+            if (in != stack_in)
+               free(in);
+            if (out != stack_out)
+               free(out);
+            return;
+         }
+      }
       for (unsigned i = 0; i < merged; i++) {
          const uint64_t lo = in[i].gpu > blo ? in[i].gpu : blo;
          const uint64_t hi_r = in[i].gpu + in[i].size;
@@ -4290,6 +4458,9 @@ mo_sync_segment_run(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, un
             continue;
          if (mm_tex_once_mutation && !after && !b->is_iosurface && in[i].kind == MM_USE_TEXTURE)
             b->tex_synced = true;
+         /* (c): asked: only the reported pages (above), which [dlo, dhi) covers for every texture range of b */
+         if (dknown && in[i].kind == MM_USE_TEXTURE)
+            continue;
          used = true;
          why_bytes += hi - lo;
          if (hi - lo > best_bytes) {
@@ -4338,7 +4509,13 @@ static void
 mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
 {
    const double t0 = after ? 0 : mo_now();
-   mo_sync_segment_run(cb, gpu, first, end, after);
+   NmbDevice *d = cb->queue->device;
+   const bool ask = !after && __atomic_load_n(&d->tex_dirty, __ATOMIC_ACQUIRE) && gpu->ops->cpu_dirty;
+   if (ask)
+      pthread_mutex_lock(&d->dirty_lock);
+   mo_sync_segment_run(cb, gpu, first, end, after, ask);
+   if (ask)
+      pthread_mutex_unlock(&d->dirty_lock);
    if (!after)
       cb->sync_ms += (mo_now() - t0) * 1e3;
 }
@@ -4637,6 +4814,21 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
 /* P10b: a finished command buffer with passes, for the frame timing line (mm_objects_frame_timing) */
 unsigned mm_timing_mutation;
 unsigned mm_tex_once_mutation;
+unsigned mm_tex_dirty_mutation;
+
+void
+mm_objects_tex_dirty(NmbDevice *d, bool on)
+{
+   __atomic_store_n(&d->tex_dirty, on, __ATOMIC_RELEASE);
+}
+
+void
+mm_objects_tex_dirty_stats(NmbDevice *d, struct mm_tex_dirty_stats *out)
+{
+   pthread_mutex_lock(&d->imports_lock);
+   *out = d->dirty;
+   pthread_mutex_unlock(&d->imports_lock);
+}
 
 static float
 mo_ms_clamp(double ms)
