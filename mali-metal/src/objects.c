@@ -23,6 +23,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#endif
+
 #include "mali_metal.h"
 #include "mmt_tables.h"
 #include "mmd_abi.h"
@@ -87,6 +91,19 @@ struct NmbDevice {
    pthread_mutex_t life_lock;
    unsigned live_queues;
    bool release_pending;
+   /* P3: the caches given back after a while without a commit (trim thread, started at the first commit) and on
+    * the system's memory pressure (Darwin: a dispatch source) */
+   pthread_mutex_t trim_lock;
+   pthread_cond_t trim_cond;
+   pthread_t trim_thread;
+   bool trim_started, trim_stop, trimmed;
+   unsigned idle_trim_ms;
+   double last_commit;
+   uint64_t trims_idle, trims_pressure, trimmed_bytes;
+#if defined(__APPLE__)
+   dispatch_queue_t pressure_q;
+   dispatch_source_t pressure;
+#endif
 };
 
 static double mo_now(void);
@@ -547,6 +564,171 @@ mo_bo_put(NmbDevice *d, struct mm_bo *bo)
       d->gpu->ops->bo_free(d->gpu->impl, bo);
 }
 
+static uint64_t
+mo_res_cache_trim(NmbDevice *d, unsigned *count)
+{
+   struct mo_res_cache *c = &d->res_cache;
+   pthread_mutex_lock(&c->lock);
+   struct mm_bo *bos = c->bos;
+   const unsigned n = c->count;
+   const uint64_t bytes = c->bytes;
+   c->bos = NULL;
+   c->count = c->cap = 0;
+   c->bytes = 0;
+   c->trims += n;
+   pthread_mutex_unlock(&c->lock);
+   for (unsigned i = 0; i < n; i++)
+      d->gpu->ops->bo_free(d->gpu->impl, &bos[i]);
+   free(bos);
+   if (count)
+      *count = n;
+   return bytes;
+}
+
+uint64_t
+mm_objects_trim(NmbDevice *d, const char *why)
+{
+   unsigned np = 0, nr = 0;
+   const uint64_t bp = mm_device_bo_cache_trim(d->dev, &np);
+   const uint64_t br = mo_res_cache_trim(d, &nr);
+   pthread_mutex_lock(&d->trim_lock);
+   d->trimmed_bytes += bp + br;
+   pthread_mutex_unlock(&d->trim_lock);
+   if (np + nr)
+      mm_log("mali-metal: trim (%s): pass cache %u buffers (%.1f MiB), resource cache %u (%.1f MiB) given back", why,
+             np, (double)bp / 1048576.0, nr, (double)br / 1048576.0);
+   return bp + br;
+}
+
+void
+mm_objects_idle_trim_ms(NmbDevice *d, unsigned ms)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   d->idle_trim_ms = ms;
+   pthread_cond_broadcast(&d->trim_cond);
+   pthread_mutex_unlock(&d->trim_lock);
+}
+
+void
+mm_objects_trim_stats(NmbDevice *d, uint64_t *idle, uint64_t *pressure, uint64_t *bytes)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   if (idle)
+      *idle = d->trims_idle;
+   if (pressure)
+      *pressure = d->trims_pressure;
+   if (bytes)
+      *bytes = d->trimmed_bytes;
+   pthread_mutex_unlock(&d->trim_lock);
+}
+
+static void *
+mo_trim_thread(void *arg)
+{
+   NmbDevice *d = arg;
+   pthread_mutex_lock(&d->trim_lock);
+   while (!d->trim_stop) {
+      const unsigned ms = d->idle_trim_ms;
+      const double idle = mo_now() - d->last_commit;
+      if (ms && !d->trimmed && idle * 1000.0 >= ms) {
+         d->trimmed = true;
+         d->trims_idle++;
+         pthread_mutex_unlock(&d->trim_lock);
+         char why[64];
+         snprintf(why, sizeof(why), "no commit for %u ms", ms);
+         mm_objects_trim(d, why);
+         pthread_mutex_lock(&d->trim_lock);
+         continue;
+      }
+      /* wake at the deadline, or in a second when trimmed or off (a commit or a new period wakes it at once) */
+      double wait_s = (!ms || d->trimmed) ? 1.0 : (double)ms / 1000.0 - idle;
+      if (wait_s < 0.001)
+         wait_s = 0.001;
+      struct timespec ts;
+      clock_gettime(CLOCK_REALTIME, &ts);
+      const long long ns = (long long)ts.tv_nsec + (long long)(wait_s * 1e9);
+      ts.tv_sec += (time_t)(ns / 1000000000ll);
+      ts.tv_nsec = (long)(ns % 1000000000ll);
+      pthread_cond_timedwait(&d->trim_cond, &d->trim_lock, &ts);
+   }
+   pthread_mutex_unlock(&d->trim_lock);
+   return NULL;
+}
+
+#if defined(__APPLE__)
+static void
+mo_pressure_event(void *ctx)
+{
+   NmbDevice *d = ctx;
+   const unsigned long level = d->pressure ? dispatch_source_get_data(d->pressure) : 0;
+   pthread_mutex_lock(&d->trim_lock);
+   d->trims_pressure++;
+   pthread_mutex_unlock(&d->trim_lock);
+   mm_objects_trim(d, level & DISPATCH_MEMORYPRESSURE_CRITICAL ? "memory pressure: critical" : "memory pressure: warn");
+}
+
+static void
+mo_pressure_noop(void *ctx)
+{
+   (void)ctx;
+}
+#endif
+
+/* At a commit: the time, and the trim thread (and the memory-pressure source) started the first time. */
+static void
+mo_trim_commit(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   d->last_commit = mo_now();
+   const bool was_trimmed = d->trimmed;
+   d->trimmed = false;
+   const bool start = !d->trim_started;
+   d->trim_started = true;
+   if (start && pthread_create(&d->trim_thread, NULL, mo_trim_thread, d) != 0)
+      d->trim_started = false;
+   if (was_trimmed)
+      pthread_cond_broadcast(&d->trim_cond);
+   pthread_mutex_unlock(&d->trim_lock);
+#if defined(__APPLE__)
+   if (start && !d->fake) {
+      d->pressure_q = dispatch_queue_create("mali-metal.memory-pressure", DISPATCH_QUEUE_SERIAL);
+      d->pressure = d->pressure_q ? dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+                                                           DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
+                                                           d->pressure_q)
+                                  : NULL;
+      if (d->pressure) {
+         dispatch_set_context(d->pressure, d);
+         dispatch_source_set_event_handler_f(d->pressure, mo_pressure_event);
+         dispatch_resume(d->pressure);
+      }
+   }
+#endif
+}
+
+static void
+mo_trim_stop(NmbDevice *d)
+{
+#if defined(__APPLE__)
+   if (d->pressure) {
+      dispatch_source_cancel(d->pressure);
+      dispatch_sync_f(d->pressure_q, NULL, mo_pressure_noop); /* a handler running now has returned */
+      dispatch_release(d->pressure);
+      d->pressure = NULL;
+   }
+   if (d->pressure_q) {
+      dispatch_release(d->pressure_q);
+      d->pressure_q = NULL;
+   }
+#endif
+   pthread_mutex_lock(&d->trim_lock);
+   const bool started = d->trim_started;
+   d->trim_stop = true;
+   pthread_cond_broadcast(&d->trim_cond);
+   pthread_mutex_unlock(&d->trim_lock);
+   if (started)
+      pthread_join(d->trim_thread, NULL);
+}
+
 static void
 mo_res_cache_finish(NmbDevice *d)
 {
@@ -598,6 +780,12 @@ mmd_device_open(const char *loader, const char *cache)
    pthread_mutex_init(&d->life_lock, NULL);
    pthread_mutex_init(&d->res_cache.lock, NULL);
    d->res_cache.limit = 32ull << 20;
+   pthread_mutex_init(&d->trim_lock, NULL);
+   pthread_cond_init(&d->trim_cond, NULL);
+   {
+      const char *e = getenv("MM_IDLE_TRIM_MS");
+      d->idle_trim_ms = e ? (unsigned)strtoul(e, NULL, 10) : 3000;
+   }
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
@@ -625,6 +813,12 @@ void
 mm_objects_bo_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
 {
    mm_device_bo_cache_stats(d->dev, out);
+}
+
+struct mm_device *
+mm_objects_mm_device(NmbDevice *d)
+{
+   return d->dev;
 }
 
 void
@@ -811,6 +1005,35 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (unsigned long long)dl, dl / f, (unsigned long long)di, di / f, (unsigned long long)dh,
           (unsigned long long)ds, ds / f, (unsigned long long)dw, dw / f, (unsigned long long)dy, dy / f,
           (double)db / 1024.0 / f);
+   /* P3: where the memory is, and whether any pass's memory changed under it */
+   char kinds[400];
+   size_t at = 0;
+   uint64_t nb = 0, bytes = 0;
+   for (unsigned k = 0; k < MM_BO_KINDS; k++) {
+      nb += cur.live_bos[k];
+      bytes += cur.live_bytes[k];
+      if (cur.live_bos[k] && at < sizeof(kinds))
+         at += (size_t)snprintf(kinds + at, sizeof(kinds) - at, "%s%s %llu (%.1f MiB)", at ? ", " : "",
+                                mm_bo_kind_names[k], (unsigned long long)cur.live_bos[k],
+                                (double)cur.live_bytes[k] / 1048576.0);
+   }
+   if (!at)
+      kinds[0] = 0;
+   struct mm_bo_cache_stats pc = {0}, rc = {0};
+   mm_device_bo_cache_stats(d->dev, &pc);
+   mm_objects_res_cache_stats(d, &rc);
+   uint64_t owned = 0, put = 0, before = 0, queued = 0;
+   mm_device_bo_cache_refusals(d->dev, &owned, &put);
+   mm_objects_pass_changes(&before, &queued);
+   uint64_t t_idle = 0, t_pressure = 0, t_bytes = 0;
+   mm_objects_trim_stats(d, &t_idle, &t_pressure, &t_bytes);
+   mm_log("mali-metal: memory: %llu buffers (%.1f MiB): %s; pass cache %u (%.1f MiB), resource cache %u (%.1f MiB); "
+          "trims: idle %llu, pressure %llu (%.1f MiB); refused: owned twice %llu, put twice %llu; pass memory changed: "
+          "before the submit %llu, while queued %llu",
+          (unsigned long long)nb, (double)bytes / 1048576.0, kinds, pc.count, (double)pc.bytes / 1048576.0, rc.count,
+          (double)rc.bytes / 1048576.0, (unsigned long long)t_idle, (unsigned long long)t_pressure,
+          (double)t_bytes / 1048576.0, (unsigned long long)owned, (unsigned long long)put, (unsigned long long)before,
+          (unsigned long long)queued);
 }
 
 void
@@ -836,6 +1059,7 @@ mm_objects_gpu(struct NmbDevice *d)
 static void
 mo_device_destroy(NmbDevice *d)
 {
+   mo_trim_stop(d);
    mmd_texture_release(d->null_texture);
    mmd_texture_release(d->null_texture_3d);
    mo_res_cache_finish(d);
@@ -844,6 +1068,8 @@ mo_device_destroy(NmbDevice *d)
    pthread_mutex_destroy(&d->stats_lock);
    pthread_mutex_destroy(&d->imports_lock);
    pthread_mutex_destroy(&d->life_lock);
+   pthread_mutex_destroy(&d->trim_lock);
+   pthread_cond_destroy(&d->trim_cond);
    free(d);
 }
 
@@ -3793,6 +4019,33 @@ mo_cb_needs_sync_steps(const NmbCommandBuffer *cb)
 }
 
 /* Submits pass `i` into the kernel's queue after any XR shadow load. */
+/* P3: passes whose job headers read differently from what the encoder wrote: before the submit, after the wait */
+static uint64_t mo_changed_before_submit, mo_changed_while_queued;
+static unsigned mo_changed_logged;
+
+static void
+mo_pass_changed(const struct mmd_pass *rec, unsigned i, const NmbCommandBuffer *cb, bool queued)
+{
+   char first[320];
+   const unsigned n = mm_pass_check_jobs(rec->pass, first, sizeof(first));
+   if (!n)
+      return;
+   __atomic_fetch_add(queued ? &mo_changed_while_queued : &mo_changed_before_submit, 1, __ATOMIC_RELAXED);
+   if (__atomic_fetch_add(&mo_changed_logged, 1, __ATOMIC_RELAXED) < 20)
+      mm_log("mali-metal: pass memory changed %s: pass %u of %u of command buffer %llu, %u job headers: %s",
+             queued ? "while queued (read after the wait)" : "between the pass's end and its submit", i, cb->nr_passes,
+             (unsigned long long)cb->ticket, n, first);
+}
+
+void
+mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued)
+{
+   if (before_submit)
+      *before_submit = __atomic_load_n(&mo_changed_before_submit, __ATOMIC_RELAXED);
+   if (while_queued)
+      *while_queued = __atomic_load_n(&mo_changed_while_queued, __ATOMIC_RELAXED);
+}
+
 static bool
 mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *seqno)
 {
@@ -3801,6 +4054,7 @@ mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *s
       mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
    }
    mo_xr_pass(&cb->passes[i], false);
+   mo_pass_changed(&cb->passes[i], i, cb, false);
    if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, seqno)) {
       snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
       if (mm_verbose)
@@ -3817,7 +4071,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
                  bool has_seqno, uint64_t status, bool *hang_logged)
 {
    int waited = 0;
-   if (has_seqno) {
+   if (has_seqno && !(mm_queue_mutation & MM_QM_SKIP_GPU_WAIT)) {
       waited = gpu->ops->wait(gpu->impl, last_seqno, UINT64_MAX);
       if (waited != 0 && status == 4) {
          snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
@@ -3827,6 +4081,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
    if (has_seqno && waited == 0 && status == 4)
       mo_sync_segment(cb, gpu, first, end, true);
    for (unsigned i = first; i < end; i++) {
+      mo_pass_changed(&cb->passes[i], i, cb, true);
       if (has_seqno && waited == 0 && status == 4)
          mo_xr_pass(&cb->passes[i], true);
       if (mm_verbose)
@@ -4103,6 +4358,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       return false;
    }
    NmbQueue *q = cb->queue;
+   mo_trim_commit(q->device);
    cb->committed = true;
    cb->status = 2; /* committed */
    pthread_mutex_lock(&q->lock);
@@ -4717,6 +4973,7 @@ mmd_encoder_end(NmbEncoder *e)
       mmd_encoder_discard(e);
       return false;
    }
+   (void)mm_pass_record_jobs(e->pass, rec.vtc_jc, rec.frag_jc); /* P3: checked at the submit and after the wait */
    if (cb->nr_passes == cb->cap_passes) {
       unsigned cap = cb->cap_passes ? cb->cap_passes * 2 : 4;
       struct mmd_pass *n = realloc(cb->passes, cap * sizeof(*n));

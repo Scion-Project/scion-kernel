@@ -33,6 +33,12 @@ struct mm_bo_cache {
    unsigned n, cap;
    uint64_t bytes, limit;
    uint64_t creates, reuses, trims; /* kernel buffers made for passes, taken from the cache, given back over the limit */
+   /* P3: the buffers live passes own, by GPU address (open addressing, 0 empty): a buffer handed to a second pass, or
+    * put in the cache twice, is refused and counted instead (the 22-minute fault of N12.1 looked like two passes
+    * writing one buffer) */
+   uint64_t *owned;
+   unsigned owned_cap, owned_n;
+   uint64_t double_owned, double_put;
 };
 
 struct mm_pool {
@@ -95,6 +101,15 @@ struct mm_device {
    /* Shader code, one copy a binary (mm_code_upload): pipelines share their functions' binaries (Core Animation's
     * vertex functions, the cache's hits), so the code a device keeps grows with its distinct binaries. */
    pthread_mutex_t code_lock;
+   /* P3: texture payloads (surface descriptors in the state pool) of destroyed images, for the next image of the
+    * same size: the state pool grew by every texture ever made (code_lock) */
+   struct mm_payload_free {
+      uint64_t gpu;
+      void *cpu;
+      uint32_t size, align;
+   } *payload_free;
+   unsigned nr_payload_free, cap_payload_free;
+   uint64_t payload_reuses;
    struct hash_table_u64 *codes;
    uint64_t code_bytes, code_bytes_shared;
 };
@@ -151,6 +166,8 @@ struct mm_image {
    struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
    bool memoryless;                    /* no memory: a target that lives in the tile buffer only */
    uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
+   void *payload_cpu;
+   uint32_t payload_size, payload_align;
 };
 
 struct mm_sampler {
@@ -197,6 +214,8 @@ struct mm_pass {
    bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
+   struct mm_job_expect *expect;                     /* P3: every job's header as the encoder left it (mm_pass_record_jobs) */
+   unsigned nr_expect;
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
    uint64_t dbg_positions[4];
    uint32_t dbg_counts[4];
