@@ -698,6 +698,14 @@ void mm_objects_sync_why(struct NmbDevice *, uint64_t out[MM_SYNC_WHYS]);
 /* P8: the largest bytes one buffer was maintained for in one sync since the last perf line, and the use that named
  * most of them (kind, slot, its bytes in the buffer as size, the use's own bytes as big) */
 void mm_objects_sync_largest(struct NmbDevice *, uint64_t *bytes, struct mm_range *use, bool reset);
+/* P10: what textures read of a plain import (a texture over a no-copy buffer) is cleaned before a submit once, then
+ * again only after -[MTLBuffer contents], replaceRegion on a texture over it, a pass that wrote it, or `refresh` syncs
+ * (MM_TEX_CLEAN_REFRESH, default MM_TEX_CLEAN_REFRESH_DEFAULT; 0: never; ~0u leaves it). kept: bytes found clean;
+ * cleaned: bytes cleaned (both since the device was made). mm_tex_clean_mutation 1: cleaned every time (P8b's);
+ * 2: -[MTLBuffer contents] does not count as a write. */
+#define MM_TEX_CLEAN_REFRESH_DEFAULT 120u
+void mm_objects_tex_clean(struct NmbDevice *, unsigned refresh, uint64_t *kept, uint64_t *cleaned);
+extern unsigned mm_tex_clean_mutation;
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

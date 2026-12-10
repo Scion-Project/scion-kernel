@@ -884,6 +884,204 @@ out:
    mmd_library_release(fl);
 }
 
+/* ---- P10: an image over a no-copy buffer, sampled every frame ---------------------------------------------------- */
+
+/* P8b's "sync why" (phone 2, 10 Dec): the 4379 KiB cleaned before every idle Home Screen submit was named for texture
+ * 3 -- QuartzCore's image_rect_blit_frag sampling an image over a no-copy buffer (a texture made on an MTLBuffer),
+ * written once and drawn every frame. Here: a 1024 x 1094 BGRA8 linear texture (4376 KiB) from 101 KiB into a
+ * 4480 KiB no-copy buffer, sampled by 11 quads a frame whose vertices and uniforms are in a second no-copy buffer (the
+ * P6 frame's). Over 100 frames its bytes are cleaned once, then found clean; -[MTLBuffer contents], replaceRegion, and
+ * the refresh period each clean it once more. Twins: mm_tex_clean_mutation 1 (cleaned every frame, P8b's) and 2
+ * (contents not taken as a write: the frame after it cleans nothing, which the check catches). */
+enum { P10_BUFFER = 4480 * 1024, P10_OFFSET = 101 * 1024, P10_W = 1024, P10_H = 1094, P10_QUADS = 11 };
+
+struct p10_frame {
+   struct p6_frame f;
+   uint64_t tex_bytes; /* of the frame's synced bytes, those in the image buffer */
+   bool tex_covered;
+   bool decoded;
+};
+
+static void
+p10_frame(const struct p5_ctx *c, NmbBuffer *shared, NmbBuffer *img, NmbTexture *tex, bool decode,
+          struct p10_frame *out)
+{
+   memset(out, 0, sizeof(*out));
+   memset(&p6s, 0, sizeof(p6s));
+   NmbQueue *q = mmd_queue_new(c->dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   struct NmbRenderPassDescriptor rp = {.width = 256, .height = 256};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = c->target, .load = 2, .store = 1};
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, &rp) : NULL;
+   struct mm_fake_gpu *fg = mm_objects_fake_gpu(c->dev);
+   const unsigned subs = fg ? fg->nr_submits : 0;
+   const double vp[6] = {0, 0, 256, 256, 0, 1};
+   bool ok = e && mmd_render_set_viewport(e, vp);
+   for (unsigned i = 0; ok && i < P10_QUADS; i++) {
+      const uint64_t vo = P6_VERTS + 64ull * i;
+      const uint64_t block = P6_UNIFORMS + 8192 + 64ull * i;
+      ok = mmd_render_set_pipeline(e, c->rp) && mmd_encoder_set_buffer(e, 1, shared, vo, 0) &&
+           mmd_encoder_set_buffer(e, 1, shared, block, 1) && mmd_encoder_set_buffer(e, 2, shared, block + 16, 0) &&
+           mmd_encoder_set_texture(e, 2, tex, 0) && mmd_encoder_set_sampler(e, 2, c->sampler, 0) &&
+           mmd_render_draw_indexed(e, 3, 6, 0, shared, 0, 1, 0, 0);
+   }
+   CHECK(ok, "P10: the frame's draws: %s", mmd_last_error());
+   ok = ok && mmd_encoder_end(e);
+   ok = ok && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 5000) == 0;
+   CHECK(ok, "P10: the frame ran: %s", mmd_last_error());
+   out->decoded = true;
+   for (unsigned i = subs; decode && ok && fg && i < fg->nr_submits; i++) {
+      const struct mm_fake_submit *sub = &fg->submits[i % MM_FAKE_MAX_SUBMITS];
+      char *text = NULL;
+      bool v = !sub->vtc_jc || mm_test_decode(fg, sub->vtc_jc, &text);
+      free(text);
+      text = NULL;
+      bool g = !sub->frag_jc || mm_test_decode(fg, sub->frag_jc, &text);
+      CHECK(v && g, "P10: the frame decodes clean:\n%s", text ? text : "");
+      out->decoded = out->decoded && v && g;
+      free(text);
+   }
+   out->f.bytes = p6s.bytes;
+   out->f.ranges = p6s.n;
+   out->f.calls = p6s.calls;
+   out->f.all = p6s.all || p6s.overflow;
+   const uint64_t ib = mmd_buffer_gpu_address(img);
+   for (unsigned i = 0; i < p6s.n; i++) {
+      const uint64_t lo = p6s.r[i].gpu > ib ? p6s.r[i].gpu : ib;
+      const uint64_t hi = p6s.r[i].gpu + p6s.r[i].size < ib + P10_BUFFER ? p6s.r[i].gpu + p6s.r[i].size : ib + P10_BUFFER;
+      if (lo < hi)
+         out->tex_bytes += hi - lo;
+   }
+   out->tex_covered = p6s.all || p6_covered(ib + P10_OFFSET, ib + P10_OFFSET + 4096ull * P10_H);
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+}
+
+static void
+p10_test(struct p5_ctx *c, struct mm_gpu *gpu)
+{
+   void *smem = mmap(NULL, P6_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   void *imem = mmap(NULL, P10_BUFFER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+   CHECK(smem != MAP_FAILED && imem != MAP_FAILED, "P10: the buffers' memory");
+   if (smem == MAP_FAILED || imem == MAP_FAILED)
+      return;
+   const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
+   memcpy(smem, quad, sizeof(quad));
+   for (unsigned i = 0; i < P10_QUADS; i++) {
+      const float x = -1 + (i % 4) * 0.5f, y = -1 + (i / 4) * 0.5f;
+      const float q[16] = {x, y, 0, 0, x + 0.5f, y, 1, 0, x, y + 0.5f, 0, 1, x + 0.5f, y + 0.5f, 1, 1};
+      memcpy((char *)smem + P6_VERTS + 64 * i, q, sizeof(q));
+   }
+   for (unsigned i = 0; i < (P6_BUFFER - P6_UNIFORMS) / 4; i++)
+      ((float *)((char *)smem + P6_UNIFORMS))[i] = 0.5f;
+   memset(imem, 0x80, P10_BUFFER); /* the image, written once */
+   NmbBuffer *shared = mmd_buffer_new_no_copy(c->dev, smem, P6_BUFFER, 0);
+   NmbBuffer *img = mmd_buffer_new_no_copy(c->dev, imem, P10_BUFFER, 0);
+   const struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = P10_W, .height = P10_H, .levels = 1,
+                                           .samples = 1, .usage = 1};
+   NmbTexture *tex = img ? mmd_texture_new_linear(img, &td, P10_OFFSET, 4096, 0) : NULL;
+   CHECK(shared && img && tex, "P10: the no-copy buffers and the image over one: %s", mmd_last_error());
+   const bool by_caller = gpu->sync_by_caller;
+   gpu->sync_by_caller = true;
+   mm_objects_tex_clean(c->dev, 0, NULL, NULL); /* the refresh off for the 100 frames (checked below on its own) */
+   const uint64_t image = 4096ull * P10_H;
+   if (shared && img && tex) {
+      /* 100 idle frames: the image cleaned in the first, then found clean */
+      struct p10_frame fr;
+      uint64_t first = 0, rest = 0, rest_max = 0, other_max = 0, k0 = 0, k1 = 0;
+      bool covered = true, decoded = true;
+      mm_objects_tex_clean(c->dev, ~0u, &k0, NULL);
+      for (unsigned i = 0; i < 100; i++) {
+         p10_frame(c, shared, img, tex, i < 2, &fr);
+         covered = covered && (i || fr.tex_covered) && !fr.f.all;
+         decoded = decoded && fr.decoded;
+         if (!i)
+            first = fr.tex_bytes;
+         else {
+            rest += fr.tex_bytes;
+            rest_max = fr.tex_bytes > rest_max ? fr.tex_bytes : rest_max;
+         }
+         const uint64_t other = fr.f.bytes - fr.tex_bytes;
+         other_max = other > other_max ? other : other_max;
+      }
+      mm_objects_tex_clean(c->dev, ~0u, &k1, NULL);
+      printf("mali-metal: P10 image over a no-copy buffer, 100 frames of %u quads: the image's bytes cleaned %.1f KiB in "
+             "the first, %.1f KiB in the 99 after (at most %.1f in one); the rest of a frame at most %.1f KiB; found clean "
+             "%.1f MiB\n", P10_QUADS, first / 1024.0, rest / 1024.0, rest_max / 1024.0, other_max / 1024.0,
+             (k1 - k0) / 1048576.0);
+      CHECK(decoded && covered && first >= image && first <= image + 8192 && rest == 0 && other_max <= 8 * 1024,
+            "P10: the image is cleaned once in 100 frames, every byte of it the first time (first %llu bytes, then "
+            "%llu; the rest of a frame at most %llu)", (unsigned long long)first, (unsigned long long)rest,
+            (unsigned long long)other_max);
+      CHECK(k1 - k0 >= 99ull * image, "P10: the frames after the first found it clean (%.1f MiB)",
+            (k1 - k0) / 1048576.0);
+
+      /* the write signals: each cleans it once more, then it is found clean again */
+      struct p10_frame a, b;
+      (void)mmd_buffer_contents(img);
+      p10_frame(c, shared, img, tex, false, &a);
+      p10_frame(c, shared, img, tex, false, &b);
+      CHECK(a.tex_bytes >= image && a.tex_covered && b.tex_bytes == 0,
+            "P10: after -[MTLBuffer contents] the image is cleaned once more (%llu, then %llu bytes)",
+            (unsigned long long)a.tex_bytes, (unsigned long long)b.tex_bytes);
+      uint32_t px[16];
+      memset(px, 0x40, sizeof(px));
+      const uint64_t region[6] = {8, 8, 0, 4, 4, 1};
+      const bool replaced = mmd_texture_replace(tex, region, 0, 0, px, 16, 0, sizeof(px));
+      p10_frame(c, shared, img, tex, false, &a);
+      p10_frame(c, shared, img, tex, false, &b);
+      CHECK(replaced && a.tex_bytes >= image && b.tex_bytes == 0,
+            "P10: after replaceRegion the image is cleaned once more (%llu, then %llu bytes)",
+            (unsigned long long)a.tex_bytes, (unsigned long long)b.tex_bytes);
+      /* the refresh: a writer the driver cannot see (the caller's own pointer) is cleaned within `refresh` syncs */
+      mm_objects_tex_clean(c->dev, 5, NULL, NULL);
+      unsigned cleaned_at = 0;
+      for (unsigned i = 1; i <= 6 && !cleaned_at; i++) {
+         p10_frame(c, shared, img, tex, false, &a);
+         if (a.tex_bytes >= image)
+            cleaned_at = i;
+      }
+      mm_objects_tex_clean(c->dev, 0, NULL, NULL);
+      CHECK(cleaned_at >= 4 && cleaned_at <= 5, "P10: with a refresh of 5 syncs the image is cleaned again at the "
+            "5th (at frame %u)", cleaned_at);
+
+      /* twin 1: P8b's, the image every frame */
+      mm_tex_clean_mutation = 1;
+      uint64_t twin_min = ~0ull;
+      for (unsigned i = 0; i < 5; i++) {
+         p10_frame(c, shared, img, tex, false, &a);
+         twin_min = a.tex_bytes < twin_min ? a.tex_bytes : twin_min;
+      }
+      mm_tex_clean_mutation = 0;
+      printf("mali-metal: P10 twin (cleaned every frame): the image's bytes at least %.1f KiB a frame\n",
+             twin_min / 1024.0);
+      CHECK(twin_min >= image, "P10 twin: P8b's way cleans the image every frame (%llu bytes at least)",
+            (unsigned long long)twin_min);
+      /* twin 2: contents not taken as a write -- the frame after it cleans nothing (stale CPU writes on the GPU) */
+      p10_frame(c, shared, img, tex, false, &a); /* (twin 1 noted nothing: still clean from the refresh) */
+      mm_tex_clean_mutation = 2;
+      (void)mmd_buffer_contents(img);
+      p10_frame(c, shared, img, tex, false, &b);
+      mm_tex_clean_mutation = 0;
+      printf("mali-metal: P10 twin (contents not a write): the frame after it cleaned %.1f KiB of the image\n",
+             b.tex_bytes / 1024.0);
+      CHECK(b.tex_bytes == 0, "P10 twin: with contents ignored the image is not cleaned again (%llu bytes): the check "
+            "above is what catches it", (unsigned long long)b.tex_bytes);
+   }
+   mm_objects_tex_clean(c->dev, MM_TEX_CLEAN_REFRESH_DEFAULT, NULL, NULL);
+   gpu->sync_by_caller = by_caller;
+   if (tex)
+      mmd_texture_release(tex);
+   if (img)
+      mmd_buffer_release(img);
+   if (shared)
+      mmd_buffer_release(shared);
+   munmap(smem, P6_BUFFER);
+   munmap(imem, P10_BUFFER);
+}
+
 /* P8: the phones' caches hold fixed_vert_lph_spc already, made before the device extents: such an entry (a vertex
  * function with device buffers) is compiled once more and stored with them, then found bounded. Made here by the twin
  * (mutation 2 stores none). */
@@ -1086,6 +1284,7 @@ mm_test_p5(void)
    p7_cache();
    p6_test(&c, gpu);
    p8_test(&c, gpu);
+   p10_test(&c, gpu);
    p8_cache();
 #if !P5_TSAN
    sigaction(SIGSEGV, &old_segv, NULL);
