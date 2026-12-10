@@ -47,9 +47,11 @@ build would compile differently is a miss, compiled on the phone.
 
 **Known issues** (the list to burn down; these were the exit criteria before the owner's decision):
 
-1. **A rare GPU fault** (faults A-D, both phones): fix under test, scion-kernel #551 (a DSB on the encoding thread at a pass's
-   end and at commit; `MM_NO_PASS_DSB=1` turns it off) and xnu #86 (flush retry and replay, FLUSH_MEM on unmap, no free after a
-   timed-out wait). Done when `mmtest stress` and N hours of soak on a phone show no fault, no "pass memory changed" and no hang.
+1. **A rare GPU fault** (faults A-D, both phones): cause not found yet. #551 (a DSB on the encoding thread at a pass's end and at
+   commit; `MM_NO_PASS_DSB=1` turns it off; and `mmtest stress`, which reproduces it) and xnu #86 (flush retry and replay,
+   FLUSH_MEM on unmap, no free after a timed-out wait, counters) are merged as hardening and diagnostics: on phone 1 (10 Dec) the
+   stress test still faults at the same rate with and without them. Done when `mmtest stress` and N hours of soak on a phone
+   show no fault, no "pass memory changed" and no hang.
 2. **Memory growth**: backboardd on mali-metal reached 324-379 MB RSS on phone 2 (10 Dec, after Photos), against about 250 MB
    or less on metal2vulkan. Done when backboardd stays at or under the bridge's figure through the four gestures and an app
    session.
