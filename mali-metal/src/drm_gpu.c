@@ -181,16 +181,22 @@ drm_track(struct mm_drm_gpu *g, const struct mm_drm_bo *bo)
 }
 
 static void
-drm_close(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
+drm_close_unlocked(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
 {
 #if !MM_DRM_MMAP_IS_ADDRESS
    if (bo->mapped && bo->cpu)
       munmap(bo->cpu, bo->size);
 #endif
-   if (bo->handle) {
-      g->stats.closes++;
+   if (bo->handle)
       drmCloseBufferHandle(g->fd, bo->handle);
-   }
+}
+
+static void
+drm_close(struct mm_drm_gpu *g, struct mm_drm_bo *bo)
+{
+   if (bo->handle)
+      g->stats.closes++;
+   drm_close_unlocked(g, bo);
 }
 
 static bool
@@ -335,7 +341,12 @@ drm_bo_free(void *impl, struct mm_bo *bo)
          if (gone.host && g->nr_host_bos)
             g->nr_host_bos--;
          g->bos[i] = g->bos[--g->nr_bos];
-         drm_close(g, &gone);
+         if (gone.handle)
+            g->stats.closes++;
+         pthread_mutex_unlock(&g->lock);
+         drm_close_unlocked(g, &gone);
+         memset(bo, 0, sizeof(*bo));
+         return;
       }
       pthread_mutex_unlock(&g->lock);
       memset(bo, 0, sizeof(*bo));

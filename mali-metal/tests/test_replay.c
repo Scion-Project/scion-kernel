@@ -446,6 +446,132 @@ test_replay_pacing(const struct replay_frame_ctx *ctx)
    pthread_mutex_destroy(&rt_model.lock);
 }
 
+/* Models phone-realistic churn that test_replay_pacing misses:
+ *   1. Two pipelined frames in flight (frame N+1 encodes before frame N completes/releases pass & target BOs).
+ *   2. Per-frame IOSurface import/release (swapchain drawable + 3 app-layer IOSurfaces imported via no-copy and
+ *      released on completion, matching NativeBridgeMetalFrontend's strongToWeak gSurfaceImports + drm_bo_free).
+ *   3. Per-frame transient staging/uniform buffers (mmd_buffer_new + release, hitting res_cache in steady state). */
+static void
+test_replay_phone_churn(const struct replay_frame_ctx *base_ctx)
+{
+   struct mm_gpu *gpu = mm_objects_gpu(base_ctx->dev);
+   memset(&rt_model, 0, sizeof(rt_model));
+   pthread_mutex_init(&rt_model.lock, NULL);
+   rt_model.real = gpu->ops;
+   rt_model.real_impl = gpu->impl;
+   gpu->ops = &rt_ops;
+   gpu->sync_by_caller = true;
+
+   const unsigned DW = 828, DH = 1702;
+   const uint64_t row = mmd_device_linear_bytes_per_row(base_ctx->dev, FMT_BGRA8, DW);
+   const size_t surf_sz = (size_t)((row * DH + 16383) & ~16383ull);
+   const uint64_t lrow = mmd_device_linear_bytes_per_row(base_ctx->dev, FMT_BGRA8, 512);
+   const size_t layer_sz = (size_t)((lrow * 512 + 16383) & ~16383ull);
+   void *swap_mem[3] = {0}, *layer_mem[3] = {0};
+   for (unsigned i = 0; i < 3; i++) {
+      CHECK(posix_memalign(&swap_mem[i], 16384, surf_sz) == 0, "churn swap %u", i);
+      CHECK(posix_memalign(&layer_mem[i], 16384, layer_sz) == 0, "churn layer %u", i);
+   }
+
+   NmbQueue *q = mmd_queue_new(base_ctx->dev);
+   struct inflight {
+      NmbCommandBuffer *cb;
+      NmbTexture *targets[15];
+      NmbBuffer *sbuf, *lbuf[3], *ubuf;
+      NmbTexture *drawable, *ltex[3];
+   } slot[2] = {{0}};
+
+   uint64_t steady_creates = 0, steady_closes = 0, steady_imports = 0;
+   double steady_create_ms = 0;
+   /* 4 frames: frames 0-1 warm the 2-deep pipeline caches; frame 3 measures steady-state pipelined churn. */
+   for (unsigned fr = 0; fr < 4; fr++) {
+      struct inflight *cur = &slot[fr & 1];
+      if (fr == 3) {
+         pthread_mutex_lock(&rt_model.lock);
+         rt_model.creates = rt_model.closes = rt_model.imports = 0;
+         rt_model.create_us = 0;
+         pthread_mutex_unlock(&rt_model.lock);
+      }
+      if (cur->cb) {
+         CHECK(mmd_command_buffer_wait(cur->cb, 5000) == 0 && mmd_command_buffer_status(cur->cb) == 4,
+               "churn frame %u wait", fr - 2);
+         mmd_command_buffer_release(cur->cb);
+         for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+            if (cur->targets[e] && frame[e].target_of < 0)
+               mmd_texture_release(cur->targets[e]);
+         for (unsigned l = 0; l < 3; l++) {
+            mmd_texture_release(cur->ltex[l]);
+            mmd_buffer_release(cur->lbuf[l]);
+         }
+         mmd_texture_release(cur->drawable);
+         mmd_buffer_release(cur->sbuf);
+         mmd_buffer_release(cur->ubuf);
+         memset(cur, 0, sizeof(*cur));
+      }
+      struct NmbTextureDescriptor td = {.type = 2, .format = FMT_BGRA8, .width = DW, .height = DH, .levels = 1,
+                                        .samples = 1, .usage = 5};
+      const struct NmbSurfacePlane plane = {.offset = 0, .bytes_per_row = row};
+      cur->sbuf = mmd_buffer_new_no_copy(base_ctx->dev, swap_mem[fr % 3], surf_sz, 0);
+      cur->drawable = cur->sbuf ? mmd_texture_new_iosurface(cur->sbuf, &td, &plane) : NULL;
+      struct NmbTextureDescriptor ld = {.type = 2, .format = FMT_BGRA8, .width = 512, .height = 512, .levels = 1,
+                                        .samples = 1, .usage = 1};
+      const struct NmbSurfacePlane lplane = {.offset = 0, .bytes_per_row = lrow};
+      for (unsigned l = 0; l < 3; l++) {
+         cur->lbuf[l] = mmd_buffer_new_no_copy(base_ctx->dev, layer_mem[l], layer_sz, 0);
+         cur->ltex[l] = cur->lbuf[l] ? mmd_texture_new_iosurface(cur->lbuf[l], &ld, &lplane) : NULL;
+      }
+      cur->ubuf = mmd_buffer_new(base_ctx->dev, 16384, 0, NULL);
+      CHECK(cur->drawable && cur->ltex[0] && cur->ltex[1] && cur->ltex[2] && cur->ubuf, "churn frame %u allocs", fr);
+
+      struct replay_frame_ctx ctx = *base_ctx;
+      ctx.drawable = cur->drawable;
+      ctx.icons = cur->ltex[0];
+      cur->cb = mmd_command_buffer_new(q);
+      replay_encode_heavy_frame(&ctx, cur->cb, cur->targets, NULL, NULL, NULL, NULL, NULL, 0);
+      CHECK(mmd_command_buffer_commit(cur->cb) && mmd_command_buffer_wait_scheduled(cur->cb), "churn frame %u commit", fr);
+      if (fr == 3) {
+         pthread_mutex_lock(&rt_model.lock);
+         steady_creates = rt_model.creates;
+         steady_closes = rt_model.closes;
+         steady_imports = rt_model.imports;
+         steady_create_ms = rt_model.create_us / 1000.0;
+         pthread_mutex_unlock(&rt_model.lock);
+      }
+   }
+   for (unsigned s = 0; s < 2; s++) {
+      struct inflight *cur = &slot[s];
+      if (!cur->cb)
+         continue;
+      CHECK(mmd_command_buffer_wait(cur->cb, 5000) == 0 && mmd_command_buffer_status(cur->cb) == 4, "churn drain %u", s);
+      mmd_command_buffer_release(cur->cb);
+      for (unsigned e = 0; e < ARRAY_SIZE(frame); e++)
+         if (cur->targets[e] && frame[e].target_of < 0)
+            mmd_texture_release(cur->targets[e]);
+      for (unsigned l = 0; l < 3; l++) {
+         mmd_texture_release(cur->ltex[l]);
+         mmd_buffer_release(cur->lbuf[l]);
+      }
+      mmd_texture_release(cur->drawable);
+      mmd_buffer_release(cur->sbuf);
+      mmd_buffer_release(cur->ubuf);
+   }
+   printf("mali-metal: replay phone churn (2-deep pipelined, steady frame): creates=%llu closes=%llu imports=%llu "
+          "(modeled create+import=%.2f ms/frame)\n",
+          (unsigned long long)steady_creates, (unsigned long long)steady_closes, (unsigned long long)steady_imports,
+          steady_create_ms);
+   CHECK(steady_creates == 0, "pipelined steady frame reuses cached pass+target+staging BOs (creates=%llu)",
+         (unsigned long long)steady_creates);
+
+   mmd_queue_release(q);
+   for (unsigned i = 0; i < 3; i++) {
+      free(swap_mem[i]);
+      free(layer_mem[i]);
+   }
+   gpu->ops = rt_model.real;
+   gpu->impl = rt_model.real_impl;
+   pthread_mutex_destroy(&rt_model.lock);
+}
+
 void
 mm_test_replay(void)
 {
@@ -569,6 +695,7 @@ mm_test_replay(void)
          (unsigned long long)(bc[1].creates - bc[0].creates), (unsigned long long)(bc[4].creates - bc[2].creates),
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
    test_replay_pacing(&ctx);
+   test_replay_phone_churn(&ctx);
    for (unsigned a = 0; a < 2; a++)
       for (unsigned k = 0; k < 4; k++)
          if (ctx.pp[a][k])
