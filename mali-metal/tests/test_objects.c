@@ -751,6 +751,111 @@ test_sync(void)
    mmd_device_release(dev);
 }
 
+/* P1: pure-GPU command buffers chain their passes and pipeline across command buffers on the queue without waiting for
+ * GPU completion in waitUntilScheduled: both cb0 (3 passes) and cb1 (2 passes) reach Scheduled while the GPU's wait hook
+ * is held, and complete in order once unblocked. */
+static struct {
+   const struct mm_gpu_ops *real;
+   void *real_impl;
+   pthread_mutex_t lock;
+   pthread_cond_t cond;
+   bool hold, in_wait;
+   uint64_t submits, waits;
+} chain_hold;
+
+static bool
+ch_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
+{
+   (void)impl;
+   pthread_mutex_lock(&chain_hold.lock);
+   chain_hold.submits++;
+   pthread_mutex_unlock(&chain_hold.lock);
+   return chain_hold.real->submit(chain_hold.real_impl, vtc_jc, frag_jc, seqno);
+}
+
+static int
+ch_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
+{
+   (void)impl;
+   pthread_mutex_lock(&chain_hold.lock);
+   chain_hold.in_wait = true;
+   chain_hold.waits++;
+   while (chain_hold.hold)
+      pthread_cond_wait(&chain_hold.cond, &chain_hold.lock);
+   pthread_mutex_unlock(&chain_hold.lock);
+   return chain_hold.real->wait(chain_hold.real_impl, seqno, timeout_ns);
+}
+
+static void
+test_chained_scheduling(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   NmbQueue *q = dev ? mmd_queue_new(dev) : NULL;
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = dev ? mmd_texture_new(dev, &td) : NULL;
+   CHECK(q && target, "chained scheduling objects: %s", mmd_last_error());
+   if (!q || !target)
+      return;
+
+   struct mm_gpu *gpu = mm_objects_gpu(dev);
+   struct mm_gpu_ops ops = *gpu->ops;
+   memset(&chain_hold, 0, sizeof(chain_hold));
+   pthread_mutex_init(&chain_hold.lock, NULL);
+   pthread_cond_init(&chain_hold.cond, NULL);
+   chain_hold.real = gpu->ops;
+   chain_hold.real_impl = gpu->impl;
+   chain_hold.hold = true;
+   ops.submit = ch_submit;
+   ops.wait = ch_wait;
+   gpu->ops = &ops;
+
+   nr_order = 0;
+   NmbCommandBuffer *cb0 = mmd_command_buffer_new(q);
+   NmbCommandBuffer *cb1 = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor rp = {.width = 32, .height = 32};
+   rp.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   for (unsigned p = 0; p < 3; p++)
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb0, &rp)), "cb0 pass %u", p);
+   for (unsigned p = 0; p < 2; p++)
+      CHECK(mmd_encoder_end(mmd_render_encoder_new(cb1, &rp)), "cb1 pass %u", p);
+   CHECK(mmd_command_buffer_on_scheduled(cb0, note, (void *)1) && mmd_command_buffer_on_completed(cb0, note, (void *)2) &&
+            mmd_command_buffer_on_scheduled(cb1, note, (void *)3) && mmd_command_buffer_on_completed(cb1, note, (void *)4),
+         "handlers");
+   CHECK(mmd_command_buffer_commit(cb0) && mmd_command_buffer_commit(cb1), "commits");
+   CHECK(mmd_command_buffer_wait_scheduled(cb0) && mmd_command_buffer_wait_scheduled(cb1),
+         "both reach Scheduled without blocking on GPU completion");
+
+   pthread_mutex_lock(&chain_hold.lock);
+   const uint64_t subs = chain_hold.submits;
+   pthread_mutex_unlock(&chain_hold.lock);
+   CHECK(subs == 5 && mmd_command_buffer_status(cb0) == 3 && mmd_command_buffer_status(cb1) == 3,
+         "all 5 passes queued ahead of completion while GPU held (%llu submits, status %llu, %llu)",
+         (unsigned long long)subs, (unsigned long long)mmd_command_buffer_status(cb0),
+         (unsigned long long)mmd_command_buffer_status(cb1));
+
+   pthread_mutex_lock(&chain_hold.lock);
+   chain_hold.hold = false;
+   pthread_cond_broadcast(&chain_hold.cond);
+   pthread_mutex_unlock(&chain_hold.lock);
+
+   CHECK(mmd_command_buffer_wait(cb0, 1000) == 0 && mmd_command_buffer_wait(cb1, 1000) == 0, "both complete");
+   mmd_command_buffer_release(cb0);
+   mmd_command_buffer_release(cb1);
+   CHECK(chain_hold.waits == 2, "one completion wait per CB (%llu)", (unsigned long long)chain_hold.waits);
+   pthread_mutex_lock(&order_lock);
+   CHECK(nr_order == 4 && order[0] == 1 && order[1] == 3 && order[2] == 2 && order[3] == 4,
+         "pipelined order: scheduled0, scheduled1, completed0, completed1: %d %d %d %d",
+         order[0], order[1], order[2], order[3]);
+   pthread_mutex_unlock(&order_lock);
+
+   gpu->ops = chain_hold.real;
+   pthread_mutex_destroy(&chain_hold.lock);
+   pthread_cond_destroy(&chain_hold.cond);
+   mmd_texture_release(target);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -762,4 +867,5 @@ mm_test_objects(void)
    test_llvm23_modules();
    test_specialized_functions();
    test_sync();
+   test_chained_scheduling();
 }
