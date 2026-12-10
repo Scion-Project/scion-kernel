@@ -9,6 +9,56 @@ M0 (below) is in this pull request. Nothing else on this page has been built or 
 
 M = measured (the page and log named), I = inferred, N = not known.
 
+## 0. Status: ON by default for backboardd (10 December 2026)
+
+The owner decided on 10 December to make the native driver the default ("it's not my main phone; enable it by default and fix
+issues"). A root built from main since then has it on for **backboardd** only, the one process run natively on a phone:
+
+| what | where | off switch |
+|---|---|---|
+| `libmali_metal.dylib` in `StarbiteMetal.bundle` | `tools/ios27/metal/mk-bundle27.sh` (built in by default); installed with the bundle by `steps.d/metal-ca/80-metal-ca.sh` | `NATIVE_METAL=0 mk-bundle27.sh` |
+| `/private/var/local/mtl2-native` = `backboardd` | `tools/ios27/fullroot/steps.d/82-mtl2-native.sh` | `MTL2_NATIVE=0` at build; on a phone `rm /private/var/local/mtl2-native` and respring or reboot |
+| `/private/var/local/mtl2-native-refused/` (0777, 501:501), an earlier driver's markers removed | step 82 | |
+| the native shader cache in `/private/var/local/m2v-cache/u501/mali-metal/` (501:501, dir 0755, files 0644) | step 82, from `WARM_MALI_METAL` (default `tools/ios27/fullroot/warm-mali-metal/`, git-ignored), only when its `MANIFEST` names the sha256 of the root's `QuartzCore.framework/default.metallib`; otherwise none, said loudly | `WARM_MALI_METAL=none` |
+
+To run more processes natively: `MTL2_NATIVE_PROCESSES="backboardd SpringBoard"` at build time, or edit the file on the phone
+(syntax of `mtl2-clients`: names, `*`, `-name`; read once per process, at its device open). Step 82 writes nothing when the
+root uses the OpenGL ES compositor (`ENABLE_METAL_CA=0`) or the bundle has no `libmali_metal.dylib` (it says so loudly).
+`check-root.sh` checks the dylib and the marker directory whenever `mtl2-native` names a process.
+
+The safety net is unchanged (§7, "Fallback"): the launch guard's marker is armed before mali-metal loads, and a refusal, a
+GPU-failed command buffer, a crash, a hang the watchdog ends or **a reboot** leaves it, so the next launch of that process is
+metal2vulkan's. backboardd never exits cleanly, so as things are a root is native until backboardd's first end (a respring,
+a fault, a reboot), then on the bridge until `/private/var/local/mtl2-native-refused/backboardd` is deleted. Whether a boot
+should clear a marker that only says "armed" (an unclean end, not a refusal) is an open decision; nothing does today.
+
+**The native shader cache.** It is compiled from Apple's shader library, so it is never in git. Make it on the Mac mini (the
+phone's dylib is built with its clang, §8) from a phone's pipeline journal (`SWEET_MTL2_LOG_PIPELINES=1` in `mtl2-env`) and
+the root's own library:
+
+    make -C mali-metal pipelines        # builds out/host/bin/mm-pipelines
+    tools/ios27/metal2/mk-mali-metal-cache.sh mali-metal/out/host/bin/mm-pipelines \
+        <root>/System/Library/Frameworks/QuartzCore.framework/default.metallib pipelines.log \
+        tools/ios27/fullroot/warm-mali-metal [StarbiteMetal.bundle/libmali_metal.dylib]
+
+It writes the `*.bin` entries (`MM_PIPELINES_CACHE`, §8) and `MANIFEST` (`quartzcore <sha256>`, `entries <n>`, `mali_metal
+<sha256>`). Entries are keyed by content alone, so a cache made with another build of the driver is still safe: what that
+build would compile differently is a miss, compiled on the phone.
+
+**Known issues** (the list to burn down; these were the exit criteria before the owner's decision):
+
+1. **A rare GPU fault** (faults A-D, both phones): cause not found yet. #551 (a DSB on the encoding thread at a pass's end and at
+   commit; `MM_NO_PASS_DSB=1` turns it off; and `mmtest stress`, which reproduces it) and xnu #86 (flush retry and replay,
+   FLUSH_MEM on unmap, no free after a timed-out wait, counters) are merged as hardening and diagnostics: on phone 1 (10 Dec) the
+   stress test still faults at the same rate with and without them. Done when `mmtest stress` and N hours of soak on a phone
+   show no fault, no "pass memory changed" and no hang.
+2. **Memory growth**: backboardd on mali-metal reached 324-379 MB RSS on phone 2 (10 Dec, after Photos), against about 250 MB
+   or less on metal2vulkan. Done when backboardd stays at or under the bridge's figure through the four gestures and an app
+   session.
+3. **Slow app close**: flicks and Settings are at least the bridge's frame rate; open/close is not yet (the close-path work,
+   P7 #552 and GPU conversions). Done when all four gestures are at least the bridge's.
+4. **A day of normal use** with the marker never written.
+
 ## 1. What exists already, and what that decides
 
 | Piece | Where | What it gives this driver |
@@ -212,9 +262,9 @@ What it does change:
     from a handler, and the watchdog (fires on a stuck queue, quiet over slow work that progresses, stays with
     `MTL2_NATIVE_FAILED_EXIT=0`). `make tsan` runs the whole test program under ThreadSanitizer (a step of
     `tools/mali-metal-test.sh`).
-- **The switch**, off by default:
+- **The switch** (on for backboardd in the root build since 10 December, §0):
   - `/var/local/mtl2-native` lists the processes that get the native back end. It uses the syntax of `mtl2-clients` (names, `*`, `-name`).
-    No file means no process.
+    No file means no process. The root build writes `backboardd` (`steps.d/82-mtl2-native.sh`; `MTL2_NATIVE=0` writes none).
   - The frontend's `nmd_device_open` (`NativeMetalDispatch.c`, generated by `tools/ios27/metal/gen-native-dispatch.py` from
     `NativeMetalObjects.h`, so the two cannot drift) reads it once, at device open. It fills the frontend's dispatch table with
     `libmali_metal.dylib`'s `mmd_*` (dlopened beside the plug-in, `RTLD_LOCAL`, looked up by name in its `mmd_abi[]`) or with the
@@ -279,8 +329,8 @@ What it does change:
 - **The shader cache**: `<cache>/mali-metal/<blake3>.bin`. The key covers the bitcode, the entry, the stage, the GPU, the struct
   sizes and (for a fragment function) the vertex function's layout. Each file is written to a temporary name and renamed into
   place, and checked against its own blake3 sum on every load: a damaged entry is a miss and is rewritten.
-- **The switch and the refusal path** (§7), off by default. `NATIVE_METAL=1 mk-bundle27.sh` puts `libmali_metal.dylib` in the
-  bundle. It exports only `mmd_abi`, `mmd_abi_count` and `mm_set_refusal_hook`.
+- **The switch and the refusal path** (§7), on for backboardd since 10 December (§0). `mk-bundle27.sh` puts `libmali_metal.dylib`
+  in the bundle (`NATIVE_METAL=0` leaves it out). It exports only `mmd_abi`, `mmd_abi_count` and `mm_set_refusal_hook`.
 - **M2, first slice:**
   - Constant buffers: each stage's uniform buffer table, by Metal buffer index. `setBytes` and buffers at an offset that is not a
     multiple of 16 are copied into the pass.

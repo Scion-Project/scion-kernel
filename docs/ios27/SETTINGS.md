@@ -125,3 +125,27 @@ LBA + 1) when it finds the root partition and calls `sweet_media_publish()` (`io
 IOService named `disk0` under the platform expert with `BSD Name` = `disk0`, `Size`, `Whole`, `Writable`, `Removable`. It is not an IOMedia
 (DiskArbitration and IOStorage matching do not see it). A 64 GB S9 should show **64 GB**. The boot log has
 `SWEET MEDIA: disk0 registered, Size <bytes>`. No root step is needed. Built, not yet run on a phone.
+
+## iPhone Storage spins forever (10 December)
+
+Settings > General > iPhone Storage never fills in on phone 1 (9 and 10 Dec 2026, root built before 18 Nov): Preferences at 95-97%
+CPU and launchd at about 55% for as long as the page is open, and storagedatad, storagekitd and spaceattributiond never started
+(no `exec` line for any of them in the console logs of 10 Dec).
+
+Proved, from the owner root's own `launchd.log` (28-30 Nov): launchd refuses **com.apple.spaceattributiond** at every boot,
+`Failed to bootstrap path: path = /System/Library/LaunchDaemons/com.apple.spaceattributiond.plist, error = 138: Service cannot be
+loaded on this hardware`, and its clients then get `failed lookup: name = com.apple.spaceattributiond ... error = 3` (mobileassetd,
+milod, fileproviderd). The job carries `_LimitLoadToDeviceTree` = `filesystems:e-apfs`; the S9's ADT has no `/filesystems` node with
+`e-apfs` (none in phone 1's boot image of 10 Dec either). storagedatad, storagekitd and com.apple.cache_delete are enabled, demand-launched
+jobs on that root, and no root list (`fullroot/lists/`) disables any of them.
+
+Hypothesis, not yet shown on a phone: the missing spaceattributiond is what iPhone Storage waits on. The pattern is the one Settings > Wi-Fi
+had while wifid was refused the same way (WIFI.md: Preferences and launchd at 95% and 58%). Note that Preferences runs near 100% with launchd
+at 25-50% in the first ten seconds after every Settings launch of 10 Dec, whatever page was opened; that part is not explained here
+(`sbprof=Preferences` samples it).
+
+The change: `fullroot/steps.d/47-storage.sh` (default on, `ENABLE_STORAGE_JOBS=0` off, `undo` puts the key back) takes the
+`filesystems:e-apfs` limit off the job, as `wifi/62-wifid-loadable.sh` does for wifid; the job is otherwise Apple's. The device tree is not
+changed (the root is HFS+, so claiming APFS would be false). `check-root.sh` fails a root where storagedatad, storagekitd,
+spaceattributiond or com.apple.cache_delete is not an enabled job, or where spaceattributiond still has a device-tree limit. Tested on a
+synthetic root (`fullroot/storage-step-test.sh`, in CI); NOT RUN ON A PHONE.

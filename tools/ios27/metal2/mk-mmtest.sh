@@ -8,7 +8,7 @@
 #   SYNTAX_ONLY=1 ... : compile every file with -fsyntax-only and stop (no Mesa build needed beyond its source and the
 #                       generated headers of build-vk26; the check the Mac mini can run in a few MB)
 #   TARGETS="mmtest dylib" ...: also (or with TARGETS=dylib only) $W/stage/libmali_metal.dylib, the driver as the bundle's
-#                       frontend opens it when /var/local/mtl2-native lists a process (mk-bundle27.sh with NATIVE_METAL=1):
+#                       frontend opens it when /var/local/mtl2-native lists a process (mk-bundle27.sh builds it in unless NATIVE_METAL=0):
 #                       exports mmd_abi, mmd_abi_count and mm_set_refusal_hook only (tools/ios27/metal/gen-native-dispatch.py)
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
