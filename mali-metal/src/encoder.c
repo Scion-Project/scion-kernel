@@ -254,11 +254,132 @@ mm_pool_init_locked(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool 
    pool->locked = true;
 }
 
+/* ---- the device's cache of pass buffers (N11) ------------------------------------------------------------------- */
+
+#define MM_BO_CACHE_LIMIT (32ull << 20) /* bytes kept: a frame's passes on the phone use well under 4 MiB */
+
+static void
+mm_bo_cache_init(struct mm_bo_cache *c, struct mm_gpu *gpu)
+{
+   memset(c, 0, sizeof(*c));
+   pthread_mutex_init(&c->lock, NULL);
+   c->gpu = gpu;
+   c->limit = MM_BO_CACHE_LIMIT;
+}
+
+static void
+mm_bo_cache_finish(struct mm_bo_cache *c)
+{
+   for (unsigned i = 0; i < c->n; i++)
+      c->gpu->ops->bo_free(c->gpu->impl, &c->bos[i]);
+   free(c->bos);
+   c->bos = NULL;
+   c->n = c->cap = 0;
+   c->bytes = 0;
+   pthread_mutex_destroy(&c->lock);
+}
+
+/* A cached buffer of at least `size` bytes and at most twice that (the smallest such), or false. */
+static bool
+mm_bo_cache_take(struct mm_bo_cache *c, uint64_t size, bool exec, struct mm_bo *out)
+{
+   pthread_mutex_lock(&c->lock);
+   int best = -1;
+   for (unsigned i = 0; i < c->n; i++) {
+      const struct mm_bo *b = &c->bos[i];
+      if (b->size >= size && b->size <= 2 * size && b->exec == exec && (best < 0 || b->size < c->bos[best].size))
+         best = i;
+   }
+   if (best >= 0) {
+      *out = c->bos[best];
+      c->bytes -= out->size;
+      memmove(&c->bos[best], &c->bos[best + 1], (c->n - best - 1) * sizeof(*c->bos));
+      c->n--;
+      c->reuses++;
+   }
+   pthread_mutex_unlock(&c->lock);
+   return best >= 0;
+}
+
+/* Keeps BO for a later pass; past the limit, the oldest go back to the kernel. */
+static void
+mm_bo_cache_put(struct mm_bo_cache *c, struct mm_bo *bo)
+{
+   pthread_mutex_lock(&c->lock);
+   bool kept = false;
+   if (bo->size <= c->limit) {
+      if (c->n == c->cap) {
+         const unsigned cap = c->cap ? 2 * c->cap : 32;
+         struct mm_bo *bos = realloc(c->bos, cap * sizeof(*bos));
+         if (bos) {
+            c->bos = bos;
+            c->cap = cap;
+         }
+      }
+      if (c->n < c->cap) {
+         c->bos[c->n++] = *bo;
+         c->bytes += bo->size;
+         kept = true;
+      }
+   }
+   unsigned drop = 0;
+   while (drop < c->n && c->bytes > c->limit)
+      c->bytes -= c->bos[drop++].size;
+   struct mm_bo trimmed[64];
+   unsigned nt = 0;
+   for (unsigned i = 0; i < drop; i++) {
+      if (nt == ARRAY_SIZE(trimmed)) {
+         c->gpu->ops->bo_free(c->gpu->impl, &c->bos[i]); /* rare: freed under the lock */
+         continue;
+      }
+      trimmed[nt++] = c->bos[i];
+   }
+   memmove(c->bos, c->bos + drop, (c->n - drop) * sizeof(*c->bos));
+   c->n -= drop;
+   c->trims += drop;
+   pthread_mutex_unlock(&c->lock);
+   for (unsigned i = 0; i < nt; i++)
+      c->gpu->ops->bo_free(c->gpu->impl, &trimmed[i]);
+   if (!kept)
+      c->gpu->ops->bo_free(c->gpu->impl, bo);
+}
+
+void
+mm_device_bo_cache_stats(struct mm_device *dev, struct mm_bo_cache_stats *out)
+{
+   struct mm_bo_cache *c = &dev->bo_cache;
+   pthread_mutex_lock(&c->lock);
+   *out = (struct mm_bo_cache_stats){c->creates, c->reuses, c->trims, c->bytes, c->n};
+   pthread_mutex_unlock(&c->lock);
+}
+
+void
+mm_device_bo_cache_limit(struct mm_device *dev, uint64_t limit)
+{
+   struct mm_bo_cache *c = &dev->bo_cache;
+   pthread_mutex_lock(&c->lock);
+   c->limit = limit;
+   /* what is over the new limit goes back now */
+   while (c->n && c->bytes > c->limit) {
+      struct mm_bo b = c->bos[0];
+      memmove(c->bos, c->bos + 1, (c->n - 1) * sizeof(*c->bos));
+      c->n--;
+      c->bytes -= b.size;
+      c->trims++;
+      c->gpu->ops->bo_free(c->gpu->impl, &b);
+   }
+   pthread_mutex_unlock(&c->lock);
+}
+
 void
 mm_pool_finish(struct mm_pool *pool)
 {
-   for (unsigned i = 0; i < pool->nr_bos; i++)
-      pool->gpu->ops->bo_free(pool->gpu->impl, &pool->bos[i]);
+   for (unsigned i = 0; i < pool->nr_bos; i++) {
+      if (pool->cache && pool->recycle)
+         mm_bo_cache_put(pool->cache, &pool->bos[i]);
+      else
+         pool->gpu->ops->bo_free(pool->gpu->impl, &pool->bos[i]);
+   }
    free(pool->bos);
    pool->bos = NULL;
    pool->nr_bos = pool->cap_bos = 0;
@@ -297,8 +418,18 @@ mm_pool_alloc_unlocked(struct mm_pool *pool, size_t sz, unsigned alignment)
    }
    uint64_t size = MAX2(pool->base.slab_size, ALIGN_POT(sz + alignment, 4096));
    struct mm_bo *bo = &pool->bos[pool->nr_bos];
-   if (!pool->gpu->ops->bo_new(pool->gpu->impl, size, pool->exec, pool->name, bo))
-      return none;
+   if (pool->cache && mm_bo_cache_take(pool->cache, size, pool->exec, bo)) {
+      /* a finished pass's buffer: no kernel call; zeroed, as a new one is (some records are packed in part) */
+      memset(bo->cpu, 0, bo->size);
+   } else {
+      if (!pool->gpu->ops->bo_new(pool->gpu->impl, size, pool->exec, pool->name, bo))
+         return none;
+      if (pool->cache) {
+         pthread_mutex_lock(&pool->cache->lock);
+         pool->cache->creates++;
+         pthread_mutex_unlock(&pool->cache->lock);
+      }
+   }
    pool->nr_bos++;
    /* GPU buffers are at least 64 KB aligned: the alignment holds at offset 0. */
    pool->used = sz;
@@ -483,6 +614,7 @@ mm_device_new(struct mm_gpu *gpu)
    dev->tiler_max_levels = (gpu->tiler_features >> 8) & 0xf;
    mm_pool_init_locked(&dev->state, gpu, 64 * 1024, false, "mm-state");
    mm_pool_init_locked(&dev->code, gpu, 64 * 1024, true, "mm-code");
+   mm_bo_cache_init(&dev->bo_cache, gpu);
    pthread_mutex_init(&dev->tables_lock, NULL);
    pthread_mutex_init(&dev->code_lock, NULL);
    dev->locks = true;
@@ -517,6 +649,8 @@ mm_device_destroy(struct mm_device *dev)
       return;
    mm_pool_finish(&dev->state);
    mm_pool_finish(&dev->code);
+   if (dev->locks)
+      mm_bo_cache_finish(&dev->bo_cache);
    _mesa_hash_table_u64_destroy(dev->codes);
    for (unsigned i = 0; i < dev->frame_shader_count; i++)
       free(dev->frame_shaders[i]);
@@ -1576,6 +1710,7 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    }
    pass->dev = dev;
    mm_pool_init(&pass->pool, dev->gpu, 64 * 1024, false, "mm-pass");
+   pass->pool.cache = &dev->bo_cache;
 
    /* The layout, as panvk's CmdBeginRendering: the colour targets, no depth, a tile buffer budget from the model (the
     * targets' bytes a pixel choose the tile size: 16 bytes of BGRA8 + RGBA16F + R32F give 16x16 tiles). */
@@ -2395,6 +2530,7 @@ mm_compute_begin(struct mm_device *dev)
    pass->dev = dev;
    pass->compute = true;
    mm_pool_init(&pass->pool, dev->gpu, 64 * 1024, false, "mm-compute");
+   pass->pool.cache = &dev->bo_cache;
    return pass;
 }
 
@@ -2663,8 +2799,16 @@ mm_pass_dispatch_report(const struct mm_pass *pass, unsigned dispatch, struct mm
 void
 mm_pass_destroy(struct mm_pass *pass)
 {
+   mm_pass_destroy_done(pass, false);
+}
+
+/* GPU_DONE: the pass's jobs completed cleanly (or never ran), so its buffers may serve the next passes. */
+void
+mm_pass_destroy_done(struct mm_pass *pass, bool gpu_done)
+{
    if (!pass)
       return;
+   pass->pool.recycle = gpu_done;
    mm_pool_finish(&pass->pool);
    free(pass->notes);
    free(pass->uses);

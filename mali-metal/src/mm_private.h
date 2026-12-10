@@ -22,9 +22,24 @@
 
 /* A bump allocator over GPU buffers, the pool Mesa's pan_pool_alloc_* draw from. Device-lifetime objects (packed
  * pipeline state, texture descriptors, shader code) and per-pass transient descriptors each have one. */
+/* N11: the buffers of finished passes, kept for the next ones, so a steady frame makes no kernel buffer (N10.2 on the
+ * phone: 1807 creates of 366 us each per 10 s, every pass creating and closing its 64 KiB descriptor buffers). A
+ * buffer comes back only from a command buffer that completed cleanly (a faulted or timed-out job may still write
+ * it); the cache keeps at most `limit` bytes, the oldest given back to the kernel first. */
+struct mm_bo_cache {
+   pthread_mutex_t lock;
+   struct mm_gpu *gpu;
+   struct mm_bo *bos; /* oldest first */
+   unsigned n, cap;
+   uint64_t bytes, limit;
+   uint64_t creates, reuses, trims; /* kernel buffers made for passes, taken from the cache, given back over the limit */
+};
+
 struct mm_pool {
    struct pan_pool base;
    struct mm_gpu *gpu;
+   struct mm_bo_cache *cache; /* a pass's pool: its buffers come from and go back to the device's cache */
+   bool recycle;              /* set when the GPU is known done with the pool's buffers */
    bool exec;
    const char *name;
    struct mm_bo *bos; /* grown as needed: a long-lived process makes pipelines and textures for as long as it runs */
@@ -66,6 +81,7 @@ struct mm_device {
    struct mm_bo sample_positions;
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
+   struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */
    char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
    unsigned cache_hits, cache_stores, air_compiles;
    /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,

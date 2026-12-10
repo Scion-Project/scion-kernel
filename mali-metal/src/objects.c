@@ -329,6 +329,18 @@ mm_objects_shader_stats(NmbDevice *d, unsigned *compiled, unsigned *hits, unsign
 }
 
 void
+mm_objects_bo_cache_stats(NmbDevice *d, struct mm_bo_cache_stats *out)
+{
+   mm_device_bo_cache_stats(d->dev, out);
+}
+
+void
+mm_objects_bo_cache_limit(NmbDevice *d, uint64_t bytes)
+{
+   mm_device_bo_cache_limit(d->dev, bytes);
+}
+
+void
 mm_objects_encoder_stats(struct NmbEncoder *e, struct mm_pass_stats *out)
 {
    memset(out, 0, sizeof(*out));
@@ -1759,8 +1771,11 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
       pthread_join(cb->thread, NULL);
    if (cb->open)
       mmd_encoder_discard(cb->open);
+   /* a command buffer that completed (status 4: every job done, none faulted or timed out) or was never committed gives
+    * its passes' buffers to the device's cache; one that errored gives them back to the kernel */
+   const bool gpu_done = cb->status == 4 || cb->status < 2;
    for (unsigned i = 0; i < cb->nr_passes; i++)
-      mm_pass_destroy(cb->passes[i].pass);
+      mm_pass_destroy_done(cb->passes[i].pass, gpu_done);
    free(cb->passes);
    free(cb->blits);
    pthread_mutex_destroy(&cb->lock);

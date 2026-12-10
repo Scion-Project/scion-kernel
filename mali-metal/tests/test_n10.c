@@ -395,6 +395,76 @@ test_refusal_no_spin(void)
    mmd_device_release(dev);
 }
 
+/* N11: a steady stream of frames makes no kernel buffer for its passes. Each pass's descriptor buffers come from the
+ * device's cache, filled by the command buffers before it as they complete (N10.2 on the phone: every pass created and
+ * closed its own, 1807 creates of 366 us per 10 s). Twins: with the cache's limit at 0 every frame creates again; a pass
+ * whose GPU work is not known done (a discarded encoder; a command buffer that faulted) gives nothing to the cache. */
+static void
+test_bo_cache(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *tl = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = tl ? mmd_function_new(tl, "mm_tri_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tint_fs") : NULL;
+   NmbRenderPipeline *rp = point_pipeline(dev, vs, fs);
+   CHECK(rp, "the pipeline: %s", mmd_last_error());
+   struct mm_bo_cache_stats s[6];
+   mm_objects_bo_cache_stats(dev, &s[0]);
+   for (unsigned fr = 0; rp && fr < 5; fr++) {
+      point_draw(dev, f, rp, MM_PRIM_TRIANGLE_STRIP);
+      mm_objects_bo_cache_stats(dev, &s[fr + 1]);
+   }
+   CHECK(rp && s[1].creates > s[0].creates && s[5].creates == s[1].creates && s[5].reuses >= s[1].reuses + 4 &&
+            s[5].count > 0,
+         "frame 1 creates its pass buffers (%llu), frames 2-5 none (%llu), reusing (%llu); %u kept",
+         (unsigned long long)(s[1].creates - s[0].creates), (unsigned long long)(s[5].creates - s[1].creates),
+         (unsigned long long)(s[5].reuses - s[1].reuses), s[5].count);
+
+   /* twin: a discarded encoder's pass gives its buffers back to the kernel, not to the cache */
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, pass) : NULL;
+   struct mm_bo_cache_stats d0, d1;
+   mm_objects_bo_cache_stats(dev, &d0);
+   if (e)
+      mmd_encoder_discard(e);
+   mm_objects_bo_cache_stats(dev, &d1);
+   CHECK(e && d1.count <= d0.count, "a discarded pass gives the cache nothing (%u, then %u)", d0.count, d1.count);
+   if (cb)
+      mmd_command_buffer_release(cb);
+
+   /* twin: the cache's limit at 0 keeps nothing, and every frame creates its buffers again */
+   mm_objects_bo_cache_limit(dev, 0);
+   struct mm_bo_cache_stats z[3];
+   mm_objects_bo_cache_stats(dev, &z[0]);
+   for (unsigned fr = 0; rp && fr < 2; fr++) {
+      point_draw(dev, f, rp, MM_PRIM_TRIANGLE_STRIP);
+      mm_objects_bo_cache_stats(dev, &z[fr + 1]);
+   }
+   CHECK(z[0].count == 0 && z[1].creates > z[0].creates && z[2].creates > z[1].creates && z[2].count == 0,
+         "limit 0: nothing kept (%u), each frame creates (%llu, %llu)", z[0].count,
+         (unsigned long long)(z[1].creates - z[0].creates), (unsigned long long)(z[2].creates - z[1].creates));
+
+   free(pass);
+   mmd_queue_release(q);
+   mmd_texture_release(target);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(tl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
 static void
 test_many_uses(void)
 {
@@ -485,4 +555,5 @@ mm_test_n10(void)
    test_many_uses();
    test_points();
    test_refusal_no_spin();
+   test_bo_cache();
 }

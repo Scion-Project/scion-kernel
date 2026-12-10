@@ -378,6 +378,18 @@ bool mm_pass_draw(struct mm_pass *, const struct mm_draw *);
  * descriptors stay alive (and readable for the tests) until mm_pass_destroy. */
 bool mm_pass_end(struct mm_pass *, uint64_t *vtc_jc, uint64_t *frag_jc);
 void mm_pass_destroy(struct mm_pass *);
+/* As mm_pass_destroy; GPU_DONE (its jobs completed cleanly, or never ran): its buffers go to the device's cache for the
+ * next passes instead of back to the kernel (N11). */
+void mm_pass_destroy_done(struct mm_pass *, bool gpu_done);
+struct mm_bo_cache_stats {
+   uint64_t creates; /* kernel buffers made for passes */
+   uint64_t reuses;  /* buffers a pass took from the cache instead */
+   uint64_t trims;   /* buffers given back to the kernel over the limit */
+   uint64_t bytes;   /* in the cache now */
+   unsigned count;
+};
+void mm_device_bo_cache_stats(struct mm_device *, struct mm_bo_cache_stats *);
+void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep nothing (default 32 MiB) */
 /* What the pass encoded, for the tests and the pass log. */
 struct mm_pass_stats {
    uint32_t draws, jobs, descriptor_bytes, tile_size, tiler_hierarchy_mask;
@@ -476,6 +488,8 @@ void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* The device's AIR shaders: compiled here, loaded from the disk cache, written to it (mmtest, the tests). */
 void mm_objects_shader_stats(struct NmbDevice *, unsigned *compiled, unsigned *hits, unsigned *stores);
+void mm_objects_bo_cache_stats(struct NmbDevice *, struct mm_bo_cache_stats *);
+void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
  * written with nir_builder); any other bytes are a metallib or bare AIR (src/air.c). */
 #define MM_BUILTIN_LIBRARY "mali-metal:builtin"
