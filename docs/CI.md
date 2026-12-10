@@ -49,7 +49,9 @@ The description reads like `66 passed, 0 known, 0 failed, 5 skipped (linux-only)
 ### How a pull request is judged (baseline)
 
 A PR fails only for a step that fails on the PR **and passes on its baseline**. The baseline is the same runner's run
-of the PR's merge-base with main when there is one, else that runner's latest main run. The run page names the
+of the PR's merge-base with main when there is one; else its nearest tested ancestor on main; else the earliest
+tested main commit after the merge-base (main as it was soonest after the PR branched); else that runner's latest
+main run. A PR is never blamed for what main fixed after it branched: rebase to pick the fix up. The run page names the
 baseline run and lists the regressions and the pre-existing failures separately. A step that is new in the PR counts
 as the PR's own.
 
