@@ -60,7 +60,7 @@ struct mm_drm_gpu {
    struct mm_gpu gpu;
    int fd;
    struct mm_drm_bo *bos; /* every live buffer (each submission lists them): grown as needed, no limit but memory's */
-   unsigned nr_bos, cap_bos;
+   unsigned nr_bos, cap_bos, nr_host_bos;
    uint32_t *handles;
    unsigned cap_handles;
    uint32_t vtc_sync;
@@ -105,6 +105,8 @@ drm_clean(struct mm_drm_gpu *g, const struct mm_drm_bo *bo, const char *when, ui
 static void
 drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_range *ranges, unsigned n)
 {
+   if (!g->nr_host_bos)
+      return;
    uint64_t bytes = 0;
    const uint64_t t0 = now_us();
    for (unsigned i = 0; i < g->nr_bos; i++) {
@@ -263,15 +265,15 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    }
    const uintptr_t hi = (end + MM_DRM_IMPORT_PAGE_MASK) & ~(uintptr_t)MM_DRM_IMPORT_PAGE_MASK;
    const uint64_t skip = (uintptr_t)cpu - lo;
-   const uint64_t tag = mm_mapping_tag((const void *)lo, hi - lo);
+   const uint64_t tag = mm_mapping_tag(cpu, size);
 
-   /* Cache hit across live imports of the same 16 KiB window whose backing VM mapping has not changed. */
+   /* Cache hit across live imports covering [cpu, cpu + size) whose backing VM mapping has not changed. */
    pthread_mutex_lock(&g->lock);
    for (unsigned i = 0; i < g->nr_bos; i++) {
       struct mm_drm_bo *b = &g->bos[i];
-      if (!b->host || b->stale || b->lo > lo || b->hi < hi)
+      if (!b->host || b->stale || (uintptr_t)cpu < (uintptr_t)b->cpu || end > (uintptr_t)b->cpu + b->size)
          continue;
-      const uint64_t cur_tag = (b->lo == lo && b->hi == hi) ? tag : mm_mapping_tag((const void *)b->lo, b->hi - b->lo);
+      const uint64_t cur_tag = (b->cpu == cpu && b->size == size) ? tag : mm_mapping_tag(b->cpu, b->size);
       if (cur_tag != 0 && b->map_tag == cur_tag) {
          b->refs++;
          g->stats.import_hits++;
@@ -304,6 +306,8 @@ drm_bo_import(void *impl, void *cpu, uint64_t size, const char *name, struct mm_
    pthread_mutex_lock(&g->lock);
    g->stats.imports++;
    const bool tracked = drm_track(g, &bo);
+   if (tracked)
+      g->nr_host_bos++;
    pthread_mutex_unlock(&g->lock);
    if (!tracked) {
       pthread_mutex_lock(&g->lock);
@@ -328,6 +332,8 @@ drm_bo_free(void *impl, struct mm_bo *bo)
          continue;
       if (--b->refs == 0) {
          struct mm_drm_bo gone = *b;
+         if (gone.host && g->nr_host_bos)
+            g->nr_host_bos--;
          g->bos[i] = g->bos[--g->nr_bos];
          drm_close(g, &gone);
       }

@@ -62,6 +62,8 @@ struct NmbDevice {
    double perf_t0;
    uint64_t perf_frames;
    struct mm_drm_stats perf_last;
+   pthread_mutex_t imports_lock;
+   NmbBuffer *imports_head;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
 };
@@ -84,6 +86,8 @@ struct NmbBuffer {
    uint64_t length;
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
+   bool is_iosurface, cpu_exposed, cpu_dirty;
+   NmbBuffer *imp_prev, *imp_next;
 };
 
 struct NmbTexture {
@@ -335,6 +339,7 @@ mmd_device_open(const char *loader, const char *cache)
    mm_device_set_cache(d->dev, cache);
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
+   pthread_mutex_init(&d->imports_lock, NULL);
    /* imported memory synced per pass, the ranges it names (mo_sync), not every imported buffer at every submit */
    d->gpu->sync_by_caller = d->gpu->ops->sync != NULL;
    return d;
@@ -444,6 +449,7 @@ mmd_device_release(NmbDevice *d)
    mm_device_destroy(d->dev);
    mo_gpu_close(d);
    pthread_mutex_destroy(&d->stats_lock);
+   pthread_mutex_destroy(&d->imports_lock);
    free(d);
 }
 
@@ -949,6 +955,13 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
    }
    b->device = d;
    b->length = length;
+   b->cpu_dirty = true;
+   pthread_mutex_lock(&d->imports_lock);
+   b->imp_next = d->imports_head;
+   if (d->imports_head)
+      d->imports_head->imp_prev = b;
+   d->imports_head = b;
+   pthread_mutex_unlock(&d->imports_lock);
    return b;
 }
 
@@ -957,6 +970,18 @@ mmd_buffer_release(NmbBuffer *b)
 {
    if (!b)
       return;
+   NmbDevice *d = b->device;
+   if (b->bo.imported && d) {
+      pthread_mutex_lock(&d->imports_lock);
+      if (b->imp_prev)
+         b->imp_prev->imp_next = b->imp_next;
+      else if (d->imports_head == b)
+         d->imports_head = b->imp_next;
+      if (b->imp_next)
+         b->imp_next->imp_prev = b->imp_prev;
+      b->imp_prev = b->imp_next = NULL;
+      pthread_mutex_unlock(&d->imports_lock);
+   }
    mo_heap_drop(&b->heap);
    b->device->gpu->ops->bo_free(b->device->gpu->impl, &b->bo);
    free(b);
@@ -965,6 +990,13 @@ mmd_buffer_release(NmbBuffer *b)
 void *
 mmd_buffer_contents(const NmbBuffer *b)
 {
+   NmbBuffer *m = (NmbBuffer *)b;
+   if (m->bo.imported) {
+      pthread_mutex_lock(&m->device->imports_lock);
+      m->cpu_exposed = true;
+      m->cpu_dirty = true;
+      pthread_mutex_unlock(&m->device->imports_lock);
+   }
    return b->bo.cpu;
 }
 
@@ -1483,7 +1515,6 @@ NmbTexture *
 mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_t offset,
                           uint64_t bytes_per_row, bool iosurface)
 {
-   (void)iosurface;
    if (desc && mo_xr_bytes_per_pixel(desc->format))
       return mo_texture_new_xr(b, desc, offset, bytes_per_row);
    if (desc && (desc->format == 550 || desc->format == 551)) {
@@ -1498,6 +1529,14 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
                  (unsigned long long)desc->width, (unsigned long long)desc->height, (unsigned long long)offset,
                  (unsigned long long)bytes_per_row, (unsigned long long)b->length);
       return NULL;
+   }
+   if (b->bo.imported) {
+      pthread_mutex_lock(&b->device->imports_lock);
+      if (iosurface)
+         b->is_iosurface = true;
+      else
+         b->cpu_exposed = true;
+      pthread_mutex_unlock(&b->device->imports_lock);
    }
    return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL);
 }
@@ -1696,6 +1735,12 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
       for (uint64_t r = 0; r < rows; r++)
          memcpy(dst + (region[2] + z) * zs + (region[1] / bh + r) * pitch + region[0] / bw * bb,
                 (const uint8_t *)bytes + z * bytes_per_image + r * bytes_per_row, row);
+   const NmbTexture *root = t->of ? t->of : t;
+   if (root->on && root->on->bo.imported) {
+      pthread_mutex_lock(&root->device->imports_lock);
+      root->on->cpu_dirty = true;
+      pthread_mutex_unlock(&root->device->imports_lock);
+   }
    return true;
 }
 
@@ -1708,6 +1753,11 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
    if (!mo_texture_region("texture_get_bytes", t, region, level, slice, bytes_per_row, bytes_per_image, length,
                           &offset, &pitch, &zs))
       return false;
+   const NmbTexture *root = t->of ? t->of : t;
+   if (root->on && root->on->bo.imported && t->device->gpu->sync_by_caller && t->device->gpu->ops->sync) {
+      const struct mm_range r = {.gpu = root->on->bo.gpu, .size = root->on->bo.size, .written = true};
+      t->device->gpu->ops->sync(t->device->gpu->impl, &r, 1);
+   }
    const uint8_t *src = mo_texture_cpu(t);
    if (!src) {
       MMD_REFUSE("mali-metal: getBytes: on a memoryless texture");
@@ -2292,33 +2342,134 @@ mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *cont
  * submit every range it uses is cleaned (what the processors wrote reaches memory) and invalidated; after the wait the
  * ranges it wrote are invalidated (the processors read what the GPU wrote, not lines they held). DC CIVAC from EL0 runs
  * at about 10 GB/s on iOS 27 (N1e: 128 KiB in 13 us), so a full-screen target costs about half a millisecond a side. */
-static void
-mo_sync(struct mm_gpu *gpu, const struct mm_pass *pass, bool after)
+static int
+mo_cmp_range(const void *a, const void *b)
 {
-   if (!gpu->sync_by_caller || !gpu->ops->sync)
+   const struct mm_range *ra = a, *rb = b;
+   return ra->gpu < rb->gpu ? -1 : ra->gpu > rb->gpu ? 1 : 0;
+}
+
+/* Maintains imported memory once for a whole contiguous GPU segment `[first, end)`: skips non-imported device buffers,
+ * merges duplicate/overlapping ranges across passes in the segment, skips pre-submit clean on >= 1 MiB IOSurface
+ * buffers that have no CPU writes since their last clean, and skips post-wait invalidate on IOSurface render targets
+ * that are never CPU-exposed (getBytes invalidates on demand). */
+static void
+mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsigned end, bool after)
+{
+   if (!gpu->sync_by_caller || !gpu->ops->sync || first >= end)
       return;
-   const struct mm_range *ranges;
-   bool all;
-   const unsigned n = mm_pass_uses(pass, &ranges, &all);
+   NmbDevice *d = cb->queue->device;
+   pthread_mutex_lock(&d->imports_lock);
+   const bool has_imports = d->imports_head != NULL;
+   pthread_mutex_unlock(&d->imports_lock);
+   if (!has_imports)
+      return;
+
+   struct mm_range stack_in[64], stack_out[64];
+   struct mm_range *in = stack_in, *out = stack_out;
+   unsigned cap_in = 64, nr_in = 0, cap_out = 64, nr_out = 0;
+   bool all = false;
+
+   for (unsigned p = first; p < end && !all; p++) {
+      const struct mm_range *ranges;
+      bool pass_all = false;
+      const unsigned n = mm_pass_uses(cb->passes[p].pass, &ranges, &pass_all);
+      if (pass_all) {
+         all = true;
+         break;
+      }
+      for (unsigned i = 0; i < n; i++) {
+         if (after && !ranges[i].written)
+            continue;
+         if (nr_in == cap_in) {
+            const unsigned ncap = cap_in * 2;
+            struct mm_range *g = in == stack_in ? malloc(ncap * sizeof(*g)) : realloc(in, ncap * sizeof(*g));
+            if (!g) {
+               all = true;
+               break;
+            }
+            if (in == stack_in)
+               memcpy(g, stack_in, nr_in * sizeof(*g));
+            in = g;
+            cap_in = ncap;
+         }
+         in[nr_in++] = ranges[i];
+      }
+   }
    if (all) {
       gpu->ops->sync(gpu->impl, NULL, 0);
+      if (!after) {
+         pthread_mutex_lock(&d->imports_lock);
+         for (NmbBuffer *b = d->imports_head; b; b = b->imp_next)
+            if (b->is_iosurface && !b->cpu_exposed && b->length >= (1u << 20))
+               b->cpu_dirty = false;
+         pthread_mutex_unlock(&d->imports_lock);
+      }
+      if (in != stack_in)
+         free(in);
       return;
    }
-   if (!after) {
-      if (n)
-         gpu->ops->sync(gpu->impl, ranges, n);
+   if (!nr_in)
       return;
+
+   qsort(in, nr_in, sizeof(*in), mo_cmp_range);
+   unsigned merged = 0;
+   for (unsigned i = 0; i < nr_in; i++) {
+      if (merged && in[i].gpu <= in[merged - 1].gpu + in[merged - 1].size) {
+         const uint64_t hi_prev = in[merged - 1].gpu + in[merged - 1].size;
+         const uint64_t hi_cur = in[i].gpu + in[i].size;
+         if (hi_cur > hi_prev)
+            in[merged - 1].size = hi_cur - in[merged - 1].gpu;
+         in[merged - 1].written |= in[i].written;
+      } else {
+         in[merged++] = in[i];
+      }
    }
-   struct mm_range *written = n ? malloc(n * sizeof(*written)) : NULL;
-   unsigned w = 0;
-   for (unsigned i = 0; written && i < n; i++)
-      if (ranges[i].written)
-         written[w++] = ranges[i];
-   if (w)
-      gpu->ops->sync(gpu->impl, written, w);
-   else if (n && !written)
-      gpu->ops->sync(gpu->impl, ranges, n); /* out of memory: every range the pass used, written or read */
-   free(written);
+
+   pthread_mutex_lock(&d->imports_lock);
+   for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
+      const bool iosurface_only = b->is_iosurface && !b->cpu_exposed;
+      if (after ? iosurface_only : (iosurface_only && b->length >= (1u << 20) && !b->cpu_dirty))
+         continue;
+      const uint64_t blo = b->bo.gpu, bhi = b->bo.gpu + b->bo.size;
+      bool used = false;
+      for (unsigned i = 0; i < merged; i++) {
+         const uint64_t lo = in[i].gpu > blo ? in[i].gpu : blo;
+         const uint64_t hi_r = in[i].gpu + in[i].size;
+         const uint64_t hi = hi_r < bhi ? hi_r : bhi;
+         if (lo >= hi)
+            continue;
+         used = true;
+         if (nr_out == cap_out) {
+            const unsigned ncap = cap_out * 2;
+            struct mm_range *g = out == stack_out ? malloc(ncap * sizeof(*g)) : realloc(out, ncap * sizeof(*g));
+            if (!g) {
+               pthread_mutex_unlock(&d->imports_lock);
+               gpu->ops->sync(gpu->impl, NULL, 0);
+               if (in != stack_in)
+                  free(in);
+               if (out != stack_out)
+                  free(out);
+               return;
+            }
+            if (out == stack_out)
+               memcpy(g, stack_out, nr_out * sizeof(*g));
+            out = g;
+            cap_out = ncap;
+         }
+         out[nr_out++] = (struct mm_range){.gpu = lo, .size = hi - lo, .written = in[i].written};
+      }
+      if (used && !after && iosurface_only && b->length >= (1u << 20))
+         b->cpu_dirty = false;
+   }
+   pthread_mutex_unlock(&d->imports_lock);
+
+   if (nr_out)
+      gpu->ops->sync(gpu->impl, out, nr_out);
+   if (in != stack_in)
+      free(in);
+   if (out != stack_out)
+      free(out);
 }
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
@@ -2494,7 +2645,7 @@ mo_cb_needs_sync_steps(const NmbCommandBuffer *cb)
    return false;
 }
 
-/* Submits pass `i` into the kernel's queue after any XR shadow load and cache sync. */
+/* Submits pass `i` into the kernel's queue after any XR shadow load. */
 static bool
 mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *seqno)
 {
@@ -2503,7 +2654,6 @@ mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *s
       mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
    }
    mo_xr_pass(&cb->passes[i], false);
-   mo_sync(gpu, cb->passes[i].pass, false);
    if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, seqno)) {
       snprintf(cb->error, sizeof(cb->error), "%s", mm_last_error());
       if (mm_verbose)
@@ -2527,11 +2677,11 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
          status = 5;
       }
    }
+   if (has_seqno && waited == 0 && status == 4)
+      mo_sync_segment(cb, gpu, first, end, true);
    for (unsigned i = first; i < end; i++) {
-      if (has_seqno && waited == 0 && status == 4) {
-         mo_sync(gpu, cb->passes[i].pass, true);
+      if (has_seqno && waited == 0 && status == 4)
          mo_xr_pass(&cb->passes[i], true);
-      }
       if (mm_verbose)
          mo_report_pass(i, &cb->passes[i], true, i + 1 == end ? last_seqno : 0, i + 1 == end ? waited : 0);
       if (status == 4 && mo_pass_faulted(&cb->passes[i], fake)) {
@@ -2632,9 +2782,16 @@ mo_run_synced_cb(NmbCommandBuffer *cb)
          continue;
       }
       const unsigned first = i;
+      unsigned seg_end = i;
+      while (seg_end < cb->nr_passes && seg_end < limit) {
+         seg_end++;
+         if (seg_end == cb->nr_passes || mo_has_ops_at(cb, seg_end) || mo_pass_has_xr_write(&cb->passes[seg_end - 1]))
+            break;
+      }
+      mo_sync_segment(cb, gpu, first, seg_end, false);
       uint64_t last_seqno = 0;
       bool has_seqno = false;
-      while (i < cb->nr_passes && i < limit) {
+      while (i < seg_end) {
          uint64_t seqno = 0;
          if (!mo_submit_pass(cb, gpu, i, &seqno)) {
             status = 5;
@@ -2643,8 +2800,6 @@ mo_run_synced_cb(NmbCommandBuffer *cb)
          last_seqno = seqno;
          has_seqno = true;
          i++;
-         if (i == cb->nr_passes || mo_has_ops_at(cb, i) || mo_pass_has_xr_write(&cb->passes[i - 1]))
-            break;
       }
       if (status == 4 && i == cb->nr_passes)
          mo_scheduled(cb);
@@ -2687,6 +2842,8 @@ mo_submit_thread(void *arg)
 
       cb->gpu_start = mo_now();
       const uint32_t limit = mm_switch_pass_limit();
+      const unsigned sync_end = cb->nr_passes < limit ? cb->nr_passes : limit;
+      mo_sync_segment(cb, gpu, 0, sync_end, false);
       for (unsigned i = 0; i < cb->nr_passes; i++) {
          if (i >= limit)
             continue;
@@ -3180,6 +3337,12 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
       return false;
    }
    e->buffer[s][index] = b;
+   if (b && b->bo.imported) {
+      pthread_mutex_lock(&b->device->imports_lock);
+      b->cpu_exposed = true;
+      b->cpu_dirty = true;
+      pthread_mutex_unlock(&b->device->imports_lock);
+   }
    e->bind[s][index] = (struct mm_buffer_binding){
       .gpu = b ? b->bo.gpu + offset : 0,
       .cpu = b && b->bo.cpu ? (const char *)b->bo.cpu + offset : NULL,
