@@ -2611,6 +2611,14 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       }
    }
    pass->max_tls = MAX3(pass->max_tls, p->vs.info.tls_size, p->fs.info.tls_size);
+   for (unsigned rt = 0; rt < p->rt_count && rt < MM_MAX_COLORS; rt++) {
+      if (p->rt_formats[rt] == PIPE_FORMAT_NONE)
+         continue;
+      if (((p->fs.info.outputs_written >> (FRAG_RESULT_DATA0 + rt)) & 1) && p->blend[rt].color_mask != 0)
+         pass->rt_written_mask |= BITFIELD_BIT(rt);
+      if (p->blend[rt].load_destination || ((p->fs.info.fs.outputs_read >> (FRAG_RESULT_DATA0 + rt)) & 1))
+         pass->rt_read_mask |= BITFIELD_BIT(rt);
+   }
    pass->draws++;
    return true;
 }
@@ -2660,6 +2668,27 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
 
    if (!mm_pass_scratch(pass))
       return false;
+
+   /* Render-pass load/store hygiene: on passes with draws, elide provably redundant pre-frame loads (and matching
+    * stores) when no draw reads or writes the attachment, or when an unread attachment is not stored. Never elides
+    * MTLLoadActionClear (clean tile write must still clear) or 0-draw passes. */
+   const char *no_hygiene = getenv("MM_NO_LOAD_HYGIENE");
+   if (pass->draws > 0 && (!no_hygiene || !no_hygiene[0] || no_hygiene[0] == '0')) {
+      for (unsigned rt = 0; rt < pass->layout.rt_count; rt++) {
+         if (pass->load.rts[rt].in_bounds_load != PAN_FB_LOAD_IMAGE)
+            continue;
+         const bool written = (pass->rt_written_mask & BITFIELD_BIT(rt)) != 0;
+         const bool read = (pass->rt_read_mask & BITFIELD_BIT(rt)) != 0;
+         if (!written && !read) {
+            pass->load.rts[rt] = (struct pan_fb_load_target){0};
+            pass->load_images[rt] = NULL;
+            pass->store.rts[rt] = (struct pan_fb_store_target){0};
+         } else if (!pass->store.rts[rt].store && !read) {
+            pass->load.rts[rt] = (struct pan_fb_load_target){0};
+            pass->load_images[rt] = NULL;
+         }
+      }
+   }
 
    /* The framebuffer descriptor and its render target, by Mesa's own emitter (as panvk_vX_cmd_buffer.c). */
    const unsigned fbd_size = ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) +

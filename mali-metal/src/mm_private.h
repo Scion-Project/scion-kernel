@@ -180,6 +180,8 @@ struct mm_pass {
    struct pan_ptr tls, tiler_heap_desc, tiler_ctx_desc, fbd, frag_job;
    uint32_t draws;
    uint32_t skipped; /* draws an experiment left out (mm_sw) */
+   uint32_t rt_written_mask; /* bit rt: at least one draw writes attachment rt with non-zero color mask */
+   uint32_t rt_read_mask;    /* bit rt: at least one draw blends or framebuffer-fetches attachment rt */
    uint32_t max_tls; /* the most scratch a thread of the pass's draws spills, bytes (0: none) */
    uint64_t scratch; /* its scratch memory, sized at the end of the pass (0: none) */
    uint32_t jobs;
