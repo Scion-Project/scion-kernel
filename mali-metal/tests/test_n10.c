@@ -129,7 +129,7 @@ test_attribute_holes(void)
    NmbFunction *vs = vl ? mmd_function_new(vl, "mm_ahole_vs") : NULL;
    NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tint_fs") : NULL;
    CHECK(vs && fs, "mm_ahole_vs (attributes 0 and 2) and mm_tint_fs: %s", mmd_last_error());
-   const unsigned zero = MALI_PACK_FMT(CONSTANT, 0000, L) >> 12;
+   const unsigned zero = MALI_CONSTANT; /* the draw's MALI_PACK_FMT(CONSTANT, 0000, L), its format part */
    unsigned count, fmt[3], off[3];
 
    /* Three attributes: every record a format, attribute 2 uv at 8 in buffer 0, and the renderer state's count the
