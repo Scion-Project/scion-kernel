@@ -2233,6 +2233,16 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
                     "textures are for sampling and blits here)", i);
          return NULL;
       }
+      /* The memory's format must be one v6 renders into (a held one is RGBA16Float): RGB9E5 and RGBX8Snorm are for
+       * sampling here, and a pass into one would write a target descriptor of a format the tile buffer has not. */
+      struct mmt_pixel_format_info fi;
+      const uint64_t memory = mo_texture_format(c->texture);
+      if (memory > UINT32_MAX || !mmt_pixel_format((uint32_t)memory, &fi) || !fi.supported || !fi.render_target) {
+         MMD_REFUSE("mali-metal: not supported: rendering into MTLPixelFormat %llu on colour attachment %u (%s)",
+                    (unsigned long long)c->texture->desc.format, i,
+                    fi.reason && fi.reason[0] ? fi.reason : "not a colour render target on Bifrost v6");
+         return NULL;
+      }
       struct mm_image *img = mo_texture_level_image(c->texture, c->level);
       if (!img || c->slice || c->depth_plane || c->store > 1 || c->load > 2) {
          MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "

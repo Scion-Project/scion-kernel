@@ -3,6 +3,8 @@
 #ifndef MM_PRIVATE_H
 #define MM_PRIVATE_H
 
+#include <pthread.h>
+
 #include "mali_metal.h"
 
 #include "genxml/gen_macros.h"
@@ -25,13 +27,19 @@ struct mm_pool {
    struct mm_gpu *gpu;
    bool exec;
    const char *name;
-   struct mm_bo bos[64];
-   unsigned nr_bos;
+   struct mm_bo *bos; /* grown as needed: a long-lived process makes pipelines and textures for as long as it runs */
+   unsigned nr_bos, cap_bos;
+   bool locked;          /* a device's pools: pipelines and textures are made on any thread (backboardd: two) */
+   pthread_mutex_t lock; /* held by mm_pool_alloc when locked */
    uint64_t used; /* in bos[nr_bos - 1] */
    uint64_t total;
 };
 
 void mm_pool_init(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
+void mm_pool_init_locked(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool exec, const char *name);
+/* The GPU address of a copy of `size` bytes of shader code in the device's code pool, one copy a binary; 0 with
+ * mm_set_error on failure. */
+uint64_t mm_code_upload(struct mm_device *dev, const void *data, uint32_t size);
 void mm_pool_finish(struct mm_pool *pool);
 
 /* A colour load's pre-frame shader (src/frame.c): Mesa's pan_get_fb_shader for one key, compiled once a device. */
@@ -60,10 +68,19 @@ struct mm_device {
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
    unsigned cache_hits, cache_stores, air_compiles;
-   struct mm_frame_shader frame_shaders[8]; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
-   unsigned frame_shader_count;
-   struct mm_blend_shader blend_shaders[32];
-   unsigned blend_shader_count, blend_shaders_compiled;
+   /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,
+    * passes encoded on others): under tables_lock. Each grows as needed. */
+   bool locks; /* tables_lock and code_lock made */
+   pthread_mutex_t tables_lock;
+   struct mm_frame_shader **frame_shaders; /* MTLLoadActionLoad's shaders, by key (src/frame.c) */
+   unsigned frame_shader_count, frame_shader_cap;
+   struct mm_blend_shader *blend_shaders;
+   unsigned blend_shader_count, blend_shader_cap, blend_shaders_compiled;
+   /* Shader code, one copy a binary (mm_code_upload): pipelines share their functions' binaries (Core Animation's
+    * vertex functions, the cache's hits), so the code a device keeps grows with its distinct binaries. */
+   pthread_mutex_t code_lock;
+   struct hash_table_u64 *codes;
+   uint64_t code_bytes, code_bytes_shared;
 };
 
 /* Words of driver-reserved FAU (push uniforms) at the start of every vertex shader: viewport scale (0..2) and

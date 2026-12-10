@@ -40,7 +40,6 @@
 #define MM_DRM_MMAP_IS_ADDRESS 1
 #endif
 
-#define MM_DRM_MAX_BOS     1024
 #define MM_DRM_MAX_INFLIGHT 64
 
 struct mm_drm_bo {
@@ -55,8 +54,8 @@ struct mm_drm_bo {
 struct mm_drm_gpu {
    struct mm_gpu gpu;
    int fd;
-   struct mm_drm_bo bos[MM_DRM_MAX_BOS];
-   unsigned nr_bos;
+   struct mm_drm_bo *bos; /* every live buffer (each submission lists them): grown as needed, no limit but memory's */
+   unsigned nr_bos, cap_bos;
    uint32_t syncobj[MM_DRM_MAX_INFLIGHT]; /* per submission, the fragment chain's */
    uint64_t seqno;
    /* The buffer list and the sync objects: buffers come and go on the encoding threads while the completion
@@ -140,9 +139,15 @@ drm_param(struct mm_drm_gpu *g, uint32_t param, uint64_t *value)
 static bool
 drm_track(struct mm_drm_gpu *g, const struct mm_drm_bo *bo)
 {
-   if (g->nr_bos == MM_DRM_MAX_BOS) {
-      mm_set_error("mali-metal: more than %u buffers", MM_DRM_MAX_BOS);
-      return false;
+   if (g->nr_bos == g->cap_bos) {
+      const unsigned cap = g->cap_bos ? 2 * g->cap_bos : 256;
+      struct mm_drm_bo *bos = realloc(g->bos, cap * sizeof(*bos));
+      if (!bos) {
+         mm_set_error("mali-metal: out of memory (%u buffers)", g->nr_bos);
+         return false;
+      }
+      g->bos = bos;
+      g->cap_bos = cap;
    }
    g->bos[g->nr_bos++] = *bo;
    return true;
@@ -454,6 +459,7 @@ mm_drm_gpu_close(struct mm_gpu *gpu)
    }
    while (g->nr_bos)
       drm_close(g, &g->bos[--g->nr_bos]);
+   free(g->bos);
    close(g->fd); /* starbite-drm's descriptor is /dev/null's; the connection stays the process's */
    pthread_mutex_destroy(&g->lock);
    free(g);

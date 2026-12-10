@@ -648,15 +648,20 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
    NmbCommandBuffer *cb = mmd_command_buffer_new(q);
    const unsigned first = f->nr_submits;
    frm.passes = 0;
-   NmbTexture *made[FRAME_MAX + 16] = {NULL};
+   /* every target made, released at the end: at most 8 a pipeline and the chain's */
+   NmbTexture **made = calloc(8 * frm.n + 16, sizeof(*made));
    unsigned nr_made = 0, passes = 0, offscreen = 0, chained = 0;
-   bool *drawn = calloc(frm.n, sizeof(bool));
+   bool *drawn = made ? calloc(frm.n, sizeof(bool)) : NULL;
+   /* a set of colour formats whose pass could not be made: its pipelines are refused once, not tried again each */
+   bool *given_up = drawn ? calloc(frm.n, sizeof(bool)) : NULL;
+   if (!given_up)
+      drawn = NULL;
    NmbTexture *source = wallpaper; /* what the next pass samples: the last offscreen target */
 
    /* 1. offscreen: one pass per set of colour formats that is not the drawable's, into private targets of them */
    for (unsigned i = 0; i < frm.n && cb && drawn; i++) {
       const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
-      if (drawn[i] || d->colors[0].format == 80)
+      if (drawn[i] || given_up[i] || d->colors[0].format == 80)
          continue;
       struct NmbRenderPassDescriptor pass = {.width = 414, .height = 404, .array_length = 1, .samples = 1};
       bool ok = true;
@@ -680,6 +685,8 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
       NmbEncoder *e = ok ? mmd_render_encoder_new(cb, &pass) : NULL;
       if (ok && !e)
          frame_refused("an offscreen pass", frm.p[i].example);
+      for (unsigned j = i; !e && j < frm.n; j++)
+         given_up[j] = given_up[j] || frame_same_targets(&frm.p[j].d, d);
       for (unsigned j = i; e && j < frm.n; j++) {
          if (drawn[j] || !frame_same_targets(&frm.p[j].d, d))
             continue;
@@ -746,8 +753,8 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
    /* 3. the drawable, loaded: every pipeline into BGRA8 at colour 0, the extra colours memoryless */
    for (unsigned i = 0; i < frm.n && cb && drawn; i++) {
       const struct NmbRenderPipelineDescriptor *d = &frm.p[i].d;
-      if (drawn[i])
-         continue;
+      if (drawn[i] || given_up[i] || d->colors[0].format != 80)
+         continue; /* a pipeline of another colour 0 had its offscreen pass (or was given up with its set) */
       struct NmbRenderPassDescriptor pass = {.width = FRAME_DW, .height = FRAME_DH, .array_length = 1, .samples = 1};
       pass.colors[0] = (struct NmbPassAttachment){.texture = drawable, .load = 1, .store = 1};
       bool ok = true;
@@ -769,6 +776,8 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
       NmbEncoder *e = ok ? mmd_render_encoder_new(cb, &pass) : NULL;
       if (ok && !e)
          frame_refused("a drawable pass", frm.p[i].example);
+      for (unsigned j = i; !e && j < frm.n; j++)
+         given_up[j] = given_up[j] || frame_same_targets(&frm.p[j].d, d);
       for (unsigned j = i; e && j < frm.n; j++) {
          if (drawn[j] || !frame_same_targets(&frm.p[j].d, d))
             continue;
@@ -829,6 +838,8 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
    mmd_command_buffer_release(cb);
    for (unsigned i = 0; i < nr_made; i++)
       mmd_texture_release(made[i]);
+   free(made);
+   free(given_up);
    for (unsigned i = 0; i < frm.n; i++) {
       mmd_render_pipeline_release(frm.p[i].rp);
       mmd_function_release(frm.p[i].vf);
@@ -893,6 +904,9 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
       longest = ms > longest ? ms : longest;
       char example[96];
       snprintf(example, sizeof(example), "%.44s + %.44s", r->v.name, r->f.name);
+      if (ms > 1000) /* a pipeline the phone would make in seconds: name it */
+         printf("mm-pipelines: slow: %.0f ms for %s, colour 0 format %llu, %s\n", ms, example,
+                (unsigned long long)r->d.colors[0].format, rp ? "made" : mmd_last_error());
       if (rp) {
          built++;
          agree += r->journal_ok == 1;

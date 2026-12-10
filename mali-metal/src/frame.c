@@ -74,17 +74,36 @@ mm_frame_lower(nir_builder *b, nir_instr *instr, void *data)
 }
 
 /* The compiled load shader for a key, compiled once a device (the keys are few: one per colour format set). */
+static const struct mm_frame_shader *mm_frame_shader_locked(struct mm_device *dev, const struct pan_fb_shader_key *key);
+
+/* Under the device's tables_lock: passes are encoded on any thread. The table grows as needed (it held 8 kinds, and the
+ * ninth refused: Core Animation's colour formats and load sets are more than that over a session). Each shader is its
+ * own allocation, so a pointer to one stays good as the table grows. */
 static const struct mm_frame_shader *
 mm_frame_shader(struct mm_device *dev, const struct pan_fb_shader_key *key)
 {
+   pthread_mutex_lock(&dev->tables_lock);
+   const struct mm_frame_shader *fs = mm_frame_shader_locked(dev, key);
+   pthread_mutex_unlock(&dev->tables_lock);
+   return fs;
+}
+
+static const struct mm_frame_shader *
+mm_frame_shader_locked(struct mm_device *dev, const struct pan_fb_shader_key *key)
+{
    for (unsigned i = 0; i < dev->frame_shader_count; i++) {
-      if (!memcmp(&dev->frame_shaders[i].key, key, sizeof(*key)))
-         return &dev->frame_shaders[i];
+      if (!memcmp(&dev->frame_shaders[i]->key, key, sizeof(*key)))
+         return dev->frame_shaders[i];
    }
-   if (dev->frame_shader_count == ARRAY_SIZE(dev->frame_shaders)) {
-      mm_set_error("mali-metal: not supported: more than %u kinds of colour load in one device",
-                   (unsigned)ARRAY_SIZE(dev->frame_shaders));
-      return NULL;
+   if (dev->frame_shader_count == dev->frame_shader_cap) {
+      const unsigned cap = dev->frame_shader_cap ? 2 * dev->frame_shader_cap : 8;
+      struct mm_frame_shader **t = realloc(dev->frame_shaders, cap * sizeof(*t));
+      if (!t) {
+         mm_set_error("mali-metal: out of memory");
+         return NULL;
+      }
+      dev->frame_shaders = t;
+      dev->frame_shader_cap = cap;
    }
 
    const uint64_t gpu_id = dev->gpu->gpu_id;
@@ -99,8 +118,11 @@ mm_frame_shader(struct mm_device *dev, const struct pan_fb_shader_key *key)
       .is_blit = true,
       .fau.reserved = DIV_ROUND_UP(sizeof(struct mm_fb_sysvals), 4),
    };
-   struct mm_frame_shader *fs = &dev->frame_shaders[dev->frame_shader_count];
-   memset(fs, 0, sizeof(*fs));
+   struct mm_frame_shader *fs = calloc(1, sizeof(*fs));
+   if (!fs) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
    fs->key = *key;
 
    pan_preprocess_nir(nir, gpu_id);
@@ -111,19 +133,18 @@ mm_frame_shader(struct mm_device *dev, const struct pan_fb_shader_key *key)
    ralloc_free(nir);
    if (binary.size == 0) {
       util_dynarray_fini(&binary);
+      free(fs);
       mm_set_error("mali-metal: the Bifrost compiler gave no code for the colour load");
       return NULL;
    }
-   struct pan_ptr code = pan_pool_alloc_aligned(&dev->code.base, binary.size, 128);
-   if (!code.cpu) {
-      util_dynarray_fini(&binary);
-      return NULL;
-   }
-   memcpy(code.cpu, binary.data, binary.size);
-   fs->code = code.gpu;
+   fs->code = mm_code_upload(dev, binary.data, binary.size);
    fs->code_size = binary.size;
    util_dynarray_fini(&binary);
-   dev->frame_shader_count++;
+   if (!fs->code) {
+      free(fs);
+      return NULL;
+   }
+   dev->frame_shaders[dev->frame_shader_count++] = fs;
    return fs;
 }
 
