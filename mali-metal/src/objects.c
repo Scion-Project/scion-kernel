@@ -88,6 +88,7 @@ struct NmbDevice {
    uint64_t sync_why[MM_SYNC_WHYS], sync_why_last[MM_SYNC_WHYS];
    uint64_t sync_why_max;
    unsigned sync_why_max_k;
+   struct mm_range sync_why_max_use; /* P8: the use that gave the largest one most of its bytes */
    struct mo_res_cache res_cache;
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    struct mo_gpu_blit *gpu_blit; /* P7: blits as passes (mo_gpu_blit_get), made at the first */
@@ -1223,6 +1224,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    memcpy(d->sync_why_last, d->sync_why, sizeof(why));
    max = d->sync_why_max;
    max_k = d->sync_why_max_k;
+   const struct mm_range max_use = d->sync_why_max_use;
    d->sync_why_max = 0;
    pthread_mutex_unlock(&d->imports_lock);
    char wl[600];
@@ -1230,8 +1232,14 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    for (unsigned k = 0; k < MM_SYNC_WHYS && wa < sizeof(wl); k++)
       wa += (size_t)snprintf(wl + wa, sizeof(wl) - wa, "%s%s %.1f", k == 0 ? "before the submit: " : k == MM_SYNC_AFTER_ALL ? "; after the wait: " : ", ",
                              mm_sync_why_names[k], (double)(why[k] - last[k]) / 1024.0 / f);
-   mm_log("mali-metal: sync why (KiB/f): %s; largest one buffer %.1f KiB (%s)", wl, (double)max / 1024.0,
-          max ? mm_sync_why_names[max_k] : "none");
+   /* P8: and which binding gave it most of those bytes (a range is named for the largest single use merged in it) */
+   char mu[160] = "";
+   if (max && max_use.big)
+      snprintf(mu, sizeof(mu), "; most of it (%.1f KiB) in a range named for %s %u (%.1f KiB from that use)",
+               (double)max_use.size / 1024.0, max_use.kind < MM_USE_KINDS ? mm_use_kind_names[max_use.kind] : "?",
+               max_use.slot, (double)max_use.big / 1024.0);
+   mm_log("mali-metal: sync why (KiB/f): %s; largest one buffer %.1f KiB (%s%s)", wl, (double)max / 1024.0,
+          max ? mm_sync_why_names[max_k] : "none", mu);
 }
 
 const char *const mm_sync_why_names[MM_SYNC_WHYS] = {
@@ -1256,7 +1264,7 @@ mm_objects_sync_why(NmbDevice *d, uint64_t out[MM_SYNC_WHYS])
 
 /* P4: `bytes` of buffer b maintained for reason k (imports_lock held) */
 static void
-mo_sync_why_add(NmbDevice *d, unsigned k, uint64_t bytes)
+mo_sync_why_add(NmbDevice *d, unsigned k, uint64_t bytes, const struct mm_range *use)
 {
    if (mm_cache_mutation & 8)
       k = k >= MM_SYNC_AFTER_ALL ? MM_SYNC_AFTER_ALL : MM_SYNC_BEFORE_ALL;
@@ -1264,7 +1272,21 @@ mo_sync_why_add(NmbDevice *d, unsigned k, uint64_t bytes)
    if (bytes > d->sync_why_max) {
       d->sync_why_max = bytes;
       d->sync_why_max_k = k;
+      d->sync_why_max_use = use ? *use : (struct mm_range){0};
    }
+}
+
+void
+mm_objects_sync_largest(NmbDevice *d, uint64_t *bytes, struct mm_range *use, bool reset)
+{
+   pthread_mutex_lock(&d->imports_lock);
+   *bytes = d->sync_why_max;
+   *use = d->sync_why_max_use;
+   if (reset) {
+      d->sync_why_max = 0;
+      d->sync_why_max_use = (struct mm_range){0};
+   }
+   pthread_mutex_unlock(&d->imports_lock);
 }
 
 void
@@ -4098,7 +4120,7 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
       gpu->ops->sync(gpu->impl, NULL, 0);
       pthread_mutex_lock(&d->imports_lock);
       for (NmbBuffer *b = d->imports_head; b; b = b->imp_next) {
-         mo_sync_why_add(d, after ? MM_SYNC_AFTER_ALL : MM_SYNC_BEFORE_ALL, b->bo.size);
+         mo_sync_why_add(d, after ? MM_SYNC_AFTER_ALL : MM_SYNC_BEFORE_ALL, b->bo.size, NULL);
          if (!after && b->is_iosurface && !b->cpu_exposed && b->length >= (1u << 20))
             b->cpu_dirty = false;
       }
@@ -4119,6 +4141,7 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
          if (hi_cur > hi_prev)
             in[merged - 1].size = hi_cur - in[merged - 1].gpu;
          in[merged - 1].written |= in[i].written;
+         mm_range_take_why(&in[merged - 1], &in[i]);
       } else {
          in[merged++] = in[i];
       }
@@ -4139,7 +4162,8 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
                            : after          ? MM_SYNC_AFTER_FIRST_WRITES
                            : b->length < (1u << 20) ? MM_SYNC_BEFORE_SMALL
                                                     : MM_SYNC_BEFORE_DIRTY;
-      uint64_t why_bytes = 0;
+      uint64_t why_bytes = 0, best_bytes = 0;
+      struct mm_range best = {0};
       bool used = false;
       for (unsigned i = 0; i < merged; i++) {
          const uint64_t lo = in[i].gpu > blo ? in[i].gpu : blo;
@@ -4149,6 +4173,11 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
             continue;
          used = true;
          why_bytes += hi - lo;
+         if (hi - lo > best_bytes) {
+            best_bytes = hi - lo;
+            best = in[i];
+            best.size = hi - lo; /* (its bytes in this buffer) */
+         }
          if (nr_out == cap_out) {
             const unsigned ncap = cap_out * 2;
             struct mm_range *g = out == stack_out ? malloc(ncap * sizeof(*g)) : realloc(out, ncap * sizeof(*g));
@@ -4169,7 +4198,7 @@ mo_sync_segment(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned first, unsign
          out[nr_out++] = (struct mm_range){.gpu = lo, .size = hi - lo, .written = in[i].written};
       }
       if (used)
-         mo_sync_why_add(d, why, why_bytes);
+         mo_sync_why_add(d, why, why_bytes, &best);
       if (used && !after && iosurface_only && b->length >= (1u << 20))
          b->cpu_dirty = false;
       if (used && after && iosurface_only)

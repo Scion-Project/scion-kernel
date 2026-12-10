@@ -47,7 +47,14 @@ struct mm_bo {
 struct mm_range {
    uint64_t gpu, size;
    bool written;
+   /* P8: what the largest single use merged into it was (MM_USE_*, its slot) and its bytes, for "sync why" */
+   uint8_t kind, slot;
+   uint64_t big;
 };
+enum { MM_USE_TARGET, MM_USE_TEXTURE, MM_USE_INDEX, MM_USE_VERTEX, MM_USE_VS_CONSTANT, MM_USE_FS_CONSTANT,
+       MM_USE_VS_DEVICE, MM_USE_FS_DEVICE, MM_USE_COMPUTE, MM_USE_KINDS };
+extern const char *const mm_use_kind_names[MM_USE_KINDS];
+void mm_range_take_why(struct mm_range *into, const struct mm_range *from);
 
 struct mm_gpu_ops {
    bool (*bo_new)(void *impl, uint64_t size, bool exec, const char *name, struct mm_bo *out);
@@ -482,6 +489,9 @@ extern unsigned mm_ubo_mutation;
 /* P6's twins: 1, a draw's buffers synced whole again (every binding, the rest of each buffer from its offset); 2, its
  * vertex buffers not named at all (the GPU's reads uncovered) */
 extern unsigned mm_sync_mutation;
+/* P8's twins: 1, a vertex function's device buffer synced whole again (its extents ignored); 2, the extents neither
+ * made, stored nor brought into an older cache entry */
+extern unsigned mm_dev_mutation;
 /* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
 extern unsigned mm_zero_mutation;
 /* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
@@ -674,6 +684,9 @@ enum mm_sync_why {
 };
 extern const char *const mm_sync_why_names[MM_SYNC_WHYS];
 void mm_objects_sync_why(struct NmbDevice *, uint64_t out[MM_SYNC_WHYS]);
+/* P8: the largest bytes one buffer was maintained for in one sync since the last perf line, and the use that named
+ * most of them (kind, slot, its bytes in the buffer as size, the use's own bytes as big) */
+void mm_objects_sync_largest(struct NmbDevice *, uint64_t *bytes, struct mm_range *use, bool reset);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,
