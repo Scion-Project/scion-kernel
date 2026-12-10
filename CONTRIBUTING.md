@@ -42,7 +42,7 @@
 
 ## CI
 
-`ci/github-check.yml` is a GitHub Actions workflow (Python compiles, scripts parse, no Apple
-files or pictures in the tree, the kernel patch applies to Apple's tag). It runs from
-`.github/workflows/check.yml` (a copy of it: change both) on every push and pull request, and
+`.github/workflows/check.yml` is the check workflow (Python compiles, scripts parse, no Apple
+files or pictures in the tree, the kernel patch applies to Apple's tag; run by `scion-ci` on
+every push and pull request, see [docs/CI.md](docs/CI.md)), and
 `.github/workflows/xnu-linux.yml` builds the kernel on every pull request.
