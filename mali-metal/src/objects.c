@@ -32,6 +32,7 @@
 #include "mmt_tables.h"
 #include "mmd_abi.h"
 #include "ycbcr.h"
+#include "conv.h"
 
 #define MMD_REFUSE(...)                                                                                        \
    do {                                                                                                         \
@@ -102,6 +103,7 @@ struct NmbDevice {
    unsigned ft_n, ft_cap, ft_dropped;
    double ft_last_commit;
    struct mo_res_cache res_cache;
+   struct mo_conv_dev *conv; /* G1: the conversion passes' atlas and pipelines (mo_conv_dev_get) */
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    struct mo_gpu_blit *gpu_blit; /* P7: blits as passes (mo_gpu_blit_get), made at the first */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
@@ -244,6 +246,7 @@ struct NmbLibrary {
 struct NmbFunction {
    enum mm_builtin_shader kind;
    uint64_t type;
+   const struct mm_conv_key *conv; /* MM_FS_CONVERT (G1): the conversion, read while a pipeline is made */
    struct mm_air_function *air; /* NULL: a built-in function */
 };
 
@@ -388,6 +391,10 @@ struct NmbCommandBuffer {
    pthread_cond_t done;
    NmbEncoder *open;
    NmbEncoder *free_enc; /* one cached encoder per CB so multi-pass frames avoid per-pass calloc/free */
+   /* G1: the held textures its passes used, whose conversions are GPU passes: the shadow current (loaded or rendered
+    * in this command buffer), a store owed at the commit */
+   struct mo_conv_cbt *conv;
+   unsigned nr_conv;
 };
 
 #define MMD_MAX_VB 31
@@ -428,6 +435,12 @@ struct NmbEncoder {
 };
 
 static void mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n);
+struct mmd_pass;
+struct mo_conv_tex;
+static void mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec);
+static bool mo_conv_commit(NmbCommandBuffer *cb);
+static void mo_conv_dev_destroy(NmbDevice *d);
+static void mo_conv_tex_free(struct mo_conv_tex *g);
 
 static void
 mo_encoder_destroy(NmbEncoder *e)
@@ -1228,6 +1241,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    {
       static uint64_t last_n[MO_CPU_KINDS], last_us[MO_CPU_KINDS], last_bytes[MO_CPU_KINDS], last_synced, last_wc;
       static uint64_t last_gb, last_gp, last_why[3], last_fw, last_sr, last_sa;
+      static uint64_t last_cl, last_cs, last_cc; /* G1: conversions as GPU passes, and their CPU fallbacks */
       uint64_t why[3], fw, sr, sa;
       uint64_t n[MO_CPU_KINDS], us[MO_CPU_KINDS], by[MO_CPU_KINDS], synced, wc, longest, gb, gp;
       char lw[96];
@@ -1260,17 +1274,22 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       sr = mo_cpu.synced_run_us - last_sr;
       last_fw = mo_cpu.flow_wait_us;
       last_sr = mo_cpu.synced_run_us;
+      uint64_t cl, cs, cc;
+      mm_conv_counts(&cl, &cs, &cc);
+      const uint64_t dcl = cl - last_cl, dcs = cs - last_cs, dcc = cc - last_cc;
+      last_cl = cl, last_cs = cs, last_cc = cc;
       snprintf(lw, sizeof(lw), "%s", longest ? mo_cpu.longest : "none");
       mo_cpu.longest_us = 0;
       pthread_mutex_unlock(&mo_cpu.lock);
       mm_log("mali-metal: cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
              "%llu from write-combined memory), %s %.1f (%.2f ms, %.0f KiB); blits on the GPU %.1f (%.1f passes); "
              "synced command buffers %.1f (blits %.1f, events %.1f, XR/YCbCr stores %.1f; waited for the earlier ones "
-             "%.2f ms, ran %.2f ms); signals after the passes, not synced %.1f; longest %.1f ms (%s)",
+             "%.2f ms, ran %.2f ms); signals after the passes, not synced %.1f; conversions as GPU passes %.1f in, "
+             "%.1f out (CPU fallbacks %.1f); longest %.1f ms (%s)",
              mo_cpu_names[MO_CPU_LOAD], n[0] / f, us[0] / 1e3 / f, by[0] / 1024.0 / f, mo_cpu_names[MO_CPU_STORE],
              n[1] / f, us[1] / 1e3 / f, by[1] / 1024.0 / f, (unsigned long long)wc, mo_cpu_names[MO_CPU_BLIT], n[2] / f,
              us[2] / 1e3 / f, by[2] / 1024.0 / f, gb / f, gp / f, synced / f, why[0] / f, why[1] / f, why[2] / f,
-             fw / 1e3 / f, sr / 1e3 / f, sa / f, longest / 1e3, lw);
+             fw / 1e3 / f, sr / 1e3 / f, sa / f, dcl / f, dcs / f, dcc / f, longest / 1e3, lw);
    }
    /* MM_PASS_MERGE: what merged (or, count only, would have), and why the rest did not */
    if (__atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) > 0) {
@@ -1468,6 +1487,7 @@ mo_device_destroy(NmbDevice *d)
    mo_gpu_blit_destroy(d);
    mmd_texture_release(d->null_texture);
    mmd_texture_release(d->null_texture_3d);
+   mo_conv_dev_destroy(d);
    mo_res_cache_finish(d);
    mm_device_destroy(d->dev);
    mo_gpu_close(d);
@@ -2292,6 +2312,7 @@ struct mo_xr {
    NmbBuffer *shadow_buf;
    void *shadow_mem;
    uint64_t shadow_len;
+   struct mo_conv_tex *gc; /* G1: the GPU conversions' textures over its planes and shadow (mo_conv_tex_get) */
 };
 
 /* Bytes a pixel of an extended-range format the driver converts over a buffer; 0 for any other format. */
@@ -2524,10 +2545,21 @@ unsigned mm_shadow_mutation;
  * the cache maintenance is the import's: a load cleans the rows it converted (mo_shadow_clean), and after a pass the
  * ranges it wrote are invalidated (mo_sync_segment) before the store reads them -- about a millisecond a side for a
  * full screen. Where an import is not possible (no IMPORT_HOST), the shadow is the driver's memory as before. */
-static NmbTexture *
-mo_shadow_new(NmbDevice *d, const struct NmbTextureDescriptor *held, struct mo_xr *xr)
+static bool mo_conv_on(void);
+
+/* G1: whether a plane at gpu, pitch bytes a row, is a linear image the conversion passes take (mo_conv_alias) */
+static bool
+mo_conv_plane_ok(uint64_t gpu, uint64_t pitch)
 {
-   if (mm_shadow_mutation == 1 || !d->gpu->ops->bo_import)
+   return gpu && gpu % 64 == 0 && pitch % 16 == 0;
+}
+
+/* gpu_converts (G1): the conversions are GPU passes, the shadow memory only the GPU touches -- the driver's own, which
+ * takes no cache maintenance (a cached import would be invalidated after every pass that writes it) */
+static NmbTexture *
+mo_shadow_new(NmbDevice *d, const struct NmbTextureDescriptor *held, struct mo_xr *xr, bool gpu_converts)
+{
+   if (gpu_converts || mm_shadow_mutation == 1 || !d->gpu->ops->bo_import)
       return mo_texture_new_held(d, held);
    if (!mo_texture_desc_ok(held, true))
       return NULL;
@@ -2728,6 +2760,7 @@ mo_xr_free(struct mo_xr *xr)
    free(xr->to_half);
    free(xr->scratch);
    free(xr->zero);
+   mo_conv_tex_free(xr->gc);
    free(xr);
 }
 
@@ -2768,7 +2801,9 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    struct mo_xr *xr = calloc(1, sizeof(*xr));
    if (xr)
       xr->mirror = malloc(desc->width * (bpp + (planes ? 1 : 0)) * desc->height);
-   NmbTexture *t = xr && xr->mirror ? mo_shadow_new(b->device, &held, xr) : NULL;
+   const bool gpu_converts = mo_conv_on() && mo_conv_plane_ok(b->bo.gpu + offset, bytes_per_row) &&
+                             (!planes || mo_conv_plane_ok(b->bo.gpu + alpha_offset, alpha_bytes_per_row));
+   NmbTexture *t = xr && xr->mirror ? mo_shadow_new(b->device, &held, xr, gpu_converts) : NULL;
    if (!t) {
       if (!xr || !xr->mirror)
          MMD_REFUSE("mali-metal: out of memory");
@@ -3077,7 +3112,9 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
       xr->zero = plane1 ? calloc(1, crow) : NULL;
    }
    const bool mem = xr && xr->mirror && xr->dirty && xr->to_half && xr->scratch && (!plane1 || xr->zero);
-   NmbTexture *t = mem ? mo_shadow_new(b->device, &held, xr) : NULL;
+   const bool gpu_converts = mo_conv_on() && mo_conv_plane_ok(b->bo.gpu + sp->offset, sp->bytes_per_row) &&
+                             (plane1 || mo_conv_plane_ok(b->bo.gpu + sp->chroma_offset, sp->chroma_bytes_per_row));
+   NmbTexture *t = mem ? mo_shadow_new(b->device, &held, xr, gpu_converts) : NULL;
    if (!t) {
       if (!mem)
          MMD_REFUSE("mali-metal: out of memory");
@@ -3807,6 +3844,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .vs_air = desc->vertex->air,
       .fs_air = desc->fragment->air,
       .solid_color = {1, 1, 1, 1},
+      .conv = desc->fragment->conv,
    };
    /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
     * v6 needs one (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
@@ -4148,6 +4186,7 @@ mo_cb_destroy(NmbCommandBuffer *cb)
    }
    free(cb->passes);
    free(cb->blits);
+   free(cb->conv);
    mo_encoder_destroy(cb->free_enc);
    pthread_mutex_destroy(&cb->lock);
    pthread_cond_destroy(&cb->done);
@@ -5085,6 +5124,8 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: commit of a committed command buffer or one with an open encoder");
       return false;
    }
+   if (cb->nr_conv && !mo_conv_commit(cb)) /* G1: the stores its passes owe, passes at its end */
+      return false;
    NmbQueue *q = cb->queue;
    mm_pass_barrier(); /* (what this thread wrote for the passes is out to the GPU before the submit thread has them) */
    mo_trim_commit(q->device);
@@ -5832,6 +5873,11 @@ mmd_encoder_end(NmbEncoder *e)
       return false;
    }
    (void)mm_pass_record_jobs(e->pass, rec.vtc_jc, rec.frag_jc); /* P3: checked at the submit and after the wait */
+   if (rec.nr_xr) {
+      cb->open = NULL; /* G1: the conversions it needs before it, passes of their own */
+      mo_conv_before(cb, &rec);
+      cb->open = e;
+   }
    if (cb->nr_passes == cb->cap_passes) {
       unsigned cap = cb->cap_passes ? cb->cap_passes * 2 : 4;
       struct mmd_pass *n = realloc(cb->passes, cap * sizeof(*n));
@@ -7667,4 +7713,482 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       return false;
    mm_set_call(NULL);
    return true;
+}
+
+/* ---- G1: the held formats' conversions as GPU passes (src/conv.h) ------------------------------------------------
+ *
+ * An XR or YCbCr texture's shadow is the content while its command buffer runs: a pass that reads it gets a load pass
+ * before it (the planes into the shadow), unless an earlier pass of the same command buffer loaded or rendered it; a
+ * pass that writes it owes a store, one pass (two for subsampled chroma) at the command buffer's end. The passes are
+ * the command buffer's own, chained with the rest in one segment: no CPU conversion, no wait, no synced command
+ * buffer, no cache maintenance of the shadow (the driver's memory, which only the GPU touches). The planes are
+ * textures of integer formats over the surface's pages, rendered and read as any IOSurface texture is.
+ *
+ * MM_CPU_SHADOWS=1 (mm_cpu_shadows) keeps the CPU path of N11-N13 (mo_xr_pass) for A/B; so does a texture whose
+ * planes the GPU cannot take as linear images (counted: mm_conv_counts). */
+
+int mm_cpu_shadows = -1;
+static uint64_t mo_conv_n_loads, mo_conv_n_stores, mo_conv_n_cpu;
+
+void
+mm_conv_counts(uint64_t *loads, uint64_t *stores, uint64_t *cpu_fallbacks)
+{
+   *loads = __atomic_load_n(&mo_conv_n_loads, __ATOMIC_RELAXED);
+   *stores = __atomic_load_n(&mo_conv_n_stores, __ATOMIC_RELAXED);
+   *cpu_fallbacks = __atomic_load_n(&mo_conv_n_cpu, __ATOMIC_RELAXED);
+}
+
+static bool
+mo_conv_on(void)
+{
+   int v = __atomic_load_n(&mm_cpu_shadows, __ATOMIC_RELAXED);
+   if (v < 0) {
+      const char *s = getenv("MM_CPU_SHADOWS");
+      v = s && atoi(s) ? 1 : 0;
+      __atomic_store_n(&mm_cpu_shadows, v, __ATOMIC_RELAXED);
+      mm_log("mali-metal: held-format conversions %s", v ? "on the CPU (MM_CPU_SHADOWS=1)" : "as GPU passes (G1)");
+   }
+   return v == 0;
+}
+
+void
+mm_conv_lut_fill(uint16_t *a)
+{
+   pthread_once(&mo_xr_tables_once, mo_xr_tables_make);
+   pthread_once(&mo_ycc_tables_once, mo_ycc_tables_make);
+#define ROW(r) (a + (size_t)(r) * MM_CONV_LUT_W)
+   memset(a, 0, (size_t)MM_CONV_LUT_W * MM_CONV_LUT_H * sizeof(uint16_t));
+   for (unsigned k = 0; k < 3; k++) {
+      memcpy(ROW(MM_LUT_XR_HALF + 4 * k), mo_xr_tables.to_half[k], sizeof(mo_xr_tables.to_half[k]));
+      memcpy(ROW(MM_LUT_XR_CODE + 256 * k), mo_xr_tables.to_code[k], sizeof(mo_xr_tables.to_code[k]));
+   }
+   for (unsigned k = 0; k < 2; k++) {
+      memcpy(ROW(MM_LUT_X6_HALF + 4 * k), mo_xr_tables.x6_to_half[k], sizeof(mo_xr_tables.x6_to_half[k]));
+      memcpy(ROW(MM_LUT_X6_CODE + 256 * k), mo_xr_tables.to_x6[k], sizeof(mo_xr_tables.to_x6[k]));
+   }
+   memcpy(ROW(MM_LUT_A8_HALF), mo_xr_tables.a8_to_half, sizeof(mo_xr_tables.a8_to_half));
+   for (unsigned h = 0; h < 65536; h++) {
+      const float v = mo_half_to_float((uint16_t)h);
+      const double c = v != v ? 0.0 : (double)(v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v);
+      ROW(MM_LUT_HALF_A8)[h] = mo_xr_tables.half_to_a8[h];
+      ROW(MM_LUT_GRID)[h] = (uint16_t)mo_ycc_grid(v);
+      ROW(MM_LUT_CODE8)[h] = v != v ? 0 : (uint16_t)floor(c * 255 + 0.5); /* mo_ycc_store's MO_YCC_CODES */
+      ROW(MM_LUT_CODE10)[h] = v != v ? 0 : (uint16_t)floor(c * 1023 + 0.5);
+   }
+   /* the shadow's half of each step of a YCbCr format's grid (mo_texture_new_ycc's to_half), the sRGB one through
+    * mo_ycc_srgb_step */
+   for (unsigned i = 0; i <= 2048; i++)
+      ROW(MM_LUT_DEN2048)[i] = mo_half_from_float((float)((double)i / 2048));
+   for (unsigned q = 0; q <= 8192; q++)
+      ROW(MM_LUT_SRGB)[q] = mo_half_from_float((float)((double)mo_ycc_srgb_step(q) / 8192));
+   for (unsigned i = 0; i <= 255; i++)
+      ROW(MM_LUT_DEN255)[i] = mo_half_from_float((float)((double)i / 255));
+   for (unsigned i = 0; i <= 1023; i++)
+      ROW(MM_LUT_DEN1023)[i] = mo_half_from_float((float)((double)i / 1023));
+#undef ROW
+}
+
+/* The device's: the atlas, the vertex function, a pipeline per key (made at first use, kept) */
+struct mo_conv_dev {
+   pthread_mutex_t lock;
+   bool tried, failed;
+   NmbTexture *lut;
+   NmbSampler *smp; /* nearest, bound at each slot (the compiler counts a sampler per texture; txf reads none) */
+   NmbFunction vs;
+   struct {
+      struct mm_conv_key key;
+      NmbRenderPipeline *rp;
+   } rp[64];
+   unsigned nr_rp;
+};
+
+static void
+mo_conv_dev_destroy(NmbDevice *d)
+{
+   struct mo_conv_dev *g = d->conv;
+   if (!g)
+      return;
+   for (unsigned i = 0; i < g->nr_rp; i++)
+      mmd_render_pipeline_release(g->rp[i].rp);
+   mmd_texture_release(g->lut);
+   mmd_sampler_release(g->smp);
+   pthread_mutex_destroy(&g->lock);
+   free(g);
+   d->conv = NULL;
+}
+
+static struct mo_conv_dev *
+mo_conv_dev_get(NmbDevice *d)
+{
+   static pthread_mutex_t make_lock = PTHREAD_MUTEX_INITIALIZER;
+   pthread_mutex_lock(&make_lock);
+   struct mo_conv_dev *g = d->conv;
+   if (!g && (g = calloc(1, sizeof(*g)))) {
+      pthread_mutex_init(&g->lock, NULL);
+      g->vs = (NmbFunction){.kind = MM_VS_POS_UV, .type = 1};
+      const struct NmbTextureDescriptor ld = {.type = 2, .format = 23 /* R16Uint */, .width = MM_CONV_LUT_W,
+                                              .height = MM_CONV_LUT_H, .depth = 1, .levels = 1, .samples = 1,
+                                              .array_length = 1, .usage = 1 /* shader read */};
+      uint16_t *a = malloc((size_t)MM_CONV_LUT_W * MM_CONV_LUT_H * sizeof(uint16_t));
+      g->lut = a ? mmd_texture_new(d, &ld) : NULL;
+      const uint64_t region[6] = {0, 0, 0, MM_CONV_LUT_W, MM_CONV_LUT_H, 1};
+      if (g->lut) {
+         mm_conv_lut_fill(a);
+         if (!mmd_texture_replace(g->lut, region, 0, 0, a, MM_CONV_LUT_W * sizeof(uint16_t), 0,
+                                  (uint64_t)MM_CONV_LUT_W * MM_CONV_LUT_H * sizeof(uint16_t))) {
+            mmd_texture_release(g->lut);
+            g->lut = NULL;
+         }
+      }
+      free(a);
+      const struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 0, .normalized = 1, .lod_max = 1000};
+      g->smp = mmd_sampler_new(d, &sd);
+      g->failed = !g->lut || !g->smp;
+      if (g->failed)
+         mm_log("mali-metal: G1: no conversion atlas (%s): held-format conversions stay on the CPU", mm_last_error());
+      d->conv = g;
+   }
+   pthread_mutex_unlock(&make_lock);
+   return g && !g->failed ? g : NULL;
+}
+
+static NmbRenderPipeline *
+mo_conv_pipeline(NmbDevice *d, struct mo_conv_dev *g, const struct mm_conv_key *key)
+{
+   pthread_mutex_lock(&g->lock);
+   NmbRenderPipeline *rp = NULL;
+   for (unsigned i = 0; i < g->nr_rp && !rp; i++)
+      if (!memcmp(&g->rp[i].key, key, sizeof(*key)))
+         rp = g->rp[i].rp;
+   if (!rp && g->nr_rp < sizeof(g->rp) / sizeof(g->rp[0])) {
+      struct NmbRenderPipelineDescriptor *pd = calloc(1, sizeof(*pd));
+      NmbFunction fs = {.kind = MM_FS_CONVERT, .type = 2, .conv = key};
+      uint64_t formats[2];
+      const unsigned n = mm_conv_targets(key, formats);
+      if (pd && n) {
+         pd->vertex = &g->vs;
+         pd->fragment = &fs;
+         for (unsigned i = 0; i < n; i++)
+            pd->colors[i] = (struct NmbColorAttachment){.format = formats[i], .write_mask = 0xf};
+         pd->vertex_inputs = 1;
+         pd->attributes[0] = (struct NmbVertexAttribute){29, 0, 30}; /* float2 position */
+         pd->attributes[1] = (struct NmbVertexAttribute){29, 8, 30}; /* float2 (the vertex function's uv, unread) */
+         pd->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
+         rp = mmd_render_pipeline_new(d, pd);
+         if (!rp)
+            mm_log("mali-metal: G1: no conversion pipeline (kind %u): %s", key->kind, mm_last_error());
+      }
+      free(pd);
+      if (rp) {
+         g->rp[g->nr_rp].key = *key;
+         g->rp[g->nr_rp++].rp = rp;
+      }
+   }
+   pthread_mutex_unlock(&g->lock);
+   return rp;
+}
+
+/* A texture's: the shadow as RGBA16Uint, the planes as integer textures (src/conv.h), the keys of its passes */
+struct mo_conv_tex {
+   bool ok;
+   NmbTexture *shadow, *a, *b;
+   struct mm_conv_key load, store[2];
+   unsigned nr_store;
+   uint32_t push[4]; /* the chroma plane's last column and row */
+   uint32_t store_w[2], store_h[2];
+};
+
+static void
+mo_conv_tex_free(struct mo_conv_tex *g)
+{
+   if (!g)
+      return;
+   mmd_texture_release(g->shadow);
+   mmd_texture_release(g->a);
+   mmd_texture_release(g->b);
+   free(g);
+}
+
+static NmbTexture *
+mo_conv_alias(NmbDevice *d, NmbBuffer *on, uint64_t format, uint64_t w, uint64_t h, uint64_t gpu, uint64_t pitch)
+{
+   const struct NmbTextureDescriptor desc = {.type = 2, .format = format, .width = w, .height = h, .depth = 1,
+                                             .levels = 1, .samples = 1, .array_length = 1,
+                                             .usage = 1 | 4 /* shader read, render target */};
+   if (!mo_conv_plane_ok(gpu, pitch))
+      return NULL;
+   return mo_texture_make(d, &desc, on, gpu, pitch, NULL);
+}
+
+/* Made at the texture's first conversion (under its lock); NULL when the GPU cannot take its planes */
+static struct mo_conv_tex *
+mo_conv_tex_get(NmbTexture *t)
+{
+   struct mo_xr *xr = t->xr;
+   if (xr->gc)
+      return xr->gc->ok ? xr->gc : NULL;
+   struct mo_conv_tex *g = calloc(1, sizeof(*g));
+   if (!g)
+      return NULL;
+   xr->gc = g;
+   NmbDevice *d = t->device;
+   NmbBuffer *on = (NmbBuffer *)xr->buffer;
+   const uint64_t w = t->desc.width, h = t->desc.height;
+   g->shadow = mo_conv_alias(d, NULL, 113, w, h, t->base, t->row_pitch);
+   if (!xr->is_ycc) {
+      struct mm_conv_key k = {.bpp = (uint8_t)xr->bpp, .x6 = xr->x6, .srgb = xr->srgb, .alpha = xr->alpha_cpu != NULL};
+      uint64_t f[2];
+      k.kind = MM_CONV_XR_STORE;
+      mm_conv_targets(&k, f);
+      g->a = mo_conv_alias(d, on, f[0], w, h, xr->gpu, xr->pitch);
+      if (k.alpha)
+         g->b = mo_conv_alias(d, on, 13, w, h, xr->alpha_gpu, xr->alpha_pitch);
+      g->store[0] = k;
+      g->store_w[0] = (uint32_t)w, g->store_h[0] = (uint32_t)h;
+      g->nr_store = 1;
+      k.kind = MM_CONV_XR_LOAD;
+      g->load = k;
+      g->ok = g->shadow && g->a && (!k.alpha || g->b);
+   } else {
+      const struct mo_ycc *y = &xr->ycc;
+      struct mm_conv_key k = {.kind = MM_CONV_YCC_LOAD, .bits = y->bits, .unit = y->unit, .packed = y->packed,
+                              .sx = y->sx, .sy = y->sy, .out = y->out, .video = y->video, .matrix = y->matrix,
+                              .plane1 = xr->ycc_plane1};
+      const uint64_t cw = mo_ycc_cw(y, w), ch = xr->alpha_rows;
+      g->load = k;
+      g->push[0] = (uint32_t)(cw - 1);
+      g->push[1] = (uint32_t)(ch - 1);
+      if (y->packed) {
+         g->a = mo_conv_alias(d, on, 53, (w + 2) / 3, h, xr->gpu, xr->pitch);
+         g->b = mo_conv_alias(d, on, 53, (2 * cw + 2) / 3, ch, xr->alpha_gpu, xr->alpha_pitch);
+      } else {
+         g->a = mo_conv_alias(d, on, y->unit == 2 ? 23 : 13, w, h, xr->gpu, xr->pitch);
+         if (!xr->ycc_plane1)
+            g->b = mo_conv_alias(d, on, y->unit == 2 ? 63 : 33, cw, ch, xr->alpha_gpu, xr->alpha_pitch);
+      }
+      if (!xr->ycc_plane1 && mo_ycc_renders(y, w, h)) {
+         if (!y->sx && !y->sy) {
+            g->store[0] = k;
+            g->store[0].kind = MM_CONV_YCC_STORE_444;
+            g->store_w[0] = (uint32_t)w, g->store_h[0] = (uint32_t)h;
+            g->nr_store = 1;
+         } else {
+            g->store[0] = g->store[1] = k;
+            g->store[0].kind = MM_CONV_YCC_STORE_LUMA;
+            g->store[1].kind = MM_CONV_YCC_STORE_CHROMA;
+            g->store_w[0] = (uint32_t)w, g->store_h[0] = (uint32_t)h;
+            g->store_w[1] = (uint32_t)cw, g->store_h[1] = (uint32_t)ch;
+            g->nr_store = 2;
+         }
+      }
+      g->ok = g->shadow && g->a && (xr->ycc_plane1 || g->b);
+   }
+   if (!g->ok) {
+      mm_log("mali-metal: G1: a %llux%llu held texture (format %llu) keeps its conversions on the CPU: its planes "
+             "(at 0x%llx, %llu bytes a row) are not linear images the GPU takes", (unsigned long long)w,
+             (unsigned long long)h, (unsigned long long)t->desc.format, (unsigned long long)xr->gpu,
+             (unsigned long long)xr->pitch);
+      return NULL;
+   }
+   return g;
+}
+
+/* One conversion pass: target(s) rt[], sources a, b (the atlas at 0), w x h */
+static bool
+mo_conv_pass(NmbCommandBuffer *cb, NmbTexture *held, const struct mm_conv_key *key, NmbTexture *rt0, NmbTexture *rt1,
+             NmbTexture *src_a, NmbTexture *src_b, uint32_t w, uint32_t h, const uint32_t push[4])
+{
+   NmbDevice *d = cb->queue->device;
+   struct mo_conv_dev *g = mo_conv_dev_get(d);
+   NmbRenderPipeline *rp = g ? mo_conv_pipeline(d, g, key) : NULL;
+   if (!rp)
+      return false;
+   struct NmbRenderPassDescriptor *pd = calloc(1, sizeof(*pd));
+   if (!pd)
+      return false;
+   /* every texel written: nothing loaded (MTLLoadActionDontCare), all stored */
+   pd->colors[0] = (struct NmbPassAttachment){.texture = rt0, .load = 0, .store = 1};
+   if (rt1)
+      pd->colors[1] = (struct NmbPassAttachment){.texture = rt1, .load = 0, .store = 1};
+   pd->width = w;
+   pd->height = h;
+   NmbEncoder *e = mmd_render_encoder_new(cb, pd);
+   free(pd);
+   if (!e)
+      return false;
+   static const float tri[12] = {-1, -1, 0, 0, 3, -1, 0, 0, -1, 3, 0, 0}; /* one triangle over the target */
+   const double vp[6] = {0, 0, (double)w, (double)h, 0.0, 1.0};
+   bool ok = mmd_render_set_pipeline(e, rp) && mmd_encoder_set_bytes(e, 1, tri, sizeof(tri), 30) &&
+             mmd_encoder_set_texture(e, 2, g->lut, 0) && mmd_encoder_set_texture(e, 2, src_a, 1) &&
+             (!src_b || mmd_encoder_set_texture(e, 2, src_b, 2)) && mmd_encoder_set_sampler(e, 2, g->smp, 0) &&
+             mmd_encoder_set_sampler(e, 2, g->smp, 1) && mmd_encoder_set_sampler(e, 2, g->smp, 2) &&
+             mmd_render_set_viewport(e, vp);
+   if (ok) {
+      memcpy(e->blend_color, push, sizeof(e->blend_color)); /* the fragment function's push words (MM_FS_FAU_WORDS) */
+      ok = mmd_render_draw(e, 3 /* triangles */, 0, 3, 1, 0);
+   }
+   /* the held texture referenced by the pass until the command buffer goes (a use that converts nothing) */
+   struct mmd_xr_use *u = ok ? malloc(sizeof(*u)) : NULL;
+   if (!u) {
+      mmd_encoder_discard(e);
+      return false;
+   }
+   held->refs++;
+   *u = (struct mmd_xr_use){.t = held};
+   e->xr = u;
+   e->nr_xr = 1;
+   return mmd_encoder_end(e);
+}
+
+/* The command buffer's entry for a held texture (made when absent) */
+struct mo_conv_cbt {
+   NmbTexture *t;
+   bool current, store;
+};
+
+static struct mo_conv_cbt *
+mo_conv_cb_entry(NmbCommandBuffer *cb, NmbTexture *t)
+{
+   for (unsigned i = 0; i < cb->nr_conv; i++)
+      if (cb->conv[i].t == t)
+         return &cb->conv[i];
+   struct mo_conv_cbt *n = realloc(cb->conv, (cb->nr_conv + 1) * sizeof(*n));
+   if (!n)
+      return NULL;
+   cb->conv = n;
+   n[cb->nr_conv] = (struct mo_conv_cbt){.t = t}; /* referenced by the pass that named it, until the cb goes */
+   return &n[cb->nr_conv++];
+}
+
+/* Before a pass is added (mmd_encoder_end): its held textures' conversions made passes of the command buffer -- a
+ * load before it where it reads a shadow not current, a store owed where it writes one. What is left on the CPU (a
+ * texture the GPU cannot take, a pass that could not be made) keeps its use's flags for mo_xr_pass. */
+static void
+mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec)
+{
+   if (!mo_conv_on())
+      return;
+   for (unsigned i = 0; i < rec->nr_xr; i++) {
+      struct mmd_xr_use *u = &rec->xr[i];
+      NmbTexture *t = u->t;
+      if (!u->load && !u->store && !u->discard)
+         continue;
+      pthread_mutex_lock(&t->xr->lock);
+      struct mo_conv_tex *g = mo_conv_tex_get(t);
+      pthread_mutex_unlock(&t->xr->lock);
+      struct mo_conv_cbt *c = g ? mo_conv_cb_entry(cb, t) : NULL;
+      if (!c) {
+         __atomic_fetch_add(&mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
+         continue;
+      }
+      if (u->load && (!c->current || mm_conv_mutation == 5)) {
+         if (!mo_conv_pass(cb, t, &g->load, g->shadow, NULL, g->a, g->b, (uint32_t)t->desc.width,
+                           (uint32_t)t->desc.height, g->push)) {
+            __atomic_fetch_add(&mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
+            continue; /* the CPU loads it before the pass */
+         }
+         c->current = true;
+         __atomic_fetch_add(&mo_conv_n_loads, 1, __ATOMIC_RELAXED);
+         pthread_mutex_lock(&t->xr->lock);
+         t->xr->stats.gpu_loads++;
+         pthread_mutex_unlock(&t->xr->lock);
+         if (mm_verbose)
+            fprintf(mm_verbose_out(), "mali-metal: G1: %llux%llu format %llu: a load pass before pass %u\n",
+                    (unsigned long long)t->desc.width, (unsigned long long)t->desc.height,
+                    (unsigned long long)t->desc.format, cb->nr_passes);
+      }
+      if (u->store) {
+         c->store = true;
+         c->current = true; /* the pass renders the content */
+      }
+      /* a target not stored: the tile writeback skipped, the shadow left as it was */
+      if (mm_conv_mutation != 4)
+         u->load = u->store = u->discard = false;
+   }
+}
+
+/* At the commit: each owed store, passes at the command buffer's end. A store the GPU could not make is the CPU's
+ * after the last pass (mo_xr_pass), as before G1. */
+static bool
+mo_conv_commit(NmbCommandBuffer *cb)
+{
+   for (unsigned i = 0; i < cb->nr_conv; i++) {
+      struct mo_conv_cbt *c = &cb->conv[i];
+      if (!c->store)
+         continue;
+      NmbTexture *t = c->t;
+      struct mo_xr *xr = t->xr;
+      struct mo_conv_tex *g = xr->gc;
+      bool ok = true;
+      for (unsigned s = 0; s < g->nr_store && ok; s++) {
+         const bool mrt = g->store[s].kind == MM_CONV_YCC_STORE_444 || (g->store[s].kind == MM_CONV_XR_STORE &&
+                                                                         g->store[s].alpha);
+         NmbTexture *rt0 = g->store[s].kind == MM_CONV_YCC_STORE_CHROMA ? g->b : g->a;
+         ok = mo_conv_pass(cb, t, &g->store[s], rt0, mrt ? g->b : NULL, g->shadow, NULL, g->store_w[s],
+                           g->store_h[s], g->push);
+      }
+      pthread_mutex_lock(&xr->lock);
+      xr->mirror_valid = false; /* the planes are the GPU's now: a CPU load converts them all again */
+      if (g->nr_store && ok)
+         xr->stats.gpu_stores++;
+      pthread_mutex_unlock(&xr->lock);
+      if (!g->nr_store) /* a layout no pass stores (mo_ycc_store's rule): the planes left as they are */
+         continue;
+      if (ok) {
+         __atomic_fetch_add(&mo_conv_n_stores, 1, __ATOMIC_RELAXED);
+         continue;
+      }
+      __atomic_fetch_add(&mo_conv_n_cpu, 1, __ATOMIC_RELAXED);
+      if (!cb->nr_passes)
+         return false;
+      struct mmd_pass *last = &cb->passes[cb->nr_passes - 1];
+      struct mmd_xr_use *n = realloc(last->xr, (last->nr_xr + 1) * sizeof(*n));
+      if (!n) {
+         MMD_REFUSE("mali-metal: out of memory");
+         return false;
+      }
+      t->refs++;
+      n[last->nr_xr++] = (struct mmd_xr_use){.t = t, .store = true};
+      last->xr = n;
+   }
+   return true;
+}
+
+static void
+mo_conv_view(const NmbTexture *t, struct mm_conv_view *v)
+{
+   *v = t ? (struct mm_conv_view){t->base, t->row_pitch, t->desc.width, t->desc.height, t->desc.format}
+          : (struct mm_conv_view){0};
+}
+
+bool
+mm_objects_texture_conv(struct NmbTexture *t, struct mm_conv_info *out)
+{
+   memset(out, 0, sizeof(*out));
+   if (!t || !t->xr)
+      return false;
+   pthread_mutex_lock(&t->xr->lock);
+   struct mo_conv_tex *g = mo_conv_tex_get(t);
+   pthread_mutex_unlock(&t->xr->lock);
+   if (!g)
+      return false;
+   memcpy(out->load, &g->load, sizeof(g->load));
+   for (unsigned i = 0; i < 2; i++)
+      memcpy(out->store[i], &g->store[i], sizeof(g->store[i]));
+   out->nr_store = g->nr_store;
+   memcpy(out->push, g->push, sizeof(out->push));
+   memcpy(out->store_w, g->store_w, sizeof(out->store_w));
+   memcpy(out->store_h, g->store_h, sizeof(out->store_h));
+   mo_conv_view(g->shadow, &out->shadow);
+   mo_conv_view(g->a, &out->a);
+   mo_conv_view(g->b, &out->b);
+   return true;
+}
+
+unsigned
+mm_objects_command_buffer_passes(const struct NmbCommandBuffer *cb, bool *ran_synced)
+{
+   if (ran_synced)
+      *ran_synced = cb->ran_synced;
+   return cb->nr_passes;
 }
