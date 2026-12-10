@@ -497,6 +497,76 @@ test_replay_leaks(const struct replay_frame_ctx *ctx)
    }
 }
 
+
+/* P3: the caches go back to the kernel after a while without a commit; twin: with the trim off they stay */
+static void
+test_replay_idle_trim(const struct replay_frame_ctx *ctx)
+{
+   for (unsigned twin = 0; twin < 2; twin++) {
+      struct mm_guard_stats gs;
+      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle trim twin: frames" : "idle trim: frames", &gs);
+      uint64_t idle0 = 0, idle1 = 0, bytes0 = 0, bytes1 = 0;
+      mm_objects_trim_stats(ctx->dev, &idle0, NULL, &bytes0);
+      struct mm_bo_cache_stats pc0, rc0, pc1, rc1;
+      mm_objects_bo_cache_stats(ctx->dev, &pc0);
+      mm_objects_res_cache_stats(ctx->dev, &rc0);
+      mm_objects_idle_trim_ms(ctx->dev, twin ? 0 : 60);
+      replay_sleep_ns(400ull * 1000000ull);
+      mm_objects_trim_stats(ctx->dev, &idle1, NULL, &bytes1);
+      mm_objects_bo_cache_stats(ctx->dev, &pc1);
+      mm_objects_res_cache_stats(ctx->dev, &rc1);
+      mm_objects_idle_trim_ms(ctx->dev, 0);
+      printf("mali-metal: idle trim%s: pass cache %u (%llu bytes) -> %u, resource cache %u (%llu bytes) -> %u, %llu "
+             "trims, %llu bytes\n", twin ? " (twin: off)" : "", pc0.count, (unsigned long long)pc0.bytes, pc1.count,
+             rc0.count, (unsigned long long)rc0.bytes, rc1.count, (unsigned long long)(idle1 - idle0),
+             (unsigned long long)(bytes1 - bytes0));
+      if (!twin)
+         CHECK(pc0.count > 0 && pc1.count == 0 && rc1.count == 0 && idle1 == idle0 + 1 &&
+                  bytes1 - bytes0 == pc0.bytes + rc0.bytes,
+               "P3: idle 60 ms: both caches given back once (pass %u -> %u, resource %u -> %u, %llu trims)", pc0.count,
+               pc1.count, rc0.count, rc1.count, (unsigned long long)(idle1 - idle0));
+      else
+         CHECK(pc1.count == pc0.count && idle1 == idle0, "P3 twin: with the trim off the caches stay (%u -> %u)",
+               pc0.count, pc1.count);
+   }
+}
+
+
+/* P3: a texture's descriptors (its payload, in the device's state pool) go back with it: 4000 textures made and
+ * dropped grow the state pool by nothing. Twin (mm_cache_mutation 4: payloads not reused): it grows. */
+static void
+test_replay_payloads(const struct replay_frame_ctx *ctx)
+{
+   struct mm_device *mdev = mm_objects_mm_device(ctx->dev);
+   for (unsigned twin = 0; twin < 2; twin++) {
+      if (twin)
+         mm_cache_mutation |= 4;
+      uint64_t b0, b1, r0, r1;
+      unsigned s0, s1;
+      mm_device_pool_stats(mdev, &s0, &b0, NULL, NULL);
+      mm_device_payload_stats(mdev, NULL, &r0);
+      uint32_t rnd = 99;
+      for (unsigned i = 0; i < 4000; i++) {
+         rnd = rnd * 1103515245u + 12345u;
+         struct NmbTextureDescriptor d = {.type = 2, .format = FMT_BGRA8, .width = 16 + (rnd >> 8) % 64,
+                                          .height = 8 + (rnd >> 20) % 64, .levels = 1 + (rnd >> 28) % 3, .samples = 1,
+                                          .usage = 5};
+         NmbTexture *t = mmd_texture_new(ctx->dev, &d);
+         mmd_texture_release(t);
+      }
+      mm_cache_mutation &= ~4u;
+      mm_device_pool_stats(mdev, &s1, &b1, NULL, NULL);
+      mm_device_payload_stats(mdev, NULL, &r1);
+      printf("mali-metal: texture payloads%s: 4000 textures: state pool %u -> %u buffers, %llu reused\n",
+             twin ? " (twin: not reused)" : "", s0, s1, (unsigned long long)(r1 - r0));
+      if (!twin)
+         CHECK(s1 == s0 && r1 - r0 >= 3990, "P3: textures made and dropped leave the state pool as it was (%u -> %u, "
+               "%llu reused)", s0, s1, (unsigned long long)(r1 - r0));
+      else
+         CHECK(s1 > s0, "P3 twin: payloads not reused grow the state pool (%u -> %u)", s0, s1);
+   }
+}
+
 /* Renders one heavy frame (`frame[0..14]`) through the Metal ABI and measures encode, scheduled, and complete times. */
 static void
 test_replay_pacing(const struct replay_frame_ctx *ctx)
@@ -895,7 +965,9 @@ mm_test_replay(void)
          "twin: the guard catches memory recycled under a queued chain (freed %llu, rewritten %llu)",
          (unsigned long long)gs.freed_in_flight, (unsigned long long)gs.rewritten_in_flight);
 #endif
+   test_replay_payloads(&ctx);
    test_replay_leaks(&ctx);
+   test_replay_idle_trim(&ctx);
    test_replay_pacing(&ctx);
    test_replay_phone_churn(&ctx);
    /* Render-pass load/store hygiene + mutation twin:

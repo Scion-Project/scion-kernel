@@ -101,6 +101,15 @@ struct mm_device {
    /* Shader code, one copy a binary (mm_code_upload): pipelines share their functions' binaries (Core Animation's
     * vertex functions, the cache's hits), so the code a device keeps grows with its distinct binaries. */
    pthread_mutex_t code_lock;
+   /* P3: texture payloads (surface descriptors in the state pool) of destroyed images, for the next image of the
+    * same size: the state pool grew by every texture ever made (code_lock) */
+   struct mm_payload_free {
+      uint64_t gpu;
+      void *cpu;
+      uint32_t size, align;
+   } *payload_free;
+   unsigned nr_payload_free, cap_payload_free;
+   uint64_t payload_reuses;
    struct hash_table_u64 *codes;
    uint64_t code_bytes, code_bytes_shared;
 };
@@ -157,6 +166,8 @@ struct mm_image {
    struct mali_texture_packed texture; /* packed once; a draw copies it into its texture table */
    bool memoryless;                    /* no memory: a target that lives in the tile buffer only */
    uint64_t payload;                   /* the surface descriptors it points at, in the device's state pool */
+   void *payload_cpu;
+   uint32_t payload_size, payload_align;
 };
 
 struct mm_sampler {

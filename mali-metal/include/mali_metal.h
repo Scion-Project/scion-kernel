@@ -520,6 +520,10 @@ bool mm_pass_record_jobs(struct mm_pass *, uint64_t vtc_jc, uint64_t frag_jc);
 unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_size);
 /* P3: the pass cache's refusals: a buffer a live pass owned handed out again, a buffer put in twice */
 void mm_device_bo_cache_refusals(struct mm_device *, uint64_t *double_owned, uint64_t *double_put);
+/* P3: every cached pass buffer given back to the kernel; the bytes (and *count, when not NULL) */
+uint64_t mm_device_bo_cache_trim(struct mm_device *, unsigned *count);
+/* P3: destroyed images' texture payloads waiting for the next image of their size, and how many were reused */
+void mm_device_payload_stats(struct mm_device *, unsigned *free_count, uint64_t *reuses);
 /* P3 tests: the device's pass cache directly (put a buffer, take one of `size`); with mm_cache_mutation set the
  * ownership checks are off (the twin) */
 void mm_device_bo_cache_put_test(struct mm_device *, struct mm_bo *);
@@ -580,6 +584,12 @@ void mm_objects_texture_zero_stats(struct NmbDevice *, uint64_t *zeroed, uint64_
 void mm_objects_bo_cache_limit(struct NmbDevice *, uint64_t bytes);
 /* P3 tests: the device's encoder device (its pools and pass cache) */
 struct mm_device *mm_objects_mm_device(struct NmbDevice *);
+/* P3: both caches (pass buffers, recycled resources) given back to the kernel now; `why` is logged. The bytes. */
+uint64_t mm_objects_trim(struct NmbDevice *, const char *why);
+/* P3: after `ms` without a commit the caches are given back (0: never; default MM_IDLE_TRIM_MS or 3000) */
+void mm_objects_idle_trim_ms(struct NmbDevice *, unsigned ms);
+/* P3: trims so far: on idle, on memory pressure, and their bytes */
+void mm_objects_trim_stats(struct NmbDevice *, uint64_t *idle, uint64_t *pressure, uint64_t *bytes);
 /* Emits the driver's per-frame kernel call & sync summary line through mm_log (automatic every 10 s on phone). */
 void mm_objects_perf_report(struct NmbDevice *);
 /* The bytes nmb_library_new takes as the built-in library (mm_vs_pos_uv, mm_fs_textured, mm_fs_solid: M0's shaders,

@@ -629,6 +629,27 @@ mm_device_bo_cache_refusals(struct mm_device *dev, uint64_t *double_owned, uint6
    pthread_mutex_unlock(&c->lock);
 }
 
+uint64_t
+mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
+{
+   struct mm_bo_cache *c = &dev->bo_cache;
+   pthread_mutex_lock(&c->lock);
+   struct mm_bo *bos = c->bos;
+   const unsigned n = c->n;
+   const uint64_t bytes = c->bytes;
+   c->bos = NULL;
+   c->n = c->cap = 0;
+   c->bytes = 0;
+   c->trims += n;
+   pthread_mutex_unlock(&c->lock);
+   for (unsigned i = 0; i < n; i++)
+      c->gpu->ops->bo_free(c->gpu->impl, &bos[i]);
+   free(bos);
+   if (count)
+      *count = n;
+   return bytes;
+}
+
 void
 mm_device_bo_cache_put_test(struct mm_device *dev, struct mm_bo *bo)
 {
@@ -988,6 +1009,7 @@ mm_device_destroy(struct mm_device *dev)
       free(dev->frame_shaders[i]);
    free(dev->frame_shaders);
    free(dev->blend_shaders);
+   free(dev->payload_free);
    if (dev->locks) {
       pthread_mutex_destroy(&dev->tables_lock);
       pthread_mutex_destroy(&dev->code_lock);
@@ -1124,14 +1146,68 @@ mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t 
 static bool
 mm_image_emit(struct mm_image *img)
 {
-   struct pan_ptr payload =
-      pan_pool_alloc_aligned(&img->dev->state.base, GENX(pan_texture_estimate_payload_size)(&img->view),
-                             GENX(pan_texture_get_payload_alignment)(&img->view));
+   struct mm_device *dev = img->dev;
+   const uint32_t size = GENX(pan_texture_estimate_payload_size)(&img->view);
+   const uint32_t align = GENX(pan_texture_get_payload_alignment)(&img->view);
+   struct pan_ptr payload = {0};
+   if (!(mm_cache_mutation & 4)) { /* P3: a destroyed image's payload of this size (the twin: none) */
+      pthread_mutex_lock(&dev->code_lock);
+      for (unsigned i = dev->nr_payload_free; i-- > 0;) {
+         const struct mm_payload_free *f = &dev->payload_free[i];
+         if (f->size == size && f->align == align) {
+            payload = (struct pan_ptr){.cpu = f->cpu, .gpu = f->gpu};
+            dev->payload_free[i] = dev->payload_free[--dev->nr_payload_free];
+            dev->payload_reuses++;
+            break;
+         }
+      }
+      pthread_mutex_unlock(&dev->code_lock);
+   }
+   if (!payload.cpu)
+      payload = pan_pool_alloc_aligned(&dev->state.base, size, align);
    if (!payload.cpu)
       return false;
+   memset(payload.cpu, 0, size);
    GENX(pan_sampled_texture_emit)(&img->view, &img->texture, &payload);
    img->payload = payload.gpu;
+   img->payload_cpu = payload.cpu;
+   img->payload_size = size;
+   img->payload_align = align;
    return true;
+}
+
+/* P3: an image's payload kept for the next image of its size (images go once the GPU is done with them: a command
+ * buffer holds its textures until it completes, as it holds their memory, which goes to the resource cache) */
+static void
+mm_image_payload_free(struct mm_image *img)
+{
+   struct mm_device *dev = img->dev;
+   if (!img->payload_cpu || !dev)
+      return;
+   pthread_mutex_lock(&dev->code_lock);
+   if (dev->nr_payload_free == dev->cap_payload_free && dev->cap_payload_free < 16384) {
+      const unsigned cap = dev->cap_payload_free ? 2 * dev->cap_payload_free : 64;
+      struct mm_payload_free *n = realloc(dev->payload_free, cap * sizeof(*n));
+      if (n) {
+         dev->payload_free = n;
+         dev->cap_payload_free = cap;
+      }
+   }
+   if (dev->nr_payload_free < dev->cap_payload_free)
+      dev->payload_free[dev->nr_payload_free++] =
+         (struct mm_payload_free){img->payload, img->payload_cpu, img->payload_size, img->payload_align};
+   pthread_mutex_unlock(&dev->code_lock);
+}
+
+void
+mm_device_payload_stats(struct mm_device *dev, unsigned *free_count, uint64_t *reuses)
+{
+   pthread_mutex_lock(&dev->code_lock);
+   if (free_count)
+      *free_count = dev->nr_payload_free;
+   if (reuses)
+      *reuses = dev->payload_reuses;
+   pthread_mutex_unlock(&dev->code_lock);
 }
 
 /* dim: 2D, 1D (MTLTextureType1D: a row, height 1) as PanVK makes a VK_IMAGE_TYPE_1D image and its 1D view -- a 1D
@@ -1272,6 +1348,8 @@ mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first
 void
 mm_image_destroy(struct mm_image *img)
 {
+   if (img)
+      mm_image_payload_free(img);
    free(img);
 }
 
