@@ -29,7 +29,9 @@
 #if defined(__linux__) && defined(__aarch64__)
 #include <asm/sigcontext.h>
 #endif
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__APPLE__)
+#include <sys/ucontext.h>
+#elif defined(__linux__)
 #include <ucontext.h>
 #endif
 
