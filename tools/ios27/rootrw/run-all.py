@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run-all.py [--list files284.txt] [--ref ref] [--stage stage] [--mode auto|A|T]  -> stage/<abs path> + manifest.json
 Runs macho-rewrite over every listed file (reference copies under ref/<abs path>)."""
-import sys, os, json, hashlib, importlib.util, subprocess, re, argparse, time, shutil
+import os, json, hashlib, importlib.util, subprocess, re, argparse, time, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location('macho_rewrite', os.path.join(HERE, 'macho-rewrite.py'))

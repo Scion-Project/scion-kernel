@@ -6,7 +6,7 @@
 # screen swipes 60-90 s, Settings tapped at 95 s, 16 scroll swipes 100-130 s, Home 135 s); a window with no frame prints
 # "no samples" (a static screen). Also: exec counts of a few daemons, crashes, self-sent SIGKILLs (the sweetspeed&32 log), and the
 # prewarm / async-GPU / failure lines.
-import os, re, statistics as st, sys
+import re, statistics as st, sys
 
 if len(sys.argv) < 3:
     sys.exit(__doc__)

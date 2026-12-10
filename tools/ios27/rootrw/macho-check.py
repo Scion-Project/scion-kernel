@@ -24,7 +24,7 @@ Checks per file/slice:
      the manifest documents as left; every distinct stub-region word decodes on cortex-a53 except native LSE words
      (the A55 half of dual bodies).
 """
-import sys, os, struct, json, argparse, subprocess, re, collections, importlib.util, tempfile, hashlib
+import sys, os, struct, json, argparse, subprocess, re, collections, importlib.util, tempfile
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))

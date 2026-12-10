@@ -21,7 +21,7 @@ others are printed as they are, with the image the img line names when there is 
 --ipsw  the ipsw binary (default: `ipsw` on PATH). Without --dsc only the unslid addresses are printed.
 Nothing of Apple's is in this script; it reads only the log and the cache you give it.
 """
-import argparse, os, re, shutil, subprocess, sys, tempfile
+import argparse, os, re, shutil, subprocess, tempfile
 
 CACHE_LO, CACHE_HI = 0x180000000, 0x400000000   # where iOS 27's arm64e shared cache is mapped (unslid)
 HEAD = re.compile(r'CRASH (\S+?)\[(\d+)\] sig (\d+) code (0x[0-9a-f]+) sub (0x[0-9a-f]+) slide (0x[0-9a-f]+) mh (0x[0-9a-f]+)')

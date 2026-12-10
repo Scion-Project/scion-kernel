@@ -41,7 +41,7 @@ TEXTDATA_SKIP=skip.npy (textdata-guard.py map; docs/ios27/TEXT-DATA.md): the wor
 instructions. A candidate among them is left as it is (no thunk, no body), counted as data_left and logged as
 "SITE WORD D".
 """
-import argparse, glob, os, struct, sys
+import argparse, glob, os, struct
 import numpy as np
 
 # ---------------------------------------------------------------------------------------------------

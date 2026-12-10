@@ -14,7 +14,7 @@ RDM, DotProd, FP16, DPB; M3 = Mongoose M3 v8.0) and what handles it today:
             CPU-feature check, which the kernel answers for the A55: a static count
             is an upper bound on what runs)
   nop     = a hint, already a NOP on both cores"""
-import glob, os, struct, sys
+import glob, struct, sys
 import numpy as np
 
 main = sys.argv[1]

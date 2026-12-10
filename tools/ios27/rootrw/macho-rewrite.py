@@ -18,7 +18,7 @@ Where the thunks/bodies go:
   auto (default): T when it fits, else A.
   B (insert before __LINKEDIT + re-sign) is NOT implemented (see README.md).
 """
-import sys, os, struct, json, argparse, hashlib, importlib.util, collections
+import sys, os, struct, json, argparse, importlib.util, collections
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
