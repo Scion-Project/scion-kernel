@@ -107,6 +107,7 @@ struct mm_shader {
 
 struct mm_pipeline {
    struct mm_device *dev;
+   char label[112]; /* its functions, "vertex / fragment" (mm_pass_hang_report) */
    struct mm_shader vs, fs;
    enum pipe_format rt_formats[MM_MAX_COLORS]; /* PIPE_FORMAT_NONE: no attachment */
    unsigned rt_count;                            /* the last attachment + 1 */
@@ -140,6 +141,17 @@ struct mm_sampler {
    struct mali_sampler_packed packed;
 };
 
+/* N10: experiment switches (mtl2-env lines; src/encoder.c mm_switches_init) */
+struct mm_switches {
+   char skip_pipelines[256]; /* MM_SKIP_PIPELINES: draws whose functions' names contain one of these (comma list) */
+   uint32_t draw_limit, pass_limit; /* MM_DRAW_LIMIT (a pass's first N draws), MM_PASS_LIMIT (a command buffer's) */
+   unsigned skip_instanced, skip_indexed, skip_blend_shaders, skip_textured, no_tiler;
+   uint64_t tiler_heap_bytes, log_max_bytes;
+   unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
+   bool any;
+};
+extern struct mm_switches mm_sw;
+
 struct mm_pass {
    struct mm_device *dev;
    struct mm_pool pool; /* descriptors for this pass only */
@@ -151,6 +163,7 @@ struct mm_pass {
    struct pan_jc vtc_jc;
    struct pan_ptr tls, tiler_heap_desc, tiler_ctx_desc, fbd, frag_job;
    uint32_t draws;
+   uint32_t skipped; /* draws an experiment left out (mm_sw) */
    uint32_t jobs;
    bool ended;
    bool compute;        /* mm_compute_begin: dispatches, no targets */
@@ -167,6 +180,13 @@ struct mm_pass {
    uint32_t dbg_counts[4];
    uint64_t dbg_vertex_job[4], dbg_tiler_job[4]; /* N1e: the draws' jobs, for mm_pass_dump */
    unsigned dbg_draws;
+   /* N10: every draw's jobs and counts, for mm_pass_hang_report (a few dozen bytes a draw) */
+   struct mm_draw_note {
+      uint64_t vertex_job, tiler_job;
+      const struct mm_pipeline *pipeline;
+      uint32_t first, range, instances, padded, count, index_size, primitive, textures;
+   } *notes;
+   unsigned nr_notes, cap_notes;
 };
 
 /* A kernel (mm_kernel_new). The driver's table, one more uniform buffer past the function's own, holds what Metal

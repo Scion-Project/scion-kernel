@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "drm-uapi/panfrost_drm.h"
 #include "mm_test.h"
@@ -42,6 +43,7 @@ static struct {
    uint32_t nr_syncs;
    int64_t last_timeout;
    bool leave_jobs; /* the GPU ran nothing: job headers left as encoded */
+   unsigned stop_after; /* N10: the GPU finished this many jobs of each chain, then hung (0: no hang) */
 } K;
 
 static unsigned
@@ -125,7 +127,8 @@ k_submit(struct drm_panfrost_submit *s)
       m->submits[m->nr_submits++] = (struct mm_fake_submit){s->jc, 0};
    }
    /* The GPU marks each job it ran done in its header (exception status 0x01), as the driver checks after the wait. */
-   for (uint64_t job = s->jc; job && !K.leave_jobs;) {
+   unsigned ran = 0;
+   for (uint64_t job = s->jc; job && !K.leave_jobs && !(K.stop_after && ran++ == K.stop_after);) {
       uint32_t *hdr = mm_fake_gpu_cpu(m, job, 32);
       if (!hdr)
          break;
@@ -373,14 +376,304 @@ test_failures(void)
    CHECK(!g->ops->submit(g->impl, 0, bo.gpu, &seqno) && strstr(mm_last_error(), "SUBMIT of the fragment chain"),
          "a refused SUBMIT: %s", mm_last_error());
    K.fail_submit = false;
-   void *odd = aligned_alloc(4096, 8192);
-   struct mm_bo imp;
-   CHECK(!g->ops->bo_import(g->impl, odd, 8192, "odd", &imp) && strstr(mm_last_error(), "IMPORT_HOST"),
-         "memory not on 16 KiB pages refused by the kernel: %s", mm_last_error());
-   free(odd);
+   /* N9: newBufferWithBytesNoCopy: lengths that are not whole 16 KiB pages (4096 to 1478656 bytes) were refused by
+    * StarbiteMali's IMPORT_HOST. The kernel gets the 16 KiB window around them, the buffer is the caller's bytes. */
+   char *pages = aligned_alloc(16384, 49152);
+   for (unsigned i = 0; pages && i < 49152; i++)
+      pages[i] = (char)(i * 7 + 1);
+   const struct {
+      uint64_t at, size, window;
+   } odd[] = {{0, 4096, 16384}, {0, 8192, 16384}, {4096, 8192, 16384}, {12288, 8192, 32768}, {0, 40960, 49152},
+              {0, 16384, 16384}};
+   for (unsigned i = 0; pages && i < sizeof(odd) / sizeof(odd[0]); i++) {
+      struct mm_bo imp;
+      const unsigned imports0 = K.imports, misaligned0 = K.misaligned;
+      CHECK(g->ops->bo_import(g->impl, pages + odd[i].at, odd[i].size, "odd", &imp) && imp.imported &&
+               imp.cpu == pages + odd[i].at && imp.size == odd[i].size,
+            "%llu bytes at +%llu imported: %s", (unsigned long long)odd[i].size, (unsigned long long)odd[i].at,
+            mm_last_error());
+      CHECK(K.imports - imports0 == 1 && K.misaligned == misaligned0, "through one whole-page IMPORT_HOST");
+      const struct mm_bo *k = mm_fake_gpu_find(K.mem, imp.gpu - odd[i].at % 16384, odd[i].window);
+      CHECK(k && k->size == odd[i].window && k->cpu == pages + odd[i].at - odd[i].at % 16384,
+            "the kernel's buffer is the %llu-byte window", (unsigned long long)odd[i].window);
+      const char *seen = mm_fake_gpu_cpu(K.mem, imp.gpu, odd[i].size);
+      CHECK(seen == pages + odd[i].at && seen[odd[i].size - 1] == pages[odd[i].at + odd[i].size - 1],
+            "the buffer's GPU address is the caller's first byte, its last byte the caller's last");
+      mm_drm_gpu_stats(g, &st0);
+      const struct mm_range all = {.gpu = imp.gpu - 65536, .size = 1u << 20};
+      g->sync_by_caller = true;
+      g->ops->sync(g->impl, &all, 1);
+      g->sync_by_caller = false;
+      mm_drm_gpu_stats(g, &st1);
+      CHECK(st1.host_sync_bytes - st0.host_sync_bytes == odd[i].size, "cache maintenance of the caller's bytes only (%llu)",
+            (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+      const unsigned live = k_live_bos();
+      g->ops->bo_free(g->impl, &imp);
+      CHECK(k_live_bos() == live - 1, "freed by its own address");
+      /* twin: the caller's range as it is, which is what N9 asked: the stand-in kernel refuses it like StarbiteMali */
+      uint32_t h = 0;
+      if (odd[i].size % 16384 || odd[i].at % 16384)
+         CHECK(starbite_drm_import_host(K_FD, pages + odd[i].at, odd[i].size, &h) == -1 && errno == EINVAL &&
+                  K.misaligned == misaligned0 + 1,
+               "twin: the raw %llu bytes refused by the kernel", (unsigned long long)odd[i].size);
+   }
+   free(pages);
    g->ops->bo_free(g->impl, &bo);
    mm_drm_gpu_close(g);
    CHECK(k_live_bos() == 0 && K.bad == 0, "closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
+/* mm_log's lines (mm_set_log_hook), as the frontend's console gets them */
+static struct {
+   char text[16384];
+   unsigned lines;
+} L;
+
+static void
+k_log(const char *line)
+{
+   const size_t n = strlen(L.text);
+   snprintf(L.text + n, sizeof(L.text) - n, "%s\n", line);
+   L.lines++;
+}
+
+static void
+k_log_reset(void)
+{
+   L.text[0] = 0;
+   L.lines = 0;
+}
+
+/* N10: N9's hang (the kernel: "async chain ... req 0 FAILED after 2000 ms: js_status 0x8", every frame; mali-metal:
+ * "a job of pass 0 did not complete") said nothing of which job. Now the first such pass of a process is reported,
+ * whatever MM_VERBOSE says: here the stand-in GPU stops part way through a chain of three draws, as a GPU that hangs
+ * on one job leaves its header and every later one unwritten. */
+static void
+test_hang_report(void)
+{
+   k_reset();
+   mm_set_log_hook(k_log);
+   mm_hang_report_rearm();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   CHECK(dev != NULL, "a device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbQueue *q = mmd_queue_new(dev);
+   const float v[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(v), 0, v);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbLibrary *lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
+   NmbFunction *fs = lib ? mmd_function_new(lib, "mm_fs_solid") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(vbo && target && rp, "objects: %s", mmd_last_error());
+   /* stop_after: 0 every job done; 2: draw 0's two jobs, then draw 1's vertex job hangs; 3: its tiler job; the
+    * last round hangs again, and says nothing (once a process) */
+   const struct {
+      unsigned stop;
+      const char *first_bad, *draw;
+      unsigned lines_after;
+   } rounds[] = {
+      {0, NULL, NULL, 0},
+      {2, "vertex/tiler job 2 at", "the vertex job's draw 1 of 3", 1},
+      {3, "vertex/tiler job 3 at", "the tiler job's draw 1 of 3", 1},
+      {2, NULL, NULL, 0},
+   };
+   for (unsigned r = 0; r < sizeof(rounds) / sizeof(rounds[0]) && rp; r++) {
+      if (r == 2)
+         mm_hang_report_rearm();
+      k_log_reset();
+      K.stop_after = rounds[r].stop;
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = 64, .height = 32};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      CHECK(enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
+               mmd_render_draw(enc, 4, 0, 4, 1, 0) && mmd_render_draw(enc, 4, 0, 4, 3, 0) &&
+               mmd_render_draw(enc, 4, 1, 3, 1, 0) && mmd_encoder_end(enc) && mmd_command_buffer_commit(cb) &&
+               mmd_command_buffer_wait(cb, 1000) == 0,
+            "three draws committed: %s", mmd_last_error());
+      const bool failed = mmd_command_buffer_status(cb) == 5;
+      CHECK(failed == (rounds[r].stop != 0), "round %u: %s", r, failed ? "failed" : "completed");
+      if (rounds[r].first_bad) {
+         char want[96];
+         snprintf(want, sizeof(want), "%s", rounds[r].first_bad);
+         const char *bad = strstr(L.text, "<- the first not done");
+         const char *line = bad;
+         while (line && line > L.text && line[-1] != '\n')
+            line--;
+         CHECK(bad && strstr(line, want) && strstr(line, "index ") && strstr(line, "(not run)"),
+               "round %u: the first unfinished job named (%s):\n%s", r, want, L.text);
+         CHECK(strstr(L.text, rounds[r].draw) && strstr(L.text, "built-in / built-in"),
+               "round %u: and its draw (%s) and pipeline", r, rounds[r].draw);
+         CHECK(strstr(L.text, "pass 0 of 1 of command buffer") && strstr(L.text, "3 draws, 7 jobs") &&
+                  strstr(L.text, "target 0: format") && strstr(L.text, "tiler: heap 0x") &&
+                  strstr(L.text, "fragment chain 0x"),
+               "round %u: the pass, its target, the tiler heap and both chains:\n%s", r, L.text);
+         char counts[64];
+         snprintf(counts, sizeof(counts), "6 jobs, %u done, %u not run", rounds[r].stop, 6 - rounds[r].stop);
+         CHECK(strstr(L.text, counts), "round %u: the chain's jobs counted (%s)", r, counts);
+         /* twin: the draw the report blames is the one whose job hung, not the one before or after */
+         CHECK(!strstr(L.text, "draw 0 of 3:") && !strstr(L.text, "draw 2 of 3:"), "round %u: no other draw blamed", r);
+      } else {
+         CHECK(!strstr(L.text, "hang:"), "round %u: no report (%u lines)", r, L.lines);
+      }
+      mmd_command_buffer_release(cb);
+   }
+   K.stop_after = 0;
+   /* the instanced draw's padded size and its encoding, as the report gives them */
+   if (rp) {
+      mm_hang_report_rearm();
+      k_log_reset();
+      K.stop_after = 2;
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = 64, .height = 32};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      CHECK(enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
+               mmd_render_draw(enc, 4, 0, 4, 1, 0) && mmd_render_draw(enc, 4, 0, 13, 5, 0) && mmd_encoder_end(enc) &&
+               mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0,
+            "an instanced draw committed: %s", mmd_last_error());
+      CHECK(strstr(L.text, "vertices 0+13, instances 5 (padded 14)") && strstr(L.text, "invocation: 65 invocations"),
+            "the hung draw's instances, padded size and invocations:\n%s", L.text);
+      mmd_command_buffer_release(cb);
+      K.stop_after = 0;
+   }
+   mm_set_log_hook(NULL);
+   free(rpd);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+   mmd_texture_release(target);
+   mmd_buffer_release(vbo);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   CHECK(k_live_bos() == 0, "closed cleanly");
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
+/* N10: the experiment switches (mtl2-env lines): each leaves out what it names and nothing else, and none set is
+ * N9's driver. */
+static void
+test_switches(void)
+{
+   k_reset();
+   NmbDevice *dev = mmd_device_open("panfrost", NULL);
+   CHECK(dev != NULL, "a device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbQueue *q = mmd_queue_new(dev);
+   const float v[] = {-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0};
+   const uint16_t idx[4] = {0, 1, 2, 3};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(v), 0, v), *ibo = mmd_buffer_new(dev, sizeof(idx), 0, idx);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td);
+   NmbLibrary *lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+   NmbFunction *vs = lib ? mmd_function_new(lib, "mm_vs_pos_uv") : NULL;
+   NmbFunction *fs = lib ? mmd_function_new(lib, "mm_fs_solid") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(vbo && ibo && target && rp, "objects: %s", mmd_last_error());
+   char logpath[] = "/tmp/mm-switch-XXXXXX";
+   const int lfd = mkstemp(logpath);
+   if (lfd >= 0)
+      close(lfd);
+   /* name=value pairs (NULL: none set), the draws and jobs one command buffer of four draws -- plain, instanced,
+    * indexed, plain -- encodes in its only pass, and its passes run */
+   const struct {
+      const char *env[3];
+      unsigned draws, jobs;
+   } cases[] = {
+      {{NULL}, 4, 9},
+      {{"MM_DRAW_LIMIT=1"}, 1, 3},
+      {{"MM_SKIP_INSTANCED=1"}, 3, 7},
+      {{"MM_SKIP_INDEXED=1"}, 3, 7},
+      {{"MM_SKIP_PIPELINES=nothing,mm_vs"}, 4, 9}, /* built-ins are named "built-in": nothing left out */
+      {{"MM_SKIP_PIPELINES=nothing,built-in"}, 0, 1},
+      {{"MM_NO_TILER=1"}, 4, 5},
+      {{"MM_SKIP_INSTANCED=1", "MM_SKIP_INDEXED=1", "MM_DRAW_LIMIT=2"}, 1, 3}, /* the limit counts Metal's draws */
+      {{"MM_VERBOSE=1", "MM_LOG_FILE=", "MM_TILER_HEAP_MB=32"}, 4, 9},
+      {{NULL}, 4, 9}, /* twin: everything back */
+   };
+   const char *names[] = {"MM_DRAW_LIMIT", "MM_SKIP_INSTANCED", "MM_SKIP_INDEXED", "MM_SKIP_PIPELINES", "MM_NO_TILER",
+                          "MM_VERBOSE", "MM_LOG_FILE", "MM_TILER_HEAP_MB"};
+   for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]) && rp; c++) {
+      for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+         unsetenv(names[i]);
+      for (unsigned i = 0; i < 3 && cases[c].env[i]; i++) {
+         char nv[128];
+         snprintf(nv, sizeof(nv), "%s%s", cases[c].env[i], strcmp(cases[c].env[i], "MM_LOG_FILE=") ? "" : logpath);
+         char *eq = strchr(nv, '=');
+         *eq = 0;
+         setenv(nv, eq + 1, 1);
+      }
+      mm_verbose = 0;
+      mm_switches_reread();
+      K.nr_subs = 0; /* the stand-in's record of submissions: not looked at here, and finite */
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      struct NmbRenderPassDescriptor pass = {.width = 64, .height = 32};
+      pass.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+      NmbEncoder *enc = mmd_render_encoder_new(cb, &pass);
+      CHECK(enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
+               mmd_render_draw(enc, 4, 0, 4, 1, 0) && mmd_render_draw(enc, 4, 0, 4, 3, 0) &&
+               mmd_render_draw_indexed(enc, 4, 4, 0, ibo, 0, 1, 0, 0) && mmd_render_draw(enc, 4, 1, 3, 1, 0),
+            "case %u: four draws: %s", c, mmd_last_error());
+      struct mm_pass_stats st = {0};
+      mm_objects_encoder_stats(enc, &st);
+      CHECK(st.draws == cases[c].draws && st.jobs + 1 == cases[c].jobs,
+            "case %u (%s): %u draws and %u jobs encoded (want %u, %u)", c, cases[c].env[0] ? cases[c].env[0] : "none",
+            st.draws, st.jobs + 1, cases[c].draws, cases[c].jobs);
+      CHECK(mmd_encoder_end(enc) && mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 &&
+               mmd_command_buffer_status(cb) == 4,
+            "case %u: completed (%llu)", c, (unsigned long long)mmd_command_buffer_status(cb));
+      char err[256] = "";
+      mmd_command_buffer_error(cb, err, sizeof(err));
+      CHECK(!err[0], "case %u: %s", c, err);
+      mmd_command_buffer_release(cb);
+   }
+   FILE *lf = fopen(logpath, "r");
+   char text[4096] = "";
+   if (lf) {
+      text[fread(text, 1, sizeof(text) - 1, lf)] = 0;
+      fclose(lf);
+   }
+   CHECK(strstr(text, "mali-metal: pass 0: 4 draws"), "MM_VERBOSE's lines in MM_LOG_FILE: %.200s", text);
+   unlink(logpath);
+   for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+      unsetenv(names[i]);
+   mm_verbose = 0;
+   mm_switches_reread();
+   free(rpd);
+   mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(lib);
+   mmd_texture_release(target);
+   mmd_buffer_release(vbo);
+   mmd_buffer_release(ibo);
+   mmd_queue_release(q);
+   mmd_device_release(dev);
+   CHECK(k_live_bos() == 0, "closed cleanly");
    mm_fake_gpu_destroy(K.mem);
    K.mem = NULL;
 }
@@ -400,6 +693,7 @@ test_unfinished_jobs(void)
    NmbBuffer *buf = mmd_buffer_new_no_copy(dev, mem, 16384, 0);
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = w, .height = h, .levels = 1, .samples = 1};
    NmbTexture *tex = buf ? mmd_texture_new_on_buffer(buf, &td, 0, pitch, true) : NULL;
+   mm_set_log_hook(k_log);
    for (unsigned leave = 0; leave < 2 && tex; leave++) {
       K.leave_jobs = leave;
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
@@ -418,6 +712,7 @@ test_unfinished_jobs(void)
       mmd_command_buffer_release(cb);
    }
    K.leave_jobs = false;
+   mm_set_log_hook(NULL);
    mmd_texture_release(tex);
    mmd_buffer_release(buf);
    free(mem);
@@ -461,4 +756,6 @@ mm_test_drm(void)
    test_many_buffers();
    test_failures();
    test_unfinished_jobs();
+   test_hang_report();
+   test_switches();
 }

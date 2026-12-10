@@ -62,6 +62,29 @@ mm_set_refusal_hook(void (*hook)(const char *call, const char *reason))
    mm_refusal = hook;
 }
 
+static void (*mm_log_hook)(const char *line);
+
+void
+mm_set_log_hook(void (*hook)(const char *line))
+{
+   mm_log_hook = hook;
+}
+
+void
+mm_log(const char *fmt, ...)
+{
+   char line[512];
+   va_list ap;
+   va_start(ap, fmt);
+   vsnprintf(line, sizeof(line), fmt, ap);
+   va_end(ap);
+   void (*hook)(const char *) = mm_log_hook;
+   if (hook)
+      hook(line);
+   else
+      fprintf(stderr, "%s\n", line);
+}
+
 void
 mm_set_call(const char *call)
 {
@@ -228,6 +251,107 @@ PAN_POOL_ALLOCATOR(struct mm_pool, mm_pool_alloc)
  * (tools/ios27/gpu/starlte-g72-tri.c, HEAP_BYTES) and what the hierarchy mask is chosen against. */
 #define MM_TILER_HEAP_BYTES (16u << 20)
 
+/* N10: the switches for experiments on a phone (mtl2-env lines, read at device open; none set changes nothing), and
+ * where MM_VERBOSE's lines go: MM_LOG_FILE, up to MM_LOG_MAX_MB (16), else standard error (/dev/null in backboardd). */
+struct mm_switches mm_sw;
+static FILE *mm_vfile;
+
+FILE *
+mm_verbose_out(void)
+{
+   return mm_vfile ? mm_vfile : stderr;
+}
+
+uint32_t
+mm_switch_pass_limit(void)
+{
+   return mm_sw.pass_limit ? mm_sw.pass_limit : UINT32_MAX;
+}
+
+unsigned
+mm_switch_hang_reports(void)
+{
+   return mm_sw.hang_reports ? mm_sw.hang_reports : 1;
+}
+
+/* After a pass's verbose lines: past the cap the file stops growing and MM_VERBOSE turns off. */
+void
+mm_verbose_check(void)
+{
+   if (mm_vfile && mm_verbose && ftell(mm_vfile) > (long)mm_sw.log_max_bytes) {
+      mm_verbose = 0;
+      mm_log("mali-metal: switch: MM_LOG_FILE reached MM_LOG_MAX_MB (%u MiB): verbose lines stop",
+             (unsigned)(mm_sw.log_max_bytes >> 20));
+   }
+}
+
+static unsigned
+mm_env_uint(const char *name, unsigned dflt, unsigned max)
+{
+   const char *v = getenv(name);
+   if (!v || !*v)
+      return dflt;
+   char *end;
+   const unsigned long n = strtoul(v, &end, 10);
+   return *end || n > max ? dflt : (unsigned)n;
+}
+
+static void
+mm_switches_init(void)
+{
+   if (mm_vfile)
+      fclose(mm_vfile);
+   mm_vfile = NULL;
+   memset(&mm_sw, 0, sizeof(mm_sw));
+   if (getenv("MM_VERBOSE") && getenv("MM_VERBOSE")[0] == '1')
+      mm_verbose = 1;
+   mm_sw.log_max_bytes = (uint64_t)mm_env_uint("MM_LOG_MAX_MB", 16, 4096) << 20;
+   const char *file = getenv("MM_LOG_FILE");
+   if (mm_verbose && file && *file) {
+      mm_vfile = fopen(file, "a");
+      if (mm_vfile)
+         setvbuf(mm_vfile, NULL, _IOLBF, 0);
+      mm_log("mali-metal: switch: MM_VERBOSE lines to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
+             mm_vfile ? "" : strerror(errno));
+   }
+   const char *skip = getenv("MM_SKIP_PIPELINES");
+   if (skip && *skip)
+      snprintf(mm_sw.skip_pipelines, sizeof(mm_sw.skip_pipelines), "%s", skip);
+   mm_sw.draw_limit = mm_env_uint("MM_DRAW_LIMIT", UINT32_MAX, UINT32_MAX);
+   mm_sw.pass_limit = mm_env_uint("MM_PASS_LIMIT", UINT32_MAX, UINT32_MAX);
+   mm_sw.skip_instanced = mm_env_uint("MM_SKIP_INSTANCED", 0, 1);
+   mm_sw.skip_indexed = mm_env_uint("MM_SKIP_INDEXED", 0, 1);
+   mm_sw.skip_blend_shaders = mm_env_uint("MM_SKIP_BLEND_SHADERS", 0, 1);
+   mm_sw.skip_textured = mm_env_uint("MM_SKIP_TEXTURED", 0, 1);
+   mm_sw.no_tiler = mm_env_uint("MM_NO_TILER", 0, 1);
+   mm_sw.tiler_heap_bytes = mm_env_uint("MM_TILER_HEAP_MB", 16, 256) << 20;
+   if (!mm_sw.tiler_heap_bytes)
+      mm_sw.tiler_heap_bytes = MM_TILER_HEAP_BYTES;
+   mm_sw.hang_reports = mm_env_uint("MM_HANG_REPORTS", 1, 1000);
+   mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
+               mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
+               mm_sw.no_tiler;
+   if (mm_sw.any || mm_sw.tiler_heap_bytes != MM_TILER_HEAP_BYTES || mm_sw.hang_reports != 1)
+      mm_log("mali-metal: switch: experiments on: skip pipelines \"%s\", draw limit %d, pass limit %d, skip instanced %u "
+             "indexed %u blend shaders %u textured %u, no tiler jobs %u, tiler heap %u MiB, hang reports %u",
+             mm_sw.skip_pipelines, (int)mm_sw.draw_limit, (int)mm_sw.pass_limit, mm_sw.skip_instanced,
+             mm_sw.skip_indexed, mm_sw.skip_blend_shaders, mm_sw.skip_textured, mm_sw.no_tiler,
+             (unsigned)(mm_sw.tiler_heap_bytes >> 20), mm_sw.hang_reports);
+}
+
+void
+mm_switches_reread(void)
+{
+   mm_switches_init();
+}
+
+static void
+mm_switches_read(void)
+{
+   static pthread_once_t once = PTHREAD_ONCE_INIT;
+   pthread_once(&once, mm_switches_init);
+}
+
 struct mm_device *
 mm_device_new(struct mm_gpu *gpu)
 {
@@ -237,8 +361,7 @@ mm_device_new(struct mm_gpu *gpu)
       return NULL;
    }
    dev->gpu = gpu;
-   if (getenv("MM_VERBOSE") && getenv("MM_VERBOSE")[0] == '1')
-      mm_verbose = 1;
+   mm_switches_read();
    dev->model = pan_get_model(gpu->gpu_id, 0);
    if (!dev->model || pan_arch(gpu->gpu_id) != 6) {
       mm_set_error("mali-metal: GPU 0x%llx is not a Bifrost v6 GPU Mesa knows", (unsigned long long)gpu->gpu_id);
@@ -264,7 +387,7 @@ mm_device_new(struct mm_gpu *gpu)
       return NULL;
    }
 
-   if (!gpu->ops->bo_new(gpu->impl, MM_TILER_HEAP_BYTES, false, "mm-tiler-heap", &dev->tiler_heap) ||
+   if (!gpu->ops->bo_new(gpu->impl, mm_sw.tiler_heap_bytes, false, "mm-tiler-heap", &dev->tiler_heap) ||
        !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions",
                          &dev->sample_positions)) {
       mm_device_destroy(dev);
@@ -1112,6 +1235,9 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       return NULL;
    }
    p->dev = dev;
+   snprintf(p->label, sizeof(p->label), "%s / %s",
+            desc->vs_air ? mm_air_function_name(desc->vs_air) : "built-in", 
+            desc->fs_air ? mm_air_function_name(desc->fs_air) : "built-in");
    memcpy(p->rt_formats, rt_formats, sizeof(rt_formats));
    p->rt_count = rt_count;
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
@@ -1421,6 +1547,49 @@ mm_varying_buffer(struct mm_pass *pass, struct mali_attribute_buffer_packed *slo
    return t.gpu;
 }
 
+/* An experiment's draw left out (mm_sw), counted and said once a pipeline-and-reason. */
+static bool
+mm_switch_skips(struct mm_pass *pass, const struct mm_pipeline *p, const struct mm_draw *d)
+{
+   const char *why = NULL;
+   if (pass->draws + pass->skipped >= mm_sw.draw_limit)
+      why = "MM_DRAW_LIMIT";
+   else if (mm_sw.skip_instanced && d->instance_count > 1)
+      why = "MM_SKIP_INSTANCED";
+   else if (mm_sw.skip_indexed && d->index_size)
+      why = "MM_SKIP_INDEXED";
+   else if (mm_sw.skip_textured && p->fs.info.texture_count)
+      why = "MM_SKIP_TEXTURED";
+   for (unsigned rt = 0; !why && mm_sw.skip_blend_shaders && rt < MM_MAX_COLORS; rt++)
+      if (p->blend_shader[rt])
+         why = "MM_SKIP_BLEND_SHADERS";
+   if (!why && mm_sw.skip_pipelines[0]) {
+      char list[sizeof(mm_sw.skip_pipelines)], *save = NULL;
+      snprintf(list, sizeof(list), "%s", mm_sw.skip_pipelines);
+      for (char *name = strtok_r(list, ", ", &save); name && !why; name = strtok_r(NULL, ", ", &save))
+         if (strstr(p->label, name))
+            why = "MM_SKIP_PIPELINES";
+   }
+   if (!why)
+      return false;
+   pass->skipped++;
+   static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+   static const void *said[64];
+   static const char *said_why[64];
+   static unsigned nr_said;
+   pthread_mutex_lock(&lock);
+   bool new = true;
+   for (unsigned i = 0; i < nr_said && new; i++)
+      new = !(said[i] == p && said_why[i] == why);
+   if (new && nr_said < 64) {
+      said[nr_said] = p;
+      said_why[nr_said++] = why;
+      mm_log("mali-metal: switch: %s leaves out draws of %s", why, p->label);
+   }
+   pthread_mutex_unlock(&lock);
+   return true;
+}
+
 bool
 mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
 {
@@ -1447,6 +1616,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    }
    if (d->vertex_count == 0)
       return true; /* Metal draws nothing, and so do we */
+   if (mm_sw.any && mm_switch_skips(pass, p, d))
+      return true;
    if (d->texture_count < p->fs.info.texture_count || d->sampler_count < p->fs.info.sampler_count) {
       mm_set_error("mali-metal: the fragment function samples %u textures with %u samplers; the draw binds %u and %u",
                    p->fs.info.texture_count, p->fs.info.sampler_count, d->texture_count, d->sampler_count);
@@ -1875,12 +2046,26 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
 
    const unsigned vertex_index =
       pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_VERTEX, false, false, 0, 0, &vertex, false);
-   pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_TILER, false, false, vertex_index, 0, &tiler, false);
+   if (!mm_sw.no_tiler) /* MM_NO_TILER: the vertex jobs alone (an experiment: nothing is drawn) */
+      pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_TILER, false, false, vertex_index, 0, &tiler, false);
    if (pass->dbg_draws && pass->dbg_draws <= ARRAY_SIZE(pass->dbg_tiler_job)) {
       pass->dbg_vertex_job[pass->dbg_draws - 1] = vertex.gpu;
       pass->dbg_tiler_job[pass->dbg_draws - 1] = tiler.gpu;
    }
-   pass->jobs += 2;
+   if (pass->nr_notes == pass->cap_notes) {
+      const unsigned cap = pass->cap_notes ? 2 * pass->cap_notes : 16;
+      struct mm_draw_note *notes = realloc(pass->notes, cap * sizeof(*notes));
+      if (notes) { /* without room the report says less, the draw is not refused */
+         pass->notes = notes;
+         pass->cap_notes = cap;
+      }
+   }
+   if (pass->nr_notes < pass->cap_notes)
+      pass->notes[pass->nr_notes++] = (struct mm_draw_note){
+         .vertex_job = vertex.gpu, .tiler_job = tiler.gpu, .pipeline = p, .first = first, .range = range,
+         .instances = instances, .padded = padded, .count = d->vertex_count, .index_size = d->index_size,
+         .primitive = d->primitive, .textures = d->texture_count};
+   pass->jobs += mm_sw.no_tiler ? 1 : 2;
    /* What the draw reads (its textures, vertex buffers and buffers bound by address) and what its shaders may write
     * (a buffer, where a stage writes global memory), for the caller's cache maintenance of imported memory. The
     * copies the pass made (setBytes:, setVertexBytes:) are the pass's own memory. */
@@ -2289,6 +2474,7 @@ mm_pass_destroy(struct mm_pass *pass)
    if (!pass)
       return;
    mm_pool_finish(&pass->pool);
+   free(pass->notes);
    free(pass);
 }
 
@@ -2630,4 +2816,136 @@ mm_write_probe(struct mm_gpu *gpu, void *import, uint64_t import_size, FILE *f)
    gpu->ops->bo_free(gpu->impl, &target);
    gpu->ops->bo_free(gpu->impl, &jobs);
    return wrong ? 1 : 0;
+}
+
+/* N10: the report of a pass whose jobs the GPU did not finish (mo_complete, once a process). N9's hang said only
+ * "async chain ... req 0 FAILED: js_status 0x8" in the kernel's log and "a job of pass 0 did not complete" in ours. */
+static const struct mm_draw_note *
+mm_note_of_job(const struct mm_pass *pass, uint64_t job, bool *is_tiler)
+{
+   for (unsigned i = 0; i < pass->nr_notes; i++) {
+      if (pass->notes[i].vertex_job == job || pass->notes[i].tiler_job == job) {
+         *is_tiler = pass->notes[i].tiler_job == job;
+         return &pass->notes[i];
+      }
+   }
+   return NULL;
+}
+
+static const char *
+mm_job_type_name(unsigned type)
+{
+   switch (type) {
+   case MALI_JOB_TYPE_NULL: return "null";
+   case MALI_JOB_TYPE_WRITE_VALUE: return "write value";
+   case MALI_JOB_TYPE_CACHE_FLUSH: return "cache flush";
+   case MALI_JOB_TYPE_COMPUTE: return "compute";
+   case MALI_JOB_TYPE_VERTEX: return "vertex";
+   case MALI_JOB_TYPE_TILER: return "tiler";
+   case MALI_JOB_TYPE_FUSED: return "fused";
+   case MALI_JOB_TYPE_FRAGMENT: return "fragment";
+   default: return "?";
+   }
+}
+
+static void
+mm_hang_draw(const struct mm_pass *pass, const char *what, const struct mm_draw_note *n)
+{
+   const struct mm_pipeline *p = n->pipeline;
+   mm_log("mali-metal: hang: %s draw %u of %u: %s; primitive %u, %u %s, vertices %u+%u, instances %u (padded %u), "
+          "%u texture slots", what, (unsigned)(n - pass->notes), pass->nr_notes, p ? p->label : "?", n->primitive,
+          n->count, n->index_size == 4 ? "32-bit indices" : n->index_size ? "16-bit indices" : "vertices", n->first,
+          n->range, n->instances, n->padded, n->textures);
+   if (p)
+      mm_log("mali-metal: hang:   vertex shader %u bytes, %u work registers, scratch %u, %u attributes, %u varyings; "
+             "fragment shader %u bytes, %u work registers, scratch %u, %u textures, writes memory %d",
+             p->vs.code_size, p->vs.info.work_reg_count, p->vs.info.tls_size, p->vs.info.attribute_count,
+             p->vs_varying_count, p->fs.code_size, p->fs.info.work_reg_count, p->fs.info.tls_size,
+             p->fs.info.texture_count, p->fs.info.writes_global);
+}
+
+void
+mm_pass_hang_report(const struct mm_pass *pass, const char *what, uint64_t vtc_jc, uint64_t frag_jc)
+{
+   mm_log("mali-metal: hang: %s: %u draws, %u jobs, %u targets at %ux%u px, tile size %u px, hierarchy mask 0x%x%s",
+          what, pass->draws, pass->jobs, pass->layout.rt_count, pass->layout.width_px, pass->layout.height_px,
+          pass->layout.tile_size_px, pass->hierarchy_mask, pass->compute ? " (compute)" : "");
+   const uint64_t chains[2] = {vtc_jc, frag_jc};
+   const char *names[2] = {"vertex/tiler", "fragment"};
+   for (unsigned c = 0; c < 2; c++) {
+      if (!chains[c]) {
+         mm_log("mali-metal: hang:   %s chain: none", names[c]);
+         continue;
+      }
+      struct mm_job_report jobs[512];
+      const unsigned n = mm_pass_job_reports(pass, chains[c], jobs, ARRAY_SIZE(jobs));
+      unsigned by_status[3] = {0}; /* done, not run, other */
+      int first_bad = -1;
+      for (unsigned j = 0; j < n; j++) {
+         const unsigned s = jobs[j].exception & 0xff;
+         by_status[s == 0x01 ? 0 : s == 0x00 ? 1 : 2]++;
+         if (first_bad < 0 && s != 0x01)
+            first_bad = (int)j;
+      }
+      mm_log("mali-metal: hang:   %s chain 0x%llx: %u jobs%s, %u done, %u not run, %u otherwise", names[c],
+             (unsigned long long)chains[c], n, n == ARRAY_SIZE(jobs) ? " or more" : "", by_status[0], by_status[1],
+             by_status[2]);
+      if (first_bad < 0)
+         continue;
+      /* the jobs around the first unfinished one: the last done before it, it, and the next two */
+      for (int j = MAX2(first_bad - 1, 0); j < MIN2(first_bad + 3, (int)n); j++) {
+         bool tiler = false;
+         const struct mm_draw_note *note = mm_note_of_job(pass, jobs[j].gpu, &tiler);
+         char of[48] = "";
+         if (note)
+            snprintf(of, sizeof(of), ", draw %u's", (unsigned)(note - pass->notes));
+         mm_log("mali-metal: hang:   %s job %d at 0x%llx: %s (type %u) index %u%s, exception status 0x%02x (%s), "
+                "first incomplete task %u, fault pointer 0x%llx%s", names[c], j, (unsigned long long)jobs[j].gpu,
+                mm_job_type_name(jobs[j].type), jobs[j].type, jobs[j].index, of, jobs[j].exception,
+                mm_exception_name(jobs[j].exception), jobs[j].first_incomplete, (unsigned long long)jobs[j].fault,
+                j == first_bad ? "  <- the first not done" : "");
+      }
+      bool tiler = false;
+      const struct mm_draw_note *note = mm_note_of_job(pass, jobs[first_bad].gpu, &tiler);
+      if (note) {
+         mm_hang_draw(pass, tiler ? "the tiler job's" : "the vertex job's", note);
+         const void *vj = mm_dump_cpu(pass, note->vertex_job, pan_size(COMPUTE_JOB));
+         if (vj) {
+            pan_section_unpack(vj, COMPUTE_JOB, INVOCATION, inv);
+            pan_section_unpack(vj, COMPUTE_JOB, DRAW, dd);
+            /* the word holds size x, y, z and workgroups x, y, z minus one each, from the shifts on */
+            const unsigned shift[7] = {0, inv.size_y_shift, inv.size_z_shift, inv.workgroups_x_shift,
+                                       inv.workgroups_y_shift, inv.workgroups_z_shift, 32};
+            uint64_t total = 1;
+            for (unsigned k = 0; k < 6; k++) {
+               const unsigned bits = shift[k + 1] > shift[k] ? shift[k + 1] - shift[k] : 0;
+               total *= bits ? (((uint64_t)inv.invocations >> shift[k]) & ((1ull << bits) - 1)) + 1 : 1;
+            }
+            mm_log("mali-metal: hang:   invocation: %llu invocations (word 0x%08x), shifts y %u z %u, workgroups x %u y "
+                   "%u z %u, split %u; draw: offset %d, instance size %u, RSD 0x%llx, thread storage 0x%llx",
+                   (unsigned long long)total, (unsigned)inv.invocations,
+                   inv.size_y_shift, inv.size_z_shift, inv.workgroups_x_shift, inv.workgroups_y_shift,
+                   inv.workgroups_z_shift, inv.thread_group_split, (int)dd.offset_start, dd.instance_size,
+                   (unsigned long long)dd.state, (unsigned long long)dd.thread_storage);
+         }
+      }
+   }
+   if (pass->compute || !pass->fbd.cpu)
+      return;
+   for (unsigned rt = 0; rt < pass->layout.rt_count; rt++) {
+      struct mm_rt_report r;
+      if (mm_pass_rt_report(pass, rt, &r))
+         mm_log("mali-metal: hang:   target %u: format %s, base 0x%llx, row stride %u, write enable %d, internal format %u",
+                rt, util_format_short_name(pass->layout.rt_formats[rt]), (unsigned long long)r.base, r.row_stride,
+                r.write_enable, r.internal_format);
+   }
+   const struct mm_bo *h = &pass->dev->tiler_heap;
+   uint64_t plist = 0, bottom = 0, top = 0;
+   memcpy(&plist, pass->tiler_ctx_desc.cpu, 8);
+   memcpy(&bottom, (const char *)pass->tiler_heap_desc.cpu + 16, 8);
+   memcpy(&top, (const char *)pass->tiler_heap_desc.cpu + 24, 8);
+   mm_log("mali-metal: hang:   tiler: heap 0x%llx..0x%llx (%llu KiB), descriptor bottom 0x%llx top 0x%llx, polygon list "
+          "0x%llx; frame shader 0x%llx", (unsigned long long)h->gpu, (unsigned long long)(h->gpu + h->size),
+          (unsigned long long)(h->size >> 10), (unsigned long long)bottom, (unsigned long long)top,
+          (unsigned long long)plist, (unsigned long long)pass->frame_shader_code);
 }

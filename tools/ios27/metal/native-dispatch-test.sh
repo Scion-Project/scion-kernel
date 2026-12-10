@@ -47,6 +47,9 @@ static char err[256];
 static const char *call_;
 static void (*hook_)(const char *, const char *);
 void mm_set_refusal_hook(void (*h)(const char *, const char *)) { hook_ = h; }
+/* mm_log's hook: the stand-in says one line through it at a failed command buffer's error */
+static void (*log_)(const char *);
+void mm_set_log_hook(void (*h)(const char *)) { log_ = h; }
 void mm_set_call(const char *c) { call_ = c; }
 const char *mm_last_error(void) { return err; }
 void mm_set_error(const char *fmt, ...)
@@ -108,6 +111,8 @@ mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
 size_t
 mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
 {
+   if (log_)
+      log_("mali-metal: hang: pass 0 (stand-in report)");
    return (size_t)snprintf(out, size, "GPU fault 0x58 (stand-in)");
 }
 EOF
@@ -121,7 +126,8 @@ cat > "$T/main.c" <<'EOF'
 #include <stdlib.h>
 #include <string.h>
 #include "NativeMetalDispatch.h"
-void sm2_logs(const char *s) { printf("LOG %s\n", s); }
+/* unbuffered, as the plug-in's write(2)s: an _exit after a line keeps it */
+void sm2_logs(const char *s) { printf("LOG %s\n", s); fflush(stdout); }
 int main(int argc, char **argv)
 {
    NmbDevice *d = nmd_device_open(argv[1], NULL);
@@ -163,7 +169,7 @@ check() {
 	done
 	[ $ok -eq 1 ] || { bad=1; sed 's/^/    /' "$file"; }
 }
-run() { out=$T/out.$n; "$T/dispatchtest" "$@" > "$out" 2>&1 || true; }
+run() { out=$T/out.$n; rc=0; "$T/dispatchtest" "$@" > "$out" 2>&1 || rc=$?; }
 LOADER=$T/lib/libvulkan_panfrost.so
 MARK=$T/var/mtl2-native-refused/dispatchtest
 
@@ -211,12 +217,26 @@ marker "... and counted" ' 1 command buffers had completed'
 rm -f "$MARK"; run "$LOADER" cb100
 check "a clean exit after 100 command buffers" "$out" '^DEVICE mali-metal native=1'
 [ ! -e "$MARK" ] || { echo "FAIL: a clean exit kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
-FAKE_CB_STATUS=5 run "$LOADER" cb2
-check "a command buffer that failed on the GPU: logged once" "$out" \
-	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58'
+FAKE_CB_STATUS=5 MTL2_NATIVE_FAILED_EXIT=0 run "$LOADER" cb2
+check "a command buffer that failed on the GPU, MTL2_NATIVE_FAILED_EXIT=0: logged once, the process stays" "$out" \
+	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58' \
+	'^LOG mali-metal: hang: pass 0 \(stand-in report\)' 'MTL2_NATIVE_FAILED_EXIT=0: this process stays' '!exits \(status'
 [ "$(grep -c 'refused:' "$out")" = 1 ] || { echo "FAIL: the failure was logged $(grep -c 'refused:' "$out") times"; bad=1; }
+[ "$(grep -c '^RELEASED' "$out")" = 2 ] && [ $rc -eq 0 ] || { echo "FAIL: stayed: $(grep -c '^RELEASED' "$out") released, rc $rc"; bad=1; }
 marker "a failed command buffer is marked, and a clean exit keeps it" '^nmb_command_buffer_commit: .*GPU fault 0x58'
 run "$LOADER"; check "after a failed command buffer: the bridge" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
+# N10: by default the process ends at its first failed command buffer, marked, the hang report said first
+rm -f "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2
+check "a command buffer that failed on the GPU: reported, marked, the process exits" "$out" \
+	'^LOG mali-metal: hang: pass 0 \(stand-in report\)' \
+	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58' \
+	'dispatchtest exits \(status 70\) so that it is started again, on metal2vulkan'
+[ "$(grep -c '^RELEASED' "$out")" = 0 ] && [ $rc -eq 70 ] || { echo "FAIL: did not exit at once: $(grep -c '^RELEASED' "$out") released, rc $rc"; bad=1; }
+marker "an exit after a failed command buffer keeps the marker" '^nmb_command_buffer_commit: .*GPU fault 0x58'
+run "$LOADER"; check "the relaunch after it: the bridge" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
+# twin: a completed command buffer neither exits nor reports
+rm -f "$MARK"; run "$LOADER" cb2
+[ $rc -eq 0 ] && [ "$(grep -c '^RELEASED' "$out")" = 2 ] && ! grep -q 'hang:\|exits' "$out" || { echo "FAIL: completed command buffers ended the process (rc $rc)"; bad=1; }
 rm -f "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
 check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
 rm -f "$T/var/mtl2-native-refused"

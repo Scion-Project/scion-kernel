@@ -21,7 +21,10 @@ nmb_* functions themselves). nmd_device_open() decides once per process, before 
 From then on, the first refusal of any call (mali-metal's "not supported", through mm_set_refusal_hook) or the first
 command buffer that failed on the GPU is logged once, with the call and the reason, and rewrites the marker: the process
 carries on with mali-metal for the rest of its life (no switch in the middle of a frame or with live objects) and gets
-the bridge from its next launch.
+the bridge from its next launch. A failed command buffer (N10) also ends the process once it is marked (_exit(70)): a
+GPU that does not finish a frame's jobs left N9's backboardd alive on a black screen; launchd starts it again, on the
+bridge. MTL2_NATIVE_FAILED_EXIT=0 keeps it running instead. mali-metal's lines that are not refusals but must be seen (its
+report of a hung job) come to the same log through mm_set_log_hook, where the library has it.
 
 The armed marker is removed only by a clean exit (exit() or a return from main) with no refusal and no failed command
 buffer. Whatever else ends the process - a crash, a kill, a hang the watchdog ends, a kernel panic, a reboot - leaves it,
@@ -168,6 +171,33 @@ static uint64_t (*nmd_mm_status)(const NmbCommandBuffer *);
 static size_t (*nmd_mm_error)(const NmbCommandBuffer *, char *, size_t);
 static int (*nmd_mm_wait)(NmbCommandBuffer *, uint64_t);
 
+/* mali-metal's lines that must reach the log whatever MM_VERBOSE says (mm_set_log_hook): the report of a hung job */
+static void
+nmd_log_line(const char *line)
+{
+   nmd_log("%s", line);
+}
+
+/* N10: a command buffer that failed on the GPU (N9: a job that never finished, every frame, a black screen for good)
+ * ends the process once it is marked, so that launchd starts it again on metal2vulkan; MTL2_NATIVE_FAILED_EXIT=0 (an
+ * mtl2-env line) keeps it running on mali-metal, as before N10, for experiments that want more than the first. */
+#define NMD_FAILED_EXIT_STATUS 70
+static void
+nmd_failed_exit(void)
+{
+   const char *stay = getenv("MTL2_NATIVE_FAILED_EXIT");
+   if (stay && !strcmp(stay, "0")) {
+      static int said;
+      if (!__atomic_exchange_n(&said, 1, __ATOMIC_SEQ_CST))
+         nmd_log("native-metal: MTL2_NATIVE_FAILED_EXIT=0: this process stays on mali-metal after its failed command "
+                 "buffer");
+      return;
+   }
+   nmd_log("native-metal: a command buffer failed on the GPU: %s exits (status %d) so that it is started again, on "
+           "metal2vulkan (the marker)", nmd_process(), NMD_FAILED_EXIT_STATUS);
+   _exit(NMD_FAILED_EXIT_STATUS);
+}
+
 static void
 nmd_command_buffer_release(NmbCommandBuffer *cb)
 {
@@ -182,6 +212,7 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
       snprintf(reason, sizeof(reason), "mali-metal: a command buffer failed on the GPU: %s",
                why[0] ? why : "no reason given");
       nmd_on_refusal("command_buffer_commit", reason);
+      nmd_failed_exit();
    } else if (status == 4) {
       unsigned long n = __atomic_add_fetch(&nmd_completed, 1, __ATOMIC_SEQ_CST), p = 1;
       while (p < n && p <= (unsigned long)-1 / 10)
@@ -286,6 +317,10 @@ nmd_device_open(const char *loader, const char *cache)
       implemented += abi[j].implemented;
    }
    hook(nmd_on_refusal);
+   /* N10: mali-metal's must-say lines (its hang report) to our log; a library from before N10 has no such hook */
+   void (*log_hook)(void (*)(const char *)) = (void (*)(void (*)(const char *)))dlsym(h, "mm_set_log_hook");
+   if (log_hook)
+      log_hook(nmd_log_line);
    NmbDevice *d = t.device_open("starbite", cache);
    if (!d) {
       const char *why = t.last_error();
@@ -298,6 +333,8 @@ nmd_device_open(const char *loader, const char *cache)
          nmd_log("native-metal: mali-metal refused the device: metal2vulkan for this launch and the next");
       }
       hook(NULL);
+      if (log_hook)
+         log_hook(NULL);
       return nmb_device_open(loader, cache);
    }
    nmd_mm_release = t.command_buffer_release;
