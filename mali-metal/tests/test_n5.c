@@ -14,17 +14,28 @@
  *   - blending into an RGBA16Float attachment (the replay's other 6 pipelines), MIN and a blend colour: blend shaders,
  *     as PanVK's (GENX(pan_blend_create_shader), FAU words 0-3 the blend colour);
  *   - a function constant branched on through a stack struct (QuartzCore's fixed_frag, 29 of the replay's pipelines and
- *     about 1.9 s each on this host): the front end's folding sees through the scratch (fold_through_scratch).
+ *     about 1.9 s each on this host): the front end's folding sees through the scratch (fold_through_scratch);
+ *   - a shader cache made away from the phone (mm-pipelines over its journal, MM_PIPELINES_CACHE) and installed on it: an
+ *     entry is named and checked by content alone, so one made in one directory, process and build loads in another.
  *
  * The GLSL type cache (the crash N5 died of) is test_compute.c's mm_test_scratch, run first.
  */
+#include <dirent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "mm_private.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
 #include "mmd_abi.h"
+
+/* test_cache_portable's content keys (below); MM_TEST_PRINT_CACHE_KEYS=1 prints them */
+#define MM_TEST_CACHE_KEY_0 "90a0341f8775a45c1c8e97dcc148e225759da80e2d528c97f1d6abea41574dfa.bin"
+#define MM_TEST_CACHE_KEY_1 "bbc1839da2d463bac4e20ebbfc919943b75928ac07d7fff4fbdfffbdb06f6b8e.bin"
+#include "cache_golden.h"
 
 #include "nir_air.h"
 #include "compiler/nir/nir.h"
@@ -773,6 +784,220 @@ test_fold_through_scratch(void)
    mmd_device_release(dev);
 }
 
+/* The entries of DIR/mali-metal, sorted by name (at most 8). */
+static unsigned
+cache_entries(const char *dir, char names[8][80])
+{
+   char path[512];
+   snprintf(path, sizeof(path), "%s/mali-metal", dir);
+   DIR *d = opendir(path);
+   unsigned n = 0;
+   for (struct dirent *e; d && (e = readdir(d));) {
+      const size_t len = strlen(e->d_name);
+      if (len > 4 && !strcmp(e->d_name + len - 4, ".bin") && len < 80 && n < 8)
+         memcpy(names[n++], e->d_name, len + 1);
+   }
+   if (d)
+      closedir(d);
+   for (unsigned i = 1; i < n; i++)
+      for (unsigned j = i; j > 0 && strcmp(names[j - 1], names[j]) > 0; j--) {
+         char t[80];
+         memcpy(t, names[j], 80);
+         memcpy(names[j], names[j - 1], 80);
+         memcpy(names[j - 1], t, 80);
+      }
+   return n;
+}
+
+static void *
+cache_read(const char *dir, const char *name, size_t *size)
+{
+   char path[600];
+   snprintf(path, sizeof(path), "%s/mali-metal/%s", dir, name);
+   FILE *f = fopen(path, "rb");
+   if (!f)
+      return NULL;
+   fseek(f, 0, SEEK_END);
+   *size = (size_t)ftell(f);
+   fseek(f, 0, SEEK_SET);
+   void *b = malloc(*size ? *size : 1);
+   if (b && fread(b, 1, *size, f) != *size) {
+      free(b);
+      b = NULL;
+   }
+   fclose(f);
+   return b;
+}
+
+static void
+cache_rm(const char *dir)
+{
+   char names[8][80], path[600];
+   const unsigned n = cache_entries(dir, names);
+   for (unsigned i = 0; i < n; i++) {
+      snprintf(path, sizeof(path), "%s/mali-metal/%s", dir, names[i]);
+      unlink(path);
+   }
+   snprintf(path, sizeof(path), "%s/mali-metal", dir);
+   rmdir(path);
+   rmdir(dir);
+}
+
+/* One specialized pipeline (mm_tri_vs, mm_fcscratch_fs with tint) on a device whose cache is DIR; its cache counts. */
+static bool
+cache_pipeline(const char *dir, struct NmbShaderCacheStats *c)
+{
+   NmbDevice *dev = mmd_device_open("fake", dir);
+   if (!dev)
+      return false;
+   NmbLibrary *vl = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_fcscratch_fs_bc, mm_fcscratch_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tri_vs") : NULL;
+   const uint8_t on = 1;
+   const struct NmbConstant k = {.type = 53 /* MTLDataTypeBool */, .name = "tint", .bytes = &on, .length = 1};
+   NmbFunction *fs = fl ? mmd_function_new_specialized(fl, "mm_fcscratch_fs", &k, 1) : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 115 /* RGBA16Float */, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 30};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 30};
+   rpd->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   const bool ok = rp && mmd_device_shader_cache_stats(dev, c);
+   mmd_render_pipeline_release(rp);
+   free(rpd);
+   mmd_function_release(fs);
+   mmd_function_release(vs);
+   mmd_library_release(fl);
+   mmd_library_release(vl);
+   mmd_device_release(dev);
+   return ok;
+}
+
+static void
+test_cache_portable(void)
+{
+   /* made in one directory (the desk's replay) */
+   char a[] = "/tmp/mm-cache-a-XXXXXX", b[] = "/tmp/mm-cache-b-XXXXXX", c[] = "/tmp/mm-cache-c-XXXXXX";
+   if (!mkdtemp(a) || !mkdtemp(b) || !mkdtemp(c)) {
+      CHECK(false, "three cache directories");
+      return;
+   }
+   struct NmbShaderCacheStats s1 = {0}, s2 = {0}, s3 = {0};
+   CHECK(cache_pipeline(a, &s1) && s1.misses == 2 && s1.writes == 2 && s1.hits == 0,
+         "a cold cache: both functions compiled and written (%llu compiled, %llu written, %llu found): %s",
+         (unsigned long long)s1.misses, (unsigned long long)s1.writes, (unsigned long long)s1.hits, mmd_last_error());
+   char names[8][80];
+   const unsigned n = cache_entries(a, names);
+   /* The names are the keys, and the keys are content: these two are what the G72 (gpu_id 0x62210010), this
+    * fixture, MM_CACHE_VERSION 7 and these struct sizes give -- on this host, on the Mac mini and on the phone. A
+    * build that puts a path, a pointer, a time or anything of the machine into a key moves them, and the phone's
+    * first launch would then find nothing of a cache made at the desk: change them only with MM_CACHE_VERSION. */
+   static const char *const golden[2] = {
+      MM_TEST_CACHE_KEY_0,
+      MM_TEST_CACHE_KEY_1,
+   };
+   CHECK(n == 2 && !strcmp(names[0], golden[0]) && !strcmp(names[1], golden[1]),
+         "the two entries' names are the content keys (%u entries: %s %s)", n, n > 0 ? names[0] : "-",
+         n > 1 ? names[1] : "-");
+   if (getenv("MM_TEST_PRINT_CACHE_KEYS"))
+      fprintf(stderr, "cache keys: %s %s\n", n > 0 ? names[0] : "-", n > 1 ? names[1] : "-");
+   /* the same pipeline again, from nothing, in another directory: the same files, byte for byte (no pointer, no
+    * padding, no time in an entry) */
+   CHECK(cache_pipeline(c, &s3) && s3.writes == 2, "a second cold cache written");
+   char names_c[8][80];
+   bool same = cache_entries(c, names_c) == n && n == 2;
+   for (unsigned i = 0; same && i < n; i++) {
+      size_t za = 0, zc = 0;
+      void *ba = cache_read(a, names[i], &za), *bc = cache_read(c, names_c[i], &zc);
+      same = ba && bc && !strcmp(names[i], names_c[i]) && za == zc && !memcmp(ba, bc, za);
+      free(ba);
+      free(bc);
+   }
+   CHECK(same, "two cold caches made apart are the same files, byte for byte");
+   /* installed somewhere else (the phone's /var/local/m2v-cache/u501/mali-metal), by copying the files */
+   char b_mm[600];
+   snprintf(b_mm, sizeof(b_mm), "%s/mali-metal", b);
+   mkdir(b_mm, 0755);
+   for (unsigned i = 0; i < n; i++) {
+      size_t z = 0;
+      void *bytes = cache_read(a, names[i], &z);
+      char path[700];
+      snprintf(path, sizeof(path), "%s/%s", b_mm, names[i]);
+      FILE *f = bytes ? fopen(path, "wb") : NULL;
+      if (f) {
+         fwrite(bytes, 1, z, f);
+         fclose(f);
+      }
+      free(bytes);
+   }
+   CHECK(cache_pipeline(b, &s2) && s2.hits == 2 && s2.misses == 0 && s2.writes == 0,
+         "the copied cache, in another directory and process: both found, nothing compiled (%llu found, %llu "
+         "compiled, %llu written)", (unsigned long long)s2.hits, (unsigned long long)s2.misses,
+         (unsigned long long)s2.writes);
+   /* the twin: a byte of an entry changed is refused and compiled again, never used */
+   if (n == 2) {
+      char path[700];
+      snprintf(path, sizeof(path), "%s/%s", b_mm, names[1]);
+      FILE *f = fopen(path, "r+b");
+      if (f) {
+         fseek(f, -1, SEEK_END);
+         const int last = fgetc(f);
+         fseek(f, -1, SEEK_END);
+         fputc(last ^ 0x40, f);
+         fclose(f);
+      }
+      struct NmbShaderCacheStats s4 = {0};
+      CHECK(cache_pipeline(b, &s4) && s4.hits == 1 && s4.misses == 1,
+            "an entry with one byte changed: not used, compiled again (%llu found, %llu compiled)",
+            (unsigned long long)s4.hits, (unsigned long long)s4.misses);
+   }
+   /* made on another machine and another compiler: the two entries in cache_golden.h were written by an x86-64
+    * gcc build. Every build (the Mac mini's arm64 clang, the phone's) must find them by name and load them; it
+    * need not have compiled the same bytes (gcc and clang emit some NIR in another order, so a few of N5's
+    * entries differ between the two, equivalently), since an entry carries its own sum and nothing of the
+    * machine that made it. */
+   char g[] = "/tmp/mm-cache-g-XXXXXX";
+   if (mkdtemp(g)) {
+      char g_mm[600];
+      snprintf(g_mm, sizeof(g_mm), "%s/mali-metal", g);
+      mkdir(g_mm, 0755);
+      const struct {
+         const char *name;
+         const unsigned char *bytes;
+         unsigned size;
+      } made_elsewhere[2] = {
+         {MM_TEST_CACHE_KEY_0, mm_cache_golden_0, sizeof(mm_cache_golden_0)},
+         {MM_TEST_CACHE_KEY_1, mm_cache_golden_1, sizeof(mm_cache_golden_1)},
+      };
+      for (unsigned i = 0; i < 2; i++) {
+         char path[700];
+         snprintf(path, sizeof(path), "%s/%s", g_mm, made_elsewhere[i].name);
+         FILE *f = fopen(path, "wb");
+         if (f) {
+            fwrite(made_elsewhere[i].bytes, 1, made_elsewhere[i].size, f);
+            fclose(f);
+         }
+      }
+      struct NmbShaderCacheStats s5 = {0};
+      CHECK(cache_pipeline(g, &s5) && s5.hits == 2 && s5.misses == 0 && s5.writes == 0,
+            "entries made by another build on another machine (x86-64, gcc): both found, nothing compiled (%llu "
+            "found, %llu compiled)", (unsigned long long)s5.hits, (unsigned long long)s5.misses);
+      cache_rm(g);
+   } else {
+      CHECK(false, "a fourth cache directory");
+   }
+   /* MM_TEST_KEEP_CACHE=1 keeps the first cold cache (to remake cache_golden.h, with MM_CACHE_VERSION) */
+   if (getenv("MM_TEST_KEEP_CACHE"))
+      fprintf(stderr, "cache kept: %s/mali-metal\n", a);
+   else
+      cache_rm(a);
+   cache_rm(b);
+   cache_rm(c);
+}
+
 void
 mm_test_n5(void)
 {
@@ -783,4 +1008,5 @@ mm_test_n5(void)
    test_blend_shaders();
    test_n5_calls();
    test_fold_through_scratch();
+   test_cache_portable();
 }

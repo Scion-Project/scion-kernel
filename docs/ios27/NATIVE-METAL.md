@@ -317,9 +317,20 @@ M3's state (10 Dec): on the host, compute pipelines and dispatch, 1D textures, e
 depth/stencil state (#493), heaps, archives and linear textures (#495), and the four N5 fixes above; 137 of 139 calls. N5
 (phone 1) is the first backboardd launch on mali-metal: device open in 35 ms, then the compile crash; the fallback relaunched on
 metal2vulkan cleanly. Device buffers in render functions and blend shaders followed (10 Dec): the replay of N5's journal with
-QuartzCore's library builds all 35 pipelines. N7 carries this to the phone; what stands between it and the Home Screen is what
-the phone names next, and the first launch's compile time (35 pipelines compiled before the first frame; the shader cache makes
-the next launch's loads).
+QuartzCore's library builds all 35 pipelines. N7 carries this to the phone. The first launch's compile time is the next risk:
+35 pipelines are compiled before the first frame. #500 lets the AIR front end fold function constants through scratch, which
+takes QuartzCore's specialized fixed_frag from about 1.9 s to about 1 s a pipeline on an x86 host. A cache made at the desk
+removes the rest. The driver's cache entries are named and checked by content alone: the G72's gpu_id, the bitcode, the
+constant values, the targets and the linked layout, with no path, pointer, time or build id. So `mm-pipelines` with
+`MM_PIPELINES_CACHE` over a phone's journal writes the entries that phone's first launch would have written: 39 for N5's 35
+pipelines, 168 KiB. Installed as `/var/local/m2v-cache/u501/mali-metal/`, they load in about 9 ms a pipeline instead of being
+compiled. test_n5.c's test_cache_portable pins two keys, compares two cold caches byte for byte, loads a copied cache,
+refuses a changed byte, and loads two entries made by an x86-64 gcc build (tests/cache_golden.h) without compiling: 811 of 811
+on that host and on the Mac mini's arm64 clang build. The replay's keys are the same on both machines, 39 of 39; 35 entries
+are the same bytes and 4 are not, because gcc and clang evaluate a call's arguments in another order and NIR built inside
+those calls comes out in another order (the same constants and operations, equivalent code). The phone's dylib is built with
+the Mac mini's clang, so N7.1 ships the cache made there. What stands between N7.1 and the Home Screen is what the phone
+names next.
 
 M2's state (9 Dec): everything backboardd's frame needs by the replay above is implemented and in main (#486-#489): IOSurface
 textures, function constants, fixed-function blending, colours 0..3 with load and store, memoryless targets and framebuffer

@@ -699,7 +699,7 @@ test_clear(void)
    mm_pass_get_stats(pass, &st);
    CHECK(st.draws == 0 && st.jobs == 1, "clear: %u draws, %u jobs", st.draws, st.jobs);
 
-   char *text;
+   char *text = NULL;
    CHECK(mm_test_decode(x.f, frag, &text), "pandecode of the clear:\n%s", text);
    mm_test_dump("clear", text);
    CHECK(strstr(text, "Fragment Job") || strstr(text, "FRAGMENT"), "no fragment job decoded");
@@ -762,7 +762,7 @@ test_textured_draw(void)
    mm_pass_get_stats(pass, &st);
    CHECK(st.draws == 1 && st.jobs == 3, "draw pass: %u draws, %u jobs", st.draws, st.jobs);
 
-   char *text;
+   char *text = NULL;
    CHECK(mm_test_decode(x.f, vtc, &text), "pandecode of the vertex/tiler chain:\n%s", text);
    mm_test_dump("vertex/tiler", text);
    CHECK(strstr(text, "Vertex") && strstr(text, "Tiler"), "vertex and tiler jobs not both decoded");
@@ -932,7 +932,7 @@ test_blended_draw(void)
       uint64_t vtc = 0, frag = 0;
       CHECK(pass && mm_pass_draw(pass, &d), "blended draw: %s", mm_last_error());
       CHECK(pass && mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
-      char *text;
+      char *text = NULL;
       CHECK(vtc && mm_test_decode(x.f, vtc, &text), "pandecode of the blended draw:\n%s", text);
       mm_test_dump("blended vertex/tiler", text);
       free(text);
@@ -1158,7 +1158,7 @@ test_load(void)
             "pass %u: frame shader 0x%llx, %u compiled (the second pass reuses the first's)", k,
             (unsigned long long)st.frame_shader, st.frame_shaders_compiled);
 
-      char *text;
+      char *text = NULL;
       CHECK(frag && mm_test_decode(x.f, frag, &text), "pandecode of the load's fragment chain:\n%s", text);
       mm_test_dump(k ? "load, no draw" : "load under a draw", text);
       CHECK(strstr(text, "Pre Frame 0: Intersect"), "pandecode shows no colour load (Pre Frame 0)");
