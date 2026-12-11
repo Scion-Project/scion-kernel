@@ -12,7 +12,7 @@
 set -euo pipefail
 [[ $# -ge 4 ]] || { sed -n 2,12p "$0" >&2; exit 2; }
 MP=$1 QC=$2 J=$3 OUT=$4 LIB=${5:-}
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$(cd "$(dirname "$0")/../.." && pwd)/lib/sh/sha256.sh"     # sha
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 rc=0; MM_PIPELINES_CACHE=$T "$MP" "$QC" "$J" | tail -3 || rc=$?
 [[ $rc == 0 ]] || echo "mk-mali-metal-cache: mm-pipelines exit $rc: some pipelines were not built (their entries are missing; the phone compiles them)" >&2

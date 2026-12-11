@@ -9,7 +9,7 @@ H=$(cd "$(dirname "$0")/.." && pwd)
 HARVEST=$H/harvest-m2v-cache.sh STEP=$H/../fullroot/steps.d/81-m2v-cache.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "warm-cache-test: FAIL: $*"; exit 1; }
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$H/../../lib/sh/sha256.sh"     # sha
 CONTENT=$(printf 'metal2vulkan shader cache content\0' | sha | cut -d' ' -f1)
 P=$T/pulled/u501/v1
 NEW=aaaa000000000000000000000000000000000000000000000000000000000000

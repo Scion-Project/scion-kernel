@@ -17,7 +17,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 OUT=${2:-$H/../fullroot/warm-m2v}
 BUNDLE=${3:-$H/../../../build/metal27/stage/StarbiteMetal.bundle}
 WINDOW=${HARVEST_WINDOW:-21600}
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$H/../../lib/sh/sha256.sh"     # sha
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }  # GNU first: GNU stat -f is another thing
 newest_in() { local t best=0 f; while IFS= read -r -d '' f; do t=$(mtime "$f"); (( t > best )) && best=$t; done < <(find "$1" -type f -print0); echo $best; }
 # the content directory's name is fixed: sha256 of the tag the runtime names it by
