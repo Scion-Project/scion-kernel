@@ -9,11 +9,12 @@
 #   [MNT=<mount point>] tools/ios27/speed/edit-o7.sh LIBDIR ROOT.img
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); D=${1:?usage: edit-o7.sh LIBDIR ROOT.img}; IMG=${2:?usage: edit-o7.sh LIBDIR ROOT.img}
+. "$H/../../lib/sh/rawimg.sh"     # rawimg_mount, rawimg_unmount
 M=${MNT:-$(mktemp -d "${TMPDIR:-/tmp}/o7root.XXXXXX")}
 MNT=$M "$H/edit-libs.sh" "$D" "$IMG" | grep -v EDIT-DONE || exit 1
-hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$M" "$IMG" >/dev/null || { echo "attach failed" >&2; exit 1; }
+rawimg_mount "$IMG" "$M"
 J="$M/private/var/db/com.apple.xpc.launchd/disabled.plist"
 /usr/libexec/PlistBuddy -c "Delete :com.starbite.mtl27test" "$J" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :com.starbite.mtl27test bool true" "$J"
 plutil -p "$J" | grep -i 'mtl27'
-sync; hdiutil detach "$M" >/dev/null 2>&1 || hdiutil detach -force "$M"; echo EDIT-DONE
+rawimg_unmount "$M"; echo EDIT-DONE

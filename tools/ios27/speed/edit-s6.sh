@@ -7,8 +7,9 @@
 #   [MNT=<mount point>] tools/ios27/speed/edit-s6.sh ROOT.img [0x1ab5bc514 d503237f d65f03c0]
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); IMG=${1:?usage: edit-s6.sh IMG [VADDR EXPECT NEW]}
+. "$H/../../lib/sh/rawimg.sh"     # rawimg_mount, rawimg_unmount
 VA=${2:-0x1ab5bc514}; OLD=${3:-d503237f}; NEW=${4:-d65f03c0}
 M=${MNT:-$(mktemp -d "${TMPDIR:-/tmp}/s6root.XXXXXX")}
-hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$M" "$IMG" >/dev/null || { echo "attach failed" >&2; exit 1; }
+rawimg_mount "$IMG" "$M"
 python3 "$H/cachepatch.py" "$M/System/Library/Caches/com.apple.dyld" "$VA" "$OLD" "$NEW" || rc=$?
-sync; hdiutil detach "$M" >/dev/null 2>&1 || hdiutil detach -force "$M"; echo EDIT-DONE rc=${rc:-0}
+rawimg_unmount "$M"; echo EDIT-DONE rc=${rc:-0}

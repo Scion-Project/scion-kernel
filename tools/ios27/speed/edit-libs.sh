@@ -6,11 +6,12 @@
 #   libsbgl from tools/ios27/perf/build-sbgl.sh (eagl.c with the sparse surface hash). Kernel-independent: either kernel boots them.
 #   [MNT=<mount point>] tools/ios27/speed/edit-libs.sh LIBDIR ROOT.img
 set -eu
+H=$(cd "$(dirname "$0")" && pwd); . "$H/../../lib/sh/rawimg.sh"     # rawimg_mount, rawimg_unmount
 D=${1:?usage: edit-libs.sh LIBDIR ROOT.img}; IMG=${2:?usage: edit-libs.sh LIBDIR ROOT.img}
 M=${MNT:-$(mktemp -d "${TMPDIR:-/tmp}/libsroot.XXXXXX")}
-hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$M" "$IMG" >/dev/null || { echo "attach failed" >&2; exit 1; }
+rawimg_mount "$IMG" "$M"
 L=$M/usr/local/starbite/lib
 shasum -a 256 "$L"/*.dylib | cut -c1-16
 cp "$D/libOSMesa.8.dylib" "$L/libOSMesa.8.dylib" && cp "$D/libsbgl.dylib" "$L/libsbgl.dylib"
 shasum -a 256 "$L"/*.dylib | cut -c1-16
-sync; hdiutil detach "$M" >/dev/null 2>&1 || hdiutil detach -force "$M"; echo EDIT-DONE
+rawimg_unmount "$M"; echo EDIT-DONE
