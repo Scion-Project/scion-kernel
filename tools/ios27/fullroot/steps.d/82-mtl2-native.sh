@@ -31,7 +31,7 @@ B=$R/System/Library/Extensions/StarbiteMetal.bundle
 ON=${MTL2_NATIVE:-1}
 PROCS=${MTL2_NATIVE_PROCESSES:-backboardd}
 mkdir -p "$L"
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$H/../../../lib/sh/sha256.sh"     # sha
 loud() { echo "82-mtl2-native: ################################################################" >&2
          for l in "$@"; do echo "82-mtl2-native: $l" >&2; done
          echo "82-mtl2-native: ################################################################" >&2; }

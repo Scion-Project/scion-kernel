@@ -8,7 +8,7 @@ fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$H/../../lib/sh/sha256.sh"     # sha
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 root() { rm -rf "$T/r"; mkdir -p "$T/r/System/Library/Extensions/StarbiteMetal.bundle" "$T/r/System/Library/Frameworks/QuartzCore.framework"
          echo dylib > "$T/r/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib"

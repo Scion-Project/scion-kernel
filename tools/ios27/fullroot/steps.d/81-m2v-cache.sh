@@ -32,7 +32,7 @@ if [[ $WARM == none || ! -d $WARM ]]; then
     echo "81-m2v-cache: $C ready (0777); no warm cache (WARM_M2V_CACHE unset or $H/../warm-m2v absent)"
     exit 0
 fi
-sha() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+. "$H/../../../lib/sh/sha256.sh"     # sha
 B=$R/System/Library/Extensions/StarbiteMetal.bundle
 mismatch=""
 if [[ ! -f $WARM/MANIFEST ]]; then
