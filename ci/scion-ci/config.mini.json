@@ -1,0 +1,18 @@
+{
+  "name": "mini",
+  "context": "scion-ci/check",
+  "role": "full",
+  "linux_only_skip": true,
+  "min_free_gb": 4.5,
+  "build_min_free_gb": 6,
+  "cap_gb": 10,
+  "token_file": "~/scion-ci/secrets/gh-token",
+  "path_prefix": ["~/scion-ci/venv/bin", "/opt/homebrew/bin"],
+  "path_suffix": ["/opt/homebrew/opt/llvm/bin"],
+  "publish_dir": "~/scion-ci/published",
+  "publish_rsync": "USER@VPS-HOST:",
+  "publish_ssh_key": "~/scion-ci/secrets/vps_upload",
+  "status_page": false,
+  "builds": true,
+  "keep_runs": 30
+}

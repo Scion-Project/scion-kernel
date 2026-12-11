@@ -1,0 +1,8 @@
+# scion-ci known failures: steps of check.yml that fail on main for a reason outside the commit under test.
+# One per line:   <substring of the step's name> :: <reason>
+# A step listed here that fails is reported "known", not "failed". When it starts passing, the run page says so:
+# remove its line (a step leaves this list only by an edit to this file).
+#
+# Empty since main 0f246bc2 (PR #544, 2026-12-10): the two device-sync steps listed here before pass with the device
+# and SoC repositories synced (common_defconfig and docs/reference/drivers.md made again from the source). The old
+# entries are in state/known-failures.pre-544 on the scion-ci hosts.
