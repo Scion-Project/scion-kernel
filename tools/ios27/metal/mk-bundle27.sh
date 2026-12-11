@@ -5,7 +5,8 @@
 #   mali-metal, the native Metal driver (docs/ios27/NATIVE-METAL.md), is built into the bundle as libmali_metal.dylib by default
 #   (tools/ios27/metal2/mk-mmtest.sh; since 10 Dec the root turns it on for backboardd, steps.d/82-mtl2-native.sh); NATIVE_METAL=0
 #   leaves it out. It is used only by the processes /var/local/mtl2-native lists: the frontend's switch
-#   (patches/frontend-native-dispatch.diff, tools/ios27/metal/gen-native-dispatch.py) gives every other process metal2vulkan.
+#   (NativeBridgeMetalFrontend.mm's NativeMetalDispatch.h include, tools/ios27/metal/gen-native-dispatch.py) gives every other
+#   process metal2vulkan.
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
@@ -15,18 +16,18 @@ BRIDGE=${BRIDGE:-$SB/build/m2v-bridge/ios/libnative_metal_bridge.a}
 PANVK=$W/build/mesa/build-vk26/src/panfrost/vulkan/libvulkan_panfrost.dylib
 B=$W/stage/StarbiteMetal.bundle
 rm -rf "$B" && mkdir -p "$B" $W/sym $W/stage
-# the frontend and HotMetal2 are built from a copy with patches/frontend-dexr.diff, hotmetal2-diag.diff, frontend-flush.diff and
-# frontend-turned.diff, frontend-dexr-surfaces.diff, frontend-nocopy-diag.diff, frontend-passlog.diff and frontend-nocopy-readonly.diff applied, in that order (NOPATCH=1: as they are in tools/ios27/metal2)
+# the frontend and HotMetal2 are built from a copy of tools/ios27/metal2 (the generated .inc files and NativeMetalDispatch.c are
+# written into the copy). The 18 changes that were applied here from tools/ios27/metal/patches/*.diff until 11 December are in
+# the sources themselves since then (git log -- tools/ios27/metal/patches has them one by one); NOPATCH=1, which built the
+# frontend without them, is refused: check out a commit before that day for it.
+[ -z "${NOPATCH:-}" ] || { echo "mk-bundle27.sh: NOPATCH is gone (the patches are in tools/ios27/metal2 since 11 Dec)"; exit 1; }
 rm -rf $W/src27 && mkdir -p $W/src27/tools/ios27 && cp -R tools/ios27/metal2 $W/src27/tools/ios27/
-[ -n "${NOPATCH:-}" ] || for p in frontend-dexr hotmetal2-diag frontend-flush frontend-turned frontend-dexr-surfaces frontend-nocopy-diag frontend-passlog frontend-nocopy-readonly frontend-async-compile hotmetal2-shared-cache hotmetal2-cache-line frontend-native-dispatch frontend-pipeline-log frontend-surface-cache frontend-native-sync frontend-texture-log frontend-native-seed frontend-native-handler-waits; do patch -s -p1 -d $W/src27 < tools/ios27/metal/patches/$p.diff || exit 1; done
 M2=$W/src27/tools/ios27/metal2
-# frontend-turned.diff includes TurnShaders.inc: tools/ios27/metal2/TurnShaders.metal (the pass that writes a turned texture into its
-# surface) compiled by the same Xcode's Metal compiler and held as bytes
-if [ -z "${NOPATCH:-}" ]; then
-	xcrun -sdk iphoneos metal -mios-version-min=16.0 -c $M2/TurnShaders.metal -o $W/src27/turn.air || exit 1
-	xcrun -sdk iphoneos metallib $W/src27/turn.air -o $W/src27/turn.metallib || exit 1
-	{ echo "static const unsigned char sweet_turn_metallib[] = {"; xxd -i < $W/src27/turn.metallib; echo "};"; } > $M2/TurnShaders.inc
-fi
+# the frontend's turned textures include TurnShaders.inc: tools/ios27/metal2/TurnShaders.metal (the pass that writes a turned texture
+# into its surface) compiled by the same Xcode's Metal compiler and held as bytes
+xcrun -sdk iphoneos metal -mios-version-min=16.0 -c $M2/TurnShaders.metal -o $W/src27/turn.air || exit 1
+xcrun -sdk iphoneos metallib $W/src27/turn.air -o $W/src27/turn.metallib || exit 1
+{ echo "static const unsigned char sweet_turn_metallib[] = {"; xxd -i < $W/src27/turn.metallib; echo "};"; } > $M2/TurnShaders.inc
 # YCbCrProbe.h includes YCbCrProbe.inc: tools/ios27/metal2/YCbCrProbe.metal (the GPU's read of a two-plane YCbCr texture, the camera
 # preview's display side; used only with SWEET_MTL2_YCCPROBE=1) compiled the same way
 xcrun -sdk iphoneos metal -mios-version-min=16.0 -c $M2/YCbCrProbe.metal -o $W/src27/ycc-probe.air || exit 1
@@ -37,13 +38,10 @@ xcrun -sdk iphoneos metallib $W/src27/ycc-probe.air -o $W/src27/ycc-probe.metall
 xcrun -sdk iphoneos metal -mios-version-min=16.0 -c $M2/FetchProbe.metal -o $W/src27/fetch-probe.air || exit 1
 xcrun -sdk iphoneos metallib $W/src27/fetch-probe.air -o $W/src27/fetch-probe.metallib || exit 1
 { echo "static const unsigned char sweet_fetch_probe_metallib[] = {"; xxd -i < $W/src27/fetch-probe.metallib; echo "};"; } > $M2/FetchProbe.inc
-# frontend-native-dispatch.diff includes NativeMetalDispatch.h: the per-process switch's table, generated from the bridge's header
-NMD_OBJ=""
-if [ -z "${NOPATCH:-}" ]; then
-	python3 tools/ios27/metal/gen-native-dispatch.py $M2/bridge/NativeMetalObjects.h $M2 || exit 1
-	$CC -std=c11 -O2 -g -Wall -Werror -I$M2 -c $M2/NativeMetalDispatch.c -o $W/src27/nmd.o || exit 1
-	NMD_OBJ=$W/src27/nmd.o
-fi
+# the frontend includes NativeMetalDispatch.h: the per-process switch's table, generated from the bridge's header
+python3 tools/ios27/metal/gen-native-dispatch.py $M2/bridge/NativeMetalObjects.h $M2 || exit 1
+$CC -std=c11 -O2 -g -Wall -Werror -I$M2 -c $M2/NativeMetalDispatch.c -o $W/src27/nmd.o || exit 1
+NMD_OBJ=$W/src27/nmd.o
 $CC -x objective-c++ -std=c++17 -fobjc-arc -O2 -g -Wall -Wno-deprecated-declarations -Wno-unused-function -bundle \
 	-o "$B/StarbiteMetal" $M2/HotMetal2.mm $M2/NativeBridgeMetalFrontend.mm -x none $NMD_OBJ "$BRIDGE" \
 	-Wl,-dead_strip -lc++ -framework Foundation -framework Metal -framework IOSurface -framework IOKit \

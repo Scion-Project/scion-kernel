@@ -5,9 +5,9 @@
 # /usr/lib/o.dylib, recorded for insertion into backboardd (the record next to the image; make-boot-image.sh then adds
 # ";/usr/lib/o.dylib,backboardd" to sweetinject=). The kernel's side (shub=6 shub_hid=3) is on by default.
 #   ENABLE_SENSORS=0  off.   undo: the library and its record taken off the root.
-# With the Metal compositor a turned interface is drawn by the bundle's "turned textures" (tools/ios27/metal/patches/
-# frontend-turned.diff, applied by tools/ios27/metal/mk-bundle27.sh unless NOPATCH=1; docs/ios27/METAL-ROTATION.md); a
-# bundle built without it keeps the panel's last picture while the interface is turned.
+# With the Metal compositor a turned interface is drawn by the bundle's "turned textures" (the frontend in tools/ios27/metal2,
+# built by tools/ios27/metal/mk-bundle27.sh; docs/ios27/METAL-ROTATION.md); a bundle built without them (an older one) keeps
+# the panel's last picture while the interface is turned.
 # Idempotent. The library has been run on a phone (12 November 2026: a turn drawn under the OpenGL ES compositor, and under
 # the Metal compositor with turned textures); this step has NOT been run on a phone.
 set -euo pipefail
