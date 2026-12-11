@@ -2345,7 +2345,9 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       pass->target_level[rt] = c->image->view.first_level;
       pass->target_format[rt] = (uint32_t)c->image->view.format;
       pass->target_load[rt] = (uint8_t)c->load;
-      pass->target_memoryless |= c->image->memoryless;
+      pass->target_store[rt] = (uint8_t)c->store;
+      if (c->image->memoryless)
+         pass->target_memoryless |= BITFIELD_BIT(rt);
    }
    pass->load0 = pass->load;
    pass->store0 = pass->store;
@@ -3874,14 +3876,31 @@ mm_pass_why_not_continue(const struct mm_pass *pass, const struct mm_pass *next)
 {
    if (!mm_pass_same_targets(pass, next))
       return "attachments";
-   if (!pass->ended || next->ended || next->draws || pass->target_memoryless || next->target_memoryless)
+   if (!pass->ended || next->ended || next->draws)
       return "state";
+   if (pass->target_memoryless != next->target_memoryless)
+      return "memoryless";
+   /* a memoryless attachment holds nothing between passes: NEXT may take it as PASS left it (a don't-care load), not
+    * cleared */
    for (unsigned rt = 0; rt < next->layout.rt_count; rt++)
       if (next->target_base[rt] && next->target_load[rt] == MM_LOAD_CLEAR)
-         return "clear";
+         return (next->target_memoryless & BITFIELD_BIT(rt)) ? "memoryless cleared" : "clear";
    if (pass->uses_all || next->uses_all)
       return "uses";
    return NULL;
+}
+
+size_t
+mm_pass_describe_targets(const struct mm_pass *pass, char *out, size_t size)
+{
+   size_t n = (size_t)snprintf(out, size, "%ux%u, %u draws:", pass->layout.width_px, pass->layout.height_px,
+                               pass->compute ? pass->dispatches : pass->draws);
+   for (unsigned rt = 0; rt < pass->layout.rt_count && n < size; rt++)
+      n += (size_t)snprintf(out + n, size - n, " rt%u %s0x%llx/l%u/f%u load %u store %u", rt,
+                            (pass->target_memoryless & BITFIELD_BIT(rt)) ? "memoryless " : "",
+                            (unsigned long long)pass->target_base[rt], pass->target_level[rt], pass->target_format[rt],
+                            pass->target_load[rt], pass->target_store[rt]);
+   return n;
 }
 
 bool

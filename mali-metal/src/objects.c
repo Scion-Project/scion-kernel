@@ -153,11 +153,13 @@ static struct {
    /* MM_PASS_MERGE: render encoders begun on the attachments of a pass of the last MO_MERGE_WINDOW (candidates), and of
     * those the ones merged into it (or, count only, that would be) and the pixels whose writeback and reload that
     * saved; the ones not, by why (mo_merge_why_names) */
-   uint64_t merge_candidates, merged, merged_px, merge_not[6];
+   uint64_t merge_candidates, merged, merged_px, merge_not[9]; /* MO_MERGE_WHYS_N */
+   unsigned merge_told; /* refusals described in the log (the first MO_MERGE_TELL) */
 } mo_cpu = {.lock = PTHREAD_MUTEX_INITIALIZER};
-static const char *const mo_merge_why_names[6] = {"no earlier pass on them", "cleared", "event op or CPU blit after it",
+#define MO_MERGE_WHYS_N 9
+static const char *const mo_merge_why_names[MO_MERGE_WHYS_N] = {"no earlier pass on them", "cleared", "event op or CPU blit after it",
                                                   "extended-range texture", "a pass between touches its memory",
-                                                  "other"};
+                                                  "other", "memoryless cleared", "memoryless differs", "uses unknown"};
 
 
 static void
@@ -1272,8 +1274,8 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    }
    /* MM_PASS_MERGE: what merged (or, count only, would have), and why the rest did not */
    if (__atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) > 0) {
-      static uint64_t last_c, last_m, last_px, last_not[6];
-      uint64_t c, m, px, no[6];
+      static uint64_t last_c, last_m, last_px, last_not[MO_MERGE_WHYS_N];
+      uint64_t c, m, px, no[MO_MERGE_WHYS_N];
       pthread_mutex_lock(&mo_cpu.lock);
       c = mo_cpu.merge_candidates - last_c;
       m = mo_cpu.merged - last_m;
@@ -1281,17 +1283,21 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       last_c = mo_cpu.merge_candidates;
       last_m = mo_cpu.merged;
       last_px = mo_cpu.merged_px;
-      for (unsigned k = 0; k < 6; k++) {
+      for (unsigned k = 0; k < MO_MERGE_WHYS_N; k++) {
          no[k] = mo_cpu.merge_not[k] - last_not[k];
          last_not[k] = mo_cpu.merge_not[k];
       }
       pthread_mutex_unlock(&mo_cpu.lock);
+      char nots[400];
+      size_t at = 0;
+      for (unsigned k = 0; k < MO_MERGE_WHYS_N && at < sizeof(nots); k++)
+         if (no[k])
+            at += (size_t)snprintf(nots + at, sizeof(nots) - at, "%s%s %.1f", at ? ", " : "", mo_merge_why_names[k],
+                                   no[k] / f);
       mm_log("mali-metal: pass merge %s (per frame): candidates %.1f, merged %.1f (%.2f Mpx of writeback and reload "
-             "saved); not: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f",
+             "saved); not: %s",
              __atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) == 2 ? "on" : "counted only", c / f, m / f,
-             (double)px / 1e6 / f, mo_merge_why_names[0], no[0] / f, mo_merge_why_names[1], no[1] / f,
-             mo_merge_why_names[2], no[2] / f, mo_merge_why_names[3], no[3] / f, mo_merge_why_names[4], no[4] / f,
-             mo_merge_why_names[5], no[5] / f);
+             (double)px / 1e6 / f, at ? nots : "none");
    }
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
@@ -5595,7 +5601,9 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
  * which is the order the reads and writes allowed anyway. */
 int mm_pass_merge = -1;
 #define MO_MERGE_WINDOW 12
-enum { MO_MERGE_ATTACHMENTS, MO_MERGE_CLEAR, MO_MERGE_OPS, MO_MERGE_XR, MO_MERGE_CONFLICT, MO_MERGE_OTHER };
+enum { MO_MERGE_ATTACHMENTS, MO_MERGE_CLEAR, MO_MERGE_OPS, MO_MERGE_XR, MO_MERGE_CONFLICT, MO_MERGE_OTHER,
+       MO_MERGE_ML_CLEAR, MO_MERGE_ML, MO_MERGE_USES, MO_MERGE_WHYS };
+#define MO_MERGE_TELL 24
 
 static int
 mo_pass_merge_mode(void)
@@ -5639,7 +5647,11 @@ mo_pass_merge_try(NmbCommandBuffer *cb, NmbEncoder *e, int mode, uint64_t px)
       const struct mmd_pass *rec = &cb->passes[k];
       const char *no = mm_pass_why_not_continue(rec->pass, e->pass);
       if (no)
-         why = !strcmp(no, "clear") ? MO_MERGE_CLEAR : MO_MERGE_OTHER;
+         why = !strcmp(no, "clear")                ? MO_MERGE_CLEAR
+               : !strcmp(no, "memoryless cleared") ? MO_MERGE_ML_CLEAR
+               : !strcmp(no, "memoryless")         ? MO_MERGE_ML
+               : !strcmp(no, "uses")               ? MO_MERGE_USES
+                                                   : MO_MERGE_OTHER;
       else if (rec->nr_xr || e->nr_xr)
          why = MO_MERGE_XR;
       else if (mo_ops_after(cb, (unsigned)k))
@@ -5663,6 +5675,9 @@ mo_pass_merge_try(NmbCommandBuffer *cb, NmbEncoder *e, int mode, uint64_t px)
       }
    }
    pthread_mutex_lock(&mo_cpu.lock);
+   const bool tell = k >= 0 && why >= 0 && mo_cpu.merge_told < MO_MERGE_TELL;
+   if (tell)
+      mo_cpu.merge_told++;
    if (k >= 0)
       mo_cpu.merge_candidates++;
    if (why >= 0) {
@@ -5672,6 +5687,13 @@ mo_pass_merge_try(NmbCommandBuffer *cb, NmbEncoder *e, int mode, uint64_t px)
       mo_cpu.merged_px += px;
    }
    pthread_mutex_unlock(&mo_cpu.lock);
+   if (tell) { /* the first refusals of a candidate, described: what to look at next */
+      char a[256], b[256];
+      mm_pass_describe_targets(cb->passes[k].pass, a, sizeof(a));
+      mm_pass_describe_targets(e->pass, b, sizeof(b));
+      mm_log("mali-metal: pass merge: not (%s): pass %d of %u, %s; then %s", mo_merge_why_names[why], k,
+             cb->nr_passes, a, b);
+   }
 }
 
 NmbEncoder *

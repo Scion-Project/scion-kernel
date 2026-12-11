@@ -246,8 +246,8 @@ struct mm_pass {
     * draws of a later encoder on the same attachments; the stats already folded into the device's; encoders merged. */
    uint64_t target_base[PAN_MAX_RTS];
    uint32_t target_level[PAN_MAX_RTS], target_format[PAN_MAX_RTS];
-   uint8_t target_load[PAN_MAX_RTS];
-   bool target_memoryless;
+   uint8_t target_load[PAN_MAX_RTS], target_store[PAN_MAX_RTS];
+   uint32_t target_memoryless; /* bit rt: attachment rt is memoryless (the tile buffer only) */
    struct pan_fb_load load0;
    struct pan_fb_store store0;
    const struct mm_image *load_images0[PAN_MAX_RTS];
