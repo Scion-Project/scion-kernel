@@ -204,6 +204,11 @@ pub unsafe extern "C" fn nmb_device_open(loader: *const c_char, cache: *const c_
         let (loader, cache) = unsafe { (CStr::from_ptr(loader), CStr::from_ptr(cache)) };
         let mut options = DeviceOptions::default();
         options.loader = Some(PathBuf::from(loader.to_string_lossy().into_owned()));
+        // System Metal processes (backboardd/CoreAnimation, SpringBoard, UIKit) are trusted:
+        // disable untrusted-guest in-shader containment bounds checks, null-root isolation
+        // fault counting, and Vulkan robustBufferAccess (pixel-exact for valid shaders).
+        options.policy.containment = metal2vulkan::device::ContainmentPolicy::UnsafeOff;
+        options.policy.isolation = metal2vulkan::device::GuestIsolation::Off;
         #[cfg(not(m2v_repin))]
         {
             options.metal_level = Some(metal2vulkan_runtime::MetalLevel::NEWEST);
