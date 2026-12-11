@@ -25,7 +25,5 @@ fork_checkout "$DIR"
 # the drivers are kept by subsystem (drivers/<subsystem>/), not at their place in Apple's tree: drivers/map says where
 # each one goes, one line per file: "<subsystem> <path in the tree>"
 fork_add_drivers apply.sh
-# which of them are built is the configuration's (drivers/*/conf, CONFIG_HAKIOS_*): put into the tree as XNU reads it.
-# What that writes is made again for every build, so it is kept out of git status.
 python3 "$HERE/../tools/hakios-config.py" kernel --tree "$DIR"
 echo "apply.sh: $DIR: Scion-Project/xnu ${FORK_COMMIT:0:12} + $NDRIVERS drivers"
