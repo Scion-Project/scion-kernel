@@ -35,6 +35,7 @@ main(int argc, char **argv)
    mm_test_n12_planes();
    mm_test_n13_ycbcr();
    mm_test_p5();
+   mm_test_pmerge();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;
