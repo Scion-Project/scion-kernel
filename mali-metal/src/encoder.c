@@ -3942,7 +3942,9 @@ mm_pass_continue(struct mm_pass *pass, struct mm_pass *next)
    pass->frag_job = (struct pan_ptr){0};
    pass->ended = false;
    pass->continued++;
-   mm_pass_destroy(next);
+   /* NEXT never reached the GPU (its descriptors were written by the CPU only), so its buffers go back to the pass
+    * cache like a completed pass's: freeing them made every merge cost fresh buffers (a create each, about 1 ms) */
+   mm_pass_destroy_done(next, true);
    return true;
 }
 

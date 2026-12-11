@@ -178,6 +178,18 @@ mm_test_pmerge(void)
                   (unsigned long long)draws, ndraws, clean);
          }
       }
+      /* a merged-away pass's buffers go back to the pass cache: warm, merging frames create no pass buffers */
+      unsigned passes = 0;
+      uint64_t draws = 0, dpasses = 0;
+      (void)pm_frame(&c, PM_ABC, 2, &passes, &draws, &dpasses);
+      struct mm_bo_cache_stats b0 = {0}, b1 = {0};
+      mm_objects_bo_cache_stats(dev, &b0);
+      for (unsigned i = 0; i < 8; i++)
+         (void)pm_frame(&c, PM_ABC, 2, &passes, &draws, &dpasses);
+      mm_objects_bo_cache_stats(dev, &b1);
+      CHECK(b1.creates == b0.creates && passes == 2, "pass merge: 8 warm merging frames created %llu pass buffers "
+            "(want 0; the merged-away pass's buffers must go back to the cache), %u passes",
+            (unsigned long long)(b1.creates - b0.creates), passes);
       printf("mali-metal: pass merge: drawable/offscreen/drawable 3 -> 2 passes, drawable twice 2 -> 1; kept apart "
              "when the pass between samples the drawable or writes what the first read, after an event op, and for a "
              "clear\n");
