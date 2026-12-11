@@ -8,6 +8,6 @@ The SoC's layer, kept in the common tree: every phone with this SoC shares this 
 | `soc.conf` | what the SoC is |
 | `configs/exynos9810.config` | what is true of the SoC whatever phone it is in: the Exynos drivers on, their defaults |
 | `include/hakios.exynos9810_soc.h` | the numbers: where each block is, interrupts, PMU and CMU offsets, the USI blocks. Goes to `bsd/sys/` |
-| `include/hakios.exynos9810_mem.h` | how the phones use the memory outside XNU's RAM, checked at build time. Goes to `bsd/sys/` |
+| `include/hakios.exynos9810_mem.h` | how the phones use the memory outside XNU's RAM on the UEFI loader's path, checked at build time. Goes to `bsd/sys/` on that path; the iOS 27 path's XNU fork keeps its own table under the same name and the same macro names (the header says how the two differ) |
 
 Each other SoC here is compile-tested at most: [docs/soc-support.md](../../docs/soc-support.md). The drivers themselves are in `drivers/`: they are shared by the Exynos family. A new Exynos: [How the repositories fit](../../docs/porting/repositories.md).

@@ -30,7 +30,7 @@ driver EXYNOS_CAMERA
 	help    pattern, 5 the sensor's frame, auto-exposed, 6 that and then the USB console's camshot: a frame demosaiced
 	help    and sent as a picture, tools/usb-shot.py --cam; 7 the sensor streaming into a ring of four frames while
 	help    something reads /dev/hakios-camera (or a camshot is asked for); devices/starlte/CAMERA.md has the plan). Its
-	help    memory is 32 MB of physical memory at 0xD8000000, below 4 GB and outside XNU's RAM, mapped through IOKit
+	help    memory is 32 MB of physical memory below 4 GB (0xDE000000 on iOS 27), outside XNU's RAM, mapped through IOKit
 	help    (hakios.exynos_camera.c). Its lens, only with cam_af=N: the AK737x motor driver on hsi2c@10900000 and the
 	help    module's EEPROM (1 a look, 2 the lens held at a position, 3 autofocus by contrast, 4 that and iOS's
 	help    HAKIOS_CAMERA_FOCUS; hakios.ak737x.c). The rear camera instead, only with cam_rear=1: the S5K2L3 on CSIS0, its
