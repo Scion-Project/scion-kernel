@@ -69,7 +69,7 @@ tools/ios27/fullroot/pipeline/cache/aot/fp16_stub.py      1424
 tools/ios27/fullroot/pipeline/cache/aot/rewrite-grow.py   1047
 tools/ios27/lse/lse-rewrite.py                             826
 tools/ios27/mesa-ios/starbite-drm/starbite_drm.c           985
-tools/ios27/metal2/NativeBridgeMetalFrontend.mm           3413  # +634 (11 Dec): the 15 frontend patches folded in from tools/ios27/metal/patches; the bundle already built them, the check did not see them. Split next
+tools/ios27/metal2/NativeBridgeMetalFrontend.mm           3413  # +634 (11 Dec, #582): the 15 frontend patches folded in from tools/ios27/metal/patches; the bundle already built them, the check did not see them. Split next
 tools/ios27/metal2/bridge/NativeMetalObjects.rs           2483  # +31: the frame-rate switches, +12: the shader-cache split switch (9 Dec)
 tools/mesa/air/air_intrinsics.c                           2758  # +42: the Mesa 26.2.6 port (#474), the intrinsics whose signatures changed
 tools/mesa/air/air_metal.c                                7072
