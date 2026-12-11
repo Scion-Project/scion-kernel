@@ -7,7 +7,8 @@ reports through GitHub's commit-status API.
 
 **`.github/workflows/check.yml` is still the one definition of "the checks"** (what each step is for:
 [checks.md](checks.md)). Add or change a check there, as before; scion-ci picks it up on the next commit that
-carries it. Nothing in this repository is specific to scion-ci.
+carries it. The runner itself (poller, build jobs, status page, its lists of known failures and Linux-only steps) is in
+[`ci/scion-ci/`](../ci/scion-ci/README.md); each host runs a copy of it.
 
 ## Where it runs
 
@@ -132,9 +133,10 @@ On the VPS (systemd user service `scion-ci`, code in `~/scion-ci`):
 ### Disk
 
 The mini: one mirror, one checks worktree, one build worktree, the Mesa cache, the build caches (Xcode/KDK are read
-from the phone agents' install, never written) and the last 30 runs; hard cap 10 GB; it refuses to run under 6 GiB
-free. The VPS: one mirror, one worktree, one Mesa build and the published runs; hard cap 1.5 GB; it refuses to run
-under 1.5 GB free. A refusal posts `error` with the reason (and an alert on the status page for the VPS).
+from the phone agents' install, never written) and the last 30 runs; hard cap 10 GiB; it refuses a check run under 4.5 GiB
+free and a build under 6 GiB free. The VPS: one mirror, one worktree, one Mesa build and the published runs; hard cap
+1.5 GiB; it refuses to run under 1.5 GiB free. A refusal posts `error` with the reason, once per commit, and the commit
+is run when there is room again (an alert on the status page for the VPS).
 
 ### Requiring the check for merges (owner's decision)
 

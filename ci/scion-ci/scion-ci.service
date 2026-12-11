@@ -1,0 +1,18 @@
+[Unit]
+Description=scion-ci VPS runner: the Linux-only steps of check.yml (scion-ci/check-linux), status page and published logs
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/scion-ci
+ExecStart=/usr/bin/python3 -u %h/scion-ci/scion_ci.py poll
+Restart=on-failure
+RestartSec=60
+# low priority: this host serves other things
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:%h/scion-ci/state/poller.out
+StandardError=append:%h/scion-ci/state/poller.out
+
+[Install]
+WantedBy=default.target

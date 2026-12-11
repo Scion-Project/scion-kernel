@@ -1,0 +1,13 @@
+{
+  "name": "vps",
+  "context": "scion-ci/check-linux",
+  "role": "linux-only",
+  "linux_only_skip": false,
+  "min_free_gb": 1.5,
+  "cap_gb": 1.5,
+  "path_suffix": ["/usr/lib/llvm-18/bin"],
+  "publish_dir": "~/private/scion-ci",
+  "status_page": true,
+  "builds": false,
+  "keep_runs": 120
+}

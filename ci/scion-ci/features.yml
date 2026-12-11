@@ -1,0 +1,129 @@
+# The switches scion-ci's status page reports: what each is, where its default lives, and how to tell from a
+# checkout whether main has it on. Read at every main run against main's own files (no hand-kept default here).
+#   key:      the name phone-results.yml uses
+#   switch:   what is set
+#   file:     repo path holding the default
+#   on_if:    a regex; main has the feature ON when it matches the file (MULTILINE)
+#   arg:      a boot-argument whose presence in docs/boot-args.md (the catalogue made from the source) is checked
+#   pr477:    the commit of the enable-defaults PR 477 that flips it (when it has one)
+- key: thermgov
+  switch: thermgov=1
+  what: thermal governor caps clocks
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)thermgov=1(\s|$)'
+  arg: thermgov
+  pr477: 13e0c85e
+- key: wifi_noise
+  switch: wifi_noise=1
+  what: Wi-Fi bars (noise answered)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)wifi_noise=1(\s|$)'
+  arg: wifi_noise
+  pr477: 99ea1e3c
+- key: sta_rejoin
+  switch: sta_rejoin=3
+  what: failed first join asked again
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sta_rejoin=[1-9]'
+  arg: sta_rejoin
+  pr477: da786066
+- key: sbwarm
+  switch: sbwarm=1
+  what: chronod abort fix, CA warm-up off main thread
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sbwarm=1(\s|$)'
+  arg: sbwarm
+  pr477: c786060a
+- key: cam_s9_cached
+  switch: cam_s9_cached=1
+  what: camera ring read cached
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)cam_s9_cached=1(\s|$)'
+  arg: cam_s9_cached
+  pr477: efdc6859
+- key: cam_idle_stop
+  switch: cam_idle_stop=3000
+  what: camera stream stops when unread
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)cam_idle_stop=[1-9]'
+  arg: cam_idle_stop
+  pr477: a29d2916
+- key: cam_metal
+  switch: cam_metal=1
+  what: viewfinder via Metal (not black)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)cam_metal=1(\s|$)'
+  arg: cam_metal
+  pr477: e3a483bf
+- key: sbpv
+  switch: sbpv=256
+  what: Mali's own 8-bit filter
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sbpv=\d+'
+  arg: sbpv
+  pr477: d91994ec
+- key: macho_lse
+  switch: ENABLE_MACHO_LSE=1 (root step 96)
+  what: LSE rewrite outside the shared cache
+  file: tools/ios27/fullroot/steps.d/96-macho-lse.sh
+  on_if: 'ENABLE_MACHO_LSE:-1'
+  pr477: 015af144
+- key: textdata_rule_e
+  switch: TEXTDATA_RULE_E=1
+  what: nine LSE leaves in the cache (rule E)
+  file: tools/ios27/fullroot/pipeline/cache/textdata-guard.py
+  on_if: "get\\('TEXTDATA_RULE_E', '1'\\)"
+  pr477: 6e42a3ba
+- key: panvk_cache_id
+  switch: PANVK_CACHE_ID=content
+  what: PanVK cache UUID by content
+  file: tools/ios27/metal/mk-panvk27.sh
+  on_if: 'PANVK_CACHE_ID:-content|PANVK_CACHE_ID:=content'
+  pr477: f2703576
+- key: m2v_cache_split
+  switch: SWEET_M2V_CACHE_SPLIT=1
+  what: translator cache layer (mtl2-env, root step 80)
+  file: tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh
+  on_if: 'SWEET_M2V_CACHE_SPLIT=1'
+  pr477: 11167972
+- key: mtl2_compile_policy
+  switch: SWEET_MTL2_COMPILE_POLICY=1
+  what: background compiles at UTILITY, 2 at a time
+  file: tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh
+  on_if: 'SWEET_MTL2_COMPILE_POLICY=1'
+  pr477: 26dae622
+- key: mtl2_cache_line
+  switch: SWEET_MTL2_CACHE_LINE_S=120
+  what: shader-cache line
+  file: tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh
+  on_if: 'SWEET_MTL2_CACHE_LINE_S=\d+'
+  pr477: 52b83d30
+- key: clip_hold_165
+  switch: 16.5 card clip hold
+  what: iOS 16.5 SpringBoard clip hold (on unless hakios-no-clip-hold)
+  file: userland/src/inject_sb.c
+  on_if: 'hakios-no-clip-hold'
+  pr477: fcfb1189
+- key: audio_reopen_165
+  switch: 16.5 speaker reopen
+  what: audio plug-in reopens the speaker (#402)
+  file: userland/src/audio_plugin.c
+  on_if: 'hakios-no-audio-reopen'
+  pr477: 4d80dcab
+- key: sweetfb_nowait
+  switch: sweetfb_nowait=1
+  what: framebuffer present without waiting
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sweetfb_nowait=1(\s|$)'
+  arg: sweetfb_nowait
+- key: sweetfb_dpp
+  switch: sweetfb_dpp=1
+  what: DPP scaler present path
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sweetfb_dpp=1(\s|$)'
+  arg: sweetfb_dpp
+- key: native_metal
+  switch: /var/local/mtl2-native (per process)
+  what: native Metal driver (mali-metal) instead of metal2vulkan
+  file: tools/ios27/fullroot/steps.d/82-mtl2-native.sh
+  on_if: 'printf[^\n]*> *"?\$L/mtl2-native"'
