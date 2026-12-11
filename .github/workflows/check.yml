@@ -60,6 +60,8 @@ jobs:
           python3 tools/ios27/s9/hfs-grow-test.py
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
         run: python3 tools/ios27/s9/cmdline-inject-test.py
+      - name: "The S9's device tree names its platform (root platform-name: MobileGestalt's HardwarePlatform, which PosterBoard's snapshot path needs)"
+        run: python3 tools/ios27/s9/adt-platform-name-test.py
       - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"
         run: python3 tools/ios27/builds/builds-test.py
       - name: sbca's QuartzCore tables per iOS build (tables, headers, checker)
