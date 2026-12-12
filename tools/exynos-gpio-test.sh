@@ -16,22 +16,23 @@ CF="-O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sani
 cc $CF -DGPIO_BREAK=0 -DRMW_HEADER="\"$PWD/$hdr\"" tools/exynos_gpio_test.c -o "$tmp/exynos_gpio_test"
 "$tmp/exynos_gpio_test"
 
-# the header with one line changed: "N|what|sed expression"; each must change the file
+# the header with one line changed: "N|perl expression" (perl, not sed: GNU and BSD sed differ on \t, \n and -i);
+# each must change the file
 mutate() {
-    sed -e "$2" "$hdr" > "$tmp/rmw$1.h"
+    perl -0777 -pe "$2" "$hdr" > "$tmp/rmw$1.h"
     if cmp -s "$hdr" "$tmp/rmw$1.h"; then
-        echo "exynos-gpio-test: wrong rule $1 changed nothing in $hdr: the test's sed is stale"
+        echo "exynos-gpio-test: wrong rule $1 changed nothing in $hdr: the test's expression is stale"
         exit 1
     fi
 }
-# 4: out() gives the lock back before the function is written
-mutate 4 '/^exynos_gpio_rmw_out/,/^}/{/EXYNOS_GPIO_RMW_DAT/{n;s/.*/\tEXYNOS_GPIO_UNLOCK(bank);\n\texynos_gpio_rmw_stale(bank, pin);\n\treturn;/}}'
-# (rule 4's helper: the function written from a word read before the lock was given back)
-sed -i -e 's|^/\* a pin an output at a level: the level, then the function, in one hold of the lock \*/$|static inline void exynos_gpio_rmw_stale(EXYNOS_GPIO_BANK *bank, unsigned pin) { uint32_t con = EXYNOS_GPIO_RD(bank, 0); if (((con >> (4 * pin)) \& 0xfu) != 1u) { EXYNOS_GPIO_WR(bank, 0, (con \& ~(0xfu << (4 * pin))) \| (1u << (4 * pin))); } }|' "$tmp/rmw4.h"
-mutate 5 's/^\tif (want != old) {$/\tif (1) {/'
-mutate 6 's/(old \& ~mask) | (value \& mask)/(old \& ~mask) | value/'
-mutate 7 '/^exynos_gpio_rmw_pull/,/^}/s/EXYNOS_GPIO_RMW_PUD/EXYNOS_GPIO_RMW_CON/'
-mutate 8 '/^exynos_gpio_rmw_drive(/,/^}/s/uint32_t field = (1u << width) - 1;/uint32_t field = 0xfu; width = 4;/'
+# 4: out() gives the lock back before the function is written; its helper writes the function from a word read before
+# the lock was given back
+mutate 4 's/(^exynos_gpio_rmw_out(?:(?!^\}).)*?EXYNOS_GPIO_RMW_DAT[^\n]*\n)[^\n]*\n/$1\tEXYNOS_GPIO_UNLOCK(bank);\n\texynos_gpio_rmw_stale(bank, pin);\n\treturn;\n/ms;
+ s{^/\* a pin an output at a level: the level, then the function, in one hold of the lock \*/$}{static inline void exynos_gpio_rmw_stale(EXYNOS_GPIO_BANK *bank, unsigned pin) { uint32_t con = EXYNOS_GPIO_RD(bank, 0); if (((con >> (4 * pin)) & 0xfu) != 1u) { EXYNOS_GPIO_WR(bank, 0, (con & ~(0xfu << (4 * pin))) | (1u << (4 * pin))); } }}m'
+mutate 5 's/^\tif \(want != old\) \{$/\tif (1) {/mg'
+mutate 6 's/\(old & ~mask\) \| \(value & mask\)/(old & ~mask) | value/g'
+mutate 7 '1 while s/(^exynos_gpio_rmw_pull(?:(?!^\}).)*?)EXYNOS_GPIO_RMW_PUD/$1EXYNOS_GPIO_RMW_CON/ms'
+mutate 8 's/(^exynos_gpio_rmw_drive\((?:(?!^\}).)*?)uint32_t field = \(1u << width\) - 1;/$1uint32_t field = 0xfu; width = 4;/ms'
 
 for n in 1 2 3 4 5 6 7 8; do
     h="$PWD/$hdr"
