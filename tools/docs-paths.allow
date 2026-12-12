@@ -1,0 +1,53 @@
+# tools/docs-check.py: the tools/ paths the documentation names that are not in this repository, on purpose.
+# One glob per line, then "#" and where the path lives. A path the docs name in backticks must exist here
+# or match a line of this file. A line no page needs now is noted (not an error): drop it when the note is not
+# about a pull request still open.
+
+# Built here, and git-ignored (see .gitignore)
+tools/android/f2fs-resize                         # built by tools/android/build.sh
+tools/apfs/apfs-tool                              # built by tools/apfs/build-tool.sh
+tools/ios27/fullroot/out/*                        # the root build's output
+tools/ios27/fullroot/private/                     # made by tools/ios27/s9/prepare-root-inputs.sh
+tools/ios27/fullroot/warm-m2v                     # the shader-cache warm-up's output
+tools/ios27/fullroot/warm-mali-metal/             # the shader-cache warm-up's output
+tools/ios27/fullroot/warm-*                       # both of those
+tools/ios27/fullroot/steps.d/9N-*.sh              # a placeholder: the 9x steps of steps.d/
+
+# Proposed or removed, and named by docs/CLEANUP-AUDIT-2026-12.md
+tools/lib/sh/common.sh                            # A4's proposed file of shared shell helpers
+tools/ios27/metal2/build-starbite-metal.sh        # A9: removed by scion-kernel #587
+
+# Other repositories of the project
+tools/fetch-firmware.sh                           # scion-starlte and scion-star2lte
+tools/gpt-plan.py                                 # scion-installer
+tools/hk_*.py                                     # scion-blazer (the Pixel tree, docs/UPSTREAM-SYNC-2026-11-18.md)
+tools/dualboot.py                                 # scion-blazer (docs/two-bases.md)
+tools/stage_dualboot_readback.py                  # scion-blazer
+tools/test_dualboot.py                            # scion-blazer
+tools/android_bootset.py                          # scion-blazer
+tools/test_android_bootset.py                     # scion-blazer
+tools/native_gpu_upstream.py                      # scion-blazer
+tools/mkbootimg.py                                # scion-blazer
+tools/image_tool.py                               # scion-blazer
+tools/mkadt.py                                    # scion-blazer
+tools/gen-stubs.py                                # mali-metal/tools/ (docs/ios27/NATIVE-METAL.md names it from mali-metal/)
+tools/mesa-host.sh                                # mali-metal/tools/
+
+# Starbite's tree on the build Mac (docs/metal.md, docs/air.md; imported in part as tools/ios27/metal2/)
+tools/metal2                                      # now tools/ios27/metal2 (docs/ios27/METAL.md records the rename)
+tools/mesa-ios                                    # Starbite's; this repository's is tools/ios27/mesa-ios
+tools/mesa/*                                      # Starbite's Mesa patches
+
+# The private development tree the S9 port was first done in, never imported (history in docs/ios27/ and docs/ru/)
+tools/linux/*
+tools/store/*
+tools/rescue/*
+tools/rescue/
+tools/cmdline/*
+tools/build-ios-root.sh
+tools/twrp-flash-boot.sh
+tools/port-12377-next.sh
+tools/conflict.py
+tools/build-xnu-12377.sh                          # the port tree's; this repository's is tools/ios27/build-xnu-12377.sh
+tools/mk-zstddec.sh
+tools/xnu-patch-size.py                           # removed in 9a7daed3 with the patch forms (docs/modular-kernel.md)
