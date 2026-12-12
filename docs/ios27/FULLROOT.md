@@ -51,12 +51,12 @@ moved out too and put back by `92-audio-bt` as the hakios-inject one. `lists/dae
 no longer overridden off. Everything else of iOS 27 runs: Siri, Spotlight, the intelligence/ML daemons, analytics, Photos analysis,
 Music, News, Weather, Health, Home, Game Center, iCloud, Find My, logd, ReportCrash, sharingd, PerfPower*, suggestd, routined, triald...
 A daemon that crashes or burns CPU gets a fix (kernel or root step) or a precise task, never a trim; it is re-trimmed only if it makes the
-phone unusable (boot loop, frozen UI), alone, with a TODO here: the ten of "Stop-gaps (tracked)" below. `lists/daemons-hogs.list` (`DISABLE_HOGS=1`) stays an opt-in measuring aid.
+phone unusable (boot loop, frozen UI), alone, with a TODO here: the nine of "Stop-gaps (tracked)" below. `lists/daemons-hogs.list` (`DISABLE_HOGS=1`) stays an opt-in measuring aid.
 `CC_CONTROLS=1`, `CRASH_REPORTS=1` and `KEEP_JOBS` still work but are no-ops for the jobs they name (all on by default now).
 
 ## Stop-gaps (tracked)
-`lists/daemons-stopgap.list` keeps ten daemons in `launchd-disabled.plist` by default (both sets, and `speed/edit-s1.py`). They are not
-policy: with all ten on, phone 2's root (11 Dec 2026) sat at 240-520 % CPU on the Home Screen with ~130 daemons jetsammed and respawned
+`lists/daemons-stopgap.list` keeps nine daemons in `launchd-disabled.plist` by default (both sets, and `speed/edit-s1.py`). They are not
+policy: with all ten on (searchpartyd included; it is back on since 12 Dec), phone 2's root (11 Dec 2026) sat at 240-520 % CPU on the Home Screen with ~130 daemons jetsammed and respawned
 for 2.7 h; with them off, 12-19 % and no jetsam over a 50-min soak with two Settings visits (phone 1 the same day: see the list's
 header). Each line of the list says what it cost and what iOS loses while it is off. `STOPGAP=0` (20-launchd.sh) builds without any of
 them, `KEEP_JOBS=<label>` / `edit-s1.py --keep <label>` turns one back on for a test. A line goes, in its own PR, once the fix is
@@ -64,7 +64,7 @@ verified on a phone. Tracking, one task per cause:
 
 | job(s) | cause (status) | fix / next step |
 |---|---|---|
-| searchpartyd | VERIFIED 11 Dec: its NVRAM state monitor gets no answer (this kernel publishes no IODTNVRAM `options` node: `nvram -p` says "not supported"), retries with "NVRAM retry sleep 15/30/60 s", and those sleeps returned at once (Swift concurrency sleeps were broken: TIMEBASE.md), so it piled up pending reads (~1300 work items/s, 25 -> 156 MB in 50 s, killed at its 120 MB limit and relaunched, 10 runs in 5 min) and kept findmydeviced at 100 % (`fetchOfflineFindingInfo`). With `speed/swift-timebase.py` (phone 1, same day): 4 min started by hand, 7.3 MB flat, no log traffic, no kill, phone at 13-15 % | a boot soak with it on (`KEEP_JOBS=com.apple.icloud.searchpartyd`), then its own PR to drop the line; later an IODTNVRAM stand-in in the kernel (empty, RAM-backed) so the read answers "absent" instead of failing |
+| searchpartyd | VERIFIED 11 Dec: its NVRAM state monitor gets no answer (this kernel publishes no IODTNVRAM `options` node: `nvram -p` says "not supported"), retries with "NVRAM retry sleep 15/30/60 s", and those sleeps returned at once (Swift concurrency sleeps were broken: TIMEBASE.md), so it piled up pending reads (~1300 work items/s, 25 -> 156 MB in 50 s, killed at its 120 MB limit and relaunched, 10 runs in 5 min) and kept findmydeviced at 100 % (`fetchOfflineFindingInfo`). With `speed/swift-timebase.py` (phone 1, same day): 4 min started by hand, 7.3 MB flat, no log traffic, no kill, phone at 13-15 % | DONE: back on by default (its line is gone from the list). Phone 1, 12 Dec, MF4dsh + 24B156 root with the fix, started with the root's own job plist (launchctl bootstrap + kickstart) on a phone up 2.2 h: 25 min Home idle with one Settings visit, all-CPU mean 14.4 % (median 13 %, 150 of 155 ten-second samples at or under 20 %), one searchpartyd instance for the whole run at 7.3-7.7 MB, no relaunch, no memory-limit kill, no crash, findmydeviced never in the top list. The IODTNVRAM stand-in is not needed for it: with sleeps that wait, the unanswered NVRAM read is retried every 15-60 s at no measurable cost |
 | homed | not reproduced 11 Dec (9 MB, idle, 90 s with Settings open on phone 1); phone 2 grew 15 -> 270 MB over 12 min with Settings open | a boot soak with it on and the timebase fix, Settings open 15 min |
 | parsecd, spotlightknowledged.updater (CPU) | victims of the jetsam storm (relaunch loops). The updater's own 87-89 % with Settings open was the Settings poll with a broken sleep (TIMEBASE.md): fixed, ~0 % | goes with searchpartyd/homed |
 | axassetsd | 133-143 % CPU from minute 4 of every boot. With the timebase fix, started by hand: 4.8 MB, idle for 4 min; the boot-time trigger (first unlock / asset notifications) was not reproduced that way | a boot soak with it on and the timebase fix |
