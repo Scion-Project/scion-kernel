@@ -13,6 +13,10 @@ which speed/edit-s1.py uses too, so a job a later feature step put back, 92-audi
                 controls (docs/ios27/CONTROL-CENTRE.md); a keep that matches no job is said.
   3. _PanicOnCrash dropped from every job (a crash loop must never panic the kernel on this port)
   4. launchd-override list -> /private/var/db/com.apple.xpc.launchd/disabled.plist
+     --gpsd-off : also com.apple.gpsd disabled there (20-launchd.sh's SCION_GPSD_JOBOFF=1; off by default). The job stays in
+                launchd.plist; launchd does not start it or publish its service, so a client's lookup of com.apple.gpsd
+                fails (no receiver, honestly). Without the flag a disabled-by-this-flag entry is taken out again, unless the
+                override list names com.apple.gpsd itself (docs/ios27/LOCATION.md)
 """
 import os, plistlib, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -20,6 +24,7 @@ import launchd_jobset as js
 
 root, lists = sys.argv[1], sys.argv[2]
 hogs = '--hogs' in sys.argv
+gpsd_off = '--gpsd-off' in sys.argv
 stopgap = '--no-stopgap' not in sys.argv
 DSET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else 'bp'
 KEEP = set(x for x in (sys.argv[sys.argv.index('--keep') + 1] if '--keep' in sys.argv else '').replace(',', ' ').split() if x)
@@ -52,6 +57,12 @@ ov = root + '/private/var/db/com.apple.xpc.launchd/disabled.plist'
 os.makedirs(os.path.dirname(ov), exist_ok=True)
 try: o = plistlib.load(open(ov, 'rb'))
 except FileNotFoundError: o = {}
-o.update(js.overrides(lists))
+lo = js.overrides(lists)
+o.update(lo)
+GPSD = 'com.apple.gpsd'
+if gpsd_off:
+    o[GPSD] = True
+elif GPSD not in lo and o.get(GPSD) is True:
+    del o[GPSD]   # declarative: a build without the flag undoes it (a False someone set by hand is left alone)
 open(ov, 'wb').write(plistlib.dumps(o, fmt=plistlib.FMT_BINARY)); os.chmod(ov, 0o644); os.chown(ov, 0, 0)
-print('disabled.plist overrides:', len(o))
+print('disabled.plist overrides:', len(o), '(com.apple.gpsd disabled: --gpsd-off)' if gpsd_off else '')

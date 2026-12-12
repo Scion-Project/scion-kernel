@@ -207,6 +207,21 @@ with tempfile.TemporaryDirectory() as t:
     xr = root(os.path.join(t, 'x'), stock(), fmt=plistlib.FMT_XML)
     rc, o = run(S1, xr, os.path.join(L, 'empty.list'), '--lists', L)
     check('edit-s1.py keeps an XML launchd.plist XML', rc == 0 and open(os.path.join(xr, 'System/Library/xpc/launchd.plist'), 'rb').read(6) == b'<?xml ', o)
+    # --gpsd-off (20-launchd.sh's SCION_GPSD_JOBOFF=1): com.apple.gpsd disabled in disabled.plist, the job left in launchd.plist
+    g = root(os.path.join(t, 'g'), dict(stock(), **{key('com.apple.gpsd'): job('com.apple.gpsd')}))
+    ovp = os.path.join(g, 'private/var/db/com.apple.xpc.launchd/disabled.plist')
+    ovl = lambda: plistlib.load(open(ovp, 'rb'))
+    rc, o = run(LAUNCHD, g, L, '--set', 'bp', '--gpsd-off')
+    check('edit-launchd.py --gpsd-off: com.apple.gpsd disabled, the list\'s overrides too, the job still in launchd.plist',
+          rc == 0 and ovl() == {'com.example.a': True, 'com.example.b': False, 'com.apple.gpsd': True}
+          and key('com.apple.gpsd') in state(g)[0], o)
+    before = raw(g); rc, o = run(LAUNCHD, g, L, '--set', 'bp', '--gpsd-off')
+    check('edit-launchd.py --gpsd-off twice: no change', rc == 0 and raw(g) == before and ovl().get('com.apple.gpsd') is True, o)
+    rc, o = run(LAUNCHD, g, L, '--set', 'bp')
+    check('edit-launchd.py without --gpsd-off: the entry it added is taken out again', rc == 0 and 'com.apple.gpsd' not in ovl(), o)
+    plistlib.dump(dict(ovl(), **{'com.apple.gpsd': False}), open(ovp, 'wb'), fmt=plistlib.FMT_BINARY)
+    rc, o = run(LAUNCHD, g, L, '--set', 'bp')
+    check('edit-launchd.py without --gpsd-off: a hand-set enabled (False) entry is left alone', rc == 0 and ovl().get('com.apple.gpsd') is False, o)
 
 # ---- the repository's own lists ----
 REAL = os.path.join(H, 'lists')
