@@ -4,7 +4,8 @@
  * for a device; -initWithAcceleratorPort: hands back the frontend's device (NativeBridgeMetalFrontend.mm, UniXNU's,
  * over the bridge in bridge/, which drives Turnip, the libvulkan_freedreno.dylib inside this bundle, through the
  * kernel's v2 user client). Which processes get one: backboardd always, others when /var/local/mtl2-clients lists
- * them ("*" = all, "-NAME" excludes NAME); the rest get none, so their frameworks take their CPU paths.
+ * them (shell patterns: "*" = all, "*Poster*", "-PATTERN" excludes; mtl2_clients.h); the rest get none, so their
+ * frameworks take their CPU paths.
  * Log: /dev/console and /var/local/mtl2.log (when it exists, mode 666), lines "MTL2[pid name]: ...".
  */
 #import <Foundation/Foundation.h>
@@ -165,26 +166,12 @@ __attribute__((constructor)) static void sm2_loaded(void)
 	}
 }
 
+#include "mtl2_clients.h"
+
 static bool listed(void)
 {
 	/* Starbite: backboardd too only when listed (it draws with sbca's OpenGL ES renderer meanwhile) */
-	FILE *f = fopen("/var/local/mtl2-clients", "r");
-	if (!f)
-		return false;
-	char text[2048] = { 0 };
-	size_t n = fread(text, 1, sizeof(text) - 1, f);
-	fclose(f);
-	text[n] = 0;
-	/* names, "*" = all, "-NAME" = never NAME (wins over "*") */
-	char *save = NULL;
-	bool yes = false;
-	for (char *name = strtok_r(text, " ,\t\r\n", &save); name; name = strtok_r(NULL, " ,\t\r\n", &save)) {
-		if (name[0] == '-' && !strcmp(name + 1, getprogname()))
-			return false;
-		if (!strcmp(name, "*") || !strcmp(name, getprogname()))
-			yes = true;
-	}
-	return yes;
+	return mtl2_clients_listed("/var/local/mtl2-clients", getprogname());   /* syntax: mtl2_clients.h */
 }
 
 @interface _MTLDevice : NSObject
