@@ -188,6 +188,9 @@ struct mm_heap_stats {
    unsigned users;           /* render passes alive that name the heap */
    unsigned releases;        /* times the heap was given back (MM_IDLE_HEAP=1, or mm_device_heap_release) */
    bool release_wanted;      /* a give-back waits for the passes alive to end */
+   uint64_t high_water;      /* the most of the heap any completed pass's tiler wrote, in bytes */
+   uint64_t last_used;       /* and the last completed pass's */
+   uint64_t measured;        /* completed render passes whose heap descriptor was read */
 };
 struct mm_device;
 void mm_device_heap_stats(struct mm_device *, struct mm_heap_stats *);
@@ -200,6 +203,10 @@ extern unsigned mm_lazy_heap_mutation;
 uint64_t mm_device_heap_release(struct mm_device *);
 /* The tests' twins: 1 gives the heap back under a pass that is alive; 2 forgets a give-back that had to wait */
 extern unsigned mm_idle_heap_mutation;
+/* "mali-metal: tiler heap: high-water N KiB of 16 MiB (...)": said with the driver's 10 s memory line. False before a
+ * completed render pass was read. The tests' twin: 1 keeps the last pass's use as the high-water mark. */
+bool mm_device_heap_line(struct mm_device *, char *out, size_t size);
+extern unsigned mm_heap_mark_mutation;
 
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);

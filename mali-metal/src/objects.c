@@ -1433,6 +1433,9 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
           (double)rc.bytes / 1048576.0, (unsigned long long)t_idle, (unsigned long long)t_pressure,
           (double)t_bytes / 1048576.0, (unsigned long long)owned, (unsigned long long)put, (unsigned long long)before,
           (unsigned long long)queued);
+   char heap_line[256];
+   if (mm_device_heap_line(d->dev, heap_line, sizeof(heap_line)))
+      mm_log("%s", heap_line);
    /* P4: why the imported memory synced this interval was synced */
    uint64_t why[MM_SYNC_WHYS], last[MM_SYNC_WHYS], max;
    unsigned max_k;
