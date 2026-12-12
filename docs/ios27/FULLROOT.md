@@ -54,6 +54,12 @@ A daemon that crashes or burns CPU gets a fix (kernel or root step) or a precise
 phone unusable (boot loop, frozen UI), alone, with a TODO here: the five of "Stop-gaps (tracked)" below. `lists/daemons-hogs.list` (`DISABLE_HOGS=1`) stays an opt-in measuring aid.
 `CC_CONTROLS=1`, `CRASH_REPORTS=1` and `KEEP_JOBS` still work but are no-ops for the jobs they name (all on by default now).
 
+A job that is on needs the jobs it talks to: `lists/job-needs.list` names, per job, a provider and the Mach service it must vend, and
+`job-needs.py` (run by `check-root.sh`) fails a root where the job is on and the provider is off, overridden off, limited to a device
+tree the S9 lacks, or not vending the service. Each line is a failure seen on a phone that made no noise: homed with rapportd off grew
+until it was killed; fileindexerd with dasd off stays up at ~2 MB and never scans, because its indexing task is refused. A job that is
+off is not checked. Add a line when a job is found waiting on a service nobody vends.
+
 ## Stop-gaps (tracked)
 `lists/daemons-stopgap.list` keeps five daemons in `launchd-disabled.plist` by default (both sets, and `speed/edit-s1.py`). They are not
 policy: with all ten on (searchpartyd, axassetsd, parsecd and dasd included; all four are back on since 12 Dec), phone 2's root (11 Dec 2026) sat at 240-520 % CPU on the Home Screen with ~130 daemons jetsammed and respawned
