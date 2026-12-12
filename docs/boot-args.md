@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **961 arguments**: 850 read by the kernel, 24 by the loader, 107 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **963 arguments**: 852 read by the kernel, 24 by the loader, 107 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -551,7 +551,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (137)
+## CPU, memory and boot (139)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -580,8 +580,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gov_idle_big_min` | K | `(patch)` | `CONFIG_GOV_IDLE_BIG_MIN` |  |
 | `gov_off_after_s` | K | `(patch)` | `CONFIG_GOV_OFF_AFTER_S` |  |
 | `gov_off_big_min` | K | `(patch)` | `CONFIG_GOV_OFF_BIG_MIN` |  |
+| `gov_off_log` | K | `(patch)` | `CONFIG_GOV_OFF_LOG` |  |
 | `gov_off_ms` | K | `(patch)` | `CONFIG_GOV_OFF_MS` |  |
 | `gov_off_park` | K | `(patch)` | `CONFIG_GOV_OFF_PARK` |  |
+| `herolog_off_s` | K | `(patch)` | `CONFIG_HEROLOG_OFF_S` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
@@ -718,7 +720,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cpus` | KL | `SweetCPU.cpp`, `loader.c` | `CONFIG_CPUS` |  |
 | `gamut` | L | `loader.c` | `CONFIG_GAMUT` |  |
 | `loader_platform` | L | `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
-| `mfc` | KLU | `hakios.exynos_mfc.c`, `inject_media.c`, `loader.c` | `CONFIG_MFC` |  |
+| `mfc` | KLU | `hakios.exynos_mfc.c`, `inject_media.c`, `loader.c`, `starlte_mfc.c` | `CONFIG_MFC` |  |
 | `recovery` | L | `loader.c`, `wdt_exynos.c` | `CONFIG_RECOVERY` |  |
 | `serial` | L | `loader.c` | `CONFIG_SERIAL` |  |
 | `splash` | KL | `loader.c`, `scion_splash.c` | `CONFIG_SPLASH` |  |
