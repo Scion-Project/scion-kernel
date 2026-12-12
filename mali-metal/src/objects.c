@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #endif
 
@@ -129,9 +130,14 @@ struct NmbDevice {
    uint64_t deep_keep_pass, deep_keep_res;
    double last_commit;
    uint64_t trims_idle, trims_pressure, trimmed_bytes, trims_deep;
+   /* MM_IDLE_HEAP=1 (off by default): the tiler heap is given back at the deep idle trim, at memory pressure and when
+    * the process enters the background; the next render pass makes it again (METAL-MEMORY.md) */
+   bool idle_heap;
+   uint64_t backgrounds, heap_given_bytes;
 #if defined(__APPLE__)
    dispatch_queue_t pressure_q;
    dispatch_source_t pressure;
+   bool background_observed;
 #endif
 };
 
@@ -724,10 +730,62 @@ mo_trim_keep(NmbDevice *d, const char *why, uint64_t keep_pass, uint64_t keep_re
    return bp + br;
 }
 
+/* MM_IDLE_HEAP=1: the tiler heap too, now when no render pass is alive, else at the end of the last one */
+static uint64_t
+mo_heap_give_back(NmbDevice *d, const char *why)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   const bool on = d->idle_heap;
+   pthread_mutex_unlock(&d->trim_lock);
+   if (!on)
+      return 0;
+   const uint64_t bytes = mm_device_heap_release(d->dev);
+   if (bytes) {
+      pthread_mutex_lock(&d->trim_lock);
+      d->trimmed_bytes += bytes;
+      d->heap_given_bytes += bytes;
+      pthread_mutex_unlock(&d->trim_lock);
+      mm_log("mali-metal: tiler heap: %u MiB given back (%s; MM_IDLE_HEAP=1); the next render pass makes it again",
+             (unsigned)(bytes >> 20), why);
+   }
+   return bytes;
+}
+
 uint64_t
 mm_objects_trim(NmbDevice *d, const char *why)
 {
-   return mo_trim_keep(d, why, 0, 0);
+   const uint64_t caches = mo_trim_keep(d, why, 0, 0);
+   return caches + mo_heap_give_back(d, why);
+}
+
+void
+mm_objects_idle_heap(NmbDevice *d, bool on)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   d->idle_heap = on;
+   pthread_mutex_unlock(&d->trim_lock);
+}
+
+/* The process entered the background (an app or an extension: it is about to be suspended, and a suspended process's
+ * GPU memory stays wired). With MM_IDLE_HEAP=1 both caches and the tiler heap are given back; the bytes. */
+uint64_t
+mm_objects_background(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   const bool on = d->idle_heap;
+   if (on)
+      d->backgrounds++;
+   pthread_mutex_unlock(&d->trim_lock);
+   return on ? mm_objects_trim(d, "the process entered the background") : 0;
+}
+
+uint64_t
+mm_objects_backgrounds(NmbDevice *d)
+{
+   pthread_mutex_lock(&d->trim_lock);
+   const uint64_t n = d->backgrounds;
+   pthread_mutex_unlock(&d->trim_lock);
+   return n;
 }
 
 void
@@ -815,6 +873,7 @@ mo_trim_thread(void *arg)
          char why[64];
          snprintf(why, sizeof(why), "no commit for %u ms, deep", deep_ms);
          mo_trim_keep(d, why, kp, kr);
+         mo_heap_give_back(d, why);
          pthread_mutex_lock(&d->trim_lock);
          continue;
       }
@@ -853,6 +912,19 @@ mo_pressure_noop(void *ctx)
 {
    (void)ctx;
 }
+
+/* UIKit's "did enter background" for an app, Foundation's for an extension: posted in this process, by name (no UIKit
+ * here). backboardd and SpringBoard never get one. */
+static void
+mo_background_event(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object,
+                    CFDictionaryRef info)
+{
+   (void)center;
+   (void)name;
+   (void)object;
+   (void)info;
+   mm_objects_background(observer);
+}
 #endif
 
 /* At a commit: the time, and the trim thread (and the memory-pressure source) started the first time. */
@@ -882,6 +954,14 @@ mo_trim_commit(NmbDevice *d)
          dispatch_source_set_event_handler_f(d->pressure, mo_pressure_event);
          dispatch_resume(d->pressure);
       }
+      if (d->idle_heap) {
+         CFNotificationCenterRef nc = CFNotificationCenterGetLocalCenter();
+         CFNotificationCenterAddObserver(nc, d, mo_background_event, CFSTR("UIApplicationDidEnterBackgroundNotification"),
+                                         NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+         CFNotificationCenterAddObserver(nc, d, mo_background_event, CFSTR("NSExtensionHostDidEnterBackgroundNotification"),
+                                         NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+         d->background_observed = true;
+      }
    }
 #endif
 }
@@ -890,6 +970,10 @@ static void
 mo_trim_stop(NmbDevice *d)
 {
 #if defined(__APPLE__)
+   if (d->background_observed) {
+      CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetLocalCenter(), d);
+      d->background_observed = false;
+   }
    if (d->pressure) {
       dispatch_source_cancel(d->pressure);
       dispatch_sync_f(d->pressure_q, NULL, mo_pressure_noop); /* a handler running now has returned */
@@ -972,6 +1056,8 @@ mmd_device_open(const char *loader, const char *cache)
       d->idle_keep_res = MM_IDLE_KEEP_RES_DEFAULT;
       d->deep_keep_pass = MM_IDLE_DEEP_KEEP_PASS_DEFAULT;
       d->deep_keep_res = MM_IDLE_DEEP_KEEP_RES_DEFAULT;
+      const char *ih = getenv("MM_IDLE_HEAP");
+      d->idle_heap = ih && strtoul(ih, NULL, 10) == 1;
       const char *dm = getenv("MM_IDLE_DEEP_MS");
       d->idle_deep_ms = dm ? (unsigned)strtoul(dm, NULL, 10) : MM_IDLE_DEEP_MS_DEFAULT;
       const char *dk = getenv("MM_IDLE_DEEP_KEEP_KIB");
