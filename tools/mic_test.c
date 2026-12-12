@@ -101,7 +101,7 @@ static void
 test_transitions(void)
 {
 	const uint32_t all = (1u << CS47L93_MIC_COUNT) - 2;     /* every microphone's bit */
-	struct cs47l93_mic_gains g = { .main_vol = 0xFF };       /* (asked far too loud: see test_caps) */
+	struct cs47l93_mic_gains g = { .main_vol = 0xFF, .top_vol = 0xFF };      /* (asked far too loud: see test_caps) */
 
 	for (uint32_t have = 0; have <= all; have += 2) {
 		for (uint32_t want = 0; want <= all; want += 2) {
@@ -162,7 +162,11 @@ test_caps(void)
 	CHECK(cs47l93_mic_vol_tenths_db(CS47L93_MIC_VOL_DEFAULT) == 80 && cs47l93_mic_vol_tenths_db(CS47L93_MIC_VOL_MAX) == 130,
 	    "the volume's dB are wrong");
 	for (uint32_t ask = 0; ask <= 0x1FF; ask++) {
-		struct cs47l93_mic_gains g = { .main_vol = ask };
+		struct cs47l93_mic_gains g = { .main_vol = ask, .top_vol = ask };
+
+		CHECK(cs47l93_mic_vol_of(CS47L93_MIC_TOP, &g) <= CS47L93_MIC_VOL_MAX && (ask > CS47L93_MIC_VOL_MAX ||
+		    cs47l93_mic_vol_of(CS47L93_MIC_TOP, &g) == ask), "asked %#x for the top microphone, the step carries %#x", ask,
+		    cs47l93_mic_vol_of(CS47L93_MIC_TOP, &g));
 
 		CHECK(cs47l93_mic_vol_of(CS47L93_MIC_MAIN, &g) <= CS47L93_MIC_VOL_MAX, "asked %#x, the step carries more than the cap",
 		    ask);
@@ -189,6 +193,79 @@ test_caps(void)
 	    CS47L93_MIC_BIT(CS47L93_MIC_MAIN), "the microphones of a capture's word are wrong");
 	CHECK(cs47l93_capture_slot(cs47l93_capture_word(CS47L93_MIC_MAIN, 200), 1) == CS47L93_MIC_NONE &&
 	    cs47l93_capture_mics(cs47l93_capture_word(200, 200)) == 0, "a microphone that does not exist is taken");
+}
+
+/*
+ * The top microphone. No phone has logged its registers: its steps are held against the main microphone's, which a
+ * phone has, register for register (IN4L's are IN3L's + 8, its switch is MICBIAS1's B where the main one's is A, its
+ * mixer source 0x16 where the main one's is 0x14: madera's registers.h and the S9's device tree, read for facts), and
+ * against the rule that the main microphone is not disturbed when the top one comes and goes.
+ */
+static void
+test_top(void)
+{
+	struct cs47l93_op ops[CS47L93_MIC_OPS_MAX], main_ops[CS47L93_MIC_OPS_MAX];
+	struct cs47l93_mic_gains g = { .main_vol = CS47L93_MIC_VOL_DEFAULT, .top_vol = CS47L93_MIC_TOP_VOL_DEFAULT };
+	const uint32_t main_bit = CS47L93_MIC_BIT(CS47L93_MIC_MAIN), top_bit = CS47L93_MIC_BIT(CS47L93_MIC_TOP);
+	unsigned n, k;
+
+	memset(regs, 0, sizeof(regs));
+	for (unsigned i = 0; i < LOGGED; i++) {
+		regs[logged[i].reg] = logged[i].after;          /* the boot's step 5 is done: the main microphone is on */
+	}
+	regs[0x032A] = 0x0500;                                  /* (DMIC4L_CONTROL's default, as DMIC3L's) */
+	k = cs47l93_mics_ops(0, main_bit, &g, main_ops, CS47L93_MIC_OPS_MAX);
+	n = cs47l93_mics_ops(main_bit, main_bit | top_bit, &g, ops, CS47L93_MIC_OPS_MAX);
+	/* the main one's steps without the regulator (it is on): the same steps on the top one's registers */
+	CHECK(n == k - 1, "the top microphone comes on in %u steps, the main one in %u with its regulator", n, k);
+	for (unsigned i = 0; i < n && i + 1 < k; i++) {
+		const struct cs47l93_op *m = &main_ops[i + 1];
+
+		CHECK(ops[i].reg != CS47L93_MIC_BIAS_CTRL_1, "the regulator, which is on, is written again");
+		CHECK(ops[i].wait_ms == m->wait_ms, "step %u waits %u ms, the main one's %u", i, ops[i].wait_ms, m->wait_ms);
+		if (m->reg == CS47L93_MIC_BIAS_CTRL_5) {
+			CHECK(ops[i].reg == CS47L93_MIC_BIAS_CTRL_5 && ops[i].mask == 0x0030 && ops[i].value == 0x0030,
+			    "the top microphone's switch is not MICBIAS1's B (%04x, mask %04x)", ops[i].reg, ops[i].mask);
+		} else if (m->reg == CS47L93_INPUT_ENABLES) {
+			CHECK(ops[i].reg == CS47L93_INPUT_ENABLES && ops[i].mask == 0x0080 && ops[i].value == 0x0080,
+			    "the top microphone's enable is not IN4L's (mask %04x)", ops[i].mask);
+		} else {
+			CHECK(ops[i].reg == m->reg + 8 && ops[i].mask == m->mask, "step %u writes %04x, the main one's writes %04x", i,
+			    ops[i].reg, m->reg);
+			CHECK(m->reg == CS47L93_ADC_DIGITAL_VOLUME_3L || ops[i].value == m->value, "step %u's value is not the main one's", i);
+		}
+		apply(&ops[i]);
+		CHECK(supplied(), "after step %u an enabled input has no supply", i);
+	}
+	CHECK(regs[0x021c] == 0x2233 && regs[0x0328] == 0x8800 && regs[0x032A] == 0x0500 && regs[0x0329] == 0x008F &&
+	    regs[0x0300] == 0x00A0, "with both on: 021c %04x, 0328 %04x, 032a %04x, 0329 %04x, 0300 %04x", regs[0x021c], regs[0x0328],
+	    regs[0x032A], regs[0x0329], regs[0x0300]);
+	CHECK(regs[0x0218] == 0x8065 && regs[0x0320] == 0x8800 && regs[0x0321] == 0x0090, "the main microphone was disturbed");
+	/* and off again: the main one as it was, the regulator still on */
+	n = cs47l93_mics_ops(main_bit | top_bit, main_bit, &g, ops, CS47L93_MIC_OPS_MAX);
+	for (unsigned i = 0; i < n; i++) {
+		apply(&ops[i]);
+	}
+	CHECK(n == 2 && regs[0x0300] == 0x0020 && regs[0x021c] == 0x2223 && regs[0x0218] == 0x8065,
+	    "the top microphone off: %u steps, 0300 %04x, 021c %04x, 0218 %04x", n, regs[0x0300], regs[0x021c], regs[0x0218]);
+	/* the top one alone (the main one switched off while idle): the regulator comes on for it, and goes with it */
+	memset(regs, 0, sizeof(regs));
+	n = cs47l93_mics_ops(0, top_bit, &g, ops, CS47L93_MIC_OPS_MAX);
+	for (unsigned i = 0; i < n; i++) {
+		apply(&ops[i]);
+		CHECK(supplied(), "the top microphone alone: after step %u it is enabled without its supply", i);
+	}
+	CHECK((regs[0x0218] & 0x81E1) == 0x8061 && regs[0x0300] == 0x0080, "the top microphone alone: 0218 %04x, 0300 %04x",
+	    regs[0x0218], regs[0x0300]);
+	/* its slot */
+	n = cs47l93_slot_ops(1, CS47L93_MIC_TOP, ops, CS47L93_MIC_OPS_MAX);
+	CHECK(n == 2 && ops[0].reg == 0x0708 && ops[0].value == 0x16, "the top microphone on the second slot: %04x <- %#x", ops[0].reg,
+	    ops[0].value);
+	CHECK(cs47l93_capture_mics(cs47l93_capture_word(CS47L93_MIC_MAIN, CS47L93_MIC_TOP)) == (main_bit | top_bit) &&
+	    cs47l93_capture_mics(cs47l93_capture_word(CS47L93_MIC_TOP, CS47L93_MIC_TOP)) == top_bit,
+	    "the microphones of a capture's word with the top one are wrong");
+	CHECK(CS47L93_MIC_TOP_VOL_DEFAULT == 143 && CS47L93_MIC_TOP_VOL_DEFAULT <= CS47L93_MIC_VOL_MAX,
+	    "the top microphone's volume is not Android's (143: +7.5 dB)");
 }
 
 /* ---- the level ------------------------------------------------------------------------------------------------------ */
@@ -310,6 +387,7 @@ main(void)
 	test_logged();
 	test_transitions();
 	test_caps();
+	test_top();
 	test_level();
 	if (failures != 0) {
 		printf("mic_test: %d FAILED\n", failures);

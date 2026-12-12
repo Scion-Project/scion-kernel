@@ -9,6 +9,8 @@
  * mixer_paths.xml's dev-main-mic; read for facts, nothing copied):
  *   main   the bottom one: a digital microphone on IN3L, powered from MICBIAS1 through its switch A, its clock's supply
  *          MICBIAS1 (cirrus,dmic-ref's third cell, 1), 3.072 MHz, the high-pass filter on
+ *   top    the second one, at the top edge (mixer_paths.xml's dev-2nd-mic): the same on IN4L and MICBIAS1's switch B.
+ *          No phone has logged its registers yet: the test holds its steps against the main one's, register for register
  *
  * THE ORDER. Going on: the regulator (MICBIAS1: 1.8 V, external capacitor), the microphone's switch (active discharge
  * kept), 5 ms, the input's control, its clock, its volume (IN_VU written with it, which reads back 0), the input's
@@ -36,7 +38,8 @@
 /* the microphones; a set of them is a mask of 1 << these */
 enum cs47l93_mic {
 	CS47L93_MIC_NONE = 0,
-	CS47L93_MIC_MAIN = 1,
+	CS47L93_MIC_MAIN = 1,           /* the bottom one: DMIC1 on IN3L, MICBIAS1's switch A */
+	CS47L93_MIC_TOP = 2,            /* the second one, at the top edge: DMIC4 on IN4L, MICBIAS1's switch B */
 	CS47L93_MIC_COUNT
 };
 #define CS47L93_MIC_BIT(m)              (1u << (m))
@@ -44,6 +47,7 @@ enum cs47l93_mic {
 #define CS47L93_MIC_VOL_0DB             0x80u   /* an input's digital volume: 0 dB, 0.5 dB a step */
 #define CS47L93_MIC_VOL_DEFAULT         0x90u   /* +8 dB */
 #define CS47L93_MIC_VOL_MAX             0x9Au   /* +13 dB: the hard cap */
+#define CS47L93_MIC_TOP_VOL_DEFAULT     0x8Fu   /* +7.5 dB: what the phone's Android configuration gives the top one */
 
 /* the codec's registers the microphones use (madera/registers.h); nothing else is ever in a step made here */
 #define CS47L93_MIC_CHARGE_PUMP_1       0x0200  /* CPMIC_ENA 0, CPMIC_BYPASS 1 */
@@ -54,6 +58,9 @@ enum cs47l93_mic {
 #define CS47L93_IN3L_CONTROL            0x0320  /* HPF 15, IN3_DMIC_SUP [12:11] */
 #define CS47L93_ADC_DIGITAL_VOLUME_3L   0x0321  /* IN_VU 9, MUTE 8, DIG_VOL [7:0] */
 #define CS47L93_DMIC3L_CONTROL          0x0322  /* IN3_OSR [10:8]: 5 is 3.072 MHz */
+#define CS47L93_IN4L_CONTROL            0x0328  /* as IN3L's */
+#define CS47L93_ADC_DIGITAL_VOLUME_4L   0x0329
+#define CS47L93_DMIC4L_CONTROL          0x032A
 #define CS47L93_AIF1TX1MIX_SOURCE       0x0700  /* AIF1TXn's first input at + 8 (n - 1); its volume at + 1 */
 #define CS47L93_IN_VU                   0x0200
 #define CS47L93_MIX_0DB                 0x0080  /* a mixer input's volume [7:1]: 0x40 */
@@ -69,6 +76,7 @@ struct cs47l93_op {
 
 struct cs47l93_mic_gains {
 	uint32_t main_vol;              /* IN3L's digital volume (cs47l93_mic_vol) */
+	uint32_t top_vol;               /* IN4L's */
 };
 
 /* cs47l93_mic_vol=V: taken only up to the cap; true when V is used */
@@ -109,6 +117,15 @@ cs47l93_mic_desc(unsigned mic)
 			.bias = CS47L93_MIC_BIAS_CTRL_1, .bias_mask = 0x8000 | 0x01E0 | 0x000B, .bias_value = 0x8000 | 3u << 5 | 0x0001,
 			.sw = CS47L93_MIC_BIAS_CTRL_5, .sw_ena = 0x0001, .sw_disch = 0x0002, .source = 0x14,
 		},
+		/* the same kind of microphone on the same regulator (its clock supply too: the device tree's dmic-ref) */
+		[CS47L93_MIC_TOP] = {
+			.name = "the top microphone (IN4L)", .ena = 0x0080,
+			.ctrl = CS47L93_IN4L_CONTROL, .ctrl_mask = 0x8000 | 0x1800, .ctrl_value = 0x8000 | 1u << 11,
+			.dmic = CS47L93_DMIC4L_CONTROL, .dmic_mask = 0x0700, .dmic_value = 5u << 8,
+			.vol = CS47L93_ADC_DIGITAL_VOLUME_4L,
+			.bias = CS47L93_MIC_BIAS_CTRL_1, .bias_mask = 0x8000 | 0x01E0 | 0x000B, .bias_value = 0x8000 | 3u << 5 | 0x0001,
+			.sw = CS47L93_MIC_BIAS_CTRL_5, .sw_ena = 0x0010, .sw_disch = 0x0020, .source = 0x16,
+		},
 	};
 
 	return mic > CS47L93_MIC_NONE && mic < CS47L93_MIC_COUNT ? &table[mic] : (const struct cs47l93_mic_desc *)0;
@@ -118,7 +135,7 @@ cs47l93_mic_desc(unsigned mic)
 static inline uint16_t
 cs47l93_mic_vol_of(unsigned mic, const struct cs47l93_mic_gains *g)
 {
-	uint32_t v = mic == CS47L93_MIC_MAIN ? g->main_vol : CS47L93_MIC_VOL_0DB;
+	uint32_t v = mic == CS47L93_MIC_MAIN ? g->main_vol : mic == CS47L93_MIC_TOP ? g->top_vol : CS47L93_MIC_VOL_0DB;
 
 	return (uint16_t)(v > CS47L93_MIC_VOL_MAX ? CS47L93_MIC_VOL_MAX : v);
 }

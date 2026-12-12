@@ -63,6 +63,28 @@ The recording goes on, 0.2 s is lost. Not changed here.
 | `abox_mic=1` | the microphone is served to iOS (as before) | on with `abox=8` |
 | `abox_mic=5` | bit 2: the microphones have power only while a capture is open (about 25 ms of the first second is lost to the bias settling) | off |
 | `cs47l93_mic_vol=V` | IN3L's digital volume, 0x80 is 0 dB, 0.5 dB a step, 0x9A at most | 0x90 |
+| `abox_mic=3` | bit 1: the top microphone is there for iOS to pick (a second data source, `smic`, "Top"); one channel, the microphone picked | off |
+| `abox_mic=11` | bits 1 and 3: the codec's input has two channels, the bottom microphone and the top one | off |
+
+The bits add: `abox_mic=7` is the top microphone to pick with power only in a session.
+
+## The top microphone
+
+The S9 has two built-in microphones, not three: the bottom one (IN3L) and one at the top edge, on the codec's
+IN4L, fed by the same MICBIAS1 through its switch B (the device tree's routing; Android's "2nd mic" path). It is
+the same kind of digital microphone, so its steps are the bottom one's on its own registers, at +7.5 dB (Android's
+value for it) under the same +13 dB cap. It has power only while a capture takes it.
+
+How iOS picks: the codec's input has a data source control. With the switch on it lists `imic` ("Bottom") and
+`smic` ("Top"); iOS's pick goes to the kernel (`HAKIOS_MIC_SET_SELECT`, `drivers/audio/hakios.mic_select.h`),
+which has the codec send that microphone on the capture's slots. Nothing else moves: the same ring, the same
+node. With two channels the codec sends the bottom microphone on the first slot and the top one on the second,
+and a read of `/dev/hakios-mic` gives both, interleaved. A kernel that has more than one microphone still gives
+one channel of the bottom one until the plug-in asks otherwise, and the plug-in asks only where the kernel says
+there is more, so each half alone behaves as before.
+
+Not known until a phone shows it: whether iOS 27's virtual audio device offers the second source to apps, and
+what it does with a two-channel codec input (it may want a channel layout the plug-in does not give yet).
 
 ## Phone tests
 
@@ -85,5 +107,16 @@ the phone. Do not use the console's `abox rec`: it sends the recording over USB.
    and `on 0x2 -> 0`; at a capture's start `something records: on 0 -> 0x2`, the level line `floor` as in test 1,
    and at its end `nothing records: on 0x2 -> 0`. `codec r 0x218` reads bit 0 clear between captures.
    Safety stop: if a capture hangs or reads `zeroes`, boot without the argument.
-6. **OWNER-PRESENT: a spoken word.** Record a sentence at arm's length, play it back. Expect `sound`, RMS in the
+6. **The top microphone to pick (`abox_mic=3`).** Expect `abox: mic: abox_mic=3: the top microphone is there for iOS to pick`
+   and the plug-in's `the kernel has more microphones for iOS (mask 0x6), 1 channel`. A capture as in test 1 must
+   read as before (`floor`, the bottom microphone). Then pick the top one (an app that sets the input's data
+   source, or the test client `hal_probe`): expect `hakios: audio: the microphone iOS takes: Top (taken)`,
+   `cs47l93: the microphones: something records: on 0x2 -> 0x6, the slots 2 and 2`, and a level line that is
+   `floor` again, followed by `the microphones of it: Top`. `zeroes` there means IN4L or switch B is not as
+   the device tree says: stop, and read `codec r 0x328 3` and `codec r 0x21c` into the report. After the
+   capture: `nothing records: on 0x6 -> 0x2`.
+7. **Two channels (`abox_mic=11`).** Expect `two channels (the main one, the top one)`. A capture: both level
+   lines `floor`, `the microphones of it: Bottom and Top`. Watch `audiomxd`'s log for how it takes a two-channel
+   codec input. Safety stop: if iOS records nothing or garbage, boot with `abox_mic=3` or without the bits.
+8. **OWNER-PRESENT: a spoken word.** Record a sentence at arm's length, play it back. Expect `sound`, RMS in the
    hundreds to thousands, no `clips`.
