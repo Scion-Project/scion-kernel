@@ -6,7 +6,8 @@
 #   sudo tools/ios27/s9/build-root.sh inputs     -> tools/ios27/fullroot/out/root-full.img (raw HFSX, 32 GiB sparse, about 20 GiB used)
 #                                                   and root-full.img.inject beside it
 # Environment, all optional: PY=<python with numpy>; SIZE_GB (32); OUT=<image>; MIN_FREE_GB (62: the copy, the cache and working
-# room); DAEMON_SET=bp|min; METAL_CA_CLIENTS (default here: "backboardd SBRendererService", what the icon fixes were tested with);
+# room); DAEMON_SET=bp|min; METAL_CA_CLIENTS (default here: "backboardd SBRendererService PosterBoard": the icon fixes,
+# and PosterBoard, which draws the Wallpaper pane's previews with Metal and aborts without a device; about +125 MiB wired);
 # ENABLE_SILEO=0 for a root without the package manager (docs/ios27/SILEO.md);
 # ENABLE_METAL_CA=0 for the OpenGL ES compositor (then boot with tools/ios27/cmdline/starlte-rc-gl.txt).
 # The S9's features, each on by default and built here with your Xcode (pass DEVELOPER_DIR through sudo), each skipped with one
@@ -47,7 +48,7 @@ ios27_build_same "the inputs ($IN/SOURCE.txt)" "$B_IN" "the build asked for (IOS
 ios27_build_same "the private directory ($IOS27_PRIVATE/BUILD)" "$B_PRIV" "the inputs" "$BUILD" || exit 1
 export BUILD_VERSION=$BUILD
 export OS_DMG=$IN/os.dmg SYS_DMG=$IN/systemos.dmg APP_DMG=$IN/appos.dmg
-export METAL_CA_CLIENTS=${METAL_CA_CLIENTS:-backboardd SBRendererService}
+export METAL_CA_CLIENTS=${METAL_CA_CLIENTS:-backboardd SBRendererService PosterBoard}
 if [ -f "$IOS27_PRIVATE/metal-ca-files/MANIFEST.sha256" ]; then
 	export METAL_CA_FILES=$IOS27_PRIVATE/metal-ca-files
 else
