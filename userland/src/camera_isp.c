@@ -17,6 +17,7 @@
 #define WHITE           959             /* 1023 less the black level of 64 */
 
 bool isp_reference;     /* (tests: the moving picture the long way round, render_line()'s, to compare the quick one with) */
+bool isp_upstream;      /* cam_upstream=1 (camera_device.c): the levels from every 8th cell; the nearest and bilinear paths */
 #define LUT_WHITE       3836            /* WHITE in the gamma table's steps */
 
 void
@@ -147,13 +148,15 @@ isp_measure(const struct isp *isp, const struct hakios_camera_frame *f, const ui
 
 	memset(s, 0, sizeof(*s));
 	cell_places(f->bayer, &r, &b);
-	/* (every 8th cell of every 8th pair of lines: 23 000 of the wide camera's 4000x3000, plenty for the levels and the
+	/* (isp_upstream: every 8th cell of every 8th pair of lines: 23 000 of the wide camera's 4000x3000, plenty for the levels and the
 	 * white balance; every 4th took 4 ms of each frame on the phone, 28.11) */
-	for (uint32_t cy = 0; cy < cells_h; cy += 8) {
+	const uint32_t step = isp_upstream ? 8 : 4;
+
+	for (uint32_t cy = 0; cy < cells_h; cy += step) {
 		const uint8_t *top = raw + (size_t)cy * 2 * f->stride;
 		float v_pos = cells_h > 1 ? (float)cy / (cells_h - 1) : 0;
 
-		for (uint32_t cx = 0; cx < cells_w; cx += 8) {
+		for (uint32_t cx = 0; cx < cells_w; cx += step) {
 			int v[4], g = 0, top_v = 0;
 
 			cell(top, f->stride, cx, v);
@@ -1175,7 +1178,7 @@ isp_render_nv12(const struct isp *isp, const struct hakios_camera_frame *f, cons
 	    render_nv12_magnified(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range)) {
 		return;
 	}
-	if (getenv("HAKIOS_ISP_SLOW") == NULL && !isp_reference &&
+	if (isp_upstream && getenv("HAKIOS_ISP_SLOW") == NULL && !isp_reference &&
 	    (render_nv12_nearest(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range) ||
 	    render_nv12_bilinear(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range))) {
 		return;
