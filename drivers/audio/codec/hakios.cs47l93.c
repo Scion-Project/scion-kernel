@@ -49,8 +49,8 @@
  *                      steps are done, the jack watched and the headphone output (OUT2) switched on while something is
  *                      plugged in, with iOS's sound taken from the speakers to it (ABOX, abox=8). 0 or none: the
  *                      output is never switched on (as before)
- *   cs47l93_hp_vol=V   OUT2's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x80 (0x68: -12 dB); iOS's own volume
- *                      scales the samples before it
+ *   cs47l93_hp_vol=V   OUT2's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x74 (-6 dB, the hard cap: a larger
+ *                      value is refused; hakios.cs47l93_jack.h); 0x68 (-12 dB) by default; iOS's volume is in the samples
  *
  * THE USB CONSOLE. "codec" says the state; "codec r REG [N]" reads N 16-bit registers from REG; "codec w REG VALUE"
  * writes one (the codec must have been powered: step 2); "codec power" makes steps 1-2 again, "codec mic" steps 1-6.
@@ -108,6 +108,7 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.cs47l93_jack.h"
 
 #define STARLTE_SOC_BASE        EXYNOS_SOC_BASE_PA
 #define STEPS                   6
@@ -321,7 +322,7 @@ step_look(void)
 /* ---- Cirrus's register patch for the chip (cs47l93_hp=1) --------------------------------------------------------------- */
 
 static uint32_t hp_enabled;             /* cs47l93_hp */
-static uint32_t hp_vol = 0x68;          /* cs47l93_hp_vol: -12 dB */
+static uint32_t hp_vol = CS47L93_HP_VOL_DEFAULT;        /* cs47l93_hp_vol: -12 dB, at most -6 dB (hakios.cs47l93_jack.h) */
 
 /* the S9 kernel's cs47l92_reva_16_patch, in its order (0x120 twice, as there) */
 static const uint16_t patch16[][2] = {
@@ -429,8 +430,6 @@ step_power(void)
 #define MICD_CLAMP_CONTROL      0x02C6  /* MICD_CLAMP_MODE [3:0] */
 #define JACK_DETECT_ANALOGUE    0x02D3  /* JD1_ENA 0, JD2_ENA 1 */
 #define INTERRUPT_DEBOUNCE_7    0x1A06  /* JD1_DB 0, JD2_DB 2 */
-#define IRQ1_RAW_STATUS_7       0x1886  /* JD1_RISE 0, JD1_FALL 1, MICD_CLAMP_RISE 4, MICD_CLAMP_FALL 5 */
-#define  CLAMP_RISE             0x0010
 
 static bool jack_in;
 
@@ -472,12 +471,12 @@ step_jack(void)
 		return false;
 	}
 	delay(100000);
-	if (reg_read(IRQ1_RAW_STATUS_7, &raw) != 0) {
+	if (reg_read(CS47L93_IRQ1_RAW_STATUS_7, &raw) != 0) {
 		return false;
 	}
-	jack_in = !(raw & CLAMP_RISE);
+	jack_in = cs47l93_jack_in(raw);
 	say("cs47l93: 3: the jack: IRQ1_RAW_STATUS_7 %04x: %s (MICD_CLAMP_RISE %u, JD1_RISE %u)\n", raw,
-	    jack_in ? "something is plugged in" : "nothing plugged in", !!(raw & CLAMP_RISE), raw & 1);
+	    jack_in ? "something is plugged in" : "nothing plugged in", !!(raw & CS47L93_CLAMP_RISE), raw & 1);
 	return true;
 }
 
@@ -782,8 +781,8 @@ hp_power(bool on)
 		(void)update(DAC_DIGITAL_VOLUME_2L, OUT_MUTE, 0);
 		(void)update(DAC_DIGITAL_VOLUME_2R, OUT_VU | OUT_MUTE, OUT_VU);
 		hp_out = true;
-		say("cs47l93: the headphones: OUT2 on (OUTPUT_STATUS_1 %04x), unmuted at %d.%d dB\n", status,
-		    ((int)hp_vol - 0x80) / 2, (hp_vol & 1) ? 5 : 0);
+		say("cs47l93: the headphones: OUT2 on (OUTPUT_STATUS_1 %04x), unmuted at -%d.%d dB\n", status,
+		    -cs47l93_hp_vol_tenths_db(hp_vol) / 10, -cs47l93_hp_vol_tenths_db(hp_vol) % 10);
 	} else {
 		(void)update(DAC_DIGITAL_VOLUME_2L, OUT_MUTE, OUT_MUTE);
 		(void)update(DAC_DIGITAL_VOLUME_2R, OUT_VU | OUT_MUTE, OUT_VU | OUT_MUTE);
@@ -824,10 +823,12 @@ hp_jack(bool in)
 static void
 hp_thread(__unused void *arg, __unused wait_result_t result)
 {
-	bool state = jack_in, seen = jack_in, routed = false;
-	unsigned same = 0, tick = 0;
+	struct cs47l93_jack jack;
+	bool routed = false;
+	unsigned tick = 0;
 
 	say("cs47l93: the headphones: the jack watched (%s now)\n", jack_in ? "something plugged in" : "nothing plugged in");
+	cs47l93_jack_start(&jack, jack_in);
 	if (jack_in) {
 		routed = hp_jack(true);
 	} else {
@@ -835,20 +836,15 @@ hp_thread(__unused void *arg, __unused wait_result_t result)
 	}
 	while (!hp_stop) {
 		uint16_t raw = 0;
-		bool in;
 
 		delay_for_interval(100, NSEC_PER_MSEC);
-		if (!powered || busy || reg_read(IRQ1_RAW_STATUS_7, &raw) != 0) {
+		if (!powered || busy || reg_read(CS47L93_IRQ1_RAW_STATUS_7, &raw) != 0) {
 			continue;               /* (the console re-making the codec: not now) */
 		}
-		in = !(raw & CLAMP_RISE);
-		same = in == seen ? same + 1 : 0;
-		seen = in;
-		if (in != state && same >= 2) {
-			state = in;
-			jack_in = in;
-			routed = hp_jack(in);
-		} else if (state && !routed && ++tick % 20 == 0) {
+		if (cs47l93_jack_read(&jack, raw)) {
+			jack_in = jack.state;
+			routed = hp_jack(jack.state);
+		} else if (jack.state && !routed && ++tick % 20 == 0) {
 			routed = hp_jack(true);         /* plugged in before iOS's stream ran: tried again every 2 s */
 		}
 	}
@@ -957,14 +953,14 @@ hakios_cs47l93_console(const char *arg)
 		uint16_t raw = 0, ins = 0, sysclk = 0, fll = 0;
 
 		if (powered && !busy) {
-			(void)reg_read(IRQ1_RAW_STATUS_7, &raw);
+			(void)reg_read(CS47L93_IRQ1_RAW_STATUS_7, &raw);
 			(void)reg_read(INPUT_ENABLES_STATUS, &ins);
 			(void)reg_read(SYSTEM_CLOCK_1, &sysclk);
 			(void)reg_read(IRQ1_RAW_STATUS_2, &fll);
 		}
 		say("codec> step %u of %u; %s; ID %04x revision %04x; the jack %s (IRQ1_RAW_STATUS_7 %04x); SYSTEM_CLOCK_1 %04x, "
 		    "FLL1 %s; inputs %04x; the microphone %s, AIF1 %s\n", step > steps ? steps : step, steps,
-		    powered ? "powered" : "not powered", id, revision, !(raw & CLAMP_RISE) ? "in" : "out", raw, sysclk,
+		    powered ? "powered" : "not powered", id, revision, !(raw & CS47L93_CLAMP_RISE) ? "in" : "out", raw, sysclk,
 		    (fll & FLL1_LOCK) ? "locked" : "not locked", ins, mic_on ? "on" : "off", aif_on ? "on" : "off");
 		hakios_exynos_spi_report(&bus, say);
 	} else if (strcmp(verb, "power") == 0 || strcmp(verb, "mic") == 0) {
@@ -1052,11 +1048,12 @@ cs47l93_init(void)
 		mic_vol = div;          /* IN3L's digital volume: 0x80 is 0 dB, 0.5 dB a step; at most +31.5 dB */
 	}
 	PE_parse_boot_argn("cs47l93_hp", &hp_enabled, sizeof(hp_enabled));
-	if (PE_parse_boot_argn("cs47l93_hp_vol", &div, sizeof(div)) && div <= 0x80) {
-		hp_vol = div;           /* OUT2's digital volume: 0x80 is 0 dB, 0.5 dB a step; never above 0 dB here */
+	if (PE_parse_boot_argn("cs47l93_hp_vol", &div, sizeof(div))) {
+		hp_vol = cs47l93_hp_vol_ok(div) ? div : hp_vol; /* OUT2's: 0x80 is 0 dB, 0.5 dB a step; never above -6 dB */
+		say("cs47l93: cs47l93_hp_vol=%#x: %s\n", div, cs47l93_hp_vol_ok(div) ? "taken" : "above the cap (0x74, -6 dB): refused");
 	}
 	if (hp_enabled) {
-		hakios_audio_set_route(false, false);   /* a jack is known here: the plug-in's speaker gets one (its state follows) */
+		hakios_audio_set_route(false, false);   /* a jack is known here: the plug-in's codec gets one (its state follows) */
 	}
 	busy = 1;
 	if (kernel_thread_start(codec_thread, (void *)1, &thread) == KERN_SUCCESS) {
