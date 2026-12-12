@@ -605,6 +605,7 @@ SHUB_AP_AWAKE	arg	shub_ap_awake	Sensors	k	hakios.ssp.c
 SHUB_CHUB_ON	arg	shub_chub_on	Sensors	k	hakios.ssp.c	at step 2, power the CHUB domain on if step 1 found it off, using the PMU's chub_on sequence
 SHUB_COLD	arg	shub_cold	Sensors	k	hakios.ssp.c	
 SHUB_DIV	arg	shub_div	Sensors	k	hakios.ssp.c	
+SHUB_GNSS_PROBE	arg	shub_gnss_probe	Sensors	k	hakios.ssp.c	with step 6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
 SHUB_GYRO_CAL	arg	shub_gyro_cal	Sensors	k	hakios.ssp.c	the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
 SHUB_HELLO	arg	shub_hello	Sensors	k	hakios.ssp.c	wait for MCU_RESP before every exchange, as Samsung's driver does
 SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp	
