@@ -154,6 +154,8 @@ jobs:
         run: sh tools/metallib-test.sh
       - name: "The bundled frontend logs every pipeline that fails to build, with its reason, under a budget of its own (N11)"
         run: sh tools/ios27/metal/pipeline-log-test.sh
+      - name: "The os_log capture (sbmtlc.c) passes over a mask item and follows an address under %@ only when the item is an object"
+        run: sh tools/ios27/metal/oslog-mask-test.sh
       - name: "The frontend's per-process switch to the native Metal driver (off by default): /var/local/mtl2-native picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
         run: sh tools/ios27/metal/native-dispatch-test.sh
       - name: "The root turns the native Metal driver on for backboardd (steps.d/82-mtl2-native.sh): the marker directory, an old driver's markers removed, the shader cache only when made from the root's QuartzCore library, and MTL2_NATIVE=0 / no dylib / the GL compositor leave it off"
