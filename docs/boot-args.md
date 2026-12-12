@@ -594,7 +594,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sbm_prof` | K | `(patch)` | `CONFIG_SBM_PROF` |  |
 | `sbm_va_quar_ms` | K | `(patch)` | `CONFIG_SBM_VA_QUAR_MS` |  |
 | `sbpv` | K | `(patch)` | `CONFIG_SBPV` |  |
-| `scionup` | K | `(patch)` | `CONFIG_SCIONUP` |  |
+| `scionup` | K | `(patch)`, `starlte_reboot.c` | `CONFIG_SCIONUP` |  |
 | `sdprobe` | K | `(patch)`, `starlte_sd.c` | `CONFIG_SDPROBE` |  |
 | `sgu_depth` | K | `(patch)` | `CONFIG_SGU_DEPTH` |  |
 | `sgu_dsball` | K | `(patch)` | `CONFIG_SGU_DSBALL` |  |
@@ -649,7 +649,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetfb_rate` | K | `(patch)` | `CONFIG_SWEETFB_RATE` |  |
 | `sweetfb_trace` | K | `(patch)` | `CONFIG_SWEETFB_TRACE` |  |
 | `sweetfg` | K | `(patch)` | `CONFIG_SWEETFG` |  |
-| `sweethalt` | K | `(patch)` | `CONFIG_SWEETHALT` |  |
+| `sweethalt` | K | `(patch)`, `starlte_reboot.c` | `CONFIG_SWEETHALT` |  |
 | `sweetinject` | K | `(patch)`, `sweet_amfi.c` | `CONFIG_SWEETINJECT` |  |
 | `sweetiolog` | K | `(patch)` | `CONFIG_SWEETIOLOG` |  |
 | `sweetmemscale` | K | `(patch)` | `CONFIG_SWEETMEMSCALE` |  |
@@ -660,7 +660,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetswipe` | K | `(patch)`, `starlte_touch.c` | `CONFIG_SWEETSWIPE` |  |
 | `sweettrace` | K | `(patch)` | `CONFIG_SWEETTRACE` |  |
 | `sweettracename` | K | `(patch)` | `CONFIG_SWEETTRACENAME` |  |
-| `sweetwdog` | K | `(patch)` | `CONFIG_SWEETWDOG` |  |
+| `sweetwdog` | K | `(patch)`, `starlte_reboot.c` | `CONFIG_SWEETWDOG` |  |
 | `syssleep` | K | `(patch)` | `CONFIG_SYSSLEEP` |  |
 | `thermgov` | K | `(patch)` | `CONFIG_THERMGOV` |  |
 | `thermgov_batt` | K | `(patch)` | `CONFIG_THERMGOV_BATT` |  |
@@ -940,7 +940,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_hid` | K | `SweetHIDSensors.cpp` | `CONFIG_SHUB_HID` |  |
 | `siri_orb` | U | `inject_sb.c` | `CONFIG_SIRI_ORB` |  |
 | `splash_lines` | K | `scion_splash.c` | `CONFIG_SPLASH_LINES` |  |
-| `starcpu` | K | `starlte_touch.c` | `CONFIG_STARCPU` |  |
+| `starcpu` | K | `starlte_acpm.c`, `starlte_touch.c` | `CONFIG_STARCPU` |  |
 | `stargpu` | K | `starlte_gpu.c` | `CONFIG_STARGPU` |  |
 | `starsmpprobe` | K | `starlte_smp.c` | `CONFIG_STARSMPPROBE` |  |
 | `startop` | K | `starlte_smp.c` | `CONFIG_STARTOP` |  |
@@ -978,7 +978,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetlog` | K | `sweet_ufs.c` | `CONFIG_SWEETLOG` |  |
 | `sweetm3unpin` | K | `sweet_a64e.c` | `CONFIG_SWEETM3UNPIN` |  |
 | `sweetprof_us` | K | `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
-| `sweetreboot` | K | `herolte_ufs.c` | `CONFIG_SWEETREBOOT` |  |
+| `sweetreboot` | K | `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
 | `sweetspeed` | K | `sweet_a64e.c` | `CONFIG_SWEETSPEED` |  |
 | `sweetsurfdbg` | K | `SweetSurface.cpp` | `CONFIG_SWEETSURFDBG` |  |
