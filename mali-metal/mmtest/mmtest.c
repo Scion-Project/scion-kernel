@@ -69,6 +69,8 @@
 
 static bool use_builtin, use_m2, use_hole, target_texture;
 
+int mmtest_depth(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, bool fake);
+
 enum { FMT_RGBA8 = 70, FMT_BGRA8 = 80, LOAD_CLEAR = 2, STORE_STORE = 1, PRIM_TRIANGLE = 3, FLOAT2 = 29 };
 
 struct target {
@@ -968,6 +970,7 @@ usage(void)
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] [--cache DIR] [--builtin|--m2|--hole]\n"
                    "              triangle W H [out.bgra]\n"
                    "       mmtest [--backend panfrost|fake] [--verbose] [--target buffer|texture] features W H\n"
+                   "       MM_DEPTH=1 mmtest [--backend panfrost|fake] depth W H   (depth and stencil against the CPU's)\n"
                    "       mmtest --reference triangle W H out.bgra\n"
                    "       mmtest [--backend panfrost|fake] [--target buffer|texture] stress W H PASSES [MAXDRAWS [IDLE_US\n"
                    "              [TRIM_EVERY [SEED]]]] (defaults 300 2000 8 1)\n"
@@ -1058,6 +1061,8 @@ main(int argc, char **argv)
                       left > 4 ? (unsigned)strtoul(argv[i + 4], NULL, 0) : 2000,
                       left > 5 ? (unsigned)strtoul(argv[i + 5], NULL, 0) : 8,
                       left > 6 ? (uint32_t)strtoul(argv[i + 6], NULL, 0) : 1, fake);
+   } else if (strcmp(cmd, "depth") == 0 && left == 2 && dims(argv[i], argv[i + 1], &w, &h)) {
+      rc = mmtest_depth(dev, q, w, h, fake); /* mmtest/depth.c: MM_DEPTH=1's phone test */
    } else if (strcmp(cmd, "features") == 0 && left == 2 && dims(argv[i], argv[i + 1], &w, &h)) {
       rc = cmd_features(dev, q, w, h, fake);
    } else {

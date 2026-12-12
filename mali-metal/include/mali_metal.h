@@ -402,6 +402,10 @@ struct mm_pipeline_desc {
       bool shader;
       uint8_t metal[6];
    } blend[MM_MAX_COLORS];
+   /* MM_DEPTH=1: MTLPixelFormat of the depth and of the stencil attachment the pipeline draws with (0: none):
+    * Depth16Unorm 250 or Depth32Float 252, Stencil8 253. With one set, colour attachment 0 may be absent (a depth-only
+    * pipeline). */
+   uint64_t depth_format, stencil_format;
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
@@ -421,9 +425,32 @@ struct mm_pass_color {
    float clear[4];
 };
 
+/* MM_DEPTH=1: the depth or the stencil attachment (two images: Depth16Unorm or Depth32Float, and Stencil8). Its load
+ * and store actions as a colour attachment's; a memoryless one (the tile buffer only) clears or does not care, and is
+ * not stored. */
+struct mm_pass_zs {
+   struct mm_image *image; /* NULL: none */
+   uint32_t load, store;   /* MM_LOAD_*, MM_STORE_* */
+   float clear_depth;      /* the depth attachment's clear value, 0..1 */
+   uint32_t clear_stencil; /* the stencil attachment's, its low 8 bits */
+};
+
 struct mm_pass_desc {
-   struct mm_pass_color colors[MM_MAX_COLORS]; /* attachment 0 must be set; no depth or stencil (M2) */
+   struct mm_pass_color colors[MM_MAX_COLORS]; /* attachment 0 must be set, but in a pass with depth or stencil */
    uint32_t width, height;
+   struct mm_pass_zs depth, stencil; /* MM_DEPTH=1 (off: a pass with either refuses) */
+};
+
+/* A draw's depth/stencil state, as mali-metal/tables packs Metal's (mmt_depth_stencil_translate: the RENDERER_STATE's
+ * MULTISAMPLE_MISC and STENCIL_MASK_MISC words and its two STENCIL words), the stencil reference values and the depth
+ * bias (setDepthBias:slopeScale:clamp:). set false: Metal's default -- no test, no write. It acts only on what the
+ * pass has: the depth function and write without a depth attachment, the stencil test without a stencil attachment,
+ * are off. */
+struct mm_draw_zs {
+   bool set;
+   uint32_t multisample_misc, stencil_mask_misc, stencil_front, stencil_back;
+   uint8_t reference_front, reference_back;
+   float bias, slope_scale, bias_clamp;
 };
 
 /* A buffer a function reads as `constant` (Metal's buffer argument table, one per stage): a uniform buffer to Bifrost.
@@ -467,6 +494,8 @@ struct mm_draw {
    /* Optional bitmask of valid indices in buffers[0..1] (objects.c's fast path avoids copying/scanning unused slots). */
    bool buffer_mask_valid;
    uint32_t buffer_mask[2];
+   /* MM_DEPTH=1, a pass with a depth or a stencil attachment: the draw's own RENDERER_STATE with this state */
+   struct mm_draw_zs zs;
 };
 
 struct mm_pass *mm_pass_begin(struct mm_device *, const struct mm_pass_desc *);
@@ -487,6 +516,13 @@ struct mm_bo_cache_stats {
 };
 void mm_device_bo_cache_stats(struct mm_device *, struct mm_bo_cache_stats *);
 void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep nothing (default 32 MiB) */
+/* MM_DEPTH=1 in the environment when the switches were last read (default off): depth and stencil attachments. The
+ * tests turn it on with setenv and mm_switches_reread(). */
+bool mm_switch_depth(void);
+/* A Metal pixel format as a depth or a stencil attachment: 1 depth (Depth16Unorm, Depth32Float), 2 stencil (Stencil8),
+ * 0 neither or one this driver does not take (Depth24Unorm_Stencil8: not an iOS format; Depth32Float_Stencil8 and its
+ * X32_Stencil8 view: two planes in one texture, not yet). */
+unsigned mm_zs_format_kind(uint64_t mtl_format);
 /* The device's own pools (kernel buffers, bytes): the state pool (pipelines, samplers, textures' descriptors) and code */
 void mm_device_pool_stats(struct mm_device *, unsigned *state_bos, uint64_t *state_bytes, unsigned *code_bos,
                           uint64_t *code_bytes);
@@ -496,6 +532,8 @@ struct mm_pass_stats {
    uint64_t fbd, tiler_ctx, tiler_heap, sample_positions;
    uint64_t frame_shader; /* the colour load's pre-frame shader (MTLLoadActionLoad), 0: none */
    uint32_t frame_shaders_compiled; /* the device's, so far (one per kind of load) */
+   uint64_t zs_frame_shader; /* the depth/stencil load's pre-frame shader, 0: none */
+   uint32_t zs_states;       /* RENDERER_STATEs made for draws' depth/stencil state (one a run of equal draws) */
 };
 void mm_pass_get_stats(const struct mm_pass *, struct mm_pass_stats *);
 /* P5: what encoding draws and dispatches cost the CPU, by the bytes it moves: a pass's (mm_pass_draw_stats) and the

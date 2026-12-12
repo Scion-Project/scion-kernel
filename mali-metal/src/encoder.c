@@ -1012,6 +1012,9 @@ mm_switches_init(void)
    if (mm_sw.idle_heap)
       mm_log("mali-metal: switch: MM_IDLE_HEAP=1: the tiler heap is given back when the process has not drawn for the "
              "deep-idle time, at memory pressure and when it enters the background; the next render pass makes it again");
+   mm_sw.depth = mm_env_uint("MM_DEPTH", 0, 1);
+   if (mm_sw.depth)
+      mm_log("mali-metal: switch: MM_DEPTH=1: depth and stencil attachments (Depth16Unorm, Depth32Float, Stencil8)");
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;
@@ -1034,6 +1037,13 @@ mm_switches_read(void)
 {
    static pthread_once_t once = PTHREAD_ONCE_INIT;
    pthread_once(&once, mm_switches_init);
+}
+
+bool
+mm_switch_depth(void)
+{
+   mm_switches_read();
+   return mm_sw.depth != 0;
 }
 
 struct mm_device *
@@ -2034,14 +2044,68 @@ mm_blend_shader_locked(struct mm_device *dev, const struct pan_blend_shader_key 
    return code;
 }
 
+/* MM_DEPTH: what a draw's depth/stencil state does in a pass with (has_z) a depth and (has_s) a stencil attachment,
+ * as PanVK's panvk_draw_prepare_fs_rsd reads Vulkan's: the depth test and write only with a depth attachment, the
+ * stencil test only with a stencil attachment. Metal's default (zs NULL or not set): no test, no write. */
+struct mm_zs_resolved {
+   enum mali_func depth_function;
+   bool depth_write, stencil, writes_s, always_passes, bias;
+   struct MALI_STENCIL front, back;
+   uint8_t mask_front, mask_back;
+};
+
 static bool
-mm_pack_fs_state(struct mm_pipeline *p)
+mm_stencil_side_writes(const struct MALI_STENCIL *s, uint8_t write_mask)
+{
+   return write_mask && (s->stencil_fail != MALI_STENCIL_OP_KEEP || s->depth_fail != MALI_STENCIL_OP_KEEP ||
+                         s->depth_pass != MALI_STENCIL_OP_KEEP);
+}
+
+static void
+mm_zs_resolve(const struct mm_draw_zs *zs, bool has_z, bool has_s, struct mm_zs_resolved *r)
+{
+   *r = (struct mm_zs_resolved){.depth_function = MALI_FUNC_ALWAYS, .always_passes = true};
+   r->front.compare_function = r->back.compare_function = MALI_FUNC_ALWAYS;
+   r->front.mask = r->back.mask = r->mask_front = r->mask_back = 0xFF;
+   if (!zs || !zs->set)
+      return;
+   struct mali_multisample_misc_packed msp = {.opaque = {zs->multisample_misc}};
+   struct mali_stencil_mask_misc_packed smp = {.opaque = {zs->stencil_mask_misc}};
+   struct mali_stencil_packed fp = {.opaque = {zs->stencil_front}}, bp = {.opaque = {zs->stencil_back}};
+   pan_unpack(&msp, MULTISAMPLE_MISC, ms);
+   pan_unpack(&smp, STENCIL_MASK_MISC, sm);
+   if (has_z) {
+      r->depth_function = ms.depth_function;
+      r->depth_write = ms.depth_write_mask;
+      r->bias = zs->bias != 0.0f || zs->slope_scale != 0.0f;
+   }
+   if (has_s && sm.stencil_enable) {
+      pan_unpack(&fp, STENCIL, f);
+      pan_unpack(&bp, STENCIL, b);
+      r->stencil = true;
+      r->front = f;
+      r->back = b;
+      r->front.reference_value = zs->reference_front;
+      r->back.reference_value = zs->reference_back;
+      r->mask_front = sm.stencil_mask_front;
+      r->mask_back = sm.stencil_mask_back;
+      r->writes_s = mm_stencil_side_writes(&r->front, r->mask_front) || mm_stencil_side_writes(&r->back, r->mask_back);
+   }
+   r->always_passes = r->depth_function == MALI_FUNC_ALWAYS &&
+                      (!r->stencil || (r->front.compare_function == MALI_FUNC_ALWAYS &&
+                                       r->back.compare_function == MALI_FUNC_ALWAYS));
+}
+
+/* The fragment RENDERER_STATE of pipeline P. zs NULL: the pipeline's own, packed once (a pass with no depth or
+ * stencil attachment). Otherwise a draw's, in a pass with a depth (has_z; z_float: Depth32Float) or a stencil (has_s)
+ * attachment. */
+static void
+mm_fs_rsd(const struct mm_pipeline *p, const struct mm_draw_zs *zs, bool has_z, bool has_s, bool z_float,
+          struct mali_renderer_state_packed *out)
 {
    const struct pan_shader_info *fs = &p->fs.info;
-   struct pan_ptr t =
-      pan_pool_alloc_desc_aggregate(&p->dev->state.base, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(p->rt_count, BLEND));
-   if (!t.cpu)
-      return false;
+   struct mm_zs_resolved r;
+   mm_zs_resolve(zs, has_z, has_s, &r);
 
    /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, colour targets blended by the
     * fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). Forward pixel kill only when every
@@ -2055,7 +2119,8 @@ mm_pack_fs_state(struct mm_pipeline *p)
       fpk &= !b->load_destination && b->color_mask == 0xf;
    }
    fpk &= (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
-   const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH), false, false, true,
+   const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH),
+                                                            r.depth_write || r.writes_s, false, r.always_passes,
                                                             PAN_EARLYZS_ZS_TILEBUF_NOT_READ);
    struct mali_renderer_state_packed rsd;
    pan_pack(&rsd, RENDERER_STATE, cfg) {
@@ -2070,21 +2135,50 @@ mm_pack_fs_state(struct mm_pipeline *p)
       /* N1d: the tile buffer's depth test runs with no depth attachment too, and its function is a field whose zero
        * is NEVER: left at zero every fragment failed it and the triangle was binned but never written. PanVK's state
        * for no depth/stencil test and Metal's default depthClipMode (clip): */
-      cfg.multisample_misc.depth_function = MALI_FUNC_ALWAYS;
-      cfg.multisample_misc.depth_write_mask = false;
+      cfg.multisample_misc.depth_function = r.depth_function;
+      cfg.multisample_misc.depth_write_mask = r.depth_write;
       cfg.multisample_misc.fixed_function_near_discard = true;
       cfg.multisample_misc.fixed_function_far_discard = true;
       cfg.multisample_misc.fixed_function_depth_range_fixed = true;
       cfg.multisample_misc.shader_depth_range_fixed = true;
-      cfg.stencil_mask_misc.stencil_enable = false;
+      cfg.stencil_mask_misc.stencil_enable = r.stencil;
       cfg.stencil_mask_misc.alpha_to_coverage = false;
       cfg.stencil_mask_misc.alpha_test_compare_function = MALI_FUNC_ALWAYS;
-      cfg.stencil_mask_misc.stencil_mask_front = 0xFF;
-      cfg.stencil_mask_misc.stencil_mask_back = 0xFF;
-      cfg.stencil_front.mask = 0xFF;
-      cfg.stencil_back.mask = 0xFF;
+      cfg.stencil_mask_misc.stencil_mask_front = r.mask_front;
+      cfg.stencil_mask_misc.stencil_mask_back = r.mask_back;
+      if (r.stencil) {
+         /* panvk_draw_prepare_fs_rsd: the test's functions, operations, read masks and reference values */
+         cfg.stencil_front = r.front;
+         cfg.stencil_back = r.back;
+      } else {
+         cfg.stencil_front.mask = 0xFF;
+         cfg.stencil_back.mask = 0xFF;
+      }
+      if (r.bias) {
+         /* setDepthBias:slopeScale:clamp:. The constant is in units of the depth buffer's resolution: a fixed-point
+          * buffer's unit is half the hardware's (Gallium's panfrost_z_depth_offset), a float buffer's is the
+          * hardware's own. */
+         cfg.stencil_mask_misc.front_facing_depth_bias = true;
+         cfg.stencil_mask_misc.back_facing_depth_bias = true;
+         cfg.depth_units = z_float ? zs->bias : 2.0f * zs->bias;
+         cfg.depth_factor = zs->slope_scale;
+         cfg.depth_bias_clamp = zs->bias_clamp;
+      }
    }
    pan_merge(&rsd, &p->fs.rsd, RENDERER_STATE);
+   *out = rsd;
+}
+
+static bool
+mm_pack_fs_state(struct mm_pipeline *p)
+{
+   const struct pan_shader_info *fs = &p->fs.info;
+   struct pan_ptr t =
+      pan_pool_alloc_desc_aggregate(&p->dev->state.base, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(p->rt_count, BLEND));
+   if (!t.cpu)
+      return false;
+   struct mali_renderer_state_packed rsd;
+   mm_fs_rsd(p, NULL, false, false, false, &rsd);
    memcpy(t.cpu, &rsd, sizeof(rsd));
 
    /* panfrost_emit_blend(), fixed function, one record per target; a target the function does not write (or a
@@ -2103,6 +2197,17 @@ mm_pack_fs_state(struct mm_pipeline *p)
          if (format == PIPE_FORMAT_NONE) {
             cfg.enable = false;
             cfg.internal.mode = MALI_BLEND_MODE_OFF;
+            if (rt == 0) {
+               /* MM_DEPTH, a depth-only pipeline's one colour slot: off, as PanVK's, with an equation and a format
+                * that name something (the unit reads neither while it is off; a decode of the record is clean) */
+               cfg.equation.rgb.a = cfg.equation.alpha.a = MALI_BLEND_OPERAND_A_SRC;
+               cfg.equation.rgb.b = cfg.equation.alpha.b = MALI_BLEND_OPERAND_B_SRC;
+               cfg.equation.rgb.c = cfg.equation.alpha.c = MALI_BLEND_OPERAND_C_ZERO;
+               cfg.internal.fixed_function.num_comps = 4;
+               cfg.internal.fixed_function.conversion.memory_format =
+                  GENX(pan_dithered_format_from_pipe_format)(PIPE_FORMAT_R8G8B8A8_UNORM, false);
+               cfg.internal.fixed_function.conversion.register_format = MALI_REGISTER_FILE_FORMAT_F32;
+            }
             continue;
          }
          cfg.srgb = util_format_is_srgb(format);
@@ -2130,6 +2235,7 @@ mm_pack_fs_state(struct mm_pipeline *p)
       }
    }
    p->fs_rsd = t.gpu;
+   p->fs_rsd_cpu = t.cpu; /* the state pool's memory lives as long as the device: a draw's copy reads the BLENDs */
    return true;
 }
 
@@ -2150,10 +2256,33 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       }
       rt_count = rt + 1;
    }
-   if (rt_formats[0] == PIPE_FORMAT_NONE) {
+   /* MM_DEPTH: the depth and stencil attachments' formats. Off, a pipeline with one refuses by name. */
+   enum pipe_format z_format = PIPE_FORMAT_NONE, s_format = PIPE_FORMAT_NONE;
+   if (desc->depth_format || desc->stencil_format) {
+      mm_switches_read();
+      if (!mm_sw.depth) {
+         mm_set_error("mali-metal: not supported: a render pipeline with a depth or stencil attachment (depth format "
+                      "%llu, stencil format %llu; MM_DEPTH=1 turns it on)",
+                      (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
+         return NULL;
+      }
+      z_format = desc->depth_format ? mm_zs_pipe_format(desc->depth_format) : PIPE_FORMAT_NONE;
+      s_format = desc->stencil_format ? mm_zs_pipe_format(desc->stencil_format) : PIPE_FORMAT_NONE;
+      if ((desc->depth_format && (z_format == PIPE_FORMAT_NONE || mm_zs_format_kind(desc->depth_format) != 1)) ||
+          (desc->stencil_format && (s_format == PIPE_FORMAT_NONE || mm_zs_format_kind(desc->stencil_format) != 2))) {
+         mm_set_error("mali-metal: not supported: depth attachment format %llu, stencil attachment format %llu (a "
+                      "depth attachment is Depth16Unorm 250 or Depth32Float 252, a stencil attachment Stencil8 253)",
+                      (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
+         return NULL;
+      }
+   }
+   const bool has_zs = z_format != PIPE_FORMAT_NONE || s_format != PIPE_FORMAT_NONE;
+   if (rt_formats[0] == PIPE_FORMAT_NONE && !(has_zs && rt_count == 0)) {
       mm_set_error("mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
+   /* a depth-only pipeline: one colour slot with no format, as a framebuffer always has one (PanVK) */
+   rt_count = MAX2(rt_count, 1);
    if (desc->attribute_count > ARRAY_SIZE(desc->attributes)) {
       mm_set_error("mali-metal: %u vertex attributes", desc->attribute_count);
       return NULL;
@@ -2185,6 +2314,8 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
             desc->fs_air ? mm_air_function_name(desc->fs_air) : "built-in");
    memcpy(p->rt_formats, rt_formats, sizeof(rt_formats));
    p->rt_count = rt_count;
+   p->z_format = z_format;
+   p->s_format = s_format;
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
       if (desc->blend[rt].set) {
          p->blend[rt] = desc->blend[rt];
@@ -2421,12 +2552,33 @@ struct mm_pass *
 mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
 {
    const struct mm_image *c0 = desc->colors[0].image;
-   if (!c0) {
+   /* MM_DEPTH: the depth and stencil attachments. Off, a pass with one refuses by name. */
+   const struct mm_pass_zs *zs_att[2] = {&desc->depth, &desc->stencil};
+   static const char *const zs_name[2] = {"depth", "stencil"};
+   const bool has_zs = desc->depth.image || desc->stencil.image;
+   if (has_zs) {
+      mm_switches_read();
+      if (!mm_sw.depth) {
+         mm_set_error("mali-metal: not supported: a render pass with a depth or stencil attachment (MM_DEPTH=1 turns "
+                      "it on)");
+         return NULL;
+      }
+   }
+   if (!c0 && !has_zs) {
       mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
       return NULL;
    }
+   if (!c0) {
+      for (unsigned rt = 1; rt < MM_MAX_COLORS; rt++) {
+         if (desc->colors[rt].image) {
+            mm_set_error("mali-metal: not supported: a render pass with colour attachment %u and not 0", rt);
+            return NULL;
+         }
+      }
+   }
+   const struct mm_image *size_of = c0 ? c0 : desc->depth.image ? desc->depth.image : desc->stencil.image;
    uint32_t w0, h0;
-   mm_image_level(c0, 0, &w0, &h0, NULL, NULL);
+   mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
    const uint32_t width = desc->width ? desc->width : w0;
    const uint32_t height = desc->height ? desc->height : h0;
    unsigned rt_count = 0;
@@ -2450,8 +2602,48 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
                       c->load == MM_LOAD_LOAD ? "cannot be loaded" : "cannot be stored");
          return NULL;
       }
+      if (util_format_is_depth_or_stencil(c->image->view.format)) {
+         mm_set_error("mali-metal: a depth or stencil image as colour attachment %u", rt);
+         return NULL;
+      }
       rt_count = rt + 1;
    }
+   for (unsigned i = 0; i < 2; i++) {
+      const struct mm_pass_zs *a = zs_att[i];
+      if (!a->image)
+         continue;
+      const enum pipe_format f = a->image->view.format;
+      if (i == 0 ? (f != PIPE_FORMAT_Z16_UNORM && f != PIPE_FORMAT_Z32_FLOAT) : f != PIPE_FORMAT_S8_UINT) {
+         mm_set_error("mali-metal: not supported: a %s attachment of format %s", zs_name[i], util_format_short_name(f));
+         return NULL;
+      }
+      if (a->image->view.dim != MALI_TEXTURE_DIMENSION_2D) {
+         mm_set_error("mali-metal: not supported: a %s attachment that is not a 2D image", zs_name[i]);
+         return NULL;
+      }
+      uint32_t aw, ah;
+      mm_image_level(a->image, 0, &aw, &ah, NULL, NULL);
+      if (width > aw || height > ah) {
+         mm_set_error("mali-metal: a %ux%u pass on a %ux%u target (%s attachment)", width, height, aw, ah, zs_name[i]);
+         return NULL;
+      }
+      if (a->load > MM_LOAD_CLEAR || a->store > MM_STORE_STORE) {
+         mm_set_error("mali-metal: not supported: load action %u, store action %u (%s attachment)", a->load, a->store,
+                      zs_name[i]);
+         return NULL;
+      }
+      if (a->image->memoryless && (a->load == MM_LOAD_LOAD || a->store == MM_STORE_STORE)) {
+         mm_set_error("mali-metal: a memoryless %s attachment %s", zs_name[i],
+                      a->load == MM_LOAD_LOAD ? "cannot be loaded" : "cannot be stored");
+         return NULL;
+      }
+   }
+   if (desc->depth.image && !(desc->depth.clear_depth >= 0.0f && desc->depth.clear_depth <= 1.0f)) {
+      mm_set_error("mali-metal: a depth clear value outside 0..1");
+      return NULL;
+   }
+   /* a depth-only pass: one colour slot with no format, as PanVK's framebuffer of no colour attachments */
+   rt_count = MAX2(rt_count, 1);
 
    /* the tiler heap and the sample positions this pass's descriptors name (MM_LAZY_HEAP=1: made here, the first time) */
    if (!mm_device_heap_hold(dev))
@@ -2477,8 +2669,8 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       .tiling_area_px = pan_fb_bbox_from_xywh(0, 0, width, height),
       .sample_count = 1,
       .rt_count = rt_count,
-      .z_format = PIPE_FORMAT_NONE,
-      .s_format = PIPE_FORMAT_NONE,
+      .z_format = desc->depth.image ? desc->depth.image->view.format : PIPE_FORMAT_NONE,
+      .s_format = desc->stencil.image ? desc->stencil.image->view.format : PIPE_FORMAT_NONE,
       .tile_rt_budget_B = pan_query_optimal_tib_size(PAN_ARCH, dev->model),
       .tile_z_budget_B = pan_query_optimal_z_tib_size(PAN_ARCH, dev->model),
    };
@@ -2515,6 +2707,43 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       if (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)
          mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE, MM_USE_TARGET, rt);
    }
+   /* MM_DEPTH: the depth and the stencil attachment, as PanVK's CmdBeginRendering fills pan_fb_load.z/.s and
+    * pan_fb_store.zs/.s for two images (prepare_zs_attachments): a clear into every tile, a load by the Z/S pre-frame
+    * shader (src/frame.c), a store through the ZS_CRC_EXTENSION's writeback. */
+   for (unsigned i = 0; i < 2; i++) {
+      const struct mm_pass_zs *a = zs_att[i];
+      if (!a->image)
+         continue;
+      struct pan_fb_load_target *lt = i == 0 ? &pass->load.z : &pass->load.s;
+      if (a->load == MM_LOAD_CLEAR) {
+         *lt = (struct pan_fb_load_target){
+            .in_bounds_load = PAN_FB_LOAD_CLEAR,
+            .border_load = PAN_FB_LOAD_CLEAR,
+            .msaa = PAN_FB_MSAA_COPY_ALL,
+            .always = true,
+         };
+         if (i == 0)
+            lt->clear.depth = a->clear_depth;
+         else
+            lt->clear.stencil = (uint8_t)a->clear_stencil;
+      } else if (a->load == MM_LOAD_LOAD) {
+         *lt = pan_fb_load_iview(&a->image->view);
+      }
+      if (a->store == MM_STORE_STORE) {
+         if (i == 0)
+            pass->store.zs = pan_fb_store_iview(&a->image->view);
+         else
+            pass->store.s = pan_fb_store_iview(&a->image->view);
+      }
+      if (a->load == MM_LOAD_LOAD || a->store == MM_STORE_STORE)
+         mm_pass_use_image(pass, a->image, a->store == MM_STORE_STORE, MM_USE_TARGET, MM_MAX_COLORS + i);
+   }
+   pass->z_image = desc->depth.image;
+   pass->s_image = desc->stencil.image;
+   pass->z_load = (uint8_t)desc->depth.load;
+   pass->z_store = (uint8_t)desc->depth.store;
+   pass->s_load = (uint8_t)desc->stencil.load;
+   pass->s_store = (uint8_t)desc->stencil.store;
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
    /* MM_PASS_MERGE: the pass as begun (mm_pass_same_targets, mm_pass_continue) */
    for (unsigned rt = 0; rt < rt_count; rt++) {
@@ -2687,6 +2916,12 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          mm_set_error("mali-metal: the pipeline's colour attachment %u format is not the pass's", rt);
          return false;
       }
+   }
+   if (p->z_format != pass->layout.z_format || p->s_format != pass->layout.s_format) {
+      mm_set_error("mali-metal: the pipeline's depth or stencil attachment format is not the pass's (%s/%s, the "
+                   "pass %s/%s)", util_format_short_name(p->z_format), util_format_short_name(p->s_format),
+                   util_format_short_name(pass->layout.z_format), util_format_short_name(pass->layout.s_format));
+      return false;
    }
    const enum mali_draw_mode mode = mm_draw_mode(d->primitive);
    if (mode == MALI_DRAW_MODE_NONE) {
@@ -3126,6 +3361,31 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       else
          cfg.fixed_sized = 1.0f; /* Metal draws lines one pixel wide, and points one pixel without point_size */
    }
+   /* MM_DEPTH: in a pass with a depth or a stencil attachment the draw's own RENDERER_STATE and BLENDs, with its
+    * depth/stencil state (PanVK makes one a draw whose state changed; so here: the last one again for the same
+    * pipeline and state) */
+   uint64_t fs_rsd = p->fs_rsd;
+   if (pass->z_image || pass->s_image) {
+      if (pass->zs_last_rsd && pass->zs_last_pipeline == p && !memcmp(&pass->zs_last, &d->zs, sizeof(d->zs))) {
+         fs_rsd = pass->zs_last_rsd;
+      } else {
+         struct pan_ptr t = pan_pool_alloc_desc_aggregate(&pass->pool.base, PAN_DESC(RENDERER_STATE),
+                                                          PAN_DESC_ARRAY(p->rt_count, BLEND));
+         if (!t.cpu)
+            return false;
+         struct mali_renderer_state_packed rsd;
+         mm_fs_rsd(p, &d->zs, pass->z_image != NULL, pass->s_image != NULL,
+                   pass->layout.z_format == PIPE_FORMAT_Z32_FLOAT, &rsd);
+         memcpy(t.cpu, &rsd, sizeof(rsd));
+         memcpy((char *)t.cpu + pan_size(RENDERER_STATE), (const char *)p->fs_rsd_cpu + pan_size(RENDERER_STATE),
+                p->rt_count * pan_size(BLEND));
+         fs_rsd = pass->zs_last_rsd = t.gpu;
+         pass->zs_last_pipeline = p;
+         memset(&pass->zs_last, 0, sizeof(pass->zs_last)); /* its padding too: compared whole */
+         pass->zs_last = d->zs;
+         pass->zs_states++;
+      }
+   }
    pan_section_pack(tiler.cpu, TILER_JOB, TILER, cfg) {
       cfg.address = pass->tiler_ctx_desc.gpu;
    }
@@ -3138,7 +3398,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.cull_back_face = d->cull_back;
       cfg.front_face_ccw = d->front_ccw;
       cfg.position = positions;
-      cfg.state = p->fs_rsd;
+      cfg.state = fs_rsd;
       cfg.viewport = viewport.gpu;
       cfg.varyings = p->fs_varying_count ? p->varyings + pan_size(ATTRIBUTE) * p->vs_varying_count : 0;
       cfg.varying_buffers = cfg.varyings ? vary_bufs.gpu : 0;
@@ -3313,8 +3573,12 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    }
 
    /* The framebuffer descriptor and its render target, by Mesa's own emitter (as panvk_vX_cmd_buffer.c). */
-   const unsigned fbd_size = ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) +
-                             pass->layout.rt_count * pan_size(RENDER_TARGET);
+   /* with a depth or stencil attachment the ZS_CRC_EXTENSION sits between the two (panvk_vX_cmd_buffer.c) */
+   const bool has_zs = pan_fb_has_zs(&pass->layout);
+   const unsigned zs_offset = ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(ZS_CRC_EXTENSION));
+   const unsigned rts_offset =
+      ALIGN_POT(has_zs ? zs_offset + pan_size(ZS_CRC_EXTENSION) : pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET));
+   const unsigned fbd_size = rts_offset + pass->layout.rt_count * pan_size(RENDER_TARGET);
    pass->fbd = pan_pool_alloc_aligned(&pass->pool.base, fbd_size, pan_alignment(FRAMEBUFFER));
    pass->frag_job = pan_pool_alloc_desc(&pass->pool.base, FRAGMENT_JOB);
    if (!pass->fbd.cpu || !pass->frag_job.cpu)
@@ -3337,8 +3601,8 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
    };
    const struct pan_fb_descs descs = {
       .fbd = pass->fbd.cpu,
-      .zs_crc = NULL,
-      .rts = (void *)((char *)pass->fbd.cpu + ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET))),
+      .zs_crc = has_zs ? (void *)((char *)pass->fbd.cpu + zs_offset) : NULL,
+      .rts = (void *)((char *)pass->fbd.cpu + rts_offset),
    };
    const uint64_t tagged_fbd = pass->fbd.gpu | GENX(pan_emit_fb_desc)(&info, &descs);
 
@@ -4064,6 +4328,9 @@ mm_pass_same_targets(const struct mm_pass *pass, const struct mm_pass *next)
    if (pass->compute || next->compute || pass->layout.rt_count != next->layout.rt_count ||
        pass->layout.width_px != next->layout.width_px || pass->layout.height_px != next->layout.height_px)
       return false;
+   /* MM_DEPTH: a pass with a depth or stencil attachment is its own (its load and store are not carried over) */
+   if (pass->z_image || pass->s_image || next->z_image || next->s_image)
+      return false;
    for (unsigned rt = 0; rt < pass->layout.rt_count; rt++)
       if (pass->target_base[rt] != next->target_base[rt] || pass->target_level[rt] != next->target_level[rt] ||
           pass->target_format[rt] != next->target_format[rt])
@@ -4169,6 +4436,8 @@ mm_pass_get_stats(const struct mm_pass *pass, struct mm_pass_stats *out)
       .sample_positions = pass->dev->sample_positions.gpu,
       .frame_shader = pass->frame_shader_code,
       .frame_shaders_compiled = pass->dev->frame_shader_count,
+      .zs_frame_shader = pass->zs_frame_shader_code,
+      .zs_states = pass->zs_states,
    };
 }
 

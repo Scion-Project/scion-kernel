@@ -522,6 +522,41 @@ against the CPU's answer), then N4 (backboardd on the native back end, with the 
 Phone time starts at M1. M0 and M0.5 are desk-only, and M0.5 is the go/no-go gate: if QuartzCore's library does not compile through
 our front end onto Bifrost, M2's size grows by the front end work it names.
 
+### 9.1 Depth and stencil attachments (`MM_DEPTH=1`, off by default)
+
+Until this switch a pass with a depth or stencil attachment, a pipeline with a depth or stencil format and a depth or
+stencil texture were all refused. With `MM_DEPTH=1` in the process's environment (`mtl2-env`; the driver logs
+`mali-metal: switch: MM_DEPTH=1: depth and stencil attachments (Depth16Unorm, Depth32Float, Stencil8)` once) they work,
+for what the hardware and this slice support. It stays off until `mmtest depth` has passed on a phone; unset, every
+refusal is word for word what it was.
+
+| Metal | With the switch |
+|---|---|
+| `Depth16Unorm` (250), `Depth32Float` (252) | depth attachment; 2D, one sample, the driver's memory or memoryless; `replaceRegion`/`getBytes`; sampled by a fragment function (red = depth) |
+| `Stencil8` (253) | stencil attachment, the same shapes |
+| `Depth32Float_Stencil8` (260) | **refused by name** (one texture as two planes: a later slice). An application that asks Metal for a combined format gets the refusal, not a wrong picture |
+| `Depth24Unorm_Stencil8` (255) | refused, as on every iOS GPU (`isDepth24Stencil8PixelFormatSupported` is false) |
+| load actions | Clear, DontCare and Load. Load runs a pre-frame shader in the framebuffer's second pre/post slot, as PanVK does: it writes `gl_FragDepth` / the stencil value from the attachment, for the tiles the frame touches |
+| store actions | Store and DontCare; a memoryless attachment cannot be loaded or stored |
+| depth test, write, compare function | the draw's `MTLDepthStencilState`, in the fragment `RENDERER_STATE` (mali-metal/tables' packing); without a depth attachment the test is Always with no write, as Metal has it |
+| stencil test, operations, masks, reference | front and back separately; only with a stencil attachment |
+| `setDepthBias:slopeScale:clamp:` | units as given for `Depth32Float`, twice the units for `Depth16Unorm` (Gallium's factor for fixed-point depth; `mmtest depth` measures it: 8 units must be 8 steps of the 16-bit buffer) |
+| depth-only pass | no colour attachment: the framebuffer has one render target with no format, as PanVK's |
+| pass merging | a pass with depth or stencil is never merged with its neighbour |
+
+Not in this slice, each still refused or absent: a pipeline with no fragment function (shadow maps that give none need
+one), `setDepthClipMode:` Clamp (the frontend does not forward it; clipping is always on), multisampled, array or cube
+depth, depth/stencil resolve, a depth or stencil texture as a blit's or a kernel's target, and the combined
+format above. The Z/S state of each draw is a `RENDERER_STATE` of its own in the pass's buffer (consecutive draws with
+the same pipeline and state share one).
+
+The phone test is `MM_DEPTH=1 mmtest depth 128 64` (mali-metal/mmtest/depth.c): four passes whose every pixel, depth
+value and stencil value has a CPU answer (rectangles on pixel columns, one depth each), read back with `getBytes` -- a
+clear of all three, depth Less with write, a stencil count of depth failures, a stencil Equal draw; then all three
+loaded and a Greater / NotEqual draw; a depth-only `Depth16Unorm` pass with a bias; and that depth texture sampled. It
+opens its own device, draws nothing to the screen and makes no sound. Without the switch it must print `as it must be
+with the switch off` and exit 3.
+
 ## 10. What to expect, and what it depends on
 
 - **Home-screen flick (33-37 shown a second in motion today).** The heavy frame is both GPU-bound (25-30 ms) and over one refresh of
