@@ -8,10 +8,11 @@
 # (docs/ios27/TIMEBASE.md, the cause of the searchpartyd and Settings loops), a 41-min soak with two Settings visits averaged 14.6 %, no kill.
 # searchpartyd is back on (12 Dec 2026, phone 1, with the timebase fix): a 25-min soak with it on and one Settings visit, all-CPU mean 14.4 %,
 # one instance flat at 7.3-7.7 MB, no relaunch and no kill, findmydeviced idle (FULLROOT.md, "Stop-gaps (tracked)").
+# axassetsd is back on (12 Dec 2026, phone 1, timebase fix): started at boot before the first unlock, 26 min with one Settings visit,
+# one instance at 5.1-5.2 MB, in the top list once at 0 %, all-CPU mean 17.9 % (boot +2 to +27 min), no relaunch and no kill.
 # Exact Label             # measured cost when on                                   | what iOS loses while it is off
 com.apple.homed           # 15 -> 270 MiB in 12 min once Settings opens, killed at its 320 MB limit, 80-150 % CPU; its growth starts the compressor-shortage jetsam storm | Home app, HomeKit accessories and scenes, Home widgets and controls
 com.apple.parsecd         # victim of the storm above: 40 relaunches, 60-145 % CPU redoing start-up | Siri Suggestions, Spotlight and Safari web results ("Websites"), Look Up
-com.apple.accessibility.axassetsd # 133-143 % CPU steady from minute 4 of every boot, with or without network | downloads of accessibility assets (extra voices, braille tables)
 com.apple.imagent         # MessagesBlastDoorService (spawned through imagent) crashed every ~10 s, imagent 150-472 %; check-root.sh fails a root with it on | iMessage/FaceTime messaging (needs an Apple ID besides)
 com.apple.terminusd       # SIGTRAP at boot (NIGHT.md); check-root.sh fails a root with it on | Terminus link-quality service for continuity/companion links
 com.apple.fileindexerd    # SIGTRAP crash loop, ~16 crashes per 10 min, every boot | Files content indexing for search
