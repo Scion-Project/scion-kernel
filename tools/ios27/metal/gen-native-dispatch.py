@@ -9,8 +9,8 @@ the ABI (struct nmd_table, the live table `nmd`) and, unless NMD_NO_MACROS is de
 the frontend's 160-odd call sites go through the table without changing. The table starts as metal2vulkan's bridge (the
 nmb_* functions themselves). nmd_device_open() decides once per process, before the first object exists:
 
-  - /var/local/mtl2-native absent, or this process not listed in it (mtl2-clients' syntax: names, "*", "-name"): the
-    bridge, and nothing is logged (the default);
+  - /var/local/mtl2-native absent, or this process not listed in it (mtl2-clients' syntax, metal2/mtl2_clients.h: names
+    or shell patterns, "*", "-pattern", '#' comments): the bridge, and nothing is logged (the default);
   - listed, but /var/local/mtl2-native-refused/<process> exists (mali-metal refused something on an earlier launch): the
     bridge, logged with the marker's reason (delete the marker to try mali-metal again);
   - listed: the marker is written first ("armed": this launch on mali-metal has not ended cleanly yet; when it cannot be
@@ -82,26 +82,11 @@ nmd_process(void)
 #endif
 }
 
-/* mtl2-clients' syntax: names, "*" = all, "-NAME" = never NAME (wins over "*"). */
+/* mtl2-clients' syntax (shell patterns, "-PATTERN" excludes, '#' comments): mtl2_clients_listed() above. */
 static bool
 nmd_listed(const char *path)
 {
-   FILE *f = fopen(path, "r");
-   if (!f)
-      return false;
-   char text[2048] = {0};
-   size_t n = fread(text, 1, sizeof(text) - 1, f);
-   fclose(f);
-   text[n] = 0;
-   char *save = NULL;
-   bool yes = false;
-   for (char *name = strtok_r(text, " ,\t\r\n", &save); name; name = strtok_r(NULL, " ,\t\r\n", &save)) {
-      if (name[0] == '-' && !strcmp(name + 1, nmd_process()))
-         return false;
-      if (!strcmp(name, "*") || !strcmp(name, nmd_process()))
-         yes = true;
-   }
-   return yes;
+   return mtl2_clients_listed(path, nmd_process()) != 0;
 }
 
 static void
@@ -436,6 +421,9 @@ def main():
         c.write("#include <pthread.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <time.h>\n")
         c.write("#include <unistd.h>\n")
         c.write("#include \"NativeMetalDispatch.h\"\n\n")
+        # the mtl2-clients / mtl2-native parser, one copy for HotMetal2.mm and this file (tools/ios27/metal2/mtl2_clients.h)
+        with open(os.path.join(here, '..', 'metal2', 'mtl2_clients.h')) as m:
+            c.write("/* tools/ios27/metal2/mtl2_clients.h, copied in */\n" + m.read() + "\n")
         c.write("struct nmd_table nmd = {\n")
         for _, name, _ in protos:
             c.write(f"   {name},\n")

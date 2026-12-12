@@ -86,6 +86,8 @@ jobs:
         run: bash tools/ios27/fullroot/storage-step-test.sh
       - name: "Metal frontend: a synchronous pipeline call always compiles and returns its result (no timeout refusal), completion handlers run on at most 3 workers, each once (host test of CompileQueue.h)"
         run: sh tools/ios27/metal2/tests/run.sh
+      - name: The syntax of /var/local/mtl2-clients and mtl2-native (mtl2_clients.h, HotMetal2 and NativeMetalDispatch's one parser), old lists unchanged, shell patterns, comments (sanitizers)
+        run: sh tools/ios27/metal2/tests/mtl2-clients-test.sh
       - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"
