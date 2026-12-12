@@ -83,8 +83,8 @@ the accelerometer's sign turned (lying face up: Android +1 g on z, iOS -1 g).
      asks for over the panel's surface (`BufferTexture(RowPitch { bytes_per_row: 3328, row_bytes: 7168 })`: a
      1792-pixel-wide target over the 832-pixel-wide portrait surface), sixty times a turn, and the panel keeps its last
      portrait picture until the interface is portrait again. That is the compositor's work, not the sensors'. The same
-     day the bundle learnt to give CoreAnimation a turned texture (`tools/ios27/metal/patches/frontend-turned.diff`,
-     applied by `tools/ios27/metal/mk-bundle27.sh` unless `NOPATCH=1`), and Notes turned to landscape and back under the
+     day the bundle learnt to give CoreAnimation a turned texture (`frontend-turned`, a frontend change, in
+     `tools/ios27/metal2` since 11 Dec; until then a patch `tools/ios27/metal/mk-bundle27.sh` applied), and Notes turned to landscape and back under the
      Metal compositor too ([METAL-ROTATION.md](METAL-ROTATION.md), "Seen"; the turns there were driven from the console's
      `sensors fake`).
 

@@ -24,7 +24,7 @@ frames that came within three refreshes of the one before. One run each; none of
    `sgu_nap_us`), waiters sleep until their chain's number is done, and the waits no longer hold the client's lock.
 3. **Whole-surface cache maintenance, twice a frame.** The Mali is not IO-coherent. The Metal frontend cleaned and invalidated (`DC CIVAC`) every IOSurface a
    command buffer named at commit, and every written one again at completion: 25 GB in 183 s of that run, 1.3 ms a frame for the framebuffer alone, on the
-   render and completion threads. `tools/ios27/metal/patches/frontend-flush.diff` adds `SWEET_MTL2_FLUSH` (in `mtl2-env`; 0, the default, is as before):
+   render and completion threads. `frontend-flush` (a frontend change, in `tools/ios27/metal2` since 11 Dec) adds `SWEET_MTL2_FLUSH` (in `mtl2-env`; 0, the default, is as before):
    `1` cleans a surface at commit only when it is new to the process or its IOSurface seed moved since the last clean (every CPU writer unlocks with a seed
    bump); `2` also skips the invalidate after completion for a surface the GPU has written four times in a row with no seed change (the swap chain,
    CoreAnimation's render targets: nothing reads them on the CPU), except every 64th time. The state lives on the IOSurface object, so a recycled surface

@@ -1,6 +1,6 @@
 #!/bin/bash
 # 81-m2v-cache.sh ROOT : the Metal shader cache directory, and a warm cache in it.
-#   The plug-in (StarbiteMetal.bundle, HotMetal2.mm + patches/hotmetal2-shared-cache.diff) keeps one cache per USER, shared by every
+#   The plug-in (StarbiteMetal.bundle, HotMetal2.mm, its shared cache) keeps one cache per USER, shared by every
 #   process of that user: /private/var/local/m2v-cache/u<uid>/ (v1/<build>/ = translated shaders, v1/<content>/ = PanVK's pipeline data;
 #   all named by content). It makes the directory itself, but only where /private/var/local/m2v-cache exists and is writable: this
 #   step makes it (0777), and removes the per-program directories (backboardd/, PosterBoard/, ...) older plug-ins left.
