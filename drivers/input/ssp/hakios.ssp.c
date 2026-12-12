@@ -73,6 +73,12 @@
  *   shub_peek=1          GNSS bring-up: add a memory reader to the hub's firmware as it is loaded (SSP READ of 0xEC,
  *            data = address: the hub's bytes there; see load_patch() and docs/gnss.md). /dev/hakios-gnss (made at
  *            shub=6 whatever this says) carries raw RPCs and SSP transactions for user space (userland/src/gnsstool.c).
+ *   shub_gnss_probe=1    with step 6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
+ *            what came ("shub: GNSS probe: ..."): the navigation stream on (RPC 0x1C), one CONTROL(report your state)
+ *            (RPC 0x1E), two seconds for the STATE_REPORT, the stream off again. No state is asked for, nothing is
+ *            loaded or configured, no time, position or orbit data is given (hakios.gnss_meif.h; docs/gnss.md).
+ *            Not sent while a program has /dev/hakios-gnss open. sysctl kern.hakios.gnss_probe=1 asks again;
+ *            kern.hakios.gnss_probe_result has the result, and the two states of an answer. Default 0: nothing sent.
  *   shub_gyro_cal=X,Y,Z  the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
  *            little-endian s32 of /efs/FactoryApp/gyro_cal_data. Default: none.
  */
@@ -99,6 +105,7 @@
 #include <miscfs/devfs/devfs.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.bcm_shub.h"
+#include "hakios.gnss_meif.h"
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
@@ -943,6 +950,7 @@ static void gnss_post(uint8_t kind, uint8_t flags, uint16_t id, const uint8_t *d
 #define GNSS_REC_RPC            'R'     /* an RPC from the hub that is not SSP: [id][data] */
 #define GNSS_REC_SSP            'S'     /* the answer to a raw SSP request: id = the command, flags 1 = answered */
 #define GNSS_REC_SENT           'A'     /* a raw RPC sent: id = the RPC, flags 1 = acknowledged (or sent, if plain) */
+static struct gnss_probe gprobe;        /* shub_gnss_probe=1 (gnss_probe_run()) */
 
 static void
 text_rpc(const char *what, const uint8_t *d, uint16_t n)
@@ -969,6 +977,9 @@ deliver_rpcs(const uint8_t *p, size_t n)
 		tl.rpcs++;
 		if (id != SHUB_RPC_SENSOR_RSP) {
 			gnss_post(GNSS_REC_RPC, 0, id, d, len);  /* everything but SSP, for /dev/hakios-gnss's readers */
+			if (gprobe.result == GNSS_PROBE_WAITING) {
+				(void)gnss_probe_rpc(&gprobe, id, d, len);
+			}
 		}
 		switch (id) {
 		case SHUB_RPC_VERSION:
@@ -2204,6 +2215,62 @@ static const struct cdevsw gnss_cdevsw = {
 	.d_type = 0,
 };
 
+/*
+ * shub_gnss_probe=1: is the chip's GNSS engine there, and in which state (hakios.gnss_meif.h has the bytes and the
+ * rules). On the hub thread. It changes nothing in the engine and leaves the navigation stream off, as it found it.
+ */
+static uint32_t gnss_probe_want;        /* the boot-arg */
+static int gnss_probe_ask;              /* the sysctl: set to run it again */
+static int gnss_probe_result;           /* gnss_probe_word() of the last run */
+SYSCTL_INT(_kern_hakios, OID_AUTO, gnss_probe, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &gnss_probe_ask, 0,
+    "set to 1 in a run with shub_gnss_probe=1: ask the GNSS engine for its state again (hakios.ssp.c)");
+SYSCTL_INT(_kern_hakios, OID_AUTO, gnss_probe_result, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, &gnss_probe_result, 0,
+    "the last GNSS probe: result (hakios.gnss_meif.h GNSS_PROBE_*), the state left << 8, the state entered << 16");
+
+static bool
+gnss_probe_done(void)
+{
+	return gprobe.result != GNSS_PROBE_WAITING;
+}
+
+static void
+gnss_probe_run(void)
+{
+	uint8_t pay[32], q[24], on = 1, off = 0;
+	size_t n;
+	bool busy;
+
+	lck_mtx_lock(&shub_lock);
+	busy = gnss_readers > 0 || gnss_req_busy;
+	lck_mtx_unlock(&shub_lock);
+	gprobe = (struct gnss_probe){ .result = GNSS_PROBE_BUSY, .old_state = GNSS_STATE_NONE, .new_state = GNSS_STATE_NONE };
+	if (!busy) {
+		n = shub_rpc_put(pay, GNSS_RPC_NAV_START, &on, 1);
+		if (!send_reliable(pay, (uint16_t)n)) {
+			gprobe.result = GNSS_PROBE_START_LOST;
+		} else {
+			size_t qn = gnss_probe_query(q, sizeof(q));
+
+			gnss_probe_begin(&gprobe);
+			n = shub_rpc_put(pay, GNSS_RPC_NAV_TX, q, (uint16_t)qn);
+			if (qn == 0 || !send_reliable(pay, (uint16_t)n)) {      /* never an RPC 0x1E without its bytes */
+				gprobe.result = GNSS_PROBE_QUERY_LOST;
+			} else {
+				pump(2000, gnss_probe_done);
+				gnss_probe_end(&gprobe);
+			}
+			n = shub_rpc_put(pay, GNSS_RPC_NAV_START, &off, 1);
+			if (!send_reliable(pay, (uint16_t)n)) {
+				say("shub: GNSS probe: the navigation stream's off (RPC 0x1C 0) was not acknowledged\n");
+			}
+		}
+	}
+	gnss_probe_result = (int)gnss_probe_word(&gprobe);
+	say("shub: GNSS probe: %s (result %u), state %u -> %u, %u bytes, %u good and %u bad messages, %u refused, %u asserts\n",
+	    gnss_probe_text(gprobe.result), gprobe.result, gprobe.old_state, gprobe.new_state, gprobe.bytes, gprobe.good,
+	    gprobe.bad, gprobe.refused, gprobe.asserts);
+}
+
 static void
 make_gnss_device(void)
 {
@@ -2322,7 +2389,7 @@ static void
 run(void)
 {
 	uint32_t frames_at_time = 0;
-	uint64_t said_ns = now_ns();
+	uint64_t said_ns = now_ns(), probe_ns = now_ns() + 60 * NSEC_PER_SEC;
 
 	send_calibration();
 	send_board_setup();
@@ -2363,6 +2430,11 @@ run(void)
 		}
 		if (gnss_req_pending) {
 			gnss_do();
+		}
+		if (gnss_probe_want != 0 && (gnss_probe_ask != 0 || (probe_ns != 0 && now_ns() >= probe_ns))) {
+			probe_ns = 0;
+			gnss_probe_ask = 0;
+			gnss_probe_run();
 		}
 		pump(100, gnss_pending);
 		if (say_s != 0 && now_ns() - said_ns >= (uint64_t)say_s * NSEC_PER_SEC) {
@@ -2651,6 +2723,7 @@ hakios_ssp_init(void)
 	PE_parse_boot_argn("shub_req_rpc", &req_rpc, sizeof(req_rpc));
 	PE_parse_boot_argn("shub_req_len", &req_len, sizeof(req_len));
 	PE_parse_boot_argn("shub_peek", &peek, sizeof(peek));
+	PE_parse_boot_argn("shub_gnss_probe", &gnss_probe_want, sizeof(gnss_probe_want));
 	acc_position = strcmp(HAKIOS_DEVICE, "star2lte") == 0 ? ACC_POSITION_S9PLUS : ACC_POSITION_S9;
 	PE_parse_boot_argn("shub_acc_pos", &acc_position, sizeof(acc_position));
 	{

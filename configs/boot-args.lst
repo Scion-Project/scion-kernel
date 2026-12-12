@@ -631,6 +631,7 @@ shub_ap_awake	k
 shub_chub_on	k
 shub_cold	k
 shub_div	k
+shub_gnss_probe	k
 shub_gyro_cal	k
 shub_hello	k
 shub_hid	k

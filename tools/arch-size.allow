@@ -29,7 +29,7 @@ drivers/gpu/mali/hakios.mali.cpp                          1086
 drivers/gpu/vgpu/hakios.vgpu3d.c                          1173
 drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311
 drivers/haptic/hakios.haptic.c                            1024
-drivers/input/ssp/hakios.ssp.c                            2831
+drivers/input/ssp/hakios.ssp.c                            2904  # +73: shub_gnss_probe= wiring (the bytes and rules are hakios.gnss_meif.h); the GNSS device and probe split out next
 drivers/input/touch/hakios.focaltech_fw.h                 7288
 drivers/input/touch/hakios.goodix.c                       1562
 drivers/media/mfc/hakios.exynos_mfc.c                     1365
