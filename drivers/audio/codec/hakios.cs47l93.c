@@ -49,8 +49,8 @@
  *                      steps are done, the jack watched and the headphone output (OUT2) switched on while something is
  *                      plugged in, with iOS's sound taken from the speakers to it (ABOX, abox=8). 0 or none: the
  *                      output is never switched on (as before)
- *   cs47l93_hp_vol=V   OUT2's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x74 (-6 dB, the hard cap: a larger
- *                      value is refused; hakios.cs47l93_jack.h); 0x68 (-12 dB) by default; iOS's volume is in the samples
+ *   cs47l93_hp_vol=V   OUT2's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x74 (0x68: -12 dB); a larger value
+ *                      is refused (-6 dB is the hard cap, hakios.cs47l93_jack.h); iOS's own volume scales the samples
  *
  * THE USB CONSOLE. "codec" says the state; "codec r REG [N]" reads N 16-bit registers from REG; "codec w REG VALUE"
  * writes one (the codec must have been powered: step 2); "codec power" makes steps 1-2 again, "codec mic" steps 1-6.

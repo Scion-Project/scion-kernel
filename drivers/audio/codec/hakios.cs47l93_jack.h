@@ -3,7 +3,7 @@
  * The Galaxy S9's headphone jack as the CS47L93's driver reads it (drivers/audio/codec/hakios.cs47l93.c, cs47l93_hp=1):
  * what one read of IRQ1_RAW_STATUS_7 says, how a change is taken (debounced), and the headphone output's volume and
  * its hard cap. Plain C with no kernel headers (a codec, tools/arch-layers.conf), checked on a computer by
- * tools/cs47l93_jack_test.c (tools/audio-route-test.sh) against the register values phones have logged.
+ * tools/audio_route_test.c (tools/audio-route-test.sh) against the register values phones have logged.
  *
  * The jack. Step 3 puts the clamp in mode 8 (JD1 low and JD2 low) and debounces JD1 and JD2; from then on a jack is in
  * when IRQ1_RAW_STATUS_7's MICD_CLAMP_RISE (bit 4) reads 0. Logged on phones with nothing plugged in: 021a (the
