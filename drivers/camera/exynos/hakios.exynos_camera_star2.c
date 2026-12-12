@@ -97,9 +97,9 @@
  *                  default), it is taken as off and never touched
  *   the buffer     4 MB below 4 GB (the WDMA's addresses are 32 bits). XNU has no memory there on the S9 (its RAM is
  *                  the bank from 0x880000000: kmem's "below 4 GB" never succeeds), so it is physical memory XNU does
- *                  not manage, in the device tree's gap: the camera's 32 MB from 0xD8000000 in sys/hakios.exynos9810_mem.h
- *                  (the raw frames, then camshot's picture), above the display's buffers and the moved payload,
- *                  below UFS's own-mode memory; never 0xF0000000 and above (the modem's, ABOX's).
+ *                  not manage: the camera's 32 MB, EXYNOS9810_MEM_CAMERA_* in sys/hakios.exynos9810_mem.h (the raw
+ *                  frames, then camshot's picture; 0xD8000000 on the UEFI loader's table, 0xDE000000 on the iOS 27
+ *                  path's own table in xnu), above the display's buffers; never 0xF0000000 and above (the modem's, ABOX's).
  *                  Mapped once through IOKit, write-combined (hakios_physmap_wc()), never with ml_io_map()
  *                  (io_submap is 8 MB); filled with 0xA5 first, so that what the DMA wrote shows
  *
@@ -955,18 +955,18 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 #define CANARY                  0xA5
 /*
  * The frame's memory: none of XNU's own is below 4 GB on the S9 (its RAM is the bank from 0x880000000), so it is
- * physical memory of the lower bank that XNU does not manage: the camera's range in the table of that bank,
- * sys/hakios.exynos9810_mem.h, 32 MB from 0xD8000000 to 0xD9FFFFFF (the display's scan-out buffers below it, UFS's
- * own-mode memory above): a ring of four raw frames of 4 MB each (the WDMA's eight frame pointers take them in turn, pointer i
- * slot i % 4), then camshot's still (a raw frame copied out of the ring while the sensor streams on, cam_s9=7), then
- * its RGB picture (1632 x 1224 x 3). Mapped once, write-combined, through IOKit (hakios_physmap_wc(),
- * sys/hakios.physmap.h), never ml_io_map(). Nothing at or above 0xF0000000 (the modem's and ABOX's memory) is ever
- * given to the DMA.
+ * physical memory of the lower bank that XNU does not manage: the camera's range, EXYNOS9810_MEM_CAMERA_* in
+ * sys/hakios.exynos9810_mem.h, 32 MB (from 0xD8000000 in the UEFI loader's table, 0xDE000000 in the iOS 27 path's own
+ * table in xnu; the display's buffers below it in both): a ring of four raw frames of 4 MB each (the WDMA's eight frame
+ * pointers take them in turn, pointer i slot i % 4), then camshot's still (a raw frame copied out of the ring while the
+ * sensor streams on, cam_s9=7), then its RGB picture (1632 x 1224 x 3). Mapped once, write-combined, through IOKit
+ * (hakios_physmap_wc(), sys/hakios.physmap.h), never ml_io_map(). Nothing at or above 0xF0000000 (the modem's and
+ * ABOX's memory) is ever given to the DMA.
  */
 #define MEM_PA                  EXYNOS9810_MEM_CAMERA_PA
 #define MEM_BYTES               ((uint32_t)EXYNOS9810_MEM_SIZE(CAMERA))
 #define MEM_FLOOR               EXYNOS9810_MEM_DPU_SCAN_END     /* the display's scan-out buffers end here */
-#define MEM_CEILING             EXYNOS9810_MEM_CAMERA_END       /* UFS's own-mode memory */
+#define MEM_CEILING             EXYNOS9810_MEM_CAMERA_END       /* the camera's range ends here */
 #define RING_SLOTS              4
 #define SLOT_BYTES              (cur->slot_bytes) /* a raw frame's place: 3264 x 1224 in 4 MB front, 4032 x 1512 in 6 MB rear */
 #define STILL_OFF               (RING_SLOTS * SLOT_BYTES)       /* camshot's copy of a frame of the stream */
