@@ -344,6 +344,7 @@ GOV_IDLE_AFTER_MS	arg	gov_idle_after_ms	CPU, memory and boot	k	(patch)
 GOV_IDLE_BIG_MIN	arg	gov_idle_big_min	CPU, memory and boot	k	(patch)	
 GOV_OFF_AFTER_S	arg	gov_off_after_s	CPU, memory and boot	k	(patch)	
 GOV_OFF_BIG_MIN	arg	gov_off_big_min	CPU, memory and boot	k	(patch)	
+GOV_OFF_LOG	arg	gov_off_log	CPU, memory and boot	k	(patch)	
 GOV_OFF_MS	arg	gov_off_ms	CPU, memory and boot	k	(patch)	
 GOV_OFF_PARK	arg	gov_off_park	CPU, memory and boot	k	(patch)	
 GOV_POLICY	arg	gov_policy	User space	k	hakios.exynos_cpufreq.c	
@@ -368,6 +369,7 @@ HAPTICS_MS	arg	haptics_ms	User space	k	starlte_haptic.c	a run's cut, 20-1000 ms 
 HEROFG	arg	herofg	User space	k	herolte_battery.c	
 HEROGPU	arg	herogpu	User space	k	herolte_gpu.c	WRITE_VALUE on JS1 (A5XELTEGPU.cpp; done on the phone, 0226)
 HEROLOG	arg	herolog	User space	k	herolte_log.c,herolte_ufs.c	
+HEROLOG_OFF_S	arg	herolog_off_s	CPU, memory and boot	k	(patch)	
 HEROTOUCH	arg	herotouch	User space	k	herolte_touch.c	
 HEROTOUCHSLOW	arg	herotouchslow	User space	k	herolte_touch.c	
 HEVCENC	arg	hevcenc	User space	u	hevcenc27.c	
@@ -452,7 +454,7 @@ METAL_STRICT	arg	metal_strict	User space	u	HakiosMetalCA.m
 METAL_TRACE	arg	metal_trace	User space	u	HakiosMetalCA.m	
 METAL_TRACE_RELEASE	arg	metal_trace_release	User space	u	HakiosMetalCA.m	
 METAL_WATCH	arg	metal_watch	User space	u	inject.c	
-MFC	arg	mfc	Loader	klu	hakios.exynos_mfc.c,inject_media.c,loader.c	look: the domain's and the clocks' state, read only
+MFC	arg	mfc	Loader	klu	hakios.exynos_mfc.c,inject_media.c,loader.c,starlte_mfc.c	look: the domain's and the clocks' state, read only
 MFC_FW_PART	arg	mfc_fw_part	User space	k	hakios.exynos_mfc.c	the partition holding mfc_fw.bin (default VENDOR)
 MFC_INT_KHZ	arg	mfc_int_khz	User space	k	hakios.exynos_mfc.c	
 MFC_IRQ	arg	mfc_irq	User space	k	hakios.exynos_mfc.c	with 4 or more: wait for the block's interrupt instead of polling
