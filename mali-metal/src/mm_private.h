@@ -181,6 +181,9 @@ struct mm_pipeline {
    uint32_t attribute_count;
    uint32_t attribute_buffer_count;
    uint32_t buffer_stride[4];
+   /* MM_DEPTH: the depth and the stencil attachment's formats (NONE: none) the pipeline draws with */
+   enum pipe_format z_format, s_format;
+   const void *fs_rsd_cpu; /* fs_rsd's bytes: the RENDERER_STATE and rt_count BLENDs */
 };
 
 struct mm_image {
@@ -208,6 +211,7 @@ struct mm_switches {
    unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
    unsigned lazy_heap;    /* MM_LAZY_HEAP=1: the tiler heap and the sample positions at the first render pass */
    unsigned idle_heap;    /* MM_IDLE_HEAP=1: the tiler heap given back at deep idle, memory pressure and the background */
+   unsigned depth;        /* MM_DEPTH: depth and stencil attachments (0: a pass or a pipeline with one refuses) */
    bool any;
 };
 extern struct mm_switches mm_sw;
@@ -243,6 +247,16 @@ struct mm_pass {
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
    struct mm_draw_stats stats;                       /* P5: what its draws copied and read (mm_pass_draw_stats) */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
+   /* MM_DEPTH: the depth and stencil attachments (NULL: none), their load and store as begun, the Z/S pre-frame
+    * shader the pass used, and the last draw's RENDERER_STATE with its depth/stencil state: a draw of the same
+    * pipeline and state takes it again (zs_states counts the ones made) */
+   const struct mm_image *z_image, *s_image;
+   uint8_t z_load, z_store, s_load, s_store;
+   uint64_t zs_frame_shader_code;
+   const struct mm_pipeline *zs_last_pipeline;
+   struct mm_draw_zs zs_last;
+   uint64_t zs_last_rsd;
+   uint32_t zs_states;
    struct mm_job_expect *expect;                     /* P3: every job's header as the encoder left it (mm_pass_record_jobs) */
    unsigned nr_expect;
    /* N1d, --verbose: the first draws' position buffers (filled with 0xee before the GPU writes them), for the dump */
@@ -312,6 +326,8 @@ bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, con
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
 /* mm_pipe_format's formats and the 2D ASTC ones (LDR, sRGB, HDR): what a sampled image takes; never a target */
 enum pipe_format mm_texture_pipe_format(uint64_t mtl_format);
+/* MM_DEPTH on: Z16_UNORM, Z32_FLOAT or S8_UINT for Depth16Unorm, Depth32Float, Stencil8; NONE otherwise or off */
+enum pipe_format mm_zs_pipe_format(uint64_t mtl_format);
 /* src/encoder.c: a bound texture's driver-table entry (MM_KT_TEXTURES): width, height, depth or layers, levels */
 void mm_texture_size_entry(const struct mm_image *img, uint32_t out[4]);
 enum pipe_format mm_vertex_pipe_format(uint32_t mtl_vertex_format);
