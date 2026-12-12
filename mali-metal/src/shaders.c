@@ -35,12 +35,39 @@ mm_pipe_format(uint64_t mtl_format)
 /* A Metal pixel format the encoder takes as a sampled texture: the formats above, and the 2D ASTC ones (Metal's 186-236:
  * LDR, sRGB and HDR, every block size) -- Bifrost v6 samples them as Mesa's pan_format v6 table says (ASTC 2D LDR or
  * HDR, the block size in the surface pointer's low bits, pan_texture's astc_compression_tag). Never a render target. */
+/* MM_DEPTH=1: the depth and stencil formats an attachment (and a sampled texture) takes, each one plane: Depth16Unorm
+ * and Depth32Float (Bifrost v6's Z16 and Z32F, pan_format's v6 table), Stencil8 (S8). Not Depth24Unorm_Stencil8 (not
+ * an iOS format: the capability query says no) nor Depth32Float_Stencil8 (two planes in one texture: later). */
+unsigned
+mm_zs_format_kind(uint64_t mtl_format)
+{
+   return mtl_format == 250 || mtl_format == 252 ? 1 : mtl_format == 253 ? 2 : 0;
+}
+
+enum pipe_format
+mm_zs_pipe_format(uint64_t mtl_format)
+{
+   struct mmt_pixel_format_info fi;
+   if (!mm_switch_depth() || !mm_zs_format_kind(mtl_format) || !mmt_pixel_format((uint32_t)mtl_format, &fi) ||
+       !fi.supported || !fi.depth_stencil || fi.planes != 1 || fi.block_w != 1 || fi.block_h != 1)
+      return PIPE_FORMAT_NONE;
+   const enum pipe_format pf = (enum pipe_format)fi.pipe_format;
+   /* what the tables say and what the encoder packs must be one of these three, each with a hardware format */
+   if ((pf != PIPE_FORMAT_Z16_UNORM && pf != PIPE_FORMAT_Z32_FLOAT && pf != PIPE_FORMAT_S8_UINT) ||
+       !GENX(pan_format_from_pipe_format)(pf)->hw)
+      return PIPE_FORMAT_NONE;
+   return pf;
+}
+
 enum pipe_format
 mm_texture_pipe_format(uint64_t mtl_format)
 {
    const enum pipe_format pf = mm_pipe_format(mtl_format);
    if (pf != PIPE_FORMAT_NONE)
       return pf;
+   const enum pipe_format zs = mm_zs_pipe_format(mtl_format);
+   if (zs != PIPE_FORMAT_NONE)
+      return zs;
    struct mmt_pixel_format_info fi;
    if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported || !fi.texturable ||
        fi.planes != 1 || fi.depth_stencil || fi.held_as_rgba16f)

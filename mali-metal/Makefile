@@ -27,7 +27,7 @@ endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/convert.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
-TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c tests/test_p5.c tests/test_pmerge.c tests/test_g1_conv.c tests/test_lazy.c
+TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c tests/test_p5.c tests/test_pmerge.c tests/test_g1_conv.c tests/test_lazy.c tests/test_depth.c tests/test_depth_abi.c
 GEN   = $(OUT)/gen
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
@@ -37,7 +37,7 @@ INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
 DRM   = ../tools/ios27/mesa-ios/starbite-drm
 DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
-MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
 PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/no_drm.c tests/decode.c) $(OUT)/gen/stubs.o
 
 .PHONY: tsan test abi mmtest pipelines clean
@@ -116,6 +116,8 @@ mmtest: $(OUT)/bin/mmtest
 	$(OUT)/bin/mmtest --backend fake clear 256 128 0.25 0.5 0.75 1
 	$(OUT)/bin/mmtest --backend fake triangle 256 128
 	$(OUT)/bin/mmtest --backend fake --hole triangle 256 128
+	MM_DEPTH=1 $(OUT)/bin/mmtest --backend fake depth 128 64
+	$(OUT)/bin/mmtest --backend fake depth 128 64; test $$? -eq 3
 	$(OUT)/bin/mmtest --reference triangle 256 128 $(OUT)/mmtest-tri-reference.bgra
 	! $(OUT)/bin/mmtest device 2>/dev/null
 

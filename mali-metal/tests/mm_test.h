@@ -56,5 +56,7 @@ void mm_test_p5(void);
 void mm_test_pmerge(void);
 void mm_test_g1_conv(void);
 void mm_test_lazy(void);
+void mm_test_depth(void); /* MM_DEPTH: depth and stencil attachments */
+void mm_test_depth_abi(void); /* the same through the mmd_ ABI (called by mm_test_depth, the switch on) */
 
 #endif

@@ -40,6 +40,7 @@ main(int argc, char **argv)
    mm_cpu_shadows = -1;
    mm_test_g1_conv();
    mm_test_lazy();
+   mm_test_depth();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

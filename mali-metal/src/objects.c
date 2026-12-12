@@ -1636,9 +1636,12 @@ static uint32_t
 mo_bytes_per_pixel(uint64_t format)
 {
    struct mmt_pixel_format_info fi;
-   /* the formats mm_pipe_format() takes: uncompressed, one plane, colour, not held as RGBA16F */
+   /* the formats mm_pipe_format() takes: uncompressed, one plane, colour, not held as RGBA16F; and with MM_DEPTH=1
+    * the one-plane depth and stencil formats (mm_zs_format_kind: Depth16Unorm, Depth32Float, Stencil8) */
    if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || fi.block_w != 1 ||
-       fi.block_h != 1 || fi.planes != 1 || fi.held_as_rgba16f || fi.depth_stencil)
+       fi.block_h != 1 || fi.planes != 1 || fi.held_as_rgba16f)
+      return 0;
+   if (fi.depth_stencil && !(mm_switch_depth() && mm_zs_format_kind(format)))
       return 0;
    return fi.bytes_per_block;
 }
@@ -1887,8 +1890,12 @@ static const struct {
 } mo_families[] = {
    {1001, "Apple1"}, {1002, "Apple2"}, {1003, "Apple3"}, {3001, "Common1"}, {3002, "Common2"},
 };
-static const char mo_waived[] =
-   "depth and stencil attachments; MSAA targets and resolve; texture arrays and cube textures (3D: sampled and blitted, "
+#define MO_WAIVED_DEPTH "depth and stencil attachments; "
+#define MO_WAIVED_DEPTH_ON \
+   "Depth32Float_Stencil8 attachments, depth clamp and a function-less depth pipeline (MM_DEPTH=1: Depth16Unorm, " \
+   "Depth32Float and Stencil8 attachments are on); "
+static const char mo_waived_rest[] =
+   "MSAA targets and resolve; texture arrays and cube textures (3D: sampled and blitted, "
    "not rendered into); compressed formats (PVRTC, ETC2, ASTC); kernel texture writes, SIMD-group functions; occlusion "
    "queries; visibility results; YCbCr planes";
 
@@ -1966,7 +1973,8 @@ mmd_device_family_waivers(const NmbDevice *d, char *out, size_t size)
    char text[2048];
    size_t len = 0;
    for (unsigned f = 0; f < sizeof(mo_families) / sizeof(mo_families[0]) && len < sizeof(text); f++)
-      len += (size_t)snprintf(text + len, sizeof(text) - len, "%s: %s\n", mo_families[f].name, mo_waived);
+      len += (size_t)snprintf(text + len, sizeof(text) - len, "%s: %s%s\n", mo_families[f].name,
+                              mm_switch_depth() ? MO_WAIVED_DEPTH_ON : MO_WAIVED_DEPTH, mo_waived_rest);
    if (len >= sizeof(text))
       len = sizeof(text) - 1;
    if (out && size) {
@@ -2208,6 +2216,12 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       mo_block(t->format, &bw, &bh);
       MMD_REFUSE("mali-metal: not supported: a compressed texture (format %llu, %ux%u blocks) of type %llu%s (N11: 2D, "
                  "in the driver's own memory)", (unsigned long long)t->format, bw, bh, (unsigned long long)t->type,
+                 own_memory ? "" : " over a buffer or an IOSurface");
+      return false;
+   }
+   if (mm_zs_format_kind(t->format) && mo_bytes_per_pixel(t->format) && (t->type != 2 || !own_memory)) {
+      MMD_REFUSE("mali-metal: not supported: a depth or stencil texture (format %llu) of type %llu%s (MM_DEPTH: 2D, in "
+                 "the driver's own memory)", (unsigned long long)t->format, (unsigned long long)t->type,
                  own_memory ? "" : " over a buffer or an IOSurface");
       return false;
    }
@@ -3921,15 +3935,34 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
          return NULL;
       }
    }
-   if (!desc->colors[0].format) {
+   /* MM_DEPTH=1: depth and stencil attachments (off: the refusal below, as before) */
+   const bool zs_on = mm_switch_depth();
+   const bool has_zs = desc->depth_format || desc->stencil_format;
+   if (!desc->colors[0].format && !(zs_on && has_zs)) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
-   if (desc->depth_format || desc->stencil_format || desc->samples > 1 || desc->vertex_linked.function_count ||
+   if ((has_zs && !zs_on) || desc->samples > 1 || desc->vertex_linked.function_count ||
        desc->fragment_linked.function_count) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
                  "functions)");
       return NULL;
+   }
+   if (has_zs && ((desc->depth_format && mm_zs_format_kind(desc->depth_format) != 1) ||
+                  (desc->stencil_format && mm_zs_format_kind(desc->stencil_format) != 2))) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with depth attachment format %llu and "
+                "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250 or Depth32Float 252, stencil is "
+                "Stencil8 253; Depth32Float_Stencil8 260 and Depth24Unorm_Stencil8 255 are not taken)",
+                (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
+      return NULL;
+   }
+   if (has_zs && !desc->colors[0].format) {
+      for (unsigned i = 1; i < MM_MAX_COLORS; i++) {
+         if (desc->colors[i].format) {
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with colour attachment %u and not 0", i);
+            return NULL;
+         }
+      }
    }
    struct mm_pipeline_desc pd = {
       .vs = desc->vertex->kind,
@@ -3938,6 +3971,8 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .fs_air = desc->fragment->air,
       .solid_color = {1, 1, 1, 1},
       .conv = desc->fragment->conv,
+      .depth_format = desc->depth_format,
+      .stencil_format = desc->stencil_format,
    };
    /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
     * v6 needs one (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
@@ -5843,13 +5878,50 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
          return NULL;
       }
    }
-   if (!desc->colors[0].texture || desc->depth.texture || desc->stencil.texture || desc->visibility ||
+   /* MM_DEPTH=1: depth and stencil attachments (off: the refusal below, as before) */
+   const bool zs_on = mm_switch_depth();
+   const bool has_zs = desc->depth.texture || desc->stencil.texture;
+   if ((!desc->colors[0].texture && !(zs_on && has_zs)) || (has_zs && !zs_on) || desc->visibility ||
        desc->samples > 1 || desc->array_length > 1) {
       MMD_REFUSE("mali-metal: not supported: this render pass (M2: colour attachments 0..%u with 0 set, no "
                  "depth/stencil, no visibility buffer, one sample, one layer)", MM_MAX_COLORS - 1);
       return NULL;
    }
    struct mm_pass_desc pd = {.width = (uint32_t)desc->width, .height = (uint32_t)desc->height};
+   const struct NmbPassAttachment *zs_att[2] = {&desc->depth, &desc->stencil};
+   static const char *const zs_name[2] = {"depth", "stencil"};
+   for (unsigned i = 0; i < 2; i++) {
+      const struct NmbPassAttachment *a = zs_att[i];
+      if (!a->texture)
+         continue;
+      const uint64_t f = a->texture->desc.format;
+      if (mm_zs_format_kind(f) != i + 1 || a->texture->desc.type != 2 /* MTLTextureType2D */) {
+         MMD_REFUSE("mali-metal: not supported: a texture of format %llu, type %llu as the %s attachment (MM_DEPTH: a 2D "
+                    "texture; depth is Depth16Unorm 250 or Depth32Float 252, stencil is Stencil8 253; "
+                    "Depth32Float_Stencil8 260 is not taken)", (unsigned long long)f,
+                    (unsigned long long)a->texture->desc.type, zs_name[i]);
+         return NULL;
+      }
+      struct mm_image *img = mo_texture_level_image(a->texture, a->level);
+      if (!img || a->slice || a->depth_plane || a->store > 1 || a->load > 2) {
+         MMD_REFUSE("mali-metal: not supported: the %s attachment's level/slice/plane %llu/%llu/%llu, load %llu, store "
+                    "%llu (a level it has, slice 0, load, clear or don't care, store or don't care)", zs_name[i],
+                    (unsigned long long)a->level, (unsigned long long)a->slice, (unsigned long long)a->depth_plane,
+                    (unsigned long long)a->load, (unsigned long long)a->store);
+         return NULL;
+      }
+      struct mm_pass_zs *z = i == 0 ? &pd.depth : &pd.stencil;
+      *z = (struct mm_pass_zs){.image = img, .load = (uint32_t)a->load, .store = (uint32_t)a->store};
+      if (i == 0) {
+         if (!(a->clear[0] >= 0.0 && a->clear[0] <= 1.0)) {
+            MMD_REFUSE("mali-metal: not supported: a depth clear value outside 0..1 (%g)", a->clear[0]);
+            return NULL;
+         }
+         z->clear_depth = (float)a->clear[0];
+      } else {
+         z->clear_stencil = (uint32_t)a->clear[0] & 0xff;
+      }
+   }
    for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
       const struct NmbPassAttachment *c = &desc->colors[i];
       if (!c->texture)
@@ -5912,8 +5984,8 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    }
    /* recycled memory (N13): a target the pass clears (or does not load) and stores whole is written all over by the
     * tile writeback, so nothing is zeroed; one it loads, or stores in part, is zeroed first */
-   for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
-      const struct NmbPassAttachment *c = &desc->colors[i];
+   for (unsigned i = 0; i < MM_MAX_COLORS + 2; i++) {
+      const struct NmbPassAttachment *c = i < MM_MAX_COLORS ? &desc->colors[i] : zs_att[i - MM_MAX_COLORS];
       if (!c->texture)
          continue;
       const NmbTexture *o = mo_texture_owner(c->texture);
@@ -5924,7 +5996,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       else if (c->load == 1 || c->store == 1)
          mo_texture_fresh(c->texture, (unsigned)c->level, 1);
    }
-   const int merge = mo_pass_merge_mode();
+   const int merge = has_zs ? 0 : mo_pass_merge_mode(); /* a pass with depth or stencil is its own */
    if (merge)
       mo_pass_merge_try(cb, e, merge,
                         (uint64_t)(pd.width ? pd.width : desc->colors[0].texture->desc.width >> desc->colors[0].level) *
@@ -6188,10 +6260,13 @@ mmd_depth_stencil_new(NmbDevice *d, const struct NmbDepthStencilDescriptor *desc
    const uint64_t v[] = {f->compare, f->failure, f->depth_failure, f->pass, b->compare, b->failure, b->depth_failure, b->pass};
    for (unsigned i = 0; i < 8; i++)
       ok = ok && v[i] <= 7;
-   ok = ok && mmt_depth_stencil_translate((uint32_t)desc->compare, desc->write != 0, mo_stencil_enabled(f),
+   /* Metal's two sides are independent: a nil side is Always/Keep, not the other side's (the table's "side off" is
+    * Gallium's one-sided stencil, where the back takes the front's). So with either side on, both go as given. */
+   const bool stencil = mo_stencil_enabled(f) || mo_stencil_enabled(b);
+   ok = ok && mmt_depth_stencil_translate((uint32_t)desc->compare, desc->write != 0, stencil,
                                           (uint32_t)f->compare, (uint32_t)f->failure, (uint32_t)f->depth_failure,
                                           (uint32_t)f->pass, (uint8_t)f->read_mask, (uint8_t)f->write_mask,
-                                          mo_stencil_enabled(b), (uint32_t)b->compare, (uint32_t)b->failure,
+                                          stencil, (uint32_t)b->compare, (uint32_t)b->failure,
                                           (uint32_t)b->depth_failure, (uint32_t)b->pass, (uint8_t)b->read_mask,
                                           (uint8_t)b->write_mask, 0, 0, 0, false, false, 0 /* clip */, &st);
    if (!ok) {
@@ -6394,6 +6469,19 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       mo_samplers_bind(&rp->fs_samplers, e->samplers, d->samplers, nsamp);
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
+   /* MM_DEPTH: the encoder's depth/stencil state, stencil references and depth bias, for a pass with a depth or a
+    * stencil attachment (mm_pass_draw ignores it in any other) */
+   memset(&d->zs, 0, sizeof(d->zs));
+   d->zs.set = e->ds_set;
+   d->zs.multisample_misc = e->ds.multisample_misc;
+   d->zs.stencil_mask_misc = e->ds.stencil_mask_misc;
+   d->zs.stencil_front = e->ds.stencil_front;
+   d->zs.stencil_back = e->ds.stencil_back;
+   d->zs.reference_front = (uint8_t)e->stencil_ref[0];
+   d->zs.reference_back = (uint8_t)e->stencil_ref[1];
+   d->zs.bias = e->depth_bias[0];
+   d->zs.slope_scale = e->depth_bias[1];
+   d->zs.bias_clamp = e->depth_bias[2];
    return mm_pass_draw(e->pass, d);
 }
 

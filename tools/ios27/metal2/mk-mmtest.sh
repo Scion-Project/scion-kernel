@@ -95,6 +95,8 @@ done
 drv_objs=$objs
 # shellcheck disable=SC2086
 compile "$MM/mmtest/mmtest.c" "$O/mmtest.o" $FLAGS $MESA_CFLAGS
+# shellcheck disable=SC2086
+compile "$MM/mmtest/depth.c" "$O/mmtest-depth.o" $FLAGS $MESA_CFLAGS
 if [ -n "${SYNTAX_ONLY:-}" ]; then
 	echo "mk-mmtest: every file compiles for iOS arm64 (syntax only)"
 	rm -rf "$O"
