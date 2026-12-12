@@ -129,6 +129,7 @@ cat > "$T/main.c" <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "NativeMetalDispatch.h"
 /* unbuffered, as the plug-in's write(2)s: an _exit after a line keeps it */
 void sm2_logs(const char *s) { printf("LOG %s\n", s); fflush(stdout); }
@@ -149,6 +150,9 @@ int main(int argc, char **argv)
       if (!strncmp(argv[i], "cb", 2))
          for (int k = atoi(argv[i] + 2); k > 0; k--)
             nmb_command_buffer_release(nmb_command_buffer_new(NULL));
+      /* sleepN: N seconds pass (the proof's time) */
+      if (!strncmp(argv[i], "sleep", 5))
+         sleep((unsigned)atoi(argv[i] + 5));
       fflush(stdout);
       if (!strcmp(argv[i], "crash"))
          abort();
@@ -235,6 +239,62 @@ rm -f "$MARK"; run "$LOADER" cb12 kill
 check "the default proof (600 command buffers, 15 s) is not reached by 12" "$out" '!this launch is proven \([0-9]+ command buffers completed' \
 	'until this launch is proven \(600 command buffers and 15 s\)'
 marker "... and the kill leaves the marker" '10 command buffers had completed'
+# mtl2-native-proven: thresholds of one process's own. The same program under the names the phone has (the process's name
+# is its file's): backboardd keeps the default proof whatever the file says of others; WebKit's GPU process, which draws a
+# few command buffers a minute and is killed when Safari closes, is proven by "1 15"; a launch that completes nothing is
+# never proven, however low its line.
+cp "$T/dispatchtest" "$T/backboardd"; cp "$T/dispatchtest" "$T/com.apple.WebKit.GPU"
+P=$T/var/mtl2-native-proven; BBM=$T/var/mtl2-native-refused/backboardd; WKM=$T/var/mtl2-native-refused/com.apple.WebKit.GPU
+runas() { who=$1; shift; out=$T/out.$n; rc=0; "$T/$who" "$LOADER" "$@" > "$out" 2>&1 || rc=$?; }
+nomark() { n=$((n+1)); [ ! -e "$1" ] || { echo "FAIL $2: the marker stayed"; sed 's/^/    /' "$1"; bad=1; }; }
+hasmark() { n=$((n+1)); grep -qE -- "$2" "$1" 2>/dev/null || { echo "FAIL $3: the marker has no /$2/"; sed 's/^/    /' "$1" 2>/dev/null || echo "    (no marker)"; bad=1; }; }
+echo "backboardd com.apple.WebKit.GPU dispatchtest" > "$T/var/mtl2-native"
+printf '# the GPU process of WebKit: proven by one command buffer completed 15 s after its device opened\ncom.apple.WebKit.GPU 1 15\n' > "$P"
+rm -f "$BBM"; runas backboardd cb12 kill
+check "mtl2-native-proven naming another process: backboardd keeps 600 and 15" "$out" '^DEVICE mali-metal native=1' \
+	'until this launch is proven \(600 command buffers and 15 s\), so' '!this launch is proven \([0-9]+ command buffers completed'
+hasmark "$BBM" '10 command buffers had completed' "backboardd killed after 12 command buffers"
+runas backboardd; check "... so its next launch is the bridge's, as without the file" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
+rm -f "$BBM"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 runas backboardd cb12 kill
+check "backboardd: mtl2-env's thresholds still apply to a process no line names" "$out" 'this launch is proven \(5 command buffers completed in 0 s\)'
+nomark "$BBM" "backboardd proven by mtl2-env"
+rm -f "$WKM"; runas com.apple.WebKit.GPU cb1 kill
+check "WebKit.GPU: its line is used and said" "$out" '^DEVICE mali-metal native=1' \
+	"until this launch is proven \\(1 command buffers and 15 s, $T/var/mtl2-native-proven line 2\\)" '!this launch is proven \([0-9]+ command buffers completed'
+hasmark "$WKM" ' 1 command buffers had completed' "WebKit.GPU killed 0 s after its first command buffer (before its 15 s)"
+runas com.apple.WebKit.GPU; check "... so its next launch is the bridge's" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
+rm -f "$WKM"; runas com.apple.WebKit.GPU sleep3 kill
+hasmark "$WKM" ' 0 command buffers had completed' "WebKit.GPU hung (no command buffer) and killed"
+echo 'com.apple.WebKit.GPU 0 0' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU sleep1 kill
+check "a line of 0 0: the proof still needs one completed command buffer" "$out" 'proven \(1 command buffers and 0 s, '
+hasmark "$WKM" ' 0 command buffers had completed' "WebKit.GPU (0 0) that completes nothing, killed"
+runas com.apple.WebKit.GPU; check "... its next launch: the bridge" "$out" '^DEVICE bridge native=0'
+# the real line, the real time: a command buffer at 0 s does not prove, one 16 s later does; then the kill Safari's close
+# gives it (runningboardd's SIGKILL) leaves no marker, and the next launch is mali-metal's again
+printf 'com.apple.WebKit.GPU 1 15\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU cb1 sleep16 cb1 kill
+check "WebKit.GPU: proven by one command buffer at 16 s" "$out" 'this launch is proven \(2 command buffers completed in 1[0-9] s\)'
+nomark "$WKM" "WebKit.GPU proven, then killed (Safari closed)"
+runas com.apple.WebKit.GPU; check "... its next launch: mali-metal" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
+# the first line that matches wins; a line that is not PATTERN CBS SECONDS is said and skipped; -words are not patterns here
+printf 'com.apple.WebKit.* 3 0\ncom.apple.WebKit.GPU 1 0\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU cb2 kill
+check "the first matching line wins" "$out" 'proven \(3 command buffers and 0 s, .* line 1\)' '!this launch is proven \([0-9]+ command buffers completed'
+printf 'com.apple.WebKit.GPU one 15\ncom.apple.WebKit.GPU 1 0 extra\n-com.apple.WebKit.GPU 1 0\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU
+check "malformed lines: said, skipped, the defaults" "$out" 'mtl2-native-proven line 1 is not "PATTERN CBS SECONDS": skipped' \
+	'line 2 is not "PATTERN CBS SECONDS"' 'line 3 is not' 'proven \(600 command buffers and 15 s\), so'
+printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rm -f "$WKM"; MTL2_NATIVE_PROVEN_CBS=500 MTL2_NATIVE_PROVEN_S=99 runas com.apple.WebKit.GPU cb2 kill
+check "the line wins over mtl2-env's thresholds" "$out" 'this launch is proven \(2 command buffers completed in 0 s\)'
+nomark "$WKM" "WebKit.GPU proven by its line despite mtl2-env"
+# twin: the generated file without the lookup (as before mtl2-native-proven) leaves WebKit.GPU armed by Safari's close
+sed 's|int proven_line = nmd_proven_for(nmd_process(), &nmd_proven_cbs, &nmd_proven_s);|int proven_line = 0;|' \
+	"$T/gen/NativeMetalDispatch.c" > "$T/twin2.c"
+n=$((n+1)); cmp -s "$T/twin2.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the lookup's line is not in the generated file"; bad=1; }
+mkdir -p "$T/twin2"; $CC -std=c11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I"$T/gen" -DNMD_VAR="\"$T/var\"" \
+	-DNMD_LIBRARY_NAME='"libmali_metal.so"' -o "$T/twin2/com.apple.WebKit.GPU" "$T/main.c" "$T/twin2.c" "$T/bridge.c" -ldl
+cp "$T/lib/libmali_metal.so" "$T/twin2/"
+printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rm -f "$WKM"; "$T/twin2/com.apple.WebKit.GPU" "$T/twin2/libvulkan_panfrost.so" cb2 kill > "$T/out.twin2" 2>&1 || true
+n=$((n+1)); [ -e "$WKM" ] || { echo "FAIL: twin: without the lookup WebKit.GPU should have stayed armed"; sed 's/^/    /' "$T/out.twin2"; bad=1; }
+rm -f "$P" "$WKM" "$BBM"; echo "backboardd dispatchtest" > "$T/var/mtl2-native"
+
 rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 FAKE_CB_STATUS=5 run "$LOADER" cb2
 marker "a failed command buffer marks (nothing completed, so nothing proven)" '^nmb_command_buffer_commit: .*GPU fault 0x58'
 rm -f "$MARK"

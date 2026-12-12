@@ -59,6 +59,28 @@ in `mtl2-env`). The proven launch removes its marker and does not arm it again, 
 never exits cleanly; before the proof, 10 December, every reboot did). A launch that dies early is still marked, so a
 crash at start costs one restart, never a boot loop.
 
+**A proof of a process's own** (`/var/local/mtl2-native-proven`, absent by default). 600 command buffers fit a compositor,
+not a process that draws on demand: WebKit's GPU process completed fewer than 10 in 2 min on example.com (phone 2, 12 Dec,
+W1), and WebKit or runningboardd kills it when Safari closes, so its marker always stayed and its next launch was
+metal2vulkan's (the 15 s Unresponsive loop). Lowering `MTL2_NATIVE_PROVEN_*` in `mtl2-env` would lower backboardd's guard
+too, since every process reads that file. Instead this file gives named processes thresholds of their own:
+
+    # PATTERN               CBS  SECONDS
+    com.apple.WebKit.GPU    1    15
+
+One line per rule; `#` starts a comment; PATTERN is a shell pattern on the process's name (as in `mtl2-clients`, but
+`-PATTERN` is not allowed here). The first line that matches wins, over `mtl2-env`'s values too; a process that no line
+matches keeps `MTL2_NATIVE_PROVEN_*` (600 and 15), so backboardd's guard is unchanged unless a line names it (or is `*`).
+CBS 0 counts as 1. A line that is not a pattern and two numbers is reported in the log and skipped. The launch line names the
+line it used: `... until this launch is proven (1 command buffers and 15 s, /var/local/mtl2-native-proven line 2)`.
+It stays hang-safe: the proof is checked only when a command buffer **completes** on mali-metal, so a launch that hangs, or
+dies, before one completes at least SECONDS after the device opened is never proven and its next launch is the bridge's, as
+before. The cost: once proven, a later crash or kill of that process (Safari's close included, which is the point) no longer
+sends its next launch to the bridge; a refusal or a failed command buffer still does. The limit: a launch that completes
+nothing after SECONDS (a page that draws once and is then left alone until Safari closes) is not proven, and its next launch
+is the bridge's. On phone 2 (W1, 18:14:50Z) the GPU process completed a command buffer again 28.6 s after its device opened
+with no input, which a 15 s line proves.
+
 **The native shader cache.** It is compiled from Apple's shader library, so it is never in git. Make it on the Mac mini (the
 phone's dylib is built with its clang, §8) from a phone's pipeline journal (`SWEET_MTL2_LOG_PIPELINES=1` in `mtl2-env`) and
 the root's own library:
@@ -321,7 +343,8 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     cleanly, and is kept up to date with the number of command buffers that completed (at 1, 10, 100, ...). A clean exit
     (`exit()` or a return from `main`) with no refusal and no failed command buffer removes it, and so does the proof: 600
     command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`), after
-    which the launch is not armed again. Before the proof a crash, a kill, a hang the watchdog ends, a kernel panic or a
+    which the launch is not armed again (`/var/local/mtl2-native-proven` sets other thresholds for the processes it names,
+    §0). Before the proof a crash, a kill, a hang the watchdog ends, a kernel panic or a
     reboot leaves it, and the next launch is the bridge's; after it only a refusal or a failed command buffer marks. When the
     marker cannot be written, the process does not try mali-metal at all. So a missing feature or a crash at start costs one
     restart of one process, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every

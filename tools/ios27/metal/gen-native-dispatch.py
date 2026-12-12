@@ -34,7 +34,12 @@ report of a hung job) come to the same log through mm_set_log_hook, where the li
 The armed marker is removed by a clean exit (exit() or a return from main) with no refusal and no failed command
 buffer, or once the launch is proven: MTL2_NATIVE_PROVEN_CBS command buffers (600 by default, about 10 s of frames) have
 completed on mali-metal and MTL2_NATIVE_PROVEN_S seconds (15) have passed since the device opened, with no refusal and no
-failed command buffer. A proven launch is not armed again. A daemon such as backboardd never exits cleanly: it is
+failed command buffer. A proven launch is not armed again. /var/local/mtl2-native-proven ("PATTERN CBS SECONDS" lines, the
+first that matches the process's name wins; absent, as by default: none) gives a process thresholds of its own, e.g.
+"com.apple.WebKit.GPU 1 15" for WebKit's GPU process, which draws on demand (a few command buffers a minute) and is killed
+when Safari closes, so 600 would never be reached; backboardd, which no line names, keeps 600 and 15. The proof is still
+checked only when a command buffer completes, so whatever the thresholds, a launch that hangs or dies before one completes
+SECONDS after the device opened is never proven. A daemon such as backboardd never exits cleanly: it is
 killed at a shutdown, a reboot or a launchctl kickstart, so without the proof every ordinary reboot would send its next
 launch to the bridge. Before the proof, whatever ends the process - a crash, a kill, a hang the watchdog ends, a kernel
 panic, a reboot - leaves the marker, so the next launch is the bridge's, and says so. After it, a refusal or a failed
@@ -120,6 +125,44 @@ nmd_env_ul(const char *name, unsigned long dflt)
       return dflt;
    unsigned long x = strtoul(v, &end, 10);
    return end && !*end ? x : dflt;
+}
+
+/* /var/local/mtl2-native-proven: the proof's thresholds for some processes, where the defaults (MTL2_NATIVE_PROVEN_*, 600 and
+ * 15) do not fit. Lines "PATTERN CBS SECONDS"; '#' to the end of a line is a comment; PATTERN is a shell pattern (fnmatch,
+ * mtl2-clients' words) on the process's name. The first line that matches gives this process its thresholds and wins over
+ * the MTL2_NATIVE_PROVEN_* lines of mtl2-env (which every process reads); a process no line matches keeps those. CBS 0 is 1:
+ * the proof is checked only when a command buffer completes on mali-metal, so a process that hangs or dies before one
+ * completes after SECONDS is never proven, whatever the line says. A line that is not three words (a name, two numbers) is
+ * said in the log and skipped, and so is a "-PATTERN" (no exclusions here). Returns the number of the line used, 0 for none. */
+#define NMD_PROVEN_FILE NMD_VAR "/mtl2-native-proven"
+static int
+nmd_proven_for(const char *name, unsigned long *cbs, unsigned long *secs)
+{
+   FILE *f = fopen(NMD_PROVEN_FILE, "r");
+   if (!f)
+      return 0;
+   char line[256];
+   int no = 0, used = 0;
+   while (!used && fgets(line, sizeof(line), f)) {
+      no++;
+      line[strcspn(line, "#\n")] = 0;
+      char pat[128], c[24], s[24], extra[2], *e1 = NULL, *e2 = NULL;
+      int k = sscanf(line, "%127s %23s %23s %1s", pat, c, s, extra);
+      if (k <= 0)
+         continue; /* blank or a comment */
+      unsigned long vc = strtoul(c, &e1, 10), vs = strtoul(s, &e2, 10);
+      if (k != 3 || pat[0] == '-' || c[0] == '-' || s[0] == '-' || *e1 || *e2) {
+         nmd_log("native-metal: %s line %d is not \"PATTERN CBS SECONDS\": skipped", NMD_PROVEN_FILE, no);
+         continue;
+      }
+      if (fnmatch(pat, name, 0) == 0) {
+         *cbs = vc ? vc : 1;
+         *secs = vs;
+         used = no;
+      }
+   }
+   fclose(f);
+   return used;
 }
 
 static unsigned long
@@ -323,6 +366,10 @@ nmd_device_open(const char *loader, const char *cache)
    clock_gettime(CLOCK_MONOTONIC, &nmd_t0);
    nmd_proven_cbs = nmd_env_ul("MTL2_NATIVE_PROVEN_CBS", 600);
    nmd_proven_s = nmd_env_ul("MTL2_NATIVE_PROVEN_S", 15);
+   char proven_from[160] = "";
+   int proven_line = nmd_proven_for(nmd_process(), &nmd_proven_cbs, &nmd_proven_s);
+   if (proven_line)
+      snprintf(proven_from, sizeof(proven_from), ", %s line %d", NMD_PROVEN_FILE, proven_line);
    if (!nmd_arm(0)) {
       nmd_log("native-metal: listed in mtl2-native, but %s cannot be written (%s): metal2vulkan (without it a crash on "
               "mali-metal would come back at every launch)", path, strerror(errno));
@@ -405,9 +452,9 @@ nmd_device_open(const char *loader, const char *cache)
    Dl_info where;
    const void *base = dladdr((const void *)abi, &where) ? where.dli_fbase : NULL;
    nmd_log("native-metal: mali-metal for this process (%s at %p; %u of %u calls implemented, the rest refuse); %s stays "
-           "until a clean exit or until this launch is proven (%lu command buffers and %lu s), so a crash, a kill or a "
+           "until a clean exit or until this launch is proven (%lu command buffers and %lu s%s), so a crash, a kill or a "
            "reboot before then makes the next launch metal2vulkan's", lib, base, implemented,
-           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path, nmd_proven_cbs, nmd_proven_s);
+           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path, nmd_proven_cbs, nmd_proven_s, proven_from);
    return d;
 }
 '''
