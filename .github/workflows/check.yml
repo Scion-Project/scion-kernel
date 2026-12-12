@@ -192,6 +192,10 @@ jobs:
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
         run: sh tools/usb-acm-test.sh
+      - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)
+        run: sh tools/s2mpb02-flash-test.sh
+      - name: The S9's /product/camera flash (adt-camera-flash.py) is the donor's as it is, and only with torch=1 on the line
+        run: python3 tools/ios27/camera/adt-camera-flash-test.py
       - name: The UFS driver's commands and the whitelist every one passes before it reaches the flash (hakios.ufshc_upiu.h) hold against mutated commands (sanitizers)
         run: sh tools/ufshc-upiu-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
