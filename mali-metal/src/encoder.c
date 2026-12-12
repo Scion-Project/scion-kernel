@@ -1008,6 +1008,10 @@ mm_switches_init(void)
    if (mm_sw.lazy_heap)
       mm_log("mali-metal: switch: MM_LAZY_HEAP=1: the tiler heap (%u MiB) is made at a device's first render pass, not "
              "when it opens", (unsigned)(mm_sw.tiler_heap_bytes >> 20));
+   mm_sw.idle_heap = mm_env_uint("MM_IDLE_HEAP", 0, 1);
+   if (mm_sw.idle_heap)
+      mm_log("mali-metal: switch: MM_IDLE_HEAP=1: the tiler heap is given back when the process has not drawn for the "
+             "deep-idle time, at memory pressure and when it enters the background; the next render pass makes it again");
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;
@@ -1081,38 +1085,127 @@ mm_device_new(struct mm_gpu *gpu)
 
 unsigned mm_lazy_heap_mutation;
 
-/* The tiler heap and the sample positions, made once: at device open, or (MM_LAZY_HEAP=1) by the first render pass, on
- * whichever thread begins it. False with mm_set_error when the GPU has no memory for them; the next pass tries again. */
+/* The tiler heap and the sample positions, made when absent (heap_lock held): at device open, or (MM_LAZY_HEAP=1) by
+ * the first render pass, or by the first pass after the heap was given back (MM_IDLE_HEAP=1). */
+static bool
+mm_device_heap_ensure_locked(struct mm_device *dev, bool *made)
+{
+   struct mm_gpu *gpu = dev->gpu;
+   *made = false;
+   if (dev->tiler_heap.size && mm_lazy_heap_mutation != 2)
+      return true;
+   struct mm_bo heap = {0}, positions = {0};
+   if (!gpu->ops->bo_new(gpu->impl, mm_sw.tiler_heap_bytes, false, "mm-tiler-heap", &heap))
+      return false;
+   if (!dev->sample_positions.size &&
+       !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions", &positions)) {
+      gpu->ops->bo_free(gpu->impl, &heap);
+      return false;
+   }
+   if (positions.size) {
+      pan_upload_sample_positions(positions.cpu);
+      dev->sample_positions = positions;
+   }
+   dev->tiler_heap = heap; /* mutation 2 (a heap a pass, the check gone) leaks the one before: the test's twin */
+   dev->heap_makes++;
+   *made = true;
+   return true;
+}
+
+static void
+mm_device_heap_made_log(const struct mm_device *dev, unsigned makes)
+{
+   if (makes > 1 && mm_lazy_heap_mutation != 2)
+      mm_log("mali-metal: tiler heap: %u MiB made again (it was given back: MM_IDLE_HEAP=1)",
+             (unsigned)(mm_sw.tiler_heap_bytes >> 20));
+   else if (dev->heap_lazy)
+      mm_log("mali-metal: tiler heap: %u MiB made at the first render pass (MM_LAZY_HEAP=1)",
+             (unsigned)(mm_sw.tiler_heap_bytes >> 20));
+}
+
+/* False with mm_set_error's caller to say why when the GPU has no memory for them; the next pass tries again. */
 bool
 mm_device_heap_ensure(struct mm_device *dev)
 {
-   struct mm_gpu *gpu = dev->gpu;
-   bool ok = true, made = false;
+   bool made = false;
    pthread_mutex_lock(&dev->heap_lock);
-   if (!dev->tiler_heap.size || mm_lazy_heap_mutation == 2) {
-      struct mm_bo heap = {0}, positions = {0};
-      if (!gpu->ops->bo_new(gpu->impl, mm_sw.tiler_heap_bytes, false, "mm-tiler-heap", &heap)) {
-         ok = false;
-      } else if (!dev->sample_positions.size &&
-                 !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions",
-                                   &positions)) {
-         gpu->ops->bo_free(gpu->impl, &heap);
-         ok = false;
-      } else {
-         if (positions.size) {
-            pan_upload_sample_positions(positions.cpu);
-            dev->sample_positions = positions;
-         }
-         dev->tiler_heap = heap; /* mutation 2 (a heap a pass, the lock's check gone) leaks the one before: the test's twin */
-         dev->heap_makes++;
-         made = true;
-      }
-   }
+   const bool ok = mm_device_heap_ensure_locked(dev, &made);
+   const unsigned makes = dev->heap_makes;
    pthread_mutex_unlock(&dev->heap_lock);
-   if (made && dev->heap_lazy)
-      mm_log("mali-metal: tiler heap: %u MiB made at the first render pass (MM_LAZY_HEAP=1)",
-             (unsigned)(mm_sw.tiler_heap_bytes >> 20));
+   if (made)
+      mm_device_heap_made_log(dev, makes);
    return ok;
+}
+
+unsigned mm_idle_heap_mutation;
+
+/* A render pass begins: the heap made if it is not there, and held until mm_device_heap_drop (the pass's descriptors
+ * name its address). A give-back that was waiting for the passes alive is called off: the process is drawing. */
+static bool
+mm_device_heap_hold(struct mm_device *dev)
+{
+   bool made = false;
+   pthread_mutex_lock(&dev->heap_lock);
+   const bool ok = mm_device_heap_ensure_locked(dev, &made);
+   if (ok) {
+      dev->heap_users++;
+      dev->heap_release_wanted = false;
+   }
+   const unsigned makes = dev->heap_makes;
+   pthread_mutex_unlock(&dev->heap_lock);
+   if (made)
+      mm_device_heap_made_log(dev, makes);
+   return ok;
+}
+
+/* heap_lock held: the heap freed when no pass holds it (mm_idle_heap_mutation 1: whoever holds it). */
+static uint64_t
+mm_device_heap_release_locked(struct mm_device *dev, struct mm_bo *gone)
+{
+   if (!dev->tiler_heap.size)
+      return 0;
+   if (dev->heap_users && mm_idle_heap_mutation != 1) {
+      dev->heap_release_wanted = true;
+      return 0;
+   }
+   *gone = dev->tiler_heap;
+   dev->tiler_heap = (struct mm_bo){0};
+   dev->heap_releases++;
+   dev->heap_release_wanted = false;
+   return gone->size;
+}
+
+static void
+mm_device_heap_drop(struct mm_device *dev)
+{
+   struct mm_bo gone = {0};
+   pthread_mutex_lock(&dev->heap_lock);
+   if (dev->heap_users)
+      dev->heap_users--;
+   /* mm_idle_heap_mutation 2: a give-back that had to wait is forgotten */
+   const uint64_t bytes = dev->heap_release_wanted && !dev->heap_users && mm_idle_heap_mutation != 2
+                             ? mm_device_heap_release_locked(dev, &gone)
+                             : 0;
+   pthread_mutex_unlock(&dev->heap_lock);
+   if (bytes) {
+      dev->gpu->ops->bo_free(dev->gpu->impl, &gone);
+      mm_log("mali-metal: tiler heap: %u MiB given back (the last pass that used it ended); the next render pass makes "
+             "it again", (unsigned)(bytes >> 20));
+   }
+}
+
+/* The tiler heap given back to the GPU's memory: now when no render pass is alive, else when the last one ends (unless
+ * a pass begins first). The bytes freed now. The sample positions (1 KiB) stay. The next render pass makes a heap. */
+uint64_t
+mm_device_heap_release(struct mm_device *dev)
+{
+   struct mm_bo gone = {0};
+   pthread_mutex_lock(&dev->heap_lock);
+   const uint64_t bytes = mm_device_heap_release_locked(dev, &gone);
+   pthread_mutex_unlock(&dev->heap_lock);
+   if (bytes)
+      dev->gpu->ops->bo_free(dev->gpu->impl, &gone);
+   return bytes;
 }
 
 void
@@ -1120,7 +1213,8 @@ mm_device_heap_stats(struct mm_device *dev, struct mm_heap_stats *out)
 {
    pthread_mutex_lock(&dev->heap_lock);
    *out = (struct mm_heap_stats){.bytes = dev->tiler_heap.size, .positions_bytes = dev->sample_positions.size,
-                                 .makes = dev->heap_makes, .lazy = dev->heap_lazy};
+                                 .makes = dev->heap_makes, .lazy = dev->heap_lazy, .users = dev->heap_users,
+                                 .releases = dev->heap_releases, .release_wanted = dev->heap_release_wanted};
    pthread_mutex_unlock(&dev->heap_lock);
 }
 
@@ -2333,15 +2427,17 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    }
 
    /* the tiler heap and the sample positions this pass's descriptors name (MM_LAZY_HEAP=1: made here, the first time) */
-   if (!mm_device_heap_ensure(dev))
+   if (!mm_device_heap_hold(dev))
       return NULL;
 
    struct mm_pass *pass = calloc(1, sizeof(*pass));
    if (!pass) {
+      mm_device_heap_drop(dev);
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
    pass->dev = dev;
+   pass->holds_heap = true;
    mm_pool_init(&pass->pool, dev->gpu, 64 * 1024, false, "mm-pass");
    pass->pool.cache = &dev->bo_cache;
 
@@ -3566,6 +3662,8 @@ mm_pass_destroy_done(struct mm_pass *pass, bool gpu_done)
       return;
    pass->pool.recycle = gpu_done;
    mm_pool_finish(&pass->pool);
+   if (pass->holds_heap)
+      mm_device_heap_drop(pass->dev);
    free(pass->expect);
    free(pass->notes);
    free(pass->uses);
