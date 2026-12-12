@@ -1,0 +1,27 @@
+# The direct writes of an Exynos GPIO register that drivers have now: "FILE COUNT" (tools/gpio-write-check.py). A file
+# not listed has none and may not get one; a count only goes down (`python3 tools/gpio-write-check.py --shrink` after a
+# driver moves to "hakios.exynos_gpio.h"). Nothing is added here: a new pin is changed through hakios_exynos_gpio_*().
+# "fork:PATH" is a file of the ios-27 fork (Scion-Project/xnu at the profile's fork_commit).
+# Why each is still here: docs/reference/exynos-gpio.md, "What is left".
+
+# The nine private helpers of the audit's B6 (docs/CLEANUP-AUDIT-2026-12.md): the next pull request takes them out
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c 5
+drivers/camera/exynos/hakios.exynos_camera.c 4
+drivers/camera/exynos/hakios.exynos_camera_rear.c 5
+drivers/camera/exynos/hakios.exynos_camera_star2.c 21
+drivers/camera/exynos/hakios.exynos_iris.c 8
+drivers/camera/exynos/hakios.s2mpb02_torch.c 3
+drivers/input/ssp/hakios.ssp.c 5
+drivers/wifi/brcmfmac/hakios.exynos_pcie.c 6
+fork:bsd/dev/starlte_torch.c 2
+# The vibration motor's enable (gpg1-7 of PERIC0, |= and &= on DAT): with the torch, in the fork's pull request
+fork:bsd/dev/starlte_haptic.c 3
+
+# Set once while a driver starts (a bus's pins to their function, a pull, a codec's reset): the same lost update, far
+# less often. Each moves when its driver is next touched and can be tried on a phone.
+drivers/audio/abox/hakios.exynos_abox.c 2
+drivers/audio/codec/hakios.cs47l93.c 1
+drivers/power/max77705/hakios.max77705.c 3
+drivers/soc/exynos/hakios.exynos_hsi2c.c 2
+drivers/soc/exynos/hakios.exynos_spi.c 2
+fork:bsd/dev/starlte_touch.c 1
