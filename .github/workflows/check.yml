@@ -186,6 +186,8 @@ jobs:
         run: sh tools/ufs-write-filter-test.sh
       - name: The warm restart's re-entry record, the payload's SHA-256 and the kernel slot's sizes (xnuloader/sboot/warm_record.c, tools/warm_slot.c, a packed BOOT) (sanitizers)
         run: sh tools/warm-restart-test.sh
+      - name: The link's quality as the kernel tells wifid (hakios.apple80211_lqm.h) - the link and RSSI events as iOS 27 reads them, no noise made up, the events' size, the status bar's bars for an RSSI (sanitizers)
+        run: sh tools/apple80211-lqm-test.sh
       - name: The commits of the fork of XNU that the profiles pin can be fetched
         run: |
           for p in ios-16.5 ios-26 ios-27; do python3 tools/xnu-tree.py path "$p"; done
