@@ -36,6 +36,8 @@ tops = []
 for t, l in rows:
     m = re.search(r'STARLTE TOP \(10 s, all (\d+)%\): (.*)', l)
     if m: tops.append((t, int(m.group(1)), m.group(2)[:110]))
+if not tops:
+    print('STARLTE TOP: no lines (off by default since xnu #97: add startop=1 to the line for the CPU table)')
 if tops:
     vals = [v for _, v, _ in tops]; print(f'STARLTE TOP samples {len(tops)}: first {vals[:3]} median {statistics.median(vals):.0f} last10 median {statistics.median(vals[-10:]):.0f}')
     for t, v, s in tops[-3:]: print('  ', rel(t), v, s)

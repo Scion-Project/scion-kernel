@@ -835,6 +835,7 @@ ufs_shared_pa	k
 ufs_write	kl
 ufs_write_guid	l
 ufscache	k
+ufshb	k
 ufslogsecs	k
 ufsmulti	k
 ufsprobe	k
