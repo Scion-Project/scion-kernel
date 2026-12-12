@@ -60,7 +60,7 @@ the TEE); everything else is mixed inside one file per driver, and the census sa
 - A **SoC header** includes only `<stdint.h>` and other SoC headers. *Checked now.*
 - **No file includes a `.c` file.** One translation unit is one file; the parts of a driver are files of their own,
   compiled on their own. *Checked now.*
-- **No file of `drivers/`, `socs/`, `userland/src/` or `tools/` is over 800 lines** unless `tools/arch-size.allow` lists
+- **No file of `drivers/`, `socs/`, `userland/src/`, `tools/` or `ci/` is over 800 lines** unless `tools/arch-size.allow` lists
   it, and an allowance only goes down. *Checked now.*
 - An **internal header** (`hakios.<driver>_internal.h`) is included only by the files of its own directory. *Next:
   checked once the first driver has one.*
@@ -74,7 +74,7 @@ the TEE); everything else is mixed inside one file per driver, and the census sa
 
 `tools/arch-check.py` runs in `.github/workflows/check.yml`:
 
-- **size**: a source file of `drivers/`, `socs/`, `userland/src/` or `tools/` over 800 lines fails unless
+- **size**: a source file of `drivers/`, `socs/`, `userland/src/`, `tools/` or `ci/` over 800 lines fails unless
   `tools/arch-size.allow` lists it with an allowance it is within. The list was taken from today's tree, so CI is green
   from the start; where an open pull request grows a listed file (#334 the cameras, #337 the governor) its growth is in
   the allowance and the note names the request, so that it stays green. The list only shrinks: an entry for a file that is gone or back under the ceiling fails until it is
