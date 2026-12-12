@@ -167,6 +167,12 @@ What it does change:
     merges and why the others were not. On app open/close (phone 2, 11 Dec) it merges 0.7 of 15–16 passes a frame; the rest
     are distinct targets (12–13 a frame) or the drawable split around backdrop passes that sample it (1.6–1.8), which no merge can
     remove. It cut kernel chains 3 % and queue wait 13 % there but moved no frame rate measurably, so it stays off.
+- **AFBC** (`MM_AFBC=1` in `/var/local/mtl2-env`, off by default until a phone A/B): a private, one-level 2D render target
+  without ShaderWrite or PixelFormatView usage, of a format Mesa's `pan_afbc_supports_format` takes, is made AFBC 16x16 sparse
+  (YTR for RGB). Never AFBC: more than one level (mipmaps are made on the CPU), held (XR) and YCbCr formats, IOSurface and
+  buffer textures. CPU blits cannot read AFBC: a blit with one the GPU has not used yet demotes it to linear in place (its
+  memory is sized for both layouts); one the GPU has used is refused by name. The counters (made, demoted, refused) are
+  `mm_objects_afbc_stats`; tests in `tests/test_afbc.c`.
 - **Load actions.** Clear writes the render target's clear words (`clear.color_0..3`). DontCare does nothing. Load preloads: v6 frame
   shader DCDs as panfrost's `jm_preload_fb` emits them (a preload shader per format, compiled once per device).
 - **Store actions.** Store turns the render target's writeback on. DontCare and memoryless turn it off, so the target lives only in the tile buffer.

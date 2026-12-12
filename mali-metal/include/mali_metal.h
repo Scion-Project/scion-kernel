@@ -253,6 +253,12 @@ struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, ui
 struct mm_image *mm_image_new_dim(struct mm_device *, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
                                   unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
 bool mm_image_is_1d(const struct mm_image *);
+/* AFBC (16x16 sparse, with YTR for RGB): for GPU-only private 2D render targets on Bifrost v6. */
+uint64_t mm_image_afbc_modifier(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+uint64_t mm_image_size_afbc(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+struct mm_image *mm_image_new_afbc(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                   unsigned levels, uint64_t gpu_base);
+bool mm_image_is_afbc(const struct mm_image *);
 /* A 3D image (MTLTextureType3D) of `levels` in Mesa's linear layout (mm_image_size_3d says how much memory); its view
  * covers every z slice. mm_image_level_3d: a level's z slices and their stride (1 and 0 for a 1D or 2D image). */
 struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
@@ -641,6 +647,14 @@ struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
 /* A render encoder's pass so far, for the host tests. */
 struct NmbEncoder;
 void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
+/* AFBC (MM_AFBC=1, src/objects.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
+ * and CPU blits refused (on one the GPU had used); process-wide. mm_objects_texture_is_afbc: its image is AFBC. */
+struct mm_afbc_stats {
+   uint64_t made, demoted, refused;
+};
+void mm_objects_afbc_stats(struct mm_afbc_stats *);
+struct NmbTexture;
+bool mm_objects_texture_is_afbc(const struct NmbTexture *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* An extended-range texture over a buffer (N11, src/objects.c): its RGBA16Float shadow and what its conversions did --
