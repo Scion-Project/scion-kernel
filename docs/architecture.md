@@ -87,6 +87,11 @@ the TEE); everything else is mixed inside one file per driver, and the census sa
 - **no `.c` included**.
 - `--report` lists every file over the ceiling: 46 of `drivers/`, 55 of `userland/src/` and `tools/` today.
 
+`tools/extern-check.py` runs there too: no `extern` declaration in a `.c`, `.cpp`, `.m` or `.mm` file of `drivers/`, `socs/` or
+the lines the fork adds to Apple's XNU, beyond the ones `tools/extern-check.allow` lists (429 when it was taken: 217 in the
+fork, 212 here; many are XNU's own functions with no header a driver may include). The list only shrinks: a listed
+declaration that is gone fails until `--shrink` deletes its entry.
+
 The two host tests that existed but were not run by CI, `tools/mali-va-test.sh` and `tools/usb-acm-test.sh`, run in it now
 (both pass on Linux and macOS under the sanitizers). Two others cannot run from this repository alone and are not added:
 `tools/exynos-tmu-test.sh` includes `<sys/hakios.exynos_soc.h>`, which is only in the fork, and `tools/guard-test.sh` copies
@@ -144,6 +149,9 @@ Until then a split that only lifts a codec out (a header, no new translation uni
   `struct` (not a scatter of globals), and the lock that guards it.
 - **Codec** -- `hakios.<driver>_<what>.h`, plain C, `static` or `static inline` functions, included by the driver and by
   its host test. The head says what format it reads, where each fact comes from, and that it has no kernel dependency.
+- **No `extern` in a `.c` file** -- a function or variable another file defines is declared in that file's header, which
+  the user includes; a `.c` file does not declare it again with `extern`. `tools/extern-check.py` holds the kernel to it
+  (below).
 
 ### The two XNU versions
 
