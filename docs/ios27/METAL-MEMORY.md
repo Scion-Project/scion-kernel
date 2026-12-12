@@ -109,13 +109,23 @@ mali-metal: tiler heap: 16 MiB made again (it was given back: MM_IDLE_HEAP=1)
 
 It does not need `MM_LAZY_HEAP=1` (a heap made at the open is given back the same way). Tests: `tests/test_lazy.c`.
 
-## 6. What follows (separate pull requests)
+## 6. How much of the heap is used: the high-water mark
 
-1. The heap's high-water mark in the `mali-metal: memory:` line, so a phone says what apps really use; then a first heap
-   smaller than 16 MiB that is replaced by a larger one **before** a pass that might need it (what Bifrost does when a tiler
-   heap overflows on this kernel is N, so growth cannot wait for a fault).
-2. A root-build option that gives every process a device, native first, with a deny-list, and the kernel's per-client cap
-   as the budget; default unchanged until a phone has run it.
+When a render pass that completed is destroyed the driver reads where the GPU left the heap's bottom in the pass's heap
+descriptor, and keeps the most of any pass. It says so after its 10 s memory line, once a pass has been read:
+
+```
+mali-metal: tiler heap: high-water 202 KiB of 16 MiB (the last pass 33 KiB; 3 passes read; made 1 times, given back 0)
+```
+
+A pass that did not complete, a bottom that did not move (a clear runs no tiler) and a bottom outside the heap are not
+counted. The descriptor is read through the process's cacheable mapping after the GPU wrote it, so a read can be stale:
+the mark is a floor, never too high. `mm_device_heap_stats` has the numbers for a test.
+
+What follows, in separate pull requests: a first heap smaller than 16 MiB, replaced by a larger one **before** a pass
+that might need it, once phones running apps have reported their marks (what Bifrost does when a tiler heap overflows on
+this kernel is N, so growth cannot wait for a fault); and a root-build option that gives every process a device, native
+first, with a deny-list and the kernel's per-client cap as the budget, default unchanged until a phone has run it.
 
 ## 7. What N clients cost on a 4 GB phone
 

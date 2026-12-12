@@ -97,6 +97,10 @@ struct mm_device {
     * give-back asked for while a pass was alive: the last pass's end does it, unless another pass began. */
    unsigned heap_users, heap_releases;
    bool heap_release_wanted;
+   /* How far the GPU's tiler went into the heap, read from each completed pass's heap descriptor: the most of any
+    * pass, the last pass's, and the passes read (METAL-MEMORY.md: what a smaller first heap would have to hold) */
+   uint64_t heap_high, heap_last;
+   uint64_t heap_measured;
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */

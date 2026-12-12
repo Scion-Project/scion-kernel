@@ -1175,13 +1175,23 @@ mm_device_heap_release_locked(struct mm_device *dev, struct mm_bo *gone)
    return gone->size;
 }
 
+unsigned mm_heap_mark_mutation;
+
+/* USED: the bytes of the heap the pass's tiler wrote (0: not known, or the pass did not complete) */
 static void
-mm_device_heap_drop(struct mm_device *dev)
+mm_device_heap_drop(struct mm_device *dev, uint64_t used)
 {
    struct mm_bo gone = {0};
    pthread_mutex_lock(&dev->heap_lock);
    if (dev->heap_users)
       dev->heap_users--;
+   if (used) {
+      dev->heap_measured++;
+      dev->heap_last = used;
+      /* mm_heap_mark_mutation 1: the last pass's instead of the most */
+      if (used > dev->heap_high || mm_heap_mark_mutation == 1)
+         dev->heap_high = used;
+   }
    /* mm_idle_heap_mutation 2: a give-back that had to wait is forgotten */
    const uint64_t bytes = dev->heap_release_wanted && !dev->heap_users && mm_idle_heap_mutation != 2
                              ? mm_device_heap_release_locked(dev, &gone)
@@ -1214,8 +1224,25 @@ mm_device_heap_stats(struct mm_device *dev, struct mm_heap_stats *out)
    pthread_mutex_lock(&dev->heap_lock);
    *out = (struct mm_heap_stats){.bytes = dev->tiler_heap.size, .positions_bytes = dev->sample_positions.size,
                                  .makes = dev->heap_makes, .lazy = dev->heap_lazy, .users = dev->heap_users,
-                                 .releases = dev->heap_releases, .release_wanted = dev->heap_release_wanted};
+                                 .releases = dev->heap_releases, .release_wanted = dev->heap_release_wanted,
+                                 .high_water = dev->heap_high, .last_used = dev->heap_last,
+                                 .measured = dev->heap_measured};
    pthread_mutex_unlock(&dev->heap_lock);
+}
+
+/* One line for the log: how much of the heap the passes used. False (and nothing written) before any pass was read. */
+bool
+mm_device_heap_line(struct mm_device *dev, char *out, size_t size)
+{
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(dev, &hs);
+   if (!hs.measured)
+      return false;
+   snprintf(out, size, "mali-metal: tiler heap: high-water %llu KiB of %u MiB (the last pass %llu KiB; %llu passes read; "
+            "made %u times, given back %u)", (unsigned long long)((hs.high_water + 1023) >> 10),
+            (unsigned)(mm_sw.tiler_heap_bytes >> 20), (unsigned long long)((hs.last_used + 1023) >> 10),
+            (unsigned long long)hs.measured, hs.makes, hs.releases);
+   return true;
 }
 
 void
@@ -2432,7 +2459,7 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
 
    struct mm_pass *pass = calloc(1, sizeof(*pass));
    if (!pass) {
-      mm_device_heap_drop(dev);
+      mm_device_heap_drop(dev, 0);
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
@@ -3654,16 +3681,34 @@ mm_pass_destroy(struct mm_pass *pass)
    mm_pass_destroy_done(pass, false);
 }
 
+/* The bytes of the tiler heap this pass's jobs wrote: the heap descriptor's bottom (its third 64-bit word, which the
+ * GPU moves up as its tiler takes chunks) less the heap's base. 0 for a pass that never ran, a compute pass, or a
+ * bottom outside the heap (not believed). A pass that is alive holds the heap, so the device's is the one it named. */
+static uint64_t
+mm_pass_heap_used(const struct mm_pass *pass)
+{
+   if (pass->compute || !pass->tiler_heap_desc.cpu)
+      return 0;
+   const struct mm_bo *h = &pass->dev->tiler_heap;
+   uint64_t bottom = 0;
+   memcpy(&bottom, (const char *)pass->tiler_heap_desc.cpu + 16, 8);
+   if (!h->size || bottom <= h->gpu || bottom > h->gpu + h->size)
+      return 0;
+   return bottom - h->gpu;
+}
+
 /* GPU_DONE: the pass's jobs completed cleanly (or never ran), so its buffers may serve the next passes. */
 void
 mm_pass_destroy_done(struct mm_pass *pass, bool gpu_done)
 {
    if (!pass)
       return;
+   /* before the pool goes: where the GPU left the heap's bottom (it writes the descriptor as its tiler takes chunks) */
+   const uint64_t used = pass->holds_heap && gpu_done ? mm_pass_heap_used(pass) : 0;
    pass->pool.recycle = gpu_done;
    mm_pool_finish(&pass->pool);
    if (pass->holds_heap)
-      mm_device_heap_drop(pass->dev);
+      mm_device_heap_drop(pass->dev, used);
    free(pass->expect);
    free(pass->notes);
    free(pass->uses);
