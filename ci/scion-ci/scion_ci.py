@@ -24,8 +24,6 @@ import argparse
 import datetime as dt
 import fcntl
 import gzip
-import hashlib
-import html
 import json
 import os
 import threading
@@ -36,6 +34,13 @@ import subprocess
 import sys
 import time
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the runner's own files, wherever it is started from
+import run_pages
+import verdict
+from run_pages import CSS  # builds.py and status_page.py take it from this module
+from verdict import fmt_dur
+from workflow import known_reason, mesa_key, parse_steps, read_rules, skip_rules, step_action, step_result
 
 OWNER_REPO = "Scion-Project/scion-kernel"
 GH_USER = "claudiusthebot"
@@ -243,69 +248,8 @@ def record(sha, entry):
 
 # ---------------------------------------------------------------- known failures
 def known_failures(path=None):
-    """Lines: `<substring of the step name> :: <reason>`."""
-    out = []
-    try:
-        for line in open(path or KNOWN, encoding="utf-8"):
-            line = line.strip()
-            if line and not line.startswith("#") and "::" in line:
-                m, reason = line.split("::", 1)
-                out.append((m.strip(), reason.strip()))
-    except OSError:
-        pass
-    return out
-
-
-def known_reason(name, kf):
-    for m, reason in kf:
-        if m and m in name:
-            return reason
-    return None
-
-
-# ---------------------------------------------------------------- workflow
-def parse_steps(path):
-    import yaml
-    with open(path, encoding="utf-8") as f:
-        wf = yaml.safe_load(f)
-    steps = []
-    for job_name, job in (wf.get("jobs") or {}).items():
-        for i, s in enumerate(job.get("steps") or []):
-            if "run" not in s:
-                continue
-            name = s.get("name") or s["run"].strip().splitlines()[0]
-            env = {}
-            for k, v in (s.get("env") or {}).items():
-                # ${{ secrets.X }} and every other expression become empty: steps never see a secret
-                env[k] = re.sub(r"\$\{\{.*?\}\}", "", str(v))
-            steps.append({"name": str(name), "run": s["run"], "env": env, "job": job_name})
-    return steps
-
-
-def mesa_key(work):
-    pin = os.path.join(work, "tools/ios27/metal/mk-panvk27.sh")
-    h = hashlib.sha256()
-    try:
-        txt = open(pin, encoding="utf-8").read()
-    except OSError:
-        return None
-    m = re.search(r"^MESA_SHA256=([0-9a-f]+)$", txt, re.M)
-    pm = re.search(r'^PATCHES="(.*?)"', txt, re.M | re.S)
-    if not m or not pm:
-        return None
-    h.update(m.group(1).encode())
-    for p in pm.group(1).split():
-        h.update(p.encode())
-        try:
-            h.update(open(os.path.join(work, "tools/ios27/mesa-ios", p + ".patch"), "rb").read())
-        except OSError:
-            pass
-    for extra in ("tools/mesa/air-frontend.patch", "mali-metal/tools/mesa-host.sh"):
-        try:
-            h.update(open(os.path.join(work, extra), "rb").read())
-        except OSError:
-            pass
-    return h.hexdigest()[:16]
+    """The rules of known-failures, or of another file of the same format (workflow.read_rules)."""
+    return read_rules(path or KNOWN)
 
 
 def step_env(tmp, mesa_out):
@@ -344,11 +288,6 @@ def head_still(pr, sha):
         return not out or out.split()[0] == sha
     except Exception:
         return True
-
-
-def fmt_dur(s):
-    s = int(s)
-    return f"{s // 60}m{s % 60:02d}s"
 
 
 def run_commit(sha, pr=None, ref=None, post=True, title=None):
@@ -405,8 +344,7 @@ def _run_commit(sha, pr, ref, post, title):
     kf = known_failures()
     hs = known_failures(HOST_SKIPS)
     lo = known_failures(LINUX_ONLY)
-    if CFG["linux_only_skip"]:
-        hs = hs + [(m, "linux-only: run by the VPS runner (scion-ci/check-linux)") for m, _ in lo]
+    hs = skip_rules(hs, lo, CFG["linux_only_skip"])
     rec = {"id": run_id, "sha": sha, "pr": pr, "ref": ref or ("main" if not pr else None), "title": title,
            "started": dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds") + "Z", "steps": [], "url": url,
            "mesa_key": key, "runner": CFG["name"], "context": CONTEXT}
@@ -418,10 +356,10 @@ def _run_commit(sha, pr, ref, post, title):
             if not head_still(pr, sha):
                 cancelled = True
                 break
-        if CFG["role"] == "linux-only" and not known_reason(st["name"], lo):
+        action, skip = step_action(st["name"], CFG["role"], lo, hs)
+        if action == "omit":
             continue  # this runner runs only the steps that need Linux; the mini runs the rest
-        skip = known_reason(st["name"], hs)
-        if skip:
+        if action == "skip":
             with open(os.path.join(out_dir, "steps", f"{i:02d}.txt"), "w") as f:
                 f.write(f"# step {i}: {st['name']}\n# SKIPPED on this host: {skip}\n")
             rec["steps"].append({"n": i, "name": st["name"], "result": "skip", "rc": None, "secs": 0, "timeout": False,
@@ -468,12 +406,7 @@ def _run_commit(sha, pr, ref, post, title):
         with open(logf, "w") as f:
             f.write(text)
         reason = known_reason(st["name"], kf)
-        if rc == 0:
-            result = "pass"
-        elif reason:
-            result = "known"
-        else:
-            result = "fail"
+        result = step_result(rc, reason)
         # a step the CI could not do on this host says so and is not failed (none today; kept for the rule)
         rec["steps"].append({"n": i, "name": st["name"], "result": result, "rc": rc, "secs": round(dur, 1),
                              "timeout": timed_out, "known_reason": reason,
@@ -560,49 +493,13 @@ def baseline_for(rec):
     return None, None, None
 
 
+def find_baseline(rec):
+    mb, base_run, how = baseline_for(rec)
+    return mb, base_run, how, (run_steps_by_name(base_run) if base_run else None)
+
+
 def judge(rec):
-    steps = rec["steps"]
-    n = {k: sum(1 for s in steps if s["result"] == k) for k in ("pass", "fail", "known", "skip")}
-    rec["counts"] = n
-    dur = fmt_dur(rec["secs"])
-    if rec.get("cancelled"):
-        rec["state"] = "error"
-        rec["summary"] = f"superseded: PR head moved after {len(steps)} steps ({dur})"
-        return
-    if not steps:
-        rec["state"] = "error"
-        rec["summary"] = "no check.yml steps found"
-        return
-    stale = [s["name"] for s in steps if s["result"] == "pass" and s.get("known_reason") is None
-             and known_reason(s["name"], known_failures())]
-    rec["stale_known"] = stale
-    failed = [s for s in steps if s["result"] == "fail"]
-    if rec.get("pr") or rec.get("ref") not in (None, "main"):  # PRs and other branches: judged against a baseline
-        mb, base_run, how = baseline_for(rec)
-        rec["baseline"] = {"sha": mb, "run": base_run, "how": how}
-        base = run_steps_by_name(base_run) if base_run else None
-        regress, preexisting = [], []
-        for s in failed:
-            if base is None or base.get(s["name"]) in ("pass", None):
-                regress.append(s)  # passes on the baseline, or a new step / no baseline: the PR's own
-            else:
-                preexisting.append(s)
-                s["result"] = "fail-on-main"
-        rec["regressions"] = [s["name"] for s in regress]
-        rec["preexisting"] = [s["name"] for s in preexisting]
-        n["fail"] = len(regress)
-        n["fail-on-main"] = len(preexisting)
-        failed = regress
-    rec["state"] = "failure" if failed else "success"
-    parts = [f"{n['pass']} passed", f"{n['known']} known", f"{len(failed)} failed"]
-    if n.get("skip"):
-        parts.append(f"{n['skip']} skipped (linux-only)" if CFG["linux_only_skip"] else f"{n['skip']} skipped")
-    if n.get("fail-on-main"):
-        parts.append(f"{n['fail-on-main']} also failing on main")
-    summary = ", ".join(parts) + f" ({dur})"
-    if failed:
-        summary = f"FAILED: {failed[0]['name'][:60]}; " + summary
-    rec["summary"] = summary
+    verdict.judge(rec, known_failures(), find_baseline, CFG["linux_only_skip"])
 
 
 def rejudge(run_id, post=True):
@@ -628,44 +525,11 @@ def rejudge(run_id, post=True):
 
 
 # ---------------------------------------------------------------- pages
-CSS = """body{font:14px/1.45 system-ui,sans-serif;margin:2em;max-width:1200px;color:#222}
-table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:3px 6px;text-align:left;vertical-align:top}
-th{background:#f4f4f4}.pass,.success,.passed{color:#176f2c;font-weight:600}.fail,.failure,.failed,.FAILED{color:#b00020;font-weight:700}
-.known,.partial,.pending,.fail-on-main{color:#a15c00;font-weight:600}.skip,.untested,.superseded,.error{color:#666}
-pre{background:#f7f7f7;padding:8px;overflow:auto;font-size:12px}code{font-size:12px}.alert{background:#fde;padding:8px;border:1px solid #b00020}"""
-
-
-def esc(s):
-    return html.escape(str(s if s is not None else ""))
-
-
 def write_run_page(rec, out_dir):
-    rows = []
-    for s in rec["steps"]:
-        rows.append(f"<tr><td>{s['n']}</td><td class='{s['result']}'>{s['result']}</td><td>{fmt_dur(s['secs'])}</td>"
-                    f"<td><a href='steps/{s['n']:02d}.txt'>{esc(s['name'])}</a>"
-                    + (f"<br><i>known: {esc(s['known_reason'])}</i>" if s.get("known_reason") else "")
-                    + (f"<pre>{esc(s['tail'])}</pre>" if s.get("tail") and s["result"] == "fail" else "") + "</td></tr>")
-    base = rec.get("baseline") or {}
-    extra = ""
-    if rec.get("baseline"):
-        extra = (f"<p>Judged against {esc(base.get('how'))}: run <a href='../{esc(base.get('run'))}/'>{esc(base.get('run'))}</a>."
-                 f" Regressions: {esc(', '.join(rec.get('regressions') or []) or 'none')}."
-                 f" Failing here and on the baseline (not blocking): {esc(', '.join(rec.get('preexisting') or []) or 'none')}.</p>")
-    if rec.get("stale_known"):
-        extra += f"<p class='known'>Known-failure entries that now pass (remove them from known-failures): {esc(', '.join(rec['stale_known']))}</p>"
-    page = (f"<!doctype html><meta charset=utf-8><title>scion-ci {esc(rec['id'])}</title><style>{CSS}</style>"
-            f"<p><a href='../../'>scion-ci</a></p><h1 class='{rec['state']}'>{esc(rec['state'])}: {esc(rec['summary'])}</h1>"
-            f"<p>commit <a href='https://github.com/{OWNER_REPO}/commit/{rec['sha']}'><code>{rec['sha']}</code></a>"
-            + (f" &middot; <a href='https://github.com/{OWNER_REPO}/pull/{rec['pr']}'>PR #{rec['pr']}</a> {esc(rec.get('title'))}" if rec.get('pr') else f" &middot; {esc(rec.get('ref'))}")
-            + f" &middot; started {esc(rec['started'])} &middot; {fmt_dur(rec['secs'])} &middot; Mesa cache key {esc(rec.get('mesa_key'))}</p>"
-            f"{extra}<table><tr><th>#</th><th>result</th><th>time</th><th>step (click for log)</th></tr>{''.join(rows)}</table>")
     with open(os.path.join(out_dir, "index.html"), "w") as f:
-        f.write(page)
+        f.write(run_pages.run_page(rec, OWNER_REPO))
     with open(os.path.join(out_dir, "summary.txt"), "w") as f:
-        f.write(f"{rec['state']}: {rec['summary']}\ncommit {rec['sha']}\n")
-        for s in rec["steps"]:
-            f.write(f"{s['n']:3d} {s['result']:12s} {fmt_dur(s['secs']):>7s}  {s['name']}\n")
+        f.write(run_pages.run_summary(rec))
 
 
 def all_runs():
@@ -674,20 +538,14 @@ def all_runs():
 
 
 def write_index():
-    rows = []
+    runs = []
     for rid in all_runs()[:KEEP_RUNS]:
         try:
-            r = json.load(open(os.path.join(PUBLISH, "runs", rid, "run.json")))
+            runs.append((rid, json.load(open(os.path.join(PUBLISH, "runs", rid, "run.json")))))
         except (OSError, ValueError):
             continue
-        what = f"PR #{r['pr']} {esc((r.get('title') or '')[:60])}" if r.get("pr") else esc(r.get("ref"))
-        rows.append(f"<tr><td><a href='runs/{rid}/'>{rid}</a></td><td>{what}</td><td><code>{r['sha'][:10]}</code></td>"
-                    f"<td class='{r['state']}'>{esc(r['state'])}</td><td>{esc(r['summary'])}</td></tr>")
-    page = (f"<!doctype html><meta charset=utf-8><title>scion-ci runs</title><style>{CSS}</style>"
-            f"<h1>scion-ci: runs</h1><p><a href='./'>status page</a> &middot; newest first, last {KEEP_RUNS} kept</p>"
-            f"<table><tr><th>run</th><th>what</th><th>commit</th><th>state</th><th>summary</th></tr>{''.join(rows)}</table>")
     with open(os.path.join(PUBLISH, "runs.html"), "w") as f:
-        f.write(page)
+        f.write(run_pages.index_page(runs, KEEP_RUNS))
 
 
 def alert(msg):
