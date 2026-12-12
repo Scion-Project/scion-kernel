@@ -12,6 +12,9 @@
 #                     QuartzCore 0.1 s update clamp off, PosterBoard Fix A (PFPosterPath resource-values count 2 -> 1)
 #   5c swift-timebase libswift_Concurrency's deadline ns -> ticks conversion for the S9's 26 MHz counter (it assumes Apple's 24 MHz:
 #                     every Task.sleep / Clock.sleep returned at once; docs/ios27/TIMEBASE.md); found by its code, 7 words
+#   5d audio-timebase the audio stack's host clock (CoreAudio, AudioToolbox, AVFAudio, ... assume 24 MHz: host time <-> seconds,
+#                     AVAudioTime, scheduled playback, audio timeouts 8.3 % off; TIMEBASE.md, "The audio host clock"); found by
+#                     instruction shape and constant value, 298 edits in 24B156
 #   6 rewrite-grow    full AOT rewrite of every remaining non-ARMv8.0 instruction (LSE cold images, FP16, FCMA, DotProd, RDM,
 #                     BF16, I8MM, SHA3, JSCVT, LRCPC2, LOR) with stubs in grown TEXT mappings; fix-cs extends the code signature
 #   7 grow-check      off-phone replay of the shared-region mapping rules + re-decode of every site/thunk/body (must exit 0)
@@ -49,6 +52,7 @@ CP="$PY -I $TOOLS/speed/cachepatch.py $C"
 PATCHES=${IOS27_PRIVATE:-$PIPE/../private}/patches.txt   # "VA EXPECT NEW note" per line: the builder's own findings (not in the repo)
 if [[ -f $PATCHES ]]; then while read -r va exp new rest; do [[ $va == \#* || -z $va ]] && continue; $CP $va $exp $new; done < "$PATCHES"; else echo "no $PATCHES: no cache word patches"; fi
 echo "== 5c swift-timebase $(date -u +%T)"; $PY -I $TOOLS/speed/swift-timebase.py "$C"
+echo "== 5d audio-timebase $(date -u +%T)"; $PY -I $TOOLS/speed/audio-timebase.py "$C" | tail -3
 echo "== 5b fips-seal $(date -u +%T)"   # after every pass that changes libcorecrypto's __text (6 skips it), before the PRE reference
 $PY -I $TOOLS/a64e/fips-seal.py reseal $M --ref "$SRC/dyld_shared_cache_arm64e" --log "$OUT/seal.log" | tail -4
 $PY -I $TOOLS/a64e/fips-seal.py check $M --ref "$SRC/dyld_shared_cache_arm64e" | tail -4

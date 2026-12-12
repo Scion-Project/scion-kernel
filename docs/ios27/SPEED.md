@@ -62,6 +62,7 @@ All of it is on your own root, with tools that read nothing of Apple's except th
 | `trim-s1.list`, `edit-s1.py`, `edit-s1.sh` | was: the 86 launchd jobs the s1w boot did without (Siri, Spotlight, intelligence, Photos analysis, Music, Health, iCloud...); now declarative: the hardware-less jobs, `daemons-bp.keys` and the stop-gaps of `fullroot/lists/daemons-stopgap.list` (FULLROOT.md, "Stop-gaps (tracked)") are in `launchd-disabled.plist`, everything else is put back; `backboardd` taken out of `mtl2-clients` |
 | `cachepatch.py`, `edit-s6.sh` | patches one word of the cache at an address, only if it is the expected one: the Settings freeze patch |
 | `swift-timebase.py` | makes libswift_Concurrency's deadline conversion use the S9's 26 MHz timebase (TIMEBASE.md); cache-pipeline step 5c runs it |
+| `audio-timebase.py` | makes the audio stack's host clock (CoreAudio's host-time converters, AVAudioTime, the 24e6 / 1/24e6 constants of the audio images) use the S9's 26 MHz timebase (TIMEBASE.md, "The audio host clock"); cache-pipeline step 5d runs it |
 
 **The Settings freeze.** Preferences' main thread blocks in `SCNetworkInterfaceCopyAll`, in `__wait_for_IOKit_to_quiesce`, in `SCDynamicStoreNotifyWait`:
 configd's InterfaceNamer never reports IOKit quiet on this kernel. SystemConfiguration's `____wait_for_IOKit_to_quiesce_block_invoke` starts with
