@@ -5,6 +5,10 @@
 #   tools/ios27/metal2/build-starbite-metal.sh
 # First: tools/ios27/metal2/build-m2v-bridge.sh, and PanVK (build/mesa-ios/build-vk26). Starbite's own script, kept as it was
 # (paths aside); for iOS 27 use tools/ios27/metal/mk-bundle27.sh, which takes its PanVK from tools/ios27/metal/mk-panvk27.sh.
+# Since 11 December the frontend and HotMetal2.mm here hold Scion's changes (once tools/ios27/metal/patches), which include files
+# mk-bundle27.sh generates (TurnShaders.inc, NativeMetalDispatch.h): this script cannot build them any more and says so.
+echo "build-starbite-metal.sh: the frontend here needs mk-bundle27.sh's generated files; use tools/ios27/metal/mk-bundle27.sh" >&2
+exit 1
 set -e
 cd "$(dirname "$0")/../../.."
 ROOT=$PWD

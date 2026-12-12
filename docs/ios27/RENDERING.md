@@ -47,7 +47,7 @@ in the boot where the Settings card was drawn (18:14:34, the switcher opened at 
 of 10 and 12 November (two phones) show the same refusal right after a full-size 828 x 1792 BGR10_XR surface target was made,
 up to eight times a boot.
 
-**Why it is refused (certain).** `SWEET_MTL2_DEXR=1` ([METAL.md](METAL.md), `patches/frontend-dexr.diff`) holds the
+**Why it is refused (certain).** `SWEET_MTL2_DEXR=1` ([METAL.md](METAL.md), `frontend-dexr` (a frontend change, in `tools/ios27/metal2` since 11 Dec)) holds the
 extended-range formats (552 to 555) of textures that live in device memory as RGBA16Float, so that the blur can sample
 them, and it rewrites **every** render pipeline's color attachments of those formats to RGBA16Float to match. A texture
 over an IOSurface or a buffer cannot be held so (its bytes are the surface's) and keeps format 554. A pipeline made for a
@@ -61,8 +61,8 @@ whether or not its cards are drawn, and right after the refusal the same surface
 cards. Its command buffer is dropped, so the background has nothing in it: black. Not seen directly; experiment E2 decides.
 (On 17 November the stop-gap wallpaper of `sbwall.m` is on the home screen window, so a drawn background would show it.)
 
-**Changed.** `tools/ios27/metal/patches/frontend-dexr-surfaces.diff` (applied by `mk-bundle27.sh` after the four
-before it): a render encoder notes which of its pass's color textures kept an extended-range format; when a pipeline whose
+**Changed.** `frontend-dexr-surfaces` (a frontend change, in `tools/ios27/metal2` since 11 Dec; until then applied by
+`mk-bundle27.sh` after the four before it): a render encoder notes which of its pass's color textures kept an extended-range format; when a pipeline whose
 colors `SWEET_MTL2_DEXR` rewrote is set in such a pass, the plug-in uses the same pipeline made again from its descriptor with
 those colors as the descriptor asked (made at the first such draw, kept on the pipeline, one compile, which the pipeline
 cache keeps). Device-memory targets keep the RGBA16Float pipelines, so the blur stays as it is. Without

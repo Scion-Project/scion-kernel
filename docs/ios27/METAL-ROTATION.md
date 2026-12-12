@@ -22,7 +22,7 @@ its destination CoreAnimation drew nothing.
 ## What the plug-in does now
 
 No Vulkan image can lie over the surface that way, so a texture asked for with a rotation is two textures
-(`tools/ios27/metal/patches/frontend-turned.diff`, "turned textures"):
+(`frontend-turned` (a frontend change, in `tools/ios27/metal2` since 11 Dec), "turned textures"):
 
 - the one the caller gets has the asked shape and lives in device memory. Everything drawn into it, sampled from it or
   copied with it is as the caller means it; its `iosurface` and `rotation` answer what was asked;

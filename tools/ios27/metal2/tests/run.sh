@@ -1,9 +1,10 @@
 #!/bin/sh
 # tools/ios27/metal2/tests/run.sh: the host checks of the Metal frontend's compile rules (CompileQueue.h).
 #   1. compile-queue-test.cpp (plain C++17 + threads; macOS or Linux), also under ThreadSanitizer when the compiler has it
-#   2. the frontend patch routes every pipeline creation through gCompiler and has no timeout refusal left in it
+#   2. the frontend (NativeBridgeMetalFrontend.mm) routes every pipeline creation through gCompiler and has no timeout refusal
+#      left in it
 set -e
-D=$(cd "$(dirname "$0")" && pwd); M=$(cd "$D/.." && pwd); P=$(cd "$M/../metal/patches" && pwd)
+D=$(cd "$(dirname "$0")" && pwd); M=$(cd "$D/.." && pwd)
 T=${TMPDIR:-/tmp}/sb-compile-queue-test.$$
 CXX=${CXX:-c++}
 trap 'rm -f "$T" "$T.tsan" "$T.out"' EXIT
@@ -27,22 +28,24 @@ if $CXX -std=c++17 -O1 -g -fsanitize=thread -pthread -o "$T.tsan" "$D/compile-qu
 else
 	echo "-- (no ThreadSanitizer in $CXX: skipped)"
 fi
-F=${FRONTEND_DIFF:-$P/frontend-async-compile.diff}   # FRONTEND_DIFF=<file>: check another version of the patch
+F=${FRONTEND:-$M/NativeBridgeMetalFrontend.mm}   # FRONTEND=<file>: check another version of the frontend
+N=$(basename "$F")
 fail=0
 # the frontend's synchronous creation paths: no wait with a time limit and no "ask again" refusal (#396 failure 1)
-if grep -nE '^\+.*(wait_for\(|still running after|ask again|COMPILE_TIMEOUT_MS")' "$F"; then
-	echo "frontend-async-compile.diff: a timed wait or a timeout refusal is back in the frontend (see CompileQueue.h rule 1)"; fail=1
+if grep -nE '(wait_for\(|still running after|ask again|COMPILE_TIMEOUT_MS")' "$F"; then
+	echo "$N: a timed wait or a timeout refusal is back in the frontend (see CompileQueue.h rule 1)"; fail=1
 fi
-# every place that makes a pipeline does it inside gCompiler.sync (synchronous) or gCompiler.async (completion handler)
-n_new=$(grep -cE '^\+.*nmb_(render|compute)_pipeline_new' "$F" || true)
-n_old=$(grep -cE '^-.*nmb_(render|compute)_pipeline_new' "$F" || true)
-n_sync=$(grep -cE '^\+.*gCompiler\.sync\(' "$F" || true)
-if [ "$n_old" -ne 3 ] || [ "$n_new" -ne 3 ] || [ "$n_sync" -ne 3 ]; then
-	echo "frontend-async-compile.diff: expected the 3 pipeline makers moved into 3 gCompiler.sync calls (old $n_old new $n_new sync $n_sync)"; fail=1
+# every place that makes a pipeline does it inside gCompiler.sync (synchronous) or gCompiler.async (completion handler):
+# the 3 makers each within a few lines of the gCompiler.sync( that opens their lambda
+n_new=$(grep -cE 'nmb_(render|compute)_pipeline_new' "$F" || true)
+n_sync=$(grep -cE 'gCompiler\.sync\(' "$F" || true)
+n_inside=$(awk '/gCompiler\.sync\(/ { at = NR } /nmb_(render|compute)_pipeline_new/ && at && NR - at <= 5 { n++ } END { print n + 0 }' "$F")
+if [ "$n_new" -ne 3 ] || [ "$n_sync" -ne 3 ] || [ "$n_inside" -ne 3 ]; then
+	echo "$N: expected the 3 pipeline makers inside 3 gCompiler.sync calls (makers $n_new sync $n_sync inside $n_inside)"; fail=1
 fi
-n_handlers=$(grep -cE '^\+.*gCompiler\.async\(' "$F" || true)
+n_handlers=$(grep -cE 'gCompiler\.async\(' "$F" || true)
 if [ "$n_handlers" -ne 6 ]; then
-	echo "frontend-async-compile.diff: expected the 6 completion-handler methods on gCompiler.async (found $n_handlers)"; fail=1
+	echo "$N: expected the 6 completion-handler methods on gCompiler.async (found $n_handlers)"; fail=1
 fi
-[ $fail = 0 ] && echo "frontend-async-compile.diff: rules hold (3 sync makers, 6 async handlers, no timed wait)"
+[ $fail = 0 ] && echo "$N: rules hold (3 sync makers, 6 async handlers, no timed wait)"
 exit $fail

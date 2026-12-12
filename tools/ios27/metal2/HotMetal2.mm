@@ -18,7 +18,9 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <string.h>
+#include <fts.h>
 #include "NativeBridgeMetalFrontend.h"
 #include "bridge/NativeMetalObjects.h"
 
@@ -211,11 +213,24 @@ static bool listed(void)
 		setenv("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 1);
 		/* Bifrost v6 has most of Vulkan 1.2 as extensions but reports 1.0; metal2vulkan's floor is 1.2 */
 		setenv("MESA_VK_VERSION_OVERRIDE", "1.2", 0);
+		/*
+		 * One shader cache for every process of a user (not one per program): the translated shaders and PanVK's pipeline data are
+		 * named by their content, so Preferences, SpringBoard and backboardd find what the first of them compiled, and the cache
+		 * a root step ships warm (fullroot/steps.d/81-m2v-cache.sh) is the one they all read. The runtime's files are owner-only,
+		 * so the directory is the user's: /var/local/m2v-cache/u<uid>. STARBITE_M2V_CACHE (mtl2-env) names another directory.
+		 */
 		char cache[256];
-		mkdir("/var/local/m2v-cache", 0777);
-		chmod("/var/local/m2v-cache", 0777);
-		snprintf(cache, sizeof(cache), "/var/local/m2v-cache/%s", getprogname());
-		mkdir(cache, 0777);
+		{
+			const char *named = getenv("STARBITE_M2V_CACHE");
+			if (named && named[0] == '/') {
+				strlcpy(cache, named, sizeof(cache));
+			} else {
+				mkdir("/var/local/m2v-cache", 0777);
+				chmod("/var/local/m2v-cache", 0777);
+				snprintf(cache, sizeof(cache), "/var/local/m2v-cache/u%u", (unsigned)geteuid());
+			}
+			mkdir(cache, 0700);
+		}
 		if (access(cache, W_OK) != 0) {
 			/* a sandboxed process: its own caches directory */
 			char dir[256];
@@ -273,6 +288,9 @@ static bool listed(void)
 		uint64_t registryID = 0;
 		IORegistryEntryGetRegistryEntryID(port, &registryID);
 		double t0 = CFAbsoluteTimeGetCurrent();
+		/* iOS 27 diag: where device creation stops (boot C: backboardd logged nothing after its env lines) */
+		sm2_log("opening device: driver %s, cache %s, registry id %#llx, thread %s", turnip.UTF8String, cache,
+			(unsigned long long)registryID, pthread_main_np() ? "main" : "other");
 		@try {
 			device = native_bridge_metal_open(turnip.UTF8String, cache, registryID, missing);
 		} @catch (NSException *e) {
@@ -296,6 +314,63 @@ static bool listed(void)
 		if (vk)
 			dladdr(vk, &tu);
 		sm2_log("images: StarbiteMetal %p, libvulkan_panfrost %p", self.dli_fbase, tu.dli_fbase);
+		/*
+		 * One line per process with what the shader cache did (off by default until a phone has run it). SWEET_MTL2_CACHE_LINE_S
+		 * (mtl2-env, e.g. 120) seconds after the device opened (unset or 0: none): the artifact layer (translated functions and pipelines: hit,
+		 * miss = not there, rejected = there but failing verification, i.e. corrupt, torn or of another version, then removed;
+		 * io = read failures; evicted by this process), the driver layer (PanVK's pipeline data: hit, miss, saved, truncated,
+		 * mismatched), the pipelines made and their time (with SWEET_MTL2_LOG_PIPELINES=1 only, else "-"), and in backboardd the
+		 * cache directory's size and how many build directories it holds (more than one or two: entries of other bundles,
+		 * waiting for the runtime's 30-day sweep).
+		 */
+		if (device) {
+			const char *ls = getenv("SWEET_MTL2_CACHE_LINE_S");
+			int after = ls ? atoi(ls) : 0;
+			if (after > 0) {
+				char *dir = strdup(cache);
+				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)after * NSEC_PER_SEC),
+					       dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+					struct NmbShaderCacheStats c;
+					uint64_t w[10];
+					if (!native_bridge_metal_shader_cache_stats(&c)) {
+						sm2_log("cache at %d s: no statistics", after);
+						free(dir);
+						return;
+					}
+					char made[96] = "made -";
+					if (native_bridge_metal_work_stats(w) && w[0])
+						snprintf(made, sizeof(made), "made %llu in %llu ms (longest %llu ms, %llu failed)",
+							 (unsigned long long)w[0], (unsigned long long)(w[1] / 1000),
+							 (unsigned long long)(w[2] / 1000), (unsigned long long)w[4]);
+					char disk[96] = "";
+					if (!strcmp(getprogname(), "backboardd")) {
+						unsigned long long bytes = 0, files = 0;
+						unsigned builds = 0;
+						char *const roots[] = { dir, NULL };
+						FTS *f = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+						for (FTSENT *e; f && (e = fts_read(f));) {
+							if (e->fts_info == FTS_F) {
+								bytes += (unsigned long long)e->fts_statp->st_size;
+								files++;
+							} else if (e->fts_info == FTS_D && e->fts_level == 2 && !strcmp(e->fts_parent->fts_name, "v1"))
+								builds++;
+						}
+						if (f)
+							fts_close(f);
+						snprintf(disk, sizeof(disk), "; disk %llu files %llu KiB, v1 dirs %u", files, bytes / 1024, builds);
+					}
+					sm2_log("cache at %d s: artifacts hit %llu miss %llu rejected %llu io %llu wrote %llu (failed %llu) evicted %llu;"
+						" driver hit %llu miss %llu saved %llu truncated %llu mismatched %llu; %s%s", after,
+						(unsigned long long)c.hits, (unsigned long long)c.misses, (unsigned long long)c.rejected,
+						(unsigned long long)c.read_failures, (unsigned long long)c.writes,
+						(unsigned long long)c.write_failures, (unsigned long long)c.evictions,
+						(unsigned long long)c.driver_hits, (unsigned long long)c.driver_misses,
+						(unsigned long long)c.driver_saves, (unsigned long long)c.driver_truncated,
+						(unsigned long long)c.driver_mismatched, made, disk);
+					free(dir);
+				});
+			}
+		}
 		/* backboardd: idle background shader priming (+90 s, QOS_CLASS_BACKGROUND) + optional 10 s telemetry */
 		if (device && !strcmp(getprogname(), "backboardd")) {
 			hot_prime_shaders_start((id<MTLDevice>)device, "/var/local/mtl2-primelist", 90);
