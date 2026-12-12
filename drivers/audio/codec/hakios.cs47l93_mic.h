@@ -9,6 +9,8 @@
  * mixer_paths.xml's dev-main-mic; read for facts, nothing copied):
  *   main   the bottom one: a digital microphone on IN3L, powered from MICBIAS1 through its switch A, its clock's supply
  *          MICBIAS1 (cirrus,dmic-ref's third cell, 1), 3.072 MHz, the high-pass filter on
+ *   headset  a wired headset's, analogue, on IN1L's B pins with MICBIAS2 (2.8 V) through its switch A
+ *          (mixer_paths.xml's dev-headset-mic); told from headphones by hakios.cs47l93_micd.h
  *   top    the second one, at the top edge (mixer_paths.xml's dev-2nd-mic): the same on IN4L and MICBIAS1's switch B.
  *          No phone has logged its registers yet: the test holds its steps against the main one's, register for register
  *
@@ -40,6 +42,7 @@ enum cs47l93_mic {
 	CS47L93_MIC_NONE = 0,
 	CS47L93_MIC_MAIN = 1,           /* the bottom one: DMIC1 on IN3L, MICBIAS1's switch A */
 	CS47L93_MIC_TOP = 2,            /* the second one, at the top edge: DMIC4 on IN4L, MICBIAS1's switch B */
+	CS47L93_MIC_HEADSET = 3,        /* a wired headset's: analogue, on IN1L's B pins, MICBIAS2's switch A */
 	CS47L93_MIC_COUNT
 };
 #define CS47L93_MIC_BIT(m)              (1u << (m))
@@ -48,6 +51,10 @@ enum cs47l93_mic {
 #define CS47L93_MIC_VOL_DEFAULT         0x90u   /* +8 dB */
 #define CS47L93_MIC_VOL_MAX             0x9Au   /* +13 dB: the hard cap */
 #define CS47L93_MIC_TOP_VOL_DEFAULT     0x8Fu   /* +7.5 dB: what the phone's Android configuration gives the top one */
+/* the headset's microphone is analogue: its gain is IN1L's amplifier, 0 to 31 dB in the register as 0x40 + dB */
+#define CS47L93_HEADSET_PGA_DB          12u     /* (Android's paths use 20 and 31) */
+#define CS47L93_HEADSET_PGA_DB_MAX      20u     /* the hard cap */
+#define CS47L93_HEADSET_PGA(db)         ((uint16_t)((0x40u + ((db) > CS47L93_HEADSET_PGA_DB_MAX ? CS47L93_HEADSET_PGA_DB_MAX : (db))) << 1))
 
 /* the codec's registers the microphones use (madera/registers.h); nothing else is ever in a step made here */
 #define CS47L93_MIC_CHARGE_PUMP_1       0x0200  /* CPMIC_ENA 0, CPMIC_BYPASS 1 */
@@ -55,6 +62,8 @@ enum cs47l93_mic {
 #define CS47L93_MIC_BIAS_CTRL_1         0x0218  /* MICBIAS1: ENA 0, BYPASS 1, DISCH 2, RATE 3, LVL [8:5], EXT_CAP 15 */
 #define CS47L93_MIC_BIAS_CTRL_5         0x021C  /* MICBIAS1's switches: A ENA 0 DISCH 1, B 4 5, C 8 9 */
 #define CS47L93_INPUT_ENABLES           0x0300  /* IN1L 1, IN3L 5, IN4L 7 */
+#define CS47L93_IN1L_CONTROL            0x0310  /* HPF 15, IN1L_SRC 14 (1: the B pins), SRC_SE 13, IN1_MODE 10 (0: analogue), PGA_VOL [7:1] */
+#define CS47L93_ADC_DIGITAL_VOLUME_1L   0x0311
 #define CS47L93_IN3L_CONTROL            0x0320  /* HPF 15, IN3_DMIC_SUP [12:11] */
 #define CS47L93_ADC_DIGITAL_VOLUME_3L   0x0321  /* IN_VU 9, MUTE 8, DIG_VOL [7:0] */
 #define CS47L93_DMIC3L_CONTROL          0x0322  /* IN3_OSR [10:8]: 5 is 3.072 MHz */
@@ -125,6 +134,18 @@ cs47l93_mic_desc(unsigned mic)
 			.vol = CS47L93_ADC_DIGITAL_VOLUME_4L,
 			.bias = CS47L93_MIC_BIAS_CTRL_1, .bias_mask = 0x8000 | 0x01E0 | 0x000B, .bias_value = 0x8000 | 3u << 5 | 0x0001,
 			.sw = CS47L93_MIC_BIAS_CTRL_5, .sw_ena = 0x0010, .sw_disch = 0x0020, .source = 0x16,
+		},
+		/*
+		 * analogue and differential on IN1L's B pins (the device tree's cirrus,inmode, Android's "IN1L Mux" B), with
+		 * the high-pass filter; MICBIAS2 at 2.8 V with an external capacitor and a soft start, through its switch A
+		 */
+		[CS47L93_MIC_HEADSET] = {
+			.name = "the headset's microphone (IN1L, B)", .ena = 0x0002,
+			.ctrl = CS47L93_IN1L_CONTROL, .ctrl_mask = 0x8000 | 0x4000 | 0x2000 | 0x0400 | 0x00FE,
+			.ctrl_value = 0x8000 | 0x4000 | CS47L93_HEADSET_PGA(CS47L93_HEADSET_PGA_DB),
+			.vol = CS47L93_ADC_DIGITAL_VOLUME_1L,
+			.bias = 0x0219, .bias_mask = 0x8000 | 0x01E0 | 0x000B, .bias_value = 0x8000 | 13u << 5 | 0x0008 | 0x0001,
+			.sw = 0x021E, .sw_ena = 0x0001, .sw_disch = 0x0002, .source = 0x10,
 		},
 	};
 

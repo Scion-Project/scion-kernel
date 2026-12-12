@@ -49,7 +49,9 @@
  *   cs47l93_hp=1       the headphones (THE HEADPHONES below): Cirrus's register patch at power-up, then, once the six
  *                      steps are done, the jack watched and the headphone output (OUT2) switched on while something is
  *                      plugged in, with iOS's sound taken from the speakers to it (ABOX, abox=8). 0 or none: the
- *                      output is never switched on (as before)
+ *                      output is never switched on (as before). 3 (bit 1 too, off until a phone has passed its test):
+ *                      a plug is also told apart, headphones or a headset, whose microphone iOS can then record from
+ *                      (hakios.cs47l93_micd.h)
  *   cs47l93_hp_vol=V   OUT2's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x74 (0x68: -12 dB); a larger value
  *                      is refused (-6 dB is the hard cap, hakios.cs47l93_jack.h); iOS's own volume scales the samples
  *
@@ -113,6 +115,8 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cs47l93_jack.h"
 #include "hakios.cs47l93_mic.h"
+#include "hakios.cs47l93_micd.h"
+#include "hakios.mic_select.h"
 
 #define STARLTE_SOC_BASE        EXYNOS_SOC_BASE_PA
 #define STEPS                   6
@@ -816,6 +820,56 @@ hp_power(bool on)
 	return true;
 }
 
+/*
+ * cs47l93_hp's bit 1: what the plug is (hakios.cs47l93_micd.h). Measured once when it goes in, before the headphone
+ * output comes on; MICBIAS2 is on for the measurement only (a capture from a headset switches it on again). The
+ * audio node is told (hakios_audio_input_headset()), and iOS's plug-in shows a wired microphone from it.
+ */
+#define HP_OPT_MICD             2u
+
+static bool micd_measured;              /* this plug has been measured (once, when it went in) */
+static bool micd_headset;               /* a headset is in: the clamp's override is off for its microphone */
+static uint16_t micd_ovd_was;           /* MICD_CLAMP_CONTROL before the measurement */
+
+static void
+micd_measure(void)
+{
+	struct cs47l93_op ops[CS47L93_MICD_OPS_MAX];
+	uint16_t status = 0, adc = 0;
+	unsigned waited = 0;
+	bool good;
+
+	micd_measured = true;
+	(void)reg_read(CS47L93_MICD_CLAMP_CONTROL, &micd_ovd_was);
+	good = run_ops("the plug", ops, cs47l93_micd_begin_ops(ops, CS47L93_MICD_OPS_MAX), true);
+	while (good && waited < CS47L93_MICD_TIMEOUT_MS && !cs47l93_micd_done(status)) {
+		delay_for_interval(CS47L93_MICD_POLL_MS, NSEC_PER_MSEC);
+		waited += CS47L93_MICD_POLL_MS;
+		good = reg_read(CS47L93_MIC_DETECT_1_CONTROL_3, &status) == 0;
+	}
+	good = run_ops("the plug", ops, cs47l93_micd_read_ops(ops, CS47L93_MICD_OPS_MAX), false) && good;
+	good = reg_read(CS47L93_MIC_DETECT_1_CONTROL_4, &adc) == 0 && good && cs47l93_micd_done(status);
+	micd_headset = good && cs47l93_micd_is_headset(adc);
+	(void)run_ops("the plug", ops, cs47l93_micd_end_ops(micd_headset, micd_ovd_was, ops, CS47L93_MICD_OPS_MAX), false);
+	say("cs47l93: the plug: MIC_DETECT_1_CONTROL_3 %04x after %u ms, the ADC's value %u (%04x): %s\n", status, waited,
+	    adc & CS47L93_MICD_ADCVAL, adc, !good ? "the measurement did NOT finish: taken for headphones" :
+	    micd_headset ? "a headset, with a microphone" : "headphones, no microphone");
+	hakios_audio_input_headset(micd_headset);
+}
+
+static void
+micd_gone(void)
+{
+	struct cs47l93_op ops[CS47L93_MICD_OPS_MAX];
+
+	hakios_audio_input_headset(false);      /* (a capture from it goes back to the main microphone: the capture's thread) */
+	if (micd_headset) {
+		(void)run_ops("the plug", ops, cs47l93_micd_gone_ops(micd_ovd_was, ops, CS47L93_MICD_OPS_MAX), false);
+		micd_headset = false;
+	}
+	micd_measured = false;
+}
+
 /* the jack's new state: ABOX before OUT2 going in, OUT2 before ABOX going out */
 static bool
 hp_jack(bool in)
@@ -823,6 +877,13 @@ hp_jack(bool in)
 	bool routed = false;
 
 	say("cs47l93: the jack: %s\n", in ? "something plugged in" : "pulled out");
+	if (hp_enabled & HP_OPT_MICD) {
+		if (in && !micd_measured) {
+			micd_measure();
+		} else if (!in) {
+			micd_gone();
+		}
+	}
 	if (in) {
 		routed = hakios_abox_headphones(true);
 		if (!routed) {
@@ -970,8 +1031,8 @@ cap_begin(void)
 
 	cap_have = CS47L93_MIC_BIT(CS47L93_MIC_MAIN);
 	cap_slot[0] = cap_slot[1] = CS47L93_MIC_MAIN;
-	if ((mic_opts & ~1u) == 0) {
-		return;
+	if ((mic_opts & ~1u) == 0 && !(hp_enabled & 2u)) {
+		return;         /* (cs47l93_hp's bit 1: a headset's microphone is switched by the capture's thread too) */
 	}
 	say("cs47l93: the microphones: abox_mic=%u:%s\n", mic_opts,
 	    (mic_opts & MIC_OPT_IDLE_OFF) ? " off until something records" : "");
@@ -1208,6 +1269,9 @@ cs47l93_init(void)
 	}
 	if (hp_enabled) {
 		hakios_audio_set_route(false, false);   /* a jack is known here: the plug-in's codec gets one (its state follows) */
+	}
+	if (hp_enabled & HP_OPT_MICD) {
+		hakios_audio_input_headset(false);      /* ... and its input a wired microphone's port, empty for now */
 	}
 	busy = 1;
 	if (kernel_thread_start(codec_thread, (void *)1, &thread) == KERN_SUCCESS) {
