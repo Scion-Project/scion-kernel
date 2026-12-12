@@ -32,12 +32,15 @@
  * What there is (HAKIOS_MIC_GET_HAVE). `mics': the microphones a capture may take now, a mask of HAKIOS_MIC_BIT(); a
  * headset's comes and goes, and `generation' counts the changes. `channels': 1 or 2, fixed from boot: the most a
  * selection may have. `select': the selection in force; a read of /dev/hakios-mic gives its channels, interleaved.
+ * `comes': the microphones that may come and go (a mask; a headset's where its plug is told apart, else 0): what is
+ * worth watching.
  */
 struct hakios_mic_have {
 	uint32_t mics;
 	uint32_t channels;
 	uint32_t select;
 	uint32_t generation;
+	uint32_t comes;
 };
 
 /* a selection (HAKIOS_MIC_SET_SELECT): bits 0-7 the first channel's microphone, bits 8-15 the second's (0: there is none) */

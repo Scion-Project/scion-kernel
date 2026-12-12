@@ -455,6 +455,7 @@ hakios_audio_input_have(uint32_t mics, uint32_t channels)
 	}
 	have.select = hakios_mic_select_ok(in_have.select, &have) ? in_have.select : hakios_mic_select_default();
 	have.generation = in_have.generation + (have.mics != in_have.mics);
+	have.comes = in_have.comes;
 	in_have = have;
 }
 
