@@ -162,6 +162,8 @@ jobs:
         run: sh tools/audio-sink-test.sh
       - name: "The Galaxy S9's headphone and earpiece routes: the CS47L93's jack (logged register values, debounce, the -6 dB cap) and HakiosAudio.driver's (the jack on the codec's output only, the receiver's mute on element 3 only, its mix to the top amplifier alone, whose samples the kernel gets) (sanitizers)"
         run: sh tools/audio-route-test.sh
+      - name: "The Galaxy S9's microphones: the CS47L93's steps (the main microphone's power-up as a phone logged it, an enabled input never without its supply, no MICBIAS left on when nothing records, the +13 dB cap) and the capture's level numbers (a tone, a silent room's noise, a sample shifted down 8 bits), each fault put in on purpose caught (sanitizers)"
+        run: sh tools/mic-test.sh
       - name: The Galaxy S9's Bluetooth H4 framing, HCI events, .hcd reading and UART divisor hold together (sanitizers)
         run: sh tools/bcm-hci-test.sh
       - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
