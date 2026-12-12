@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1027 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1028 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -2074,7 +2074,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (324)
+# User space (325)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2841,6 +2841,9 @@ CONFIG_MODEM_AGAIN=y
 
 # (a test, with sweetchg=2; off by default) for the first MIN minutes (30 at most) the input held at
 # CONFIG_SWEETCHG_DRAIN is not set
+
+# trap-and-emulate EL0 reads of the ARM generic-timer registers on the Galaxy S9, where the firmware leaves CNTFRQ_EL0 ...
+# CONFIG_SWEETCNTFRQ is not set
 
 # read by starlte_drain.c (kernel)
 # CONFIG_SWEETDRAIN is not set
