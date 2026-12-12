@@ -918,4 +918,5 @@ WIFI_VENDOR_PART	arg	wifi_vendor_part	Wi-Fi	k	hakios.brcmfmac.c	the partition th
 WIFI_WAIT	arg	wifi_wait	Wi-Fi	k	hakios.wifi.c	how long step 11 watches for the DSP to say that it is up (default 10)
 WIFI_WATCH	arg	wifi_watch	Wi-Fi	k	hakios.wifi.c	
 WIFI_WIDE	arg	wifi_wide	Wi-Fi	k	lx_80211.c	
+WLINNER	arg	wlinner	CPU, memory and boot	k	(patch)	
 XPCPROXY_IDVERSION	arg	xpcproxy_idversion	User space	k	hakios.exec.c	
