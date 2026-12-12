@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1000 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1011 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (121)
+# CPU, memory and boot (127)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -268,6 +268,15 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_FB_PLANES is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_OFF_AFTER_S is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_OFF_BIG_MIN is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_OFF_MS is not set
 
 # read by the patch to Apple's files, sweet_m3off.c (kernel)
 # CONFIG_M3OFF is not set
@@ -429,6 +438,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_STARGPU_SELFTEST is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_STARTOUCH_OFF_MS is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SWEET_EXTKIT_UNSIGNED_CACHE is not set
 
 # read by the patch to Apple's files (kernel)
@@ -516,7 +528,13 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_SWEETNULL is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_SWEETPANIC is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SWEETQUIET is not set
+
+# N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's ...
+# CONFIG_SWEETREBOOT is not set
 
 # read by the patch to Apple's files, sweet_sample.c (kernel)
 # CONFIG_SWEETSAMPLE is not set
@@ -1852,7 +1870,7 @@ CONFIG_MODEM_AGAIN=y
 # the torch current code iOS's full level maps to (1-9, default 3: the S9's 60 mA)
 # CONFIG_TORCH_CODE_MAX is not set
 
-# read by hakios.s2mpb02_torch.c, hakios.torch.c (kernel)
+# read by hakios.s2mpb02_torch.c, hakios.torch.c, starlte_torch.c (kernel)
 # CONFIG_TORCH_MAX_S is not set
 
 # read by hakios.s2mpb02_torch.c, hakios.torch.c (kernel)
@@ -2023,7 +2041,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (318)
+# User space (323)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2455,6 +2473,18 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.dev_strict.h (kernel)
 # CONFIG_HAKIOS_DEV_STRICT is not set
 
+# the motor (off without it: nothing made, mapped or written)
+# CONFIG_HAPTICS is not set
+
+# read by starlte_haptic.c (kernel)
+# CONFIG_HAPTICS_BOOST_HOLD is not set
+
+# the strength cap, 1-10000 (10000 = 70 % duty, Samsung's maximum; default 6000)
+# CONFIG_HAPTICS_MAX is not set
+
+# a run's cut, 20-1000 ms (default 500)
+# CONFIG_HAPTICS_MS is not set
+
 # read by herolte_battery.c (kernel)
 # CONFIG_HEROFG is not set
 
@@ -2776,6 +2806,9 @@ CONFIG_MODEM_AGAIN=y
 # (a test, with sweetchg=2; off by default) for the first MIN minutes (30 at most) the input held at
 # CONFIG_SWEETCHG_DRAIN is not set
 
+# read by starlte_drain.c (kernel)
+# CONFIG_SWEETDRAIN is not set
+
 # read by herolte_log.c, herolte_ufs.c (kernel)
 # CONFIG_SWEETDUMPFILE is not set
 
@@ -2836,9 +2869,6 @@ CONFIG_MODEM_AGAIN=y
 # read by sweet_prof.c (kernel)
 # CONFIG_SWEETPROF_US is not set
 
-# N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's ...
-# CONFIG_SWEETREBOOT is not set
-
 # read by sweet_a64e.c (kernel)
 # CONFIG_SWEETSPEED is not set
 
@@ -2892,6 +2922,9 @@ CONFIG_MODEM_AGAIN=y
 
 # one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
 # CONFIG_TEE_PROBE is not set
+
+# read by starlte_torch.c (kernel)
+# CONFIG_TORCH_MA is not set
 
 # the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 # CONFIG_TOUCH_FAULT is not set
