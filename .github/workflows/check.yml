@@ -68,6 +68,8 @@ jobs:
         run: python3 tools/ios27/speed/timebase-test.py
       - name: "The launchd job set has one rule (fullroot/launchd_jobset.py): the build step and speed/edit-s1.py take the same jobs out, twice changes nothing, a job a feature step put back stays"
         run: python3 tools/ios27/fullroot/launchd-jobset-test.py
+      - name: "The CNTFRQ_EL0 patcher (cntfrq-fix.py) on synthetic caches: both numerator kinds scaled bit-for-bit for 26 MHz, patched left alone, a wrong register / half span / unrecognised reader refused, dry run writes nothing"
+        run: python3 tools/ios27/speed/cntfrq-test.py
       - name: sbca's QuartzCore tables per iOS build (tables, headers, checker)
         run: python3 tools/ios27/ca-gpu/sbca_table_test.py
       - name: sbca's shader warm-up switch (sbwarm=1 background queue, sbwarm=2 skip; sanitizers)
