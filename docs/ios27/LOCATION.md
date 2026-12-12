@@ -29,7 +29,7 @@ So this is Apple's handling of a dead baseband, repeated for ever. Nothing the k
 choice is made from the identity. The cost is one process launch a minute (each one also un-nests a 32 MB range of the
 shared region, by the kernel's log) and a gpsd that is always there, waiting.
 
-**The switch (default off): `SCION_GPSD_OFF=1`** in the root build (`steps.d/edit-prefs.py`, step `40-prefs.sh`) sets
+**The switch (on by default since 12 Dec 2026; `SCION_GPSD_OFF=0` turns it off): `SCION_GPSD_OFF=1`** in the root build (`steps.d/edit-prefs.py`, step `40-prefs.sh`) sets
 `ForceDisableGpsd` in the `com.apple.coregps` preference domain, which gpsd reads at launch beside its own domain. With
 it set, gpsd logs that it is disabled and returns from `main` with 0, which `SuccessfulExit = false` does not relaunch.
 It is Apple's own switch; the job, the binary and the service name stay in place.
@@ -59,6 +59,16 @@ On a running phone, as root, without a new root:
 5. Safety stop: `locationd` restarting more than twice, or SpringBoard restarting. Remove the files, reboot.
 
 Only after a pass does `SCION_GPSD_OFF=1` become the build's default.
+
+**Result (phone 1, 12 Dec 2026, boot XPU, root-d4, the files written by hand as in step 2): PASS, now the default.**
+- Baseline: `exec gpsd` 10, 9 and 8 times in the three 10-minute windows before (each run waiting its minute, exit -1).
+- With the files (written 17:26:21Z, `killall cfprefsd`): gpsd started at 17:26:49, 17:35:51 and 17:44:32, then not again to
+  17:56. That is 3 launches in 30 minutes, about 9 minutes apart. launchd's `last exit code = 0` (it was -1), and gpsd is not
+  resident between launches.
+- locationd kept one pid (231) for the whole run; no new crash report; SpringBoard did not restart. Fail (b) did not happen:
+  locationd does not keep asking.
+- Not measured: how soon after launch each exit came (no `sweettracename=gpsd` on that line).
+- The next boot, with the files still there, still had locationd's boot crash twice (below): gpsd is not its trigger.
 
 ## locationd: the crash at boot
 
