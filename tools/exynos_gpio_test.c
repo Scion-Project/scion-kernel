@@ -83,7 +83,7 @@ lock_of(struct sim_bank *bank)
 }
 
 static void
-sim_lock(struct sim_bank *bank)
+__attribute__((unused)) sim_lock(struct sim_bank *bank)
 {
 	/* counted as waiting only when the lock is someone else's now: scenario 2's stopped writer goes on when it sees one */
 	if (pthread_mutex_trylock(lock_of(bank)) != 0) {
@@ -94,7 +94,7 @@ sim_lock(struct sim_bank *bank)
 }
 
 static void
-sim_unlock(struct sim_bank *bank)
+__attribute__((unused)) sim_unlock(struct sim_bank *bank)
 {
 	pthread_mutex_unlock(lock_of(bank));
 }
