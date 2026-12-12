@@ -3,7 +3,7 @@
 # old markers removed, the shader cache installed only when made from the root's QuartzCore library, and every way it is off.
 set -uo pipefail
 H=$(cd "$(dirname "$0")" && pwd); S=$H/steps.d/82-mtl2-native.sh
-T=$(mktemp -d); trap 'rm -rf "$T" "$H/steps.d/.wtwin1.sh" "$H/steps.d/.wtwin2.sh"' EXIT
+T=$(mktemp -d); trap 'rm -rf "$T" "$H/steps.d/.wtwin1.sh" "$H/steps.d/.wtwin2.sh" "$H/steps.d/.wtwin3.sh"' EXIT
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -84,6 +84,31 @@ check "WEBKIT twin: without the client line it gets no device" '! cmp -s "$S" "$
 grep -v 'PROCS="$PROCS $WK"' "$S" > "$H/steps.d/.wtwin2.sh"
 root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"; WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$H/steps.d/.wtwin2.sh" "$T/r" >/dev/null 2>&1
 check "WEBKIT twin: without the native line it stays on metal2vulkan" '! cmp -s "$S" "$H/steps.d/.wtwin2.sh" && [[ "$(cat "$L/mtl2-native")" == backboardd ]]'
+
+# WEBKIT_GPU_NATIVE=1: its own launch proof in mtl2-native-proven (1 command buffer, 15 s); backboardd named nowhere in it
+PV=$L/mtl2-native-proven
+root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
+out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
+check "proven: WEBKIT_GPU_NATIVE unset: no mtl2-native-proven (600 and 15 for every process)" '[[ ! -e $PV ]] && echo "$out" | grep -q "proven: 600 cbs/15 s for all"'
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "proven: WEBKIT_GPU_NATIVE=1 writes '$W 1 15', mode 0644, said" '[[ "$(cat "$PV")" == "$W 1 15" && $(mode "$PV") == 644 ]] && echo "$out" | grep -q "proven: $W 1 15;"'
+check "proven: no line names backboardd" '! grep -qE "^(backboardd|\*)[[:space:]]" "$PV"'
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "proven: idempotent" '[[ "$(cat "$PV")" == "$W 1 15" ]]'
+printf '# mine\nPosterBoard 5 20\n%s 9 9\n' "$W" > "$PV"
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 WEBKIT_GPU_PROVEN="2 30" bash "$S" "$T/r" 2>&1)
+check "proven: its line first, an older one of its replaced, other lines kept, WEBKIT_GPU_PROVEN used" '[[ "$(cat "$PV")" == "$W 2 30
+# mine
+PosterBoard 5 20" ]]'
+out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
+check "proven: WEBKIT_GPU_NATIVE off again: its line removed, the others kept" '[[ "$(cat "$PV")" == "# mine
+PosterBoard 5 20" ]]'
+printf '%s 1 15\n' "$W" > "$PV"; out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
+check "proven: off again with nothing else in it: the file removed" '[[ ! -e $PV ]]'
+# twin: the step without the proven line leaves WebKit.GPU on 600 and 15, so a closed Safari sends it back to metal2vulkan
+sed 's/^if \[\[ \$WEBKIT == 1 \]\]; then want=.*/if false; then :/' "$S" > "$H/steps.d/.wtwin3.sh"
+root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"; WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$H/steps.d/.wtwin3.sh" "$T/r" >/dev/null 2>&1
+check "proven twin: without its line, no proof of its own" '! cmp -s "$S" "$H/steps.d/.wtwin3.sh" && [[ ! -e $PV && "$(cat "$L/mtl2-native")" == "backboardd $W" ]]'
 
 # 80-metal-ca.sh installs the dylib with the bundle, or removes an older one
 F=$T/f/StarbiteMetal.bundle; mkdir -p "$F/_CodeSignature"
