@@ -1098,7 +1098,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	CVPixelBufferLockBaseAddress(draw, 0);
 
 	uint32_t drawn = draw == pb ? pf : PF_420F;
-	struct render_job job = { isp, f, raw, draw, drawn, width, height, 8, strcmp(out->name, "StillImage") == 0 && drawn != PF_BGRA, 0, 0 };
+	struct render_job job = { isp, f, raw, draw, drawn, width, height, 8, strcmp(out->name, "StillImage") == 0 && drawn != PF_BGRA };
 	uint64_t began = mach_absolute_time();
 
 	dispatch_apply_f(job.pieces, dispatch_get_global_queue(qos, 0), &job, render_piece);
