@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
 """edit-s1.py VOL [LIST] [--lists DIR] [--keep LABEL,...] [--dry-run] : put an existing S9 root image's launchd job set in the state the
 full-root build makes (DECLARATIVE + idempotent: running it again with a shorter list puts the jobs it no longer names back on).
 
-The disabled set is: tools/ios27/fullroot/lists/daemons-hw.list (substring of job key or Label, hardware the S9 does not have),
-daemons-bp.keys (job keys), daemons-stopgap.list (exact Labels: the measured stop-gaps, each with its tracking note) and LIST
+The disabled set is the full-root build's default one (tools/ios27/fullroot/launchd_jobset.py, the rule's one home, shared with
+steps.d/edit-launchd.py): tools/ios27/fullroot/lists/daemons-hw.list (substring of job key or Label, hardware the S9 does not have),
+daemons-bp.keys (job keys), daemons-stopgap.list (exact Labels: the measured stop-gaps, each with its tracking note), plus LIST
 (default trim-s1.list next to this file; exact Labels), minus --keep. Every other job that VOL/System/Library/xpc/launchd-disabled.plist
 holds goes back into launchd.plist (appended in the order launchd-disabled.plist has them, _PanicOnCrash dropped as the full-root step does);
 jobs the set names are moved out of launchd.plist. Two cases are left exactly as they are:
@@ -19,6 +21,9 @@ Until 11 Dec 2026 this script only moved jobs out, so an image trimmed with an o
 import os, plistlib, sys
 
 H = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(H, '..', 'fullroot'))
+import launchd_jobset as js
+
 args = [a for a in sys.argv[1:]]
 def opt(name, default=None):
     if name in args:
@@ -32,21 +37,8 @@ if len(args) not in (1, 2):
     sys.exit(__doc__)
 vol = args[0]; lst = args[1] if len(args) == 2 else os.path.join(H, 'trim-s1.list')
 
-def rd(p):
-    return [l.split('#')[0].strip() for l in open(p) if l.split('#')[0].strip()]
-hw = rd(os.path.join(LISTS, 'daemons-hw.list'))
-keys = set(rd(os.path.join(LISTS, 'daemons-bp.keys')))
-labels = set(rd(os.path.join(LISTS, 'daemons-stopgap.list'))) | set(rd(lst))
-
-def label(k, j):
-    return (j.get('Label') if isinstance(j, dict) else None) or k
-def wanted_off(k, j):
-    lab = label(k, j)
-    if lab in KEEP or k in KEEP:
-        return False
-    return any(h in k or h in lab for h in hw) or k in keys or lab in labels
-def by_step(j):
-    return isinstance(j, dict) and (j.get('ProgramArguments') or [None])[0] == '/usr/libexec/hakios-inject'
+want = js.JobSet.from_lists(LISTS, 'bp', more_labels=js.read_list(lst), keep=KEEP)
+label = js.label
 
 x = os.path.join(vol, 'System/Library/xpc')
 lp = os.path.join(x, 'launchd.plist'); dp = os.path.join(x, 'launchd-disabled.plist')
@@ -57,17 +49,9 @@ fmt_d = plistlib.FMT_BINARY if draw is None or draw[:6] == b'bplist' else plistl
 d = plistlib.loads(lraw); dis = plistlib.loads(draw) if draw else {}
 jobs = d['LaunchDaemons']
 
-moved_out = [k for k, j in jobs.items() if wanted_off(k, j) and k not in dis and not by_step(j)]
-restore = [k for k, j in dis.items() if not wanted_off(k, j) and k not in jobs]
-for k in moved_out:
-    dis[k] = jobs.pop(k)
-for k in restore:
-    j = dis.pop(k)
-    if isinstance(j, dict):
-        j.pop('_PanicOnCrash', None)
-    jobs[k] = j
+moved_out, restore = js.settle(jobs, dis, want)
 off_labels = {label(k, j) for k, j in dis.items()}
-missing = sorted(labels - off_labels - KEEP)
+missing = sorted(want.labels - off_labels - KEEP)
 print(f'edit-s1: {len(moved_out)} jobs moved out, {len(restore)} put back; now {len(jobs)} in launchd.plist, {len(dis)} in launchd-disabled.plist')
 if moved_out: print('  moved out:', ' '.join(sorted(label(k, dis[k]) for k in moved_out)))
 if restore: print('  put back:', ' '.join(sorted(label(k, jobs[k]) for k in restore)))
@@ -75,12 +59,10 @@ if missing: print('  named but not on this root:', ' '.join(missing))
 ovp = os.path.join(vol, 'private/var/db/com.apple.xpc.launchd/disabled.plist')
 oraw = open(ovp, 'rb').read() if os.path.exists(ovp) else None
 ov = plistlib.loads(oraw) if oraw else {}
-want = {}
-for l in rd(os.path.join(LISTS, 'launchd-override-disabled.list')):
-    lab, val = l.split(); want[lab] = (val == 'true')
-changed = sorted(k for k, v in want.items() if ov.get(k) != v)
-ov.update(want)
-print('launchctl overrides:', ', '.join('%s=%s' % (k, str(want[k]).lower()) for k in changed) if changed else 'unchanged')
+ovw = js.overrides(LISTS)
+changed = sorted(k for k, v in ovw.items() if ov.get(k) != v)
+ov.update(ovw)
+print('launchctl overrides:', ', '.join('%s=%s' % (k, str(ovw[k]).lower()) for k in changed) if changed else 'unchanged')
 if DRY:
     sys.exit(0)
 for p, obj, fmt, old in ((lp, d, fmt_l, lraw), (dp, dis, fmt_d, draw)):
