@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT-0
 """The architecture's rules that a machine can check (docs/architecture.md, "What CI enforces").
 
-usage: tools/arch-check.py [--report] [--root DIR]
+usage: tools/arch-check.py [--report] [--root DIR] [--base REF]
 
-  (none)    exit 1 when a rule is broken; say which file and why
-  --report  also list every file over the ceiling
+  (none)      exit 1 when a rule is broken; say which file and why
+  --report    also list every file over the ceiling
+  --base REF  also compare tools/arch-size.allow with its text at REF (CI passes the pull request's base)
 
 The rules:
   size      a source file of drivers/, socs/, userland/src/ or tools/ over CEILING lines fails, unless
@@ -13,6 +14,8 @@ The rules:
             allowance it is within. The list only shrinks: an entry for a file that is gone, or that is back under the
             ceiling, fails too (delete the entry), unless the entry names an open pull request that will take the
             file over the ceiling ("#329"); a file that has shrunk well under its allowance is asked to lower it.
+            With --base, an allowance that is higher than at REF, or new, fails unless its note names the pull
+            request that grows the file ("#329"): a rise is the exception, and the list says whose it is.
   codec     a file tools/arch-layers.conf names a codec (plain C over bytes, no kernel) includes only the C library's
             freestanding headers and other codecs, and is exercised by a host test that CI runs: its name appears in a
             tools/*.sh script that .github/workflows/check.yml runs, or in a C file that such a script names, or a
@@ -48,18 +51,18 @@ def count_lines(path):
         return f.read().count(b"\n")
 
 
-def read_allow(path):
+def read_allow(path, text=None):
     """{path: (allowance, note, line number)} from lines "path allowance [# note]"."""
     allow = {}
-    with open(path) as f:
-        for n, line in enumerate(f, 1):
-            body, _, note = line.partition("#")
-            words = body.split()
-            if not words:
-                continue
-            if len(words) != 2 or not words[1].isdigit():
-                raise SystemExit(f"{path}:{n}: expected 'path allowance [# note]'")
-            allow[words[0]] = (int(words[1]), note.strip(), n)
+    lines = text.splitlines(True) if text is not None else open(path).readlines()
+    for n, line in enumerate(lines, 1):
+        body, _, note = line.partition("#")
+        words = body.split()
+        if not words:
+            continue
+        if len(words) != 2 or not words[1].isdigit():
+            raise SystemExit(f"{path}:{n}: expected 'path allowance [# note]'")
+        allow[words[0]] = (int(words[1]), note.strip(), n)
     return allow
 
 
@@ -105,10 +108,29 @@ def ci_test_text(root):
     return "\n".join(text)
 
 
-def check(root, report):
+def base_allow(root, ref):
+    """tools/arch-size.allow as it is at REF, or None (with a note) when git cannot show it."""
+    r = subprocess.run(["git", "-C", root, "show", f"{ref}:tools/arch-size.allow"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    return read_allow(f"{ref}:tools/arch-size.allow", r.stdout)
+
+
+def check(root, report, base=None):
     errors, notes = [], []
     allow_path = os.path.join(root, "tools/arch-size.allow")
     allow = read_allow(allow_path)
+    if base:
+        before = base_allow(root, base)
+        if before is None:
+            notes.append(f"tools/arch-size.allow: not at {base}; the allowances were not compared with it")
+        else:
+            for p, (cap, note, ln) in sorted(allow.items(), key=lambda kv: kv[1][2]):
+                was = before.get(p, (None,))[0]
+                if (was is None or cap > was) and not re.search(r"#\d+", note):
+                    errors.append(f"{p}: allowance {'new at ' + str(cap) if was is None else f'raised from {was} to {cap}'}"
+                                  f" (tools/arch-size.allow:{ln}) with no note naming the pull request that grows "
+                                  f"the file: add \"# #N: why\" to the line, or split the file instead")
     layers = read_layers(os.path.join(root, "tools/arch-layers.conf"))
 
     # size
@@ -200,8 +222,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--root", default=os.path.dirname(HERE))
+    ap.add_argument("--base", help="git ref to compare tools/arch-size.allow with")
     a = ap.parse_args()
-    errors, notes = check(a.root, a.report)
+    errors, notes = check(a.root, a.report, a.base)
     for e in notes:
         print("note: " + e)
     for e in errors:

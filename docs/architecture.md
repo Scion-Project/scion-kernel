@@ -79,7 +79,8 @@ the TEE); everything else is mixed inside one file per driver, and the census sa
   from the start; where an open pull request grows a listed file (#334 the cameras, #337 the governor) its growth is in
   the allowance and the note names the request, so that it stays green. The list only shrinks: an entry for a file that is gone or back under the ceiling fails until it is
   deleted. A change that must grow a listed file raises its number in the same pull request and says why; a reviewer
-  then decides whether the file is split first.
+  then decides whether the file is split first. On a pull request CI compares the list with the base branch: an
+  allowance raised (or a new entry) fails unless its note names the pull request that grows the file (`# #N: why`).
 - **codec**: the files `tools/arch-layers.conf` names as codecs include only the C library's freestanding headers and
   other codecs, and are named by a host test CI runs.
 - **soc**: SoC headers include nothing of the kernel.
