@@ -24,6 +24,10 @@ ifneq ($(SAN),)
 override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
 override LDFLAGS += -fsanitize=$(SAN)
 endif
+# On a Mac host, objects.c's __APPLE__ code (the background notification, MM_IDLE_HEAP) calls CoreFoundation.
+ifeq ($(shell uname -s),Darwin)
+override LDFLAGS += -framework CoreFoundation
+endif
 
 SRC   = src/encoder.c src/frame.c src/shaders.c src/convert.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
