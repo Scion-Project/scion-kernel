@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1011 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1012 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -3024,7 +3024,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (19)
+# Sensors (20)
 #
 
 # read by hakios.ssp.c (kernel)
@@ -3047,6 +3047,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_DIV is not set
+
+# with step 6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
+# CONFIG_SHUB_GNSS_PROBE is not set
 
 # the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
 # CONFIG_SHUB_GYRO_CAL is not set
