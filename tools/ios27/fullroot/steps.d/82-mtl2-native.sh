@@ -20,6 +20,11 @@
 #     Needs the Metal compositor (80-metal-ca.sh, ENABLE_METAL_CA=1) and libmali_metal.dylib in the root's StarbiteMetal.bundle
 #     (mk-bundle27.sh builds it in by default; NATIVE_METAL=0 there leaves it out): without either, this writes no mtl2-native
 #     and says why (every process stays on metal2vulkan).
+#   WEBKIT_GPU_NATIVE=1 (default 0, a test switch until phone 2's W1 test passes; docs/ios27/NATIVE-METAL.md, "WebKit's GPU process"):
+#     also com.apple.WebKit.GPU, in mtl2-native AND in mtl2-clients (it needs a device to be native at all). On metal2vulkan that
+#     process spends 4.7-6.5 s opening the device and then compiles a 24 522-instruction compute shader for ~25 s on the thread that
+#     asked, so WebKit declares it Unresponsive after 15 s and kills it, for ever (12 Dec, con-tt-combo1-1212-1520.log). Its markers
+#     go in mtl2-native-refused/ like backboardd's: a refusal sends its next launch back to metal2vulkan.
 #   MTL2_NATIVE=0: no /private/var/local/mtl2-native (every process on metal2vulkan; the dylib and the cache stay, unused).
 #     On a phone: rm /private/var/local/mtl2-native (read at each process's device open: respring or reboot).
 # Idempotent; as root on a root mounted with owners.
@@ -30,6 +35,9 @@ L=$R/private/var/local
 B=$R/System/Library/Extensions/StarbiteMetal.bundle
 ON=${MTL2_NATIVE:-1}
 PROCS=${MTL2_NATIVE_PROCESSES:-backboardd}
+WEBKIT=${WEBKIT_GPU_NATIVE:-0}
+WK=com.apple.WebKit.GPU
+listed() { case " $(tr -s ' \n' '  ' < "$2" 2>/dev/null) " in *" $1 "*|*" * "*) return 0;; *) return 1;; esac; }   # NAME FILE
 mkdir -p "$L"
 . "$H/../../../lib/sh/sha256.sh"     # sha
 loud() { echo "82-mtl2-native: ################################################################" >&2
@@ -38,6 +46,7 @@ loud() { echo "82-mtl2-native: #################################################
 if [[ $ON != 1 ]]; then
     rm -f "$L/mtl2-native"
     echo "82-mtl2-native: OFF (MTL2_NATIVE=$ON): no mtl2-native, every process on metal2vulkan"
+    [[ $WEBKIT != 1 ]] || loud "WARNING: WEBKIT_GPU_NATIVE=1 with MTL2_NATIVE=$ON: nothing done for $WK (it needs the native driver)"
     exit 0
 fi
 if [[ ${ENABLE_METAL_CA:-1} != 1 ]]; then
@@ -51,6 +60,17 @@ if [[ ! -f $B/libmali_metal.dylib ]]; then
          "(built with NATIVE_METAL=0, or an older bundle): NO native Metal on this root, every process on metal2vulkan." \
          "Rebuild the bundle with tools/ios27/metal/mk-bundle27.sh (native is in by default), or MTL2_NATIVE=0 to silence this."
     exit 0
+fi
+# WebKit's GPU process (WEBKIT_GPU_NATIVE=1): native, and a device at all
+if [[ $WEBKIT == 1 ]]; then
+    case " $PROCS " in *" $WK "*) ;; *) PROCS="$PROCS $WK";; esac
+    if [[ ! -f $L/mtl2-clients ]]; then
+        loud "WARNING: WEBKIT_GPU_NATIVE=1 but there is no mtl2-clients (80-metal-ca.sh did not run): $WK gets no device"
+    elif grep -qw -- "-$WK" "$L/mtl2-clients"; then
+        loud "WARNING: WEBKIT_GPU_NATIVE=1 but mtl2-clients denies -$WK: left as it is, so $WK gets no device"
+    elif ! listed "$WK" "$L/mtl2-clients"; then
+        printf '%s %s\n' "$(tr -s ' \n' '  ' < "$L/mtl2-clients" | sed 's/ *$//')" "$WK" > "$L/mtl2-clients"
+    fi
 fi
 # the switch
 [[ -f $L/mtl2-native && "$(cat "$L/mtl2-native")" == "$PROCS" ]] || printf '%s\n' "$PROCS" > "$L/mtl2-native"

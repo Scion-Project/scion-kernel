@@ -27,6 +27,18 @@ per process, at its device open). Step 82 writes nothing when the
 root uses the OpenGL ES compositor (`ENABLE_METAL_CA=0`) or the bundle has no `libmali_metal.dylib` (it says so loudly).
 `check-root.sh` checks the dylib and the marker directory whenever `mtl2-native` names a process.
 
+**WebKit's GPU process (`WEBKIT_GPU_NATIVE=1` at build time, off by default until phone 2's W1 test passes; step 82).**
+It adds `com.apple.WebKit.GPU` to `mtl2-native` and to `mtl2-clients`. Why (12 Dec, phone 2, `con-tt-combo1-1212-1520.log`,
+evidence in the PR): on metal2vulkan the GPU process opened its device in 6.5 s and 4.8 s (backboardd's native open: 0.18 s),
+then PanVK began the 24 522-NIR-instruction compute shader that took 25.1 s on 18 Nov (`PANVK: compute shader compiled in
+25099 ms, 250224 bytes`, `con-xnu-boot-L4-1118-2103.log`), on the thread that asked; WebKit's rendering backend stopped
+answering, the UI process declared the GPU process Unresponsive and runningboardd killed it 15-16 s after its exec, every
+launch, so the compile never finished and never reached the cache. Without a device the GPU process lives but draws nothing
+(the page is black). Natively the device opens in well under a second (backboardd: 0.18 s). Unknown until W1:
+which framework asks for that compute shader, and whether this driver builds it fast. One thing to watch: the launch guard
+counts a kill before 600 command buffers as a failed launch, and WebKit ends its GPU process whenever Safari goes away, so
+after a short session look for `mtl2-native-refused/com.apple.WebKit.GPU` (with it, the next launch is metal2vulkan's again).
+
 **Every process (`METAL_EVERYWHERE=1` at build time, off by default; `steps.d/83-metal-everywhere.sh`).** It writes
 `mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
 it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backboardd` (plus `METAL_BRIDGE_CLIENTS`): the
