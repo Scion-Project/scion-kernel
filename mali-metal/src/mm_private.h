@@ -282,6 +282,10 @@ bool mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *
 /* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
 bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
 /* src/shaders.c */
+struct nir_shader;
+/* A built-in function's NIR compiled as mm_compile_builtin's are (src/shaders.c); the NIR is freed */
+bool mm_compile_nir(struct mm_device *dev, struct nir_shader *nir, const struct pan_varying_layout *vs_layout,
+                    struct pan_varying_layout *vs_layout_out, struct mm_shader *out);
 bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const struct pan_varying_layout *vs_layout,
                         struct pan_varying_layout *vs_layout_out, const float solid[4], struct mm_shader *out);
 /* src/air.c: a vertex function (vs_fn: its fragment function, or NULL -- what it reads without perspective), or a

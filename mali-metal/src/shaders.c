@@ -224,6 +224,17 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
       return false;
    }
 
+   return mm_compile_nir(dev, nir, vs_layout, vs_layout_out, out);
+}
+
+/* A built-in function's NIR (this file's, src/convert.c's) through the pipeline above: preprocess, postprocess,
+ * compile, upload; freed here. */
+bool
+mm_compile_nir(struct mm_device *dev, nir_shader *nir, const struct pan_varying_layout *vs_layout,
+               struct pan_varying_layout *vs_layout_out, struct mm_shader *out)
+{
+   const uint64_t gpu_id = dev->gpu->gpu_id;
+   const mesa_shader_stage stage = nir->info.stage;
    memset(out, 0, sizeof(*out));
    out->const_ubo = -1;
    out->table_ubo = -1;
