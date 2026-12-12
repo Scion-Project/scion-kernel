@@ -156,11 +156,7 @@
 extern uint32_t loader_log_tap_set(void (*tap)(char c), void (*history)(const char *text, uint32_t len));
 extern void hakios_var_save_on_return(void);
 extern void hakios_ufs_summary(const char *when, int how);     /* hakios.ufs.c (or the stub): ufs=3's summary */
-extern void hakios_adreno_stop(void);
-extern void hakios_wifi_stop(void);
-extern void hakios_wifi_report(bool first);
 extern void hakios_sta_console_scan(void);
-extern void hakios_bt_console(const char *arg);
 extern void hakios_warm_console(const char *arg);    /* the warm restart: the iOS 27 fork's bsd/dev/starlte_warm.c */
 extern void hakios_net_console_ip(void);            /* hakios.net.c */
 extern void hakios_net_console_ping(const char *arg);
@@ -174,7 +170,6 @@ extern void hakios_abox_console(const char *arg);  /* sys/hakios.exynos_abox.h *
 extern void hakios_cs47l93_console(const char *arg);       /* sys/hakios.cs47l93.h */
 extern void hakios_ssp_console(const char *arg);    /* sys/hakios.sensors.h: the S9's sensor hub (shub=N) */
 extern void hakios_adsp_stop(void);
-extern int hakios_panel_brightness(int level);  /* hakios.backlight.cpp (always built): ENODEV with no panel driver */
 extern void hakios_exynos_cpufreq_touch(void);  /* the governor's touch boost, as the touch screen's driver asks it */
 extern kern_return_t kernel_thread_start(thread_continue_t continuation, void *parameter, thread_t *new_thread);
 extern void thread_deallocate(thread_t thread);

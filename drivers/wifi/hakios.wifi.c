@@ -1273,7 +1273,6 @@ extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
  * A file of fw/ in the small image that travels with the kernel -- userland/build.sh puts what
  * is in fw-wifi/ there --, found in the memory of the RAM disk itself (see hakios.adreno.c).
  */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {

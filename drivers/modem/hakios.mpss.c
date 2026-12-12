@@ -1089,7 +1089,6 @@ root_file(const char *name, uint64_t *size)
 static bool from_root;                  /* the image is in memory of ours (root_file()), to be given back once written */
 
 /* A file of fw/ in the small image (MODEM=1 userland/build.sh puts fw-modem/ there), else of /fw on the root (above). */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {
