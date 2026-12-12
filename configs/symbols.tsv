@@ -715,7 +715,7 @@ SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)
 SWEETPROF_US	arg	sweetprof_us	User space	k	sweet_prof.c	
 SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)	
 SWEETREBOOT	arg	sweetreboot	User space	k	herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
-SWEETSAMPLE	arg	sweetsample	User space	k	sweet_sample.c	
+SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
@@ -799,6 +799,7 @@ UFS_PROBE	arg	ufs_probe	Loader	l	loader.c
 UFS_ROOT	arg	ufs_root	CPU, memory and boot	k	(patch),frankel_stubs.c	
 UFS_WRITE_GUID	arg	ufs_write_guid	Loader	l	loader.c	
 UFSCACHE	arg	ufscache	User space	k	herolte_ufs.c,sweet_ufs.c	
+UFSHB	arg	ufshb	CPU, memory and boot	k	(patch)	
 UFSLOGSECS	arg	ufslogsecs	User space	k	sweet_ufs.c	
 UFSMULTI	arg	ufsmulti	User space	k	herolte_ufs.c	
 UFSPROBE	arg	ufsprobe	CPU, memory and boot	k	(patch)	

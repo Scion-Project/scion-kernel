@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 997 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 998 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (119)
+# CPU, memory and boot (121)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -518,6 +518,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETQUIET is not set
 
+# read by the patch to Apple's files, sweet_sample.c (kernel)
+# CONFIG_SWEETSAMPLE is not set
+
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETSCAN is not set
 
@@ -565,6 +568,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files, frankel_stubs.c (kernel)
 # CONFIG_UFS_ROOT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_UFSHB is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_UFSPROBE is not set
@@ -2014,7 +2020,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (318)
+# User space (317)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2826,9 +2832,6 @@ CONFIG_MODEM_AGAIN=y
 
 # N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's ...
 # CONFIG_SWEETREBOOT is not set
-
-# read by sweet_sample.c (kernel)
-# CONFIG_SWEETSAMPLE is not set
 
 # read by sweet_a64e.c (kernel)
 # CONFIG_SWEETSPEED is not set
