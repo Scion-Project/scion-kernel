@@ -332,7 +332,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SBPV is not set
 
-# read by the patch to Apple's files (kernel)
+# read by the patch to Apple's files, starlte_reboot.c (kernel)
 # CONFIG_SCIONUP is not set
 
 # the same, then sdhold=S seconds (default 0) on screen and a deliberate panic carrying the summary (sweetreboot: to ...
@@ -497,7 +497,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETFG is not set
 
-# read by the patch to Apple's files (kernel)
+# read by the patch to Apple's files, starlte_reboot.c (kernel)
 # CONFIG_SWEETHALT is not set
 
 # read by the patch to Apple's files, sweet_amfi.c (kernel)
@@ -530,7 +530,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETTRACENAME is not set
 
-# read by the patch to Apple's files (kernel)
+# read by the patch to Apple's files, starlte_reboot.c (kernel)
 # CONFIG_SWEETWDOG is not set
 
 # read by the patch to Apple's files (kernel)
@@ -2710,7 +2710,7 @@ CONFIG_MODEM_AGAIN=y
 # read by scion_splash.c (kernel)
 # CONFIG_SPLASH_LINES is not set
 
-# read by starlte_touch.c (kernel)
+# read by starlte_acpm.c, starlte_touch.c (kernel)
 # CONFIG_STARCPU is not set
 
 # read by starlte_gpu.c (kernel)

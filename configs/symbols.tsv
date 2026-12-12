@@ -555,7 +555,7 @@ SCFB_ADDR	arg	scfb.addr	GPU and display	k	MiniIOMobileFramebuffer.cpp,hakios.scf
 SCGPU_ADDR	arg	scgpu.addr	User space	k	hakios.vgpu3d_xnu.c	
 SCGPU_SIZE	arg	scgpu.size	User space	k	hakios.vgpu3d_xnu.c	
 SCION_GUARD	arg	scion_guard	User space	k	starlte_guard.c	
-SCIONUP	arg	scionup	CPU, memory and boot	k	(patch)	
+SCIONUP	arg	scionup	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SCSND_ADDR	arg	scsnd.addr	User space	k	hakios.scsnd.c	
 SCSND_SIZE	arg	scsnd.size	User space	k	hakios.scsnd.c	
 SDBENCH	arg	sdbench	User space	k	starlte_sd.c	MiB read by the probe's throughput test (default 16, 0 off)
@@ -639,7 +639,7 @@ SPEAKER_PROBE	arg	speaker_probe	Audio and battery	k	hakios.speaker.c	reads regis
 SPLASH	arg	splash	Loader	kl	loader.c,scion_splash.c	
 SPLASH_LINES	arg	splash_lines	User space	k	scion_splash.c	
 STA_REJOIN	arg	sta_rejoin	Wi-Fi	k	hakios.sta.c	
-STARCPU	arg	starcpu	User space	k	starlte_touch.c	
+STARCPU	arg	starcpu	User space	k	starlte_acpm.c,starlte_touch.c	
 STARGPU	arg	stargpu	User space	k	starlte_gpu.c	
 STARGPU_COOL	arg	stargpu_cool	CPU, memory and boot	k	(patch)	
 STARGPU_MV	arg	stargpu_mv	CPU, memory and boot	k	(patch)	
@@ -701,7 +701,7 @@ SWEETFBCROP	arg	sweetfbcrop	User space	k	SweetFramebuffer.cpp
 SWEETFBDUMP	arg	sweetfbdump	User space	k	SweetFramebuffer.cpp	once, at the first full-screen present after N s of uptime, the layer at 1/6 scale as 12-bit colour (3 hex digits a pixel, R G B nibbles), 69
 SWEETFBSTATS	arg	sweetfbstats	User space	k	SweetFramebuffer.cpp	what is on screen, without eyes on the panel
 SWEETFG	arg	sweetfg	CPU, memory and boot	k	(patch)	
-SWEETHALT	arg	sweethalt	CPU, memory and boot	k	(patch)	
+SWEETHALT	arg	sweethalt	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SWEETHIDSYS	arg	sweethidsys	User space	k	SweetHIDSystem.cpp	
 SWEETHIDTEST	arg	sweethidtest	User space	k	SweetHID.cpp	
 SWEETINJECT	arg	sweetinject	CPU, memory and boot	k	(patch),sweet_amfi.c	
@@ -714,7 +714,7 @@ SWEETMSG	arg	sweetmsg	CPU, memory and boot	k	(patch)
 SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)	
 SWEETPROF_US	arg	sweetprof_us	User space	k	sweet_prof.c	
 SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)	
-SWEETREBOOT	arg	sweetreboot	User space	k	herolte_ufs.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
+SWEETREBOOT	arg	sweetreboot	User space	k	herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
 SWEETSAMPLE	arg	sweetsample	User space	k	sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
@@ -734,7 +734,7 @@ SWEETUSBLOG	arg	sweetusblog	User space	k	sweet_usb.c
 SWEETWARM	arg	sweetwarm	User space	k	starlte_warm.c	the USB console's "warm" and kern.sweetwarm_go / kern.sweetwarm_dry may start one
 SWEETWARM_SMP	arg	sweetwarm_smp	User space	k	starlte_warm.c	
 SWEETWARMED	arg	sweetwarmed	User space	k	starlte_warm.c	
-SWEETWDOG	arg	sweetwdog	CPU, memory and boot	k	(patch)	
+SWEETWDOG	arg	sweetwdog	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SWITCHER_WALLPAPER	arg	switcher_wallpaper	User space	u	inject_sb.c	
 SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)	
 SYSTEM_APFS	arg	system_apfs	User space	u	init.c	the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
