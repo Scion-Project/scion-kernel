@@ -37,7 +37,19 @@ the rate check one-sided|s/return expect_hz != 0 \&\& rate_hz + slack >= expect_
 the comparator value wraps|s/return now > UINT64_MAX - add ? UINT64_MAX : now + add;/return now + add;/
 arming sets auto-reload|s/return (tcon | MCT_G_TCON_START | MCT_G_TCON_COMP_EN(comp)) \& ~MCT_G_TCON_COMP_AUTO(comp);/return tcon | MCT_G_TCON_START | MCT_G_TCON_COMP_EN(comp) | MCT_G_TCON_COMP_AUTO(comp);/
 arming clears the other comparators|s/return (tcon | MCT_G_TCON_START | MCT_G_TCON_COMP_EN(comp)) \& ~MCT_G_TCON_COMP_AUTO(comp);/return (tcon \& MCT_G_TCON_START) | MCT_G_TCON_START | MCT_G_TCON_COMP_EN(comp);/
-disarming stops the counter|s/return (tcon_now \& ~mine \& ~MCT_G_TCON_START) | (tcon_before \& (mine | MCT_G_TCON_START));/return (tcon_now \& ~mine \& ~MCT_G_TCON_START) | (tcon_before \& mine);/
+disarming puts START back as it was before the test (the first rule: it can stop the counter)|s/return (tcon_now \& ~mine) | (tcon_before \& mine);/return (tcon_now \& ~mine \& ~MCT_G_TCON_START) | (tcon_before \& (mine | MCT_G_TCON_START));/
+disarming always stops the counter|s/return (tcon_now \& ~mine) | (tcon_before \& mine);/return (tcon_now \& ~mine \& ~MCT_G_TCON_START) | (tcon_before \& mine);/
+disarming starts a stopped counter|s/return (tcon_now \& ~mine) | (tcon_before \& mine);/return (tcon_now \& ~mine) | (tcon_before \& mine) | MCT_G_TCON_START;/
+disarming leaves the comparator enabled|s/return (tcon_now \& ~mine) | (tcon_before \& mine);/return tcon_now | (tcon_before \& mine);/
+no flag always reads as a dead comparator (the first test: one cause for two)|s/return count_after >= comp_written ? MCT_MATCH_PASSED_NO_FLAG : MCT_MATCH_NOT_REACHED;/(void)count_after; return MCT_MATCH_NOT_REACHED;/
+the counter not looked at after the wait|s/return count_after >= comp_written ? MCT_MATCH_PASSED_NO_FLAG : MCT_MATCH_NOT_REACHED;/(void)count_after; return MCT_MATCH_PASSED_NO_FLAG;/
+the value read back not compared|s/if (comp_read != comp_written || (tcon_read/if (comp_read > UINT64_MAX - 1 || (tcon_read/
+only the low word of the value compared|s/if (comp_read != comp_written || (tcon_read/if ((uint32_t)comp_read != (uint32_t)comp_written || (tcon_read/
+the enable read back not looked at|s/ || (tcon_read \& MCT_G_TCON_COMP_EN(comp)) == 0 || / || comp > 1000u || /
+any comparator's enable counts as this one's|s/ || (tcon_read \& MCT_G_TCON_COMP_EN(comp)) == 0 || / || comp > 1000u || (tcon_read \& 0xffu) == 0 || /
+a counter not started counts as armed|s/ || (tcon_read \& MCT_G_TCON_START) == 0) {/) {/
+a flag overruled by what was read back|s/^	if (flag) {$/	if (flag \&\& comp_read == comp_written) {/
+two verdicts read the same|s/"NO match and the counter has not reached the value: the counter, not the comparator"/"NO match: the comparator did not read back as armed (the writes did not land there)"/
 a comparator with its interrupt on counts as free|s/ \&\& (int_enb \& (1u << comp)) == 0;/; (void)int_enb;/
 the wrong comparator registers|s/#define MCT_G_COMP_L(i)         (0x200u + 0x10u \* (i))/#define MCT_G_COMP_L(i)         (0x200u + 0x8u * (i))/
 BROKEN
