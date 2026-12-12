@@ -33,6 +33,12 @@ if [[ -f ${IOS27_PRIVATE:-$H/private}/patches.txt ]]; then
 fi
 "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/swift-timebase.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "Swift concurrency deadlines use the 26 MHz timebase" || bad "Swift concurrency deadlines still assume 24 MHz (speed/swift-timebase.py; Task.sleep returns at once)"
 "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/audio-timebase.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "the audio host clock uses the 26 MHz timebase" || bad "the audio stack still assumes a 24 MHz host clock (speed/audio-timebase.py; AVAudioTime and host-time conversions 8.3 % off)"
+# 5e cntfrq-fix is off by default (CNTFRQ_FIX=1): a release root legitimately lacks it, so only a build that asked for it must have it
+if [[ ${CNTFRQ_FIX:-0} == 1 ]]; then
+    "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cntfrq-fix.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "CNTFRQ_EL0 readers scaled for 26 MHz (WebKit, VisualLocalization)" || bad "CNTFRQ_EL0 still reads zero on this root (speed/cntfrq-fix.py; Safari relaunch loop)"
+else
+    "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cntfrq-fix.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "CNTFRQ_EL0 readers scaled for 26 MHz (WebKit, VisualLocalization)" || info "CNTFRQ_EL0 readers left at the stock +inf scale (CNTFRQ_FIX off; speed/cntfrq-fix.py)"
+fi
 # launchd sanity
 /usr/bin/python3 - "$R" <<'PY' || fail=1
 import os, plistlib, sys

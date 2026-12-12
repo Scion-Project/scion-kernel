@@ -196,3 +196,52 @@ from the main display (LCD) in 4992.8 ms, i.e. 60.09 Hz:
 
 A 24 MHz assumption in Core Animation's frame clock would show steps of 18.06 or 15.38 ms. It does not. Frame pacing runs on the real
 timebase, so the frames that are missing are missing for another reason (GPU/compositor work).
+
+# CNTFRQ_EL0 reads zero
+A second, separate timebase bug on the same SoC. The sections above are about code that hard-codes 24 MHz; this one is about code
+that *asks* for the frequency and is told zero.
+
+## What is wrong
+`CNTFRQ_EL0` is the register that reports the generic timer's frequency to EL0. On the S9 the firmware never programmes it, and only
+higher privilege can write it, so a user-space `mrs xN, CNTFRQ_EL0` reads **0**. The counter itself is fine: `CNTVCT_EL0` ticks at
+26 MHz, `CNTPCT_EL0` equals it, and the user commpage advertises the 500/13 timebase, so `mach_absolute_time` and everything built on
+it are correct. Only code that reads the frequency and divides by it goes wrong — and because the value is zero, the division gives
+infinity (floating point) or zero (integer), not a value that is merely off by 24/26.
+
+## What it caused
+- **WebKit / Safari — the relaunch loop.** JavaScriptCore's WTF monotonic clock caches a nanoseconds-per-tick scale as
+  `1e9 / (double)CNTFRQ_EL0`. With a zero frequency that scale is `+inf`, so `WTF::ApproximateTime::now()` returns `+inf`. Every wait
+  on the Approximate clock then "expires" the instant it is taken — even one given an unbounded deadline — so each WebContent process
+  fails the first synchronous IPC it makes to the UI process and Safari shows "A problem repeatedly occurred" and relaunches for ever.
+  A shim that writes the correct 38.4615 ns/tick into that cached scale makes example.com reach `didFinishLoad` with zero
+  `waitForSyncReply: Timed-out` (phone 2). The engine's other clocks (pthread, mach, `clock_gettime`) were never involved.
+- **VisualLocalization (ARKit visual positioning).** Its profiling timers compute `1e6 / (double)CNTFRQ_EL0` microseconds-per-tick at
+  24 sites; all become `+inf`, so its internal timing and telemetry are garbage. A cold path, not on any current gap or test.
+- **apsd (the push daemon).** A conversion of the form `(ticks * C) / CNTFRQ_EL0` done in *integer* arithmetic: an ARM64 `udiv` by
+  zero yields 0 (no trap), so whatever interval it derives collapses to zero. One on-disk site, low impact, not fixed by the cache pass
+  (see below).
+- **Not affected:** anything reading `CNTVCT_EL0` / `CNTPCT_EL0`, and the whole `mach_absolute_time` family, which read the counter and
+  not the frequency.
+
+## The census (24B156)
+In the dyld shared cache, 25 reads of `CNTFRQ_EL0`, all one shape (`mrs; ucvtf; <load numerator K>; fdiv`): 1 in JavaScriptCore
+(K = 1e9) and 24 in VisualLocalization (K = 1e6). Reads of `CNTVCT_EL0` (102) and `CNTPCT_EL0` (1) are correct hardware and are left
+alone. In the on-disk Mach-Os of the root, one further reader: `apsd`, in the integer `udiv` shape above.
+
+## The fix
+`tools/ios27/speed/cntfrq-fix.py CACHEDIR` rewrites the span from the `mrs` to the `fdiv` at each of the 25 cache sites so that it
+materialises the result the division should have produced, `K / 26000000`, as a 64-bit double constant (a `movz`/`movk` sequence into
+the integer register, an `fmov` into the destination double, and a `NOP` to pad the span). The numerator K is read from the site, so
+the correct scale is baked in whatever it was; 26000000 (= 500/13 MHz) is the one named frequency constant. `CNTVCT_EL0` and
+`CNTPCT_EL0` sites are never touched. The pass is idempotent: it keys off the remaining zero-frequency `mrs CNTFRQ_EL0` anchors, so a
+cache with none reports "already patched", and it refuses (does not guess) any `CNTFRQ_EL0` read whose surrounding shape it does not
+recognise. `tools/ios27/speed/cntfrq-test.py` builds synthetic caches for both numerator kinds, checks the baked scale bit-for-bit,
+and shows broken variants (wrong register, truncated span, an unrecognised reader) being refused rather than mis-patched.
+
+It is pipeline step **5e** and is **off by default** — `CNTFRQ_FIX=1` turns it on — until the phone test confirms it; `check-root.sh`
+only requires it on a root built with `CNTFRQ_FIX=1`.
+
+The `apsd` integer site cannot be fixed in place (only the `mrs` and the `udiv` words are free, and loading 26000000 into the divisor
+register needs two words plus the `udiv`). It is left to the kernel trap-and-emulate fallback (boot-arg `sweetcntfrq=1`), which makes
+every `mrs CNTFRQ_EL0` return 26000000 at run time regardless of the instruction shape, and so also covers JIT-compiled readers that
+are not in the cache at all.
