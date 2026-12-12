@@ -8,10 +8,11 @@
 #   [ORIG=<dir>] [MNT=<mount point>] tools/ios27/speed/edit-n7.sh ROOT.img [0x18441a8bc 360002b4 14000015]
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); IMG=${1:?usage: edit-n7.sh IMG [VADDR EXPECT NEW]}
+. "$H/../../lib/sh/rawimg.sh"     # rawimg_mount, rawimg_unmount
 VA=${2:-0x18441a8bc}; OLD=${3:-360002b4}; NEW=${4:-14000015}
 ORIG=${ORIG:-$PWD/orig-n7}; mkdir -p "$ORIG"
 M=${MNT:-$(mktemp -d "${TMPDIR:-/tmp}/n7root.XXXXXX")}
-hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$M" "$IMG" >/dev/null || { echo "attach failed" >&2; exit 1; }
+rawimg_mount "$IMG" "$M"
 C=$M/System/Library/Caches/com.apple.dyld
 rc=0
 SUB=$(python3 -I "$H/cachefind.py" "$C" "$VA") || { echo "$VA is in no subcache"; rc=1; }
@@ -19,4 +20,4 @@ if [ $rc = 0 ]; then
 	[ -f "$ORIG/$(basename "$SUB")" ] || cp -p "$SUB" "$ORIG/"
 	python3 -I "$H/cachepatch.py" "$C" "$VA" "$OLD" "$NEW" || rc=$?
 fi
-sync; hdiutil detach "$M" >/dev/null 2>&1 || hdiutil detach -force "$M"; echo EDIT-DONE rc=$rc
+rawimg_unmount "$M"; echo EDIT-DONE rc=$rc

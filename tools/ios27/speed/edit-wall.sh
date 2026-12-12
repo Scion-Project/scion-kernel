@@ -5,12 +5,13 @@
 # Undo: move PRBPosterExtensionDataStore.night-bak back to PRBPosterExtensionDataStore.
 #   [MNT=<mount point>] tools/ios27/speed/edit-wall.sh ROOT.img
 set -eu
+H=$(cd "$(dirname "$0")" && pwd); . "$H/../../lib/sh/rawimg.sh"     # rawimg_mount, rawimg_unmount
 IMG=${1:?usage: edit-wall.sh IMG}
 M=${MNT:-$(mktemp -d "${TMPDIR:-/tmp}/wallroot.XXXXXX")}
-hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint "$M" "$IMG" >/dev/null || { echo "attach failed" >&2; exit 1; }
+rawimg_mount "$IMG" "$M"
 A="$M/private/var/mobile/Library/Application Support"
 if [ -d "$A/PRBPosterExtensionDataStore" ] && [ ! -e "$A/PRBPosterExtensionDataStore.night-bak" ]; then
 	mv "$A/PRBPosterExtensionDataStore" "$A/PRBPosterExtensionDataStore.night-bak"
 fi
 ls -la "$A" | grep -i poster || true
-sync; hdiutil detach "$M" >/dev/null 2>&1 || hdiutil detach -force "$M"; echo EDIT-DONE
+rawimg_unmount "$M"; echo EDIT-DONE
