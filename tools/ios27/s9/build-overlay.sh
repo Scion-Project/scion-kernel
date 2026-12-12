@@ -19,7 +19,8 @@
 # Needs: Xcode 16.4 (DEVELOPER_DIR), Homebrew's bison, flex, meson, ninja, cmake and llvm (23), python3; about 10 GB in
 # build/ and some hours (Mesa twice, Rust, LLVM's SPIR-V tools). Steps 1 and 2 were run in this order on the project's Mac
 # over several days; this script was written on 28 November 2026 from those runs and has run end to end only in parts
-# (step 3 on 28 November: b.dylib byte for byte the test phones' own, m.dylib with the same symbols). The overlay holds your
+# (step 3 on 28 November: b.dylib byte for byte the test phones' own, m.dylib with the same symbols); all four steps from a
+# fresh clone on 12 December 2026 (the Mac mini, macOS 27.0.1, about 20 minutes). The overlay holds your
 # IPSW's wallpaper: it is yours, never to be shared.
 set -euo pipefail
 IN=${1:?usage: build-overlay.sh INPUTS_DIR OUT_DIR}; OUT=${2:?usage: build-overlay.sh INPUTS_DIR OUT_DIR}
