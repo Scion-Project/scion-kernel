@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1021 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1022 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (134)
+# CPU, memory and boot (135)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -613,6 +613,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_UFSPROBE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_WLINNER is not set
 
 #
 # Storage and APFS (58)
