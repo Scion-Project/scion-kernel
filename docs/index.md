@@ -96,6 +96,9 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
   screen, it does not encrypt), and how to get back in (`passcode_reset=1`).
 - [Haptics on iOS 27](ios27/HAPTICS.md): the Galaxy S9's vibration motor for iOS's haptics (`haptics=1`, off by default): the
   MAX77705 bits it may change and nothing else of the charger's chip, its limits, and the phone test.
+- [Hardware video on iOS 27](ios27/VIDEO.md): the Exynos 9810's video codec block (MFC) for iOS 27, in stages (`mfc=1` to
+  `3`, off by default): what the iOS 16.5 line has, how iOS 27 finds a decoder and why it uses software today, stage 1
+  (the block powered, its firmware read from the phone's own VENDOR partition and started), the memory, and the phone tests.
 - [Face ID, studied](ios27/BIOMETRICS.md): what Face ID is made of on iOS 27, what the Galaxy S9 can offer in its place, and why
   Scion offers a passcode and will not present anything as Face ID.
 - [The iris camera](iris-camera.md): why the Galaxy S9's infrared iris camera's frames never reach memory (Samsung keeps them in the
