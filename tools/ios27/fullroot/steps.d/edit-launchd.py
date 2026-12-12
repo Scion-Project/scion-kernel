@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""edit-launchd.py ROOT LISTS_DIR [--set bp|min] [--hogs] [--keep LABEL,...] : launchd job edits of the full root (declarative + idempotent: everything
+"""edit-launchd.py ROOT LISTS_DIR [--set bp|min] [--hogs] [--no-stopgap] [--keep LABEL,...] : launchd job edits of the full root (declarative + idempotent: everything
 previously moved to launchd-disabled.plist is put back first, then the chosen set is moved out again).
   1. hardware list (daemons-hw.list): jobs removed from launchd.plist, kept in launchd-disabled.plist (restorable)
   2. --set min : crash-loop list (daemons-crashloop.list) [+ daemons-hogs.list with --hogs], by exact Label
      --set bp  : the default: daemons-bp.keys, the hardware-less jobs only (until 18 Nov 2026 also crash loops, the 84 speed trims and CPU hogs)
+     stop-gaps (both sets, unless --no-stopgap): daemons-stopgap.list, by exact Label: jobs kept off ONLY until the cause on their line
+                is fixed (each one a tracked task in docs/ios27/FULLROOT.md "Stop-gaps (tracked)")
      --keep   : jobs (exact Label, or exact job key) left in launchd.plist although 1. or 2. would move them out; empty by
                 default (no change). For a test of what a removed daemon does, e.g. com.apple.siriactionsd for Control Centre's
                 controls (docs/ios27/CONTROL-CENTRE.md); a keep that matches no job is said.
@@ -13,6 +15,7 @@ previously moved to launchd-disabled.plist is put back first, then the chosen se
 import os, plistlib, sys
 root, lists = sys.argv[1], sys.argv[2]
 hogs = '--hogs' in sys.argv
+stopgap = '--no-stopgap' not in sys.argv
 DSET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else 'min'
 KEEP = set(x for x in (sys.argv[sys.argv.index('--keep') + 1] if '--keep' in sys.argv else '').replace(',', ' ').split() if x)
 assert DSET in ('bp', 'min'), DSET
@@ -28,6 +31,7 @@ dis = {}
 hw = rd(lists + '/daemons-hw.list')
 exact = set(rd(lists + '/daemons-crashloop.list')) | (set(rd(lists + '/daemons-hogs.list')) if hogs else set()) if DSET == 'min' else set()
 keys = set(rd(lists + '/daemons-bp.keys')) if DSET == 'bp' else set()
+exact |= set(rd(lists + '/daemons-stopgap.list')) if stopgap else set()
 moved = []; kept = []
 for k in list(jobs):
     lab = jobs[k].get('Label', '') if isinstance(jobs[k], dict) else ''

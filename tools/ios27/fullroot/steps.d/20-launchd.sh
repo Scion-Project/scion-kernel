@@ -7,6 +7,8 @@
 #   CRASH_REPORTS=1  com.apple.ReportCrash and com.apple.osanalytics.osanalyticshelper: iOS's own crash reports in
 #                    /var/mobile/Library/Logs/CrashReporter (both start only when something crashes)
 #   KEEP_JOBS="LABEL ..."  any other jobs, by exact Label or job key
+#   STOPGAP=0        none of the stop-gaps of lists/daemons-stopgap.list (on by default: each is kept off only until its tracked
+#                    cause is fixed, docs/ios27/FULLROOT.md "Stop-gaps (tracked)"); KEEP_JOBS=<label> turns one back on
 # Declarative: running it again without them takes them off again (that is the undo).
 set -euo pipefail
 R=$1; H=$(cd "$(dirname "$0")" && pwd)
@@ -14,4 +16,4 @@ KEEP=${KEEP_JOBS:-}
 [[ ${CC_CONTROLS:-0} != 1 ]] || KEEP+=" com.apple.siriactionsd"
 [[ ${CRASH_REPORTS:-0} != 1 ]] || KEEP+=" com.apple.ReportCrash com.apple.osanalytics.osanalyticshelper"
 KEEP=$(echo $KEEP | tr ' ' ',')
-/usr/bin/python3 "$H/edit-launchd.py" "$R" "$H/../lists" --set "${DAEMON_SET:-bp}" ${DISABLE_HOGS:+--hogs} ${KEEP:+--keep "$KEEP"}
+/usr/bin/python3 "$H/edit-launchd.py" "$R" "$H/../lists" --set "${DAEMON_SET:-bp}" ${DISABLE_HOGS:+--hogs} $([[ ${STOPGAP:-1} == 0 ]] && echo --no-stopgap) ${KEEP:+--keep "$KEEP"}

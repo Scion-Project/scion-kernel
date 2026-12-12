@@ -1,0 +1,19 @@
+# STOP-GAPS, NOT POLICY. Jobs the default build (DAEMON_SET=bp and =min, tools/ios27/speed/edit-s1.py too) keeps in launchd-disabled.plist
+# only until the cause on their line is fixed. Policy is unchanged (daemons-hw.list: fix services, don't remove them): each entry is a
+# tracked task in docs/ios27/FULLROOT.md "Stop-gaps (tracked)", and its line goes when the fix is verified on a phone (one PR per daemon).
+# Turn one back on for a test: KEEP_JOBS=<label> (20-launchd.sh) or edit-s1.py --keep <label>; all of them: STOPGAP=0.
+# Numbers: phone 2, 11 Dec 2026 (MF4dsh, root-m1b lineage): with all ten on, Home idle reached 240-520 % CPU with ~130 daemons jetsammed and
+# respawned for 2.7 h; with these ten off, Home idle 12-19 % and 0 jetsam over a 50-min soak with two Settings visits (phone2-session-1211 s15).
+# Phone 1, 11-12 Dec 2026, these ten off: Home idle 13-22 %, Settings 266-426 % on entry; with speed/swift-timebase.py as well
+# (docs/ios27/TIMEBASE.md, the cause of the searchpartyd and Settings loops), a 41-min soak with two Settings visits averaged 14.6 %, no kill.
+# Exact Label             # measured cost when on                                   | what iOS loses while it is off
+com.apple.homed           # 15 -> 270 MiB in 12 min once Settings opens, killed at its 320 MB limit, 80-150 % CPU; its growth starts the compressor-shortage jetsam storm | Home app, HomeKit accessories and scenes, Home widgets and controls
+com.apple.icloud.searchpartyd # each instance grows 60-110 MiB/min to 0.9-1.4 GiB (its 120 MB limit is soft while active), 48 relaunches in 3 h, 100-370 % CPU; fills the 768 MiB compressor every ~10 min | Find My: devices, items/AirTags, Find My network, separation alerts
+com.apple.parsecd         # victim of the storm above: 40 relaunches, 60-145 % CPU redoing start-up | Siri Suggestions, Spotlight and Safari web results ("Websites"), Look Up
+com.apple.accessibility.axassetsd # 133-143 % CPU steady from minute 4 of every boot, with or without network | downloads of accessibility assets (extra voices, braille tables)
+com.apple.imagent         # MessagesBlastDoorService (spawned through imagent) crashed every ~10 s, imagent 150-472 %; check-root.sh fails a root with it on | iMessage/FaceTime messaging (needs an Apple ID besides)
+com.apple.terminusd       # SIGTRAP at boot (NIGHT.md); check-root.sh fails a root with it on | Terminus link-quality service for continuity/companion links
+com.apple.fileindexerd    # SIGTRAP crash loop, ~16 crashes per 10 min, every boot | Files content indexing for search
+com.apple.familycircled   # SIGABRT crash loop (starlte-disabled-ios26.list) | Family Sharing members/settings
+com.apple.appplaceholdersyncd # crash loop, 26 in 200 s (starlte-disabled-ios26.list) | app placeholder sync with a paired Watch
+com.apple.dasd            # crash loop (former daemons-crashloop.list entry); not re-measured on the 12377 kernel yet | BackgroundTasks scheduling (BGTaskScheduler, Duet activities): background refresh, deferred maintenance

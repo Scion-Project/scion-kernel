@@ -1,29 +1,89 @@
 #!/usr/bin/env python3
-# edit-s1.py VOL LIST : the daemon edits of the S9 speed work (idempotent). Moves the launchd jobs whose Label LIST names
-# (one per line, # comments: trim-s1.list) from VOL/System/Library/xpc/launchd.plist into launchd-disabled.plist, and takes
-# backboardd out of VOL/private/var/local/mtl2-clients (the Metal clients of tools/ios27/metal/install-metal27.py) when that file is there.
-# To undo, move the labels back by hand.
-import plistlib, sys, os
-if len(sys.argv) != 3:
-    sys.exit(__doc__ or 'usage: edit-s1.py VOL LIST')
-vol = sys.argv[1]; lst = sys.argv[2]
-want = {l.split('#')[0].strip() for l in open(lst) if l.split('#')[0].strip()}
+"""edit-s1.py VOL [LIST] [--lists DIR] [--keep LABEL,...] [--dry-run] : put an existing S9 root image's launchd job set in the state the
+full-root build makes (DECLARATIVE + idempotent: running it again with a shorter list puts the jobs it no longer names back on).
+
+The disabled set is: tools/ios27/fullroot/lists/daemons-hw.list (substring of job key or Label, hardware the S9 does not have),
+daemons-bp.keys (job keys), daemons-stopgap.list (exact Labels: the measured stop-gaps, each with its tracking note) and LIST
+(default trim-s1.list next to this file; exact Labels), minus --keep. Every other job that VOL/System/Library/xpc/launchd-disabled.plist
+holds goes back into launchd.plist (appended in the order launchd-disabled.plist has them, _PanicOnCrash dropped as the full-root step does);
+jobs the set names are moved out of launchd.plist. Two cases are left exactly as they are:
+  - a job key present in BOTH plists (the launchd.plist copy was put there by a later feature step),
+  - a job run through /usr/libexec/hakios-inject (92-audio-bt's bluetoothd: the hardware list names Apple's, not this one).
+Both plists are rewritten in place (same inode, owner, mode, binary format). It also takes backboardd out of
+VOL/private/var/local/mtl2-clients (the Metal clients of tools/ios27/metal/install-metal27.py) when that file is there.
+Until 11 Dec 2026 this script only moved jobs out, so an image trimmed with an older, longer list stayed trimmed (PR 579's risk note).
+"""
+import os, plistlib, sys
+
+H = os.path.dirname(os.path.abspath(__file__))
+args = [a for a in sys.argv[1:]]
+def opt(name, default=None):
+    if name in args:
+        i = args.index(name); v = args[i + 1]; del args[i:i + 2]; return v
+    return default
+LISTS = opt('--lists', os.path.join(H, '..', 'fullroot', 'lists'))
+KEEP = set(x for x in (opt('--keep', '') or '').replace(',', ' ').split() if x)
+DRY = '--dry-run' in args
+args = [a for a in args if a != '--dry-run']
+if len(args) not in (1, 2):
+    sys.exit(__doc__)
+vol = args[0]; lst = args[1] if len(args) == 2 else os.path.join(H, 'trim-s1.list')
+
+def rd(p):
+    return [l.split('#')[0].strip() for l in open(p) if l.split('#')[0].strip()]
+hw = rd(os.path.join(LISTS, 'daemons-hw.list'))
+keys = set(rd(os.path.join(LISTS, 'daemons-bp.keys')))
+labels = set(rd(os.path.join(LISTS, 'daemons-stopgap.list'))) | set(rd(lst))
+
+def label(k, j):
+    return (j.get('Label') if isinstance(j, dict) else None) or k
+def wanted_off(k, j):
+    lab = label(k, j)
+    if lab in KEEP or k in KEEP:
+        return False
+    return any(h in k or h in lab for h in hw) or k in keys or lab in labels
+def by_step(j):
+    return isinstance(j, dict) and (j.get('ProgramArguments') or [None])[0] == '/usr/libexec/hakios-inject'
+
 x = os.path.join(vol, 'System/Library/xpc')
 lp = os.path.join(x, 'launchd.plist'); dp = os.path.join(x, 'launchd-disabled.plist')
-fmt_l = plistlib.FMT_BINARY if open(lp,'rb').read(6)==b'bplist' else plistlib.FMT_XML
-fmt_d = plistlib.FMT_BINARY if open(dp,'rb').read(6)==b'bplist' else plistlib.FMT_XML
-d = plistlib.load(open(lp, 'rb')); dis = plistlib.load(open(dp, 'rb'))
-ld = d['LaunchDaemons']; moved = []
-for k in list(ld):
-    lab = ld[k].get('Label', '')
-    if lab in want:
-        dis[k] = ld.pop(k); moved.append(lab)
-missing = sorted(want - set(moved) - {v.get('Label') for v in dis.values()})
-with open(lp, 'r+b') as f:
-    b = plistlib.dumps(d, fmt=fmt_l); f.seek(0); f.write(b); f.truncate()
-with open(dp, 'r+b') as f:
-    b = plistlib.dumps(dis, fmt=fmt_d); f.seek(0); f.write(b); f.truncate()
-print(f'moved {len(moved)} jobs; now {len(ld)} daemons, {len(dis)} disabled; not found: {missing}')
+lraw = open(lp, 'rb').read()
+draw = open(dp, 'rb').read() if os.path.exists(dp) else None
+fmt_l = plistlib.FMT_BINARY if lraw[:6] == b'bplist' else plistlib.FMT_XML
+fmt_d = plistlib.FMT_BINARY if draw is None or draw[:6] == b'bplist' else plistlib.FMT_XML
+d = plistlib.loads(lraw); dis = plistlib.loads(draw) if draw else {}
+jobs = d['LaunchDaemons']
+
+moved_out = [k for k, j in jobs.items() if wanted_off(k, j) and k not in dis and not by_step(j)]
+restore = [k for k, j in dis.items() if not wanted_off(k, j) and k not in jobs]
+for k in moved_out:
+    dis[k] = jobs.pop(k)
+for k in restore:
+    j = dis.pop(k)
+    if isinstance(j, dict):
+        j.pop('_PanicOnCrash', None)
+    jobs[k] = j
+off_labels = {label(k, j) for k, j in dis.items()}
+missing = sorted(labels - off_labels - KEEP)
+print(f'edit-s1: {len(moved_out)} jobs moved out, {len(restore)} put back; now {len(jobs)} in launchd.plist, {len(dis)} in launchd-disabled.plist')
+if moved_out: print('  moved out:', ' '.join(sorted(label(k, dis[k]) for k in moved_out)))
+if restore: print('  put back:', ' '.join(sorted(label(k, jobs[k]) for k in restore)))
+if missing: print('  named but not on this root:', ' '.join(missing))
+if DRY:
+    sys.exit(0)
+for p, obj, fmt, old in ((lp, d, fmt_l, lraw), (dp, dis, fmt_d, draw)):
+    b = plistlib.dumps(obj, fmt=fmt)
+    if b == old:
+        continue
+    if old is None:
+        with open(p, 'wb') as f:
+            f.write(b)
+        os.chmod(p, 0o644)
+        try: os.chown(p, 0, 0)
+        except PermissionError: pass
+        continue
+    with open(p, 'r+b') as f:      # in place: same inode, owner, mode, flags
+        f.seek(0); f.write(b); f.truncate()
 mc = os.path.join(vol, 'private/var/local/mtl2-clients')
 if not os.path.exists(mc):
     sys.exit(0)
