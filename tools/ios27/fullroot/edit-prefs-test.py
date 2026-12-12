@@ -3,9 +3,9 @@
 """edit-prefs-test.py : steps.d/edit-prefs.py on a scratch root (host test; chown is a no-op here).
 Without any switch the preferences are what they were before the frame-rate switches (Reduce Transparency / Reduce Motion
 off, no CAEnableDeepFramebuffer, no status bar class); each switch sets exactly its keys; set back to off, its keys go;
-a bad value is refused. SCION_GPSD_OFF: without it no com.apple.coregps file is made anywhere; with it ForceDisableGpsd is
-true in the any-user file (0644) and in gpsd's own (0600), other keys of an existing file are kept; off again, the key is
-gone and a file that held nothing else is removed."""
+a bad value is refused. SCION_GPSD_OFF (on by default): with SCION_GPSD_OFF=0 no com.apple.coregps file is made anywhere;
+unset or 1, ForceDisableGpsd is true in the any-user file (0644) and in gpsd's own (0600), other keys of an existing file are
+kept; set to 0 again, the key is gone and a file that held nothing else is removed."""
 import os, plistlib, runpy, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.environ.get('EDIT_PREFS_UNDER_TEST') or os.path.join(HERE, 'steps.d', 'edit-prefs.py')   # the variable: a copy with a fault put in
@@ -64,11 +64,14 @@ def tree(root):     # every file of the root that is not one of mobile's prefere
     return sorted(os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs
                   if 'private/var/mobile/' not in os.path.join(d, f) + '/')
 with tempfile.TemporaryDirectory() as root:
-    r = run(root)
-    check('gpsd: default run writes nothing outside mobile\'s preferences', r.returncode == 0 and tree(root) == [])
-    check('gpsd: default run says nothing about location', 'location switch' not in r.stdout)
     r = run(root, SCION_GPSD_OFF='0')
-    check('gpsd: SCION_GPSD_OFF=0 is the default', r.returncode == 0 and tree(root) == [])
+    check('gpsd: SCION_GPSD_OFF=0 writes nothing outside mobile\'s preferences', r.returncode == 0 and tree(root) == [])
+    check('gpsd: SCION_GPSD_OFF=0 says nothing about location', 'location switch' not in r.stdout)
+    r = run(root)
+    check('gpsd: on by default (no variable): both files, ForceDisableGpsd true', r.returncode == 0 and 'ForceDisableGpsd YES' in r.stdout
+          and gps(root, GPS_ANY) == {'ForceDisableGpsd': True} and gps(root, GPS_OWN) == {'ForceDisableGpsd': True})
+    r = run(root, SCION_GPSD_OFF='0')
+    check('gpsd: SCION_GPSD_OFF=0 after the default removes both files', r.returncode == 0 and tree(root) == [])
     r = run(root, SCION_GPSD_OFF='1')
     check('gpsd: switch on succeeds and says so', r.returncode == 0 and 'ForceDisableGpsd YES' in r.stdout)
     check('gpsd: ForceDisableGpsd true, and nothing else, in the any-user file and in gpsd\'s own',
@@ -78,13 +81,13 @@ with tempfile.TemporaryDirectory() as root:
     check('gpsd: modes 0644 (any user) and 0600 (gpsd\'s own)', mode(GPS_ANY) == 0o644 and mode(GPS_OWN) == 0o600)
     r = run(root, SCION_GPSD_OFF='1')
     check('gpsd: a second run changes nothing', gps(root, GPS_ANY) == {'ForceDisableGpsd': True} and tree(root) == sorted((GPS_ANY, GPS_OWN)))
-    r = run(root)
+    r = run(root, SCION_GPSD_OFF='0')
     check('gpsd: off again, both files are gone', r.returncode == 0 and tree(root) == [])
     os.makedirs(os.path.dirname(os.path.join(root, GPS_ANY)), exist_ok=True)
     open(os.path.join(root, GPS_ANY), 'wb').write(plistlib.dumps({'EnableGalileo': True, 'ForceDisableGpsd': False}))
     r = run(root, SCION_GPSD_OFF='1')
     check('gpsd: an existing file keeps its other keys', gps(root, GPS_ANY) == {'EnableGalileo': True, 'ForceDisableGpsd': True})
-    r = run(root)
+    r = run(root, SCION_GPSD_OFF='0')
     check('gpsd: off again, the key is gone and the other key stays', gps(root, GPS_ANY) == {'EnableGalileo': True} and gps(root, GPS_OWN) is None)
     for v in ('yes', '2', 'true'):
         r = run(root, SCION_GPSD_OFF=v)
