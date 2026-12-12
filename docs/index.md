@@ -92,6 +92,8 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
 - [Screen-off power](screen-off-power.md): what the Galaxy S9 does with its screen off, and `panel_sleep=1`, `sleep_cores=1` (off by default).
 - [The passcode](passcode.md): Settings' passcode and the lock screen, on a key store with no Secure Enclave (it locks the
   screen, it does not encrypt), and how to get back in (`passcode_reset=1`).
+- [Haptics on iOS 27](ios27/HAPTICS.md): the Galaxy S9's vibration motor for iOS's haptics (`haptics=1`, off by default): the
+  MAX77705 bits it may change and nothing else of the charger's chip, its limits, and the phone test.
 - [Face ID, studied](ios27/BIOMETRICS.md): what Face ID is made of on iOS 27, what the Galaxy S9 can offer in its place, and why
   Scion offers a passcode and will not present anything as Face ID.
 - [The iris camera](iris-camera.md): why the Galaxy S9's infrared iris camera's frames never reach memory (Samsung keeps them in the
