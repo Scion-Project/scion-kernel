@@ -42,6 +42,7 @@ The root build runs it as cache-pipeline step 5c, and `check-root.sh` fails a ro
 attach it and run the script on `System/Library/Caches/com.apple.dyld`. The root's cache files are hard links of the cryptex copy,
 so one write covers both. `--dry-run` says whether a cache is patched. `--numer/--denom` are there for another device's timebase.
 No Apple code is in the repository: the script carries only the instruction patterns it looks for and the words it writes.
+`tools/ios27/speed/timebase-test.py` (run by CI) checks it and `audio-timebase.py` on synthetic caches with no network and no image. It covers four cases: a stock cache gets the expected words; a patched one is reported and left alone; an unknown or half-patched one is refused and nothing is written; a dry run writes nothing.
 
 Why not the kernel: see "Why not the kernel" below.
 
