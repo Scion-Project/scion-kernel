@@ -178,6 +178,19 @@ unsigned mm_switch_hang_reports(void);
 void mm_verbose_check(void);
 /* The tests: the switches read again from the environment (a device open reads them once a process). */
 void mm_switches_reread(void);
+/* MM_LAZY_HEAP=1 (an mtl2-env line; off by default): the tiler heap (MM_TILER_HEAP_MB, 16) and the sample positions
+ * are made by a device's first render pass instead of at its open, so a device that never draws holds neither. */
+struct mm_heap_stats {
+   uint64_t bytes;           /* the tiler heap now (0: not made) */
+   uint64_t positions_bytes; /* the sample positions now */
+   unsigned makes;           /* times the pair was made (1 once a pass began) */
+   bool lazy;                /* MM_LAZY_HEAP as the device read it at its open */
+};
+struct mm_device;
+void mm_device_heap_stats(struct mm_device *, struct mm_heap_stats *);
+bool mm_device_heap_ensure(struct mm_device *);
+/* The tests' twins: 1 makes the heap at device open whatever MM_LAZY_HEAP says; 2 makes one at every render pass */
+extern unsigned mm_lazy_heap_mutation;
 
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);

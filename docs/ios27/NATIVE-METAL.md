@@ -189,6 +189,9 @@ What it does change:
 
 ## 6. Memory, IOSurface and the drawable
 
+What a client costs in wired memory (the bridge's 57 MiB, this driver's 16 MiB tiler heap and the `MM_LAZY_HEAP=1` switch that
+makes it at the first render pass) is in METAL-MEMORY.md.
+
 - Buffers and textures are Panfrost BOs through the shim (CREATE_BO, then the kernel maps them into the process at the "mmap offset").
   Mappings are **cacheable**. Starbite found that write-combined mappings make LSE atomics fault on the 9810, and the kernel's cleans at
   submit, from LIQUID-GLASS.md, handle coherence.
