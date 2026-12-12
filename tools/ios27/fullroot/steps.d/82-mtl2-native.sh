@@ -24,7 +24,12 @@
 #     also com.apple.WebKit.GPU, in mtl2-native AND in mtl2-clients (it needs a device to be native at all). On metal2vulkan that
 #     process spends 4.7-6.5 s opening the device and then compiles a 24 522-instruction compute shader for ~25 s on the thread that
 #     asked, so WebKit declares it Unresponsive after 15 s and kills it, for ever (12 Dec, con-tt-combo1-1212-1520.log). Its markers
-#     go in mtl2-native-refused/ like backboardd's: a refusal sends its next launch back to metal2vulkan.
+#     go in mtl2-native-refused/ like backboardd's: a refusal sends its next launch back to metal2vulkan. It also gets a launch
+#     proof of its own, a "com.apple.WebKit.GPU $WEBKIT_GPU_PROVEN" line (default "1 15": one command buffer completed 15 s
+#     after the device opened) first in /private/var/local/mtl2-native-proven (other lines kept): it draws a few command
+#     buffers a minute and is killed when Safari closes, so 600 would never prove it and every Safari launch after the first
+#     would be metal2vulkan's. backboardd, which no line names, keeps 600 and 15. Off again, that line is removed (and the
+#     file, when nothing else is in it).
 #   MTL2_NATIVE=0: no /private/var/local/mtl2-native (every process on metal2vulkan; the dylib and the cache stay, unused).
 #     On a phone: rm /private/var/local/mtl2-native (read at each process's device open: respring or reboot).
 # Idempotent; as root on a root mounted with owners.
@@ -75,6 +80,14 @@ fi
 # the switch
 [[ -f $L/mtl2-native && "$(cat "$L/mtl2-native")" == "$PROCS" ]] || printf '%s\n' "$PROCS" > "$L/mtl2-native"
 chown 0:0 "$L/mtl2-native" 2>/dev/null || true; chmod 0644 "$L/mtl2-native"
+# WebKit's GPU process: its own launch proof (mtl2-native-proven, NATIVE-METAL.md §0), first so that it wins over any pattern
+P=$L/mtl2-native-proven
+others=$(grep -v "^$WK[[:space:]]" "$P" 2>/dev/null || true)
+if [[ $WEBKIT == 1 ]]; then want=$(printf '%s %s\n%s\n' "$WK" "${WEBKIT_GPU_PROVEN:-1 15}" "$others" | sed '/^$/d')
+else want=$others; fi
+if [[ -z $want ]]; then rm -f "$P"
+elif [[ ! -f $P || "$(cat "$P")" != "$want" ]]; then printf '%s\n' "$want" > "$P"; fi
+[[ ! -f $P ]] || { chown 0:0 "$P" 2>/dev/null || true; chmod 0644 "$P"; }
 # the launch guard's marker directory: written by the native processes themselves (uid 501)
 G=$L/mtl2-native-refused
 [[ -d $G ]] || { rm -f "$G"; mkdir -p "$G"; }
@@ -118,4 +131,4 @@ else
         cache="$n entries from $WARM (QuartzCore ${have:0:12})"
     fi
 fi
-echo "82-mtl2-native: ON  mtl2-native: $(cat "$L/mtl2-native") | libmali_metal $(sha "$B/libmali_metal.dylib" | cut -c1-12) | markers: $G (0777) | cache: $cache"
+echo "82-mtl2-native: ON  mtl2-native: $(cat "$L/mtl2-native") | libmali_metal $(sha "$B/libmali_metal.dylib" | cut -c1-12) | markers: $G (0777) | proven: $(if [[ -f $P ]]; then tr '\n' ';' < "$P"; else echo "600 cbs/15 s for all"; fi) | cache: $cache"
