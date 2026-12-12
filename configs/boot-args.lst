@@ -108,6 +108,7 @@ bt_addr	k
 bt_addr_efs	k
 bt_again	k
 bt_baud	k
+bt_census	k
 bt_expander_reset	k
 bt_hcd	k
 bt_hcd_wait	k
