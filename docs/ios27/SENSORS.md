@@ -13,6 +13,7 @@ a phone on 12 November 2026, and what is still open.
 | its place in the tree | the fork (`Scion-Project/xnu`): `bsd/conf/files`, `bsd/sys/hakios.sensors.h`, `bsd/sys/hakios.exynos_spi.h`, the call in `IOKitBSDInit.cpp`, the PMIC's registers through `starlte_pmic_read/write` | |
 | the hub's firmware | not in any repository (below); the fork's `bsd/dev/starlte_fw.c` hands it to the driver from the device tree | `tools/ios27/adt-firmware.py` when the image is packed |
 | the accelerometer and the gyroscope for iOS | the fork's `iokit/Kernel/arm/hid/SweetHIDSensors.cpp`: two HID event services of Apple's vendor page (0xFF00, usages 3 and 9), fed by the driver's `hakios_ssp_tap()` | `shub_hid=3` |
+| the light, proximity, magnetometer and barometer for iOS | the same file: four more services (below), with the units and the rules in `drivers/input/ssp/hakios.shub_hid.h`, which `profiles/ios-27.copy` puts beside it | `shub_hid=0x10`, `0x20`, `0x40`, `0x80` |
 | the device's orientation | `tools/ios27/sensors/orientation.c`, a library in backboardd (`/usr/lib/o.dylib`), put on the root by the root build's step `90-sensors` | `;/usr/lib/o.dylib,backboardd` in `sweetinject=`, which `make-boot-image.sh` adds from the root build's record |
 
 Nothing of this runs without its argument: no `shub=`, nothing mapped or powered; no `shub_hid=`, no HID services; the
@@ -44,7 +45,7 @@ flat tree, which stays in memory. Keep such an image private: the firmware is no
 |---|---|
 | `shub_say=N` | every N seconds two lines: the accelerometer's mean (counts and mm/s2) and the gyroscope's (counts and thousandths of a degree a second), the samples, the longest step between two, and how far the gyroscope says the phone has turned |
 | `shub_selfread=N` | 30 s after the boot, `/dev/hakios-sensors` read for N seconds from inside the kernel, as a program would: each sensor's rate, the longest step, what the queue lost. `sysctl kern.hakios.sensors_selfread=N` again |
-| `shub_hid=N` (the fork) | 1 the accelerometer's HID service, 2 the gyroscope's, 4 send from the start instead of waiting for a client's `ReportInterval`, 8 log what the event system sets |
+| `shub_hid=N` (the fork) | 1 the accelerometer's HID service, 2 the gyroscope's, 4 send from the start instead of waiting for a client's `ReportInterval`, 8 log what the event system sets, 0x10 the ambient light sensor's, 0x20 the proximity sensor's, 0x40 the magnetometer's, 0x80 the barometer's |
 
 A line of text written to `/dev/hakios-sensors` is put in the kernel's log with the writer's name; the orientation
 library says what it does that way, so it shows on the USB console.
@@ -60,6 +61,66 @@ the accelerometer's sign turned (lying face up: Android +1 g on z, iOS -1 g).
   `SSP Gyro Send 1 1 4465 -29150 14825`: the same sample in counts). `userland/src/inject.c` of the 16.5 line assumed
   16400 counts a degree a second, which is 1.74 times too fast; it is left as it was there (not run again on 16.5).
   The hub subtracts its own gyroscope calibration a few seconds after the start.
+
+## Light, proximity, magnetometer and barometer (December 2026; not yet run on a phone)
+
+The hub reads all four by default (`shub_sensors` 0x2b3; light, proximity and pressure every 200 ms, the magnetometer
+every 20 ms), and their samples have reached `/dev/hakios-sensors` since November. The fork's `SweetHIDSensors.cpp`
+now has a HID event service for each, every one behind its own bit of `shub_hid`:
+
+| Bit | Service | Event | Sent |
+|---|---|---|---|
+| 0x10 | ambient light, 0xFF00/0x04 | type 12; Level and Illuminance in lux, ColorTemperature in K when the hub's is 1000-20000 | at the first valid reading, then on a change of more than 5 % or more than 2 lux, or once a second; whether or not a client asked. `copyEvent` gives the last one (CoreBrightness asks so) |
+| 0x20 | proximity, 0xFF00/0x08, `Placement` 1 | type 14; the Receiver bit (0x40) while something is near, 0 when not; level 0 | at the first valid reading, then on a change; whether or not a client asked |
+| 0x40 | magnetometer, 0xFF00/0x0A | type 21; x, y, z in uT (16.16) | every sample while a client asked for reports (or with 4), as the motion sensors |
+| 0x80 | barometer, HID sensor page 0x20, usage 0x31 | type 37; hPa (16.16), a sequence number | the same |
+
+The rule over all four: **a reading that is not one gives no event.**
+- What is not a reading:
+  - a lux the hub's unsigned field could not hold, or more than 200000;
+  - a proximity byte that is neither 0 nor 1;
+  - a pressure outside 300-1100 hPa;
+  - a field axis beyond the chip's ±4900 uT, or an accuracy outside 0-3.
+- Such a reading also drops the service's last event, so `copyEvent` answers nothing rather than an old value. The first
+  three such readings are logged ("SWEET HID: the ... reading ... is not one").
+- Nothing is sent before the first valid reading.
+
+`tools/shub-hid-test.sh` (CI) checks the header against the hub's own lines in `tools/shub-hid/recorded.txt`:
+- all 28 recorded `Sensor_Baro-<raw>,<hPa>` lines agree with raw / 4096 to the hundredth;
+- the console's last samples convert: 370 lux at 4430 K, far, 1011.14 hPa, and 54.3 uT, which is the earth's field;
+- invalid values give nothing, and the light's and the proximity's sending rules hold;
+- no conversion overflows over the hub's whole range.
+
+What is not known yet:
+- **The barometer's service.** iOS 16.5 had none, and which service iOS 27's pressure clients open has not been looked
+  up. Page 0x20 / usage 0x31 is HID's own "atmospheric pressure", a guess.
+- **The magnetometer's scale.** 0.015 uT a count is inferred: the field's size comes out as the earth's (54 uT here, 51
+  in 16.5's notes), and at the chip's own 0.15 uT a count it would be ten times that. It has not been checked against a
+  compass.
+- The hub's accuracy (0-3) is checked but not carried: the compass event has no field for it.
+- Which of iOS 27's clients open the four services, and whether auto-brightness follows the light, is for the phone
+  (below).
+
+### Phone test needed
+
+Nothing here needs the owner: the services only report.
+1. Boot with `shub=6 shub_hid=0x33`: the motion pair, light and proximity.
+   - Expect "SWEET HID: ambient light sensor registered (page 0xff00 usage 4; shub_hid=0x33)", then "... proximity
+     sensor registered (page 0xff00 usage 8 ...)".
+   - Within a second or two of the boot, expect "SWEET HID: the ambient light sensor's first event (L C 0 0 from the hub;
+     N clients)" and "the proximity sensor's first event (0 ADC 0 0 ...)".
+   - On the USB console, `sensors` shows the same light and proximity samples. The lux in the event line must be the
+     console's lux; it is never another number.
+2. Turn Auto-Brightness on (Settings > Accessibility > Display & Text Size). Cover the sensors at the top of the screen,
+   beside the earpiece, for 5 s, then uncover them: the backlight should dim, then come back.
+   - backboardd's and CoreBrightness's log lines say whether they took the service.
+3. Proximity: hold a hand over the top of the screen. `sensors` should say NEAR, and the SpringBoard log should show a
+   proximity change. (The screen blanks only during a call.)
+4. Add 0x40 and 0x80 (`shub_hid=0xf3`) and open Compass. Expect "the magnetometer's reports on" when Compass
+   starts, and a heading that turns with the phone. If "the barometer's reports on" never comes, no client opened that service: note it here.
+
+Safety stop: none needed, nothing is driven. To take a service away, drop its bit and reboot. An unknown fault in the
+services: `shub_hid=3`, as before.
 
 ## Seen on the phone (12 November 2026, one Galaxy S9, iOS 27.0.1)
 
@@ -116,6 +177,7 @@ The step has not been run on a phone; the library it installs is the one seen on
   a phone of this size).
 - An application reading raw values through CoreMotion: nothing on the test root asked for them (`ReportInterval` was
   never set on the services), so the events' units are checked only against the hub's own figures.
-- The magnetometer, barometer, light and proximity sensors reach `/dev/hakios-sensors` but have no HID service here.
+- The light, proximity, magnetometer and barometer services (above) have not run on a phone; the barometer's service and
+  the magnetometer's scale are guesses to be checked.
 - The hub's record 0x0B (its gyroscope calibration, once after the start) is not parsed: one frame a boot is counted bad.
 - The hub thread polls the hub's request pin every 4 ms (Samsung uses an interrupt).
