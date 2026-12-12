@@ -17,7 +17,7 @@
 #                     instruction shape and constant value, 298 edits in 24B156
 #   5e cntfrq-fix     the sites that read CNTFRQ_EL0 (0 on the S9, firmware never set it) and divide by it -> +inf scale: WebKit's
 #                     WTF monotonic clock (Safari relaunch loop) and VisualLocalization's timers (docs/ios27/TIMEBASE.md,
-#                     "CNTFRQ_EL0 reads zero"); OFF by default, CNTFRQ_FIX=1 turns it on; found by instruction shape, 25 sites
+#                     "CNTFRQ_EL0 reads zero"); ON by default since the phone test passed (sk #669), CNTFRQ_FIX=0 turns it off; found by instruction shape, 25 sites
 #   6 rewrite-grow   full AOT rewrite of every remaining non-ARMv8.0 instruction (LSE cold images, FP16, FCMA, DotProd, RDM,
 #                     BF16, I8MM, SHA3, JSCVT, LRCPC2, LOR) with stubs in grown TEXT mappings; fix-cs extends the code signature
 #   7 grow-check      off-phone replay of the shared-region mapping rules + re-decode of every site/thunk/body (must exit 0)
@@ -56,7 +56,7 @@ PATCHES=${IOS27_PRIVATE:-$PIPE/../private}/patches.txt   # "VA EXPECT NEW note" 
 if [[ -f $PATCHES ]]; then while read -r va exp new rest; do [[ $va == \#* || -z $va ]] && continue; $CP $va $exp $new; done < "$PATCHES"; else echo "no $PATCHES: no cache word patches"; fi
 echo "== 5c swift-timebase $(date -u +%T)"; $PY -I $TOOLS/speed/swift-timebase.py "$C"
 echo "== 5d audio-timebase $(date -u +%T)"; $PY -I $TOOLS/speed/audio-timebase.py "$C" | tail -3
-if [[ ${CNTFRQ_FIX:-0} == 1 ]]; then echo "== 5e cntfrq-fix $(date -u +%T)"; $PY -I $TOOLS/speed/cntfrq-fix.py "$C" | tail -3; else echo "== 5e cntfrq-fix off (CNTFRQ_FIX=1 to enable) $(date -u +%T)"; fi
+if [[ ${CNTFRQ_FIX:-1} == 1 ]]; then echo "== 5e cntfrq-fix $(date -u +%T)"; $PY -I $TOOLS/speed/cntfrq-fix.py "$C" | tail -3; else echo "== 5e cntfrq-fix off (CNTFRQ_FIX=0) $(date -u +%T)"; fi
 echo "== 5b fips-seal $(date -u +%T)"   # after every pass that changes libcorecrypto's __text (6 skips it), before the PRE reference
 $PY -I $TOOLS/a64e/fips-seal.py reseal $M --ref "$SRC/dyld_shared_cache_arm64e" --log "$OUT/seal.log" | tail -4
 $PY -I $TOOLS/a64e/fips-seal.py check $M --ref "$SRC/dyld_shared_cache_arm64e" | tail -4
