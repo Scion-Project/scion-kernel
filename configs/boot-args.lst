@@ -210,6 +210,7 @@ cam_shutter	k
 cam_still10	u
 cam_switch	k
 cam_trace	u
+cam_upstream	u
 cam_vblank	k
 camtl	u
 cc_fade	u
