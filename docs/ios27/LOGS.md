@@ -10,7 +10,7 @@
 ```
 joblog on  com.apple.fileindexerd      # restart it with logging; log in /private/var/local/oslog/com.apple.fileindexerd.log
 joblog off com.apple.fileindexerd      # restart it as it was (or leave it stopped if it was not enabled)
-joblog plist com.apple.homed           # print the job description it found and where (enabled / disabled)
+joblog plist com.apple.homed           # print the job description, where it was found, and any launchctl override
 joblog on com.apple.fseventsd -n       # print the launchctl commands only
 ```
 
@@ -22,7 +22,9 @@ How it works: `libsystem_trace` prints every `os_log` message of a process whose
 Scion root keeps off) or `/System/Library/LaunchDaemons/LABEL.plist`, saves it to
 `/private/var/local/oslog/jobs/LABEL.plist`, adds the variable and `StandardErrorPath`/`StandardOutPath`,
 boots the running job out (from `system/` or `user/foreground/`, waiting until it is gone), then
-bootstraps the copy into `system/` and kickstarts it. Nothing on the root changes; a reboot restores every
+bootstraps the copy into `system/` and kickstarts it. A job disabled by a launchctl override
+(`/private/var/db/com.apple.xpc.launchd/disabled.plist`) is refused, because launchd would not load it;
+`launchctl enable system/LABEL` lifts the override (and it stays lifted across reboots). Nothing on the root changes; a reboot restores every
 job. A disabled job can be run this way for a test, which is how a stop-gap daemon is looked at without a
 root rebuild.
 
