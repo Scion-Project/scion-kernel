@@ -43,6 +43,13 @@
  *   shub_ap_awake=0      do not tell the hub that the AP is awake (default 1 on the S9+: WAKEUP and RESUME after the
  *                        setup, as Samsung's sensor HAL and resume path do; a hub that thinks the AP asleep keeps parts
  *                        down). On another phone the default is 0 (the S9 has not run it); shub_ap_awake=1 asks for it
+ *   shub_lcd=N           tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's
+ *                        starlte_display_power.c; hakios.ssp_lcd.h has the rules): 1 its own messages, SLEEP after 2 s
+ *                        of the screen off and WAKEUP when it is on; 2 also the enabled sensors outside shub_off_keep=
+ *                        read every shub_off_ms= while it is told SLEEP. 0, or none: nothing.
+ *   shub_off_ms=<ms>     with shub_lcd=2: the period while the screen is off (1000; 200 to 1000; never shorter than a
+ *                        sensor's own)
+ *   shub_off_keep=<mask> with shub_lcd=2: sensors left at their own period (0x80: proximity)
  *   shub_mag=N           the magnetometer's PDC matrix of the S9+'s board (Samsung's ssp-mag-array): 1 the SM-G965F
  *                        (eur_open_26), 2 the Korean SM-G965N (kor_26); 0 (default): none sent
  *   shub_cold=0          leave LDO37 on at a warm start (default 1 on the S9+: off for 100 ms, so a hub that stopped
@@ -99,6 +106,7 @@
 #include <miscfs/devfs/devfs.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.bcm_shub.h"
+#include "hakios.ssp_lcd.h"
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
@@ -2259,6 +2267,82 @@ send_board_setup(void)
 	}
 }
 
+/*
+ * shub_lcd= (hakios.ssp_lcd.h has the rules; 0, or none: nothing): the hub told when the screen goes off and comes on.
+ * hakios_ssp_screen() only stamps the time, from any thread; the hub thread sends on its next turn.
+ */
+static uint32_t lcd_mode, lcd_off_ms = SLCD_OFF_MS_DEFAULT, lcd_keep = SLCD_KEEP_DEFAULT;
+static volatile uint64_t lcd_off_at_ns;         /* when the screen went off (0: it is on) */
+static struct slcd lcd;                         /* the hub thread's */
+static uint32_t lcd_n_sleep, lcd_n_wake, lcd_n_refused;
+
+void hakios_ssp_screen(bool on);        /* (declared for callers in the iOS 27 fork's sys/hakios.sensors.h) */
+
+void
+hakios_ssp_screen(bool on)
+{
+	uint64_t ns = on ? 0 : now_ns();
+
+	__atomic_store_n(&lcd_off_at_ns, on || ns != 0 ? ns : 1, __ATOMIC_RELEASE);
+}
+
+static uint32_t boot_ms(uint8_t id);
+
+/* shub_lcd=2, the hub thread: the enabled sensors outside shub_off_keep= slower while the hub is told SLEEP, their own
+ * period again (what user space asked for, or the boot's) once it is told WAKEUP */
+static void
+lcd_rates(bool off)
+{
+	for (uint8_t id = 0; id < 32 && id < SSP_SENSORS; id++) {
+		uint32_t own, slow;
+		uint8_t b[10] = { id };
+
+		if (!(want_sensors & (1u << id)) || !(ssp.enabled & (1ull << id))) {
+			continue;
+		}
+		lck_mtx_lock(&shub_lock);
+		own = rates_made ? rate_ms[id] : HAKIOS_SENSOR_RATE_BOOT;
+		lck_mtx_unlock(&shub_lock);
+		own = own == HAKIOS_SENSOR_RATE_BOOT ? boot_ms(id) : own;
+		slow = slcd_off_period(lcd_mode, id, lcd_keep, own, lcd_off_ms);
+		if (slow == own) {
+			continue;
+		}
+		shub_put32(b + 1, off ? slow : own);
+		say("shub: the screen %s: sensor %u every %u ms (%s %u): %s\n", off ? "off" : "on", id, off ? slow : own,
+		    off ? "its own is" : "it was", off ? own : slow,
+		    ssp_cmd(SSP_CHANGE_DELAY, SSP_AP2HUB_WRITE, 0, b, sizeof(b)) ? "taken" : "NOT taken");
+	}
+}
+
+/* shub_lcd=, every turn of the hub thread */
+static void
+lcd_turn(void)
+{
+	uint64_t off_at = __atomic_load_n(&lcd_off_at_ns, __ATOMIC_ACQUIRE), now = now_ns();
+	uint8_t msg = slcd_step(&lcd, lcd_mode, off_at != 0, off_at != 0 && now > off_at ? (now - off_at) / NSEC_PER_MSEC : 0,
+	    now / NSEC_PER_MSEC);
+	bool taken;
+
+	if (msg == 0) {
+		return;
+	}
+	taken = ssp_cmd(msg, SSP_AP2HUB_WRITE, 0, NULL, 0);
+	slcd_result(&lcd, msg, taken, now / NSEC_PER_MSEC);
+	if (!taken) {
+		lcd_n_refused++;
+	} else if (msg == SLCD_MSG_SLEEP) {
+		lcd_n_sleep++;
+	} else {
+		lcd_n_wake++;
+	}
+	say("shub: the screen %s: %s %s (%u SLEEP, %u WAKEUP, %u not taken)\n", msg == SLCD_MSG_SLEEP ? "off" : "on",
+	    msg == SLCD_MSG_SLEEP ? "SLEEP" : "WAKEUP", taken ? "taken" : "NOT taken", lcd_n_sleep, lcd_n_wake, lcd_n_refused);
+	if (taken && lcd_mode >= 2) {
+		lcd_rates(msg == SLCD_MSG_SLEEP);
+	}
+}
+
 static char console_cmd[64];
 static void console_do(void);
 
@@ -2354,6 +2438,9 @@ run(void)
 					say("shub: sensor %u off\n", id);
 				}
 			}
+		}
+		if (lcd_mode != 0) {
+			lcd_turn();
 		}
 		if (rate_pending) {
 			apply_rates();
@@ -2643,6 +2730,9 @@ hakios_ssp_init(void)
 	ap_awake = strcmp(HAKIOS_DEVICE, "star2lte") == 0;
 	PE_parse_boot_argn("shub_ap_awake", &ap_awake, sizeof(ap_awake));
 	PE_parse_boot_argn("shub_mag", &mag_board, sizeof(mag_board));
+	PE_parse_boot_argn("shub_lcd", &lcd_mode, sizeof(lcd_mode));
+	PE_parse_boot_argn("shub_off_ms", &lcd_off_ms, sizeof(lcd_off_ms));
+	PE_parse_boot_argn("shub_off_keep", &lcd_keep, sizeof(lcd_keep));
 	PE_parse_boot_argn("shub_log", &log_frames, sizeof(log_frames));
 	PE_parse_boot_argn("shub_div", &div_ratio, sizeof(div_ratio));
 	PE_parse_boot_argn("shub_chub_on", &chub_on_ok, sizeof(chub_on_ok));

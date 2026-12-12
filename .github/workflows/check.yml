@@ -168,6 +168,8 @@ jobs:
         run: sh tools/bcm-bt-parsers-test.sh
       - name: The Galaxy S9's Wi-Fi poll (wifi/lx/brcmfmac/lx_poll_backoff.h) spaces its looks on a quiet link only when asked, never past its ceiling, and is back to brcmfmac_poll_ms at the first look that finds something (sanitizers)
         run: sh tools/lx-poll-backoff-test.sh
+      - name: The Galaxy S9's sensor hub told the screen's state (hakios.ssp_lcd.h), SLEEP only after two seconds off, WAKEUP at once and until taken, only those two messages, sensors never read faster; nine broken variants must fail (sanitizers)
+        run: sh tools/ssp-lcd-test.sh
       - name: The vendor-command table of the Galaxy S9's Bluetooth (bt_vsc) answers whole replies and touches nothing else (sanitizers)
         run: sh tools/bt-vsc-test.sh
       - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)

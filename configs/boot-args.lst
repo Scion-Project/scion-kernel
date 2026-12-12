@@ -628,9 +628,12 @@ shub_gyro_cal	k
 shub_hello	k
 shub_hid	k
 shub_keep	k
+shub_lcd	k
 shub_log	k
 shub_mag	k
 shub_ms	k
+shub_off_keep	k
+shub_off_ms	k
 shub_peek	k
 shub_req_len	k
 shub_req_rpc	k
