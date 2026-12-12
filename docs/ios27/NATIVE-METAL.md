@@ -159,8 +159,14 @@ What it does change:
   - a vertex/tiler chain (one VERTEX and one TILER job a draw, linked by `next_job` and job-index dependencies as `pan_jc_add_job` links them);
   - a FRAGMENT job over a multi-target framebuffer descriptor (v6 `Framebuffer`: parameters, padding, optional ZS/CRC extension, render
     targets), with one tiler context and heap per batch.
-  - Consecutive encoders over the same attachments with load and store actions that allow it are merged into one batch, as hakios-metal
-    joins passes. A pass with no draws is a FRAGMENT job only (the clear).
+  - A pass with no draws is a FRAGMENT job only (the clear).
+  - **Pass merging** (`MM_PASS_MERGE`, off by default; 1 counts, 2 merges): a render encoder over the same attachments as one of the
+    last 12 passes of its command buffer (same base, level, format, size and attachment count; no clear; no event op or CPU blit
+    after it; no pass between whose memory overlaps either one's, where either writes) continues that pass instead of starting a
+    new one: one writeback and one preload fewer, two chains fewer. The ten-second perf block says `pass merge` with candidates,
+    merges and why the others were not. On app open/close (phone 2, 11 Dec) it merges 0.7 of 15–16 passes a frame; the rest
+    are distinct targets (12–13 a frame) or the drawable split around backdrop passes that sample it (1.6–1.8), which no merge can
+    remove. It cut kernel chains 3 % and queue wait 13 % there but moved no frame rate measurably, so it stays off.
 - **Load actions.** Clear writes the render target's clear words (`clear.color_0..3`). DontCare does nothing. Load preloads: v6 frame
   shader DCDs as panfrost's `jm_preload_fb` emits them (a preload shader per format, compiled once per device).
 - **Store actions.** Store turns the render target's writeback on. DontCare and memoryless turn it off, so the target lives only in the tile buffer.
