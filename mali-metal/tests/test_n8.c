@@ -27,7 +27,8 @@
  *     of them exists (N8.2's 550 came right after its five probe textures), and the bridge makes one for every
  *     two-plane YCbCr format (rendering the converted colour, its pass refused where it cannot) and the bfloat ones;
  *     mali-metal makes them too, with a stand-in target (RGBA16Float for YCbCr, float32 for bfloat); a YCbCr texture
- *     stays refused by name, so no pass renders into one.
+ *     stays refused by name, so no pass renders into one. FigMetalTransfer's R10Unorm_PACKED / RG10Unorm_PACKED (588/589)
+ *     pipelines likewise (stand-ins R16Unorm / RG16Unorm), with their textures refused.
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -871,7 +872,7 @@ test_pipeline_formats(void)
       80,  81,  84,  85,  90,  92,  94,  105, 110, 112, 115, 116, 125, 300, 301, 302, 315, 325, 500, 502, 503, 505,
       506, 507, 508, 509, 510, 520, 522, 523, 525, 526, 527, 528, 529, 530, 540, 541, 542, 543, 544, 545, 546, 547,
       548, 550, 551, 552, 553, 554, 555, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577, 578,
-      579, 580, 581, 582, 583, 584, 585, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 608, 609, 610,
+      579, 580, 581, 582, 583, 584, 585, 588, 589, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 608, 609, 610,
       611, 612, 613, 615, 616, 617, 618, 619, 620};
    unsigned made = 0;
    for (unsigned i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
@@ -903,6 +904,15 @@ test_pipeline_formats(void)
    CHECK(!yt && strstr(mmd_last_error(), "not supported"), "twin: a YCbCr texture refused by name (%s)",
          mmd_last_error());
    mmd_texture_release(yt);
+   /* nor into R10Unorm_PACKED / RG10Unorm_PACKED (588/589): their pipelines exist (FigMetalTransfer makes them before
+    * any pass), their textures do not */
+   for (uint64_t pf = 588; pf <= 589; pf++) {
+      yd.format = pf;
+      yt = mmd_texture_new(dev, &yd);
+      CHECK(!yt && strstr(mmd_last_error(), "not supported"), "twin: a texture of %llu refused by name (%s)",
+            (unsigned long long)pf, mmd_last_error());
+      mmd_texture_release(yt);
+   }
    free(rpd);
    mmd_function_release(vs);
    mmd_function_release(fs);
