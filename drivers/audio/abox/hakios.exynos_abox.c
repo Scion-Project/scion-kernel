@@ -66,6 +66,9 @@
  *   abox_rdma_fmt=0    leave RDMA0 CTRL0's FORMAT/FUNC/BUF_UPDATE and SBANK_LIMIT as they read (1: calliope's values)
  *   abox_ring_pa=PA    the ring at this physical address of abox_rmem (0xFB200000 + 40 MB) instead of the kernel's memory
  *   abox_mic=1         with abox=8: /dev/hakios-mic, the codec's main microphone for iOS, recorded through UAIF0 and WDMA1
+ *                      (its further bits, each off until a phone has passed its test: 2 the top microphone is there
+ *                      for iOS to pick, 4 the microphones have power only while something records, 8 with 2: two
+ *                      channels, the main and the top one)
  *                      whenever iOS listens (its section below; the codec made ready by cs47l93=6); 0 or none: no device
  *
  * USB console (hakios.dwc3.c, usb_gadget=5): "abox" prints the state of the path and the amplifiers' status registers.
@@ -173,6 +176,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cs47l93_mic.h"    /* the codec told when a capture starts and ends */
 #include "hakios.mic_level.h"     /* what the samples say of the microphone */
+#include "hakios.mic_select.h"    /* which microphones iOS has, and which it takes */
 #ifndef VM_WIMG_WCOMB
 #define VM_WIMG_WCOMB           0x6     /* osfmk/arm/memory_types.h (not reachable from bsd/dev): Normal, uncached */
 #endif
@@ -1473,6 +1477,12 @@ step_sink(void)
 	say("abox: 8: /dev/hakios-audio plays through ABOX; the amplifiers start when iOS plays\n");
 	if (mic_for_ios && hakios_audio_input_create("the Galaxy S9's main microphone (the codec's IN3L) through ABOX's UAIF0 and "
 	    "WDMA1, while iOS listens (abox_mic=1)")) {
+		/* abox_mic's bit 1: the top microphone too; bit 3 with it: two channels (off: one microphone, one channel) */
+		if (mic_for_ios & 2u) {
+			hakios_audio_input_have(HAKIOS_MIC_BIT(HAKIOS_MIC_MAIN) | HAKIOS_MIC_BIT(HAKIOS_MIC_TOP), (mic_for_ios & 8u) ? 2 : 1);
+			say("abox: mic: abox_mic=%u: the top microphone is there for iOS%s\n", mic_for_ios,
+			    (mic_for_ios & 8u) ? ", two channels (the main one, the top one)" : " to pick");
+		}
 		say("abox: 8: /dev/hakios-mic: the codec's microphone, recorded through WDMA1 whenever iOS listens\n");
 	}
 	(void)stream_run(0, 0);
@@ -1818,7 +1828,18 @@ static uint32_t live_last;                      /* how far into the ring WDMA1's
 static uint64_t live_frames, live_began_us, live_said_us;
 static uint32_t live_count;
 static struct mic_level live_level;             /* the left slot's level (hakios.mic_level.h): no sample is kept */
-static int16_t live_mono[REC_PERIOD_BYTES / FRAME_BYTES];
+static int16_t live_out[REC_PERIOD_BYTES / 2];  /* (a period's samples: both slots at most) */
+static uint32_t live_sel;                       /* the selection this capture follows (hakios.mic_select.h) */
+static struct mic_level live_level2;            /* the second channel's, when there are two */
+
+/* a selection as the codec is told it: with one channel both slots carry its microphone, as they always have */
+static uint32_t
+live_word(uint32_t select)
+{
+	unsigned first = hakios_mic_select_mic(select, 0), second = hakios_mic_select_mic(select, 1);
+
+	return cs47l93_capture_word(first, second != HAKIOS_MIC_NONE ? second : first);
+}
 
 static bool
 live_start(void)
@@ -1833,7 +1854,8 @@ live_start(void)
 		return false;
 	}
 	/* the codec's microphones for this capture (with abox_mic=1 they are on already and this does nothing) */
-	hakios_cs47l93_capture(cs47l93_capture_word(CS47L93_MIC_MAIN, CS47L93_MIC_MAIN));
+	live_sel = hakios_audio_input_select();
+	hakios_cs47l93_capture(live_word(live_sel));
 	(void)poke_bits(&abox, "WDMA1_CTRL0 (ENABLE)", W1(RDMA_CTRL0), RDMA_ENABLE, RDMA_ENABLE);
 	wdma_on = true;
 	(void)poke_bits(&abox, "UAIF0_CTRL0 (MIC_ENABLE)", ABOX_UAIF_CTRL0(0), UAIF_MIC_ENABLE, UAIF_MIC_ENABLE);
@@ -1848,6 +1870,7 @@ live_start(void)
 	live_last = 0;
 	live_frames = 0;
 	mic_level_start(&live_level);
+	mic_level_start(&live_level2);
 	live_began_us = live_said_us = now_us();
 	hakios_audio_input_begin();
 	live = true;
@@ -1870,6 +1893,17 @@ live_say(const char *when)
 	    mic_level_rms10(&live_level) / 10, mic_level_rms10(&live_level) % 10, mic_level_zero_permille(&live_level),
 	    mic_level_noise_zero_permille(mic_level_rms10(&live_level)), mic_level_crossing_hz(&live_level, HAKIOS_ABOX_RATE),
 	    mic_level_tilt_permille(&live_level), mic_verdict_name(mic_level_verdict(&live_level)));
+	if (hakios_mic_select_channels(live_sel) == 2) {
+		say("abox: mic: level of the second channel: RMS %u.%u, zeroes %u of 1000 (noise of this RMS has %u), tilt %u of 1000: %s\n",
+		    mic_level_rms10(&live_level2) / 10, mic_level_rms10(&live_level2) % 10, mic_level_zero_permille(&live_level2),
+		    mic_level_noise_zero_permille(mic_level_rms10(&live_level2)), mic_level_tilt_permille(&live_level2),
+		    mic_verdict_name(mic_level_verdict(&live_level2)));
+	}
+	if (live_sel != HAKIOS_MIC_MAIN) {
+		say("abox: mic: the microphones of it: %s%s%s\n", hakios_mic_name(hakios_mic_select_mic(live_sel, 0)),
+		    hakios_mic_select_channels(live_sel) == 2 ? " and " : "",
+		    hakios_mic_select_channels(live_sel) == 2 ? hakios_mic_name(hakios_mic_select_mic(live_sel, 1)) : "");
+	}
 }
 
 static void
@@ -1886,7 +1920,20 @@ static void
 live_follow(void)
 {
 	uint32_t status = rd(&abox, W1(RDMA_STATUS)), pos = (RDMA_RBUF_OFFSET(status) + RDMA_RBUF_CNT(status)) & ~3u;
+	uint32_t channels;
 
+	if (hakios_audio_input_select() != live_sel) {
+		/* iOS picked another microphone under a running capture: the numbers so far are the old one's */
+		live_say("until iOS took another microphone");
+		live_sel = hakios_audio_input_select();
+		hakios_cs47l93_capture(live_word(live_sel));
+		mic_level_start(&live_level);
+		mic_level_start(&live_level2);
+		live_frames = 0;
+		live_began_us = now_us();
+		hakios_audio_input_begin();     /* (the ring's frames may have another width now) */
+	}
+	channels = hakios_mic_select_channels(live_sel);
 	if (pos >= REC_RING_BYTES) {
 		say("abox: mic: WDMA1's position %#x is outside the ring (STATUS %#x): stopping\n", pos, status);
 		live_stop("stopped");
@@ -1897,15 +1944,20 @@ live_follow(void)
 		uint32_t bytes = pos > live_last ? pos - live_last : REC_RING_BYTES - live_last, frames;
 		const volatile int16_t *stereo = (const volatile int16_t *)(rec_ring + live_last);
 
-		bytes = bytes > sizeof(live_mono) * 2 ? (uint32_t)sizeof(live_mono) * 2 : bytes;
+		bytes = bytes > sizeof(live_out) ? (uint32_t)sizeof(live_out) : bytes;
 		frames = bytes / FRAME_BYTES;
 		for (uint32_t i = 0; i < frames; i++) {
 			int32_t v = stereo[2 * i];
 
-			live_mono[i] = (int16_t)v;
+			live_out[channels * i] = (int16_t)v;
 			mic_level_add(&live_level, v);
+			if (channels == 2) {
+				v = stereo[2 * i + 1];
+				live_out[2 * i + 1] = (int16_t)v;
+				mic_level_add(&live_level2, v);
+			}
 		}
-		hakios_audio_input_put(live_mono, frames);
+		hakios_audio_input_put(live_out, frames * channels);
 		live_frames += frames;
 		live_last = (live_last + frames * FRAME_BYTES) % REC_RING_BYTES;
 	}

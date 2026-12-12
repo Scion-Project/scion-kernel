@@ -6,7 +6,7 @@
 # Taken on 17 November 2026 from main at a6816d1; where an open pull request grows the file, the allowance includes its
 # growth (its net added lines) so that it stays green, and the note names it: lower the number once it has merged.
 # hakios.focaltech_fw.h is made by a tool from the touch firmware (generated data, not code).
-drivers/audio/abox/hakios.exynos_abox.c                   2371  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h)
+drivers/audio/abox/hakios.exynos_abox.c                   2423  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h); #PRNUM: +52, the selection followed, two channels
 drivers/audio/codec/hakios.cs47l93.c                      1221  # #640: +151, the capture's sessions and the tone verb (the steps are hakios.cs47l93_mic.h); split next
 drivers/audio/codec/hakios.max98512.c                      906
 drivers/audio/hakios.adsp.c                               3295
@@ -86,7 +86,7 @@ tools/modem/shannon_test.c                                 982
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
-userland/src/audio_plugin.c                               1307  # 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file)
+userland/src/audio_plugin.c                               1384  # #PRNUM: +77, the microphones iOS picks from (the rules are hakios_mic_select.h); 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file)
 userland/src/camera_device.c                              2260  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537)
 userland/src/camera_isp.c                                 1235  # upstream sync 22 Nov (HakiOS 741b7010; PR open)
 userland/src/eagl.c                                       4845  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open)

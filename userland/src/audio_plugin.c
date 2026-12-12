@@ -84,6 +84,7 @@
 #include "hakios_audio_level.h"      /* the level meter: a test switch, off by default */
 #include "hakios_audio_sink.h"       /* the node opened again when the first open failed (#402) */
 #include "hakios_audio_route.h"      /* the headphones: the jack shown, whose samples the kernel gets */
+#include "hakios_mic_select.h"       /* the microphones the kernel has for iOS, and the one it takes */
 
 /* ---- the AudioServerPlugIn interface (macOS: CoreAudio/AudioServerPlugIn.h, AudioHardwareBase.h) ---- */
 
@@ -252,9 +253,14 @@ static struct device devices[] = {
  * take a codec without them (VirtualAudio asks for kAudioDevicePropertyDataSources on its input, and
  * keeps those it knows: 'imic', 'smic', 'fmic', 'lmic', 'tmic', 'umic', 'imi1' to 'imi4'). A plug-in
  * has them as a data source control on the input, which the HAL answers those properties from. There
- * is one microphone here, at the bottom: 'imic', the iPhone's internal (bottom) one.
+ * is one microphone here, at the bottom: 'imic', the iPhone's internal (bottom) one; where the kernel
+ * says it has the top one too (abox_mic's bit 1, off by default) that is 'smic', and the one iOS
+ * picks is the one the kernel records (hakios_mic_select.h).
  */
 #define MIC_SOURCE              'imic'
+/* what the kernel has (HAKIOS_MIC_GET_HAVE; one microphone on one channel when it says nothing), and iOS's pick of it */
+static struct hakios_mic_have mic_have = { .mics = HAKIOS_MIC_BIT(HAKIOS_MIC_MAIN), .channels = 1, .select = HAKIOS_MIC_MAIN };
+static UInt32 mic_source = MIC_SOURCE;
 #define MANUFACTURER            CFSTR("redwood")
 /* how often a device says where its clock is, in frames: also the largest I/O buffer the HAL will use */
 #define TIMESTAMP_PERIOD        16384
@@ -291,6 +297,26 @@ say(const char *format, ...)
 		n = sizeof(line) - 1;
 	}
 	write(2, line, (size_t)n);
+}
+
+static int mic_fd(void);
+
+/*
+ * The kernel told which microphones the capture takes: iOS's pick, and with two channels the pair (hakios_mic_select_for()).
+ * Only where the kernel has more than the one microphone: otherwise nothing is sent, as before. On the capture's node
+ * when it is open, at its opening otherwise.
+ */
+static void
+mic_select_tell(void)
+{
+	uint32_t select = hakios_mic_select_for(hakios_mic_of_source(mic_source), &mic_have);
+
+	if (mic_fd() < 0 || select == 0 || (mic_have.mics == HAKIOS_MIC_BIT(HAKIOS_MIC_MAIN) && mic_have.channels == 1)) {
+		return;
+	}
+	say("hakios: audio: the microphone iOS takes: %s%s (%s)\n", hakios_mic_name(hakios_mic_select_mic(select, 0)),
+	    hakios_mic_select_channels(select) == 2 && hakios_mic_select_mic(select, 1) != hakios_mic_select_mic(select, 0) ?
+	    " and the other built-in one" : "", ioctl(mic_fd(), HAKIOS_MIC_SET_SELECT, &select) == 0 ? "taken" : strerror(errno));
 }
 
 /* The volume control's scale: a straight line of decibels over VOLUME_RANGE_DB. */
@@ -510,6 +536,18 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 		}
 	}
 	jack_watch();
+	/* the microphones the kernel has for iOS (an older kernel refuses the question: the one, as before) */
+	{
+		struct hakios_mic_have have;
+
+		if (sink >= 0 && ioctl(sink, HAKIOS_MIC_GET_HAVE, &have) == 0 && hakios_mic_has(&have, HAKIOS_MIC_MAIN) &&
+		    (have.channels == 1 || have.channels == 2) && (have.mics != mic_have.mics || have.channels != mic_have.channels)) {
+			mic_have = have;
+			CODEC->input_channels = have.channels;
+			say("hakios: audio: the kernel has more microphones for iOS (mask %#x), %u channel%s\n", have.mics, have.channels,
+			    have.channels == 1 ? "" : "s");
+		}
+	}
 	receiver_enabled = boot_arg_on("audio_receiver");
 	codec_jack = route_codec_has_output(route_known);
 	if (codec_jack || receiver_enabled) {
@@ -636,16 +674,25 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			WORD(0);
 			break;
 		case kAudioSelectorControlPropertyCurrentItem:
-		case kAudioSelectorControlPropertyAvailableItems:
-			WORD(MIC_SOURCE);
+			WORD(mic_source);
 			break;
-		case kAudioSelectorControlPropertyItemName:
-			if (qualifier_size == sizeof(UInt32) && qualifier != NULL && *(const UInt32 *)qualifier == MIC_SOURCE) {
-				STRING(CFSTR("Bottom"));
-			} else {
-				STRING(CFSTR(""));
+		case kAudioSelectorControlPropertyAvailableItems: {
+			uint32_t sources[HAKIOS_MIC_COUNT];
+			unsigned n = hakios_mic_sources(&mic_have, sources, HAKIOS_MIC_COUNT);
+
+			for (unsigned i = 0; i < n; i++) {
+				LIST(sources[i]);
 			}
 			break;
+		}
+		case kAudioSelectorControlPropertyItemName: {
+			unsigned m = qualifier_size == sizeof(UInt32) && qualifier != NULL ?
+			    hakios_mic_of_source(*(const UInt32 *)qualifier) : HAKIOS_MIC_NONE;
+
+			m = hakios_mic_has(&mic_have, m) ? m : HAKIOS_MIC_NONE;
+			STRING(m == HAKIOS_MIC_MAIN ? CFSTR("Bottom") : m == HAKIOS_MIC_TOP ? CFSTR("Top") : CFSTR(""));
+			break;
+		}
 		}
 		return v;
 	}
@@ -978,9 +1025,29 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		return 0;
 	}
 	if (object == OBJECT_CODEC_SOURCE) {
-		/* the one microphone there is */
-		return size == sizeof(UInt32) ? (*(const UInt32 *)data == MIC_SOURCE ? 0 : kAudioHardwareIllegalOperationError) :
-		       kAudioHardwareBadPropertySizeError;
+		/* one of the microphones there are (one, unless the kernel has said more) */
+		static const AudioObjectPropertyAddress item = { kAudioSelectorControlPropertyCurrentItem, kAudioObjectPropertyScopeGlobal, 0 };
+		UInt32 source;
+		Boolean changed;
+
+		if (size != sizeof(UInt32)) {
+			return kAudioHardwareBadPropertySizeError;
+		}
+		source = *(const UInt32 *)data;
+		if (!hakios_mic_has(&mic_have, hakios_mic_of_source(source))) {
+			return kAudioHardwareIllegalOperationError;
+		}
+		pthread_mutex_lock(&lock);
+		changed = source != mic_source;
+		mic_source = source;
+		if (changed) {
+			mic_select_tell();
+		}
+		pthread_mutex_unlock(&lock);
+		if (changed && host != NULL) {
+			host->PropertiesChanged(host, OBJECT_CODEC_SOURCE, 1, &item);
+		}
+		return 0;
 	}
 	if (object == OBJECT_CODEC && address->mSelector == kAudioDevicePropertyMute) {
 		/* the receiver's mute (has_property() let only element 3 of the output through, with audio_receiver=1) */
@@ -1033,6 +1100,13 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
  * give is silence. Said when it starts and stops, with how much came.
  */
 static int mic = -1;
+
+static int
+mic_fd(void)
+{
+	return mic;
+}
+
 static Boolean mic_opened;              /* codec_open() done for this run of the codec */
 static UInt64 mic_frames, mic_heard, mic_short;
 static int mic_peak;
@@ -1041,6 +1115,7 @@ static void
 codec_open(void)
 {
 	mic = open("/dev/hakios-mic", O_RDONLY | O_NONBLOCK);
+	mic_select_tell();
 	mic_opened = true;
 	mic_frames = mic_heard = mic_short = 0;
 	mic_peak = 0;
@@ -1074,6 +1149,8 @@ codec_read(int16_t *samples, UInt32 frames)
 		}
 		pthread_mutex_unlock(&lock);
 	}
+	/* (in samples from here: with two channels a frame is two of them) */
+	frames *= CODEC->input_channels;
 	got = mic >= 0 ? read(mic, samples, (size_t)frames * 2) : -1;
 	have = got > 0 ? (UInt32)got / 2 : 0;
 
@@ -1090,8 +1167,8 @@ codec_read(int16_t *samples, UInt32 frames)
 		memset(samples + have, 0, (size_t)(frames - have) * 2);
 		mic_short += mic_heard > 0;
 	}
-	mic_frames += frames;
-	mic_heard += have;
+	mic_frames += frames / CODEC->input_channels;
+	mic_heard += have / CODEC->input_channels;
 }
 
 static OSStatus

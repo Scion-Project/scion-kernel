@@ -84,6 +84,7 @@ audio/codec bsd/dev/hakios.cs47l93.c
 audio/codec bsd/dev/hakios.cs47l93_jack.h
 audio/codec bsd/dev/hakios.cs47l93_mic.h
 audio    bsd/dev/hakios.mic_level.h
+audio    bsd/dev/hakios.mic_select.h
 
 power    bsd/dev/hakios.battery.c
 power    iokit/Kernel/hakios.battery.cpp
