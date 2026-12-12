@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **939 arguments**: 829 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **950 arguments**: 840 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -519,10 +519,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 |---|---|---|---|---|
 | `haptic` | K | `hakios.haptic.c` | `CONFIG_HAPTIC` |  |
 | `haptic_effect` | K | `hakios.haptic.c` | `CONFIG_HAPTIC_EFFECT` |  |
-| `torch` | KL | `hakios.exynos_iris.c`, `hakios.s2mpb02_torch.c`, `hakios.sccam_torch.c`, `hakios.torch.c`, `loader.c` | `CONFIG_TORCH` |  |
+| `torch` | KL | `hakios.exynos_iris.c`, `hakios.s2mpb02_torch.c`, `hakios.sccam_torch.c`, `hakios.torch.c`, `loader.c`, `starlte_torch.c` | `CONFIG_TORCH` |  |
 | `torch_code_max` | K | `hakios.s2mpb02_torch.c` | `CONFIG_TORCH_CODE_MAX` |  |
 | `torch_flash_ms` | K | `hakios.s2mpb02_torch.c` | `CONFIG_TORCH_FLASH_MS` |  |
-| `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_MAX_S` |  |
+| `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
 ## Chip, thermal and PMIC (19)
@@ -549,7 +549,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (123)
+## CPU, memory and boot (129)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -572,6 +572,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `extra_ram_canary` | K | `(patch)` | `CONFIG_EXTRA_RAM_CANARY` |  |
 | `extra_ram_mask` | K | `(patch)` | `CONFIG_EXTRA_RAM_MASK` |  |
 | `fb_planes` | K | `(patch)` | `CONFIG_FB_PLANES` |  |
+| `gov_off_after_s` | K | `(patch)` | `CONFIG_GOV_OFF_AFTER_S` |  |
+| `gov_off_big_min` | K | `(patch)` | `CONFIG_GOV_OFF_BIG_MIN` |  |
+| `gov_off_ms` | K | `(patch)` | `CONFIG_GOV_OFF_MS` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
@@ -627,6 +630,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `stargpu_cool` | K | `(patch)` | `CONFIG_STARGPU_COOL` |  |
 | `stargpu_mv` | K | `(patch)` | `CONFIG_STARGPU_MV` |  |
 | `stargpu_selftest` | K | `(patch)` | `CONFIG_STARGPU_SELFTEST` |  |
+| `startouch_off_ms` | K | `(patch)` | `CONFIG_STARTOUCH_OFF_MS` |  |
 | `sweet_extkit_unsigned_cache` | K | `(patch)` | `CONFIG_SWEET_EXTKIT_UNSIGNED_CACHE` |  |
 | `sweet_priv_ent` | K | `(patch)` | `CONFIG_SWEET_PRIV_ENT` |  |
 | `sweet_sbx_ext` | K | `(patch)` | `CONFIG_SWEET_SBX_EXT` |  |
@@ -656,7 +660,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetmemscale` | K | `(patch)` | `CONFIG_SWEETMEMSCALE` |  |
 | `sweetmsg` | K | `(patch)` | `CONFIG_SWEETMSG` |  |
 | `sweetnull` | K | `(patch)` | `CONFIG_SWEETNULL` |  |
+| `sweetpanic` | K | `(patch)` | `CONFIG_SWEETPANIC` |  |
 | `sweetquiet` | K | `(patch)` | `CONFIG_SWEETQUIET` |  |
+| `sweetreboot` | K | `(patch)`, `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `(patch)`, `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
 | `sweetscan` | K | `(patch)` | `CONFIG_SWEETSCAN` |  |
 | `sweetswipe` | K | `(patch)`, `starlte_touch.c` | `CONFIG_SWEETSWIPE` |  |
@@ -709,7 +715,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (318)
+## User space (323)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -854,6 +860,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu3d` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D` |  |
 | `gpu3d_size` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D_SIZE` |  |
 | `hakios_dev_strict` | K | `hakios.dev_strict.h` | `CONFIG_HAKIOS_DEV_STRICT` |  |
+| `haptics` | K | `SweetHaptics.cpp`, `starlte_haptic.c` | `CONFIG_HAPTICS` |  |
+| `haptics_boost_hold` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_BOOST_HOLD` |  |
+| `haptics_max` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_MAX` |  |
+| `haptics_ms` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_MS` |  |
 | `herofg` | K | `herolte_battery.c` | `CONFIG_HEROFG` |  |
 | `herogpu` | K | `herolte_gpu.c` | `CONFIG_HEROGPU` |  |
 | `herolog` | K | `herolte_log.c`, `herolte_ufs.c` | `CONFIG_HEROLOG` |  |
@@ -962,6 +972,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetc2log` | K | `sweet_c2.c` | `CONFIG_SWEETC2LOG` |  |
 | `sweetc2max` | K | `sweet_c2.c` | `CONFIG_SWEETC2MAX` |  |
 | `sweetchg_drain` | K | `starlte_charger.c` | `CONFIG_SWEETCHG_DRAIN` |  |
+| `sweetdrain` | K | `starlte_drain.c` | `CONFIG_SWEETDRAIN` |  |
 | `sweetdumpfile` | K | `herolte_log.c`, `herolte_ufs.c` | `CONFIG_SWEETDUMPFILE` |  |
 | `sweetepoch` | K | `starlte_rtc.c` | `CONFIG_SWEETEPOCH` |  |
 | `sweetfb_copythreads` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_COPYTHREADS` |  |
@@ -982,7 +993,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetlog` | K | `sweet_ufs.c` | `CONFIG_SWEETLOG` |  |
 | `sweetm3unpin` | K | `sweet_a64e.c` | `CONFIG_SWEETM3UNPIN` |  |
 | `sweetprof_us` | K | `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
-| `sweetreboot` | K | `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetspeed` | K | `sweet_a64e.c` | `CONFIG_SWEETSPEED` |  |
 | `sweetsurfdbg` | K | `SweetSurface.cpp` | `CONFIG_SWEETSURFDBG` |  |
 | `sweettouch` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCH` |  |
@@ -1001,6 +1011,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `system_apfs` | U | `init.c` | `CONFIG_SYSTEM_APFS` |  |
 | `systrace_name` | K | `hakios.systrace.c` | `CONFIG_SYSTRACE_NAME` |  |
 | `tee_probe` | K | `hakios.exynos_tee.c` | `CONFIG_TEE_PROBE` |  |
+| `torch_ma` | K | `starlte_torch.c` | `CONFIG_TORCH_MA` |  |
 | `touch_fault` | U | `inject.c` | `CONFIG_TOUCH_FAULT` |  |
 | `tu_debug` | U | `HakiosMetalCA.m` | `CONFIG_TU_DEBUG` |  |
 | `ucache_trap` | K | `hakios_arm_init.h` | `CONFIG_UCACHE_TRAP` |  |

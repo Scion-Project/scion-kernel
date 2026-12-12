@@ -351,6 +351,9 @@ gov_boost_ms	k
 gov_down	k
 gov_frame_big	k
 gov_frame_ms	k
+gov_off_after_s	k
+gov_off_big_min	k
+gov_off_ms	k
 gov_policy	k
 gov_stat	k
 gov_target	k
@@ -369,6 +372,10 @@ hakios_kver	k
 halt_off	k
 haptic	k
 haptic_effect	k
+haptics	k
+haptics_boost_hold	k
+haptics_max	k
+haptics_ms	k
 herofg	k
 herogpu	k
 herolog	k
@@ -678,6 +685,7 @@ starsmpprobe	k
 startop	k
 startouch	k
 startouch_ms	k
+startouch_off_ms	k
 startouchpwr	k
 surf_clear	k
 surf_wrap	k
@@ -706,6 +714,7 @@ sweetchg_drain	k
 sweetcontee	k
 sweetcrashimg	k
 sweetcrashterse	k
+sweetdrain	k
 sweetdumpfile	k
 sweeteacces	k
 sweetepoch	k
@@ -742,6 +751,7 @@ sweetm3unpin	k
 sweetmemscale	k
 sweetmsg	k
 sweetnull	k
+sweetpanic	k
 sweetprof_us	k
 sweetquiet	k
 sweetreboot	k
@@ -797,6 +807,7 @@ tmu_ungate	k
 torch	kl
 torch_code_max	k
 torch_flash_ms	k
+torch_ma	k
 torch_max_s	k
 torch_secs	k
 touch_coalesce	k
