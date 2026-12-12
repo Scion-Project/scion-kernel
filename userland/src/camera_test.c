@@ -1,7 +1,7 @@
 /*
  * camera_test: the wide camera's frames as a program gets them (cam=5).
  *
- * usage: camera_test raw [FRAMES] [noae] [noawb] [keepraw|full] [ccm M] [sensor N]
+ * usage: camera_test raw [FRAMES] [noae] [noawb] [keepraw|full] [ccm M] [sensor N] [upstream]
  *        camera_test cycle [FRAMES]
  *        camera_test noise [SENSOR|all]
  *   raw: reads FRAMES frames (default 150) from the kernel's /dev/hakios-camera, with src/camera_isp.c's
@@ -12,6 +12,9 @@
  *   With sensor N, another sensor first (0 the macro, 1 the wide, 2 the front, 3 the ultra-wide); with
  *   noawb, no white balance (gains of 1: for colour bars, whose colours are known); with ccm M, the
  *   colour matrix M (nine numbers, row by row, separated by commas: a check of the matrix's path).
+ *   With upstream, the ISP as cam_upstream=1 has it (isp_upstream: the levels from every 8th cell, the nearest and
+ *   bilinear preview paths): run once without and once with it to compare the frames' times and the pictures with
+ *   no capture graph and no Camera app (PR 446).
  *   cycle: each of the four sensors in turn, FRAMES frames each (default 30), the kernel's exposure:
  *   what came of each, and how long the change from one to the next took.
  *   noise: the sensor's black level and noise in the dark (the lens covered, or a dark room): at the
@@ -422,6 +425,10 @@ main(int argc, char **argv)
 			awb = awb && strcmp(argv[i], "noawb") != 0;
 			keep_raw = keep_raw || strcmp(argv[i], "keepraw") == 0;
 			full = full || strcmp(argv[i], "full") == 0;
+			if (strcmp(argv[i], "upstream") == 0 && !isp_upstream) {
+				isp_upstream = true;
+				printf("camera_test: the ISP as cam_upstream=1 has it (isp_upstream)\n");
+			}
 			if (strcmp(argv[i], "ccm") == 0 && i + 1 < argc) {
 				const char *at = argv[++i];
 
@@ -445,6 +452,6 @@ main(int argc, char **argv)
 	if (argc >= 2 && strcmp(argv[1], "cycle") == 0) {
 		return cycle(argc >= 3 ? atoi(argv[2]) : 30);
 	}
-	fprintf(stderr, "usage: camera_test raw [FRAMES] [noae] [noawb] [keepraw|full] [ccm M] [sensor N]\n       camera_test cycle [FRAMES]\n       camera_test noise [SENSOR|all]\n");
+	fprintf(stderr, "usage: camera_test raw [FRAMES] [noae] [noawb] [keepraw|full] [ccm M] [sensor N] [upstream]\n       camera_test cycle [FRAMES]\n       camera_test noise [SENSOR|all]\n");
 	return 2;
 }
