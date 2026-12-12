@@ -65,6 +65,11 @@ if [ ! -f "$M/src/starbite-drm/starbite_drm.c" ]; then
 	rm -rf "$M/src/starbite-drm" && cp -R "$here/tools/ios27/mesa-ios/starbite-drm" "$M/src/starbite-drm" && rm -rf "$M/src/starbite-drm/test"
 fi
 
+# A Mac has no libdrm, and the pin's stand-in for it (mesa26-panvk-ios.patch) is declared only when a Panfrost driver is
+# configured, which this build does not do: the panfrost library's pan_kmod.h then found no <xf86drm.h> (12 Dec 2026, a
+# fresh clone on the mini). The stand-in's header is starbite-drm's own: on darwin it goes on the include path.
+DARWIN_ARGS=
+[ "$(uname -s)" != Darwin ] || DARWIN_ARGS="-Dc_args=-I$M/src/starbite-drm -Dcpp_args=-I$M/src/starbite-drm"
 if [ ! -f "$B/build.ninja" ]; then
 	# softpipe and opengl are configured, never built: without a graphics driver Mesa makes NIR a stub library
 	# (meson.build's with_gfx_compute), and softpipe is the one driver that needs neither LLVM nor CLC.
@@ -72,7 +77,7 @@ if [ ! -f "$B/build.ninja" ]; then
 		-Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=true -Dgles1=disabled -Dgles2=disabled \
 		-Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
 		-Dglvnd=disabled -Dvideo-codecs= -Dtools=panfrost -Dbuild-tests=false -Dllvm=disabled \
-		-Dshader-cache=disabled -Dlmsensors=disabled >"$OUT/meson.log" 2>&1 || { tail -20 "$OUT/meson.log"; exit 1; }
+		-Dshader-cache=disabled -Dlmsensors=disabled $DARWIN_ARGS >"$OUT/meson.log" 2>&1 || { tail -20 "$OUT/meson.log"; exit 1; }
 fi
 
 LIBS="src/compiler/air/libair.a src/panfrost/lib/libpan-arch-v6.a src/panfrost/lib/libpan-format-v6.a src/panfrost/lib/libpanfrost_lib.a

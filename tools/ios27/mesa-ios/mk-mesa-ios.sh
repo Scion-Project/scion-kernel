@@ -18,7 +18,8 @@ mkdir -p "$B"
 cd "$B"
 # the Mesa 25.0.7 patches (mesa26-*.patch are for mk-panvk26-ios.sh); panfrost-opt-*: the optimisation run (docs/ios27/OPTIMISE.md)
 PATCHES=("$HERE"/panfrost-*.patch "$HERE"/panvk-*.patch)
-stamp=$(cat "${PATCHES[@]}" "$HERE"/starbite-drm/* | shasum -a 256 | cut -c1-16)
+# every file of starbite-drm/, its test/ directory too (a bare starbite-drm/* made cat fail on test/ and stop the build)
+stamp=$({ cat "${PATCHES[@]}"; find "$HERE/starbite-drm" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat; } | shasum -a 256 | cut -c1-16)
 if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.starbite-patches 2>/dev/null)" != "$stamp" ]; then
 	[ -f mesa-$VERSION.tar.xz ] || curl -sL --fail -o mesa-$VERSION.tar.xz https://archive.mesa3d.org/mesa-$VERSION.tar.xz
 	echo "$SHA256  mesa-$VERSION.tar.xz" | shasum -a 256 -c --quiet

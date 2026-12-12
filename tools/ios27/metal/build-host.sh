@@ -11,6 +11,10 @@
 set -euo pipefail
 W=${W:-$PWD/build/metal27}; P=$W/host; mkdir -p $W/src $P; cd $W/src
 export PATH=/opt/homebrew/bin:$PATH
+# These are macOS programs for this Mac: build them with the Mac's own compiler and SDK (as mk-panvk27.sh does for its native
+# part), not with DEVELOPER_DIR's Xcode 16.4: its linker cannot read a newer macOS SDK's .tbd files (macOS 27's Command Line
+# Tools: "unknown architecture arm64e.x1-macos"), and xcrun's default SDK is the Command Line Tools' even with DEVELOPER_DIR set.
+unset DEVELOPER_DIR SDKROOT
 # pin <dir> <url> <commit> [<tag>]: a shallow clone of exactly that commit; an existing tree at another commit is an error
 pin() {
 	if [ ! -d "$1" ]; then
