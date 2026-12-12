@@ -11,6 +11,9 @@
 #     - /private/var/local/mtl2-clients = exactly $METAL_CA_CLIENTS (default "backboardd"): the list is the gate, a process
 #       that is not on it gets no Metal device. Every Metal client wires >= 57 MiB of GPU memory when its device is made, so the
 #       poster renderers are NOT on it by default; to give ONE of them Metal: METAL_CA_CLIENTS="backboardd CollectionsPoster".
+#       Words are names or shell patterns, "-PATTERN" excludes (tools/ios27/metal2/mtl2_clients.h). The wallpaper path
+#       (PosterBoard's previews, the poster snapshots): METAL_CA_CLIENTS="backboardd PosterBoard SBRendererService", and
+#       "*Poster*" for every poster extension (each one that opens a device wires its own >= 57 MiB).
 #     - the test jobs com.starbite.m2vtest / com.starbite.mtl27test out of /System/Library/xpc/launchd.plist (m2vtest started
 #       a Vulkan client at every boot); the tools stay in /usr/local/bin for use by hand
 #     - the pipeline cache directory /private/var/local/m2v-cache (0777) and /private/var/local/mtl2.log (0666)
