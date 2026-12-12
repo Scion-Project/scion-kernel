@@ -12,15 +12,21 @@
 # one instance at 5.1-5.2 MB, in the top list once at 0 %, all-CPU mean 17.9 % (boot +2 to +27 min), no relaunch and no kill.
 # parsecd is back on (12 Dec 2026, phone 1, timebase fix): 26 min with one Settings visit, one instance at 4.9 MB flat, in the top list
 # 2 of 154 times (max 11 %), all-CPU mean 17.8 %, no kill; in a 41-min soak with searchpartyd, axassetsd and homed also on, 3.8-4.0 MB, never in
-# the top list, relaunched once only when homed's growth set off the storm (homed stays off below).
+# the top list, relaunched once only when homed's growth set off the storm (homed was still off by default then; it is back on, below).
 # dasd is back on (12 Dec 2026, phone 1, timebase fix): no crash loop on this kernel; 25 min with one Settings visit, one instance at
 # 3.8-4.1 MB, in the top list 6 of 155 times (max 1 %), all-CPU mean 16.7 %, no exit, no crash report, no kill.
 # Re-check of the crash loops below (12 Dec, phone 1, each started by hand for 8 min at boot +2 to +3 h, not at boot): only fileindexerd
-# still crashes; imagent, terminusd, familycircled and appplaceholdersyncd ran as one instance with no exit and no crash report.
+# still crashed then (fixed since, below); imagent, terminusd, familycircled and appplaceholdersyncd ran as one instance with no exit and no crash report.
+# homed is back on (12 Dec 2026, phone 1): its growth was a stale launchctl override keeping rapportd off (root images made before
+# 18 Nov kept it in /private/var/db/com.apple.xpc.launchd/disabled.plist), so homed's CompanionLink client failed and each failure
+# scheduled two retries (2^n every ~2 min: 10 MB for 25 min, then 320 MB and killed at 38 min). With rapportd on, 45 min with two
+# Settings visits: homed one instance at 11-12 MB flat, log flat (216 lines, 0 CompanionLink errors), no kill, no crash report.
+# fileindexerd is back on (12 Dec 2026, phone 1): its "Failed to init after preparing dependencies" was ENODEV (Code=19) from FileProvider,
+# which needs VOL_CAP_INT_CLONE; HFS did not report it. xnu #104 (pinned by #604) implements clonefile on HFS as a full copy and reports
+# the capability. On that kernel, started 1.5 min after boot, 45 min with two Settings visits: one instance (runs = 1) at 1.9-2.1 MB,
+# no crash report, no kill (it crashed ~16 times per 10 min before).
 # Exact Label             # measured cost when on                                   | what iOS loses while it is off
-com.apple.homed           # 15 -> 270 MiB in 12 min once Settings opens, killed at its 320 MB limit, 80-150 % CPU; its growth starts the compressor-shortage jetsam storm | Home app, HomeKit accessories and scenes, Home widgets and controls
 com.apple.imagent         # MessagesBlastDoorService (spawned through imagent) crashed every ~10 s, imagent 150-472 %; check-root.sh fails a root with it on; 12 Dec: imagent alone idle 8 min, BlastDoor not spawned | iMessage/FaceTime messaging (needs an Apple ID besides)
 com.apple.terminusd       # SIGTRAP at boot (NIGHT.md); check-root.sh fails a root with it on; 12 Dec: no crash in 8 min started by hand at boot +2.5 h (boot start untested) | Terminus link-quality service for continuity/companion links
-com.apple.fileindexerd    # SIGTRAP crash loop, ~16 crashes per 10 min, every boot; 12 Dec: still crashes at launch, Swift fatal error "Failed to init after preparing dependencies" (FileIndexerDaemon.swift) | Files content indexing for search
 com.apple.familycircled   # SIGABRT crash loop (starlte-disabled-ios26.list); 12 Dec: no crash in 8 min started by hand at boot +3 h (boot start untested) | Family Sharing members/settings
 com.apple.appplaceholdersyncd # crash loop, 26 in 200 s (starlte-disabled-ios26.list); 12 Dec: no crash in 8 min started by hand at boot +3 h (boot start untested) | app placeholder sync with a paired Watch
