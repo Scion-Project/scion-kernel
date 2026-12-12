@@ -104,13 +104,59 @@ mct_tcon_arm(uint32_t tcon, uint32_t comp)
 	return (tcon | MCT_G_TCON_START | MCT_G_TCON_COMP_EN(comp)) & ~MCT_G_TCON_COMP_AUTO(comp);
 }
 
-/* and after the test: comparator `comp` off again, the rest (the counter's START among it) as it was before the test */
+/*
+ * And after the test: comparator `comp`'s two bits as they were before it, every other bit as it is now. The counter's
+ * START is never cleared here, whatever it was before: the counter may be what the cores' own timers are clocked from,
+ * and a rule that cannot stop it is safe wherever stage 2 uses it.
+ */
 static inline uint32_t
 mct_tcon_disarm(uint32_t tcon_now, uint32_t tcon_before, uint32_t comp)
 {
 	uint32_t mine = MCT_G_TCON_COMP_EN(comp) | MCT_G_TCON_COMP_AUTO(comp);
 
-	return (tcon_now & ~mine & ~MCT_G_TCON_START) | (tcon_before & (mine | MCT_G_TCON_START));
+	return (tcon_now & ~mine) | (tcon_before & mine);
+}
+
+/*
+ * What one comparator test showed. The test arms the comparator in G_TCON and watches its bit of G_INT_CSTAT without
+ * ever setting its bit of G_INT_ENB (there is no handler). Nothing read so far says that the status bit latches while
+ * the enable bit is clear, so "no flag" alone has two causes; what is read back while the comparator is armed, and
+ * the counter after the wait, tell them apart:
+ */
+enum mct_match {
+	MCT_MATCH_SEEN = 0,             /* the flag latched: the comparator matches, and its status needs no enable */
+	MCT_MATCH_NOT_ARMED,            /* the comparator's value, its enable or the counter's START did not read back as
+	                                 * written: the writes did not land where this file thinks the registers are */
+	MCT_MATCH_PASSED_NO_FLAG,       /* armed as written, the counter went past the value, no flag: the status bit most
+	                                 * likely latches only with its interrupt enabled (G_INT_ENB) */
+	MCT_MATCH_NOT_REACHED,          /* armed as written, the counter has not reached the value: it slowed or stopped,
+	                                 * or the wait was too short; nothing is known of the comparator */
+};
+
+/* `flag`: the bit was seen in G_INT_CSTAT; comp_written/comp_read: the 64-bit value written and read back; tcon_read:
+ * G_TCON read back while armed; count_after: the counter after the wait (or when the flag was seen) */
+static inline enum mct_match
+mct_match_verdict(bool flag, uint64_t comp_written, uint64_t comp_read, uint32_t tcon_read, uint32_t comp, uint64_t count_after)
+{
+	if (flag) {
+		return MCT_MATCH_SEEN;
+	}
+	if (comp_read != comp_written || (tcon_read & MCT_G_TCON_COMP_EN(comp)) == 0 || (tcon_read & MCT_G_TCON_START) == 0) {
+		return MCT_MATCH_NOT_ARMED;
+	}
+	return count_after >= comp_written ? MCT_MATCH_PASSED_NO_FLAG : MCT_MATCH_NOT_REACHED;
+}
+
+static inline const char *
+mct_match_name(enum mct_match m)
+{
+	switch (m) {
+	case MCT_MATCH_SEEN:            return "matched";
+	case MCT_MATCH_NOT_ARMED:       return "NO match: the comparator did not read back as armed (the writes did not land there)";
+	case MCT_MATCH_PASSED_NO_FLAG:  return "NO flag though the counter passed the armed value: the status most likely needs G_INT_ENB";
+	case MCT_MATCH_NOT_REACHED:     return "NO match and the counter has not reached the value: the counter, not the comparator";
+	}
+	return "?";
 }
 
 /* may the test use comparator `comp`? Only one that nothing else has armed or given an interrupt */
