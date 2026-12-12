@@ -62,6 +62,23 @@ test_firmware(void)
 	CHECK(!mfc_fw_version(0x4418031au).plausible, "a day that is not decimal");
 
 	/* the window: stage 1's 32 MB under the panel's carve-out, and what is refused */
+	/* a start's ending: only a firmware that answered twice and names a date is left running; every other ending
+	 * (the first of them is the only one stage 1 stopped) has the block's processor stopped again */
+	for (int first = 0; first <= 1; first++) {
+		for (int init = 0; init <= 1; init++) {
+			for (int date = 0; date <= 1; date++) {
+				enum mfc_start end = mfc_start_end(first, init, date);
+				bool runs = first && init && date;
+
+				CHECK((end == MFC_START_RUNS) == runs, "answers %d %d, date %d: ending %d", first, init, date, end);
+				CHECK(mfc_start_must_stop(end) == !runs, "answers %d %d, date %d (%s): %s", first, init, date,
+				    mfc_start_name(end), runs ? "a running firmware stopped" : "THE PROCESSOR LEFT RUNNING");
+				CHECK(strcmp(mfc_start_name(end), "?") != 0, "ending %d has no name", end);
+			}
+		}
+	}
+	CHECK(mfc_start_end(false, true, true) == MFC_START_SILENT && mfc_start_end(true, false, true) == MFC_START_NO_INIT &&
+	    mfc_start_end(true, true, false) == MFC_START_NO_DATE, "which ending");
 	CHECK(mfc_fw_layout(0xCE000000u, 32u << 20, &l) && l.image == 0xCE000000u && l.context == 0xCE100000u && l.sessions == 0xCE108000u &&
 	    l.sessions_bytes == (32u << 20) - 0x108000u, "the 32 MB window: %#x %#x %#x %#x", l.image, l.context, l.sessions, l.sessions_bytes);
 	CHECK(l.sessions + (uint64_t)l.sessions_bytes == 0xD0000000ull, "the window's end");

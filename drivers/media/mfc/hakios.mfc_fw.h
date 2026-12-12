@@ -115,6 +115,50 @@ mfc_fw_version(uint32_t reg)
 }
 
 /*
+ * How a start of the block's processor ended, and what the driver owes the block then. From the moment RISC_ON is written
+ * 1 the processor runs the image. Every ending but MFC_START_RUNS has to stop it again (RISC_ON 0) before the driver
+ * gives up: a processor still running an image nobody is talking to is not a block "left alone", and a log that says
+ * so would be contradicted by the registers.
+ */
+enum mfc_start {
+	MFC_START_RUNS = 0,             /* it answered, SYS_INIT answered, its version register is a date: left running */
+	MFC_START_SILENT,               /* no first answer */
+	MFC_START_NO_INIT,              /* SYS_INIT not answered, or answered with something else */
+	MFC_START_NO_DATE,              /* SYS_INIT answered, but its version register is no date */
+};
+
+static inline enum mfc_start
+mfc_start_end(bool first_answer, bool init_answer, bool date)
+{
+	if (!first_answer) {
+		return MFC_START_SILENT;
+	}
+	if (!init_answer) {
+		return MFC_START_NO_INIT;
+	}
+	return date ? MFC_START_RUNS : MFC_START_NO_DATE;
+}
+
+/* must RISC_ON be written 0 after a start that ended so? */
+static inline bool
+mfc_start_must_stop(enum mfc_start end)
+{
+	return end != MFC_START_RUNS;
+}
+
+static inline const char *
+mfc_start_name(enum mfc_start end)
+{
+	switch (end) {
+	case MFC_START_RUNS:    return "the firmware runs";
+	case MFC_START_SILENT:  return "no first answer";
+	case MFC_START_NO_INIT: return "SYS_INIT not answered as it should be";
+	case MFC_START_NO_DATE: return "the firmware's version is no date";
+	}
+	return "?";
+}
+
+/*
  * Where the pieces go in the block's memory window [base, base + bytes), all addresses 32 bits wide (the block's
  * registers are): the image first, at the window's base, its device context right after, and the rest for sessions.
  * False when the window cannot hold them, is not page aligned, or reaches 4 GB.
