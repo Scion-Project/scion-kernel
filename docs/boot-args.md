@@ -264,7 +264,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `abox_dvfs` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_DVFS` |  |
 | `abox_gain` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_GAIN` |  |
 | `abox_hpf` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_HPF` |  |
-| `abox_mic` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_MIC` |  |
+| `abox_mic` | K | `hakios.cs47l93.c`, `hakios.exynos_abox.c` | `CONFIG_ABOX_MIC` |  |
 | `abox_mmu_off` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_MMU_OFF` |  |
 | `abox_rdma_ctrl0` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_RDMA_CTRL0` |  |
 | `abox_rdma_ctrl1` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_RDMA_CTRL1` |  |

@@ -42,7 +42,8 @@
  * Boot-args:
  *   cs47l93=N          the first N steps (1 looks, 2 powers the codec and reads its ID, 6 makes the microphone ready);
  *                      0 or none: left alone
- *   cs47l93_mic_vol=V  IN3L's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0xBF (0x90, +8 dB)
+ *   cs47l93_mic_vol=V  IN3L's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x9A (0x90: +8 dB); a larger value
+ *                      is refused (+13 dB is the hard cap, hakios.cs47l93_mic.h)
  *   cs47l93_div=D      the SPI's IP clock divider, 0 to 15 (15: 400 MHz / 16 = 25 MHz, the bus at a quarter of it,
  *                      6.25 MHz); 255 leaves it as the boot has it
  *   cs47l93_hp=1       the headphones (THE HEADPHONES below): Cirrus's register patch at power-up, then, once the six
@@ -53,7 +54,8 @@
  *                      is refused (-6 dB is the hard cap, hakios.cs47l93_jack.h); iOS's own volume scales the samples
  *
  * THE USB CONSOLE. "codec" says the state; "codec r REG [N]" reads N 16-bit registers from REG; "codec w REG VALUE"
- * writes one (the codec must have been powered: step 2); "codec power" makes steps 1-2 again, "codec mic" steps 1-6.
+ * writes one (the codec must have been powered: step 2); "codec power" makes steps 1-2 again, "codec mic" steps 1-6;
+ * "codec tone on|off" puts the codec's own tone where the microphone is in what iOS records (no sound is made).
  *
  * THE HEADPHONES (cs47l93_hp=1; NOT tried with headphones yet: the owner's test is in hakios-starlte's AUDIO.md).
  * Cirrus's own order (the S9's kernel: cs47l92-tables.c cs47l92_patch(), madera.c madera_hp_ev() and madera_out_ev(),
@@ -88,6 +90,7 @@
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #if !__has_include(<vm/vm_kern_xnu.h>)   /* xnu-8796: STARTUP macro */
 #include <kern/startup.h>
 #endif
@@ -109,6 +112,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.cs47l93_jack.h"
+#include "hakios.cs47l93_mic.h"
 
 #define STARLTE_SOC_BASE        EXYNOS_SOC_BASE_PA
 #define STEPS                   6
@@ -636,47 +640,61 @@ step_clocks(void)
  * pump CPMIC_ENA; 3 ms), MICBIAS1 (1.8 V: LVL (1.8 - 1.5) / 0.1 = 3, cirrus,ext-cap), MICBIAS1A (its switch, active
  * discharge). IN3 on the CS47L92/93 is digital only; its DMIC clock's supply is cirrus,dmic-ref's third cell, 1
  * (MICBIAS1): IN3_DMIC_SUP [12:11]. IN3L's digital volume: 0.5 dB a step, 0x80 0 dB (Android's main-mic paths use
- * 129 to 154, 0.5 to 13 dB up); here cs47l93_mic_vol, 0x90 (+8 dB) by default.
+ * 129 to 154, 0.5 to 13 dB up); here cs47l93_mic_vol, 0x90 (+8 dB) by default, +13 dB at most. The registers, their order
+ * and the cap are hakios.cs47l93_mic.h's, where a computer checks them against what this step logged on a phone.
  */
-#define MIC_CHARGE_PUMP_1       0x0200  /* CPMIC_ENA 0, CPMIC_BYPASS 1, CPMIC_DISCH 2 */
-#define LDO2_CONTROL_1          0x0213  /* LDO2_VSEL [10:5] */
-#define MIC_BIAS_CTRL_1         0x0218  /* MICB1_ENA 0, BYPASS 1, DISCH 2, RATE 3, LVL [8:5], EXT_CAP 15 */
-#define MIC_BIAS_CTRL_5         0x021C  /* MICB1A_ENA 0, MICB1A_DISCH 1, MICB1B 4-5, MICB1C 8-9 */
-#define INPUT_ENABLES           0x0300  /* IN3L_ENA 5 */
 #define INPUT_ENABLES_STATUS    0x0301
-#define IN3L_CONTROL            0x0320  /* IN3L_HPF 15, IN3_DMIC_SUP [12:11] */
-#define ADC_DIGITAL_VOLUME_3L   0x0321  /* IN_VU 9, IN3L_MUTE 8, IN3L_DIG_VOL [7:0] */
-#define DMIC3L_CONTROL          0x0322  /* IN3_OSR [10:8]: 5 is 3.072 MHz */
 
-static uint32_t mic_vol = 0x90;
+static struct cs47l93_mic_gains gains = { .main_vol = CS47L93_MIC_VOL_DEFAULT };       /* cs47l93_mic_vol */
 static bool mic_on;
+
+/* steps made by hakios.cs47l93_mic.h, each written, read back and held against what it should read; said if `loud' */
+static bool
+run_ops(const char *who, const struct cs47l93_op *ops, unsigned n, bool loud)
+{
+	bool all = true;
+
+	for (unsigned i = 0; i < n; i++) {
+		uint16_t was = 0, back = 0;
+		bool good;
+
+		(void)reg_read(ops[i].reg, &was);
+		if (update(ops[i].reg, ops[i].mask, ops[i].value) != 0 || reg_read(ops[i].reg, &back) != 0) {
+			say("cs47l93: %s: %s (%04x): the bus failed\n", who, ops[i].what, ops[i].reg);
+			return false;
+		}
+		good = (back & ops[i].verify) == (ops[i].value & ops[i].verify);
+		if (loud || !good) {
+			say("cs47l93: %s: %s (%04x): %04x -> %04x%s\n", who, ops[i].what, ops[i].reg, was, back,
+			    good ? "" : " (NOT what was written)");
+		}
+		all = all && good;
+		if (ops[i].wait_ms != 0) {
+			delay(ops[i].wait_ms * 1000);
+		}
+	}
+	return all;
+}
 
 static bool
 step_mic(void)
 {
+	struct cs47l93_op ops[CS47L93_MIC_OPS_MAX];
 	uint16_t status = 0;
+	unsigned n;
 
-	if (!set("LDO2_CONTROL_1 (MICVDD 3.0 V)", LDO2_CONTROL_1, 0x07E0, 0x24 << 5) ||
-	    !set("MIC_CHARGE_PUMP_1 (CPMIC_ENA, no bypass)", MIC_CHARGE_PUMP_1, 0x0003, 0x0001)) {
+	n = cs47l93_micvdd_ops(ops, CS47L93_MIC_OPS_MAX);
+	if (!run_ops("5", ops, n, true)) {
 		return false;
 	}
-	delay(3000);
-	if (!set("MIC_BIAS_CTRL_1 (MICBIAS1 1.8 V, external cap, on)", MIC_BIAS_CTRL_1, 0x8000 | 0x01E0 | 0x000B,
-	    0x8000 | 3u << 5 | 0x0001) ||
-	    !set("MIC_BIAS_CTRL_5 (MICBIAS1A on, active discharge)", MIC_BIAS_CTRL_5, 0x0003, 0x0003)) {
+	n = cs47l93_mics_ops(0, CS47L93_MIC_BIT(CS47L93_MIC_MAIN), &gains, ops, CS47L93_MIC_OPS_MAX);
+	if (n > CS47L93_MIC_OPS_MAX || !run_ops("5", ops, n, true)) {
 		return false;
 	}
-	delay(5000);
-	if (!set("IN3L_CONTROL (HPF, DMIC clock from MICBIAS1)", IN3L_CONTROL, 0x8000 | 0x1800, 0x8000 | 1u << 11) ||
-	    !set("DMIC3L_CONTROL (OSR 3.072 MHz)", DMIC3L_CONTROL, 0x0700, 5u << 8) ||
-	    update(ADC_DIGITAL_VOLUME_3L, 0x03FF, (uint16_t)(0x0200 | (mic_vol & 0xFF))) != 0 ||      /* IN_VU reads 0 */
-	    !set("ADC_DIGITAL_VOLUME_3L (unmuted; IN_VU taken)", ADC_DIGITAL_VOLUME_3L, 0x01FF, (uint16_t)(mic_vol & 0xFF)) ||
-	    !set("INPUT_ENABLES (IN3L)", INPUT_ENABLES, 0x0020, 0x0020)) {
-		return false;
-	}
-	delay(20000);
 	(void)reg_read(INPUT_ENABLES_STATUS, &status);
-	say("cs47l93: 5: INPUT_ENABLES_STATUS %04x (IN3L's bit 5 %s)\n", status, (status & 0x20) ? "on" : "NOT on");
+	say("cs47l93: 5: INPUT_ENABLES_STATUS %04x (IN3L's bit 5 %s); its volume +%d.%d dB\n", status,
+	    (status & 0x20) ? "on" : "NOT on", cs47l93_mic_vol_tenths_db(gains.main_vol) / 10,
+	    cs47l93_mic_vol_tenths_db(gains.main_vol) % 10);
 	mic_on = true;
 	return true;
 }
@@ -709,6 +727,9 @@ step_mic(void)
 #define AIF1TX1MIX_INPUT_1_SOURCE 0x0700
 #define AIF1TX2MIX_INPUT_1_SOURCE 0x0708
 #define SRC_IN3L                0x14
+#define SRC_TONE1               0x04
+#define TONE_GENERATOR_1        0x0020  /* TONE1_ENA 0 */
+#define  TONE1_ENA              0x0001
 #define SRC_AIF1RX1             0x20
 #define SRC_AIF1RX2             0x21
 #define MIX_0DB                 0x80    /* 0x40 << 1 */
@@ -851,6 +872,116 @@ hp_thread(__unused void *arg, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
+/* ---- the capture's sessions (abox_mic's bits past the first; hakios.cs47l93_mic.h) ----------------------------------------- */
+
+/*
+ * Until a phone has passed the test nothing here runs: with abox_mic=1 (the default) the main microphone is powered at
+ * boot and stays, as it always has, hakios_cs47l93_capture() returns at once and no thread is made.
+ *   abox_mic bit 2 (4)  the microphones have power only while something records: the main one is switched off at the
+ *                       end of the boot's steps, on again when ABOX's capture starts (MICBIAS1, its switch, IN3L: about
+ *                       25 ms, the first of the recording), off when it ends
+ * ABOX's loop, which also feeds the speakers every 2 ms, must not wait for the codec: it leaves a word here
+ * (cs47l93_capture_word(), 0 at the end) and a thread of the codec's makes the steps.
+ */
+#define MIC_OPT_IDLE_OFF        4u
+
+static uint32_t mic_opts;               /* abox_mic */
+static uint32_t cap_have;               /* the microphones that are on (a mask of CS47L93_MIC_BIT()) */
+static uint8_t cap_slot[CS47L93_SLOTS]; /* what AIF1TX1 and AIF1TX2 send */
+static uint32_t cap_word;               /* the recorder's latest word */
+static uint32_t cap_asked, cap_made;    /* how many words it has left, how many of them the thread has seen */
+static bool cap_running;
+static LCK_MTX_DECLARE(cap_lock, &codec_lock_group);
+
+/* the codec made as `word' wants it: the microphones on and off, then what the two slots send */
+static void
+cap_make(uint32_t word)
+{
+	struct cs47l93_op ops[CS47L93_MIC_OPS_MAX];
+	uint32_t want = cs47l93_capture_mics(word), had = cap_have;
+	bool good = true, changed = false;
+	unsigned n;
+
+	if (!(mic_opts & MIC_OPT_IDLE_OFF)) {
+		want |= CS47L93_MIC_BIT(CS47L93_MIC_MAIN);      /* the main microphone stays on, as it always has */
+	}
+	n = cs47l93_mics_ops(cap_have, want, &gains, ops, CS47L93_MIC_OPS_MAX);
+	if (n != 0) {
+		good = n <= CS47L93_MIC_OPS_MAX && run_ops("capture", ops, n, false);
+		cap_have = want;
+		changed = true;
+	}
+	for (unsigned slot = 0; word != 0 && slot < CS47L93_SLOTS; slot++) {
+		uint8_t mic = (uint8_t)cs47l93_capture_slot(word, slot);
+
+		if (mic != cap_slot[slot]) {
+			n = cs47l93_slot_ops(slot, mic, ops, CS47L93_MIC_OPS_MAX);
+			good = run_ops("capture", ops, n, false) && good;
+			cap_slot[slot] = mic;
+			changed = true;
+		}
+	}
+	if (changed) {
+		say("cs47l93: the microphones: %s: on %#x -> %#x, the slots %u and %u%s\n",
+		    word != 0 ? "something records" : "nothing records", had, cap_have, cap_slot[0], cap_slot[1],
+		    good ? "" : " (a step did NOT read back as written)");
+	}
+}
+
+__attribute__((noreturn)) static void
+cap_thread(__unused void *arg, __unused wait_result_t result)
+{
+	lck_mtx_lock(&cap_lock);
+	for (;;) {
+		uint32_t word, seen;
+
+		while (cap_asked == cap_made) {
+			(void)lck_mtx_sleep(&cap_lock, LCK_SLEEP_DEFAULT, (event_t)&cap_asked, THREAD_UNINT);
+		}
+		word = cap_word;
+		seen = cap_asked;
+		lck_mtx_unlock(&cap_lock);
+		if (powered && aif_on && !busy) {
+			cap_make(word);
+		}
+		lck_mtx_lock(&cap_lock);
+		cap_made = seen;
+	}
+}
+
+void
+hakios_cs47l93_capture(uint32_t word)
+{
+	if (!cap_running) {
+		return;
+	}
+	lck_mtx_lock(&cap_lock);
+	cap_word = word;
+	cap_asked++;
+	thread_wakeup((event_t)&cap_asked);
+	lck_mtx_unlock(&cap_lock);
+}
+
+/* the boot's six steps (or the console's) are done: step 5 left the main microphone on, step 6 both slots its */
+static void
+cap_begin(void)
+{
+	thread_t thread;
+
+	cap_have = CS47L93_MIC_BIT(CS47L93_MIC_MAIN);
+	cap_slot[0] = cap_slot[1] = CS47L93_MIC_MAIN;
+	if ((mic_opts & ~1u) == 0) {
+		return;
+	}
+	say("cs47l93: the microphones: abox_mic=%u:%s\n", mic_opts,
+	    (mic_opts & MIC_OPT_IDLE_OFF) ? " off until something records" : "");
+	cap_make(cap_word);     /* (the thread leaves the codec alone while a run is going on: busy) */
+	if (!cap_running && kernel_thread_start(cap_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+		cap_running = true;
+	}
+}
+
 static void
 run(void)
 {
@@ -864,6 +995,9 @@ run(void)
 		}
 	}
 	say("cs47l93: the first %u step%s done\n", step - 1, step == 2 ? "" : "s");
+	if (step > STEPS) {
+		cap_begin();
+	}
 	if (hp_enabled && step > STEPS && !hp_watching) {
 		thread_t thread;
 
@@ -1016,8 +1150,26 @@ hakios_cs47l93_console(const char *arg)
 			}
 			say("codec> %04x:%s\n", reg + i, row);
 		}
+	} else if (strcmp(verb, "tone") == 0) {
+		/*
+		 * The codec's own 1 kHz tone (TONE_GENERATOR_1's TONE1_ENA; a mixer's source 4, madera_mixer_values) in place
+		 * of the microphone on AIF1TX1, the slot iOS records: the path from the codec to iOS checked with no sound
+		 * made (no output's mixer takes the tone). Full scale: a recording then reads RMS 23170, peak 32751.
+		 */
+		bool on = strcmp(word(&p), "on") == 0;
+		const struct cs47l93_mic_desc *mic = cs47l93_mic_desc(cap_slot[0]);
+
+		if (!powered || busy || !aif_on) {
+			say("codec> the six steps are not done (or a run is going on)\n");
+			return;
+		}
+		(void)update(TONE_GENERATOR_1, TONE1_ENA, on ? TONE1_ENA : 0);
+		(void)update(CS47L93_AIF1TX1MIX_SOURCE, 0x00FF, on ? SRC_TONE1 : mic != NULL ? mic->source : 0);
+		say("codec> the codec's own tone %s the left slot of what iOS records (heard nowhere): a recording %s\n",
+		    on ? "is on" : "is off", on ? "now reads RMS 23170, peak 32751 if every sample arrives whole" :
+		    "is the microphone's again");
 	} else {
-		say("codec> codec [power | mic | r REG [N] | w REG VALUE]\n");
+		say("codec> codec [power | mic | tone on|off | r REG [N] | w REG VALUE]\n");
 	}
 }
 
@@ -1044,9 +1196,11 @@ cs47l93_init(void)
 	if (PE_parse_boot_argn("cs47l93_div", &div, sizeof(div)) && (div <= 15 || div == 255)) {
 		bus.div_ratio = div;
 	}
-	if (PE_parse_boot_argn("cs47l93_mic_vol", &div, sizeof(div)) && div <= 0xBF) {
-		mic_vol = div;          /* IN3L's digital volume: 0x80 is 0 dB, 0.5 dB a step; at most +31.5 dB */
+	if (PE_parse_boot_argn("cs47l93_mic_vol", &div, sizeof(div))) {
+		gains.main_vol = cs47l93_mic_vol_ok(div) ? div : gains.main_vol;        /* IN3L's: never above +13 dB */
+		say("cs47l93: cs47l93_mic_vol=%#x: %s\n", div, cs47l93_mic_vol_ok(div) ? "taken" : "above the cap (0x9a, +13 dB): refused");
 	}
+	PE_parse_boot_argn("abox_mic", &mic_opts, sizeof(mic_opts));    /* its bits past the first: the capture's sessions */
 	PE_parse_boot_argn("cs47l93_hp", &hp_enabled, sizeof(hp_enabled));
 	if (PE_parse_boot_argn("cs47l93_hp_vol", &div, sizeof(div))) {
 		hp_vol = cs47l93_hp_vol_ok(div) ? div : hp_vol; /* OUT2's: 0x80 is 0 dB, 0.5 dB a step; never above -6 dB */
