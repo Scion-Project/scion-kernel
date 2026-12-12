@@ -160,6 +160,8 @@ jobs:
         run: sh tools/mfc-check-test.sh
       - name: "HakiosAudio.driver opens the speaker's node again when its first open failed: tries spaced and bounded, the failures said (issue #402)"
         run: sh tools/audio-sink-test.sh
+      - name: "The Galaxy S9's headphone route: the CS47L93's jack (logged register values, debounce, the -6 dB cap) and HakiosAudio.driver's (the jack on the codec's output only, whose samples the kernel gets) (sanitizers)"
+        run: sh tools/audio-route-test.sh
       - name: The Galaxy S9's Bluetooth H4 framing, HCI events, .hcd reading and UART divisor hold together (sanitizers)
         run: sh tools/bcm-hci-test.sh
       - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
