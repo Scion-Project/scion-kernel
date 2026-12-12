@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1012 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1018 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (127)
+# CPU, memory and boot (133)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -270,6 +270,18 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_FB_PLANES is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_GOV_FRAME_LIT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_FRAME_LIT_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_IDLE_AFTER_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_IDLE_BIG_MIN is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_GOV_OFF_AFTER_S is not set
 
 # read by the patch to Apple's files (kernel)
@@ -277,6 +289,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_GOV_OFF_MS is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_GOV_OFF_PARK is not set
 
 # read by the patch to Apple's files, sweet_m3off.c (kernel)
 # CONFIG_M3OFF is not set
@@ -541,6 +556,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETSCAN is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETSURFCOMP is not set
 
 # scripted input for unattended test boots (screenshots of what is past the lock screen)
 # CONFIG_SWEETSWIPE is not set
@@ -872,7 +890,7 @@ CONFIG_GPU=y
 # after the last step, say once a second for S seconds (default 20) that the machine is still alive, and what was ...
 # CONFIG_ADRENO_WATCH is not set
 
-# read by hakios.backlight.cpp (kernel)
+# read by SweetBacklight.cpp, hakios.backlight.cpp (kernel)
 # CONFIG_BACKLIGHT is not set
 
 # before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are ...

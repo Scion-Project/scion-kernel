@@ -89,7 +89,7 @@ APPLOG	arg	applog	User space	k	hakios.exec.c
 APPLOG_NAME	arg	applog_name	User space	k	hakios.exec.c	
 AUTOUNLOCK	arg	autounlock	User space	u	inject_sb.c	
 AVF_EXIT	arg	avf_exit	CPU, memory and boot	k	loader_return.c	
-BACKLIGHT	arg	backlight	GPU and display	k	hakios.backlight.cpp	
+BACKLIGHT	arg	backlight	GPU and display	k	SweetBacklight.cpp,hakios.backlight.cpp	
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.scfb_battery.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c	every property once, for the log (which number is which on this phone's firmware)
 BRCMFMAC	arg	brcmfmac	Wi-Fi	k	hakios.bcm4361_bt.c,hakios.brcmfmac.c,lx_brcmf.c,starlte_wifi.c	brcmfmac's probe: its PCI device table, BAR0 and BAR1 mapped, bus mastering on, the chip's ID
@@ -337,10 +337,15 @@ GOV_BOOST_LIT	arg	gov_boost_lit	User space	k	hakios.exynos_cpufreq.c	the A55s' f
 GOV_BOOST_MS	arg	gov_boost_ms	User space	k	hakios.exynos_cpufreq.c	how long the touch boost holds after the last finger event (300; 0: no touch boost)
 GOV_DOWN	arg	gov_down	User space	k	hakios.exynos_cpufreq.c	windows in a row that want less before the rate comes down (5; 1 to 50)
 GOV_FRAME_BIG	arg	gov_frame_big	User space	k	hakios.exynos_cpufreq.c	the M3s' floor while frames come (1261000; 0: no frame boost)
+GOV_FRAME_LIT	arg	gov_frame_lit	CPU, memory and boot	k	(patch)	
+GOV_FRAME_LIT_MS	arg	gov_frame_lit_ms	CPU, memory and boot	k	(patch)	
 GOV_FRAME_MS	arg	gov_frame_ms	User space	k	hakios.exynos_cpufreq.c	a frame this recent keeps the frame boost on (100; 20 to 1000)
+GOV_IDLE_AFTER_MS	arg	gov_idle_after_ms	CPU, memory and boot	k	(patch)	
+GOV_IDLE_BIG_MIN	arg	gov_idle_big_min	CPU, memory and boot	k	(patch)	
 GOV_OFF_AFTER_S	arg	gov_off_after_s	CPU, memory and boot	k	(patch)	
 GOV_OFF_BIG_MIN	arg	gov_off_big_min	CPU, memory and boot	k	(patch)	
 GOV_OFF_MS	arg	gov_off_ms	CPU, memory and boot	k	(patch)	
+GOV_OFF_PARK	arg	gov_off_park	CPU, memory and boot	k	(patch)	
 GOV_POLICY	arg	gov_policy	User space	k	hakios.exynos_cpufreq.c	
 GOV_STAT	arg	gov_stat	User space	k	hakios.exynos_cpufreq.c	the line of numbers to compare by (1; 0: none)
 GOV_TARGET	arg	gov_target	User space	k	hakios.exynos_cpufreq.c	the busiest core's share wanted at the new rate (60; 30 to 95)
@@ -731,6 +736,7 @@ SWEETREBOOT	arg	sweetreboot	CPU, memory and boot	k	(patch),herolte_log.c,herolte
 SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
+SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)	
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
 SWEETSWIPE	arg	sweetswipe	CPU, memory and boot	k	(patch),starlte_touch.c	scripted input for unattended test boots (screenshots of what is past the lock screen)
 SWEETTOUCH	arg	sweettouch	User space	k	sweet_touch.c	
