@@ -38,6 +38,11 @@ launch, so the compile never finished and never reached the cache. Without a dev
 which framework asks for that compute shader, and whether this driver builds it fast. One thing to watch: the launch guard
 counts a kill before 600 command buffers as a failed launch, and WebKit ends its GPU process whenever Safari goes away, so
 after a short session look for `mtl2-native-refused/com.apple.WebKit.GPU` (with it, the next launch is metal2vulkan's again).
+W1 (phone 2, 12 Dec) saw exactly that: device in 63 ms, no PanVK compile, the page drawn, and the marker left at Safari's
+close ("1 command buffers"). So the switch also writes `com.apple.WebKit.GPU 1 15` (`WEBKIT_GPU_PROVEN=`, default `1 15`)
+first in `/private/var/local/mtl2-native-proven`: its launch is proven by one command buffer completed 15 s after its device
+opened, and a close after that leaves no marker; backboardd, named in no line, keeps 600 and 15. The file and its rules are
+below ("A proof of a process's own"; it needs the dispatch that reads it, sk #686).
 
 **Every process (`METAL_EVERYWHERE=1` at build time, off by default; `steps.d/83-metal-everywhere.sh`).** It writes
 `mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
