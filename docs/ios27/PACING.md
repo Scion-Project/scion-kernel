@@ -12,7 +12,7 @@ The "30 fps" of a flick is two different things, and neither is the clock of the
    SpringBoard runs small animations whose frame rate range prefers 30 (seen: `SBFFluidBehaviorSettings` 20..120 preferred 30,
    a display link 20..120 preferred 30). CoreAnimation draws them every second refresh exactly: its render thread wakes at
    every refresh and goes back to sleep in 20 to 60 us on every other one; the frame itself is 4 to 12 GPU chains, 2 to 3 ms of
-   GPU, 3 ms of render, nothing held (M). This is Apple's own choice, made the same way on an iPhone; it is left as it is. It
+   GPU, 3 ms of render, nothing held (M). This is Apple's own choice, made the same way on an iPhone. (Since 12 December, `sbfps.m` raises it to 60: section 7.) It
    is why the old yardstick (frames per 5-s window) sticks near 30 whatever is changed.
 2. **The page movement itself is GPU-bound.** SpringBoard sets the page's offset 53 times a second (p50 16.7 ms apart), but
    the window server shows 35 to 37 of those frames a second: a heavy frame (40 to 86 chains) costs 25 to 30 ms of GPU, and
@@ -160,3 +160,50 @@ the numbers where they were; the GPU time of the heavy frame (25-30 ms) is what 
 16.7 ms needs the fragment passes of section 4 roughly halved; fp16 is the first measured step (heavy frames a refresh
 shorter about a third of the time). Half of the flick's frames are SpringBoard's own 30-a-second animation (section 1) and
 stay at 30 whatever the GPU does.
+
+## 7. SpringBoard's own frame rate requests raised to 60 (12 December 2026)
+
+Phone 2, iOS 27 24B156, native mali-metal (`device Mali-G72 MP18 (mali-metal)`, launch proven), kernel xnu agent/vsync-1212
+with every new switch off, `sweetfb_hold` 20000, frame info off. M = measured, I = inferred.
+
+**Why a flick ran at ~44 a second (M).** With the SpringBoard observer (`perf/frame-observers/sbpage.m`, which also logs every frame
+rate request SpringBoard makes), six captures of five Home-page flick pairs: 39.0 refreshes a second with a new frame in motion (median).
+About 85 % of the refreshes without a new frame were ticks at which SpringBoard had committed nothing new; backboardd missed a ready
+frame ~1 a second. SpringBoard's home screen display link registers `15..120` preferring 15 (some launches `20..120` preferring 30),
+and some of its fluid settings and animations ask for `20..120` preferring 30 or `30..120`. Raising every request under 60 to 60
+(same boot, same captures): 53.1 a second (exact Mann-Whitney p = 0.0022, 6 vs 6). So section 1's "Apple's own choice, left as it is"
+is reversed: on this 60 Hz panel it costs a third of a flick's frames, and on an iPhone with ProMotion it is a power saving we don't need.
+
+**The change.** `tools/ios27/metal/sbfps.m`, built into `m.dylib` (`s9/build-small-libs.sh`), which the kernel's built-in
+sweetinject already puts into SpringBoard. In SpringBoard only, a request whose maximum is under 60 gets 60 as its maximum and
+preferred rate; one whose preferred rate is under 60 gets 60 as preferred; `-[CADisplayLink setPreferredFramesPerSecond:]` under
+60 becomes 60. Hooked: `CADisplayLink` (range and fps), `CAAnimation`, `SBFFluidBehaviorSettings`, `SBFAnimationSettings`; each is
+replaced only when its type encoding is iOS 27's. **On by default**; `sb_fps=0` on the boot line or `/private/var/local/sb_fps_off`
+(then `killall SpringBoard`) leaves the requests as Apple made them. The console says which (`SBFPS[pid]: raised to 60 ...` /
+`SBFPS[pid]: off (...)`), and every 30 s how many requests were raised (on a working launch, about 80 % of them).
+
+**The A/B (M).** `vs-fa` (flicks, the Settings list, app open/close, the app switcher; 3 rounds per gesture per run, motion fps
+from the FBT ring's presents; STRICT counts every interval of the capture). Same boot, modes alternated, SpringBoard restarted
+for each run. Pair a used the observer build with its raise switch; pairs b and c used `sbfps.m` itself (built alone and inserted next
+to `m.dylib`; off = the file). 9 rounds per gesture per mode, medians [range], exact two-sided Mann-Whitney:
+
+| Gesture | Off: motion / strict fps | On: motion / strict fps | p (motion; strict) |
+|---|---|---|---|
+| Flicks | 43.8 [42.2–47.4] / 39.5 [37.6–42.7] | **58.7** [58.1–58.8] / **57.4** [55.8–57.9] | 4e-5; 4e-5 |
+| App open/close | 53.2 [52.3–54.6] / 38.7 [37.7–39.3] | 54.9 [54.4–55.5] / **53.8** [52.5–55.2] | 0.0002; 4e-5 |
+| App switcher | 56.4 [56.1–56.9] / 47.4 [47.2–48.7] | 56.4 [56.0–57.4] / **51.8** [51.4–52.3] | 0.77; 4e-5 |
+| Settings list | 56.0 [54.5–57.7] / 51.7 [50.8–53.0] | 55.2 [54.4–57.2] / 51.7 [50.9–52.1] | 0.40; 0.99 |
+
+Pooled flicks: frames longer than 33.3 ms went from 19–21.5 % to 1.0–1.9 %. Pictures after Spotlight typing and fast
+Settings scrolls are identical at ~1 s and 12 s with it on (the stale check), as they are without it. Cost: more frames
+drawn. Each run's start temperature was 1–3 °C higher with it on (median flicks 49.7 → 52.5 °C), and a few on-rounds ran
+under the 70 °C big-core cap (1586 MHz). That works against the on side, so the gains are if anything understated.
+
+**What is left (I: pair a's on-captures, where the observer was in SpringBoard, each motion tick without a new present classified as GPU work pending at the tick / SpringBoard's main loop awake / nothing awake).**
+- Flicks, ~57.5 a second: 2–3 holes a second, mixed.
+- App open/close, ~53.5: ~4 a second with GPU work still pending at the tick (the heavy zoom frames: GPU-bound, section 4),
+  ~1.5 with SpringBoard awake but nothing new.
+- The switcher, ~53: ~5 a second with SpringBoard's main loop awake and no new frame, which looks like SpringBoard-side commit time.
+- The Settings list, ~52: ~5 a second with nothing awake that we see, i.e. the app (Preferences) itself not committing,
+  plus ~3 with SpringBoard awake.
+  The raise does not touch apps.
