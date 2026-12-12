@@ -69,8 +69,13 @@ __attribute__((constructor)) static void sbmtlc(void)
 	}
 }
 
-/* os_log's argument buffer: [summary][count] then per argument [descriptor][size][bytes]; type = descriptor >> 4 */
-enum { T_SCALAR = 0, T_COUNT = 1, T_STRING = 2, T_POINTER = 3, T_OBJECT = 4, T_WSTRING = 5, T_ERRNO = 6 };
+/*
+ * os_log's argument buffer: [summary][count] then per argument [descriptor][size][bytes]; type = descriptor >> 4.
+ * T_MASK is the item a "%{..., mask.hash}" conversion puts in front of its own argument: 8 bytes holding the mask's name
+ * ("hash"), no conversion of its own. Taken as the argument it shifts every later one by one, and under %@ its bytes were
+ * followed as an object's address (MobileSafari, 12 December: killed inside this formatter at its first such line).
+ */
+enum { T_SCALAR = 0, T_COUNT = 1, T_STRING = 2, T_POINTER = 3, T_OBJECT = 4, T_WSTRING = 5, T_ERRNO = 6, T_MASK = 7 };
 
 struct arg {
 	int type, size;
@@ -171,7 +176,7 @@ static void format(char *out, size_t cap, const char *fmt, const uint8_t *buf, u
 		char c = *p;
 		if (!c)
 			break;
-		while (ai < nargs && args[ai].type == T_COUNT && c != '*')
+		while (ai < nargs && ((args[ai].type == T_COUNT && c != '*') || args[ai].type == T_MASK))
 			ai++;
 		const struct arg *a = ai < nargs ? &args[ai++] : NULL;
 		if (!a) {
@@ -185,6 +190,10 @@ static void format(char *out, size_t cap, const char *fmt, const uint8_t *buf, u
 				memcpy(&obj, a->data, 8);
 			if (!obj) {
 				put(out, cap, &len, "(null)");
+				break;
+			}
+			if (a->type != T_OBJECT) { /* not an object's address: never followed */
+				put(out, cap, &len, "<arg type %d: 0x%llx>", a->type, (unsigned long long)uval(a));
 				break;
 			}
 			char tmp[1024] = "?";
