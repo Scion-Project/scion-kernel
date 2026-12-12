@@ -1004,6 +1004,10 @@ mm_switches_init(void)
    if (!mm_sw.tiler_heap_bytes)
       mm_sw.tiler_heap_bytes = MM_TILER_HEAP_BYTES;
    mm_sw.hang_reports = mm_env_uint("MM_HANG_REPORTS", 1, 1000);
+   mm_sw.lazy_heap = mm_env_uint("MM_LAZY_HEAP", 0, 1);
+   if (mm_sw.lazy_heap)
+      mm_log("mali-metal: switch: MM_LAZY_HEAP=1: the tiler heap (%u MiB) is made at a device's first render pass, not "
+             "when it opens", (unsigned)(mm_sw.tiler_heap_bytes >> 20));
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;
@@ -1057,6 +1061,7 @@ mm_device_new(struct mm_gpu *gpu)
    mm_bo_cache_init(&dev->bo_cache, gpu);
    pthread_mutex_init(&dev->tables_lock, NULL);
    pthread_mutex_init(&dev->code_lock, NULL);
+   pthread_mutex_init(&dev->heap_lock, NULL);
    dev->locks = true;
    if (!(dev->codes = _mesa_hash_table_u64_create(NULL))) {
       mm_set_error("mali-metal: out of memory");
@@ -1064,14 +1069,59 @@ mm_device_new(struct mm_gpu *gpu)
       return NULL;
    }
 
-   if (!gpu->ops->bo_new(gpu->impl, mm_sw.tiler_heap_bytes, false, "mm-tiler-heap", &dev->tiler_heap) ||
-       !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions",
-                         &dev->sample_positions)) {
+   /* MM_LAZY_HEAP=1: a device that never begins a render pass (a framework that only asks for one, a compute-only
+    * client) holds no tiler heap: the 16 MiB are wired kernel memory from the moment they are made. */
+   dev->heap_lazy = mm_sw.lazy_heap != 0;
+   if ((!dev->heap_lazy || mm_lazy_heap_mutation == 1) && !mm_device_heap_ensure(dev)) {
       mm_device_destroy(dev);
       return NULL;
    }
-   pan_upload_sample_positions(dev->sample_positions.cpu);
    return dev;
+}
+
+unsigned mm_lazy_heap_mutation;
+
+/* The tiler heap and the sample positions, made once: at device open, or (MM_LAZY_HEAP=1) by the first render pass, on
+ * whichever thread begins it. False with mm_set_error when the GPU has no memory for them; the next pass tries again. */
+bool
+mm_device_heap_ensure(struct mm_device *dev)
+{
+   struct mm_gpu *gpu = dev->gpu;
+   bool ok = true, made = false;
+   pthread_mutex_lock(&dev->heap_lock);
+   if (!dev->tiler_heap.size || mm_lazy_heap_mutation == 2) {
+      struct mm_bo heap = {0}, positions = {0};
+      if (!gpu->ops->bo_new(gpu->impl, mm_sw.tiler_heap_bytes, false, "mm-tiler-heap", &heap)) {
+         ok = false;
+      } else if (!dev->sample_positions.size &&
+                 !gpu->ops->bo_new(gpu->impl, pan_sample_positions_buffer_size(), false, "mm-sample-positions",
+                                   &positions)) {
+         gpu->ops->bo_free(gpu->impl, &heap);
+         ok = false;
+      } else {
+         if (positions.size) {
+            pan_upload_sample_positions(positions.cpu);
+            dev->sample_positions = positions;
+         }
+         dev->tiler_heap = heap; /* mutation 2 (a heap a pass, the lock's check gone) leaks the one before: the test's twin */
+         dev->heap_makes++;
+         made = true;
+      }
+   }
+   pthread_mutex_unlock(&dev->heap_lock);
+   if (made && dev->heap_lazy)
+      mm_log("mali-metal: tiler heap: %u MiB made at the first render pass (MM_LAZY_HEAP=1)",
+             (unsigned)(mm_sw.tiler_heap_bytes >> 20));
+   return ok;
+}
+
+void
+mm_device_heap_stats(struct mm_device *dev, struct mm_heap_stats *out)
+{
+   pthread_mutex_lock(&dev->heap_lock);
+   *out = (struct mm_heap_stats){.bytes = dev->tiler_heap.size, .positions_bytes = dev->sample_positions.size,
+                                 .makes = dev->heap_makes, .lazy = dev->heap_lazy};
+   pthread_mutex_unlock(&dev->heap_lock);
 }
 
 void
@@ -1100,6 +1150,7 @@ mm_device_destroy(struct mm_device *dev)
    if (dev->locks) {
       pthread_mutex_destroy(&dev->tables_lock);
       pthread_mutex_destroy(&dev->code_lock);
+      pthread_mutex_destroy(&dev->heap_lock);
    }
    if (dev->glsl_types)
       glsl_type_singleton_decref();
@@ -2280,6 +2331,10 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       }
       rt_count = rt + 1;
    }
+
+   /* the tiler heap and the sample positions this pass's descriptors name (MM_LAZY_HEAP=1: made here, the first time) */
+   if (!mm_device_heap_ensure(dev))
+      return NULL;
 
    struct mm_pass *pass = calloc(1, sizeof(*pass));
    if (!pass) {
