@@ -45,6 +45,10 @@
 #include <sys/hakios.sta.h>
 #include <sys/sockio.h>
 #include <sys/systm.h>
+#include <kern/thread_call.h>
+#include <os/atomic_private.h>
+
+#include "hakios.apple80211_lqm.h"
 
 #define SIOCSA80211             0x802869c8u     /* _IOW('i', 200, struct apple80211req) */
 #define SIOCGA80211             0xc02869c9u     /* _IOWR('i', 201, struct apple80211req) */
@@ -56,35 +60,6 @@ struct apple80211req {
 	uint32_t req_len;
 	user_addr_t req_data __attribute__((aligned(8)));
 };
-
-/* (as far as they have come by: the names help reading the log) */
-static const char *
-type_name(int32_t type)
-{
-	static const struct {
-		int32_t type;
-		const char *name;
-	} names[] = {
-		{ 1, "SSID" }, { 2, "AUTH_TYPE" }, { 3, "CIPHER_KEY" }, { 4, "CHANNEL" }, { 5, "POWERSAVE" }, { 6, "PROTMODE" },
-		{ 7, "TXPOWER" }, { 8, "RATE" }, { 9, "BSSID" }, { 10, "SCAN_REQ" }, { 11, "SCAN_RESULT" }, { 12, "CARD_CAPABILITIES" },
-		{ 13, "STATE" }, { 14, "PHY_MODE" }, { 15, "OP_MODE" }, { 16, "RSSI" }, { 17, "NOISE" }, { 18, "INT_MIT" }, { 19, "POWER" },
-		{ 20, "ASSOCIATE" }, { 21, "ASSOCIATE_RESULT" }, { 22, "DISASSOCIATE" }, { 23, "STATUS_DEV_NAME" }, { 24, "IBSS_MODE" },
-		{ 25, "HOST_AP_MODE" }, { 26, "AP_MODE" }, { 27, "SUPPORTED_CHANNELS" }, { 28, "LOCALE" }, { 29, "DEAUTH" },
-		{ 30, "COUNTERMEASURES" }, { 32, "RATE_SET" }, { 42, "STATION_LIST" }, { 43, "DRIVER_VERSION" },
-		{ 44, "HARDWARE_VERSION" }, { 46, "RSN_IE" }, { 47, "BACKGROUND_SCAN" }, { 48, "AP_IE_LIST" }, { 49, "STATS" },
-		{ 50, "ASSOCIATION_STATUS" }, { 51, "COUNTRY_CODE" }, { 54, "RADIO_INFO" }, { 57, "MCS" }, { 66, "MCS_INDEX_SET" },
-		{ 79, "STA_STATS" }, { 80, "ROAM_THRESH" }, { 85, "IE" }, { 86, "SCAN_REQ_MULTIPLE" }, { 87, "BTCOEX_MODE" },
-		{ 90, "SCANCACHE_CLEAR" }, { 94, "VIRTUAL_IF_CREATE" }, { 95, "VIRTUAL_IF_DELETE" }, { 103, "CURRENT_NETWORK" },
-		{ 106, "RSSI_BOUNDS" }, { 107, "ROAM" }, { 207, "CHANNELS_INFO" }, { 254, "HW_SUPPORTED_CHANNELS" },
-	};
-
-	for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-		if (names[i].type == type) {
-			return names[i].name;
-		}
-	}
-	return "?";
-}
 
 /* ---- the layouts ------------------------------------------------------------------------------------------ */
 
@@ -169,24 +144,13 @@ struct apple80211_assoc {
 #define CIPHER_PASSPHRASE       10
 
 /*
- * The noise a signal is heard against, while the radio's own floor is not read (brcmfmac's phy noise): a typical indoor
- * floor. Given wherever iOS 27 reads a noise and an SNR -- the network joined (CURRENT_NETWORK), the link event, NOISE and
- * the RSSI event: a zero there (no noise known, SNR 0) is what wifid took for a network heard at nothing, and the status
- * bar's bars with it.
- */
-#define HAKIOS_STAND_IN_NOISE (-92)     /* dBm */
-
-static int16_t
-snr_of(int rssi)
-{
-	return (int16_t)(rssi > HAKIOS_STAND_IN_NOISE ? rssi - HAKIOS_STAND_IN_NOISE : 0);
-}
-
-/*
- * wifi_noise=1 (9 December 2026; off, 0, by default until a phone has run it): the noise and SNR above are told to wifid
- * (CURRENT_NETWORK and scan results, the link event, NOISE (17), and the RSSI event with its per-core RSSI and without the
- * 16.5 rate fields). Without it everything is as before: no noise in CURRENT_NETWORK or the link event, NOISE refused,
- * the RSSI event as it was.
+ * wifi_noise=1: the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout.
+ * (The S9's default line since 10 December.) Told in the network joined (CURRENT_NETWORK), the link event, NOISE (17)
+ * and the RSSI event (per-core RSSI, no 16.5 rates), when the radio has measured the floor (brcmfmac's PHY_NOISE, read
+ * with the RSSI every 5 s; struct hakios_sta_quality's noise). Not measured, nothing is told: NOISE is refused, the
+ * flags stay clear. (Until 12 December a stand-in of -92 dBm was told; the bars never came from it: iOS 27 scales them
+ * from the RSSI alone.)
+ * wifi_noise=0: no noise anywhere, NOISE refused, the RSSI event in 16.5's layout with the rates.
  */
 static bool
 noise_told(void)
@@ -201,48 +165,19 @@ noise_told(void)
 	return on == 1;
 }
 
-/* the link event's data (at least 32 bytes, or the framework drops the event) */
-struct apple80211_link_changed {
-	uint8_t down, unused_0[3];
-	int32_t rssi;
-	uint16_t snr, noise;
-	uint8_t unused_1[4];
-	uint8_t involuntary, unused_2[3];
-	uint32_t reason, subreason;
-	uint8_t unused_3[4];
-};
+static int measured_noise;      /* dBm, the last the radio measured while joined; 0: none (hakios_apple80211_quality()) */
 
-/*
- * The RSSI event's data (event 39). iOS 27's framework drops this event when its payload is shorter
- * than 0x250 bytes, so the 0xb4 payload that this file posted until now never reached wifid: no RSSI
- * arrived, the scaled RSSI stayed 0, and the status bar's bars stayed empty. The fields up to 0xb4 keep
- * the 16.5 layout (has_rssi at 0, rssi at 4, has_per_core at 8, has_snr at 0xb, has_noise at 0xe,
- * has_cca at 0x12, the counters from 0x14); the rest is zero. A group counts only with its flag set.
- * The counters are per interval; they stay 0 (wifid's loss-rate logic concludes nothing from them).
- */
-struct apple80211_rssi_changed {
-	uint8_t has_rssi, unused_0[3];
-	int32_t rssi;
-	uint8_t has_per_core, per_core[2];
-	uint8_t has_snr;
-	int16_t snr;
-	uint8_t has_noise, unused_1;
-	int16_t noise;
-	uint8_t has_cca, cca;
-	uint32_t tx_fail, tx_retrans, tx_frames, rx_retries, rx_frames, rx_beacons, beacons_due;
-	uint8_t has_beacons, has_firmware_counts, unused_2[2];
-	uint32_t firmware_tx_fail, firmware_tx_retrans, firmware_tx_frames;
-	uint32_t tx_rate, tx_fallback_rate, rx_rate;    /* Mbit/s */
-	uint8_t rest[0x250 - 0x4c];             /* iOS 27's LQM fields after the rates (0x250 bytes in all) */
-};
+/* The noise floor to tell, or 0 when there is none to tell. */
+static int
+noise_now(void)
+{
+	int noise = os_atomic_load(&measured_noise, relaxed);
 
-_Static_assert(sizeof(struct apple80211_rssi_changed) == 0x250 && offsetof(struct apple80211_rssi_changed, tx_fail) == 0x14 &&
-    offsetof(struct apple80211_rssi_changed, has_beacons) == 0x30 && offsetof(struct apple80211_rssi_changed, tx_rate) == 0x40,
-    "the RSSI event as iOS 27 reads it: 16.5's fields, and the 0x250-byte minimum that iOS 27 checks");
+	return noise_told() && hakios_lqm_noise_known(noise) ? noise : 0;
+}
+
 _Static_assert(sizeof(struct apple80211_assoc) == A80211_ASSOC_SIZE && offsetof(struct apple80211_assoc, key) == A80211_ASSOC_KEY,
     "the association request as Darwin userland 16.5 has it");
-_Static_assert(sizeof(struct apple80211_link_changed) == 32 && offsetof(struct apple80211_link_changed, reason) == 0x14,
-    "the link event as Darwin userland 16.5 reads it");
 _Static_assert(sizeof(struct apple80211_channels) == 4824, "the channel list as Darwin userland 16.5 has it");
 _Static_assert(sizeof(struct apple80211_channels_info) == 10016 && offsetof(struct apple80211_channels_info, number) == 0x32e &&
     offsetof(struct apple80211_channels_info, flags) == 0x12d0, "the channels' description as Darwin userland 16.5 has it");
@@ -321,10 +256,10 @@ give_network(const struct apple80211req *request, const struct hakios_sta_bss *b
 	result->version = 1;
 	channel_fill(&result->channel, bss->frequency, 0);
 	result->rssi = bss->rssi;
-	if (noise_told()) {
+	if (noise_now() != 0) {
 		result->noise_known = 1;
-		result->noise = HAKIOS_STAND_IN_NOISE;
-		result->snr = snr_of(bss->rssi);
+		result->noise = (int16_t)noise_now();
+		result->snr = (int16_t)hakios_lqm_snr(bss->rssi, noise_now());
 	}
 	result->beacon_interval = bss->beacon_interval;
 	result->capability = bss->capability;
@@ -377,7 +312,7 @@ get(struct apple80211req *request)
 	switch (request->req_type) {
 	case 43:
 	case 44: {                              /* the driver's and the hardware's name: the text alone, in 256 bytes */
-		static const char name[256] = "hakios: ath11k for the WCN6750";
+		static const char name[256] = "hakios: Linux Wi-Fi driver (brcmfmac or ath11k)";
 
 		return give(request, name, sizeof(name));
 	}
@@ -542,14 +477,14 @@ get(struct apple80211req *request)
 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
 		break;
 	}
-	case 17: {                              /* the noise it is heard against: as RSSI (16), in dBm */
+	case 17: {                              /* the noise it is heard against, as measured: as RSSI (16), in dBm */
+		int noise = noise_now();
 		struct {
 			uint32_t version, radios, unit;
 			int32_t each[4], all, each_ext[4], all_ext;
-		} answer = { .version = 1, .radios = 1, .each = { HAKIOS_STAND_IN_NOISE }, .all = HAKIOS_STAND_IN_NOISE,
-			     .each_ext = { HAKIOS_STAND_IN_NOISE }, .all_ext = HAKIOS_STAND_IN_NOISE };
+		} answer = { .version = 1, .radios = 1, .each = { noise }, .all = noise, .each_ext = { noise }, .all_ext = noise };
 
-		error = !noise_told() ? EOPNOTSUPP : state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+		error = noise == 0 ? EOPNOTSUPP : state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
 		break;
 	}
 	case 103:                               /* all of it, as a scan's result */
@@ -723,12 +658,18 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 
 /* ---- events -------------------------------------------------------------------------------------------- */
 
+/* Of the events posted in this run, how many kev_post_msg() took and how many it refused, and the last refusal. */
+static unsigned posted, refused;
+static int refused_error;
+
 static void
 post(uint32_t code, const void *data, uint32_t length)
 {
+	static unsigned said;
 	struct kev_msg message = { .vendor_code = KEV_VENDOR_APPLE, .kev_class = KEV_IEEE80211_CLASS, .kev_subclass = 1,
 		                   .event_code = code };
 	char name[16];
+	int error;
 
 	memcpy(name, interface_name, sizeof(name));
 	message.dv[0].data_length = sizeof(name);
@@ -737,7 +678,19 @@ post(uint32_t code, const void *data, uint32_t length)
 		message.dv[1].data_length = length;
 		message.dv[1].data_ptr = __DECONST(void *, data);
 	}
-	kev_post_msg(&message);
+	error = kev_post_msg(&message);
+	if (error == 0) {
+		os_atomic_inc(&posted, relaxed);
+		return;
+	}
+	/* (EMSGSIZE: a kernel whose kev_post_msg() takes nothing over one mbuf, under 512 bytes; the RSSI event is 632) */
+	os_atomic_inc(&refused, relaxed);
+	refused_error = error;
+	if (said < 20 || said % 200 == 0) {
+		printf("apple80211: event %u (%u bytes as the kernel counts it) NOT POSTED: error %d%s\n", code,
+		    hakios_lqm_kev_size(length), error, error == EMSGSIZE ? " (too big for the kernel's events)" : "");
+	}
+	said++;
 }
 
 /* What the station side says has happened (drivers/wifi/hakios.sta.c calls this, on its thread or the station's). */
@@ -768,19 +721,19 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		post(EVENT_ASSOC_DONE, NULL, 0);
 		break;
 	case HAKIOS_STA_LINK: {
-		struct apple80211_link_changed link = { .down = status != 1, .involuntary = status != 1 && status != 0,
-			                                .reason = status != 1 && status != 0 ? 4 : 0 };      /* (4: gone, not asked) */
+		struct apple80211_link_changed link;
 		struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
+		int rssi = 0;
 
 		if (state != NULL) {
 			hakios_sta_state(state);
-			link.rssi = status == 1 ? state->bss.rssi : 0;
-			if (status == 1 && noise_told()) {
-				link.noise = (uint16_t)(int16_t)HAKIOS_STAND_IN_NOISE;
-				link.snr = (uint16_t)snr_of(state->bss.rssi);
-			}
+			rssi = state->bss.rssi;
 			kfree_data(state, sizeof(*state));
 		}
+		if (status != 1) {
+			os_atomic_store(&measured_noise, 0, relaxed);   /* (measured again on the next network) */
+		}
+		hakios_lqm_link_event(&link, status, rssi, noise_now());
 		post(EVENT_SSID_CHANGED, NULL, 0);
 		post(EVENT_BSSID_CHANGED, NULL, 0);
 		post(EVENT_LINK_CHANGED, &link, sizeof(link));
@@ -793,39 +746,29 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 void
 hakios_apple80211_quality(const struct hakios_sta_quality *quality)
 {
-	static unsigned said;
-	/*
-	 * Noise is a stand-in until the radio's own floor is read (brcmfmac's phy noise): -92 dBm is a typical
-	 * indoor floor. SNR is what the radio hears above it.
-	 */
+	static unsigned said, bars_said;
+	static struct apple80211_rssi_changed event;    /* (one thread calls this) */
+	int noise = 0;
+
+#ifdef HAKIOS_STA_QUALITY_NOISE
+	noise = hakios_lqm_noise_known(quality->noise) ? quality->noise : 0;
+#endif
+	os_atomic_store(&measured_noise, noise, relaxed);
 	/*
 	 * As IO80211 of 27.2 reads it (__dispatchlqmChangedEvent): RSSI, the per-core RSSI (one core: the second 0x80, none),
-	 * SNR and noise, each with its flag; nothing else set. 27.2 has the CCA and the frame counts where 16.5 had its
-	 * counters and rates (from 0x12; the frame counts from 0x64), so the rates are no longer written there.
+	 * SNR and noise when the radio measured the noise, each with its flag; nothing else set. 27.2 has the CCA and the
+	 * frame counts where 16.5 had its counters and rates (from 0x12; the frame counts from 0x64): the rates only in
+	 * 16.5's layout (wifi_noise=0).
 	 */
-	struct apple80211_rssi_changed event = { .has_rssi = 1, .rssi = quality->rssi,
-		                                 .has_per_core = 1, .per_core = { (uint8_t)(int8_t)quality->rssi, 0x80 },
-		                                 .has_snr = 1, .snr = snr_of(quality->rssi),
-		                                 .has_noise = 1, .noise = HAKIOS_STAND_IN_NOISE };
+	hakios_lqm_rssi_event(&event, noise_told(), quality->rssi, noise_now(), quality->tx_rate, quality->rx_rate);
 
-	if (!noise_told()) {
-		/* (wifi_noise=0, the default: the event as before 9 December) */
-		bzero(&event, sizeof(event));
-		event.has_rssi = 1;
-		event.rssi = quality->rssi;
-		event.has_snr = 1;
-		event.snr = (int16_t)(quality->rssi - HAKIOS_STAND_IN_NOISE);
-		event.has_noise = 1;
-		event.noise = HAKIOS_STAND_IN_NOISE;
-		event.tx_rate = quality->tx_rate;
-		event.tx_fallback_rate = quality->tx_rate;
-		event.rx_rate = quality->rx_rate;
-	}
-
-	/* (the first few, then now and then) */
-	if (said < 40 || said % 60 == 0) {
-		printf("apple80211: the link as the radio hears it: %d dBm, %u Mbit/s out, %u in\n", quality->rssi, quality->tx_rate,
-		    quality->rx_rate);
+	/* (the first few, then now and then, and whenever the bars iOS 27 shows for it change) */
+	if (said < 40 || said % 60 == 0 || hakios_lqm_bars_expected(quality->rssi) != bars_said) {
+		bars_said = hakios_lqm_bars_expected(quality->rssi);
+		printf("apple80211: the link as the radio hears it: %d dBm, noise %d dBm%s, %u Mbit/s out, %u in; iOS 27 should show %u "
+		    "bars for it (events posted %u, refused %u)\n", quality->rssi, noise, noise == 0 ? " (not measured)" : "",
+		    quality->tx_rate, quality->rx_rate, hakios_lqm_bars_expected(quality->rssi), os_atomic_load(&posted, relaxed),
+		    os_atomic_load(&refused, relaxed));
 	}
 	said++;
 	post(EVENT_RSSI_CHANGED, &event, sizeof(event));
@@ -873,13 +816,63 @@ hakios_apple80211_summary(void)
 		return;
 	}
 	said = true;
+	printf("apple80211: in this run: events posted %u, refused %u (the last refusal: %d)\n", posted, refused, refused_error);
 	for (unsigned i = 0; i < kind_count; i++) {
 		printf("apple80211: in this run: %s %d (%s) %u times, answered %u times%s", kinds[i].set ? "set" : "get", kinds[i].type,
-		    type_name(kinds[i].type), kinds[i].times, kinds[i].answered, kinds[i].last_error == 0 ? "\n" : "");
+		    hakios_lqm_type_name(kinds[i].type), kinds[i].times, kinds[i].answered, kinds[i].last_error == 0 ? "\n" : "");
 		if (kinds[i].last_error != 0) {
 			printf("; the last refusal: %d%s\n", kinds[i].last_error, kinds[i].last_error == EOPNOTSUPP ? " (not built)" : "");
 		}
 	}
+}
+
+/*
+ * wifi_relink=S: a wifid that started after the join is told the network is up, S s after its first request (0: off).
+ * The kernel joins the standing network as soon as the radio is up, and wifid starts later (phone 1, 10 Dec: the link
+ * at 00:26:11, wifid's first request at 00:26:40), so the link event of that join reaches no one: wifid's link-up
+ * handling (the current network, the first RSSI) never runs -- the suspected cause of Settings' Wi-Fi row without the
+ * network's name. S s after the first request of a new wifid (pid), still joined, the join's events are posted again.
+ */
+static void
+relink(thread_call_param_t pid, __unused thread_call_param_t unused)
+{
+	struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
+	bool joined = false;
+
+	if (state != NULL) {
+		hakios_sta_state(state);
+		joined = state->phase == HAKIOS_STA_JOINED;
+		kfree_data(state, sizeof(*state));
+	}
+	printf("apple80211: wifi_relink: wifid (pid %d) %s\n", (int)(intptr_t)pid, joined ? "is told the network joined before "
+	    "it listened: the link event again" : "has nothing to be told: no network joined");
+	if (joined) {
+		hakios_apple80211_event(HAKIOS_STA_LINK, 1);
+	}
+}
+
+static void
+relink_maybe(const char *who)
+{
+	static uint32_t after_s = UINT32_MAX;
+	static thread_call_t call;
+	static pid_t told;
+	pid_t pid = proc_selfpid();
+	uint64_t deadline;
+
+	if (after_s == UINT32_MAX && !PE_parse_boot_argn("wifi_relink", &after_s, sizeof(after_s))) {
+		after_s = 0;
+	}
+	if (after_s == 0 || strcmp(who, "wifid") != 0 || pid == told) {
+		return;
+	}
+	lck_mtx_lock(&apple80211_lock);
+	if (pid != told && (call != NULL || (call = thread_call_allocate(relink, NULL)) != NULL)) {
+		told = pid;
+		clock_interval_to_deadline(after_s, NSEC_PER_SEC, &deadline);
+		thread_call_enter1_delayed(call, (thread_call_param_t)(intptr_t)pid, deadline);
+	}
+	lck_mtx_unlock(&apple80211_lock);
 }
 
 /* An Apple80211 request for the radio's interface, from the process that is running now. */
@@ -896,13 +889,14 @@ hakios_apple80211_ioctl(u_long command, void *data)
 		return EOPNOTSUPP;
 	}
 	proc_selfname(who, sizeof(who));
+	relink_maybe(who);
 	error = is_set ? set(request, what, sizeof(what)) : get(request);
 	note(request, is_set, error);
 	/* (a request that is repeated for ever is said a few hundred times) */
 	if (said < 800) {
 		said++;
 		printf("apple80211: %s %s %d (%s), value %d, %u bytes%s: %s", who, is_set ? "sets" : "gets", request->req_type,
-		    type_name(request->req_type), request->req_val, request->req_len, what, error == 0 ? "answered\n" : error ==
+		    hakios_lqm_type_name(request->req_type), request->req_val, request->req_len, what, error == 0 ? "answered\n" : error ==
 		    EOPNOTSUPP ? "REFUSED\n" : "");
 		if (error != 0 && error != EOPNOTSUPP) {
 			printf("error %d\n", error);
