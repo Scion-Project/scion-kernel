@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 999 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1000 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -1372,7 +1372,7 @@ CONFIG_SOUND=4
 # CONFIG_VIRTIO_SOUND is not set
 
 #
-# Wi-Fi (53)
+# Wi-Fi (54)
 #
 
 # Wi-Fi: the radio, its driver, a connection (also fw-wifi/mac and fw-wifi/network) [needs fw-wifi/ from the phone]
@@ -1386,6 +1386,9 @@ CONFIG_WIFI=y
 
 # read by lx_pci.c (kernel)
 # CONFIG_BRCMFMAC_POLL is not set
+
+# read by lx_pci.c (kernel)
+# CONFIG_BRCMFMAC_POLL_IDLE_MS is not set
 
 # read by lx_pci.c (kernel)
 # CONFIG_BRCMFMAC_POLL_MS is not set
