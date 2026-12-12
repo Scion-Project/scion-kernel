@@ -403,6 +403,43 @@ release(__unused void *driver)
 }
 
 /*
+ * A headset's microphone, watched with the jack (only where the kernel tells a headset from headphones): when it comes
+ * or goes the HAL is told that the codec input's jack and its data sources have changed, and a pick of the headset's
+ * microphone that is gone falls back to the bottom one.
+ */
+static void
+headset_watch(void)
+{
+	static const AudioObjectPropertyAddress jack[2] = {
+		{ kAudioDevicePropertyJackIsConnected, kAudioObjectPropertyScopeGlobal, 0 },
+		{ kAudioDevicePropertyJackIsConnected, kAudioObjectPropertyScopeInput, 0 },
+	};
+	static const AudioObjectPropertyAddress items[2] = {
+		{ kAudioSelectorControlPropertyAvailableItems, kAudioObjectPropertyScopeGlobal, 0 },
+		{ kAudioSelectorControlPropertyCurrentItem, kAudioObjectPropertyScopeGlobal, 0 },
+	};
+	struct hakios_mic_have have;
+	uint32_t before;
+
+	if (!hakios_mic_input_jack(&mic_have) || ioctl(sink, HAKIOS_MIC_GET_HAVE, &have) != 0 || have.generation == mic_have.generation) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	before = mic_have.mics;
+	have.channels = mic_have.channels;      /* (fixed from boot) */
+	mic_have = have;
+	mic_source = hakios_mic_source_after(mic_source, before, &mic_have);
+	mic_select_tell();                      /* (the kernel itself went back to the bottom one when the headset left) */
+	pthread_mutex_unlock(&lock);
+	say("hakios: audio: a headset's microphone: %s; iOS's microphone now: %s\n",
+	    hakios_mic_has(&have, HAKIOS_MIC_HEADSET) ? "plugged in" : "gone", hakios_mic_name(hakios_mic_of_source(mic_source)));
+	if (host != NULL) {
+		host->PropertiesChanged(host, OBJECT_CODEC, 2, jack);
+		host->PropertiesChanged(host, OBJECT_CODEC_SOURCE, 2, items);
+	}
+}
+
+/*
  * The jack, watched: the kernel asked twice a second where the sound goes (HAKIOS_AUDIO_GET_ROUTE); on a change the HAL
  * is told that the codec's kAudioDevicePropertyJackIsConnected has changed, in its global and output scopes.
  */
@@ -421,6 +458,7 @@ route_watch(__unused void *unused)
 		changed = route_changed(route.generation, now.generation);
 		route = now;
 		pthread_mutex_unlock(&lock);
+		headset_watch();
 		if (changed) {
 			const AudioObjectPropertyAddress jack[2] = {
 				{ kAudioDevicePropertyJackIsConnected, kAudioObjectPropertyScopeGlobal, 0 },
@@ -541,11 +579,12 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 		struct hakios_mic_have have;
 
 		if (sink >= 0 && ioctl(sink, HAKIOS_MIC_GET_HAVE, &have) == 0 && hakios_mic_has(&have, HAKIOS_MIC_MAIN) &&
-		    (have.channels == 1 || have.channels == 2) && (have.mics != mic_have.mics || have.channels != mic_have.channels)) {
+		    (have.channels == 1 || have.channels == 2) && (have.mics != mic_have.mics || have.channels != mic_have.channels ||
+		    have.comes != mic_have.comes)) {
 			mic_have = have;
 			CODEC->input_channels = have.channels;
-			say("hakios: audio: the kernel has more microphones for iOS (mask %#x), %u channel%s\n", have.mics, have.channels,
-			    have.channels == 1 ? "" : "s");
+			say("hakios: audio: the kernel has more microphones for iOS (mask %#x), %u channel%s%s\n", have.mics, have.channels,
+			    have.channels == 1 ? "" : "s", hakios_mic_input_jack(&have) ? "; a headset's is shown when one is plugged in" : "");
 		}
 	}
 	receiver_enabled = boot_arg_on("audio_receiver");
@@ -690,7 +729,8 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			    hakios_mic_of_source(*(const UInt32 *)qualifier) : HAKIOS_MIC_NONE;
 
 			m = hakios_mic_has(&mic_have, m) ? m : HAKIOS_MIC_NONE;
-			STRING(m == HAKIOS_MIC_MAIN ? CFSTR("Bottom") : m == HAKIOS_MIC_TOP ? CFSTR("Top") : CFSTR(""));
+			STRING(m == HAKIOS_MIC_MAIN ? CFSTR("Bottom") : m == HAKIOS_MIC_TOP ? CFSTR("Top") :
+			    m == HAKIOS_MIC_HEADSET ? CFSTR("Headset Microphone") : CFSTR(""));
 			break;
 		}
 		}
@@ -766,6 +806,11 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			WORD(1);
 			break;
 		case kAudioDevicePropertyJackIsConnected:
+			/* the input's: a wired headset's microphone is in (only where the kernel tells a headset from headphones) */
+			if (d->object == OBJECT_CODEC && scope == kAudioObjectPropertyScopeInput && hakios_mic_input_jack(&mic_have)) {
+				WORD(hakios_mic_has(&mic_have, HAKIOS_MIC_HEADSET));
+				break;
+			}
 			if (route_has_jack(d->object == OBJECT_CODEC ? ROUTE_DEVICE_CODEC : d->object == OBJECT_SPEAKER ?
 			    ROUTE_DEVICE_SPEAKER : ROUTE_DEVICE_OTHER, codec_jack, scope)) {
 				WORD(route.jack != 0);

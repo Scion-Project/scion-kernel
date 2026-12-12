@@ -448,7 +448,9 @@ hakios_audio_input_counts(uint64_t *skipped, uint64_t *dry)
 void
 hakios_audio_input_have(uint32_t mics, uint32_t channels)
 {
-	struct hakios_mic_have have = { .mics = mics, .channels = channels == 2 ? 2 : 1 };
+	/* (a headset's microphone is the jack's driver's to say: hakios_audio_input_headset()) */
+	struct hakios_mic_have have = { .mics = (mics & ~HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)) | (in_have.mics &
+		                                HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)), .channels = channels == 2 ? 2 : 1 };
 
 	if (!hakios_mic_has(&have, HAKIOS_MIC_MAIN) || (have.mics >> HAKIOS_MIC_COUNT) != 0) {
 		return;         /* (the main microphone is always there; nothing unknown) */
@@ -457,6 +459,14 @@ hakios_audio_input_have(uint32_t mics, uint32_t channels)
 	have.generation = in_have.generation + (have.mics != in_have.mics);
 	have.comes = in_have.comes;
 	in_have = have;
+}
+
+void
+hakios_audio_input_headset(bool present)
+{
+	if (hakios_mic_have_headset(&in_have, present)) {
+		printf("hakios-audio: a headset's microphone: %s\n", present ? "there" : "not there");
+	}
 }
 
 uint32_t

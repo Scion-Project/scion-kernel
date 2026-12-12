@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.cs47l93_mic.h"
+#include "hakios.cs47l93_micd.h"
 #include "hakios.mic_level.h"
 
 static int failures;
@@ -287,6 +288,171 @@ gauss(void)
 	return sqrt(-2.0 * log(uniform())) * cos(2.0 * M_PI * uniform());
 }
 
+/* ---- a wired headset's microphone (IN1L's B pins, MICBIAS2) ---------------------------------------------------------------- */
+
+static void
+test_headset(void)
+{
+	struct cs47l93_op ops[CS47L93_MIC_OPS_MAX];
+	struct cs47l93_mic_gains g = { .main_vol = CS47L93_MIC_VOL_DEFAULT, .top_vol = CS47L93_MIC_TOP_VOL_DEFAULT };
+	const uint32_t main_bit = CS47L93_MIC_BIT(CS47L93_MIC_MAIN), set_bit = CS47L93_MIC_BIT(CS47L93_MIC_HEADSET);
+	unsigned n, on_at = 0, sw_at = 0, bias_at = 0;
+
+	memset(regs, 0, sizeof(regs));
+	for (unsigned i = 0; i < LOGGED; i++) {
+		regs[logged[i].reg] = logged[i].after;          /* the main microphone is on */
+	}
+	regs[0x0219] = 0x00E6;                                  /* (MICBIAS2 as MICBIAS1 was before the boot: off, discharged) */
+	regs[0x021E] = 0x2222;
+	regs[0x0310] = 0x0480;                                  /* (IN1L_CONTROL with the digital mode's bit set: it must go) */
+	n = cs47l93_mics_ops(main_bit, main_bit | set_bit, &g, ops, CS47L93_MIC_OPS_MAX);
+	CHECK(n == 5, "the headset's microphone comes on in %u steps, not 5 (regulator, switch, input, volume, enable)", n);
+	for (unsigned i = 0; i < n && i < CS47L93_MIC_OPS_MAX; i++) {
+		CHECK(allowed(ops[i].reg), "step %u writes %04x, which is not a microphone's register", i, ops[i].reg);
+		CHECK(ops[i].reg != CS47L93_MIC_BIAS_CTRL_1 && ops[i].reg != CS47L93_MIC_BIAS_CTRL_5 && ops[i].reg != 0x0312,
+		    "step %u writes %04x: the built-in microphones' regulator, or a digital microphone's clock", i, ops[i].reg);
+		if (ops[i].reg == 0x0219) {
+			bias_at = i + 1;
+		} else if (ops[i].reg == 0x021E) {
+			sw_at = i + 1;
+		} else if (ops[i].reg == CS47L93_INPUT_ENABLES) {
+			on_at = i + 1;
+		}
+		apply(&ops[i]);
+		CHECK(supplied(), "after step %u an enabled input has no supply", i);
+	}
+	CHECK(bias_at != 0 && sw_at > bias_at && on_at > sw_at, "the order is not regulator (%u), switch (%u), input (%u)", bias_at,
+	    sw_at, on_at);
+	/* MICBIAS2: 2.8 V (13), external capacitor, soft start, not bypassed, not discharged; its switch A; IN1L analogue on B */
+	CHECK(regs[0x0219] == 0x81AD, "MIC_BIAS_CTRL_2 is %04x, not 81ad (as MICBIAS1: its discharge bit is left)", regs[0x0219]);
+	CHECK(regs[0x021E] == 0x2223, "MIC_BIAS_CTRL_6 is %04x, not 2223", regs[0x021E]);
+	CHECK(regs[0x0310] == (0x8000 | 0x4000 | (0x40 + 12) << 1), "IN1L_CONTROL is %04x, not c098 (filter, B pins, differential, "
+	    "analogue, 12 dB)", regs[0x0310]);
+	CHECK(regs[0x0311] == 0x0080, "ADC_DIGITAL_VOLUME_1L is %04x, not 0080 (0 dB, unmuted)", regs[0x0311]);
+	CHECK(regs[0x0300] == 0x0022, "INPUT_ENABLES is %04x, not 0022", regs[0x0300]);
+	CHECK(regs[0x0218] == 0x8065 && regs[0x021c] == 0x2223 && regs[0x0320] == 0x8800 && regs[0x0321] == 0x0090,
+	    "the main microphone was disturbed");
+	/* off again: the input, then the switch, then the regulator; nothing of it left on */
+	n = cs47l93_mics_ops(main_bit | set_bit, main_bit, &g, ops, CS47L93_MIC_OPS_MAX);
+	for (unsigned i = 0; i < n && i < CS47L93_MIC_OPS_MAX; i++) {
+		apply(&ops[i]);
+		CHECK(supplied(), "going off: after step %u an enabled input has no supply", i);
+	}
+	CHECK(n == 3 && regs[0x0300] == 0x0020 && (regs[0x021E] & 0x0001) == 0 && (regs[0x0219] & 0x0001) == 0,
+	    "the headset's microphone off: %u steps, 0300 %04x, 021e %04x, 0219 %04x", n, regs[0x0300], regs[0x021E], regs[0x0219]);
+	CHECK(regs[0x0218] == 0x8065 && regs[0x021c] == 0x2223, "the main microphone's supply went with the headset's");
+	/* its amplifier: 12 dB, and never more than the cap whatever is asked */
+	CHECK(CS47L93_HEADSET_PGA_DB == 12 && CS47L93_HEADSET_PGA_DB_MAX == 20, "the headset's amplifier is %u dB with a cap of %u, "
+	    "not 12 and 20", CS47L93_HEADSET_PGA_DB, CS47L93_HEADSET_PGA_DB_MAX);
+	for (unsigned db = 0; db <= 64; db++) {
+		unsigned field = CS47L93_HEADSET_PGA(db) >> 1;
+
+		CHECK((CS47L93_HEADSET_PGA(db) & ~0x00FEu) == 0 && field >= 0x40 && field <= 0x40 + 20 &&
+		    field == 0x40 + (db < 20 ? db : 20), "%u dB asked: the amplifier's field is %#x", db, field);
+	}
+	CHECK(cs47l93_mic_vol_of(CS47L93_MIC_HEADSET, &g) == CS47L93_MIC_VOL_0DB, "the headset's digital volume is not 0 dB");
+	/* its slot */
+	n = cs47l93_slot_ops(0, CS47L93_MIC_HEADSET, ops, CS47L93_MIC_OPS_MAX);
+	CHECK(n == 2 && ops[0].reg == 0x0700 && ops[0].value == 0x10, "the headset's microphone on the first slot: %04x <- %#x",
+	    ops[0].reg, ops[0].value);
+	CHECK(cs47l93_capture_mics(cs47l93_capture_word(CS47L93_MIC_HEADSET, CS47L93_MIC_HEADSET)) == set_bit,
+	    "the microphones of a capture's word with the headset's are wrong");
+}
+
+/* ---- what is in the jack: the measurement's steps and its reading (hakios.cs47l93_micd.h) ---------------------------------- */
+
+/* a register the measurement may write: the detector's, the clamp's override, MICBIAS2 and its switch */
+static bool
+micd_allowed(uint16_t reg)
+{
+	return reg == CS47L93_MIC_DETECT_1_CONTROL_0 || reg == CS47L93_MIC_DETECT_1_CONTROL_1 || reg == CS47L93_MICD_CLAMP_CONTROL ||
+	       reg == CS47L93_MIC_BIAS_CTRL_2 || reg == CS47L93_MIC_BIAS_CTRL_6;
+}
+
+/* the steps made on the made-up registers; each one checked on its way */
+static void
+micd_run(const char *who, const struct cs47l93_op *ops, unsigned n)
+{
+	CHECK(n >= 1 && n <= CS47L93_MICD_OPS_MAX, "%s: %u steps", who, n);
+	for (unsigned i = 0; i < n && i < CS47L93_MICD_OPS_MAX; i++) {
+		CHECK(micd_allowed(ops[i].reg), "%s: step %u writes %04x, which is not the measurement's", who, i, ops[i].reg);
+		CHECK(ops[i].verify != 0 && (ops[i].verify & ~ops[i].mask) == 0 && (ops[i].value & ~ops[i].mask) == 0,
+		    "%s: step %u (%04x) is not read back, or writes outside its mask", who, i, ops[i].reg);
+		apply(&ops[i]);
+	}
+}
+
+static void
+test_micd(void)
+{
+	struct cs47l93_op ops[CS47L93_MICD_OPS_MAX];
+	unsigned n, bias_at = 0, sw_at = 0, ena_at = 0;
+
+	/* the reading: the chip's value 64 or more is a microphone (or the open circuit taken for one); below, headphones */
+	for (unsigned v = 0; v <= 0x7F; v++) {
+		CHECK(cs47l93_micd_is_headset((uint16_t)v) == (v >= 64), "the ADC's value %u is read as %s", v,
+		    cs47l93_micd_is_headset((uint16_t)v) ? "a headset" : "headphones");
+		CHECK(cs47l93_micd_is_headset((uint16_t)(0xFF80 | v)) == (v >= 64), "the register's other bits change the reading of %u", v);
+	}
+	CHECK(cs47l93_micd_done(0x0002) && cs47l93_micd_done(0x0003) && !cs47l93_micd_done(0x0001) && !cs47l93_micd_done(0),
+	    "the measurement's end is not MICD_VALID");
+	CHECK(CS47L93_MICD_TIMEOUT_MS == 1000 && CS47L93_MICD_POLL_MS > 0 && CS47L93_MICD_POLL_MS <= 50, "the waits are not the "
+	    "device tree's second in short looks");
+
+	for (unsigned headset = 0; headset <= 1; headset++) {
+		for (unsigned ovd = 0; ovd <= 1; ovd++) {
+			const uint16_t clamp_was = (uint16_t)(0x0001 | (ovd ? CS47L93_MICD_CLAMP_OVD : 0));
+
+			memset(regs, 0, sizeof(regs));
+			for (unsigned i = 0; i < LOGGED; i++) {
+				regs[logged[i].reg] = logged[i].after;          /* the main microphone is on (a recording may run) */
+			}
+			regs[0x0219] = 0x00E6;
+			regs[0x021E] = 0x2222;
+			regs[0x02A2] = 0x0010;
+			regs[0x02A3] = 0x0008;                                  /* (a bit the measurement must leave alone) */
+			regs[0x02C6] = clamp_was;
+			n = cs47l93_micd_begin_ops(ops, CS47L93_MICD_OPS_MAX);
+			micd_run("the start", ops, n);
+			for (unsigned i = 0; i < n && i < CS47L93_MICD_OPS_MAX; i++) {
+				if (ops[i].reg == CS47L93_MIC_BIAS_CTRL_2) {
+					bias_at = i + 1;
+				} else if (ops[i].reg == CS47L93_MIC_BIAS_CTRL_6) {
+					sw_at = i + 1;
+					CHECK(ops[i].wait_ms >= 5, "the bias is given %u ms before it is measured with", ops[i].wait_ms);
+				} else if (ops[i].reg == CS47L93_MIC_DETECT_1_CONTROL_1) {
+					ena_at = i + 1;
+				}
+			}
+			CHECK(ops[0].reg == CS47L93_MICD_CLAMP_CONTROL, "the clamp's override is not the first thing taken off");
+			CHECK(bias_at != 0 && sw_at > bias_at && ena_at > sw_at && ena_at == n, "the detector is not switched on last, "
+			    "after MICBIAS2 (%u) and its switch (%u): %u of %u", bias_at, sw_at, ena_at, n);
+			/* as Samsung's kernel leaves them for this phone: ADC mode, sense MICDET1, ground MICDET2; start 1, rate 7, MICBIAS2A */
+			CHECK(regs[0x02A2] == 0x8001, "MIC_DETECT_1_CONTROL_0 is %04x, not 8001", regs[0x02A2]);
+			CHECK(regs[0x02A3] == (0x1743 | 0x0008), "MIC_DETECT_1_CONTROL_1 is %04x, not 174b", regs[0x02A3]);
+			CHECK(regs[0x02C6] == 0x0001, "MICD_CLAMP_CONTROL is %04x during the measurement, not 0001 (the mode kept)", regs[0x02C6]);
+			CHECK(regs[0x0219] == 0x81AD && regs[0x021E] == 0x2223, "MICBIAS2 during the measurement: %04x, %04x", regs[0x0219],
+			    regs[0x021E]);
+			/* the reading */
+			micd_run("the reading", ops, cs47l93_micd_read_ops(ops, CS47L93_MICD_OPS_MAX));
+			CHECK(regs[0x02A3] == (0x1742 | 0x0008), "before the value is read MIC_DETECT_1_CONTROL_1 is %04x, not 174a", regs[0x02A3]);
+			/* the end: MICBIAS2 off whatever was found; the override back unless a headset's microphone needs it off */
+			micd_run("the end", ops, cs47l93_micd_end_ops(headset != 0, clamp_was, ops, CS47L93_MICD_OPS_MAX));
+			CHECK((regs[0x0219] & 0x0001) == 0 && (regs[0x021E] & 0x0001) == 0, "MICBIAS2 is left on after the measurement "
+			    "(%04x, %04x)", regs[0x0219], regs[0x021E]);
+			CHECK(regs[0x02C6] == (headset ? 0x0001 : clamp_was), "after the measurement (%s, the override %s before) "
+			    "MICD_CLAMP_CONTROL is %04x", headset ? "a headset" : "headphones", ovd ? "on" : "off", regs[0x02C6]);
+			/* the plug pulled */
+			micd_run("the plug pulled", ops, cs47l93_micd_gone_ops(clamp_was, ops, CS47L93_MICD_OPS_MAX));
+			CHECK(regs[0x02C6] == clamp_was, "with the plug out MICD_CLAMP_CONTROL is %04x, not the %04x it was", regs[0x02C6],
+			    clamp_was);
+			/* and nothing of the recording was touched */
+			CHECK(regs[0x0218] == 0x8065 && regs[0x021c] == 0x2223 && regs[0x0300] == 0x0020 && regs[0x0320] == 0x8800,
+			    "the measurement disturbed the main microphone");
+		}
+	}
+}
+
 static void
 test_level(void)
 {
@@ -388,6 +554,8 @@ main(void)
 	test_transitions();
 	test_caps();
 	test_top();
+	test_headset();
+	test_micd();
 	test_level();
 	if (failures != 0) {
 		printf("mic_test: %d FAILED\n", failures);
