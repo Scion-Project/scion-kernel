@@ -74,7 +74,8 @@
  *                     drivers/net/hakios.net.c: what each does is said there)
  *   touch X Y [X2 Y2 [MS]]  a tap, or a swipe over MS milliseconds, given to iOS as the panel's are (X and Y in
  *                     thousandths of the screen's width and height): "shot" shows the result
- *   button NAME       a press of lock, home, up or down, as its driver would give it
+ *   button NAME       a press of lock, up, down or menu, as its driver would give it; "home" is the bottom-edge
+ *                     swipe up (the reported iPhone12,1 has no Home button; menu is the Home-button usage)
  *   usb               the link as it stands: the controller's registers, endpoint 0's state, the restarts, VBUS, the
  *                     USB-C switch (hakios.max77705.c). usb restart: the link restarted, as after a replug. usb drop MS:
  *                     the pull-up off for MS ms and on again, nothing else (the host sees an unplug). usb unplug MS: the
@@ -1678,7 +1679,7 @@ console(char *line)
 		    "gateway by default, 64 bytes), wifi dns NAME [A.B.C.D] (a DNS question; DHCP's server by default), wifi tcp HOST "
 		    "[PORT [PATH]] (a TCP connection and an HTTP GET, the bytes back), wifi stat (en0's frames by size and kind, IP, UDP "
 		    "and TCP counts), wifi names [off] (DNS questions and answers, TCP connections, as they come), touch X Y "
-		    "[X2 Y2 [MS]] (a tap or a swipe, in thousandths of the screen), button lock|home|up|down (a press), usb [restart | "
+		    "[X2 Y2 [MS]] (a tap or a swipe, in thousandths of the screen), button lock|up|down|menu (a press) or home (the swipe up), usb [restart | "
 		    "drop MS | unplug MS | muic MS | vbus MS | watch on|off] (the link and the cable), sh LINE (devsh=1: a line for the test "
 		    "root's helper; a trailing backslash continues it), warm [dry | recovery | line L | ARGS] (restart without a reset, "
 		    "sweetwarm=), return (end the run)\n");
