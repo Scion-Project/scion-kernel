@@ -184,6 +184,8 @@ jobs:
         run: sh tools/sweetfb-frameinfo-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
         run: sh tools/sweetsurf-format-test.sh
+      - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
+        run: sh tools/sweet-hfs-swap-test.sh
       - name: The Galaxy S9 secure-OS probe's DER reader (hakios.exynos_tee_der.h) keeps inside what the keymaster TA sends, mutated or cut short (sanitizers)
         run: sh tools/exynos-tee-der-test.sh
       - name: The rule that holds the Galaxy S9's M3s at 1794 MHz unless the over-current guard's stage two allows more (hakios.exynos_cpufreq_ceiling.h) (sanitizers)

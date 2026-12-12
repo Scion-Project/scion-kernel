@@ -31,6 +31,7 @@ storage/sd iokit/Kernel/hakios.sdmedia.cpp
 storage  bsd/dev/hakios.sparse.c
 storage  bsd/dev/hakios.image.c
 storage  bsd/dev/hakios.apfs_check.c
+storage/hfs bsd/dev/hakios.sweet_hfs_swap.h
 virtio   bsd/dev/hakios.virtio_blk.c
 
 gpu/adreno bsd/dev/hakios.adreno.c
