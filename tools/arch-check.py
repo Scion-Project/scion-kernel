@@ -9,7 +9,7 @@ usage: tools/arch-check.py [--report] [--root DIR] [--base REF]
   --base REF  also compare tools/arch-size.allow with its text at REF (CI passes the pull request's base)
 
 The rules:
-  size      a source file of drivers/, socs/, userland/src/ or tools/ over CEILING lines fails, unless
+  size      a source file of drivers/, socs/, userland/src/, tools/ or ci/ over CEILING lines fails, unless
             tools/arch-size.allow lists it with an
             allowance it is within. The list only shrinks: an entry for a file that is gone, or that is back under the
             ceiling, fails too (delete the entry), unless the entry names an open pull request that will take the
@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CEILING = 800
 SOURCE = (".c", ".h", ".cpp", ".m", ".mm", ".S", ".s")
 SIZED = SOURCE + (".py", ".sh", ".rs")
-SIZED_TREES = ("drivers", "socs", "userland/src", "tools")
+SIZED_TREES = ("drivers", "socs", "userland/src", "tools", "ci")
 CODEC_INCLUDES = {"stdbool.h", "stddef.h", "stdint.h", "string.h", "limits.h"}
 SOC_INCLUDES = {"stdint.h"}
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')

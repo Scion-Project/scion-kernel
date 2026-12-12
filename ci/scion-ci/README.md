@@ -19,7 +19,7 @@ This directory is the runner's source. Each host runs a copy in `~/scion-ci` (co
 `secrets/` and the state directories stay on the host). Deploy after a merge:
 
     # VPS
-    cp ci/scion-ci/{scion_ci.py,builds.py,status_page.py,features.yml,known-failures,linux-only} ~/scion-ci/
+    cp ci/scion-ci/{scion_ci.py,workflow.py,verdict.py,run_pages.py,builds.py,status_page.py,features.yml,known-failures,linux-only} ~/scion-ci/
     systemctl --user restart scion-ci
     # mini (the same files; then restart both agents)
     launchctl kickstart -k gui/$(id -u)/ie.scion-ci.poll; launchctl kickstart -k gui/$(id -u)/ie.scion-ci.builds
@@ -33,6 +33,10 @@ Files (code; no secrets):
 | file | what |
 |---|---|
 | `scion_ci.py` | runner, poller, GitHub statuses, run pages, rotation (`poll`, `run`, `page`, `rotate`, `builds`) |
+| `workflow.py` | what the runner reads from the commit and the rule files: check.yml's steps, the rules, what one step gets, the Mesa cache key (no state) |
+| `verdict.py` | a run's state and summary from its steps; a pull request against its baseline (no state) |
+| `run_pages.py` | the HTML of a run's page and of the list of runs (strings only) |
+| `scion-ci-test.py` | the runner's test (in `check.yml`): the three files above, the repository's own check.yml and rule files, and the run loop and the queue on a throwaway repository |
 | `builds.py` | the two build jobs (mini) |
 | `status_page.py` | the status page (main, open PRs, builds, switches x phone results) |
 | `features.yml` | the switches the status page reports and how main's default is read from the repo |

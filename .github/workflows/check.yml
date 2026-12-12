@@ -62,6 +62,8 @@ jobs:
         run: python3 tools/ios27/s9/cmdline-inject-test.py
       - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"
         run: python3 tools/ios27/builds/builds-test.py
+      - name: "scion-ci's own test: check.yml's steps and the rule files, a run's verdict against its baseline, the run loop and the queue on a throwaway repository"
+        run: python3 ci/scion-ci/scion-ci-test.py
       - name: "The timebase patchers (swift-timebase.py, audio-timebase.py) on synthetic caches: stock patched, patched left alone, unknown and half-patched refused, dry run writes nothing"
         run: python3 tools/ios27/speed/timebase-test.py
       - name: "The launchd job set has one rule (fullroot/launchd_jobset.py): the build step and speed/edit-s1.py take the same jobs out, twice changes nothing, a job a feature step put back stays"
