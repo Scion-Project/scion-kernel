@@ -90,7 +90,6 @@
 #ifndef HAKIOS_DEVICE
 #define HAKIOS_DEVICE           "starlte"
 #endif
-extern void IOSleep(unsigned milliseconds);
 
 /* the display driver's side (MiniIOMobileFramebuffer.cpp); stand-ins in drivers/core/hakios.stubs.c */
 int hakios_scanout_probe(uint64_t fb_phys, uint32_t width, uint32_t height, uint32_t rowbytes);

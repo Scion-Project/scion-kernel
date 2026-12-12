@@ -1588,7 +1588,6 @@ extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
  */
 static bool image_asked_quietly;        /* image_file() says nothing: is the file there at all */
 
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *directory, const char *name, uint64_t *size)
 {
