@@ -70,6 +70,8 @@ jobs:
         run: python3 tools/ios27/fullroot/launchd-jobset-test.py
       - name: sbca's QuartzCore tables per iOS build (tables, headers, checker)
         run: python3 tools/ios27/ca-gpu/sbca_table_test.py
+      - name: sbca's shader warm-up switch (sbwarm=1 background queue, sbwarm=2 skip; sanitizers)
+        run: sh tools/ios27/ca-gpu/sbca-warmup-test.sh
       - name: corecrypto's FIPS seal is recomputed only where it was true, and restored exactly (fips-seal.py, made-up Mach-O files)
         run: python3 tools/ios27/a64e/fips-seal-test.py
       - name: shared-cache header facts for the AOT rewrite

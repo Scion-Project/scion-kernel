@@ -17,42 +17,94 @@
  * by sbca_table.py verify), and unless sbwarm=1 is on the boot line (off by default until a phone boot has shown it).
  *
  * sbwarm=1  CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
+ * sbwarm=2  skip CoreAnimation's shader warm-up cleanly (off by default; avoids concurrent MetalContext mutation)
  */
 #ifndef _SBCA_WARMUP_H_
 #define _SBCA_WARMUP_H_
 #if defined(QC_METAL_WARMUP_SLOT) && defined(QC_METAL_WARMUP_SHADERS)
 #include <dispatch/dispatch.h>
+#include <stdlib.h>
 #include <time.h>
 
 static void (*warmup_original)(void *context, bool flag);
+
+struct sbca_warmup_job {
+	void *context;
+	bool flag;
+};
+
+static void
+warmup_run_job(void *arg)
+{
+	struct sbca_warmup_job *job = (struct sbca_warmup_job *)arg;
+	uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+	if (warmup_original) {
+		warmup_original(job->context, job->flag);
+	}
+	say("sbca: sbwarm=1: CoreAnimation's shader warm-up done in %.2f s\n",
+	    (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9);
+	free(job);
+}
+
+static void
+warmup_init_queue(void *ctx)
+{
+	dispatch_queue_t *q = (dispatch_queue_t *)ctx;
+
+	*q = dispatch_queue_create("sbca.ca-warmup",
+	    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+}
 
 static void
 warmup_in_the_background(void *context, bool flag)
 {
 	static dispatch_queue_t queue;
 	static dispatch_once_t once;
+	struct sbca_warmup_job *job;
 
-	dispatch_once(&once, ^{
-		queue = dispatch_queue_create("sbca.ca-warmup",
-		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
-	});
+	dispatch_once_f(&once, &queue, warmup_init_queue);
 	say("sbca: sbwarm=1: CoreAnimation's shader warm-up goes on off the window server's main thread\n");
-	dispatch_async(queue, ^{
-		uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-		warmup_original(context, flag);
-		say("sbca: sbwarm=1: CoreAnimation's shader warm-up done in %.2f s\n",
-		    (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9);
-	});
+	job = (struct sbca_warmup_job *)malloc(sizeof(*job));
+	if (!job || !queue) {
+		free(job);
+		if (warmup_original) {
+			warmup_original(context, flag);
+		}
+		return;
+	}
+	job->context = context;
+	job->flag = flag;
+	dispatch_async_f(queue, job, warmup_run_job);
+}
+
+static void
+warmup_skip(void *context, bool flag)
+{
+	static int said;
+
+	(void)context;
+	(void)flag;
+	if (!said) {
+		said = 1;
+		say("sbca: sbwarm=2: CoreAnimation's shader warm-up skipped\n");
+	}
 }
 
 static void
 warmup_off_the_main_thread(void)
 {
-	if (!scion_boot_arg_is("sbwarm", "1")) {
+	void *replacement = NULL;
+
+	if (scion_boot_arg_is("sbwarm", "1")) {
+		replacement = (void *)warmup_in_the_background;
+	} else if (scion_boot_arg_is("sbwarm", "2")) {
+		replacement = (void *)warmup_skip;
+	} else {
 		return;
 	}
 	warmup_original = (void (*)(void *, bool))replace_virtual("MetalContext::warmup_shaders", QC_METAL_WARMUP_SLOT,
-	    QC_METAL_WARMUP_SHADERS, (void *)warmup_in_the_background);
+	    QC_METAL_WARMUP_SHADERS, replacement);
 }
 #else
 static void
