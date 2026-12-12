@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starbite's tools/ios27/metal2/build-starbite-metal.sh for iOS 27: StarbiteMetal.bundle (HotMetal2.mm + NativeBridgeMetalFrontend.mm + the bridge +
+# Starbite's build-starbite-metal.sh (removed 11 Dec 2026) for iOS 27: StarbiteMetal.bundle (HotMetal2.mm + NativeBridgeMetalFrontend.mm + the bridge +
 # PanVK, arm64, ad hoc signed) and m2vtest -> $W/stage (unstripped copies in $W/sym).
 #   DEVELOPER_DIR=<Xcode 16.4> tools/ios27/metal/mk-bundle27.sh   (after bridge.sh and mk-panvk27.sh)
 #   mali-metal, the native Metal driver (docs/ios27/NATIVE-METAL.md), is built into the bundle as libmali_metal.dylib by default
