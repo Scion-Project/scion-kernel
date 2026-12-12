@@ -185,12 +185,21 @@ struct mm_heap_stats {
    uint64_t positions_bytes; /* the sample positions now */
    unsigned makes;           /* times the pair was made (1 once a pass began) */
    bool lazy;                /* MM_LAZY_HEAP as the device read it at its open */
+   unsigned users;           /* render passes alive that name the heap */
+   unsigned releases;        /* times the heap was given back (MM_IDLE_HEAP=1, or mm_device_heap_release) */
+   bool release_wanted;      /* a give-back waits for the passes alive to end */
 };
 struct mm_device;
 void mm_device_heap_stats(struct mm_device *, struct mm_heap_stats *);
 bool mm_device_heap_ensure(struct mm_device *);
 /* The tests' twins: 1 makes the heap at device open whatever MM_LAZY_HEAP says; 2 makes one at every render pass */
 extern unsigned mm_lazy_heap_mutation;
+/* The heap given back: now when no render pass is alive (the bytes freed), else when the last one ends unless a pass
+ * begins first (0). The next render pass makes a heap again. The driver calls it with MM_IDLE_HEAP=1 (off by default) at
+ * deep idle, at memory pressure and when the process enters the background (mm_objects_background). */
+uint64_t mm_device_heap_release(struct mm_device *);
+/* The tests' twins: 1 gives the heap back under a pass that is alive; 2 forgets a give-back that had to wait */
+extern unsigned mm_idle_heap_mutation;
 
 struct mm_fake_gpu *mm_fake_gpu_new(void);
 void mm_fake_gpu_destroy(struct mm_fake_gpu *);
@@ -719,6 +728,12 @@ extern unsigned mm_idle_keep_mutation; /* 1: an idle trim keeps nothing (P3's); 
 /* P9: after `ms` without a commit (0: never), a second trim to these floors (MM_IDLE_DEEP_MS, MM_IDLE_DEEP_KEEP_KIB) */
 void mm_objects_idle_deep(struct NmbDevice *, unsigned ms, uint64_t pass_bytes, uint64_t resource_bytes);
 uint64_t mm_objects_trims_deep(struct NmbDevice *);
+/* MM_IDLE_HEAP (read at device open; this sets it for a test): the deep idle trim, mm_objects_trim (memory pressure)
+ * and mm_objects_background also give the tiler heap back. mm_objects_background: what the driver does when an app or
+ * an extension enters the background (both caches and the heap; 0 and nothing with the switch off); the times. */
+void mm_objects_idle_heap(struct NmbDevice *, bool on);
+uint64_t mm_objects_background(struct NmbDevice *);
+uint64_t mm_objects_backgrounds(struct NmbDevice *);
 /* the resource cache's size, and the idle trims' floors: the first keeps a close's worth of textures (P9; P8 kept
  * 8 MiB and a close after a few seconds' sit made 50 to 80 textures again), the deep one what P8's did */
 #define MM_RES_CACHE_LIMIT_DEFAULT (48ull << 20)

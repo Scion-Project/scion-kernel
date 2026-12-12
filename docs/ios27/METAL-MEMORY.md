@@ -83,17 +83,41 @@ path. Tests: `mali-metal/tests/test_lazy.c` (device open holds zero bytes; queue
 completed compute pass make no heap; the first render pass makes exactly one; later passes none; four threads at once make
 one; closing leaves nothing; two deliberately broken variants are shown to fail).
 
-## 5. What follows (separate pull requests)
+## 5. The heap given back (`MM_IDLE_HEAP=1`, off by default)
+
+Every pass starts its polygon lists at the heap's base and the kernel runs one chain at a time, so nothing in the heap
+outlives the passes that are alive. With `MM_IDLE_HEAP=1` in `mtl2-env` the driver frees the heap, and the next render
+pass makes it again:
+
+| when | what goes |
+|---|---|
+| no commit for the deep-idle time (`MM_IDLE_DEEP_MS`, 60 s) | the heap, after the deep trim of the caches |
+| the system's memory-pressure event | both caches (as before) and the heap |
+| the process enters the background (`UIApplicationDidEnterBackgroundNotification`, or an extension's `NSExtensionHostDidEnterBackgroundNotification`) | both caches and the heap: a suspended process's GPU memory stays wired, so it leaves with as little as it can |
+
+A render pass that is alive holds the heap (its descriptors name the address): a give-back asked for meanwhile waits for
+the last such pass to end, and is called off if another pass begins first (the process is drawing). backboardd and
+SpringBoard never enter the background; they give the heap back only after 60 s without a frame (the screen off) or at
+memory pressure. Making a heap again costs one 16 MiB wired allocation at the first frame after the wait.
+
+```
+mali-metal: switch: MM_IDLE_HEAP=1: the tiler heap is given back when the process has not drawn for the deep-idle time, ...
+mali-metal: tiler heap: 16 MiB given back (no commit for 60000 ms, deep; MM_IDLE_HEAP=1); the next render pass makes it again
+mali-metal: tiler heap: 16 MiB given back (the process entered the background; MM_IDLE_HEAP=1); the next render pass makes it again
+mali-metal: tiler heap: 16 MiB made again (it was given back: MM_IDLE_HEAP=1)
+```
+
+It does not need `MM_LAZY_HEAP=1` (a heap made at the open is given back the same way). Tests: `tests/test_lazy.c`.
+
+## 6. What follows (separate pull requests)
 
 1. The heap's high-water mark in the `mali-metal: memory:` line, so a phone says what apps really use; then a first heap
    smaller than 16 MiB that is replaced by a larger one **before** a pass that might need it (what Bifrost does when a tiler
    heap overflows on this kernel is N, so growth cannot wait for a fault).
-2. Give the heap and the caches back when a process that is not the compositor has been idle (and so when it is suspended:
-   a suspended process draws nothing, the deep-idle timer fires in the trim thread before the task is frozen).
-3. A root-build option that gives every process a device, native first, with a deny-list, and the kernel's per-client cap
+2. A root-build option that gives every process a device, native first, with a deny-list, and the kernel's per-client cap
    as the budget; default unchanged until a phone has run it.
 
-## 6. What N clients cost on a 4 GB phone
+## 7. What N clients cost on a 4 GB phone
 
 The kernel sees 2940 MiB. Wired GPU memory comes off the top for everyone: it is not in any process's footprint, so jetsam
 kills other processes to make room for it and never the one holding it. Before a texture:
@@ -105,5 +129,5 @@ kills other processes to make room for it and never the one holding it. Before a
 | 10 | 572 MiB | 160 MiB | 160 MiB | 0 |
 | 20 | 1,144 MiB (over the 1029 MiB cap) | 320 MiB | 320 MiB | 0 |
 
-With the heap given back at idle (item 2) the drawing column counts only the processes drawing at that moment: on a phone,
+With the heap given back (section 5) the drawing column counts only the processes drawing at that moment: on a phone,
 the compositor, SpringBoard and the app in front.

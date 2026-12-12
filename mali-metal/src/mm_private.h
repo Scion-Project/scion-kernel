@@ -93,6 +93,10 @@ struct mm_device {
    pthread_mutex_t heap_lock;
    unsigned heap_makes; /* times the pair was made */
    bool heap_lazy;      /* MM_LAZY_HEAP as this device read it */
+   /* The render passes alive that name the heap (it is given back only at none), the times it was given back, and a
+    * give-back asked for while a pass was alive: the last pass's end does it, unless another pass began. */
+   unsigned heap_users, heap_releases;
+   bool heap_release_wanted;
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */
@@ -199,6 +203,7 @@ struct mm_switches {
    uint64_t tiler_heap_bytes, log_max_bytes;
    unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
    unsigned lazy_heap;    /* MM_LAZY_HEAP=1: the tiler heap and the sample positions at the first render pass */
+   unsigned idle_heap;    /* MM_IDLE_HEAP=1: the tiler heap given back at deep idle, memory pressure and the background */
    bool any;
 };
 extern struct mm_switches mm_sw;
@@ -213,6 +218,7 @@ struct mm_pass {
    struct pan_tiler_context tiler_ctx;
    struct pan_jc vtc_jc;
    struct pan_ptr tls, tiler_heap_desc, tiler_ctx_desc, fbd, frag_job;
+   bool holds_heap; /* counted in the device's heap_users until the pass is destroyed */
    uint32_t draws;
    uint32_t skipped; /* draws an experiment left out (mm_sw) */
    uint32_t rt_written_mask; /* bit rt: at least one draw writes attachment rt with non-zero color mask */

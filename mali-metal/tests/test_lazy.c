@@ -15,10 +15,18 @@
  *     and passes begun on four threads at once make no other; its job chains decode clean;
  *   - a device closed without a pass, and one closed after, leave nothing live;
  *   - twins: the heap made at the open after all (mutation 1), and one made at every pass (mutation 2), both fail.
+ * MM_IDLE_HEAP=1 (off by default): the heap given back and made again.
+ *   - without it a full trim and "entered the background" leave the heap, as before;
+ *   - with it: memory pressure, the deep idle trim (not the first idle trim) and the background give the heap back,
+ *     the sample positions stay, the next render pass makes a heap again and completes;
+ *   - a give-back asked for under a live render pass waits for that pass's end, and is called off by a pass that
+ *     begins meanwhile;
+ *   - twins: the heap freed under a live pass (mm_idle_heap_mutation 1), the waiting give-back forgotten (2).
  */
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "mm_test.h"
 #include "mm_tri_air.h"
@@ -379,6 +387,260 @@ test_lazy_twins(void)
    CHECK(open_is_empty() && one_heap_after(3), "and without the twins both hold again");
 }
 
+/* ---- MM_IDLE_HEAP=1: the heap given back at deep idle, memory pressure and the background, and made again ---- */
+
+struct idle_dev {
+   NmbDevice *dev;
+   struct mm_fake_gpu *f;
+   struct mm_device *md;
+   struct lazy_frame fr;
+};
+
+static bool
+idle_open(struct idle_dev *x, bool idle_heap)
+{
+   memset(x, 0, sizeof(*x));
+   x->dev = mmd_device_open("fake", NULL);
+   if (!x->dev)
+      return false;
+   x->f = mm_objects_fake_gpu(x->dev);
+   x->md = mm_objects_mm_device(x->dev);
+   mm_objects_idle_heap(x->dev, idle_heap);
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 32, .levels = 1, .samples = 1};
+   x->fr = (struct lazy_frame){.dev = x->dev, .q = mmd_queue_new(x->dev), .target = mmd_texture_new(x->dev, &td)};
+   return x->fr.q && x->fr.target;
+}
+
+static void
+idle_close(struct idle_dev *x)
+{
+   if (!x->dev)
+      return;
+   mmd_texture_release(x->fr.target);
+   mmd_queue_release(x->fr.q);
+   mmd_device_release(x->dev);
+   x->dev = NULL;
+}
+
+static unsigned
+idle_heaps(struct idle_dev *x)
+{
+   return live_named(x->f, "mm-tiler-heap", NULL);
+}
+
+/* A render pass begun and left open: the command buffer and the encoder */
+static NmbEncoder *
+idle_begin(struct idle_dev *x, NmbCommandBuffer **cb)
+{
+   *cb = mmd_command_buffer_new(x->fr.q);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = x->fr.target, .load = 2, .store = 1, .clear = {0, 0, 0, 1}};
+   pass->width = 64;
+   pass->height = 32;
+   NmbEncoder *enc = *cb ? mmd_render_encoder_new(*cb, pass) : NULL;
+   free(pass);
+   return enc;
+}
+
+static bool
+idle_finish(NmbEncoder *enc, NmbCommandBuffer *cb)
+{
+   const bool ok = enc && mmd_encoder_end(enc) && mmd_command_buffer_commit(cb) &&
+                   mmd_command_buffer_wait(cb, 5000) == 0 && mmd_command_buffer_status(cb) == 4;
+   mmd_command_buffer_release(cb);
+   return ok;
+}
+
+/* The property of twin 1: a give-back asked for while a render pass is alive leaves the heap the pass names */
+static bool
+heap_stays_under_pass(void)
+{
+   struct idle_dev x;
+   if (!idle_open(&x, true)) {
+      idle_close(&x);
+      return false;
+   }
+   NmbCommandBuffer *cb = NULL;
+   NmbEncoder *enc = idle_begin(&x, &cb);
+   mm_objects_trim(x.dev, "test: pressure under a pass");
+   const bool stays = enc && idle_heaps(&x) == 1;
+   idle_finish(enc, cb);
+   idle_close(&x);
+   return stays;
+}
+
+/* The property of twin 2: that give-back is done when the pass has ended */
+static bool
+heap_goes_after_pass(void)
+{
+   struct idle_dev x;
+   if (!idle_open(&x, true)) {
+      idle_close(&x);
+      return false;
+   }
+   NmbCommandBuffer *cb = NULL;
+   NmbEncoder *enc = idle_begin(&x, &cb);
+   mm_objects_trim(x.dev, "test: pressure under a pass");
+   const bool ok = idle_finish(enc, cb);
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(x.md, &hs);
+   const bool gone = ok && idle_heaps(&x) == 0 && hs.users == 0 && hs.releases == 1 && !hs.release_wanted;
+   idle_close(&x);
+   return gone;
+}
+
+static void
+test_idle_heap_off(void)
+{
+   struct idle_dev x;
+   CHECK(idle_open(&x, false), "device: %s", mmd_last_error());
+   lazy_pass(&x.fr);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1, "a pass, one heap");
+   mm_objects_trim(x.dev, "test: pressure");
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(idle_heaps(&x) == 1 && hs.releases == 0 && hs.bytes == HEAP_BYTES,
+         "without MM_IDLE_HEAP a full trim (memory pressure) leaves the heap, as before");
+   CHECK(mm_objects_background(x.dev) == 0 && mm_objects_backgrounds(x.dev) == 0 && idle_heaps(&x) == 1,
+         "without MM_IDLE_HEAP entering the background does nothing");
+   idle_close(&x);
+}
+
+static void
+test_idle_heap_release(void)
+{
+   struct idle_dev x;
+   CHECK(idle_open(&x, true), "device: %s", mmd_last_error());
+   struct mm_heap_stats hs;
+   lazy_pass(&x.fr);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1 && hs.users == 0, "a completed pass: one heap, held by no pass (%u)", hs.users);
+
+   /* memory pressure: the heap goes, the sample positions stay */
+   lazy_line[0] = 0;
+   mm_set_log_hook(lazy_log);
+   const uint64_t freed = mm_objects_trim(x.dev, "test: pressure");
+   mm_set_log_hook(NULL);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(freed >= HEAP_BYTES && idle_heaps(&x) == 0 && hs.bytes == 0 && hs.releases == 1,
+         "MM_IDLE_HEAP=1: memory pressure gives the heap back (%llu bytes freed, %u heaps live, %u releases)",
+         (unsigned long long)freed, idle_heaps(&x), hs.releases);
+   CHECK(live_named(x.f, "mm-sample-positions", NULL) == 1, "the sample positions stay");
+   CHECK(strstr(lazy_line, "tiler heap: 16 MiB given back") && strstr(lazy_line, "MM_IDLE_HEAP=1"),
+         "and it says so: \"%s\"", lazy_line);
+   CHECK(live_bytes(x.f) < (1u << 20), "what is left is under 1 MiB (%llu bytes)", (unsigned long long)live_bytes(x.f));
+   CHECK(mm_objects_trim(x.dev, "test: pressure again") == 0 && hs.releases == 1, "a second trim frees nothing more");
+
+   /* the next pass makes it again and draws */
+   lazy_line[0] = 0;
+   mm_set_log_hook(lazy_log);
+   lazy_pass(&x.fr);
+   mm_set_log_hook(NULL);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1 && hs.makes == 2 && hs.bytes == HEAP_BYTES,
+         "the next render pass makes the heap again and completes (%u heaps, made %u times)", idle_heaps(&x), hs.makes);
+   CHECK(strstr(lazy_line, "tiler heap: 16 MiB made again"), "and it says so: \"%s\"", lazy_line);
+   lazy_pass(&x.fr);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1 && hs.makes == 2, "the pass after it uses the same heap");
+
+   /* the background: caches and heap */
+   const uint64_t bg = mm_objects_background(x.dev);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(bg >= HEAP_BYTES && mm_objects_backgrounds(x.dev) == 1 && idle_heaps(&x) == 0 && hs.releases == 2,
+         "entering the background gives the heap back (%llu bytes)", (unsigned long long)bg);
+   CHECK(live_bytes(x.f) < (1u << 20), "a process in the background holds under 1 MiB beside its own textures "
+         "(%llu bytes)", (unsigned long long)live_bytes(x.f));
+   lazy_pass(&x.fr);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1, "back in front, the first pass makes it again");
+   idle_close(&x);
+}
+
+static void
+test_idle_heap_in_flight(void)
+{
+   CHECK(heap_stays_under_pass(), "a give-back asked for under a live render pass leaves the heap");
+   CHECK(heap_goes_after_pass(), "and is done when that pass has ended");
+
+   /* asked for under a pass, but another pass begins before the first ends: the process is drawing, the heap stays */
+   struct idle_dev x;
+   CHECK(idle_open(&x, true), "device: %s", mmd_last_error());
+   NmbCommandBuffer *cb1 = NULL, *cb2 = NULL;
+   NmbEncoder *e1 = idle_begin(&x, &cb1);
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(e1 && hs.users == 1, "an open render pass holds the heap (%u)", hs.users);
+   mm_objects_trim(x.dev, "test: pressure under a pass");
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(hs.release_wanted && idle_heaps(&x) == 1, "the give-back waits");
+   const bool ok1 = idle_finish(e1, cb1);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(ok1 && idle_heaps(&x) == 0 && hs.releases == 1, "and is done at that pass's end");
+   e1 = idle_begin(&x, &cb1);
+   mm_objects_trim(x.dev, "test: pressure under a pass");
+   NmbEncoder *e2 = NULL;
+   const bool ended1 = e1 && mmd_encoder_end(e1);
+   e2 = idle_begin(&x, &cb2);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(ended1 && e2 && !hs.release_wanted && hs.users == 2, "a pass begun meanwhile calls the give-back off "
+         "(wanted %d, %u users)", hs.release_wanted, hs.users);
+   const bool okb = mmd_command_buffer_commit(cb1) && mmd_command_buffer_wait(cb1, 5000) == 0;
+   mmd_command_buffer_release(cb1);
+   const bool ok2 = idle_finish(e2, cb2);
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(okb && ok2 && idle_heaps(&x) == 1 && hs.users == 0 && hs.releases == 1 && hs.makes == 2,
+         "both passes ended: the heap is still there (%u heaps, %u users, %u releases)", idle_heaps(&x), hs.users,
+         hs.releases);
+   idle_close(&x);
+}
+
+/* The trim thread: no commit for the deep-idle time gives the heap back; the first idle trim does not */
+static void
+test_idle_heap_deep(void)
+{
+   struct idle_dev x;
+   CHECK(idle_open(&x, true), "device: %s", mmd_last_error());
+   mm_objects_idle_trim_ms(x.dev, 100);
+   mm_objects_idle_deep(x.dev, 0, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
+   lazy_pass(&x.fr);
+   uint64_t idle0 = 0;
+   mm_objects_trim_stats(x.dev, &idle0, NULL, NULL);
+   for (unsigned i = 0; i < 500; i++) {
+      uint64_t idle = 0;
+      mm_objects_trim_stats(x.dev, &idle, NULL, NULL);
+      if (idle > idle0)
+         break;
+      usleep(10000);
+   }
+   uint64_t idle1 = 0;
+   mm_objects_trim_stats(x.dev, &idle1, NULL, NULL);
+   usleep(50000);
+   CHECK(x.fr.ok && idle1 > idle0 && idle_heaps(&x) == 1, "the first idle trim (100 ms) keeps the heap");
+   const uint64_t deep0 = mm_objects_trims_deep(x.dev);
+   mm_objects_idle_deep(x.dev, 300, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
+   for (unsigned i = 0; i < 1000 && (mm_objects_trims_deep(x.dev) == deep0 || idle_heaps(&x)); i++)
+      usleep(10000);
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(x.md, &hs);
+   CHECK(mm_objects_trims_deep(x.dev) > deep0 && idle_heaps(&x) == 0 && hs.releases == 1,
+         "the deep idle trim gives the heap back (%u heaps, %u releases)", idle_heaps(&x), hs.releases);
+   lazy_pass(&x.fr);
+   CHECK(x.fr.ok && idle_heaps(&x) == 1, "and the next pass makes it again");
+   mm_objects_idle_deep(x.dev, MM_IDLE_DEEP_MS_DEFAULT, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
+   idle_close(&x);
+}
+
+static void
+test_idle_heap_twins(void)
+{
+   mm_idle_heap_mutation = 1; /* the heap freed under a live pass */
+   CHECK(!heap_stays_under_pass(), "twin: with the heap freed whoever holds it, a live pass loses it");
+   mm_idle_heap_mutation = 2; /* the waiting give-back forgotten */
+   CHECK(!heap_goes_after_pass(), "twin: with the waiting give-back forgotten, the heap stays after the pass");
+   mm_idle_heap_mutation = 0;
+   CHECK(heap_stays_under_pass() && heap_goes_after_pass(), "and without the twins both hold again");
+}
+
 void
 mm_test_lazy(void)
 {
@@ -387,5 +649,11 @@ mm_test_lazy(void)
    test_lazy_threads();
    test_lazy_close();
    test_lazy_twins();
+   test_idle_heap_release(); /* on lazy devices */
+   test_idle_heap_in_flight();
+   test_idle_heap_deep();
+   test_idle_heap_twins();
    lazy_switch(false); /* the tests after this one: the default */
+   test_idle_heap_off();
+   test_idle_heap_release(); /* and on devices whose heap is made at the open */
 }
