@@ -146,6 +146,12 @@ launchd with an error, and asked again at once. The root on that phone (built 18
 step (`fullroot/steps.d/edit-launchd.py`, `DAEMON_SET=bp`) moves out only the 18 hardware-less jobs of `daemons-bp.keys`, so
 a root built now has the service and should not spin; an older root needs that step run again.
 
+Update, 11 Dec 2026: with the service present the loop did not go away, it moved: `spotlightknowledged.updater` then took
+87-89 % and Preferences 22-45 %. The cause of both is the loop's own `ContinuousClock.sleep`, which returned at once on the S9
+(libswift_Concurrency converts deadlines with Apple's 24 MHz ratio; the S9 counts at 26 MHz). TIMEBASE.md has the cause and the
+fix (`speed/swift-timebase.py`, cache-pipeline step 5c); with it the row polls every ~5 s and the whole phone sits at 8-12 %
+with Settings open.
+
 ### What 60 needs
 
 The distribution says it plainly: >33.3 ms frames are 5-12 %, the rest of the misses are the steady 2-refresh frame. Every

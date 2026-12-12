@@ -5,7 +5,8 @@
 #      making it return at once ends the null dereference on its error path when Safari's app data container is missing
 #      (cachepatch.py: d503237f -> d65f03c0; it refuses when the word there is another, so another build is told, not patched)
 #   2. crash loops: the launchd jobs of disable-p2.list (com.apple.imagent, which starts MessagesBlastDoorService, and
-#      com.apple.terminusd) moved into launchd-disabled.plist (edit-s1.py)
+#      com.apple.terminusd) moved into launchd-disabled.plist (edit-s1.py, declarative since 11 Dec 2026: it also applies the
+#      hardware-less lists and daemons-stopgap.list, and puts back every other job of launchd-disabled.plist)
 #   3. with LIBOSMESA: that file replaces /usr/local/starbite/lib/libOSMesa.8.dylib. Build it with tools/ios27/mesa-ios (its
 #      starbite-drm asks the kernel for asynchronous submits; it stays synchronous unless the kernel runs with sweetspeed&64, and
 #      STARBITE_DRM_SYNC=1 in the process's environment forces synchronous submits)

@@ -59,8 +59,9 @@ All of it is on your own root, with tools that read nothing of Apple's except th
 |---|---|
 | `a64e-rewrite2.py` | `tools/ios27/a64e/a64e-rewrite.py` plus the `PACGA` and `LDRAA/LDRAB` with writeback rewrites. It leaves libcorecrypto alone (the default of `--skip`) |
 | `edit-s4.sh` | attaches a raw root image and runs it over the cache |
-| `trim-s1.list`, `edit-s1.py`, `edit-s1.sh` | was: the 86 launchd jobs the s1w boot did without (Siri, Spotlight, intelligence, Photos analysis, Music, Health, iCloud...); now only the hardware-less aned, watchdogd and securityresearchdeviceinit, moved into `launchd-disabled.plist`; `backboardd` taken out of `mtl2-clients` |
+| `trim-s1.list`, `edit-s1.py`, `edit-s1.sh` | was: the 86 launchd jobs the s1w boot did without (Siri, Spotlight, intelligence, Photos analysis, Music, Health, iCloud...); now declarative: the hardware-less jobs, `daemons-bp.keys` and the stop-gaps of `fullroot/lists/daemons-stopgap.list` (FULLROOT.md, "Stop-gaps (tracked)") are in `launchd-disabled.plist`, everything else is put back; `backboardd` taken out of `mtl2-clients` |
 | `cachepatch.py`, `edit-s6.sh` | patches one word of the cache at an address, only if it is the expected one: the Settings freeze patch |
+| `swift-timebase.py` | makes libswift_Concurrency's deadline conversion use the S9's 26 MHz timebase (TIMEBASE.md); cache-pipeline step 5c runs it |
 
 **The Settings freeze.** Preferences' main thread blocks in `SCNetworkInterfaceCopyAll`, in `__wait_for_IOKit_to_quiesce`, in `SCDynamicStoreNotifyWait`:
 configd's InterfaceNamer never reports IOKit quiet on this kernel. SystemConfiguration's `____wait_for_IOKit_to_quiesce_block_invoke` starts with

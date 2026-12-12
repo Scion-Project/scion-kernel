@@ -31,6 +31,7 @@ if [[ -f ${IOS27_PRIVATE:-$H/private}/patches.txt ]]; then
         "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cachepatch.py" "$C" $va $new $new --dry-run 2>&1 | grep -q "already patched" && ok "cache word $va = $new" || bad "cache word $va != $new"
     done < "${IOS27_PRIVATE:-$H/private}/patches.txt"
 fi
+"$PY" -I "${IOS27_TOOLS:-$H/..}/speed/swift-timebase.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "Swift concurrency deadlines use the 26 MHz timebase" || bad "Swift concurrency deadlines still assume 24 MHz (speed/swift-timebase.py; Task.sleep returns at once)"
 # launchd sanity
 /usr/bin/python3 - "$R" <<'PY' || fail=1
 import os, plistlib, sys
