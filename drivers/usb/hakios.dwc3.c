@@ -372,7 +372,7 @@ static struct { bool active; uint32_t rsc; uint32_t len; } pep[NPEPS];
 
 static char *ring;
 static uint32_t ring_head, ring_tail, ring_dropped;
-static uint64_t n_resets, n_setups, n_stalls, n_in, n_out, n_events, last_phy_say;
+static uint64_t n_resets, n_setups, n_stalls, n_in, n_out, n_events, last_phy_say, n_clear_busy;
 static int usb_speed_v;
 static char usb_state[24] = "off";
 
@@ -622,6 +622,19 @@ apply(const struct usbacm_reply *r)
 			end_xfer(p);
 			(void)depcmd(p, CMD_SETSTALL, 0, 0, 0, NULL);
 		} else {
+			/*
+			 * A transfer on the endpoint is ended first, as Linux's __dwc3_gadget_ep_set_halt() does before Clear Stall:
+			 * Clear Stall sets the data sequence back to DATA0, and a TRB the controller holds across it can stay
+			 * unfinished for ever. For the IN endpoint that would leave pep[PEP_IN].active set, and pump_in() would send
+			 * nothing again until the next configuration: the log stops with the phone still up (the suspect of phone 1's
+			 * silent consoles of 12 Dec, right after a shot). What the transfer held is lost, and said so.
+			 */
+			if (pep[p].active) {
+				n_clear_busy++;
+				say("usb: the host clears ep %u's halt with a transfer on it (%u bytes; %llu times): ended first\n", p,
+				    pep[p].len, n_clear_busy);
+				end_xfer(p);
+			}
 			(void)depcmd(p, CMD_CLEARSTALL, 0, 0, 0, NULL);
 			if (p == PEP_OUT && steps >= 5 && !pep[PEP_OUT].active) {
 				(void)start_xfer(PEP_OUT, dma_pa + OUT_OFF, 512, TRBCTL_NORMAL);
