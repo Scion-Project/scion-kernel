@@ -24,8 +24,8 @@
 # imagent is back on (12 Dec 2026, phone 1): started by launchd at boot on four boots (RA, XP, X1C, XPU) with no crash report and one
 # exec each; on XPU (48 min, several Settings visits) one instance at 17 MB, 3.7 s of CPU in total. MessagesBlastDoorService stays renamed
 # by steps.d/50-xpc-disable.sh (its own QuartzCore SIGTRAP, a separate task), so it is never spawned; check-root.sh checks that.
+# terminusd, familycircled and appplaceholdersyncd are back on (12 Dec 2026, phone 1, boot SOK): all three on from boot together, with
+# imagent, homed and rapportd, 36 min with one Settings visit: one instance each from boot to the end (launchd runs = 1), no crash report,
+# 0.0 % in every one of 41 samples, flat at 1.7 MB, 2.3-2.5 MB and 1.9 MB; no jetsam. Their old loops (SIGTRAP at boot, SIGABRT) are gone.
 # Exact Label             # measured cost when on                                   | what iOS loses while it is off
-com.apple.terminusd       # SIGTRAP at boot (NIGHT.md); check-root.sh fails a root with it on; 12 Dec: no crash in 8 min started by hand at boot +2.5 h (boot start untested) | Terminus link-quality service for continuity/companion links
 com.apple.fileindexerd    # SIGTRAP crash loop, ~16 crashes per 10 min, every boot; 12 Dec: still crashes at launch, Swift fatal error "Failed to init after preparing dependencies" (FileIndexerDaemon.swift) | Files content indexing for search
-com.apple.familycircled   # SIGABRT crash loop (starlte-disabled-ios26.list); 12 Dec: no crash in 8 min started by hand at boot +3 h (boot start untested) | Family Sharing members/settings
-com.apple.appplaceholdersyncd # crash loop, 26 in 200 s (starlte-disabled-ios26.list); 12 Dec: no crash in 8 min started by hand at boot +3 h (boot start untested) | app placeholder sync with a paired Watch

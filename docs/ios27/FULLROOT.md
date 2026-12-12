@@ -51,7 +51,7 @@ moved out too and put back by `92-audio-bt` as the hakios-inject one. `lists/dae
 no longer overridden off. Everything else of iOS 27 runs: Siri, Spotlight, the intelligence/ML daemons, analytics, Photos analysis,
 Music, News, Weather, Health, Home, Game Center, iCloud, Find My, logd, ReportCrash, sharingd, PerfPower*, suggestd, routined, triald...
 A daemon that crashes or burns CPU gets a fix (kernel or root step) or a precise task, never a trim; it is re-trimmed only if it makes the
-phone unusable (boot loop, frozen UI), alone, with a TODO here: the four of "Stop-gaps (tracked)" below. `lists/daemons-hogs.list` (`DISABLE_HOGS=1`) stays an opt-in measuring aid.
+phone unusable (boot loop, frozen UI), alone, with a TODO here: the one of "Stop-gaps (tracked)" below (fileindexerd). `lists/daemons-hogs.list` (`DISABLE_HOGS=1`) stays an opt-in measuring aid.
 `CC_CONTROLS=1`, `CRASH_REPORTS=1` and `KEEP_JOBS` still work but are no-ops for the jobs they name (all on by default now).
 
 A job that is on needs the jobs it talks to: `lists/job-needs.list` names, per job, a provider and the Mach service it must vend, and
@@ -61,7 +61,7 @@ until it was killed; fileindexerd with dasd off stays up at ~2 MB and never scan
 off is not checked. Add a line when a job is found waiting on a service nobody vends.
 
 ## Stop-gaps (tracked)
-`lists/daemons-stopgap.list` keeps four daemons in `launchd-disabled.plist` by default (both sets, and `speed/edit-s1.py`). They are not
+`lists/daemons-stopgap.list` keeps one daemon (fileindexerd) in `launchd-disabled.plist` by default (both sets, and `speed/edit-s1.py`). They are not
 policy: with all ten on (searchpartyd, axassetsd, parsecd and dasd included; all four are back on since 12 Dec), phone 2's root (11 Dec 2026) sat at 240-520 % CPU on the Home Screen with ~130 daemons jetsammed and respawned
 for 2.7 h; with them off, 12-19 % and no jetsam over a 50-min soak with two Settings visits (phone 1 the same day: see the list's
 header). Each line of the list says what it cost and what iOS loses while it is off. `STOPGAP=0` (20-launchd.sh) builds without any of
@@ -77,7 +77,7 @@ verified on a phone. Tracking, one task per cause:
 | dasd | crash loop (former daemons-crashloop.list entry), never re-measured on the 12377 kernel | DONE: back on by default (its line is gone from the list). Phone 1, 12 Dec, MF4dsh + 24B156 root with the timebase fix, root's own job plist: no crash loop. 9 min (05:25-05:35Z) and then 25 min with one Settings visit (06:33-06:59Z), one dasd instance each time (launchd runs = 1, never exited) at 3.8-4.1 MB, in the ten-second top list 6 of 155 times (max 1 %), all-CPU mean 16.7 % (median 15 %, 145 of 155 samples at or under 20 %), no crash report, no kill |
 | fileindexerd | SIGTRAP crash loop. 12 Dec (phone 1, started by hand): still crashes at launch, EXC_BREAKPOINT from Swift's assertionFailure in FileIndexerDaemon.framework called from fileindexerd's main: "Fatal error: Failed to init after preparing dependencies: <error>" (FileIndexerDaemon.swift line 638). The error value is not in the crash report. launchd did not relaunch it within 8 min (on demand); at boot its clients restart it | find which dependency throws (its os_log at launch); stays off |
 | imagent | its crash loop was MessagesBlastDoorService (spawned through imagent), not imagent | DONE: back on by default (its line is gone from the list; check-root.sh no longer fails a root with it on and instead requires MessagesBlastDoorService.xpc renamed by `50-xpc-disable.sh`, whose QuartzCore SIGTRAP is a separate task). Phone 1, 12 Dec, root-d4 with imagent moved into launchd.plist: started by launchd at boot on four boots (RA, XP, X1C, XPU; kernels x105106, xclone, X116C, combo) with one exec each and no crash report; on XPU, 48 min with several Settings visits (wallpaper work), one instance at 17 MB with 3.7 s of CPU in total, MessagesBlastDoorService never spawned |
-| terminusd, familycircled, appplaceholdersyncd | crash loops (SIGTRAP at boot / SIGABRT). 12 Dec (phone 1, MF4dsh + timebase fix): each started by hand for 8 min at boot +2 to +3 h ran as one instance (1.6-5.8 MB) with no exit, no crash report and no kill. Not tested: a start at boot (terminusd's SIGTRAP was at boot) | a root with each one on from boot, 25 min with a Settings visit |
+| terminusd, familycircled, appplaceholdersyncd | crash loops (SIGTRAP at boot / SIGABRT), not seen on the 12377 kernel with the timebase fix | DONE: back on by default (their lines are gone from the list; check-root.sh no longer fails a root with terminusd on). Phone 1, 12 Dec, boot SOK (root-d4 with all three moved into launchd.plist, together with imagent and homed, rapportd on; kernel out/combo): 36 min from boot with one Settings visit, one instance each from boot to the end (launchd runs = 1), no crash report, 0.0 % CPU in all 41 samples, RSS flat (terminusd 1.7 MB, familycircled 2.3-2.5 MB, appplaceholdersyncd 1.9 MB; homed 11-12 MB, imagent 6.9 MB), no jetsam line. Earlier the same day each also ran 8 min started by hand |
 
 ## Verification boot (what the tools are for)
 `verify-boot.sh SERIAL BOOT LABEL [MIN]` flashes BOOT (read-back checked), starts `console-capture.sh` for the phone's USB port *before* the

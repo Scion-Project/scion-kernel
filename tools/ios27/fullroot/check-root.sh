@@ -72,7 +72,7 @@ ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plis
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs
 # bluetoothd through hakios-inject with the S9's Bluetooth library)
 on_by_step = {'com.apple.bluetoothd': ('92-audio-bt', '/usr/libexec/hakios-inject')}
-for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd', 'com.apple.terminusd'):
+for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd'):
     on = [j for j in jobs.values() if j.get('Label') == gone]
     has = bool(on) and ov.get(gone) is not True
     step = on_by_step.get(gone)
