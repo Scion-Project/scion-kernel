@@ -65,6 +65,7 @@ camera/exynos bsd/dev/hakios.exynos_camera_star2.c
 camera/exynos bsd/dev/hakios.exynos_iris.c
 
 haptic   bsd/dev/hakios.haptic.c
+haptic/max77705 bsd/dev/hakios.max77705_haptic.h
 
 audio    bsd/dev/hakios.adsp.c
 audio    bsd/dev/hakios.audio.c
