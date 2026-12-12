@@ -95,6 +95,7 @@ power/exynos bsd/dev/hakios.exynos_cpufreq_ceiling.h
 power/exynos bsd/dev/hakios.quiet_diag.h
 power/exynos bsd/dev/hakios.screen_off.h
 power/exynos bsd/dev/hakios.anim_floor.h
+power/exynos bsd/dev/hakios.idle_big.h
 power/exynos bsd/dev/hakios.scion_gov.c
 power/exynos bsd/dev/hakios.exynos_tmu.c
 power/exynos bsd/dev/hakios.exynos_mct.h
