@@ -815,7 +815,8 @@ boundary_state(struct hakios_sta_state *state)
 
 /*
  * How the access point is heard now: brcmfmac's get_station(), as "iw station dump" asks (the firmware's sta_info, or
- * GET_RSSI when that has no RSSI). Without this the network's RSSI stays what the last scan before joining heard.
+ * GET_RSSI when that has no RSSI), and the noise floor (the firmware's PHY_NOISE). Without this the network's RSSI
+ * stays what the last scan before joining heard. txrate.legacy is in 100 kbit/s: / 10 is Mbit/s.
  */
 static int
 boundary_link_quality(struct hakios_sta_quality *quality)
@@ -844,6 +845,10 @@ boundary_link_quality(struct hakios_sta_quality *quality)
 	quality->rssi = station.signal;
 	quality->tx_rate = station.filled & BIT_ULL(NL80211_STA_INFO_TX_BITRATE) ? (uint16_t)(station.txrate.legacy / 10) : 0;
 	quality->rx_rate = station.filled & BIT_ULL(NL80211_STA_INFO_RX_BITRATE) ? (uint16_t)(station.rxrate.legacy / 10) : 0;
+#ifdef HAKIOS_STA_QUALITY_NOISE
+	/* the floor the RSSI is heard over (0: the firmware has not measured it; nothing is made up for it) */
+	quality->noise = (int16_t)lx_brcmf_phy_noise(c.ndev);
+#endif
 	return (0);
 }
 
