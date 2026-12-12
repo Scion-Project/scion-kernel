@@ -9,35 +9,16 @@
 fork:bsd/dev/a5xelte_keys.c a5xelte_power_pressed_at
 fork:bsd/dev/arm/cons.c log_putc
 fork:bsd/dev/arm/systemcalls.c syscallnames
-fork:bsd/dev/hakios.exynos_tmu.c starlte_gpu_thermal
-fork:bsd/dev/herolte_gpu.c sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/herolte_gpu.c sweet_fb_last_surface  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:bsd/dev/starlte_gpu.c cpu_broadcast_xcall_simple  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c cpu_number  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c kernel_thread_start_priority  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c ml_io_map  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:bsd/dev/starlte_gpu.c proc_selfname  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:bsd/dev/starlte_gpu.c proc_selfpid  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starbite_mali_publish  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starlte_acpm_dvfs  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starlte_gic_spi_attach  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starlte_pmic_read  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starlte_pmic_write  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c starlte_touch_script_t0  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c sweet_fb_trace_go  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_gpu.c sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:bsd/dev/starlte_reboot.c debug_buf_base
 fork:bsd/dev/starlte_reboot.c debug_buf_ptr
 fork:bsd/dev/starlte_reboot.c hakios_shannon_quiesce
 fork:bsd/dev/starlte_smp.c c_segment_pages_compressed
 fork:bsd/dev/starlte_smp.c vm_page_free_count
-fork:bsd/dev/starlte_touch.c sweet_fb_first_present  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:bsd/dev/starlte_touch.c sweet_fb_frames_shown  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:bsd/dev/starlte_warm.c hakios_shannon_quiesce
 fork:bsd/dev/starlte_warm.c hakios_usb_gadget_quiesce
-fork:bsd/dev/starlte_warm.c starlte_gpu_quiesce
 fork:bsd/dev/starlte_warm.c starlte_warm_stub
 fork:bsd/kern/bsd_init.c sweet_amfi_policy_register
 fork:bsd/kern/bsd_init.c sweet_hfs_register
@@ -56,12 +37,7 @@ fork:iokit/Kernel/arm/StarbiteMali.cpp bsd_getthreadname  # vsync work in progre
 fork:iokit/Kernel/arm/StarbiteMali.cpp current_uthread  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/StarbiteMali.cpp get_bsdtask_info  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/StarbiteMali.cpp pmap_set_cache_attributes  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/StarbiteMali.cpp starlte_gpu_va_soon  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/StarbiteMali.cpp starlte_gpu_va_soon_ms  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_fb_trace_active  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_memstat_gpu_client  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/StarbiteMali.cpp thread_tid  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetBattery.cpp herolte_fg_init
 fork:iokit/Kernel/arm/SweetBattery.cpp herolte_fg_read
@@ -80,7 +56,6 @@ fork:iokit/Kernel/arm/SweetCPU.cpp sweet_secondary_entry
 fork:iokit/Kernel/arm/SweetCPU.cpp thread_bind
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp a5xelte_power_pressed_at  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_exynos_cpufreq_frame  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_fb_scanned  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness_nits  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_s6e3ha8_init  # vsync work in progress (scion-p2-vsync): audit step 13
@@ -91,35 +66,9 @@ fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_latched  # vsync work 
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_memory  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_probe  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_refreshes  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_draw  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_map  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_slot  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp ml_io_map_wcomb  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_copy  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_from_scan  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_ready  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_scan_map  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_done  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_pending  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_seq  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_wait_seq  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_touch_script_t0  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_console_muted  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_cur_seq  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_cur_x  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_dpp_want  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_first_present  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_n  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_us  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_last_surface  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_active  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_go  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/hid/SweetHID.cpp mach_absolute_time
-fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_fb_cur_seq  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_fb_cur_x  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_hid_key
 fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_hid_touch
 fork:iokit/Kernel/starlte_wifi_dt.cpp starlte_wifi_dt_forget
