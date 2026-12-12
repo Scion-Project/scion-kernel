@@ -557,6 +557,30 @@ loaded and a Greater / NotEqual draw; a depth-only `Depth16Unorm` pass with a bi
 opens its own device, draws nothing to the screen and makes no sound. Without the switch it must print `as it must be
 with the switch off` and exit 3.
 
+### 9.2 Four samples a pixel, resolved at the store (`MM_MSAA=1`, off by default; encoder half)
+
+The encoder (`mm_pass_begin`, `mm_pipeline_new`) takes a pass and a pipeline of 4 samples with `MM_MSAA=1` (logged once:
+`mali-metal: switch: MM_MSAA=1: 4 samples a pixel, resolved at the store (MultisampleResolve)`). The shape is Metal's
+usual one: the multisampled attachment lives in the tile buffer only (a memoryless image, cleared or not, never loaded
+or stored), and `MTLStoreActionMultisampleResolve` writes each pixel's average into the one-sample resolve image. The
+hardware does the average in the tile writeback (`MALI_MSAA_AVERAGE`, Mesa's `PAN_FB_MSAA_COPY_AVERAGE`, what Panfrost
+uses for multisampled render to texture), so there is no resolve pass and no multisampled memory. The framebuffer and
+the tiler take the rotated 4x grid, a draw's `RENDERER_STATE` has multisampling on and the function runs once a pixel.
+A depth or stencil attachment of such a pass is the tile buffer's too (`MM_DEPTH=1`).
+
+Refused by name: sample counts other than 4; a multisampled attachment with memory (so `Store` and
+`StoreAndMultisampleResolve`, and `Load`); a resolve into another format or a smaller image; a resolve of a format the
+fixed-function unit cannot average (the non-blendable ones: integer and 32-bit float targets); depth or stencil
+resolve; a pipeline whose sample count is not the pass's. Not there at all: alpha to coverage, sample masks, per-sample
+shading, sampling a multisampled texture.
+
+**Nothing reaches this from Metal yet.** The object layer still refuses a texture or a pipeline of more than one
+sample, because the bridge ABI's `NmbPassAttachment` has no resolve texture (the frontend only logs
+`resolveTexture`), so a resolve target cannot arrive. The follow-up is that field (frontend and both back ends) or a
+call beside the ABI, then `MTLTextureType2DMultisample` textures and `rasterSampleCount` in the object layer, and the
+phone test (`mmtest msaa`: a slanted edge, each pixel's coverage on the rotated grid against the CPU's). Until then
+the switch changes nothing a process can observe.
+
 ## 10. What to expect, and what it depends on
 
 - **Home-screen flick (33-37 shown a second in motion today).** The heavy frame is both GPU-bound (25-30 ms) and over one refresh of

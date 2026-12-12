@@ -1015,6 +1015,9 @@ mm_switches_init(void)
    mm_sw.depth = mm_env_uint("MM_DEPTH", 0, 1);
    if (mm_sw.depth)
       mm_log("mali-metal: switch: MM_DEPTH=1: depth and stencil attachments (Depth16Unorm, Depth32Float, Stencil8)");
+   mm_sw.msaa = mm_env_uint("MM_MSAA", 0, 1);
+   if (mm_sw.msaa)
+      mm_log("mali-metal: switch: MM_MSAA=1: 4 samples a pixel, resolved at the store (MultisampleResolve)");
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;
@@ -1044,6 +1047,13 @@ mm_switch_depth(void)
 {
    mm_switches_read();
    return mm_sw.depth != 0;
+}
+
+bool
+mm_switch_msaa(void)
+{
+   mm_switches_read();
+   return mm_sw.msaa != 0;
 }
 
 struct mm_device *
@@ -2130,6 +2140,8 @@ mm_fs_rsd(const struct mm_pipeline *p, const struct mm_draw_zs *zs, bool has_z, 
       /* early ZS check for FPK is the driver's on v6 (panvk_draw_prepare_fs_rsd) */
       cfg.properties.allow_forward_pixel_to_be_killed = !fs->writes_global && earlyzs.kill != MALI_PIXEL_KILL_FORCE_LATE;
       cfg.multisample_misc.sample_mask = 0xFFFF;
+      /* MM_MSAA: coverage a sample (Gallium's and PanVK's multisample_enable); the function runs once a pixel */
+      cfg.multisample_misc.multisample_enable = p->sample_count > 1;
       /* no overdraw hints (PanVK v6 sets none): alpha0 lets the GPU drop a fragment of alpha 0, which an opaque
        * (replace) target must still write -- a compositor's transparent pixels */
       /* N1d: the tile buffer's depth test runs with no depth attachment too, and its function is a field whose zero
@@ -2277,6 +2289,12 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       }
    }
    const bool has_zs = z_format != PIPE_FORMAT_NONE || s_format != PIPE_FORMAT_NONE;
+   /* MM_MSAA: rasterSampleCount. Off, a pipeline of more than one sample refuses by name; on, 4 is what there is. */
+   if (desc->sample_count > 1 && (!mm_switch_msaa() || desc->sample_count != 4)) {
+      mm_set_error("mali-metal: not supported: a render pipeline of %u samples (%s)", desc->sample_count,
+                   mm_switch_msaa() ? "MM_MSAA: 4" : "MM_MSAA=1 turns 4 on");
+      return NULL;
+   }
    if (rt_formats[0] == PIPE_FORMAT_NONE && !(has_zs && rt_count == 0)) {
       mm_set_error("mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
@@ -2316,6 +2334,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
    p->rt_count = rt_count;
    p->z_format = z_format;
    p->s_format = s_format;
+   p->sample_count = MAX2(desc->sample_count, 1);
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
       if (desc->blend[rt].set) {
          p->blend[rt] = desc->blend[rt];
@@ -2548,6 +2567,46 @@ mm_pass_uses(const struct mm_pass *pass, const struct mm_range **ranges, bool *a
    return pass->nr_uses;
 }
 
+/* MM_MSAA: a colour attachment of a pass of four samples. The multisampled image is the tile buffer's alone (a
+ * memoryless image: Metal's usual multisampled target, and what this slice has); what leaves the pass is the average
+ * of each pixel's samples, written by the hardware into the resolve image -- a format the fixed-function unit can
+ * average (Mesa's pan_format_supports_msaa_average: the blendable ones), the attachment's own. */
+static bool
+mm_pass_msaa_color_ok(const struct mm_pass_color *c, unsigned rt, uint32_t width, uint32_t height)
+{
+   if (!c->image->memoryless) {
+      mm_set_error("mali-metal: not supported: multisampled attachment %u with memory of its own (MM_MSAA: the tile "
+                   "buffer only; its samples are not loaded or stored)", rt);
+      return false;
+   }
+   if (c->store != MM_STORE_RESOLVE)
+      return true;
+   const struct mm_image *r = c->resolve;
+   if (!r || r->memoryless) {
+      mm_set_error("mali-metal: attachment %u resolves into %s", rt, r ? "a memoryless image" : "no image");
+      return false;
+   }
+   uint32_t rw, rh;
+   mm_image_level(r, 0, &rw, &rh, NULL, NULL);
+   if (width > rw || height > rh) {
+      mm_set_error("mali-metal: a %ux%u pass resolves into a %ux%u image (attachment %u)", width, height, rw, rh, rt);
+      return false;
+   }
+   if (r->view.format != c->image->view.format || r->view.dim != MALI_TEXTURE_DIMENSION_2D) {
+      mm_set_error("mali-metal: not supported: attachment %u (%s) resolves into %s image of format %s", rt,
+                   util_format_short_name(c->image->view.format),
+                   r->view.dim != MALI_TEXTURE_DIMENSION_2D ? "a non-2D" : "an",
+                   util_format_short_name(r->view.format));
+      return false;
+   }
+   if (!GENX(pan_format_supports_msaa_average)(r->view.format)) {
+      mm_set_error("mali-metal: not supported: a multisample resolve of format %s (the hardware averages its "
+                   "blendable formats only)", util_format_short_name(r->view.format));
+      return false;
+   }
+   return true;
+}
+
 struct mm_pass *
 mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
 {
@@ -2581,6 +2640,19 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
    mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
    const uint32_t width = desc->width ? desc->width : w0;
    const uint32_t height = desc->height ? desc->height : h0;
+   /* MM_MSAA: four samples a pixel. Off, such a pass refuses by name. */
+   const bool msaa = desc->sample_count > 1;
+   if (msaa && (!mm_switch_msaa() || desc->sample_count != 4)) {
+      mm_set_error("mali-metal: not supported: a render pass of %u samples (%s)", desc->sample_count,
+                   mm_switch_msaa() ? "MM_MSAA: 4" : "MM_MSAA=1 turns 4 on");
+      return NULL;
+   }
+   if (msaa && ((desc->depth.image && !desc->depth.image->memoryless) ||
+                (desc->stencil.image && !desc->stencil.image->memoryless))) {
+      mm_set_error("mali-metal: not supported: a multisampled depth or stencil attachment that is loaded or stored "
+                   "(MM_MSAA: in the tile buffer only)");
+      return NULL;
+   }
    unsigned rt_count = 0;
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
       const struct mm_pass_color *c = &desc->colors[rt];
@@ -2592,11 +2664,13 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          mm_set_error("mali-metal: a %ux%u pass on a %ux%u target (attachment %u)", width, height, cw, ch, rt);
          return NULL;
       }
-      if (c->load > MM_LOAD_CLEAR || c->store > MM_STORE_STORE) {
+      if (c->load > MM_LOAD_CLEAR || c->store > (msaa ? MM_STORE_RESOLVE : MM_STORE_STORE)) {
          mm_set_error("mali-metal: not supported: load action %u, store action %u (attachment %u)", c->load, c->store,
                       rt);
          return NULL;
       }
+      if (msaa && !mm_pass_msaa_color_ok(c, rt, width, height))
+         return NULL;
       if (c->image->memoryless && (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)) {
          mm_set_error("mali-metal: a memoryless attachment %u %s", rt,
                       c->load == MM_LOAD_LOAD ? "cannot be loaded" : "cannot be stored");
@@ -2667,7 +2741,7 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       .height_px = height,
       .render_area_px = pan_fb_bbox_from_xywh(0, 0, width, height),
       .tiling_area_px = pan_fb_bbox_from_xywh(0, 0, width, height),
-      .sample_count = 1,
+      .sample_count = msaa ? 4 : 1,
       .rt_count = rt_count,
       .z_format = desc->depth.image ? desc->depth.image->view.format : PIPE_FORMAT_NONE,
       .s_format = desc->stencil.image ? desc->stencil.image->view.format : PIPE_FORMAT_NONE,
@@ -2706,6 +2780,17 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          pass->store.rts[rt] = pan_fb_store_iview(&c->image->view);
       if (c->load == MM_LOAD_LOAD || c->store == MM_STORE_STORE)
          mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE, MM_USE_TARGET, rt);
+      /* MM_MSAA, MTLStoreActionMultisampleResolve: the tile's four samples averaged by the writeback into the
+       * one-sample resolve image (MALI_MSAA_AVERAGE, as Panfrost's multisampled render to texture); every tile, as a
+       * clear's (the pass begins with no image load) */
+      if (c->store == MM_STORE_RESOLVE) {
+         pass->store.rts[rt] = (struct pan_fb_store_target){
+            .store = true,
+            .msaa = PAN_FB_MSAA_COPY_AVERAGE,
+            .iview = &c->resolve->view,
+         };
+         mm_pass_use_image(pass, c->resolve, true, MM_USE_TARGET, rt);
+      }
    }
    /* MM_DEPTH: the depth and the stencil attachment, as PanVK's CmdBeginRendering fills pan_fb_load.z/.s and
     * pan_fb_store.zs/.s for two images (prepare_zs_attachments): a clear into every tile, a load by the Z/S pre-frame
@@ -2787,7 +2872,7 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       tiler.fb_width = width;
       tiler.fb_height = height;
       tiler.heap = pass->tiler_heap_desc.gpu;
-      tiler.sample_pattern = pan_sample_pattern(1);
+      tiler.sample_pattern = pan_sample_pattern(pass->layout.sample_count);
    }
    pass->tiler_ctx.bifrost.desc = pass->tiler_ctx_desc.gpu;
    return pass;
@@ -2916,6 +3001,11 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          mm_set_error("mali-metal: the pipeline's colour attachment %u format is not the pass's", rt);
          return false;
       }
+   }
+   if (p->sample_count != pass->layout.sample_count) {
+      mm_set_error("mali-metal: the pipeline's sample count (%u) is not the pass's (%u)", p->sample_count,
+                   pass->layout.sample_count);
+      return false;
    }
    if (p->z_format != pass->layout.z_format || p->s_format != pass->layout.s_format) {
       mm_set_error("mali-metal: the pipeline's depth or stencil attachment format is not the pass's (%s/%s, the "
@@ -3593,7 +3683,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
       .frame_shaders = frame_shaders,
       .load = &pass->load,
       .store = &pass->store,
-      .sample_pos_array_pointer = dev->sample_positions.gpu + pan_sample_positions_offset(pan_sample_pattern(1)),
+      .sample_pos_array_pointer = dev->sample_positions.gpu + pan_sample_positions_offset(pan_sample_pattern(pass->layout.sample_count)),
       .provoking_vertex_first = true,
       .layer = 0,
       .tls = &pass->tls_info,
@@ -4330,6 +4420,9 @@ mm_pass_same_targets(const struct mm_pass *pass, const struct mm_pass *next)
       return false;
    /* MM_DEPTH: a pass with a depth or stencil attachment is its own (its load and store are not carried over) */
    if (pass->z_image || pass->s_image || next->z_image || next->s_image)
+      return false;
+   /* MM_MSAA: nor is a multisampled pass merged (its samples are not kept) */
+   if (pass->layout.sample_count > 1 || next->layout.sample_count > 1)
       return false;
    for (unsigned rt = 0; rt < pass->layout.rt_count; rt++)
       if (pass->target_base[rt] != next->target_base[rt] || pass->target_level[rt] != next->target_level[rt] ||

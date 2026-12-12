@@ -226,7 +226,9 @@ struct mm_pass;        /* one render pass being encoded */
 
 /* Metal values the encoder understands directly (MTLLoadAction / MTLStoreAction / MTLPixelFormat subset). */
 enum { MM_LOAD_DONT_CARE = 0, MM_LOAD_LOAD = 1, MM_LOAD_CLEAR = 2 };
-enum { MM_STORE_DONT_CARE = 0, MM_STORE_STORE = 1 };
+/* MM_STORE_RESOLVE (MM_MSAA=1): MTLStoreActionMultisampleResolve -- the samples' average into the attachment's
+ * resolve image, the multisampled image itself not kept */
+enum { MM_STORE_DONT_CARE = 0, MM_STORE_STORE = 1, MM_STORE_RESOLVE = 2 };
 enum { MM_FMT_RGBA8_UNORM = 70, MM_FMT_BGRA8_UNORM = 80 };
 #define MM_MAX_COLORS 4 /* colour attachments a pass and a pipeline take (backboardd's drawable passes use three) */
 enum { MM_PRIM_POINT = 0, MM_PRIM_LINE = 1, MM_PRIM_LINE_STRIP = 2, MM_PRIM_TRIANGLE = 3, MM_PRIM_TRIANGLE_STRIP = 4 };
@@ -406,6 +408,7 @@ struct mm_pipeline_desc {
     * Depth16Unorm 250 or Depth32Float 252, Stencil8 253. With one set, colour attachment 0 may be absent (a depth-only
     * pipeline). */
    uint64_t depth_format, stencil_format;
+   uint32_t sample_count; /* MM_MSAA=1: rasterSampleCount, 4 (0 or 1: one); the pass's must be the same */
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
@@ -423,6 +426,7 @@ struct mm_pass_color {
    struct mm_image *image;
    uint32_t load, store; /* MM_LOAD_*, MM_STORE_* */
    float clear[4];
+   struct mm_image *resolve; /* MM_MSAA=1, MM_STORE_RESOLVE: the one-sample image the samples' average is written to */
 };
 
 /* MM_DEPTH=1: the depth or the stencil attachment (two images: Depth16Unorm or Depth32Float, and Stencil8). Its load
@@ -439,6 +443,9 @@ struct mm_pass_desc {
    struct mm_pass_color colors[MM_MAX_COLORS]; /* attachment 0 must be set, but in a pass with depth or stencil */
    uint32_t width, height;
    struct mm_pass_zs depth, stencil; /* MM_DEPTH=1 (off: a pass with either refuses) */
+   /* MM_MSAA=1: 4 for a pass of four samples a pixel (0 or 1: one). Its attachments live in the tile buffer only
+    * (memoryless images: cleared or not, never loaded or stored); a colour is written back through MM_STORE_RESOLVE. */
+   uint32_t sample_count;
 };
 
 /* A draw's depth/stencil state, as mali-metal/tables packs Metal's (mmt_depth_stencil_translate: the RENDERER_STATE's
@@ -519,6 +526,7 @@ void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep no
 /* MM_DEPTH=1 in the environment when the switches were last read (default off): depth and stencil attachments. The
  * tests turn it on with setenv and mm_switches_reread(). */
 bool mm_switch_depth(void);
+bool mm_switch_msaa(void); /* MM_MSAA=1: passes and pipelines of 4 samples, resolved at the store */
 /* A Metal pixel format as a depth or a stencil attachment: 1 depth (Depth16Unorm, Depth32Float), 2 stencil (Stencil8),
  * 0 neither or one this driver does not take (Depth24Unorm_Stencil8: not an iOS format; Depth32Float_Stencil8 and its
  * X32_Stencil8 view: two planes in one texture, not yet). */

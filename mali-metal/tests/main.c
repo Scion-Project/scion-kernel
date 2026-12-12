@@ -41,6 +41,7 @@ main(int argc, char **argv)
    mm_test_g1_conv();
    mm_test_lazy();
    mm_test_depth();
+   mm_test_msaa();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;
