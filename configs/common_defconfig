@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1019 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1020 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -1411,7 +1411,7 @@ CONFIG_SOUND=4
 # CONFIG_VIRTIO_SOUND is not set
 
 #
-# Wi-Fi (54)
+# Wi-Fi (55)
 #
 
 # Wi-Fi: the radio, its driver, a connection (also fw-wifi/mac and fw-wifi/network) [needs fw-wifi/ from the phone]
@@ -1501,7 +1501,7 @@ CONFIG_WIFI=y
 # steps K and later have not been seen to work (default: the last one)
 # CONFIG_WIFI_NEW is not set
 
-# read by hakios.apple80211.c (kernel)
+# the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout
 # CONFIG_WIFI_NOISE is not set
 
 # the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
@@ -1539,6 +1539,9 @@ CONFIG_WIFI=y
 
 # read by hakios.wlfw.c (kernel)
 # CONFIG_WIFI_READY is not set
+
+# a wifid that started after the join is told the network is up, S s after its first request (0: off)
+# CONFIG_WIFI_RELINK is not set
 
 # when all is over, go back to the loader instead of starting the system
 # CONFIG_WIFI_RETURN is not set

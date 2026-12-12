@@ -124,3 +124,14 @@ confirms the empty `currentScanResult`. For wifid's side, build the root with `W
 (`tools/ios27/wifi/62-wifid-loadable.sh`, through the Wi-Fi root step). wifid's stderr and os_log then go to
 `/private/var/local/oslog/wifid.err`. Grep it for `Current network`, `No current network`, `Cached current network is NULL`
 and `Link up event with no current network`. The file names the joined network, so it stays private.
+
+12 December, from wifid of 24B156 and phone 1's console (10 Dec):
+
+- wifid builds its current network from CURRENT_NETWORK (`Apple80211CopyCurrentNetwork` is CopyValue 103).
+- wifid's link-up handling is where a network becomes current for its device manager, and where the first RSSI is set.
+- But the kernel joins the standing network as soon as the radio is up (00:26:11), and wifid's first request comes some 30 s later (00:26:40). That join's link event was posted to no one.
+- wifid then asks CURRENT_NETWORK 139 times and RSSI 10 times, but no link event ever reaches it.
+
+`wifi_relink=S` (off unless given; `drivers/wifi/hakios.apple80211.c`) posts the join's events again, S seconds after a new wifid's first request, if the network is still joined. Console: `apple80211: wifi_relink: wifid (pid N) is told the network joined before it listened: the link event again`.
+
+Not yet run on a phone.
