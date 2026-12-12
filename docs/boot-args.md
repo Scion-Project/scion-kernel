@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **950 arguments**: 840 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **951 arguments**: 841 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -377,7 +377,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sccam.turn` | K | `hakios.camera.c` | `CONFIG_SCCAM_TURN` |  |
 | `sccam.w` | K | `hakios.camera.c` | `CONFIG_SCCAM_W` |  |
 
-## Sensors (19)
+## Sensors (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -388,6 +388,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_chub_on` | K | `hakios.ssp.c` | `CONFIG_SHUB_CHUB_ON` |  |
 | `shub_cold` | K | `hakios.ssp.c` | `CONFIG_SHUB_COLD` |  |
 | `shub_div` | K | `hakios.ssp.c` | `CONFIG_SHUB_DIV` |  |
+| `shub_gnss_probe` | K | `hakios.ssp.c` | `CONFIG_SHUB_GNSS_PROBE` |  |
 | `shub_gyro_cal` | K | `hakios.ssp.c` | `CONFIG_SHUB_GYRO_CAL` |  |
 | `shub_hello` | K | `hakios.ssp.c` | `CONFIG_SHUB_HELLO` |  |
 | `shub_keep` | K | `hakios.ssp.c` | `CONFIG_SHUB_KEEP` |  |

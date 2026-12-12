@@ -182,6 +182,8 @@ jobs:
         run: sh tools/bt-census-test.sh
       - name: The Galaxy S9's sensor hub's SPI frames, packets, CRC-8, RPCs, firmware records and SSP hold together (sanitizers)
         run: sh tools/bcm-shub-test.sh
+      - name: The one question the kernel asks the Galaxy S9's GNSS engine (hakios.gnss_meif.h) is framed as the chip wants it, hostile answers are read safely, and 15 deliberate faults are each caught (sanitizers)
+        run: sh tools/gnss-meif-test.sh
       - name: The Galaxy S9's light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
         run: sh tools/shub-hid-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)

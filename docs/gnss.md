@@ -870,6 +870,19 @@ unmasked).
   is pointed at 22 bytes of our own code written over that command's log string: a READ of 0xEC with data = an address
   answers with the hub's memory there. Applied only when the replaced bytes are exactly the expected ones; the log says
   `shub: 4: shub_peek: the memory reader (SSP 0xEC) added (26 of 26 bytes as expected)`.
+- `shub_gnss_probe=1` (boot-arg, default off; iOS 27 too, where there is no `gnsstool`): a minute after the hub runs,
+  the kernel asks the GNSS engine for its state once and says what came:
+  `shub: GNSS probe: the engine answered (result 1), state 1 -> 1, 16 bytes, 1 good and 0 bad messages, 0 refused, 0 asserts`.
+  It sends RPC 0x1C `01`, the 16 bytes of CONTROL(REQ_CURRENT) in RPC 0x1E, waits two seconds for the STATE_REPORT, and
+  sends RPC 0x1C `00`. It asks for no state, loads and configures nothing, and gives the chip no time, position or orbit
+  data. It does nothing while a program has `/dev/hakios-gnss` open. `sysctl kern.hakios.gnss_probe=1` asks again,
+  `kern.hakios.gnss_probe_result` is the result (low byte), the state left (second byte) and the state entered (third).
+  Results: 1 answered, 2 hub not running, 3 device busy, 4 and 5 an RPC not acknowledged, 6 silent, 7 bytes without a
+  good message, 8 NACK or ERROR, 9 the chip asserted, 10 messages but no state report. The bytes and the rules are
+  `drivers/input/ssp/hakios.gnss_meif.h`; `tools/gnss-meif-test.sh` checks them on a computer (the question's 16 bytes
+  against the ones above, the RPC's length field against its bytes, hostile answers) and then puts 15 faults into the
+  header, one at a time, each of which the test has to catch. The malformed RPC 0x1E of build 30 (below, "explained")
+  is the reason for both.
 - `gnsstool` (`userland/src/gnsstool.c`, in `/redwood/bin` or built by hand):
   `listen [S]`, `rpc ID [HEX] [S]`, `prpc ...`, `ssp CMD OPTS ARG LEN [HEX]`, `peek ADDR [LEN]`,
   `dump ADDR LEN FILE [CHUNK]`, `meif ID [HEX] [S]`, `esw [-r] [-n] [-2] [-x] [-l S] [FILE@ADDR ...]` (PASSTHROUGH,
