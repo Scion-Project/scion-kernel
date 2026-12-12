@@ -84,6 +84,8 @@ jobs:
         run: bash tools/ios27/fullroot/build-lock-test.sh
       - name: "Root step 47-storage: spaceattributiond's APFS device-tree limit taken off (and undone) on a synthetic root"
         run: bash tools/ios27/fullroot/storage-step-test.sh
+      - name: "Root step 40-prefs: every switch off by default, sets exactly its keys, and goes again (the frame-rate switches and SCION_GPSD_OFF) on a scratch root"
+        run: python3 tools/ios27/fullroot/edit-prefs-test.py
       - name: "Metal frontend: a synchronous pipeline call always compiles and returns its result (no timeout refusal), completion handlers run on at most 3 workers, each once (host test of CompileQueue.h)"
         run: sh tools/ios27/metal2/tests/run.sh
       - name: The syntax of /var/local/mtl2-clients and mtl2-native (mtl2_clients.h, HotMetal2 and NativeMetalDispatch's one parser), old lists unchanged, shell patterns, comments (sanitizers)
