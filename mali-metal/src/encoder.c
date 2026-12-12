@@ -949,6 +949,15 @@ mm_switch_hang_reports(void)
    return mm_sw.hang_reports ? mm_sw.hang_reports : 1;
 }
 
+/* pacing-1212: MM_QUEUE_PRIO (mtl2-env). 0 (unset): a queue's submit and completion threads keep the default pthread
+ * priority (31). 1: they take the priority of the thread that commits to the queue (backboardd's render thread: 55),
+ * raised once per committing thread. 2..63: that fixed priority. */
+unsigned
+mm_switch_queue_prio(void)
+{
+   return mm_sw.queue_prio;
+}
+
 /* After a pass's verbose lines: past the cap the file stops growing and MM_VERBOSE turns off. */
 void
 mm_verbose_check(void)
@@ -1003,6 +1012,10 @@ mm_switches_init(void)
    if (!mm_sw.tiler_heap_bytes)
       mm_sw.tiler_heap_bytes = MM_TILER_HEAP_BYTES;
    mm_sw.hang_reports = mm_env_uint("MM_HANG_REPORTS", 1, 1000);
+   mm_sw.queue_prio = mm_env_uint("MM_QUEUE_PRIO", 0, 63);
+   if (mm_sw.queue_prio)
+      mm_log("mali-metal: switch: MM_QUEUE_PRIO=%u (queue threads at %s)", mm_sw.queue_prio,
+             mm_sw.queue_prio == 1 ? "the committing thread's priority" : "a fixed priority");
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;

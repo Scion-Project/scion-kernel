@@ -193,6 +193,7 @@ struct mm_switches {
    unsigned skip_instanced, skip_indexed, skip_blend_shaders, skip_textured, no_tiler;
    uint64_t tiler_heap_bytes, log_max_bytes;
    unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
+   unsigned queue_prio;   /* MM_QUEUE_PRIO: the queue threads' priority (0 default pthread, 1 the committer's, N) */
    bool any;
 };
 extern struct mm_switches mm_sw;

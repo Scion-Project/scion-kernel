@@ -17,6 +17,7 @@
 #endif
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -287,6 +288,7 @@ struct NmbQueue {
    int state[3];
    uint64_t state_ticket[3], state_since[3];
    uint64_t progress;
+   int prio; /* MM_QUEUE_PRIO: the priority its threads were last raised to (0: never; with the queue's lock) */
 };
 
 /* MTLEvent and MTLSharedEvent within the process: a value, waiters, and listeners notified once on their own thread. */
@@ -5041,6 +5043,38 @@ mo_queue_start_threads(NmbQueue *q)
    return true;
 }
 
+/* pacing-1212, MM_QUEUE_PRIO (mm_switch_queue_prio). Core Animation's render thread commits at priority 55 and then waits
+ * for "scheduled" (commitAndWaitUntilSubmitted), which only the submit thread can give; at the default pthread priority
+ * (31) that thread sat runnable behind other work for 71 % of the render thread's wait (spindump, phone 2, 12 Dec). An
+ * iPhone has no such hop: its commit submits on the committing thread. With the switch the queue's two threads are raised
+ * to the committer's priority (1) or to a fixed one (2..63), never lowered; each committing thread is looked at once.
+ * With the queue's lock, after mo_queue_start_threads. */
+static _Thread_local NmbQueue *mo_tls_prio_queue; /* the last queue this thread's priority was compared with */
+
+static void
+mo_queue_follow_prio(NmbQueue *q)
+{
+   const unsigned mode = mm_switch_queue_prio();
+   if (!mode || (mo_tls_prio_queue == q && q->prio) || mo_tls_role != MO_ROLE_NONE)
+      return;
+   mo_tls_prio_queue = q;
+   int policy = SCHED_OTHER;
+   struct sched_param sp = {0};
+   if (mode == 1) {
+      if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0)
+         return;
+   } else {
+      sp.sched_priority = (int)mode;
+   }
+   if (sp.sched_priority <= q->prio)
+      return;
+   const int rs = pthread_setschedparam(q->sub_thread, policy, &sp);
+   const int rc = pthread_setschedparam(q->cmp_thread, policy, &sp);
+   mm_log("mali-metal: MM_QUEUE_PRIO=%u: queue threads %d -> %d (policy %d): submit %s, completion %s", mode, q->prio,
+          sp.sched_priority, policy, rs ? strerror(rs) : "ok", rc ? strerror(rc) : "ok");
+   q->prio = sp.sched_priority; /* (also when refused: not asked again for every commit) */
+}
+
 bool
 mmd_command_buffer_commit(NmbCommandBuffer *cb)
 {
@@ -5073,6 +5107,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: no completion thread");
       return false;
    }
+   mo_queue_follow_prio(q);
    cb->ticket = ++q->next_ticket; /* from 1: a queue thread between command buffers works on ticket 0 */
    cb->qnext = NULL;
    if (q->sub_tail)

@@ -874,6 +874,73 @@ test_chained_scheduling(void)
    mmd_device_release(dev);
 }
 
+/* pacing-1212, MM_QUEUE_PRIO: a scheduled handler runs on the queue's submit thread, so it reports that thread's
+ * priority. Off: the default. A fixed value: that priority, or (a host that refuses it, Linux's SCHED_OTHER) one log line
+ * naming the refusal and a queue that still runs. Its twin: the switch off again leaves a new queue's threads alone. */
+static int qp_seen = -1000;
+static char qp_log[512];
+static void
+qp_note(void *ctx)
+{
+   (void)ctx;
+   int policy;
+   struct sched_param sp;
+   __atomic_store_n(&qp_seen, pthread_getschedparam(pthread_self(), &policy, &sp) ? -1 : sp.sched_priority,
+                    __ATOMIC_SEQ_CST);
+}
+static void
+qp_hook(const char *line)
+{
+   if (strstr(line, "MM_QUEUE_PRIO"))
+      snprintf(qp_log, sizeof(qp_log), "%s", line);
+}
+static int
+qp_run(NmbDevice *dev)
+{
+   NmbQueue *q = mmd_queue_new(dev);
+   NmbCommandBuffer *cb = q ? mmd_command_buffer_new(q) : NULL;
+   __atomic_store_n(&qp_seen, -1000, __ATOMIC_SEQ_CST);
+   CHECK(cb && mmd_command_buffer_on_scheduled(cb, qp_note, NULL) && mmd_command_buffer_commit(cb) &&
+            mmd_command_buffer_wait(cb, 1000) == 0,
+         "queue prio: a command buffer runs: %s", mmd_last_error());
+   if (cb)
+      mmd_command_buffer_release(cb);
+   if (q)
+      mmd_queue_release(q);
+   return __atomic_load_n(&qp_seen, __ATOMIC_SEQ_CST);
+}
+static void
+test_queue_prio(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev, "queue prio: device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   unsetenv("MM_QUEUE_PRIO");
+   mm_switches_reread();
+   mm_set_log_hook(qp_hook);
+   qp_log[0] = 0;
+   const int p0 = qp_run(dev);
+   CHECK(p0 != -1000 && !qp_log[0], "queue prio off: the submit thread at %d, no line (\"%s\")", p0, qp_log);
+   char v[16];
+   const int want = p0 + 1 >= 2 && p0 + 1 <= 63 ? p0 + 1 : 40;
+   snprintf(v, sizeof(v), "%d", want);
+   setenv("MM_QUEUE_PRIO", v, 1);
+   mm_switches_reread();
+   qp_log[0] = 0;
+   const int p1 = qp_run(dev);
+   CHECK(strstr(qp_log, "queue threads 0 ->"), "queue prio %d: one line (\"%s\")", want, qp_log);
+   CHECK(p1 == want || (strstr(qp_log, "submit ") && !strstr(qp_log, "submit ok")),
+         "queue prio %d: the submit thread at %d, or the refusal named (\"%s\")", want, p1, qp_log);
+   unsetenv("MM_QUEUE_PRIO");
+   mm_switches_reread();
+   qp_log[0] = 0;
+   const int p2 = qp_run(dev);
+   CHECK(p2 == p0 && !qp_log[0], "queue prio twin: off again, a new queue's submit thread at %d (was %d)", p2, p0);
+   mm_set_log_hook(NULL);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_objects(void)
 {
@@ -886,4 +953,5 @@ mm_test_objects(void)
    test_specialized_functions();
    test_sync();
    test_chained_scheduling();
+   test_queue_prio();
 }
