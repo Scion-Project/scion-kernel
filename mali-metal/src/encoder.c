@@ -2336,6 +2336,22 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          mm_pass_use_image(pass, c->image, c->store == MM_STORE_STORE, MM_USE_TARGET, rt);
    }
    GENX(pan_align_fb_tiling_area)(&pass->layout, &pass->store);
+   /* MM_PASS_MERGE: the pass as begun (mm_pass_same_targets, mm_pass_continue) */
+   for (unsigned rt = 0; rt < rt_count; rt++) {
+      const struct mm_pass_color *c = &desc->colors[rt];
+      if (!c->image)
+         continue;
+      pass->target_base[rt] = c->image->plane.base;
+      pass->target_level[rt] = c->image->view.first_level;
+      pass->target_format[rt] = (uint32_t)c->image->view.format;
+      pass->target_load[rt] = (uint8_t)c->load;
+      pass->target_store[rt] = (uint8_t)c->store;
+      if (c->image->memoryless)
+         pass->target_memoryless |= BITFIELD_BIT(rt);
+   }
+   pass->load0 = pass->load;
+   pass->store0 = pass->store;
+   memcpy(pass->load_images0, pass->load_images, sizeof(pass->load_images0));
 
    /* Thread storage: emitted here without scratch (tls.size 0), as Gallium emits it for a batch without spills, and
     * again at the end of the pass when a draw's shader spills (mm_pass_scratch). */
@@ -3826,15 +3842,116 @@ mm_device_draw_stats(struct mm_device *dev, struct mm_draw_stats *out)
       dst[i] = __atomic_load_n(&src[i], __ATOMIC_RELAXED);
 }
 
+/* What the pass adds to the device's stats since it last folded them: a pass mm_pass_continue reopened folds only its
+ * new draws (and counts once among the passes). */
 static void
 mm_pass_fold_stats(struct mm_pass *pass)
 {
    struct mm_draw_stats st;
    mm_pass_draw_stats(pass, &st);
-   const uint64_t *src = (const uint64_t *)&st;
+   const uint64_t *src = (const uint64_t *)&st, *old = (const uint64_t *)&pass->folded;
    uint64_t *dst = (uint64_t *)&pass->dev->draw_stats;
    for (unsigned i = 0; i < sizeof(st) / sizeof(uint64_t); i++)
-      __atomic_fetch_add(&dst[i], src[i], __ATOMIC_RELAXED);
+      __atomic_fetch_add(&dst[i], src[i] - old[i], __ATOMIC_RELAXED);
+   pass->folded = st;
+}
+
+/* ---- pass merging (MM_PASS_MERGE) ------------------------------------------------------------------------------ */
+
+bool
+mm_pass_same_targets(const struct mm_pass *pass, const struct mm_pass *next)
+{
+   if (pass->compute || next->compute || pass->layout.rt_count != next->layout.rt_count ||
+       pass->layout.width_px != next->layout.width_px || pass->layout.height_px != next->layout.height_px)
+      return false;
+   for (unsigned rt = 0; rt < pass->layout.rt_count; rt++)
+      if (pass->target_base[rt] != next->target_base[rt] || pass->target_level[rt] != next->target_level[rt] ||
+          pass->target_format[rt] != next->target_format[rt])
+         return false;
+   return true;
+}
+
+const char *
+mm_pass_why_not_continue(const struct mm_pass *pass, const struct mm_pass *next)
+{
+   if (!mm_pass_same_targets(pass, next))
+      return "attachments";
+   if (!pass->ended || next->ended || next->draws)
+      return "state";
+   if (pass->target_memoryless != next->target_memoryless)
+      return "memoryless";
+   /* a memoryless attachment holds nothing between passes: NEXT may take it as PASS left it (a don't-care load), not
+    * cleared */
+   for (unsigned rt = 0; rt < next->layout.rt_count; rt++)
+      if (next->target_base[rt] && next->target_load[rt] == MM_LOAD_CLEAR)
+         return (next->target_memoryless & BITFIELD_BIT(rt)) ? "memoryless cleared" : "clear";
+   if (pass->uses_all || next->uses_all)
+      return "uses";
+   return NULL;
+}
+
+size_t
+mm_pass_describe_targets(const struct mm_pass *pass, char *out, size_t size)
+{
+   size_t n = (size_t)snprintf(out, size, "%ux%u, %u draws:", pass->layout.width_px, pass->layout.height_px,
+                               pass->compute ? pass->dispatches : pass->draws);
+   for (unsigned rt = 0; rt < pass->layout.rt_count && n < size; rt++)
+      n += (size_t)snprintf(out + n, size - n, " rt%u %s0x%llx/l%u/f%u load %u store %u", rt,
+                            (pass->target_memoryless & BITFIELD_BIT(rt)) ? "memoryless " : "",
+                            (unsigned long long)pass->target_base[rt], pass->target_level[rt], pass->target_format[rt],
+                            pass->target_load[rt], pass->target_store[rt]);
+   return n;
+}
+
+bool
+mm_pass_uses_conflict(const struct mm_pass *a, const struct mm_pass *b)
+{
+   const struct mm_range *ra, *rb;
+   bool all_a, all_b;
+   const unsigned na = mm_pass_uses(a, &ra, &all_a), nb = mm_pass_uses(b, &rb, &all_b);
+   if (all_a || all_b)
+      return true;
+   /* not sorted: a pass of up to 16 ranges keeps them in the order they came (mm_pass_use); a few dozen each */
+   for (unsigned i = 0; i < na; i++)
+      for (unsigned j = 0; j < nb; j++)
+         if ((ra[i].written || rb[j].written) && ra[i].gpu < rb[j].gpu + rb[j].size && rb[j].gpu < ra[i].gpu + ra[i].size)
+            return true;
+   return false;
+}
+
+bool
+mm_pass_continue(struct mm_pass *pass, struct mm_pass *next)
+{
+   if (mm_pass_why_not_continue(pass, next)) {
+      mm_set_error("mali-metal: a pass cannot continue into this one (%s)", mm_pass_why_not_continue(pass, next));
+      return false;
+   }
+   /* NEXT's uses (its attachments, as it loads and stores them) are PASS's now */
+   const struct mm_range *r;
+   bool all;
+   const unsigned n = mm_pass_uses(next, &r, &all);
+   for (unsigned i = 0; i < n; i++)
+      mm_pass_use(pass, r[i].gpu, r[i].size, r[i].written, r[i].kind, r[i].slot);
+   /* PASS's own load (its first draws come first), NEXT's store (what is kept at the end of both) */
+   pass->load = pass->load0;
+   memcpy(pass->load_images, pass->load_images0, sizeof(pass->load_images));
+   pass->store = pass->store0 = next->store0;
+   pass->layout.tiling_area_px = next->layout.tiling_area_px;
+   pass->jobs--; /* the fragment job of its first end, which never runs: the next end makes another */
+   pass->fbd = (struct pan_ptr){0};
+   pass->frag_job = (struct pan_ptr){0};
+   pass->ended = false;
+   pass->continued++;
+   /* NEXT never reached the GPU (its descriptors were written by the CPU only), so its buffers go back to the pass
+    * cache like a completed pass's: freeing them made every merge cost fresh buffers (a create each, about 1 ms) */
+   mm_pass_destroy_done(next, true);
+   return true;
+}
+
+uint32_t
+mm_pass_continued(const struct mm_pass *pass)
+{
+   return pass->continued;
 }
 
 void

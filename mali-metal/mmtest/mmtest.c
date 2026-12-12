@@ -499,14 +499,17 @@ stress_rand(uint32_t *state)
  * encoding thread sleeps IDLE_US before it waits: a processor that wrote the pass's last jobs (often the first job of a
  * fresh slab) and then goes idle. Every TRIM_EVERY passes the pass cache is given back to the kernel (as the idle trim
  * does after an app closes), so the next passes take fresh buffers, often at GPU addresses just freed. Each pass's
- * picture is checked against the CPU's. MM_NO_PASS_DSB=1 leaves out the encoder's barrier (the fix) for an A/B run. */
+ * picture is checked against the CPU's. MM_NO_PASS_DSB=1 leaves out the encoder's barrier (the fix) for an A/B run.
+ * MM_STRESS_SPLIT=1: each command buffer is three render encoders instead of one: the target cleared with the first 1..n
+ * draws, then one draw into a second 32x32 target, then the target again (Load) with the rest of the draws (0 or more).
+ * With MM_PASS_MERGE=2 the third encoder continues the first pass after the second one (the picture must not change). */
 static int
 cmd_stress(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, unsigned passes, unsigned max_draws, unsigned idle_us,
            unsigned trim_every, uint32_t seed, bool fake)
 {
    static const double clear[4] = {0.25, 0.5, 0.75, 1};
    int rc = 1;
-   struct target t;
+   struct target t, t2 = {0};
    uint32_t *tex_px = malloc(64 * 64 * 4), *want = NULL;
    NmbBuffer *vbo = NULL;
    NmbTexture *tex = NULL;
@@ -552,10 +555,16 @@ cmd_stress(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, unsigned passes,
    }
    reference(want, w, h, t.pitch / 4, clear_word(clear));
    target_describe(&t);
-   const char *nodsb = getenv("MM_NO_PASS_DSB");
+   const char *nodsb = getenv("MM_NO_PASS_DSB"), *split_env = getenv("MM_STRESS_SPLIT");
+   const bool split = split_env && split_env[0] && split_env[0] != '0';
+   if (split && !target_new(dev, 32, 32, &t2)) {
+      fprintf(stderr, "mali-metal: second target: %s\n", mmd_last_error());
+      goto out;
+   }
    printf("mali-metal: stress: %u passes of 1..%u draws at %ux%u, encoder idle %u us after each commit, trim every %u "
-          "passes, seed %u, encoder barrier %s\n", passes, max_draws, w, h, idle_us, trim_every, seed,
-          nodsb && nodsb[0] && nodsb[0] != '0' ? "OFF (MM_NO_PASS_DSB)" : "on");
+          "passes, seed %u, encoder barrier %s%s\n", passes, max_draws, w, h, idle_us, trim_every, seed,
+          nodsb && nodsb[0] && nodsb[0] != '0' ? "OFF (MM_NO_PASS_DSB)" : "on",
+          split ? ", each split in three encoders (MM_STRESS_SPLIT)" : "");
    fflush(stdout);
 
    uint32_t rnd = seed ? seed : 1;
@@ -574,9 +583,30 @@ cmd_stress(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, unsigned passes,
       bool ok = enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0) &&
                 mmd_encoder_set_texture(enc, 2, tex, 0) && mmd_encoder_set_sampler(enc, 2, smp, 0) &&
                 mmd_render_set_viewport(enc, vp);
-      for (unsigned d = 0; ok && d < n; d++)
+      const unsigned first = split ? 1 + stress_rand(&rnd) % n : n;
+      for (unsigned d = 0; ok && d < first; d++)
          ok = mmd_render_draw(enc, PRIM_TRIANGLE, 0, 3, 1, 0);
       ok = ok && mmd_encoder_end(enc);
+      if (ok && split) {
+         static const double clear2[4] = {1, 0, 0, 1};
+         const double vp2[6] = {0, 0, 32, 32, 0, 1};
+         struct NmbRenderPassDescriptor pass2 = {.width = 32, .height = 32};
+         pass2.colors[0] = (struct NmbPassAttachment){.texture = t2.tex, .load = LOAD_CLEAR, .store = STORE_STORE};
+         memcpy(pass2.colors[0].clear, clear2, sizeof(clear2));
+         NmbEncoder *e2 = mmd_render_encoder_new(cb, &pass2);
+         ok = e2 && mmd_render_set_pipeline(e2, rp) && mmd_encoder_set_buffer(e2, 1, vbo, 0, 0) &&
+              mmd_encoder_set_texture(e2, 2, tex, 0) && mmd_encoder_set_sampler(e2, 2, smp, 0) &&
+              mmd_render_set_viewport(e2, vp2) && mmd_render_draw(e2, PRIM_TRIANGLE, 0, 3, 1, 0) && mmd_encoder_end(e2);
+         struct NmbRenderPassDescriptor pass3 = {.width = w, .height = h};
+         pass3.colors[0] = (struct NmbPassAttachment){.texture = t.tex, .load = 1 /* Load */, .store = STORE_STORE};
+         NmbEncoder *e3 = ok ? mmd_render_encoder_new(cb, &pass3) : NULL;
+         ok = e3 && mmd_render_set_pipeline(e3, rp) && mmd_encoder_set_buffer(e3, 1, vbo, 0, 0) &&
+              mmd_encoder_set_texture(e3, 2, tex, 0) && mmd_encoder_set_sampler(e3, 2, smp, 0) &&
+              mmd_render_set_viewport(e3, vp);
+         for (unsigned d = first; ok && d < n; d++)
+            ok = mmd_render_draw(e3, PRIM_TRIANGLE, 0, 3, 1, 0);
+         ok = ok && mmd_encoder_end(e3);
+      }
       if (!ok) {
          fprintf(stderr, "mali-metal: stress: pass %u: encoding: %s\n", p, mmd_last_error());
          mmd_command_buffer_release(cb);
@@ -636,6 +666,7 @@ out:
    mmd_texture_release(tex);
    mmd_buffer_release(vbo);
    target_free(&t);
+   target_free(&t2);
    free(want);
    free(tex_px);
    return rc;

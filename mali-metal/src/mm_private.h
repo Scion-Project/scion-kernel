@@ -241,6 +241,18 @@ struct mm_pass {
       uint32_t first, range, instances, padded, count, index_size, primitive, textures;
    } *notes;
    unsigned nr_notes, cap_notes;
+   /* Pass merging (MM_PASS_MERGE, mm_pass_continue): the pass as it was begun -- each attachment's memory, level and
+    * format, its load action, and the load and store before mm_pass_end's hygiene -- so an ended pass can take the
+    * draws of a later encoder on the same attachments; the stats already folded into the device's; encoders merged. */
+   uint64_t target_base[PAN_MAX_RTS];
+   uint32_t target_level[PAN_MAX_RTS], target_format[PAN_MAX_RTS];
+   uint8_t target_load[PAN_MAX_RTS], target_store[PAN_MAX_RTS];
+   uint32_t target_memoryless; /* bit rt: attachment rt is memoryless (the tile buffer only) */
+   struct pan_fb_load load0;
+   struct pan_fb_store store0;
+   const struct mm_image *load_images0[PAN_MAX_RTS];
+   struct mm_draw_stats folded;
+   uint32_t continued;
 };
 
 /* A kernel (mm_kernel_new). The driver's table, one more uniform buffer past the function's own, holds what Metal

@@ -578,6 +578,23 @@ struct mm_job_expect {
 /* P3: records every job header of the pass's chains as they are now (after mm_pass_end). False: out of memory (the
  * pass is then not checked). */
 bool mm_pass_record_jobs(struct mm_pass *, uint64_t vtc_jc, uint64_t frag_jc);
+/* Pass merging (MM_PASS_MERGE). mm_pass_same_targets: are the two render passes on the same colour attachments (memory,
+ * level, format) and size? mm_pass_why_not_continue: NULL when PASS (ended) may take the draws of NEXT (just begun, no
+ * draws): the same attachments (memoryless the same), none of NEXT's cleared, both passes' uses known; else why not
+ * ("attachments", "state", "memoryless", "memoryless cleared", "clear", "uses"). mm_pass_uses_conflict: do A and B touch memory one of them writes (or is
+ * either's use unknown)? mm_pass_continue: reopen PASS for more draws -- its load kept, NEXT's store and uses taken --
+ * and destroy NEXT; the caller ends PASS again (mm_pass_end, mm_pass_record_jobs). False: refused, nothing changed.
+ * mm_pass_continued: how many passes were merged into it. */
+bool mm_pass_same_targets(const struct mm_pass *pass, const struct mm_pass *next);
+const char *mm_pass_why_not_continue(const struct mm_pass *pass, const struct mm_pass *next);
+bool mm_pass_uses_conflict(const struct mm_pass *a, const struct mm_pass *b);
+bool mm_pass_continue(struct mm_pass *pass, struct mm_pass *next);
+uint32_t mm_pass_continued(const struct mm_pass *pass);
+/* its size, draws and attachments (memory, level, format, load and store actions as begun), for the log */
+size_t mm_pass_describe_targets(const struct mm_pass *pass, char *out, size_t size);
+/* MM_PASS_MERGE: -1 (the default) reads the environment at the first render encoder: 0 off, 1 count only (the perf
+ * line's "pass merge" says what would merge and why not), 2 merge. Tests set it. */
+extern int mm_pass_merge;
 /* P3: how many recorded job headers read differently now (0 when none were recorded); `first` (when not NULL) says
  * which, as expected and as read. */
 unsigned mm_pass_check_jobs(const struct mm_pass *, char *first, size_t first_size);

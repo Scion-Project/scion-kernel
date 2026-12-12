@@ -53,5 +53,6 @@ void mm_test_n11_xr(void);
 void mm_test_n12_planes(void);
 void mm_test_n13_ycbcr(void);
 void mm_test_p5(void);
+void mm_test_pmerge(void);
 
 #endif

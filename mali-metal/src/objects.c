@@ -150,7 +150,17 @@ static struct {
    uint64_t signals_after; /* P8: command buffers whose signals came after their passes, not synced */
    uint64_t longest_us;
    char longest[96];
+   /* MM_PASS_MERGE: render encoders begun on the attachments of a pass of the last MO_MERGE_WINDOW (candidates), and of
+    * those the ones merged into it (or, count only, that would be) and the pixels whose writeback and reload that
+    * saved; the ones not, by why (mo_merge_why_names) */
+   uint64_t merge_candidates, merged, merged_px, merge_not[9]; /* MO_MERGE_WHYS_N */
+   unsigned merge_told; /* refusals described in the log (the first MO_MERGE_TELL) */
 } mo_cpu = {.lock = PTHREAD_MUTEX_INITIALIZER};
+#define MO_MERGE_WHYS_N 9
+static const char *const mo_merge_why_names[MO_MERGE_WHYS_N] = {"no earlier pass on them", "cleared", "event op or CPU blit after it",
+                                                  "extended-range texture", "a pass between touches its memory",
+                                                  "other", "memoryless cleared", "memoryless differs", "uses unknown"};
+
 
 static void
 mo_cpu_note(unsigned kind, double t0, uint64_t bytes, const char *what, uint64_t w, uint64_t h, uint64_t format)
@@ -1261,6 +1271,33 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
              n[1] / f, us[1] / 1e3 / f, by[1] / 1024.0 / f, (unsigned long long)wc, mo_cpu_names[MO_CPU_BLIT], n[2] / f,
              us[2] / 1e3 / f, by[2] / 1024.0 / f, gb / f, gp / f, synced / f, why[0] / f, why[1] / f, why[2] / f,
              fw / 1e3 / f, sr / 1e3 / f, sa / f, longest / 1e3, lw);
+   }
+   /* MM_PASS_MERGE: what merged (or, count only, would have), and why the rest did not */
+   if (__atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) > 0) {
+      static uint64_t last_c, last_m, last_px, last_not[MO_MERGE_WHYS_N];
+      uint64_t c, m, px, no[MO_MERGE_WHYS_N];
+      pthread_mutex_lock(&mo_cpu.lock);
+      c = mo_cpu.merge_candidates - last_c;
+      m = mo_cpu.merged - last_m;
+      px = mo_cpu.merged_px - last_px;
+      last_c = mo_cpu.merge_candidates;
+      last_m = mo_cpu.merged;
+      last_px = mo_cpu.merged_px;
+      for (unsigned k = 0; k < MO_MERGE_WHYS_N; k++) {
+         no[k] = mo_cpu.merge_not[k] - last_not[k];
+         last_not[k] = mo_cpu.merge_not[k];
+      }
+      pthread_mutex_unlock(&mo_cpu.lock);
+      char nots[400];
+      size_t at = 0;
+      for (unsigned k = 0; k < MO_MERGE_WHYS_N && at < sizeof(nots); k++)
+         if (no[k])
+            at += (size_t)snprintf(nots + at, sizeof(nots) - at, "%s%s %.1f", at ? ", " : "", mo_merge_why_names[k],
+                                   no[k] / f);
+      mm_log("mali-metal: pass merge %s (per frame): candidates %.1f, merged %.1f (%.2f Mpx of writeback and reload "
+             "saved); not: %s",
+             __atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) == 2 ? "on" : "counted only", c / f, m / f,
+             (double)px / 1e6 / f, at ? nots : "none");
    }
    /* P3: where the memory is, and whether any pass's memory changed under it */
    char kinds[400];
@@ -5553,6 +5590,112 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
 
 /* ---- render encoders --------------------------------------------------------------------------------------- */
 
+/* ---- pass merging (MM_PASS_MERGE) ----------------------------------------------------------------------------
+ * Core Animation ends and begins its passes on the drawable many times a frame: an offscreen pass (a shadow, a mask, a
+ * blur level) between two of the drawable's makes the GPU write the whole drawable back and read it in again (the
+ * pre-frame shader), and each pass is two more chains on the job slots. A render encoder begun on the attachments of
+ * a pass ended in this command buffer, loading them (or not caring), continues that pass instead -- when nothing
+ * recorded since needs the earlier pass first: no event op or CPU blit after it, no extended-range texture in either,
+ * and no pass between touching memory the earlier pass or this one writes, nor writing what they read (their uses,
+ * mm_pass_uses_conflict: the drawable sampled by a blur is a conflict). The merged pass runs after the passes between,
+ * which is the order the reads and writes allowed anyway. */
+int mm_pass_merge = -1;
+#define MO_MERGE_WINDOW 12
+enum { MO_MERGE_ATTACHMENTS, MO_MERGE_CLEAR, MO_MERGE_OPS, MO_MERGE_XR, MO_MERGE_CONFLICT, MO_MERGE_OTHER,
+       MO_MERGE_ML_CLEAR, MO_MERGE_ML, MO_MERGE_USES, MO_MERGE_WHYS };
+#define MO_MERGE_TELL 24
+
+static int
+mo_pass_merge_mode(void)
+{
+   int m = __atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED);
+   if (m < 0) {
+      const char *v = getenv("MM_PASS_MERGE");
+      m = v && v[0] >= '0' && v[0] <= '2' ? v[0] - '0' : 0;
+      __atomic_store_n(&mm_pass_merge, m, __ATOMIC_RELAXED);
+   }
+   return m;
+}
+
+static bool
+mo_ops_after(const NmbCommandBuffer *cb, unsigned k)
+{
+   for (unsigned i = 0; i < cb->nr_event_ops; i++)
+      if (cb->event_ops[i].at > k)
+         return true;
+   for (unsigned i = 0; i < cb->nr_blits; i++)
+      if (cb->blits[i].at > k)
+         return true;
+   return false;
+}
+
+/* E (just begun, its attachments noted) continues the latest pass on its attachments if it may (mode 2), or is
+ * counted as if (mode 1). */
+static void
+mo_pass_merge_try(NmbCommandBuffer *cb, NmbEncoder *e, int mode, uint64_t px)
+{
+   int k = -1;
+   for (unsigned back = 1; back <= MO_MERGE_WINDOW && back <= cb->nr_passes; back++)
+      if (mm_pass_same_targets(cb->passes[cb->nr_passes - back].pass, e->pass)) {
+         k = (int)(cb->nr_passes - back);
+         break;
+      }
+   int why = -1;
+   if (k < 0) {
+      why = MO_MERGE_ATTACHMENTS;
+   } else {
+      const struct mmd_pass *rec = &cb->passes[k];
+      const char *no = mm_pass_why_not_continue(rec->pass, e->pass);
+      if (no)
+         why = !strcmp(no, "clear")                ? MO_MERGE_CLEAR
+               : !strcmp(no, "memoryless cleared") ? MO_MERGE_ML_CLEAR
+               : !strcmp(no, "memoryless")         ? MO_MERGE_ML
+               : !strcmp(no, "uses")               ? MO_MERGE_USES
+                                                   : MO_MERGE_OTHER;
+      else if (rec->nr_xr || e->nr_xr)
+         why = MO_MERGE_XR;
+      else if (mo_ops_after(cb, (unsigned)k))
+         why = MO_MERGE_OPS;
+      for (unsigned j = (unsigned)k + 1; why < 0 && j < cb->nr_passes; j++) {
+         if (cb->passes[j].nr_xr)
+            why = MO_MERGE_XR;
+         else if (mm_pass_uses_conflict(rec->pass, cb->passes[j].pass) ||
+                  mm_pass_uses_conflict(e->pass, cb->passes[j].pass))
+            why = MO_MERGE_CONFLICT;
+      }
+   }
+   if (why < 0 && mode == 2) {
+      struct mmd_pass rec = cb->passes[k];
+      if (mm_pass_continue(rec.pass, e->pass)) {
+         memmove(&cb->passes[k], &cb->passes[k + 1], (cb->nr_passes - (unsigned)k - 1) * sizeof(*cb->passes));
+         cb->nr_passes--;
+         e->pass = rec.pass; /* ended again by mmd_encoder_end, then the command buffer's last pass */
+      } else {
+         why = MO_MERGE_OTHER;
+      }
+   }
+   pthread_mutex_lock(&mo_cpu.lock);
+   const bool tell = k >= 0 && why >= 0 && mo_cpu.merge_told < MO_MERGE_TELL;
+   if (tell)
+      mo_cpu.merge_told++;
+   if (k >= 0)
+      mo_cpu.merge_candidates++;
+   if (why >= 0) {
+      mo_cpu.merge_not[why]++;
+   } else {
+      mo_cpu.merged++;
+      mo_cpu.merged_px += px;
+   }
+   pthread_mutex_unlock(&mo_cpu.lock);
+   if (tell) { /* the first refusals of a candidate, described: what to look at next */
+      char a[256], b[256];
+      mm_pass_describe_targets(cb->passes[k].pass, a, sizeof(a));
+      mm_pass_describe_targets(e->pass, b, sizeof(b));
+      mm_log("mali-metal: pass merge: not (%s): pass %d of %u, %s; then %s", mo_merge_why_names[why], k,
+             cb->nr_passes, a, b);
+   }
+}
+
 NmbEncoder *
 mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescriptor *desc)
 {
@@ -5647,6 +5790,11 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       else if (c->load == 1 || c->store == 1)
          mo_texture_fresh(c->texture, (unsigned)c->level, 1);
    }
+   const int merge = mo_pass_merge_mode();
+   if (merge)
+      mo_pass_merge_try(cb, e, merge,
+                        (uint64_t)(pd.width ? pd.width : desc->colors[0].texture->desc.width >> desc->colors[0].level) *
+                           (pd.height ? pd.height : desc->colors[0].texture->desc.height >> desc->colors[0].level));
    cb->open = e;
    return e;
 }
