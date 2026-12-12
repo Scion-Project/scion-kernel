@@ -31,6 +31,31 @@ after it). They combine: `@mobile @t=120 LINE`.
     sh| iPhone10,1
     sh| rc=0 (0.1 s)
 
+## Which launchd services a line can reach
+
+`com.scion.devsh` is loaded with `LimitLoadToSessionType = System`, like `notifyd`, `fseventsd` and `lsd.system`. On iOS 27
+that is launchd's separate system session. Nearly every daemon a program talks to (mDNSResponder, `cfprefsd.daemon`,
+runningboard, `CARenderServer`, lsd, trustd, nsurlsessiond, nehelper, ...) is in `user/foreground` instead; `launchctl print
+system/LABEL` says "Please switch to user/foreground/LABEL". A line run by the helper, and everything it starts, inherits the
+helper's bootstrap port and cannot look those services up: `bootstrap_look_up` answers 1102 (unknown service), and an XPC
+client logs `failed to do a bootstrap look-up: xpc_error=3`.
+
+Measured on phone 2, 12 Dec, with `tools/ios27/devsh/lookprobe.c` (12 names: `bootstrap_look_up`, then one XPC message each): from `sh` and from
+`sh @mobile`, all 12 fail. The same binary run as a launchd job (`launchctl bootstrap system X.plist`, which lands in
+`user/foreground`; ppid 1) reaches all of them except `com.apple.networkd`, which no job reaches.
+
+What follows from it:
+- Plain sockets, `getaddrinfo` (libinfo's mDNSResponder socket, `/var/run/mDNSResponder`), `sysctl`, files and `launchctl`
+  itself work from `sh`.
+- Network.framework and NSURLSession do not: their resolver uses the XPC service `com.apple.dnssd.service`, so every request
+  fails at once with NSURLErrorDomain -1003 "Resolved 0 endpoints" (DNS error -65563, ServiceNotRunning). That is the shell,
+  not the phone's networking.
+- The same goes for anything built on XPC services: CADisplay lists no displays (TIMEBASE.md), and preferences, RunningBoard
+  and LaunchServices calls fail or fall back.
+- Run such a probe as a launchd job instead: a plist with `Label`, `ProgramArguments`, `UserName` (root or mobile) and
+  `StandardOutPath`/`StandardErrorPath`; `launchctl bootstrap system FILE`, read the output file, then
+  `launchctl bootout user/foreground/LABEL` (a job that has already exited answers 3, which is fine).
+
 ## What it is not
 
 Nothing listens on a network: the only way in is the console on the USB cable, which already reboots the phone and taps its
