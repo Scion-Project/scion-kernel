@@ -10,7 +10,9 @@
  * fires, the handler brcmfmac asks for is called on the kernel's thread for it, then its threaded half if it asks for
  * that, then the line is unmasked again. Up to brcmfmac=4, or with brcmfmac_poll=1, a thread of ours calls the handler
  * every brcmfmac_poll_ms milliseconds (2 if not given) instead: brcmfmac's own handler reads the chip's mailbox register
- * through BAR0 and says whether there is anything, so looking costs one read.
+ * through BAR0 and says whether there is anything, so looking costs one read. With the boot-arg brcmfmac_poll_idle_ms
+ * given (0 or none: off), a quiet link is looked at less and less often, down to once in that many milliseconds (at
+ * most 50), and the first look that finds something goes back to brcmfmac_poll_ms (lx_poll_backoff.h).
  */
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -22,6 +24,7 @@
 #include "lx.h"
 #include "lx_brcmf.h"
 #include "lx_pci_word.h"
+#include "lx_poll_backoff.h"
 
 static struct {
 	struct pci_dev pdev;
@@ -217,22 +220,30 @@ _lkpi_pci_enable_msi_range(struct pci_dev *pdev, int minvec, int maxvec)
 static void
 poller(void *argument)
 {
-	unsigned ms = lx_os_option("brcmfmac_poll_ms");
+	unsigned ms = lx_os_option("brcmfmac_poll_ms"), idle;
+	struct lx_backoff backoff = { 0, 0 };
 
 	ms = ms == 0 ? 2 : ms;
+	idle = lx_backoff_ceiling(ms, lx_os_option("brcmfmac_poll_idle_ms"));
+	if (idle > ms) {
+		lx_tell("lx: pci: a quiet link is looked at down to every %u ms (every %u ms while it is not)\n", idle, ms);
+	}
 	lp.poll_self = lx_os_thread_self();
 	lp.polls = true;
 	while (lp.polling) {
 		irqreturn_t r = lp.handler(LX_PCI_IRQ, lp.argument);
+		bool found = false;
 
 		lp.looks++;
 		if (r == IRQ_WAKE_THREAD && lp.thread != NULL) {
 			lp.handled++;
+			found = true;
 			lp.thread(LX_PCI_IRQ, lp.argument);
 		} else if (r == IRQ_HANDLED) {
 			lp.handled++;
+			found = true;
 		}
-		lx_pause_ms(ms);
+		lx_pause_ms(lx_backoff_next(&backoff, ms, idle, found));
 	}
 	lx_os_lock();
 	lp.polls = false;
