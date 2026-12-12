@@ -43,8 +43,7 @@ attach it and run the script on `System/Library/Caches/com.apple.dyld`. The root
 so one write covers both. `--dry-run` says whether a cache is patched. `--numer/--denom` are there for another device's timebase.
 No Apple code is in the repository: the script carries only the instruction patterns it looks for and the words it writes.
 
-Why not the kernel: user space reads the counter directly (commpage user timebase), so the kernel could only fake a 24 MHz
-timebase by trapping every `mach_absolute_time`. That would cost every process, to fix one library.
+Why not the kernel: see "Why not the kernel" below.
 
 ## Verified
 Phone 1, 11-12 Dec 2026: MF4dsh kernel, 24B156 root with the stop-gap job set (FULLROOT.md) and this patch. Only USERDATA was written.
@@ -56,3 +55,143 @@ Phone 1, 11-12 Dec 2026: MF4dsh kernel, 24B156 root with the stop-gap job set (F
   then killed at its limit.
 - 41-min soak, Home Screen with two Settings visits: mean 14.6 %, 232 of 248 ten-second samples at or under 20 %, no memory-limit kill,
   big cores at most 59.6 C.
+
+## The audio host clock
+
+### What is wrong
+The audio stack has its own copy of Apple's 24 MHz. It does not ask `mach_timebase_info`:
+- CoreAudio's host-time API: `AudioGetHostClockFrequency()` returns 24000000.0. `AudioConvertHostTimeToNanos` is `ticks * 125 / 3` and
+  `AudioConvertNanosToHostTime` is `ns * 3 / 125` (128-bit multiply and divide, compiled in).
+- The same conversion is compiled inline all over the audio frameworks: AudioToolbox, AVFAudio, AudioSession(Server), CoreMIDI, PHASE,
+  AudioDSPGraph, CoreAudioKit, SpatialAudioServices, libEmbeddedSystemAUs.
+- The doubles 24e6 and 1/24e6 turn ticks into seconds and back: AVAudioTime, ticks per frame, audio timeouts and `AudioTimeStamp.mHostTime`.
+  They are in CoreAudio, AVFAudio, AudioToolbox(Core), CoreHaptics, caulk, PHASE, VoiceProcessor, libAudioDSP(Core), libEmbeddedSystemAUs,
+  AudioDSPGraph, CoreMIDI and GameControllerServer (hold times of the system buttons of game controllers).
+
+On the S9 every such conversion is off by 26/24: seconds computed from host time are 8.3 % too long, and host time computed from seconds is
+7.7 % too short.
+
+Measured on phone 1, 12 Dec 2026 (MF4dsh, 24B156 root; probe `tbp clocks`, own code):
+
+| call | S9 (26 MHz) answer | right answer |
+|---|---|---|
+| `AudioGetHostClockFrequency()` | 24000000.0 | 26000000.0 |
+| `AudioConvertHostTimeToNanos(26000000)` (1 s of ticks) | 1083333333 | 1000000000 |
+| `AudioConvertNanosToHostTime(1000000000)` | 24000000 | 26000000 |
+| `AVAudioTime.seconds(forHostTime: 26000000)` | 1.083333 | 1.000000 |
+| `AVAudioTime.hostTime(forSeconds: 1.0)` | 24000000 | 26000000 |
+| `CMClockConvertHostTimeToSystemUnits`, `CMClockMakeHostTimeFromSystemUnits`, `CMClockGetTime` (CoreMedia) | right | |
+
+CoreMedia, and so AVPlayer's clock, uses the real timebase.
+
+### What it can cause
+These effects are inferred from the code and were not measured on the phone:
+- Playback scheduled at "now + N seconds" through AVAudioTime (e.g. `AVAudioPlayerNode.play(at:)` or `scheduleBuffer(at:)` with a host
+  time from `hostTime(forSeconds:)`) starts 7.7 % of N early.
+- Host times reported back as seconds are 8.3 % long: `AudioTimeStamp` to seconds, latency and IO durations.
+- Audio-side timeouts are 7.7 % short.
+- CoreHaptics converts host ticks to seconds with 1/24e6, so pattern timing is probably affected the same way. It was not tested: the phone
+  is kept quiet.
+
+The pitch and the playback rate are not affected:
+- The sample clock is the device's own 48 kHz.
+- HakiosAudio (`userland/src/audio_plugin.c`) computes its ticks per frame from `mach_timebase_info`, so its timestamps use real ticks.
+- Only the conversions of those timestamps to and from seconds are off.
+
+The scheduled-playback test could not be run from a command-line tool. Run as a launchd job (user mobile, in HakiosAudio's `dry` mode, so
+nothing could be heard), the probe got a session (48 kHz, 0.085 s IO buffer, 8.8 ms output latency), but `AVAudioEngine` start failed
+(-66681 at `kAUStartIO`). audiomxd marks such a client "NOT Now Playing eligible". The probe needs an app.
+
+### The fix
+`tools/ios27/speed/audio-timebase.py CACHEDIR` rewrites only sites that have been read and classified as host-clock conversions. It finds
+them by instruction shape and constant value, not by address:
+- A: the inline `ticks * 125 / 3` becomes `* 500 / 13`.
+- B: the inline `ns * 3 / 125` becomes `* 13 / 500`. The `x + 2x` that multiplies by 3 becomes a `mul`.
+- Both only in the audio images listed above, because elsewhere 125 and 3 mean other things.
+- C: the 24e6 and 1/24e6 constants, each a single double whose every load was read, become 26e6 and 1/26e6. An image where the constant
+  is not found exactly once is left alone, and the script says so.
+- D: CoreAudio's "one second of ticks" window (24000000 built in two moves) becomes 26000000.
+
+In 24B156 that is 155 sites, 298 edits in 12 subcache files.
+
+Some 24000000s and 24e6s are left alone on purpose. They are not host-clock arithmetic: CoreAudio's two kdebug trace arguments, and the
+libAudioDSP / libEmbeddedSystemAUs copies that no code loads. The same goes for libValidationCapsule, AudioPasscode, libRosetta and liboah.
+
+The script refuses, and writes nothing, when the cache is:
+- half patched;
+- patched for another timebase;
+- one where CoreAudio's own converters, one-second window and two constants are not all found in one state.
+
+`--dry-run` says whether a cache is patched. `--numer/--denom` give another device's timebase. The root build runs the script as
+cache-pipeline step 5d, and `check-root.sh` fails a root without it.
+
+For an existing root, run it on a copy of the cache. Then put the touched files in place with both of their names: the root's cache file
+and the cryptex copy are one file under two names (hard links), so a new file has to be linked under both. Reboot: the shared region is
+set up at boot.
+
+### Verified
+Phone 1, 12 Dec 2026, after the swap and one reboot (24B156 root with this patch; probe `tbp clocks`, own code):
+
+| call | before | after |
+|---|---|---|
+| `AudioGetHostClockFrequency()` | 24000000.0 | 26000000.0 |
+| `AudioConvertHostTimeToNanos(26000000)` | 1083333333 | 1000000000 |
+| `AudioConvertNanosToHostTime(1000000000)` | 24000000 | 26000000 |
+| `AVAudioTime.seconds(forHostTime: 26000000)` | 1.083333 | 1.000000 |
+| `AVAudioTime.hostTime(forSeconds: 1.0)` | 24000000 | 26000000 |
+| a real 3 s interval, host-time delta through `AudioConvertHostTimeToNanos` / wall clock | 1.0833 | 0.99998 |
+
+CoreMedia was right before and still is. The phone booted to SpringBoard as before, with no new crash in the audio daemons.
+The scheduled-playback and haptics effects above stay unmeasured (they need an app, and the phone is kept quiet).
+
+## Why not the kernel
+The kernel could, in principle, make the counter look like 24 MHz, so that every library's built-in 125/3 is right. That was weighed and
+not done:
+- **No hardware help.** Exynos M3 and Cortex-A55 are ARMv8.0/8.2 cores. They have neither FEAT_ECV (counter offset, ARMv8.6) nor counter
+  scaling. Nothing can make `CNTVCT_EL0` read in 24 MHz units.
+- **Trapping every read.** User space reads `CNTVCT_EL0` directly: `mach_absolute_time` uses the commpage's user timebase and never enters
+  the kernel. To scale it, the kernel would have to:
+  - clear `CNTKCTL_EL1.EL0VCTEN` so that every read traps;
+  - emulate the read (scale by 12/13 with 128-bit arithmetic, write the register, return);
+  - set the commpage `USER_TIMEBASE` to none.
+
+  Estimated cost (not measured): a trap and return is about 0.3-0.6 µs on these cores, against about 15 ns for a direct read.
+  `mach_absolute_time` is behind every log timestamp, every dispatch and Core Animation timer and every IOKit/HID event. Tens of thousands
+  of reads per second at idle would cost about 1-3 % of the CPU, and more under load.
+- **Wide regression risk.**
+  - Every absolute time that crosses the kernel boundary would have to be scaled both ways and consistently: `mach_wait_until`, kevent and
+    timer deadlines, timer coalescing, thread_call, IOKit and HID event timestamps (our touch, display and audio drivers stamp
+    `mach_absolute_time`), `CNTV_CVAL` programming.
+  - `mach_timebase_info` would have to report 125/3.
+  - A missed path gives wrong times everywhere, not just in audio.
+- **What it would buy.** Only code that hard-codes 24 MHz gains. In 24B156 that is libswift_Concurrency (7 words, "The fix" above) and the
+  audio stack (298 edits). The scan below found nothing else on the runtime paths.
+
+Patching the few hard-coded sites in the cache costs nothing at run time and touches only what was read.
+
+## Not the timebase: frame pacing and the UI
+The missing frames are not a timebase effect. This rules timebase out as their cause.
+
+**Static scan.** The whole 24B156 shared cache was scanned for 125/3 arithmetic, 24e6, 1/24e6, 24000000 and 41.67 ns constants, and every
+candidate in a UI or frame-pacing image was read. No 24 MHz assumption on any UI or frame-pacing path:
+- QuartzCore, RenderBox and SwiftUI: none. SwiftUI's 41666 is a 24 fps frame in µs.
+- UIKit, SpringBoard and SpringBoardFoundation: 0.024, 1/24 and 41.67 are animation and layout parameters.
+- backboardd's touch processing: its 24e6 is only in a log message.
+- libdispatch: has a 125/3 fast path, but it is off on this device (it checks the timebase), so dispatch uses 500/13.
+
+**Probe** (`tbp clocks` / `tbp timers`, phone 1, ~1.4 h uptime). These all agree with the 500/13 timebase, ratio 1.0000 over 3 s:
+- `CACurrentMediaTime`, `CFAbsoluteTimeGetCurrent`, `NSProcessInfo.systemUptime`, `CLOCK_UPTIME_RAW` and `CLOCK_REALTIME`;
+- `dispatch_time(+100 ms)` = 2600020 ticks.
+
+Every timer primitive fires on time (0-5 ms late, within leeway): usleep, nanosleep, select, poll, kevent timers, mach_wait_until,
+semaphore_timedwait, pthread_cond_timedwait_relative_np, dispatch_after, NSThread sleep, CFRunLoop and NSTimer. A 10 ms dispatch timer
+averaged 10.005 ms, and a 20 ms NSTimer 19.994 ms.
+
+**Display link** (`tbp link 300`, run as a launchd job as user mobile; from a console shell CADisplay lists no displays). 300 callbacks
+from the main display (LCD) in 4992.8 ms, i.e. 60.09 Hz:
+- `timestamp` and `targetTimestamp` advance by exactly 16.667 ms every frame;
+- arrival times measured with `mach_absolute_time` at 500/13: mean step 16.666 ms (16.482-16.888);
+- callbacks arrive 0.095 ms after `timestamp` on average.
+
+A 24 MHz assumption in Core Animation's frame clock would show steps of 18.06 or 15.38 ms. It does not. Frame pacing runs on the real
+timebase, so the frames that are missing are missing for another reason (GPU/compositor work).
