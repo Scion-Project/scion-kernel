@@ -137,6 +137,9 @@ core     bsd/dev/hakios.systrace.c
 core     bsd/dev/hakios.exec.c
 soc/exynos bsd/dev/hakios.exynos_hsi2c.c
 soc/exynos bsd/dev/hakios.exynos_spi.c
+soc/exynos bsd/dev/hakios.exynos_gpio.c
+soc/exynos bsd/dev/hakios.exynos_gpio.h
+soc/exynos bsd/dev/hakios.exynos_gpio_rmw.h
 soc/exynos bsd/dev/hakios.exynos_acpm.c
 soc/exynos bsd/dev/hakios.soc_runtime.c
 soc/exynos bsd/dev/hakios.exynos_m3.c
