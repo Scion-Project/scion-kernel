@@ -64,6 +64,8 @@ jobs:
         run: python3 tools/ios27/builds/builds-test.py
       - name: "The timebase patchers (swift-timebase.py, audio-timebase.py) on synthetic caches: stock patched, patched left alone, unknown and half-patched refused, dry run writes nothing"
         run: python3 tools/ios27/speed/timebase-test.py
+      - name: "The launchd job set has one rule (fullroot/launchd_jobset.py): the build step and speed/edit-s1.py take the same jobs out, twice changes nothing, a job a feature step put back stays"
+        run: python3 tools/ios27/fullroot/launchd-jobset-test.py
       - name: sbca's QuartzCore tables per iOS build (tables, headers, checker)
         run: python3 tools/ios27/ca-gpu/sbca_table_test.py
       - name: corecrypto's FIPS seal is recomputed only where it was true, and restored exactly (fips-seal.py, made-up Mach-O files)
