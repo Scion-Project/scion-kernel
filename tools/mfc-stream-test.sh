@@ -3,7 +3,7 @@
 # The Exynos video codec block's stream reader and firmware rules (drivers/media/mfc/hakios.mfc_stream.h and
 # hakios.mfc_fw.h: what the iOS 27 fork's bsd/dev/starlte_mfc.c, mfc=, decides before it touches the hardware) on this
 # machine, with no phone and no firmware file:
-#   1. tools/mfc_stream_test.c built against them under the address and undefined-behaviour sanitizers, and run:
+#   1. tools/mfc_stream_test.c and its parts in tools/mfc-stream/ built against them under the address and undefined-behaviour sanitizers, and run:
 #      recorded parameter sets (tools/mfc-stream/recorded.h), ones written bit by bit, hostile bytes, a session's memory,
 #      the verdict, the firmware file's checks, the version register, the memory window;
 #   2. the firmware file read out of ext4 images made here with mke2fs (made-up contents, laid out like the phone's VENDOR
@@ -68,7 +68,8 @@ fi
 # everything, against the headers of directory $1: status 0 when all of it holds
 run_all() {
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/modem -I tools \
-	    tools/mfc_stream_test.c -o "$tmp/mfc_stream_test" || return 1
+	    tools/mfc_stream_test.c tools/mfc-stream/made.c tools/mfc-stream/memory.c tools/mfc-stream/firmware.c \
+	    -o "$tmp/mfc_stream_test" || return 1
 	"$tmp/mfc_stream_test" $2 || return 1
 	[ "$have_ext4" = 1 ] || return 0
 	"$tmp/mfc_stream_test" "$tmp/img/android.img" "$tmp/fw.bin" || return 1
