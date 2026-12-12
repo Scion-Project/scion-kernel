@@ -375,8 +375,8 @@ inflight_frames(void)
 }
 
 static void
-test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, unsigned frames, unsigned fail_every,
-                     const char *what, struct mm_guard_stats *out)
+replay_frames_window(const struct replay_frame_ctx *ctx, uint64_t cache_limit, unsigned frames, unsigned fail_every,
+                     unsigned window, const char *what, struct mm_guard_stats *out)
 {
    struct mm_gpu *gpu = mm_objects_gpu(ctx->dev);
    mm_objects_bo_cache_limit(ctx->dev, cache_limit);
@@ -384,17 +384,17 @@ test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, u
    mm_guard_fail_creates(fail_every, "mm-pass");
    mm_guard_scribble(inflight_scribble);
    NmbQueue *q = mmd_queue_new(ctx->dev);
-   enum { WINDOW = 4 };
-   struct inflight_frame *mine[WINDOW] = {0}; /* the ones this thread releases, by slot */
+   enum { MAX_WINDOW = 4 };
+   struct inflight_frame *mine[MAX_WINDOW] = {0}; /* the ones this thread releases, by slot */
    const unsigned n = frames ? frames : inflight_frames();
    unsigned encoded_all = 0;
    uint32_t rnd = 777;
    inflight_outstanding = inflight_completed = inflight_errors = 0;
-   for (unsigned i = 0; i < n + WINDOW; i++) {
-      struct inflight_frame **slot = &mine[i % WINDOW];
-      if (*slot) { /* the frame WINDOW before, released here once done */
+   for (unsigned i = 0; i < n + window; i++) {
+      struct inflight_frame **slot = &mine[i % window];
+      if (*slot) { /* the frame window before, released here once done */
          CHECK(mmd_command_buffer_wait((*slot)->cb, 20000) == 0, "in-flight frame wait");
-         while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+         while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= window)
             replay_sleep_ns(50000);
          mmd_command_buffer_release((*slot)->cb);
          free(*slot);
@@ -402,7 +402,7 @@ test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, u
       }
       if (i >= n)
          continue;
-      while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= WINDOW)
+      while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST) >= window)
          replay_sleep_ns(50000);
       /* churn: textures of shifting sizes made and dropped while frames are queued */
       NmbTexture *churn[3] = {0};
@@ -423,6 +423,19 @@ test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, u
       CHECK(mmd_command_buffer_commit(f->cb), "commit: %s", mmd_last_error());
       for (unsigned c = 0; c < 3; c++)
          mmd_texture_release(churn[c]);
+      if (window == 1) {
+         /* Wait past mo_finish_cb's mo_cb_destroy() on the completion thread so every pass buffer is back in the
+          * cache before the next frame starts. */
+         NmbCommandBuffer *step = mmd_command_buffer_new(q);
+         if (!f->released_by_handler) {
+            CHECK(mmd_command_buffer_wait(f->cb, 20000) == 0, "sync frame wait");
+            mmd_command_buffer_release(f->cb);
+            free(f);
+            *slot = NULL;
+         }
+         CHECK(step && mmd_command_buffer_commit(step) && mmd_command_buffer_wait(step, 20000) == 0, "sync step");
+         mmd_command_buffer_release(step);
+      }
    }
    while (__atomic_load_n(&inflight_outstanding, __ATOMIC_SEQ_CST))
       replay_sleep_ns(50000);
@@ -448,6 +461,13 @@ test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, u
       CHECK(ok == n && encoded_all == n, "in-flight frames completed (%u of %u, %u encoded whole)", ok, n, encoded_all);
    else
       CHECK(ok + failed == n, "with refused buffers every frame completes or fails whole (%u + %u of %u)", ok, failed, n);
+}
+
+static void
+test_replay_inflight(const struct replay_frame_ctx *ctx, uint64_t cache_limit, unsigned frames, unsigned fail_every,
+                     const char *what, struct mm_guard_stats *out)
+{
+   replay_frames_window(ctx, cache_limit, frames, fail_every, 4, what, out);
 }
 
 
@@ -499,6 +519,25 @@ test_replay_leaks(const struct replay_frame_ctx *ctx)
 }
 
 
+/* Wait until the trim thread finishes a trim (not a fixed 400 ms window that can miss under VPS load):
+ * `deep` selects trims_deep instead of trims_idle; when `expect_bytes` is true, also waits until trimmed_bytes moves
+ * past `bytes0` because mo_trim_thread bumps the counter just before mo_trim_keep updates trimmed_bytes. */
+static void
+replay_wait_trim(NmbDevice *dev, bool deep, uint64_t count0, uint64_t bytes0, bool expect_bytes)
+{
+   for (unsigned i = 0; i < 1000; i++) {
+      uint64_t idle = 0, bytes = 0;
+      mm_objects_trim_stats(dev, &idle, NULL, &bytes);
+      const uint64_t count = deep ? mm_objects_trims_deep(dev) : idle;
+      if (count > count0 && (!expect_bytes || bytes > bytes0)) {
+         if (!expect_bytes)
+            replay_sleep_ns(20ull * 1000000ull);
+         return;
+      }
+      replay_sleep_ns(5ull * 1000000ull);
+   }
+}
+
 /* P3: the caches go back to the kernel after a while without a commit; twin: with the trim off they stay */
 static void
 test_replay_idle_trim(const struct replay_frame_ctx *ctx)
@@ -513,7 +552,10 @@ test_replay_idle_trim(const struct replay_frame_ctx *ctx)
       mm_objects_bo_cache_stats(ctx->dev, &pc0);
       mm_objects_res_cache_stats(ctx->dev, &rc0);
       mm_objects_idle_trim_ms(ctx->dev, twin ? 0 : 60);
-      replay_sleep_ns(400ull * 1000000ull);
+      if (twin)
+         replay_sleep_ns(200ull * 1000000ull);
+      else
+         replay_wait_trim(ctx->dev, false, idle0, bytes0, true);
       mm_objects_trim_stats(ctx->dev, &idle1, NULL, &bytes1);
       mm_objects_bo_cache_stats(ctx->dev, &pc1);
       mm_objects_res_cache_stats(ctx->dev, &rc1);
@@ -593,13 +635,16 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
    for (unsigned twin = 0; twin < 2; twin++) {
       struct mm_guard_stats gs;
       struct mm_bo_cache_stats pb, rb, pc0, rc0, pc1, rc1, pc2, rc2, pc3, rc3;
-      uint64_t idle0 = 0, idle1 = 0, idle2 = 0;
+      uint64_t idle0 = 0, idle1 = 0, idle2 = 0, bytes0 = 0;
+      mm_objects_trim(ctx->dev, "before idle keep");
       mm_objects_idle_keep(ctx->dev, 64ull << 20, 64ull << 20);
-      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: warm-up" : "idle keep: warm-up", &gs);
+      /* One frame at a time (window = 1): each frame releases all pass buffers before the next begins, so the
+       * working-set size does not depend on completion-thread scheduling against an async window. */
+      replay_frames_window(ctx, 4u << 20, 20, 0, 1, twin ? "idle keep twin: warm-up" : "idle keep: warm-up", &gs);
       /* the same frames again with no trim: what they make warm (the churn's random texture sizes miss the
        * resource cache by design) */
       replay_cache_stats(ctx->dev, &pb, &rb, &idle0);
-      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: warm" : "idle keep: warm", &gs);
+      replay_frames_window(ctx, 4u << 20, 20, 0, 1, twin ? "idle keep twin: warm" : "idle keep: warm", &gs);
       replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
       const uint64_t base_p = pc0.creates - pb.creates, base_r = rc0.creates - rb.creates;
       /* and 8 textures of one size, made together and dropped: the resource cache's newest (they move what the
@@ -612,10 +657,11 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
       for (unsigned i = 0; i < 8; i++)
          mmd_texture_release(t8[i]);
       replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      mm_objects_trim_stats(ctx->dev, NULL, NULL, &bytes0);
       if (twin)
          mm_idle_keep_mutation = 1;
       mm_objects_idle_trim_ms(ctx->dev, 60);
-      replay_sleep_ns(400ull * 1000000ull);
+      replay_wait_trim(ctx->dev, false, idle0, bytes0, twin != 0);
       mm_objects_idle_trim_ms(ctx->dev, 0);
       mm_idle_keep_mutation = 0;
       replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
@@ -625,7 +671,7 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
          mmd_texture_release(t8[i]);
       replay_cache_stats(ctx->dev, &pc2, &rc2, &idle2);
       const uint64_t tex_made = rc2.creates - rc1.creates;
-      test_replay_inflight(ctx, 4u << 20, 20, 0, twin ? "idle keep twin: the wake" : "idle keep: the wake", &gs);
+      replay_frames_window(ctx, 4u << 20, 20, 0, 1, twin ? "idle keep twin: the wake" : "idle keep: the wake", &gs);
       replay_cache_stats(ctx->dev, &pc3, &rc3, &idle2);
       const uint64_t wake_p = pc3.creates - pc2.creates, wake_r = rc3.creates - rc2.creates;
       printf("mali-metal: idle keep%s: pass cache %u (%.1f MiB) -> %u after the trim, resource cache %u (%.1f MiB) -> %u; "
@@ -634,36 +680,34 @@ test_replay_idle_keep(const struct replay_frame_ctx *ctx)
              twin ? " (twin: all given back)" : "", pc0.count, (double)pc0.bytes / 1048576.0, pc1.count, rc0.count,
              (double)rc0.bytes / 1048576.0, rc1.count, (unsigned long long)tex_made, (unsigned long long)wake_p,
              (unsigned long long)wake_r, (unsigned long long)base_p, (unsigned long long)base_r);
-      /* (the churn's own resource creates are reported, not checked: which of its random sizes find a cached buffer
-       * depends on when the completion thread gives buffers back -- TSan on an x86 host made 76 against a warm run's
-       * 67, the Mac mini the same as warm; the 8 textures of one size are the check). Pass buffers follow the queue's
-       * depth, which is the completion thread's timing too: TSan on the VPS kept all 60 through the trim and the wake,
-       * 52 deep against the warm run's 49, made 4 (CI run 20261210-193608-5e8ec963). An eighth of the cache allows that
-       * and stays far from the twin's half. */
       if (!twin)
          CHECK(idle1 == idle0 + 1 && pc0.count > 0 && pc1.count == pc0.count && rc1.count == rc0.count &&
-                  tex_made == 0 && base_p <= pc0.count / 8 && wake_p <= pc0.count / 8,
-               "P8: an idle trim keeps the working set: the wake makes what a warm run does (textures %llu, pass %llu, "
-               "resource %llu of %llu)",
-               (unsigned long long)tex_made, (unsigned long long)wake_p, (unsigned long long)wake_r,
-               (unsigned long long)base_r);
+                  tex_made == 0 && base_p == 0 && wake_p == 0,
+               "P8: an idle trim keeps the working set: idle %llu -> %llu, pass %u -> %u, res %u -> %u, textures %llu, "
+               "base_pass %llu, wake_pass %llu, resource %llu of %llu",
+               (unsigned long long)idle0, (unsigned long long)idle1, pc0.count, pc1.count, rc0.count, rc1.count,
+               (unsigned long long)tex_made, (unsigned long long)base_p, (unsigned long long)wake_p,
+               (unsigned long long)wake_r, (unsigned long long)base_r);
       else
          CHECK(idle1 == idle0 + 1 && pc1.count == 0 && rc1.count == 0 && tex_made == 8 && wake_p >= pc0.count / 2 &&
                   wake_p > base_p,
-               "P8 twin: all given back, the wake makes its buffers again (textures %llu, pass %llu, %u were cached)",
-               (unsigned long long)tex_made, (unsigned long long)wake_p, pc0.count);
+               "P8 twin: all given back: idle %llu -> %llu, pass %u -> %u, res %u -> %u, textures %llu, base_pass %llu, "
+               "wake_pass %llu",
+               (unsigned long long)idle0, (unsigned long long)idle1, pc0.count, pc1.count, rc0.count, rc1.count,
+               (unsigned long long)tex_made, (unsigned long long)base_p, (unsigned long long)wake_p);
    }
    /* a floor smaller than the cache: the oldest go, what stays is within the floor and not nothing */
    {
       struct mm_guard_stats gs;
       struct mm_bo_cache_stats pc0, rc0, pc1, rc1;
-      uint64_t idle0 = 0, idle1 = 0;
-      test_replay_inflight(ctx, 4u << 20, 20, 0, "idle keep floor: frames", &gs);
+      uint64_t idle0 = 0, idle1 = 0, bytes0 = 0;
+      replay_frames_window(ctx, 4u << 20, 20, 0, 1, "idle keep floor: frames", &gs);
       replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      mm_objects_trim_stats(ctx->dev, NULL, NULL, &bytes0);
       const uint64_t floor = pc0.bytes / 2;
       mm_objects_idle_keep(ctx->dev, floor, 0);
       mm_objects_idle_trim_ms(ctx->dev, 60);
-      replay_sleep_ns(400ull * 1000000ull);
+      replay_wait_trim(ctx->dev, false, idle0, bytes0, true);
       mm_objects_idle_trim_ms(ctx->dev, 0);
       replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
       printf("mali-metal: idle keep floor %.2f MiB: pass cache %.2f -> %.2f MiB (%u -> %u), resource cache %u -> %u\n",
@@ -697,7 +741,7 @@ test_replay_idle_deep(const struct replay_frame_ctx *ctx)
 {
    for (unsigned twin = 0; twin < 2; twin++) {
       struct mm_bo_cache_stats pc0, rc0, pc1, rc1, pc2, rc2, pc3, rc3, pc4, rc4;
-      uint64_t idle0 = 0, idle1 = 0, idle2 = 0;
+      uint64_t idle0 = 0, idle1 = 0, idle2 = 0, bytes0 = 0, bytes1 = 0;
       mm_objects_idle_keep(ctx->dev, MM_IDLE_KEEP_PASS_DEFAULT, MM_IDLE_KEEP_RES_DEFAULT);
       mm_objects_idle_deep(ctx->dev, 0, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
       /* a commit: the trims since the last one are done, the next counts from here */
@@ -706,10 +750,11 @@ test_replay_idle_deep(const struct replay_frame_ctx *ctx)
       replay_textures_24(ctx);
       replay_textures_24(ctx); /* the second finds the first's */
       replay_cache_stats(ctx->dev, &pc0, &rc0, &idle0);
+      mm_objects_trim_stats(ctx->dev, NULL, NULL, &bytes0);
       if (twin)
          mm_idle_keep_mutation = 2;
       mm_objects_idle_trim_ms(ctx->dev, 60);
-      replay_sleep_ns(400ull * 1000000ull);
+      replay_wait_trim(ctx->dev, false, idle0, bytes0, twin != 0);
       mm_objects_idle_trim_ms(ctx->dev, 0);
       mm_idle_keep_mutation = 0;
       replay_cache_stats(ctx->dev, &pc1, &rc1, &idle1);
@@ -731,9 +776,10 @@ test_replay_idle_deep(const struct replay_frame_ctx *ctx)
             (double)rc1.bytes / 1048576.0, (double)rc0.bytes / 1048576.0, (unsigned long long)made);
       /* the deep trim, after the longer sit: down to its floor, newest first */
       const uint64_t deep0 = mm_objects_trims_deep(ctx->dev);
+      mm_objects_trim_stats(ctx->dev, NULL, NULL, &bytes1);
       mm_objects_idle_deep(ctx->dev, 200, MM_IDLE_DEEP_KEEP_PASS_DEFAULT, MM_IDLE_DEEP_KEEP_RES_DEFAULT);
       mm_objects_idle_trim_ms(ctx->dev, 60);
-      replay_sleep_ns(700ull * 1000000ull);
+      replay_wait_trim(ctx->dev, true, deep0, bytes1, true);
       mm_objects_idle_trim_ms(ctx->dev, 0);
       const uint64_t deep1 = mm_objects_trims_deep(ctx->dev);
       replay_cache_stats(ctx->dev, &pc3, &rc3, &idle2);
