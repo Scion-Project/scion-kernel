@@ -757,7 +757,8 @@ def fetch():
 
 
 def plan():
-    """What to test now: main's newest head, then open PRs by update time (newest first); after a main run one PR goes first."""
+    """What to test now: main's newest head, then open PRs: merge trains first, then by update time (newest first);
+    after a main run one PR goes first."""
     fetch()
     res = results()
     queue = []
@@ -776,7 +777,8 @@ def plan():
             if s not in res:
                 record(s, {"state": "superseded", "superseded": True, "ref": "main", "summary": f"superseded by {main[:8]}",
                            "time": dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"})
-    prs = sorted(open_prs(), key=lambda p: p["updated_at"], reverse=True)
+    # merge trains (one CI run for a batch of PRs, title "MERGE TRAIN ...") go before single PRs
+    prs = sorted(open_prs(), key=lambda p: (p["title"].startswith("MERGE TRAIN"), p["updated_at"]), reverse=True)
     save("prs.json", [{"number": p["number"], "sha": p["head"]["sha"], "title": p["title"], "updated": p["updated_at"],
                        "branch": p["head"]["ref"], "draft": p.get("draft")} for p in prs])
     for p in prs:
