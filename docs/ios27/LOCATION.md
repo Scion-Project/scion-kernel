@@ -70,7 +70,7 @@ Only after a pass does `SCION_GPSD_OFF=1` become the build's default.
 - Not measured: how soon after launch each exit came (no `sweettracename=gpsd` on that line).
 - The next boot, with the files still there, still had locationd's boot crash twice (below): gpsd is not its trigger.
 
-### The disabled gpsd's first-launch crash, and `SCION_GPSD_JOBOFF=1`
+### The disabled gpsd's first-launch crash, and `SCION_GPSD_JOBOFF`
 
 With `ForceDisableGpsd` set, the first gpsd of each boot dies with SIGSEGV (1 or 2 a boot: phone 1 L2c, WL2, WL3a-e;
 phone 2 C1 on 12 Dec). Then it is started twice more within a minute and goes quiet. The fault is a load through a null `GpsdDaemonManager` in
@@ -89,11 +89,12 @@ What does not work (phone 2, 12 Dec, boot S1): `UseLegacyLibXpc = YES` in gpsd's
 gpsd no longer crashes. But then nothing in gpsd ever receives the waiting message. launchd sees it still queued on the
 service and starts gpsd again every 10 s (17 launches in 4 minutes, each exit 0). That is fail (b) above, so it is not offered.
 
-**`SCION_GPSD_JOBOFF=1`** (off by default; step `20-launchd.sh`, `edit-launchd.py --gpsd-off`) disables
+**`SCION_GPSD_JOBOFF`** (on by default since the long run below passed; step `20-launchd.sh`, `edit-launchd.py --gpsd-off`) disables
 `com.apple.gpsd` in launchd's `/private/var/db/com.apple.xpc.launchd/disabled.plist`, as `launchctl disable` would. The
 job stays in `launchd.plist` untouched. launchd neither starts gpsd nor publishes its service, so a client's lookup of
-`com.apple.gpsd` fails: there is no receiver, and none is faked. Meant to go with `SCION_GPSD_OFF` (the default); a
-build without the flag takes the entry out again.
+`com.apple.gpsd` fails: there is no receiver, and none is faked. It goes with `SCION_GPSD_OFF` (the default):
+`SCION_GPSD_JOBOFF=0` leaves launchd's entry alone, and so does `SCION_GPSD_OFF=0` (gpsd as Apple ships it) unless
+`SCION_GPSD_JOBOFF=1` is said as well. A build with it off takes the entry out again.
 
 Phone 2, 12 Dec (root B1 with main's sbca and main's gpsd preferences, boot line with `wlinner=3 sbwarm=2`):
 - S1, `launchctl bootout` + `launchctl disable system/com.apple.gpsd` at 20:19Z on the running phone: the 10 s launches
@@ -101,7 +102,15 @@ Phone 2, 12 Dec (root B1 with main's sbca and main's gpsd preferences, boot line
 - S2 and S3, booted with the override in place: 0 `exec gpsd` (5 and 4 minutes watched), 0 gpsd crashes, 0 locationd
   crashes, locationd one pid; `launchctl print system/com.apple.gpsd` says the service is not found.
 - C1, the same root without the override: `CRASH gpsd[276] sig 11` 2 s after its first launch, 3 launches.
-Not yet seen: a long run (hours) with the override, and the Settings > Privacy > Location Services page. Run both before it is made the default.
+- S3 left running for 2 h 01 min (20:33Z to 22:34Z): 0 `exec gpsd`, 0 gpsd crashes, no console line naming gpsd;
+  `launchctl print system/com.apple.gpsd` says the service is not found at +1 h 28 and at +2 h 01. locationd kept one pid
+  (68) for the whole run, 46 MB at the end, 0 crashes; no crash of any process; no lookup or retry storm on the console.
+- Settings > Privacy & Security > Location Services opens (the switch, Location Alerts, Share My Location), no crash.
+- Six more boots with the override (3 to 12 minutes each): 0 gpsd launches and 0 gpsd crashes on every one. On one of
+  them locationd aborted once, 78 s after its start: the abort described under "locationd: the crash at boot", seen
+  before this switch existed, and not a gpsd lookup.
+
+On that result it is the default (12 Dec). Not checked: turning Location Services on in Settings (left as found).
 
 ## locationd: the crash at boot
 
