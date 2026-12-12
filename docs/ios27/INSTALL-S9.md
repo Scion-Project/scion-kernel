@@ -129,11 +129,15 @@ needs none of it; boot with `tools/ios27/cmdline/starlte-rc-gl.txt`); `STEPS=34`
 Homebrew with `bison`, `flex`, `meson`, `ninja`, `cmake` and LLVM 23, Rust through `rustup` (the script installs it under the
 build directory), about 10 GB and some hours.
 
-How far it was run (28 November 2026, the Mac mini, 24B156): steps 3 and 4 end to end; `b.dylib` came out byte for byte the
-test phones' own, `m.dylib` with the same symbols as theirs, and the 24 wallpaper layers byte for byte theirs. Steps 1 and 2
-are the scripts the test phones' libraries were made with, run by hand in this order over several days; the script has not
-yet run them end to end from a fresh clone. Without `overlay/` altogether the root builds and the kernel boots it, but
-nothing is drawn after the boot console.
+How far it was run (28 November 2026, the Mac mini, 24B156): steps 3 and 4 end to end; `b.dylib` came out byte for byte the test
+phones' own, `m.dylib` with the same symbols as theirs, and the 24 wallpaper layers byte for byte theirs. Steps 1 and 2 are the
+scripts the test phones' libraries were made with, run by hand in this order over several days; the script has not yet run them
+end to end from a fresh clone. On 12 December 2026 all four steps ran from a fresh clone of main (d909d6a2, the Mac mini: M1,
+macOS 27.0.1, Xcode 16.4 as `DEVELOPER_DIR`, Homebrew LLVM 23) once two scripts were fixed for a fresh clone (`mk-mesa-ios.sh`:
+`starbite-drm/` now has a `test/` directory; `metal/build-host.sh`: the macOS host tools are built with the Mac's own compiler,
+because Xcode 16.4's linker cannot read macOS 27's SDK). It took about 20 minutes of build time, not hours, and gave 36 files:
+twelve for the libraries and the Metal bundle, and the 24 wallpaper layers. Without `overlay/` altogether the root builds and
+the kernel boots it, but nothing is drawn after the boot console.
 
 ## 5. The root image (about an hour; the cache rewrite is a clean run, the rest is not)
 
