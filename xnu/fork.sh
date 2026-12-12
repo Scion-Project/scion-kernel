@@ -34,3 +34,33 @@ fork_checkout() {
 	fi
 	echo "fork: $1: $url ${branch:-?} at ${FORK_COMMIT:0:12}"
 }
+
+# fork_add_drivers CALLER: copy drivers/map and external-files into the checked-out tree ($PWD) and exclude generated config files; sets NDRIVERS.
+# Every step ends in `|| return 1`: errexit inside a function exits the shell without the caller's ERR trap (no `set -E`
+# in the callers), and that trap is what removes the incomplete tree. A failure here returns 1, so the trap runs once.
+fork_add_drivers() {
+	local caller=${1:-fork.sh} sub tree src files
+	NDRIVERS=0
+	while read -r sub tree _; do
+		case "$sub" in ''|'#'*) continue ;; esac
+		[ -f "$HERE/../drivers/$sub/$(basename "$tree")" ] || {
+			echo "$caller: drivers/$sub/$(basename "$tree") is in drivers/map but missing" >&2
+			return 1
+		}
+		mkdir -p "$(dirname "$tree")" || return 1
+		cp -p "$HERE/../drivers/$sub/$(basename "$tree")" "$tree" || return 1
+		NDRIVERS=$((NDRIVERS + 1))
+	done < "$HERE/../drivers/map"
+	# the drivers of the SoC and device repositories checked out (socs/*/drivers/, devices/*/drivers/)
+	files=$(python3 "$HERE/../tools/hakios-config.py" external-files) || { echo "$caller: hakios-config.py external-files failed" >&2; return 1; }
+	while IFS="$(printf '\t')" read -r src tree; do
+		[ -n "$src" ] || continue
+		mkdir -p "$(dirname "$tree")" || return 1
+		cp -p "$src" "$tree" || return 1
+	done <<EOF2
+$files
+EOF2
+	# which of them are built is the configuration's (drivers/*/conf, CONFIG_HAKIOS_*): put into the tree as XNU reads it.
+	# What that writes is made again for every build, so it is kept out of git status.
+	printf '%s\n' config/MASTER.hakios bsd/dev/hakios.drivers.h >> .git/info/exclude || return 1
+}
