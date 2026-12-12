@@ -60,6 +60,7 @@ drivers/audio/codec/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
 drivers/audio/codec/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
 drivers/audio/codec/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
+drivers/audio/hakios.mic_select.h bsd/dev/hakios.mic_select.h
 drivers/audio/hakios.audio.c bsd/dev/hakios.audio.c
 drivers/audio/hakios.guard.c bsd/dev/hakios.guard.c
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c bsd/dev/hakios.bcm4361_bt.c

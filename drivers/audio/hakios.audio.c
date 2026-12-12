@@ -46,10 +46,12 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/hakios.audio.h>
+#include <sys/ioccom.h>
 #include <sys/systm.h>
 #include <sys/uio.h>
 #include <vm/vm_kern.h>
 #include "hakios.dev_strict.h"
+#include "hakios.mic_select.h"
 
 extern uint64_t kvtophys(vm_offset_t va);       /* pmap_paddr_t */
 
@@ -302,12 +304,17 @@ hakios_audio_set_route(bool jack, bool headphones)
 	    headphones ? "headphones" : "speakers");
 }
 
+static int mic_select_ioctl(u_long command, caddr_t data);      /* (below, with /dev/hakios-mic) */
+
 static int
 audio_ioctl(__unused dev_t dev, u_long command, caddr_t data, __unused int flags, __unused struct proc *p)
 {
 	const struct hakios_audio_volume *volume = (const struct hakios_audio_volume *)data;
 	uint32_t below;
 
+	if (command == HAKIOS_MIC_GET_HAVE || command == HAKIOS_MIC_SET_SELECT) {
+		return mic_select_ioctl(command, data);
+	}
 	if (command == HAKIOS_AUDIO_GET_ROUTE) {
 		int error = ENOTTY;     /* no jack known here (every machine but the S9 with cs47l93_hp=1): the plug-in shows none */
 
@@ -384,7 +391,7 @@ static const struct cdevsw audio_cdevsw = {
 
 /*
  * What the microphone hears goes into a ring, and the device gives it to Darwin's audio server: 16-bit samples, one
- * channel, 48 kHz. A read never waits: it gives what has come, keeping the reader about 40 ms behind the microphone,
+ * channel (two, interleaved, when the driver has said so: hakios.mic_select.h), 48 kHz. A read never waits: it gives what has come, keeping the reader about 40 ms behind the microphone,
  * and nothing until that much is there; the audio server makes up the rest with silence. (Moved here from hakios.mic.c,
  * which had it for the POCO's microphone alone, when the Galaxy S9's came: the same numbers.)
  */
@@ -398,6 +405,10 @@ static uint64_t in_read;                        /* frames taken from it (one rea
 static bool in_primed;                          /* the reader is IN_KEEP behind; false after it ran dry */
 static uint64_t in_skipped, in_dry;             /* frames skipped, reads that found too little, since begin */
 static volatile uint32_t in_open;               /* the device is open */
+/* which microphones there are and which a capture takes (hakios.mic_select.h): one, on one channel, until a driver says more */
+static struct hakios_mic_have in_have = { .mics = HAKIOS_MIC_BIT(HAKIOS_MIC_MAIN), .channels = 1, .select = HAKIOS_MIC_MAIN };
+
+/* `count' samples: with two channels a frame is two of them, the first channel's first */
 
 void
 hakios_audio_input_put(const int16_t *samples, uint32_t count)
@@ -434,24 +445,73 @@ hakios_audio_input_counts(uint64_t *skipped, uint64_t *dry)
 	*dry = in_dry;
 }
 
+void
+hakios_audio_input_have(uint32_t mics, uint32_t channels)
+{
+	struct hakios_mic_have have = { .mics = mics, .channels = channels == 2 ? 2 : 1 };
+
+	if (!hakios_mic_has(&have, HAKIOS_MIC_MAIN) || (have.mics >> HAKIOS_MIC_COUNT) != 0) {
+		return;         /* (the main microphone is always there; nothing unknown) */
+	}
+	have.select = hakios_mic_select_ok(in_have.select, &have) ? in_have.select : hakios_mic_select_default();
+	have.generation = in_have.generation + (have.mics != in_have.mics);
+	in_have = have;
+}
+
+uint32_t
+hakios_audio_input_select(void)
+{
+	return in_have.select;
+}
+
+/* the two ioctls of hakios.mic_select.h, on either node (the speakers' is open when no capture runs) */
+static int
+mic_select_ioctl(u_long command, caddr_t data)
+{
+	if (command == HAKIOS_MIC_GET_HAVE) {
+		*(struct hakios_mic_have *)(void *)data = in_have;
+		return 0;
+	}
+	if (command == HAKIOS_MIC_SET_SELECT) {
+		uint32_t select = *(const uint32_t *)(const void *)data;
+
+		if (!hakios_mic_select_ok(select, &in_have)) {
+			return EINVAL;
+		}
+		in_have.select = select;
+		return 0;
+	}
+	return ENOTTY;
+}
+
+static int
+input_ioctl(__unused dev_t dev, u_long command, caddr_t data, __unused int flags, __unused struct proc *p)
+{
+	return mic_select_ioctl(command, data);
+}
+
 static int
 input_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
 	uint64_t written = __atomic_load_n(&in_written, __ATOMIC_ACQUIRE), avail, want;
+	const uint64_t channels = hakios_mic_select_channels(in_have.select), keep = IN_KEEP * channels, most = IN_MOST * channels;
 	int error = 0;
 
-	if (in_ring == NULL || uio_resid(uio) < 2) {
+	if (in_ring == NULL || (uint64_t)uio_resid(uio) < 2 * channels) {
 		return 0;
 	}
+	/* (in samples; whole frames only: the ring's writer puts whole frames, and a skip is by whole frames) */
 	want = (uint64_t)uio_resid(uio) / 2;
+	want -= want % channels;
 	avail = written - in_read;
-	if (avail > IN_MOST) {
-		in_skipped += avail - IN_KEEP;
-		in_read = written - IN_KEEP;
-		avail = IN_KEEP;
+	avail -= avail % channels;
+	if (avail > most) {
+		in_skipped += (avail - keep) / channels;
+		in_read += avail - keep;
+		avail = keep;
 	}
 	if (!in_primed) {
-		if (avail < IN_KEEP) {
+		if (avail < keep) {
 			return 0;
 		}
 		in_primed = true;
@@ -504,7 +564,7 @@ input_open_strict(dev_t dev, int flags, int type, struct proc *p)
 
 static const struct cdevsw input_cdevsw = {
 	.d_open = input_open_strict, .d_close = input_close, .d_read = input_read, .d_write = eno_rdwrt,
-	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_ioctl = input_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
