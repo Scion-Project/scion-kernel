@@ -614,6 +614,87 @@ fixture_finish(struct fixture *x)
    mm_fake_gpu_destroy(x->f);
 }
 
+/* What the GPU's tiler does to a pass's heap descriptor, done by hand (the fake GPU runs no jobs): the bottom moved up
+ * by USED bytes. The raw word the driver reads is checked against genxml's field. */
+static bool
+heap_mark_pass(struct fixture *x, uint64_t used, bool gpu_done)
+{
+   struct mm_pass_desc pd = {.colors = {{.image = x->rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE, .clear = {0, 0, 0, 1}}}};
+   struct mm_pass *pass = mm_pass_begin(x->dev, &pd);
+   if (!pass)
+      return false;
+   uint64_t vtc = 0, frag = 0;
+   bool ok = mm_pass_end(pass, &vtc, &frag);
+   pan_unpack((const struct mali_tiler_heap_packed *)pass->tiler_heap_desc.cpu, TILER_HEAP, h);
+   uint64_t raw = 0;
+   memcpy(&raw, (const char *)pass->tiler_heap_desc.cpu + 16, 8);
+   ok = ok && h.bottom == x->dev->tiler_heap.gpu && raw == h.bottom && h.base == h.bottom &&
+        h.top == h.base + x->dev->tiler_heap.size;
+   const uint64_t bottom = x->dev->tiler_heap.gpu + used;
+   memcpy((char *)pass->tiler_heap_desc.cpu + 16, &bottom, 8);
+   mm_pass_destroy_done(pass, gpu_done);
+   return ok;
+}
+
+/* The property of the twin: after passes that used 200, 96 and 40 KiB the high-water mark is 200 KiB */
+static bool
+heap_mark_keeps_most(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return false;
+   bool ok = heap_mark_pass(&x, 200u << 10, true) && heap_mark_pass(&x, 96u << 10, true) &&
+             heap_mark_pass(&x, 40u << 10, true);
+   struct mm_heap_stats hs;
+   mm_device_heap_stats(x.dev, &hs);
+   ok = ok && hs.high_water == (200u << 10) && hs.last_used == (40u << 10) && hs.measured == 3;
+   fixture_finish(&x);
+   return ok;
+}
+
+static void
+test_heap_mark(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_heap_stats hs;
+   char line[256] = "";
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.measured == 0 && hs.high_water == 0 && !mm_device_heap_line(x.dev, line, sizeof(line)),
+         "no pass read yet: no high-water mark, no line");
+   CHECK(heap_mark_pass(&x, 0, true), "a pass whose bottom did not move: %s", mm_last_error());
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.measured == 0, "is not counted (a clear runs no tiler)");
+   CHECK(heap_mark_pass(&x, 80u << 10, false), "a pass that did not complete: %s", mm_last_error());
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.measured == 0, "is not believed (%llu)", (unsigned long long)hs.measured);
+   CHECK(heap_mark_pass(&x, 80u << 10, true) && heap_mark_pass(&x, 202u << 10, true) && heap_mark_pass(&x, 33u << 10, true),
+         "three completed passes: %s", mm_last_error());
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.high_water == (202u << 10) && hs.last_used == (33u << 10) && hs.measured == 3,
+         "the high-water mark is the most of them (%llu bytes, last %llu, %llu read)",
+         (unsigned long long)hs.high_water, (unsigned long long)hs.last_used, (unsigned long long)hs.measured);
+   CHECK(mm_device_heap_line(x.dev, line, sizeof(line)) &&
+            !strcmp(line, "mali-metal: tiler heap: high-water 202 KiB of 16 MiB (the last pass 33 KiB; 3 passes read; "
+                          "made 1 times, given back 0)"),
+         "the line: \"%s\"", line);
+   /* a bottom outside the heap is not believed */
+   CHECK(heap_mark_pass(&x, (uint64_t)x.dev->tiler_heap.size + 4096, true), "a pass with a bottom past the heap's top");
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.high_water == (202u << 10) && hs.measured == 3, "is not counted");
+   CHECK(heap_mark_pass(&x, x.dev->tiler_heap.size, true), "a pass that filled the heap");
+   mm_device_heap_stats(x.dev, &hs);
+   CHECK(hs.high_water == x.dev->tiler_heap.size && hs.measured == 4, "is: the mark is the whole heap");
+   fixture_finish(&x);
+
+   CHECK(heap_mark_keeps_most(), "200, 96, 40 KiB: the mark is 200 KiB");
+   mm_heap_mark_mutation = 1;
+   CHECK(!heap_mark_keeps_most(), "twin: with the last pass's use kept, the mark is not the most");
+   mm_heap_mark_mutation = 0;
+   CHECK(heap_mark_keeps_most(), "and without the twin it is again");
+}
+
 static void
 test_clear(void)
 {
@@ -1902,4 +1983,5 @@ mm_test_encoder(void)
    test_scratch();
    test_vertex_textures();
    test_many_pass_ranges();
+   test_heap_mark();
 }
