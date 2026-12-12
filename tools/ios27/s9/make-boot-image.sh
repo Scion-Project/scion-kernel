@@ -180,6 +180,9 @@ fi
 # root's record has the capture device (step 94-camera): tools/ios27/camera/adt-isp-node.py, docs/ios27/CAMERA.md
 "$PY" "$T27/camera/adt-isp-node.py" "$W/ram.adt" "$W/starlte.adt" --when "$CAMERA_NODE" --line "$LINE" --kernel "$KERNEL" \
 	$([ "$RECORD" = none ] || printf -- '--record %s' "$RECORD")
+# the haptics' /product/haptics (MobileGestalt DeviceSupportsClosedLoopHaptics), copied from the donor, only when this line
+# asks the kernel for /dev/hakios-haptic (haptics=1, or 2 a dry run): tools/ios27/haptics/adt-haptics-node.py, docs/ios27/HAPTICS.md
+"$PY" "$T27/haptics/adt-haptics-node.py" "$W/starlte.adt" "$W/starlte.adt" --donor "$DONOR" --line "$LINE" --kernel "$KERNEL"
 "$PY" "$T27/herolte/mkpayload.py" "$W/kernel.x" "$W/starlte.adt" "$W/payload.bin" --cmdline "$LINE" | grep -E "^(size|fixups|entry)" || true
 "$PY" - "$W/payload.bin" "$LINE" <<'PY'
 import sys

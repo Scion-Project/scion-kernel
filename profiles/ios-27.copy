@@ -58,5 +58,7 @@ drivers/bluetooth/bcm4361/hakios.bcm_hci.h bsd/dev/hakios.bcm_hci.h
 drivers/bluetooth/bcm4361/hakios.bt_vsc.h bsd/dev/hakios.bt_vsc.h
 drivers/bluetooth/bcm4361/hakios.bt_node.cpp iokit/Kernel/hakios.bt_node.cpp
 drivers/core/hakios.dev_strict.h bsd/dev/hakios.dev_strict.h
+# the Galaxy S9's vibration motor (the fork's bsd/dev/starlte_haptic.c, haptics=1): its allow-list of MAX77705 bits and limits
+drivers/haptic/max77705/hakios.max77705_haptic.h bsd/dev/hakios.max77705_haptic.h
 drivers/media/m2m/hakios.m2m_core.h iokit/Kernel/hakios.m2m_core.h
 drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp

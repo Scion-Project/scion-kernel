@@ -178,6 +178,10 @@ jobs:
         run: sh tools/thermal-gov-test.sh
       - name: The Galaxy S9's charging rules, its charger guard and the fast-charge path's conditions (hakios.max77705_charge.h) (sanitizers)
         run: sh tools/max77705-charge-test.sh
+      - name: The Galaxy S9's vibration motor (hakios.max77705_haptic.h) changes no MAX77705 bit off its allow-list (no charger, fuel-gauge or USB-C switch register, refused before the bus is touched), keeps its strength, duty and run-time limits (sanitizers)
+        run: sh tools/max77705-haptic-test.sh
+      - name: The S9's /product/haptics (adt-haptics-node.py) is the donor's as it is, and only with haptics= on the line
+        run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
         run: sh tools/usb-acm-test.sh
       - name: The UFS driver's commands and the whitelist every one passes before it reaches the flash (hakios.ufshc_upiu.h) hold against mutated commands (sanitizers)
