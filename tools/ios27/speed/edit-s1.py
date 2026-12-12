@@ -9,7 +9,10 @@ holds goes back into launchd.plist (appended in the order launchd-disabled.plist
 jobs the set names are moved out of launchd.plist. Two cases are left exactly as they are:
   - a job key present in BOTH plists (the launchd.plist copy was put there by a later feature step),
   - a job run through /usr/libexec/hakios-inject (92-audio-bt's bluetoothd: the hardware list names Apple's, not this one).
-Both plists are rewritten in place (same inode, owner, mode, binary format). It also takes backboardd out of
+Both plists are rewritten in place (same inode, owner, mode, binary format). It also writes the launchctl overrides of
+lists/launchd-override-disabled.list into VOL/private/var/db/com.apple.xpc.launchd/disabled.plist, as the full-root step does (an image
+made before 18 Nov 2026 kept rapportd disabled there, and homed's CompanionLink retries then doubled every ~2 min until it hit its
+memory limit: FULLROOT.md, "Stop-gaps (tracked)"). It also takes backboardd out of
 VOL/private/var/local/mtl2-clients (the Metal clients of tools/ios27/metal/install-metal27.py) when that file is there.
 Until 11 Dec 2026 this script only moved jobs out, so an image trimmed with an older, longer list stayed trimmed (PR 579's risk note).
 """
@@ -69,6 +72,15 @@ print(f'edit-s1: {len(moved_out)} jobs moved out, {len(restore)} put back; now {
 if moved_out: print('  moved out:', ' '.join(sorted(label(k, dis[k]) for k in moved_out)))
 if restore: print('  put back:', ' '.join(sorted(label(k, jobs[k]) for k in restore)))
 if missing: print('  named but not on this root:', ' '.join(missing))
+ovp = os.path.join(vol, 'private/var/db/com.apple.xpc.launchd/disabled.plist')
+oraw = open(ovp, 'rb').read() if os.path.exists(ovp) else None
+ov = plistlib.loads(oraw) if oraw else {}
+want = {}
+for l in rd(os.path.join(LISTS, 'launchd-override-disabled.list')):
+    lab, val = l.split(); want[lab] = (val == 'true')
+changed = sorted(k for k, v in want.items() if ov.get(k) != v)
+ov.update(want)
+print('launchctl overrides:', ', '.join('%s=%s' % (k, str(want[k]).lower()) for k in changed) if changed else 'unchanged')
 if DRY:
     sys.exit(0)
 for p, obj, fmt, old in ((lp, d, fmt_l, lraw), (dp, dis, fmt_d, draw)):
@@ -84,6 +96,18 @@ for p, obj, fmt, old in ((lp, d, fmt_l, lraw), (dp, dis, fmt_d, draw)):
         continue
     with open(p, 'r+b') as f:      # in place: same inode, owner, mode, flags
         f.seek(0); f.write(b); f.truncate()
+if changed:
+    b = plistlib.dumps(ov, fmt=plistlib.FMT_BINARY)
+    if oraw is None:
+        os.makedirs(os.path.dirname(ovp), exist_ok=True)
+        with open(ovp, 'wb') as f:
+            f.write(b)
+        os.chmod(ovp, 0o644)
+        try: os.chown(ovp, 0, 0)
+        except PermissionError: pass
+    else:
+        with open(ovp, 'r+b') as f:
+            f.seek(0); f.write(b); f.truncate()
 mc = os.path.join(vol, 'private/var/local/mtl2-clients')
 if not os.path.exists(mc):
     sys.exit(0)
