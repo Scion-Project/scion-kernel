@@ -65,6 +65,7 @@ The recording goes on, 0.2 s is lost. Not changed here.
 | `cs47l93_mic_vol=V` | IN3L's digital volume, 0x80 is 0 dB, 0.5 dB a step, 0x9A at most | 0x90 |
 | `abox_mic=3` | bit 1: the top microphone is there for iOS to pick (a second data source, `smic`, "Top"); one channel, the microphone picked | off |
 | `abox_mic=11` | bits 1 and 3: the codec's input has two channels, the bottom microphone and the top one | off |
+| `cs47l93_hp=3` | bit 1 (with the headphones' bit 0): a plug is told apart, headphones or a headset; a headset's microphone is a third data source (`emic`, "Headset Microphone") while it is in, and the codec's input has the jack's property | off |
 
 The bits add: `abox_mic=7` is the top microphone to pick with power only in a session.
 
@@ -85,6 +86,43 @@ there is more, so each half alone behaves as before.
 
 Not known until a phone shows it: whether iOS 27's virtual audio device offers the second source to apps, and
 what it does with a two-channel codec input (it may want a channel layout the plug-in does not give yet).
+
+## The headset's microphone
+
+A plug with four contacts carries a microphone. The codec tells the two kinds of plug apart by measuring the
+resistance between the plug's microphone contact and ground (`drivers/audio/codec/hakios.cs47l93_micd.h`; the
+facts are the S9's device tree and Cirrus's driver for the chip's family, read for facts): MICBIAS2 (2.8 V)
+through its switch A onto MICDET1, MICDET2 as ground, the chip's ADC mode, at most one second. The chip's
+value is an index into its table of resistances: 64 or more is a microphone (1.26 kOhm to 30 kOhm, and the open
+circuit the phone's own software also takes for one); less is headphones, which short the contact to ground.
+The measurement is made once for each plug, when it goes in, before the headphone output is switched on.
+MICBIAS2 is on for the measurement only (some tens of milliseconds, a second at most) and is switched off
+whatever was found.
+
+The chip holds the microphone contact to ground while nothing is measured (the clamp's override). The
+measurement takes that off; with a headset in it stays off, or its microphone would be shorted; with
+headphones, and when a plug is pulled, it goes back to what it was.
+
+With a headset in:
+
+- the kernel's list of microphones gains the headset's (`hakios_audio_input_headset()`), and the plug-in, which
+  asks twice a second with the jack, tells the HAL that the codec input's jack is connected (the input scope's
+  `kAudioDevicePropertyJackIsConnected`, which exists only with this switch) and that the data sources have changed;
+- the plug-in takes the headset's microphone as the source, as a phone does when a headset goes in; iOS may
+  pick another, and that pick stays;
+- a capture from it switches MICBIAS2 and IN1L on for as long as it runs: analogue, differential, on IN1L's B
+  pins, high-pass filter on, the input amplifier at 12 dB (Android's paths use 20 and 31; the steps here never
+  carry more than 20 whatever they are given), digital volume 0 dB. Off again when the capture ends.
+
+When the plug is pulled, a capture that was taking the headset's microphone goes on with the bottom one (the
+kernel changes the selection itself; ABOX's loop sees it at its next turn), and the source goes back to "Bottom".
+
+Not done: the headset's buttons (the same detector, read while a headset is in), and the headphones'
+impedance. Not known until a phone shows it: whether the jack's presence, which this driver reads from the
+clamp's status, is disturbed while the override is off (Cirrus's driver does the same and reads the same
+status, so it should not be); what the override's value is on this phone before the first measurement (it is
+read, logged and restored, never assumed); and what iOS's virtual audio device makes of an input jack on the
+codec (a wired-microphone port is expected).
 
 ## Phone tests
 
@@ -120,3 +158,28 @@ the phone. Do not use the console's `abox rec`: it sends the recording over USB.
    codec input. Safety stop: if iOS records nothing or garbage, boot with `abox_mic=3` or without the bits.
 8. **OWNER-PRESENT: a spoken word.** Record a sentence at arm's length, play it back. Expect `sound`, RMS in the
    hundreds to thousands, no `clips`.
+9. **A plug told apart (`cs47l93_hp=3`; someone has to put the plug in: OWNER-PRESENT, silent).** Needs the
+   headphones' own test (`cs47l93_hp=1`, AUDIO.md) passed first. Boot with nothing in the jack. Expect
+   `hakios-audio: a headset's microphone: not there` and the plug-in's
+   `the kernel has more microphones for iOS (...); a headset's is shown when one is plugged in`. Plug in
+   **headphones without a microphone**: expect five `the plug:` steps, then
+   `cs47l93: the plug: MIC_DETECT_1_CONTROL_3 0003 after NN ms, the ADC's value N (....): headphones, no microphone`
+   with N well under 64, and no `a headset's microphone: there`. `codec r 0x219` must read bit 0 clear and
+   `codec r 0x2c6` what the first step logged as its value before. Pull, then plug in a **headset**: expect
+   `the ADC's value` 64 or more, `a headset, with a microphone`, `hakios-audio: a headset's microphone: there`,
+   the plug-in's `a headset's microphone: plugged in; iOS's microphone now: Headset Microphone`; `codec r 0x219`
+   still reads bit 0 clear (nothing records). Pull: `a headset's microphone: not there`, `gone; iOS's microphone now: Bottom`.
+   Safety stop: if the measurement does not finish (`did NOT finish: taken for headphones`), or the jack's
+   state starts to flap after a measurement, pull the plug and boot with `cs47l93_hp=1`; report the `the plug:`
+   lines.
+10. **The headset's microphone records (silent, statistics only).** With the headset in, start a capture as in
+   test 1. Expect `hakios: audio: the microphone iOS takes: Headset Microphone (taken)`,
+   `cs47l93: the microphones: something records: on 0x2 -> 0xa, the slots 3 and 3`, and a level line with
+   `the microphones of it: Headset Microphone`. Report its numbers (an analogue microphone's floor is not the
+   digital one's 2: `floor` or `faint` are both possible; `zeroes` means no bias or the wrong pins, `clips`
+   means too much gain: stop). `codec r 0x219` reads bit 0 set during the capture and clear after it
+   (`nothing records: on 0xa -> 0x2`). Pull the plug during a capture: the level line goes on, now
+   `the microphones of it: Bottom`.
+11. **OWNER-PRESENT: a spoken word through the headset.** As test 8, with the headset's microphone. Expect
+   `sound`, no `clips`. If it is faint, say so in the report: the amplifier's 12 dB is the cautious value and
+   is raised (to 20 at most) in a later change, not on the phone.

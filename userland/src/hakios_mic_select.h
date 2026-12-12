@@ -153,6 +153,46 @@ hakios_mic_sources(const struct hakios_mic_have *have, uint32_t *sources, unsign
 	return n;
 }
 
+/* the codec's input has the jack's property (iOS makes a wired microphone's port of it): where a headset's plug is told apart */
+static inline bool
+hakios_mic_input_jack(const struct hakios_mic_have *have)
+{
+	return (have->comes & HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)) != 0;
+}
+
+/*
+ * iOS's pick once what there is has changed from `before' (a mask of microphones) to `have': a headset's microphone
+ * that has just come is taken, as on any phone; otherwise the pick stays if its microphone is still there, and is the
+ * bottom one's if not.
+ */
+static inline uint32_t
+hakios_mic_source_after(uint32_t source, uint32_t before, const struct hakios_mic_have *have)
+{
+	if (hakios_mic_has(have, HAKIOS_MIC_HEADSET) && !(before & HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET))) {
+		return HAKIOS_MIC_SOURCE_HEADSET;
+	}
+	return hakios_mic_has(have, hakios_mic_of_source(source)) ? source : HAKIOS_MIC_SOURCE_MAIN;
+}
+
+/* what there is after a headset came (or went), as the kernel keeps it; false when nothing changed */
+static inline bool
+hakios_mic_have_headset(struct hakios_mic_have *have, bool present)
+{
+	uint32_t mics = present ? have->mics | HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET) : have->mics & ~HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET);
+	bool watched = hakios_mic_input_jack(have);
+
+	have->comes |= HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET);
+	if (mics == have->mics) {
+		return !watched;
+	}
+	have->mics = mics;
+	have->generation++;
+	if (!hakios_mic_select_ok(have->select, have)) {
+		have->select = hakios_mic_select_default();
+	}
+	return true;
+}
+
 /* the ioctls, on /dev/hakios-mic and on /dev/hakios-audio alike (whoever includes this has _IOR and _IOW: <sys/ioccom.h>) */
 #define HAKIOS_MIC_GET_HAVE     _IOR('r', 3, struct hakios_mic_have)
 #define HAKIOS_MIC_SET_SELECT   _IOW('r', 4, uint32_t)
@@ -162,6 +202,8 @@ hakios_mic_sources(const struct hakios_mic_have *have, uint32_t *sources, unsign
 void hakios_audio_input_have(uint32_t mics, uint32_t channels);
 /* ... and the selection in force (it changes under a running capture: look at every turn) */
 uint32_t hakios_audio_input_select(void);
+/* ... and for the driver of a jack that tells a headset from headphones: one is in, or none (the first call says there is such a driver) */
+void hakios_audio_input_headset(bool present);
 #endif
 
 #endif /* HAKIOS_MIC_SELECT_H */
