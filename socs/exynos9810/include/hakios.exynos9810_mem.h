@@ -40,6 +40,14 @@
  * at build time. Until 3 November the display's pool ran from 0xD7000000 to secure_camera (14 slots), across the
  * camera's, UFS's and Wi-Fi's ranges. The loader (xnuloader/loader.c: payload_home, keep_out) and Wi-Fi (wifi_dma_at=,
  * given as a number) and ABOX (abox_rmem, in its own driver) say the same numbers themselves.
+ *
+ * Two tables, one set of names. This one is the UEFI loader's (xnuloader/, the ios-16.5 fork). The iOS 27 path (S-Boot,
+ * the Starbite shim, then XNU) lays the bank out differently and keeps its own table under this same name in the XNU
+ * fork, bsd/sys/hakios.exynos9810_mem.h: the display's carve-out 0xD8000000-0xDFFFFFFF (EXYNOS9810_MEM_DISPLAY_*, which
+ * only that table has), the scan-out buffers from 0xD8000000, fb_zc's pool, and the camera's 32 MB at 0xDE000000.
+ * profiles/ios-27.copy does not copy this file. So a driver shared by the two paths (hakios.exynos_camera.c) uses only
+ * the names, never a number from either table; a name only one table has (MFC, UFS, WIFI_DMA, IRIS here; DISPLAY there)
+ * is for a driver built on that path only.
  */
 #ifndef _SYS_HAKIOS_EXYNOS9810_MEM_H_
 #define _SYS_HAKIOS_EXYNOS9810_MEM_H_
