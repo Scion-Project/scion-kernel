@@ -1,0 +1,8 @@
+# Services a job cannot work without, found on a phone. Read by job-needs.py (check-root.sh runs it): a root where the job on the left
+# is on must also have the job in the middle on, loadable on the S9, and vending the Mach service on the right. A job that is off
+# (stop-gap list, launchctl override) is not checked, so a line here costs nothing until its job comes back on.
+# Each of these failed silently: the job stayed up, used little, and did nothing (or, for homed, grew until it was killed).
+# One line per need: JOB  PROVIDER  MACH-SERVICE  # what was seen with the provider off
+com.apple.homed          com.apple.rapportd           com.apple.CompanionLink         # 12 Dec, phone 1: homed's CompanionLink client fails, two retries per failure, 320 MB and killed at ~38 min
+com.apple.fileindexerd   com.apple.dasd               com.apple.duetactivityscheduler # 12 Dec, phone 1 (XC1 console): the indexing task is refused (BGSystemTaskScheduler error 3) four times, the scan never starts
+com.apple.fileindexerd   com.apple.spaceattributiond  com.apple.spaceattributiond     # 12 Dec, phone 1 (XC1 console): connection invalid (4099), "Failed to register LS root" for the local storage root

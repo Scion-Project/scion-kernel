@@ -81,6 +81,7 @@ print(('ok    on: ' if rp_ok else 'FAIL  off (homed needs its CompanionLink): ')
 print('info  launchctl overrides:', len(ov))
 sys.exit(1 if bad else 0)
 PY
+/usr/bin/python3 -I "$H/job-needs.py" "$R" || fail=1   # a job that is on has the services it needs (lists/job-needs.list)
 # the build: the root's own SystemVersion.plist and the build its first-boot record names (com.apple.migration.plist's
 # LastSystemVersion, written by the herolte tune from BUILD_VERSION): when they differ backboardd migrates data at first boot
 /usr/bin/python3 - "$R" <<'PY' || fail=1
