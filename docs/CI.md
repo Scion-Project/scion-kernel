@@ -133,7 +133,7 @@ On the VPS (systemd user service `scion-ci`, code in `~/scion-ci`):
 ### Disk
 
 The mini: one mirror, one checks worktree, one build worktree, the Mesa cache, the build caches (Xcode/KDK are read
-from the phone agents' install, never written) and the last 30 runs; hard cap 10 GiB; it refuses a check run under 4.5 GiB
+from ~/s9/stable, never written: `tools/ios27/s9/stable-inputs.sh`) and the last 30 runs; hard cap 10 GiB; it refuses a check run under 4.5 GiB
 free and a build under 6 GiB free. The VPS: one mirror, one worktree, one Mesa build and the published runs; hard cap
 1.5 GiB; it refuses to run under 1.5 GiB free. A refusal posts `error` with the reason, once per commit, and the commit
 is run when there is room again (an alert on the status page for the VPS).
