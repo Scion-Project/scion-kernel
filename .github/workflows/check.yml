@@ -182,6 +182,8 @@ jobs:
         run: sh tools/mfc-check-test.sh
       - name: "The Exynos video codec block's stream reader and firmware rules (hakios.mfc_stream.h, hakios.mfc_fw.h): recorded and made parameter sets, hostile bytes, a session's memory, the firmware read from ext4 images, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-stream-test.sh
+      - name: "The S9's software HEVC encoder (HEIC writing): kvazaar at its pinned commit, pictures encoded and decoded back by ffmpeg against PSNR bars, the core broken 7 ways and each caught (sanitizers)"
+        run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }; sh tools/hevcenc-test.sh
       - name: "HakiosAudio.driver opens the speaker's node again when its first open failed: tries spaced and bounded, the failures said (issue #402)"
         run: sh tools/audio-sink-test.sh
       - name: "The Galaxy S9's headphone and earpiece routes: the CS47L93's jack (logged register values, debounce, the -6 dB cap) and HakiosAudio.driver's (the jack on the codec's output only, the receiver's mute on element 3 only, its mix to the top amplifier alone, whose samples the kernel gets) (sanitizers)"
