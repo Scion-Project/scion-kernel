@@ -1,0 +1,385 @@
+# The extern declarations Scion's .c, .cpp, .m and .mm files have now (tools/extern-check.py). The list only shrinks: move a
+# declaration into the header of the file that defines it, include that header, delete the extern and run
+# `python3 tools/extern-check.py --shrink`. A new extern is not added here; it is declared in a header.
+# "fork:PATH" is a file of the ios-27 fork (Scion-Project/xnu at the profile's fork_commit), the rest are this repository's.
+# Many are XNU's own functions and variables that have no header a driver may include (ml_io_map, thread_bind, ...): those
+# stay until such a header exists. docs/CLEANUP-AUDIT-2026-12.md, step 12, has the plan for the rest.
+
+# The fork's files
+fork:bsd/dev/a5xelte_keys.c a5xelte_power_pressed_at
+fork:bsd/dev/arm/cons.c log_putc
+fork:bsd/dev/arm/systemcalls.c syscallnames
+fork:bsd/dev/hakios.exynos_tmu.c starlte_gpu_thermal
+fork:bsd/dev/herolte_gpu.c sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/herolte_gpu.c sweet_fb_last_surface  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c cpu_broadcast_xcall_simple  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c cpu_number  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c kernel_thread_start_priority  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c ml_io_map  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c proc_selfname  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c proc_selfpid  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starbite_mali_publish  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starlte_acpm_dvfs  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starlte_gic_spi_attach  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starlte_pmic_read  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starlte_pmic_write  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c starlte_touch_script_t0  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c sweet_fb_trace_go  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_gpu.c sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_reboot.c debug_buf_base
+fork:bsd/dev/starlte_reboot.c debug_buf_ptr
+fork:bsd/dev/starlte_reboot.c hakios_shannon_quiesce
+fork:bsd/dev/starlte_smp.c c_segment_pages_compressed
+fork:bsd/dev/starlte_smp.c vm_page_free_count
+fork:bsd/dev/starlte_touch.c sweet_fb_first_present  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_touch.c sweet_fb_frames_shown  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:bsd/dev/starlte_warm.c hakios_shannon_quiesce
+fork:bsd/dev/starlte_warm.c hakios_usb_gadget_quiesce
+fork:bsd/dev/starlte_warm.c starlte_gpu_quiesce
+fork:bsd/dev/starlte_warm.c starlte_warm_stub
+fork:bsd/kern/bsd_init.c sweet_amfi_policy_register
+fork:bsd/kern/bsd_init.c sweet_hfs_register
+fork:bsd/kern/bsd_init.c vfs_extendedsecurity
+fork:bsd/kern/bsd_init.c vfs_setextendedsecurity
+fork:bsd/kern/decmpfs.c decmpfs_lz4_init
+fork:bsd/kern/sweet_amfi.c osobject_release
+fork:bsd/sweet_hfs/sweet_hfs_iokit.c hfs_fifoop_opv_desc
+fork:bsd/sweet_hfs/sweet_hfs_iokit.c hfs_specop_opv_desc
+fork:bsd/sweet_hfs/sweet_hfs_iokit.c hfs_vfsops
+fork:bsd/sweet_hfs/sweet_hfs_iokit.c hfs_vnodeop_opv_desc
+fork:iokit/Kernel/IOPlatformExpert.cpp hakios_shannon_quiesce
+fork:iokit/Kernel/arm/A5XELTEGPU.cpp ml_io_map_unmappable
+fork:iokit/Kernel/arm/A5XELTEGPU.cpp ml_io_unmap
+fork:iokit/Kernel/arm/StarbiteMali.cpp bsd_getthreadname  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp current_uthread  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp get_bsdtask_info  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp pmap_set_cache_attributes  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp starlte_gpu_va_soon  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp starlte_gpu_va_soon_ms  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_fb_trace_active  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_memstat_gpu_client  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/StarbiteMali.cpp thread_tid  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetBattery.cpp herolte_fg_init
+fork:iokit/Kernel/arm/SweetBattery.cpp herolte_fg_read
+fork:iokit/Kernel/arm/SweetBattery.cpp sweet_spmi_init
+fork:iokit/Kernel/arm/SweetBattery.cpp sweet_spmi_read
+fork:iokit/Kernel/arm/SweetCPU.cpp a5xelte_send_ipi
+fork:iokit/Kernel/arm/SweetCPU.cpp a5xelte_send_self_ipi
+fork:iokit/Kernel/arm/SweetCPU.cpp ml_io_map
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_c2_start
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_cpu_signal_is_enabled
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_m3off_back
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_m3off_dying
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_m3off_init
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_m3off_may_start
+fork:iokit/Kernel/arm/SweetCPU.cpp sweet_secondary_entry
+fork:iokit/Kernel/arm/SweetCPU.cpp thread_bind
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp a5xelte_power_pressed_at  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_exynos_cpufreq_frame  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_fb_scanned  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness_nits  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_s6e3ha8_init  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_attach  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_detach  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_flip  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_latched  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_memory  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_probe  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_refreshes  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_draw  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_map  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp herolte_gpu_present_slot  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp ml_io_map_wcomb  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_copy  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_from_scan  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_ready  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_present_scan_map  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_done  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_pending  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_seq  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_gpu_user_wait_seq  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp starlte_touch_script_t0  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_console_muted  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_cur_seq  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_cur_x  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_dpp_want  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_first_present  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_n  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_until  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_hold_us  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_last_surface  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_active  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_event  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_trace_go  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_speed_flags  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/hid/SweetHID.cpp mach_absolute_time
+fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_fb_cur_seq  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_fb_cur_x  # vsync work in progress (scion-p2-vsync): audit step 13
+fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_hid_key
+fork:iokit/Kernel/arm/hid/SweetHID.cpp sweet_hid_touch
+fork:iokit/Kernel/starlte_wifi_dt.cpp starlte_wifi_dt_forget
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_bcm4361_bt_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_cs47l93_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_dma32_alloc
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_exynos_abox_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_exynos_camera_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_max98512_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_shannon_init
+fork:iokit/bsddev/IOKitBSDInit.cpp hakios_ssp_init
+fork:iokit/bsddev/IOKitBSDInit.cpp sweet_ufs_rootdev
+fork:libkern/crypto/corecrypto_aes.c sweet_aes_cbc_decrypt
+fork:libkern/crypto/corecrypto_aes.c sweet_aes_cbc_encrypt
+fork:osfmk/arm64/arm_vm_init.c hakios_extra_ram_canary_stride
+fork:osfmk/arm64/bsd_arm64.c proc_selfname
+fork:osfmk/arm64/bsd_arm64.c proc_selfpid
+fork:osfmk/arm64/copyio.c _sweet_cas128
+fork:osfmk/arm64/copyio.c _sweet_cas64
+fork:osfmk/arm64/cpu.c bootstrap_pagetables
+fork:osfmk/arm64/machine_routines.c hakios_extra_ram_canary_stride
+fork:osfmk/arm64/sleh.c proc_selfname
+fork:osfmk/arm64/sleh.c proc_selfpid
+fork:osfmk/arm64/sweet_a64e.c copyin_atomic64
+fork:osfmk/arm64/sweet_a64e.c proc_selfpid
+fork:osfmk/arm64/sweet_a64e.c sweet_a64e_fp_addsub
+fork:osfmk/arm64/sweet_a64e.c sweet_a64e_fp_fmadd_s
+fork:osfmk/arm64/sweet_a64e.c task_pid
+fork:osfmk/arm64/sweet_c2.c pe_init_fiq
+fork:osfmk/arm64/sweet_c2.c resume_idle_cpu
+fork:osfmk/arm64/sweet_c2.c sweet_secondary_entry
+fork:osfmk/arm64/sweet_early.c iso_font
+fork:osfmk/arm64/sweet_prof.c qsort
+fork:osfmk/arm64/sweet_prof.c task_pid
+fork:osfmk/arm64/sweet_prof.c vm_kernel_slide
+fork:osfmk/console/serial_console.c sweet_log_append
+fork:osfmk/ipc/ipc_kmsg.c proc_selfname
+fork:osfmk/ipc/ipc_kmsg.c proc_selfpid
+fork:osfmk/kern/exception.c bsd_getthreadname
+fork:osfmk/kern/exception.c vm_kernel_slide
+fork:osfmk/kern/sched_rt.c sweet_fast_map
+fork:osfmk/minicrypto/mc_ce.c ccsha256_K
+fork:osfmk/minicrypto/mc_ce.c ccsha256_ltc_di
+fork:osfmk/minicrypto/mc_digests.c ccdigest_final_64be
+fork:osfmk/minicrypto/mc_keywrap.c cc_cmp_safe
+fork:osfmk/minicrypto/mc_provider.c printf
+fork:osfmk/minicrypto/mc_provider.c read_random
+fork:pexpert/arm/pe_bootargs.c starlte_boot_line
+fork:pexpert/arm/pe_serial.c iso_font
+
+# drivers/ and socs/
+drivers/audio/abox/hakios.exynos_abox.c hakios_dma32_alloc
+drivers/audio/abox/hakios.exynos_abox.c hakios_usb_picture
+drivers/audio/hakios.adsp.c hakios_aop_mailbox_lock
+drivers/audio/hakios.adsp.c hakios_image_file
+drivers/audio/hakios.adsp.c hakios_rsc_lock
+drivers/audio/hakios.adsp.c hakios_smem_alloc_lock
+drivers/audio/hakios.adsp.c mdevgetkernelrange
+drivers/audio/hakios.adsp.c mdevlookup
+drivers/audio/hakios.audio.c hakios_sccam_torch_init
+drivers/audio/hakios.audio.c hakios_scsnd_init
+drivers/audio/hakios.audio.c kvtophys
+drivers/audio/hakios.audio.c loader_sound
+drivers/audio/hakios.sound.c hakios_smmu_lock
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c HakiosBTNodeStart
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c hakios_image_file
+drivers/bluetooth/bcm4361/hakios.bt_node.cpp HakiosBTNodeStart
+drivers/camera/exynos/hakios.exynos_camera.c hakios_usb_picture
+drivers/camera/exynos/hakios.exynos_camera.c pmap_valid_page
+drivers/camera/exynos/hakios.exynos_camera_star2.c hakios_usb_picture
+drivers/camera/exynos/hakios.exynos_iris.c hakios_usb_picture
+drivers/camera/hakios.camera.c hakios_smmu_lock
+drivers/camera/hakios.camera.c kvtophys
+drivers/camera/hakios.camera.c loader_log_line
+drivers/camera/hakios.camera.c loader_recording
+drivers/camera/hakios.camera.c ml_io_map
+drivers/camera/hakios.camera.c ml_io_map_unmappable
+drivers/camera/hakios.camera.c thread_terminate
+drivers/core/hakios.cryptobench.c mc_ce_bench
+drivers/core/hakios.physmap.cpp hakios_physmap_cached
+drivers/core/hakios.physmap.cpp hakios_physmap_wc
+drivers/core/hakios.stubs.c loader_log_line
+drivers/core/hakios.stubs.c vprintf
+drivers/core/hakios.systrace.c syscallnames
+drivers/display/dpu/hakios.exynos_dpu.c IOSleep
+drivers/display/panel/hakios.lga_panel.c hakios_panel_register
+drivers/display/panel/hakios.s6e3ha8.c hakios_panel_register
+drivers/gpu/adreno/hakios.adreno.c HakiosGPUStart
+drivers/gpu/adreno/hakios.adreno.c HakiosGPUStop
+drivers/gpu/adreno/hakios.adreno.c MiniIOMobileFramebufferShow
+drivers/gpu/adreno/hakios.adreno.c hakios_image_file
+drivers/gpu/adreno/hakios.adreno.c hakios_tl
+drivers/gpu/adreno/hakios.adreno.c mdevgetkernelrange
+drivers/gpu/adreno/hakios.adreno.c mdevlookup
+drivers/gpu/hakios.gpu.cpp flush_dcache64
+drivers/gpu/hakios.gpu.cpp gpu_log
+drivers/gpu/hakios.gpu.cpp gpu_va
+drivers/gpu/hakios.gpu.cpp hakios_tl
+drivers/gpu/mali/hakios.mali.c HakiosMaliStart
+drivers/gpu/mali/hakios.mali.c cpu_to_processor
+drivers/gpu/mali/hakios.mali.c gMaliClients
+drivers/gpu/mali/hakios.mali.c gMaliMade
+drivers/gpu/mali/hakios.mali.c hakios_exynos_bus_busy
+drivers/gpu/mali/hakios.mali.c hakios_exynos_tmu_zone_mc
+drivers/gpu/mali/hakios.mali.c hakios_mfc_carved
+drivers/gpu/mali/hakios.mali.c hakios_scanout_carved
+drivers/gpu/mali/hakios.mali.c phystokv
+drivers/gpu/mali/hakios.mali.c pmap_valid_address
+drivers/gpu/mali/hakios.mali.c real_ncpus
+drivers/gpu/mali/hakios.mali.c thread_bind
+drivers/gpu/mali/hakios.mali.c thread_block
+drivers/gpu/mali/hakios.mali.cpp hakios_keep
+drivers/input/hakios.input.c hakios_esslog_start
+drivers/input/hakios.input.c hakios_exynos_dvfs_start
+drivers/input/hakios.input.c hakios_exynos_sd_init
+drivers/input/hakios.input.c hakios_shannon_init
+drivers/input/hakios.input.c hakios_var_save_on_return
+drivers/input/hakios.input.c loader_log_line
+drivers/input/hakios.input.c loader_return
+drivers/input/hakios.input.c thread_terminate
+drivers/input/touch/hakios.goodix.c hakios_rsc_lock
+drivers/input/touch/hakios.goodix.c hakios_tl
+drivers/input/touch/hakios.s6sy761.c kernel_thread_start_priority
+drivers/media/mfc/hakios.exynos_mfc.c gic_v3_spi_attach
+drivers/media/mfc/hakios.exynos_mfc.c hakios_exynos_bus_busy
+drivers/media/mfc/hakios.exynos_mfc.c hakios_image_file
+drivers/media/mfc/hakios.exynos_mfc.c hakios_surface_mfc_frame
+drivers/media/mfc/hakios.exynos_mfc.c hakios_surface_written
+drivers/media/mfc/hakios.exynos_mfc.c ml_io_map
+drivers/media/mfc/hakios.exynos_mfc.c pmap_valid_page
+drivers/modem/hakios.mpss.c hakios_aop_mailbox_lock
+drivers/modem/hakios.mpss.c hakios_image_file
+drivers/modem/hakios.mpss.c hakios_rsc_lock
+drivers/modem/hakios.mpss.c hakios_smem_alloc_lock
+drivers/modem/hakios.mpss.c hakios_smmu_lock
+drivers/modem/hakios.mpss.c mdevgetkernelrange
+drivers/modem/hakios.mpss.c mdevlookup
+drivers/modem/hakios.shannon.c pmap_valid_page
+drivers/net/hakios.net.c HakiosWLANStart
+drivers/power/exynos/hakios.exynos_cpufreq.c assert_wait_deadline
+drivers/power/exynos/hakios.exynos_cpufreq.c cpu_to_processor
+drivers/power/exynos/hakios.exynos_cpufreq.c gic_v3_spi_attach
+drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_age_ms
+drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_zone_mc
+drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_zone_now_mc
+drivers/power/exynos/hakios.exynos_cpufreq.c hakios_mali_frame
+drivers/power/exynos/hakios.exynos_cpufreq.c kernel_sysctlbyname
+drivers/power/exynos/hakios.exynos_cpufreq.c loader_log_line
+drivers/power/exynos/hakios.exynos_cpufreq.c ml_cpu_idle_time
+drivers/power/exynos/hakios.exynos_cpufreq.c ml_io_map
+drivers/power/exynos/hakios.exynos_cpufreq.c sched_perfcontrol_update_recommended_cores
+drivers/power/exynos/hakios.exynos_cpufreq.c thread_bind
+drivers/power/exynos/hakios.exynos_cpufreq.c thread_block
+drivers/power/exynos/hakios.exynos_cpufreq.c thread_wakeup_prim
+drivers/power/exynos/hakios.exynos_poweroff.c hakios_s6e3ha8_blank
+drivers/power/exynos/hakios.exynos_poweroff.c hakios_var_save_on_return
+drivers/power/exynos/hakios.exynos_tmu.c hakios_adreno_stop
+drivers/power/exynos/hakios.exynos_tmu.c hakios_adsp_stop
+drivers/power/exynos/hakios.exynos_tmu.c hakios_battery_temperature
+drivers/power/exynos/hakios.exynos_tmu.c hakios_exynos_power_off
+drivers/power/exynos/hakios.exynos_tmu.c hakios_var_save_on_return
+drivers/power/exynos/hakios.exynos_tmu.c hakios_wifi_stop
+drivers/power/hakios.battery.c HakiosBatteryReport
+drivers/power/hakios.battery.cpp HakiosBatteryReport
+drivers/power/hakios.battguard.c hakios_adreno_stop
+drivers/power/hakios.battguard.c hakios_adsp_stop
+drivers/power/hakios.battguard.c hakios_var_save_on_return
+drivers/power/hakios.battguard.c hakios_wifi_stop
+drivers/power/hakios.cpufreq.c hakios_tl
+drivers/power/hakios.cpufreq.c ml_cpu_idle_time
+drivers/power/hakios.pmic.c hakios_spmi_lock
+drivers/power/hakios.pmic.c hakios_spmi_unlock
+drivers/power/hakios.thermal.c hakios_adreno_stop
+drivers/power/hakios.thermal.c hakios_adsp_stop
+drivers/power/hakios.thermal.c hakios_var_save_on_return
+drivers/power/hakios.thermal.c hakios_wifi_stop
+drivers/power/max77705/hakios.max77705.c hakios_usb_gadget_vbus
+drivers/soc/exynos/hakios.exynos_m3.c cpu_number
+drivers/soc/exynos/hakios.exynos_m3.c cpu_to_processor
+drivers/soc/exynos/hakios.exynos_m3.c hakios_esslog_start
+drivers/soc/exynos/hakios.exynos_m3.c kernel_thread_start
+drivers/soc/exynos/hakios.exynos_m3.c real_ncpus
+drivers/soc/exynos/hakios.exynos_m3.c thread_bind
+drivers/soc/exynos/hakios.exynos_m3.c thread_block
+drivers/soc/exynos/hakios.exynos_m3.c thread_deallocate
+drivers/soc/exynos/hakios.exynos_tee.c IOFreeAligned
+drivers/soc/exynos/hakios.exynos_tee.c IOMallocAligned
+drivers/soc/exynos/hakios.exynos_tee.c IOSleep
+drivers/soc/exynos/hakios.exynos_tee.c cpu_to_processor
+drivers/soc/exynos/hakios.exynos_tee.c ml_cpu_idle_time
+drivers/soc/exynos/hakios.exynos_tee.c thread_bind
+drivers/soc/exynos/hakios.exynos_tee.c thread_block
+drivers/soc/exynos/hakios.exynos_tee.c vfs_context_kernel
+drivers/soc/exynos/hakios.exynos_tee.c vsnprintf
+drivers/soc/exynos/hakios.soc_runtime.c ml_io_map
+drivers/storage/hakios.apfs_check.c apfs_stats_print
+drivers/storage/hakios.apfs_check.c desiredvnodes
+drivers/storage/hakios.apfs_check.c hakios_sparse_report
+drivers/storage/hakios.apfs_check.c numvnodes
+drivers/storage/hakios.apfs_check.c vm_page_free_count
+drivers/storage/hakios.image.c mdevgetkernelrange
+drivers/storage/hakios.image.c mdevlookup
+drivers/storage/hakios.sparse.c mdevgetkernelrange
+drivers/storage/hakios.sparse.c mdevlookup
+drivers/storage/sd/hakios.exynos_sd.c hakios_sdmedia_publish
+drivers/storage/sd/hakios.exynos_sd.c ml_io_map
+drivers/storage/ufs/hakios.ufs.c hakios_loader_core_take
+drivers/storage/ufs/hakios.ufs.c hakios_loader_core_taken
+drivers/storage/ufs/hakios.ufs.c sync_internal
+drivers/storage/ufs/hakios.ufshc.c cpu_broadcast_xcall
+drivers/storage/ufs/hakios.ufshc.c ml_set_interrupts_enabled
+drivers/storage/ufs/hakios.ufshc.c pmap_valid_address
+drivers/usb/hakios.dwc3.c hakios_abox_console
+drivers/usb/hakios.dwc3.c hakios_adreno_stop
+drivers/usb/hakios.dwc3.c hakios_adsp_stop
+drivers/usb/hakios.dwc3.c hakios_bt_console
+drivers/usb/hakios.dwc3.c hakios_cs47l93_console
+drivers/usb/hakios.dwc3.c hakios_exynos_cpufreq_touch
+drivers/usb/hakios.dwc3.c hakios_fb_scanned
+drivers/usb/hakios.dwc3.c hakios_input_console_button
+drivers/usb/hakios.dwc3.c hakios_input_console_touch
+drivers/usb/hakios.dwc3.c hakios_max77705_usb_close
+drivers/usb/hakios.dwc3.c hakios_max77705_usb_console
+drivers/usb/hakios.dwc3.c hakios_net_console_dns
+drivers/usb/hakios.dwc3.c hakios_net_console_ip
+drivers/usb/hakios.dwc3.c hakios_net_console_names
+drivers/usb/hakios.dwc3.c hakios_net_console_ping
+drivers/usb/hakios.dwc3.c hakios_net_console_stat
+drivers/usb/hakios.dwc3.c hakios_net_console_tcp
+drivers/usb/hakios.dwc3.c hakios_panel_brightness
+drivers/usb/hakios.dwc3.c hakios_ssp_console
+drivers/usb/hakios.dwc3.c hakios_sta_console_scan
+drivers/usb/hakios.dwc3.c hakios_ufs_summary
+drivers/usb/hakios.dwc3.c hakios_var_save_on_return
+drivers/usb/hakios.dwc3.c hakios_warm_console
+drivers/usb/hakios.dwc3.c hakios_wifi_report
+drivers/usb/hakios.dwc3.c hakios_wifi_stop
+drivers/usb/hakios.dwc3.c kernel_thread_start
+drivers/usb/hakios.dwc3.c loader_log_tap_set
+drivers/usb/hakios.dwc3.c thread_deallocate
+drivers/usb/hakios.dwc3.c vinfo
+drivers/virtio/hakios.virtio.c get_preemption_level
+drivers/virtio/hakios.virtio.c gic_v3_spi_attach
+drivers/virtio/hakios.virtio_input.c hakios_scgpu_bell_attach
+drivers/virtio/hakios.virtio_input.c kvtophys
+drivers/virtio/hakios.virtio_input.c ml_io_map
+drivers/virtio/hakios.virtio_input.c ustacks_now
+drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_attach
+drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_count
+drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_detach
+drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_mask
+drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_unmask
+drivers/wifi/brcmfmac/hakios.brcmfmac.c hakios_image_file
+drivers/wifi/hakios.wifi.c hakios_aop_mailbox_lock
+drivers/wifi/hakios.wifi.c hakios_image_file
+drivers/wifi/hakios.wifi.c mdevgetkernelrange
+drivers/wifi/hakios.wifi.c mdevlookup
+drivers/wifi/hakios.wlan.cpp HakiosWLANStart
+drivers/wifi/lx/hakios.lx.c gic_v3_spi_attach
+drivers/wifi/lx/hakios.lx.c gic_v3_spi_count
+drivers/wifi/lx/hakios.lx.c gic_v3_spi_detach
+drivers/wifi/lx/hakios.lx.c gic_v3_spi_mask
+drivers/wifi/lx/hakios.lx.c gic_v3_spi_unmask

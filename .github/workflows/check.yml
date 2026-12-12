@@ -126,6 +126,10 @@ jobs:
           base=
           if [ -n "$GITHUB_BASE_REF" ] && git fetch -q --depth=1 origin "$GITHUB_BASE_REF"; then base=FETCH_HEAD; fi
           python3 tools/arch-check.py --report ${base:+--base "$base"}
+      - name: No new extern in a .c file - a symbol another file defines comes from that file's header; the ones there are now (tools/extern-check.allow) only shrink
+        run: |
+          python3 tools/extern-check-test.py
+          python3 tools/extern-check.py
       - name: The device and SoC repositories hold together, and a device's own drivers reach the kernel
         run: |
           python3 tools/hakios-device.py check
