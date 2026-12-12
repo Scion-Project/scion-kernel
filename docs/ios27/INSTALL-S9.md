@@ -92,7 +92,7 @@ made exactly as before.
 
 The boot image is an Android boot image whose "kernel" is the loader; the loader carries the XNU kernel, the S9's device tree in
 Apple's format (made from your iPhone 11 tree and the S9's own memory map) and a short command line (`sbgl=0
-sweetspeed=442337279 sweetfb_lh=1702`, the libraries of the root's record, `sweetinject=`, and the time the image was made,
+sweetspeed=459114495 sweetfb_lh=1702`, the libraries of the root's record, `sweetinject=`, and the time the image was made,
 `sweetepoch=`; everything else is built into the kernel, `osfmk/arm/arm_init.c` of the fork). The copy of your recovery partition is only a template: its
 header and Samsung's device-tree block are kept so that the phone's boot loader accepts the image.
 
@@ -311,7 +311,7 @@ job interrupt (`sgu_irq=1`, measured on a phone on 17 November), the reading of 
 now 851 of the command line's 1024 bytes: when the loader's line leaves no room the last ones are left out, and the
 boot log names them (`STARLTE BOOTARGS: WARNING`).
 
-- To turn one off for a run, name it on the command line with 0: `--cmdline 'sbgl=0 sweetspeed=442337279 sweetfb_lh=1702 cp=0 bt=0'`.
+- To turn one off for a run, name it on the command line with 0: `--cmdline 'sbgl=0 sweetspeed=459114495 sweetfb_lh=1702 cp=0 bt=0'`.
 - The kernel side is on; what iOS needs on top of it (the sensors' library, the Wi-Fi firmware and wifid, the audio and
   Bluetooth pieces, the cellular daemon and the status bar's library) the root build of section 5 puts on the root
   ("The S9's features in the root"), with the firmware fetched and checked by the build itself. Without its step a feature

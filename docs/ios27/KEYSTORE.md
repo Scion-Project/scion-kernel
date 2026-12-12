@@ -99,6 +99,28 @@ bytes out), 113 (count it, 272 bytes), 111 (mark purgeable, 48 bytes), and 109 t
 marking ... as purgable" 115 times a boot, and no poster store. This volume keeps no such accounting and nothing here purges files, so with
 the bit the calls succeed and are forgotten; the questions answer zeroes ("not counted", "not purgeable").
 
+Since 12 December 2026 this bit is on in the S9's default line (`tools/ios27/cmdline/starlte-rc.txt`, `sweetspeed=459114495`), because
+without it PosterBoard has no wallpaper store at all:
+
+- PosterBoard's `-[NSURL pbf_setPurgable:error:]` calls `ffsctl(fd, 0xc0084a44, ...)` ('J' 68, mark purgeable). When that fails it
+  returns an error (`com.apple.PosterBoard.generalErrorDomain` 0, `errno = -1`), and `_accessQueue_correctPermissionsForInternalDirectories`
+  passes the error up.
+- So `+[PBFPosterModelStoreCoordinator createNewStoreCoordinatorWithPath:error:]` fails for every poster extension's static descriptors,
+  and PosterBoard logs "initialPosters is nil; unable to create default poster(s)".
+- Settings' Wallpaper pane then shows "NEW" with two empty cards, and there is no poster behind the home or lock screen.
+
+Measured on phone 1 (merger's combo kernel, the line above plus this bit), after Settings > Wallpaper:
+
+| PosterBoard.log | without the bit | with the bit |
+|---|---|---|
+| "storeCoordinator … errno=-1" | 75 | 0 |
+| "initialPosters is nil" | yes | 0 |
+| "Error marking … as purgable" | many | 0 |
+
+With the bit, the lock and home screens show the default poster, and the pane shows "CURRENT" with "Customize" and
+"Add New Wallpaper". The phone ran 25 minutes with no console stall. The 66 s USB stall noted above was not seen.
+Drawing the previews is a separate step: PosterBoard must be a Metal client (`/var/local/mtl2-clients`).
+
 An image of the volume attached on a Mac shows nothing of this (the attribute is hidden there too); a kernel without the bit ignores the
 attributes and answers as before.
 
