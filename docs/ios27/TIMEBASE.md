@@ -238,8 +238,8 @@ cache with none reports "already patched", and it refuses (does not guess) any `
 recognise. `tools/ios27/speed/cntfrq-test.py` builds synthetic caches for both numerator kinds, checks the baked scale bit-for-bit,
 and shows broken variants (wrong register, truncated span, an unrecognised reader) being refused rather than mis-patched.
 
-It is pipeline step **5e** and is **off by default** — `CNTFRQ_FIX=1` turns it on — until the phone test confirms it; `check-root.sh`
-only requires it on a root built with `CNTFRQ_FIX=1`.
+It is pipeline step **5e** and is **on by default** since the phone test passed (sk #669: `ApproximateTime::now()` finite, 0 sync-IPC
+timeouts, every Safari page reaches `didFinishLoad`); `CNTFRQ_FIX=0` turns it off, and `check-root.sh` requires it unless the root was built that way.
 
 The `apsd` integer site cannot be fixed in place (only the `mrs` and the `udiv` words are free, and loading 26000000 into the divisor
 register needs two words plus the `udiv`). It is left to the kernel trap-and-emulate fallback (boot-arg `sweetcntfrq=1`), which makes
