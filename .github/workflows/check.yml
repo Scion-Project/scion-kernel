@@ -198,6 +198,8 @@ jobs:
         run: sh tools/exynos-tee-der-test.sh
       - name: The rule that holds the Galaxy S9's M3s at 1794 MHz unless the over-current guard's stage two allows more (hakios.exynos_cpufreq_ceiling.h) (sanitizers)
         run: sh tools/exynos-cpufreq-ceiling-test.sh
+      - name: The Exynos 9810's multi-core timer as stage 2 of the sleep plan needs it first (hakios.exynos_mct.h), the counter read without a torn word, its rate, a comparator armed without touching the others; nine broken variants must fail (sanitizers)
+        run: sh tools/exynos-mct-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)
