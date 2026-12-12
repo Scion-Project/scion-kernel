@@ -350,10 +350,15 @@ gov_boost_lit	k
 gov_boost_ms	k
 gov_down	k
 gov_frame_big	k
+gov_frame_lit	k
+gov_frame_lit_ms	k
 gov_frame_ms	k
+gov_idle_after_ms	k
+gov_idle_big_min	k
 gov_off_after_s	k
 gov_off_big_min	k
 gov_off_ms	k
+gov_off_park	k
 gov_policy	k
 gov_stat	k
 gov_target	k
@@ -759,6 +764,7 @@ sweetreboot	k
 sweetsample	k
 sweetscan	k
 sweetspeed	k
+sweetsurfcomp	k
 sweetsurfdbg	k
 sweetswipe	k
 sweettouch	k

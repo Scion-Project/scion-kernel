@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **951 arguments**: 841 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **957 arguments**: 847 read by the kernel, 24 by the loader, 106 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -24,7 +24,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `adreno_speed` | K | `hakios.adreno.c` | `CONFIG_ADRENO_SPEED` |  |
 | `adreno_stream1` | K | `hakios.adreno.c` | `CONFIG_ADRENO_STREAM1` |  |
 | `adreno_watch` | K | `hakios.adreno.c` | `CONFIG_ADRENO_WATCH` |  |
-| `backlight` | K | `hakios.backlight.cpp` | `CONFIG_BACKLIGHT` |  |
+| `backlight` | K | `SweetBacklight.cpp`, `hakios.backlight.cpp` | `CONFIG_BACKLIGHT` |  |
 | `display_probe` | K | `hakios.adreno.c` | `CONFIG_DISPLAY_PROBE` |  |
 | `fb_beam` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_BEAM` |  |
 | `fb_beat` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_BEAT` |  |
@@ -550,7 +550,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (129)
+## CPU, memory and boot (135)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -573,9 +573,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `extra_ram_canary` | K | `(patch)` | `CONFIG_EXTRA_RAM_CANARY` |  |
 | `extra_ram_mask` | K | `(patch)` | `CONFIG_EXTRA_RAM_MASK` |  |
 | `fb_planes` | K | `(patch)` | `CONFIG_FB_PLANES` |  |
+| `gov_frame_lit` | K | `(patch)` | `CONFIG_GOV_FRAME_LIT` |  |
+| `gov_frame_lit_ms` | K | `(patch)` | `CONFIG_GOV_FRAME_LIT_MS` |  |
+| `gov_idle_after_ms` | K | `(patch)` | `CONFIG_GOV_IDLE_AFTER_MS` |  |
+| `gov_idle_big_min` | K | `(patch)` | `CONFIG_GOV_IDLE_BIG_MIN` |  |
 | `gov_off_after_s` | K | `(patch)` | `CONFIG_GOV_OFF_AFTER_S` |  |
 | `gov_off_big_min` | K | `(patch)` | `CONFIG_GOV_OFF_BIG_MIN` |  |
 | `gov_off_ms` | K | `(patch)` | `CONFIG_GOV_OFF_MS` |  |
+| `gov_off_park` | K | `(patch)` | `CONFIG_GOV_OFF_PARK` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
@@ -666,6 +671,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetreboot` | K | `(patch)`, `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `(patch)`, `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
 | `sweetscan` | K | `(patch)` | `CONFIG_SWEETSCAN` |  |
+| `sweetsurfcomp` | K | `(patch)` | `CONFIG_SWEETSURFCOMP` |  |
 | `sweetswipe` | K | `(patch)`, `starlte_touch.c` | `CONFIG_SWEETSWIPE` |  |
 | `sweettrace` | K | `(patch)` | `CONFIG_SWEETTRACE` |  |
 | `sweettracename` | K | `(patch)` | `CONFIG_SWEETTRACENAME` |  |
