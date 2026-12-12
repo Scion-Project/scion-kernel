@@ -41,6 +41,11 @@
  * itself sends what is written to the headphones while they have the sound; which of the two outputs' samples
  * it is given is hakios_audio_route.h's (codec_write(), do_io_operation()).
  *
+ * The earpiece (boot-arg audio_receiver=1, read here from kern.bootargs; off by default): the codec has its output
+ * and a mute on output element 3, of which the virtual audio device makes its receiver port, and which it unmutes when
+ * it routes there; what is then played to the codec goes to the top amplifier alone, at the level it already has
+ * (hakios_audio_route.h, route_receiver_mix()).
+ *
  * CoreAudio's own null device ("Null_Device", described in the framework's Info.plist, playing
  * into nowhere) stays as it is: it is the only device the virtual audio device takes while it
  * starts, and ours are taken a moment later, when it says it allows all devices.
@@ -74,6 +79,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/sysctl.h>
 #include "hakios.audio.h"
 #include "hakios_audio_level.h"      /* the level meter: a test switch, off by default */
 #include "hakios_audio_sink.h"       /* the node opened again when the first open failed (#402) */
@@ -167,7 +173,7 @@ enum {
 	kAudioPlugInPropertyDeviceList = 'dev#', kAudioPlugInPropertyTranslateUIDToDevice = 'uidd',
 	kAudioPlugInPropertyResourceBundle = 'rsrc',
 
-	kAudioDevicePropertyJackIsConnected = 'jack',
+	kAudioDevicePropertyJackIsConnected = 'jack', kAudioDevicePropertyMute = 'mute',
 	kAudioDevicePropertyDeviceUID = 'uid ', kAudioDevicePropertyModelUID = 'muid', kAudioDevicePropertyTransportType = 'tran',
 	kAudioDevicePropertyRelatedDevices = 'akin', kAudioDevicePropertyClockDomain = 'clkd',
 	kAudioDevicePropertyDeviceIsAlive = 'livn', kAudioDevicePropertyDeviceIsRunning = 'goin',
@@ -262,7 +268,10 @@ static Boolean inactive[OBJECT_LAST + 1];       /* streams the HAL has switched 
 static Float32 volume = 1.0f;           /* the speaker's volume control, 0 to 1 (Darwin sets it once it routes there) */
 static Boolean route_known;             /* the kernel answers HAKIOS_AUDIO_GET_ROUTE: the speaker has a jack */
 static struct hakios_audio_route route; /* what it answered last */
-static Boolean codec_output;            /* the codec has its output, the headphones (initialize(): route_known then) */
+static Boolean codec_output;            /* the codec has its output, the headphones or the earpiece (initialize()) */
+static Boolean codec_jack;              /* ...with the jack (route_known when initialize() ran) */
+static Boolean receiver_enabled;        /* audio_receiver=1: the codec's output has the receiver's mute (element 3) */
+static Boolean receiver_muted = true;   /* that mute, as the HAL set it */
 static uint64_t codec_written_ns;       /* when the codec's output was last written (route_codec_output_recent()) */
 static UInt64 codec_dropped;            /* its frames not given to the kernel: the headphones did not have the sound */
 static struct sink_retry sink_retries;  /* the tries to open the node again (hakios_audio_sink.h) */
@@ -394,7 +403,7 @@ route_watch(__unused void *unused)
 
 			say("hakios: audio: the jack: %s; the kernel sends the sound to the %s\n", now.jack ? "plugged in" : "empty",
 			    now.headphones ? "headphones" : "speakers");
-			if (host != NULL && codec_output) {
+			if (host != NULL && codec_jack) {
 				host->PropertiesChanged(host, OBJECT_CODEC, 2, jack);
 			}
 		}
@@ -469,6 +478,20 @@ sink_reopen(void)
 	}
 }
 
+/* NAME=1 is in the boot-args (kern.bootargs; unreadable: off) */
+static Boolean
+boot_arg_on(const char *name)
+{
+	char args[4096];
+	size_t n = sizeof(args) - 1;
+
+	if (sysctlbyname("kern.bootargs", args, &n, NULL, 0) != 0) {
+		return false;
+	}
+	args[n < sizeof(args) ? n : sizeof(args) - 1] = '\0';
+	return route_boot_arg_on(args, name);
+}
+
 static OSStatus
 initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef the_host)
 {
@@ -487,11 +510,14 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 		}
 	}
 	jack_watch();
-	if (route_codec_has_output(route_known)) {
+	receiver_enabled = boot_arg_on("audio_receiver");
+	codec_jack = route_codec_has_output(route_known);
+	if (codec_jack || receiver_enabled) {
 		codec_output = true;
 		CODEC->output = OBJECT_CODEC_OUTPUT;
-		say("hakios: audio: the codec has an output, the headphones, with the jack's state (%s)\n",
-		    route.jack ? "plugged in" : "empty");
+		say("hakios: audio: the codec has an output:%s%s%s\n", codec_jack ? " the headphones, with the jack's state" : "",
+		    codec_jack ? route.jack ? " (plugged in)" : " (empty)" : "",
+		    receiver_enabled ? " the earpiece (audio_receiver=1), muted until the HAL unmutes it" : "");
 	}
 	return 0;
 }
@@ -694,8 +720,14 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			break;
 		case kAudioDevicePropertyJackIsConnected:
 			if (route_has_jack(d->object == OBJECT_CODEC ? ROUTE_DEVICE_CODEC : d->object == OBJECT_SPEAKER ?
-			    ROUTE_DEVICE_SPEAKER : ROUTE_DEVICE_OTHER, codec_output, scope)) {
+			    ROUTE_DEVICE_SPEAKER : ROUTE_DEVICE_OTHER, codec_jack, scope)) {
 				WORD(route.jack != 0);
+			}
+			break;
+		case kAudioDevicePropertyMute:
+			if (route_has_receiver_mute(d->object == OBJECT_CODEC ? ROUTE_DEVICE_CODEC : ROUTE_DEVICE_OTHER, receiver_enabled,
+			    scope, address->mElement)) {
+				WORD(receiver_muted);
 			}
 			break;
 		case kAudioDevicePropertyDeviceCanBeDefaultDevice:
@@ -851,7 +883,7 @@ is_property_settable(AudioServerPlugInDriverRef driver, AudioObjectID object, pi
 	} else if (object == OBJECT_PLUGIN) {
 		*settable = false;
 	} else if (object == d->object) {
-		*settable = address->mSelector == kAudioDevicePropertyNominalSampleRate;
+		*settable = address->mSelector == kAudioDevicePropertyNominalSampleRate || address->mSelector == kAudioDevicePropertyMute;
 	} else {
 		*settable = address->mSelector == kAudioStreamPropertyIsActive ||
 		    address->mSelector == kAudioStreamPropertyVirtualFormat || address->mSelector == kAudioStreamPropertyPhysicalFormat;
@@ -949,6 +981,27 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		/* the one microphone there is */
 		return size == sizeof(UInt32) ? (*(const UInt32 *)data == MIC_SOURCE ? 0 : kAudioHardwareIllegalOperationError) :
 		       kAudioHardwareBadPropertySizeError;
+	}
+	if (object == OBJECT_CODEC && address->mSelector == kAudioDevicePropertyMute) {
+		/* the receiver's mute (has_property() let only element 3 of the output through, with audio_receiver=1) */
+		const AudioObjectPropertyAddress changed = { kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput,
+			                                     ROUTE_RECEIVER_ELEMENT };
+		Boolean was;
+
+		if (size != sizeof(UInt32)) {
+			return kAudioHardwareBadPropertySizeError;
+		}
+		pthread_mutex_lock(&lock);
+		was = receiver_muted;
+		receiver_muted = *(const UInt32 *)data != 0;
+		pthread_mutex_unlock(&lock);
+		if (was != receiver_muted) {
+			say("hakios: audio: the earpiece is %s by the HAL\n", receiver_muted ? "muted" : "unmuted");
+			if (host != NULL) {
+				host->PropertiesChanged(host, OBJECT_CODEC, 1, &changed);
+			}
+		}
+		return 0;
 	}
 	if (address->mSelector == kAudioStreamPropertyIsActive) {
 		if (size != sizeof(UInt32)) {
@@ -1087,8 +1140,8 @@ stop_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unus
 				codec_close();
 			}
 			if (codec_output) {
-				say("hakios: audio: the codec stops; %llu frames for the headphones dropped (they did not have the sound)\n",
-				    codec_dropped);
+				say("hakios: audio: the codec stops; %llu frames of its output dropped (neither the headphones nor the "
+				    "earpiece had the sound)\n", codec_dropped);
 			}
 		} else if (d->output != 0) {
 			say("hakios: audio: stopped after %llu.%02llu s (%llu frames not taken by %s)\n", written / HAKIOS_AUDIO_RATE,
@@ -1181,18 +1234,24 @@ now_ns(void)
 }
 
 /*
- * What iOS plays to the headphones' port: to the kernel while it says the headphones have the sound, asked now (not
- * the watch's last answer, up to half a second old), dropped otherwise: pulled out, it is not played out of the speakers.
+ * What iOS plays to the codec: to the kernel as it is while the kernel says the headphones have the sound (asked now,
+ * not the watch's last answer, up to half a second old); to the earpiece alone while the HAL has it unmuted; dropped
+ * otherwise: pulled out, it is not played out of the speakers.
  */
 static void
-codec_write(const void *buffer, UInt32 frames)
+codec_write(void *buffer, UInt32 frames)
 {
-	struct hakios_audio_route now;
+	struct hakios_audio_route now = { 0 };
+	Boolean headphones = codec_jack && sink >= 0 && ioctl(sink, HAKIOS_AUDIO_GET_ROUTE, &now) == 0 && now.headphones;
+	enum route_target target = route_codec_target(headphones, receiver_enabled && !receiver_muted);
 
 	codec_written_ns = now_ns();
-	if (sink < 0 || ioctl(sink, HAKIOS_AUDIO_GET_ROUTE, &now) != 0 || !route_take_codec(now.headphones != 0)) {
+	if (target == ROUTE_DROP || sink < 0) {
 		codec_dropped += frames;
 		return;
+	}
+	if (target == ROUTE_TO_RECEIVER) {
+		route_receiver_mix(buffer, frames);
 	}
 	if (!level_take(buffer, frames) && write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0) {
 		refused += frames;
@@ -1221,7 +1280,8 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 		codec_write(buffer, frames);
 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
 		/* the kernel takes it all or leaves it: this thread must not wait (the level meter's dry run: nothing is given) */
-		if (codec_output && !route_take_speaker(route.headphones != 0, route_codec_output_recent(now_ns(), codec_written_ns))) {
+		if (codec_output && !route_take_speaker(route.headphones != 0 || (receiver_enabled && !receiver_muted),
+		    route_codec_output_recent(now_ns(), codec_written_ns))) {
 			/* the headphones have the sound and iOS plays to them too: this is the speaker's, not theirs */
 		} else if (!level_take(buffer, frames) && (sink < 0 || write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0)) {
 			refused += frames;

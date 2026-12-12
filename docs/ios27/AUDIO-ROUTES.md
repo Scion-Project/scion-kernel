@@ -47,7 +47,7 @@ and carries on. HakiosAudio.driver stands in for it.
 |---|---|---|---|---|
 | Loudspeaker | `Speaker` with an output | ABOX RDMA0 → UAIF1 → both MAX98512s (`abox=8 max98512=3`, default) | yes | — |
 | **Wired headphones** | `Codec` output + 'jack' (output scope) | jack read and OUT2 switched (`cs47l93_hp=1`, **off by default**); ABOX moves iOS's samples to UAIF0 → the codec's AIF1 → OUT2 | **PR A**: Codec output + 'jack' on it | test on a phone, then default on |
-| Earpiece (receiver) | `Codec` output with a mute control on element 3 | the top amp (0x39, I²S channel 0) is the earpiece, at the receiver level | no | **PR B**: below |
+| Earpiece (receiver) | `Codec` output with a mute control on element 3 | the top amp (0x39, I²S channel 0) is the earpiece, at the receiver level | **PR B**: the mute, the mix to channel 0 alone (`audio_receiver=1`, **off by default**) | test on a phone |
 | Built-in mics | `Codec` input + data sources | IN3L (bottom mic) → AIF1TX → UAIF0 → WDMA1 → `/dev/hakios-mic` (`abox_mic=1`, default) | one source, `imic` | **(c)**: below |
 | Headset mic | 'jack' (input scope) + an `emic` source | not done (MICD detection, IN1BL) | no | **(d)**: below |
 | Bluetooth A2DP | BTAudioHALPlugin (Apple's, on the root) + a paired device | `bt=7`, bluetoothd up | — | below |
@@ -104,7 +104,7 @@ Boot arguments: the defaults plus **`cs47l93_hp=1`** (and optionally `cs47l93_hp
    - `cs47l93: the headphones: the jack watched (nothing plugged in now)`
    - `hakios-audio: the jack: nothing plugged in; the sound goes to the speakers`
 2. The `audiomxd` stderr shows:
-   - `hakios: audio: the codec has an output, the headphones, with the jack's state (empty)`
+   - `hakios: audio: the codec has an output: the headphones, with the jack's state (empty)`
    - no `asked of object 9 (Codec) ...` lines for 'jack'
 3. The `audiomxd` log shows VirtualAudio's "creating a ... wired-headphones port" and **no** "creating a
    wired-microphone port".
@@ -142,20 +142,56 @@ Boot arguments: the defaults plus **`cs47l93_hp=1`** (and optionally `cs47l93_hp
 
 The default can go on once 1-13 pass. Then `cs47l93_hp=1` joins the root's boot arguments.
 
-## PR B: the earpiece (plan)
+## PR B: the earpiece
 
-- Earpiece routing needs no new hardware path. The top amplifier (MAX98512 at 0x39, I²S channel 0 of UAIF1)
-  *is* the earpiece, and it already runs at the receiver's level (`SPK_GAIN 1`, `AMP_VOL 0x34`). Only the
-  bottom amplifier is raised for the loudspeaker.
-- **Plug-in:** the codec's output gets a mute control on element 3, so that VirtualAudio makes the receiver
-  port. Writes to the codec output with the headphones out are then the receiver's.
-- **Kernel:** an ioctl tells `/dev/hakios-audio` that the samples are for the receiver, and the sink then sends
-  (L+R)/2 to channel 0 and zero to channel 1. Only the top amp makes sound, at the level it already has.
-  Nothing is raised.
-- The new ABI goes into the fork's `bsd/sys/hakios.audio.h`. It is behind a boot switch (`audio_receiver=1`,
-  off by default).
-- Calls do not exist on this build, so the receiver is reached through apps that select it (voice memos on the
-  receiver, or AVAudioSession's `.playAndRecord` without the speaker override).
+**What iOS needs.** VirtualAudio makes its receiver port from the `Codec` device when the codec has a mute
+control (`kAudioDevicePropertyMute`) on **output element 3**. With one on element 4 it makes a speaker port. It
+has no output data sources, so the physical output behind a port is the driver's. On an iPhone that output
+follows those per-element mutes, which VirtualAudio sets as it routes.
+
+**What the S9 has.** No new hardware path is needed. The top amplifier (MAX98512 at 0x39, the left I²S slot of
+UAIF1) *is* the earpiece, and it already runs at the receiver's level (`SPK_GAIN 1`, `AMP_VOL 0x34`). Only the
+bottom amplifier (0x3A, the right slot) is raised for the loudspeaker.
+
+**What changes (plug-in only, no kernel ABI).** With the boot argument **`audio_receiver=1`** (read from
+`kern.bootargs`, off by default):
+
+- The codec has its output even without a jack.
+- The codec has a mute on output element 3. It does **not** have one on element 4, because the loudspeaker is the
+  `Speaker` device here. The mute starts muted, and the plug-in logs each change the HAL makes.
+- While element 3 is unmuted and the headphones do not have the sound, what iOS plays to the codec goes to the
+  kernel as (L+R)/2 on the left slot and **silence on the right**. Only the top amplifier makes sound, at the level
+  it already has. No level is raised.
+- The speaker output's samples are dropped while the earpiece has the sound and the codec is being written, as
+  they are for the headphones.
+- The rules are in `hakios_audio_route.h`. `tools/audio-route-test.sh` checks:
+  - the mute appears only at codec, output scope, element 3, and only with the switch
+  - the mix at every corner value: the right channel stays silent and the result is never louder than the louder
+    side
+  - the parsing of the switch
+
+Calls do not exist on this build. iOS reaches the receiver when an app's audio session plays without the speaker
+override (for example a voice-chat or voice-memo app held to the ear), or through Control Centre if it lists it.
+
+### Phone test needed (PR B)
+
+Boot arguments: the defaults plus **`audio_receiver=1`** (with or without `cs47l93_hp=1`).
+
+**Silent checks, unattended:**
+
+1. `audiomxd` stderr has `the codec has an output: ... the earpiece (audio_receiver=1), muted until the HAL unmutes it`.
+2. The `audiomxd` log has VirtualAudio's "creating a receiver port". It has **no** second "creating a speaker
+   port" for the codec, and no `asked of object 9 (Codec) ... 'mute'` line for element 3.
+3. Playing **digital silence** in an app that uses the receiver (`.playAndRecord`, no speaker override) gives
+   `the earpiece is unmuted by the HAL`. That line is the proof VirtualAudio routes by the mute.
+4. With the level meter's dry run (`hakios_audio_level.h`) on, the right channel is counted as zero while the
+   earpiece is unmuted.
+
+**Owner-present (makes sound):**
+
+5. Phone at the ear, volume low. Play speech in such an app. Expect sound from the earpiece slot only, **nothing
+   from the bottom loudspeaker**, at a quiet earpiece level.
+6. Switch the app to the speaker. The loudspeaker plays, and `the earpiece is muted by the HAL` appears.
 
 ## (c) More built-in microphones (plan)
 
