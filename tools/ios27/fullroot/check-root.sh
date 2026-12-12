@@ -66,13 +66,18 @@ ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plis
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs
 # bluetoothd through hakios-inject with the S9's Bluetooth library)
 on_by_step = {'com.apple.bluetoothd': ('92-audio-bt', '/usr/libexec/hakios-inject')}
-for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd', 'com.apple.imagent', 'com.apple.terminusd'):
+for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd', 'com.apple.terminusd'):
     on = [j for j in jobs.values() if j.get('Label') == gone]
     has = bool(on) and ov.get(gone) is not True
     step = on_by_step.get(gone)
     if has and step and all((j.get('ProgramArguments') or [None])[0] == step[1] for j in on):
         print('ok    on by %s (through %s): %s' % (step[0], step[1], gone)); continue
     print(('FAIL  still enabled: ' if has else 'ok    off: ') + gone); bad |= has
+# imagent is on (lists/daemons-stopgap.list): what crash-looped was MessagesBlastDoorService, which imagent spawns; it must stay renamed
+# by steps.d/50-xpc-disable.sh until its own QuartzCore SIGTRAP is fixed
+bd = r + '/System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/XPCServices/MessagesBlastDoorService.xpc'
+bd_on = os.path.isdir(bd)
+print(('FAIL  not renamed (50-xpc-disable.sh): ' if bd_on else 'ok    renamed: ') + 'MessagesBlastDoorService.xpc'); bad |= bd_on
 # rapportd serves com.apple.CompanionLink: with it off, homed's RPClient activation fails, each failure schedules two retries
 # (2^n every ~2 min) and homed grows to its 320 MB limit in ~38 min (FULLROOT.md, "Stop-gaps (tracked)", homed)
 rp = [j for j in jobs.values() if j.get('Label') == 'com.apple.rapportd']
