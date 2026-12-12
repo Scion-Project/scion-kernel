@@ -3,7 +3,7 @@
 # old markers removed, the shader cache installed only when made from the root's QuartzCore library, and every way it is off.
 set -uo pipefail
 H=$(cd "$(dirname "$0")" && pwd); S=$H/steps.d/82-mtl2-native.sh
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); trap 'rm -rf "$T" "$H/steps.d/.wtwin1.sh" "$H/steps.d/.wtwin2.sh"' EXIT
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -52,6 +52,38 @@ check "ENABLE_METAL_CA=0: no mtl2-native" '[[ ! -e $L/mtl2-native ]]'
 root; rm "$T/r/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib"
 out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
 check "no libmali_metal.dylib in the bundle: no mtl2-native, said loudly" '[[ ! -e $L/mtl2-native ]] && echo "$out" | grep -q "has no libmali_metal.dylib"'
+
+# WEBKIT_GPU_NATIVE=1: WebKit's GPU process native and a Metal client; off by default
+W=com.apple.WebKit.GPU
+root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
+out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE unset: $W in neither list" '[[ "$(cat "$L/mtl2-native")" == backboardd && "$(cat "$L/mtl2-clients")" == backboardd ]]'
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1: native and a client" '[[ "$(cat "$L/mtl2-native")" == "backboardd $W" && "$(cat "$L/mtl2-clients")" == "backboardd $W" ]]'
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1: idempotent" '[[ "$(cat "$L/mtl2-native")" == "backboardd $W" && "$(cat "$L/mtl2-clients")" == "backboardd $W" ]]'
+out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE off again: native list back to backboardd" '[[ "$(cat "$L/mtl2-native")" == backboardd ]]'
+root; mkdir -p "$L"; printf 'backboardd\nPosterBoard\n' > "$L/mtl2-clients"
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 MTL2_NATIVE_PROCESSES="backboardd $W" bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1: other clients kept, names not doubled" '[[ "$(cat "$L/mtl2-clients")" == "backboardd PosterBoard $W" && "$(cat "$L/mtl2-native")" == "backboardd $W" ]]'
+root; mkdir -p "$L"; echo "* -Camera" > "$L/mtl2-clients"
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1: a '*' client list is left alone" '[[ "$(cat "$L/mtl2-clients")" == "* -Camera" ]]'
+root; mkdir -p "$L"; echo "* -$W" > "$L/mtl2-clients"
+out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1: a client list that denies it is left alone, said loudly" '[[ "$(cat "$L/mtl2-clients")" == "* -$W" ]] && echo "$out" | grep -q "denies"'
+root; out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1 without mtl2-clients: said loudly" 'echo "$out" | grep -q "no mtl2-clients"'
+root; out=$(WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 MTL2_NATIVE=0 bash "$S" "$T/r" 2>&1)
+check "WEBKIT_GPU_NATIVE=1 with MTL2_NATIVE=0: nothing, said loudly" '[[ ! -e $L/mtl2-native ]] && echo "$out" | grep -q "needs the native driver"'
+# twins: the step without the client line, and without the native line, are told apart from it
+sed "s/^\( *\)printf '%s %s.*/\1:/" "$S" > "$H/steps.d/.wtwin1.sh"
+root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"; WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$H/steps.d/.wtwin1.sh" "$T/r" >/dev/null 2>&1
+check "WEBKIT twin: without the client line it gets no device" '! cmp -s "$S" "$H/steps.d/.wtwin1.sh" && [[ "$(cat "$L/mtl2-clients")" == backboardd && "$(cat "$L/mtl2-native")" == "backboardd $W" ]]'
+grep -v 'PROCS="$PROCS $WK"' "$S" > "$H/steps.d/.wtwin2.sh"
+root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"; WARM_MALI_METAL=none WEBKIT_GPU_NATIVE=1 bash "$H/steps.d/.wtwin2.sh" "$T/r" >/dev/null 2>&1
+check "WEBKIT twin: without the native line it stays on metal2vulkan" '! cmp -s "$S" "$H/steps.d/.wtwin2.sh" && [[ "$(cat "$L/mtl2-native")" == backboardd ]]'
 
 # 80-metal-ca.sh installs the dylib with the bundle, or removes an older one
 F=$T/f/StarbiteMetal.bundle; mkdir -p "$F/_CodeSignature"
