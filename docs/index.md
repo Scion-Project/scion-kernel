@@ -86,6 +86,8 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
 - [Apps without an App Store account](apps.md): web apps on the home screen from the first boot (`WEBCLIPS=1`), what open-source iOS apps can be built from source and run on a phone at iOS 16.5, and the plan for push.
 - [iOS 27 on a Galaxy S9: build it and install it yourself](ios27/INSTALL-S9.md): what you need, the commands from your own restore image to the home screen, what works, what does not, how to get back. It erases the phone.
 - [iOS 27 on the Galaxy S9: what works, capability by capability](STATUS.md): every user-visible capability, its state on a phone (works, partial, missing, unknown), the source, the layer of the gap and whether it can be moved without a phone.
+- [The flashlight on iOS 27](ios27/TORCH.md): the Galaxy S9's rear LED as a torch only (`torch=1`, off by default): the
+  S2MPB02 bits it may change, once, at start, its current and time limits, Control Centre's path to it, and the phone test.
 - [Moving iOS 27 on the Galaxy S9 to another iOS build](ios27/UPDATING-IOS.md): everything tied to 24A446, what 27.2.1 (24B156) is likely to change, the build manifests of `tools/ios27/builds/`, the steps, the disk and the effort.
 - [iOS 27 on the Galaxy S9](ios27-starlte.md): why it does not boot yet (kernel, CPUs, the builder's inputs), what iOS 27 asks of the kernel, and Darwin 27's system calls on xnu-12377.
 - [The real key store](keystore.md): `keystore_real=1`, off by default: the keychain's keys under the passcode, what that does and does not protect from, and what it costs.

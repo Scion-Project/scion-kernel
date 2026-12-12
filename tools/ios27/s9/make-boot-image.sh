@@ -176,6 +176,9 @@ if [ -n "$SHUB_FILES" ]; then
 	"$PY" "$T27/adt-firmware.py" "$W/ram.adt" "$W/fw.adt" $SHUB_FILES | sed 's/^/make-boot-image: \/scion-firmware: /'
 	mv -f "$W/fw.adt" "$W/ram.adt"
 fi
+# the flashlight's /product/camera flash (MobileGestalt camera-flash: Control Centre's Flashlight), copied from the donor,
+# only when this line asks the kernel for /dev/hakios-torch (torch=1): tools/ios27/camera/adt-camera-flash.py, docs/ios27/TORCH.md
+"$PY" "$T27/camera/adt-camera-flash.py" "$W/ram.adt" "$W/ram.adt" --donor "$DONOR" --line "$LINE" --kernel "$KERNEL"
 # the camera's /arm-io/isp (the Camera app shown) only when this line asks the kernel for the stream (cam_s9=7) and the
 # root's record has the capture device (step 94-camera): tools/ios27/camera/adt-isp-node.py, docs/ios27/CAMERA.md
 "$PY" "$T27/camera/adt-isp-node.py" "$W/ram.adt" "$W/starlte.adt" --when "$CAMERA_NODE" --line "$LINE" --kernel "$KERNEL" \

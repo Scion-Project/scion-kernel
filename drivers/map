@@ -63,6 +63,7 @@ camera/exynos bsd/dev/hakios.exynos_camera_rear.c
 camera/exynos bsd/dev/hakios.exynos_camera_switch.h
 camera/exynos bsd/dev/hakios.exynos_camera_star2.c
 camera/exynos bsd/dev/hakios.exynos_iris.c
+camera/exynos bsd/dev/hakios.s2mpb02_flash.h
 
 haptic   bsd/dev/hakios.haptic.c
 
