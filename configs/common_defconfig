@@ -2647,7 +2647,7 @@ CONFIG_MODEM_AGAIN=y
 # read by inject_sb.c (user space)
 # CONFIG_SB_BAR is not set
 
-# read by inject_sb.c (user space)
+# read by inject_sb.c, sbfps.m (user space)
 # CONFIG_SB_FPS is not set
 
 # read by sbca.c (user space)
