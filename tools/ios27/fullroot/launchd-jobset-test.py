@@ -207,7 +207,7 @@ with tempfile.TemporaryDirectory() as t:
     xr = root(os.path.join(t, 'x'), stock(), fmt=plistlib.FMT_XML)
     rc, o = run(S1, xr, os.path.join(L, 'empty.list'), '--lists', L)
     check('edit-s1.py keeps an XML launchd.plist XML', rc == 0 and open(os.path.join(xr, 'System/Library/xpc/launchd.plist'), 'rb').read(6) == b'<?xml ', o)
-    # --gpsd-off (20-launchd.sh's SCION_GPSD_JOBOFF=1): com.apple.gpsd disabled in disabled.plist, the job left in launchd.plist
+    # --gpsd-off (20-launchd.sh's SCION_GPSD_JOBOFF, on by default): com.apple.gpsd disabled in disabled.plist, the job left in launchd.plist
     g = root(os.path.join(t, 'g'), dict(stock(), **{key('com.apple.gpsd'): job('com.apple.gpsd')}))
     ovp = os.path.join(g, 'private/var/db/com.apple.xpc.launchd/disabled.plist')
     ovl = lambda: plistlib.load(open(ovp, 'rb'))
@@ -222,6 +222,23 @@ with tempfile.TemporaryDirectory() as t:
     plistlib.dump(dict(ovl(), **{'com.apple.gpsd': False}), open(ovp, 'wb'), fmt=plistlib.FMT_BINARY)
     rc, o = run(LAUNCHD, g, L, '--set', 'bp')
     check('edit-launchd.py without --gpsd-off: a hand-set enabled (False) entry is left alone', rc == 0 and ovl().get('com.apple.gpsd') is False, o)
+    # 20-launchd.sh: SCION_GPSD_JOBOFF is on unless 0, or unless SCION_GPSD_OFF=0 (the phone test of 12 Dec passed: LOCATION.md).
+    # The step itself, with an edit-launchd.py beside it that only says what it was given.
+    sd = os.path.join(t, 'stepdir'); os.makedirs(sd)
+    open(os.path.join(sd, '20-launchd.sh'), 'w').write(open(os.path.join(H, 'steps.d', '20-launchd.sh')).read())
+    open(os.path.join(sd, 'edit-launchd.py'), 'w').write('import sys\nprint("ARGS", *sys.argv[1:])\n')
+    def step(**env):
+        e = {k: v for k, v in os.environ.items() if not k.startswith('SCION_GPSD_')}
+        p = subprocess.run(['bash', os.path.join(sd, '20-launchd.sh'), '/nowhere'], env=dict(e, **env), capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+    for env, off in (({}, True), ({'SCION_GPSD_JOBOFF': '1'}, True), ({'SCION_GPSD_JOBOFF': '0'}, False),
+                     ({'SCION_GPSD_OFF': '0'}, False), ({'SCION_GPSD_OFF': '0', 'SCION_GPSD_JOBOFF': '1'}, True),
+                     ({'SCION_GPSD_OFF': '1'}, True), ({'SCION_GPSD_OFF': '1', 'SCION_GPSD_JOBOFF': '0'}, False)):
+        rc, o = step(**env)
+        check('20-launchd.sh %s: edit-launchd.py is %s --gpsd-off' % (' '.join('%s=%s' % kv for kv in sorted(env.items())) or '(no variable)',
+              'given' if off else 'not given'), rc == 0 and 'ARGS /nowhere' in o and ('--gpsd-off' in o.split()) is off, o)
+    rc, o = step(SCION_GPSD_JOBOFF='yes')
+    check('20-launchd.sh SCION_GPSD_JOBOFF=yes: refused, edit-launchd.py not run', rc != 0 and '0 or 1' in o and 'ARGS' not in o, o)
 
 # ---- the repository's own lists ----
 REAL = os.path.join(H, 'lists')
