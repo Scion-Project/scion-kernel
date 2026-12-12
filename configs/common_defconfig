@@ -2455,7 +2455,7 @@ CONFIG_MODEM_AGAIN=y
 # WRITE_VALUE on JS1 (A5XELTEGPU.cpp; done on the phone, 0226)
 # CONFIG_HEROGPU is not set
 
-# read by herolte_ufs.c (kernel)
+# read by herolte_log.c, herolte_ufs.c (kernel)
 # CONFIG_HEROLOG is not set
 
 # read by herolte_touch.c (kernel)
@@ -2770,7 +2770,7 @@ CONFIG_MODEM_AGAIN=y
 # (a test, with sweetchg=2; off by default) for the first MIN minutes (30 at most) the input held at
 # CONFIG_SWEETCHG_DRAIN is not set
 
-# read by herolte_ufs.c (kernel)
+# read by herolte_log.c, herolte_ufs.c (kernel)
 # CONFIG_SWEETDUMPFILE is not set
 
 # a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
