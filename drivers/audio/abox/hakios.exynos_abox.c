@@ -171,6 +171,8 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.cs47l93_mic.h"    /* the codec told when a capture starts and ends */
+#include "hakios.mic_level.h"     /* what the samples say of the microphone */
 #ifndef VM_WIMG_WCOMB
 #define VM_WIMG_WCOMB           0x6     /* osfmk/arm/memory_types.h (not reachable from bsd/dev): Normal, uncached */
 #endif
@@ -1813,8 +1815,9 @@ rec_thread(__unused void *arg, __unused wait_result_t result)
  */
 static bool live, live_refused;                 /* WDMA1 runs for iOS; it did not start: not again until iOS closes */
 static uint32_t live_last;                      /* how far into the ring WDMA1's samples have been taken */
-static uint64_t live_frames, live_squares, live_began_us, live_said_us;
-static uint32_t live_peak, live_zeroes, live_count;
+static uint64_t live_frames, live_began_us, live_said_us;
+static uint32_t live_count;
+static struct mic_level live_level;             /* the left slot's level (hakios.mic_level.h): no sample is kept */
 static int16_t live_mono[REC_PERIOD_BYTES / FRAME_BYTES];
 
 static bool
@@ -1829,6 +1832,8 @@ live_start(void)
 		rec_stop();
 		return false;
 	}
+	/* the codec's microphones for this capture (with abox_mic=1 they are on already and this does nothing) */
+	hakios_cs47l93_capture(cs47l93_capture_word(CS47L93_MIC_MAIN, CS47L93_MIC_MAIN));
 	(void)poke_bits(&abox, "WDMA1_CTRL0 (ENABLE)", W1(RDMA_CTRL0), RDMA_ENABLE, RDMA_ENABLE);
 	wdma_on = true;
 	(void)poke_bits(&abox, "UAIF0_CTRL0 (MIC_ENABLE)", ABOX_UAIF_CTRL0(0), UAIF_MIC_ENABLE, UAIF_MIC_ENABLE);
@@ -1836,12 +1841,13 @@ live_start(void)
 	if (!wait_bits(&abox, W1(RDMA_STATUS), RDMA_PROGRESS, RDMA_PROGRESS, 2000, &took)) {
 		say("abox: mic: WDMA1 has not started after %llu us (STATUS %#x, CTRL0 %#x, UAIF0 STATUS %#x): no microphone until iOS "
 		    "opens it again\n", took, rd(&abox, W1(RDMA_STATUS)), rd(&abox, W1(RDMA_CTRL0)), rd(&abox, ABOX_UAIF_STATUS(0)));
+		hakios_cs47l93_capture(0);
 		rec_stop();
 		return false;
 	}
 	live_last = 0;
-	live_frames = live_squares = 0;
-	live_peak = live_zeroes = 0;
+	live_frames = 0;
+	mic_level_start(&live_level);
 	live_began_us = live_said_us = now_us();
 	hakios_audio_input_begin();
 	live = true;
@@ -1854,11 +1860,16 @@ live_say(const char *when)
 	uint64_t skipped = 0, dry = 0;
 
 	hakios_audio_input_counts(&skipped, &dry);
-	say("abox: mic: %s: %llu.%02llu s heard in %llu.%01llu s, RMS %u, peak %u (of 32768), %u samples exactly 0; "
+	say("abox: mic: %s: %llu.%02llu s heard in %llu.%01llu s, RMS %u, peak %u (of 32768), %llu samples exactly 0; "
 	    "%llu frames skipped as late, %llu reads short\n", when, live_frames / HAKIOS_ABOX_RATE,
 	    live_frames % HAKIOS_ABOX_RATE * 100 / HAKIOS_ABOX_RATE, (now_us() - live_began_us) / 1000000,
-	    (now_us() - live_began_us) / 100000 % 10, live_frames ? isqrt64(live_squares / live_frames) : 0, live_peak, live_zeroes,
+	    (now_us() - live_began_us) / 100000 % 10, mic_level_rms10(&live_level) / 10, live_level.peak, live_level.zeroes,
 	    skipped, dry);
+	/* the same samples in the numbers that tell a live microphone from a dead path (hakios.mic_level.h) */
+	say("abox: mic: level: RMS %u.%u, zeroes %u of 1000 (noise of this RMS has %u), crossings %u Hz, tilt %u of 1000: %s\n",
+	    mic_level_rms10(&live_level) / 10, mic_level_rms10(&live_level) % 10, mic_level_zero_permille(&live_level),
+	    mic_level_noise_zero_permille(mic_level_rms10(&live_level)), mic_level_crossing_hz(&live_level, HAKIOS_ABOX_RATE),
+	    mic_level_tilt_permille(&live_level), mic_verdict_name(mic_level_verdict(&live_level)));
 }
 
 static void
@@ -1866,6 +1877,7 @@ live_stop(const char *why)
 {
 	live = false;
 	live_say(why);
+	hakios_cs47l93_capture(0);      /* (with abox_mic's bit 2: the microphones lose their power again) */
 	rec_stop();
 }
 
@@ -1889,12 +1901,9 @@ live_follow(void)
 		frames = bytes / FRAME_BYTES;
 		for (uint32_t i = 0; i < frames; i++) {
 			int32_t v = stereo[2 * i];
-			uint32_t a = (uint32_t)(v < 0 ? -v : v);
 
 			live_mono[i] = (int16_t)v;
-			live_squares += (uint64_t)((int64_t)v * v);
-			live_peak = a > live_peak ? a : live_peak;
-			live_zeroes += v == 0;
+			mic_level_add(&live_level, v);
 		}
 		hakios_audio_input_put(live_mono, frames);
 		live_frames += frames;

@@ -30,6 +30,7 @@
 #include <sys/hakios.sensors.h>
 #include <sys/hakios.sta.h>
 #include <sys/hakios.virtio_blk.h>
+#include "hakios.cs47l93_mic.h"
 
 /* the ends of a run (loader_return.c, the guards), which have no header of their own */
 void hakios_adsp_stop(void);
@@ -234,6 +235,7 @@ bool hakios_abox_headphones(__unused bool on) { return false; }      /* the code
 #endif
 #ifndef HAKIOS_CS47L93
 void hakios_cs47l93_console(__unused const char *arg) {}        /* the USB console's "codec": nothing to drive */
+void hakios_cs47l93_capture(__unused uint32_t word) {}          /* ABOX's capture: no codec to switch */
 void hakios_cs47l93_quiesce(void) {}
 #endif
 #ifndef HAKIOS_MAX98512
