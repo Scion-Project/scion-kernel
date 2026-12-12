@@ -854,7 +854,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `hakios_dev_strict` | K | `hakios.dev_strict.h` | `CONFIG_HAKIOS_DEV_STRICT` |  |
 | `herofg` | K | `herolte_battery.c` | `CONFIG_HEROFG` |  |
 | `herogpu` | K | `herolte_gpu.c` | `CONFIG_HEROGPU` |  |
-| `herolog` | K | `herolte_ufs.c` | `CONFIG_HEROLOG` |  |
+| `herolog` | K | `herolte_log.c`, `herolte_ufs.c` | `CONFIG_HEROLOG` |  |
 | `herotouch` | K | `herolte_touch.c` | `CONFIG_HEROTOUCH` |  |
 | `herotouchslow` | K | `herolte_touch.c` | `CONFIG_HEROTOUCHSLOW` |  |
 | `hfs_corruption_panics` | K | `0026-stage-hfs.patch`, `sweet_hfs_iokit.c` | `CONFIG_HFS_CORRUPTION_PANICS` |  |
@@ -960,7 +960,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetc2log` | K | `sweet_c2.c` | `CONFIG_SWEETC2LOG` |  |
 | `sweetc2max` | K | `sweet_c2.c` | `CONFIG_SWEETC2MAX` |  |
 | `sweetchg_drain` | K | `starlte_charger.c` | `CONFIG_SWEETCHG_DRAIN` |  |
-| `sweetdumpfile` | K | `herolte_ufs.c` | `CONFIG_SWEETDUMPFILE` |  |
+| `sweetdumpfile` | K | `herolte_log.c`, `herolte_ufs.c` | `CONFIG_SWEETDUMPFILE` |  |
 | `sweetepoch` | K | `starlte_rtc.c` | `CONFIG_SWEETEPOCH` |  |
 | `sweetfb_copythreads` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_COPYTHREADS` |  |
 | `sweetfb_gpu` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_GPU` |  |
@@ -980,7 +980,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetlog` | K | `sweet_ufs.c` | `CONFIG_SWEETLOG` |  |
 | `sweetm3unpin` | K | `sweet_a64e.c` | `CONFIG_SWEETM3UNPIN` |  |
 | `sweetprof_us` | K | `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
-| `sweetreboot` | K | `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
+| `sweetreboot` | K | `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetspeed` | K | `sweet_a64e.c` | `CONFIG_SWEETSPEED` |  |
 | `sweetsurfdbg` | K | `SweetSurface.cpp` | `CONFIG_SWEETSURFDBG` |  |
 | `sweettouch` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCH` |  |

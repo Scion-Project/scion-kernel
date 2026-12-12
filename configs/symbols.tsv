@@ -353,7 +353,7 @@ HALT_OFF	arg	halt_off	Chip, thermal and PMIC	k	hakios.exynos_poweroff.c
 HAPTIC_EFFECT	arg	haptic_effect	Haptics and torch	k	hakios.haptic.c	
 HEROFG	arg	herofg	User space	k	herolte_battery.c	
 HEROGPU	arg	herogpu	User space	k	herolte_gpu.c	WRITE_VALUE on JS1 (A5XELTEGPU.cpp; done on the phone, 0226)
-HEROLOG	arg	herolog	User space	k	herolte_ufs.c	
+HEROLOG	arg	herolog	User space	k	herolte_log.c,herolte_ufs.c	
 HEROTOUCH	arg	herotouch	User space	k	herolte_touch.c	
 HEROTOUCHSLOW	arg	herotouchslow	User space	k	herolte_touch.c	
 HFS_CORRUPTION_PANICS	arg	hfs_corruption_panics	User space	k	0026-stage-hfs.patch,sweet_hfs_iokit.c	
@@ -676,7 +676,7 @@ SWEETCHG_DRAIN	arg	sweetchg_drain	User space	k	starlte_charger.c	(a test, with s
 SWEETCONTEE	arg	sweetcontee	CPU, memory and boot	k	(patch)	
 SWEETCRASHIMG	arg	sweetcrashimg	CPU, memory and boot	k	(patch)	
 SWEETCRASHTERSE	arg	sweetcrashterse	CPU, memory and boot	k	(patch)	
-SWEETDUMPFILE	arg	sweetdumpfile	User space	k	herolte_ufs.c	
+SWEETDUMPFILE	arg	sweetdumpfile	User space	k	herolte_log.c,herolte_ufs.c	
 SWEETEACCES	arg	sweeteacces	CPU, memory and boot	k	(patch)	
 SWEETEPOCH	arg	sweetepoch	User space	k	starlte_rtc.c	a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
 SWEETFAST	arg	sweetfast	CPU, memory and boot	k	(patch)	
@@ -714,7 +714,7 @@ SWEETMSG	arg	sweetmsg	CPU, memory and boot	k	(patch)
 SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)	
 SWEETPROF_US	arg	sweetprof_us	User space	k	sweet_prof.c	
 SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)	
-SWEETREBOOT	arg	sweetreboot	User space	k	herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
+SWEETREBOOT	arg	sweetreboot	User space	k	herolte_log.c,herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
 SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
