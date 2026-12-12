@@ -3,7 +3,9 @@
  *   the CS47L93's jack (drivers/audio/codec/hakios.cs47l93_jack.h): the value phones have logged reads as nothing
  *   plugged in, a change is taken after three equal reads and not before, bounces are ignored, the volume's cap holds;
  *   HakiosAudio.driver's decisions (userland/src/hakios_audio_route.h): which device shows a jack in which scope, and
- *   whose samples the kernel is given, over a made-up session of plugging in, playing and pulling out.
+ *   whose samples the kernel is given, over a made-up session of plugging in, playing and pulling out; the earpiece's
+ *   mute (only element 3 of the codec's output), its mix (the top amplifier alone, never louder than what came in),
+ *   and the boot-arg that switches it on.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,7 +151,7 @@ session(void)
 
 		if (c[i].codec_writes) {
 			codec_last = ns;
-			codec_given = route_take_codec(c[i].headphones);
+			codec_given = route_take_codec(c[i].headphones, false);
 			codec_to_kernel_without_hp += codec_given && !c[i].headphones;
 		}
 		if (c[i].speaker_writes) {
@@ -180,6 +182,90 @@ session(void)
 	CHECK(route_take_speaker(true, false), "the headphones, no headphones port: the speaker's output plays (as today)");
 }
 
+static void
+receiver(void)
+{
+	const uint32_t scopes[] = { ROUTE_SCOPE_GLOBAL, ROUTE_SCOPE_INPUT, ROUTE_SCOPE_OUTPUT };
+
+	/* the mute: element 3 of the codec's output, with the switch; never element 4 (a second speaker port) nor 0 */
+	for (unsigned i = 0; i < 3; i++) {
+		for (uint32_t e = 0; e < 8; e++) {
+			bool want = scopes[i] == ROUTE_SCOPE_OUTPUT && e == 3;
+
+			CHECK(route_has_receiver_mute(ROUTE_DEVICE_CODEC, true, scopes[i], e) == want, "codec scope %08x element %u",
+			    scopes[i], e);
+			CHECK(!route_has_receiver_mute(ROUTE_DEVICE_CODEC, false, scopes[i], e), "no mute without the switch");
+			CHECK(!route_has_receiver_mute(ROUTE_DEVICE_SPEAKER, true, scopes[i], e), "the speaker has none");
+			CHECK(!route_has_receiver_mute(ROUTE_DEVICE_OTHER, true, scopes[i], e), "the others have none");
+		}
+	}
+
+	/* where the codec's samples go */
+	CHECK(route_codec_target(true, false) == ROUTE_TO_HEADPHONES, "the headphones");
+	CHECK(route_codec_target(true, true) == ROUTE_TO_HEADPHONES, "the headphones win over the earpiece");
+	CHECK(route_codec_target(false, true) == ROUTE_TO_RECEIVER, "the earpiece, unmuted");
+	CHECK(route_codec_target(false, false) == ROUTE_DROP, "neither: dropped");
+	CHECK(!route_take_codec(false, false) && route_take_codec(false, true) && route_take_codec(true, false), "taken");
+
+	/* the mix: left (L+R)/2, right 0, never louder than the louder side, every corner */
+	{
+		const int16_t corner[] = { 32767, -32768, 0, 1, -1, 12345, -23456 };
+		const unsigned nc = sizeof(corner) / sizeof(corner[0]);
+
+		for (unsigned a = 0; a < nc; a++) {
+			for (unsigned b = 0; b < nc; b++) {
+				int16_t f[2] = { corner[a], corner[b] };
+				int la = corner[a] < 0 ? -corner[a] : corner[a], lb = corner[b] < 0 ? -corner[b] : corner[b];
+				int out;
+
+				route_receiver_mix(f, 1);
+				out = f[0] < 0 ? -f[0] : f[0];
+				CHECK(f[1] == 0, "the right (the loudspeaker) is silent: %d", f[1]);
+				CHECK(f[0] == ((int)corner[a] + (int)corner[b]) / 2, "(%d + %d) / 2 = %d", corner[a], corner[b], f[0]);
+				CHECK(out <= (la > lb ? la : lb), "never louder than the louder side (%d, %d -> %d)", corner[a],
+				    corner[b], f[0]);
+			}
+		}
+	}
+	{
+		int16_t buf[2 * 480];
+		int peak_l = 0, peak_r = 0;
+
+		for (unsigned i = 0; i < 480; i++) {
+			buf[2 * i] = (int16_t)(i * 68 - 16000);
+			buf[2 * i + 1] = (int16_t)(16000 - i * 68);
+		}
+		route_receiver_mix(buf, 480);
+		for (unsigned i = 0; i < 480; i++) {
+			int l = buf[2 * i] < 0 ? -buf[2 * i] : buf[2 * i], r = buf[2 * i + 1];
+
+			peak_l = l > peak_l ? l : peak_l;
+			peak_r = r != 0 ? 1 : peak_r;
+		}
+		CHECK(peak_r == 0, "a whole buffer: the right silent");
+		CHECK(peak_l == 0, "opposite sides cancel: %d", peak_l);
+	}
+
+	/* the switch */
+	CHECK(route_boot_arg_on("audio_receiver=1", "audio_receiver"), "alone");
+	CHECK(route_boot_arg_on("abox=8 audio_receiver=1 cs47l93_hp=1", "audio_receiver"), "in the middle");
+	CHECK(route_boot_arg_on("abox=8\taudio_receiver=1", "audio_receiver"), "after a tab");
+	CHECK(!route_boot_arg_on("audio_receiver=0", "audio_receiver"), "=0");
+	CHECK(!route_boot_arg_on("audio_receiver=10", "audio_receiver"), "=10");
+	CHECK(!route_boot_arg_on("audio_receiver=1x", "audio_receiver"), "=1x");
+	CHECK(!route_boot_arg_on("xaudio_receiver=1", "audio_receiver"), "a longer name");
+	CHECK(!route_boot_arg_on("audio_receiver_x=1", "audio_receiver"), "a name it begins");
+	CHECK(!route_boot_arg_on("audio_receiver", "audio_receiver"), "no value");
+	CHECK(!route_boot_arg_on("audio_receiver=", "audio_receiver"), "an empty value");
+	CHECK(!route_boot_arg_on("", "audio_receiver") && !route_boot_arg_on(NULL, "audio_receiver") &&
+	    !route_boot_arg_on("a=1", "") && !route_boot_arg_on("a=1", NULL), "nothing");
+	CHECK(route_boot_arg_on("x=audio_receiver=1 audio_receiver=1", "audio_receiver"), "the word, not inside a value");
+	CHECK(!route_boot_arg_on("x=audio_receiver=1", "audio_receiver"), "not inside another's value");
+
+	/* the speaker's output while the earpiece has the sound and the codec is written: dropped */
+	CHECK(!route_take_speaker(true, true), "the codec has the sound and is written: the speaker's output dropped");
+}
+
 int
 main(void)
 {
@@ -187,10 +273,12 @@ main(void)
 	volume();
 	jack_property();
 	session();
+	receiver();
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);
 		return 1;
 	}
-	printf("the headphone route: the jack, the cap, the jack property and whose samples the kernel gets, all as meant\n");
+	printf("the headphone and earpiece routes: the jack, the cap, the jack property, the receiver's mute, mix and switch, "
+	    "and whose samples the kernel gets, all as meant\n");
 	return 0;
 }
