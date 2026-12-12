@@ -1614,7 +1614,9 @@ mo_held_format(uint64_t format)
  * texture is held (mo_held_format); the two-plane YCbCr formats (Metal's 500-620, every one the bridge has a pipeline
  * for) as RGBA16Float, the frontend's converted colour (a YCbCr texture is held in an RGBA16Float shadow, N13, so a pass
  * renders into that and the store converts it back into the planes); the bfloat formats as the float32 ones that hold every bfloat value exactly; RGBX8Snorm
- * as RGBA8Snorm, the 8-bit snorm target v6 has. */
+ * as RGBA8Snorm, the 8-bit snorm target v6 has; R10Unorm_PACKED / RG10Unorm_PACKED (588/589) as R16Unorm / RG16Unorm:
+ * FigMetalTransfer pre-compiles plane-transfer pipelines in them and only needs the pipeline state to exist (a texture
+ * of either stays refused by name, so no pass renders into one). */
 static bool
 mo_two_plane_ycbcr(uint64_t format)
 {
@@ -1636,6 +1638,8 @@ mo_pipeline_format(uint64_t format)
    case 66: return 105;  /* RG16Bfloat: RG32Float */
    case 116: return 125; /* RGBA16Bfloat: RGBA32Float */
    case 302: return 72;  /* RGBX8Snorm: RGBA8Snorm */
+   case 588: return 20;  /* R10Unorm_PACKED: R16Unorm (FigMetalTransfer's plane-transfer pipelines; no texture of it) */
+   case 589: return 60;  /* RG10Unorm_PACKED: RG16Unorm (the same) */
    default: return mo_held_format(format);
    }
 }
