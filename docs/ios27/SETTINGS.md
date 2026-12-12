@@ -149,3 +149,11 @@ The change: `fullroot/steps.d/47-storage.sh` (default on, `ENABLE_STORAGE_JOBS=0
 changed (the root is HFS+, so claiming APFS would be false). `check-root.sh` fails a root where storagedatad, storagekitd,
 spaceattributiond or com.apple.cache_delete is not an enabled job, or where spaceattributiond still has a device-tree limit. Tested on a
 synthetic root (`fullroot/storage-step-test.sh`, in CI); NOT RUN ON A PHONE.
+
+Phone 1, 12 Dec 2026 (notes fileindexerd-1212, boot FT2, the step's change made on the running root): the step is now **default off**.
+Loaded on the HFS+ root, spaceattributiond checks /private/var and /private/var/mobile for `VOL_CAP_FMT_CLONE_MAPPING` (full clone
+tracking, an APFS feature that sweet_hfs does not claim: its clonefile is a copy), logs "Space Attribution Framework is NOT supported"
+and exits 0; launchd starts it again every 10 s from boot +23 s for as long as the phone is up (21 starts in 3.5 min; the loop
+went on with fileindexerd stopped). Beyond that check the framework's work is APFS-private fsctls (six 'J' commands), which HFS+
+answers with ENOTTY, so loading the job cannot make iPhone Storage work on this root. `ENABLE_STORAGE_JOBS=1` still applies the step;
+`check-root.sh` requires the limit to be gone only then. Whether iPhone Storage still spins with the job left limited is not measured.
