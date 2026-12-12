@@ -167,9 +167,6 @@
 #include "hakios.dev_strict.h"
 
 extern void HakiosBTNodeStart(const uint8_t *hci_address, uint32_t speed);
-#if !__has_include(<vm/vm_kern_xnu.h>)   /* xnu-8796 only: image/partition helpers */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
-#endif
 
 #define UART_PA                 EXYNOS_UART_BT_PA
 #define CMU_PERIC1_PA           EXYNOS_CMU_PERIC1_PA

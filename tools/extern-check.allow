@@ -174,7 +174,6 @@ fork:pexpert/arm/pe_serial.c iso_font
 drivers/audio/abox/hakios.exynos_abox.c hakios_dma32_alloc
 drivers/audio/abox/hakios.exynos_abox.c hakios_usb_picture
 drivers/audio/hakios.adsp.c hakios_aop_mailbox_lock
-drivers/audio/hakios.adsp.c hakios_image_file
 drivers/audio/hakios.adsp.c hakios_rsc_lock
 drivers/audio/hakios.adsp.c hakios_smem_alloc_lock
 drivers/audio/hakios.adsp.c mdevgetkernelrange
@@ -185,7 +184,6 @@ drivers/audio/hakios.audio.c kvtophys
 drivers/audio/hakios.audio.c loader_sound
 drivers/audio/hakios.sound.c hakios_smmu_lock
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c HakiosBTNodeStart
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c hakios_image_file
 drivers/bluetooth/bcm4361/hakios.bt_node.cpp HakiosBTNodeStart
 drivers/camera/exynos/hakios.exynos_camera.c hakios_usb_picture
 drivers/camera/exynos/hakios.exynos_camera.c pmap_valid_page
@@ -204,13 +202,11 @@ drivers/core/hakios.physmap.cpp hakios_physmap_wc
 drivers/core/hakios.stubs.c loader_log_line
 drivers/core/hakios.stubs.c vprintf
 drivers/core/hakios.systrace.c syscallnames
-drivers/display/dpu/hakios.exynos_dpu.c IOSleep
 drivers/display/panel/hakios.lga_panel.c hakios_panel_register
 drivers/display/panel/hakios.s6e3ha8.c hakios_panel_register
 drivers/gpu/adreno/hakios.adreno.c HakiosGPUStart
 drivers/gpu/adreno/hakios.adreno.c HakiosGPUStop
 drivers/gpu/adreno/hakios.adreno.c MiniIOMobileFramebufferShow
-drivers/gpu/adreno/hakios.adreno.c hakios_image_file
 drivers/gpu/adreno/hakios.adreno.c hakios_tl
 drivers/gpu/adreno/hakios.adreno.c mdevgetkernelrange
 drivers/gpu/adreno/hakios.adreno.c mdevlookup
@@ -245,13 +241,11 @@ drivers/input/touch/hakios.goodix.c hakios_tl
 drivers/input/touch/hakios.s6sy761.c kernel_thread_start_priority
 drivers/media/mfc/hakios.exynos_mfc.c gic_v3_spi_attach
 drivers/media/mfc/hakios.exynos_mfc.c hakios_exynos_bus_busy
-drivers/media/mfc/hakios.exynos_mfc.c hakios_image_file
 drivers/media/mfc/hakios.exynos_mfc.c hakios_surface_mfc_frame
 drivers/media/mfc/hakios.exynos_mfc.c hakios_surface_written
 drivers/media/mfc/hakios.exynos_mfc.c ml_io_map
 drivers/media/mfc/hakios.exynos_mfc.c pmap_valid_page
 drivers/modem/hakios.mpss.c hakios_aop_mailbox_lock
-drivers/modem/hakios.mpss.c hakios_image_file
 drivers/modem/hakios.mpss.c hakios_rsc_lock
 drivers/modem/hakios.mpss.c hakios_smem_alloc_lock
 drivers/modem/hakios.mpss.c hakios_smmu_lock
@@ -307,7 +301,6 @@ drivers/soc/exynos/hakios.exynos_m3.c thread_block
 drivers/soc/exynos/hakios.exynos_m3.c thread_deallocate
 drivers/soc/exynos/hakios.exynos_tee.c IOFreeAligned
 drivers/soc/exynos/hakios.exynos_tee.c IOMallocAligned
-drivers/soc/exynos/hakios.exynos_tee.c IOSleep
 drivers/soc/exynos/hakios.exynos_tee.c cpu_to_processor
 drivers/soc/exynos/hakios.exynos_tee.c ml_cpu_idle_time
 drivers/soc/exynos/hakios.exynos_tee.c thread_bind
@@ -333,9 +326,7 @@ drivers/storage/ufs/hakios.ufshc.c cpu_broadcast_xcall
 drivers/storage/ufs/hakios.ufshc.c ml_set_interrupts_enabled
 drivers/storage/ufs/hakios.ufshc.c pmap_valid_address
 drivers/usb/hakios.dwc3.c hakios_abox_console
-drivers/usb/hakios.dwc3.c hakios_adreno_stop
 drivers/usb/hakios.dwc3.c hakios_adsp_stop
-drivers/usb/hakios.dwc3.c hakios_bt_console
 drivers/usb/hakios.dwc3.c hakios_cs47l93_console
 drivers/usb/hakios.dwc3.c hakios_exynos_cpufreq_touch
 drivers/usb/hakios.dwc3.c hakios_fb_scanned
@@ -349,14 +340,11 @@ drivers/usb/hakios.dwc3.c hakios_net_console_names
 drivers/usb/hakios.dwc3.c hakios_net_console_ping
 drivers/usb/hakios.dwc3.c hakios_net_console_stat
 drivers/usb/hakios.dwc3.c hakios_net_console_tcp
-drivers/usb/hakios.dwc3.c hakios_panel_brightness
 drivers/usb/hakios.dwc3.c hakios_ssp_console
 drivers/usb/hakios.dwc3.c hakios_sta_console_scan
 drivers/usb/hakios.dwc3.c hakios_ufs_summary
 drivers/usb/hakios.dwc3.c hakios_var_save_on_return
 drivers/usb/hakios.dwc3.c hakios_warm_console
-drivers/usb/hakios.dwc3.c hakios_wifi_report
-drivers/usb/hakios.dwc3.c hakios_wifi_stop
 drivers/usb/hakios.dwc3.c kernel_thread_start
 drivers/usb/hakios.dwc3.c loader_log_tap_set
 drivers/usb/hakios.dwc3.c thread_deallocate
@@ -372,9 +360,7 @@ drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_count
 drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_detach
 drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_mask
 drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_unmask
-drivers/wifi/brcmfmac/hakios.brcmfmac.c hakios_image_file
 drivers/wifi/hakios.wifi.c hakios_aop_mailbox_lock
-drivers/wifi/hakios.wifi.c hakios_image_file
 drivers/wifi/hakios.wifi.c mdevgetkernelrange
 drivers/wifi/hakios.wifi.c mdevlookup
 drivers/wifi/hakios.wlan.cpp HakiosWLANStart

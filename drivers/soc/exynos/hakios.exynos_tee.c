@@ -109,7 +109,6 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.xnu.h>
 extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
-extern void IOSleep(unsigned milliseconds);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 extern void *cpu_to_processor(int cpu);
 extern void *thread_bind(void *processor);
