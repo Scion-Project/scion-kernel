@@ -200,6 +200,8 @@ jobs:
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
         run: sh tools/thermal-gov-test.sh
+      - name: Quieter diagnostics while the Galaxy S9's screen is off (hakios.quiet_diag.h), the UFS log written less often but never a line lost, the governor's lines never more often than today; seven broken variants must fail (sanitizers)
+        run: sh tools/quiet-diag-test.sh
       - name: The Galaxy S9's charging rules, its charger guard and the fast-charge path's conditions (hakios.max77705_charge.h) (sanitizers)
         run: sh tools/max77705-charge-test.sh
       - name: The Galaxy S9's vibration motor (hakios.max77705_haptic.h) changes no MAX77705 bit off its allow-list (no charger, fuel-gauge or USB-C switch register, refused before the bus is touched), keeps its strength, duty and run-time limits (sanitizers)

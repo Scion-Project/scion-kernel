@@ -28,6 +28,7 @@ drivers/power/exynos/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
 drivers/power/exynos/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
 drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h bsd/dev/hakios.exynos_cpufreq_ceiling.h
+drivers/power/exynos/hakios.quiet_diag.h bsd/dev/hakios.quiet_diag.h
 drivers/power/exynos/hakios.screen_off.h bsd/dev/hakios.screen_off.h
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c bsd/dev/hakios.exynos_pcie.c
 drivers/wifi/brcmfmac/hakios.brcmfmac.c bsd/dev/hakios.brcmfmac.c
