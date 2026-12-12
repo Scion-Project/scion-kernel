@@ -105,12 +105,12 @@ CPU_ON) and the display request's logging, all off, never run on a phone; 16.5's
 | 1b | the governor with the screen off: the M3s' floor down to `gov_off_big_min` after `gov_off_after_s`, a longer window, frames boost nothing | `gov_off_big_min=650000 gov_off_ms=200` | fork PR + header here, built |
 | 1c | touch polled slower with the screen off and nothing going on | `startouch_off_ms=100` | fork PR, built |
 | 1d | the Wi-Fi poll spaced out on a quiet link, back to 2 ms at the first find | `brcmfmac_poll_idle_ms=32` | PR here, built |
-| 1e | backboardd's own display-off request: why iOS 27 never sends 0 (the 16.5 line did) | - | to find; until then `display_test` stands in |
-| 1f | c2 on the A55s, per CPU-IDLE.md's 8-step phone plan from `sweetc2dry=1` | `sweetc2=` | built (QEMU), phone plan exists |
-| 1g | the M3s parked while the screen is off (`m3off`, CPU_OFF) | `m3off=` + a screen-off rule | m3off built; the rule to write |
-| 1h | the sensor hub told LCD off, its batching | - | to write |
-| 1i | quieter diagnostics while off: the governor's lines, the 10 s UFS log write | - | to write |
-| 1j | gpsd's crash loop; wifid's power-save mode | - | to find |
+| 1e | why iOS 27 never sends display off: SpringBoard waits for a CoreBrightness display-mode transition before it asks CoreAnimation for the display state, and CoreBrightness has no container for the display (`No container for handle Display(id: 1)`), most likely because no `AppleARMBacklight` service exists (section 6) | `backlight=1` | fork PR xnu#130, built; the cause's last link is inferred, one boot settles it; until then `display_test` stands in |
+| 1f | c2 on the A55s, per CPU-IDLE.md's 8-step phone plan from `sweetc2dry=1` | `sweetc2=` | built (QEMU); never run on a phone, which is the only thing that blocks it (section 6) |
+| 1g | the M3s while nobody uses the phone: the floor lowered when no finger and no frame for 3 s (the built-in `cpufreq_gov_big_min=1794000` equals the four-core ceiling, which is why the cluster sat at 1794 MHz in 591 of 591 samples); cpus 7 and 6 offline while the screen is off | `gov_idle_big_min=650000`, `gov_off_park=1` (+ `m3off=2 processor_exit=1`) | xnu#127 + header and test here (#638), built |
+| 1h | the sensor hub told the screen is off with its own messages (SLEEP 0xD2 / WAKEUP 0xD1), and its sensors read slower meanwhile | `shub_lcd=1` (told only), `shub_lcd=2` (+ `shub_off_ms`, `shub_off_keep`) | #641 + xnu#128, built |
+| 1i | quieter diagnostics while off: the UFS ring written every S seconds (and when a quarter of it waits), the governor's lines every S seconds | `herolog_off_s=60`, `gov_off_log=30` | xnu#129 + header and test here (#642), built |
+| 1j | gpsd relaunched every 60 s; wifid's refused requests every 10 s and 30 s | - | found, not fixed (section 6): needs one boot with `sweettracename=gpsd` |
 | 1k | the MCT driver (needed by SICD) | - | to write |
 
 **Stage 2, real sleep**: CPD on the M3s, then SICD (MCT + idle-ip reporting), then system suspend with the wake sources
@@ -127,7 +127,8 @@ Every test boots a test line with `sweetreboot=86400 sweetwdog=60` (or `sweetpan
 2. Boot on the cable, wait for the Home screen plus 5 min. Check the log for `STARLTE DRAIN: the gauge read every 300 s`.
 3. Screen off: the console's `button lock`. Look for `SWEET FB: display off` and `STARLTE DISPLAY: the screen off`. If
    neither comes within 30 s (iOS 27 does not ask), `sysctl kern.hakios.display_test=1`, and note it in the result.
-4. Take the cable out. Leave it **4 hours** (2 at the least) without touching it.
+4. **OWNER-PRESENT**: take the cable out. Leave it **4 hours** (2 at the least) without touching it. (Steps 4 and 5 need
+   a person at the phone; everything else is run from the console. For unattended runs use the proxy P below.)
 5. Put the cable back, `button lock` (the screen should come back), then read the `STARLTE DRAIN:` lines from the
    persistent log (the UFS ring the console is written to every 10 s), as other phone tests read it.
 6. From the lines with `cable out`: drop those of the first 10 minutes (the gauge settles); A = the first left, B = the
@@ -138,6 +139,34 @@ Every test boots a test line with `sweetreboot=86400 sweetwdog=60` (or `sweetpan
 
 Everything read is read-only (RepSOC, VCELL, Current, RepCap, FullCapRep, VBUS); nothing is written to the gauge or the
 charger.
+
+### The cable-in proxy (P), for unattended runs
+
+With the cable in, the gauge's current is the charger's, not the phone's, so D cannot be run without a person. P compares
+two runs on the same phone and boot image by what the CPUs and the buses did, which is what the stage-1 switches change.
+It is a proxy: it ranks runs, it does not give mA.
+
+1. Boot as for D (`startop=1 shub_say=10` added). Wait for the Home screen plus 5 min.
+2. `sysctl kern.hakios.display_test=1` (or `button lock` once 1e passes). Leave it **30 min** untouched.
+3. `sysctl kern.hakios.display_test=2`, then read the console log of those 30 min and fill the table:
+
+| Figure | From | What it says |
+|---|---|---|
+| M3 residency | `cpufreq_gov: stat N s: ... big ms a b c d e`: the ms at each rate bucket, summed over the run | the share of time at 1794 MHz against the low rates |
+| M3 load | the same line's `sum big N%` | work left on the big cores |
+| M3s online | `cpufreq_gov: m3off ...` line and `sysctl kern.hakios.m3off_stats`: ms at two cores, times offline and back | how long two M3s were parked |
+| A55 residency and load | `lit ms a b`, `sum lit N%` | the little cluster |
+| core idle states | `sysctl kern.hakios.c2.stats` (with `sweetc2=`): power-downs and time asleep per core | deep idle reached |
+| UFS writes | `HEROLTE LOG: ... (N writes left out so far)`; 180 ticks in 30 min | storage wake-ups avoided |
+| console lines | lines per minute in the log | diagnostics load |
+| sensor frames | `shub_say`'s tally per 10 s | hub traffic |
+| Wi-Fi looks, touch polls | the drivers' own end-of-run counts (1c, 1d) | bus polling |
+| who ran | `STARLTE TOP` per-process CPU | user-space wake-ups (gpsd, wifid, locationd) |
+
+4. One number to rank two runs: **the M3 index** = the sum over rate buckets of `rate (MHz) x M3s online x seconds`,
+   divided by `1794 x 4 x run seconds`. Today's idle phone scores 1.00 by construction (four cores at 1794 MHz all the
+   time). A switch that helps lowers it; D then says by how many mA.
+5. Baseline first, twice (they must agree within 5 %), then one switch at a time.
 
 ### Per PR
 
@@ -150,5 +179,45 @@ charger.
 | 1d Wi-Fi | `brcmfmac_poll_idle_ms=32` | `a quiet link is looked at down to every 32 ms`; the end-of-run `looks` count at least 5x lower over the same time; ping from the Mac at 1/s: no loss, round trips under 60 ms; a 50 MB download at the usual speed | Wi-Fi drops or stalls; round trips over 100 ms |
 | A1 `sweetpanic=1` (P1) | `sweetpanic=1`, **no** `sweetreboot` | `HEROLTE LOG: sweetpanic=1: ...` at boot; `sysctl debug.panic_test=4` ends in TWRP with `STARBITE: XNU panic` in `/sys/fs/pstore/pmsg-ramoops-0` | the phone stays on the panic screen |
 | A2 built-in line | the image with A2, no `sweetreboot` on the line | as P1, and a soak: up 26 h, then `return` | a reset into TWRP at 24 h (the old default still in force) |
+| 1e backlight service (xnu#130) | `backlight=1` | `SWEET BACKLIGHT: ... published`; SpringBoard's log without `No container for handle`; `button lock` -> `SWEET FB: display off` and `the screen off`, again -> on; auto-lock does the same | a black screen that does not come back; SpringBoard restarting: boot without it. Send back every `SWEET BACKLIGHT:` line |
+| 1g idle floor (xnu#127) | `gov_idle_big_min=650000` | `nothing in use: the M3s' floor 650000 kHz` 3 s after the last frame, `in use again` at a touch; gesture fps within the round spread of baseline; P's M3 index well under 1.00 with the screen on and still | scrolling visibly worse; the floor not back at a touch |
+| 1g parking (xnu#127) | `m3off=2 processor_exit=1 gov_off_park=1` (+ 1b's) | 10 s after off `gov_off_park: cpus 7 and 6 asked offline`; at on `all four M3s asked back` and four online; take 637-691 us, give 249-257 us per core as before; 20 cycles | `m3off: ... STOPPED`; a core not back; a watchdog reset |
+| 1h sensor hub (#641, xnu#128) | `shub_lcd=1 shub_say=10` | `shub: the screen off: SLEEP taken` 2 s after off, `WAKEUP taken` within 100 ms of on; the tally before/after says whether the hub slows by itself; a quick off/on sends nothing; `shub_lcd=2` slows all but proximity | `NOT taken` three times; sensors frozen after WAKEUP |
+| 1i diagnostics (#642, xnu#129) | `herolog_off_s=60 gov_off_log=30` | about 10 groups of governor lines in 5 dark minutes (not 300); `a write every 10 s again (N writes left out so far)` at on; the ring read back has no gap | a gap in the ring; `write failed` |
 
 The results go to the blackboard (topic `phone-tests`) and here.
+
+## 6. Stage-1 findings of 12 December (second pass)
+
+**Display off (1e).** Our side is unchanged and works when called: IOMobileFramebuffer selector 12 (0 = off) ->
+`SWEET FB: display off` -> `starlte_display_power_set()`. iOS 27 does not call it after boot. Read from the frameworks'
+behaviour and SpringBoard's log on phone 1: the lock button reaches SpringBoard; its backlight code asks CoreBrightness
+for a display-mode transition (`[Display Mode] Client request transition to display mode 0`); only when that completes
+does it ask CoreAnimation for the display state, which is what backboardd turns into selector 12. CoreBrightness
+answers `No container for handle Display(id: 1)` from the first second, the transition never completes (watchdogs at
+14 s and 18 s; `cbOperationIsOverdue!` at the lock), and no `transitionToDisplayState=off` is ever logged. iOS 16.5's
+backboardd blanked directly. CoreBrightness builds the container around a backlight service found in the registry
+(property `backlight-control`, class `AppleARMBacklight`); this tree had none. xnu#130 publishes one behind
+`backlight=1`, taking nothing and logging what is asked. In the same capture every lock press was followed 26 to 85 ms
+later by a wake from the same press; cause not established.
+
+**The M3s at 1794 MHz (1g).** `starlte_default_bootargs` holds `cpufreq_gov_big_min=1794000`; the four-core ceiling is
+1794000. The governor does what it is told. Not a load estimate, not a QoS request.
+
+**What blocks `sweetc2` by default (1f).** Nothing in the code that a host can show: it has never run on a phone. Open
+on the phone only: whether Samsung's EL3 powers a core down for CPU_SUSPEND from this kernel and re-enters at our entry;
+whether an SGI wakes a powered-down core; whether the architected timer survives; the GIC CPU interface's state; the M3s.
+The first step costs nothing: `sweetc2dry=1` (prediction only, no power-down), then CPU-IDLE.md's steps 2 to 8.
+
+**gpsd (1j).** Not shown to crash. On phone 1's 3 h 45 min soak gpsd was launched 224 times, 60 or 61 s apart (116 and
+104 times; once 64 s). How each ended is not in the log: the kernel's exit lines stop after the first 400 exits, which
+are spent 80 s after boot. The 60 s period fits locationd's own cycle with a GNSS daemon that finds no chip (gnssd.md
+describes its "gpsd alive" timer and EXIT on the 16.5 line, where Apple's gpsd job is left out and `gnssd` owns the
+service). One boot with `sweettracename=gpsd` prints `STARBITE EXIT: gpsd[...] signal S exit E` and settles crash
+against orderly exit; the fix then is either to leave Apple's gpsd job out on iOS 27 too, or to give locationd the
+honest "no GNSS" answer it stops asking after.
+
+**wifid (1j).** While the request log lasted (it is capped too): a set of request 483 (1 byte) refused every 10 s (210
+of 211 intervals), a set of request 481 (0 bytes) refused every 30 s, and CURRENT_NETWORK read about every 6 s. The two
+refused requests are not named by our table; naming them (the 802.11 request numbers of this iOS) is the next step, then
+answering them so that wifid stops retrying.
