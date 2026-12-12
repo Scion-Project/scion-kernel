@@ -86,8 +86,13 @@ struct mm_device {
    const struct pan_model *model;
    unsigned tiler_max_levels;
    bool glsl_types; /* holds a reference on Mesa's GLSL type cache */
+   /* The tiler heap and the sample positions, under heap_lock: made at device open, or with MM_LAZY_HEAP=1 by the
+    * first render pass (mm_device_heap_ensure), so a device that never draws holds neither. */
    struct mm_bo tiler_heap;
    struct mm_bo sample_positions;
+   pthread_mutex_t heap_lock;
+   unsigned heap_makes; /* times the pair was made */
+   bool heap_lazy;      /* MM_LAZY_HEAP as this device read it */
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */
@@ -193,6 +198,7 @@ struct mm_switches {
    unsigned skip_instanced, skip_indexed, skip_blend_shaders, skip_textured, no_tiler;
    uint64_t tiler_heap_bytes, log_max_bytes;
    unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
+   unsigned lazy_heap;    /* MM_LAZY_HEAP=1: the tiler heap and the sample positions at the first render pass */
    bool any;
 };
 extern struct mm_switches mm_sw;
