@@ -13,7 +13,7 @@ which speed/edit-s1.py uses too, so a job a later feature step put back, 92-audi
                 controls (docs/ios27/CONTROL-CENTRE.md); a keep that matches no job is said.
   3. _PanicOnCrash dropped from every job (a crash loop must never panic the kernel on this port)
   4. launchd-override list -> /private/var/db/com.apple.xpc.launchd/disabled.plist
-     --gpsd-off : also com.apple.gpsd disabled there (20-launchd.sh's SCION_GPSD_JOBOFF=1; off by default). The job stays in
+     --gpsd-off : also com.apple.gpsd disabled there (20-launchd.sh gives it unless SCION_GPSD_JOBOFF=0 or SCION_GPSD_OFF=0). The job stays in
                 launchd.plist; launchd does not start it or publish its service, so a client's lookup of com.apple.gpsd
                 fails (no receiver, honestly). Without the flag a disabled-by-this-flag entry is taken out again, unless the
                 override list names com.apple.gpsd itself (docs/ios27/LOCATION.md)
