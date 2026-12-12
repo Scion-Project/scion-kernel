@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
 """swift-timebase.py CACHEDIR [--numer N --denom D] [--dry-run] : make Swift concurrency's sleeps wait on the S9.
 
 libswift_Concurrency's swift_dispatchEnqueueWithDeadline turns a deadline in nanoseconds into mach ticks for dispatch_after /
@@ -58,6 +59,7 @@ def new_words(blo_va, small_va, back):
             (small_va + 16, umulh(21, 8, 9)), (small_va + 20, b(small_va + 20, back))]
 
 hits = []
+maps_of = {}      # subcache path -> its mappings (address, size, file offset), as the scan read them
 for p in sorted(glob.glob(d + '/dyld_shared_cache_arm64e*')):
     if p.endswith(('.map', '.atlas', '.symbols')):
         continue
@@ -66,7 +68,7 @@ for p in sorted(glob.glob(d + '/dyld_shared_cache_arm64e*')):
     if not data.startswith(b'dyld_v1'):
         continue
     mo, mc = struct.unpack_from('<II', data, 0x10)
-    maps = [struct.unpack_from('<QQQII', data, mo + 32 * i)[:3] for i in range(mc)]
+    maps = maps_of[p] = [struct.unpack_from('<QQQII', data, mo + 32 * i)[:3] for i in range(mc)]
     def va_of(off):
         for a, s, o in maps:
             if o <= off < o + s:
@@ -102,11 +104,8 @@ if state == 'patched':
     print('already patched for this timebase'); sys.exit(0)
 if state == 'patched-other':
     print('patched for another timebase: put the stock words back first'); sys.exit(1)
+maps = maps_of[p]
 with open(p, 'rb' if DRY else 'r+b') as f:
-    data = f.read() if DRY else None
-    mo, mc = struct.unpack_from('<II', open(p, 'rb').read(0x200), 0x10)
-    hdr = open(p, 'rb').read(mo + 32 * mc)
-    maps = [struct.unpack_from('<QQQII', hdr, mo + 32 * i)[:3] for i in range(mc)]
     for va, nw in new_words(bva, sva, back):
         off = next(o + va - a for a, s, o in maps if a <= va < a + s)
         f.seek(off); old = struct.unpack('<I', f.read(4))[0]
