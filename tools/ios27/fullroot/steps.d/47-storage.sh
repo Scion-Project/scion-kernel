@@ -19,12 +19,18 @@
 # should it have been moved there) and in its own plist under LaunchDaemons. Only the value filesystems:e-apfs is taken out;
 # a job limited to anything else is left alone. The device tree is not changed: claiming APFS on an HFS+ root would be false.
 # The values taken out are kept in /usr/local/share/scion/storage-limit.plist; undo puts them back and deletes that file.
-# Default ON: it is a correction (iPhones have the node), not new behaviour. ENABLE_STORAGE_JOBS=0 turns it off.
-# Idempotent. NOT RUN ON A PHONE yet.
+# Default OFF (phone 1, 12 Dec 2026, notes fileindexerd-1212): on the S9's HFS+ root the loaded job does no work and loops.
+# spaceattributiond checks that /private/var and /private/var/mobile report VOL_CAP_FMT_CLONE_MAPPING (full clone tracking,
+# an APFS feature; sweet_hfs's clonefile is a copy and does not claim it), logs "Space Attribution Framework is NOT supported"
+# and exits 0. launchd starts it again 10 s later, every 10 s for as long as the phone is up (FT2 boot: from boot +23 s, 21
+# starts in 3.5 min; still looping with fileindexerd stopped, so some client's request keeps it demanded). Past that check it
+# works through APFS-private fsctls ('J' group), which HFS+ answers with ENOTTY. Left limited, its clients get a lookup error
+# at once instead (fileindexerd scans and finishes without it: FB1/FT1 boots). ENABLE_STORAGE_JOBS=1 turns this step on.
+# Idempotent.
 set -euo pipefail
 R=${1:?usage: 47-storage.sh ROOT [undo]}
 if [[ ${2:-} != undo ]]; then
-	[[ ${ENABLE_STORAGE_JOBS:-1} == 1 ]] || { echo "47-storage: off (ENABLE_STORAGE_JOBS=0)"; exit 0; }
+	[[ ${ENABLE_STORAGE_JOBS:-0} == 1 ]] || { echo "47-storage: off (default; ENABLE_STORAGE_JOBS=1 turns it on)"; exit 0; }
 fi
 [[ -f $R/System/Library/xpc/launchd.plist ]] || { echo "47-storage: $R has no launchd.plist" >&2; exit 1; }
 /usr/bin/python3 -I - "$R" "${2:-apply}" <<'PY'

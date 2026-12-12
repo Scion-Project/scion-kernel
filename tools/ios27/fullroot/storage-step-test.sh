@@ -1,5 +1,6 @@
 #!/bin/bash
-# storage-step-test.sh : steps.d/47-storage.sh on a synthetic root (no phone, no Apple files): it takes filesystems:e-apfs off
+# storage-step-test.sh : steps.d/47-storage.sh on a synthetic root (no phone, no Apple files): off by default (changes nothing);
+# with ENABLE_STORAGE_JOBS=1 it takes filesystems:e-apfs off
 # com.apple.spaceattributiond in launchd.plist and the job's own plist, leaves another job's limit alone, is idempotent,
 # and undo puts the key back. Exit 0 when all checks pass.
 set -euo pipefail
@@ -33,6 +34,9 @@ fail=0; chk() { if [[ $2 == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1: 
 ORIG="['filesystems:e-apfs'] ['filesystems:e-apfs'] ['wlan'] ['something-else']"
 chk "synthetic root" "$(state)" "$ORIG"
 ENABLE_STORAGE_JOBS=0 bash "$S" "$R" >/dev/null; chk "ENABLE_STORAGE_JOBS=0 changes nothing" "$(state)" "$ORIG"
+out=$(env -u ENABLE_STORAGE_JOBS bash "$S" "$R" | tail -1); chk "default: off, changes nothing" "$(state)" "$ORIG"
+chk "default: says how to turn it on" "$out" "47-storage: off (default; ENABLE_STORAGE_JOBS=1 turns it on)"
+export ENABLE_STORAGE_JOBS=1
 out=$(bash "$S" "$R" | tail -1); chk "apply: 2 places" "$out" "47-storage: com.apple.spaceattributiond no longer limited to an APFS device tree (2 place(s) changed)"
 chk "apply: e-apfs gone, wifid and other limits kept" "$(state)" "None None ['wlan'] ['something-else']"
 out=$(bash "$S" "$R" | tail -1); chk "idempotent" "$out" "47-storage: com.apple.spaceattributiond no longer limited to an APFS device tree (0 place(s) changed)"

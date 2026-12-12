@@ -116,13 +116,15 @@ with tempfile.TemporaryDirectory() as t:
     good = [real('homed'), real('rapportd', 'com.apple.CompanionLink'), real('fileindexerd', 'com.apple.FileIndexer'),
             real('dasd', 'com.apple.duetactivityscheduler'), real('spaceattributiond', 'com.apple.spaceattributiond')]
     def tool(*a): p = subprocess.run([sys.executable, '-I', os.path.join(H, 'job-needs.py'), *a], capture_output=True, text=True); return p.returncode, p.stdout
-    rc, out = tool(mk('good', good, {})); chk('tool: shipped list, good root: exit 0, 3 ok', rc == 0 and out.count('ok    ') == 3, out)
+    rc, out = tool(mk('good', good, {})); chk('tool: shipped list, good root: exit 0, 2 ok', rc == 0 and out.count('ok    ') == 2, out)
     rc, out = tool(mk('noov', good)); chk('tool: no override file is fine', rc == 0, out)
     rc, out = tool(mk('rp', good, {'com.apple.rapportd': True})); chk('tool: rapportd overridden off: exit 1, one FAIL naming homed', rc == 1 and out.count('FAIL') == 1 and 'com.apple.homed is on but com.apple.rapportd' in out, out)
     rc, out = tool(mk('das', good[:3] + good[4:], {})); chk('tool: dasd off: exit 1, FAIL naming fileindexerd', rc == 1 and 'com.apple.fileindexerd is on but com.apple.dasd' in out, out)
-    apfs = good[:4] + [real('spaceattributiond', 'com.apple.spaceattributiond', limit='filesystems:e-apfs')]
-    rc, out = tool(mk('apfs', apfs, {})); chk('tool: spaceattributiond APFS-limited: exit 1', rc == 1 and 'limited to filesystems:e-apfs' in out, out)
-    rc, out = tool(mk('fioff', [good[0], good[1]], {})); chk('tool: fileindexerd off (today\'s default): exit 0, 2 info', rc == 0 and out.count('info  ') == 2, out)
+    apfs = mk('apfs', good[:4] + [real('spaceattributiond', 'com.apple.spaceattributiond', limit='filesystems:e-apfs')], {})
+    rc, out = tool(apfs); chk('tool: shipped list, spaceattributiond APFS-limited as shipped: exit 0 (not a need)', rc == 0 and 'FAIL' not in out, out)
+    sl = os.path.join(t, 'sa.list'); open(sl, 'w').write('com.apple.fileindexerd com.apple.spaceattributiond com.apple.spaceattributiond\n')
+    rc, out = tool(apfs, '--list', sl); chk('tool: a listed provider limited to another device tree: exit 1', rc == 1 and 'limited to filesystems:e-apfs' in out, out)
+    rc, out = tool(mk('fioff', [good[0], good[1]], {})); chk('tool: fileindexerd off (today\'s default): exit 0, 1 info', rc == 0 and out.count('info  ') == 1, out)
     rc, out = tool(os.path.join(t, 'nothing')); chk('tool: no root: exit 2', rc == 2, out)
     bl = os.path.join(t, 'bad.list'); open(bl, 'w').write('a b\n')
     p = subprocess.run([sys.executable, '-I', os.path.join(H, 'job-needs.py'), os.path.join(t, 'good'), '--list', bl], capture_output=True, text=True)
@@ -132,7 +134,9 @@ with tempfile.TemporaryDirectory() as t:
     chk('tool: an empty list is refused (never a silent pass)', p.returncode == 2, p.stdout + p.stderr)
 
 needs = jn.read_list(os.path.join(H, 'lists', 'job-needs.list'))
-chk('shipped list: homed needs rapportd, fileindexerd needs dasd and spaceattributiond',
-    {(a, b) for a, b, _ in needs} >= {('com.apple.homed', 'com.apple.rapportd'), ('com.apple.fileindexerd', 'com.apple.dasd'),
-                                       ('com.apple.fileindexerd', 'com.apple.spaceattributiond')}, str(needs))
+pairs = {(a, b) for a, b, _ in needs}
+chk('shipped list: homed needs rapportd, fileindexerd needs dasd',
+    pairs >= {('com.apple.homed', 'com.apple.rapportd'), ('com.apple.fileindexerd', 'com.apple.dasd')}, str(needs))
+chk('shipped list: fileindexerd does not need spaceattributiond (it scans without it; SAF is unsupported on HFS+)',
+    ('com.apple.fileindexerd', 'com.apple.spaceattributiond') not in pairs, str(needs))
 print('JOB-NEEDS-TEST: ' + ('FAIL' if fail else 'PASS')); sys.exit(1 if fail else 0)

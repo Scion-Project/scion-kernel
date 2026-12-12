@@ -65,9 +65,13 @@ for need in ('com.apple.backboardd', 'com.apple.SpringBoard', 'com.apple.configd
 # refuses it ("error = 138") unless steps.d/47-storage.sh took the key out (docs/ios27/SETTINGS.md, "iPhone Storage")
 for need in ('com.apple.storagedatad', 'com.apple.storagekitd', 'com.apple.spaceattributiond', 'com.apple.cache_delete'):
     has = any(j.get('Label') == need for j in jobs.values()); print(('ok    ' if has else 'FAIL  ') + 'job ' + need + ' (iPhone Storage)'); bad |= (not has)
+# Only with ENABLE_STORAGE_JOBS=1: on HFS+ the loaded job finds no clone mapping, exits and is restarted every 10 s (47-storage.sh)
 lim = [j['_LimitLoadToDeviceTree'] for j in jobs.values() if j.get('Label') == 'com.apple.spaceattributiond' and '_LimitLoadToDeviceTree' in j]
-print('ok    com.apple.spaceattributiond loadable on the S9 (no APFS device-tree limit)' if not lim else
-      'FAIL  com.apple.spaceattributiond limited to %s: launchd will not load it on the S9 (steps.d/47-storage.sh)' % lim[0]); bad |= bool(lim)
+if os.environ.get('ENABLE_STORAGE_JOBS', '0') == '1':
+    print('ok    com.apple.spaceattributiond loadable on the S9 (no APFS device-tree limit)' if not lim else
+          'FAIL  com.apple.spaceattributiond limited to %s: launchd will not load it on the S9 (steps.d/47-storage.sh)' % lim[0]); bad |= bool(lim)
+else:
+    print('info  com.apple.spaceattributiond limited to %s as shipped (ENABLE_STORAGE_JOBS=1 lifts it)' % (lim[0] if lim else 'nothing'))
 ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plist', 'rb'))
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs
 # bluetoothd through hakios-inject with the S9's Bluetooth library)
