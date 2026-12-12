@@ -32,6 +32,7 @@ Read from each file's head and from where it came from, on 8 November 2026; this
 | `userland/src/sbca.c` | MIT | The Starbite author's, with the iOS 27.0.1 offsets and addresses and the later fixes of the GPU track (numbers read from the builder's own restore image; no Apple code). |
 | `tools/ios27/ca-gpu/hakios/` | **MIT**, `hakios/LICENSE.hakios` | HakiOS's EAGL bridge (the HakiOS authors) with iOS 26 and 27 table changes. Scion's copy is `userland/src/eagl.c`; the follow-up folds them. |
 | `tools/ios27/mesa-ios/*.patch` | **MIT** (Mesa's terms for the files they change) | Patches only; Mesa is fetched. `starbite-drm/` follows HakiOS's `hakios-drm` shim (MIT). |
+| `tools/ios27/hevcenc/`, `tools/hevcenc_test.c`, `tools/hevcenc-test.sh`, `steps.d/97-hevc-enc.sh`, `docs/ios27/HEVC-ENCODE.md` | MIT-0 (the files' SPDX lines); **kvazaar**, linked into the built library: **BSD-3-Clause** | Scion's, 12 December 2026: the S9's software HEVC encoder for VideoToolbox (HEIC writing). kvazaar (ultravideo, BSD-3-Clause since 2021) is fetched at commit `6040962b` by `kvazaar.sh` and checked by SHA-256; nothing of it is stored here, and a root with the built `hevcenc27.dylib` carries kvazaar's LICENSE at `/usr/local/share/scion/licenses/kvazaar.txt` (BSD-3-Clause asks for the notice with a binary). No GPL encoder (x265) is used. |
 | `LICENSES/` | | The notices the MIT parts need. |
 
 ## Not asserted

@@ -386,6 +386,7 @@ herogpu	k
 herolog	k
 herotouch	k
 herotouchslow	k
+hevcenc	u
 hfs_corruption_panics	k
 hidq_force_usage_pair	k
 hidq_no_full_msg	k

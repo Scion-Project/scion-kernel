@@ -370,6 +370,7 @@ HEROGPU	arg	herogpu	User space	k	herolte_gpu.c	WRITE_VALUE on JS1 (A5XELTEGPU.cp
 HEROLOG	arg	herolog	User space	k	herolte_log.c,herolte_ufs.c	
 HEROTOUCH	arg	herotouch	User space	k	herolte_touch.c	
 HEROTOUCHSLOW	arg	herotouchslow	User space	k	herolte_touch.c	
+HEVCENC	arg	hevcenc	User space	u	hevcenc27.c	
 HFS_CORRUPTION_PANICS	arg	hfs_corruption_panics	User space	k	0026-stage-hfs.patch,sweet_hfs_iokit.c	
 HIDQ_FORCE_USAGE_PAIR	arg	hidq_force_usage_pair	User space	k	IOHIDEventServiceUserClient.cpp	
 HIDQ_NO_FULL_MSG	arg	hidq_no_full_msg	User space	k	IOHIDEventServiceQueue.cpp	
