@@ -38,6 +38,7 @@ main(int argc, char **argv)
    mm_test_n13_ycbcr();
    mm_test_p5();
    mm_test_pmerge();
+   mm_test_afbc();
    mm_cpu_shadows = -1;
    mm_test_g1_conv();
    mm_test_lazy();
