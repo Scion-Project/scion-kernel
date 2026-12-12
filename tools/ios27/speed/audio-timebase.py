@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
 """audio-timebase.py CACHEDIR [--numer N --denom D] [--dry-run] : make the audio stack's host clock the S9's 26 MHz counter.
 
 CoreAudio, AudioToolbox, AVFAudio and the frameworks around them convert host time (mach_absolute_time ticks) to and from
