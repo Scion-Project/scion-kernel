@@ -416,6 +416,10 @@ test_privacy(void)
 	CHECK(strcmp(ta, tb) == 0, "the text depends on who was heard:\n%s---\n%s", ta, tb);
 	CHECK(strstr(ta, "Alice") == NULL && strstr(tb, "Bob") == NULL, "a name in the text");
 	CHECK(strstr(ta, "40:41") == NULL && strstr(ta, "41 42") == NULL, "address bytes in the text");
+	/* the SMP packet carried a key (0xEE..): no byte of it is left in the reader once the packet is counted */
+	for (size_t i = 0; i < sizeof(b.from_chip.keep); i++) {
+		CHECK(b.from_chip.keep[i] == 0, "key byte %zu left in the reader: %02x", i, b.from_chip.keep[i]);
+	}
 }
 
 static void

@@ -464,6 +464,8 @@ bt_census_byte(struct bt_census *c, bool to_chip, uint8_t b)
 		} else if (r->type == 4 && !to_chip) {
 			bt_census_event(c, r);
 		}
+		/* a payload can be a link key reply, an LTK reply or an SMP key: none of it outlives its packet */
+		memset(r->keep, 0, sizeof(r->keep));
 		r->type = 0;
 	}
 }
