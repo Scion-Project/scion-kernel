@@ -225,6 +225,10 @@ struct NmbTexture {
     * texture's levels each; bit 0 the whole memory of any other): a level is zeroed before the first use that reads
     * any of it (mo_texture_fresh), not at all when the first use writes all of it (mo_texture_written) */
    uint16_t stale;
+   /* AFBC (MM_AFBC=1): afbc_used once its image went to the GPU (an attachment, a binding, a view), after which a CPU
+    * blit cannot demote it to linear; afbc_old, the AFBC image a demotion replaced (freed with the texture) */
+   bool afbc_used;
+   struct mm_image *afbc_old;
    unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
 };
 
@@ -2115,9 +2119,64 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
    return true;
 }
 
+/* AFBC (PR 533, opt-in): MM_AFBC=1 in the process's environment (read at each creation, so a test may switch it)
+ * makes a GPU-only private 2D render target of one level AFBC (16x16 sparse, YTR for RGB) on Bifrost v6. Off by
+ * default until a phone A/B. What it does is counted (mm_objects_afbc_stats): made, demoted (to linear before a CPU
+ * blit, never drawn), refused (a CPU blit on one the GPU already used). */
+static uint64_t mo_afbc_made, mo_afbc_demoted, mo_afbc_refused;
+
+static bool
+mo_afbc_on(void)
+{
+   const char *on = getenv("MM_AFBC");
+   const bool v = on && on[0] && on[0] != '0';
+   static int logged;
+   if (v && !__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
+      mm_log("mali-metal: AFBC on (MM_AFBC=1): one-level private 2D render targets are AFBC 16x16 sparse");
+   return v;
+}
+
+void
+mm_objects_afbc_stats(struct mm_afbc_stats *s)
+{
+   s->made = __atomic_load_n(&mo_afbc_made, __ATOMIC_RELAXED);
+   s->demoted = __atomic_load_n(&mo_afbc_demoted, __ATOMIC_RELAXED);
+   s->refused = __atomic_load_n(&mo_afbc_refused, __ATOMIC_RELAXED);
+}
+
+bool
+mm_objects_texture_is_afbc(const struct NmbTexture *t)
+{
+   return t && mm_image_is_afbc(t->image);
+}
+
+static bool
+mo_texture_use_afbc(const struct NmbTextureDescriptor *desc)
+{
+   if (!mo_afbc_on())
+      return false;
+   if (desc->type != 2 /* MTLTextureType2D */)
+      return false;
+   if (((desc->options >> 4) & 0xf) != 2 /* MTLStorageModePrivate */)
+      return false;
+   if (!(desc->usage & 4 /* MTLTextureUsageRenderTarget */))
+      return false;
+   if (desc->usage & (2 /* MTLTextureUsageShaderWrite */ | 0x10 /* MTLTextureUsagePixelFormatView */))
+      return false;
+   if (desc->samples > 1 || desc->array_length > 1)
+      return false;
+   /* one level only: mipmaps are made on the CPU (mo_blit_run), which cannot read or write AFBC */
+   if (desc->levels > 1)
+      return false;
+   /* a held format (XR, held as RGBA16Float) or a YCbCr one: their conversions read and write the bytes linearly */
+   if (mo_held_format(desc->format) != desc->format || mo_ycc_format(desc->format, NULL))
+      return false;
+   return mm_image_afbc_modifier(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, 1) != 0;
+}
+
 static NmbTexture *
 mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer *on, uint64_t base,
-                 uint64_t row_pitch, struct mm_bo *owned)
+                uint64_t row_pitch, struct mm_bo *owned, bool afbc)
 {
    NmbTexture *t = calloc(1, sizeof(*t));
    if (!t) {
@@ -2126,7 +2185,8 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    }
    const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
    /* levels: Mesa's layout of them (row pitch 0); one level: the row pitch the frontend and the buffer were given */
-   t->image = desc->type == 7 /* MTLTextureType3D */
+   t->image = afbc ? mm_image_new_afbc(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height, levels, base)
+              : desc->type == 7 /* MTLTextureType3D */
                  ? mm_image_new_3d(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
                                    (uint32_t)desc->depth, levels, base)
                  : mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width,
@@ -2208,22 +2268,32 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    if (!mo_texture_desc_ok(desc, true))
       return NULL;
    const uint64_t pitch = mo_row_pitch(desc->format, desc->width);
-   const uint64_t size = mo_texture_bytes(d, desc);
+   const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
+   const bool memoryless = ((desc->options >> 4) & 0xf) == 3;
+   const bool afbc = !memoryless && mo_texture_use_afbc(desc);
+   /* an AFBC texture's memory fits its linear layout too, so a CPU blit before any GPU use may demote it in place */
+   uint64_t size = mo_texture_bytes(d, desc);
+   if (afbc) {
+      const uint64_t a = mm_image_size_afbc(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, levels);
+      size = a > size ? a : size;
+   }
    if (!size) {
       mm_set_call("texture_new");
       return NULL;
    }
-   if (((desc->options >> 4) & 0xf) == 3) {
+   if (memoryless) {
       /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2) */
-      return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
+      return mo_texture_make(d, desc, NULL, 0, pitch, NULL, false);
    }
    struct mm_bo bo;
    bool recycled = false;
    if (!mo_bo_take(d, size, false, "mmd-texture", &bo, &recycled))
       return NULL;
-   NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, pitch, &bo);
+   NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, afbc ? 0 : pitch, &bo, afbc);
    if (!t)
       mo_bo_put(d, &bo);
+   else if (afbc)
+      __atomic_add_fetch(&mo_afbc_made, 1, __ATOMIC_RELAXED);
    else
       t->stale = !recycled || !bo.cpu ? 0
                  : desc->type == 2 && desc->levels <= 16 ? (uint16_t)((1u << desc->levels) - 1) : 1;
@@ -2550,7 +2620,7 @@ mo_shadow_new(NmbDevice *d, const struct NmbTextureDescriptor *held, struct mo_x
    b->shadow = true;
    b->cpu_dirty = false;
    pthread_mutex_unlock(&d->imports_lock);
-   NmbTexture *t = mo_texture_make(d, held, b, b->bo.gpu, pitch, NULL);
+   NmbTexture *t = mo_texture_make(d, held, b, b->bo.gpu, pitch, NULL, false);
    if (!t) {
       mmd_buffer_release(b);
       munmap(mem, len);
@@ -3181,7 +3251,7 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
          __atomic_store_n(&b->cpu_exposed, true, __ATOMIC_RELEASE);
       pthread_mutex_unlock(&b->device->imports_lock);
    }
-   return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL);
+   return mo_texture_make(b->device, desc, b, b->bo.gpu + offset, bytes_per_row, NULL, false);
 }
 
 /* A four-character code as text, for a refusal ('b3a8'); unprintable bytes as '?' */
@@ -3308,6 +3378,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                  (unsigned long long)t->desc.format);
       return NULL;
    }
+   mo_texture_owner(t)->afbc_used = true;
    NmbTexture *v = calloc(1, sizeof(*v));
    if (!v || !(v->image = mm_image_new_view(t->image, held, (unsigned)first, (unsigned)(first + count - 1)))) {
       if (v)
@@ -3341,6 +3412,7 @@ mo_texture_level_image(NmbTexture *t, uint64_t level)
 {
    if (level >= t->desc.levels || level >= sizeof(t->level_view) / sizeof(t->level_view[0]))
       return NULL;
+   mo_texture_owner(t)->afbc_used = true;
    if (t->desc.levels == 1)
       return t->image;
    if (!t->level_view[level])
@@ -3361,6 +3433,7 @@ mmd_texture_release(NmbTexture *t)
       mmd_texture_release(t->keep);
    mo_xr_free(t->xr);
    mm_image_destroy(t->image);
+   mm_image_destroy(t->afbc_old);
    mo_heap_drop(&t->heap);
    if (t->bo.size)
       mo_bo_put(t->device, &t->bo);
@@ -3429,6 +3502,10 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
    if (!mo_texture_region("texture_replace", t, region, level, slice, bytes_per_row, bytes_per_image, length, &offset,
                           &pitch, &zs))
       return false;
+   if (mm_image_is_afbc(t->image)) {
+      MMD_REFUSE("mali-metal: replaceRegion: on an AFBC private texture");
+      return false;
+   }
    uint8_t *dst = mo_texture_cpu(t);
    if (!dst) {
       MMD_REFUSE("mali-metal: replaceRegion: on a memoryless texture");
@@ -3485,6 +3562,10 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
    if (root->on && root->on->bo.imported && t->device->gpu->sync_by_caller && t->device->gpu->ops->sync) {
       const struct mm_range r = {.gpu = root->on->bo.gpu, .size = root->on->bo.size, .written = true};
       t->device->gpu->ops->sync(t->device->gpu->impl, &r, 1);
+   }
+   if (mm_image_is_afbc(t->image)) {
+      MMD_REFUSE("mali-metal: getBytes: on an AFBC private texture");
+      return false;
    }
    mo_texture_fresh(t, (unsigned)level, 1);
    const uint8_t *src = mo_texture_cpu(t);
@@ -5966,8 +6047,10 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
    if (t && !mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
       return false;
-   if (t)
+   if (t) {
       mo_texture_fresh_all(t);
+      mo_texture_owner(t)->afbc_used = true;
+   }
    e->textures[index] = t ? t->image : NULL;
    if (t)
       e->tex_mask |= (uint16_t)(1u << index);
@@ -6447,6 +6530,35 @@ mo_texture_level(const NmbTexture *t, uint64_t level, uint32_t *w, uint32_t *h, 
    return true;
 }
 
+/* Before a CPU blit with t: an AFBC texture the GPU has not used yet (no attachment, binding or view of it) is
+ * demoted in place to the linear layout (its memory was sized for both, mo_texture_new_held), as zeroed memory in
+ * either layout is a texture of zeroes; one already used is refused (counted). Blits on the GPU (#559's pass
+ * machinery) would keep it AFBC; until then this keeps every blit's bytes right. */
+static bool
+mo_afbc_settle(const char *call, NmbTexture *t)
+{
+   if (!t || !mm_image_is_afbc(t->image))
+      return true;
+   if (t->afbc_used || t->of || t->refs != 1 || t->afbc_old) {
+      __atomic_add_fetch(&mo_afbc_refused, 1, __ATOMIC_RELAXED);
+      MO_REFUSE(call, "mali-metal: not supported: a CPU blit with an AFBC private texture the GPU has used "
+                "(MM_AFBC=1; unset it to make such textures linear)");
+      return false;
+   }
+   const uint64_t pitch = mo_row_pitch(t->desc.format, t->desc.width);
+   struct mm_image *lin = mm_image_new_dim(t->device->dev, t->desc.format, false, t->desc.width, t->desc.height, 1,
+                                           t->base, (uint32_t)pitch);
+   if (!lin) {
+      mm_set_call(call);
+      return false;
+   }
+   t->afbc_old = t->image;
+   t->image = lin;
+   t->row_pitch = pitch;
+   __atomic_add_fetch(&mo_afbc_demoted, 1, __ATOMIC_RELAXED);
+   return true;
+}
+
 /* A region [x, x + w) x [y, y + h) of slice 0 of a level; z 0, depth 1 but in a 3D texture, where [z, z + d) */
 static bool
 mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t level, const uint64_t origin[3],
@@ -6455,6 +6567,11 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
    uint32_t lw = 0, lh = 0, ld = 1, pitch;
    uint64_t off, zs;
    uint32_t bw, bh;
+   if (t && mm_image_is_afbc(t->image)) {
+      /* a backstop: every blit settles its AFBC textures first (mo_afbc_settle) */
+      MO_REFUSE(call, "mali-metal: not supported: a CPU blit with an AFBC private texture");
+      return false;
+   }
    if (mo_xr_root((NmbTexture *)t)) {
       /* its shadow is filled and drained at pass boundaries only (N11); a blit on the CPU would see neither */
       MO_REFUSE(call, "mali-metal: not supported: a blit with an extended-range texture over a buffer (format %llu)",
@@ -6519,7 +6636,7 @@ mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, 
                       uint64_t destination_slice, uint64_t destination_level, const uint64_t destination_origin[3])
 {
    const char *call = "blit_copy_texture";
-   if (!mo_blit_region(call, source, source_slice, source_level, source_origin, size) ||
+   if (!mo_afbc_settle(call, source) || !mo_afbc_settle(call, destination) || !mo_blit_region(call, source, source_slice, source_level, source_origin, size) ||
        !mo_blit_region(call, destination, destination_slice, destination_level, destination_origin, size))
       return false;
    uint32_t sbw, sbh, dbw, dbh;
@@ -6549,7 +6666,7 @@ mmd_blit_buffer_to_texture(NmbEncoder *e, NmbBuffer *source, uint64_t offset, ui
                            uint64_t level, const uint64_t origin[3])
 {
    const char *call = "blit_buffer_to_texture";
-   if (!mo_blit_region(call, destination, slice, level, origin, size) ||
+   if (!mo_afbc_settle(call, destination) || !mo_blit_region(call, destination, slice, level, origin, size) ||
        mo_texture_held(destination, call, "a buffer's bytes into"))
       return false;
    uint32_t bw, bh;
@@ -6571,7 +6688,7 @@ mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, ui
                            uint64_t bytes_per_image)
 {
    const char *call = "blit_texture_to_buffer";
-   if (!mo_blit_region(call, source, slice, level, origin, size) || mo_texture_held(source, call, "the bytes of"))
+   if (!mo_afbc_settle(call, source) || !mo_blit_region(call, source, slice, level, origin, size) || mo_texture_held(source, call, "the bytes of"))
       return false;
    uint32_t bw, bh;
    const uint64_t bb = mo_block(source->desc.format, &bw, &bh);
@@ -6614,6 +6731,8 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
 {
    unsigned channels;
    bool srgb;
+   if (t && !mo_afbc_settle("blit_generate_mipmaps", t))
+      return false;
    if (!t || !mo_texture_cpu(t) ||
        (!mo_mipmap_format(mo_texture_format(t), &channels, &srgb) && !mm_mipmap_format_ok(mo_texture_format(t)))) {
       MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of %s %llu (filterable "
