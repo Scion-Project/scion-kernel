@@ -198,6 +198,8 @@ jobs:
         run: sh tools/exynos-cpufreq-ceiling-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
+      - name: The Galaxy S9's big cores while nobody uses the phone (hakios.idle_big.h), the idle floor and the screen-off parking of two M3s, back at the first look that sees the screen on or a finger, within the measured wake bound; seven broken variants must fail (sanitizers)
+        run: sh tools/idle-big-test.sh
       - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
         run: sh tools/thermal-gov-test.sh
       - name: The Galaxy S9's charging rules, its charger guard and the fast-charge path's conditions (hakios.max77705_charge.h) (sanitizers)
