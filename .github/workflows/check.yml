@@ -166,6 +166,8 @@ jobs:
         run: sh tools/bcm-bt-parsers-test.sh
       - name: The vendor-command table of the Galaxy S9's Bluetooth (bt_vsc) answers whole replies and touches nothing else (sanitizers)
         run: sh tools/bt-vsc-test.sh
+      - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)
+        run: sh tools/bt-census-test.sh
       - name: The Galaxy S9's sensor hub's SPI frames, packets, CRC-8, RPCs, firmware records and SSP hold together (sanitizers)
         run: sh tools/bcm-shub-test.sh
       - name: The Galaxy S9's light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)

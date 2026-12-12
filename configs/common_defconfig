@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 998 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 999 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -2020,7 +2020,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (317)
+# User space (318)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2106,6 +2106,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.bcm4361_bt.c (kernel)
 # CONFIG_BT_BAUD is not set
+
+# read by hakios.bcm4361_bt.c (kernel)
+# CONFIG_BT_CENSUS is not set
 
 # at bt=2 and up, take the expander out of reset if it is held there
 # CONFIG_BT_EXPANDER_RESET is not set
