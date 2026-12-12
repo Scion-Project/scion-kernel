@@ -58,6 +58,9 @@ enum mfc_verdict {
 	MFC_LEAVE_CHROMA,               /* not 4:2:0 */
 	MFC_LEAVE_SIZE,                 /* a side over MFC_STREAM_MAX_SIDE, or smaller than a macroblock */
 	MFC_LEAVE_MEMORY,               /* a session for it does not fit the block's memory */
+	MFC_LEAVE_CROP,                 /* frames in the client's surfaces: the picture does not start at the frame's first sample */
+	MFC_LEAVE_FIELDS,               /* frames in the client's surfaces: fields may follow, which no phone run has decoded */
+	MFC_LEAVE_FRAMES,               /* frames in the client's surfaces: more of XNU's memory than a session's frames may take */
 };
 
 /* ---- bits of a NAL unit's payload, with the emulation prevention bytes (00 00 03) taken out as they are met ---- */
@@ -614,6 +617,87 @@ mfc_session_bytes(const struct mfc_stream_info *s, uint64_t cpb, uint64_t scratc
 	       MFC_ROUND_UP(scratch + frames * mfc_mv_bytes(s->codec, s->width, s->height), 4096);
 }
 
+/*
+ * ---- the same with the frames in the client's surfaces ("zero copy": the iOS 27 fork, whose block has 32 MB) ----
+ *
+ * The frames are what a session's memory mostly is (1080p H.264: 7 frames of 3.1 MB, 22 of 36.6 MB). When the block
+ * decodes straight into the client's IOSurfaces they are not the block's memory at all: XNU's own, each one physically
+ * contiguous and below 4 GB (the block's addresses are 32 bits wide and its SysMMUs pass them through), made when the
+ * client's pixel-buffer pool makes them and given back when the pool lets go. What is left in the block's memory is the
+ * firmware's own: the instance context, the stream buffer, the scratch and the motion-vector buffers.
+ */
+
+#define MFC_STREAM_PAD          1024u           /* bytes of the stream buffer past the stream the firmware may read */
+#define MFC_STREAM_BUFFER_MIN   (256u << 10)
+#define MFC_CLIENT_SPARE        8u              /* frames a client holds beyond the session's: six just emitted, two in hand */
+#define MFC_FRAMES_RAM_MAX      (128ull << 20)  /* the most of XNU's memory one session's frames may take */
+
+/*
+ * The stream buffer sized to need: one access unit at a time is in it, and a coded picture is at most its raw size over
+ * MinCR, which is 2 or more at every level (H.264 A.3.1 and table A-1, H.265 A.4.2), so a buffer of the raw 4:2:0
+ * picture is twice the most a conforming stream sends, with MFC_STREAM_PAD for the firmware's reads past the end. An
+ * access unit that does not fit is refused when it comes (EFBIG: that frame is an error, never half a picture).
+ */
+static inline uint64_t
+mfc_stream_buffer_bytes(const struct mfc_stream_info *s)
+{
+	uint64_t bytes = MFC_ROUND_UP(s->width, 16) * MFC_ROUND_UP(s->height, 16) * 3 / 2 + MFC_STREAM_PAD;
+
+	return MFC_ROUND_UP(bytes < MFC_STREAM_BUFFER_MIN ? MFC_STREAM_BUFFER_MIN : bytes, 4096);
+}
+
+/* the bytes of the block's memory a session needs when its frames are the client's: mfc_session_bytes less the frames */
+static inline uint64_t
+mfc_session_window_bytes(const struct mfc_stream_info *s, uint64_t cpb, uint64_t scratch)
+{
+	return MFC_ROUND_UP(MFC_SESSION_CONTEXT, 4096) + MFC_ROUND_UP(cpb, 4096) +
+	       MFC_ROUND_UP(scratch + mfc_session_frames(s) * mfc_mv_bytes(s->codec, s->width, s->height), 4096);
+}
+
+/* the bytes of XNU's memory the client's frames take: the session's and MFC_CLIENT_SPARE, each to a 16 KiB page */
+static inline uint64_t
+mfc_session_frame_ram(const struct mfc_stream_info *s)
+{
+	uint64_t stride, plane0, plane1;
+
+	mfc_frame_planes(s->codec, s->width, s->height, &stride, &plane0, &plane1);
+	return (mfc_session_frames(s) + MFC_CLIENT_SPARE) * MFC_ROUND_UP(plane0 + plane1, 16384);
+}
+
+/*
+ * Take the stream or leave it when the frames are the client's surfaces: `room` is the block's memory a session may
+ * have, `scratch` the allowance for the firmware's scratch (the firmware says the real size after the header; the
+ * driver checks again then). Beyond mfc_stream_verdict's reasons: a picture that does not start at the frame's first
+ * sample (the client's surface shows from its first byte), fields (see MFC_LEAVE_FIELDS), and frames that would take
+ * more of XNU's memory than MFC_FRAMES_RAM_MAX.
+ */
+static inline enum mfc_verdict
+mfc_stream_verdict_zc(const struct mfc_stream_info *s, uint64_t room, uint64_t scratch)
+{
+	if (s->depth_luma != 8 || s->depth_chroma != 8) {
+		return MFC_LEAVE_DEPTH;
+	}
+	if (s->chroma != 1) {
+		return MFC_LEAVE_CHROMA;
+	}
+	if (s->width < 16 || s->height < 16 || s->width > MFC_STREAM_MAX_SIDE || s->height > MFC_STREAM_MAX_SIDE) {
+		return MFC_LEAVE_SIZE;
+	}
+	if (s->crop_left != 0 || s->crop_top != 0) {
+		return MFC_LEAVE_CROP;
+	}
+	if (s->interlaced) {
+		return MFC_LEAVE_FIELDS;
+	}
+	if (mfc_session_window_bytes(s, mfc_stream_buffer_bytes(s), scratch) > room) {
+		return MFC_LEAVE_MEMORY;
+	}
+	if (mfc_session_frame_ram(s) > MFC_FRAMES_RAM_MAX) {
+		return MFC_LEAVE_FRAMES;
+	}
+	return MFC_TAKE;
+}
+
 /* take the stream or leave it, given the bytes of the block's memory a session may have */
 static inline enum mfc_verdict
 mfc_stream_verdict(const struct mfc_stream_info *s, uint64_t room, uint64_t cpb, uint64_t scratch)
@@ -642,6 +726,9 @@ mfc_verdict_name(enum mfc_verdict v)
 	case MFC_LEAVE_CHROMA:  return "left to software: not 4:2:0";
 	case MFC_LEAVE_SIZE:    return "left to software: the picture's size";
 	case MFC_LEAVE_MEMORY:  return "left to software: a session does not fit the block's memory";
+	case MFC_LEAVE_CROP:    return "left to software: the picture does not start at the frame's first sample";
+	case MFC_LEAVE_FIELDS:  return "left to software: fields may follow";
+	case MFC_LEAVE_FRAMES:  return "left to software: its frames would take too much of XNU's memory";
 	}
 	return "?";
 }
