@@ -134,6 +134,12 @@ jobs:
           base=
           if [ -n "$GITHUB_BASE_REF" ] && git fetch -q --depth=1 origin "$GITHUB_BASE_REF"; then base=FETCH_HEAD; fi
           python3 tools/arch-check.py --report ${base:+--base "$base"}
+      - name: "No driver writes an Exynos GPIO register itself - a pin is changed through hakios.exynos_gpio.h, under its bank's lock; the direct writes there are now (tools/gpio-write-check.allow) only shrink"
+        run: |
+          python3 tools/gpio-write-check-test.py
+          python3 tools/gpio-write-check.py
+      - name: "The Exynos GPIO banks' lock (hakios.exynos_gpio_rmw.h) - two writers of one register interleaved on purpose lose nothing, writers of two banks do not wait for each other, and the old unlocked helper fails (sanitizers)"
+        run: sh tools/exynos-gpio-test.sh
       - name: No new extern in a .c file - a symbol another file defines comes from that file's header; the ones there are now (tools/extern-check.allow) only shrink
         run: |
           python3 tools/extern-check-test.py

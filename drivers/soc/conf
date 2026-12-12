@@ -1,6 +1,11 @@
 # drivers/soc/conf: the Exynos family's shared blocks: I2C and SPI on USI, the power processor, the big cluster, the secure OS.
 # docs/drivers-config.md says what each word means.
 
+standard bsd/dev/hakios.exynos_gpio.c
+	bases   xnu-8796 xnu-12377
+	help    the Exynos GPIO banks' registers changed under one lock a bank ("hakios.exynos_gpio.h"): the one way a driver
+	help    sets a pin's level, function, pull or drive strength. Maps nothing and takes no memory until a driver names a bank
+
 driver EXYNOS_HSI2C
 	file    bsd/dev/hakios.exynos_hsi2c.c
 	help    an Exynos 9810 HSI2C (the I2C master of a USI block), for the Galaxy S9's touch screen and battery
