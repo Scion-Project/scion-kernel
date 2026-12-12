@@ -21,6 +21,8 @@
 #define EXYNOS_GPIO_RMW_DAT     0x4u
 #define EXYNOS_GPIO_RMW_PUD     0x8u
 #define EXYNOS_GPIO_RMW_DRV     0xCu
+#define EXYNOS_GPIO_RMW_CONPDN  0x10u           /* the bank's two power-down registers: _field() only */
+#define EXYNOS_GPIO_RMW_PUDPDN  0x14u
 #define EXYNOS_GPIO_RMW_PINS    8u
 
 /* what a caller may ask for at all */
@@ -34,7 +36,7 @@ static inline bool
 exynos_gpio_rmw_reg_ok(uint32_t reg)
 {
 	return reg == EXYNOS_GPIO_RMW_CON || reg == EXYNOS_GPIO_RMW_DAT || reg == EXYNOS_GPIO_RMW_PUD ||
-	       reg == EXYNOS_GPIO_RMW_DRV;
+	       reg == EXYNOS_GPIO_RMW_DRV || reg == EXYNOS_GPIO_RMW_CONPDN || reg == EXYNOS_GPIO_RMW_PUDPDN;
 }
 
 /* a drive-strength field: `width` bits a pin, the eight of them inside the register */

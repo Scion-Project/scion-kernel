@@ -36,8 +36,8 @@
 #define WRITERS 8
 
 struct sim_bank {
-	_Atomic uint32_t reg[4];                /* CON, DAT, PUD, DRV */
-	_Atomic uint32_t writes[4];
+	_Atomic uint32_t reg[6];                /* CON, DAT, PUD, DRV, and the two power-down registers */
+	_Atomic uint32_t writes[6];
 	pthread_mutex_t lock;
 	pthread_mutex_t writer_lock[WRITERS];   /* GPIO_BREAK=2 */
 };
@@ -186,6 +186,10 @@ bank_init(struct sim_bank *bank, uint32_t con, uint32_t dat, uint32_t pud, uint3
 		atomic_store(&bank->reg[i], value[i]);
 		atomic_store(&bank->writes[i], 0);
 	}
+	for (int i = 4; i < 6; i++) {
+		atomic_store(&bank->reg[i], 0xa5a5u);
+		atomic_store(&bank->writes[i], 0);
+	}
 	pthread_mutex_init(&bank->lock, NULL);
 	for (int i = 0; i < WRITERS; i++) {
 		pthread_mutex_init(&bank->writer_lock[i], NULL);
@@ -295,7 +299,16 @@ test_arithmetic(void)
 	CHECK(exynos_gpio_rmw_pin_ok(0) && exynos_gpio_rmw_pin_ok(7) && !exynos_gpio_rmw_pin_ok(8) &&
 	    !exynos_gpio_rmw_pin_ok(~0u), "pin_ok");
 	CHECK(exynos_gpio_rmw_reg_ok(0) && exynos_gpio_rmw_reg_ok(4) && exynos_gpio_rmw_reg_ok(8) && exynos_gpio_rmw_reg_ok(0xc) &&
-	    !exynos_gpio_rmw_reg_ok(2) && !exynos_gpio_rmw_reg_ok(0x10) && !exynos_gpio_rmw_reg_ok(0x24), "reg_ok");
+	    exynos_gpio_rmw_reg_ok(0x10) && exynos_gpio_rmw_reg_ok(0x14) &&
+	    !exynos_gpio_rmw_reg_ok(2) && !exynos_gpio_rmw_reg_ok(0x18) && !exynos_gpio_rmw_reg_ok(0x1c) &&
+	    !exynos_gpio_rmw_reg_ok(0x24), "reg_ok");
+	/* a field of a power-down register (the iris camera's clock pin has one): its own bits only, once */
+	bank_init(&bank, 0, 0, 0, 0);
+	exynos_gpio_rmw_field(&bank, 0x10, 3u << 12, 1u << 12);
+	exynos_gpio_rmw_field(&bank, 0x10, 3u << 12, 1u << 12);
+	CHECK(atomic_load(&bank.reg[4]) == ((0xa5a5u & ~(3u << 12)) | (1u << 12)) && (GPIO_BREAK == 1 || atomic_load(&bank.writes[4]) == 1u),
+	    "a field of +0x10: %#x after %u writes", atomic_load(&bank.reg[4]), atomic_load(&bank.writes[4]));
+	CHECK(atomic_load(&bank.reg[5]) == 0xa5a5u && atomic_load(&bank.writes[5]) == 0, "a field of +0x10 touched +0x14");
 	CHECK(exynos_gpio_rmw_drive_ok(7, 2) && exynos_gpio_rmw_drive_ok(7, 4) && !exynos_gpio_rmw_drive_ok(8, 2) &&
 	    !exynos_gpio_rmw_drive_ok(0, 3) && !exynos_gpio_rmw_drive_ok(0, 0) && !exynos_gpio_rmw_drive_ok(0, 8), "drive_ok");
 }

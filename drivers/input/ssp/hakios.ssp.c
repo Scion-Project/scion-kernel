@@ -117,6 +117,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
+#include "hakios.exynos_gpio.h"
 
 /*
  * The phone this kernel is configured for: the generated configuration's (tools/hakios-config.py, the 16.5 line). The ios-27
@@ -306,27 +307,12 @@ pin_dat(vm_offset_t gpio, uint32_t bank, unsigned pin)
 	return (rd(gpio, bank + 4) >> pin) & 1;
 }
 
-static void
-pin_set(vm_offset_t gpio, uint32_t bank, unsigned pin, bool high)
-{
-	uint32_t dat = rd(gpio, bank + 4);
-
-	wr(gpio, bank + 4, high ? dat | 1u << pin : dat & ~(1u << pin));
-}
-
-/* Set the level before switching the pin to output, so it never drives the opposite level. */
-static void
-pin_output(vm_offset_t gpio, uint32_t bank, unsigned pin, bool high)
-{
-	pin_set(gpio, bank, pin, high);
-	wr(gpio, bank, (rd(gpio, bank) & ~(0xfu << (4 * pin))) | 1u << (4 * pin));
-}
-
-static void
-pin_input(vm_offset_t gpio, uint32_t bank, unsigned pin)
-{
-	wr(gpio, bank, rd(gpio, bank) & ~(0xfu << (4 * pin)));
-}
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): a bank has
+ * no set or clear register, and the standby's (GPG0 of PERIC0) is the Wi-Fi chip's power's and the iris camera's enable's
+ * too. hakios_exynos_gpio_out() sets the level before it makes the pin an output, so it never drives the opposite level.
+ * The mappings (gpio_chub, alive, peric0) are for reading the pins.
+ */
 
 static bool
 host_req(void)
@@ -343,7 +329,7 @@ mcu_resp(void)
 static void
 mcu_req(bool high)
 {
-	pin_set(gpio_chub, BANK_GPH0, PIN_MCU_REQ, high);
+	(void)hakios_exynos_gpio_set(GPIO_CHUB_PA + BANK_GPH0, PIN_MCU_REQ, high);
 }
 
 static void
@@ -437,7 +423,7 @@ power_off(const char *why)
 	if (!powered) {
 		return;
 	}
-	pin_set(peric0, BANK_GPG0, PIN_NSTDBY, false);
+	(void)hakios_exynos_gpio_set(GPIO_PERIC0_PA + BANK_GPG0, PIN_NSTDBY, false);
 	mcu_req(false);
 	powered = false;
 	state = "off";
@@ -465,7 +451,7 @@ power_on(void)
 	 * assert in its ROM) stays that way through NSTDBY, which is only standby. Its supply off and on again starts it
 	 * from cold, as a power-up does (shub_cold=0: not). */
 	if (cold_start && hakios_acpm_pmic_read(HAKIOS_ACPM_PMIC_PMIC, LDO37_CTRL, &ldo) == 0 && (ldo & LDO_ON) == LDO_ON) {
-		pin_output(peric0, BANK_GPG0, PIN_NSTDBY, false);
+		(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_NSTDBY, false);
 		(void)hakios_acpm_pmic_update(HAKIOS_ACPM_PMIC_PMIC, LDO37_CTRL, LDO_ON, 0);
 		sleep_ms(LDO_OFF_MS);
 		(void)hakios_acpm_pmic_update(HAKIOS_ACPM_PMIC_PMIC, LDO37_CTRL, LDO_ON, LDO_ON);
@@ -485,15 +471,15 @@ power_on(void)
 	hakios_exynos_spi_reset(&bus);
 	say("shub: 2: SPI set up: USI00 divider %08x (ratio %u)\n", rd(cmu_chub, CHUB_USI00_DIV),
 	    (rd(cmu_chub, CHUB_USI00_DIV) & 0xf) + 1);
-	pin_input(gpio_chub, BANK_GPH0, PIN_MCU_RESP);
-	pin_output(gpio_chub, BANK_GPH0, PIN_MCU_REQ, false);
-	pin_input(alive, BANK_GPA1, PIN_HOST_REQ);
-	pin_output(alive, BANK_GPA0, PIN_AP_SLEEP, true);
-	pin_output(peric0, BANK_GPG0, PIN_NSTDBY, false);
+	(void)hakios_exynos_gpio_in(GPIO_CHUB_PA + BANK_GPH0, PIN_MCU_RESP);
+	(void)hakios_exynos_gpio_out(GPIO_CHUB_PA + BANK_GPH0, PIN_MCU_REQ, false);
+	(void)hakios_exynos_gpio_in(GPIO_ALIVE_PA + BANK_GPA1, PIN_HOST_REQ);
+	(void)hakios_exynos_gpio_out(GPIO_ALIVE_PA + BANK_GPA0, PIN_AP_SLEEP, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_NSTDBY, false);
 	powered = true;
 	state = "powered";
 	sleep_ms(NSTDBY_LOW_MS);
-	pin_set(peric0, BANK_GPG0, PIN_NSTDBY, true);
+	(void)hakios_exynos_gpio_set(GPIO_PERIC0_PA + BANK_GPG0, PIN_NSTDBY, true);
 	sleep_ms(AFTER_POWER_MS);
 	look_pins("2");
 	return true;
@@ -2672,11 +2658,11 @@ console_do(void)
 			say("sensors: LDO%u CTRL %02x; MCU_RESP %u HOST_REQ %u\n", n, v, mcu_resp(), host_req());
 		}
 	} else if (strncmp(a, "nstdby ", 7) == 0) {
-		pin_output(peric0, BANK_GPG0, PIN_NSTDBY, a[7] == '1');
+		(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_NSTDBY, a[7] == '1');
 		say("sensors: NSTDBY %u; MCU_RESP %u HOST_REQ %u\n", pin_dat(peric0, BANK_GPG0, PIN_NSTDBY), mcu_resp(),
 		    host_req());
 	} else if (strncmp(a, "req ", 4) == 0) {
-		pin_output(gpio_chub, BANK_GPH0, PIN_MCU_REQ, a[4] == '1');
+		(void)hakios_exynos_gpio_out(GPIO_CHUB_PA + BANK_GPH0, PIN_MCU_REQ, a[4] == '1');
 		delay(2000);
 		say("sensors: MCU_REQ %u; MCU_RESP %u HOST_REQ %u\n", pin_dat(gpio_chub, BANK_GPH0, PIN_MCU_REQ), mcu_resp(),
 		    host_req());
@@ -2692,7 +2678,8 @@ console_do(void)
 		const char *p = a + 2;
 		size_t k = 0;
 		uint32_t off = 0, val = 0;
-		vm_offset_t base = 0;
+		vm_offset_t regs = 0;
+		uint64_t regs_pa = 0;
 		bool writable = false;
 
 		while (*p != ' ' && *p != 0 && k + 1 < sizeof(block)) {
@@ -2708,23 +2695,25 @@ console_do(void)
 		}
 		val = (uint32_t)strtoul(p, NULL, 16);
 		if (strcmp(block, "gpio") == 0) {
-			base = gpio_chub, writable = true;
+			regs = gpio_chub, regs_pa = GPIO_CHUB_PA, writable = true;
 		} else if (strcmp(block, "alive") == 0) {
-			base = alive, writable = true;
+			regs = alive, regs_pa = GPIO_ALIVE_PA, writable = true;
 		} else if (strcmp(block, "peric0") == 0) {
-			base = peric0, writable = true;
+			regs = peric0, regs_pa = GPIO_PERIC0_PA, writable = true;
 		} else if (strcmp(block, "cmu") == 0) {
-			base = cmu_chub;
+			regs = cmu_chub;
 		} else if (strcmp(block, "pmu") == 0) {
-			base = pmu;
+			regs = pmu;
 		}
-		if (base == 0 || off >= 0x1000 || (off & 3)) {
+		if (regs == 0 || off >= 0x1000 || (off & 3)) {
 			say("sensors: r/w gpio|alive|peric0|cmu|pmu OFF(hex, under 0x1000) [VALUE]\n");
 		} else {
-			if (a[0] == 'w' && writable) {
-				wr(base, off, val);
+			/* a whole register of a GPIO bank as asked, but under the bank's lock (hakios.exynos_gpio.h) */
+			if (a[0] == 'w' && writable &&
+			    !hakios_exynos_gpio_field(regs_pa + (off & ~0x1fu), off & 0x1fu, ~0u, val)) {
+				say("sensors: +%03x is not a register of a pin bank: not written\n", off);
 			}
-			say("sensors: %s +%03x = %08x%s; MCU_RESP %u HOST_REQ %u\n", block, off, rd(base, off),
+			say("sensors: %s +%03x = %08x%s; MCU_RESP %u HOST_REQ %u\n", block, off, rd(regs, off),
 			    a[0] == 'w' && !writable ? " (read only)" : "", mcu_resp(), host_req());
 		}
 	} else if (strncmp(a, "tap ", 4) == 0 || strncmp(a, "swipe ", 6) == 0) {
