@@ -13,9 +13,7 @@ drivers/camera/exynos/hakios.exynos_iris.c 8
 drivers/camera/exynos/hakios.s2mpb02_torch.c 3
 drivers/input/ssp/hakios.ssp.c 5
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c 6
-fork:bsd/dev/starlte_torch.c 2
 # The vibration motor's enable (gpg1-7 of PERIC0, |= and &= on DAT): with the torch, in the fork's pull request
-fork:bsd/dev/starlte_haptic.c 7
 
 # Set once while a driver starts (a bus's pins to their function, a pull, a codec's reset): the same lost update, far
 # less often. Each moves when its driver is next touched and can be tried on a phone.
