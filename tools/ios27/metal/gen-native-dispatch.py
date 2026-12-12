@@ -18,6 +18,11 @@ nmb_* functions themselves). nmd_device_open() decides once per process, before 
     fills ours by name (a library that lacks any call of this frontend's ABI is not used, and the marker is removed), and
     its device is opened. When that device is refused, this launch uses the bridge and the marker says why.
 
+"The bridge" above is metal2vulkan's device only for a process that may have one: when /var/local/mtl2-bridge exists
+(mtl2-clients' syntax) a process it does not list gets no Metal device instead (nmd_device_open returns NULL, said in
+the log), because a PanVK device wires 57 MiB before its first texture (docs/ios27/METAL-MEMORY.md). Absent: every
+process may, as before. A root built with METAL_EVERYWHERE=1 writes it with the compositor alone.
+
 From then on, the first refusal of any call (mali-metal's "not supported", through mm_set_refusal_hook) or the first
 command buffer that failed on the GPU is logged once, with the call and the reason, and rewrites the marker: the process
 carries on with mali-metal for the rest of its life (no switch in the middle of a frame or with live objects) and gets
@@ -276,6 +281,21 @@ nmd_native(void)
    return nmd_is_native;
 }
 
+/* metal2vulkan's device for this process, when it may have one. /var/local/mtl2-bridge (mtl2-clients' syntax) names the
+ * processes that may; absent, every process may, as before the file existed. A PanVK device wires 57 MiB before its first
+ * texture (docs/ios27/METAL-MEMORY.md), so a root that gives every process a device (METAL_EVERYWHERE=1) lists the
+ * compositor alone: any other process draws on mali-metal or has no Metal device, as a process off mtl2-clients has none. */
+static NmbDevice *
+nmd_bridge_open(const char *loader, const char *cache)
+{
+   if (access(NMD_VAR "/mtl2-bridge", F_OK) == 0 && !nmd_listed(NMD_VAR "/mtl2-bridge")) {
+      nmd_log("native-metal: not on mali-metal and not listed in mtl2-bridge: no Metal device for this process "
+              "(metal2vulkan's wires 57 MiB a process; to allow it, add the process's name to %s)", NMD_VAR "/mtl2-bridge");
+      return NULL;
+   }
+   return nmb_device_open(loader, cache);
+}
+
 NmbDevice *
 nmd_device_open(const char *loader, const char *cache)
 {
@@ -283,7 +303,7 @@ nmd_device_open(const char *loader, const char *cache)
    if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST))
       return nmd.device_open("starbite", cache); /* a second device of the process: mali-metal's, as the first */
    if (!nmd_listed(NMD_VAR "/mtl2-native"))
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    nmd_marker_path(path, sizeof(path));
    FILE *m = fopen(path, "r");
    if (m) {
@@ -294,7 +314,7 @@ nmd_device_open(const char *loader, const char *cache)
       why[strcspn(why, "\n")] = 0;
       nmd_log("native-metal: listed in mtl2-native, but mali-metal refused on an earlier launch, or that launch did not "
               "end cleanly (%s: %s): metal2vulkan; delete the file to try mali-metal again", path, why);
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    }
    /* armed before the first call into mali-metal: from here a crash anywhere, the library's load included, leaves it */
    const time_t now = time(NULL);
@@ -306,7 +326,7 @@ nmd_device_open(const char *loader, const char *cache)
    if (!nmd_arm(0)) {
       nmd_log("native-metal: listed in mtl2-native, but %s cannot be written (%s): metal2vulkan (without it a crash on "
               "mali-metal would come back at every launch)", path, strerror(errno));
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    }
    const char *slash = loader ? strrchr(loader, '/') : NULL;
    char lib[512];
@@ -315,7 +335,7 @@ nmd_device_open(const char *loader, const char *cache)
    if (!h) {
       nmd_log("native-metal: listed in mtl2-native, but %s does not load (%s): metal2vulkan", lib, dlerror());
       unlink(path);
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    }
    struct nmd_abi_entry {
       const char *name;
@@ -330,7 +350,7 @@ nmd_device_open(const char *loader, const char *cache)
       nmd_log("native-metal: %s has no mmd_abi/mm_set_refusal_hook: metal2vulkan", lib);
       unlink(path);
       dlclose(h);
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    }
    struct nmd_table t = nmd;
    unsigned implemented = 0;
@@ -344,7 +364,7 @@ nmd_device_open(const char *loader, const char *cache)
                  nmd_names[i].name);
          unlink(path);
          dlclose(h);
-         return nmb_device_open(loader, cache);
+         return nmd_bridge_open(loader, cache);
       }
       memcpy((char *)&t + nmd_names[i].offset, &abi[j].fn, sizeof(abi[j].fn));
       implemented += abi[j].implemented;
@@ -371,7 +391,7 @@ nmd_device_open(const char *loader, const char *cache)
       hook(NULL);
       if (log_hook)
          log_hook(NULL);
-      return nmb_device_open(loader, cache);
+      return nmd_bridge_open(loader, cache);
    }
    nmd_mm_release = t.command_buffer_release;
    nmd_mm_status = t.command_buffer_status;

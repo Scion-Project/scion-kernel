@@ -27,6 +27,18 @@ per process, at its device open). Step 82 writes nothing when the
 root uses the OpenGL ES compositor (`ENABLE_METAL_CA=0`) or the bundle has no `libmali_metal.dylib` (it says so loudly).
 `check-root.sh` checks the dylib and the marker directory whenever `mtl2-native` names a process.
 
+**Every process (`METAL_EVERYWHERE=1` at build time, off by default; `steps.d/83-metal-everywhere.sh`).** It writes
+`mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
+it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backboardd` (plus `METAL_BRIDGE_CLIENTS`): the
+processes that may fall back to metal2vulkan. When that file exists, a process it does not list has mali-metal or no Metal
+device at all, never the bridge (`nmd_device_open` returns none and says `not listed in mtl2-bridge: no Metal device`),
+because metal2vulkan's PanVK device wires 57 MiB before its first texture and this driver's wires 16 MiB or, with the two
+heap switches the step puts in `mtl2-env` (`MM_LAZY_HEAP=1`, `MM_IDLE_HEAP=1`), nothing until the process draws. So a
+process that meets something this driver refuses keeps drawing natively for that launch (the refused call fails, as
+today), is marked, and has no device from its next launch until the marker is removed: the markers in
+`mtl2-native-refused/` are then the list of what apps need that the driver lacks. Without the file nothing changes.
+The memory budget is the kernel's cap (`sbm_cap_mb=`, `sbm_client_cap_mb=` or `sweetspeed&134217728`, LIQUID-GLASS.md).
+
 The safety net (§7, "Fallback"): the launch guard's marker is armed before mali-metal loads. A refusal or a GPU-failed
 command buffer always leaves it. A crash, a kill, a hang the watchdog ends or a reboot leaves it **until the launch is
 proven**: 600 command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`
