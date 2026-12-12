@@ -6,7 +6,8 @@
 
 Run on main's new heads (one build per job per head; a head that moved on before its build is "superseded").
 Each posts its own commit status and keeps only the last good artefact with its sha256 under ~/scion-ci/artefacts/<job>/.
-Toolchains: Xcode 16.4 and KDK 26.5 are used read-only from the phone agents' install (nothing under ~/s9 is written).
+Toolchains: Xcode 16.4 and KDK 26.5 are used read-only from ~/s9/stable (SCION_STABLE, or SCION_DEVELOPER_DIR and
+SCION_KDKROOT; tools/ios27/s9/stable-inputs.sh); nothing under ~/s9 is written.
 A build is not started while an agent's build runs on the mini (busy: pending "waiting for an agent's build", retried
 at the next pass); builds run under nice 15 with background I/O priority.
 """
@@ -18,9 +19,11 @@ import shutil
 import subprocess
 import time
 
-S9_AGENT = os.path.expanduser("~/s9/agents/s9-phone-ios27")
-DEVELOPER_DIR = S9_AGENT + "/x164/Xcode.app/Contents/Developer"
-KDKROOT = S9_AGENT + "/kdk/KDK_26.5_25F71.kdk"
+# Xcode 16.4 and the KDK 26.5 from the build Mac's own inputs directory, not an agent's scratch space (the old
+# ~/s9/agents/s9-phone-ios27 was removed with a cleanup on 12 Dec 2026): tools/ios27/s9/stable-inputs.sh's layout
+STABLE = os.path.expanduser(os.environ.get("SCION_STABLE", "~/s9/stable"))
+DEVELOPER_DIR = os.environ.get("SCION_DEVELOPER_DIR", STABLE + "/xcode-16.4/Xcode.app/Contents/Developer")
+KDKROOT = os.environ.get("SCION_KDKROOT", STABLE + "/kdk/KDK_26.5_25F71.kdk")
 
 KERNEL = r'''
 set -eo pipefail
