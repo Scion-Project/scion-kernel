@@ -105,7 +105,11 @@ mfc_fw_version(uint32_t reg)
 {
 	struct mfc_fw_version v = { 0, 0, 0, '?', false };
 	uint32_t kind = reg >> 24;
-	bool digits = mfc_fw_bcd((reg >> 16) & 0xff, &v.year) & mfc_fw_bcd((reg >> 8) & 0xff, &v.month) & mfc_fw_bcd(reg & 0xff, &v.day);
+	/* all three read, whatever the first says (no short circuit) */
+	bool year = mfc_fw_bcd((reg >> 16) & 0xff, &v.year);
+	bool month = mfc_fw_bcd((reg >> 8) & 0xff, &v.month);
+	bool day = mfc_fw_bcd(reg & 0xff, &v.day);
+	bool digits = year && month && day;
 
 	if (kind >= 0x20 && kind < 0x7f) {
 		v.kind = (char)kind;
