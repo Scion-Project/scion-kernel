@@ -54,6 +54,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "camera_isp.h"
+#include "camera_pace.h"
 #include "camera_say.h"
 #include "scion_bootline.h"
 #ifdef HAKIOS_CAMERA_N104
@@ -1569,7 +1570,7 @@ camera_now_us(void)
 	if (tb.denom == 0) {
 		mach_timebase_info(&tb);
 	}
-	return mach_absolute_time() * tb.numer / tb.denom / 1000u;
+	return camera_ticks_to_us(mach_absolute_time(), tb.numer, tb.denom);
 }
 
 /* the calling thread's CPU time, user and system (a read()'s copy is system time), microseconds */
@@ -1624,22 +1625,6 @@ camera_hottest_mc(void)
 	size_t n = sizeof(v);
 
 	return sysctlbyname("kern.hakios.temp.max_mc", &v, &n, NULL, 0) == 0 && n == sizeof(v) ? (int32_t)v : -273000;
-}
-
-/* the step for the hottest zone MC from the step EVERY (up at 72 and 80 C, down 4 C under each) */
-static int
-camera_pace_every(int every, int32_t mc)
-{
-	if (mc <= -273000) {
-		return every;   /* (not known: as it was) */
-	}
-	if (mc >= 80000) {
-		return 3;
-	}
-	if (mc >= 72000) {
-		return every == 3 && mc >= 76000 ? 3 : 2;
-	}
-	return every >= 2 && mc >= 68000 ? 2 : 1;
 }
 
 static void *
@@ -1860,7 +1845,7 @@ worker(void *context)
 					pace.every = every;
 				}
 			}
-			picture = pace.every == 1 || s->frames % (uint64_t)pace.every == 0;
+			picture = camera_pace_picture(pace.every, s->frames);
 			pace.skipped += !picture && s->graph_running;
 		}
 		pthread_mutex_lock(&s->lock);
@@ -1900,11 +1885,7 @@ worker(void *context)
 		 * cam_idle_stop: decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
 		 * first (and the worker goes on) or finds `running' false and makes a new worker.
 		 */
-		if (idle_stop_ms > 0 && s->graph_running) {
-			idle_since = 0;
-		} else if (idle_stop_ms > 0 && idle_since == 0) {
-			idle_since = camera_now_ms();
-		} else if (idle_stop_ms > 0 && camera_now_ms() - idle_since >= (uint64_t)idle_stop_ms) {
+		if (camera_idle_step(&idle_since, s->graph_running, camera_now_ms(), idle_stop_ms)) {
 			say("the frames stop: the graph has not run the %s's stream for %ld ms (cam_idle_stop)", s->camera->name,
 			    idle_stop_ms);
 			s->running = false;
