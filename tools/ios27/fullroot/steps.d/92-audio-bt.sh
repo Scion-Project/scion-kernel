@@ -5,7 +5,7 @@
 # default: tools/ios27/audio-bt/build.sh builds Scion's HAL plug-in, hakios-inject and the two Bluetooth libraries with the
 # builder's Xcode (arm64e, then the PAC rewrite for the S9's cores, which needs PY with numpy), and
 # tools/ios27/audio-bt/60-audio-bt.sh puts them on the root with BlueTool's scripts, the phone's Bluetooth patch and the jobs
-# com.apple.audiomxd, com.apple.bluetoothd, com.apple.BlueTool back in launchd.plist (20-launchd.sh takes the first two out).
+# com.apple.audiomxd, com.apple.bluetoothd, com.apple.BlueTool back in launchd.plist (20-launchd.sh takes bluetoothd out, and leaves this step's hakios-inject one alone when it runs again).
 # No library of it is inserted through sweetinject= (bluetoothd and BlueTool start through hakios-inject).
 #   HCD             default: the device's firmware/bt, both modules' patches (bcm4361B2_murata.hcd, bcm4361B2_semco.hcd),
 #                   fetched and checked by ../firmware.sh (FIRMWARE_FROM=DIR, FIRMWARE_OFFLINE=1); the kernel takes the
