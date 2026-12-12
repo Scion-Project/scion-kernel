@@ -919,7 +919,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `rtc_pmic` | K | `hakios.s2mps18_rtc.c`, `starlte_rtc.c` | `CONFIG_RTC_PMIC` |  |
 | `sb_bar` | U | `inject_sb.c` | `CONFIG_SB_BAR` |  |
 | `sb_delay` | U | `inject_sb.c` |  | xl (XL_SB_DELAY) |
-| `sb_fps` | U | `inject_sb.c` | `CONFIG_SB_FPS` |  |
+| `sb_fps` | U | `inject_sb.c`, `sbfps.m` | `CONFIG_SB_FPS` |  |
 | `sbc3s` | U | `sbca.c` | `CONFIG_SBC3S` |  |
 | `sbmtl` | K | `StarbiteAccelerator.cpp` | `CONFIG_SBMTL` |  |
 | `sboverlay` | K | `starlte_overlay.c` | `CONFIG_SBOVERLAY` |  |
