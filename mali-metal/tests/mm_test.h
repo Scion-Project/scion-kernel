@@ -55,5 +55,6 @@ void mm_test_n13_ycbcr(void);
 void mm_test_p5(void);
 void mm_test_pmerge(void);
 void mm_test_g1_conv(void);
+void mm_test_lazy(void);
 
 #endif
