@@ -110,7 +110,7 @@ build)
         ios27_build_same "the cache to reuse ($W/cache/DONE)" "$B_CACHE" "this build (BUILD_VERSION)" "$BUILD_VERSION" || exit 1
         log "reusing $W/cache${B_CACHE:+ (build $B_CACHE)}"; else
         log "cache pipeline (a64e, LSE, corecrypto, PACGA, patches, full AOT rewrite)"
-        sudo -u "$OWNER" -H env PY="$PY" IOS27_PRIVATE="$IOS27_PRIVATE" "$PIPE/cache-pipeline.sh" "$SYSMNT/System/Library/Caches/com.apple.dyld" "$W/cache" 2>&1 | tee "$W/cache-pipeline.log"
+        sudo -u "$OWNER" -H env PY="$PY" IOS27_PRIVATE="$IOS27_PRIVATE" CNTFRQ_FIX="${CNTFRQ_FIX:-1}" "$PIPE/cache-pipeline.sh" "$SYSMNT/System/Library/Caches/com.apple.dyld" "$W/cache" 2>&1 | tee "$W/cache-pipeline.log"
         grep -q CACHE-PIPELINE-DONE "$W/cache-pipeline.log" || { echo "cache pipeline failed" >&2; exit 1; }
         sudo -u "$OWNER" sh -c 'echo "$1" > "$2"' _ "$BUILD_VERSION" "$W/cache/DONE"   # the build it was made from (REUSE_CACHE checks it)
     fi
