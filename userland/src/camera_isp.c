@@ -442,6 +442,30 @@ pipe_init(const struct isp *isp, struct pipe *p)
 	}
 }
 
+/*
+ * The pipe in whole numbers, for the quick paths (render_nv12_nearest(), render_nv12_bilinear()): the matrix and the
+ * gains in 1/256ths, the cut in the table's steps. Upstream's paths took a matrix with the gains folded in, which is what
+ * upstream's pipe has; this tree's pipe keeps the white balance's and AE's gains and the highlights' cut apart from the
+ * matrix (pipe_init(): white came out pink), so a quick path that used p->m alone made the picture with no white
+ * balance, no digital gain and a quarter of the light (tools/camera-isp-test.sh, 12 December 2026: a white field came
+ * out 137, not 255). They are applied as pixel() applies them.
+ */
+static void
+pipe_whole(const struct pipe *p, int32_t m[3][3], int32_t wb[3], int32_t *clip)
+{
+	for (int c = 0; c < 3; c++) {
+		float g = p->wb[c] * 256;
+
+		wb[c] = (int32_t)(g > 4194304 ? 4194304 : g < 0 ? 0 : g + 0.5f);
+		for (int j = 0; j < 3; j++) {
+			float v = p->m[c][j] * 256;
+
+			m[c][j] = (int32_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : v + (v < 0 ? -0.5f : 0.5f));
+		}
+	}
+	*clip = (int32_t)(p->clip > 1048576 ? 1048576 : p->clip < 0 ? 0 : p->clip + 0.5f);
+}
+
 static inline uint8_t
 curve(const struct isp *isp, float v)
 {
@@ -664,7 +688,7 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 	uint32_t x0, y0, cw, ch, cells_w = f->width / 2, cells_h = f->height / 2;
 	int r, b, g1 = -1, g2 = -1;
 	struct pipe p;
-	int32_t m[3][3];
+	int32_t m[3][3], wb[3], clip;
 
 	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if ((cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2) {
@@ -681,13 +705,7 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 		}
 	}
 	pipe_init(isp, &p);
-	for (int c = 0; c < 3; c++) {
-		for (int j = 0; j < 3; j++) {
-			float v = p.m[c][j] * 256;
-
-			m[c][j] = (int32_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : v + (v < 0 ? -0.5f : 0.5f));
-		}
-	}
+	pipe_whole(&p, m, wb, &clip);
 
 	uint8_t yline[2][8192], uvline[8192 + 2];
 
@@ -767,8 +785,15 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 				int32_t R = (v[r] * gr) >> 12, G = ((v[g1] + v[g2]) * gg) >> 13, B = (v[b] * gb) >> 12;
 				uint8_t px[3];
 
+				/* pixel()'s order: the gains, the cut at the least-gained colour's white, then the matrix and the curve */
+				R = (int32_t)(((int64_t)R * wb[0] + 128) >> 8);
+				G = (int32_t)(((int64_t)G * wb[1] + 128) >> 8);
+				B = (int32_t)(((int64_t)B * wb[2] + 128) >> 8);
+				R = R > clip ? clip : R;
+				G = G > clip ? clip : G;
+				B = B > clip ? clip : B;
 				for (int c = 0; c < 3; c++) {
-					int32_t o2 = (m[c][0] * R + m[c][1] * G + m[c][2] * B + 128) >> 8;
+					int64_t o2 = ((int64_t)m[c][0] * R + (int64_t)m[c][1] * G + (int64_t)m[c][2] * B + 128) >> 8;
 
 					px[c] = isp->gamma[o2 < 0 ? 0 : o2 > 4095 ? 4095 : o2];
 				}
@@ -825,7 +850,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 	uint32_t x0, y0, cw, ch, cells_w = f->width / 2, cells_h = f->height / 2;
 	int r, b, g1 = -1, g2 = -1;
 	struct pipe p;
-	int32_t m[3][3];
+	int32_t m[3][3], wb[3], clip;
 
 	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if (!(cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2 || cells_w > 8192) {
@@ -842,13 +867,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 		}
 	}
 	pipe_init(isp, &p);
-	for (int c = 0; c < 3; c++) {
-		for (int j = 0; j < 3; j++) {
-			float v = p.m[c][j] * 256;
-
-			m[c][j] = (int32_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : v + (v < 0 ? -0.5f : 0.5f));
-		}
-	}
+	pipe_whole(&p, m, wb, &clip);
 	uint32_t *col0 = malloc(sizeof(uint32_t) * width * 2);
 	uint16_t *col_t = malloc(sizeof(uint16_t) * width * 2);
 	uint8_t *col_seg = malloc(width);
@@ -993,8 +1012,15 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 				int32_t gb = q[2][seg] + (((q[2][seg + 1] - q[2][seg]) * (int32_t)fx) >> 12);
 				int32_t R = (v[0] * gr) >> 12, G = (v[1] * gg) >> 13, B = (v[2] * gb) >> 12;
 
+				/* pixel()'s order: the gains, the cut at the least-gained colour's white, then the matrix and the curve */
+				R = (int32_t)(((int64_t)R * wb[0] + 128) >> 8);
+				G = (int32_t)(((int64_t)G * wb[1] + 128) >> 8);
+				B = (int32_t)(((int64_t)B * wb[2] + 128) >> 8);
+				R = R > clip ? clip : R;
+				G = G > clip ? clip : G;
+				B = B > clip ? clip : B;
 				for (int c = 0; c < 3; c++) {
-					int32_t o2 = (m[c][0] * R + m[c][1] * G + m[c][2] * B + 128) >> 8;
+					int64_t o2 = ((int64_t)m[c][0] * R + (int64_t)m[c][1] * G + (int64_t)m[c][2] * B + 128) >> 8;
 
 					px[c] = isp->gamma[o2 < 0 ? 0 : o2 > 4095 ? 4095 : o2];
 				}

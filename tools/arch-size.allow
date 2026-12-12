@@ -88,7 +88,7 @@ userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
 userland/src/audio_plugin.c                               1343  # 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file); upstream 9b8b928 (every haptic burst said, #446)
 userland/src/camera_device.c                              2400  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446)
-userland/src/camera_isp.c                                 1646  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1)
+userland/src/camera_isp.c                                 1672  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1) and their gains (pipe_whole)
 userland/src/eagl.c                                       4845  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open)
 userland/src/gfx/gfx_gl.c                                 1083
 userland/src/gnssd.m                                      1936
