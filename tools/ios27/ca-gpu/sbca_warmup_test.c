@@ -11,8 +11,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+/* the header's clock, faked: renamed so it never meets the one macOS's <time.h> declares (time.h is in first, so the
+ * header's own include of it is a no-op and keeps the SDK's declaration under its real name) */
+#ifndef CLOCK_UPTIME_RAW
 #define CLOCK_UPTIME_RAW 8
+#endif
+#define clock_gettime_nsec_np sbca_test_clock_gettime_nsec_np
 static uint64_t fake_clock_ns = 1000000000ULL;
 
 static uint64_t
