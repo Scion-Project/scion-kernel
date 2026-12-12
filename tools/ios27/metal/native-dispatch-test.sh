@@ -282,5 +282,36 @@ exports_lack "$twin" > /dev/null || { echo "FAIL: twin: an export list without _
 rm -f "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
 check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
 rm -f "$T/var/mtl2-native-refused"
+
+# mtl2-bridge: the processes that may have metal2vulkan's device (57 MiB of wired memory each, METAL-MEMORY.md). Absent
+# (every case above): any process. Present: a process off it draws on mali-metal or has no Metal device.
+rm -f "$MARK" "$T/var/mtl2-native"; echo "backboardd" > "$T/var/mtl2-bridge"; run "$LOADER"
+check "mtl2-bridge without this process, not native: no device, said" "$out" '^DEVICE \(none\) native=0' \
+	'not listed in mtl2-bridge: no Metal device'
+echo "*" > "$T/var/mtl2-native"; run "$LOADER"
+check "mtl2-bridge without this process, native: mali-metal as before" "$out" '^DEVICE mali-metal native=1' '!mtl2-bridge'
+[ ! -e "$MARK" ] || { echo "FAIL: a marker without a refusal (mtl2-bridge)"; bad=1; }
+run "$LOADER" compute compute
+check "a refusal there: the process stays on mali-metal" "$out" '^DEVICE mali-metal native=1' 'refused: nmb_compute_pipeline_new'
+run "$LOADER"
+check "its next launch: no device (not the bridge), with the marker's reason" "$out" '^DEVICE \(none\) native=0' \
+	'refused on an earlier launch.*nmb_compute_pipeline_new' 'not listed in mtl2-bridge: no Metal device'
+rm -f "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
+check "mali-metal refuses the device, not on mtl2-bridge: no device" "$out" '^DEVICE \(none\) native=0' \
+	'mali-metal refused the device' 'not listed in mtl2-bridge'
+rm -f "$MARK"; echo "backboardd dispatch*  # a pattern" > "$T/var/mtl2-bridge"; FAKE_NO_GPU=1 run "$LOADER"
+check "listed in mtl2-bridge: the bridge when mali-metal refuses the device" "$out" '^DEVICE bridge native=0' '!no Metal device'
+rm -f "$MARK" "$T/var/mtl2-native"; echo "* -dispatchtest" > "$T/var/mtl2-bridge"; run "$LOADER"
+check "-name in mtl2-bridge wins over *: no device" "$out" '^DEVICE \(none\) native=0' 'not listed in mtl2-bridge'
+: > "$T/var/mtl2-bridge"; run "$LOADER"
+check "an empty mtl2-bridge: no process has the bridge" "$out" '^DEVICE \(none\) native=0'
+# twin: the generated file with the gate taken out gives that process the bridge
+sed 's|access(NMD_VAR "/mtl2-bridge", F_OK) == 0|0|' "$T/gen/NativeMetalDispatch.c" > "$T/twin.c"
+cmp -s "$T/twin.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the gate's line is not in the generated file"; bad=1; }
+$CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/dispatchtwin" "$T/main.c" "$T/twin.c" "$T/bridge.c" -ldl
+n=$((n+1)); "$T/dispatchtwin" "$LOADER" > "$T/out.twin" 2>&1 || true
+grep -q '^DEVICE bridge native=0' "$T/out.twin" || { echo "FAIL: twin: without the gate the process should have had the bridge"; sed 's/^/    /' "$T/out.twin"; bad=1; }
+rm -f "$T/var/mtl2-bridge" "$MARK"
 [ $bad -eq 0 ] || { echo "native-dispatch-test: FAILED"; exit 1; }
 echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal, a failed command buffer, a crash or a kill is marked, the next launch is metal2vulkan's"
