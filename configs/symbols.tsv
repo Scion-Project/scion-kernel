@@ -868,7 +868,7 @@ WIFI_LX_STEP	arg	wifi_lx_step	Wi-Fi	k	lx_base.c
 WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.brcmfmac.c,hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
 WIFI_MISSION	arg	wifi_mission	Wi-Fi	k	hakios.wlfw.c	
 WIFI_NEW	arg	wifi_new	Wi-Fi	k	hakios.wifi.c	steps K and later have not been seen to work (default: the last one)
-WIFI_NOISE	arg	wifi_noise	Wi-Fi	k	hakios.apple80211.c	
+WIFI_NOISE	arg	wifi_noise	Wi-Fi	k	hakios.apple80211.c	the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout
 WIFI_NVRAM	arg	wifi_nvram	Wi-Fi	k	hakios.brcmfmac.c	the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
 WIFI_PAUSE	arg	wifi_pause	Wi-Fi	k	hakios.wifi.c	
 WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	(patch),hakios.exynos_pcie.c,starlte_wifi.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
@@ -881,6 +881,7 @@ WIFI_PSK	arg	wifi_psk	Wi-Fi	k	hakios.brcmfmac.c	its passphrase, the same way (8 
 WIFI_QUIET	arg	wifi_quiet	Wi-Fi	k	lx_bus.c	
 WIFI_RADIO_READ	arg	wifi_radio_read	Wi-Fi	k	hakios.wifi.c	step 16 does read (2: whatever mode the firmware is in)
 WIFI_READY	arg	wifi_ready	Wi-Fi	k	hakios.wlfw.c	
+WIFI_RELINK	arg	wifi_relink	Wi-Fi	k	hakios.apple80211.c	a wifid that started after the join is told the network is up, S s after its first request (0: off)
 WIFI_RESERVE_MB	arg	wifi_reserve_mb	User space	k	starlte_wifi.c	
 WIFI_RETURN	arg	wifi_return	Wi-Fi	k	hakios.wifi.c	when all is over, go back to the loader instead of starting the system
 WIFI_ROOT_WAIT	arg	wifi_root_wait	User space	k	starlte_wifi.c	

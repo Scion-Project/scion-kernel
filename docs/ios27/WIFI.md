@@ -72,6 +72,46 @@ built-in boot-args (fork commit c1cfa83) keep `sweetreboot`, so a panic resets i
 that has never booted has none (the root build's output), so the first Wi-Fi boot of a fresh root has DHCP wait some
 minutes once, as on 13 November. `64-wifi-nettest.sh` is a test root's job and is never run by the root build.
 
+## The status bar's bars
+
+What iOS 27 (24B156) does, read from IO80211.framework, wifid and SpringBoard (behaviour only, no code):
+
+- IO80211.framework reads Apple80211's kernel events from a PF_SYSTEM socket (class 6, subclass 1). The RSSI event (39) needs a payload of at least 0x250 bytes. The framework reads these fields, each only when its flag is set:
+  - RSSI;
+  - one RSSI per core (0x80: no such core);
+  - SNR, noise and CCA.
+
+  It hands them to wifid as a dictionary (`drivers/wifi/hakios.apple80211_lqm.h` has the offsets).
+- wifid keeps the raw RSSI plus a scaled RSSI between 0 and 1. The scaled RSSI is a function of the raw RSSI alone; noise, SNR and CCA don't count.
+  - It sets them once from the link event when a network comes up, then from every RSSI event.
+  - `ScaledRSSI` / `Strength` and `RSSI` are what it hands its clients.
+- SpringBoard shows ceil(3 × scaled RSSI) bars, at least 1 while associated:
+
+  | RSSI (dBm) | Bars |
+  |---|---|
+  | −69 and above | 3 |
+  | −84 to −70 | 2 |
+  | −85 and below | 1 |
+
+  At −73 dBm, phone 1's 2 of 3 bars (10 Dec) was right. At −65 dBm it should be 3.
+
+**Why the bars did not move**
+
+- The kernel's events take nothing larger than one mbuf (under 512 bytes). The RSSI event is 24 + 16 + 0x250 = 632 bytes, so every one was refused with EMSGSIZE, and nobody saw it: `post()` did not look at the error.
+- wifid therefore had one RSSI: the link event's, the last scan's before the join.
+- Scion-Project/xnu #114 posts larger events in a cluster.
+- The console now says, every 5 s for the first few minutes and then now and then:
+
+  `apple80211: the link as the radio hears it: -61 dBm, noise -91 dBm, 390 Mbit/s out, 433 in; iOS 27 should show 3 bars for it (events posted N, refused M)`
+
+  M must stay 0. With a kernel without #114, the log also shows `apple80211: event 39 (632 bytes as the kernel counts it) NOT POSTED: error 40`.
+
+**Noise**
+
+- The noise floor is the firmware's own: brcmfmac's PHY_NOISE, read with the RSSI. When the firmware has not measured one (or the station is ath11k's), no noise and no SNR are told: NOISE (17) is refused, and the flags stay clear.
+- Until 12 December a stand-in of −92 dBm was told instead. It never moved the bars.
+- `wifi_noise=0` turns the noise off everywhere and gives the RSSI event 16.5's layout, with the rates.
+
 ## A join refused at boot (`sta_rejoin=`, off by default)
 
 The network given to the kernel (`network`, or the ADT) is a standing request (`drivers/wifi/hakios.sta.c`): joined once
@@ -88,6 +128,15 @@ times, 3, 10, 30, then 60 s apart; a power change, a leave or another network as
 `wifi: the standing network is not joined (61): asked for again in 3 s (0 of sta_rejoin=3 tried)`, then
 `wifi: the standing network asked for again (try 1 of sta_rejoin=3)` and, when it comes through,
 `wifi: the standing network is joined, at try 1 of sta_rejoin=3`. Not yet run on a phone.
+
+About status 16:
+
+- It is brcmfmac's WLAN_STATUS_AUTH_TIMEOUT, given for every connect that does not complete:
+  - a SET_SSID event with a status other than success;
+  - a link-down while connecting;
+  - a failed in-firmware supplicant.
+- The firmware's own status and reason are not passed on. To see them on a phone, boot with `brcmfmac_debug=0x188404`: the default 0x180004 plus CONN (0x8000) and EVENT (0x400) gives brcmfmac's "Processing connecting & no network found", or "Linkdown", together with the event's status and reason.
+- Because the reason is not known, the retry (`sta_rejoin=3`, on the S9's default line since 10 December) takes ECONNREFUSED, which is what every status-16 failure becomes, as worth another try.
 
 Test images that join a network take it from the ADT (`tools/ios27/wifi/adt-wifi-network.py`; the kernel removes it from the
 registry and never logs it); such images are private.

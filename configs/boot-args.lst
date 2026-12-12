@@ -920,6 +920,7 @@ wifi_psk	k
 wifi_quiet	k
 wifi_radio_read	k
 wifi_ready	k
+wifi_relink	k
 wifi_reserve_mb	k
 wifi_return	k
 wifi_root_wait	k

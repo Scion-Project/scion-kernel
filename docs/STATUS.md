@@ -57,7 +57,7 @@ anything that needs Apple's servers to vouch for the device (FairPlay, attestati
 | Capability | State | Evidence | What is missing | Layer | Size | Desk |
 |---|---|---|---|---|---|---|
 | Wi-Fi scan and join (WPA2) | works | phone-results `sta_rejoin` passed (joined 158 ms after connect); xnu #96 phone check (rejoins in 247 ms after off/on) | — | — | — | — |
-| Wi-Fi signal bars | partial | phone-results `wifi_noise` partial (a fan of 2 of 3 bars); VOLUME.md: Settings' Wi-Fi row shows no network name | the RSSI-to-bars answers wifid expects | K, U | S–M | yes |
+| Wi-Fi signal bars | partial | phone-results `wifi_noise` partial (a fan of 2 of 3 bars); VOLUME.md: Settings' Wi-Fi row shows no network name; WIFI.md "The status bar's bars": the RSSI event (632 bytes) was refused by the kernel's events, fixed by xnu #114 with the scion-kernel side, not yet on a phone | the phone test of xnu #114 (bars at near/mid/far), and of `wifi_relink` for the Settings row | K | S | yes |
 | WPA3 | unknown | no record | — | — | — | — |
 | Personal hotspot | missing | `lists/launchd-override-disabled.list`: `bootpd` off; no access-point mode in the station layer (`hakios.sta.c`) | an AP interface under Apple80211's hotspot calls (brcmfmac supports AP), bootpd back on | K, D | L | yes |
 | Bluetooth on, scanning | partial | GM-CHECKLIST.md: up on 10 of 10 boots after xnu #72; Settings scanning recorded on iOS 16.5 only (docs/devices/starlte.md) | a pairing and a data transfer recorded on iOS 27 | — | — | no |

@@ -41,6 +41,7 @@
 
 #include "core.h"
 #include "debug.h"
+#include "fwil.h"
 
 #include <lx_os.h>
 #include "lx.h"
@@ -195,6 +196,22 @@ int
 lx_transmit(const unsigned char *frame, unsigned long length)
 {
 	return (lx_cfg_transmit(frame, length));
+}
+
+/*
+ * The radio's noise floor on the channel it is on, in dBm, as the firmware measures it (its PHY_NOISE command, which
+ * brcmfmac's dump_survey() reads after it has tuned to each channel; asked here on the channel the network is joined
+ * on, without tuning anywhere). 0 when the firmware does not answer, or answers 0 (not measured yet).
+ */
+int
+lx_brcmf_phy_noise(struct net_device *ndev)
+{
+	u32 noise = 0;
+
+	if (ndev == NULL || !b.attached || brcmf_fil_cmd_int_get(netdev_priv(ndev), BRCMF_C_GET_PHY_NOISE, &noise) != 0) {
+		return (0);
+	}
+	return ((int)(s32)noise);
 }
 
 /* brcmfmac_tcm_idx=1: the rings' indices stay in the chip's RAM, not written into ours by its DMA (lx-state.patch) */
