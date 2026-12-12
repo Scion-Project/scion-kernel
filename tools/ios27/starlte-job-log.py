@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Send launchd jobs' os_log to a file (ACTIVITY_LOG_STDERR=1 + StandardErrorPath) on an attached
-iOS root, by label: /private/var/tmp/<name>.log. --off takes it out again.
+"""Send launchd jobs' os_log to a file (OS_ACTIVITY_DT_MODE=YES + StandardErrorPath) on an attached
+iOS root, by label: /private/var/tmp/<name>.log, from boot on. --off takes it out again.
+OS_ACTIVITY_DT_MODE=YES is what makes libsystem_trace print os_log to stderr (checked on iOS 27 with
+fileindexerd and fseventsd); it replaces ACTIVITY_LOG_STDERR, used before. On a running
+phone, tools/ios27/oslog/joblog does the same without editing the root (docs/ios27/LOGS.md).
    starlte-job-log.py /Volumes/IOSROOT com.apple.backboardd com.apple.SpringBoard [--off]
 (StandardErrorPath=/dev/console kept backboardd from starting on iPadOS 18; use files.)"""
 import plistlib, sys
@@ -15,9 +18,11 @@ for key, job in d['LaunchDaemons'].items():
         name = job['Label'].split('.')[-1]
         if off:
             env.pop('ACTIVITY_LOG_STDERR', None)
+            env.pop('OS_ACTIVITY_DT_MODE', None)
             job.pop('StandardErrorPath', None)
         else:
-            env['ACTIVITY_LOG_STDERR'] = '1'
+            env.pop('ACTIVITY_LOG_STDERR', None)
+            env['OS_ACTIVITY_DT_MODE'] = 'YES'
             job['StandardErrorPath'] = f'/private/var/tmp/{name}.log'
         done.append(job['Label'])
 with open(path, 'r+b') as f:
