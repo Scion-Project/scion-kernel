@@ -13,11 +13,12 @@ toggle the user has in Settings, so a phone can try one without a new root):
                                panel is driven at 8 bits either way
   SCION_STATUSBAR_PROVIDER=C   UIStatusBarVisualProviderClassName = C in the global domain (for a canvas no iPhone has, e.g.
                                make-boot-image.sh --canvas 375pt: _UIStatusBarVisualProvider_Split1125, the 375-point layout)
-Location, OFF unless its variable is set (docs/ios27/LOCATION.md):
-  SCION_GPSD_OFF=1             ForceDisableGpsd = YES in the com.apple.coregps domain, for every user (/private/var/preferences)
+Location, ON unless its variable is 0 (docs/ios27/LOCATION.md; default since the phone test passed on 12 Dec 2026):
+  SCION_GPSD_OFF=1 (default)   ForceDisableGpsd = YES in the com.apple.coregps domain, for every user (/private/var/preferences)
                                and for gpsd's own (_gpsd, 267, /private/var/db/gpsd). Apple's gpsd reads it at launch, says
                                "Disabled" and exits 0. Without it gpsd waits a minute for the iPhone 11's baseband GNSS, which
-                               this phone does not have, exits -1, and launchd starts it again: once a minute, for ever
+                               this phone does not have, exits -1, and launchd starts it again: once a minute, for ever.
+                               SCION_GPSD_OFF=0 leaves gpsd as Apple ships it (no com.apple.coregps file is written)
 """
 import os, plistlib, sys
 P = sys.argv[1] + '/private/var/mobile/Library/Preferences'
@@ -36,7 +37,7 @@ def env_on(name, on='1'):
         sys.exit(f'edit-prefs: {name}={v!r}: 0 or 1')
     return v == on
 rt, rm = env_on('SCION_REDUCE_TRANSPARENCY'), env_on('SCION_REDUCE_MOTION')
-gpsd_off = env_on('SCION_GPSD_OFF')   # read here: a bad value stops the step before anything is written
+gpsd_off = not env_on('SCION_GPSD_OFF', on='0')   # on unless 0; read here: a bad value stops the step before anything is written
 setkeys('com.apple.Accessibility.plist', {'ReduceMotionEnabled': rm, 'ReduceTransparencyEnabled': rt,
         'EnhancedBackgroundContrastEnabled': rt, 'ReduceMotionReduceSlideTransitionsPreference': False,
         'ReduceMotionAutoplayAnimatedImagesEnabled': False}, 0o644)
@@ -84,4 +85,4 @@ for d, uid, gid, mode in ((sys.argv[1] + '/private/var/preferences', 0, 0, 0o644
     elif os.path.exists(p):
         os.remove(p)                    # the switch off again and nothing else in the file: as the image had it
 if gpsd_off:
-    print('edit-prefs: location switch: ForceDisableGpsd YES in com.apple.coregps (SCION_GPSD_OFF=1)')
+    print('edit-prefs: location switch: ForceDisableGpsd YES in com.apple.coregps (SCION_GPSD_OFF=1, the default)')
