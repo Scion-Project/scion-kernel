@@ -1292,6 +1292,14 @@ enum { AF_WATCH, AF_STEADY, AF_CLIMB, AF_SWEEP, AF_FINE_SEARCH, AF_SETTLE };
 #define AF_STEP         48
 #define AF_FINE         12
 
+/*
+ * cam_upstream=1 (off by default until a phone has run it, PR 446): upstream 9b8b928's camera changes -- a photograph
+ * made on a queue of its own while the frames go on (still_queue), the frames' thread at the interface's QoS, focus
+ * measured every 4th frame while watching, and the ISP's levels from every 8th cell and its nearest and bilinear
+ * preview paths (camera_isp.c, isp_upstream). Off: the worker as before. Read when a stream's worker starts.
+ */
+static bool cam_upstream;
+
 struct af {
 	int             state;
 	uint32_t        at, target;     /* where the lens was told to go; where it is going a step at a time */
@@ -1356,7 +1364,7 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 	 * In focus and watching for the scene to change, every 4th frame is enough to see it (an eighth of a second):
 	 * measuring every one took 3.8 ms of each frame on the phone, 28.11. A focus being looked for measures every frame.
 	 */
-	if (af->state == AF_WATCH && !af->now && (++af->tick & 3) != 0) {
+	if (cam_upstream && af->state == AF_WATCH && !af->now && (++af->tick & 3) != 0) {
 		return;
 	}
 	sharpness = isp_sharpness(f, raw, window[0], window[1], window[2], window[3], &level);
@@ -1665,7 +1673,13 @@ worker(void *context)
 	 * a photograph's processing and the window server took all there were -- read() held up 190 ms, seven frames of the
 	 * preview lost at a time (28.11); its pictures' pieces were the interface's already
 	 */
-	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+	cam_upstream = scion_boot_arg_number("cam_upstream", 0) != 0;
+	isp_upstream = cam_upstream;
+	if (cam_upstream) {
+		say("cam_upstream=1: photographs on their own queue, the frames' thread at the interface's QoS, focus every 4th "
+		    "frame while watching, the ISP's quick preview paths");
+		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+	}
 	if (device < 0) {
 		say("no %s (%s): no frames", HAKIOS_CAMERA_DEVICE, strerror(errno));
 		return NULL;
@@ -1869,7 +1883,8 @@ worker(void *context)
 			if (!still && !picture) {
 				continue;       /* (cam_pace: thinned out while hot; the photograph never is) */
 			}
-			if (still && still_queue(s, out, &isp, f, raw, metadata)) {
+			/* (cam_upstream: the photograph made on a queue of its own, the frames going on -- still_queue) */
+			if (still && cam_upstream && still_queue(s, out, &isp, f, raw, metadata)) {
 				say("a photograph queued");
 			} else if (!deliver(s, out, &isp, f, raw, metadata, NULL, QOS_CLASS_USER_INTERACTIVE)) {
 				/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
