@@ -645,7 +645,7 @@ step_clocks(void)
  */
 #define INPUT_ENABLES_STATUS    0x0301
 
-static struct cs47l93_mic_gains gains = { .main_vol = CS47L93_MIC_VOL_DEFAULT };       /* cs47l93_mic_vol */
+static struct cs47l93_mic_gains gains = { .main_vol = CS47L93_MIC_VOL_DEFAULT, .top_vol = CS47L93_MIC_TOP_VOL_DEFAULT };
 static bool mic_on;
 
 /* steps made by hakios.cs47l93_mic.h, each written, read back and held against what it should read; said if `loud' */

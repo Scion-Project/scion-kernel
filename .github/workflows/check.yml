@@ -164,6 +164,8 @@ jobs:
         run: sh tools/audio-route-test.sh
       - name: "The Galaxy S9's microphones: the CS47L93's steps (the main microphone's power-up as a phone logged it, an enabled input never without its supply, no MICBIAS left on when nothing records, the +13 dB cap) and the capture's level numbers (a tone, a silent room's noise, a sample shifted down 8 bits), each fault put in on purpose caught (sanitizers)"
         run: sh tools/mic-test.sh
+      - name: "The Galaxy S9's microphones for iOS to pick from (hakios.mic_select.h, the kernel's file and the plug-in's copy the same bytes): the selections the kernel takes and refuses, the one the plug-in asks for iOS's pick, the data sources shown, a silent kernel one microphone on one channel, each fault put in on purpose caught (sanitizers)"
+        run: sh tools/mic-select-test.sh
       - name: The Galaxy S9's Bluetooth H4 framing, HCI events, .hcd reading and UART divisor hold together (sanitizers)
         run: sh tools/bcm-hci-test.sh
       - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
