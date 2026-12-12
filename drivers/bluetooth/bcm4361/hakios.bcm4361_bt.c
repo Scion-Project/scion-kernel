@@ -108,6 +108,9 @@
  *   bt_trace=N       at bt=7, the H4 packets on com.apple.uart.bluetooth, both ways, on the console: at most N lines a
  *                    second (each: the direction, the type, the opcode, event or handle, the length, the first bytes);
  *                    the packets beyond that are counted and the count said with the next line
+ *   bt_census=N      at bt=7, counts of what passes on com.apple.uart.bluetooth (discovery reports, an RSSI histogram,
+ *                    discovery/connection/pairing commands and events, SMP codes), said every N s while they change and
+ *                    when the client closes; never an address, name or key (hakios.bt_census.h). Off by default
  *   bt_keep=1        leave the chip powered at the end (default: BT_EN and BT_WAKE low once the steps are done or one fails)
  *   bt_hcd=<name>    the patch file's name in fw/ (default bcm4361B2.hcd); without it, the phone's own from VENDOR
  *   bt_module=<m>    murata or semco: which patch (bcm4361B2_<m>.hcd; default: the module Wi-Fi read in OTP, else a guess)
@@ -152,6 +155,7 @@
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.bcm_hci.h"
 #include "hakios.bt_vsc.h"
+#include "hakios.bt_census.h"
 #if __has_include(<vm/vm_kern_xnu.h>)   /* xnu-12377 (ios-27): vnode file reader */
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -1683,6 +1687,42 @@ static size_t kctl_rx_len;
 static uint32_t kctl_bytes_in, kctl_bytes_out;
 static uint32_t kctl_full;               /* times the socket had no room (bt_trace) */
 
+/* bt_census=N (hakios.bt_census.h): counts only, said every N s while they move; written by both directions' threads */
+static struct bt_census census;
+static uint32_t census_s, census_said;
+static uint64_t census_at;
+
+static void
+census_say(void)
+{
+	static char line[BT_CENSUS_LINE_MAX];
+	static volatile SInt32 saying;
+
+	if (!OSCompareAndSwap(0, 1, &saying)) {
+		return;                         /* the other side is saying it */
+	}
+	census_said = census.changes;
+	census_at = mach_absolute_time();
+	for (unsigned i = 0; bt_census_line(&census, i, line, sizeof(line)); i++) {
+		(void)say("%s\n", line);
+	}
+	OSCompareAndSwap(1, 0, &saying);
+}
+
+static void
+census_tick(void)
+{
+	uint64_t ns;
+
+	if (census_s == 0 || census.changes == census_said) {
+		return;
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - census_at, &ns);
+	if (ns >= (uint64_t)census_s * NSEC_PER_SEC) {
+		census_say();
+	}
+}
+
 static errno_t
 kctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **unitinfo)
 {
@@ -1703,6 +1743,7 @@ kctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **unitinf
 	kctl_bytes_in = kctl_bytes_out = 0;
 	trace_out.type = trace_in.type = 0;
 	trace_out.junk = trace_in.junk = 0;
+	bt_census_restart(&census);
 	fifo_reset();
 	OSCompareAndSwap(0, 1, &kctl_owns);
 	say("bt: com.apple.uart.bluetooth: connected (unit %u) by pid %d, the chip at %u baud\n", sac->sc_unit,
@@ -1730,6 +1771,9 @@ kctl_disconnect(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitin
 	}
 	say("bt: com.apple.uart.bluetooth: unit %u closed (%u bytes to the chip, %u from it)\n", unit, kctl_bytes_out,
 	    kctl_bytes_in);
+	if (census_s != 0) {
+		census_say();
+	}
 	return 0;
 }
 
@@ -1758,6 +1802,9 @@ kctl_send(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitinfo, mb
 			if (olen > sizeof(out) - BT_VSC_OUT_MAX || k == n - 1) {
 				error = olen == 0 || bt_write(out, olen, 2000) ? 0 : EIO;
 				trace_bytes(&trace_out, out, error == 0 ? olen : 0);
+				if (census_s != 0 && error == 0) {
+					bt_census_bytes(&census, true, out, olen);
+				}
 				olen = 0;
 			}
 		}
@@ -1767,6 +1814,9 @@ kctl_send(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitinfo, mb
 			error = EIO;
 		} else {
 			trace_bytes(&trace_out, buf, n);
+			if (census_s != 0) {
+				bt_census_bytes(&census, true, buf, n);
+			}
 		}
 		if (error == 0) {
 			off += n;
@@ -1883,8 +1933,12 @@ kctl_pump(int *in)
 	u_int32_t unit = kctl_unit;
 	int c;
 
+	census_tick();
 	while (kctl_owns && *in < 1024) {
 		while (kctl_rx_len + BT_VSC_OUT_MAX <= sizeof(kctl_rx) && (c = bt_getc()) >= 0) {
+			if (census_s != 0) {
+				bt_census_byte(&census, false, (uint8_t)c);     /* the chip's own bytes, before bt_vsc */
+			}
 			if (vsc_on) {
 				kctl_rx_len += bt_vsc_chip_byte(&vsc, (uint8_t)c, kctl_rx + kctl_rx_len);
 				vsc_note();
@@ -1924,6 +1978,10 @@ kctl_publish(void)
 	reg.ctl_getopt = kctl_getopt;
 	reg.ctl_setopt = kctl_setopt;
 	PE_parse_boot_argn("bt_trace", &trace_per_s, sizeof(trace_per_s));
+	if (PE_parse_boot_argn("bt_census", &census_s, sizeof(census_s)) && census_s != 0) {
+		say("bt: census every %u s: counts of discovery, connection and pairing on com.apple.uart.bluetooth, no addresses\n",
+		    census_s);
+	}
 	vsc_init();
 	e = ctl_register(&reg, &kctl_ref);
 	say("bt: com.apple.uart.bluetooth: %s (%d)\n", e == 0 ? "the kernel control for BlueTool" : "not registered", e);
