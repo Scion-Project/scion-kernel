@@ -108,8 +108,10 @@ struct NmbDevice {
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    struct mo_gpu_blit *gpu_blit; /* P7: blits as passes (mo_gpu_blit_get), made at the first */
    NmbTexture *null_texture_3d; /* ... and a slot the function declares a texture3d */
+   NmbTexture *null_texture_cube; /* ... and a slot it declares a texturecube */
    struct mm_image *null_image;
    struct mm_image *null_image_3d;
+   struct mm_image *null_image_cube;
    /* Its queues alive. A device released while one is (a handler that drops the last references to its command
     * buffer, queue and device: the queue's threads still run) goes when the last of them does (mo_device_queue_gone). */
    pthread_mutex_t life_lock;
@@ -275,6 +277,7 @@ struct NmbRenderPipeline {
    uint32_t slots;
    struct mo_samplers fs_samplers;
    uint32_t fs_3d; /* bit n: the fragment function's texture n is a texture3d (mo_textures_3d) */
+   uint32_t fs_cube; /* bit n: ... a texturecube or depthcube (mo_textures_cube) */
    uint32_t fs_tex_count, fs_samp_count;
 };
 
@@ -1576,6 +1579,7 @@ mo_device_destroy(NmbDevice *d)
    mo_gpu_blit_destroy(d);
    mmd_texture_release(d->null_texture);
    mmd_texture_release(d->null_texture_3d);
+   mmd_texture_release(d->null_texture_cube);
    mo_conv_dev_destroy(d);
    mo_res_cache_finish(d);
    mm_device_destroy(d->dev);
@@ -2200,7 +2204,10 @@ mmd_buffer_gpu_address(const NmbBuffer *b)
 /* Textures: 2D, or 1D (a row: height 1; QuartzCore's lookup tables, N5), one sample, uncompressed one-plane colour
  * formats, linear; levels where the driver allocates the memory (the glass backdrop's 5-level target), one level over a
  * buffer's bytes or an IOSurface. 3D (QuartzCore's colour cubes: fixed_frag_*_cp* sample a texture3d, N7.1) on the
- * driver's own memory only, up to Metal's 2048 a side. */
+ * driver's own memory only, up to Metal's 2048 a side. Cube (MTLTextureTypeCube: MapKit's snapshot service makes an
+ * 8x8 RGBA8 one) on the driver's own memory only, square faces, the levels a 2D texture of the face's size has: Mesa
+ * lays it out as six array layers (mm_image_new_cube), which Metal's slices 0..5 address, and v6's TEXTURE samples it
+ * as a cube (its six surfaces), so texturecube sampling is the hardware's own. */
 /* MM_MSAA=1: a multisampled texture, MTLTextureType2DMultisample (4) of exactly four samples. The Mali-G72 keeps a
  * pixel's samples in the tile buffer, and the encoder's passes of four samples (mm_pass_begin) take only attachments
  * that live there alone and leave through MTLStoreActionMultisampleResolve, the writeback averaging them into a
@@ -2239,6 +2246,14 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
    if (mm_switch_msaa() && (t->type == 4 /* MTLTextureType2DMultisample */ || t->samples > 1))
       return mo_texture_msaa_ok(t, own_memory);
    const bool three_d = t->type == 7 /* MTLTextureType3D */;
+   const bool cube = t->type == 5 /* MTLTextureTypeCube */;
+   if (cube && (!own_memory || t->width != t->height)) {
+      MMD_REFUSE("mali-metal: not supported: a cube texture of format %llu, %llux%llu faces%s (on the driver's own "
+                 "memory, square faces: Mesa's layout of six array layers)", (unsigned long long)t->format,
+                 (unsigned long long)t->width, (unsigned long long)t->height,
+                 own_memory ? "" : ", over a buffer or an IOSurface");
+      return false;
+   }
    uint64_t max_levels = 1; /* floor(log2(the largest side)) + 1 */
    uint64_t side = t->width > t->height ? t->width : t->height;
    if (three_d && t->depth > side)
@@ -2259,15 +2274,16 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
                  own_memory ? "" : " over a buffer or an IOSurface");
       return false;
    }
-   if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */ && !(three_d && own_memory)) ||
+   if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */ && !(three_d && own_memory) &&
+        !cube) ||
        (t->type == 0 && t->height != 1) || !mo_block(t->format, &bw, &bh) ||
        (t->levels > 1 && (!own_memory || t->levels > max_levels)) || t->samples > 1 ||
        (!three_d && t->depth && t->depth != 1) ||
        (three_d && (t->depth == 0 || t->depth > 2048 || t->width > 2048 || t->height > 2048)) ||
        t->array_length > 1 || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, and 3D, on the driver's "
-                 "own memory; N11: 2D ASTC)",
+                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D and cube, on the "
+                 "driver's own memory; N11: 2D ASTC)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -2290,6 +2306,8 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    t->image = desc->type == 7 /* MTLTextureType3D */
                  ? mm_image_new_3d(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
                                    (uint32_t)desc->depth, levels, base)
+              : desc->type == 5 /* MTLTextureTypeCube: Mesa's layout, its own rows */
+                 ? mm_image_new_cube(d->dev, desc->format, (uint32_t)desc->width, levels, base)
                  : mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width,
                                     desc->height, levels, base, levels > 1 ? 0 : row_pitch);
    if (!t->image) {
@@ -2323,6 +2341,8 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    if (desc->type == 7 /* MTLTextureType3D */)
       return mm_image_size_3d(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (uint32_t)desc->depth,
                               desc->levels > 1 ? (unsigned)desc->levels : 1);
+   if (desc->type == 5 /* MTLTextureTypeCube: six faces */)
+      return mm_image_size_cube(desc->format, (uint32_t)desc->width, desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->levels > 1)
       return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
@@ -3563,7 +3583,8 @@ mo_texture_cpu(const NmbTexture *t)
 
 /* A region of a level: inside the level and the caller's bytes; where the level is, its row pitch and (3D) the stride
  * of its z slices. A 1D or 2D texture's region is at z 0, one deep; a 3D one's z slices are bytes_per_image apart in
- * the caller's bytes. */
+ * the caller's bytes. A cube's slice is a face (0..5: +X -X +Y -Y +Z -Z), its levels a face stride apart in Mesa's
+ * layout. */
 static bool
 mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6], uint64_t level, uint64_t slice,
                   uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length, uint64_t *offset,
@@ -3579,12 +3600,13 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    const uint64_t d = region[5] ? region[5] : 1;
    uint32_t lw = 0, lh = 0, ld = 1;
    *z_stride = 0;
+   const bool cube = mm_image_is_cube(t->image);
    if (level < t->desc.levels) {
       mm_image_level(t->image, (unsigned)level, &lw, &lh, offset, row_pitch);
       mm_image_level_3d(t->image, (unsigned)level, &ld, z_stride);
    }
    const uint64_t image = rows ? bytes_per_row * (rows - 1) + row : 0;
-   if (level >= t->desc.levels || slice || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
+   if (level >= t->desc.levels || slice >= (cube ? 6 : 1) || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
        bytes_per_row < row || (d > 1 && bytes_per_image < bytes_per_row * rows) ||
        (h && (d - 1) * bytes_per_image + image > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
@@ -3592,6 +3614,10 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    }
    if (!mo_block_region(call, t->desc.format, x, y, w, h, lw, lh))
       return false;
+   if (cube) {
+      *offset += slice * mm_image_face_stride(t->image); /* the face: Mesa's layout, also with one level */
+      return true;
+   }
    if (t->of || t->desc.levels > 1)
       return true;
    *offset = 0; /* one level over a buffer or an IOSurface: the row pitch it was made with */
@@ -3893,15 +3919,30 @@ mm_function_air(const struct NmbFunction *f)
 /* The texture slots a function declares texture3d (its AIR resources' type names): their empty slots get the 3D null
  * image. */
 static uint32_t
-mo_textures_3d(const struct mm_air_function *fn)
+mo_textures_named(const struct mm_air_function *fn, const char *name, const char *name2)
 {
    struct mm_air_binding b[96];
    const unsigned n = mm_air_function_bindings(fn, b, sizeof(b) / sizeof(b[0]));
    uint32_t mask = 0;
    for (unsigned i = 0; i < n; i++)
-      if (b[i].kind == 1 && b[i].index < MM_MAX_TEXTURES && b[i].type_name && strstr(b[i].type_name, "texture3d"))
+      if (b[i].kind == 1 && b[i].index < MM_MAX_TEXTURES && b[i].type_name &&
+          (strstr(b[i].type_name, name) || (name2 && strstr(b[i].type_name, name2))))
          mask |= 1u << b[i].index;
    return mask;
+}
+
+static uint32_t
+mo_textures_3d(const struct mm_air_function *fn)
+{
+   return mo_textures_named(fn, "texture3d", NULL);
+}
+
+/* ... and texturecube (depthcube): their empty slots get the cube null image, a CUBE descriptor as the function's
+ * sample instruction has (Bifrost's cube coordinates select a face of the descriptor's six) */
+static uint32_t
+mo_textures_cube(const struct mm_air_function *fn)
+{
+   return mo_textures_named(fn, "texturecube", "depthcube");
 }
 
 /* The function's own samplers, packed as an API sampler would be from the same values (mmd_sampler_new). */
@@ -4092,6 +4133,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
    rp->fs_3d = mo_textures_3d(desc->fragment->air);
+   rp->fs_cube = mo_textures_cube(desc->fragment->air);
    mm_pipeline_counts(rp->p, &rp->fs_tex_count, &rp->fs_samp_count);
    if (!mo_samplers_make(d, "render_pipeline_new", desc->fragment->air, &rp->fs_samplers))
       goto fail;
@@ -6009,6 +6051,13 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
                     "textures are for sampling and blits here)", i);
          return NULL;
       }
+      if (mo_texture_owner(c->texture)->desc.type == 5 /* MTLTextureTypeCube */) {
+         /* a face as a target needs a 2D view of one array layer, which the pass's image is not */
+         MMD_REFUSE("mali-metal: not supported: a cube texture as colour attachment %u (slice %llu: a face as a "
+                    "target; cubes are for sampling, replaceRegion and getBytes here)", i,
+                    (unsigned long long)c->slice);
+         return NULL;
+      }
       /* The memory's format must be one v6 renders into (a held one is RGBA16Float): RGB9E5 and RGBX8Snorm are for
        * sampling here, and a pass into one would write a target descriptor of a format the tile buffer has not. */
       struct mmt_pixel_format_info fi;
@@ -6487,17 +6536,25 @@ mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint6
  * unbound is undefined in Metal; here it reads zero, never another texture's memory. A slot the function declares a
  * texture3d (QuartzCore's colour cubes) gets a 1x1x1 3D image, so the descriptor's dimension is the one its sample
  * instruction has; every other slot the 1x1 2D one (a 1D slot too: Mesa's v6 descriptor of a 1x1 2D image). */
+enum mo_null_kind { MO_NULL_2D, MO_NULL_3D, MO_NULL_CUBE };
+
 static struct mm_image *
-mo_null_image(NmbDevice *d, bool three_d)
+mo_null_image(NmbDevice *d, enum mo_null_kind kind)
 {
-   struct mm_image *cached =
-      __atomic_load_n(three_d ? &d->null_image_3d : &d->null_image, __ATOMIC_ACQUIRE);
+   struct mm_image **cache = kind == MO_NULL_3D ? &d->null_image_3d : kind == MO_NULL_CUBE ? &d->null_image_cube
+                                                                                           : &d->null_image;
+   struct mm_image *cached = __atomic_load_n(cache, __ATOMIC_ACQUIRE);
    if (cached)
       return cached;
    pthread_mutex_lock(&d->stats_lock);
-   NmbTexture **slot = three_d ? &d->null_texture_3d : &d->null_texture;
+   NmbTexture **slot = kind == MO_NULL_3D     ? &d->null_texture_3d
+                       : kind == MO_NULL_CUBE ? &d->null_texture_cube
+                                              : &d->null_texture;
    if (!*slot) {
-      const struct NmbTextureDescriptor desc = {.type = three_d ? 7 : 2, .format = 70 /* RGBA8Unorm */, .width = 1,
+      const struct NmbTextureDescriptor desc = {.type = kind == MO_NULL_3D     ? 7
+                                                        : kind == MO_NULL_CUBE ? 5 /* six 1x1 faces */
+                                                                               : 2,
+                                                .format = 70 /* RGBA8Unorm */, .width = 1,
                                                 .height = 1, .depth = 1, .levels = 1, .samples = 1, .array_length = 1,
                                                 .usage = 1};
       *slot = mmd_texture_new(d, &desc);
@@ -6506,7 +6563,7 @@ mo_null_image(NmbDevice *d, bool three_d)
    }
    struct mm_image *image = *slot ? (*slot)->image : NULL;
    if (image)
-      __atomic_store_n(three_d ? &d->null_image_3d : &d->null_image, image, __ATOMIC_RELEASE);
+      __atomic_store_n(cache, image, __ATOMIC_RELEASE);
    pthread_mutex_unlock(&d->stats_lock);
    return image;
 }
@@ -6559,12 +6616,16 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
    d->texture_count = ntex;
    d->sampler_count = nsamp;
    if (ntex) {
-      struct mm_image *null_image = mo_null_image(e->cb->queue->device, false);
-      struct mm_image *null_3d = rp->fs_3d ? mo_null_image(e->cb->queue->device, true) : null_image;
-      if (!null_image || !null_3d)
+      struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
+      struct mm_image *null_3d = rp->fs_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
+      struct mm_image *null_cube = rp->fs_cube ? mo_null_image(e->cb->queue->device, MO_NULL_CUBE) : null_image;
+      if (!null_image || !null_3d || !null_cube)
          return false;
       for (uint32_t i = 0; i < ntex; i++)
-         d->textures[i] = e->textures[i] ? e->textures[i] : ((rp->fs_3d >> i) & 1 ? null_3d : null_image);
+         d->textures[i] = e->textures[i]             ? e->textures[i]
+                          : (rp->fs_3d >> i) & 1     ? null_3d
+                          : (rp->fs_cube >> i) & 1   ? null_cube
+                                                     : null_image;
    }
    if (nsamp)
       mo_samplers_bind(&rp->fs_samplers, e->samplers, d->samplers, nsamp);
@@ -6768,7 +6829,7 @@ mo_texture_level(const NmbTexture *t, uint64_t level, uint32_t *w, uint32_t *h, 
    if (!t || level >= t->desc.levels || !t->image)
       return false;
    mm_image_level(t->image, (unsigned)level, w, h, offset, pitch);
-   if (!t->of && t->desc.levels == 1) {
+   if (!t->of && t->desc.levels == 1 && !mm_image_is_cube(t->image)) { /* a cube: Mesa's layout, face 0 */
       *offset = 0;
       *pitch = (uint32_t)t->row_pitch;
    }
@@ -6796,7 +6857,7 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
    }
    if (slice || (t->desc.type != 7 /* MTLTextureType3D */ && (origin[2] || size[2] != 1))) {
       MO_REFUSE(call, "mali-metal: not supported: a blit of slice %llu, z %llu, depth %llu (1D and 2D textures: "
-                "slice 0; 3D: z slices of slice 0)", (unsigned long long)slice, (unsigned long long)origin[2],
+                "slice 0; 3D: z slices of slice 0; a cube: face 0, its other faces by replaceRegion and getBytes)", (unsigned long long)slice, (unsigned long long)origin[2],
                 (unsigned long long)size[2]);
       return false;
    }
@@ -7726,6 +7787,7 @@ struct NmbComputePipeline {
    uint64_t max_threads;
    struct mo_samplers samplers;
    uint32_t textures_3d; /* bit n: the kernel's texture n is a texture3d (mo_textures_3d) */
+   uint32_t textures_cube; /* bit n: ... a texturecube or depthcube (mo_textures_cube) */
 };
 
 #define MO_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */
@@ -7746,6 +7808,7 @@ mo_compute_pipeline(NmbDevice *d, NmbFunction *fn, uint64_t max_threads)
    }
    mm_set_call("compute_pipeline_new");
    cp->textures_3d = mo_textures_3d(fn->air);
+   cp->textures_cube = mo_textures_cube(fn->air);
    if (!(cp->k = mm_kernel_new(d->dev, fn->air)) || !mo_samplers_make(d, "compute_pipeline_new", fn->air, &cp->samplers)) {
       mo_samplers_free(&cp->samplers);
       mm_kernel_destroy(cp->k);
@@ -7983,12 +8046,17 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    }
    memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
    d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
-   struct mm_image *null_image = mo_null_image(e->cb->queue->device, false);
-   struct mm_image *null_3d = e->kernel->textures_3d ? mo_null_image(e->cb->queue->device, true) : null_image;
-   if (!null_image || !null_3d)
+   struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
+   struct mm_image *null_3d = e->kernel->textures_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
+   struct mm_image *null_cube =
+      e->kernel->textures_cube ? mo_null_image(e->cb->queue->device, MO_NULL_CUBE) : null_image;
+   if (!null_image || !null_3d || !null_cube)
       return false;
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) /* mo_null_image */
-      d.textures[i] = e->textures[i] ? e->textures[i] : (e->kernel->textures_3d >> i) & 1 ? null_3d : null_image;
+      d.textures[i] = e->textures[i]                         ? e->textures[i]
+                      : (e->kernel->textures_3d >> i) & 1    ? null_3d
+                      : (e->kernel->textures_cube >> i) & 1  ? null_cube
+                                                             : null_image;
    d.written = e->tex_mask; /* MM_VISIBLE: a kernel writes the textures the encoder bound, never the null image */
    mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, d.sampler_count);
    mm_set_call("compute_dispatch");
