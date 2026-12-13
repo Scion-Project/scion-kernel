@@ -236,6 +236,7 @@ struct NmbTexture {
     * any of it (mo_texture_fresh), not at all when the first use writes all of it (mo_texture_written) */
    uint16_t stale;
    unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
+   NmbTexture *stencil; /* Depth32Float_Stencil8 (MM_DEPTH): its Stencil8 half; the texture itself is the Depth32Float one */
 };
 
 struct NmbFence {
@@ -1896,8 +1897,8 @@ static const struct {
 };
 #define MO_WAIVED_DEPTH "depth and stencil attachments; "
 #define MO_WAIVED_DEPTH_ON \
-   "Depth32Float_Stencil8 attachments, depth clamp and a function-less depth pipeline (MM_DEPTH=1: Depth16Unorm, " \
-   "Depth32Float and Stencil8 attachments are on); "
+   "depth clamp and a function-less depth pipeline (MM_DEPTH=1: Depth16Unorm, Depth32Float, Stencil8 and " \
+   "Depth32Float_Stencil8 attachments are on); "
 static const char mo_waived_rest[] =
    "MSAA targets and resolve; texture arrays and cube textures (3D: sampled and blitted, "
    "not rendered into); compressed formats (PVRTC, ETC2, ASTC); kernel texture writes, SIMD-group functions; occlusion "
@@ -2363,6 +2364,30 @@ mo_ycc_elsewhere(const struct NmbTextureDescriptor *desc, const char *call)
 static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
 static uint8_t *mo_texture_cpu(const NmbTexture *t);
 
+/* MM_DEPTH: Depth32Float_Stencil8 (SpringBoard's, WidgetRenderer's and AegirPoster's depth/stencil targets) is two
+ * one-plane images, as Panfrost keeps Z32_FLOAT_S8X24_UINT (its separate stencil): the texture is its Depth32Float
+ * half, which a pass's depth attachment writes and a function samples (Metal samples the depth of this format), and it
+ * holds a Stencil8 texture of the same size, levels, samples and storage, which the pass's stencil attachment writes
+ * and an X32_Stencil8 view reads. Its bytes (replaceRegion, getBytes, blits) are refused by name: the pair is not one
+ * memory here (its memory format stays 260, which mo_bytes_per_pixel has not). */
+static NmbTexture *
+mo_texture_new_d32s8(NmbDevice *d, const struct NmbTextureDescriptor *desc)
+{
+   struct NmbTextureDescriptor half = *desc;
+   half.format = 252; /* MTLPixelFormatDepth32Float */
+   NmbTexture *t = mo_texture_new_held(d, &half);
+   if (!t)
+      return NULL;
+   half.format = 253; /* MTLPixelFormatStencil8 */
+   t->stencil = mo_texture_new_held(d, &half);
+   if (!t->stencil) {
+      mmd_texture_release(t);
+      return NULL;
+   }
+   t->desc.format = 260;
+   return t;
+}
+
 /* newTextureWithDescriptor: in the driver's own memory; a held format (mo_held_format) in the format it is held in */
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
@@ -2374,6 +2399,8 @@ mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
                  "RG10Unorm_X12 over an IOSurface's plane or a buffer only)", (unsigned long long)desc->format);
       return NULL;
    }
+   if (desc && desc->format == 260 /* MTLPixelFormatDepth32Float_Stencil8 */ && mm_switch_depth())
+      return mo_texture_new_d32s8(d, desc);
    if (!desc || mo_held_format(desc->format) == desc->format)
       return mo_texture_new_held(d, desc);
    struct NmbTextureDescriptor held = *desc;
@@ -3456,6 +3483,25 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       return NULL;
    }
    const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
+   if (t->stencil) {
+      /* Depth32Float_Stencil8 (MM_DEPTH): X32_Stencil8 views its Stencil8 half; the whole texture as itself is the
+       * texture (one more reference: the same memory, levels and format) */
+      if (format == 261 /* MTLPixelFormatX32_Stencil8 */) {
+         NmbTexture *v = mmd_texture_new_view(t->stencil, 253, kind, levels, slices, whole);
+         if (v)
+            v->desc.format = 261;
+         return v;
+      }
+      if (format == 260 && kind == t->desc.type && (whole || (first == 0 && count == t->desc.levels &&
+                                                             slices[0] == 0 && slices[1] == 1))) {
+         t->refs++;
+         return t;
+      }
+      MMD_REFUSE("mali-metal: not supported: a view as format %llu, levels %llu+%llu of a Depth32Float_Stencil8 texture "
+                 "(MM_DEPTH: X32_Stencil8, or the whole texture as itself)", (unsigned long long)format,
+                 (unsigned long long)first, (unsigned long long)count);
+      return NULL;
+   }
    /* held formats (mo_held_format) on both sides of a view: a held format views RGBA16Float memory (a held texture's or
     * an RGBA16Float one's, as the frontend's DEXR does), and a held texture is viewed only as RGBA16Float or held */
    const uint64_t held = mo_held_format(format), memory = mo_texture_format(t);
@@ -3558,6 +3604,8 @@ mmd_texture_release(NmbTexture *t)
       mmd_texture_release(t->of);
    if (t->keep)
       mmd_texture_release(t->keep);
+   if (t->stencil)
+      mmd_texture_release(t->stencil);
    mo_xr_free(t->xr);
    mm_image_destroy(t->image);
    mo_heap_drop(&t->heap);
@@ -3590,6 +3638,12 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
                   uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length, uint64_t *offset,
                   uint32_t *row_pitch, uint64_t *z_stride)
 {
+   if (t && mo_texture_owner(t)->stencil) {
+      /* Depth32Float_Stencil8 (mo_texture_new_d32s8): two images, not Metal's one memory of the pair */
+      MO_REFUSE(call, "mali-metal: not supported: the bytes of a Depth32Float_Stencil8 texture (MM_DEPTH: a "
+                "Depth32Float and a Stencil8 image; render into it and sample it)");
+      return false;
+   }
    if (mo_texture_held(t, call, "the CPU's access to"))
       return false;
    uint32_t bw, bh;
@@ -4027,11 +4081,14 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
                  "functions)");
       return NULL;
    }
-   if (has_zs && ((desc->depth_format && mm_zs_format_kind(desc->depth_format) != 1) ||
-                  (desc->stencil_format && mm_zs_format_kind(desc->stencil_format) != 2))) {
+   /* Depth32Float_Stencil8 (260) is its two halves (mo_texture_new_d32s8): Depth32Float for depth, Stencil8 for stencil */
+   const uint64_t z_format = desc->depth_format == 260 ? 252 : desc->depth_format;
+   const uint64_t s_format = desc->stencil_format == 260 ? 253 : desc->stencil_format;
+   if (has_zs && ((z_format && mm_zs_format_kind(z_format) != 1) || (s_format && mm_zs_format_kind(s_format) != 2))) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with depth attachment format %llu and "
-                "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250 or Depth32Float 252, stencil is "
-                "Stencil8 253; Depth32Float_Stencil8 260 and Depth24Unorm_Stencil8 255 are not taken)",
+                "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250, Depth32Float 252 or "
+                "Depth32Float_Stencil8 260, stencil is Stencil8 253 or Depth32Float_Stencil8 260; Depth24Unorm_Stencil8 "
+                "255 is not taken)",
                 (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
       return NULL;
    }
@@ -4050,8 +4107,8 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .fs_air = desc->fragment->air,
       .solid_color = {1, 1, 1, 1},
       .conv = desc->fragment->conv,
-      .depth_format = desc->depth_format,
-      .stencil_format = desc->stencil_format,
+      .depth_format = z_format,
+      .stencil_format = s_format,
       .sample_count = desc->samples > 1 ? (desc->samples > UINT32_MAX ? UINT32_MAX : (uint32_t)desc->samples) : 1,
    };
    /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
@@ -6007,17 +6064,19 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const struct NmbPassAttachment *a = zs_att[i];
       if (!a->texture)
          continue;
-      const uint64_t f = a->texture->desc.format;
-      const uint64_t ztype = a->texture->desc.type;
+      /* Depth32Float_Stencil8 (mo_texture_new_d32s8): the texture is its depth half, its stencil the stencil half */
+      NmbTexture *zt = i == 1 && a->texture->stencil ? a->texture->stencil : a->texture;
+      const uint64_t f = zt->stencil ? 252 : zt->desc.format;
+      const uint64_t ztype = zt->desc.type;
       if (mm_zs_format_kind(f) != i + 1 ||
           (ztype != 2 /* MTLTextureType2D */ && !(msaa && ztype == 4 /* 2DMultisample, in the tile buffer */))) {
          MMD_REFUSE("mali-metal: not supported: a texture of format %llu, type %llu as the %s attachment (MM_DEPTH: a 2D "
-                    "texture; depth is Depth16Unorm 250 or Depth32Float 252, stencil is Stencil8 253; "
-                    "Depth32Float_Stencil8 260 is not taken)", (unsigned long long)f,
+                    "texture; depth is Depth16Unorm 250, Depth32Float 252 or Depth32Float_Stencil8 260, stencil is "
+                    "Stencil8 253 or Depth32Float_Stencil8 260)", (unsigned long long)a->texture->desc.format,
                     (unsigned long long)a->texture->desc.type, zs_name[i]);
          return NULL;
       }
-      struct mm_image *img = mo_texture_level_image(a->texture, a->level);
+      struct mm_image *img = mo_texture_level_image(zt, a->level);
       if (!img || a->slice || a->depth_plane || a->store > 1 || a->load > 2) {
          MMD_REFUSE("mali-metal: not supported: the %s attachment's level/slice/plane %llu/%llu/%llu, load %llu, store "
                     "%llu (a level it has, slice 0, load, clear or don't care, store or don't care)", zs_name[i],
@@ -6129,13 +6188,15 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const struct NmbPassAttachment *c = i < MM_MAX_COLORS ? &desc->colors[i] : zs_att[i - MM_MAX_COLORS];
       if (!c->texture)
          continue;
-      const NmbTexture *o = mo_texture_owner(c->texture);
-      const uint64_t lw = c->texture->desc.width >> c->level, lh = c->texture->desc.height >> c->level;
+      /* a Depth32Float_Stencil8 stencil attachment writes the texture's Stencil8 half */
+      const NmbTexture *ct = i == MM_MAX_COLORS + 1 && c->texture->stencil ? c->texture->stencil : c->texture;
+      const NmbTexture *o = mo_texture_owner(ct);
+      const uint64_t lw = ct->desc.width >> c->level, lh = ct->desc.height >> c->level;
       if (c->load != 1 && c->store == 1 && o->desc.type == 2 && desc->width >= (lw ? lw : 1) &&
           desc->height >= (lh ? lh : 1))
-         mo_texture_written(c->texture, (unsigned)c->level);
+         mo_texture_written(ct, (unsigned)c->level);
       else if (c->load == 1 || c->store == 1)
-         mo_texture_fresh(c->texture, (unsigned)c->level, 1);
+         mo_texture_fresh(ct, (unsigned)c->level, 1);
       /* MM_MSAA: the resolve texture is written by the writeback, all of it when the pass covers its level */
       if (i < MM_MAX_COLORS && msaa && c->store >= 2 && c->resolve_texture) {
          const NmbTexture *r = c->resolve_texture;
