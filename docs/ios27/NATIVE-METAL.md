@@ -44,7 +44,11 @@ first in `/private/var/local/mtl2-native-proven`: its launch is proven by one co
 opened, and a close after that leaves no marker; backboardd, named in no line, keeps 600 and 15. The file and its rules are
 below ("A proof of a process's own"; it needs the dispatch that reads it, sk #686).
 
-**Every process (`METAL_EVERYWHERE=1` at build time, off by default; `steps.d/83-metal-everywhere.sh`).** It writes
+**Every process (`METAL_EVERYWHERE`, on by default since 13 Dec 2026, `=0` at build time turns it off;
+`steps.d/83-metal-everywhere.sh`).** By default the bridge list is `*` (every process may fall back, so a fallback still
+draws; each one is a mali-metal bug to fix) and `/private/var/local/mtl2-native-proven` gains `backboardd 600 15` and
+`* 1 15`, so an app closed from the switcher is not sent to the bridge at its next launch. `METAL_BRIDGE=backboardd`
+gives the stricter list described next. It writes
 `mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
 it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backboardd` (plus `METAL_BRIDGE_CLIENTS`): the
 processes that may fall back to metal2vulkan. When that file exists, a process it does not list has mali-metal or no Metal

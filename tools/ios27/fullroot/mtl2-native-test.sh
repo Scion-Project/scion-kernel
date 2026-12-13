@@ -120,7 +120,7 @@ rm "$F/libmali_metal.dylib"; (cd "$T/f" && find StarbiteMetal.bundle -type f | s
 METAL_CA_FILES=$T/f bash "$H/steps.d/metal-ca/80-metal-ca.sh" "$T/r" >/dev/null 2>&1
 check "80-metal-ca: a bundle without it removes the older one" '[[ ! -e $T/r/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib ]]'
 
-# 83-metal-everywhere.sh: off by default; on, every process on mali-metal and the bridge for the compositor alone
+# 83-metal-everywhere.sh: on by default, every process on mali-metal and the bridge as every one's fallback; =0 off
 E=$H/steps.d/83-metal-everywhere.sh
 cat > "$T/listed.c" <<'EOC'
 #include "mtl2_clients.h"
@@ -129,31 +129,42 @@ EOC
 if ${CC:-cc} -I"$H/../metal2" -o "$T/listed" "$T/listed.c" 2>/dev/null; then listed() { "$T/listed" "$L/$1" "$2"; }
 else echo "     (no cc: the lists are compared as text only)"; listed() { case $1 in mtl2-bridge) [[ $2 == backboardd || $2 == SpringBoard && "$(cat "$L/$1")" == *SpringBoard* ]];; *) [[ " $(cat "$L/$1") " != *" -$2 "* ]];; esac; }; fi
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"; echo "SWEET_MTL2_DEXR=1" > "$L/mtl2-env"
-out=$(bash "$E" "$T/r" 2>&1)
-check "83 default: OFF, the lists untouched, no mtl2-bridge" '[[ "$(cat "$L/mtl2-clients")" == backboardd && "$(cat "$L/mtl2-native")" == backboardd && ! -e $L/mtl2-bridge && "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1" ]] && echo "$out" | grep -q OFF'
-out=$(METAL_EVERYWHERE=1 bash "$E" "$T/r" 2>&1); echo "$out" | sed 's/^/     /'
-check "83 on: every process gets a device, natively" 'listed mtl2-clients MobileSafari && listed mtl2-clients com.apple.WebKit.GPU && listed mtl2-clients backboardd && listed mtl2-native MobileSafari && listed mtl2-native backboardd'
-check "83 on: the bridge for backboardd alone" 'listed mtl2-bridge backboardd && ! listed mtl2-bridge MobileSafari && ! listed mtl2-bridge SpringBoard'
+out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
+check "83 =0: OFF, the lists untouched, no mtl2-bridge" '[[ "$(cat "$L/mtl2-clients")" == backboardd && "$(cat "$L/mtl2-native")" == backboardd && ! -e $L/mtl2-bridge && "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1" ]] && echo "$out" | grep -q OFF'
+out=$(bash "$E" "$T/r" 2>&1); echo "$out" | sed 's/^/     /'
+check "83 default: ON, every process gets a device, natively" 'listed mtl2-clients MobileSafari && listed mtl2-clients com.apple.WebKit.GPU && listed mtl2-clients backboardd && listed mtl2-native MobileSafari && listed mtl2-native backboardd'
+check "83 on: the bridge is every process's fallback" 'listed mtl2-bridge backboardd && listed mtl2-bridge MobileSafari && listed mtl2-bridge SpringBoard'
+check "83 on: the proof: backboardd 600 15, every other process 1 15" '[[ "$(cat "$L/mtl2-native-proven")" == "backboardd 600 15
+* 1 15" ]]'
 check "83 on: the two heap switches in mtl2-env, the other lines kept" '[[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
 MM_LAZY_HEAP=1
 MM_IDLE_HEAP=1" ]]'
 before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")
 METAL_EVERYWHERE=1 bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: idempotent" '[[ "$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")" == "$before" ]]'
-METAL_EVERYWHERE=1 METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE_CLIENTS="SpringBoard" bash "$E" "$T/r" >/dev/null 2>&1
+echo "MobileSafari 5 5" > "$L/mtl2-native-proven"
+METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE=backboardd METAL_BRIDGE_CLIENTS="SpringBoard" bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: METAL_DENY names and patterns get no device" '! listed mtl2-clients Camera && ! listed mtl2-clients AegirPoster && ! listed mtl2-clients PosterBoard && listed mtl2-clients MobileSafari'
-check "83 on: METAL_NATIVE_DENY and METAL_BRIDGE_CLIENTS put a process on the bridge" '! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
-out=$(bash "$E" "$T/r" 2>&1)
+check "83 on: METAL_NATIVE_DENY and METAL_BRIDGE_CLIENTS put a process on the bridge" '[[ "$(cat "$L/mtl2-native-proven")" == "MobileSafari 5 5
+backboardd 600 15
+* 1 15" ]] && ! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
+out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
 check "83 off again: mtl2-bridge removed" '[[ ! -e $L/mtl2-bridge ]]'
 # twins: the step without its mtl2-bridge line, and without its switch, are told apart from it
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-grep -v '^same "\$BR" ' "$E" > "$T/twin1.sh"; METAL_EVERYWHERE=1 bash "$T/twin1.sh" "$T/r" >/dev/null 2>&1
+grep -v '^same "\$BR" ' "$E" > "$T/twin1.sh"; bash "$T/twin1.sh" "$T/r" >/dev/null 2>&1
 check "83 twin: without the mtl2-bridge line no process is held off the bridge" '! cmp -s "$E" "$T/twin1.sh" && ! listed mtl2-bridge backboardd && [[ ! -e $L/mtl2-bridge ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-sed 's/^ON=.*/ON=1/' "$E" > "$T/twin2.sh"; bash "$T/twin2.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: with the switch stuck on, the default run does change the lists" '! cmp -s "$E" "$T/twin2.sh" && [[ "$(cat "$L/mtl2-clients")" != backboardd ]]'
+grep -v "^touch \"\$L/mtl2-native-proven\"" "$E" > "$T/twin3.sh"; bash "$T/twin3.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the proof line an app closed from the switcher would go to the bridge" '! cmp -s "$E" "$T/twin3.sh" && ! grep -qs "^\* " $L/mtl2-native-proven'
+root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
+sed 's/METAL_EVERYWHERE:-1/METAL_EVERYWHERE:-0/' "$E" > "$T/twin4.sh"; bash "$T/twin4.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: with the default off, the default run leaves backboardd alone" '! cmp -s "$E" "$T/twin4.sh" && [[ "$(cat "$L/mtl2-clients")" == backboardd ]]'
+root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
+sed 's/^ON=.*/ON=1/' "$E" > "$T/twin2.sh"; METAL_EVERYWHERE=0 bash "$T/twin2.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: with the switch stuck on, =0 does change the lists" '! cmp -s "$E" "$T/twin2.sh" && [[ "$(cat "$L/mtl2-clients")" != backboardd ]]'
 root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
-out=$(METAL_EVERYWHERE=1 bash "$E" "$T/r" 2>&1)
+out=$(bash "$E" "$T/r" 2>&1)
 check "83 on without the native driver: nothing changed, said loudly" '[[ "$(cat "$L/mtl2-clients")" == backboardd && ! -e $L/mtl2-bridge && ! -e $L/mtl2-native ]] && echo "$out" | grep -q "NOTHING CHANGED"'
 
 # mk-bundle27.sh: native in by default, NATIVE_METAL=0 leaves it out
