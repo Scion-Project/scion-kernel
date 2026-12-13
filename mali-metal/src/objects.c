@@ -4115,7 +4115,12 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    /* MM_DEPTH=1: depth and stencil attachments (off: the refusal below, as before) */
    const bool zs_on = mm_switch_depth();
    const bool has_zs = desc->depth_format || desc->stencil_format;
-   if (!desc->colors[0].format && !(zs_on && has_zs)) {
+   bool any_color = false;
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++)
+      any_color |= desc->colors[i].format != 0;
+   /* none at all (no colour, depth or stencil attachment): a pipeline for passes of no attachments, whose fragments
+    * write buffers and textures only */
+   if (!desc->colors[0].format && !(zs_on && has_zs) && (any_color || has_zs)) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
@@ -4139,7 +4144,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
                 (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
       return NULL;
    }
-   if (has_zs && !desc->colors[0].format) {
+   if (!desc->colors[0].format) {
       for (unsigned i = 1; i < MM_MAX_COLORS; i++) {
          if (desc->colors[i].format) {
             MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with colour attachment %u and not 0", i);
@@ -6068,10 +6073,17 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    const bool has_zs = desc->depth.texture || desc->stencil.texture;
    /* MM_MSAA=1: passes of four samples (off: the refusal below, as before) */
    const bool msaa_on = mm_switch_msaa();
-   if ((!desc->colors[0].texture && !(zs_on && has_zs)) || (has_zs && !zs_on) || desc->visibility ||
-       (desc->samples > 1 && !msaa_on) || desc->array_length > 1) {
+   /* A pass with no attachments at all (MapKit's SnapshotService): Metal sizes it by renderTargetWidth/Height and
+    * defaultRasterSampleCount, and its fragments reach memory only through buffers and textures they write. */
+   bool any_color = false;
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++)
+      any_color |= desc->colors[i].texture != NULL;
+   const bool empty = !any_color && !has_zs;
+   if ((!desc->colors[0].texture && !(zs_on && has_zs) && !empty) || (has_zs && !zs_on) || desc->visibility ||
+       (desc->samples > 1 && !msaa_on) || desc->array_length > 1 || (empty && (!desc->width || !desc->height))) {
       MMD_REFUSE("mali-metal: not supported: this render pass (M2: colour attachments 0..%u with 0 set, no "
-                 "depth/stencil, no visibility buffer, one sample, one layer)", MM_MAX_COLORS - 1);
+                 "depth/stencil, no visibility buffer, one sample, one layer; or no attachment at all, with "
+                 "renderTargetWidth/Height)", MM_MAX_COLORS - 1);
       return NULL;
    }
    /* The pass's samples a pixel: Metal's are its attachments' (2DMultisample textures, MM_MSAA), and
@@ -6256,7 +6268,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
             mo_texture_fresh(r, (unsigned)c->resolve_level, 1);
       }
    }
-   const int merge = has_zs ? 0 : mo_pass_merge_mode(); /* a pass with depth or stencil is its own */
+   const int merge = has_zs || empty ? 0 : mo_pass_merge_mode(); /* one with depth, stencil or nothing is its own */
    if (merge)
       mo_pass_merge_try(cb, e, merge,
                         (uint64_t)(pd.width ? pd.width : desc->colors[0].texture->desc.width >> desc->colors[0].level) *

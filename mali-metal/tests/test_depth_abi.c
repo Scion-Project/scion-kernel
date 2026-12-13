@@ -233,6 +233,20 @@ mm_test_depth_abi(void)
    }
    mmd_command_buffer_release(cb);
 
+   /* a pass of no attachments (MapKit's SnapshotService): sized by renderTargetWidth/Height; without them, refused */
+   NmbCommandBuffer *cbe = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor empty = {.width = 64, .height = 32};
+   NmbEncoder *eenc = mmd_render_encoder_new(cbe, &empty);
+   CHECK(eenc, "a pass of no attachments, 64x32: %s", mmd_last_error());
+   if (eenc)
+      CHECK(mmd_encoder_end(eenc), "end of the pass of no attachments: %s", mmd_last_error());
+   mmd_command_buffer_release(cbe);
+   cbe = mmd_command_buffer_new(q);
+   empty.height = 0;
+   CHECK(!mmd_render_encoder_new(cbe, &empty) && strstr(mmd_last_error(), "renderTargetWidth/Height"),
+         "a pass of no attachments and no height: %s", mmd_last_error());
+   mmd_command_buffer_release(cbe);
+
    /* the switch off: the refusals, by the names they had */
    unsetenv("MM_DEPTH");
    mm_switches_reread();

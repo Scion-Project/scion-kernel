@@ -2403,18 +2403,18 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
          return NULL;
       }
    }
-   const bool has_zs = z_format != PIPE_FORMAT_NONE || s_format != PIPE_FORMAT_NONE;
    /* MM_MSAA: rasterSampleCount. Off, a pipeline of more than one sample refuses by name; on, 4 is what there is. */
    if (desc->sample_count > 1 && (!mm_switch_msaa() || desc->sample_count != 4)) {
       mm_set_error("mali-metal: not supported: a render pipeline of %u samples (%s)", desc->sample_count,
                    mm_switch_msaa() ? "MM_MSAA: 4" : "MM_MSAA=1 turns 4 on");
       return NULL;
    }
-   if (rt_formats[0] == PIPE_FORMAT_NONE && !(has_zs && rt_count == 0)) {
+   if (rt_formats[0] == PIPE_FORMAT_NONE && rt_count) {
       mm_set_error("mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
-   /* a depth-only pipeline: one colour slot with no format, as a framebuffer always has one (PanVK) */
+   /* a depth-only pipeline, or one of no attachments: one colour slot with no format, as a framebuffer always has one
+    * (PanVK) */
    rt_count = MAX2(rt_count, 1);
    if (desc->attribute_count > ARRAY_SIZE(desc->attributes)) {
       mm_set_error("mali-metal: %u vertex attributes", desc->attribute_count);
@@ -2738,8 +2738,13 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          return NULL;
       }
    }
-   if (!c0 && !has_zs) {
-      mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
+   bool any_color = false;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++)
+      any_color |= desc->colors[rt].image != NULL;
+   /* no attachments at all: sized by the descriptor alone (Metal's renderTargetWidth/Height), one colour slot with
+    * no format as a depth-only pass has, nothing written back */
+   if (!any_color && !has_zs && (!desc->width || !desc->height)) {
+      mm_set_error("mali-metal: a render pass with no attachments and no size");
       return NULL;
    }
    if (!c0) {
@@ -2751,8 +2756,9 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       }
    }
    const struct mm_image *size_of = c0 ? c0 : desc->depth.image ? desc->depth.image : desc->stencil.image;
-   uint32_t w0, h0;
-   mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
+   uint32_t w0 = 0, h0 = 0;
+   if (size_of)
+      mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
    const uint32_t width = desc->width ? desc->width : w0;
    const uint32_t height = desc->height ? desc->height : h0;
    /* MM_MSAA: four samples a pixel. Off, such a pass refuses by name. */
