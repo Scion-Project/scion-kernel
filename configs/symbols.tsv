@@ -733,6 +733,7 @@ SWEETIOLOG	arg	sweetiolog	CPU, memory and boot	k	(patch)
 SWEETKEYS	arg	sweetkeys	User space	k	sweet_keys.c	
 SWEETLOG	arg	sweetlog	User space	k	sweet_ufs.c	
 SWEETM3UNPIN	arg	sweetm3unpin	User space	k	sweet_a64e.c	
+SWEETMANIFEST	arg	sweetmanifest	CPU, memory and boot	k	(patch)	
 SWEETMEMSCALE	arg	sweetmemscale	CPU, memory and boot	k	(patch)	
 SWEETMSG	arg	sweetmsg	CPU, memory and boot	k	(patch)	
 SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)	
@@ -745,6 +746,7 @@ SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
 SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)	
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
+SWEETSURFDIM	arg	sweetsurfdim	CPU, memory and boot	k	(patch)	
 SWEETSWIPE	arg	sweetswipe	CPU, memory and boot	k	(patch),starlte_touch.c	scripted input for unattended test boots (screenshots of what is past the lock screen)
 SWEETTOUCH	arg	sweettouch	User space	k	sweet_touch.c	
 SWEETTOUCHDELAY	arg	sweettouchdelay	User space	k	sweet_touch.c	
