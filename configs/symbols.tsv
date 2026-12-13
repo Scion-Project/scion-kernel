@@ -762,6 +762,7 @@ SWEETTRACENAME	arg	sweettracename	CPU, memory and boot	k	(patch)
 SWEETUCACHE	arg	sweetucache	CPU, memory and boot	k	(patch)	
 SWEETUSB	arg	sweetusb	User space	k	sweet_usb.c	
 SWEETUSBLOG	arg	sweetusblog	User space	k	sweet_usb.c	
+SWEETVCAT	arg	sweetvcat	CPU, memory and boot	k	(patch)	
 SWEETWARM	arg	sweetwarm	User space	k	starlte_warm.c	the USB console's "warm" and kern.sweetwarm_go / kern.sweetwarm_dry may start one
 SWEETWARM_SMP	arg	sweetwarm_smp	User space	k	starlte_warm.c	
 SWEETWARMED	arg	sweetwarmed	User space	k	starlte_warm.c	
