@@ -599,6 +599,20 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
       mm_air_function_destroy(f);
       return NULL;
    }
+   /* The interface is the one these values give: a varying, a target or a resource under a predicate is there or
+    * not by them (mm_air_function_new's is read with every constant at zero), and a pipeline links by it. */
+   struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
+   struct air_shader_info info;
+   if (!f->visible && !air_to_nir_specialized(f->ctx, f->bitcode, f->size, f->entry, &opts,
+                                              mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, f->fc_values, count,
+                                              &err)) {
+      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
+                   err ? err : "refused");
+      mm_air_function_destroy(f);
+      return NULL;
+   }
+   if (!f->visible)
+      f->info = info;
    return f;
 }
 
