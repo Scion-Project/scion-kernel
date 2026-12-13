@@ -358,6 +358,69 @@ test_visible_abi(void)
    mmd_device_release(dev);
 }
 
+/* A written texture's size (get_width/get_height of an access::write texture: NIR's image_size), as AegirPoster's
+ * compute_convert_xrsrgb_to_p3 asks it: the same driver-table entry a sampled texture's size query reads
+ * (MM_KT_TEXTURES), filled by the dispatch for the texture bound there. Twin: another image's entry is not this one's. */
+static bool
+vf_size_entry(struct mm_fake_gpu *f, struct mm_device *dev, const struct mm_dispatch *d, uint32_t entry[4])
+{
+   struct mm_pass *pass = mm_compute_begin(dev);
+   uint64_t vtc = 0, frag = 1;
+   struct mm_dispatch_report r;
+   bool ok = pass && mm_pass_dispatch(pass, d) && mm_pass_end(pass, &vtc, &frag) && mm_pass_dispatch_report(pass, 0, &r);
+   const uint32_t *table = ok && r.table ? vf_cpu(f, r.table, MM_KT_BYTES) : NULL;
+   if (table)
+      memcpy(entry, table + MM_KT_TEXTURES / 4, 16);
+   mm_pass_destroy(pass);
+   return table != NULL;
+}
+
+static void
+test_visible_sizes(void)
+{
+   struct mm_fake_gpu *f = mm_fake_gpu_new();
+   struct mm_device *dev = mm_device_new(&f->gpu);
+   struct mm_gpu *g = &f->gpu;
+   vf_switch(true);
+   struct mm_kernel *k = vf_kernel(dev, mm_texsz_cs_bc, mm_texsz_cs_bc_size, "mm_texsz_cs");
+   CHECK(k && k->texture_sizes == 0x1 && k->table_ubo >= 0,
+         "a kernel asking its written texture's width and height compiles, texture 0's size from the driver's table "
+         "(before: \"an operation on a written texture other than a write or a read\"): %s", mm_last_error());
+   struct mm_bo mem;
+   CHECK(g->ops->bo_new(g->impl, 65536, false, "tex", &mem), "memory");
+   struct mm_image *out = mm_image_new(dev, 123 /* RGBA32Uint */, 8, 4, mem.gpu, 128);
+   struct mm_image *other = mm_image_new(dev, 123, 16, 2, mem.gpu + 8192, 256);
+   CHECK(out && other, "two RGBA32Uint images: %s", mm_last_error());
+   if (k && out && other) {
+      struct mm_dispatch d = {.kernel = k, .groups = {2, 1, 1}, .group_size = {4, 4, 1}, .written = 0x1};
+      d.textures[0] = out;
+      d.texture_count = MM_MAX_TEXTURES;
+      uint32_t e[4] = {0}, o[4] = {0};
+      CHECK(vf_size_entry(f, dev, &d, e) && e[0] == 8 && e[1] == 4 && e[3] == 1,
+            "the dispatch fills texture 0's entry: %ux%u, %u levels: %s", e[0], e[1], e[3], mm_last_error());
+      struct mm_dispatch d2 = d;
+      d2.textures[0] = other;
+      CHECK(vf_size_entry(f, dev, &d2, o) && o[0] == 16 && o[1] == 2, "and another image's: %ux%u", o[0], o[1]);
+      CHECK(memcmp(e, o, sizeof(e)), "twin: another image's entry is not this one's");
+      struct mm_pass *pass = mm_compute_begin(dev);
+      struct mm_dispatch bad = d;
+      bad.textures[0] = NULL;
+      CHECK(pass && !mm_pass_dispatch(pass, &bad), "texture 0 unbound: refused: %s", mm_last_error());
+      mm_pass_destroy(pass);
+   }
+   /* the switch off: refused for its texture write, as before */
+   vf_switch(false);
+   CHECK(!vf_kernel(dev, mm_texsz_cs_bc, mm_texsz_cs_bc_size, "mm_texsz_cs") && strstr(mm_last_error(), "MM_VISIBLE"),
+         "off: refused, the switch named: %s", mm_last_error());
+   vf_switch(true);
+   mm_image_destroy(out);
+   mm_image_destroy(other);
+   g->ops->bo_free(g->impl, &mem);
+   mm_kernel_destroy(k);
+   mm_device_destroy(dev);
+   mm_fake_gpu_destroy(f);
+}
+
 void
 mm_test_visible(void)
 {
@@ -366,6 +429,7 @@ mm_test_visible(void)
    if (was)
       snprintf(keep, sizeof(keep), "%s", was);
    test_visible_driver();
+   test_visible_sizes();
    test_visible_abi();
    if (was)
       setenv("MM_VISIBLE", keep, 1);
