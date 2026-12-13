@@ -36,6 +36,7 @@
 #include "NativeMetalDispatch.h"
 #include "PassLog.h"
 #include "CompileQueue.h"
+#include "SurfaceSweep.h"   // SWEET_MTL2_SURFACE_SWEEP: the import cache lets go of surfaces nothing else holds
 #import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
 #include <sys/sysctl.h>
 
@@ -162,6 +163,7 @@ static id nbzero(id me, SEL s, ...) { (void)me; (void)s; return nil; }
 // The wait takes a strong snapshot of already-committed buffers; new commits require the
 // caller's usual resource synchronization. Storage dependency checks are in the runtime.
 static NSMutableSet *gInFlight;
+static NSUInteger inFlightCount() {if(!gInFlight)return 0;@synchronized(gInFlight){return gInFlight.count;}}
 static void waitForResource(id resource);
 // Resource SPI the runtime has no state for: no protected content (Metal's default options), and no owner transfer
 // (memory attribution is the kernel driver's, by the importing task), refused as not supported.
@@ -207,11 +209,12 @@ static void waitForResource(id resource);
 @property(nonatomic) NSUInteger turn;
 @property(nonatomic) IOSurfaceRef turnedSurface;
 @end
+#include "SurfaceStats.h"   // SWEET_MTL2_SURFACE_SWEEP=2: what holds the IOSurfaces (counters, the 30 s lines)
 @implementation NBBuffer
 - (void)dealloc {
  const NSUInteger length=nmb_buffer_length(_handle);nmb_buffer_release(_handle);
  if(_deallocator)_deallocator(_wrapped,length);
- if(_surfaceOwner)CFRelease(_surfaceOwner);
+ if(_surfaceOwner){CFRelease(_surfaceOwner);gSurfaceImportsLive--;gSurfaceImportBytes-=(long)length;}
 }
 - (NSUInteger)length {return nmb_buffer_length(_handle);}
 - (void *)contents {return nmb_buffer_contents(_handle);}
@@ -242,15 +245,20 @@ NB_RESOURCE_SPI
 // mapping, allocation identity or size needs a separate import; ordinary
 // caller-owned no-copy buffers do not enter this cache.
 static NSMapTable<NSValue *,NBBuffer *> *gSurfaceImports;
-struct NativeSurfaceEntry {uint64_t identity,address;size_t bytes;uint32_t seed;NBBuffer *buffer;};
+struct NativeSurfaceEntry {uint64_t identity,address;size_t bytes;uint32_t seed;NBBuffer *buffer;uint64_t alone;};
 static std::vector<NativeSurfaceEntry> gNativeSurfaceCache;
 static size_t gNativeSurfaceCacheBytes=0;
 static std::mutex gSurfaceImportLock;
+#include "SurfaceImportSweep.h"   // SWEET_MTL2_SURFACE_SWEEP=1: the cache lets go of imports nothing else holds
 static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
  struct Key {uint64_t identity,address,bytes;};
  const Key value={IOSurfaceGetID(surface),(uintptr_t)base,bytes};
  NSValue *key=value.identity?[NSValue valueWithBytes:&value objCType:@encode(Key)]:nil;
+ std::vector<NativeSurfaceEntry> swept;     // (declared before the lock: released after it)
  std::lock_guard<std::mutex> lock(gSurfaceImportLock);
+ if(nmd_native() && value.identity && surfaceSweepOn() &&
+    surface_sweep_due(&gSurfaceSweepLast,clock_gettime_nsec_np(CLOCK_UPTIME_RAW),SURFACE_SWEEP_EVERY_NS))
+  surfaceSweepLocked(swept);
  if(nmd_native() && value.identity) {
   for(size_t i=0;i<gNativeSurfaceCache.size();i++) {
    if(gNativeSurfaceCache[i].identity==value.identity && gNativeSurfaceCache[i].address==value.address && gNativeSurfaceCache[i].bytes==value.bytes) {
@@ -265,6 +273,7 @@ static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
       const size_t span=((hit.address-lo)+hit.bytes+page-1)&~(page-1);
       sys_dcache_flush(reinterpret_cast<void *>(lo),span);
      }
+     hit.alone=0;
      gNativeSurfaceCache.push_back(hit);
      return hit.buffer;
     }
@@ -280,9 +289,9 @@ static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
  NmbBuffer *handle=nmb_buffer_new_no_copy(gDevice,base,bytes,MTLResourceStorageModeShared);
  if(!handle){NBLOG(@"native-metal: surface import refused: %@",lastError());return nil;}
  NBBuffer *buffer=[NBBuffer new];buffer.handle=handle;buffer.options=MTLResourceStorageModeShared;
- buffer.surfaceOwner=(IOSurfaceRef)CFRetain(surface);
+ buffer.surfaceOwner=(IOSurfaceRef)CFRetain(surface);gSurfaceImportsLive++;gSurfaceImportBytes+=(long)nmb_buffer_length(handle);
  if(nmd_native() && value.identity) {
-  gNativeSurfaceCache.push_back({value.identity,value.address,value.bytes,IOSurfaceGetSeed(surface),buffer});
+  gNativeSurfaceCache.push_back({value.identity,value.address,value.bytes,IOSurfaceGetSeed(surface),buffer,0});
   gNativeSurfaceCacheBytes+=value.bytes;
   while(gNativeSurfaceCache.size()>48 || (gNativeSurfaceCache.size()>1 && gNativeSurfaceCacheBytes>(96ull<<20))) {
    gNativeSurfaceCacheBytes-=gNativeSurfaceCache.front().bytes;
@@ -406,6 +415,7 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
 }
 #include "CallbackPool.h"   // SWEET_MTL2_CALLBACK_POOL=1: the runtime's callbacks inside an autorelease pool
 #include "LazySurface.h"
+#include "SurfaceHolders.h"   // SWEET_MTL2_SURFACE_SWEEP=2: who retains textures over surfaces
 @implementation NBTexture
 - (NmbTexture *)handle {return _lazySurface?[self lazyPin]:_handle;}
 - (void)dealloc {
@@ -415,8 +425,8 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
   else
    nmb_texture_release(_handle);
  }
- if(_surface)CFRelease(_surface);
- if(_turnedSurface)CFRelease(_turnedSurface);
+ if(_surface){if(surfaceSweepMode()==2)holderForget((__bridge const void *)self);CFRelease(_surface);gSurfaceTexturesLive--;}
+ if(_turnedSurface){CFRelease(_turnedSurface);gSurfaceTexturesLive--;}
 }
 - (MTLTextureType)textureType {return (MTLTextureType)_descriptor.type;}
 - (MTLPixelFormat)pixelFormat {return (MTLPixelFormat)_descriptor.format;}
@@ -483,7 +493,7 @@ NB_RESOURCE_SPI
  if(!handle){NBLOG_TEXTURE(@"native-metal: texture view refused: %@",lastError());return nil;}
  NBTexture *view=[NBTexture new];view.handle=handle;NmbTextureDescriptor descriptor;nmb_texture_describe(handle,&descriptor);view.descriptor=descriptor;
  view.parent=(id<MTLTexture>)self;view.buffer=_buffer;view.offset=_offset;view.rowBytes=_rowBytes;view.parentHeap=_parentHeap;
- if(_surface){view.surface=(IOSurfaceRef)CFRetain(_surface);view.surfacePlane=_surfacePlane;}
+ if(_surface){view.surface=(IOSurfaceRef)CFRetain(_surface);gSurfaceTexturesLive++;view.surfacePlane=_surfacePlane;}
  return (id<MTLTexture>)view;
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format {
@@ -631,7 +641,7 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
  if(!handle){NBLOG_TEXTURE(@"native-metal: texture over buffer refused: %@",lastError());return nil;}
  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
  texture.buffer=buffer;texture.offset=offset;texture.rowBytes=row;
- if(buffer.surfaceOwner)texture.surface=(IOSurfaceRef)CFRetain(buffer.surfaceOwner);
+ if(buffer.surfaceOwner){texture.surface=(IOSurfaceRef)CFRetain(buffer.surfaceOwner);gSurfaceTexturesLive++;}
  return texture;
 }
 @implementation NBBuffer (Textures)
@@ -644,7 +654,7 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
  if(!handle){NBLOG_TEXTURE(@"native-metal: linear texture refused: %@",lastError());return nil;}
  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
  texture.buffer=self;texture.offset=offset;texture.rowBytes=row;
- if(self.surfaceOwner)texture.surface=(IOSurfaceRef)CFRetain(self.surfaceOwner);
+ if(self.surfaceOwner){texture.surface=(IOSurfaceRef)CFRetain(self.surfaceOwner);gSurfaceTexturesLive++;}
  return (id<MTLTexture>)texture;
 }
 @end
@@ -1646,10 +1656,10 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
 @implementation NBCommandBuffer
 - (instancetype)init {
  if((self=[super init])){_scheduledHandlers=[NSMutableArray array];_completedHandlers=[NSMutableArray array];_surfaces=[NSMutableSet set];_writtenSurfaces=[NSMutableSet set];_resourceOwners=[NSMutableSet set];_lazyTextures=[NSMutableSet set];_handlers=dispatch_group_create();_schedulingHandlers=dispatch_group_create();}
- if(self)createdUs=nowUs();
+ if(self){createdUs=nowUs();gCommandBuffersLive++;}
  return self;
 }
-- (void)dealloc {if(_lazyTextures.count)[NBTexture lazySurfacesDone:[_lazyTextures allObjects]];nmb_command_buffer_release(_handle);}
+- (void)dealloc {gCommandBuffersLive--;if(_lazyTextures.count)[NBTexture lazySurfacesDone:[_lazyTextures allObjects]];nmb_command_buffer_release(_handle);}
 - (id<MTLCommandQueue>)commandQueue {return (id<MTLCommandQueue>)_queue;}
 - (BOOL)retainedReferences {return YES;}
 // Protected content is not supported (the runtime's AppleOnlyCall::SetProtectionOptions takes Metal's default only): any other option fails
@@ -2174,6 +2184,8 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
 @property(nonatomic,strong) NSArray *resources;
 @end
 @implementation NBResourceGroup
+- (instancetype)init {if((self=[super init]))gResourceGroupsLive++;return self;}
+- (void)dealloc {gResourceGroupsLive--;}
 @end
 @interface NBResidencySet : NBObject {
  NSMutableSet *_allocations;
@@ -2181,9 +2193,17 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
 @end
 @implementation NBResidencySet
 - (instancetype)init {
- if((self=[super init]))_allocations=[NSMutableSet new];
+ if((self=[super init])){_allocations=[NSMutableSet new];gResidencySetsLive++;}
  return self;
 }
+- (void)dealloc {gResidencySetsLive--;for(id a in _allocations)[NBResidencySet counted:a by:-1];}
+// The counts of the 30 s line (SWEET_MTL2_SURFACE_SWEEP=2)
++ (void)counted:(id)a by:(long)d {
+ gResidencyAllocations+=d;
+ if([a isKindOfClass:[NBTexture class]] && ((NBTexture *)a).surface)gResidencySurfaceTextures+=d;
+}
+- (void)put:(id)a {if(a && ![_allocations containsObject:a]){[_allocations addObject:a];[NBResidencySet counted:a by:1];}}
+- (void)drop:(id)a {if(a && [_allocations containsObject:a]){[_allocations removeObject:a];[NBResidencySet counted:a by:-1];}}
 - (uint64_t)allocatedSize {
  uint64_t total=0;
  @synchronized(self){
@@ -2199,28 +2219,32 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
  @synchronized(self){return [_allocations containsObject:allocation];}
 }
 - (void)addAllocation:(id)allocation {
- if(allocation)@synchronized(self){[_allocations addObject:allocation];}
+ gResidencyCalls[0]++;
+ if(allocation)@synchronized(self){[self put:allocation];}
 }
 - (void)addAllocations:(const id __unsafe_unretained [])allocations count:(NSUInteger)count {
  if(!allocations)return;
- @synchronized(self){for(NSUInteger i=0;i<count;i++)if(allocations[i])[_allocations addObject:allocations[i]];}
+ gResidencyCalls[0]++;
+ @synchronized(self){for(NSUInteger i=0;i<count;i++)[self put:allocations[i]];}
 }
 - (void)removeAllocation:(id)allocation {
- if(allocation)@synchronized(self){[_allocations removeObject:allocation];}
+ gResidencyCalls[1]++;
+ if(allocation)@synchronized(self){[self drop:allocation];}
 }
 - (void)removeAllocations:(const id __unsafe_unretained [])allocations count:(NSUInteger)count {
  if(!allocations)return;
- @synchronized(self){for(NSUInteger i=0;i<count;i++)if(allocations[i])[_allocations removeObject:allocations[i]];}
+ gResidencyCalls[1]++;
+ @synchronized(self){for(NSUInteger i=0;i<count;i++)[self drop:allocations[i]];}
 }
-- (void)removeAllAllocations {@synchronized(self){[_allocations removeAllObjects];}}
+- (void)removeAllAllocations {gResidencyCalls[2]++;@synchronized(self){for(id a in _allocations)[NBResidencySet counted:a by:-1];[_allocations removeAllObjects];}}
 - (NSArray *)allCommittedAllocations {return [self allAllocations];}
 - (NSUInteger)countForAllocation:(id)a {return [self containsAllocation:a]?1:0;}
 - (uint64_t)currentGeneration {return 1;}
-- (void)setCurrentGeneration:(uint64_t)g {(void)g;}
+- (void)setCurrentGeneration:(uint64_t)g {gResidencyCalls[4]++;gResidencyCurrent=g;}
 - (uint64_t)expiredGeneration {return 0;}
-- (void)setExpiredGeneration:(uint64_t)g {(void)g;}
+- (void)setExpiredGeneration:(uint64_t)g {gResidencyCalls[5]++;gResidencyExpired=g;}
 - (uint64_t)generationForAllocation:(id)a {return [self containsAllocation:a]?1:0;}
-- (void)commit {}
+- (void)commit {gResidencyCalls[3]++;}
 - (void)requestResidency {}
 - (void)endResidency {}
 @end
@@ -2785,7 +2809,7 @@ static bool neverWritable(const void *pointer,size_t length) {
   shape.storageMode=MTLStorageModePrivate;shape.usage=d.usage|MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
   NBTexture *picture=(NBTexture *)[(id<MTLDevice>)self newTextureWithDescriptor:shape];
   if(!picture)return nil;
-  picture.turnedTarget=target;picture.turn=turn;picture.turnedSurface=(IOSurfaceRef)CFRetain(surface);picture.noRecycle=YES;
+  picture.turnedTarget=target;picture.turn=turn;picture.turnedSurface=(IOSurfaceRef)CFRetain(surface);gSurfaceTexturesLive++;picture.noRecycle=YES;
   static std::atomic<int> said{0};
   if(said.fetch_add(1)<4){char line[200];snprintf(line,sizeof line,"native-metal: turned texture %lux%lu fmt %lu turn %lu over surface %u (%zux%zu)",
    (unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.pixelFormat,(unsigned long)turn,IOSurfaceGetID(surface),sw,sh);sm2_logs(line);}
@@ -2842,7 +2866,8 @@ static bool neverWritable(const void *pointer,size_t length) {
  if(!handle){NBLOG_TEXTURE(@"native-metal: texture over iosurface (plane %lu/%lu fmt %u ostype 0x%x) refused: %@",(unsigned long)plane,(unsigned long)planeCount,(unsigned)descriptor.format,(unsigned)IOSurfaceGetPixelFormat(surface),lastError());return nil;}
  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
  texture.buffer=buffer;texture.offset=(NSUInteger)offset;texture.rowBytes=(NSUInteger)rowBytes;
- texture.surface=(IOSurfaceRef)CFRetain(surface);texture.surfacePlane=plane;[texture lazyAdopt:request plane:sp buffer:buffer];
+ texture.surface=(IOSurfaceRef)CFRetain(surface);gSurfaceTexturesLive++;texture.surfacePlane=plane;[texture lazyAdopt:request plane:sp buffer:buffer];
+ if(surfaceSweepMode()==2)holderNote(texture,surface);
  if(sweetYCbCrFormat(descriptor.format))sweetYCbCrMade(descriptor.format,surface,plane);
  return (id<MTLTexture>)texture;
 }
@@ -3069,8 +3094,8 @@ static bool neverWritable(const void *pointer,size_t length) {
  NBLOG(@"native-metal: heapTextureSizeAndAlign refused: %@",lastError());
  return {0,(NSUInteger)MAX((NSUInteger)4096,(NSUInteger)getpagesize())};
 }
-- (NSUInteger)currentAllocatedSize {return 0;}
-- (uint64_t)recommendedMaxWorkingSetSize {return 512ull*1024*1024;}
+- (NSUInteger)currentAllocatedSize {gAllocatedAsked++;return 0;}
+- (uint64_t)recommendedMaxWorkingSetSize {gWorkingSetAsked++;return 512ull*1024*1024;}
 - (uint64_t)sharedMemorySize {return 512ull*1024*1024;}
 - (uint64_t)dedicatedMemorySize {return 0;}
 - (BOOL)supportsSampleCount:(NSUInteger)count {return [(id<MTLDevice>)self supportsTextureSampleCount:count];}
