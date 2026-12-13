@@ -12,6 +12,15 @@ int
 main(void)
 {
 	const uint64_t A = SURFACE_SWEEP_AFTER_NS, S = 1000000000ull * 100;
+	// the switch: on (1) unless "0"; "2" adds the diagnostics
+	CHECK(surface_sweep_mode(NULL) == 1);
+	CHECK(surface_sweep_mode("") == 1);
+	CHECK(surface_sweep_mode("1") == 1);
+	CHECK(surface_sweep_mode("0") == 0);
+	CHECK(surface_sweep_mode("2") == 2);
+	CHECK(surface_sweep_mode("00") == 1);
+	CHECK(surface_sweep_mode("20") == 1);
+	CHECK(surface_sweep_mode("x") == 1);
 	uint64_t alone = 0;
 
 	// somebody else holds it: kept, no wait started

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // tools/ios27/metal2/CallbackPool.h: an autorelease pool around the native frontend's callbacks from the runtime's own
 // threads (NativeBridgeMetalFrontend.mm: a command buffer's completion and scheduling, a shared event's notification).
-// mtl2-env SWEET_MTL2_CALLBACK_POOL=1; off by default. Host test tests/callback-pool-test.sh.
+// On by default (phone 2, 13 Dec 2026: Safari video with it on the pin, backboardd flat); SWEET_MTL2_CALLBACK_POOL=0 in
+// mtl2-env turns it off. Host test tests/callback-pool-test.sh.
 //
 // The runtime (mali-metal) calls these from threads it made itself, which live as long as the process and have no
 // autorelease pool of their own. An object autoreleased there goes to the thread's implicit pool, which is emptied only
@@ -20,7 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static inline bool callbackPoolFrom(const char *value) {return value && !strcmp(value,"1");}
+// on unless the value is exactly "0" (unset, empty or anything else: on)
+static inline bool callbackPoolFrom(const char *value) {return !(value && !strcmp(value,"0"));}
 static bool callbackPoolOn() {
  static int on=-1;
  if(on<0)on=callbackPoolFrom(getenv("SWEET_MTL2_CALLBACK_POOL"))?1:0;

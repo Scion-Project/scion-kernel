@@ -40,12 +40,13 @@ static size_t runCallbacks(bool pooled,int count) {
 }
 int main() {
  @autoreleasepool {
-  // the switch: "1" only
-  CHECK(!callbackPoolFrom(nullptr));
-  CHECK(!callbackPoolFrom(""));
+  // the switch: on unless "0"
+  CHECK(callbackPoolFrom(nullptr));
+  CHECK(callbackPoolFrom(""));
   CHECK(!callbackPoolFrom("0"));
-  CHECK(!callbackPoolFrom("2"));
-  CHECK(!callbackPoolFrom("10"));
+  CHECK(callbackPoolFrom("00"));
+  CHECK(callbackPoolFrom("2"));
+  CHECK(callbackPoolFrom("10"));
   CHECK(callbackPoolFrom("1"));
   // pooled: nothing a callback autoreleased outlives it, on a thread that never empties a pool of its own
   CHECK(runCallbacks(true,64)==0);
