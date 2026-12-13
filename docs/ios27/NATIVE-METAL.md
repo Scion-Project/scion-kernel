@@ -621,6 +621,39 @@ call beside the ABI, then `MTLTextureType2DMultisample` textures and `rasterSamp
 phone test (`mmtest msaa`: a slanted edge, each pixel's coverage on the rotated grid against the CPU's). Until then
 the switch changes nothing a process can observe.
 
+### 9.3 Visible functions and kernels that write textures (`MM_VISIBLE=1`, off by default)
+
+What Core Image needs of a Metal driver (notes of 13 December; the frontend half is `KernelLibraries.h`,
+docs/ios27/CORE-IMAGE-METAL.md). Measured on a Mac with Core Image's own requests: a source library gives *visible*
+functions (`[[visible]]`/`[[stitchable]]`, MTLFunctionTypeVisible); a stitched library gives one function whose type is
+**kernel**: one AIR module whose entry point reads the grid position, keeps calls to functions inside the module (they
+are not inlined) and ends in a texture write; a compute pipeline is then made of that function. So "a pipeline of a
+stitched function" is an ordinary kernel compile, once three things hold, and with `MM_VISIBLE=1` in the process's
+environment (`mtl2-env`; the driver logs `mali-metal: switch: MM_VISIBLE=1: ...` once) they do:
+
+| what | before | with the switch |
+|---|---|---|
+| a library's visible function (`nmb_function_new`) | refused: `stage: air.visible, a library function (not yet)` | a function one holds, type 5; no pipeline is made of one (each refuses by name) |
+| a kernel whose entry calls functions of its module that return a `bool`, or a struct holding a texture, a sampler or a pointer | the AIR front end stopped (`a call passing a pointer inside a value`; a 32-bit branch condition) | translated: the callee is specialised on what its pointers are, as it already was for pointer arguments (tools/mesa/air; not behind the switch, nothing that translated before changes) |
+| a kernel that writes a texture (`access::write`, `read_write`) | refused: `texture writes and read-write textures` | a Bifrost v6 attribute image, bound by the dispatch |
+
+The attribute image is Gallium panfrost's (`pan_cmdstream.c`, `emit_image_attribs`/`emit_image_bufs`): attribute n is
+Metal texture n; buffer record 2n is the level's memory (3D_LINEAR, the texel size as stride), record 2n+1 its
+continuation (width, height, row stride); one empty record ends the table; the job's DRAW names both tables. Limits,
+each a refusal or a failure by name: a 2D texture of one sample, one level view, a linear colour format with identity
+swizzle (no sRGB: the attribute unit does not encode), memory of its own (not memoryless), bound by the encoder (the
+null image is never written). Stores and loads only; other image operations refuse. Off, a kernel with a write refuses
+as before, also when its binary is in the shader cache from a run with the switch on.
+
+Not covered: `air.visible_function_table` arguments (Core Image's own `ci_ubershader` path, which needs its
+dynamic-library metallibs anyway), linked functions, SIMD-group kernels (one statistics kernel), render-stage images.
+
+Host tests: `tests/test_visible.c` (the records word for word with Gallium's, twins `mm_image_mutation` 1 and 2,
+refusals off and on, the ABI path through pandecode) on hand-written fixtures `shaders/mm_stitch_cs.ll` and
+`shaders/mm_visible_fn.ll`. The phone test is the Core Image probe (notes/scion/mali-visible-1213.md): the probe's
+process in `mtl2-native`, `MM_VISIBLE=1` and `SWEET_MTL2_KERNEL_LIBS=<process>` in `mtl2-env`; pass = `kernelsWithString`
+returns kernels and the eleven stock filters equal the CPU renderer's bytes (or differ by 1), as on metal2vulkan.
+
 ## 10. What to expect, and what it depends on
 
 - **Home-screen flick (33-37 shown a second in motion today).** The heavy frame is both GPU-bound (25-30 ms) and over one refresh of

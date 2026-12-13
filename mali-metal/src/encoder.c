@@ -1018,6 +1018,10 @@ mm_switches_init(void)
    mm_sw.msaa = mm_env_uint("MM_MSAA", 0, 1);
    if (mm_sw.msaa)
       mm_log("mali-metal: switch: MM_MSAA=1: 4 samples a pixel, resolved at the store (MultisampleResolve)");
+   mm_sw.visible = mm_env_uint("MM_VISIBLE", 0, 1);
+   if (mm_sw.visible)
+      mm_log("mali-metal: switch: MM_VISIBLE=1: visible functions are held, and kernels write textures (attribute "
+             "images)");
    mm_sw.any = mm_sw.skip_pipelines[0] || mm_sw.draw_limit != UINT32_MAX || mm_sw.pass_limit != UINT32_MAX ||
                mm_sw.skip_instanced || mm_sw.skip_indexed || mm_sw.skip_blend_shaders || mm_sw.skip_textured ||
                mm_sw.no_tiler;
@@ -1047,6 +1051,13 @@ mm_switch_depth(void)
 {
    mm_switches_read();
    return mm_sw.depth != 0;
+}
+
+bool
+mm_switch_visible(void)
+{
+   mm_switches_read();
+   return mm_sw.visible != 0;
 }
 
 bool
@@ -3751,6 +3762,7 @@ mm_kernel_get_props(const struct mm_kernel *k, struct mm_kernel_props *out)
       .constant_buffers = constant,
       .textures = k->cs.info.texture_count,
       .samplers = k->cs.info.sampler_count,
+      .images = (uint32_t)k->cs.info.images_used,
       .work_registers = k->cs.info.work_reg_count,
       .scratch_bytes = k->cs.info.tls_size,
    };
@@ -3785,6 +3797,8 @@ mm_wls_props(const struct mm_gpu *gpu)
    p.max_threads_per_wg = gpu->max_threads_per_wg ? gpu->max_threads_per_wg : p.max_threads_per_core;
    return p;
 }
+
+unsigned mm_image_mutation;
 
 bool
 mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
@@ -3890,6 +3904,78 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
          memcpy((char *)t.cpu + i * pan_size(SAMPLER), &d->samplers[i]->packed, pan_size(SAMPLER));
       }
       samplers = t.gpu;
+   }
+
+   /* MM_VISIBLE: the textures the kernel writes (and reads as images), which a Bifrost v6 has as attribute images,
+    * as Gallium's panfrost has them (pan_cmdstream.c, emit_image_attribs and emit_image_bufs): attribute n is Metal
+    * texture n, its buffer record 2n the level's memory and 2n+1 that record's continuation with the level's size
+    * and row stride; one empty record ends the buffers. */
+   uint64_t attributes = 0, attribute_buffers = 0;
+   const uint32_t images = (uint32_t)info->images_used;
+   if (info->images_used) {
+      if (!mm_sw.visible || (info->images_used >> MM_MAX_TEXTURES) || info->attribute_count != util_last_bit(images)) {
+         mm_set_error("mali-metal: not supported: a kernel that writes textures (MM_VISIBLE=1 turns it on)");
+         return false;
+      }
+      const unsigned n = util_last_bit(images);
+      struct pan_ptr a = pan_pool_alloc_desc_array(pool, n, ATTRIBUTE);
+      struct pan_ptr ab = pan_pool_alloc_desc_array(pool, 2 * n + 1, ATTRIBUTE_BUFFER);
+      if (!a.cpu || !ab.cpu)
+         return false;
+      struct mali_attribute_packed *attr = a.cpu;
+      struct mali_attribute_buffer_packed *bufs = ab.cpu;
+      memset(attr, 0, n * pan_size(ATTRIBUTE));
+      memset(bufs, 0, (2 * n + 1) * pan_size(ATTRIBUTE_BUFFER));
+      for (unsigned i = 0; i < n; i++) {
+         if (!(images & BITFIELD_BIT(i))) {
+            pan_pack(&attr[i], ATTRIBUTE, cfg) {
+               cfg.buffer_index = 2 * i;
+               cfg.format = MALI_PACK_FMT(CONSTANT, 0000, L);
+            }
+            continue;
+         }
+         const struct mm_image *img = (d->written >> i) & 1 ? d->textures[i] : NULL;
+         if (!img || img->memoryless) {
+            mm_set_error("mali-metal: the kernel writes texture %u, which %s", i,
+                         img ? "is memoryless" : "the dispatch does not bind");
+            return false;
+         }
+         const enum pipe_format format = img->view.format;
+         const unsigned level = img->view.first_level;
+         const struct pan_image_slice_layout *slice = &img->plane.layout.slices[level];
+         const unsigned hw = GENX(pan_format_from_pipe_format)(format)->hw;
+         if (img->view.dim != MALI_TEXTURE_DIMENSION_2D || img->image.props.nr_samples > 1 ||
+             img->image.props.array_size > 1 || img->image.props.modifier != DRM_FORMAT_MOD_LINEAR ||
+             img->view.swizzle[0] != PIPE_SWIZZLE_X || img->view.swizzle[1] != PIPE_SWIZZLE_Y ||
+             img->view.swizzle[2] != PIPE_SWIZZLE_Z || img->view.swizzle[3] != PIPE_SWIZZLE_W ||
+             util_format_is_srgb(format) || util_format_is_compressed(format) ||
+             util_format_is_depth_or_stencil(format) || !hw) {
+            mm_set_error("mali-metal: not supported: the kernel writes texture %u, which is not a 2D texture of one "
+                         "sample and a linear colour format (%s)", i, util_format_short_name(format));
+            return false;
+         }
+         pan_pack(&attr[i], ATTRIBUTE, cfg) {
+            cfg.buffer_index = 2 * i;
+            cfg.offset_enable = false;
+            cfg.format = hw;
+         }
+         pan_pack(&bufs[2 * i], ATTRIBUTE_BUFFER, cfg) {
+            cfg.type = MALI_ATTRIBUTE_TYPE_3D_LINEAR;
+            cfg.pointer = img->plane.base + slice->offset_B;
+            cfg.stride = util_format_get_blocksize(format);
+            cfg.size = pan_image_mip_level_size(&img->image, 0, level);
+         }
+         if (mm_image_mutation == 1)
+            continue;
+         pan_cast_and_pack(&bufs[2 * i + 1], ATTRIBUTE_BUFFER_CONTINUATION_3D, cfg) {
+            cfg.s_dimension = u_minify(img->image.props.extent_px.width, level);
+            cfg.t_dimension = u_minify(img->image.props.extent_px.height, level);
+            cfg.r_dimension = 1;
+            cfg.row_stride = slice->tiled_or_linear.row_stride_B;
+         }
+      }
+      attributes = mm_image_mutation == 2 ? 0 : a.gpu;
+      attribute_buffers = mm_image_mutation == 2 ? 0 : ab.gpu;
    }
 
    /* Uniform buffers: the kernel's constant buffers by Metal index, its constant data, the driver's table. */
@@ -3999,6 +4085,8 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
       cfg.push_uniforms = push;
       cfg.textures = textures;
       cfg.samplers = samplers;
+      cfg.attributes = attributes;
+      cfg.attribute_buffers = attribute_buffers;
    }
    /* Metal's serial dispatch: each job waits for every one before it (the job barrier). */
    pan_jc_add_job(&pass->vtc_jc, MALI_JOB_TYPE_COMPUTE, true, false, 0, 0, &job, false);
@@ -4013,6 +4101,8 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
    /* What it reads and may write, for the cache maintenance of imported memory. */
    for (unsigned i = 0; i < info->texture_count; i++)
       mm_pass_use_image(pass, d->textures[i], false, MM_USE_TEXTURE, i);
+   u_foreach_bit(i, images)
+      mm_pass_use_image(pass, d->textures[i], true, MM_USE_TEXTURE, i);
    for (unsigned i = 0; i < MM_MAX_BUFFERS; i++) {
       if (d->buffers[i].size && d->buffers[i].gpu)
          mm_pass_use(pass, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1, MM_USE_COMPUTE, i);
