@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // tools/ios27/metal2/SurfaceSweep.h: when the native frontend's IOSurface import cache may let go of an import
-// (NativeBridgeMetalFrontend.mm, surfaceBuffer; SWEET_MTL2_SURFACE_SWEEP=1). Plain C, no allocation; host test
+// (NativeBridgeMetalFrontend.mm, surfaceBuffer; on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off). Plain C, no allocation; host test
 // tests/surface-sweep-test.sh.
 //
 // The cache keeps the last imports of IOSurfaces (their pages wired and mapped for the GPU) so that a surface drawn
@@ -41,6 +41,17 @@ surface_sweep_step(long retain, uint64_t *alone, uint64_t now, uint64_t after)
 		return after == 0 ? SURFACE_SWEEP_DROP : SURFACE_SWEEP_WAIT;
 	}
 	return now >= *alone && now - *alone >= after ? SURFACE_SWEEP_DROP : SURFACE_SWEEP_WAIT;
+}
+
+// SWEET_MTL2_SURFACE_SWEEP's value: 0 off, 2 the sweep with its diagnostics (SurfaceStats.h, SurfaceHolders.h), anything
+// else (unset included) 1, the sweep alone: on by default (phone 2, 13 Dec 2026)
+static inline int
+surface_sweep_mode(const char *value)
+{
+	if (value && value[0] == '0' && value[1] == 0) {
+		return 0;
+	}
+	return value && value[0] == '2' && value[1] == 0 ? 2 : 1;
 }
 
 // whether a lookup at `now` should sweep, given the last sweep at `*last` (updated when it says yes)

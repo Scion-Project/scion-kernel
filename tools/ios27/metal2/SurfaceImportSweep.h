@@ -2,12 +2,12 @@
 // tools/ios27/metal2/SurfaceImportSweep.h: part of NativeBridgeMetalFrontend.mm (included after the native IOSurface import
 // cache's declarations, before surfaceBuffer; a file of its own for the size rule). The rule itself is SurfaceSweep.h (plain
 // C, host-tested); this is where the frontend applies it to its cache, and the 30 s lines of SWEET_MTL2_SURFACE_SWEEP=2.
-// SWEET_MTL2_SURFACE_SWEEP=1 (mtl2-env; off by default): an entry whose IOSurface nothing in the process holds but the
+// The sweep (on by default; SWEET_MTL2_SURFACE_SWEEP=0 in mtl2-env turns it off, =2 adds the diagnostics): an entry whose IOSurface nothing in the process holds but the
 // entry itself, for a second, is let go (SurfaceSweep.h), looked at from lookups and, while one waits, from a timer, so
 // an idle process gives back the frames of a film that has gone. Off: entries go only when newer imports push them out.
 static int surfaceSweepMode() {
  static int on=-1;
- if(on<0){const char *e=getenv("SWEET_MTL2_SURFACE_SWEEP");on=(e && (e[0]=='1' || e[0]=='2'))?e[0]-'0':0;}
+ if(on<0)on=surface_sweep_mode(getenv("SWEET_MTL2_SURFACE_SWEEP"));
  return on;
 }
 static bool surfaceSweepOn() {return surfaceSweepMode()>0;}

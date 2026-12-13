@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # tools/ios27/metal2/tests/surface-sweep-test.sh: SurfaceSweep.h (when the native frontend's IOSurface import cache lets
-# go of an import nothing else holds; SWEET_MTL2_SURFACE_SWEEP=1) under the address and undefined-behaviour sanitizers,
+# go of an import nothing else holds; on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off) under the address and undefined-behaviour sanitizers,
 # then each broken variant of the header, which must fail.
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
@@ -33,6 +33,9 @@ after == 0 ? SURFACE_SWEEP_DROP : SURFACE_SWEEP_WAIT|SURFACE_SWEEP_WAIT
 \*last != 0 \&\& ||
 now - \*last < every|now - *last <= every
 \*last = now ? now : 1;|;
+value\[0\] == '0' \&\& value\[1\] == 0|value[0] == '0'
+return 0;|return 1;
+? 2 : 1;|? 2 : 0;
 VARIANTS
 echo "surface-sweep: $caught of $n broken variants caught"
 [ "$caught" = "$n" ]
