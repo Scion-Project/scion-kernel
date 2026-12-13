@@ -2342,7 +2342,10 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
       return false;
    if (!present && md_key(node, "air.buffer") < 0 && md_key(node, "air.texture") < 0 &&
        md_key(node, "air.sampler") < 0 && md_key(node, "air.indirect_buffer") < 0) {
-      c->params[param] = air_val_ssa(c, nir_undef(&c->b, air_nir_components(t), air_nir_bit_size(c, t)));
+      /* a pointer (a function table) has no number to be undef: it is no value (AIR_VAL_NONE) */
+      c->params[param] = t->kind == AIR_TYPE_POINTER
+                            ? rzalloc(c->mem_ctx, struct air_val)
+                            : air_val_ssa(c, nir_undef(&c->b, air_nir_components(t), air_nir_bit_size(c, t)));
       return true;
    }
 
@@ -4491,6 +4494,15 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
        */
       bool ptr = argv && argv[i] && (argv[i]->kind == AIR_VAL_PTR ||
                                      val_holds_ptr(argv[i]));
+      /* An undef POINTER -- the resource argument of an entry point that a
+       * function constant leaves out (RenderBox uber_fragment hands its absent
+       * custom_fn table on to composite_color) -- binds to nothing in the
+       * callee, as an absent argument does in the entry point: every use of it
+       * there is under the same predicate. A number parameter cannot carry it.
+       */
+      if (f->args[i].type && f->args[i].type->kind == AIR_TYPE_POINTER &&
+          (!argv || !argv[i] || argv[i]->kind == AIR_VAL_NONE))
+         ptr = true;
       /* A constant byte offset is rebuilt in the callee's own builder
        * (rebind_here) and a run-time one on the pointer ITSELF is passed as a
        * parameter (ptr_offset_to_pass). What is left -- a run-time offset on a
