@@ -499,6 +499,7 @@ mm_test_msaa(void)
    test_msaa_resolve(0);
    test_msaa_resolve(1);
    test_msaa_refusals();
+   mm_test_msaa_abi(); /* the same through the mmd_ ABI */
    if (keep)
       setenv("MM_MSAA", keep, 1);
    else
