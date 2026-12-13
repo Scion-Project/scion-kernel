@@ -53,10 +53,12 @@ The code is `tools/ios27/metal2/KernelLibraries.h`, installed onto the frontend'
 **Off by default**: nothing in the root or the boot line sets it, and without it (or in a process it does not name) not one
 method is replaced. A process still needs a Metal device in the first place (`mtl2-clients` and an injected group).
 
-The process must be on metal2vulkan. mali-metal does not take a visible (stitchable) function yet (`nmb_function_new` refuses
-"stage: air.visible, a library function"); the function object is then nil and Core Image stores through a NULL main program
-(seen once on the phone, on purpose). So in a process that is on mali-metal the frontend does not install this and says so
-(`kernel-libs: not installed: this process is on mali-metal ...`); the window server, which is, is not a Core Image client.
+The process must be on metal2vulkan, or on mali-metal with `MM_VISIBLE=1` in `mtl2-env` (docs/ios27/NATIVE-METAL.md 9.3:
+visible functions held, kernels that write textures; off by default until its phone test). Without that switch mali-metal
+refuses a visible function (`nmb_function_new`: "stage: air.visible, a library function"); the function object is then nil and
+Core Image stores through a NULL main program (seen once on the phone, on purpose). So in a process that is on mali-metal
+without `MM_VISIBLE=1` the frontend does not install this and says so (`kernel-libs: not installed: this process is on
+mali-metal ...`); the window server, which is, is not a Core Image client.
 
 ## Tests
 
@@ -104,7 +106,9 @@ back to metal2vulkan on its next launch by the frontend's own guard.
 - **SBRendererService** (the wallpaper's colour analysis; it aborts once per boot in an assertion that it must render with
   Metal): it has no device at all today. It needs to be in an injected group and in `mtl2-clients`, and then this switch. Not
   changed here.
-- **mali-metal**: visible functions and linked functions (above); until then Core Image's Metal path is metal2vulkan only.
+- **mali-metal**: visible functions and kernel texture writes are behind `MM_VISIBLE=1` (NATIVE-METAL.md 9.3), phone test
+  pending; linked functions and visible function tables are not there. Until the phone test Core Image's Metal path is
+  metal2vulkan only.
 - **Core Image's three non-stitchable libraries** (`ci_stdlib.metallib`, `ci_filters.metallib`, `ci_raw.metallib`): the bridge
   refuses their kind (a dynamic library); Core Image logs "Failed to load" and goes on with the stitchable ones. Dynamic
   libraries (`newDynamicLibrary:`) and `preloadedLibraries` on a pipeline are refused as before.

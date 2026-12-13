@@ -9,10 +9,12 @@ set -e
 D=$(cd "$(dirname "$0")" && pwd); M=$D/..; R=$M/../../..
 n=$(grep -c 'NBKInstall(' "$M/NativeBridgeMetalFrontend.mm" || true)
 [ "$n" = 1 ] || { echo "FAIL: the frontend calls NBKInstall in $n places, not 1"; exit 1; }
-grep 'NBKInstall(' "$M/NativeBridgeMetalFrontend.mm" | grep -q 'if(NBKListed(getenv("SWEET_MTL2_KERNEL_LIBS"),getprogname())){if(nmd_native())' ||
+grep 'NBKInstall(' "$M/NativeBridgeMetalFrontend.mm" | grep -q 'if(NBKListed(getenv("SWEET_MTL2_KERNEL_LIBS"),getprogname())){const char \*mv=getenv("MM_VISIBLE");if(nmd_native() && !(mv && atoi(mv)>0))NBLOG' ||
 	{ echo "FAIL: the frontend's NBKInstall is not behind the switch's list and the mali-metal check"; exit 1; }
 set=$(grep -rl 'SWEET_MTL2_KERNEL_LIBS=' "$R/tools/ios27/fullroot" "$R/tools/ios27/cmdline" "$R/tools/ios27/s9" 2>/dev/null || true)
 [ -z "$set" ] || { echo "FAIL: the switch is set by default in: $set"; exit 1; }
+set=$(grep -rl 'MM_VISIBLE=' "$R/tools/ios27/fullroot" "$R/tools/ios27/cmdline" "$R/tools/ios27/s9" 2>/dev/null || true)
+[ -z "$set" ] || { echo "FAIL: MM_VISIBLE (mali-metal's half, NATIVE-METAL.md 9.3) is set by default in: $set"; exit 1; }
 echo "kernel-libraries-test: off by default (one install site behind SWEET_MTL2_KERNEL_LIBS's list; no root step, boot line or S9 build sets it)"
 if [ "$(uname)" != Darwin ]; then echo "kernel-libraries-test: the comparison with a real device needs macOS with a Metal device: skipped"; exit 0; fi
 T=${TMPDIR:-/tmp}/sb-kernel-libraries-test.$$
