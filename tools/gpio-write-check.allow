@@ -5,14 +5,6 @@
 # Why each is still here: docs/reference/exynos-gpio.md, "What is left".
 
 # The nine private helpers of the audit's B6 (docs/CLEANUP-AUDIT-2026-12.md): the next pull request takes them out
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c 5
-drivers/camera/exynos/hakios.exynos_camera.c 4
-drivers/camera/exynos/hakios.exynos_camera_rear.c 5
-drivers/camera/exynos/hakios.exynos_camera_star2.c 21
-drivers/camera/exynos/hakios.exynos_iris.c 8
-drivers/camera/exynos/hakios.s2mpb02_torch.c 3
-drivers/input/ssp/hakios.ssp.c 5
-drivers/wifi/brcmfmac/hakios.exynos_pcie.c 6
 # The vibration motor's enable (gpg1-7 of PERIC0, |= and &= on DAT): with the torch, in the fork's pull request
 
 # Set once while a driver starts (a bus's pins to their function, a pull, a codec's reset): the same lost update, far

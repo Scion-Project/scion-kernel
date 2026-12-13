@@ -51,6 +51,7 @@
 #include <sys/systm.h>
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.exynos_gpio.h"
 
 static bool leaving;
 
@@ -183,7 +184,7 @@ static struct hakios_hsi2c pb02_bus = {
 #define IRIS_EN_PIN     7
 #define RESET_PIN       3
 #define MCLK_PIN        6
-#define PIN_DRV         0x10            /* CON, DAT, PUD, then DRV: 2 bits a pin (MCLK2's function state: drive 1) */
+#define PIN_DRV         0x10            /* 2 bits a pin (MCLK2's function state: 1); see docs/reference/exynos-gpio.md */
 
 #define CMU_TOP_PA      EXYNOS_CMU_TOP_PA
 #define CIS2_MUX        EXYNOS_IRIS_CIS2_MUX
@@ -434,21 +435,7 @@ static const uint16_t mode_2400[][2] = {
 static uint32_t iris_exp = 0x0339, iris_gain = 0x20, iris_ms = 600, iris_ispdiv;
 static bool streaming;
 
-static void
-pin_out(vm_offset_t bank, uint32_t number, bool high)
-{
-	uint32_t data = rd(bank, 4);
-
-	wr(bank, 4, high ? data | (1u << number) : data & ~(1u << number));
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (1u << (4 * number)));
-}
-
-static void
-pin_function(vm_offset_t bank, uint32_t number, uint32_t function)
-{
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (function << (4 * number)));
-}
-
+/* The pins are changed through hakios.exynos_gpio.h, under their bank's lock (docs/reference/exynos-gpio.md). */
 static void
 look_pins(const char *when)
 {
@@ -493,17 +480,17 @@ power_down(void)
 		return;
 	}
 	stream_stop();
-	pin_out(peric1 + GPC1, MCLK_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPC1, MCLK_PIN, false);
 	spin_us(200);
-	pin_out(peric0 + GPG2, RESET_PIN, false);
-	pin_function(peric1 + GPP4, 6, 0);
-	pin_function(peric1 + GPP4, 7, 0);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP4, 6, 0);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP4, 7, 0);
 	for (uint32_t i = NSLDOS; i-- > 0;) {
 		sldo_off(i);
 	}
-	pin_out(peric0 + GPG0, IRIS_EN_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG0, IRIS_EN_PIN, false);
 	if (drv_mine) {
-		wr(peric1 + GPC1, PIN_DRV, drv_found);
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC1, PIN_DRV, 3u << (2 * MCLK_PIN), drv_found & (3u << (2 * MCLK_PIN)));
 		drv_mine = false;
 	}
 	if (clock_mine) {
@@ -543,8 +530,8 @@ sensor_up(void)
 	    "high, MCLK2 out, 2 ms\n");
 	powered = true;
 	clock_on();
-	pin_out(peric0 + GPG2, RESET_PIN, false);
-	pin_out(peric0 + GPG0, IRIS_EN_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG0, IRIS_EN_PIN, true);
 	for (uint32_t i = 0; i < NSLDOS; i++) {
 		if (!sldo_on(i)) {
 			power_down();
@@ -555,11 +542,11 @@ sensor_up(void)
 	hakios_hsi2c_power(&sensor_bus);
 	hakios_hsi2c_reset(&sensor_bus);
 	spin_us(10);
-	pin_out(peric0 + GPG2, RESET_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, true);
 	drv_found = rd(peric1 + GPC1, PIN_DRV);
 	drv_mine = true;
-	wr(peric1 + GPC1, PIN_DRV, (drv_found & ~(3u << (2 * MCLK_PIN))) | (1u << (2 * MCLK_PIN)));
-	pin_function(peric1 + GPC1, MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC1, PIN_DRV, 3u << (2 * MCLK_PIN), 1u << (2 * MCLK_PIN));
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPC1, MCLK_PIN, 2);
 	pause_us(2000);
 	look_pins("2");
 
@@ -1293,21 +1280,34 @@ picture(uint32_t n, uint32_t *wp, uint32_t *hp)
 static uint32_t iris_smc;
 static bool prepared, sysreg_protected;
 
-/* one field of a pin's register written, read back, put back as found: true if it took the write */
+/* one field of a register (not a pin's) written, read back, put back as found: true if it took the write */
 static bool
-pin_try(vm_offset_t bank, uint32_t off, uint32_t shift, uint32_t value, const char *what)
+reg_try(vm_offset_t base, uint32_t off, uint32_t shift, uint32_t value, const char *what)
 {
-	uint32_t found = rd(bank, off), want = (found & ~(0xfu << shift)) | (value << shift), got;
+	uint32_t found = rd(base, off), want = (found & ~(0xfu << shift)) | (value << shift), got;
 
-	if (want == found) {
-		want = found & ~(0xfu << shift);        /* already so: try 0 instead */
-	}
-	wr(bank, off, want);
-	got = rd(bank, off);
-	wr(bank, off, found);
+	want = want == found ? found & ~(0xfu << shift) : want;         /* already so: try 0 instead */
+	wr(base, off, want);
+	got = rd(base, off);
+	wr(base, off, found);
 	say("exynos_iris: try: %s: found %#x, wrote %#x, read back %#x: %s; put back, %#x\n", what, found, want, got,
-	    got == want ? "TAKEN" : "IGNORED", rd(bank, off));
+	    got == want ? "TAKEN" : "IGNORED", rd(base, off));
 	return got == want;
+}
+
+/* the same for a field of a pin's register (va the block's mapping, pa its address): the field alone, under the bank's lock */
+static bool
+pin_try(vm_offset_t va, uint64_t pa, uint32_t bank, uint32_t reg, uint32_t shift, uint32_t value, const char *what)
+{
+	uint32_t found = rd(va + bank, reg), field = 0xfu << shift, want = (found & ~field) | (value << shift), got;
+
+	want = want == found ? found & ~field : want;                   /* already so: try 0 instead */
+	(void)hakios_exynos_gpio_field(pa + bank, reg, field, want & field);
+	got = rd(va + bank, reg);
+	(void)hakios_exynos_gpio_field(pa + bank, reg, field, found & field);
+	say("exynos_iris: try: %s: found %#x, wrote %#x, read back %#x: %s; put back, %#x\n", what, found, want, got,
+	    (got & field) == (want & field) ? "TAKEN" : "IGNORED", rd(va + bank, reg));
+	return (got & field) == (want & field);
 }
 
 static void
@@ -1315,10 +1315,10 @@ pins_try(const char *when)
 {
 	bool con, pud, scl, sda;
 
-	con = pin_try(peric0 + GPG0, 0, 4 * IRIS_EN_PIN, 1, "iris_en gpg0-7 CON (an output, DAT low)");
-	pud = pin_try(peric0 + GPG0, 8, 4 * IRIS_EN_PIN, 1, "iris_en gpg0-7 PUD (pull-down)");
-	scl = pin_try(peric1 + GPP4, 0, 4 * 6, 3, "the bus gpp4-6 CON (function 3, I2C)");
-	sda = pin_try(peric1 + GPP4, 0, 4 * 7, 3, "the bus gpp4-7 CON (function 3, I2C)");
+	con = pin_try(peric0, GPIO_PERIC0_PA, GPG0, 0, 4 * IRIS_EN_PIN, 1, "iris_en gpg0-7 CON (an output, DAT low)");
+	pud = pin_try(peric0, GPIO_PERIC0_PA, GPG0, 8, 4 * IRIS_EN_PIN, 1, "iris_en gpg0-7 PUD (pull-down)");
+	scl = pin_try(peric1, GPIO_PERIC1_PA, GPP4, 0, 4 * 6, 3, "the bus gpp4-6 CON (function 3, I2C)");
+	sda = pin_try(peric1, GPIO_PERIC1_PA, GPP4, 0, 4 * 7, 3, "the bus gpp4-7 CON (function 3, I2C)");
 	say("exynos_iris: smc: %s: the pins are %s (iris_en CON %s, PUD %s; gpp4-6 %s, gpp4-7 %s)\n", when,
 	    (con && pud && scl && sda) ? "UNLOCKED" : ((con || pud || scl || sda) ? "partly locked" : "LOCKED"),
 	    con ? "takes" : "ignores", pud ? "takes" : "ignores", scl ? "takes" : "ignores", sda ? "takes" : "ignores");
@@ -1460,11 +1460,11 @@ fp_probe(void)
 	    (ch & 2) ? "on" : "off", mode, status);
 	if (fp_level >= 2) {
 		if ((ch & 3) == 0) {
-			mode_ok = pin_try(spi, SPI_MODE_CFG, 5, 1, "fp: SPI1 MODE_CFG TX_RDY_LVL");
+			mode_ok = reg_try(spi, SPI_MODE_CFG, 5, 1, "fp: SPI1 MODE_CFG TX_RDY_LVL");
 		} else {
 			say("exynos_iris: fp: 2: a channel is on: MODE_CFG not tried\n");
 		}
-		pud_ok = pin_try(gpio, GPP0 + 8, 4 * 3, 1, "fp: gpp0-3 PUD (the CS's pull)");
+		pud_ok = pin_try(gpio, GPIO_PERIC0_PA, GPP0, 8, 4 * 3, 1, "fp: gpp0-3 PUD (the CS's pull)");
 		say("exynos_iris: fp: 2: SPI1's MODE_CFG %s, gpp0-3's pull %s: the bus is %s\n",
 		    (ch & 3) ? "not tried" : (mode_ok ? "takes writes" : "IGNORES writes"),
 		    pud_ok ? "takes writes" : "IGNORES writes",
