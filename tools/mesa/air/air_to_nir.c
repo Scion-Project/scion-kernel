@@ -2119,9 +2119,9 @@ fcp_signed(const struct air_type *t, uint64_t v)
    return bits >= 64 ? (int64_t)v : (int64_t)(v << (64 - bits)) >> (64 - bits);
 }
 
-/* the function constant whose initializer global this is (air.function_constants' first operand), or NULL */
-static const struct air_fc_resolved *
-fcp_constant_of(struct air_ctx *c, const struct air_value *g)
+/* the index air.function_constants gives the initializer global G (its first operand), or -1 */
+static int64_t
+fcp_index_of(struct air_ctx *c, const struct air_value *g)
 {
    const struct air_named_md *n = named_md(c->m, "air.function_constants");
    for (unsigned i = 0; n && i < n->num_ops; i++) {
@@ -2131,14 +2131,21 @@ fcp_constant_of(struct air_ctx *c, const struct air_value *g)
          continue;
       for (unsigned k = 1; k < d->num_ops; k++) {
          uint64_t index;
-         if (md_int(d, k, &index)) {
-            for (unsigned r = 0; r < c->num_fc_resolved; r++)
-               if (c->fc_resolved[r].index == index)
-                  return &c->fc_resolved[r];
-            return NULL;
-         }
+         if (md_int(d, k, &index))
+            return (int64_t)index;
       }
    }
+   return -1;
+}
+
+/* the function constant whose initializer global this is, or NULL */
+static const struct air_fc_resolved *
+fcp_constant_of(struct air_ctx *c, const struct air_value *g)
+{
+   const int64_t index = fcp_index_of(c, g);
+   for (unsigned r = 0; index >= 0 && r < c->num_fc_resolved; r++)
+      if (c->fc_resolved[r].index == index)
+         return &c->fc_resolved[r];
    return NULL;
 }
 
@@ -2164,6 +2171,42 @@ fcp_global(struct air_ctx *c, const struct air_value *g, struct fcp_val *out, un
       }
    }
    return store && fcp_eval(c, store->operands[0], out, depth + 1);
+}
+
+/* The block that ran before BLK in its air.static_init function, found by running that function's branches on the
+ * constants (QuartzCore's GL uber shaders decide a predicate in a phi after `br` on is_function_constant_defined):
+ * NULL when BLK does not run or the walk cannot be told. */
+static const struct air_block *
+fcp_pred(struct air_ctx *c, const struct air_block *blk, unsigned depth)
+{
+   const struct air_function *f = NULL;
+   for (unsigned fi = 0; fi < c->m->num_functions && !f; fi++) {
+      const struct air_function *g = c->m->functions[fi];
+      if (g->num_blocks && blk >= &g->blocks[0] && blk < &g->blocks[g->num_blocks])
+         f = g;
+   }
+   if (!f || !f->section || strcmp(f->section, "air.static_init"))
+      return NULL;
+   const struct air_block *prev = NULL, *cur = &f->blocks[0];
+   for (unsigned steps = 0; cur && steps < 4096; steps++) {
+      if (cur == blk)
+         return prev;
+      if (!cur->num_insts)
+         return NULL;
+      const struct air_inst *t = cur->insts[cur->num_insts - 1];
+      if (t->op != AIR_OP_BR || !t->num_targets)
+         return NULL;
+      const struct air_block *next = t->targets[0];
+      if (t->num_targets == 2) {
+         struct fcp_val k;
+         if (!fcp_eval(c, t->operands[0], &k, depth + 1) || k.n != 1)
+            return NULL;
+         next = t->targets[k.e[0] & 1 ? 0 : 1];
+      }
+      prev = cur;
+      cur = next;
+   }
+   return NULL;
 }
 
 static bool
@@ -2274,10 +2317,28 @@ fcp_eval(struct air_ctx *c, const struct air_value *v, struct fcp_val *out, unsi
       if (!fcp_eval(c, in->operands[0], &s, depth + 1) || s.n != 1)
          return false;
       return fcp_eval(c, in->operands[s.e[0] & 1 ? 1 : 2], out, depth + 1);
+   case AIR_OP_PHI: {
+      const struct air_block *from = fcp_pred(c, in->parent, depth);
+      for (unsigned k = 0; from && k < in->num_targets && k < in->num_operands; k++)
+         if (in->targets[k] == from)
+            return fcp_eval(c, in->operands[k], out, depth + 1);
+      return false;
+   }
    case AIR_OP_CALL: {
       const struct air_value *callee = in->num_operands ? in->operands[0] : NULL;
-      if (!callee || callee->kind != AIR_VALUE_FUNCTION || !callee->name ||
-          strncmp(callee->name, "air.normalize_function_constant_predicate", 41) || in->num_operands != 2 ||
+      if (!callee || callee->kind != AIR_VALUE_FUNCTION || !callee->name || in->num_operands != 2)
+         return false;
+      if (!strcmp(callee->name, "air.is_function_constant_defined")) {
+         const int64_t index = in->operands[1] && in->operands[1]->kind == AIR_VALUE_GLOBAL
+                                  ? fcp_index_of(c, in->operands[1])
+                                  : -1;
+         if (index < 0)
+            return false;
+         out->n = 1;
+         out->e[0] = air_fc_is_defined(c, (unsigned)index);
+         return true;
+      }
+      if (strncmp(callee->name, "air.normalize_function_constant_predicate", 41) ||
           !fcp_eval(c, in->operands[1], &a, depth + 1) || a.n != 1)
          return false;
       out->n = 1;
@@ -2289,26 +2350,31 @@ fcp_eval(struct air_ctx *c, const struct air_value *v, struct fcp_val *out, unsi
    }
 }
 
-/* An argument's or output's node with `air.function_constant <pred>` in it: 1 when the predicate holds, 0 when it
- * does not (the argument is absent), -1 when it cannot be told (the error set); *rest is the node without those two
- * operands. A node without the key: 1, *rest the node itself. */
-static int
+/* An argument's or output's node with `air.function_constant <pred>` in it: false when the predicate does not hold
+ * (the argument is absent), else true; *rest is the node without those two operands. A node without the key: true,
+ * *rest the node itself. */
+static bool
 fc_condition(struct air_ctx *c, const struct air_md *node, const struct air_md **rest)
 {
    *rest = node;
    const int k = md_key(node, "air.function_constant");
    if (k < 0)
-      return 1;
+      return true;
    const struct air_md *pred = (unsigned)k + 1 < node->num_ops ? node->ops[k + 1] : NULL;
    const struct air_value *g = pred && pred->kind == AIR_MD_NODE && pred->num_ops && pred->ops[0] &&
                                      pred->ops[0]->kind == AIR_MD_VALUE
                                   ? pred->ops[0]->value
                                   : NULL;
    struct fcp_val val;
-   if (!g || g->kind != AIR_VALUE_GLOBAL || !fcp_global(c, g, &val, 0) || val.n != 1) {
-      air_error(c, "interface: an argument under a function constant whose predicate is not one this translator "
-                   "can evaluate (%s)", g && g->name ? g->name : "no global");
-      return -1;
+   /* A predicate this cannot evaluate keeps the argument, which is what every argument under one was before
+    * predicates were read: the uses of an absent one are under the same predicate, so binding it costs a slot,
+    * where refusing would cost the process its driver. */
+   bool known = g && g->kind == AIR_VALUE_GLOBAL && fcp_global(c, g, &val, 0) && val.n == 1;
+   if (!known) {
+      air_note(c, "an argument under the function-constant predicate %s, which this cannot evaluate: kept",
+               g && g->name ? g->name : "(no global)");
+      val.n = 1;
+      val.e[0] = 1;
    }
    struct air_md *copy = ralloc(c->mem_ctx, struct air_md);
    *copy = *node;
@@ -2318,7 +2384,7 @@ fc_condition(struct air_ctx *c, const struct air_md *node, const struct air_md *
       if (i != (unsigned)k && i != (unsigned)k + 1)
          copy->ops[j++] = node->ops[i];
    *rest = copy;
-   return val.e[0] & 1 ? 1 : 0;
+   return val.e[0] & 1;
 }
 
 static bool
@@ -2337,9 +2403,7 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
     * constant, so the uses fold away with their branch. Anything else absent -- a framebuffer read, a varying, a
     * built-in, a visible function table (which this translator does not bind) -- is no value at all, as an unused
     * argument is: reading it would ask for what the pipeline lacks. */
-   const int present = fc_condition(c, node, &node);
-   if (present < 0)
-      return false;
+   const bool present = fc_condition(c, node, &node);
    if (!present && md_key(node, "air.buffer") < 0 && md_key(node, "air.texture") < 0 &&
        md_key(node, "air.sampler") < 0 && md_key(node, "air.indirect_buffer") < 0) {
       /* a pointer (a function table) has no number to be undef: it is no value (AIR_VAL_NONE) */
@@ -2742,10 +2806,9 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
    unsigned location = ~0u, index = 0;
    /* [[function_constant(...)]] on the member: absent when its predicate does not hold -- no variable, and the
     * return stores nothing for it */
-   const int present = fc_condition(c, node, &node);
-   if (present <= 0) {
-      c->outputs[field].absent = present == 0;
-      return present == 0;
+   if (!fc_condition(c, node, &node)) {
+      c->outputs[field].absent = true;
+      return true;
    }
    const char *name = md_key_str(node, "air.arg_name");
 

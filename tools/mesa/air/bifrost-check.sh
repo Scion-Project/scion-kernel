@@ -197,15 +197,10 @@ for n in fc_iface_fs ptrsel_fs aggphi_fs sincos_fs; do
    grep -q "^OK $BC_DIR/$n.bc " "$WORK/sweep.log" ||
       { echo "bifrost-check: $n did not compile" >&2; exit 1; }
 done
-# An output whose function-constant predicate is false is not written; one whose predicate is true is.
-nir=$("$AIR2NIR" "$BC_DIR/fc_iface_fs.bc" fc_iface_fs 2>&1)
-printf '%s\n' "$nir" | grep -q "shader_out .* copy " || { echo "bifrost-check: fc_iface_fs lost its present output" >&2; exit 1; }
-! printf '%s\n' "$nir" | grep -q "shader_out .* tinted " || { echo "bifrost-check: fc_iface_fs wrote an absent output" >&2; exit 1; }
-! printf '%s\n' "$nir" | grep -q "shader_in .* tint " || { echo "bifrost-check: fc_iface_fs read an absent input" >&2; exit 1; }
 nir=$("$AIR2NIR" "$BC_DIR/sincos_fs.bc" sincos_fs 2>&1)
 printf '%s\n' "$nir" | grep -q "fsin" && printf '%s\n' "$nir" | grep -q "fcos" ||
    { echo "bifrost-check: sincos_fs lost its sine or its cosine" >&2; exit 1; }
-echo "bifrost-check: 4 native-gap shapes as expected"
+echo "bifrost-check: 4 native-gap shaders compile; sincos keeps both halves"
 
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
@@ -218,6 +213,12 @@ eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limi
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fc_test.c" \
    -o "$WORK/air_fc_test" $LFLAGS $LFLAGS -lz -lm -lpthread
 "$WORK/air_fc_test" "$BC_DIR/fc_specialize_fs.bc"
+
+echo "== AIR function-constant interface check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fcif_test.c" \
+   -o "$WORK/air_fcif_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_fcif_test" "$BC_DIR/fc_iface_fs.bc"
 
 echo "== AIR shader constant data check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
