@@ -50,9 +50,12 @@ if [[ $ON == 1 ]]; then
     put "$F/StarbiteMetal.bundle/_CodeSignature/CodeResources" "$B/_CodeSignature/CodeResources" 644
     chown -R 0:0 "$B" 2>/dev/null || true
     # mtl2-env: these lines, once each, whatever else is there
-    T=$(mktemp); grep -v '^SWEET_MTL2_DEXR=\|^SWEET_MTL2_FLUSH=\|^STARBITE_DRM_LEAKS=\|^STARBITE_PANVK_CPU_MINMAX=\|^STARBITE_PANVK_CPU_DIRECT=' \
+    T=$(mktemp); grep -v '^SWEET_MTL2_DEXR=\|^SWEET_MTL2_FLUSH=\|^STARBITE_DRM_LEAKS=\|^STARBITE_PANVK_CPU_MINMAX=\|^STARBITE_PANVK_CPU_DIRECT=\|^SWEET_MTL2_KERNEL_LIBS=' \
         "$L/mtl2-env" > "$T" || true
     printf 'SWEET_MTL2_DEXR=1\nSWEET_MTL2_FLUSH=%s\nSTARBITE_DRM_LEAKS=0\n' "${METAL_CA_FLUSH:-2}" >> "$T"
+    # Core Image's kernels on our device (KernelLibraries.h) in every Metal client on metal2vulkan: without it a process that
+    # uses Core Image traps in +[CIKernel kernelsWithString:] (SBRendererService once a boot: the wallpaper's colour job)
+    printf 'SWEET_MTL2_KERNEL_LIBS=%s\n' "${METAL_CA_KERNEL_LIBS:-*}" >> "$T"
     [[ ${METAL_CA_PANVK_DIRECT:-1} == 1 ]] && printf 'STARBITE_PANVK_CPU_MINMAX=1\nSTARBITE_PANVK_CPU_DIRECT=1\n' >> "$T"
     cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
     case " $CLIENTS " in *" backboardd "*) ;; *) CLIENTS="backboardd $CLIENTS";; esac
