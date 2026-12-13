@@ -15,11 +15,16 @@ static unsigned long checks, failed;
 #define SHIFT 14u                       /* the kernel's 16 KB pages */
 #define PN(a) ((uint64_t)(a) >> SHIFT)
 
-/* the S9's lower bank as the kernel gets it (pieces of 0x80000000-0xCBFFFFFF, /chosen hakios-extra-ram) */
+/* the S9's lower bank as the kernel gets it: the seven ranges of tools/ios27/adt-extra-ram.py (/chosen hakios-extra-ram) */
+#define RANGE(from, to) { PN(from), PN((to) - (from)) }
 static const struct hakios_lowmem_range s9[] = {
-	{ PN(0x80000000ull), PN(0x2F800000ull) },       /* to rkp_region */
-	{ PN(0xB0000000ull), PN(0x08000000ull) },       /* to tima_region */
-	{ PN(0xC0000000ull), PN(0x0C000000ull) },       /* to the boot panel buffer */
+	RANGE(0x80200000ull, 0x8F000000ull),
+	RANGE(0x92000000ull, 0xAF800000ull),    /* to rkp_region */
+	RANGE(0xB1800000ull, 0xB8000000ull),    /* to tima_region */
+	RANGE(0xB8200000ull, 0xBC800000ull),
+	RANGE(0xC0080000ull, 0xCC000000ull),    /* to the boot panel's buffer and the codec block's window */
+	RANGE(0xD0000000ull, 0xD8000000ull),    /* to the display's carve-out */
+	RANGE(0xE3700000ull, 0xF0000000ull),
 };
 #define S9_N (sizeof(s9) / sizeof(s9[0]))
 #define ARRAY_FIRST PN(0x880000000ull)                  /* the window: the VM's page array */
@@ -52,7 +57,7 @@ main(void)
 	uint64_t seen = 0, last = 0, runs = 0;
 
 	/* the scan: every page once, rising inside a range, a break exactly at each range's end */
-	CHECK(total == PN(0x2F800000ull) + PN(0x08000000ull) + PN(0x0C000000ull));
+	CHECK(total == PN(0x57C80000ull));                              /* 1404.5 MB; make-boot-image.sh prints 1404 */
 	for (uint64_t i = 0; i < total; i++) {
 		uint64_t p = hakios_lowmem_page(s9, S9_N, i);
 		bool in = false;
@@ -68,10 +73,10 @@ main(void)
 		seen++;
 	}
 	CHECK(seen == total && runs == S9_N);
-	CHECK(hakios_lowmem_page(s9, S9_N, 0) == PN(0x80000000ull));
-	CHECK(hakios_lowmem_page(s9, S9_N, PN(0x2F800000ull) - 1) == PN(0xAF7FC000ull));
-	CHECK(hakios_lowmem_page(s9, S9_N, PN(0x2F800000ull)) == PN(0xB0000000ull));
-	CHECK(hakios_lowmem_page(s9, S9_N, total - 1) == PN(0xCBFFC000ull));
+	CHECK(hakios_lowmem_page(s9, S9_N, 0) == PN(0x80200000ull));
+	CHECK(hakios_lowmem_page(s9, S9_N, PN(0x0EE00000ull) - 1) == PN(0x8EFFC000ull));
+	CHECK(hakios_lowmem_page(s9, S9_N, PN(0x0EE00000ull)) == PN(0x92000000ull));
+	CHECK(hakios_lowmem_page(s9, S9_N, total - 1) == PN(0xEFFFC000ull));
 	CHECK(hakios_lowmem_page(s9, S9_N, total) == 0);
 	CHECK(hakios_lowmem_page(s9, S9_N, UINT64_MAX) == 0);
 	CHECK(hakios_lowmem_page(s9, 0, 0) == 0 && hakios_lowmem_pages(s9, 0) == 0);
