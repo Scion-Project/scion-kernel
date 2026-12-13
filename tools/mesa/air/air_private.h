@@ -282,6 +282,7 @@ struct air_ctx {
       unsigned location;      /* gl_varying_slot or gl_frag_result */
       unsigned index;         /* dual-source index */
       nir_variable *var;
+      bool absent;            /* under a function constant that does not hold: nothing is stored */
    } *outputs;
 
    unsigned scratch_size;
@@ -334,6 +335,8 @@ int air_null_texture_slot(struct air_ctx *c);
 nir_def *air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type,
                       unsigned align);
 bool air_store_ptr(struct air_ctx *c, struct air_ptr ptr, nir_def *value, unsigned align);
+bool air_store_through(struct air_ctx *c, const struct air_value *ptr_op, nir_def *value,
+                       const struct air_type *stype);
 struct air_ptr air_ptr_add(struct air_ctx *c, struct air_ptr ptr, nir_def *bytes);
 
 /* air_fc.c: function constant resolution, lookup, and folding */

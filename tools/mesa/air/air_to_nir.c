@@ -2088,6 +2088,239 @@ argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type)
    return air_val_ptr(c, p);
 }
 
+/* -- arguments that exist only under a function constant ------------------
+ *
+ * `[[function_constant(has_layer)]]` on an argument writes `!"air.function_constant", !{ptr @pred, ...}` before its
+ * keys (RenderBox's uber_fragment: four such arguments and two such outputs). @pred is one of the
+ * `__metal_implicit_fc_pred_N` bytes the module's air.static_init constructor stores, from the function constants,
+ * through air.normalize_function_constant_predicate. The interface is read before that constructor runs, so the
+ * byte is evaluated here, from the constants the pipeline supplied: the constructor's one store to it, and the
+ * integer arithmetic under that store, down to loads of the function constants' own globals. What it cannot
+ * evaluate (a second store, a load of memory, an opcode not below) leaves the argument refused, as it was.
+ */
+struct fcp_val {
+   unsigned n;
+   uint64_t e[16];
+};
+
+static uint64_t
+fcp_mask(const struct air_type *t, uint64_t v)
+{
+   const struct air_type *s = t && t->kind == AIR_TYPE_VECTOR ? t->elem : t;
+   const unsigned bits = s && s->kind == AIR_TYPE_INT ? s->bits : 64;
+   return bits >= 64 ? v : v & ((1ull << bits) - 1);
+}
+
+static int64_t
+fcp_signed(const struct air_type *t, uint64_t v)
+{
+   const struct air_type *s = t && t->kind == AIR_TYPE_VECTOR ? t->elem : t;
+   const unsigned bits = s && s->kind == AIR_TYPE_INT ? s->bits : 64;
+   return bits >= 64 ? (int64_t)v : (int64_t)(v << (64 - bits)) >> (64 - bits);
+}
+
+/* the function constant whose initializer global this is (air.function_constants' first operand), or NULL */
+static const struct air_fc_resolved *
+fcp_constant_of(struct air_ctx *c, const struct air_value *g)
+{
+   const struct air_named_md *n = named_md(c->m, "air.function_constants");
+   for (unsigned i = 0; n && i < n->num_ops; i++) {
+      const struct air_md *d = n->ops[i];
+      if (!d || d->kind != AIR_MD_NODE || !d->num_ops || !d->ops[0] || d->ops[0]->kind != AIR_MD_VALUE ||
+          d->ops[0]->value != g)
+         continue;
+      for (unsigned k = 1; k < d->num_ops; k++) {
+         uint64_t index;
+         if (md_int(d, k, &index)) {
+            for (unsigned r = 0; r < c->num_fc_resolved; r++)
+               if (c->fc_resolved[r].index == index)
+                  return &c->fc_resolved[r];
+            return NULL;
+         }
+      }
+   }
+   return NULL;
+}
+
+static bool fcp_eval(struct air_ctx *c, const struct air_value *v, struct fcp_val *out, unsigned depth);
+
+/* a program-scope variable's value: the one store to it, in an air.static_init function */
+static bool
+fcp_global(struct air_ctx *c, const struct air_value *g, struct fcp_val *out, unsigned depth)
+{
+   const struct air_inst *store = NULL;
+   for (unsigned fi = 0; fi < c->m->num_functions; fi++) {
+      const struct air_function *f = c->m->functions[fi];
+      const bool init = f->section && !strcmp(f->section, "air.static_init");
+      for (unsigned bi = 0; bi < f->num_blocks; bi++) {
+         for (unsigned ii = 0; ii < f->blocks[bi].num_insts; ii++) {
+            const struct air_inst *in = f->blocks[bi].insts[ii];
+            if (in->op != AIR_OP_STORE || in->num_operands < 2 || in->operands[1] != g)
+               continue;
+            if (!init || store)
+               return false;
+            store = in;
+         }
+      }
+   }
+   return store && fcp_eval(c, store->operands[0], out, depth + 1);
+}
+
+static bool
+fcp_eval(struct air_ctx *c, const struct air_value *v, struct fcp_val *out, unsigned depth)
+{
+   memset(out, 0, sizeof(*out));
+   if (!v || depth > 64)
+      return false;
+   if (v->kind == AIR_VALUE_CONSTANT) {
+      const struct air_constant *k = (const struct air_constant *)v;
+      if (k->ckind != AIR_CONST_INT && k->ckind != AIR_CONST_NULL)
+         return false;
+      out->n = 1;
+      out->e[0] = k->ckind == AIR_CONST_INT ? fcp_mask(v->type, k->u) : 0;
+      return true;
+   }
+   if (v->kind != AIR_VALUE_INSTRUCTION)
+      return false;
+   const struct air_inst *in = (const struct air_inst *)v;
+   struct fcp_val a, b, s;
+   switch (in->op) {
+   case AIR_OP_LOAD: {
+      const struct air_value *g = in->num_operands ? in->operands[0] : NULL;
+      if (!g || g->kind != AIR_VALUE_GLOBAL)
+         return false;
+      const struct air_fc_resolved *r = fcp_constant_of(c, g);
+      if (!r)
+         return fcp_global(c, g, out, depth);
+      const struct air_type *t = v->type;
+      const unsigned n = t->kind == AIR_TYPE_VECTOR ? (unsigned)t->count : 1;
+      const struct air_type *et = t->kind == AIR_TYPE_VECTOR ? t->elem : t;
+      if (et->kind != AIR_TYPE_INT || et->bits % 8 || n > 16 || n * (et->bits / 8) > sizeof(r->bytes))
+         return false;
+      out->n = n;
+      for (unsigned i = 0; i < n; i++)
+         for (unsigned byte = 0; byte < et->bits / 8; byte++)
+            out->e[i] |= (uint64_t)r->bytes[i * (et->bits / 8) + byte] << (8 * byte);
+      return true;
+   }
+   case AIR_OP_EXTRACTELT:
+      if (!fcp_eval(c, in->operands[0], &a, depth + 1) || !fcp_eval(c, in->operands[1], &b, depth + 1) ||
+          b.e[0] >= a.n)
+         return false;
+      out->n = 1;
+      out->e[0] = a.e[b.e[0]];
+      return true;
+   case AIR_OP_FREEZE:
+      return fcp_eval(c, in->operands[0], out, depth + 1);
+   case AIR_OP_CAST: {
+      if (!fcp_eval(c, in->operands[0], &a, depth + 1) || a.n != 1 || v->type->kind != AIR_TYPE_INT)
+         return false;
+      out->n = 1;
+      switch (in->sub) {
+      case AIR_CAST_TRUNC:
+      case AIR_CAST_ZEXT: out->e[0] = fcp_mask(v->type, a.e[0]); return true;
+      case AIR_CAST_SEXT: out->e[0] = fcp_mask(v->type, (uint64_t)fcp_signed(in->operands[0]->type, a.e[0])); return true;
+      default: return false;
+      }
+   }
+   case AIR_OP_BINOP: {
+      if (!fcp_eval(c, in->operands[0], &a, depth + 1) || !fcp_eval(c, in->operands[1], &b, depth + 1) ||
+          a.n != 1 || b.n != 1)
+         return false;
+      const uint64_t x = a.e[0], y = b.e[0];
+      uint64_t r;
+      switch (in->sub) {
+      case AIR_BINOP_ADD: r = x + y; break;
+      case AIR_BINOP_SUB: r = x - y; break;
+      case AIR_BINOP_MUL: r = x * y; break;
+      case AIR_BINOP_SHL: if (y >= 64) return false; r = x << y; break;
+      case AIR_BINOP_LSHR: if (y >= 64) return false; r = x >> y; break;
+      case AIR_BINOP_ASHR: if (y >= 64) return false; r = (uint64_t)(fcp_signed(v->type, x) >> y); break;
+      case AIR_BINOP_AND: r = x & y; break;
+      case AIR_BINOP_OR: r = x | y; break;
+      case AIR_BINOP_XOR: r = x ^ y; break;
+      default: return false;
+      }
+      out->n = 1;
+      out->e[0] = fcp_mask(v->type, r);
+      return true;
+   }
+   case AIR_OP_CMP: {
+      if (!fcp_eval(c, in->operands[0], &a, depth + 1) || !fcp_eval(c, in->operands[1], &b, depth + 1) ||
+          a.n != 1 || b.n != 1)
+         return false;
+      const struct air_type *ot = in->operands[0]->type;
+      const uint64_t x = a.e[0], y = b.e[0];
+      const int64_t sx = fcp_signed(ot, x), sy = fcp_signed(ot, y);
+      bool r;
+      switch (in->sub) {
+      case AIR_ICMP_EQ: r = x == y; break;
+      case AIR_ICMP_NE: r = x != y; break;
+      case AIR_ICMP_UGT: r = x > y; break;
+      case AIR_ICMP_UGE: r = x >= y; break;
+      case AIR_ICMP_ULT: r = x < y; break;
+      case AIR_ICMP_ULE: r = x <= y; break;
+      case AIR_ICMP_SGT: r = sx > sy; break;
+      case AIR_ICMP_SGE: r = sx >= sy; break;
+      case AIR_ICMP_SLT: r = sx < sy; break;
+      case AIR_ICMP_SLE: r = sx <= sy; break;
+      default: return false;
+      }
+      out->n = 1;
+      out->e[0] = r;
+      return true;
+   }
+   case AIR_OP_SELECT:
+      if (!fcp_eval(c, in->operands[0], &s, depth + 1) || s.n != 1)
+         return false;
+      return fcp_eval(c, in->operands[s.e[0] & 1 ? 1 : 2], out, depth + 1);
+   case AIR_OP_CALL: {
+      const struct air_value *callee = in->num_operands ? in->operands[0] : NULL;
+      if (!callee || callee->kind != AIR_VALUE_FUNCTION || !callee->name ||
+          strncmp(callee->name, "air.normalize_function_constant_predicate", 41) || in->num_operands != 2 ||
+          !fcp_eval(c, in->operands[1], &a, depth + 1) || a.n != 1)
+         return false;
+      out->n = 1;
+      out->e[0] = a.e[0] != 0;
+      return true;
+   }
+   default:
+      return false;
+   }
+}
+
+/* An argument's or output's node with `air.function_constant <pred>` in it: 1 when the predicate holds, 0 when it
+ * does not (the argument is absent), -1 when it cannot be told (the error set); *rest is the node without those two
+ * operands. A node without the key: 1, *rest the node itself. */
+static int
+fc_condition(struct air_ctx *c, const struct air_md *node, const struct air_md **rest)
+{
+   *rest = node;
+   const int k = md_key(node, "air.function_constant");
+   if (k < 0)
+      return 1;
+   const struct air_md *pred = (unsigned)k + 1 < node->num_ops ? node->ops[k + 1] : NULL;
+   const struct air_value *g = pred && pred->kind == AIR_MD_NODE && pred->num_ops && pred->ops[0] &&
+                                     pred->ops[0]->kind == AIR_MD_VALUE
+                                  ? pred->ops[0]->value
+                                  : NULL;
+   struct fcp_val val;
+   if (!g || g->kind != AIR_VALUE_GLOBAL || !fcp_global(c, g, &val, 0) || val.n != 1) {
+      air_error(c, "interface: an argument under a function constant whose predicate is not one this translator "
+                   "can evaluate (%s)", g && g->name ? g->name : "no global");
+      return -1;
+   }
+   struct air_md *copy = ralloc(c->mem_ctx, struct air_md);
+   *copy = *node;
+   copy->num_ops = node->num_ops - 2;
+   copy->ops = ralloc_array(c->mem_ctx, struct air_md *, MAX2(copy->num_ops, 1));
+   for (unsigned i = 0, j = 0; i < node->num_ops; i++)
+      if (i != (unsigned)k && i != (unsigned)k + 1)
+         copy->ops[j++] = node->ops[i];
+   *rest = copy;
+   return val.e[0] & 1 ? 1 : 0;
+}
+
 static bool
 translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_varying)
 {
@@ -2098,6 +2331,20 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
       return air_error(c, "interface: input for parameter %u of %u", (unsigned)param,
                        c->fn->num_args);
    const struct air_type *t = c->fn->args[param].type;
+
+   /* [[function_constant(...)]] on the argument. Absent, a resource (buffer, texture, sampler, function table) is
+    * still bound as it is written: every use of it is under the same predicate, which plan_global_folding makes a
+    * constant, so the uses fold away with their branch. Anything else absent -- a framebuffer read, a varying, a
+    * built-in, a visible function table (which this translator does not bind) -- is no value at all, as an unused
+    * argument is: reading it would ask for what the pipeline lacks. */
+   const int present = fc_condition(c, node, &node);
+   if (present < 0)
+      return false;
+   if (!present && md_key(node, "air.buffer") < 0 && md_key(node, "air.texture") < 0 &&
+       md_key(node, "air.sampler") < 0 && md_key(node, "air.indirect_buffer") < 0) {
+      c->params[param] = air_val_ssa(c, nir_undef(&c->b, air_nir_components(t), air_nir_bit_size(c, t)));
+      return true;
+   }
 
    /* resources */
    if (md_key(node, "air.buffer") >= 0) {
@@ -2490,6 +2737,13 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
                  const struct air_type *t, unsigned *next_varying)
 {
    unsigned location = ~0u, index = 0;
+   /* [[function_constant(...)]] on the member: absent when its predicate does not hold -- no variable, and the
+    * return stores nothing for it */
+   const int present = fc_condition(c, node, &node);
+   if (present <= 0) {
+      c->outputs[field].absent = present == 0;
+      return present == 0;
+   }
    const char *name = md_key_str(node, "air.arg_name");
 
    int rt = md_key(node, "air.render_target");
@@ -3114,6 +3368,88 @@ narrow_int_gate(struct air_ctx *c, const struct air_inst *in)
    return true;
 }
 
+/* A store of SV, a value of type STYPE, through P, the pointer PTR_OP names:
+ * the body of AIR_OP_STORE, shared with the intrinsics that write through an
+ * out-pointer (air.*sincos). SRC is the stored operand when there is one. */
+static bool
+store_value(struct air_ctx *c, const struct air_value *ptr_op, struct air_val *p,
+            struct air_val *sv, const struct air_value *src, const struct air_type *stype,
+            unsigned align)
+{
+   unsigned sslot;
+   uint64_t soff;
+   if (slot_base(c, p, &sslot) &&
+       stype == c->slots[sslot].type) {
+      if (c->slots[sslot].init)
+         return air_error(c, "instruction: a store into a read-only global, which is "
+                             "where its own initialiser lives");
+      c->slots[sslot].val = sv;
+      return true;
+   }
+   /* A store into one MEMBER of a slot. The type stored and the byte offset
+    * name the member between them, and neither does on its own
+    * (slot_cell). This is what the four `disparity_refinement_*` stop at:
+    * CoreImage's stitched functions rebuild a `coreimage::Sampler` in a
+    * local out of the four arguments it was flattened into.
+    */
+   if (slot_at_const(c, p, &sslot, &soff)) {
+      if (c->slots[sslot].init)
+         return air_error(c, "instruction: a store into a read-only global, which is "
+                             "where its own initialiser lives");
+      struct air_val **cell = slot_cell(c, sslot, soff,
+                                        stype);
+      if (cell) {
+         *cell = sv;
+         return true;
+      }
+      return air_error(c, "instruction: a store into a local that holds a pointer at "
+                          "byte %u, which names no member of it: a tree of values has "
+                          "no bytes for an offset that straddles two of them",
+                       (unsigned)soff);
+   }
+   if (p->kind == AIR_VAL_PTR && p->ptr.class == AIR_PTR_SLOT)
+      return air_error(c, "instruction: a store at an offset computed at run time "
+                          "into a local that holds a pointer, so which member it "
+                          "names is not decidable here");
+   if (val_is_pointerish(sv))
+      return air_error(c, "instruction: a store of a pointer into memory, which this "
+                          "frontend has no address to write");
+   if (p->kind == AIR_VAL_PTR_SELECT)
+      return air_error(c, "instruction: a store through a chosen pointer, which would "
+                          "have to write both of them");
+   nir_def *v = sv->kind == AIR_VAL_SSA ? sv->def : air_get_ssa(c, src);
+   if (!v)
+      return false;
+   if (p->kind != AIR_VAL_PTR)
+      return air_error(c, "instruction: a store to something that is not a pointer");
+   /* The one store into a foldable program-scope variable. Its value is
+    * recorded when it is a constant, and the memory is written either way:
+    * plan_global_folding has proved that nothing else reaches these bytes,
+    * so the store is dead when the fold answers -- and leaving it in costs
+    * one DCE'd instruction, where leaving it OUT would be a promise about
+    * every access shape that scan might have missed.
+    */
+   struct air_global_plan *gpl = foldable_global_plan(c, ptr_op);
+   if (gpl) {
+      nir_const_value cv[NIR_MAX_VEC_COMPONENTS];
+      if (v->num_components == 1 &&
+          def_const(v, cv, 16, c->nir->info.float_controls_execution_mode)) {
+         gpl->known = true;
+         gpl->bits = nir_const_value_as_uint(cv[0], v->bit_size);
+         gpl->bit_size = v->bit_size;
+      }
+   }
+   return air_store_ptr(c, p->ptr, v, align);
+}
+
+bool
+air_store_through(struct air_ctx *c, const struct air_value *ptr_op, nir_def *value,
+                  const struct air_type *stype)
+{
+   struct air_val *p = air_get(c, ptr_op);
+   return p && store_value(c, ptr_op, p, air_val_ssa(c, value), NULL, stype, 0);
+}
+
 static bool
 translate_instruction(struct air_ctx *c, const struct air_inst *in)
 {
@@ -3189,6 +3525,21 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
             return false;
          if (pc->num_components != 1)
             return air_error(c, "instruction: a vector select between pointers");
+         /* Two places in ONE piece of memory (RenderBox's path_*_vertex: a binary search over a buffer of cubic
+          * segments, `select %lower, %mid` on the same buffer): one pointer whose offset is chosen, not a choice of
+          * pointers -- so a phi that steps it round the loop carries it as an offset (resolve_pointer_phi), and a
+          * store through it writes one place. */
+         if (pa->kind == AIR_VAL_PTR && pb->kind == AIR_VAL_PTR && pa->ptr.class == pb->ptr.class &&
+             pa->ptr.binding == pb->ptr.binding && !pa->ptr.is_image && !pb->ptr.is_image &&
+             (pa->ptr.class == AIR_PTR_UBO || pa->ptr.class == AIR_PTR_SSBO || pa->ptr.class == AIR_PTR_SHARED ||
+              pa->ptr.class == AIR_PTR_SCRATCH || pa->ptr.class == AIR_PTR_CONSTANT_DATA)) {
+            struct air_ptr p = pa->ptr;
+            nir_def *oa = pa->ptr.offset ? nir_u2u32(&c->b, pa->ptr.offset) : nir_imm_int(&c->b, 0);
+            nir_def *ob = pb->ptr.offset ? nir_u2u32(&c->b, pb->ptr.offset) : nir_imm_int(&c->b, 0);
+            p.offset = nir_bcsel(&c->b, nir_ine_imm(&c->b, pc, 0), oa, ob);
+            air_set(c, &in->base, air_val_ptr(c, p));
+            return true;
+         }
          air_set(c, &in->base, air_val_ptr_select(c, pc, pa, pb));
          return true;
       }
@@ -3199,6 +3550,9 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
          return false;
       if (cond->num_components > 1 && cond->num_components != x->num_components)
          return air_error(c, "instruction: a select whose condition does not match its values");
+      /* malformed bitcode (air_fuzz_test makes it): nir_bcsel asserts on two values of different shapes */
+      if (x->num_components != y->num_components || x->bit_size != y->bit_size)
+         return air_error(c, "instruction: a select between values of two different types");
       air_set(c, &in->base, air_val_ssa(c, nir_bcsel(&c->b, cond, x, y)));
       return true;
    }
@@ -3497,70 +3851,7 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       struct air_val *sv = air_get(c, in->operands[0]);
       if (!sv)
          return false;
-      unsigned sslot;
-      uint64_t soff;
-      if (slot_base(c, p, &sslot) &&
-          in->operands[0]->type == c->slots[sslot].type) {
-         if (c->slots[sslot].init)
-            return air_error(c, "instruction: a store into a read-only global, which is "
-                                "where its own initialiser lives");
-         c->slots[sslot].val = sv;
-         return true;
-      }
-      /* A store into one MEMBER of a slot. The type stored and the byte offset
-       * name the member between them, and neither does on its own
-       * (slot_cell). This is what the four `disparity_refinement_*` stop at:
-       * CoreImage's stitched functions rebuild a `coreimage::Sampler` in a
-       * local out of the four arguments it was flattened into.
-       */
-      if (slot_at_const(c, p, &sslot, &soff)) {
-         if (c->slots[sslot].init)
-            return air_error(c, "instruction: a store into a read-only global, which is "
-                                "where its own initialiser lives");
-         struct air_val **cell = slot_cell(c, sslot, soff,
-                                           in->operands[0]->type);
-         if (cell) {
-            *cell = sv;
-            return true;
-         }
-         return air_error(c, "instruction: a store into a local that holds a pointer at "
-                             "byte %u, which names no member of it: a tree of values has "
-                             "no bytes for an offset that straddles two of them",
-                          (unsigned)soff);
-      }
-      if (p->kind == AIR_VAL_PTR && p->ptr.class == AIR_PTR_SLOT)
-         return air_error(c, "instruction: a store at an offset computed at run time "
-                             "into a local that holds a pointer, so which member it "
-                             "names is not decidable here");
-      if (val_is_pointerish(sv))
-         return air_error(c, "instruction: a store of a pointer into memory, which this "
-                             "frontend has no address to write");
-      if (p->kind == AIR_VAL_PTR_SELECT)
-         return air_error(c, "instruction: a store through a chosen pointer, which would "
-                             "have to write both of them");
-      nir_def *v = air_get_ssa(c, in->operands[0]);
-      if (!v)
-         return false;
-      if (p->kind != AIR_VAL_PTR)
-         return air_error(c, "instruction: a store to something that is not a pointer");
-      /* The one store into a foldable program-scope variable. Its value is
-       * recorded when it is a constant, and the memory is written either way:
-       * plan_global_folding has proved that nothing else reaches these bytes,
-       * so the store is dead when the fold answers -- and leaving it in costs
-       * one DCE'd instruction, where leaving it OUT would be a promise about
-       * every access shape that scan might have missed.
-       */
-      struct air_global_plan *gpl = foldable_global_plan(c, in->operands[1]);
-      if (gpl) {
-         nir_const_value cv[NIR_MAX_VEC_COMPONENTS];
-         if (v->num_components == 1 &&
-             def_const(v, cv, 16, c->nir->info.float_controls_execution_mode)) {
-            gpl->known = true;
-            gpl->bits = nir_const_value_as_uint(cv[0], v->bit_size);
-            gpl->bit_size = v->bit_size;
-         }
-      }
-      return air_store_ptr(c, p->ptr, v, in->align);
+      return store_value(c, in->operands[1], p, sv, in->operands[0], in->operands[0]->type, in->align);
    }
    case AIR_OP_CALL: {
       const struct air_value *callee = in->operands[0];
@@ -3685,6 +3976,8 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
       if (v->kind != AIR_VAL_AGG || v->num_elems != rt->num_members)
          return air_error(c, "instruction: a returned struct that was never built");
       for (unsigned i = 0; i < v->num_elems; i++) {
+         if (c->outputs[i].absent)
+            continue;
          if (!c->outputs[i].var)
             return air_error(c, "interface: field %u of the result has no output", i);
          if (!v->elems[i] || v->elems[i]->kind != AIR_VAL_SSA)
@@ -5394,6 +5687,72 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
    return true;
 }
 
+/* A phi of a STRUCT or an ARRAY (RenderBox's filter_blur_fragment and resolve_sample_fragment: a struct of colour
+ * accumulators carried round a loop). An aggregate is a tree of values in this translator, never one NIR value, so
+ * the phi is a tree of registers: one per member that is a number (a scalar or a vector), each loaded where the phi
+ * stands and stored at the end of every predecessor, as a phi of a number is. A member that is a pointer has no
+ * bits to put in a register and is refused, as a phi of pointers between places would be. */
+#define AGG_PHI_MAX_LEAVES 256
+
+static struct air_val *
+agg_phi_regs(struct air_ctx *c, nir_builder *entry, const struct air_type *t, unsigned *leaves)
+{
+   if (t->kind == AIR_TYPE_STRUCT || t->kind == AIR_TYPE_ARRAY) {
+      const unsigned n = t->kind == AIR_TYPE_STRUCT ? t->num_members : (unsigned)t->count;
+      if (t->kind == AIR_TYPE_ARRAY && t->count > AGG_PHI_MAX_LEAVES)
+         return air_error(c, "instruction: a phi of an array of %llu elements", (unsigned long long)t->count), NULL;
+      struct air_val *v = air_val_agg(c, n);
+      for (unsigned i = 0; i < n; i++) {
+         v->elems[i] = agg_phi_regs(c, entry, t->kind == AIR_TYPE_STRUCT ? t->members[i] : t->elem, leaves);
+         if (!v->elems[i])
+            return NULL;
+      }
+      return v;
+   }
+   const struct air_type *s = t->kind == AIR_TYPE_VECTOR ? t->elem : t;
+   if (!s || (s->kind != AIR_TYPE_INT && s->kind != AIR_TYPE_FLOAT && s->kind != AIR_TYPE_HALF &&
+              s->kind != AIR_TYPE_DOUBLE))
+      return air_error(c, "instruction: a phi of a struct with a member that is not a number (type kind %u), "
+                          "which no register can carry", (unsigned)s->kind),
+             NULL;
+   if (++*leaves > AGG_PHI_MAX_LEAVES)
+      return air_error(c, "instruction: a phi of a struct of more than %u numbers", AGG_PHI_MAX_LEAVES), NULL;
+   return air_val_ssa(c, nir_decl_reg(entry, air_nir_components(t), air_narrow_bits(c, t), 0));
+}
+
+static struct air_val *
+agg_phi_load(struct air_ctx *c, const struct air_val *regs)
+{
+   if (regs->kind != AIR_VAL_AGG)
+      return air_val_ssa(c, nir_load_reg(&c->b, regs->def));
+   struct air_val *v = air_val_agg(c, regs->num_elems);
+   for (unsigned i = 0; i < regs->num_elems; i++)
+      v->elems[i] = agg_phi_load(c, regs->elems[i]);
+   return v;
+}
+
+/* one edge's operand into the registers; a member the operand leaves undef is not stored */
+static bool
+agg_phi_store(struct air_ctx *c, const struct air_val *regs, const struct air_val *v)
+{
+   if (!v || v->kind == AIR_VAL_NONE)
+      return true;
+   if (regs->kind == AIR_VAL_AGG) {
+      if (v->kind != AIR_VAL_AGG || v->num_elems != regs->num_elems)
+         return air_error(c, "instruction: a phi of a struct whose operand is not a struct of its shape");
+      for (unsigned i = 0; i < regs->num_elems; i++)
+         if (!agg_phi_store(c, regs->elems[i], v->elems[i]))
+            return false;
+      return true;
+   }
+   const nir_intrinsic_instr *decl = nir_reg_get_decl(regs->def);
+   const unsigned comps = nir_intrinsic_num_components(decl), bits = nir_intrinsic_bit_size(decl);
+   if (v->kind != AIR_VAL_SSA || v->def->num_components != comps || v->def->bit_size != bits)
+      return air_error(c, "instruction: a phi of a struct whose member arrives as something other than its number");
+   nir_store_reg(&c->b, v->def, regs->def);
+   return true;
+}
+
 static bool
 translate_body(struct air_ctx *c)
 {
@@ -5423,10 +5782,14 @@ translate_body(struct air_ctx *c)
           * not what is wrong with it.
           */
          if (in->base.type->kind == AIR_TYPE_STRUCT ||
-             in->base.type->kind == AIR_TYPE_ARRAY)
-            return air_error(c, "instruction: a phi of %s, which NIR has no register for",
-                             in->base.type->kind == AIR_TYPE_STRUCT ? "a struct"
-                                                                    : "an array");
+             in->base.type->kind == AIR_TYPE_ARRAY) {
+            unsigned leaves = 0;
+            struct air_val *regs = agg_phi_regs(c, &entry, in->base.type, &leaves);
+            if (!regs)
+               return false;
+            _mesa_hash_table_insert(c->phi_regs, in, regs);
+            continue;
+         }
          /* A phi of a width NIR has no register for is exact: the register
           * is the next width up and a phi only COPIES, so a canonical value
           * in is a canonical value out (narrow_int_bits). What may be done
@@ -5508,6 +5871,10 @@ translate_body(struct air_ctx *c)
             continue;
          }
          struct hash_entry *e = _mesa_hash_table_search(c->phi_regs, in);
+         if (in->base.type->kind == AIR_TYPE_STRUCT || in->base.type->kind == AIR_TYPE_ARRAY) {
+            air_set(c, &in->base, agg_phi_load(c, e->data));
+            continue;
+         }
          air_set(c, &in->base,
                  air_val_ssa(c, nir_load_reg(&c->b, e->data)));
       }
@@ -5710,6 +6077,15 @@ translate_body(struct air_ctx *c)
             if (!ce)
                continue; /* an edge from a block the entry cannot reach */
             c->b.cursor = *(nir_cursor *)ce->data;
+            if (in->base.type->kind == AIR_TYPE_STRUCT || in->base.type->kind == AIR_TYPE_ARRAY) {
+               if (!undef_operand(in->operands[k])) {
+                  struct air_val *ov = air_get(c, in->operands[k]);
+                  if (!ov || !agg_phi_store(c, re->data, ov))
+                     return false;
+               }
+               *(nir_cursor *)ce->data = c->b.cursor;
+               continue;
+            }
             nir_def *val;
             if (in->base.type->kind == AIR_TYPE_POINTER && undef_operand(in->operands[k]))
                continue;   /* the register holds whatever it held: undef over this edge */
@@ -6633,7 +7009,10 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
    c.outputs = rzalloc_array(ctx, __typeof__(*c.outputs), MAX2(num_fields, 1));
 
    unsigned next_out_varying = 0, next_in_varying = 0;
-   if (out_node && out_node->num_ops != num_fields && num_fields) {
+   /* the function constants' values, before the interface: an argument under one is there only when its
+    * predicate, which they decide, holds (fc_condition) */
+   air_fc_resolve(&c);
+   if (!c.error[0] && out_node && out_node->num_ops != num_fields && num_fields) {
       air_error(&c, "interface: %u outputs for %u result fields", out_node->num_ops,
                 num_fields);
    } else {
@@ -6678,8 +7057,6 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
          air_error(&c, "interface: parameter %u has no metadata", i);
    }
 
-   if (!c.error[0])
-      air_fc_resolve(&c);
    if (!c.error[0])
       plan_globals(&c);
    if (!c.error[0] && c.tg_param_plus1) {

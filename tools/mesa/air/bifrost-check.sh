@@ -191,6 +191,22 @@ asserted=$(printf '%s\n' "$summary" | sed -n 's/.*asserted=\([0-9]*\).*/\1/p')
 [ "${ok:-0}" -ge 83 ] || { echo "bifrost-check: expected >= 83 compiled shaders, got ${ok:-0}" >&2; exit 1; }
 [ "${asserted:-1}" -eq 0 ] || { echo "bifrost-check: expected 0 asserted shaders, got ${asserted:-?}" >&2; exit 1; }
 
+echo "== AIR shapes the device's shaders need (mali-metal native gaps) =="
+# Each of these was a refusal that sent a process to metal2vulkan; each must compile.
+for n in fc_iface_fs ptrsel_fs aggphi_fs sincos_fs; do
+   grep -q "^OK $BC_DIR/$n.bc " "$WORK/sweep.log" ||
+      { echo "bifrost-check: $n did not compile" >&2; exit 1; }
+done
+# An output whose function-constant predicate is false is not written; one whose predicate is true is.
+nir=$("$AIR2NIR" "$BC_DIR/fc_iface_fs.bc" fc_iface_fs 2>&1)
+printf '%s\n' "$nir" | grep -q "shader_out .* copy " || { echo "bifrost-check: fc_iface_fs lost its present output" >&2; exit 1; }
+! printf '%s\n' "$nir" | grep -q "shader_out .* tinted " || { echo "bifrost-check: fc_iface_fs wrote an absent output" >&2; exit 1; }
+! printf '%s\n' "$nir" | grep -q "shader_in .* tint " || { echo "bifrost-check: fc_iface_fs read an absent input" >&2; exit 1; }
+nir=$("$AIR2NIR" "$BC_DIR/sincos_fs.bc" sincos_fs 2>&1)
+printf '%s\n' "$nir" | grep -q "fsin" && printf '%s\n' "$nir" | grep -q "fcos" ||
+   { echo "bifrost-check: sincos_fs lost its sine or its cosine" >&2; exit 1; }
+echo "bifrost-check: 4 native-gap shapes as expected"
+
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \
