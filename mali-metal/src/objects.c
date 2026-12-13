@@ -1940,7 +1940,9 @@ mmd_device_answer(const NmbDevice *d, const char *selector, uint64_t arg, uint64
       }
       v = MO_LINEAR_ALIGN;
    } else if (!strcmp(selector, "supportsTextureSampleCount:")) {
-      v = arg == 1;
+      /* MM_MSAA=1 draws 4 samples a pixel (encoder.c); without this answer no client asks for them, and the frontend's
+       * SWEET_MTL2_MSAA2 (2 made with 4, MercuryPosterExtension's poster) cannot see 4 here */
+      v = arg == 1 || (arg == 4 && mm_switch_msaa());
    } else if (!strcmp(selector, "supportsVertexAmplificationCount:")) {
       v = arg == 1;
    } else if (!strcmp(selector, "supportsRasterizationRateMapWithLayerCount:")) {
