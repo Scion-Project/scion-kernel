@@ -5,6 +5,7 @@
 # name would meet them at link time (MiniIOSurfaceDrawn defined twice).
 
 driver AKITA_MALI
+	default n
 	file    bsd/dev/hakios.lynx_mali.c
 	file    iokit/Kernel/hakios.lynx_gpu.cpp iokitcpp
 	help    gs201's Mali-G710 woken step by step (mali=N): its identity, a reset, the L2's power, the CSF firmware

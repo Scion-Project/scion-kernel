@@ -2,6 +2,7 @@
 # two Cirrus Logic CS35L41s on SPI, fed by the AoC's TDM_0 port (drivers/aoc).
 
 driver LYNX_AMP
+	default n
 	file    bsd/dev/hakios.lynx_amp.c
 	help    the Pixel 7a's speaker amplifiers: two CS35L41s on PERIC0 USI7 SPI (spi@10960000), the left on the
 	help    controller's own chip select, the right on a GPIO one (gpp22-1); both reset, their OTP boot, device and

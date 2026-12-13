@@ -1,7 +1,8 @@
-# devices/lynx/drivers/bluetooth/conf: the Pixel 7a's own Bluetooth driver (docs/porting/drivers.md).
+# devices/lynx/drivers/bluetooth/conf: the Pixel 7a's own Bluetooth driver (docs/porting/drivers.md). It needs HakiOS's
+# BT_HOST, which Scion has not (yet): devices/lynx/configs/lynx.config leaves it out until it does.
 
 driver LYNX_BT
+	default n
 	file    bsd/dev/hakios.lynx_bt.c
-	requires BT_HOST
 	help    the Pixel 7a Bluetooth: WCN6740 on the APM USI1 UART, started by lynxld (lynx_bt=1): the transport of
 	help    whole H4 packets under BT_HOST, which is iOS's bluetoothd's side; vendor commands are kept from the chip

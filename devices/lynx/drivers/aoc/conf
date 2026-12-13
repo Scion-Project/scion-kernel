@@ -6,6 +6,7 @@
 # audio_playbackN rings for the speakers (drivers/audio/hakios.lynx_amp.c is the amplifiers' control side).
 
 driver LYNX_AOC
+	default n
 	file    bsd/dev/hakios.lynx_aoc.c
 	requires GUARD
 	help    the Pixel 7a's AoC (audio, sensors): started cold through the GSA's mailbox (gsa-ns 0x17c90000: load, cmd 90)
