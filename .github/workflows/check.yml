@@ -216,6 +216,8 @@ jobs:
         run: sh tools/bt-vsc-test.sh
       - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)
         run: sh tools/bt-census-test.sh
+      - name: bluetoothd's log summary (bt-log-summary) drops key lines and keeps no neighbour's address, name or class
+        run: python3 tools/ios27/audio-bt/bt-log-summary-test.py
       - name: The Galaxy S9's sensor hub's SPI frames, packets, CRC-8, RPCs, firmware records and SSP hold together (sanitizers)
         run: sh tools/bcm-shub-test.sh
       - name: The one question the kernel asks the Galaxy S9's GNSS engine (hakios.gnss_meif.h) is framed as the chip wants it, hostile answers are read safely, and 15 deliberate faults are each caught (sanitizers)
