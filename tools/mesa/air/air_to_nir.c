@@ -4005,6 +4005,9 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
 {
    if (in->num_operands == 0)
       return true;
+   /* the module's types are one table, so a value of the declared return type has that very type */
+   if (c->fn && c->fn->fn_type && in->operands[0] && in->operands[0]->type != c->fn->fn_type->elem)
+      return air_error(c, "instruction: a return of a value that is not of the function's return type");
    struct air_val *v = air_get(c, in->operands[0]);
    if (!v)
       return false;
@@ -4908,6 +4911,79 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
    return ok ? fn : NULL;
 }
 
+static const struct air_function *visible_function_of(const struct air_module *m, const struct air_md **entry);
+
+/* The linked function a call of the declaration NAME reaches: *out is NULL (and the call is refused later, as a
+ * call of a declaration) when NAME is not `X.MTL_VISIBLE_FN_REF` or no linked function is named X. */
+static bool
+linked_function(struct air_ctx *c, const char *name, const struct air_linked_module **out)
+{
+   static const char suffix[] = ".MTL_VISIBLE_FN_REF";
+   *out = NULL;
+   const size_t len = name ? strlen(name) : 0;
+   if (len <= sizeof(suffix) - 1 || strcmp(name + len - (sizeof(suffix) - 1), suffix))
+      return true;
+   const size_t base = len - (sizeof(suffix) - 1);
+   for (unsigned i = 0; i < c->num_linked; i++) {
+      if (strlen(c->linked[i].name) == base && !strncmp(c->linked[i].name, name, base)) {
+         *out = &c->linked[i];
+         return true;
+      }
+   }
+   const unsigned num = c->options ? c->options->num_linked_functions : 0;
+   const struct air_stitch_function *src = NULL;
+   for (unsigned i = 0; i < num; i++) {
+      const struct air_stitch_function *k = &c->options->linked_functions[i];
+      if (k->name && strlen(k->name) == base && !strncmp(k->name, name, base)) {
+         src = k;
+         break;
+      }
+   }
+   if (!src)
+      return air_error(c, "intrinsic: a call of the visible function %.*s, which is not one of the pipeline's %u "
+                          "linked functions", (int)base, name, num);
+
+   struct air_linked_module lm = {.name = src->name};
+   const char *why = NULL;
+   lm.m = air_module_read(c->mem_ctx, src->bitcode, src->size, &why);
+   if (!lm.m)
+      return air_error(c, "intrinsic: the linked function %s: reader: %s", src->name, why ? why : "?");
+   const struct air_md *entry = NULL;
+   lm.f = visible_function_of(lm.m, &entry);
+   if (!lm.f || !lm.f->base.name || strcmp(lm.f->base.name, src->name))
+      return air_error(c, "intrinsic: the linked function %s is not the air.visible function of its module",
+                       src->name);
+   /* Its function constants are its own MTLFunctionConstantValues, which the plan below would read as the
+    * shader's: refused until a linked function is specialised on its own. */
+   for (unsigned i = 0; i < lm.m->num_globals; i++) {
+      if (lm.m->globals[i]->externally_initialized)
+         return air_error(c, "intrinsic: the linked function %s declares function constants", src->name);
+   }
+   /* An initializer would have to run before the first call on every path, not at whichever call is translated
+    * first: refused, as nothing seen yet has one. */
+   for (unsigned i = 0; i < lm.m->num_functions; i++) {
+      const struct air_function *g = lm.m->functions[i];
+      if (!g->is_declaration && g->section && !strcmp(g->section, "air.static_init"))
+         return air_error(c, "intrinsic: the linked function %s has a static initializer", src->name);
+   }
+
+   const struct air_module *saved_m = c->m;
+   struct air_global_plan *saved_plan = c->global_plan;
+   c->m = lm.m;
+   c->global_plan = NULL;
+   plan_globals(c);
+   lm.plan = c->global_plan;
+   c->m = saved_m;
+   c->global_plan = saved_plan;
+   if (c->error[0])
+      return false;
+
+   c->linked = reralloc(c->mem_ctx, c->linked, struct air_linked_module, c->num_linked + 1);
+   c->linked[c->num_linked] = lm;
+   *out = &c->linked[c->num_linked++];
+   return true;
+}
+
 /* A call of a function this module defines. The callee is translated as a
  * nir_function (above) and the call becomes a nir_call, which
  * nir_inline_functions folds in after the whole shader is translated.
@@ -4933,6 +5009,18 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
       return air_error(c, "intrinsic: a call of %s, which is not a function of this "
                           "module", name);
 
+   const struct air_linked_module *lm = NULL;
+   if (f->is_declaration) {
+      if (!linked_function(c, name, &lm))
+         return false;
+      if (lm) {
+         if (in->num_operands - 1 != lm->f->num_args)
+            return air_error(c, "intrinsic: a call of the linked function %s with %u arguments, wanting %u",
+                             lm->name, in->num_operands - 1, lm->f->num_args);
+         f = lm->f;
+      }
+   }
+
    if (in->num_operands - 1 != f->num_args)
       return air_error(c, "intrinsic: a call of %s with %u arguments, wanting %u", name,
                        in->num_operands - 1, f->num_args);
@@ -4948,7 +5036,17 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
    }
 
    struct air_val **ret_ptrs = NULL;
+   /* a linked function's body is translated in its own module: the globals it reads are at the offsets its plan
+    * decided, and the functions it calls are its module's */
+   const struct air_module *saved_m = c->m;
+   struct air_global_plan *saved_plan = c->global_plan;
+   if (lm) {
+      c->m = lm->m;
+      c->global_plan = lm->plan;
+   }
    nir_function *fn = translate_callee(c, f, argv, is_param, &ret_ptrs);
+   c->m = saved_m;
+   c->global_plan = saved_plan;
    if (!fn)
       return false;   /* translate_callee has said why */
 
@@ -6204,6 +6302,12 @@ translate_body(struct air_ctx *c)
             }
             if (!val)
                return false;
+            {
+               const nir_intrinsic_instr *decl = nir_reg_get_decl(re->data);
+               if (val->num_components != nir_intrinsic_num_components(decl) ||
+                   val->bit_size != nir_intrinsic_bit_size(decl))
+                  return air_error(c, "instruction: a phi whose operand over an edge is not of its type");
+            }
             nir_store_reg(&c->b, val, re->data);
             /* later stores into the same block go after this one */
             *(nir_cursor *)ce->data = c->b.cursor;

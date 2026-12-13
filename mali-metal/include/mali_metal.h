@@ -404,6 +404,10 @@ void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsign
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
    const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
+   /* MM_VISIBLE: each stage's linked functions (MTLLinkedFunctions.functions and .privateFunctions), visible
+    * functions the stage's AIR calls by name; read while the pipeline is made */
+   const struct mm_air_function *const *vs_linked, *const *fs_linked;
+   uint32_t vs_linked_count, fs_linked_count;
    uint64_t color_formats[MM_MAX_COLORS]; /* MTLPixelFormat of each colour attachment, 0: none (0 must be set) */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];

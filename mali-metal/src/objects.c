@@ -4099,6 +4099,47 @@ mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_
       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
 }
 
+#define MO_MAX_LINKED 16
+
+/* A stage's linked functions (functions and privateFunctions) as the AIR functions the compile links by name: each
+ * a visible function of a library mali-metal read, MM_VISIBLE on. Binary functions and groups (function pointer
+ * tables filled at pipeline time) are refused by name. */
+static bool
+mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out, uint32_t *count)
+{
+   *count = 0;
+   if (!l->function_count && !l->private_function_count && !l->binary_function_count && !l->group_count)
+      return true;
+   if (!mm_switch_visible()) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked functions (MM_VISIBLE=1 "
+                 "links them)");
+      return false;
+   }
+   if (l->binary_function_count || l->group_count) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked %s",
+                l->binary_function_count ? "binary functions" : "function groups");
+      return false;
+   }
+   for (unsigned k = 0; k < 2; k++) {
+      NmbFunction *const *fns = k ? l->private_functions : l->functions;
+      const uint32_t n = k ? l->private_function_count : l->function_count;
+      for (uint32_t i = 0; i < n; i++) {
+         const NmbFunction *f = fns[i];
+         if (!f || !f->air || mm_air_function_type(f->air) != 5 /* MTLFunctionTypeVisible */) {
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a linked function that is not a visible function "
+                       "of an AIR library (%s)", f && f->air ? mm_air_function_name(f->air) : "built-in");
+            return false;
+         }
+         if (*count == MO_MAX_LINKED) {
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: more than %u linked functions", MO_MAX_LINKED);
+            return false;
+         }
+         out[(*count)++] = f->air;
+      }
+   }
+   return true;
+}
+
 static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
@@ -4127,12 +4168,16 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    /* MM_MSAA=1: rasterSampleCount reaches the encoder, which takes 4 and refuses any other count by name (off: the
     * refusal below, as before) */
    const bool msaa_on = mm_switch_msaa();
-   if ((has_zs && !zs_on) || (desc->samples > 1 && !msaa_on) || desc->vertex_linked.function_count ||
-       desc->fragment_linked.function_count) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
-                 "functions)");
+   if ((has_zs && !zs_on) || (desc->samples > 1 && !msaa_on)) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample)");
       return NULL;
    }
+   /* MM_VISIBLE: linked functions, the visible functions a stage calls by name (RenderBox's custom_blend) */
+   const struct mm_air_function *vs_linked[MO_MAX_LINKED], *fs_linked[MO_MAX_LINKED];
+   uint32_t vs_linked_count = 0, fs_linked_count = 0;
+   if (!mo_linked(&desc->vertex_linked, vs_linked, &vs_linked_count) ||
+       !mo_linked(&desc->fragment_linked, fs_linked, &fs_linked_count))
+      return NULL;
    /* Depth32Float_Stencil8 (260) is its two halves (mo_texture_new_d32s8): Depth32Float for depth, Stencil8 for stencil */
    const uint64_t z_format = desc->depth_format == 260 ? 252 : desc->depth_format;
    const uint64_t s_format = desc->stencil_format == 260 ? 253 : desc->stencil_format;
@@ -4157,6 +4202,10 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .fs = desc->fragment->kind,
       .vs_air = desc->vertex->air,
       .fs_air = desc->fragment->air,
+      .vs_linked = vs_linked,
+      .fs_linked = fs_linked,
+      .vs_linked_count = vs_linked_count,
+      .fs_linked_count = fs_linked_count,
       .solid_color = {1, 1, 1, 1},
       .conv = desc->fragment->conv,
       .depth_format = z_format,

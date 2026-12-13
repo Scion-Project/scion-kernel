@@ -421,6 +421,73 @@ test_visible_sizes(void)
    mm_fake_gpu_destroy(f);
 }
 
+/* A render pipeline's linked functions: mm_linked_fs calls mm_visible_fn by name, and the pipeline whose
+ * fragmentLinkedFunctions hold it compiles with its body inlined; without it, with a fragment function in its place,
+ * or with the switch off, the pipeline is refused by name. */
+static void
+test_visible_linked(void)
+{
+   vf_switch(true);
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev, "linked: device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_linked_fs_bc, mm_linked_fs_bc_size, true);
+   NmbLibrary *xl = mmd_library_new(dev, mm_visible_fn_bc, mm_visible_fn_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_linked_fs") : NULL;
+   NmbFunction *vf = xl ? mmd_function_new(xl, "mm_visible_fn") : NULL;
+   CHECK(vs && fs && vf, "linked: the functions: %s", mmd_last_error());
+   if (vs && fs && vf) {
+      struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+      rpd->vertex = vs;
+      rpd->fragment = fs;
+      rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+      rpd->vertex_inputs = 1;
+      rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+      rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+      rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+
+      CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "mm_visible_fn") &&
+               strstr(mmd_last_error(), "0 linked functions"),
+            "linked: none linked: refused, the function named: %s", mmd_last_error());
+
+      NmbFunction *const own[1] = {fs};
+      rpd->fragment_linked.functions = own;
+      rpd->fragment_linked.function_count = 1;
+      CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "not a visible function"),
+            "linked: a fragment function linked: refused: %s", mmd_last_error());
+
+      NmbFunction *const linked[1] = {vf};
+      rpd->fragment_linked.functions = linked;
+      NmbRenderPipeline *rp = mmd_render_pipeline_new(dev, rpd);
+      CHECK(rp, "linked: mm_visible_fn linked: the pipeline compiles: %s", mmd_last_error());
+      mmd_render_pipeline_release(rp);
+
+      rpd->fragment_linked.functions = NULL;
+      rpd->fragment_linked.function_count = 0;
+      rpd->fragment_linked.private_functions = linked;
+      rpd->fragment_linked.private_function_count = 1;
+      rp = mmd_render_pipeline_new(dev, rpd);
+      CHECK(rp, "linked: as a private function: the pipeline compiles: %s", mmd_last_error());
+      mmd_render_pipeline_release(rp);
+
+      vf_switch(false);
+      CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "MM_VISIBLE"),
+            "linked: off: refused, the switch named: %s", mmd_last_error());
+      vf_switch(true);
+      free(rpd);
+   }
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_function_release(vf);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_library_release(xl);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_visible(void)
 {
@@ -431,6 +498,7 @@ mm_test_visible(void)
    test_visible_driver();
    test_visible_sizes();
    test_visible_abi();
+   test_visible_linked();
    if (was)
       setenv("MM_VISIBLE", keep, 1);
    else

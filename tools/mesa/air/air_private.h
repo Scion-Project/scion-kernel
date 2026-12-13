@@ -247,6 +247,16 @@ struct air_ctx {
       unsigned bit_size;
    } *global_plan;
 
+   /* The modules of the linked functions (air_to_nir_options.linked_functions) that a call has reached, read once
+    * each: a second call of one meets the same air_function, so translate_callee's cache applies. */
+   struct air_linked_module {
+      const char *name;
+      struct air_module *m;
+      const struct air_function *f;
+      struct air_global_plan *plan;
+   } *linked;
+   unsigned num_linked;
+
    /* The translation-time slots: locals and read-only globals that hold a
     * POINTER. Grown as allocas are met; the read-only globals reserve theirs
     * in plan_globals, before any body is translated, and materialise_globals

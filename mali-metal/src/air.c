@@ -1140,6 +1140,15 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                const enum pipe_format *rt_formats, struct mm_shader *out)
 {
+   return mm_compile_air_linked(dev, fn, vs_fn, vs_layout, vs_layout_out, rt_formats, NULL, 0, out);
+}
+
+bool
+mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                      const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                      const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
+                      unsigned num_linked, struct mm_shader *out)
+{
    const uint64_t gpu_id = dev->gpu->gpu_id;
    const mesa_shader_stage stage = fn->stage;
    /* a vertex function's linked function is its fragment function (or none): its no_perspective inputs */
@@ -1176,6 +1185,12 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    }
    if (stage == MESA_SHADER_VERTEX)
       _mesa_blake3_update(&b, &noperspective, sizeof(noperspective));
+   /* the linked functions, by name and body: a call of one is its body, inlined */
+   for (unsigned i = 0; i < num_linked; i++) {
+      _mesa_blake3_update(&b, "linked", 6);
+      _mesa_blake3_update(&b, linked[i]->entry, strlen(linked[i]->entry) + 1);
+      _mesa_blake3_update(&b, linked[i]->bitcode, linked[i]->size);
+   }
    if (stage == MESA_SHADER_FRAGMENT) {
       /* the targets' formats: a framebuffer fetch converts from them in the binary */
       enum pipe_format formats[MM_MAX_COLORS] = {0};
@@ -1229,6 +1244,12 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
        * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
        * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
       struct air_to_nir_options opts = {.fold_through_scratch = true};
+      struct air_stitch_function *lf = num_linked ? rzalloc_array(ctx, struct air_stitch_function, num_linked) : NULL;
+      for (unsigned i = 0; i < num_linked; i++)
+         lf[i] = (struct air_stitch_function){.name = linked[i]->entry, .bitcode = linked[i]->bitcode,
+                                              .size = linked[i]->size};
+      opts.linked_functions = lf;
+      opts.num_linked_functions = num_linked;
       struct air_shader_info info;
       nir_shader *nir;
       if (fn->specialized) {

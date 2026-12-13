@@ -2470,14 +2470,16 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       }
    }
 
-   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, desc->fs_air, NULL, &p->vs_layout, NULL, &p->vs)
+   if (!(desc->vs_air ? mm_compile_air_linked(dev, desc->vs_air, desc->fs_air, NULL, &p->vs_layout, NULL, desc->vs_linked,
+                                     desc->vs_linked_count, &p->vs)
                       : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
       goto fail;
    if (desc->fs_air && !desc->vs_air) {
       mm_set_error("mali-metal: not supported: an AIR fragment function after a built-in vertex function");
       goto fail;
    }
-   if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats, &p->fs)
+   if (!(desc->fs_air ? mm_compile_air_linked(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats,
+                                     desc->fs_linked, desc->fs_linked_count, &p->fs)
          : desc->fs == MM_FS_CONVERT ? mm_conv_compile(dev, desc->conv, &p->vs_layout, &p->fs)
                                      : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
       goto fail;
