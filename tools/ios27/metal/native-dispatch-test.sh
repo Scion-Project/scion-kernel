@@ -180,6 +180,10 @@ check() {
 run() { out=$T/out.$n; rc=0; "$T/dispatchtest" "$@" > "$out" 2>&1 || rc=$?; }
 LOADER=$T/lib/libvulkan_panfrost.so
 MARK=$T/var/mtl2-native-refused/dispatchtest
+# a launch's armed file is NAME@PID until the next launch of NAME finds it unheld and makes it the marker NAME: rmm removes
+# both, marks prints both (what a crash or a kill left, before or after that)
+rmm() { for f in "$@"; do rm -f "$f" "$f"@*; done; }
+marks() { cat "$1" "$1"@* 2>/dev/null; }
 
 run "$LOADER" compute
 check "no mtl2-native: the bridge, silently" "$out" '^DEVICE bridge native=0' '!native-metal'
@@ -189,7 +193,7 @@ echo "* -dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
 check "-name wins over *" "$out" '^DEVICE bridge native=0' '!native-metal'
 echo "backboardd dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
 check "listed: mali-metal" "$out" '^DEVICE mali-metal native=1' 'native-metal: mali-metal for this process \([^;]* at 0x[0-9a-f]+; 8 of [0-9]+ calls'
-[ ! -e "$MARK" ] || { echo "FAIL: a marker without a refusal"; bad=1; }
+[ -z "$(marks "$MARK")" ] || { echo "FAIL: a marker without a refusal"; bad=1; }
 run "$LOADER" compute compute buffer
 check "a refusal: logged once, the process stays on mali-metal" "$out" '^DEVICE mali-metal native=1' \
 	'refused: nmb_compute_pipeline_new: mali-metal: not supported: nmb_compute_pipeline_new' '^CALL buffer refused'
@@ -198,44 +202,44 @@ grep -q '^nmb_compute_pipeline_new: mali-metal: not supported' "$MARK" 2>/dev/nu
 run "$LOADER" compute
 check "the next launch: the bridge, with the marker's reason" "$out" '^DEVICE bridge native=0' \
 	'refused on an earlier launch.*nmb_compute_pipeline_new' '!refused: nmb_'
-rm -f "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
+rmm "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
 check "the device refused: the bridge now, marked" "$out" '^DEVICE bridge native=0' 'mali-metal refused the device \(mali-metal: no Panfrost'
 grep -q '^nmb_device_open: ' "$MARK" 2>/dev/null || { echo "FAIL: no marker after the device's refusal"; bad=1; }
-rm -f "$MARK"; run "$T/elsewhere/libvulkan_panfrost.so"
+rmm "$MARK"; run "$T/elsewhere/libvulkan_panfrost.so"
 check "no library beside the loader: the bridge, not marked" "$out" '^DEVICE bridge native=0' 'does not load'
-[ ! -e "$MARK" ] || { echo "FAIL: marked for a missing library"; bad=1; }
+[ -z "$(marks "$MARK")" ] || { echo "FAIL: marked for a missing library"; bad=1; }
 
 # a crash, a kill, a failed command buffer: the armed marker stays, the next launch is the bridge's
-marker() { what=$1; shift; n=$((n+1)); for p in "$@"; do grep -qE -- "$p" "$MARK" 2>/dev/null ||
-	{ echo "FAIL $what: the marker has no /$p/"; sed 's/^/    /' "$MARK" 2>/dev/null || echo "    (no marker)"; bad=1; }; done; }
-rm -f "$MARK"; run "$LOADER" cb1 crash
+marker() { what=$1; shift; n=$((n+1)); for p in "$@"; do marks "$MARK" | grep -qE -- "$p" ||
+	{ echo "FAIL $what: the marker has no /$p/"; marks "$MARK" | sed 's/^/    /'; bad=1; }; done; }
+rmm "$MARK"; run "$LOADER" cb1 crash
 check "a crash on mali-metal" "$out" '^DEVICE mali-metal native=1' 'stays until a clean exit' '^RELEASED'
 marker "a crash leaves the armed marker" 'did not end cleanly .* 1 command buffers had completed'
 run "$LOADER"
 check "after a crash: the bridge, with the marker's line" "$out" '^DEVICE bridge native=0' \
 	'or that launch did not end cleanly .*did not end cleanly .*1 command buffers' 'delete the file'
-rm -f "$MARK"; run "$LOADER" cb12 kill
+rmm "$MARK"; run "$LOADER" cb12 kill
 marker "a kill (SIGKILL: no handler runs) leaves the armed marker, counted at 10" '10 command buffers had completed'
 run "$LOADER"; check "after a kill: the bridge" "$out" '^DEVICE bridge native=0'
-rm -f "$MARK"; run "$LOADER" crash
+rmm "$MARK"; run "$LOADER" crash
 marker "a crash before any command buffer" ' 0 command buffers had completed'
-rm -f "$MARK"; FAKE_CB_STATUS=2 run "$LOADER" cb1 crash
+rmm "$MARK"; FAKE_CB_STATUS=2 run "$LOADER" cb1 crash
 check "a command buffer released while it runs is waited for, then counted" "$out" '^WAITED' '^RELEASED'
 marker "... and counted" ' 1 command buffers had completed'
-rm -f "$MARK"; run "$LOADER" cb100
+rmm "$MARK"; run "$LOADER" cb100
 check "a clean exit after 100 command buffers" "$out" '^DEVICE mali-metal native=1'
-[ ! -e "$MARK" ] || { echo "FAIL: a clean exit kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
+[ -z "$(marks "$MARK")" ] || { echo "FAIL: a clean exit kept the marker"; marks "$MARK" | sed 's/^/    /'; bad=1; }
 # the proof: a launch with enough completed command buffers and time is not armed again, so a kill (a reboot, a
 # kickstart: what ends a daemon such as backboardd) does not send its next launch to the bridge
-rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 run "$LOADER" cb12 kill
+rmm "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 run "$LOADER" cb12 kill
 check "proven at 5 command buffers" "$out" 'this launch is proven \(5 command buffers completed in 0 s\)' \
 	'until this launch is proven \(5 command buffers and 0 s\)'
-[ ! -e "$MARK" ] || { echo "FAIL: a proven launch that was killed kept the marker"; sed 's/^/    /' "$MARK"; bad=1; }
+[ -z "$(marks "$MARK")" ] || { echo "FAIL: a proven launch that was killed kept the marker"; marks "$MARK" | sed 's/^/    /'; bad=1; }
 run "$LOADER"; check "after a proven launch was killed: mali-metal again" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
-rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=3600 run "$LOADER" cb12 kill
+rmm "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=3600 run "$LOADER" cb12 kill
 check "not proven before its time" "$out" '!this launch is proven \([0-9]+ command buffers completed'
 marker "... so a kill leaves the armed marker" '10 command buffers had completed'
-rm -f "$MARK"; run "$LOADER" cb12 kill
+rmm "$MARK"; run "$LOADER" cb12 kill
 check "the default proof (600 command buffers, 15 s) is not reached by 12" "$out" '!this launch is proven \([0-9]+ command buffers completed' \
 	'until this launch is proven \(600 command buffers and 15 s\)'
 marker "... and the kill leaves the marker" '10 command buffers had completed'
@@ -246,42 +250,42 @@ marker "... and the kill leaves the marker" '10 command buffers had completed'
 cp "$T/dispatchtest" "$T/backboardd"; cp "$T/dispatchtest" "$T/com.apple.WebKit.GPU"
 P=$T/var/mtl2-native-proven; BBM=$T/var/mtl2-native-refused/backboardd; WKM=$T/var/mtl2-native-refused/com.apple.WebKit.GPU
 runas() { who=$1; shift; out=$T/out.$n; rc=0; "$T/$who" "$LOADER" "$@" > "$out" 2>&1 || rc=$?; }
-nomark() { n=$((n+1)); [ ! -e "$1" ] || { echo "FAIL $2: the marker stayed"; sed 's/^/    /' "$1"; bad=1; }; }
-hasmark() { n=$((n+1)); grep -qE -- "$2" "$1" 2>/dev/null || { echo "FAIL $3: the marker has no /$2/"; sed 's/^/    /' "$1" 2>/dev/null || echo "    (no marker)"; bad=1; }; }
+nomark() { n=$((n+1)); [ -z "$(marks "$1")" ] || { echo "FAIL $2: the marker stayed"; marks "$1" | sed 's/^/    /'; bad=1; }; }
+hasmark() { n=$((n+1)); marks "$1" | grep -qE -- "$2" || { echo "FAIL $3: the marker has no /$2/"; marks "$1" | sed 's/^/    /'; bad=1; }; }
 echo "backboardd com.apple.WebKit.GPU dispatchtest" > "$T/var/mtl2-native"
 printf '# the GPU process of WebKit: proven by one command buffer completed 15 s after its device opened\ncom.apple.WebKit.GPU 1 15\n' > "$P"
-rm -f "$BBM"; runas backboardd cb12 kill
+rmm "$BBM"; runas backboardd cb12 kill
 check "mtl2-native-proven naming another process: backboardd keeps 600 and 15" "$out" '^DEVICE mali-metal native=1' \
 	'until this launch is proven \(600 command buffers and 15 s\), so' '!this launch is proven \([0-9]+ command buffers completed'
 hasmark "$BBM" '10 command buffers had completed' "backboardd killed after 12 command buffers"
 runas backboardd; check "... so its next launch is the bridge's, as without the file" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
-rm -f "$BBM"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 runas backboardd cb12 kill
+rmm "$BBM"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 runas backboardd cb12 kill
 check "backboardd: mtl2-env's thresholds still apply to a process no line names" "$out" 'this launch is proven \(5 command buffers completed in 0 s\)'
 nomark "$BBM" "backboardd proven by mtl2-env"
-rm -f "$WKM"; runas com.apple.WebKit.GPU cb1 kill
+rmm "$WKM"; runas com.apple.WebKit.GPU cb1 kill
 check "WebKit.GPU: its line is used and said" "$out" '^DEVICE mali-metal native=1' \
 	"until this launch is proven \\(1 command buffers and 15 s, $T/var/mtl2-native-proven line 2\\)" '!this launch is proven \([0-9]+ command buffers completed'
 hasmark "$WKM" ' 1 command buffers had completed' "WebKit.GPU killed 0 s after its first command buffer (before its 15 s)"
 runas com.apple.WebKit.GPU; check "... so its next launch is the bridge's" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
-rm -f "$WKM"; runas com.apple.WebKit.GPU sleep3 kill
+rmm "$WKM"; runas com.apple.WebKit.GPU sleep3 kill
 hasmark "$WKM" ' 0 command buffers had completed' "WebKit.GPU hung (no command buffer) and killed"
-echo 'com.apple.WebKit.GPU 0 0' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU sleep1 kill
+echo 'com.apple.WebKit.GPU 0 0' > "$P"; rmm "$WKM"; runas com.apple.WebKit.GPU sleep1 kill
 check "a line of 0 0: the proof still needs one completed command buffer" "$out" 'proven \(1 command buffers and 0 s, '
 hasmark "$WKM" ' 0 command buffers had completed' "WebKit.GPU (0 0) that completes nothing, killed"
 runas com.apple.WebKit.GPU; check "... its next launch: the bridge" "$out" '^DEVICE bridge native=0'
 # the real line, the real time: a command buffer at 0 s does not prove, one 16 s later does; then the kill Safari's close
 # gives it (runningboardd's SIGKILL) leaves no marker, and the next launch is mali-metal's again
-printf 'com.apple.WebKit.GPU 1 15\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU cb1 sleep16 cb1 kill
+printf 'com.apple.WebKit.GPU 1 15\n' > "$P"; rmm "$WKM"; runas com.apple.WebKit.GPU cb1 sleep16 cb1 kill
 check "WebKit.GPU: proven by one command buffer at 16 s" "$out" 'this launch is proven \(2 command buffers completed in 1[0-9] s\)'
 nomark "$WKM" "WebKit.GPU proven, then killed (Safari closed)"
 runas com.apple.WebKit.GPU; check "... its next launch: mali-metal" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
 # the first line that matches wins; a line that is not PATTERN CBS SECONDS is said and skipped; -words are not patterns here
-printf 'com.apple.WebKit.* 3 0\ncom.apple.WebKit.GPU 1 0\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU cb2 kill
+printf 'com.apple.WebKit.* 3 0\ncom.apple.WebKit.GPU 1 0\n' > "$P"; rmm "$WKM"; runas com.apple.WebKit.GPU cb2 kill
 check "the first matching line wins" "$out" 'proven \(3 command buffers and 0 s, .* line 1\)' '!this launch is proven \([0-9]+ command buffers completed'
-printf 'com.apple.WebKit.GPU one 15\ncom.apple.WebKit.GPU 1 0 extra\n-com.apple.WebKit.GPU 1 0\n' > "$P"; rm -f "$WKM"; runas com.apple.WebKit.GPU
+printf 'com.apple.WebKit.GPU one 15\ncom.apple.WebKit.GPU 1 0 extra\n-com.apple.WebKit.GPU 1 0\n' > "$P"; rmm "$WKM"; runas com.apple.WebKit.GPU
 check "malformed lines: said, skipped, the defaults" "$out" 'mtl2-native-proven line 1 is not "PATTERN CBS SECONDS": skipped' \
 	'line 2 is not "PATTERN CBS SECONDS"' 'line 3 is not' 'proven \(600 command buffers and 15 s\), so'
-printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rm -f "$WKM"; MTL2_NATIVE_PROVEN_CBS=500 MTL2_NATIVE_PROVEN_S=99 runas com.apple.WebKit.GPU cb2 kill
+printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rmm "$WKM"; MTL2_NATIVE_PROVEN_CBS=500 MTL2_NATIVE_PROVEN_S=99 runas com.apple.WebKit.GPU cb2 kill
 check "the line wins over mtl2-env's thresholds" "$out" 'this launch is proven \(2 command buffers completed in 0 s\)'
 nomark "$WKM" "WebKit.GPU proven by its line despite mtl2-env"
 # twin: the generated file without the lookup (as before mtl2-native-proven) leaves WebKit.GPU armed by Safari's close
@@ -291,13 +295,13 @@ n=$((n+1)); cmp -s "$T/twin2.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: 
 mkdir -p "$T/twin2"; $CC -std=c11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I"$T/gen" -DNMD_VAR="\"$T/var\"" \
 	-DNMD_LIBRARY_NAME='"libmali_metal.so"' -o "$T/twin2/com.apple.WebKit.GPU" "$T/main.c" "$T/twin2.c" "$T/bridge.c" -ldl
 cp "$T/lib/libmali_metal.so" "$T/twin2/"
-printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rm -f "$WKM"; "$T/twin2/com.apple.WebKit.GPU" "$T/twin2/libvulkan_panfrost.so" cb2 kill > "$T/out.twin2" 2>&1 || true
-n=$((n+1)); [ -e "$WKM" ] || { echo "FAIL: twin: without the lookup WebKit.GPU should have stayed armed"; sed 's/^/    /' "$T/out.twin2"; bad=1; }
-rm -f "$P" "$WKM" "$BBM"; echo "backboardd dispatchtest" > "$T/var/mtl2-native"
+printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rmm "$WKM"; "$T/twin2/com.apple.WebKit.GPU" "$T/twin2/libvulkan_panfrost.so" cb2 kill > "$T/out.twin2" 2>&1 || true
+n=$((n+1)); [ -n "$(marks "$WKM")" ] || { echo "FAIL: twin: without the lookup WebKit.GPU should have stayed armed"; sed 's/^/    /' "$T/out.twin2"; bad=1; }
+rm -f "$P"; rmm "$WKM" "$BBM"; echo "backboardd dispatchtest" > "$T/var/mtl2-native"
 
-rm -f "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 FAKE_CB_STATUS=5 run "$LOADER" cb2
+rmm "$MARK"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 FAKE_CB_STATUS=5 run "$LOADER" cb2
 marker "a failed command buffer marks (nothing completed, so nothing proven)" '^nmb_command_buffer_commit: .*GPU fault 0x58'
-rm -f "$MARK"
+rmm "$MARK"
 FAKE_CB_STATUS=5 MTL2_NATIVE_FAILED_EXIT=0 run "$LOADER" cb2
 check "a command buffer that failed on the GPU, MTL2_NATIVE_FAILED_EXIT=0: logged once, the process stays" "$out" \
 	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58' \
@@ -307,7 +311,7 @@ check "a command buffer that failed on the GPU, MTL2_NATIVE_FAILED_EXIT=0: logge
 marker "a failed command buffer is marked, and a clean exit keeps it" '^nmb_command_buffer_commit: .*GPU fault 0x58'
 run "$LOADER"; check "after a failed command buffer: the bridge" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
 # N10: by default the process ends at its first failed command buffer, marked, the hang report said first
-rm -f "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2
+rmm "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2
 check "a command buffer that failed on the GPU: reported, marked, the process exits" "$out" \
 	'^LOG mali-metal: hang: pass 0 \(stand-in report\)' \
 	'refused: nmb_command_buffer_commit: mali-metal: a command buffer failed on the GPU: GPU fault 0x58' \
@@ -316,15 +320,15 @@ check "a command buffer that failed on the GPU: reported, marked, the process ex
 marker "an exit after a failed command buffer keeps the marker" '^nmb_command_buffer_commit: .*GPU fault 0x58'
 run "$LOADER"; check "the relaunch after it: the bridge" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
 # twin: a completed command buffer neither exits nor reports
-rm -f "$MARK"; run "$LOADER" cb2
+rmm "$MARK"; run "$LOADER" cb2
 [ $rc -eq 0 ] && [ "$(grep -c '^RELEASED' "$out")" = 2 ] && ! grep -q 'hang:\|exits' "$out" || { echo "FAIL: completed command buffers ended the process (rc $rc)"; bad=1; }
 # N10.1: a library without mm_set_log_hook is said, once, at device open (N10's hang report went nowhere, silently)
 cp "$T/lib/libmali_metal.so" "$T/libmali_metal-hook.so"; cp "$T/libmali_metal-nohook.so" "$T/lib/libmali_metal.so"
-rm -f "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2
+rmm "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2
 check "a library that exports no mm_set_log_hook: said at device open" "$out" '^DEVICE mali-metal native=1' \
 	'exports no mm_set_log_hook: its report of a hung job goes to its standard error' '!^LOG mali-metal: hang:'
 cp "$T/libmali_metal-hook.so" "$T/lib/libmali_metal.so"
-rm -f "$MARK"; run "$LOADER" cb2
+rmm "$MARK"; run "$LOADER" cb2
 check "twin: a library with mm_set_log_hook: nothing said" "$out" '^DEVICE mali-metal native=1' '!exports no mm_set_log_hook'
 # N10.1: every symbol the frontend dlsyms is in the export list the phone's libmali_metal.dylib is linked with
 # (tools/ios27/metal2/mk-mmtest.sh): N10's list lacked mm_set_log_hook, and the hang report was lost. Twin: a list without it.
@@ -339,29 +343,60 @@ n=$((n+1)); [ -n "$line" ] || { echo "FAIL: no export list in mk-mmtest.sh"; bad
 if lacks=$(exports_lack "$line"); then echo "FAIL: mk-mmtest.sh's export list lacks _$lacks"; bad=1; fi
 n=$((n+1)); twin=$(printf '%s' "$line" | sed 's/_mm_set_log_hook\\n//')
 exports_lack "$twin" > /dev/null || { echo "FAIL: twin: an export list without _mm_set_log_hook passed"; bad=1; }
-rm -f "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
+# launches of one name at once (MercuryPosterExtension: a process for each poster of the wallpaper gallery): the armed file
+# of one still running is held (flock), so the other is not sent to the bridge by it (N6, 13 December: pids 545 and 546
+# took 544's armed line for an unclean end). A dead launch's file, unheld, is still an unclean end.
+rmm "$MARK"; "$T/dispatchtest" "$LOADER" cb1 sleep3 > "$T/out.a" 2>&1 & A=$!; sleep 1
+run "$LOADER" cb1
+check "a launch beside a running one of its name: mali-metal" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
+n=$((n+1)); [ -e "$MARK@$A" ] || { echo "FAIL: the running launch's armed file went"; ls "$T/var/mtl2-native-refused"; bad=1; }
+run "$LOADER" cb1 crash; B=$(ls "$T/var/mtl2-native-refused" | sed -n "s/^dispatchtest@\([0-9]*\)\$/\1/p" | grep -v "^$A\$")
+run "$LOADER"
+check "... one that crashed beside it: the next launch is the bridge's" "$out" '^DEVICE bridge native=0' "did not end cleanly.*pid $B"
+n=$((n+1)); [ -e "$MARK@$A" ] || { echo "FAIL: the crashed launch's reaping took the running one's armed file"; bad=1; }
+wait $A || true
+check "... and the running one ends cleanly" "$T/out.a" '^DEVICE mali-metal native=1'
+n=$((n+1)); [ ! -e "$MARK@$A" ] && grep -q "pid $B" "$MARK" || { echo "FAIL: after both: $(ls "$T/var/mtl2-native-refused")"; bad=1; }
+# a pid the next boot gives again (backboardd's): an armed file under a live pid but held by nothing is an earlier launch's
+rmm "$MARK"; mkdir -p "$T/var/mtl2-native-refused"
+echo "nmb_device_open: the launch of (before a reboot) (pid $$) on mali-metal did not end cleanly (stand-in)" > "$MARK@$$"
+run "$LOADER"; check "an unheld armed file under a live pid: the bridge" "$out" '^DEVICE bridge native=0' 'before a reboot'
+# a refusal writes the marker and removes the armed file
+rmm "$MARK"; run "$LOADER" compute
+n=$((n+1)); [ -z "$(ls "$T/var/mtl2-native-refused" | grep '@')" ] && [ -e "$MARK" ] || { echo "FAIL: a refusal left: $(ls "$T/var/mtl2-native-refused")"; bad=1; }
+# twin: every armed file taken as unheld (the marker as it was before 13 December) sends the launch beside to the bridge
+sed 's/if (flock(fd, LOCK_EX | LOCK_NB) == 0) {/if (1) {/' "$T/gen/NativeMetalDispatch.c" > "$T/twin3.c"
+n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the lock's line is not in the generated file"; bad=1; }
+$CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/dispatchtest3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" -ldl
+mkdir -p "$T/twin3"; mv "$T/dispatchtest3" "$T/twin3/dispatchtest"; cp "$T/lib/libmali_metal.so" "$T/twin3/"
+rmm "$MARK"; "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" cb1 sleep3 > "$T/out.a" 2>&1 & A=$!; sleep 1
+n=$((n+1)); "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" > "$T/out.twin3" 2>&1 || true
+grep -q '^DEVICE bridge native=0' "$T/out.twin3" || { echo "FAIL: twin: without the lock the launch beside should have had the bridge"; sed 's/^/    /' "$T/out.twin3"; bad=1; }
+wait $A || true; rmm "$MARK"
+rmm "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
 check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
 rm -f "$T/var/mtl2-native-refused"
 
 # mtl2-bridge: the processes that may have metal2vulkan's device (57 MiB of wired memory each, METAL-MEMORY.md). Absent
 # (every case above): any process. Present: a process off it draws on mali-metal or has no Metal device.
-rm -f "$MARK" "$T/var/mtl2-native"; echo "backboardd" > "$T/var/mtl2-bridge"; run "$LOADER"
+rm -f "$T/var/mtl2-native"; rmm "$MARK"; echo "backboardd" > "$T/var/mtl2-bridge"; run "$LOADER"
 check "mtl2-bridge without this process, not native: no device, said" "$out" '^DEVICE \(none\) native=0' \
 	'not listed in mtl2-bridge: no Metal device'
 echo "*" > "$T/var/mtl2-native"; run "$LOADER"
 check "mtl2-bridge without this process, native: mali-metal as before" "$out" '^DEVICE mali-metal native=1' '!mtl2-bridge'
-[ ! -e "$MARK" ] || { echo "FAIL: a marker without a refusal (mtl2-bridge)"; bad=1; }
+[ -z "$(marks "$MARK")" ] || { echo "FAIL: a marker without a refusal (mtl2-bridge)"; bad=1; }
 run "$LOADER" compute compute
 check "a refusal there: the process stays on mali-metal" "$out" '^DEVICE mali-metal native=1' 'refused: nmb_compute_pipeline_new'
 run "$LOADER"
 check "its next launch: no device (not the bridge), with the marker's reason" "$out" '^DEVICE \(none\) native=0' \
 	'refused on an earlier launch.*nmb_compute_pipeline_new' 'not listed in mtl2-bridge: no Metal device'
-rm -f "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
+rmm "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
 check "mali-metal refuses the device, not on mtl2-bridge: no device" "$out" '^DEVICE \(none\) native=0' \
 	'mali-metal refused the device' 'not listed in mtl2-bridge'
-rm -f "$MARK"; echo "backboardd dispatch*  # a pattern" > "$T/var/mtl2-bridge"; FAKE_NO_GPU=1 run "$LOADER"
+rmm "$MARK"; echo "backboardd dispatch*  # a pattern" > "$T/var/mtl2-bridge"; FAKE_NO_GPU=1 run "$LOADER"
 check "listed in mtl2-bridge: the bridge when mali-metal refuses the device" "$out" '^DEVICE bridge native=0' '!no Metal device'
-rm -f "$MARK" "$T/var/mtl2-native"; echo "* -dispatchtest" > "$T/var/mtl2-bridge"; run "$LOADER"
+rm -f "$T/var/mtl2-native"; rmm "$MARK"; echo "* -dispatchtest" > "$T/var/mtl2-bridge"; run "$LOADER"
 check "-name in mtl2-bridge wins over *: no device" "$out" '^DEVICE \(none\) native=0' 'not listed in mtl2-bridge'
 : > "$T/var/mtl2-bridge"; run "$LOADER"
 check "an empty mtl2-bridge: no process has the bridge" "$out" '^DEVICE \(none\) native=0'
@@ -372,6 +407,6 @@ $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME=
 	-o "$T/dispatchtwin" "$T/main.c" "$T/twin.c" "$T/bridge.c" -ldl
 n=$((n+1)); "$T/dispatchtwin" "$LOADER" > "$T/out.twin" 2>&1 || true
 grep -q '^DEVICE bridge native=0' "$T/out.twin" || { echo "FAIL: twin: without the gate the process should have had the bridge"; sed 's/^/    /' "$T/out.twin"; bad=1; }
-rm -f "$T/var/mtl2-bridge" "$MARK"
+rm -f "$T/var/mtl2-bridge"; rmm "$MARK"
 [ $bad -eq 0 ] || { echo "native-dispatch-test: FAILED"; exit 1; }
 echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal, a failed command buffer, a crash or a kill is marked, the next launch is metal2vulkan's"
