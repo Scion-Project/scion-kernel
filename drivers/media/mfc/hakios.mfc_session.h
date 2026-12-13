@@ -656,4 +656,73 @@ mfc_session_close(struct mfc_session *s, const struct mfc_io *io)
 	return 0;
 }
 
+/*
+ * The frames' pool. The block writes a picture into one piece of memory below 4 GB (its addresses are 32 bits wide and
+ * physical), and on the Galaxy S9 the VM has such a piece of a frame's size only early in boot: minutes later the RAM
+ * below 4 GB is too broken up by wired pages (phone 2, 13 Dec 2026, lowmem=1: four minutes after boot 1 MB in one piece
+ * was had, 2 MB and 4 MB were not; a 1920x1088 frame is 3.1 MB). So with mfc=5 the surfaces' driver takes
+ * MFC_POOL_PIECES pieces of MFC_POOL_PIECE bytes when it starts and keeps them; a frame that fits a piece gets the
+ * lowest free one, and gives it back when its surface goes. A piece that comes back while somebody still has it mapped
+ * is never given again (the next frame in it would be that somebody's to read). The caller holds its own lock.
+ */
+#define MFC_POOL_PIECE          0x380000u       /* a 1920x1088 frame: 2088960 + 1075200 bytes, each plane to a page */
+#define MFC_POOL_PIECES         16u             /* H.264's largest decoded-picture buffer */
+
+struct mfc_pool {
+	uint32_t pieces;        /* how many were had at boot */
+	uint32_t taken;         /* bit i: piece i is a frame's now */
+	uint32_t lost;          /* bit i: piece i came back still mapped, and is out of the pool for good */
+};
+
+static inline void
+mfc_pool_set(struct mfc_pool *p, uint32_t pieces)
+{
+	p->pieces = pieces > MFC_POOL_PIECES ? MFC_POOL_PIECES : pieces;
+	p->taken = p->lost = 0;
+}
+
+/* the piece for a frame of `bytes`, or -1: it does not fit a piece, or none is free */
+static inline int
+mfc_pool_take(struct mfc_pool *p, uint32_t bytes)
+{
+	uint32_t i;
+
+	if (bytes == 0 || bytes > MFC_POOL_PIECE) {
+		return -1;
+	}
+	for (i = 0; i < p->pieces; i++) {
+		if (((p->taken | p->lost) & (1u << i)) == 0) {
+			p->taken |= 1u << i;
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+/* a frame's piece back; false when it was not a frame's (nothing is changed then) */
+static inline bool
+mfc_pool_give(struct mfc_pool *p, uint32_t piece, bool still_mapped)
+{
+	if (piece >= p->pieces || (p->taken & (1u << piece)) == 0) {
+		return false;
+	}
+	p->taken &= ~(1u << piece);
+	if (still_mapped) {
+		p->lost |= 1u << piece;
+	}
+	return true;
+}
+
+/* how many pieces a frame could get now */
+static inline uint32_t
+mfc_pool_free(const struct mfc_pool *p)
+{
+	uint32_t i, n = 0;
+
+	for (i = 0; i < p->pieces; i++) {
+		n += ((p->taken | p->lost) & (1u << i)) == 0;
+	}
+	return n;
+}
+
 #endif /* HAKIOS_MFC_SESSION_H */
