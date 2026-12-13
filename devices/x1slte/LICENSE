@@ -1,0 +1,7 @@
+Files in devices/x1slte/ written for Scion: MIT License (the same terms as the repository's tools, LICENSE).
+
+devices/x1slte/carried/: from Jesvi-iOS by jesvi-eulah (github.com/jesvi-eulah/Jesvi-iOS), used with its owner's approval
+and with each commit's author kept (NOTICE). Its LICENSE, by directory: carried/xnu/files/ is a derivative work of Apple's XNU
+under the Apple Public Source License 2.0 (LICENSE.APSL of this repository); the rest (carried/devices/, carried/docs/) is under
+the MIT License, "Copyright (c) 2025-2026 the HakiOS authors" as that LICENSE states it, and jesvi-eulah for his changes.
+carried/devices/exynos990/y2s/legacy/uefi-y2s/ is derived from Mu-Silicium (LICENSE.Mu-Silicium beside it).

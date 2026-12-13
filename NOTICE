@@ -139,6 +139,10 @@ are `default n` and on only in that device's own configuration.
   Source License 2.0 (LICENSE.APSL), lynxld/acpm/ and lynxld/usb/ from PixOS (MIT, "Copyright (c) 2026 PixOS-Project
   contributors", LICENSE.PixOS-MIT beside them), the rest MIT ("Copyright (c) 2026 ArThirtyFour", devices/lynx/LICENSE). Its
   probes/gs201_cal.h and probes/pcieprobe.c are GPL-2.0-only by that LICENSE and are not here.
+- devices/x1slte/carried/: Jesvi-iOS's port to the Galaxy S20 family (github.com/jesvi-eulah/Jesvi-iOS at 1b184e5b, jesvi-eulah,
+  on the HakiOS authors' kernel), used with its owner's approval as above: its Exynos 990 device layer and documents (MIT) and its
+  kernel files for that family (xnu/files, APSL-2.0), with every commit's author kept. Not carried: its BCM4375 Wi-Fi driver
+  (from Samsung's bcmdhd), its TEEGRIS client, its fingerprint and Apple-account tools.
 
 Fetched at build time, never committed:
 
