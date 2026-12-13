@@ -599,6 +599,13 @@ struct air_to_nir_options {
    const struct air_stitch_function *stitch_functions;
    unsigned num_stitch_functions;
 
+   /* A pipeline's linked functions (MTLLinkedFunctions.functions and .privateFunctions): each the module of one
+    * air.visible function, by its name. A call of `NAME.MTL_VISIBLE_FN_REF` -- the declaration clang leaves for
+    * a call of a [[visible]] function it does not see, listed in !air.visible_function_references -- is a call of
+    * the one named NAME here, translated in its own module and inlined like a call of the shader's own. */
+   const struct air_stitch_function *linked_functions;
+   unsigned num_linked_functions;
+
    /* Read the entry point's interface -- its outputs, its inputs and every
     * member of its argument buffers, with the bindings allocated as a full
     * translation allocates them -- and stop there: *info is complete, the body

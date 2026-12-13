@@ -229,6 +229,7 @@ struct NmbTexture {
    unsigned refs;                 /* the frontend's reference and one for each view of it */
    struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
+   struct mm_image **layer_view;    /* a 2D array's (or cube's) slice of a level as a pass's target: layers x levels */
    struct mo_xr *xr;                /* an extended-range texture over a buffer: its packed memory (N11) */
    NmbTexture *keep; /* a two-plane YCbCr texture's view as its _sRGB twin: the texture it views (held until it goes) */
    /* N13: its memory came from the cache (mo_bo_take) and holds a released texture's bytes, one bit a level (a 2D
@@ -236,6 +237,7 @@ struct NmbTexture {
     * any of it (mo_texture_fresh), not at all when the first use writes all of it (mo_texture_written) */
    uint16_t stale;
    unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
+   NmbTexture *stencil; /* Depth32Float_Stencil8 (MM_DEPTH): its Stencil8 half; the texture itself is the Depth32Float one */
 };
 
 struct NmbFence {
@@ -1896,8 +1898,8 @@ static const struct {
 };
 #define MO_WAIVED_DEPTH "depth and stencil attachments; "
 #define MO_WAIVED_DEPTH_ON \
-   "Depth32Float_Stencil8 attachments, depth clamp and a function-less depth pipeline (MM_DEPTH=1: Depth16Unorm, " \
-   "Depth32Float and Stencil8 attachments are on); "
+   "depth clamp and a function-less depth pipeline (MM_DEPTH=1: Depth16Unorm, Depth32Float, Stencil8 and " \
+   "Depth32Float_Stencil8 attachments are on); "
 static const char mo_waived_rest[] =
    "MSAA targets and resolve; texture arrays and cube textures (3D: sampled and blitted, "
    "not rendered into); compressed formats (PVRTC, ETC2, ASTC); kernel texture writes, SIMD-group functions; occlusion "
@@ -2213,8 +2215,11 @@ mmd_buffer_gpu_address(const NmbBuffer *b)
  * that live there alone and leave through MTLStoreActionMultisampleResolve, the writeback averaging them into a
  * one-sample texture: so the texture is MTLStorageModeMemoryless, one level, one layer, a colour format the tile buffer
  * renders or a depth/stencil one. Four is the only count: v6's sample patterns are 1, 4, 8 and 16, and 8 or more
- * samples of a BGRA8 pixel do not fit a 16x16 tile's colour buffer. Storage of its own (a stored or sampled
- * multisampled texture, Metal's StoreAndMultisampleResolve onto it) is refused by name. */
+ * samples of a BGRA8 pixel do not fit a 16x16 tile's colour buffer. A Private or Shared one (SpringBoard's Siri orb
+ * asks for a 2DMultisample BGRA8 target) is made the same way, without memory: its samples live in the tile buffer
+ * only, so a pass that loads or stores it, a function that samples it and its bytes are refused by name there (the
+ * encoder's memoryless checks, mmd_encoder_set_texture, mo_texture_region). Over a buffer or an IOSurface it is
+ * refused here. */
 static bool
 mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
 {
@@ -2229,11 +2234,10 @@ mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
                  (unsigned long long)t->samples, (unsigned long long)t->array_length);
       return false;
    }
-   if (!own_memory || ((t->options >> 4) & 0xf) != 3 /* MTLStorageModeMemoryless */) {
-      MMD_REFUSE("mali-metal: not supported: a multisampled texture (format %llu, 4 samples) with memory of its own "
-                 "(storage mode %llu%s; MM_MSAA: its samples live in the tile buffer only and leave through a "
-                 "multisample resolve, so MTLStorageModeMemoryless)", (unsigned long long)t->format,
-                 (unsigned long long)((t->options >> 4) & 0xf), own_memory ? "" : ", over a buffer or an IOSurface");
+   if (!own_memory) {
+      MMD_REFUSE("mali-metal: not supported: a multisampled texture (format %llu, 4 samples) over a buffer or an "
+                 "IOSurface (MM_MSAA: its samples live in the tile buffer only and leave through a multisample resolve)",
+                 (unsigned long long)t->format);
       return false;
    }
    return true;
@@ -2247,6 +2251,16 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       return mo_texture_msaa_ok(t, own_memory);
    const bool three_d = t->type == 7 /* MTLTextureType3D */;
    const bool cube = t->type == 5 /* MTLTextureTypeCube */;
+   /* a 2D array (MTLTextureType2DArray): its slices are Mesa's array layers (mm_image_new_array), on the driver's own
+    * memory, up to Metal's 2048 */
+   const bool array = t->type == 3 /* MTLTextureType2DArray */;
+   if (array && (!own_memory || t->array_length == 0 || t->array_length > 2048 || mo_compressed(t->format))) {
+      MMD_REFUSE("mali-metal: not supported: a 2D array texture of format %llu, %llu slices%s (on the driver's own "
+                 "memory, 1..2048 slices, an uncompressed format: Mesa's layout of array layers)",
+                 (unsigned long long)t->format, (unsigned long long)t->array_length,
+                 own_memory ? "" : ", over a buffer or an IOSurface");
+      return false;
+   }
    if (cube && (!own_memory || t->width != t->height)) {
       MMD_REFUSE("mali-metal: not supported: a cube texture of format %llu, %llux%llu faces%s (on the driver's own "
                  "memory, square faces: Mesa's layout of six array layers)", (unsigned long long)t->format,
@@ -2275,15 +2289,15 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       return false;
    }
    if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */ && !(three_d && own_memory) &&
-        !cube) ||
+        !cube && !array) ||
        (t->type == 0 && t->height != 1) || !mo_block(t->format, &bw, &bh) ||
        (t->levels > 1 && (!own_memory || t->levels > max_levels)) || t->samples > 1 ||
        (!three_d && t->depth && t->depth != 1) ||
        (three_d && (t->depth == 0 || t->depth > 2048 || t->width > 2048 || t->height > 2048)) ||
-       t->array_length > 1 || t->width == 0 || t->height == 0) {
+       (t->array_length > 1 && !array) || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D and cube, on the "
-                 "driver's own memory; N11: 2D ASTC)",
+                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D, cube and 2D array, on "
+                 "the driver's own memory; N11: 2D ASTC)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -2308,6 +2322,9 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
                                    (uint32_t)desc->depth, levels, base)
               : desc->type == 5 /* MTLTextureTypeCube: Mesa's layout, its own rows */
                  ? mm_image_new_cube(d->dev, desc->format, (uint32_t)desc->width, levels, base)
+              : desc->type == 3 /* MTLTextureType2DArray: Mesa's layout of its slices as layers */
+                 ? mm_image_new_array(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                      (unsigned)desc->array_length, levels, base)
                  : mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width,
                                     desc->height, levels, base, levels > 1 ? 0 : row_pitch);
    if (!t->image) {
@@ -2321,7 +2338,7 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    t->refs = 1;
    t->desc = *desc;
    t->desc.samples = desc->type == 4 /* MTLTextureType2DMultisample (MM_MSAA): 4 */ ? desc->samples : 1;
-   t->desc.array_length = 1;
+   t->desc.array_length = desc->type == 3 /* MTLTextureType2DArray */ ? desc->array_length : 1;
    if (desc->type != 7)
       t->desc.depth = 1;
    t->desc.levels = levels;
@@ -2343,6 +2360,9 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
                               desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->type == 5 /* MTLTextureTypeCube: six faces */)
       return mm_image_size_cube(desc->format, (uint32_t)desc->width, desc->levels > 1 ? (unsigned)desc->levels : 1);
+   if (desc->type == 3 /* MTLTextureType2DArray: its slices */)
+      return mm_image_size_array(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                 (unsigned)desc->array_length, desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->levels > 1)
       return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
@@ -2363,6 +2383,30 @@ mo_ycc_elsewhere(const struct NmbTextureDescriptor *desc, const char *call)
 static NmbTexture *mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc);
 static uint8_t *mo_texture_cpu(const NmbTexture *t);
 
+/* MM_DEPTH: Depth32Float_Stencil8 (SpringBoard's, WidgetRenderer's and AegirPoster's depth/stencil targets) is two
+ * one-plane images, as Panfrost keeps Z32_FLOAT_S8X24_UINT (its separate stencil): the texture is its Depth32Float
+ * half, which a pass's depth attachment writes and a function samples (Metal samples the depth of this format), and it
+ * holds a Stencil8 texture of the same size, levels, samples and storage, which the pass's stencil attachment writes
+ * and an X32_Stencil8 view reads. Its bytes (replaceRegion, getBytes, blits) are refused by name: the pair is not one
+ * memory here (its memory format stays 260, which mo_bytes_per_pixel has not). */
+static NmbTexture *
+mo_texture_new_d32s8(NmbDevice *d, const struct NmbTextureDescriptor *desc)
+{
+   struct NmbTextureDescriptor half = *desc;
+   half.format = 252; /* MTLPixelFormatDepth32Float */
+   NmbTexture *t = mo_texture_new_held(d, &half);
+   if (!t)
+      return NULL;
+   half.format = 253; /* MTLPixelFormatStencil8 */
+   t->stencil = mo_texture_new_held(d, &half);
+   if (!t->stencil) {
+      mmd_texture_release(t);
+      return NULL;
+   }
+   t->desc.format = 260;
+   return t;
+}
+
 /* newTextureWithDescriptor: in the driver's own memory; a held format (mo_held_format) in the format it is held in */
 NmbTexture *
 mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
@@ -2374,6 +2418,8 @@ mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
                  "RG10Unorm_X12 over an IOSurface's plane or a buffer only)", (unsigned long long)desc->format);
       return NULL;
    }
+   if (desc && desc->format == 260 /* MTLPixelFormatDepth32Float_Stencil8 */ && mm_switch_depth())
+      return mo_texture_new_d32s8(d, desc);
    if (!desc || mo_held_format(desc->format) == desc->format)
       return mo_texture_new_held(d, desc);
    struct NmbTextureDescriptor held = *desc;
@@ -2395,8 +2441,9 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
       mm_set_call("texture_new");
       return NULL;
    }
-   if (((desc->options >> 4) & 0xf) == 3) {
-      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2) */
+   if (((desc->options >> 4) & 0xf) == 3 || desc->type == 4 /* MTLTextureType2DMultisample: mo_texture_msaa_ok */) {
+      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2); and a
+       * multisampled texture of any storage (MM_MSAA), whose samples never leave the tile buffer */
       return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
    }
    struct mm_bo bo;
@@ -3456,6 +3503,25 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       return NULL;
    }
    const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
+   if (t->stencil) {
+      /* Depth32Float_Stencil8 (MM_DEPTH): X32_Stencil8 views its Stencil8 half; the whole texture as itself is the
+       * texture (one more reference: the same memory, levels and format) */
+      if (format == 261 /* MTLPixelFormatX32_Stencil8 */) {
+         NmbTexture *v = mmd_texture_new_view(t->stencil, 253, kind, levels, slices, whole);
+         if (v)
+            v->desc.format = 261;
+         return v;
+      }
+      if (format == 260 && kind == t->desc.type && (whole || (first == 0 && count == t->desc.levels &&
+                                                             slices[0] == 0 && slices[1] == 1))) {
+         t->refs++;
+         return t;
+      }
+      MMD_REFUSE("mali-metal: not supported: a view as format %llu, levels %llu+%llu of a Depth32Float_Stencil8 texture "
+                 "(MM_DEPTH: X32_Stencil8, or the whole texture as itself)", (unsigned long long)format,
+                 (unsigned long long)first, (unsigned long long)count);
+      return NULL;
+   }
    /* held formats (mo_held_format) on both sides of a view: a held format views RGBA16Float memory (a held texture's or
     * an RGBA16Float one's, as the frontend's DEXR does), and a held texture is viewed only as RGBA16Float or held */
    const uint64_t held = mo_held_format(format), memory = mo_texture_format(t);
@@ -3547,6 +3613,24 @@ mo_texture_level_image(NmbTexture *t, uint64_t level)
    return t->level_view[level];
 }
 
+/* One slice of one level of a 2D array as a render pass's target: a 2D view of that layer, made once (the slice of any
+ * other texture is its level's image, slice 0 only) */
+static struct mm_image *
+mo_texture_slice_image(NmbTexture *t, uint64_t level, uint64_t slice)
+{
+   const unsigned layers = mm_image_layers(t->image);
+   if (t->desc.type != 3 /* MTLTextureType2DArray */ || layers < 2)
+      return slice ? NULL : mo_texture_level_image(t, level);
+   if (level >= t->desc.levels || slice >= layers)
+      return NULL;
+   if (!t->layer_view && !(t->layer_view = calloc((size_t)layers * t->desc.levels, sizeof(*t->layer_view))))
+      return NULL;
+   struct mm_image **v = &t->layer_view[slice * t->desc.levels + level];
+   if (!*v)
+      *v = mm_image_new_layer_view(t->image, (unsigned)slice, (unsigned)level);
+   return *v;
+}
+
 void
 mmd_texture_release(NmbTexture *t)
 {
@@ -3554,10 +3638,17 @@ mmd_texture_release(NmbTexture *t)
       return;
    for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
       mm_image_destroy(t->level_view[l]);
+   if (t->layer_view) {
+      for (size_t l = 0; l < (size_t)mm_image_layers(t->image) * t->desc.levels; l++)
+         mm_image_destroy(t->layer_view[l]);
+      free(t->layer_view);
+   }
    if (t->of)
       mmd_texture_release(t->of);
    if (t->keep)
       mmd_texture_release(t->keep);
+   if (t->stencil)
+      mmd_texture_release(t->stencil);
    mo_xr_free(t->xr);
    mm_image_destroy(t->image);
    mo_heap_drop(&t->heap);
@@ -3590,6 +3681,12 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
                   uint64_t bytes_per_row, uint64_t bytes_per_image, uint64_t length, uint64_t *offset,
                   uint32_t *row_pitch, uint64_t *z_stride)
 {
+   if (t && mo_texture_owner(t)->stencil) {
+      /* Depth32Float_Stencil8 (mo_texture_new_d32s8): two images, not Metal's one memory of the pair */
+      MO_REFUSE(call, "mali-metal: not supported: the bytes of a Depth32Float_Stencil8 texture (MM_DEPTH: a "
+                "Depth32Float and a Stencil8 image; render into it and sample it)");
+      return false;
+   }
    if (mo_texture_held(t, call, "the CPU's access to"))
       return false;
    uint32_t bw, bh;
@@ -3601,12 +3698,15 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    uint32_t lw = 0, lh = 0, ld = 1;
    *z_stride = 0;
    const bool cube = mm_image_is_cube(t->image);
+   /* a cube's faces, a 2D array's slices (a view of one slice: that one), Mesa's layers */
+   const unsigned layers = t->desc.type == 3 /* MTLTextureType2DArray */ ? (unsigned)t->desc.array_length
+                           : cube ? 6 : 1;
    if (level < t->desc.levels) {
       mm_image_level(t->image, (unsigned)level, &lw, &lh, offset, row_pitch);
       mm_image_level_3d(t->image, (unsigned)level, &ld, z_stride);
    }
    const uint64_t image = rows ? bytes_per_row * (rows - 1) + row : 0;
-   if (level >= t->desc.levels || slice >= (cube ? 6 : 1) || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
+   if (level >= t->desc.levels || slice >= layers || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
        bytes_per_row < row || (d > 1 && bytes_per_image < bytes_per_row * rows) ||
        (h && (d - 1) * bytes_per_image + image > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
@@ -3614,8 +3714,9 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    }
    if (!mo_block_region(call, t->desc.format, x, y, w, h, lw, lh))
       return false;
-   if (cube) {
-      *offset += slice * mm_image_face_stride(t->image); /* the face: Mesa's layout, also with one level */
+   if (cube || mm_image_layers(t->image) > 1) {
+      /* the face or slice: Mesa's layout, also with one level (a view of one slice: from its layer) */
+      *offset += mm_image_layer_offset(t->image) + slice * mm_image_face_stride(t->image);
       return true;
    }
    if (t->of || t->desc.levels > 1)
@@ -3998,6 +4099,47 @@ mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_
       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
 }
 
+#define MO_MAX_LINKED 16
+
+/* A stage's linked functions (functions and privateFunctions) as the AIR functions the compile links by name: each
+ * a visible function of a library mali-metal read, MM_VISIBLE on. Binary functions and groups (function pointer
+ * tables filled at pipeline time) are refused by name. */
+static bool
+mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out, uint32_t *count)
+{
+   *count = 0;
+   if (!l->function_count && !l->private_function_count && !l->binary_function_count && !l->group_count)
+      return true;
+   if (!mm_switch_visible()) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked functions (MM_VISIBLE=1 "
+                 "links them)");
+      return false;
+   }
+   if (l->binary_function_count || l->group_count) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked %s",
+                l->binary_function_count ? "binary functions" : "function groups");
+      return false;
+   }
+   for (unsigned k = 0; k < 2; k++) {
+      NmbFunction *const *fns = k ? l->private_functions : l->functions;
+      const uint32_t n = k ? l->private_function_count : l->function_count;
+      for (uint32_t i = 0; i < n; i++) {
+         const NmbFunction *f = fns[i];
+         if (!f || !f->air || mm_air_function_type(f->air) != 5 /* MTLFunctionTypeVisible */) {
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a linked function that is not a visible function "
+                       "of an AIR library (%s)", f && f->air ? mm_air_function_name(f->air) : "built-in");
+            return false;
+         }
+         if (*count == MO_MAX_LINKED) {
+            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: more than %u linked functions", MO_MAX_LINKED);
+            return false;
+         }
+         out[(*count)++] = f->air;
+      }
+   }
+   return true;
+}
+
 static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
@@ -4014,28 +4156,40 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    /* MM_DEPTH=1: depth and stencil attachments (off: the refusal below, as before) */
    const bool zs_on = mm_switch_depth();
    const bool has_zs = desc->depth_format || desc->stencil_format;
-   if (!desc->colors[0].format && !(zs_on && has_zs)) {
+   bool any_color = false;
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++)
+      any_color |= desc->colors[i].format != 0;
+   /* none at all (no colour, depth or stencil attachment): a pipeline for passes of no attachments, whose fragments
+    * write buffers and textures only */
+   if (!desc->colors[0].format && !(zs_on && has_zs) && (any_color || has_zs)) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
    /* MM_MSAA=1: rasterSampleCount reaches the encoder, which takes 4 and refuses any other count by name (off: the
     * refusal below, as before) */
    const bool msaa_on = mm_switch_msaa();
-   if ((has_zs && !zs_on) || (desc->samples > 1 && !msaa_on) || desc->vertex_linked.function_count ||
-       desc->fragment_linked.function_count) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample, no linked "
-                 "functions)");
+   if ((has_zs && !zs_on) || (desc->samples > 1 && !msaa_on)) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample)");
       return NULL;
    }
-   if (has_zs && ((desc->depth_format && mm_zs_format_kind(desc->depth_format) != 1) ||
-                  (desc->stencil_format && mm_zs_format_kind(desc->stencil_format) != 2))) {
+   /* MM_VISIBLE: linked functions, the visible functions a stage calls by name (RenderBox's custom_blend) */
+   const struct mm_air_function *vs_linked[MO_MAX_LINKED], *fs_linked[MO_MAX_LINKED];
+   uint32_t vs_linked_count = 0, fs_linked_count = 0;
+   if (!mo_linked(&desc->vertex_linked, vs_linked, &vs_linked_count) ||
+       !mo_linked(&desc->fragment_linked, fs_linked, &fs_linked_count))
+      return NULL;
+   /* Depth32Float_Stencil8 (260) is its two halves (mo_texture_new_d32s8): Depth32Float for depth, Stencil8 for stencil */
+   const uint64_t z_format = desc->depth_format == 260 ? 252 : desc->depth_format;
+   const uint64_t s_format = desc->stencil_format == 260 ? 253 : desc->stencil_format;
+   if (has_zs && ((z_format && mm_zs_format_kind(z_format) != 1) || (s_format && mm_zs_format_kind(s_format) != 2))) {
       MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with depth attachment format %llu and "
-                "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250 or Depth32Float 252, stencil is "
-                "Stencil8 253; Depth32Float_Stencil8 260 and Depth24Unorm_Stencil8 255 are not taken)",
+                "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250, Depth32Float 252 or "
+                "Depth32Float_Stencil8 260, stencil is Stencil8 253 or Depth32Float_Stencil8 260; Depth24Unorm_Stencil8 "
+                "255 is not taken)",
                 (unsigned long long)desc->depth_format, (unsigned long long)desc->stencil_format);
       return NULL;
    }
-   if (has_zs && !desc->colors[0].format) {
+   if (!desc->colors[0].format) {
       for (unsigned i = 1; i < MM_MAX_COLORS; i++) {
          if (desc->colors[i].format) {
             MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with colour attachment %u and not 0", i);
@@ -4048,10 +4202,14 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .fs = desc->fragment->kind,
       .vs_air = desc->vertex->air,
       .fs_air = desc->fragment->air,
+      .vs_linked = vs_linked,
+      .fs_linked = fs_linked,
+      .vs_linked_count = vs_linked_count,
+      .fs_linked_count = fs_linked_count,
       .solid_color = {1, 1, 1, 1},
       .conv = desc->fragment->conv,
-      .depth_format = desc->depth_format,
-      .stencil_format = desc->stencil_format,
+      .depth_format = z_format,
+      .stencil_format = s_format,
       .sample_count = desc->samples > 1 ? (desc->samples > UINT32_MAX ? UINT32_MAX : (uint32_t)desc->samples) : 1,
    };
    /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
@@ -5964,10 +6122,17 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    const bool has_zs = desc->depth.texture || desc->stencil.texture;
    /* MM_MSAA=1: passes of four samples (off: the refusal below, as before) */
    const bool msaa_on = mm_switch_msaa();
-   if ((!desc->colors[0].texture && !(zs_on && has_zs)) || (has_zs && !zs_on) || desc->visibility ||
-       (desc->samples > 1 && !msaa_on) || desc->array_length > 1) {
+   /* A pass with no attachments at all (MapKit's SnapshotService): Metal sizes it by renderTargetWidth/Height and
+    * defaultRasterSampleCount, and its fragments reach memory only through buffers and textures they write. */
+   bool any_color = false;
+   for (unsigned i = 0; i < MM_MAX_COLORS; i++)
+      any_color |= desc->colors[i].texture != NULL;
+   const bool empty = !any_color && !has_zs;
+   if ((!desc->colors[0].texture && !(zs_on && has_zs) && !empty) || (has_zs && !zs_on) || desc->visibility ||
+       (desc->samples > 1 && !msaa_on) || desc->array_length > 1 || (empty && (!desc->width || !desc->height))) {
       MMD_REFUSE("mali-metal: not supported: this render pass (M2: colour attachments 0..%u with 0 set, no "
-                 "depth/stencil, no visibility buffer, one sample, one layer)", MM_MAX_COLORS - 1);
+                 "depth/stencil, no visibility buffer, one sample, one layer; or no attachment at all, with "
+                 "renderTargetWidth/Height)", MM_MAX_COLORS - 1);
       return NULL;
    }
    /* The pass's samples a pixel: Metal's are its attachments' (2DMultisample textures, MM_MSAA), and
@@ -6007,17 +6172,19 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const struct NmbPassAttachment *a = zs_att[i];
       if (!a->texture)
          continue;
-      const uint64_t f = a->texture->desc.format;
-      const uint64_t ztype = a->texture->desc.type;
+      /* Depth32Float_Stencil8 (mo_texture_new_d32s8): the texture is its depth half, its stencil the stencil half */
+      NmbTexture *zt = i == 1 && a->texture->stencil ? a->texture->stencil : a->texture;
+      const uint64_t f = zt->stencil ? 252 : zt->desc.format;
+      const uint64_t ztype = zt->desc.type;
       if (mm_zs_format_kind(f) != i + 1 ||
           (ztype != 2 /* MTLTextureType2D */ && !(msaa && ztype == 4 /* 2DMultisample, in the tile buffer */))) {
          MMD_REFUSE("mali-metal: not supported: a texture of format %llu, type %llu as the %s attachment (MM_DEPTH: a 2D "
-                    "texture; depth is Depth16Unorm 250 or Depth32Float 252, stencil is Stencil8 253; "
-                    "Depth32Float_Stencil8 260 is not taken)", (unsigned long long)f,
+                    "texture; depth is Depth16Unorm 250, Depth32Float 252 or Depth32Float_Stencil8 260, stencil is "
+                    "Stencil8 253 or Depth32Float_Stencil8 260)", (unsigned long long)a->texture->desc.format,
                     (unsigned long long)a->texture->desc.type, zs_name[i]);
          return NULL;
       }
-      struct mm_image *img = mo_texture_level_image(a->texture, a->level);
+      struct mm_image *img = mo_texture_level_image(zt, a->level);
       if (!img || a->slice || a->depth_plane || a->store > 1 || a->load > 2) {
          MMD_REFUSE("mali-metal: not supported: the %s attachment's level/slice/plane %llu/%llu/%llu, load %llu, store "
                     "%llu (a level it has, slice 0, load, clear or don't care, store or don't care)", zs_name[i],
@@ -6070,13 +6237,15 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       }
       if (!mo_ycc_target_ok(c->texture, i))
          return NULL;
-      struct mm_image *img = mo_texture_level_image(c->texture, c->level);
+      /* a 2D array's slice: a 2D view of that layer (mo_texture_slice_image); any other texture's slice 0 */
+      struct mm_image *img = mo_texture_slice_image(c->texture, c->level, c->slice);
       /* MM_MSAA, a pass of four samples: MultisampleResolve (2), and StoreAndMultisampleResolve (3) -- its store half
        * has nowhere to go, as the multisampled texture is memoryless (mo_texture_msaa_ok): both are the encoder's
        * resolve, the writeback averaging the tile's four samples into the resolve texture */
-      if (!img || c->slice || c->depth_plane || c->store > (msaa ? 3 : 1) || c->load > 2) {
+      if (!img || c->depth_plane || c->store > (msaa ? 3 : 1) || c->load > 2) {
          MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
-                    "store %llu (M2: a level it has, slice 0, load, clear or don't care, store or don't care%s)", i,
+                    "store %llu (M2: a level it has, slice 0 or a 2D array's slice, load, clear or don't care, store or "
+                    "don't care%s)", i,
                     (unsigned long long)c->level, (unsigned long long)c->slice, (unsigned long long)c->depth_plane,
                     (unsigned long long)c->load, (unsigned long long)c->store,
                     msaa ? "; MM_MSAA: or (store and) multisample resolve" : "");
@@ -6129,13 +6298,15 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const struct NmbPassAttachment *c = i < MM_MAX_COLORS ? &desc->colors[i] : zs_att[i - MM_MAX_COLORS];
       if (!c->texture)
          continue;
-      const NmbTexture *o = mo_texture_owner(c->texture);
-      const uint64_t lw = c->texture->desc.width >> c->level, lh = c->texture->desc.height >> c->level;
+      /* a Depth32Float_Stencil8 stencil attachment writes the texture's Stencil8 half */
+      const NmbTexture *ct = i == MM_MAX_COLORS + 1 && c->texture->stencil ? c->texture->stencil : c->texture;
+      const NmbTexture *o = mo_texture_owner(ct);
+      const uint64_t lw = ct->desc.width >> c->level, lh = ct->desc.height >> c->level;
       if (c->load != 1 && c->store == 1 && o->desc.type == 2 && desc->width >= (lw ? lw : 1) &&
           desc->height >= (lh ? lh : 1))
-         mo_texture_written(c->texture, (unsigned)c->level);
+         mo_texture_written(ct, (unsigned)c->level);
       else if (c->load == 1 || c->store == 1)
-         mo_texture_fresh(c->texture, (unsigned)c->level, 1);
+         mo_texture_fresh(ct, (unsigned)c->level, 1);
       /* MM_MSAA: the resolve texture is written by the writeback, all of it when the pass covers its level */
       if (i < MM_MAX_COLORS && msaa && c->store >= 2 && c->resolve_texture) {
          const NmbTexture *r = c->resolve_texture;
@@ -6146,7 +6317,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
             mo_texture_fresh(r, (unsigned)c->resolve_level, 1);
       }
    }
-   const int merge = has_zs ? 0 : mo_pass_merge_mode(); /* a pass with depth or stencil is its own */
+   const int merge = has_zs || empty ? 0 : mo_pass_merge_mode(); /* one with depth, stencil or nothing is its own */
    if (merge)
       mo_pass_merge_try(cb, e, merge,
                         (uint64_t)(pd.width ? pd.width : desc->colors[0].texture->desc.width >> desc->colors[0].level) *
@@ -6322,6 +6493,14 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
       MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment or kernel textures 0..%u)", index, stage,
                  MM_MAX_TEXTURES - 1);
+      return false;
+   }
+   /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
+    * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
+   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */ && !mo_texture_cpu(t)) {
+      MMD_REFUSE("mali-metal: not supported: texture %u is a multisampled texture of format %llu, which has no memory "
+                 "to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
+                 (unsigned long long)t->desc.format);
       return false;
    }
    /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
@@ -6829,7 +7008,7 @@ mo_texture_level(const NmbTexture *t, uint64_t level, uint32_t *w, uint32_t *h, 
    if (!t || level >= t->desc.levels || !t->image)
       return false;
    mm_image_level(t->image, (unsigned)level, w, h, offset, pitch);
-   if (!t->of && t->desc.levels == 1 && !mm_image_is_cube(t->image)) { /* a cube: Mesa's layout, face 0 */
+   if (!t->of && t->desc.levels == 1 && !mm_image_is_cube(t->image) && mm_image_layers(t->image) < 2) { /* a cube or an array: Mesa's layout, its first */
       *offset = 0;
       *pitch = (uint32_t)t->row_pitch;
    }

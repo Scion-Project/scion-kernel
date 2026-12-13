@@ -793,6 +793,99 @@ test_depth_only(void)
    zfix_finish(&x);
 }
 
+/* A pass of no attachments (MapKit's SnapshotService): sized by renderTargetWidth/Height, one colour slot with no
+ * memory and no write, no Z/S extension; the pipeline of no attachments draws into it */
+static unsigned
+empty_check(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t frag, uint32_t w, uint32_t h, bool quiet)
+{
+   struct zchecker c = {.f = f, .quiet = quiet};
+   const void *job = zat(&c, frag, pan_size(FRAGMENT_JOB), "fragment job");
+   const uint8_t *fbd = zat(&c, st->fbd, ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)) +
+                                            pan_size(RENDER_TARGET), "framebuffer descriptor");
+   if (!job || !fbd)
+      return c.problems + 1;
+   pan_section_unpack(job, FRAGMENT_JOB, PAYLOAD, payload);
+   struct mali_framebuffer_pointer_packed tagp = {.opaque = {(uint32_t)(payload.framebuffer & 0x3f)}};
+   pan_unpack(&tagp, FRAMEBUFFER_POINTER, tag);
+   if ((payload.framebuffer & ~0x3full) != st->fbd || tag.zs_crc_extension_present || tag.render_target_count != 1)
+      ZPROBLEM(&c, "the fragment job's framebuffer 0x%llx (Z/S tag %d, %u targets)",
+               (unsigned long long)payload.framebuffer, tag.zs_crc_extension_present, tag.render_target_count);
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   if (fb.width != w || fb.height != h)
+      ZPROBLEM(&c, "framebuffer %ux%u, not %ux%u", fb.width, fb.height, w, h);
+   if (fb.has_zs_crc_extension || fb.z_write_enable || fb.s_write_enable || fb.render_target_count != 1 ||
+       fb.sample_count != 1)
+      ZPROBLEM(&c, "Z/S extension %d, writes %d/%d, %u targets, %u samples", fb.has_zs_crc_extension,
+               fb.z_write_enable, fb.s_write_enable, fb.render_target_count, fb.sample_count);
+   if (fb.pre_frame_0 != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER ||
+       fb.pre_frame_1 != MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
+      ZPROBLEM(&c, "a pre-frame shader in a pass of no attachments");
+   pan_cast_and_unpack(fbd + ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET)), RENDER_TARGET, rt);
+   if (rt.rgb.write_enable || rt.rgb.writeback_buffer.base)
+      ZPROBLEM(&c, "colour target 0 written (%d) to 0x%llx", rt.rgb.write_enable,
+               (unsigned long long)rt.rgb.writeback_buffer.base);
+   return c.problems;
+}
+
+static void
+empty_mut_write(struct mm_fake_gpu *f, const struct mm_pass_stats *st)
+{
+   uint8_t *p = (uint8_t *)fbd_ptr(f, st) + ALIGN_POT(pan_size(FRAMEBUFFER), pan_alignment(RENDER_TARGET));
+   pan_cast_and_unpack(p, RENDER_TARGET, rt);
+   rt.rgb.write_enable = true;
+   MALI_RENDER_TARGET_pack((struct mali_render_target_packed *)p, &rt);
+}
+
+static void
+empty_mut_size(struct mm_fake_gpu *f, const struct mm_pass_stats *st)
+{
+   void *fbd = fbd_ptr(f, st);
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   fb.width = W / 2;
+   MALI_FRAMEBUFFER_PARAMETERS_pack(pan_section_ptr(fbd, FRAMEBUFFER, PARAMETERS), &fb);
+}
+
+static void
+test_no_attachments(void)
+{
+   struct zfix x;
+   if (!zfix_init(&x))
+      return;
+   struct mm_pipeline *pipe = zpipeline(&x, 0, 0, 0);
+   CHECK(pipe, "a pipeline of no attachments: %s", mm_last_error());
+   struct mm_pass_desc pd = {.width = W, .height = H};
+   struct mm_pass *pass = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
+   CHECK(pass, "a pass of no attachments, %ux%u: %s", W, H, mm_last_error());
+   if (pass) {
+      struct mm_draw d = zdraw(&x, pipe);
+      CHECK(mm_pass_draw(pass, &d), "draw: %s", mm_last_error());
+      uint64_t vtc = 0, frag = 0;
+      CHECK(mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+      struct mm_pass_stats st;
+      mm_pass_get_stats(pass, &st);
+      decode_ok(&x, vtc, "no-attachment draw", NULL, 0);
+      decode_ok(&x, frag, "no-attachment fragment job", NULL, 0);
+      CHECK(empty_check(x.f, &st, frag, W, H, false) == 0, "the pass of no attachments has problems");
+      static const struct {
+         const char *name;
+         void (*fn)(struct mm_fake_gpu *, const struct mm_pass_stats *);
+      } twins[] = {{"no attachments: colour 0 written", empty_mut_write}, {"no attachments: half wide", empty_mut_size}};
+      for (unsigned i = 0; i < ARRAY_SIZE(twins); i++) {
+         uint8_t saved[256];
+         memcpy(saved, fbd_ptr(x.f, &st), sizeof(saved));
+         twins[i].fn(x.f, &st);
+         CHECK(empty_check(x.f, &st, frag, W, H, true) > 0, "twin \"%s\": the checker did not see it", twins[i].name);
+         memcpy(fbd_ptr(x.f, &st), saved, sizeof(saved));
+      }
+      mm_pass_destroy(pass);
+   }
+   struct mm_pass_desc nosize = {.width = W};
+   CHECK(!mm_pass_begin(x.dev, &nosize) && strstr(mm_last_error(), "no attachments and no size"),
+         "a pass of no attachments and no height: %s", mm_last_error());
+   mm_pipeline_destroy(pipe);
+   zfix_finish(&x);
+}
+
 /* MTLLoadActionLoad of depth and stencil: the Z/S pre-frame shader; with a colour load beside it; a memoryless
  * depth buffer (cleared, never stored) */
 static void
@@ -949,8 +1042,12 @@ test_depth_refusals(void)
          "a Depth32Float_Stencil8 pipeline: %s", mm_last_error());
    CHECK(!zpipeline(&x, MM_FMT_BGRA8_UNORM, FMT_S8, 0) && !zpipeline(&x, MM_FMT_BGRA8_UNORM, 0, FMT_D32F),
          "a stencil format as depth, or a depth format as stencil, made a pipeline");
-   CHECK(!zpipeline(&x, 0, 0, 0) && strstr(mm_last_error(), "without colour attachment 0"),
-         "a pipeline of no attachment at all: %s", mm_last_error());
+   struct mm_pipeline_desc c1 = {
+      .vs = MM_VS_POS_UV, .fs = MM_FS_SOLID, .color_formats = {0, MM_FMT_BGRA8_UNORM}, .attribute_count = 2,
+      .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16}, .solid_color = {1, 0, 0, 1},
+   };
+   CHECK(!mm_pipeline_new(x.dev, &c1) && strstr(mm_last_error(), "without colour attachment 0"),
+         "a pipeline of colour attachment 1 and not 0: %s", mm_last_error());
 
    struct mm_pass_desc bad = {.colors = {{.image = x.d32, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
    CHECK(!mm_pass_begin(x.dev, &bad) && strstr(mm_last_error(), "as colour attachment"),
@@ -1046,6 +1143,7 @@ mm_test_depth(void)
    CHECK(mm_switch_depth(), "MM_DEPTH=1 does not turn the switch on");
    test_depth_stencil();
    test_depth_only();
+   test_no_attachments();
    test_depth_load();
    test_depth_sampled();
    test_depth_refusals();

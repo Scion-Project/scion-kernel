@@ -850,6 +850,26 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    return true;
 }
 
+/* -- sincos -------------------------------------------------------------- */
+
+/* air.{,fast_,precise_}sincos(x, ptr cos): returns sin(x) and writes cos(x)
+ * through the pointer, a local in every module that calls it. Before this the
+ * pointer reached math_op as an argument and stopped celosia::vertexShader at
+ * "a pointer where a number belongs". */
+static bool
+sincos_op(struct air_ctx *c, const struct air_inst *in)
+{
+   if (in->num_operands != 3)
+      return air_error(c, "intrinsic: air.sincos of %u arguments", in->num_operands - 1);
+   nir_def *x = air_get_ssa(c, in->operands[1]);
+   if (!x)
+      return false;
+   if (!air_store_through(c, in->operands[2], nir_fcos(&c->b, x), in->base.type))
+      return false;
+   air_set(c, &in->base, air_val_ssa(c, nir_fsin(&c->b, x)));
+   return true;
+}
+
 /* -- function constants ------------------------------------------------- */
 
 /* air.is_function_constant_defined(ptr to the constant's global)
@@ -2655,6 +2675,9 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
 
    if (!strcmp(n.part[0], "is_function_constant_defined"))
       return fc_defined_op(c, in);
+   if (!strcmp(n.part[0], "sincos") || !strcmp(n.part[0], "fast_sincos") ||
+       !strcmp(n.part[0], "precise_sincos"))
+      return sincos_op(c, in);
    if (n.num >= 2 && !strcmp(n.part[0], "wg") && !strcmp(n.part[1], "barrier"))
       return barrier_op(c, in, false);
    if (n.num >= 2 && !strcmp(n.part[0], "simdgroup") && !strcmp(n.part[1], "barrier"))
