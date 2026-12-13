@@ -83,4 +83,12 @@ mutant "an open on a dead block" '/^mfc_session_open/,/^}/s/^	if (s->state == MF
 mutant "the answer not waited for long enough" 's/#define MFC_ANSWER_MS           2000u/#define MFC_ANSWER_MS           20u/'
 mutant "frame buffers not one with each frame" 's/io->wr(io->ctx, MFC_R_D_INIT_OPTIONS, 1u << 3); /io->wr(io->ctx, MFC_R_D_INIT_OPTIONS, 0);       /'
 mutant "stale addresses kept for slots the block let go" 's/^	s->given \&= r->held;            .*$//'
+mutant "the pool: a frame larger than a piece given one" 's/if (bytes == 0 || bytes > MFC_POOL_PIECE) {/if (bytes == 0) {/'
+mutant "the pool: a piece given to two frames" '/^mfc_pool_take/,/^}/s/^			p->taken |= 1u << i;$//'
+mutant "the pool: a piece still mapped given again" '/^mfc_pool_take/,/^}/s/if (((p->taken | p->lost) \& (1u << i)) == 0) {/if ((p->taken \& (1u << i)) == 0) {/'
+mutant "the pool: a piece still mapped not marked" '/^mfc_pool_give/,/^}/s/^		p->lost |= 1u << piece;$//'
+mutant "the pool: a piece that is no frame's given back" '/^mfc_pool_give/,/^}/s/if (piece >= p->pieces || (p->taken \& (1u << piece)) == 0) {/if (piece >= 32) {/'
+mutant "the pool: a piece back stays taken" '/^mfc_pool_give/,/^}/s/^	p->taken \&= ~(1u << piece);$//'
+mutant "the pool: more pieces than it has" 's/p->pieces = pieces > MFC_POOL_PIECES ? MFC_POOL_PIECES : pieces;/p->pieces = pieces;/'
+mutant "the pool: a piece too small for a 1080p frame" 's/#define MFC_POOL_PIECE          0x380000u/#define MFC_POOL_PIECE          0x300000u/'
 echo "mfc-session-test: all of it holds, and each of the $caught variants broken on purpose was caught"

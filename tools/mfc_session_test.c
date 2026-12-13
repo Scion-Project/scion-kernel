@@ -475,6 +475,52 @@ test_too_large(void)
 	CHECK(M.violations == 0, "the model: %s", M.why);
 }
 
+/* the frames' pool: the lowest free piece, nothing for a frame larger than a piece, a piece still mapped never again */
+static void
+test_pool(void)
+{
+	struct mfc_pool p;
+	uint32_t i;
+
+	current = "the frames' pool";
+	/* a piece holds the largest frame the pool is for, each plane rounded to a 4 KB page */
+	CHECK(2088960u + 1075200u <= MFC_POOL_PIECE && ((2088960u + 4095u) & ~4095u) + ((1075200u + 4095u) & ~4095u) <= MFC_POOL_PIECE,
+	    "a 1920x1088 frame fits a piece (%#x)", MFC_POOL_PIECE);
+	CHECK(MFC_POOL_PIECE % 4096 == 0 && MFC_POOL_PIECES <= 32, "a piece is whole pages, the pieces fit the bits");
+	mfc_pool_set(&p, 99);
+	CHECK(p.pieces == MFC_POOL_PIECES, "no more pieces than the pool has (%u)", p.pieces);
+	mfc_pool_set(&p, 3);
+	CHECK(p.pieces == 3 && mfc_pool_free(&p) == 3, "three pieces were had at boot");
+	CHECK(mfc_pool_take(&p, 0) == -1, "no piece for nothing");
+	CHECK(mfc_pool_take(&p, MFC_POOL_PIECE + 1) == -1 && mfc_pool_free(&p) == 3, "no piece for a frame larger than one");
+	CHECK(mfc_pool_take(&p, MFC_POOL_PIECE) == 0, "a frame of exactly a piece");
+	CHECK(mfc_pool_take(&p, 4096) == 1 && mfc_pool_take(&p, 4096) == 2, "the lowest free piece, each once");
+	CHECK(mfc_pool_take(&p, 4096) == -1 && mfc_pool_free(&p) == 0, "none when all are frames'");
+	CHECK(!mfc_pool_give(&p, 3, false) && !mfc_pool_give(&p, 31, false) && !mfc_pool_give(&p, 32, false) && p.taken == 7,
+	    "a piece the pool does not have is not given back");
+	CHECK(mfc_pool_give(&p, 1, false) && mfc_pool_free(&p) == 1, "a piece back");
+	CHECK(!mfc_pool_give(&p, 1, false) && !mfc_pool_give(&p, 1, true) && p.lost == 0, "not twice");
+	CHECK(mfc_pool_take(&p, 8192) == 1, "and it is the next frame's");
+	CHECK(mfc_pool_give(&p, 0, true) && p.lost == 1 && mfc_pool_free(&p) == 0, "a piece back that somebody still maps");
+	CHECK(mfc_pool_take(&p, 4096) == -1, "is no frame's again");
+	CHECK(mfc_pool_give(&p, 2, false) && mfc_pool_give(&p, 1, false) && mfc_pool_free(&p) == 2, "the others back");
+	CHECK(mfc_pool_take(&p, 4096) == 1 && mfc_pool_take(&p, 4096) == 2 && mfc_pool_take(&p, 4096) == -1, "two pieces are left");
+	/* every order of sixteen pieces: each piece one frame's at a time */
+	mfc_pool_set(&p, MFC_POOL_PIECES);
+	for (i = 0; i < 4 * MFC_POOL_PIECES; i++) {
+		int got = mfc_pool_take(&p, 1 + i * 1000);
+		uint32_t before = p.taken;
+		CHECK(i < MFC_POOL_PIECES ? got == (int)i : got == -1, "take %u gives %d", i, got);
+		if (i >= MFC_POOL_PIECES) {
+			uint32_t back = (i * 7) % MFC_POOL_PIECES;
+			CHECK(mfc_pool_give(&p, back, false) && mfc_pool_take(&p, 4096) == (int)back && p.taken == before,
+			    "piece %u back and taken again", back);
+		}
+	}
+	mfc_pool_set(&p, 0);
+	CHECK(mfc_pool_take(&p, 4096) == -1 && mfc_pool_free(&p) == 0, "no pool, no piece");
+}
+
 int
 main(void)
 {
@@ -487,6 +533,7 @@ main(void)
 	test_shown_not_ours();
 	test_shown_let_go();
 	test_too_large();
+	test_pool();
 	printf("mfc_session_test: %lu checks, %lu failed\n", checks, failed);
 	return failed != 0;
 }
