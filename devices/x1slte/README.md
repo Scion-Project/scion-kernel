@@ -18,7 +18,8 @@ The kernel files are APSL-2.0 (Jesvi-iOS's LICENSE: xnu/files is a derivative of
 are MIT. They are named `redwood_*` as that tree names them (it grew out of HakiOS's redwood port).
 
 Not taken: the Wi-Fi driver for the BCM4375 (written from Samsung's bcmdhd; Scion's Wi-Fi is brcmfmac only), the TEEGRIS
-client (Samsung's TEE), the fingerprint and Apple account tools, the y2s flashing script, and the rest of the tree, which is HakiOS's
+client (Samsung's TEE), the fingerprint and Apple account tools, the y2s flashing script, the camera sensors' register
+tables (generated from Samsung's GPL-2.0 setfiles: the camera driver is here without them, so it needs its own tables to run), and the rest of the tree, which is HakiOS's
 and which Scion already has.
 
 ## To build it
