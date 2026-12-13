@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **970 arguments**: 859 read by the kernel, 24 by the loader, 107 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **971 arguments**: 860 read by the kernel, 24 by the loader, 107 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -554,7 +554,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (143)
+## CPU, memory and boot (144)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -659,6 +659,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetcrashterse` | K | `(patch)` | `CONFIG_SWEETCRASHTERSE` |  |
 | `sweeteacces` | K | `(patch)` | `CONFIG_SWEETEACCES` |  |
 | `sweetfast` | K | `(patch)` | `CONFIG_SWEETFAST` |  |
+| `sweetfb_align` | K | `(patch)` | `CONFIG_SWEETFB_ALIGN` |  |
 | `sweetfb_cav` | K | `(patch)` | `CONFIG_SWEETFB_CAV` |  |
 | `sweetfb_dpp` | K | `(patch)`, `starlte_warm.c` | `CONFIG_SWEETFB_DPP` |  |
 | `sweetfb_frameinfo` | K | `(patch)` | `CONFIG_SWEETFB_FRAMEINFO` |  |
