@@ -1,7 +1,9 @@
 # Hardware video on iOS 27 (the Exynos 9810's MFC)
 
-Status: stages 1 and 2 of the port. Code, unit-tested on a computer; **not yet run on a phone**: the firmware has never
-been started on a phone on either line, so nothing below about its behaviour is measured. Off by default (`mfc=` not
+Status: stages 1 and 2 of the port. Stage 2's decode **ran right on phone 2 (13 Dec 2026)** straight through the
+device, up to 1920x1080 with B-frames, every frame's CRC ffmpeg's; through VideoToolbox it is **not yet tested** (the
+test tool crashes inside VideoToolbox; see the phone test), so nothing here says yet that an app's video is decoded
+by the block. Off by default (`mfc=` not
 given: nothing mapped, read or written; the decoder library is not on the root unless `ENABLE_VIDEO_MFC=1` built it).
 Without both, iOS 27 decodes and encodes all video in software, as before. Stage 1 decodes nothing; stage 2 decodes
 H.264, 8 bits, 4:2:0, frames only, up to 1080p, and leaves everything else to iOS's software decoder.
@@ -230,11 +232,22 @@ Four ways to get frames the block can address were weighed:
 | Decode into the window, copy each frame out | no allocator change | the window (31 MB for a session) cannot hold 1080p's frames (45 MB) beside the session; and a copy of every frame is the CPU time and heat the block is there to save |
 | The block's SysMMUs (any page, mapped for the block) | lifts the limit, and is the hardening step named above | a bring-up of its own: page tables, faults, the firmware's own mappings; stage 1 read the SysMMUs as version 0 with CTRL 0x4 |
 
-Taken: the first. The fork's `vm_page_find_contiguous()` walks the extra RAM when the caller's ceiling is below the
-page array, behind the boot-arg **`lowmem=1`** (off by default until its own phone test passes). Without it IOKit
-gives nothing below 4 GB and says so, `mfc=4`'s second pass reports no memory, `mfc=5` makes no device, and video stays
-in software. So hardware decode needs both on the line: `lowmem=1 mfc=5`. The SysMMUs remain the next step: they would
-make the frames' addresses the block's own, and stop the block from writing anywhere else.
+Taken: the first, with a pool. The fork's `vm_page_find_contiguous()` walks the extra RAM when the caller's ceiling
+is below the page array, behind the boot-arg **`lowmem=1`** (off by default). Without it IOKit gives nothing below
+4 GB and says so, `mfc=4`'s second pass reports no memory, `mfc=5` makes no device, and video stays in software. So
+hardware decode needs both on the line: `lowmem=1 mfc=5`.
+
+**The frames' pool.** Phone 2, 13 Dec 2026, `lowmem=1`: at boot the VM gave `mfc=4`'s frames below 4 GB and the
+self-test passed both ways; four minutes after boot 1 MB in one piece below 4 GB was had, 2 MB and 4 MB were not
+(141935 of 738916 pages wired, spread over the whole low bank; the allocator scanned all 359907 low pages and could
+move nothing). A 1920x1088 frame is 3.1 MB in one piece, asked for when a video starts. So under `mfc=5` the surfaces'
+driver takes 16 pieces of 3.5 MB (56 MB) below 4 GB when it starts, early in boot, and keeps them: a frame that fits a
+piece gets the lowest free one, zeroed, and gives it back when its surface goes (`hakios.mfc_session.h`, `mfc_pool_*`;
+a piece that comes back still mapped by somebody leaves the pool). A larger frame (4K) is asked of the VM there and
+then and will usually not be had: that video stays in software. The pool is the price of `mfc=5` and is not taken
+without it; it is the carve-out's cost only while the switch is on, and with no change to the loader or the device
+tree. The SysMMUs remain the next step: they would make the frames' addresses the block's own, stop the block from
+writing anywhere else, and give the pool's RAM back.
 
 ## Phone test, stage 1
 
@@ -264,6 +277,23 @@ word; the firmware's date on the test phones; whether their VENDOR partitions ar
 file; whether the window reads back what is written.
 
 ## Phone test, stage 2
+
+**Run on phone 2, 13 Dec 2026** (kernel: xnu #141 + #134 with the frames' pool; `lowmem=1 mfc=4`, then `lowmem=1 mfc=5`
+with `mfc27.dylib` in videocodecd):
+
+| Test | Result |
+|---|---|
+| A (`lowmem=1 mfc=4`) | **passed**: frames in the window 6 of 6 right; frames in XNU's memory: 8 frames of 45056 bytes from 0x80241000, 6 of 6 right; `the self-test passed both ways` |
+| start under `mfc=5` | `the frames' pool: 16 of 16 pieces of 3584 KB below 4 GB (the first at 0x80201000)`; `/dev/hakios-mfc is there`; `SCIONMFC[238]: the Exynos MFC's decoder registered for 'avc1'` |
+| B (`direct`), 9 to 25 min after boot | **passed**, every frame's CRC ffmpeg's: `bars601.mp4` (640x480) 60 right, 0 WRONG; `bars709.mp4` (1920x1080) plain and seek 60 right; `t720.mp4` (1280x720 high, 3 B-frames) 60 right at 171 frames a second; `t1080.mp4` (1920x1080 high, 3 B-frames) plain, seek, cont, paced: 60 right each, 99 frames a second unpaced. 10 sessions, 0 errors, 0 damaged, no odd answer |
+| C (through VideoToolbox) | **not run: the tool crashes** inside `VTDecompressionSessionCreate` (signal 11, a null pointer + 0x10 in VideoToolbox) for `sw`, `hw` and `any` alike, so before any decoder is chosen: a fault of VideoToolbox in a command-line tool on this port, not of the block. Open |
+| D (load and heat) | in part: `direct loop=45 t1080.mp4` (the dev shell ends a command at 60 s): 960 frames right, 0 WRONG, paced; the tool's processor time 8.3 s of 45.8 s (CRC of every frame included); SoC 46.6 C before, 47.9 C after. The comparison with software waits for C |
+
+(`t720.mp4` and `t1080.mp4`: `testsrc2`, 2 s, as `a720.mp4`/`a1080.mp4` but at 110 and 160 kbit/s, small enough for the
+console; the tool read the files itself, AVAssetReader giving a command-line tool no track on this port.)
+
+The run as written (not all of it done yet):
+
 
 Only after stage 1's test passed on the same phone. Silent: the clips have no audio track, nothing is played and
 nothing is drawn; no sound, vibration or light. No owner-present step.
