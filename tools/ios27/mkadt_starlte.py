@@ -46,6 +46,17 @@ def set_prop(node, name, value):
     node.props.append((name, 0, value))
 
 
+def set_platform_name(root, adt_path, default):
+    """The root's platform-name, as the donor tree has it (else the SoC its chip-id names). MobileGestalt answers
+    HardwarePlatform from it; without it CoreVideo logs "Failed to read HardwarePlatform, MG query returned NULL" and
+    PosterBoard's poster snapshot path aborts, so the wallpaper picker spins for ever (docs/ios27/UI-NIGHT-1114.md)."""
+    name = None
+    if adt_path and os.path.exists(adt_path):
+        donor, _ = adt.parse(open(adt_path, 'rb').read())
+        name = dict((k, v) for k, f, v in donor.props).get('platform-name')
+    set_prop(root, 'platform-name', name if name and name.strip(b'\0') else mkadt.cstr(default))
+
+
 def child(node, name):
     for candidate in node.children:
         if candidate.prop('name') == mkadt.cstr(name):
@@ -75,6 +86,7 @@ def ipad_identity(root, adt_path):
     set_prop(chosen, 'display-scale', mkadt.u32(2))
     set_prop(chosen, 'chip-id', mkadt.u32(0x8010))
     set_prop(root, 'model', mkadt.cstr('iPad7,11'))
+    set_platform_name(root, adt_path, 't8010')
     set_prop(root, 'target-type', mkadt.cstr('J171'))
     set_prop(root, 'target-sub-type', mkadt.cstr('J171AP'))
     return IPAD_CANVAS, ('J171AP', 'iPad7,11')
@@ -100,6 +112,7 @@ def iphone11_identity(root, adt_path):
     set_prop(chosen, 'display-scale', mkadt.u32(2))
     set_prop(chosen, 'chip-id', mkadt.u32(0x8030))
     set_prop(root, 'model', mkadt.cstr('iPhone12,1'))
+    set_platform_name(root, adt_path, 't8030')
     set_prop(root, 'target-type', mkadt.cstr('N104'))
     set_prop(root, 'target-sub-type', mkadt.cstr('N104AP'))
     return IPHONE11_CANVAS, ('N104AP', 'iPhone12,1')
@@ -126,6 +139,7 @@ def iphone7_identity(root, adt_path):
     set_prop(chosen, 'display-scale', mkadt.u32(2))
     set_prop(chosen, 'chip-id', mkadt.u32(0x8010))
     set_prop(root, 'model', mkadt.cstr('iPhone9,1'))
+    set_platform_name(root, adt_path, 't8010')
     set_prop(root, 'target-type', mkadt.cstr('D10'))
     set_prop(root, 'target-sub-type', mkadt.cstr('D10AP'))
     return IPHONE7_CANVAS, ('D10AP', 'iPhone9,1')
