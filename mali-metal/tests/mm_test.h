@@ -42,6 +42,7 @@ void mm_test_drm(void);
 void mm_test_replay(void);
 void mm_test_m3(void);
 void mm_test_compute(void);
+void mm_test_visible(void); /* MM_VISIBLE: visible functions held, kernels of a stitched graph's shape, texture writes */
 void mm_test_scratch(void);
 void mm_test_n5(void);
 void mm_test_n71(void);

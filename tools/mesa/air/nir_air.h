@@ -679,6 +679,12 @@ bool air_function_constants_hash(void *mem_ctx, const void *bitcode, size_t size
 int air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char **calls,
                      const char **error);
 
+/* The name of the function the module's entry metadata names -- a stage's
+ * entry point or, for an air.visible module, the library function -- without
+ * translating anything; NULL when there is none (or it has no body).
+ */
+const char *air_module_entry_point(void *mem_ctx, const void *bitcode, size_t size);
+
 /* Lowers the variable-based I/O, system values, and 16-bit image stores emitted
  * by air_to_nir() into intrinsics ready for pan_preprocess_nir(). Leaves
  * load_constant intact when nir->constant_data_size > 0 so the driver can bind

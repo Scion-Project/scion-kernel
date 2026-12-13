@@ -25,6 +25,7 @@ main(int argc, char **argv)
    mm_test_replay();
    mm_test_m3();
    mm_test_compute();
+   mm_test_visible();
    mm_test_n5();
    mm_test_n71();
    mm_test_n8();

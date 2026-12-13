@@ -68,6 +68,7 @@ struct mm_air_function {
    struct air_function_constant_value *fc_values;
    unsigned num_fc_values;
    bool specialized;
+   bool visible; /* MM_VISIBLE: a visible function, held only (stage MESA_SHADER_NONE, no interface) */
    uint8_t fc_hash[32];
 };
 
@@ -475,9 +476,16 @@ mm_air_library_new(const void *bytes, size_t size, bool bare_air)
       const char *err = NULL;
       struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
       if (!air_to_nir(ctx, copy, size, NULL, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, &err)) {
-         mm_set_error("mali-metal: not supported: AIR module: %s", err ? err : "unreadable");
-         ralloc_free(ctx);
-         return NULL;
+         /* MM_VISIBLE: a module of one visible function is a library of that function (mm_air_function_new) */
+         const char *serr = NULL;
+         memset(&info, 0, sizeof(info));
+         if (mm_switch_visible() && air_module_stage(ctx, copy, size, NULL, &serr) == MESA_SHADER_NONE)
+            info.entry_point = air_module_entry_point(ctx, copy, size);
+         if (!info.entry_point) {
+            mm_set_error("mali-metal: not supported: AIR module: %s", err ? err : "unreadable");
+            ralloc_free(ctx);
+            return NULL;
+         }
       }
       l->count = 1;
       l->names = ralloc_array(ctx, const char *, 1);
@@ -546,6 +554,17 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
    struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
    if (!air_to_nir(ctx, f->bitcode, f->size, f->entry, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &f->info,
                    &err)) {
+      /* MM_VISIBLE: a visible function ([[visible]], [[stitchable]]: no stage, no interface) is one to hold, as
+       * Metal's MTLFunctionTypeVisible is: what a library hands out and a stitched library names. No pipeline is
+       * made of one (each refuses by the stage); a stitched kernel is a module of its own, which holds their code. */
+      const char *serr = NULL;
+      if (mm_switch_visible() && air_module_stage(ctx, f->bitcode, f->size, NULL, &serr) == MESA_SHADER_NONE) {
+         memset(&f->info, 0, sizeof(f->info));
+         f->info.stage = MESA_SHADER_NONE;
+         f->stage = MESA_SHADER_NONE;
+         f->visible = true;
+         return f;
+      }
       mm_set_error("mali-metal: not supported: function %s: %s", f->entry, err ? err : "unreadable");
       ralloc_free(ctx);
       return NULL;
@@ -613,7 +632,7 @@ mm_air_function_type(const struct mm_air_function *f)
    case MESA_SHADER_COMPUTE:
       return 3; /* MTLFunctionTypeKernel */
    default:
-      return 0;
+      return f->visible ? 5 /* MTLFunctionTypeVisible */ : 0;
    }
 }
 
@@ -817,10 +836,10 @@ static const char *
 mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
 {
    *ubo_mask = 0;
-   if (nir->info.stage == MESA_SHADER_COMPUTE && nir->info.num_images)
-      return "texture writes and read-write textures (v6 has them as attribute images, which the encoder does not "
-             "bind)";
-   if (nir->info.num_images)
+   /* MM_VISIBLE: a kernel's stores to and loads from 2D textures are attribute images the dispatch binds
+    * (mm_pass_dispatch); every other image operation, and an image in a vertex or fragment function, refuses */
+   const bool images = nir->info.stage == MESA_SHADER_COMPUTE && mm_switch_visible();
+   if (nir->info.num_images && !images)
       return "texture writes and read-write textures (v6 has them as attribute images, which the encoder does not "
              "bind)";
    if (nir->info.num_ssbos)
@@ -836,9 +855,21 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
                   return "SIMD-group functions (Bifrost's groups are 4 threads, and a kernel written for Apple's 32 "
                          "sizes its arrays by that)";
                if (nir_intrinsic_infos[intr->intrinsic].name &&
-                   strstr(nir_intrinsic_infos[intr->intrinsic].name, "image"))
-                  return "texture writes and read-write textures (v6 has them as attribute images, which the encoder "
-                         "does not bind)";
+                   strstr(nir_intrinsic_infos[intr->intrinsic].name, "image")) {
+                  if (!images)
+                     return nir->info.stage == MESA_SHADER_COMPUTE
+                               ? "texture writes and read-write textures (v6 has them as attribute images, which the "
+                                 "encoder does not bind; MM_VISIBLE=1 turns a kernel's on)"
+                               : "texture writes and read-write textures (v6 has them as attribute images, which the "
+                                 "encoder does not bind)";
+                  if (intr->intrinsic != nir_intrinsic_image_store && intr->intrinsic != nir_intrinsic_image_load)
+                     return "an operation on a written texture other than a write or a read (MM_VISIBLE: writes and "
+                            "reads)";
+                  if (nir_intrinsic_image_dim(intr) != GLSL_SAMPLER_DIM_2D || nir_intrinsic_image_array(intr))
+                     return "a write to a texture that is not a texture2d (MM_VISIBLE: texture2d)";
+                  if (!nir_src_is_const(intr->src[0]) || nir_src_as_uint(intr->src[0]) >= MM_MAX_TEXTURES)
+                     return "a written texture chosen at run time";
+               }
                if (intr->intrinsic == nir_intrinsic_load_constant)
                   return "constant data left after its lowering to a uniform buffer";
                if (intr->intrinsic == nir_intrinsic_load_ubo) {
@@ -1447,9 +1478,9 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       nir->info.shared_size = info.threadgroup_bytes;
       air_lower_panfrost_nir(nir);
       const int const_ubo = air_lower_constant_data_to_ubo(nir, &info);
-      if (nir->info.num_images) {
+      if (nir->info.num_images && !mm_switch_visible()) {
          mm_set_error("mali-metal: not supported: function %s: texture writes and read-write textures (v6 has them "
-                      "as attribute images, which the encoder does not bind)", fn->entry);
+                      "as attribute images, which the encoder does not bind; MM_VISIBLE=1 turns them on)", fn->entry);
          goto fail_ctx;
       }
       struct mm_kernel_lower kl = {.table = (int)nir->info.num_ubos};
@@ -1498,6 +1529,12 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       goto fail;
    }
 compiled:;
+   /* a binary the cache kept from a process with MM_VISIBLE on is refused as its compile is here */
+   if (out->cs.info.images_used && !mm_switch_visible()) {
+      mm_set_error("mali-metal: not supported: function %s: texture writes and read-write textures (v6 has them as "
+                   "attribute images, which the encoder does not bind; MM_VISIBLE=1 turns them on)", fn->entry);
+      goto fail;
+   }
    uint32_t csize;
    int32_t cubo;
    const uint32_t tail = 8 + 4 * MM_KERNEL_TRAILER;
