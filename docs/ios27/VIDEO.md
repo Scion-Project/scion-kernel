@@ -335,8 +335,19 @@ with `uiopen` from a launchd job): the film plays and loops in real time (`ready
 second a second, no error; two pictures of the screen 80 s apart show different frames). There the block is not
 used: WebKit's session has its own pixel-buffer pool, whose frames are not made with the block's property, so the
 library says `a frame of the pool will not do ...: software` at each pass and the software decoder plays it, as
-designed. Getting WebKit's frames from the block's pool is open. (The page's one reload on opening is the WebContent
-fault the port already has, not video.)
+designed. Why WebKit's frames will not do is open. (The page's one reload on opening is the WebContent fault the
+port already has, not video.)
+
+**Open, and a reason `mfc=5` stays a test switch: frames that were shown are not given back.** After about 40 s of
+that looping film (some 15 sessions), no frame could be made for the block any more: `mfc27test direct` on
+`t720.mp4` and `t1080.mp4` said `a frame made for the block will not do: why 2`, and went on saying so with Safari,
+WebKit's processes, `mediaplaybackd` and `videocodecd` all killed. Killing `backboardd` gave them back at once (60
+right, 0 WRONG again). So the surfaces of frames an app has put on the screen stay held on the render server's side
+(by it or by what it imports them into) after their film is gone; under `mfc=5` those are surfaces made with the
+block's property, each on a piece of the frames' pool, and 16 pieces do not last. Until that is found: playback goes
+on in software (it did, with no fault), and the block comes back at the next boot or respring. The tests above did
+not meet it because none of them puts a frame on the screen. The same holding would apply to ordinary video frames
+without `mfc=5`, as memory that is not returned; not measured.
 
 The run as written (not all of it done yet):
 
