@@ -59,6 +59,7 @@ void mm_test_g1_conv(void);
 void mm_test_lazy(void);
 void mm_test_depth(void); /* MM_DEPTH: depth and stencil attachments */
 void mm_test_msaa(void); /* MM_MSAA: 4 samples a pixel, resolved at the store */
+void mm_test_msaa_abi(void); /* the same through the mmd_ ABI (called by mm_test_msaa, the switch on) */
 void mm_test_depth_abi(void); /* the same through the mmd_ ABI (called by mm_test_depth, the switch on) */
 
 #endif

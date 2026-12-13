@@ -251,6 +251,10 @@ struct NmbPassAttachment {
     NmbTexture *texture;
     uint64_t level, slice, depth_plane, load, store;
     double clear[4]; /* color, or clear[0] depth / stencil */
+    /* resolveTexture, resolveLevel, resolveSlice: where MTLStoreActionMultisampleResolve (2) and StoreAndMultisampleResolve (3)
+     * write the samples' average (null when the attachment has none) */
+    NmbTexture *resolve_texture;
+    uint64_t resolve_level, resolve_slice;
 };
 struct NmbRenderPassDescriptor {
     struct NmbPassAttachment colors[8], depth, stencil;
