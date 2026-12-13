@@ -404,6 +404,7 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
  }
  for(NmbTexture *old:evicted)nmb_texture_release(old);
 }
+#include "CallbackPool.h"   // SWEET_MTL2_CALLBACK_POOL=1: the runtime's callbacks inside an autorelease pool
 #include "LazySurface.h"
 @implementation NBTexture
 - (NmbTexture *)handle {return _lazySurface?[self lazyPin]:_handle;}
@@ -996,11 +997,11 @@ static void notified(void *context,uint64_t value);
  return nil;
 }
 @end
-static void notified(void *context,uint64_t value) {
+static void notified(void *context,uint64_t value) {callbackPoolRun(callbackPoolOn(),^{   // (a runtime thread: CallbackPool.h)
  NSArray *job=(__bridge_transfer NSArray *)context;
  id<MTLSharedEvent> event=job[0];MTLSharedEventNotificationBlock block=job[2];
  dispatch_async(job[1],^{block(event,value);});
-}
+});}
 @interface NBFence : NBObject
 @property(nonatomic) NmbFence *handle;
 @end
@@ -1884,9 +1885,9 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
  gTimeWaitScheduled.add(began);
 }
 @end
-static void scheduled(void *context) {[(__bridge NBCommandBuffer *)context didSchedule];}
-// The runtime's completion: the command buffer's own reference, taken at commit, is given back here.
-static void completed(void *context) {
+static void scheduled(void *context) {callbackPoolRun(callbackPoolOn(),^{[(__bridge NBCommandBuffer *)context didSchedule];});}
+// The runtime's completion (its own thread, no autorelease pool: CallbackPool.h): the command buffer's reference taken at commit, given back
+static void completed(void *context) {callbackPoolRun(callbackPoolOn(),^{
  gCompleted++;
  NBCommandBuffer *commandBuffer=(__bridge_transfer NBCommandBuffer *)context;
  {
@@ -1900,7 +1901,7 @@ static void completed(void *context) {
    commandBuffer->passLogID&0xffff,(unsigned long long)took);passLogSay(t);}
  }
  [commandBuffer finish];
-}
+});}
 
 @implementation NBQueue
 - (instancetype)init {if((self=[super init]))_executionEnabled=YES;return self;}
