@@ -229,6 +229,7 @@ struct NmbTexture {
    unsigned refs;                 /* the frontend's reference and one for each view of it */
    struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
+   struct mm_image **layer_view;    /* a 2D array's (or cube's) slice of a level as a pass's target: layers x levels */
    struct mo_xr *xr;                /* an extended-range texture over a buffer: its packed memory (N11) */
    NmbTexture *keep; /* a two-plane YCbCr texture's view as its _sRGB twin: the texture it views (held until it goes) */
    /* N13: its memory came from the cache (mo_bo_take) and holds a released texture's bytes, one bit a level (a 2D
@@ -2250,6 +2251,16 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       return mo_texture_msaa_ok(t, own_memory);
    const bool three_d = t->type == 7 /* MTLTextureType3D */;
    const bool cube = t->type == 5 /* MTLTextureTypeCube */;
+   /* a 2D array (MTLTextureType2DArray): its slices are Mesa's array layers (mm_image_new_array), on the driver's own
+    * memory, up to Metal's 2048 */
+   const bool array = t->type == 3 /* MTLTextureType2DArray */;
+   if (array && (!own_memory || t->array_length == 0 || t->array_length > 2048 || mo_compressed(t->format))) {
+      MMD_REFUSE("mali-metal: not supported: a 2D array texture of format %llu, %llu slices%s (on the driver's own "
+                 "memory, 1..2048 slices, an uncompressed format: Mesa's layout of array layers)",
+                 (unsigned long long)t->format, (unsigned long long)t->array_length,
+                 own_memory ? "" : ", over a buffer or an IOSurface");
+      return false;
+   }
    if (cube && (!own_memory || t->width != t->height)) {
       MMD_REFUSE("mali-metal: not supported: a cube texture of format %llu, %llux%llu faces%s (on the driver's own "
                  "memory, square faces: Mesa's layout of six array layers)", (unsigned long long)t->format,
@@ -2278,15 +2289,15 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       return false;
    }
    if ((t->type != 2 /* MTLTextureType2D */ && t->type != 0 /* MTLTextureType1D */ && !(three_d && own_memory) &&
-        !cube) ||
+        !cube && !array) ||
        (t->type == 0 && t->height != 1) || !mo_block(t->format, &bw, &bh) ||
        (t->levels > 1 && (!own_memory || t->levels > max_levels)) || t->samples > 1 ||
        (!three_d && t->depth && t->depth != 1) ||
        (three_d && (t->depth == 0 || t->depth > 2048 || t->width > 2048 || t->height > 2048)) ||
-       t->array_length > 1 || t->width == 0 || t->height == 0) {
+       (t->array_length > 1 && !array) || t->width == 0 || t->height == 0) {
       MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
-                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D and cube, on the "
-                 "driver's own memory; N11: 2D ASTC)",
+                 "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D, cube and 2D array, on "
+                 "the driver's own memory; N11: 2D ASTC)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
                  (unsigned long long)t->samples);
@@ -2311,6 +2322,9 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
                                    (uint32_t)desc->depth, levels, base)
               : desc->type == 5 /* MTLTextureTypeCube: Mesa's layout, its own rows */
                  ? mm_image_new_cube(d->dev, desc->format, (uint32_t)desc->width, levels, base)
+              : desc->type == 3 /* MTLTextureType2DArray: Mesa's layout of its slices as layers */
+                 ? mm_image_new_array(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                      (unsigned)desc->array_length, levels, base)
                  : mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width,
                                     desc->height, levels, base, levels > 1 ? 0 : row_pitch);
    if (!t->image) {
@@ -2324,7 +2338,7 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    t->refs = 1;
    t->desc = *desc;
    t->desc.samples = desc->type == 4 /* MTLTextureType2DMultisample (MM_MSAA): 4 */ ? desc->samples : 1;
-   t->desc.array_length = 1;
+   t->desc.array_length = desc->type == 3 /* MTLTextureType2DArray */ ? desc->array_length : 1;
    if (desc->type != 7)
       t->desc.depth = 1;
    t->desc.levels = levels;
@@ -2346,6 +2360,9 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
                               desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->type == 5 /* MTLTextureTypeCube: six faces */)
       return mm_image_size_cube(desc->format, (uint32_t)desc->width, desc->levels > 1 ? (unsigned)desc->levels : 1);
+   if (desc->type == 3 /* MTLTextureType2DArray: its slices */)
+      return mm_image_size_array(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                 (unsigned)desc->array_length, desc->levels > 1 ? (unsigned)desc->levels : 1);
    if (desc->levels > 1)
       return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
@@ -3596,6 +3613,24 @@ mo_texture_level_image(NmbTexture *t, uint64_t level)
    return t->level_view[level];
 }
 
+/* One slice of one level of a 2D array as a render pass's target: a 2D view of that layer, made once (the slice of any
+ * other texture is its level's image, slice 0 only) */
+static struct mm_image *
+mo_texture_slice_image(NmbTexture *t, uint64_t level, uint64_t slice)
+{
+   const unsigned layers = mm_image_layers(t->image);
+   if (t->desc.type != 3 /* MTLTextureType2DArray */ || layers < 2)
+      return slice ? NULL : mo_texture_level_image(t, level);
+   if (level >= t->desc.levels || slice >= layers)
+      return NULL;
+   if (!t->layer_view && !(t->layer_view = calloc((size_t)layers * t->desc.levels, sizeof(*t->layer_view))))
+      return NULL;
+   struct mm_image **v = &t->layer_view[slice * t->desc.levels + level];
+   if (!*v)
+      *v = mm_image_new_layer_view(t->image, (unsigned)slice, (unsigned)level);
+   return *v;
+}
+
 void
 mmd_texture_release(NmbTexture *t)
 {
@@ -3603,6 +3638,11 @@ mmd_texture_release(NmbTexture *t)
       return;
    for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
       mm_image_destroy(t->level_view[l]);
+   if (t->layer_view) {
+      for (size_t l = 0; l < (size_t)mm_image_layers(t->image) * t->desc.levels; l++)
+         mm_image_destroy(t->layer_view[l]);
+      free(t->layer_view);
+   }
    if (t->of)
       mmd_texture_release(t->of);
    if (t->keep)
@@ -3658,12 +3698,15 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    uint32_t lw = 0, lh = 0, ld = 1;
    *z_stride = 0;
    const bool cube = mm_image_is_cube(t->image);
+   /* a cube's faces, a 2D array's slices (a view of one slice: that one), Mesa's layers */
+   const unsigned layers = t->desc.type == 3 /* MTLTextureType2DArray */ ? (unsigned)t->desc.array_length
+                           : cube ? 6 : 1;
    if (level < t->desc.levels) {
       mm_image_level(t->image, (unsigned)level, &lw, &lh, offset, row_pitch);
       mm_image_level_3d(t->image, (unsigned)level, &ld, z_stride);
    }
    const uint64_t image = rows ? bytes_per_row * (rows - 1) + row : 0;
-   if (level >= t->desc.levels || slice >= (cube ? 6 : 1) || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
+   if (level >= t->desc.levels || slice >= layers || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
        bytes_per_row < row || (d > 1 && bytes_per_image < bytes_per_row * rows) ||
        (h && (d - 1) * bytes_per_image + image > length)) {
       MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
@@ -3671,8 +3714,9 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    }
    if (!mo_block_region(call, t->desc.format, x, y, w, h, lw, lh))
       return false;
-   if (cube) {
-      *offset += slice * mm_image_face_stride(t->image); /* the face: Mesa's layout, also with one level */
+   if (cube || mm_image_layers(t->image) > 1) {
+      /* the face or slice: Mesa's layout, also with one level (a view of one slice: from its layer) */
+      *offset += mm_image_layer_offset(t->image) + slice * mm_image_face_stride(t->image);
       return true;
    }
    if (t->of || t->desc.levels > 1)
@@ -6132,13 +6176,15 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       }
       if (!mo_ycc_target_ok(c->texture, i))
          return NULL;
-      struct mm_image *img = mo_texture_level_image(c->texture, c->level);
+      /* a 2D array's slice: a 2D view of that layer (mo_texture_slice_image); any other texture's slice 0 */
+      struct mm_image *img = mo_texture_slice_image(c->texture, c->level, c->slice);
       /* MM_MSAA, a pass of four samples: MultisampleResolve (2), and StoreAndMultisampleResolve (3) -- its store half
        * has nowhere to go, as the multisampled texture is memoryless (mo_texture_msaa_ok): both are the encoder's
        * resolve, the writeback averaging the tile's four samples into the resolve texture */
-      if (!img || c->slice || c->depth_plane || c->store > (msaa ? 3 : 1) || c->load > 2) {
+      if (!img || c->depth_plane || c->store > (msaa ? 3 : 1) || c->load > 2) {
          MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
-                    "store %llu (M2: a level it has, slice 0, load, clear or don't care, store or don't care%s)", i,
+                    "store %llu (M2: a level it has, slice 0 or a 2D array's slice, load, clear or don't care, store or "
+                    "don't care%s)", i,
                     (unsigned long long)c->level, (unsigned long long)c->slice, (unsigned long long)c->depth_plane,
                     (unsigned long long)c->load, (unsigned long long)c->store,
                     msaa ? "; MM_MSAA: or (store and) multisample resolve" : "");
@@ -6901,7 +6947,7 @@ mo_texture_level(const NmbTexture *t, uint64_t level, uint32_t *w, uint32_t *h, 
    if (!t || level >= t->desc.levels || !t->image)
       return false;
    mm_image_level(t->image, (unsigned)level, w, h, offset, pitch);
-   if (!t->of && t->desc.levels == 1 && !mm_image_is_cube(t->image)) { /* a cube: Mesa's layout, face 0 */
+   if (!t->of && t->desc.levels == 1 && !mm_image_is_cube(t->image) && mm_image_layers(t->image) < 2) { /* a cube or an array: Mesa's layout, its first */
       *offset = 0;
       *pitch = (uint32_t)t->row_pitch;
    }
