@@ -63,8 +63,8 @@ count(nir_shader *nir, unsigned *fmul16, unsigned *load8)
 int
 main(int argc, char **argv)
 {
-   if (argc != 3) {
-      fprintf(stderr, "usage: %s linked_fs.bc linked_tint.bc\n", argv[0]);
+   if (argc != 4) {
+      fprintf(stderr, "usage: %s linked_fs.bc linked_tint.bc linked_fc_fs.bc\n", argv[0]);
       return 2;
    }
    glsl_type_singleton_init_or_ref();
@@ -110,9 +110,40 @@ main(int argc, char **argv)
       fails++;
    }
 
+   /* linked_fc_fs: the call on a path the constant custom decides, nothing linked: translated with custom false (the
+    * call is dead once specialised, as Metal links what specialisation leaves), refused with it true */
+   size_t fsize = 0;
+   void *fcbc = slurp(argv[3], &fsize);
+   struct air_to_nir_options none = {0};
+   for (unsigned on = 0; on < 2; on++) {
+      struct air_function_constant_value v = {.index = 0, .type = 53 /* MTLDataTypeBool */, .bytes = {(uint8_t)on}};
+      err = NULL;
+      nir = air_to_nir_specialized(ctx, fcbc, fsize, "linked_fc_fs", &none, opts, &info, &v, 1, &err);
+      bool marker = false;
+      if (nir) nir_foreach_function_impl(impl, nir) {
+         nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+               if (instr->type == nir_instr_type_intrinsic &&
+                   nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_debug_break)
+                  marker = true;
+            }
+         }
+      }
+      if (!on && (!nir || marker)) {
+         printf("air_linked_test: FAIL custom = 0, nothing linked: %s\n", nir ? "the marker is left" : err ? err : "?");
+         fails++;
+      }
+      if (on && (nir || !err || !strstr(err, "tint, which is not one of the pipeline's 0 linked functions"))) {
+         printf("air_linked_test: FAIL custom = 1, nothing linked: %s\n", nir ? "translated" : err ? err : "?");
+         fails++;
+      }
+   }
+   free(fcbc);
+
    if (fails)
       return 1;
-   printf("air_linked_test: all checks passed (a linked visible function, refused unlinked, its body inlined)\n");
+   printf("air_linked_test: all checks passed (a linked visible function, refused unlinked, its body inlined; an "
+          "unlinked call on a path the constants leave dead translated, on a live one refused)\n");
    ralloc_free(ctx);
    return 0;
 }

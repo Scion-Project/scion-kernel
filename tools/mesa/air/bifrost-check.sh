@@ -224,7 +224,7 @@ echo "== AIR linked visible function check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_linked_test.c" \
    -o "$WORK/air_linked_test" $LFLAGS $LFLAGS -lz -lm -lpthread
-"$WORK/air_linked_test" "$BC_DIR/linked_fs.bc" "$BC_DIR/linked_tint.bc"
+"$WORK/air_linked_test" "$BC_DIR/linked_fs.bc" "$BC_DIR/linked_tint.bc" "$BC_DIR/linked_fc_fs.bc"
 
 echo "== AIR shader constant data check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \

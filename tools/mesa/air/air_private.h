@@ -256,6 +256,11 @@ struct air_ctx {
       struct air_global_plan *plan;
    } *linked;
    unsigned num_linked;
+   /* A call of a visible function the pipeline did not link (RenderBox's custom_blend.MTL_VISIBLE_FN_REF with
+    * has_custom_blend false): a debug_break marks it, and it is refused only if a marker is still there once the
+    * function constants have folded the branches (Metal links what is left after specialisation). */
+   const char *unlinked_name;
+   unsigned unlinked_base, unlinked_num;
 
    /* The translation-time slots: locals and read-only globals that hold a
     * POINTER. Grown as allocas are met; the read-only globals reserve theirs

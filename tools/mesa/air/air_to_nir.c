@@ -4922,6 +4922,15 @@ static const struct air_function *visible_function_of(const struct air_module *m
 
 /* The linked function a call of the declaration NAME reaches: *out is NULL (and the call is refused later, as a
  * call of a declaration) when NAME is not `X.MTL_VISIBLE_FN_REF` or no linked function is named X. */
+/* NAME is the declaration Metal's compiler leaves for a call of a visible function */
+static bool
+is_visible_ref(const char *name)
+{
+   static const char suffix[] = ".MTL_VISIBLE_FN_REF";
+   const size_t len = name ? strlen(name) : 0;
+   return len > sizeof(suffix) - 1 && !strcmp(name + len - (sizeof(suffix) - 1), suffix);
+}
+
 static bool
 linked_function(struct air_ctx *c, const char *name, const struct air_linked_module **out)
 {
@@ -4946,9 +4955,14 @@ linked_function(struct air_ctx *c, const char *name, const struct air_linked_mod
          break;
       }
    }
-   if (!src)
-      return air_error(c, "intrinsic: a call of the visible function %.*s, which is not one of the pipeline's %u "
-                          "linked functions", (int)base, name, num);
+   if (!src) {
+      if (!c->unlinked_name) {
+         c->unlinked_name = name;
+         c->unlinked_base = (unsigned)base;
+         c->unlinked_num = num;
+      }
+      return true;
+   }
 
    struct air_linked_module lm = {.name = src->name};
    const char *why = NULL;
@@ -5020,6 +5034,19 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
    if (f->is_declaration) {
       if (!linked_function(c, name, &lm))
          return false;
+      if (!lm && c->unlinked_name && is_visible_ref(name)) {
+         /* not linked: a marker, and the value undefined; refused after the folding if the marker is still there */
+         nir_intrinsic_instr *mark = nir_intrinsic_instr_create(c->nir, nir_intrinsic_debug_break);
+         nir_builder_instr_insert(&c->b, &mark->instr);
+         const struct air_type *urt = f->fn_type->elem;
+         if (urt && urt->kind == AIR_TYPE_STRUCT) {
+            air_set(c, &in->base, air_val_agg(c, urt->num_members));
+         } else if (urt && urt->kind != AIR_TYPE_VOID) {
+            nir_variable *u = nir_local_variable_create(c->b.impl, param_glsl_type(c, urt), "unlinked");
+            air_set(c, &in->base, air_val_ssa(c, nir_load_var(&c->b, u)));
+         }
+         return !c->error[0];
+      }
       if (lm) {
          if (in->num_operands - 1 != lm->f->num_args)
             return air_error(c, "intrinsic: a call of the linked function %s with %u arguments, wanting %u",
@@ -7416,6 +7443,28 @@ interface_read:
          }
       } while (progress && ++rounds < 16);
       nir_shader_gather_info(c.nir, nir_shader_get_entrypoint(c.nir));
+   }
+
+   if (c.unlinked_name) {
+      bool live = false;
+      nir_foreach_block(block, nir_shader_get_entrypoint(c.nir)) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type == nir_instr_type_intrinsic &&
+                nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_debug_break)
+               live = true;
+         }
+      }
+      if (live) {
+         if (error)
+            *error = ralloc_asprintf(mem_ctx, "intrinsic: a call of the visible function %.*s, which is not one of the "
+                                     "pipeline's %u linked functions", (int)c.unlinked_base, c.unlinked_name,
+                                     c.unlinked_num);
+         ralloc_free(c.nir);
+         ralloc_free(ctx);
+         return NULL;
+      }
+      air_note(&c, "a call of the visible function %.*s, which the pipeline did not link, is on a path its function "
+                   "constants leave dead", (int)c.unlinked_base, c.unlinked_name);
    }
 
    nir_index_ssa_defs(nir_shader_get_entrypoint(c.nir));
