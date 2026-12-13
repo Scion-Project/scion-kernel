@@ -122,6 +122,11 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)sweetfb_dpp=1(\s|$)'
   arg: sweetfb_dpp
+- key: mtl2_kernel_libs
+  switch: SWEET_MTL2_KERNEL_LIBS=<processes>
+  what: Core Image's Metal kernels on our device (source and stitched libraries, reflection)
+  file: tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh
+  on_if: '^[^#\n]*SWEET_MTL2_KERNEL_LIBS='
 - key: native_metal
   switch: /var/local/mtl2-native (per process)
   what: native Metal driver (mali-metal) instead of metal2vulkan
