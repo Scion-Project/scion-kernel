@@ -291,6 +291,15 @@ struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32
 uint64_t mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth, unsigned levels);
 bool mm_image_is_3d(const struct mm_image *);
 void mm_image_level_3d(const struct mm_image *, unsigned level, uint32_t *depth, uint64_t *z_stride);
+/* A cube image (MTLTextureTypeCube) of `levels`, size x size a face, in Mesa's linear layout: six array layers, the
+ * faces +X -X +Y -Y +Z -Z (Metal's slices 0..5), each a whole chain of levels, mm_image_face_stride bytes apart
+ * (mm_image_size_cube says how much memory); its view is a CUBE descriptor over the six. mm_image_face_stride is 0
+ * for any other image. */
+struct mm_image *mm_image_new_cube(struct mm_device *, uint64_t mtl_format, uint32_t size, unsigned levels,
+                                   uint64_t gpu_base);
+uint64_t mm_image_size_cube(uint64_t mtl_format, uint32_t size, unsigned levels);
+bool mm_image_is_cube(const struct mm_image *);
+uint64_t mm_image_face_stride(const struct mm_image *);
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
