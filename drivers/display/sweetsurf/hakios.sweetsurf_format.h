@@ -99,4 +99,54 @@ ssf_fourcc(uint32_t format, char out[5])
 	out[4] = 0;
 }
 
+/*
+ * How large a surface the stand-in makes: sweetsurfdim=N (boot argument; read once). Added 13 Dec 2026, NOT run on a
+ * phone when written.
+ *
+ * Why. The stand-in refused every surface wider or taller than 16384 with kIOReturnBadArgument. That number is the
+ * largest picture it tells callers about (the maxima of its limits call), but iOS also makes surfaces that are not
+ * pictures: one row of bytes used as a plain buffer. News asked for one of 18432 x 1 in 'L008' (8-bit, 18432 bytes),
+ * was refused, and aborted, twice (phone 2, 12 Dec 2026). A real IOSurface bounds such a request by its memory, not by
+ * a picture's side.
+ *   absent, or a value outside 16384 .. 16777216   16384 a side, as before (default)
+ *   N in 16384 .. 16777216                          a side may be up to N; the memory checks are the same as before
+ * The memory a surface or a plane may take stays bounded by the stand-in's allocation limit, and what the stand-in
+ * publishes as its maxima stays 16384 (Core Animation and Core Image size their pictures from those).
+ * With a side of at most 16777216 and at most 64 bytes an element, a row is at most 2^30 bytes and fits 32 bits.
+ */
+#define SSF_DIM_DEFAULT         16384u
+#define SSF_DIM_MOST            (1u << 24)
+
+/* the largest side create accepts: `found` is whether sweetsurfdim= was given, `value` its value */
+static inline uint32_t
+ssf_create_dim(int found, uint32_t value)
+{
+	if (!found || value < SSF_DIM_DEFAULT || value > SSF_DIM_MOST) {
+		return SSF_DIM_DEFAULT;
+	}
+	return value;
+}
+
+/* 1 when a surface or plane of width x height may be made with the largest side `most` */
+static inline int
+ssf_dims_ok(uint32_t width, uint32_t height, uint32_t most)
+{
+	return width <= most && height <= most;
+}
+
+/*
+ * The bytes of `rows` rows of `bytes_per_row`: 1 and *out when that is at most `most` bytes, 0 otherwise (*out is not
+ * written). The product is taken in 64 bits: in 32 it wraps, and a plane would say it is smaller than its rows are.
+ */
+static inline int
+ssf_span(uint32_t bytes_per_row, uint32_t rows, uint64_t most, uint32_t *out)
+{
+	uint64_t n = (uint64_t)bytes_per_row * rows;
+	if (n > most || n > 0xffffffffull) {
+		return 0;
+	}
+	*out = (uint32_t)n;
+	return 1;
+}
+
 #endif /* HAKIOS_SWEETSURF_FORMAT_H */

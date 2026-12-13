@@ -105,6 +105,51 @@ next_mode:	;
 	ssf_fourcc(FCC(0x7f, 0x80, 0xff, 0x1f), cc);
 	CHECK(strcmp(cc, "????") == 0, "unprintable bytes rendered as '%s'", cc);
 
+	/* sweetsurfdim=N: the largest side create accepts */
+	CHECK(ssf_create_dim(0, 0) == 16384 && ssf_create_dim(0, 1u << 20) == 16384, "absent: 16384 whatever the value");
+	CHECK(ssf_create_dim(1, 0) == 16384 && ssf_create_dim(1, 1) == 16384 && ssf_create_dim(1, 16383) == 16384,
+	    "a value under 16384 is the default (the cap is never lowered)");
+	CHECK(ssf_create_dim(1, 16384) == 16384 && ssf_create_dim(1, 16385) == 16385 && ssf_create_dim(1, 65536) == 65536 &&
+	    ssf_create_dim(1, 1u << 24) == (1u << 24), "16384 .. 2^24 are taken as given");
+	CHECK(ssf_create_dim(1, (1u << 24) + 1) == 16384 && ssf_create_dim(1, 0xffffffffu) == 16384,
+	    "a value over 2^24 is the default");
+	for (uint32_t v = 0; v < (1u << 25); v += 4093) {
+		uint32_t d = ssf_create_dim(1, v);
+		CHECK(d >= SSF_DIM_DEFAULT && d <= SSF_DIM_MOST && (d == v || d == SSF_DIM_DEFAULT), "value %u gave %u", v, d);
+	}
+	/* a row of the widest surface (64 bytes an element, rounded up to 64) fits 32 bits */
+	CHECK((uint64_t)SSF_DIM_MOST * 64 + 63 <= 0xffffffffull, "the widest row does not fit 32 bits");
+
+	/* the sides: News' buffer (18432 x 1, 'L008') is refused by default and made with a larger side */
+	CHECK(!ssf_dims_ok(18432, 1, ssf_create_dim(0, 0)), "18432 x 1 by default");
+	CHECK(ssf_dims_ok(18432, 1, ssf_create_dim(1, 1u << 24)) && ssf_dims_ok(1, 18432, ssf_create_dim(1, 1u << 24)),
+	    "18432 x 1 and 1 x 18432 with sweetsurfdim=16777216");
+	CHECK(ssf_dims_ok(16384, 16384, 16384) && !ssf_dims_ok(16385, 1, 16384) && !ssf_dims_ok(1, 16385, 16384) &&
+	    ssf_dims_ok(0, 0, 16384), "the edge of the default");
+	CHECK(!ssf_dims_ok((1u << 24) + 1, 1, 1u << 24) && !ssf_dims_ok(1, 0xffffffffu, 1u << 24), "the edge of the most");
+
+	/* the bytes of a plane's rows: in 64 bits, refused over the limit, never wrapped */
+	uint32_t span = 0xdeadbeef;
+	CHECK(ssf_span(18432, 1, 256u << 20, &span) && span == 18432, "18432 x 1: %u", span);
+	CHECK(ssf_span(0, 5, 256u << 20, &span) && span == 0, "no bytes a row: %u", span);
+	CHECK(ssf_span(1u << 14, 1u << 14, 256u << 20, &span) && span == (256u << 20), "exactly the limit: %u", span);
+	span = 0xdeadbeef;
+	CHECK(!ssf_span((1u << 14) + 1, 1u << 14, 256u << 20, &span) && span == 0xdeadbeef, "one byte a row over the limit");
+	/* 2^20 x 2^14 = 2^34: wraps to 0 in 32 bits */
+	CHECK(!ssf_span(1u << 20, 1u << 14, 256u << 20, &span) && span == 0xdeadbeef, "a product that wraps 32 bits to 0");
+	CHECK(!ssf_span(0x10001, 0x10000, 256u << 20, &span), "a product that wraps 32 bits to 65536");
+	CHECK(!ssf_span(0xffffffffu, 0xffffffffu, ~0ull, &span) && span == 0xdeadbeef,
+	    "a result over 32 bits is refused whatever the limit");
+	CHECK(ssf_span(0xffffffffu, 1, ~0ull, &span) && span == 0xffffffffu, "the largest 32-bit result");
+	for (uint32_t r = 0; r < 70000; r += 37) {
+		for (uint32_t b = 0; b < 70000; b += 911) {
+			uint32_t got = 0xdeadbeef;
+			uint64_t want = (uint64_t)b * r;
+			int ok = ssf_span(b, r, 256u << 20, &got);
+			CHECK(ok == (want <= (256u << 20)) && (ok ? got == want : got == 0xdeadbeef), "%u rows of %u", r, b);
+		}
+	}
+
 	if (failures) {
 		printf("sweetsurf_format_test: %d FAILED\n", failures);
 		return 1;
