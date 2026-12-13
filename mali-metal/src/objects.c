@@ -2214,8 +2214,11 @@ mmd_buffer_gpu_address(const NmbBuffer *b)
  * that live there alone and leave through MTLStoreActionMultisampleResolve, the writeback averaging them into a
  * one-sample texture: so the texture is MTLStorageModeMemoryless, one level, one layer, a colour format the tile buffer
  * renders or a depth/stencil one. Four is the only count: v6's sample patterns are 1, 4, 8 and 16, and 8 or more
- * samples of a BGRA8 pixel do not fit a 16x16 tile's colour buffer. Storage of its own (a stored or sampled
- * multisampled texture, Metal's StoreAndMultisampleResolve onto it) is refused by name. */
+ * samples of a BGRA8 pixel do not fit a 16x16 tile's colour buffer. A Private or Shared one (SpringBoard's Siri orb
+ * asks for a 2DMultisample BGRA8 target) is made the same way, without memory: its samples live in the tile buffer
+ * only, so a pass that loads or stores it, a function that samples it and its bytes are refused by name there (the
+ * encoder's memoryless checks, mmd_encoder_set_texture, mo_texture_region). Over a buffer or an IOSurface it is
+ * refused here. */
 static bool
 mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
 {
@@ -2230,11 +2233,10 @@ mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
                  (unsigned long long)t->samples, (unsigned long long)t->array_length);
       return false;
    }
-   if (!own_memory || ((t->options >> 4) & 0xf) != 3 /* MTLStorageModeMemoryless */) {
-      MMD_REFUSE("mali-metal: not supported: a multisampled texture (format %llu, 4 samples) with memory of its own "
-                 "(storage mode %llu%s; MM_MSAA: its samples live in the tile buffer only and leave through a "
-                 "multisample resolve, so MTLStorageModeMemoryless)", (unsigned long long)t->format,
-                 (unsigned long long)((t->options >> 4) & 0xf), own_memory ? "" : ", over a buffer or an IOSurface");
+   if (!own_memory) {
+      MMD_REFUSE("mali-metal: not supported: a multisampled texture (format %llu, 4 samples) over a buffer or an "
+                 "IOSurface (MM_MSAA: its samples live in the tile buffer only and leave through a multisample resolve)",
+                 (unsigned long long)t->format);
       return false;
    }
    return true;
@@ -2422,8 +2424,9 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
       mm_set_call("texture_new");
       return NULL;
    }
-   if (((desc->options >> 4) & 0xf) == 3) {
-      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2) */
+   if (((desc->options >> 4) & 0xf) == 3 || desc->type == 4 /* MTLTextureType2DMultisample: mo_texture_msaa_ok */) {
+      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2); and a
+       * multisampled texture of any storage (MM_MSAA), whose samples never leave the tile buffer */
       return mo_texture_make(d, desc, NULL, 0, pitch, NULL);
    }
    struct mm_bo bo;
@@ -6383,6 +6386,14 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
       MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment or kernel textures 0..%u)", index, stage,
                  MM_MAX_TEXTURES - 1);
+      return false;
+   }
+   /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
+    * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
+   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */ && !mo_texture_cpu(t)) {
+      MMD_REFUSE("mali-metal: not supported: texture %u is a multisampled texture of format %llu, which has no memory "
+                 "to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
+                 (unsigned long long)t->desc.format);
       return false;
    }
    /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
