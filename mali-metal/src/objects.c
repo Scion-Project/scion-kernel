@@ -233,7 +233,7 @@ struct NmbTexture {
     * texture's levels each; bit 0 the whole memory of any other): a level is zeroed before the first use that reads
     * any of it (mo_texture_fresh), not at all when the first use writes all of it (mo_texture_written) */
    uint16_t stale;
-   /* AFBC (MM_AFBC=1): afbc_used once its image went to the GPU (an attachment, a binding, a view), after which a CPU
+   /* AFBC (on unless MM_AFBC=0): afbc_used once its image went to the GPU (an attachment, a binding, a view), after which a CPU
     * blit cannot demote it to linear; afbc_old, the AFBC image a demotion replaced (freed with the texture) */
    bool afbc_used;
    struct mm_image *afbc_old;
@@ -2246,20 +2246,19 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
    return true;
 }
 
-/* AFBC (PR 533, opt-in): MM_AFBC=1 in the process's environment (read at each creation, so a test may switch it)
- * makes a GPU-only private 2D render target of one level AFBC (16x16 sparse, YTR for RGB) on Bifrost v6. Off by
- * default until a phone A/B. What it does is counted (mm_objects_afbc_stats): made, demoted (to linear before a CPU
- * blit, never drawn), refused (a CPU blit on one the GPU already used). */
+/* AFBC (PR 533), on by default: a GPU-only private 2D render target of one level is AFBC (16x16 sparse, YTR for RGB)
+ * on Bifrost v6 unless MM_AFBC=0 is in the process's environment (read at each creation, so a test may switch it).
+ * What it does is counted (mm_objects_afbc_stats): made, demoted (to linear before a CPU blit, never drawn), refused
+ * (a CPU blit on one the GPU already used). */
 static uint64_t mo_afbc_made, mo_afbc_demoted, mo_afbc_refused;
 
 static bool
 mo_afbc_on(void)
 {
-   const char *on = getenv("MM_AFBC");
-   const bool v = on && on[0] && on[0] != '0';
+   const bool v = mm_env_uint("MM_AFBC", 1, 1) != 0;
    static int logged;
    if (v && !__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
-      mm_log("mali-metal: AFBC on (MM_AFBC=1): one-level private 2D render targets are AFBC 16x16 sparse");
+      mm_log("mali-metal: AFBC on (the default; MM_AFBC=0 turns it off): one-level private 2D render targets are AFBC 16x16 sparse");
    return v;
 }
 
@@ -6769,7 +6768,7 @@ mo_afbc_settle(const char *call, NmbTexture *t)
    if (t->afbc_used || t->of || t->refs != 1 || t->afbc_old) {
       __atomic_add_fetch(&mo_afbc_refused, 1, __ATOMIC_RELAXED);
       MO_REFUSE(call, "mali-metal: not supported: a CPU blit with an AFBC private texture the GPU has used "
-                "(MM_AFBC=1; unset it to make such textures linear)");
+                "(AFBC is on by default; MM_AFBC=0 makes such textures linear)");
       return false;
    }
    const uint64_t pitch = mo_row_pitch(t->desc.format, t->desc.width);

@@ -247,6 +247,8 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
  * dispatch installs its console. */
 void mm_set_log_hook(void (*hook)(const char *line));
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* An unsigned switch from the environment: `dflt` when unset, empty, not a number or over `max`. */
+unsigned mm_env_uint(const char *name, unsigned dflt, unsigned max);
 void mm_set_call(const char *call);
 /* The refusal hook (mm_set_refusal_hook) for `call` with `reason` now, whatever the reason says: the watchdog's mark. */
 void mm_refuse_now(const char *call, const char *reason);
@@ -732,7 +734,7 @@ struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
 /* A render encoder's pass so far, for the host tests. */
 struct NmbEncoder;
 void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
-/* AFBC (MM_AFBC=1, src/objects.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
+/* AFBC (on unless MM_AFBC=0, src/objects.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
  * and CPU blits refused (on one the GPU had used); process-wide. mm_objects_texture_is_afbc: its image is AFBC. */
 struct mm_afbc_stats {
    uint64_t made, demoted, refused;

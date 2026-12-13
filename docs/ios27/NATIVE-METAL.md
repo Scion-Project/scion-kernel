@@ -219,7 +219,7 @@ What it does change:
     merges and why the others were not. On app open/close (phone 2, 11 Dec) it merges 0.7 of 15–16 passes a frame; the rest
     are distinct targets (12–13 a frame) or the drawable split around backdrop passes that sample it (1.6–1.8), which no merge can
     remove. It cut kernel chains 3 % and queue wait 13 % there but moved no frame rate measurably, so it stays off.
-- **AFBC** (`MM_AFBC=1` in `/var/local/mtl2-env`, off by default until a phone A/B): a private, one-level 2D render target
+- **AFBC** (on by default; `MM_AFBC=0` in `/var/local/mtl2-env` turns it off): a private, one-level 2D render target
   without ShaderWrite or PixelFormatView usage, of a format Mesa's `pan_afbc_supports_format` takes, is made AFBC 16x16 sparse
   (YTR for RGB). Never AFBC: more than one level (mipmaps are made on the CPU), held (XR) and YCbCr formats, IOSurface and
   buffer textures. CPU blits cannot read AFBC: a blit with one the GPU has not used yet demotes it to linear in place (its

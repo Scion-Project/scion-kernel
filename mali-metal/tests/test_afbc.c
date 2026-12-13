@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * AFBC (PR 533), opt-in: MM_AFBC=1 makes a GPU-only private 2D render target of one level AFBC 16x16 sparse (YTR for
- * RGB) on Bifrost v6; off by default until a phone A/B. The checks, on the fake GPU:
- *   - off unless MM_AFBC=1 (and MM_AFBC=0 is off): the default stays linear;
+ * AFBC (PR 533), on by default: a GPU-only private 2D render target of one level is AFBC 16x16 sparse (YTR for RGB) on
+ * Bifrost v6 unless MM_AFBC=0. The checks, on the fake GPU:
+ *   - on by default (MM_AFBC unset or empty) and with MM_AFBC=1; MM_AFBC=0 is off and stays linear;
  *   - on: a private render target is AFBC and counted; never AFBC: more than one level (mipmaps are made on the CPU),
  *     ShaderWrite or PixelFormatView usage, shared storage, a held format (XR, held as RGBA16Float), a texture over a
  *     buffer (an IOSurface's), a size under 16;
@@ -101,14 +101,23 @@ mm_test_afbc(void)
    const uint64_t RT = 4 | 1 /* RenderTarget | ShaderRead */, PRIVATE = 2, SHARED = 0;
    struct mm_afbc_stats s0, s1;
 
-   /* off by default, and MM_AFBC=0 is off */
+   /* on by default (unset, empty), and MM_AFBC=0 is off */
    unsetenv("MM_AFBC");
+   mm_objects_afbc_stats(&s0);
    NmbTexture *t = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
-   CHECK(t && !mm_objects_texture_is_afbc(t), "afbc: off by default (MM_AFBC unset): a private target is linear");
+   mm_objects_afbc_stats(&s1);
+   CHECK(t && mm_objects_texture_is_afbc(t) && s1.made == s0.made + 1,
+         "afbc: on by default (MM_AFBC unset): a one-level private target is AFBC and counted");
+   mmd_texture_release(t);
+   setenv("MM_AFBC", "", 1);
+   t = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
+   CHECK(t && mm_objects_texture_is_afbc(t), "afbc: on by default (MM_AFBC empty)");
    mmd_texture_release(t);
    setenv("MM_AFBC", "0", 1);
+   mm_objects_afbc_stats(&s0);
    t = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
-   CHECK(t && !mm_objects_texture_is_afbc(t), "afbc: MM_AFBC=0 is off");
+   mm_objects_afbc_stats(&s1);
+   CHECK(t && !mm_objects_texture_is_afbc(t) && s1.made == s0.made, "afbc: MM_AFBC=0 is off: a private target is linear");
    mmd_texture_release(t);
 
    setenv("MM_AFBC", "1", 1);
@@ -218,8 +227,8 @@ mm_test_afbc(void)
    if (target)
       mmd_texture_release(target);
 
-   /* mutation twin: the same blit with AFBC off is a plain linear blit (nothing counted) */
-   unsetenv("MM_AFBC");
+   /* mutation twin: the same blit with AFBC off (MM_AFBC=0) is a plain linear blit (nothing counted) */
+   setenv("MM_AFBC", "0", 1);
    t = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
    mm_objects_afbc_stats(&s0);
    in = t && buf && af_blit_in(q, buf, t, 64, 64);

@@ -17,6 +17,9 @@ main(int argc, char **argv)
       return mm_test_queue_child(argc, argv);
    static char self[4096];
    mm_test_self = realpath(argv[0], self) ? self : argv[0];
+   /* AFBC is on by default (PR 533); the checks written before it expect linear private targets (CPU blits read back
+    * after a draw), so they run with MM_AFBC=0 unless the caller set it. test_afbc.c sets its own and puts it back. */
+   setenv("MM_AFBC", "0", 0);
    mm_test_scratch();
    mm_test_encoder();
    mm_test_objects();

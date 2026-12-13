@@ -962,7 +962,7 @@ mm_verbose_check(void)
    }
 }
 
-static unsigned
+unsigned
 mm_env_uint(const char *name, unsigned dflt, unsigned max)
 {
    const char *v = getenv(name);
