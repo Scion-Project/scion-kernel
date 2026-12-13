@@ -54,6 +54,7 @@ declare <4 x float> @load_f4(ptr)
 !127 = !{!"air.pointer_type", i32 8, i32 8, null, !128}
 !128 = !{!"air.float_type", i32 4, i32 4, !129}
 !129 = !{!"air.address_space", i32 2}
+!130 = !{!"air.lvalue_reference_type", i32 8, i32 8, null, !116}
 
 ; stitching types: the description, then the four helpers (one real function here, the rest left null)
 !200 = !{!"air.stitching_type", !111, ptr @load_f4, null, null, null}
@@ -81,9 +82,9 @@ declare <4 x float> @load_f4(ptr)
 !311 = !{!312}
 !312 = !{!"air.record_field", i32 0, i32 8, !112, !"c", null}
 
-; struct inner { float3x3 m; half4 h; bool b; }   struct outer { inner i[2]; every other kind of member }
+; struct inner { float3x3 m; half4 h; bool b; }   struct outer { inner i[2]; every other kind of member, the last a reference (constant float3x3&) }
 !320 = !{!"air.struct_type", i32 304, i32 16, null, !"outer", !321}
-!321 = !{!322, !325, !326, !327, !328, !329, !330, !331, !332, !333, !334, !335, !336, !337, !338, !339}
+!321 = !{!322, !325, !326, !327, !328, !329, !330, !331, !332, !333, !334, !335, !336, !337, !338, !339, !344}
 !322 = !{!"air.record_field", i32 0, i32 16, !323, !"i", null}
 !323 = !{!"air.array_type", i32 128, i32 16, null, !324, i32 2}
 !324 = !{!"air.struct_type", i32 64, i32 16, null, !"inner", !340}
@@ -102,6 +103,7 @@ declare <4 x float> @load_f4(ptr)
 !337 = !{!"air.record_field", i32 256, i32 16, !124, !"tr", null}
 !338 = !{!"air.record_field", i32 264, i32 8, !125, !"t3", null}
 !339 = !{!"air.record_field", i32 272, i32 16, !126, !"td", null}
+!344 = !{!"air.record_field", i32 280, i32 8, !130, !"rm", null}
 !340 = !{!341, !342, !343}
 !341 = !{!"air.record_field", i32 0, i32 16, !116, !"m", null}
 !342 = !{!"air.record_field", i32 48, i32 16, !114, !"h", null}

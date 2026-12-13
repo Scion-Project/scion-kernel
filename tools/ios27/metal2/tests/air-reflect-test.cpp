@@ -26,7 +26,7 @@ static const char *const expected[] = {
 	"fn v1 visible, no stitching information",
 	"fn big -> 19 (o type 29 = 1 outer{i@0:2[2 x 1 inner{m@0:11, h@48:19, b@56:53}], u@128:33, s@132:37, us@134:41, c@136:45, "
 	"uc@137:49, l@144:81, ul@152:85, iv@160:32, uv@176:35, bv@192:54, hm@200:24, f24@224:9, tr@256:58 texture_2d<16,read>, "
-	"t3@264:58 texture_3d<3,write>, td@272:58 depth_2d<3,sample>}; b type 18 = 53; p type 28 = 60*3; "
+	"t3@264:58 texture_3d<3,write>, td@272:58 depth_2d<3,sample>, rm@280:60*11}; b type 18 = 53; p type 28 = 60*3; "
 	"t type 2 = 58 texture_2d<3,sample>; s type 3 = 59)",
 	"fn g -> 6 ( type 18 = 6;  type 18 = 3)",
 };
