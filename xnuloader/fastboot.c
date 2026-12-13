@@ -259,8 +259,12 @@ fb_command(char *cmd)
 			download_to_ramdisk = 1;
 			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "download:")) {
-			uint64_t total = parse_number(cmd + 9, 16), got = 0;
+			uint64_t total = 0, got = 0;
 			uint64_t limit = PAYLOAD_MAX_SIZE - 0x100000;
+			if (!parse_number_checked(cmd + 9, 16, &total)) {
+				fb_reply("FAIL", "bad size");
+				return;
+			}
 			uint8_t *dest = (uint8_t *)payload_base;
 			int to_ramdisk = download_to_ramdisk;
 
@@ -370,7 +374,11 @@ fb_command(char *cmd)
 				arg++;
 			}
 			int have_cp = selftest || (*arg >= '0' && *arg <= '9');
-			uint64_t cp = selftest ? CHECKPOINT_SELFTEST : parse_number(arg, 10);
+			uint64_t cp = CHECKPOINT_SELFTEST;
+			if (!selftest && have_cp && !parse_number_checked(arg, 10, &cp)) {
+				fb_reply("FAIL", "bad checkpoint");
+				return;
+			}
 
 			set_result("running", cp, 0);
 			fb_reply("OKAY", "");

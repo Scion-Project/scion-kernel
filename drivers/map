@@ -24,8 +24,10 @@ virtio   bsd/dev/hakios.virtio_input.c
 storage/ufs bsd/dev/hakios.ufs.c
 storage/ufs bsd/dev/hakios.ufshc.c
 storage/ufs bsd/dev/hakios.ufshc.h
+storage bsd/dev/hakios.filevol.c
 storage/ufs bsd/dev/hakios.ufshc_upiu.h
 storage/ufs bsd/dev/hakios.ufs_wfilter.h
+storage/ufs bsd/dev/hakios.ufs_filevol.h
 storage/ufs bsd/dev/hakios.ufshc.lga.h
 storage  bsd/dev/hakios.ext4.c
 storage/sd bsd/dev/hakios.exynos_sd.c
@@ -57,6 +59,7 @@ display/panel bsd/dev/hakios.s6e3ha8_gamma.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_present.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_format.h
+display/sweetfb iokit/Kernel/arm/hakios.sweetfb_raster.h
 display/panel bsd/dev/hakios.s6e3ha8_star2.h
 display/panel iokit/Kernel/hakios.backlight.cpp
 gpu      iokit/Kernel/hakios.gpu.cpp

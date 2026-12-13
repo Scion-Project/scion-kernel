@@ -5,8 +5,7 @@
 ([docs/soc-support.md](soc-support.md)). `scion-frankel` and `scion-soc-lga` are written and seen in QEMU only. The Pixel 6a results quoted are
 [PixOS](https://github.com/PixOS-Project/pixelios-kernel)'s.
 
-The goal is one picture drawn by iOS's CPU on a Pixel 10 (`frankel`, Tensor G5 "laguna"), without a GPU driver and without a display
-driver if the boot loader's output can be inherited.
+The first graphical milestone is CPU software rendering: it must not depend on a working PowerVR driver. It still needs a real, verified framebuffer and a working display presentation path (either a safely inherited ABL pipeline or a complete DPU/DSI/panel driver); a software rasterizer cannot make an unverified physical display work.
 
 ## The route
 
@@ -24,13 +23,47 @@ fastboot boot xnu-frankel.img  ->  ABL  ->  socs/lga/shim  ->  xnuloader ("frank
 | 1. Unlock, record `ro.bootloader` | `fastboot flashing unlock` done | `devices/frankel/README.md`, Bring-up | a phone whose data is expendable |
 | 2. A serial log, if possible | ABL's lines on a 1.8 V UART | README: USB-C SBU, `fastboot oem uart enable`; **assumed** from the Pixel 6a | not checked on a Pixel 10 |
 | 3. `fastboot boot` accepted | the phone leaves fastboot | `mkimage.sh`, `mkxnuimg.py`, the AVB footer. PixOS: a 6a ignores an unsigned image | unknown on this boot loader's version |
-| 4. The shim runs | a blue band on the panel | `shim/`, its bands, watchdogs stopped | the framebuffer has to be found: below |
-| 5. The loader runs | green, then yellow; its banner | `platform_frankel`, unchanged `xnuloader` | |
+| 4. The shim runs | the shim's boot banner on the inherited console | `shim/` handoff, watchdogs stopped; no synthetic panel pattern is used | the framebuffer has to be found: below |
+| 5. The loader runs | the loader's real boot banner text | `platform_frankel`, unchanged `xnuloader` | |
 | 6. XNU to `launchd` | `-v` on the panel | GICv4 frames in `gic_v3_irq.c`; PSCI by HVC through the shim; core 0 alone first; root in RAM | whether ARMv9.2 cores run XNU 8796 unchanged is unknown |
 | 7. Picture from CoreAnimation | the lock screen | **guess**: the software route is QEMU's; the kernel's frame kicker (below) | whether its two writes start a frame |
 | 8. The system image | SpringBoard | read-only UFS driver for Google's host, GPT, mount, to the home screen in QEMU (below) | whether ABL leaves the host up; DMA; everything on the phone |
 
 No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a second route, below ("Storage: the system image off `userdata`").
+
+## CPU rasterizer: portable core, not yet connected to the Pixel
+
+`drivers/display/sweetfb/hakios.sweetfb_raster.h` is the first implementation step. It is a host-testable C rasterizer core with explicit 32-bit channel masks, stride and backing-length validation, clipped fills, canonical-ARGB image blits, alpha composition and accumulated damage rectangles. Its host tests exercise XRGB/BGRA layouts, row padding, clipping, transparent and half-alpha pixels, blit source padding, damage union and malformed descriptors under address/undefined-behaviour sanitizers.
+
+The QEMU display smoke captures the real boot console after PID 1 starts; it does not draw a synthetic checkerboard or color bands. The former QEMU-only red/green IOSurface pattern has been removed. This intentionally does not claim that CoreAnimation can yet present a real desktop: the production compositor and physical panel path still need implementation and validation.
+
+The rasterizer deliberately does **not** guess the Pixel 10's framebuffer format or address. The separate one-shot DPU inventory can read the active layer's register metadata, but it does not establish CPU memory ownership, cache attributes or SMMU mappings, allocate a scan-out buffer, program the DPU, send DSI/DSC packets, or present a frame. The rasterizer is not yet linked into XNU or CoreAnimation. The hardware-facing integration remains blocked on the facts below; the CPU renderer removes the GPU driver as a prerequisite, not the physical display driver.
+
+## Reading the Pixel 10's active framebuffer metadata
+
+The public Google DC9x00 source gives enough register definitions to inventory all display planes without assuming which one ABL uses:
+
+| Register | Offset from DC9x00 base | Meaning |
+|---|---:|---|
+| FE0 / FE1 read-source selectors | `0x140` / `0x40140` | bit 0: 0 = shadow bank, 1 = active bank |
+| Layer address low/high | layer base + `0x2c` / `0x30` | 40-bit address |
+| Layer stride | layer base + `0x44` | bytes per row |
+| Layer size | layer base + `0x5c` | width in bits 15:0, height in bits 31:16 |
+| Layer config | layer base + `0x88` | enable, swizzle, tile mode, rotation and format |
+
+FE0 has hardware layers 0–5, based at `0x18000 + layer_id * 0x4000`; FE1 has layers 8–13, based at `0x58000 + (layer_id - 8) * 0x4000`. The DPU node is at `0x0EC00000 + 0x200000 = 0x0EE00000`. The config format codes include `0x00` A8R8G8B8 and `0x01` X8R8G8B8; tile mode 0 is linear. Swizzle values 0–3 are ARGB, RGBA, ABGR and BGRA. Google's `vs_dc_hw.c:dc_hw_reg_dump()` saves the FE0/FE1/BE read-source selectors, switches the requested bank, reads the registers, and restores the original selectors. The new one-shot `lga_fb_dump=1` follows that read-bank-only pattern for both FE0 and FE1, restores both exact original selectors, and logs each enabled layer; it does not reprogram a plane, output, panel, DSI link or SMMU.
+
+The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. The device tree assigns layer 0–5 stream IDs 1–6 and layer 8–13 stream IDs 9–14. Treat the global SMMU as active only when `CR0.SMMUEN` and `CR0ACK.SMMUEN` are both set; a mismatch is reported as uncertain. Even an active SMMU does **not** prove that a stream is translated: each active layer's stream-table entry must be inspected to distinguish stage-1/stage-2 translation from bypass. The diagnostic logs the stream ID requiring that audit, not an assumed `IOVA`. If both global bits are clear, a layer address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
+
+Implemented:
+- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
+- It converts the four documented swizzles into explicit channel masks; the rasterizer still receives masks rather than guessing a format.
+- `lga_fb_dump=1` scans all 12 FE0/FE1 hardware layers, logging each enabled layer's address, SID, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU global state once at startup.
+- Host tests cover FE0/FE1 base offsets and SIDs, address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
+
+**Evidence boundary:** these are source-derived register facts and host-tested decoding, not a Pixel 10 register dump. No framebuffer address, active format, SMMU state, CPU mapping, cache coherency or successful panel update has yet been observed on the phone. The diagnostic boot argument has not been run on hardware.
+
+Sources: [Google DC9x00 register dump and active-bank selection](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_hw.c), [FE0 layer registers](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_reg_fe0.h), [format and swizzle selection](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/google-modules/display/vsi-drm/verisilicon/9x00/vs_dc_pre.c), [LGA DPU and SMMU device tree](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/devices/google/lga/dts/lga-dpu.dtsi), [LGA SMMU device tree](https://github.com/azagramac/pixel10-kernel-aosp/blob/6f689be7fa23ce6c6a30a5895e290c3892706486/private/devices/google/lga/dts/lga-smmu.dtsi), [ARM SMMUv3 register definitions](https://github.com/torvalds/linux/blob/master/drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.h).
 
 ## Can the boot loader's framebuffer be inherited?
 
