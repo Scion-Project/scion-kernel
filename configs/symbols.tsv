@@ -705,6 +705,7 @@ SWEETDUMPFILE	arg	sweetdumpfile	User space	k	herolte_log.c,herolte_ufs.c
 SWEETEACCES	arg	sweeteacces	CPU, memory and boot	k	(patch)	
 SWEETEPOCH	arg	sweetepoch	User space	k	starlte_rtc.c	a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
 SWEETFAST	arg	sweetfast	CPU, memory and boot	k	(patch)	
+SWEETFB_ALIGN	arg	sweetfb_align	CPU, memory and boot	k	(patch)	
 SWEETFB_CAV	arg	sweetfb_cav	CPU, memory and boot	k	(patch)	
 SWEETFB_COPYTHREADS	arg	sweetfb_copythreads	User space	k	SweetFramebuffer.cpp	
 SWEETFB_DPP	arg	sweetfb_dpp	CPU, memory and boot	k	(patch),starlte_warm.c	
