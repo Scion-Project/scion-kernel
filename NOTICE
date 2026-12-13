@@ -188,3 +188,5 @@ Fetched at build time, never committed:
 - deLiseLINO (github.com/deLiseLINO): his commits to this repository, from 18 November 2026 (avf/shim/avfboot.c,
   avf/shim/start.S, userland/src/eagl.c, drivers/virtio/hakios.virtio_net.c, avf/scion/avf.properties), under the licence
   of the files they change.
+- anniery-rlmmm (github.com/anniery-rlmmm): the Galaxy S10 5G's (beyondx, Exynos 9820) platform in the loader
+  (xnuloader/platforms/beyondx.c and its line in loader.c), from their fork of this repository, under the loader's licence.

@@ -318,7 +318,7 @@ clean_dcache(uint64_t start, uint64_t end)
  */
 static const struct platform *const platforms[] = {
 	&platform_redwood,
-    &platform_beyondx,
+	&platform_beyondx,
 	&platform_starlte,
 	&platform_frankel,
 	&platform_qemu_lga,
