@@ -206,8 +206,12 @@ run_stream(uint32_t width, uint32_t height, uint32_t dpb, uint32_t reorder, uint
 			CHECK(c.out[i] == 0, "%s: tag %u (not sound) went out unmarked", what, i);
 		}
 	}
-	if (!exact) {
-		/* frames the firmware forgot never come out: most of the others still do */
+	if (!exact && error_every > 2 * (reorder + 1)) {
+		/*
+		 * frames the firmware forgot never come out: most of the others still do. Not asked when the errors come closer
+		 * together than the pictures are shown: every sound picture may then still be unshown when it is forgotten (an
+		 * error every 3 access units with 3 pictures of reordering: none of a GOP's first two is out before the third).
+		 */
 		CHECK(got * 4 >= want, "%s: only %u of %u sound pictures came out", what, got, want);
 	}
 	CHECK(M.violations == 0, "%s: the model: %s (%u)", what, M.why, M.violations);
@@ -258,9 +262,13 @@ test_streams(void)
 		static const uint32_t flags[] = { 0, AU_REFUSED, AU_CONCEALED, AU_FLAG_SHOWN, AU_REFUSED | AU_DROP_UNSHOWN, AU_WARN_ONLY };
 		uint32_t reorder = rnd(4), refs = 1 + rnd(6), f = flags[rnd(6)];
 
+		/* one call a statement: the order of calls among a function's arguments is the compiler's choice, and gcc and clang differ */
+		uint32_t width = 16 * (1 + rnd(40)), height = 16 * (1 + rnd(30)), n = 100 + rnd(300), gop = 1 + rnd(60);
+		uint32_t every = f ? 3 + rnd(40) : 0;
+		bool unshown = rnd(2);
+
 		snprintf(what, sizeof(what), "random %u (reorder %u, refs %u, flags %u)", k, reorder, refs, f);
-		run_stream(16 * (1 + rnd(40)), 16 * (1 + rnd(30)), refs + reorder, reorder, refs, 100 + rnd(300), 1 + rnd(60), f ? 3 + rnd(40) : 0, f,
-		    rnd(2), what);
+		run_stream(width, height, refs + reorder, reorder, refs, n, gop, every, f, unshown, what);
 	}
 }
 
