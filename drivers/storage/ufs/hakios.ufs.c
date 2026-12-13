@@ -87,6 +87,7 @@
 #include <vm/memory_types.h>
 #include "hakios.ufshc.h"
 #include "hakios.ufs_wfilter.h"
+#include "hakios.ufs_filevol.h"
 #include <sys/hakios.xnu.h>
 
 extern int sync_internal(void);          /* bsd/vfs/vfs_syscalls.c: a shutdown's sync, bounded */
@@ -2433,7 +2434,6 @@ out:
 }
 
 static uint32_t ufs_make_nodes(void);
-extern void hakios_filevol_init(void);
 
 /* ufs_native=4: this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look) */
 static void

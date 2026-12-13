@@ -17,8 +17,9 @@
 #include <sys/conf.h>
 #include <sys/disk.h>
 #include <sys/errno.h>
+#include <sys/hakios.input.h>
 #include <sys/systm.h>
-#include "hakios.ufshc.h"
+#include "hakios.ufs_filevol.h"
 
 #define FV_LBA_SIZE            4096u
 #define FV_SECTOR_SIZE         512u
@@ -54,14 +55,6 @@ static bool fv_said_refusal;
 static uint32_t fv_block_size = FV_LBA_SIZE;
 static int fv_bmajor = -1;
 
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
-extern int hakios_ufs_partition_info(const char *name, uint64_t *start_lba, uint64_t *blocks, uint32_t *block_size);
-extern int hakios_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes);
-extern int hakios_ufs_filevol_write_enable(const struct hc_write_range *ranges, uint32_t count);
-extern int hakios_ufs_write_filevol(uint64_t offset, const uint8_t *src, uint64_t len);
-extern int hakios_ufs_sync_filevol(void);
-extern bool hakios_ufs_filevol_writable(void);
-extern int hakios_ufs_filevol_test_refusal(uint64_t lba);
 
 static void
 fv_ws(struct fv_json *j)
