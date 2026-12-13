@@ -329,11 +329,13 @@ static void noteTextureShape(MTLTextureDescriptor *d,const char *how,MTLPixelFor
   held!=d.pixelFormat?" (held as RGBA16Float)":"",(unsigned long)d.usage,(unsigned long)d.storageMode,(unsigned long)d.textureType,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount);
  sm2_logs(line);
 }
+#include "SampleCountTwo.h"
+static int gMsaa2; // 2 samples a pixel made with 4 (SampleCountTwo.h; SWEET_MTL2_MSAA2=0 turns it off)
 static bool textureDescriptor(MTLTextureDescriptor *d,NmbTextureDescriptor *out,bool deviceMemory=false,const char *how="memory") {
  if(!d)return false;
  const MTLPixelFormat held=deviceMemory?dexr(d.pixelFormat):d.pixelFormat;
  noteTextureShape(d,how,held);
- *out={(uint64_t)d.textureType,(uint64_t)held,d.width,d.height,d.depth,d.mipmapLevelCount,d.sampleCount,d.arrayLength,(uint64_t)d.usage,(uint64_t)d.resourceOptions};
+ *out={(uint64_t)d.textureType,(uint64_t)held,d.width,d.height,d.depth,d.mipmapLevelCount,msaa2_samples(d.sampleCount,gMsaa2),d.arrayLength,(uint64_t)d.usage,(uint64_t)d.resourceOptions};
  return true;
 }
 static uint64_t sweetTexelBytes(MTLPixelFormat f);
@@ -1774,7 +1776,7 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
  }
  if(!attachment(d.depthAttachment,pass.depth) || !attachment(d.stencilAttachment,pass.stencil))return [self refuseEncoder:[NBRenderEncoder new] why:@"foreign depth/stencil attachment"];
  pass.depth.clear[0]=d.depthAttachment.clearDepth;pass.stencil.clear[0]=d.stencilAttachment.clearStencil;
- pass.width=d.renderTargetWidth;pass.height=d.renderTargetHeight;pass.array_length=d.renderTargetArrayLength;pass.samples=d.defaultRasterSampleCount;
+ pass.width=d.renderTargetWidth;pass.height=d.renderTargetHeight;pass.array_length=d.renderTargetArrayLength;pass.samples=msaa2_samples(d.defaultRasterSampleCount,gMsaa2);
  if(d.visibilityResultBuffer) {
   if(![(id)d.visibilityResultBuffer isKindOfClass:[NBBuffer class]])return [self refuseEncoder:[NBRenderEncoder new] why:@"foreign visibility result buffer"];
   [_resourceOwners addObject:d.visibilityResultBuffer];
@@ -2105,7 +2107,7 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
   p->colors[i]={(uint64_t)f,(uint64_t)a.writeMask,(uint64_t)a.blendingEnabled,(uint64_t)a.sourceRGBBlendFactor,(uint64_t)a.destinationRGBBlendFactor,
       (uint64_t)a.rgbBlendOperation,(uint64_t)a.sourceAlphaBlendFactor,(uint64_t)a.destinationAlphaBlendFactor,(uint64_t)a.alphaBlendOperation};
  }
- p->depth_format=d.depthAttachmentPixelFormat;p->stencil_format=d.stencilAttachmentPixelFormat;p->samples=d.rasterSampleCount;
+ p->depth_format=d.depthAttachmentPixelFormat;p->stencil_format=d.stencilAttachmentPixelFormat;p->samples=msaa2_samples(d.rasterSampleCount,gMsaa2);
  p->topology=d.inputPrimitiveTopology;p->rasterization=d.rasterizationEnabled;
  p->max_vertex_call_stack_depth=d.maxVertexCallStackDepth;p->max_fragment_call_stack_depth=d.maxFragmentCallStackDepth;
  p->adding_vertex_binary_functions=d.supportAddingVertexBinaryFunctions;p->adding_fragment_binary_functions=d.supportAddingFragmentBinaryFunctions;
@@ -3163,6 +3165,7 @@ static uint64_t askAnswer(SEL cmd,NSUInteger arg) {
 }
 static NSUInteger countArgAnswer(id,SEL cmd,NSUInteger arg) {return (NSUInteger)askAnswer(cmd,arg);}
 static BOOL flagArgAnswer(id,SEL cmd,NSUInteger arg) {return askAnswer(cmd,arg)!=0;}
+static BOOL msaa2Answer(id self,SEL cmd,NSUInteger arg) {return msaa2_supports(arg,gMsaa2,flagArgAnswer(self,cmd,arg));}
 static void installAnswers(Class cls) {
  uint32_t kind=0;
  for(size_t i=0;const char *name=nmb_device_answer_selector(i,&kind);i++) {
@@ -3214,6 +3217,8 @@ extern "C" id native_bridge_metal_open(const char *loader,const char *cache,uint
  unsigned count=0;Method *methods=class_copyMethodList([NBDeviceMethods class],&count);
  for(unsigned i=0;i<count;i++)class_addMethod(cls,method_getName(methods[i]),method_getImplementation(methods[i]),method_getTypeEncoding(methods[i]));
  free(methods);installAnswers(cls);class_addProtocol(cls,@protocol(MTLDevice));
+ {uint64_t two=0,four=0;const bool has2=nmb_device_answer(gDevice,"supportsTextureSampleCount:",2,&two)&&two,has4=nmb_device_answer(gDevice,"supportsTextureSampleCount:",4,&four)&&four;
+  if((gMsaa2=msaa2_promote(getenv("SWEET_MTL2_MSAA2"),has2,has4))){class_replaceMethod(cls,@selector(supportsTextureSampleCount:),(IMP)msaa2Answer,"B24@0:8Q16");NBLOG(@"native-metal: 2 samples a pixel are made with 4 (SWEET_MTL2_MSAA2=0 turns it off)");}}
  // The original registration (_MTLAddDevice) asserts that a plugin's device conforms to Metal's private device protocol as well; the target's own
  // drivers get it from their IOGPU base class. Conformance only answers conformsToProtocol:, the methods are still looked up one by one.
  if(Protocol *spi=objc_getProtocol("MTLDeviceSPI"))class_addProtocol(cls,spi);

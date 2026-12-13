@@ -122,6 +122,11 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)sweetfb_dpp=1(\s|$)'
   arg: sweetfb_dpp
+- key: mtl2_msaa2
+  switch: SWEET_MTL2_MSAA2=0 turns it off
+  what: 2 samples a pixel made with 4 (Mercury wallpaper)
+  file: tools/ios27/metal2/SampleCountTwo.h
+  on_if: 'return !\(value && value\[0\] == ''0'' && value\[1\] == 0\);'
 - key: mtl2_kernel_libs
   switch: SWEET_MTL2_KERNEL_LIBS=<processes>
   what: Core Image's Metal kernels on our device (source and stitched libraries, reflection)
