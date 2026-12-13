@@ -21,6 +21,7 @@
 //      air.matrix_type   { name, size, align, x, element, columns, rows }
 //      air.array_type    { name, size, align, x, element, count }
 //      air.pointer_type  { name, size, align, x, element }
+//      air.lvalue_reference_type  { name, size, align, x, element }: read as a pointer
 //      air.struct_type   { name, size, align, x, !"type name", !{ fields } }    field: { !"air.record_field", offset, align, type,
 //                                                                                        !"name", x }
 //      air.texture_*_type air.depth_*_type { name, size, align, x, texel type, !"sample"|"read"|"write"|"read_write" }
@@ -438,10 +439,13 @@ struct Meaning {
 			t.dataType = (e.dataType == DTFloat ? DTFloat2x2 : DTHalf2x2) + (unsigned)(n - 2) * 3 + (unsigned)(rows - 2);
 			return true;
 		}
-		if (kind == "air.array_type" || kind == "air.pointer_type") {
+		// A reference (constant float4x4& in a struct, as Core Image's sampler has) is described like a pointer and a device
+		// reports it as one.
+		const bool pointer = kind == "air.pointer_type" || kind == "air.lvalue_reference_type";
+		if (kind == "air.array_type" || pointer) {
 			t.element = std::make_shared<Type>();
 			if (!type(op(d, 4), *t.element, depth + 1)) return false;
-			if (kind == "air.pointer_type") { t.kind = Type::Pointer; t.dataType = DTPointer; return true; }
+			if (pointer) { t.kind = Type::Pointer; t.dataType = DTPointer; return true; }
 			if (!integer(op(d, 5), t.count)) return m.fail("array without a length");
 			t.kind = Type::Array; t.dataType = DTArray;
 			return true;
