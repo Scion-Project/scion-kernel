@@ -69,9 +69,7 @@ mm_test_depth_abi(void)
    td.format = 253;
    NmbTexture *stencil = mmd_texture_new(dev, &td);
    CHECK(stencil, "a Stencil8 texture: %s", mmd_last_error());
-   td.format = 260;
-   CHECK(!mmd_texture_new(dev, &td) && strstr(mmd_last_error(), "not supported"), "a Depth32Float_Stencil8 texture: %s",
-         mmd_last_error());
+   /* Depth32Float_Stencil8 (260): tests/test_d32s8.c */
    td.format = 255;
    CHECK(!mmd_texture_new(dev, &td), "a Depth24Unorm_Stencil8 texture");
    td.format = 252;
@@ -113,9 +111,6 @@ mm_test_depth_abi(void)
    rpd->stencil_format = 253;
    NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
    CHECK(rp, "a pipeline with Depth32Float and Stencil8: %s", mmd_last_error());
-   rpd->depth_format = rpd->stencil_format = 260;
-   CHECK(vs && fs && !mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "Depth32Float_Stencil8"),
-         "a Depth32Float_Stencil8 pipeline: %s", mmd_last_error());
    rpd->depth_format = 253;
    rpd->stencil_format = 0;
    CHECK(vs && fs && !mmd_render_pipeline_new(dev, rpd), "a pipeline whose depth format is Stencil8");
@@ -238,6 +233,20 @@ mm_test_depth_abi(void)
    }
    mmd_command_buffer_release(cb);
 
+   /* a pass of no attachments (MapKit's SnapshotService): sized by renderTargetWidth/Height; without them, refused */
+   NmbCommandBuffer *cbe = mmd_command_buffer_new(q);
+   struct NmbRenderPassDescriptor empty = {.width = 64, .height = 32};
+   NmbEncoder *eenc = mmd_render_encoder_new(cbe, &empty);
+   CHECK(eenc, "a pass of no attachments, 64x32: %s", mmd_last_error());
+   if (eenc)
+      CHECK(mmd_encoder_end(eenc), "end of the pass of no attachments: %s", mmd_last_error());
+   mmd_command_buffer_release(cbe);
+   cbe = mmd_command_buffer_new(q);
+   empty.height = 0;
+   CHECK(!mmd_render_encoder_new(cbe, &empty) && strstr(mmd_last_error(), "renderTargetWidth/Height"),
+         "a pass of no attachments and no height: %s", mmd_last_error());
+   mmd_command_buffer_release(cbe);
+
    /* the switch off: the refusals, by the names they had */
    unsetenv("MM_DEPTH");
    mm_switches_reread();
@@ -262,6 +271,7 @@ mm_test_depth_abi(void)
    mmd_command_buffer_release(cb2);
    setenv("MM_DEPTH", "1", 1);
    mm_switches_reread();
+   mm_test_d32s8();
 
    free(pass);
    free(zpass);

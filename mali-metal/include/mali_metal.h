@@ -291,6 +291,25 @@ struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32
 uint64_t mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth, unsigned levels);
 bool mm_image_is_3d(const struct mm_image *);
 void mm_image_level_3d(const struct mm_image *, unsigned level, uint32_t *depth, uint64_t *z_stride);
+/* A cube image (MTLTextureTypeCube) of `levels`, size x size a face, in Mesa's linear layout: six array layers, the
+ * faces +X -X +Y -Y +Z -Z (Metal's slices 0..5), each a whole chain of levels, mm_image_face_stride bytes apart
+ * (mm_image_size_cube says how much memory); its view is a CUBE descriptor over the six. mm_image_face_stride is 0
+ * for any other image. */
+struct mm_image *mm_image_new_cube(struct mm_device *, uint64_t mtl_format, uint32_t size, unsigned levels,
+                                   uint64_t gpu_base);
+uint64_t mm_image_size_cube(uint64_t mtl_format, uint32_t size, unsigned levels);
+bool mm_image_is_cube(const struct mm_image *);
+uint64_t mm_image_face_stride(const struct mm_image *);
+/* A 2D array (MTLTextureType2DArray): `layers` 2D images, each a chain of levels, mm_image_face_stride bytes apart in
+ * Mesa's linear layout (mm_image_size_array says how much memory); its view is every layer. mm_image_layers: 1, 6 for a
+ * cube, the array's layers. mm_image_new_layer_view: one layer of one level as a 2D image (a pass's target, a 2D view
+ * of a slice). */
+struct mm_image *mm_image_new_array(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                    unsigned layers, unsigned levels, uint64_t gpu_base);
+uint64_t mm_image_size_array(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned layers, unsigned levels);
+unsigned mm_image_layers(const struct mm_image *);
+uint64_t mm_image_layer_offset(const struct mm_image *);
+struct mm_image *mm_image_new_layer_view(const struct mm_image *, unsigned layer, unsigned level);
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
@@ -385,6 +404,10 @@ void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsign
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
    const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
+   /* MM_VISIBLE: each stage's linked functions (MTLLinkedFunctions.functions and .privateFunctions), visible
+    * functions the stage's AIR calls by name; read while the pipeline is made */
+   const struct mm_air_function *const *vs_linked, *const *fs_linked;
+   uint32_t vs_linked_count, fs_linked_count;
    uint64_t color_formats[MM_MAX_COLORS]; /* MTLPixelFormat of each colour attachment, 0: none (0 must be set) */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];

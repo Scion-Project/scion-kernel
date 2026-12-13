@@ -1766,6 +1766,13 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
   [self noteTurned:texture];
   [_resourceOwners addObject:texture];
   out.texture=texture.handle;out.level=a.level;out.slice=a.slice;out.depth_plane=a.depthPlane;out.load=a.loadAction;out.store=a.storeAction;
+  if(a.resolveTexture) {
+   if(![(id)a.resolveTexture isKindOfClass:[NBTexture class]])return false;
+   NBTexture *resolve=(NBTexture *)a.resolveTexture;if(resolve.surface){[_surfaces addObject:resolve];[_writtenSurfaces addObject:resolve];}
+   [self noteTurned:resolve];
+   [_resourceOwners addObject:resolve];
+   out.resolve_texture=resolve.handle;out.resolve_level=a.resolveLevel;out.resolve_slice=a.resolveSlice;
+  }
   return true;
  };
  for(unsigned i=0;i<8;i++) {
