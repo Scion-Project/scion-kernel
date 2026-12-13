@@ -186,6 +186,11 @@ run_stream(uint32_t width, uint32_t height, uint32_t dpb, uint32_t reorder, uint
 			break;
 		}
 		CHECK((s.used | s.pending) == (s.used | s.pending) && s.state == MFC_S_RUNNING, "%s: state %d", what, s.state);
+		if (start_decode_order && error_every == 0) {
+			/* decoding order: the picture of this access unit is out already, nothing waits for a later call or a drain */
+			CHECK(s.pending == 0 && c.out[i] == 1, "%s: decoding order: after access unit %u, pending %#x, out %u", what, i, s.pending,
+			    c.out[i]);
+		}
 	}
 	while (!finished && guard++ < 100) {
 		e = client_step(&c, &s, NULL, 0xffff, sound, &finished);
@@ -240,6 +245,20 @@ test_streams(void)
 		}
 	}
 	run_stream(1920, 1088, 4, 2, 2, 120, 24, 0, 0, false, "1080p");
+	/* the same streams asked for in decoding order (what the decoder library does): each picture at its own call */
+	start_decode_order = true;
+	for (uint32_t reorder = 0; reorder <= 3; reorder++) {
+		for (uint32_t refs = 1; refs <= 4; refs += 3) {
+			snprintf(what, sizeof(what), "decoding order, reorder %u, refs %u", reorder, refs);
+			run_stream(640, 368, refs + reorder, reorder, refs, 400, 30, 0, 0, false, what);
+		}
+		snprintf(what, sizeof(what), "decoding order, refused access units, reorder %u", reorder);
+		run_stream(640, 368, 3 + reorder, reorder, 3, 500, 20, 7, AU_REFUSED, false, what);
+		snprintf(what, sizeof(what), "decoding order, concealed pictures, reorder %u", reorder);
+		run_stream(640, 368, 3 + reorder, reorder, 3, 500, 20, 7, AU_CONCEALED, false, what);
+	}
+	run_stream(1920, 1088, 4, 2, 2, 120, 24, 0, 0, false, "decoding order, 1080p");
+	start_decode_order = false;
 	run_stream(176, 144, 16, 3, 13, 600, 250, 0, 0, false, "many references");
 	run_stream(640, 368, 2, 1, 1, 300, 1, 0, 0, false, "every frame a sync frame");
 	/* streams with errors */

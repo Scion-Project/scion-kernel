@@ -152,6 +152,14 @@ the surface, large enough for the firmware's stated plane sizes, one piece) and 
 it; and Samsung's firmware. Page tables are not among them. Programming the SysMMUs to map only the window and the
 session's frames is the next hardening step and is not in this stage; it is the reason `mfc=5` stays a test switch.
 
+**Frames come out in decode order.** VideoToolbox asks a decoder for its frames in the order they are decoded and puts
+them in display order itself; a player asks the decoder to finish its delayed frames as soon as the first picture is
+in. The firmware's default is the other way: it holds each picture until the stream's reorder depth has passed, and
+"finish" means the end-of-stream drain, after which nothing more decodes. A session opened by the device therefore
+sets the firmware's display-delay option with a delay of 0 before the header (`mfc_session_decode_order`; the kernel's
+self-test keeps the default and its six CRCs), so each access unit's picture is shown by its own decode call, the
+library has nothing waiting, and "finish delayed frames" is a no-op. Without it a player got one frame and 59 dropped.
+
 Not carried from 16.5: frames copied out of the window (`mfc_zc=0`), the interrupt (`mfc_irq=1`; answers are polled),
 `mfc_int_khz=` and `mfc_mif_khz=`, the idle power-down, HEVC, the HEIF path.
 
@@ -286,11 +294,60 @@ with `mfc27.dylib` in videocodecd):
 | A (`lowmem=1 mfc=4`) | **passed**: frames in the window 6 of 6 right; frames in XNU's memory: 8 frames of 45056 bytes from 0x80241000, 6 of 6 right; `the self-test passed both ways` |
 | start under `mfc=5` | `the frames' pool: 16 of 16 pieces of 3584 KB below 4 GB (the first at 0x80201000)`; `/dev/hakios-mfc is there`; `SCIONMFC[238]: the Exynos MFC's decoder registered for 'avc1'` |
 | B (`direct`), 9 to 25 min after boot | **passed**, every frame's CRC ffmpeg's: `bars601.mp4` (640x480) 60 right, 0 WRONG; `bars709.mp4` (1920x1080) plain and seek 60 right; `t720.mp4` (1280x720 high, 3 B-frames) 60 right at 171 frames a second; `t1080.mp4` (1920x1080 high, 3 B-frames) plain, seek, cont, paced: 60 right each, 99 frames a second unpaced. 10 sessions, 0 errors, 0 damaged, no odd answer |
-| C (through VideoToolbox) | **not run: the tool crashes** inside `VTDecompressionSessionCreate` (signal 11, a null pointer + 0x10 in VideoToolbox) for `sw`, `hw` and `any` alike, so before any decoder is chosen: a fault of VideoToolbox in a command-line tool on this port, not of the block. Open |
-| D (load and heat) | in part: `direct loop=45 t1080.mp4` (the dev shell ends a command at 60 s): 960 frames right, 0 WRONG, paced; the tool's processor time 8.3 s of 45.8 s (CRC of every frame included); SoC 46.6 C before, 47.9 C after. The comparison with software waits for C |
+| C (through VideoToolbox), run as launchd jobs | **passed**: `hw plain t720.mp4` 60 right, 0 WRONG (241 frames a second; `videocodecd` 0.11 s of processor time), `sw plain t720.mp4` 60 right (117 frames a second; 0.44 s); `hw plain` and `hw seek t1080.mp4` 60 right (90 to 98 frames a second); `hw cont t720.mp4` 60 right; `sw plain bars601.mp4` 60 right, `sw plain bars709.mp4` 60 right (73.5 frames a second). Again after the change to decode order: `hw plain t720.mp4`, `hw plain` and `hw seek t1080.mp4`, 60 right each. The earlier crash in `VTDecompressionSessionCreate` was the dev shell's: see "Run the tools as launchd jobs" |
+| D (load and heat), as one launchd job, 1920x1080 | **passed; the block wins**: `sw loop=300 t1080.mp4`: 2460 frames right, 0 WRONG; `videocodecd` 55.4 s of processor time (22.5 ms a frame), the tool 8.7 s; SoC 51.7 C before, 54.5 C after; the hottest big core, once a minute, 50.5 to 55.4 C. `hw loop=300 t1080.mp4`: 2820 frames right, 0 WRONG; `videocodecd` 9.4 s (3.3 ms a frame), the tool 6.1 s; SoC 53.5 C before, 48.8 C after; hottest big core 48.6 to 51.5 C. `kern.hakios.thermal_max_mc` about two minutes after each: 48809, 46904. (The tool's loop gave 8 to 9 frames a second, not the clip's 30: its pacing and a new session for every pass; the comparison is per frame.) |
 
 (`t720.mp4` and `t1080.mp4`: `testsrc2`, 2 s, as `a720.mp4`/`a1080.mp4` but at 110 and 160 kbit/s, small enough for the
-console; the tool read the files itself, AVAssetReader giving a command-line tool no track on this port.)
+console.)
+
+### Run the tools as launchd jobs
+
+Started from the dev shell, a tool that makes a VideoToolbox session crashes inside `VTDecompressionSessionCreate`
+(a null pointer + 0x10), and an `AVURLAsset` has no tracks (AVFoundation -11819). Neither is a fault of the port's
+video: the shell is in launchd's system session (docs/ios27/DEVSH.md), where the per-user services VideoToolbox and
+AVFoundation talk to (`videocodecd`'s decompression service, `mediaplaybackd`) cannot be looked up; VideoToolbox
+does not check for the missing client before it uses it. The same binaries started by launchd in the user's session
+(a plist with `UserName`, `RunAtLoad` and `ProgramArguments`, `launchctl bootstrap system FILE`) work: one `avc1`
+track, AVAssetReader gives every frame, the session is made and decodes in `videocodecd`. Tests C and D are run that
+way.
+
+`avfprobe` (`tools/ios27/video/avfprobe.m`, on the root with `ENABLE_VIDEO_MFC=1`) is the AVFoundation side:
+`asset FILE` (tracks), `reader FILE` (AVAssetReader, counts frames), `player FILE SECONDS` (an AVPlayer, muted and at
+volume 0, with a video output it polls; it refuses a file with an audio track), `serve DIR PORT SECONDS` (a small
+HTTP server on 127.0.0.1 with byte ranges, for a `<video>` page in Safari; it prints each request).
+
+### A film in a player (13 Dec 2026, phone 2)
+
+Two faults stood between a decoder that passed C and a film that plays, and neither showed in C:
+
+- `mediaplaybackd` aborted on every player item, in any app, hardware or software decoder alike: the fork's
+  framebuffer published `DisplayPipePlaneBaseAlignment` as a number, and the media stack reads that property as a
+  dictionary with a key `PlaneBaseAlignmentLinear`. xnu #143 (`sweetfb_align=1`) publishes the dictionary.
+- With that fixed, the hardware decoder gave a player one frame and dropped the rest: "Frames come out in decode
+  order", above.
+
+With both (`lowmem=1 mfc=5 sweetfb_align=1`), `avfprobe player` on `bars601.mp4`, `t720.mp4` and `t1080.mp4`: the
+item becomes ready, the kernel's line for each session reads `60 access units in, 60 frames out, 0 dropped`, and no
+daemon dies.
+
+Safari (a page with a muted `<video autoplay loop playsinline>` of `t720.mp4`, served by `avfprobe serve`, opened
+with `uiopen` from a launchd job): the film plays and loops in real time (`readyState` 4, `currentTime` advancing a
+second a second, no error; two pictures of the screen 80 s apart show different frames). There the block is not
+used: WebKit's session has its own pixel-buffer pool, whose frames are not made with the block's property, so the
+library says `a frame of the pool will not do ...: software` at each pass and the software decoder plays it, as
+designed. Why WebKit's frames will not do is open. (The page's one reload on opening is the WebContent fault the
+port already has, not video.)
+
+**Open, and a reason `mfc=5` stays a test switch: frames that were shown are not given back.** After about 40 s of
+that looping film (some 15 sessions), no frame could be made for the block any more: `mfc27test direct` on
+`t720.mp4` and `t1080.mp4` said `a frame made for the block will not do: why 2`, and went on saying so with Safari,
+WebKit's processes, `mediaplaybackd` and `videocodecd` all killed. Killing `backboardd` gave them back at once (60
+right, 0 WRONG again). So the surfaces of frames an app has put on the screen stay held on the render server's side
+(by it or by what it imports them into) after their film is gone; under `mfc=5` those are surfaces made with the
+block's property, each on a piece of the frames' pool, and 16 pieces do not last. Until that is found: playback goes
+on in software (it did, with no fault), and the block comes back at the next boot or respring. The tests above did
+not meet it because none of them puts a frame on the screen. The same holding would apply to ordinary video frames
+without `mfc=5`, as memory that is not returned; not measured.
 
 The run as written (not all of it done yet):
 
@@ -355,7 +412,7 @@ error the software path does not give; `THE BLOCK IS NOT UNDERSTOOD`; a temperat
 software loop's. Nothing persists across a boot: the switch is on the command line and the library does nothing without
 the device.
 
-Playing a clip in an app, with sound, is for the owner afterwards and is not part of these tests.
+Playing a clip with sound is for the owner afterwards and is not part of these tests.
 
 ## What is not known until a phone runs it
 
@@ -368,7 +425,6 @@ Playing a clip in an app, with sound, is for the owner afterwards and is not par
   the start of the session, and says so when not).
 - Whether `videocodecd` is where every client's decode lands on this root (a client that decodes in its own process
   does not have the library, and decodes in software).
-- The gain: processor time and heat against the software decoder.
 
 ## What is not here
 

@@ -144,7 +144,7 @@ next_shown(bool drain)
 			}
 		}
 	}
-	if (best != NULL && !drain && waiting <= M.hdr.reorder && best->epoch == M.epoch) {
+	if (best != NULL && !drain && waiting <= (M.delay_counts ? M.delay : M.hdr.reorder) && best->epoch == M.epoch) {
 		return NULL;
 	}
 	return best;
@@ -220,6 +220,8 @@ model_command(uint32_t cmd)
 			answer(MFC_R2H_ERR, 102);
 			return;
 		}
+		M.delay_counts = (*R(MFC_R_D_DEC_OPTIONS) & (1u << 3)) != 0;
+		M.delay = *R(MFC_R_D_DISPLAY_DELAY);
 		memcpy(&M.hdr, M.window + (at - WINDOW_BASE), sizeof(M.hdr));
 		if (M.hdr.magic != HDR_MAGIC || M.hdr.refuse) {
 			answer(MFC_R2H_ERR, 104);

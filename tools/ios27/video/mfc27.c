@@ -556,8 +556,20 @@ static OSStatus
 finish_delayed(void *decoder)
 {
 	struct mfc_decoder *d = storage(decoder);
-	bool finished = false;
+	bool finished = false, waiting = false;
 
+	/*
+	 * The session shows each picture at the call that decoded it (decoding order: the kernel asks the firmware for it),
+	 * so as a rule nothing waits here, and nothing is done: AVPlayer asks for the delayed frames after the first picture
+	 * of a film, and a drain there would end the firmware's instance and cost every picture up to the next IDR one.
+	 * Only when the block did hold something back is it drained.
+	 */
+	for (int i = 0; i < PENDING_MAX; i++) {
+		waiting = waiting || d->pending_set[i];
+	}
+	if (!waiting) {
+		return noErr;
+	}
 	for (int i = 0; d->opened && !d->drained && !d->failed && !finished && i < PENDING_MAX; i++) {
 		if (decode_unit(d, NULL, 0, 0, false, &finished) != noErr) {
 			break;
