@@ -51,7 +51,7 @@ struct run {
 	uint32_t *expected;
 	int count;
 	int shown, right, wrong, dropped, errors, reported;
-	bool list, by_order;            /* by_order: the n-th frame shown is ffmpeg's n-th (direct: there are no times) */
+	bool list;
 	double fps;
 	VTDecompressionSessionRef session;
 	NSMutableArray *samples;
@@ -543,7 +543,6 @@ direct_open(struct run *r)
 		    spare != NULL ? CVPixelBufferGetBytesPerRowOfPlane(spare, 0) : 0);
 		return false;
 	}
-	r->by_order = true;
 	return true;
 }
 
@@ -603,7 +602,16 @@ direct_step(struct run *r, long i, bool *finished)
 		if (d.shown_damaged || d.shown_slot < 0 || d.shown_slot >= SLOTS || slot[d.shown_slot] == NULL) {
 			r->dropped++;
 		} else {
-			frame_shown(r, slot[d.shown_slot], r->shown + r->dropped);
+			/*
+			 * The session shows pictures in decoding order: which of ffmpeg's frames this is, is told by the tag (the
+			 * sample it was decoded from) and that sample's time, as VideoToolbox's output tells it by the time.
+			 */
+			NSUInteger of = d.shown_tag;
+			int index = of < r->samples.count
+			    ? (int)(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp((__bridge CMSampleBufferRef)r->samples[of])) * r->fps + 0.5)
+			    : -1;
+
+			frame_shown(r, slot[d.shown_slot], index);
 		}
 	}
 	for (int k = 0; k < SLOTS; k++) {
@@ -691,7 +699,6 @@ main(int argc, char **argv)
 					for (; first < a.samples.count && !is_key(&a, first); first++) {
 					}
 					ok = direct_open(&a);
-					a.by_order = false;     /* frames were skipped: the order no longer says which frame it is */
 				}
 				continue;
 			}

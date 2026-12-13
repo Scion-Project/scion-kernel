@@ -24,6 +24,7 @@ feature_apply() {
 	feature_build sh "$FEATURE_SK/tools/ios27/video/build.sh" "$FEATURE_OUT" >/dev/null
 	feature_put "$FEATURE_OUT/mfc27.dylib" "$R$LIB" 0755
 	feature_put "$FEATURE_OUT/mfc27test" "$R$TOOL" 0755
+	feature_put "$FEATURE_OUT/avfprobe" "$R/usr/local/bin/avfprobe" 0755
 	feature_inject "$LIB" videocodecd
 	feature_say "$LIB built from tools/ios27/video/mfc27.c (sha256 $(shasum -a 256 "$R$LIB" | cut -c1-16)), to be inserted into videocodecd; $TOOL with it; the kernel's decoder needs mfc=5 on the boot image's line"
 }

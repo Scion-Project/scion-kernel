@@ -91,4 +91,8 @@ mutant "the pool: a piece that is no frame's given back" '/^mfc_pool_give/,/^}/s
 mutant "the pool: a piece back stays taken" '/^mfc_pool_give/,/^}/s/^	p->taken \&= ~(1u << piece);$//'
 mutant "the pool: more pieces than it has" 's/p->pieces = pieces > MFC_POOL_PIECES ? MFC_POOL_PIECES : pieces;/p->pieces = pieces;/'
 mutant "the pool: a piece too small for a 1080p frame" 's/#define MFC_POOL_PIECE          0x380000u/#define MFC_POOL_PIECE          0x300000u/'
+mutant "decoding order asked for, the option not set" 's/MFC_DEC_OPTIONS | (s->decode_order ? MFC_DEC_OPTION_DELAY : 0)/MFC_DEC_OPTIONS/'
+mutant "decoding order: a delay that is not 0" 's/io->wr(io->ctx, MFC_R_D_DISPLAY_DELAY, 0);/io->wr(io->ctx, MFC_R_D_DISPLAY_DELAY, 2);/'
+mutant "decoding order: the wrong option bit" 's/#define MFC_DEC_OPTION_DELAY    (1u << 3)/#define MFC_DEC_OPTION_DELAY    (1u << 4)/'
+mutant "decoding order asked for after the header" '/^mfc_session_decode_order/,/^}/s/if (s->state != MFC_S_OPEN) {/if (s->state == MFC_S_DEAD) {/'
 echo "mfc-session-test: all of it holds, and each of the $caught variants broken on purpose was caught"

@@ -52,6 +52,7 @@
 #define MFC_R_ERROR_CODE        0xF074
 #define MFC_R_D_CRC_CTRL        0xF0B0
 #define MFC_R_D_DEC_OPTIONS     0xF0B4
+#define MFC_R_D_DISPLAY_DELAY   0xF0B8
 #define MFC_R_D_SEI_ENABLE      0xF0C4
 #define MFC_R_D_MIN_NUM_DPB     0xF0F0
 #define MFC_R_D_MIN_FIRST_PLANE 0xF0F4
@@ -119,6 +120,12 @@
 
 /* D_DEC_OPTIONS: concealment mode 4 at bit 8, realloc at bit 13, parse everything including the PPS at bit 15 */
 #define MFC_DEC_OPTIONS         ((0x4u << 8) | (1u << 13) | (1u << 15))
+/*
+ * D_DEC_OPTIONS bit 3: D_DISPLAY_DELAY counts (the V4L2 control "display delay" of Samsung's driver). With a delay of 0
+ * the firmware shows each picture at the call that decoded it, in the order the stream has them, instead of holding
+ * pictures back until their turn to be seen. See mfc_session_decode_order().
+ */
+#define MFC_DEC_OPTION_DELAY    (1u << 3)
 
 struct mfc_io {
 	void *ctx;
@@ -165,6 +172,7 @@ struct mfc_session {
 	uint32_t tagged;                /* slots whose slot_tag is the tag of the picture decoded into them */
 	uint32_t damaged;               /* slots whose picture is not to be shown */
 	bool gave_up;                   /* frames decoded and never shown were given up: the firmware may show one yet, from where it was */
+	bool decode_order;              /* mfc_session_decode_order(): pictures shown as they are decoded */
 	bool tainted;                   /* an error since the last sync frame: what is decoded now may lean on a damaged picture */
 	/* counts, for the driver's log */
 	uint32_t n_in, n_out, n_damaged, n_errors, n_odd;
@@ -292,6 +300,22 @@ mfc_session_room_left(const struct mfc_session *s)
 }
 
 /*
+ * Ask, between mfc_session_open and mfc_session_header, for every picture at the call that decoded it (decoding order)
+ * and none held back for its turn to be seen. This is what a VideoToolbox decoder is to do: VideoToolbox's clients put
+ * the pictures in order themselves, and "finish the delayed frames" in the middle of a stream (AVPlayer does it after
+ * the first picture) must not end the firmware's instance, which a drain would. 0; EBUSY when the header is done.
+ */
+static inline int
+mfc_session_decode_order(struct mfc_session *s)
+{
+	if (s->state != MFC_S_OPEN) {
+		return EBUSY;
+	}
+	s->decode_order = true;
+	return 0;
+}
+
+/*
  * Have the firmware read the header: `bytes` of Annex B parameter sets the driver put at the start of the stream buffer.
  * `probe` is what hakios.mfc_stream.h read from the same bytes: the firmware has to agree with it on the picture, or the
  * stream is not taken (two readers that disagree: one of them is wrong about this stream). 0 with the session's sizes
@@ -314,7 +338,10 @@ mfc_session_header(struct mfc_session *s, const struct mfc_io *io, uint32_t byte
 	if (bytes == 0 || bytes > mfc_session_stream_room(s)) {
 		return EFBIG;
 	}
-	io->wr(io->ctx, MFC_R_D_DEC_OPTIONS, MFC_DEC_OPTIONS);
+	io->wr(io->ctx, MFC_R_D_DEC_OPTIONS, MFC_DEC_OPTIONS | (s->decode_order ? MFC_DEC_OPTION_DELAY : 0));
+	if (s->decode_order) {
+		io->wr(io->ctx, MFC_R_D_DISPLAY_DELAY, 0);
+	}
 	io->wr(io->ctx, MFC_R_PIXEL_FORMAT, 0);                 /* NV12 */
 	io->wr(io->ctx, MFC_R_D_SEI_ENABLE, 1u << 2);
 	mfc_session_give_stream(s, io, bytes);

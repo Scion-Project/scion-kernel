@@ -92,6 +92,8 @@ put_stream(const struct mfc_session *s, const void *p, size_t bytes)
 	memcpy(M.window + (s->cpb_at - WINDOW_BASE), p, bytes);
 }
 
+bool start_decode_order;
+
 /* open, header, buffers: the error of the first step that fails */
 int
 start(struct mfc_session *s, const struct hdr *h, uint64_t cpb)
@@ -103,12 +105,18 @@ start(struct mfc_session *s, const struct hdr *h, uint64_t cpb)
 	if ((e = mfc_session_open(s, &io, MFC_STREAM_H264, WINDOW_BASE, WINDOW_BYTES, cpb)) != 0) {
 		return e;
 	}
+	if (start_decode_order && (e = mfc_session_decode_order(s)) != 0) {
+		return e;
+	}
 	put_stream(s, h, sizeof(*h));
 	if ((e = mfc_session_header(s, &io, sizeof(*h), &probe)) != 0) {
 		return e;
 	}
 	if ((e = mfc_session_buffers(s, &io)) != 0) {
 		return e;
+	}
+	if (start_decode_order) {
+		CHECK(mfc_session_decode_order(s) == EBUSY && s->decode_order, "decoding order asked for after the header");
 	}
 	for (int f = 0; f < NFRAMES; f++) {
 		free(M.plane0[f]);

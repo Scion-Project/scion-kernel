@@ -72,6 +72,8 @@ struct model {
 	bool late_armed, show_late;
 	/* options */
 	bool used_reports_unshown;
+	bool delay_counts;                      /* SEQ_HEADER came with D_DEC_OPTIONS bit 3: */
+	uint32_t delay;                         /* D_DISPLAY_DELAY then: the pictures that may wait instead of the stream's reorder depth */
 	bool lie_shown_uv, lie_shown_y;         /* report a shown plane that is no frame's */
 	uint32_t lie_shown_at;                  /* not 0: report the shown picture at this frame's planes (frame_y of it) instead */
 	/* what the host did wrong, by the model's rules */
@@ -83,6 +85,7 @@ struct model {
 
 extern struct model M;
 extern bool close_refused, close_silent;
+extern bool start_decode_order;         /* start() asks for mfc_session_decode_order() */
 extern char said[400];
 extern const struct mfc_io io;
 
