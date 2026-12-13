@@ -14,6 +14,8 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | ios-on-pixel-10 (TheAndersMadsen) | `devices/blazer/carried/` | its author's own kernel-side files, from Scion-Project/scion-blazer at `f04fd1f` | MIT (by each file's header; `devices/blazer/carried/exit_trace/LICENSE`) | used with the author's permission, credit kept; not built. Its third-party parts are not here: `docs/two-bases.md` |
 | libdeflate | `scion/xnu-8796:bsd/miscfs/apfs/libdeflate/` | Eric Biggers | MIT | see its `COPYING` |
 | libzbitmap | `scion/xnu-8796:bsd/miscfs/apfs/libzbitmap/`, `xnu-deps/build/lzbitmap/` | Corellium LLC (port of eafer/libzbitmap) | GPL-2.0+ OR MIT | used under MIT |
+| Kernel APFS reader subset | `android-builder/app/src/main/cpp/apfs/` | Apple XNU `bsd/miscfs/apfs` as the fork `Scion-Project/xnu` holds it at `745c2ea772bd` (branch `scion/xnu-8796`, base `xnu-8796.121.2`) | APSL 2.0 (`LICENSE.APSL`) | committed unchanged (user-approved 2026-12-08); the same files `tools/apfs/build-tool.sh` compiles for the host tool; read-only in the app |
+| LZFSE | `android-builder/app/src/main/cpp/lzfse/` | Apple Inc., github.com/lzfse/lzfse (unchanged, decode path only) | BSD-3-Clause (`LICENSE` in the same directory) | decompressor for the donor UDIF images of the IPSW recipe |
 | Monocypher 4.0.2 | `scion/xnu-8796:osfmk/minicrypto/third_party/monocypher.{c,h}` | Loup Vaillant and others, [monocypher.org](https://monocypher.org) (unchanged) | CC0-1.0 or BSD-2-Clause | Argon2id for the key store; see `third_party/README.md` |
 | BearSSL `aes_ct64` | `scion/xnu-8796:osfmk/minicrypto/third_party/bearssl_*` | Thomas Pornin, [bearssl.org](https://bearssl.org), commit 7bea48e5e850 (only the include line changed; `bearssl_inner.h` is cut down from its `inner.h`) | MIT | constant-time AES for the key store |
 | SoftwareAES (UniXNU) | `scion/xnu-8796:iokit/Kernel/MiniIOAESAccelerator.cpp` | ArmVirtPlatform contributors, github.com/UniXNU/SoftwareAES at `4a45326da5c2` | BSD-2-Clause-Patent | the whole file is under it; its notice is in the file's head |
@@ -53,6 +55,7 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 
 | Component | Fetched by | Origin | License |
 |---|---|---|---|
+| dd-plist 1.31 (Android IPSW metadata preflight) | android-builder/app (Maven Central dependency) | 3breadt/dd-plist | MIT |
 | Darwin userland 16.5 IPSW (user space of the system image) | `sysimage/unpack.sh` | Apple | Apple's — user supplies, user's own copy |
 | iPhoneOS 16.5 SDK | `xnu-deps/setup.sh` (github.com/theos/sdks) | Apple (headers) via theos | Apple's / theos |
 | Apple open sources (AvailabilityVersions, libdispatch, libpthread, cctools, bootstrap_cmds) | `xnu-deps/setup.sh` | Apple | APSL 2.0 |
