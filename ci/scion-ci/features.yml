@@ -132,6 +132,11 @@
   what: Core Image's Metal kernels on our device (source and stitched libraries, reflection)
   file: tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh
   on_if: '^[^#\n]*SWEET_MTL2_KERNEL_LIBS='
+- key: metal_everywhere
+  switch: METAL_EVERYWHERE (mtl2-clients/mtl2-native "*", metal2vulkan only the fallback)
+  what: every process on mali-metal first
+  file: tools/ios27/fullroot/steps.d/83-metal-everywhere.sh
+  on_if: '^ON=\$\{METAL_EVERYWHERE:-1\}'
 - key: native_metal
   switch: /var/local/mtl2-native (per process)
   what: native Metal driver (mali-metal) instead of metal2vulkan
