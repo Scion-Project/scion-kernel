@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1030 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1031 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -209,7 +209,7 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 CONFIG_HAKIOS_BRCMFMAC=y
 
 #
-# CPU, memory and boot (139)
+# CPU, memory and boot (141)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -299,6 +299,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_HEROLOG_OFF_S is not set
 
+# read by the patch to Apple's files (kernel)
+# CONFIG_LOWMEM is not set
+
 # read by the patch to Apple's files, sweet_m3off.c (kernel)
 # CONFIG_M3OFF is not set
 
@@ -310,6 +313,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by hakios.cpufreq.c (kernel)
 # CONFIG_MEMBENCH is not set
+
+# look: the domain's and the clocks' state, read only
+# CONFIG_MFC is not set
 
 # read by the patch to Apple's files, hakios.exynos_cpufreq.c (kernel)
 # CONFIG_OCP_GUARD is not set
@@ -2040,7 +2046,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (12)
+# Loader (11)
 #
 
 # read by loader.c (loader)
@@ -2060,9 +2066,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by loader.c (loader)
 # CONFIG_LOADER_PLATFORM is not set
-
-# look: the domain's and the clocks' state, read only
-# CONFIG_MFC is not set
 
 # read by loader.c, wdt_exynos.c (loader)
 # CONFIG_RECOVERY is not set

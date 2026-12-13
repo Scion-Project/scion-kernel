@@ -415,6 +415,7 @@ lga_panel_dsi	k
 lga_panel_kind	k
 loader_platform	l
 loader_return_after	kl
+lowmem	k
 m2m	k
 m2v_utrace	u
 m3_diag	k
