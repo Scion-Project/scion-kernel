@@ -488,6 +488,27 @@ test_visible_linked(void)
    mmd_device_release(dev);
 }
 
+/* A tile shader (an imageblock argument): the function is held -- cameracaptured asks for VCPRender at launch and
+ * makes nothing of it unless the camera runs -- and the pipeline is refused by name. */
+static void
+test_visible_tile(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   CHECK(dev, "tile: device: %s", mmd_last_error());
+   if (!dev)
+      return;
+   NmbLibrary *lib = mmd_library_new(dev, mm_tile_cs_bc, mm_tile_cs_bc_size, true);
+   NmbFunction *fn = lib ? mmd_function_new(lib, "mm_tile_cs") : NULL;
+   CHECK(fn, "tile: the tile shader is a function: %s", mmd_last_error());
+   NmbComputePipeline *cp = fn ? mmd_compute_pipeline_new(dev, fn) : NULL;
+   CHECK(fn && !cp && strstr(mmd_last_error(), "imageblock"), "tile: its pipeline is refused by name: %s",
+         mmd_last_error());
+   mmd_compute_pipeline_release(cp);
+   mmd_function_release(fn);
+   mmd_library_release(lib);
+   mmd_device_release(dev);
+}
+
 void
 mm_test_visible(void)
 {
@@ -499,6 +520,7 @@ mm_test_visible(void)
    test_visible_sizes();
    test_visible_abi();
    test_visible_linked();
+   test_visible_tile();
    if (was)
       setenv("MM_VISIBLE", keep, 1);
    else

@@ -2559,6 +2559,13 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
     * gone. The message names the one that decides and points here for the one
     * that would decide next.
     */
+   /* An interface read (a runtime's newFunctionWithName:, before any pipeline) holds the function: cameracaptured
+    * asks for VCPRender at launch and builds nothing from it unless the camera runs, and a refusal here sent the whole
+    * process to metal2vulkan. The translation a pipeline asks for still stops below. */
+   if (md_key(node, "air.imageblock") >= 0 && c->options && c->options->interface_only) {
+      air_note(c, "an imageblock input: the function is held, a pipeline of it is refused");
+      return true;
+   }
    if (md_key(node, "air.imageblock") >= 0)
       return air_error(c, "interface: an imageblock input -- a tile shader nothing on "
                           "this device can ask for: CoreAnimation builds these only "
