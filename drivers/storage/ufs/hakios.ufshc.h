@@ -127,6 +127,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* A validated physical extent where the file-backed APFS device may write. */
+struct hc_write_range {
+	uint64_t first, blocks;
+};
+
 /* what the loader's page says about it (struct loader_block's native sections): shared mode */
 struct ufshc_loader {
 	uint64_t hc_pa;                         /* the controller's registers; 0: not offered */
@@ -162,6 +167,7 @@ bool ufshc_own(void);
 bool ufshc_own_stopped(void);
 const struct ufshc_unit *ufshc_unit(uint8_t lun);
 int ufshc_open_window(uint8_t lun, uint64_t first_lba, uint64_t blocks);
+int ufshc_open_filevol_window(uint8_t lun, const struct hc_write_range *ranges, uint32_t count);
 int ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);
 int ufshc_sync(void);
 int ufshc_selftest_refusal(uint8_t lun, uint64_t lba);

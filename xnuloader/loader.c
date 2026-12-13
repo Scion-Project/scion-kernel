@@ -79,6 +79,9 @@ struct boot_args {
 };
 
 #define MH_MAGIC_64      0xFEEDFACFu
+#define MH_EXECUTE       0x2u
+#define CPU_TYPE_ARM64   0x0100000cu
+#define VM_PROT_EXECUTE  0x4u
 #define LC_SEGMENT_64    0x19
 #define LC_UNIXTHREAD    0x5
 
@@ -705,33 +708,42 @@ struct payload_info {
 	int usb_mode;
 };
 
-static uint64_t
-parse_number(const char *c, unsigned base)
+static int
+parse_number_checked(const char *c, unsigned base, uint64_t *out)
 {
 	uint64_t v = 0;
+	if (c == NULL || *c == 0 || out == NULL || (base != 10 && base != 16)) {
+		return 0;
+	}
 	for (; *c; c++) {
-		uint64_t d = (*c >= '0' && *c <= '9') ? (uint64_t)(*c - '0') : (*c >= 'a' && *c <= 'f') ? (uint64_t)(*c - 'a' + 10) : 16;
-		if (d >= base) {
-			break;
+		uint64_t d = (*c >= '0' && *c <= '9') ? (uint64_t)(*c - '0') :
+		    (*c >= 'a' && *c <= 'f') ? (uint64_t)(*c - 'a' + 10) :
+		    (*c >= 'A' && *c <= 'F') ? (uint64_t)(*c - 'A' + 10) : base;
+		if (d >= base || v > (~0ULL - d) / base) {
+			return 0;
 		}
 		v = v * base + d;
 	}
-	return v;
+	*out = v;
+	return 1;
 }
 
-/* How many bytes after the header the walk over a payload's entries may cover: the header's size, but never more than fits */
+/* Return the declared payload-entry area only when its header size is safe. */
 static uint64_t
-payload_walk_size(uint32_t header_size)
+payload_walk_size(uint32_t size)
 {
-	uint64_t most = PAYLOAD_MAX_SIZE - 0x100000ULL - sizeof(struct payload_header);
-
-	return header_size < most ? header_size : most;
+	const uint64_t max = PAYLOAD_MAX_SIZE - 0x100000ULL - sizeof(struct payload_header);
+	return (size >= sizeof(struct payload_entry) && size <= max) ? size : 0;
 }
 
 static int
 parse_payload(struct payload_info *pi, int verbose)
 {
 	struct payload_header *ph = (struct payload_header *)payload_base;
+	const uint8_t *p, *pend;
+	uint32_t seen = 0;
+	const uint64_t max_size = PAYLOAD_MAX_SIZE - 0x100000ULL - sizeof(struct payload_header);
+	int terminated = 0;
 
 	memset(pi, 0, sizeof(*pi));
 	pi->cmdline = "";
@@ -739,55 +751,128 @@ parse_payload(struct payload_info *pi, int verbose)
 		print("no payload at %x (magic %x)\n", payload_base, (uint64_t)ph->magic);
 		return 0;
 	}
-	/*
-	 * The size in the header is not trusted past what the payload region can hold (the file's size is not
-	 * known here), so a wild value cannot send the walk through memory that is not the payload.
-	 */
-	const uint8_t *p = (const uint8_t *)(ph + 1), *pend = p + payload_walk_size(ph->size);
-	while (p + sizeof(struct payload_entry) <= pend) {
+	/* Never clamp a corrupt size: reject it before forming the end pointer. */
+	if (ph->size < sizeof(struct payload_entry) || ph->size > max_size) {
+		print("payload size %x is outside the reserved payload area\n", (uint64_t)ph->size);
+		return 0;
+	}
+	p = (const uint8_t *)(ph + 1);
+	pend = p + ph->size;
+	while (p <= pend && (uint64_t)(pend - p) >= sizeof(struct payload_entry)) {
 		const struct payload_entry *e = (const struct payload_entry *)p;
 		const char *text = (const char *)(p + sizeof(*e));
+		const char *name_end = NULL;
+		uint64_t padded;
+
+		for (unsigned i = 0; i < sizeof(e->name); i++) {
+			if (e->name[i] == 0) {
+				name_end = e->name + i;
+				break;
+			}
+		}
+		if (name_end == NULL) {
+			print("payload entry has an unterminated name\n");
+			return 0;
+		}
 		if (e->name[0] == 0) {
+			/* mkpayload emits a zero terminator and zero-fills the remainder. */
+			if (e->size != 0 || e->reserved != 0) {
+				print("payload terminator is malformed\n");
+				return 0;
+			}
+			for (const uint8_t *q = p; q < pend; q++) {
+				if (*q != 0) {
+					print("payload has nonzero data after its terminator\n");
+					return 0;
+				}
+			}
+			terminated = 1;
 			break;
+		}
+		if (e->reserved != 0) {
+			print("payload entry '%s' has nonzero reserved flags\n", e->name);
+			return 0;
+		}
+		padded = ((uint64_t)e->size + 15ULL) & ~15ULL;
+		if (padded > (uint64_t)(pend - (const uint8_t *)text)) {
+			print("payload entry '%s' exceeds the payload boundary\n", e->name);
+			return 0;
 		}
 		if (verbose) {
 			print("payload entry '%s' size %x\n", e->name, (uint64_t)e->size);
 		}
-		/*
-		 * An entry that claims more bytes than are left is a torn or made-up payload: the ramdisk copy would read
-		 * past it, and the 32-bit rounding below would wrap. Not booted, as with a payload of the wrong magic.
-		 */
-		if ((uint64_t)e->size > (uint64_t)(pend - (p + sizeof(*e)))) {
-			print("payload entry is larger than the payload (size %x): not used\n", (uint64_t)e->size);
-			return 0;
+		/* Text entries are consumed as C strings later; require an in-entry terminator. */
+		if (str_eq(e->name, "cmdline") || str_eq(e->name, "physbase") || str_eq(e->name, "rdres") ||
+		    str_eq(e->name, "checkpoint") || str_eq(e->name, "kernel.ver") || str_eq(e->name, "usb")) {
+			if (e->size == 0 || text[e->size - 1] != 0) {
+				print("payload text entry '%s' is not NUL terminated\n", e->name);
+				return 0;
+			}
+			for (uint32_t i = 0; i + 1 < e->size; i++) {
+				if (text[i] == 0) {
+					print("payload text entry '%s' contains an embedded NUL\n", e->name);
+					return 0;
+				}
+			}
 		}
+#define PAYLOAD_ONCE(bit) do { if (seen & (bit)) { print("duplicate payload entry '%s'\n", e->name); return 0; } seen |= (bit); } while (0)
 		if (str_eq(e->name, "ramdisk")) {
-			pi->ramdisk = p + sizeof(*e);             /* becomes /dev/md0, the root device */
+			PAYLOAD_ONCE(1u << 0);
+			pi->ramdisk = (e->size != 0) ? (const uint8_t *)text : NULL;
 			pi->ramdisk_size = e->size;
 		} else if (str_eq(e->name, "kernel")) {
-			pi->kernel = p + sizeof(*e);
+			PAYLOAD_ONCE(1u << 1);
+			pi->kernel = (const uint8_t *)text;
 			pi->kernel_size = e->size;
 		} else if (str_eq(e->name, "cmdline")) {
+			PAYLOAD_ONCE(1u << 2);
 			pi->cmdline = text;
 		} else if (str_eq(e->name, "physbase")) {
-			pi->forced_base = parse_number(text, 16); /* testing aid; must be free RAM */
+			PAYLOAD_ONCE(1u << 3);
+			if (!parse_number_checked(text, 16, &pi->forced_base)) {
+				print("payload physbase is not a valid hexadecimal number\n");
+				return 0;
+			}
 		} else if (str_eq(e->name, "resident")) {
-			pi->resident = p + sizeof(*e);            /* the image xl ramdisk would send: a boot with no host */
+			PAYLOAD_ONCE(1u << 4);
+			pi->resident = (const uint8_t *)text;
 			pi->resident_size = e->size;
 		} else if (str_eq(e->name, "rdres")) {
-			pi->resident_rd = parse_number(text, 16); /* e.g. loaded there by QEMU; see RESIDENT_RD_OFFSET */
+			PAYLOAD_ONCE(1u << 5);
+			if (!parse_number_checked(text, 16, &pi->resident_rd)) {
+				print("payload rdres is not a valid hexadecimal number\n");
+				return 0;
+			}
 		} else if (str_eq(e->name, "kernel.ver")) {
-			pi->kernel_version = text;                /* printed under the banner; the kernel gets it as hakios_kver */
+			PAYLOAD_ONCE(1u << 6);
+			pi->kernel_version = text;
 		} else if (str_eq(e->name, "checkpoint")) {
-			pi->checkpoint = parse_number(text, 10);  /* where the kernel should stop and come back */
+			PAYLOAD_ONCE(1u << 7);
+			if (!parse_number_checked(text, 10, &pi->checkpoint)) {
+				print("payload checkpoint is not a valid decimal number\n");
+				return 0;
+			}
 		} else if (str_eq(e->name, "usb")) {
-			pi->usb_mode = 1;                         /* stay in the loader and take commands over USB */
+			PAYLOAD_ONCE(1u << 8);
+			if (!str_eq(text, "1")) {
+				print("payload usb flag is not '1'\n");
+				return 0;
+			}
+			pi->usb_mode = 1;
 		}
-		p += sizeof(*e) + ((e->size + 15) & ~15u);
+#undef PAYLOAD_ONCE
+		p = (const uint8_t *)text + padded;
+	}
+	if (!terminated) {
+		print("payload has no complete terminator entry\n");
+		return 0;
+	}
+	if (pi->kernel == NULL || pi->kernel_size == 0) {
+		print("payload has no non-empty kernel entry\n");
+		return 0;
 	}
 	return 1;
 }
-
 /* ------------------------------------------------------------------------ */
 /* NVRAM image                                                              */
 /*                                                                          */
@@ -1149,8 +1234,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	const uint8_t *kernel = pi.kernel;
 	const struct mach_header_64 *mh = (const struct mach_header_64 *)kernel;
-	if (pi.kernel_size < sizeof(*mh) || mh->magic != MH_MAGIC_64) {
-		print("kernel is not a 64-bit Mach-O\n");
+	if (pi.kernel_size < sizeof(*mh) || mh->magic != MH_MAGIC_64 ||
+	    mh->cputype != CPU_TYPE_ARM64 || mh->filetype != MH_EXECUTE) {
+		print("kernel is not an executable arm64 64-bit Mach-O\n");
 		return 0;
 	}
 	/* the load commands must lie inside the kernel entry, or the walk below reads whatever follows it */
@@ -1161,6 +1247,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 
 	/* --- kernel extent -------------------------------------------------- */
 	uint64_t vm_lo = ~0ULL, vm_hi = 0, entry_va = 0;
+	uint32_t thread_commands = 0;
 	const struct load_command *lc = (const struct load_command *)(mh + 1);
 	for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const uint8_t *)lc + lc->cmdsize)) {
 		/*
@@ -1199,15 +1286,32 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			if (sg->vmaddr + sg->vmsize > vm_hi) {
 				vm_hi = sg->vmaddr + sg->vmsize;
 			}
-		} else if (lc->cmd == LC_UNIXTHREAD && lc->cmdsize >= 16 + 33 * 8) {
-			/* cmd, cmdsize, flavor, count, x0..x28, fp, lr, sp, pc (a command too short to hold pc gives no entry) */
+		} else if (lc->cmd == LC_UNIXTHREAD) {
+			const uint32_t *thread = (const uint32_t *)((const uint8_t *)lc + 8);
+			if (lc->cmdsize < 16 + 33 * 8 || thread_commands++ != 0 || thread[1] < 66) {
+				print("kernel: malformed or duplicate ARM64 UNIXTHREAD command\n");
+				return 0;
+			}
+			/* ARM_THREAD_STATE64: x0..x28, fp, lr, sp, pc. */
 			entry_va = ((const uint64_t *)((const uint8_t *)lc + 16))[32];
 		}
 	}
+	int entry_executable = 0;
+	lc = (const struct load_command *)(mh + 1);
+	for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const uint8_t *)lc + lc->cmdsize)) {
+		if (lc->cmd == LC_SEGMENT_64) {
+			const struct segment_command_64 *sg = (const void *)lc;
+			if ((sg->initprot & VM_PROT_EXECUTE) != 0 && entry_va >= sg->vmaddr &&
+			    entry_va - sg->vmaddr < sg->vmsize) {
+				entry_executable = 1;
+				break;
+			}
+		}
+	}
 	print("kernel va %x..%x entry %x\n", vm_lo, vm_hi, entry_va);
-	/* (a kernel that reaches more than the largest window past the virtual base is no kernel of this loader's) */
-	if (vm_lo < KERNEL_VIRT_BASE + KERNEL_LINK_OFFSET || entry_va == 0 || vm_hi < vm_lo ||
-	    vm_hi - KERNEL_VIRT_BASE > MAX_MEM_SIZE) {
+	/* The entry must be inside an executable segment, not merely somewhere in the mapped window. */
+	if (vm_lo == ~0ULL || vm_lo < KERNEL_VIRT_BASE + KERNEL_LINK_OFFSET || thread_commands != 1 ||
+	    entry_va == 0 || !entry_executable || vm_hi < vm_lo || vm_hi - KERNEL_VIRT_BASE > MAX_MEM_SIZE) {
 		print("unexpected kernel layout\n");
 		return 0;
 	}
@@ -2157,6 +2261,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	return 1;
 }
 
+/* fastboot.c is text-included here and uses the checked parser below. */
+static int parse_number_checked(const char *, unsigned, uint64_t *);
+
 #include "fastboot.c"
 
 /* ------------------------------------------------------------------------ */
@@ -2401,7 +2508,7 @@ payload_move(void)
 	const struct payload_header *ph = (const struct payload_header *)PAYLOAD_BASE;
 	uint64_t home = 0, bytes;
 
-	if (PLAT->payload_home != 0 && ph->magic == PAYLOAD_MAGIC) {
+	if (PLAT->payload_home != 0 && ph->magic == PAYLOAD_MAGIC && payload_walk_size(ph->size) != 0) {
 		bytes = (sizeof(*ph) + payload_walk_size(ph->size) + 15) & ~15ULL;
 		for (int i = 0; i < 4 && home == 0; i++) {
 			uint64_t at = PLAT->payload_home + (uint64_t)i * PAYLOAD_MAX_SIZE;
