@@ -21,7 +21,7 @@ the phone has no interface at all. Hence:
 import re
 import sys
 
-BUILTIN = ('/usr/lib/s.dylib,backboardd,Preferences;/usr/lib/m.dylib,@bundle;'
+BUILTIN = ('/usr/lib/s.dylib,backboardd,Preferences;/usr/lib/m.dylib,@bundle,-MobileSafari,-Photos,-com.apple.WebKit.WebContent,-IDSBlastDoorService;'
            '/usr/lib/b.dylib,backboardd')
 LOADER_MAX = 607          # the loader's line: 608 bytes with its NUL (make-boot-image.sh)
 KERNEL_LINE = 2048        # the S9 kernel's effective line, PE_BOOT_ARGS_LENGTH (the fork's pexpert/pexpert/pexpert.h,
