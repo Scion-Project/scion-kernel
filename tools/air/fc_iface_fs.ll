@@ -9,7 +9,11 @@
 ; air_fcif_test) is absent and handed on to a module function
 ; (RenderBox uber_fragment does this). Render target 3's predicate is a phi
 ; after a branch on air.is_function_constant_defined, as QuartzCore's GL uber
-; shaders decide theirs: cfg not supplied, so it is absent. Hand-written, MIT.
+; shaders decide theirs: cfg not supplied, so it is absent. The dest input
+; reads a render target (framebuffer fetch) under pred0, at a `[[color(expr)]]`
+; index clang leaves in __metal_implicit_attr_int_expr_0 for air.static_init to
+; store ((cfg >> 1) & 1: target 0 with cfg=1, target 1 with cfg=3, as RenderBox's
+; filter_distance_fragment does). Hand-written, MIT.
 
 source_filename = "fc_iface_fs"
 target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32"
@@ -20,6 +24,7 @@ target triple = "air64-apple-ios16.0.0"
 @__metal_implicit_fc_pred_1 = internal addrspace(2) global i8 0, align 1
 @__metal_implicit_fc_pred_2 = internal addrspace(2) global i8 0, align 1
 @__metal_implicit_fc_pred_3 = internal addrspace(2) global i8 0, align 1
+@_ZL32__metal_implicit_attr_int_expr_0 = internal addrspace(2) global i32 0, align 4
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @fc_iface_init, ptr null }]
 
 declare i8 @air.normalize_function_constant_predicate.i8(i8) local_unnamed_addr
@@ -31,6 +36,9 @@ define internal void @fc_iface_init() section "air.static_init" {
   %b = trunc i32 %a to i8
   %p0 = tail call i8 @air.normalize_function_constant_predicate.i8(i8 %b)
   store i8 %p0, ptr addrspace(2) @__metal_implicit_fc_pred_0, align 1
+  %rt1 = lshr i32 %v, 1
+  %rt = and i32 %rt1, 1
+  store i32 %rt, ptr addrspace(2) @_ZL32__metal_implicit_attr_int_expr_0, align 4
   %z = icmp eq i32 %a, 0
   %zb = zext i1 %z to i8
   %p1 = tail call i8 @air.normalize_function_constant_predicate.i8(i8 %zb)
@@ -59,10 +67,11 @@ define internal <4 x float> @scale(<4 x float> %v, ptr addrspace(1) %fns) {
   ret <4 x float> %w
 }
 
-define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 x float> %pos, <4 x float> %tint, ptr addrspace(2) %glo, ptr addrspace(1) %fns) local_unnamed_addr {
+define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 x float> %pos, <4 x float> %tint, ptr addrspace(2) %glo, ptr addrspace(1) %fns, <4 x float> %dest) local_unnamed_addr {
   %c0 = load <4 x float>, ptr addrspace(2) %glo, align 16
   %c = call <4 x float> @scale(<4 x float> %c0, ptr addrspace(1) %fns)
-  %t = fmul <4 x float> %c, %tint
+  %t0 = fmul <4 x float> %c, %tint
+  %t = fadd <4 x float> %t0, %dest
   %o0 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> undef, <4 x float> %c, 0
   %o1 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o0, <4 x float> %c, 1
   %o2 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o1, <4 x float> %t, 2
@@ -81,7 +90,7 @@ define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 
 !2 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"base"}
 !3 = !{!"air.function_constant", !13, !"air.render_target", i32 1, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"copy"}
 !4 = !{!"air.function_constant", !12, !"air.render_target", i32 2, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"tinted"}
-!5 = !{!6, !7, !8, !9}
+!5 = !{!6, !7, !8, !9, !17}
 !6 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_unused", !"air.arg_type_name", !"float4", !"air.arg_name", !"position"}
 !7 = !{i32 1, !"air.function_constant", !12, !"air.fragment_input", !"generated(4tintDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"tint"}
 !8 = !{i32 2, !"air.buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"glo"}
@@ -91,5 +100,6 @@ define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 
 !12 = !{ptr addrspace(2) @__metal_implicit_fc_pred_0, !"bool", !"tinted"}
 !13 = !{ptr addrspace(2) @__metal_implicit_fc_pred_1, !"bool", !"plain"}
 !14 = !{ptr addrspace(2) @__metal_implicit_fc_pred_2, !"bool", !"given"}
+!17 = !{i32 4, !"air.function_constant", !12, !"air.render_target", ptr addrspace(2) @_ZL32__metal_implicit_attr_int_expr_0, !"air.arg_type_name", !"float4", !"air.arg_name", !"dest"}
 !16 = !{ptr addrspace(2) @__metal_implicit_fc_pred_3, !"bool", !"custom"}
 !20 = !{ptr addrspace(2) @cfg.MTL_FC_INIT_0, !"uint", !"cfg", i32 0, i1 false}

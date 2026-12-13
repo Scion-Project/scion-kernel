@@ -2173,6 +2173,24 @@ fcp_global(struct air_ctx *c, const struct air_value *g, struct fcp_val *out, un
    return store && fcp_eval(c, store->operands[0], out, depth + 1);
 }
 
+/* An integer attribute operand, either a constant or the program-scope variable clang writes for a
+ * `[[color(expr)]]` whose expression reads function constants (__metal_implicit_attr_int_expr_N), whose
+ * value the air.static_init function stores from them. */
+static bool
+md_int_fc(struct air_ctx *c, const struct air_md *node, unsigned i, uint64_t *out)
+{
+   if (md_int(node, i, out))
+      return true;
+   if (!node || i >= node->num_ops || !node->ops[i] || node->ops[i]->kind != AIR_MD_VALUE)
+      return false;
+   const struct air_value *g = node->ops[i]->value;
+   struct fcp_val val;
+   if (!g || g->kind != AIR_VALUE_GLOBAL || !fcp_global(c, g, &val, 0) || val.n != 1)
+      return false;
+   *out = val.e[0];
+   return true;
+}
+
 /* The block that ran before BLK in its air.static_init function, found by running that function's branches on the
  * constants (QuartzCore's GL uber shaders decide a predicate in a phi after `br` on is_function_constant_defined):
  * NULL when BLK does not run or the walk cannot be told. */
@@ -2672,7 +2690,7 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
          return true;
       }
       uint64_t n = 0;
-      if (!md_int(node, rt_in + 1, &n))
+      if (!md_int_fc(c, node, rt_in + 1, &n))
          return air_error(c, "interface: an air.render_target input without a target");
       if (n >= MAX_DRAW_BUFFERS)
          return air_error(c, "interface: air.render_target input %u", (unsigned)n);
@@ -2815,8 +2833,11 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
    int rt = md_key(node, "air.render_target");
    if (rt >= 0) {
       uint64_t n = 0, dual = 0;
-      md_int(node, rt + 1, &n);
+      if (!md_int_fc(c, node, rt + 1, &n))
+         return air_error(c, "interface: an air.render_target output without a target");
       md_int(node, rt + 2, &dual);
+      if (n >= MAX_DRAW_BUFFERS)
+         return air_error(c, "interface: air.render_target output %u", (unsigned)n);
       location = FRAG_RESULT_DATA0 + n;
       index = dual;
       c->info->num_render_targets = MAX2(c->info->num_render_targets, n + 1);

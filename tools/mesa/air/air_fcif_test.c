@@ -50,6 +50,37 @@ names(nir_shader *nir, char *buf, size_t len)
 
 static int fails;
 
+/* the render target a framebuffer fetch reads (load_output with fb_fetch_output), or -1 */
+static int
+fetched_target(nir_shader *nir)
+{
+   int rt = -1;
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+            if (intr->intrinsic != nir_intrinsic_load_output)
+               continue;
+            nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
+            if (sem.fb_fetch_output)
+               rt = (int)sem.location - FRAG_RESULT_DATA0;
+         }
+      }
+   }
+   return rt;
+}
+
+static void
+expect_rt(const char *what, int have, int want)
+{
+   if (have != want) {
+      printf("air_fcif_test: FAIL %s: fetches render target %d, expected %d\n", what, have, want);
+      fails++;
+   }
+}
+
 static void
 expect(const char *what, const char *have, const char *want)
 {
@@ -95,10 +126,21 @@ main(int argc, char **argv)
    }
    names(nir, have, sizeof(have));
    expect("with cfg=3", have, "out:base out:tinted out:given in:tint ");
+   /* dest's [[color(expr)]] index is (cfg >> 1) & 1 */
+   expect_rt("with cfg=3", fetched_target(nir), 1);
+
+   const uint32_t one = 1;
+   memcpy(v.bytes, &one, sizeof(one));
+   nir = air_to_nir_specialized(ctx, bc, size, NULL, NULL, opts, &info, &v, 1, &err);
+   if (!nir) {
+      printf("air_fcif_test: FAIL with cfg=1: %s\n", err ? err : "?");
+      return 1;
+   }
+   expect_rt("with cfg=1", fetched_target(nir), 0);
 
    if (fails)
       return 1;
-   printf("air_fcif_test: all checks passed (function-constant interface, absent and supplied)\n");
+   printf("air_fcif_test: all checks passed (function-constant interface, absent and supplied; computed render-target index)\n");
    ralloc_free(ctx);
    return 0;
 }
