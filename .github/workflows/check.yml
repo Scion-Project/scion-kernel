@@ -104,6 +104,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/mtl2-clients-test.sh
       - name: "Metal frontend: what a library says about its visible functions (return type, arguments, struct members), read from the AIR for Core Image's kernel check (host test of AirReflect.h: two bitcode dialects, containers, refusals, damaged input under the sanitizers)"
         run: sh tools/ios27/metal2/tests/air-reflect-test.sh
+      - name: "Metal frontend: libraries from Metal source and stitched libraries as our own objects, their functions' reflection (KernelLibraries.h, only in the processes SWEET_MTL2_KERNEL_LIBS lists; unset by default): off by default checked everywhere (one install site behind the list; no root step, boot line or S9 build sets it); compared with a real Metal device where there is one (macOS)"
+        run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
       - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"

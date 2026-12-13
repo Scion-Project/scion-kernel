@@ -36,6 +36,7 @@
 #include "NativeMetalDispatch.h"
 #include "PassLog.h"
 #include "CompileQueue.h"
+#import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
 #include <sys/sysctl.h>
 
 extern "C" void sys_dcache_flush(void *start, size_t length);
@@ -3221,6 +3222,7 @@ extern "C" id native_bridge_metal_open(const char *loader,const char *cache,uint
  {Protocol *tp=objc_getProtocol("MTLTextureImplementation");
   NBLOG(@"native-metal: MTLTextureImplementation %s",tp?([NBTexture conformsToProtocol:tp]?"adopted":"not adopted"):"missing");}
  objc_registerClassPair(cls);
+ if(NBKListed(getenv("SWEET_MTL2_KERNEL_LIBS"),getprogname())){if(nmd_native())NBLOG(@"kernel-libs: not installed: this process is on mali-metal, which takes no visible function yet");else NBKInstall(cls,[NBLibrary class],[NBFunction class],[](NSString *line){NBLOG(@"%@",line);});}
  gDeviceObject=[cls new];
  return gDeviceObject;
 }

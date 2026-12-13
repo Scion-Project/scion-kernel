@@ -1,0 +1,21 @@
+#!/bin/sh
+# tools/ios27/metal2/tests/kernel-libraries-test.sh: KernelLibraries.h (source and stitched libraries, reflection objects).
+#   1. anywhere: it is off by default. The frontend installs it in one place only, behind the switch's list, and nothing in the
+#      root's steps, the boot lines or the S9 build sets the switch.
+#   2. on macOS with a Metal device: against a real Metal stack (what our objects say, compared with the device's own; stitched
+#      libraries through both selectors; refusals; the switch's list). Elsewhere it says so and passes (AirReflect.h, which it
+#      stands on, has its own test that runs everywhere: air-reflect-test.sh).
+set -e
+D=$(cd "$(dirname "$0")" && pwd); M=$D/..; R=$M/../../..
+n=$(grep -c 'NBKInstall(' "$M/NativeBridgeMetalFrontend.mm" || true)
+[ "$n" = 1 ] || { echo "FAIL: the frontend calls NBKInstall in $n places, not 1"; exit 1; }
+grep 'NBKInstall(' "$M/NativeBridgeMetalFrontend.mm" | grep -q 'if(NBKListed(getenv("SWEET_MTL2_KERNEL_LIBS"),getprogname())){if(nmd_native())' ||
+	{ echo "FAIL: the frontend's NBKInstall is not behind the switch's list and the mali-metal check"; exit 1; }
+set=$(grep -rl 'SWEET_MTL2_KERNEL_LIBS=' "$R/tools/ios27/fullroot" "$R/tools/ios27/cmdline" "$R/tools/ios27/s9" 2>/dev/null || true)
+[ -z "$set" ] || { echo "FAIL: the switch is set by default in: $set"; exit 1; }
+echo "kernel-libraries-test: off by default (one install site behind SWEET_MTL2_KERNEL_LIBS's list; no root step, boot line or S9 build sets it)"
+if [ "$(uname)" != Darwin ]; then echo "kernel-libraries-test: the comparison with a real device needs macOS with a Metal device: skipped"; exit 0; fi
+T=${TMPDIR:-/tmp}/sb-kernel-libraries-test.$$
+trap 'rm -f "$T"' EXIT
+clang++ -std=c++17 -fobjc-arc -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -framework Metal -framework Foundation -o "$T" "$D/kernel-libraries-test.mm"
+"$T" "$D/air-reflect/sample.metal"
