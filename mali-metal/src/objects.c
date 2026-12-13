@@ -7888,6 +7888,7 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       return false;
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) /* mo_null_image */
       d.textures[i] = e->textures[i] ? e->textures[i] : (e->kernel->textures_3d >> i) & 1 ? null_3d : null_image;
+   d.written = e->tex_mask; /* MM_VISIBLE: a kernel writes the textures the encoder bound, never the null image */
    mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, d.sampler_count);
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))

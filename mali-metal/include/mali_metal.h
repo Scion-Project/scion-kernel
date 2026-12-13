@@ -527,6 +527,10 @@ void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep no
  * tests turn it on with setenv and mm_switches_reread(). */
 bool mm_switch_depth(void);
 bool mm_switch_msaa(void); /* MM_MSAA=1: passes and pipelines of 4 samples, resolved at the store */
+/* MM_VISIBLE=1: a library's visible functions ([[visible]], [[stitchable]]) are functions one can hold (type 5; no
+ * pipeline is made of one), and a kernel may write and read textures of access::write and read_write -- what Core
+ * Image's kernels are: a stitched kernel is one module whose entry calls the visible functions it was made of. */
+bool mm_switch_visible(void);
 /* A Metal pixel format as a depth or a stencil attachment: 1 depth (Depth16Unorm, Depth32Float), 2 stencil (Stencil8),
  * 0 neither or one this driver does not take (Depth24Unorm_Stencil8: not an iOS format; Depth32Float_Stencil8 and its
  * X32_Stencil8 view: two planes in one texture, not yet). */
@@ -571,6 +575,8 @@ extern unsigned mm_sync_mutation;
 extern unsigned mm_dev_mutation;
 /* P6's twin: 1, a recycled pass buffer zeroed whole as it is taken (the old way) */
 extern unsigned mm_zero_mutation;
+/* tests: 1 a written texture's record without its size (the continuation), 2 the job without its attribute tables */
+extern unsigned mm_image_mutation;
 /* Test only: P7's twin -- 1: an XR or YCbCr texture's shadow in the driver's write-combined memory, as before P7;
  * 2: in cached memory but neither cleaned after a load nor invalidated after a pass that writes it. */
 extern unsigned mm_shadow_mutation;
@@ -608,6 +614,7 @@ struct mm_kernel_props {
    uint32_t device_buffers;           /* bit n: buffer n is a `device` argument (read or written) */
    uint32_t constant_buffers;         /* bit n: buffer n is a `constant` argument */
    uint32_t textures, samplers;       /* the tables' lengths */
+   uint32_t images;                   /* bit n: texture n is written or read as an image (access::write, read_write) */
    uint32_t work_registers, scratch_bytes;
 };
 void mm_kernel_get_props(const struct mm_kernel *, struct mm_kernel_props *);
@@ -623,6 +630,7 @@ struct mm_dispatch {
    struct mm_image *textures[MM_MAX_TEXTURES];
    struct mm_sampler *samplers[MM_MAX_TEXTURES];
    uint32_t texture_count, sampler_count;
+   uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
 };
 /* A compute pass: dispatches only, in one vertex/tiler chain of COMPUTE jobs, each after the one before (Metal's serial
  * dispatch). mm_pass_end gives that chain and no fragment chain. */

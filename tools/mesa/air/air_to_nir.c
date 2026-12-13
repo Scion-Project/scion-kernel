@@ -590,7 +590,13 @@ static const struct glsl_type *
 param_glsl_type(struct air_ctx *c, const struct air_type *t)
 {
    unsigned bits = air_nir_bit_size(c, t);
-   return glsl_vector_type(bits == 16 ? GLSL_TYPE_FLOAT16 :
+   /* An i1 is a 1-bit def and its local a bool: `ret i1` out of a callee
+    * (Core Image's `_ci_early_out`, the first call of every stitched kernel)
+    * stored through a uint local came back 32 bits wide, and the `br i1` on it
+    * was a goto_if with a condition nir_lower_goto_ifs asserts on.
+    */
+   return glsl_vector_type(bits == 1 ? GLSL_TYPE_BOOL :
+                           bits == 16 ? GLSL_TYPE_FLOAT16 :
                            bits == 64 ? GLSL_TYPE_UINT64 : GLSL_TYPE_UINT,
                            air_nir_components(t));
 }
@@ -1187,6 +1193,23 @@ air_module_stage(void *mem_ctx, const void *bitcode, size_t size, const char **c
    }
    ralloc_free(ctx);
    return stage;
+}
+
+const char *
+air_module_entry_point(void *mem_ctx, const void *bitcode, size_t size)
+{
+   void *ctx = ralloc_context(NULL);
+   const char *err = NULL, *name = NULL;
+   struct air_module *m = air_module_read(ctx, bitcode, size, &err);
+   const struct air_md *entry = NULL;
+   if (m && module_stage(m, &entry) != -2 && entry->num_ops && entry->ops[0] &&
+       entry->ops[0]->kind == AIR_MD_VALUE && entry->ops[0]->value->kind == AIR_VALUE_FUNCTION) {
+      const struct air_function *fn = (const struct air_function *)entry->ops[0]->value;
+      if (fn->base.name && !fn->is_declaration)
+         name = ralloc_strdup(mem_ctx, fn->base.name);
+   }
+   ralloc_free(ctx);
+   return name;
 }
 
 /* -- the interface ------------------------------------------------------ */
@@ -3571,6 +3594,34 @@ nir_block_of(struct air_ctx *c, const struct air_block *b)
    return n;
 }
 
+static bool val_holds_ptr(const struct air_val *v);
+
+/* Two returned pointers are the same resolution: the same binding at the same
+ * constant byte offset, member for member. A function with two `ret`s must
+ * return the same ones from both, because the call site takes one answer at
+ * translation time; anything this cannot tell apart from "different" is
+ * different.
+ */
+static bool
+ret_ptr_same(const struct air_val *a, const struct air_val *b)
+{
+   if (a == b)
+      return true;
+   if (!a || !b || a->kind != b->kind)
+      return false;
+   if (a->kind == AIR_VAL_AGG) {
+      if (a->num_elems != b->num_elems)
+         return false;
+      for (unsigned i = 0; i < a->num_elems; i++)
+         if (!ret_ptr_same(a->elems[i], b->elems[i]))
+            return false;
+      return true;
+   }
+   if (a->kind != AIR_VAL_PTR)
+      return false;
+   return same_ptr(&a->ptr, &b->ptr);
+}
+
 static bool
 emit_return(struct air_ctx *c, const struct air_inst *in)
 {
@@ -3597,6 +3648,16 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
          return air_error(c, "instruction: a returned struct that was never built, "
                              "from a function called in the module");
       for (unsigned i = 0; i < v->num_elems; i++) {
+         /* a member that is a pointer, or holds one: left for the call site
+          * (ret_ptrs in air_private.h) */
+         if (!c->ret_fields[i] && v->elems[i] && c->ret_ptrs && val_holds_ptr(v->elems[i])) {
+            if (c->ret_ptrs_set && !ret_ptr_same(c->ret_ptrs[i], v->elems[i]))
+               return air_error(c, "instruction: field %u of a returned struct is a "
+                                   "pointer that differs between two returns of a "
+                                   "function called in the module", i);
+            c->ret_ptrs[i] = v->elems[i];
+            continue;
+         }
          if (!c->ret_fields[i] || !v->elems[i])
             continue;
          if (v->elems[i]->kind != AIR_VAL_SSA)
@@ -3606,6 +3667,8 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
          nir_store_deref(&c->b, c->ret_fields[i], d,
                          nir_component_mask(d->num_components));
       }
+      if (c->ret_ptrs)
+         c->ret_ptrs_set++;
       return true;
    }
    if (c->ret_deref) {
@@ -4057,6 +4120,40 @@ rebind_here(struct air_ctx *c, struct air_val *v, unsigned arg)
    return air_val_ptr(c, p);
 }
 
+/* Does a value of this type hold a pointer anywhere inside it? */
+static bool
+type_holds_ptr(const struct air_type *t)
+{
+   if (!t)
+      return false;
+   if (t->kind == AIR_TYPE_POINTER)
+      return true;
+   if (t->kind == AIR_TYPE_STRUCT) {
+      for (unsigned i = 0; i < t->num_members; i++)
+         if (type_holds_ptr(t->members[i]))
+            return true;
+      return false;
+   }
+   return t->kind == AIR_TYPE_ARRAY && type_holds_ptr(t->elem);
+}
+
+/* Can a pointer a callee returned be used by its caller as it stands? */
+static bool
+ret_ptr_crosses(const struct air_val *v)
+{
+   if (!v)
+      return true;
+   if (v->kind == AIR_VAL_AGG) {
+      for (unsigned i = 0; i < v->num_elems; i++)
+         if (!ret_ptr_crosses(v->elems[i]))
+            return false;
+      return true;
+   }
+   if (v->kind == AIR_VAL_PTR)
+      return v->ptr.class != AIR_PTR_SLOT;
+   return v->kind != AIR_VAL_PTR_SELECT && v->kind != AIR_VAL_SSA;
+}
+
 /* A function of the module, translated as a nir_function so that
  * nir_inline_functions can fold it into its callers afterwards.
  *
@@ -4075,7 +4172,7 @@ rebind_here(struct air_ctx *c, struct air_val *v, unsigned arg)
  */
 static nir_function *
 translate_callee(struct air_ctx *c, const struct air_function *f,
-                 struct air_val **argv, bool *is_param)
+                 struct air_val **argv, bool *is_param, struct air_val ***ret_ptrs_out)
 {
    /* A texture, sampler or buffer argument is not a value in this frontend: it
     * is resolved at translation time into a binding, and tex_handle wants an
@@ -4133,6 +4230,20 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
       is_param[i] = !ptr;
       specialised |= ptr;
    }
+
+   /* A struct return with a pointer in it (ret_ptrs, air_private.h): what the
+    * callee returns there is a resolution of THIS call site's arguments, so the
+    * function is this call's own and is not shared with another.
+    */
+   const struct air_type *rt0 = f->fn_type->elem;
+   bool ret_ptrs = false;
+   if (ret_ptrs_out) {
+      *ret_ptrs_out = NULL;
+      if (rt0 && rt0->kind == AIR_TYPE_STRUCT)
+         for (unsigned i = 0; i < rt0->num_members; i++)
+            ret_ptrs |= type_holds_ptr(rt0->members[i]);
+   }
+   specialised |= ret_ptrs;
 
    struct hash_entry *e = specialised ? NULL : _mesa_hash_table_search(c->fns, f);
    if (e)
@@ -4263,6 +4374,8 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
    nir_deref_instr *saved_ret = c->ret_deref;
    nir_deref_instr **saved_ret_fields = c->ret_fields;
    unsigned saved_num_ret_fields = c->num_ret_fields;
+   struct air_val **saved_ret_ptrs = c->ret_ptrs;
+   unsigned saved_ret_ptrs_set = c->ret_ptrs_set;
    /* a constant of the caller is a def of the caller's impl, so the place
     * constants are built belongs to the function being translated, like the
     * values table above */
@@ -4283,6 +4396,9 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
    c->ret_deref = NULL;
    c->ret_fields = NULL;
    c->num_ret_fields = 0;
+   c->ret_ptrs = ret_ptrs ? rzalloc_array(c->mem_ctx, struct air_val *,
+                                           MAX2(rt0->num_members, 1)) : NULL;
+   c->ret_ptrs_set = 0;
 
    /* this function's own globals, built in its own builder */
    materialise_globals(c);
@@ -4396,6 +4512,10 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
    c->ret_deref = saved_ret;
    c->ret_fields = saved_ret_fields;
    c->num_ret_fields = saved_num_ret_fields;
+   if (ret_ptrs_out)
+      *ret_ptrs_out = c->ret_ptrs;
+   c->ret_ptrs = saved_ret_ptrs;
+   c->ret_ptrs_set = saved_ret_ptrs_set;
    return ok ? fn : NULL;
 }
 
@@ -4438,7 +4558,8 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
          return false;
    }
 
-   nir_function *fn = translate_callee(c, f, argv, is_param);
+   struct air_val **ret_ptrs = NULL;
+   nir_function *fn = translate_callee(c, f, argv, is_param, &ret_ptrs);
    if (!fn)
       return false;   /* translate_callee has said why */
 
@@ -4519,9 +4640,23 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
 
    if (ret_struct) {
       struct air_val *agg = air_val_agg(c, rt->num_members);
-      for (unsigned i = 0; i < rt->num_members; i++)
-         if (fields[i])
+      for (unsigned i = 0; i < rt->num_members; i++) {
+         if (fields[i]) {
             agg->elems[i] = air_val_ssa(c, nir_load_var(&c->b, fields[i]));
+         } else if (ret_ptrs && ret_ptrs[i]) {
+            /* a pointer the callee returned: its resolution, rebuilt here
+             * (ret_ptrs in air_private.h). Only what is the same thing on this
+             * side of the call: not a local of the callee, not a pointer it
+             * chose at run time, not an offset it computed.
+             */
+            if (!ret_ptr_crosses(ret_ptrs[i]))
+               return air_error(c, "intrinsic: a call of %s, which returns in field %u "
+                                   "a pointer to one of its own locals or one chosen "
+                                   "at run time", name, i);
+            if (!(agg->elems[i] = rebind_here(c, ret_ptrs[i], i)))
+               return false;   /* rebind_here has said why */
+         }
+      }
       air_set(c, &in->base, agg);
    } else if (has_ret) {
       air_set(c, &in->base, air_val_ssa(c, nir_load_var(&c->b, tmp)));
@@ -4724,7 +4859,7 @@ wrap_library_function(struct air_ctx *c, const struct air_md *out_md,
                re->kind != AIR_TYPE_INT))
       return air_error(c, "library: the return value is neither a scalar nor a vector");
 
-   nir_function *fn = translate_callee(c, f, argv, is_param);
+   nir_function *fn = translate_callee(c, f, argv, is_param, NULL);
    if (!fn)
       return false;   /* translate_callee has said why */
 
@@ -5057,7 +5192,7 @@ stitch_graph(struct air_ctx *c)
       struct air_global_plan *saved_plan = c->global_plan;
       c->m = fns[n].m;
       c->global_plan = fns[n].plan;
-      nir_function *fn = translate_callee(c, f, argv, is_param);
+      nir_function *fn = translate_callee(c, f, argv, is_param, NULL);
       c->m = saved_m;
       c->global_plan = saved_plan;
       if (!fn)
@@ -6214,7 +6349,7 @@ run_static_initializers(struct air_ctx *c)
           * also why this could not be reached before the reader learnt to read
           * one.
           */
-         nir_function *fn = translate_callee(c, f, NULL, NULL);
+         nir_function *fn = translate_callee(c, f, NULL, NULL, NULL);
          if (!fn)
             return;   /* translate_callee has said why */
          nir_builder_instr_insert(&c->b, &nir_call_instr_create(c->nir, fn)->instr);

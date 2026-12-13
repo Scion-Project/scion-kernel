@@ -198,6 +198,21 @@ struct air_ctx {
    nir_deref_instr **ret_fields;
    unsigned num_ret_fields;
 
+   /* ... and the members of that struct that are POINTERS (or hold one): a
+    * texture, a sampler, a buffer at an offset. Those are resolutions made at
+    * translation time and not NIR values, so they take no parameter either; the
+    * callee's `ret` leaves what it returned here, by member number, and the
+    * call site rebuilds each in its own builder (rebind_here). Core Image's
+    * stitched kernels need it: `_ci_sampler_builder` returns the
+    * `coreimage::Sampler` it was handed the parts of -- { texture2d, sampler,
+    * a pointer to the matrix in the uniform buffer, float2 } -- and the next
+    * call takes those members as arguments. NULL except while a callee whose
+    * return type holds a pointer is being translated. ret_ptrs_set counts the
+    * `ret`s that have filled it: a second one must return the same pointers.
+    */
+   struct air_val **ret_ptrs;
+   unsigned ret_ptrs_set;
+
    /* What each module global resolves to, decided once (plan_globals) and
     * turned into a value in whichever function needs it (materialise_globals).
     * The two are separate because the deciding half has side effects that must

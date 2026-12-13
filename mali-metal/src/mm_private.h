@@ -214,6 +214,7 @@ struct mm_switches {
    unsigned idle_heap;    /* MM_IDLE_HEAP=1: the tiler heap given back at deep idle, memory pressure and the background */
    unsigned depth;        /* MM_DEPTH: depth and stencil attachments (0: a pass or a pipeline with one refuses) */
    unsigned msaa;         /* MM_MSAA: 4 samples a pixel, resolved at the store (0: refused) */
+   unsigned visible;      /* MM_VISIBLE: visible functions held, kernels that write textures (0: both refused) */
    bool any;
 };
 extern struct mm_switches mm_sw;
