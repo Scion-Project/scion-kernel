@@ -12,10 +12,11 @@
 #       metal2vulkan (after a refusal or a crash on mali-metal, or when named in METAL_NATIVE_DENY): every one by default, so
 #       a fallback still draws; METAL_BRIDGE=backboardd leaves any other process that falls back with no Metal device.
 #       A fallback is a mali-metal bug: the marker's line in the console names it (docs/ios27/METAL-MEMORY.md).
-#     - /private/var/local/mtl2-native-proven = "backboardd 600 15" and "* 1 15" added after the lines step 82
-#       wrote, unless a "* " line is there (the first line that matches wins): an app is
-#       proven once one command buffer completed and 15 s passed, so closing it from the switcher (a kill) does not send its
-#       next launch to the bridge; a crash in its first 15 s still does. backboardd keeps 600 command buffers.
+#     - /private/var/local/mtl2-native-proven = "backboardd 600 15" and "* $METAL_PROVEN" (default "1 2") added after
+#       the lines step 82 wrote, unless a "* " line is there (the first line that matches wins): an app is proven once
+#       one command buffer completed 2 s after its device opened, so closing it from the switcher (a kill) does not send
+#       its next launch to the bridge; a crash before that still does. 15 s was too long: Notes, Settings and PosterBoard
+#       opened and closed within it were marked "did not end cleanly" (phone 2, 13 Dec). backboardd keeps 600 and 15.
 #     - /private/var/local/mtl2-env: MM_LAZY_HEAP=1 and MM_IDLE_HEAP=1 (once each, other lines kept): a process that opens
 #       a device and never draws wires nothing, and one that is idle or in the background gives its 16 MiB tiler heap back.
 #       A driver from before those switches ignores the lines.
@@ -46,7 +47,7 @@ same "*$(minus "${METAL_DENY:-}")" "$L/mtl2-clients"
 same "*$(minus "${METAL_NATIVE_DENY:-}")" "$L/mtl2-native"
 BR="${METAL_BRIDGE:-*}"; [[ -z ${METAL_BRIDGE_CLIENTS:-} ]] || BR="$BR $METAL_BRIDGE_CLIENTS"
 same "$BR" "$L/mtl2-bridge"
-touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* 1 15\n' >> "$L/mtl2-native-proven"
+touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* %s\n' "${METAL_PROVEN:-1 2}" >> "$L/mtl2-native-proven"
 touch "$L/mtl2-env"
 T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=' "$L/mtl2-env" > "$T" || true
 printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\n' >> "$T"

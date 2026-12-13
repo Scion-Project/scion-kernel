@@ -47,7 +47,8 @@ below ("A proof of a process's own"; it needs the dispatch that reads it, sk #68
 **Every process (`METAL_EVERYWHERE`, on by default since 13 Dec 2026, `=0` at build time turns it off;
 `steps.d/83-metal-everywhere.sh`).** By default the bridge list is `*` (every process may fall back, so a fallback still
 draws; each one is a mali-metal bug to fix) and `/private/var/local/mtl2-native-proven` gains `backboardd 600 15` and
-`* 1 15`, so an app closed from the switcher is not sent to the bridge at its next launch. `METAL_BRIDGE=backboardd`
+`* 1 2` (`METAL_PROVEN=`), so an app closed from the switcher after one command buffer completed 2 s in is not sent to the
+bridge at its next launch (15 s was too long: apps opened and closed within it were marked, phone 2, 13 Dec). `METAL_BRIDGE=backboardd`
 gives the stricter list described next. It writes
 `mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
 it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backboardd` (plus `METAL_BRIDGE_CLIENTS`): the

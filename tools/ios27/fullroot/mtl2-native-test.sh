@@ -134,8 +134,8 @@ check "83 =0: OFF, the lists untouched, no mtl2-bridge" '[[ "$(cat "$L/mtl2-clie
 out=$(bash "$E" "$T/r" 2>&1); echo "$out" | sed 's/^/     /'
 check "83 default: ON, every process gets a device, natively" 'listed mtl2-clients MobileSafari && listed mtl2-clients com.apple.WebKit.GPU && listed mtl2-clients backboardd && listed mtl2-native MobileSafari && listed mtl2-native backboardd'
 check "83 on: the bridge is every process's fallback" 'listed mtl2-bridge backboardd && listed mtl2-bridge MobileSafari && listed mtl2-bridge SpringBoard'
-check "83 on: the proof: backboardd 600 15, every other process 1 15" '[[ "$(cat "$L/mtl2-native-proven")" == "backboardd 600 15
-* 1 15" ]]'
+check "83 on: the proof: backboardd 600 15, every other process 1 2" '[[ "$(cat "$L/mtl2-native-proven")" == "backboardd 600 15
+* 1 2" ]]'
 check "83 on: the two heap switches in mtl2-env, the other lines kept" '[[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
 MM_LAZY_HEAP=1
 MM_IDLE_HEAP=1" ]]'
@@ -147,7 +147,7 @@ METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE=backbo
 check "83 on: METAL_DENY names and patterns get no device" '! listed mtl2-clients Camera && ! listed mtl2-clients AegirPoster && ! listed mtl2-clients PosterBoard && listed mtl2-clients MobileSafari'
 check "83 on: METAL_NATIVE_DENY and METAL_BRIDGE_CLIENTS put a process on the bridge" '[[ "$(cat "$L/mtl2-native-proven")" == "MobileSafari 5 5
 backboardd 600 15
-* 1 15" ]] && ! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
+* 1 2" ]] && ! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
 out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
 check "83 off again: mtl2-bridge removed" '[[ ! -e $L/mtl2-bridge ]]'
 # twins: the step without its mtl2-bridge line, and without its switch, are told apart from it
