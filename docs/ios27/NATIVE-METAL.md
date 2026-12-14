@@ -365,13 +365,15 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     marker cannot be written, the process does not try mali-metal at all. So a missing feature or a crash at start costs one
     restart of one process, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every
     reboot sent its next launch to the bridge.
-  - The armed marker is a file of each launch, `mtl2-native-refused/<process>@<pid>`, held under `flock(2)` while the launch
-    lives; the kernel lets the lock go at any end. A launch finds the armed files of its name: one still held is a launch
-    running beside it and is left alone; one unheld is a launch that did not end cleanly and becomes the marker `<process>`
-    (its line kept), so this launch is the bridge's. Several launches of one name run at once (MercuryPosterExtension draws
-    each gallery poster in a process of its own): until 13 December the armed marker was `<process>` itself, and on N6 the
-    second and third of three such launches took the first's armed line for an unclean end and used the bridge. A refusal
-    writes `<process>` and removes the armed file.
+  - The armed marker is a file of each launch, `mtl2-native-refused/<process>@<pid>`, with the launch's start time as the
+    kernel has it. A launch finds the armed files of its name: one whose pid runs with that start time is a launch running
+    beside it and is left alone; any other (the pid gone, or given again after a reboot) is a launch that did not end
+    cleanly and becomes the marker `<process>` (its line kept), so this launch is the bridge's. Several launches of one name
+    run at once (MercuryPosterExtension draws each gallery poster in a process of its own): until 13 December the armed
+    marker was `<process>` itself, and on N6 the second and third of three such launches took the first's armed line for an
+    unclean end and used the bridge. No lock is held on the file: a first version held it under `flock(2)`, and N7a's
+    runningboardd ended Preferences and Notes when suspended (0xdead10cc, a suspended app holding a file lock). Each write
+    is a new file renamed over the last. A refusal writes `<process>` and removes the armed file.
   - `tools/ios27/metal/native-dispatch-test.sh` (a step of check.yml) runs these cases against stand-in libraries: a refusal, a
     refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker, the proof.
   - Every call the native back end does not implement returns the bridge's failure value with that reason, as M0's skeleton does.
