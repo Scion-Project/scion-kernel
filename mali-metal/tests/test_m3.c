@@ -367,8 +367,21 @@ test_scissor_and_slots(void)
    m3_refusal.calls = 0;
    CHECK(!mmd_depth_stencil_new(dev, &bad) && m3_refusal.calls == 1 && !strcmp(m3_refusal.call, "depth_stencil_new"),
          "a stencil operation outside Metal's refuses by name (%s)", m3_refusal.call);
+   {
+      /* a layered pass refuses, and says that the layers are why */
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      const uint64_t layers = pass->array_length;
+      pass->array_length = 2;
+      m3_refusal.calls = 0;
+      CHECK(!mmd_render_encoder_new(cb, pass) && m3_refusal.calls == 1 && strstr(mmd_last_error(), ": more than one layer"),
+            "a pass of 2 layers refuses, saying so: %s", mmd_last_error());
+      pass->array_length = layers;
+      mmd_command_buffer_release(cb);
+   }
    for (unsigned round = 0; round < 3 && rp; round++) {
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      /* round 1: a pass with a visibility result buffer (MapKit's SnapshotService) opens and draws, the mode Disabled */
+      pass->visibility = round == 1 ? vbo : NULL;
       NmbEncoder *enc = mmd_render_encoder_new(cb, pass);
       const uint64_t empty[4] = {8, 8, 0, 16}, real[4] = {0, 0, 32, 32};
       CHECK(enc && mmd_render_set_pipeline(enc, rp) && mmd_encoder_set_buffer(enc, 1, vbo, 0, 0),

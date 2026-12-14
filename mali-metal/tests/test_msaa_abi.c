@@ -381,7 +381,7 @@ off_problems(struct afix *x, bool quiet)
    pass->height = AH;
    pass->samples = 4;
    NmbEncoder *enc = cb ? mmd_render_encoder_new(cb, pass) : NULL;
-   if (enc || !strstr(mmd_last_error(), "this render pass (M2:"))
+   if (enc || !strstr(mmd_last_error(), "this render pass: more than one sample a pixel"))
       SPROBLEM(quiet, n, "switch off: a pass of 4 samples: %s", enc ? "made" : mmd_last_error());
    if (enc)
       mmd_encoder_discard(enc);
