@@ -53,8 +53,13 @@ when Safari closes, so 600 would never be reached; backboardd, which no line nam
 checked only when a command buffer completes, so whatever the thresholds, a launch that hangs or dies before one completes
 SECONDS after the device opened is never proven. A daemon such as backboardd never exits cleanly: it is
 killed at a shutdown, a reboot or a launchctl kickstart, so without the proof every ordinary reboot would send its next
-launch to the bridge. Before the proof, whatever ends the process - a crash, a kill, a hang the watchdog ends, a kernel
-panic, a reboot - leaves the marker, so the next launch is the bridge's, and says so. After it, a refusal or a failed
+launch to the bridge. Before the proof a reboot (a kernel panic, a shutdown) never marks: the armed file's "boot" line is
+the boot it was written in (kern.bootsessionuuid; MTL2_NATIVE_BOOT_ID overrides it, for the host test), and an armed file
+of another boot is removed, unmarked, by the next launch. A lack of frames is no fault either: backboardd at a lock screen
+draws nothing for hours, is not proven, and before 14 December each reboot of a locked phone sent it to the bridge (phone
+2). In one boot a crash, a kill or a hang the watchdog ends is a strike (<process>.strikes); MTL2_NATIVE_STRIKES (3) in a
+row write the marker, so a crash loop ends on the bridge, and says so; a proof or a clean exit starts the count again. A
+refusal or a failed command buffer marks at once, before the proof or after it. After the proof, a refusal or a failed
 command buffer still marks (and a failed one still ends the process); only a crash or kill without either no longer
 does. While the process runs and is not proven, the marker counts the command buffers that completed on mali-metal (at
 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
@@ -174,6 +179,71 @@ nmd_start_time(pid_t pid, char *out, size_t size)
 #endif
 }
 
+/* This boot's identity, for telling a launch a reboot ended from one that crashed or was killed in this boot:
+ * MTL2_NATIVE_BOOT_ID when set (the host test), else kern.bootsessionuuid (Darwin) or /proc/sys/kernel/random/boot_id
+ * (Linux), kern.boottime when the uuid is missing; "?" when none can be read (then every unclean end counts as one of this boot, as before). */
+static void
+nmd_boot_id(char *out, size_t size)
+{
+   const char *env = getenv("MTL2_NATIVE_BOOT_ID");
+   if (env && *env) {
+      snprintf(out, size, "%s", env);
+      return;
+   }
+   snprintf(out, size, "?");
+#ifdef __APPLE__
+   char buf[64] = "";
+   size_t len = sizeof(buf) - 1;
+   if (sysctlbyname("kern.bootsessionuuid", buf, &len, NULL, 0) == 0 && len > 0) {
+      buf[len < sizeof(buf) ? len : sizeof(buf) - 1] = 0;
+      snprintf(out, size, "%.*s", (int)strcspn(buf, "\n"), buf);
+   } else {
+      /* a kernel without the uuid: the boot time is as good (two boots never share a second) */
+      struct timeval bt;
+      size_t btl = sizeof(bt);
+      if (sysctlbyname("kern.boottime", &bt, &btl, NULL, 0) == 0 && btl == sizeof(bt) && bt.tv_sec > 0)
+         snprintf(out, size, "boottime %ld", (long)bt.tv_sec);
+   }
+#else
+   FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+   if (f) {
+      char buf[64];
+      if (fgets(buf, sizeof(buf), f))
+         snprintf(out, size, "%.*s", (int)strcspn(buf, "\n"), buf);
+      fclose(f);
+   }
+#endif
+   if (!out[0])
+      snprintf(out, size, "?");
+}
+
+/* Unclean ends in a row within one boot, with no proven launch or clean exit between: <process>.strikes. A crash or a
+ * kill of a launch that was not proven yet is one; the NMD_STRIKES-th in a row marks (a crash loop on mali-metal is a
+ * fault of its own: the bridge from the next launch, never a boot loop). MTL2_NATIVE_STRIKES= sets the number. */
+#define NMD_STRIKES 3
+
+static int
+nmd_strikes_max(void)
+{
+   const char *env = getenv("MTL2_NATIVE_STRIKES");
+   int n = env && *env ? atoi(env) : NMD_STRIKES;
+   return n >= 1 ? n : 1;
+}
+
+static void
+nmd_strikes_path(char *out, size_t size)
+{
+   snprintf(out, size, "%s/mtl2-native-refused/%s.strikes", NMD_VAR, nmd_process());
+}
+
+static void
+nmd_clear_strikes(void)
+{
+   char path[512];
+   nmd_strikes_path(path, sizeof(path));
+   unlink(path);
+}
+
 /* The armed file goes: a clean exit, the proof, a refusal (which writes the marker), a library that is not used. */
 static void
 nmd_disarm(void)
@@ -207,20 +277,55 @@ nmd_reap(void)
          continue;
       snprintf(from, sizeof(from), "%s/%s", dir, p);
       bool running = false;
+      char boot[64] = "";
       FILE *f = fopen(from, "r");
       if (f) {
          char start[64] = "";
-         while (fgets(line, sizeof(line), f))
+         while (fgets(line, sizeof(line), f)) {
             if (!strncmp(line, "start ", 6))
                snprintf(start, sizeof(start), "%.*s", (int)strcspn(line + 6, "\n"), line + 6);
+            if (!strncmp(line, "boot ", 5))
+               snprintf(boot, sizeof(boot), "%.*s", (int)strcspn(line + 5, "\n"), line + 5);
+         }
          fclose(f);
          pid_t pid = (pid_t)atoi(p + len + 1);
          running = start[0] && pid != getpid() && nmd_start_time(pid, now, sizeof(now)) && !strcmp(now, start);
       }
-      if (!running) {
+      if (running)
+         continue;
+      char cur[64];
+      nmd_boot_id(cur, sizeof(cur));
+      if (boot[0] && strcmp(boot, "?") && strcmp(cur, "?") && strcmp(boot, cur)) {
+         /* a reboot (or a panic, or a shutdown) ended it: that says nothing about mali-metal */
+         unlink(from);
+         nmd_log("native-metal: the launch of pid %s ended with a reboot before its proof: not marked", p + len + 1);
+         continue;
+      }
+      char spath[512];
+      nmd_strikes_path(spath, sizeof(spath));
+      int strikes = 0;
+      FILE *sf = fopen(spath, "r");
+      if (sf) {
+         if (fscanf(sf, "%d", &strikes) != 1)
+            strikes = 0;
+         fclose(sf);
+      }
+      strikes++;
+      if (strikes >= nmd_strikes_max()) {
          nmd_marker_path(to, sizeof(to));
          if (rename(from, to) == 0)
             reaped = 1;
+         unlink(spath);
+      } else {
+         sf = fopen(spath, "w");
+         if (sf) {
+            fprintf(sf, "%d\n", strikes);
+            fclose(sf);
+            chmod(spath, 0666);
+         }
+         unlink(from);
+         nmd_log("native-metal: the launch of pid %s ended uncleanly in this boot before its proof (%d of %d in a row "
+                 "mark): not marked", p + len + 1, strikes, nmd_strikes_max());
       }
    }
    closedir(d);
@@ -376,9 +481,11 @@ nmd_arm(unsigned long completed)
    if (fd < 0)
       return false;
    fchmod(fd, 0666);
-   int n = dprintf(fd, "nmb_device_open: the launch of %s (pid %d) on mali-metal did not end cleanly (a crash, a kill, "
-                   "a hang, a panic or a reboot); %lu command buffers had completed\nstart %s\n", nmd_launch,
-                   (int)getpid(), completed, start);
+   char boot[64];
+   nmd_boot_id(boot, sizeof(boot));
+   int n = dprintf(fd, "nmb_device_open: the launch of %s (pid %d) on mali-metal did not end cleanly (a crash, a kill "
+                   "or a hang, %d in a row in one boot); %lu command buffers had completed\nstart %s\nboot %s\n",
+                   nmd_launch, (int)getpid(), nmd_strikes_max(), completed, start, boot);
    if (close(fd) != 0 || n <= 0 || rename(tmp, path) != 0) {
       unlink(tmp);
       return false;
@@ -469,6 +576,7 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
          if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_exchange_n(&nmd_proven, 1, __ATOMIC_SEQ_CST)) {
             nmd_armed_path(path, sizeof(path));
             nmd_disarm();
+            nmd_clear_strikes();
             now_proven = 1;
          }
          pthread_mutex_unlock(&nmd_marker_lock);
@@ -525,6 +633,7 @@ nmd_clean_exit(void)
    if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST)) {
       nmd_armed_path(path, sizeof(path));
       nmd_disarm();
+      nmd_clear_strikes();
    }
    pthread_mutex_unlock(&nmd_marker_lock);
 }
@@ -685,9 +794,10 @@ nmd_device_open(const char *loader, const char *cache)
    Dl_info where;
    const void *base = dladdr((const void *)abi, &where) ? where.dli_fbase : NULL;
    nmd_log("native-metal: mali-metal for this process (%s at %p; %u of %u calls implemented, the rest refuse); %s stays "
-           "until a clean exit or until this launch is proven (%lu command buffers and %lu s%s), so a crash, a kill or a "
-           "reboot before then makes the next launch metal2vulkan's", lib, base, implemented,
-           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path, nmd_proven_cbs, nmd_proven_s, proven_from);
+           "until a clean exit or until this launch is proven (%lu command buffers and %lu s%s); before then %d crashes or "
+           "kills in a row in this boot make the next launch metal2vulkan's, a reboot never does", lib, base, implemented,
+           (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), path, nmd_proven_cbs, nmd_proven_s, proven_from,
+           nmd_strikes_max());
    return d;
 }
 '''
@@ -721,7 +831,7 @@ def main():
         c.write("#define _GNU_SOURCE\n#define NMD_NO_MACROS\n")
         c.write("#include <dirent.h>\n#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdarg.h>\n#include <stdio.h>\n")
         c.write("#include <pthread.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <time.h>\n")
-        c.write("#include <unistd.h>\n#ifdef __APPLE__\n#include <CoreFoundation/CoreFoundation.h>\n#include <sys/sysctl.h>\n#endif\n")
+        c.write("#include <unistd.h>\n#ifdef __APPLE__\n#include <CoreFoundation/CoreFoundation.h>\n#include <sys/sysctl.h>\n#include <sys/time.h>\n#endif\n")
         c.write("#include \"NativeMetalDispatch.h\"\n\n")
         # the mtl2-clients / mtl2-native parser, one copy for HotMetal2.mm and this file (tools/ios27/metal2/mtl2_clients.h)
         with open(os.path.join(here, '..', 'metal2', 'mtl2_clients.h')) as m:
