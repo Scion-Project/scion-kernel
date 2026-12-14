@@ -264,9 +264,9 @@ mm_test_depth_abi(void)
    CHECK(vs && fs && !mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "without colour attachment 0"),
          "switch off: a depth-only pipeline: %s", mmd_last_error());
    NmbCommandBuffer *cb2 = mmd_command_buffer_new(q);
-   CHECK(!mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "no depth/stencil"),
+   CHECK(!mmd_render_encoder_new(cb2, pass) && strstr(mmd_last_error(), "pass: a depth/stencil attachment"),
          "switch off: a pass with depth: %s", mmd_last_error());
-   CHECK(!mmd_render_encoder_new(cb2, zpass) && strstr(mmd_last_error(), "no depth/stencil"),
+   CHECK(!mmd_render_encoder_new(cb2, zpass) && strstr(mmd_last_error(), "pass: a depth/stencil attachment"),
          "switch off: a depth-only pass: %s", mmd_last_error());
    mmd_command_buffer_release(cb2);
    setenv("MM_DEPTH", "1", 1);
