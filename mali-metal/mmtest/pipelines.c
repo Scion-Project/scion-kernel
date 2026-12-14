@@ -27,6 +27,9 @@
  *
  * MM_PIPELINES_LIST=1 lists each function's type (1 vertex, 2 fragment, 3 kernel; 0 refused) and name.
  *
+ * MM_PIPELINES_TIMES=1 prints every journal line's compile time ("time: <ms> for <functions>"), not only those over a
+ * second: two Mesa builds compared over one journal (mesa26-bifrost-loop-blocks: 491 s -> 53 s over phone 2's).
+ *
  * MM_PIPELINES_CACHE=DIR gives the device DIR as its shader cache, as the frontend gives a process its cache directory
  * (/var/local/m2v-cache/u<uid> on the phone): the binaries land in DIR/mali-metal/<key>.bin, named by their content
  * alone (the G72's gpu_id, the function's bitcode, its constant values, the targets, the linked layout), so a cache
@@ -904,7 +907,10 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
       longest = ms > longest ? ms : longest;
       char example[96];
       snprintf(example, sizeof(example), "%.44s + %.44s", r->v.name, r->f.name);
-      if (ms > 1000) /* a pipeline the phone would make in seconds: name it */
+      if (getenv("MM_PIPELINES_TIMES"))
+         printf("mm-pipelines: time: %.1f ms for %s, colour 0 format %llu, %s\n", ms, example,
+                (unsigned long long)r->d.colors[0].format, rp ? "made" : "not made");
+      else if (ms > 1000) /* a pipeline the phone would make in seconds: name it */
          printf("mm-pipelines: slow: %.0f ms for %s, colour 0 format %llu, %s\n", ms, example,
                 (unsigned long long)r->d.colors[0].format, rp ? "made" : mmd_last_error());
       if (rp) {
