@@ -61,6 +61,7 @@ void mm_test_depth(void); /* MM_DEPTH: depth and stencil attachments */
 void mm_test_msaa(void); /* MM_MSAA: 4 samples a pixel, resolved at the store */
 void mm_test_msaa_abi(void); /* the same through the mmd_ ABI (called by mm_test_msaa, the switch on) */
 void mm_test_cube(void); /* MTLTextureTypeCube: six faces as array layers, sampled as a cube */
+void mm_test_loop_blocks(void); /* the Bifrost compiler's loop-block search (mesa26-bifrost-loop-blocks) */
 void mm_test_array(void); /* MTLTextureType2DArray: layers of Mesa's image, a slice a pass target */
 void mm_test_d32s8(void); /* Depth32Float_Stencil8 as a Depth32Float and a Stencil8 image (called by mm_test_depth_abi) */
 void mm_test_depth_abi(void); /* the same through the mmd_ ABI (called by mm_test_depth, the switch on) */
