@@ -11,6 +11,8 @@ set -e
 [ -z "${BASH_VERSION:-}" ] || set +o posix
 M=$(cd "$(dirname "$0")" && pwd); SB=$(cd "$M/../../.." && pwd)
 CC=${CC:-cc}
+# on Darwin the switch hears UIKit's background notifications through CoreFoundation
+LDX=-ldl; [ "$(uname)" != Darwin ] || LDX="-ldl -framework CoreFoundation"
 command -v "$CC" >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { echo "native-dispatch-test: no cc or python3: skipped"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/sb-native-dispatch.XXXXXX")
 trap '[ -n "$KEEP" ] || rm -rf "$T"' EXIT
@@ -156,6 +158,9 @@ int main(int argc, char **argv)
       /* sleepN: N seconds pass (the proof's time) */
       if (!strncmp(argv[i], "sleep", 5))
          sleep((unsigned)atoi(argv[i] + 5));
+      /* bg, fg: the app goes to the background, comes back (UIKit's notifications on the phone) */
+      if (!strcmp(argv[i], "bg") || !strcmp(argv[i], "fg"))
+         nmd_app_state(argv[i][0] == 'b');
       fflush(stdout);
       if (!strcmp(argv[i], "crash"))
          abort();
@@ -166,7 +171,7 @@ int main(int argc, char **argv)
 }
 EOF
 $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
-	-o "$T/dispatchtest" "$T/main.c" "$T/gen/NativeMetalDispatch.c" "$T/bridge.c" -ldl
+	-o "$T/dispatchtest" "$T/main.c" "$T/gen/NativeMetalDispatch.c" "$T/bridge.c" $LDX
 
 n=0; bad=0
 # check NAME OUTPUT-FILE: each following argument a line pattern (grep -E) that must be in it; "!PATTERN" must not
@@ -296,7 +301,7 @@ sed 's|int proven_line = nmd_proven_for(nmd_process(), &nmd_proven_cbs, &nmd_pro
 	"$T/gen/NativeMetalDispatch.c" > "$T/twin2.c"
 n=$((n+1)); cmp -s "$T/twin2.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the lookup's line is not in the generated file"; bad=1; }
 mkdir -p "$T/twin2"; $CC -std=c11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I"$T/gen" -DNMD_VAR="\"$T/var\"" \
-	-DNMD_LIBRARY_NAME='"libmali_metal.so"' -o "$T/twin2/com.apple.WebKit.GPU" "$T/main.c" "$T/twin2.c" "$T/bridge.c" -ldl
+	-DNMD_LIBRARY_NAME='"libmali_metal.so"' -o "$T/twin2/com.apple.WebKit.GPU" "$T/main.c" "$T/twin2.c" "$T/bridge.c" $LDX
 cp "$T/lib/libmali_metal.so" "$T/twin2/"
 printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rmm "$WKM"; "$T/twin2/com.apple.WebKit.GPU" "$T/twin2/libvulkan_panfrost.so" cb2 kill > "$T/out.twin2" 2>&1 || true
 n=$((n+1)); [ -n "$(marks "$WKM")" ] || { echo "FAIL: twin: without the lookup WebKit.GPU should have stayed armed"; sed 's/^/    /' "$T/out.twin2"; bad=1; }
@@ -377,12 +382,34 @@ run "$LOADER"; check "an armed file under a live pid, another start time: the br
 # a refusal writes the marker and removes the armed file
 rmm "$MARK"; run "$LOADER" compute
 n=$((n+1)); [ -z "$(ls "$T/var/mtl2-native-refused" | grep '@')" ] && [ -e "$MARK" ] || { echo "FAIL: a refusal left: $(ls "$T/var/mtl2-native-refused")"; bad=1; }
+# an app killed in the background (runningboardd: memory, the app switcher) is no failure: not armed there (N7: Settings
+# and Notes killed with 0 command buffers completed sent their next launch to the bridge)
+rmm "$MARK"; run "$LOADER" bg kill
+nomark "$MARK" "an app killed in the background"
+run "$LOADER"; check "... its next launch: mali-metal" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
+rmm "$MARK"; run "$LOADER" bg fg kill
+hasmark "$MARK" '0 command buffers had completed' "back in the foreground it is armed again, and a kill there marks"
+rmm "$MARK"; run "$LOADER" cb1 bg cb1 kill
+nomark "$MARK" "a command buffer completed in the background does not arm it again"
+rmm "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" bg cb1
+hasmark "$MARK" 'failed on the GPU' "a failed command buffer in the background still marks"
+rmm "$MARK"; MTL2_NATIVE_PROVEN_CBS=1 MTL2_NATIVE_PROVEN_S=0 run "$LOADER" cb1 bg fg kill
+nomark "$MARK" "a proven launch is not armed again by the foreground"
+# twin: the background not disarming (as before 14 December) leaves the killed app's armed file
+sed 's/^      if (background)$/      if (0)/' "$T/gen/NativeMetalDispatch.c" > "$T/twin4.c"
+n=$((n+1)); cmp -s "$T/twin4.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the background's disarm is not in the generated file"; bad=1; }
+$CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/dispatchtest4" "$T/main.c" "$T/twin4.c" "$T/bridge.c" $LDX
+mkdir -p "$T/twin4"; mv "$T/dispatchtest4" "$T/twin4/dispatchtest"; cp "$T/lib/libmali_metal.so" "$T/twin4/"
+rmm "$MARK"; "$T/twin4/dispatchtest" "$T/twin4/libvulkan_panfrost.so" bg kill > "$T/out.twin4" 2>&1 || true
+n=$((n+1)); [ -n "$(marks "$MARK")" ] || { echo "FAIL: twin: without the disarm the app killed in the background should have stayed armed"; bad=1; }
+rmm "$MARK"
 # twin: every armed file taken for an ended launch (the marker as it was before 13 December) sends the launch beside to the
 # bridge
 sed 's/running = start\[0\] \&\& /running = 0 \&\& /' "$T/gen/NativeMetalDispatch.c" > "$T/twin3.c"
 n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the running check is not in the generated file"; bad=1; }
 $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
-	-o "$T/dispatchtest3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" -ldl
+	-o "$T/dispatchtest3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" $LDX
 mkdir -p "$T/twin3"; mv "$T/dispatchtest3" "$T/twin3/dispatchtest"; cp "$T/lib/libmali_metal.so" "$T/twin3/"
 rmm "$MARK"; "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" cb1 sleep3 > "$T/out.a" 2>&1 & A=$!; sleep 1
 n=$((n+1)); "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" > "$T/out.twin3" 2>&1 || true
@@ -418,7 +445,7 @@ check "an empty mtl2-bridge: no process has the bridge" "$out" '^DEVICE \(none\)
 sed 's|access(NMD_VAR "/mtl2-bridge", F_OK) == 0|0|' "$T/gen/NativeMetalDispatch.c" > "$T/twin.c"
 cmp -s "$T/twin.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the gate's line is not in the generated file"; bad=1; }
 $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
-	-o "$T/dispatchtwin" "$T/main.c" "$T/twin.c" "$T/bridge.c" -ldl
+	-o "$T/dispatchtwin" "$T/main.c" "$T/twin.c" "$T/bridge.c" $LDX
 n=$((n+1)); "$T/dispatchtwin" "$LOADER" > "$T/out.twin" 2>&1 || true
 grep -q '^DEVICE bridge native=0' "$T/out.twin" || { echo "FAIL: twin: without the gate the process should have had the bridge"; sed 's/^/    /' "$T/out.twin"; bad=1; }
 rm -f "$T/var/mtl2-bridge"; rmm "$MARK"
