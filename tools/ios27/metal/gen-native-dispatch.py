@@ -13,8 +13,10 @@ nmb_* functions themselves). nmd_device_open() decides once per process, before 
     or shell patterns, "*", "-pattern", '#' comments): the bridge, and nothing is logged (the default);
   - listed, but /var/local/mtl2-native-refused/<process> exists (mali-metal refused something on an earlier launch): the
     bridge, logged with the marker's reason (delete the marker to try mali-metal again);
-  - listed: the marker is written first ("armed": this launch on mali-metal has not ended cleanly yet; when it cannot be
-    written, the bridge), then libmali_metal.dylib beside the loader (the bundle's PanVK) is opened, its mmd_abi[] table
+  - listed, and an armed file <process>@<pid> of an earlier launch is there whose launch is not running (below): that
+    launch did not end cleanly, so the file becomes the marker, and the bridge as above;
+  - listed: this launch's armed file is written first ("armed": this launch on mali-metal has not ended cleanly yet; when
+    it cannot be written, the bridge), then libmali_metal.dylib beside the loader (the bundle's PanVK) is opened, its mmd_abi[] table
     fills ours by name (a library that lacks any call of this frontend's ABI is not used, and the marker is removed), and
     its device is opened. When that device is refused, this launch uses the bridge and the marker says why.
 
@@ -31,10 +33,20 @@ GPU that does not finish a frame's jobs left N9's backboardd alive on a black sc
 bridge. MTL2_NATIVE_FAILED_EXIT=0 keeps it running instead. mali-metal's lines that are not refusals but must be seen (its
 report of a hung job) come to the same log through mm_set_log_hook, where the library has it.
 
-The armed marker is removed by a clean exit (exit() or a return from main) with no refusal and no failed command
+The armed file is <process>@<pid>, one for each launch; its second line is the launch's start time as the kernel has
+it ("start ..."). Several launches of one name run at once (MercuryPosterExtension draws each poster of the wallpaper
+gallery in a process of its own; WidgetRenderer too): a launch that finds the armed file of another whose pid runs with
+that start time leaves it alone and is not sent to the bridge by it. Any other armed file of its name (the pid gone, or
+the pid given again after a reboot, backboardd's, with another start time) is a launch that did not end cleanly. Before
+13 December the armed marker was <process> itself, so the second of two such launches took the first's armed line for
+an unclean end and used the bridge. No lock is held on the file: runningboardd ends a suspended app that holds one
+(0xdead10cc; N7a's Preferences and Notes, 13 December, under a first version with flock(2)). Each write of the armed
+file is a whole new file renamed over it, so a launch beside it never reads half of one.
+
+The armed file is removed by a clean exit (exit() or a return from main) with no refusal and no failed command
 buffer, or once the launch is proven: MTL2_NATIVE_PROVEN_CBS command buffers (600 by default, about 10 s of frames) have
 completed on mali-metal and MTL2_NATIVE_PROVEN_S seconds (15) have passed since the device opened, with no refusal and no
-failed command buffer. A proven launch is not armed again. /var/local/mtl2-native-proven ("PATTERN CBS SECONDS" lines, the
+failed command buffer. A proven launch is not armed again. A refusal writes <process> and removes the armed file. /var/local/mtl2-native-proven ("PATTERN CBS SECONDS" lines, the
 first that matches the process's name wins; absent, as by default: none) gives a process thresholds of its own, e.g.
 "com.apple.WebKit.GPU 1 15" for WebKit's GPU process, which draws on demand (a few command buffers a minute) and is killed
 when Safari closes, so 600 would never be reached; backboardd, which no line names, keeps 600 and 15. The proof is still
@@ -47,6 +59,11 @@ command buffer still marks (and a failed one still ends the process); only a cra
 does. While the process runs and is not proven, the marker counts the command buffers that completed on mali-metal (at
 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
 tried again.
+
+An app in the background is not armed (nmd_app_state, from UIKit's did-enter-background and will-enter-foreground
+notifications): runningboardd kills suspended apps for memory or from the app switcher, which says nothing about
+mali-metal, and before 14 December such a kill sent the next launch of Settings or Notes to the bridge. It is armed again
+in the foreground until a clean exit or the proof; a refusal or a failed command buffer in the background still marks.
 
 No code of metal2vulkan's is copied here: the bridge is called through its own C ABI, as the frontend always has.
 """
@@ -105,8 +122,105 @@ nmd_marker_path(char *out, size_t size)
    snprintf(out, size, "%s/mtl2-native-refused/%s", NMD_VAR, nmd_process());
 }
 
+/* This launch's armed file, <process>@<pid> (see the header). 1 while it is there. */
+static int nmd_armed;
+
+static void
+nmd_armed_path(char *out, size_t size)
+{
+   snprintf(out, size, "%s/mtl2-native-refused/%s@%d", NMD_VAR, nmd_process(), (int)getpid());
+}
+
+/* A process's start time as the kernel has it, for telling a running launch from an earlier one that had its pid. False
+ * when the process is not there. */
+static bool
+nmd_start_time(pid_t pid, char *out, size_t size)
+{
+#ifdef __APPLE__
+   struct kinfo_proc kp;
+   size_t len = sizeof(kp);
+   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+   memset(&kp, 0, sizeof(kp));
+   if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len != sizeof(kp) || kp.kp_proc.p_pid != pid)
+      return false;
+   snprintf(out, size, "%ld.%06d", (long)kp.kp_proc.p_starttime.tv_sec, (int)kp.kp_proc.p_starttime.tv_usec);
+   return true;
+#else
+   char path[64], buf[1024];
+   snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+   FILE *f = fopen(path, "r");
+   if (!f)
+      return false;
+   size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+   fclose(f);
+   buf[n] = 0;
+   char *p = strrchr(buf, ')'); /* the name may hold spaces: the fields after it, starttime the 20th */
+   for (int field = 2; p && field < 22; field++)
+      p = strchr(p + 1, ' ');
+   if (!p)
+      return false;
+   snprintf(out, size, "%.*s", (int)strcspn(p + 1, " "), p + 1);
+   return true;
+#endif
+}
+
+/* The armed file goes: a clean exit, the proof, a refusal (which writes the marker), a library that is not used. */
+static void
+nmd_disarm(void)
+{
+   char path[512];
+   if (!nmd_armed)
+      return;
+   nmd_armed_path(path, sizeof(path));
+   unlink(path);
+   nmd_armed = 0;
+}
+
+/* The armed files of earlier launches of this name: one whose launch is not running (its pid gone, or another process
+ * with its pid) did not end cleanly and becomes the marker (its line kept); one whose launch runs beside this one is
+ * left alone. 1 when one became the marker. */
+static int
+nmd_reap(void)
+{
+   char dir[256], from[512], to[512], line[160], now[64];
+   snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
+   DIR *d = opendir(dir);
+   if (!d)
+      return 0;
+   const char *me = nmd_process();
+   size_t len = strlen(me);
+   int reaped = 0;
+   struct dirent *e;
+   while ((e = readdir(d))) {
+      const char *p = e->d_name;
+      if (strncmp(p, me, len) || p[len] != '@' || !p[len + 1] || strspn(p + len + 1, "0123456789") != strlen(p + len + 1))
+         continue;
+      snprintf(from, sizeof(from), "%s/%s", dir, p);
+      bool running = false;
+      FILE *f = fopen(from, "r");
+      if (f) {
+         char start[64] = "";
+         while (fgets(line, sizeof(line), f))
+            if (!strncmp(line, "start ", 6))
+               snprintf(start, sizeof(start), "%.*s", (int)strcspn(line + 6, "\n"), line + 6);
+         fclose(f);
+         pid_t pid = (pid_t)atoi(p + len + 1);
+         running = start[0] && pid != getpid() && nmd_start_time(pid, now, sizeof(now)) && !strcmp(now, start);
+      }
+      if (!running) {
+         nmd_marker_path(to, sizeof(to));
+         if (rename(from, to) == 0)
+            reaped = 1;
+      }
+   }
+   closedir(d);
+   return reaped;
+}
+
 static int nmd_refused;
 static int nmd_is_native;
+/* in the background (nmd_app_state): not armed */
+static int nmd_in_background;
 /* Writes to the marker: the refusal, the armed line and its count, and the clean exit's removal. */
 static pthread_mutex_t nmd_marker_lock = PTHREAD_MUTEX_INITIALIZER;
 static char nmd_launch[64];
@@ -191,26 +305,37 @@ nmd_mark(const char *call, const char *reason)
    }
    dprintf(fd, "nmb_%s: %s\n", call ? call : "?", reason ? reason : "");
    close(fd);
+   nmd_disarm();
    pthread_mutex_unlock(&nmd_marker_lock);
 }
 
-/* The armed marker: this launch is on mali-metal and has not ended cleanly yet. Called with nmd_marker_lock held, or
+/* The armed file: this launch is on mali-metal and has not ended cleanly yet, and its start time. Each write is a new
+ * file renamed over the last, so a launch beside this one never reads half of it. Called with nmd_marker_lock held, or
  * before the process is native. False when it cannot be written. */
 static bool
 nmd_arm(unsigned long completed)
 {
-   char dir[256], path[512];
+   char dir[256], path[512], tmp[512], start[64];
    snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
    mkdir(dir, 0777);
    chmod(dir, 0777);
-   nmd_marker_path(path, sizeof(path));
-   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+   nmd_armed_path(path, sizeof(path));
+   snprintf(tmp, sizeof(tmp), "%s/.arming-%s@%d", dir, nmd_process(), (int)getpid());
+   if (!nmd_start_time(getpid(), start, sizeof(start)))
+      snprintf(start, sizeof(start), "?");
+   int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
    if (fd < 0)
       return false;
+   fchmod(fd, 0666);
    int n = dprintf(fd, "nmb_device_open: the launch of %s (pid %d) on mali-metal did not end cleanly (a crash, a kill, "
-                   "a hang, a panic or a reboot); %lu command buffers had completed\n", nmd_launch, (int)getpid(),
-                   completed);
-   return close(fd) == 0 && n > 0;
+                   "a hang, a panic or a reboot); %lu command buffers had completed\nstart %s\n", nmd_launch,
+                   (int)getpid(), completed, start);
+   if (close(fd) != 0 || n <= 0 || rename(tmp, path) != 0) {
+      unlink(tmp);
+      return false;
+   }
+   nmd_armed = 1;
+   return true;
 }
 
 /* mali-metal's refusal hook: the first refusal of the process is logged and marked; the rest only counted. */
@@ -286,8 +411,8 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
          int now_proven = 0;
          pthread_mutex_lock(&nmd_marker_lock);
          if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_exchange_n(&nmd_proven, 1, __ATOMIC_SEQ_CST)) {
-            nmd_marker_path(path, sizeof(path));
-            unlink(path);
+            nmd_armed_path(path, sizeof(path));
+            nmd_disarm();
             now_proven = 1;
          }
          pthread_mutex_unlock(&nmd_marker_lock);
@@ -297,13 +422,43 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
                     "failed command buffer still does)", n, secs, path);
       } else if (p == n) {
          pthread_mutex_lock(&nmd_marker_lock);
-         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST))
+         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST) &&
+             !nmd_in_background)
             nmd_arm(n);
          pthread_mutex_unlock(&nmd_marker_lock);
       }
    }
    nmd_mm_release(cb);
 }
+
+/* An app in the background is not armed: runningboardd suspends it there and may kill it at any time (memory, the
+ * app switcher), which is no failure of mali-metal's, yet before 14 December it left the armed file, and the next launch
+ * of Settings or Notes (N7: killed with 0 command buffers completed) was metal2vulkan's. Back in the foreground it is
+ * armed again, until a clean exit or the proof. A refusal or a failed command buffer in the background still marks. */
+void
+nmd_app_state(int background)
+{
+   pthread_mutex_lock(&nmd_marker_lock);
+   nmd_in_background = background;
+   if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) &&
+       !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST)) {
+      if (background)
+         nmd_disarm();
+      else if (!nmd_armed)
+         nmd_arm(__atomic_load_n(&nmd_completed, __ATOMIC_SEQ_CST));
+   }
+   pthread_mutex_unlock(&nmd_marker_lock);
+}
+
+#ifdef __APPLE__
+/* UIKit posts these on the local centre (NSNotificationCenter's defaultCenter), on the main thread */
+static void
+nmd_app_note(CFNotificationCenterRef centre, void *observer, CFNotificationName name, const void *object,
+             CFDictionaryRef info)
+{
+   nmd_app_state(CFEqual(name, CFSTR("UIApplicationDidEnterBackgroundNotification")));
+}
+#endif
 
 /* A clean exit with no refusal and no failed command buffer: the armed marker goes, the next launch tries again. */
 static void
@@ -312,8 +467,8 @@ nmd_clean_exit(void)
    char path[512];
    pthread_mutex_lock(&nmd_marker_lock);
    if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST)) {
-      nmd_marker_path(path, sizeof(path));
-      unlink(path);
+      nmd_armed_path(path, sizeof(path));
+      nmd_disarm();
    }
    pthread_mutex_unlock(&nmd_marker_lock);
 }
@@ -347,6 +502,7 @@ nmd_device_open(const char *loader, const char *cache)
       return nmd.device_open("starbite", cache); /* a second device of the process: mali-metal's, as the first */
    if (!nmd_listed(NMD_VAR "/mtl2-native"))
       return nmd_bridge_open(loader, cache);
+   nmd_reap();
    nmd_marker_path(path, sizeof(path));
    FILE *m = fopen(path, "r");
    if (m) {
@@ -381,7 +537,7 @@ nmd_device_open(const char *loader, const char *cache)
    void *h = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
    if (!h) {
       nmd_log("native-metal: listed in mtl2-native, but %s does not load (%s): metal2vulkan", lib, dlerror());
-      unlink(path);
+      nmd_disarm();
       return nmd_bridge_open(loader, cache);
    }
    struct nmd_abi_entry {
@@ -395,7 +551,7 @@ nmd_device_open(const char *loader, const char *cache)
       (void (*)(void (*)(const char *, const char *)))dlsym(h, "mm_set_refusal_hook");
    if (!abi || !count || !hook) {
       nmd_log("native-metal: %s has no mmd_abi/mm_set_refusal_hook: metal2vulkan", lib);
-      unlink(path);
+      nmd_disarm();
       dlclose(h);
       return nmd_bridge_open(loader, cache);
    }
@@ -409,7 +565,7 @@ nmd_device_open(const char *loader, const char *cache)
          /* a library built from an older header than this frontend's: not used */
          nmd_log("native-metal: %s lacks %s (built from another NativeMetalObjects.h): metal2vulkan", lib,
                  nmd_names[i].name);
-         unlink(path);
+         nmd_disarm();
          dlclose(h);
          return nmd_bridge_open(loader, cache);
       }
@@ -448,6 +604,15 @@ nmd_device_open(const char *loader, const char *cache)
    nmd = t;
    __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
    atexit(nmd_clean_exit);
+#ifdef __APPLE__
+   CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &nmd_in_background, nmd_app_note,
+                                   CFSTR("UIApplicationDidEnterBackgroundNotification"), NULL,
+                                   CFNotificationSuspensionBehaviorDeliverImmediately);
+   CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &nmd_in_background, nmd_app_note,
+                                   CFSTR("UIApplicationWillEnterForegroundNotification"), NULL,
+                                   CFNotificationSuspensionBehaviorDeliverImmediately);
+#endif
+   nmd_armed_path(path, sizeof(path));
    /* N10.2: where the library is loaded, so a crash report's addresses symbolize (atos -l <this>) */
    Dl_info where;
    const void *base = dladdr((const void *)abi, &where) ? where.dli_fbase : NULL;
@@ -476,6 +641,8 @@ def main():
         h.write("/* The device, from the driver /var/local/mtl2-native picks for this process (the bridge by default). */\n")
         h.write("NmbDevice *nmd_device_open(const char *loader, const char *cache);\n")
         h.write("/* 1 when this process runs on mali-metal. */\nint nmd_native(void);\n")
+        h.write("/* The app went to the background (1) or came back (0): not armed while there (UIKit's notifications on Darwin). */\n")
+        h.write("void nmd_app_state(int background);\n")
         h.write("#ifdef __cplusplus\n}\n#endif\n")
         h.write("#ifndef NMD_NO_MACROS\n")
         for _, name, _ in protos:
@@ -484,9 +651,9 @@ def main():
     with open(os.path.join(outdir, "NativeMetalDispatch.c"), "w") as c:
         c.write("/* Generated by tools/ios27/metal/gen-native-dispatch.py from NativeMetalObjects.h: do not edit. */\n")
         c.write("#define _GNU_SOURCE\n#define NMD_NO_MACROS\n")
-        c.write("#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdarg.h>\n#include <stdio.h>\n")
+        c.write("#include <dirent.h>\n#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdarg.h>\n#include <stdio.h>\n")
         c.write("#include <pthread.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <time.h>\n")
-        c.write("#include <unistd.h>\n")
+        c.write("#include <unistd.h>\n#ifdef __APPLE__\n#include <CoreFoundation/CoreFoundation.h>\n#include <sys/sysctl.h>\n#endif\n")
         c.write("#include \"NativeMetalDispatch.h\"\n\n")
         # the mtl2-clients / mtl2-native parser, one copy for HotMetal2.mm and this file (tools/ios27/metal2/mtl2_clients.h)
         with open(os.path.join(here, '..', 'metal2', 'mtl2_clients.h')) as m:
