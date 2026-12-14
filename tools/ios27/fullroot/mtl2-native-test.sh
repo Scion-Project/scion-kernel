@@ -141,8 +141,7 @@ MM_LAZY_HEAP=1
 MM_IDLE_HEAP=1
 MM_MSAA=1
 MM_DEPTH=1
-MM_VISIBLE=1
-SWEET_MTL2_KERNEL_LIBS=*" ]]'
+MM_VISIBLE=1" ]]'
 before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")
 METAL_EVERYWHERE=1 bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: idempotent" '[[ "$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")" == "$before" ]]'
