@@ -17,6 +17,9 @@ main(int argc, char **argv)
       return mm_test_queue_child(argc, argv);
    static char self[4096];
    mm_test_self = realpath(argv[0], self) ? self : argv[0];
+   /* AFBC is on by default (PR 533); the checks written before it expect linear private targets (CPU blits read back
+    * after a draw), so they run with MM_AFBC=0 unless the caller set it. test_afbc.c sets its own and puts it back. */
+   setenv("MM_AFBC", "0", 0);
    mm_test_scratch();
    mm_test_encoder();
    mm_test_objects();
@@ -38,11 +41,14 @@ main(int argc, char **argv)
    mm_test_n13_ycbcr();
    mm_test_p5();
    mm_test_pmerge();
+   mm_test_afbc();
    mm_cpu_shadows = -1;
    mm_test_g1_conv();
    mm_test_lazy();
    mm_test_depth();
    mm_test_msaa();
+   mm_test_cube();
+   mm_test_array();
    if (mm_test_failures) {
       fprintf(stderr, "mali-metal: %u of %u checks FAILED\n", mm_test_failures, mm_test_checks);
       return 1;

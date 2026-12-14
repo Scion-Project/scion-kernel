@@ -191,6 +191,17 @@ asserted=$(printf '%s\n' "$summary" | sed -n 's/.*asserted=\([0-9]*\).*/\1/p')
 [ "${ok:-0}" -ge 83 ] || { echo "bifrost-check: expected >= 83 compiled shaders, got ${ok:-0}" >&2; exit 1; }
 [ "${asserted:-1}" -eq 0 ] || { echo "bifrost-check: expected 0 asserted shaders, got ${asserted:-?}" >&2; exit 1; }
 
+echo "== AIR shapes the device's shaders need (mali-metal native gaps) =="
+# Each of these was a refusal that sent a process to metal2vulkan; each must compile.
+for n in fc_iface_fs ptrsel_fs aggphi_fs sincos_fs; do
+   grep -q "^OK $BC_DIR/$n.bc " "$WORK/sweep.log" ||
+      { echo "bifrost-check: $n did not compile" >&2; exit 1; }
+done
+nir=$("$AIR2NIR" "$BC_DIR/sincos_fs.bc" sincos_fs 2>&1)
+printf '%s\n' "$nir" | grep -q "fsin" && printf '%s\n' "$nir" | grep -q "fcos" ||
+   { echo "bifrost-check: sincos_fs lost its sine or its cosine" >&2; exit 1; }
+echo "bifrost-check: 4 native-gap shaders compile; sincos keeps both halves"
+
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \
@@ -202,6 +213,18 @@ eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limi
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fc_test.c" \
    -o "$WORK/air_fc_test" $LFLAGS $LFLAGS -lz -lm -lpthread
 "$WORK/air_fc_test" "$BC_DIR/fc_specialize_fs.bc"
+
+echo "== AIR function-constant interface check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fcif_test.c" \
+   -o "$WORK/air_fcif_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_fcif_test" "$BC_DIR/fc_iface_fs.bc"
+
+echo "== AIR linked visible function check =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_linked_test.c" \
+   -o "$WORK/air_linked_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_linked_test" "$BC_DIR/linked_fs.bc" "$BC_DIR/linked_tint.bc" "$BC_DIR/linked_fc_fs.bc"
 
 echo "== AIR shader constant data check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \

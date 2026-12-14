@@ -599,6 +599,20 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
       mm_air_function_destroy(f);
       return NULL;
    }
+   /* The interface is the one these values give: a varying, a target or a resource under a predicate is there or
+    * not by them (mm_air_function_new's is read with every constant at zero), and a pipeline links by it. */
+   struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
+   struct air_shader_info info;
+   if (!f->visible && !air_to_nir_specialized(f->ctx, f->bitcode, f->size, f->entry, &opts,
+                                              mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, f->fc_values, count,
+                                              &err)) {
+      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
+                   err ? err : "refused");
+      mm_air_function_destroy(f);
+      return NULL;
+   }
+   if (!f->visible)
+      f->info = info;
    return f;
 }
 
@@ -862,9 +876,14 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
                                  "encoder does not bind; MM_VISIBLE=1 turns a kernel's on)"
                                : "texture writes and read-write textures (v6 has them as attribute images, which the "
                                  "encoder does not bind)";
-                  if (intr->intrinsic != nir_intrinsic_image_store && intr->intrinsic != nir_intrinsic_image_load)
-                     return "an operation on a written texture other than a write or a read (MM_VISIBLE: writes and "
-                            "reads)";
+                  if (intr->intrinsic != nir_intrinsic_image_store && intr->intrinsic != nir_intrinsic_image_load) {
+                     /* named, so the next refusal says which */
+                     static char what[160];
+                     snprintf(what, sizeof(what), "an operation on a written texture other than a write, a read or a "
+                              "size query: %s (MM_VISIBLE: writes, reads, sizes)",
+                              nir_intrinsic_infos[intr->intrinsic].name);
+                     return what;
+                  }
                   if (nir_intrinsic_image_dim(intr) != GLSL_SAMPLER_DIM_2D || nir_intrinsic_image_array(intr))
                      return "a write to a texture that is not a texture2d (MM_VISIBLE: texture2d)";
                   if (!nir_src_is_const(intr->src[0]) || nir_src_as_uint(intr->src[0]) >= MM_MAX_TEXTURES)
@@ -1011,10 +1030,57 @@ struct mm_tex_query_lower {
    bool dynamic_index; /* a texture chosen at run time */
 };
 
+/* The same queries of a written texture (a kernel's image_size, image_levels, image_samples: get_width... of an
+ * access::write or read_write texture, MM_VISIBLE): the image's index is its Metal texture index, and the dispatch fills
+ * that texture's entry as a sampled one's */
+static bool
+lower_image_query(nir_builder *b, nir_intrinsic_instr *intr, struct mm_tex_query_lower *st)
+{
+   if (intr->intrinsic != nir_intrinsic_image_size && intr->intrinsic != nir_intrinsic_image_levels &&
+       intr->intrinsic != nir_intrinsic_image_samples)
+      return false;
+   b->cursor = nir_before_instr(&intr->instr);
+   if (intr->intrinsic == nir_intrinsic_image_samples) {
+      nir_def_replace(&intr->def, nir_imm_intN_t(b, 1, intr->def.bit_size));
+      return true;
+   }
+   if (!nir_src_is_const(intr->src[0]) || nir_src_as_uint(intr->src[0]) >= MM_MAX_TEXTURES) {
+      st->dynamic_index = true;
+      return false;
+   }
+   const unsigned index = nir_src_as_uint(intr->src[0]);
+   st->textures |= BITFIELD_BIT(index);
+   nir_def *e = nir_load_ubo(b, 4, 32, nir_imm_int(b, st->table), nir_imm_int(b, MM_KT_TEXTURES + 16 * index),
+                             .align_mul = 16, .align_offset = 0, .range_base = 0, .range = MM_KT_BYTES);
+   nir_def *res;
+   if (intr->intrinsic == nir_intrinsic_image_levels) {
+      res = nir_channel(b, e, 3);
+   } else {
+      const enum glsl_sampler_dim dim = nir_intrinsic_image_dim(intr);
+      const unsigned dims = dim == GLSL_SAMPLER_DIM_1D ? 1 : dim == GLSL_SAMPLER_DIM_3D ? 3 : 2;
+      nir_def *lod = intr->src[1].ssa;
+      nir_def *c[4];
+      unsigned n = 0;
+      for (unsigned i = 0; i < dims; i++)
+         c[n++] = nir_umax(b, nir_ushr(b, nir_channel(b, e, i), nir_u2u32(b, lod)), nir_imm_int(b, 1));
+      if (nir_intrinsic_image_array(intr))
+         c[n++] = nir_channel(b, e, 2); /* the layer count: not shifted by the level */
+      res = nir_vec(b, c, MIN2(n, intr->def.num_components));
+      if (res->num_components < intr->def.num_components)
+         res = nir_pad_vector_imm_int(b, res, 0, intr->def.num_components);
+   }
+   if (res->bit_size != intr->def.bit_size)
+      res = nir_u2uN(b, res, intr->def.bit_size);
+   nir_def_replace(&intr->def, res);
+   return true;
+}
+
 static bool
 lower_tex_query(nir_builder *b, nir_instr *instr, void *data)
 {
    struct mm_tex_query_lower *st = data;
+   if (instr->type == nir_instr_type_intrinsic)
+      return lower_image_query(b, nir_instr_as_intrinsic(instr), st);
    if (instr->type != nir_instr_type_tex)
       return false;
    nir_tex_instr *tex = nir_instr_as_tex(instr);
@@ -1088,6 +1154,15 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                const enum pipe_format *rt_formats, struct mm_shader *out)
 {
+   return mm_compile_air_linked(dev, fn, vs_fn, vs_layout, vs_layout_out, rt_formats, NULL, 0, out);
+}
+
+bool
+mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                      const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                      const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
+                      unsigned num_linked, struct mm_shader *out)
+{
    const uint64_t gpu_id = dev->gpu->gpu_id;
    const mesa_shader_stage stage = fn->stage;
    /* a vertex function's linked function is its fragment function (or none): its no_perspective inputs */
@@ -1124,6 +1199,12 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
    }
    if (stage == MESA_SHADER_VERTEX)
       _mesa_blake3_update(&b, &noperspective, sizeof(noperspective));
+   /* the linked functions, by name and body: a call of one is its body, inlined */
+   for (unsigned i = 0; i < num_linked; i++) {
+      _mesa_blake3_update(&b, "linked", 6);
+      _mesa_blake3_update(&b, linked[i]->entry, strlen(linked[i]->entry) + 1);
+      _mesa_blake3_update(&b, linked[i]->bitcode, linked[i]->size);
+   }
    if (stage == MESA_SHADER_FRAGMENT) {
       /* the targets' formats: a framebuffer fetch converts from them in the binary */
       enum pipe_format formats[MM_MAX_COLORS] = {0};
@@ -1177,6 +1258,12 @@ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const st
        * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
        * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
       struct air_to_nir_options opts = {.fold_through_scratch = true};
+      struct air_stitch_function *lf = num_linked ? rzalloc_array(ctx, struct air_stitch_function, num_linked) : NULL;
+      for (unsigned i = 0; i < num_linked; i++)
+         lf[i] = (struct air_stitch_function){.name = linked[i]->entry, .bitcode = linked[i]->bitcode,
+                                              .size = linked[i]->size};
+      opts.linked_functions = lf;
+      opts.num_linked_functions = num_linked;
       struct air_shader_info info;
       nir_shader *nir;
       if (fn->specialized) {

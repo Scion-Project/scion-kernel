@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1033 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1036 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -76,7 +76,7 @@ CONFIG_HAKIOS_EXYNOS_DPU=y
 # the Galaxy S9's panel brightness through DSIM0's command FIFO: the gamma worked out from the panel's MTP as ... [hakios.s6e3ha8.c]
 CONFIG_HAKIOS_S6E3HA8=y
 
-# the Pixel 10's frame kicker: a frame of the command-mode panel started every 1/lga_kick seconds (the display ... [hakios.lga_dpu.c]
+# the Pixel 10's DC9x00 display path: lga_fb_dump=1 inventories all enabled FE0/FE1 planes, their framebuffer layouts ... [hakios.lga_dpu.c]
 # CONFIG_HAKIOS_LGA_DPU is not set
 
 # the Pixel 10's panel (Google's flea or fleb) as iOS's brightness: who the panel is and the level the boot loader ... [hakios.lga_panel.c]
@@ -172,7 +172,7 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # pick the SoC's numbers at boot, by its chip id, from every table in socs/: one kernel for many SoCs. Not booted [hakios.soc_runtime.c]
 # CONFIG_HAKIOS_SOC_RUNTIME is not set
 
-# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ext4.c]
+# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
 
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
@@ -642,7 +642,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_WLINNER is not set
 
 #
-# Storage and APFS (58)
+# Storage and APFS (60)
 #
 
 # the phone's storage: 1 a survey, read only; 2 the loader's block service, through which the kernel reads it (the ...
@@ -744,8 +744,14 @@ CONFIG_UFS=2
 # the file in it, by path from the volume's root
 # CONFIG_APFS_WRITE_PATH is not set
 
+# on lga-qemu, verify a mapped write, restore it, then refuse an unmapped block
+# CONFIG_FILEVOL_QEMU_TEST is not set
+
 # the microSD slot looked at (1) or read, read only (2); off by default
 # CONFIG_SDCARD is not set
+
+# filevol selects /dev/filevol, a userdata file with an extent-checked writer
+# CONFIG_SYSTEM_APFS is not set
 
 # what one request through the loader costs, by size
 # CONFIG_UFS_BENCH is not set
@@ -783,7 +789,7 @@ CONFIG_UFS=2
 # read by hakios.ufs.c (kernel)
 # CONFIG_UFS_NATIVE_LOG is not set
 
-# read by hakios.ufs.c, hakios.ufshc.lga.h (kernel)
+# Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
 # CONFIG_UFS_NATIVE_RO is not set
 
 # read by hakios.ufshc.c (kernel)
@@ -792,7 +798,7 @@ CONFIG_UFS=2
 # read by hakios.ufs.c (kernel)
 # CONFIG_UFS_NATIVE_SOAK is not set
 
-# the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's, read only), ...
+# the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except ...
 # CONFIG_UFS_NATIVE_SOC is not set
 
 # read by hakios.ufshc.c (kernel)
@@ -2089,7 +2095,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (325)
+# User space (326)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2347,6 +2353,9 @@ CONFIG_MODEM_AGAIN=y
 # read by camera_trace.c (user space)
 # CONFIG_CAM_TRACE is not set
 
+# read by camera_device.c (user space)
+# CONFIG_CAM_UPSTREAM is not set
+
 # read by hakios_metal_shown.c, inject.c (user space)
 # CONFIG_CAMTL is not set
 
@@ -2598,6 +2607,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_DPU is not set
+
+# read by hakios.lga_dpu.c (kernel)
+# CONFIG_LGA_FB_DUMP is not set
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_KICK is not set
@@ -2967,9 +2979,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by inject_sb.c (user space)
 # CONFIG_SWITCHER_WALLPAPER is not set
-
-# the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
-# CONFIG_SYSTEM_APFS is not set
 
 # read by hakios.systrace.c (kernel)
 # CONFIG_SYSTRACE_NAME is not set

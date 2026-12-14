@@ -16,6 +16,7 @@
  */
 #include "mini.h"
 #include "scion_bootline.h"
+#include <stdbool.h>
 
 #define PATTERN_SIZE    300000
 #define RB_HALT         0x08
@@ -44,8 +45,12 @@ in_image(const char *path)
 
 /* the root is the Darwin volume: its /sbin/launchd is Apple's, there is no launchd.darwin */
 static int flash_root_mode;
+static bool filevol_device_writable, filevol_selftest;
 
 static void check(int ok, const char *what);
+int filevol_test_readonly(void);
+void filevol_test_progress(const char *stage);
+int list_tree(const char *path, int depth);
 
 /* dst = a + b + c (each call's result only until the next) */
 static const char *
@@ -260,7 +265,7 @@ flash_root(const char *dev)
 
 /*
  * system_apfs=DEV: the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
- * only -- the Galaxy S9's: its 4 GB have no room for 2.5 GB of RAM disk beside iOS, so the installer writes the image to
+ * only unless this is the explicitly writable filevol -- the Galaxy S9's: its 4 GB have no room for 2.5 GB of RAM disk beside iOS, so the installer writes the image to
  * a partition of the flash, which the kernel reads through the loader (ufs=2). The kernel has started off this image
  * alone (build.sh ALONE=1, md0): the system image is mounted on /flash and becomes the root, and this image goes to
  * its /redwood, where stage0 mounts it in a RAM boot. From there on the boot is a RAM boot's.
@@ -269,15 +274,20 @@ static void
 system_root(const char *dev)
 {
 	char devpath[96];
+	bool filevol = strcmp(dev, "filevol") == 0;
+	const char *ro_arg;
+	bool writable;
 	int ok;
 
-	printf("\n-- the system image on /dev/%s as the root --\n", dev);
 	strcpy(devpath, join("/dev/", dev, ""));
+	ro_arg = filevol ? boot_arg("ufs_native_ro") : NULL;
+	writable = filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0;
+	printf("\n-- the system image on %s as the root --\n", devpath);
 	ok = mount("apfs", "/flash", MNT_RDONLY, devpath) == 0;
 	if (!ok) {
 		printf("  mount %s: %s\n", devpath, strerror(errno));
 	}
-	check(ok, "mount the system image read only");
+	check(ok, "mount the file-backed system image read-only");
 	if (!ok) {
 		return;
 	}
@@ -291,6 +301,12 @@ system_root(const char *dev)
 	}
 	chdir("/");
 	base = "/redwood";
+	filevol_device_writable = writable;
+	{
+		/* filevol_qemu_test=1: write, read and unlink a file through the mounted APFS image (synthetic QEMU only). */
+		const char *arg = writable ? boot_arg("filevol_qemu_test") : NULL;
+		filevol_selftest = arg != NULL && strcmp(arg, "1") == 0;
+	}
 }
 
 static void
@@ -332,92 +348,6 @@ show_system(void)
 }
 
 static void
-mode_string(unsigned mode, char *out)
-{
-	static const char bits[] = "rwxrwxrwx";
-
-	out[0] = (mode & S_IFMT) == S_IFDIR ? 'd' : (mode & S_IFMT) == S_IFLNK ? 'l' :
-	    (mode & S_IFMT) == S_IFCHR ? 'c' : (mode & S_IFMT) == S_IFBLK ? 'b' : (mode & S_IFMT) == S_IFSOCK ? 's' : '-';
-	for (int i = 0; i < 9; i++) {
-		out[1 + i] = (mode & (0400 >> i)) ? bits[i] : '-';
-	}
-	out[10] = 0;
-}
-
-/* ls -lR; returns the number of entries seen, or -1 */
-static int
-list_tree(const char *path, int depth)
-{
-	static char buf[8192];          /* one directory at a time: the contents are copied out before recursing */
-	char names[32][64];
-	int count = 0, subdirs = 0, total = 0;
-	off_t position = 0;
-	ssize_t n;
-	int fd = open(path, O_RDONLY | O_DIRECTORY, 0);
-
-	if (fd < 0) {
-		printf("  %s: %s\n", path, strerror(errno));
-		return -1;
-	}
-	while ((n = getdirentries(fd, buf, sizeof(buf), &position)) > 0) {
-		for (ssize_t at = 0; at < n;) {
-			struct dirent *de = (struct dirent *)(buf + at);
-			char full[256], mode[12], target[128];
-			struct stat st;
-
-			if (de->d_reclen == 0) {
-				break;                  /* (a record of no length: the walk would never move on) */
-			}
-			at += de->d_reclen;
-			if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
-				continue;
-			}
-			if (strlen(path) + 1 + strlen(de->d_name) >= sizeof(full)) {
-				printf("  %s/%s: a path longer than %zu: not looked at\n", path, de->d_name, sizeof(full) - 1);
-				continue;
-			}
-			strcpy(full, path);
-			if (full[strlen(full) - 1] != '/') {
-				strcpy(full + strlen(full), "/");
-			}
-			strcpy(full + strlen(full), de->d_name);
-			if (lstat(full, &st) != 0) {
-				printf("  %s: %s\n", full, strerror(errno));
-				close(fd);
-				return -1;
-			}
-			mode_string(st.st_mode, mode);
-			printf("  %s %2u %8lld %s", mode, st.st_nlink, st.st_size, full);
-			if ((st.st_mode & S_IFMT) == S_IFLNK) {
-				ssize_t t = readlink(full, target, sizeof(target) - 1);
-
-				target[t > 0 ? t : 0] = 0;
-				printf(" -> %s", target);
-			}
-			printf("\n");
-			count++;
-			if (de->d_type == DT_DIR && depth > 0 && subdirs < 32 && strlen(full) < 64) {
-				strcpy(names[subdirs++], full);
-			}
-		}
-	}
-	close(fd);
-	if (n < 0) {
-		return -1;
-	}
-	total = count;
-	for (int i = 0; i < subdirs; i++) {
-		int sub = list_tree(names[i], depth - 1);
-
-		if (sub < 0) {
-			return -1;
-		}
-		total += sub;
-	}
-	return total;
-}
-
-static void
 test_files(void)
 {
 	static unsigned char buf[65536];
@@ -428,9 +358,13 @@ test_files(void)
 	unsigned long done;
 	unsigned char *map;
 
-	printf("\n-- read-only filesystem --\n");
-	check(list_tree(*base ? base : "/", 3) >= 8, "walk our image (readdir, lstat, readlink)");
+	printf("\n-- filesystem --\n");
+	if (filevol_selftest) filevol_test_progress("TEST_FILES:BEGIN\n");
+	int tree_entries = list_tree(*base ? base : "/", 3);
+	if (filevol_selftest) filevol_test_progress("TEST_FILES:LIST_DONE\n");
+	check(tree_entries >= 8, "walk our image (readdir, lstat, readlink)");
 	check(stat("/usr/lib/dyld", &st) != 0 || st.st_size > 100000, "the system image has the dynamic linker");
+	if (filevol_selftest) filevol_test_progress("TEST_FILES:DYLD_STAT_DONE\n");
 
 	fd = open(in_image("/etc/motd"), O_RDONLY, 0);
 	n = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
@@ -441,7 +375,15 @@ test_files(void)
 
 	check(stat("/tmp", &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR, "follow a symlink to a directory");
 	check(open("/nonexistent", O_RDONLY, 0) < 0 && errno == 2, "missing file gives ENOENT");
-	check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30, "creating a file gives EROFS");
+	if (filevol_selftest) {
+		filevol_test_progress("TEST_FILES:APFS_READONLY_BEGIN\n");
+		int apfs_readonly_ok = filevol_test_readonly();
+		filevol_test_progress("TEST_FILES:APFS_READONLY_DONE\n");
+		check(apfs_readonly_ok, "the file-backed APFS root refuses file creation with EROFS");
+	} else if (!filevol_device_writable) {
+		check(open(in_image("/etc/newfile"), O_WRONLY | O_CREAT, 0644) < 0 && errno == 30,
+		    "creating a file gives EROFS");
+	}
 
 	fd = open(in_image("/share/pattern.bin"), O_RDONLY, 0);
 	good = fd >= 0 && fstat(fd, &st) == 0 && st.st_size == PATTERN_SIZE;
@@ -458,6 +400,7 @@ test_files(void)
 		}
 	}
 	check(good && done == PATTERN_SIZE, "read a 300 KB file and verify every byte");
+	if (filevol_selftest) filevol_test_progress("TEST_FILES:PATTERN_READ_DONE\n");
 
 	good = fd >= 0 && lseek(fd, 123457, SEEK_SET) == 123457 && read(fd, buf, 1000) == 1000;
 	for (int i = 0; good && i < 1000; i++) {
@@ -471,6 +414,7 @@ test_files(void)
 		good = map[i] == pattern(i);
 	}
 	check(good, "mmap the file and verify every byte (page-in)");
+	if (filevol_selftest) filevol_test_progress("TEST_FILES:MMAP_DONE\n");
 	if (map != MAP_FAILED) {
 		munmap(map, PATTERN_SIZE);
 	}
@@ -1827,6 +1771,24 @@ main(int argc, char **argv, char **envp)
 	}
 
 	show_system();
+	if (filevol_selftest) {
+		/* A focused end-to-end filevol boot: the root is the APFS image on UFS, not the RAM copy. */
+		filevol_test_progress("INIT:ROOT_READY\n");
+		filevol_test_progress("INIT:TEST_FILES_BEGIN\n");
+		test_files();
+		filevol_test_progress("INIT:TEST_FILES_DONE\n");
+		printf("FILEVOL-APFS-TEST: %s read-only APFS root refuses create with EROFS\n",
+		    failures == 0 ? "PASS" : "FAIL");
+		printf("\n=== %d checks, %d failed ===\n", checks, failures);
+		chmod("/dev/console", 0666);
+		/* The APFS file volume is now root: run its rc, not through the outgoing RAM root at /redwood. */
+		filevol_test_progress("INIT:BEFORE_RC\n");
+		run_rc("/etc/rc");
+		filevol_test_progress("INIT:AFTER_RC\n");
+		printf("\n=== filevol init: done ===\n");
+		reboot(RB_HALT);
+		return failures != 0;
+	}
 	mount_writable();
 	restore_seed();
 	restore_var();

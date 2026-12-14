@@ -200,6 +200,7 @@ CAM_SHUTTER	arg	cam_shutter	Cameras	k	hakios.camera.c
 CAM_STILL10	arg	cam_still10	User space	u	camera_refuse.c	
 CAM_SWITCH	arg	cam_switch	Cameras	k	hakios.exynos_camera.c	with 7: both cameras in one run, one streaming at a time, switched by the reader's SENSOR command
 CAM_TRACE	arg	cam_trace	User space	u	camera_trace.c	
+CAM_UPSTREAM	arg	cam_upstream	User space	u	camera_device.c	
 CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c	
 CAMTL	arg	camtl	User space	u	hakios_metal_shown.c,inject.c	
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	
@@ -289,6 +290,7 @@ FBSCALE	arg	fbscale	GPU and display	k	MiniIOMobileFramebuffer.cpp	the same point
 FBSUBTYPE	arg	fbsubtype	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FBTRACE	arg	fbtrace	GPU and display	k	MiniIOMobileFramebuffer.cpp	log the first N calls of every selector (default 3)
 FBWIDTH	arg	fbwidth	GPU and display	ku	MiniIOMobileFramebuffer.cpp,inject_sb.c	
+FILEVOL_QEMU_TEST	arg	filevol_qemu_test	Storage and APFS	ku	hakios.filevol.c,init.c	on lga-qemu, verify a mapped write, restore it, then refuse an unmapped block
 FP_S9	arg	fp_s9	User space	k	hakios.exynos_iris.c	
 FPS_LOG	arg	fps_log	GPU and display	k	MiniIOMobileFramebuffer.cpp,hakios.ufs.c	a line a second while frames come ("fps: ...", in the loader's log and the kernel's): swaps
 GAMUT	arg	gamut	Loader	l	loader.c	
@@ -391,6 +393,7 @@ KEYSTORE_REAL	arg	keystore_real	User space	k	MiniAppleKeyStore.cpp
 KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c	
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
+LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
@@ -769,7 +772,7 @@ SWEETWARMED	arg	sweetwarmed	User space	k	starlte_warm.c
 SWEETWDOG	arg	sweetwdog	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SWITCHER_WALLPAPER	arg	switcher_wallpaper	User space	u	inject_sb.c	
 SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)	
-SYSTEM_APFS	arg	system_apfs	User space	u	init.c	the root is to be the big system image (userland/system.apfs, a RAM boot's md0) on /dev/DEV, read
+SYSTEM_APFS	arg	system_apfs	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,init.c	filevol selects /dev/filevol, a userdata file with an extent-checked writer
 SYSTRACE	arg	systrace	Debugging	k	hakios.exec.c,hakios.systrace.c,user_exception_trace.c	
 SYSTRACE_NAME	arg	systrace_name	User space	k	hakios.systrace.c	
 TEE_PROBE	arg	tee_probe	User space	k	hakios.exynos_tee.c	one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
@@ -819,10 +822,10 @@ UFS_NATIVE_H8EXIT	arg	ufs_native_h8exit	Storage and APFS	k	hakios.ufshc.c	the Pi
 UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc.c	
 UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc.c	
 UFS_NATIVE_LOG	arg	ufs_native_log	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	k	hakios.ufs.c,hakios.ufshc.lga.h	
+UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufshc.c,hakios.ufshc.lga.h,init.c	Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
 UFS_NATIVE_SLOTS	arg	ufs_native_slots	Storage and APFS	k	hakios.ufshc.c	
 UFS_NATIVE_SOAK	arg	ufs_native_soak	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.ufs.c,hakios.ufshc.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's, read only), lga-qemu
+UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs.c,hakios.ufshc.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu
 UFS_NATIVE_SPIN	arg	ufs_native_spin	Storage and APFS	k	hakios.ufshc.c	
 UFS_NATIVE_STEP	arg	ufs_native_step	Storage and APFS	k	hakios.ufshc.c	own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs)
 UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs.c	own mode's test at start: the refusals, and writes put back (2: one block left written)

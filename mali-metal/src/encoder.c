@@ -35,6 +35,7 @@
 #include "lib/pan_blend.h"
 #include "lib/pan_earlyzs.h"
 #include "lib/pan_encoder.h"
+#include "lib/pan_afbc.h"
 #include "lib/pan_format.h"
 #include "lib/pan_mod.h"
 #include "lib/pan_props.h"
@@ -961,7 +962,7 @@ mm_verbose_check(void)
    }
 }
 
-static unsigned
+unsigned
 mm_env_uint(const char *name, unsigned dflt, unsigned max)
 {
    const char *v = getenv(name);
@@ -1341,15 +1342,20 @@ mm_image_format(uint64_t mtl_format)
 static bool
 mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format,
                 enum mali_texture_dimension dim, uint32_t width, uint32_t height, uint32_t depth, unsigned levels,
-                uint32_t row_pitch)
+                uint32_t row_pitch, unsigned layers)
 {
    /* bytes of a texel block: one pixel, or one compressed block (ASTC: 16), whose rows of blocks are a row here */
    const unsigned bpp = util_format_get_blocksize(format);
    const bool compressed = util_format_is_compressed(format);
    const unsigned row_align = pan_linear_or_tiled_row_align_req(PAN_ARCH, format, 0);
    const bool three_d = dim == MALI_TEXTURE_DIMENSION_3D;
+   /* a cube: six square faces as array layers, in Mesa's layout only (v6's TEXTURE takes the faces as surfaces of
+    * one array stride each: pan_emit_iview_texture_payload) */
+   const bool cube = dim == MALI_TEXTURE_DIMENSION_CUBE;
    const unsigned max_levels = util_logbase2(MAX3(width, height, three_d ? depth : 1)) + 1;
    if (width == 0 || height == 0 || width > 8192 || height > 8192 || levels == 0 || levels > max_levels ||
+       (cube && (width != height || row_pitch)) || layers == 0 || layers > 2048 ||
+       (layers > 1 && (dim != MALI_TEXTURE_DIMENSION_2D || row_pitch)) ||
        (dim == MALI_TEXTURE_DIMENSION_1D && height != 1) || depth == 0 || (!three_d && depth != 1) ||
        (three_d && (row_pitch || width > 2048 || height > 2048 || depth > 2048)) ||
        (compressed && dim != MALI_TEXTURE_DIMENSION_2D) ||
@@ -1368,7 +1374,7 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
             .nr_samples = 1,
             .dim = dim,
             .nr_slices = levels,
-            .array_size = 1,
+            .array_size = cube ? 6 : layers, /* a 2D array (MTLTextureType2DArray): its slices, Mesa's layers */
          },
       .mod_handler = GENX(pan_mod_get_handler)(DRM_FORMAT_MOD_LINEAR),
    };
@@ -1415,7 +1421,7 @@ mm_image_size(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned lev
    struct pan_image image;
    struct pan_image_plane plane;
    if (format == PIPE_FORMAT_NONE ||
-       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, 1, levels, 0))
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, 1, levels, 0, 1))
       return 0;
    return plane.layout.data_size_B;
 }
@@ -1427,7 +1433,7 @@ mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t 
    struct pan_image image;
    struct pan_image_plane plane;
    if (format == PIPE_FORMAT_NONE ||
-       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, 0))
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, 0, 1))
       return 0;
    return plane.layout.data_size_B;
 }
@@ -1506,7 +1512,7 @@ mm_device_payload_stats(struct mm_device *dev, unsigned *free_count, uint64_t *r
  * (MTLTextureType3D: QuartzCore's colour cubes), its view every z slice, as PanVK's VK_IMAGE_VIEW_TYPE_3D. */
 static struct mm_image *
 mm_image_create(struct mm_device *dev, uint64_t mtl_format, enum mali_texture_dimension dim, uint32_t width,
-                uint32_t height, uint32_t depth, unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
+                uint32_t height, uint32_t depth, unsigned levels, uint64_t gpu_base, uint32_t row_pitch, unsigned layers)
 {
    const enum pipe_format format = mm_image_format(mtl_format);
    if (format == PIPE_FORMAT_NONE)
@@ -1520,7 +1526,7 @@ mm_image_create(struct mm_device *dev, uint64_t mtl_format, enum mali_texture_di
       mm_set_error("mali-metal: out of memory");
       return NULL;
    }
-   if (!mm_image_layout(&img->image, &img->plane, format, dim, width, height, depth, levels, row_pitch)) {
+   if (!mm_image_layout(&img->image, &img->plane, format, dim, width, height, depth, levels, row_pitch, layers)) {
       free(img);
       return NULL;
    }
@@ -1533,8 +1539,10 @@ mm_image_create(struct mm_device *dev, uint64_t mtl_format, enum mali_texture_di
       .first_level = 0,
       .last_level = levels - 1,
       .first_layer_or_z_slice = 0,
-      .last_layer_or_z_slice = dim == MALI_TEXTURE_DIMENSION_3D ? depth - 1 : 0, /* PanVK's 3D view; v6's TEXTURE
-                                                                                   * takes the depth from the image */
+      .last_layer_or_z_slice = dim == MALI_TEXTURE_DIMENSION_3D ? depth - 1 /* PanVK's 3D view; v6's TEXTURE takes
+                                                                              * the depth from the image */
+                               : dim == MALI_TEXTURE_DIMENSION_CUBE ? 5 /* the six faces: one cube */
+                                                                    : layers - 1, /* a 2D array: every layer */
       .swizzle = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W},
       .planes = {{.image = &img->image, .plane_idx = 0}},
       .nr_samples = 1,
@@ -1552,14 +1560,111 @@ mm_image_new_dim(struct mm_device *dev, uint64_t mtl_format, bool one_d, uint32_
                  unsigned levels, uint64_t gpu_base, uint32_t row_pitch)
 {
    return mm_image_create(dev, mtl_format, one_d ? MALI_TEXTURE_DIMENSION_1D : MALI_TEXTURE_DIMENSION_2D, width,
-                          height, 1, levels, gpu_base, row_pitch);
+                          height, 1, levels, gpu_base, row_pitch, 1);
 }
 
 struct mm_image *
 mm_image_new_3d(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth,
                 unsigned levels, uint64_t gpu_base)
 {
-   return mm_image_create(dev, mtl_format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, gpu_base, 0);
+   return mm_image_create(dev, mtl_format, MALI_TEXTURE_DIMENSION_3D, width, height, depth, levels, gpu_base, 0, 1);
+}
+
+struct mm_image *
+mm_image_new_cube(struct mm_device *dev, uint64_t mtl_format, uint32_t size, unsigned levels, uint64_t gpu_base)
+{
+   return mm_image_create(dev, mtl_format, MALI_TEXTURE_DIMENSION_CUBE, size, size, 1, levels, gpu_base, 0, 1);
+}
+
+/* A 2D array (MTLTextureType2DArray: Spotlight's 360x360 RGBA16Float one): `layers` 2D images in Mesa's linear layout,
+ * each a whole chain of levels, mm_image_face_stride bytes apart, as PanVK lays out a VK_IMAGE_VIEW_TYPE_2D_ARRAY image;
+ * its view is every layer (a 2D descriptor of array_size layers, which the shader's array index selects). */
+struct mm_image *
+mm_image_new_array(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned layers,
+                   unsigned levels, uint64_t gpu_base)
+{
+   return mm_image_create(dev, mtl_format, MALI_TEXTURE_DIMENSION_2D, width, height, 1, levels, gpu_base, 0, layers);
+}
+
+uint64_t
+mm_image_size_array(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned layers, unsigned levels)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   struct pan_image image;
+   struct pan_image_plane plane;
+   if (format == PIPE_FORMAT_NONE ||
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_2D, width, height, 1, levels, 0, layers))
+      return 0;
+   return plane.layout.data_size_B;
+}
+
+unsigned
+mm_image_layers(const struct mm_image *img)
+{
+   return img->image.props.array_size;
+}
+
+/* Where a view's first layer starts: a layer view's (mm_image_new_layer_view) layer, array strides from the image's */
+uint64_t
+mm_image_layer_offset(const struct mm_image *img)
+{
+   return img->view.dim == MALI_TEXTURE_DIMENSION_3D || img->image.props.array_size < 2
+             ? 0
+             : (uint64_t)img->view.first_layer_or_z_slice * img->plane.layout.array_stride_B;
+}
+
+/* One layer (a cube's face, an array's slice) of one level of an image, as a 2D view: a render pass's target there
+ * (pan_fb_store_iview takes the view's layer) or a 2D texture view of the slice, as PanVK's 2D view of one layer. */
+struct mm_image *
+mm_image_new_layer_view(const struct mm_image *of, unsigned layer, unsigned level)
+{
+   const unsigned levels = of->view.last_level - of->view.first_level + 1;
+   const unsigned layers = of->view.last_layer_or_z_slice - of->view.first_layer_or_z_slice + 1;
+   if (of->view.dim == MALI_TEXTURE_DIMENSION_3D || layer >= layers || level >= levels) {
+      mm_set_error("mali-metal: a view of layer %u, level %u of an image of %u layers and %u levels", layer, level,
+                   layers, levels);
+      return NULL;
+   }
+   struct mm_image *img = malloc(sizeof(*img));
+   if (!img) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   *img = *of;
+   img->image.planes[0] = &img->plane;
+   img->view.planes[0].image = &img->image;
+   img->view.dim = MALI_TEXTURE_DIMENSION_2D;
+   img->view.first_level = img->view.last_level = of->view.first_level + level;
+   img->view.first_layer_or_z_slice = img->view.last_layer_or_z_slice = of->view.first_layer_or_z_slice + layer;
+   if (!mm_image_emit(img)) {
+      free(img);
+      return NULL;
+   }
+   return img;
+}
+
+uint64_t
+mm_image_size_cube(uint64_t mtl_format, uint32_t size, unsigned levels)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   struct pan_image image;
+   struct pan_image_plane plane;
+   if (format == PIPE_FORMAT_NONE ||
+       !mm_image_layout(&image, &plane, format, MALI_TEXTURE_DIMENSION_CUBE, size, size, 1, levels, 0, 1))
+      return 0;
+   return plane.layout.data_size_B;
+}
+
+bool
+mm_image_is_cube(const struct mm_image *img)
+{
+   return img->view.dim == MALI_TEXTURE_DIMENSION_CUBE;
+}
+
+uint64_t
+mm_image_face_stride(const struct mm_image *img)
+{
+   return img->image.props.array_size > 1 ? img->plane.layout.array_stride_B : 0;
 }
 
 bool
@@ -1576,6 +1681,113 @@ mm_image_level_3d(const struct mm_image *img, unsigned level, uint32_t *depth, u
    const bool three_d = img->image.props.dim == MALI_TEXTURE_DIMENSION_3D;
    *depth = three_d ? u_minify(img->image.props.extent_px.depth, l) : 1;
    *z_stride = three_d ? img->plane.layout.slices[l].tiled_or_linear.surface_stride_B : 0;
+}
+
+uint64_t
+mm_image_afbc_modifier(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels)
+{
+   const enum pipe_format format = mm_image_format(mtl_format);
+   if (format == PIPE_FORMAT_NONE || util_format_is_compressed(format) || util_format_is_depth_or_stencil(format))
+      return DRM_FORMAT_MOD_LINEAR;
+   if (width < 16 || height < 16 || width > 8192 || height > 8192 || levels == 0 ||
+       levels > util_logbase2(MAX2(width, height)) + 1)
+      return DRM_FORMAT_MOD_LINEAR;
+   if (!pan_afbc_supports_format(PAN_ARCH, format))
+      return DRM_FORMAT_MOD_LINEAR;
+   uint64_t mod = AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 | AFBC_FORMAT_MOD_SPARSE;
+   if (pan_afbc_can_ytr(format))
+      mod |= AFBC_FORMAT_MOD_YTR;
+   const uint64_t modifier = DRM_FORMAT_MOD_ARM_AFBC(mod);
+   if (!pan_afbc_check_params(pan_afbc_format(PAN_ARCH, format, 0), modifier))
+      return DRM_FORMAT_MOD_LINEAR;
+   return modifier;
+}
+
+static bool
+mm_image_afbc_layout(struct pan_image *image, struct pan_image_plane *plane, enum pipe_format format, uint64_t modifier,
+                     uint32_t width, uint32_t height, unsigned levels)
+{
+   *image = (struct pan_image){
+      .props =
+         {
+            .modifier = modifier,
+            .format = format,
+            .extent_px = {.width = width, .height = height, .depth = 1},
+            .nr_samples = 1,
+            .dim = MALI_TEXTURE_DIMENSION_2D,
+            .nr_slices = levels,
+            .array_size = 1,
+         },
+      .mod_handler = GENX(pan_mod_get_handler)(modifier),
+   };
+   *plane = (struct pan_image_plane){0};
+   image->planes[0] = plane;
+   if (!image->mod_handler || !pan_image_layout_init(PAN_ARCH, image, 0, NULL)) {
+      mm_set_error("mali-metal: no AFBC layout for a %ux%u image of %u levels", width, height, levels);
+      return false;
+   }
+   return true;
+}
+
+uint64_t
+mm_image_size_afbc(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels)
+{
+   const uint64_t modifier = mm_image_afbc_modifier(mtl_format, width, height, levels);
+   if (modifier == DRM_FORMAT_MOD_LINEAR)
+      return 0;
+   const enum pipe_format format = mm_image_format(mtl_format);
+   struct pan_image image;
+   struct pan_image_plane plane;
+   if (!mm_image_afbc_layout(&image, &plane, format, modifier, width, height, levels))
+      return 0;
+   return plane.layout.data_size_B;
+}
+
+struct mm_image *
+mm_image_new_afbc(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels,
+                  uint64_t gpu_base)
+{
+   const uint64_t modifier = mm_image_afbc_modifier(mtl_format, width, height, levels);
+   if (modifier == DRM_FORMAT_MOD_LINEAR)
+      return NULL;
+   const enum pipe_format format = mm_image_format(mtl_format);
+   if (gpu_base == 0 || gpu_base % 64 != 0) {
+      mm_set_error("mali-metal: an AFBC image at 0x%llx is not one the GPU takes", (unsigned long long)gpu_base);
+      return NULL;
+   }
+   struct mm_image *img = calloc(1, sizeof(*img));
+   if (!img) {
+      mm_set_error("mali-metal: out of memory");
+      return NULL;
+   }
+   if (!mm_image_afbc_layout(&img->image, &img->plane, format, modifier, width, height, levels)) {
+      free(img);
+      return NULL;
+   }
+   img->dev = dev;
+   img->plane.base = gpu_base;
+   img->view = (struct pan_image_view){
+      .format = format,
+      .dim = MALI_TEXTURE_DIMENSION_2D,
+      .first_level = 0,
+      .last_level = levels - 1,
+      .first_layer_or_z_slice = 0,
+      .last_layer_or_z_slice = 0,
+      .swizzle = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W},
+      .planes = {{.image = &img->image, .plane_idx = 0}},
+      .nr_samples = 1,
+   };
+   if (!mm_image_emit(img)) {
+      free(img);
+      return NULL;
+   }
+   return img;
+}
+
+bool
+mm_image_is_afbc(const struct mm_image *img)
+{
+   return img && drm_is_afbc(img->image.props.modifier);
 }
 
 struct mm_image *
@@ -1608,10 +1820,11 @@ mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first
    if (format == PIPE_FORMAT_NONE)
       return NULL;
    const unsigned levels = of->view.last_level - of->view.first_level + 1;
-   /* a compressed image is viewed as its own format only: a block is not a texel of another's */
+   /* a compressed or AFBC image is viewed as its own format only: Bifrost v6 cannot reinterpret AFBC */
    if (first_level > last_level || last_level >= levels ||
        util_format_get_blocksize(format) != util_format_get_blocksize(of->view.format) ||
-       ((util_format_is_compressed(format) || util_format_is_compressed(of->view.format)) &&
+       ((util_format_is_compressed(format) || util_format_is_compressed(of->view.format) ||
+         drm_is_afbc(of->image.props.modifier)) &&
         format != of->view.format)) {
       mm_set_error("mali-metal: a view of levels %u..%u as %s of an image of %u levels as %s", first_level, last_level,
                    util_format_short_name(format), levels, util_format_short_name(of->view.format));
@@ -2299,18 +2512,18 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
          return NULL;
       }
    }
-   const bool has_zs = z_format != PIPE_FORMAT_NONE || s_format != PIPE_FORMAT_NONE;
    /* MM_MSAA: rasterSampleCount. Off, a pipeline of more than one sample refuses by name; on, 4 is what there is. */
    if (desc->sample_count > 1 && (!mm_switch_msaa() || desc->sample_count != 4)) {
       mm_set_error("mali-metal: not supported: a render pipeline of %u samples (%s)", desc->sample_count,
                    mm_switch_msaa() ? "MM_MSAA: 4" : "MM_MSAA=1 turns 4 on");
       return NULL;
    }
-   if (rt_formats[0] == PIPE_FORMAT_NONE && !(has_zs && rt_count == 0)) {
+   if (rt_formats[0] == PIPE_FORMAT_NONE && rt_count) {
       mm_set_error("mali-metal: not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
-   /* a depth-only pipeline: one colour slot with no format, as a framebuffer always has one (PanVK) */
+   /* a depth-only pipeline, or one of no attachments: one colour slot with no format, as a framebuffer always has one
+    * (PanVK) */
    rt_count = MAX2(rt_count, 1);
    if (desc->attribute_count > ARRAY_SIZE(desc->attributes)) {
       mm_set_error("mali-metal: %u vertex attributes", desc->attribute_count);
@@ -2366,14 +2579,16 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
       }
    }
 
-   if (!(desc->vs_air ? mm_compile_air(dev, desc->vs_air, desc->fs_air, NULL, &p->vs_layout, NULL, &p->vs)
+   if (!(desc->vs_air ? mm_compile_air_linked(dev, desc->vs_air, desc->fs_air, NULL, &p->vs_layout, NULL, desc->vs_linked,
+                                     desc->vs_linked_count, &p->vs)
                       : mm_compile_builtin(dev, desc->vs, NULL, &p->vs_layout, NULL, &p->vs)))
       goto fail;
    if (desc->fs_air && !desc->vs_air) {
       mm_set_error("mali-metal: not supported: an AIR fragment function after a built-in vertex function");
       goto fail;
    }
-   if (!(desc->fs_air ? mm_compile_air(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats, &p->fs)
+   if (!(desc->fs_air ? mm_compile_air_linked(dev, desc->fs_air, desc->vs_air, &p->vs_layout, NULL, p->rt_formats,
+                                     desc->fs_linked, desc->fs_linked_count, &p->fs)
          : desc->fs == MM_FS_CONVERT ? mm_conv_compile(dev, desc->conv, &p->vs_layout, &p->fs)
                                      : mm_compile_builtin(dev, desc->fs, &p->vs_layout, NULL, desc->solid_color, &p->fs)))
       goto fail;
@@ -2634,8 +2849,13 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
          return NULL;
       }
    }
-   if (!c0 && !has_zs) {
-      mm_set_error("mali-metal: not supported: a render pass without colour attachment 0");
+   bool any_color = false;
+   for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++)
+      any_color |= desc->colors[rt].image != NULL;
+   /* no attachments at all: sized by the descriptor alone (Metal's renderTargetWidth/Height), one colour slot with
+    * no format as a depth-only pass has, nothing written back */
+   if (!any_color && !has_zs && (!desc->width || !desc->height)) {
+      mm_set_error("mali-metal: a render pass with no attachments and no size");
       return NULL;
    }
    if (!c0) {
@@ -2647,8 +2867,9 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
       }
    }
    const struct mm_image *size_of = c0 ? c0 : desc->depth.image ? desc->depth.image : desc->stencil.image;
-   uint32_t w0, h0;
-   mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
+   uint32_t w0 = 0, h0 = 0;
+   if (size_of)
+      mm_image_level(size_of, 0, &w0, &h0, NULL, NULL);
    const uint32_t width = desc->width ? desc->width : w0;
    const uint32_t height = desc->height ? desc->height : h0;
    /* MM_MSAA: four samples a pixel. Off, such a pass refuses by name. */

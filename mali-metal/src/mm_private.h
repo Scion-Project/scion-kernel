@@ -326,6 +326,11 @@ bool mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, con
 bool mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
                     const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                     const enum pipe_format *rt_formats, struct mm_shader *out);
+/* the same, with the stage's linked functions (MM_VISIBLE): the visible functions its AIR calls by name */
+bool mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                           const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                           const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
+                           unsigned num_linked, struct mm_shader *out);
 enum pipe_format mm_pipe_format(uint64_t mtl_format);
 /* mm_pipe_format's formats and the 2D ASTC ones (LDR, sRGB, HDR): what a sampled image takes; never a target */
 enum pipe_format mm_texture_pipe_format(uint64_t mtl_format);
