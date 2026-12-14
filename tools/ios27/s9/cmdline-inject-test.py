@@ -58,8 +58,8 @@ ok(libs == ['/usr/lib/s.dylib', '/usr/lib/m.dylib', '/usr/lib/b.dylib', '/usr/li
 out, _ = ci.compose(LINE, '# c\n\n/usr/lib/x.dylib A B\n/usr/lib/x.dylib B C\n', None)
 ok(out.endswith(';/usr/lib/x.dylib,A,B,C'), 'a library on two lines: one group, each program once')
 # 4. a recorded program a built-in group already gives the same library is not given it twice
-out, _ = ci.compose(LINE, '/usr/lib/m.dylib SpringBoard InputUI\n', None)
-ok(out.endswith(B + ';/usr/lib/m.dylib,InputUI'), 'm.dylib for SpringBoard (built in) not repeated, InputUI added')
+out, _ = ci.compose(LINE, '/usr/lib/s.dylib Preferences InputUI\n', None)
+ok(out.endswith(B + ';/usr/lib/s.dylib,InputUI'), 's.dylib for Preferences (built in) not repeated, InputUI added')
 out, _ = ci.compose(LINE, '/usr/lib/s.dylib backboardd\n', None)
 ok(out == LINE, 'a record that only repeats a built-in group leaves the line unchanged')
 # 5. the kernel's own merge: the composed line keeps every built-in argument of the kernel but sweetinject
