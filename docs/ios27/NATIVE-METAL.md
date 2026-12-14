@@ -363,8 +363,14 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     unclean end and used the bridge. No lock is held on the file: a first version held it under `flock(2)`, and N7a's
     runningboardd ended Preferences and Notes when suspended (0xdead10cc, a suspended app holding a file lock). Each write
     is a new file renamed over the last. A refusal writes `<process>` and removes the armed file.
+  - An app in the background is not armed: UIKit's did-enter-background notification removes the armed file and
+    will-enter-foreground writes it again (until a clean exit or the proof). runningboardd kills suspended apps for memory
+    or from the app switcher; on N7 Settings and Notes, killed that way before their first command buffer completed, left
+    armed files that would have sent their next launch to the bridge. A refusal or a failed command buffer in the
+    background still marks.
   - `tools/ios27/metal/native-dispatch-test.sh` (a step of check.yml) runs these cases against stand-in libraries: a refusal, a
-    refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker, the proof.
+    refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker, the proof, a kill in the
+    background.
   - Every call the native back end does not implement returns the bridge's failure value with that reason, as M0's skeleton does.
 
 ## 8. What the M0 code is (this pull request)

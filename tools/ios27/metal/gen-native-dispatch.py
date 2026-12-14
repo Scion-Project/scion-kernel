@@ -60,6 +60,11 @@ does. While the process runs and is not proven, the marker counts the command bu
 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
 tried again.
 
+An app in the background is not armed (nmd_app_state, from UIKit's did-enter-background and will-enter-foreground
+notifications): runningboardd kills suspended apps for memory or from the app switcher, which says nothing about
+mali-metal, and before 14 December such a kill sent the next launch of Settings or Notes to the bridge. It is armed again
+in the foreground until a clean exit or the proof; a refusal or a failed command buffer in the background still marks.
+
 No code of metal2vulkan's is copied here: the bridge is called through its own C ABI, as the frontend always has.
 """
 import importlib.util
@@ -214,6 +219,8 @@ nmd_reap(void)
 
 static int nmd_refused;
 static int nmd_is_native;
+/* in the background (nmd_app_state): not armed */
+static int nmd_in_background;
 /* Writes to the marker: the refusal, the armed line and its count, and the clean exit's removal. */
 static pthread_mutex_t nmd_marker_lock = PTHREAD_MUTEX_INITIALIZER;
 static char nmd_launch[64];
@@ -415,13 +422,43 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
                     "failed command buffer still does)", n, secs, path);
       } else if (p == n) {
          pthread_mutex_lock(&nmd_marker_lock);
-         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST))
+         if (!__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST) &&
+             !nmd_in_background)
             nmd_arm(n);
          pthread_mutex_unlock(&nmd_marker_lock);
       }
    }
    nmd_mm_release(cb);
 }
+
+/* An app in the background is not armed: runningboardd suspends it there and may kill it at any time (memory, the
+ * app switcher), which is no failure of mali-metal's, yet before 14 December it left the armed file, and the next launch
+ * of Settings or Notes (N7: killed with 0 command buffers completed) was metal2vulkan's. Back in the foreground it is
+ * armed again, until a clean exit or the proof. A refusal or a failed command buffer in the background still marks. */
+void
+nmd_app_state(int background)
+{
+   pthread_mutex_lock(&nmd_marker_lock);
+   nmd_in_background = background;
+   if (__atomic_load_n(&nmd_is_native, __ATOMIC_SEQ_CST) && !__atomic_load_n(&nmd_refused, __ATOMIC_SEQ_CST) &&
+       !__atomic_load_n(&nmd_proven, __ATOMIC_SEQ_CST)) {
+      if (background)
+         nmd_disarm();
+      else if (!nmd_armed)
+         nmd_arm(__atomic_load_n(&nmd_completed, __ATOMIC_SEQ_CST));
+   }
+   pthread_mutex_unlock(&nmd_marker_lock);
+}
+
+#ifdef __APPLE__
+/* UIKit posts these on the local centre (NSNotificationCenter's defaultCenter), on the main thread */
+static void
+nmd_app_note(CFNotificationCenterRef centre, void *observer, CFNotificationName name, const void *object,
+             CFDictionaryRef info)
+{
+   nmd_app_state(CFEqual(name, CFSTR("UIApplicationDidEnterBackgroundNotification")));
+}
+#endif
 
 /* A clean exit with no refusal and no failed command buffer: the armed marker goes, the next launch tries again. */
 static void
@@ -567,6 +604,14 @@ nmd_device_open(const char *loader, const char *cache)
    nmd = t;
    __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
    atexit(nmd_clean_exit);
+#ifdef __APPLE__
+   CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &nmd_in_background, nmd_app_note,
+                                   CFSTR("UIApplicationDidEnterBackgroundNotification"), NULL,
+                                   CFNotificationSuspensionBehaviorDeliverImmediately);
+   CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &nmd_in_background, nmd_app_note,
+                                   CFSTR("UIApplicationWillEnterForegroundNotification"), NULL,
+                                   CFNotificationSuspensionBehaviorDeliverImmediately);
+#endif
    nmd_armed_path(path, sizeof(path));
    /* N10.2: where the library is loaded, so a crash report's addresses symbolize (atos -l <this>) */
    Dl_info where;
@@ -596,6 +641,8 @@ def main():
         h.write("/* The device, from the driver /var/local/mtl2-native picks for this process (the bridge by default). */\n")
         h.write("NmbDevice *nmd_device_open(const char *loader, const char *cache);\n")
         h.write("/* 1 when this process runs on mali-metal. */\nint nmd_native(void);\n")
+        h.write("/* The app went to the background (1) or came back (0): not armed while there (UIKit's notifications on Darwin). */\n")
+        h.write("void nmd_app_state(int background);\n")
         h.write("#ifdef __cplusplus\n}\n#endif\n")
         h.write("#ifndef NMD_NO_MACROS\n")
         for _, name, _ in protos:
@@ -606,7 +653,7 @@ def main():
         c.write("#define _GNU_SOURCE\n#define NMD_NO_MACROS\n")
         c.write("#include <dirent.h>\n#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <stdarg.h>\n#include <stdio.h>\n")
         c.write("#include <pthread.h>\n#include <stdlib.h>\n#include <string.h>\n#include <sys/stat.h>\n#include <time.h>\n")
-        c.write("#include <unistd.h>\n#ifdef __APPLE__\n#include <sys/sysctl.h>\n#endif\n")
+        c.write("#include <unistd.h>\n#ifdef __APPLE__\n#include <CoreFoundation/CoreFoundation.h>\n#include <sys/sysctl.h>\n#endif\n")
         c.write("#include \"NativeMetalDispatch.h\"\n\n")
         # the mtl2-clients / mtl2-native parser, one copy for HotMetal2.mm and this file (tools/ios27/metal2/mtl2_clients.h)
         with open(os.path.join(here, '..', 'metal2', 'mtl2_clients.h')) as m:
