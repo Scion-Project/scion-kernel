@@ -60,6 +60,16 @@ does. While the process runs and is not proven, the marker counts the command bu
 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
 tried again.
 
+/var/local/mtl2-native-stay (mtl2-clients' syntax; absent: none) names processes that stay on mali-metal whatever happens:
+a refusal or a failed command buffer is logged (the first once) but never marked and never ends the process, no armed file
+is written (so a crash, a kill or a reboot does not mark it either), and a marker or armed file an earlier launch left is
+removed at device open. It is for a process that metal2vulkan serves worse than mali-metal's refusals do: cameracaptured
+(14 December, phone 2's N8): with the Camera never opened, mali-metal refuses some of its graph's pipelines at launch (tile
+shaders, compare samplers, SIMD-group kernels) and it carries on; marked for that, its next launch was metal2vulkan's, which
+refuses the same imageblocks, spends 90 s of CPU on each of its large fragment shaders before PanVK's compile budget
+abandons it, and passes cameracaptured's 256 MB memory limit within 12 minutes: launchd started it again, and again,
+8 to 9 times an hour, each launch powering both camera sensors up. Step 83 writes it ("cameracaptured" by default).
+
 An app in the background is not armed (nmd_app_state, from UIKit's did-enter-background and will-enter-foreground
 notifications): runningboardd kills suspended apps for memory or from the app switcher, which says nothing about
 mali-metal, and before 14 December such a kill sent the next launch of Settings or Notes to the bridge. It is armed again
@@ -217,6 +227,41 @@ nmd_reap(void)
    return reaped;
 }
 
+/* listed in mtl2-native-stay: nothing marks this process (see the header) */
+static int nmd_stay;
+
+/* mtl2-native-stay: the marker and the armed files an earlier launch of this name left go (said, with the marker's line) */
+static void
+nmd_unmark(void)
+{
+   char dir[256], path[512], why[256] = "";
+   snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
+   nmd_marker_path(path, sizeof(path));
+   FILE *m = fopen(path, "r");
+   if (m) {
+      if (!fgets(why, sizeof(why), m))
+         why[0] = 0;
+      fclose(m);
+      why[strcspn(why, "\n")] = 0;
+      if (unlink(path) == 0)
+         nmd_log("native-metal: listed in mtl2-native-stay: %s removed (%s)", path, why);
+   }
+   DIR *d = opendir(dir);
+   if (!d)
+      return;
+   const char *me = nmd_process();
+   size_t len = strlen(me);
+   struct dirent *e;
+   while ((e = readdir(d))) {
+      const char *p = e->d_name;
+      if (strncmp(p, me, len) || p[len] != '@' || !p[len + 1] || strspn(p + len + 1, "0123456789") != strlen(p + len + 1))
+         continue;
+      snprintf(path, sizeof(path), "%s/%s", dir, p);
+      unlink(path);
+   }
+   closedir(d);
+}
+
 static int nmd_refused;
 static int nmd_is_native;
 /* in the background (nmd_app_state): not armed */
@@ -291,6 +336,8 @@ static void
 nmd_mark(const char *call, const char *reason)
 {
    char dir[256], path[512];
+   if (nmd_stay)
+      return; /* mtl2-native-stay: never marked */
    snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
    mkdir(dir, 0777);
    chmod(dir, 0777);
@@ -316,6 +363,8 @@ static bool
 nmd_arm(unsigned long completed)
 {
    char dir[256], path[512], tmp[512], start[64];
+   if (nmd_stay)
+      return true; /* mtl2-native-stay: no armed file, so no end of this launch marks it */
    snprintf(dir, sizeof(dir), "%s/mtl2-native-refused", NMD_VAR);
    mkdir(dir, 0777);
    chmod(dir, 0777);
@@ -345,6 +394,11 @@ nmd_on_refusal(const char *call, const char *reason)
    if (__atomic_exchange_n(&nmd_refused, 1, __ATOMIC_SEQ_CST))
       return;
    char path[512];
+   if (nmd_stay) {
+      nmd_log("native-metal: refused: nmb_%s: %s; not marked (mtl2-native-stay): this process stays on mali-metal, at "
+              "this launch and the next", call ? call : "?", reason ? reason : "");
+      return;
+   }
    nmd_marker_path(path, sizeof(path));
    nmd_log("native-metal: refused: nmb_%s: %s; this process stays on mali-metal, metal2vulkan from its next launch (%s)",
            call ? call : "?", reason ? reason : "", path);
@@ -373,6 +427,8 @@ static void
 nmd_failed_exit(void)
 {
    const char *stay = getenv("MTL2_NATIVE_FAILED_EXIT");
+   if (nmd_stay)
+      return; /* mtl2-native-stay: the exit is how a marked process gets metal2vulkan, which this one does not */
    if (stay && !strcmp(stay, "0")) {
       static int said;
       if (!__atomic_exchange_n(&said, 1, __ATOMIC_SEQ_CST))
@@ -502,9 +558,13 @@ nmd_device_open(const char *loader, const char *cache)
       return nmd.device_open("starbite", cache); /* a second device of the process: mali-metal's, as the first */
    if (!nmd_listed(NMD_VAR "/mtl2-native"))
       return nmd_bridge_open(loader, cache);
-   nmd_reap();
+   nmd_stay = nmd_listed(NMD_VAR "/mtl2-native-stay");
+   if (nmd_stay)
+      nmd_unmark();
+   else
+      nmd_reap();
    nmd_marker_path(path, sizeof(path));
-   FILE *m = fopen(path, "r");
+   FILE *m = nmd_stay ? NULL : fopen(path, "r");
    if (m) {
       char why[256] = {0};
       if (!fgets(why, sizeof(why), m))
@@ -612,6 +672,14 @@ nmd_device_open(const char *loader, const char *cache)
                                    CFSTR("UIApplicationWillEnterForegroundNotification"), NULL,
                                    CFNotificationSuspensionBehaviorDeliverImmediately);
 #endif
+   if (nmd_stay) {
+      Dl_info at;
+      nmd_log("native-metal: mali-metal for this process (%s at %p; %u of %u calls implemented, the rest refuse), listed "
+              "in %s: it stays on mali-metal whatever happens (a refusal or a failed command buffer is logged, never "
+              "marked; no armed file)", lib, dladdr((const void *)abi, &at) ? at.dli_fbase : NULL, implemented,
+              (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), NMD_VAR "/mtl2-native-stay");
+      return d;
+   }
    nmd_armed_path(path, sizeof(path));
    /* N10.2: where the library is loaded, so a crash report's addresses symbolize (atos -l <this>) */
    Dl_info where;

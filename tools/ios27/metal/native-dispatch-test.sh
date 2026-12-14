@@ -419,6 +419,50 @@ rmm "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refuse
 check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
 rm -f "$T/var/mtl2-native-refused"
 
+# mtl2-native-stay: a process that stays on mali-metal whatever happens (cameracaptured, N8 14 December: marked for its
+# graph's refusals, its next launch on metal2vulkan spent 90 s of CPU a shader and passed its memory limit, 8-9 times an hour)
+ST=$T/var/mtl2-native-stay
+stay_cases() { # $1: the program, $2 its loader; the cases a stay process must pass (the twin runs them and must fail one)
+	prog=$1; lib=$2; sbad=0
+	rmm "$MARK"; mkdir -p "$T/var/mtl2-native-refused"
+	printf 'nmb_compute_pipeline_new: mali-metal: not supported: an earlier launch (stand-in)\n' > "$MARK"
+	"$prog" "$lib" > "$T/out.st1" 2>&1 || true
+	grep -q '^DEVICE mali-metal native=1' "$T/out.st1" && grep -q 'mtl2-native-stay: .*removed (nmb_compute_pipeline_new: mali-metal: not supported: an earlier' "$T/out.st1" &&
+		[ -z "$(marks "$MARK")" ] || { echo "STAYFAIL an old marker: not removed, or not mali-metal"; sed 's/^/    /' "$T/out.st1"; sbad=1; }
+	"$prog" "$lib" compute compute cb1 > "$T/out.st2" 2>&1 || true
+	grep -q 'refused: nmb_compute_pipeline_new: .*not marked (mtl2-native-stay)' "$T/out.st2" && [ -z "$(marks "$MARK")" ] &&
+		[ "$(grep -c 'refused:' "$T/out.st2")" = 1 ] || { echo "STAYFAIL a refusal: marked, or not logged once"; sed 's/^/    /' "$T/out.st2"; marks "$MARK"; sbad=1; }
+	"$prog" "$lib" > "$T/out.st3" 2>&1 || true
+	grep -q '^DEVICE mali-metal native=1' "$T/out.st3" || { echo "STAYFAIL after a refusal: not mali-metal"; sed 's/^/    /' "$T/out.st3"; sbad=1; }
+	"$prog" "$lib" cb3 kill > "$T/out.st4" 2>&1 || true
+	"$prog" "$lib" crash > "$T/out.st5" 2>&1 || true
+	[ -z "$(marks "$MARK")" ] || { echo "STAYFAIL a kill or a crash left a marker"; marks "$MARK" | sed 's/^/    /'; sbad=1; }
+	rc=0; FAKE_CB_STATUS=5 "$prog" "$lib" cb2 > "$T/out.st6" 2>&1 || rc=$?
+	[ $rc -eq 0 ] && [ "$(grep -c '^RELEASED' "$T/out.st6")" = 2 ] && [ -z "$(marks "$MARK")" ] &&
+		grep -q 'failed on the GPU: GPU fault 0x58.*; not marked' "$T/out.st6" ||
+		{ echo "STAYFAIL a failed command buffer: exit (rc $rc), or marked"; sed 's/^/    /' "$T/out.st6"; sbad=1; }
+	"$prog" "$lib" > "$T/out.st7" 2>&1 || true
+	grep -q '^DEVICE mali-metal native=1' "$T/out.st7" && grep -q 'listed in .*mtl2-native-stay: it stays on mali-metal' "$T/out.st7" ||
+		{ echo "STAYFAIL the last launch: not mali-metal, or not said"; sed 's/^/    /' "$T/out.st7"; sbad=1; }
+	return $sbad
+}
+echo "backboardd dispatchtest" > "$T/var/mtl2-native"; echo "cameracaptured dispatch*" > "$ST"
+n=$((n+7)); stay_cases "$T/dispatchtest" "$LOADER" > "$T/out.stay" 2>&1 || { bad=1; cat "$T/out.stay"; }
+# a process mtl2-native-stay does not list is marked as before (the file names another, or excludes this one)
+echo "cameracaptured -dispatchtest *" > "$ST"; rmm "$MARK"; run "$LOADER" compute
+check "mtl2-native-stay excluding this process: the refusal marks as before" "$out" 'metal2vulkan from its next launch' '!mtl2-native-stay'
+marker "... marked" 'nmb_compute_pipeline_new: mali-metal: not supported'
+run "$LOADER"; check "... and the next launch is the bridge's" "$out" '^DEVICE bridge native=0'
+# twin: the generated file without the lookup marks a listed process (as before 14 December)
+sed 's|nmd_stay = nmd_listed(NMD_VAR "/mtl2-native-stay");|nmd_stay = 0;|' "$T/gen/NativeMetalDispatch.c" > "$T/twin5.c"
+n=$((n+1)); cmp -s "$T/twin5.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the stay lookup is not in the generated file"; bad=1; }
+mkdir -p "$T/twin5"; $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/twin5/dispatchtest" "$T/main.c" "$T/twin5.c" "$T/bridge.c" $LDX
+cp "$T/lib/libmali_metal.so" "$T/twin5/"; echo "cameracaptured dispatch*" > "$ST"
+n=$((n+1)); if stay_cases "$T/twin5/dispatchtest" "$T/twin5/libvulkan_panfrost.so" > "$T/out.twin5" 2>&1; then echo "FAIL: twin: without the lookup the stay cases passed"; bad=1;
+	else grep -q STAYFAIL "$T/out.twin5" || { echo "FAIL: twin: failed for another reason"; cat "$T/out.twin5"; bad=1; }; fi
+rm -f "$ST"; rmm "$MARK"
+
 # mtl2-bridge: the processes that may have metal2vulkan's device (57 MiB of wired memory each, METAL-MEMORY.md). Absent
 # (every case above): any process. Present: a process off it draws on mali-metal or has no Metal device.
 rm -f "$T/var/mtl2-native"; rmm "$MARK"; echo "backboardd" > "$T/var/mtl2-bridge"; run "$LOADER"
