@@ -190,7 +190,10 @@ LOADER=$T/lib/libvulkan_panfrost.so
 MARK=$T/var/mtl2-native-refused/dispatchtest
 # a launch's armed file is NAME@PID until the next launch of NAME finds it unheld and makes it the marker NAME: rmm removes
 # both, marks prints both (what a crash or a kill left, before or after that)
-rmm() { for f in "$@"; do rm -f "$f" "$f"@*; done; }
+rmm() { for f in "$@"; do rm -f "$f" "$f"@* "$f".strikes; done; }
+# one boot, and one unclean end marks, unless a case below says otherwise (the cases written before the boot and strike
+# rules; those rules have their cases at the end)
+export MTL2_NATIVE_BOOT_ID=boot-A MTL2_NATIVE_STRIKES=1
 marks() { cat "$1" "$1"@* 2>/dev/null; }
 
 run "$LOADER" compute
@@ -264,7 +267,7 @@ echo "backboardd com.apple.WebKit.GPU dispatchtest" > "$T/var/mtl2-native"
 printf '# the GPU process of WebKit: proven by one command buffer completed 15 s after its device opened\ncom.apple.WebKit.GPU 1 15\n' > "$P"
 rmm "$BBM"; runas backboardd cb12 kill
 check "mtl2-native-proven naming another process: backboardd keeps 600 and 15" "$out" '^DEVICE mali-metal native=1' \
-	'until this launch is proven \(600 command buffers and 15 s\), so' '!this launch is proven \([0-9]+ command buffers completed'
+	'until this launch is proven \(600 command buffers and 15 s\); before then' '!this launch is proven \([0-9]+ command buffers completed'
 hasmark "$BBM" '10 command buffers had completed' "backboardd killed after 12 command buffers"
 runas backboardd; check "... so its next launch is the bridge's, as without the file" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
 rmm "$BBM"; MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 runas backboardd cb12 kill
@@ -292,7 +295,7 @@ printf 'com.apple.WebKit.* 3 0\ncom.apple.WebKit.GPU 1 0\n' > "$P"; rmm "$WKM"; 
 check "the first matching line wins" "$out" 'proven \(3 command buffers and 0 s, .* line 1\)' '!this launch is proven \([0-9]+ command buffers completed'
 printf 'com.apple.WebKit.GPU one 15\ncom.apple.WebKit.GPU 1 0 extra\n-com.apple.WebKit.GPU 1 0\n' > "$P"; rmm "$WKM"; runas com.apple.WebKit.GPU
 check "malformed lines: said, skipped, the defaults" "$out" 'mtl2-native-proven line 1 is not "PATTERN CBS SECONDS": skipped' \
-	'line 2 is not "PATTERN CBS SECONDS"' 'line 3 is not' 'proven \(600 command buffers and 15 s\), so'
+	'line 2 is not "PATTERN CBS SECONDS"' 'line 3 is not' 'proven \(600 command buffers and 15 s\); before then'
 printf 'com.apple.WebKit.GPU 2 0\n' > "$P"; rmm "$WKM"; MTL2_NATIVE_PROVEN_CBS=500 MTL2_NATIVE_PROVEN_S=99 runas com.apple.WebKit.GPU cb2 kill
 check "the line wins over mtl2-env's thresholds" "$out" 'this launch is proven \(2 command buffers completed in 0 s\)'
 nomark "$WKM" "WebKit.GPU proven by its line despite mtl2-env"
@@ -493,5 +496,58 @@ $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME=
 n=$((n+1)); "$T/dispatchtwin" "$LOADER" > "$T/out.twin" 2>&1 || true
 grep -q '^DEVICE bridge native=0' "$T/out.twin" || { echo "FAIL: twin: without the gate the process should have had the bridge"; sed 's/^/    /' "$T/out.twin"; bad=1; }
 rm -f "$T/var/mtl2-bridge"; rmm "$MARK"
+# A reboot never marks, and neither does a lack of frames: an armed file of an earlier boot goes unmarked, whatever the
+# strike count (phone 2, 14 Dec: backboardd at the lock screen draws nothing, so it was not proven, and each reboot sent it to
+# the bridge). In one boot a crash or a kill is a strike; three in a row mark (a crash loop); a proof or a clean exit
+# starts the count again. A refusal and a failed command buffer still mark at once.
+echo "dispatchtest" > "$T/var/mtl2-native"; rmm "$MARK"
+for i in 1 2 3 4 5; do
+	MTL2_NATIVE_BOOT_ID=boot-$((2*i)) run "$LOADER" cb1 kill
+	MTL2_NATIVE_BOOT_ID=boot-$((2*i+1)) run "$LOADER" cb1 kill
+	check "reboot $i: the next boot's launch is mali-metal's (strikes 1)" "$out" '^DEVICE mali-metal native=1' \
+		'ended with a reboot before its proof: not marked' '!or that launch did not end cleanly'
+done
+rmm "$MARK"; MTL2_NATIVE_BOOT_ID=boot-A run "$LOADER" kill
+MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
+check "no frame at all, then a reboot: mali-metal" "$out" '^DEVICE mali-metal native=1' 'ended with a reboot' '!did not end cleanly'
+nomark "$MARK" "a reboot after no frames"
+unset MTL2_NATIVE_STRIKES
+rmm "$MARK"; run "$LOADER" cb1 crash; run "$LOADER" cb1 crash
+check "one crash in this boot: mali-metal again, said as strike 1 of 3" "$out" '^DEVICE mali-metal native=1' \
+	'ended uncleanly in this boot before its proof \(1 of 3 in a row mark\): not marked'
+run "$LOADER" cb1 kill
+check "a second unclean end: strike 2 of 3, still mali-metal" "$out" '^DEVICE mali-metal native=1' '\(2 of 3 in a row mark\)'
+run "$LOADER"
+check "the third in a row: marked, the bridge" "$out" '^DEVICE bridge native=0' 'or that launch did not end cleanly'
+n=$((n+1)); [ ! -e "$MARK.strikes" ] || { echo "FAIL: the strikes file stayed after the mark"; bad=1; }
+rmm "$MARK"; run "$LOADER" crash; run "$LOADER" crash; run "$LOADER" cb100
+check "two strikes, then a clean exit" "$out" '^DEVICE mali-metal native=1' '\(2 of 3 in a row mark\)'
+run "$LOADER" crash; run "$LOADER" crash; run "$LOADER"
+check "... starts the count again: two more crashes are strikes 1 and 2" "$out" '^DEVICE mali-metal native=1' '\(2 of 3 in a row mark\)'
+rmm "$MARK"; run "$LOADER" crash; run "$LOADER" crash
+MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 run "$LOADER" cb6 kill
+check "two strikes, then a proven launch that is killed" "$out" 'this launch is proven' '\(2 of 3 in a row mark\)'
+run "$LOADER" crash; run "$LOADER"
+check "... the proof started the count again: strike 1" "$out" '^DEVICE mali-metal native=1' '\(1 of 3 in a row mark\)'
+rmm "$MARK"; run "$LOADER" compute; run "$LOADER"
+check "a refusal still marks at once (strikes 3)" "$out" '^DEVICE bridge native=0'
+rmm "$MARK"; FAKE_CB_STATUS=5 run "$LOADER" cb2; run "$LOADER"
+check "a failed command buffer still marks at once (strikes 3)" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
+rmm "$MARK"; MTL2_NATIVE_BOOT_ID=boot-A FAKE_CB_STATUS=5 run "$LOADER" cb2; MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
+check "a failed command buffer marks across a reboot too" "$out" '^DEVICE bridge native=0' 'GPU fault 0x58'
+# twin: without the boot comparison a reboot is an unclean end like any other, and with one strike it marks
+sed 's|if (boot\[0\] \&\& strcmp(boot, "?") \&\& strcmp(cur, "?") \&\& strcmp(boot, cur)) {|if (0) {|' \
+	"$T/gen/NativeMetalDispatch.c" > "$T/twin3.c"
+n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the boot comparison is not in the generated file"; bad=1; }
+$CC -std=c11 -Wall -Werror -Wno-unused-variable -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/dispatchtwin3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" $LDX
+cp "$T/dispatchtwin3" "$T/dispatchtest.real"; cp "$T/dispatchtest" "$T/dispatchtest.keep"
+rmm "$MARK"; cp "$T/dispatchtwin3" "$T/dispatchtest"
+MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-A run "$LOADER" cb1 kill; MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
+n=$((n+1)); grep -q '^DEVICE bridge native=0' "$out" || { echo "FAIL: twin: without the boot comparison a reboot should have marked"; sed 's/^/    /' "$out"; bad=1; }
+cp "$T/dispatchtest.keep" "$T/dispatchtest"; rmm "$MARK"
+MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-A run "$LOADER" cb1 kill; MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
+check "and the real one, with one strike, does not mark a reboot" "$out" '^DEVICE mali-metal native=1'
+rmm "$MARK"
 [ $bad -eq 0 ] || { echo "native-dispatch-test: FAILED"; exit 1; }
-echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal, a failed command buffer, a crash or a kill is marked, the next launch is metal2vulkan's"
+echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal or a failed command buffer is marked at once, three crashes or kills in a row in one boot are, a reboot never is; a marked process's next launch is metal2vulkan's"
