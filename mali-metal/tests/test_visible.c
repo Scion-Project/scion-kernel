@@ -9,6 +9,7 @@
  * emit_image_attribs and emit_image_bufs), with twins that break them. The switch off, everything refuses as before.
  * The fake GPU runs nothing: what the kernels write is the phone's test.
  */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,7 @@
 #include "lib/pan_props.h"
 #include "lib/pan_texture.h"
 #include "util/format/u_format.h"
+#include "compiler/nir/nir_builder.h"
 
 static struct {
    unsigned calls;
@@ -90,6 +92,9 @@ gallium_image(const struct mm_image *img, unsigned i, struct mali_attribute_pack
    }
 }
 
+/* the driver table's sRGB word (MM_KT_SRGB) of the last dispatch vf_dispatch_matches made */
+static uint32_t vf_srgb_word;
+
 /* One dispatch of `k` over an 8x8 grid in a pass of its own; true when the job's attribute records for image 0 are
  * Gallium's for `out`, word for word, and one empty record ends the buffers. */
 static bool
@@ -111,6 +116,16 @@ vf_dispatch_matches(struct mm_fake_gpu *f, struct mm_device *dev, const struct m
       struct mali_attribute_buffer_packed want_bufs[2], zero;
       memset(&zero, 0, sizeof(zero));
       gallium_image(out, 0, &want_attr, want_bufs);
+      vf_srgb_word = ~0u;
+      const struct mali_uniform_buffer_packed *ubos =
+         draw.uniform_buffers ? vf_cpu(f, draw.uniform_buffers, (d->kernel->table_ubo + 1) * pan_size(UNIFORM_BUFFER))
+                              : NULL;
+      if (ubos) {
+         pan_unpack(&ubos[d->kernel->table_ubo], UNIFORM_BUFFER, u);
+         const uint32_t *t = vf_cpu(f, u.pointer, MM_KT_BYTES);
+         if (t)
+            vf_srgb_word = t[MM_KT_SRGB / 4];
+      }
       ok = draw.attributes && draw.attribute_buffers && attr && bufs && !memcmp(attr, &want_attr, sizeof(want_attr)) &&
            !memcmp(bufs, want_bufs, sizeof(want_bufs)) && !memcmp(&bufs[2], &zero, sizeof(zero));
       if (ok && decode) {
@@ -134,6 +149,82 @@ vf_dispatch_matches(struct mm_fake_gpu *f, struct mm_device *dev, const struct m
    }
    mm_pass_destroy(pass);
    return ok;
+}
+
+/* The kernel's side of an sRGB written texture: a write of linear 0.5 in a texture whose bit is set in the table's sRGB
+ * word stores Metal's encoding of it (0.7353569, Mesa's curve), alpha kept; a texture whose bit is clear stores 0.5. The
+ * table's word stands in as a constant and NIR folds the shader to what it stores. */
+static bool
+srgb_store(unsigned texture, uint32_t mask, float out[4])
+{
+   static const nir_shader_compiler_options opts = {0};
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &opts, "srgb");
+   nir_def *v = nir_imm_vec4(&b, 0.5f, 0.5f, 0.5f, 0.5f);
+   nir_image_store(&b, nir_imm_int(&b, texture), nir_imm_ivec4(&b, 1, 2, 0, 0), nir_imm_int(&b, 0), v, nir_imm_int(&b, 0),
+                   .image_dim = GLSL_SAMPLER_DIM_2D, .src_type = nir_type_float32);
+   nir_def *ld = nir_image_load(&b, 4, 32, nir_imm_int(&b, texture), nir_imm_ivec4(&b, 1, 2, 0, 0), nir_imm_int(&b, 0),
+                                nir_imm_int(&b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .dest_type = nir_type_float32);
+   nir_store_global(&b, ld, nir_imm_int64(&b, 0x1000), .align_mul = 16);
+   nir_shader *nir = b.shader;
+   bool ok = mm_lower_srgb_images(nir, 3);
+   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
+   unsigned table_loads = 0;
+   nir_foreach_block(block, impl) {
+      nir_foreach_instr_safe(instr, block) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+         if (intr->intrinsic == nir_intrinsic_load_ubo && nir_src_as_uint(intr->src[0]) == 3 &&
+             nir_src_as_uint(intr->src[1]) == MM_KT_SRGB) {
+            b.cursor = nir_before_instr(instr);
+            nir_def_replace(&intr->def, nir_imm_int(&b, (int)mask));
+            table_loads++;
+         }
+      }
+   }
+   bool progress;
+   do {
+      progress = false;
+      NIR_PASS(progress, nir, nir_opt_constant_folding);
+      NIR_PASS(progress, nir, nir_opt_algebraic);
+      NIR_PASS(progress, nir, nir_opt_dce);
+   } while (progress);
+   ok = ok && table_loads == 2;
+   bool stored = false, load_kept = false;
+   nir_foreach_block(block, impl) {
+      nir_foreach_instr(instr, block) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+         if (intr->intrinsic == nir_intrinsic_image_store && nir_src_is_const(intr->src[3])) {
+            for (unsigned c = 0; c < 4; c++)
+               out[c] = nir_src_comp_as_float(intr->src[3], c);
+            stored = true;
+         }
+         /* the load: what the kernel reads goes through the decode when the bit is set, as it is */
+         if (intr->intrinsic == nir_intrinsic_store_global)
+            load_kept = (nir_def_instr(intr->src[0].ssa)->type == nir_instr_type_intrinsic) == !((mask >> texture) & 1);
+      }
+   }
+   ralloc_free(nir);
+   return ok && stored && load_kept;
+}
+
+static void
+test_srgb_lowering(void)
+{
+   float v[4] = {0};
+   CHECK(srgb_store(0, 0x1, v) && fabsf(v[0] - 0.7353569f) < 1e-4f && fabsf(v[2] - 0.7353569f) < 1e-4f &&
+            v[3] == 0.5f,
+         "a write of 0.5 to an sRGB texture (bit 0 set) stores its encoding, alpha kept: %f %f %f %f", v[0], v[1], v[2],
+         v[3]);
+   CHECK(srgb_store(0, 0x2, v) && v[0] == 0.5f && v[3] == 0.5f,
+         "a write to texture 0, only texture 1's bit set: stored as given (%f)", v[0]);
+   CHECK(srgb_store(2, 0x4, v) && fabsf(v[1] - 0.7353569f) < 1e-4f, "texture 2, its bit set: encoded (%f)", v[1]);
+   mm_srgb_mutation = 1;
+   CHECK(!srgb_store(0, 0x1, v) || fabsf(v[0] - 0.7353569f) >= 1e-4f,
+         "twin: a lowering that tests another texture's bit stores 0.5 unencoded, and is detected (%f)", v[0]);
+   mm_srgb_mutation = 0;
 }
 
 static void
@@ -189,10 +280,11 @@ test_visible_driver(void)
    struct mm_image *in = mm_image_new(dev, 70, 8, 8, mem.gpu + 4096, 32);
    struct mm_image *outf = mm_image_new(dev, 115 /* RGBA16Float */, 16, 4, mem.gpu + 8192, 128);
    struct mm_image *srgb = mm_image_new(dev, 71 /* RGBA8Unorm_sRGB */, 8, 8, mem.gpu + 16384, 32);
+   struct mm_image *srgb_twin = mm_image_new(dev, 70, 8, 8, mem.gpu + 16384, 32);
    struct mm_image *ml = mm_image_new(dev, 70, 8, 8, 0, 0);
    struct mm_sampler *smp = mm_sampler_new(dev, 1, 1, 0, 0);
-   CHECK(out && in && outf && srgb && ml && smp, "images and a sampler: %s", mm_last_error());
-   if (!out || !in || !outf || !srgb || !ml || !smp)
+   CHECK(out && in && outf && srgb && srgb_twin && ml && smp, "images and a sampler: %s", mm_last_error());
+   if (!out || !in || !outf || !srgb || !srgb_twin || !ml || !smp)
       goto images;
 
    struct mm_dispatch d = {.kernel = k, .groups = {2, 2, 1}, .group_size = {4, 4, 1}, .written = 0x3};
@@ -225,10 +317,19 @@ test_visible_driver(void)
    bad.textures[0] = ml;
    CHECK(!mm_pass_dispatch(pass, &bad) && strstr(mm_last_error(), "memoryless"),
          "a memoryless texture is not written: %s", mm_last_error());
-   bad = d;
-   bad.textures[0] = srgb;
-   CHECK(!mm_pass_dispatch(pass, &bad) && strstr(mm_last_error(), "linear colour format"),
-         "an sRGB texture is not written (no encoding in the attribute unit): %s", mm_last_error());
+   /* an sRGB texture (N7a's AegirPoster: RGBA8Unorm_sRGB): bound as its linear twin, its bit in the table's sRGB word,
+    * the kernel converting by it (test_srgb_lowering) */
+   CHECK(vf_dispatch_matches(f, dev, &d, out, false) && vf_srgb_word == 0,
+         "a linear texture: no bit in the table's sRGB word (0x%x)", vf_srgb_word);
+   struct mm_dispatch ds = d;
+   ds.textures[0] = srgb;
+   CHECK(vf_dispatch_matches(f, dev, &ds, srgb_twin, true) && vf_srgb_word == 0x1,
+         "an sRGB texture written: Gallium's records for an RGBA8Unorm image of its memory, bit 0 of the table's sRGB "
+         "word (0x%x): %s", vf_srgb_word, mm_last_error());
+   mm_image_mutation = 3;
+   CHECK(!mm_pass_dispatch(pass, &ds) && strstr(mm_last_error(), "linear colour format"),
+         "twin: without the linear twin an sRGB texture is refused, as before 14 December: %s", mm_last_error());
+   mm_image_mutation = 0;
    /* the switch turned off under a kernel that was made with it on: the dispatch refuses, and so does a second
     * compile of the same function (what a disk cache would hand back) */
    vf_switch(false);
@@ -246,6 +347,7 @@ images:
    mm_image_destroy(in);
    mm_image_destroy(outf);
    mm_image_destroy(srgb);
+   mm_image_destroy(srgb_twin);
    mm_image_destroy(ml);
    g->ops->bo_free(g->impl, &mem);
    g->ops->bo_free(g->impl, &cbuf);
@@ -517,6 +619,7 @@ mm_test_visible(void)
    if (was)
       snprintf(keep, sizeof(keep), "%s", was);
    test_visible_driver();
+   test_srgb_lowering();
    test_visible_sizes();
    test_visible_abi();
    test_visible_linked();

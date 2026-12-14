@@ -29,6 +29,7 @@
 #include "mm_private.h"
 
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_format_convert.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_shader.h"
 #include "nir_air.h"
@@ -1127,6 +1128,55 @@ lower_tex_query(nir_builder *b, nir_instr *instr, void *data)
    return true;
 }
 
+/* sRGB textures a kernel writes (N7a, 13 December: AegirPoster's kernel writes an RGBA8Unorm_sRGB texture, which the
+ * dispatch refused). Metal encodes a write to an sRGB texture and decodes a read. A written texture is a v6 attribute
+ * image, converted by the attribute's format; neither Gallium's panfrost nor PanVK offers an sRGB storage image (Vulkan
+ * has none), so no driver tells what v6 does with the format's sRGB bit in a store. The encoder binds the texture as its
+ * linear twin (RGBA8Unorm for RGBA8Unorm_sRGB) and sets its bit in the table's word MM_KT_SRGB; the kernel converts
+ * by that bit, with Mesa's curves (nir_format_linear_to_srgb, nir_format_srgb_to_linear), as Metal does. The bit is
+ * read at run time, so one binary serves a texture of either kind. */
+unsigned mm_srgb_mutation; /* tests: 1 tests the next texture's bit (a broken lowering) */
+
+static bool
+lower_srgb_image(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   const int table = *(const int *)data;
+   const bool store = intr->intrinsic == nir_intrinsic_image_store;
+   if ((!store && intr->intrinsic != nir_intrinsic_image_load) || !nir_src_is_const(intr->src[0]) ||
+       nir_src_as_uint(intr->src[0]) >= MM_MAX_TEXTURES)
+      return false;
+   const nir_alu_type t = store ? nir_intrinsic_src_type(intr) : nir_intrinsic_dest_type(intr);
+   nir_def *v = store ? intr->src[3].ssa : &intr->def;
+   if (nir_alu_type_get_base_type(t) != nir_type_float || v->num_components < 3)
+      return false;
+   const unsigned bit = (unsigned)nir_src_as_uint(intr->src[0]) + (mm_srgb_mutation == 1);
+   b->cursor = store ? nir_before_instr(&intr->instr) : nir_after_instr(&intr->instr);
+   nir_def *mask = nir_load_ubo(b, 1, 32, nir_imm_int(b, table), nir_imm_int(b, MM_KT_SRGB), .align_mul = 16,
+                                .align_offset = 0, .range_base = 0, .range = MM_KT_BYTES);
+   nir_def *on = nir_i2b(b, nir_iand_imm(b, mask, 1u << bit));
+   nir_def *v32 = nir_f2f32(b, v);
+   nir_def *rgb = nir_trim_vector(b, v32, 3);
+   rgb = store ? nir_format_linear_to_srgb(b, rgb) : nir_format_srgb_to_linear(b, rgb);
+   nir_def *c[NIR_MAX_VEC_COMPONENTS];
+   for (unsigned i = 0; i < v->num_components; i++)
+      c[i] = i < 3 ? nir_channel(b, rgb, i) : nir_channel(b, v32, i);
+   nir_def *conv = nir_f2fN(b, nir_vec(b, c, v->num_components), v->bit_size);
+   nir_def *res = nir_bcsel(b, on, conv, v);
+   if (store)
+      nir_src_rewrite(&intr->src[3], res);
+   else
+      nir_def_rewrite_uses_after(&intr->def, res);
+   return true;
+}
+
+bool
+mm_lower_srgb_images(nir_shader *nir, int table)
+{
+   bool progress = false;
+   NIR_PASS(progress, nir, nir_shader_intrinsics_pass, lower_srgb_image, nir_metadata_control_flow, &table);
+   return progress;
+}
+
 /* Runs the lowering above with `*table` the driver table's uniform buffer, or, when there is none yet (-1), the next
  * one past the shader's; false and the reason in mm_set_error when a query cannot be lowered. */
 static bool
@@ -1582,6 +1632,8 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       uint32_t tex_sizes = 0;
       if (!mm_lower_tex_queries(nir, fn->entry, &kl.table, &tex_sizes))
          goto fail_ctx;
+      if (nir->info.num_images)
+         mm_lower_srgb_images(nir, kl.table);
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
