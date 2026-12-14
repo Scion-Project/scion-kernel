@@ -666,15 +666,18 @@ environment (`mtl2-env`; the driver logs `mali-metal: switch: MM_VISIBLE=1: ...`
 The attribute image is Gallium panfrost's (`pan_cmdstream.c`, `emit_image_attribs`/`emit_image_bufs`): attribute n is
 Metal texture n; buffer record 2n is the level's memory (3D_LINEAR, the texel size as stride), record 2n+1 its
 continuation (width, height, row stride); one empty record ends the table; the job's DRAW names both tables. Limits,
-each a refusal or a failure by name: a 2D texture of one sample, one level view, a linear colour format with identity
-swizzle (no sRGB: the attribute unit does not encode), memory of its own (not memoryless), bound by the encoder (the
-null image is never written). Stores and loads only; other image operations refuse. Off, a kernel with a write refuses
+each a refusal or a failure by name: a 2D texture of one sample, one level view, a colour format with identity
+swizzle, memory of its own (not memoryless), bound by the encoder (the null image is never written). An sRGB texture
+(N7a, 13 December: AegirPoster's kernel writes an RGBA8Unorm_sRGB one) is bound as its linear twin with its bit set in
+the driver table's word `MM_KT_SRGB`, and the kernel encodes what it writes and decodes what it reads by that bit, with
+Mesa's curves (`mm_lower_srgb_images`): no driver offers an sRGB storage image (Vulkan has none), so what v6 does with
+the format's sRGB bit in a store is not relied on. Stores and loads only; other image operations refuse. Off, a kernel with a write refuses
 as before, also when its binary is in the shader cache from a run with the switch on.
 
 Not covered: `air.visible_function_table` arguments (Core Image's own `ci_ubershader` path, which needs its
 dynamic-library metallibs anyway), linked functions, SIMD-group kernels (one statistics kernel), render-stage images.
 
-Host tests: `tests/test_visible.c` (the records word for word with Gallium's, twins `mm_image_mutation` 1 and 2,
+Host tests: `tests/test_visible.c` (the records word for word with Gallium's, twins `mm_image_mutation` 1, 2 and 3 (an sRGB texture without its linear twin), the sRGB lowering folded to what it stores with twin `mm_srgb_mutation`,
 refusals off and on, the ABI path through pandecode) on hand-written fixtures `shaders/mm_stitch_cs.ll` and
 `shaders/mm_visible_fn.ll`. The phone test is the Core Image probe (notes/scion/mali-visible-1213.md): the probe's
 process in `mtl2-native`, `MM_VISIBLE=1` and `SWEET_MTL2_KERNEL_LIBS=<process>` in `mtl2-env`; pass = `kernelsWithString`

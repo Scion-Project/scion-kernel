@@ -4161,7 +4161,11 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
                          img ? "is memoryless" : "the dispatch does not bind");
             return false;
          }
-         const enum pipe_format format = img->view.format;
+         /* an sRGB texture: its linear twin, the kernel converting by the table's bit (mm_lower_srgb_images) */
+         const bool srgb = util_format_is_srgb(img->view.format) && mm_image_mutation != 3;
+         const enum pipe_format format = srgb ? util_format_linear(img->view.format) : img->view.format;
+         if (srgb)
+            tw[MM_KT_SRGB / 4] |= BITFIELD_BIT(i);
          const unsigned level = img->view.first_level;
          const struct pan_image_slice_layout *slice = &img->plane.layout.slices[level];
          const unsigned hw = GENX(pan_format_from_pipe_format)(format)->hw;

@@ -298,7 +298,10 @@ struct mm_pass {
  * descriptor's fields, and Gallium's v6 PAN_SYSVAL_TEXTURE_SIZE): the bound texture's width, height, depth or layer
  * count, and level count (mm_texture_size_entry) */
 #define MM_KT_TEXTURES (MM_KT_BUFFERS + 16 * MM_MAX_BUFFERS)
-#define MM_KT_BYTES (MM_KT_TEXTURES + 16 * MM_MAX_TEXTURES)
+/* then a word: bit n, texture n is an sRGB texture a kernel writes or reads as an attribute image, bound as its linear
+ * twin; the kernel encodes what it writes to it and decodes what it reads (mm_lower_srgb_images) */
+#define MM_KT_SRGB (MM_KT_TEXTURES + 16 * MM_MAX_TEXTURES)
+#define MM_KT_BYTES (MM_KT_SRGB + 16)
 struct mm_kernel {
    struct mm_device *dev;
    struct mm_shader cs;
@@ -311,6 +314,11 @@ struct mm_kernel {
    uint32_t tg_arg_base;
 };
 bool mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, struct mm_kernel *out);
+/* src/air.c: a kernel's writes and reads of a texture n (a constant index) encoded to and decoded from sRGB when bit n
+ * of the driver table's word MM_KT_SRGB is set; TABLE the table's uniform buffer. True when it changed the shader. */
+struct nir_shader;
+bool mm_lower_srgb_images(struct nir_shader *nir, int table);
+extern unsigned mm_srgb_mutation;
 
 /* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
 bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
