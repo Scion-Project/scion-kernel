@@ -6210,11 +6210,24 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    for (unsigned i = 0; i < MM_MAX_COLORS; i++)
       any_color |= desc->colors[i].texture != NULL;
    const bool empty = !any_color && !has_zs;
-   if ((!desc->colors[0].texture && !(zs_on && has_zs) && !empty) || (has_zs && !zs_on) || desc->visibility ||
-       (desc->samples > 1 && !msaa_on) || desc->array_length > 1 || (empty && (!desc->width || !desc->height))) {
-      MMD_REFUSE("mali-metal: not supported: this render pass (M2: colour attachments 0..%u with 0 set, no "
-                 "depth/stencil, no visibility buffer, one sample, one layer; or no attachment at all, with "
-                 "renderTargetWidth/Height)", MM_MAX_COLORS - 1);
+   /* A visibility result buffer is taken: nothing is written to it while the mode is Disabled, and
+    * mmd_render_set_visibility_mode refuses Boolean and Counting by name (MapKit's SnapshotService binds one to every
+    * pass, N1-N7). The refusal says which part of the pass is not supported. */
+   const char *why = NULL;
+   if (has_zs && !zs_on)
+      why = "a depth/stencil attachment (MM_DEPTH=1 turns them on)";
+   else if (!desc->colors[0].texture && !has_zs && !empty)
+      why = "colour attachment 0 is not set, another is";
+   else if (desc->samples > 1 && !msaa_on)
+      why = "more than one sample a pixel (MM_MSAA=1 turns 4 on)";
+   else if (desc->array_length > 1)
+      why = "more than one layer (renderTargetArrayLength)";
+   else if (empty && (!desc->width || !desc->height))
+      why = "no attachment and no renderTargetWidth/Height";
+   if (why) {
+      MMD_REFUSE("mali-metal: not supported: this render pass: %s (M2: colour attachments 0..%u with 0 set, "
+                 "depth/stencil with MM_DEPTH, 4 samples with MM_MSAA, one layer; or no attachment at all, with "
+                 "renderTargetWidth/Height)", why, MM_MAX_COLORS - 1);
       return NULL;
    }
    /* The pass's samples a pixel: Metal's are its attachments' (2DMultisample textures, MM_MSAA), and
