@@ -88,18 +88,32 @@ def repository_link(hd, name):
     return "[`devices/%s/`](%sdevices/%s)" % (name, REPO.replace("/blob/", "/tree/"), name)
 
 
+def origin_text(origin):
+    """An `origin` line: authors | source repository@commit | licence (docs/porting/repositories.md)."""
+    parts = [p.strip() for p in origin.split("|")]
+    if len(parts) == 3:
+        return "%s, %s (%s)" % (parts[0], parts[1], parts[2])
+    return origin
+
+
 def device_page(hd, name, fields):
     out = [HEADER % "devices/%s/device.conf" % name, "# %s (`%s`)" % (hd.one(fields, "title"), name), ""]
     rows = [("Vendor", hd.one(fields, "vendor", "?")), ("SoC", "`%s`" % hd.one(fields, "soc", "?")),
             ("Configuration", "`make %s`" % hd.one(fields, "defconfig", "?")), ("Maintainer", hd.one(fields, "maintainer", "?")),
             ("Repository", repository_link(hd, name))]
+    for origin, _n in fields.get("origin", []):
+        rows.append(("Original port by", origin_text(origin)))
     if hd.one(fields, "firmware"):
         rows.append(("Firmware", "`devices/%s/%s` pulls it from your own phone" % (name, hd.one(fields, "firmware"))))
     out += ["| | |", "|---|---|"] + ["| %s | %s |" % r for r in rows] + ["", "## What works", "", "| Part | State | |", "|---|---|---|"]
     for area, state, note in hd.statuses(fields):
         out.append("| %s | %s | %s |" % (area, MARK[state], note.replace("|", "\\|")))
-    out += ["", "The state is what has been seen on this device, written down in `devices/%s/device.conf`; "
-            "a part the table does not name has not been looked at." % name, ""]
+    if fields.get("origin"):
+        out += ["", "The state is what the original port reported seeing on this device, written down in `devices/%s/device.conf`; "
+                "Scion has not run this device yet. A part the table does not name has not been looked at." % name, ""]
+    else:
+        out += ["", "The state is what has been seen on this device, written down in `devices/%s/device.conf`; "
+                "a part the table does not name has not been looked at." % name, ""]
     return "\n".join(out)
 
 
@@ -116,7 +130,18 @@ def devices_page(hd):
         states = {a: s for a, s, _n in hd.statuses(fields)}
         out.append("| [%s](%s.md) | `%s` | %s |" % (hd.one(fields, "title"), name, hd.one(fields, "soc", "?"),
                                                    " | ".join(short.get(states.get(a), "") for a in areas)))
-    out += ["", "An empty cell is a part nobody has looked at on that device yet.", "", "## SoC families", "", "| SoC | What | |", "|---|---|---|"]
+    out += ["", "An empty cell is a part nobody has looked at on that device yet."]
+    ported = [(n, f) for n, f in devices if f.get("origin")]
+    if ported:
+        out += ["", "## Ports from other projects", "",
+                "Devices whose port began in another project and was brought into Scion with its authors' names on their commits "
+                "(NOTICE). Their porters are named as the original port, not as maintainers; the maintainer is Scion unless they "
+                "agree otherwise. Their states are what the original port reported: Scion has not run them yet.", "",
+                "| Device | Codename | SoC | Original port by | Maintainer |", "|---|---|---|---|---|"]
+        for name, fields in ported:
+            out.append("| [%s](%s.md) | `%s` | `%s` | %s | %s |" % (hd.one(fields, "title"), name, name, hd.one(fields, "soc", "?"),
+                       "; ".join(origin_text(o) for o, _n in fields["origin"]), hd.one(fields, "maintainer", "?")))
+    out += ["", "## SoC families", "", "| SoC | What | |", "|---|---|---|"]
     for name, fields in socs:
         carried = [d for k, d in hd.present() if k == "device" and os.path.isdir(os.path.join(ROOT, "devices", d, "soc"))
                    and hd.config_tool().soc_name(os.path.join(ROOT, "devices", d, "soc")) == name]

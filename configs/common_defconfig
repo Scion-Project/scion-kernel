@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1036 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1044 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (62)
+# Drivers built in (70)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -207,6 +207,30 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 
 # the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh, is linked ... [hakios.brcmfmac.c; requires CONFIG_HAKIOS_EXYNOS_PCIE]
 CONFIG_HAKIOS_BRCMFMAC=y
+
+# the Pixel 7a's AoC (audio, sensors): started cold through the GSA's mailbox (gsa-ns 0x17c90000: load, cmd 90) and ... [hakios.lynx_aoc.c; requires CONFIG_HAKIOS_GUARD]
+# CONFIG_HAKIOS_LYNX_AOC is not set
+
+# the Pixel 7a's speaker amplifiers: two CS35L41s on PERIC0 USI7 SPI (spi@10960000), the left on the controller's own ... [hakios.lynx_amp.c]
+# CONFIG_HAKIOS_LYNX_AMP is not set
+
+# the Pixel 7a Bluetooth: WCN6740 on the APM USI1 UART, started by lynxld (lynx_bt=1): the transport of whole H4 ... [hakios.lynx_bt.c]
+# CONFIG_HAKIOS_LYNX_BT is not set
+
+# gs201's Mali-G710 woken step by step (mali=N): its identity, a reset, the L2's power, the CSF firmware ... [hakios.lynx_mali.c, hakios.lynx_gpu.cpp]
+# CONFIG_HAKIOS_AKITA_MALI is not set
+
+# the Pixel 7a touch screen: Goodix GT9895 on PERIC1 USI0 SPI, powered and set up by lynxld (lynx_touch=1) [hakios.lynx_touch.c]
+# CONFIG_HAKIOS_LYNX_TOUCH is not set
+
+# the Pixel 7a battery: MAX77759 fuel gauge and charger read on the pads of the PERIC1 USI13 bus (lynx_battery=1) [hakios.lynx_battery.c]
+# CONFIG_HAKIOS_LYNX_BATTERY is not set
+
+# a client of Trusty, the Pixel 7a's secure-world OS (SMC calls, FF-A shared memory, Trusty IPC): the GSA's AoC ... [hakios.lynx_trusty.c]
+# CONFIG_HAKIOS_LYNX_TRUSTY is not set
+
+# the Pixel 7a Wi-Fi: the WCN6740 on PCIe RC channel 1 (pcie@14520000), brought up step by step (wifi=N: 1 ... [hakios.lynx_wifi.c]
+# CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
 # CPU, memory and boot (143)
