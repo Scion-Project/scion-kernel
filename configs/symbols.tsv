@@ -200,6 +200,7 @@ CAM_SHUTTER	arg	cam_shutter	Cameras	k	hakios.camera.c
 CAM_STILL10	arg	cam_still10	User space	u	camera_refuse.c	
 CAM_SWITCH	arg	cam_switch	Cameras	k	hakios.exynos_camera.c	with 7: both cameras in one run, one streaming at a time, switched by the reader's SENSOR command
 CAM_TRACE	arg	cam_trace	User space	u	camera_trace.c	
+CAM_UPSTREAM	arg	cam_upstream	User space	u	camera_device.c	
 CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c	
 CAMTL	arg	camtl	User space	u	hakios_metal_shown.c,inject.c	
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	

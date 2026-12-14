@@ -247,6 +247,21 @@ struct air_ctx {
       unsigned bit_size;
    } *global_plan;
 
+   /* The modules of the linked functions (air_to_nir_options.linked_functions) that a call has reached, read once
+    * each: a second call of one meets the same air_function, so translate_callee's cache applies. */
+   struct air_linked_module {
+      const char *name;
+      struct air_module *m;
+      const struct air_function *f;
+      struct air_global_plan *plan;
+   } *linked;
+   unsigned num_linked;
+   /* A call of a visible function the pipeline did not link (RenderBox's custom_blend.MTL_VISIBLE_FN_REF with
+    * has_custom_blend false): a debug_break marks it, and it is refused only if a marker is still there once the
+    * function constants have folded the branches (Metal links what is left after specialisation). */
+   const char *unlinked_name;
+   unsigned unlinked_base, unlinked_num;
+
    /* The translation-time slots: locals and read-only globals that hold a
     * POINTER. Grown as allocas are met; the read-only globals reserve theirs
     * in plan_globals, before any body is translated, and materialise_globals
@@ -282,6 +297,7 @@ struct air_ctx {
       unsigned location;      /* gl_varying_slot or gl_frag_result */
       unsigned index;         /* dual-source index */
       nir_variable *var;
+      bool absent;            /* under a function constant that does not hold: nothing is stored */
    } *outputs;
 
    unsigned scratch_size;
@@ -334,6 +350,8 @@ int air_null_texture_slot(struct air_ctx *c);
 nir_def *air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type,
                       unsigned align);
 bool air_store_ptr(struct air_ctx *c, struct air_ptr ptr, nir_def *value, unsigned align);
+bool air_store_through(struct air_ctx *c, const struct air_value *ptr_op, nir_def *value,
+                       const struct air_type *stype);
 struct air_ptr air_ptr_add(struct air_ctx *c, struct air_ptr ptr, nir_def *bytes);
 
 /* air_fc.c: function constant resolution, lookup, and folding */

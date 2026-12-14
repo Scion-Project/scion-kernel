@@ -2060,6 +2060,10 @@ pub struct NmbPassAttachment {
     pub load: u64,
     pub store: u64,
     pub clear: [f64; 4],
+    // resolveTexture / resolveLevel / resolveSlice (the header's layout; this bridge does not read them)
+    pub resolve_texture: *mut NmbTexture,
+    pub resolve_level: u64,
+    pub resolve_slice: u64,
 }
 
 #[repr(C)]
