@@ -64,5 +64,6 @@ void mm_test_cube(void); /* MTLTextureTypeCube: six faces as array layers, sampl
 void mm_test_array(void); /* MTLTextureType2DArray: layers of Mesa's image, a slice a pass target */
 void mm_test_d32s8(void); /* Depth32Float_Stencil8 as a Depth32Float and a Stencil8 image (called by mm_test_depth_abi) */
 void mm_test_depth_abi(void); /* the same through the mmd_ ABI (called by mm_test_depth, the switch on) */
+void mm_test_afbc(void);
 
 #endif
