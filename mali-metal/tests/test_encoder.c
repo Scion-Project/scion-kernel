@@ -1081,6 +1081,39 @@ out:
    fixture_finish(&x);
 }
 
+/* A varying under a function-constant predicate (QuartzCore's fixed_vert/fixed_frag pairs, N3 of 13 December:
+ * backboardd aborted on "fixed_frag_lph_cph reads texcoord0A_lin, which fixed_vert_lph_spc does not write"): a
+ * specialized function's interface is the one its values give, so with uv_on = 1 the vertex function writes uv and the
+ * pipeline links; with uv_on = 0 neither has it and it links too. */
+static void
+test_fc_varyings(void)
+{
+   struct fixture x;
+   if (!fixture_init(&x))
+      return;
+   struct mm_air_library *vl = mm_air_library_new(mm_fcvary_vs_bc, mm_fcvary_vs_bc_size, true);
+   struct mm_air_library *fl = mm_air_library_new(mm_fcvary_fs_bc, mm_fcvary_fs_bc_size, true);
+   CHECK(vl && fl, "AIR libraries: %s", mm_last_error());
+   for (unsigned on = 0; vl && fl && on < 2; on++) {
+      struct mm_function_constant fc = {.index = 0, .type = 53 /* MTLDataTypeBool */, .bytes = {(uint8_t)on}};
+      struct mm_air_function *vs = mm_air_function_specialize(vl, "mm_fcvary_vs", &fc, 1);
+      struct mm_air_function *fs = mm_air_function_specialize(fl, "mm_fcvary_fs", &fc, 1);
+      CHECK(vs && fs, "uv_on = %u specialized: %s", on, mm_last_error());
+      struct mm_pipeline_desc pdesc = {
+         .vs_air = vs, .fs_air = fs, .color_formats = {MM_FMT_BGRA8_UNORM},
+         .attribute_count = 2, .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16},
+      };
+      struct mm_pipeline *pipe = vs && fs ? mm_pipeline_new(x.dev, &pdesc) : NULL;
+      CHECK(pipe, "uv_on = %u: the pipeline links: %s", on, pipe ? "" : mm_last_error());
+      mm_pipeline_destroy(pipe);
+      mm_air_function_destroy(vs);
+      mm_air_function_destroy(fs);
+   }
+   mm_air_library_destroy(vl);
+   mm_air_library_destroy(fl);
+   fixture_finish(&x);
+}
+
 /* Load twins: the frame shader's DCD broken in the ways that would load the wrong thing or nothing. */
 static uint64_t
 preload_dcds(struct mm_fake_gpu *f, const struct mm_pass_stats *st)
@@ -1977,6 +2010,7 @@ mm_test_encoder(void)
    test_textured_draw();
    test_blended_draw();
    test_function_constants();
+   test_fc_varyings();
    test_load();
    test_mrt();
    test_levels();

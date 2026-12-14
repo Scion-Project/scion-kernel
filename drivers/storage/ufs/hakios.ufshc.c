@@ -324,7 +324,7 @@ struct ufshc_soc {
 	uint32_t carve_wc;                      /* carve_size: its first bytes are the list's and the descriptors', write-combined;
 	                                         * the slots' buffers after them cached (hc_carve_cached), or all of it write-combined with 0 */
 	bool cnr;                               /* has UTRLCNR below UFSHCI 3.0 (cleared per slot as 3.0's) */
-	bool read_only;                         /* no write of any kind, refused whatever a boot argument says */
+	bool read_only;                         /* default read-only; only validated filevol extents may bypass it */
 	uint32_t dma_bits;                      /* the controller's DMA address width where CAP's 64-bit bit does not say; 0: CAP's */
 	bool h8_exit;                           /* ufs_native_h8exit=1 may take the link out of Hibern8 before NOP OUT */
 	const char *(*look)(bool link);         /* own mode: the blocks beside the controller, read only; why not */
@@ -1788,7 +1788,8 @@ ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 {
 	int e;
 
-	if (hc_mode != HC_OWN || !hc_pol.window || lun != hc_pol.w_lun) {
+	if (hc_mode != HC_OWN || (hc_pol.window ? lun != hc_pol.w_lun :
+	    (!hc_pol.filevol_window || lun != hc_pol.filevol_lun))) {
 		return EROFS;
 	}
 	hc_dirty = true;
@@ -1920,15 +1921,17 @@ int
 ufshc_sync(void)
 {
 	static const uint8_t sync10[10] = { 0x35 };
+	uint8_t lun;
 	int e;
 
-	if (hc_mode != HC_OWN || !hc_pol.window) {
+	if (hc_mode != HC_OWN || (!hc_pol.window && !hc_pol.filevol_window)) {
 		return 0;
 	}
 	if (!hc_dirty) {
 		return 0;
 	}
-	e = hc_scsi0(hc_pol.w_lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false);
+	lun = hc_pol.window ? hc_pol.w_lun : hc_pol.filevol_lun;
+	e = hc_scsi0(lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false);
 	if (e == 0) {
 		hc_dirty = false;
 	}
@@ -2255,6 +2258,9 @@ ufshc_open_window(uint8_t lun, uint64_t first_lba, uint64_t blocks)
 	if (hc_mode != HC_OWN || !hc_usable) {
 		return ENXIO;
 	}
+	if (hc_pol.ro || hc_pol.force_ro) {
+		return EROFS;              /* only the validated filevol window may bypass a SoC read-only policy */
+	}
 	if (hc_pol.window) {
 		return EBUSY;
 	}
@@ -2355,7 +2361,51 @@ ufshc_force_ro(void)
 {
 	lck_mtx_lock(&hc_lock);
 	hc_pol.ro = true;
+	hc_pol.force_ro = true;
 	lck_mtx_unlock(&hc_lock);
+}
+
+/*
+ * Open the sole write exception to a read-only SoC policy. The caller must pass the
+ * already-validated physical extents of the userdata-backed system file; the pure UPIU
+ * whitelist checks every WRITE command against one whole range before it can reach a slot.
+ */
+int
+ufshc_open_filevol_window(uint8_t lun, const struct hc_write_range *ranges, uint32_t count)
+{
+	const struct ufshc_unit *u = ufshc_unit(lun);
+
+	if (hc_mode != HC_OWN || !hc_usable) {
+		return ENXIO;
+	}
+	if (hc_pol.force_ro || hc_pol.filevol_window || hc_pol.window) {
+		return EROFS;
+	}
+	if (u == NULL || u->block_size != BLOCK || u->boot_lun_id != 0 || u->write_protect != 0 || ranges == NULL ||
+	    count == 0 || count > 65536) {
+		return EINVAL;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		const struct hc_write_range *r = &ranges[i];
+		if (r->blocks == 0 || r->first >= u->blocks || r->blocks > u->blocks - r->first ||
+		    (i != 0 && ranges[i - 1].first + ranges[i - 1].blocks > r->first) ||
+		    hc_protected(&hc_pol, lun, r->first, r->blocks) != NULL) {
+			return EINVAL;
+		}
+	}
+	lck_mtx_lock(&hc_lock);
+	if (hc_pol.force_ro || hc_pol.filevol_window || hc_pol.window) {
+		lck_mtx_unlock(&hc_lock);
+		return EROFS;
+	}
+	hc_pol.filevol_lun = lun;
+	hc_pol.filevol_ranges = ranges;
+	hc_pol.filevol_range_count = count;
+	hc_pol.filevol_window = true;
+	lck_mtx_unlock(&hc_lock);
+	hc_say("ufs: own: filevol writes confined to %u userdata extents on LUN %u; all other writes remain refused\n",
+	    count, lun);
+	return 0;
 }
 
 /*
@@ -2483,6 +2533,11 @@ ufshc_report(const char *when)
 static void
 hc_boot_args(void)
 {
+	uint32_t ro = 0;
+	if (PE_parse_boot_argn("ufs_native_ro", &ro, sizeof(ro)) && ro != 0) {
+		hc_pol.ro = true;
+		hc_pol.force_ro = true;       /* explicit read-only cannot be bypassed by filevol */
+	}
 	PE_parse_boot_argn("ufs_native_buffer", &hc_slot_buffer, sizeof(hc_slot_buffer));
 	if (hc_slot_buffer < BLOCK || hc_slot_buffer > (4u << 20) || hc_slot_buffer % BLOCK) {
 		hc_slot_buffer = hc_soc->slot_buffer;
@@ -3139,7 +3194,7 @@ ufshc_own_probe(void)
 	char name[32] = "pci";
 
 	PE_parse_boot_argn("ufs_native", &mode, sizeof(mode));
-	/* ufs_native_soc=NAME: the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's, read only), lga-qemu */
+	/* ufs_native_soc=NAME: the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu */
 	(void)PE_parse_boot_arg_str("ufs_native_soc", name, sizeof(name));
 	return hc_own_probe(name, mode, 0);
 }
@@ -3638,13 +3693,13 @@ hc_own_give_back(void)
 	for (t = mach_absolute_time(); hc_read(UFSHC_UTRLDBR) != 0 && hc_us_since(t) < 1000000;) {
 		__builtin_arm_yield();
 	}
-	if (hc_dirty && hc_pol.window && hc_read(UFSHC_UTRLDBR) == 0 && !hc_dead) {
+	if (hc_dirty && (hc_pol.window || hc_pol.filevol_window) && hc_read(UFSHC_UTRLDBR) == 0 && !hc_dead) {
 		/* SYNCHRONIZE CACHE in slot 0, no locks (the other processors are stopped) */
 		static const uint8_t sync10[10] = { 0x35 };
 		struct hc_slot *s = &hc_slots[SLOT_CONTROL];
 		struct hc_cmd c;
 
-		hc_make_scsi(&c, hc_pol.w_lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);
+		hc_make_scsi(&c, hc_pol.window ? hc_pol.w_lun : hc_pol.filevol_lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);
 		if (hc_refusal(c.upiu, c.dw0, &hc_pol, false) == NULL) {
 			hc_put(s->ucd, c.upiu, sizeof(c.upiu));
 			s->utrd[0] = c.dw0;

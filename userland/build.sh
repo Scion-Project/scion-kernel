@@ -57,6 +57,10 @@
 #                                   a directory). This goes into the boot volume, which every recipe
 #                                   carries and which the flash recipe puts in RAM, so its size is paid
 #                                   for at every boot -- a few megabytes, not more
+#                      FILEVOL_EXTENTS=FILE
+#                                   a generated tools/filevol-extents.py manifest to include verbatim as
+#                                   /redwood/share/system-extents.json in the RAM APFS image (the kernel
+#                                   reads this from md1 before root mount; userdata stays unmounted)
 #                      WEBCLIPS=1   web apps on the home screen from the first boot (off by default): the clips of
 #                                   webclips/manifest.json -- Wikipedia, Mastodon, Element, OpenStreetMap ... -- as the
 #                                   directories Safari's "Add to Home Screen" makes, in mobile/Library/WebClips of
@@ -248,7 +252,9 @@ else
 	$CC -Ilibmini -c libmini/mini.c -o obj/mini.o
 	$CC -c libmini/start.S -o obj/start.o
 	for prog in init child stage0 var_store; do
-		$CC -Ilibmini $LD -o obj/$prog.new src/$prog.c obj/mini.o obj/start.o
+		sources="src/$prog.c"
+		if [ "$prog" = init ]; then sources="$sources src/filevol_test.c src/tree_test.c"; fi
+		$CC -Ilibmini $LD -o obj/$prog.new $sources obj/mini.o obj/start.o
 		# keep the old file (and its time stamp) when nothing changed: system.apfs depends on stage0
 		cmp -s obj/$prog.new obj/$prog && rm obj/$prog.new || mv obj/$prog.new obj/$prog
 	done
@@ -282,7 +288,7 @@ if [ -n "$ALONE" ]; then
 	cp obj/init root/sbin/launchd
 	ln -s / root/redwood
 	ln -s private/var/tmp root/tmp          # as iOS's own root has it (the system image's, otherwise)
-	mkdir -p root/flash                     # where init mounts the system image off the flash (system_apfs=)
+	mkdir -p root/flash root/dev root/private/var/tmp  # system image mount, devfs and /tmp before the RAM-backed /private/var is mounted
 fi
 # The data volume into the flash and back (src/var_store.c), and the job that saves it when a run
 # ends: the program and its job together, away from the Darwin job list below, which several working
@@ -1128,7 +1134,17 @@ done
 [ -d big ] && SYSTEM=1          # (the links point into it: it is made again with them)
 # the image: zlib where it saves room (a small file whole in its attribute, as Apple keeps them); fw/
 # as it is, which the kernel's drivers use where it lies in memory (drivers/storage/hakios.image.c)
-python3 ../tools/apfs/mkapfs.py -z --plain fw -o root.apfs redwood=root | tail -1
+if [ -n "$FILEVOL_EXTENTS" ]; then
+	[ -f "$FILEVOL_EXTENTS" ] || { echo "build.sh: FILEVOL_EXTENTS: $FILEVOL_EXTENTS is not a file" >&2; exit 1; }
+	mkdir -p root/share
+	cp "$FILEVOL_EXTENTS" root/share/system-extents.json
+	echo "build.sh: file-volume extent manifest embedded in root.apfs (md1:/redwood/share/system-extents.json)"
+fi
+APFS_ARGS=(-z --plain fw)
+# Keep the file-volume manifest as one exact 4 KiB data block. Its contents contain the
+# final image size and extent map, but changing those values must not change the image size.
+[ -z "$FILEVOL_EXTENTS" ] || APFS_ARGS+=(--plain share)
+python3 ../tools/apfs/mkapfs.py "${APFS_ARGS[@]}" -o root.apfs redwood=root | tail -1
 [ -z "$CHECK" ] || ../tools/apfs/check-image.sh root.apfs redwood=root
 
 # --- the RAM part of a boot off the flash: FLASHBOOT=1 -> flashboot.apfs --------------------------------

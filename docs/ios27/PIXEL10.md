@@ -104,8 +104,15 @@ it). One tree for both phones: FRANKEL is a machine configuration of the same la
 - The SWEET board's Redmi-specific early framebuffer (`0x9c000000`) is off for FRANKEL.
 - The 16.5 line's frame kicker (`hakios.lga_dpu.c`, `lga_kick=HZ lga_dpu=BASE`) is built for FRANKEL, unchanged, behind the same argument.
 
-Build (mini, as the S9's): the S9's `kbuild` with `MACHINE_CONFIG=FRANKEL`; `~/s9/agents/p10-ios27-port/kbuild.sh TAG FRANKEL`
-(`out/TAG/kernel`, `mach.development.frankel`). It links; about 20.9 MB.
+Build from this repository on macOS, with Xcode and the Kernel Debug Kit set as in [IOS27-TARGET.md](IOS27-TARGET.md):
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+export KDKROOT="$HOME/kdk/KDK_26.5_25F71.kdk"
+MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 JOBS=4 make kernel
+```
+
+This uses the shared `ios-27` profile but overrides its default `STARLTE` machine with `FRANKEL`; the output is `./hakios-kernel` (the underlying XNU output is `mach.development.frankel`). Do not change the profile's default machine: the same profile also builds the Galaxy S9. The original build-machine command was `~/s9/agents/p10-ios27-port/kbuild.sh TAG FRANKEL` and produced a roughly 20.9 MB kernel.
 
 **The S9 kernel is unaffected.** Every edit to a file the S9 compiles keeps its line count (conditions extended on their own line,
 new code in blocks the S9 does not compile, at the end of a file, or in new files), so no `__LINE__` moves. The S9 kernel was built from
