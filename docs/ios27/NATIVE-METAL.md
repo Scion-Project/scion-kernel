@@ -56,7 +56,7 @@ processes that may fall back to metal2vulkan. When that file exists, a process i
 device at all, never the bridge (`nmd_device_open` returns none and says `not listed in mtl2-bridge: no Metal device`),
 because metal2vulkan's PanVK device wires 57 MiB before its first texture and this driver's wires 16 MiB or, with the two
 heap switches the step puts in `mtl2-env` (`MM_LAZY_HEAP=1`, `MM_IDLE_HEAP=1`), nothing until the process draws. The
-step also puts the feature switches there (`MM_MSAA=1`, `MM_DEPTH=1`, `MM_VISIBLE=1`, `SWEET_MTL2_KERNEL_LIBS=*`, §9): a
+step also puts the feature switches there (`MM_MSAA=1`, `MM_DEPTH=1`, `MM_VISIBLE=1`, §9; `SWEET_MTL2_KERNEL_LIBS=*` is 80-metal-ca.sh's): a
 merged feature is on by default (14 December), so a pipeline that needs one is not refused for it. So a
 process that meets something this driver refuses keeps drawing natively for that launch (the refused call fails, as
 today), is marked, and has no device from its next launch until the marker is removed: the markers in
