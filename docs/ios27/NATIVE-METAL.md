@@ -55,7 +55,9 @@ it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backb
 processes that may fall back to metal2vulkan. When that file exists, a process it does not list has mali-metal or no Metal
 device at all, never the bridge (`nmd_device_open` returns none and says `not listed in mtl2-bridge: no Metal device`),
 because metal2vulkan's PanVK device wires 57 MiB before its first texture and this driver's wires 16 MiB or, with the two
-heap switches the step puts in `mtl2-env` (`MM_LAZY_HEAP=1`, `MM_IDLE_HEAP=1`), nothing until the process draws. So a
+heap switches the step puts in `mtl2-env` (`MM_LAZY_HEAP=1`, `MM_IDLE_HEAP=1`), nothing until the process draws. The
+step also puts the feature switches there (`MM_MSAA=1`, `MM_DEPTH=1`, `MM_VISIBLE=1`, §9; `SWEET_MTL2_KERNEL_LIBS=*` is 80-metal-ca.sh's): a
+merged feature is on by default (14 December), so a pipeline that needs one is not refused for it. So a
 process that meets something this driver refuses keeps drawing natively for that launch (the refused call fails, as
 today), is marked, and has no device from its next launch until the marker is removed: the markers in
 `mtl2-native-refused/` are then the list of what apps need that the driver lacks. Without the file nothing changes.
@@ -588,7 +590,7 @@ against the CPU's answer), then N4 (backboardd on the native back end, with the 
 Phone time starts at M1. M0 and M0.5 are desk-only, and M0.5 is the go/no-go gate: if QuartzCore's library does not compile through
 our front end onto Bifrost, M2's size grows by the front end work it names.
 
-### 9.1 Depth and stencil attachments (`MM_DEPTH=1`, off by default)
+### 9.1 Depth and stencil attachments (`MM_DEPTH=1`: off in the library, on in every root step 83 makes)
 
 Until this switch a pass with a depth or stencil attachment, a pipeline with a depth or stencil format and a depth or
 stencil texture were all refused. With `MM_DEPTH=1` in the process's environment (`mtl2-env`; the driver logs
@@ -623,7 +625,7 @@ loaded and a Greater / NotEqual draw; a depth-only `Depth16Unorm` pass with a bi
 opens its own device, draws nothing to the screen and makes no sound. Without the switch it must print `as it must be
 with the switch off` and exit 3.
 
-### 9.2 Four samples a pixel, resolved at the store (`MM_MSAA=1`, off by default; encoder half)
+### 9.2 Four samples a pixel, resolved at the store (`MM_MSAA=1`: off in the library, on in every root step 83 makes; encoder half)
 
 The encoder (`mm_pass_begin`, `mm_pipeline_new`) takes a pass and a pipeline of 4 samples with `MM_MSAA=1` (logged once:
 `mali-metal: switch: MM_MSAA=1: 4 samples a pixel, resolved at the store (MultisampleResolve)`). The shape is Metal's
@@ -647,7 +649,7 @@ call beside the ABI, then `MTLTextureType2DMultisample` textures and `rasterSamp
 phone test (`mmtest msaa`: a slanted edge, each pixel's coverage on the rotated grid against the CPU's). Until then
 the switch changes nothing a process can observe.
 
-### 9.3 Visible functions and kernels that write textures (`MM_VISIBLE=1`, off by default)
+### 9.3 Visible functions and kernels that write textures (`MM_VISIBLE=1`: off in the library, on in every root step 83 makes)
 
 What Core Image needs of a Metal driver (notes of 13 December; the frontend half is `KernelLibraries.h`,
 docs/ios27/CORE-IMAGE-METAL.md). Measured on a Mac with Core Image's own requests: a source library gives *visible*

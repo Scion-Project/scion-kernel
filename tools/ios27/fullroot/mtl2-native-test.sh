@@ -136,9 +136,12 @@ check "83 default: ON, every process gets a device, natively" 'listed mtl2-clien
 check "83 on: the bridge is every process's fallback" 'listed mtl2-bridge backboardd && listed mtl2-bridge MobileSafari && listed mtl2-bridge SpringBoard'
 check "83 on: the proof: backboardd 600 15, every other process 1 2" '[[ "$(cat "$L/mtl2-native-proven")" == "backboardd 600 15
 * 1 2" ]]'
-check "83 on: the two heap switches in mtl2-env, the other lines kept" '[[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
+check "83 on: the heap and feature switches in mtl2-env, the other lines kept" '[[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
 MM_LAZY_HEAP=1
-MM_IDLE_HEAP=1" ]]'
+MM_IDLE_HEAP=1
+MM_MSAA=1
+MM_DEPTH=1
+MM_VISIBLE=1" ]]'
 before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")
 METAL_EVERYWHERE=1 bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: idempotent" '[[ "$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")" == "$before" ]]'
@@ -163,6 +166,9 @@ check "83 twin: with the default off, the default run leaves backboardd alone" '
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
 sed 's/^ON=.*/ON=1/' "$E" > "$T/twin2.sh"; METAL_EVERYWHERE=0 bash "$T/twin2.sh" "$T/r" >/dev/null 2>&1
 check "83 twin: with the switch stuck on, =0 does change the lists" '! cmp -s "$E" "$T/twin2.sh" && [[ "$(cat "$L/mtl2-clients")" != backboardd ]]'
+root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
+sed 's/MM_IDLE_HEAP=1\\nMM_MSAA=1\\nMM_DEPTH=1\\nMM_VISIBLE=1\\n/MM_IDLE_HEAP=1\\n/' "$E" > "$T/twin5.sh"; bash "$T/twin5.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the feature switches a pipeline with MSAA, depth or a written texture would be refused" '! cmp -s "$E" "$T/twin5.sh" && ! grep -q "^MM_VISIBLE=1" "$L/mtl2-env" && grep -q "^MM_LAZY_HEAP=1" "$L/mtl2-env"'
 root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
 out=$(bash "$E" "$T/r" 2>&1)
 check "83 on without the native driver: nothing changed, said loudly" '[[ "$(cat "$L/mtl2-clients")" == backboardd && ! -e $L/mtl2-bridge && ! -e $L/mtl2-native ]] && echo "$out" | grep -q "NOTHING CHANGED"'

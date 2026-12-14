@@ -17,9 +17,14 @@
 #       one command buffer completed 2 s after its device opened, so closing it from the switcher (a kill) does not send
 #       its next launch to the bridge; a crash before that still does. 15 s was too long: Notes, Settings and PosterBoard
 #       opened and closed within it were marked "did not end cleanly" (phone 2, 13 Dec). backboardd keeps 600 and 15.
-#     - /private/var/local/mtl2-env: MM_LAZY_HEAP=1 and MM_IDLE_HEAP=1 (once each, other lines kept): a process that opens
-#       a device and never draws wires nothing, and one that is idle or in the background gives its 16 MiB tiler heap back.
-#       A driver from before those switches ignores the lines.
+#     - /private/var/local/mtl2-env (once each, other lines kept; a driver from before a switch ignores its line):
+#       MM_LAZY_HEAP=1 and MM_IDLE_HEAP=1: a process that opens a device and never draws wires nothing, and one that is idle
+#       or in the background gives its 16 MiB tiler heap back;
+#       MM_MSAA=1, MM_DEPTH=1 and MM_VISIBLE=1: multisampled targets, depth and stencil attachments (Depth32Float_Stencil8
+#       included), visible functions and kernels that write textures, all on mali-metal (14 Dec 2026, the owner's rule that
+#       merged features are on by default: without them the pipelines that ask for them are refused and those processes go
+#       to metal2vulkan; phone 2's combined images N6 to N8 ran with all three; SWEET_MTL2_KERNEL_LIBS, which MM_VISIBLE
+#       serves on mali-metal, is 80-metal-ca.sh's). A line set to 0 on the phone turns one off at the next device open.
 #   The memory budget is the kernel's: boot-args sbm_cap_mb= / sbm_client_cap_mb= (or sweetspeed&134217728: 35 % of memory
 #   for all clients, half of that for one). On a phone, edit the three files and respring; they are read at each device open.
 # Runs after 80 and 82 (they write the first two files "exactly" at every build; this rewrites them when it is on). Idempotent.
@@ -49,8 +54,8 @@ BR="${METAL_BRIDGE:-*}"; [[ -z ${METAL_BRIDGE_CLIENTS:-} ]] || BR="$BR $METAL_BR
 same "$BR" "$L/mtl2-bridge"
 touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* %s\n' "${METAL_PROVEN:-1 2}" >> "$L/mtl2-native-proven"
 touch "$L/mtl2-env"
-T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=' "$L/mtl2-env" > "$T" || true
-printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\n' >> "$T"
+T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=\|^MM_MSAA=\|^MM_DEPTH=\|^MM_VISIBLE=' "$L/mtl2-env" > "$T" || true
+printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\nMM_MSAA=1\nMM_DEPTH=1\nMM_VISIBLE=1\n' >> "$T"
 cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
 chown 0:0 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven" 2>/dev/null || true
 chmod 0644 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven"
