@@ -133,6 +133,16 @@ In the repository:
 - userland/src/HakiosMetalCA.m: begun from vcvkk's plug-in (github.com/vcvkk/darwin-redwood, branch hakios-workspace, at eb9fdf5),
   with this tree's changes. That origin's license is "to verify" (THIRD_PARTY_LICENSES.md).
 
+Ports of other projects, brought into devices/ with their authors' names on their commits (docs/devices/index.md, "Ports from
+other projects"; each device's device.conf has an `origin` line). None of them is built for the Galaxy S9: a device's drivers
+are `default n` and on only in that device's own configuration.
+
+- devices/lynx/: the Google Pixel 7a (lynx, Tensor G2) device repository of ArThirtyFour (github.com/ArThirtyFour/hakios-devices-lynx,
+  main at 40166a2, its six commits kept with their author). Its LICENSE, by directory: drivers/ and xnu/ under the Apple Public
+  Source License 2.0 (LICENSE.APSL), lynxld/acpm/ and lynxld/usb/ from PixOS (MIT, "Copyright (c) 2026 PixOS-Project
+  contributors", LICENSE.PixOS-MIT beside them), the rest MIT ("Copyright (c) 2026 ArThirtyFour", devices/lynx/LICENSE). Its
+  probes/gs201_cal.h and probes/pcieprobe.c are GPL-2.0-only by that LICENSE and are not here.
+
 Fetched at build time, never committed:
 
 - the Darwin userland 16.5 IPSW (Apple): the user space of the system image; the user gets it and
