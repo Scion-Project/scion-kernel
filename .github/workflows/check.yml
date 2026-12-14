@@ -246,6 +246,8 @@ jobs:
         run: sh tools/sweetfb-frameinfo-test.sh
       - name: The framebuffer's lock blank (hakios.sweetfb_lockblank.h) blacks the panel after a lock and lights it with iOS's next frame, never blacks a screen iOS draws, and four broken rules fail, over a model of iOS 27's locks and wakes (sanitizers)
         run: sh tools/sweetfb-lockblank-test.sh
+      - name: The S9 backlight's rules (hakios.sweetbl_policy.h) - CoreBrightness gets a full calibration and a rising nits table, iOS's display off is honoured after a Power press or once the display has been on 30 s but never for the boot's own off, system sleep stays disabled unless sweetsleep=1, and the service withdraws itself after two early backboardd deaths in a row; six broken rules fail (sanitizers)
+        run: sh tools/sweetbl-policy-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
         run: sh tools/sweetsurf-format-test.sh
       - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
