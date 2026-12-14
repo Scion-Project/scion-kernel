@@ -41,7 +41,7 @@ hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC0_PA + 0x0C0, 5, true);     /* gpg2-5 an
 | `hakios_exynos_gpio_function(bank, pin, function)` | the function |
 | `hakios_exynos_gpio_pull(bank, pin, pull)` | the pull |
 | `hakios_exynos_gpio_drive(bank, pin, width, strength)` | the drive strength, a field of 2 or 4 bits |
-| `hakios_exynos_gpio_field(bank, reg, mask, value)` | several pins' fields of one register |
+| `hakios_exynos_gpio_field(bank, reg, mask, value)` | several pins' fields of one register (also the bank's two power-down registers, `+0x10` and `+0x14`) |
 | `hakios_exynos_gpio_get(bank, pin)` | nothing: the level as DAT reads |
 
 - A bank is named by its **physical address**: the block's (`EXYNOS_GPIO_*_PA` of the SoC header) plus the bank's offset.
@@ -62,13 +62,26 @@ hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC0_PA + 0x0C0, 5, true);     /* gpg2-5 an
   One writer is stopped between its read and its write while another changes a different pin of the same register; both
   changes must survive. No clock is involved. Eight deliberately wrong rules must each fail; the first is the old private
   helper, word for word.
+- `tools/torch-watch-test.sh` (CI): the flashlight's second line of defence (the fork's `bsd/sys/hakios.torch_watch.h`).
+  Its driver reads the LED's pins back after every off-write, looks at them at every wake of its thread and never sleeps
+  longer than the torch's own limit, so a writer that does not take the lock cannot leave the LED lit past that limit.
+  Six deliberately wrong headers must each fail; the first is the driver as it was.
 - `tools/gpio-write-check.py` (CI): no source of `drivers/`, `socs/` or the fork writes a GPIO register directly. The
   writes there are now are counted in `tools/gpio-write-check.allow`; a count only goes down and no file is added.
 
 ## What is left
 
 `tools/gpio-write-check.allow` lists the files that still write directly. The nine helpers of B6 and the vibration motor's
-enable are being moved now. The rest set pins once while a driver starts (a bus's pins to their function, a pull, a codec's
-reset): `hakios.exynos_hsi2c.c`, `hakios.exynos_spi.c`, `hakios.exynos_abox.c`, `hakios.cs47l93.c`, `hakios.max77705.c` and
-the fork's `starlte_touch.c`. They can lose a change in the same way, far less often, and move when each driver is next
-touched and can be tried on a phone.
+enable have been moved (the eight drivers here on 12 December 2026; the fork's `starlte_torch.c` and `starlte_haptic.c`
+leave the list with the fork's pin). The rest set pins once while a driver starts (a bus's pins to their function, a
+pull, a codec's reset): `hakios.exynos_hsi2c.c`, `hakios.exynos_spi.c`, `hakios.exynos_abox.c`, `hakios.cs47l93.c`,
+`hakios.max77705.c` and the fork's `starlte_touch.c`. They can lose a change in the same way, far less often, and move
+when each driver is next touched and can be tried on a phone.
+
+Two things found on the way, not changed:
+
+- `hakios.exynos_iris.c` calls `+0x10` of a bank its drive strength (2 bits a pin). By the layout above that is the
+  power-down state register and the drive strength is `+0xC`. The driver's write is now a field write under the lock;
+  what it writes is as it was.
+- `hakios.exynos_camera_rear.c` and `hakios.exynos_iris.c` used to put a whole register back as they had found it some
+  time before. They now put back their own pin's field only.

@@ -299,6 +299,7 @@
 #include "hakios.s5k2l3_setfiles.h"
 #include "hakios.s5k3m3_setfiles.h"
 #include "hakios.dev_strict.h"
+#include "hakios.exynos_gpio.h"
 
 /* the S2MPB02's I2C controller is the flashlight's too (hakios.s2mpb02_torch.c): one transfer at a time */
 void hakios_s2mpb02_bus_lock(void);
@@ -725,22 +726,11 @@ ldo_off(uint32_t i)
 	}
 }
 
-/* a pin: an output (CON nibble 1) at the level given */
-static void
-pin_out(vm_offset_t bank, uint32_t number, bool high)
-{
-	uint32_t data = rd(bank, 4);
-
-	wr(bank, 4, high ? data | (1u << number) : data & ~(1u << number));
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (1u << (4 * number)));
-}
-
-static void
-pin_function(vm_offset_t bank, uint32_t number, uint32_t function)
-{
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (function << (4 * number)));
-}
-
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): the banks
+ * are shared with other drivers and have no set or clear register. The mappings (peric0, peric1, cmgp_gpio) are for
+ * reading the pins back only.
+ */
 static void
 clock_on(void)
 {
@@ -775,11 +765,11 @@ power_down(void)
 		tele_down();
 		return;
 	}
-	pin_out(peric1 + GPC1, MCLK_PIN, false);
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPC1, MCLK_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	spin_us(1000);
-	pin_function(peric1 + GPP5, 2, 0);
-	pin_function(peric1 + GPP5, 3, 0);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP5, 2, 0);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP5, 3, 0);
 	ldo_off(VDDAF);
 	ldo_off(VDDD);
 	ldo_off(VDDA);
@@ -1217,8 +1207,6 @@ static uint32_t rear_rev;               /* the sensor's revision, 0x0002 */
 static uint32_t rear_ispdiv;            /* the rear stream's CLKCMU_ISPPRE_BUS divider (0: 466 MHz) */
 static uint32_t rear_tp;                /* the sensor's test pattern instead of its picture (0: none) */
 
-static void pin_out(vm_offset_t bank, uint32_t number, bool high);
-static void pin_function(vm_offset_t bank, uint32_t number, uint32_t function);
 static bool sensor_put(uint16_t reg, uint16_t value, uint32_t bytes);
 static uint32_t sensor_get(uint16_t reg, uint8_t *buf, uint32_t len);
 static bool exposure_put(uint32_t lines, uint32_t again, uint32_t dgain);
@@ -1371,12 +1359,12 @@ rear_down(void)
 	rear_rail_off(RAIL_VDDD);
 	rear_rail_off(RAIL_VDDA295);
 	rear_rail_off(RAIL_VDDA215);
-	pin_out(peric1 + GPC1, REAR_MCLK_PIN, false);
-	pin_out(peric0 + GPG2, REAR_RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPC1, REAR_MCLK_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, REAR_RESET_PIN, false);
 	spin_us(10);
 	/* "off_i2c" (hsi2c0-bus-in): the two pins inputs, no pull */
-	wr(peric1 + GPC0, 0, rd(peric1 + GPC0, 0) & ~0xffu);
-	wr(peric1 + GPC0, 8, rd(peric1 + GPC0, 8) & ~0xffu);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 0, 0xffu, 0);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, 0xffu, 0);
 	ldo_off(OIS_2V8);
 	ldo_off(OIS_1V8);
 	rear_rail_off(RAIL_VDDD_RET);
@@ -1411,10 +1399,10 @@ rear_up(void)
 	rear_pins_look("as found");
 	if ((rd(cmgp_gpio, 0x000) & 0xf) != 2 || (rd(cmgp_gpio, 0x020) & 0xf) != 2) {
 		say("exynos_camera: rear: the S2MPB03's bus pins are not on I2C (function 2): set so, without pulls (hsi2c34-bus)\n");
-		wr(cmgp_gpio, 0x008, rd(cmgp_gpio, 0x008) & ~0xfu);
-		wr(cmgp_gpio, 0x028, rd(cmgp_gpio, 0x028) & ~0xfu);
-		wr(cmgp_gpio, 0x000, (rd(cmgp_gpio, 0x000) & ~0xfu) | 2u);
-		wr(cmgp_gpio, 0x020, (rd(cmgp_gpio, 0x020) & ~0xfu) | 2u);
+		(void)hakios_exynos_gpio_pull(CMGP_GPIO_PA, 0, 0);
+		(void)hakios_exynos_gpio_pull(CMGP_GPIO_PA + 0x020, 0, 0);
+		(void)hakios_exynos_gpio_function(CMGP_GPIO_PA, 0, 2);
+		(void)hakios_exynos_gpio_function(CMGP_GPIO_PA + 0x020, 0, 2);
 	}
 	hakios_hsi2c_power(&rear_pmic_bus);
 	hakios_hsi2c_reset(&rear_pmic_bus);
@@ -1442,7 +1430,7 @@ rear_up(void)
 	    "LDO14 %#x\n", id, rear_found[0], rear_found[1], rear_found[2], rear_found[3], rear_found[4], rear_found[5],
 	    found[VDDAF_COMMON]);
 	powered = true;
-	pin_out(peric0 + GPG2, REAR_RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, REAR_RESET_PIN, false);
 	for (uint32_t i = 0; i < NREAR_RAILS; i++) {
 		if (i == RAIL_VDDIO && !ldo_on(VDDAF_COMMON)) {
 			goto fail;
@@ -1463,12 +1451,12 @@ rear_up(void)
 	/* "on_i2c" (hsi2c0-bus): the bus's clocks, the pins to function 2, and their pull-ups (pud 3), which
 	 * hakios_hsi2c_power() would leave off */
 	hakios_hsi2c_power(&rear_bus);
-	wr(peric1 + GPC0, 8, (rd(peric1 + GPC0, 8) & ~0xffu) | 0x33u);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, 0xffu, 0x33u);
 	hakios_hsi2c_reset(&rear_bus);
 	clock0_on();
-	pin_function(peric1 + GPC1, REAR_MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPC1, REAR_MCLK_PIN, 2);
 	spin_us(1500);
-	pin_out(peric0 + GPG2, REAR_RESET_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, REAR_RESET_PIN, true);
 	delay_for_interval(10, NSEC_PER_MSEC);
 	rear_pins_look("powered");
 	error = sensor_get(0x0000, model, 2);
@@ -1623,16 +1611,16 @@ tele_pins_look(const char *when)
 static void
 tele_down(void)
 {
-	pin_out(peric0 + GPG2, TELE_RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TELE_RESET_PIN, false);
 	ldo_off(SUB_VDDAF);
 	spin_us(10);
 	/* "off_i2c" (hsi2c2-bus-in): the two pins inputs, no pull */
-	wr(peric1 + GPC0, 0, rd(peric1 + GPC0, 0) & ~GPC0_TELE_MASK);
-	wr(peric1 + GPC0, 8, rd(peric1 + GPC0, 8) & ~GPC0_TELE_MASK);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 0, GPC0_TELE_MASK, 0);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_TELE_MASK, 0);
 	ldo_off(SUB_VDDIO);
 	ldo_off(SUB_VDDA);
 	ldo_off(SUB_VDDD);
-	pin_out(peric1 + GPC1, REAR_MCLK_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPC1, REAR_MCLK_PIN, false);
 	buck2_off();
 	clock0_off();
 	powered = false;
@@ -1679,7 +1667,7 @@ tele_up(void)
 	    "LDO7 VDDIO %#x; the OIS is not powered (its bus is the wide camera's lens bus)\n", b2ctrl1_found, b2ctrl2_found,
 	    found[SUB_VDDA], found[SUB_VDDD], found[SUB_VDDAF], found[SUB_VDDIO]);
 	powered = true;
-	pin_out(peric0 + GPG2, TELE_RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TELE_RESET_PIN, false);
 	if (!buck2_on()) {
 		goto fail;
 	}
@@ -1694,14 +1682,14 @@ tele_up(void)
 	spin_us(100);
 	/* "on_i2c" (hsi2c2-bus): the bus's clocks, the pins to function 2, their pull-ups (pud 3); 10 us */
 	hakios_hsi2c_power(&tele_bus);
-	wr(peric1 + GPC0, 8, (rd(peric1 + GPC0, 8) & ~GPC0_TELE_MASK) | GPC0_TELE_PUD);
+	(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_TELE_MASK, GPC0_TELE_PUD);
 	hakios_hsi2c_reset(&tele_bus);
 	spin_us(10);
 	/* "pin" function 2: fimc_is_mclk0_fn, with CIS_CLK0 at 26 MHz behind it (the wide camera's MCLK too) */
 	clock0_on();
-	pin_function(peric1 + GPC1, REAR_MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPC1, REAR_MCLK_PIN, 2);
 	/* the reset high, 8 ms ("10ms delay is needed for I2C communication of the AK7371 actuator") */
-	pin_out(peric0 + GPG2, TELE_RESET_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TELE_RESET_PIN, true);
 	delay_for_interval(8, NSEC_PER_MSEC);
 	tele_pins_look("powered");
 	error = sensor_get(0x0000, model, 2);
@@ -1887,9 +1875,9 @@ af_up(void)
 	}
 	hakios_hsi2c_power(b);
 	if (i == REAR) {
-		wr(peric1 + GPC0, 8, (rd(peric1 + GPC0, 8) & ~GPC0_AF_MASK) | 0x3300u);  /* hsi2c1-bus: pud 3 */
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_AF_MASK, 0x3300u);  /* hsi2c1-bus: pud 3 */
 	} else if (i == TELE) {
-		wr(peric1 + GPC0, 8, (rd(peric1 + GPC0, 8) & ~GPC0_TELE_AF_MASK) | 0x33000000u);     /* hsi2c3-bus: pud 3 */
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_TELE_AF_MASK, 0x33000000u);     /* hsi2c3-bus: pud 3 */
 	}
 	hakios_hsi2c_reset(b);
 	error = hakios_hsi2c_read_reg(b, af_addr(), AK737X_MODE, &mode, 1);
@@ -1933,13 +1921,13 @@ af_down(void)
 	af_ok = false;
 	af_at = HAKIOS_CAMERA_NO_FOCUS;
 	if (cur == &paths[REAR]) {
-		wr(peric1 + GPC0, 0, rd(peric1 + GPC0, 0) & ~GPC0_AF_MASK);
-		wr(peric1 + GPC0, 8, rd(peric1 + GPC0, 8) & ~GPC0_AF_MASK);
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 0, GPC0_AF_MASK, 0);
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_AF_MASK, 0);
 	} else if (cur == &paths[TELE]) {
-		wr(peric1 + GPC0, 0, rd(peric1 + GPC0, 0) & ~GPC0_TELE_AF_MASK);     /* hsi2c3-bus-in */
-		wr(peric1 + GPC0, 8, rd(peric1 + GPC0, 8) & ~GPC0_TELE_AF_MASK);
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 0, GPC0_TELE_AF_MASK, 0);     /* hsi2c3-bus-in */
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPC0, 8, GPC0_TELE_AF_MASK, 0);
 	} else {
-		wr(peric1 + GPP5, 0, rd(peric1 + GPP5, 0) & ~GPP5_AF_MASK);
+		(void)hakios_exynos_gpio_field(GPIO_PERIC1_PA + GPP5, 0, GPP5_AF_MASK, 0);
 	}
 }
 
@@ -3364,7 +3352,7 @@ sensor_up(void)
 	say("exynos_camera: 2: the front camera's power-up (Android's order for star: BUCK2, VDDAF, VDDA, VDDIO, VDDD)\n");
 	powered = true;
 	clock_on();
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	if (!buck2_on()) {
 		power_down();
 		return false;
@@ -3378,8 +3366,8 @@ sensor_up(void)
 	hakios_hsi2c_power(&sensor_bus);        /* "on_i2c": the pins to function 3 (and the bus's clocks) */
 	hakios_hsi2c_reset(&sensor_bus);
 	spin_us(10);
-	pin_out(peric0 + GPG2, RESET_PIN, true);
-	pin_function(peric1 + GPC1, MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, true);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPC1, MCLK_PIN, 2);
 	delay_for_interval(9, NSEC_PER_MSEC);
 	look_pins("2");
 

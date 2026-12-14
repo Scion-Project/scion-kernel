@@ -295,6 +295,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_camera_switch.h"
+#include "hakios.exynos_gpio.h"
 
 /*
  * Two camera drivers share the configuration symbol EXYNOS_CAMERA and the kernel's three entry points: this one (with
@@ -784,22 +785,11 @@ rear_power_down(void)
 	powered = false;
 }
 
-/* a pin: an output (CON nibble 1) at the level given */
-static void
-pin_out(vm_offset_t bank, uint32_t number, bool high)
-{
-	uint32_t data = rd(bank, 4);
-
-	wr(bank, 4, high ? data | (1u << number) : data & ~(1u << number));
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (1u << (4 * number)));
-}
-
-static void
-pin_function(vm_offset_t bank, uint32_t number, uint32_t function)
-{
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (function << (4 * number)));
-}
-
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address): a bank has no set or clear
+ * register, the reset's (GPG2) is the torch's and Bluetooth's too, and a private read and write here could undo theirs.
+ * The mappings below (peric0, peric1) are for reading the pins back only.
+ */
 static void
 clock_on(void)
 {
@@ -833,11 +823,11 @@ power_down(void)
 	if (cam_af) {
 		hakios_ak737x_down();   /* the lens parked and its chip asleep while VDDAF is still there */
 	}
-	pin_out(peric1 + GPC1, MCLK_PIN, false);
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPC1, MCLK_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	spin_us(1000);
-	pin_function(peric1 + GPP5, 2, 0);
-	pin_function(peric1 + GPP5, 3, 0);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP5, 2, 0);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPP5, 3, 0);
 	ldo_off(VDDAF);
 	ldo_off(VDDD);
 	ldo_off(VDDA);
@@ -2615,7 +2605,7 @@ sensor_up(void)
 	say("exynos_camera: 2: the front camera's power-up (Android's order for star: BUCK2, VDDAF, VDDA, VDDIO, VDDD)\n");
 	powered = true;
 	clock_on();
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	if (!buck2_on()) {
 		power_down();
 		return false;
@@ -2629,8 +2619,8 @@ sensor_up(void)
 	hakios_hsi2c_power(&sensor_bus);        /* "on_i2c": the pins to function 3 (and the bus's clocks) */
 	hakios_hsi2c_reset(&sensor_bus);
 	spin_us(10);
-	pin_out(peric0 + GPG2, RESET_PIN, true);
-	pin_function(peric1 + GPC1, MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, RESET_PIN, true);
+	(void)hakios_exynos_gpio_function(GPIO_PERIC1_PA + GPC1, MCLK_PIN, 2);
 	delay_for_interval(9, NSEC_PER_MSEC);
 	look_pins("2");
 

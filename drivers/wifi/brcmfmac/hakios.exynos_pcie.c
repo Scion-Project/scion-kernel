@@ -71,6 +71,7 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.exynos_gpio.h"
 
 /* ---- where ---------------------------------------------------------------------------------------------------- */
 
@@ -221,13 +222,12 @@ pin_pud(vm_offset_t g, uint32_t bank, unsigned pin)
 	return (rd(g, bank + 8) >> (4 * pin)) & 0xf;
 }
 
-/* an output, driven: the level first, then the function, as gpio_direction_output() does */
-static void
-pin_out(vm_offset_t g, uint32_t bank, unsigned pin, unsigned level)
-{
-	set_bits(g, bank + 4, 1u << pin, (uint32_t)level << pin);
-	set_bits(g, bank, 0xfu << (4 * pin), 1u << (4 * pin));
-}
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): a bank has
+ * no set or clear register, and WLAN_REG_ON's (GPG0 of PERIC0) is the sensor hub's standby's and the iris camera's
+ * enable's too. hakios_exynos_gpio_out() sets the level first, then the function. The mappings (peric0, fsys1, alive)
+ * are for reading the pins.
+ */
 
 static void
 say_pins(const char *when)
@@ -440,7 +440,7 @@ phy_up(void)
 	wr(elbi, ELBI_SOFT_CORE_RESET, 0);
 	delay(20);
 	wr(elbi, ELBI_SOFT_CORE_RESET, 1);
-	pin_out(fsys1, BANK_GPF2, PIN_PERST, 1);
+	(void)hakios_exynos_gpio_out(GPIO_FSYS1_PA + BANK_GPF2, PIN_PERST, true);
 	delay_for_interval(20, NSEC_PER_MSEC);
 	set_bits(elbi, ELBI_APP_REQ_EXIT_L1_MODE, 0x11, 0x11);
 	wr(elbi, ELBI_LINKDOWN_RST_SEL, 1u << 1);       /* the link-down reset by hand */
@@ -509,7 +509,7 @@ train(void)
 		}
 		say("\n");
 	}
-	pin_out(fsys1, BANK_GPF2, PIN_PERST, 0);
+	(void)hakios_exynos_gpio_out(GPIO_FSYS1_PA + BANK_GPF2, PIN_PERST, false);
 	wr(elbi, ELBI_APP_LTSSM_ENABLE, 0);
 	return false;
 }
@@ -889,10 +889,10 @@ wifi_pcie_thread(void *arg, __unused wait_result_t wr_)
 
 	say("exynos_pcie: 2: PERST# low, CLKREQ# to the controller (function 2, pull-up), WLAN_REG_ON high, %u ms\n",
 	    WIFI_TURNON_MS);
-	pin_out(fsys1, BANK_GPF2, PIN_PERST, 0);
-	set_bits(fsys1, BANK_GPF2 + 8, 0xfu << (4 * PIN_CLKREQ), 0x3u << (4 * PIN_CLKREQ));
-	set_bits(fsys1, BANK_GPF2, 0xfu << (4 * PIN_CLKREQ), 0x2u << (4 * PIN_CLKREQ));
-	pin_out(peric0, BANK_GPG0, PIN_WLAN_EN, 1);
+	(void)hakios_exynos_gpio_out(GPIO_FSYS1_PA + BANK_GPF2, PIN_PERST, false);
+	(void)hakios_exynos_gpio_pull(GPIO_FSYS1_PA + BANK_GPF2, PIN_CLKREQ, 3);
+	(void)hakios_exynos_gpio_function(GPIO_FSYS1_PA + BANK_GPF2, PIN_CLKREQ, 2);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_WLAN_EN, true);
 	reg_on = true;
 	delay_for_interval(WIFI_TURNON_MS, NSEC_PER_MSEC);
 	say_pins("2");
@@ -946,11 +946,11 @@ wifi_pcie_thread(void *arg, __unused wait_result_t wr_)
 	goto out;
 off:
 	say("exynos_pcie: put back: PERST# low, the LTSSM off, WLAN_REG_ON low\n");
-	pin_out(fsys1, BANK_GPF2, PIN_PERST, 0);
+	(void)hakios_exynos_gpio_out(GPIO_FSYS1_PA + BANK_GPF2, PIN_PERST, false);
 	if (elbi != 0 && open) {
 		wr(elbi, ELBI_APP_LTSSM_ENABLE, 0);
 	}
-	pin_out(peric0, BANK_GPG0, PIN_WLAN_EN, 0);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_WLAN_EN, false);
 	reg_on = false;
 out:
 	thread_terminate(current_thread());
@@ -975,8 +975,8 @@ hakios_exynos_pcie_quiesce(void)
 		wr(elbi, ELBI_IRQ_EN_PULSE, 0);
 		wr(elbi, ELBI_IRQ_PULSE, rd(elbi, ELBI_IRQ_PULSE));
 	}
-	pin_out(fsys1, BANK_GPF2, PIN_PERST, 0);
-	pin_out(peric0, BANK_GPG0, PIN_WLAN_EN, 0);
+	(void)hakios_exynos_gpio_out(GPIO_FSYS1_PA + BANK_GPF2, PIN_PERST, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG0, PIN_WLAN_EN, false);
 	reg_on = false;
 	say("exynos_pcie: at the run's end: PERST# low, WLAN_REG_ON low (reads %u)\n", pin_dat(peric0, BANK_GPG0, PIN_WLAN_EN));
 }

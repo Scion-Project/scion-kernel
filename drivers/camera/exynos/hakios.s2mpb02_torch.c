@@ -54,6 +54,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
+#include "hakios.exynos_gpio.h"
 
 #define CHIP            0x59
 #define REG_ID          0x00
@@ -99,12 +100,6 @@ static inline uint32_t
 rd(vm_offset_t base, uint32_t off)
 {
 	return *(volatile uint32_t *)(base + off);
-}
-
-static inline void
-wr(vm_offset_t base, uint32_t off, uint32_t v)
-{
-	*(volatile uint32_t *)(base + off) = v;
 }
 
 /*
@@ -176,21 +171,17 @@ put_bits(uint8_t reg, uint8_t mask, uint8_t value)
 	return get(reg, &now) == 0 && put(reg, (uint8_t)((now & ~mask) | (value & mask)));
 }
 
-/* a pin: an output (CON nibble 1) at the level given */
-static void
-pin(vm_offset_t bank, uint32_t number, bool high)
-{
-	uint32_t data = rd(bank, 4);
-
-	wr(bank, 4, high ? data | (1u << number) : data & ~(1u << number));
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (1u << (4 * number)));
-}
+/*
+ * A pin an output at the level given: through hakios.exynos_gpio.h (the bank by its physical address, under the bank's
+ * lock). The torch's bank (GPG2) holds the cameras' resets and Bluetooth's wake too and has no set or clear register: a
+ * private read and write here could be undone by theirs, and the LED left lit. peric0 and peric1 are for reading only.
+ */
 
 static void
 dark(void)
 {
-	pin(peric0 + GPG2, TORCH_PIN, false);
-	pin(peric1 + GPG3, FLASH_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TORCH_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPG3, FLASH_PIN, false);
 	lit = 0;
 }
 
@@ -213,8 +204,8 @@ light(uint32_t permille)
 		dark();
 		return false;
 	}
-	pin(peric1 + GPG3, FLASH_PIN, false);
-	pin(peric0 + GPG2, TORCH_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPG3, FLASH_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TORCH_PIN, true);
 	if (lit == 0) {
 		lit_since = mach_absolute_time();
 	}
@@ -231,8 +222,8 @@ flash_test(uint32_t ms)
 		dark();
 		return false;
 	}
-	pin(peric0 + GPG2, TORCH_PIN, false);
-	pin(peric1 + GPG3, FLASH_PIN, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + GPG2, TORCH_PIN, false);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + GPG3, FLASH_PIN, true);
 	say("s2mpb02: camera flash test: %u ms at Apollo code %u (1.25 A)\n", ms, FLASH_CODE);
 	IOSleep(ms);
 	dark();
