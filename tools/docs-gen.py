@@ -127,6 +127,8 @@ def devices_page(hd):
            "| Device | SoC | %s |" % " | ".join(areas), "|---|---|" + "---|" * len(areas)]
     short = {"works": "yes", "partial": "partly", "missing": "no"}
     for name, fields in devices:
+        if fields.get("origin"):
+            continue                # a port of another project: its own table below, as its port reported it
         states = {a: s for a, s, _n in hd.statuses(fields)}
         out.append("| [%s](%s.md) | `%s` | %s |" % (hd.one(fields, "title"), name, hd.one(fields, "soc", "?"),
                                                    " | ".join(short.get(states.get(a), "") for a in areas)))
@@ -137,10 +139,12 @@ def devices_page(hd):
                 "Devices whose port began in another project and was brought into Scion with its authors' names on their commits "
                 "(NOTICE). Their porters are named as the original port, not as maintainers; the maintainer is Scion unless they "
                 "agree otherwise. Their states are what the original port reported: Scion has not run them yet.", "",
-                "| Device | Codename | SoC | Original port by | Maintainer |", "|---|---|---|---|---|"]
+                "| Device | Codename | SoC | Original port by | Works, as the port reported | Maintainer |", "|---|---|---|---|---|---|"]
         for name, fields in ported:
-            out.append("| [%s](%s.md) | `%s` | `%s` | %s | %s |" % (hd.one(fields, "title"), name, name, hd.one(fields, "soc", "?"),
-                       "; ".join(origin_text(o) for o, _n in fields["origin"]), hd.one(fields, "maintainer", "?")))
+            st = hd.statuses(fields)
+            works = ", ".join(a for a, s, _n in st if s == "works") or "nothing yet"
+            out.append("| [%s](%s.md) | `%s` | `%s` | %s | %s | %s |" % (hd.one(fields, "title"), name, name, hd.one(fields, "soc", "?"),
+                       "; ".join(origin_text(o) for o, _n in fields["origin"]), works, hd.one(fields, "maintainer", "?")))
     out += ["", "## SoC families", "", "| SoC | What | |", "|---|---|---|"]
     for name, fields in socs:
         carried = [d for k, d in hd.present() if k == "device" and os.path.isdir(os.path.join(ROOT, "devices", d, "soc"))

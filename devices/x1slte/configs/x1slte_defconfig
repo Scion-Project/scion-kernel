@@ -1,0 +1,5 @@
+# Scion defconfig for the Samsung Galaxy S20 (x1slte, Exynos 990, devices/x1slte). Nothing of the phone's own is built yet:
+# its port is carried (devices/x1slte/carried/), not wired into drivers/*/conf (README.md).
+#include common_defconfig
+#include exynos990.config
+#include x1slte.config
