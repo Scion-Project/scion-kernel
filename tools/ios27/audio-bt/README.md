@@ -35,6 +35,10 @@ What the step does:
   plug-in says on the console how loud the samples it is given are; `dry` does not play them (docs/ios27/VOLUME.md).
 - `AUDIO_BT_LOG=1` (tests): each of the three jobs' stderr into `/private/var/local/oslog/<name>.err`, with
   `OS_ACTIVITY_DT_MODE=YES` so their os_log lines go there too (logd is off on this root).
+  Those files hold other people's devices (addresses, names, classes) and, on a pairing, keys: they stay on the phone
+  or the Mac. What goes into notes, issues or the board is `bt-log-summary.py bluetoothd.err` (`--only Server.Discovery`
+  for one category): each line's shape with a count, statuses and reasons kept, addresses, UUIDs, byte runs, names and
+  quoted text replaced, and every line naming a key (IRK, LTK, link key ...) dropped whole (`bt-log-summary-test.py`).
 
 Status (9 November 2026, phone 1, silent runs at night):
 - Kernel: `abox=7 max98512=3 abox_rmem=1` + console `abox tone 3` played through both speakers (heard by the owner).

@@ -52,8 +52,13 @@ fetch() {
 	rm -rf "$1"
 	git init -q "$1"
 	git -C "$1" remote add origin "$2"
-	git -C "$1" fetch -q --depth 1 origin "$3" || die "cannot fetch $3 from $2"
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 180s git -C "$1" fetch --progress --depth 1 origin "$3" || die "cannot fetch $3 from $2 (180s network timeout or git error)"
+	else
+		git -C "$1" fetch --progress --depth 1 origin "$3" || die "cannot fetch $3 from $2"
+	fi
 	git -C "$1" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	log "fetched $1 at $3"
 }
 
 # link TARGET NAME: a symbolic link, made only when it is not there already
@@ -149,7 +154,8 @@ stage1() {
 	# would generate, which the macOS SDK of the same XNU release ships ready-made.
 	if [ ! -d MacOSX13.3.sdk/System/Library/Frameworks/Kernel.framework/Headers/DriverKit ]; then
 		log "downloading the macOS 13.3 SDK for its DriverKit headers"
-		curl -L --fail --retry 3 -s -o macos-sdk.tar.xz "$MACOS_SDK_URL" || die "download failed: $MACOS_SDK_URL"
+		curl --connect-timeout 20 --max-time 600 -L --fail --retry 3 --retry-all-errors -o macos-sdk.tar.xz "$MACOS_SDK_URL" || die "download failed or exceeded 600s: $MACOS_SDK_URL"
+		ls -lh macos-sdk.tar.xz
 		local wild=--wildcards; [ "$XNU_HOST_OS" = Darwin ] && wild=        # bsdtar: patterns as they are
 		tar -xJf macos-sdk.tar.xz $wild '*MacOSX13.3.sdk/System/Library/Frameworks/Kernel.framework*' ||
 			die "cannot unpack the macOS SDK"
@@ -160,7 +166,8 @@ stage1() {
 	if [ "$BASE" != xnu-8796 ] && [ "$XNU_HOST_OS" != Darwin ] &&
 		[ ! -d MacOSX26.1.sdk/System/Library/Frameworks/Kernel.framework/Headers/DriverKit ]; then
 		log "downloading the macOS 26.1 SDK for its DriverKit headers"
-		curl -L --fail --retry 3 -s -o macos-sdk.tar.xz "${MACOS_SDK_URL//13.3/26.1}" || die "download failed"
+		curl --connect-timeout 20 --max-time 600 -L --fail --retry 3 --retry-all-errors -o macos-sdk.tar.xz "${MACOS_SDK_URL//13.3/26.1}" || die "download failed or exceeded 600s"
+		ls -lh macos-sdk.tar.xz
 		tar -xJf macos-sdk.tar.xz --wildcards '*MacOSX26.1.sdk/System/Library/Frameworks/Kernel.framework*' ||
 			die "cannot unpack the macOS SDK"
 		rm -f macos-sdk.tar.xz

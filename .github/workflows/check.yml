@@ -62,6 +62,8 @@ jobs:
         run: bash tools/ios27/s9/stable-inputs-test.sh
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
         run: python3 tools/ios27/s9/cmdline-inject-test.py
+      - name: "The S9's device tree names its platform (root platform-name: MobileGestalt's HardwarePlatform, which PosterBoard's snapshot path needs)"
+        run: python3 tools/ios27/s9/adt-platform-name-test.py
       - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"
         run: python3 tools/ios27/builds/builds-test.py
       - name: "scion-ci's own test: check.yml's steps and the rule files, a run's verdict against its baseline, the run loop and the queue on a throwaway repository"
@@ -110,6 +112,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/callback-pool-test.sh
       - name: "Metal frontend: the native IOSurface import cache lets go of an import nothing else in the process has held for a second (SurfaceSweep.h, on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off; sanitizers, 13 broken variants)"
         run: sh tools/ios27/metal2/tests/surface-sweep-test.sh
+      - name: "Metal frontend: 2 samples a pixel made with 4 when the device has 4 and not 2 (SampleCountTwo.h, on by default, SWEET_MTL2_MSAA2=0 turns it off; the frontend's sites, sanitizers, 7 broken variants)"
+        run: sh tools/ios27/metal2/tests/msaa2-test.sh
       - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
         run: sh tools/ios27/metal/panvk-build-id-test.sh
       - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"
@@ -214,12 +218,18 @@ jobs:
         run: sh tools/bt-vsc-test.sh
       - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)
         run: sh tools/bt-census-test.sh
+      - name: bluetoothd's log summary (bt-log-summary) drops key lines and keeps no neighbour's address, name or class
+        run: python3 tools/ios27/audio-bt/bt-log-summary-test.py
       - name: The Galaxy S9's sensor hub's SPI frames, packets, CRC-8, RPCs, firmware records and SSP hold together (sanitizers)
         run: sh tools/bcm-shub-test.sh
       - name: The one question the kernel asks the Galaxy S9's GNSS engine (hakios.gnss_meif.h) is framed as the chip wants it, hostile answers are read safely, and 15 deliberate faults are each caught (sanitizers)
         run: sh tools/gnss-meif-test.sh
       - name: The Galaxy S9's light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
         run: sh tools/shub-hid-test.sh
+      - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
+        run: sh tools/ios27/camera/build-test.sh
+      - name: The camera frame worker's arithmetic (userland/src/camera_pace.h) - ticks as microseconds on the 26 MHz counter, cam_pace's steps, cam_idle_stop's count - holds (sanitizers)
+        run: sh tools/camera-pace-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)
         run: sh tools/exynos-camera-switch-test.sh
       - name: The M2M scaler iOS 27's IOSurfaceAccelerator opens (hakios.m2m_core.h) matches its reference pictures, turns and flips exactly, converts ranges and depths, and refuses past its published limits (sanitizers)

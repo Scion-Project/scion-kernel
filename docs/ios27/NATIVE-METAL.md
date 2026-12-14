@@ -44,7 +44,12 @@ first in `/private/var/local/mtl2-native-proven`: its launch is proven by one co
 opened, and a close after that leaves no marker; backboardd, named in no line, keeps 600 and 15. The file and its rules are
 below ("A proof of a process's own"; it needs the dispatch that reads it, sk #686).
 
-**Every process (`METAL_EVERYWHERE=1` at build time, off by default; `steps.d/83-metal-everywhere.sh`).** It writes
+**Every process (`METAL_EVERYWHERE`, on by default since 13 Dec 2026, `=0` at build time turns it off;
+`steps.d/83-metal-everywhere.sh`).** By default the bridge list is `*` (every process may fall back, so a fallback still
+draws; each one is a mali-metal bug to fix) and `/private/var/local/mtl2-native-proven` gains `backboardd 600 15` and
+`* 1 2` (`METAL_PROVEN=`), so an app closed from the switcher after one command buffer completed 2 s in is not sent to the
+bridge at its next launch (15 s was too long: apps opened and closed within it were marked, phone 2, 13 Dec). `METAL_BRIDGE=backboardd`
+gives the stricter list described next. It writes
 `mtl2-clients` and `mtl2-native` as `*` (less `METAL_DENY` and `METAL_NATIVE_DENY`), so every process gets a device and gets
 it from this driver, and a third list, `/private/var/local/mtl2-bridge` = `backboardd` (plus `METAL_BRIDGE_CLIENTS`): the
 processes that may fall back to metal2vulkan. When that file exists, a process it does not list has mali-metal or no Metal
@@ -219,6 +224,12 @@ What it does change:
     merges and why the others were not. On app open/close (phone 2, 11 Dec) it merges 0.7 of 15–16 passes a frame; the rest
     are distinct targets (12–13 a frame) or the drawable split around backdrop passes that sample it (1.6–1.8), which no merge can
     remove. It cut kernel chains 3 % and queue wait 13 % there but moved no frame rate measurably, so it stays off.
+- **AFBC** (on by default; `MM_AFBC=0` in `/var/local/mtl2-env` turns it off): a private, one-level 2D render target
+  without ShaderWrite or PixelFormatView usage, of a format Mesa's `pan_afbc_supports_format` takes, is made AFBC 16x16 sparse
+  (YTR for RGB). Never AFBC: more than one level (mipmaps are made on the CPU), held (XR) and YCbCr formats, IOSurface and
+  buffer textures. CPU blits cannot read AFBC: a blit with one the GPU has not used yet demotes it to linear in place (its
+  memory is sized for both layouts); one the GPU has used is refused by name. The counters (made, demoted, refused) are
+  `mm_objects_afbc_stats`; tests in `tests/test_afbc.c`.
 - **Load actions.** Clear writes the render target's clear words (`clear.color_0..3`). DontCare does nothing. Load preloads: v6 frame
   shader DCDs as panfrost's `jm_preload_fb` emits them (a preload shader per format, compiled once per device).
 - **Store actions.** Store turns the render target's writeback on. DontCare and memoryless turn it off, so the target lives only in the tile buffer.

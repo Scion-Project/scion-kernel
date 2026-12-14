@@ -1,15 +1,22 @@
 #!/bin/bash
-# 83-metal-everywhere.sh ROOT : a Metal device for every process (docs/ios27/METAL-MEMORY.md), OFF by default.
-#   METAL_EVERYWHERE=0 (default): nothing changes: mtl2-clients and mtl2-native stay as steps 80 and 82 wrote them (backboardd
+# 83-metal-everywhere.sh ROOT : a Metal device for every process, on mali-metal first (docs/ios27/METAL-MEMORY.md), ON by default
+#   (13 Dec 2026: every process starts on the native driver; metal2vulkan is only the fallback after a refusal or a crash).
+#   METAL_EVERYWHERE=0: nothing changes: mtl2-clients and mtl2-native stay as steps 80 and 82 wrote them (backboardd
 #     alone by default) and /private/var/local/mtl2-bridge is removed (absent: any listed process may have metal2vulkan's device).
-#   METAL_EVERYWHERE=1: needs the native driver on (step 82 wrote mtl2-native); without it this says so loudly and changes
+#   METAL_EVERYWHERE=1 (default): needs the native driver on (step 82 wrote mtl2-native); without it this says so loudly and changes
 #     nothing, because metal2vulkan's device wires 57 MiB a process. With it:
 #     - /private/var/local/mtl2-clients = "* -NAME ..."  every process gets a device, but the names or patterns of $METAL_DENY
 #       (default: none; the list of processes found bad on a phone, e.g. METAL_DENY="Camera *Poster*")
 #     - /private/var/local/mtl2-native  = "* -NAME ..."  every one of them on mali-metal, but $METAL_NATIVE_DENY (default: none)
-#     - /private/var/local/mtl2-bridge  = "backboardd $METAL_BRIDGE_CLIENTS": the only processes that may fall back to
-#       metal2vulkan (after a refusal or a crash on mali-metal, or when named in METAL_NATIVE_DENY). Any other process
-#       draws on mali-metal or has no Metal device, as a process off mtl2-clients has none today.
+#     - /private/var/local/mtl2-bridge  = "${METAL_BRIDGE:-*} $METAL_BRIDGE_CLIENTS": the processes that may fall back to
+#       metal2vulkan (after a refusal or a crash on mali-metal, or when named in METAL_NATIVE_DENY): every one by default, so
+#       a fallback still draws; METAL_BRIDGE=backboardd leaves any other process that falls back with no Metal device.
+#       A fallback is a mali-metal bug: the marker's line in the console names it (docs/ios27/METAL-MEMORY.md).
+#     - /private/var/local/mtl2-native-proven = "backboardd 600 15" and "* $METAL_PROVEN" (default "1 2") added after
+#       the lines step 82 wrote, unless a "* " line is there (the first line that matches wins): an app is proven once
+#       one command buffer completed 2 s after its device opened, so closing it from the switcher (a kill) does not send
+#       its next launch to the bridge; a crash before that still does. 15 s was too long: Notes, Settings and PosterBoard
+#       opened and closed within it were marked "did not end cleanly" (phone 2, 13 Dec). backboardd keeps 600 and 15.
 #     - /private/var/local/mtl2-env: MM_LAZY_HEAP=1 and MM_IDLE_HEAP=1 (once each, other lines kept): a process that opens
 #       a device and never draws wires nothing, and one that is idle or in the background gives its 16 MiB tiler heap back.
 #       A driver from before those switches ignores the lines.
@@ -19,7 +26,7 @@
 set -euo pipefail
 R=$1
 L=$R/private/var/local
-ON=${METAL_EVERYWHERE:-0}
+ON=${METAL_EVERYWHERE:-1}
 same() { [[ -f $2 ]] && [[ "$(cat "$2")" == "$1" ]] || printf '%s\n' "$1" > "$2"; }   # same TEXT FILE : write only on a change
 minus() { local o="" w; for w in $1; do o="$o -${w#-}"; done; printf '%s' "$o"; }     # minus "A B" : " -A -B"
 if [[ $ON != 1 ]]; then
@@ -38,12 +45,13 @@ if [[ ! -s $L/mtl2-native || ! -f $L/mtl2-clients ]]; then
 fi
 same "*$(minus "${METAL_DENY:-}")" "$L/mtl2-clients"
 same "*$(minus "${METAL_NATIVE_DENY:-}")" "$L/mtl2-native"
-BR="backboardd"; [[ -z ${METAL_BRIDGE_CLIENTS:-} ]] || BR="$BR $METAL_BRIDGE_CLIENTS"
+BR="${METAL_BRIDGE:-*}"; [[ -z ${METAL_BRIDGE_CLIENTS:-} ]] || BR="$BR $METAL_BRIDGE_CLIENTS"
 same "$BR" "$L/mtl2-bridge"
+touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* %s\n' "${METAL_PROVEN:-1 2}" >> "$L/mtl2-native-proven"
 touch "$L/mtl2-env"
 T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=' "$L/mtl2-env" > "$T" || true
 printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\n' >> "$T"
 cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
-chown 0:0 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" 2>/dev/null || true
-chmod 0644 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env"
+chown 0:0 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven" 2>/dev/null || true
+chmod 0644 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven"
 echo "83-metal-everywhere: ON  mtl2-clients: $(cat "$L/mtl2-clients") | mtl2-native: $(cat "$L/mtl2-native") | mtl2-bridge: $(cat "$L/mtl2-bridge") | env: $(tr '\n' ' ' < "$L/mtl2-env")"

@@ -247,6 +247,8 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
  * dispatch installs its console. */
 void mm_set_log_hook(void (*hook)(const char *line));
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* An unsigned switch from the environment: `dflt` when unset, empty, not a number or over `max`. */
+unsigned mm_env_uint(const char *name, unsigned dflt, unsigned max);
 void mm_set_call(const char *call);
 /* The refusal hook (mm_set_refusal_hook) for `call` with `reason` now, whatever the reason says: the watchdog's mark. */
 void mm_refuse_now(const char *call, const char *reason);
@@ -284,6 +286,12 @@ struct mm_image *mm_image_new_levels(struct mm_device *, uint64_t mtl_format, ui
 struct mm_image *mm_image_new_dim(struct mm_device *, uint64_t mtl_format, bool one_d, uint32_t width, uint32_t height,
                                   unsigned levels, uint64_t gpu_base, uint32_t row_pitch);
 bool mm_image_is_1d(const struct mm_image *);
+/* AFBC (16x16 sparse, with YTR for RGB): for GPU-only private 2D render targets on Bifrost v6. */
+uint64_t mm_image_afbc_modifier(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+uint64_t mm_image_size_afbc(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels);
+struct mm_image *mm_image_new_afbc(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                   unsigned levels, uint64_t gpu_base);
+bool mm_image_is_afbc(const struct mm_image *);
 /* A 3D image (MTLTextureType3D) of `levels` in Mesa's linear layout (mm_image_size_3d says how much memory); its view
  * covers every z slice. mm_image_level_3d: a level's z slices and their stride (1 and 0 for a 1D or 2D image). */
 struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
@@ -291,6 +299,25 @@ struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32
 uint64_t mm_image_size_3d(uint64_t mtl_format, uint32_t width, uint32_t height, uint32_t depth, unsigned levels);
 bool mm_image_is_3d(const struct mm_image *);
 void mm_image_level_3d(const struct mm_image *, unsigned level, uint32_t *depth, uint64_t *z_stride);
+/* A cube image (MTLTextureTypeCube) of `levels`, size x size a face, in Mesa's linear layout: six array layers, the
+ * faces +X -X +Y -Y +Z -Z (Metal's slices 0..5), each a whole chain of levels, mm_image_face_stride bytes apart
+ * (mm_image_size_cube says how much memory); its view is a CUBE descriptor over the six. mm_image_face_stride is 0
+ * for any other image. */
+struct mm_image *mm_image_new_cube(struct mm_device *, uint64_t mtl_format, uint32_t size, unsigned levels,
+                                   uint64_t gpu_base);
+uint64_t mm_image_size_cube(uint64_t mtl_format, uint32_t size, unsigned levels);
+bool mm_image_is_cube(const struct mm_image *);
+uint64_t mm_image_face_stride(const struct mm_image *);
+/* A 2D array (MTLTextureType2DArray): `layers` 2D images, each a chain of levels, mm_image_face_stride bytes apart in
+ * Mesa's linear layout (mm_image_size_array says how much memory); its view is every layer. mm_image_layers: 1, 6 for a
+ * cube, the array's layers. mm_image_new_layer_view: one layer of one level as a 2D image (a pass's target, a 2D view
+ * of a slice). */
+struct mm_image *mm_image_new_array(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                    unsigned layers, unsigned levels, uint64_t gpu_base);
+uint64_t mm_image_size_array(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned layers, unsigned levels);
+unsigned mm_image_layers(const struct mm_image *);
+uint64_t mm_image_layer_offset(const struct mm_image *);
+struct mm_image *mm_image_new_layer_view(const struct mm_image *, unsigned layer, unsigned level);
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
@@ -385,6 +412,10 @@ void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsign
 struct mm_pipeline_desc {
    enum mm_builtin_shader vs, fs;
    const struct mm_air_function *vs_air, *fs_air; /* when set, instead of the built-in vs / fs */
+   /* MM_VISIBLE: each stage's linked functions (MTLLinkedFunctions.functions and .privateFunctions), visible
+    * functions the stage's AIR calls by name; read while the pipeline is made */
+   const struct mm_air_function *const *vs_linked, *const *fs_linked;
+   uint32_t vs_linked_count, fs_linked_count;
    uint64_t color_formats[MM_MAX_COLORS]; /* MTLPixelFormat of each colour attachment, 0: none (0 must be set) */
    uint32_t attribute_count;
    struct mm_vertex_attribute attributes[8];
@@ -726,6 +757,14 @@ struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
 /* A render encoder's pass so far, for the host tests. */
 struct NmbEncoder;
 void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
+/* AFBC (on unless MM_AFBC=0, src/objects.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
+ * and CPU blits refused (on one the GPU had used); process-wide. mm_objects_texture_is_afbc: its image is AFBC. */
+struct mm_afbc_stats {
+   uint64_t made, demoted, refused;
+};
+void mm_objects_afbc_stats(struct mm_afbc_stats *);
+struct NmbTexture;
+bool mm_objects_texture_is_afbc(const struct NmbTexture *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* An extended-range texture over a buffer (N11, src/objects.c): its RGBA16Float shadow and what its conversions did --

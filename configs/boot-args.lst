@@ -210,6 +210,7 @@ cam_shutter	k
 cam_still10	u
 cam_switch	k
 cam_trace	u
+cam_upstream	u
 cam_vblank	k
 camtl	u
 cc_fade	u
@@ -302,6 +303,7 @@ fbscale	k
 fbsubtype	k
 fbtrace	k
 fbwidth	ku
+filevol_qemu_test	ku
 fp_s9	k
 fps_log	k
 gamut	l
@@ -408,6 +410,7 @@ keystore_real	k
 ksample	k
 ksample_us	k
 lga_dpu	k
+lga_fb_dump	k
 lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
@@ -790,13 +793,14 @@ sweettracename	k
 sweetucache	k
 sweetusb	k
 sweetusblog	k
+sweetvcat	k
 sweetwarm	k
 sweetwarm_smp	k
 sweetwarmed	k
 sweetwdog	k
 switcher_wallpaper	u
 syssleep	k
-system_apfs	u
+system_apfs	ku
 systrace	k
 systrace_name	k
 tee_probe	k
@@ -852,7 +856,7 @@ ufs_native_h8exit	k
 ufs_native_hang	k
 ufs_native_leave	k
 ufs_native_log	k
-ufs_native_ro	k
+ufs_native_ro	ku
 ufs_native_slots	k
 ufs_native_soak	k
 ufs_native_soc	k

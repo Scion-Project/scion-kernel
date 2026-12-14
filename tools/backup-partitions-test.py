@@ -72,9 +72,12 @@ if m:
 m = re.fullmatch(r"dd if=(\S+) bs=1048576 2>/dev/null", cmd)
 if m:
     sys.stdout.buffer.write(data(m.group(1)))
-    if mode == "never":                         # one that never holds still: every look is different
+    if mode == "never":                         # deterministic: every read changes the next hash
         with open(node_file[m.group(1)], "r+b") as f:
-            f.seek(0); f.write(os.urandom(1))
+            f.seek(0)
+            first = f.read(1)
+            f.seek(0)
+            f.write(bytes([(first[0] + 1) % 256]))
     sys.exit(0)
 sys.stderr.write("stand-in adb: no such command: %s\n" % cmd); sys.exit(3)
 '''

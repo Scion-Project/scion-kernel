@@ -31,6 +31,9 @@ Where this tree comes from:
   backboardd's main thread, sbwarm=1): its cause, its two QuartzCore addresses and its approach, written anew for sbca.c's
   virtual-table replacement on the iOS 27 root. Treated as upstream's userland/ lines are: Apple Public Source License 2.0
   (LICENSE.APSL), as `common`'s NOTICE.md sets, so that file is APSL 2.0.
+  From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `9b8b928` (vcvkk), ported under its author's
+  name in userland/src/camera_device.c, camera_isp.c, camera_isp.h and audio_plugin.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
+  sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
 
 In the repository:
 
@@ -198,3 +201,5 @@ Fetched at build time, never committed:
 - deLiseLINO (github.com/deLiseLINO): his commits to this repository, from 18 November 2026 (avf/shim/avfboot.c,
   avf/shim/start.S, userland/src/eagl.c, drivers/virtio/hakios.virtio_net.c, avf/scion/avf.properties), under the licence
   of the files they change.
+- anniery-rlmmm (github.com/anniery-rlmmm): the Galaxy S10 5G's (beyondx, Exynos 9820) platform in the loader
+  (xnuloader/platforms/beyondx.c and its line in loader.c), from their fork of this repository, under the loader's licence.
