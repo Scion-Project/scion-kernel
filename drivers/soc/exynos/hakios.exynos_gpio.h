@@ -30,6 +30,8 @@
 #define EXYNOS_GPIO_DAT         0x4     /* 1 bit a pin */
 #define EXYNOS_GPIO_PUD         0x8     /* 4 bits a pin: 0 none, 1 down, 3 up */
 #define EXYNOS_GPIO_DRV         0xC     /* the drive strength; the field's width is the bank type's */
+#define EXYNOS_GPIO_CONPDN      0x10    /* the pins' states while the block is powered down (2 bits a pin): _field() only */
+#define EXYNOS_GPIO_PUDPDN      0x14    /* their pulls then: _field() only */
 #define EXYNOS_GPIO_PINS        8       /* a bank's pins at most */
 #define EXYNOS_GPIO_BANK_SIZE   0x20    /* a bank's registers, and the step from one bank to the next */
 

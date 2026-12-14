@@ -165,6 +165,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
+#include "hakios.exynos_gpio.h"
 
 extern void HakiosBTNodeStart(const uint8_t *hci_address, uint32_t speed);
 
@@ -303,15 +304,12 @@ pin_dat(vm_offset_t gpio, uint32_t bank, unsigned pin)
 	return (rd(gpio, bank + 4) >> pin) & 1;
 }
 
-/* an output at a level: the level first, then the function (so it never drives the other one) */
-static void
-pin_output(vm_offset_t gpio, uint32_t bank, unsigned pin, bool high)
-{
-	uint32_t dat = rd(gpio, bank + 4), con = rd(gpio, bank);
-
-	wr(gpio, bank + 4, high ? dat | 1u << pin : dat & ~(1u << pin));
-	wr(gpio, bank, (con & ~(0xfu << (4 * pin))) | 1u << (4 * pin));
-}
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): a bank has
+ * no set or clear register, and BT_WAKE's (GPG2 of PERIC0) is the flashlight's and the cameras' resets' too.
+ * hakios_exynos_gpio_out() sets the level first, then the function (so the pin never drives the other one). The mappings
+ * (alive, peric0, peric1) are for reading the pins.
+ */
 
 static void
 look_pins(const char *when)
@@ -388,8 +386,8 @@ bt_uart_setup(void)
 		wr(cmu, uart_gates[i].off, rd(cmu, uart_gates[i].off) | GATE_MANUAL | GATE_ON);
 	}
 	wr(cmu, UART_QCH, rd(cmu, UART_QCH) | 3);
-	wr(alive, BANK_GPQ0 + 8, (rd(alive, BANK_GPQ0 + 8) & ~UART_PINS_MASK) | UART_PINS_PUD);
-	wr(alive, BANK_GPQ0, (rd(alive, BANK_GPQ0) & ~UART_PINS_MASK) | UART_PINS_CON);
+	(void)hakios_exynos_gpio_field(GPIO_ALIVE_PA + BANK_GPQ0, EXYNOS_GPIO_PUD, UART_PINS_MASK, UART_PINS_PUD);
+	(void)hakios_exynos_gpio_field(GPIO_ALIVE_PA + BANK_GPQ0, EXYNOS_GPIO_CON, UART_PINS_MASK, UART_PINS_CON);
 	say("bt: 3: the UART: out of USI reset, interrupts masked, FIFOs on and emptied, 8N1, UBRDIV %u UFRACVAL %u "
 	    "(%u baud from %u MHz)\n", d.ubrdiv, d.fracval, d.actual, uart_mhz);
 	wr(uart, USI_CON, 1);
@@ -551,7 +549,7 @@ expander_up(void)
 			return false;
 		}
 		say("bt: 2: the expander out of reset: gpg3-6 an output, high (bt_expander_reset=1), then 10 ms\n");
-		pin_output(peric1, BANK_GPG3, PIN_EXP_RESET, true);
+		(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + BANK_GPG3, PIN_EXP_RESET, true);
 		sleep_ms(10);
 	}
 	return look_expander("2");
@@ -568,7 +566,7 @@ power_off(const char *why)
 		powered = false;
 	}
 	if (peric0 && pin_con(peric0, BANK_GPG2, PIN_BT_WAKE) == 1) {
-		pin_output(peric0, BANK_GPG2, PIN_BT_WAKE, false);
+		(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG2, PIN_BT_WAKE, false);
 	}
 }
 
@@ -576,7 +574,7 @@ static bool
 power_on(void)
 {
 	say("bt: 4: BT_WAKE (gpg2-0) an output, high\n");
-	pin_output(peric0, BANK_GPG2, PIN_BT_WAKE, true);
+	(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + BANK_GPG2, PIN_BT_WAKE, true);
 	say("bt: 4: BT_EN (expander P0_7) an output, low, as Android's probe leaves it; 10 ms\n");
 	if (!pcal_bt_en_bit(PCAL_DAT_OUT, false) || !pcal_bt_en_bit(PCAL_CONFIG, false)) {
 		return false;

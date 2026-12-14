@@ -276,6 +276,8 @@ jobs:
         run: sh tools/usb-acm-test.sh
       - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)
         run: sh tools/s2mpb02-flash-test.sh
+      - name: The flashlight does not trust its own off-write - the LED's pins are read back, looked at at every wake, and no light outlasts the torch's limit whoever lit it (the fork's hakios.torch_watch.h; six wrong rules must fail; sanitizers)
+        run: sh tools/torch-watch-test.sh
       - name: The S9's /product/camera flash (adt-camera-flash.py) is the donor's as it is, and only with torch=1 on the line
         run: python3 tools/ios27/camera/adt-camera-flash-test.py
       - name: The UFS driver's commands and the whitelist every one passes before it reaches the flash (hakios.ufshc_upiu.h) hold against mutated commands (sanitizers)

@@ -119,6 +119,7 @@
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.exynos_gpio.h"
 
 /*
  * Two camera drivers share the configuration symbol EXYNOS_CAMERA and the kernel's three entry points: this one (with
@@ -268,27 +269,10 @@ spin_us(uint32_t us)
 	}
 }
 
-static void
-pin_out(vm_offset_t bank, uint32_t number, bool high)
-{
-	uint32_t data = rd(bank, 4);
-
-	wr(bank, 4, high ? data | (1u << number) : data & ~(1u << number));
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (1u << (4 * number)));
-}
-
-static void
-pin_function(vm_offset_t bank, uint32_t number, uint32_t function)
-{
-	wr(bank, 0, (rd(bank, 0) & ~(0xfu << (4 * number))) | (function << (4 * number)));
-}
-
-static void
-pin_pull(vm_offset_t bank, uint32_t number, uint32_t pull)
-{
-	wr(bank, PIN_PUD, (rd(bank, PIN_PUD) & ~(0xfu << (4 * number))) | (pull << (4 * number)));
-}
-
+/*
+ * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): the banks
+ * are shared with other drivers and have no set or clear register. The mappings are for reading the pins back only.
+ */
 static uint32_t
 pb03_get(uint8_t reg, uint8_t *value)
 {
@@ -403,8 +387,9 @@ pb03_pins(bool on)
 				cmgp_pud_found[b] = rd(bank, PIN_PUD);
 			}
 			if ((cmgp_con_found[b] & 0xfu) != 2 || (cmgp_pud_found[b] & 0xfu) != 0) {
-				wr(bank, 0, (cmgp_con_found[b] & ~0xfu) | 2);
-				wr(bank, PIN_PUD, cmgp_pud_found[b] & ~0xfu);
+				/* pin 0's own fields only, from the register as it is now (not the whole of it as it was found) */
+				(void)hakios_exynos_gpio_function(CMGP_GPIO_PA + 0x20 * b, 0, 2);
+				(void)hakios_exynos_gpio_pull(CMGP_GPIO_PA + 0x20 * b, 0, 0);
 			}
 		}
 	}
@@ -567,14 +552,14 @@ hakios_s9rear_down(void)
 	spin_us(10);
 	pb03_off(VDDA_295);
 	pb03_off(VDDA_215);
-	pin_out(peric1 + GPC1, MCLK_PIN, false);
-	pin_pull(peric1 + GPC1, MCLK_PIN, 1);
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC1_PA + GPC1, MCLK_PIN, false);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC1, MCLK_PIN, 1);
+	(void)hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	spin_us(10);
-	pin_function(peric1 + GPC0, 0, 0);
-	pin_function(peric1 + GPC0, 1, 0);
-	pin_pull(peric1 + GPC0, 0, 0);
-	pin_pull(peric1 + GPC0, 1, 0);
+	(void)hakios_exynos_gpio_function(EXYNOS_GPIO_PERIC1_PA + GPC0, 0, 0);
+	(void)hakios_exynos_gpio_function(EXYNOS_GPIO_PERIC1_PA + GPC0, 1, 0);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 0, 0);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 1, 0);
 	pb02_off(PB02_VDDD_28_OIS);
 	pb03_off(VDD_VM_OIS);
 	pb02_off(PB02_VDDD_18_OIS);
@@ -662,7 +647,7 @@ hakios_s9rear_up(void)
 		goto fail;
 	}
 	clock_on();
-	pin_out(peric0 + GPG2, RESET_PIN, false);
+	(void)hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC0_PA + GPG2, RESET_PIN, false);
 	if (!pb03_on(VDDD_RET) || !pb03_on(VDDA_295) || !pb03_on(VDDA_215) || !pb03_on(VDDD) ||
 	    !pb02_on(PB02_VDDAF_COMMON) || !pb03_on(VDDIO) || !pb03_on(VDDQ)) {
 		goto fail;
@@ -679,13 +664,13 @@ hakios_s9rear_up(void)
 		spin_us(1000);
 	}
 	hakios_hsi2c_power(&sensor_bus);        /* "on_i2c": the pins to function 2 (and the bus's clocks) ... */
-	pin_pull(peric1 + GPC0, 0, 3);          /* ... with their pull-ups, as the device tree's hsi2c0-bus has them */
-	pin_pull(peric1 + GPC0, 1, 3);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 0, 3);          /* ... with their pull-ups, as the device tree's hsi2c0-bus has them */
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 1, 3);
 	hakios_hsi2c_reset(&sensor_bus);
-	pin_pull(peric1 + GPC1, MCLK_PIN, 0);
-	pin_function(peric1 + GPC1, MCLK_PIN, 2);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC1, MCLK_PIN, 0);
+	(void)hakios_exynos_gpio_function(EXYNOS_GPIO_PERIC1_PA + GPC1, MCLK_PIN, 2);
 	delay_for_interval(1500, NSEC_PER_USEC);
-	pin_out(peric0 + GPG2, RESET_PIN, true);
+	(void)hakios_exynos_gpio_out(EXYNOS_GPIO_PERIC0_PA + GPG2, RESET_PIN, true);
 	delay_for_interval(10, NSEC_PER_MSEC);
 	look_pins("2");
 
@@ -1314,8 +1299,8 @@ hakios_s9rear_lens_up(void)
 		lens_mapped = true;
 	}
 	hakios_hsi2c_power(&lens_bus);
-	pin_pull(peric1 + GPC0, 2, 3);          /* (the device tree's hsi2c1-bus: the pins' pull-ups) */
-	pin_pull(peric1 + GPC0, 3, 3);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 2, 3);          /* (the device tree's hsi2c1-bus: the pins' pull-ups) */
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 3, 3);
 	hakios_hsi2c_reset(&lens_bus);
 	lens_up = true;
 	ap_ready = false;
@@ -1357,10 +1342,10 @@ hakios_s9rear_lens_down(void)
 		ois_mode_now = -1;
 		say("exynos_camera: rear: OIS: the servo switched off (status %#x), the gyro put to sleep\n", ois_status);
 	}
-	pin_function(peric1 + GPC0, 2, 0);
-	pin_function(peric1 + GPC0, 3, 0);
-	pin_pull(peric1 + GPC0, 2, 0);
-	pin_pull(peric1 + GPC0, 3, 0);
+	(void)hakios_exynos_gpio_function(EXYNOS_GPIO_PERIC1_PA + GPC0, 2, 0);
+	(void)hakios_exynos_gpio_function(EXYNOS_GPIO_PERIC1_PA + GPC0, 3, 0);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 2, 0);
+	(void)hakios_exynos_gpio_pull(EXYNOS_GPIO_PERIC1_PA + GPC0, 3, 0);
 	lens_up = false;
 }
 
