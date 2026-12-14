@@ -6,6 +6,9 @@
 # Metal: cc, python3 and a POSIX shell.
 #   sh tools/ios27/metal/native-dispatch-test.sh   (exit 1 on any failed check)
 set -e
+# macOS's /bin/sh is bash in POSIX mode, where "VAR=x run ..." (run is a function) leaves VAR set and exported for every
+# later case (FAKE_NO_GPU=1 then refused every device after it): out of POSIX mode it lasts for that call only, as in dash
+[ -z "${BASH_VERSION:-}" ] || set +o posix
 M=$(cd "$(dirname "$0")" && pwd); SB=$(cd "$M/../../.." && pwd)
 CC=${CC:-cc}
 command -v "$CC" >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { echo "native-dispatch-test: no cc or python3: skipped"; exit 0; }
