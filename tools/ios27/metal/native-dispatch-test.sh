@@ -347,12 +347,21 @@ if lacks=$(exports_lack "$line"); then echo "FAIL: mk-mmtest.sh's export list la
 n=$((n+1)); twin=$(printf '%s' "$line" | sed 's/_mm_set_log_hook\\n//')
 exports_lack "$twin" > /dev/null || { echo "FAIL: twin: an export list without _mm_set_log_hook passed"; bad=1; }
 # launches of one name at once (MercuryPosterExtension: a process for each poster of the wallpaper gallery): the armed file
-# of one still running is held (flock), so the other is not sent to the bridge by it (N6, 13 December: pids 545 and 546
-# took 544's armed line for an unclean end). A dead launch's file, unheld, is still an unclean end.
+# of one still running (its pid running with the start time the file has) does not send the other to the bridge (N6, 13
+# December: pids 545 and 546 took 544's armed line for an unclean end). A dead launch's file is still an unclean end.
 rmm "$MARK"; "$T/dispatchtest" "$LOADER" cb1 sleep3 > "$T/out.a" 2>&1 & A=$!; sleep 1
 run "$LOADER" cb1
 check "a launch beside a running one of its name: mali-metal" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
 n=$((n+1)); [ -e "$MARK@$A" ] || { echo "FAIL: the running launch's armed file went"; ls "$T/var/mtl2-native-refused"; bad=1; }
+# no lock on it: runningboardd ends a suspended app that holds one (0xdead10cc, N7a's Preferences and Notes, 13 December)
+n=$((n+1)); if command -v python3 > /dev/null; then
+	python3 -c 'import fcntl,sys
+f=open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$MARK@$A" 2> /dev/null ||
+		{ echo "FAIL: the running launch holds a lock on its armed file"; bad=1; }
+	python3 -c 'import fcntl,sys
+f=open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$T/gen/NativeMetalDispatch.c" ||
+		{ echo "FAIL: python3 cannot take a lock here"; bad=1; }
+fi
 run "$LOADER" cb1 crash; B=$(ls "$T/var/mtl2-native-refused" | sed -n "s/^dispatchtest@\([0-9]*\)\$/\1/p" | grep -v "^$A\$")
 run "$LOADER"
 check "... one that crashed beside it: the next launch is the bridge's" "$out" '^DEVICE bridge native=0' "did not end cleanly.*pid $B"
@@ -360,22 +369,24 @@ n=$((n+1)); [ -e "$MARK@$A" ] || { echo "FAIL: the crashed launch's reaping took
 wait $A || true
 check "... and the running one ends cleanly" "$T/out.a" '^DEVICE mali-metal native=1'
 n=$((n+1)); [ ! -e "$MARK@$A" ] && grep -q "pid $B" "$MARK" || { echo "FAIL: after both: $(ls "$T/var/mtl2-native-refused")"; bad=1; }
-# a pid the next boot gives again (backboardd's): an armed file under a live pid but held by nothing is an earlier launch's
+# a pid the next boot gives again (backboardd's): an armed file under a live pid with another start time is an earlier
+# launch's
 rmm "$MARK"; mkdir -p "$T/var/mtl2-native-refused"
-echo "nmb_device_open: the launch of (before a reboot) (pid $$) on mali-metal did not end cleanly (stand-in)" > "$MARK@$$"
-run "$LOADER"; check "an unheld armed file under a live pid: the bridge" "$out" '^DEVICE bridge native=0' 'before a reboot'
+printf 'nmb_device_open: the launch of (before a reboot) (pid %s) on mali-metal did not end cleanly (stand-in)\nstart 1\n' $$ > "$MARK@$$"
+run "$LOADER"; check "an armed file under a live pid, another start time: the bridge" "$out" '^DEVICE bridge native=0' 'before a reboot'
 # a refusal writes the marker and removes the armed file
 rmm "$MARK"; run "$LOADER" compute
 n=$((n+1)); [ -z "$(ls "$T/var/mtl2-native-refused" | grep '@')" ] && [ -e "$MARK" ] || { echo "FAIL: a refusal left: $(ls "$T/var/mtl2-native-refused")"; bad=1; }
-# twin: every armed file taken as unheld (the marker as it was before 13 December) sends the launch beside to the bridge
-sed 's/if (flock(fd, LOCK_EX | LOCK_NB) == 0) {/if (1) {/' "$T/gen/NativeMetalDispatch.c" > "$T/twin3.c"
-n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the lock's line is not in the generated file"; bad=1; }
+# twin: every armed file taken for an ended launch (the marker as it was before 13 December) sends the launch beside to the
+# bridge
+sed 's/running = start\[0\] \&\& /running = 0 \&\& /' "$T/gen/NativeMetalDispatch.c" > "$T/twin3.c"
+n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the running check is not in the generated file"; bad=1; }
 $CC -std=c11 -Wall -Werror -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
 	-o "$T/dispatchtest3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" -ldl
 mkdir -p "$T/twin3"; mv "$T/dispatchtest3" "$T/twin3/dispatchtest"; cp "$T/lib/libmali_metal.so" "$T/twin3/"
 rmm "$MARK"; "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" cb1 sleep3 > "$T/out.a" 2>&1 & A=$!; sleep 1
 n=$((n+1)); "$T/twin3/dispatchtest" "$T/twin3/libvulkan_panfrost.so" > "$T/out.twin3" 2>&1 || true
-grep -q '^DEVICE bridge native=0' "$T/out.twin3" || { echo "FAIL: twin: without the lock the launch beside should have had the bridge"; sed 's/^/    /' "$T/out.twin3"; bad=1; }
+grep -q '^DEVICE bridge native=0' "$T/out.twin3" || { echo "FAIL: twin: without the running check the launch beside should have had the bridge"; sed 's/^/    /' "$T/out.twin3"; bad=1; }
 wait $A || true; rmm "$MARK"
 rmm "$MARK"; rm -rf "$T/var/mtl2-native-refused"; : > "$T/var/mtl2-native-refused"; run "$LOADER"
 check "no marker can be written: the bridge, said" "$out" '^DEVICE bridge native=0' 'cannot be written'
