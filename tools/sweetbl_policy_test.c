@@ -162,6 +162,27 @@ test_revert_model(int seeds)
 	}
 }
 
+/* locks with the display off honoured, each followed by powerd's idle sleep: never entered unless sweetsleep is set */
+static void
+test_sleep(int seeds)
+{
+	CHECK(sbl_sleep_disabled(0), "system sleep allowed with no sweetsleep (SweetCPU panics at the first idle sleep)");
+	CHECK(!sbl_sleep_disabled(1), "sweetsleep=1 still disables sleep (nobody could try suspend)");
+	for (int s = 0; s < seeds; s++) {
+		uint64_t first = (5 + rnd(30)) * S, now = first + 60 * S;
+		int slept = 0;
+		for (int c = 0; c < 40; c++) {
+			now += (1 + rnd(120)) * S;
+			uint64_t off = now + 300000000ULL;
+			if (sbl_off_allowed(off, now, first) && !sbl_sleep_disabled(0)) {
+				slept++;        /* powerd's idle sleep 9 s after the display went off: a panic on this kernel */
+			}
+			now = off + 9 * S;
+		}
+		CHECK(slept == 0, "seed %d: %d idle sleeps entered (each one a panic into TWRP)", s, slept);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -172,10 +193,11 @@ main(int argc, char **argv)
 	test_off_model(seeds);
 	test_revert_fixed();
 	test_revert_model(seeds);
+	test_sleep(seeds);
 	if (fails) {
 		fprintf(stderr, "sweetbl_policy_test: %d failure(s)\n", fails);
 		return 1;
 	}
-	printf("sweetbl_policy_test: calibration, nits table, display off and withdraw rules hold (%d seeds)\n", seeds);
+	printf("sweetbl_policy_test: calibration, nits table, display off, system sleep and withdraw rules hold (%d seeds)\n", seeds);
 	return 0;
 }

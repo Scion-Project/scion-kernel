@@ -92,4 +92,18 @@ sbl_client_gone(struct sbl_revert *r, uint64_t lived_ns, int published)
 	return 0;
 }
 
+/*
+ * System sleep. Once iOS's display off is honoured, powerd puts the system to idle sleep about 9 s later (phone 2, 14
+ * December: "Sleep Reason Idle Sleep", ON_STATE->SLEEP_STATE, IOCPUSleepKernel), and this kernel cannot suspend a CPU:
+ * SweetCPU.cpp panics ("CPU halt/suspend is not implemented") and the phone resets into TWRP. So IOPMrootDomain is told
+ * that sleep is disabled (its gSleepDisabledFlag, as a device tree's "sleep-disabled" would), unless the boot argument
+ * sweetsleep is non-zero (for whoever builds suspend and its wake sources, docs/ios27/SLEEP.md stage 2). The screen
+ * still goes off; the system stays on, as it did before any display off was honoured.
+ */
+static inline int
+sbl_sleep_disabled(uint32_t sweetsleep)
+{
+	return sweetsleep == 0;
+}
+
 #endif /* HAKIOS_SWEETBL_POLICY_H */
