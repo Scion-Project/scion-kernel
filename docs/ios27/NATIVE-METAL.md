@@ -71,6 +71,17 @@ in `mtl2-env`). The proven launch removes its marker and does not arm it again, 
 never exits cleanly; before the proof, 10 December, every reboot did). A launch that dies early is still marked, so a
 crash at start costs one restart, never a boot loop.
 
+**Processes that stay native** (`/var/local/mtl2-native-stay`, mtl2-clients' syntax; step 83 writes `cameracaptured`,
+`METAL_NATIVE_STAY=` names others, empty removes it). A listed process stays on mali-metal whatever happens: a refusal or a
+failed command buffer is logged (`not marked (mtl2-native-stay)`) but never marked and never ends the process, no armed file
+is written, and a marker an earlier launch left is removed at device open (`listed in mtl2-native-stay: ... removed`). It is
+for a process that metal2vulkan serves worse than mali-metal's refusals do. cameracaptured, with the Camera never opened, has
+pipelines of its graph refused at launch (tile shaders, compare samplers, SIMD-group kernels) and carries on; marked for
+that, its next launch was metal2vulkan's (phone 2, N8, 14 Dec), which refuses the same imageblocks, compiled its large
+fragment shaders for 90 s of CPU each until PanVK's budget abandoned them, and passed cameracaptured's 256 MB memory limit
+within about 12 minutes: killed and started again 70 times in 9 hours, one core busy throughout, both camera sensors powered
+up at each launch.
+
 **A proof of a process's own** (`/var/local/mtl2-native-proven`, absent by default). 600 command buffers fit a compositor,
 not a process that draws on demand: WebKit's GPU process completed fewer than 10 in 2 min on example.com (phone 2, 12 Dec,
 W1), and WebKit or runningboardd kills it when Safari closes, so its marker always stayed and its next launch was

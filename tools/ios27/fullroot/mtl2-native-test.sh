@@ -142,9 +142,15 @@ MM_IDLE_HEAP=1
 MM_MSAA=1
 MM_DEPTH=1
 MM_VISIBLE=1" ]]'
-before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")
+check "83 on: cameracaptured stays on mali-metal (mtl2-native-stay), no other process does" 'listed mtl2-native-stay cameracaptured && ! listed mtl2-native-stay backboardd && ! listed mtl2-native-stay SpringBoard'
+before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-stay")
 METAL_EVERYWHERE=1 bash "$E" "$T/r" >/dev/null 2>&1
-check "83 on: idempotent" '[[ "$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env")" == "$before" ]]'
+check "83 on: idempotent" '[[ "$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-stay")" == "$before" ]]'
+METAL_NATIVE_STAY="cameracaptured MapKit*" bash "$E" "$T/r" >/dev/null 2>&1
+check "83 on: METAL_NATIVE_STAY names the list" '[[ "$(cat "$L/mtl2-native-stay")" == "cameracaptured MapKit*" ]] && listed mtl2-native-stay cameracaptured'
+METAL_NATIVE_STAY= bash "$E" "$T/r" >/dev/null 2>&1
+check "83 on: METAL_NATIVE_STAY empty: no mtl2-native-stay" '[[ ! -e $L/mtl2-native-stay ]]'
+bash "$E" "$T/r" >/dev/null 2>&1
 echo "MobileSafari 5 5" > "$L/mtl2-native-proven"
 METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE=backboardd METAL_BRIDGE_CLIENTS="SpringBoard" bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: METAL_DENY names and patterns get no device" '! listed mtl2-clients Camera && ! listed mtl2-clients AegirPoster && ! listed mtl2-clients PosterBoard && listed mtl2-clients MobileSafari'
@@ -152,11 +158,14 @@ check "83 on: METAL_NATIVE_DENY and METAL_BRIDGE_CLIENTS put a process on the br
 backboardd 600 15
 * 1 2" ]] && ! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
 out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
-check "83 off again: mtl2-bridge removed" '[[ ! -e $L/mtl2-bridge ]]'
+check "83 off again: mtl2-bridge and mtl2-native-stay removed" '[[ ! -e $L/mtl2-bridge && ! -e $L/mtl2-native-stay ]]'
 # twins: the step without its mtl2-bridge line, and without its switch, are told apart from it
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
 grep -v '^same "\$BR" ' "$E" > "$T/twin1.sh"; bash "$T/twin1.sh" "$T/r" >/dev/null 2>&1
 check "83 twin: without the mtl2-bridge line no process is held off the bridge" '! cmp -s "$E" "$T/twin1.sh" && ! listed mtl2-bridge backboardd && [[ ! -e $L/mtl2-bridge ]]'
+root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
+grep -v '^if \[\[ -n \$STAY \]\]' "$E" > "$T/twin6.sh"; bash "$T/twin6.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the stay line cameracaptured is marked by its refusals (the N8 crash loop)" '! cmp -s "$E" "$T/twin6.sh" && [[ ! -e $L/mtl2-native-stay ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
 grep -v "^touch \"\$L/mtl2-native-proven\"" "$E" > "$T/twin3.sh"; bash "$T/twin3.sh" "$T/r" >/dev/null 2>&1
 check "83 twin: without the proof line an app closed from the switcher would go to the bridge" '! cmp -s "$E" "$T/twin3.sh" && ! grep -qs "^\* " $L/mtl2-native-proven'
