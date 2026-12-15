@@ -71,16 +71,19 @@ sbl_off_allowed(uint64_t now, uint64_t press, uint64_t first_power)
  * a row less than SBL_REVERT_LIFE_NS after it opened, while the backlight service is published, is a crash loop of
  * CoreBrightness: the service is withdrawn, and the next backboardd finds no backlight, as before this change. A life
  * longer than that (a respring after a day) starts the count again. A reboot starts it again too (this is memory).
+ * backboardd holds three framebuffer clients: each process counts once, at the first of its clients to go (by pid; phone
+ * 2, 15 December: one kill counted three times withdrew the service after a single crash).
  */
 #define SBL_REVERT_DEATHS       2
 #define SBL_REVERT_LIFE_NS      120000000000ULL
-struct sbl_revert { uint32_t short_deaths; int withdrawn; };
+struct sbl_revert { uint32_t short_deaths; int withdrawn; int last_pid; };
 static inline int
-sbl_client_gone(struct sbl_revert *r, uint64_t lived_ns, int published)
+sbl_client_gone(struct sbl_revert *r, int pid, uint64_t lived_ns, int published)
 {
-	if (r->withdrawn || !published) {
+	if (r->withdrawn || !published || pid == r->last_pid) {
 		return 0;
 	}
+	r->last_pid = pid;
 	if (lived_ns >= SBL_REVERT_LIFE_NS) {
 		r->short_deaths = 0;
 		return 0;

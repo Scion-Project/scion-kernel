@@ -3,7 +3,7 @@
 # The S9 backlight's rules (drivers/display/sweetfb/hakios.sweetbl_policy.h, which the ios-27 kernel's
 # iokit/Kernel/arm/SweetBacklight.cpp and SweetFramebuffer.cpp take through profiles/ios-27.copy) on this machine:
 # tools/sweetbl_policy_test.c checks what CoreBrightness is given, when iOS's display off is honoured and when the service
-# withdraws itself, under the address and undefined-behaviour sanitizers; then six broken copies of the header must fail.
+# withdraws itself, under the address and undefined-behaviour sanitizers; then seven broken copies of the header must fail.
 # usage: tools/sweetbl-policy-test.sh [seeds]
 set -e
 cd "$(dirname "$0")/.."
@@ -28,5 +28,6 @@ broken 's/{ "lMinPanel", SBL_FIX(SBL_NITS_MIN) },//' "a calibration key missing"
 broken 's/0x01b214fc, 0x01f40000/0x01f40000, 0x01b214fc/' "a nits table that falls at the top"
 broken 's/now - first_power >= SBL_OFF_SETTLE_NS/now - first_power >= 0/' "the boot's own display off honoured"
 broken 's/r->short_deaths = 0;//' "a long life not starting the count again"
-broken 's/if (r->withdrawn || !published)/if (r->withdrawn)/' "deaths counted with no service published"
+broken 's/r->withdrawn || !published || pid/r->withdrawn || pid/' "deaths counted with no service published"
 broken 's/return sweetsleep == 0;/return 0;/' "system sleep left allowed"
+broken 's/ || pid == r->last_pid) {/) {/' "each framebuffer client of one process counted"
