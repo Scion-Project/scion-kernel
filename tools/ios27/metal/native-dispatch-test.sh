@@ -92,10 +92,11 @@ mmd_last_error(void)
 }
 /* command buffers: FAKE_CB_STATUS is the status each reports (4 completed by default, 5 an error; 2 running until
  * waited for) */
-static int cb_, waited_;
+static int cb_, waited_, cbn_;
 NmbCommandBuffer *
 mmd_command_buffer_new(NmbQueue *q)
 {
+   cbn_++;
    return (NmbCommandBuffer *)&cb_;
 }
 void
@@ -106,6 +107,12 @@ mmd_command_buffer_release(NmbCommandBuffer *cb)
 uint64_t
 mmd_command_buffer_status(const NmbCommandBuffer *cb)
 {
+   /* FAKE_CB_PATTERN: the status of each command buffer in turn, one digit each, the last repeated ("5545") */
+   const char *pat = getenv("FAKE_CB_PATTERN");
+   if (pat && *pat) {
+      const size_t len = strlen(pat), i = cbn_ > 0 ? (size_t)cbn_ - 1 : 0;
+      return (uint64_t)(pat[i < len ? i : len - 1] - '0');
+   }
    return getenv("FAKE_CB_STATUS") && !waited_ ? strtoull(getenv("FAKE_CB_STATUS"), NULL, 0) : 4;
 }
 int
@@ -465,6 +472,44 @@ cp "$T/lib/libmali_metal.so" "$T/twin5/"; echo "cameracaptured dispatch*" > "$ST
 n=$((n+1)); if stay_cases "$T/twin5/dispatchtest" "$T/twin5/libvulkan_panfrost.so" > "$T/out.twin5" 2>&1; then echo "FAIL: twin: without the lookup the stay cases passed"; bad=1;
 	else grep -q STAYFAIL "$T/out.twin5" || { echo "FAIL: twin: failed for another reason"; cat "$T/out.twin5"; bad=1; }; fi
 rm -f "$ST"; rmm "$MARK"
+
+# mtl2-native-recover (GPU fault 1215): a failed command buffer is dropped in place, never marked, no exit, while command
+# buffers complete between failures; MTL2_NATIVE_RECOVER_RUN in a row restart the process unmarked; refusals mark as before
+RV=$T/var/mtl2-native-recover
+recover_cases() { # $1: the program, $2 its loader (the twin runs them and must fail one)
+	prog=$1; lib=$2; rbad=0
+	rmm "$MARK"; echo "backboardd dispatch*" > "$RV"
+	rc=0; FAKE_CB_PATTERN=4544544 "$prog" "$lib" cb7 > "$T/out.rv1" 2>&1 || rc=$?
+	[ $rc -eq 0 ] && [ "$(grep -c '^RELEASED' "$T/out.rv1")" = 7 ] && [ -z "$(marks "$MARK")" ] &&
+		grep -q 'listed in .*mtl2-native-recover' "$T/out.rv1" &&
+		grep -q 'failed on the GPU: GPU fault 0x58 (stand-in); dropped, not marked (mtl2-native-recover): 1 failed' "$T/out.rv1" ||
+		{ echo "RECOVERFAIL two failures between completions: exit (rc $rc), marked, or not said"; sed 's/^/    /' "$T/out.rv1"; marks "$MARK"; rbad=1; }
+	"$prog" "$lib" > "$T/out.rv2" 2>&1 || true
+	grep -q '^DEVICE mali-metal native=1' "$T/out.rv2" || { echo "RECOVERFAIL the next launch: not mali-metal"; sed 's/^/    /' "$T/out.rv2"; rbad=1; }
+	rc=0; FAKE_CB_PATTERN=45 MTL2_NATIVE_RECOVER_RUN=3 "$prog" "$lib" cb6 > "$T/out.rv3" 2>&1 || rc=$?
+	[ $rc -eq 70 ] && [ "$(grep -c '^RELEASED' "$T/out.rv3")" = 3 ] && [ -z "$(cat "$MARK" 2>/dev/null)" ] &&
+		grep -q '3 command buffers in a row failed on the GPU (MTL2_NATIVE_RECOVER_RUN 3).*not marked' "$T/out.rv3" ||
+		{ echo "RECOVERFAIL a run of 3: no exit 70 after the third (rc $rc), or marked"; sed 's/^/    /' "$T/out.rv3"; rbad=1; }
+	"$prog" "$lib" > "$T/out.rv4" 2>&1 || true
+	grep -q '^DEVICE mali-metal native=1' "$T/out.rv4" || { echo "RECOVERFAIL after the restart: not mali-metal"; sed 's/^/    /' "$T/out.rv4"; rbad=1; }
+	rmm "$MARK"; "$prog" "$lib" compute > "$T/out.rv5" 2>&1 || true
+	grep -q 'metal2vulkan from its next launch' "$T/out.rv5" && [ -n "$(marks "$MARK")" ] ||
+		{ echo "RECOVERFAIL a refusal did not mark as before"; sed 's/^/    /' "$T/out.rv5"; rbad=1; }
+	rmm "$MARK"; return $rbad
+}
+n=$((n+5)); recover_cases "$T/dispatchtest" "$LOADER" > "$T/out.recover" 2>&1 || { bad=1; cat "$T/out.recover"; }
+# not listed: a failed command buffer marks and exits as before
+echo "backboardd" > "$RV"; rmm "$MARK"; FAKE_CB_PATTERN=45 run "$LOADER" cb2
+n=$((n+1)); [ $rc -eq 70 ] && [ -n "$(marks "$MARK")" ] || { echo "FAIL: mtl2-native-recover not listing this process: no exit 70 or no marker (rc $rc)"; sed 's/^/    /' "$out"; bad=1; }
+# twin: the generated file without the lookup marks and exits a listed process (as before 15 December)
+sed 's|nmd_recover = !nmd_stay \&\& nmd_listed(NMD_VAR "/mtl2-native-recover");|nmd_recover = 0;|' "$T/gen/NativeMetalDispatch.c" > "$T/twin6.c"
+n=$((n+1)); cmp -s "$T/twin6.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the recover lookup is not in the generated file"; bad=1; }
+mkdir -p "$T/twin6"; $CC -std=c11 -Wall -Werror -Wno-unused-variable -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/twin6/dispatchtest" "$T/main.c" "$T/twin6.c" "$T/bridge.c" $LDX
+cp "$T/lib/libmali_metal.so" "$T/twin6/"
+n=$((n+1)); if recover_cases "$T/twin6/dispatchtest" "$T/twin6/libvulkan_panfrost.so" > "$T/out.twin6" 2>&1; then echo "FAIL: twin: without the lookup the recover cases passed"; bad=1;
+	else grep -q RECOVERFAIL "$T/out.twin6" || { echo "FAIL: twin: failed for another reason"; cat "$T/out.twin6"; bad=1; }; fi
+rm -f "$RV"; rmm "$MARK"
 
 # mtl2-bridge: the processes that may have metal2vulkan's device (57 MiB of wired memory each, METAL-MEMORY.md). Absent
 # (every case above): any process. Present: a process off it draws on mali-metal or has no Metal device.
