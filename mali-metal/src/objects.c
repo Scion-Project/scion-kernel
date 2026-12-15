@@ -2316,7 +2316,17 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
  * on Bifrost v6 unless MM_AFBC=0 is in the process's environment (read at each creation, so a test may switch it).
  * What it does is counted (mm_objects_afbc_stats): made, demoted (to linear before a CPU blit, never drawn), refused
  * (a CPU blit on one the GPU already used). */
-static uint64_t mo_afbc_made, mo_afbc_demoted, mo_afbc_refused;
+static uint64_t mo_afbc_made, mo_afbc_demoted, mo_afbc_refused, mo_afbc_zeroed, mo_afbc_zeroed_bytes, mo_afbc_unmapped;
+
+/* MM_AFBC_ZERO (GPU fault 1215), on unless MM_AFBC_ZERO=0: an AFBC texture's headers are zeroed when it is made. Its
+ * memory comes from the resource cache with whatever the last owner left in it, and a header of old bytes sends the
+ * GPU's texture reads and tile preloads to body offsets anywhere in the address space -- the WidgetRenderer and
+ * backboardd read faults (AS_FAULTSTATUS 0x...c1/c2/c3). Read at each creation, so a test may switch it. */
+static bool
+mo_afbc_zero_on(void)
+{
+   return mm_env_uint("MM_AFBC_ZERO", 1, 1) != 0;
+}
 
 static bool
 mo_afbc_on(void)
@@ -2334,6 +2344,9 @@ mm_objects_afbc_stats(struct mm_afbc_stats *s)
    s->made = __atomic_load_n(&mo_afbc_made, __ATOMIC_RELAXED);
    s->demoted = __atomic_load_n(&mo_afbc_demoted, __ATOMIC_RELAXED);
    s->refused = __atomic_load_n(&mo_afbc_refused, __ATOMIC_RELAXED);
+   s->zeroed = __atomic_load_n(&mo_afbc_zeroed, __ATOMIC_RELAXED);
+   s->zeroed_bytes = __atomic_load_n(&mo_afbc_zeroed_bytes, __ATOMIC_RELAXED);
+   s->unmapped = __atomic_load_n(&mo_afbc_unmapped, __ATOMIC_RELAXED);
 }
 
 bool
@@ -2499,7 +2512,7 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    const uint64_t pitch = mo_row_pitch(desc->format, desc->width);
    const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
    const bool memoryless = ((desc->options >> 4) & 0xf) == 3;
-   const bool afbc = !memoryless && mo_texture_use_afbc(desc);
+   bool afbc = !memoryless && mo_texture_use_afbc(desc);
    /* an AFBC texture's memory fits its linear layout too, so a CPU blit before any GPU use may demote it in place */
    uint64_t size = mo_texture_bytes(d, desc);
    if (afbc) {
@@ -2519,12 +2532,22 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    bool recycled = false;
    if (!mo_bo_take(d, size, false, "mmd-texture", &bo, &recycled))
       return NULL;
+   const bool zero = afbc && mo_afbc_zero_on();
+   if (zero && !bo.cpu) {
+      /* no CPU view to zero the headers through: linear (the memory fits it), never AFBC over old bytes */
+      afbc = false;
+      __atomic_add_fetch(&mo_afbc_unmapped, 1, __ATOMIC_RELAXED);
+   }
    NmbTexture *t = mo_texture_make(d, desc, NULL, bo.gpu, afbc ? 0 : pitch, &bo, afbc);
    if (!t)
       mo_bo_put(d, &bo);
-   else if (afbc)
+   else if (afbc) {
       __atomic_add_fetch(&mo_afbc_made, 1, __ATOMIC_RELAXED);
-   else
+      if (zero) {
+         __atomic_add_fetch(&mo_afbc_zeroed, 1, __ATOMIC_RELAXED);
+         __atomic_add_fetch(&mo_afbc_zeroed_bytes, mm_image_afbc_zero_headers(t->image, bo.cpu), __ATOMIC_RELAXED);
+      }
+   } else
       t->stale = !recycled || !bo.cpu ? 0
                  : desc->type == 2 && desc->levels <= 16 ? (uint16_t)((1u << desc->levels) - 1) : 1;
    return t;
