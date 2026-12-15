@@ -75,6 +75,16 @@ refuses the same imageblocks, spends 90 s of CPU on each of its large fragment s
 abandons it, and passes cameracaptured's 256 MB memory limit within 12 minutes: launchd started it again, and again,
 8 to 9 times an hour, each launch powering both camera sensors up. Step 83 writes it ("cameracaptured" by default).
 
+/var/local/mtl2-native-recover (mtl2-clients' syntax; absent: none) names processes whose failed command buffers are
+recovered in place (GPU fault 1215, 15 December 2026): a command buffer that failed on the GPU (a fault, a hang the
+kernel ended) is logged (the first, then at 10, 100, ...) and dropped -- the next frame is drawn as usual -- never marked
+and never an exit, so long as command buffers complete between the failures. MTL2_NATIVE_RECOVER_RUN (30) failed in a
+row, with none completed between, is a GPU that no longer finishes this process's frames (N9's black screen): the process
+exits (status 70) unmarked and disarmed (no strike), so launchd starts it again, on mali-metal, with new memory. Refusals mark as before. Step 83
+writes it ("backboardd" by default): its fault at 14:50Z on 14 December (phone 2: a texture whose AFBC headers were a
+recycled buffer's old bytes) sent it, the compositor, to metal2vulkan for good. A process mtl2-native-stay lists already
+never marks nor exits; this file does not change it.
+
 An app in the background is not armed (nmd_app_state, from UIKit's did-enter-background and will-enter-foreground
 notifications): runningboardd kills suspended apps for memory or from the app switcher, which says nothing about
 mali-metal, and before 14 December such a kill sent the next launch of Settings or Notes to the bridge. It is armed again
@@ -238,6 +248,10 @@ nmd_reap(void)
 
 /* listed in mtl2-native-stay: nothing marks this process (see the header) */
 static int nmd_stay;
+/* listed in mtl2-native-recover: a failed command buffer is dropped, not marked (see the header); the failures in a row
+ * (none completed between), of the process, and the run that ends it */
+static int nmd_recover;
+static unsigned long nmd_fail_run, nmd_fail_total, nmd_recover_run;
 
 /* mtl2-native-stay: the marker and the armed files an earlier launch of this name left go (said, with the marker's line) */
 static void
@@ -461,7 +475,29 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
       nmd_mm_wait(cb, UINT64_MAX);
       status = nmd_mm_status(cb);
    }
-   if (status == 5) {
+   if (status == 5 && nmd_recover) {
+      /* mtl2-native-recover: dropped in place, not marked; a long run of them restarts the process, unmarked */
+      const unsigned long run = __atomic_add_fetch(&nmd_fail_run, 1, __ATOMIC_SEQ_CST);
+      const unsigned long total = __atomic_add_fetch(&nmd_fail_total, 1, __ATOMIC_SEQ_CST);
+      unsigned long p = 1;
+      while (p < total && p <= (unsigned long)-1 / 10)
+         p *= 10;
+      if (p == total || run >= nmd_recover_run) {
+         char why[256] = "";
+         nmd_mm_error(cb, why, sizeof(why));
+         nmd_log("native-metal: a command buffer failed on the GPU: %s; dropped, not marked (mtl2-native-recover): %lu "
+                 "failed in this launch, %lu in a row", why[0] ? why : "no reason given", total, run);
+      }
+      if (run >= nmd_recover_run) {
+         nmd_log("native-metal: %lu command buffers in a row failed on the GPU (MTL2_NATIVE_RECOVER_RUN %lu): %s exits "
+                 "(status %d), not marked, so that it is started again on mali-metal", run, nmd_recover_run,
+                 nmd_process(), NMD_FAILED_EXIT_STATUS);
+         pthread_mutex_lock(&nmd_marker_lock);
+         nmd_disarm(); /* no armed file: this end is no strike, so it never adds up to metal2vulkan */
+         pthread_mutex_unlock(&nmd_marker_lock);
+         _exit(NMD_FAILED_EXIT_STATUS);
+      }
+   } else if (status == 5) {
       char why[256] = "", reason[320];
       nmd_mm_error(cb, why, sizeof(why));
       snprintf(reason, sizeof(reason), "mali-metal: a command buffer failed on the GPU: %s",
@@ -469,6 +505,7 @@ nmd_command_buffer_release(NmbCommandBuffer *cb)
       nmd_on_refusal("command_buffer_commit", reason);
       nmd_failed_exit();
    } else if (status == 4) {
+      __atomic_store_n(&nmd_fail_run, 0, __ATOMIC_SEQ_CST);
       unsigned long n = __atomic_add_fetch(&nmd_completed, 1, __ATOMIC_SEQ_CST), p = 1;
       while (p < n && p <= (unsigned long)-1 / 10)
          p *= 10;
@@ -572,6 +609,10 @@ nmd_device_open(const char *loader, const char *cache)
    if (!nmd_listed(NMD_VAR "/mtl2-native"))
       return nmd_bridge_open(loader, cache);
    nmd_stay = nmd_listed(NMD_VAR "/mtl2-native-stay");
+   nmd_recover = !nmd_stay && nmd_listed(NMD_VAR "/mtl2-native-recover");
+   nmd_recover_run = nmd_env_ul("MTL2_NATIVE_RECOVER_RUN", 30);
+   if (nmd_recover_run < 1)
+      nmd_recover_run = 1;
    if (nmd_stay)
       nmd_unmark();
    else
@@ -693,6 +734,9 @@ nmd_device_open(const char *loader, const char *cache)
               (unsigned)(sizeof(nmd_names) / sizeof(nmd_names[0])), NMD_VAR "/mtl2-native-stay");
       return d;
    }
+   if (nmd_recover)
+      nmd_log("native-metal: listed in %s: a command buffer that fails on the GPU is dropped in place, never marked; %lu "
+              "in a row restart this process, unmarked", NMD_VAR "/mtl2-native-recover", nmd_recover_run);
    nmd_armed_path(path, sizeof(path));
    /* N10.2: where the library is loaded, so a crash report's addresses symbolize (atos -l <this>) */
    Dl_info where;

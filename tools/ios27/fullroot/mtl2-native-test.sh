@@ -151,6 +151,14 @@ check "83 on: METAL_NATIVE_STAY names the list" '[[ "$(cat "$L/mtl2-native-stay"
 METAL_NATIVE_STAY= bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: METAL_NATIVE_STAY empty: no mtl2-native-stay" '[[ ! -e $L/mtl2-native-stay ]]'
 bash "$E" "$T/r" >/dev/null 2>&1
+check "83 on: backboardd's failed command buffers are recovered in place (mtl2-native-recover), no other process's" 'listed mtl2-native-recover backboardd && ! listed mtl2-native-recover SpringBoard && ! listed mtl2-native-recover cameracaptured'
+METAL_NATIVE_RECOVER="backboardd WidgetRenderer*" bash "$E" "$T/r" >/dev/null 2>&1
+check "83 on: METAL_NATIVE_RECOVER names the list" '[[ "$(cat "$L/mtl2-native-recover")" == "backboardd WidgetRenderer*" ]]'
+METAL_NATIVE_RECOVER= bash "$E" "$T/r" >/dev/null 2>&1
+check "83 on: METAL_NATIVE_RECOVER empty: no mtl2-native-recover" '[[ ! -e $L/mtl2-native-recover ]]'
+grep -v '^if \[\[ -n \$RECOVER \]\]' "$E" > "$T/twin7.sh"; bash "$T/twin7.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the recover line backboardd's first GPU fault marks it (the 14 Dec bridge)" '! cmp -s "$E" "$T/twin7.sh" && [[ ! -e $L/mtl2-native-recover ]]'
+bash "$E" "$T/r" >/dev/null 2>&1
 echo "MobileSafari 5 5" > "$L/mtl2-native-proven"
 METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE=backboardd METAL_BRIDGE_CLIENTS="SpringBoard" bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: METAL_DENY names and patterns get no device" '! listed mtl2-clients Camera && ! listed mtl2-clients AegirPoster && ! listed mtl2-clients PosterBoard && listed mtl2-clients MobileSafari'
@@ -158,7 +166,7 @@ check "83 on: METAL_NATIVE_DENY and METAL_BRIDGE_CLIENTS put a process on the br
 backboardd 600 15
 * 1 2" ]] && ! listed mtl2-native SpringBoard && listed mtl2-bridge SpringBoard && listed mtl2-native MobileSafari && ! listed mtl2-bridge MobileSafari'
 out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
-check "83 off again: mtl2-bridge and mtl2-native-stay removed" '[[ ! -e $L/mtl2-bridge && ! -e $L/mtl2-native-stay ]]'
+check "83 off again: mtl2-bridge, mtl2-native-stay and mtl2-native-recover removed" '[[ ! -e $L/mtl2-bridge && ! -e $L/mtl2-native-stay && ! -e $L/mtl2-native-recover ]]'
 # twins: the step without its mtl2-bridge line, and without its switch, are told apart from it
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
 grep -v '^same "\$BR" ' "$E" > "$T/twin1.sh"; bash "$T/twin1.sh" "$T/r" >/dev/null 2>&1

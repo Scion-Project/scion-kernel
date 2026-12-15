@@ -17,6 +17,11 @@
 #       in part at launch while the Camera is closed; marked for that, its next launch on metal2vulkan compiled for 90 s a
 #       shader and passed its 256 MB limit, killed and started again 8-9 times an hour, both sensors powered up each time
 #       (phone 2, N8, 14 Dec 2026).
+#     - /private/var/local/mtl2-native-recover = "${METAL_NATIVE_RECOVER-backboardd}" (empty: the file removed): processes
+#       whose failed command buffers (a GPU fault, a hang the kernel ended) are dropped in place, never marked, never an
+#       exit, while frames complete between them; 30 in a row (MTL2_NATIVE_RECOVER_RUN) restart the process unmarked, on
+#       mali-metal (gen-native-dispatch.py). backboardd: one fault at 14:50Z on 14 Dec (phone 2: AFBC headers of a recycled
+#       buffer, fixed by MM_AFBC_ZERO) ended it, marked, and sent the compositor to metal2vulkan for good.
 #     - /private/var/local/mtl2-native-proven = "backboardd 600 15" and "* $METAL_PROVEN" (default "1 2") added after
 #       the lines step 82 wrote, unless a "* " line is there (the first line that matches wins): an app is proven once
 #       one command buffer completed 2 s after its device opened, so closing it from the switcher (a kill) does not send
@@ -40,7 +45,7 @@ ON=${METAL_EVERYWHERE:-1}
 same() { [[ -f $2 ]] && [[ "$(cat "$2")" == "$1" ]] || printf '%s\n' "$1" > "$2"; }   # same TEXT FILE : write only on a change
 minus() { local o="" w; for w in $1; do o="$o -${w#-}"; done; printf '%s' "$o"; }     # minus "A B" : " -A -B"
 if [[ $ON != 1 ]]; then
-    rm -f "$L/mtl2-bridge" "$L/mtl2-native-stay"
+    rm -f "$L/mtl2-bridge" "$L/mtl2-native-stay" "$L/mtl2-native-recover"
     echo "83-metal-everywhere: OFF (METAL_EVERYWHERE=$ON): the lists stay as steps 80 and 82 wrote them, no mtl2-bridge"
     exit 0
 fi
@@ -59,6 +64,8 @@ BR="${METAL_BRIDGE:-*}"; [[ -z ${METAL_BRIDGE_CLIENTS:-} ]] || BR="$BR $METAL_BR
 same "$BR" "$L/mtl2-bridge"
 STAY="${METAL_NATIVE_STAY-cameracaptured}"
 if [[ -n $STAY ]]; then same "$STAY" "$L/mtl2-native-stay"; else rm -f "$L/mtl2-native-stay"; fi
+RECOVER="${METAL_NATIVE_RECOVER-backboardd}"
+if [[ -n $RECOVER ]]; then same "$RECOVER" "$L/mtl2-native-recover"; else rm -f "$L/mtl2-native-recover"; fi
 touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* %s\n' "${METAL_PROVEN:-1 2}" >> "$L/mtl2-native-proven"
 touch "$L/mtl2-env"
 T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=\|^MM_MSAA=\|^MM_DEPTH=\|^MM_VISIBLE=' "$L/mtl2-env" > "$T" || true
@@ -66,5 +73,6 @@ printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\nMM_MSAA=1\nMM_DEPTH=1\nMM_VISIBLE=1\n' >
 cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
 chown 0:0 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven" 2>/dev/null || true
 [[ ! -f $L/mtl2-native-stay ]] || chown 0:0 "$L/mtl2-native-stay" 2>/dev/null || true
+[[ ! -f $L/mtl2-native-recover ]] || { chown 0:0 "$L/mtl2-native-recover" 2>/dev/null || true; chmod 0644 "$L/mtl2-native-recover"; }
 chmod 0644 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven"
 echo "83-metal-everywhere: ON  mtl2-clients: $(cat "$L/mtl2-clients") | mtl2-native: $(cat "$L/mtl2-native") | mtl2-bridge: $(cat "$L/mtl2-bridge") | env: $(tr '\n' ' ' < "$L/mtl2-env")"
