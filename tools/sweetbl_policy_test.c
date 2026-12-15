@@ -124,23 +124,29 @@ test_off_model(int seeds)
 static void
 test_revert_fixed(void)
 {
-	struct sbl_revert r = { 0, 0 };
-	CHECK(!sbl_client_gone(&r, 5 * S, 1), "one crash withdrew");
-	CHECK(sbl_client_gone(&r, 5 * S, 1), "two crashes in a row did not withdraw");
+	struct sbl_revert r = { 0, 0, 0 };
+	CHECK(!sbl_client_gone(&r, 101, 5 * S, 1), "one crash withdrew");
+	CHECK(sbl_client_gone(&r, 102, 5 * S, 1), "two crashes in a row did not withdraw");
 	CHECK(r.withdrawn, "not withdrawn");
-	CHECK(!sbl_client_gone(&r, 5 * S, 1), "withdrew twice");
-	struct sbl_revert q = { 0, 0 };
-	CHECK(!sbl_client_gone(&q, 5 * S, 1), "one crash withdrew");
-	CHECK(!sbl_client_gone(&q, 3 * 3600 * S, 1), "a long life withdrew");
-	CHECK(!sbl_client_gone(&q, 5 * S, 1), "a crash after a long life withdrew (the count must start again)");
-	CHECK(sbl_client_gone(&q, 1 * S, 1), "two crashes after a long life did not withdraw");
-	struct sbl_revert u = { 0, 0 };
+	CHECK(!sbl_client_gone(&r, 103, 5 * S, 1), "withdrew twice");
+	struct sbl_revert q = { 0, 0, 0 };
+	CHECK(!sbl_client_gone(&q, 104, 5 * S, 1), "one crash withdrew");
+	CHECK(!sbl_client_gone(&q, 105, 3 * 3600 * S, 1), "a long life withdrew");
+	CHECK(!sbl_client_gone(&q, 106, 5 * S, 1), "a crash after a long life withdrew (the count must start again)");
+	CHECK(sbl_client_gone(&q, 107, 1 * S, 1), "two crashes after a long life did not withdraw");
+	struct sbl_revert u = { 0, 0, 0 };
 	for (int i = 0; i < 10; i++) {
-		CHECK(!sbl_client_gone(&u, S, 0), "withdrew a service that is not published");
+		CHECK(!sbl_client_gone(&u, 108, S, 0), "withdrew a service that is not published");
 	}
 	CHECK(u.short_deaths == 0, "counted deaths with no service");
-	struct sbl_revert b = { 0, 0 };
-	CHECK(!sbl_client_gone(&b, SBL_REVERT_LIFE_NS, 1) && !sbl_client_gone(&b, SBL_REVERT_LIFE_NS, 1),
+	struct sbl_revert m = { 0, 0, 0 };
+	for (int c = 0; c < 3; c++) {
+		CHECK(!sbl_client_gone(&m, 200, 5 * S, 1), "one backboardd with three clients withdrew (client %d)", c);
+	}
+	CHECK(m.short_deaths == 1, "one backboardd's three clients counted %u times", m.short_deaths);
+	CHECK(sbl_client_gone(&m, 201, 5 * S, 1), "a second process's crash did not withdraw");
+	struct sbl_revert b = { 0, 0, 0 };
+	CHECK(!sbl_client_gone(&b, 109, SBL_REVERT_LIFE_NS, 1) && !sbl_client_gone(&b, 110, SBL_REVERT_LIFE_NS, 1),
 	    "a life of exactly %llu s counted as a crash", (unsigned long long)(SBL_REVERT_LIFE_NS / S));
 }
 
@@ -149,13 +155,17 @@ static void
 test_revert_model(int seeds)
 {
 	for (int s = 0; s < seeds; s++) {
-		struct sbl_revert r = { 0, 0 };
+		struct sbl_revert r = { 0, 0, 0 };
 		int run = 0, want = 0;
 		for (int i = 0; i < 40 && !r.withdrawn; i++) {
 			uint64_t life = rnd(3) ? (120 + rnd(100000)) * S : (1 + rnd(119)) * S;
 			run = life < SBL_REVERT_LIFE_NS ? run + 1 : 0;
 			want = run >= SBL_REVERT_DEATHS;
-			int got = sbl_client_gone(&r, life, 1);
+			/* backboardd's three framebuffer clients go together: one death */
+			int got = 0;
+			for (int c = 0; c < 3; c++) {
+				got |= sbl_client_gone(&r, 1000 + i, life + c * 1000000ULL, 1);
+			}
 			CHECK(got == want, "seed %d death %d (lived %llu s, %d short in a row): withdraw %d, want %d", s, i,
 			    (unsigned long long)(life / S), run, got, want);
 		}
