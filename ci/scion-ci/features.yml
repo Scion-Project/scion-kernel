@@ -62,6 +62,12 @@
   on_if: '(^|\s)sbpv=\d+'
   arg: sbpv
   pr477: d91994ec
+- key: backlight
+  switch: backlight=1
+  what: the S9 backlight CoreBrightness takes (panel off at lock, the wake press kept)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)backlight=1(\s|$)'
+  arg: backlight
 - key: macho_lse
   switch: ENABLE_MACHO_LSE=1 (root step 96)
   what: LSE rewrite outside the shared cache
