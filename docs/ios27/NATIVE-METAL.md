@@ -64,12 +64,15 @@ today), is marked, and has no device from its next launch until the marker is re
 The memory budget is the kernel's cap (`sbm_cap_mb=`, `sbm_client_cap_mb=` or `sweetspeed&134217728`, LIQUID-GLASS.md).
 
 The safety net (§7, "Fallback"): the launch guard's marker is armed before mali-metal loads. A refusal or a GPU-failed
-command buffer always leaves it. A crash, a kill, a hang the watchdog ends or a reboot leaves it **until the launch is
-proven**: 600 command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`
+command buffer always leaves it, at once. A reboot never does, and nor does a lack of frames (backboardd at a lock screen
+draws nothing, so it is not proven; before 14 December each reboot of a locked phone sent it to the bridge, phone 2): the
+armed file names its boot, and one of an earlier boot is dropped unmarked. Crashes, kills or watchdog-ended hangs in one
+boot mark after `MTL2_NATIVE_STRIKES=` (3) in a row, so a crash loop still ends on the bridge. That holds **until the
+launch is proven**: 600 command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`
 in `mtl2-env`). The proven launch removes its marker and does not arm it again, so an ordinary reboot, a respring or a
 `launchctl kickstart -k` of a backboardd that drew its first frames does not send the next boot to the bridge (backboardd
 never exits cleanly; before the proof, 10 December, every reboot did). A launch that dies early is still marked, so a
-crash at start costs one restart, never a boot loop.
+crash loop at start costs three restarts, never a boot loop.
 
 **Processes that stay native** (`/var/local/mtl2-native-stay`, mtl2-clients' syntax; step 83 writes `cameracaptured`,
 `METAL_NATIVE_STAY=` names others, empty removes it). A listed process stays on mali-metal whatever happens: a refusal or a
@@ -373,10 +376,11 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     (`exit()` or a return from `main`) with no refusal and no failed command buffer removes it, and so does the proof: 600
     command buffers completed and 15 s since the device opened (`MTL2_NATIVE_PROVEN_CBS=`, `MTL2_NATIVE_PROVEN_S=`), after
     which the launch is not armed again (`/var/local/mtl2-native-proven` sets other thresholds for the processes it names,
-    §0). Before the proof a crash, a kill, a hang the watchdog ends, a kernel panic or a
-    reboot leaves it, and the next launch is the bridge's; after it only a refusal or a failed command buffer marks. When the
-    marker cannot be written, the process does not try mali-metal at all. So a missing feature or a crash at start costs one
-    restart of one process, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every
+    §0). Before the proof a crash, a kill or a hang the watchdog ends is a strike, and three in a row in one boot
+    mark (`MTL2_NATIVE_STRIKES=`); a reboot or a kernel panic never marks (the armed file names its boot); a refusal or a
+    failed command buffer marks at once, before the proof or after it. When the
+    marker cannot be written, the process does not try mali-metal at all. So a missing feature costs one restart of one
+    process and a crash at start three, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every
     reboot sent its next launch to the bridge.
   - The armed marker is a file of each launch, `mtl2-native-refused/<process>@<pid>`, with the launch's start time as the
     kernel has it. A launch finds the armed files of its name: one whose pid runs with that start time is a launch running
