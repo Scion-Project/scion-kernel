@@ -9,7 +9,10 @@
  *   - a clear and a load pass of an AFBC target run and decode clean (pandecode reads its AFBC descriptors);
  *   - a CPU blit with an AFBC texture the GPU has not used demotes it to linear in place (counted) and its bytes are
  *     right; one with an AFBC texture the GPU has used (an attachment, a binding) is refused by name and counted;
- *   - a view of an AFBC texture as another format is refused (Bifrost v6 cannot reinterpret AFBC).
+ *   - a view of an AFBC texture as another format is refused (Bifrost v6 cannot reinterpret AFBC);
+ *   - MM_AFBC_ZERO (GPU fault 1215, on by default): an AFBC texture made over a recycled BO full of old bytes has its
+ *     header block zeroed (counted, bytes too); MM_AFBC_ZERO=0 leaves the old bytes (the behaviour before); the twin
+ *     (mm_afbc_zero_mutation 1: nothing written) is caught.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +87,38 @@ af_blit_out(NmbQueue *q, NmbTexture *t, NmbBuffer *dst, uint64_t w, uint64_t h)
    if (cb)
       mmd_command_buffer_release(cb);
    return ok;
+}
+
+/* An AFBC 64x64 BGRA8 texture made over the memory of one just released after it was filled with 0xa5: true when it
+ * did land on that memory (recycled) and *zero says whether its 16 header blocks (16 x 16 bytes at offset 0) are 0 */
+static bool
+af_recycled_headers(NmbDevice *dev, bool *zero)
+{
+   const uint64_t RT = 4 | 1, PRIVATE = 2;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbTexture *a = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
+   if (!a || !mm_objects_texture_is_afbc(a))
+      return false;
+   const uint64_t base = mm_objects_texture_base(a), bytes = mm_image_size_afbc(80, 64, 64, 1);
+   uint8_t *p = mm_fake_gpu_cpu(f, base, bytes);
+   if (!p) {
+      mmd_texture_release(a);
+      return false;
+   }
+   memset(p, 0xa5, bytes);
+   mmd_texture_release(a);
+   NmbTexture *b = af_texture(dev, 80, 64, 64, 1, RT, PRIVATE);
+   bool same = b && mm_objects_texture_is_afbc(b) && mm_objects_texture_base(b) == base;
+   const uint8_t *h = same ? mm_fake_gpu_cpu(f, base, 256) : NULL;
+   *zero = false;
+   if (h) {
+      *zero = true;
+      for (unsigned i = 0; i < 256; i++)
+         *zero = *zero && h[i] == 0;
+   }
+   if (b)
+      mmd_texture_release(b);
+   return same && h;
 }
 
 void
@@ -237,6 +272,37 @@ mm_test_afbc(void)
          "afbc: off: a blit into a private target is linear and counts nothing");
    if (t)
       mmd_texture_release(t);
+
+   /* MM_AFBC_ZERO: a recycled BO's old bytes never become AFBC headers */
+   setenv("MM_AFBC", "1", 1);
+   const char *zsaved = getenv("MM_AFBC_ZERO");
+   char *zkeep = zsaved ? strdup(zsaved) : NULL;
+   unsetenv("MM_AFBC_ZERO");
+   bool zero = false;
+   mm_objects_afbc_stats(&s0);
+   bool rec = af_recycled_headers(dev, &zero);
+   mm_objects_afbc_stats(&s1);
+   CHECK(rec && zero && s1.zeroed == s0.zeroed + 2 && s1.zeroed_bytes >= s0.zeroed_bytes + 2 * 256 &&
+            s1.unmapped == s0.unmapped,
+         "afbc: zero (default): an AFBC texture over a recycled BO of old bytes has zeroed headers, counted "
+         "(recycled %d zero %d zeroed %llu -> %llu)",
+         rec, zero, (unsigned long long)s0.zeroed, (unsigned long long)s1.zeroed);
+   setenv("MM_AFBC_ZERO", "0", 1);
+   mm_objects_afbc_stats(&s0);
+   rec = af_recycled_headers(dev, &zero);
+   mm_objects_afbc_stats(&s1);
+   CHECK(rec && !zero && s1.zeroed == s0.zeroed && s1.zeroed_bytes == s0.zeroed_bytes,
+         "afbc: MM_AFBC_ZERO=0: the old bytes stay (the behaviour before), nothing counted");
+   unsetenv("MM_AFBC_ZERO");
+   mm_afbc_zero_mutation = 1;
+   rec = af_recycled_headers(dev, &zero);
+   CHECK(rec && !zero, "afbc: twin (zeroing skipped) caught: the old bytes are left as headers");
+   mm_afbc_zero_mutation = 0;
+   rec = af_recycled_headers(dev, &zero);
+   CHECK(rec && zero, "afbc: zero again after the twin");
+   if (zkeep)
+      setenv("MM_AFBC_ZERO", zkeep, 1);
+   free(zkeep);
 
    if (buf)
       mmd_buffer_release(buf);

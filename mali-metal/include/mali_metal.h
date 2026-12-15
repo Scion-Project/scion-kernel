@@ -292,6 +292,12 @@ uint64_t mm_image_size_afbc(uint64_t mtl_format, uint32_t width, uint32_t height
 struct mm_image *mm_image_new_afbc(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                                    unsigned levels, uint64_t gpu_base);
 bool mm_image_is_afbc(const struct mm_image *);
+/* Every level's AFBC header block set to 0 (a plain black, what Mesa's panfrost writes at creation) through `cpu`, the
+ * image's memory as the CPU sees it; the bytes written (0 for an image that is not AFBC or no `cpu`). A header left as
+ * it was -- a recycled BO's old contents -- gives the GPU body offsets anywhere: its reads fault (GPU fault 1215).
+ * The tests' twin: mm_afbc_zero_mutation 1 writes nothing (and still says the bytes). */
+uint64_t mm_image_afbc_zero_headers(const struct mm_image *, void *cpu);
+extern unsigned mm_afbc_zero_mutation;
 /* A 3D image (MTLTextureType3D) of `levels` in Mesa's linear layout (mm_image_size_3d says how much memory); its view
  * covers every z slice. mm_image_level_3d: a level's z slices and their stride (1 and 0 for a 1D or 2D image). */
 struct mm_image *mm_image_new_3d(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
@@ -761,6 +767,9 @@ void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
  * and CPU blits refused (on one the GPU had used); process-wide. mm_objects_texture_is_afbc: its image is AFBC. */
 struct mm_afbc_stats {
    uint64_t made, demoted, refused;
+   /* MM_AFBC_ZERO (on by default): textures whose headers were zeroed at creation, and the bytes; and textures made
+    * linear instead because their memory had no CPU mapping to zero them through */
+   uint64_t zeroed, zeroed_bytes, unmapped;
 };
 void mm_objects_afbc_stats(struct mm_afbc_stats *);
 struct NmbTexture;

@@ -1790,6 +1790,23 @@ mm_image_is_afbc(const struct mm_image *img)
    return img && drm_is_afbc(img->image.props.modifier);
 }
 
+unsigned mm_afbc_zero_mutation;
+
+uint64_t
+mm_image_afbc_zero_headers(const struct mm_image *img, void *cpu)
+{
+   if (!mm_image_is_afbc(img) || !cpu)
+      return 0;
+   uint64_t n = 0;
+   for (unsigned l = 0; l < img->image.props.nr_slices; l++) {
+      const struct pan_image_slice_layout *s = &img->plane.layout.slices[l];
+      if (mm_afbc_zero_mutation != 1)
+         memset((char *)cpu + s->offset_B, 0, s->afbc.header.surface_size_B);
+      n += s->afbc.header.surface_size_B;
+   }
+   return n;
+}
+
 struct mm_image *
 mm_image_new_levels(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_t height, unsigned levels,
                     uint64_t gpu_base, uint32_t row_pitch)
