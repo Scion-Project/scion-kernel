@@ -75,15 +75,9 @@ refuses the same imageblocks, spends 90 s of CPU on each of its large fragment s
 abandons it, and passes cameracaptured's 256 MB memory limit within 12 minutes: launchd started it again, and again,
 8 to 9 times an hour, each launch powering both camera sensors up. Step 83 writes it ("cameracaptured" by default).
 
-/var/local/mtl2-native-recover (mtl2-clients' syntax; absent: none) names processes whose failed command buffers are
-recovered in place (GPU fault 1215, 15 December 2026): a command buffer that failed on the GPU (a fault, a hang the
-kernel ended) is logged (the first, then at 10, 100, ...) and dropped -- the next frame is drawn as usual -- never marked
-and never an exit, so long as command buffers complete between the failures. MTL2_NATIVE_RECOVER_RUN (30) failed in a
-row, with none completed between, is a GPU that no longer finishes this process's frames (N9's black screen): the process
-exits (status 70) unmarked and disarmed (no strike), so launchd starts it again, on mali-metal, with new memory. Refusals mark as before. Step 83
-writes it ("backboardd" by default): its fault at 14:50Z on 14 December (phone 2: a texture whose AFBC headers were a
-recycled buffer's old bytes) sent it, the compositor, to metal2vulkan for good. A process mtl2-native-stay lists already
-never marks nor exits; this file does not change it.
+/var/local/mtl2-native-recover (mtl2-clients' syntax; step 83: "backboardd") names processes whose failed command buffers
+are dropped in place (GPU fault 1215): logged at 1, 10, 100, ..., never marked, no exit, while others complete between them;
+MTL2_NATIVE_RECOVER_RUN (30) in a row exit 70 unmarked and disarmed, so launchd starts it again on mali-metal. Refusals mark.
 
 An app in the background is not armed (nmd_app_state, from UIKit's did-enter-background and will-enter-foreground
 notifications): runningboardd kills suspended apps for memory or from the app switcher, which says nothing about
@@ -248,8 +242,7 @@ nmd_reap(void)
 
 /* listed in mtl2-native-stay: nothing marks this process (see the header) */
 static int nmd_stay;
-/* listed in mtl2-native-recover: a failed command buffer is dropped, not marked (see the header); the failures in a row
- * (none completed between), of the process, and the run that ends it */
+/* mtl2-native-recover (see the header): failures in a row, in all, and the run that ends the process */
 static int nmd_recover;
 static unsigned long nmd_fail_run, nmd_fail_total, nmd_recover_run;
 
