@@ -24,7 +24,10 @@ if [ -e $CH/root.img ]; then
  python3 $GATE/lib/phonehashes.py $CH/root.img --verify | tail -1 || { echo VERIFY-FAILED; exit 1; }
  rm -f $PB/PUSH.lock; rm -f $CH/root.img.hashes
 fi
-~/s9/flash.sh $CH/boot.img noreboot || { echo FLASH-FAILED; exit 1; }
+N=$(stat -f %z $CH/boot.img); want=$(shasum -a 256 $CH/boot.img | cut -c1-64)
+have=$($A shell "head -c $N /dev/block/by-name/BOOT | sha256sum" | tr -d '\r' | cut -c1-64)
+if [ "$have" = "$want" ]; then echo "BOOT already holds $CH/boot.img ($want): not written (no flash used)"
+else ~/s9/flash.sh $CH/boot.img noreboot || { echo FLASH-FAILED; exit 1; }; echo "BOOT-FLASHED (count it: at most 3 BOOT flashes per phone per run day)"; fi
 prot > $RUN/prot-after.txt
 if diff <(grep -v '^PARAM ' $RUN/prot-before.txt) <(grep -v '^PARAM ' $RUN/prot-after.txt) >/dev/null; then echo PROT-SAME-AFTER; else echo PROT-CHANGED; diff $RUN/prot-before.txt $RUN/prot-after.txt; exit 1; fi
 NL=$PB/logs/con-gate-$(basename $RUN)-$(date -u +%m%d-%H%M).log; echo $NL > $PB/logs/current; : > $NL
