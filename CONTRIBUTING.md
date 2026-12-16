@@ -46,3 +46,10 @@
 files or pictures in the tree, the kernel patch applies to Apple's tag; run by `scion-ci` on
 every push and pull request, see [docs/CI.md](docs/CI.md)), and
 `.github/workflows/xnu-linux.yml` builds the kernel on every pull request.
+
+## The regression gate (before a merge to main)
+
+CI checks the tree; it does not check the phone. A change that touches what runs on the S9 is merged
+only after a full run of the regression gate on a phone for the merged state (the merge train's
+tree): `gate/gate.sh`, then `gate/merge-ok.sh <PR>` must say MERGE-OK. A PASS is promoted to the
+stable channel, the image any phone can go back to. See [gate/README.md](gate/README.md).
