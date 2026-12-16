@@ -18,7 +18,10 @@ for k in $(seq 1 $N); do alive
  since $a 'fade-off: display off \(28\) sent' | grep -q . && panel=$((panel+1)) || { since $a 'SWEET FB: display off' | grep -q . && pixel=$((pixel+1)); }
  b=$(( $(lnow)+1 )); tw=$(date -u +%s); mk "c$k wake"; Cs "button lock" 2; ex=0
  while ! since $b "$LIT" | grep -q . && [ $ex -lt 3 ]; do ex=$((ex+1)); mk "c$k extra press $ex"; Cs "button lock" 2; done
- onl=$(since $b "$LIT" | head -1); ms=$(echo "$onl" | grep -oE "\(-?[0-9]+ ms after the Power press" | grep -oE "\-?[0-9]+")
+ # fade-off kernels log the framebuffer's "SWEET FB: display on" first and the panel's "display on (29) sent ... (N ms after the
+ # Power press)" when it is really lit: take the latter's ms when it is there
+ onl=$(since $b 'fade-off: display on \(29\) sent' | head -1); [ -n "$onl" ] || onl=$(since $b "$LIT" | head -1)
+ ms=$(echo "$onl" | grep -oE "\(-?[0-9]+ ms after the Power press" | grep -oE "\-?[0-9]+")
  if [ -n "$ms" ]; then ws=$(awk -v m=$ms 'BEGIN{printf "%.3f", m/1000}')
  elif [ -n "$onl" ]; then
   # older kernels: whole-second log stamps only. Count from the console's own "usb> button lock" line (the press as the
