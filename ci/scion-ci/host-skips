@@ -1,0 +1,4 @@
+# Steps of check.yml this host cannot run, reported "skip" with the reason (same format as known-failures):
+#   <substring of the step's name> :: skipped: missing <package> / <why>
+# Empty on purpose: every package check.yml installs is present on this host (hfsprogs, ninja-build, flex, bison,
+# zlib1g-dev, numpy; meson/mako come from the Mesa cache's own venv). Steps never get sudo (a shim refuses it).

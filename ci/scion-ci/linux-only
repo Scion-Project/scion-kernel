@@ -1,0 +1,8 @@
+# Steps of check.yml that need Linux (same format as known-failures: <part of the step's name> :: <why>).
+# The Mac mini runner (scion-ci/check) skips these as "linux-only"; the VPS runner runs exactly these (scion-ci/check-linux).
+# Found 10 Dec 2026 by running every step on both hosts at main d69ab1d1: these pass on Ubuntu and fail on macOS 27.
+The iOS 27 root is grown to fill the S9's USERDATA (hfs-grow.py) :: needs mkfs.hfsplus/fsck.hfsplus (apt hfsprogs); macOS has none
+mali-metal, the native Metal driver (M0, off by default) :: mesa-host.sh's host Mesa needs xf86drm.h (libdrm) on macOS
+mali-metal/tables: Metal -> Mali-G72 translation tables :: same host Mesa build (xf86drm.h missing on macOS)
+The frontend's per-process switch to the native Metal driver (off by default) :: dispatchtest is killed (signal 9) on macOS; passes on Linux
+AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 :: same host Mesa build (xf86drm.h missing on macOS)

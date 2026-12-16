@@ -1,0 +1,9 @@
+# /private/var/db/com.apple.xpc.launchd/disabled.plist overrides (launchctl disable): label  true|false   (owner builds)
+com.apple.datamigrator true
+com.apple.companioninferenceserviced true
+com.apple.bootpd true
+com.apple.dhcp6d true
+com.apple.magicswitchd.companion true
+com.apple.security.otpaird true
+com.apple.ftp-proxy-embedded false
+com.apple.rapportd false   # back on 18 Nov 2026 (fix, not trim: 137 % CPU on owner builds is a task)

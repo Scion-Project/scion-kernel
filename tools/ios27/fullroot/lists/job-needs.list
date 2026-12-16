@@ -1,0 +1,10 @@
+# Services a job cannot work without, found on a phone. Read by job-needs.py (check-root.sh runs it): a root where the job on the left
+# is on must also have the job in the middle on, loadable on the S9, and vending the Mach service on the right. A job that is off
+# (stop-gap list, launchctl override) is not checked, so a line here costs nothing until its job comes back on.
+# Each of these failed silently: the job stayed up, used little, and did nothing (or, for homed, grew until it was killed).
+# One line per need: JOB  PROVIDER  MACH-SERVICE  # what was seen with the provider off
+com.apple.homed          com.apple.rapportd           com.apple.CompanionLink         # 12 Dec, phone 1: homed's CompanionLink client fails, two retries per failure, 320 MB and killed at ~38 min
+com.apple.fileindexerd   com.apple.dasd               com.apple.duetactivityscheduler # 12 Dec, phone 1 (XC1 console): the indexing task is refused (BGSystemTaskScheduler error 3) four times, the scan never starts
+# Not a need: fileindexerd -> spaceattributiond. Without it fileindexerd logs "Failed to register LS root ... in SAF" once and goes on;
+# its scan task was accepted, run and finished on phone 1 (12 Dec, boots FB1 and FT1, spaceattributiond not loaded). On HFS+ the space
+# attribution framework reports itself unsupported anyway (no VOL_CAP_FMT_CLONE_MAPPING), so loading it does not help (47-storage.sh).

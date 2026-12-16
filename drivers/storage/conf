@@ -1,0 +1,38 @@
+# drivers/storage/conf: the phone's flash, and the block devices of the images the port boots from.
+# CONFIG_HAKIOS_<NAME>=y in a defconfig builds a driver into the kernel; "standard" files are always built.
+# tools/hakios-config.py reads this file; docs/drivers-config.md says what each word means and how it reaches XNU.
+
+standard bsd/dev/hakios.image.c
+	help    a file of one of the RAM disks by path, for the drivers that load firmware before there is a root
+
+standard bsd/dev/hakios.sparse.c
+	help    /dev/rsp0, a block device over an image that holds only some of its blocks (apfs_sparse=)
+
+standard bsd/dev/hakios.apfs_check.c apfs
+	help    a walk of the APFS volume on /dev/rvblk0 through VFS, to compare with tools/apfs/apfs.py
+
+driver UFS
+	file    bsd/dev/hakios.ufs.c
+	file    bsd/dev/hakios.ufshc.c
+	file    bsd/dev/hakios.ext4.c
+	file    bsd/dev/hakios.filevol.c
+	help    the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller
+	help    driven from the kernel (ufs_native=): beside UEFI's (1, the POCO), or its own for the run (4; QEMU's -device
+	help    ufs, the S9's with ufs_native_soc=exynos9810 as UEFI left it, never reset: on the phone through ufs=3), in steps (ufs_native_step=1
+	help    look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 the GPTs; the S9's default 1). Kernel writes are limited to explicit
+	help    routes: ufs_write=1 to `darwin`, ufs_native_write= to one permitted partition, and Frankel's opt-in filevol path
+	help    (system_apfs=filevol ufs_native=4 ufs_native_ro=0) to the validated system-file extents in userdata only:
+	help    see tools/provenance.allow. ufs=3 (the S9's default, seen working on the phone): the loader serves as with ufs=2, and the
+	help    kernel's own driver takes the controller after a self-test against the loader's reads (LBA 0, the GPTs, three
+	help    blocks of every partition), falling back to ufs=2 on any difference; every write fenced in the whitelist itself
+	help    (USERDATA only, with ufs_write=1; never EFS, RADIO, BOOT, the GPTs, LBA 0-5, a boot unit); ufs_native_ro=1 forces
+	help    all UFS writes off. Synthetic QEMU validates the bounded UFS file write/read-back and out-of-range refusal; the APFS-root userland write/read/unlink integration still needs validation (docs/no-wipe-filevol.md).
+	help    And a file of one of its ext4 partitions, read only (hakios.ext4.c: the S9's
+	help    VENDOR, where its Wi-Fi and Bluetooth firmware is, read at run time; tools/ext4-test.py)
+
+driver EXYNOS_SD
+	file    bsd/dev/hakios.exynos_sd.c
+	file    iokit/Kernel/hakios.sdmedia.cpp iokitcpp
+	help    the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the
+	help    card's MBR and /dev/disk9, disk9s1 and an external IOMedia for them, only when a loader left the card
+	help    initialised); Jesvi-iOS's S20 driver moved to the S9 (docs/devices/starlte-microsd.md)

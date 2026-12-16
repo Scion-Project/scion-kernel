@@ -1,0 +1,171 @@
+# Lines from the iOS 27 console of a Galaxy S9 (shub=6), November-December 2026, as the kernel logged them.
+# Only the sensor hub's lines are kept. Where another thread's text ran into a line on the console, the text before
+# "shub:" was cut; nothing after it was changed. The "sensors: N ..." lines come from the console command "sensors"
+# (drivers/input/ssp/hakios.ssp.c), which prints the last sample of each sensor as the HID services get it.
+# Used by tools/shub_hid_test.c (tools/shub-hid-test.sh).
+01:28:30 shub: hub says: Sensor_Baro-4171214,1018.36, 180,-1.
+01:54:36 shub: hub says: Sensor_Baro-4171668,1018.47, 180,-1.
+02:20:31 shub: hub says: Sensor_Baro-4172486,1018.67, 180,-1.
+02:46:13 shub: hub says: Sensor_Baro-4171926,1018.54, 180,-1.
+03:12:06 shub: hub says: Sensor_Baro-4172473,1018.67, 180,-1.
+03:37:53 shub: hub says: Sensor_Baro-4172120,1018.58, 180,-1.
+04:03:40 shub: hub says: Sensor_Baro-4171340,1018.39, 180,-1.
+04:29:32 shub: hub says: Sensor_Baro-4171187,1018.36, 180,-1.
+04:55:15 shub: hub says: Sensor_Baro-4171943,1018.54, 180,-1.
+05:20:52 shub: hub says: Sensor_Baro-4173210,1018.85, 180,-1.
+05:46:44 shub: hub says: Sensor_Baro-4173780,1018.99, 180,-1.
+06:12:06 shub: hub says: Sensor_Baro-4174649,1019.20, 180,-1.
+06:37:48 shub: hub says: Sensor_Baro-4175576,1019.43, 180,-1.
+07:03:36 shub: hub says: Sensor_Baro-4175553,1019.42, 180,-1.
+07:29:08 shub: hub says: Sensor_Baro-4176956,1019.76, 180,-1.
+07:54:30 shub: hub says: Sensor_Baro-4177588,1019.92, 180,-1.
+08:19:57 shub: hub says: Sensor_Baro-4178358,1020.11, 180,-1.
+08:45:39 shub: hub says: Sensor_Baro-4178419,1020.12, 180,-1.
+09:11:01 shub: hub says: Sensor_Baro-4180539,1020.64, 180,-1.
+09:36:33 shub: hub says: Sensor_Baro-4181971,1020.99, 180,-1.
+10:02:36 shub: hub says: Sensor_Baro-4182705,1021.17, 180,-1.
+10:28:28 shub: hub says: Sensor_Baro-4182666,1021.16, 180,-1.
+10:54:35 shub: hub says: Sensor_Baro-4182902,1021.22, 180,-1.
+11:20:23 shub: hub says: Sensor_Baro-4183151,1021.28, 180,-1.
+11:45:45 shub: hub says: Sensor_Baro-4182925,1021.22, 180,-1.
+01:28:29 shub: hub says: Sensor_Proxi-104, -1,-1.
+01:48:45 shub: hub says: Sensor_Proxi-90, -1,-1.
+02:09:30 shub: hub says: Sensor_Proxi-114, -1,-1.
+02:29:27 shub: hub says: Sensor_Proxi-102, -1,-1.
+02:49:24 shub: hub says: Sensor_Proxi-101, -1,-1.
+03:09:32 shub: hub says: Sensor_Proxi-104, -1,-1.
+03:29:21 shub: hub says: Sensor_Proxi-112, -1,-1.
+03:49:10 shub: hub says: Sensor_Proxi-108, -1,-1.
+04:08:55 shub: hub says: Sensor_Proxi-102, -1,-1.
+04:28:48 shub: hub says: Sensor_Proxi-100, -1,-1.
+04:48:41 shub: hub says: Sensor_Proxi-104, -1,-1.
+05:08:22 shub: hub says: Sensor_Proxi-104, -1,-1.
+05:28:14 shub: hub says: Sensor_Proxi-101, -1,-1.
+05:48:07 shub: hub says: Sensor_Proxi-106, -1,-1.
+06:07:56 shub: hub says: Sensor_Proxi-98, -1,-1.
+06:27:45 shub: hub says: Sensor_Proxi-109, -1,-1.
+06:47:54 shub: hub says: Sensor_Proxi-106, -1,-1.
+07:07:43 shub: hub says: Sensor_Proxi-98, -1,-1.
+07:27:40 shub: hub says: Sensor_Proxi-110, -1,-1.
+07:47:21 shub: hub says: Sensor_Proxi-98, -1,-1.
+08:07:10 shub: hub says: Sensor_Proxi-108, -1,-1.
+08:27:22 shub: hub says: Sensor_Proxi-102, -1,-1.
+08:47:19 shub: hub says: Sensor_Proxi-102, -1,-1.
+09:07:27 shub: hub says: Sensor_Proxi-106, -1,-1.
+09:27:09 shub: hub says: Sensor_Proxi-92, -1,-1.
+08:10:56 shub: hub says: Sensor_Light-1,2,1,1,17,64, 60,-1.
+09:02:48 shub: hub says: Sensor_Light-19,29,27,26,17,64, 60,-1.
+09:49:39 shub: hub says: Sensor_Light-71,99,91,89,17,64, 60,-1.
+10:32:40 shub: hub says: Sensor_Light-137,188,176,172,17,64, 60,-1.Sensor_Proxi-102, -1,-1.
+11:13:52 shub: hub says: Sensor_Light-200,346,339,313,17,64, 60,-1.
+11:47:32 shub: hub says: Sensor_Light-146,250,242,223,17,64, 60,-1.
+12:20:02 shub: hub says: Sensor_Light-146,245,238,219,17,64, 60,-1.
+13:12:36 shub: hub says: Sensor_Light-115,207,219,197,17,64, 60,-1.
+17:19:34 shub: hub says: Sensor_Light-160,283,282,257,17,64, 60,-1.
+17:59:52 shub: hub says: Sensor_Light-49,40,17,45,17,64, 60,-1.
+23:39:40 shub: hub says: Sensor_Light-1,2,0,2,17,64, 60,-1.
+02:06:45 shub: hub says: Sensor_Light-2,6,5,6,17,64, 60,-1.
+01:28:29 shub: hub says: MG- 0, 687 130 -1067.
+01:38:44 shub: hub says: MG- 0, 543 207 -1177.
+01:48:47 shub: hub says: MG- 0, 602 176 -1144.
+01:59:43 shub: hub says: MG- 0, 538 217 -1183.
+02:09:57 shub: hub says: MG- 0, 555 204 -1180.
+02:20:02 shub: hub says: MG- 0, 546 201 -1180.
+02:30:04 shub: hub says: MG- 0, 566 188 -1171.
+02:40:20 shub: hub says: MG- 0, 540 213 -1175.
+02:50:24 shub: hub says: MG- 0, 538 217 -1175.
+03:00:40 shub: hub says: MG- 0, 543 203 -1189.
+03:10:46 shub: hub says: MG- 0, 549 204 -1187.
+03:20:52 shub: hub says: MG- 0, 555 213 -1183.
+03:31:18 shub: hub says: MG- 0, 551 211 -1183.
+03:41:24 shub: hub says: MG- 0, 565 205 -1181.
+03:51:46 shub: hub says: MG- 0, 543 203 -1186.
+04:02:08 shub: hub says: MG- 0, 550 212 -1189.
+04:12:12 shub: hub says: MG- 0, 553 204 -1190.
+04:22:14 shub: hub says: MG- 0, 561 207 -1181.
+04:32:46 shub: hub says: MG- 0, 556 198 -1177.
+04:42:52 shub: hub says: MG- 0, 542 197 -1175.
+04:53:20 shub: hub says: MG- 0, 550 212 -1181.
+05:03:20 shub: hub says: MG- 0, 556 205 -1184.
+05:13:22 shub: hub says: MG- 0, 554 212 -1184.
+05:23:26 shub: hub says: MG- 0, 555 213 -1180.
+05:33:29 shub: hub says: MG- 0, 553 206 -1180.
+01:28:29 shub: hub says: Sensor_ACC-42,-420,4020,20,20 ldo_toggle :0.
+01:48:51 shub: hub says: Sensor_ACC-37,-416,4036,20,20 ldo_toggle :0.
+02:09:56 shub: hub says: Sensor_ACC-37,-413,4023,20,20 ldo_toggle :0.
+02:30:09 shub: hub says: Sensor_ACC-32,-418,4024,20,20 ldo_toggle :0.
+02:50:21 shub: hub says: Sensor_ACC-34,-419,4022,20,20 ldo_toggle :0.
+03:13:06 shub: hub says: Sensor_ACC-25,-418,4022,20,20 ldo_toggle :0.
+03:33:23 shub: hub says: Sensor_ACC-32,-417,4027,20,20 ldo_toggle :0.
+03:54:12 shub: hub says: Sensor_ACC-30,-416,4023,20,20 ldo_toggle :0.
+04:14:28 shub: hub says: Sensor_ACC-33,-423,4035,20,20 ldo_toggle :0.
+04:34:53 shub: hub says: Sensor_ACC-35,-412,4036,20,20 ldo_toggle :0.
+04:55:22 shub: hub says: Sensor_ACC-32,-411,4027,20,20 ldo_toggle :0.
+05:15:39 shub: hub says: Sensor_ACC-43,-420,4030,20,20 ldo_toggle :0.
+05:35:51 shub: hub says: Sensor_ACC-33,-420,4030,20,20 ldo_toggle :0.
+05:56:20 shub: hub says: Sensor_ACC-31,-414,4031,20,20 ldo_toggle :0.
+06:16:28 shub: hub says: Sensor_ACC-35,-427,4022,20,20 ldo_toggle :0.
+06:36:57 shub: hub says: Sensor_ACC-41,-404,4029,20,20 ldo_toggle :0.
+06:57:18 shub: hub says: Sensor_ACC-40,-419,4027,20,20 ldo_toggle :0.
+07:17:35 shub: hub says: Sensor_ACC-32,-416,4028,20,20 ldo_toggle :0.
+07:37:43 shub: hub says: Sensor_ACC-43,-414,4034,20,20 ldo_toggle :0.
+07:58:44 shub: hub says: Sensor_ACC-41,-416,4030,20,20 ldo_toggle :0.
+08:18:57 shub: hub says: Sensor_ACC-30,-415,4025,20,20 ldo_toggle :0.
+08:39:34 shub: hub says: Sensor_ACC-36,-413,4026,20,20 ldo_toggle :0.
+09:00:10 shub: hub says: Sensor_ACC-29,-408,4017,20,20 ldo_toggle :0.
+09:20:35 shub: hub says: Sensor_ACC-37,-414,4026,20,20 ldo_toggle :0.
+09:41:15 shub: hub says: Sensor_ACC-34,-418,4014,20,20 ldo_toggle :0.
+01:28:29 shub: hub says: Sensor_Gyro-3,-34,11,-0.002,-0.021,-0.007, 20,20, 0.
+01:49:35 shub: hub says: Sensor_Gyro-3,-38,10,-0.000,-0.000,0.000, 20,-1, 0.
+02:10:36 shub: hub says: Sensor_Gyro-3,-37,10,-0.000,0.000,0.000, 20,-1, 0.
+02:31:28 shub: hub says: Sensor_Gyro-3,-37,10,-0.000,-0.000,0.000, 20,-1, 0.
+02:51:29 shub: hub says: Sensor_Gyro-2,-37,10,0.000,-0.000,0.000, 20,-1, 0.
+03:11:30 shub: hub says: Sensor_Gyro-1,-36,11,0.001,0.000,-0.000, 20,-1, 0.
+03:31:31 shub: hub says: Sensor_Gyro-2,-37,11,0.000,-0.000,-0.000, 20,-1, 0.
+03:51:32 shub: hub says: Sensor_Gyro-2,-37,10,0.000,-0.000,0.000, 20,-1, 0.
+04:11:32 shub: hub says: Sensor_Gyro-3,-36,11,-0.000,0.000,-0.000, 20,-1, 0.
+04:31:33 shub: hub says: Sensor_Gyro-2,-37,11,0.000,-0.000,-0.000, 20,-1, 0.
+04:53:34 shub: hub says: Sensor_Gyro-2,-35,10,0.000,0.001,0.000, 20,-1, 0.
+05:15:26 shub: hub says: Sensor_Gyro-2,-36,10,0.000,0.000,0.000, 20,-1, 0.
+05:37:15 shub: hub says: Sensor_Gyro-3,-37,11,-0.000,-0.000,-0.000, 20,-1, 0.
+05:57:16 shub: hub says: Sensor_Gyro-2,-36,10,0.000,0.000,0.000, 20,-1, 0.
+06:17:16 shub: hub says: Sensor_Gyro-2,-37,11,0.000,-0.000,-0.000, 20,-1, 0.
+06:37:17 shub: hub says: Sensor_Gyro-2,-36,11,0.000,0.000,-0.000, 20,-1, 0.
+06:57:18 shub: hub says: Sensor_Gyro-2,-36,11,0.000,0.000,-0.000, 20,-1, 0.
+07:17:19 shub: hub says: Sensor_Gyro-3,-36,10,-0.000,-0.000,0.001, 20,-1, 0.
+07:37:19 shub: hub says: Sensor_Gyro-3,-36,11,-0.000,0.000,-0.000, 20,-1, 0.
+07:59:28 shub: hub says: Sensor_Gyro-2,-37,11,0.000,-0.001,-0.000, 20,-1, 0.
+08:19:29 shub: hub says: Sensor_Gyro-2,-36,11,0.000,0.000,-0.000, 20,-1, 0.
+08:40:21 shub: hub says: Sensor_Gyro-3,-38,10,-0.000,-0.001,0.000, 20,-1, 0.
+09:00:22 shub: hub says: Sensor_Gyro-2,-36,11,0.000,0.000,-0.000, 20,-1, 0.
+09:20:23 shub: hub says: Sensor_Gyro-2,-36,12,0.000,0.000,-0.001, 20,-1, 0.
+09:40:23 shub: hub says: Sensor_Gyro-3,-36,11,-0.000,0.000,-0.000, 20,-1, 0.
+18:40:38 shub: hub says: Sensor_Light-498,562,286,567,17,64, 60,-1.
+18:40:38 shub: hub says: Sensor_Light-504,550,283,548,17,64, 60,-1.
+18:40:38 shub: hub says: Sensor_Light-640,632,325,654,17,64, 60,-1.
+18:40:39 shub: hub says: Sensor_Light-650,484,275,553,17,64, 60,-1.
+18:40:38 shub: hub says: Sensor_Light-758,1168,631,1067,17,64, 60,-1.
+02:24:15 shub: hub says: MG- 0, -1612 1103 -872.
+02:33:08 shub: hub says: MG- 0, -1608 1099 -851.
+02:42:12 shub: hub says: MG- 0, -1618 1099 -858.
+02:51:24 shub: hub says: MG- 0, -1607 1107 -862.
+03:00:16 shub: hub says: MG- 0, -1613 1087 -858.
+03:09:00 shub: hub says: Sensor_Proxi-113, -1,-1.
+03:17:54 shub: hub says: MG- 0, -1620 1102 -858.
+03:26:44 shub: hub says: Sensor_Baro-4174057,1019.06, 180,-1.
+03:35:40 shub: hub says: MG- 0, -1602 1100 -859.
+03:44:34 shub: hub says: MG- 0, -1625 1097 -863.
+03:53:24 shub: hub says: MG- 0, -1616 1100 -849.
+04:02:16 shub: hub says: Sensor_Baro-4173477,1018.92, 180,-1.
+04:11:22 shub: hub says: MG- 0, -1613 1094 -863.
+04:20:23 shub: hub says: Sensor_Proxi-118, -1,-1.
+04:29:14 shub: hub says: Sensor_Baro-4173130,1018.83, 180,-1.
+04:38:12 shub: hub says: Sensor_Proxi-100, -1,-1.
+04:47:04 shub: hub says: MG- 0, -1615 1102 -858.
+04:55:56 shub: hub says: MG- 0, -1605 1105 -857.
+05:04:48 shub: hub says: MG- 0, -1622 1099 -866.
+05:13:36 shub: hub says: Sensor_Proxi-109, -1,-1.
+13:38:00 sensors:  4 magnetometer   x 1870 y 333 z -3079 accuracy 0 (4402 samples, the last 15 ms ago, hub time 94131124193)
+13:38:00 sensors:  5 barometer      pressure 4141610 temperature 1934 (489 samples, the last 175 ms ago, hub time 93974858725)
+13:38:00 sensors:  7 proximity      far adc 89 (2 samples, the last 88094 ms ago, hub time 6051513730)
+13:38:00 sensors:  9 light          lux 370 cct 4430 r 330 g 492 b 493 w 462 (2 samples, the last 87875 ms ago, hub time 6257085730)

@@ -1,0 +1,210 @@
+Third-party components in or used by Scion's kernel (a fork of HakiOS)
+(full table with origins and status: THIRD_PARTY_LICENSES.md; compliance notes: COMPLIANCE.md)
+
+Where this tree comes from:
+
+- HakiOS (github.com/oosexgang/hakios-xnu-kernel and its sibling repositories, by the HakiOS authors): Scion's kernel is a fork of
+  it. The tree, the XNU patch, the loader, user space, tools and device layer started there; "Copyright (c) 2025-2026 the HakiOS
+  authors" in LICENSE covers that work, under the licences by directory that LICENSE sets out. Scion's changes are under the same
+  licences. The HakiOS authors' notices stay in the files they belong to.
+  From 22 November 2026 also commits of hakios-xnu-kernel's branch `common` (shimoku74 and the other HakiOS authors), ported
+  one by one under their authors' names: in hakios-metal/ (MIT, its LICENSE) and tools/apfs/ (MIT, as the NOTICE.md of
+  `common` sets for its tools/). docs/UPSTREAM-SYNC-2026-11-22.md lists them and what was left out.
+  And the 23 commits of `common` (head 62e09f85) that docs/UPSTREAM-SYNC-2026-11-22.md lists under "Ported, waiting"
+  (b2c01c92 ... e1afe9aa, 17-19 November 2026; scion-kernel PR 406), ported under their authors' names: their changed lines
+  are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md sets for userland/ and the loader
+  (Scion's owner's decision of 28 November 2026: accept them as APSL-2.0). The Wi-Fi layer's lines are treated the same,
+  though that NOTICE.md does not name kernel/lx/. These files are therefore MIXED: MIT (LICENSE) for the rest of each file,
+  APSL-2.0 for the lines of those commits: userland/src/init.c, var_store.c, inject_app.c, inject_sb.c, inject_tweaks.c,
+  eagl.c, camera_device.c, camera_isp.c; xnuloader/ufs_service.c; wifi/lx/src/lx_base.c, lx_bus.c, lx_80211.c.
+  From 8 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md): commits of `common` after 62e09f85, up to e72c3edd (3 December
+  2026), ported under their authors' names (vcvkk), and the queue-lifetime part of d7170b7f (shimoku74, 18 November 2026):
+  in hakios-metal/ and userland/src/HakiosMetalCA.m. Upstream keeps both in components/metal/plugin/, whose LICENSE is MIT
+  ("Copyright (c) 2025-2026 the HakiOS authors"), so those lines are MIT.
+  From 9 December 2026: f93ee78 (vcvkk), in part, in drivers/wifi/hakios.apple80211.c (the link's noise and SNR told to
+  wifid), ported under its author's name; upstream keeps that file in kernel/overlay/, under the Apple Public Source
+  License 2.0 as `common`'s NOTICE.md sets, which is drivers/' licence here too (LICENSE, LICENSE.APSL).
+  From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `229d893` (vcvkk), ported under its author's
+  name in userland/src/inject_sb.c and rwtouch.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
+  sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
+  From 9 December 2026: `236d342` (vcvkk), in part, in userland/src/sbca_warmup.h (CoreAnimation's shader warm-up off
+  backboardd's main thread, sbwarm=1): its cause, its two QuartzCore addresses and its approach, written anew for sbca.c's
+  virtual-table replacement on the iOS 27 root. Treated as upstream's userland/ lines are: Apple Public Source License 2.0
+  (LICENSE.APSL), as `common`'s NOTICE.md sets, so that file is APSL 2.0.
+  From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `9b8b928` (vcvkk), ported under its author's
+  name in userland/src/camera_device.c, camera_isp.c, camera_isp.h and audio_plugin.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
+  sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
+
+In the repository:
+
+- Jesvi-iOS (github.com/jesvi-eulah/Jesvi-iOS, iOS 16.5 on the Galaxy S20 on the HakiOS base, by jesvi-eulah): its kernel
+  files (xnu/hakios.patch, xnu/files/) are under the Apple Public Source License 2.0, the rest under MIT (its LICENSE). Scion
+  takes from it with its owner's approval (26 November 2026), its authors' names kept on the commits that carry its work and
+  each source commit named. drivers/storage/sd/hakios.exynos_sd.c and hakios.sdmedia.cpp are its microSD driver
+  (xnu/files/bsd/dev/redwood_sdcard.c at b35cfdc, xnu/files/iokit/Kernel/RedwoodSDMedia.cpp at 0b6bce9), APSL-2.0, moved
+  to the Galaxy S9 and made read only (docs/devices/starlte-microsd.md).
+  The MAX77705 charger guard's "in use" (SIOP) and "a computer on the link" limits
+  (docs/devices/starlte-charging.md) follow its docs/devices/x1slte/charging-samsung.md (fc07d1b) and its charger commits
+  3a4db07, fb882cf and a57b321; no code of it is copied there, and the values are the S9's own.
+
+- XNU (Apple): the kernel sources are fetched by xnu/apply.sh from github.com/apple-oss-distributions/xnu;
+  our patch and files are a derivative work under the Apple Public Source License 2.0 (LICENSE.APSL).
+- ios-on-pixel-10 (TheAndersMadsen; Scion-Project/scion-blazer): devices/blazer/carried/ holds kernel-side files that are its
+  author's own, MIT by their headers ("Copyright (c) 2026 hackios contributors" as the source states it), used in Scion with
+  the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
+  UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
+- Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
+  common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
+  6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
+  ranges and the revision decode, under their MIT terms (the notice in the file; LICENSES/MIT-Google-gs_panel.txt). No code of
+  those drivers is copied; the driver that uses the table, hakios.lga_panel.c/.h, is ours (MIT-0).
+- Facts, not code, for the Pixel 10's DSI host: the command interface's registers from Linux's generic Synopsys DSI2 driver
+  (drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi2.c, GPL-2.0+), and the header word's low-power, read and long bits and the
+  host's address as the Pixel 10 Pro port's shim used them on a phone (Scion-Project/scion-blazer shim/tgl_dcs.c, MIT,
+  Anders Madsen, with his permission): drivers/display/panel/hakios.lga_panel.h. Google's VeriSilicon DC9x00 driver
+  (GPL-2.0) remains a source of facts only (docs/pixel10-bringup.md).
+- libdeflate (Eric Biggers), scion/xnu-8796:bsd/miscfs/apfs/libdeflate/: MIT, see its COPYING.
+- Monocypher 4.0.2 (Loup Vaillant and others), scion/xnu-8796:osfmk/minicrypto/third_party/monocypher.*: CC0-1.0 or BSD-2-Clause.
+- BearSSL (Thomas Pornin), scion/xnu-8796:osfmk/minicrypto/third_party/bearssl_*: MIT.
+- SoftwareAES (UniXNU, ArmVirtPlatform contributors), github.com/UniXNU/SoftwareAES at 4a45326da5c2:
+  scion/xnu-8796:iokit/Kernel/MiniIOAESAccelerator.cpp is a port of it, under BSD-2-Clause-Patent (notice in the file).
+- UniXNU (github.com/UniXNU/UniXNU, BSD-2-Clause-Patent): commit 0090 of scion/xnu-12377, the PAC keys in the architectural
+  registers on a non-Apple CPU, follows the design of its native-pac-keys.patch; no UniXNU code is copied there. Patches
+  0096 (PAR_EL1 ISB), 0097 (64-bit physical address in the pmap's page-data sync) and 0098 (arm64 processes with the PAC keys
+  off, behind SCION_NATIVE_PAC) are UniXNU's own small patches (native-at-par-sync, zzx-pmap-sync-64bit-pa,
+  native-pac-arm64-user-jop and a hunk of native-pac-keys, at a9ec98c and f65660d/a11553a, by their contributors), taken with
+  their notice, LICENSES/BSD-2-Clause-Patent-UniXNU.txt, under BSD-2-Clause-Patent; 0098's macro name is ours.
+  From UniXNU at edd7aff (10 November 2026), the lines that put a page on the speculative queue in sweet_sr_read_src and
+  sweet_dyld_read_src of the fork's scion/xnu-12377 (boot-arg sweet_sr_spec, from native-4k-shared-region-slide.patch), and from
+  eb0a987 (11 November 2026) the ESR and FAR of the implementation-specific error panic in osfmk/arm64/sleh.c (from
+  platform-error-name-address.patch), by its contributors, under the same notice and licence; each place names its origin.
+  docs/UPSTREAM-SYNC-2026-11-18.md lists what else was read and why it was left.
+- mkbootimg.py (Android Open Source Project), devices/redwood/prebuilt/mkbootimg.py: Apache License 2.0.
+- Mu-Silicium / Project Mu (Project Silicium, Microsoft and contributors): devices/redwood/uefi/ holds a
+  patch and files against it; their license applies to the derived parts (BSD-2-Clause-Patent).
+- UEFI driver binaries of the phone's own firmware, devices/redwood/uefi/files/Binaries/redwood/: the
+  vendor's (Qualcomm/Xiaomi), extracted from the phone's xbl.img the way Project Silicium redistributes
+  such drivers for other phones. They are needed only to rebuild the UEFI image; they can be removed and
+  extracted by each user from their own phone's firmware with UEFIReader.
+
+- the Galaxy S9's device repository (Scion-Project/hakios-starlte, checked out at devices/starlte/):
+  prebuilt/SILICIUM_UEFI.fd and BootShim.bin are built from Mu-Silicium with the port's changes
+  (BSD-2-Clause, BSD-2-Clause-Patent); the UEFI image carries Project Silicium's Carbon Hypervisor
+  (Hyp.bin, GPL-2.0, source at github.com/Project-Silicium/Carbon-Hypervisor); prebuilt/mkbootimg.py is
+  AOSP's (Apache 2.0). The S9's vendor firmware (Samsung's audio, Broadcom's Wi-Fi,
+  Bluetooth and sensor hub) is not in any Scion repository since 7 Nov 2026: devices/starlte keeps only its sha256 sums and
+  tools/fetch-firmware.sh, which fetches it from the user's own copy or the public LineageOS vendor trees; the vendor's,
+  redistribution terms "to verify" (THIRD_PARTY_LICENSES.md).
+
+- the FocalTech touch firmware, drivers/input/touch/hakios.focaltech_fw.h: the touch vendor's;
+  generated from a device blob, redistribution terms "to verify" (THIRD_PARTY_LICENSES.md).
+
+- the Wi-Fi driver: Linux's ath11k (BSD-3-Clause-Clear) and FreeBSD's LinuxKPI headers (BSD-2-Clause) are
+  fetched by tools/mk-ath11k.sh at pinned releases and built on our layer wifi/lx (MIT); only the layer is here.
+- the Galaxy S9's Wi-Fi driver: Linux's brcmfmac and brcmutil (ISC), of the same pinned release, are fetched by
+  tools/mk-brcmfmac.sh, patched with wifi/lx/brcmfmac/patches/ (ISC, as the files it changes) and built on the same
+  layer (wifi/lx/brcmfmac, MIT); only the layer and the patch are here.
+
+- the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
+  authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the
+  touch_coalesce argument in drivers/input/hakios.input.c is that behaviour; tools/mesa/panfrost-mapping-cache.patch is its
+  baseline-support/panfrost-cache-mapping.patch (a patch to Mesa 25.0.7: Mesa's licence applies to the lines it adds). Each file's
+  header names the source. docs/star2lte-absorb.md says what else of it was read and left. Nothing Apple's or the vendor's.
+- Mesa: tools/mesa/*.patch are patches to Mesa (MIT, per-file licences), applied by tools/mk-mesa.sh to the Mesa a build fetches;
+  only the patches are here, and each is under the licence of the file it changes.
+- Android boot image header (xnuloader/chooser.h, CHOOSER=1): the format is AOSP's bootimg.h (Apache-2.0); the parser is written
+  from the format, no AOSP code is copied. The flattened device tree edit is written from the Devicetree Specification.
+- Facts, not code, from the Starbite loader for the Galaxy S9 (GPL-2.0-only): the GPA0 key register and bit, and the three RAM
+  addresses of the Android handoff, in xnuloader/chooser.h and chooser.c. None of its code or text is here.
+
+- AdrenoMetal (UniXNU, "NativeMetal contributors"), userland/src/metalvk/NativeBridgeMetalFrontend.* and
+  tools/metal/bridge/NativeMetal*: MIT, see LICENSE.AdrenoMetal beside them; the Metal-on-Vulkan plug-in (METAL=vk).
+
+- Project Starbite's Metal 2 frontend and bridge, tools/ios27/metal2/ (HotMetal2.mm, NativeBridgeMetalFrontend.*, bridge/): MIT, the
+  Starbite author's, from IOS-26-Hot (dipa-studio, MIT, LICENSE.IOS-26-Hot and bridge/LICENSE beside them) and, before it, UniXNU's
+  AdrenoMetal (NativeMetal contributors, MIT). Its bridge/patches are patches to metal2vulkan, under metal2vulkan's licence.
+  Its bridge/patches-46e7cc96/ (the opt-in re-pinned runtime, M2V_REPIN=1) holds AdrenoMetal's 0063 and 0064 unchanged
+  (UniXNU/AdrenoMetal cc0a4e8, MIT repository) and one of ours: patches to metal2vulkan, under metal2vulkan's licence.
+
+- patches to Mesa, tools/mesa/*.patch, and the libdrm stand-in tools/mesa/hakios-drm/: Mesa's and X.Org's MIT terms.
+- patches to UniXNU's AdrenoMetal, tools/m2v/adrenometal-ios16.patch: MIT, Copyright (c) 2026 NativeMetal contributors.
+- a patch to steelbrain's metal2vulkan, tools/m2v/metal2vulkan-hakios.patch: GPL-2.0-or-later OR LGPL-3.0-or-later, as the code it
+  changes, not MIT.
+- userland/src/HakiosMetalCA.m: begun from vcvkk's plug-in (github.com/vcvkk/darwin-redwood, branch hakios-workspace, at eb9fdf5),
+  with this tree's changes. That origin's license is "to verify" (THIRD_PARTY_LICENSES.md).
+
+Ports of other projects, brought into devices/ with their authors' names on their commits (docs/devices/index.md, "Ports from
+other projects"; each device's device.conf has an `origin` line). None of them is built for the Galaxy S9: a device's drivers
+are `default n` and on only in that device's own configuration.
+
+- devices/lynx/: the Google Pixel 7a (lynx, Tensor G2) device repository of ArThirtyFour (github.com/ArThirtyFour/hakios-devices-lynx,
+  main at 40166a2, its six commits kept with their author). Its LICENSE, by directory: drivers/ and xnu/ under the Apple Public
+  Source License 2.0 (LICENSE.APSL), lynxld/acpm/ and lynxld/usb/ from PixOS (MIT, "Copyright (c) 2026 PixOS-Project
+  contributors", LICENSE.PixOS-MIT beside them), the rest MIT ("Copyright (c) 2026 ArThirtyFour", devices/lynx/LICENSE). Its
+  probes/gs201_cal.h and probes/pcieprobe.c are GPL-2.0-only by that LICENSE and are not here.
+- devices/x1slte/carried/: Jesvi-iOS's port to the Galaxy S20 family (github.com/jesvi-eulah/Jesvi-iOS at 1b184e5b, jesvi-eulah,
+  on the HakiOS authors' kernel), used with its owner's approval as above: its Exynos 990 device layer and documents (MIT) and its
+  kernel files for that family (xnu/files, APSL-2.0), with every commit's author kept. Not carried: its BCM4375 Wi-Fi driver
+  (from Samsung's bcmdhd), its TEEGRIS client, its fingerprint and Apple-account tools, and its camera sensors' register tables (generated from Samsung's GPL-2.0
+  setfiles; the camera driver is carried without them).
+
+Fetched at build time, never committed:
+
+- the Darwin userland 16.5 IPSW (Apple): the user space of the system image; the user gets it and
+  sysimage/unpack.sh unpacks it on their machine; nothing downloads it; its license is Apple's.
+- the iPhoneOS 16.5 SDK from github.com/theos/sdks, and theos's cctools (Apple's open-source cctools): the
+  kernel's and user space's build tools.
+- the phone's firmware (GPU, Wi-Fi, audio DSP, modem, haptics, cameras): the vendor's, pulled from the
+  user's own phone (devices/redwood/pull-firmware.sh).
+- lzfse (Apple, BSD-3-Clause), built by xnuloader/mkidentity.sh when no LZFSE decoder is installed.
+- Android's list of access point names (device/sample etc/apns-full-conf.xml, The Android Open Source Project, Apache-2.0), for an
+  image that carries a table of them: fetched at a pinned commit, its SHA-256 checked, and made into the table by tools/apn-table.py,
+  entries unchanged. Neither the list nor the table is in this repository.
+- Mesa (for GL=1 images; Turnip for TURNIP=1, tools/mk-turnip.sh), Procursus and Sileo packages (tools/mk-jb.sh): their own licenses.
+- Mesa's PanVK (Mesa 25.0.7, MIT), for PANVK_DIR= images: fetched by tools/mk-panvk.sh, patched with tools/mesa/*.patch
+  and tools/mesa/panvk/*.patch (Mesa's licence applies to the lines those add) and built into libvulkan_panfrost.dylib.
+- hakios-metal (oosexgang, MIT), in hakios-metal/ of this tree with its own LICENSE and NOTICE, built by `make ios` there and
+  linked by userland/build.sh METAL_PLUGIN=ca (HAKIOS_METAL= names another copy).
+- for M2V=1, by tools/mk-m2v.sh, at pinned revisions: UniXNU's AdrenoMetal 243d63c (MIT, Copyright (c) 2026 NativeMetal contributors);
+  steelbrain's metal2vulkan 624bab3 (GPL-2.0-or-later OR LGPL-3.0-or-later) with AdrenoMetal's 30 patches; the Rust crates of its
+  Cargo.lock (MIT, Apache-2.0, ISC, Unlicense: their own licenses). None of it is in prebuilt/. A binary that statically links that
+  runtime has obligations, which are "to verify" before any distribution (THIRD_PARTY_LICENSES.md, COMPLIANCE.md).
+- QuartzCore's default.metallib for the window server's Metal (tools/ca-metallib.py): Apple's; what you supply from your own Mac or IPSW,
+  on your machine, never committed.
+- metal2vulkan (github.com/steelbrain/metal2vulkan; GPL-2.0-or-later OR LGPL-3.0-or-later), for METAL=vk images:
+  fetched and patched by tools/metal/mk-metal2vulkan.sh and built only into libmetal2vulkan.dylib, a library of its own
+  that the plug-in links and that can be replaced. None of its code is in this repository's files but our changes to it,
+  patch files in tools/metal/m2v/, which are under its licence and say so in their headers.
+
+- Project Starbite (its author, credited as "Starbite author" until he names the account he wants), the iOS 27 port to the Galaxy S9
+  (the fork's scion/xnu-12377-starlte branch with its commits and files, xnuloader/sboot/, tools/ios27/, userland/src/sbca.c), published with his agreement: his own
+  files under MIT (LICENSES/MIT-Starbite.txt), the patches that modify Apple's XNU under APSL 2.0, the loader GPL-2.0-only as its files say.
+  Per path: LICENSES.md.
+- wardevsa, the herolte (Galaxy S7) XNU layer of ios-a5xelte (github.com/wardevsa/ios-a5xelte, branch herolte), patches 0200-0238 of that series
+  and the loader files and packing tools that follow it: used and published with the author's permission (relayed by the Scion maintainer,
+  8 November 2026); patches to Apple XNU files remain APSL-2.0.
+- ios-sweet (dipa-studio, MIT, Copyright (c) 2026 dipa-studio) and ios-a5xelte (orhunnx and A5XELTE contributors, MIT, Copyright (c) 2026
+  orhunnx and A5XELTE contributors): the layers under it, patches 0003-0128; their notices are LICENSES/MIT-ios-sweet.txt and MIT-ios-a5xelte.txt.
+- blacktop/darwin-xnu-build (MIT, Copyright (c) 2023-2025 blacktop): xnu/stage/00_setup_coreentitlements.sh (LICENSES/MIT-blacktop.txt), the edits among the commits of the fork's scion/xnu-12377-starlte, and tools/ios27/dxb-ios.patch.
+- Anan Jaser (github.com/ananjaser1211): his commits to this repository, from 12 November 2026, under the licence of the files they
+  change or, for new files, as their headers say. drivers/display/panel/hakios.s6e3ha8_star2.h is data (the Galaxy S9+ panel's
+  dimming tables) made by tools/extract-star2-panel.py from the tables of Samsung's GPL-2.0 kernel as carried in his Apollo tree;
+  no code of that kernel is in it.
+  drivers/camera/exynos/hakios.exynos_camera_star2.c (his Galaxy S9+ camera driver) includes two headers that are not in this
+  repository: tools/mk-star2-setfiles.sh makes them at build time, with his tools/extract-2l3-setfile.py and
+  tools/extract-3m3-setfile.py, from three headers of Samsung's GPL-2.0 kernel (the S5K2L3's and S5K3M3's register tables and
+  RAM patches) fetched from github.com/ananjaser1211/Apollo at a pinned commit.
+  userland/src/gnssd.m and gnss_chip.c (his GNSS daemon) load the BCM4775's baseband code (the "ESW", Broadcom's), which is
+  not in this repository: the S9+'s device repository (scion-star2lte, tools/fetch-firmware.sh) cuts it out of Broadcom's
+  gpsd at build time and checks it by its sums. The protocol bytes in gnss_chip.c and gnsstool.c are the messages as seen
+  on the wire; the magnetometer matrices in drivers/input/ssp/hakios.ssp.c are numbers from the S9+'s device trees.
+  His patches under tools/mesa/panvk/ change Mesa (MIT) and those under tools/metal/m2v/ change metal2vulkan
+  (GPL-2.0-or-later OR LGPL-3.0-or-later), each under the licence of the code it changes, as their headers say.
+- Nils (github.com/dwaris): his commits to this repository, from 12 November 2026 (drivers/audio/abox/hakios.exynos_abox.c,
+  drivers/audio/codec/hakios.max98512.c; from 18 November also drivers/camera/exynos/hakios.exynos_camera_star2.c,
+  userland/src/camera_device.c and userland/src/inject_media.c), under the licence of the files they change.
+- deLiseLINO (github.com/deLiseLINO): his commits to this repository, from 18 November 2026 (avf/shim/avfboot.c,
+  avf/shim/start.S, userland/src/eagl.c, drivers/virtio/hakios.virtio_net.c, avf/scion/avf.properties), under the licence
+  of the files they change.
+- anniery-rlmmm (github.com/anniery-rlmmm): the Galaxy S10 5G's (beyondx, Exynos 9820) platform in the loader
+  (xnuloader/platforms/beyondx.c and its line in loader.c), from their fork of this repository, under the loader's licence.

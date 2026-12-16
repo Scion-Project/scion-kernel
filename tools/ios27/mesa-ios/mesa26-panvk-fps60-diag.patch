@@ -1,0 +1,301 @@
+mesa26-panvk-fps60-diag.patch: DIAGNOSTIC ONLY, not in mk-panvk27.sh's PATCHES (never part of a shipped bundle).
+fps60 (28-29 Nov): what each fragment shader of CoreAnimation's flick passes makes the Mali fetch, and compile-time switches that
+must leave pixels identical, to find what the ~11 "other" L2 read beats per quad (GPU-PASSES.md §5) are.
+ - SBFS (kernel log, one line per fragment compile): binary size, work registers, spill (tls) size, FAU words (and how many are
+   PanVK's sysvals/push constants), UBOs, textures, preload mask, NIR name.
+ - SBDRAW (every 4096 fragment draws per process): per-draw means of FAU words, code bytes, registers, UBOs, textures, blend
+   descriptors, spilling draws.
+ - kern.hakios.sbpv=N (the kernel's copy of boot-arg sbpv; needs xnu fps60 diag a1f0331, userland cannot read kern.bootargs):
+   bit 1: no UBO range pushed to FAU (loads stay LD_UBO); bit 2: no immediates promoted to FAU; bit 4: no NIR loop unrolling.
+ - The cache UUID is changed (0xa5 and the sbpv value): the metal2 bridge seeds a VkPipelineCache from disk, and a rebuilt PanVK
+   keeps the shipped LC_UUID, so without this CoreAnimation's shaders came from the cache compiled by the shipped PanVK and no
+   compile-time switch reached them (r2/k3: 4 SBFS lines, all vk-meta). With it every switch boot compiles afresh.
+ - kept from the first fps60 run: kern.hakios.mtl_knob bit 0x10000 (forward pixel kill forced), 0x20000 (identical binaries at one copy).
+Apply after the PATCHES of mk-panvk27.sh: patch -p1 -d mesa-26.2.6 < mesa26-panvk-fps60-diag.patch
+
+diff -ru a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c	2026-11-29 19:39:19
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c	2026-11-29 19:39:19
+@@ -8,6 +8,23 @@
+ #include "compiler/glsl_types.h"
+ #include "compiler/nir/nir_builder.h"
+ #include "panfrost/compiler/pan_compiler.h"
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++/* fps60-r3 DIAGNOSTIC (never for a merge): kern.hakios.sbpv bit 4 = no NIR loop unrolling (shader code size test). */
++static unsigned
++sb_bifrost_knob(void)
++{
++   static int done;
++   static unsigned v;
++   if (!done) {
++      int k = 0;
++      size_t n = sizeof(k);
++      v = sysctlbyname("kern.hakios.sbpv", &k, &n, NULL, 0) == 0 ? (unsigned)k : 0;
++      done = 1;
++   }
++   return v;
++}
++#endif
+ #include "panfrost/compiler/pan_nir.h"
+ #include "util/perf/cpu_trace.h"
+ 
+@@ -265,6 +282,9 @@
+             nir_opt_if_optimize_phi_true_false | nir_opt_if_avoid_64bit_phis);
+ 
+       NIR_PASS(progress, nir, nir_opt_phi_to_bool);
++#ifdef __APPLE__
++      if (!(sb_bifrost_knob() & 4))
++#endif
+       NIR_PASS(progress, nir, nir_opt_loop_unroll);
+       NIR_PASS(progress, nir, nir_opt_remove_phis);
+       NIR_PASS(progress, nir, nir_opt_undef);
+diff -ru a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c	2026-11-29 19:39:19
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c	2026-11-29 19:39:19
+@@ -21,6 +21,29 @@
+ #include "panvk_cmd_meta.h"
+ #include "panvk_cmd_precomp.h"
+ #include "panvk_device.h"
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++#include <mach/mach_time.h>
++/* fps60 DIAGNOSTIC (never for a merge): kern.hakios.mtl_knob, read at most every 100 ms; bit 0x10000 forces forward pixel kill
++ * on for every fragment shader that can_fpk and reads no destination (ignoring the unwritten colors and rasterization order). */
++void sbdrm_kernel_log(const char *text, size_t length);
++static int
++sb_diag_knob(void)
++{
++   static int v;
++   static uint64_t next;
++   uint64_t now = mach_absolute_time();
++   if (now >= next) {
++      int k = 0;
++      size_t n = sizeof(k);
++      if (sysctlbyname("kern.hakios.mtl_knob", &k, &n, NULL, 0) != 0)
++         k = 0;
++      v = k;
++      next = now + 2400000; /* 100 ms at 24 MHz */
++   }
++   return v;
++}
++#endif
+ #include "panvk_entrypoints.h"
+ #include "panvk_image.h"
+ #include "panvk_image_view.h"
+@@ -284,7 +307,27 @@
+    struct panvk_blend_info *binfo = &cmdbuf->state.gfx.cb.info;
+ 
+    uint64_t fs_code = panvk_shader_variant_get_dev_addr(fs);
++#ifdef __APPLE__
++   if (fs && fs->sb_canon && (sb_diag_knob() & 0x20000))
++      fs_code = fs->sb_canon;
++#endif
+ 
++#ifdef __APPLE__
++   if (fs) {
++      /* fps60-r2 DIAGNOSTIC: per-draw fragment footprint, averaged over 4096 draws (SBDRAW) */
++      static unsigned long long d_n, d_fau, d_size, d_regs, d_ubo, d_tex, d_bd, d_tls;
++      d_n++; d_fau += fs->info.fau.count; d_size += fs->bin_size; d_regs += fs->info.work_reg_count;
++      d_ubo += fs->info.ubo_count; d_tex += fs->info.texture_count; d_bd += bd_count; d_tls += fs->info.tls_size ? 1 : 0;
++      if ((d_n & 4095) == 0) {
++         char t[220];
++         int len = snprintf(t, sizeof(t), "SBDRAW pid %d: draws %llu per draw: fau words %.1f code bytes %.0f regs %.1f ubos %.2f tex %.2f blend descs %.2f spilling %.3f",
++                            getpid(), d_n, d_fau / 4096.0, d_size / 4096.0, d_regs / 4096.0, d_ubo / 4096.0, d_tex / 4096.0, d_bd / 4096.0, d_tls / 4096.0);
++         d_fau = d_size = d_regs = d_ubo = d_tex = d_bd = d_tls = 0;
++         if (len > 0)
++            sbdrm_kernel_log(t, (size_t)len + 1);
++      }
++   }
++#endif
+    if (fs_info != NULL) {
+       panvk_per_arch(blend_emit_descs)(cmdbuf, bds);
+    } else {
+@@ -322,6 +365,11 @@
+             fs_info->fs.can_fpk && !(rt_mask & ~rt_written) &&
+             !(rt_read & rt_written) && !alpha_to_coverage &&
+             !binfo->any_dest_read && !roa_color;
++#ifdef __APPLE__
++         if (sb_diag_knob() & 0x10000)
++            cfg.properties.allow_forward_pixel_to_kill =
++               fs_info->fs.can_fpk && !alpha_to_coverage && !binfo->any_dest_read;
++#endif
+ 
+          bool writes_zs = writes_z || writes_s;
+          bool zs_always_passes = ds_test_always_passes(cmdbuf);
+diff -ru a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c	2026-11-29 19:39:19
++++ b/src/panfrost/vulkan/panvk_physical_device.c	2026-11-29 19:39:19
+@@ -14,6 +14,9 @@
+ #include <sys/stat.h>
+ 
+ #include "util/disk_cache.h"
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++#endif
+ #include "util/os_misc.h"
+ #include "util/u_atomic.h"
+ #include "git_sha1.h"
+@@ -163,6 +166,19 @@
+ 
+    STATIC_ASSERT(VK_UUID_SIZE <= BLAKE3_KEY_LEN);
+    memcpy(device->cache_uuid, blake3, VK_UUID_SIZE);
++#ifdef __APPLE__
++   /* fps60-r3 DIAGNOSTIC (never for a merge): the rebuilt dylib keeps the shipped LC_UUID, so the bridge's on-disk
++    * VkPipelineCache (compiled by the shipped PanVK) was reused and compile-time knobs never reached CoreAnimation's
++    * shaders. A cache UUID of its own per kern.hakios.sbpv value makes every knob boot compile afresh. */
++   {
++      int k = 0;
++      size_t n = sizeof(k);
++      if (sysctlbyname("kern.hakios.sbpv", &k, &n, NULL, 0) != 0)
++         k = 0xff;
++      device->cache_uuid[15] ^= 0xa5;
++      device->cache_uuid[14] ^= (unsigned char)k;
++   }
++#endif
+ 
+ #ifdef ENABLE_SHADER_CACHE
+    char renderer[25];
+diff -ru a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+--- a/src/panfrost/vulkan/panvk_shader.h	2026-11-29 19:39:19
++++ b/src/panfrost/vulkan/panvk_shader.h	2026-11-29 19:39:19
+@@ -405,6 +405,7 @@
+    bool own_bin;
+ 
+    struct panvk_priv_mem code_mem;
++   uint64_t sb_canon; /* fps60 DIAGNOSTIC: one shared copy of these exact bytes */
+ 
+ #if PAN_ARCH < 9
+    struct panvk_priv_mem rsd;
+diff -ru a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+--- a/src/panfrost/vulkan/panvk_vX_shader.c	2026-11-29 19:39:19
++++ b/src/panfrost/vulkan/panvk_vX_shader.c	2026-11-29 19:39:19
+@@ -53,6 +53,30 @@
+ #include "vk_pipeline_layout.h"
+ #include "vk_shader.h"
+ #include "vk_util.h"
++#ifdef __APPLE__
++#include <string.h>
++#include <sys/sysctl.h>
++void sbdrm_kernel_log(const char *text, size_t length);
++/* fps60-r2 DIAGNOSTIC (never for a merge): boot-arg sbpv=N, read once from kern.bootargs; compile-time knobs.
++ * bit 1: no UBO ranges pushed to FAU; bit 2: no immediates promoted to FAU. Every fragment compile logged (SBFS). */
++static unsigned
++sb_pv_bootknob(void)
++{
++   static int done;
++   static unsigned v;
++   if (!done) {
++      /* r3: kern.bootargs is not readable from the clients; the kernel exposes the boot-arg as kern.hakios.sbpv */
++      int k = 0;
++      size_t n = sizeof(k);
++      if (sysctlbyname("kern.hakios.sbpv", &k, &n, NULL, 0) == 0)
++         v = (unsigned)k;
++      else
++         v = 0x80000000u;
++      done = 1;
++   }
++   return v;
++}
++#endif
+ 
+ #define FAU_WORD_COUNT 64
+ 
+@@ -1023,6 +1047,13 @@
+     * promoted constants. */
+    input.fau.reserved = shader->fau.total_count * 2;
+    input.fau.promote_immediates = true;
++#ifdef __APPLE__
++   unsigned sbk = sb_pv_bootknob();
++   if (sbk & 1)
++      input.fau.pushable_ubos = 0;
++   if (sbk & 2)
++      input.fau.promote_immediates = false;
++#endif
+ 
+ #ifdef __APPLE__
+    /* Starbite: one of macOS WindowServer's pipelines is so large that Bifrost's register
+@@ -1078,6 +1109,17 @@
+    }
+ #endif
+ 
++#ifdef __APPLE__
++   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
++      char t[240];
++      int len = snprintf(t, sizeof(t), "SBFS pid %d k %x: size %u regs %u tls %u fau %u (reserved %u) ubo_mask %x ubos %u tex %u preload %x %.40s",
++                         getpid(), sbk, binary.size, shader->info.work_reg_count, shader->info.tls_size, shader->info.fau.count,
++                         input.fau.reserved, shader->info.ubo_mask, shader->info.ubo_count, shader->info.texture_count,
++                         (unsigned)shader->info.preload, nir->info.name ? nir->info.name : "?");
++      if (len > 0)
++         sbdrm_kernel_log(t, (size_t)(len < (int)sizeof(t) ? len : (int)sizeof(t) - 1) + 1);
++   }
++#endif
+    /* Propagate potential additional FAU values into the panvk info struct. */
+    /* FAU consts are pushed as 32bit values, but total_count is for 64bit
+     * ones. */
+@@ -1207,6 +1249,54 @@
+ }
+ #endif
+ 
++#ifdef __APPLE__
++#include <unistd.h>
++#include "util/hash_table.h"
++#include "util/simple_mtx.h"
++void sbdrm_kernel_log(const char *text, size_t length);
++/* fps60 DIAGNOSTIC: every uploaded shader binary is also looked up by its bytes; the first of each gets a second copy that is never
++ * freed (sb_canon), so a draw can point at one copy of identical code (mtl_knob 0x20000). Counts logged to the kernel log. */
++struct sb_canon_entry { uint32_t size; uint64_t addr; void *bytes; struct sb_canon_entry *next; };
++static struct sb_canon_entry *sb_canon_tab[1024];
++static simple_mtx_t sb_canon_lock = SIMPLE_MTX_INITIALIZER;
++static unsigned sb_canon_uploads, sb_canon_unique, sb_canon_fs, sb_canon_fs_unique;
++static uint64_t sb_canon_bytes, sb_canon_ubytes;
++static uint64_t
++sb_canon_lookup(struct panvk_device *dev, const void *bin, uint32_t size, bool fs)
++{
++   uint32_t h = _mesa_hash_data(bin, size);
++   uint64_t addr = 0;
++   simple_mtx_lock(&sb_canon_lock);
++   struct sb_canon_entry *e;
++   for (e = sb_canon_tab[h & 1023]; e; e = e->next)
++      if (e->size == size && !memcmp(e->bytes, bin, size))
++         break;
++   if (!e) {
++      struct panvk_priv_mem m = panvk_pool_upload_aligned(&dev->mempools.exec, bin, size, 128);
++      if (panvk_priv_mem_check_alloc(m)) {
++         e = calloc(1, sizeof(*e));
++         e->size = size; e->addr = panvk_priv_mem_dev_addr(m); e->bytes = malloc(size); memcpy(e->bytes, bin, size);
++         e->next = sb_canon_tab[h & 1023]; sb_canon_tab[h & 1023] = e;
++         sb_canon_unique++; sb_canon_ubytes += size;
++         if (fs) sb_canon_fs_unique++;
++      }
++   }
++   if (e) addr = e->addr;
++   sb_canon_uploads++; sb_canon_bytes += size;
++   if (fs) sb_canon_fs++;
++   unsigned n = sb_canon_uploads;
++   char t[200];
++   int len = 0;
++   if ((n & 63) == 0)
++      len = snprintf(t, sizeof(t), "SBSHADER pid %d: uploads %u (fs %u) unique %u (fs %u), bytes %llu unique %llu", getpid(), n, sb_canon_fs,
++                     sb_canon_unique, sb_canon_fs_unique, (unsigned long long)sb_canon_bytes, (unsigned long long)sb_canon_ubytes);
++   simple_mtx_unlock(&sb_canon_lock);
++   if (len > 0)
++      sbdrm_kernel_log(t, (size_t)len + 1);
++   return addr;
++}
++#endif
++
+ static VkResult
+ panvk_shader_upload(struct panvk_device *dev,
+                     struct panvk_shader_variant *shader,
+@@ -1227,6 +1317,10 @@
+       &dev->mempools.exec, shader->bin_ptr, shader->bin_size, 128);
+    if (!panvk_priv_mem_check_alloc(shader->code_mem))
+       return panvk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++#ifdef __APPLE__
++   shader->sb_canon = sb_canon_lookup(dev, shader->bin_ptr, shader->bin_size,
++                                      shader->info.stage == MESA_SHADER_FRAGMENT);
++#endif
+ 
+ #if PAN_ARCH < 9
+    if (shader->info.stage == MESA_SHADER_FRAGMENT)

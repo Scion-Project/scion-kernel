@@ -1,0 +1,2018 @@
+/*
+ * libhakios.dylib: code of ours inside stock Darwin programs.
+ *
+ * launchd starts the jobs named in INJECT (see build.sh / mkjobs.py) with
+ * DYLD_INSERT_LIBRARIES pointing here; dyld honours that because the kernel's AMFI stand-in
+ * says so. What is done depends on the program:
+ *
+ *   backboardd   the window server (CoreAnimation in QuartzCore). There is no GPU, so the
+ *                render server must use CoreAnimation's own software rasterizer, and we want to
+ *                see why a frame is or is not drawn. The C++ objects are reached by replacing
+ *                entries of their virtual tables.
+ *                It is also where input enters the system: backboardd is the HID event server,
+ *                and without Apple's multitouch driver it has no touch screen. We give it one:
+ *                a "virtual" HID service that turns the samples of /dev/hakios-touch into the
+ *                events that driver would have sent.
+ *
+ *                And it does not wait five seconds for an ambient light sensor.
+ *
+ *   containermanagerd (both of them)
+ *                They ask the user manager for the "personas" of the user, of which this
+ *                system has none, twenty times a second apart before they give up -- and
+ *                everything that needs a container (the window server, for one) waits with
+ *                them. Told that personas are not supported, they do not ask.
+ *
+ * Addresses of things inside the dyld shared cache are those of Darwin userland 16.5 (20F66) for iPhone10,3;
+ * every one is checked against what is expected to be there before it is touched.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <math.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <notify.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include "scion_bootline.h"
+#include <signal.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+
+#include "hakios.gl.h"
+#include "hakios.input.h"
+
+extern const void *_dyld_get_shared_cache_range(size_t *length);
+
+#define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
+#define HAKIOS_GL "/redwood/lib/libhakios.gl.dylib"
+
+static uintptr_t slide;
+
+static void
+say(const char *format, ...)
+{
+	char line[256];
+	va_list ap;
+	int n;
+
+	va_start(ap, format);
+	n = vsnprintf(line, sizeof(line), format, ap);
+	va_end(ap);
+	if (n > (int)sizeof(line) - 1) {
+		n = sizeof(line) - 1;
+	}
+	write(2, line, (size_t)n);
+}
+
+/* Replace one entry of a virtual table (unslid address `slot`) that must now hold `expected`. */
+static void *
+replace_virtual(const char *what, uintptr_t slot, uintptr_t expected, void *replacement)
+{
+	uintptr_t *entry = (uintptr_t *)(slot + slide);
+	vm_address_t page = (vm_address_t)entry & ~(vm_address_t)(vm_page_size - 1);
+	kern_return_t kr;
+	void *original;
+
+	if (*entry != expected + slide) {
+		say("hakios: %s: found %#lx, expected %#lx; left alone\n", what, *entry - slide, expected);
+		return NULL;
+	}
+	/* the tables are in read-only memory shared by every process: get a private writable copy of the page */
+	kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+	if (kr != KERN_SUCCESS) {
+		say("hakios: %s: cannot make the table writable (%d)\n", what, kr);
+		return NULL;
+	}
+	original = (void *)*entry;
+	*entry = (uintptr_t)replacement;
+	vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
+	return original;
+}
+
+/* ---- backboardd: CA::WindowServer ------------------------------------------------------------ */
+
+#define VT_APPLE_CLCD_DISPLAY   0x1d5b44520UL   /* vtable for CA::WindowServer::AppleCLCDDisplay */
+#define VT_EAGL_SERVER          0x1d5b45c58UL   /* vtable for CA::WindowServer::EAGLServer */
+#define VSLOT(vtable, offset)   ((vtable) + 0x10 + (offset))
+
+#define DISPLAY_FLAGS(display)  (*(uint64_t *)((char *)(display) + 0x9f2))
+#define DISPLAY_B233(display)   (*(uint8_t *)((char *)(display) + 0x233))
+
+static int (*orig_is_ready)(void *display);
+static int (*orig_ignore_update_p)(void *display, void *update);
+static uintptr_t (*orig_begin_update)(void *display, void *update);
+static uintptr_t (*orig_finish_update)(void *display, void *update, unsigned flags);
+static void *(*orig_renderer)(void *server);
+static uintptr_t (*orig_render_update)(void *server, void *update, unsigned *flags);
+
+static unsigned calls_ready, calls_ignore, calls_begin, calls_finish, calls_render;
+static int last_ready = -1, last_ignore = -1;
+
+static int
+my_is_ready(void *display)
+{
+	int ready = orig_is_ready(display);
+
+	if (ready != last_ready || calls_ready < 3) {
+		say("hakios: is_ready -> %d (call %u, flags %#llx, b233 %#x)\n", ready, calls_ready,
+		    (unsigned long long)DISPLAY_FLAGS(display), DISPLAY_B233(display));
+		last_ready = ready;
+	}
+	calls_ready++;
+	return ready;
+}
+
+static int
+my_ignore_update_p(void *display, void *update)
+{
+	int ignore = orig_ignore_update_p(display, update) & 1;
+
+	if (ignore != last_ignore || calls_ignore < 3) {
+		uint64_t *q = (uint64_t *)((char *)display + 0x220);
+
+		say("hakios: ignore_update_p -> %d (call %u, flags %#llx, update flags %#x)\n", ignore, calls_ignore,
+		    (unsigned long long)DISPLAY_FLAGS(display), *(uint32_t *)((char *)update + 0xf0));
+		say("hakios:   display +0x220: %#llx %#llx %#llx %#llx %#llx %#llx\n", (unsigned long long)q[0],
+		    (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3], (unsigned long long)q[4],
+		    (unsigned long long)q[5]);
+		last_ignore = ignore;
+	}
+	calls_ignore++;
+	return ignore;
+}
+
+static uintptr_t
+my_begin_update(void *display, void *update)
+{
+	uintptr_t r = orig_begin_update(display, update);
+
+	if (calls_begin++ < 6) {
+		say("hakios: begin_update -> %#lx (flags %#llx)\n", r, (unsigned long long)DISPLAY_FLAGS(display));
+	}
+	return r;
+}
+
+static uintptr_t
+my_finish_update(void *display, void *update, unsigned flags)
+{
+	uintptr_t r = orig_finish_update(display, update, flags);
+
+	if (calls_finish++ < 6) {
+		say("hakios: finish_update(%#x) -> %#lx\n", flags, r);
+	}
+	return r;
+}
+
+/*
+ * Every frame the server asks for its renderer, and while there is none it tries again to make a
+ * Metal and then an OpenGL ES context, which costs a lot and cannot succeed here. One try is enough:
+ * without a renderer the server draws with CA::WindowServer::Server::sw_renderer().
+ */
+static void *
+my_renderer(void *server)
+{
+	static int failed, said;
+	void *renderer;
+
+	if (failed) {
+		return NULL;
+	}
+	renderer = orig_renderer(server);
+	if (renderer == NULL) {
+		failed = 1;
+		say("hakios: no accelerated renderer; the software one will draw\n");
+	} else if (!said) {
+		said = 1;
+		say("hakios: the server has an accelerated renderer (%p)\n", renderer);
+	}
+	return renderer;
+}
+
+static uintptr_t
+my_render_update(void *server, void *update, unsigned *flags)
+{
+	uintptr_t r = orig_render_update(server, update, flags);
+
+	if (calls_render++ < 6) {
+		say("hakios: render_update -> %#lx (flags %#x)\n", r, flags ? *flags : 0);
+	}
+	return r;
+}
+
+/*
+ * CoreAnimation draws a layer's pixels with one of ninety "functions" (a fragment shader each: an
+ * image as it is, an image through a colour matrix, a blur of so many samples, ...), and asks
+ * its renderer which of them it has. Its OpenGL ES renderer has not half of them (the Metal one
+ * has all). Which ones are asked for and missing is worth knowing: said once each.
+ * (The last of the ninety, "cst", is not asked about: the OpenGL ES renderer draws it with no
+ * program at all. The lock screen's wallpaper goes that way; see plain_draw_begin() in eagl.c.)
+ */
+#define VT_GLES_CONTEXT         0x1d5b3b540UL   /* vtable for CA::OGL::GLESContext */
+
+static int gl_loaded;                           /* CoreAnimation draws with OpenGL ES (opengl_es() below) */
+static void (*gl_function_refused)(unsigned function);  /* our OpenGL ES library keeps count (eagl.c, the census) */
+static int (*orig_function_supported)(void *context);
+
+/*
+ * Boot-arg glyes=N[,N...]: the renderer is made to answer that it has those functions after all.
+ * It has no shader for them, so CoreAnimation draws them with no program -- which is the way the
+ * functions it never asks about are drawn, and which our OpenGL ES library stands in for
+ * (eagl.c, plain_draw_begin()); without this, what needs such a function is not drawn at all.
+ * For finding out what a missing function is for: with it the draw is made, its numbers arrive
+ * (function_uniform below), and the picture says whether the thing was that function's.
+ */
+/*
+ * Saying yes to a function the renderer has no shader for is not enough and not safe. Told yes for
+ * "sb3" (40) -- the four samples of a shadow's blur, which our OpenGL ES library has a stand-in for
+ * (eagl.c, blur4_fragment) -- CoreAnimation takes the way of one it has a shader for, finds none,
+ * and the window server dies; it came back every half a minute, with SpringBoard after it, and the
+ * stand-in was never reached: a function it asks about and is told yes to is not one it draws with
+ * no program. What is needed is to hand it a program where it looks for one, which is another
+ * entry of the same table. Until then it is told the truth, and what needs that function is not
+ * drawn -- the shadow under a card of the switcher of running applications.
+ */
+/*
+ * Where the window server died. Its crash reports never arrive here -- the kernel says "Failed to
+ * send exception EXC_CORPSE_NOTIFY" and that is the end of it -- so a SIGSEGV in CoreAnimation has
+ * been a silent restart every half a minute with nothing to go on. This turns one into a line: the
+ * address it touched and where it was, both as they would be in the shared cache as built, which
+ * "ipsw dyld a2s" turns into a name. Then the signal is let through to kill the process as before.
+ */
+static void
+say_the_fault(int signal_number, siginfo_t *info, void *context_in)
+{
+	ucontext_t *context = context_in;
+	uintptr_t pc = 0, lr = 0;
+
+	if (context != NULL && context->uc_mcontext != NULL) {
+		pc = (uintptr_t)context->uc_mcontext->__ss.__pc;
+		lr = (uintptr_t)context->uc_mcontext->__ss.__lr;
+	}
+	/*
+	 * And who called, by walking the frame pointers: on arm64 each frame holds the previous one
+	 * at [fp] and its return address at [fp + 8]. The crash itself is usually in a library
+	 * function -- strdup of a null name, say -- and the frame that matters is two or three up.
+	 */
+	char frames[8 * 20 + 1] = "";
+	size_t used = 0;
+	uintptr_t fp = context != NULL && context->uc_mcontext != NULL ? (uintptr_t)context->uc_mcontext->__ss.__fp : 0;
+
+	for (unsigned i = 0; i < 8 && fp != 0 && (fp & 7) == 0; i++) {
+		uintptr_t next = ((uintptr_t *)fp)[0], ret = ((uintptr_t *)fp)[1];
+
+		if (ret == 0) {
+			break;
+		}
+		used += (size_t)snprintf(frames + used, sizeof(frames) - used, " %#lx", ret - slide);
+		fp = next > fp ? next : 0;      /* the chain only ever goes up the stack */
+	}
+	say("hakios: signal %d at %p, pc %#lx, lr %#lx, called from%s (unslid)\n", signal_number,
+	    info != NULL ? info->si_addr : NULL, pc - slide, lr - slide, frames);
+	signal(signal_number, SIG_DFL);
+	raise(signal_number);
+}
+
+static void
+watch_for_faults(void)
+{
+	struct sigaction action;
+
+	memset(&action, 0, sizeof(action));
+	action.sa_sigaction = say_the_fault;
+	action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+	sigaction(SIGSEGV, &action, NULL);
+	sigaction(SIGBUS, &action, NULL);
+	/* An Objective-C exception that nobody catches ends in abort(), not in a fault, and a program
+	   that dies that way says nothing at all here -- a run that restarted a daemon 31 times was
+	   silent until these three were watched as well. */
+	sigaction(SIGABRT, &action, NULL);
+	sigaction(SIGILL, &action, NULL);
+	sigaction(SIGTRAP, &action, NULL);
+}
+
+/*
+ * CoreAnimation's OpenGL ES renderer keeps the source of one fragment shader per function in a
+ * table of its own -- unslid 0x1d5b54790, indexed by the function's number -- and the functions it
+ * has no shader for are null entries there. That is the whole of "the renderer has no function
+ * 40": GLContext::create_shader takes the source from that table, and function_supported answers
+ * from the same place. Made to answer yes without the entry, create_shader hands the null to
+ * strdup and the window server dies in strlen, which is what glyes=40 did for a whole afternoon.
+ *
+ * So the way to give the renderer a function is to give it a source. "sb3" (40) is the single
+ * pass of a blur -- GaussianBlurFilter::render -> Context::blur_surface ->
+ * BlurState::single_pass_blur -- the one that lays the shadow under a card of the switcher of
+ * running applications. It is given the same four places as "ds4" (26) and has no weights of its
+ * own, so this is ds4's own shader with the weights taken out, in the dialect the others are
+ * written in (sampler2DRect, varying, gl_FragData -- the preamble is added by the renderer).
+ *
+ * Where this stands. With the entry filled the window server no longer dies: thirty-odd crashes a
+ * run become none, with glyes=40 as well, and the function really is drawn -- the renderer rewrites
+ * our source into its own dialect (sampler2DRect becomes sampler2D) and compiles it, and the
+ * picture changes by a level or two across the whole screen where before it did not change at all.
+ *
+ * What it does not do is bring back a shadow, and the reason is that none was missing. This
+ * function was taken up because a note here said the shadow under a card of the switcher was not
+ * drawn; that note was reasoning from "the function is refused", not an observation. Against the
+ * same frame drawn by CoreAnimation's software renderer -- which draws everything correctly, only
+ * slowly -- the edge of a card is the same to the level: 18, 17, 17, then the card. There is no
+ * soft falloff there in either, so there is nothing of that kind to restore.
+ *
+ * Its effect is nil for a second reason worth writing down: the four places reach the shader as
+ * varyings that a vertex shader computes from "uniform highp vec2 offset[4]", and the two groups
+ * of four numbers function_uniform delivers for it are of the order of 5e-19 -- zero, for a
+ * blur. CoreAnimation asks for the single-pass blur exactly when the radius is too small to need
+ * the multi-pass one, so the four samples coincide and the pass copies what it was given.
+ */
+#define CA_SHADER_TABLE         0x1d5b54790UL
+
+static const char shadow_blur_source[] =
+    "uniform lowp sampler2DRect texture0;\n"
+    "varying highp vec2 texcoord0, texcoord1, texcoord2, texcoord3;\n"
+    "void main () {\n"
+    "  lowp vec4 q0, q1, q2, q3;\n"
+    "  q0 = texture2DRect(texture0, texcoord0);\n"
+    "  q1 = texture2DRect(texture0, texcoord1);\n"
+    "  q2 = texture2DRect(texture0, texcoord2);\n"
+    "  q3 = texture2DRect(texture0, texcoord3);\n"
+    "  gl_FragData[0] = (q0 + q1 + q2 + q3) * 0.25;\n"
+    "}\n";
+
+static void
+give_the_renderer_a_shader(unsigned function, const char *source)
+{
+	uintptr_t *entry = (uintptr_t *)(CA_SHADER_TABLE + slide + 8 * (uintptr_t)function);
+	vm_address_t page = (vm_address_t)entry & ~(vm_address_t)(vm_page_size - 1);
+
+	if (*entry != 0) {
+		say("hakios: CoreAnimation's function %u has a shader of its own; left alone\n", function);
+		return;
+	}
+	/* the table is read-only memory shared by every process: a private writable copy of the page */
+	if (vm_protect(mach_task_self(), page, vm_page_size, FALSE,
+	    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+		say("hakios: CoreAnimation's function %u: cannot make the table of shaders writable\n", function);
+		return;
+	}
+	*entry = (uintptr_t)source;
+	vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
+	say("hakios: CoreAnimation's function %u (\"sb3\") is given a shader of ours\n", function);
+}
+
+static uint8_t say_yes[90];
+static int compile_shaders_said;                /* boot-arg glcompile=1: write down every shader source */
+
+static void
+functions_said_yes(const char *arguments)
+{
+	static const char names[] = HAKIOS_CA_FUNCTIONS;
+	const char *argument = scion_boot_arg_in(arguments, "glno", NULL);
+
+	/* glno=N[,N...]: and the other way about, for seeing what a function of ours stands in for */
+	for (; argument != NULL && *argument >= '0' && *argument <= '9';) {
+		unsigned function = (unsigned)strtoul(argument, (char **)&argument, 10);
+
+		if (function < 90) {
+			say_yes[function] = 0;
+			say("hakios: the renderer will not answer that it has CoreAnimation's function %u (\"%.3s\")\n",
+			    function, names + 4 * function);
+		}
+		argument = *argument == ',' ? argument + 1 : NULL;
+	}
+	argument = scion_boot_arg_in(arguments, "glyes", NULL);
+	for (; argument != NULL && *argument >= '0' && *argument <= '9';) {
+		unsigned function = (unsigned)strtoul(argument, (char **)&argument, 10);
+
+		if (function < 90) {
+			say_yes[function] = 1;
+			say("hakios: the renderer will answer that it has CoreAnimation's function %u (\"%.3s\")\n",
+			    function, names + 4 * function);
+		}
+		argument = *argument == ',' ? argument + 1 : NULL;
+	}
+}
+
+/*
+ * CA::OGL::Context::compile_shader(const char *) -- slot 0x060 of the same table. The OpenGL ES
+ * renderer does not carry its shaders ready-made: it assembles the text of each from a preamble
+ * (GLESContext::shader_preamble, slot 0x400) and pieces chosen by what the draw needs, and
+ * compiles it here. That makes this the place where it looks for a program, and therefore the
+ * place where one can be handed to it for a function it has no pieces for ("sb3", 40: the four
+ * samples of a shadow's blur, missing under the cards of the switcher). This writes down what it
+ * is asked to compile, so that a run with glyes=40 says whether a source is assembled at all
+ * before the window server dies, and what it looks like if so.
+ */
+static uintptr_t (*orig_compile_shader)(void *context, const char *source);
+
+static uintptr_t
+my_compile_shader(void *context, const char *source)
+{
+	static unsigned told, seen;
+
+	/* that it is called at all is worth one line, because a renderer that compiles nothing here
+	   would mean the text is assembled and compiled somewhere this table does not reach */
+	if (seen++ == 0) {
+		say("hakios: CoreAnimation compiles its shaders through the table (the first of them, %zu characters)\n",
+		    source != NULL ? strlen(source) : 0);
+	}
+	if (compile_shaders_said && told < 24) {
+		told++;
+		say("hakios: CoreAnimation compiles a shader, %zu characters:\n", source != NULL ? strlen(source) : 0);
+		for (size_t at = 0, length = source != NULL ? strlen(source) : 0; at < length; at += 700) {
+			say("hakios:  %.700s\n", source + at);
+		}
+	}
+	return orig_compile_shader(context, source);
+}
+
+static int
+my_function_supported(void *context)
+{
+	static const char names[] = HAKIOS_CA_FUNCTIONS;
+	static uint8_t said[256];
+	int supported = orig_function_supported(context);
+	uint8_t function = *(*(uint8_t **)((char *)context + 0x10) + 0x10);
+
+	if (!supported && function < 90 && say_yes[function] && gl_loaded) {
+		if (!said[function]) {
+			said[function] = 1;
+			say("hakios: CoreAnimation's function %u (\"%.3s\"): the renderer is made to say it has it\n",
+			    function, names + 4 * function);
+		}
+		return 1;
+	}
+	if (!supported && gl_function_refused != NULL) {
+		gl_function_refused(function);
+	}
+	if (!supported && !said[function]) {
+		said[function] = 1;
+		say("hakios: CoreAnimation's OpenGL ES renderer has no function %u (\"%.3s\"): what needs it is not drawn\n",
+		    function, function < 90 ? names + 4 * function : "?");
+	}
+	return supported;
+}
+
+/*
+ * A function that takes numbers besides its textures (a colour matrix, say) is given them through
+ * GLContext::function_uniform(), which hands them to the function's shader. The functions the
+ * OpenGL ES renderer has no shader for are drawn all the same, with no program, and their numbers
+ * go nowhere. Our OpenGL ES library draws some of those with programs of its own (eagl.c,
+ * plain_draw_begin()): it is told the numbers here, and with them the context, in which it
+ * finds which function a draw is.
+ */
+static void (*orig_function_uniform)(void *context, unsigned index, size_t components, size_t count, const float *values);
+static void (*gl_function_values)(void *context, unsigned function, unsigned index, size_t components, size_t count,
+    const float *values);
+
+static void
+my_function_uniform(void *context, unsigned index, size_t components, size_t count, const float *values)
+{
+	uint8_t function = *(*(uint8_t **)((char *)context + 0x10) + 0x10);
+
+	/*
+	 * Who is calling. Told yes for a function it has no shader for (glyes=40), CoreAnimation gets
+	 * this far -- it hands the function its numbers -- and then dies in whatever comes next, which
+	 * is where it takes the program for the function out of a table of its own. These addresses,
+	 * unslid, name that caller for "ipsw dyld a2s", and it is the only thread to pull: nothing is
+	 * ever compiled for the function (no shader arrives at our library), and the compiler is not
+	 * reached through the renderer's table either.
+	 */
+	if (say_yes[function < 90 ? function : 0]) {
+		static uint8_t told[90];
+
+		if (function < 90 && !told[function]) {
+			told[function] = 1;
+			say("hakios: function %u takes its numbers from %#lx %#lx %#lx\n", function,
+			    (uintptr_t)__builtin_return_address(0) - slide,
+			    (uintptr_t)__builtin_return_address(1) - slide,
+			    (uintptr_t)__builtin_return_address(2) - slide);
+		}
+	}
+	if (gl_function_values != NULL) {
+		gl_function_values(context, function, index, components, count, values);
+	}
+	orig_function_uniform(context, index, components, count, values);
+}
+
+/* ---- backboardd: the window server on Metal or on OpenGL ES ------------------------------------- */
+
+/*
+ * With the Metal properties on the accelerator service (boot-arg metal=1) MTLCreateSystemDefaultDevice()
+ * answers in every process, and the window server is the first to ask. Its road to Metal has no fork
+ * in it: CA::WindowServer::EAGLServer's constructor (0x1883d1544) calls renderer() (0x1882e2548) with a
+ * direct branch -- past the virtual table, so my_renderer() above never sees that first call -- and
+ * renderer() calls CAMetalContextCreate() (0x18837b718), which is nothing but a dispatch_once around
+ * MTLCreateSystemDefaultDevice(). A device that is not nil goes straight into
+ * CA::OGL::new_metal_context() (0x18847efcc), where the renderer asks for its shaders:
+ *
+ *	quartzcore_bundle = [NSBundle bundleWithIdentifier:@"com.apple.QuartzCore"];
+ *	assert(quartzcore_bundle != nil);				ogl-metal.mm:3305
+ *	metallib_url = [quartzcore_bundle URLForResource:@"default" withExtension:@"metallib"];
+ *	assert(metallib_url != nil);					ogl-metal.mm:3308 -- here
+ *
+ * The bundle is found; the resource is not, because QuartzCore.framework/default.metallib is not in
+ * this image (sysimage/select-system.py drops every .metallib under the framework directories). That is
+ * fourteen aborts in one boot with launchd restarting the server after each -- logs/135751-run.log --
+ * and the window server is the one process that must not crash-loop: nothing is drawn at all while it
+ * is down. The road that works here is the other one: renderer() falls back to
+ * [EAGLContext initWithAPI:3] and CA::OGL::GLESContext when the device is nil, and behind EAGLContext
+ * is our own OpenGL ES (userland/src/eagl.c, Mesa off-screen).
+ *
+ * So the device is taken out of this process before CoreAnimation can ask for it. Metal keeps every
+ * device it has made in one static NSMutableArray, and MTLCreateSystemDefaultDevice() is no more than
+ * "if that array holds exactly one object, return it" (its block, 0x181a3442c): an empty array answers
+ * nil without a single instruction of Metal's being touched. The array is built on first use, so it
+ * has to be asked for first -- and that creates the device object, which is exactly what
+ * CoreAnimation's next instruction would have done anyway, so it costs this process nothing it was not
+ * already paying. The device is retained and never released on purpose: what our driver's -dealloc
+ * would do to a GPU this same process is drawing on through Mesa is not measured.
+ *
+ * That was every boot until the Metal-on-Vulkan plug-in could serve the window server. Now the device
+ * stays where it is in two cases, and is taken out in every other:
+ *
+ *   camtl=1   any device, for the boot that means to put CoreAnimation on the Metal road deliberately
+ *             (which needs QuartzCore's default.metallib in the image, or the assertion above comes back);
+ *   no camtl= a device the METAL=vk plug-in opened for the window server, which answers YES to
+ *             -hakiosOpenedForWindowServer (src/metalvk/HakiosMetalVK.mm): that plug-in shows backboardd
+ *             the device by default when its driver is PanVK (src/hakios_metal_shown.c) and opens it at
+ *             once, so a device that is here is one that works, and CoreAnimation draws with Metal.
+ *
+ * With camtl=0 there is none: the window server keeps OpenGL ES (the plug-in does not show it the device
+ * either). A line "-backboardd" in /private/var/db/HakiosMetal.clients does the same from the window
+ * server's next start, without a boot (the plug-in reads it).
+ */
+#define MTL_DEVICE_ARRAY        0x1e1efe9a0UL   /* Metal's static NSMutableArray *_deviceArray */
+#define CA_DETECT_DISPLAYS      0x1884da264UL   /* -[CAWindowServer _detectDisplays] */
+
+extern id objc_retain(id object);
+
+static void (*orig_detect_displays)(id server, SEL selector);
+static int metal_by_default;    /* no camtl= on the line: the plug-in's device for the window server is kept */
+
+static void
+keep_metal_from_core_animation(void)
+{
+	unsigned long (*ask)(id, SEL) = (unsigned long (*)(id, SEL))objc_msgSend;
+	void (*tell)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+	id (*create)(void) = (id (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+	id *slot = (id *)(MTL_DEVICE_ARRAY + slide);
+	id device, array;
+	unsigned long held;
+
+	if (create == NULL) {
+		say("hakios: metal: this process has no MTLCreateSystemDefaultDevice; nothing to keep\n");
+		return;
+	}
+	if ((device = create()) == NULL) {
+		say("hakios: metal: no device in this process; CoreAnimation keeps OpenGL ES by itself\n");
+		return;
+	}
+	if (metal_by_default) {
+		SEL opened = sel_registerName("hakiosOpenedForWindowServer");
+
+		if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(device, sel_registerName("respondsToSelector:"), opened) &&
+		    ((BOOL (*)(id, SEL))objc_msgSend)(device, opened)) {
+			say("hakios: metal: the window server draws with Metal (%s, opened by the plug-in; camtl=0, or "
+			    "-backboardd in /private/var/db/HakiosMetal.clients, keeps OpenGL ES)\n", object_getClassName(device));
+			return;
+		}
+		say("hakios: metal: %s was not opened for the window server by the Metal-on-Vulkan plug-in: "
+		    "taken out (camtl=1 would leave it)\n", object_getClassName(device));
+	}
+	if ((array = *slot) == NULL) {
+		say("hakios: metal: a device, but nothing at %#lx; the device list is NOT emptied\n",
+		    MTL_DEVICE_ARRAY);
+		return;
+	}
+	if (!((BOOL (*)(id, SEL, Class))objc_msgSend)(array, sel_registerName("isKindOfClass:"),
+	    objc_getClass("NSMutableArray"))) {
+		say("hakios: metal: %#lx holds a %s, not Metal's device array; left alone\n", MTL_DEVICE_ARRAY,
+		    object_getClassName(array));
+		return;
+	}
+	held = ask(array, sel_registerName("count"));
+	objc_retain(device);
+	tell(array, sel_registerName("removeAllObjects"));
+	say("hakios: metal: %s taken out of the window server (%lu in the list, %lu now); "
+	    "MTLCreateSystemDefaultDevice() = %s\n", object_getClassName(device), held,
+	    ask(array, sel_registerName("count")), create() != NULL ? "A DEVICE STILL" : "nil");
+}
+
+/*
+ * -[CAWindowServer _detectDisplays] is the caller of CA::WindowServer::AppleDisplay::new_server(),
+ * which builds the EAGLServer whose constructor asks for the device: the last Objective-C method on
+ * the way in, and the only hook on this path that does not mean writing to Apple's code.
+ */
+static void
+my_detect_displays(id server, SEL selector)
+{
+	static int once;
+
+	if (!once) {
+		once = 1;
+		keep_metal_from_core_animation();
+	}
+	orig_detect_displays(server, selector);
+}
+
+static void
+window_server_chooses_its_renderer(void)
+{
+	/* the word camtl= (the whole line: scion_bootline.h) */
+	const char *camtl = scion_boot_arg("camtl", NULL);
+	Class cls;
+	Method method;
+	IMP original;
+
+	if (camtl != NULL && atoi(camtl) != 0) {
+		say("hakios: camtl=1: CoreAnimation may have the Metal device (it needs "
+		    "QuartzCore.framework/default.metallib in the image)\n");
+		return;
+	}
+	metal_by_default = camtl == NULL;
+	cls = objc_getClass("CAWindowServer");
+	method = cls ? class_getInstanceMethod(cls, sel_registerName("_detectDisplays")) : NULL;
+	original = method ? method_getImplementation(method) : NULL;
+	if (original == NULL || (uintptr_t)original != CA_DETECT_DISPLAYS + slide) {
+		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, not what was expected; left alone, "
+		    "and CoreAnimation may take the Metal road\n", original ? (uintptr_t)original - slide : 0);
+		return;
+	}
+	orig_detect_displays = (void (*)(id, SEL))original;
+	method_setImplementation(method, (IMP)my_detect_displays);
+}
+
+static void
+window_server_fixes(void)
+{
+	window_server_chooses_its_renderer();
+	orig_is_ready = replace_virtual("is_ready", VSLOT(VT_APPLE_CLCD_DISPLAY, 0xb0), 0x1882f0908UL, my_is_ready);
+	orig_ignore_update_p = replace_virtual("ignore_update_p", VSLOT(VT_APPLE_CLCD_DISPLAY, 0x138), 0x1882e0c90UL,
+	    my_ignore_update_p);
+	orig_begin_update = replace_virtual("begin_update", VSLOT(VT_APPLE_CLCD_DISPLAY, 0x170), 0x1882ddda4UL,
+	    my_begin_update);
+	orig_finish_update = replace_virtual("finish_update", VSLOT(VT_APPLE_CLCD_DISPLAY, 0x178), 0x1882c8568UL,
+	    my_finish_update);
+	orig_renderer = replace_virtual("renderer", VSLOT(VT_EAGL_SERVER, 0x1a0), 0x1882e2548UL, my_renderer);
+	orig_render_update = replace_virtual("render_update", VSLOT(VT_EAGL_SERVER, 0x178), 0x18835770cUL,
+	    my_render_update);
+	if (gl_loaded) {
+		orig_function_supported = replace_virtual("function_supported", VSLOT(VT_GLES_CONTEXT, 0x378), 0x1884a9308UL,
+		    my_function_supported);
+		if (gl_function_values != NULL) {
+			orig_function_uniform = replace_virtual("function_uniform", VSLOT(VT_GLES_CONTEXT, 0x388), 0x1884a9350UL,
+			    my_function_uniform);
+		}
+		/* always, because the boot-args are read in another place than this and the order of the
+		   two is not ours to rely on; the hook writes nothing unless glcompile=1 */
+		orig_compile_shader = (uintptr_t (*)(void *, const char *))replace_virtual("compile_shader",
+		    VSLOT(VT_GLES_CONTEXT, 0x060), 0x1883fc808UL, my_compile_shader);
+		say("hakios: the shader compiler of CoreAnimation is %s\n", orig_compile_shader ? "watched" : "NOT watched");
+		watch_for_faults();
+		if (scion_boot_arg_is("glsb3", "1")) {
+			give_the_renderer_a_shader(40, shadow_blur_source);
+		}
+	}
+	say("hakios: window server hooks %s\n", orig_is_ready && orig_ignore_update_p && orig_begin_update &&
+	    orig_finish_update && orig_renderer && orig_render_update ? "installed" : "INCOMPLETE");
+}
+
+/* ---- backboardd: no ambient light sensor ------------------------------------------------------------ */
+
+/*
+ * CoreBrightness (-[BLControl waitForALSArrival], called while the window server starts) waits
+ * five seconds for the ambient light sensor to turn up among the HID services. There is none
+ * and none will come: do not wait for that.
+ *
+ * Wait for something else instead, at this convenient point: our own touch screen service.
+ * backboardd takes for its touch screen a service that is there when its touch processing
+ * starts, a moment later; one that turns up afterwards it does not notice. (For as long as
+ * the five seconds were waited here, ours was always in time by accident.)
+ */
+static dispatch_semaphore_t input_services_made;
+
+static void
+wait_for_als_arrival(__unused id self, __unused SEL selector)
+{
+	if (input_services_made != NULL &&
+	    dispatch_semaphore_wait(input_services_made, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+		say("hakios: input: no touch screen service after five seconds; going on without\n");
+	}
+}
+
+__attribute__((unused)) static void
+brightness_fixes(void)
+{
+	Class cls = objc_getClass("BLControl");
+	Method method = cls ? class_getInstanceMethod(cls, sel_registerName("waitForALSArrival")) : NULL;
+	IMP original = method ? method_getImplementation(method) : NULL;
+
+	if (original == NULL || (uintptr_t)original != 0x1af043734UL + slide) {
+		say("hakios: -[BLControl waitForALSArrival]: found %#lx, not what was expected; left alone\n",
+		    original ? (uintptr_t)original - slide : 0);
+		return;
+	}
+	method_setImplementation(method, (IMP)wait_for_als_arrival);
+}
+
+/* ---- backboardd: the touch screen and the buttons ---------------------------------------------- */
+
+/* IOKit's HID event system, the part that has no public header on Darwin (prototypes checked against 20F66) */
+typedef struct __IOHIDEvent *IOHIDEventRef;
+typedef struct __IOHIDEventSystemClient *IOHIDEventSystemClientRef;
+typedef struct __IOHIDServiceClient *IOHIDServiceClientRef;
+
+/* IOHIDVirtualServiceClientCallbacksV2 */
+struct virtual_service_callbacks {
+	uint64_t version;               /* 2 */
+	void (*notification)(void *target, void *refcon, IOHIDServiceClientRef service, uint32_t type, CFDictionaryRef property);
+	Boolean (*setProperty)(void *target, void *refcon, IOHIDServiceClientRef service, CFStringRef key, CFTypeRef value);
+	CFTypeRef (*copyProperty)(void *target, void *refcon, IOHIDServiceClientRef service, CFStringRef key);
+	IOHIDEventRef (*copyEvent)(void *target, void *refcon, IOHIDServiceClientRef service, uint32_t type, IOHIDEventRef matching, uint32_t options);
+	int (*setOutputEvent)(void *target, void *refcon, IOHIDServiceClientRef service, IOHIDEventRef event);
+	CFTypeRef (*copyMatchingEvent)(void *target, void *refcon, IOHIDServiceClientRef service, CFDictionaryRef matching);
+};
+
+extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef allocator, int type, CFDictionaryRef attributes);
+extern void IOHIDEventSystemClientScheduleWithDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);
+extern IOHIDServiceClientRef IOHIDVirtualServiceClientCreateWithCallbacks(IOHIDEventSystemClientRef client, CFDictionaryRef attributes,
+    const struct virtual_service_callbacks *callbacks, void *target, void *refcon);
+extern Boolean IOHIDVirtualServiceClientRemove(IOHIDServiceClientRef service);
+extern Boolean IOHIDVirtualServiceClientDispatchEvent(IOHIDServiceClientRef service, IOHIDEventRef event);
+extern IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef allocator, uint64_t time, uint32_t transducer, uint32_t index,
+    uint32_t identity, uint32_t event_mask, uint32_t button_mask, double x, double y, double z, double tip_pressure,
+    double barrel_pressure, double twist, Boolean range, Boolean touch, uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateDigitizerFingerEvent(CFAllocatorRef allocator, uint64_t time, uint32_t index, uint32_t identity,
+    uint32_t event_mask, double x, double y, double z, double tip_pressure, double twist, Boolean range, Boolean touch,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateKeyboardEvent(CFAllocatorRef allocator, uint64_t time, uint32_t usage_page, uint32_t usage,
+    Boolean down, uint32_t options);
+extern void IOHIDEventAppendEvent(IOHIDEventRef parent, IOHIDEventRef child, uint32_t options);
+extern void IOHIDEventSetIntegerValue(IOHIDEventRef event, uint32_t field, CFIndex value);
+
+#define HID_CLIENT_SIMPLE               4       /* a client that only sends */
+#define HID_CLIENT_RATE_CONTROLLED      3       /* what IOHIDEventSystemClientCreate() makes */
+#define HID_PAGE_DIGITIZER              0x0d
+#define HID_USAGE_TOUCH_SCREEN          0x04
+#define HID_PAGE_CONSUMER               0x0c
+#define HID_USAGE_CONSUMER_CONTROL      0x01
+#define HID_USAGE_POWER                 0x30    /* the lock button */
+#define HID_USAGE_MENU                  0x40    /* the home button */
+#define HID_USAGE_VOLUME_UP             0xe9
+#define HID_USAGE_VOLUME_DOWN           0xea
+#define DIGITIZER_HAND                  3       /* kIOHIDDigitizerTransducerTypeHand */
+#define DIGITIZER_RANGE                 0x1     /* event mask: what has changed */
+#define DIGITIZER_TOUCH                 0x2
+#define DIGITIZER_POSITION              0x4
+#define DIGITIZER_FROM_EDGE_TIP         0x800   /* not a change: this finger came in over an edge of the screen */
+#define FIELD_IS_BUILT_IN               0x4
+#define FIELD_DIGITIZER_DISPLAY_INTEGRATED 0xb0019
+
+#define MAX_FINGERS     10
+
+/*
+ * A finger that lands this close to an edge of the screen (a fraction of the width or the height)
+ * is said to have come in over that edge. Apple's touch controller tells that from the shape of
+ * the contact and marks the finger's events; UIKit's screen edge recognizers (the swipe up that
+ * leaves an application, the swipe back in a navigation stack, the pull down from the top) take
+ * no touch that is not so marked, whatever its path. All we have is where the finger landed.
+ */
+#define EDGE_SIDE       (16.0 / 375)
+#define EDGE_TOP        (16.0 / 812)
+#define EDGE_BOTTOM     (34.0 / 812)    /* the strip below the applications' content, where the home bar is */
+
+static struct {
+	bool touching, edge;
+	double x, y;
+} fingers[MAX_FINGERS];
+
+static CFNumberRef
+number(int value)
+{
+	return CFNumberCreate(NULL, kCFNumberIntType, &value);
+}
+
+/* A service of ours (the callbacks' refcon): what it says of itself, and whether the event server has taken it. */
+struct service {
+	CFMutableDictionaryRef properties;
+	volatile bool opened;
+	volatile bool taken;            /* backboardd took it as its touch screen: it set "QuantizationDPI" */
+	volatile bool judged;           /* backboardd has decided about it: it set "TouchDetectionMode" */
+	IOHIDEventRef last;             /* a sensor's last event, for copyEvent (CoreBrightness asks for the light's) */
+	uint32_t last_type;
+	volatile int64_t interval_us;   /* a sensor's: the event server's "ReportInterval" (us); -1 until it sets one */
+	uint64_t sent_us;               /* a sensor's: when its last event went out */
+};
+
+static void sensor_rates_changed(void);
+
+/* touch_fault=1: the touch screen first made answers no "PrimaryUsagePage" (tests the remake) */
+static bool touch_fault;
+
+/* The properties of a service of ours; the event server asks for them one at a time. */
+static CFTypeRef
+service_copy_property(__unused void *target, void *refcon, __unused IOHIDServiceClientRef service, CFStringRef key)
+{
+	static CFMutableSetRef asked;
+	CFTypeRef value = CFDictionaryGetValue(((struct service *)refcon)->properties, key);
+
+	if (touch_fault && ((struct service *)refcon)->judged == false && CFEqual(key, CFSTR("PrimaryUsagePage")) &&
+	    CFDictionaryContainsKey(((struct service *)refcon)->properties, CFSTR("DisplayIntegrated"))) {
+		return NULL;
+	}
+	if (asked == NULL) {
+		asked = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	}
+	if (value == NULL && !CFSetContainsValue(asked, key) && CFSetGetCount(asked) < 40) {
+		char name[96] = "?";
+
+		CFSetAddValue(asked, key);
+		CFStringGetCString(key, name, sizeof(name), kCFStringEncodingUTF8);
+		say("hakios: input: the event server asks for property \"%s\", which we do not have\n", name);
+	}
+	return value ? CFRetain(value) : NULL;
+}
+
+/*
+ * What the window server last asked of the touch screen ("TouchDetectionMode"), in the low
+ * byte: 1 = report touches; TOUCH_MODE_WAKE while the display is off and a tap is to wake it
+ * -- which Apple's multitouch controller then does on its own; TOUCH_MODE_OFF = nothing at
+ * all. (Seen: 0xff and 0xfe during the boot, 0x1 with the display on, 0x1fe after the lock
+ * button.)
+ */
+#define TOUCH_MODE_WAKE         0xfe
+#define TOUCH_MODE_OFF          0xff
+static volatile int touch_mode;
+
+/* What the event server tells a service of ours: said once per name, to learn what there is. */
+static Boolean
+service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceClientRef service, CFStringRef key,
+    CFTypeRef value)
+{
+	static CFMutableSetRef told;
+	char name[96] = "?", text[160] = "?";
+	CFStringRef description;
+
+	/* the last thing the event server does when it opens a service; see make_service() */
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("DeviceOpenedByEventSystem")) &&
+	    CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value)) {
+		((struct service *)refcon)->opened = true;
+	}
+	/* backboardd sets this on the digitizer it takes for its main screen, as it takes it */
+	if (key != NULL && CFEqual(key, CFSTR("QuantizationDPI"))) {
+		((struct service *)refcon)->taken = true;
+	}
+	/*
+	 * A sensor's report interval: the shortest any client of the event server wants (us), 0 when no client wants
+	 * the sensor at all. sensors_thread() sends no more often than that, and the hub is asked for that rate.
+	 */
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("ReportInterval")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
+		int64_t us = -1;
+
+		CFNumberGetValue(value, kCFNumberSInt64Type, &us);
+		if (us >= 0 && us != ((struct service *)refcon)->interval_us) {
+			((struct service *)refcon)->interval_us = us;
+			sensor_rates_changed();
+		}
+	}
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("TouchDetectionMode")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
+		int mode = 0;
+
+		((struct service *)refcon)->judged = true;
+		CFNumberGetValue(value, kCFNumberIntType, &mode);
+		if (mode != touch_mode) {
+			say("hakios: input: touch detection mode %#x\n", mode);
+		}
+		touch_mode = mode;
+	}
+	if (told == NULL) {
+		told = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	}
+	if (key != NULL && !CFSetContainsValue(told, key) && CFSetGetCount(told) < 24) {
+		CFSetAddValue(told, key);
+		CFStringGetCString(key, name, sizeof(name), kCFStringEncodingUTF8);
+		description = value ? CFCopyDescription(value) : NULL;
+		if (description != NULL) {
+			CFStringGetCString(description, text, sizeof(text), kCFStringEncodingUTF8);
+			CFRelease(description);
+		}
+		say("hakios: input: the event server sets \"%s\" = %s\n", name, text);
+	}
+	return true;
+}
+
+static void
+service_notification(__unused void *target, __unused void *refcon, __unused IOHIDServiceClientRef service,
+    __unused uint32_t type, __unused CFDictionaryRef property)
+{
+}
+
+static IOHIDEventRef service_copy_event(void *target, void *refcon, IOHIDServiceClientRef service, uint32_t type,
+    IOHIDEventRef matching, uint32_t options);
+
+static const struct virtual_service_callbacks service_callbacks = {
+	.version = 2, .notification = service_notification, .setProperty = service_set_property,
+	.copyProperty = service_copy_property, .copyEvent = service_copy_event,
+};
+
+/*
+ * A HID service of ours inside the event server: built in, with one usage.
+ *
+ * The event server is this very program, and it is still starting. A client that reaches it at
+ * the wrong moment of that (backboardd's "HID system open ... start": the connection is made
+ * and then replaced, "IOHIDEventSystemServer died. Reestablishing connection.") is left with a
+ * service the server cannot talk to and never opens -- and a touch screen that backboardd waits
+ * for in vain ("still waiting for a main screen digitizer"). When that moment comes depends on
+ * how fast the machine is and on how many processors it has, so no fixed delay avoids it:
+ * the service is made again until the server has opened it.
+ */
+static IOHIDServiceClientRef
+make_service_with(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display,
+    CFDictionaryRef extra, struct service **made_out)
+{
+	struct service *made = calloc(1, sizeof(*made));
+	IOHIDServiceClientRef service = NULL;
+
+	made->interval_us = -1;
+	CFMutableDictionaryRef properties = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	CFMutableDictionaryRef pair = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	CFStringRef name = CFStringCreateWithCString(NULL, product, kCFStringEncodingUTF8);
+	CFNumberRef page_number = number(page), usage_number = number(usage), zero = number(0);
+	CFArrayRef pairs;
+
+	CFDictionarySetValue(pair, CFSTR("DeviceUsagePage"), page_number);
+	CFDictionarySetValue(pair, CFSTR("DeviceUsage"), usage_number);
+	pairs = CFArrayCreate(NULL, (const void **)&pair, 1, &kCFTypeArrayCallBacks);
+	CFDictionarySetValue(properties, CFSTR("PrimaryUsagePage"), page_number);
+	CFDictionarySetValue(properties, CFSTR("PrimaryUsage"), usage_number);
+	CFDictionarySetValue(properties, CFSTR("DeviceUsagePage"), page_number);
+	CFDictionarySetValue(properties, CFSTR("DeviceUsage"), usage_number);
+	CFDictionarySetValue(properties, CFSTR("DeviceUsagePairs"), pairs);
+	CFDictionarySetValue(properties, CFSTR("Built-In"), kCFBooleanTrue);
+	CFDictionarySetValue(properties, CFSTR("Transport"), CFSTR("SPI"));
+	CFDictionarySetValue(properties, CFSTR("Manufacturer"), CFSTR("redwood"));
+	CFDictionarySetValue(properties, CFSTR("Product"), name);
+	CFDictionarySetValue(properties, CFSTR("VendorID"), zero);
+	CFDictionarySetValue(properties, CFSTR("ProductID"), zero);
+	if (display) {
+		CFDictionarySetValue(properties, CFSTR("DisplayIntegrated"), kCFBooleanTrue);
+	}
+	if (extra != NULL) {
+		CFIndex n = CFDictionaryGetCount(extra);
+		const void *keys[8], *values[8];
+
+		if (n > 8) {
+			n = 8;
+		}
+		CFDictionaryGetKeysAndValues(extra, keys, values);
+		for (CFIndex i = 0; i < n; i++) {
+			CFDictionarySetValue(properties, keys[i], values[i]);
+		}
+	}
+	/* the dictionary stays: it is what service_copy_property() answers from */
+	made->properties = properties;
+	for (int attempt = 1; attempt <= 20; attempt++) {
+		made->opened = false;
+		service = IOHIDVirtualServiceClientCreateWithCallbacks(client, properties, &service_callbacks, NULL, made);
+		if (service == NULL) {
+			break;
+		}
+		for (int tenths = 0; tenths < 20 && !made->opened; tenths++) {
+			usleep(100000);
+		}
+		if (made->opened) {
+			break;
+		}
+		say("hakios: input: the event server has not opened \"%s\" (attempt %d): making it again\n", product, attempt);
+		IOHIDVirtualServiceClientRemove(service);
+		CFRelease(service);
+		service = NULL;
+	}
+	if (made_out != NULL) {
+		*made_out = made;
+	}
+	return service;
+}
+
+static IOHIDServiceClientRef
+make_service(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display,
+    struct service **made_out)
+{
+	return make_service_with(client, product, page, usage, display, NULL, made_out);
+}
+
+/*
+ * The other way the event server's start goes wrong: backboardd sees the touch screen, but reads
+ * its usage page as 0 ("*** unexpected digitizer usage pair 0x4") and keeps waiting for a main
+ * screen digitizer, so no touch ever arrives. It sets "TouchDetectionMode" on the service either
+ * way, and "QuantizationDPI" just before that only when it takes it. A touch screen turned down
+ * is made again, and backboardd reads it afresh. Returns the screen to use.
+ */
+static IOHIDServiceClientRef
+keep_screen(IOHIDEventSystemClientRef client, IOHIDServiceClientRef screen, struct service *made)
+{
+	for (int attempt = 1; attempt <= 3 && screen != NULL; attempt++) {
+		int tenths = 0;
+
+		while (!made->judged && !made->taken && tenths++ < 600) {
+			usleep(100000);
+		}
+		for (tenths = 0; made->judged && !made->taken && tenths < 20; tenths++) {
+			usleep(100000);
+		}
+		if (made->taken || !made->judged) {
+			say("hakios: input: backboardd %s the touch screen\n", made->taken ? "took" :
+			    "has not decided about");
+			return screen;
+		}
+		say("hakios: input: backboardd turned the touch screen down (remake %d): making it again\n", attempt);
+		touch_fault = false;
+		IOHIDVirtualServiceClientRemove(screen);
+		CFRelease(screen);
+		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true, &made);
+	}
+	return screen;
+}
+
+/* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
+static void
+send_touch(IOHIDServiceClientRef screen, const struct hakios_touch *t)
+{
+	uint32_t change = t->type == HAKIOS_TOUCH_MOVE ? DIGITIZER_POSITION : DIGITIZER_RANGE | DIGITIZER_TOUCH;
+	IOHIDEventRef hand, finger;
+	bool any = false;
+	unsigned f = t->finger;
+
+	if (f >= MAX_FINGERS || (t->type != HAKIOS_TOUCH_DOWN && !fingers[f].touching)) {
+		return;
+	}
+	fingers[f].touching = t->type != HAKIOS_TOUCH_UP;
+	fingers[f].x = t->x / 65535.0;
+	fingers[f].y = t->y / 65535.0;
+	if (t->type == HAKIOS_TOUCH_DOWN) {
+		fingers[f].edge = fingers[f].x < EDGE_SIDE || fingers[f].x > 1 - EDGE_SIDE || fingers[f].y < EDGE_TOP ||
+		    fingers[f].y > 1 - EDGE_BOTTOM;
+	}
+	for (unsigned i = 0; i < MAX_FINGERS; i++) {
+		any |= fingers[i].touching;
+	}
+
+	hand = IOHIDEventCreateDigitizerEvent(NULL, t->time, DIGITIZER_HAND, 0, 0, change & ~DIGITIZER_RANGE, 0, fingers[f].x,
+	    fingers[f].y, 0, 0, 0, 0, any, any, 0);
+	IOHIDEventSetIntegerValue(hand, FIELD_DIGITIZER_DISPLAY_INTEGRATED, 1);
+	IOHIDEventSetIntegerValue(hand, FIELD_IS_BUILT_IN, 1);
+	for (unsigned i = 0; i < MAX_FINGERS; i++) {
+		if (!fingers[i].touching && i != f) {
+			continue;
+		}
+		finger = IOHIDEventCreateDigitizerFingerEvent(NULL, t->time, i + 1, i + 2,
+		    (i == f ? change : 0) | (fingers[i].edge ? DIGITIZER_FROM_EDGE_TIP : 0), fingers[i].x, fingers[i].y, 0,
+		    fingers[i].touching ? 1.0 : 0.0, 0, fingers[i].touching, fingers[i].touching, 0);
+		IOHIDEventSetIntegerValue(finger, FIELD_DIGITIZER_DISPLAY_INTEGRATED, 1);
+		IOHIDEventAppendEvent(hand, finger, 0);
+		CFRelease(finger);
+	}
+	IOHIDVirtualServiceClientDispatchEvent(screen, hand);
+	CFRelease(hand);
+}
+
+/*
+ * Whether the side button is held right now, for our code in SpringBoard (inject_sb.c,
+ * lock_long_press()): kept as the state of a Darwin notification, 2 = held, 1 = released
+ * (0, what a name nobody has set says, = not known), and set before the event is sent.
+ */
+static void
+publish_lock_button(bool down)
+{
+	static int token = NOTIFY_TOKEN_INVALID;
+
+	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.hakios.button.lock", &token) != NOTIFY_STATUS_OK) {
+		token = NOTIFY_TOKEN_INVALID;
+		return;
+	}
+	notify_set_state(token, down ? 2 : 1);
+}
+
+static void
+send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
+{
+	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == HAKIOS_BUTTON_HOME ? HID_USAGE_MENU :
+	    t->finger == HAKIOS_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == HAKIOS_BUTTON_VOLUME_DOWN ?
+	    HID_USAGE_VOLUME_DOWN : 0;
+	IOHIDEventRef event;
+
+	if (usage == 0) {
+		return;
+	}
+	if (t->finger == HAKIOS_BUTTON_LOCK) {
+		publish_lock_button(t->type == HAKIOS_BUTTON_DOWN);
+	}
+	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == HAKIOS_BUTTON_DOWN, 0);
+	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
+	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
+	CFRelease(event);
+}
+
+/*
+ * Boot-arg touch_lat=1: a line for every touch sample, "tl: i TYPE posted US read US sent US" -- when
+ * the kernel stamped it, when this thread had it, when the event system had the event -- in
+ * microseconds of mach_absolute_time, the kernel's own time (tools/latency.py).
+ */
+static bool touch_latency;
+static mach_timebase_info_data_t timebase;
+
+static uint64_t
+micros(uint64_t absolute)
+{
+	return absolute * timebase.numer / timebase.denom / 1000;
+}
+
+/* ---- backboardd: the sensors ---------------------------------------------------------------------------- */
+
+/*
+ * The phone's sensors (the Galaxy S9's sensor hub, drivers/input/ssp/hakios.ssp.c with shub=6) come as samples on
+ * /dev/hakios-sensors (sys/hakios.sensors.h). iOS's own consumers want them as HID events from built-in services of
+ * Apple's vendor page (what iOS 16.5 reads, from its binaries: the kernel's devices/starlte/SENSORS.md):
+ *
+ *   accelerometer  0xFF00/0x03, type 13 events in g, iOS's axes (x right, y up, z out of the screen; at rest the axis
+ *                  that points up reads -1 g): backboardd's BKAccelerometer clients and CoreMotion (backboardd,
+ *                  locationd). Android's sign is the other: every axis is turned around
+ *   ambient light  0xFF00/0x04, type 12 events with the Illuminance field (0xC000B) in lux: CoreBrightness, which also
+ *                  asks for the last one (copyEvent)
+ *   proximity      0xFF00/0x08 with Placement = 1 (backboardd ignores a proximity sensor that is not "top"), type 14
+ *                  events, the Receiver bit (0x40) set while something is near: the screen blanked in calls
+ *   gyroscope      0xFF00/0x09, type 20, rad/s; magnetometer 0xFF00/0x0A, type 21, uT: CoreMotion (locationd)
+ *
+ * Rotation is not among them: in 16.5 backboardd takes the device's orientation from CoreMotion's
+ * CMDeviceOrientationManager, which on this model (iPhone10,3) asks Apple's motion coprocessor for it, a device no
+ * virtual service stands in for. So the manager's three methods are replaced here (as brightness_fixes() does for
+ * BLControl), and the orientation is worked out from the accelerometer: the axis gravity is on (more than 0.75 g of
+ * the filtered sample), held for 300 ms. backboardd says "Updating device orientation from CoreMotion to: ..." when it
+ * takes one.
+ */
+#include <Block.h>
+#include "hakios.sensors.h"
+
+extern IOHIDEventRef IOHIDEventCreateAccelerometerEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateGyroEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateCompassEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateAmbientLightSensorEvent(CFAllocatorRef allocator, uint64_t time, uint32_t level,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateProximtyEvent(CFAllocatorRef allocator, uint64_t time, uint32_t mask, uint32_t options);
+extern void IOHIDEventSetFloatValue(IOHIDEventRef event, uint32_t field, double value);
+
+#define HID_PAGE_APPLE_VENDOR           0xff00
+#define HID_USAGE_ACCELEROMETER         0x03
+#define HID_USAGE_AMBIENT_LIGHT         0x04
+#define HID_USAGE_PROXIMITY             0x08
+#define HID_USAGE_GYRO                  0x09
+#define HID_USAGE_COMPASS               0x0a
+#define HID_EVENT_ALS                   12
+#define HID_EVENT_ACCELEROMETER         13
+#define HID_EVENT_PROXIMITY             14
+#define FIELD_ALS_ILLUMINANCE           0xc000b
+#define PROXIMITY_RECEIVER              0x40
+
+/*
+ * The hub's units (SENSORS.md): the accelerometer's counts are 32768 to its range in g (8 g: 4096 to 1 g, seen: 4085
+ * lying flat). The gyroscope's and the magnetometer's are inferred from the phone at rest (3 November, phone 2): the
+ * gyroscope's bias reads 36000/-67000/-52000, about 2 to 4 degrees a second if a count is a thousandth of the LSM6DSL's
+ * 2000 dps step (16.4 to a degree); the magnetometer's field reads 3404 counts, 51 uT at 0.015 uT a count (a tenth of
+ * the AK09916's 0.15 uT step), and the earth's field here is about 49 uT. Neither is checked by a turn of the phone.
+ */
+#define GYRO_DPS_PER_COUNT      (1.0 / 16400)   /* to rad/s below */
+#define MAG_UT_PER_COUNT        0.015
+
+static volatile int proximity_near;     /* sensors_thread()'s: the proximity sensor covered (tap_to_wake()) */
+static IOHIDEventSystemClientRef hid_client;    /* input_thread()'s, once the touch screen is made */
+
+static struct {
+	IOHIDServiceClientRef accel, light, proximity, gyro, compass;
+	struct service *light_made, *accel_made, *gyro_made, *compass_made;
+} sensor;
+
+/* the orientation, worked out here and handed to backboardd through CMDeviceOrientationManager */
+static volatile int orientation;                /* UIDeviceOrientation: 0 unknown, 1-6 */
+static id orientation_queue;                    /* the manager's handler and the queue it wants it run on */
+static void (^orientation_handler)(id, id);
+static pthread_mutex_t orientation_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static IOHIDEventRef
+service_copy_event(__unused void *target, void *refcon, __unused IOHIDServiceClientRef service, uint32_t type,
+    __unused IOHIDEventRef matching, __unused uint32_t options)
+{
+	struct service *made = refcon;
+	IOHIDEventRef event = NULL;
+
+	pthread_mutex_lock(&orientation_lock);
+	if (made != NULL && made->last != NULL && made->last_type == type) {
+		event = (IOHIDEventRef)CFRetain(made->last);
+	}
+	pthread_mutex_unlock(&orientation_lock);
+	return event;
+}
+
+static void
+sensor_send(IOHIDServiceClientRef service, struct service *made, IOHIDEventRef event, uint32_t type)
+{
+	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
+	IOHIDVirtualServiceClientDispatchEvent(service, event);
+	if (made != NULL) {
+		pthread_mutex_lock(&orientation_lock);
+		if (made->last != NULL) {
+			CFRelease(made->last);
+		}
+		made->last = (IOHIDEventRef)CFRetain(event);
+		made->last_type = type;
+		pthread_mutex_unlock(&orientation_lock);
+	}
+	CFRelease(event);
+}
+
+static id
+make_orientation(int value)
+{
+	Class cls = objc_getClass("CMDeviceOrientation");
+	id object = cls ? ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc")) : nil;
+
+	if (object == nil) {
+		return nil;
+	}
+	return ((id (*)(id, SEL, int, double))objc_msgSend)(object, sel_registerName("initWithOrientation:andTimestamp:"), value,
+	    CFAbsoluteTimeGetCurrent());
+}
+
+/* the new orientation to backboardd, on the queue it gave */
+static void
+orientation_changed(int value)
+{
+	id queue;
+	void (^handler)(id, id);
+
+	pthread_mutex_lock(&orientation_lock);
+	orientation = value;
+	queue = orientation_queue;
+	handler = orientation_handler ? Block_copy(orientation_handler) : NULL;
+	pthread_mutex_unlock(&orientation_lock);
+	say("hakios: sensors: orientation %d (%s)\n", value, value == 1 ? "portrait" : value == 2 ? "upside down" :
+	    value == 3 ? "home button right" : value == 4 ? "home button left" : value == 5 ? "face up" :
+	    value == 6 ? "face down" : "unknown");
+	if (handler == NULL || queue == nil) {
+		if (handler != NULL) {
+			Block_release(handler);
+		}
+		return;
+	}
+	((void (*)(id, SEL, void (^)(void)))objc_msgSend)(queue, sel_registerName("addOperationWithBlock:"), ^{
+		id o = make_orientation(value);
+
+		handler(o, nil);
+		if (o != nil) {
+			((void (*)(id, SEL))objc_msgSend)(o, sel_registerName("release"));
+		}
+		Block_release(handler);
+	});
+}
+
+static void
+my_start_orientation(__unused id self, __unused SEL selector, id queue, void (^handler)(id, id))
+{
+	int now;
+
+	pthread_mutex_lock(&orientation_lock);
+	if (orientation_handler != NULL) {
+		Block_release(orientation_handler);
+	}
+	if (orientation_queue != nil) {
+		((void (*)(id, SEL))objc_msgSend)(orientation_queue, sel_registerName("release"));
+	}
+	orientation_handler = handler ? Block_copy(handler) : NULL;
+	orientation_queue = queue ? ((id (*)(id, SEL))objc_msgSend)(queue, sel_registerName("retain")) : nil;
+	now = orientation;
+	pthread_mutex_unlock(&orientation_lock);
+	say("hakios: sensors: backboardd asks for the orientation (now %d)\n", now);
+	sensor_rates_changed();
+	if (now != 0) {
+		orientation_changed(now);
+	}
+}
+
+static void
+my_stop_orientation(__unused id self, __unused SEL selector)
+{
+	pthread_mutex_lock(&orientation_lock);
+	if (orientation_handler != NULL) {
+		Block_release(orientation_handler);
+		orientation_handler = NULL;
+	}
+	if (orientation_queue != nil) {
+		((void (*)(id, SEL))objc_msgSend)(orientation_queue, sel_registerName("release"));
+		orientation_queue = nil;
+	}
+	pthread_mutex_unlock(&orientation_lock);
+	sensor_rates_changed();
+}
+
+static id
+my_orientation_blocking(__unused id self, __unused SEL selector)
+{
+	id o = make_orientation(orientation);
+
+	return o ? ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("autorelease")) : nil;
+}
+
+static BOOL
+my_orientation_available(__unused id self, __unused SEL selector)
+{
+	return YES;
+}
+
+/* CMDeviceOrientationManager's methods replaced; only when the sensors are there (the kernel made the device) */
+static void
+orientation_fixes(void)
+{
+	static const struct { const char *name; IMP imp; } methods[] = {
+		{ "startDeviceOrientationUpdatesToQueue:withHandler:", (IMP)my_start_orientation },
+		{ "stopDeviceOrientationUpdates", (IMP)my_stop_orientation },
+		{ "deviceOrientationBlocking", (IMP)my_orientation_blocking },
+		{ "isDeviceOrientationAvailable", (IMP)my_orientation_available },
+	};
+	Class cls = objc_getClass("CMDeviceOrientationManager");
+	unsigned replaced = 0;
+
+	if (cls == NULL) {
+		say("hakios: sensors: no CMDeviceOrientationManager here: the orientation is not taken over\n");
+		return;
+	}
+	for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
+		Method method = class_getInstanceMethod(cls, sel_registerName(methods[i].name));
+
+		if (method != NULL) {
+			method_setImplementation(method, methods[i].imp);
+			replaced++;
+		}
+	}
+	say("hakios: sensors: %u of CMDeviceOrientationManager's methods replaced: the orientation comes from the "
+	    "accelerometer of /dev/hakios-sensors\n", replaced);
+}
+
+/* the orientation from a sample (g, iOS's axes), filtered; a change is said after it held for 300 ms */
+static void
+orientation_from(double x, double y, double z, uint64_t now_us)
+{
+	static double fx, fy, fz;
+	static int candidate;
+	static uint64_t since_us;
+	static bool primed;
+	double ax, ay, az;
+	int o = 0;
+
+	if (!primed) {
+		fx = x, fy = y, fz = z;
+		primed = true;
+	}
+	fx += 0.2 * (x - fx);
+	fy += 0.2 * (y - fy);
+	fz += 0.2 * (z - fz);
+	ax = fx < 0 ? -fx : fx;
+	ay = fy < 0 ? -fy : fy;
+	az = fz < 0 ? -fz : fz;
+	if (ay >= ax && ay >= az && ay > 0.75) {
+		o = fy < 0 ? 1 : 2;
+	} else if (ax >= ay && ax >= az && ax > 0.75) {
+		o = fx < 0 ? 3 : 4;
+	} else if (az > 0.75) {
+		o = fz < 0 ? 5 : 6;
+	}
+	if (o == 0) {
+		return;
+	}
+	if (o != candidate) {
+		candidate = o;
+		since_us = now_us;
+		return;
+	}
+	if (o != orientation && now_us - since_us >= 300000) {
+		orientation_changed(o);
+	}
+}
+
+/*
+ * The rates. The hub read the accelerometer, the gyroscope and the magnetometer every 20 ms from boot to shutdown, and
+ * every sample became a HID event in backboardd whether or not anybody wanted it: 150 events a second, backboardd at
+ * 12% of a core with the screen off (12 November). iOS says what it wants: the event server sets each service's
+ * "ReportInterval" to the shortest interval its clients asked for, 0 when none wants the sensor. So:
+ *   - a sensor's events go out no more often than its interval, and not at all at 0 (sensors_thread(), sensor_due());
+ *   - the hub is asked for that rate (write() to /dev/hakios-sensors, sys/hakios.sensors.h): 5 ms to 1 s, or off;
+ *   - the accelerometer stays on at ORIENTATION_MS at least while backboardd follows the orientation (the
+ *     CMDeviceOrientationManager handler of orientation_fixes()), which reads the raw samples, not the events;
+ *   - until the event server has set an interval, the hub keeps its boot rate.
+ * Light, proximity and pressure stay at the boot's 200 ms: tap to wake and the calls' screen need the proximity.
+ * A kernel without the write (before 13 November) refuses it; the events are still thinned here.
+ */
+#define ORIENTATION_MS          40
+
+static int sensors_device = -1;
+static pthread_mutex_t rates_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#define RATE_OFF        HAKIOS_SENSOR_RATE_OFF
+#define RATE_BOOT       HAKIOS_SENSOR_RATE_BOOT
+
+/* the hub's period for a sensor whose service has this interval (us; -1: none set yet) */
+static uint32_t
+period_for(int64_t interval_us)
+{
+	if (interval_us < 0) {
+		return RATE_BOOT;
+	}
+	if (interval_us == 0) {
+		return RATE_OFF;
+	}
+	return interval_us < 5000 ? 5 : interval_us > 1000000 ? 1000 : (uint32_t)(interval_us / 1000);
+}
+
+static void
+sensor_rates_changed(void)
+{
+	static uint32_t asked[4] = { RATE_BOOT, RATE_BOOT, RATE_BOOT, RATE_BOOT };
+	static const char *names[4] = { "", "accelerometer", "gyroscope", "magnetometer" };
+	static bool refused;
+	struct service *made[4] = { NULL, sensor.accel_made, sensor.gyro_made, sensor.compass_made };
+	bool following;
+
+	pthread_mutex_lock(&orientation_lock);
+	following = orientation_handler != NULL;
+	pthread_mutex_unlock(&orientation_lock);
+	pthread_mutex_lock(&rates_lock);
+	for (uint32_t type = HAKIOS_SENSOR_ACCEL; type <= HAKIOS_SENSOR_MAG; type++) {
+		int64_t us = made[type] ? made[type]->interval_us : -1;
+		uint32_t ms = period_for(us);
+		struct hakios_sensor_rate r;
+
+		if (type == HAKIOS_SENSOR_ACCEL && following && (ms == RATE_OFF || (ms != RATE_BOOT && ms > ORIENTATION_MS))) {
+			ms = ORIENTATION_MS;
+		}
+		if (ms == asked[type]) {
+			continue;
+		}
+		asked[type] = ms;
+		r.type = type;
+		r.period_ms = ms;
+		if (ms == RATE_OFF) {
+			say("hakios: sensors: the %s: no client wants it: off\n", names[type]);
+		} else if (ms == RATE_BOOT) {
+			say("hakios: sensors: the %s: the boot's rate\n", names[type]);
+		} else {
+			say("hakios: sensors: the %s: every %u ms (clients %lld us%s)\n", names[type], ms, (long long)us,
+			    type == HAKIOS_SENSOR_ACCEL && following ? ", the orientation followed" : "");
+		}
+		if (sensors_device >= 0 && !refused && write(sensors_device, &r, sizeof(r)) != (ssize_t)sizeof(r)) {
+			refused = true;
+			say("hakios: sensors: the kernel takes no rates (%s): the hub keeps its own, the events are thinned here\n",
+			    strerror(errno));
+		}
+	}
+	pthread_mutex_unlock(&rates_lock);
+}
+
+/* whether a sensor's sample is to become an event: its service wants one, and the last went out its interval ago */
+static bool
+sensor_due(struct service *made, uint64_t now_us)
+{
+	int64_t us;
+
+	if (made == NULL || (us = made->interval_us) < 0) {
+		return true;
+	}
+	if (us == 0) {
+		return false;
+	}
+	/* (a tenth of the interval early is on time: the hub's period and this clock are not the same) */
+	if (now_us - made->sent_us + (uint64_t)us / 10 < (uint64_t)us) {
+		return false;
+	}
+	made->sent_us = now_us;
+	return true;
+}
+
+/* the services, on the touch screen's client; ambient light first, for CoreBrightness's start */
+static void
+make_sensor_services(void)
+{
+	CFMutableDictionaryRef proximity = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	CFNumberRef one = number(1);
+
+	CFDictionarySetValue(proximity, CFSTR("Placement"), one);
+	sensor.light = make_service_with(hid_client, "HakiOS ambient light sensor", HID_PAGE_APPLE_VENDOR,
+	    HID_USAGE_AMBIENT_LIGHT, false, NULL, &sensor.light_made);
+	sensor.accel = make_service_with(hid_client, "HakiOS accelerometer", HID_PAGE_APPLE_VENDOR, HID_USAGE_ACCELEROMETER,
+	    false, NULL, &sensor.accel_made);
+	sensor.proximity = make_service_with(hid_client, "HakiOS proximity sensor", HID_PAGE_APPLE_VENDOR,
+	    HID_USAGE_PROXIMITY, false, proximity, NULL);
+	sensor.gyro = make_service_with(hid_client, "HakiOS gyroscope", HID_PAGE_APPLE_VENDOR, HID_USAGE_GYRO, false, NULL,
+	    &sensor.gyro_made);
+	sensor.compass = make_service_with(hid_client, "HakiOS magnetometer", HID_PAGE_APPLE_VENDOR, HID_USAGE_COMPASS, false,
+	    NULL, &sensor.compass_made);
+	say("hakios: sensors: services: light %p, accelerometer %p, proximity %p, gyroscope %p, magnetometer %p\n",
+	    (void *)sensor.light, (void *)sensor.accel, (void *)sensor.proximity, (void *)sensor.gyro, (void *)sensor.compass);
+	CFRelease(one);
+	CFRelease(proximity);
+	sensor_rates_changed();
+}
+
+static void *
+sensors_thread(void *arg)
+{
+	int device = (int)(intptr_t)arg;
+	struct hakios_sensor_sample s;
+	uint64_t count[8] = { 0 };
+	int near = -1;
+	uint32_t lux_sent = UINT32_MAX;
+	uint64_t lux_at = 0;
+
+	pthread_setname_np("redwood sensors");
+	while (hid_client == NULL) {
+		usleep(100000);
+	}
+	make_sensor_services();
+	while (read(device, &s, sizeof(s)) == (ssize_t)sizeof(s)) {
+		uint64_t now_us = micros(s.time);
+		IOHIDEventRef event;
+
+		if (s.type < 8 && count[s.type]++ == 0) {
+			say("hakios: sensors: the first sample of type %u: %d %d %d %d (scale %d)\n", s.type, s.v[0], s.v[1], s.v[2],
+			    s.v[3], s.scale);
+		}
+		switch (s.type) {
+		case HAKIOS_SENSOR_ACCEL: {
+			double k = (s.scale > 0 ? s.scale : 8) / 32768.0;
+			double x = -s.v[0] * k, y = -s.v[1] * k, z = -s.v[2] * k;  /* Android's sign to iOS's */
+
+			orientation_from(x, y, z, now_us);
+			if (sensor.accel != NULL && sensor_due(sensor.accel_made, now_us)) {
+				sensor_send(sensor.accel, NULL, IOHIDEventCreateAccelerometerEvent(NULL, s.time, x, y, z, 0),
+				    HID_EVENT_ACCELEROMETER);
+			}
+			break;
+		}
+		case HAKIOS_SENSOR_GYRO:
+			if (sensor.gyro != NULL && sensor_due(sensor.gyro_made, now_us)) {
+				double k = GYRO_DPS_PER_COUNT * M_PI / 180;
+
+				sensor_send(sensor.gyro, NULL, IOHIDEventCreateGyroEvent(NULL, s.time, s.v[0] * k, s.v[1] * k,
+				    s.v[2] * k, 0), 20);
+			}
+			break;
+		case HAKIOS_SENSOR_MAG:
+			if (sensor.compass != NULL && sensor_due(sensor.compass_made, now_us)) {
+				sensor_send(sensor.compass, NULL, IOHIDEventCreateCompassEvent(NULL, s.time, s.v[0] * MAG_UT_PER_COUNT,
+				    s.v[1] * MAG_UT_PER_COUNT, s.v[2] * MAG_UT_PER_COUNT, 0), 21);
+			}
+			break;
+		case HAKIOS_SENSOR_LIGHT: {
+			uint32_t lux = (uint32_t)(s.v[0] < 0 ? 0 : s.v[0]);
+			uint32_t diff = lux > lux_sent ? lux - lux_sent : lux_sent - lux;
+
+			/* on a change of more than 5 % (or 2 lux), and once a second anyway */
+			if (sensor.light != NULL && (lux_sent == UINT32_MAX || diff * 20 > lux_sent || diff > 2 ||
+			    now_us - lux_at > 1000000)) {
+				event = IOHIDEventCreateAmbientLightSensorEvent(NULL, s.time, lux, 0);
+				IOHIDEventSetFloatValue(event, FIELD_ALS_ILLUMINANCE, (double)lux);
+				sensor_send(sensor.light, sensor.light_made, event, HID_EVENT_ALS);
+				lux_sent = lux;
+				lux_at = now_us;
+			}
+			break;
+		}
+		case HAKIOS_SENSOR_PROXIMITY:
+			if (sensor.proximity != NULL && (s.v[0] != 0) != near) {
+				near = s.v[0] != 0;
+				proximity_near = near;
+				say("hakios: sensors: proximity %s\n", near ? "near" : "far");
+				sensor_send(sensor.proximity, NULL, IOHIDEventCreateProximtyEvent(NULL, s.time, near ?
+				    PROXIMITY_RECEIVER : 0, 0), HID_EVENT_PROXIMITY);
+			}
+			break;
+		default:
+			break;
+		}
+	}
+	say("hakios: sensors: %s: %s\n", HAKIOS_SENSORS_DEVICE, strerror(errno));
+	return NULL;
+}
+
+/* only when the kernel has a sensor hub running (shub=6): otherwise nothing of this happens */
+static void
+sensors_start(void)
+{
+	pthread_t thread;
+	int device = open(HAKIOS_SENSORS_DEVICE, O_RDWR);
+
+	if (device < 0 && (device = open(HAKIOS_SENSORS_DEVICE, O_RDONLY)) < 0) {
+		return;
+	}
+	sensors_device = device;
+	orientation_fixes();
+	if (pthread_create(&thread, NULL, sensors_thread, (void *)(intptr_t)device) == 0) {
+		pthread_detach(thread);
+	}
+}
+
+/*
+ * Tap to wake. While the display is off the window server asks the touch screen for TOUCH_MODE_WAKE (Settings >
+ * Accessibility > Touch > Tap to Wake), and Apple's multitouch controller then reports a TAP: one finger, down and up
+ * again quickly, close to where it landed. The S6SY761 has no such gesture of its own here and reports every contact,
+ * so the tap is recognised here, and only a tap presses the lock button (what wakes the display; SpringBoard then
+ * shows the lock screen). Until 13 November any finger landing woke it: a palm, the phone picked up or put down, a
+ * cable pushed in while holding the phone, cloth in a pocket -- each a wake "for no reason" (build33: the lock screen
+ * lit at 00:17:38 by a "Lock" press 0.3 ms long with no side-button press under it, the touch count up by one).
+ * Not a tap, and so no wake:
+ *   - a second finger at any time during it;
+ *   - held longer than TAP_MOST_MS, or moved more than TAP_TRAVEL from where it landed (a sixteenth of the screen);
+ *   - the proximity sensor covered when it lands (in a pocket, face down on something): as iOS's own pocket check.
+ * Every finger that went down while the display was off is kept from the window server until it is lifted, whatever
+ * happens to the display meanwhile (no "moved" or "up" for a "down" it never had).
+ */
+#define TAP_MOST_MS             350
+#define TAP_TRAVEL              4096    /* of 65535 */
+
+static bool
+tap_to_wake(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
+{
+	static unsigned held;                   /* fingers down since the display was off: theirs until lifted */
+	static bool candidate;                  /* the one finger down may still be a tap */
+	static uint32_t finger, x0, y0;
+	static uint64_t down_us;
+	unsigned bit = 1u << (t->finger & 31);
+	bool wake = (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL;
+
+	if (t->type == HAKIOS_TOUCH_DOWN) {
+		if (!wake && held == 0) {
+			return false;
+		}
+		/* a second finger, or a finger landing while one of before is still down: no tap */
+		candidate = wake && held == 0 && !proximity_near;
+		held |= bit;
+		finger = t->finger, x0 = t->x, y0 = t->y, down_us = micros(t->time);
+		return true;
+	}
+	if ((held & bit) == 0) {
+		return false;
+	}
+	if (candidate && t->finger == finger) {
+		uint32_t dx = t->x > x0 ? t->x - x0 : x0 - t->x, dy = t->y > y0 ? t->y - y0 : y0 - t->y;
+
+		if (dx > TAP_TRAVEL || dy > TAP_TRAVEL || micros(t->time) - down_us > TAP_MOST_MS * 1000ull) {
+			candidate = false;
+		}
+	}
+	if (t->type == HAKIOS_TOUCH_UP) {
+		held &= ~bit;
+		if (candidate && held == 0 && wake) {
+			struct hakios_touch press = { .time = t->time, .type = HAKIOS_BUTTON_DOWN, .finger = HAKIOS_BUTTON_LOCK };
+
+			send_button(buttons, &press);
+			press.type = HAKIOS_BUTTON_UP;
+			send_button(buttons, &press);
+		}
+		if (held == 0) {
+			candidate = false;
+		}
+	}
+	return true;
+}
+
+static void *
+input_thread(__unused void *arg)
+{
+	static const int types[] = { HID_CLIENT_SIMPLE, HID_CLIENT_RATE_CONTROLLED };
+	IOHIDEventSystemClientRef client = NULL;
+	IOHIDServiceClientRef screen = NULL, buttons = NULL;
+	struct service *screen_made = NULL;
+	struct hakios_touch t;
+	unsigned count = 0;
+	int device;
+
+	pthread_setname_np("redwood input");
+	touch_latency = scion_boot_arg_is("touch_lat", "1");
+	touch_fault = scion_boot_arg_is("touch_fault", "1");
+	mach_timebase_info(&timebase);
+	device = open(HAKIOS_TOUCH_DEVICE, O_RDONLY);
+	if (device < 0) {
+		say("hakios: input: %s: %s\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+		return NULL;
+	}
+	sleep(3);                       /* let backboardd get as far as starting its event server */
+	for (unsigned i = 0; screen == NULL && i < sizeof(types) / sizeof(types[0]); i++) {
+		/* this waits until the server (this very program) answers */
+		client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
+		if (client == NULL) {
+			say("hakios: input: no HID client of type %d\n", types[i]);
+			continue;
+		}
+		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
+		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true,
+		    &screen_made);
+		if (screen == NULL) {
+			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+		}
+	}
+	if (screen != NULL) {
+		buttons = make_service(client, "HakiOS buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false, NULL);
+	}
+	say("hakios: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
+	hid_client = client;            /* the sensors' services are made on it too (sensors_thread()) */
+	dispatch_semaphore_signal(input_services_made); /* see wait_for_als_arrival() */
+	if (screen == NULL) {
+		return NULL;
+	}
+	screen = keep_screen(client, screen, screen_made);
+	if (screen == NULL) {
+		say("hakios: input: no touch screen service after making it again\n");
+		return NULL;
+	}
+
+	while (read(device, &t, sizeof(t)) == (ssize_t)sizeof(t)) {
+		uint64_t read_at = mach_absolute_time();
+
+		if (count++ < 4) {
+			say("hakios: input: sample type %u finger %u at %u %u\n", t.type, t.finger, t.x, t.y);
+		}
+		if (t.type > HAKIOS_TOUCH_UP) {
+			if (buttons != NULL) {
+				send_button(buttons, &t);
+			}
+		} else if (tap_to_wake(buttons, &t)) {
+			/* (a touch made while the display was off: never the window server's) */
+		} else {
+			send_touch(screen, &t);
+			if (touch_latency) {
+				say("tl: i %u posted %llu read %llu sent %llu\n", t.type, micros(t.time), micros(read_at),
+				    micros(mach_absolute_time()));
+			}
+		}
+	}
+	say("hakios: input: %s: %s\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+	return NULL;
+}
+
+static void
+input_start(void)
+{
+	pthread_t thread;
+
+	input_services_made = dispatch_semaphore_create(0);
+	if (pthread_create(&thread, NULL, input_thread, NULL) == 0) {
+		pthread_detach(thread);
+	}
+}
+
+/* ---- containermanagerd ---------------------------------------------------------------------------- */
+
+static BOOL
+personas_are_supported(__unused id self, __unused SEL selector)
+{
+	return NO;
+}
+
+static void
+container_manager_fixes(void)
+{
+	Class cls = objc_getClass("MCMUserIdentityCache");
+	Method method = cls ? class_getClassMethod(cls, sel_registerName("personasAreSupported")) : NULL;
+	IMP original = method ? method_getImplementation(method) : NULL;
+
+	if (original == NULL || (uintptr_t)original != 0x1c3ea6298UL + slide) {
+		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx, not what was expected; left alone\n",
+		    original ? (uintptr_t)original - slide : 0);
+		return;
+	}
+	method_setImplementation(method, (IMP)personas_are_supported);
+	say("hakios: container manager: no personas\n");
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+
+/*
+ * An OpenGL ES implementation for CoreAnimation (src/eagl.c, Mesa behind it): loaded, it puts
+ * itself behind EAGLContext, and the renderer the server then gets is the OpenGL ES one. That
+ * is worth it where a GPU does the drawing, and only there: on the phone, when the kernel has
+ * started the GPU and keeps it (boot-arg gpu=1), which the service HakiosGPU says (it is there
+ * before the first program runs, or not at all) -- or, on the Galaxy S9, HakiosMali, the Mali-G72's, there once the
+ * kernel's bring-up has reached its last step (mali=9; Mesa's panfrost then draws). Everywhere else -- QEMU, a run without the
+ * boot-arg, a phone without the GPU's firmware in the image, a GPU that did not start --
+ * nothing is loaded, and CoreAnimation draws with its own software renderer as in an image
+ * without the library.
+ * Boot-arg gl=0: not even with a GPU; gl=1: also without one, by Mesa's software driver (slow;
+ * for working on eagl.c in QEMU).
+ */
+static void
+opengl_es(void)
+{
+	const char *arguments = scion_boot_line(), *argument;
+	io_service_t gpu;
+	void *library;
+	int wanted = -1, told = 0;
+
+	if (access(HAKIOS_GL, R_OK) != 0) {
+		return;                                 /* (an image built without it) */
+	}
+	functions_said_yes(arguments);
+	compile_shaders_said = scion_boot_arg_is_in(arguments, "glcompile", "1");
+	if ((argument = scion_boot_arg_in(arguments, "gl", NULL)) != NULL) {
+		wanted = argument[0] != '0';
+		told = 1;
+	}
+	if (wanted < 0) {
+		gpu = IOServiceGetMatchingService(0, IOServiceMatching("HakiosGPU"));
+		if (gpu == 0) {
+			gpu = IOServiceGetMatchingService(0, IOServiceMatching("HakiosMali"));
+		}
+		wanted = gpu != 0;
+		if (gpu != 0) {
+			IOObjectRelease(gpu);
+		}
+	}
+	if (!wanted) {
+		say("hakios: %s: CoreAnimation keeps its software renderer\n", told ? "gl=0" : "no GPU to draw with");
+		return;
+	}
+	if ((library = dlopen(HAKIOS_GL, RTLD_NOW)) == NULL) {
+		say("hakios: %s: %s\n", HAKIOS_GL, dlerror());
+		return;
+	}
+	gl_loaded = 1;
+	gl_function_values = (void (*)(void *, unsigned, unsigned, size_t, size_t, const float *))dlsym(library,
+	    "hakios_gl_function_values");
+	gl_function_refused = (void (*)(unsigned))dlsym(library, "hakios_gl_function_refused");
+}
+
+/*
+ * What CoreAnimation's Metal renderer looks for when it starts (CA::OGL::MetalContext asserts metallib_url != nil:
+ * this image, made for the iPhone X, has no default.metallib in QuartzCore.framework, only default.pipelinelib).
+ * Every NSBundle lookup of a "metallib" or "pipelinelib" resource in the window server is said, with what it found;
+ * boot-arg ca_metallib=PATH answers a lookup of default.metallib that found nothing with PATH.
+ */
+static id (*orig_url_for)(id self, SEL selector, id name, id extension);
+static id (*orig_url_for_in)(id self, SEL selector, id name, id extension, id subdirectory);
+static const char *ca_metallib;
+static unsigned lookups_said;
+
+static const char *
+utf8(id string)
+{
+	return string != NULL ? ((const char *(*)(id, SEL))objc_msgSend)(string, sel_registerName("UTF8String")) : "(nil)";
+}
+
+static id
+metallib_answer(id self, id name, id extension, id found)
+{
+	const char *ext = extension != NULL ? utf8(extension) : "";
+
+	if (strstr(ext, "metallib") == NULL && strstr(ext, "pipelinelib") == NULL) {
+		return found;
+	}
+	if (lookups_said++ < 40) {
+		id path = found != NULL ? ((id (*)(id, SEL))objc_msgSend)(found, sel_registerName("path")) : NULL;
+
+		say("hakios: %s asks bundle %s for %s.%s: %s\n", getprogname(),
+		    utf8(((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("bundlePath"))), utf8(name), ext,
+		    found != NULL ? utf8(path) : "nothing");
+	}
+	if (found == NULL && ca_metallib != NULL && name != NULL && strcmp(utf8(name), "default") == 0 &&
+	    strcmp(ext, "metallib") == 0) {
+		id text = ((id (*)(Class, SEL, const char *))objc_msgSend)(objc_getClass("NSString"),
+		    sel_registerName("stringWithUTF8String:"), ca_metallib);
+
+		return ((id (*)(Class, SEL, id))objc_msgSend)(objc_getClass("NSURL"), sel_registerName("fileURLWithPath:"), text);
+	}
+	return found;
+}
+
+static id
+my_url_for(id self, SEL selector, id name, id extension)
+{
+	return metallib_answer(self, name, extension, orig_url_for(self, selector, name, extension));
+}
+
+static id
+my_url_for_in(id self, SEL selector, id name, id extension, id subdirectory)
+{
+	return metallib_answer(self, name, extension, orig_url_for_in(self, selector, name, extension, subdirectory));
+}
+
+static void
+watch_metallib_lookups(const char *arguments)
+{
+	static char path[256];
+	size_t length = 0;
+	const char *at = scion_boot_arg_in(arguments, "ca_metallib", &length);
+	Class bundle = objc_getClass("NSBundle");
+	Method two, three;
+
+	if (at != NULL && length < sizeof(path)) {
+		memcpy(path, at, length);
+		path[length] = 0;
+		ca_metallib = path;
+	}
+	if (bundle == NULL) {
+		return;
+	}
+	if ((two = class_getInstanceMethod(bundle, sel_registerName("URLForResource:withExtension:"))) != NULL) {
+		orig_url_for = (id (*)(id, SEL, id, id))method_setImplementation(two, (IMP)my_url_for);
+	}
+	if ((three = class_getInstanceMethod(bundle, sel_registerName("URLForResource:withExtension:subdirectory:"))) != NULL) {
+		orig_url_for_in = (id (*)(id, SEL, id, id, id))method_setImplementation(three, (IMP)my_url_for_in);
+	}
+	say("hakios: metallib lookups in %s are said%s%s\n", getprogname(), ca_metallib ? "; default.metallib is " : "",
+	    ca_metallib ? ca_metallib : "");
+}
+
+__attribute__((constructor))
+static void
+hakios_init(void)
+{
+	const char *name = getprogname();
+	size_t length = 0;
+	const void *cache = _dyld_get_shared_cache_range(&length);
+
+	if (name == NULL || cache == NULL) {
+		return;
+	}
+	slide = (uintptr_t)cache - CACHE_BASE;
+	if (strcmp(name, "backboardd") == 0) {
+		const char *arguments = scion_boot_line();
+
+		/*
+		 * Boot-arg ca_vbl=1: CoreAnimation's frame clock from the display driver's refresh
+		 * notifications. QuartzCore takes them (IOMobileFramebufferEnableVSyncNotifications) only on
+		 * the phones with an A7 to A10, or when CA_FORCE_TIMER is in the environment
+		 * (CADeviceUseVBL()); on the iPhone X it runs a timer of its own instead (CADisplayTimer),
+		 * whose phase it would set from the frame timings of a display driver this one is not.
+		 */
+		if (scion_boot_arg_is_in(arguments, "ca_vbl", "1")) {
+			setenv("CA_FORCE_TIMER", "1", 1);
+			say("hakios: ca_vbl=1: CoreAnimation is to take the display driver's refresh notifications\n");
+		}
+		/*
+		 * Boot-arg caenv=NAME=VALUE (as many as wanted): into the window server's environment, for
+		 * CoreAnimation's own switches (CA_LOG_TRIPLE_BUFFERING=1, CA_FORCE_DOUBLE_BUFFERING=1 ...).
+		 */
+		size_t length = 0;
+		for (const char *argument = scion_boot_arg_in(arguments, "caenv", &length); argument != NULL;
+		    argument = scion_boot_arg_in(argument + length, "caenv", &length)) {
+			char setting[128];
+			char *equals;
+
+			if (length == 0 || length >= sizeof(setting)) {
+				continue;
+			}
+			memcpy(setting, argument, length);
+			setting[length] = 0;
+			if ((equals = strchr(setting, '=')) != NULL) {
+				*equals = 0;
+				/* a fraction is written 0p25: the boot-arguments lose what follows a "." of a number (0.008 came as 0) */
+				for (char *point = equals + 1; *point != 0; point++) {
+					if (*point == 'p' && point > equals + 1 && point[-1] >= '0' && point[-1] <= '9' && point[1] >= '0' && point[1] <= '9') {
+						*point = '.';
+						break;
+					}
+				}
+				setenv(setting, equals + 1, 1);
+				say("hakios: caenv: %s=%s for the window server\n", setting, equals + 1);
+			}
+		}
+		if (scion_boot_arg_is_in(arguments, "metal_watch", "1") || scion_boot_arg_set_in(arguments, "ca_metallib")) {
+			watch_metallib_lookups(arguments);
+		}
+		opengl_es();
+		window_server_fixes();
+		/*
+		 * brightness_fixes() is not used for now: with it backboardd no longer took our touch
+		 * screen service for its own ("still waiting for a main screen digitizer"), whether the
+		 * service was made before or after the touch processing starts. (Most likely it only
+		 * moved the start of the event server onto the moment make_service() now knows how to
+		 * survive; not tried again since, and until it is, the five seconds stay.)
+		 */
+		input_start();
+		sensors_start();
+	} else if (strncmp(name, "containermanagerd", 17) == 0) {
+		container_manager_fixes();
+	}
+}

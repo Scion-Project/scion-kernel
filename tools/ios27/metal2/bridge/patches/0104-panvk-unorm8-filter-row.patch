@@ -1,0 +1,22 @@
+diff --git a/crates/metal2vulkan/src/device/driver_facts.rs b/crates/metal2vulkan/src/device/driver_facts.rs
+--- a/crates/metal2vulkan/src/device/driver_facts.rs
++++ b/crates/metal2vulkan/src/device/driver_facts.rs
+@@ -677,6 +677,18 @@
+         device: None,
+         first: mesa(26, 2, 4),
+         last: mesa(26, 2, 4),
++    },
++    // Scion (0104): Mesa 26.2.6's PanVK on the Galaxy S9's Mali-G72, NOT measured by the deviation probe. A row taken
++    // only under `Unorm8LinearFilterPolicy::DeviceWithinOneCode` (`accepted()` drops it under the default `Exact`), which
++    // the S9's bridge sets only when asked (kern.hakios.sbpv bit 0x100, or SWEET_M2V_KNOBS in mtl2-env): an A/B of the
++    // device's own filter against the emulation on the phone, whose screenshots are the measurement.
++    Measured {
++        fact: DriverDeviation::Unorm8LinearFilter,
++        driver: DriverId::MESA_PANVK,
++        vendor: None,
++        device: None,
++        first: mesa(26, 2, 6),
++        last: mesa(26, 2, 6),
+     },
+ ];
+ 

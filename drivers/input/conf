@@ -1,0 +1,36 @@
+# drivers/input/conf: touch, buttons, and the queue they post to.
+# CONFIG_HAKIOS_<NAME>=y in a defconfig builds a driver into the kernel; "standard" files are always built.
+# tools/hakios-config.py reads this file; docs/drivers-config.md says what each word means and how it reaches XNU.
+
+standard bsd/dev/hakios.input.c
+	help    /dev/hakios-touch, the queue of touches and buttons, and where the phone's drivers are started from
+
+driver GOODIX
+	file    bsd/dev/hakios.goodix.c
+	help    the touch screen: a Goodix GT9916 ("Berlin-D") or a FocalTech FT3680 on SPI (touchscreen=1). The bus,
+	help    pins and supplies are the POCO X5 Pro's; another phone with one of these controllers changes those
+
+driver BUTTONS
+	file    bsd/dev/hakios.buttons.c
+	help    the power and volume keys, read from the PMIC through the SPMI arbiter (buttons=1)
+
+driver EXYNOS_KEYS
+	file    bsd/dev/hakios.exynos_keys.c
+	help    the Galaxy S9's power, volume and Bixby keys, pins of the Exynos 9810's ALIVE GPIO block (exynos_keys=1).
+	help    Bixby is the home button
+
+driver S6SY761
+	file    bsd/dev/hakios.s6sy761.c
+	requires EXYNOS_HSI2C EXYNOS_ACPM
+	help    the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this
+	help    file (s6sy761=1; s6sy761_steps=N, s6sy761_ipclk=MHz)
+
+driver SSP
+	file    bsd/dev/hakios.ssp.c
+	requires EXYNOS_SPI EXYNOS_ACPM
+	default n
+	help    the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered,
+	help    its firmware loaded through the chip's ROM, Samsung's sensor protocol (SSP), the accelerometer, gyroscope,
+	help    magnetometer, barometer, light and proximity sensors read into /dev/hakios-sensors (shub=N, 6 steps: 1 a look,
+	help    2 powered, 3 the ROM's version, 4 the firmware, 5 SSP, 6 the sensors on). Needs fw/bcm_sensorhub_a1.bin
+	help    (devices/starlte/firmware/sensorhub/) for step 4

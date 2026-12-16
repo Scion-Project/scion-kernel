@@ -1,0 +1,148 @@
+# Kernel build on GitHub's Linux runners: the same steps as README.md's "Building from source"
+# (xnu/apply.sh, xnu-deps/setup.sh, xnu-build.sh -k) on a clean Ubuntu machine.
+#
+# Output artifact "xnu-kernel": mach.development.bcm2837 (+ .unstripped), loader.efi built from
+# xnuloader/, xnuloader/mkpayload.py, and SHA256SUMS.
+# The theos toolchain (cctools for Linux) and SDK are fetched here, at build time, and are never
+# committed; so is everything xnu-deps/setup.sh downloads.
+name: xnu-linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "avf/**"]
+  # every pull request gets the same kernel build before it is merged
+  pull_request:
+
+concurrency:
+  group: xnu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  THEOS: ${{ github.workspace }}/../theos
+  # theos' Linux iOS toolchain (cctools-port ld64, nm, strip, ...) and its SDK collection
+  TOOLCHAIN_URL: https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+  SDKS_REPO: https://github.com/theos/sdks.git
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential git curl clang lld \
+            python3 perl xz-utils flex bison m4 autoconf automake libtool-bin uuid-dev llvm
+          clang --version | head -1
+          ls -la /usr/bin/dsymutil   # the kernel build runs it (xnu-deps/host/bin/xcrun -find)
+
+      - name: Cache theos toolchain and SDK
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.THEOS }}
+          key: theos-iOSToolchain-x86_64-iPhoneOS16.5-v1
+
+      - name: theos (toolchain + iPhoneOS16.5.sdk)
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$THEOS/toolchain/linux/iphone" "$THEOS/sdks"
+          mkdir -p /tmp/tc && curl -L --fail --retry 3 -s "$TOOLCHAIN_URL" | tar -xJ -C /tmp/tc
+          # the archive's layout has changed over time: take the directory whose bin/ has ld
+          LD=$(find /tmp/tc -path '*/bin/ld' -type f -o -path '*/bin/ld' -type l | head -1)
+          test -n "$LD" || { find /tmp/tc -maxdepth 4 | head -50; exit 1; }
+          rm -rf "$THEOS/toolchain/linux/iphone" && mv "$(dirname "$(dirname "$LD")")" "$THEOS/toolchain/linux/iphone"
+          ls "$THEOS/toolchain/linux/iphone/bin" | head -60
+          git init -q sdks && git -C sdks remote add origin "$SDKS_REPO"
+          git -C sdks sparse-checkout set iPhoneOS16.5.sdk
+          git -C sdks fetch -q --depth 1 --filter=blob:none origin HEAD && git -C sdks checkout -q FETCH_HEAD
+          mv sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+          rm -rf sdks
+          ls "$THEOS/sdks"
+
+      - name: Check toolchain
+        run: |
+          B=$THEOS/toolchain/linux/iphone/bin
+          ls -la "$B/ld" && "$B/ld" -v 2>&1 | head -3 || true
+          test -d "$THEOS/sdks/iPhoneOS16.5.sdk/usr/include"
+
+      - name: Cache xnu-deps sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            xnu-deps/AvailabilityVersions
+            xnu-deps/libdispatch
+            xnu-deps/libpthread
+            xnu-deps/mm_bootstrap_cmds
+            xnu-deps/tcsh
+            xnu-deps/unifdef
+            xnu-deps/MacOSX13.3.sdk
+          key: xnu-deps-src-${{ hashFiles('xnu-deps/setup.sh') }}
+
+      - name: Kernel tree (xnu/apply.sh)
+        run: xnu/apply.sh
+
+      - name: Dependencies (xnu-deps/setup.sh)
+        run: |
+          xnu-deps/setup.sh || { for f in xnu-deps/*.log; do echo "== $f"; tail -60 "$f"; done; exit 1; }
+
+      - name: Build (xnu-build.sh -k)
+        run: |
+          # -k is required: the export checks fail after the kernel is linked (xnu/README.md)
+          ./xnu-build.sh -j$(nproc) -k > build.log 2>&1 || echo "make exited with $? (expected: see xnu/README.md)"
+          grep -E '(error|Error)[: ]' build.log | grep -v 'exported name not in import list' | tail -40 || true
+          K=xnu-src/xnu-8796.121.2/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837
+          ls -la $K $K.unstripped
+          mkdir -p out && cp $K $K.unstripped out/
+
+      - name: A kernel linked with each other SoC's table (compile only; none of them has booted)
+        run: |
+          source ./xnu-env.sh
+          JOBS=$(nproc) tools/soc-compile.sh
+
+      - name: "The Galaxy S9's own kernel (starlte_defconfig): the phone's drivers, which the builds above leave out"
+        # The modem, the sensor hub, the cameras, the codec and a dozen more are built by no configuration but a phone's, and
+        # the S9's stopped compiling for five days in November without any job here noticing (a header of the S9+'s
+        # camera asked of every phone). This is a compile and link, like the SoC tables above: nothing says it boots.
+        # The Wi-Fi radio's object (Linux's brcmfmac) is fetched and built by xnu-build.sh on the way (tools/mk-brcmfmac.sh).
+        run: |
+          source ./xnu-env.sh
+          python3 tools/hakios-device.py sync starlte
+          python3 tools/hakios-config.py defconfig starlte_defconfig > /dev/null
+          tools/make-kernel.sh -j"$(nproc)" > device-compile-starlte.log 2>&1 || true
+          if grep -q "make-kernel: built" device-compile-starlte.log; then
+            echo "starlte_defconfig: linked ($(grep -E '^#define HAKIOS_DRIVERS_COUNT' xnu-src/xnu-8796.121.2/bsd/dev/hakios.drivers.h | awk '{print $3}') drivers)"
+          else
+            grep -E ' error:|Undefined symbols|referenced from' device-compile-starlte.log | head -30
+            tail -15 device-compile-starlte.log
+            exit 1
+          fi
+
+      - name: Loader (xnuloader/build.sh)
+        # identity.h comes from the device tree of the builder's own IPSW (xnuloader/mkidentity.sh);
+        # CI fetches nothing of Apple's, so it builds with the placeholder (no Apple data). Under AVF
+        # avfboot loads the kernel and this loader is not used; here it is a compile check.
+        run: |
+          xnuloader/mkidentity.sh --placeholder
+          xnuloader/build.sh
+          cp xnuloader/loader.efi xnuloader/mkpayload.py out/
+          (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xnu-build-log
+          path: |
+            build.log
+            device-compile-starlte.log
+            xnu-deps/*.log
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xnu-kernel
+          path: out/
+          retention-days: 7

@@ -1,0 +1,312 @@
+name: check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The SoC, device and UEFI repositories devices/manifest.conf names
+        # every one of them is public: a plain sync gets them all. The secret HAKIOS_SYNC_TOKEN, when there is one, is used
+        # for it (GitHub's rate limits); a private repository named later would need it
+        env:
+          TOKEN: ${{ secrets.HAKIOS_SYNC_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+          python3 tools/hakios-device.py sync
+      - name: Python compiles
+        run: |
+          git ls-files '*.py' | xargs -r python3 -m py_compile
+      - name: Shell scripts parse
+        run: |
+          git ls-files '*.sh' xl | xargs -r -n1 bash -n
+      - name: "Scripts that start with #! are executable in git (a Windows commit with a pathspec records 644)"
+        run: |
+          bad=$(git ls-files -s | awk '$1=="100644"{print $4}' | while read -r f; do
+            case "$f" in *.sh|*.py|xl) head -c2 "$f" | grep -q '^#!' && echo "$f";; esac; done)
+          if [ -n "$bad" ]; then echo "not executable in git (git update-index --chmod=+x):"; echo "$bad"; exit 1; fi
+      - name: Makefile help
+        run: make help
+      - name: Provenance - every binary and blob explained, nothing proprietary, nothing writes to the phone
+        run: |
+          # The rule of the repository: nothing of Darwin, no pictures of it, no vendor firmware, and a
+          # promise that the project boots from RAM and does not write to the phone's storage. Every
+          # binary must have a line in tools/provenance.allow saying where it came from.
+          # (This replaces two lines of the form `! git ls-files | grep ...`: bash -e does not stop on
+          # a negated pipeline, so the first of them could never fail, and a committed screenshot passed.)
+          python3 tools/provenance-check.py
+      - name: "The provenance check itself: what it lets through and what it stops"
+        run: python3 tools/provenance-test.py
+      - name: A run sends only the soc_* values that differ from the kernel's defaults
+        run: bash tools/soc-only-changes-test.sh
+      - name: Configurations - defconfigs, fragments, the arguments made from them
+        run: python3 tools/hakios-config-test.py
+      - name: The EFI system partition tree is laid out as the loader looks for it
+        run: python3 tools/mkesp-test.py
+      - name: The kernel's version string is made as it should be
+        run: python3 tools/kernel-version-test.py
+      - name: The iOS firehose library for the ios-27 kernel is the macOS one with three fields of its LC_BUILD_VERSION changed, and nothing else
+        run: python3 tools/ios27/firehose-ios-test.py
+      - name: "The build's source archives: a download cut short is fetched again, a wrong one is removed and said (tools/fetch-archive.sh, a pretend curl)"
+        run: bash tools/fetch-archive-test.sh
+      - name: "The iOS 27 install tools write only BOOT and USERDATA, whatever the by-name links say: a pretend S9 with bent links, swapped names and a protected partition changing mid-write (flash.sh, fastflash-root.py, s9guard.py)"
+        run: python3 tools/ios27/s9/flash-guard-test.py
+      - name: "The iOS 27 root is grown to fill the S9's USERDATA (hfs-grow.py): fsck finds each grown volume sound, the console log's end of USERDATA is left out, and every refusal writes nothing"
+        run: |
+          command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
+          python3 tools/ios27/s9/hfs-grow-test.py
+      - name: "The build Mac's inputs outside the repository (Xcode, KDK, donor ADT, template, inject record, firmware, loader) found in one place, a missing one named (tools/ios27/s9/stable-inputs.sh)"
+        run: bash tools/ios27/s9/stable-inputs-test.sh
+      - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
+        run: python3 tools/ios27/s9/cmdline-inject-test.py
+      - name: "The S9's device tree names its platform (root platform-name: MobileGestalt's HardwarePlatform, which PosterBoard's snapshot path needs)"
+        run: python3 tools/ios27/s9/adt-platform-name-test.py
+      - name: "iOS builds: the manifests of tools/ios27/builds, and the tools refusing an unknown build or a mixture of builds"
+        run: python3 tools/ios27/builds/builds-test.py
+      - name: "scion-ci's own test: check.yml's steps and the rule files, a run's verdict against its baseline, the run loop and the queue on a throwaway repository"
+        run: python3 ci/scion-ci/scion-ci-test.py
+      - name: "The timebase patchers (swift-timebase.py, audio-timebase.py) on synthetic caches: stock patched, patched left alone, unknown and half-patched refused, dry run writes nothing"
+        run: python3 tools/ios27/speed/timebase-test.py
+      - name: "The launchd job set has one rule (fullroot/launchd_jobset.py): the build step and speed/edit-s1.py take the same jobs out, twice changes nothing, a job a feature step put back stays"
+        run: python3 tools/ios27/fullroot/launchd-jobset-test.py
+      - name: "The CNTFRQ_EL0 patcher (cntfrq-fix.py) on synthetic caches: both numerator kinds scaled bit-for-bit for 26 MHz, patched left alone, a wrong register / half span / unrecognised reader refused, dry run writes nothing"
+        run: python3 tools/ios27/speed/cntfrq-test.py
+      - name: sbca's QuartzCore tables per iOS build (tables, headers, checker)
+        run: python3 tools/ios27/ca-gpu/sbca_table_test.py
+      - name: sbca's shader warm-up switch (sbwarm=1 background queue, sbwarm=2 skip; sanitizers)
+        run: sh tools/ios27/ca-gpu/sbca-warmup-test.sh
+      - name: corecrypto's FIPS seal is recomputed only where it was true, and restored exactly (fips-seal.py, made-up Mach-O files)
+        run: python3 tools/ios27/a64e/fips-seal-test.py
+      - name: shared-cache header facts for the AOT rewrite
+        run: python3 tools/ios27/fullroot/pipeline/cache/aot/dsc_header_test.py
+      - name: The LSE rewrite of the Mach-O files outside the shared cache (macho-lse.py, made-up thin and fat files)
+        run: |
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
+          python3 tools/ios27/lse/macho-lse-test.py
+      - name: The data-in-__text rules of the cache rewrite, rule E included (textdata-guard.py, a made-up section)
+        run: |
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
+          python3 tools/ios27/fullroot/pipeline/cache/textdata-guard-test.py
+      - name: The S9's firmware in the iOS 27 root build is complete and checked or the build stops, and the root says what it has (made-up files)
+        run: bash tools/ios27/fullroot/firmware-test.sh
+      - name: One iOS 27 root build at a time per work directory and per image (the lock, in a scratch directory)
+        run: bash tools/ios27/fullroot/build-lock-test.sh
+      - name: "Root step 47-storage: spaceattributiond's APFS device-tree limit taken off (and undone) on a synthetic root"
+        run: bash tools/ios27/fullroot/storage-step-test.sh
+      - name: "Root step 40-prefs: every switch off by default, sets exactly its keys, and goes again (the frame-rate switches and SCION_GPSD_OFF) on a scratch root"
+        run: python3 tools/ios27/fullroot/edit-prefs-test.py
+      - name: "A job that is on has the services it needs (job-needs.py, lists/job-needs.list): made-up roots, and seven broken checkers each caught"
+        run: python3 tools/ios27/fullroot/job-needs-test.py
+      - name: "Metal frontend: a synchronous pipeline call always compiles and returns its result (no timeout refusal), completion handlers run on at most 3 workers, each once (host test of CompileQueue.h)"
+        run: sh tools/ios27/metal2/tests/run.sh
+      - name: The syntax of /var/local/mtl2-clients and mtl2-native (mtl2_clients.h, HotMetal2 and NativeMetalDispatch's one parser), old lists unchanged, shell patterns, comments (sanitizers)
+        run: sh tools/ios27/metal2/tests/mtl2-clients-test.sh
+      - name: "Metal frontend: what a library says about its visible functions (return type, arguments, struct members), read from the AIR for Core Image's kernel check (host test of AirReflect.h: two bitcode dialects, containers, refusals, damaged input under the sanitizers)"
+        run: sh tools/ios27/metal2/tests/air-reflect-test.sh
+      - name: "Metal frontend: libraries from Metal source and stitched libraries as our own objects, their functions' reflection (KernelLibraries.h, only in the processes SWEET_MTL2_KERNEL_LIBS lists; unset by default): off by default checked everywhere (one install site behind the list; no root step, boot line or S9 build sets it); compared with a real Metal device where there is one (macOS)"
+        run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
+      - name: "Metal frontend: the runtime's callbacks (completion, scheduling, shared-event notification) inside an autorelease pool (CallbackPool.h, on by default, SWEET_MTL2_CALLBACK_POOL=0 turns it off): the three sites and the switch checked everywhere; on macOS what a callback autoreleases on a pool-less thread is freed when pooled, kept when not, and 6 broken variants must fail"
+        run: sh tools/ios27/metal2/tests/callback-pool-test.sh
+      - name: "Metal frontend: the native IOSurface import cache lets go of an import nothing else in the process has held for a second (SurfaceSweep.h, on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off; sanitizers, 13 broken variants)"
+        run: sh tools/ios27/metal2/tests/surface-sweep-test.sh
+      - name: "Metal frontend: 2 samples a pixel made with 4 when the device has 4 and not 2 (SampleCountTwo.h, on by default, SWEET_MTL2_MSAA2=0 turns it off; the frontend's sites, sanitizers, 7 broken variants)"
+        run: sh tools/ios27/metal2/tests/msaa2-test.sh
+      - name: "PanVK's shader cache identity (PANVK_CACHE_ID=content): the build ID moves with Mesa's tarball, any patch byte, their order and the meson options, and with nothing else; the cache-id patch sits after mesa26-panvk-ios and is opt-in"
+        run: sh tools/ios27/metal/panvk-build-id-test.sh
+      - name: "PanVK's spare command-pool slabs (STARBITE_PANVK_SPARE_KB, off by default): opt-in, released only past the bound, nothing in the root or installer turns it on"
+        run: sh tools/ios27/metal/panvk-spare-slabs-test.sh
+      - name: "PanVK: an allocation the kernel refuses leaves the command buffer in error, never a store through NULL (mesa26-panvk-alloc-fail in PATCHES after every patch editing its files, the draw paths guarded)"
+        run: sh tools/ios27/metal/panvk-alloc-fail-test.sh
+      - name: "Warm shader cache: the harvest keeps the warm-up's builds and writes a manifest, step 81 warns loudly when the root ships another bundle"
+        run: bash tools/ios27/metal2/tests/warm-cache-test.sh
+      - name: "mali-metal, the native Metal driver (M0, off by default): a clear and a textured draw encoded as Bifrost job chains for the G72, decoded by Mesa's pandecode, checked and mutated; a frame through the Metal ABI; every nmb_* has its mmd_* (sanitizers; the Mesa half skips, saying so, when the PanVK pin's Mesa cannot be fetched)"
+        run: |
+          missing=""
+          for t in ninja flex bison; do command -v $t >/dev/null || missing="$missing $t"; done
+          [ -f /usr/include/zlib.h ] || missing="$missing zlib"
+          if [ -n "$missing" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build flex bison zlib1g-dev || echo "mali-metal: could not install$missing"
+          fi
+          sh tools/mali-metal-test.sh
+
+      - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"
+        run: sh tools/mali-metal-tables-test.sh
+      - name: The backup tool only reads, copies exactly, and proves every copy
+        run: python3 tools/backup-partitions-test.py
+      - name: Saved var archives use the newest intact slot
+        run: |
+          python3 tools/var-store-read.py selftest
+          python3 tools/var-store-read-test.py
+      - name: The boot-argument catalogue is read from the source, and is current
+        run: |
+          python3 tools/boot-args-test.py
+          python3 tools/boot-args.py --check
+      - name: User space reads the kernel's boot line whole (the S9's is longer than 1 KB) and each argument exactly (sanitizers)
+        run: sh tools/bootline-test.sh
+      - name: The drivers are kept by subsystem, every one is in drivers/map, and drivers/*/conf builds each exactly once
+        run: python3 tools/drivers-check.py
+      - name: The architecture's rules - no new file over 800 lines in drivers/ or socs/, allowances only shrink, codecs include no kernel header and have a host test
+        run: |
+          # On a pull request, compare tools/arch-size.allow with the base: a raised allowance names its pull request.
+          base=
+          if [ -n "$GITHUB_BASE_REF" ] && git fetch -q --depth=1 origin "$GITHUB_BASE_REF"; then base=FETCH_HEAD; fi
+          python3 tools/arch-check.py --report ${base:+--base "$base"}
+      - name: "No driver writes an Exynos GPIO register itself - a pin is changed through hakios.exynos_gpio.h, under its bank's lock; the direct writes there are now (tools/gpio-write-check.allow) only shrink"
+        run: |
+          python3 tools/gpio-write-check-test.py
+          python3 tools/gpio-write-check.py
+      - name: "The Exynos GPIO banks' lock (hakios.exynos_gpio_rmw.h) - two writers of one register interleaved on purpose lose nothing, writers of two banks do not wait for each other, and the old unlocked helper fails (sanitizers)"
+        run: sh tools/exynos-gpio-test.sh
+      - name: No new extern in a .c file - a symbol another file defines comes from that file's header; the ones there are now (tools/extern-check.allow) only shrink
+        run: |
+          python3 tools/extern-check-test.py
+          python3 tools/extern-check.py
+      - name: The device and SoC repositories hold together, and a device's own drivers reach the kernel
+        run: |
+          python3 tools/hakios-device.py check
+          python3 tools/hakios-device-test.py
+      - name: Each SoC's table, fragment and matrix row agree; a block without its numbers is off
+        run: python3 tools/soc-check.py
+      - name: The web clips (manifest, icons, plists, the room they take in etc/var.skel) are made the same way every time
+        run: python3 tools/webclips-test.py
+      - name: The documentation pages made from the source are current
+        run: |
+          [ ! -d devices/redwood ] || python3 tools/docs-gen.py --check
+          python3 tools/docs-check.py
+      - name: The Metal plug-in's reading of a .metallib refuses every file cut short or bent (sanitizers)
+        run: sh tools/metallib-test.sh
+      - name: "The bundled frontend logs every pipeline that fails to build, with its reason, under a budget of its own (N11)"
+        run: sh tools/ios27/metal/pipeline-log-test.sh
+      - name: "The os_log capture (sbmtlc.c) passes over a mask item and follows an address under %@ only when the item is an object"
+        run: sh tools/ios27/metal/oslog-mask-test.sh
+      - name: "The frontend's per-process switch to the native Metal driver (off by default): /var/local/mtl2-native picks per process at device open, a refusal is logged once and marked, the next launch is metal2vulkan's"
+        run: sh tools/ios27/metal/native-dispatch-test.sh
+      - name: "The root turns the native Metal driver on for backboardd (steps.d/82-mtl2-native.sh): the marker directory, an old driver's markers removed, the shader cache only when made from the root's QuartzCore library, and MTL2_NATIVE=0 / no dylib / the GL compositor leave it off"
+        run: bash tools/ios27/fullroot/mtl2-native-test.sh
+      - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
+        run: sh tools/s6e3ha8-gamma-test.sh
+      - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
+        run: sh tools/lga-panel-test.sh
+      - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)
+        run: sh tools/mfc-check-test.sh
+      - name: "The Exynos video codec block's stream reader and firmware rules (hakios.mfc_stream.h, hakios.mfc_fw.h): recorded and made parameter sets, hostile bytes, a session's memory, the firmware read from ext4 images, and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/mfc-stream-test.sh
+      - name: "A decode session with the Exynos video codec block's firmware (hakios.mfc_session.h): the session against a model of the firmware over made-up streams, errors of every kind, frames held and given up, and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/mfc-session-test.sh
+      - name: "The S9's software HEVC encoder (HEIC writing): kvazaar at its pinned commit, pictures encoded and decoded back by ffmpeg against PSNR bars, the core broken 7 ways and each caught (sanitizers)"
+        run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }; sh tools/hevcenc-test.sh
+      - name: "HakiosAudio.driver opens the speaker's node again when its first open failed: tries spaced and bounded, the failures said (issue #402)"
+        run: sh tools/audio-sink-test.sh
+      - name: "The Galaxy S9's headphone and earpiece routes: the CS47L93's jack (logged register values, debounce, the -6 dB cap) and HakiosAudio.driver's (the jack on the codec's output only, the receiver's mute on element 3 only, its mix to the top amplifier alone, whose samples the kernel gets) (sanitizers)"
+        run: sh tools/audio-route-test.sh
+      - name: "The Galaxy S9's microphones: the CS47L93's steps (the main microphone's power-up as a phone logged it, an enabled input never without its supply, no MICBIAS left on when nothing records, the +13 dB cap) and the capture's level numbers (a tone, a silent room's noise, a sample shifted down 8 bits), each fault put in on purpose caught (sanitizers)"
+        run: sh tools/mic-test.sh
+      - name: "The Galaxy S9's microphones for iOS to pick from (hakios.mic_select.h, the kernel's file and the plug-in's copy the same bytes): the selections the kernel takes and refuses, the one the plug-in asks for iOS's pick, the data sources shown, a silent kernel one microphone on one channel, each fault put in on purpose caught (sanitizers)"
+        run: sh tools/mic-select-test.sh
+      - name: The Galaxy S9's Bluetooth H4 framing, HCI events, .hcd reading and UART divisor hold together (sanitizers)
+        run: sh tools/bcm-hci-test.sh
+      - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
+        run: sh tools/bcm-bt-parsers-test.sh
+      - name: The Galaxy S9's Wi-Fi poll (wifi/lx/brcmfmac/lx_poll_backoff.h) spaces its looks on a quiet link only when asked, never past its ceiling, and is back to brcmfmac_poll_ms at the first look that finds something (sanitizers)
+        run: sh tools/lx-poll-backoff-test.sh
+      - name: The Galaxy S9's sensor hub told the screen's state (hakios.ssp_lcd.h), SLEEP only after two seconds off, WAKEUP at once and until taken, only those two messages, sensors never read faster; nine broken variants must fail (sanitizers)
+        run: sh tools/ssp-lcd-test.sh
+      - name: The vendor-command table of the Galaxy S9's Bluetooth (bt_vsc) answers whole replies and touches nothing else (sanitizers)
+        run: sh tools/bt-vsc-test.sh
+      - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)
+        run: sh tools/bt-census-test.sh
+      - name: bluetoothd's log summary (bt-log-summary) drops key lines and keeps no neighbour's address, name or class
+        run: python3 tools/ios27/audio-bt/bt-log-summary-test.py
+      - name: The Galaxy S9's sensor hub's SPI frames, packets, CRC-8, RPCs, firmware records and SSP hold together (sanitizers)
+        run: sh tools/bcm-shub-test.sh
+      - name: The one question the kernel asks the Galaxy S9's GNSS engine (hakios.gnss_meif.h) is framed as the chip wants it, hostile answers are read safely, and 15 deliberate faults are each caught (sanitizers)
+        run: sh tools/gnss-meif-test.sh
+      - name: The Galaxy S9's light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
+        run: sh tools/shub-hid-test.sh
+      - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
+        run: sh tools/ios27/camera/build-test.sh
+      - name: The camera frame worker's arithmetic (userland/src/camera_pace.h) - ticks as microseconds on the 26 MHz counter, cam_pace's steps, cam_idle_stop's count - holds (sanitizers)
+        run: sh tools/camera-pace-test.sh
+      - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)
+        run: sh tools/exynos-camera-switch-test.sh
+      - name: The M2M scaler iOS 27's IOSurfaceAccelerator opens (hakios.m2m_core.h) matches its reference pictures, turns and flips exactly, converts ranges and depths, and refuses past its published limits (sanitizers)
+        run: sh tools/m2m-scaler-test.sh
+      - name: The S9's software ISP (userland/src/camera_isp.c) makes sRGB's levels and BT.601's colours as 420f, 420v and BGRA from RAW10, the same picture in eight pieces as in one, and its quicker paths the reference path's picture (sanitizers)
+        run: sh tools/camera-isp-test.sh
+      - name: The Galaxy S9's modem driver against what the CP and RADIO give it - frames, file requests, NV writes, packets, the table of contents - whole, bent and mutated (sanitizers)
+        run: sh tools/modem/shannon-test.sh
+      - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)
+        run: sh tools/mali-va-test.sh
+      - name: The framebuffer's sweetfb_nowait present state machine (hakios.sweetfb_present.h) shows only finished frames, releases each swap once and never strands one, over random schedules (sanitizers)
+        run: sh tools/sweetfb-present-test.sh
+      - name: The framebuffer's frame-info answers (hakios.sweetfb_frameinfo.h) read back and decode as iOS 27's IOMobileFramebuffer reads them, for every boot-argument value, mask and known value (sanitizers)
+        run: sh tools/sweetfb-frameinfo-test.sh
+      - name: The framebuffer's lock blank (hakios.sweetfb_lockblank.h) blacks the panel after a lock and lights it with iOS's next frame, never blacks a screen iOS draws, and four broken rules fail, over a model of iOS 27's locks and wakes (sanitizers)
+        run: sh tools/sweetfb-lockblank-test.sh
+      - name: The S9 backlight's rules (hakios.sweetbl_policy.h) - CoreBrightness gets a full calibration and a rising nits table, iOS's display off is honoured after a Power press or once the display has been on 30 s but never for the boot's own off, system sleep stays disabled unless sweetsleep=1, and the service withdraws itself after two early backboardd deaths in a row (each process once, whatever its clients); seven broken rules fail (sanitizers)
+        run: sh tools/sweetbl-policy-test.sh
+      - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
+        run: sh tools/sweetsurf-format-test.sh
+      - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
+        run: sh tools/sweet-hfs-swap-test.sh
+      - name: The Galaxy S9 secure-OS probe's DER reader (hakios.exynos_tee_der.h) keeps inside what the keymaster TA sends, mutated or cut short (sanitizers)
+        run: sh tools/exynos-tee-der-test.sh
+      - name: The rule that holds the Galaxy S9's M3s at 1794 MHz unless the over-current guard's stage two allows more (hakios.exynos_cpufreq_ceiling.h) (sanitizers)
+        run: sh tools/exynos-cpufreq-ceiling-test.sh
+      - name: The Exynos 9810's multi-core timer as stage 2 of the sleep plan needs it first (hakios.exynos_mct.h), the counter read without a torn word, its rate, a comparator armed without touching the others; nine broken variants must fail (sanitizers)
+        run: sh tools/exynos-mct-test.sh
+      - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
+        run: sh tools/screen-off-test.sh
+      - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)
+        run: sh tools/anim-floor-test.sh
+      - name: The Galaxy S9's big cores while nobody uses the phone (hakios.idle_big.h), the idle floor and the screen-off parking of two M3s, back at the first look that sees the screen on or a finger, within the measured wake bound; seven broken variants must fail (sanitizers)
+        run: sh tools/idle-big-test.sh
+      - name: Memory below an address for the Galaxy S9's 32-bit DMA engines (hakios.lowmem.h), the scan over the RAM beside the page array, which requests only it can serve, and the ceiling check after an allocation with phone 2's cases; fourteen broken variants must fail (sanitizers)
+        run: sh tools/lowmem-test.sh
+      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
+        run: sh tools/thermal-gov-test.sh
+      - name: Quieter diagnostics while the Galaxy S9's screen is off (hakios.quiet_diag.h), the UFS log written less often but never a line lost, the governor's lines never more often than today; seven broken variants must fail (sanitizers)
+        run: sh tools/quiet-diag-test.sh
+      - name: The Galaxy S9's charging rules, its charger guard and the fast-charge path's conditions (hakios.max77705_charge.h) (sanitizers)
+        run: sh tools/max77705-charge-test.sh
+      - name: The Galaxy S9's vibration motor (hakios.max77705_haptic.h) changes no MAX77705 bit off its allow-list (no charger, fuel-gauge or USB-C switch register, refused before the bus is touched), keeps its strength, duty and run-time limits (sanitizers)
+        run: sh tools/max77705-haptic-test.sh
+      - name: The S9's /product/haptics (adt-haptics-node.py) is the donor's as it is, and only with haptics= on the line
+        run: python3 tools/ios27/haptics/adt-haptics-node-test.py
+      - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
+        run: sh tools/usb-acm-test.sh
+      - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)
+        run: sh tools/s2mpb02-flash-test.sh
+      - name: The flashlight does not trust its own off-write - the LED's pins are read back, looked at at every wake, and no light outlasts the torch's limit whoever lit it (the fork's hakios.torch_watch.h; six wrong rules must fail; sanitizers)
+        run: sh tools/torch-watch-test.sh
+      - name: The S9's /product/camera flash (adt-camera-flash.py) is the donor's as it is, and only with torch=1 on the line
+        run: python3 tools/ios27/camera/adt-camera-flash-test.py
+      - name: The UFS driver's commands and the whitelist every one passes before it reaches the flash (hakios.ufshc_upiu.h) hold against mutated commands (sanitizers)
+        run: sh tools/ufshc-upiu-test.sh
+      - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
+        run: sh tools/ufs-write-filter-test.sh
+      - name: The warm restart's re-entry record, the payload's SHA-256 and the kernel slot's sizes (xnuloader/sboot/warm_record.c, tools/warm_slot.c, a packed BOOT) (sanitizers)
+        run: sh tools/warm-restart-test.sh
+      - name: The link's quality as the kernel tells wifid (hakios.apple80211_lqm.h) - the link and RSSI events as iOS 27 reads them, no noise made up, the events' size, the status bar's bars for an RSSI (sanitizers)
+        run: sh tools/apple80211-lqm-test.sh
+      - name: The commits of the fork of XNU that the profiles pin can be fetched
+        run: |
+          for p in ios-16.5 ios-26 ios-27; do python3 tools/xnu-tree.py path "$p"; done
+      - name: APFS tools self-test
+        run: |
+          [ -x tools/apfs/run-tests.sh ] && tools/apfs/run-tests.sh || echo "no self-test on this runner"
+      - name: SoC args generator reproduces the POCO X5 Pro values
+        run: |
+          sh tools/soc-args-test.sh
+          # ... and finds the AOSS mailbox however a phone's own device tree describes it
+          python3 tools/soc-args-test-aoss.py
+          python3 tools/soc-args-test-reg.py
+          # ... and tools/new-device.py makes a port's directory from a phone's tree, and refuses what it should
+          python3 tools/new-device-test.py
+      - name: "AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 (skips when Mesa 26.2.6 pin is unavailable)"
+        env:
+          MESA_OFFLINE: "1"
+        run: bash tools/mesa/air/bifrost-check.sh

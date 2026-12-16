@@ -1,0 +1,34 @@
+# STOP-GAPS, NOT POLICY. Jobs the default build (DAEMON_SET=bp and =min, tools/ios27/speed/edit-s1.py too) keeps in launchd-disabled.plist
+# only until the cause on their line is fixed. Policy is unchanged (daemons-hw.list: fix services, don't remove them): each entry is a
+# tracked task in docs/ios27/FULLROOT.md "Stop-gaps (tracked)", and its line goes when the fix is verified on a phone (one PR per daemon).
+# Turn one back on for a test: KEEP_JOBS=<label> (20-launchd.sh) or edit-s1.py --keep <label>; all of them: STOPGAP=0.
+# Numbers: phone 2, 11 Dec 2026 (MF4dsh, root-m1b lineage): with all ten on, Home idle reached 240-520 % CPU with ~130 daemons jetsammed and
+# respawned for 2.7 h; with these ten off, Home idle 12-19 % and 0 jetsam over a 50-min soak with two Settings visits (phone2-session-1211 s15).
+# Phone 1, 11-12 Dec 2026, these ten off: Home idle 13-22 %, Settings 266-426 % on entry; with speed/swift-timebase.py as well
+# (docs/ios27/TIMEBASE.md, the cause of the searchpartyd and Settings loops), a 41-min soak with two Settings visits averaged 14.6 %, no kill.
+# searchpartyd is back on (12 Dec 2026, phone 1, with the timebase fix): a 25-min soak with it on and one Settings visit, all-CPU mean 14.4 %,
+# one instance flat at 7.3-7.7 MB, no relaunch and no kill, findmydeviced idle (FULLROOT.md, "Stop-gaps (tracked)").
+# axassetsd is back on (12 Dec 2026, phone 1, timebase fix): started at boot before the first unlock, 26 min with one Settings visit,
+# one instance at 5.1-5.2 MB, in the top list once at 0 %, all-CPU mean 17.9 % (boot +2 to +27 min), no relaunch and no kill.
+# parsecd is back on (12 Dec 2026, phone 1, timebase fix): 26 min with one Settings visit, one instance at 4.9 MB flat, in the top list
+# 2 of 154 times (max 11 %), all-CPU mean 17.8 %, no kill; in a 41-min soak with searchpartyd, axassetsd and homed also on, 3.8-4.0 MB, never in
+# the top list, relaunched once only when homed's growth set off the storm (homed was still off by default then; it is back on, below).
+# dasd is back on (12 Dec 2026, phone 1, timebase fix): no crash loop on this kernel; 25 min with one Settings visit, one instance at
+# 3.8-4.1 MB, in the top list 6 of 155 times (max 1 %), all-CPU mean 16.7 %, no exit, no crash report, no kill.
+# Re-check of the crash loops below (12 Dec, phone 1, each started by hand for 8 min at boot +2 to +3 h, not at boot): only fileindexerd
+# still crashed then (fixed since, below); imagent, terminusd, familycircled and appplaceholdersyncd ran as one instance with no exit and no crash report.
+# homed is back on (12 Dec 2026, phone 1): its growth was a stale launchctl override keeping rapportd off (root images made before
+# 18 Nov kept it in /private/var/db/com.apple.xpc.launchd/disabled.plist), so homed's CompanionLink client failed and each failure
+# scheduled two retries (2^n every ~2 min: 10 MB for 25 min, then 320 MB and killed at 38 min). With rapportd on, 45 min with two
+# Settings visits: homed one instance at 11-12 MB flat, log flat (216 lines, 0 CompanionLink errors), no kill, no crash report.
+# imagent is back on (12 Dec 2026, phone 1): started by launchd at boot on four boots (RA, XP, X1C, XPU) with no crash report and one
+# exec each; on XPU (48 min, several Settings visits) one instance at 17 MB, 3.7 s of CPU in total. MessagesBlastDoorService stays renamed
+# by steps.d/50-xpc-disable.sh (its own QuartzCore SIGTRAP, a separate task), so it is never spawned; check-root.sh checks that.
+# terminusd, familycircled and appplaceholdersyncd are back on (12 Dec 2026, phone 1, boot SOK): all three on from boot together, with
+# imagent, homed and rapportd, 36 min with one Settings visit: one instance each from boot to the end (launchd runs = 1), no crash report,
+# 0.0 % in every one of 41 samples, flat at 1.7 MB, 2.3-2.5 MB and 1.9 MB; no jetsam. Their old loops (SIGTRAP at boot, SIGABRT) are gone.
+# fileindexerd is back on (12 Dec 2026, phone 1): its "Failed to init after preparing dependencies" was ENODEV (Code=19) from FileProvider,
+# which needs VOL_CAP_INT_CLONE; HFS did not report it. xnu #104 (pinned by #604) implements clonefile on HFS as a full copy and reports
+# the capability. On that kernel, started 1.5 min after boot, 45 min with two Settings visits: one instance (runs = 1) at 1.9-2.1 MB,
+# no crash report, no kill (it crashed ~16 times per 10 min before). From boot (F1, 3 boots): it scans and completes, no failing FS call.
+# Exact Label             # measured cost when on                                   | what iOS loses while it is off

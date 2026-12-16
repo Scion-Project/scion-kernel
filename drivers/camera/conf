@@ -1,0 +1,54 @@
+# drivers/camera/conf: the cameras and the flashlight.
+# CONFIG_HAKIOS_<NAME>=y in a defconfig builds a driver into the kernel; "standard" files are always built.
+# tools/hakios-config.py reads this file; docs/drivers-config.md says what each word means and how it reaches XNU.
+
+driver CAMERA
+	file    bsd/dev/hakios.camera.c
+	help    the cameras (cam=N): the sensors on the CCI bus and the ISP's interface. The sensors, their tables
+	help    (fw-camera/) and the pins are the POCO X5 Pro's
+
+driver TORCH
+	file    bsd/dev/hakios.torch.c
+	help    the flashlight: the flash LED module of the PM8350C (torch=1); it stays off while the battery is too warm
+
+driver S2MPB02_TORCH
+	file    bsd/dev/hakios.s2mpb02_torch.c
+	requires EXYNOS_HSI2C
+	help    the Galaxy S9's flashlight: the S2MPB02's flash block on PERIC1's HSI2C, lit by a pin (torch=N there, the same
+	help    steps as the POCO's: 1 a look, 2 once, 3 for iOS through /dev/hakios-torch)
+
+driver EXYNOS_CAMERA
+	file    bsd/dev/hakios.exynos_camera.c
+	file    bsd/dev/hakios.ak737x.c
+	file    bsd/dev/hakios.exynos_camera_rear.c
+	file    bsd/dev/hakios.exynos_camera_star2.c
+	requires EXYNOS_HSI2C
+	default n
+	help    the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and
+	help    MCLK, its model ID over I2C; the ISPPRE domain, CSIS1, its D-PHY and VC0's WDMA; one frame of the CSIS's test
+	help    pattern, then one of the sensor's, 1632 x 1224 RAW10, into memory (1 a look, 2 the ID, 3 the domain, 4 the
+	help    pattern, 5 the sensor's frame, auto-exposed, 6 that and then the USB console's camshot: a frame demosaiced
+	help    and sent as a picture, tools/usb-shot.py --cam; 7 the sensor streaming into a ring of four frames while
+	help    something reads /dev/hakios-camera (or a camshot is asked for); devices/starlte/CAMERA.md has the plan). Its
+	help    memory is 32 MB of physical memory below 4 GB (0xDE000000 on iOS 27), outside XNU's RAM, mapped through IOKit
+	help    (hakios.exynos_camera.c). Its lens, only with cam_af=N: the AK737x motor driver on hsi2c@10900000 and the
+	help    module's EEPROM (1 a look, 2 the lens held at a position, 3 autofocus by contrast, 4 that and iOS's
+	help    HAKIOS_CAMERA_FOCUS; hakios.ak737x.c). The rear camera instead, only with cam_rear=1: the S5K2L3 on CSIS0, its
+	help    supplies on the S2MPB03 and the S2MPB02, 2016 x 1512 RAW10 at 30 frames a second through the same steps;
+	help    its lens (the same cam_af), its stabiliser (cam_rear_ois=N) and its two-stop iris (cam_rear_ap=N);
+	help    hakios.exynos_camera_rear.c
+	help    For the Galaxy S9+ (star2lte) the same symbol builds Anan Jaser's driver instead, hakios.exynos_camera_star2.c:
+	help    its front, rear (cam_s9_rear) and telephoto (cam_s9_tele) cameras; the files above compile to nothing there
+
+driver EXYNOS_IRIS
+	file    bsd/dev/hakios.exynos_iris.c
+	requires EXYNOS_HSI2C EXYNOS_ACPM
+	default n
+	help    the Galaxy S9's iris camera (iris_s9=N): the S5K5F1 infrared sensor on CSIS3, its supplies (the S2MPS18's
+	help    LDO39-41 through ACPM), its reset, iris_en and MCLK2; the IR LED's registers on the S2MPB02 set to the
+	help    kernel's own values only; one 2400 x 2400 RAW8 frame into memory, bounded in time (1 a look, 2 the ID, 3 the
+	help    LED's registers, 4 a frame, 5 that and then the USB console's irshot). Not with cam_s9= or torch= in the
+	help    same run. devices/starlte/CAMERA.md, "The iris camera"
+
+standard bsd/dev/hakios.sccam_torch.c
+	help    the phone's flashlight under AVF, through the Scion app's camera block (patch 1402)
