@@ -1,0 +1,16 @@
+{
+ "_doc": "gate thresholds (see README.md). fps: a round fails if its pooled motion fps falls more than max(fps_drop_min, fps_drop_spread x the baseline's run-to-run spread) below the baseline, or its share of frames > 33.3 ms rises more than gt33_rise percentage points.",
+ "boot": {"proof_s_max": 420},
+ "lock": {"cycles": 50, "quick_cycles": 10, "lost_wake_max": 0, "not_dark_max": 0, "wake_s_max": 1, "extra_press_max": 0},
+ "fps": {"fps_drop_min": 1.0, "fps_drop_spread": 2.0, "gt33_rise": 1.5, "rounds": 3, "quick_rounds": 1},
+ "stress": {"seconds": 7200, "quick_seconds": 480, "as_fault_max": 0, "failed_chain_max": 0, "failed_cb_max": 0, "crash_loops_max": 0, "marked_max": 0},
+ "idle": {"seconds": 1800, "quick_seconds": 300, "first_frame_max": 0, "cameracaptured_exit_max": 0, "sleep_max": 0, "extra_press_max": 0, "memexc_max": 0},
+ "heat": {"max_c": 78.0, "stop_c_20s": 80.0, "stop_c_once": 86.0},
+ "crash": {"new_signatures_max": 0},
+ "shots": {
+  "home": {"ssim_min": 0.85, "regions": {"*": {"mean_delta": 22, "sat_delta": 0.08, "clip_delta": 0.15, "black_delta": 0.10}, "mid": {"black_max": 0.15}, "low": {"black_max": 0.15}}},
+  "lock": {"ssim_min": 0.70, "regions": {"*": {"mean_delta": 22, "sat_delta": 0.08, "clip_delta": 0.15, "black_delta": 0.10}, "top": {"clip_max": 0.75, "mean_max": 228}}},
+  "settings": {"ssim_min": 0.80, "regions": {"*": {"mean_delta": 15, "sat_delta": 0.06, "clip_delta": 0.15, "black_delta": 0.10}}}
+ },
+ "tear": {"need_panel_off_before_black": true}
+}

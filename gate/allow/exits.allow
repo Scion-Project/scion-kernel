@@ -1,0 +1,12 @@
+# Processes whose signal-9 kills / exits during the stress and idle suites are normal on stock iOS too,
+# one regular expression per line (whole name as SWEET EXIT prints it, 16 chars max).
+# Anything else killed more than once in a suite fails the gate; any crash signal (4/5/6/8/10/11) 3+ times is a crash loop.
+xpcproxy
+.*Widget.*            # widget extensions are ended by chronod/WidgetKit when off screen
+com\.apple\.mobile    # truncated extension names (com.apple.mobile...)
+CalendarWidgetEx
+MusicWidgets
+dash|mount|chmod|init|jb_seed|hakios-inject|MSUEarlyBootTask   # boot-time helpers
+UARPUpdaterServi|CloudKeychainPro|peakpowermanager|biomesyncd|xpcroleaccountd|webinspectord
+Preferences           # Settings is closed by the app switcher in the stress suite
+MobileNotes|MobileSafari|MobileSlideShow|Calculator|MobileTimer

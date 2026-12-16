@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""gate analyze.py: counts from the phone's console log (lines "HH:MM:SS text") over a window of lines.
+
+  analyze.py window LOG FIRST LAST            -> JSON counts for lines FIRST..LAST (1-based, inclusive; LAST 0 = end)
+  analyze.py boot LOG FIRST LAST ALLOW MARKERS -> JSON: native check of every Metal client since boot
+  analyze.py crashsigs LOG FIRST LAST         -> JSON list of crash signatures (name, signal, pc - slide)
+  analyze.py lock MARKS                        -> JSON of the lock suite's RESULT lines
+
+The patterns are the ones the agents' scripts used (gpufault-1215, lockhang-1214, lag-fix-1214, fadeoff-1216).
+"""
+import collections, json, re, sys
+
+FAULT = re.compile(r'as_fault=0x[0-9a-f]+')
+FAILED_CHAIN = re.compile(r'STARLTE GPU[^:]*:.*\bFAILED\b')
+FAILED_CB = re.compile(r'native-metal: a command buffer failed on the GPU|nmb_command_buffer_commit: .*failed on the GPU')
+CRASH_HEAD = re.compile(r'CRASH (\S+)\[(\d+)\] sig (\d+) .*slide (0x[0-9a-f]+)')
+CRASH_PC = re.compile(r'CRASH (\S+) pc (0x[0-9a-f]+)')
+EXIT = re.compile(r'SWEET EXIT: (.+?)\[(\d+)\] signal (\d+) exit (\d+) reason ns (-?\d+)')
+DEVICE = re.compile(r'MTL2\[(\d+) ([^\]]+)\]: device (Mali-G72 \S+)( \(mali-metal\))?')
+TEMP = re.compile(r'temp big (\d+\.\d)')
+CRASH_SIGNALS = {4, 5, 6, 8, 10, 11}
+
+
+def lines(log, a, b):
+    with open(log, errors='replace') as f:
+        out = f.read().splitlines()
+    return out[a - 1:(b if b > 0 else len(out))]
+
+
+def window(ls):
+    c = collections.Counter(); kills = collections.Counter(); crashx = collections.Counter(); temps = []
+    bridge = set(); native = set()
+    for l in ls:
+        if FAULT.search(l): c['as_fault'] += 1
+        if FAILED_CHAIN.search(l): c['failed_chain'] += 1
+        if FAILED_CB.search(l): c['failed_cb'] += 1
+        if 'CRASH ' in l and CRASH_HEAD.search(l): c['crash'] += 1
+        m = EXIT.search(l)
+        if m:
+            name, sig = m.group(1), int(m.group(3))
+            if sig in CRASH_SIGNALS: crashx[name] += 1
+            if sig == 9: kills[name] += 1
+            if name.startswith('cameracaptured'): c['cameracaptured_exit'] += 1
+        if 'FIRST FRAME' in l: c['first_frame'] += 1
+        if 'abandoned after' in l: c['abandoned'] += 1
+        if 'ReportMemoryException' in l: c['memexc'] += 1
+        if 'Sleep Reason' in l: c['sleep'] += 1
+        if 'panic' in l.lower() and 'sweetpanic' in l.lower(): c['panic'] += 1
+        if 'exits (status 70)' in l or 'on metal2vulkan (the marker)' in l: c['marked'] += 1
+        m = DEVICE.search(l)
+        if m: (native if m.group(4) else bridge).add(m.group(2))
+        m = TEMP.search(l)
+        if m: temps.append(float(m.group(1)))
+    loops = {k: v for k, v in crashx.items() if v >= 3}
+    return dict(counts=dict(c), crash_exits=dict(crashx), crash_loops=loops, kills=dict(kills),
+                bridge=sorted(bridge), native=sorted(native), max_temp=max(temps) if temps else None, lines=len(ls))
+
+
+def crashsigs(ls):
+    sigs = []; head = {}
+    for l in ls:
+        m = CRASH_HEAD.search(l)
+        if m:
+            head[m.group(1)] = (int(m.group(3)), int(m.group(4), 16)); continue
+        m = CRASH_PC.search(l)
+        if m and m.group(1) in head:
+            sig, slide = head.pop(m.group(1)); pc = int(m.group(2), 16)
+            off = pc - slide if pc > slide else pc     # pc 0 (a call through NULL) stays 0
+            sigs.append('%s sig %d pc+%#x' % (m.group(1), sig, off))
+    return sorted(set(sigs))
+
+
+def allow(path):
+    out = []
+    for l in open(path):
+        l = l.split('#', 1)[0].strip()
+        if l: out.append(re.compile(l))
+    return out
+
+
+def allowed(name, pats):
+    return any(p.fullmatch(name) for p in pats)
+
+
+def boot(ls, allow_path, markers):
+    w = window(ls); pats = allow(allow_path)
+    marks = [m.split('@')[0] for m in markers.split() if m]
+    proven = [l for l in ls if 'backboardd]: native-metal: this launch is proven' in l]
+    sb = 'SpringBoard' in w['native']
+    bad_bridge = [n for n in w['bridge'] if not allowed(n, pats)]
+    bad_marks = [n for n in marks if not allowed(n, pats)]
+    return dict(ok=bool(proven) and sb and not bad_bridge and not bad_marks, backboardd_proven=bool(proven),
+                springboard_native=sb, bridge=w['bridge'], markers=marks, not_allowed=sorted(set(bad_bridge + bad_marks)),
+                native=w['native'])
+
+
+def lock(marks):
+    res = []
+    for l in open(marks):
+        if ' RESULT ' in l:
+            d = dict(kv.split('=', 1) for kv in l.split(' RESULT ', 1)[1].split() if '=' in kv)
+            res.append(d)
+    return res
+
+
+if __name__ == '__main__':
+    cmd = sys.argv[1]
+    if cmd == 'window':
+        print(json.dumps(window(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
+    elif cmd == 'crashsigs':
+        print(json.dumps(crashsigs(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
+    elif cmd == 'boot':
+        r = boot(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])), sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else '')
+        print(json.dumps(r, indent=1))
+    elif cmd == 'lock':
+        print(json.dumps(lock(sys.argv[2]), indent=1))
+    else:
+        sys.exit(__doc__)

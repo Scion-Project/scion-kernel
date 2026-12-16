@@ -1,0 +1,5 @@
+# Crash signatures seen on the stable baseline (analyze.py crashsigs: "name sig N pc+OFFSET").
+# A candidate's signature not in this file and not in baseline/baseline.json fails the gate.
+# These two predate the gate and are known (gpufault-1215, lockhang-1214):
+bluetoothd sig [0-9]+ pc\+0x0   # at reboot teardown, after HakiosWLAN "a user client of type 0 ... there is none"
+chronod sig 6 .*            # first-launch abort (chronod-bbd-1212)

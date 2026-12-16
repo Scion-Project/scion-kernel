@@ -68,6 +68,8 @@ jobs:
         run: python3 tools/ios27/builds/builds-test.py
       - name: "scion-ci's own test: check.yml's steps and the rule files, a run's verdict against its baseline, the run loop and the queue on a throwaway repository"
         run: python3 ci/scion-ci/scion-ci-test.py
+      - name: "The regression gate (gate/): its log analysers, picture checks and verdict on made-up runs; each broken variant (GPU fault, crash loop, lost wake, fps drop, new crash, blown-out or black screen, missing suite) must FAIL"
+        run: python3 gate/tests/gate_test.py
       - name: "The timebase patchers (swift-timebase.py, audio-timebase.py) on synthetic caches: stock patched, patched left alone, unknown and half-patched refused, dry run writes nothing"
         run: python3 tools/ios27/speed/timebase-test.py
       - name: "The launchd job set has one rule (fullroot/launchd_jobset.py): the build step and speed/edit-s1.py take the same jobs out, twice changes nothing, a job a feature step put back stays"

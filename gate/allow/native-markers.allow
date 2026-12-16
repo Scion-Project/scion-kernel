@@ -1,0 +1,6 @@
+# Processes allowed to run on metal2vulkan (the bridge) or to hold a marker in /var/local/mtl2-native-refused,
+# one regular expression per line (whole process name). Every other Metal client must be on mali-metal.
+# Each line says why; remove a line when its gap is closed.
+com\.apple\.MapKit\.SnapshotService   # vertex-stage textures (setVertexTexture) not in mali-metal's vertex job yet (native-gaps-1213, #748)
+MapKit\.SnapshotService               # the same, as the console prints the short name
+cameracaptured                         # tile/imageblock shaders (VCPRender) refused; it stays on mali-metal via mtl2-native-stay, a marker may still be listed
