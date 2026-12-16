@@ -208,7 +208,33 @@ static void waitForResource(id resource);
 @property(nonatomic,strong) NBTexture *turnedTarget;
 @property(nonatomic) NSUInteger turn;
 @property(nonatomic) IOSurfaceRef turnedSurface;
+// Metal's swizzle (MTLTextureSwizzleChannels as four bytes, red's lowest), 0 for the identity: what -swizzle reports
+@property(nonatomic) uint32_t swizzleWord;
 @end
+// Metal's texture swizzle (a descriptor's, a view's): Core Animation views an opaque layer's surface with alpha read as one, and the
+// iOS 27 poster's surface holds alpha 0, so without it a source-over draw of the poster adds it to itself (the lock screen's top washed
+// white). On mali-metal the swizzle goes into the texture's sampled descriptor (mm_texture_swizzle, which the dispatch looks up);
+// on the bridge, or when mali-metal refuses it, the texture reads unswizzled as before and that is said once a process.
+static const uint32_t kSwizzleIdentity=0x05040302;
+static uint32_t swizzleWordOf(MTLTextureSwizzleChannels s){return (uint32_t)s.red|((uint32_t)s.green<<8)|((uint32_t)s.blue<<16)|((uint32_t)s.alpha<<24);}
+static uint32_t descriptorSwizzle(id d){
+ if(!d || ![d respondsToSelector:@selector(swizzle)])return kSwizzleIdentity;
+ return swizzleWordOf(((MTLTextureSwizzleChannels(*)(id,SEL))objc_msgSend)(d,@selector(swizzle)));
+}
+static id<MTLTexture> applySwizzle(id<MTLTexture> made,uint32_t word){
+ NBTexture *t=(NBTexture *)made;
+ if(!t || !t.handle)return made;
+ if(word==kSwizzleIdentity)word=0;
+ if(word==t.swizzleWord)return made;      // (a pooled texture keeps what it had until a request asks otherwise)
+ static std::atomic<int> said{0};
+ if(nmd_texture_swizzle && nmd_texture_swizzle(t.handle,word?word:kSwizzleIdentity)){
+  t.swizzleWord=word;
+  if(word && said.fetch_add(1)<4){char line[160];snprintf(line,sizeof line,"native-metal: texture fmt %llu swizzled %08x (Metal's swizzle, sampled)",(unsigned long long)t.descriptor.format,word);sm2_logs(line);}
+  return made;
+ }
+ if(word && said.fetch_add(1)<4){char line[200];snprintf(line,sizeof line,"native-metal: texture fmt %llu: swizzle %08x not applied (%s): read unswizzled",(unsigned long long)t.descriptor.format,word,nmd_texture_swizzle?"refused":"the bridge has none");sm2_logs(line);}
+ return made;
+}
 #include "SurfaceStats.h"   // SWEET_MTL2_SURFACE_SWEEP=2: what holds the IOSurfaces (counters, the 30 s lines)
 @implementation NBBuffer
 - (void)dealloc {
@@ -452,7 +478,7 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
 - (BOOL)isMemoryless {return self.storageMode==MTLStorageModeMemoryless;}
 - (MTLTextureCompressionType)compressionType {return MTLTextureCompressionTypeLossless;}
 - (NSUInteger)compressionFootprint {return 0;}
-- (MTLTextureSwizzleChannels)swizzle {return MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,MTLTextureSwizzleGreen,MTLTextureSwizzleBlue,MTLTextureSwizzleAlpha);}
+- (MTLTextureSwizzleChannels)swizzle {const uint32_t w=_swizzleWord?_swizzleWord:kSwizzleIdentity;return MTLTextureSwizzleChannelsMake((MTLTextureSwizzle)(w&0xff),(MTLTextureSwizzle)((w>>8)&0xff),(MTLTextureSwizzle)((w>>16)&0xff),(MTLTextureSwizzle)(w>>24));}
 - (uint32_t)swizzleKey {return 0;}
 - (IOSurfaceRef)iosurface {return _surface?_surface:_turnedSurface;}
 - (NSUInteger)iosurfacePlane {return _surfacePlane;}
@@ -510,8 +536,7 @@ NB_RESOURCE_SPI
  return v;
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format textureType:(MTLTextureType)type levels:(NSRange)levels slices:(NSRange)slices swizzle:(MTLTextureSwizzleChannels)swizzle {
- (void)swizzle;
- return [self newTextureViewWithPixelFormat:format textureType:type levels:levels slices:slices];
+ return applySwizzle([self newTextureViewWithPixelFormat:format textureType:type levels:levels slices:slices],swizzleWordOf(swizzle));
 }
 - (id<MTLTexture>)newTextureViewWithDescriptor:(id)d {
  if(!d)return nil;
@@ -525,7 +550,7 @@ NB_RESOURCE_SPI
   const NSUInteger mult=([self textureType]==MTLTextureTypeCube || [self textureType]==MTLTextureTypeCubeArray)?6:1;
   slices=NSMakeRange(0,MAX((NSUInteger)1,self.arrayLength*mult));
  }
- return [self newTextureViewWithPixelFormat:format textureType:type levels:levels slices:slices];
+ return applySwizzle([self newTextureViewWithPixelFormat:format textureType:type levels:levels slices:slices],descriptorSwizzle(d));
 }
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice withBytes:(const void *)bytes bytesPerRow:(NSUInteger)row bytesPerImage:(NSUInteger)image {
  const uint64_t region[6]={r.origin.x,r.origin.y,r.origin.z,r.size.width,r.size.height,r.size.depth};
@@ -648,7 +673,7 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 }
 @implementation NBBuffer (Textures)
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)row {
- return (id<MTLTexture>)textureOnBuffer(self,d,offset,row,false);
+ return applySwizzle((id<MTLTexture>)textureOnBuffer(self,d,offset,row,false),descriptorSwizzle(d));
 }
 - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)row bytesPerImage:(NSUInteger)image {
  NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
@@ -2185,8 +2210,8 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
  texture.parentHeap=(id<MTLHeap>)self;return (id<MTLTexture>)texture;
 }
-- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {return [self textureWithDescriptor:d offset:UINT64_MAX];}
-- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset {return [self textureWithDescriptor:d offset:offset];}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {return applySwizzle([self textureWithDescriptor:d offset:UINT64_MAX],descriptorSwizzle(d));}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset {return applySwizzle([self textureWithDescriptor:d offset:offset],descriptorSwizzle(d));}
 @end
 // Apple's SPI resource groups name resources for cache hints (encodeCacheHintTag:/Finalize:); a group only keeps its resources alive.
 @interface NBResourceGroup : NBObject
@@ -2778,7 +2803,8 @@ static bool neverWritable(const void *pointer,size_t length) {
  buffer.wrapped=pointer;buffer.deallocator=deallocator;
  return (id<MTLBuffer>)buffer;
 }
-- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {return applySwizzle([self deviceTextureWithDescriptor:d],descriptorSwizzle(d));}
+- (id<MTLTexture>)deviceTextureWithDescriptor:(MTLTextureDescriptor *)d {
  NmbTextureDescriptor req;if(!textureDescriptor(d,&req,true,"device"))return nil;
  NmbTexture *handle=takePooledTexture(req);
  if(!handle) {
@@ -2795,6 +2821,9 @@ static bool neverWritable(const void *pointer,size_t length) {
 // The surface's pages are the texels: its mapping in this process is imported without a copy (pinned by the kernel, mapped into the GPU's
 // 4 KiB context by Turnip), so every process that imports the surface renders and samples the same memory.
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
+ return applySwizzle([self surfaceTextureWithDescriptor:d iosurface:surface plane:plane],descriptorSwizzle(d));
+}
+- (id<MTLTexture>)surfaceTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
  if(!surface || !d)return nil;
  // A turned texture (above, "Turned textures"): the surface's own texture, unturned, and the picture in device memory.
  const NSUInteger turn=[d respondsToSelector:@selector(rotation)]?((NSUInteger(*)(id,SEL))objc_msgSend)(d,@selector(rotation)):0;
@@ -2810,12 +2839,14 @@ static bool neverWritable(const void *pointer,size_t length) {
   MTLTextureDescriptor *own=[d copy];
   ((void(*)(id,SEL,NSUInteger))objc_msgSend)(own,@selector(setRotation:),0);
   own.width=sw;own.height=sh;own.usage=d.usage|MTLTextureUsageRenderTarget;
+  own.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,MTLTextureSwizzleGreen,MTLTextureSwizzleBlue,MTLTextureSwizzleAlpha);
   NBTexture *target=(NBTexture *)[(id<MTLDevice>)self newTextureWithDescriptor:own iosurface:surface plane:plane];
   if(!target)return nil;
   if(!sweetTurnPipeline(target.pixelFormat,turn))return nil;
   MTLTextureDescriptor *shape=[d copy];
   ((void(*)(id,SEL,NSUInteger))objc_msgSend)(shape,@selector(setRotation:),0);
   shape.storageMode=MTLStorageModePrivate;shape.usage=d.usage|MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+  shape.swizzle=own.swizzle;
   NBTexture *picture=(NBTexture *)[(id<MTLDevice>)self newTextureWithDescriptor:shape];
   if(!picture)return nil;
   picture.turnedTarget=target;picture.turn=turn;picture.turnedSurface=(IOSurfaceRef)CFRetain(surface);gSurfaceTexturesLive++;picture.noRecycle=YES;

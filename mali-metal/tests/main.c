@@ -48,6 +48,7 @@ main(int argc, char **argv)
    mm_test_depth();
    mm_test_msaa();
    mm_test_cube();
+   mm_test_swizzle();
    mm_test_array();
    mm_test_loop_blocks();
    if (mm_test_failures) {

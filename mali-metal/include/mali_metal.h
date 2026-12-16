@@ -246,6 +246,9 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
  * process): to the hook, one line a call without its newline; standard error when none is installed. The frontend's
  * dispatch installs its console. */
 void mm_set_log_hook(void (*hook)(const char *line));
+/* Metal's swizzle of a texture just made (objects.c, beside the ABI; the frontend's dispatch looks it up). */
+struct NmbTexture;
+bool mm_texture_swizzle(struct NmbTexture *, uint64_t swizzle);
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* An unsigned switch from the environment: `dflt` when unset, empty, not a number or over `max`. */
 unsigned mm_env_uint(const char *name, unsigned dflt, unsigned max);
@@ -327,6 +330,10 @@ struct mm_image *mm_image_new_layer_view(const struct mm_image *, unsigned layer
 struct mm_image *mm_image_new_view(const struct mm_image *, uint64_t mtl_format, unsigned first_level,
                                    unsigned last_level);
 unsigned mm_image_levels(const struct mm_image *);
+/* Metal's swizzle on the image's sampled view: MTLTextureSwizzleChannels as four bytes, red's lowest (each an
+ * MTLTextureSwizzle: 0 zero, 1 one, 2 red, 3 green, 4 blue, 5 alpha), 0 the identity. Only sampling reads through it, as
+ * Metal swizzles reads: a pass's attachment and a kernel's write use other descriptors. False (said) for a byte over 5. */
+bool mm_image_swizzle(struct mm_image *, uint32_t metal_swizzle);
 void mm_image_level(const struct mm_image *, unsigned level, uint32_t *width, uint32_t *height, uint64_t *offset,
                     uint32_t *row_pitch);
 void mm_image_destroy(struct mm_image *);
@@ -774,6 +781,8 @@ struct mm_afbc_stats {
 void mm_objects_afbc_stats(struct mm_afbc_stats *);
 struct NmbTexture;
 bool mm_objects_texture_is_afbc(const struct NmbTexture *);
+/* A texture's image (its TEXTURE descriptor), for the host tests. */
+const struct mm_image *mm_objects_texture_image(const struct NmbTexture *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
 /* An extended-range texture over a buffer (N11, src/objects.c): its RGBA16Float shadow and what its conversions did --
