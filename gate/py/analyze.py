@@ -29,18 +29,16 @@ def lines(log, a, b):
 
 def window(ls):
     c = collections.Counter(); kills = collections.Counter(); crashx = collections.Counter(); temps = []
-    bridge = set(); native = set()
+    bridge = set(); native = set(); deaths = {}
     for l in ls:
         if FAULT.search(l): c['as_fault'] += 1
         if FAILED_CHAIN.search(l): c['failed_chain'] += 1
         if FAILED_CB.search(l): c['failed_cb'] += 1
-        if 'CRASH ' in l and CRASH_HEAD.search(l): c['crash'] += 1
-        m = EXIT.search(l)
+        m = CRASH_HEAD.search(l) if 'CRASH ' in l else None
         if m:
-            name, sig = m.group(1), int(m.group(3))
-            if sig in CRASH_SIGNALS: crashx[name] += 1
-            if sig == 9: kills[name] += 1
-            if name.startswith('cameracaptured'): c['cameracaptured_exit'] += 1
+            c['crash'] += 1; deaths[(m.group(1)[:16], m.group(2))] = int(m.group(3))
+        m = EXIT.search(l)
+        if m: deaths[(m.group(1)[:16], m.group(2))] = int(m.group(3))
         if 'FIRST FRAME' in l: c['first_frame'] += 1
         if 'abandoned after' in l: c['abandoned'] += 1
         if 'ReportMemoryException' in l: c['memexc'] += 1
@@ -51,6 +49,12 @@ def window(ls):
         if m: (native if m.group(4) else bridge).add(m.group(2))
         m = TEMP.search(l)
         if m: temps.append(float(m.group(1)))
+    # a death is counted once per process (name, pid), whichever line reported it: SWEET EXIT (newer kernels) or the
+    # CRASH header (older ones print only that; a kill shows as "sig 9")
+    for (name, pid), sig in deaths.items():
+        if sig in CRASH_SIGNALS: crashx[name] += 1
+        if sig == 9: kills[name] += 1
+        if name.startswith('cameracaptured') and sig: c['cameracaptured_exit'] += 1
     loops = {k: v for k, v in crashx.items() if v >= 3}
     return dict(counts=dict(c), crash_exits=dict(crashx), crash_loops=loops, kills=dict(kills),
                 bridge=sorted(bridge), native=sorted(native), max_temp=max(temps) if temps else None, lines=len(ls))
