@@ -71,6 +71,7 @@ def run(mut=None, quick=False, kf=()):
                lock=[{'W': '3', 'dark': '1', 'extra': '0', 'wake_s': '0.2'}] * (10 if quick else 50),
                fps={g: {'fps': 57.1, 'gt33': 3.2} for g in ('flicks', 'settings', 'openclose', 'switcher')},
                stress={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {'xpcproxy': 40}, 'seconds': 480 if quick else 7200},
+               faultleg={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {}, 'seconds': 600 if quick else 1200},
                idle={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {}, 'seconds': 300 if quick else 1800, 'extra': 0},
                heat={'max': 70.0, 'hot_stop': False}, crash=['chronod sig 6 pc+0x101fc', 'bluetoothd sig 11 pc+0x0'],
                shots={'home': okshot, 'lock': okshot, 'settings': okshot}, tear={'ok': True, 'detail': 'panel off first'})
@@ -81,6 +82,7 @@ def run(mut=None, quick=False, kf=()):
 check('good run: PASS', run()['verdict'] == 'PASS')
 check('good quick run: PASS (the CLI turns it into PASS-QUICK, which never promotes)', run(quick=True)['verdict'] == 'PASS')
 V = {
+ 'AFBC no-zero: GPU faults in the fault leg': lambda r: r['faultleg']['counts'].update(as_fault=40, failed_chain=40),
  'AFBC no-zero: GPU faults in stress': lambda r: r['stress']['counts'].update(as_fault=12, failed_chain=12),
  'cameracaptured bridge crash loop': lambda r: r['stress'].update(crash_loops={'cameracaptured': 9}, kills={'cameracaptured': 9}),
  'lock/unlock hang: wake press lost': lambda r: r['lock'].__setitem__(4, {'W': '25', 'dark': '1', 'extra': '2', 'wake_s': '3'}),

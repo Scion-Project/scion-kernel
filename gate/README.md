@@ -33,6 +33,7 @@ Output: `~/s9/channels/runs/<TAG>/report.txt` (+ `report.json`, `results/*.json`
 | lock | suite/lock.sh: 50 cycles (dark 3–40 s), kernel lines for dark/lit (fade-off DCS 28/29, or SWEET FB display off/on) | any wake press lost (extra press), not dark at lock, wake → display on > 1 s |
 | tear | the same cycles: did each lock turn the panel off (DCS 28) before the black frame? | any lock blanked by the CPU pixel fade (the bands) |
 | fps | suite/fps.sh = fa.sh's 4 rounds × 3 (flicks, Settings scroll, open/close, switcher), FBT ring, py/fa.py | pooled fps below baseline by > max(1.0, 2×run spread), or > 33.3 ms share up by > max(1.5, 2×spread) points |
+| faultleg | suite/faultleg.sh, 20 min (quick 10): Today view and back, page 2 and back every ~10 s — the workload that gave thousands of AFBC fault lines an hour before sk #756 (gpufault-1215 flickS.sh) | any as_fault, failed chain or command buffer, marker, crash loop |
 | stress | suite/stress.sh, 2 h: Home ↔ Today view ↔ page 2 flicks, Settings open/close, switcher, Settings → Wallpaper carousel | any as_fault, failed GPU chain, failed command buffer, process marked; a crash loop (≥3 crash exits); a process outside allow/exits.allow killed ≥ 2 times; cut short |
 | idle | suite/idle.sh, 30 min locked and dark, one wake press | a sensor power-up (FIRST FRAME), a cameracaptured exit, a sleep attempt, ReportMemoryException, an extra press |
 | heat | suite/heat.sh, whole run | ≥ 80 °C for 20 s or ≥ 86 °C once (everything stops), or a peak > 78 °C |

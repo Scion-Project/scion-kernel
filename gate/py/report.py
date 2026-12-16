@@ -67,7 +67,7 @@ def judge(run, quick=False, base=None, th=None):
                 c['fps'], r['fps'], margin, c['gt33'], r['gt33'], gm), dict(fps=c['fps'], gt33=c['gt33'], base_fps=r['fps'], base_gt33=r['gt33']))
     # stress (and the whole run window for kills / loops)
     exits = regexes(os.path.join(G, 'allow', 'exits.allow'))
-    for name, key in (('stress', 'stress'), ('idle', 'idle')):
+    for name, key in (('faultleg', 'faultleg'), ('stress', 'stress'), ('idle', 'idle')):
         w = R(key); t = th[key]
         if w is None: item(name, None, 'MISSING'); continue
         c = w['counts']; bad = []
