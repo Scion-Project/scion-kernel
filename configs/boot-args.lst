@@ -740,11 +740,13 @@ sweetfb_align	k
 sweetfb_cav	k
 sweetfb_copythreads	k
 sweetfb_dpp	k
+sweetfb_fadeoff	k
 sweetfb_frameinfo	k
 sweetfb_gpu	k
 sweetfb_hz	k
 sweetfb_layerlog	k
 sweetfb_lh	k
+sweetfb_lockblank	k
 sweetfb_lw	k
 sweetfb_native	k
 sweetfb_noconsole	k
@@ -776,6 +778,7 @@ sweetquiet	k
 sweetreboot	k
 sweetsample	k
 sweetscan	k
+sweetsleep	k
 sweetspeed	k
 sweetsurfcomp	k
 sweetsurfdbg	k

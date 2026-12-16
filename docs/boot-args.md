@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **975 arguments**: 864 read by the kernel, 24 by the loader, 110 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **978 arguments**: 867 read by the kernel, 24 by the loader, 110 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -556,11 +556,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (145)
+## CPU, memory and boot (149)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `-v` | K | `(patch)` | `CONFIG__V` |  |
+| `a5fb_keep_on` | K | `(patch)`, `SweetFramebuffer.cpp` | `CONFIG_A5FB_KEEP_ON` |  |
 | `apfs_shared_space` | K | `(patch)` | `CONFIG_APFS_SHARED_SPACE` |  |
 | `avf_exit` | K | `loader_return.c` | `CONFIG_AVF_EXIT` |  |
 | `bootcpu` | KL | `loader.c`, `loader_return.c` | `CONFIG_BOOTCPU` |  |
@@ -664,8 +665,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetfb_align` | K | `(patch)` | `CONFIG_SWEETFB_ALIGN` |  |
 | `sweetfb_cav` | K | `(patch)` | `CONFIG_SWEETFB_CAV` |  |
 | `sweetfb_dpp` | K | `(patch)`, `starlte_warm.c` | `CONFIG_SWEETFB_DPP` |  |
+| `sweetfb_fadeoff` | K | `(patch)` | `CONFIG_SWEETFB_FADEOFF` |  |
 | `sweetfb_frameinfo` | K | `(patch)` | `CONFIG_SWEETFB_FRAMEINFO` |  |
 | `sweetfb_layerlog` | K | `(patch)` | `CONFIG_SWEETFB_LAYERLOG` |  |
+| `sweetfb_lockblank` | K | `(patch)` | `CONFIG_SWEETFB_LOCKBLANK` |  |
 | `sweetfb_nowait` | K | `(patch)` | `CONFIG_SWEETFB_NOWAIT` |  |
 | `sweetfb_prof` | K | `(patch)` | `CONFIG_SWEETFB_PROF` |  |
 | `sweetfb_rate` | K | `(patch)` | `CONFIG_SWEETFB_RATE` |  |
@@ -683,6 +686,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetreboot` | K | `(patch)`, `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `(patch)`, `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
 | `sweetscan` | K | `(patch)` | `CONFIG_SWEETSCAN` |  |
+| `sweetsleep` | K | `(patch)` | `CONFIG_SWEETSLEEP` |  |
 | `sweetsurfcomp` | K | `(patch)` | `CONFIG_SWEETSURFCOMP` |  |
 | `sweetsurfdim` | K | `(patch)` | `CONFIG_SWEETSURFDIM` |  |
 | `sweetswipe` | K | `(patch)`, `starlte_touch.c` | `CONFIG_SWEETSWIPE` |  |
@@ -737,12 +741,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (326)
+## User space (325)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `a5fb_hz` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_HZ` |  |
-| `a5fb_keep_on` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_KEEP_ON` |  |
 | `a5fb_noconsole` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_NOCONSOLE` |  |
 | `a5fb_perf` | K | `SweetFramebuffer.cpp` | `CONFIG_A5FB_PERF` |  |
 | `a5gpu` | K | `A5XELTEGPU.cpp` | `CONFIG_A5GPU` |  |

@@ -1,6 +1,6 @@
 _V	arg	-v	CPU, memory and boot	k	(patch)	
 A5FB_HZ	arg	a5fb_hz	User space	k	SweetFramebuffer.cpp	
-A5FB_KEEP_ON	arg	a5fb_keep_on	User space	k	SweetFramebuffer.cpp	
+A5FB_KEEP_ON	arg	a5fb_keep_on	CPU, memory and boot	k	(patch),SweetFramebuffer.cpp	
 A5FB_NOCONSOLE	arg	a5fb_noconsole	User space	k	SweetFramebuffer.cpp	
 A5FB_PERF	arg	a5fb_perf	User space	k	SweetFramebuffer.cpp	
 A5GPU	arg	a5gpu	User space	k	A5XELTEGPU.cpp	
@@ -712,11 +712,13 @@ SWEETFB_ALIGN	arg	sweetfb_align	CPU, memory and boot	k	(patch)
 SWEETFB_CAV	arg	sweetfb_cav	CPU, memory and boot	k	(patch)	
 SWEETFB_COPYTHREADS	arg	sweetfb_copythreads	User space	k	SweetFramebuffer.cpp	
 SWEETFB_DPP	arg	sweetfb_dpp	CPU, memory and boot	k	(patch),starlte_warm.c	
+SWEETFB_FADEOFF	arg	sweetfb_fadeoff	CPU, memory and boot	k	(patch)	
 SWEETFB_FRAMEINFO	arg	sweetfb_frameinfo	CPU, memory and boot	k	(patch)	
 SWEETFB_GPU	arg	sweetfb_gpu	User space	k	SweetFramebuffer.cpp	full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
 SWEETFB_HZ	arg	sweetfb_hz	User space	k	SweetFramebuffer.cpp	
 SWEETFB_LAYERLOG	arg	sweetfb_layerlog	CPU, memory and boot	k	(patch)	
 SWEETFB_LH	arg	sweetfb_lh	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
+SWEETFB_LOCKBLANK	arg	sweetfb_lockblank	CPU, memory and boot	k	(patch)	
 SWEETFB_LW	arg	sweetfb_lw	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
 SWEETFB_NATIVE	arg	sweetfb_native	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
 SWEETFB_NOCONSOLE	arg	sweetfb_noconsole	User space	k	SweetFramebuffer.cpp	
@@ -748,6 +750,7 @@ SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)
 SWEETREBOOT	arg	sweetreboot	CPU, memory and boot	k	(patch),herolte_log.c,herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
 SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
+SWEETSLEEP	arg	sweetsleep	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
 SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)	
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
