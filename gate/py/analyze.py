@@ -54,7 +54,7 @@ def window(ls):
     for (name, pid), sig in deaths.items():
         if sig in CRASH_SIGNALS: crashx[name] += 1
         if sig == 9: kills[name] += 1
-        if name.startswith('cameracaptured') and sig: c['cameracaptured_exit'] += 1
+        if name.startswith('cameracaptured'): c['cameracaptured_exit'] += 1
     loops = {k: v for k, v in crashx.items() if v >= 3}
     return dict(counts=dict(c), crash_exits=dict(crashx), crash_loops=loops, kills=dict(kills),
                 bridge=sorted(bridge), native=sorted(native), max_temp=max(temps) if temps else None, lines=len(ls))
