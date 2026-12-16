@@ -46,6 +46,7 @@
 !/wifi/
 !/.github/
 !/avf/
+!/gate/
 
 __pycache__/
 *~

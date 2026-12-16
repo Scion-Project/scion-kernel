@@ -1,0 +1,4 @@
+# reference shots (pictures of iOS screens) and run output stay on the Mac mini, never in the repository
+/baseline/refs/*
+!/baseline/refs/README.md
+/runs/
