@@ -20,7 +20,11 @@ for k in $(seq 1 $N); do alive
  while ! since $b "$LIT" | grep -q . && [ $ex -lt 3 ]; do ex=$((ex+1)); mk "c$k extra press $ex"; Cs "button lock" 2; done
  onl=$(since $b "$LIT" | head -1); ms=$(echo "$onl" | grep -oE "\(-?[0-9]+ ms after the Power press" | grep -oE "\-?[0-9]+")
  if [ -n "$ms" ]; then ws=$(awk -v m=$ms 'BEGIN{printf "%.3f", m/1000}')
- elif [ -n "$onl" ]; then h=${onl:0:8}; ts=$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$(date -u +%F) $h" +%s 2>/dev/null); ws=$(( ts - tw )); [ $ws -lt 0 ] && ws=0
+ elif [ -n "$onl" ]; then
+  # older kernels: whole-second log stamps only. Count from the console's own "usb> button lock" line (the press as the
+  # phone got it; the console can lag the mini's send by 1-3 s), so wake_s has 1 s resolution here (<=1 passes)
+  pl=$(since $b 'usb> button lock' | head -1); [ -n "$pl" ] && tw=$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$(date -u +%F) ${pl:0:8}" +%s 2>/dev/null)
+  h=${onl:0:8}; ts=$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$(date -u +%F) $h" +%s 2>/dev/null); ws=$(( ts - tw )); [ $ws -lt 0 ] && ws=0
  else ws=-; fi
  Cs "button home" 3; [ $((k % 10)) = 0 ] && shot lock-c$k >/dev/null
  mk "c$k RESULT W=$W dark=$dk extra=$ex wake_s=$ws temp=$(bigt)"
