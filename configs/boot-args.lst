@@ -538,6 +538,7 @@ ocp_guard_flags	k
 pan	k
 panel	k
 panel_brightness	k
+panel_color	k
 panel_gamma	k
 panel_gamma_log	k
 panel_sleep	k
