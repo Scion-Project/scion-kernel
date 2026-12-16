@@ -7,7 +7,7 @@ D=$CHS/candidate; mkdir -p $CHS/history
 [ -e $D ] && mv $D $CHS/history/$(grep -m1 '^name=' $D/MANIFEST | cut -d= -f2)-$(date -u +%m%d%H%M)
 mkdir -p $D; cp -c "$B" $D/boot.img; [ "$R" = none ] || cp -c "$R" $D/root.img
 G=$(cd "$(dirname "$0")/.." && pwd)
-tree=$(cd $G/.. && git rev-parse "$SK^{tree}" 2>/dev/null || echo unknown)
+tree=${SK_TREE:-$(cd $G/.. && git rev-parse -q --verify "$SK^{tree}" 2>/dev/null || gh api repos/Scion-Project/scion-kernel/commits/$SK -q .commit.tree.sha 2>/dev/null || echo unknown)}
 { echo "# Scion channel image (gate/channel/stage.sh $(date -u +%FT%TZ))"
   echo "name=$N"; echo "boot_sha256=$(shasum -a 256 $D/boot.img | cut -c1-64)"
   [ -e $D/root.img ] && echo "root_chunks_sha256=$(python3 $G/channel/hashroot.py $D/root.img)" || echo "root_chunks_sha256=none (BOOT only; USERDATA as on the phone)"
