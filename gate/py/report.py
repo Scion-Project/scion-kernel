@@ -102,7 +102,8 @@ def judge(run, quick=False, base=None, th=None):
     for s in ('home', 'lock', 'settings'):
         r = (sh or {}).get(s)
         if r is None: item('shot.' + s, None, 'MISSING'); continue
-        item('shot.' + s, r['ok'], ('ssim %.3f; ' % r['ssim']) + ('; '.join(r['fails']) or 'within thresholds'))
+        ph = (' [%s refs]' % r['phase']) if r.get('phase') else ''
+        item('shot.' + s, r['ok'], ('ssim %.3f%s; ' % (r['ssim'], ph)) + ('; '.join(r['fails']) or 'within thresholds'), dict(phase=r.get('phase', 'day')))
     # lock-transition tear
     tr = R('tear')
     if tr is None: item('tear', None, 'MISSING')
@@ -112,6 +113,9 @@ def judge(run, quick=False, base=None, th=None):
     fail = False
     for it in items:
         if it['ok'] is None: it['status'] = 'MISSING'; fail = True
+        elif it['ok'] and it['item'] in kf and it['numbers'].get('phase', 'day') != 'day':
+            # a known fail judged against another phase's refs (taken on the stable image, fail and all) proves nothing
+            it['status'] = 'KNOWN-FAIL'; it['detail'] += ' (%s refs carry the known fail: not judged)' % it['numbers']['phase']
         elif it['ok']: it['status'] = 'FIXED' if it['item'] in kf else 'PASS'
         elif it['item'] in kf: it['status'] = 'KNOWN-FAIL'
         else: it['status'] = 'FAIL'; fail = True
