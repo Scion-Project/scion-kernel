@@ -74,7 +74,8 @@ def run(mut=None, quick=False, kf=()):
                faultleg={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {}, 'seconds': 600 if quick else 1200},
                idle={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {}, 'seconds': 300 if quick else 1800, 'extra': 0},
                heat={'max': 70.0, 'hot_stop': False}, crash=['chronod sig 6 pc+0x101fc', 'bluetoothd sig 11 pc+0x0'],
-               shots={'home': okshot, 'lock': okshot, 'settings': okshot}, tear={'ok': True, 'detail': 'panel off first'})
+               shots={'home': okshot, 'lock': okshot, 'settings': okshot}, tear={'ok': True, 'detail': 'panel off first'},
+               panel={'ok': True, 'detail': 'boot: MTP (C8) 1, no MTP 0; readback 3/3'})
     if mut: mut(res)
     for k, v in res.items():
         if v is not None: json.dump(v, open('%s/results/%s.json' % (d, k), 'w'))
@@ -96,6 +97,8 @@ V = {
  'stress cut short': lambda r: r['stress'].update(seconds=3000),
  'fade tear (pixel fade)': lambda r: r['tear'].update(ok=False, detail='pixel fade'),
  'a suite missing': lambda r: r.update(fps=None),
+ 'panel: no MTP, gamma never sent': lambda r: r['panel'].update(ok=False, detail='boot: MTP (C8) 0, no MTP 1'),
+ 'panel suite missing': lambda r: r.update(panel=None),
  'an unlisted process killed twice': lambda r: r['stress']['kills'].update(SpringBoard=2),
 }
 for name, mut in V.items():

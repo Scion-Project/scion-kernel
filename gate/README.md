@@ -38,6 +38,7 @@ Output: `~/s9/channels/runs/<TAG>/report.txt` (+ `report.json`, `results/*.json`
 | idle | suite/idle.sh, 30 min locked and dark, one wake press | a sensor power-up (FIRST FRAME), a cameracaptured exit, a sleep attempt, ReportMemoryException, an extra press |
 | heat | suite/heat.sh, whole run | ≥ 80 °C for 20 s or ≥ 86 °C once (everything stops), or a peak > 78 °C |
 | crash | py/analyze.py crashsigs over the whole boot: name + signal + pc − slide | a signature not in the baseline nor allow/crash-known.txt |
+| panel | suite/panel.sh: the s6e3ha8 boot lines; `kern.hakios.panel_readback` at 255, 128 and 20 (volatile DSI writes; brightness put back) | the MTP read (C8) failed or is absent ('no MTP'), brightness not by gamma and AOR, no gamma row sent, or a level's CA/B1 read back differs from what was sent. Gamma changes the panel, not the framebuffer, so shots cannot see it |
 | shots | suite/shots.sh: Home page 1, the lock screen (clock, before a swipe), Settings top; py/img.py vs baseline/refs/PHONE/ | per region (status/top/mid/low/dock): colour mean, saturation, clip (≥250) and black share vs ref; SSIM; absolute: lock top clip ≤ 0.75 and mean ≤ 228 (blown out), Home mid/low black ≤ 0.15 (black widgets) |
 
 Thresholds: `thresholds.json`. Allow-lists: `allow/`. Baseline numbers and known-fail items: `baseline/baseline.json`

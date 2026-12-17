@@ -41,6 +41,7 @@ else step "reboot (image already installed)"; NL0=$PB/logs/con-gate-$TAG.log; : 
 L=$(cat $PB/logs/current); echo "log $L" > $M
 bash $GATE/suite/heat.sh > $RUN/heat.out 2>&1 & HP=$!
 step boot; bash $GATE/suite/boot.sh 1 > $RUN/boot.out 2>&1
+step panel; bash $GATE/suite/panel.sh 1 > $RUN/panel.out 2>&1; tail -1 $RUN/panel.out
 step shots; MAKE_REFS=$MR bash $GATE/suite/shots.sh > $RUN/shots.out 2>&1; cat $RUN/shots.out
 step "lock $NL"; bash $GATE/suite/lock.sh $NL > $RUN/lock.out 2>&1
 step "fps $NR"; bash $GATE/suite/fps.sh $NR > $RUN/fps.out 2>&1; tail -6 $RUN/fa.txt 2>/dev/null

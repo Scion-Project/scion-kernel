@@ -109,6 +109,10 @@ def judge(run, quick=False, base=None, th=None):
         if r is None: item('shot.' + s, None, 'MISSING' + ((': ' + pi['missing_reason']) if pi.get('missing_reason') else '')); continue
         ph = (' [%s refs]' % r['phase']) if r.get('phase') else ''
         item('shot.' + s, r['ok'], ('ssim %.3f%s; ' % (r['ssim'], ph)) + ('; '.join(r['fails']) or 'within thresholds'), dict(phase=r.get('phase', 'day')))
+    # panel gamma really sent (MTP read at boot, CA/B1 read back at 3 levels)
+    pn = R('panel')
+    if pn is None: item('panel', None, 'MISSING')
+    else: item('panel', pn['ok'], pn['detail'])
     # lock-transition tear
     tr = R('tear')
     if tr is None: item('tear', None, 'MISSING')

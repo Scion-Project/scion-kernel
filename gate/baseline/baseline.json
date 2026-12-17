@@ -176,11 +176,13 @@
  "crash_sigs": [],
  "known_fail": [
   "tear",
-  "shot.lock"
+  "shot.lock",
+  "panel"
  ],
  "known_fail_why": {
   "tear": "H1c blanks the lock by a CPU pixel fade (read/halve/write of the scanned-out framebuffer each vsync): seen as bands sweeping down (fadeoff-1216). Fixed by sweetfb_fadeoff (sk #760, xnu #149), not yet in stable.",
-  "shot.lock": "the lock screen's upper ~45% (poster above the curtain, clock) is blown out to ~255 white: top region clip 0.88-0.94, mean 235-248 in the shots (fadeoff-1216 colour finding); the absolute limit (clip <= 0.75, mean <= 228) fails it whatever the reference."
+  "shot.lock": "the lock screen's upper ~45% (poster above the curtain, clock) is blown out to ~255 white: top region clip 0.88-0.94, mean 235-248 in the shots (fadeoff-1216 colour finding); the absolute limit (clip <= 0.75, mean <= 228) fails it whatever the reference.",
+  "panel": "the s6e3ha8 MTP read (C8) fails at every boot (error report 04840002, then stale words: 'no MTP (not read): brightness by the AOR alone'), so no gamma (CA) is ever sent; phone 1 stable T30, 17 Dec 05:59Z. Fixed by sk #767 + xnu #153 (train 31)."
  },
  "refs": "pictures under baseline/refs/<phone>/ on the Mac mini only (never in git: pictures of iOS screens). Their sha256 go in baseline/refs/README.md when they are taken.",
  "fps_doc": "fps_by_phone (17 Dec) is the stable image measured by the gate's own suite/fps.sh on each phone: p2 = run p2-AB-stable (3 rounds a leg, 02:04Z 17 Dec), p1 = run p1-S1-quick (1 round a leg, so spread 0: the margins are the thresholds' minimums). 'fps' (the old phone-2 numbers from gpufault-1215's own runs, another method: switcher 56.85 vs 55.36 by fps.sh on the same phone and image) is kept only as the fallback for a phone with no entry."
