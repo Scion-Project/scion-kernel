@@ -14,11 +14,13 @@ DARK='fade-off: display off \(28\) sent|SWEET FB: display off|lock blank: black'
 LIT='fade-off: display on \(29\) sent|SWEET FB: display on|lock blank: lit again'
 since() { tail -n +$1 $L | grep -a -E "$2"; }
 LV=$(python3 -c "import json;print(json.load(open('$GATE/thresholds.json'))['lockdrift']['level'])")
-# snap TAG: Home shot; lock, one wake press, lock-screen shot, Home; clock; the panel's registers read back at level LV
+# snap TAG: Home shot; lock, one wake press, lock-screen shot, Home; clock; the panel's registers read back at level LV.
+# The console interleaves other lines into the dev shell's (a cpufreq_gov line glued to "sh| Thu 14:03 PST" on 17 Dec):
+# take only the matching part.
 snap() { home; sleep 3; shot drift-home-$1 >/dev/null; Cs "button lock" 5; Cs "button lock" 3; shot drift-lock-$1 >/dev/null
- Cs "button home" 3; home; x "date '+%a %H:%M %Z'" | grep -v 'rc=' | head -1 > $RUN/results/clock-$1.txt
+ Cs "button home" 3; home; x "date '+%a %H:%M %Z'" | grep -a -oE '[A-Z][a-z]{2} [0-9]{1,2}:[0-9]{2} [A-Z]{2,5}' | tail -1 > $RUN/results/clock-$1.txt
  x "sysctl kern.hakios.brightness=$LV" >/dev/null; sleep 1
- x "sysctl -n kern.hakios.panel_state" | grep -a -v 'rc=' | head -1 > $RUN/results/panelstate-$1.txt
+ x "sysctl -n kern.hakios.panel_state" | grep -a -oE 'level -?[0-9]+ 0A .*(NOT-AS-SENT|AS-SENT)' | tail -1 > $RUN/results/panelstate-$1.txt
  mk "snap $1 panel $(cat $RUN/results/panelstate-$1.txt)"; }
 WS=(3 8 15 5 25 4 12 6 40 10); c0=$(( $(lnow)+1 )); bb0=$(bbpid); mk "START bbd $bb0"; snap c0
 panel=0; pixel=0
