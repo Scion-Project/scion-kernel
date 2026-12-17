@@ -768,9 +768,7 @@ def main():
                 " * four bytes, red's lowest): NULL on the bridge or with a library that has none. */\n"
                 "extern bool (*nmd_texture_swizzle)(NmbTexture *, uint64_t);\n")
         h.write("/* The app went to the background (1) or came back (0): not armed while there (UIKit's notifications on Darwin). */\n")
-        h.write("void nmd_app_state(int background);\n")
-        h.write("#ifdef __cplusplus\n}\n#endif\n")
-        h.write("#ifndef NMD_NO_MACROS\n")
+        h.write("void nmd_app_state(int background);\n#ifdef __cplusplus\n}\n#endif\n#ifndef NMD_NO_MACROS\n")
         for _, name, _ in protos:
             h.write(f"#define {name} (nmd.{name[4:]})\n")
         h.write("#endif\n#endif\n")
@@ -787,8 +785,7 @@ def main():
         c.write("struct nmd_table nmd = {\n")
         for _, name, _ in protos:
             c.write(f"   {name},\n")
-        c.write("};\n\n")
-        c.write("static const struct {\n   const char *name;\n   size_t offset;\n} nmd_names[] = {\n")
+        c.write("};\n\nstatic const struct {\n   const char *name;\n   size_t offset;\n} nmd_names[] = {\n")
         for _, name, _ in protos:
             c.write(f"   {{\"{name}\", offsetof(struct nmd_table, {name[4:]})}},\n")
         c.write("};\n")
