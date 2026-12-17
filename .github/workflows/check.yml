@@ -256,6 +256,8 @@ jobs:
         run: sh tools/sweetbl-policy-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
         run: sh tools/sweetsurf-format-test.sh
+      - name: The IOSurface stand-in stores a surface's attachments (hakios.sweetsurf_attach.h, selector 27) field by field as the mask and size say, so a straight-alpha surface reads straight; seven broken variants fail (sanitizers)
+        run: sh tools/sweetsurf-attach-test.sh
       - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
         run: sh tools/sweet-hfs-swap-test.sh
       - name: The Galaxy S9 secure-OS probe's DER reader (hakios.exynos_tee_der.h) keeps inside what the keymaster TA sends, mutated or cut short (sanitizers)
