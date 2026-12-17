@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""gate report.py RUNDIR [--quick]: one verdict for a gate run.
+
+Reads RUNDIR/results/*.json (written by the suites), gate/thresholds.json, gate/baseline/baseline.json and
+gate/allow/*; writes RUNDIR/report.json and RUNDIR/report.txt. Verdict PASS when no item FAILs; an item that
+fails and is listed in the baseline's known_fail stays KNOWN-FAIL (reported, does not fail the run); a
+known-fail item that passes is reported FIXED. A missing result is MISSING and fails the run (a suite that
+did not run proves nothing). Shots whose phone clock is near or between wallpaper phases are INCONCLUSIVE
+(py/phase.py): with no FAIL the verdict is INCONCLUSIVE, which neither passes nor promotes (re-shoot inside a phase
+window). Exit 0 on PASS, 1 otherwise.
+"""
+import glob, json, os, re, sys
+
+G = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load(p, default=None):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return default
+
+
+def regexes(path):
+    out = []
+    for l in open(path):
+        l = l.split('#', 1)[0].strip()
+        if l: out.append(re.compile(l))
+    return out
+
+
+def judge(run, quick=False, base=None, th=None):
+    th = th or load(os.path.join(G, 'thresholds.json'))
+    base = base or load(os.path.join(G, 'baseline', 'baseline.json'), {})
+    R = lambda n: load(os.path.join(run, 'results', n + '.json'))
+    items = []
+
+    def item(name, ok, detail, numbers=None):
+        items.append(dict(item=name, ok=None if ok is None else bool(ok), detail=detail, numbers=numbers or {}))
+
+    # boot
+    b = R('boot')
+    if b is None: item('boot', None, 'MISSING')
+    else: item('boot', b['ok'], 'backboardd proven %s, SpringBoard native %s, bridge %s, markers %s, not allowed %s' % (
+        b['backboardd_proven'], b['springboard_native'], b['bridge'], b['markers'], b['not_allowed']))
+    # lock cycles
+    lk = R('lock'); t = th['lock']; need = t['quick_cycles'] if quick else t['cycles']
+    if lk is None: item('lock', None, 'MISSING')
+    else:
+        n = len(lk); lost = sum(int(c.get('extra', 0)) > 0 for c in lk); nd = sum(c.get('dark') == '0' for c in lk)
+        slow = [c for c in lk if c.get('wake_s') not in (None, '', '-') and float(c['wake_s']) > t['wake_s_max']]
+        nowake = sum(c.get('wake_s') in (None, '', '-') for c in lk)
+        ok = n >= need and lost <= t['lost_wake_max'] and nd <= t['not_dark_max'] and not slow and not nowake
+        item('lock', ok, '%d/%d cycles; wake press lost %d; not dark at lock %d; wake > %ss %d; no display-on seen %d' % (
+            n, need, lost, nd, t['wake_s_max'], len(slow), nowake), dict(cycles=n, lost=lost, not_dark=nd, slow=len(slow)))
+    # fps
+    phone = (load(os.path.join(run, 'meta.json'), {}) or {}).get('phone')
+    fa = R('fps'); t = th['fps']; bf = base.get('fps_by_phone', {}).get(phone) or base.get('fps', {})
+    if fa is None: item('fps', None, 'MISSING')
+    else:
+        for g in ('flicks', 'settings', 'openclose', 'switcher'):
+            c = fa.get(g); r = bf.get(g)
+            if not c: item('fps.' + g, None, 'MISSING round'); continue
+            if not r: item('fps.' + g, True, '%.2f fps, >33.3 ms %.1f%% (no baseline)' % (c['fps'], c['gt33'])); continue
+            margin = max(t['fps_drop_min'], t['fps_drop_spread'] * r.get('spread', 0))
+            gm = max(t['gt33_rise'], t['fps_drop_spread'] * r.get('gt33_spread', 0))
+            ok = c['fps'] >= r['fps'] - margin and c['gt33'] <= r['gt33'] + gm
+            item('fps.' + g, ok, '%.2f fps vs %.2f (-%.2f allowed); >33.3 ms %.1f%% vs %.1f%% (+%.1f allowed)' % (
+                c['fps'], r['fps'], margin, c['gt33'], r['gt33'], gm), dict(fps=c['fps'], gt33=c['gt33'], base_fps=r['fps'], base_gt33=r['gt33']))
+    # stress (and the whole run window for kills / loops)
+    exits = regexes(os.path.join(G, 'allow', 'exits.allow'))
+    for name, key in (('faultleg', 'faultleg'), ('stress', 'stress'), ('idle', 'idle')):
+        w = R(key); t = th[key]
+        if w is None: item(name, None, 'MISSING'); continue
+        c = w['counts']; bad = []
+        for k, v in t.items():
+            if k.endswith('_max'):
+                f = k[:-4]
+                val = len(w.get(f, {})) if f == 'crash_loops' else c.get(f, 0)
+                if f == 'extra_press': val = w.get('extra', 0)
+                if val > v: bad.append('%s %d > %d' % (f, val, v))
+        kills = {p: n for p, n in w.get('kills', {}).items() if n > 1 and not any(x.fullmatch(p) for x in exits)}
+        crashx = {p: n for p, n in w.get('crash_exits', {}).items() if not any(x.fullmatch(p) for x in exits)}
+        if kills: bad.append('killed: %s' % kills)
+        if crashx: bad.append('crash exits: %s' % crashx)
+        dur = w.get('seconds', 0); need = t['quick_seconds'] if quick else t['seconds']
+        if dur < need * 0.95: bad.append('ran %d s < %d s' % (dur, need))
+        item(name, not bad, '; '.join(bad) or 'ran %d s: %s' % (dur, ', '.join('%s %d' % kv for kv in sorted(c.items())) or 'no events'),
+             dict(c, seconds=dur))
+    # heat
+    h = R('heat'); t = th['heat']
+    if h is None: item('heat', None, 'MISSING')
+    else: item('heat', not h.get('hot_stop') and (h.get('max') or 0) <= t['max_c'], 'max big %.1f C (limit %.1f), hot stop %s' % (
+        h.get('max') or 0, t['max_c'], h.get('hot_stop', False)), dict(max=h.get('max')))
+    # crash signatures
+    cs = R('crash')
+    if cs is None: item('crash', None, 'MISSING')
+    else:
+        known = regexes(os.path.join(G, 'allow', 'crash-known.txt')) + [re.compile(re.escape(s)) for s in base.get('crash_sigs', [])]
+        new = [s for s in cs if not any(k.fullmatch(s) for k in known)]
+        item('crash', len(new) <= th['crash']['new_signatures_max'], 'new signatures: %s' % (new or 'none'), dict(new=len(new), all=len(cs)))
+    # shots
+    sh = R('shots')
+    for s in ('home', 'lock', 'settings'):
+        r = (sh or {}).get(s)
+        pi = (sh or {}).get('_phase') or {}
+        if r is None and pi.get('inconclusive'):
+            item('shot.' + s, None, pi['inconclusive'], dict(inconclusive=True)); continue
+        if r is None: item('shot.' + s, None, 'MISSING' + ((': ' + pi['missing_reason']) if pi.get('missing_reason') else '')); continue
+        ph = (' [%s refs]' % r['phase']) if r.get('phase') else ''
+        item('shot.' + s, r['ok'], ('ssim %.3f%s; ' % (r['ssim'], ph)) + ('; '.join(r['fails']) or 'within thresholds'), dict(phase=r.get('phase', 'day')))
+    # panel gamma really sent (MTP read at boot, CA/B1 read back at 3 levels)
+    pn = R('panel')
+    if pn is None: item('panel', None, 'MISSING')
+    else: item('panel', pn['ok'], pn['detail'])
+    # lock-transition tear
+    tr = R('tear')
+    if tr is None: item('tear', None, 'MISSING')
+    else: item('tear', tr['ok'], tr['detail'])
+
+    kf = set(base.get('known_fail', []))
+    fail = inc = False
+    for it in items:
+        if it['ok'] is None and it['numbers'].get('inconclusive'): it['status'] = 'INCONCLUSIVE'; inc = True
+        elif it['ok'] is None: it['status'] = 'MISSING'; fail = True
+        elif it['ok'] and it['item'] in kf and it['numbers'].get('phase', 'day') != 'day':
+            # a known fail judged against another phase's refs (taken on the stable image, fail and all) proves nothing
+            it['status'] = 'KNOWN-FAIL'; it['detail'] += ' (%s refs carry the known fail: not judged)' % it['numbers']['phase']
+        elif it['ok']: it['status'] = 'FIXED' if it['item'] in kf else 'PASS'
+        elif it['item'] in kf: it['status'] = 'KNOWN-FAIL'
+        else: it['status'] = 'FAIL'; fail = True
+    return dict(verdict='FAIL' if fail else 'INCONCLUSIVE' if inc else 'PASS', quick=quick, items=items, baseline=base.get('image', {}))
+
+
+if __name__ == '__main__':
+    run = sys.argv[1]; quick = '--quick' in sys.argv
+    r = judge(run, quick)
+    meta = load(os.path.join(run, 'meta.json'), {})
+    r['meta'] = meta
+    if quick and r['verdict'] == 'PASS': r['verdict'] = 'PASS-QUICK'   # a quick run never promotes
+    json.dump(r, open(os.path.join(run, 'report.json'), 'w'), indent=1)
+    with open(os.path.join(run, 'report.txt'), 'w') as f:
+        f.write('SCION GATE %s  %s\n' % (r['verdict'], ' '.join('%s=%s' % kv for kv in sorted(meta.items()))))
+        f.write('baseline: %s\n' % json.dumps(r['baseline']))
+        for it in r['items']:
+            f.write('%-10s %-16s %s\n' % (it['status'], it['item'], it['detail']))
+    print(open(os.path.join(run, 'report.txt')).read(), end='')
+    sys.exit(0 if r['verdict'].startswith('PASS') else 1)

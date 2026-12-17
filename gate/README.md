@@ -1,0 +1,73 @@
+# gate/: the Scion regression gate and the stable channel
+
+Each regression of 13–16 Dec (the cameracaptured bridge crash loop, the lock/unlock hang, the AFBC GPU fault freeze,
+the lock fade tearing, the blown-out colours) was tested only against its own bug, then merged ON with everything
+else, and nothing checked the whole phone. The gate checks the whole phone, on one image, against the last stable one.
+
+**Rule (COMMON.md, QUEUE.md):** no merge to `main` without a full gate PASS on a phone for the merged state (the
+merge train's tree). `gate/merge-ok.sh PR` says MERGE-OK or MERGE-REFUSED. Phones go back to `~/s9/channels/stable`
+with `gate/channel/revert.sh p1|p2`.
+
+## Run (Mac mini, mesh device `node-377fff7725a6133e662440ba23399db7`)
+
+```
+# 1. stage the candidate (the merged state: BOOT built from the train's tree + its root/bundle)
+gate/channel/mkroot.sh BASE-root.img /tmp/new-root.img BUNDLE_DIR [VARLOCAL_DIR]     # if the root changes
+gate/channel/stage.sh NAME boot.img root.img|none SK_COMMIT XNU_COMMIT "note"       # -> ~/s9/channels/candidate
+# 2. take the phone's lock (top line "HELD by scion-gate/<agent> ...": ~/s9/phone2.lock = phone 1, ~/s9/phone-b.lock = phone 2)
+# 3. run (background it: launchd one-shot job, never KeepAlive)
+gate/gate.sh --phone p1 --channel ~/s9/channels/candidate            # full, ~3.5 h
+gate/gate.sh --phone p1 --channel ~/s9/channels/candidate --quick    # ~20-25 min, in-progress checks; never promotes
+# 4. on a full PASS
+gate/channel/promote.sh ~/s9/channels/runs/<TAG>                      # candidate -> stable (refuses anything else)
+```
+
+Output: `~/s9/channels/runs/<TAG>/report.txt` (+ `report.json`, `results/*.json`, `shots/`, marks files).
+
+## What it checks
+
+| item | how | fails when |
+|---|---|---|
+| install | lib/install.sh: one TWRP visit; USERDATA chunks that differ + read-back + whole compare; BOOT via ~/s9/flash.sh (FLASH-VERIFIED); protected partitions + VENDOR hashed before/after | anything not verified, any protected partition changed (PARAM: bootloader-written, reported only) |
+| boot | suite/boot.sh: backboardd "this launch is proven", SpringBoard on mali-metal, every Metal client's device line, `/var/local/mtl2-native-refused` | a process on the bridge or marked that is not in allow/native-markers.allow (MapKit.SnapshotService, cameracaptured) |
+| lock | suite/lock.sh: 50 cycles (dark 3–40 s), kernel lines for dark/lit (fade-off DCS 28/29, or SWEET FB display off/on) | any wake press lost (extra press), not dark at lock, wake → display on > 1 s |
+| tear | the same cycles: did each lock turn the panel off (DCS 28) before the black frame? | any lock blanked by the CPU pixel fade (the bands) |
+| fps | suite/fps.sh = fa.sh's 4 rounds × 3 (flicks, Settings scroll, open/close, switcher), FBT ring, py/fa.py | pooled fps below baseline by > max(1.0, 2×run spread), or > 33.3 ms share up by > max(1.5, 2×spread) points |
+| faultleg | suite/faultleg.sh, 20 min (quick 10): Today view and back, page 2 and back every ~10 s — the workload that gave thousands of AFBC fault lines an hour before sk #756 (gpufault-1215 flickS.sh) | any as_fault, failed chain or command buffer, marker, crash loop |
+| stress | suite/stress.sh, 2 h: Home ↔ Today view ↔ page 2 flicks, Settings open/close, switcher, Settings → Wallpaper carousel | any as_fault, failed GPU chain, failed command buffer, process marked; a crash loop (≥3 crash exits); a process outside allow/exits.allow killed ≥ 2 times; cut short |
+| idle | suite/idle.sh, 30 min locked and dark, one wake press | a sensor power-up (FIRST FRAME), a cameracaptured exit, a sleep attempt, ReportMemoryException, an extra press |
+| heat | suite/heat.sh, whole run | ≥ 80 °C for 20 s or ≥ 86 °C once (everything stops), or a peak > 78 °C |
+| crash | py/analyze.py crashsigs over the whole boot: name + signal + pc − slide | a signature not in the baseline nor allow/crash-known.txt |
+| panel | suite/panel.sh: the s6e3ha8 boot lines; `kern.hakios.panel_readback` at 255, 128 and 20 (volatile DSI writes; brightness put back) | the MTP read (C8) failed or is absent ('no MTP'), brightness not by gamma and AOR, no gamma row sent, or a level's CA/B1 read back differs from what was sent. Gamma changes the panel, not the framebuffer, so shots cannot see it |
+| shots | suite/shots.sh: Home page 1, the lock screen (clock, before a swipe), Settings top; py/img.py vs baseline/refs/PHONE/ | per region (status/top/mid/low/dock): colour mean, saturation, clip (≥250) and black share vs ref; SSIM; absolute: lock top clip ≤ 0.75 and mean ≤ 228 (blown out), Home mid/low black ≤ 0.15 (black widgets) |
+
+Thresholds: `thresholds.json`. Allow-lists: `allow/`. Baseline numbers and known-fail items: `baseline/baseline.json`
+(the image that produced them is named there). Reference pictures: `baseline/refs/<phone>/` on the Mac mini only:
+pictures of iOS screens never go into git (provenance rule); their sha256 are listed in `baseline/refs/README.md`.
+
+A known-fail item (listed in the baseline) is reported KNOWN-FAIL and does not fail a candidate; a candidate that
+passes it shows FIXED, and the baseline is updated when that candidate is promoted.
+
+## Phone rules the gate keeps
+
+Quiet: no sound, vibration or LED; never Camera; never the torch. Only BOOT and USERDATA written; VENDOR read
+(hashed) only; never EFS/RADIO/RPMB/PARAM. Heat stop 80 °C × 20 s / 86 °C once. One usb shot per 30 s per phone
+(a stamp file in the phone's directory). Launchd: one-shot jobs only.
+
+## What it cannot check yet
+- Shots near a wallpaper phase change: the stock poster follows the phone's clock and the dusk/dawn change times are
+  unmeasured, so shots within 45 min of a phase window's edge, or between windows, are INCONCLUSIVE (the run cannot
+  PASS; re-shoot inside a window). Pinning a static poster is the open fix (baseline/refs/README.md).
+- The panel's own colour mode / gamma (mDNIe, never programmed): usb shots read the framebuffer, not the panel.
+- The look of the off ramp itself: a usb shot takes seconds and cannot sample a 0.5 s fade; the tear item is the
+  kernel's own account (panel off before any black pixel), not a camera.
+- Wake to first *frame* below log-second resolution on images without sweetfb_fadeoff's ms line.
+- Sound, haptics, camera, torch, calls/SMS: owner-present only.
+- Settings → Wallpaper coordinates (phones/*.conf WP_STEPS/WP_BACK) need one calibration run per phone.
+
+## Host test
+
+`python3 gate/tests/gate_test.py` (check.yml step): the analysers on made-up logs, the picture checks on made-up
+pictures, and the verdict on made-up runs; each broken variant (AFBC GPU faults, cameracaptured crash loop, lost wake
+press, not dark, fps drop, long frames, new crash, blown-out lock, black widgets, idle sensor power-ups/sleeps, heat
+stop, short stress, pixel-fade tear, missing suite, an unlisted process killed) must FAIL.
