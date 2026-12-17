@@ -60,6 +60,13 @@ r = img.compare(T + '/black.ppm', T + '/ref.ppm', th['home'])
 check('broken picture: black widgets fail', not r['ok'] and any('black' in f for f in r['fails']))
 r = img.compare(T + '/blown.ppm', T + '/blown.ppm', th['lock'])
 check('blown-out lock fails the absolute limit even against itself (a bad reference cannot hide it)', not r['ok'])
+# train 31 (#772/#154 fixed the blowout): the top band's absolute clip limit is 0.02. A mild blowout (5 % of the top
+# band at 252, which the old 0.75 passed) fails even against itself; a white clock on ~1 % of it passes.
+ppm(T + '/mild.ppm', lambda x, y: (252, 252, 252) if 15 <= y < 135 and x < 7 else poster(x, y))
+ppm(T + '/clock.ppm', lambda x, y: (252, 252, 252) if 15 <= y < 135 and x < 1 else poster(x, y))
+r = img.compare(T + '/mild.ppm', T + '/mild.ppm', th['lock'])
+check('broken: a mild blowout (top clip 0.05) fails the absolute limit 0.02 even against itself', not r['ok'] and any('clip' in f for f in r['fails']))
+check('a lock screen with a small white clock (top clip < 0.01) passes', img.compare(T + '/clock.ppm', T + '/clock.ppm', th['lock'])['ok'])
 
 # "is this Home" (fps.sh): the same icons on a darker wallpaper are Home; a different screen is not
 icons = lambda bg: (lambda x, y: (235, 235, 235) if (x % 34) in range(6, 26) and (y % 40) in range(8, 30) and 40 < y < 260 else bg(x, y))
