@@ -60,6 +60,7 @@ void mm_test_lazy(void);
 void mm_test_depth(void); /* MM_DEPTH: depth and stencil attachments */
 void mm_test_msaa(void); /* MM_MSAA: 4 samples a pixel, resolved at the store */
 void mm_test_msaa_abi(void); /* the same through the mmd_ ABI (called by mm_test_msaa, the switch on) */
+void mm_test_swizzle(void); /* Metal's texture swizzle on a texture's descriptor (the lock poster's alpha One) */
 void mm_test_cube(void); /* MTLTextureTypeCube: six faces as array layers, sampled as a cube */
 void mm_test_loop_blocks(void); /* the Bifrost compiler's loop-block search (mesa26-bifrost-loop-blocks) */
 void mm_test_array(void); /* MTLTextureType2DArray: layers of Mesa's image, a slice a pass target */

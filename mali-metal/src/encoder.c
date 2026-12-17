@@ -1830,6 +1830,40 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
 /* A view of levels first..last of an image (newTextureViewWithPixelFormat:textureType:levels:slices:, and the one level
  * a render pass attachment names) as a format of the same size: the same memory and layout, its own descriptor. Its
  * level 0 is the image's level first: what it samples with no mip filter, what a pass renders into. */
+
+unsigned mm_swizzle_mutation;
+
+/* Metal's swizzle (mali_metal.h): Panfrost's sampled texture descriptor reads the view's channels so, composed with the
+ * format's own (GENX(pan_sampled_texture_emit)). The descriptor is packed again into a new payload; the old one stays in
+ * the pool, as a pass may still read it, so only a change costs one (a texture's swizzle is set once, when it is made). */
+bool
+mm_image_swizzle(struct mm_image *img, uint32_t metal)
+{
+   static const unsigned char pipe[6] = {PIPE_SWIZZLE_0, PIPE_SWIZZLE_1, PIPE_SWIZZLE_X,
+                                         PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W};
+   unsigned char sw[4] = {PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W};
+   for (unsigned i = 0; metal && i < 4; i++) {
+      const unsigned c = (metal >> (8 * i)) & 0xff;
+      if (c > 5) {
+         mm_set_error("mali-metal: not supported: swizzle %08x (channel %u is %u; MTLTextureSwizzle is 0-5)", metal, i,
+                      c);
+         return false;
+      }
+      sw[i] = pipe[c];
+   }
+   if (mm_swizzle_mutation == 1)
+      memcpy(sw, (unsigned char[4]){PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W}, sizeof(sw));
+   if (!memcmp(img->view.swizzle, sw, sizeof(sw)))
+      return true;
+   const struct mm_image keep = *img;
+   memcpy(img->view.swizzle, sw, sizeof(sw));
+   if (!mm_image_emit(img)) {
+      *img = keep;
+      return false;
+   }
+   return true;
+}
+
 struct mm_image *
 mm_image_new_view(const struct mm_image *of, uint64_t mtl_format, unsigned first_level, unsigned last_level)
 {

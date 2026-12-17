@@ -319,6 +319,7 @@ bool mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *
 struct nir_shader;
 bool mm_lower_srgb_images(struct nir_shader *nir, int table);
 extern unsigned mm_srgb_mutation;
+extern unsigned mm_swizzle_mutation; /* tests: 1 drops a texture's swizzle (the frontend before it had one) */
 
 /* src/frame.c: the pre-frame DRAW for the pass's colour loads (none: dcd_pointer 0) */
 bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);

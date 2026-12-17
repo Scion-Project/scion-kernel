@@ -242,6 +242,7 @@ struct NmbTexture {
    struct mm_image *afbc_old;
    unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
    NmbTexture *stencil; /* Depth32Float_Stencil8 (MM_DEPTH): its Stencil8 half; the texture itself is the Depth32Float one */
+   uint32_t swizzle;    /* Metal's swizzle (mm_texture_swizzle), 0 for none: given again to an image that replaces its own */
 };
 
 struct NmbFence {
@@ -2355,6 +2356,12 @@ mm_objects_texture_is_afbc(const struct NmbTexture *t)
    return t && mm_image_is_afbc(t->image);
 }
 
+const struct mm_image *
+mm_objects_texture_image(const struct NmbTexture *t)
+{
+   return t ? t->image : NULL;
+}
+
 static bool
 mo_texture_use_afbc(const struct NmbTextureDescriptor *desc)
 {
@@ -3693,6 +3700,39 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
    v->desc.height = h;
    v->row_pitch = pitch;
    return v;
+}
+
+/* Metal's swizzle of a texture the frontend has just made or taken from its pool: a descriptor's (newTextureWithDescriptor:
+ * and its variants, d.swizzle) or a view's (newTextureViewWithPixelFormat:textureType:levels:slices:swizzle:, a view
+ * descriptor's). `swizzle` is MTLTextureSwizzleChannels as four bytes, red's lowest; 0x05040302 (or 0) is the identity.
+ * Sampling reads through it (mm_image_swizzle); attachments and kernels' writes are unchanged, as in Metal. A texture
+ * another object holds (a view of it, or a view that is the texture itself) and a Depth32Float_Stencil8 are refused,
+ * since the swizzle would reach them too. Exported beside the ABI: the frontend's dispatch looks it up, and without it
+ * (the bridge, an older library) textures read unswizzled as before. */
+bool
+mm_texture_swizzle(NmbTexture *t, uint64_t swizzle)
+{
+   if (!t || !t->image) {
+      mm_set_call("texture_swizzle");
+      mm_set_error("mali-metal: not supported: a swizzle of no texture");
+      return false;
+   }
+   const uint32_t word = swizzle == 0x05040302u ? 0 : (uint32_t)swizzle;
+   if (word == t->swizzle)
+      return true;
+   if ((swizzle >> 32) || t->stencil || t->refs > 1) {
+      mm_set_call("texture_swizzle");
+      mm_set_error("mali-metal: not supported: swizzle %016llx of a texture %s", (unsigned long long)swizzle,
+                   (swizzle >> 32) ? "(not four bytes)" : t->stencil ? "of format Depth32Float_Stencil8" :
+                                                                       "another object holds (a view of it)");
+      return false;
+   }
+   if (!mm_image_swizzle(t->image, word)) {
+      mm_set_call("texture_swizzle");
+      return false;
+   }
+   t->swizzle = word;
+   return true;
 }
 
 /* The one level of a render pass attachment: the texture's own image for its level 0, a view made once for another. */
@@ -7155,6 +7195,11 @@ mo_afbc_settle(const char *call, NmbTexture *t)
                                            t->base, (uint32_t)pitch);
    if (!lin) {
       mm_set_call(call);
+      return false;
+   }
+   if (t->swizzle && !mm_image_swizzle(lin, t->swizzle)) {
+      mm_set_call(call);
+      mm_image_destroy(lin);
       return false;
    }
    t->afbc_old = t->image;
