@@ -184,5 +184,158 @@
   "shot.lock_fixed": "no longer a known fail from train 31 (sk #772 + xnu #154: SweetSurface stores a surface's attachments, so the depth-effect poster's straight-alpha tag reads 1 and backboardd's clone stops adding the colour twice; phone 2: top clip 0.69 -> 0.002 at 486x1000). shot.lock is judged like any shot, and the top band's absolute limit is now clip <= 0.02 (thresholds.json)."
  },
  "refs": "pictures under baseline/refs/<phone>/ on the Mac mini only (never in git: pictures of iOS screens). Their sha256 go in baseline/refs/README.md when they are taken.",
- "fps_doc": "fps_by_phone (17 Dec) is the stable image measured by the gate's own suite/fps.sh on each phone: p2 = run p2-AB-stable (3 rounds a leg, 02:04Z 17 Dec), p1 = run p1-S1-quick (1 round a leg, so spread 0: the margins are the thresholds' minimums). 'fps' (the old phone-2 numbers from gpufault-1215's own runs, another method: switcher 56.85 vs 55.36 by fps.sh on the same phone and image) is kept only as the fallback for a phone with no entry."
+ "fps_doc": "fps_by_phone (17 Dec) is the stable image measured by the gate's own suite/fps.sh on each phone: p2 = run p2-AB-stable (3 rounds a leg, 02:04Z 17 Dec), p1 = run p1-S1-quick (1 round a leg, so spread 0: the margins are the thresholds' minimums). 'fps' (the old phone-2 numbers from gpufault-1215's own runs, another method: switcher 56.85 vs 55.36 by fps.sh on the same phone and image) is kept only as the fallback for a phone with no entry.",
+ "cc_steps": {
+  "_doc": "suite/cc.sh's walk, step by step, on stable: backboardd's worst frame (new to commit) and render-thread compile (ms) over the reports that overlap each step (py/ccsteps.py base RUN). Outside Control Centre the cc leg is held to these (report.py, thresholds.json cc regress_pct/regress_ms); Control Centre's own steps are strict whatever stable did. Measured with a cold stable cache (stable installed fresh, as the gate's cc leg runs), so most steps carry stable's cold compiles: this catches regressions, not slowness stable already has. Known pre-existing: Safari's first-launch 62-pass encode, 528/498 ms on stable (scion-kernel#776).",
+  "source": "phone 23edfb2021027ece (p2), stable T31b-8973c68-xbe0f333 installed fresh (install.sh), suite/cc.sh 20 10, 17 Dec 2026 21:55-22:09Z; console log con-gate-cc-stable-fresh-1217-2153.log",
+  "known": {
+   "safari first launch": "62-pass command buffer 527.6 ms (stable fresh), 497.8 ms (stable root + RA patch): scion-kernel#776"
+  },
+  "steps": {
+   "appearance toggle (first pass done)": {
+    "n2c_ms": 21103.1,
+    "compile_ms": 19996.3
+   },
+   "appearance toggle (second pass done)": {
+    "n2c_ms": 2743.0,
+    "compile_ms": 2580.9
+   },
+   "cc brightness": {
+    "n2c_ms": 5248.1,
+    "compile_ms": 4850.5
+   },
+   "cc connectivity": {
+    "n2c_ms": 21103.1,
+    "compile_ms": 19996.3
+   },
+   "cc edit": {
+    "n2c_ms": 2524.0,
+    "compile_ms": 2378.7
+   },
+   "cc focus": {
+    "n2c_ms": 4108.5,
+    "compile_ms": 3855.5
+   },
+   "cc media": {
+    "n2c_ms": 15675.6,
+    "compile_ms": 13628.8
+   },
+   "cc mirroring": {
+    "n2c_ms": 6208.7,
+    "compile_ms": 5777.5
+   },
+   "cc open": {
+    "n2c_ms": 21103.1,
+    "compile_ms": 19996.3
+   },
+   "cc pages": {
+    "n2c_ms": 1193.9,
+    "compile_ms": 1112.3
+   },
+   "cc slider": {
+    "n2c_ms": 6208.7,
+    "compile_ms": 5777.5
+   },
+   "cc timer": {
+    "n2c_ms": 4108.5,
+    "compile_ms": 3855.5
+   },
+   "cc volume": {
+    "n2c_ms": 3828.5,
+    "compile_ms": 2493.0
+   },
+   "context menu": {
+    "n2c_ms": 2685.9,
+    "compile_ms": 2452.2
+   },
+   "cycles": {
+    "n2c_ms": 1341.8,
+    "compile_ms": 1237.4
+   },
+   "jiggle": {
+    "n2c_ms": 2685.9,
+    "compile_ms": 2452.2
+   },
+   "lock cc": {
+    "n2c_ms": 1824.4,
+    "compile_ms": 1736.5
+   },
+   "lock customise": {
+    "n2c_ms": 2743.0,
+    "compile_ms": 2580.9
+   },
+   "lock nc": {
+    "n2c_ms": 1444.5,
+    "compile_ms": 1359.0
+   },
+   "nc": {
+    "n2c_ms": 2524.0,
+    "compile_ms": 2378.7
+   },
+   "notes": {
+    "n2c_ms": 3314.4,
+    "compile_ms": 3136.2
+   },
+   "safari": {
+    "n2c_ms": 3314.4,
+    "compile_ms": 3136.2
+   },
+   "settings": {
+    "n2c_ms": 2685.9,
+    "compile_ms": 2452.2
+   },
+   "settings accessibility": {
+    "n2c_ms": 104.4,
+    "compile_ms": 94.7
+   },
+   "settings appearance": {
+    "n2c_ms": 104.4,
+    "compile_ms": 94.7
+   },
+   "settings battery": {
+    "n2c_ms": 2868.0,
+    "compile_ms": 2491.8
+   },
+   "settings bluetooth": {
+    "n2c_ms": 2868.0,
+    "compile_ms": 2491.8
+   },
+   "settings general": {
+    "n2c_ms": 104.4,
+    "compile_ms": 94.7
+   },
+   "settings search": {
+    "n2c_ms": 527.6,
+    "compile_ms": 15.6
+   },
+   "settings wifi": {
+    "n2c_ms": 2868.0,
+    "compile_ms": 2491.8
+   },
+   "shots": {
+    "n2c_ms": 20.3,
+    "compile_ms": 0.0
+   },
+   "spotlight pill": {
+    "n2c_ms": 2802.4,
+    "compile_ms": 2595.8
+   },
+   "spotlight pull": {
+    "n2c_ms": 2802.4,
+    "compile_ms": 2595.8
+   },
+   "switcher": {
+    "n2c_ms": 2490.5,
+    "compile_ms": 2261.8
+   },
+   "today": {
+    "n2c_ms": 2802.4,
+    "compile_ms": 2595.8
+   },
+   "volume hud": {
+    "n2c_ms": 1824.4,
+    "compile_ms": 1736.5
+   }
+  }
+ }
 }

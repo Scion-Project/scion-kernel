@@ -109,7 +109,8 @@ def stalls(ls, stall_ms=250.0, compile_ms=30.0):
     frame (new to commit: the time the frame took to encode on its thread), the longest time one command buffer's
     thread spent making pipelines (a shader compile on the render thread: a cache miss), and every slowest-gap entry
     whose pipeline making took compile_ms or more ("compiles N in MS"). A stall is a frame over stall_ms or a
-    compile over compile_ms; also the reporter's silence: the longest time between two of a process's reports."""
+    compile over compile_ms; also the reporter's silence: the longest time between two of a process's reports; and
+    the series of every report (time, frame, compile)."""
     out = {}
     def tsec(t): h, m, s = map(int, t.split(':')); return h * 3600 + m * 60 + s
     for l in ls:
@@ -117,7 +118,7 @@ def stalls(ls, stall_ms=250.0, compile_ms=30.0):
         if m:
             t, pid, name, n, n2c, comp = m.group(1), m.group(2), m.group(3), int(m.group(4)), float(m.group(5)), float(m.group(6))
             p = out.setdefault(name, dict(reports=0, frames=0, n2c_max=0.0, compile_max=0.0, stalls=[], compiles=[],
-                                         last=None, silence_max_s=0, pids=[]))
+                                         last=None, silence_max_s=0, pids=[], series=[]))
             if pid not in p['pids']: p['pids'].append(pid)
             p['reports'] += 1; p['frames'] += n
             if p['last'] is not None:
@@ -126,6 +127,7 @@ def stalls(ls, stall_ms=250.0, compile_ms=30.0):
             p['last'] = tsec(t)
             p['n2c_max'] = max(p['n2c_max'], n2c); p['compile_max'] = max(p['compile_max'], comp)
             if n2c > stall_ms or comp >= compile_ms: p['stalls'].append(dict(t=t, n2c_ms=n2c, compile_ms=comp))
+            p.setdefault('series', []).append((t, n2c, comp))   # every report: the cc leg puts each down to the walk's steps (ccsteps.py)
             continue
         if 'mali-metal: slowest gaps' in l:
             m0 = re.match(r'^(\d\d:\d\d:\d\d) MTL2\[\d+ ([^\]]+)\]', l)

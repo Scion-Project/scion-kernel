@@ -113,17 +113,20 @@ def judge(run, quick=False, base=None, th=None):
     pn = R('panel')
     if pn is None: item('panel', None, 'MISSING')
     else: item('panel', pn['ok'], pn['detail'])
-    # Control Centre and the walk: no render-server stall, no shader compile on its render thread, no hang (ccfreeze-1217)
+    # Control Centre and the walk (ccfreeze-1217; the rule since train 32 in py/ccsteps.py): Control Centre's own steps
+    # strictly (no frame over stall_ms, no render-thread compile of compile_ms or more); the rest of the walk against
+    # stable's worst for the same steps (baseline.json "cc_steps"); no hang. Absolute numbers are reported either way.
     cc = R('cc'); t = th.get('cc', {})
     if cc is None: item('cc', None, 'MISSING')
     else:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ccsteps
         bb = cc.get('backboardd') or {}; sh = cc.get('shots') or {}
         n2c, comp = bb.get('n2c_max', 0.0), bb.get('compile_max', 0.0)
         fails = []
         if cc.get('hang'): fails.append('HANG: %s' % cc['hang'])
         if not bb.get('reports'): fails.append('no backboardd frame reports')
-        if n2c > t.get('stall_ms', 250.0): fails.append('backboardd frame %.0f ms > %.0f' % (n2c, t.get('stall_ms', 250.0)))
-        if comp >= t.get('compile_ms', 30.0): fails.append('shader compile on the render thread %.0f ms >= %.0f' % (comp, t.get('compile_ms', 30.0)))
+        sf, notes = ccsteps.judge(cc, run, (base.get('cc_steps') or {}).get('steps') or {}, t)
+        fails += sf
         if cc.get('walk_steps', 0) < t.get('walk_steps_min', 60): fails.append('walk %d steps < %d' % (cc.get('walk_steps', 0), t.get('walk_steps_min', 60)))
         if not quick and (cc.get('home_cycles', 0) < t.get('home_cycles', 20) or cc.get('lock_cycles', 0) < t.get('lock_cycles', 10)):
             fails.append('cycles %s+%s too few' % (cc.get('home_cycles'), cc.get('lock_cycles')))
@@ -133,9 +136,11 @@ def judge(run, quick=False, base=None, th=None):
             if sh['closed_vs_home_layout'] < t.get('closed_layout_min', 0.6): fails.append('Home not back after Control Centre (layout %.2f)' % sh['closed_vs_home_layout'])
             if sh['open_black'] > t.get('open_black_max', 0.6) or sh['open_clip'] > t.get('open_clip_max', 0.3): fails.append('Control Centre shot black %.2f clip %.2f' % (sh['open_black'], sh['open_clip']))
         st = bb.get('stalls') or []
-        item('cc', not fails, '; '.join(fails) or 'walk %d steps, %d+%d Control Centre cycles: backboardd frame max %.0f ms, render-thread compile max %.0f ms; shots ok' % (
-            cc.get('walk_steps', 0), cc.get('home_cycles', 0), cc.get('lock_cycles', 0), n2c, comp),
-            dict(n2c_max=n2c, compile_max=comp, stalls=len(st), first_stalls=st[:5]))
+        absolute = 'backboardd frame max %.0f ms, render-thread compile max %.0f ms, %d reports over %.0f/%.0f' % (
+            n2c, comp, len(st), t.get('stall_ms', 250.0), t.get('compile_ms', 30.0))
+        item('cc', not fails, ('; '.join(fails) + '; ' + absolute) if fails else 'walk %d steps, %d+%d Control Centre cycles: %s; Control Centre clean; held to stable elsewhere%s; shots ok' % (
+            cc.get('walk_steps', 0), cc.get('home_cycles', 0), cc.get('lock_cycles', 0), absolute, (' (' + '; '.join(notes) + ')') if notes else ''),
+            dict(n2c_max=n2c, compile_max=comp, stalls=len(st), first_stalls=st[:5], within_stable=notes))
     # console: silent > 60 s = re-enumerate the phone's port; back = a console stall (host-side bug, reported), still silent = hang
     cw = R('console')
     if cw is None: item('console', None, 'MISSING')
