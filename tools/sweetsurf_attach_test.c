@@ -31,12 +31,12 @@ request(uint8_t in[SSA_IN_BYTES], const uint8_t *att, uint64_t size, uint64_t ma
 {
 	memset(in, 0, SSA_IN_BYTES);
 	memcpy(in, att, SSA_BYTES);
-	put64(in + 0x70, size);
-	put64(in + 0x78, mask);
-	in[0x80] = (uint8_t)id;
-	in[0x81] = (uint8_t)(id >> 8);
-	in[0x82] = (uint8_t)(id >> 16);
-	in[0x83] = (uint8_t)(id >> 24);
+	put64(in + 0x88, size);
+	put64(in + 0x90, mask);
+	in[0x98] = (uint8_t)id;
+	in[0x99] = (uint8_t)(id >> 8);
+	in[0x9a] = (uint8_t)(id >> 16);
+	in[0x9b] = (uint8_t)(id >> 24);
 }
 
 /* the page bytes a single field covers */
@@ -57,13 +57,18 @@ main(void)
 	CHECK(!ssa_enabled(1, 0), "sweetsurfattach=0: the old behaviour");
 	CHECK(ssa_enabled(1, 1) && ssa_enabled(1, 7), "any other value stores");
 
-	/* the field table: inside the room, in order, not overlapping, and the alpha tag where the readers look */
+	/* the field table: inside the room, not overlapping, and the alpha tag where the readers look */
 	for (uint32_t i = 0; i < SSA_FIELDS; i++) {
 		CHECK(ssa_fields[i].size > 0 && ssa_fields[i].offset + ssa_fields[i].size <= SSA_BYTES, "field %u in the room", i);
-		if (i > 0) {
-			CHECK(ssa_fields[i].offset >= ssa_fields[i - 1].offset + ssa_fields[i - 1].size, "field %u after %u", i, i - 1);
+		for (uint32_t j = 0; j < i; j++) {
+			CHECK(ssa_fields[i].offset >= ssa_fields[j].offset + ssa_fields[j].size ||
+			    ssa_fields[j].offset >= ssa_fields[i].offset + ssa_fields[i].size, "fields %u and %u apart", i, j);
 		}
 	}
+	CHECK(SSA_STATE_OFFSET == 0x34 && SSA_BYTES == 0x84 && SSA_IN_BYTES == 0xa0 && SSA_IN_SIZE == 0x88 &&
+	    SSA_IN_MASK == 0x90 && SSA_IN_ID == 0x98, "iOS 27's layout");
+	CHECK(ssa_fields[17].offset == 0x65 && ssa_fields[19].offset == 0x74 && ssa_fields[19].size == 0xc &&
+	    ssa_fields[21].offset == 0x82 && ssa_fields[21].size == 2, "the newer fields");
 	CHECK(ssa_fields[14].offset == SSA_PREMULTIPLIED_ALPHA && ssa_fields[14].size == 1, "bit 14 is the alpha tag at 0x64");
 	CHECK(ssa_fields[0].offset == 0 && ssa_fields[0].size == 0x20 && ssa_fields[11].offset == 0x40 &&
 	    ssa_fields[11].size == 0x18 && ssa_fields[13].offset == 0x5c && ssa_fields[13].size == 8, "the wide fields");
@@ -112,14 +117,14 @@ main(void)
 		}
 	}
 
-	/* the whole set (Core Animation copies one surface's attachments to another with mask 0x7fff) */
+	/* the whole set (every bit) */
 	for (uint32_t b = 0; b < SSA_BYTES; b++) {
 		att[b] = (uint8_t)(0x11 * (b & 7) + b);
 		page[b] = 0;
 	}
-	request(in, att, SSA_BYTES, 0x7fff, 3);
+	request(in, att, SSA_BYTES, 0x3fffff, 3);
 	ssa_parse(in, SSA_IN_BYTES, &req);
-	CHECK(ssa_apply(page, &req) == 0x7fff, "all fifteen stored");
+	CHECK(ssa_apply(page, &req) == 0x3fffff, "all twenty-two stored");
 	for (uint32_t b = 0; b < SSA_BYTES; b++) {
 		int covered = 0;
 		for (uint32_t i = 0; i < SSA_FIELDS; i++) {
@@ -128,19 +133,19 @@ main(void)
 		CHECK(page[b] == (covered ? att[b] : 0), "byte %#x after the whole set", b);
 	}
 
-	/* bits above 14 store nothing; a field the size cuts is not stored, even in part */
+	/* bits above 21 store nothing; a field the size cuts is not stored, even in part */
 	memset(page, 0, sizeof(page));
 	memset(att, 0xee, sizeof(att));
 	request(in, att, SSA_BYTES, ~0ull << SSA_FIELDS, 3);
 	ssa_parse(in, SSA_IN_BYTES, &req);
 	CHECK(ssa_apply(page, &req) == 0, "unknown bits store nothing");
-	request(in, att, 0x50, 0x7fff, 3);
+	request(in, att, 0x50, 0x3fffff, 3);
 	ssa_parse(in, SSA_IN_BYTES, &req);
 	CHECK(ssa_apply(page, &req) == 0x7ff, "size 0x50: the fields below 0x40 only (0x%llx)", (unsigned long long)ssa_apply(page, &req));
 	for (uint32_t b = 0x40; b < SSA_BYTES; b++) {
 		CHECK(page[b] == 0, "byte %#x past a short size stays", b);
 	}
-	request(in, att, 0, 0x7fff, 3);
+	request(in, att, 0, 0x3fffff, 3);
 	ssa_parse(in, SSA_IN_BYTES, &req);
 	memset(page, 0, sizeof(page));
 	CHECK(ssa_apply(page, &req) == 0 && page[0] == 0, "size 0 stores nothing");

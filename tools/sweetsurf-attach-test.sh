@@ -35,7 +35,9 @@ done <<'BROKEN'
 selector 27 stores nothing (the old stand-in)|s/stored |= 1ull << i;/continue;/
 the mask ignored|s/if ((req->mask \& (1ull << i)) == 0 || /if (/
 a field the size cuts stored anyway|s/ || (uint64_t)f->offset + f->size > req->size//
-the alpha tag one byte off|s/{ 0x5c, 8 }, { 0x64, 1 },/{ 0x5c, 8 }, { 0x65, 1 },/
+the alpha tag one byte off|s/{ 0x5c, 8 }, { 0x64, 1 },/{ 0x5c, 8 }, { 0x67, 1 },/
+the iOS 16 layout (attachments at +0x30)|s/#define SSA_STATE_OFFSET        0x34u/#define SSA_STATE_OFFSET        0x30u/
+the iOS 16 struct (size at +0x70)|s/#define SSA_IN_SIZE             0x88u/#define SSA_IN_SIZE             0x70u/
 the struct's mask and size swapped|s/req->size = ssa_get64(in + SSA_IN_SIZE);/req->size = ssa_get64(in + SSA_IN_MASK);/
 a size past the room accepted|s/return req->size <= SSA_BYTES;/return 1;/
 the boot argument's way back lost|s/return !found || value != 0;/(void)found; (void)value; return 1;/

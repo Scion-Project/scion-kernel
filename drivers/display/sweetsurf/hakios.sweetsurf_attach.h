@@ -4,11 +4,12 @@
  * the kernel's iokit/Kernel/arm/SweetSurface.cpp (the xnu fork) calls it from its user client's selector 27, and
  * tools/sweetsurf_attach_test.c checks it on a host. Added 17 Dec 2026.
  *
- * Why. iOS keeps a surface's attachments in the surface's shared state page, at +0x30 (at most 0x70 bytes), the page
+ * Why. iOS keeps a surface's attachments in the surface's shared state page, at +0x34 (at most 0x84 bytes), the page
  * the kernel maps read-only into every process that has the surface. A reader (IOSurfaceGetBulkAttachments) copies them
  * straight from that page with no kernel call. A writer (IOSurfaceSetBulkAttachments2) compares them field by field with
- * the page and, when a field differs, asks the kernel to store them: user client selector 27 with a 0x88-byte struct,
- * the 0x70 bytes of attachments, then a u64 size, a u64 mask of the fields to store and the u32 surface id.
+ * the page and, when a field differs, asks the kernel to store them: user client selector 27 with a 0xa0-byte struct:
+ * the 0x84 bytes of attachments at +0x00, a u64 size at +0x88, a u64 mask of the fields to store at +0x90 and the u32
+ * surface id at +0x98. (These are iOS 27's (24B156); iOS 16 used +0x30, 0x70 bytes and a 0x88-byte struct.)
  * The stand-in answered success to selector 27 and stored nothing, so every reader saw zeros.
  *
  * What that broke (phone 2, 17 Dec 2026). The alpha tag: Core Animation marks a surface whose pixels are not
@@ -20,14 +21,15 @@
  * clipped to white (top-band clip share 0.69). The same loss hid the colour primaries, transfer function, EDR and
  * mastering tags any process set.
  *
- * The fields (bit of the mask: offset, size), in the order IOSurface.framework lists them:
+ * The fields (bit of the mask: offset, size), as iOS 27's IOSurface.framework compares them:
  *   0 CleanAperture 0x00,0x20   1 PixelAspectRatio 0x20,0x10   2 GammaLevel 0x30,8
  *   3 FieldCount 0x38,1   4 FieldDetail 0x39,1   5 YCbCrMatrix 0x3a,1   6 ColorPrimaries 0x3b,1
  *   7 TransferFunction 0x3c,1   8 ChromaLocationTopField 0x3d,1   9 ChromaLocationBottomField 0x3e,1
  *   10 ChromaSubsampling 0x3f,1   11 MasteringDisplayColorVolume 0x40,0x18   12 ContentLightLevelInfo 0x58,4
- *   13 EDRFactor 0x5c,8   14 PremultipliedAlpha 0x64,1
- * A field is stored only when its bit is set and it lies wholly inside the caller's size; the other bytes of the page
- * stay as they were. Bits above 14 are ignored.
+ *   13 EDRFactor 0x5c,8   14 PremultipliedAlpha 0x64,1   15 0x68,8   16 0x70,4   17 0x65,1   18 0x66,1
+ *   19 0x74,0xc   20 0x80,2   21 0x82,2
+ * (bits 15 to 21 are newer tags; their bytes are kept as given.) A field is stored only when its bit is set and it
+ * lies wholly inside the caller's size; the other bytes of the page stay as they were. Bits above 21 are ignored.
  *
  * sweetsurfattach=0 (boot argument; read once) is the way back: selector 27 is answered success and stores nothing,
  * as before. Any other value, or none, stores.
@@ -37,13 +39,13 @@
 
 #include <stdint.h>
 
-#define SSA_STATE_OFFSET        0x30u   /* where the attachments live in the state page */
-#define SSA_BYTES               0x70u   /* the most a caller may pass, and the room in the page */
-#define SSA_IN_BYTES            0x88u   /* selector 27's struct in */
-#define SSA_IN_SIZE             0x70u   /* u64 size */
-#define SSA_IN_MASK             0x78u   /* u64 mask */
-#define SSA_IN_ID               0x80u   /* u32 surface id */
-#define SSA_FIELDS              15u
+#define SSA_STATE_OFFSET        0x34u   /* where the attachments live in the state page */
+#define SSA_BYTES               0x84u   /* the most a caller may pass, and the room in the page */
+#define SSA_IN_BYTES            0xa0u   /* selector 27's struct in */
+#define SSA_IN_SIZE             0x88u   /* u64 size */
+#define SSA_IN_MASK             0x90u   /* u64 mask */
+#define SSA_IN_ID               0x98u   /* u32 surface id */
+#define SSA_FIELDS              22u
 
 #define SSA_PREMULTIPLIED_ALPHA 0x64u   /* offset of the alpha tag */
 #define SSA_ALPHA_UNTAGGED      0u
@@ -56,7 +58,8 @@ struct ssa_field {
 
 static const struct ssa_field ssa_fields[SSA_FIELDS] = {
 	{ 0x00, 0x20 }, { 0x20, 0x10 }, { 0x30, 8 }, { 0x38, 1 }, { 0x39, 1 }, { 0x3a, 1 }, { 0x3b, 1 }, { 0x3c, 1 },
-	{ 0x3d, 1 }, { 0x3e, 1 }, { 0x3f, 1 }, { 0x40, 0x18 }, { 0x58, 4 }, { 0x5c, 8 }, { 0x64, 1 },
+	{ 0x3d, 1 }, { 0x3e, 1 }, { 0x3f, 1 }, { 0x40, 0x18 }, { 0x58, 4 }, { 0x5c, 8 }, { 0x64, 1 }, { 0x68, 8 },
+	{ 0x70, 4 }, { 0x65, 1 }, { 0x66, 1 }, { 0x74, 0xc }, { 0x80, 2 }, { 0x82, 2 },
 };
 
 /* selector 27's request, read from its struct in */
