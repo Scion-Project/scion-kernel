@@ -182,6 +182,7 @@ struct mm_pipeline {
    uint32_t attribute_buffer_count;
    uint32_t buffer_stride[4];
    unsigned sample_count; /* MM_MSAA: 1 or 4 */
+   bool alpha_to_coverage; /* render target 0's alpha masks the samples covered (Metal's alphaToCoverageEnabled) */
    /* MM_DEPTH: the depth and the stencil attachment's formats (NONE: none) the pipeline draws with */
    enum pipe_format z_format, s_format;
    const void *fs_rsd_cpu; /* fs_rsd's bytes: the RENDERER_STATE and rt_count BLENDs */
