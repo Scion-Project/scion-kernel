@@ -133,6 +133,20 @@ ones among them) was refused on the host and was missing from every warm cache m
 Pipelines whose functions are not in QuartzCore's library (RenderBox, Siri, the kernel-libs sources) are not made here
 ("no function ... in the library"); they are compiled on the phone the first time and kept in its cache.
 
+Where the cache lives and how it survives. The phone's cache is in the root image (`/private/var/local/m2v-cache/u501/
+mali-metal`). It grows on the device: every pipeline made on the phone is written there and found on the next visit and
+after a reboot (ccfreeze-1217: a second walk of the same root compiled almost nothing). A root install or a revert puts the
+image's own cache back, so what survives a reinstall is what the channel's root carries. That is why the warm cache goes
+into every channel root, through step 82 or `mkroot.sh WARM_DIR`, and then into stable when such a root is promoted. The
+durable artefact is the journal, not the entries. It is compiler-independent and kept on the Mac mini, out of git: QuartzCore
+function names and constants. For a new libmali_metal, `mk-mali-metal-cache.sh` remakes the entries from the journal with
+that build's mm-pipelines. The MANIFEST check stops a cache made for another driver. Not yet automatic: pulling the phone's
+own journal lines before a reinstall and adding them to the union.
+
+The compile itself: a Liquid Glass fragment shader (VfxXgh + A2/A3Xghfc) is ~40k values. Most of its compile was the
+Bifrost register allocator's interference pass walking every node for every write; `mesa26-bifrost-ra-livelist.patch`
+(17 Dec) walks only the live ones, so these pipelines take 1.10 s instead of 1.78 s on the mini, with byte-identical output.
+
 **Known issues** (the list to burn down; these were the exit criteria before the owner's decision):
 
 1. **A rare GPU fault** (faults A-D, both phones): cause not found yet. #551 (a DSB on the encoding thread at a pass's end and at
