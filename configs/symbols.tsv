@@ -753,6 +753,7 @@ SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
 SWEETSLEEP	arg	sweetsleep	CPU, memory and boot	k	(patch)	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
+SWEETSURFATTACH	arg	sweetsurfattach	CPU, memory and boot	k	(patch)	
 SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)	
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
 SWEETSURFDIM	arg	sweetsurfdim	CPU, memory and boot	k	(patch)	
