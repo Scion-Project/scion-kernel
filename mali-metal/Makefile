@@ -147,6 +147,12 @@ pipelines: $(OUT)/bin/mm-pipelines
 	grep -q 'mali-metal agrees on 2 of 2' $(OUT)/pipelines-sample.out
 	grep -q '1 x mali-metal: not supported: .*depth' $(OUT)/pipelines-sample.out
 	grep -q '7 texture shapes: 7 made, 0 not (failed or refused); mipmaps generated for 2, refused for 1' $(OUT)/pipelines-sample.out
+	# 300 specialized names, the pipeline naming the 300th built: a table of 256 dropped every later one, and with them
+	# every Liquid Glass pipeline of the warm shader cache (ccfreeze-1217: Control Centre compiled on the render thread)
+	{ i=1; while [ $$i -le 300 ]; do echo "S t=$$i us=1 ok=1 name=mm_fs_solid->solid$$i k= | QuartzCore"; i=$$((i+1)); done; \
+	  echo "R t=400 tid=1 main=1 us=900 ok=1 samples=1 topo=0 ds=0/0 label=sample.alias300 c0=80:15:1:1:5:0:1:5:0 a0=29:0:0:16:1:1 a1=29:8:0:16:1:1 | v mm_vs_pos_uv  | f solid300  | QuartzCore"; } > $(OUT)/pipelines-aliases.log
+	$(OUT)/bin/mm-pipelines builtin $(OUT)/pipelines-aliases.log > $(OUT)/pipelines-aliases.out
+	grep -q '1 R lines, 1 distinct pipelines: 1 built, 0 refused, 0 failed, 0 unreadable lines (300 specialized names from S lines)' $(OUT)/pipelines-aliases.out
 	MM_PIPELINES_DRAW=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-draw.out; test $$? -eq 1
 	grep -q 'draws: 1 of 1 built pipelines drawn, 0 refused, 0 failed; 2 job chains through pandecode, 0 not accepted' $(OUT)/pipelines-draw.out
 	MM_PIPELINES_FRAME=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-frame.out; test $$? -eq 1

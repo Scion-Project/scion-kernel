@@ -5,6 +5,7 @@
   analyze.py boot LOG FIRST LAST ALLOW MARKERS -> JSON: native check of every Metal client since boot
   analyze.py crashsigs LOG FIRST LAST         -> JSON list of crash signatures (name, signal, pc - slide)
   analyze.py lock MARKS                        -> JSON of the lock suite's RESULT lines
+  analyze.py stalls LOG FIRST LAST             -> JSON: render stalls and synchronous shader compiles per process (cc leg)
 
 The patterns are the ones the agents' scripts used (gpufault-1215, lockhang-1214, lag-fix-1214, fadeoff-1216).
 """
@@ -98,6 +99,46 @@ def boot(ls, allow_path, markers):
                 native=w['native'])
 
 
+FRAME = re.compile(r'^(\d\d:\d\d:\d\d) MTL2\[(\d+) ([^\]]+)\]: mali-metal: frame timing \(ms, p50/p95/max of (\d+) command buffers'
+                   r'.*?new to commit [\d.]+/[\d.]+/([\d.]+),.*?its thread\'s driver calls: .*?compiles [\d.]+/[\d.]+/([\d.]+)')
+GAP = re.compile(r'new to commit ([\d.]+) \(creates \d+ in [\d.]+, imports \d+ in [\d.]+, compiles (\d+) in ([\d.]+)\)')
+
+
+def stalls(ls, stall_ms=250.0, compile_ms=30.0):
+    """The render server's frames, from mali-metal's 10-second reporters (one per process): per process the longest
+    frame (new to commit: the time the frame took to encode on its thread), the longest time one command buffer's
+    thread spent making pipelines (a shader compile on the render thread: a cache miss), and every slowest-gap entry
+    whose pipeline making took compile_ms or more ("compiles N in MS"). A stall is a frame over stall_ms or a
+    compile over compile_ms; also the reporter's silence: the longest time between two of a process's reports."""
+    out = {}
+    def tsec(t): h, m, s = map(int, t.split(':')); return h * 3600 + m * 60 + s
+    for l in ls:
+        m = FRAME.search(l)
+        if m:
+            t, pid, name, n, n2c, comp = m.group(1), m.group(2), m.group(3), int(m.group(4)), float(m.group(5)), float(m.group(6))
+            p = out.setdefault(name, dict(reports=0, frames=0, n2c_max=0.0, compile_max=0.0, stalls=[], compiles=[],
+                                         last=None, silence_max_s=0, pids=[]))
+            if pid not in p['pids']: p['pids'].append(pid)
+            p['reports'] += 1; p['frames'] += n
+            if p['last'] is not None:
+                d = (tsec(t) - p['last']) % 86400
+                p['silence_max_s'] = max(p['silence_max_s'], d)
+            p['last'] = tsec(t)
+            p['n2c_max'] = max(p['n2c_max'], n2c); p['compile_max'] = max(p['compile_max'], comp)
+            if n2c > stall_ms or comp >= compile_ms: p['stalls'].append(dict(t=t, n2c_ms=n2c, compile_ms=comp))
+            continue
+        if 'mali-metal: slowest gaps' in l:
+            m0 = re.match(r'^(\d\d:\d\d:\d\d) MTL2\[\d+ ([^\]]+)\]', l)
+            if not m0: continue
+            for g in GAP.finditer(l):
+                if float(g.group(3)) >= compile_ms:
+                    out.setdefault(m0.group(2), dict(reports=0, frames=0, n2c_max=0.0, compile_max=0.0, stalls=[], compiles=[],
+                                                     last=None, silence_max_s=0, pids=[]))['compiles'].append(
+                        dict(t=m0.group(1), n2c_ms=float(g.group(1)), pipelines=int(g.group(2)), ms=float(g.group(3))))
+    for p in out.values(): p.pop('last', None)
+    return out
+
+
 def lock(marks):
     res = []
     for l in open(marks):
@@ -116,6 +157,8 @@ if __name__ == '__main__':
     elif cmd == 'boot':
         r = boot(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])), sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else '')
         print(json.dumps(r, indent=1))
+    elif cmd == 'stalls':
+        print(json.dumps(stalls(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
     elif cmd == 'lock':
         print(json.dumps(lock(sys.argv[2]), indent=1))
     else:

@@ -1,9 +1,14 @@
 #!/bin/bash
-# gate channel/mkroot.sh BASE.img OUT.img BUNDLE_DIR [VARLOCAL_DIR]: a channel root = an APFS clone of BASE (a root image
-# pulled from a phone) with /System/Library/Extensions/StarbiteMetal.bundle's files replaced by BUNDLE_DIR's (already
-# signed) and the files of VARLOCAL_DIR copied into /private/var/local (mtl2-env, mtl2-native-stay, ...). Each written
-# file is read back. fsck_hfs -fn before and after. Run on the Mac mini (hdiutil); writes only OUT.img.
-set -u; BASE=$1; OUT=$2; BD=$3; VL=${4:-}; MNT=$(mktemp -d)
+# gate channel/mkroot.sh BASE.img OUT.img BUNDLE_DIR [VARLOCAL_DIR [WARM_DIR]]: a channel root = an APFS clone of BASE
+# (a root image pulled from a phone) with /System/Library/Extensions/StarbiteMetal.bundle's files replaced by BUNDLE_DIR's
+# (already signed) and the files of VARLOCAL_DIR copied into /private/var/local (mtl2-env, mtl2-native-stay, ...).
+# WARM_DIR (tools/ios27/metal2/mk-mali-metal-cache.sh's output from suite/walk.sh's journal, docs/ios27/NATIVE-METAL.md
+# "The native shader cache") is added to backboardd's and SpringBoard's shader cache (/private/var/local/m2v-cache/u501/
+# mali-metal, owner 501), only when its MANIFEST names this root's QuartzCore default.metallib and the bundle's
+# libmali_metal.dylib (a cache from another compiler or library would be wrong, not just cold): without it the first
+# Control Centre open compiles ~16 Liquid Glass pipelines, ~1 s each, on the render thread (ccfreeze-1217).
+# Each written file is read back. fsck_hfs -fn before and after. Run on the Mac mini (hdiutil); writes only OUT.img.
+set -u; BASE=$1; OUT=$2; BD=$3; VL=${4:-}; WARM=${5:-}; MNT=$(mktemp -d)
 [ -e "$OUT" ] && { echo "$OUT exists"; exit 1; }
 fsck() { D=$(hdiutil attach -nomount -nobrowse -imagekey diskimage-class=CRawDiskImage "$1" | awk '{print $1}' | head -1); /sbin/fsck_hfs -fn $D > /dev/null 2>&1; r=$?; hdiutil detach $D >/dev/null 2>&1; echo $r; }
 [ "$(fsck $BASE)" = 0 ] || { echo "BASE not clean (fsck_hfs -fn)"; exit 1; }
@@ -13,6 +18,15 @@ MB=$MNT/System/Library/Extensions/StarbiteMetal.bundle; rc=0
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
 chmod 755 $MB/StarbiteMetal $MB/*.dylib 2>/dev/null
 if [ -n "$VL" ]; then for f in $(ls $VL); do cat "$VL/$f" > "$MNT/private/var/local/$f"; cmp -s "$VL/$f" "$MNT/private/var/local/$f" || { echo "READBACK $f"; rc=1; }; done; fi
+if [ -n "$WARM" ]; then
+ q=$(awk '/^quartzcore/{print $2}' "$WARM/MANIFEST"); mm=$(awk '/^mali_metal/{print $2}' "$WARM/MANIFEST")
+ qr=$(shasum -a 256 "$MNT/System/Library/Frameworks/QuartzCore.framework/default.metallib" | cut -c1-64); mr=$(shasum -a 256 "$MB/libmali_metal.dylib" | cut -c1-64)
+ if [ "$q" != "$qr" ] || [ "$mm" != "$mr" ]; then echo "WARM-MISMATCH: MANIFEST quartzcore $q mali_metal $mm, root $qr bundle $mr"; rc=1
+ else WD=$MNT/private/var/local/m2v-cache/u501/mali-metal; mkdir -p "$WD"; n0=$(ls "$WD" | wc -l); w=0
+  for f in $(cd "$WARM" && ls | grep '\.bin$'); do cat "$WARM/$f" > "$WD/$f"; cmp -s "$WARM/$f" "$WD/$f" || { echo "READBACK warm $f"; rc=1; }; w=$((w+1)); done
+  chown -R 501:501 "$MNT/private/var/local/m2v-cache/u501" 2>/dev/null; chmod 755 "$WD"; chmod 644 "$WD"/*.bin
+  echo "warm: $w entries written into u501/mali-metal ($n0 there before, $(ls "$WD" | wc -l) now)"; fi
+fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
 echo "var/local: $(ls $MNT/private/var/local | tr '\n' ' ')"; echo "markers: $(ls -A $MNT/private/var/local/mtl2-native-refused 2>/dev/null | tr '\n' ' ')"
 sync; hdiutil detach $MNT >/dev/null 2>&1 || hdiutil detach -force $MNT >/dev/null 2>&1; rmdir $MNT

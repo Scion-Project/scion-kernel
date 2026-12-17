@@ -113,6 +113,29 @@ def judge(run, quick=False, base=None, th=None):
     pn = R('panel')
     if pn is None: item('panel', None, 'MISSING')
     else: item('panel', pn['ok'], pn['detail'])
+    # Control Centre and the walk: no render-server stall, no shader compile on its render thread, no hang (ccfreeze-1217)
+    cc = R('cc'); t = th.get('cc', {})
+    if cc is None: item('cc', None, 'MISSING')
+    else:
+        bb = cc.get('backboardd') or {}; sh = cc.get('shots') or {}
+        n2c, comp = bb.get('n2c_max', 0.0), bb.get('compile_max', 0.0)
+        fails = []
+        if cc.get('hang'): fails.append('HANG: %s' % cc['hang'])
+        if not bb.get('reports'): fails.append('no backboardd frame reports')
+        if n2c > t.get('stall_ms', 250.0): fails.append('backboardd frame %.0f ms > %.0f' % (n2c, t.get('stall_ms', 250.0)))
+        if comp >= t.get('compile_ms', 30.0): fails.append('shader compile on the render thread %.0f ms >= %.0f' % (comp, t.get('compile_ms', 30.0)))
+        if cc.get('walk_steps', 0) < t.get('walk_steps_min', 60): fails.append('walk %d steps < %d' % (cc.get('walk_steps', 0), t.get('walk_steps_min', 60)))
+        if not quick and (cc.get('home_cycles', 0) < t.get('home_cycles', 20) or cc.get('lock_cycles', 0) < t.get('lock_cycles', 10)):
+            fails.append('cycles %s+%s too few' % (cc.get('home_cycles'), cc.get('lock_cycles')))
+        if not sh: fails.append('no Control Centre shots')
+        else:
+            if sh['open_vs_home_layout'] > t.get('open_layout_max', 0.6): fails.append('Control Centre not drawn (layout %.2f vs Home)' % sh['open_vs_home_layout'])
+            if sh['closed_vs_home_layout'] < t.get('closed_layout_min', 0.6): fails.append('Home not back after Control Centre (layout %.2f)' % sh['closed_vs_home_layout'])
+            if sh['open_black'] > t.get('open_black_max', 0.6) or sh['open_clip'] > t.get('open_clip_max', 0.3): fails.append('Control Centre shot black %.2f clip %.2f' % (sh['open_black'], sh['open_clip']))
+        st = bb.get('stalls') or []
+        item('cc', not fails, '; '.join(fails) or 'walk %d steps, %d+%d Control Centre cycles: backboardd frame max %.0f ms, render-thread compile max %.0f ms; shots ok' % (
+            cc.get('walk_steps', 0), cc.get('home_cycles', 0), cc.get('lock_cycles', 0), n2c, comp),
+            dict(n2c_max=n2c, compile_max=comp, stalls=len(st), first_stalls=st[:5]))
     # lock-transition tear
     tr = R('tear')
     if tr is None: item('tear', None, 'MISSING')

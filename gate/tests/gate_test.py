@@ -91,7 +91,10 @@ def run(mut=None, quick=False, kf=()):
                idle={'counts': {}, 'crash_exits': {}, 'crash_loops': {}, 'kills': {}, 'seconds': 300 if quick else 1800, 'extra': 0},
                heat={'max': 70.0, 'hot_stop': False}, crash=['chronod sig 6 pc+0x101fc', 'bluetoothd sig 11 pc+0x0'],
                shots={'home': okshot, 'lock': okshot, 'settings': okshot}, tear={'ok': True, 'detail': 'panel off first'},
-               panel={'ok': True, 'detail': 'boot: MTP (C8) 1, no MTP 0; readback 3/3'})
+               panel={'ok': True, 'detail': 'boot: MTP (C8) 1, no MTP 0; readback 3/3'},
+               cc=dict(hang=None, walk_steps=64, home_cycles=10 if quick else 20, lock_cycles=5 if quick else 10, seconds=700,
+                       backboardd=dict(reports=40, frames=9000, n2c_max=61.0, compile_max=4.9, stalls=[], compiles=[], pids=['62']),
+                       others={}, shots=dict(open_vs_home_layout=0.21, closed_vs_home_layout=0.93, open_black=0.05, open_clip=0.02)))
     if mut: mut(res)
     for k, v in res.items():
         if v is not None: json.dump(v, open('%s/results/%s.json' % (d, k), 'w'))
@@ -116,6 +119,12 @@ V = {
  'panel: no MTP, gamma never sent': lambda r: r['panel'].update(ok=False, detail='boot: MTP (C8) 0, no MTP 1'),
  'panel suite missing': lambda r: r.update(panel=None),
  'an unlisted process killed twice': lambda r: r['stress']['kills'].update(SpringBoard=2),
+ 'Control Centre freeze: cold shader cache (ccfreeze-1217)': lambda r: r['cc']['backboardd'].update(n2c_max=3829.3, compile_max=3463.4),
+ 'Control Centre: one small compile on the render thread': lambda r: r['cc']['backboardd'].update(compile_max=56.0),
+ 'Control Centre: render server hang': lambda r: r['cc'].update(hang='console silent 25s at 21:00:00'),
+ 'Control Centre: not drawn (shot is Home)': lambda r: r['cc']['shots'].update(open_vs_home_layout=0.97),
+ 'Control Centre: walk cut short': lambda r: r['cc'].update(walk_steps=12),
+ 'cc suite missing': lambda r: r.update(cc=None),
 }
 for name, mut in V.items():
     check('broken variant FAILS: ' + name, run(mut)['verdict'] == 'FAIL')
@@ -127,6 +136,19 @@ r = run(lambda r: r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: phon
 check('shots near a phase change: INCONCLUSIVE, not PASS or FAIL', r['verdict'] == 'INCONCLUSIVE' and sum(i['status'] == 'INCONCLUSIVE' for i in r['items']) == 3)
 r = run(lambda r: (r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: x'}}), r['fps']['settings'].update(fps=55.0)))
 check('an INCONCLUSIVE shot does not hide a FAIL elsewhere', r['verdict'] == 'FAIL')
+# --- the cc leg's analyser (py/analyze.py stalls) on made-up reporter lines ---------------------------------
+FT = ("%s MTL2[62 backboardd]: mali-metal: frame timing (ms, p50/p95/max of 297 command buffers with passes, passes each p50 1 max 61, two "
+      "SUBMITs a pass): new to commit 0.6/2.0/%s, queued 0.0/0.1/0.1, cache sync 0.2/0.8/2.0, submits 0.1/0.3/2.0, scheduled to done "
+      "0.4/3.9/18.1, new to done 1.3/7.0/9.0, since the last commit 16.6/17.2/40.0, waitUntilScheduled 0.3/1.2/4.0; its thread's driver "
+      "calls: creates 0.0/0.0/9.7, imports 0.0/0.0/3.4, compiles 0.0/0.0/%s; commits apart in refreshes: under 0.5 1, 1 289")
+GP = ("%s MTL2[62 backboardd]: mali-metal: slowest gaps (ms): 4533.6 since the last commit: 61 passes, new to commit %s (creates 15 in 4.9, "
+      "imports 5 in 1.1, compiles 5 in %s), queued 0.0, cache sync 1.9, submits 2.0")
+warm = analyze.stalls([FT % ('21:00:00', '41.0', '3.1'), FT % ('21:00:10', '58.2', '4.4'), GP % ('21:00:10', '58.2', '4.4')])
+check('warm walk: backboardd 2 reports, frame max 58.2, compile max 4.4, no stall', warm['backboardd']['reports'] == 2 and
+      warm['backboardd']['n2c_max'] == 58.2 and warm['backboardd']['compile_max'] == 4.4 and not warm['backboardd']['stalls'] and not warm['backboardd']['compiles'])
+cold = analyze.stalls([FT % ('21:06:20', '40.0', '2.0'), FT % ('21:06:30', '3829.3', '3463.4'), GP % ('21:06:30', '3829.3', '3463.4')])
+check('broken: cold Control Centre (a 3.8 s frame, 3.5 s of compiles) is a stall and a compile gap',
+      cold['backboardd']['stalls'] == [dict(t='21:06:30', n2c_ms=3829.3, compile_ms=3463.4)] and cold['backboardd']['compiles'][0]['pipelines'] == 5)
 import phase
 sp = th['shot_phases'] if 'shot_phases' in th else json.load(open(os.path.join(G, 'thresholds.json')))['shot_phases']
 for clock, want in (('Wed 13:10 PST', 'day'), ('Wed 09:50 PST', 'day'), ('Wed 09:30 PST', None), ('Wed 16:20 PST', None),

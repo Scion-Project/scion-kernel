@@ -6,6 +6,7 @@
  "faultleg": {"seconds": 1200, "quick_seconds": 600, "as_fault_max": 0, "failed_chain_max": 0, "failed_cb_max": 0, "crash_loops_max": 0, "marked_max": 0},
  "stress": {"seconds": 7200, "quick_seconds": 480, "as_fault_max": 0, "failed_chain_max": 0, "failed_cb_max": 0, "crash_loops_max": 0, "marked_max": 0},
  "idle": {"seconds": 1800, "quick_seconds": 300, "first_frame_max": 0, "cameracaptured_exit_max": 0, "sleep_max": 0, "extra_press_max": 0, "memexc_max": 0},
+ "cc": {"_doc": "suite/cc.sh: backboardd's longest frame (new to commit, ms) and its render thread's longest pipeline making per command buffer (ms; a shader cache miss compiles there, ~1 s a Liquid Glass pipeline on the S9) over the walk and the Control Centre cycles; any hang (console silent / no backboardd frame) fails; the Control Centre shot must differ from Home (edge layout) and Home must come back.", "stall_ms": 250.0, "compile_ms": 30.0, "home_cycles": 20, "lock_cycles": 10, "quick_home_cycles": 10, "quick_lock_cycles": 5, "walk_steps_min": 60, "open_layout_max": 0.6, "closed_layout_min": 0.6, "open_black_max": 0.6, "open_clip_max": 0.3},
  "heat": {"max_c": 78.0, "stop_c_20s": 80.0, "stop_c_once": 86.0},
  "crash": {"new_signatures_max": 0},
  "shots": {
