@@ -262,7 +262,7 @@ jobs:
         run: sh tools/exynos-cpufreq-ceiling-test.sh
       - name: The Exynos 9810's multi-core timer as stage 2 of the sleep plan needs it first (hakios.exynos_mct.h), the counter read without a torn word, its rate, a comparator armed without touching the others; nine broken variants must fail (sanitizers)
         run: sh tools/exynos-mct-test.sh
-      - name: The Galaxy S9's CPU idle and suspend-to-idle rules (hakios.sweet_suspend.h), sweetsleep= off by default, core c2 and M3 CPD residency/cluster rules, PSCI/wake decoding, and strict save/restore ordering; twelve broken variants must fail (sanitizers)
+      - name: The Galaxy S9's CPU idle and suspend-to-idle rules (hakios.sweet_suspend.h), sweetsleep= off by default, core c2 and M3 CPD residency/cluster rules, 32-bit trampoline routing, CPU_INFORM self-check and overdue-core residency watchdog, PSCI/wake decoding, and strict save/restore ordering; eighteen broken variants must fail (sanitizers)
         run: sh tools/sweet-suspend-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh

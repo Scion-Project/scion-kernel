@@ -104,6 +104,25 @@ sws_psci_pack_state(uint16_t id, uint8_t state_type, uint8_t aff_level)
 #define SWS_PSCI_STATE_SICD     0x00000001u     /* id=1, type=0, aff=0 (system idle) */
 #define SWS_PSCI_STATE_SLEEP    0x03000000u     /* id=0, type=0, aff=3 (full SYSTEM_SLEEP, Stage C) */
 
+/*
+ * Exynos 9810 EL3 stores a 32-bit entry address for PSCI CPU_ON / CPU_SUSPEND. When symbol_pa is in bank 1
+ * (>= 4 GiB, e.g. 0x881580000), callers must route through the bank-0 32-bit trampoline (0x8fffe000, below
+ * the loader log page 0x8ffff000 and outside extra_ram). Returning 0 when trampoline_pa == 0 refuses truncation.
+ */
+#define SWS_SMP_TRAMPOLINE_PA   0x8fffe000u
+
+static inline uint64_t
+sws_psci_entry_pa(uint64_t symbol_pa, uint32_t trampoline_pa)
+{
+	if (symbol_pa == 0ULL) {
+		return 0ULL;
+	}
+	if ((symbol_pa >> 32) != 0ULL) {
+		return (uint64_t)trampoline_pa;
+	}
+	return symbol_pa;
+}
+
 /* Exynos 9810 PMU CPU_INFORM values (PMU 0x14060000 + 0x0860 + 4*p) and APM mailbox for CPD. */
 #define SWS_PMU_PA              0x14060000u
 #define SWS_PMU_SIZE            0x8000u
@@ -120,6 +139,40 @@ sws_psci_pack_state(uint16_t id, uint8_t state_type, uint8_t aff_level)
 #define SWS_CPU_INFORM_CPD      2u
 #define SWS_CPU_INFORM_SICD     3u
 #define SWS_CPU_INFORM_SLEEP    4u
+#define SWS_CPU_INFORM_SLEEP_USBL2 5u
+#define SWS_CPU_INFORM_STOP     6u
+#define SWS_CPU_INFORM_NUM      7u              /* flexpmu_cal_define_exynos9810.h CPU_INFORM_POWERMODE_NUM */
+
+/* Classify a pre-existing ALIVE PMU CPU_INFORM value before arming c2. */
+enum sws_inform_class {
+	SWS_INFORM_CLEAN = 0,           /* already 0 (C1) */
+	SWS_INFORM_STALE_HINT,          /* 1..6: valid Exynos hint left across warm reset; clear via pmucal_cpu_enable */
+	SWS_INFORM_UNKNOWN              /* >=7: unknown value; refuse core without overwriting */
+};
+
+static inline enum sws_inform_class
+sws_classify_cpu_inform(uint32_t raw)
+{
+	if (raw == SWS_CPU_INFORM_C1) {
+		return SWS_INFORM_CLEAN;
+	}
+	if (raw < SWS_CPU_INFORM_NUM) {
+		return SWS_INFORM_STALE_HINT;
+	}
+	return SWS_INFORM_UNKNOWN;
+}
+
+/* Bounded residency watchdog windows (milliseconds) and self-check refusal bitmask. */
+#define SWS_C2_UNTIMED_PROBE_MS 5000u           /* untimed (E -1) c2 entry -> soft SIGPnop probe after 5 s */
+#define SWS_C2_TIMED_GRACE_MS   1000u           /* timed c2 entry -> soft probe 1 s past core-0 broadcast deadline */
+#define SWS_C2_STUCK_GRACE_MS   2000u           /* grace after probe IPI before tripping overdue/stuck detector */
+#define SWS_C2_REFUSE_IDS       (1u << 0)
+#define SWS_C2_REFUSE_HANDLER   (1u << 1)
+#define SWS_C2_REFUSE_PMU_STAT  (1u << 2)
+#define SWS_C2_REFUSE_INFORM    (1u << 3)
+
+enum sws_wd_state { SWS_WD_IDLE = 0, SWS_WD_PROBING, SWS_WD_STUCK };
+enum sws_wd_action { SWS_WD_NONE = 0, SWS_WD_PROBE_IPI, SWS_WD_STUCK_TRIP, SWS_WD_RECOVER_CPU_ON };
 
 /* Idle target residencies from the S9 DT (microseconds). */
 #define SWS_RESIDENCY_A55_US    2000u
@@ -194,26 +247,18 @@ static inline uint32_t
 sws_intid_to_wspi_bit(uint32_t intid)
 {
 	switch (intid) {
-	case SWS_INTID_POWER:
-		return SWS_WSPI_POWER;
-	case SWS_INTID_BIXBY:
-		return SWS_WSPI_BIXBY;
-	case SWS_INTID_PMIC:
-		return SWS_WSPI_PMIC;
-	case SWS_INTID_RTC_ALARM:
-		return SWS_WSPI_SOC_RTC;
+	case SWS_INTID_POWER:           return SWS_WSPI_POWER;
+	case SWS_INTID_BIXBY:           return SWS_WSPI_BIXBY;
+	case SWS_INTID_PMIC:            return SWS_WSPI_PMIC;
+	case SWS_INTID_RTC_ALARM:       return SWS_WSPI_SOC_RTC;
 	case SWS_INTID_WLAN_WAKE:
 	case SWS_INTID_PCIE_WAKE:
-	case SWS_INTID_PCIE_RC:
-		return SWS_WSPI_WLAN;
+	case SWS_INTID_PCIE_RC:         return SWS_WSPI_WLAN;
 	case SWS_INTID_MODEM_IPC:
 	case SWS_INTID_MODEM_ACTIVE:
-	case SWS_INTID_MODEM_FAIL:
-		return SWS_WSPI_MODEM;
-	case SWS_INTID_MCT_G0:
-		return SWS_WSPI_MCT;
-	default:
-		return 0u;
+	case SWS_INTID_MODEM_FAIL:      return SWS_WSPI_MODEM;
+	case SWS_INTID_MCT_G0:          return SWS_WSPI_MCT;
+	default:                        return 0u;
 	}
 }
 
@@ -307,23 +352,19 @@ enum sws_sys_phase {
 #define SWS_RES_WAKE_SOURCES    (1u << 6)
 
 struct sws_machine {
-	uint32_t mode;
-	uint32_t ncpus;
+	uint32_t mode, ncpus, saved_mask, c2_blocked, c2_max_entries;
 	enum sws_sys_phase phase;
 	enum sws_cpu_state cpu[SWS_MAX_CPUS];
-	uint32_t saved_mask;            /* currently saved/quiesced resources (SWS_RES_*) */
-	uint32_t c2_blocked;
-	bool cpd_active;
-	bool m3_pmu_restored;
-	uint64_t wake_abstime;
-	uint64_t sleep_hwclock;
-	uint64_t abstime_offset;        /* rtclock_base_abstime delta applied on wake */
-	uint64_t cycles;
-	uint64_t c2_entries;
-	uint64_t cpd_entries;
-	uint64_t sec_cpuoff_ok;
-	uint64_t sec_cpuoff_fallback;
-	uint64_t order_errors;
+	bool cpd_active, m3_pmu_restored, c2_tripped;
+	uint32_t c2_cpu_entries[SWS_MAX_CPUS], c2_selfcheck_why[SWS_MAX_CPUS];
+	uint8_t c2_selfcheck_refused[SWS_MAX_CPUS], c2_in_untimed[SWS_MAX_CPUS];
+	uint64_t c2_enter_ms[SWS_MAX_CPUS], c2_deadline_ms[SWS_MAX_CPUS], c2_probe_ms[SWS_MAX_CPUS];
+	enum sws_wd_state c2_wd[SWS_MAX_CPUS];
+	uint64_t wake_abstime, sleep_hwclock, abstime_offset;
+	uint64_t cycles, c2_entries, cpd_entries;
+	uint64_t c2_stuck_count, c2_probe_count, c2_recover_attempts, c2_recover_ok;
+	uint64_t c2_refuse_check, c2_refuse_limit, c2_refuse_tripped;
+	uint64_t sec_cpuoff_ok, sec_cpuoff_fallback, order_errors;
 	enum sws_wake_reason last_wake;
 	uint64_t wake_counts[SWS_WAKE_COUNT];
 };
@@ -363,14 +404,46 @@ sws_m3off_set(struct sws_machine *m, uint32_t cpu, bool offline)
 	return 0;
 }
 
+/* Per-core c2 self-check: returns 0 on pass or refusal bitmask (SWS_C2_REFUSE_*). */
+static inline uint32_t
+sws_c2_selfcheck(struct sws_machine *m, uint32_t cpu, uint32_t raw_inform, bool clear_readback_ok,
+    bool ids_ok, bool handler_ok, bool pmu_on)
+{
+	if (cpu == SWS_BOOT_CPU || cpu >= m->ncpus) {
+		return SWS_C2_REFUSE_IDS;
+	}
+	uint32_t why = 0u;
+	if (!ids_ok) {
+		why |= SWS_C2_REFUSE_IDS;
+	}
+	if (!handler_ok) {
+		why |= SWS_C2_REFUSE_HANDLER;
+	}
+	if (!pmu_on) {
+		why |= SWS_C2_REFUSE_PMU_STAT;
+	}
+	enum sws_inform_class ic = sws_classify_cpu_inform(raw_inform);
+	if (ic == SWS_INFORM_UNKNOWN || (ic == SWS_INFORM_STALE_HINT && !clear_readback_ok)) {
+		why |= SWS_C2_REFUSE_INFORM;
+	}
+	m->c2_selfcheck_why[cpu] = why;
+	m->c2_selfcheck_refused[cpu] = (why != 0u) ? 1u : 0u;
+	return why;
+}
+
 /*
- * Stage A: decide and enter core c2 or M3 cluster power-down (CPD).
+ * Stage A: decide and enter core c2 or M3 cluster power-down (CPD), tracking watchdog entry timestamps.
  * Returns the PSCI power_state to issue (SWS_PSCI_STATE_C2 or SWS_PSCI_STATE_CPD), or 0 for plain WFI.
  */
 static inline uint32_t
-sws_idle_enter(struct sws_machine *m, uint32_t cpu, uint32_t pred_us, uint32_t last_idle_us)
+sws_idle_enter_timed(struct sws_machine *m, uint32_t cpu, uint32_t pred_us, uint32_t last_idle_us,
+    uint64_t now_ms, bool untimed, uint64_t deadline_ms)
 {
 	if (cpu == SWS_BOOT_CPU || cpu >= m->ncpus || m->phase != SWS_PHASE_AWAKE || m->c2_blocked != 0u) {
+		return 0u;
+	}
+	if (m->c2_tripped) {
+		m->c2_refuse_tripped++;
 		return 0u;
 	}
 	if (m->cpu[cpu] != SWS_CPU_ONLINE) {
@@ -379,12 +452,25 @@ sws_idle_enter(struct sws_machine *m, uint32_t cpu, uint32_t pred_us, uint32_t l
 	if ((sws_idle_cpu_mask(m->mode) & (1u << cpu)) == 0u) {
 		return 0u;
 	}
+	if (m->c2_selfcheck_refused[cpu] != 0u) {
+		m->c2_refuse_check++;
+		return 0u;
+	}
+	if (m->c2_max_entries != 0u && m->c2_cpu_entries[cpu] >= m->c2_max_entries) {
+		m->c2_refuse_limit++;
+		return 0u;
+	}
 	uint32_t min_res = cpu < SWS_M3_FIRST ? SWS_RESIDENCY_A55_US : SWS_RESIDENCY_M3_US;
 	if (pred_us < min_res || last_idle_us < min_res) {
 		return 0u;
 	}
 	m->cpu[cpu] = SWS_CPU_C2;
 	m->c2_entries++;
+	m->c2_cpu_entries[cpu]++;
+	m->c2_in_untimed[cpu] = untimed ? 1u : 0u;
+	m->c2_enter_ms[cpu] = now_ms;
+	m->c2_deadline_ms[cpu] = deadline_ms;
+	m->c2_wd[cpu] = SWS_WD_IDLE;
 
 	/* Stage A2: M3 cluster power-down only on cluster 1 when all 4 M3s are in c2/m3off and residency >= 10 ms. */
 	if (cpu >= SWS_M3_FIRST && m->ncpus == SWS_MAX_CPUS && sws_cpd_allowed(m->mode) &&
@@ -406,6 +492,51 @@ sws_idle_enter(struct sws_machine *m, uint32_t cpu, uint32_t pred_us, uint32_t l
 	return SWS_PSCI_STATE_C2;
 }
 
+static inline uint32_t
+sws_idle_enter(struct sws_machine *m, uint32_t cpu, uint32_t pred_us, uint32_t last_idle_us)
+{
+	return sws_idle_enter_timed(m, cpu, pred_us, last_idle_us, 0ULL, false, 0ULL);
+}
+
+/* Bounded residency watchdog step run on another core (e.g. core 0). */
+static inline enum sws_wd_action
+sws_c2_watchdog_step(struct sws_machine *m, uint32_t cpu, uint64_t now_ms, uint32_t pmu_status_after,
+    uint32_t untimed_probe_ms)
+{
+	if (cpu == SWS_BOOT_CPU || cpu >= m->ncpus ||
+	    (m->cpu[cpu] != SWS_CPU_C2 && m->cpu[cpu] != SWS_CPU_CPD)) {
+		if (cpu < SWS_MAX_CPUS) {
+			m->c2_wd[cpu] = SWS_WD_IDLE;
+		}
+		return SWS_WD_NONE;
+	}
+	if (m->c2_wd[cpu] == SWS_WD_IDLE) {
+		uint64_t probe_at = m->c2_in_untimed[cpu] != 0u ?
+		    (m->c2_enter_ms[cpu] + (uint64_t)(untimed_probe_ms != 0u ? untimed_probe_ms : SWS_C2_UNTIMED_PROBE_MS)) :
+		    (m->c2_deadline_ms[cpu] + (uint64_t)SWS_C2_TIMED_GRACE_MS);
+		if (now_ms >= probe_at) {
+			m->c2_wd[cpu] = SWS_WD_PROBING;
+			m->c2_probe_ms[cpu] = now_ms;
+			m->c2_probe_count++;
+			return SWS_WD_PROBE_IPI;
+		}
+		return SWS_WD_NONE;
+	}
+	if (m->c2_wd[cpu] == SWS_WD_PROBING) {
+		if (now_ms >= m->c2_probe_ms[cpu] + (uint64_t)SWS_C2_STUCK_GRACE_MS) {
+			m->c2_wd[cpu] = SWS_WD_STUCK;
+			m->c2_stuck_count++;
+			m->c2_tripped = true;
+			if ((pmu_status_after & 0xfu) == 0u) {
+				m->c2_recover_attempts++;
+				return SWS_WD_RECOVER_CPU_ON;
+			}
+			return SWS_WD_STUCK_TRIP;
+		}
+	}
+	return SWS_WD_NONE;
+}
+
 static inline int
 sws_idle_exit(struct sws_machine *m, uint32_t cpu)
 {
@@ -417,6 +548,10 @@ sws_idle_exit(struct sws_machine *m, uint32_t cpu)
 		m->order_errors++;
 		return -1;
 	}
+	if (m->c2_wd[cpu] == SWS_WD_STUCK) {
+		m->c2_recover_ok++;
+	}
+	m->c2_wd[cpu] = SWS_WD_IDLE;
 	if (m->cpd_active && cpu >= SWS_M3_FIRST) {
 		m->cpd_active = false;
 		m->m3_pmu_restored = true;
@@ -433,6 +568,12 @@ sws_begin_sleep(struct sws_machine *m)
 	if (!sws_system_sleep_allowed(m->mode) || m->phase != SWS_PHASE_AWAKE || m->saved_mask != 0u) {
 		m->order_errors++;
 		return -1;
+	}
+	for (uint32_t c = 1u; c < m->ncpus; c++) {
+		if (m->c2_wd[c] == SWS_WD_STUCK) {
+			m->order_errors++;
+			return -1;
+		}
 	}
 	m->c2_blocked++;
 	m->saved_mask |= SWS_RES_C2_BLOCK;

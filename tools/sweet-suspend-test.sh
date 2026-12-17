@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # Galaxy S9 (STARLTE) CPU idle (Stage A: c2 + M3 CPD) and suspend-to-idle (Stage B: s2idle) policy and
 # save/restore ordering state machine (drivers/power/exynos/hakios.sweet_suspend.h) on this host under
-# ASan/UBSan; then twelve broken copies of the header must each fail.
+# ASan/UBSan; then eighteen broken copies of the header must each fail.
 # usage: tools/sweet-suspend-test.sh [seeds]
 set -e
 cd "$(dirname "$0")/.."
@@ -44,3 +44,9 @@ broken 's/if (m->cpu\[c\] != SWS_CPU_C2 && m->cpu\[c\] != SWS_CPU_M3OFF)/if (0)/
 broken 's/m->cpu\[cpu\] != SWS_CPU_M3OFF/true/' "m3off offline core not skipped during system sleep"
 broken 's/m->abstime_offset = m->wake_abstime - hwclock_wake;/m->abstime_offset = 0;/' "mach_absolute_time not paused across sleep"
 broken 's/!sws_all_secondaries_asleep(m)/false/' "boot CPU allowed to sleep while secondaries still online"
+broken 's/if ((symbol_pa >> 32) != 0ULL)/if (0)/' "bank-1 entry PA passed to 32-bit EL3 without trampoline"
+broken 's/if (raw < SWS_CPU_INFORM_NUM)/if (1)/' "unknown CPU_INFORM >= 7 treated as clearable hint"
+broken 's/if (m->c2_selfcheck_refused\[cpu\] != 0u)/if (0)/' "core that failed c2 self-check still entered c2"
+broken 's/if (m->c2_max_entries != 0u && m->c2_cpu_entries\[cpu\] >= m->c2_max_entries)/if (0)/' "sweetc2max entry cap ignored"
+broken 's/m->c2_tripped = true;/m->c2_tripped = false;/' "overdue core did not trip global c2 disable"
+broken 's/if ((pmu_status_after & 0xfu) == 0u)/if (1)/' "watchdog issued CPU_ON while PMU still read core powered on"

@@ -7,9 +7,11 @@
  *   1. sweetsleep= bitmask gating (default off, Stage A never enables system sleep, core 0 never enters c2/CPD).
  *   2. Exynos 9810 PSCI power_state packing and ALIVE GPIO / GIC wake-source decoding & priority.
  *   3. Stage A core c2 and M3 cluster power-down (CPD) residency, cluster-1-only, and all-4-M3 invariants.
- *   4. Stage B s2idle save/restore strict LIFO ordering (including deliberate out-of-order rejection tests).
- *   5. m3off=2 composition, PSCI CPU_OFF fallback to WFE-park, and mach_absolute_time pause across long sleeps.
- *   6. Randomized multi-seed state-machine model over interleaved Stage A, m3off, and Stage B cycles.
+ *   4. 32-bit bank-0 trampoline routing, ALIVE CPU_INFORM classification, self-check refusals, and sweetc2max caps.
+ *   5. Bounded residency watchdog (overdue timed and untimed E -1 cores, global trip, safe PMU==0 CPU_ON recovery).
+ *   6. Stage B s2idle save/restore strict LIFO ordering (including deliberate out-of-order rejection tests).
+ *   7. m3off=2 composition, PSCI CPU_OFF fallback to WFE-park, and mach_absolute_time pause across long sleeps.
+ *   8. Randomized multi-seed state-machine model over interleaved Stage A, self-check/watchdog, m3off, and Stage B.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +86,24 @@ test_psci_and_wake_sources(void)
 	CHECK(sws_psci_pack_state(0, 0, 1) == SWS_PSCI_STATE_CPD, "CPD pack mismatch: 0x%x", sws_psci_pack_state(0, 0, 1));
 	CHECK(sws_psci_pack_state(1, 0, 0) == SWS_PSCI_STATE_SICD, "SICD pack mismatch: 0x%x", sws_psci_pack_state(1, 0, 0));
 	CHECK(sws_psci_pack_state(0, 0, 3) == SWS_PSCI_STATE_SLEEP, "SLEEP pack mismatch: 0x%x", sws_psci_pack_state(0, 0, 3));
+
+	/* 32-bit EL3 entry PA routing: bank-1 (>= 4 GiB) MUST route through bank-0 trampoline. */
+	CHECK(sws_psci_entry_pa(0ULL, SWS_SMP_TRAMPOLINE_PA) == 0ULL, "zero symbol PA must return 0");
+	CHECK(sws_psci_entry_pa(0x80200000ULL, SWS_SMP_TRAMPOLINE_PA) == 0x80200000ULL, "bank-0 PA should pass through");
+	CHECK(sws_psci_entry_pa(0x881580000ULL, SWS_SMP_TRAMPOLINE_PA) == (uint64_t)SWS_SMP_TRAMPOLINE_PA,
+	    "bank-1 PA 0x881580000 must route through 32-bit trampoline 0x8fffe000");
+	CHECK(sws_psci_entry_pa(0x881580000ULL, 0u) == 0ULL, "bank-1 PA without trampoline must fail closed (0)");
+
+	/* ALIVE PMU CPU_INFORM classification. */
+	CHECK(sws_classify_cpu_inform(SWS_CPU_INFORM_C1) == SWS_INFORM_CLEAN, "0 must classify as CLEAN");
+	for (uint32_t v = 1u; v < SWS_CPU_INFORM_NUM; v++) {
+		CHECK(sws_classify_cpu_inform(v) == SWS_INFORM_STALE_HINT, "hint %u must classify as STALE_HINT", v);
+	}
+	static const uint32_t bad_informs[] = { SWS_CPU_INFORM_NUM, 8u, 0xffu, 0x1234u, 0xdeadbeefu, 0xffffffffu };
+	for (size_t i = 0; i < sizeof(bad_informs) / sizeof(bad_informs[0]); i++) {
+		CHECK(sws_classify_cpu_inform(bad_informs[i]) == SWS_INFORM_UNKNOWN,
+		    "unknown inform 0x%x must classify as UNKNOWN", bad_informs[i]);
+	}
 
 	/* Wake INTID allow-list & mapping. */
 	static const uint32_t wake_ids[] = {
@@ -164,6 +184,81 @@ test_stage_a_c2_and_cpd(void)
 	CHECK(sws_idle_enter(&m, 4u, 20000u, 20000u) == SWS_PSCI_STATE_C2, "M3 core 4 c2");
 	CHECK(sws_idle_enter(&m, 5u, 20000u, 20000u) == SWS_PSCI_STATE_CPD, "M3 CPD with cores 6,7 in m3off failed");
 	CHECK(m.order_errors == 0u, "unexpected order errors in Stage A test: %llu", (unsigned long long)m.order_errors);
+}
+
+static void
+test_selfcheck_and_watchdog(void)
+{
+	struct sws_machine m;
+	sws_machine_init(&m, SWS_F_S2IDLE | SWS_F_IDLE_A55, 8u);
+
+	/* Self-check: cpu1 gets unknown CPU_INFORM (must refuse even if clear_readback_ok=true);
+	 * cpu2 gets stale C2 hint that fails readback clear (must refuse);
+	 * cpu3 gets stale C2 hint that clears cleanly to 0 (must pass). */
+	CHECK(sws_c2_selfcheck(&m, 1u, 0x1234u, true, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "unknown CPU_INFORM must be refused");
+	CHECK(sws_c2_selfcheck(&m, 2u, SWS_CPU_INFORM_C2, false, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "stale hint with failed clear readback must be refused");
+	CHECK(sws_c2_selfcheck(&m, 3u, SWS_CPU_INFORM_C2, true, true, true, true) == 0u,
+	    "stale hint that cleared to 0 should pass self-check");
+	CHECK(sws_c2_selfcheck(&m, 0u, 0u, true, true, true, true) != 0u, "boot cpu 0 self-check must refuse");
+
+	/* Refused cores must NEVER enter c2 while a passing sibling core enters cleanly. */
+	CHECK(sws_idle_enter_timed(&m, 1u, 10000u, 10000u, 100ULL, true, 0ULL) == 0u, "refused cpu1 entered c2");
+	CHECK(sws_idle_enter_timed(&m, 2u, 10000u, 10000u, 100ULL, true, 0ULL) == 0u, "refused cpu2 entered c2");
+	CHECK(m.c2_refuse_check == 2u, "refuse_check counter want 2 got %llu", (unsigned long long)m.c2_refuse_check);
+
+	/* Verify sweetc2max cap (c2_max_entries = 2) on cpu3. */
+	m.c2_max_entries = 2u;
+	CHECK(sws_idle_enter_timed(&m, 3u, 10000u, 10000u, 1000ULL, true, 0ULL) == SWS_PSCI_STATE_C2, "cpu3 entry 1");
+	/* Watchdog probe on untimed (E -1) entry at 1000 + 5000 = 6000 ms; waking on probe must NOT trip! */
+	CHECK(sws_c2_watchdog_step(&m, 3u, 5999ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_NONE, "probed early");
+	CHECK(sws_c2_watchdog_step(&m, 3u, 6000ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_PROBE_IPI,
+	    "untimed core not probed at 5000 ms");
+	CHECK(!m.c2_tripped && m.c2_wd[3] == SWS_WD_PROBING, "probe should not trip immediately");
+	CHECK(sws_idle_exit(&m, 3u) == 0, "cpu3 wake on probe failed");
+	CHECK(!m.c2_tripped && m.c2_stuck_count == 0u && m.c2_recover_ok == 0u, "normal probe wake miscounted");
+
+	/* 2nd entry: hits cap afterwards. */
+	CHECK(sws_idle_enter_timed(&m, 3u, 10000u, 10000u, 7000ULL, false, 7500ULL) == SWS_PSCI_STATE_C2, "cpu3 entry 2");
+	CHECK(sws_idle_exit(&m, 3u) == 0, "cpu3 exit 2");
+	CHECK(sws_idle_enter_timed(&m, 3u, 10000u, 10000u, 8000ULL, true, 0ULL) == 0u, "cpu3 exceeded c2_max_entries");
+	CHECK(m.c2_refuse_limit == 1u, "c2_refuse_limit want 1 got %llu", (unsigned long long)m.c2_refuse_limit);
+
+	/* Now lift cap, re-enable cpu1 cleanly, and model cpu3 entering untimed (E -1) and NEVER resuming
+	 * with PMU_STATUS == 0x0 (core genuinely powered off -> safe PSCI CPU_ON recovery). */
+	m.c2_max_entries = 0u;
+	CHECK(sws_c2_selfcheck(&m, 1u, SWS_CPU_INFORM_C1, true, true, true, true) == 0u, "cpu1 clean check");
+	CHECK(sws_idle_enter_timed(&m, 3u, 10000u, 10000u, 10000ULL, true, 0ULL) == SWS_PSCI_STATE_C2, "cpu3 stuck entry");
+	CHECK(sws_c2_watchdog_step(&m, 3u, 15000ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_PROBE_IPI, "stuck probe");
+	CHECK(sws_c2_watchdog_step(&m, 3u, 16999ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_NONE, "tripped before grace");
+	CHECK(sws_c2_watchdog_step(&m, 3u, 17000ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_RECOVER_CPU_ON,
+	    "powered-off overdue core must trip and request safe CPU_ON recovery");
+	CHECK(m.c2_tripped && m.c2_stuck_count == 1u && m.c2_recover_attempts == 1u && m.c2_wd[3] == SWS_WD_STUCK,
+	    "watchdog trip counters/state wrong");
+	/* Global disable: sibling cpu1 must be blocked from entering c2 after trip. */
+	CHECK(sws_idle_enter_timed(&m, 1u, 10000u, 10000u, 17100ULL, true, 0ULL) == 0u,
+	    "sibling cpu1 entered c2 after global watchdog trip");
+	CHECK(m.c2_refuse_tripped == 1u, "c2_refuse_tripped want 1 got %llu", (unsigned long long)m.c2_refuse_tripped);
+	/* System sleep must refuse while a core is stuck in c2. */
+	CHECK(sws_begin_sleep(&m) < 0, "system sleep allowed while cpu3 stuck in c2");
+	/* Repeated step while already stuck is a no-op (no double CPU_ON). */
+	CHECK(sws_c2_watchdog_step(&m, 3u, 20000ULL, 0x0u, SWS_C2_UNTIMED_PROBE_MS) == SWS_WD_NONE, "double recovery");
+	/* CPU_ON succeeds -> core resumes into sweet_c2_resume -> sws_idle_exit: recovery counted, trip stays latched. */
+	CHECK(sws_idle_exit(&m, 3u) == 0, "recovered cpu3 exit failed");
+	CHECK(m.c2_recover_ok == 1u && m.c2_wd[3] == SWS_WD_IDLE && m.c2_tripped, "recovery latch wrong");
+	CHECK(sws_idle_enter_timed(&m, 3u, 10000u, 10000u, 21000ULL, true, 0ULL) == 0u, "recovered cpu3 re-entered after trip");
+
+	/* Timed overdue core where PMU_STATUS == 0xF (still powered ON / hung): MUST trip WITHOUT issuing CPU_ON! */
+	struct sws_machine m2;
+	sws_machine_init(&m2, SWS_F_IDLE_A55, 8u);
+	CHECK(sws_idle_enter_timed(&m2, 2u, 10000u, 10000u, 1000ULL, false, 1500ULL) == SWS_PSCI_STATE_C2, "m2 timed enter");
+	CHECK(sws_c2_watchdog_step(&m2, 2u, 2499ULL, 0xfu, 5000u) == SWS_WD_NONE, "timed core probed before deadline+1s");
+	CHECK(sws_c2_watchdog_step(&m2, 2u, 2500ULL, 0xfu, 5000u) == SWS_WD_PROBE_IPI, "timed core not probed at deadline+1s");
+	CHECK(sws_c2_watchdog_step(&m2, 2u, 4500ULL, 0xfu, 5000u) == SWS_WD_STUCK_TRIP,
+	    "powered-on overdue core must trip WITHOUT CPU_ON");
+	CHECK(m2.c2_tripped && m2.c2_stuck_count == 1u && m2.c2_recover_attempts == 0u,
+	    "powered-on stuck core wrongly attempted CPU_ON");
 }
 
 static void
@@ -248,8 +343,21 @@ test_randomized_model(int seeds)
 		uint32_t ncpus = cpu_counts[rnd(sizeof(cpu_counts) / sizeof(cpu_counts[0]))];
 		struct sws_machine m;
 		sws_machine_init(&m, mode, ncpus);
+		if (rnd(3u) == 0u) {
+			m.c2_max_entries = 2u + (uint32_t)rnd(6u);
+		}
+		uint32_t refused_mask = 0u;
+		for (uint32_t c = 1u; c < ncpus; c++) {
+			uint32_t raw_inf = (uint32_t)(rnd(8u) == 0u ? (SWS_CPU_INFORM_NUM + rnd(16u)) : rnd(SWS_CPU_INFORM_NUM));
+			bool clr_ok = rnd(10u) != 0u;
+			uint32_t why = sws_c2_selfcheck(&m, c, raw_inf, clr_ok, true, true, true);
+			if (why != 0u) {
+				refused_mask |= 1u << c;
+			}
+		}
 
 		uint64_t hwclock = 26000000ULL * (10u + rnd(100u));
+		uint64_t now_ms = 1000ULL;
 		uint64_t abstime_offset = 0;
 		uint64_t prev_abs = hwclock;
 		uint64_t expected_cycles = 0;
@@ -258,6 +366,7 @@ test_randomized_model(int seeds)
 			/* Phase 1: random Stage A idle c2 / CPD + optional m3off churn while awake. */
 			for (int step = 0; step < 12; step++) {
 				hwclock += 26000ULL * (1u + rnd(50u));
+				now_ms += 10u + rnd(500u);
 				if (ncpus == 8u && rnd(5u) == 0u) {
 					uint32_t mc = 5u + (uint32_t)rnd(3u);
 					if (m.cpu[mc] == SWS_CPU_ONLINE) {
@@ -271,12 +380,29 @@ test_randomized_model(int seeds)
 					if (m.cpu[c] == SWS_CPU_ONLINE) {
 						uint32_t pred = (uint32_t)(500u + rnd(20000u));
 						uint32_t last = (uint32_t)(500u + rnd(20000u));
-						uint32_t ps = sws_idle_enter(&m, c, pred, last);
+						bool untimed = rnd(3u) == 0u;
+						uint32_t ps = sws_idle_enter_timed(&m, c, pred, last, now_ms, untimed, now_ms + (pred / 1000u));
+						if (ps != 0u) {
+							CHECK((refused_mask & (1u << c)) == 0u, "seed %d refused cpu %u entered c2", s, c);
+							CHECK(!m.c2_tripped, "seed %d entered c2 after trip", s);
+							CHECK(m.c2_max_entries == 0u || m.c2_cpu_entries[c] <= m.c2_max_entries,
+							    "seed %d cpu %u exceeded c2_max_entries", s, c);
+						}
 						if (ps == SWS_PSCI_STATE_CPD) {
 							CHECK(c >= SWS_M3_FIRST && sws_cpd_allowed(mode) && pred >= SWS_RESIDENCY_CPD_US,
 							    "seed %d invalid CPD on cpu %u", s, c);
 						}
 					} else if (m.cpu[c] == SWS_CPU_C2 || m.cpu[c] == SWS_CPU_CPD) {
+						if (rnd(15u) == 0u) {
+							/* Exercise watchdog probe -> overdue trip -> CPU_ON recovery. */
+							now_ms += SWS_C2_UNTIMED_PROBE_MS + 100u;
+							(void)sws_c2_watchdog_step(&m, c, now_ms, 0x0u, SWS_C2_UNTIMED_PROBE_MS);
+							now_ms += SWS_C2_STUCK_GRACE_MS + 100u;
+							enum sws_wd_action act = sws_c2_watchdog_step(&m, c, now_ms, 0x0u, SWS_C2_UNTIMED_PROBE_MS);
+							if (act == SWS_WD_RECOVER_CPU_ON) {
+								CHECK(m.c2_tripped, "seed %d recovery without trip", s);
+							}
+						}
 						CHECK(sws_idle_exit(&m, c) == 0, "seed %d idle exit cpu %u", s, c);
 					}
 				}
@@ -353,6 +479,7 @@ main(int argc, char **argv)
 	test_boot_arg_gating();
 	test_psci_and_wake_sources();
 	test_stage_a_c2_and_cpd();
+	test_selfcheck_and_watchdog();
 	test_stage_b_ordering_and_negative();
 	test_randomized_model(seeds);
 	if (fails) {
