@@ -116,6 +116,7 @@ power/exynos bsd/dev/hakios.scion_gov.c
 power/exynos bsd/dev/hakios.exynos_tmu.c
 power/exynos bsd/dev/hakios.exynos_mct.h
 power/exynos bsd/dev/hakios.sweet_suspend.h
+power/exynos bsd/dev/hakios.sweet_suspend_hw.h
 power/exynos bsd/dev/hakios.exynos_tmu.h
 power/exynos bsd/dev/hakios.thermal_gov.h
 power/exynos bsd/dev/hakios.exynos_poweroff.c
