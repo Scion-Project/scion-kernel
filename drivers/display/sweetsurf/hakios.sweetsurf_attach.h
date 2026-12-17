@@ -90,7 +90,7 @@ ssa_enabled(int found, uint32_t value)
 static inline int
 ssa_parse(const uint8_t *in, uint64_t len, struct ssa_request *req)
 {
-	if (in == 0 || len != SSA_IN_BYTES) {
+	if (!in || len != SSA_IN_BYTES) {
 		return 0;
 	}
 	req->attachments = in;
