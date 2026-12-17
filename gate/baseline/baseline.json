@@ -8,20 +8,180 @@
   "measured_on": "phone 2 (23edfb2021027ece), 15-16 Dec 2026, by scion-gpufault (agt_2bf214db): fps G1 G2 G4, 2 h flicks S, 50 cycles LC1, idle ID1 (notes/scion/gpufault-1215.md)"
  },
  "fps": {
-  "flicks":    {"fps": 58.68, "spread": 0.37, "gt33": 1.40, "gt33_spread": 0.27, "runs": [58.82, 58.96, 58.27]},
-  "settings":  {"fps": 54.35, "spread": 0.15, "gt33": 6.20, "gt33_spread": 0.06, "runs": [54.52, 54.22, 54.32]},
-  "openclose": {"fps": 55.72, "spread": 0.15, "gt33": 3.36, "gt33_spread": 0.18, "runs": [55.64, 55.63, 55.89]},
-  "switcher":  {"fps": 56.85, "spread": 0.43, "gt33": 3.07, "gt33_spread": 0.65, "runs": [57.05, 56.36, 57.15]}
+  "flicks": {
+   "fps": 58.68,
+   "spread": 0.37,
+   "gt33": 1.4,
+   "gt33_spread": 0.27,
+   "runs": [
+    58.82,
+    58.96,
+    58.27
+   ]
+  },
+  "settings": {
+   "fps": 54.35,
+   "spread": 0.15,
+   "gt33": 6.2,
+   "gt33_spread": 0.06,
+   "runs": [
+    54.52,
+    54.22,
+    54.32
+   ]
+  },
+  "openclose": {
+   "fps": 55.72,
+   "spread": 0.15,
+   "gt33": 3.36,
+   "gt33_spread": 0.18,
+   "runs": [
+    55.64,
+    55.63,
+    55.89
+   ]
+  },
+  "switcher": {
+   "fps": 56.85,
+   "spread": 0.43,
+   "gt33": 3.07,
+   "gt33_spread": 0.65,
+   "runs": [
+    57.05,
+    56.36,
+    57.15
+   ]
+  }
  },
- "fps_by_phone": {},
- "lock": {"cycles": 50, "dark": 50, "first_press_wakes": 50, "extra_presses": 0, "wake": "display on in the same log second as the press (H1c has no ms line)", "peak_c": 62.3},
- "stress": {"seconds": 7200, "kind": "flickS (Today view / page 2) only; the gate's mixed stress has no baseline run yet", "as_fault": 0, "failed_cb": 0, "crash_lines": 0, "peak_c": 68.2},
- "idle": {"seconds": 1656, "first_frame": 0, "cameracaptured_exit": 0, "sleep": 0, "memexc": 0, "crash_exits": 0, "extra": 0, "peak_c": 60.4},
+ "fps_by_phone": {
+  "p2": {
+   "flicks": {
+    "fps": 57.66,
+    "spread": 1.07,
+    "gt33": 2.23,
+    "gt33_spread": 0.35,
+    "runs": [
+     56.4,
+     58.3,
+     58.2
+    ],
+    "run": "p2-AB-stable"
+   },
+   "settings": {
+    "fps": 53.91,
+    "spread": 0.26,
+    "gt33": 6.74,
+    "gt33_spread": 0.66,
+    "runs": [
+     53.6,
+     54.0,
+     54.1
+    ],
+    "run": "p2-AB-stable"
+   },
+   "openclose": {
+    "fps": 56.47,
+    "spread": 0.7,
+    "gt33": 2.72,
+    "gt33_spread": 0.38,
+    "runs": [
+     57.0,
+     55.7,
+     56.8
+    ],
+    "run": "p2-AB-stable"
+   },
+   "switcher": {
+    "fps": 55.36,
+    "spread": 1.0,
+    "gt33": 4.97,
+    "gt33_spread": 1.54,
+    "runs": [
+     56.5,
+     55.0,
+     54.6
+    ],
+    "run": "p2-AB-stable"
+   }
+  },
+  "p1": {
+   "flicks": {
+    "fps": 58.74,
+    "spread": 0.0,
+    "gt33": 1.24,
+    "gt33_spread": 0.0,
+    "runs": [
+     58.7
+    ],
+    "run": "p1-S1-quick"
+   },
+   "settings": {
+    "fps": 55.13,
+    "spread": 0.0,
+    "gt33": 6.47,
+    "gt33_spread": 0.0,
+    "runs": [
+     55.1
+    ],
+    "run": "p1-S1-quick"
+   },
+   "openclose": {
+    "fps": 55.1,
+    "spread": 0.0,
+    "gt33": 3.52,
+    "gt33_spread": 0.0,
+    "runs": [
+     55.1
+    ],
+    "run": "p1-S1-quick"
+   },
+   "switcher": {
+    "fps": 54.3,
+    "spread": 0.0,
+    "gt33": 5.71,
+    "gt33_spread": 0.0,
+    "runs": [
+     54.3
+    ],
+    "run": "p1-S1-quick"
+   }
+  }
+ },
+ "lock": {
+  "cycles": 50,
+  "dark": 50,
+  "first_press_wakes": 50,
+  "extra_presses": 0,
+  "wake": "display on in the same log second as the press (H1c has no ms line)",
+  "peak_c": 62.3
+ },
+ "stress": {
+  "seconds": 7200,
+  "kind": "flickS (Today view / page 2) only; the gate's mixed stress has no baseline run yet",
+  "as_fault": 0,
+  "failed_cb": 0,
+  "crash_lines": 0,
+  "peak_c": 68.2
+ },
+ "idle": {
+  "seconds": 1656,
+  "first_frame": 0,
+  "cameracaptured_exit": 0,
+  "sleep": 0,
+  "memexc": 0,
+  "crash_exits": 0,
+  "extra": 0,
+  "peak_c": 60.4
+ },
  "crash_sigs": [],
- "known_fail": ["tear", "shot.lock"],
+ "known_fail": [
+  "tear",
+  "shot.lock"
+ ],
  "known_fail_why": {
   "tear": "H1c blanks the lock by a CPU pixel fade (read/halve/write of the scanned-out framebuffer each vsync): seen as bands sweeping down (fadeoff-1216). Fixed by sweetfb_fadeoff (sk #760, xnu #149), not yet in stable.",
   "shot.lock": "the lock screen's upper ~45% (poster above the curtain, clock) is blown out to ~255 white: top region clip 0.88-0.94, mean 235-248 in the shots (fadeoff-1216 colour finding); the absolute limit (clip <= 0.75, mean <= 228) fails it whatever the reference."
  },
- "refs": "pictures under baseline/refs/<phone>/ on the Mac mini only (never in git: pictures of iOS screens). Their sha256 go in baseline/refs/README.md when they are taken."
+ "refs": "pictures under baseline/refs/<phone>/ on the Mac mini only (never in git: pictures of iOS screens). Their sha256 go in baseline/refs/README.md when they are taken.",
+ "fps_doc": "fps_by_phone (17 Dec) is the stable image measured by the gate's own suite/fps.sh on each phone: p2 = run p2-AB-stable (3 rounds a leg, 02:04Z 17 Dec), p1 = run p1-S1-quick (1 round a leg, so spread 0: the margins are the thresholds' minimums). 'fps' (the old phone-2 numbers from gpufault-1215's own runs, another method: switcher 56.85 vs 55.36 by fps.sh on the same phone and image) is kept only as the fallback for a phone with no entry."
 }
