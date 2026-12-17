@@ -578,6 +578,8 @@ nmd_native(void)
    return nmd_is_native;
 }
 
+bool (*nmd_texture_swizzle)(NmbTexture *, uint64_t);
+
 /* metal2vulkan's device for this process, when it may have one. /var/local/mtl2-bridge (mtl2-clients' syntax) names the
  * processes that may; absent, every process may, as before the file existed. A PanVK device wires 57 MiB before its first
  * texture (docs/ios27/METAL-MEMORY.md), so a root that gives every process a device (METAL_EVERYWHERE=1) lists the
@@ -709,6 +711,8 @@ nmd_device_open(const char *loader, const char *cache)
    nmd_mm_wait = t.command_buffer_wait;
    t.command_buffer_release = nmd_command_buffer_release;
    nmd = t;
+   /* Metal's texture swizzle: beside the ABI, so a library from before it still loads (and swizzles nothing, as before) */
+   nmd_texture_swizzle = (bool (*)(NmbTexture *, uint64_t))dlsym(h, "mm_texture_swizzle");
    __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
    atexit(nmd_clean_exit);
 #ifdef __APPLE__
@@ -760,10 +764,11 @@ def main():
         h.write("/* The device, from the driver /var/local/mtl2-native picks for this process (the bridge by default). */\n")
         h.write("NmbDevice *nmd_device_open(const char *loader, const char *cache);\n")
         h.write("/* 1 when this process runs on mali-metal. */\nint nmd_native(void);\n")
+        h.write("/* mali-metal's mm_texture_swizzle (Metal's swizzle of a texture or a view no other object holds, MTLTextureSwizzleChannels as\n"
+                " * four bytes, red's lowest): NULL on the bridge or with a library that has none. */\n"
+                "extern bool (*nmd_texture_swizzle)(NmbTexture *, uint64_t);\n")
         h.write("/* The app went to the background (1) or came back (0): not armed while there (UIKit's notifications on Darwin). */\n")
-        h.write("void nmd_app_state(int background);\n")
-        h.write("#ifdef __cplusplus\n}\n#endif\n")
-        h.write("#ifndef NMD_NO_MACROS\n")
+        h.write("void nmd_app_state(int background);\n#ifdef __cplusplus\n}\n#endif\n#ifndef NMD_NO_MACROS\n")
         for _, name, _ in protos:
             h.write(f"#define {name} (nmd.{name[4:]})\n")
         h.write("#endif\n#endif\n")
@@ -780,8 +785,7 @@ def main():
         c.write("struct nmd_table nmd = {\n")
         for _, name, _ in protos:
             c.write(f"   {name},\n")
-        c.write("};\n\n")
-        c.write("static const struct {\n   const char *name;\n   size_t offset;\n} nmd_names[] = {\n")
+        c.write("};\n\nstatic const struct {\n   const char *name;\n   size_t offset;\n} nmd_names[] = {\n")
         for _, name, _ in protos:
             c.write(f"   {{\"{name}\", offsetof(struct nmd_table, {name[4:]})}},\n")
         c.write("};\n")

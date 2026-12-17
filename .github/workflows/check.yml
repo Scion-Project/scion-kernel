@@ -188,6 +188,8 @@ jobs:
         run: bash tools/ios27/fullroot/mtl2-native-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
         run: sh tools/s6e3ha8-gamma-test.sh
+      - name: "The Galaxy S9 panel's colour block (hakios.s6e3ha8_color.h): the DF of each panel_color mode against the register's layout by hand, and every broken variant caught (sanitizers)"
+        run: sh tools/s6e3ha8-color-test.sh
       - name: "The Galaxy S9 panel's reads (hakios.s6e3ha8_rx.h) against a made-up DSIM: an error report before the answer, a late answer, an earlier answer still streaming in, offset reads; every variant broken on purpose caught (sanitizers)"
         run: sh tools/s6e3ha8-rx-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
@@ -248,6 +250,8 @@ jobs:
         run: sh tools/sweetfb-frameinfo-test.sh
       - name: The framebuffer's lock blank (hakios.sweetfb_lockblank.h) blacks the panel after a lock and lights it with iOS's next frame, never blacks a screen iOS draws, and four broken rules fail, over a model of iOS 27's locks and wakes (sanitizers)
         run: sh tools/sweetfb-lockblank-test.sh
+      - name: The framebuffer's display off and on in the panel (hakios.sweetfb_fadeoff.h) dims a lock in small brightness steps to a display off, lights a wake only after iOS's new frame (never later than 500 ms) at the level from before the lock's dim, and six broken variants fail (sanitizers)
+        run: sh tools/sweetfb-fadeoff-test.sh
       - name: The S9 backlight's rules (hakios.sweetbl_policy.h) - CoreBrightness gets a full calibration and a rising nits table, iOS's display off is honoured after a Power press or once the display has been on 30 s but never for the boot's own off, system sleep stays disabled unless sweetsleep=1, and the service withdraws itself after two early backboardd deaths in a row (each process once, whatever its clients); seven broken rules fail (sanitizers)
         run: sh tools/sweetbl-policy-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
