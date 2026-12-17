@@ -24,6 +24,7 @@ drivers/display/panel/hakios.s6e3ha8_gamma.h bsd/dev/hakios.s6e3ha8_gamma.h
 drivers/display/panel/hakios.s6e3ha8_color.h bsd/dev/hakios.s6e3ha8_color.h
 drivers/display/panel/hakios.s6e3ha8_star2.h bsd/dev/hakios.s6e3ha8_star2.h
 drivers/display/panel/hakios.s6e3ha8_rx.h bsd/dev/hakios.s6e3ha8_rx.h
+drivers/display/panel/hakios.s6e3ha8_state.h bsd/dev/hakios.s6e3ha8_state.h
 drivers/display/sweetfb/hakios.sweetfb_present.h iokit/Kernel/arm/hakios.sweetfb_present.h
 drivers/display/sweetfb/hakios.sweetfb_frameinfo.h iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 drivers/display/sweetfb/hakios.sweetfb_lockblank.h iokit/Kernel/arm/hakios.sweetfb_lockblank.h

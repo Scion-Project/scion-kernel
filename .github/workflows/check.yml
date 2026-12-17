@@ -194,6 +194,8 @@ jobs:
         run: sh tools/s6e3ha8-color-test.sh
       - name: "The Galaxy S9 panel's reads (hakios.s6e3ha8_rx.h) against a made-up DSIM: an error report before the answer, a late answer, an earlier answer still streaming in, offset reads; every variant broken on purpose caught (sanitizers)"
         run: sh tools/s6e3ha8-rx-test.sh
+      - name: "The Galaxy S9 panel's state read back (hakios.s6e3ha8_state.h, kern.hakios.panel_state): every byte of CA/B1/DF/DE/DD drifting changes the line, a missing read is not as sent; every broken variant caught (sanitizers)"
+        run: sh tools/s6e3ha8-state-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
         run: sh tools/lga-panel-test.sh
       - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)

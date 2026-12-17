@@ -58,6 +58,7 @@ display/panel bsd/dev/hakios.s6e3ha8.c
 display/panel bsd/dev/hakios.s6e3ha8_gamma.h
 display/panel bsd/dev/hakios.s6e3ha8_color.h
 display/panel bsd/dev/hakios.s6e3ha8_rx.h
+display/panel bsd/dev/hakios.s6e3ha8_state.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_present.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_lockblank.h
