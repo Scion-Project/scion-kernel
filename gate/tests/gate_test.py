@@ -77,6 +77,50 @@ hd, hn, td = img.load(T + '/home-day.ppm'), img.load(T + '/home-night.ppm'), img
 check('Home on a darker (dynamic) wallpaper is still Home (layout >= 0.6)', img.layout(hn, hd) >= 0.6)
 check('broken: the Today view is not Home (layout < 0.6)', img.layout(td, hd) < 0.6)
 
+
+# --- lock/unlock drift (py/drift.py): cN against c0 -------------------------------------------------------------
+import drift
+ST = 'level 134 0A 9f CA ok B1 040e ok DF ok DE e4e1847d DD 6ec8901d hash c9017955 AS-SENT'   # phone 1, 17 Dec
+check('drift: the real readback line parses', drift.parse_panel(ST) == dict(level=134, **{'0A': '9f', 'CA': 'ok', 'B1': '040e ok', 'DF': 'ok',
+      'DE': 'e4e1847d', 'DD': '6ec8901d', 'hash': 'c9017955', 'as_sent': 'AS-SENT'}))
+check('drift: the same readback passes', drift.panel(ST, ST)[0])
+check('drift: another level (hash not compared) passes when the rest holds', drift.panel(ST, ST.replace('level 134', 'level 90').replace('c9017955', '0badf00d'))[0])
+PV = {'hash moved at the same level (e.g. a colour block mode change)': ST.replace('c9017955', '0badf00d'),
+      'colour block not as sent': ST.replace('DF ok', 'DF DIFF@3 2C/22').replace('AS-SENT', 'NOT-AS-SENT'),
+      'gamma row not as sent': ST.replace('CA ok', 'CA DIFF@0 01/00').replace('AS-SENT', 'NOT-AS-SENT'),
+      'AOR not as sent': ST.replace('040e ok', '0500 DIFF(sent 040e)').replace('AS-SENT', 'NOT-AS-SENT'),
+      'DE (an unsent register) moved, at another level': ST.replace('level 134', 'level 90').replace('e4e1847d', '11111111'),
+      'DD moved': ST.replace('6ec8901d', '22222222'), '0A (power mode) differs': ST.replace('0A 9f', '0A 9c'),
+      'DF never sent (found)': ST.replace('DF ok', 'DF found 12345678'), 'readback missing': '', 'readback garbled': 'sysctl: unknown oid'}
+for name, line in PV.items():
+    check('broken variant FAILS (panel): ' + name, not drift.panel(ST, line)[0])
+dth = json.load(open(os.path.join(G, 'thresholds.json')))
+
+
+def drun(lock_b, home_b, st_b, clock_a='Wed 13:10 PST', clock_b='Wed 13:40 PST', st_a=ST):
+    d = tempfile.mkdtemp(dir=T); os.makedirs(d + '/results'); os.makedirs(d + '/shots')
+    for tag, lk, hm, st, ck in (('c0', poster, icons(day), st_a, clock_a), ('cN', lock_b, home_b, st_b, clock_b)):
+        ppm('%s/shots/drift-lock-%s.ppm' % (d, tag), lk); ppm('%s/shots/drift-home-%s.ppm' % (d, tag), hm)
+        open('%s/results/panelstate-%s.txt' % (d, tag), 'w').write(st + '\n'); open('%s/results/clock-%s.txt' % (d, tag), 'w').write(ck + '\n')
+    return drift.judge(d, th=dth)
+check('drift: an unchanged run passes', drun(poster, icons(day), ST)['ok'] is True)
+check('drift: +2 everywhere (capture noise) passes', drun(lambda x, y: tuple(min(255, c + 2) for c in poster(x, y)), icons(day), ST)['ok'] is True)
+DV = {'lock screen blown out at c50 (top band clipped)': (lambda x, y: (252, 252, 250) if 15 <= y < 135 else poster(x, y), icons(day), ST),
+      'lock screen a little more blown out (clip +5 %)': (lambda x, y: (252, 252, 252) if 15 <= y < 135 and x < 8 else poster(x, y), icons(day), ST),
+      'Home warmer (red +20)': (poster, lambda x, y: (min(255, icons(day)(x, y)[0] + 20),) + icons(day)(x, y)[1:], ST),
+      'lock screen brighter (x1.2, same saturation, no clip)': (lambda x, y: tuple(min(249, int(c * 1.2)) for c in poster(x, y)), icons(day), ST),
+      'pictures equal, panel hash moved': (poster, icons(day), PV['hash moved at the same level (e.g. a colour block mode change)']),
+      'pictures equal, readback missing at c50': (poster, icons(day), '')}
+for name, (lk, hm, st) in DV.items():
+    r = drun(lk, hm, st)
+    check('broken variant FAILS (drift): ' + name, r['ok'] is False and not r.get('inconclusive'))
+r = drun(DV['lock screen blown out at c50 (top band clipped)'][0], icons(day), ST, clock_b='Wed 17:20 PST')
+check('drift: a picture change across a wallpaper phase is INCONCLUSIVE, not FAIL or PASS', r['ok'] is None and r.get('inconclusive'))
+r = drun(DV['lock screen blown out at c50 (top band clipped)'][0], icons(day), PV['DD moved'], clock_b='Wed 17:20 PST')
+check('drift: a panel FAIL is a FAIL even across a phase', r['ok'] is False)
+d = tempfile.mkdtemp(dir=T); os.makedirs(d + '/results'); os.makedirs(d + '/shots')
+check('drift: no pictures at all FAILS (MISSING)', drift.judge(d, th=dth)['ok'] is False)
+
 # --- the verdict --------------------------------------------------------------------------------------------
 base = {'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
         'crash_sigs': ['chronod sig 6 pc+0x101fc'], 'known_fail': []}
@@ -94,7 +138,9 @@ def run(mut=None, quick=False, kf=()):
                panel={'ok': True, 'detail': 'boot: MTP (C8) 1, no MTP 0; readback 3/3'},
                cc=dict(hang=None, walk_steps=64, home_cycles=10 if quick else 20, lock_cycles=5 if quick else 10, seconds=700,
                        backboardd=dict(reports=40, frames=9000, n2c_max=61.0, compile_max=4.9, stalls=[], compiles=[], pids=['62']),
-                       others={}, shots=dict(open_vs_home_layout=0.21, closed_vs_home_layout=0.93, open_black=0.05, open_clip=0.02)))
+                       others={}, shots=dict(open_vs_home_layout=0.21, closed_vs_home_layout=0.93, open_black=0.05, open_clip=0.02)),
+               console={'stalls': [], 'hang': None},
+               lockdrift={'ok': True, 'detail': 'panel readback cN = c0; pictures cN = c0 (lock, Home)'})
     if mut: mut(res)
     for k, v in res.items():
         if v is not None: json.dump(v, open('%s/results/%s.json' % (d, k), 'w'))
@@ -118,6 +164,10 @@ V = {
  'a suite missing': lambda r: r.update(fps=None),
  'panel: no MTP, gamma never sent': lambda r: r['panel'].update(ok=False, detail='boot: MTP (C8) 0, no MTP 1'),
  'panel suite missing': lambda r: r.update(panel=None),
+ 'lock/unlock drift (cN differs from c0)': lambda r: r['lockdrift'].update(ok=False, detail='pictures: lock: top clip 0.05 -> 0.40'),
+ 'lockdrift missing (kernel without panel_state, or suite cut)': lambda r: r.update(lockdrift=None),
+ 'phone hang (console silent after the re-enumeration)': lambda r: r['console'].update(hang={'at': '08:25:48', 'detail': 'silent 60 s and 30 s after'}),
+ 'console watcher missing': lambda r: r.update(console=None),
  'an unlisted process killed twice': lambda r: r['stress']['kills'].update(SpringBoard=2),
  'Control Centre freeze: cold shader cache (ccfreeze-1217)': lambda r: r['cc']['backboardd'].update(n2c_max=3829.3, compile_max=3463.4),
  'Control Centre: one small compile on the render thread': lambda r: r['cc']['backboardd'].update(compile_max=56.0),
@@ -149,6 +199,9 @@ check('warm walk: backboardd 2 reports, frame max 58.2, compile max 4.4, no stal
 cold = analyze.stalls([FT % ('21:06:20', '40.0', '2.0'), FT % ('21:06:30', '3829.3', '3463.4'), GP % ('21:06:30', '3829.3', '3463.4')])
 check('broken: cold Control Centre (a 3.8 s frame, 3.5 s of compiles) is a stall and a compile gap',
       cold['backboardd']['stalls'] == [dict(t='21:06:30', n2c_ms=3829.3, compile_ms=3463.4)] and cold['backboardd']['compiles'][0]['pipelines'] == 5)
+r = run(lambda r: r['console'].update(stalls=[{'at': '08:25:48', 'loc': '0x01100000', 'lost': '53380626'}]))
+check('a console stall cured by re-enumeration is reported, not a FAIL (17 Dec: not a hang)', r['verdict'] == 'PASS' and any(
+      i['item'] == 'console' and 'stall' in i['detail'] for i in r['items']))
 import phase
 sp = th['shot_phases'] if 'shot_phases' in th else json.load(open(os.path.join(G, 'thresholds.json')))['shot_phases']
 for clock, want in (('Wed 13:10 PST', 'day'), ('Wed 09:50 PST', 'day'), ('Wed 09:30 PST', None), ('Wed 16:20 PST', None),

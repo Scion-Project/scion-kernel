@@ -13,6 +13,7 @@ A=$ADB; export ADB ANDROID_SERIAL=$SERIAL
 if [ "$($A get-state 2>/dev/null)" != recovery ]; then $C return; fi
 for i in $(seq 1 90); do [ "$($A get-state 2>/dev/null)" = recovery ] && break; sleep 2; done
 [ "$($A get-state)" = recovery ] && [ "$($A get-serialno)" = $SERIAL ] || { echo NO-RECOVERY; exit 1; }
+. $GATE/lib/usb.sh; usb_pin   # this phone's mini USB port, by its serial (suite/conwatch.sh re-enumerates only that one)
 sleep 3; for k in tw_action_vibrate tw_button_vibrate tw_keyboard_vibrate; do $A shell twrp set $k 0 >/dev/null; done
 prot() { $A shell 'for p in BOTA0 BOTA1 EFS PARAM UP_PARAM KEYSTORAGE BOTA2 DTB DTBO RECOVERY RADIO NAD_REFER PERSISTENT MISC STEADY DQMDBG CPEFS OMR HIDDEN CP_DEBUG VENDOR; do echo "$p $(sha256sum /dev/block/by-name/$p | cut -c1-16)"; done' | tr -d '\r'; }
 prot > $RUN/prot-before.txt

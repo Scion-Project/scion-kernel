@@ -136,6 +136,17 @@ def judge(run, quick=False, base=None, th=None):
         item('cc', not fails, '; '.join(fails) or 'walk %d steps, %d+%d Control Centre cycles: backboardd frame max %.0f ms, render-thread compile max %.0f ms; shots ok' % (
             cc.get('walk_steps', 0), cc.get('home_cycles', 0), cc.get('lock_cycles', 0), n2c, comp),
             dict(n2c_max=n2c, compile_max=comp, stalls=len(st), first_stalls=st[:5]))
+    # console: silent > 60 s = re-enumerate the phone's port; back = a console stall (host-side bug, reported), still silent = hang
+    cw = R('console')
+    if cw is None: item('console', None, 'MISSING')
+    elif cw.get('hang'): item('console', False, 'HANG at %s: %s' % (cw['hang']['at'], cw['hang']['detail']))
+    else: item('console', True, ('%d console stall(s) cleared by a USB re-enumeration (not hangs): %s' % (len(cw['stalls']), ', '.join(
+        '%s (%s bytes lost)' % (x['at'], x['lost']) for x in cw['stalls']))) if cw['stalls'] else 'never silent > 60 s', dict(stalls=len(cw['stalls'])))
+    # lock/unlock drift: after the lock cycles, lock screen + Home pictures and the panel readback equal to cycle 0
+    ld = R('lockdrift')
+    if ld is None: item('lockdrift', None, 'MISSING')
+    elif ld.get('inconclusive'): item('lockdrift', None, ld['detail'], dict(inconclusive=True))
+    else: item('lockdrift', ld['ok'], ld['detail'])
     # lock-transition tear
     tr = R('tear')
     if tr is None: item('tear', None, 'MISSING')

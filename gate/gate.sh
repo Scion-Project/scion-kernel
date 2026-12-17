@@ -41,6 +41,7 @@ else step "reboot (image already installed)"; NL0=$PB/logs/con-gate-$TAG.log; : 
  for i in $(seq 1 120); do sleep 3; grep -a -q -E "SWEET LIMITS: SpringBoard|SBMTLC\[[0-9]+ SpringBoard\]" $NL0 && break; done; sleep 75; L=$NL0; home; sleep 20; home; fi
 L=$(cat $PB/logs/current); echo "log $L" > $M
 bash $GATE/suite/heat.sh > $RUN/heat.out 2>&1 & HP=$!
+bash $GATE/suite/conwatch.sh > $RUN/conwatch.out 2>&1 & CP=$!   # console stall (re-enumerate, go on) vs hang
 step boot; bash $GATE/suite/boot.sh 1 > $RUN/boot.out 2>&1
 step panel; bash $GATE/suite/panel.sh 1 > $RUN/panel.out 2>&1; tail -1 $RUN/panel.out
 step "cc $NH+$NK"; bash $GATE/suite/cc.sh $NH $NK > $RUN/cc.out 2>&1; tail -1 $RUN/cc.out
@@ -51,7 +52,7 @@ step "faultleg $SF"; bash $GATE/suite/faultleg.sh $SF > $RUN/faultleg.out 2>&1
 step "stress $SS"; bash $GATE/suite/stress.sh $SS > $RUN/stress.out 2>&1
 step "idle $SI"; bash $GATE/suite/idle.sh $SI > $RUN/idle.out 2>&1
 step crash; python3 $GATE/py/analyze.py crashsigs $L 1 0 > $RUN/results/crash.json
-touch $RUN/DONE; wait $HP 2>/dev/null; L=$(cat $PB/logs/current)
+touch $RUN/DONE; wait $HP $CP 2>/dev/null; L=$(cat $PB/logs/current)
 python3 $GATE/py/analyze.py window $L 1 0 > $RUN/results/whole.json
 step report; python3 $GATE/py/report.py $RUN $Q; rc=$?
 [ -e $RUN/HOT ] && exit 3; exit $rc
