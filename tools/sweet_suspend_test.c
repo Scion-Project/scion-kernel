@@ -94,15 +94,44 @@ test_psci_and_wake_sources(void)
 	    "bank-1 PA 0x881580000 must route through 32-bit trampoline 0x8fffe000");
 	CHECK(sws_psci_entry_pa(0x881580000ULL, 0u) == 0ULL, "bank-1 PA without trampoline must fail closed (0)");
 
-	/* ALIVE PMU CPU_INFORM classification. */
+	/* ALIVE PMU CPU_INFORM classification: 0 clean, 1..6 stale hint, 0x10000 opt-in PSCI_C2, else unknown. */
 	CHECK(sws_classify_cpu_inform(SWS_CPU_INFORM_C1) == SWS_INFORM_CLEAN, "0 must classify as CLEAN");
+	CHECK(!sws_cpu_inform_may_clear(SWS_CPU_INFORM_C1, true), "CLEAN needs no clear");
 	for (uint32_t v = 1u; v < SWS_CPU_INFORM_NUM; v++) {
 		CHECK(sws_classify_cpu_inform(v) == SWS_INFORM_STALE_HINT, "hint %u must classify as STALE_HINT", v);
+		CHECK(sws_cpu_inform_may_clear(v, false), "hint %u should be clearable by default", v);
 	}
-	static const uint32_t bad_informs[] = { SWS_CPU_INFORM_NUM, 8u, 0xffu, 0x1234u, 0xdeadbeefu, 0xffffffffu };
+	CHECK(sws_classify_cpu_inform(SWS_CPU_INFORM_PSCI_C2) == SWS_INFORM_PSCI_C2,
+	    "0x10000 must classify as PSCI_C2");
+	CHECK(!sws_cpu_inform_may_clear(SWS_CPU_INFORM_PSCI_C2, false),
+	    "0x10000 must NOT be clearable without opt-in flag");
+	CHECK(sws_cpu_inform_may_clear(SWS_CPU_INFORM_PSCI_C2, true),
+	    "0x10000 should be clearable with opt-in flag");
+	static const uint32_t bad_informs[] = {
+		SWS_CPU_INFORM_NUM, 8u, 0xffu, 0x1234u, 0xffffu, 0x10001u, 0x20000u, 0xdeadbeefu, 0xffffffffu
+	};
 	for (size_t i = 0; i < sizeof(bad_informs) / sizeof(bad_informs[0]); i++) {
 		CHECK(sws_classify_cpu_inform(bad_informs[i]) == SWS_INFORM_UNKNOWN,
 		    "unknown inform 0x%x must classify as UNKNOWN", bad_informs[i]);
+		CHECK(!sws_cpu_inform_may_clear(bad_informs[i], true),
+		    "unknown inform 0x%x must NEVER be clearable even with opt-in flag", bad_informs[i]);
+	}
+
+	/* PSCI CPU_SUSPEND 64-bit x0 classification (cpu5's 0xC0220000 must NEVER classify as OK). */
+	CHECK(sws_classify_psci_suspend_rc(0ULL) == SWS_PSCI_RC_OK, "0 must classify as PSCI_RC_OK");
+	for (int32_t e = -1; e >= -9; e--) {
+		CHECK(sws_classify_psci_suspend_rc((uint64_t)(uint32_t)e) == SWS_PSCI_RC_STD_ERR,
+		    "zero-extended PSCI err %d must classify as STD_ERR", e);
+		CHECK(sws_classify_psci_suspend_rc((uint64_t)(int64_t)e) == SWS_PSCI_RC_STD_ERR,
+		    "sign-extended PSCI err %d must classify as STD_ERR", e);
+	}
+	static const uint64_t non_psci[] = {
+		0x00000000c0220000ULL, 0xffffffffc0220000ULL, 0x0000000100000000ULL,
+		0x00000001ffffffffULL, 0x0000000000000001ULL, (uint64_t)(int64_t)-10, 0xdeadbeef00000000ULL
+	};
+	for (size_t i = 0; i < sizeof(non_psci) / sizeof(non_psci[0]); i++) {
+		CHECK(sws_classify_psci_suspend_rc(non_psci[i]) == SWS_PSCI_RC_NON_PSCI,
+		    "non-PSCI x0 0x%llx must classify as NON_PSCI", (unsigned long long)non_psci[i]);
 	}
 
 	/* Wake INTID allow-list & mapping. */
@@ -192,16 +221,25 @@ test_selfcheck_and_watchdog(void)
 	struct sws_machine m;
 	sws_machine_init(&m, SWS_F_S2IDLE | SWS_F_IDLE_A55, 8u);
 
-	/* Self-check: cpu1 gets unknown CPU_INFORM (must refuse even if clear_readback_ok=true);
-	 * cpu2 gets stale C2 hint that fails readback clear (must refuse);
+	/* Self-check: cpu1 gets 0x10000 without opt-in flag (must refuse even if readback ok);
+	 * cpu2 gets 0x10000 with opt-in flag but failed readback (must refuse);
 	 * cpu3 gets stale C2 hint that clears cleanly to 0 (must pass). */
-	CHECK(sws_c2_selfcheck(&m, 1u, 0x1234u, true, true, true, true) == SWS_C2_REFUSE_INFORM,
-	    "unknown CPU_INFORM must be refused");
+	CHECK(sws_c2_selfcheck(&m, 1u, SWS_CPU_INFORM_PSCI_C2, true, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "0x10000 without opt-in flag must be refused");
+	CHECK(sws_c2_selfcheck_ex(&m, 1u, 0x10001u, true, true, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "unknown 0x10001 must be refused even with opt-in flag");
+	CHECK(sws_c2_selfcheck_ex(&m, 2u, SWS_CPU_INFORM_PSCI_C2, true, false, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "0x10000 with failed clear readback must be refused");
 	CHECK(sws_c2_selfcheck(&m, 2u, SWS_CPU_INFORM_C2, false, true, true, true) == SWS_C2_REFUSE_INFORM,
 	    "stale hint with failed clear readback must be refused");
 	CHECK(sws_c2_selfcheck(&m, 3u, SWS_CPU_INFORM_C2, true, true, true, true) == 0u,
 	    "stale hint that cleared to 0 should pass self-check");
 	CHECK(sws_c2_selfcheck(&m, 0u, 0u, true, true, true, true) != 0u, "boot cpu 0 self-check must refuse");
+	/* Opt-in clear of exact 0x10000 with verified readback == 0 passes on cpu1 (re-refuse below for entry test). */
+	CHECK(sws_c2_selfcheck_ex(&m, 1u, SWS_CPU_INFORM_PSCI_C2, true, true, true, true, true) == 0u,
+	    "exact 0x10000 with opt-in flag and readback==0 should pass");
+	CHECK(sws_c2_selfcheck(&m, 1u, 0x1234u, true, true, true, true) == SWS_C2_REFUSE_INFORM,
+	    "unknown CPU_INFORM must be refused");
 
 	/* Refused cores must NEVER enter c2 while a passing sibling core enters cleanly. */
 	CHECK(sws_idle_enter_timed(&m, 1u, 10000u, 10000u, 100ULL, true, 0ULL) == 0u, "refused cpu1 entered c2");
@@ -347,10 +385,21 @@ test_randomized_model(int seeds)
 			m.c2_max_entries = 2u + (uint32_t)rnd(6u);
 		}
 		uint32_t refused_mask = 0u;
+		bool allow_psci_c2 = rnd(2u) != 0u;
 		for (uint32_t c = 1u; c < ncpus; c++) {
-			uint32_t raw_inf = (uint32_t)(rnd(8u) == 0u ? (SWS_CPU_INFORM_NUM + rnd(16u)) : rnd(SWS_CPU_INFORM_NUM));
+			uint64_t r = rnd(10u);
+			uint32_t raw_inf = (r == 0u) ? SWS_CPU_INFORM_PSCI_C2 :
+			    (r == 1u) ? (uint32_t)(SWS_CPU_INFORM_PSCI_C2 + 1u + rnd(4u)) :
+			    (r == 2u) ? (uint32_t)(SWS_CPU_INFORM_NUM + rnd(16u)) :
+			    (uint32_t)rnd(SWS_CPU_INFORM_NUM);
 			bool clr_ok = rnd(10u) != 0u;
-			uint32_t why = sws_c2_selfcheck(&m, c, raw_inf, clr_ok, true, true, true);
+			uint32_t why = sws_c2_selfcheck_ex(&m, c, raw_inf, allow_psci_c2, clr_ok, true, true, true);
+			if (raw_inf == SWS_CPU_INFORM_PSCI_C2 && (!allow_psci_c2 || !clr_ok)) {
+				CHECK((why & SWS_C2_REFUSE_INFORM) != 0u, "seed %d 0x10000 wrongly passed", s);
+			}
+			if (sws_classify_cpu_inform(raw_inf) == SWS_INFORM_UNKNOWN) {
+				CHECK((why & SWS_C2_REFUSE_INFORM) != 0u, "seed %d unknown 0x%x wrongly passed", s, raw_inf);
+			}
 			if (why != 0u) {
 				refused_mask |= 1u << c;
 			}

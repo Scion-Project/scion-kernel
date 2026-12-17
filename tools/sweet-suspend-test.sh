@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # Galaxy S9 (STARLTE) CPU idle (Stage A: c2 + M3 CPD) and suspend-to-idle (Stage B: s2idle) policy and
 # save/restore ordering state machine (drivers/power/exynos/hakios.sweet_suspend.h) on this host under
-# ASan/UBSan; then eighteen broken copies of the header must each fail.
+# ASan/UBSan; then twenty-three broken copies of the header must each fail.
 # usage: tools/sweet-suspend-test.sh [seeds]
 set -e
 cd "$(dirname "$0")/.."
@@ -50,3 +50,8 @@ broken 's/if (m->c2_selfcheck_refused\[cpu\] != 0u)/if (0)/' "core that failed c
 broken 's/if (m->c2_max_entries != 0u && m->c2_cpu_entries\[cpu\] >= m->c2_max_entries)/if (0)/' "sweetc2max entry cap ignored"
 broken 's/m->c2_tripped = true;/m->c2_tripped = false;/' "overdue core did not trip global c2 disable"
 broken 's/if ((pmu_status_after & 0xfu) == 0u)/if (1)/' "watchdog issued CPU_ON while PMU still read core powered on"
+broken 's/return SWS_INFORM_PSCI_C2;/return SWS_INFORM_STALE_HINT;/' "0x10000 treated as default-clearable hint without opt-in flag"
+broken 's/return allow_psci_c2;/return true;/' "0x10000 cleared even when opt-in flag bit 4 is off"
+broken 's/if (ic == SWS_INFORM_PSCI_C2)/if (ic != SWS_INFORM_CLEAN)/' "unknown CPU_INFORM values cleared when opt-in flag bit 4 is on"
+broken 's/return SWS_PSCI_RC_NON_PSCI;/return SWS_PSCI_RC_OK;/' "non-PSCI return 0xC0220000 masked as OK"
+broken 's/if (raw_x0 == 0ULL)/if ((uint32_t)raw_x0 == 0u)/' "non-zero upper 32 bits of SMC64 x0 ignored as OK"

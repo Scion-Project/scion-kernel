@@ -35,9 +35,7 @@
 #define SWS_WAKE_SEC_MASK       0xffu
 #define SWS_WAKE_SEC_DEFAULT    15u
 
-static inline bool
-sws_system_sleep_allowed(uint32_t sweetsleep)
-{
+static inline bool sws_system_sleep_allowed(uint32_t sweetsleep) {
 	return (sweetsleep & SWS_F_S2IDLE) != 0u;
 }
 
@@ -55,21 +53,13 @@ sws_idle_cpu_mask(uint32_t sweetsleep)
 	return mask & ~1u;
 }
 
-static inline bool
-sws_cpd_allowed(uint32_t sweetsleep)
-{
+static inline bool sws_cpd_allowed(uint32_t sweetsleep) {
 	return (sweetsleep & (SWS_F_IDLE_M3 | SWS_F_CPD_M3)) == (SWS_F_IDLE_M3 | SWS_F_CPD_M3);
 }
-
-static inline bool
-sws_sec_cpu_off_wanted(uint32_t sweetsleep)
-{
+static inline bool sws_sec_cpu_off_wanted(uint32_t sweetsleep) {
 	return (sweetsleep & (SWS_F_S2IDLE | SWS_F_SEC_CPU_OFF)) == (SWS_F_S2IDLE | SWS_F_SEC_CPU_OFF);
 }
-
-static inline bool
-sws_psci_probe_wanted(uint32_t sweetsleep)
-{
+static inline bool sws_psci_probe_wanted(uint32_t sweetsleep) {
 	return (sweetsleep & SWS_F_PSCI_PROBE) != 0u;
 }
 
@@ -142,12 +132,15 @@ sws_psci_entry_pa(uint64_t symbol_pa, uint32_t trampoline_pa)
 #define SWS_CPU_INFORM_SLEEP_USBL2 5u
 #define SWS_CPU_INFORM_STOP     6u
 #define SWS_CPU_INFORM_NUM      7u              /* flexpmu_cal_define_exynos9810.h CPU_INFORM_POWERMODE_NUM */
+#define SWS_CPU_INFORM_PSCI_C2  SWS_PSCI_STATE_C2 /* 0x10000: observed at boot on S9 cpu1/cpu2 */
+#define SWS_C2_F_CLEAR_INFORM_C2STATE (1u << 4) /* sweetc2flags=16: opt-in clear of exact 0x10000 */
 
 /* Classify a pre-existing ALIVE PMU CPU_INFORM value before arming c2. */
 enum sws_inform_class {
 	SWS_INFORM_CLEAN = 0,           /* already 0 (C1) */
-	SWS_INFORM_STALE_HINT,          /* 1..6: valid Exynos hint left across warm reset; clear via pmucal_cpu_enable */
-	SWS_INFORM_UNKNOWN              /* >=7: unknown value; refuse core without overwriting */
+	SWS_INFORM_STALE_HINT,          /* 1..6: valid Exynos hint; clear via pmucal_cpu_enable */
+	SWS_INFORM_PSCI_C2,             /* 0x10000: S9 cpu1/cpu2 boot value; clear ONLY with opt-in flag bit 4 */
+	SWS_INFORM_UNKNOWN              /* anything else: refuse core without overwriting */
 };
 
 static inline enum sws_inform_class
@@ -159,7 +152,45 @@ sws_classify_cpu_inform(uint32_t raw)
 	if (raw < SWS_CPU_INFORM_NUM) {
 		return SWS_INFORM_STALE_HINT;
 	}
+	if (raw == SWS_CPU_INFORM_PSCI_C2) {
+		return SWS_INFORM_PSCI_C2;
+	}
 	return SWS_INFORM_UNKNOWN;
+}
+
+static inline bool
+sws_cpu_inform_may_clear(uint32_t raw, bool allow_psci_c2)
+{
+	enum sws_inform_class ic = sws_classify_cpu_inform(raw);
+	if (ic == SWS_INFORM_STALE_HINT) {
+		return true;
+	}
+	if (ic == SWS_INFORM_PSCI_C2) {
+		return allow_psci_c2;
+	}
+	return false;
+}
+
+/* Classify raw 64-bit x0 returned from PSCI CPU_SUSPEND (SMC64 0xC4000001). Never masks non-PSCI values (e.g.
+ * 0xC0220000 observed on S9 cpu5) or unexpected upper-32-bit garbage as success. */
+enum sws_psci_rc_class {
+	SWS_PSCI_RC_OK = 0,             /* exact 0: early wakeup / aborted suspend without power-down */
+	SWS_PSCI_RC_STD_ERR,            /* standard PSCI error -1..-9 (sign- or zero-extended 32-bit) */
+	SWS_PSCI_RC_NON_PSCI            /* vendor/unexpected value (e.g. 0xC0220000) or non-zero upper 32 bits */
+};
+
+static inline enum sws_psci_rc_class
+sws_classify_psci_suspend_rc(uint64_t raw_x0)
+{
+	if (raw_x0 == 0ULL) {
+		return SWS_PSCI_RC_OK;
+	}
+	uint32_t hi = (uint32_t)(raw_x0 >> 32);
+	int32_t lo = (int32_t)(uint32_t)raw_x0;
+	if ((hi == 0u || hi == 0xffffffffu) && lo <= -1 && lo >= -9) {
+		return SWS_PSCI_RC_STD_ERR;
+	}
+	return SWS_PSCI_RC_NON_PSCI;
 }
 
 /* Bounded residency watchdog windows (milliseconds) and self-check refusal bitmask. */
@@ -226,16 +257,11 @@ static inline bool
 sws_is_wake_intid(uint32_t intid)
 {
 	switch (intid) {
-	case SWS_INTID_RTC_ALARM:
-	case SWS_INTID_PMIC:
-	case SWS_INTID_BIXBY:
-	case SWS_INTID_WLAN_WAKE:
 	case SWS_INTID_POWER:
-	case SWS_INTID_PCIE_WAKE:
-	case SWS_INTID_MODEM_IPC:
-	case SWS_INTID_MODEM_ACTIVE:
-	case SWS_INTID_PCIE_RC:
-	case SWS_INTID_MODEM_FAIL:
+		return true;
+	case SWS_INTID_RTC_ALARM: case SWS_INTID_PMIC: case SWS_INTID_BIXBY:
+	case SWS_INTID_WLAN_WAKE: case SWS_INTID_PCIE_WAKE: case SWS_INTID_MODEM_IPC:
+	case SWS_INTID_MODEM_ACTIVE: case SWS_INTID_PCIE_RC: case SWS_INTID_MODEM_FAIL:
 	case SWS_INTID_MCT_G0:
 		return true;
 	default:
@@ -299,18 +325,11 @@ sws_decode_wake_reason(uint32_t gpa0_dat, uint32_t gpa2_dat, uint32_t wake_spi_m
 static inline const char *
 sws_wake_reason_name(enum sws_wake_reason r)
 {
-	switch (r) {
-	case SWS_WAKE_NONE:        return "none";
-	case SWS_WAKE_POWER_KEY:   return "power-key";
-	case SWS_WAKE_BIXBY_KEY:   return "bixby-key";
-	case SWS_WAKE_PMIC_RTC:    return "pmic-rtc";
-	case SWS_WAKE_SOC_RTC:     return "soc-rtc";
-	case SWS_WAKE_WLAN:        return "wlan";
-	case SWS_WAKE_MODEM:       return "modem";
-	case SWS_WAKE_MCT:         return "mct";
-	case SWS_WAKE_AUTO_TIMER:  return "auto-timer";
-	default:                   return "unknown";
-	}
+	static const char *const names[SWS_WAKE_COUNT] = {
+		"none", "power-key", "bixby-key", "pmic-rtc", "soc-rtc",
+		"wlan", "modem", "mct", "auto-timer"
+	};
+	return (unsigned int)r < (unsigned int)SWS_WAKE_COUNT ? names[r] : "unknown";
 }
 
 /* ---- Stage A + Stage B Suspend / Resume State Machine & Save / Restore Ordering --------------------------------- */
@@ -406,29 +425,31 @@ sws_m3off_set(struct sws_machine *m, uint32_t cpu, bool offline)
 
 /* Per-core c2 self-check: returns 0 on pass or refusal bitmask (SWS_C2_REFUSE_*). */
 static inline uint32_t
-sws_c2_selfcheck(struct sws_machine *m, uint32_t cpu, uint32_t raw_inform, bool clear_readback_ok,
-    bool ids_ok, bool handler_ok, bool pmu_on)
+sws_c2_selfcheck_ex(struct sws_machine *m, uint32_t cpu, uint32_t raw_inform, bool allow_psci_c2,
+    bool clear_readback_ok, bool ids_ok, bool handler_ok, bool pmu_on)
 {
 	if (cpu == SWS_BOOT_CPU || cpu >= m->ncpus) {
 		return SWS_C2_REFUSE_IDS;
 	}
 	uint32_t why = 0u;
-	if (!ids_ok) {
-		why |= SWS_C2_REFUSE_IDS;
-	}
-	if (!handler_ok) {
-		why |= SWS_C2_REFUSE_HANDLER;
-	}
-	if (!pmu_on) {
-		why |= SWS_C2_REFUSE_PMU_STAT;
-	}
-	enum sws_inform_class ic = sws_classify_cpu_inform(raw_inform);
-	if (ic == SWS_INFORM_UNKNOWN || (ic == SWS_INFORM_STALE_HINT && !clear_readback_ok)) {
-		why |= SWS_C2_REFUSE_INFORM;
+	if (!ids_ok) { why |= SWS_C2_REFUSE_IDS; }
+	if (!handler_ok) { why |= SWS_C2_REFUSE_HANDLER; }
+	if (!pmu_on) { why |= SWS_C2_REFUSE_PMU_STAT; }
+	if (sws_classify_cpu_inform(raw_inform) != SWS_INFORM_CLEAN) {
+		if (!sws_cpu_inform_may_clear(raw_inform, allow_psci_c2) || !clear_readback_ok) {
+			why |= SWS_C2_REFUSE_INFORM;
+		}
 	}
 	m->c2_selfcheck_why[cpu] = why;
 	m->c2_selfcheck_refused[cpu] = (why != 0u) ? 1u : 0u;
 	return why;
+}
+
+static inline uint32_t
+sws_c2_selfcheck(struct sws_machine *m, uint32_t cpu, uint32_t raw_inform, bool clear_readback_ok,
+    bool ids_ok, bool handler_ok, bool pmu_on)
+{
+	return sws_c2_selfcheck_ex(m, cpu, raw_inform, false, clear_readback_ok, ids_ok, handler_ok, pmu_on);
 }
 
 /*
