@@ -5,7 +5,9 @@ Reads RUNDIR/results/*.json (written by the suites), gate/thresholds.json, gate/
 gate/allow/*; writes RUNDIR/report.json and RUNDIR/report.txt. Verdict PASS when no item FAILs; an item that
 fails and is listed in the baseline's known_fail stays KNOWN-FAIL (reported, does not fail the run); a
 known-fail item that passes is reported FIXED. A missing result is MISSING and fails the run (a suite that
-did not run proves nothing). Exit 0 on PASS, 1 on FAIL.
+did not run proves nothing). Shots whose phone clock is near or between wallpaper phases are INCONCLUSIVE
+(py/phase.py): with no FAIL the verdict is INCONCLUSIVE, which neither passes nor promotes (re-shoot inside a phase
+window). Exit 0 on PASS, 1 otherwise.
 """
 import glob, json, os, re, sys
 
@@ -34,7 +36,7 @@ def judge(run, quick=False, base=None, th=None):
     items = []
 
     def item(name, ok, detail, numbers=None):
-        items.append(dict(item=name, ok=bool(ok), detail=detail, numbers=numbers or {}))
+        items.append(dict(item=name, ok=None if ok is None else bool(ok), detail=detail, numbers=numbers or {}))
 
     # boot
     b = R('boot')
@@ -101,7 +103,10 @@ def judge(run, quick=False, base=None, th=None):
     sh = R('shots')
     for s in ('home', 'lock', 'settings'):
         r = (sh or {}).get(s)
-        if r is None: item('shot.' + s, None, 'MISSING' + ((': ' + sh['_phase']['missing_reason']) if ((sh or {}).get('_phase') or {}).get('missing_reason') else '')); continue
+        pi = (sh or {}).get('_phase') or {}
+        if r is None and pi.get('inconclusive'):
+            item('shot.' + s, None, pi['inconclusive'], dict(inconclusive=True)); continue
+        if r is None: item('shot.' + s, None, 'MISSING' + ((': ' + pi['missing_reason']) if pi.get('missing_reason') else '')); continue
         ph = (' [%s refs]' % r['phase']) if r.get('phase') else ''
         item('shot.' + s, r['ok'], ('ssim %.3f%s; ' % (r['ssim'], ph)) + ('; '.join(r['fails']) or 'within thresholds'), dict(phase=r.get('phase', 'day')))
     # lock-transition tear
@@ -110,16 +115,17 @@ def judge(run, quick=False, base=None, th=None):
     else: item('tear', tr['ok'], tr['detail'])
 
     kf = set(base.get('known_fail', []))
-    fail = False
+    fail = inc = False
     for it in items:
-        if it['ok'] is None: it['status'] = 'MISSING'; fail = True
+        if it['ok'] is None and it['numbers'].get('inconclusive'): it['status'] = 'INCONCLUSIVE'; inc = True
+        elif it['ok'] is None: it['status'] = 'MISSING'; fail = True
         elif it['ok'] and it['item'] in kf and it['numbers'].get('phase', 'day') != 'day':
             # a known fail judged against another phase's refs (taken on the stable image, fail and all) proves nothing
             it['status'] = 'KNOWN-FAIL'; it['detail'] += ' (%s refs carry the known fail: not judged)' % it['numbers']['phase']
         elif it['ok']: it['status'] = 'FIXED' if it['item'] in kf else 'PASS'
         elif it['item'] in kf: it['status'] = 'KNOWN-FAIL'
         else: it['status'] = 'FAIL'; fail = True
-    return dict(verdict='FAIL' if fail else 'PASS', quick=quick, items=items, baseline=base.get('image', {}))
+    return dict(verdict='FAIL' if fail else 'INCONCLUSIVE' if inc else 'PASS', quick=quick, items=items, baseline=base.get('image', {}))
 
 
 if __name__ == '__main__':

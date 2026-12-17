@@ -7,8 +7,9 @@ shot 20:04 PST gave status r 175 vs 223, ssim 0.84). References are therefore ke
 settings}.png (day, night, ...; pictures in REFDIR itself count as phase "day"). The phase comes from the phone's own
 clock, recorded with the shots (results/phone-clock.txt), through thresholds.json shot_phases; all three shots are judged
 against that phase's set only, so a colour regression cannot pass by resembling another phase. The best-matching phase
-is recorded as a diagnostic, never used. A clock outside every window (dusk, dawn), no clock, or no refs for the phase
-leaves the shots MISSING (the run fails; re-run inside a window).
+is recorded as a diagnostic, never used. A clock outside every window or within shot_phases._guard_min minutes of a
+window edge (phase changes unmeasured) leaves the shots INCONCLUSIVE (py/phase.py; the run cannot PASS, re-shoot inside
+a window); no clock or no refs for the phase leaves them MISSING (the run fails).
 With --make PHASE the run's shots become that phase's references (bootstrap; list them in baseline/refs/README.md).
 """
 import json, os, re, shutil, sys
@@ -35,21 +36,18 @@ best = max(score, key=score.get) if score else None      # diagnostic only: neve
 clock = ''
 cf = os.path.join(run, 'results', 'phone-clock.txt')
 if os.path.exists(cf): clock = open(cf).read().strip()
-win = {k: v for k, v in json.load(open(os.path.join(gate, 'thresholds.json'))).get('shot_phases', {}).items() if not k.startswith('_')}
-m = re.search(r'\b(\d{1,2}):(\d{2})\b', clock); hour = int(m.group(1)) if m else None
-def inside(h, a, b): return a <= h <= b if a <= b else (h >= a or h <= b)
-phase = next((p for p, (a, b) in win.items() if hour is not None and inside(hour, a, b)), None)
-why = None
-if hour is None: why = 'no phone clock recorded with the shots'
-elif phase is None: why = 'phone clock %s is outside every phase window %s (dusk/dawn)' % (clock, win)
-elif phase not in phases: why = 'no %s refs for this phone (make them: MAKE_REFS=1 REF_PHASE=%s on the stable image)' % (phase, phase)
+import phase as ph
+sp = json.load(open(os.path.join(gate, 'thresholds.json'))).get('shot_phases', {})
+phase, why = ph.phase_of(clock, sp)
+if phase and phase not in phases: why = 'no %s refs for this phone (make them: MAKE_REFS=1 REF_PHASE=%s on the stable image)' % (phase, phase)
 out = {}
 if not why:
     for s in S:
         rp = os.path.join(phases[phase], s + '.png')
         if os.path.exists(pic[s]) and os.path.exists(rp):
             out[s] = img.compare(pic[s], rp, th[s]); out[s]['phase'] = phase
-out['_phase'] = dict(used=phase, by_clock=clock, missing_reason=why, best_match=best, home_ssim=score)
+inc = bool(why and why.startswith('INCONCLUSIVE'))
+out['_phase'] = dict(used=None if why else phase, by_clock=clock, missing_reason=None if inc else why, inconclusive=why if inc else None, best_match=best, home_ssim=score)
 json.dump(out, open(os.path.join(run, 'results', 'shots.json'), 'w'), indent=1)
 print('phase %s by clock %s%s; best match %s (home ssim %s)' % (phase, clock or '?', (' -- ' + why) if why else '', best, ', '.join('%s %.3f' % kv for kv in score.items())))
 for s in S:

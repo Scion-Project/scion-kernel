@@ -104,5 +104,18 @@ r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])
 check('a known-fail item that now passes is reported FIXED', any(i['status'] == 'FIXED' and i['item'] == 'tear' for i in r['items']))
+r = run(lambda r: r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: phone clock 16:30 is 30 min from the day window edge'}}))
+check('shots near a phase change: INCONCLUSIVE, not PASS or FAIL', r['verdict'] == 'INCONCLUSIVE' and sum(i['status'] == 'INCONCLUSIVE' for i in r['items']) == 3)
+r = run(lambda r: (r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: x'}}), r['fps']['settings'].update(fps=55.0)))
+check('an INCONCLUSIVE shot does not hide a FAIL elsewhere', r['verdict'] == 'FAIL')
+import phase
+sp = th['shot_phases'] if 'shot_phases' in th else json.load(open(os.path.join(G, 'thresholds.json')))['shot_phases']
+for clock, want in (('Wed 13:10 PST', 'day'), ('Wed 09:50 PST', 'day'), ('Wed 09:30 PST', None), ('Wed 16:20 PST', None),
+                    ('Wed 19:06 PST', None), ('Wed 20:04 PST', 'night'), ('Thu 02:00 PST', 'night'), ('Thu 05:30 PST', None),
+                    ('Wed 17:30 PST', None), ('', None)):
+    p, why = phase.phase_of(clock, sp)
+    check('phase of %r is %s' % (clock, want), p == want and (want is not None or why))
+check('dusk shot is INCONCLUSIVE (not MISSING)', phase.phase_of('Wed 17:30 PST', sp)[1].startswith('INCONCLUSIVE'))
+check('no clock is MISSING (not INCONCLUSIVE)', not phase.phase_of('', sp)[1].startswith('INCONCLUSIVE'))
 shutil.rmtree(T)
 print('gate_test: %d failed' % fails); sys.exit(1 if fails else 0)

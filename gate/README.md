@@ -54,7 +54,9 @@ Quiet: no sound, vibration or LED; never Camera; never the torch. Only BOOT and 
 (a stamp file in the phone's directory). Launchd: one-shot jobs only.
 
 ## What it cannot check yet
-
+- Shots near a wallpaper phase change: the stock poster follows the phone's clock and the dusk/dawn change times are
+  unmeasured, so shots within 45 min of a phase window's edge, or between windows, are INCONCLUSIVE (the run cannot
+  PASS; re-shoot inside a window). Pinning a static poster is the open fix (baseline/refs/README.md).
 - The panel's own colour mode / gamma (mDNIe, never programmed): usb shots read the framebuffer, not the panel.
 - The look of the off ramp itself: a usb shot takes seconds and cannot sample a 0.5 s fade; the tear item is the
   kernel's own account (panel off before any black pixel), not a camera.
