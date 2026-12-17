@@ -78,7 +78,8 @@ check('Home on a darker (dynamic) wallpaper is still Home (layout >= 0.6)', img.
 check('broken: the Today view is not Home (layout < 0.6)', img.layout(td, hd) < 0.6)
 
 # --- the verdict --------------------------------------------------------------------------------------------
-base = {'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
+base = {'cc_steps': {'steps': {'cc open': {'n2c_ms': 3000.0, 'compile_ms': 2800.0}, 'safari': {'n2c_ms': 528.0, 'compile_ms': 15.0},
+                                'notes': {'n2c_ms': 200.0, 'compile_ms': 2900.0}}}, 'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
         'crash_sigs': ['chronod sig 6 pc+0x101fc'], 'known_fail': []}
 okshot = {'ok': True, 'ssim': 0.95, 'fails': []}
 def run(mut=None, quick=False, kf=()):
@@ -98,6 +99,9 @@ def run(mut=None, quick=False, kf=()):
     if mut: mut(res)
     for k, v in res.items():
         if v is not None: json.dump(v, open('%s/results/%s.json' % (d, k), 'w'))
+    # the cc leg's marks: four walk steps of 20 s, then the Control Centre cycles and the shots (py/ccsteps.py)
+    open(d + '/marks-walk.txt', 'w').write('21:00:00 walk cc open\n21:00:20 walk nc\n21:00:40 walk safari\n21:01:00 walk notes\n')
+    open(d + '/marks-cc.txt', 'w').write('log /dev/null\n21:01:20 cc cycles home 20 lock 10\n21:02:00 shot cc-home big 50\n')
     return report.judge(d, quick, dict(base, known_fail=list(kf)))
 check('good run: PASS', run()['verdict'] == 'PASS')
 check('good quick run: PASS (the CLI turns it into PASS-QUICK, which never promotes)', run(quick=True)['verdict'] == 'PASS')
@@ -128,6 +132,23 @@ V = {
 }
 for name, mut in V.items():
     check('broken variant FAILS: ' + name, run(mut)['verdict'] == 'FAIL')
+# the cc leg since train 32 (py/ccsteps.py): Control Centre strict, the rest of the walk held to stable's worst per step
+def ccst(*st):
+    return lambda r: r['cc']['backboardd'].update(stalls=[dict(t=t, n2c_ms=a, compile_ms=b) for t, a, b in st],
+                                                  n2c_max=max([61.0] + [a for _, a, _ in st]), compile_max=max([4.9] + [b for _, _, b in st]))
+cci = lambda r: [i for i in r['items'] if i['item'] == 'cc'][0]
+r = run(ccst(('21:00:55', 380.2, 5.9), ('21:01:15', 51.8, 41.1)))
+check('cc: Safari first-launch 380 ms (stable 528) and a 41 ms compile in Notes (stable 2900): within stable, PASS', r['verdict'] == 'PASS' and len(cci(r)['numbers']['within_stable']) == 2)
+for name, st in (('a 41 ms compile while Control Centre opens (stable compiled 2.8 s there: strict all the same)', ('21:00:12', 52.0, 41.1)),
+                 ('a 300 ms frame in the Control Centre cycles', ('21:01:30', 300.0, 2.0)),
+                 ('Safari 700 ms (stable 528: > 25 % and > 50 ms worse)', ('21:00:55', 700.0, 5.0)),
+                 ('a 260 ms frame in Notes, where stable had none over 250', ('21:01:15', 260.0, 3.0)),
+                 ('a 300 ms frame at a step with no stable baseline (nc)', ('21:00:35', 300.0, 3.0))):
+    check('broken variant FAILS: cc: ' + name, run(ccst(st))['verdict'] == 'FAIL')
+import ccsteps
+keep = ccsteps.is_cc; ccsteps.is_cc = lambda n: False
+check('broken rule (Control Centre held to stable like the rest) is caught: the strict case would pass', run(ccst(('21:00:12', 52.0, 41.1)))['verdict'] == 'PASS')
+ccsteps.is_cc = keep
 r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])
