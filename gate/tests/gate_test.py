@@ -61,6 +61,15 @@ check('broken picture: black widgets fail', not r['ok'] and any('black' in f for
 r = img.compare(T + '/blown.ppm', T + '/blown.ppm', th['lock'])
 check('blown-out lock fails the absolute limit even against itself (a bad reference cannot hide it)', not r['ok'])
 
+# "is this Home" (fps.sh): the same icons on a darker wallpaper are Home; a different screen is not
+icons = lambda bg: (lambda x, y: (235, 235, 235) if (x % 34) in range(6, 26) and (y % 40) in range(8, 30) and 40 < y < 260 else bg(x, y))
+day = lambda x, y: (120 + y // 4, 110 + x // 3, 170 - y // 5); night = lambda x, y: tuple(c // 3 for c in day(x, y))
+ppm(T + '/home-day.ppm', icons(day)); ppm(T + '/home-night.ppm', icons(night))
+ppm(T + '/today.ppm', lambda x, y: (225, 225, 230) if 10 < x < 125 and (y % 70) in range(10, 60) else night(x, y))
+hd, hn, td = img.load(T + '/home-day.ppm'), img.load(T + '/home-night.ppm'), img.load(T + '/today.ppm')
+check('Home on a darker (dynamic) wallpaper is still Home (layout >= 0.6)', img.layout(hn, hd) >= 0.6)
+check('broken: the Today view is not Home (layout < 0.6)', img.layout(td, hd) < 0.6)
+
 # --- the verdict --------------------------------------------------------------------------------------------
 base = {'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
         'crash_sigs': ['chronod sig 6 pc+0x101fc'], 'known_fail': []}

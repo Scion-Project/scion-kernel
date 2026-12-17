@@ -2,10 +2,12 @@
 # gate suite/fps.sh ROUNDS: the 4 fps rounds of fa.sh (agents' p2-testtrain/gpufault method): ROUNDS x (flicks, Settings
 # scroll, app open/close), then ROUNDS x app switcher; each capture is the kernel's FBT ring (sysctl
 # kern.hakios.sweetfb_trace_go=14) read by py/fa.py. Before each flicks/switcher round a picture must show Home page 1
-# (img.py diff vs this run's Home shot < 6/255), and backboardd's pid must not change (a new pid = it crashed: stop).
+# (img.py layout vs this run's Home shot >= 0.6), and backboardd's pid must not change (a new pid = it crashed: stop).
 # Cooling to < 52 C before each round. -> results/fps.json {gesture: pooled fps, gt33, per-round}.
 . "$GATE/lib/common.sh"; R=$1; M=$RUN/marks-fps.txt; echo "log $L" > $M
-ishome() { shot $1 || return 1; d=$(py img.py diff $RUN/shots/$1.png $RUN/shots/home.png); mk "ishome $1 diff $d"; awk -v d="$d" 'BEGIN{exit !(d+0<6.0)}'; }
+# "is this Home": the icons/widgets layout (edge-map correlation), not the pixel difference, so a dynamic wallpaper that
+# darkens over the run (p1-T31-full: diff 48.5 across midnight) still counts as Home. Home 0.83-0.99, Today/page 2/apps <= 0.31.
+ishome() { shot $1 || return 1; d=$(py img.py layout $RUN/shots/$1.png $RUN/shots/home.png); mk "ishome $1 layout $d"; awk -v d="$d" 'BEGIN{exit !(d+0>=0.6)}'; }
 hc() { ishome fps-chk-$1 || { mk "not home: tap blank, home"; Cs "touch 500 960" 3; home; ishome fps-chk2-$1 || { mk "NOT HOME: stop"; echo NOT-HOME; exit 5; }; }; }
 dump() { for i in $(seq 1 30); do [ $(grep -a -c "FBT: done" $L) -gt $F0 ] && break; sleep 2; done; sleep 2; }
 ph() { alive; F0=$(grep -a -c "FBT: done" $L); mk "temp $(bigt)"; mk "$1 start"; $C "sysctl kern.hakios.sweetfb_trace_go=$2"; sleep 0.5; }

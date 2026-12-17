@@ -12,7 +12,7 @@ mtp=$(echo "$B" | grep -c "s6e3ha8: MTP (C8):"); nomtp=$(echo "$B" | grep -c "s6
 rdfail=$(echo "$B" | grep -c -E "s6e3ha8: read C8(\+0)? \(34 bytes\):"); bygamma=$(echo "$B" | grep -c "s6e3ha8: brightness by gamma and AOR")
 casent=$(echo "$B" | grep -c -E "s6e3ha8: brightness [0-9]+:? sent \((gamma|the row of)")
 rec=$(echo "$B" | grep -a -m1 -E "s6e3ha8: read C8(\+0)? \(34 bytes\) in [0-9]+ tries" | sed 's/^[0-9:]* //')
-was=$(x "sysctl -n kern.hakios.brightness" | grep -a -E "^[0-9]+$" | head -1)
+was=$(x "sysctl -n kern.hakios.brightness" | tr -d '\r' | grep -a -E "^[[:space:]]*[0-9]+[[:space:]]*$" | tr -dc '0-9\n' | head -1)
 rb=""; rbok=0
 for lv in 255 128 20; do a=$(( $(lnow)+1 )); x "sysctl kern.hakios.panel_readback=$lv" > /dev/null; sleep 2
  l=$(tail -n +$a $L | grep -a "s6e3ha8: readback at brightness $lv:" | tail -1 | sed 's/^[0-9:]* s6e3ha8: //' | cut -c1-160)

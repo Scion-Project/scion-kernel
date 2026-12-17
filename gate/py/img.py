@@ -11,7 +11,9 @@ and over the whole picture the mean SSIM of the luma (8x8 windows, step 4).
 
   img.py metrics PIC                 -> JSON metrics
   img.py compare PIC REF THRESH.json -> JSON {ok, fails[], metrics, ref}; exit 0 ok / 1 fail
-  img.py diff A B                    -> mean absolute difference 0-255 (the old imgdiff.py, "is this Home")
+  img.py diff A B                    -> mean absolute difference 0-255 (the old imgdiff.py)
+  img.py layout A B                  -> correlation (-1..1) of the two pictures' luma edge maps: the same icons,
+                                        text and widgets in the same places, whatever the (dynamic) wallpaper does
 """
 import json, os, struct, subprocess, sys, tempfile
 
@@ -99,6 +101,23 @@ def ssim(a, b, win=8, step=4):
     return tot / k
 
 
+def edges(px):
+    """|dx| + |dy| of the luma; a smooth wallpaper (and a change in its brightness) gives ~0."""
+    l = [luma(p) for p in px]; out = []
+    for y in range(H - 1):
+        for x in range(W - 1):
+            i = y * W + x
+            out.append(abs(l[i + 1] - l[i]) + abs(l[i + W] - l[i]))
+    return out
+
+
+def layout(a, b):
+    ea, eb = edges(a), edges(b); n = len(ea); ma = sum(ea) / n; mb = sum(eb) / n
+    cv = sum((p - ma) * (q - mb) for p, q in zip(ea, eb))
+    va = sum((p - ma) ** 2 for p in ea); vb = sum((q - mb) ** 2 for q in eb)
+    return cv / (va * vb) ** 0.5 if va and vb else 0.0
+
+
 def compare(pic, ref, th):
     """th: {"ssim_min": x, "regions": {"top": {"mean_delta": d, "sat_delta": s, "clip_delta": c, "black_delta": k,
             "clip_max": abs, "mean_max": abs}, "*": {...}}} ; a region not named takes "*"."""
@@ -132,6 +151,8 @@ if __name__ == '__main__':
     elif cmd == 'diff':
         a, b = load(sys.argv[2]), load(sys.argv[3])
         print('%.1f' % (sum(abs(p[c] - q[c]) for p, q in zip(a, b) for c in range(3)) / (3 * len(a))))
+    elif cmd == 'layout':
+        print('%.3f' % layout(load(sys.argv[2]), load(sys.argv[3])))
     elif cmd == 'compare':
         th = json.load(open(sys.argv[4]))
         r = compare(sys.argv[2], sys.argv[3], th)
