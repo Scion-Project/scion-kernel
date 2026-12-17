@@ -101,7 +101,7 @@ def judge(run, quick=False, base=None, th=None):
     sh = R('shots')
     for s in ('home', 'lock', 'settings'):
         r = (sh or {}).get(s)
-        if r is None: item('shot.' + s, None, 'MISSING'); continue
+        if r is None: item('shot.' + s, None, 'MISSING' + ((': ' + sh['_phase']['missing_reason']) if ((sh or {}).get('_phase') or {}).get('missing_reason') else '')); continue
         ph = (' [%s refs]' % r['phase']) if r.get('phase') else ''
         item('shot.' + s, r['ok'], ('ssim %.3f%s; ' % (r['ssim'], ph)) + ('; '.join(r['fails']) or 'within thresholds'), dict(phase=r.get('phase', 'day')))
     # lock-transition tear

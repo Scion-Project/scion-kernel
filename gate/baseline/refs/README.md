@@ -13,9 +13,10 @@ Pictures of iOS screens never go into the repository. Each set is listed here wi
 
 Phases: the stock wallpaper follows the phone's clock (it keeps real local time, PST). On 17 Dec T30, the image the day
 set passed, shot at 20:04 PST gave Home ssim 0.839 against the day set (status red 175 vs 223, saturation 0.25 vs 0.14)
-and 1.000 against itself; T30b at 19:06 PST matched the night set at 0.996. `py/shotjudge.py` judges all three shots
-against the phase whose Home matches best and records the phase, both scores and the phone's clock in shots.json. A
-known fail (shot.lock's blowout) judged against a non-day set stays KNOWN-FAIL: those refs were shot on the stable
-image, fail and all. Each phone needs a set per phase it is run in (make one with MAKE_REFS=1 REF_PHASE=night on the
-stable image). Where the phase boundary falls (dusk) is not measured: a shot near it may match neither set and FAIL;
-re-run, or pin the wallpaper (a fixed static poster), which is the real fix and still to do.
+and 1.000 against itself; T30b at 19:06 PST matched the night set at 0.996. `py/shotjudge.py` takes the phase from the
+phone's clock recorded with the shots (thresholds.json shot_phases: day 09-16 h, night 19-05 h) and judges all three
+shots against that set only; the best-matching set is recorded as a diagnostic. A clock in no window (dusk, dawn), no
+clock, or no refs for the phase leaves the shots MISSING. A known fail (shot.lock's blowout) judged against a non-day
+set stays KNOWN-FAIL: those refs were shot on the stable image, fail and all. Each phone needs a set per phase it is run
+in (MAKE_REFS=1 REF_PHASE=night on the stable image). The windows' edges are not measured; pinning a static poster is
+the real fix (to do after sleep round 3).

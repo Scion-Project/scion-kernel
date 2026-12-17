@@ -13,5 +13,6 @@
   "lock": {"ssim_min": 0.70, "regions": {"*": {"mean_delta": 22, "sat_delta": 0.08, "clip_delta": 0.15, "black_delta": 0.10}, "top": {"clip_max": 0.75, "mean_max": 228}}},
   "settings": {"ssim_min": 0.80, "regions": {"*": {"mean_delta": 15, "sat_delta": 0.06, "clip_delta": 0.15, "black_delta": 0.10}}}
  },
+ "shot_phases": {"_doc": "the stock wallpaper follows the phone's local clock: shots are judged against the refs of the phase their clock (results/phone-clock.txt) falls in; hours inclusive, wrapping past midnight. Measured 17 Dec: day refs 12:36-14:23, night 19:06-20:05 PST. Hours in no window (dusk, dawn) have no refs: the shots are MISSING, re-run inside one.", "day": [9, 16], "night": [19, 5]},
  "tear": {"need_panel_off_before_black": true}
 }
