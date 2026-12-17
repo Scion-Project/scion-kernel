@@ -56,9 +56,6 @@ fork:iokit/Kernel/arm/SweetCPU.cpp sweet_secondary_entry
 fork:iokit/Kernel/arm/SweetCPU.cpp thread_bind
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp a5xelte_power_pressed_at  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_exynos_cpufreq_frame  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_panel_brightness_nits  # vsync work in progress (scion-p2-vsync): audit step 13
-fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_s6e3ha8_init  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_attach  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_detach  # vsync work in progress (scion-p2-vsync): audit step 13
 fork:iokit/Kernel/arm/SweetFramebuffer.cpp hakios_scanout_flip  # vsync work in progress (scion-p2-vsync): audit step 13

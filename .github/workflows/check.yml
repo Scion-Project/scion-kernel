@@ -188,6 +188,8 @@ jobs:
         run: bash tools/ios27/fullroot/mtl2-native-test.sh
       - name: The Galaxy S9 panel's gamma, worked out from made-up MTPs, holds together (sanitizers)
         run: sh tools/s6e3ha8-gamma-test.sh
+      - name: "The Galaxy S9 panel's colour block (hakios.s6e3ha8_color.h): the DF of each panel_color mode against the register's layout by hand, and every broken variant caught (sanitizers)"
+        run: sh tools/s6e3ha8-color-test.sh
       - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
         run: sh tools/lga-panel-test.sh
       - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)
