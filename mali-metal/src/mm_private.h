@@ -215,6 +215,7 @@ struct mm_switches {
    unsigned depth;        /* MM_DEPTH: depth and stencil attachments (0: a pass or a pipeline with one refuses) */
    unsigned msaa;         /* MM_MSAA: 4 samples a pixel, resolved at the store (0: refused) */
    unsigned visible;      /* MM_VISIBLE: visible functions held, kernels that write textures (0: both refused) */
+   unsigned queue_prio;   /* MM_QUEUE_PRIO: the queue threads' priority (1, the default: the committer's; 0 default pthread; N) */
    bool any;
 };
 extern struct mm_switches mm_sw;

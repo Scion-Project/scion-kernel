@@ -400,6 +400,13 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     refused device, a failed command buffer, a crash, a SIGKILL, a clean exit, an unwritable marker, the proof, a kill in the
     background.
   - Every call the native back end does not implement returns the bridge's failure value with that reason, as M0's skeleton does.
+- The queue's threads and the committer's priority (`MM_QUEUE_PRIO`, in `mtl2-env`; 1 by default). backboardd's render thread
+  (priority 55) commits and then waits for "scheduled", which only the queue's submit thread gives; at the default pthread
+  priority (31) that thread sat runnable for 71 % of the wait (spindump, 12 December). With 1 a queue's submit and completion
+  threads take the committer's Mach time-constraint policy when it has one, else its pthread priority (after UniXNU
+  NativeMetal's RealtimeExecutor, 4cc561f); 2..63 is a fixed priority; 0 leaves them at the default. Never lowered; each
+  committing thread is looked at once per queue and one line is logged. Its frame-rate effect is not yet measured on the
+  phone with sweetfb's hold on.
 
 ## 8. What the M0 code is (this pull request)
 
