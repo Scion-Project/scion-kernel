@@ -4,9 +4,14 @@
  * library they were made from (QuartzCore's default.metallib, read where it lies; nothing of it is kept or printed
  * but function names and counts).
  *
- *   mm-pipelines LIBRARY [pipelines.log]
+ *   mm-pipelines LIBRARY[:LIBRARY...]|@LIBRARIES [pipelines.log]
  *
- * LIBRARY is a .metallib, or "builtin" for mali-metal's built-in functions. pipelines.log is the frontend's pipeline
+ * LIBRARY is a .metallib, a bare AIR module (.bc/.air), or "builtin" for mali-metal's built-in functions; several are
+ * joined by ':' or listed in a file (@LIBRARIES, one a line), and a function is made from the first that has it (the
+ * journal does not say which library it came from: QuartzCore's, RenderBox's, SiriUICore's, a video processor's).
+ * MM_PIPELINES_KERNELS=1 (or =FILE, the libraries to take) also makes every kernel of the libraries as a compute
+ * pipeline (make_kernels below), and the journal's K lines are compute pipelines made again with their constants.
+ * pipelines.log is the frontend's pipeline
  * journal (SWEET_MTL2_LOG_PIPELINES=1 in mtl2-env; NativeBridgeMetalFrontend.mm, journalRenderPipeline): one "R" line
  * per render pipeline creation with both functions, their constant values, the colour attachments with their
  * blending, the depth and stencil formats, the sample count, the topology and the vertex descriptor. Every distinct
@@ -292,12 +297,145 @@ base_name(const char *name)
    return name;
 }
 
+/* ---- the libraries ------------------------------------------------------------------------------------------ */
+
+/* The journal does not say which library a function came from (Metal's newDefaultLibrary, a framework's
+ * default.metallib, a bundle's), and the key of a binary is the function's bitcode and constants, not its library.
+ * So mm-pipelines is given every library a journal's processes could have named -- QuartzCore's first, then RenderBox's,
+ * SiriUICore's, the video processors', MPS's ... (mk-mali-metal-cache.sh MM_CACHE_ROOT: every .metallib of the root) --
+ * and a function is made from the first library that has it. With QuartzCore's alone, SpringBoard's RenderBox and Siri
+ * pipelines and cameracaptured's were refused on the host ("no function ... in the library") and every fresh root
+ * compiled them on the phone at its first boot. */
+struct library {
+   char *path;
+   NmbLibrary *lib;
+   void *bytes;
+   char **names; /* sorted */
+   uint32_t count;
+};
+static struct library *libs;
+static unsigned nr_libs;
+static unsigned long resolved_elsewhere; /* functions made from a library other than the first */
+
+static int
+cmp_name(const void *a, const void *b)
+{
+   return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static bool
+library_has(const struct library *l, const char *name)
+{
+   return l->count && bsearch(&name, l->names, l->count, sizeof(*l->names), cmp_name);
+}
+
+/* "builtin", a .metallib, or bare AIR bitcode (a .bc or .air file: one function, its name the module's entry) */
+static bool
+open_library(NmbDevice *dev, char *path, struct library *l)
+{
+   memset(l, 0, sizeof(*l));
+   l->path = path;
+   if (!strcmp(path, "builtin")) {
+      l->lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
+   } else {
+      size_t size = 0, n = strlen(path);
+      if (!(l->bytes = read_file(path, &size))) {
+         fprintf(stderr, "mm-pipelines: cannot read %s\n", path);
+         return false;
+      }
+      const bool air = (n > 3 && !strcmp(path + n - 3, ".bc")) || (n > 4 && !strcmp(path + n - 4, ".air"));
+      l->lib = mmd_library_new(dev, l->bytes, size, air);
+   }
+   if (!l->lib) {
+      fprintf(stderr, "mm-pipelines: the library %s: %s\n", path, mmd_last_error());
+      free(l->bytes);
+      l->bytes = NULL;
+      return false;
+   }
+   l->count = mmd_library_function_count(l->lib);
+   l->names = calloc(l->count ? l->count : 1, sizeof(*l->names));
+   for (uint32_t i = 0; i < l->count; i++) {
+      char name[256];
+      mmd_library_function_name(l->lib, i, name, sizeof(name));
+      l->names[i] = strdup(name);
+   }
+   qsort(l->names, l->count, sizeof(*l->names), cmp_name);
+   return true;
+}
+
+static void
+close_library(struct library *l)
+{
+   for (uint32_t i = 0; i < l->count; i++)
+      free(l->names[i]);
+   free(l->names);
+   mmd_library_release(l->lib);
+   free(l->bytes);
+   free(l->path);
+}
+
+/* LIBRARY: one path, several joined by ':', or @FILE (one path a line). A library that cannot be read or parsed is
+ * named and skipped when there are others (a root holds a few hundred; one Apple ships in a format the front end
+ * cannot read must not stop the rest); the first one must open. */
+static bool
+open_libraries(NmbDevice *dev, const char *arg)
+{
+   char *list = NULL;
+   if (arg[0] == '@') {
+      size_t n;
+      if (!(list = read_file(arg + 1, &n))) {
+         fprintf(stderr, "mm-pipelines: cannot read %s\n", arg + 1);
+         return false;
+      }
+   } else {
+      list = strdup(arg);
+   }
+   const char *sep = arg[0] == '@' ? "\n" : ":";
+   unsigned skipped = 0;
+   for (char *save = NULL, *p = strtok_r(list, sep, &save); p; p = strtok_r(NULL, sep, &save)) {
+      if (!*p || *p == '#')
+         continue;
+      libs = realloc(libs, (nr_libs + 1) * sizeof(*libs));
+      char *path = strdup(p);
+      if (open_library(dev, path, &libs[nr_libs])) {
+         nr_libs++;
+         continue;
+      }
+      free(path);
+      if (!nr_libs) {
+         free(list);
+         return false;
+      }
+      skipped++;
+   }
+   free(list);
+   if (!nr_libs) {
+      fprintf(stderr, "mm-pipelines: no library\n");
+      return false;
+   }
+   if (nr_libs > 1 || skipped) {
+      unsigned long fns = 0;
+      for (unsigned i = 0; i < nr_libs; i++)
+         fns += libs[i].count;
+      printf("mm-pipelines: %u libraries (%lu functions), %u not readable\n", nr_libs, fns, skipped);
+   }
+   return true;
+}
+
 static NmbFunction *
-make_function(NmbLibrary *lib, const struct fn_spec *fs)
+make_function(const struct fn_spec *fs)
 {
    if (!strcmp(fs->name, "-"))
       return NULL;
    const char *name = base_name(fs->name);
+   NmbLibrary *lib = libs[0].lib; /* none has it: the first library's refusal says so */
+   for (unsigned i = 0; i < nr_libs; i++) {
+      if (library_has(&libs[i], name)) {
+         lib = libs[i].lib;
+         resolved_elsewhere += i > 0;
+         break;
+      }
+   }
    return fs->count ? mmd_function_new_specialized(lib, name, fs->c, fs->count) : mmd_function_new(lib, name);
 }
 
@@ -872,10 +1010,64 @@ frame_replay(NmbDevice *dev, NmbQueue *q)
    return ok ? 0 : 1;
 }
 
+/* ---- the journal's K line (a compute pipeline) ------------------------------------------------------------- */
+
+/* "K t=.. tid=.. main=.. us=.. ok=.. | k NAME constants... [| refused ...] | callers" (NativeBridgeMetalFrontend.mm,
+ * journalComputePipeline): the kernel made again as a compute pipeline with its constant values. Its binary is keyed
+ * by the function alone (air.c mm_compile_air_kernel), so this is the entry the phone looks up. Each distinct
+ * kernel line once. */
+static struct {
+   unsigned lines, unique, made, refused, failed, bad;
+   char **seen;
+} kj;
+
+static void
+replay_kernel(NmbDevice *dev, char *line)
+{
+   kj.lines++;
+   char *k = strstr(line, " | k ");
+   if (!k) {
+      kj.bad++;
+      return;
+   }
+   k += 5;
+   char *end = strstr(k, " | ");
+   const size_t len = end ? (size_t)(end - k) : strlen(k);
+   for (unsigned i = 0; i < kj.unique; i++)
+      if (strlen(kj.seen[i]) == len && !strncmp(kj.seen[i], k, len))
+         return;
+   kj.seen = realloc(kj.seen, (kj.unique + 1) * sizeof(*kj.seen));
+   kj.seen[kj.unique++] = strndup(k, len);
+   char *seg = strndup(k, len);
+   struct fn_spec *fs = calloc(1, sizeof(*fs));
+   if (!fs || !parse_function(seg, fs)) {
+      kj.bad++;
+      free(fs);
+      free(seg);
+      return;
+   }
+   NmbFunction *fn = make_function(fs);
+   NmbComputePipeline *cp = fn ? mmd_compute_pipeline_new(dev, fn) : NULL;
+   if (cp) {
+      kj.made++;
+   } else {
+      const char *why = mmd_last_error();
+      if (strstr(why, "not supported"))
+         kj.refused++;
+      else
+         kj.failed++;
+      count_reason(why, fs->name);
+   }
+   mmd_compute_pipeline_release(cp);
+   mmd_function_release(fn);
+   free(fs);
+   free(seg);
+}
+
 /* ---- the two modes -------------------------------------------------------------------------------------------- */
 
 static int
-replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
+replay_journal(NmbDevice *dev, char *text)
 {
    unsigned lines = 0, unique = 0, built = 0, refused = 0, failed = 0, bad = 0, journal_ok = 0, agree = 0;
    double total = 0, longest = 0;
@@ -887,6 +1079,10 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
       if (strstr(line, "native-metal: texture ") && q)
          replay_texture(dev, q, line);
+      if (!strncmp(line, "K ", 2)) {
+         replay_kernel(dev, line);
+         continue;
+      }
       if (strncmp(line, "R ", 2))
          continue;
       lines++;
@@ -911,8 +1107,8 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
       }
       journal_ok += r->journal_ok;
       const double t0 = now_ms();
-      NmbFunction *vf = make_function(lib, &r->v);
-      NmbFunction *ff = vf || !strcmp(r->v.name, "-") ? make_function(lib, &r->f) : NULL;
+      NmbFunction *vf = make_function(&r->v);
+      NmbFunction *ff = vf || !strcmp(r->v.name, "-") ? make_function(&r->f) : NULL;
       r->d.vertex = vf;
       r->d.fragment = ff;
       NmbRenderPipeline *rp = vf ? mmd_render_pipeline_new(dev, &r->d) : NULL;
@@ -961,6 +1157,14 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
              "refused for %u\n", tex.lines, tex.made, tex.failed, tex.mipmapped, tex.mip_refused);
    printf("mm-pipelines: %u R lines, %u distinct pipelines: %u built, %u refused, %u failed, %u unreadable lines "
           "(%u specialized names from S lines)\n", lines, unique, built, refused, failed, bad, nr_aliases);
+   if (kj.lines)
+      printf("mm-pipelines: %u K lines, %u distinct compute pipelines: %u built, %u refused, %u failed, %u unreadable "
+             "lines\n", kj.lines, kj.unique, kj.made, kj.refused, kj.failed, kj.bad);
+   for (unsigned i = 0; i < kj.unique; i++)
+      free(kj.seen[i]);
+   free(kj.seen);
+   if (nr_libs > 1)
+      printf("mm-pipelines: %lu functions made from a library after the first\n", resolved_elsewhere);
    printf("mm-pipelines: the journal's own outcome: %u of %u made on the phone; mali-metal agrees on %u of %u\n",
           journal_ok, unique - bad, agree, unique - bad);
    if (unique > bad)
@@ -973,8 +1177,11 @@ replay_journal(NmbDevice *dev, NmbLibrary *lib, char *text)
    for (unsigned i = 0; i < nr_reasons; i++)
       printf("mm-pipelines:   %4u x %s  [e.g. %s]\n", reasons[i].count, reasons[i].text, reasons[i].example);
    const bool draws_ok = drw.drawn == drw.tried && !drw.undecodable;
-   return lines == 0 && !tex.lines ? 2
-          : built == unique - bad && !bad && !tex.failed && !tex.mip_refused && draws_ok && !frame_status ? 0 : 1;
+   return lines == 0 && !tex.lines && !kj.lines ? 2
+          : built == unique - bad && !bad && !tex.failed && !tex.mip_refused && draws_ok && !frame_status &&
+                  kj.made == kj.unique - kj.bad && !kj.bad
+             ? 0
+             : 1;
 }
 
 static int
@@ -1011,11 +1218,82 @@ sweep_functions(NmbLibrary *lib)
    return refused || failed ? 1 : 0;
 }
 
+/* MM_PIPELINES_KERNELS: every kernel function of the libraries, made as a compute pipeline as it is (no constants).
+ * A compute pipeline's binary is keyed by its function alone (MM_CACHE_VERSION, the GPU, the bitcode, its constant
+ * values: air.c mm_compile_air_kernel), not by any layout, so this is the entry a process's
+ * newComputePipelineStateWithFunction: of that function would look up. The journal has no compute pipelines (its R lines
+ * are render pipelines), and cameracaptured's first boot compiled ~130-250 of them (NRFV1's, MPSImage's, CoreImage's,
+ * the Cinematic frameworks'): 22-33 s of its big cores. "1" sweeps every library given; otherwise the value is a file
+ * of library paths, one a line, as given in LIBRARY. A kernel its process specializes with constant values has another
+ * key; only a journal could name those. */
+static struct {
+   unsigned libraries, kernels, made, refused, failed;
+   double ms;
+} krn;
+
+static bool
+kernels_wanted(const struct library *l, const char *list)
+{
+   if (!strcmp(list, "1"))
+      return true;
+   for (const char *p = list; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+      const size_t n = strcspn(p, "\n");
+      if (n == strlen(l->path) && !strncmp(p, l->path, n))
+         return true;
+   }
+   return false;
+}
+
+static int
+make_kernels(NmbDevice *dev, const char *want)
+{
+   char *list = NULL;
+   if (strcmp(want, "1")) {
+      size_t n;
+      if (!(list = read_file(want, &n))) {
+         fprintf(stderr, "mm-pipelines: cannot read %s\n", want);
+         return 2;
+      }
+   }
+   for (unsigned l = 0; l < nr_libs; l++) {
+      if (!kernels_wanted(&libs[l], list ? list : "1"))
+         continue;
+      krn.libraries++;
+      for (uint32_t i = 0; i < libs[l].count; i++) {
+         const double t0 = now_ms();
+         NmbFunction *fn = mmd_function_new(libs[l].lib, libs[l].names[i]);
+         if (!fn || mmd_function_type(fn) != 3 /* kernel */) {
+            mmd_function_release(fn);
+            continue;
+         }
+         krn.kernels++;
+         NmbComputePipeline *cp = mmd_compute_pipeline_new(dev, fn);
+         krn.ms += now_ms() - t0;
+         if (cp) {
+            krn.made++;
+         } else {
+            const char *why = mmd_last_error();
+            if (strstr(why, "not supported"))
+               krn.refused++;
+            else
+               krn.failed++;
+            count_reason(why, libs[l].names[i]);
+         }
+         mmd_compute_pipeline_release(cp);
+         mmd_function_release(fn);
+      }
+   }
+   free(list);
+   printf("mm-pipelines: kernels: %u in %u libraries: %u made, %u refused, %u failed, %.0f ms\n", krn.kernels,
+          krn.libraries, krn.made, krn.refused, krn.failed, krn.ms);
+   return krn.failed ? 1 : 0;
+}
+
 int
 main(int argc, char **argv)
 {
    if (argc < 2 || argc > 3) {
-      fprintf(stderr, "usage: mm-pipelines LIBRARY.metallib|builtin [pipelines.log]\n");
+      fprintf(stderr, "usage: mm-pipelines LIBRARY[:LIBRARY...]|@LIBRARIES|builtin [pipelines.log]\n");
       return 2;
    }
    const char *cache = getenv("MM_PIPELINES_CACHE");
@@ -1024,22 +1302,8 @@ main(int argc, char **argv)
       fprintf(stderr, "mm-pipelines: no device: %s\n", mmd_last_error());
       return 2;
    }
-   size_t size = 0;
-   void *bytes = NULL;
-   NmbLibrary *lib;
-   if (!strcmp(argv[1], "builtin")) {
-      lib = mmd_library_new(dev, MM_BUILTIN_LIBRARY, strlen(MM_BUILTIN_LIBRARY), false);
-   } else {
-      if (!(bytes = read_file(argv[1], &size))) {
-         fprintf(stderr, "mm-pipelines: cannot read %s\n", argv[1]);
-         return 2;
-      }
-      lib = mmd_library_new(dev, bytes, size, false);
-   }
-   if (!lib) {
-      fprintf(stderr, "mm-pipelines: the library: %s\n", mmd_last_error());
+   if (!open_libraries(dev, argv[1]))
       return 2;
-   }
    int rc;
    if (argc == 3) {
       size_t n;
@@ -1048,10 +1312,25 @@ main(int argc, char **argv)
          fprintf(stderr, "mm-pipelines: cannot read %s\n", argv[2]);
          return 2;
       }
-      rc = replay_journal(dev, lib, text);
+      rc = replay_journal(dev, text);
       free(text);
    } else {
-      rc = sweep_functions(lib);
+      rc = 0;
+      for (unsigned i = 0; i < nr_libs; i++) {
+         if (nr_libs > 1)
+            printf("mm-pipelines: %s\n", libs[i].path);
+         const int r = sweep_functions(libs[i].lib);
+         rc = r > rc ? r : rc;
+      }
+   }
+   const char *kernels = getenv("MM_PIPELINES_KERNELS");
+   if (kernels && *kernels && strcmp(kernels, "0")) {
+      nr_reasons = 0; /* the kernels' own reasons */
+      const int r = make_kernels(dev, kernels);
+      for (unsigned i = 0; i < nr_reasons; i++)
+         printf("mm-pipelines:   %4u x %s  [e.g. %s]\n", reasons[i].count, reasons[i].text, reasons[i].example);
+      /* a refused kernel is one the phone refuses too: not a failure of the cache's making */
+      rc = r == 2 ? 2 : r > rc ? r : rc;
    }
    if (cache && *cache) {
       struct NmbShaderCacheStats c;
@@ -1059,8 +1338,9 @@ main(int argc, char **argv)
          printf("mm-pipelines: shader cache %s/mali-metal: %llu compiled, %llu written, %llu found\n", cache,
                 (unsigned long long)c.misses, (unsigned long long)c.writes, (unsigned long long)c.hits);
    }
-   mmd_library_release(lib);
-   free(bytes);
+   for (unsigned i = 0; i < nr_libs; i++)
+      close_library(&libs[i]);
+   free(libs);
    mmd_device_release(dev);
    return rc;
 }
