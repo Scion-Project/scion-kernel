@@ -14,5 +14,6 @@
   "publish_ssh_key": "~/scion-ci/secrets/vps_upload",
   "status_page": false,
   "builds": true,
+  "skip_drafts": true,
   "keep_runs": 30
 }

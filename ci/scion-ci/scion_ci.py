@@ -65,6 +65,7 @@ def _config():
         "status_page": True,
         "builds": False,           # the mini: build jobs on main pushes
         "keep_runs": 50,
+        "skip_drafts": False,      # the mini (a ~50 min serial check): draft PRs are not run unless labelled DRAFT_LABEL
     }
     try:
         with open(os.path.join(HOME, "config.json")) as f:
@@ -95,6 +96,8 @@ CAP_TOTAL = int(CFG["cap_gb"] * 1024**3)       # hard cap on ~/scion-ci + publis
 KEEP_RUNS = CFG["keep_runs"]                    # runs kept (older ones deleted)
 KEEP_PLAIN = 10                         # newest runs keep plain-text step logs; older ones are gzipped
 POLL_EVERY = 120
+HEAD_CHECK_EVERY = 60                   # seconds between checks that a PR's head is still the one being run
+DRAFT_LABEL = "ci-mini"                 # a draft PR with this label is run even where skip_drafts is set
 STEP_TIMEOUT = 20 * 60
 STEP_TIMEOUT_LONG = 75 * 60             # steps that may build the pinned Mesa
 LONG_STEPS = ("mali-metal-test.sh", "mali-metal-tables-test.sh", "bifrost-check.sh")
@@ -382,17 +385,25 @@ def _run_commit(sha, pr, ref, post, title):
             lf.flush()
             p = subprocess.Popen(["bash", "--noprofile", "--norc", "-eo", "pipefail", script], cwd=WORK, env=env,
                                  stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-            try:
-                rc = p.wait(timeout=STEP_TIMEOUT_LONG if long else STEP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                os.killpg(p.pid, signal.SIGTERM)
+            deadline = t0 + (STEP_TIMEOUT_LONG if long else STEP_TIMEOUT)
+            rc = None
+            while rc is None:  # a PR head that moves on is cancelled within a minute, also in the middle of a long step
                 try:
-                    p.wait(10)
+                    rc = p.wait(timeout=max(1, min(HEAD_CHECK_EVERY, deadline - time.time())))
                 except subprocess.TimeoutExpired:
-                    os.killpg(p.pid, signal.SIGKILL)
-                    p.wait()
-                rc = -1
+                    stop = time.time() >= deadline
+                    if not stop and pr and not head_still(pr, sha):
+                        cancelled = stop = True
+                    if not stop:
+                        continue
+                    timed_out = not cancelled
+                    os.killpg(p.pid, signal.SIGTERM)
+                    try:
+                        p.wait(10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
+                        p.wait()
+                    rc = -1
         try:  # anything the step left running in its group
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
@@ -412,6 +423,9 @@ def _run_commit(sha, pr, ref, post, title):
                              "timeout": timed_out, "known_reason": reason,
                              "tail": "\n".join(text.rstrip().splitlines()[-25:]) if result != "pass" else ""})
         log(f"  [{i:02d}/{len(steps)}] {result:5s} {fmt_dur(dur)} {st['name'][:90]}")
+        if cancelled:
+            log(f"  cancelled: PR #{pr}'s head moved on from {sha[:8]}")
+            break
     shutil.rmtree(tmp, ignore_errors=True)
     # give the space back now (xnu-src alone is ~360 MB): the host is short of disk between runs too
     sh("git", "-C", WORK, "clean", "-q", "-xffd", check=False)
@@ -639,10 +653,14 @@ def plan():
     prs = sorted(open_prs(), key=lambda p: (p["title"].startswith("MERGE TRAIN"), p["updated_at"]), reverse=True)
     save("prs.json", [{"number": p["number"], "sha": p["head"]["sha"], "title": p["title"], "updated": p["updated_at"],
                        "branch": p["head"]["ref"], "draft": p.get("draft")} for p in prs])
+    drafts = {}
     for p in prs:
         sha = p["head"]["sha"]
         if p["head"]["repo"] is None or p["head"]["repo"]["full_name"] != OWNER_REPO:
             continue  # forks: not run (different trust)
+        if CFG.get("skip_drafts") and p.get("draft") and DRAFT_LABEL not in [l.get("name") for l in p.get("labels") or []]:
+            drafts[sha] = p["number"]
+            continue  # the mini's check is ~50 min and serial: a draft waits until it is ready (or labelled)
         if sha not in res:
             queue.append({"sha": sha, "pr": p["number"], "ref": p["head"]["ref"], "title": p["title"]})
     # fairness: when the newest finished run was a main head and a PR is waiting, that PR goes first;
@@ -650,6 +668,7 @@ def plan():
     done = [v for v in res.values() if v.get("run") and v.get("time")]
     if len(queue) > 1 and queue[0]["ref"] == "main" and done and max(done, key=lambda v: v["time"]).get("ref") == "main":
         queue.insert(0, queue.pop(1))
+    save("drafts.json", drafts)
     return queue
 
 
@@ -672,7 +691,9 @@ def announce_loop():
                     ann[x["sha"]] = x["pr"] or "main"
             for sha in [s for s in ann if s not in queued]:
                 r = res.get(sha)
-                if r and r.get("superseded"):
+                if sha in load("drafts.json", {}):
+                    post_status(sha, "error", f"not run on {CFG['name']}: draft (mark it ready, or label it {DRAFT_LABEL})", PUBLIC_URL + "/")
+                elif r and r.get("superseded"):
                     post_status(sha, "error", f"not tested: {r.get('summary', 'superseded')}", PUBLIC_URL + "/")
                 elif not r:
                     post_status(sha, "error", "not tested: the PR head moved on (or the PR closed)", PUBLIC_URL + "/")
