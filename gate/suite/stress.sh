@@ -6,7 +6,7 @@
 # nothing that makes sound or vibrates. Stops on HOT/STOP. Counts: GPU faults (as_fault), failed chains / command
 # buffers, markers written, crash exits and loops, kills (allow/exits.allow), CRASH lines.
 . "$GATE/lib/common.sh"; S=$1; M=$RUN/marks-stress.txt; echo "log $L" > $M
-a=$(( $(lnow)+1 )); t0=$(date +%s); n=0; home
+a=$(( $(lnow)+1 )); t0=$(date +%s); n=0; home; screenok stress-start
 while [ $(( $(date +%s) - t0 )) -lt $S ]; do alive; n=$((n+1))
  Cs "touch 150 500 850 500 120" 2.5; Cs "touch 850 500 150 500 120" 2.5
  Cs "touch 850 500 150 500 120" 2.5; Cs "touch 150 500 850 500 120" 2.5

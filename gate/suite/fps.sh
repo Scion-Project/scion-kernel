@@ -7,8 +7,11 @@
 . "$GATE/lib/common.sh"; R=$1; M=$RUN/marks-fps.txt; echo "log $L" > $M
 # "is this Home": the icons/widgets layout (edge-map correlation), not the pixel difference, so a dynamic wallpaper that
 # darkens over the run (p1-T31-full: diff 48.5 across midnight) still counts as Home. Home 0.83-0.99, Today/page 2/apps <= 0.31.
-ishome() { shot $1 || return 1; d=$(py img.py layout $RUN/shots/$1.png $RUN/shots/home.png); mk "ishome $1 layout $d"; awk -v d="$d" 'BEGIN{exit !(d+0>=0.6)}'; }
-hc() { ishome fps-chk-$1 || { mk "not home: tap blank, home"; Cs "touch 500 960" 3; home; ishome fps-chk2-$1 || { mk "NOT HOME: stop"; echo NOT-HOME; exit 5; }; }; }
+# lib/common.sh screenok does it (img.py screen, Home at >= 0.6 against this run's Home shot and the refs) and feeds the
+# gesture guard; the lock screen is a hard stop there. Not Home: Home twice and once more (no tap: the guard sends no
+# gesture to a screen it has not seen unlocked).
+ishome() { screenok $1; }
+hc() { ishome fps-chk-$1 || { mk "not home: home"; home; ishome fps-chk2-$1 || { mk "NOT HOME: stop"; echo NOT-HOME; exit 5; }; }; }
 dump() { for i in $(seq 1 30); do [ $(grep -a -c "FBT: done" $L) -gt $F0 ] && break; sleep 2; done; sleep 2; }
 ph() { alive; F0=$(grep -a -c "FBT: done" $L); mk "temp $(bigt)"; mk "$1 start"; $C "sysctl kern.hakios.sweetfb_trace_go=$2"; sleep 0.5; }
 P0=$(bbpid); dev() { [ "$(bbpid)" = "$P0" ] || { mk "backboardd changed $P0 -> $(bbpid): stop"; echo PATH-CHANGED; exit 4; }; }

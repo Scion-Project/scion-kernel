@@ -4,7 +4,7 @@
 # then page 2 and back, one round every ~10 s (WidgetRenderer redraws its widgets: new AFBC textures on recycled buffers);
 # Home every 30 rounds. Counts as stress does -> results/faultleg.json. Never Camera, nothing that sounds or vibrates.
 . "$GATE/lib/common.sh"; S=$1; M=$RUN/marks-faultleg.txt; echo "log $L" > $M
-a=$(( $(lnow)+1 )); t0=$(date +%s); n=0; home
+a=$(( $(lnow)+1 )); t0=$(date +%s); n=0; home; screenok faultleg-start
 while [ $(( $(date +%s) - t0 )) -lt $S ]; do alive; n=$((n+1))
  Cs "touch 150 500 850 500 120" 2.5; Cs "touch 850 500 150 500 120" 2.5
  Cs "touch 850 500 150 500 120" 2.5; Cs "touch 150 500 850 500 120" 2.5

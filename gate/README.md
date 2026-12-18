@@ -56,6 +56,22 @@ Quiet: no sound, vibration or LED; never Camera; never the torch. Only BOOT and 
 (hashed) only; never EFS/RADIO/RPMB/PARAM. Heat stop 80 °C × 20 s / 86 °C once. One usb shot per 30 s per phone
 (a stamp file in the phone's directory). Launchd: one-shot jobs only.
 
+**No gesture on the lock screen (the gesture guard, lib/common.sh).** 18 Dec: backboardd restarted by hand left a phone
+on the lock screen, and a scripted Home-page swipe (`touch 850 500 150 500 120`) opened the Camera from it. Every
+console `touch` (tap or swipe) a suite sends goes through `Cs`, which sends it only when SpringBoard is known to be
+unlocked: a shot classified as Home (`screenok NAME`: `py/img.py screen`, the edge layout against this run's Home shot
+and the phone's Home refs, >= 0.6), after which the console shows no lock press (from anyone), no display off (auto-lock
+included), no backboardd or SpringBoard start, and no gap over `SCREEN_IDLE_S` (120 s) between commands. An app opened
+from that Home keeps it. Otherwise `Cs` takes the shot itself: the lock screen (layout >= 0.45 against the phone's lock
+refs) is a hard stop (`LOCK-SCREEN-STOP`, exit 7, `RUN/LOCKSCREEN`: every later step of every suite stops, gate.sh
+exits 7); any other unproven screen stops that suite (`UNLOCK-UNPROVEN`, exit 8). The guard never unlocks. Lock-screen
+work opts in per gesture, by name: `lockgest NAME` sends only `LOCK_GESTURES` (Control Centre pulled down from the
+top-right edge; Notification Centre up and down in mid-screen; the customise hold on the poster), each a vertical move
+or a hold above y 850 (never a horizontal swipe, the Camera/torch corners or the bottom edge), used by suite/walk.sh's
+three lock steps and suite/cc.sh's lock cycles only. No tap inside Control Centre while locked (its torch, camera,
+screen-recording and mic tiles are not mapped from reference shots): it is closed with the Home button. lock.sh and idle.sh press buttons only.
+Host test: `bash gate/tests/gesture_guard_test.sh`.
+
 ## What it cannot check yet
 - Shots near a wallpaper phase change: the stock poster follows the phone's clock and the dusk/dawn change times are
   unmeasured, so shots within 45 min of a phase window's edge, or between windows, are INCONCLUSIVE (the run cannot
@@ -68,6 +84,12 @@ Quiet: no sound, vibration or LED; never Camera; never the torch. Only BOOT and 
 - Settings → Wallpaper coordinates (phones/*.conf WP_STEPS/WP_BACK) need one calibration run per phone.
 
 ## Host test
+
+`bash gate/tests/gesture_guard_test.sh` (check.yml step): the gesture guard on a fake phone (console = a file, shot = a
+made-up picture): no stamp + lock screen -> nothing sent, exit 7, every later step stopped; Home -> sent; an app screen
+-> exit 8; Home seen, then `exec backboardd` / `exec SpringBoard` / a display off / two lock presses / an idle gap ->
+a new shot (the lock screen: nothing sent); the lock leg's named gestures; the LOCK_GESTURES table checked; no suite
+sends `touch` past `Cs`; a `Cs` without the guard is caught.
 
 `python3 gate/tests/gate_test.py` (check.yml step): the analysers on made-up logs, the picture checks on made-up
 pictures, and the verdict on made-up runs; each broken variant (AFBC GPU faults, cameracaptured crash loop, lost wake

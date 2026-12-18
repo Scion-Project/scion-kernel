@@ -21,20 +21,22 @@ kt() { local c; for c in $(pgrep -P $1); do kt $c; done; kill $1 2>/dev/null; }
    tail -c 400000 $L | grep -a -q "backboardd\]: mali-metal: frame timing" && fr=$(tail -c 400000 $L | grep -a "backboardd\]: mali-metal: frame timing" | tail -1 | cut -c1-8) || fr=
    if [ -n "$fr" ] && [ "$fr" != "${lastfr:-}" ]; then nofr=0; lastfr=$fr; else nofr=$((nofr+5)); fi
    if [ $quiet -ge $HANG_S ]; then echo "console silent ${quiet}s at $(date -u +%T)" > $RUN/results/cc-hang.txt; touch $RUN/STOP; break; fi
-   [ -e $RUN/cc-shots ] && nofr=0   # the shots hold a still screen (and the reader off the tty) on purpose
+   { [ -e $RUN/cc-shots ] || [ -e $RUN/.still ]; } && nofr=0   # the shots (and the gesture guard's) hold a still screen (and the reader off the tty) on purpose
    if [ $nofr -ge $FRAMES_S ]; then echo "backboardd reported no frame for ${nofr}s at $(date -u +%T)" > $RUN/results/cc-hang.txt; touch $RUN/STOP; break; fi
   done ) & WD=$!
 rm -f $RUN/results/walk-recording.txt
 ( ( M=$RUN/marks-walk.txt bash $GATE/suite/walk.sh 1 )
   if [ ! -e $RUN/STOP ]; then mk "cc cycles home $NH lock $NL"
    for i in $(seq 1 $NH); do alive; Cs "touch 910 10 910 450 300" 2.5; Cs "touch 750 720" 1.5; done
-   for i in $(seq 1 $NL); do alive; Cs "button lock" 2; Cs "button lock" 2; Cs "touch 910 10 910 450 300" 2.5; Cs "touch 750 720" 1.5; Cs "button home" 2.5; done
-   touch $RUN/cc-shots; home; sleep 3; shot cc-home; Cs "touch 910 10 910 450 300" 3; shot cc-open; Cs "touch 750 720" 3; shot cc-closed
+   # on the lock screen only named gestures (lib/common.sh lockgest); Control Centre closed with Home, not a tap in it
+   for i in $(seq 1 $NL); do alive; Cs "button lock" 2; Cs "button lock" 2; lockgest cc-pull-topright 2.5; Cs "button menu" 1.5; Cs "button home" 2.5; done
+   touch $RUN/cc-shots; home; sleep 3; screenok cc-home; Cs "touch 910 10 910 450 300" 3; shot cc-open; Cs "touch 750 720" 3; shot cc-closed
   fi ) > $RUN/walk.out 2>&1 & DR=$!
 # the driver never holds the gate: on the watchdog's STOP (or after CC_MAX_S) it is given 15 s to see STOP, then killed
 t1=$(date +%s); while kill -0 $DR 2>/dev/null; do sleep 5
- if [ -e $RUN/STOP ] || [ $(( $(date +%s) - t1 )) -gt ${CC_MAX_S:-2400} ]; then
-  [ -e $RUN/STOP ] || echo "the walk took over ${CC_MAX_S:-2400}s at $(date -u +%T)" > $RUN/results/cc-hang.txt
+ if [ -e $RUN/STOP ] || [ -e $RUN/LOCKSCREEN ] || [ $(( $(date +%s) - t1 )) -gt ${CC_MAX_S:-2400} ]; then
+  if [ -e $RUN/LOCKSCREEN ]; then echo "LOCK-SCREEN-STOP (gesture guard): $(head -1 $RUN/LOCKSCREEN)" > $RUN/results/cc-hang.txt
+  elif [ ! -e $RUN/STOP ]; then echo "the walk took over ${CC_MAX_S:-2400}s at $(date -u +%T)" > $RUN/results/cc-hang.txt; fi
   sleep 15; kt $DR; break; fi; done; wait $DR 2>/dev/null
 rm -f $RUN/cc-shots; touch $RUN/cc-done; kill $WD 2>/dev/null; wait $WD 2>/dev/null; b=$(lnow)
 hang=$(cat $RUN/results/cc-hang.txt 2>/dev/null); rec=$(tr '\n' ';' < $RUN/results/walk-recording.txt 2>/dev/null); [ -n "$hang" ] && { mk "CC-HANG $hang"; rm -f $RUN/STOP; }

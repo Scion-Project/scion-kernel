@@ -16,13 +16,16 @@
 # and the step after it (opening Notes starts it too: T33, 18 Dec, 12:27:29 Notes, 12:27:31 localspeechrecognition).
 # Each hit goes to results/walk-recording.txt, which fails the cc leg (py/report.py); the processes are killed at once.
 REC='exec (localspeechrecognition|VoiceMemos|Camera|CameraUI|MobileNotes)$'; PREV=
-w() { local n=$1 a=$(( $(lnow)+1 )) h ok; mk "walk $n"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done
+# A step "lock:NAME@S" is a lock-screen gesture (lib/common.sh lockgest: by name, from LOCK_GESTURES only); every other
+# "touch" goes through Cs's gesture guard (only on an unlocked SpringBoard).
+w() { local n=$1 a=$(( $(lnow)+1 )) h ok c; mk "walk $n"; shift
+ for s in "$@"; do c=${s%@*}; case "$c" in lock:*) lockgest "${c#lock:}" "${s##*@}";; *) Cs "$c" "${s##*@}";; esac; done
  case "$n" in notes) ok='MobileNotes|localspeechrecognition';; *) [ "$PREV" = notes ] && ok=localspeechrecognition || ok='^$';; esac
  h=$(tail -n +$a $L | cut -c10- | grep -a -E "$REC" | grep -v -E "$ok" | sort -u | tr '\n' ' '); PREV=$n
  [ -z "$h" ] || { echo "$n: $h" >> $RUN/results/walk-recording.txt; mk "WALK-RECORDING $n: $h"
   x "killall -9 VoiceMemos Camera localspeechrecognition" > /dev/null; }; }
 CCO="touch 910 10 910 450 300@3"; MENU="button menu@2.5"
-for p in $(seq 1 $P); do home
+for p in $(seq 1 $P); do home; screenok walk-start-$p
  for appearance in first second; do
   w "cc open" "$CCO" "$MENU"
   for m in "connectivity:294 250" "media:706 250" "brightness:603 457" "volume:809 457" "focus:285 504" "timer:182 607"; do
@@ -46,10 +49,11 @@ for p in $(seq 1 $P); do home
   w "safari" "touch 382 950@4" "touch 500 700 500 300 150@2" "$MENU"
   w "notes" "touch 382 486@3" "$MENU"
   w "volume hud" "button volup@1.5" "button voldown@2"
-  w "lock cc" "button lock@2" "button lock@2" "$CCO" "touch 603 457 603 457 900@3" "touch 750 720@2" "touch 750 720@2"
-  w "lock nc" "touch 500 700 500 300 200@2" "touch 500 300 500 700 200@2"
-  w "lock customise" "touch 500 400 500 400 1500@3" "button home@3" "button home@3"
-  home; w "appearance toggle ($appearance pass done)" "$CCO" "touch 603 457 603 457 900@3" "touch 221 836@3" "$MENU" "$MENU"
+  # on the lock screen only named gestures (lib/common.sh LOCK_GESTURES), no tap inside Control Centre: closed with Home
+  w "lock cc" "button lock@2" "button lock@2" "lock:cc-pull-topright@3" "$MENU"
+  w "lock nc" "lock:nc-up-centre@2" "lock:nc-down-centre@2"
+  w "lock customise" "lock:customise-hold@3" "button home@3" "button home@3"
+  home; screenok walk-unlocked-$p-$appearance; w "appearance toggle ($appearance pass done)" "$CCO" "touch 603 457 603 457 900@3" "touch 221 836@3" "$MENU" "$MENU"
  done
 done; home
 # and at the end: nothing left running that records (a capture started some way the console did not show)

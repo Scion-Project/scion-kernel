@@ -14,6 +14,9 @@ and over the whole picture the mean SSIM of the luma (8x8 windows, step 4).
   img.py diff A B                    -> mean absolute difference 0-255 (the old imgdiff.py)
   img.py layout A B                  -> correlation (-1..1) of the two pictures' luma edge maps: the same icons,
                                         text and widgets in the same places, whatever the (dynamic) wallpaper does
+  img.py screen PIC --home REF.. --lock REF..
+                                     -> "home|lock|other home=X lock=Y": which screen PIC is (lib/common.sh screenok,
+                                        the gesture guard): its best layout against each set of references
 """
 import json, os, struct, subprocess, sys, tempfile
 
@@ -51,7 +54,7 @@ def _scale(w, h, px):
 
 
 def load(path):
-    if path.endswith('.ppm'):
+    if path.endswith('.ppm') or open(path, 'rb').read(2) == b'P6':   # the host tests' pictures, whatever their name
         return _scale(*_ppm(path))
     t = tempfile.mktemp(suffix='.bmp')
     subprocess.run(['sips', '-s', 'format', 'bmp', '-z', str(H), str(W), path, '--out', t], capture_output=True, check=True)
@@ -118,6 +121,19 @@ def layout(a, b):
     return cv / (va * vb) ** 0.5 if va and vb else 0.0
 
 
+# screen(): Home is Home at layout >= HOME_MIN (fps.sh's limit: Home vs Home 0.83-0.99, Today/page 2/apps <= 0.31). The
+# lock screen is lock at layout >= LOCK_MIN against a lock reference when it matches no Home better. Only "home" lets a
+# gesture through (lib/common.sh): "other" (an app, a sheet, an unrecognised lock screen) is never taken as unlocked.
+HOME_MIN, LOCK_MIN = 0.6, 0.45
+
+
+def screen(pic, homes, locks):
+    a = load(pic)
+    h = max([layout(a, load(r)) for r in homes] or [0.0]); k = max([layout(a, load(r)) for r in locks] or [0.0])
+    st = 'lock' if k >= LOCK_MIN and k >= h else 'home' if h >= HOME_MIN else 'other'
+    return st, h, k
+
+
 def compare(pic, ref, th):
     """th: {"ssim_min": x, "regions": {"top": {"mean_delta": d, "sat_delta": s, "clip_delta": c, "black_delta": k,
             "clip_max": abs, "mean_max": abs}, "*": {...}}} ; a region not named takes "*"."""
@@ -153,6 +169,15 @@ if __name__ == '__main__':
         print('%.1f' % (sum(abs(p[c] - q[c]) for p, q in zip(a, b) for c in range(3)) / (3 * len(a))))
     elif cmd == 'layout':
         print('%.3f' % layout(load(sys.argv[2]), load(sys.argv[3])))
+    elif cmd == 'screen':
+        refs = {'--home': [], '--lock': []}; cur = None
+        for v in sys.argv[3:]:
+            if v in refs:
+                cur = v
+            elif cur and os.path.exists(v):
+                refs[cur].append(v)
+        st, h, k = screen(sys.argv[2], refs['--home'], refs['--lock'])
+        print('%s home=%.3f lock=%.3f homerefs=%d lockrefs=%d' % (st, h, k, len(refs['--home']), len(refs['--lock'])))
     elif cmd == 'compare':
         th = json.load(open(sys.argv[4]))
         r = compare(sys.argv[2], sys.argv[3], th)
