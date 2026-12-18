@@ -470,25 +470,25 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS` |  |
 | `ufs_bench` | K | `hakios.ufs.c` | `CONFIG_UFS_BENCH` |  |
 | `ufs_check` | K | `hakios.ufs.c` | `CONFIG_UFS_CHECK` |  |
-| `ufs_native` | KL | `hakios.ufs.c`, `hakios.ufshc.c`, `loader.c` | `CONFIG_UFS_NATIVE` |  |
-| `ufs_native_bench` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_BENCH` |  |
-| `ufs_native_buffer` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_BUFFER` |  |
-| `ufs_native_cached` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_CACHED` |  |
+| `ufs_native` | KL | `hakios.ufs.c`, `hakios.ufshc_own.c`, `loader.c` | `CONFIG_UFS_NATIVE` |  |
+| `ufs_native_bench` | K | `hakios.ufs.c`, `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_BENCH` |  |
+| `ufs_native_buffer` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_BUFFER` |  |
+| `ufs_native_cached` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_CACHED` |  |
 | `ufs_native_check` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_CHECK` |  |
 | `ufs_native_cold` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_COLD` |  |
 | `ufs_native_h8exit` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_H8EXIT` |  |
-| `ufs_native_hang` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_HANG` |  |
-| `ufs_native_leave` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_LEAVE` |  |
+| `ufs_native_hang` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_HANG` |  |
+| `ufs_native_leave` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_LEAVE` |  |
 | `ufs_native_log` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_LOG` |  |
-| `ufs_native_ro` | KU | `hakios.filevol.c`, `hakios.ufs.c`, `hakios.ufshc.c`, `hakios.ufshc.lga.h`, `init.c` | `CONFIG_UFS_NATIVE_RO` |  |
-| `ufs_native_slots` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_SLOTS` |  |
-| `ufs_native_soak` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_SOAK` |  |
-| `ufs_native_soc` | K | `hakios.filevol.c`, `hakios.ufs.c`, `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_SOC` |  |
-| `ufs_native_spin` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_SPIN` |  |
+| `ufs_native_ro` | KU | `hakios.filevol.c`, `hakios.ufs.c`, `hakios.ufs_takeover.c`, `hakios.ufshc.lga.h`, `hakios.ufshc_shared.c`, `init.c` | `CONFIG_UFS_NATIVE_RO` |  |
+| `ufs_native_slots` | K | `hakios.ufshc.c`, `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_SLOTS` |  |
+| `ufs_native_soak` | K | `hakios.ufs_takeover.c` | `CONFIG_UFS_NATIVE_SOAK` |  |
+| `ufs_native_soc` | K | `hakios.filevol.c`, `hakios.ufs_part.c`, `hakios.ufs_takeover.c`, `hakios.ufshc_own.c` | `CONFIG_UFS_NATIVE_SOC` |  |
+| `ufs_native_spin` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_SPIN` |  |
 | `ufs_native_step` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_STEP` |  |
-| `ufs_native_test` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_TEST` |  |
-| `ufs_native_verify` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_VERIFY` |  |
-| `ufs_native_write` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_WRITE` |  |
+| `ufs_native_test` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_TEST` |  |
+| `ufs_native_verify` | K | `hakios.ufs_takeover.c` | `CONFIG_UFS_NATIVE_VERIFY` |  |
+| `ufs_native_write` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_WRITE` |  |
 | `ufs_shared_pa` | K | `hakios.ufs.c` |  | the loader (the address of its block-service page) |
 | `ufs_write` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS_WRITE` |  |
 | `var_save_ms` | K | `hakios.ufs.c` | `CONFIG_VAR_SAVE_MS` |  |

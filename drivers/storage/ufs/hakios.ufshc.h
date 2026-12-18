@@ -194,7 +194,8 @@ void hakios_ufs_quiesce(void);
 #define HAKIOS_UFS_SAY_LOG        1     /* the loader's log, and so the USB console */
 #define HAKIOS_UFS_SAY_PRINTF     2     /* the kernel's log (dmesg, last_kmsg) */
 #define HAKIOS_UFS_SAY_NUFS_ONLY  4     /* nothing unless ufs=3 was asked */
-void hakios_ufs_summary(const char *when, int how);
+void hakios_ufs_summary(const char *when, int how);   /* for the rest of the kernel: ufs_summary() */
+void ufs_summary(const char *when, int how);
 void hakios_ufs_refused(const char *why);
 
 #endif

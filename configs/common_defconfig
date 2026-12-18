@@ -172,7 +172,7 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # pick the SoC's numbers at boot, by its chip id, from every table in socs/: one kernel for many SoCs. Not booted [hakios.soc_runtime.c]
 # CONFIG_HAKIOS_SOC_RUNTIME is not set
 
-# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ext4.c, hakios.filevol.c]
+# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_exynos9810.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
 
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
@@ -816,13 +816,13 @@ CONFIG_UFS=2
 # this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
 # CONFIG_UFS_NATIVE is not set
 
-# read by hakios.ufs.c (kernel)
+# read by hakios.ufs.c, hakios.ufs_own.c (kernel)
 # CONFIG_UFS_NATIVE_BENCH is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_BUFFER is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_CACHED is not set
 
 # what this kernel's own driver reads is what the loader reads, byte for byte
@@ -834,10 +834,10 @@ CONFIG_UFS=2
 # the Pixel 10's host: the link out of Hibern8 before NOP OUT (off by default; where ABL's shutdown left it)
 # CONFIG_UFS_NATIVE_H8EXIT is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_HANG is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_LEAVE is not set
 
 # read by hakios.ufs.c (kernel)
@@ -846,16 +846,16 @@ CONFIG_UFS=2
 # Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
 # CONFIG_UFS_NATIVE_RO is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc.c, hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_SLOTS is not set
 
-# read by hakios.ufs.c (kernel)
+# read by hakios.ufs_takeover.c (kernel)
 # CONFIG_UFS_NATIVE_SOAK is not set
 
 # the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except ...
 # CONFIG_UFS_NATIVE_SOC is not set
 
-# read by hakios.ufshc.c (kernel)
+# read by hakios.ufshc_shared.c (kernel)
 # CONFIG_UFS_NATIVE_SPIN is not set
 
 # own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs)
@@ -864,7 +864,7 @@ CONFIG_UFS=2
 # own mode's test at start: the refusals, and writes put back (2: one block left written)
 # CONFIG_UFS_NATIVE_TEST is not set
 
-# read by hakios.ufs.c (kernel)
+# read by hakios.ufs_takeover.c (kernel)
 # CONFIG_UFS_NATIVE_VERIFY is not set
 
 # own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)

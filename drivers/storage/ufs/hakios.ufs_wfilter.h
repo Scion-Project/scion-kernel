@@ -195,7 +195,7 @@ ufs_wf_select(const struct ufs_wf_part *p, uint32_t n, uint32_t i, uint32_t offe
 	if (c->block_size != 4096) {
 		return "its blocks are not 4096 bytes";
 	}
-	/* (new, 9 Dec 2026) its blocks on the unit: no wrap, and no protected partition of the same unit among them */
+	/* its blocks on the unit: no wrap, and no protected partition of the same unit among them */
 	if (c->start_lba + c->blocks < c->start_lba) {
 		return "its end is past the last block a unit can have";
 	}

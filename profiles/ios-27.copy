@@ -110,7 +110,30 @@ drivers/storage/ufs/hakios.ufs.c bsd/dev/hakios.ufs.c
 drivers/storage/ufs/hakios.ufshc.c bsd/dev/hakios.ufshc.c
 drivers/storage/ufs/hakios.ufshc.h bsd/dev/hakios.ufshc.h
 drivers/storage/ufs/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
+drivers/storage/ufs/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
+drivers/storage/ufs/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
 drivers/storage/ufs/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
+drivers/storage/ufs/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_exynos9810.c bsd/dev/hakios.ufshc_exynos9810.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_lga.c bsd/dev/hakios.ufshc_lga.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_link.c bsd/dev/hakios.ufshc_link.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_log.c bsd/dev/hakios.ufshc_log.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_own.c bsd/dev/hakios.ufshc_own.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_policy.c bsd/dev/hakios.ufshc_policy.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_shared.c bsd/dev/hakios.ufshc_shared.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_slot.c bsd/dev/hakios.ufshc_slot.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_io.c bsd/dev/hakios.ufs_io.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_native.c bsd/dev/hakios.ufs_native.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_own.c bsd/dev/hakios.ufs_own.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_part.c bsd/dev/hakios.ufs_part.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_summary.c bsd/dev/hakios.ufs_summary.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
+drivers/storage/ufs/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
 drivers/display/dpu/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
 # the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
 drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c

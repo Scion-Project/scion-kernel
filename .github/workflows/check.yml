@@ -320,6 +320,8 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
+      - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)
+        run: sh tools/ufs-pure-test.sh
       - name: The warm restart's re-entry record, the payload's SHA-256 and the kernel slot's sizes (xnuloader/sboot/warm_record.c, tools/warm_slot.c, a packed BOOT) (sanitizers)
         run: sh tools/warm-restart-test.sh
       - name: The link's quality as the kernel tells wifid (hakios.apple80211_lqm.h) - the link and RSSI events as iOS 27 reads them, no noise made up, the events' size, the status bar's bars for an RSSI (sanitizers)

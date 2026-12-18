@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import glob
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,7 +31,7 @@ STATES = ("runs", "table", "code", "different", "unknown")
 # the block's drivers: (the symbol that builds it, its file)
 DRIVERS = {
     "acpm": (("EXYNOS_ACPM", "drivers/soc/exynos/hakios.exynos_acpm.c"),),
-    "ufs": (("UFS", "drivers/storage/ufs/hakios.ufshc.c"),),
+    "ufs": (("UFS", "drivers/storage/ufs/hakios.ufshc*"),),   # the controller is several files: all of them
     "usb": (("EXYNOS_USB", "drivers/usb/hakios.exynos_usb.c"),),
     "dpu": (("EXYNOS_DPU", "drivers/display/dpu/hakios.exynos_dpu.c"),),
     "gpu": (("MALI", "drivers/gpu/mali/hakios.mali.c"),),
@@ -65,7 +66,7 @@ def macros(soc):
 
 
 def needs(path, reference):
-    text = open(os.path.join(ROOT, path), encoding="utf-8").read()
+    text = "".join(open(p, encoding="utf-8").read() for p in sorted(glob.glob(os.path.join(ROOT, path))))
     return sorted(set(re.findall(r"\bEXYNOS_[A-Z0-9_]+\b", text)) & set(reference))
 
 

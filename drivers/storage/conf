@@ -14,6 +14,25 @@ standard bsd/dev/hakios.apfs_check.c apfs
 driver UFS
 	file    bsd/dev/hakios.ufs.c
 	file    bsd/dev/hakios.ufshc.c
+	file    bsd/dev/hakios.ufs_check.c
+	file    bsd/dev/hakios.ufs_data.c
+	file    bsd/dev/hakios.ufs_dev.c
+	file    bsd/dev/hakios.ufshc_cmd.c
+	file    bsd/dev/hakios.ufshc_exynos9810.c
+	file    bsd/dev/hakios.ufshc_lga.c
+	file    bsd/dev/hakios.ufshc_link.c
+	file    bsd/dev/hakios.ufshc_log.c
+	file    bsd/dev/hakios.ufshc_own.c
+	file    bsd/dev/hakios.ufshc_policy.c
+	file    bsd/dev/hakios.ufshc_shared.c
+	file    bsd/dev/hakios.ufshc_slot.c
+	file    bsd/dev/hakios.ufs_io.c
+	file    bsd/dev/hakios.ufs_native.c
+	file    bsd/dev/hakios.ufs_own.c
+	file    bsd/dev/hakios.ufs_part.c
+	file    bsd/dev/hakios.ufs_summary.c
+	file    bsd/dev/hakios.ufs_takeover.c
+	file    bsd/dev/hakios.ufs_verify.c
 	file    bsd/dev/hakios.ext4.c
 	file    bsd/dev/hakios.filevol.c
 	help    the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller
