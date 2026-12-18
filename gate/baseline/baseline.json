@@ -347,8 +347,8 @@
     "safari"
    ],
    "seconds": 60,
-   "max": 2,
-   "why": "Safari's WebContent calls through NULL ~4 s after its first launch after install, respawns and crashes once more ~20 s later; Safari stays up, page blank. Stable does it too: phone 2 stable T31b fresh 17 Dec 21:58:59Z (cc-stable-fresh), stable root + RA 22:36:21Z and 22:40:48Z (cc-ra-cold); T32 23:25:11Z and 23:25:34Z (23 s after the Safari step began, so the scope runs 60 s from it). Let through only within 60 s of a cc-walk Safari step's start, at most 2 per run."
+   "max": 1,
+   "why": "Safari's WebContent calls through NULL a few seconds after Safari's first launch in a boot, respawns, and Safari shows 'This webpage was reloaded because a problem occurred' and then loads the page (example.com checked on stable and T32). Limit measured, 18 Dec 03:30-04:09Z, A/B of the first launch alone (reset = reboot; killing Safari/WebContent does not reproduce it), crashes in 45 s per trial: stable T31b root + BOOT ps1 on phone 1: 0,1,1,1,1,1; T32 on phone 2: 1,1,1,1,1,1. Walk Safari step, 60 s from its start, phone 2: stable cc-stable-fresh 1, walk1 1, walk2 1; T32 cc-ra-cold 1; T32 gate run 17 Dec 23:25 3 (the only outlier in 11 samples). The limit is stable's observed max: 1 per run, within 60 s of a cc-walk Safari step's start."
   },
   {
    "sig": "securityd sig 10 pc+0x180408300",
