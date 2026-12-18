@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The MacBook's scion-ci/check runner (config.macbook.json). Everything lives in ~/scion-ci-runner.
+     Pause: touch ~/scion-ci-runner/PAUSE   Resume: rm ~/scion-ci-runner/PAUSE
+     Remove: launchctl bootout gui/$(id -u)/ie.scion-ci.runner; rm -f ~/Library/LaunchAgents/ie.scion-ci.runner.plist; rm -rf ~/scion-ci-runner -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>ie.scion-ci.runner</string>
+  <key>ProgramArguments</key><array>
+    <string>__HOME__/scion-ci-runner/venv/bin/python</string><string>-u</string>
+    <string>__HOME__/scion-ci-runner/scion_ci.py</string><string>poll</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>SCION_CI_HOME</key><string>__HOME__/scion-ci-runner</string></dict>
+  <key>WorkingDirectory</key><string>__HOME__/scion-ci-runner</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/scion-ci-runner/state/poller.out</string>
+  <key>StandardErrorPath</key><string>__HOME__/scion-ci-runner/state/poller.out</string>
+</dict></plist>

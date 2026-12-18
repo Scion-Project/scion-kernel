@@ -36,6 +36,9 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the runner's own files, wherever it is started from
+import announce
+import claimrun
+import claims
 import diskuse
 import run_pages
 import verdict
@@ -43,6 +46,7 @@ from run_pages import CSS  # builds.py and status_page.py take it from this modu
 from verdict import fmt_dur
 from workflow import known_reason, mesa_key, parse_steps, read_rules, skip_rules, step_action, step_result
 
+ME = sys.modules[__name__]  # handed to the modules that work on this one (announce, claimrun, builds)
 OWNER_REPO = "Scion-Project/scion-kernel"
 GH_USER = "claudiusthebot"
 HOME = os.environ.get("SCION_CI_HOME", os.path.expanduser("~/scion-ci"))
@@ -67,6 +71,13 @@ def _config():
         "builds": False,           # the mini: build jobs on main pushes
         "keep_runs": 50,
         "skip_drafts": False,      # the mini (a ~50 min serial check): draft PRs are not run unless labelled DRAFT_LABEL
+        "claims": False,           # several runners share this context: who runs a head is claimed (claims.py)
+        "standby": False,          # with claims: run a head only when the other runner is not busy and has left it
+        "announce": True,          # post "queued" statuses (with two runners of one context, one of them does)
+        "poll_every": 120,
+        "jobs": 4,                 # MAKEFLAGS -jN for the steps
+        "host_guard": None,        # {"min_battery_pct": 50, "ac_only": true}: a laptop runs on AC power only
+        "caffeinate": False,       # keep the Mac from idle sleep while a run is in progress (on AC power only)
     }
     try:
         with open(os.path.join(HOME, "config.json")) as f:
@@ -96,7 +107,8 @@ BUILD_MIN_FREE = int((CFG["build_min_free_gb"] or CFG["min_free_gb"]) * 1024**3)
 CAP_TOTAL = int(CFG["cap_gb"] * 1024**3)       # hard cap on ~/scion-ci + published logs
 KEEP_RUNS = CFG["keep_runs"]                    # runs kept (older ones deleted)
 KEEP_PLAIN = 10                         # newest runs keep plain-text step logs; older ones are gzipped
-POLL_EVERY = 120
+POLL_EVERY = CFG["poll_every"]
+WAIT_SLICE = 5                          # a running step is looked at this often (abort by the claim watcher)
 HEAD_CHECK_EVERY = 60                   # seconds between checks that a PR's head is still the one being run
 DRAFT_LABEL = "ci-mini"                 # a draft PR with this label is run even where skip_drafts is set
 STEP_TIMEOUT = 20 * 60
@@ -243,7 +255,7 @@ def step_env(tmp, mesa_out):
         "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
         "TMPDIR": tmp, "CI": "true", "SCION_CI": "1",
         "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-        "MAKEFLAGS": "-j4",
+        "MAKEFLAGS": "-j%d" % CFG["jobs"],
     }
     if mesa_out:
         env["MESA_OUT"] = mesa_out
@@ -274,14 +286,15 @@ def run_commit(sha, pr=None, ref=None, post=True, title=None):
     """Run check.yml's steps on SHA (one run at a time on this host: waits for a running one). Returns the run record."""
     with open(os.path.join(STATE, "run.lock"), "w") as lockf:
         fcntl.flock(lockf, fcntl.LOCK_EX)
-        RUNNING["sha"] = sha
+        RUNNING.update(sha=sha, abort=None, what="")
         try:
             return _run_commit(sha, pr, ref, post, title)
         finally:
-            RUNNING["sha"] = None
+            RUNNING.update(sha=None, abort=None, what="")
 
 
-RUNNING = {"sha": None}  # the head being run now: its own "running" status is not overwritten by "queued"
+RUNNING = {"sha": None, "abort": None, "what": ""}  # the head being run now (its "running" status is not overwritten
+# by "queued"); abort: set by the claim watcher when the head must be left: ("takeover", runner) or ("release", why)
 
 
 def _run_commit(sha, pr, ref, post, title):
@@ -308,8 +321,14 @@ def _run_commit(sha, pr, ref, post, title):
     os.makedirs(os.path.join(out_dir, "steps"))
     url = f"{PUBLIC_URL}/runs/{run_id}/"
     kind = f"PR #{pr}" if pr else (ref or "main")
+    claim = None
     if post:
-        post_status(sha, "pending", f"running check.yml ({kind})", url)
+        post_status(sha, "pending", claims.claim_text(kind, CFG["name"]), url)
+    if post and CFG["claims"]:
+        claim = claimrun.start(ME, sha, kind, url)
+        if claim is None:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            return None
     wf = os.path.join(WORK, ".github/workflows/check.yml")
     steps = parse_steps(wf) if os.path.isfile(wf) else []
     key = mesa_key(WORK)
@@ -331,6 +350,10 @@ def _run_commit(sha, pr, ref, post, title):
     cancelled = False
     last_check = time.time()
     for i, st in enumerate(steps, 1):
+        RUNNING["what"] = f"{kind}, step {i}/{len(steps)}"
+        if RUNNING["abort"]:
+            cancelled = True
+            break
         if pr and time.time() - last_check > 60:
             last_check = time.time()
             if not head_still(pr, sha):
@@ -366,11 +389,15 @@ def _run_commit(sha, pr, ref, post, title):
             rc = None
             while rc is None:  # a PR head that moves on is cancelled within a minute, also in the middle of a long step
                 try:
-                    rc = p.wait(timeout=max(1, min(HEAD_CHECK_EVERY, deadline - time.time())))
+                    rc = p.wait(timeout=max(1, min(WAIT_SLICE, HEAD_CHECK_EVERY, deadline - time.time())))
                 except subprocess.TimeoutExpired:
                     stop = time.time() >= deadline
-                    if not stop and pr and not head_still(pr, sha):
-                        cancelled = stop = True
+                    if not stop and RUNNING["abort"]:
+                        cancelled = stop = True  # the other runner took the head, or this host gave it back
+                    if not stop and pr and time.time() - last_check >= HEAD_CHECK_EVERY:
+                        last_check = time.time()
+                        if not head_still(pr, sha):
+                            cancelled = stop = True
                     if not stop:
                         continue
                     timed_out = not cancelled
@@ -406,12 +433,15 @@ def _run_commit(sha, pr, ref, post, title):
             os.makedirs(mesa_out, exist_ok=True)
             log(f"  {'cancelled' if cancelled else 'timed out'} in a Mesa step: {mesa_out} emptied")
         if cancelled:
-            log(f"  cancelled: PR #{pr}'s head moved on from {sha[:8]}")
+            log(f"  cancelled: {RUNNING['abort'] or ('PR #%s head moved on from %s' % (pr, sha[:8]))}")
             break
     shutil.rmtree(tmp, ignore_errors=True)
     # give the space back now (xnu-src alone is ~360 MB): the host is short of disk between runs too
     sh("git", "-C", WORK, "clean", "-q", "-xffd", check=False)
     rec["secs"] = round(time.time() - started, 1)
+    if claim and claimrun.finish(ME, claim, sha):  # not this runner's result to post: the other runner has the head
+        shutil.rmtree(out_dir, ignore_errors=True)
+        return None
     rec["cancelled"] = cancelled
     judge(rec)
     with open(os.path.join(out_dir, "run.json"), "w") as f:
@@ -431,11 +461,14 @@ def _run_commit(sha, pr, ref, post, title):
 
 
 def publish(out_dir):
-    """The mini pushes each run to the VPS (write-only rsync into ~/private/scion-ci/runs)."""
+    """Each Mac pushes its runs to the VPS (write-only rsync into ~/private/scion-ci/runs)."""
     if not CFG["publish_rsync"]:
         return
-    ssh = (f"ssh -i {os.path.expanduser(CFG['publish_ssh_key'])} -o IdentitiesOnly=yes -o BatchMode=yes "
-           f"-o ConnectTimeout=20")
+    key = os.path.expanduser(CFG["publish_ssh_key"])
+    ssh = f"ssh -i {key} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20"
+    pinned = os.path.join(os.path.dirname(key), "known_hosts")  # the VPS's host key beside the upload key (the MacBook)
+    if os.path.isfile(pinned):
+        ssh += f" -o UserKnownHostsFile={pinned} -o StrictHostKeyChecking=yes"
     for attempt in range(3):
         r = subprocess.run(["rsync", "-a", "-e", ssh, out_dir, CFG["publish_rsync"]], capture_output=True, text=True)
         if r.returncode == 0:
@@ -654,40 +687,6 @@ def plan():
     return queue
 
 
-def announce_loop():
-    """Every 2 minutes, even while a long run holds the loop: post "pending" on each newly queued head, so agents
-    see at once that a result is coming, and close the pending of a head that left the queue untested."""
-    path = os.path.join(STATE, "announced.json")
-    while True:
-        try:
-            with STATE_LOCK:
-                q = plan()
-                res = results()
-            ann = load("announced.json", {})
-            queued = {x["sha"] for x in q}
-            for n, x in enumerate(q):
-                if x["sha"] == RUNNING["sha"]:
-                    ann[x["sha"]] = x["pr"] or "main"
-                elif x["sha"] not in ann:
-                    post_status(x["sha"], "pending", f"queued, {n} ahead (scion-ci {CFG['name']})", PUBLIC_URL + "/")
-                    ann[x["sha"]] = x["pr"] or "main"
-            for sha in [s for s in ann if s not in queued]:
-                r = res.get(sha)
-                if sha in load("drafts.json", {}):
-                    post_status(sha, "error", f"not run on {CFG['name']}: draft (mark it ready, or label it {DRAFT_LABEL})", PUBLIC_URL + "/")
-                elif r and r.get("superseded"):
-                    post_status(sha, "error", f"not tested: {r.get('summary', 'superseded')}", PUBLIC_URL + "/")
-                elif not r:
-                    post_status(sha, "error", "not tested: the PR head moved on (or the PR closed)", PUBLIC_URL + "/")
-                del ann[sha]  # a tested head got its result from the run itself
-            tmp = path + ".tmp"
-            json.dump(ann, open(tmp, "w"))
-            os.replace(tmp, path)
-        except Exception as e:
-            log("announce error:", repr(e)[:300])
-        time.sleep(POLL_EVERY)
-
-
 def poll(once=False):
     lockf = open(os.path.join(STATE, "poller.lock"), "w")
     try:
@@ -695,8 +694,8 @@ def poll(once=False):
     except OSError:
         log("another scion-ci poller is running; exiting")
         return
-    if not once:
-        threading.Thread(target=announce_loop, daemon=True).start()
+    if not once and CFG["announce"]:
+        threading.Thread(target=announce.loop, args=(ME,), daemon=True).start()
     while True:
         t0 = time.time()
         try:
@@ -704,11 +703,13 @@ def poll(once=False):
                 q = plan()
             if q:
                 log("queue:", ", ".join((f"#{x['pr']}" if x["pr"] else "main") + ":" + x["sha"][:8] for x in q))
-                item = q[0]  # one run per pass: the plan is recomputed afterwards, so moved PR heads drop out
-                rec = run_commit(item["sha"], pr=item["pr"], ref=item["ref"] if not item["pr"] else None, title=item["title"])
-                if rec is not None and q[1:]:
+                item = claimrun.pick(ME, q)  # one run per pass: the plan is recomputed afterwards, so moved PR heads drop out
+                # None: nothing for this runner now (claims: the other runner has it, or this host is not ready)
+                rec = item and run_commit(item["sha"], pr=item["pr"], ref=item["ref"] if not item["pr"] else None,
+                                          title=item["title"])
+                if rec is not None and item and q[1:]:
                     continue  # straight on to the next, re-planned (main first if it moved)
-                # None = refused (disk): wait for the next pass instead of retrying at once
+                # None = refused (disk), lost or left (claims): wait for the next pass instead of retrying at once
             if CFG["status_page"]:
                 write_index()
                 write_status_page()

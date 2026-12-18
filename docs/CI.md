@@ -14,10 +14,16 @@ carries it. The runner itself (poller, build jobs, status page, its lists of kno
 
 | runner | machine | what | commit status |
 |---|---|---|---|
-| main runner | the Mac mini | every step of check.yml that works on macOS (all but the Linux-only ones below) | `scion-ci/check` |
+| main runner | a MacBook while it is awake, on AC power and not paused; the Mac mini otherwise | every step of check.yml that works on macOS (all but the Linux-only ones below) | `scion-ci/check` |
 | Linux runner | the VPS | only the steps that need Linux (listed below) | `scion-ci/check-linux` |
 | build: kernel | the Mac mini | the S9 iOS 27 kernel from main (`OS_PROFILE=ios-27 make kernel`, the pinned fork) | `scion-ci/build/kernel-s9-ios27` |
 | build: Metal bundle | the Mac mini | `StarbiteMetal.bundle` with the native driver (build-host, rust, bridge, mk-panvk27, `mk-bundle27.sh`, native driver in by default) | `scion-ci/build/metal-bundle` |
+
+The two Macs share one queue for `scion-ci/check` through the commit statuses themselves: the runner that starts a
+head posts `running check.yml (...) [macbook|mini]` and re-posts it every 3 minutes; the mini starts a head only when
+the MacBook holds none and the head has waited 6 minutes. A MacBook that sleeps mid-run is taken over by the mini 12
+minutes later (the head runs again from the start); `released [macbook]: ...` means it gave the head back (unplugged,
+paused) and the mini will take it. See `ci/scion-ci/README.md`.
 
 The builds run on main's new heads only (not on PR heads, for now). Each keeps only its last good artefact with its
 sha256 on the mini. A build waits (status `pending`, "waiting: an agent's build is running") rather than compete

@@ -15,5 +15,7 @@
   "status_page": false,
   "builds": true,
   "skip_drafts": true,
+  "claims": true,
+  "standby": true,
   "keep_runs": 30
 }

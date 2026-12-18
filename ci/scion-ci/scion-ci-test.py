@@ -10,7 +10,9 @@
   4. run_pages.py  the pages escape what comes from commits and logs
   5. the run loop itself (scion_ci.run_commit) on a throwaway repository with a five-step workflow, as the "full" runner,
      as the mini (leaves linux-only steps to the VPS) and as the VPS's linux-only runner; and the queue (scion_ci.plan)
-     with a made-up list of open pull requests; nothing is posted anywhere
+     with a made-up list of open pull requests; with claims (a fake GitHub in memory): the claim, a take-over after
+     sleep, PAUSE, a lost race, and which head a runner (or the standby mini) takes; nothing is posted anywhere
+  6. claims.py     two runners of one context: a head's statuses -> final / claimed by whom / free; the laptop's guard
 Needs python3 with PyYAML (as the runner does), git and bash. No network."""
 import json
 import os
@@ -197,6 +199,46 @@ STEPS_MAIN = [("passes", "echo hello"), ("fails on main too", "exit 3"), ("known
               ("prints the token", 'echo "token tok-SECRET-123 and $SECRET_ENV. $STEP_ENV $SCION_CI"')]
 
 
+# ---- 6. claims.py (two runners of one context) ----
+import claims
+NOW = 1_800_000_000.0
+
+
+def st(state, desc, ago):
+    import datetime as dt
+    return {"state": state, "description": desc, "created_at": dt.datetime.fromtimestamp(NOW - ago, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+mbk = lambda ago, w="main": st("pending", claims.claim_text(w, "macbook"), ago)
+mni = lambda ago, w="main": st("pending", claims.claim_text(w, "mini"), ago)
+check("classify: no statuses, or only 'queued': free", claims.classify([], NOW) == ("free", None)
+      and claims.classify([st("pending", "queued, 2 ahead (scion-ci mini)", 10)], NOW) == ("free", None))
+check("classify: a fresh claim names its runner", claims.classify([mbk(30), mbk(200)], NOW) == ("claimed", "macbook"))
+check("classify: a 'queued' posted over a claim does not hide it", claims.classify([st("pending", "queued, 0 ahead (scion-ci mini)", 5), mbk(30)], NOW) == ("claimed", "macbook"))
+check("classify: a claim not re-posted for CLAIM_TTL is stale: free", claims.classify([mbk(claims.CLAIM_TTL + 1)], NOW) == ("free", None))
+check("classify: a released head is free; a claim after the release counts again",
+      claims.classify([st("pending", claims.release_text("macbook", "on battery (70%)"), 10), mbk(40)], NOW) == ("free", None)
+      and claims.classify([mbk(5), st("pending", claims.release_text("macbook", "paused"), 10), mbk(40)], NOW) == ("claimed", "macbook"))
+check("classify: two fresh claims - the runner that claimed first wins, whoever posted last",
+      claims.classify([mni(1), mbk(3)], NOW) == ("claimed", "macbook") and claims.classify([mbk(1), mni(3), mbk(400)], NOW) == ("claimed", "macbook"))
+check("classify: the take-over - the sleeper's claim is stale, the other's fresh one wins",
+      claims.classify([mni(60), mbk(claims.CLAIM_TTL + 100), mbk(claims.CLAIM_TTL + 400)], NOW) == ("claimed", "mini"))
+check("classify: success / failure / an error result is final; refusals and 'not tested' are not",
+      claims.classify([st("failure", "FAILED: x", 9), mbk(30)], NOW)[0] == "final" and claims.classify([st("error", "FAILED: cancelled", 9)], NOW)[0] == "final"
+      and all(claims.classify([st("error", d, 9)], NOW)[0] == "free" for d in ("CI host: host disk low", "not tested: superseded by 1234", "not run on mini: draft")))
+check("classify: statuses older than the newest result (an earlier run of the head) are not claims",
+      claims.classify([st("pending", "queued", 1), st("success", "ok", 50), mbk(60)], NOW) == ("free", None))
+AC = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t80%; charging; 1:03 remaining present: true\n"
+BAT = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t97%; discharging; 5:00 remaining present: true\n"
+LOW = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t42%; charging; present: true\n"
+check("battery: pmset's power source and charge; a Mac without a battery is on AC at 100%",
+      claims.battery(AC) == (True, 80) and claims.battery(BAT) == (False, 97) and claims.battery("Now drawing from 'AC Power'\n") == (True, 100))
+check("host_guard: AC and >= 50% runs; on battery, below 50% (even on AC), or paused does not",
+      claims.host_guard(AC, 50, True, False)[0] and claims.host_guard(BAT, 50, True, False) == (False, "on battery (97%)")
+      and claims.host_guard(LOW, 50, True, False) == (False, "battery 42% < 50%") and claims.host_guard(AC, 50, True, True) == (False, "paused"))
+check("host_guard (a broken guard must be seen to fail): battery power is not AC", not claims.host_guard(BAT, 0, True, False)[0])
+
+
 def wf_text(steps):
     out = "name: check\non: [push]\njobs:\n  check:\n    steps:\n"
     for n, run in steps:
@@ -348,6 +390,136 @@ json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "
           [7, "b7"] not in q and [8, "b8"] in q, q)
     q = plan("plan4", dr)
     check("the VPS's queue (no skip_drafts): drafts are run", [7, "b7"] in q and [8, "b8"] in q, q)
+
+
+    # two runners of one context (claims): a fake GitHub keeps the statuses in memory; nothing leaves the process
+    g(src, "checkout", "-q", "-b", "sleepy")
+    open(os.path.join(src, ".github/workflows/check.yml"), "w").write(wf_text([("first", "echo first"), ("slow", "sleep 40"), ("after", "echo after")]))
+    g(src, "add", "-A"); g(src, "commit", "-q", "-m", "sleepy")
+    sleepy = g(src, "rev-parse", "HEAD")
+    g(src, "checkout", "-q", "main")
+    CLAIMS = r"""
+import datetime as dt, json, os, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import scion_ci as ci, claims, claimrun
+os.makedirs(ci.STATE, exist_ok=True); os.makedirs(ci.CACHE, exist_ok=True); os.makedirs(os.path.join(ci.PUBLISH, "runs"), exist_ok=True)
+sha, scenario = sys.argv[2], sys.argv[3]
+store = []  # newest first, like GitHub
+def stamp(ago=0):
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def api(method, path, data=None):
+    if method == "POST":
+        store.insert(0, dict(data, created_at=stamp()))
+        return {}
+    return list(store)
+ci.api = api
+claimrun.CLAIM_SETTLE = 0; claimrun.GUARD_EVERY = 1; claimrun.MID_RUN_MIN_FREE = 0; claims.HEARTBEAT = 1
+ci.disk_ok = lambda min_free=None: (True, "")
+def later(f, after):
+    threading.Thread(target=lambda: (time.sleep(after), f()), daemon=True).start()
+if scenario == "takeover":  # this host slept: its claim went stale, the other runner claimed the head
+    def other():
+        for s in store:
+            s["created_at"] = stamp(claims.CLAIM_TTL + 60)
+        store.insert(0, {"state": "pending", "context": ci.CONTEXT, "description": claims.claim_text("main", "mini"), "created_at": stamp()})
+    later(other, 4)
+elif scenario == "pause":
+    later(lambda: open(os.path.join(ci.HOME, "PAUSE"), "w").close(), 4)
+elif scenario == "lowdisk":  # the laptop's disk fills up during the run
+    later(lambda: setattr(claimrun, "MID_RUN_MIN_FREE", 1 << 20), 4)
+elif scenario == "race":  # the other runner claimed a moment earlier
+    store.insert(0, {"state": "pending", "context": ci.CONTEXT, "description": claims.claim_text("main", "mini"), "created_at": stamp(2)})
+t0 = time.time()
+r = ci.run_commit(sha, ref="main")
+json.dump({"rec": r and {k: r[k] for k in ("state", "summary", "cancelled")}, "took": time.time() - t0,
+           "posts": [[s["state"], s["description"]] for s in reversed(store)], "results": ci.results(),
+           "runs": os.listdir(os.path.join(ci.PUBLISH, "runs"))}, open(os.path.join(ci.HOME, "out.json"), "w"))
+"""
+
+    def claim_run(name, scenario, sha, cfg=None):
+        home = os.path.join(t, name)
+        os.makedirs(os.path.join(home, "repo"))
+        subprocess.run(["git", "clone", "-q", "--bare", src, os.path.join(home, "repo/scion-kernel.git")], check=True, capture_output=True)
+        c = {"name": "macbook", "claims": True, "min_free_gb": 0, "cap_gb": 100, "status_page": False, "publish_dir": os.path.join(home, "pub")}
+        c.update(cfg or {})
+        json.dump(c, open(os.path.join(home, "config.json"), "w"))
+        p = subprocess.run([sys.executable, "-c", CLAIMS, H, sha, scenario], capture_output=True, text=True, env=dict(os.environ, SCION_CI_HOME=home))
+        return json.load(open(os.path.join(home, "out.json"))) if p.returncode == 0 else (p.stdout + p.stderr)[-1200:]
+
+    c = claim_run("cl-plain", "none", main_sha)
+    ok = isinstance(c, dict)
+    check("claims: a run posts its claim with the runner's name, heartbeats it, and posts the result",
+          ok and c["posts"][0] == ["pending", "running check.yml (main) [macbook]"] and c["posts"][-1][0] == "failure"
+          and c["results"][main_sha]["state"] == "failure", c)
+    c = claim_run("cl-takeover", "takeover", sleepy)
+    check("claims: back from sleep with the head taken by the other runner, the run stops within seconds, posts nothing "
+          "of its own after that and records no result (the other runner's will stand)",
+          isinstance(c, dict) and c["rec"] is None and c["took"] < 20 and c["posts"][-1] == ["pending", "running check.yml (main) [mini]"]
+          and sleepy not in c["results"] and c["runs"] == [], c)
+    c = claim_run("cl-pause", "pause", sleepy, {"host_guard": {"min_battery_pct": 0}})
+    check("claims: PAUSE during a run stops it within seconds and gives the head back (a release status)",
+          isinstance(c, dict) and c["rec"] is None and c["took"] < 20 and c["posts"][-1] == ["pending", "released [macbook]: paused"]
+          and sleepy not in c["results"], c)
+    c = claim_run("cl-lowdisk", "lowdisk", sleepy, {"host_guard": {"min_battery_pct": 0}})
+    check("claims: the disk below its floor during a run gives the head back",
+          isinstance(c, dict) and c["rec"] is None and c["took"] < 20 and c["posts"][-1][1].startswith("released [macbook]: host disk low"), c)
+    c = claim_run("cl-race", "race", sleepy)
+    check("claims: two claims a moment apart - the later one backs off before running a step",
+          isinstance(c, dict) and c["rec"] is None and c["took"] < 1 and sleepy not in c["results"] and c["runs"] == []
+          and not any("step" in d for _, d in c["posts"]) and c["posts"][-1] == ["pending", "released [macbook]: mini has it"], c)
+
+    # which head a runner takes (pick), with the statuses and the host made up
+    PICK = r"""
+import datetime as dt, json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import scion_ci as ci, claims, claimrun
+os.makedirs(ci.STATE, exist_ok=True)
+case = json.loads(sys.argv[2])
+def stamp(ago):
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+calls = []
+def api(method, path, data=None):
+    sha = path.split("/commits/")[1].split("/")[0]
+    calls.append(sha)
+    return [dict(s, context=ci.CONTEXT, created_at=stamp(s.pop("ago", 0))) for s in case["statuses"].get(sha, [])]
+ci.api = api
+ci.disk_ok = lambda min_free=None: (True, "")
+claimrun.host_ready = (lambda *a, **k: (True, "")) if case.get("ready", True) else (lambda *a, **k: (False, "on battery (80%)"))
+q = [{"sha": s, "pr": n or None, "ref": "b%d" % n if n else "main", "title": "t"} for n, s in enumerate(case["queue"])]
+ci.save("first-seen.json", {s: time.time() - a for s, a in case.get("seen", {}).items()})
+x = claimrun.pick(ci, q)
+json.dump({"pick": x and x["sha"], "calls": calls, "results": ci.results()}, open(os.path.join(ci.HOME, "out.json"), "w"))
+"""
+    np = [0]
+
+    def pick(cfg, case):
+        np[0] += 1
+        home = os.path.join(t, "pick%d" % np[0])
+        os.makedirs(home)
+        json.dump(dict({"name": "mini", "claims": True, "min_free_gb": 0, "status_page": False, "publish_dir": os.path.join(home, "pub")}, **cfg),
+                  open(os.path.join(home, "config.json"), "w"))
+        p = subprocess.run([sys.executable, "-c", PICK, H, json.dumps(case)], capture_output=True, text=True, env=dict(os.environ, SCION_CI_HOME=home))
+        return json.load(open(os.path.join(home, "out.json"))) if p.returncode == 0 else (p.stdout + p.stderr)[-1200:]
+
+    A, B, C = "a" * 40, "b" * 40, "c" * 40
+    mb = lambda ago=0: {"state": "pending", "description": "running check.yml (PR #1, step 3/9) [macbook]", "ago": ago}
+    queued = {"state": "pending", "description": "queued, 0 ahead (scion-ci mini)", "ago": 30}
+    r = pick({"standby": True}, {"queue": [A, B], "statuses": {B: [mb()]}, "seen": {A: 3600}})
+    check("standby (the mini): while the other runner holds a fresh claim, it takes nothing, even a head waiting an hour", isinstance(r, dict) and r["pick"] is None, r)
+    r = pick({"standby": True}, {"queue": [A], "statuses": {A: [queued]}, "seen": {A: 60}})
+    check("standby: a free head that has waited less than the grace is left to the other runner", isinstance(r, dict) and r["pick"] is None, r)
+    r = pick({"standby": True}, {"queue": [A, B], "statuses": {A: [queued]}, "seen": {A: 400}})
+    check("standby: the other runner away (no fresh claim) and the head waited past the grace: it is taken", isinstance(r, dict) and r["pick"] == A, r)
+    r = pick({"standby": True}, {"queue": [A], "statuses": {A: [mb(claims_ttl := 13 * 60)]}, "seen": {A: 900}})
+    check("standby: a claim gone stale (the other runner slept or went offline mid-run) is taken over", isinstance(r, dict) and r["pick"] == A, r)
+    r = pick({}, {"queue": [A, B, C], "statuses": {A: [{"state": "success", "description": "9 passed (1m)"}, mb(5)], B: [mb()]}})
+    check("claims: a head with the other runner's result is recorded as done (no re-run), a held one is skipped, the next free one is taken",
+          isinstance(r, dict) and r["pick"] == C and r["results"].get(A, {}).get("foreign") and r["results"][A]["state"] == "success" and B not in r["results"], r)
+    r = pick({}, {"queue": [A], "statuses": {A: [{"state": "error", "description": "CI host: host disk low"}]}})
+    check("claims: a refusal (error 'CI host: ...') is not a result: the head is free", isinstance(r, dict) and r["pick"] == A, r)
+    r = pick({}, {"queue": [A], "statuses": {A: [mb()]}, "ready": False})
+    check("claims: a host that is not ready (on battery, paused, low disk) takes nothing and asks GitHub nothing",
+          isinstance(r, dict) and r["pick"] is None and r["calls"] == [], r)
 
 print("%d failure(s)" % fails)
 sys.exit(1 if fails else 0)
