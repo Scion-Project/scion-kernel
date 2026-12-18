@@ -248,6 +248,7 @@ CS_RELAX_PLATFORM_TASK_PORTS	arg	cs_relax_platform_task_ports	User space	k	1002-
 DDR	arg	ddr	CPU, memory and boot	k	hakios.cpufreq.c	the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read
 DDR_REST	arg	ddr_rest	CPU, memory and boot	k	hakios.cpufreq.c	
 DDR_VOTE	arg	ddr_vote	CPU, memory and boot	k	hakios.cpufreq.c	
+DEBUG	arg	debug	CPU, memory and boot	k	(patch)	
 DECMPFS_LZ4	arg	decmpfs_lz4	User space	k	decmpfs_lz4.c	
 DECMPFS_PATH	arg	decmpfs_path	CPU, memory and boot	k	(patch)	
 DEVSH	arg	devsh	USB	k	hakios.dwc3.c	
@@ -737,6 +738,7 @@ SWEETFG	arg	sweetfg	CPU, memory and boot	k	(patch)
 SWEETHALT	arg	sweethalt	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SWEETHIDSYS	arg	sweethidsys	User space	k	SweetHIDSystem.cpp	
 SWEETHIDTEST	arg	sweethidtest	User space	k	SweetHID.cpp	
+SWEETHWDOG	arg	sweethwdog	CPU, memory and boot	k	(patch)	
 SWEETINJECT	arg	sweetinject	CPU, memory and boot	k	(patch),sweet_amfi.c	
 SWEETIOLOG	arg	sweetiolog	CPU, memory and boot	k	(patch)	
 SWEETKEYS	arg	sweetkeys	User space	k	sweet_keys.c	
@@ -776,6 +778,7 @@ SWEETWARM	arg	sweetwarm	User space	k	starlte_warm.c	the USB console's "warm" and
 SWEETWARM_SMP	arg	sweetwarm_smp	User space	k	starlte_warm.c	
 SWEETWARMED	arg	sweetwarmed	User space	k	starlte_warm.c	
 SWEETWDOG	arg	sweetwdog	CPU, memory and boot	k	(patch),starlte_reboot.c	
+SWEETWDOGREC	arg	sweetwdogrec	CPU, memory and boot	k	(patch)	
 SWITCHER_WALLPAPER	arg	switcher_wallpaper	User space	u	inject_sb.c	
 SYSSLEEP	arg	syssleep	CPU, memory and boot	k	(patch)	
 SYSTEM_APFS	arg	system_apfs	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,init.c	filevol selects /dev/filevol, a userdata file with an extent-checked writer
