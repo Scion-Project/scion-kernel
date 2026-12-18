@@ -154,6 +154,34 @@ pipelines: $(OUT)/bin/mm-pipelines
 	  echo "R t=400 tid=1 main=1 us=900 ok=1 samples=1 topo=0 ds=0/0 label=sample.alias300 c0=80:15:1:1:5:0:1:5:0 a0=29:0:0:16:1:1 a1=29:8:0:16:1:1 | v mm_vs_pos_uv  | f solid300  | QuartzCore"; } > $(OUT)/pipelines-aliases.log
 	$(OUT)/bin/mm-pipelines builtin $(OUT)/pipelines-aliases.log > $(OUT)/pipelines-aliases.out
 	grep -q '1 R lines, 1 distinct pipelines: 1 built, 0 refused, 0 failed, 0 unreadable lines (300 specialized names from S lines)' $(OUT)/pipelines-aliases.out
+	# several libraries (mk-mali-metal-cache.sh MM_CACHE_ROOT): a function is made from the first that has it. The test
+	# frame's vertex and fragment functions are two bare AIR modules, so the pipeline naming both is built only when it
+	# looks past the first library -- with QuartzCore's alone SpringBoard's RenderBox/Siri pipelines were refused on the
+	# host and missing from every warm cache. Then MM_PIPELINES_KERNELS=1: every kernel of the libraries made as a compute
+	# pipeline into the cache (the journal has no compute pipelines: cameracaptured's first boot compiled ~130-250).
+	echo "R t=1 tid=1 main=1 us=9 ok=1 samples=1 topo=0 ds=0/0 label=sample.twolibs c0=80:15:0:1:0:0:1:0:0 a0=29:0:0:16:1:1 a1=29:8:0:16:1:1 | v mm_tri_vs  | f mm_tri_fs  | qc" > $(OUT)/pipelines-libs.log
+	$(OUT)/bin/mm-pipelines builtin $(OUT)/pipelines-libs.log > $(OUT)/pipelines-libs1.out; test $$? -eq 1
+	grep -q '1 R lines, 1 distinct pipelines: 0 built, 0 refused, 1 failed' $(OUT)/pipelines-libs1.out
+	grep -q 'no function "mm_tri_vs" in the library' $(OUT)/pipelines-libs1.out
+	rm -rf $(OUT)/pipelines-cache; mkdir -p $(OUT)/pipelines-cache
+	MM_PIPELINES_CACHE=$(OUT)/pipelines-cache MM_PIPELINES_KERNELS=1 $(OUT)/bin/mm-pipelines builtin:$(GEN)/mm_tri_vs.bc:/nonexistent.metallib:$(GEN)/mm_tri_fs.bc:$(GEN)/mm_tg_cs.bc:$(GEN)/mm_scratch_cs.bc $(OUT)/pipelines-libs.log > $(OUT)/pipelines-libs.out
+	grep -q '5 libraries (.* functions), 1 not readable' $(OUT)/pipelines-libs.out
+	grep -q '1 R lines, 1 distinct pipelines: 1 built, 0 refused, 0 failed' $(OUT)/pipelines-libs.out
+	grep -q '2 functions made from a library after the first' $(OUT)/pipelines-libs.out
+	grep -q 'kernels: 2 in 5 libraries: 2 made, 0 refused, 0 failed' $(OUT)/pipelines-libs.out
+	test "$$(ls $(OUT)/pipelines-cache/mali-metal/*.bin | wc -l)" -eq 4
+	# the same from a list file, the kernels of one library only; the cache already has every entry: all found
+	printf 'builtin\n$(GEN)/mm_tri_vs.bc\n$(GEN)/mm_tri_fs.bc\n$(GEN)/mm_tg_cs.bc\n$(GEN)/mm_scratch_cs.bc\n' > $(OUT)/pipelines-libs.list
+	echo '$(GEN)/mm_tg_cs.bc' > $(OUT)/pipelines-kernels.list
+	MM_PIPELINES_CACHE=$(OUT)/pipelines-cache MM_PIPELINES_KERNELS=$(OUT)/pipelines-kernels.list $(OUT)/bin/mm-pipelines @$(OUT)/pipelines-libs.list $(OUT)/pipelines-libs.log > $(OUT)/pipelines-libs2.out
+	grep -q 'kernels: 1 in 1 libraries: 1 made' $(OUT)/pipelines-libs2.out
+	grep -q 'shader cache .*: 0 compiled, 0 written, 3 found' $(OUT)/pipelines-libs2.out
+	# the journal's K lines (compute pipelines, journalComputePipeline): each distinct one made once, from any library
+	{ echo "K t=1 tid=1 main=0 us=5 ok=1 | k mm_tg_cs  | qc"; echo "K t=2 tid=2 main=0 us=5 ok=1 | k mm_tg_cs  | qc"; \
+	  echo "K t=3 tid=1 main=0 us=5 ok=0 | k mm_nothing  | refused no | qc"; } > $(OUT)/pipelines-k.log
+	MM_PIPELINES_CACHE=$(OUT)/pipelines-cache $(OUT)/bin/mm-pipelines builtin:$(GEN)/mm_tg_cs.bc $(OUT)/pipelines-k.log > $(OUT)/pipelines-k.out; test $$? -eq 1
+	grep -q '3 K lines, 2 distinct compute pipelines: 1 built, 0 refused, 1 failed, 0 unreadable lines' $(OUT)/pipelines-k.out
+	grep -q 'shader cache .*: 0 compiled, 0 written, 1 found' $(OUT)/pipelines-k.out
 	MM_PIPELINES_DRAW=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-draw.out; test $$? -eq 1
 	grep -q 'draws: 1 of 1 built pipelines drawn, 0 refused, 0 failed; 2 job chains through pandecode, 0 not accepted' $(OUT)/pipelines-draw.out
 	MM_PIPELINES_FRAME=1 $(OUT)/bin/mm-pipelines builtin tests/pipelines-sample.log > $(OUT)/pipelines-frame.out; test $$? -eq 1

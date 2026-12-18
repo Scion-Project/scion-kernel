@@ -2078,6 +2078,22 @@ static void journalRenderPipeline(MTLRenderPipelineDescriptor *d,uint64_t began,
  for(char &c:line)if(c=='\n')c=' ';
  journal(line);
 }
+// One journal line of a compute pipeline creation ("K"): the kernel with every constant value, as the R line's functions. The
+// warm shader cache's mm-pipelines makes it again (a kernel's binary is keyed by its function and constants alone, no
+// layout): without these lines a fresh root's cameracaptured compiled ~130-250 kernels at its first boot (18 Dec).
+static void journalComputePipeline(NBFunction *fn,uint64_t began,const char *refused) {
+ if(gJournalPath.empty())return;
+ uint64_t tid=0;pthread_threadid_np(nullptr,&tid);
+ char head[160];
+ snprintf(head,sizeof head,"K t=%llu tid=%llu main=%d us=%llu ok=%d",(unsigned long long)((began-gJournalBegan)/1000),(unsigned long long)tid,
+     pthread_main_np(),(unsigned long long)(nowUs()-began),refused?0:1);
+ std::string line=head;
+ line+=" | k ";line+=fn && fn.name.length?fn.name.UTF8String:"-";line+=" ";line+=fn?fn.constantsText:"";
+ if(refused){line+=" | refused ";line+=refused;}
+ line+=" | ";line+=quartzCoreCallers();
+ for(char &c:line)if(c=='\n')c=' ';
+ journal(line);
+}
 struct BuiltLinkedFunctions {
  std::vector<NmbFunction *> functions,privateFunctions,binaryFunctions;
  std::vector<std::string> groupNames;
@@ -2953,6 +2969,7 @@ static bool neverWritable(const void *pointer,size_t length) {
   if(!made)err=nmb_last_error();
   return made;
  },why);gTimePipeline.add(pipelineBegan);
+ journalComputePipeline(fn,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.passName=[(NBFunction *)function name];gPipelines++;if(error)*error=nil;
  return (id<MTLComputePipelineState>)state;
@@ -2979,6 +2996,7 @@ static bool neverWritable(const void *pointer,size_t length) {
   if(!made)err=nmb_last_error();
   return made;
  },why);gTimePipeline.add(pipelineBegan);
+ journalComputePipeline([(id)fn isKindOfClass:[NBFunction class]]?fn:nil,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.label=d.label;state.passName=d.computeFunction.name?:d.label;gPipelines++;
  if(error)*error=nil;return (id<MTLComputePipelineState>)state;

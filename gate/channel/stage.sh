@@ -2,7 +2,11 @@
 # gate channel/stage.sh NAME BOOT.img ROOT.img|none SK_COMMIT XNU_COMMIT "NOTE": make ~/s9/channels/candidate from an image:
 #   boot.img, root.img (APFS clones: no extra disk), MANIFEST (name, hashes, the sources, the BOOT command line),
 #   NOTES. An existing candidate is moved to ~/s9/channels/history/ first. Nothing outside ~/s9/channels is changed.
+#   An image whose line has haptics=1 (the motor) is refused unless GATE_HAPTICS=1 (test phones stay silent).
 set -eu; CHS=$HOME/s9/channels; N=$1; B=$2; R=$3; SK=$4; XNU=$5; NOTE=${6:-}
+# a channel image is a test image: it must not drive the motor (haptics=2 or none; make-boot-image.sh without USER_IMAGE=1)
+if strings -n 20 "$B" | grep -m1 -E 'sweet|starlte|hakios' | tr ' ' '\n' | grep -q -x -E 'haptics=(1|0x1)' && [ "${GATE_HAPTICS:-0}" != 1 ]; then
+  echo "STAGE-REFUSED: $B boots with haptics=1 (the motor); a test channel image has haptics=2: make it again without USER_IMAGE=1 (GATE_HAPTICS=1: an owner-present haptics run)"; exit 1; fi
 D=$CHS/candidate; mkdir -p $CHS/history
 [ -e $D ] && mv $D $CHS/history/$(grep -m1 '^name=' $D/MANIFEST | cut -d= -f2)-$(date -u +%m%d%H%M)
 mkdir -p $D; cp -c "$B" $D/boot.img; [ "$R" = none ] || cp -c "$R" $D/root.img
