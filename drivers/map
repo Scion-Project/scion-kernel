@@ -77,11 +77,11 @@ gpu/mali iokit/Kernel/hakios.mali.cpp
 camera   bsd/dev/hakios.camera.c
 camera   bsd/dev/hakios.torch.c
 camera/exynos bsd/dev/hakios.s2mpb02_torch.c
-camera/exynos bsd/dev/hakios.exynos_camera.c
-camera/exynos bsd/dev/hakios.ak737x.c
-camera/exynos bsd/dev/hakios.exynos_camera_rear.c
-camera/exynos bsd/dev/hakios.exynos_camera_switch.h
-camera/exynos bsd/dev/hakios.exynos_camera_star2.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera.c
+camera/exynos/starlte bsd/dev/hakios.ak737x.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_rear.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_switch.h
+camera/exynos/star2lte bsd/dev/hakios.exynos_camera_star2.c
 camera/exynos bsd/dev/hakios.exynos_iris.c
 camera/exynos bsd/dev/hakios.s2mpb02_flash.h
 

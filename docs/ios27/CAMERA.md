@@ -78,7 +78,7 @@ the camera asked for. The protocol is unchanged: the frames' header says which c
 (1632 x 1224 for the front, 2016 x 1512 for the rear), and `camera_device.c` makes its buffer again when the size changes,
 as it does for the S9+'s cameras; nothing on the iOS side changes, and PR 328's `cam.dylib` needs nothing more.
 
-What the driver guarantees (`drivers/camera/exynos/hakios.exynos_camera_switch.h`, checked on the build machine by
+What the driver guarantees (`drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h`, checked on the build machine by
 `tools/exynos-camera-switch-test.sh` under the sanitizers, in CI):
 - never two cameras powered: the other camera is brought up only after the running one is down and no reader holds one of
   its frames;

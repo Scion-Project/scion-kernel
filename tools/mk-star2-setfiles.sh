@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
 # tools/mk-star2-setfiles.sh [DIRECTORY]: the two generated headers the Galaxy S9+'s camera driver includes
-# (drivers/camera/exynos/hakios.exynos_camera_star2.c): hakios.s5k2l3_setfiles.h and hakios.s5k3m3_setfiles.h.
+# (drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c): hakios.s5k2l3_setfiles.h and hakios.s5k3m3_setfiles.h.
 #
 # They are made from three headers of Samsung's GPL-2.0 kernel for the Exynos 9810 (the camera sensors' register tables,
 # which also hold each sensor's RAM patch, written to it at start through its indirect data port). That is firmware in

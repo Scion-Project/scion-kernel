@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * The Galaxy S9's camera switch (drivers/camera/exynos/hakios.exynos_camera_switch.h, what hakios.exynos_camera.c decides
+ * The Galaxy S9's camera switch (drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h, what hakios.exynos_camera.c decides
  * a change of camera with under cam_switch=1) on the build machine: the header's functions, called in the order the
  * driver calls them, by a model of the driver's three parties (write() and the console asking, the stream's thread
  * bringing a camera up and down, readers copying frames out of a ring of four). First a few runs written out (a change
@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../drivers/camera/exynos/hakios.exynos_camera_switch.h"
+#include "../drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h"
 
 #define SLOTS   4
 #define READERS 3
