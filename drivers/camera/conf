@@ -30,6 +30,8 @@ driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera_side.c
 	file    bsd/dev/hakios.ak737x.c
 	file    bsd/dev/hakios.exynos_camera_rear.c
+	file    bsd/dev/hakios.exynos_camera_rear_mode.c
+	file    bsd/dev/hakios.exynos_camera_rear_lens.c
 	file    bsd/dev/hakios.exynos_camera_star2.c
 	requires EXYNOS_HSI2C
 	default n

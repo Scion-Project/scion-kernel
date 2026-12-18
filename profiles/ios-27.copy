@@ -18,6 +18,9 @@ drivers/camera/exynos/starlte/hakios.exynos_camera_side.c bsd/dev/hakios.exynos_
 drivers/camera/exynos/starlte/hakios.exynos_camera_internal.h bsd/dev/hakios.exynos_camera_internal.h
 drivers/camera/exynos/starlte/hakios.ak737x.c bsd/dev/hakios.ak737x.c
 drivers/camera/exynos/starlte/hakios.exynos_camera_rear.c bsd/dev/hakios.exynos_camera_rear.c
+drivers/camera/exynos/starlte/hakios.exynos_camera_rear_mode.c bsd/dev/hakios.exynos_camera_rear_mode.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_rear_lens.c bsd/dev/hakios.exynos_camera_rear_lens.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_rear_internal.h bsd/dev/hakios.exynos_camera_rear_internal.h
 drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h bsd/dev/hakios.exynos_camera_switch.h
 drivers/camera/exynos/hakios.s2mpb02_flash.h bsd/dev/hakios.s2mpb02_flash.h
 drivers/camera/exynos/hakios.exynos_camera_hw.h bsd/dev/hakios.exynos_camera_hw.h

@@ -36,6 +36,9 @@ get() {
 split_check() { (cd "$W/$1/n" && shift && python3 "$HERE/split-check.py" ../old.c "$@"); }
 get s9 $S/hakios.exynos_camera.c $S/hakios.exynos_camera_side.c $NEW
 split_check s9 $NEW
+REAR="hakios.exynos_camera_rear.c hakios.exynos_camera_rear_mode.c hakios.exynos_camera_rear_lens.c hakios.exynos_camera_rear_internal.h"
+get rear $S/hakios.exynos_camera_rear.c $S/hakios.exynos_camera_rear_mode.c $REAR
+split_check rear $REAR
 D=$W/s9/n
 fresh() {
 	rm -rf "$W/b" && mkdir -p "$W/b/n" && cp "$W/s9/old.c" "$W/b/"
