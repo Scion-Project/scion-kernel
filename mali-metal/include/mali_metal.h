@@ -453,6 +453,7 @@ struct mm_pipeline_desc {
     * pipeline). */
    uint64_t depth_format, stencil_format;
    uint32_t sample_count; /* MM_MSAA=1: rasterSampleCount, 4 (0 or 1: one); the pass's must be the same */
+   bool alpha_to_coverage; /* alphaToCoverageEnabled: render target 0's alpha masks the samples a fragment covers */
 };
 
 struct mm_pipeline *mm_pipeline_new(struct mm_device *, const struct mm_pipeline_desc *);
