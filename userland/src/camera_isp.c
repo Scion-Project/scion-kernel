@@ -831,6 +831,191 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 	return true;
 }
 
+/* render_nv12_bilinear()'s two lines of a pair: the cells above and below each, the weight between them, the shading */
+struct bl_line {
+	const int32_t *a[3], *c[3];
+	int32_t ty, rg[3][LSC_W];
+};
+
+/* each column of the picture: its two cells, the weight between them, and the shading's segment and place in it */
+static void
+bl_columns(const struct isp *isp, uint32_t width, uint32_t x0, uint32_t cw, uint32_t cells_w, uint32_t *col0,
+    uint32_t *col1, uint16_t *col_t, uint8_t *col_seg, uint16_t *col_fx)
+{
+	for (uint32_t x = 0; x < width; x++) {
+		uint32_t xs = isp->turned ? width - 1 - x : x;
+		float fx = x0 + (xs + 0.5f) * cw / width - 0.5f, tx;
+		uint32_t cx0 = fx < 0 ? 0 : (uint32_t)fx, cx1;
+
+		cx0 = cx0 > cells_w - 1 ? cells_w - 1 : cx0;
+		cx1 = cx0 + 1 > cells_w - 1 ? cells_w - 1 : cx0 + 1;
+		tx = fx < (float)cx0 ? 0 : fx - cx0;
+		col0[x] = cx0;
+		col1[x] = cx1;
+		col_t[x] = (uint16_t)(tx * 256 + 0.5f > 256 ? 256 : tx * 256 + 0.5f);
+		float gx = (float)cx0 / (cells_w - 1) * (LSC_W - 1);
+		int seg = (int)gx;
+
+		seg = seg < 0 ? 0 : seg > LSC_W - 2 ? LSC_W - 2 : seg;
+		col_seg[x] = (uint8_t)seg;
+		col_fx[x] = (uint16_t)((gx - seg) * 4096 > 4096 ? 4096 : (gx - seg) * 4096);
+	}
+}
+
+/* the pair of lines at `row': the lines of cells each falls between (need[]) and the weight between them */
+static void
+bl_rows(const struct isp *isp, uint32_t row, bool second, uint32_t height, uint32_t y0, uint32_t ch, uint32_t cells_h,
+    struct bl_line L[2], uint32_t need[4])
+{
+	for (int l = 0; l < 2; l++) {
+		uint32_t rr = second || l == 0 ? row + l : row, rs = isp->turned ? height - 1 - rr : rr;
+		float fy = y0 + (rs + 0.5f) * ch / height - 0.5f, ty;
+		uint32_t cy0 = fy < 0 ? 0 : (uint32_t)fy, cy1;
+
+		cy0 = cy0 > cells_h - 1 ? cells_h - 1 : cy0;
+		cy1 = cy0 + 1 > cells_h - 1 ? cells_h - 1 : cy0 + 1;
+		ty = fy < (float)cy0 ? 0 : fy - cy0;
+		L[l].ty = (int32_t)(ty * 256 + 0.5f > 256 ? 256 : ty * 256 + 0.5f);
+		need[2 * l] = cy0;
+		need[2 * l + 1] = cy1;
+	}
+}
+
+/* the quarter of `cells' holding line `n' of cells, or (`free_one') the first holding no line in need[] */
+static int
+bl_slot(const int32_t held[4], const uint32_t need[4], int32_t n, bool free_one)
+{
+	int slot = 0;
+
+	for (int q = 0; q < 4; q++) {
+		if (free_one) {
+			bool needed = false;
+
+			for (int m2 = 0; m2 < 4; m2++) {
+				needed = needed || held[q] == (int32_t)need[m2];
+			}
+			if (!needed) {
+				return q;
+			}
+		} else {
+			slot = held[q] == n ? q : slot;
+		}
+	}
+	return slot;
+}
+
+/* the four lines held, taken apart into quarters no line of this pair needs */
+static void
+bl_hold(int32_t held[4], const uint32_t need[4], int32_t *cells, uint32_t cells_w, const uint8_t *raw,
+    const struct hakios_camera_frame *f, uint32_t lo, uint32_t hi, const int places[4])
+{
+	for (int n = 0; n < 4; n++) {
+		bool have = false;
+
+		for (int q = 0; q < 4; q++) {
+			have = have || held[q] == (int32_t)need[n];
+		}
+		if (have) {
+			continue;
+		}
+		int slot = bl_slot(held, need, -1, true);
+		int32_t *R = cells + (size_t)slot * 3 * cells_w, *G = R + cells_w, *B = G + cells_w;
+		const uint8_t *top = raw + (size_t)need[n] * 2 * f->stride;
+
+		for (uint32_t cx = lo; cx <= hi; cx++) {
+			int v[4];
+
+			cell(top, f->stride, cx, v);
+			R[cx] = v[places[0]];
+			G[cx] = v[places[1]] + v[places[2]];
+			B[cx] = v[places[3]];
+		}
+		held[slot] = (int32_t)need[n];
+	}
+}
+
+/* one line of the pair: its two lines of cells in `cells', and the shading along the first (render_line()'s v_at) */
+static void
+bl_line_at(const struct isp *isp, struct bl_line *L, const int32_t held[4], const uint32_t need[4], int l,
+    int32_t *cells, uint32_t cells_w, uint32_t cells_h)
+{
+	for (int n = 0; n < 2; n++) {
+		int slot = bl_slot(held, need, (int32_t)need[2 * l + n], false);
+		int32_t *R = cells + (size_t)slot * 3 * cells_w;
+
+		if (n == 0) {
+			L->a[0] = R, L->a[1] = R + cells_w, L->a[2] = R + 2 * cells_w;
+		} else {
+			L->c[0] = R, L->c[1] = R + cells_w, L->c[2] = R + 2 * cells_w;
+		}
+	}
+	uint32_t cy0 = need[2 * l];
+	float gy = (float)cy0 / (cells_h - 1) * (LSC_H - 1);
+	int sy = (int)gy;
+
+	sy = sy < 0 ? 0 : sy > LSC_H - 2 ? LSC_H - 2 : sy;
+	float fyl = gy - sy;
+	for (int c = 0; c < 3; c++) {
+		for (int kx = 0; kx < LSC_W; kx++) {
+			float g = isp->lsc.on ? isp->lsc.gain[c][sy][kx] * (1 - fyl) + isp->lsc.gain[c][sy + 1][kx] * fyl : 1;
+
+			L->rg[c][kx] = (int32_t)(g * 4096 + 0.5f);
+		}
+	}
+}
+
+/* one pixel of a line: the four cells blended, shaded, then pixel()'s order: the gains, the cut at the least-gained
+ * colour's white, then the matrix and the curve */
+static void
+bl_pixel(const struct isp *isp, const struct bl_line *L, uint32_t c0, uint32_t c1, uint32_t seg, uint32_t fx, int32_t tx,
+    const int32_t m[3][3], const int32_t wb[3], int32_t clip, uint8_t px[3])
+{
+	const int32_t ty = L->ty;
+	int32_t v[3];
+
+	for (int c = 0; c < 3; c++) {
+		const int32_t *A = L->a[c], *C = L->c[c];
+		int32_t top = A[c0] * (256 - tx) + A[c1] * tx, bottom = C[c0] * (256 - tx) + C[c1] * tx;
+
+		v[c] = (top * (256 - ty) + bottom * ty + (1 << 15)) >> 16;
+	}
+	const int32_t (*q)[LSC_W] = L->rg;
+	int32_t gr = q[0][seg] + (((q[0][seg + 1] - q[0][seg]) * (int32_t)fx) >> 12);
+	int32_t gg = q[1][seg] + (((q[1][seg + 1] - q[1][seg]) * (int32_t)fx) >> 12);
+	int32_t gb = q[2][seg] + (((q[2][seg + 1] - q[2][seg]) * (int32_t)fx) >> 12);
+	int32_t R = (v[0] * gr) >> 12, G = (v[1] * gg) >> 13, B = (v[2] * gb) >> 12;
+
+	R = (int32_t)(((int64_t)R * wb[0] + 128) >> 8);
+	G = (int32_t)(((int64_t)G * wb[1] + 128) >> 8);
+	B = (int32_t)(((int64_t)B * wb[2] + 128) >> 8);
+	R = R > clip ? clip : R;
+	G = G > clip ? clip : G;
+	B = B > clip ? clip : B;
+	for (int c = 0; c < 3; c++) {
+		int64_t o2 = ((int64_t)m[c][0] * R + (int64_t)m[c][1] * G + (int64_t)m[c][2] * B + 128) >> 8;
+
+		px[c] = isp->gamma[o2 < 0 ? 0 : o2 > 4095 ? 4095 : o2];
+	}
+}
+
+/* a pair of columns' (or the last odd column's, doubled) colour sums as Cb and Cr at `x' & ~1; the sums emptied */
+static void
+bl_chroma(const int32_t *k, int32_t sum[3], uint32_t x, uint8_t *uvline)
+{
+	if ((x & 1) == 0) {
+		sum[0] *= 2;
+		sum[1] *= 2;
+		sum[2] *= 2;
+	}
+	int32_t cbv = (k[3] * sum[0] + k[4] * sum[1] + k[5] * sum[2] + (128 << 18) + (1 << 17) - 1) >> 18;
+	int32_t crv = (k[6] * sum[0] + k[7] * sum[1] + k[8] * sum[2] + (128 << 18) + (1 << 17) - 1) >> 18;
+	uint32_t ux = x & ~1u;
+
+	uvline[ux] = (uint8_t)(cbv < 0 ? 0 : cbv > 255 ? 255 : cbv);
+	uvline[ux + 1] = (uint8_t)(crv < 0 ? 0 : crv > 255 ? 255 : crv);
+	sum[0] = sum[1] = sum[2] = 0;
+}
+
 /*
  * The magnified picture the quick way (a zoom, or a sensor of fewer cells than the picture has pixels: the front
  * camera's 1152x864 into the preview's 1654x1240): render_line()'s magnified picture -- each pixel between the four
@@ -866,6 +1051,8 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 			}
 		}
 	}
+	const int places[4] = { r, g1, g2, b };
+
 	pipe_init(isp, &p);
 	pipe_whole(&p, m, wb, &clip);
 	uint32_t *col0 = malloc(sizeof(uint32_t) * width * 2);
@@ -878,24 +1065,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 	}
 	uint16_t *col_fx = col_t + width;
 	uint32_t *col1 = col0 + width;
-	for (uint32_t x = 0; x < width; x++) {
-		uint32_t xs = isp->turned ? width - 1 - x : x;
-		float fx = x0 + (xs + 0.5f) * cw / width - 0.5f, tx;
-		uint32_t cx0 = fx < 0 ? 0 : (uint32_t)fx, cx1;
-
-		cx0 = cx0 > cells_w - 1 ? cells_w - 1 : cx0;
-		cx1 = cx0 + 1 > cells_w - 1 ? cells_w - 1 : cx0 + 1;
-		tx = fx < (float)cx0 ? 0 : fx - cx0;
-		col0[x] = cx0;
-		col1[x] = cx1;
-		col_t[x] = (uint16_t)(tx * 256 + 0.5f > 256 ? 256 : tx * 256 + 0.5f);
-		float gx = (float)cx0 / (cells_w - 1) * (LSC_W - 1);
-		int seg = (int)gx;
-
-		seg = seg < 0 ? 0 : seg > LSC_W - 2 ? LSC_W - 2 : seg;
-		col_seg[x] = (uint8_t)seg;
-		col_fx[x] = (uint16_t)((gx - seg) * 4096 > 4096 ? 4096 : (gx - seg) * 4096);
-	}
+	bl_columns(isp, width, x0, cw, cells_w, col0, col1, col_t, col_seg, col_fx);
 	/* the columns of cells any pixel reads */
 	uint32_t lo = cells_w, hi = 0;
 	for (uint32_t x = 0; x < width; x++) {
@@ -909,121 +1079,19 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 	for (uint32_t row = first_row & ~1u; row < end_row && row < height; row += 2) {
 		bool second = row + 1 < height;
 		int32_t sum[3] = { 0, 0, 0 };
-		struct {
-			const int32_t *a[3], *c[3];
-			int32_t ty, rg[3][LSC_W];
-		} L[2];
+		struct bl_line L[2];
 		uint32_t need[4];
 
+		bl_rows(isp, row, second, height, y0, ch, cells_h, L, need);
+		bl_hold(held, need, cells, cells_w, raw, f, lo, hi, places);
 		for (int l = 0; l < 2; l++) {
-			uint32_t rr = second || l == 0 ? row + l : row, rs = isp->turned ? height - 1 - rr : rr;
-			float fy = y0 + (rs + 0.5f) * ch / height - 0.5f, ty;
-			uint32_t cy0 = fy < 0 ? 0 : (uint32_t)fy, cy1;
-
-			cy0 = cy0 > cells_h - 1 ? cells_h - 1 : cy0;
-			cy1 = cy0 + 1 > cells_h - 1 ? cells_h - 1 : cy0 + 1;
-			ty = fy < (float)cy0 ? 0 : fy - cy0;
-			L[l].ty = (int32_t)(ty * 256 + 0.5f > 256 ? 256 : ty * 256 + 0.5f);
-			need[2 * l] = cy0;
-			need[2 * l + 1] = cy1;
-		}
-		/* the four lines held, taken apart into quarters no line of this pair needs */
-		for (int n = 0; n < 4; n++) {
-			bool have = false;
-
-			for (int q = 0; q < 4; q++) {
-				have = have || held[q] == (int32_t)need[n];
-			}
-			if (have) {
-				continue;
-			}
-			int slot = 0;
-			for (int q = 0; q < 4; q++) {
-				bool needed = false;
-
-				for (int m2 = 0; m2 < 4; m2++) {
-					needed = needed || held[q] == (int32_t)need[m2];
-				}
-				if (!needed) {
-					slot = q;
-					break;
-				}
-			}
-			int32_t *R = cells + (size_t)slot * 3 * cells_w, *G = R + cells_w, *B = G + cells_w;
-			const uint8_t *top = raw + (size_t)need[n] * 2 * f->stride;
-
-			for (uint32_t cx = lo; cx <= hi; cx++) {
-				int v[4];
-
-				cell(top, f->stride, cx, v);
-				R[cx] = v[r];
-				G[cx] = v[g1] + v[g2];
-				B[cx] = v[b];
-			}
-			held[slot] = (int32_t)need[n];
-		}
-		for (int l = 0; l < 2; l++) {
-			for (int n = 0; n < 2; n++) {
-				int slot = 0;
-
-				for (int q = 0; q < 4; q++) {
-					slot = held[q] == (int32_t)need[2 * l + n] ? q : slot;
-				}
-				int32_t *R = cells + (size_t)slot * 3 * cells_w;
-				if (n == 0) {
-					L[l].a[0] = R, L[l].a[1] = R + cells_w, L[l].a[2] = R + 2 * cells_w;
-				} else {
-					L[l].c[0] = R, L[l].c[1] = R + cells_w, L[l].c[2] = R + 2 * cells_w;
-				}
-			}
-			uint32_t cy0 = need[2 * l];
-			/* the shading along the first line of cells (render_line()'s v_at) */
-			float gy = (float)cy0 / (cells_h - 1) * (LSC_H - 1);
-			int sy = (int)gy;
-
-			sy = sy < 0 ? 0 : sy > LSC_H - 2 ? LSC_H - 2 : sy;
-			float fyl = gy - sy;
-			for (int c = 0; c < 3; c++) {
-				for (int kx = 0; kx < LSC_W; kx++) {
-					float g = isp->lsc.on ? isp->lsc.gain[c][sy][kx] * (1 - fyl) + isp->lsc.gain[c][sy + 1][kx] * fyl : 1;
-
-					L[l].rg[c][kx] = (int32_t)(g * 4096 + 0.5f);
-				}
-			}
+			bl_line_at(isp, &L[l], held, need, l, cells, cells_w, cells_h);
 		}
 		for (uint32_t x = 0; x < width; x++) {
-			const uint32_t c0 = col0[x], c1 = col1[x], seg = col_seg[x], fx = col_fx[x];
-			const int32_t tx = col_t[x];
-
 			for (int l = 0; l < 2; l++) {
-				const int32_t ty = L[l].ty;
-				int32_t v[3];
 				uint8_t px[3];
 
-				for (int c = 0; c < 3; c++) {
-					const int32_t *A = L[l].a[c], *C = L[l].c[c];
-					int32_t top = A[c0] * (256 - tx) + A[c1] * tx, bottom = C[c0] * (256 - tx) + C[c1] * tx;
-
-					v[c] = (top * (256 - ty) + bottom * ty + (1 << 15)) >> 16;
-				}
-				const int32_t (*q)[LSC_W] = L[l].rg;
-				int32_t gr = q[0][seg] + (((q[0][seg + 1] - q[0][seg]) * (int32_t)fx) >> 12);
-				int32_t gg = q[1][seg] + (((q[1][seg + 1] - q[1][seg]) * (int32_t)fx) >> 12);
-				int32_t gb = q[2][seg] + (((q[2][seg + 1] - q[2][seg]) * (int32_t)fx) >> 12);
-				int32_t R = (v[0] * gr) >> 12, G = (v[1] * gg) >> 13, B = (v[2] * gb) >> 12;
-
-				/* pixel()'s order: the gains, the cut at the least-gained colour's white, then the matrix and the curve */
-				R = (int32_t)(((int64_t)R * wb[0] + 128) >> 8);
-				G = (int32_t)(((int64_t)G * wb[1] + 128) >> 8);
-				B = (int32_t)(((int64_t)B * wb[2] + 128) >> 8);
-				R = R > clip ? clip : R;
-				G = G > clip ? clip : G;
-				B = B > clip ? clip : B;
-				for (int c = 0; c < 3; c++) {
-					int64_t o2 = ((int64_t)m[c][0] * R + (int64_t)m[c][1] * G + (int64_t)m[c][2] * B + 128) >> 8;
-
-					px[c] = isp->gamma[o2 < 0 ? 0 : o2 > 4095 ? 4095 : o2];
-				}
+				bl_pixel(isp, &L[l], col0[x], col1[x], col_seg[x], col_fx[x], col_t[x], m, wb, clip, px);
 				if (l == 0 || second) {
 					yline[l][x] = (uint8_t)((k[0] * px[0] + k[1] * px[1] + k[2] * px[2] + oy) >> 16);
 				}
@@ -1032,18 +1100,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 				sum[2] += px[2];
 			}
 			if ((x & 1) == 1 || x + 1 == width) {
-				if ((x & 1) == 0) {
-					sum[0] *= 2;
-					sum[1] *= 2;
-					sum[2] *= 2;
-				}
-				int32_t cbv = (k[3] * sum[0] + k[4] * sum[1] + k[5] * sum[2] + (128 << 18) + (1 << 17) - 1) >> 18;
-				int32_t crv = (k[6] * sum[0] + k[7] * sum[1] + k[8] * sum[2] + (128 << 18) + (1 << 17) - 1) >> 18;
-				uint32_t ux = x & ~1u;
-
-				uvline[ux] = (uint8_t)(cbv < 0 ? 0 : cbv > 255 ? 255 : cbv);
-				uvline[ux + 1] = (uint8_t)(crv < 0 ? 0 : crv > 255 ? 255 : crv);
-				sum[0] = sum[1] = sum[2] = 0;
+				bl_chroma(k, sum, x, uvline);
 			}
 		}
 		memcpy(y + (size_t)row * y_stride, yline[0], width);
