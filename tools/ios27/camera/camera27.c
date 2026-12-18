@@ -34,7 +34,8 @@
  *     arguments are as on 16.5 in iOS 27.0.1 (checked here by the number of arguments and the return type before it is
  *     replaced; a method that differs is left alone and said):
  *       +[BWCoreImageFilterRenderer prewarmPortraitFilterVersion:semanticStyleFilters:]  skipped (no portrait here)
- *       -[BWAudioSourceNode start:]                     a 'nope' (no capture audio) taken as started
+ *       -[BWAudioSourceNode start:]                     'nope' (no capture audio) or -10868 (the format not
+ *                                                       supported) taken as started: camera_audio.h
  *       -[FigVideoCaptureConnectionConfiguration videoStabilizationMethod], -videoStabilizationType   0: none (no ISP)
  *       -[FigCaptureStillImageSettings qualityPrioritization]   at most 1 (one frame, no SIS bracket)
  *       -[BWGNRNode renderSampleBuffer:forInput:]       the picture passed on as it came (no noise reduction to do)
@@ -68,6 +69,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "camera_audio.h"
 #include "camera_oslog.h"
 #include "camera_trace.h"
 
@@ -133,23 +135,28 @@ prewarm_portrait_filter(id self, SEL selector, unsigned version, BOOL styles)
 	(void)self, (void)selector, (void)version, (void)styles;
 }
 
-#define ERROR_NO_SUCH_THING     1852797029      /* 'nope' */
 static IMP original_audio_source_start;
 
+/* which failures are taken as started, and why: camera_audio.h */
 static BOOL
 audio_source_start(id self, SEL selector, id *error)
 {
 	BOOL started = ((BOOL (*)(id, SEL, id *))original_audio_source_start)(self, selector, error);
 	id made = error != NULL ? *error : nil;
-	static bool said;
+	long code = made != nil ? ((long (*)(id, SEL))objc_msgSend)(made, sel_registerName("code")) : 0;
+	static bool said_none, said_format;
 
-	if (started || made == nil || ((long (*)(id, SEL))objc_msgSend)(made, sel_registerName("code")) != ERROR_NO_SUCH_THING) {
+	if (!camera_audio_start_taken_as_started(started, made != nil, code)) {
 		return started;
 	}
 	*error = nil;
-	if (!said) {
-		said = true;
+	if (code == CAMERA_AUDIO_NO_SUCH_THING && !said_none) {
+		said_none = true;
 		say("there is no capture audio: the session's audio source gives nothing, and the camera runs without it");
+	} else if (code == CAMERA_AUDIO_FORMAT_NOT_SUPPORTED && !said_format) {
+		said_format = true;
+		say("the session's audio source did not start (%ld, the format not supported): it gives nothing, and the "
+		    "camera runs without it", code);
 	}
 	return YES;
 }

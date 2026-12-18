@@ -240,6 +240,8 @@ jobs:
         run: sh tools/shub-hid-test.sh
       - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
         run: sh tools/ios27/camera/build-test.sh
+      - name: The S9's iOS 27 camera runs without capture audio that cannot start ('nope', -10868 the format not supported) and still passes on any other audio failure (tools/ios27/camera/camera_audio.h, sanitizers)
+        run: sh tools/ios27/camera/camera-audio-test.sh
       - name: The camera frame worker's arithmetic (userland/src/camera_pace.h) - ticks as microseconds on the 26 MHz counter, cam_pace's steps, cam_idle_stop's count - holds (sanitizers)
         run: sh tools/camera-pace-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)
