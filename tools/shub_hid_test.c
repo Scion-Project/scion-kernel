@@ -47,9 +47,12 @@ recorded(const char *path)
 			/* the hub's own hPa, to the hundredth, from the same raw value */
 			CHECK(shub_hid_hpa_centi(raw) == whole * 100 + frac);
 			CHECK(shub_hid_pressure(raw, &fixed));
-			CHECK(fixed == raw * 16);
-			/* 16.16 back to hundredths agrees too */
-			CHECK((int32_t)(((int64_t)fixed * 100 + 32768) / 65536) == whole * 100 + frac);
+			/* kPa in 16.16: within half a step of raw * 8 / 5 */
+			CHECK(llabs((int64_t)fixed * 5 - (int64_t)raw * 8) <= 2);
+			/* back to the hub's hundredths of a hPa (= thousandths of a kPa): the same, give or take the rounding */
+			CHECK(llabs(((int64_t)fixed * 1000 + 32768) / 65536 - (whole * 100 + frac)) <= 1);
+			/* a reading on earth: 30-110 kPa */
+			CHECK(fixed >= 30 * 65536 && fixed <= 110 * 65536);
 			baro++;
 		} else if ((p = strstr(line, "magnetometer")) != NULL) {
 			int32_t v[4], ut[3];
@@ -71,6 +74,8 @@ recorded(const char *path)
 			CHECK(sscanf(p, "barometer pressure %d temperature %d", &raw, &temp) == 2);
 			CHECK(shub_hid_pressure(raw, &fixed));
 			CHECK(shub_hid_hpa_centi(raw) == 101114);       /* 4141610 / 4096 = 1011.135 hPa */
+			CHECK(fixed == 6626576);                        /* = 101.1135 kPa in 16.16: 4141610 * 8 / 5 */
+			CHECK(fixed / 65536 == 101);
 			dump++;
 		} else if ((p = strstr(line, "proximity")) != NULL && strstr(line, "sensors:") != NULL) {
 			uint32_t mask = 99;
@@ -124,8 +129,10 @@ invalid_is_not_sent(void)
 	CHECK(!shub_hid_pressure(SHUB_HID_HPA_MIN * 4096 - 1, &i) && i == 12345);
 	CHECK(!shub_hid_pressure(SHUB_HID_HPA_MAX * 4096 + 1, &i) && i == 12345);
 	CHECK(!shub_hid_pressure(INT32_MAX, &i) && i == 12345);
-	CHECK(shub_hid_pressure(SHUB_HID_HPA_MIN * 4096, &i) && i == SHUB_HID_HPA_MIN * 65536);
-	CHECK(shub_hid_pressure(SHUB_HID_HPA_MAX * 4096, &i) && i == SHUB_HID_HPA_MAX * 65536);
+	CHECK(shub_hid_pressure(SHUB_HID_HPA_MIN * 4096, &i) && i == SHUB_HID_HPA_MIN * 65536 / 10);   /* 30 kPa */
+	CHECK(shub_hid_pressure(SHUB_HID_HPA_MAX * 4096, &i) && i == SHUB_HID_HPA_MAX * 65536 / 10);   /* 110 kPa */
+	CHECK(shub_hid_pressure(700 * 4096, &i) && i == 70 * 65536);      /* 700 hPa, a town at 3000 m: 70 kPa */
+	CHECK(shub_hid_pressure(4150272, &i) && i == 6640435);  /* sea level, 1013.25 hPa: 101.325 kPa */
 
 	v[3] = 4;
 	CHECK(!shub_hid_mag(v, ut, &u) && ut[0] == 7);
@@ -154,7 +161,7 @@ ranges(void)
 	for (int32_t raw = SHUB_HID_HPA_MIN * 4096; raw <= SHUB_HID_HPA_MAX * 4096; raw += 7) {
 		int32_t f;
 
-		CHECK(shub_hid_pressure(raw, &f) && f == raw * 16);
+		CHECK(shub_hid_pressure(raw, &f) && f == (int32_t)(((int64_t)raw * 8 + 2) / 5));
 	}
 }
 

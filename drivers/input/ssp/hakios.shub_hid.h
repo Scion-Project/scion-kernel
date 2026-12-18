@@ -21,10 +21,13 @@
  *                  0.015 uT: inferred, not measured with a reference. The recorded console line (x 1870 y 333
  *                  z -3079) gives 54.3 uT, inside the earth's 25-65 uT; 16.5's notes had 3404 counts, 51 uT. At 0.15 uT
  *                  a count (the AK09916's own step) the same line would be 543 uT, which no place on earth has.
- *   barometer      v[0] the pressure in 1/4096 hPa: every one of the hub's own "Sensor_Baro-<raw>,<hPa>" lines in the
- *                  recording agrees to the hundredth. Valid: 300..1100 hPa. The event's 16.16 hPa is exactly raw * 16.
- *                  Which service iOS 27 reads the barometer from is NOT known (16.5 had none). The fork offers HID
- *                  sensor page 0x20, usage 0x31 (atmospheric pressure) behind its own bit; unverified.
+ *   barometer      HID sensor page 0x20, usage 0x31 (atmospheric pressure), type 31. v[0] is the pressure in 1/4096
+ *                  hPa, already corrected for temperature by the hub: every one of the hub's own
+ *                  "Sensor_Baro-<raw>,<hPa>" lines in the recording agrees to the hundredth. Valid: 300..1100 hPa.
+ *                  iOS 27's reader is locationd's CLPressure: it opens page 0x20 / usage 0x31, takes the event's level
+ *                  as a float and uses it as kilopascals (the same buffers its other sources fill in kPa; CoreMotion's
+ *                  CMAltitudeData.pressure is kPa). So the level is kPa in 16.16: raw / 4096 / 10 * 65536 = raw * 8 / 5,
+ *                  rounded (a 1013.25 hPa sea-level reading is 101.325 kPa).
  *
  * SPDX-License-Identifier: MIT-0
  */
@@ -38,7 +41,7 @@
 #define SHUB_HID_USAGE_AMBIENT_LIGHT    0x04
 #define SHUB_HID_USAGE_PROXIMITY        0x08
 #define SHUB_HID_USAGE_COMPASS          0x0A
-#define SHUB_HID_PAGE_SENSOR            0x20    /* the barometer's page and usage: unverified (above) */
+#define SHUB_HID_PAGE_SENSOR            0x20    /* the barometer's page and usage: what locationd opens (above) */
 #define SHUB_HID_USAGE_PRESSURE         0x31
 
 #define SHUB_HID_LUX_MAX                200000u /* sunlight is about 100000 lux; above this the reading is not light */
@@ -168,14 +171,15 @@ shub_hid_hpa_centi(int32_t raw)
 	return (int32_t)(((int64_t)raw * 100 + 2048) / 4096);
 }
 
-/* the pressure in 16.16 hPa (raw / 4096 * 65536 = raw * 16); false: outside SHUB_HID_HPA_MIN..MAX */
+/* the event's level: the pressure in kPa, 16.16 (raw / 40960 * 65536 = raw * 8 / 5, rounded); false: outside
+ * SHUB_HID_HPA_MIN..MAX hPa, which also keeps raw * 8 far inside an int32 */
 static inline bool
-shub_hid_pressure(int32_t raw, int32_t *hpa_fixed)
+shub_hid_pressure(int32_t raw, int32_t *kpa_fixed)
 {
 	if (raw < SHUB_HID_HPA_MIN * 4096 || raw > SHUB_HID_HPA_MAX * 4096) {
 		return false;
 	}
-	*hpa_fixed = raw * 16;
+	*kpa_fixed = (raw * 8 + 2) / 5;
 	return true;
 }
 

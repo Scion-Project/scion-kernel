@@ -73,7 +73,7 @@ now has a HID event service for each, every one behind its own bit of `shub_hid`
 | 0x10 | ambient light, 0xFF00/0x04 | type 12; Level and Illuminance in lux, ColorTemperature in K when the hub's is 1000-20000 | at the first valid reading, then on a change of more than 5 % or more than 2 lux, or once a second; whether or not a client asked. `copyEvent` gives the last one (CoreBrightness asks so) |
 | 0x20 | proximity, 0xFF00/0x08, `Placement` 1 | type 14; the Receiver bit (0x40) while something is near, 0 when not; level 0 | at the first valid reading, then on a change; whether or not a client asked |
 | 0x40 | magnetometer, 0xFF00/0x0A | type 21; x, y, z in uT (16.16) | every sample while a client asked for reports (or with 4), as the motion sensors |
-| 0x80 | barometer, HID sensor page 0x20, usage 0x31 | type 37; hPa (16.16), a sequence number | the same |
+| 0x80 | barometer, HID sensor page 0x20, usage 0x31 (what locationd opens) | type 31; the level in kPa (16.16), a sequence number | the same |
 
 The rule over all four: **a reading that is not one gives no event.**
 - What is not a reading:
@@ -87,13 +87,20 @@ The rule over all four: **a reading that is not one gives no event.**
 
 `tools/shub-hid-test.sh` (CI) checks the header against the hub's own lines in `tools/shub-hid/recorded.txt`:
 - all 28 recorded `Sensor_Baro-<raw>,<hPa>` lines agree with raw / 4096 to the hundredth;
-- the console's last samples convert: 370 lux at 4430 K, far, 1011.14 hPa, and 54.3 uT, which is the earth's field;
+- the console's last samples convert: 370 lux at 4430 K, far, 1011.14 hPa (101.11 kPa in the event), and 54.3 uT, which
+  is the earth's field;
 - invalid values give nothing, and the light's and the proximity's sending rules hold;
-- no conversion overflows over the hub's whole range.
+- no conversion overflows over the hub's whole range;
+- 13 copies of the header, each with one conversion or rule broken on purpose (the pressure in hPa or Pa, a range not
+  checked, a negative lux taken, the magnetometer at 0.15 uT, ...), must each fail.
+
+The barometer's reader on iOS 27 is locationd (its `CLPressure`, read in the 24B156 binary): it opens HID page 0x20 /
+usage 0x31 only on a phone whose capabilities list a barometer (the iPhone12,1 identity does), sets a report interval
+("Setting pressure batch interval to: N us" in its log), takes events of type 31 and uses the event's level, unscaled,
+as kilopascals: everything else that feeds the same buffers is in kPa, and CoreMotion's `CMAltitudeData.pressure` is
+kPa. So the event carries kPa, not the hPa the hub prints.
 
 What is not known yet:
-- **The barometer's service.** iOS 16.5 had none, and which service iOS 27's pressure clients open has not been looked
-  up. Page 0x20 / usage 0x31 is HID's own "atmospheric pressure", a guess.
 - **The magnetometer's scale.** 0.015 uT a count is inferred: the field's size comes out as the earth's (54 uT here, 51
   in 16.5's notes), and at the chip's own 0.15 uT a count it would be ten times that. It has not been checked against a
   compass.
@@ -117,7 +124,9 @@ Nothing here needs the owner: the services only report.
 3. Proximity: hold a hand over the top of the screen. `sensors` should say NEAR, and the SpringBoard log should show a
    proximity change. (The screen blanks only during a call.)
 4. Add 0x40 and 0x80 (`shub_hid=0xf3`) and open Compass. Expect "the magnetometer's reports on" when Compass
-   starts, and a heading that turns with the phone. If "the barometer's reports on" never comes, no client opened that service: note it here.
+   starts, and a heading that turns with the phone. "the barometer's reports on" should come when locationd starts
+   (it asks for reports itself); if it never comes, no client opened that service: note it here. Barometer check: the
+   console's `sensors` pressure (hPa) divided by ten is the event's level in kPa, 95-105 at most places.
 
 Safety stop: none needed, nothing is driven. To take a service away, drop its bit and reboot. An unknown fault in the
 services: `shub_hid=3`, as before.
@@ -177,7 +186,7 @@ The step has not been run on a phone; the library it installs is the one seen on
   a phone of this size).
 - An application reading raw values through CoreMotion: nothing on the test root asked for them (`ReportInterval` was
   never set on the services), so the events' units are checked only against the hub's own figures.
-- The light, proximity, magnetometer and barometer services (above) have not run on a phone; the barometer's service and
-  the magnetometer's scale are guesses to be checked.
+- The light, proximity, magnetometer and barometer services (above) have not run on a phone; the magnetometer's scale is
+  a guess to be checked.
 - The hub's record 0x0B (its gyroscope calibration, once after the start) is not parsed: one frame a boot is counted bad.
 - The hub thread polls the hub's request pin every 4 ms (Samsung uses an interrupt).
