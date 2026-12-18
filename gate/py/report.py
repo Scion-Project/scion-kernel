@@ -29,6 +29,37 @@ def regexes(path):
     return out
 
 
+def scoped_crashes(run, sigs, entries):
+    """-> (signatures let through, notes). Each crash_scoped entry: sig (exact), issue, scope ("walk-step": within
+    seconds after the start of one of the cc walk's steps named in steps; "first-boot": within seconds of the run's
+    console log start), max (occurrences per run)."""
+    times = load(os.path.join(run, 'results', 'crash-times.json'))
+    ok, notes = set(), []
+    def ts(t): h, m, s = map(int, t.split(':')); return h * 3600 + m * 60 + s
+    for sig in sigs:
+        e = next((e for e in entries if e.get('sig') == sig), None)
+        if not e: continue
+        if not times:
+            notes.append('%s: no crash times recorded, scope not checked (stays new)' % sig); continue
+        occ = [c['t'] for c in times.get('crashes', []) if c['sig'] == sig]
+        if not occ or len(occ) > e.get('max', 1):
+            notes.append('%s: %d times > %d allowed (%s, stays new)' % (sig, len(occ), e.get('max', 1), e.get('issue'))); continue
+        if e.get('scope') == 'first-boot':
+            st = times.get('log_start')
+            inside = bool(st) and all((ts(t) - ts(st)) % 86400 <= e.get('seconds', 300) for t in occ)
+        elif e.get('scope') == 'walk-step':
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ccsteps
+            starts = [a for a, b, nm in ccsteps.steps(run) if nm in e.get('steps', [])]
+            inside = bool(starts) and all(any(0 <= (ts(t) - a) % 86400 <= e.get('seconds', 60) for a in starts) for t in occ)
+        else:
+            inside = False
+        if inside:
+            ok.add(sig); notes.append('%s x%d at %s (%s, %s)' % (sig, len(occ), ','.join(occ), e.get('scope'), e.get('issue')))
+        else:
+            notes.append('%s at %s: outside its scope %s (%s, stays new)' % (sig, ','.join(occ), e.get('scope'), e.get('issue')))
+    return ok, notes
+
+
 def judge(run, quick=False, base=None, th=None):
     th = th or load(os.path.join(G, 'thresholds.json'))
     base = base or load(os.path.join(G, 'baseline', 'baseline.json'), {})
@@ -98,7 +129,12 @@ def judge(run, quick=False, base=None, th=None):
     else:
         known = regexes(os.path.join(G, 'allow', 'crash-known.txt')) + [re.compile(re.escape(s)) for s in base.get('crash_sigs', [])]
         new = [s for s in cs if not any(k.fullmatch(s) for k in known)]
-        item('crash', len(new) <= th['crash']['new_signatures_max'], 'new signatures: %s' % (new or 'none'), dict(new=len(new), all=len(cs)))
+        # known only within a scope (baseline.json crash_scoped, train 32): a signature stable shows at one place, let
+        # through only there and only as often as stable shows it; anywhere else, more often, or with no times: new
+        scoped_ok, scoped_notes = scoped_crashes(run, [s for s in new], base.get('crash_scoped') or [])
+        new = [s for s in new if s not in scoped_ok]
+        item('crash', len(new) <= th['crash']['new_signatures_max'], 'new signatures: %s%s' % (new or 'none', ('; known in scope: ' + '; '.join(scoped_notes)) if scoped_notes else ''),
+             dict(new=len(new), all=len(cs), scoped=scoped_notes))
     # shots
     sh = R('shots')
     for s in ('home', 'lock', 'settings'):
@@ -113,6 +149,45 @@ def judge(run, quick=False, base=None, th=None):
     pn = R('panel')
     if pn is None: item('panel', None, 'MISSING')
     else: item('panel', pn['ok'], pn['detail'])
+    # Control Centre and the walk (ccfreeze-1217; the rule since train 32 in py/ccsteps.py): Control Centre's own steps
+    # strictly (no frame over stall_ms, no render-thread compile of compile_ms or more); the rest of the walk against
+    # stable's worst for the same steps (baseline.json "cc_steps"); no hang. Absolute numbers are reported either way.
+    cc = R('cc'); t = th.get('cc', {})
+    if cc is None: item('cc', None, 'MISSING')
+    else:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ccsteps
+        bb = cc.get('backboardd') or {}; sh = cc.get('shots') or {}
+        n2c, comp = bb.get('n2c_max', 0.0), bb.get('compile_max', 0.0)
+        fails = []
+        if cc.get('hang'): fails.append('HANG: %s' % cc['hang'])
+        if not bb.get('reports'): fails.append('no backboardd frame reports')
+        sf, notes = ccsteps.judge(cc, run, (base.get('cc_steps') or {}).get('steps') or {}, t)
+        fails += sf
+        if cc.get('walk_steps', 0) < t.get('walk_steps_min', 60): fails.append('walk %d steps < %d' % (cc.get('walk_steps', 0), t.get('walk_steps_min', 60)))
+        if not quick and (cc.get('home_cycles', 0) < t.get('home_cycles', 20) or cc.get('lock_cycles', 0) < t.get('lock_cycles', 10)):
+            fails.append('cycles %s+%s too few' % (cc.get('home_cycles'), cc.get('lock_cycles')))
+        if not sh: fails.append('no Control Centre shots')
+        else:
+            if sh['open_vs_home_layout'] > t.get('open_layout_max', 0.6): fails.append('Control Centre not drawn (layout %.2f vs Home)' % sh['open_vs_home_layout'])
+            if sh['closed_vs_home_layout'] < t.get('closed_layout_min', 0.6): fails.append('Home not back after Control Centre (layout %.2f)' % sh['closed_vs_home_layout'])
+            if sh['open_black'] > t.get('open_black_max', 0.6) or sh['open_clip'] > t.get('open_clip_max', 0.3): fails.append('Control Centre shot black %.2f clip %.2f' % (sh['open_black'], sh['open_clip']))
+        st = bb.get('stalls') or []
+        absolute = 'backboardd frame max %.0f ms, render-thread compile max %.0f ms, %d reports over %.0f/%.0f' % (
+            n2c, comp, len(st), t.get('stall_ms', 250.0), t.get('compile_ms', 30.0))
+        item('cc', not fails, ('; '.join(fails) + '; ' + absolute) if fails else 'walk %d steps, %d+%d Control Centre cycles: %s; Control Centre clean; held to stable elsewhere%s; shots ok' % (
+            cc.get('walk_steps', 0), cc.get('home_cycles', 0), cc.get('lock_cycles', 0), absolute, (' (' + '; '.join(notes) + ')') if notes else ''),
+            dict(n2c_max=n2c, compile_max=comp, stalls=len(st), first_stalls=st[:5], within_stable=notes))
+    # console: silent > 60 s = re-enumerate the phone's port; back = a console stall (host-side bug, reported), still silent = hang
+    cw = R('console')
+    if cw is None: item('console', None, 'MISSING')
+    elif cw.get('hang'): item('console', False, 'HANG at %s: %s' % (cw['hang']['at'], cw['hang']['detail']))
+    else: item('console', True, ('%d console stall(s) cleared by a USB re-enumeration (not hangs): %s' % (len(cw['stalls']), ', '.join(
+        '%s (%s bytes lost)' % (x['at'], x['lost']) for x in cw['stalls']))) if cw['stalls'] else 'never silent > 60 s', dict(stalls=len(cw['stalls'])))
+    # lock/unlock drift: after the lock cycles, lock screen + Home pictures and the panel readback equal to cycle 0
+    ld = R('lockdrift')
+    if ld is None: item('lockdrift', None, 'MISSING')
+    elif ld.get('inconclusive'): item('lockdrift', None, ld['detail'], dict(inconclusive=True))
+    else: item('lockdrift', ld['ok'], ld['detail'])
     # lock-transition tear
     tr = R('tear')
     if tr is None: item('tear', None, 'MISSING')

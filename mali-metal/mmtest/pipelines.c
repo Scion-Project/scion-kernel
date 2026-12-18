@@ -239,11 +239,15 @@ parse_r(char *line, struct r_line *r)
 /* The journal's S lines: "name=BASE->ALIAS" -- a function the process specialized (newFunctionWithName:
  * constantValues:) under a name of its own (QuartzCore's VfxXh is fixed_vert_lph_spc with its constants; the R lines
  * carry the constants and name the alias). The alias is what an R line says; the library has BASE. */
-#define MAX_ALIASES 256
-static struct {
+/* Grown as the journal needs: a fixed table of 256 dropped every alias after the 256th, so each pipeline naming one was
+ * refused here ("a render pipeline without a vertex and a fragment function") and never reached the warm cache --
+ * Core Animation's Liquid Glass surfaces alone specialize several hundred (Control Centre's ~16 glass pipelines were
+ * among the dropped ones: ccfreeze-1217, the first open compiled them on the phone's render thread, ~1 s each). */
+struct alias {
    char alias[96], base[96];
-} aliases[MAX_ALIASES];
-static unsigned nr_aliases;
+};
+static struct alias *aliases;
+static unsigned nr_aliases, cap_aliases;
 
 static void
 read_aliases(const char *text)
@@ -261,8 +265,18 @@ read_aliases(const char *text)
       bool known = false;
       for (unsigned i = 0; i < nr_aliases && !known; i++)
          known = !strcmp(aliases[i].alias, alias);
-      if (known || nr_aliases == MAX_ALIASES)
+      if (known)
          continue;
+      if (nr_aliases == cap_aliases) {
+         const unsigned cap = cap_aliases ? 2 * cap_aliases : 256;
+         struct alias *grown = realloc(aliases, cap * sizeof(*aliases));
+         if (!grown) {
+            fprintf(stderr, "mm-pipelines: out of memory for %u specialized names\n", cap);
+            exit(2);
+         }
+         aliases = grown;
+         cap_aliases = cap;
+      }
       snprintf(aliases[nr_aliases].alias, sizeof(aliases[0].alias), "%s", alias);
       snprintf(aliases[nr_aliases].base, sizeof(aliases[0].base), "%s", base);
       nr_aliases++;

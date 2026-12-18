@@ -6,6 +6,7 @@
  "faultleg": {"seconds": 1200, "quick_seconds": 600, "as_fault_max": 0, "failed_chain_max": 0, "failed_cb_max": 0, "crash_loops_max": 0, "marked_max": 0},
  "stress": {"seconds": 7200, "quick_seconds": 480, "as_fault_max": 0, "failed_chain_max": 0, "failed_cb_max": 0, "crash_loops_max": 0, "marked_max": 0},
  "idle": {"seconds": 1800, "quick_seconds": 300, "first_frame_max": 0, "cameracaptured_exit_max": 0, "sleep_max": 0, "extra_press_max": 0, "memexc_max": 0},
+ "cc": {"_doc": "suite/cc.sh: backboardd's longest frame (new to commit, ms) and its render thread's longest pipeline making per command buffer (ms; a shader cache miss compiles there, ~1 s a Liquid Glass pipeline on the S9), per 10-s report, put down to the walk's steps (py/ccsteps.py). Control Centre's own steps, cycles and shots: strict (no frame over stall_ms, no compile of compile_ms or more). The rest of the walk: against stable's worst for the same steps (baseline.json cc_steps): fails when worse by more than regress_pct AND regress_ms, or with a frame over stall_ms where stable had none (train 32: was absolute over the whole walk, which failed on what stable already does, e.g. Safari's first-launch encode); any hang (console silent / no backboardd frame) fails; the Control Centre shot must differ from Home (edge layout) and Home must come back.", "stall_ms": 250.0, "compile_ms": 30.0, "regress_pct": 25.0, "regress_ms": 50.0, "home_cycles": 20, "lock_cycles": 10, "quick_home_cycles": 10, "quick_lock_cycles": 5, "walk_steps_min": 60, "open_layout_max": 0.6, "closed_layout_min": 0.6, "open_black_max": 0.6, "open_clip_max": 0.3},
  "heat": {"max_c": 78.0, "stop_c_20s": 80.0, "stop_c_once": 86.0},
  "crash": {"new_signatures_max": 0},
  "shots": {
@@ -14,5 +15,8 @@
   "settings": {"ssim_min": 0.80, "regions": {"*": {"mean_delta": 15, "sat_delta": 0.06, "clip_delta": 0.15, "black_delta": 0.10}}}
  },
  "shot_phases": {"_doc": "the stock wallpaper follows the phone's local clock: shots are judged against the refs of the phase their clock (results/phone-clock.txt) falls in; hours inclusive, wrapping past midnight. Measured 17 Dec: day refs 12:36-14:23, night 19:06-20:05 PST. When the picture changes between phases is unmeasured: a shot outside every window, or within _guard_min minutes of a window edge, is INCONCLUSIVE (no PASS; re-shoot inside a window).", "_guard_min": 45, "day": [9, 16], "night": [19, 5]},
+ "lockdrift": {"_doc": "suite/lock.sh, py/drift.py: after the lock cycles the lock screen and Home must look like before cycle 1 and the panel readback (kern.hakios.panel_state, taken at level) must be the same. Measured 17 Dec on phone 1 (runs A1 B1 H1 P1, 28 pairs of cycle k against cycle 0, Home-key and human flow): band means moved <= 4.5, saturation <= 0.003, clip rose <= 0.017.", "level": 134,
+  "lock": {"regions": ["top", "mid", "low"], "mean_delta": 12, "sat_delta": 0.05, "clip_rise": 0.04},
+  "home": {"regions": ["top", "mid", "low", "dock"], "mean_delta": 12, "sat_delta": 0.05, "clip_rise": 0.04}},
  "tear": {"need_panel_off_before_black": true}
 }

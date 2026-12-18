@@ -107,18 +107,45 @@ nothing after SECONDS (a page that draws once and is then left alone until Safar
 is the bridge's. On phone 2 (W1, 18:14:50Z) the GPU process completed a command buffer again 28.6 s after its device opened
 with no input, which a 15 s line proves.
 
-**The native shader cache.** It is compiled from Apple's shader library, so it is never in git. Make it on the Mac mini (the
-phone's dylib is built with its clang, §8) from a phone's pipeline journal (`SWEET_MTL2_LOG_PIPELINES=1` in `mtl2-env`) and
-the root's own library:
+**The native shader cache.** It is compiled from Apple's shader library, so it is never in git. Its coverage is what the
+render server never has to compile on its render thread: a pipeline missing from it is made synchronously the first time
+a surface needs it, ~1 s each for Liquid Glass on the S9's big cores (ccfreeze-1217: the first Control Centre open of a
+fresh root froze the screen for 4-12 s while backboardd compiled ~16 of them; one light-appearance switch took 23 s).
+So the journal it is made from is not "whatever a phone happened to do" but `gate/suite/walk.sh`, the UI walk the
+gate's cc leg also runs (Control Centre and each module's expanded view, Notification Centre, Spotlight, the switcher,
+jiggle mode, context menus, Settings pages, Safari, Notes, the volume HUD, the lock screen; dark and light):
 
+    # on the phone: SWEET_MTL2_LOG_PIPELINES=1 in /var/local/mtl2-env, backboardd restarted, then on the Mac mini
+    GATE=$PWD/gate PHONE=p2 RUN=<dir> bash gate/suite/walk.sh 1     # twice: a second pass catches what the first missed
+    # pull /var/local/m2v-cache/u501/pipelines.log; union it with the journals the last cache was made from
     make -C mali-metal pipelines        # builds out/host/bin/mm-pipelines
     tools/ios27/metal2/mk-mali-metal-cache.sh mali-metal/out/host/bin/mm-pipelines \
         <root>/System/Library/Frameworks/QuartzCore.framework/default.metallib pipelines.log \
         tools/ios27/fullroot/warm-mali-metal [StarbiteMetal.bundle/libmali_metal.dylib]
 
 It writes the `*.bin` entries (`MM_PIPELINES_CACHE`, §8) and `MANIFEST` (`quartzcore <sha256>`, `entries <n>`, `mali_metal
-<sha256>`). Entries are keyed by content alone, so a cache made with another build of the driver is still safe: what that
-build would compile differently is a miss, compiled on the phone.
+<sha256>`). A full root takes it through step 82; a gate channel root through `gate/channel/mkroot.sh BASE OUT BUNDLE
+VARLOCAL WARM_DIR`, which refuses a MANIFEST naming another QuartzCore or another libmali_metal.dylib. Entries are keyed
+by their input (MM_CACHE_VERSION, the GPU, the function's bitcode and constants, the targets, the layout), not by the
+compiler: a driver whose compiler output changes must bump MM_CACHE_VERSION, or an old entry is used as it is. Before
+ccfreeze-1217, mm-pipelines kept only the first 256 specialized names of a journal: every later pipeline (the Liquid Glass
+ones among them) was refused on the host and was missing from every warm cache made since.
+Pipelines whose functions are not in QuartzCore's library (RenderBox, Siri, the kernel-libs sources) are not made here
+("no function ... in the library"); they are compiled on the phone the first time and kept in its cache.
+
+Where the cache lives and how it survives. The phone's cache is in the root image (`/private/var/local/m2v-cache/u501/
+mali-metal`). It grows on the device: every pipeline made on the phone is written there and found on the next visit and
+after a reboot (ccfreeze-1217: a second walk of the same root compiled almost nothing). A root install or a revert puts the
+image's own cache back, so what survives a reinstall is what the channel's root carries. That is why the warm cache goes
+into every channel root, through step 82 or `mkroot.sh WARM_DIR`, and then into stable when such a root is promoted. The
+durable artefact is the journal, not the entries. It is compiler-independent and kept on the Mac mini, out of git: QuartzCore
+function names and constants. For a new libmali_metal, `mk-mali-metal-cache.sh` remakes the entries from the journal with
+that build's mm-pipelines. The MANIFEST check stops a cache made for another driver. Not yet automatic: pulling the phone's
+own journal lines before a reinstall and adding them to the union.
+
+The compile itself: a Liquid Glass fragment shader (VfxXgh + A2/A3Xghfc) is ~40k values. Most of its compile was the
+Bifrost register allocator's interference pass walking every node for every write; `mesa26-bifrost-ra-livelist.patch`
+(17 Dec) walks only the live ones, so these pipelines take 1.10 s instead of 1.78 s on the mini, with byte-identical output.
 
 **Known issues** (the list to burn down; these were the exit criteria before the owner's decision):
 
