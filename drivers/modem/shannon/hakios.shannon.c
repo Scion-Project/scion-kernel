@@ -179,49 +179,11 @@
 
 #include "hakios.shannon_hw.h"
 
-/* the IPC memory */
-#define IPC_MAGIC               0
-#define IPC_ACCESS              4
-#define IPC_RAW_TX_HEAD         24
-#define IPC_RAW_TX_TAIL         28
-#define IPC_RAW_RX_HEAD         32
-#define IPC_RAW_RX_TAIL         36
-#define IPC_RAW_TX_BUF          12288u
-#define IPC_RAW_TX_BYTES        2084864u
-#define IPC_RAW_RX_BUF          2097152u
-#define IPC_RAW_RX_BYTES        2097152u
-#define MAGIC_BOOT              0x424F4F54u
-#define MAGIC_IPC               0xAAu
+#include "hakios.shannon_sipc.h"
+#include "hakios.shannon_toc.h"
+#include "hakios.shannon_inet.h"
 
-#define SBD_DESC                2048u           /* the table, in the first 64 KB */
-#define SBD_BUFFERS             65536u
-#define SBD_MAX_CHANNELS        32
-#define SBD_RB_CH               12u             /* u32 version, channels, counters' offset; then rb_ch[32] of 16 bytes */
-#define SBD_RB_DESC             (SBD_RB_CH + SBD_MAX_CHANNELS * 16u)   /* rb_desc[32][2] of 20 bytes */
-#define SBD_GLOBAL_BYTES        (SBD_RB_DESC + SBD_MAX_CHANNELS * 2u * 20u)
-
-#define CH_BOOT                 215
-#define CH_FMT                  235
-#define CH_RFS                  245
 #define DATA_CID                1               /* the one data context this driver ever defines */
-
-/* the channels of this phone's device tree that get a ring, in its order (the ones for other regions left out) */
-static const struct ring_cfg {
-	uint16_t ch;
-	uint16_t ul_len, ul_size, dl_len, dl_size;
-	const char *name;
-} ring_cfgs[] = {
-	{ 35, 16, 2048, 16, 2048, "cass" },
-	{ CH_FMT, 16, 4096, 32, 4096, "ipc0" },
-	{ 236, 16, 4096, 32, 4096, "ipc1" },
-	{ CH_RFS, 16, 2048, 512, 2048, "rfs0" },
-	{ 1, 32, 2048, 64, 2048, "csd" },
-	{ 25, 16, 2048, 16, 2048, "router" },
-	{ 28, 16, 2048, 128, 2048, "dm0" },
-	{ 10, 256, 2048, 256, 2048, "data, high priority" },
-	{ 11, 512, 2048, 2048, 8, "data" },     /* its downlink ring holds addresses of ZMC buffers: none given here */
-};
-#define NRINGS                  (sizeof(ring_cfgs) / sizeof(ring_cfgs[0]))
 
 struct ring {
 	uint16_t len, size;
@@ -230,17 +192,12 @@ struct ring {
 	uint32_t rp, wp;                /* offsets of the 16-bit counters */
 };
 
-struct toc_entry {
-	char name[12];
-	uint32_t offset, address, size, crc, number;
-};
-
 static struct {
 	uint32_t stage;                 /* cp=N */
 	volatile uint32_t state;
 	vm_offset_t pmu, mbox, cfg, gicd, mem;
 	uint8_t *ipc;
-	struct toc_entry toc[16];
+	struct toc_entry toc[SHANNON_TOC_MAX];
 	uint32_t ntoc;
 	const struct toc_entry *boot, *main, *vss, *nv;
 	bool mem_table;                 /* the image carries its memory table: the check gets the memory's address */
@@ -470,23 +427,6 @@ send_msg(uint16_t value)
 	mbox_raise(INT_AP_MSG);
 }
 
-static uint32_t
-crc32_of(const uint8_t *p, uint32_t n)
-{
-	static const uint32_t nibble[16] = {
-		0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
-		0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
-	};
-	uint32_t c = 0xffffffffu;
-
-	while (n-- != 0) {
-		c ^= *p++;
-		c = nibble[c & 15] ^ (c >> 4);
-		c = nibble[c & 15] ^ (c >> 4);
-	}
-	return ~c;
-}
-
 /* the CP's memory must be nobody's: not XNU's pages, not where the kernel itself was loaded */
 extern boolean_t pmap_valid_page(ppnum_t pn);
 
@@ -574,17 +514,6 @@ look_mem(void)
 	    ipc_rd32(IPC_MAGIC), ipc_rd32(IPC_ACCESS));
 }
 
-static const struct toc_entry *
-toc_find(const char *name)
-{
-	for (uint32_t i = 0; i < cp.ntoc; i++) {
-		if (strncmp(cp.toc[i].name, name, sizeof(cp.toc[i].name)) == 0) {
-			return &cp.toc[i];
-		}
-	}
-	return NULL;
-}
-
 static bool
 read_toc(void)
 {
@@ -609,52 +538,35 @@ read_toc(void)
 		say("cp: RADIO's first block could not be read (error %d)\n", error);
 		return false;
 	}
-	cp.ntoc = 0;
-	for (uint32_t i = 0; i < 16; i++) {
-		struct toc_entry *e = &cp.toc[cp.ntoc];
+	cp.ntoc = shannon_toc_parse(head, cp.toc, SHANNON_TOC_MAX);
+	for (uint32_t i = 0; i < cp.ntoc; i++) {
+		const struct toc_entry *e = &cp.toc[i];
 
-		memcpy(e, head + 32 * i, sizeof(*e));
-		if (e->name[0] == 0) {
-			break;
-		}
-		e->name[sizeof(e->name) - 1] = 0;
 		say("cp: RADIO (%llu bytes) entry %u: %s at %#x in the partition, for the CP at %#x, %u bytes, CRC %#x\n", size,
 		    i, e->name, e->offset, e->address, e->size, e->crc);
-		cp.ntoc++;
 	}
-	cp.boot = toc_find("BOOT");
-	cp.main = toc_find("MAIN");
-	cp.vss = toc_find("VSS");
-	cp.nv = toc_find("NV");
-	if (cp.ntoc == 0 || strcmp(cp.toc[0].name, "TOC") != 0 || cp.boot == NULL || cp.main == NULL ||
-	    cp.boot->address != 0x40000000u || cp.main->address <= cp.boot->address ||
-	    (uint64_t)(cp.main->address - cp.boot->address) + cp.main->size > CP_IPC_OFFSET ||
-	    (uint64_t)cp.boot->offset + cp.boot->size > size || (uint64_t)cp.main->offset + cp.main->size > size ||
-	    cp.boot->size > cp.main->address - cp.boot->address) {
+	cp.boot = shannon_toc_find(cp.toc, cp.ntoc, "BOOT");
+	cp.main = shannon_toc_find(cp.toc, cp.ntoc, "MAIN");
+	cp.vss = shannon_toc_find(cp.toc, cp.ntoc, "VSS");
+	cp.nv = shannon_toc_find(cp.toc, cp.ntoc, "NV");
+	if (!shannon_toc_usable(cp.toc, cp.ntoc, cp.boot, cp.main, size)) {
 		say("cp: RADIO's table of contents is not the one this driver knows: nothing is loaded\n");
 		return false;
 	}
 	/* the image's own memory table, 0xA0 into BOOT: "MEMn", the CP's size, the rest's size, a count, then
 	 * (tag, offset, size) entries. Samsung's kernel gives the secure world the memory's address when it is there. */
 	{
-		uint32_t at = cp.boot->offset + 0xa0;
-		uint32_t tag = 0, count = 0;
+		uint32_t count = shannon_toc_memtable(head, sizeof(head), cp.boot->offset);
 
-		if (cp.boot->offset < sizeof(head) - 0xa0 - 16 - 12 * 5) {
-			memcpy(&tag, head + at, 4);
-			memcpy(&count, head + at + 12, 4);
-		}
-		cp.mem_table = (tag & 0xffffff00u) == 0x4d454d00u && count >= 1 && count <= 5;
+		cp.mem_table = count != 0;
 		if (cp.mem_table) {
 			for (uint32_t i = 0; i < count; i++) {
 				uint32_t t, a, s;
 
-				memcpy(&t, head + at + 16 + 12 * i, 4);
-				memcpy(&a, head + at + 20 + 12 * i, 4);
-				memcpy(&s, head + at + 24 + 12 * i, 4);
+				shannon_toc_memtable_entry(head, cp.boot->offset, i, &t, &a, &s);
 				say("cp: the image's memory table: %c%c%c at %#x, %#x bytes\n", (char)(t >> 16), (char)(t >> 8), (char)t,
 				    a, s);
-				if ((t & 0xffffff) == 0x495043 /* "IPC" */ && (a != CP_IPC_OFFSET || s != CP_IPC_BYTES)) {
+				if (shannon_toc_memtable_ipc_moved(t, a, s)) {
 					say("cp: the image puts the IPC memory somewhere this driver does not expect: nothing is loaded\n");
 					return false;
 				}
@@ -711,7 +623,7 @@ copy_entry(const struct toc_entry *e)
 		}
 		done += n;
 	}
-	crc = crc32_of(dst, e->size);
+	crc = shannon_crc32(dst, e->size);
 	say("cp: %s: %u bytes of RADIO at %#x copied to the CP's memory at %#x in %llu ms; read back, their CRC is %#x, "
 	    "the table's %#x: %s\n", e->name, e->size, e->offset, at, now_ms() - t0, crc, e->crc,
 	    crc == e->crc ? "THE SAME" : "DIFFERENT");
@@ -771,7 +683,7 @@ nv_from_efs(uint32_t size)
 	}
 	cp.nv_ram_size = size;
 	say("cp: NV: EFS's /nv_data.bin read READ-ONLY (EFS %llu bytes, ext4 blocks of %u; the file %u bytes, CRC-32 %04x..., "
-	    "%llu ms): kept in RAM only\n", part, fs.block_size, size, crc32_of(cp.nv_ram, size) >> 16, now_ms() - t0);
+	    "%llu ms): kept in RAM only\n", part, fs.block_size, size, shannon_crc32(cp.nv_ram, size) >> 16, now_ms() - t0);
 	return true;
 }
 
@@ -904,13 +816,14 @@ cp_stop(const char *why)
 static bool
 boot_send(uint32_t word)
 {
-	uint8_t frame[8] = { 0xfc, CH_BOOT, 8, 0, (uint8_t)word, (uint8_t)(word >> 8), (uint8_t)(word >> 16), (uint8_t)(word >> 24) };
+	uint8_t frame[8];
 	uint32_t head = ipc_rd32(IPC_RAW_TX_HEAD), tail = ipc_rd32(IPC_RAW_TX_TAIL);
 
 	if (head >= IPC_RAW_TX_BYTES || tail >= IPC_RAW_TX_BYTES) {
 		say("cp: the boot queue's pointers are out of range (%u, %u)\n", head, tail);
 		return false;
 	}
+	shannon_sipc_boot_frame(frame, word);
 	for (uint32_t i = 0; i < sizeof(frame); i++) {
 		cp.ipc[IPC_RAW_TX_BUF + (head + i) % IPC_RAW_TX_BYTES] = frame[i];
 	}
@@ -938,7 +851,7 @@ boot_receive(uint32_t *word, uint32_t ms)
 			/* everything that was there is taken: the boot loader says one thing at a time */
 			ipc_wr32(IPC_RAW_RX_TAIL, head);
 			memcpy(word, frame + 4, 4);
-			if ((frame[0] & 0xf8) != 0xf8 || frame[1] != CH_BOOT) {
+			if (!shannon_sipc_is_boot_frame(frame)) {
 				say("cp: the boot queue held %u bytes that are no boot frame: %02x %02x %02x %02x %02x %02x %02x %02x\n",
 				    have, frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]);
 				return false;
@@ -1060,30 +973,17 @@ static bool
 fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16_t n)
 {
 	uint8_t frame[160];
-	uint16_t len = (uint16_t)(7 + n);
+	uint32_t total;
 
 	if (!cp.link || n > sizeof(frame) - 11) {       /* (cp.link is set before INIT_END is sent) */
 		return false;
 	}
-	frame[0] = 0xf8;
-	frame[1] = CH_FMT;
-	frame[2] = (uint8_t)(4 + len);
-	frame[3] = (uint8_t)((4u + len) >> 8);
-	frame[4] = (uint8_t)len;
-	frame[5] = (uint8_t)(len >> 8);
-	frame[6] = ++cp.mseq;
-	frame[7] = 0;
-	frame[8] = group;
-	frame[9] = index;
-	frame[10] = type;
-	if (n != 0) {
-		memcpy(frame + 11, data, n);
-	}
+	total = shannon_sipc_fmt_frame(frame, ++cp.mseq, group, index, type, data, n);
 	say("cp: sent to the CP on channel 235: group %#x number %#x type %#x, sequence %u, %u bytes of data\n", group, index,
 	    type, cp.mseq, n);
 	/* while the CP has not taken INIT_END the frame only waits in the ring: the "data" message would replace
 	 * INIT_END in the one message word (the watch loop tells the CP once it has) */
-	return ring_send(1, frame, 4u + len, cp.link_acked, 0);
+	return ring_send(1, frame, total, cp.link_acked, 0);
 }
 
 /* the phone state asked for: 1 low power (bytes 01 00), 2 normal (02 02): Samsung IPC's power group 0x01, number
@@ -1192,8 +1092,7 @@ fmt_received(const uint8_t *m, uint32_t n)
 				memcpy(cp.dns4b, m + 18, 4);
 			}
 			cp.gen++;
-			cp.have4 = cp.ip4[0] != 0 && cp.ip4[0] != 127 && cp.ip4[0] < 224 && cp.dns4[0] != 0 &&
-			    cp.dns4[0] != 127 && cp.dns4[0] < 224;
+			cp.have4 = shannon_ipv4_host(cp.ip4) && shannon_ipv4_host(cp.dns4);
 			if (!cp.ping_given) {
 				memcpy(cp.ping4, cp.dns4, 4);
 			}
@@ -1255,20 +1154,8 @@ fmt_received(const uint8_t *m, uint32_t n)
 		/* the serving network: its operator code is the run of 5 or 6 digits in it (the country's and the network's
 		 * numbers, the same for every subscriber of that network); nothing else of the message is logged */
 		char code[8];
-		uint32_t k = 0;
+		uint32_t k = shannon_operator_code(m, 7, n, code);
 
-		for (uint32_t i = 7; i < n && k == 0; i++) {
-			uint32_t d = 0;
-
-			while (i + d < n && d < 6 && m[i + d] >= '0' && m[i + d] <= '9') {
-				d++;
-			}
-			if (d >= 5) {
-				memcpy(code, m + i, d);
-				k = d;
-			}
-		}
-		code[k] = 0;
 		if (k != 0) {
 			strlcpy(cp.oper, code, sizeof(cp.oper));
 			cp.gen++;
@@ -1291,34 +1178,20 @@ fmt_received(const uint8_t *m, uint32_t n)
 	/* everything else: the header above and the length only (a message may carry an identity) */
 }
 
-#define RING_RFS                3u              /* ring_cfgs' "rfs0" */
-
 /* cp_nv=2: an answer to the CP on the file channel: Samsung IPC's RFS header (length, command, id) and the body */
 static bool
 rfs_answer(uint8_t cmd, uint8_t id, const uint8_t *body, uint32_t n)
 {
 	uint8_t frame[2048];
-	uint32_t len = 6 + n;
+	uint32_t len = 6 + n, total;
 
 	if (4 + len > sizeof(frame) || 4 + len > cp.ul[RING_RFS].size) {
 		say("cp: an answer of %u bytes to file request command %#x does not fit one frame: not sent\n", len, cmd);
 		return false;
 	}
-	frame[0] = 0xf8;
-	frame[1] = CH_RFS;
-	frame[2] = (uint8_t)(4 + len);
-	frame[3] = (uint8_t)((4 + len) >> 8);
-	frame[4] = (uint8_t)len;
-	frame[5] = (uint8_t)(len >> 8);
-	frame[6] = (uint8_t)(len >> 16);
-	frame[7] = (uint8_t)(len >> 24);
-	frame[8] = cmd;
-	frame[9] = id;
-	if (n != 0) {
-		memcpy(frame + 10, body, n);
-	}
+	total = shannon_sipc_rfs_frame(frame, cmd, id, body, n);
 	cp.rfs_answered++;
-	return ring_send(RING_RFS, frame, 4 + len, cp.link_acked, 0);
+	return ring_send(RING_RFS, frame, total, cp.link_acked, 0);
 }
 
 /* the answer to an NV read or write: confirm (1 done, 0 refused), offset, length; a read's data follows */
@@ -1484,22 +1357,8 @@ rfs_received(const uint8_t *m, uint32_t n)
 
 /* ---- the data rings (stage 7) ---- */
 
-#define RING_HIPRIO             7u              /* ring_cfgs' "data, high priority": ordinary buffers both ways */
-#define RING_DATA               8u              /* ring_cfgs' "data": up ordinary buffers, down the zero-copy slots */
-#define CH_PDP0                 10u             /* context 1's channel */
-#define ZMB_OFFSET              CP_IPC_BYTES    /* the "ZMC" region is right behind the IPC memory */
-#define ZMB_BYTES               0x00b00000u
-#define ZMB_CELL                4096u
-#define ZMB_HEADROOM            64u
 #define DATA_MAX                2048u
 #define PING_ID                 0x5339u
-
-/* where slot k's packet goes, counted from the IPC memory's start */
-static inline uint32_t
-zc_offset(uint32_t slot)
-{
-	return ZMB_OFFSET + slot * ZMB_CELL + ZMB_HEADROOM;
-}
 
 /* every free slot of the zero-copy ring offered to the CP */
 static void
@@ -1524,22 +1383,6 @@ zc_offer(void)
 		ipc_wr16(r->rp, cp.zc_alloc);
 		__builtin_arm_dsb(0xf);
 	}
-}
-
-/* the Internet checksum over n bytes, begun with sum */
-static uint16_t
-ip_sum(const uint8_t *p, uint32_t n, uint32_t sum)
-{
-	for (uint32_t i = 0; i + 1 < n; i += 2) {
-		sum += (uint32_t)p[i] << 8 | p[i + 1];
-	}
-	if (n & 1) {
-		sum += (uint32_t)p[n - 1] << 8;
-	}
-	while (sum >> 16) {
-		sum = (sum & 0xffff) + (sum >> 16);
-	}
-	return (uint16_t)~sum;
 }
 
 /* a packet from the CP (a copy, n >= 1 bytes of it): checked, counted, never passed on; the answers to our two */
@@ -1885,7 +1728,7 @@ data_received(uint8_t ch, const uint8_t *p, uint32_t n)
 		return;
 	}
 	total = (uint32_t)p[2] << 8 | p[3];
-	if (total < ihl || total > n || ip_sum(p, ihl, 0) != 0) {
+	if (total < ihl || total > n || shannon_ip_sum(p, ihl, 0) != 0) {
 		cp.data_bad++;
 		return;
 	}
@@ -1899,7 +1742,7 @@ data_received(uint8_t ch, const uint8_t *p, uint32_t n)
 	if (p[9] == 1 && total >= ihl + 8) {
 		const uint8_t *c = p + ihl;
 
-		if (ip_sum(c, total - ihl, 0) != 0) {
+		if (shannon_ip_sum(c, total - ihl, 0) != 0) {
 			cp.data_bad++;
 		} else if (c[0] == 0 && c[1] == 0 && memcmp(p + 12, cp.ping4, 4) == 0 && c[4] == (PING_ID >> 8) &&
 		    c[5] == (PING_ID & 0xff) && c[6] == 0 && c[7] == 1 && cp.ping_sent_ms != 0 && cp.ping_ms == 0) {
@@ -1915,7 +1758,7 @@ data_received(uint8_t ch, const uint8_t *p, uint32_t n)
 		uint32_t pseudo = ((uint32_t)p[12] << 8 | p[13]) + ((uint32_t)p[14] << 8 | p[15]) + ((uint32_t)p[16] << 8 | p[17]) +
 		    ((uint32_t)p[18] << 8 | p[19]) + 17u + ulen;
 
-		if (ulen < 8 + 12 || ulen > total - ihl || ((u[6] | u[7]) != 0 && ip_sum(u, ulen, pseudo) != 0)) {
+		if (ulen < 8 + 12 || ulen > total - ihl || ((u[6] | u[7]) != 0 && shannon_ip_sum(u, ulen, pseudo) != 0)) {
 			cp.data_bad++;
 		} else if (u[0] == 0 && u[1] == 53 && ((uint32_t)u[2] << 8 | u[3]) == cp.dns_port && memcmp(p + 12, cp.dns4, 4) == 0 &&
 		    ((uint32_t)u[8] << 8 | u[9]) == cp.dns_id && (u[10] & 0x80) != 0 && cp.dns_sent_ms != 0 && cp.dns_ms == 0) {
@@ -1994,7 +1837,7 @@ data_send(uint8_t protocol, const uint8_t *to, const uint8_t *payload, uint32_t 
 	packet[9] = protocol;
 	memcpy(packet + 12, cp.ip4, 4);
 	memcpy(packet + 16, to, 4);
-	sum = ip_sum(packet, 20, 0);
+	sum = shannon_ip_sum(packet, 20, 0);
 	packet[10] = (uint8_t)(sum >> 8);
 	packet[11] = (uint8_t)sum;
 	memcpy(packet + 20, payload, n);
@@ -2020,7 +1863,7 @@ send_ping(void)
 	for (uint32_t i = 0; i < 32; i++) {
 		c[8 + i] = (uint8_t)i;
 	}
-	sum = ip_sum(c, sizeof(c), 0);
+	sum = shannon_ip_sum(c, sizeof(c), 0);
 	c[2] = (uint8_t)(sum >> 8);
 	c[3] = (uint8_t)sum;
 	cp.ping_sent_ms = now_ms();
@@ -2050,7 +1893,7 @@ send_dns(void)
 	memcpy(u + 20, question, sizeof(question));
 	pseudo = ((uint32_t)cp.ip4[0] << 8 | cp.ip4[1]) + ((uint32_t)cp.ip4[2] << 8 | cp.ip4[3]) + ((uint32_t)cp.dns4[0] << 8 |
 	    cp.dns4[1]) + ((uint32_t)cp.dns4[2] << 8 | cp.dns4[3]) + 17u + ulen;
-	sum = ip_sum(u, ulen, pseudo);
+	sum = shannon_ip_sum(u, ulen, pseudo);
 	if (sum == 0) {
 		sum = 0xffff;
 	}
@@ -2119,16 +1962,15 @@ rings_receive(void)
 			rp = (uint16_t)((rp + 1) % r->len);
 			ipc_wr16(r->rp, rp);
 			cp.frames[i]++;
-			hdr = n >= 1 && (frame[0] & 2) ? ((frame[0] & 3) == 3 ? 5 : 6) : 4;
-			if (n >= 6 && (frame[0] & 0xf8) == 0xf8) {
-				uint32_t total = hdr == 6 ? (uint32_t)(frame[2] | frame[3] << 8 | frame[4] << 16) | (uint32_t)frame[5] << 24 :
-				    (uint32_t)(frame[2] | frame[3] << 8);
+			hdr = shannon_sipc_hdr_len(frame, n);
+			if (n >= 6 && shannon_sipc_is_frame(frame)) {
+				uint32_t total = shannon_sipc_total(frame, hdr);
 
 				if (total > n) {
 					cp.more[i] = total - n;
 				}
 			}
-			if (n >= 5 && (frame[0] & 0xf8) == 0xf8 && hdr == 5) {
+			if (n >= 5 && shannon_sipc_is_frame(frame) && hdr == 5) {
 				/* a message cut into several frames ("multi frame": a fifth header byte, bit 7 "more to come"):
 				 * the CP's file requests with data come so. Only the first frame is looked into; the others are
 				 * data, counted and dropped (seen: taken for requests, their first bytes were printed) */
@@ -2145,7 +1987,7 @@ rings_receive(void)
 					continue;
 				}
 			}
-			if (n < hdr || (frame[0] & 0xf8) != 0xf8) {
+			if (n < hdr || !shannon_sipc_is_frame(frame)) {
 				say("cp: from the CP on ring %u (%s): %u bytes that are no frame\n", i, ring_cfgs[i].name, n);
 			} else if (frame[1] == CH_FMT || frame[1] == 236) {
 				fmt_received(frame + hdr, n - hdr);
@@ -2806,40 +2648,17 @@ hakios_shannon_init(void)
 	PE_parse_boot_argn("cp_sim", &cp.sim_probe, sizeof(cp.sim_probe));
 	if (PE_parse_boot_argn("cp_apn", cp.apn, sizeof(cp.apn))) {
 		cp.apn[sizeof(cp.apn) - 1] = 0;
-		for (uint32_t i = 0; cp.apn[i] != 0; i++) {
-			char c = cp.apn[i];
-
-			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) {
-				cp.apn[0] = 0;          /* not a name: no stage 6 */
-				break;
-			}
+		if (!shannon_apn_valid(cp.apn)) {
+			cp.apn[0] = 0;                  /* not a name: no stage 6 */
 		}
 	}
 	cp.data_result = -1;
 	{
 		char text[20] = "";
-		uint32_t part = 0, value = 0, digits = 0;
-		bool good = PE_parse_boot_argn("cp_ping", text, sizeof(text));
+		bool given = PE_parse_boot_argn("cp_ping", text, sizeof(text));
 
 		/* A.B.C.D, four numbers of at most 255 */
-		text[sizeof(text) - 1] = 0;
-		for (uint32_t i = 0; good; i++) {
-			char c = text[i];
-
-			if (c >= '0' && c <= '9') {
-				value = value * 10 + (uint32_t)(c - '0');
-				good = ++digits <= 3 && value <= 255;
-			} else if (((c == '.' && part < 3) || (c == 0 && part == 3)) && digits != 0) {
-				cp.ping4[part++] = (uint8_t)value;
-				value = digits = 0;
-				if (c == 0) {
-					break;
-				}
-			} else {
-				good = false;
-			}
-		}
-		cp.ping_given = good && part == 4 && cp.ping4[0] != 0 && cp.ping4[0] != 127 && cp.ping4[0] < 224;
+		cp.ping_given = shannon_ipv4_parse(text, sizeof(text), given, cp.ping4) && shannon_ipv4_host(cp.ping4);
 	}
 	cp.dns_id = (uint16_t)(mach_absolute_time() >> 4);
 	cp.dns_port = (uint16_t)(0xc000u | (mach_absolute_time() & 0x3fffu));

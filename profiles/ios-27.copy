@@ -56,6 +56,9 @@ drivers/wifi/hakios.wlan.cpp iokit/Kernel/hakios.wlan.cpp
 drivers/net/hakios.net.c bsd/dev/hakios.net.c
 drivers/modem/shannon/hakios.shannon.c bsd/dev/hakios.shannon.c
 drivers/modem/shannon/hakios.shannon_hw.h bsd/dev/hakios.shannon_hw.h
+drivers/modem/shannon/hakios.shannon_sipc.h bsd/dev/hakios.shannon_sipc.h
+drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
+drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
 # renamex_np(RENAME_SWAP) on the HFS+ root: the plan that bsd/sweet_hfs/core/hfs_vnops.c includes as <dev/hakios.sweet_hfs_swap.h>
 drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
