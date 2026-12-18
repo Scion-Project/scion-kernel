@@ -2,6 +2,7 @@
 # Needs GATE (the gate/ directory), PHONE (p1|p2) and RUN (the run directory). From the agents' scripts
 # (phone2-migrate-1211/common.sh, gpufault-1215/env.sh x.sh s.sh, fadeoff-1216/lc.sh), with the phone as a parameter.
 . "$GATE/phones/$PHONE.conf"
+. "$GATE/lib/quiet-hours.sh"   # quiet_hours WHAT: no reboot or flash between 21:00 and 08:00 Europe/Dublin
 C=$PB/con.sh; SHOT=$PB/shot.sh; export ANDROID_SERIAL=$SERIAL
 L=$(cat $PB/logs/current); M=${M:-$RUN/marks.txt}; mkdir -p $RUN/results $RUN/shots
 mk() { echo "$(date -u +%T) $1" >> $M; }
@@ -66,3 +67,30 @@ lgsafe() { local a; read -ra a <<< "$1"; [ "${a[0]}" = touch ] && [ ${#a[@]} = 6
 lockgest() { local g c; IFS='|' read -ra g <<< "$LOCK_GESTURES"
  for c in "${g[@]}"; do [ "${c%%=*}" = "$1" ] || continue; alive; lgsafe "${c#*=}" || break; mk "lockgest $1"; $C "${c#*=}"; date +%s > $SCR-act; sleep $2; return 0; done
  mk "LOCKGEST-REFUSED $1"; echo "LOCKGEST-REFUSED $1"; exit 9; }
+# --- the motor stays still (quiet_motor) ----------------------------------------------------------------------------
+# Test phones are silent, the vibration motor included (scripted taps, the keyboard and boots made it buzz in the house,
+# 18 Dec). quiet_motor WHY: kern.hakios.haptics=0 when the kernel has it (xnu starlte_haptic.c: the motor stilled at once,
+# iOS's writes dropped); else, when /dev/hakios-haptic exists and is not mode 000, chmod 000 it and kill audiomxd (launchd
+# starts it again as mobile, which can no longer open the motor; until the next boot). One mark line says what it did.
+# Run at every attach (this file sourced, once per boot of the phone: $PB/.quiet-motor holds the console log and how
+# many SpringBoard starts it has shown) and after every boot lib/install.sh (so channel/revert.sh) and gate.sh wait for.
+# GATE_HAPTICS=1 leaves the motor as the image booted it: only for a haptics leg with the owner present.
+# tests/quiet_motor_test.sh checks the commands each case sends.
+BOOTEV='SWEET LIMITS: SpringBoard|SBMTLC\[[0-9]+ SpringBoard\]'; QM_DEV=/dev/hakios-haptic
+qm_say() { mk "QUIET-MOTOR $1: $2"; echo "QUIET-MOTOR $1: $2" >&2; }
+quiet_motor() { local why=${1:-now} o
+ [ "${GATE_HAPTICS:-0}" = 1 ] && { qm_say $why "GATE_HAPTICS=1: the motor left as the image booted it (owner present)"; return 0; }
+ echo "$L $(grep -a -c -E "$BOOTEV" $L 2>/dev/null)" > $PB/.quiet-motor   # this boot done (a no-answer too: one 75 s wait a boot)
+ o=$(x "sysctl -w kern.hakios.haptics=0 >/dev/null 2>&1 && echo QM=sysctl")
+ case "$o" in *QM=sysctl*) qm_say $why "kern.hakios.haptics=0 (the motor stilled, iOS's writes dropped)"; return 0;; *rc=*) ;;
+  *) qm_say $why "NO ANSWER from the dev shell: the motor is NOT known to be still"; return 1;; esac
+ o=$(x "[ -e $QM_DEV ] && ls -l $QM_DEV || echo QM=none")
+ case "$o" in *QM=none*) qm_say $why "no kern.hakios.haptics, no $QM_DEV (this boot made no motor): nothing to do"; return 0;;
+  *c---------*) qm_say $why "no kern.hakios.haptics; $QM_DEV already mode 000: nothing to do"; return 0;; esac
+ o=$(x "chmod 000 $QM_DEV && killall audiomxd; ls -l $QM_DEV")
+ case "$o" in *c---------*) qm_say $why "no kern.hakios.haptics: chmod 000 $QM_DEV, killall audiomxd (until the next boot)";;
+  *) qm_say $why "no kern.hakios.haptics: chmod 000 $QM_DEV FAILED ($(echo $o | cut -c1-80))"; return 1;; esac; }
+quiet_attach() { local n; n=$(grep -a -c -E "$BOOTEV" $L 2>/dev/null) || return 0; [ "${n:-0}" -gt 0 ] || return 0
+ [ "$(cat $PB/.quiet-motor 2>/dev/null)" = "$L $n" ] || quiet_motor attach; }
+# install.sh sources this with GATE_QUIET_AT_SOURCE=0 (the phone may be in TWRP then) and calls quiet_motor after its boot
+[ "${GATE_QUIET_AT_SOURCE:-1}" = 0 ] || quiet_attach

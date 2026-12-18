@@ -45,6 +45,10 @@
 #                   build marked safe (the boot-loop guard starts it after three failed boots)
 #   [--scion-chain-sboot]   scion: also append the sboot loader above with this payload as the entry "Starbite" (its menus,
 #                   store, recovery and fastboot one menu entry away; the payload is then in BOOT twice)
+#   USER_IMAGE=1    (environment) a user or demo image: the line's haptics=1 (the motor) kept. Without it every image is a
+#                   test image and haptics=1 becomes haptics=2, the dry run (tools/ios27/s9/cmdline-haptics.sh; test phones
+#                   never drive the motor: docs/ios27/HAPTICS.md "Test phones stay silent"). --payload: a payload whose line
+#                   has haptics=1 is refused without it.
 #   [--payload P]   pack an existing SWEETXNU payload exactly as it is instead of making one: no --kernel, --donor-adt,
 #                   --cmdline, --inject-record, --camera-node, --firmware or --canvas, no sweetepoch= added; the payload's own
 #                   command line is used as it stands. For a new loader around the payload of an image that already boots
@@ -76,7 +80,7 @@ while [ $# -gt 0 ]; do
 	--scion-entry) SCION_ENTRIES+=("$2"); shift ;;
 	--scion-chain-sboot) SCION_CHAIN=1 ;;
 	--payload) PAYLOAD=$2; shift ;;
-	-h | --help) sed -n '3,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) sed -n '3,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "make-boot-image: unknown argument $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -112,7 +116,7 @@ case "$CANVAS" in *[!0-9x]* | *x*x*) die "--canvas WxH, iphone11, 414pt or 375pt
 mkdir -p "$(dirname "$OUT")"
 W=$(mktemp -d "${TMPDIR:-/tmp}/bootimg.XXXXXX"); trap 'rm -rf "$W"' EXIT
 if [ -n "$PAYLOAD" ]; then
-	"$PY" - "$PAYLOAD" "$W/payload.bin" <<'PY'
+	"$PY" - "$PAYLOAD" "$W/payload.bin" "${USER_IMAGE:-0}" <<'PY'
 import hashlib, sys
 from pathlib import Path
 b = Path(sys.argv[1]).read_bytes()
@@ -120,6 +124,9 @@ line = b[0x48:0x48 + 608]
 assert b[:8] == b'SWEETXNU' and len(b) > 0x2a8, 'not a SWEETXNU payload'
 assert line[607] == 0, 'the payload\'s command line is not terminated'
 n = len(line.split(b'\0')[0])
+if any(t in (b'haptics=1', b'haptics=0x1') for t in line.split(b'\0')[0].split()) and sys.argv[3] != '1':
+    sys.exit('make-boot-image: --payload: its line has haptics=1 (the motor), and a test image never drives it: '
+             'USER_IMAGE=1 for a user image (docs/ios27/HAPTICS.md)')
 Path(sys.argv[2]).write_bytes(b + b'\0' * (-len(b) % 4096))
 print(f'make-boot-image: --payload: {len(b)} bytes, sha256 {hashlib.sha256(b).hexdigest()}; its command line {n} of 607 bytes '
       f'(sha256 {hashlib.sha256(line.split(bytes(1))[0]).hexdigest()}), used as it is')
@@ -146,6 +153,8 @@ if [ -n "$CANVAS" ] && [ "$CANVAS" != 828x1702 ] && [ "$LINEFILE" = "$T27/cmdlin
 	LINE="${LINE}sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
 	echo "make-boot-image: canvas $CANVAS: the default line's framebuffer is sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
 fi
+# test images never drive the vibration motor: haptics=1 -> haptics=2 (the dry run) unless USER_IMAGE=1 (a user image)
+LINE=$("$T27/s9/cmdline-haptics.sh" "$LINE") || die "USER_IMAGE=1 (a user image) or unset (a test image)"
 # the calendar's floor: the time this image was made, unless the line has its own (the kernel's clock starts there until the
 # PMIC's clock or the network says better; without it every boot starts in 1970)
 case " $LINE " in *" sweetepoch="*) ;; *) LINE="$LINE sweetepoch=$(date +%s)" ;; esac
