@@ -57,17 +57,13 @@ tally_sample(const struct shub_sample *s)
 {
 	struct tally *t = &tally[s->sensor == SSP_GYRO];
 	const uint8_t *d = s->data;
-	int32_t v[3];
+	int32_t v[4];
 	uint64_t step = t->last_hub != 0 && s->time > t->last_hub ? s->time - t->last_hub : 0;
 
 	if (s->sensor == SSP_GYRO) {
-		v[0] = (int32_t)shub_le32(d);
-		v[1] = (int32_t)shub_le32(d + 4);
-		v[2] = (int32_t)shub_le32(d + 8);
+		ssp_gyro_sample(d, v);
 	} else {
-		v[0] = (int16_t)shub_le16(d);
-		v[1] = (int16_t)shub_le16(d + 2);
-		v[2] = (int16_t)shub_le16(d + 4);
+		ssp_accel_sample(d, v);
 	}
 	for (int i = 0; i < 3; i++) {
 		t->sum[i] += v[i];
@@ -91,7 +87,7 @@ void
 tally_say(uint32_t seconds)
 {
 	struct tally a, g;
-	int32_t range = ssp.accel_range ? ssp.accel_range : 8;
+	int32_t range = ssp.accel_range ? ssp.accel_range : SSP_ACCEL_RANGE_DEFAULT;
 	int64_t ac[3] = { 0, 0, 0 }, mm[3], gc[3] = { 0, 0, 0 };
 	int big = 0;
 
@@ -107,7 +103,7 @@ tally_say(uint32_t seconds)
 	for (int i = 0; i < 3; i++) {
 		ac[i] = a.n ? a.sum[i] / (int64_t)a.n : 0;
 		gc[i] = g.n ? g.sum[i] / (int64_t)g.n : 0;
-		mm[i] = ac[i] * 9807 * range / 32768;         /* 32768 counts are `range` g; 1 g = 9807 mm/s2 */
+		mm[i] = ssp_accel_mm_s2(ac[i], range);
 		if ((ac[i] < 0 ? -ac[i] : ac[i]) > (ac[big] < 0 ? -ac[big] : ac[big])) {
 			big = i;
 		}
@@ -115,12 +111,11 @@ tally_say(uint32_t seconds)
 	say("shub: accelerometer: %u samples in %u s, longest step %llu ms, %llu late of %llu: mean x %lld y %lld z %lld "
 	    "counts = %lld %lld %lld mm/s2 (gravity 9807), most on %c%c\n", a.n, seconds, a.longest_ns / NSEC_PER_MSEC, a.late,
 	    a.all, ac[0], ac[1], ac[2], mm[0], mm[1], mm[2], ac[big] < 0 ? '-' : '+', "xyz"[big]);
-	/* the gyroscope: a count is a thousandth of the chip's 35 mdps step at its 1000 dps range (the hub's own log lines
-	 * give both: "Sensor_Gyro" in steps and rad/s, "SSP Gyro Send" in counts), so 28571 counts are a degree a second */
+	/* the gyroscope's units: hakios.ssp_motion.h */
 	say("shub: gyroscope: %u samples, longest step %llu ms, %llu late of %llu: mean x %lld y %lld z %lld counts = %lld "
 	    "%lld %lld mdps; turned since the start x %lld y %lld z %lld mdeg\n", g.n, g.longest_ns / NSEC_PER_MSEC, g.late,
-	    g.all, gc[0], gc[1], gc[2], gc[0] * 35 / 1000, gc[1] * 35 / 1000, gc[2] * 35 / 1000, g.turn[0] * 35 / 1000000,
-	    g.turn[1] * 35 / 1000000, g.turn[2] * 35 / 1000000);
+	    g.all, gc[0], gc[1], gc[2], ssp_gyro_mdps(gc[0]), ssp_gyro_mdps(gc[1]), ssp_gyro_mdps(gc[2]),
+	    ssp_gyro_mdeg(g.turn[0]), ssp_gyro_mdeg(g.turn[1]), ssp_gyro_mdeg(g.turn[2]));
 }
 
 void
@@ -171,12 +166,10 @@ convert(const struct shub_sample *s, struct hakios_sensor_sample *o)
 	o->hub_ns = s->time;
 	switch (s->sensor) {
 	case SSP_ACCEL:
-		/* Samsung's HAL: 4096 LSB per g at the 8 g range. scale is the range read in ssp_init(), 8 if not read. */
+		/* counts, and the range in g they are of (hakios.ssp_motion.h) */
 		o->type = HAKIOS_SENSOR_ACCEL;
-		o->v[0] = (int16_t)shub_le16(d);
-		o->v[1] = (int16_t)shub_le16(d + 2);
-		o->v[2] = (int16_t)shub_le16(d + 4);
-		o->scale = ssp.accel_range ? ssp.accel_range : 8;
+		ssp_accel_sample(d, o->v);
+		o->scale = ssp.accel_range ? ssp.accel_range : SSP_ACCEL_RANGE_DEFAULT;
 		if (acc_cal_subtract) {
 			o->v[0] -= acc_cal[0];
 			o->v[1] -= acc_cal[1];
@@ -190,31 +183,23 @@ convert(const struct shub_sample *s, struct hakios_sensor_sample *o)
 		return true;
 	case SSP_GYRO:
 		o->type = HAKIOS_SENSOR_GYRO;
-		o->v[0] = (int32_t)shub_le32(d);
-		o->v[1] = (int32_t)shub_le32(d + 4);
-		o->v[2] = (int32_t)shub_le32(d + 8);
+		ssp_gyro_sample(d, o->v);
 		return true;
 	case SSP_MAG:
 		o->type = HAKIOS_SENSOR_MAG;
-		o->v[0] = (int16_t)shub_le16(d);
-		o->v[1] = (int16_t)shub_le16(d + 2);
-		o->v[2] = (int16_t)shub_le16(d + 4);
-		o->v[3] = d[6];
+		ssp_mag_sample(d, o->v);
 		return true;
 	case SSP_PRESSURE:
 		o->type = HAKIOS_SENSOR_PRESSURE;
-		o->v[0] = (int32_t)shub_le32(d);
-		o->v[1] = (int16_t)shub_le16(d + 4);
+		ssp_baro_sample(d, o->v);
 		return true;
 	case SSP_LIGHT:
 		o->type = HAKIOS_SENSOR_LIGHT;
-		o->v[0] = (int32_t)shub_le32(d);      /* lux */
-		o->v[1] = (int32_t)shub_le32(d + 4);  /* colour temperature */
+		ssp_light_sample(d, o->v);
 		return true;
 	case SSP_PROXIMITY:
 		o->type = HAKIOS_SENSOR_PROXIMITY;
-		o->v[0] = d[0];                         /* 1: something near */
-		o->v[1] = shub_le16(d + 1);
+		ssp_prox_sample(d, o->v);
 		return true;
 	default:
 		return false;

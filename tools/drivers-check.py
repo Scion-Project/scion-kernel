@@ -4,7 +4,8 @@
 Rules (each one is a way the layout went wrong while it was being made):
   - every line of drivers/map is "<subsystem> <path in the XNU tree>", the subsystem is a known one, the path is
     in bsd/dev/ or iokit/Kernel/ and begins with "hakios.";
-  - no file is listed twice, and no two files share a name (they would sit in one directory under it);
+  - no file is listed twice, and no two files of different subsystems share a name (they would sit in one directory
+    under drivers/); one file of drivers/ may go to two places in the tree (a header both bsd/dev/ and iokit/ include);
   - every listed file exists as drivers/<subsystem>/<name>;
   - every file under drivers/<subsystem>/ is listed (README.md excepted): an unlisted file would not reach the kernel;
   - the fork of XNU holds no driver of the map (a copy there would be put over by the one in drivers/ at build time, or the other
@@ -54,9 +55,9 @@ def check(root):
             problems.append("%s is listed twice" % tree)
         seen_tree[tree] = sub
         name = os.path.basename(tree)
-        if name in seen_name and seen_name[name] != tree:
-            problems.append("%s and %s have the same name" % (seen_name[name], tree))
-        seen_name[name] = tree
+        if name in seen_name and seen_name[name][0] != sub:
+            problems.append("%s and %s have the same name" % (seen_name[name][1], tree))
+        seen_name.setdefault(name, (sub, tree))
         if not os.path.isfile(os.path.join(root, "drivers", sub, name)):
             problems.append("drivers/%s/%s is listed but is not there" % (sub, name))
     listed = {os.path.join("drivers", sub, os.path.basename(tree)) for sub, tree in entries}
