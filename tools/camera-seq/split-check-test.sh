@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# tools/camera-seq/split-check-test.sh: the Exynos 9810 camera drivers were split into files by moving code only.
+# tools/camera-seq/split-check-test.sh: the Exynos 9810 camera drivers (the S9's front and rear, the S9+'s) were
+# split into files by moving code only.
 # For each driver: the commit that split it (the one that added the marker file below) against its parent, by
 # split-check.py; before that commit exists (the working tree of the pull request), the working tree against HEAD. And
 # seven broken copies of the S9's split each fail split-check. A clone without the history (shallow) skips, saying so.
@@ -39,6 +40,14 @@ split_check s9 $NEW
 REAR="hakios.exynos_camera_rear.c hakios.exynos_camera_rear_mode.c hakios.exynos_camera_rear_lens.c hakios.exynos_camera_rear_internal.h"
 get rear $S/hakios.exynos_camera_rear.c $S/hakios.exynos_camera_rear_mode.c $REAR
 split_check rear $REAR
+T=drivers/camera/exynos/star2lte
+STAR2="hakios.exynos_camera_star2.c hakios.exynos_camera_star2_pmic.c hakios.exynos_camera_star2_sensor.c
+hakios.exynos_camera_star2_link.c hakios.exynos_camera_star2_isp.c hakios.exynos_camera_star2_buffer.c
+hakios.exynos_camera_star2_stream.c hakios.exynos_camera_star2_shot.c hakios.exynos_camera_star2_dev.c
+hakios.exynos_camera_star2_mode.c hakios.exynos_camera_star2_rear.c hakios.exynos_camera_star2_tele.c
+hakios.exynos_camera_star2_lens.c hakios.exynos_camera_star2_internal.h"
+get star2 $T/hakios.exynos_camera_star2.c $T/hakios.exynos_camera_star2_mode.c $STAR2
+split_check star2 $STAR2
 D=$W/s9/n
 fresh() {
 	rm -rf "$W/b" && mkdir -p "$W/b/n" && cp "$W/s9/old.c" "$W/b/"

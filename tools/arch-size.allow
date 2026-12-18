@@ -15,7 +15,6 @@ drivers/audio/hakios.sound.c                              1532
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2280  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
-drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c 4352  # -131 the camera refactor (18 Dec)
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
 drivers/display/dpu/hakios.exynos_dpu.c                   1043
