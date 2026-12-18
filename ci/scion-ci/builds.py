@@ -69,7 +69,17 @@ if [ ! -f "$W/bridge-$d_br/libnative_metal_bridge.a" ]; then
 	rm -rf "$W"/bridge-*; mkdir -p "$W/bridge-$d_br"
 	cp build/m2v-bridge/ios/libnative_metal_bridge.a "$W/bridge-$d_br/"
 fi
-echo "== mk-panvk27.sh"; bash tools/ios27/metal/mk-panvk27.sh
+echo "== mk-panvk27.sh"
+# The CI's Mesa tree is its own: when the tree was patched with another PATCHES set (another branch's patches),
+# mk-panvk27 refuses it; remove that tree (only inside $W) and build once more from this commit's patches.
+if ! bash tools/ios27/metal/mk-panvk27.sh 2>&1 | tee "$W/mk-panvk27.log"; then
+	stale=$(sed -n 's/^mk-panvk27: \(.*\) was patched with another PATCHES set.*/\1/p' "$W/mk-panvk27.log" | head -1)
+	case "$stale" in
+	"$W"/*) echo "== mk-panvk27.sh: $stale was made from other patches; removed, building again"; rm -rf "$stale"
+		bash tools/ios27/metal/mk-panvk27.sh ;;
+	*) exit 1 ;;
+	esac
+fi
 echo "== mk-bundle27.sh (NATIVE_METAL=1)"
 BRIDGE="$W/bridge-$d_br/libnative_metal_bridge.a" NATIVE_METAL=1 sh tools/ios27/metal/mk-bundle27.sh
 codesign -v --strict "$W/stage/StarbiteMetal.bundle"
