@@ -2607,6 +2607,10 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       nir_def *which = air_get_ssa(c, in->operands[arg++]);
       if (!which)
          return false;
+      /* (a module that passes a vector here is malformed: NIR's txf takes one level, one sample) */
+      if (which->num_components != 1)
+         return air_error(c, "intrinsic: air.%s with a %s of %u components, and a read takes one",
+                          n->part[0], t.is_ms ? "sample" : "level", which->num_components);
       which = nir_u2u32(&c->b, which);
       op = t.is_ms ? nir_texop_txf_ms : nir_texop_txf;
       srcs[nsrc++] = (nir_tex_src){
