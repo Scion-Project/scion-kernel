@@ -29,6 +29,7 @@ input/ssp bsd/dev/hakios.ssp_hw.h
 input/ssp bsd/dev/hakios.ssp_internal.h
 input/ssp bsd/dev/hakios.gnss_meif.h
 input/ssp bsd/dev/hakios.ssp_lcd.h
+input/ssp bsd/dev/hakios.ssp_logmask.h
 input/ssp iokit/Kernel/arm/hid/hakios.shub_hid.h
 virtio   bsd/dev/hakios.virtio_input.c
 

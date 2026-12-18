@@ -475,6 +475,7 @@ send_reliable(const uint8_t *payload, uint16_t size)
 }
 
 struct shub_ssp_rx ssprx;
+struct shub_logmask logmask;
 
 void
 text_rpc(const char *what, const uint8_t *d, uint16_t n)
@@ -523,7 +524,11 @@ deliver_rpcs(const uint8_t *p, size_t n)
 		case SHUB_RPC_LOG:
 		case SHUB_RPC_LOG2:
 			if (len >= 2) {
-				text_rpc("log", d + 2, (uint16_t)(len - 2));
+				char text[160];
+
+				if (shub_logmask_line(&logmask, d + 2, (uint16_t)(len - 2), text, sizeof(text))) {
+					say("shub: hub log: %s\n", text);
+				}
 			}
 			break;
 		case SHUB_RPC_EXCEPTION:

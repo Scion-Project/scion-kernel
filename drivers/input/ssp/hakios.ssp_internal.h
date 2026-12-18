@@ -19,6 +19,7 @@
 #include "hakios.bcm_shub.h"
 #include "hakios.gnss_meif.h"
 #include "hakios.ssp_lcd.h"
+#include "hakios.ssp_logmask.h"
 #include "hakios.ssp_hw.h"
 
 #define SSP_SYM_STR2(x)         #x
@@ -131,6 +132,7 @@ now_ns(void)
 extern uint32_t level SSP_SYM(level);                   /* shub=N, one of the levels above */
 extern uint32_t keep SSP_SYM(keep);
 extern uint32_t log_frames SSP_SYM(log_frames);
+extern struct shub_logmask logmask SSP_SYM(logmask);   /* hakios.ssp_link.c: which hub log records reach the console (shub_logtext=) */
 extern uint32_t div_ratio SSP_SYM(div_ratio);
 extern uint32_t chub_on_ok SSP_SYM(chub_on_ok);
 extern uint32_t cold_start SSP_SYM(cold_start);
