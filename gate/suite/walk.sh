@@ -11,12 +11,14 @@
 # Coordinates are con.sh's 0-1000 (phone 2, iOS 27 24B156 layout); each step is marked in $M ("walk STEP").
 . "$GATE/lib/common.sh"; P=${1:-1}; M=${M:-$RUN/marks-walk.txt}
 # No step may start a capture (18 Dec: the context menu's "New Audio Recording" in Notes was once chosen). After each
-# step the console since its mark is read for a capture process starting: a microphone or camera client (speech
-# recognition, Voice Memos, Camera), or Notes launched by any step but "notes". Each hit goes to
-# results/walk-recording.txt, which fails the cc leg (py/report.py), and the processes are killed at once.
-REC='exec (localspeechrecognition|VoiceMemos|Camera|CameraUI|MobileNotes)$'
-w() { local n=$1 a=$(( $(lnow)+1 )) h; mk "walk $n"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done
- h=$(tail -n +$a $L | cut -c10- | grep -a -E "$REC" | { [ "$n" = notes ] && grep -v MobileNotes || cat; } | sort -u | tr '\n' ' ')
+# step the console since its mark is read for a capture process starting: a microphone or camera client (Voice Memos,
+# Camera), Notes launched by any step but "notes", or speech recognition (what Notes' recording starts) outside "notes"
+# and the step after it (opening Notes starts it too: T33, 18 Dec, 12:27:29 Notes, 12:27:31 localspeechrecognition).
+# Each hit goes to results/walk-recording.txt, which fails the cc leg (py/report.py); the processes are killed at once.
+REC='exec (localspeechrecognition|VoiceMemos|Camera|CameraUI|MobileNotes)$'; PREV=
+w() { local n=$1 a=$(( $(lnow)+1 )) h ok; mk "walk $n"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done
+ case "$n" in notes) ok='MobileNotes|localspeechrecognition';; *) [ "$PREV" = notes ] && ok=localspeechrecognition || ok='^$';; esac
+ h=$(tail -n +$a $L | cut -c10- | grep -a -E "$REC" | grep -v -E "$ok" | sort -u | tr '\n' ' '); PREV=$n
  [ -z "$h" ] || { echo "$n: $h" >> $RUN/results/walk-recording.txt; mk "WALK-RECORDING $n: $h"
   x "killall -9 VoiceMemos Camera localspeechrecognition" > /dev/null; }; }
 CCO="touch 910 10 910 450 300@3"; MENU="button menu@2.5"
