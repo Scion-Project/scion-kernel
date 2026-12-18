@@ -6,10 +6,11 @@
  * receiver brought up on START (gnss_bringup.h) with START_COMPLETED once it searches, STOP_COMPLETED on STOP, and one
  * PVTM a second while the on-chip engine reports a fix (its NMEA, nmea_fix.h).
  *
- *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P]
+ *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P] [-v]
  *     -f   the ESW pieces (default /private/var/hakios/gnss)
  *     -c   without a satellite tracked for this long, gnss_stop + gnss_start (default 120)
  *     -g   GPS only (default: GPS, GLONASS and Galileo)
+ *     -v   one log line per request (its type) and per completion sent
  *     -P   leave locationd's preferences alone (by default UseLegacyLibXpc is set in com.apple.locationd for mobile,
  *          which makes locationd use the client that talks to com.apple.gpsd; it takes effect at its next start)
  *
@@ -64,7 +65,7 @@ static xpc_connection_t client;
 static uint64_t started_ns;
 static const char *esw_dir = GB_DEFAULT_DIR;
 static double checkpoint_s = 120;
-static bool gps_only;
+static bool gps_only, verbose;
 
 /* asked by locationd (q), done by the chip thread */
 static atomic_bool want_on;
@@ -131,6 +132,7 @@ send_completed(uint32_t ind, uint32_t req)
 	struct gw_buf w = { 0 };
 
 	gw_completed(&w, ind, req, now_ns(), GW_RESULT_SUCCESS);
+	if (verbose) say("sent %s_COMPLETED", ind == GW_IND_START_COMPLETED ? "START" : "STOP");
 	send_msg("gpsdIndication", &w);
 }
 
@@ -143,6 +145,7 @@ handle_request(const uint8_t *b, size_t n)
 	if (!gw_read_request(b, n, &r) || !r.has_type) { n_bad_req++; return; }
 	if (r.type < sizeof(n_req) / sizeof(n_req[0])) n_req[r.type]++;
 	else n_req_other++;
+	if (verbose) say("request %s (%u), transaction %u", gw_request_name(r.type) ? gw_request_name(r.type) : "?", r.type, r.transaction);
 	gw_response(&w, r.type, now_ns(), GW_RESULT_SUCCESS);
 	send_msg("gpsdResponse", &w);
 	switch (r.type) {
@@ -363,14 +366,15 @@ main(int argc, char **argv)
 	int c;
 	static dispatch_source_t counts;
 
-	while ((c = getopt(argc, argv, "f:c:gP")) != -1) {
+	while ((c = getopt(argc, argv, "f:c:gPv")) != -1) {
 		switch (c) {
 		case 'f': esw_dir = optarg; break;
 		case 'c': checkpoint_s = atof(optarg); break;
 		case 'g': gps_only = true; break;
 		case 'P': pref = false; break;
+		case 'v': verbose = true; break;
 		default:
-			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P]\n");
+			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P] [-v]\n");
 			return 2;
 		}
 	}
