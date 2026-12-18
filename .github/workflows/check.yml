@@ -324,3 +324,20 @@ jobs:
         env:
           MESA_OFFLINE: "1"
         run: bash tools/mesa/air/bifrost-check.sh
+  camera-seq:
+    # The Galaxy S9 camera driver's register, I2C, pin, SMC and delay sequences (tools/camera-seq), the base's against this
+    # commit's under every scenario: an arm64 runner, where the driver's own inline assembly runs and traps. A pull request
+    # that changes the camera's behaviour on purpose carries the label "camera behaviour change"; its differences are printed.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The S9 camera driver's sequences are the base's (tools/camera-seq/compare.sh), deterministic, and never write a module's EEPROM
+        env:
+          CC: clang
+          CAMSEQ_EXPECT_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'camera behaviour change') && '1' || '0' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=$(git rev-parse HEAD~1); fi
+          sh tools/camera-seq/compare.sh "$BASE"
