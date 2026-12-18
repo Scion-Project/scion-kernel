@@ -14,10 +14,7 @@ drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1532
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2280  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next
-drivers/camera/exynos/hakios.ak737x.c                      991  # 901 today, and the growth of open pull request #334
-drivers/camera/exynos/hakios.exynos_camera.c              4069  # 3692 today, the growth of #334, and the rear turn (GM, 28 Nov); the orientation knobs (9 Dec)
-drivers/camera/exynos/hakios.exynos_camera_rear.c         1404  # 1395 today, and the growth of open pull request #334
-drivers/camera/exynos/hakios.exynos_camera_star2.c        4483
+drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
 drivers/display/dpu/hakios.exynos_dpu.c                   1043
@@ -86,8 +83,8 @@ tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
 userland/src/audio_plugin.c                               1465  # #645: +77, the microphones iOS picks from (the rules are hakios_mic_select.h); #651: +45, a headset's microphone followed, the input's jack; 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file); upstream 9b8b928 (every haptic burst said, #446)
-userland/src/camera_device.c                              2381  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h
-userland/src/camera_isp.c                                 1672  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1) and their gains (pipe_whole)
+userland/src/camera_device.c                              2453  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h; 18 Dec: worker() in its steps (#791)
+userland/src/camera_isp.c                                 1729  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1) and their gains (pipe_whole); 18 Dec: render_nv12_bilinear() in its steps (#791)
 userland/src/eagl.c                                       4845  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open)
 userland/src/gfx/gfx_gl.c                                 1083
 userland/src/gnssd.m                                      1936

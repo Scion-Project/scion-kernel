@@ -1054,7 +1054,7 @@ def drivers_header(built, sources, device="", soc="", builtin_args=()):
             "#define HAKIOS_DEVICE           \"%s\"\n#define HAKIOS_BUILTIN_ARGS     \"%s\"\n" %
             (sources, " ".join(on), len(on), sources, device, " ".join(builtin_args)) +
             # the device again as a name the preprocessor can test (#ifdef HAKIOS_DEVICE_IS_STAR2LTE): for the files that are
-            # one phone's whole driver (drivers/camera/exynos: the S9's and the S9+'s camera drivers, one of them in a kernel)
+            # one phone's whole driver (drivers/camera/exynos/starlte and star2lte: the S9's and the S9+'s camera drivers, one of them in a kernel)
             ("#define HAKIOS_DEVICE_IS_%s 1\n" % re.sub(r"[^A-Za-z0-9]", "_", device).upper() if device else "")) + soc
 
 

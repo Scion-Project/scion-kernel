@@ -244,10 +244,16 @@ jobs:
         run: sh tools/camera-pace-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)
         run: sh tools/exynos-camera-switch-test.sh
+      - name: The Exynos 9810 camera drivers' arithmetic (hakios.exynos_camera_math.h) - the auto-exposure's step and split, the camshot's gamma - is what it was and what it must be, and nine broken copies of it fail (sanitizers)
+        run: sh tools/exynos-camera-math-test.sh
       - name: The M2M scaler iOS 27's IOSurfaceAccelerator opens (hakios.m2m_core.h) matches its reference pictures, turns and flips exactly, converts ranges and depths, and refuses past its published limits (sanitizers)
         run: sh tools/m2m-scaler-test.sh
       - name: The S9's software ISP (userland/src/camera_isp.c) makes sRGB's levels and BT.601's colours as 420f, 420v and BGRA from RAW10, the same picture in eight pieces as in one, and its quicker paths the reference path's picture (sanitizers)
         run: sh tools/camera-isp-test.sh
+      - name: The S9's software ISP makes the same pictures, to the byte, as before render_nv12_bilinear() was taken apart (8640 fingerprints), and six broken copies make others
+        run: sh tools/camera-isp-same-test.sh
+      - name: The Exynos 9810 camera drivers (the S9's front and rear, the S9+'s) were split into files by moving code only (tools/camera-seq/split-check.py on the commits that split them), and seven broken splits are caught
+        run: sh tools/camera-seq/split-check-test.sh
       - name: The Galaxy S9's modem driver against what the CP and RADIO give it - frames, file requests, NV writes, packets, the table of contents - whole, bent and mutated (sanitizers)
         run: sh tools/modem/shannon-test.sh
       - name: The Galaxy S9's modem driver's codecs - SIPC5 frames and the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 18 wrong copies of them that must fail
@@ -328,3 +334,24 @@ jobs:
         env:
           MESA_OFFLINE: "1"
         run: bash tools/mesa/air/bifrost-check.sh
+  camera-seq:
+    # The Galaxy S9 camera driver's register, I2C, pin, SMC and delay sequences (tools/camera-seq), the base's against this
+    # commit's under every scenario: an arm64 runner, where the driver's own inline assembly runs and traps. A pull request
+    # that changes the camera's behaviour on purpose carries the label "camera behaviour change"; its differences are printed.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The S9 camera driver's sequences are the base's (tools/camera-seq/compare.sh), deterministic, and never write a module's EEPROM
+        env:
+          CC: clang
+          CAMSEQ_EXPECT_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'camera behaviour change') && '1' || '0' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # (scion-ci empties the expressions above: there the base is where the branch left main, or the commit before)
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null || true)
+            if [ -z "$BASE" ] || [ "$BASE" = "$(git rev-parse HEAD)" ]; then BASE=$(git rev-parse HEAD~1); fi
+          fi
+          sh tools/camera-seq/compare.sh "$BASE"

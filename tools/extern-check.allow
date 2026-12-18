@@ -131,9 +131,9 @@ drivers/audio/hakios.audio.c loader_sound
 drivers/audio/hakios.sound.c hakios_smmu_lock
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c HakiosBTNodeStart
 drivers/bluetooth/bcm4361/hakios.bt_node.cpp HakiosBTNodeStart
-drivers/camera/exynos/hakios.exynos_camera.c hakios_usb_picture
-drivers/camera/exynos/hakios.exynos_camera.c pmap_valid_page
-drivers/camera/exynos/hakios.exynos_camera_star2.c hakios_usb_picture
+drivers/camera/exynos/starlte/hakios.exynos_camera_shot.c hakios_usb_picture
+drivers/camera/exynos/starlte/hakios.exynos_camera_buffer.c pmap_valid_page
+drivers/camera/exynos/star2lte/hakios.exynos_camera_star2_shot.c hakios_usb_picture
 drivers/camera/exynos/hakios.exynos_iris.c hakios_usb_picture
 drivers/camera/hakios.camera.c hakios_smmu_lock
 drivers/camera/hakios.camera.c kvtophys

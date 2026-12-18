@@ -1627,31 +1627,343 @@ camera_hottest_mc(void)
 	return sysctlbyname("kern.hakios.temp.max_mc", &v, &n, NULL, 0) == 0 && n == sizeof(v) ? (int32_t)v : -273000;
 }
 
+/* the frame worker's state, worker()'s and its steps' (worker_header(), worker_frame(), worker_settings(), ...) */
+struct work {
+	struct stream *s;
+	int device, failures;
+	struct hakios_camera_frame head;
+	struct isp isp;
+	struct isp_stats st;
+	uint8_t *buffer;
+	size_t bytes;
+	uint32_t tuned_for, want, tele;
+	bool switched, on_tele;
+	float lux, cct;
+	struct af af;
+	long idle_stop_ms;              /* 0: never (today's worker) */
+	bool pacing;
+	struct pace pace;
+	uint64_t idle_since;            /* when the graph was last seen not running this stream; 0: it is */
+	/* where a frame's time goes, microseconds summed since the last "frame N" line: read() (this thread's CPU time in it: the
+	 * copy out of the kernel's ring, not the wait for the frame), the statistics (exposure, white balance, focus, metadata;
+	 * CPU time), the pictures given (the ISP's render on eight threads at once: wall time) */
+	uint64_t us_read, us_stats, us_pictures, us_frames, t_read;
+};
+
+enum work_step { WORK_ON, WORK_NEXT, WORK_STOP };
+
+/* no buffer yet: a frame's header read alone, the camera changed to the one wanted, and a buffer sized from it */
+static enum work_step
+worker_header(struct work *w)
+{
+	struct stream *s = w->s;
+	ssize_t n = read(w->device, &w->head, sizeof(w->head));
+
+	if (n != (ssize_t)sizeof(w->head)) {
+		w->failures += camera_read_failure(n, errno);
+		if (n < 0 && errno == EIO) {
+			say("the kernel's camera has had a fault: no frames");
+			return WORK_STOP;
+		}
+		return WORK_NEXT;
+	}
+	w->on_tele = tele_for_zoom(s->camera, s->zoom, w->on_tele, w->tele);
+	w->want = w->on_tele ? HAKIOS_CAMERA_SENSOR_TELE : wanted_sensor(s->camera);
+	if (w->head.sensor != w->want) {
+		/* another camera's frames (the kernel's last sensor): changed, and the next ones are this one's */
+		if (!w->switched) {
+			struct hakios_camera_command c = { .command = HAKIOS_CAMERA_SENSOR, .a = w->want, .b = ~0u };
+
+			w->switched = true;
+			say("the kernel's frames are camera %u's: to %u, the %s%s", w->head.sensor, w->want, s->camera->name,
+			    w->want != s->camera->sensor ? " (its own is gone in the kernel: the wide camera's, zoomed, stand in)" :
+			    "");
+			(void)write(w->device, &c, sizeof(c));
+		}
+		return WORK_NEXT;
+	}
+	if (camera_header_bad(w->head.header_bytes, sizeof(w->head), w->head.width, w->head.height, w->head.stride)) {
+		w->failures++;
+		return WORK_NEXT;               /* (a header that no buffer is to be sized from) */
+	}
+	w->bytes = w->head.header_bytes + (size_t)w->head.stride * w->head.height;
+	w->buffer = malloc(w->bytes);
+	if (w->buffer == NULL) {
+		say("no memory for a frame of %zu bytes", w->bytes);
+		return WORK_STOP;
+	}
+	say("frames of %ux%u from the kernel (the %s)", w->head.width, w->head.height, s->camera->name);
+	return WORK_NEXT;
+}
+
+/* the buffer let go: the next header says again what the frames are */
+static void
+worker_unsize(struct work *w)
+{
+	free(w->buffer);
+	w->buffer = NULL;
+}
+
+/*
+ * A frame read into the buffer (N: what read() gave) checked. Every frame is checked against the one the buffer was made
+ * for, before its length: the kernel changes sensors when any stream asks (the other camera's frames are another size),
+ * and a frame taken as this one's then had isp_measure() read past the buffer's end (mediaserverd's SIGSEGV, 12 Nov); a
+ * smaller one came short and, five times over, ended the worker. Another sensor's, or another size: the buffer goes, and
+ * the next header says again what the frames are.
+ */
+static enum work_step
+worker_frame(struct work *w, ssize_t n)
+{
+	struct stream *s = w->s;
+	const struct hakios_camera_frame *f = (const void *)w->buffer;
+
+	if (n >= (ssize_t)sizeof(w->head) && (f->header_bytes != sizeof(w->head) || f->sensor != w->want ||
+	    f->width != w->head.width || f->height != w->head.height || f->stride != w->head.stride)) {
+		say("the frames changed (sensor %u, %ux%u, now %u, %ux%u): the buffer made again", w->head.sensor, w->head.width,
+		    w->head.height, f->sensor, f->width, f->height);
+		worker_unsize(w);
+		w->switched = false;
+		return WORK_NEXT;
+	}
+	if (n != (ssize_t)w->bytes) {
+		if (n < 0 && errno == EIO) {
+			say("the kernel's camera has had a fault: no more frames");
+			return WORK_STOP;
+		}
+		w->failures += camera_read_failure(n, errno);
+		return WORK_NEXT;
+	}
+	w->failures = 0;
+	if (tele_for_zoom(s->camera, s->zoom, w->on_tele, w->tele) != w->on_tele) {
+		/* zoomed across 2x: the other lens's frames from the next header on (see above) */
+		say("zoom %.2fx: the back camera to the %s", s->zoom, w->on_tele ? "wide lens" : "telephoto");
+		worker_unsize(w);
+		w->switched = false;
+		w->af.state = AF_STEADY;
+		w->af.now = true;
+		return WORK_NEXT;
+	}
+
+	/*
+	 * (each frame the shape the buffer was sized for: a sensor or mode changed meanwhile -- another opener's
+	 * HAKIOS_CAMERA_SENSOR -- would have the ISP read past the buffer's end. Back to the header, sized anew)
+	 */
+	if (f->header_bytes != w->head.header_bytes || f->sensor != w->head.sensor || f->width != w->head.width ||
+	    f->height != w->head.height || f->stride != w->head.stride) {
+		say("the kernel's frames changed shape (%ux%u, camera %u): sized again", f->width, f->height, f->sensor);
+		worker_unsize(w);
+		return WORK_NEXT;
+	}
+	return WORK_ON;
+}
+
+/* the frame's statistics: exposure, white balance, the tuning, the zoom, focus */
+static void
+worker_settings(struct work *w, const struct hakios_camera_frame *f, const uint8_t *raw)
+{
+	struct stream *s = w->s;
+	struct isp *isp = &w->isp;
+	struct hakios_camera_command c;
+
+	isp_measure(isp, f, raw, &w->st);
+	isp_awb(isp, &w->st);
+	if (f->sensor != w->tuned_for) {
+		w->tuned_for = f->sensor;
+		load_tuning(isp, f->sensor);
+	}
+	/*
+	 * Slowly, a second or so: the colour temperature is guessed from the white balance, the tuning it
+	 * picks changes what the white balance sees, and the colour matrix makes every swing of it plain.
+	 */
+	w->lux = w->lux < 0 ? lux_index(isp, f) : w->lux * 0.9f + lux_index(isp, f) * 0.1f;
+	w->cct = w->cct < 0 ? colour_temperature(isp) : w->cct * 0.97f + colour_temperature(isp) * 0.03f;
+	isp_tune(isp, w->lux, w->cct);
+	/* the telephoto's frames are already twice the wide camera's zoom; (the stand-in's frames: the same part of the scene as
+	 * the telephoto's would be) */
+	camera_frame_zoom(s->zoom, w->on_tele, w->want != s->camera->sensor, s->camera->fallback_zoom, TELE_LENS_ZOOM, MAX_ZOOM,
+	    &isp->zoom, &isp->lens_zoom);
+	isp->turned = s->camera->turned;
+	if (isp_ae(isp, f, &w->st, &c)) {
+		(void)write(w->device, &c, sizeof(c));
+	}
+	if (s->af_now) {
+		s->af_now = false;
+		/* (whatever it was doing: at once, from the next frame) */
+		w->af.state = AF_STEADY;
+		w->af.now = true;
+		w->af.sweep = true;
+	}
+	af_frame(w->device, &w->af, f, raw, s->af_window, s->af_locked);
+	s->frames++;
+}
+
+/* whether this frame's moving pictures are given, under cam_pace (the hottest zone read once a second) */
+static bool
+worker_pace(struct work *w)
+{
+	struct stream *s = w->s;
+	uint64_t now_ms = camera_now_ms();
+	bool picture;
+
+	if (now_ms - w->pace.checked_ms >= 1000) {
+		int32_t mc = camera_hottest_mc();
+		int every = camera_pace_every(w->pace.every, mc);
+
+		w->pace.checked_ms = now_ms;
+		if (every != w->pace.every) {
+			say("pace: a picture each %d frame%s now (%d a second): the hottest zone at %.1f C (cam_pace)", every,
+			    every == 1 ? "" : "s", 30 / every, mc / 1000.0);
+			w->pace.every = every;
+		}
+	}
+	picture = camera_pace_picture(w->pace.every, s->frames);
+	w->pace.skipped += !picture && s->graph_running;
+	return picture;
+}
+
+/* the frame to each output that takes it (under the stream's lock) */
+static void
+worker_give(struct work *w, const struct hakios_camera_frame *f, const uint8_t *raw, CFDictionaryRef metadata, bool picture)
+{
+	struct stream *s = w->s;
+
+	for (int i = 0; s->graph_running && i < OUTPUTS; i++) {
+		struct output *out = &s->out[i];
+
+		/*
+		 * The scalers' outputs are the moving picture and are given every frame. The still image
+		 * output is the whole sensor (4032x3024) and is the photograph: a frame goes to it only
+		 * when the graph has asked for one, which is not something to make thirty times a second.
+		 * (cam_pace: the moving pictures thinned out while hot; the photograph never is)
+		 */
+		bool still = strcmp(out->name, "StillImage") == 0;
+
+		if (!camera_output_gets(out->handler != NULL && out->config != NULL, out->enabled, i, still, s->stills_wanted,
+		    picture)) {
+			continue;
+		}
+		/* (cam_upstream: the photograph made on a queue of its own, the frames going on -- still_queue) */
+		if (still && cam_upstream && still_queue(s, out, &w->isp, f, raw, metadata)) {
+			say("a photograph queued");
+		} else if (!deliver(s, out, &w->isp, f, raw, metadata, NULL, QOS_CLASS_USER_INTERACTIVE)) {
+			/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
+			still = false;
+		} else if (still) {
+			say("the photograph is given (%llu so far)", (unsigned long long)__atomic_add_fetch(&s->stills_given, 1, __ATOMIC_RELAXED));
+		}
+		if (still) {
+			s->stills_wanted--;
+		}
+	}
+}
+
+/* the "frame N" lines: the first frame's and every 300th's */
+static void
+worker_report(struct work *w, const struct hakios_camera_frame *f)
+{
+	struct stream *s = w->s;
+
+	if (s->frames == 1 || s->frames % 300 == 0) {
+		say("frame %llu: exposure %.1f ms, gain %.1fx, digital %.2fx, green %.0f above black; white balance R %.2f "
+		    "B %.2f, lux index %.0f, about %.0f K", f->sequence, f->exposure_lines * (double)f->line_ns / 1e6,
+		    (double)f->gain / f->gain_unity, w->isp.digital, w->st.mean[1], w->isp.wb[0], w->isp.wb[2], w->lux, w->cct);
+		char paced[64] = "";
+
+		if (w->pacing) {
+			snprintf(paced, sizeof(paced), "; pictures skipped by cam_pace: %llu", (unsigned long long)w->pace.skipped);
+		}
+		say("frame %llu: per frame over %llu frames: read() %.1f ms CPU, statistics %.1f ms CPU, pictures %.1f ms (graph %s%s)",
+		    f->sequence, (unsigned long long)w->us_frames, w->us_read / 1000.0 / w->us_frames,
+		    w->us_stats / 1000.0 / w->us_frames, w->us_pictures / 1000.0 / w->us_frames,
+		    s->graph_running ? "running" : "not running", paced);
+		w->us_read = w->us_stats = w->us_pictures = w->us_frames = 0;
+		w->pace.skipped = 0;
+	}
+}
+
+/* one frame read, checked, measured and given out */
+static enum work_step
+worker_step(struct work *w)
+{
+	struct stream *s = w->s;
+	ssize_t n;
+
+	w->tele = tele_state(); /* refresh after a telephoto probe or stream failure */
+
+	if (w->buffer == NULL) {
+		return worker_header(w);
+	}
+	w->t_read = camera_thread_cpu_us();
+	n = read(w->device, w->buffer, w->bytes);
+
+	const struct hakios_camera_frame *f = (const void *)w->buffer;
+	const uint8_t *raw = w->buffer + sizeof(w->head);
+	enum work_step step = worker_frame(w, n);
+
+	if (step != WORK_ON) {
+		return step;
+	}
+	uint64_t t_stats = camera_thread_cpu_us();
+
+	w->us_read += t_stats - w->t_read;
+	worker_settings(w, f, raw);
+
+	CFDictionaryRef metadata = frame_metadata(&w->isp, f, &w->st, s->port, s);
+	uint64_t t_pictures = camera_now_us();
+
+	w->us_stats += camera_thread_cpu_us() - t_stats;
+
+	/*
+	 * Only once the graph has started the stream. Its PixelBufferHandler blocks hand the buffer
+	 * to multiStreamCameraSourceNode_sendBufferToBufferServicingThread, which reaches into the
+	 * source node's innards: called before the graph is started (or after it has been torn down)
+	 * it walks a pointer that is not there yet and mediaserverd dies of SIGSEGV. The frames
+	 * before that are read and thrown away, which is also what settles the exposure.
+	 */
+	if (metadata != NULL) {
+		pthread_mutex_lock(&s->metadata_lock);
+		if (s->metadata != NULL) {
+			CFRelease(s->metadata);
+		}
+		s->metadata = CFRetain(metadata);
+		pthread_mutex_unlock(&s->metadata_lock);
+	}
+	bool picture = w->pacing ? worker_pace(w) : true;      /* (cam_pace: this frame's moving pictures given) */
+
+	pthread_mutex_lock(&s->lock);
+	worker_give(w, f, raw, metadata, picture);
+	/*
+	 * cam_idle_stop: decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
+	 * first (and the worker goes on) or finds `running' false and makes a new worker.
+	 */
+	if (camera_idle_step(&w->idle_since, s->graph_running, camera_now_ms(), w->idle_stop_ms)) {
+		say("the frames stop: the graph has not run the %s's stream for %ld ms (cam_idle_stop)", s->camera->name,
+		    w->idle_stop_ms);
+		s->running = false;
+	}
+	pthread_mutex_unlock(&s->lock);
+	if (metadata != NULL) {
+		CFRelease(metadata);
+	}
+	w->us_pictures += camera_now_us() - t_pictures;
+	w->us_frames++;
+	worker_report(w, f);
+	return WORK_NEXT;
+}
+
 static void *
 worker(void *context)
 {
 	CMBaseObjectRef o = context;
 	struct stream *s = stream_of(o);
-	struct hakios_camera_frame head;
-	struct isp isp;
-	struct isp_stats st;
-	uint8_t *buffer = NULL;
-	size_t bytes = 0;
-	uint32_t tuned_for = ~0u, want = wanted_sensor(s->camera), tele = tele_state();
-	bool switched = false, on_tele = tele_for_zoom(s->camera, s->zoom, false, tele);
+	struct work w = { .s = s, .tuned_for = ~0u, .lux = -1, .cct = -1, .pace = { .every = 1 } };
 
-	float lux = -1, cct = -1;
-	struct af af = { 0 };
-	int device = open(HAKIOS_CAMERA_DEVICE, O_RDWR), failures = 0;
-	long idle_stop_ms = camera_idle_stop_ms();      /* 0: never (today's worker) */
-	bool pacing = camera_pace_on();
-	struct pace pace = { .every = 1 };
-	uint64_t idle_since = 0;                        /* when the graph was last seen not running this stream; 0: it is */
-	/* where a frame's time goes, microseconds summed since the last "frame N" line: read() (this thread's CPU time in it: the
-	 * copy out of the kernel's ring, not the wait for the frame), the statistics (exposure, white balance, focus, metadata;
-	 * CPU time), the pictures given (the ISP's render on eight threads at once: wall time) */
-	uint64_t us_read = 0, us_stats = 0, us_pictures = 0, us_frames = 0, t_read = 0;
-
+	w.want = wanted_sensor(s->camera);
+	w.tele = tele_state();
+	w.on_tele = tele_for_zoom(s->camera, s->zoom, false, w.tele);
+	w.device = open(HAKIOS_CAMERA_DEVICE, O_RDWR);
+	w.idle_stop_ms = camera_idle_stop_ms();
+	w.pacing = camera_pace_on();
 	pthread_setname_np("hakios-camera");
 	/*
 	 * The frames' pump, at the interface's QoS: as a plain thread (timeshare 31) it was the first to go without a core when
@@ -1665,255 +1977,15 @@ worker(void *context)
 		    "frame while watching, the ISP's quick preview paths");
 		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	}
-	if (device < 0) {
+	if (w.device < 0) {
 		say("no %s (%s): no frames", HAKIOS_CAMERA_DEVICE, strerror(errno));
 		return NULL;
 	}
-	isp_init(&isp);
-	while (s->running && failures < 5) {
-		ssize_t n;
-
-		tele = tele_state(); /* refresh after a telephoto probe or stream failure */
-
-		if (buffer == NULL) {
-			n = read(device, &head, sizeof(head));
-			if (n != (ssize_t)sizeof(head)) {
-				failures += n < 0 && errno == EAGAIN ? 0 : 1;
-				if (n < 0 && errno == EIO) {
-					say("the kernel's camera has had a fault: no frames");
-					break;
-				}
-				continue;
-			}
-			on_tele = tele_for_zoom(s->camera, s->zoom, on_tele, tele);
-			want = on_tele ? HAKIOS_CAMERA_SENSOR_TELE : wanted_sensor(s->camera);
-			if (head.sensor != want) {
-				/* another camera's frames (the kernel's last sensor): changed, and the next ones are this one's */
-				if (!switched) {
-					struct hakios_camera_command c = { .command = HAKIOS_CAMERA_SENSOR, .a = want, .b = ~0u };
-
-					switched = true;
-					say("the kernel's frames are camera %u's: to %u, the %s%s", head.sensor, want, s->camera->name,
-					    want != s->camera->sensor ? " (its own is gone in the kernel: the wide camera's, zoomed, stand in)" :
-					    "");
-					(void)write(device, &c, sizeof(c));
-				}
-				continue;
-			}
-			if (head.header_bytes < sizeof(head) || head.header_bytes > 4096 || head.height == 0 || head.width == 0 ||
-			    head.stride < head.width || (uint64_t)head.stride * head.height > (64u << 20)) {
-				failures++;
-				continue;               /* (a header that no buffer is to be sized from) */
-			}
-			bytes = head.header_bytes + (size_t)head.stride * head.height;
-			buffer = malloc(bytes);
-			if (buffer == NULL) {
-				say("no memory for a frame of %zu bytes", bytes);
-				break;
-			}
-			say("frames of %ux%u from the kernel (the %s)", head.width, head.height, s->camera->name);
-			continue;
-		}
-		t_read = camera_thread_cpu_us();
-		n = read(device, buffer, bytes);
-
-		const struct hakios_camera_frame *f = (const void *)buffer;
-		const uint8_t *raw = buffer + sizeof(head);
-		struct hakios_camera_command c;
-
-		/*
-		 * Every frame is checked against the one the buffer was made for, before its length: the kernel changes sensors
-		 * when any stream asks (the other camera's frames are another size), and a frame taken as this one's then had
-		 * isp_measure() read past the buffer's end (mediaserverd's SIGSEGV, 12 Nov); a smaller one came short and, five
-		 * times over, ended the worker. Another sensor's, or another size: the buffer goes, and the next header says
-		 * again what the frames are.
-		 */
-		if (n >= (ssize_t)sizeof(head) && (f->header_bytes != sizeof(head) || f->sensor != want ||
-		    f->width != head.width || f->height != head.height || f->stride != head.stride)) {
-			say("the frames changed (sensor %u, %ux%u, now %u, %ux%u): the buffer made again", head.sensor, head.width,
-			    head.height, f->sensor, f->width, f->height);
-			free(buffer);
-			buffer = NULL;
-			switched = false;
-			continue;
-		}
-		if (n != (ssize_t)bytes) {
-			if (n < 0 && errno == EIO) {
-				say("the kernel's camera has had a fault: no more frames");
-				break;
-			}
-			failures += n < 0 && errno == EAGAIN ? 0 : 1;
-			continue;
-		}
-		failures = 0;
-		if (tele_for_zoom(s->camera, s->zoom, on_tele, tele) != on_tele) {
-			/* zoomed across 2x: the other lens's frames from the next header on (see above) */
-			say("zoom %.2fx: the back camera to the %s", s->zoom, on_tele ? "wide lens" : "telephoto");
-			free(buffer);
-			buffer = NULL;
-			switched = false;
-			af.state = AF_STEADY;
-			af.now = true;
-			continue;
-		}
-
-		/*
-		 * (each frame the shape the buffer was sized for: a sensor or mode changed meanwhile -- another opener's
-		 * HAKIOS_CAMERA_SENSOR -- would have the ISP read past the buffer's end. Back to the header, sized anew)
-		 */
-		if (f->header_bytes != head.header_bytes || f->sensor != head.sensor || f->width != head.width ||
-		    f->height != head.height || f->stride != head.stride) {
-			say("the kernel's frames changed shape (%ux%u, camera %u): sized again", f->width, f->height, f->sensor);
-			free(buffer);
-			buffer = NULL;
-			continue;
-		}
-
-		uint64_t t_stats = camera_thread_cpu_us();
-
-		us_read += t_stats - t_read;
-		isp_measure(&isp, f, raw, &st);
-		isp_awb(&isp, &st);
-		if (f->sensor != tuned_for) {
-			tuned_for = f->sensor;
-			load_tuning(&isp, f->sensor);
-		}
-		/*
-		 * Slowly, a second or so: the colour temperature is guessed from the white balance, the tuning it
-		 * picks changes what the white balance sees, and the colour matrix makes every swing of it plain.
-		 */
-		lux = lux < 0 ? lux_index(&isp, f) : lux * 0.9f + lux_index(&isp, f) * 0.1f;
-		cct = cct < 0 ? colour_temperature(&isp) : cct * 0.97f + colour_temperature(&isp) * 0.03f;
-		isp_tune(&isp, lux, cct);
-		isp.zoom = s->zoom;
-		isp.lens_zoom = 0;
-		if (on_tele) {
-			/* the telephoto's frames are already twice the wide camera's zoom */
-			isp.lens_zoom = TELE_LENS_ZOOM;
-			isp.zoom = s->zoom / TELE_LENS_ZOOM < 1 ? 1 : s->zoom / TELE_LENS_ZOOM;
-		} else if (want != s->camera->sensor) {
-			/* (the stand-in's frames: the same part of the scene as the telephoto's would be) */
-			isp.zoom = s->zoom * s->camera->fallback_zoom > MAX_ZOOM ? MAX_ZOOM : s->zoom * s->camera->fallback_zoom;
-		}
-		isp.turned = s->camera->turned;
-		if (isp_ae(&isp, f, &st, &c)) {
-			(void)write(device, &c, sizeof(c));
-		}
-		if (s->af_now) {
-			s->af_now = false;
-			/* (whatever it was doing: at once, from the next frame) */
-			af.state = AF_STEADY;
-			af.now = true;
-			af.sweep = true;
-		}
-		af_frame(device, &af, f, raw, s->af_window, s->af_locked);
-		s->frames++;
-
-		CFDictionaryRef metadata = frame_metadata(&isp, f, &st, s->port, s);
-		uint64_t t_pictures = camera_now_us();
-
-		us_stats += camera_thread_cpu_us() - t_stats;
-
-		/*
-		 * Only once the graph has started the stream. Its PixelBufferHandler blocks hand the buffer
-		 * to multiStreamCameraSourceNode_sendBufferToBufferServicingThread, which reaches into the
-		 * source node's innards: called before the graph is started (or after it has been torn down)
-		 * it walks a pointer that is not there yet and mediaserverd dies of SIGSEGV. The frames
-		 * before that are read and thrown away, which is also what settles the exposure.
-		 */
-		if (metadata != NULL) {
-			pthread_mutex_lock(&s->metadata_lock);
-			if (s->metadata != NULL) {
-				CFRelease(s->metadata);
-			}
-			s->metadata = CFRetain(metadata);
-			pthread_mutex_unlock(&s->metadata_lock);
-		}
-		bool picture = true;            /* (cam_pace: this frame's moving pictures given) */
-
-		if (pacing) {
-			uint64_t now_ms = camera_now_ms();
-
-			if (now_ms - pace.checked_ms >= 1000) {
-				int32_t mc = camera_hottest_mc();
-				int every = camera_pace_every(pace.every, mc);
-
-				pace.checked_ms = now_ms;
-				if (every != pace.every) {
-					say("pace: a picture each %d frame%s now (%d a second): the hottest zone at %.1f C (cam_pace)", every,
-					    every == 1 ? "" : "s", 30 / every, mc / 1000.0);
-					pace.every = every;
-				}
-			}
-			picture = camera_pace_picture(pace.every, s->frames);
-			pace.skipped += !picture && s->graph_running;
-		}
-		pthread_mutex_lock(&s->lock);
-		for (int i = 0; s->graph_running && i < OUTPUTS; i++) {
-			struct output *out = &s->out[i];
-
-			/*
-			 * The scalers' outputs are the moving picture and are given every frame. The still image
-			 * output is the whole sensor (4032x3024) and is the photograph: a frame goes to it only
-			 * when the graph has asked for one, which is not something to make thirty times a second.
-			 */
-			bool still = strcmp(out->name, "StillImage") == 0;
-
-			if (out->handler == NULL || out->config == NULL || !(out->enabled || i == 0)) {
-				continue;
-			}
-			if (still && s->stills_wanted == 0) {
-				continue;
-			}
-			if (!still && !picture) {
-				continue;       /* (cam_pace: thinned out while hot; the photograph never is) */
-			}
-			/* (cam_upstream: the photograph made on a queue of its own, the frames going on -- still_queue) */
-			if (still && cam_upstream && still_queue(s, out, &isp, f, raw, metadata)) {
-				say("a photograph queued");
-			} else if (!deliver(s, out, &isp, f, raw, metadata, NULL, QOS_CLASS_USER_INTERACTIVE)) {
-				/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
-				still = false;
-			} else if (still) {
-				say("the photograph is given (%llu so far)", (unsigned long long)__atomic_add_fetch(&s->stills_given, 1, __ATOMIC_RELAXED));
-			}
-			if (still) {
-				s->stills_wanted--;
-			}
-		}
-		/*
-		 * cam_idle_stop: decided under the lock stream_begin() sets graph_running under, so a start of the graph either comes
-		 * first (and the worker goes on) or finds `running' false and makes a new worker.
-		 */
-		if (camera_idle_step(&idle_since, s->graph_running, camera_now_ms(), idle_stop_ms)) {
-			say("the frames stop: the graph has not run the %s's stream for %ld ms (cam_idle_stop)", s->camera->name,
-			    idle_stop_ms);
-			s->running = false;
-		}
-		pthread_mutex_unlock(&s->lock);
-		if (metadata != NULL) {
-			CFRelease(metadata);
-		}
-		us_pictures += camera_now_us() - t_pictures;
-		us_frames++;
-		if (s->frames == 1 || s->frames % 300 == 0) {
-			say("frame %llu: exposure %.1f ms, gain %.1fx, digital %.2fx, green %.0f above black; white balance R %.2f "
-			    "B %.2f, lux index %.0f, about %.0f K", f->sequence, f->exposure_lines * (double)f->line_ns / 1e6,
-			    (double)f->gain / f->gain_unity, isp.digital, st.mean[1], isp.wb[0], isp.wb[2], lux, cct);
-			char paced[64] = "";
-
-			if (pacing) {
-				snprintf(paced, sizeof(paced), "; pictures skipped by cam_pace: %llu", (unsigned long long)pace.skipped);
-			}
-			say("frame %llu: per frame over %llu frames: read() %.1f ms CPU, statistics %.1f ms CPU, pictures %.1f ms (graph %s%s)",
-			    f->sequence, (unsigned long long)us_frames, us_read / 1000.0 / us_frames, us_stats / 1000.0 / us_frames,
-			    us_pictures / 1000.0 / us_frames, s->graph_running ? "running" : "not running", paced);
-			us_read = us_stats = us_pictures = us_frames = 0;
-			pace.skipped = 0;
-		}
+	isp_init(&w.isp);
+	while (s->running && w.failures < 5 && worker_step(&w) != WORK_STOP) {
 	}
-	free(buffer);
-	close(device);
+	free(w.buffer);
+	close(w.device);
 	say("the frames stopped (%llu)", s->frames);
 	return NULL;
 }

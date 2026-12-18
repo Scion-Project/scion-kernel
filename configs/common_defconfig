@@ -61,7 +61,7 @@ CONFIG_HAKIOS_TORCH=y
 # the Galaxy S9's flashlight: the S2MPB02's flash block on PERIC1's HSI2C, lit by a pin (torch=N there, the same steps ... [hakios.s2mpb02_torch.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
 CONFIG_HAKIOS_S2MPB02_TORCH=y
 
-# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_star2.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
+# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
 # CONFIG_HAKIOS_EXYNOS_CAMERA is not set
 
 # the Galaxy S9's iris camera (iris_s9=N): the S5K5F1 infrared sensor on CSIS3, its supplies (the S2MPS18's LDO39-41 ... [hakios.exynos_iris.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]

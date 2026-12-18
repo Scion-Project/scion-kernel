@@ -18,7 +18,7 @@
  * iOS 27.0.1's CMCapture, 17 November 2026, by disassembly: names only.)
  *
  * What this library does, only in cameracaptured and only where the kernel has made /dev/hakios-camera (boot-arg
- * cam_s9=7, drivers/camera/exynos/hakios.exynos_camera.c); anywhere else it does nothing at all:
+ * cam_s9=7, drivers/camera/exynos/starlte/hakios.exynos_camera.c); anywhere else it does nothing at all:
  *   - the vendor's class method is given camera_device.c's create function (hakios_camera_device_create) when it is
  *     asked with none, in place of the ISP plug-in's that is not there. iOS 16.5's vendor took it through
  *     -initWithDeviceCreateFunction:, which iOS 27 has renamed (-initWithDefaultDeviceCreateFunction:...); the class

@@ -196,7 +196,7 @@ Fetched at build time, never committed:
   change or, for new files, as their headers say. drivers/display/panel/hakios.s6e3ha8_star2.h is data (the Galaxy S9+ panel's
   dimming tables) made by tools/extract-star2-panel.py from the tables of Samsung's GPL-2.0 kernel as carried in his Apollo tree;
   no code of that kernel is in it.
-  drivers/camera/exynos/hakios.exynos_camera_star2.c (his Galaxy S9+ camera driver) includes two headers that are not in this
+  drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c (his Galaxy S9+ camera driver) includes two headers that are not in this
   repository: tools/mk-star2-setfiles.sh makes them at build time, with his tools/extract-2l3-setfile.py and
   tools/extract-3m3-setfile.py, from three headers of Samsung's GPL-2.0 kernel (the S5K2L3's and S5K3M3's register tables and
   RAM patches) fetched from github.com/ananjaser1211/Apollo at a pinned commit.
@@ -207,7 +207,7 @@ Fetched at build time, never committed:
   His patches under tools/mesa/panvk/ change Mesa (MIT) and those under tools/metal/m2v/ change metal2vulkan
   (GPL-2.0-or-later OR LGPL-3.0-or-later), each under the licence of the code it changes, as their headers say.
 - Nils (github.com/dwaris): his commits to this repository, from 12 November 2026 (drivers/audio/abox/hakios.exynos_abox.c,
-  drivers/audio/codec/hakios.max98512.c; from 18 November also drivers/camera/exynos/hakios.exynos_camera_star2.c,
+  drivers/audio/codec/hakios.max98512.c; from 18 November also drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c,
   userland/src/camera_device.c and userland/src/inject_media.c), under the licence of the files they change.
 - deLiseLINO (github.com/deLiseLINO): his commits to this repository, from 18 November 2026 (avf/shim/avfboot.c,
   avf/shim/start.S, userland/src/eagl.c, drivers/virtio/hakios.virtio_net.c, avf/scion/avf.properties), under the licence

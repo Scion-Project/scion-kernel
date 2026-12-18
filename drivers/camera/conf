@@ -19,9 +19,32 @@ driver S2MPB02_TORCH
 
 driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera.c
+	file    bsd/dev/hakios.exynos_camera_pmic.c
+	file    bsd/dev/hakios.exynos_camera_sensor.c
+	file    bsd/dev/hakios.exynos_camera_link.c
+	file    bsd/dev/hakios.exynos_camera_isp.c
+	file    bsd/dev/hakios.exynos_camera_buffer.c
+	file    bsd/dev/hakios.exynos_camera_stream.c
+	file    bsd/dev/hakios.exynos_camera_shot.c
+	file    bsd/dev/hakios.exynos_camera_dev.c
+	file    bsd/dev/hakios.exynos_camera_side.c
 	file    bsd/dev/hakios.ak737x.c
 	file    bsd/dev/hakios.exynos_camera_rear.c
+	file    bsd/dev/hakios.exynos_camera_rear_mode.c
+	file    bsd/dev/hakios.exynos_camera_rear_lens.c
 	file    bsd/dev/hakios.exynos_camera_star2.c
+	file    bsd/dev/hakios.exynos_camera_star2_pmic.c
+	file    bsd/dev/hakios.exynos_camera_star2_sensor.c
+	file    bsd/dev/hakios.exynos_camera_star2_link.c
+	file    bsd/dev/hakios.exynos_camera_star2_isp.c
+	file    bsd/dev/hakios.exynos_camera_star2_buffer.c
+	file    bsd/dev/hakios.exynos_camera_star2_stream.c
+	file    bsd/dev/hakios.exynos_camera_star2_shot.c
+	file    bsd/dev/hakios.exynos_camera_star2_dev.c
+	file    bsd/dev/hakios.exynos_camera_star2_mode.c
+	file    bsd/dev/hakios.exynos_camera_star2_rear.c
+	file    bsd/dev/hakios.exynos_camera_star2_tele.c
+	file    bsd/dev/hakios.exynos_camera_star2_lens.c
 	requires EXYNOS_HSI2C
 	default n
 	help    the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and
