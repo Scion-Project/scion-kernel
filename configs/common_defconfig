@@ -3192,7 +3192,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_OFF_MS is not set
 
-# a memory reader added to the hub's firmware as it is sent, for the GNSS bring-up (docs/gnss.md), which
+# a memory reader added to the hub's firmware as it is loaded, for the GNSS bring-up
 # CONFIG_SHUB_PEEK is not set
 
 # read by hakios.ssp.c (kernel)

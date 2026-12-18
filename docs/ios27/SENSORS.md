@@ -9,7 +9,7 @@ a phone on 12 November 2026, and what is still open.
 
 | Piece | Where | Switched on by |
 |---|---|---|
-| the hub's driver (the 16.5 line's, shared) | `drivers/input/ssp/hakios.ssp.c`, `hakios.bcm_shub.h`, the SPI master `drivers/soc/exynos/hakios.exynos_spi.c`: copied into the tree by `profiles/ios-27.copy` | `shub=6` |
+| the hub's driver (the 16.5 line's, shared) | `drivers/input/ssp/`: `hakios.ssp.c` (the bring-up and the hub thread) and the files beside it, one job each (`hakios.ssp_internal.h` lists them), `hakios.bcm_shub.h`, the SPI master `drivers/soc/exynos/hakios.exynos_spi.c`: copied into the tree by `profiles/ios-27.copy`, which adds the new `.c` files to `bsd/conf/files` | `shub=6` |
 | its place in the tree | the fork (`Scion-Project/xnu`): `bsd/conf/files`, `bsd/sys/hakios.sensors.h`, `bsd/sys/hakios.exynos_spi.h`, the call in `IOKitBSDInit.cpp`, the PMIC's registers through `starlte_pmic_read/write` | |
 | the hub's firmware | not in any repository (below); the fork's `bsd/dev/starlte_fw.c` hands it to the driver from the device tree | `tools/ios27/adt-firmware.py` when the image is packed |
 | the accelerometer and the gyroscope for iOS | the fork's `iokit/Kernel/arm/hid/SweetHIDSensors.cpp`: two HID event services of Apple's vendor page (0xFF00, usages 3 and 9), fed by the driver's `hakios_ssp_tap()` | `shub_hid=3` |
