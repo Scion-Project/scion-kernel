@@ -172,3 +172,9 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)shub_hid=0xf3(\s|$)'
   arg: shub_hid
+- key: haptics
+  switch: haptics=1
+  what: the MAX77705 vibration motor for iOS (#613)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)haptics=1(\s|$)'
+  arg: haptics
