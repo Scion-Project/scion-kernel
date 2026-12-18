@@ -76,15 +76,17 @@ PY
 
 # dxb_copies: the repository's own files the tree takes (the profile's fork_copy: shared drivers that live here, not in the fork)
 # are put there again when they have changed; the new copy gets a new time so that make sees it (what xnu/sync-drivers.sh does
-# for the other profiles)
+# for the other profiles). A build line (a third field) added to the list since the tree was made goes into its conf/files
+# (tools/fork-conf-files.py --again: XNU's configuration is made again when conf/files changes); a changed one needs FRESH=1.
 dxb_copies() {
-	local list src dst
+	local list src dst attr
 	list=$(OS_PROFILE_QUIET=1 python3 "$ROOT/tools/os-profile.py" get fork_copy 2>/dev/null || true)
 	[ -n "$list" ] || return 0
-	grep -v '^#' "$ROOT/$list" | while read -r src dst; do
+	grep -v '^#' "$ROOT/$list" | while read -r src dst attr; do
 		[ -n "$src" ] || continue
 		cmp -s "$ROOT/$src" "$DXB/xnu/$dst" || { cp "$ROOT/$src" "$DXB/xnu/$dst" && echo "$DXB_WHO: $dst is $src again"; }
 	done
+	python3 "$ROOT/tools/fork-conf-files.py" "$ROOT/$list" "$DXB/xnu" --again || dxb_die "$list's build lines do not fit $DXB's tree"
 }
 
 # dxb_setup: build/dxb-12377 made (FRESH=1: again), or checked to be the profile's
