@@ -38,6 +38,13 @@ cam_exposure_split(uint64_t want, const struct cam_exposure_range *r, uint32_t *
 	*dgain = d;
 }
 
+/* an exposure of `lines' lines of `line_ns' ns each, in microseconds (64-bit: 65535 lines of 100 us pass 2^32 ns) */
+static inline uint32_t
+cam_exposure_us(uint32_t lines, uint32_t line_ns)
+{
+	return (uint32_t)((uint64_t)lines * line_ns / 1000);
+}
+
 /*
  * One step of the meter's, from the exposure now (lines x analog x digital, 1/256 of a line at 1x), the green's mean (less the
  * black level), the per mille of green samples clipped and the aim: true when the green is near the aim (nothing to do), else

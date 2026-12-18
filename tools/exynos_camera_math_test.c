@@ -279,16 +279,37 @@ exposure(void)
 	}
 }
 
+/* the exposure's time in the log: lines x the path's line time, the S9's expression; and not the S9+'s old 26.3 us a line */
+static void
+exposure_time(void)
+{
+	static const uint32_t line_ns[] = { 26283, 10000, 13350, 100000 };     /* the S9+'s front; rear and tele shapes; a long line */
+
+	for (int i = 0; i < 1000000; i++) {
+		uint32_t lines = i < 65536 ? (uint32_t)i : (uint32_t)(next() & 0xFFFF), ns = line_ns[i & 3];
+		uint32_t us = cam_exposure_us(lines, ns);
+
+		CHECK(us == (uint32_t)((uint64_t)lines * ns / 1000), "%u lines of %u ns: %u us", lines, ns, us);
+		CHECK((uint64_t)us * 1000 <= (uint64_t)lines * ns && (uint64_t)(us + 1) * 1000 > (uint64_t)lines * ns,
+		    "%u lines of %u ns: %u us is not the floor", lines, ns, us);
+	}
+	/* the S9+'s front line (26283 ns): 1000 lines are 26283 us, where the old log said 26300 */
+	CHECK(cam_exposure_us(1000, 26283) == 26283, "1000 front lines: %u us", cam_exposure_us(1000, 26283));
+	CHECK(cam_exposure_us(0xFFFF, 100000) == 6553500, "65535 lines of 100 us: %u us", cam_exposure_us(0xFFFF, 100000));
+	CHECK(cam_exposure_us(0, 26283) == 0, "no lines: %u us", cam_exposure_us(0, 26283));
+}
+
 int
 main(void)
 {
 	roots();
 	gamma_table();
 	exposure();
+	exposure_time();
 	if (failures) {
 		fprintf(stderr, "exynos_camera_math_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before)\n");
+	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before; the exposure's time)\n");
 	return 0;
 }

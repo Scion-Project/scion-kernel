@@ -206,7 +206,7 @@ sensor_frame(void)
 	say("exynos_camera: 5: %u frame end(s) in %llu ms, %u with the WDMA's FIFO error; the frame taken: %u (slot %d), "
 	    "exposure %u lines (%u us), gain %#x, digital %#x; the WDMA off; streaming off\n", ends,
 	    absolutetime_ms(mach_absolute_time() - start), dma_errors, ends, taken, ae_lines,
-	    ae_lines * 263 / 10, ae_again, ae_dgain);
+	    cam_exposure_us(ae_lines, cur->line_ns), ae_again, ae_dgain);
 	frames_halt();
 	if (taken < 0) {
 		taken = slot;
