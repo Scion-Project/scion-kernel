@@ -85,6 +85,7 @@ camera/exynos/star2lte bsd/dev/hakios.exynos_camera_star2.c
 camera/exynos bsd/dev/hakios.exynos_iris.c
 camera/exynos bsd/dev/hakios.s2mpb02_flash.h
 camera/exynos bsd/dev/hakios.exynos_camera_hw.h
+camera/exynos bsd/dev/hakios.exynos_camera_math.h
 
 haptic   bsd/dev/hakios.haptic.c
 haptic/max77705 bsd/dev/hakios.max77705_haptic.h

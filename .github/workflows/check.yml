@@ -240,6 +240,8 @@ jobs:
         run: sh tools/camera-pace-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)
         run: sh tools/exynos-camera-switch-test.sh
+      - name: The Exynos 9810 camera drivers' arithmetic (hakios.exynos_camera_math.h) - the auto-exposure's step and split, the camshot's gamma - is what it was and what it must be, and nine broken copies of it fail (sanitizers)
+        run: sh tools/exynos-camera-math-test.sh
       - name: The M2M scaler iOS 27's IOSurfaceAccelerator opens (hakios.m2m_core.h) matches its reference pictures, turns and flips exactly, converts ranges and depths, and refuses past its published limits (sanitizers)
         run: sh tools/m2m-scaler-test.sh
       - name: The S9's software ISP (userland/src/camera_isp.c) makes sRGB's levels and BT.601's colours as 420f, 420v and BGRA from RAW10, the same picture in eight pieces as in one, and its quicker paths the reference path's picture (sanitizers)

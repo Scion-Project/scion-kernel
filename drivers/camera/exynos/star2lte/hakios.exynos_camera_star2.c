@@ -301,6 +301,7 @@
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_gpio.h"
 #include "hakios.exynos_camera_hw.h"
+#include "hakios.exynos_camera_math.h"
 
 /* the S2MPB02's I2C controller is the flashlight's too (hakios.s2mpb02_torch.c): one transfer at a time */
 void hakios_s2mpb02_bus_lock(void);
@@ -2770,47 +2771,18 @@ exposure_now(void)
 	return (uint64_t)ae_lines * ae_again * ae_dgain / 32;
 }
 
-/* the exposure for an amount (lines x gain x 256): time first, then analog gain, then digital gain */
-static void
-exposure_split(uint64_t want, uint32_t *lines, uint32_t *again, uint32_t *dgain)
-{
-	uint32_t max_lines = MODE_LINES - MODE_MARGIN, l, a, d;
-	uint64_t g;
-
-	l = (uint32_t)(want / 256 > max_lines ? max_lines : want / 256);
-	l = l < 2 ? 2 : l;
-	g = want / l;                                   /* the gain left, 256 = 1x */
-	a = (uint32_t)(g * 32 / 256);
-	a = a < again_min ? again_min : (a > again_max ? again_max : a);
-	d = (uint32_t)(g * 32 / a);
-	d = d < 0x100 ? 0x100 : (d > dgain_max ? dgain_max : d);
-	*lines = l;
-	*again = a;
-	*dgain = d;
-}
-
 /* one step of the meter's: true when the green is near the aim (or the exposure can go no further that way) */
 static bool
 ae_step(const struct meter *m, bool half)
 {
+	const struct cam_exposure_range range = { MODE_LINES - MODE_MARGIN, again_min, again_max, dgain_max };
 	uint64_t now = exposure_now(), want;
-	uint32_t g = m->mean[1] + 1, l, a, d;
-	bool near = g * 100 >= AE_AIM * 85 && g * 100 <= AE_AIM * 118;
+	uint32_t l, a, d;
 
-	if (m->clipped > 30 && g > AE_AIM / 2) {
-		near = false;
-		want = now / 2;                         /* highlights clipped: down, whatever the mean says */
-	} else {
-		want = now * AE_AIM / g;
-	}
-	if (near) {
+	if (cam_ae_want(now, m->mean[1], m->clipped, AE_AIM, half, &want)) {
 		return true;
 	}
-	want = want > now * 8 ? now * 8 : (want < now / 8 ? now / 8 : want);
-	if (half) {
-		want = (want + now) / 2;
-	}
-	exposure_split(want, &l, &a, &d);
+	cam_exposure_split(want, &range, &l, &a, &d);
 	if (l == ae_lines && a == ae_again && d == ae_dgain) {
 		return true;                            /* at an end of the range */
 	}
@@ -3401,54 +3373,11 @@ row_get(int32_t y, uint32_t stride)
 	return rows[i];
 }
 
-static uint32_t
-isqrt(uint64_t v)
-{
-	uint64_t r = 0, bit = 1ULL << 62;
-
-	while (bit > v) {
-		bit >>= 2;
-	}
-	while (bit != 0) {
-		if (v >= r + bit) {
-			v -= r + bit;
-			r = (r >> 1) + bit;
-		} else {
-			r >>= 1;
-		}
-		bit >>= 2;
-	}
-	return (uint32_t)r;
-}
-
-static uint32_t
-icbrt(uint64_t v)
-{
-	uint32_t lo = 0, hi = 2097151;
-
-	while (lo < hi) {
-		uint32_t mid = (lo + hi + 1) / 2;
-
-		if ((uint64_t)mid * mid * mid <= v) {
-			lo = mid;
-		} else {
-			hi = mid - 1;
-		}
-	}
-	return lo;
-}
-
-/* the gamma: about t^(1/2.2) as 0.73 sqrt(t) + 0.27 cbrt(t), with sRGB's straight foot (12.92 t) near black */
+/* the gamma (hakios.exynos_camera_math.h) */
 static void
 gamma_make(void)
 {
-	for (uint32_t i = 0; i < 4096; i++) {
-		uint32_t s = isqrt((uint64_t)i * (1u << 20) / 4095), c = icbrt((uint64_t)i * (1u << 30) / 4095);
-		uint32_t y = (73 * s + 27 * c) * 255 / (100 * 1024), foot = i * 1292 * 255 / (4095 * 100);
-
-		y = foot < y ? foot : y;
-		gamma_lut[i] = (uint8_t)(y > 255 ? 255 : y);
-	}
+	cam_gamma_fill(gamma_lut);
 }
 
 /* the picture into RGB_OFF of MEM_PA's mapping, from `frame'; its width and height back */

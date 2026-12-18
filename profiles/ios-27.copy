@@ -10,6 +10,7 @@ drivers/camera/exynos/starlte/hakios.exynos_camera_rear.c bsd/dev/hakios.exynos_
 drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h bsd/dev/hakios.exynos_camera_switch.h
 drivers/camera/exynos/hakios.s2mpb02_flash.h bsd/dev/hakios.s2mpb02_flash.h
 drivers/camera/exynos/hakios.exynos_camera_hw.h bsd/dev/hakios.exynos_camera_hw.h
+drivers/camera/exynos/hakios.exynos_camera_math.h bsd/dev/hakios.exynos_camera_math.h
 drivers/soc/exynos/hakios.exynos_spi.c bsd/dev/hakios.exynos_spi.c
 # the Exynos GPIO banks' lock ("hakios.exynos_gpio.h"): compiled once the fork's bsd/conf/files names hakios.exynos_gpio.c
 drivers/soc/exynos/hakios.exynos_gpio.c bsd/dev/hakios.exynos_gpio.c
