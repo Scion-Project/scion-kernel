@@ -118,4 +118,20 @@ cam_gamma_fill(uint8_t lut[4096])
 	}
 }
 
+/*
+ * The first page of the camera's memory [pa, pa + bytes) that `vm_page' says the VM manages (asked by page number, pa >>
+ * shift), or pa + bytes when none is: the DMA would write over the kernel's RAM there (a loader that hands the kernel more
+ * of the lower bank than the camera's carve-out leaves)
+ */
+static inline uint64_t
+cam_first_vm_page(uint64_t pa, uint64_t bytes, unsigned shift, bool (*vm_page)(uint64_t pn))
+{
+	for (uint64_t p = pa; p < pa + bytes; p += 1ULL << shift) {
+		if (vm_page(p >> shift)) {
+			return p;
+		}
+	}
+	return pa + bytes;
+}
+
 #endif /* HAKIOS_EXYNOS_CAMERA_MATH_H */

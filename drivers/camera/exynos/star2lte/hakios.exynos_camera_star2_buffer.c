@@ -88,6 +88,13 @@ dma_abort(void)
 
 /* ---- step 4: the PHY, the link set up, the WDMA, the test pattern ---- */
 
+/* a page the VM manages (pmap_valid_page, asked by cam_first_vm_page) */
+static bool
+vm_page(uint64_t pn)
+{
+	return pmap_valid_page((ppnum_t)pn);
+}
+
 bool
 buffer_get(void)
 {
@@ -97,6 +104,17 @@ buffer_get(void)
 	if (MEM_PA < MEM_FLOOR || MEM_PA + MEM_BYTES > MEM_CEILING || MEM_PA + MEM_BYTES > 0x100000000ULL) {
 		say("exynos_camera: the frame's memory %#llx + %u is not in the gap %#llx - %#llx: not used\n", MEM_PA, MEM_BYTES,
 		    MEM_FLOOR, MEM_CEILING);
+		return false;
+	}
+	/*
+	 * ... and none of it may be memory the VM manages: where a loader's device tree hands the kernel more of the lower
+	 * bank, a range that reached into the camera's would be written over by the DMA (the S9's check)
+	 */
+	uint64_t vm = cam_first_vm_page(MEM_PA, MEM_BYTES, PAGE_SHIFT, vm_page);
+	if (vm != MEM_PA + MEM_BYTES) {
+		say("exynos_camera: the frame's memory: %#llx is the VM's RAM (the loader gave the kernel the camera's range "
+		    "%#llx-%#llx): no DMA in this run\n", vm, MEM_PA, MEM_PA + MEM_BYTES - 1);
+		buffer_busy = true;
 		return false;
 	}
 	buffer = hakios_physmap_wc(MEM_PA, MEM_BYTES);

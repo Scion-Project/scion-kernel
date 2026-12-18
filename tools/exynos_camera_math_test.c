@@ -183,6 +183,50 @@ between(uint32_t lo, uint32_t hi)
 	return lo + (uint32_t)(next() % ((uint64_t)hi - lo + 1));
 }
 
+/* the camera's memory against the VM's pages: a fake VM of pages [vm_lo, vm_hi), and the plain loop over every page */
+static uint64_t vm_lo, vm_hi;
+
+static bool
+fake_vm_page(uint64_t pn)
+{
+	return pn >= vm_lo && pn < vm_hi;
+}
+
+static void
+vm_range(void)
+{
+	const uint64_t pa = 0xD8000000ULL, bytes = 32u << 20;   /* the camera's 32 MB (EXYNOS9810_MEM_CAMERA) */
+
+	for (unsigned shift = 12; shift <= 14; shift += 2) {    /* 4 KB and 16 KB pages */
+		uint64_t first = pa >> shift, last = (pa + bytes) >> shift;
+
+		for (int i = 0; i < 20000; i++) {
+			uint64_t want = pa + bytes, got;
+
+			vm_lo = first - 4 + next() % (last - first + 8);
+			vm_hi = i % 3 == 0 ? vm_lo : vm_lo + 1 + next() % 64;
+			for (uint64_t pn = first; pn < last; pn++) {
+				if (fake_vm_page(pn)) {
+					want = pn << shift;
+					break;
+				}
+			}
+			got = cam_first_vm_page(pa, bytes, shift, fake_vm_page);
+			CHECK(got == want, "VM pages %#llx-%#llx, %u-bit pages: %#llx, want %#llx", (unsigned long long)vm_lo,
+			    (unsigned long long)vm_hi, shift, (unsigned long long)got, (unsigned long long)want);
+		}
+		/* the edges: the VM's last page just before the camera's, its first just after; the camera's first and last */
+		vm_lo = first - 1, vm_hi = first;
+		CHECK(cam_first_vm_page(pa, bytes, shift, fake_vm_page) == pa + bytes, "a VM page just before");
+		vm_lo = last, vm_hi = last + 1;
+		CHECK(cam_first_vm_page(pa, bytes, shift, fake_vm_page) == pa + bytes, "a VM page just after");
+		vm_lo = first, vm_hi = first + 1;
+		CHECK(cam_first_vm_page(pa, bytes, shift, fake_vm_page) == pa, "the first page the VM's");
+		vm_lo = last - 1, vm_hi = last;
+		CHECK(cam_first_vm_page(pa, bytes, shift, fake_vm_page) == pa + bytes - (1ULL << shift), "the last page the VM's");
+	}
+}
+
 static void
 roots(void)
 {
@@ -283,12 +327,13 @@ int
 main(void)
 {
 	roots();
+	vm_range();
 	gamma_table();
 	exposure();
 	if (failures) {
 		fprintf(stderr, "exynos_camera_math_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before)\n");
+	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before; the memory against the VM's pages)\n");
 	return 0;
 }

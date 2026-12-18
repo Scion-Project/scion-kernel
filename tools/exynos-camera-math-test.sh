@@ -32,6 +32,10 @@ while IFS='|' read -r what from to; do
 	echo "exynos-camera-math-test: broken copy $n ($what) fails, as it must"
 done <<'BROKEN'
 the meter's near band 85% to 86%|g \* 100 >= aim \* 85|g * 100 >= aim * 86
+the VM page check from the second page|uint64_t p = pa;|uint64_t p = pa + (1ULL << shift);
+the VM page check one page short of the end|p < pa + bytes;|p + (1ULL << shift) < pa + bytes;
+the VM page check every other page|p += 1ULL << shift|p += 2ULL << shift
+the VM page asked by address|vm_page(p >> shift)|vm_page(p)
 the 8x clamp to 9x|w > now \* 8 ? now \* 8|w > now * 9 ? now * 9
 the half step dropped|w = (w + now) \/ 2;|w = (w + w) \/ 2;
 the digital gain's floor 0x100 to 0xF0|d = d < 0x100 ? 0x100|d = d < 0xF0 ? 0xF0
