@@ -4,7 +4,7 @@
 # stable goes to ~/s9/channels/history/. The report is copied into stable/ (gate-report.txt/.json), and the run's fps leg
 # into stable/fps.json (the next candidates' fps reference, py/report.py). If the MANIFEST
 # names an sk commit, a commit status "scion-gate" = success is set on it (gh). ~/s9/stable (the build inputs) is not touched.
-set -eu; CHS=$HOME/s9/channels; RUN=$1; C=$CHS/candidate; S=$CHS/stable
+set -eu; CHS=$HOME/s9/channels; RUN=$1; C=$CHS/candidate; S=$CHS/stable; G=$(cd "$(dirname "$0")/.." && pwd)
 python3 - "$RUN" "$C" <<'PY'
 import json, sys
 run, c = sys.argv[1:]
@@ -19,16 +19,19 @@ PY
 mkdir -p $CHS/history; [ -e $S ] && mv $S $CHS/history/stable-$(grep -m1 '^name=' $S/MANIFEST | cut -d= -f2)-$(date -u +%m%d%H%M)
 mkdir -p $S; for f in boot.img root.img; do [ -e $C/$f ] && cp -c $C/$f $S/$f; done; cp $C/MANIFEST $S/MANIFEST; [ -e $C/NOTES ] && cp $C/NOTES $S/
 cp $RUN/report.txt $S/gate-report.txt; cp $RUN/report.json $S/gate-report.json; echo "promoted=$(date -u +%FT%TZ) from $RUN" >> $S/MANIFEST
-# the fps reference follows stable (18 Dec): the promoting run's own fps leg, which report.py uses for the next candidates on
-# this phone (spread carried from baseline.json); tools/fps-baseline.py makes a several-run reference of it later.
-python3 - "$RUN" "$S" <<'PY' || true
+# the fps reference follows stable, one way (18 Dec): the promoting run's fps leg may RAISE the phone's reference in
+# stable/fps.json (py/report.py raise_ref: fps = max, gt33 = min), never lower it; lowering is a re-baseline commit.
+PREV=$CHS/history/$(ls -t $CHS/history 2>/dev/null | grep -m1 '^stable-' || true)/fps.json
+python3 - "$RUN" "$S" "$G" "$PREV" <<'PY' || true
 import json, os, sys
-run, s = sys.argv[1:]
-f = json.load(open(run + '/results/fps.json')); meta = json.load(open(run + '/meta.json'))
+run, s, g, prev = sys.argv[1:]
+sys.path.insert(0, os.path.join(g, 'py')); import report
+f = json.load(open(run + '/results/fps.json')); phone = json.load(open(run + '/meta.json')).get('phone')
 name = [l.split('=', 1)[1].strip() for l in open(s + '/MANIFEST') if l.startswith('name=')][0]
-json.dump(dict(image=name, phone=meta.get('phone'), run=os.path.basename(run.rstrip('/')),
-               fps={g: dict(fps=v['fps'], gt33=v['gt33']) for g, v in f.items()}), open(s + '/fps.json', 'w'), indent=1)
-print('stable fps recorded (%s on %s): %s' % (name, meta.get('phone'), ', '.join('%s %.2f' % (g, v['fps']) for g, v in sorted(f.items()))))
+base = json.load(open(os.path.join(g, 'baseline', 'baseline.json'))).get('fps_by_phone', {}).get(phone)
+out = report.raise_ref(base, report.load(prev), f, name, phone, os.path.basename(run.rstrip('/')))
+json.dump(out, open(s + '/fps.json', 'w'), indent=1)
+print('stable fps reference (%s on %s): %s' % (name, phone, ', '.join('%s %.2f (%s)' % (k, v['fps'], v['ref']) for k, v in out['fps'].items())))
 PY
 [ -s $S/fps.json ] || echo "WARNING: stable fps NOT recorded (no results/fps.json?): report.py falls back to baseline.json"
 SK=$(grep -m1 '^sk_commit=' $S/MANIFEST | cut -d= -f2)

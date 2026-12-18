@@ -60,9 +60,30 @@ def scoped_crashes(run, sigs, entries):
     return ok, notes
 
 
+GESTURES = ('flicks', 'settings', 'openclose', 'switcher')
+
+
 def stable_fps():
-    """The promoted stable's own fps (channel/promote.sh writes STABLE/fps.json from the promoting gate run)."""
+    """The promoted stable's fps reference (channel/promote.sh writes STABLE/fps.json with raise_ref)."""
     return load(os.path.join(os.environ.get('GATE_STABLE_DIR', os.path.expanduser('~/s9/channels/stable')), 'fps.json'))
+
+
+def raise_ref(base_entry, prev, run_fps, image, phone, run):
+    """The fps reference after a promote, ONE-WAY: per gesture fps = max(current reference, the promoted run) and
+    gt33 = min(...), so a build that passed a little under never becomes the bar. The current reference is the previous
+    STABLE/fps.json while it was raised from the same baseline.json measurement, else that measurement. Lowering a bar
+    is only done by a several-run re-baseline commit (tools/fps-baseline.py --write)."""
+    out = dict(image=image, phone=phone, run=run, fps={})
+    for g in GESTURES:
+        b = (base_entry or {}).get(g); c = run_fps.get(g)
+        if not b or not c: continue
+        cur = (prev or {}).get('fps', {}).get(g)
+        if not cur or prev.get('phone') != phone or cur.get('baseline_run') != b.get('run'):
+            cur = dict(fps=b['fps'], gt33=b['gt33'], ref='baseline %s' % b.get('image', b.get('run')))
+        f = max(cur['fps'], c['fps']); t = min(cur['gt33'], c['gt33'])
+        out['fps'][g] = dict(fps=round(f, 2), gt33=round(t, 2), baseline_run=b.get('run'),
+                             ref=cur['ref'] if (f, t) == (cur['fps'], cur['gt33']) else 'raised by %s (%s)' % (image, run))
+    return out
 
 
 def judge(run, quick=False, base=None, th=None, stable=None):
@@ -95,16 +116,16 @@ def judge(run, quick=False, base=None, th=None, stable=None):
     fa = R('fps'); t = th['fps']; bf = base.get('fps_by_phone', {}).get(phone) or base.get('fps', {})
     if fa is None: item('fps', None, 'MISSING')
     else:
-        # the reference follows stable (18 Dec): baseline.json's entry when it measured the image that is stable now (the mean
-        # of several stable runs); else the promoted stable's own gate run (STABLE/fps.json, written by promote.sh) with the
-        # run-to-run spread carried from baseline.json's last multi-run measurement (a property of the method and phone).
+        # the reference follows stable, one way (18 Dec): baseline.json's several-run measurement of a stable, raised (never
+        # lowered) by each promoted stable's own run (STABLE/fps.json, promote.sh -> raise_ref) while that file was made from
+        # this same measurement; the run-to-run spread is always baseline.json's (a property of the method and phone).
         sf = stable if stable and stable.get('phone') == phone else None
-        for g in ('flicks', 'settings', 'openclose', 'switcher'):
+        for g in GESTURES:
             c = fa.get(g); r = bf.get(g)
             if r: r = dict(r, ref=r.get('ref') or '%s, %d run(s)' % (r.get('image', r.get('run', 'baseline')), len(r.get('runs', [])) or 1))
-            if sf and g in sf.get('fps', {}) and (not r or sf.get('image') != r.get('image')):
-                r = dict(r or {}, fps=sf['fps'][g]['fps'], gt33=sf['fps'][g]['gt33'], ref='stable %s, its gate run %s; spread from %s' % (
-                    sf.get('image'), sf.get('run'), (r or {}).get('image', (r or {}).get('run', 'none'))))
+            s = (sf or {}).get('fps', {}).get(g)
+            if r and s and s.get('baseline_run') == r.get('run'):
+                r = dict(r, fps=s['fps'], gt33=s['gt33'], ref='%s; stable %s' % (r['ref'] if s['ref'].startswith('baseline') else s['ref'], sf.get('image')))
             if not c: item('fps.' + g, None, 'MISSING round'); continue
             if not r: item('fps.' + g, True, '%.2f fps, >33.3 ms %.1f%% (no baseline)' % (c['fps'], c['gt33'])); continue
             margin = max(t['fps_drop_min'], t['fps_drop_spread'] * r.get('spread', 0))

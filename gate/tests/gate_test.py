@@ -221,17 +221,27 @@ r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])
 check('a known-fail item that now passes is reported FIXED', any(i['status'] == 'FIXED' and i['item'] == 'tear' for i in r['items']))
-# fps reference follows stable (18 Dec): a promoted stable of another image than baseline.json's measurement is the
-# reference (its own gate run, spread carried); the same image keeps baseline.json's mean of several runs
-newer = dict(image='S-new', phone=None, run='S-new-gate', fps={g: {'fps': 59.5, 'gt33': 3.0} for g in ('flicks', 'settings', 'openclose', 'switcher')})
-r = run(stable=newer)
-check('fps: a newer stable (59.5) is the reference: 57.1 FAILS against it', r['verdict'] == 'FAIL' and
-      all('ref stable S-new' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
-for g in base['fps']: base['fps'][g]['image'] = 'S-new'; base['fps'][g]['runs'] = [57.0, 56.8, 57.2, 57.0]
-r = run(stable=newer)
-check('fps: stable = the image baseline.json measured: its 4-run mean (57.0) stays the reference: PASS', r['verdict'] == 'PASS' and
-      all('ref S-new, 4 run(s)' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
-for g in base['fps']: del base['fps'][g]['image'], base['fps'][g]['runs']
+# fps reference follows stable, ONE WAY (18 Dec): a promote may raise the reference (report.raise_ref), never lower it
+GS = ('flicks', 'settings', 'openclose', 'switcher')
+be = {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4, 'gt33_spread': 0.3, 'run': 'S-r1 S-r2 S-r3 S-r4', 'image': 'S', 'runs': [57.0] * 4} for g in GS}
+low = report.raise_ref(be, None, {g: {'fps': 56.2, 'gt33': 3.4} for g in GS}, 'S2', None, 'S2-gate')
+check('no ratchet: a promoted run 0.8 fps under leaves the reference at 57.0 (and gt33 at 3.0)',
+      all(low['fps'][g]['fps'] == 57.0 and low['fps'][g]['gt33'] == 3.0 for g in GS))
+high = report.raise_ref(be, low, {g: {'fps': 57.6, 'gt33': 2.8} for g in GS}, 'S3', None, 'S3-gate')
+again = report.raise_ref(be, high, {g: {'fps': 56.9, 'gt33': 3.1} for g in GS}, 'S4', None, 'S4-gate')
+check('a promoted run 0.6 over raises it to 57.6; a later one under does not take it back down',
+      all(high['fps'][g]['fps'] == 57.6 and again['fps'][g]['fps'] == 57.6 and again['fps'][g]['gt33'] == 2.8 for g in GS))
+base_fps0 = base['fps']; base['fps'] = be
+r = run(stable=again)
+check('fps: the raised reference (57.6) judges the next candidate: 57.1 is inside 57.6 - 1.0: PASS, and the line says so',
+      r['verdict'] == 'PASS' and all('raised by S3' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+r = run(lambda r: r['fps']['openclose'].update(fps=56.5), stable=again)
+check('fps: under the raised reference by more than the margin (56.5 < 57.6 - 1.0): FAIL', r['verdict'] == 'FAIL')
+stale = dict(again, fps={g: dict(v, baseline_run='old measurement') for g, v in again['fps'].items()})
+r = run(lambda r: r['fps']['openclose'].update(fps=56.5), stable=stale)
+check('fps: a stable file raised from an older measurement is not used once a re-baseline commit replaced it: PASS vs 57.0',
+      r['verdict'] == 'PASS' and all('ref S, 4 run(s)' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+base['fps'] = base_fps0
 r = run(lambda r: r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: phone clock 16:30 is 30 min from the day window edge'}}))
 check('shots near a phase change: INCONCLUSIVE, not PASS or FAIL', r['verdict'] == 'INCONCLUSIVE' and sum(i['status'] == 'INCONCLUSIVE' for i in r['items']) == 3)
 r = run(lambda r: (r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: x'}}), r['fps']['settings'].update(fps=55.0)))
