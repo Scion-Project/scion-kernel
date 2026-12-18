@@ -87,6 +87,9 @@
  *            loaded or configured, no time, position or orbit data is given (hakios.gnss_meif.h; docs/gnss.md).
  *            Not sent while a program has /dev/hakios-gnss open. sysctl kern.hakios.gnss_probe=1 asks again;
  *            kern.hakios.gnss_probe_result has the result, and the two states of an answer. Default 0: nothing sent.
+ *   shub_logtext=1       print the hub's log text on the console even after a program has used the GNSS engine
+ *            through /dev/hakios-gnss (hakios.ssp_logmask.h: from then on it holds positions, so by default the console
+ *            only says how many records were held back). For bring-up on a desk, never with sky.
  *   shub_gyro_cal=X,Y,Z  the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
  *            little-endian s32 of /efs/FactoryApp/gyro_cal_data. Default: none.
  */
@@ -316,7 +319,7 @@ out:
 void
 hakios_ssp_init(void)
 {
-	uint32_t n = 0;
+	uint32_t n = 0, n_logtext = 0;
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("shub", &n, sizeof(n)) || n == 0) {
@@ -338,6 +341,9 @@ hakios_ssp_init(void)
 	PE_parse_boot_argn("shub_off_ms", &lcd_off_ms, sizeof(lcd_off_ms));
 	PE_parse_boot_argn("shub_off_keep", &lcd_keep, sizeof(lcd_keep));
 	PE_parse_boot_argn("shub_log", &log_frames, sizeof(log_frames));
+	if (PE_parse_boot_argn("shub_logtext", &n_logtext, sizeof(n_logtext))) {
+		logmask.print_all = n_logtext != 0;
+	}
 	PE_parse_boot_argn("shub_div", &div_ratio, sizeof(div_ratio));
 	PE_parse_boot_argn("shub_chub_on", &chub_on_ok, sizeof(chub_on_ok));
 	PE_parse_boot_argn("shub_sensors", &want_sensors, sizeof(want_sensors));

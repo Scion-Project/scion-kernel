@@ -626,6 +626,7 @@ SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp
 SHUB_KEEP	arg	shub_keep	Sensors	k	hakios.ssp.c	power the hub off again (NSTDBY low) when the bring-up ends or fails
 SHUB_LCD	arg	shub_lcd	Sensors	k	hakios.ssp.c	tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's starlte_display_power.c; hakios.ssp_lcd.h has the rules): 1 its
 SHUB_LOG	arg	shub_log	Sensors	k	hakios.ssp.c	log the first bytes of every SPI frame (very loud)
+SHUB_LOGTEXT	arg	shub_logtext	Sensors	k	hakios.ssp.c	
 SHUB_MAG	arg	shub_mag	Sensors	k	hakios.ssp.c	the magnetometer's PDC matrix of the S9+'s board (Samsung's ssp-mag-array): 1 the SM-G965F
 SHUB_MS	arg	shub_ms	Sensors	k	hakios.ssp.c	sample period in ms (default 20; light, proximity and pressure use 200)
 SHUB_OFF_KEEP	arg	shub_off_keep	Sensors	k	hakios.ssp.c	

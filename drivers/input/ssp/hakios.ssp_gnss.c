@@ -97,6 +97,7 @@ gnss_do(void)
 	const uint8_t *r = gnss_req;
 	uint16_t n = gnss_req_len;
 
+	shub_logmask_gnss_used(&logmask);       /* the engine's log can hold positions from now on */
 	if (n >= 3 && (r[0] == 'R' || r[0] == 'P')) {
 		uint16_t id = (uint16_t)(r[1] | r[2] << 8);
 		size_t k = shub_rpc_put(pay, id, r + 3, (uint16_t)(n - 3));
