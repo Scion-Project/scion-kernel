@@ -79,6 +79,9 @@ In the repository:
   eb0a987 (11 November 2026) the ESR and FAR of the implementation-specific error panic in osfmk/arm64/sleh.c (from
   platform-error-name-address.patch), by its contributors, under the same notice and licence; each place names its origin.
   docs/UPSTREAM-SYNC-2026-11-18.md lists what else was read and why it was left.
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the signed air.abs_diff lowering (larger minus smaller) in
+  tools/mesa/air/air_intrinsics.c, from its air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
 - mkbootimg.py (Android Open Source Project), devices/redwood/prebuilt/mkbootimg.py: Apache License 2.0.
 - Mu-Silicium / Project Mu (Project Silicium, Microsoft and contributors): devices/redwood/uefi/ holds a
   patch and files against it; their license applies to the derived parts (BSD-2-Clause-Patent).

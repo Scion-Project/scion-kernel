@@ -602,7 +602,14 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    } else if (!strcmp(op, "abs")) {
       r = is_float ? nir_fabs(&c->b, a[0]) : nir_iabs(&c->b, a[0]);
    } else if (!strcmp(op, "abs_diff")) {
-      r = is_signed ? nir_iabs(&c->b, nir_isub(&c->b, a[0], a[1]))
+      /* |x - y| without modulo overflow: the larger minus the smaller, taken
+       * modulo 2^N, is the exact distance read as unsigned, for both
+       * signednesses. iabs(x - y), which this was, wraps first: abs_diff of a
+       * char's 100 and -100 came out 56, not 200, and INT_MAX/INT_MIN came out
+       * 1. The signed form is UniXNU NativeMetal's lowering (BSD-2-Clause-Patent,
+       * e82098e); tools/air/absdiff_fs.ll checks it in bifrost-check.sh. */
+      r = is_signed ? nir_isub(&c->b, nir_imax(&c->b, a[0], a[1]),
+                               nir_imin(&c->b, a[0], a[1]))
                     : nir_isub(&c->b, nir_umax(&c->b, a[0], a[1]),
                                nir_umin(&c->b, a[0], a[1]));
    } else if (!strcmp(op, "add_sat")) {
@@ -2600,6 +2607,10 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       nir_def *which = air_get_ssa(c, in->operands[arg++]);
       if (!which)
          return false;
+      /* (a module that passes a vector here is malformed: NIR's txf takes one level, one sample) */
+      if (which->num_components != 1)
+         return air_error(c, "intrinsic: air.%s with a %s of %u components, and a read takes one",
+                          n->part[0], t.is_ms ? "sample" : "level", which->num_components);
       which = nir_u2u32(&c->b, which);
       op = t.is_ms ? nir_texop_txf_ms : nir_texop_txf;
       srcs[nsrc++] = (nir_tex_src){
