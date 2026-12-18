@@ -23,6 +23,9 @@
 #                   built from this checkout with the builder's Xcode (DEVELOPER_DIR), each skipped with one line when an input
 #                   only the builder has is missing (an Xcode), ENABLE_SENSORS/WIFI/AUDIO_BT/MODEM/CAMERA=0 to leave one out;
 #                   a feature that fails is undone and the build goes on (STRICT=1: it stops). feature.sh has the rules.
+#   99 var-temp     last: a booted root's leftover temp emptied (/private/var/dirs_cleaner, folders/*/*/T, tmp; the directories
+#                   kept); nothing to remove in a root built from the images, ~7 GB in a phone-pulled base (gate/channel/mkroot.sh
+#                   runs it too). CLEAN_VAR_TEMP=0 skips it.
 # The S9's vendor firmware (firmware.sh), FIRST, before anything is copied: devices/starlte/tools/fetch-firmware.sh makes
 #   devices/starlte/firmware/ complete (FIRMWARE_FROM=DIR: your own copy, else the public trees it pins; FIRMWARE_OFFLINE=1)
 #   and every file is checked against its sum; a file missing or wrong stops the build. 91 puts the Wi-Fi's on the root, 92 both

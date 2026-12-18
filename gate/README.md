@@ -13,6 +13,7 @@ with `gate/channel/revert.sh p1|p2`.
 ```
 # 1. stage the candidate (the merged state: BOOT built from the train's tree + its root/bundle)
 gate/channel/mkroot.sh BASE-root.img /tmp/new-root.img BUNDLE_DIR [VARLOCAL_DIR]     # if the root changes
+#   (it empties BASE's leftover /private/var temp first: root step 99-var-temp, ~7 GB on the Dec 2026 base; CLEAN_VAR_TEMP=0 keeps it)
 gate/channel/stage.sh NAME boot.img root.img|none SK_COMMIT XNU_COMMIT "note"       # -> ~/s9/channels/candidate
 # 2. take the phone's lock (top line "HELD by scion-gate/<agent> ...": ~/s9/phone2.lock = phone 1, ~/s9/phone-b.lock = phone 2)
 # 3. run (background it: launchd one-shot job, never KeepAlive)
