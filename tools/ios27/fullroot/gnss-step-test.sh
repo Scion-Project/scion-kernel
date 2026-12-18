@@ -65,6 +65,14 @@ checks() {
 	ok() { echo "ok   $1"; }
 	bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 	newroot "$R"
+	if [[ $EUID != 0 ]]; then
+		out=$(GNSS_OWNERS_LATER=0 FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" 2>&1)
+		[[ $out == *"NOT root's (6)"*"scion-gnssd"*"hfs-own.py IMG --set 0:0:755"*"FAILED: undoing it"* && ! -e $R/private/var/hakios ]] &&
+			ok "not root's (a build without sudo): fails, names them and the fix, undone" || bad "owners: $out"
+		if out=$(STRICT=1 GNSS_OWNERS_LATER=0 FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" 2>&1); then bad "STRICT=1 went on with files not root's"
+		else ok "not root's with STRICT=1: the build stops"; fi
+		newroot "$R"
+	fi
 	out=$(FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" 2>&1)
 	local n=0 f
 	for f in gnss-esw-0-5fdf0.bin gnss-esw-1-78000.bin gnss-esw-2-5fff0.bin; do
@@ -123,6 +131,7 @@ copy() { rm -rf "$T/c"; mkdir -p "$T/c/tools/ios27/fullroot/steps.d" "$T/c/tools
 	cp "$SK/tools/ios27/fullroot/steps.d/98-gnss.sh" "$T/c/tools/ios27/fullroot/steps.d/"
 	cp "$SK/tools/ios27/gnss/"{gnss_bringup.h,provider-root.py} "$T/c/tools/ios27/gnss/"; }
 
+export GNSS_OWNERS_LATER=1   # a scratch root made without root: only the one check above asks for root's files
 checks "$SK"; f=$?
 [[ $f == 0 ]] || { echo "gnss-step-test: $f FAILED"; exit 1; }
 i=0 miss=0
@@ -137,6 +146,7 @@ tools/ios27/fullroot/steps.d/98-gnss.sh|s/"\$R\$DIR\/\$f" 0644/"$R$DIR\/$f" 0755
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/^	fw_prepare || feature_die/	true || feature_die/
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/feature_skip "\$FIRMWARE_DIR has no/feature_die "$FIRMWARE_DIR has no/
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/^	rm -rf "\$R\$DIR"$/	rm -f "$R$DIR\/gnssrun"/
+tools/ios27/fullroot/steps.d/98-gnss.sh|s/^	gnss_owners$/	true/
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/^DIR=\/private\/var\/hakios\/gnss$/DIR=\/private\/var\/hakios\/gps/
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/for f in \$(fw_files gnss); do/for f in $(fw_files gnss | head -2); do/
 tools/ios27/fullroot/steps.d/98-gnss.sh|s/\[\[ -f \$GNSS_BIN_DIR\/gnssrun \&\& -f \$GNSS_BIN_DIR\/scion-gnssd \]\] || feature_die/true || feature_die/

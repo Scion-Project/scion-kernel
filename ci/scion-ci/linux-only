@@ -7,3 +7,4 @@ mali-metal/tables: Metal -> Mali-G72 translation tables :: same host Mesa build 
 The frontend's per-process switch to the native Metal driver (off by default) :: dispatchtest is killed (signal 9) on macOS; passes on Linux
 AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 :: same host Mesa build (xf86drm.h missing on macOS)
 Test phones keep the motor still :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers the motor rule (18 Dec: test phones buzzed in the house); host-only, it passes on macOS too
+Owners on the iOS 27 root set offline, without root (hfs-own.py) :: needs mkfs.hfsplus/fsck.hfsplus (apt hfsprogs); macOS has none

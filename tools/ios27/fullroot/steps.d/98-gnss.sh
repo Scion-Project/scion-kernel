@@ -14,6 +14,11 @@
 #                           use that service (tools/ios27/gnss/provider-root.py). Off by default until its phone test
 #                           passes: without it the files wait for gnssrun, by hand.
 #   GNSS_BIN_DIR=DIR        take gnssrun and scion-gnssd from DIR instead of building them (a build without Xcode, the host test)
+#   GNSS_OWNERS_LATER=1     a build without sudo (an owners-off mount): the step does not stop when what it installed is not
+#                           root's; it prints the tools/ios27/s9/hfs-own.py commands that make it so on the image, offline
+# Every file it installs for root (the directory, the ESW, the programs, the root preference and the job's record) must be
+# root:wheel and not group- or world-writable: launchd runs scion-gnssd as root, and a root program mobile (uid 501, what a
+# build without sudo writes) can change is a way to root. The step stops if one is not, after writing (fix, or undo).
 # Idempotent. The ESW and gnssrun have been run on a phone from /private/var/tmp (18 December 2026: ESW loaded and read
 # back, engine ON, GPS detections indoors); this step has NOT been run on a phone.
 set -euo pipefail
@@ -46,6 +51,28 @@ feature_apply() {
 	else
 		/usr/bin/python3 "$FEATURE_SK/tools/ios27/gnss/provider-root.py" "$R" --undo > /dev/null
 		feature_say "provider off (ENABLE_GNSS_PROVIDER=1 makes it locationd's com.apple.gpsd; not yet run on a phone)"
+	fi
+	gnss_owners
+}
+
+# gnss_owners : every file the step installed for root is root:wheel and not group- or world-writable, or the step stops
+gnss_owners() {
+	local p st m bad=() dirs=() files=()
+	for p in "$R$DIR" "$R$DIR"/*; do [[ -e $p && $p != *.log ]] || continue; [[ -d $p ]] && dirs+=("${p#"$R"}") || files+=("${p#"$R"}"); done
+	for p in /private/var/preferences/com.apple.locationd.plist /usr/local/share/scion/gnss-job.plist; do
+		[[ -e $R$p ]] && files+=("$p")
+	done
+	for p in "${dirs[@]}" "${files[@]}"; do
+		st=$(stat -c '%u:%g:%a' "$R$p" 2>/dev/null || stat -f '%u:%g:%Lp' "$R$p")
+		m=$((8#${st##*:}))
+		[[ ${st%:*} == 0:0 ]] && ! ((m & 8#022)) || bad+=("$p ($st)")
+	done
+	((${#bad[@]})) || { feature_say "owners: ${#dirs[@]} directories and ${#files[@]} files root:wheel, none writable by others"; return 0; }
+	local fix="hfs-own.py IMG --set 0:0:755 ${dirs[*]} $DIR/gnssrun $DIR/scion-gnssd; hfs-own.py IMG --set 0:0:644 $(printf '%s ' "${files[@]}" | sed "s#$DIR/gnssrun ##; s#$DIR/scion-gnssd ##")"
+	if [[ ${GNSS_OWNERS_LATER:-0} == 1 ]]; then
+		feature_say "NOT root's yet (${#bad[@]}): ${bad[*]}; on the unmounted image: $fix; then hfs-own.py IMG --check-root (the same paths)"
+	else
+		feature_die "NOT root's (${#bad[@]}): ${bad[*]}: launchd would refuse or run a program mobile can change. Run under sudo (apply-step.sh), or GNSS_OWNERS_LATER=1 and on the unmounted image: $fix"
 	fi
 }
 
