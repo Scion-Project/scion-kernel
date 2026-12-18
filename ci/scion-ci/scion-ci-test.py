@@ -274,7 +274,10 @@ with tempfile.TemporaryDirectory() as t:
 
     # a PR whose head moves on while a long step runs: that step is stopped within HEAD_CHECK_EVERY, nothing after it runs
     g(src, "checkout", "-q", "-b", "slow")
-    open(os.path.join(src, ".github/workflows/check.yml"), "w").write(wf_text([("long", "sleep 30"), ("after", "echo after")]))
+    open(os.path.join(src, ".github/workflows/check.yml"), "w").write(wf_text([("long", 'echo half > "$MESA_OUT/half-built"; sleep 30 # bifrost-check.sh'), ("after", "echo after")]))
+    os.makedirs(os.path.join(src, "tools/ios27/metal"), exist_ok=True); os.makedirs(os.path.join(src, "tools/ios27/mesa-ios"), exist_ok=True)
+    open(os.path.join(src, "tools/ios27/metal/mk-panvk27.sh"), "w").write('MESA_SHA256=abc123\nPATCHES="p1"\n')
+    open(os.path.join(src, "tools/ios27/mesa-ios/p1.patch"), "w").write("one")
     g(src, "add", "-A"); g(src, "commit", "-q", "-m", "slow")
     slow_sha = g(src, "rev-parse", "HEAD")
     g(src, "checkout", "-q", "main")
@@ -291,12 +294,15 @@ os.makedirs(ci.STATE, exist_ok=True); os.makedirs(ci.CACHE, exist_ok=True); os.m
 ci.HEAD_CHECK_EVERY = 1
 ci.head_still = lambda pr, sha: False
 t0 = time.time(); r = ci.run_commit(sys.argv[2], pr=9, post=False)
-json.dump(dict(r, took=time.time() - t0), open(os.path.join(ci.HOME, "out.json"), "w"))
+mo = os.path.join(ci.CACHE, "mesa-" + r["mesa_key"]) if r.get("mesa_key") else None
+json.dump(dict(r, took=time.time() - t0, mesa_left=sorted(os.listdir(mo)) if mo and os.path.isdir(mo) else None), open(os.path.join(ci.HOME, "out.json"), "w"))
 '''
     p = subprocess.run([sys.executable, "-c", MOVED, H, slow_sha], capture_output=True, text=True, env=dict(os.environ, SCION_CI_HOME=home))
     mv = json.load(open(os.path.join(home, "out.json"))) if p.returncode == 0 else None
     check("a PR head that moves on: its running step is stopped within seconds, the run is cancelled, no later step runs",
           mv is not None and mv["cancelled"] and mv["took"] < 20 and [s["name"] for s in mv["steps"]] == ["long"], mv or (p.stdout + p.stderr)[-800:])
+    check("... and the Mesa build it stopped half way is not left for the next run (the cache dir is emptied)",
+          mv is not None and mv.get("mesa_key") and mv["mesa_left"] == [], mv and (mv.get("mesa_key"), mv.get("mesa_left")))
 
     # the queue: what plan() would test next, with GitHub's list of open pull requests made up
     PLAN = r'''

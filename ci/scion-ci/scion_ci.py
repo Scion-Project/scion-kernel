@@ -423,6 +423,11 @@ def _run_commit(sha, pr, ref, post, title):
                              "timeout": timed_out, "known_reason": reason,
                              "tail": "\n".join(text.rstrip().splitlines()[-25:]) if result != "pass" else ""})
         log(f"  [{i:02d}/{len(steps)}] {result:5s} {fmt_dur(dur)} {st['name'][:90]}")
+        if (cancelled or timed_out) and long and mesa_out:
+            # a Mesa build stopped half way must not be trusted by the next run (the stale-dir failure): start it again
+            shutil.rmtree(mesa_out, ignore_errors=True)
+            os.makedirs(mesa_out, exist_ok=True)
+            log(f"  {'cancelled' if cancelled else 'timed out'} in a Mesa step: {mesa_out} emptied")
         if cancelled:
             log(f"  cancelled: PR #{pr}'s head moved on from {sha[:8]}")
             break
