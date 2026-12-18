@@ -78,6 +78,16 @@ camera   bsd/dev/hakios.camera.c
 camera   bsd/dev/hakios.torch.c
 camera/exynos bsd/dev/hakios.s2mpb02_torch.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_pmic.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_sensor.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_link.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_isp.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_buffer.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_stream.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_shot.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_dev.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_side.c
+camera/exynos/starlte bsd/dev/hakios.exynos_camera_internal.h
 camera/exynos/starlte bsd/dev/hakios.ak737x.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera_rear.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera_switch.h

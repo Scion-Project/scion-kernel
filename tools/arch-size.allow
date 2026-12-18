@@ -15,7 +15,6 @@ drivers/audio/hakios.sound.c                              1532
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2280  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
-drivers/camera/exynos/starlte/hakios.exynos_camera.c      3941  # 3692 today, the growth of #334, and the rear turn (GM, 28 Nov); the orientation knobs (9 Dec); -128 the camera refactor (18 Dec: hakios.exynos_camera_hw.h, _math.h)
 drivers/camera/exynos/starlte/hakios.exynos_camera_rear.c 1382  # 1395 today, and the growth of open pull request #334; -22 the camera refactor (18 Dec)
 drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c 4352  # -131 the camera refactor (18 Dec)
 drivers/camera/exynos/hakios.exynos_iris.c                1721

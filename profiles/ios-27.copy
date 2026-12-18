@@ -6,6 +6,16 @@
 # hakios.s6e3ha8.c is not here: the fork's branch changes it for this tree (patch 0428), so the branch keeps its copy.
 drivers/soc/exynos/hakios.exynos_hsi2c.c bsd/dev/hakios.exynos_hsi2c.c
 drivers/camera/exynos/starlte/hakios.exynos_camera.c bsd/dev/hakios.exynos_camera.c
+drivers/camera/exynos/starlte/hakios.exynos_camera_pmic.c bsd/dev/hakios.exynos_camera_pmic.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_sensor.c bsd/dev/hakios.exynos_camera_sensor.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_link.c bsd/dev/hakios.exynos_camera_link.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_isp.c bsd/dev/hakios.exynos_camera_isp.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_buffer.c bsd/dev/hakios.exynos_camera_buffer.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_stream.c bsd/dev/hakios.exynos_camera_stream.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_shot.c bsd/dev/hakios.exynos_camera_shot.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_dev.c bsd/dev/hakios.exynos_camera_dev.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_side.c bsd/dev/hakios.exynos_camera_side.c optional scion_generic_arm64
+drivers/camera/exynos/starlte/hakios.exynos_camera_internal.h bsd/dev/hakios.exynos_camera_internal.h
 drivers/camera/exynos/starlte/hakios.ak737x.c bsd/dev/hakios.ak737x.c
 drivers/camera/exynos/starlte/hakios.exynos_camera_rear.c bsd/dev/hakios.exynos_camera_rear.c
 drivers/camera/exynos/starlte/hakios.exynos_camera_switch.h bsd/dev/hakios.exynos_camera_switch.h

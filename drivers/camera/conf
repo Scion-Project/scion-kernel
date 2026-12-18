@@ -19,6 +19,15 @@ driver S2MPB02_TORCH
 
 driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera.c
+	file    bsd/dev/hakios.exynos_camera_pmic.c
+	file    bsd/dev/hakios.exynos_camera_sensor.c
+	file    bsd/dev/hakios.exynos_camera_link.c
+	file    bsd/dev/hakios.exynos_camera_isp.c
+	file    bsd/dev/hakios.exynos_camera_buffer.c
+	file    bsd/dev/hakios.exynos_camera_stream.c
+	file    bsd/dev/hakios.exynos_camera_shot.c
+	file    bsd/dev/hakios.exynos_camera_dev.c
+	file    bsd/dev/hakios.exynos_camera_side.c
 	file    bsd/dev/hakios.ak737x.c
 	file    bsd/dev/hakios.exynos_camera_rear.c
 	file    bsd/dev/hakios.exynos_camera_star2.c
