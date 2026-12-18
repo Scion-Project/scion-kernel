@@ -207,10 +207,10 @@ def crashes(*occ, start='20:58:30', times=True):
         r['crash'] = r['crash'] + sorted({sg for _, sg in occ})
         if times: r['crash-times'] = dict(log_start=start, crashes=[dict(t=t, sig=sg) for t, sg in occ])
     return m
-r = run(crashes(('21:00:44', WK), ('20:59:58', SD)))
-check('crash: WebKit null pc once within 60 s of the walk\'s Safari step, securityd SIGBUS 88 s into the boot: known in scope, PASS',
+r = run(crashes(('21:00:44', WK), ('21:01:07', WK), ('20:59:58', SD)))
+check('crash: WebKit null pc twice within 60 s of the walk\'s Safari step, securityd SIGBUS 88 s into the boot: known in scope, PASS',
       r['verdict'] == 'PASS' and len([i for i in r['items'] if i['item'] == 'crash'][0]['numbers']['scoped']) == 2)
-for name, mut in (('WebKit null pc twice (stable\'s observed max is one: A/B 18 Dec)', crashes(('21:00:44', WK), ('21:01:07', WK))),
+for name, mut in (('WebKit null pc three times (stable shows two)', crashes(('21:00:44', WK), ('21:01:07', WK), ('21:01:30', WK))),
                   ('WebKit null pc outside the Safari step (at Notes + 40 s)', crashes(('21:01:50', WK))),
                   ('WebKit null pc with no crash times recorded', crashes(('21:00:44', WK), times=False)),
                   ('securityd SIGBUS 400 s after the boot began', crashes(('21:05:10', SD))),

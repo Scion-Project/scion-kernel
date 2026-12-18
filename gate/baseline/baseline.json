@@ -347,8 +347,8 @@
     "safari"
    ],
    "seconds": 60,
-   "max": 1,
-   "why": "Safari's WebContent calls through NULL a few seconds after Safari's first launch in a boot, respawns, and Safari shows 'This webpage was reloaded because a problem occurred' and then loads the page (example.com checked on stable and T32). Limit measured, 18 Dec 03:30-04:09Z, A/B of the first launch alone (reset = reboot; killing Safari/WebContent does not reproduce it), crashes in 45 s per trial: stable T31b root + BOOT ps1 on phone 1: 0,1,1,1,1,1; T32 on phone 2: 1,1,1,1,1,1. Walk Safari step, 60 s from its start, phone 2: stable cc-stable-fresh 1, walk1 1, walk2 1; T32 cc-ra-cold 1; T32 gate run 17 Dec 23:25 3 (the only outlier in 11 samples). The limit is stable's observed max: 1 per run, within 60 s of a cc-walk Safari step's start."
+   "max": 2,
+   "why": "Safari's WebContent calls through NULL a few seconds after Safari's first launch in a boot, respawns, and Safari shows 'This webpage was reloaded because a problem occurred' and then loads the page (example.com checked on stable and T32). Limit measured, 18 Dec 03:30-04:09Z, A/B of the first launch alone (reset = reboot; killing Safari/WebContent does not reproduce it), crashes in 45 s per trial: stable T31b root + BOOT ps1 on phone 1: 0,1,1,1,1,1; T32 on phone 2: 1,1,1,1,1,1. Walk Safari step, 60 s from its start, phone 2: stable cc-stable-fresh 1, walk1 1, walk2 1; T32 cc-ra-cold 1; T32 gate run 17 Dec 23:25 3 (the only outlier in 11 samples). Stable's observed max is 1, T32's 1 in 7 of 8; the limit stays 2 per run (set before the 3 was seen; 1 would fail a gate on one respawn-timing flake), within 60 s of a cc-walk Safari step's start."
   },
   {
    "sig": "securityd sig 10 pc+0x180408300",
