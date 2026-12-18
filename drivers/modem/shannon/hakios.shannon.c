@@ -973,17 +973,17 @@ static bool
 fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16_t n)
 {
 	uint8_t frame[160];
-	uint32_t total;
+	uint32_t frame_n;
 
 	if (!cp.link || n > sizeof(frame) - 11) {       /* (cp.link is set before INIT_END is sent) */
 		return false;
 	}
-	total = shannon_sipc_fmt_frame(frame, ++cp.mseq, group, index, type, data, n);
+	frame_n = shannon_sipc_fmt_frame(frame, ++cp.mseq, group, index, type, data, n);
 	say("cp: sent to the CP on channel 235: group %#x number %#x type %#x, sequence %u, %u bytes of data\n", group, index,
 	    type, cp.mseq, n);
 	/* while the CP has not taken INIT_END the frame only waits in the ring: the "data" message would replace
 	 * INIT_END in the one message word (the watch loop tells the CP once it has) */
-	return ring_send(1, frame, total, cp.link_acked, 0);
+	return ring_send(1, frame, frame_n, cp.link_acked, 0);
 }
 
 /* the phone state asked for: 1 low power (bytes 01 00), 2 normal (02 02): Samsung IPC's power group 0x01, number
@@ -1183,15 +1183,15 @@ static bool
 rfs_answer(uint8_t cmd, uint8_t id, const uint8_t *body, uint32_t n)
 {
 	uint8_t frame[2048];
-	uint32_t len = 6 + n, total;
+	uint32_t len = 6 + n, frame_n;
 
 	if (4 + len > sizeof(frame) || 4 + len > cp.ul[RING_RFS].size) {
 		say("cp: an answer of %u bytes to file request command %#x does not fit one frame: not sent\n", len, cmd);
 		return false;
 	}
-	total = shannon_sipc_rfs_frame(frame, cmd, id, body, n);
+	frame_n = shannon_sipc_rfs_frame(frame, cmd, id, body, n);
 	cp.rfs_answered++;
-	return ring_send(RING_RFS, frame, total, cp.link_acked, 0);
+	return ring_send(RING_RFS, frame, frame_n, cp.link_acked, 0);
 }
 
 /* the answer to an NV read or write: confirm (1 done, 0 refused), offset, length; a read's data follows */
