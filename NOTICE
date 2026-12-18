@@ -119,6 +119,9 @@ In the repository:
 
 - AdrenoMetal (UniXNU, "NativeMetal contributors"), userland/src/metalvk/NativeBridgeMetalFrontend.* and
   tools/metal/bridge/NativeMetal*: MIT, see LICENSE.AdrenoMetal beside them; the Metal-on-Vulkan plug-in (METAL=vk).
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the four quad-group inputs in tools/mesa/air/air_to_nir.c follow its
+  air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
 
 - Project Starbite's Metal 2 frontend and bridge, tools/ios27/metal2/ (HotMetal2.mm, NativeBridgeMetalFrontend.*, bridge/): MIT, the
   Starbite author's, from IOS-26-Hot (dipa-studio, MIT, LICENSE.IOS-26-Hot and bridge/LICENSE beside them) and, before it, UniXNU's
