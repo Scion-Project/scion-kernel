@@ -60,8 +60,14 @@ def scoped_crashes(run, sigs, entries):
     return ok, notes
 
 
-def judge(run, quick=False, base=None, th=None):
+def stable_fps():
+    """The promoted stable's own fps (channel/promote.sh writes STABLE/fps.json from the promoting gate run)."""
+    return load(os.path.join(os.environ.get('GATE_STABLE_DIR', os.path.expanduser('~/s9/channels/stable')), 'fps.json'))
+
+
+def judge(run, quick=False, base=None, th=None, stable=None):
     th = th or load(os.path.join(G, 'thresholds.json'))
+    if stable is None and base is None: stable = stable_fps()
     base = base or load(os.path.join(G, 'baseline', 'baseline.json'), {})
     R = lambda n: load(os.path.join(run, 'results', n + '.json'))
     items = []
@@ -89,15 +95,23 @@ def judge(run, quick=False, base=None, th=None):
     fa = R('fps'); t = th['fps']; bf = base.get('fps_by_phone', {}).get(phone) or base.get('fps', {})
     if fa is None: item('fps', None, 'MISSING')
     else:
+        # the reference follows stable (18 Dec): baseline.json's entry when it measured the image that is stable now (the mean
+        # of several stable runs); else the promoted stable's own gate run (STABLE/fps.json, written by promote.sh) with the
+        # run-to-run spread carried from baseline.json's last multi-run measurement (a property of the method and phone).
+        sf = stable if stable and stable.get('phone') == phone else None
         for g in ('flicks', 'settings', 'openclose', 'switcher'):
             c = fa.get(g); r = bf.get(g)
+            if r: r = dict(r, ref=r.get('ref') or '%s, %d run(s)' % (r.get('image', r.get('run', 'baseline')), len(r.get('runs', [])) or 1))
+            if sf and g in sf.get('fps', {}) and (not r or sf.get('image') != r.get('image')):
+                r = dict(r or {}, fps=sf['fps'][g]['fps'], gt33=sf['fps'][g]['gt33'], ref='stable %s, its gate run %s; spread from %s' % (
+                    sf.get('image'), sf.get('run'), (r or {}).get('image', (r or {}).get('run', 'none'))))
             if not c: item('fps.' + g, None, 'MISSING round'); continue
             if not r: item('fps.' + g, True, '%.2f fps, >33.3 ms %.1f%% (no baseline)' % (c['fps'], c['gt33'])); continue
             margin = max(t['fps_drop_min'], t['fps_drop_spread'] * r.get('spread', 0))
             gm = max(t['gt33_rise'], t['fps_drop_spread'] * r.get('gt33_spread', 0))
             ok = c['fps'] >= r['fps'] - margin and c['gt33'] <= r['gt33'] + gm
-            item('fps.' + g, ok, '%.2f fps vs %.2f (-%.2f allowed); >33.3 ms %.1f%% vs %.1f%% (+%.1f allowed)' % (
-                c['fps'], r['fps'], margin, c['gt33'], r['gt33'], gm), dict(fps=c['fps'], gt33=c['gt33'], base_fps=r['fps'], base_gt33=r['gt33']))
+            item('fps.' + g, ok, '%.2f fps vs %.2f (-%.2f allowed); >33.3 ms %.1f%% vs %.1f%% (+%.1f allowed) [ref %s]' % (
+                c['fps'], r['fps'], margin, c['gt33'], r['gt33'], gm, r['ref']), dict(fps=c['fps'], gt33=c['gt33'], base_fps=r['fps'], base_gt33=r['gt33'], ref=r['ref']))
     # stress (and the whole run window for kills / loops)
     exits = regexes(os.path.join(G, 'allow', 'exits.allow'))
     for name, key in (('faultleg', 'faultleg'), ('stress', 'stress'), ('idle', 'idle')):

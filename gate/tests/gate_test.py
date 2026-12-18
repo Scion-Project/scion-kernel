@@ -126,7 +126,7 @@ base = {'cc_steps': {'steps': {'cc open': {'n2c_ms': 3000.0, 'compile_ms': 2800.
                                 'notes': {'n2c_ms': 200.0, 'compile_ms': 2900.0}}}, 'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
         'crash_sigs': ['chronod sig 6 pc+0x101fc'], 'known_fail': []}
 okshot = {'ok': True, 'ssim': 0.95, 'fails': []}
-def run(mut=None, quick=False, kf=()):
+def run(mut=None, quick=False, kf=(), stable=None):
     d = tempfile.mkdtemp(dir=T); os.makedirs(d + '/results')
     res = dict(boot={'ok': True, 'backboardd_proven': True, 'springboard_native': True, 'bridge': [], 'markers': [], 'not_allowed': []},
                lock=[{'W': '3', 'dark': '1', 'extra': '0', 'wake_s': '0.2'}] * (10 if quick else 50),
@@ -148,7 +148,7 @@ def run(mut=None, quick=False, kf=()):
     # the cc leg's marks: four walk steps of 20 s, then the Control Centre cycles and the shots (py/ccsteps.py)
     open(d + '/marks-walk.txt', 'w').write('21:00:00 walk cc open\n21:00:20 walk nc\n21:00:40 walk safari\n21:01:00 walk notes\n')
     open(d + '/marks-cc.txt', 'w').write('log /dev/null\n21:01:20 cc cycles home 20 lock 10\n21:02:00 shot cc-home big 50\n')
-    return report.judge(d, quick, dict(base, known_fail=list(kf)))
+    return report.judge(d, quick, dict(base, known_fail=list(kf)), stable=stable)
 check('good run: PASS', run()['verdict'] == 'PASS')
 check('good quick run: PASS (the CLI turns it into PASS-QUICK, which never promotes)', run(quick=True)['verdict'] == 'PASS')
 V = {
@@ -221,6 +221,17 @@ r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])
 check('a known-fail item that now passes is reported FIXED', any(i['status'] == 'FIXED' and i['item'] == 'tear' for i in r['items']))
+# fps reference follows stable (18 Dec): a promoted stable of another image than baseline.json's measurement is the
+# reference (its own gate run, spread carried); the same image keeps baseline.json's mean of several runs
+newer = dict(image='S-new', phone=None, run='S-new-gate', fps={g: {'fps': 59.5, 'gt33': 3.0} for g in ('flicks', 'settings', 'openclose', 'switcher')})
+r = run(stable=newer)
+check('fps: a newer stable (59.5) is the reference: 57.1 FAILS against it', r['verdict'] == 'FAIL' and
+      all('ref stable S-new' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+for g in base['fps']: base['fps'][g]['image'] = 'S-new'; base['fps'][g]['runs'] = [57.0, 56.8, 57.2, 57.0]
+r = run(stable=newer)
+check('fps: stable = the image baseline.json measured: its 4-run mean (57.0) stays the reference: PASS', r['verdict'] == 'PASS' and
+      all('ref S-new, 4 run(s)' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+for g in base['fps']: del base['fps'][g]['image'], base['fps'][g]['runs']
 r = run(lambda r: r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: phone clock 16:30 is 30 min from the day window edge'}}))
 check('shots near a phase change: INCONCLUSIVE, not PASS or FAIL', r['verdict'] == 'INCONCLUSIVE' and sum(i['status'] == 'INCONCLUSIVE' for i in r['items']) == 3)
 r = run(lambda r: (r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: x'}}), r['fps']['settings'].update(fps=55.0)))
