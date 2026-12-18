@@ -161,3 +161,18 @@ While a search runs, each NMEA epoch with a valid RMC becomes one PVTM (`nmea_fi
 - An RMC with no GGA of the same second is sent as 2D with a 50 m circle.
 
 Satellite information (measurements, field 5) is not sent. The provider's log holds counts only.
+
+## Seen on a phone (18 Dec 2026, phone 1, main-951c8da)
+
+The provider was started as a test launchd job that vends `com.apple.gpsd`, with `UseLegacyLibXpc` set in mobile's `com.apple.locationd` domain, and then locationd was restarted.
+
+- **First start:** locationd connected within 11 s and sent START. The receiver's bring-up began; the hub's GNSS side was wedged by an earlier test, so it failed. About a second later locationd sent EXIT.
+- **Second start:** with one log line per request, the sequence was:
+  1. INJECT_ASSISTANCE_FILE, twice
+  2. INJECT_RTI_FILE, twice
+  3. CLEAR
+  4. EXIT
+
+  locationd delivers its cached assistance as soon as it connects, and it sends EXIT when no client wants GNSS. That is its idle shutdown, not an error. launchd starts the provider again at the next connection.
+- Every request carried transaction 0.
+- No START came without a client that wanted a location.

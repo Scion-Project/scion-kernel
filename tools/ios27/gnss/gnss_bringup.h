@@ -3,8 +3,9 @@
  * gnss_bringup: the receiver's bring-up on iOS 27, shared by gnssrun and scion-gnssd. The ESW pieces are found by name
  * (DIR/gnss-esw-N-ADDR.bin, no gaps); the power-on is the AR table cut, the external LNA's pin mux, the hub's log to the
  * host with its facilities, GnssPvtDataStart, the ESW and gc_engine_on(); a search is disable_indoor + gnss_start and,
- * unless GPS only is asked for, the on-chip engine's constellation set (MEIF 0x8183, the MicroNav configuration: gnss_start
- * alone leaves it GPS only). The hub takes the set only once the engine runs, so it follows gnss_start, every time.
+ * when asked for, the on-chip engine's constellation set (MEIF 0x8183, the MicroNav configuration: gnss_start alone leaves
+ * it GPS only). The hub takes the set only once the engine runs, so it follows gnss_start, every time. Not yet shown to
+ * work on a phone, so it is asked for (gnssrun -m, scion-gnssd -m) rather than sent by default.
  */
 #ifndef GNSS_BRINGUP_H
 #define GNSS_BRINGUP_H
@@ -26,9 +27,9 @@ struct gb_esw {
 int gb_find_esw(const char *dir, struct gb_esw *e);
 /* the device must be open; NULL when the engine is ON, else the name of the step that failed */
 const char *gb_power_on(const struct gb_esw *e);
-/* GLONASS and Galileo besides GPS (the hub's patch knows no BeiDou); GPS only when gps_only */
-enum { GB_MULTI_CONSTELLATION = 0x00380013, GB_GPS_ONLY = 0x00220013 };
-int gb_search_start(bool gps_only);     /* 0 when every request was acknowledged */
+/* multi: GLONASS and Galileo besides GPS (the hub's patch knows no BeiDou); otherwise the engine's own GPS-only start */
+enum { GB_MULTI_CONSTELLATION = 0x00380013 };
+int gb_search_start(bool multi);        /* 0 when every request was acknowledged */
 int gb_search_stop(void);
 
 #endif

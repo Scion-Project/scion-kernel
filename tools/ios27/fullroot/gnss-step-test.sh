@@ -50,7 +50,7 @@ def ld(p):
     except FileNotFoundError: return None
 j = ld('/System/Library/xpc/launchd.plist')['LaunchDaemons']
 g = [v for v in j.values() if v.get('Label') == 'com.apple.gpsd']
-print('job', len(g), g[0].get('ProgramArguments') if g else '-', g[0].get('Program', '-') if g else '-', g[0].get('UserName') if g else '-',
+print('job', len(g), g[0].get('ProgramArguments') if g else '-', g[0].get('Program', '-') if g else '-', g[0].get('UserName') if g else '-', g[0].get('ExitTimeOut', '-') if g else '-',
       sorted((g[0].get('MachServices') or {})) if g else '-', len(j))
 print('override', (ld('/private/var/db/com.apple.xpc.launchd/disabled.plist') or {}).get('com.apple.gpsd', '-'))
 print('anyuser', ld('/private/var/preferences/com.apple.locationd.plist'))
@@ -80,7 +80,7 @@ checks() {
 	FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" >/dev/null 2>&1
 	[[ $(cd "$R" && find . -type f -exec cksum {} + | sort) == "$before" ]] && ok "twice changes nothing" || bad "a second run changed the root"
 	out=$(ENABLE_GNSS_PROVIDER=1 FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" 2>&1)
-	local want="job 1 ['/$D/scion-gnssd'] - root ['com.apple.gpsd'] 2
+	local want="job 1 ['/$D/scion-gnssd'] - root 90 ['com.apple.gpsd'] 2
 override -
 anyuser {'UseLegacyLibXpc': True}
 mobile {'Mine': 1, 'UseLegacyLibXpc': True}"
@@ -146,6 +146,7 @@ tools/ios27/fullroot/steps.d/98-gnss.sh|s/^	\/usr\/bin\/python3 "\$FEATURE_SK\/t
 tools/ios27/gnss/provider-root.py|s/^    o.pop(LABEL, None)$/    pass/
 tools/ios27/gnss/provider-root.py|s/^job.pop('Program', None)$/pass/
 tools/ios27/gnss/provider-root.py|s/^job\['UserName'\] = 'root'$/pass/
+tools/ios27/gnss/provider-root.py|s/^job\['ExitTimeOut'\] = 90 /pass #/
 tools/ios27/gnss/provider-root.py|s/kv = load(pref_file(dname)) or {}/kv = {}/
 tools/ios27/gnss/provider-root.py|s/if 'override' in st: o\[LABEL\] = st\['override'\]/if 0: pass/
 tools/ios27/gnss/provider-root.py|s/if was.get('file') is False and/if False and/

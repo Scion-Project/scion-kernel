@@ -52,15 +52,16 @@ gb_power_on(const struct gb_esw *e)
 }
 
 int
-gb_search_start(bool gps_only)
+gb_search_start(bool multi)
 {
-	uint32_t flags = gps_only ? GB_GPS_ONLY : GB_MULTI_CONSTELLATION;
+	uint32_t flags = GB_MULTI_CONSTELLATION;
 	/* [u16 0][u32 flags][u16 0: no other options][u16 0] */
 	uint8_t config[10] = { 0, 0, flags & 0xff, flags >> 8 & 0xff, flags >> 16 & 0xff, flags >> 24 & 0xff, 0, 0, 0, 0 };
 
 	if (gc_pvt("disable_indoor") != 0) return -1;
 	gc_poll(1);
 	if (gc_pvt("gnss_start") != 0) return -1;
+	if (!multi) return 0;
 	gc_poll(3);                                      /* the MicroNav starts ("HybridMode BatchMeasAndPvt") */
 	return gc_meif(0x8183, config, sizeof(config));
 }

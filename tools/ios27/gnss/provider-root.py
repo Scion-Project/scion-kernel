@@ -109,6 +109,7 @@ job['ProgramArguments'] = [PROG]
 job['UserName'] = 'root'
 job.pop('GroupName', None)
 job['StandardOutPath'] = job['StandardErrorPath'] = LOG
+job['ExitTimeOut'] = 90   # a stop during the receiver's bring-up (~40 s) waits for its end: a hub left half-way stops answering
 if o is not None:
     o.pop(LABEL, None)
 for dname, uid, gid, mode in PREFS:
