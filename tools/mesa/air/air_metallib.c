@@ -129,6 +129,15 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
       return false;
    }
    lib->functions = rzalloc_array(mem_ctx, struct air_metallib_function, count ? count : 1);
+   /* An entry's module is OFFT's third word into the bitcode section, MDSZ long. Not every
+    * library has both: an entry with no OFFT, or an MDSZ of 0, has no module here (it is
+    * left out, not fatal to the whole library); a library written without MDSZ gives each
+    * module the room up to the next module's offset, or to the end of the section. Taken
+    * from UniXNU NativeMetal's mtlb_parser.cpp (BSD-2-Clause-Patent, cd6ba94), where a
+    * library with one such entry used to be refused here entire. */
+   uint64_t *offs = ralloc_array(lib->functions, uint64_t, count ? count : 1);
+   uint64_t *sizes = ralloc_array(lib->functions, uint64_t, count ? count : 1);
+   bool *sized = ralloc_array(lib->functions, bool, count ? count : 1);
    for (uint32_t i = 0; i < count; i++) {
       if ((size_t)(b + size - p) < 4) {
          *error = "function list runs past the file";
@@ -140,10 +149,11 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
          return false;
       }
       const uint8_t *q = p + 4, *end = p + len;
-      struct air_metallib_function *f = &lib->functions[lib->num_functions++];
+      struct air_metallib_function *f = &lib->functions[lib->num_functions];
+      memset(f, 0, sizeof(*f));
       f->type = -1;
       uint64_t module_off = 0, module_size = 0;
-      bool have_off = false;
+      bool have_off = false, have_size = false;
       while (q + 6 <= end && memcmp(q, "ENDT", 4) != 0) {
          uint16_t vlen = rd16(q + 4);
          const uint8_t *v = q + 6;
@@ -160,20 +170,36 @@ metallib_parse_one(void *mem_ctx, const void *data, size_t size, struct air_meta
             have_off = true;
          } else if (!memcmp(q, "MDSZ", 4) && vlen >= 8) {
             module_size = rd64(v);
+            have_size = true;
          }
          q = v + vlen;
       }
-      if (!f->name || !have_off || !module_size) {
-         *error = "function entry without NAME, OFFT or MDSZ";
+      p = end;
+      if (!f->name) {
+         *error = "function entry without a NAME";
          return false;
       }
-      if (module_off > bc_len || module_size > bc_len - module_off) {
+      if (!have_off || (have_size && !module_size))
+         continue;   /* no module in this library */
+      if (module_off >= bc_len || (have_size && module_size > bc_len - module_off)) {
          *error = "function module outside the bitcode section";
          return false;
       }
-      f->bitcode = b + bc_off + module_off;
-      f->bitcode_size = module_size;
-      p = end;
+      offs[lib->num_functions] = module_off;
+      sizes[lib->num_functions] = module_size;
+      sized[lib->num_functions] = have_size;
+      lib->num_functions++;
+   }
+   for (unsigned i = 0; i < lib->num_functions; i++) {
+      if (!sized[i]) {
+         uint64_t next = bc_len;
+         for (unsigned j = 0; j < lib->num_functions; j++)
+            if (offs[j] > offs[i] && offs[j] < next)
+               next = offs[j];
+         sizes[i] = next - offs[i];
+      }
+      lib->functions[i].bitcode = b + bc_off + offs[i];
+      lib->functions[i].bitcode_size = sizes[i];
    }
    return true;
 }
