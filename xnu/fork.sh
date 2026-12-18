@@ -23,14 +23,17 @@ fork_checkout() {
 			{ echo "fork: $s failed" >&2; return 1; }
 		git ls-files --others --exclude-standard | sed 's|^|/|' >> .git/info/exclude   # staged, not the fork's: kept out of git status
 	done
-	# this repository's files the tree takes (fork_copy: "SOURCE TARGET" lines): shared drivers that live here, not in the fork
+	# this repository's files the tree takes (fork_copy: "SOURCE TARGET [ATTRIBUTE]" lines): shared drivers that live here,
+	# not in the fork. A line with an attribute (a .c the fork's list does not name) is put into the tree's conf/files
+	# (tools/fork-conf-files.py; docs/architecture.md, "A driver of several files").
 	s=$(_scion_profile_get fork_copy || true)
 	if [ -n "$s" ]; then
-		grep -v '^#' "$HERE/../$s" | while read -r src dst; do
+		grep -v '^#' "$HERE/../$s" | while read -r src dst attr; do
 			[ -n "$src" ] || continue
 			mkdir -p "$(dirname "$dst")" && cp -p "$HERE/../$src" "$dst" || { echo "fork: copy $src $dst failed" >&2; exit 1; }
 			echo "/$dst" >> .git/info/exclude
 		done || return 1
+		python3 "$HERE/../tools/fork-conf-files.py" "$HERE/../$s" . || { echo "fork: $s's build lines not taken" >&2; return 1; }
 	fi
 	echo "fork: $1: $url ${branch:-?} at ${FORK_COMMIT:0:12}"
 }

@@ -127,12 +127,13 @@ several files keeps that: every file of it is a line in each list, with the same
 The last row is the difficulty. The iOS 27 kernel compiles the drivers its fork lists by hand
 (32 lines of `bsd/conf/files` from line 108 on, in `scion/xnu-12377`), while the files themselves come from this repository. A new
 `.c` therefore needs a commit in each repository, landed in order, and a pin of `fork_commit` in between: a split would
-cost two pull requests and a window in which one kernel does not build. The proposal, which the first split that adds a
-translation unit to the iOS 27 kernel carries:
+cost two pull requests and a window in which one kernel does not build. So (the modem's split, #789, brought it in):
 
-1. `profiles/ios-27.copy` takes an optional third field on a `.c` line: the `bsd/conf/files` attribute it is built with
-   (`optional scion_generic_arm64`, `optional scion_frankel`). `xnu/fork.sh` appends such lines to the tree's
-   `bsd/conf/files` (or `iokit/conf/files` for `iokit/`) after copying, and refuses one the fork already lists.
+1. `profiles/ios-27.copy` takes an optional third field on a `.c` (or `.cpp`) line: the `conf/files` attribute it is
+   built with (`optional scion_generic_arm64`, `optional scion_frankel`). `xnu/fork.sh` appends such lines to the tree's
+   `bsd/conf/files` (or `iokit/conf/files` for `iokit/`) after copying, and refuses one the fork already lists;
+   `tools/ios27/dxb-common.sh` adds one that is missing from an incremental tree, and asks for `FRESH=1` when one has
+   changed. Both go through `tools/fork-conf-files.py` (tested by `tools/fork-conf-files-test.py`).
 2. New files use it from then on; the fork's hand-written lines are not touched, so nothing that builds today changes.
 3. Later, one pull request in each repository moves the fork's 32 hand-written lines into `profiles/ios-27.copy`, so
    that the drivers' list for both kernels lives here, as `drivers/*/conf` already does for 16.5.
