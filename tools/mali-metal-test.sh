@@ -1,7 +1,8 @@
 #!/bin/sh
 # tools/mali-metal-test.sh: mali-metal's host checks (the native Metal driver, M0; off by default, see
 # docs/ios27/NATIVE-METAL.md).
-#   1. without Mesa: the Metal object layer against the ABI generated from the bridge's header (make abi)
+#   1. without Mesa: the Metal object layer against the ABI generated from the bridge's header (make abi), and
+#      mk-mali-metal-cache.sh's plumbing (tools/ios27/metal2/tests/mali-metal-cache-test.sh)
 #   2. with the PanVK pin's Mesa (26.2.6 + its patches, built for the host by mali-metal/tools/mesa-host.sh): a clear
 #      and a textured draw encoded as Bifrost job chains on the fake GPU, decoded by Mesa's pandecode, checked,
 #      mutated; a frame through the Metal ABI end to end; the phone's backend (starbite-drm's requests) against a
@@ -22,6 +23,8 @@ skip() {
 
 echo "-- mali-metal: the object layer against the generated ABI (no Mesa)"
 make -s -C "$M" abi
+echo "-- mali-metal: the warm shader cache's making (mk-mali-metal-cache.sh, a stand-in mm-pipelines; no Mesa)"
+bash "$R/tools/ios27/metal2/tests/mali-metal-cache-test.sh"
 
 # meson >= 1.4 and Mako, PyYAML, packaging for Mesa's generators: the system's, else a venv beside the build.
 mkdir -p "$OUT"
@@ -76,4 +79,4 @@ if ! make -s -C "$M" MESA_OUT="$OUT" pipelines > "$M/out/host/pipelines.log" 2>&
 		exit 1
 	fi
 fi
-cat "$M/out/host/pipelines.log" "$M/out/host/pipelines-sample.out"
+cat "$M/out/host/pipelines.log" "$M/out/host/pipelines-sample.out" "$M/out/host/pipelines-libs.out" "$M/out/host/pipelines-k.out"

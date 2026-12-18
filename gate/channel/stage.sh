@@ -5,7 +5,11 @@
 #   The staged root.img is grown to fill the phones' USERDATA (channel/fitroot.sh: phones/*.conf USERDATA_BYTES, the
 #   smallest, less the 64 MiB console-log tail) BEFORE it is hashed, so root_chunks_sha256 is what install writes.
 #   KEEP_SIZE=1 stages it as it is. Only the clone is grown; ROOT.img is not touched.
+#   An image whose line has haptics=1 (the motor) is refused unless GATE_HAPTICS=1 (test phones stay silent).
 set -eu; CHS=$HOME/s9/channels; N=$1; B=$2; R=$3; SK=$4; XNU=$5; NOTE=${6:-}
+# a channel image is a test image: it must not drive the motor (haptics=2 or none; make-boot-image.sh without USER_IMAGE=1)
+if strings -n 20 "$B" | grep -m1 -E 'sweet|starlte|hakios' | tr ' ' '\n' | grep -q -x -E 'haptics=(1|0x1)' && [ "${GATE_HAPTICS:-0}" != 1 ]; then
+  echo "STAGE-REFUSED: $B boots with haptics=1 (the motor); a test channel image has haptics=2: make it again without USER_IMAGE=1 (GATE_HAPTICS=1: an owner-present haptics run)"; exit 1; fi
 D=$CHS/candidate; mkdir -p $CHS/history
 [ -e $D ] && mv $D $CHS/history/$(grep -m1 '^name=' $D/MANIFEST | cut -d= -f2)-$(date -u +%m%d%H%M)
 G=$(cd "$(dirname "$0")/.." && pwd)

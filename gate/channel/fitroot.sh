@@ -1,7 +1,7 @@
 #!/bin/bash
 # gate channel/fitroot.sh ROOT.img [PHONES_DIR]: grow a channel root in place to fill the phones' USERDATA (stage.sh runs it
 # on the candidate's root.img before hashing it, so the MANIFEST's root_chunks_sha256 is that of the image the phones get).
-# The size is the smallest USERDATA_BYTES recorded in PHONES_DIR/*.conf (default gate/phones; `flash.sh SERIAL info` or the
+# The size is the smallest USERDATA_BYTES recorded in PHONES_DIR/*.conf (default gate/phones; the S9 flasher's `SERIAL info` (tools/ios27/s9) or the
 # "USERDATA ... bytes" line lib/phonehashes.py prints at every install gives it). hfs-grow.py --fit makes the volume that
 # size less 64 MiB, rounded down to whole 64 MiB chunks: USERDATA's end, where the kernel keeps its console log ("herolog"),
 # is never part of the image. The new space is sparse (an APFS clone grown costs nothing on the Mac's disk).

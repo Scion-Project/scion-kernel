@@ -42,6 +42,41 @@ own bus write refuses any register but those two as well. No charger, gauge or s
 | `haptics_ms=N` | a run's cut, 20-1000 ms (default 500) |
 | `haptics_boost_hold=1` | the boost held high from start |
 
+## Test phones stay silent
+
+The test phones sit on a desk in a family home. On 18 Dec scripted taps, keyboard tests and boots made the motor buzz,
+and it was heard. Test and automation phones never drive the motor; only a user or demo image does. Three layers:
+
+| Layer | Where | What it does |
+|---|---|---|
+| The image | `tools/ios27/s9/make-boot-image.sh` through `tools/ios27/s9/cmdline-haptics.sh` | every image is a test image unless it is made with **`USER_IMAGE=1`**: the line's `haptics=1` becomes `haptics=2` (the dry run: counted and logged, nothing mapped, the motor never driven). Same length, so the 607-byte limit is not touched. `--payload` with a line that has `haptics=1` is refused without `USER_IMAGE=1`. `tools/ios27/cmdline/starlte-rc.txt` keeps `haptics=1`, which is what a user image gets |
+| The channel | `gate/channel/stage.sh` | refuses an image whose line has `haptics=1` (`STAGE-REFUSED`) unless `GATE_HAPTICS=1` |
+| The running phone | `gate/lib/common.sh` `quiet_motor` | at every attach (once per boot of the phone) and right after every boot `lib/install.sh`, `channel/revert.sh` and `gate.sh --installed` wait for, before any button press: `sysctl -w kern.hakios.haptics=0` when the kernel has it; else, if `/dev/hakios-haptic` exists and is not mode 000, `chmod 000 /dev/hakios-haptic; killall audiomxd` (launchd starts audiomxd again as `mobile`, which can no longer open the motor; until the next boot). One `QUIET-MOTOR` mark line says what it did |
+
+**`kern.hakios.haptics`** (the fork's `starlte_haptic.c`, from xnu #160; used once `fork_commit` in
+`profiles/ios-27.conf` has it, the chmod/killall fallback until then):
+
+| | |
+|---|---|
+| read | the mode now: 0 off, 1 the motor, 2 the dry run |
+| `=0` | the motor stilled at once (by the motor's thread, which owns its registers; the write waits for it, 200 ms at most) and what iOS writes from then on dropped |
+| `=2` | the dry run (EPERM on a boot without `haptics=`) |
+| `=1` | the motor again, only on a boot that set it up (`haptics=1`); EPERM otherwise: a dry-run boot mapped nothing |
+
+Each change prints one `STARLTE HAPTIC: kern.hakios.haptics=...` line.
+
+The motor is not the only thing that buzzes: Samsung's bootloader and TWRP vibrate the phone at every power-on. So the
+gate also refuses to reboot or flash between 21:00 and 08:00 Europe/Dublin unless `GATE_OWNER_DRIVING=1`
+(`gate/lib/quiet-hours.sh`, gate/README.md "Quiet hours").
+
+**A haptics leg** (the phone test below) is the only exception, and the owner must be there: an image made with
+`USER_IMAGE=1`, staged and run with `GATE_HAPTICS=1` (`quiet_motor` then leaves the motor as booted and says so).
+Afterwards the phone goes back to a test image.
+
+`gate/tests/quiet_motor_test.sh` (check.yml; scion-ci/check-linux) checks it all on a fake phone: the commands sent in
+each case, `GATE_HAPTICS=1` sending nothing, once a boot at attach, the boots the gate waits for, the line rewrite and
+`stage.sh`'s refusal.
+
 ## Unverified until a phone run
 
 - that iOS 27's audiomxd plays on the plug-in's Actuator device at all (the dry run, step 1 below, answers it);
@@ -55,6 +90,8 @@ own bus write refuses any register but those two as well. No charger, gauge or s
 
 Needs: a boot image with the merged kernel and the line below; the root with step 92-audio-bt (HakiosAudio.driver).
 **The first run with `haptics=1` is only with the owner present**, the phone on a table, a hand ready on the power key.
+Steps 2 and 3 need an image made with `USER_IMAGE=1` and `GATE_HAPTICS=1` for any gate script ("Test phones stay
+silent" above); step 1 is what every test image boots.
 
 1. **Dry run, no owner needed** (`haptics=2`). Expected console lines at boot:
    - `STARLTE HAPTIC: haptics=2, a dry run: /dev/hakios-haptic counts what iOS plays; ...`
