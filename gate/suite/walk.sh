@@ -10,7 +10,15 @@
 # cache") and is the gate's cc leg (suite/cc.sh), so what the gate checks is exactly what the cache covers.
 # Coordinates are con.sh's 0-1000 (phone 2, iOS 27 24B156 layout); each step is marked in $M ("walk STEP").
 . "$GATE/lib/common.sh"; P=${1:-1}; M=${M:-$RUN/marks-walk.txt}
-w() { mk "walk $1"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done; }
+# No step may start a capture (18 Dec: the context menu's "New Audio Recording" in Notes was once chosen). After each
+# step the console since its mark is read for a capture process starting: a microphone or camera client (speech
+# recognition, Voice Memos, Camera), or Notes launched by any step but "notes". Each hit goes to
+# results/walk-recording.txt, which fails the cc leg (py/report.py), and the processes are killed at once.
+REC='exec (localspeechrecognition|VoiceMemos|Camera|CameraUI|MobileNotes)$'
+w() { local n=$1 a=$(( $(lnow)+1 )) h; mk "walk $n"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done
+ h=$(tail -n +$a $L | cut -c10- | grep -a -E "$REC" | { [ "$n" = notes ] && grep -v MobileNotes || cat; } | sort -u | tr '\n' ' ')
+ [ -z "$h" ] || { echo "$n: $h" >> $RUN/results/walk-recording.txt; mk "WALK-RECORDING $n: $h"
+  x "killall -9 VoiceMemos Camera localspeechrecognition" > /dev/null; }; }
 CCO="touch 910 10 910 450 300@3"; MENU="button menu@2.5"
 for p in $(seq 1 $P); do home
  for appearance in first second; do
@@ -42,8 +50,7 @@ for p in $(seq 1 $P); do home
   home; w "appearance toggle ($appearance pass done)" "$CCO" "touch 603 457 603 457 900@3" "touch 221 836@3" "$MENU" "$MENU"
  done
 done; home
-# Hygiene: the walk must leave nothing recording. Notes' audio recording (once started by the context-menu step) runs
-# speech recognition and leaves a live activity on the lock screen that fails the lock shot; say so instead of hiding it.
-rec=$(x "ps -A -o comm | grep -c -E 'localspeechrecognition|VoiceMemos'" | grep -m1 -E '^[0-9]+$')
-[ "${rec:-0}" != 0 ] && mk "WALK-HYGIENE recording processes: $rec" && x "killall -9 MobileNotes VoiceMemos localspeechrecognition" > /dev/null
+# and at the end: nothing left running that records (a capture started some way the console did not show)
+rec=$(x "ps -A -o comm | grep -c -E 'VoiceMemos|Camera'" | grep -m1 -E '^[0-9]+$')
+[ "${rec:-0}" != 0 ] && echo "end: $rec capture process(es) running" >> $RUN/results/walk-recording.txt && mk "WALK-RECORDING end: $rec"
 mk "WALK-END passes $P"
