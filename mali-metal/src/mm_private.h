@@ -314,6 +314,8 @@ struct mm_kernel {
    bool tg_arg;              /* a [[threadgroup(0)]] argument, at tg_arg_base */
    uint32_t tg_arg_base;
 };
+struct nir_shader;
+bool mm_air_lower_position(struct nir_shader *nir); /* [[position]] at the pixel's centre (air.c) */
 bool mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, struct mm_kernel *out);
 /* src/air.c: a kernel's writes and reads of a texture n (a constant index) encoded to and decoded from sRGB when bit n
  * of the driver table's word MM_KT_SRGB is set; TABLE the table's uniform buffer. True when it changed the shader. */

@@ -64,6 +64,7 @@ void mm_test_swizzle(void); /* Metal's texture swizzle on a texture's descriptor
 void mm_test_cube(void); /* MTLTextureTypeCube: six faces as array layers, sampled as a cube */
 void mm_test_loop_blocks(void); /* the Bifrost compiler's loop-block search (mesa26-bifrost-loop-blocks) */
 void mm_test_ra_livelist(void); /* the Bifrost register allocator's interference pass (mesa26-bifrost-ra-livelist) */
+void mm_test_position(void); /* [[position]] at the pixel's centre (mm_air_lower_position) */
 void mm_test_array(void); /* MTLTextureType2DArray: layers of Mesa's image, a slice a pass target */
 void mm_test_d32s8(void); /* Depth32Float_Stencil8 as a Depth32Float and a Stencil8 image (called by mm_test_depth_abi) */
 void mm_test_depth_abi(void); /* the same through the mmd_ ABI (called by mm_test_depth, the switch on) */
