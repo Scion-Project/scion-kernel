@@ -6,10 +6,12 @@
  * receiver brought up on START (gnss_bringup.h) with START_COMPLETED once it searches, STOP_COMPLETED on STOP, and one
  * PVTM a second while the on-chip engine reports a fix (its NMEA, nmea_fix.h).
  *
- *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-m] [-P] [-v]
+ *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v]
  *     -f   the ESW pieces (default /private/var/hakios/gnss)
  *     -c   without a satellite tracked for this long, gnss_stop + gnss_start (default 120)
  *     -m   GLONASS and Galileo besides GPS (gnss_bringup.h; default: the engine's own GPS-only search)
+ *     -a   the receiver on from the start and kept on (a test: fixes reach locationd only between its START and STOP;
+ *          its EXIT is noted, not obeyed)
  *     -v   one log line per request (its type) and per completion sent
  *     -P   leave locationd's preferences alone (by default UseLegacyLibXpc is set in com.apple.locationd for mobile,
  *          which makes locationd use the client that talks to com.apple.gpsd; it takes effect at its next start)
@@ -66,7 +68,7 @@ static xpc_connection_t client;
 static uint64_t started_ns;
 static const char *esw_dir = GB_DEFAULT_DIR;
 static double checkpoint_s = 120;
-static bool multi, verbose;
+static bool multi, verbose, always_on;
 
 /* asked by locationd (q), done by the chip thread */
 static atomic_bool want_on;
@@ -161,13 +163,13 @@ handle_request(const uint8_t *b, size_t n)
 		break;
 	case GW_REQ_STOP:
 		atomic_store(&want_on, false);
-		if (atomic_load(&receiver) != RX_SEARCHING && atomic_load(&receiver) != RX_STARTING)
+		if (always_on || (atomic_load(&receiver) != RX_SEARCHING && atomic_load(&receiver) != RX_STARTING))
 			send_completed(GW_IND_STOP_COMPLETED, GW_REQ_STOP);
 		break;
 	case GW_REQ_EXIT:
-		say("locationd asked us to exit");
+		say("locationd asked us to exit%s", always_on ? " (-a: staying)" : "");
 		atomic_store(&want_on, false);
-		atomic_store(&quit, true);
+		if (!always_on) atomic_store(&quit, true);
 		break;
 	default:
 		break;          /* assistance, configuration: acknowledged, not used */
@@ -251,7 +253,7 @@ set_rx(int rx)
 {
 	atomic_store(&receiver, rx);
 	dispatch_async(q, ^{
-		if (rx == RX_SEARCHING) send_completed(GW_IND_START_COMPLETED, GW_REQ_START);
+		if (rx == RX_SEARCHING && atomic_load(&want_on)) send_completed(GW_IND_START_COMPLETED, GW_REQ_START);
 		if (rx == RX_OFF) send_completed(GW_IND_STOP_COMPLETED, GW_REQ_STOP);
 		if (client != NULL) send_status();
 	});
@@ -267,7 +269,7 @@ chip_thread(void *arg)
 
 	(void)arg;
 	for (;;) {
-		bool want = atomic_load(&want_on);
+		bool want = always_on || atomic_load(&want_on);
 		int rx = atomic_load(&receiver);
 
 		/* never in the middle of the bring-up (it runs to its end in this thread): a hub left half-way stops answering */
@@ -376,15 +378,16 @@ main(int argc, char **argv)
 	int c;
 	static dispatch_source_t counts, term;
 
-	while ((c = getopt(argc, argv, "f:c:mPv")) != -1) {
+	while ((c = getopt(argc, argv, "f:c:amPv")) != -1) {
 		switch (c) {
 		case 'f': esw_dir = optarg; break;
 		case 'c': checkpoint_s = atof(optarg); break;
+		case 'a': always_on = true; break;
 		case 'm': multi = true; break;
 		case 'P': pref = false; break;
 		case 'v': verbose = true; break;
 		default:
-			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-m] [-P] [-v]\n");
+			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v]\n");
 			return 2;
 		}
 	}
