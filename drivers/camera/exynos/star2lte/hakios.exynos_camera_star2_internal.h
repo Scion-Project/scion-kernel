@@ -444,4 +444,7 @@ void rear_boot_probe(void) S9PCAM_SYM(rear_boot_probe);
 /* hakios.exynos_camera_star2_tele.c */
 void tele_boot_probe(void) S9PCAM_SYM(tele_boot_probe);
 
+/* XNU's (osfmk/arm/pmap.c), which no header a driver may include declares: a page the VM manages (buffer_get) */
+extern boolean_t pmap_valid_page(ppnum_t pn);
+
 #endif /* HAKIOS_EXYNOS_CAMERA_STAR2_INTERNAL_H */
