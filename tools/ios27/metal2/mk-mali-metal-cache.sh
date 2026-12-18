@@ -64,7 +64,7 @@ grep -E 'libraries|R lines|after the first|kernels:|shader cache' "$T/out" || tr
 [[ $rc != 2 ]] || { tail -5 "$T/out" >&2; exit 1; }
 n=$(find "$T/mali-metal" -name '*.bin' 2>/dev/null | wc -l | tr -d ' ')
 [[ $n -gt 0 ]] || { echo "mk-mali-metal-cache: no entries written" >&2; exit 1; }
-rm -rf "$OUT"; mkdir -p "$OUT"; cp "$T"/mali-metal/*.bin "$OUT/"
+rm -rf "$OUT"; mkdir -p "$OUT"; find "$T/mali-metal" -name '*.bin' -exec sh -c 'cp "$@" "$0"' "$OUT" {} +
 { echo "quartzcore $(sha "$QC" | cut -d' ' -f1)"; echo "entries $n"; [[ -z $LIB ]] || echo "mali_metal $(sha "$LIB" | cut -d' ' -f1)"
   [[ -z $ROOT ]] || { echo "libraries $nlibs"; sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; }
   echo "journal $(sha "$T/journal.log" | cut -d' ' -f1)"; } > "$OUT/MANIFEST"
