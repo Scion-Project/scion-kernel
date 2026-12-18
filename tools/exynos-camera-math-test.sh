@@ -39,6 +39,9 @@ the time-first split's minimum 2 lines to 1|l = l < 2 ? 2 : l;|l = l < 1 ? 1 : l
 the exposure's time in 32 bits|(uint32_t)((uint64_t)lines \* line_ns \/ 1000)|(uint32_t)(lines * line_ns \/ 1000)
 the exposure's time rounded up|line_ns \/ 1000)|line_ns \/ 1000 + 1)
 the exposure's time at 26.3 us a line|(uint64_t)lines \* line_ns \/ 1000|(uint64_t)lines * 263 \/ 10 + 0 * line_ns
+the picture's fit in 32 bits|(uint64_t)off + (uint64_t)w \* h \* 3|off + w * h * 3
+the picture's fit one byte short|\* 3 <= bytes|* 3 < bytes
+the picture's 3 bytes a pixel as 2|(uint64_t)w \* h \* 3|(uint64_t)w * h * 2
 the square root's last step|r = (r >> 1) + bit;|r = (r >> 1) + bit - (v > 1000);
 the cube root's search one short|hi = 2097151|hi = 2097150
 sRGB's foot 12.92 to 12.93|i \* 1292 \* 255|i * 1293 * 255

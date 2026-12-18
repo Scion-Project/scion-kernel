@@ -225,6 +225,27 @@ gamma_table(void)
 	CHECK(now[0] == 0 && now[4095] == 255, "the ends: %u %u", now[0], now[4095]);
 }
 
+/* camshot's picture: fits exactly when off + w x h x 3 is at most the memory, in 64 bits (the S9's check, now the S9+'s too) */
+static void
+picture_fit(void)
+{
+	for (int i = 0; i < 1000000; i++) {
+		uint32_t bytes = (uint32_t)next(), off = between(0, bytes), w = (uint32_t)(next() % 70000),
+		    h = (uint32_t)(next() % 70000);
+		bool fits = (uint64_t)off + (uint64_t)w * h * 3 <= bytes;
+
+		CHECK(cam_picture_fits(off, w, h, bytes) == fits, "%u x %u at %u in %u: %d", w, h, off, bytes, !fits);
+	}
+	/* a 32 MB memory with 20 MB before the picture: a full 3264 x 2448 (n = 1) does not fit, n = 2 does */
+	CHECK(cam_picture_fits(0, 1, 1, 3) && !cam_picture_fits(0, 1, 1, 2) && !cam_picture_fits(1, 1, 1, 3), "the edge");
+	CHECK(!cam_picture_fits(20u << 20, 3264, 2448, 32u << 20) && cam_picture_fits(20u << 20, 1632, 1224, 32u << 20),
+	    "the 32 MB");
+	/* where 32 bits would wrap: 65536 x 21846 x 3 is 2^32 + 131072 */
+	CHECK(!cam_picture_fits(0, 65536, 21846, 0xFFFFFFFFu), "a product past 2^32");
+	CHECK(!cam_picture_fits(0xFFFFFFF0u, 6, 1, 0xFFFFFFFFu) && cam_picture_fits(0xFFFFFFF0u, 5, 1, 0xFFFFFFFFu),
+	    "an offset near 2^32");
+}
+
 static void
 exposure(void)
 {
@@ -304,12 +325,13 @@ main(void)
 {
 	roots();
 	gamma_table();
+	picture_fit();
 	exposure();
 	exposure_time();
 	if (failures) {
 		fprintf(stderr, "exynos_camera_math_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before; the exposure's time)\n");
+	printf("exynos_camera_math_test: ok (roots, the gamma's 4096 entries, a million exposure steps and splits, as before; the exposure's time; camshot's fit)\n");
 	return 0;
 }
