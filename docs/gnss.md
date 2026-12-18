@@ -864,7 +864,7 @@ unmasked).
 
 ## The tools (kernel and userland)
 
-- `/dev/hakios-gnss` (made at `shub=6`, root only; `drivers/input/ssp/hakios.ssp.c`): every RPC from the hub that is
+- `/dev/hakios-gnss` (made at `shub=6`, root only; `drivers/input/ssp/hakios.ssp_gnss.c`): every RPC from the hub that is
   not SSP arrives as an `'R'` record; user space can send any RPC (reliable or plain packet) and any SSP transaction.
 - `shub_peek=1` (boot-arg): as the firmware is sent, SSP command 0xEC (`SH_MSG2SSP_GLASS_TYPE`, which nothing sends)
   is pointed at 22 bytes of our own code written over that command's log string: a READ of 0xEC with data = an address

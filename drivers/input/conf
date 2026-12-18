@@ -27,6 +27,15 @@ driver S6SY761
 
 driver SSP
 	file    bsd/dev/hakios.ssp.c
+	file    bsd/dev/hakios.ssp_power.c
+	file    bsd/dev/hakios.ssp_link.c
+	file    bsd/dev/hakios.ssp_fw.c
+	file    bsd/dev/hakios.ssp_proto.c
+	file    bsd/dev/hakios.ssp_samples.c
+	file    bsd/dev/hakios.ssp_dev.c
+	file    bsd/dev/hakios.ssp_screen.c
+	file    bsd/dev/hakios.ssp_gnss.c
+	file    bsd/dev/hakios.ssp_console.c
 	requires EXYNOS_SPI EXYNOS_ACPM
 	default n
 	help    the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered,

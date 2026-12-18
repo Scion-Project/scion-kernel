@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The Galaxy S9's sensor hub told whether the screen is on (iOS 27; docs/ios27/SLEEP.md, stage 1), as plain C tested on
+ * The Galaxy S9's sensor hub told whether the screen is on (iOS 27; docs/ios27/SLEEP.md, the screen-off notice), as plain C tested on
  * the host (tools/ssp-lcd-test.sh). hakios.ssp.c goes through it; copied into the fork as bsd/dev/hakios.ssp_lcd.h.
  *
  * The hub has its own word for it: the AP's status messages, which its log answers with "[SSP_MCU] LCD On_Off n,

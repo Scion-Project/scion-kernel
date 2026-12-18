@@ -31,7 +31,18 @@ drivers/soc/exynos/hakios.exynos_gpio.c bsd/dev/hakios.exynos_gpio.c
 drivers/soc/exynos/hakios.exynos_gpio.h bsd/dev/hakios.exynos_gpio.h
 drivers/soc/exynos/hakios.exynos_gpio_rmw.h bsd/dev/hakios.exynos_gpio_rmw.h
 drivers/input/ssp/hakios.ssp.c bsd/dev/hakios.ssp.c
+drivers/input/ssp/hakios.ssp_power.c bsd/dev/hakios.ssp_power.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_link.c bsd/dev/hakios.ssp_link.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_fw.c bsd/dev/hakios.ssp_fw.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_proto.c bsd/dev/hakios.ssp_proto.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_samples.c bsd/dev/hakios.ssp_samples.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_dev.c bsd/dev/hakios.ssp_dev.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_screen.c bsd/dev/hakios.ssp_screen.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_gnss.c bsd/dev/hakios.ssp_gnss.c optional scion_generic_arm64
+drivers/input/ssp/hakios.ssp_console.c bsd/dev/hakios.ssp_console.c optional scion_generic_arm64
 drivers/input/ssp/hakios.bcm_shub.h bsd/dev/hakios.bcm_shub.h
+drivers/input/ssp/hakios.ssp_hw.h bsd/dev/hakios.ssp_hw.h
+drivers/input/ssp/hakios.ssp_internal.h bsd/dev/hakios.ssp_internal.h
 drivers/input/ssp/hakios.gnss_meif.h bsd/dev/hakios.gnss_meif.h
 drivers/input/ssp/hakios.ssp_lcd.h bsd/dev/hakios.ssp_lcd.h
 drivers/input/ssp/hakios.shub_hid.h iokit/Kernel/arm/hid/hakios.shub_hid.h
