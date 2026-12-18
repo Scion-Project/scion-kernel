@@ -1,5 +1,6 @@
 # The files of this repository that the ios-27 kernel tree takes at build time (xnu/fork.sh, the profile's fork_copy):
-# "SOURCE TARGET", SOURCE from the repository root, TARGET in the tree. They are Scion's shared drivers and SoC headers, which
+# "SOURCE TARGET [ATTRIBUTE]", SOURCE from the repository root, TARGET in the tree; ATTRIBUTE, on a .c line the fork does not list,
+# is what its conf/files compiles it with (optional scion_generic_arm64): tools/fork-conf-files.py. They are Scion's shared drivers and SoC headers, which
 # live here, not in the fork, as the drivers of the other profiles do (drivers/map): the ones the old series' `copy` lines named,
 # and the ones the series carried copies of (hakios.dwc3.c, hakios.exynos_tmu.h, hakios.scion_gov.c; docs/xnu-fork.md).
 # hakios.s6e3ha8.c is not here: the fork's branch changes it for this tree (patch 0428), so the branch keeps its copy.
@@ -54,7 +55,21 @@ drivers/wifi/hakios.apple80211.c bsd/dev/hakios.apple80211.c
 drivers/wifi/hakios.apple80211_lqm.h bsd/dev/hakios.apple80211_lqm.h
 drivers/wifi/hakios.wlan.cpp iokit/Kernel/hakios.wlan.cpp
 drivers/net/hakios.net.c bsd/dev/hakios.net.c
-drivers/modem/hakios.shannon.c bsd/dev/hakios.shannon.c
+drivers/modem/shannon/hakios.shannon.c bsd/dev/hakios.shannon.c
+drivers/modem/shannon/hakios.shannon_hw.h bsd/dev/hakios.shannon_hw.h
+drivers/modem/shannon/hakios.shannon_sipc.h bsd/dev/hakios.shannon_sipc.h
+drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
+drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
+drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h
+drivers/modem/shannon/hakios.shannon_ctl.c bsd/dev/hakios.shannon_ctl.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_load.c bsd/dev/hakios.shannon_load.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_boot.c bsd/dev/hakios.shannon_boot.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_link.c bsd/dev/hakios.shannon_link.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_fmt.c bsd/dev/hakios.shannon_fmt.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_rfs.c bsd/dev/hakios.shannon_rfs.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_pdp.c bsd/dev/hakios.shannon_pdp.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
 # renamex_np(RENAME_SWAP) on the HFS+ root: the plan that bsd/sweet_hfs/core/hfs_vnops.c includes as <dev/hakios.sweet_hfs_swap.h>
 drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h

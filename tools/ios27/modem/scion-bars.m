@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
  * scion-bars (c.dylib, injected into SpringBoard through the boot-arg sweetinject): the status bar's cellular entry - signal
- * bars and the network's name - from the S9's own modem (scion-kernel drivers/modem/hakios.shannon.c, kern.hakios.cp.info),
+ * bars and the network's name - from the S9's own modem (scion-kernel drivers/modem/shannon/hakios.shannon.c, kern.hakios.cp.info),
  * because iOS's CommCenter does not know that modem and shows no service. Cosmetic only: Settings still says "No SIM", and
  * nothing of CoreTelephony changes. Only our own code; no Apple file is changed.
  *

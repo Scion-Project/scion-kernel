@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/modem/shannon_test.c: drivers/modem/hakios.shannon.c's handling of what it does not control, on a computer,
+ * tools/modem/shannon_test.c: drivers/modem/shannon/hakios.shannon.c's handling of what it does not control, on a computer,
  * under the address and undefined-behaviour sanitizers (tools/modem/shannon-test.sh builds it). The driver is included
  * as it is (the script takes out its #include <...> lines and replaces smc(), its one piece of arm64 assembly); the
  * kernel's calls it makes are stood in for below. The CP's IPC memory is a buffer of exactly the IPC memory and the
@@ -730,7 +730,7 @@ udp_packet(uint8_t *p, uint32_t payload)
 	p[9] = 17;
 	memcpy(p + 12, cp.dns4, 4);
 	memcpy(p + 16, cp.ip4, 4);
-	s = ip_sum(p, 20, 0);
+	s = shannon_ip_sum(p, 20, 0);
 	p[10] = (uint8_t)(s >> 8);
 	p[11] = (uint8_t)s;
 	p[21] = 53;
@@ -902,7 +902,7 @@ radio_make(void)
 
 		strlcpy(t.name, e[i].name, sizeof(t.name));
 		if (i > 0 && i < 4) {
-			t.crc = crc32_of(radio + e[i].offset, e[i].size);
+			t.crc = shannon_crc32(radio + e[i].offset, e[i].size);
 		}
 		memcpy(radio + 32 * i, &t, sizeof(t));
 	}

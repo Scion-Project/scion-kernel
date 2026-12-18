@@ -197,7 +197,7 @@ drivers/modem/hakios.mpss.c hakios_smem_alloc_lock
 drivers/modem/hakios.mpss.c hakios_smmu_lock
 drivers/modem/hakios.mpss.c mdevgetkernelrange
 drivers/modem/hakios.mpss.c mdevlookup
-drivers/modem/hakios.shannon.c pmap_valid_page
+drivers/modem/shannon/hakios.shannon_ctl.c pmap_valid_page
 drivers/net/hakios.net.c HakiosWLANStart
 drivers/power/exynos/hakios.exynos_cpufreq.c assert_wait_deadline
 drivers/power/exynos/hakios.exynos_cpufreq.c cpu_to_processor
