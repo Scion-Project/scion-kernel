@@ -22,7 +22,10 @@ where it comes from. The code that asks them is `drivers/power/max77705/hakios.m
 | `max77705_chg=2` | the guard: as 1, and it writes (below) |
 | `max77705_siop=0` | with the guard: the in-use limit off (it is on by default) |
 
-S9 (starlte) only. On the S9+ or the Note9 the guard says it is for the S9 and does nothing (their limits differ).
+The S9 (starlte), the S9+ (star2lte) and the Note9 (crownlte), each with Samsung's numbers for that phone (below:
+[the S9+ and the Note9](#the-s9-star2lte-and-the-note9-crownlte)). The phone is the battery's board, picked by the loader's
+platform (`/arm-io`'s `device_type`); without one the S9's numbers are used, which are the same or lower. On any other
+phone the guard says so and does nothing.
 
 ## What is written (`max77705_chg=2`), and why those values
 
@@ -74,6 +77,57 @@ all that is asked), the battery under 90 %, room temperature.
 
 To revert: boot without `max77705_chg=` (or with `max77705_chg=0`). The registers written are volatile: the next boot's
 S-Boot sets its own again, and pulling the cable lets the chip's detection start over.
+
+## The S9+ (star2lte) and the Note9 (crownlte)
+
+Added 12 December 2026. Not yet run on either phone. The rules and the registers are the S9's (above); only the numbers
+are each phone's, from Samsung's device trees in Scion-Project/android_kernel_samsung_exynos9810, lineage-24.0 at
+e5906667068e, `arch/arm64/boot/dts/exynos/exynos9810-star2lte_eur_open_26.dts` (S9+) and
+`exynos9810-crownlte_eur_open_26.dts` (Note9). GPL source: read for the numbers only, nothing copied. In the code:
+`chg_phones` in `hakios.max77705_charge.h`; `tools/max77705_charge_test.c` (`phones()`) checks each entry against the
+same numbers and fails if any current is above Samsung's.
+
+| what | S9 (starlte) | S9+ (star2lte) | line | Note9 (crownlte) | line |
+|---|---|---|---|---|---|
+| battery (`battery_full_capacity`; gauge `fuelgauge,capacity`) | 3000 (2967) | 3500 (3303) | 13705 (13751) | 4000 (3753) | 13757 (13804) |
+| SDP, USB (cable 4), `current_group_12`: in / charge mA | 475 / 550 | 475 / 550 | 13830-13834 | 475 / 550 | 13883-13887 |
+| CDP (cable 5), `current_group_3` | 1500 / 1500 | 1500 / 1500 | 13776-13780 | 1500 / 1500 | 13829-13833 |
+| DCP, TA (cable 3), `default_input_current` / `default_charging_current` | 1800 / 2100 | 1800 / 2100 | 13759-13760 | 1800 / 2100 | 13812-13813 |
+| unknown, TIMEOUT (cable 30), `current_group_1` | 500 / 500 | 500 / 500 | 13764-13768 | 500 / 500 | 13817-13821 |
+| 9 V, 9V_TA (cable 6), `current_group_4` (**not used: 5 V only**) | 1650 / 2150 | 1650 / 2500 | 13782-13786 | 1650 / 2850 | 13835-13839 |
+| `swelling_low_temp_current` (charge at 15.0 C and down) | 700 | **800** | 13678 | **950** | 13729 |
+| `swelling_high_temp_block` / `_recov` (off at / on at, 0.1 C) | 410 / 390 | 410 / 390 | 13672-13673 | 410 / 390 | 13723-13724 |
+| `swelling_low_temp_block_1st` / `_recov_1st` (reduced band) | 150 / 200 | 150 / 200 | 13674-13675 | 150 / 200 | 13725-13726 |
+| `swelling_low_temp_block_2nd` / `_recov_2nd` (off at / on at) | 50 / 100 | 50 / 100 | 13676-13677 | 50 / 100 | 13727-13728 |
+| `siop_input_limit_current` / `siop_charging_limit_current` | 1200 / 1000 | 1200 / 1000 | 13691-13692 | 1200 / 1000 | 13742-13743 |
+| `siop_hv_input_limit_current` / `siop_hv_charging_limit_current` | 500 / 1000 | 500 / 1000 | 13693-13694 | 500 / 1000 | 13744-13745 |
+| `usb_` / `normal_` / `hv_charging_total_time` (s) | 36000 / 18000 / 10800 | same | 13668 / 13667 / 13666 | same | 13719 / 13718 / 13717 |
+| `recharge_condition_vcell` / `_soc` | 4280 mV / 98 % | same | 13664 / 13663 | same | 13715 / 13714 |
+| `chg_float_voltage` (only read; off above it) | 4350 mV | 4350 mV | 13671 | 4350 mV | 13722 |
+| `pre_afc_input_current` | 500 | 500 | 13708 | 500 | 13760 |
+| battery thermistor `temp_table_adc` / `_data` (already in `hakios.max77705.c`'s `battery_boards`) | S9's | its own | 13577-13578 | its own | 13629-13630 |
+
+So on both phones every 5 V limit, every temperature band, SIOP, the session times, the recharge condition and the float
+voltage are the S9's; the guard's one difference is the charge current at 15.0 C and down (800 mA on the S9+, 950 mA on
+the Note9, against the S9's 700). Not used, and left alone: the 9 V groups (no AFC in this guard), the swelling
+recharge currents (`swelling_high_temp_current` 1250 / 1400, the guard simply stops charging in the swelling bands), the
+charger thermistor's `chg_charging_limit_current` (1500 / 1700, a 9 V rule), and the wireless numbers.
+
+The 45.0 C latch (the guard's own, stricter than Samsung's 50.0 C `temp_high_threshold_normal`, which is 500 on all three:
+S9+ line 13615, Note9 line 13665) is the same on all three.
+
+### Test plan (S9+ or Note9, iOS 16.5 image from this branch)
+
+1. **First, a full TWRP backup including EFS** (TWRP, Backup, tick EFS with the rest), copied off the phone.
+2. Boot with your usual line plus `max77705_chg=1` (read only: nothing is written). At step 5 the log must say
+   `max77705: the star2lte's battery: 3303 mAh` (or `crownlte`, 3753) and
+   `max77705: chg: the charger guard, read only, ... the Galaxy S9+'s limits (star2lte; DCP 1800/2100 mA, 800 mA at 15 C and down)`
+   (Note9: `Galaxy Note9`, `crownlte`, 950 mA). If it says `Galaxy S9`, the loader did not name the phone: stop there
+   and send the log.
+3. Plug in a computer's port, then a wall charger, a few minutes each, screen on and off. Then send every
+   `max77705: chg:` line from `last_kmsg` (or the console). Check that the battery temperature is plausible (not
+   `NOT READ`) and that the type matches the charger.
+4. `max77705_chg=2` (writing) only after those lines have been looked at.
 
 ## Credits
 
