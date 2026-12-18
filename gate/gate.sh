@@ -39,7 +39,7 @@ step() { mk "== $1"; echo "$(date -u +%T) $1"; }
 if [ $INST = 0 ]; then step install; bash $GATE/lib/install.sh $CH > $RUN/install.out 2>&1; tail -3 $RUN/install.out
  grep -q INSTALL-OK $RUN/install.out || { echo INSTALL-FAILED; python3 $GATE/py/report.py $RUN $Q; exit 1; }
 else step "reboot (image already installed)"; NL0=$PB/logs/con-gate-$TAG.log; : > $NL0; echo $NL0 > $PB/logs/current; $C "sh reboot"
- for i in $(seq 1 120); do sleep 3; grep -a -q -E "SWEET LIMITS: SpringBoard|SBMTLC\[[0-9]+ SpringBoard\]" $NL0 && break; done; sleep 75; L=$NL0; home; sleep 20; home; fi
+ for i in $(seq 1 120); do sleep 3; grep -a -q -E "SWEET LIMITS: SpringBoard|SBMTLC\[[0-9]+ SpringBoard\]" $NL0 && break; done; L=$NL0; quiet_motor boot; sleep 75; home; sleep 20; home; fi
 L=$(cat $PB/logs/current); echo "log $L" > $M
 bash $GATE/suite/heat.sh > $RUN/heat.out 2>&1 & HP=$!
 bash $GATE/suite/conwatch.sh > $RUN/conwatch.out 2>&1 & CP=$!   # console stall (re-enumerate, go on) vs hang

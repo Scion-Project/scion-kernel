@@ -52,7 +52,7 @@ passes it shows FIXED, and the baseline is updated when that candidate is promot
 
 ## Phone rules the gate keeps
 
-Quiet: no sound, vibration or LED; never Camera; never the torch. Only BOOT and USERDATA written; VENDOR read
+Quiet: no sound, vibration or LED; never Camera; never the torch. **The motor is covered**: channel images boot `haptics=2` (make-boot-image.sh without `USER_IMAGE=1`; stage.sh refuses `haptics=1`), and `lib/common.sh` `quiet_motor` stills it at every attach and after every install/revert boot (`kern.hakios.haptics=0`, else `chmod 000 /dev/hakios-haptic; killall audiomxd`; a `QUIET-MOTOR` mark). `GATE_HAPTICS=1` turns that off, only for a haptics leg with the owner present (docs/ios27/HAPTICS.md "Test phones stay silent"). Only BOOT and USERDATA written; VENDOR read
 (hashed) only; never EFS/RADIO/RPMB/PARAM. Heat stop 80 °C × 20 s / 86 °C once. One usb shot per 30 s per phone
 (a stamp file in the phone's directory). Launchd: one-shot jobs only.
 
@@ -90,6 +90,13 @@ made-up picture): no stamp + lock screen -> nothing sent, exit 7, every later st
 -> exit 8; Home seen, then `exec backboardd` / `exec SpringBoard` / a display off / two lock presses / an idle gap ->
 a new shot (the lock screen: nothing sent); the lock leg's named gestures; the LOCK_GESTURES table checked; no suite
 sends `touch` past `Cs`; a `Cs` without the guard is caught.
+
+`bash gate/tests/quiet_motor_test.sh` (check.yml step; scion-ci/check-linux): `quiet_motor` on a fake phone (its dev
+shell answers from a made-up state): the sysctl there -> one line; no sysctl and `/dev/hakios-haptic` 0666 -> chmod 000
+and killall audiomxd; already 000 or no device -> nothing changed; `GATE_HAPTICS=1` -> nothing sent; the attach once a
+boot; install.sh and gate.sh quieting after their boot, before any button; every line within x's 118 characters; the
+image switch (`haptics=1` -> `2` unless `USER_IMAGE=1`) and stage.sh's refusal. Broken variant: chmod without killall
+must FAIL.
 
 `python3 gate/tests/gate_test.py` (check.yml step): the analysers on made-up logs, the picture checks on made-up
 pictures, and the verdict on made-up runs; each broken variant (AFBC GPU faults, cameracaptured crash loop, lost wake

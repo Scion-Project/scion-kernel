@@ -36,7 +36,7 @@ anything that needs Apple's servers to vouch for the device (FairPlay, attestati
 | Barometer | missing | SENSORS.md: read by the kernel only | a pressure service | I | S | yes |
 | Touch | works | INSTALL-S9.md "What works" | — | — | — | — |
 | Side, volume and Home keys | partial | VOLUME.md (keys reach SpringBoard; volume HUD with the audio step); notes p1-services-1212: Home key 599 ms to the first frame of the close, swipe-up 40 ms | the Home key's delay is the double-press window of a Home-button iPhone (the identity is iPhone12,1); xnu #106 changes only the console's `button home` | U | S–M | yes |
-| Haptics | missing | the iOS 27 kernel builds no motor driver: `profiles/ios-27.copy` has no `hakios.max77705.c` and the fork no haptic file; notes fps-session-A-1209: no haptic lines | the MAX77705 motor block (driven on iOS 16.5, `drivers/power/max77705/hakios.max77705.c`, `max77705_haptic=1`) ported to the fork as its own small driver behind a switch; the audio plug-in already writes `/dev/hakios-haptic` | K | S–M | yes; the first run needs a phone |
+| Haptics | partial | the fork's `starlte_haptic.c` (#613) drives the MAX77705 motor with `haptics=1`; `haptics=2` is a dry run that counts what iOS plays. **Test phones stay silent**: images are built with `haptics=2` unless `USER_IMAGE=1` (make-boot-image.sh), stage.sh refuses `haptics=1`, and the gate's `quiet_motor` stills the motor at every attach and boot (`kern.hakios.haptics=0` from xnu #160 once pinned, else chmod 000 and killall audiomxd; docs/ios27/HAPTICS.md) | the dry run on a phone (N > 0 in the minute line), then the motor with the owner present | K | S | no; the first motor run needs the owner |
 | Flashlight | missing | CONTROL-CENTRE.md: "Flashlight is not shown at all ... this port drives no torch" | `hakios.s2mpb02_torch.c` (written for iOS 16.5, never seen lit) in the iOS 27 kernel; the torch service the Control Centre module looks for | K, I | M | yes |
 | Control Centre | partial | INSTALL-S9.md "Known problems": Calculator, Timer, Camera, Code Scanner empty; Airplane Mode shows on; CONTROL-CENTRE.md | the controls' extensions crash at start (CONTROL-CENTRE.md); the volume slider does not move (VOLUME.md) | D, U | M | partly |
 | Lock screen clock | unknown | INSTALL-S9.md "Known problems" (17 Nov: the clock not drawn); no later record | — | — | — | — |
@@ -45,7 +45,7 @@ anything that needs Apple's servers to vouch for the device (FairPlay, attestati
 
 | Capability | State | Evidence | What is missing | Layer | Size | Desk |
 |---|---|---|---|---|---|---|
-| Loudspeaker | unknown | kernel on by default (`abox=8 max98512=3`), step `92-audio-bt` (INSTALL-S9.md); notes fps-session-A-1209: `abox: from iOS 0 frames` in every boot of that session; test phones are kept silent since. The audio host clock is right since #595 | a phone run that plays a sound and reads the `abox` counters | — | — | no |
+| Loudspeaker | unknown | kernel on by default (`abox=8 max98512=3`), step `92-audio-bt` (INSTALL-S9.md); notes fps-session-A-1209: `abox: from iOS 0 frames` in every boot of that session; test phones are kept silent since (the vibration motor too: docs/ios27/HAPTICS.md "Test phones stay silent"). The audio host clock is right since #595 | a phone run that plays a sound and reads the `abox` counters | — | — | no |
 | Earpiece | missing | no call audio route exists (no calls, below) | a receiver route in the HAL plug-in | U | M | yes |
 | Headphones (3.5 mm) | missing | README.md "Known issues"; docs/devices/starlte.md: the headphone output is written behind `cs47l93_hp=1`, never tried, not a default | the codec's output and jack detection tried on a phone, then a route in the HAL plug-in | K, U | M | partly |
 | Microphone | unknown | on by default (`abox_mic=1`); recorded by an app on iOS 16.5 (docs/devices/starlte.md, 3 Nov); no iOS 27 record | a phone run that records | — | — | no |
@@ -137,7 +137,7 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | `audio_receiver=1` | the earpiece as an iOS route (#623) | on-but-unverified | `audio_receiver=0` |
 | `abox_mic=3` | the top microphone for iOS to pick (#645) | on-but-unverified | `abox_mic=1` |
 | `shub_hid=243` | light, proximity, magnetometer, barometer as iOS HID events (#618; barometer in kPa, #801) | on-but-unverified | `shub_hid=3` |
-| `haptics=1` | the MAX77705 vibration motor (#613) | on-but-unverified | `haptics=0` |
+| `haptics=1` | the MAX77705 vibration motor (#613); test images get `haptics=2` (the dry run) unless made with `USER_IMAGE=1` | on-but-unverified | `haptics=0`, or `kern.hakios.haptics=0` at run time |
 | `torch=1` | the S2MPB02 torch, 60 mA cap, auto-off (#614); user-triggered only | on-but-unverified | `torch=0` |
 | `shub_lcd=1` | the sensor hub told when the screen goes off and on (#641) | on-but-unverified | `shub_lcd=0` |
 | `sweetsleep=47` | Stage A CPU idle (c2, M3 CPD) and Stage B suspend-to-idle (#766, xnu #152) | OFF (18 Dec 19:21Z): the first power-key sleep on phone 2 never woke (wake=none), CL1 watchdog reset (#825) | on for a test: `sweetsleep=47` on the line |

@@ -6,7 +6,8 @@
 # Writes ONLY BOOT and USERDATA. VENDOR, EFS, RADIO, RPMB, PARAM are never written (PARAM changes only by the
 # bootloader's own write at reboot; it is reported, not compared). Refuses without the phone's lock held by the gate.
 # On success prints INSTALL-OK and the first console line of the new boot (for suite/boot.sh).
-set -u; . "$GATE/lib/common.sh"; CH=$1; HOLD=${GATE_HOLDER:-scion-gate}
+# Once SpringBoard is up the motor is stilled (common.sh quiet_motor) before any button is pressed; GATE_HAPTICS=1 leaves it.
+set -u; GATE_QUIET_AT_SOURCE=0; . "$GATE/lib/common.sh"; CH=$1; HOLD=${GATE_HOLDER:-scion-gate}
 head -1 $LOCK | grep -q "^HELD by .*$HOLD" || { echo "NO-LOCK: $LOCK top line is not held by $HOLD"; exit 1; }
 [ -e $PB/PUSH.lock ] && { echo "PUSH.lock exists"; exit 1; }
 A=$ADB; export ADB ANDROID_SERIAL=$SERIAL
@@ -34,5 +35,6 @@ if diff <(grep -v '^PARAM ' $RUN/prot-before.txt) <(grep -v '^PARAM ' $RUN/prot-
 NL=$PB/logs/con-gate-$(basename $RUN)-$(date -u +%m%d-%H%M).log; echo $NL > $PB/logs/current; : > $NL
 $A shell twrp reboot system; sleep 15; [ "$($A get-state 2>/dev/null)" = recovery ] && $A reboot
 for i in $(seq 1 100); do sleep 3; grep -a -q -E "SWEET LIMITS: SpringBoard|SBMTLC\[[0-9]+ SpringBoard\]" $NL 2>/dev/null && break; done
-sleep 75; L=$NL; home; sleep 20; home
+L=$NL; quiet_motor boot
+sleep 75; home; sleep 20; home
 echo "INSTALL-OK log $NL"
