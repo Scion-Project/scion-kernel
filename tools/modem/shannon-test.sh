@@ -16,5 +16,5 @@ smc(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t a3) { return test_smc(fid, 
     drivers/modem/shannon/hakios.shannon.c > "$tmp/shannon_body.c"
 grep -q 'return test_smc' "$tmp/shannon_body.c" || { echo "shannon-test: the driver's smc() was not found" >&2; exit 1; }
 cc -O1 -g -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-function -Wno-format -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -I "$tmp" -I drivers/modem tools/modem/shannon_test.c -o "$tmp/shannon_test"
+    -fno-sanitize-recover=all -I "$tmp" -I drivers/modem/shannon -I drivers/modem tools/modem/shannon_test.c -o "$tmp/shannon_test"
 "$tmp/shannon_test" "$@"

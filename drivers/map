@@ -139,6 +139,7 @@ modem    bsd/dev/hakios.qmi.c
 modem    bsd/dev/hakios.nas.c
 modem    bsd/dev/hakios.ipa.c
 modem/shannon bsd/dev/hakios.shannon.c
+modem/shannon bsd/dev/hakios.shannon_hw.h
 modem    bsd/dev/hakios.ext4ro.h
 
 net      bsd/dev/hakios.net.c
