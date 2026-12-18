@@ -36,6 +36,9 @@ the 8x clamp to 9x|w > now \* 8 ? now \* 8|w > now * 9 ? now * 9
 the half step dropped|w = (w + now) \/ 2;|w = (w + w) \/ 2;
 the digital gain's floor 0x100 to 0xF0|d = d < 0x100 ? 0x100|d = d < 0xF0 ? 0xF0
 the time-first split's minimum 2 lines to 1|l = l < 2 ? 2 : l;|l = l < 1 ? 1 : l;
+the exposure's time in 32 bits|(uint32_t)((uint64_t)lines \* line_ns \/ 1000)|(uint32_t)(lines * line_ns \/ 1000)
+the exposure's time rounded up|line_ns \/ 1000)|line_ns \/ 1000 + 1)
+the exposure's time at 26.3 us a line|(uint64_t)lines \* line_ns \/ 1000|(uint64_t)lines * 263 \/ 10 + 0 * line_ns
 the square root's last step|r = (r >> 1) + bit;|r = (r >> 1) + bit - (v > 1000);
 the cube root's search one short|hi = 2097151|hi = 2097150
 sRGB's foot 12.92 to 12.93|i \* 1292 \* 255|i * 1293 * 255
