@@ -140,6 +140,70 @@ static const struct chg_limit chg_limits[CHG_TYPES] = {
 	[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
 };
 
+/*
+ * The same rules on the Galaxy S9+ (star2lte, 3500 mAh) and the Note9 (crownlte, 4000 mAh), with each phone's own numbers
+ * from Samsung's device trees (exynos9810-star2lte_eur_open_26.dts, exynos9810-crownlte_eur_open_26.dts; every number
+ * and its line in docs/devices/starlte-charging.md). Read in those trees: the 5 V groups (SDP 475/550, CDP 1500/1500, TA
+ * 1800/2100, TIMEOUT 500/500), the total times, the swelling and health bands, the recharge condition, the float voltage
+ * (4350 mV), pre_afc_input_current (500 mA) and the SIOP limits are the S9's on all three. What differs: the 9 V group
+ * (S9+ 1650/2500, Note9 1650/2850; 9 V is never asked by the iOS 16.5 guard, 5 V only) and swelling_low_temp_current
+ * (S9+ 800, Note9 950 mA: the charge current at 15.0 C and down). chg_phones[0] is the S9, chg_limits above, unchanged.
+ * A caller that does not name a phone (chg_in.phone NULL: the iOS 27 guard) gets the S9's, as before.
+ */
+struct chg_phone {
+	const char *platform;           /* the loader's platform name (/arm-io's device_type) */
+	const char *name;
+	struct chg_limit limits[CHG_TYPES];
+	uint32_t low_temp_charge_ma;    /* swelling_low_temp_current */
+	uint32_t siop_input_ma, siop_charge_ma, siop_hv_input_ma, siop_hv_charge_ma;    /* siop_*_limit_current */
+};
+
+static const struct chg_phone chg_phones[] = {
+	{ "starlte", "Galaxy S9", {
+		[CHG_NONE]    = { 0, 0, 0, "no charger" },
+		[CHG_SDP]     = { 475, 550, 36000, "a computer's USB port (SDP)" },
+		[CHG_CDP]     = { 1500, 1500, 18000, "a computer's charging port (CDP)" },
+		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
+		[CHG_AFC_9V]  = { 1650, 2150, 10800, "a fast charger at 9 V (AFC)" },
+		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
+	}, 700, 1200, 1000, 500, 1000 },
+	{ "star2lte", "Galaxy S9+", {
+		[CHG_NONE]    = { 0, 0, 0, "no charger" },
+		[CHG_SDP]     = { 475, 550, 36000, "a computer's USB port (SDP)" },
+		[CHG_CDP]     = { 1500, 1500, 18000, "a computer's charging port (CDP)" },
+		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
+		[CHG_AFC_9V]  = { 1650, 2500, 10800, "a fast charger at 9 V (AFC)" },
+		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
+	}, 800, 1200, 1000, 500, 1000 },
+	{ "crownlte", "Galaxy Note9", {
+		[CHG_NONE]    = { 0, 0, 0, "no charger" },
+		[CHG_SDP]     = { 475, 550, 36000, "a computer's USB port (SDP)" },
+		[CHG_CDP]     = { 1500, 1500, 18000, "a computer's charging port (CDP)" },
+		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
+		[CHG_AFC_9V]  = { 1650, 2850, 10800, "a fast charger at 9 V (AFC)" },
+		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
+	}, 950, 1200, 1000, 500, 1000 },
+};
+#define CHG_PHONES              (sizeof(chg_phones) / sizeof(chg_phones[0]))
+
+/* the phone's entry for a platform name, or NULL (no rules for an unknown phone) */
+static inline const struct chg_phone *
+chg_phone_of(const char *platform)
+{
+	for (unsigned i = 0; platform != NULL && i < CHG_PHONES; i++) {
+		const char *a = chg_phones[i].platform, *b = platform;
+
+		while (*a != '\0' && *a == *b) {
+			a++;
+			b++;
+		}
+		if (*a == '\0' && *b == '\0') {
+			return &chg_phones[i];
+		}
+	}
+	return NULL;
+}
+
 #define CHG_FLOAT_MAX_MV        4350u   /* chg_float_voltage */
 #define CHG_PRE_AFC_INPUT_MA    500u    /* pre_afc_input_current: the input limit while the voltage is asked for */
 #define CHG_LOW_TEMP_CHARGE_MA  700u    /* swelling_low_temp_current */
@@ -206,6 +270,7 @@ struct chg_in {
 	bool afc_wanted;        /* sweetafc=1 */
 	int32_t stop_high_dc;   /* sweetchg_tstop= / kern.hakios.chg_tstop (a test): the hot stop LOWERED to this (tenths of a
 	                         * degree, 200-409); 0 or anything else: Samsung's 41.0 C. Never raised. */
+	const struct chg_phone *phone;  /* whose limits; NULL: the S9's (chg_limits) */
 };
 
 /* the hot stop in force and its resume point (Samsung's 2.0 C of hysteresis): sweetchg_tstop= only lowers it */
@@ -398,7 +463,7 @@ chg_step(struct chg_state *s, const struct chg_in *in)
 	if ((in->cnfg00 & CHG_CNFG00_CHG) && (in->dtls01 & 0xFu) <= 0x3) {
 		s->charging_s += dt;
 	}
-	lim = &chg_limits[s->type];
+	lim = in->phone != NULL ? &in->phone->limits[s->type] : &chg_limits[s->type];
 	if (s->charging_s >= lim->session_s) {
 		s->expired = true;
 	}
@@ -432,18 +497,22 @@ chg_step(struct chg_state *s, const struct chg_in *in)
 		o.ask_9v = true;
 	}
 
-	lim = &chg_limits[s->type];
+	lim = in->phone != NULL ? &in->phone->limits[s->type] : &chg_limits[s->type];
 	o.enable = !s->full;
 	o.why = s->full ? WHY_FULL : WHY_OK;
 	o.rearm = o.enable && (in->dtls01 & 0xFu) == CHG_DTLS_WDT_EXPIRED;
 	o.input_ma = lim->input_ma;
 	o.charge_ma = lim->charge_ma;
-	if (s->reduced && o.charge_ma > CHG_LOW_TEMP_CHARGE_MA) {
-		o.charge_ma = CHG_LOW_TEMP_CHARGE_MA;
+	{
+		uint32_t low = in->phone != NULL ? in->phone->low_temp_charge_ma : CHG_LOW_TEMP_CHARGE_MA;
+
+		if (s->reduced && o.charge_ma > low) {
+			o.charge_ma = low;
+		}
 	}
 	/* VBUS above 5.5 V without a 9 V session in force (a request on its way, or a charger that went up by itself):
-	 * the input held at the pre-AFC limit, which is under every type's */
-	if (s->type != CHG_AFC_9V && in->vbadc > VBADC_5V_MAX) {
+	 * the input held at the pre-AFC limit, or the type's own if that is lower (a computer's plain port, 475 mA) */
+	if (s->type != CHG_AFC_9V && in->vbadc > VBADC_5V_MAX && o.input_ma > CHG_PRE_AFC_INPUT_MA) {
 		o.input_ma = CHG_PRE_AFC_INPUT_MA;
 	}
 	if (o.ask_9v) {
@@ -459,7 +528,8 @@ drop_9v:
 			o.ask_5v = true;
 		}
 		s->afc_failed = true;
-		o.input_ma = CHG_PRE_AFC_INPUT_MA;
+		lim = in->phone != NULL ? &in->phone->limits[s->type] : &chg_limits[s->type];
+		o.input_ma = lim->input_ma != 0 && lim->input_ma < CHG_PRE_AFC_INPUT_MA ? lim->input_ma : CHG_PRE_AFC_INPUT_MA;
 	}
 	return o;
 }
@@ -509,11 +579,14 @@ chg_readback_ok(uint8_t wrote, uint8_t read, uint8_t mask)
 #define CHG_SIOP_HV_INPUT_MA    500u
 #define CHG_SIOP_HV_CHARGE_MA   1000u
 
+/* the phone's own SIOP numbers (the same as the S9's on the S9+ and the Note9); NULL: the S9's */
 static inline void
-chg_siop_cap(struct chg_out *o, enum chg_type type)
+chg_siop_cap_phone(struct chg_out *o, enum chg_type type, const struct chg_phone *p)
 {
-	uint32_t in_max = type == CHG_AFC_9V ? CHG_SIOP_HV_INPUT_MA : CHG_SIOP_INPUT_MA;
-	uint32_t cc_max = type == CHG_AFC_9V ? CHG_SIOP_HV_CHARGE_MA : CHG_SIOP_CHARGE_MA;
+	uint32_t in_max = type == CHG_AFC_9V ? (p ? p->siop_hv_input_ma : CHG_SIOP_HV_INPUT_MA) :
+	    (p ? p->siop_input_ma : CHG_SIOP_INPUT_MA);
+	uint32_t cc_max = type == CHG_AFC_9V ? (p ? p->siop_hv_charge_ma : CHG_SIOP_HV_CHARGE_MA) :
+	    (p ? p->siop_charge_ma : CHG_SIOP_CHARGE_MA);
 
 	if (o->input_ma > in_max) {
 		o->input_ma = in_max;
@@ -523,22 +596,36 @@ chg_siop_cap(struct chg_out *o, enum chg_type type)
 	}
 }
 
+static inline void
+chg_siop_cap(struct chg_out *o, enum chg_type type)
+{
+	chg_siop_cap_phone(o, type, NULL);
+}
+
 /*
  * A computer on the USB link (the gadget configured by a host) is a computer whatever the MUIC called the port: a Mac's
  * port was seen detected as a wall charger, and a Mac cut the port, power and data both, when the phone drew 1.7-2.0 A
  * (Jesvi-iOS on the S20, jesvi-eulah, 3a4db07 and fb882cf; no 9 V with a computer on the link, a57b321). So: the
- * input and the charge current at most the CDP's (Samsung's 1500/1500 mA for the S9) and no 9 V request. Only lowers.
+ * input and the charge current at most the CDP's (Samsung's 1500/1500 mA on the S9, S9+ and Note9) and no 9 V. Only lowers.
  */
+static inline void
+chg_host_cap_phone(struct chg_out *o, const struct chg_phone *p)
+{
+	const struct chg_limit *cdp = p != NULL ? &p->limits[CHG_CDP] : &chg_limits[CHG_CDP];
+
+	if (o->input_ma > cdp->input_ma) {
+		o->input_ma = cdp->input_ma;
+	}
+	if (o->charge_ma > cdp->charge_ma) {
+		o->charge_ma = cdp->charge_ma;
+	}
+	o->ask_9v = false;
+}
+
 static inline void
 chg_host_cap(struct chg_out *o)
 {
-	if (o->input_ma > chg_limits[CHG_CDP].input_ma) {
-		o->input_ma = chg_limits[CHG_CDP].input_ma;
-	}
-	if (o->charge_ma > chg_limits[CHG_CDP].charge_ma) {
-		o->charge_ma = chg_limits[CHG_CDP].charge_ma;
-	}
-	o->ask_9v = false;
+	chg_host_cap_phone(o, NULL);
 }
 
 #endif /* HAKIOS_MAX77705_CHARGE_H */

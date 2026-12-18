@@ -24,6 +24,7 @@
  *   - the read-back check;
  *   - the iOS 16.5 guard's limits on top (max77705_chg=2): SIOP (1200/1000 mA, 500/1000 at 9 V) and a computer on the link
  *     (the CDP's 1500/1500 mA, no 9 V) only ever lower, for every input and charge current;
+ *   - (each phone's own numbers, the S9+'s and the Note9's: tools/max77705_charge_phones_test.c)
  *   - a grid over every input that matters: the input limit never above the type's in force, never above 500 mA with
  *     VBUS above 5.5 V outside a 9 V session, 9 V never asked outside every one of its conditions.
  */
