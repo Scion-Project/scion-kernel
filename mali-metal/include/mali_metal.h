@@ -174,6 +174,7 @@ FILE *mm_verbose_out(void);
 /* N10's experiment switches the command buffers read (src/encoder.c): MM_PASS_LIMIT, MM_HANG_REPORTS */
 uint32_t mm_switch_pass_limit(void);
 unsigned mm_switch_hang_reports(void);
+unsigned mm_switch_queue_prio(void);
 /* After a pass's verbose lines: past MM_LOG_MAX_MB the file stops growing. */
 void mm_verbose_check(void);
 /* The tests: the switches read again from the environment (a device open reads them once a process). */
