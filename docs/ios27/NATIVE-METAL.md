@@ -117,10 +117,10 @@ jiggle mode, context menus, Settings pages, Safari, Notes, the volume HUD, the l
 
     # on the phone: SWEET_MTL2_LOG_PIPELINES=1 in /var/local/mtl2-env, backboardd restarted, then on the Mac mini
     GATE=$PWD/gate PHONE=p2 RUN=<dir> bash gate/suite/walk.sh 1     # twice: a second pass catches what the first missed
-    # pull /var/local/m2v-cache/u501/pipelines.log; union it with the journals the last cache was made from
+    # pull /var/local/m2v-cache/u501/pipelines.log; it joins the journals the last cache was made from (JOURNAL a:b:c)
     make -C mali-metal pipelines        # builds out/host/bin/mm-pipelines
-    tools/ios27/metal2/mk-mali-metal-cache.sh mali-metal/out/host/bin/mm-pipelines \
-        <root>/System/Library/Frameworks/QuartzCore.framework/default.metallib pipelines.log \
+    MM_CACHE_ROOT=<root, mounted read-only> tools/ios27/metal2/mk-mali-metal-cache.sh mali-metal/out/host/bin/mm-pipelines \
+        <root>/System/Library/Frameworks/QuartzCore.framework/default.metallib last-union.log:pipelines.log \
         tools/ios27/fullroot/warm-mali-metal [StarbiteMetal.bundle/libmali_metal.dylib]
 
 It writes the `*.bin` entries (`MM_PIPELINES_CACHE`, §8) and `MANIFEST` (`quartzcore <sha256>`, `entries <n>`, `mali_metal
@@ -130,8 +130,20 @@ by their input (MM_CACHE_VERSION, the GPU, the function's bitcode and constants,
 compiler: a driver whose compiler output changes must bump MM_CACHE_VERSION, or an old entry is used as it is. Before
 ccfreeze-1217, mm-pipelines kept only the first 256 specialized names of a journal: every later pipeline (the Liquid Glass
 ones among them) was refused on the host and was missing from every warm cache made since.
-Pipelines whose functions are not in QuartzCore's library (RenderBox, Siri, the kernel-libs sources) are not made here
-("no function ... in the library"); they are compiled on the phone the first time and kept in its cache.
+Until 18 Dec only QuartzCore's library was offered, so a journal line whose functions are in another library was refused
+here ("no function ... in the library") and compiled on the phone at every fresh root's first boot: SpringBoard's RenderBox
+(uber_vertex, plane__vertex, path_*, primitive_*) and SiriUICore pipelines (its 24 "binary archive miss" refusals, options
+0x4, are CoreAnimation's cache-only first asks of exactly these), and cameracaptured's NRFV1 render pipelines. With
+`MM_CACHE_ROOT` every .metallib of the root is offered after QuartzCore's (the journal does not say which library a function
+came from; the key is the function's bitcode, not its library), the root's `mtl2-env` MM_* switches are the phone's, and
+every kernel of every library is made as a compute pipeline (`MM_CACHE_KERNELS`, default all): a compute pipeline's entry
+is keyed by its function alone, and the journal had no compute pipelines, so cameracaptured compiled ~130-250 of them (NRFV1,
+MPSImage, CoreImage, the Cinematic frameworks) for 22-33 s at the first boot. The frontend now journals compute pipelines
+too ("K" lines, with their constant values), which mm-pipelines makes again: a kernel its process specializes has another
+key and is covered only once a phone's journal with K lines joins the union. Not made on the host: the kernel-libs
+sources (SWEET_MTL2_KERNEL_LIBS: compiled from source in the process), the ~30 metallibs that are binary archives only
+("not an MTLB container"), and what the driver refuses anyway. com.apple.MapKit.SnapshotService runs on metal2vulkan
+(no "(mali-metal)" on its device line): its misses are PanVK's cache (`harvest-m2v-cache.sh`), not this one.
 
 Where the cache lives and how it survives. The phone's cache is in the root image (`/private/var/local/m2v-cache/u501/
 mali-metal`). It grows on the device: every pipeline made on the phone is written there and found on the next visit and
@@ -141,7 +153,7 @@ into every channel root, through step 82 or `mkroot.sh WARM_DIR`, and then into 
 durable artefact is the journal, not the entries. It is compiler-independent and kept on the Mac mini, out of git: QuartzCore
 function names and constants. For a new libmali_metal, `mk-mali-metal-cache.sh` remakes the entries from the journal with
 that build's mm-pipelines. The MANIFEST check stops a cache made for another driver. Not yet automatic: pulling the phone's
-own journal lines before a reinstall and adding them to the union.
+own journal lines before a reinstall (they join the union as one more JOURNAL, `a.log:b.log`).
 
 The compile itself: a Liquid Glass fragment shader (VfxXgh + A2/A3Xghfc) is ~40k values. Most of its compile was the
 Bifrost register allocator's interference pass walking every node for every write; `mesa26-bifrost-ra-livelist.patch`
