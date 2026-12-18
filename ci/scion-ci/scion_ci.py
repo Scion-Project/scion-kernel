@@ -461,11 +461,14 @@ def _run_commit(sha, pr, ref, post, title):
 
 
 def publish(out_dir):
-    """The mini pushes each run to the VPS (write-only rsync into ~/private/scion-ci/runs)."""
+    """Each Mac pushes its runs to the VPS (write-only rsync into ~/private/scion-ci/runs)."""
     if not CFG["publish_rsync"]:
         return
-    ssh = (f"ssh -i {os.path.expanduser(CFG['publish_ssh_key'])} -o IdentitiesOnly=yes -o BatchMode=yes "
-           f"-o ConnectTimeout=20")
+    key = os.path.expanduser(CFG["publish_ssh_key"])
+    ssh = f"ssh -i {key} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20"
+    pinned = os.path.join(os.path.dirname(key), "known_hosts")  # the VPS's host key beside the upload key (the MacBook)
+    if os.path.isfile(pinned):
+        ssh += f" -o UserKnownHostsFile={pinned} -o StrictHostKeyChecking=yes"
     for attempt in range(3):
         r = subprocess.run(["rsync", "-a", "-e", ssh, out_dir, CFG["publish_rsync"]], capture_output=True, text=True)
         if r.returncode == 0:
