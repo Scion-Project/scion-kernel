@@ -148,3 +148,21 @@
   what: native Metal driver (mali-metal) instead of metal2vulkan
   file: tools/ios27/fullroot/steps.d/82-mtl2-native.sh
   on_if: 'printf[^\n]*> *"?\$L/mtl2-native"'
+- key: cs47l93_hp
+  switch: cs47l93_hp=3
+  what: wired headphones and a headset's microphone as iOS routes (#622 #651)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)cs47l93_hp=3(\s|$)'
+  arg: cs47l93_hp
+- key: audio_receiver
+  switch: audio_receiver=1
+  what: the earpiece as an iOS route (#623)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)audio_receiver=1(\s|$)'
+  arg: audio_receiver
+- key: abox_mic
+  switch: abox_mic=3
+  what: the top microphone for iOS to pick (#645)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)abox_mic=3(\s|$)'
+  arg: abox_mic
