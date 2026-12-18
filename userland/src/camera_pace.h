@@ -1,13 +1,17 @@
 /*
  * The frame worker's arithmetic (userland/src/camera_device.c), apart from the worker so that it can be run on any
- * machine (tools/camera-pace-test.sh): the processor's ticks as microseconds, cam_pace's steps, cam_idle_stop's count.
- * Plain C: nothing of CoreMedia's here.
+ * machine (tools/camera-pace-test.sh): the processor's ticks as microseconds, cam_pace's steps, cam_idle_stop's count;
+ * what the worker makes of a frame's header and of a failed read(), the ISP's zoom for a frame, which outputs a frame
+ * goes to. Plain C: nothing of CoreMedia's here.
  */
 #ifndef CAMERA_PACE_H
 #define CAMERA_PACE_H
 
+#include <errno.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 /*
  * mach_absolute_time()'s ticks as microseconds, by mach_timebase_info()'s numer/denom: ticks * numer / denom / 1000,
@@ -70,6 +74,60 @@ camera_idle_step(uint64_t *idle_since, bool graph_running, uint64_t now_ms, long
 		return false;
 	}
 	return now_ms - *idle_since >= (uint64_t)idle_stop_ms;
+}
+
+
+/*
+ * A frame's header, read alone, that no buffer is to be sized from: shorter than the worker's struct (HEAD_SIZE) or
+ * longer than a page, no picture, lines shorter than the picture, or a frame over 64 MB.
+ */
+static inline bool
+camera_header_bad(uint32_t header_bytes, size_t head_size, uint32_t width, uint32_t height, uint32_t stride)
+{
+	return header_bytes < head_size || header_bytes > 4096 || height == 0 || width == 0 || stride < width ||
+	    (uint64_t)stride * height > (64u << 20);
+}
+
+/* a read() of the device that did not give what was asked (N, ERR its errno): 1 toward the worker's five, 0 for EAGAIN */
+static inline int
+camera_read_failure(ssize_t n, int err)
+{
+	return n < 0 && err == EAGAIN ? 0 : 1;
+}
+
+/*
+ * The ISP's zoom for a frame (*ZOOM, *LENS_ZOOM) from the stream's ZOOM: the telephoto's frames (ON_TELE) are already
+ * TELE_LENS times the wide camera's, never under 1; a stand-in's (STAND_IN) are zoomed FALLBACK more, to MAX_ZOOM at most.
+ */
+static inline void
+camera_frame_zoom(float zoom, bool on_tele, bool stand_in, float fallback, float tele_lens, float max_zoom, float *isp_zoom,
+    float *lens_zoom)
+{
+	*isp_zoom = zoom;
+	*lens_zoom = 0;
+	if (on_tele) {
+		*lens_zoom = tele_lens;
+		*isp_zoom = zoom / tele_lens < 1 ? 1 : zoom / tele_lens;
+	} else if (stand_in) {
+		*isp_zoom = zoom * fallback > max_zoom ? max_zoom : zoom * fallback;
+	}
+}
+
+/*
+ * Whether output I (READY: it has a handler and a config; ENABLED) gets this frame: the first output always, the others
+ * when enabled; the photograph (STILL) only when one is asked for (STILLS_WANTED), the moving pictures only when cam_pace
+ * gives this frame's (PICTURE).
+ */
+static inline bool
+camera_output_gets(bool ready, bool enabled, int i, bool still, unsigned stills_wanted, bool picture)
+{
+	if (!ready || !(enabled || i == 0)) {
+		return false;
+	}
+	if (still && stills_wanted == 0) {
+		return false;
+	}
+	return still || picture;
 }
 
 #endif

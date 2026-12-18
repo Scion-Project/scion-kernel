@@ -8,9 +8,13 @@
  *           never a step outside 1 to 3; the pictures given at each step (30, 15, 10 a second)
  *   idle    cam_idle_stop: stops only after the graph has not run the stream for the whole time, starts again from
  *           nothing when the graph runs, never with 0
+ *   worker  what the worker decided inline before it was taken apart (worker(), 18 Dec), as it was written there (OLD_*
+ *           below), against the header's functions it now calls: a frame's header, a failed read(), the ISP's zoom, which
+ *           outputs a frame goes to -- the same answer for every input tried (each field at its edges, and at random)
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "camera_pace.h"
 
 static int failures, checks;
@@ -154,12 +158,125 @@ test_idle(void)
 	CHECK(camera_idle_step(&since, false, 3001, 3000), "idle: did not stop 3001 ms after time 0");
 }
 
+/* ---- worker(): the decisions as they were written inline in it (userland/src/camera_device.c before 18 Dec) ---- */
+
+#define OLD_HEADER_BAD(head, head_size) ((head).header_bytes < (head_size) || (head).header_bytes > 4096 || \
+	(head).height == 0 || (head).width == 0 || (head).stride < (head).width || (uint64_t)(head).stride * (head).height > (64u << 20))
+#define OLD_READ_FAILURE(n, e) ((n) < 0 && (e) == EAGAIN ? 0 : 1)
+#define OLD_MAX_ZOOM 16
+#define OLD_TELE_LENS_ZOOM 2.0f
+
+struct old_head { uint32_t header_bytes, width, height, stride; };
+
+static void
+old_zoom(float s_zoom, bool on_tele, bool stand_in, float fallback_zoom, float *zoom, float *lens_zoom)
+{
+	*zoom = s_zoom;
+	*lens_zoom = 0;
+	if (on_tele) {
+		*lens_zoom = OLD_TELE_LENS_ZOOM;
+		*zoom = s_zoom / OLD_TELE_LENS_ZOOM < 1 ? 1 : s_zoom / OLD_TELE_LENS_ZOOM;
+	} else if (stand_in) {
+		*zoom = s_zoom * fallback_zoom > OLD_MAX_ZOOM ? OLD_MAX_ZOOM : s_zoom * fallback_zoom;
+	}
+}
+
+static bool
+old_output_gets(bool handler, bool config, bool enabled, int i, bool still, unsigned stills_wanted, bool picture)
+{
+	if (!handler || !config || !(enabled || i == 0)) {
+		return false;
+	}
+	if (still && stills_wanted == 0) {
+		return false;
+	}
+	if (!still && !picture) {
+		return false;
+	}
+	return true;
+}
+
+static uint32_t rnd_state = 1;
+
+static uint32_t
+rnd32(void)
+{
+	rnd_state ^= rnd_state << 13;
+	rnd_state ^= rnd_state >> 17;
+	rnd_state ^= rnd_state << 5;
+	return rnd_state;
+}
+
+static void
+test_worker(void)
+{
+	static const uint32_t edge[] = { 0, 1, 2, 63, 64, 65, 72, 96, 4095, 4096, 4097, 8192, 65535, 65536, 1u << 20, 1u << 26,
+	    (1u << 26) + 1, 0x7fffffff, 0xffffffff };
+	const size_t ne = sizeof(edge) / sizeof(edge[0]);
+	unsigned differ = 0;
+
+	/* a frame's header: every field at every edge (the head's own size 96, as the S9's struct), then at random */
+	for (size_t a = 0; a < ne; a++) {
+		for (size_t b = 0; b < ne; b++) {
+			for (size_t c = 0; c < ne; c++) {
+				for (size_t d = 0; d < ne; d++) {
+					struct old_head h = { edge[a], edge[b], edge[c], edge[d] };
+
+					differ += OLD_HEADER_BAD(h, 96) != camera_header_bad(h.header_bytes, 96, h.width, h.height, h.stride);
+				}
+			}
+		}
+	}
+	for (int i = 0; i < 1000000; i++) {
+		struct old_head h = { rnd32() % 8192, rnd32() % 9000, rnd32() % 9000, rnd32() % 12000 };
+
+		differ += OLD_HEADER_BAD(h, 96) != camera_header_bad(h.header_bytes, 96, h.width, h.height, h.stride);
+	}
+	CHECK(differ == 0, "worker: the header check differs from worker()'s in %u cases", differ);
+	/* a failed read() */
+	static const ssize_t ns[] = { -1, 0, 1, 95, 96, 97, 1 << 20 };
+	static const int errs[] = { 0, EAGAIN, EIO, EINTR, EINVAL };
+
+	differ = 0;
+	for (size_t i = 0; i < sizeof(ns) / sizeof(ns[0]); i++) {
+		for (size_t j = 0; j < sizeof(errs) / sizeof(errs[0]); j++) {
+			differ += OLD_READ_FAILURE(ns[i], errs[j]) != camera_read_failure(ns[i], errs[j]);
+		}
+	}
+	CHECK(differ == 0, "worker: a failed read() counted unlike worker()'s in %u cases", differ);
+	/* the zoom, to the bit */
+	differ = 0;
+	for (int i = 0; i < 200000; i++) {
+		float z = i < 1000 ? 0.5f + i * 0.02f : 1 + (float)(rnd32() % 100000) / 4000, fb = 1 + (float)(rnd32() % 4000) / 1000;
+		bool tele = rnd32() & 1, stand = rnd32() & 1;
+		float oz, ol, nz, nl;
+
+		old_zoom(z, tele, stand, fb, &oz, &ol);
+		camera_frame_zoom(z, tele, stand, fb, OLD_TELE_LENS_ZOOM, OLD_MAX_ZOOM, &nz, &nl);
+		differ += memcmp(&oz, &nz, sizeof(oz)) != 0 || memcmp(&ol, &nl, sizeof(ol)) != 0;
+	}
+	CHECK(differ == 0, "worker: the ISP's zoom differs from worker()'s in %u cases", differ);
+	/* the outputs: every combination */
+	differ = 0;
+	for (unsigned m = 0; m < 64; m++) {
+		for (int i = 0; i < 3; i++) {
+			for (unsigned sw = 0; sw < 3; sw++) {
+				bool h = m & 1, c = m & 2, e = m & 4, st = m & 8, p = m & 16;
+
+				differ += old_output_gets(h, c, e, i, st, sw, p) != camera_output_gets(h && c, e, i, st, sw, p);
+			}
+		}
+	}
+	CHECK(differ == 0, "worker: the outputs a frame goes to differ from worker()'s in %u cases", differ);
+}
+
 int
 main(void)
 {
 	test_ticks();
 	test_pace();
 	test_idle();
+	test_worker();
 	printf("camera_pace_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }
