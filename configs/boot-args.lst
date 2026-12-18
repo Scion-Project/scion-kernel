@@ -260,6 +260,7 @@ cs_relax_platform_task_ports	k
 ddr	k
 ddr_rest	k
 ddr_vote	k
+debug	k
 decmpfs_lz4	k
 decmpfs_path	k
 devsh	k
@@ -764,6 +765,7 @@ sweetfg	k
 sweethalt	k
 sweethidsys	k
 sweethidtest	k
+sweethwdog	k
 sweetinject	k
 sweetiolog	k
 sweetkeys	k
@@ -803,6 +805,7 @@ sweetwarm	k
 sweetwarm_smp	k
 sweetwarmed	k
 sweetwdog	k
+sweetwdogrec	k
 switcher_wallpaper	u
 syssleep	k
 system_apfs	ku
