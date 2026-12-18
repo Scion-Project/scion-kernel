@@ -1,1 +1,1 @@
-sbgl=0 sweetspeed=459114495 sweetfb_lh=1702 wifi_noise=1 sta_rejoin=3 cam_s9_cached=1 cam_idle_stop=3000 sweetsurfdim=16777216 sweetmanifest=1 sweetfb_align=1 backlight=1
+sbgl=0 sweetspeed=459114495 sweetfb_lh=1702 wifi_noise=1 sta_rejoin=3 cam_s9_cached=1 cam_idle_stop=3000 sweetsurfdim=16777216 sweetmanifest=1 sweetfb_align=1 backlight=1 cs47l93_hp=3 audio_receiver=1 abox_mic=3 shub_hid=0xf3 haptics=1 torch=1 shub_lcd=1 hevcenc=1 sbwarm=1

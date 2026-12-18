@@ -34,8 +34,8 @@ P=$(sed -n '/^PATCHES="/,/"$/p' "$H/mk-panvk27.sh" | sed 's/^PATCHES="//; s/"$//
 $ID $M "" $P >/dev/null && echo "ok   mk-panvk27.sh's PATCHES all exist" || { echo "FAIL mk-panvk27.sh's PATCHES"; fail=1; }
 case " $P " in *" mesa26-panvk-ios "*" mesa26-panvk-cache-id "*) echo "ok   mesa26-panvk-cache-id is applied after mesa26-panvk-ios";;
 	*) echo "FAIL mesa26-panvk-cache-id is not in PATCHES after mesa26-panvk-ios"; fail=1;; esac
-grep -q 'PANVK_CACHE_ID:-' "$H/mk-panvk27.sh" && ! grep -q 'PANVK_CACHE_ID:-content' "$H/mk-panvk27.sh" &&
-	echo "ok   PANVK_CACHE_ID=content is opt-in" || { echo "FAIL PANVK_CACHE_ID is not opt-in"; fail=1; }
+grep -q 'PANVK_CACHE_ID:-content' "$H/mk-panvk27.sh" &&
+	echo "ok   PANVK_CACHE_ID=content is the default" || { echo "FAIL PANVK_CACHE_ID=content is not the default"; fail=1; }
 # the patch keeps the old UUID without the define (both changes are under #ifdef STARBITE_PANVK_BUILD_ID)
 CP=$H/../mesa-ios/mesa26-panvk-cache-id.patch
 n=$(grep -c '^+#ifdef STARBITE_PANVK_BUILD_ID' "$CP"); [ "$n" = 2 ] && echo "ok   both UUID changes are under the define" ||

@@ -148,3 +148,51 @@
   what: native Metal driver (mali-metal) instead of metal2vulkan
   file: tools/ios27/fullroot/steps.d/82-mtl2-native.sh
   on_if: 'printf[^\n]*> *"?\$L/mtl2-native"'
+- key: cs47l93_hp
+  switch: cs47l93_hp=3
+  what: wired headphones and a headset's microphone as iOS routes (#622 #651)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)cs47l93_hp=3(\s|$)'
+  arg: cs47l93_hp
+- key: audio_receiver
+  switch: audio_receiver=1
+  what: the earpiece as an iOS route (#623)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)audio_receiver=1(\s|$)'
+  arg: audio_receiver
+- key: abox_mic
+  switch: abox_mic=3
+  what: the top microphone for iOS to pick (#645)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)abox_mic=3(\s|$)'
+  arg: abox_mic
+- key: shub_hid
+  switch: shub_hid=0xf3
+  what: light, proximity, compass, barometer as iOS HID events (#618)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)shub_hid=0xf3(\s|$)'
+  arg: shub_hid
+- key: haptics
+  switch: haptics=1
+  what: the MAX77705 vibration motor for iOS (#613)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)haptics=1(\s|$)'
+  arg: haptics
+- key: torch
+  switch: torch=1
+  what: the S2MPB02 torch with a 60 mA cap and auto-off (#614)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)torch=1(\s|$)'
+  arg: torch
+- key: shub_lcd
+  switch: shub_lcd=1
+  what: the sensor hub told when the screen goes off and on (#641)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)shub_lcd=1(\s|$)'
+  arg: shub_lcd
+- key: hevcenc
+  switch: hevcenc=1
+  what: a software HEVC encoder for HEIC writes (#692)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)hevcenc=1(\s|$)'
+  arg: hevcenc

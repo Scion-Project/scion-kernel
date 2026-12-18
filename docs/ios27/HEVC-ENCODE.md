@@ -1,7 +1,7 @@
 # HEIC writing on the S9: a software HEVC encoder for iOS 27
 
-Status: written and tested on computers (Linux and a Mac); **not yet run on a phone**. Off by default, behind two
-switches: the root step (`ENABLE_HEVC_ENC=1`) and the boot-arg `hevcenc=1`. Without both, nothing changes on the phone.
+Status: written and tested on computers (Linux and a Mac); **not yet run on a phone**. On by default since the enable sweep of
+18 Dec, behind two switches: the root step (`ENABLE_HEVC_ENC=0` leaves it out) and the boot-arg `hevcenc=1` (on the S9 line).
 
 ## What is broken
 
@@ -52,7 +52,7 @@ Learnt by reading the 24B156 userland (iOS 27.2.1) by disassembly; described her
 | `build.sh` | `hevcenc27.dylib` and `heicprobe` for the phone (arm64, ad hoc signed) |
 | `heicprobe.c`, `heicprobe.plist` | the phone test's probe and its launchd job |
 | `hevcenc27test.c`, `mac-test.sh` | the encoder through VideoToolbox on a Mac |
-| `../fullroot/steps.d/97-hevc-enc.sh` | the root step (`ENABLE_HEVC_ENC=1`; default off) |
+| `../fullroot/steps.d/97-hevc-enc.sh` | the root step (on by default since 18 Dec; `ENABLE_HEVC_ENC=0` leaves it out) |
 
 How it answers CMPhoto:
 

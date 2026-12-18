@@ -23,8 +23,8 @@ BR, RET, BRK, ...), every word of the run decodable, and the word after that blo
 the end of the section. Small leaf functions between alignment zeros ("ADD; MOV W9, #1; LDADD X9, X8, [X8]; RET") met
 rule C and stayed untranslated: on 24B156 nine such LSE leaves in GeoServices, CoreML and libBNNS, one of them trapping
 up to 9,800 times in 10 s in audiomxd. The SHA-256 constant tables and the libm tables rule C was made for are not runs
-from a function start to a block end, and stay in the map. Rule E is OFF unless TEXTDATA_RULE_E=1 is in the environment
-(of the whole cache-pipeline.sh run: map and check must agree) until a cache built with it has booted on a phone.
+from a function start to a block end, and stay in the map. Rule E is ON unless TEXTDATA_RULE_E=0 is in the environment
+(of the whole cache-pipeline.sh run: map and check must agree); a cache built with it has booted on a phone.
 
 Words whose stock value is an exact pointer-authentication opcode (RETAA/RETAB, BRAA.., BLRAA.., PAC*/AUT*/XPAC*, the
 hint space) are exempt (reported by scan only with --pac): a table word is never exactly one of those by accident often
@@ -222,7 +222,7 @@ def rules_cd(w, inv, d, fidx):
     k = np.searchsorted(fidx, d, side='right') - 1
     fstart = np.maximum(np.where(k >= 0, fidx[np.maximum(k, 0)], 0), 0) if len(fidx) else np.zeros(len(d), np.int64)
     dd = (j >= fstart) & (j >= 0) & inv[np.maximum(j, 0)]
-    fl = np.flatnonzero(c | dd) if os.environ.get('TEXTDATA_RULE_E', '0') == '1' else ()
+    fl = np.flatnonzero(c | dd) if os.environ.get('TEXTDATA_RULE_E', '1') == '1' else ()
     if len(fl):
         e = rule_e(w, inv, d[fl], np.asarray(fidx, dtype=np.int64))
         c[fl[e]] = False
