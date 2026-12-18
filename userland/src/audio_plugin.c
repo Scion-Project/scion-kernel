@@ -1137,7 +1137,12 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		return 0;
 	}
 	if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
-		return size == sizeof(Float64) && *(const Float64 *)data == HAKIOS_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
+		if (size == sizeof(Float64) && *(const Float64 *)data == HAKIOS_AUDIO_RATE) {
+			return 0;
+		}
+		say("hakios: audio: object %u: a nominal rate of %.0f Hz refused (only %d)\n", (unsigned)object,
+		    size == sizeof(Float64) ? *(const Float64 *)data : -1.0, HAKIOS_AUDIO_RATE);
+		return kAudioDeviceUnsupportedFormatError;
 	}
 	/* a format: the one we have, or nothing */
 	if (size != sizeof(AudioStreamBasicDescription)) {
@@ -1145,9 +1150,19 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 	} else {
 		const AudioStreamBasicDescription *wanted = data, format = format_of(object);
 
-		return wanted->mSampleRate == format.mSampleRate && wanted->mFormatID == format.mFormatID &&
-		       wanted->mChannelsPerFrame == format.mChannelsPerFrame && wanted->mBitsPerChannel == format.mBitsPerChannel &&
-		       (wanted->mFormatFlags & kAudioFormatFlagIsSignedInteger) ? 0 : kAudioDeviceUnsupportedFormatError;
+		if (wanted->mSampleRate == format.mSampleRate && wanted->mFormatID == format.mFormatID &&
+		    wanted->mChannelsPerFrame == format.mChannelsPerFrame && wanted->mBitsPerChannel == format.mBitsPerChannel &&
+		    (wanted->mFormatFlags & kAudioFormatFlagIsSignedInteger)) {
+			return 0;
+		}
+		/* said each time: which format a client asked of which stream (the camera's capture audio, 18 December: -10868) */
+		say("hakios: audio: stream %u: format refused: %.0f Hz, '%c%c%c%c' flags 0x%x, %u channel(s) of %u bits, %u bytes a frame "
+		    "(only %.0f Hz, 16-bit integer, %u channel(s))\n", (unsigned)object, wanted->mSampleRate,
+		    (char)(wanted->mFormatID >> 24), (char)(wanted->mFormatID >> 16), (char)(wanted->mFormatID >> 8),
+		    (char)wanted->mFormatID, (unsigned)wanted->mFormatFlags, (unsigned)wanted->mChannelsPerFrame,
+		    (unsigned)wanted->mBitsPerChannel, (unsigned)wanted->mBytesPerFrame, format.mSampleRate,
+		    (unsigned)format.mChannelsPerFrame);
+		return kAudioDeviceUnsupportedFormatError;
 	}
 }
 
