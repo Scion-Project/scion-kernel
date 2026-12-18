@@ -58,6 +58,10 @@ jobs:
         run: |
           command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
           python3 tools/ios27/s9/hfs-grow-test.py
+      - name: "Gate channel roots fill the phones' USERDATA (gate/channel/fitroot.sh, lib/phonehashes.py): staged at the smallest recorded USERDATA less the console-log tail before the MANIFEST hash, idempotent, KEEP_SIZE=1 keeps it, and install refuses a root that would reach the tail"
+        run: |
+          command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
+          python3 gate/tests/rootfit_test.py
       - name: "The build Mac's inputs outside the repository (Xcode, KDK, donor ADT, template, inject record, firmware, loader) found in one place, a missing one named (tools/ios27/s9/stable-inputs.sh)"
         run: bash tools/ios27/s9/stable-inputs-test.sh
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
