@@ -4,12 +4,12 @@
  * It is the iOS 16.5 line's gnssd chip sequence (userland/src/gnss_chip.c, docs/gnss.md) without the daemon around it:
  *
  *   gnssrun state                      is /dev/hakios-gnss there, and is the hub's GNSS engine answering (nothing loaded)
- *   gnssrun run [-t SECONDS] [-f DIR] [-c S] [-k]
+ *   gnssrun run [-t SECONDS] [-f DIR] [-c S] [-k] [-g]
  *        the whole bring-up: the MiniMe's AR table cut (RPC 0x05), the external LNA's pin mux (P17 = 1), the hub's log to the
  *        host, GnssPvtDataStart, the ESW (DIR/gnss-esw-N-ADDR.bin, default /private/var/hakios/gnss) through PASSTHROUGH
  *        and the baseband's boot ROM, RESET, esw_ctrl (retain), CONFIG_SET without EXT_OSC, EXT_LNA, IDLE, ON, then the
- *        on-chip engine's disable_indoor + gnss_start; then it listens for SECONDS (default 600) and prints one status line
- *        every 10 s; every S seconds (default 120) without a satellite, gnss_stop + gnss_start, which makes the engine
+ *        on-chip engine's disable_indoor + gnss_start + its constellations (GPS, GLONASS, Galileo; -g: GPS only);
+ *        then it listens for SECONDS (default 600) and prints one status line every 10 s; every S seconds (default 120) without a satellite, gnss_stop + gnss_start, which makes the engine
  *        print its search table; at the end gnss_stop (-k keeps the receiver on).
  *
  * What it prints is counts only (tools/ios27/gnss/gnss_report.h): engine states, detections/attempts per constellation,
@@ -20,10 +20,9 @@
  * The device is the kernel's (drivers/input/ssp/hakios.ssp.c, made at shub=6); one program at a time has it.
  * Exit: 0 a fix was seen, 1 none (the last status line says how far it got), 2 usage, 3 the device or a step failed.
  */
-#include "gnss_chip.h"
+#include "gnss_bringup.h"
 #include "gnss_report.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -104,31 +103,6 @@ status(void)
 	fflush(stdout);
 }
 
-/* DIR/gnss-esw-<N>-<ADDR>.bin, in N order */
-static int
-segments(const char *dir, struct gc_segment *seg, char paths[][512], int max)
-{
-	DIR *d = opendir(dir);
-	struct dirent *e;
-	int n = 0;
-
-	if (d == NULL) return -1;
-	while ((e = readdir(d)) != NULL) {
-		unsigned idx, addr;
-		char tail[8];
-
-		if (sscanf(e->d_name, "gnss-esw-%u-%x.%7s", &idx, &addr, tail) != 3 || strcmp(tail, "bin") != 0) continue;
-		if (idx >= (unsigned)max) continue;
-		snprintf(paths[idx], 512, "%s/%s", dir, e->d_name);
-		seg[idx] = (struct gc_segment){ paths[idx], addr };
-		if ((int)idx + 1 > n) n = (int)idx + 1;
-	}
-	closedir(d);
-	for (int i = 0; i < n; i++)
-		if (seg[i].path == NULL) return -1;        /* a gap */
-	return n;
-}
-
 static void
 on_signal(int s)
 {
@@ -139,21 +113,19 @@ on_signal(int s)
 static int
 usage(void)
 {
-	fprintf(stderr, "usage: gnssrun state | gnssrun run [-t SECONDS] [-f ESW_DIR] [-c CHECKPOINT_S] [-k]\n");
+	fprintf(stderr, "usage: gnssrun state | gnssrun run [-t SECONDS] [-f ESW_DIR] [-c CHECKPOINT_S] [-k] [-g]\n");
 	return 2;
 }
 
 int
 main(int argc, char **argv)
 {
-	static const uint8_t pin_mux[2] = { 17, 1 }, pvt_on[1] = { 1 }, req_current[2] = { 0x0b, 0x00 };
-	static const unsigned facilities[] = { 0x0e, 0x16, 0x4f, 0x97 };
+	static const uint8_t pvt_on[1] = { 1 }, req_current[2] = { 0x0b, 0x00 };
 	struct gc_events ev = { .text = on_text, .state = on_state, .chip_assert = on_assert, .log = on_log };
-	struct gc_segment seg[8] = { { 0 } };
-	static char paths[8][512];
-	const char *dir = "/private/var/hakios/gnss";
+	static struct gb_esw esw;
+	const char *dir = GB_DEFAULT_DIR, *failed;
 	double secs = 600, checkpoint = 120, last_status, last_cp;
-	bool keep = false;
+	bool keep = false, gps_only = false;
 	int n, opt;
 
 	if (argc < 2) return usage();
@@ -175,51 +147,44 @@ main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "run") != 0) return usage();
 	optind = 2;
-	while ((opt = getopt(argc, argv, "t:f:c:k")) != -1) {
+	while ((opt = getopt(argc, argv, "t:f:c:kg")) != -1) {
 		switch (opt) {
 		case 't': secs = atof(optarg); break;
 		case 'f': dir = optarg; break;
 		case 'c': checkpoint = atof(optarg); break;
 		case 'k': keep = true; break;
+		case 'g': gps_only = true; break;
 		default: return usage();
 		}
 	}
 	if (secs <= 0 || checkpoint < 30) return usage();
-	n = segments(dir, seg, paths, 8);
+	n = gb_find_esw(dir, &esw);
 	if (n <= 0) { printf("gnssrun: no ESW (gnss-esw-N-ADDR.bin, no gaps) in %s\n", dir); return 3; }
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	if (gc_open(&ev) != 0) { printf("gnssrun: /dev/hakios-gnss: %s\n", strerror(errno)); return 3; }
 	printf("gnssrun: %d ESW pieces from %s; bring-up\n", n, dir);
-	if (gc_ar_table_cut() < 0 || gc_rpc(0x34, pin_mux, 2) != 0 || gc_pvt("enable_log_to_host_LOG_INFO_Overwrite") != 0) {
-		printf("gnssrun: FAILED before the ESW (AR cut, pin mux or log)\n"); gc_close(); return 3;
+	if ((failed = gb_power_on(&esw)) != NULL) {
+		printf("gnssrun: FAILED: %s\n", failed);
+		status();
+		gc_close();
+		return 3;
 	}
-	for (unsigned i = 0; i < sizeof(facilities) / sizeof(facilities[0]); i++) {
-		if (gc_log_facility(facilities[i]) != 0) { printf("gnssrun: FAILED: log facility %#x\n", facilities[i]); gc_close(); return 3; }
-		gc_poll(2);                                              /* a few, 2 s apart (docs/gnss.md) */
-	}
-	if (gc_rpc(0x1c, pvt_on, 1) != 0) { printf("gnssrun: FAILED: GnssPvtDataStart\n"); gc_close(); return 3; }
-	if (gc_esw_load(seg, n) != 0) { printf("gnssrun: FAILED: the ESW did not load\n"); gc_close(); return 3; }
-	printf("gnssrun: ESW loaded (%d blocks checked)\n", gc_esw_blocks());
-	if (gc_engine_on() != 0) { printf("gnssrun: FAILED: the engine did not come ON\n"); status(); gc_close(); return 3; }
-	if (gc_pvt("disable_indoor") != 0) { gc_close(); return 3; }
-	gc_poll(1);
-	if (gc_pvt("gnss_start") != 0) { printf("gnssrun: FAILED: gnss_start\n"); gc_close(); return 3; }
+	printf("gnssrun: ESW loaded (%d blocks checked), engine ON\n", gc_esw_blocks());
+	if (gb_search_start(gps_only) != 0) { printf("gnssrun: FAILED: gnss_start\n"); gc_close(); return 3; }
 	printf("gnssrun: searching for %.0f s (cold start, no assistance)\n", secs);
 	last_status = last_cp = mono();
 	for (double tsearch = mono(); !stop && mono() - tsearch < secs;) {
 		if (gc_poll(0.5) < 0) { printf("gnssrun: the device failed\n"); break; }
 		if (mono() - last_status >= 10) { status(); last_status = mono(); }
 		if (gr_stage(&st) < 3 && mono() - last_cp >= checkpoint) {   /* nothing tracked: let it print its table */
-			(void)gc_pvt("gnss_stop");
+			(void)gb_search_stop();
 			gc_poll(5);
-			(void)gc_pvt("disable_indoor");
-			gc_poll(1);
-			(void)gc_pvt("gnss_start");
+			(void)gb_search_start(gps_only);
 			last_cp = mono();
 		}
 	}
-	if (!keep) { (void)gc_pvt("gnss_stop"); gc_poll(5); }
+	if (!keep) { (void)gb_search_stop(); gc_poll(5); }
 	status();
 	printf("gnssrun: end: %s%s\n", stage_names[gr_stage(&st)], keep ? " (receiver left on)" : "");
 	gc_close();
