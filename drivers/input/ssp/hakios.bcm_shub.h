@@ -473,7 +473,7 @@ shub_patch_check(const uint8_t *p, size_t len, struct shub_patch_info *info)
  * the sensors (sensor_list.h) and the size of each one's sample on the S9's firmware (ssp_data.c's get_*_sensordata,
  * with CONFIG_SENSORS_SSP_LIGHT_REPORT_LUX and without _LIGHT_MAX_GAIN_2BYTE, as starlte has them; the magnetometer's
  * with the overflow byte of CONFIG_SSP_SUPPORT_MAGNETIC_OVERFLOW, which starlte's defconfig does not name but its
- * firmware sends: 8 bytes, seen in the hub's frames on the phone, 3 November)
+ * firmware sends: 8 bytes, as the hub's frames on the phone show)
  */
 #define SSP_ACCEL               0
 #define SSP_GYRO                1

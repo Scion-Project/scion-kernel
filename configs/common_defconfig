@@ -3141,19 +3141,19 @@ CONFIG_MODEM_AGAIN=y
 # Sensors (23)
 #
 
-# read by hakios.ssp.c (kernel)
+# bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
 # CONFIG_SHUB is not set
 
 # the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
 # CONFIG_SHUB_ACC_CAL is not set
 
-# the accelerometer's (and gyroscope's) position in the formation of step 5
+# the accelerometer's (and gyroscope's) position in the sensor formation sent when SSP starts
 # CONFIG_SHUB_ACC_POS is not set
 
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_AP_AWAKE is not set
 
-# at step 2, power the CHUB domain on if step 1 found it off, using the PMU's chub_on sequence
+# when powering up, power the CHUB domain on if the look found it off, using the PMU's chub_on sequence
 # CONFIG_SHUB_CHUB_ON is not set
 
 # read by hakios.ssp.c (kernel)
@@ -3162,7 +3162,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_DIV is not set
 
-# with step 6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
+# with shub=6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
 # CONFIG_SHUB_GNSS_PROBE is not set
 
 # the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
@@ -3171,7 +3171,7 @@ CONFIG_MODEM_AGAIN=y
 # wait for MCU_RESP before every exchange, as Samsung's driver does
 # CONFIG_SHUB_HELLO is not set
 
-# power the hub off again (NSTDBY low) when the steps end or one fails
+# power the hub off again (NSTDBY low) when the bring-up ends or fails
 # CONFIG_SHUB_KEEP is not set
 
 # tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's starlte_display_power.c; ...
@@ -3201,10 +3201,10 @@ CONFIG_MODEM_AGAIN=y
 # RPC that carries SSP to the hub
 # CONFIG_SHUB_REQ_RPC is not set
 
-# with step 6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
+# with shub=6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
 # CONFIG_SHUB_SAY is not set
 
-# with step 6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
+# with shub=6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
 # CONFIG_SHUB_SELFREAD is not set
 
 # read by hakios.ssp.c (kernel)

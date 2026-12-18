@@ -14,31 +14,31 @@
  * (tools/ios27/adt-firmware.py puts it there; the fork's bsd/dev/starlte_fw.c answers hakios_image_file() from it).
  * Runs only when the SoC base address is the Exynos 9810's (0x10000000).
  *
- * Boot args. Nothing is touched without shub=N; the others apply only to the steps that use them.
- *   shub=N   run steps 1..N (N is capped at 6); each step includes the ones before it:
- *            1  read only: CHUB power domain and clocks (nothing of CHUB is read unless both are on, since a block
+ * Boot args. Nothing is touched without shub=N; the others apply only to the levels that use them.
+ *   shub=N   bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS):
+ *            1  look, read only: CHUB power domain and clocks (nothing of CHUB is read unless both are on, since a block
  *               whose domain or clock is off can stop the bus), LDO37, the SPI's clocks and pins, the hub's five pins
- *            2  power up: LDO37 on if off, SPI set up, AP_SLEEP high, NSTDBY low 20 ms then high (the chip leaves
+ *            2  power: power up: LDO37 on if off, SPI set up, AP_SLEEP high, NSTDBY low 20 ms then high (the chip leaves
  *               standby and starts in its ROM); MCU_REQ / MCU_RESP tried once; read what the chip sends
  *            3  ROM: autobaud burst, transport layer sync, version request (RPC 0x00, answered by RPC 0x03): the
  *               chip's ASIC and ROM versions
  *            4  firmware: read and check the patch, write it record by record (RPC 0x05, reliable packets, each
  *               acknowledged), start it (RPC 0x2E at PatchAddress 0x00800161), sync again, read the application's
  *               version
- *            5  SSP: wait for the hub's "sensor init done", WHOAMI (0x55), send the sensor formation (from the device
+ *            5  protocol (SSP): wait for the hub's "sensor init done", WHOAMI (0x55), send the sensor formation (from the device
  *               tree), read the sensors found (SENSOR_SCANNING), the firmware revision and the accelerometer range
- *            6  enable the sensors in shub_sensors and read samples for as long as the phone runs. The USB console's
+ *            6  sensors: enable the sensors in shub_sensors and read samples for as long as the phone runs. The USB console's
  *               "sensors" shows the last of each; /dev/hakios-sensors hands them to user space (sys/hakios.sensors.h;
  *               the reader is userland/src/inject.c in backboardd, which turns them into HID events; on the ios-27 tree
  *               the kernel's own HID services take them (hakios_ssp_tap()) and tools/ios27/sensors/orientation.c in
  *               backboardd reads the device for the orientation). A line of text written to the device is logged.
- *   shub_sensors=<mask>  sensors step 6 enables, a bitmap of Samsung's sensor numbers (sensor_list.h: 0 accel, 1 gyro,
+ *   shub_sensors=<mask>  sensors shub=6 enables, a bitmap of Samsung's sensor numbers (sensor_list.h: 0 accel, 1 gyro,
  *            4 magnetometer, 5 pressure, 7 proximity, 9 light). Default 0x2b3, those six. Only sensors the hub
  *            found are enabled.
  *   shub_ms=<n>          sample period in ms (default 20; light, proximity and pressure use 200)
  *   shub_div=<n>         USI_CHUB00 clock divider ratio, 0-15 (default 15: at most 1/16 of CHUB's bus clock, divided
  *            by 4 again in the SPI, about 5.5 MHz; Samsung runs it up to 25 MHz). 255 leaves it as found.
- *   shub_chub_on=1       at step 2, power the CHUB domain on if step 1 found it off, using the PMU's chub_on sequence
+ *   shub_chub_on=1       when powering up, power the CHUB domain on if the look found it off, using the PMU's chub_on sequence
  *            from Samsung's flexpmu tables. Default: stop.
  *   shub_ap_awake=0      do not tell the hub that the AP is awake (default 1 on the S9+: WAKEUP and RESUME after the
  *                        setup, as Samsung's sensor HAL and resume path do; a hub that thinks the AP asleep keeps parts
@@ -55,23 +55,23 @@
  *   shub_cold=0          leave LDO37 on at a warm start (default 1 on the S9+: off for 100 ms, so a hub that stopped
  *                        answering starts again from cold); shub_cold=1 does the same on another phone, where the
  *                        default is 0 (the S9 has not run it)
- *   shub_keep=0          power the hub off again (NSTDBY low) when the steps end or one fails. Default 1: leave it
+ *   shub_keep=0          power the hub off again (NSTDBY low) when the bring-up ends or fails. Default 1: leave it
  *            running, which the sensors need.
  *   shub_log=1           log the first bytes of every SPI frame (very loud). The first 40 frames are always logged.
  *   shub_hello=1         wait for MCU_RESP before every exchange, as Samsung's driver does. Default: raise MCU_REQ,
  *            wait 1 ms, then transfer: on the S9 MCU_RESP reads 0 whatever the chip does, and the chip answers
  *            without it.
- *   shub_say=<n>         with step 6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
+ *   shub_say=<n>         with shub=6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
  *            those seconds (counts; mm/s2 and thousandths of a degree a second), how many samples came, the longest
  *            step between two by the hub's own clock, how many steps were late (over two and a half periods), and how
  *            far the gyroscope says the phone has turned about each axis since the start (its samples summed)
- *   shub_selfread=<n>    with step 6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
+ *   shub_selfread=<n>    with shub=6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
  *            from inside the kernel, as a program would (vnode_open, vn_rdwr); says each sensor's samples a second,
  *            the longest step between two and how many the queue lost. For a kernel whose user space has no reader
  *            yet. sysctl kern.hakios.sensors_selfread=n reads for n more.
  *   shub_req_rpc=<n>     RPC that carries SSP to the hub. Default 0x20: inferred from the hub's answers in RPC 0x21,
  *            not observed (lhd builds it). shub_req_len=0 sends the SSP bytes without the u16 length before them.
- *   shub_acc_pos=<0-7>   the accelerometer's (and gyroscope's) position in the formation of step 5. Default: the device
+ *   shub_acc_pos=<0-7>   the accelerometer's (and gyroscope's) position in the sensor formation sent when SSP starts. Default: the device
  *            tree's, 4 on the S9 (starlte), 7 on the S9+ (star2lte).
  *   shub_acc_cal=X,Y,Z   the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
  *            (factory/accel_lsm6dsl.c set_accel_cal(): SSP 0xCE, s16 x, y, z). The numbers are the three little-endian
@@ -80,7 +80,7 @@
  *   shub_peek=1          GNSS bring-up: add a memory reader to the hub's firmware as it is loaded (SSP READ of 0xEC,
  *            data = address: the hub's bytes there; see load_patch() and docs/gnss.md). /dev/hakios-gnss (made at
  *            shub=6 whatever this says) carries raw RPCs and SSP transactions for user space (userland/src/gnsstool.c).
- *   shub_gnss_probe=1    with step 6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
+ *   shub_gnss_probe=1    with shub=6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
  *            what came ("shub: GNSS probe: ..."): the navigation stream on (RPC 0x1C), one CONTROL(report your state)
  *            (RPC 0x1E), two seconds for the STATE_REPORT, the stream off again. No state is asked for, nothing is
  *            loaded or configured, no time, position or orbit data is given (hakios.gnss_meif.h; docs/gnss.md).
@@ -198,7 +198,7 @@
 #define GATE_ON                 (1u << 21)
 
 /*
- * Sensor formation values sent in step 5, from the device tree (ssp-acc-position, ssp-mag-position; Samsung's
+ * Sensor formation values sent when SSP starts, from the device tree (ssp-acc-position, ssp-mag-position; Samsung's
  * set_sensor_position() sends the accelerometer's twice, for the gyroscope of the same LSM6DSL). The hub turns the
  * chips' axes into Android's with them, so a wrong one turns every motion sample (and iOS's orientation) by 90 degrees
  * or mirrors it. The S9 (exynos9810-starlte_*_26.dts) mounts the LSM6DSL at position 4, the S9+
@@ -246,7 +246,15 @@ static struct hakios_exynos_spi bus = {
 };
 
 static vm_offset_t pmu, cmu_top, cmu_chub, gpio_chub, alive, peric0;
-static uint32_t steps, keep = 1, log_frames, div_ratio = 15, chub_on_ok;
+/* shub=N: how far the hub is brought up; each level includes the ones below it */
+#define SHUB_LOOK               1       /* read only: CHUB's power and clocks, LDO37, the SPI's and the hub's pins */
+#define SHUB_POWER              2       /* the hub powered and out of standby; what it sends read */
+#define SHUB_ROM                3       /* the ROM's transport synced, its version read */
+#define SHUB_FIRMWARE           4       /* the firmware patch written and started */
+#define SHUB_PROTOCOL           5       /* SSP: the hub's sensors set up and listed */
+#define SHUB_SENSORS            6       /* the sensors on and read for as long as the phone runs */
+
+static uint32_t level, keep = 1, log_frames, div_ratio = 15, chub_on_ok;
 static uint32_t cold_start;                     /* shub_cold: LDO37 off and on at a warm start (hakios_ssp_init(): 1 on
                                                  * the S9+, where it was run; 0 elsewhere unless asked) */
 static uint32_t ap_awake;                       /* shub_ap_awake: WAKEUP and RESUME after the setup (hakios_ssp_init(): 1 on the S9+) */
@@ -1684,7 +1692,7 @@ post_sample(const struct shub_sample *s)
 /*
  * The rate each sensor is read at, as user space asks for it (write() below): what iOS's clients of the sensor want,
  * so that the hub does not stream the accelerometer, the gyroscope and the magnetometer at 50 Hz to a backboardd
- * that throws the samples away (12 November: backboardd at 12% of a core with the screen off, doing just that).
+ * that throws the samples away (backboardd used 12% of a core with the screen off doing that).
  * RATE_BOOT is the boot's rate (shub_ms, or 200 ms for light, proximity and pressure); 0 is off. run() carries the
  * changes out between its reads (apply_rates()); the last close puts every sensor back to the boot's rate, so a
  * reader that dies leaves nothing switched off.
@@ -2399,7 +2407,7 @@ lcd_turn(void)
 static char console_cmd[64];
 static void console_do(void);
 
-/* the rate step 6 reads a sensor at: shub_ms, but 200 ms for light, proximity and pressure */
+/* the rate a sensor is switched on at: shub_ms, but 200 ms for light, proximity and pressure */
 static uint32_t
 boot_ms(uint8_t id)
 {
@@ -2409,7 +2417,7 @@ boot_ms(uint8_t id)
 /*
  * Carry out the rates user space asked for (sensors_write()): off is the hub's SENSOR_REMOVE, a new period of a sensor
  * that is on its CHANGE_DELAY (as Samsung's driver does; REMOVE and ADD if the hub does not take it), on is ADD. Only
- * the sensors step 6 enabled (shub_sensors and found) are touched.
+ * the sensors switched on at the start (shub_sensors and found) are touched.
  */
 static void
 apply_rates(void)
@@ -2521,9 +2529,9 @@ run(void)
 	}
 }
 
-/* Run steps 2 to `steps`; also used again by the console's "retry". Returns false if a step stopped. */
+/* Bring the hub from off up to `level`; also used again by the console's "retry". False if it stopped short. */
 static bool
-from_step2(void)
+bring_up(void)
 {
 	if (!power_on()) {
 		return false;
@@ -2536,7 +2544,7 @@ from_step2(void)
 	}
 	(void)exchange(NULL, 0);
 	say("shub: 2: %llu bytes read from the chip, status %02x\n", bytes_in, last_status);
-	if (steps < 3) {
+	if (level < SHUB_ROM) {
 		return true;
 	}
 	state = "ROM";
@@ -2545,15 +2553,15 @@ from_step2(void)
 	if (!autobaud_and_sync("3") || !ask_version("3")) {
 		return false;
 	}
-	if (steps < 4 || !load_patch()) {
-		return steps < 4;
+	if (level < SHUB_FIRMWARE || !load_patch()) {
+		return level < SHUB_FIRMWARE;
 	}
 	state = "application";
-	if (steps < 5 || !ssp_init()) {
-		return steps < 5;
+	if (level < SHUB_PROTOCOL || !ssp_init()) {
+		return level < SHUB_PROTOCOL;
 	}
 	state = "SSP";
-	if (steps >= 6) {
+	if (level >= SHUB_SENSORS) {
 		run();
 	}
 	return true;
@@ -2562,8 +2570,8 @@ from_step2(void)
 static void
 shub_thread(void *param, __unused wait_result_t wr)
 {
-	steps = (uint32_t)(uintptr_t)param;
-	say("shub: the S9's sensor hub, %u steps\n", steps);
+	level = (uint32_t)(uintptr_t)param;
+	say("shub: the S9's sensor hub, %u steps\n", level);
 	pmu = ml_io_map(PMU_PA, 0x5000);
 	cmu_top = ml_io_map(CMU_TOP_PA, 0x4000);
 	cmu_chub = ml_io_map(CMU_CHUB_PA, 0x4000);
@@ -2580,10 +2588,10 @@ shub_thread(void *param, __unused wait_result_t wr)
 	if (!look() && !chub_on_ok) {
 		goto out;
 	}
-	if (steps < 2) {
+	if (level < SHUB_POWER) {
 		goto done;
 	}
-	(void)from_step2();
+	(void)bring_up();
 done:
 	if (keep == 0) {
 		power_off("the steps are done (shub_keep=0)");
@@ -2762,11 +2770,11 @@ console_do(void)
 		say("sensors: raw read: %02x %02x %02x %02x %02x %02x %02x %02x (MCU_RESP %u)\n", rxf[0], rxf[1], rxf[2], rxf[3],
 		    rxf[4], rxf[5], rxf[6], rxf[7], mcu_resp());
 	} else if (strcmp(a, "retry") == 0) {
-		if (steps < 2) {
-			steps = 6;
+		if (level < SHUB_POWER) {
+			level = SHUB_SENSORS;
 		}
-		say("sensors: steps 2 to %u again\n", steps);
-		(void)from_step2();
+		say("sensors: steps 2 to %u again\n", level);
+		(void)bring_up();
 	}
 }
 
@@ -2782,8 +2790,8 @@ hakios_ssp_init(void)
 	if (pe_arm_get_soc_base_phys() != EXYNOS_SOC_BASE_PA) {
 		return;                 /* Exynos 9810 only */
 	}
-	if (n > 6) {
-		n = 6;
+	if (n > SHUB_SENSORS) {
+		n = SHUB_SENSORS;
 	}
 	PE_parse_boot_argn("shub_keep", &keep, sizeof(keep));
 	cold_start = strcmp(HAKIOS_DEVICE, "star2lte") == 0;
@@ -2830,7 +2838,7 @@ hakios_ssp_init(void)
 		period_ms = 5;
 	}
 	PE_parse_boot_argn("shub_say", &say_s, sizeof(say_s));
-	if (n >= 6) {
+	if (n >= SHUB_SENSORS) {
 		uint32_t selfread = 0;
 
 		make_device();          /* before the hub thread starts, so backboardd finds it at launch */
@@ -2880,7 +2888,7 @@ hakios_ssp_console(const char *arg)
 {
 	uint64_t t = now_ns();
 
-	if (steps == 0) {
+	if (level == 0) {
 		say("sensors: the sensor hub is not started (shub=N)\n");
 		return;
 	}
