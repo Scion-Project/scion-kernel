@@ -32,6 +32,7 @@ drivers/soc/exynos/hakios.exynos_gpio.h bsd/dev/hakios.exynos_gpio.h
 drivers/soc/exynos/hakios.exynos_gpio_rmw.h bsd/dev/hakios.exynos_gpio_rmw.h
 drivers/input/ssp/hakios.ssp.c bsd/dev/hakios.ssp.c
 drivers/input/ssp/hakios.bcm_shub.h bsd/dev/hakios.bcm_shub.h
+drivers/input/ssp/hakios.ssp_hw.h bsd/dev/hakios.ssp_hw.h
 drivers/input/ssp/hakios.gnss_meif.h bsd/dev/hakios.gnss_meif.h
 drivers/input/ssp/hakios.ssp_lcd.h bsd/dev/hakios.ssp_lcd.h
 drivers/input/ssp/hakios.shub_hid.h iokit/Kernel/arm/hid/hakios.shub_hid.h
