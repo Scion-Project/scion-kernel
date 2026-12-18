@@ -66,7 +66,11 @@ the accelerometer's sign turned (lying face up: Android +1 g on z, iOS -1 g).
 
 The hub reads all four by default (`shub_sensors` 0x2b3; light, proximity and pressure every 200 ms, the magnetometer
 every 20 ms), and their samples have reached `/dev/hakios-sensors` since November. The fork's `SweetHIDSensors.cpp`
-now has a HID event service for each, every one behind its own bit of `shub_hid`:
+now has a HID event service for each, every one behind its own bit of `shub_hid`. Each sensor's whole path (the hub's
+bytes, the unit, the check, the event's value) is one header of `drivers/input/ssp/`: `hakios.ssp_light.h`,
+`hakios.ssp_prox.h`, `hakios.ssp_mag.h`, `hakios.ssp_baro.h` (and `hakios.ssp_motion.h` for the accelerometer and the
+gyroscope's counts), read both by the driver (`hakios.ssp_samples.c`) and by `SweetHIDSensors.cpp` through
+`hakios.shub_hid.h`:
 
 | Bit | Service | Event | Sent |
 |---|---|---|---|
@@ -85,14 +89,17 @@ The rule over all four: **a reading that is not one gives no event.**
   three such readings are logged ("SWEET HID: the ... reading ... is not one").
 - Nothing is sent before the first valid reading.
 
-`tools/shub-hid-test.sh` (CI) checks the header against the hub's own lines in `tools/shub-hid/recorded.txt`:
+`tools/shub-hid-test.sh` (CI) checks the headers against the hub's own lines in `tools/shub-hid/recorded.txt`:
 - all 28 recorded `Sensor_Baro-<raw>,<hPa>` lines agree with raw / 4096 to the hundredth;
 - the console's last samples convert: 370 lux at 4430 K, far, 1011.14 hPa (101.11 kPa in the event), and 54.3 uT, which
   is the earth's field;
 - invalid values give nothing, and the light's and the proximity's sending rules hold;
 - no conversion overflows over the hub's whole range;
-- 13 copies of the header, each with one conversion or rule broken on purpose (the pressure in hPa or Pa, a range not
-  checked, a negative lux taken, the magnetometer at 0.15 uT, ...), must each fail.
+- each sensor's sample taken apart from bytes gives its fields: little-endian, signed where the hub's field is, each at
+  its offset, and the accelerometer's and gyroscope's counts become mm/s2 and mdps as the driver logs them;
+- 22 copies of the headers, each with one decoder, conversion or rule broken on purpose (the pressure in hPa or Pa, a
+  range not checked, a negative lux taken, the magnetometer at 0.15 uT, the gyroscope read as s16, the samples read
+  big-endian, ...), must each fail.
 
 The barometer's reader on iOS 27 is locationd (its `CLPressure`, read in the 24B156 binary): it opens HID page 0x20 /
 usage 0x31 only on a phone whose capabilities list a barometer (the iPhone12,1 identity does), sets a report interval

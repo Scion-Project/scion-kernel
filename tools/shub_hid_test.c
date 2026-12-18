@@ -2,6 +2,8 @@
  * drivers/input/ssp/hakios.shub_hid.h on this machine (tools/shub-hid-test.sh): the S9's environment sensors as iOS's HID
  * events, checked against lines the hub really logged (tools/shub-hid/recorded.txt), and the rule that nothing is
  * invented: an invalid reading gives no event, and nothing is sent before the first valid one.
+ * Also the hub's samples taken apart byte by byte (hakios.ssp_motion.h and the four sensors' headers): little-endian,
+ * signed where the hub's field is, each value at its offset.
  * usage: shub_hid_test RECORDED.txt
  * SPDX-License-Identifier: MIT-0
  */
@@ -9,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../drivers/input/ssp/hakios.shub_hid.h"
+#include "../drivers/input/ssp/hakios.ssp_motion.h"
 
 static int failures;
 
@@ -227,6 +230,61 @@ prox_policy(void)
 	CHECK(p.mask == SHUB_HID_PROX_RECEIVER);
 }
 
+/* the hub's samples as bytes, each field little-endian, signed where it is; and what each decoder must make of them */
+static void
+decoders(void)
+{
+	int32_t v[4];
+
+	/* barometer: s32 4141610 (1011.14 hPa), s16 -1 */
+	static const uint8_t baro[6] = { 0x2a, 0x32, 0x3f, 0x00, 0xff, 0xff };
+	memset(v, 0, sizeof(v));
+	ssp_baro_sample(baro, v);
+	CHECK(v[0] == 4141610 && v[1] == -1);
+	CHECK(shub_hid_hpa_centi(v[0]) == 101114);
+
+	/* accelerometer: s16 -775, 3466, 8997 */
+	static const uint8_t acc[6] = { 0xf9, 0xfc, 0x8a, 0x0d, 0x25, 0x23 };
+	memset(v, 0, sizeof(v));
+	ssp_accel_sample(acc, v);
+	CHECK(v[0] == -775 && v[1] == 3466 && v[2] == 8997);
+	/* 8997 counts at 8 g: 9807 * 8 * 8997 / 32768 = 21541 mm/s2 (rounded toward zero) */
+	CHECK(ssp_accel_mm_s2(v[2], SSP_ACCEL_RANGE_DEFAULT) == 21541);
+	CHECK(ssp_accel_mm_s2(-32768, 2) == -2 * SSP_GRAVITY_MM_S2);
+
+	/* gyroscope: s32 -123456, 70000, -1; a count is 35/1000 mdps */
+	static const uint8_t gyr[12] = { 0xc0, 0x1d, 0xfe, 0xff, 0x70, 0x11, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff };
+	memset(v, 0, sizeof(v));
+	ssp_gyro_sample(gyr, v);
+	CHECK(v[0] == -123456 && v[1] == 70000 && v[2] == -1);
+	CHECK(ssp_gyro_mdps(v[0]) == -4320);    /* -123456 * 35 / 1000 = -4320.96 */
+	CHECK(ssp_gyro_mdps(1000) == SSP_GYRO_STEP_MDPS);
+	CHECK(ssp_gyro_mdeg(1000000) == SSP_GYRO_STEP_MDPS);
+
+	/* magnetometer: s16 1870, 333, -3079, u8 accuracy 3, u8 overflow 1 (not used) */
+	static const uint8_t mag[8] = { 0x4e, 0x07, 0x4d, 0x01, 0xf9, 0xf3, 0x03, 0x01 };
+	memset(v, 0, sizeof(v));
+	ssp_mag_sample(mag, v);
+	CHECK(v[0] == 1870 && v[1] == 333 && v[2] == -3079 && v[3] == 3);
+
+	/* light: u32 lux 70000, u32 colour temperature 5200 */
+	static const uint8_t light[10] = { 0x70, 0x11, 0x01, 0x00, 0x50, 0x14, 0x00, 0x00, 0x10, 0x02 };
+	memset(v, 0, sizeof(v));
+	ssp_light_sample(light, v);
+	CHECK(v[0] == 70000 && v[1] == 5200);
+	/* a lux above 2^31 is a negative int32, and not a reading */
+	static const uint8_t huge[8] = { 0, 0, 0, 0x80, 0, 0, 0, 0 };
+	uint32_t lux;
+	ssp_light_sample(huge, v);
+	CHECK(v[0] < 0 && !shub_hid_lux(v[0], &lux));
+
+	/* proximity: u8 near, u16 ADC 0x0312 */
+	static const uint8_t prox[3] = { 0x01, 0x12, 0x03 };
+	memset(v, 0, sizeof(v));
+	ssp_prox_sample(prox, v);
+	CHECK(v[0] == 1 && v[1] == 0x0312);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -239,6 +297,7 @@ main(int argc, char **argv)
 	ranges();
 	als_policy();
 	prox_policy();
+	decoders();
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);
 		return 1;

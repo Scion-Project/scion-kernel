@@ -244,7 +244,7 @@ jobs:
         run: sh tools/bcm-shub-test.sh
       - name: The one question the kernel asks the Galaxy S9's GNSS engine (hakios.gnss_meif.h) is framed as the chip wants it, hostile answers are read safely, and 15 deliberate faults are each caught (sanitizers)
         run: sh tools/gnss-meif-test.sh
-      - name: The Galaxy S9's light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
+      - name: The Galaxy S9's sensor hub samples decode field by field, and its light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
         run: sh tools/shub-hid-test.sh
       - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
         run: sh tools/ios27/camera/build-test.sh

@@ -27,10 +27,21 @@ input/ssp bsd/dev/hakios.ssp_console.c
 input/ssp bsd/dev/hakios.bcm_shub.h
 input/ssp bsd/dev/hakios.ssp_hw.h
 input/ssp bsd/dev/hakios.ssp_internal.h
+input/ssp bsd/dev/hakios.ssp_bytes.h
+input/ssp bsd/dev/hakios.ssp_motion.h
+input/ssp bsd/dev/hakios.ssp_mag.h
+input/ssp bsd/dev/hakios.ssp_baro.h
+input/ssp bsd/dev/hakios.ssp_light.h
+input/ssp bsd/dev/hakios.ssp_prox.h
 input/ssp bsd/dev/hakios.gnss_meif.h
 input/ssp bsd/dev/hakios.ssp_lcd.h
 input/ssp bsd/dev/hakios.ssp_logmask.h
 input/ssp iokit/Kernel/arm/hid/hakios.shub_hid.h
+input/ssp iokit/Kernel/arm/hid/hakios.ssp_bytes.h
+input/ssp iokit/Kernel/arm/hid/hakios.ssp_light.h
+input/ssp iokit/Kernel/arm/hid/hakios.ssp_prox.h
+input/ssp iokit/Kernel/arm/hid/hakios.ssp_mag.h
+input/ssp iokit/Kernel/arm/hid/hakios.ssp_baro.h
 virtio   bsd/dev/hakios.virtio_input.c
 
 storage/ufs bsd/dev/hakios.ufs.c

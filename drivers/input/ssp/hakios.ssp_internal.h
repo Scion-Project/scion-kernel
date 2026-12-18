@@ -21,6 +21,11 @@
 #include "hakios.ssp_lcd.h"
 #include "hakios.ssp_logmask.h"
 #include "hakios.ssp_hw.h"
+#include "hakios.ssp_motion.h"
+#include "hakios.ssp_mag.h"
+#include "hakios.ssp_baro.h"
+#include "hakios.ssp_light.h"
+#include "hakios.ssp_prox.h"
 
 #define SSP_SYM_STR2(x)         #x
 #define SSP_SYM_STR(x)          SSP_SYM_STR2(x)
