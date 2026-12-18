@@ -126,7 +126,7 @@ base = {'cc_steps': {'steps': {'cc open': {'n2c_ms': 3000.0, 'compile_ms': 2800.
                                 'notes': {'n2c_ms': 200.0, 'compile_ms': 2900.0}}}, 'image': {'name': 'test'}, 'fps': {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4} for g in ('flicks', 'settings', 'openclose', 'switcher')},
         'crash_sigs': ['chronod sig 6 pc+0x101fc'], 'known_fail': []}
 okshot = {'ok': True, 'ssim': 0.95, 'fails': []}
-def run(mut=None, quick=False, kf=()):
+def run(mut=None, quick=False, kf=(), stable=None):
     d = tempfile.mkdtemp(dir=T); os.makedirs(d + '/results')
     res = dict(boot={'ok': True, 'backboardd_proven': True, 'springboard_native': True, 'bridge': [], 'markers': [], 'not_allowed': []},
                lock=[{'W': '3', 'dark': '1', 'extra': '0', 'wake_s': '0.2'}] * (10 if quick else 50),
@@ -148,7 +148,7 @@ def run(mut=None, quick=False, kf=()):
     # the cc leg's marks: four walk steps of 20 s, then the Control Centre cycles and the shots (py/ccsteps.py)
     open(d + '/marks-walk.txt', 'w').write('21:00:00 walk cc open\n21:00:20 walk nc\n21:00:40 walk safari\n21:01:00 walk notes\n')
     open(d + '/marks-cc.txt', 'w').write('log /dev/null\n21:01:20 cc cycles home 20 lock 10\n21:02:00 shot cc-home big 50\n')
-    return report.judge(d, quick, dict(base, known_fail=list(kf)))
+    return report.judge(d, quick, dict(base, known_fail=list(kf)), stable=stable)
 check('good run: PASS', run()['verdict'] == 'PASS')
 check('good quick run: PASS (the CLI turns it into PASS-QUICK, which never promotes)', run(quick=True)['verdict'] == 'PASS')
 V = {
@@ -221,6 +221,27 @@ r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])
 check('a known-fail item that now passes is reported FIXED', any(i['status'] == 'FIXED' and i['item'] == 'tear' for i in r['items']))
+# fps reference follows stable, ONE WAY (18 Dec): a promote may raise the reference (report.raise_ref), never lower it
+GS = ('flicks', 'settings', 'openclose', 'switcher')
+be = {g: {'fps': 57.0, 'gt33': 3.0, 'spread': 0.4, 'gt33_spread': 0.3, 'run': 'S-r1 S-r2 S-r3 S-r4', 'image': 'S', 'runs': [57.0] * 4} for g in GS}
+low = report.raise_ref(be, None, {g: {'fps': 56.2, 'gt33': 3.4} for g in GS}, 'S2', None, 'S2-gate')
+check('no ratchet: a promoted run 0.8 fps under leaves the reference at 57.0 (and gt33 at 3.0)',
+      all(low['fps'][g]['fps'] == 57.0 and low['fps'][g]['gt33'] == 3.0 for g in GS))
+high = report.raise_ref(be, low, {g: {'fps': 57.6, 'gt33': 2.8} for g in GS}, 'S3', None, 'S3-gate')
+again = report.raise_ref(be, high, {g: {'fps': 56.9, 'gt33': 3.1} for g in GS}, 'S4', None, 'S4-gate')
+check('a promoted run 0.6 over raises it to 57.6; a later one under does not take it back down',
+      all(high['fps'][g]['fps'] == 57.6 and again['fps'][g]['fps'] == 57.6 and again['fps'][g]['gt33'] == 2.8 for g in GS))
+base_fps0 = base['fps']; base['fps'] = be
+r = run(stable=again)
+check('fps: the raised reference (57.6) judges the next candidate: 57.1 is inside 57.6 - 1.0: PASS, and the line says so',
+      r['verdict'] == 'PASS' and all('raised by S3' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+r = run(lambda r: r['fps']['openclose'].update(fps=56.5), stable=again)
+check('fps: under the raised reference by more than the margin (56.5 < 57.6 - 1.0): FAIL', r['verdict'] == 'FAIL')
+stale = dict(again, fps={g: dict(v, baseline_run='old measurement') for g, v in again['fps'].items()})
+r = run(lambda r: r['fps']['openclose'].update(fps=56.5), stable=stale)
+check('fps: a stable file raised from an older measurement is not used once a re-baseline commit replaced it: PASS vs 57.0',
+      r['verdict'] == 'PASS' and all('ref S, 4 run(s)' in i['detail'] for i in r['items'] if i['item'].startswith('fps.')))
+base['fps'] = base_fps0
 r = run(lambda r: r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: phone clock 16:30 is 30 min from the day window edge'}}))
 check('shots near a phase change: INCONCLUSIVE, not PASS or FAIL', r['verdict'] == 'INCONCLUSIVE' and sum(i['status'] == 'INCONCLUSIVE' for i in r['items']) == 3)
 r = run(lambda r: (r.update(shots={'_phase': {'inconclusive': 'INCONCLUSIVE: x'}}), r['fps']['settings'].update(fps=55.0)))
