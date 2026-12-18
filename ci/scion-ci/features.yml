@@ -184,3 +184,9 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)torch=1(\s|$)'
   arg: torch
+- key: shub_lcd
+  switch: shub_lcd=1
+  what: the sensor hub told when the screen goes off and on (#641)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)shub_lcd=1(\s|$)'
+  arg: shub_lcd
