@@ -190,3 +190,9 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)shub_lcd=1(\s|$)'
   arg: shub_lcd
+- key: hevcenc
+  switch: hevcenc=1
+  what: a software HEVC encoder for HEIC writes (#692)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)hevcenc=1(\s|$)'
+  arg: hevcenc

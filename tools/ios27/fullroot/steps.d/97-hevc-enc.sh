@@ -6,15 +6,16 @@
 # kvazaar (BSD-3-Clause, fetched at a pinned commit) behind tools/ios27/hevcenc/hevcenc27.c, built here with the builder's
 # Xcode (tools/ios27/hevcenc/build.sh) as /usr/lib/hevcenc27.dylib and recorded for insertion into videocodecd (where iOS
 # 27's VideoToolbox runs encoders for its clients). It registers as software, under its own ID, never as Apple's encoder.
-# Two switches, both off by default until the phone test passes:
-#   ENABLE_HEVC_ENC=1  this step puts the library on the root (and the probe); without it the step does nothing.
-#   hevcenc=1          on the boot image's command line: without it the library registers nothing (one console line).
+# Two switches, both ON by default since the enable sweep of 18 Dec (merge-first; the phone test follows on the main image):
+#   ENABLE_HEVC_ENC=0  leaves the step out (the library and the probe are not put on the root).
+#   hevcenc=0          on the boot image's command line (tools/ios27/cmdline/starlte-rc.txt has hevcenc=1): the library
+#                      registers nothing (one console line).
 #   HEVC_ENC_PROGRAMS  the programs the library is inserted into (default: videocodecd). The phone test may add the
 #                      writers themselves ("videocodecd PosterBoard chronod heicprobe") if VideoToolbox turns out to encode
 #                      in the writer's own process.
 # Also the phone test's probe: /usr/local/bin/heicprobe and its launchd job /usr/local/share/scion/heicprobe.plist (not in
 # LaunchDaemons: it runs only when bootstrapped by hand), and kvazaar's licence at /usr/local/share/scion/licenses/kvazaar.txt. undo: the library, its record, the probe and its job taken off.
-# Idempotent. NOT run on a phone yet.
+# Idempotent.
 set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
 feature_setup 97-hevc-enc HEVC_ENC
@@ -48,9 +49,9 @@ feature_undo() {
 	rmdir "$R/usr/local/share/scion/licenses" "$R/usr/local/share/scion" "$R/usr/local/share" 2>/dev/null || true
 }
 
-# off unless asked for: a new behaviour stays out of the root until its phone test passes (feature.sh's default is on)
-if [[ ${2:-apply} == apply && ${ENABLE_HEVC_ENC:-0} != 1 ]]; then
-	echo "97-hevc-enc: off (ENABLE_HEVC_ENC=1 turns it on; not yet run on a phone)"
+# on by default; ENABLE_HEVC_ENC=0 leaves it out
+if [[ ${2:-apply} == apply && ${ENABLE_HEVC_ENC:-1} != 1 ]]; then
+	echo "97-hevc-enc: off (ENABLE_HEVC_ENC=0)"
 	exit 0
 fi
 feature_main "$@"
