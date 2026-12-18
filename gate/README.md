@@ -24,11 +24,27 @@ gate/channel/promote.sh ~/s9/channels/runs/<TAG>                      # candidat
 
 Output: `~/s9/channels/runs/<TAG>/report.txt` (+ `report.json`, `results/*.json`, `shots/`, marks files).
 
+### The root fills USERDATA
+
+Roots are built as 32 GiB volumes, but an S9's USERDATA is bigger (phone 2: 46921 MiB), and a root written as it is
+leaves iOS 32 GiB (phone 2 had 786 MB free). `stage.sh` therefore grows the candidate's `root.img` clone in place
+(`channel/fitroot.sh` → `tools/ios27/s9/hfs-grow.py --fit`, what `flash.sh` does) to the smallest `USERDATA_BYTES`
+recorded in `phones/*.conf`, less 64 MiB, in whole 64 MiB chunks: USERDATA's last 64 MiB hold the kernel's console log
+("herolog") and are never part of the image. The new space is sparse, so the clone costs no disk on the Mac. It is grown
+**before** `hashroot.py` hashes it, so the MANIFEST's `root_chunks_sha256` is exactly what `install.sh` writes and verifies
+(growing at install time would have changed the image after its identity was recorded). Running it again changes
+nothing; `KEEP_SIZE=1 gate/channel/stage.sh ...` stages the root as it is; no recorded size also leaves it as it is.
+At install `lib/phonehashes.py` reads the phone's USERDATA size (`blockdev --getsize64` on the device s9guard resolved),
+prints it as `USERDATA_BYTES=...` (record it in the phone's conf) and refuses a root that would reach the last 64 MiB
+(`TOO-BIG`, before anything is read or written). The first install of a grown root writes the new chunks once (phone 2:
+220 chunks past the old 32 GiB, 13.75 GiB of zeros, gzip-small over USB, plus the header and bitmap chunks); after
+that only changed chunks are written, as before.
+
 ## What it checks
 
 | item | how | fails when |
 |---|---|---|
-| install | lib/install.sh: one TWRP visit; USERDATA chunks that differ + read-back + whole compare; BOOT via ~/s9/flash.sh (FLASH-VERIFIED); protected partitions + VENDOR hashed before/after | anything not verified, any protected partition changed (PARAM: bootloader-written, reported only) |
+| install | lib/install.sh: one TWRP visit; the root's size against USERDATA (TOO-BIG: it would reach the console-log tail); USERDATA chunks that differ + read-back + whole compare; BOOT via ~/s9/flash.sh (FLASH-VERIFIED); protected partitions + VENDOR hashed before/after | anything not verified, any protected partition changed (PARAM: bootloader-written, reported only) |
 | boot | suite/boot.sh: backboardd "this launch is proven", SpringBoard on mali-metal, every Metal client's device line, `/var/local/mtl2-native-refused` | a process on the bridge or marked that is not in allow/native-markers.allow (MapKit.SnapshotService, cameracaptured) |
 | cc | suite/cc.sh, right after boot on a **freshly installed root** (shader caches as the root shipped them): suite/walk.sh (Control Centre and each module's expanded view, its pages and edit mode, the brightness slider; Notification Centre; Spotlight; Today view; switcher; jiggle mode; a context menu; Settings and six pages; Safari; Notes; the volume HUD; lock-screen Control Centre, notifications, customise; all in dark and light), then Control Centre opened/closed 20× from Home and 10× from the lock screen, then shots Home / Control Centre / Home. py/analyze.py `stalls` reads mali-metal's 10 s reporters. A watchdog stops the suite (RUN/STOP) on a console silent 25 s or no backboardd frame for 45 s, so a hang is reported, not waited on | HANG. Each 10 s report is put down to the walk's steps it overlaps (py/ccsteps.py). **Control Centre** (its walk steps, the cycles, the shots): backboardd frame (new to commit) > 250 ms, or any render-thread pipeline making ≥ 30 ms (a shader cache miss compiled on the render thread: the ccfreeze-1217 freeze). **The rest of the walk**, held to stable's worst for the same steps (baseline.json `cc_steps`, a fresh stable install on phone 2): a frame or compile worse by > 25 % and > 50 ms, a frame > 250 ms where stable had none, a stall at a step with no baseline. Train 32 changed this from an absolute limit over the whole walk, which failed on what stable already does (Safari's first-launch encode, #776); the absolute maxima are still reported. walk < 60 steps; Control Centre not drawn (edge layout vs Home > 0.6) or Home not back (< 0.6); Control Centre shot black > 0.6 or clipped > 0.3 |
 | lock | suite/lock.sh: 50 cycles (dark 3–40 s), kernel lines for dark/lit (fade-off DCS 28/29, or SWEET FB display off/on) | any wake press lost (extra press), not dark at lock, wake → display on > 1 s |
