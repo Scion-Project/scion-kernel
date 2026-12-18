@@ -94,6 +94,8 @@ jobs:
           python3 tools/ios27/fullroot/pipeline/cache/textdata-guard-test.py
       - name: The S9's firmware in the iOS 27 root build is complete and checked or the build stops, and the root says what it has (made-up files)
         run: bash tools/ios27/fullroot/firmware-test.sh
+      - name: "Root step 98-gnss: the GNSS receiver's ESW and gnssrun in /private/var/hakios/gnss, on by default, off and undone (made-up files)"
+        run: bash tools/ios27/fullroot/gnss-step-test.sh
       - name: One iOS 27 root build at a time per work directory and per image (the lock, in a scratch directory)
         run: bash tools/ios27/fullroot/build-lock-test.sh
       - name: "Root step 47-storage: spaceattributiond's APFS device-tree limit taken off (and undone) on a synthetic root"
