@@ -11,6 +11,7 @@ tools/ios27/fullroot/private/                     # made by tools/ios27/s9/prepa
 tools/ios27/fullroot/warm-m2v                     # the shader-cache warm-up's output
 tools/ios27/fullroot/warm-mali-metal/             # the shader-cache warm-up's output
 tools/ios27/fullroot/warm-*                       # both of those
+tools/ios27/gnss/scion-gnssd                      # built by tools/ios27/gnss/build.sh (OUTDIR/scion-gnssd)
 tools/ios27/fullroot/steps.d/9N-*.sh              # a placeholder: the 9x steps of steps.d/
 
 # Proposed or removed, and named by docs/CLEANUP-AUDIT-2026-12.md
