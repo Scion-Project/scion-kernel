@@ -2,7 +2,7 @@
 # var-temp-step-test.sh : steps.d/99-var-temp.sh on a synthetic root (no phone, no Apple files): /private/var/dirs_cleaner,
 # /private/var/folders/*/*/T and /private/var/tmp emptied with each directory kept (mode and owner as before), the caches
 # (folders/*/*/C) and everything else of /private/var kept, a symbolic link never followed, the count and size logged,
-# idempotent, CLEAN_VAR_TEMP=0 and undo change nothing, a missing dirs_cleaner left missing. GNU stat and du (Linux).
+# idempotent, CLEAN_VAR_TEMP=0 and undo change nothing, a missing dirs_cleaner left missing. Linux or macOS.
 # Exit 0 when all checks pass.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); S=$H/steps.d/99-var-temp.sh
@@ -26,7 +26,8 @@ mkroot() {
 	mkdir -p "$V/folders/yy/hash2"; ln -s "$OUTSIDE" "$V/folders/yy/hash2/T"   # a T that is a link: not followed
 	mkdir -m 1777 "$V/tmp"; echo log > "$V/tmp/devsh-bg.log"; mkdir "$V/tmp/gnss"; echo esw > "$V/tmp/gnss/esw.bin"; touch "$V/tmp/.hidden"
 }
-modes() { stat -c '%a %u' "$V/dirs_cleaner" "$V/folders/zz/hash1/T" "$V/tmp" | tr '\n' ' '; }
+md() { stat -c '%a %u' "$1" 2>/dev/null || stat -f '%Lp %u' "$1"; }   # GNU, else BSD (macOS)
+modes() { for d in "$V/dirs_cleaner" "$V/folders/zz/hash1/T" "$V/tmp"; do md "$d"; done | tr '\n' ' '; }
 kept() { cat "$V/db/keep.db" "$V/local/m2v-cache/keep.bin" "$V/mobile/Library/keep.plist" "$V/folders/zz/hash1/C/com.apple.metal/shader" "$V/folders/zz/hash1/0/u" "$OUTSIDE/precious" | tr '\n' ' '; }
 me=$(id -u); MODES="700 $me 700 $me 1777 $me "; KEPT="db m2v pref c u keep "
 

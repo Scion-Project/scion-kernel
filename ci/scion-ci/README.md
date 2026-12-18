@@ -9,9 +9,9 @@ Three runners, one code base (`config.json` on each host picks the role):
 | host | role | commit status | what |
 |---|---|---|---|
 | MacBook (`~/scion-ci-runner`) | `full`, launchd, `claims` | `scion-ci/check` | the same steps as the mini; takes any free head while it is awake, on AC power and >= 50 % charged, not paused |
-| Mac mini (`~/scion-ci`) | `full`, launchd, `claims` + `standby` | `scion-ci/check` | every check.yml step macOS can run (66 of 71), niced; the 5 Linux-only steps are reported as skipped; runs a head only when the MacBook is away (below) |
+| Mac mini (`~/scion-ci`) | `full`, launchd, `claims` + `standby` | `scion-ci/check` | every check.yml step macOS can run (66 of 71), niced; the Linux-only steps are reported as skipped; runs a head only when the MacBook is away (below) |
 | Mac mini | `builds.py`, launchd | `scion-ci/build/kernel-s9-ios27`, `scion-ci/build/metal-bundle` | main pushes only; last good artefact + SHA256SUMS in `artefacts/<job>/`; waits ("busy") while an agent builds under ~/s9 |
-| VPS (`~/scion-ci`) | `linux-only`, systemd | `scion-ci/check-linux` | the 5 steps listed in `linux-only`; status page; published logs |
+| VPS (`~/scion-ci`) | `linux-only`, systemd | `scion-ci/check-linux` | the steps listed in `linux-only`; status page; published logs |
 
 Two runners of one context share the queue through GitHub's commit statuses (`claims.py`, `claimrun.py`): a runner
 that starts a head posts `pending "running check.yml (...) [<runner>]"` and re-posts it every 3 min; a claim is fresh
