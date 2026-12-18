@@ -338,7 +338,7 @@ hakios_input_init(void)
 	hakios_exynos_iris_init();
 	hakios_exynos_tee_init();
 	{
-		/* boot-arg cp=N on the Galaxy S9: its own modem (drivers/modem/hakios.shannon.c) */
+		/* boot-arg cp=N on the Galaxy S9: its own modem (drivers/modem/shannon/hakios.shannon.c) */
 		extern void hakios_shannon_init(void);
 		hakios_shannon_init();
 	}

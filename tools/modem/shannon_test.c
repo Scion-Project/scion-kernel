@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/modem/shannon_test.c: drivers/modem/hakios.shannon.c's handling of what it does not control, on a computer,
+ * tools/modem/shannon_test.c: drivers/modem/shannon/hakios.shannon.c's handling of what it does not control, on a computer,
  * under the address and undefined-behaviour sanitizers (tools/modem/shannon-test.sh builds it). The driver is included
  * as it is (the script takes out its #include <...> lines and replaces smc(), its one piece of arm64 assembly); the
  * kernel's calls it makes are stood in for below. The CP's IPC memory is a buffer of exactly the IPC memory and the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * scion-celld: the Galaxy S9's cellular data context (scion-kernel drivers/modem/hakios.shannon.c, cp_if=1: pdp_ip0)
+ * scion-celld: the Galaxy S9's cellular data context (scion-kernel drivers/modem/shannon/hakios.shannon.c, cp_if=1: pdp_ip0)
  * made a network service iOS knows, so that names resolve and iOS routes over cellular when nothing better is up.
  *
  * It reads two of the kernel's sysctls every few seconds:

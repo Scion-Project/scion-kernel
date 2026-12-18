@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
  * A read-only reader of one file on an ext4 (or ext2/ext3) file system, for drivers that need a file of a partition
- * the kernel never mounts. First user: the Galaxy S9's modem driver (drivers/modem/hakios.shannon.c, cp_nv=2), which
+ * the kernel never mounts. First user: the Galaxy S9's modem driver (drivers/modem/shannon/hakios.shannon.c, cp_nv=2), which
  * takes the CP's non-volatile data, /efs/nv_data.bin, from the EFS partition at boot and keeps it in RAM.
  *
  * It only ever reads, through the caller's read function, and it has no write path at all: no journal replay, no

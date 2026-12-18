@@ -4,7 +4,7 @@ Written 13 November 2026. This is a research note and plan. Nothing here is buil
 "What the kernel gives today". Facts about iOS come from public documentation and published research. No Apple
 binary, offset or table is in this file.
 
-## What the kernel gives today (scion-kernel `drivers/modem/hakios.shannon.c`, all off by default)
+## What the kernel gives today (scion-kernel `drivers/modem/shannon/hakios.shannon.c`, all off by default)
 
 | Boot-arg | What it does |
 |---|---|
