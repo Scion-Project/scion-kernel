@@ -124,3 +124,30 @@ anything that needs Apple's servers to vouch for the device (FairPlay, attestati
 ## Counts
 
 Of the 69 rows above: works 7, partial 25, missing 22, unknown 15.
+
+## Enable sweep, 18 December 2026
+
+Merged-but-default-off hardware turned on by default (Dylan's "merge all, enable stuff"), each with the way to turn it off.
+On the S9's boot line (`tools/ios27/cmdline/starlte-rc.txt`, which is at XNU's 607-byte limit) unless said otherwise. A
+state here is the result on the main image both phones run; "on-but-unverified" = on by default, not yet seen working.
+
+| Switch | What | State | Off |
+|---|---|---|---|
+| `cs47l93_hp=3` | wired headphones and a headset's microphone as iOS routes (#622, #651) | on-but-unverified | `cs47l93_hp=0` |
+| `audio_receiver=1` | the earpiece as an iOS route (#623) | on-but-unverified | `audio_receiver=0` |
+| `abox_mic=3` | the top microphone for iOS to pick (#645) | on-but-unverified | `abox_mic=1` |
+| `shub_hid=243` | light, proximity, magnetometer, barometer as iOS HID events (#618; barometer in kPa, #801) | on-but-unverified | `shub_hid=3` |
+| `haptics=1` | the MAX77705 vibration motor (#613) | on-but-unverified | `haptics=0` |
+| `torch=1` | the S2MPB02 torch, 60 mA cap, auto-off (#614); user-triggered only | on-but-unverified | `torch=0` |
+| `shub_lcd=1` | the sensor hub told when the screen goes off and on (#641) | on-but-unverified | `shub_lcd=0` |
+| `sweetsleep=47` | Stage A CPU idle (c2, M3 CPD) and Stage B suspend-to-idle (#766, xnu #152) | on-but-unverified | `sweetsleep=0` |
+| root step 80: `SWEET_M2V_CACHE_SPLIT=1`, `SWEET_MTL2_COMPILE_POLICY=1`, `SWEET_MTL2_CACHE_LINE_S=120` | shader-cache switches (#545) | on-but-unverified | `METAL_CA_CACHE_SWITCHES=0` |
+| root step 96 (`ENABLE_MACHO_LSE`) | LSE atomics outside the dyld cache rewritten (#545) | on in source; needs a full root build | `ENABLE_MACHO_LSE=0` |
+| `TEXTDATA_RULE_E` | rule E: nine LSE leaf functions in the cache translated (#545) | on in source; needs a full root build | `TEXTDATA_RULE_E=0` |
+| `PANVK_CACHE_ID=content` | PanVK's pipeline-cache UUID follows the build (#545; bridge only) | on in source; next bundle build | `PANVK_CACHE_ID=` |
+| root step 97 (`ENABLE_HEVC_ENC`) + `hevcenc=1` | software HEVC encoder for HEIC (#692) | off: the step is on in source but `hevcenc=1` does not fit the line; default moves into hevcenc27.c | — |
+| `sbwarm=1` | CoreAnimation's shader warm-up off backboardd's main thread (#545) | off: does not fit the line; default moves into sbca_warmup.h | — |
+| `mfc=5` + `ENABLE_VIDEO_MFC` | MFC H.264 hardware decode (#671, #721) | off: shown frames stay held until backboardd restarts (open, VIDEO.md) | — |
+| `cam_metal=1` | Camera viewfinder on Metal | off: failed 10 Dec (CPU runaway, >80 C) | — |
+| `sweetafc`, the S9+/Note9 charger guard (#703) | fast charging; the guard | off by order (charger safety) | — |
+| `sweetfb_nowait`, `sweetfb_dpp` | display path experiments | off by order | — |
