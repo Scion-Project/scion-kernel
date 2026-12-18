@@ -820,7 +820,6 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 
 #define SYSREG_ISPPRE_PA        EXYNOS_SYSREG_ISPPRE_PA
 #define DPHY_RESET              0x0500          /* the MIPI PHYs' resets: bit 2 CSIS1's M0S4S2 (1: running) */
-#define DPHY_RESET_CSIS1        (1u << 2)
 
 #define CSIS1_PA                EXYNOS_CSIS1_PA
 #define CSIS_VERSION            0x000
@@ -881,7 +880,6 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 #define DMA_FRM_END0            (1u << 8)
 #define DMA_ERROR               (1u << 12)
 #define DMA_ABORT_DONE          (1u << 16)
-#define DMA_OVERLAP0            (1u << 20)
 
 #define CSIS_DMA_PA             EXYNOS_CSIS_DMA_PA    /* the DMA common of the four */
 #define CDMA_ARB_PRI            0x00
@@ -930,7 +928,6 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 #define SLOT_BYTES              (cur->slot_bytes) /* a raw frame's place: 3264 x 1224 in 4 MB front, 4032 x 1512 in 6 MB rear */
 #define STILL_OFF               (RING_SLOTS * SLOT_BYTES)       /* camshot's copy of a frame of the stream */
 #define RGB_OFF                 (STILL_OFF + SLOT_BYTES)        /* camshot's picture */
-#define RGB_BYTES               (FRAME_W * FRAME_H * 3)
 
 static const uint64_t other_cmn_pa[3] = { 0x162B0400, 0x162D0400, 0x162E0400 };        /* CSIS0, 2, 3: read only */
 
@@ -1116,7 +1113,6 @@ static const uint16_t mode_1632x1224[][2] = {
 #define S2MPB03                 0x56
 #define S2MPB03_ID              0x00
 #define S2MPB03_ON              0x80
-#define S2MPB03_VSEL            0x3f
 #define CMGP_GPIO_PA            0x14220000ULL   /* pinctrl@14220000: gpm0 at +0x000, gpm1 at +0x020 (CON, DAT, PUD) */
 #define GPC0                    0x060           /* PERIC1: the rear sensor's bus, gpc0-0 SCL, gpc0-1 SDA */
 #define REAR_RESET_PIN          6               /* gpg2-6 */
@@ -3581,7 +3577,6 @@ hakios_exynos_camera_shot(uint32_t n, int pattern)
  * number asked for, so that a capture device that asks for its back camera gets these frames), HAKIOS_CAMERA_FOCUS
  * (no lens motor: taken, nothing done). EIO once the stream has failed.
  */
-#define RAW10_LINE              (FRAME_W * 5 / 4)       /* 2040 front, 2520 rear */
 #define RAW10_LINE_MAX          (FRAME_W_MAX * 5 / 4)
 #define LINE_NS                 (cur->line_ns)          /* front: 10608 clocks of 403.6 MHz */
 #define STREAM_IDLE_MS          2000                    /* a stream goes down this long after the last read */

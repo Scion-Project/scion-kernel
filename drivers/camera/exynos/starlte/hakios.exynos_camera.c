@@ -971,7 +971,6 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 #define DMA_FRM_END0            (1u << 8)
 #define DMA_ERROR               (1u << 12)
 #define DMA_ABORT_DONE          (1u << 16)
-#define DMA_OVERLAP0            (1u << 20)
 
 #define CSIS_DMA_PA             EXYNOS_CSIS_DMA_PA    /* the DMA common of the four */
 #define CDMA_ARB_PRI            0x00
@@ -1020,7 +1019,6 @@ static const uint32_t qchs[] = { 0x3020, QCH_CSIS1, 0x3028, 0x302C, 0x3038, QCH_
 #define SLOT_BYTES              BUF_BYTES       /* a raw frame's place: 3264 x 1224 = 3995136 bytes, in 4 MB */
 #define STILL_OFF               (RING_SLOTS * SLOT_BYTES)       /* camshot's copy of a frame of the stream */
 #define RGB_OFF                 (STILL_OFF + SLOT_BYTES)        /* camshot's picture */
-#define RGB_BYTES               (FRAME_W * FRAME_H * 3)
 
 extern boolean_t pmap_valid_page(ppnum_t pn);
 
