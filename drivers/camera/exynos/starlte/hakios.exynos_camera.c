@@ -296,6 +296,7 @@
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_camera_switch.h"
 #include "hakios.exynos_gpio.h"
+#include "hakios.exynos_camera_hw.h"
 
 /*
  * Two camera drivers share the configuration symbol EXYNOS_CAMERA and the kernel's three entry points: this one (with
@@ -465,39 +466,6 @@ static const struct ldo rear_ldos[] = {
 #define NREAR           (sizeof(rear_ldos) / sizeof(rear_ldos[0]))
 static uint8_t rear_found[NREAR], b1ctrl1_found, b1ctrl2_found;
 static bool rear_mine[NREAR], buck1_mine, rear_looked;
-
-static inline uint32_t
-rd(vm_offset_t base, uint32_t off)
-{
-	return *(volatile uint32_t *)(base + off);
-}
-
-static inline void
-wr(vm_offset_t base, uint32_t off, uint32_t v)
-{
-	*(volatile uint32_t *)(base + off) = v;
-}
-
-/* by the clock, never sleeping: also on the run's way out */
-static uint64_t
-absolutetime_ms(uint64_t t)
-{
-	uint64_t ns;
-
-	absolutetime_to_nanoseconds(t, &ns);
-	return ns / NSEC_PER_MSEC;
-}
-
-static void
-spin_us(uint32_t us)
-{
-	uint64_t until;
-
-	nanoseconds_to_absolutetime((uint64_t)us * NSEC_PER_USEC, &until);
-	until += mach_absolute_time();
-	while (mach_absolute_time() < until) {
-	}
-}
 
 static uint32_t
 pmic_get(uint8_t reg, uint8_t *value)
@@ -1095,20 +1063,6 @@ mmu_translating(void)
 }
 
 
-/* One SMC to EL3 (through Carbon at EL2): x0 back. */
-static uint64_t
-smc(uint64_t function, uint64_t first, uint64_t second, uint64_t third)
-{
-	register uint64_t x0 __asm__("x0") = function;
-	register uint64_t x1 __asm__("x1") = first;
-	register uint64_t x2 __asm__("x2") = second;
-	register uint64_t x3 __asm__("x3") = third;
-
-	__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : :
-            "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
-	return x0;
-}
-
 /* (reg & mask) == want within us microseconds, by the clock; sleeping a millisecond at a time when it may */
 static bool
 wait_for(vm_offset_t base, uint32_t off, uint32_t mask, uint32_t want, uint32_t us, bool may_sleep)
@@ -1130,15 +1084,6 @@ wait_for(vm_offset_t base, uint32_t off, uint32_t mask, uint32_t want, uint32_t 
 			spin_us(10);
 		}
 	}
-}
-
-static void
-cache_flush(vm_offset_t start, uint32_t bytes)
-{
-	for (vm_offset_t line = start; line < start + bytes; line += 64) {
-		__asm__ volatile ("dc civac, %0" : : "r" (line) : "memory");
-	}
-	__asm__ volatile ("dsb sy" : : : "memory");
 }
 
 /* ---- the sensor's registers, written ---- */

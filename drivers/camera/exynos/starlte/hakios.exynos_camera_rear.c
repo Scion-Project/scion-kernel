@@ -120,6 +120,7 @@
 #include <sys/systm.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.exynos_gpio.h"
+#include "hakios.exynos_camera_hw.h"
 
 /*
  * Two camera drivers share the configuration symbol EXYNOS_CAMERA and the kernel's three entry points: this one (with
@@ -245,29 +246,6 @@ static uint32_t gate_found, mux_found, div_found, qch_found;
 static bool clock_mine;
 static uint32_t cmgp_con_found[2], cmgp_pud_found[2];
 static bool cmgp_pins_mine;
-
-static inline uint32_t
-rd(vm_offset_t base, uint32_t off)
-{
-	return *(volatile uint32_t *)(base + off);
-}
-
-static inline void
-wr(vm_offset_t base, uint32_t off, uint32_t v)
-{
-	*(volatile uint32_t *)(base + off) = v;
-}
-
-static void
-spin_us(uint32_t us)
-{
-	uint64_t until;
-
-	nanoseconds_to_absolutetime((uint64_t)us * NSEC_PER_USEC, &until);
-	until += mach_absolute_time();
-	while (mach_absolute_time() < until) {
-	}
-}
 
 /*
  * The pins are changed through hakios.exynos_gpio.h (a bank by its physical address, under the bank's lock): the banks
