@@ -4356,6 +4356,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .depth_format = z_format,
       .stencil_format = s_format,
       .sample_count = desc->samples > 1 ? (desc->samples > UINT32_MAX ? UINT32_MAX : (uint32_t)desc->samples) : 1,
+      .alpha_to_coverage = desc->alpha_to_coverage != 0,
    };
    /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
     * v6 needs one (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */

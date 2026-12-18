@@ -79,6 +79,9 @@ In the repository:
   eb0a987 (11 November 2026) the ESR and FAR of the implementation-specific error panic in osfmk/arm64/sleh.c (from
   platform-error-name-address.patch), by its contributors, under the same notice and licence; each place names its origin.
   docs/UPSTREAM-SYNC-2026-11-18.md lists what else was read and why it was left.
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the signed air.abs_diff lowering (larger minus smaller) in
+  tools/mesa/air/air_intrinsics.c, from its air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
 - mkbootimg.py (Android Open Source Project), devices/redwood/prebuilt/mkbootimg.py: Apache License 2.0.
 - Mu-Silicium / Project Mu (Project Silicium, Microsoft and contributors): devices/redwood/uefi/ holds a
   patch and files against it; their license applies to the derived parts (BSD-2-Clause-Patent).
@@ -119,6 +122,9 @@ In the repository:
 
 - AdrenoMetal (UniXNU, "NativeMetal contributors"), userland/src/metalvk/NativeBridgeMetalFrontend.* and
   tools/metal/bridge/NativeMetal*: MIT, see LICENSE.AdrenoMetal beside them; the Metal-on-Vulkan plug-in (METAL=vk).
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the four quad-group inputs in tools/mesa/air/air_to_nir.c follow its
+  air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
 
 - Project Starbite's Metal 2 frontend and bridge, tools/ios27/metal2/ (HotMetal2.mm, NativeBridgeMetalFrontend.*, bridge/): MIT, the
   Starbite author's, from IOS-26-Hot (dipa-studio, MIT, LICENSE.IOS-26-Hot and bridge/LICENSE beside them) and, before it, UniXNU's
@@ -208,3 +214,6 @@ Fetched at build time, never committed:
   of the files they change.
 - anniery-rlmmm (github.com/anniery-rlmmm): the Galaxy S10 5G's (beyondx, Exynos 9820) platform in the loader
   (xnuloader/platforms/beyondx.c and its line in loader.c), from their fork of this repository, under the loader's licence.
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt): how tools/mesa/air/air_metallib.c and tools/ios27/metal2/AirReflect.h read a
+  library entry with no MDSZ or an MDSZ of 0 follows its mtlb_parser.cpp at cd6ba94 (16 December 2026), by its contributors.

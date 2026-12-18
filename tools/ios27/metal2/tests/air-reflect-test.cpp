@@ -52,7 +52,9 @@ static void checkGood(const char *what, const unsigned char *data, size_t size)
 }
 
 // a library container around modules: header, function list of tagged fields, the modules
-static std::vector<unsigned char> container(const std::vector<std::pair<std::string, std::vector<unsigned char>>> &fns)
+// sizeMode: 0 MDSZ as the compiler writes it, 1 no MDSZ field at all, 2 an MDSZ of 0 (an entry with no module)
+static std::vector<unsigned char> container(const std::vector<std::pair<std::string, std::vector<unsigned char>>> &fns,
+                                            const std::vector<int> &sizeMode = {})
 {
 	auto p32 = [](std::vector<unsigned char> &v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back((unsigned char)(x >> (8 * i))); };
 	auto p64 = [](std::vector<unsigned char> &v, uint64_t x) { for (int i = 0; i < 8; i++) v.push_back((unsigned char)(x >> (8 * i))); };
@@ -60,16 +62,19 @@ static std::vector<unsigned char> container(const std::vector<std::pair<std::str
 		v.push_back((unsigned char)(len >> 8)); };
 	std::vector<unsigned char> list, code;
 	p32(list, (uint32_t)fns.size());
-	for (auto &f : fns) {
+	for (size_t fi = 0; fi < fns.size(); fi++) {
+		auto &f = fns[fi];
+		int mode = fi < sizeMode.size() ? sizeMode[fi] : 0;
 		std::vector<unsigned char> e;
 		tag(e, "NAME", f.first.size() + 1); e.insert(e.end(), f.first.begin(), f.first.end()); e.push_back(0);
 		tag(e, "TYPE", 1); e.push_back(4);
 		tag(e, "OFFT", 24); p64(e, 0); p64(e, 0); p64(e, code.size());
-		tag(e, "MDSZ", 8); p64(e, f.second.size());
+		if (mode == 0) { tag(e, "MDSZ", 8); p64(e, f.second.size()); }
+		if (mode == 2) { tag(e, "MDSZ", 8); p64(e, 0); }
 		e.insert(e.end(), {'E', 'N', 'D', 'T'});
 		p32(list, (uint32_t)e.size() + 4);
 		list.insert(list.end(), e.begin(), e.end());
-		code.insert(code.end(), f.second.begin(), f.second.end());
+		if (mode != 2) code.insert(code.end(), f.second.begin(), f.second.end());
 	}
 	std::vector<unsigned char> lib(0x58, 0);
 	memcpy(lib.data(), "MTLB", 4);
@@ -110,6 +115,17 @@ static void checkContainer()
 	fat.insert(fat.end(), lib.begin(), lib.end());
 	fns.clear();
 	CHECK(reflectLibrary(fat.data(), fat.size(), fns, error) && fns.size() == 3, "universal wrapper: %s", error.c_str());
+	// a library written without MDSZ: each module runs to the next one's offset, the last to the section's end
+	auto nosize = container({{"k1", good}, {"k2", typed}, {"v1", good}, {"nosuch", good}}, {1, 1, 1, 1});
+	fns.clear();
+	CHECK(reflectLibrary(nosize.data(), nosize.size(), fns, error) && fns.size() == 3 && describe(fns[1]) == expected[1],
+	      "library without MDSZ: %zu functions (%s)", fns.size(), error.c_str());
+	// an entry with an MDSZ of 0 has no module: passed over, the others still read
+	auto zero = container({{"k1", good}, {"gone", good}, {"k2", typed}, {"v1", good}}, {0, 2, 0, 0});
+	fns.clear();
+	CHECK(reflectLibrary(zero.data(), zero.size(), fns, error) && fns.size() == 3 && describe(fns[0]) == expected[0] &&
+	      describe(fns[1]) == expected[1] && describe(fns[2]) == expected[4],
+	      "library with an MDSZ of 0: %zu functions (%s)", fns.size(), error.c_str());
 	// damage: an entry whose module lies outside the bitcode section, a list longer than the file
 	auto bad = lib;
 	bad[0x50] = 1; bad[0x51] = 0;

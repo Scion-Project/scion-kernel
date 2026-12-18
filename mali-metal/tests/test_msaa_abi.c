@@ -6,7 +6,8 @@
  * fragment job's framebuffer compared with the one the encoder writes for the same pass made directly (the core path
  * tests/test_msaa.c checks field by field). The refusals by name: 2 and 8 samples, a multisampled texture with memory,
  * a resolve without a texture or into a slice; and with the switch off, the three refusals as they were.
- * Broken-variant twins: each checker below is run over a damaged copy (a field of the framebuffer changed; the switch
+ * alphaToCoverageEnabled: the draw's RENDERER_STATE has the mask on (and forward pixel kill off) for that pipeline
+ * only. Broken-variant twins: each checker below is run over a damaged copy (a field of the framebuffer changed; the switch
  * ignored; a sample count the encoder takes) and must report a problem.
  */
 #include <stdlib.h>
@@ -496,10 +497,115 @@ test_msaa_abi_refusals(void)
    afix_finish(&x);
 }
 
+/* alphaToCoverageEnabled: what a draw's RENDERER_STATE says. MercuryPosterExtension's celosia layers are drawn
+ * unblended at two samples (four here) with their opacity as alpha; with the mask off a layer of opacity 0 wrote its
+ * colour over what was under it. */
+struct a2c_sig {
+   unsigned a2c, fpk, ms_enable;
+};
+
+/* the RENDERER_STATEs of the first `n` tiler jobs in `vtc` */
+static unsigned
+a2c_read(struct mm_fake_gpu *f, uint64_t vtc, struct a2c_sig *s, unsigned n)
+{
+   unsigned got = 0;
+   for (uint64_t va = vtc; va && got < n;) {
+      const void *job = mm_fake_gpu_cpu(f, va, pan_size(TILER_JOB));
+      if (!job)
+         break;
+      pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+      if (h.type == MALI_JOB_TYPE_TILER) {
+         pan_section_unpack(job, TILER_JOB, DRAW, d);
+         const void *st = mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE));
+         if (!st)
+            break;
+         pan_cast_and_unpack(st, RENDERER_STATE, r);
+         s[got].a2c = r.stencil_mask_misc.alpha_to_coverage;
+         s[got].fpk = r.properties.allow_forward_pixel_to_kill;
+         s[got].ms_enable = r.multisample_misc.multisample_enable;
+         got++;
+      }
+      va = h.next;
+   }
+   return got;
+}
+
+/* the draw of the pipeline with alphaToCoverageEnabled (on) and the one without (off) */
+static unsigned
+a2c_check(const struct a2c_sig *on, const struct a2c_sig *off, bool quiet)
+{
+   unsigned n = 0;
+   if (!on->a2c)
+      SPROBLEM(quiet, n, "alphaToCoverageEnabled: the draw's alpha_to_coverage is off");
+   if (on->fpk)
+      SPROBLEM(quiet, n, "alphaToCoverageEnabled: forward pixel kill on (what is under a dropped sample must stay)");
+   if (off->a2c)
+      SPROBLEM(quiet, n, "a pipeline without alpha-to-coverage: the draw's alpha_to_coverage is on");
+   if (!on->ms_enable || !off->ms_enable)
+      SPROBLEM(quiet, n, "multisample %u/%u", on->ms_enable, off->ms_enable);
+   return n;
+}
+
+static void
+test_msaa_abi_a2c(void)
+{
+   struct afix x;
+   if (!afix_init(&x)) {
+      afix_finish(&x);
+      return;
+   }
+   x.ms = ms_texture(x.dev, 4, ML);
+   x.rpd->alpha_to_coverage = 1;
+   NmbRenderPipeline *on = ms_pipeline(&x, 4);
+   CHECK(on, "a pipeline of 4 samples with alpha-to-coverage: %s", mmd_last_error());
+   x.rpd->alpha_to_coverage = 0;
+   NmbRenderPipeline *off = ms_pipeline(&x, 4);
+   CHECK(off, "a pipeline of 4 samples without: %s", mmd_last_error());
+   NmbCommandBuffer *cb = mmd_command_buffer_new(x.q);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = x.ms, .load = 2, .store = 2, .clear = {0, 0, 0, 0},
+                                                .resolve_texture = x.resolve};
+   pass->width = AW;
+   pass->height = AH;
+   NmbEncoder *enc = x.ms && on && off ? mmd_render_encoder_new(cb, pass) : NULL;
+   CHECK(enc, "a render pass of 4 samples: %s", mmd_last_error());
+   if (enc) {
+      CHECK(abi_draw(enc, on, &x) && abi_draw(enc, off, &x), "the two draws: %s", mmd_last_error());
+      CHECK(mmd_encoder_end(enc), "end: %s", mmd_last_error());
+   }
+   CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0, "commit: %s", mmd_last_error());
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(x.dev);
+   struct a2c_sig s[2];
+   const bool got = enc && f && f->nr_submits == 1 && a2c_read(f, f->submits[0].vtc_jc, s, 2) == 2;
+   CHECK(got, "the two draws' renderer states");
+   if (got) {
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[0].vtc_jc, &text) && text && strstr(text, "Alpha-to-coverage: true"),
+            "pandecode of the draws (alpha to coverage):\n%s", text ? text : "(none)");
+      free(text);
+      CHECK(a2c_check(&s[0], &s[1], false) == 0, "alpha-to-coverage is not the pipeline's");
+      /* twins: the encoder as it was (the mask hard-coded off), forward pixel kill left on, the mask on for all */
+      struct a2c_sig b0 = s[0], b1 = s[1];
+      b0.a2c = 0;
+      CHECK(a2c_check(&b0, &s[1], true) > 0, "twin \"the mask hard-coded off\": the checker did not see it");
+      b0 = s[0];
+      b0.fpk = 1;
+      CHECK(a2c_check(&b0, &s[1], true) > 0, "twin \"forward pixel kill on\": the checker did not see it");
+      b1.a2c = 1;
+      CHECK(a2c_check(&s[0], &b1, true) > 0, "twin \"the mask on for every pipeline\": the checker did not see it");
+   }
+   mmd_command_buffer_release(cb);
+   free(pass);
+   mmd_render_pipeline_release(on);
+   mmd_render_pipeline_release(off);
+   afix_finish(&x);
+}
+
 void
 mm_test_msaa_abi(void)
 {
    test_msaa_abi_resolve(2);
    test_msaa_abi_resolve(3);
+   test_msaa_abi_a2c();
    test_msaa_abi_refusals();
 }

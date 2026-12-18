@@ -578,7 +578,12 @@ static inline bool reflectLibrary(const void *data, size_t size, std::vector<Fun
 	const uint8_t *p = b + funcs, *end = b + size;
 	uint32_t count = rd32(p);
 	p += 4;
-	std::vector<Function> found;
+	// An entry with no OFFT, or an MDSZ of 0, has no module in this library and is passed over; a library written without MDSZ
+	// gives each module the room up to the next module's offset (or the section's end). After UniXNU NativeMetal's mtlb_parser.cpp
+	// (BSD-2-Clause-Patent, cd6ba94); before, one such entry made the whole library unreadable. tools/mesa/air/air_metallib.c
+	// reads the container the same way.
+	struct Entry { std::string name; uint64_t off, size; bool sized; };
+	std::vector<Entry> entries;
 	for (uint32_t i = 0; i < count; i++) {
 		if (end - p < 4) { error = "function list runs past the data"; return false; }
 		uint32_t len = rd32(p);
@@ -586,26 +591,37 @@ static inline bool reflectLibrary(const void *data, size_t size, std::vector<Fun
 		const uint8_t *q = p + 4, *e = p + len;
 		std::string name;
 		uint64_t modOff = 0, modSize = 0;
-		bool haveOff = false;
+		bool haveOff = false, haveSize = false;
 		while (q + 6 <= e && memcmp(q, "ENDT", 4) != 0) {
 			unsigned vlen = q[4] | q[5] << 8;
 			const uint8_t *v = q + 6;
 			if (v + vlen > e) { error = "function field runs past its entry"; return false; }
 			if (!memcmp(q, "NAME", 4)) name.assign((const char *)v, strnlen((const char *)v, vlen));
 			else if (!memcmp(q, "OFFT", 4) && vlen >= 24) { modOff = rd64(v + 16); haveOff = true; }
-			else if (!memcmp(q, "MDSZ", 4) && vlen >= 8) modSize = rd64(v);
+			else if (!memcmp(q, "MDSZ", 4) && vlen >= 8) { modSize = rd64(v); haveSize = true; }
 			q = v + vlen;
 		}
-		if (name.empty() || !haveOff || !modSize) { error = "function entry without a name, an offset or a size"; return false; }
-		if (modOff > bcLen || modSize > bcLen - modOff) { error = "function module outside the bitcode section"; return false; }
-		const uint8_t *mod = b + bcOff + modOff;
-		if ((!only || name == only) && modSize >= 4 && ((mod[0] == 0xde && mod[1] == 0xc0) || (mod[0] == 'B' && mod[1] == 'C'))) {
-			std::vector<Function> here;
-			if (!reflectModule(mod, (size_t)modSize, here, error)) { error = name + ": " + error; return false; }
-			for (auto &f : here)
-				if (f.name == name) found.push_back(f);
-		}
 		p = e;
+		if (name.empty()) { error = "function entry without a name"; return false; }
+		if (!haveOff || (haveSize && !modSize)) continue;
+		if (modOff >= bcLen || (haveSize && modSize > bcLen - modOff)) { error = "function module outside the bitcode section"; return false; }
+		entries.push_back({name, modOff, modSize, haveSize});
+	}
+	std::vector<Function> found;
+	for (auto &en : entries) {
+		if (!en.sized) {
+			uint64_t next = bcLen;
+			for (auto &o : entries)
+				if (o.off > en.off && o.off < next) next = o.off;
+			en.size = next - en.off;
+		}
+		const uint8_t *mod = b + bcOff + en.off;
+		if ((!only || en.name == only) && en.size >= 4 && ((mod[0] == 0xde && mod[1] == 0xc0) || (mod[0] == 'B' && mod[1] == 'C'))) {
+			std::vector<Function> here;
+			if (!reflectModule(mod, (size_t)en.size, here, error)) { error = en.name + ": " + error; return false; }
+			for (auto &f : here)
+				if (f.name == en.name) found.push_back(f);
+		}
 	}
 	out.insert(out.end(), found.begin(), found.end());
 	return true;

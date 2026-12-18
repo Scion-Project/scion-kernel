@@ -2053,7 +2053,7 @@ static void journalRenderPipeline(MTLRenderPipelineDescriptor *d,uint64_t began,
      (unsigned long long)tid,pthread_main_np(),(unsigned long long)(ended-began),refused?0:1,(unsigned long)d.rasterSampleCount,
      (unsigned long)d.inputPrimitiveTopology,(unsigned long)d.depthAttachmentPixelFormat,(unsigned long)d.stencilAttachmentPixelFormat);
  std::string line=head;
- line+=cost;
+ line+=cost;if(d.alphaToCoverageEnabled)line+=" a2c=1";
  line+=" label=";line+=d.label.length?d.label.UTF8String:"-";
  for(unsigned i=0;i<8;i++) {
   MTLRenderPipelineColorAttachmentDescriptor *a=d.colorAttachments[i];if(a.pixelFormat==MTLPixelFormatInvalid)continue;
@@ -2140,7 +2140,7 @@ static bool renderDescriptor(MTLRenderPipelineDescriptor *d,BuiltRenderDescripto
       (uint64_t)a.rgbBlendOperation,(uint64_t)a.sourceAlphaBlendFactor,(uint64_t)a.destinationAlphaBlendFactor,(uint64_t)a.alphaBlendOperation};
  }
  p->depth_format=d.depthAttachmentPixelFormat;p->stencil_format=d.stencilAttachmentPixelFormat;p->samples=msaa2_samples(d.rasterSampleCount,gMsaa2);
- p->topology=d.inputPrimitiveTopology;p->rasterization=d.rasterizationEnabled;
+ p->topology=d.inputPrimitiveTopology;p->rasterization=d.rasterizationEnabled;p->alpha_to_coverage=d.alphaToCoverageEnabled;
  p->max_vertex_call_stack_depth=d.maxVertexCallStackDepth;p->max_fragment_call_stack_depth=d.maxFragmentCallStackDepth;
  p->adding_vertex_binary_functions=d.supportAddingVertexBinaryFunctions;p->adding_fragment_binary_functions=d.supportAddingFragmentBinaryFunctions;
  if(MTLVertexDescriptor *v=d.vertexDescriptor) {

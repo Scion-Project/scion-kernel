@@ -2392,7 +2392,7 @@ mm_fs_rsd(const struct mm_pipeline *p, const struct mm_draw_zs *zs, bool has_z, 
    struct mm_zs_resolved r;
    mm_zs_resolve(zs, has_z, has_s, &r);
 
-   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, no alpha-to-coverage, colour targets blended by the
+   /* panfrost_prepare_fs_state() for: no depth/stencil, no MSAA, colour targets blended by the
     * fixed-function unit (mali-metal/tables' equation) or written whole (OPAQUE). Forward pixel kill only when every
     * target the function writes is written whole and nothing reads the destination (pan_allow_forward_pixel_to_kill). */
    bool fpk = fs->fs.can_fpk && !fs->fs.outputs_read;
@@ -2404,8 +2404,10 @@ mm_fs_rsd(const struct mm_pipeline *p, const struct mm_draw_zs *zs, bool has_z, 
       fpk &= !b->load_destination && b->color_mask == 0xf;
    }
    fpk &= (fs->outputs_written >> FRAG_RESULT_DATA0) & 1;
+   /* alpha-to-coverage drops samples by the fragment's alpha: what is under it may show (pan_allow_forward_pixel_to_kill) */
+   fpk &= !p->alpha_to_coverage;
    const struct pan_earlyzs_state earlyzs = pan_earlyzs_get(pan_earlyzs_analyze(fs, PAN_ARCH),
-                                                            r.depth_write || r.writes_s, false, r.always_passes,
+                                                            r.depth_write || r.writes_s, p->alpha_to_coverage, r.always_passes,
                                                             PAN_EARLYZS_ZS_TILEBUF_NOT_READ);
    struct mali_renderer_state_packed rsd;
    pan_pack(&rsd, RENDERER_STATE, cfg) {
@@ -2429,7 +2431,10 @@ mm_fs_rsd(const struct mm_pipeline *p, const struct mm_draw_zs *zs, bool has_z, 
       cfg.multisample_misc.fixed_function_depth_range_fixed = true;
       cfg.multisample_misc.shader_depth_range_fixed = true;
       cfg.stencil_mask_misc.stencil_enable = r.stencil;
-      cfg.stencil_mask_misc.alpha_to_coverage = false;
+      /* Metal's alphaToCoverageEnabled (panfrost_prepare_fs_state): render target 0's alpha masks the samples written.
+       * MercuryPosterExtension's celosia layers are drawn unblended at two samples with their opacity as alpha: with
+       * the mask off a layer of opacity 0 wrote its colour over what was under it (the lock screen's blown-out top). */
+      cfg.stencil_mask_misc.alpha_to_coverage = p->alpha_to_coverage;
       cfg.stencil_mask_misc.alpha_test_compare_function = MALI_FUNC_ALWAYS;
       cfg.stencil_mask_misc.stencil_mask_front = r.mask_front;
       cfg.stencil_mask_misc.stencil_mask_back = r.mask_back;
@@ -2610,6 +2615,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
    p->z_format = z_format;
    p->s_format = s_format;
    p->sample_count = MAX2(desc->sample_count, 1);
+   p->alpha_to_coverage = desc->alpha_to_coverage;
    for (unsigned rt = 0; rt < MM_MAX_COLORS; rt++) {
       if (desc->blend[rt].set) {
          p->blend[rt] = desc->blend[rt];
