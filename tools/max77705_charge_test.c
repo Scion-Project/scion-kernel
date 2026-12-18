@@ -631,6 +631,54 @@ caps(void)
 	}
 }
 
+/* sweetchg_tstop= (a test knob): the hot stop only ever LOWERED, with Samsung's 2.0 C hysteresis; anything else is 41.0 C */
+static void
+tstop(void)
+{
+	struct chg_state s;
+	struct chg_in in;
+	struct chg_out o;
+	static const int32_t ignored[] = { 0, -5, 150, 199, 410, 450, 900 };
+	uint32_t i;
+
+	/* 30.0 C: the stop fires at 30.0, charging comes back at 28.0, not before */
+	chg_state_reset(&s, 0);
+	in = healthy(BC_CDP, 10);
+	in.stop_high_dc = 300;
+	in.temp_dc = 299;
+	o = chg_step(&s, &in);
+	CHECK(o.enable && o.why == WHY_OK, "tstop 300: charging at 29.9 C");
+	in.temp_dc = 300; in.now_s++;
+	o = chg_step(&s, &in);
+	CHECK(!o.enable && o.why == WHY_HOT, "tstop 300: stopped at 30.0 C (%s)", chg_why_name(o.why));
+	in.temp_dc = 281; in.now_s++;
+	o = chg_step(&s, &in);
+	CHECK(!o.enable && o.why == WHY_HOT, "tstop 300: still off at 28.1 C");
+	in.temp_dc = 280; in.now_s++;
+	o = chg_step(&s, &in);
+	CHECK(o.enable && o.why == WHY_OK, "tstop 300: charging again at 28.0 C");
+	/* the knob put back to 0 while stopped: Samsung's band decides (off at 30.0 C under tstop, on again since <= 39.0) */
+	in.temp_dc = 305; in.now_s++;
+	o = chg_step(&s, &in);
+	CHECK(!o.enable, "tstop 300: off at 30.5 C");
+	in.stop_high_dc = 0; in.now_s++;
+	o = chg_step(&s, &in);
+	CHECK(o.enable && o.why == WHY_OK, "tstop back to 0 at 30.5 C: charging again (Samsung's resume is 39.0 C)");
+	/* never raised, never below 20.0 C: these all give Samsung's 41.0 C */
+	for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++) {
+		chg_state_reset(&s, 0);
+		in = healthy(BC_CDP, 10);
+		in.stop_high_dc = ignored[i];
+		CHECK(chg_stop_high_dc(&in) == T_STOP_HIGH_DC, "tstop %d: Samsung's stop", ignored[i]);
+		in.temp_dc = 409;
+		o = chg_step(&s, &in);
+		CHECK(o.enable, "tstop %d: charging at 40.9 C", ignored[i]);
+		in.temp_dc = 410; in.now_s++;
+		o = chg_step(&s, &in);
+		CHECK(!o.enable && o.why == WHY_HOT, "tstop %d: stopped at 41.0 C", ignored[i]);
+	}
+}
+
 int
 main(void)
 {
@@ -643,6 +691,7 @@ main(void)
 	afc();
 	grid();
 	caps();
+	tstop();
 	printf("max77705_charge_test: %lu checks, %lu failures\n", checks, failures);
 	return failures != 0;
 }
