@@ -38,7 +38,15 @@ some Settings rows lack icons.
    `PACKAGE_MANAGER=zebra|sileo|both` (default `zebra`) says which; [SILEO.md](SILEO.md)) | `61 zebra` (Zebra's copy in
    `/Applications`, when the prefix has Zebra) |
    `70 lsd-extkit` (ExtensionKit FeatureFlag off + LaunchServices store rebuild: the kernel has no AMFI trust cache, so the signed
-   extension-point cache was rejected and no framework-declared extension point registered; `ENABLE_LSD_EXTKIT=0` turns it off).
+   extension-point cache was rejected and no framework-declared extension point registered; `ENABLE_LSD_EXTKIT=0` turns it off) |
+   `99 var-temp` (last: empties a booted root's leftover temp, keeping each directory with its owner and mode:
+   `/private/var/dirs_cleaner/*`, the per-user `DARWIN_USER_TEMP_DIR`/`CACHE_DIR` trees iOS has set aside to delete,
+   `/private/var/folders/*/*/T/*` and `/private/var/tmp/*`; the caches in `folders/*/*/C` are kept; logs entries and KiB per
+   directory; `CLEAN_VAR_TEMP=0` skips it). A root built here from the IPSW images has none of it (24B156's OS image has no
+   `dirs_cleaner` and an empty `tmp`), so here it removes nothing; `gate/channel/mkroot.sh` runs it on every channel root,
+   which is a clone of a base pulled from a phone: the Dec 2026 base carried 7.3 GB in `dirs_cleaner` (278 directories from
+   its boots, 10-13 Dec), about 7 GB more free on a 32 GiB root that had ~1 GB. `apply-step.sh IMG steps.d/99-var-temp.sh`
+   does the same to any image.
 4. `check-root.sh`: required files, cache hard links, patched words, launchd plist sanity, prefs, Mach-O rewrite complete.
 
 ## Daemon policy
