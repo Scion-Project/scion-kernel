@@ -1,0 +1,16 @@
+# tools/camera-seq/scenarios: "NAME SECONDS BOOT-ARGS", one scenario a line (the scenario's time is virtual)
+id        5  cam_s9=2
+pattern   5  cam_s9=4
+frame     5  cam_s9=5
+camshot   20 cam_s9=6 seq_shot=5:1
+camshot-2 20 cam_s9=6 seq_shot=5:2
+camshot-tp 20 cam_s9=6 seq_shot=5:1:1
+stream    20 cam_s9=7 cam_s9_always=1
+rear      5  cam_s9=5 cam_rear=1
+rear-af   5  cam_s9=5 cam_rear=1 cam_af=3
+front-af  5  cam_s9=5 cam_af=3
+stream-af 20 cam_s9=7 cam_s9_always=1 cam_af=3
+no-sensor 5  cam_s9=5 seq_absent=cam-3h1@35
+no-rear   5  cam_s9=5 cam_rear=1 seq_absent=cam-2l3@10
+no-pb03   5  cam_s9=5 cam_rear=1 seq_absent=cam-s2mpb03@56
+switch    20 cam_s9=7 cam_s9_always=1 cam_switch=1
