@@ -56,6 +56,13 @@ Quiet: no sound, vibration or LED; never Camera; never the torch. **The motor is
 (hashed) only; never EFS/RADIO/RPMB/PARAM. Heat stop 80 °C × 20 s / 86 °C once. One usb shot per 30 s per phone
 (a stamp file in the phone's directory). Launchd: one-shot jobs only.
 
+**Quiet hours (lib/quiet-hours.sh).** Samsung's bootloader and TWRP vibrate the phone at every power-on, which nothing
+here can turn off, and the phones are in a family home. Between 21:00 and 08:00 Europe/Dublin (`TZ=Europe/Dublin date
++%H`), every gate helper that reboots or flashes a phone (`lib/install.sh`, `channel/revert.sh`, `gate.sh`, whose run
+starts with an install or a reboot) refuses with a `QUIET-HOURS` line and exit 10, unless `GATE_OWNER_DRIVING=1`: the
+owner, in person. Console-only commands (`x`, `Cs`, shots, `quiet_motor`) are not affected. `GATE_NOW_HOUR` fakes the
+hour for the host test only.
+
 **No gesture on the lock screen (the gesture guard, lib/common.sh).** 18 Dec: backboardd restarted by hand left a phone
 on the lock screen, and a scripted Home-page swipe (`touch 850 500 150 500 120`) opened the Camera from it. Every
 console `touch` (tap or swipe) a suite sends goes through `Cs`, which sends it only when SpringBoard is known to be
@@ -95,8 +102,9 @@ sends `touch` past `Cs`; a `Cs` without the guard is caught.
 shell answers from a made-up state): the sysctl there -> one line; no sysctl and `/dev/hakios-haptic` 0666 -> chmod 000
 and killall audiomxd; already 000 or no device -> nothing changed; `GATE_HAPTICS=1` -> nothing sent; the attach once a
 boot; install.sh and gate.sh quieting after their boot, before any button; every line within x's 118 characters; the
-image switch (`haptics=1` -> `2` unless `USER_IMAGE=1`) and stage.sh's refusal. Broken variant: chmod without killall
-must FAIL.
+image switch (`haptics=1` -> `2` unless `USER_IMAGE=1`) and stage.sh's refusal; the quiet hours (21:00-07:59 refused,
+08:00-20:59 allowed, `GATE_OWNER_DRIVING=1`; install.sh, revert.sh and gate.sh exit 10 at night with nothing sent,
+`quiet_motor` still goes). Broken variant: chmod without killall must FAIL.
 
 `python3 gate/tests/gate_test.py` (check.yml step): the analysers on made-up logs, the picture checks on made-up
 pictures, and the verdict on made-up runs; each broken variant (AFBC GPU faults, cameracaptured crash loop, lost wake

@@ -65,6 +65,10 @@ and it was heard. Test and automation phones never drive the motor; only a user 
 
 Each change prints one `STARLTE HAPTIC: kern.hakios.haptics=...` line.
 
+The motor is not the only thing that buzzes: Samsung's bootloader and TWRP vibrate the phone at every power-on. So the
+gate also refuses to reboot or flash between 21:00 and 08:00 Europe/Dublin unless `GATE_OWNER_DRIVING=1`
+(`gate/lib/quiet-hours.sh`, gate/README.md "Quiet hours").
+
 **A haptics leg** (the phone test below) is the only exception, and the owner must be there: an image made with
 `USER_IMAGE=1`, staged and run with `GATE_HAPTICS=1` (`quiet_motor` then leaves the motor as booted and says so).
 Afterwards the phone goes back to a test image.

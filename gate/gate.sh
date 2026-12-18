@@ -14,13 +14,15 @@
 # Full (~3.6 h): install ~25 min, boot ~5, cc ~12 (suite/walk.sh + Control Centre cycles, while the shader caches are
 # as the root shipped them: run it on a freshly installed root; with --installed the caches already grew), shots ~3, 50 lock cycles ~20, 4 fps rounds x3 ~30, fault leg 20 min, stress 2 h, idle 30 min.
 # The phone's lock file must be held by the gate (GATE_HOLDER, default scion-gate). Output: ~/s9/channels/runs/TAG/
-# (report.txt, report.json, results/, shots/, marks). Exit 0 PASS, 1 FAIL, 2 usage, 3 heat stop, 7 lock-screen stop (the
+# (report.txt, report.json, results/, shots/, marks). Exit 0 PASS, 1 FAIL, 2 usage, 3 heat stop, 10 quiet hours (21:00-08:00
+# Europe/Dublin, lib/quiet-hours.sh; GATE_OWNER_DRIVING=1 the owner), 7 lock-screen stop (the
 # gesture guard, lib/common.sh: a tap or swipe was due and a shot showed the lock screen; RUN/LOCKSCREEN says where).
 set -u; GATE=$(cd "$(dirname "$0")" && pwd); export GATE
 PHONE=; CH=; QUICK=0; INST=0; TAG=; MR=0
 while [ $# -gt 0 ]; do case "$1" in --phone) PHONE=$2; shift;; --channel) CH=$(cd "$2" && pwd); shift;; --quick) QUICK=1;; --installed) INST=1;;
  --tag) TAG=$2; shift;; --make-refs) MR=1;; *) sed -n 2,20p "$0"; exit 2;; esac; shift; done
 [ -n "$PHONE" ] && [ -n "$CH" ] && [ -f "$GATE/phones/$PHONE.conf" ] && [ -f "$CH/MANIFEST" ] || { sed -n 2,20p "$0"; exit 2; }
+. "$GATE/lib/quiet-hours.sh"; quiet_hours gate.sh || exit 10   # every run starts with an install or a reboot: not at night
 TAG=${TAG:-$(grep -m1 '^name=' $CH/MANIFEST | cut -d= -f2)-$PHONE-$(date -u +%m%d%H%M)}; RUN=$HOME/s9/channels/runs/$TAG; export PHONE RUN
 mkdir -p $RUN/results; . "$GATE/lib/common.sh"
 head -1 $LOCK | grep -q "^HELD by .*${GATE_HOLDER:-scion-gate}" || { echo "NO-LOCK: take $LOCK first (HELD by scion-gate ...)"; exit 1; }

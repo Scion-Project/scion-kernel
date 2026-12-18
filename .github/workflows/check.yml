@@ -70,7 +70,7 @@ jobs:
         run: python3 ci/scion-ci/scion-ci-test.py
       - name: "The regression gate (gate/): its log analysers, picture checks and verdict on made-up runs; each broken variant (GPU fault, crash loop, lost wake, fps drop, new crash, blown-out or black screen, lock/unlock colour drift, a hang, missing suite) must FAIL; the console watcher tells a console stall from a hang; the gesture guard sends no tap or swipe to a lock screen"
         run: python3 gate/tests/gate_test.py && bash gate/tests/conwatch_test.sh && bash gate/tests/gesture_guard_test.sh
-      - name: "Test phones keep the motor still: the gate's quiet_motor on a fake phone (kern.hakios.haptics=0, else chmod 000 /dev/hakios-haptic and killall audiomxd; GATE_HAPTICS=1 sends nothing; once a boot at attach; after install and revert boots), test images on haptics=2 unless USER_IMAGE=1, stage.sh refusing haptics=1"
+      - name: "Test phones keep the motor still: the gate's quiet_motor on a fake phone (kern.hakios.haptics=0, else chmod 000 /dev/hakios-haptic and killall audiomxd; GATE_HAPTICS=1 sends nothing; once a boot at attach; after install and revert boots), test images on haptics=2 unless USER_IMAGE=1, stage.sh refusing haptics=1; no reboot or flash 21:00-08:00 Europe/Dublin unless GATE_OWNER_DRIVING=1"
         run: bash gate/tests/quiet_motor_test.sh
       - name: "The timebase patchers (swift-timebase.py, audio-timebase.py) on synthetic caches: stock patched, patched left alone, unknown and half-patched refused, dry run writes nothing"
         run: python3 tools/ios27/speed/timebase-test.py

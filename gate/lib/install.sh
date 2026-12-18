@@ -6,8 +6,10 @@
 # Writes ONLY BOOT and USERDATA. VENDOR, EFS, RADIO, RPMB, PARAM are never written (PARAM changes only by the
 # bootloader's own write at reboot; it is reported, not compared). Refuses without the phone's lock held by the gate.
 # On success prints INSTALL-OK and the first console line of the new boot (for suite/boot.sh).
+# Refused between 21:00 and 08:00 Europe/Dublin (QUIET-HOURS, exit 10) unless GATE_OWNER_DRIVING=1 (lib/quiet-hours.sh).
 # Once SpringBoard is up the motor is stilled (common.sh quiet_motor) before any button is pressed; GATE_HAPTICS=1 leaves it.
 set -u; GATE_QUIET_AT_SOURCE=0; . "$GATE/lib/common.sh"; CH=$1; HOLD=${GATE_HOLDER:-scion-gate}
+quiet_hours install.sh || exit 10   # TWRP and the boot vibrate the phone: not at night (lib/quiet-hours.sh)
 head -1 $LOCK | grep -q "^HELD by .*$HOLD" || { echo "NO-LOCK: $LOCK top line is not held by $HOLD"; exit 1; }
 [ -e $PB/PUSH.lock ] && { echo "PUSH.lock exists"; exit 1; }
 A=$ADB; export ADB ANDROID_SERIAL=$SERIAL

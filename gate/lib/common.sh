@@ -2,6 +2,7 @@
 # Needs GATE (the gate/ directory), PHONE (p1|p2) and RUN (the run directory). From the agents' scripts
 # (phone2-migrate-1211/common.sh, gpufault-1215/env.sh x.sh s.sh, fadeoff-1216/lc.sh), with the phone as a parameter.
 . "$GATE/phones/$PHONE.conf"
+. "$GATE/lib/quiet-hours.sh"   # quiet_hours WHAT: no reboot or flash between 21:00 and 08:00 Europe/Dublin
 C=$PB/con.sh; SHOT=$PB/shot.sh; export ANDROID_SERIAL=$SERIAL
 L=$(cat $PB/logs/current); M=${M:-$RUN/marks.txt}; mkdir -p $RUN/results $RUN/shots
 mk() { echo "$(date -u +%T) $1" >> $M; }

@@ -7,6 +7,8 @@
 #  - lib/install.sh and gate.sh quiet the motor after the boot they wait for, before any button press.
 #  - tools/ios27/s9/cmdline-haptics.sh: a test image's haptics=1 becomes haptics=2, USER_IMAGE=1 keeps it.
 #  - channel/stage.sh refuses an image that boots with haptics=1.
+#  - quiet hours (lib/quiet-hours.sh): install.sh, revert.sh and gate.sh refuse 21:00-08:00 Europe/Dublin (GATE_NOW_HOUR
+#    fakes the hour) unless GATE_OWNER_DRIVING=1; console-only commands still go.
 # Broken variant: a quiet_motor that only chmods (no killall) must FAIL the fallback case.
 set -u; G=$(cd "$(dirname "$0")/.." && pwd); R=$(cd "$G/.." && pwd); T=$(mktemp -d); fails=0
 ck() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails+1)); fi; }
@@ -84,4 +86,25 @@ o1=$(SK_TREE=t HOME=$T/home bash $G/channel/stage.sh n $T/b1.img none sk xnu 2>&
 ck 'stage.sh refuses a boot image with haptics=1, ~/s9/channels untouched' "[ $r1 != 0 ] && echo \"\$o1\" | grep -q STAGE-REFUSED && [ ! -e $T/home/s9 ]"
 o2=$(SK_TREE=t HOME=$T/home bash $G/channel/stage.sh n $T/b2.img none sk xnu 2>&1)
 ck 'stage.sh takes a haptics=2 image past the check' "! echo \"\$o2\" | grep -q STAGE-REFUSED && [ -d $T/home/s9/channels/candidate ]"
+# quiet hours: nothing that reboots or flashes between 21:00 and 08:00 Europe/Dublin unless GATE_OWNER_DRIVING=1
+qh() { ( . $G/lib/quiet-hours.sh; quiet_hours test ) > $T/qh 2>&1; }
+bad=; for h in 21 22 23 00 03 07; do GATE_NOW_HOUR=$h qh && bad="$bad $h"; done
+ck 'quiet hours: 21:00-07:59 refused (21 22 23 00 03 07)' "[ -z '$bad' ] && grep -q QUIET-HOURS $T/qh"
+bad=; for h in 08 09 12 18 20; do GATE_NOW_HOUR=$h qh || bad="$bad $h"; done
+ck 'quiet hours: 08:00-20:59 allowed (08 09 12 18 20)' "[ -z '$bad' ]"
+ck 'quiet hours: GATE_OWNER_DRIVING=1 at 22:00 allowed, said' "GATE_NOW_HOUR=22 GATE_OWNER_DRIVING=1 qh && grep -q GATE_OWNER_DRIVING $T/qh"
+ck 'quiet hours: the real clock (TZ=Europe/Dublin date +%H) is read without an override' "( . $G/lib/quiet-hours.sh; quiet_hours test >/dev/null 2>&1; r=\$?; [ \$r = 0 ] || [ \$r = 10 ] )"
+mkphone "dev=666"; ( export GATE=$T/g PHONE=fake RUN=$T/run GATE_NOW_HOUR=22; bash $T/g/lib/install.sh $T/ch ) > $T/out 2>&1; r=$?
+ck 'install.sh at 22:00: QUIET-HOURS, exit 10, nothing sent to the console (no "return" to TWRP)' "[ $r = 10 ] && grep -q QUIET-HOURS $T/out && [ \$(nsent) = 0 ]"
+( export GATE=$T/g PHONE=fake RUN=$T/run GATE_NOW_HOUR=12; bash $T/g/lib/install.sh $T/ch ) > $T/out 2>&1
+ck 'install.sh at 12:00: past the quiet hours (stops at the lock check here)' "! grep -q QUIET-HOURS $T/out && grep -q NO-LOCK $T/out && [ \$(nsent) = 0 ]"
+( export GATE=$T/g PHONE=fake RUN=$T/run GATE_NOW_HOUR=7 GATE_OWNER_DRIVING=1; bash $T/g/lib/install.sh $T/ch ) > $T/out 2>&1
+ck 'install.sh at 07:00 with GATE_OWNER_DRIVING=1: allowed' "! grep -q 'QUIET-HOURS: 07:xx Europe/Dublin; ' $T/out && grep -q NO-LOCK $T/out"
+mkdir -p $T/home2; ( HOME=$T/home2 GATE_NOW_HOUR=23 bash $T/g/channel/revert.sh fake ) > $T/out 2>&1; r=$?
+ck 'channel/revert.sh at 23:00: QUIET-HOURS, exit 10, before anything (no run directory)' "[ $r = 10 ] && grep -q QUIET-HOURS $T/out && [ ! -e $T/home2/s9 ]"
+mkdir -p $T/ch; echo name=t > $T/ch/MANIFEST; ( GATE_NOW_HOUR=2 bash $T/g/gate.sh --phone fake --channel $T/ch ) > $T/out 2>&1; r=$?
+ck 'gate.sh at 02:00: QUIET-HOURS, exit 10, nothing sent' "[ $r = 10 ] && grep -q QUIET-HOURS $T/out && [ \$(nsent) = 0 ]"
+mkphone "sysctl=1"; NOATTACH=1 GATE_NOW_HOUR=22 go "quiet_motor night"
+ck 'console-only commands stay allowed at night: quiet_motor at 22:00 still stills the motor' "[ \$(cat $T/ph/sysctl) = 0 ]"
+ck 'every gate helper that reboots or flashes checks the hour (install.sh, revert.sh, gate.sh: "reboot", "flash", "C return")' "[ \$(grep -l -E 'reboot\"|twrp reboot|flash\.sh|C return' $G/*.sh $G/lib/*.sh $G/channel/*.sh $G/suite/*.sh | wc -l) -ge 2 ] && for f in \$(grep -l -E 'reboot\"|twrp reboot|flash\.sh|C return' $G/*.sh $G/lib/*.sh $G/channel/*.sh $G/suite/*.sh); do grep -q 'quiet_hours ' \$f || { echo \"  no quiet_hours: \$f\"; false; }; done"
 rm -rf $T; [ $fails = 0 ] && echo "PASS quiet_motor_test" || { echo "FAIL quiet_motor_test: $fails"; exit 1; }
