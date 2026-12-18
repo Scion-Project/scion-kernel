@@ -143,6 +143,16 @@ modem/shannon bsd/dev/hakios.shannon_hw.h
 modem/shannon bsd/dev/hakios.shannon_sipc.h
 modem/shannon bsd/dev/hakios.shannon_toc.h
 modem/shannon bsd/dev/hakios.shannon_inet.h
+modem/shannon bsd/dev/hakios.shannon_internal.h
+modem/shannon bsd/dev/hakios.shannon_ctl.c
+modem/shannon bsd/dev/hakios.shannon_load.c
+modem/shannon bsd/dev/hakios.shannon_boot.c
+modem/shannon bsd/dev/hakios.shannon_link.c
+modem/shannon bsd/dev/hakios.shannon_fmt.c
+modem/shannon bsd/dev/hakios.shannon_rfs.c
+modem/shannon bsd/dev/hakios.shannon_pdp.c
+modem/shannon bsd/dev/hakios.shannon_data.c
+modem/shannon bsd/dev/hakios.shannon_sysctl.c
 modem    bsd/dev/hakios.ext4ro.h
 
 net      bsd/dev/hakios.net.c

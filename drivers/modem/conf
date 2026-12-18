@@ -17,6 +17,15 @@ driver MODEM
 
 driver SHANNON
 	file    bsd/dev/hakios.shannon.c
+	file    bsd/dev/hakios.shannon_ctl.c
+	file    bsd/dev/hakios.shannon_load.c
+	file    bsd/dev/hakios.shannon_boot.c
+	file    bsd/dev/hakios.shannon_link.c
+	file    bsd/dev/hakios.shannon_fmt.c
+	file    bsd/dev/hakios.shannon_rfs.c
+	file    bsd/dev/hakios.shannon_pdp.c
+	file    bsd/dev/hakios.shannon_data.c
+	file    bsd/dev/hakios.shannon_sysctl.c
 	default n
 	help    the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its
 	help    mailbox and the RADIO partition's table of contents; 2 its image copied from RADIO, read only and as it is,

@@ -4,8 +4,9 @@
  * and AP2CP_CFG are, the PMU's and the mailbox's words and bits, this phone's use of the mailbox's shared words, the
  * message word's bits and commands, and the secure monitor's call numbers. Numbers only: no code, no state, no
  * includes. What each one is, and where it comes from (the phone's device tree and Samsung's kernel, read as data), is in
- * hakios.shannon.c's head comment. Owned by nobody: every part of the driver may read it; only hakios.shannon_ctl.c
- * should touch the registers it names.
+ * hakios.shannon.c's head comment. Every part of the driver may include it. The registers it names are touched through
+ * rd() and wr() (hakios.shannon_internal.h) by hakios.shannon_ctl.c, hakios.shannon_boot.c and hakios.shannon.c's start
+ * and watch loop, and by no other file.
  */
 #ifndef HAKIOS_SHANNON_HW_H
 #define HAKIOS_SHANNON_HW_H
