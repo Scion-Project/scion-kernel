@@ -12,7 +12,7 @@ trap 'rm -rf "$W"' EXIT
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=all"
 $CC -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g $SAN -I"$HERE" -o "$W/t" "$HERE/gnss_report_test.c" || { echo "gnss-report-test: build FAILED"; exit 1; }
 "$W/t" || { echo "gnss-report-test: FAILED"; exit 1; }
-$CC -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -I"$HERE" -I"$SK/userland/src" -o "$W/gnssrun" "$HERE/gnssrun.c" \
+$CC -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -I"$HERE" -I"$SK/userland/src" -o "$W/gnssrun" "$HERE/gnssrun.c" "$HERE/gnss_bringup.c" \
 	"$SK/userland/src/gnss_chip.c" || { echo "gnss-report-test: gnssrun does not build"; exit 1; }
 out=$("$W/gnssrun" bogus 2>&1); [ $? = 2 ] || { echo "gnss-report-test: gnssrun usage exit not 2"; exit 1; }
 out=$("$W/gnssrun" run -f "$W/none" 2>&1); [ $? = 3 ] && echo "$out" | grep -q "no ESW" || { echo "gnss-report-test: gnssrun without ESW: $out"; exit 1; }
