@@ -234,6 +234,18 @@ eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limi
    -o "$WORK/air_linked_test" $LFLAGS $LFLAGS -lz -lm -lpthread
 "$WORK/air_linked_test" "$BC_DIR/linked_fs.bc" "$BC_DIR/linked_tint.bc" "$BC_DIR/linked_fc_fs.bc"
 
+echo "== AIR quad-group inputs =="
+# [[thread_index_in_quadgroup]], [[quadgroup_index_in_threadgroup]], [[threads_per_quadgroup]],
+# [[quadgroups_per_threadgroup]]: translated (main refused the kernel at the interface) and compiled.
+grep -q "^OK $BC_DIR/quad_ids.bc " "$WORK/sweep.log" ||
+   { echo "bifrost-check: quad_ids did not compile" >&2; exit 1; }
+nir=$("$AIR2NIR" "$BC_DIR/quad_ids.bc" quad_ids 2>&1)
+for want in "@load_subgroup_invocation" "(0x3)" "@load_subgroup_id" "@load_workgroup_size"; do
+   printf '%s\n' "$nir" | grep -qF "$want" ||
+      { echo "bifrost-check: quad_ids NIR has no $want" >&2; exit 1; }
+done
+echo "bifrost-check: quad-group inputs translate and compile"
+
 echo "== AIR shader constant data check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_const_test.c" \

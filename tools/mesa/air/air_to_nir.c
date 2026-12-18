@@ -1221,7 +1221,8 @@ enum air_sysval {
    AIR_SV_THREAD_POS_GRID, AIR_SV_THREAD_POS_TG, AIR_SV_TG_POS_GRID,
    AIR_SV_THREADS_PER_TG, AIR_SV_TGS_PER_GRID, AIR_SV_THREAD_INDEX_TG,
    AIR_SV_THREADS_PER_GRID, AIR_SV_SIMD_LANE, AIR_SV_SIMD_INDEX, AIR_SV_SIMD_WIDTH,
-   AIR_SV_SIMDS_PER_TG,
+   AIR_SV_SIMDS_PER_TG, AIR_SV_QUAD_LANE, AIR_SV_QUAD_INDEX, AIR_SV_QUAD_WIDTH,
+   AIR_SV_QUADS_PER_TG,
 };
 
 static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
@@ -1248,6 +1249,16 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
     * CS_MiniClusterCompaction take it as an input) */
    { "air.thread_execution_width", AIR_SV_SIMD_WIDTH },
    { "air.simdgroups_per_threadgroup", AIR_SV_SIMDS_PER_TG },
+   /* The quad-group inputs, Metal's [[thread_index_in_quadgroup]] and kin. A
+    * quad-group is four lanes of one SIMD-group (the 2x2 pixels of a fragment
+    * quad); on the Mali-G72 the SIMD-group is itself four lanes wide. Taken
+    * from UniXNU NativeMetal (BSD-2-Clause-Patent, e82098e), with the index
+    * counted from the SIMD-group so it names the same four lanes air.quad_*
+    * operate on whatever the SIMD width. */
+   { "air.thread_index_in_quadgroup", AIR_SV_QUAD_LANE },
+   { "air.quadgroup_index_in_threadgroup", AIR_SV_QUAD_INDEX },
+   { "air.threads_per_quadgroup", AIR_SV_QUAD_WIDTH },
+   { "air.quadgroups_per_threadgroup", AIR_SV_QUADS_PER_TG },
 };
 
 static nir_def *
@@ -1281,6 +1292,26 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
     * to a constant whenever the workgroup size is one (ir3_nir.c).
     */
    case AIR_SV_SIMDS_PER_TG: return nir_load_num_subgroups(&c->b);
+   case AIR_SV_QUAD_LANE: return nir_iand_imm(&c->b, nir_load_subgroup_invocation(&c->b), 3);
+   case AIR_SV_QUAD_WIDTH: return nir_imm_int(&c->b, 4);
+   /* the next two exist for kernels only (Metal's attribute tables): refused elsewhere */
+   case AIR_SV_QUAD_INDEX:
+      if (c->nir->info.stage != MESA_SHADER_COMPUTE)
+         return NULL;
+      /* subgroup id * quads per subgroup + the lane's quad within it */
+      return nir_iadd(&c->b,
+                      nir_imul(&c->b, nir_load_subgroup_id(&c->b),
+                               nir_ushr_imm(&c->b, nir_load_subgroup_size(&c->b), 2)),
+                      nir_ushr_imm(&c->b, nir_load_subgroup_invocation(&c->b), 2));
+   case AIR_SV_QUADS_PER_TG: {
+      if (c->nir->info.stage != MESA_SHADER_COMPUTE)
+         return NULL;
+      /* ceil(threads in the threadgroup / 4) */
+      nir_def *n = nir_load_workgroup_size(&c->b);
+      n = nir_imul(&c->b, nir_imul(&c->b, nir_channel(&c->b, n, 0), nir_channel(&c->b, n, 1)),
+                   nir_channel(&c->b, n, 2));
+      return nir_ushr_imm(&c->b, nir_iadd_imm(&c->b, n, 3), 2);
+   }
    }
    return NULL;
 }
