@@ -140,7 +140,7 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | `haptics=1` | the MAX77705 vibration motor (#613) | on-but-unverified | `haptics=0` |
 | `torch=1` | the S2MPB02 torch, 60 mA cap, auto-off (#614); user-triggered only | on-but-unverified | `torch=0` |
 | `shub_lcd=1` | the sensor hub told when the screen goes off and on (#641) | on-but-unverified | `shub_lcd=0` |
-| `sweetsleep=47` | Stage A CPU idle (c2, M3 CPD) and Stage B suspend-to-idle (#766, xnu #152) | on-but-unverified | `sweetsleep=0` |
+| `sweetsleep=47` | Stage A CPU idle (c2, M3 CPD) and Stage B suspend-to-idle (#766, xnu #152) | OFF (18 Dec 19:21Z): the first power-key sleep on phone 2 never woke (wake=none), CL1 watchdog reset (#825) | on for a test: `sweetsleep=47` on the line |
 | root step 80: `SWEET_M2V_CACHE_SPLIT=1`, `SWEET_MTL2_COMPILE_POLICY=1`, `SWEET_MTL2_CACHE_LINE_S=120` | shader-cache switches (#545) | on-but-unverified | `METAL_CA_CACHE_SWITCHES=0` |
 | root step 96 (`ENABLE_MACHO_LSE`) | LSE atomics outside the dyld cache rewritten (#545) | on in source; needs a full root build | `ENABLE_MACHO_LSE=0` |
 | `TEXTDATA_RULE_E` | rule E: nine LSE leaf functions in the cache translated (#545) | on in source; needs a full root build | `TEXTDATA_RULE_E=0` |

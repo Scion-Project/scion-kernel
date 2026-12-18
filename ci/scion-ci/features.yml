@@ -198,7 +198,7 @@
   arg: hevcenc
 - key: sweetsleep
   switch: sweetsleep=47
-  what: CPU idle (c2, M3 CPD) and suspend-to-idle (#766, xnu#152)
+  what: CPU idle (c2, M3 CPD) and suspend-to-idle (#766, xnu#152); OFF by default since 18 Dec (#825, no power-key wake)
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)sweetsleep=47(\s|$)'
   arg: sweetsleep
