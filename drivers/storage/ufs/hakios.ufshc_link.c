@@ -104,7 +104,7 @@ hc_h8_exit(void)
 }
 
 /*
- * Step 2: the link as UEFI left it, from the host's own attributes (PA layer, UniPro 1.6): the
+ * The link look (ufs_native_step=2): the link as UEFI left it, from the host's own attributes (PA layer, UniPro 1.6): the
  * lanes there are, connected and active, the gears, the power mode and the HS series. The S9's
  * device tree asks for two lanes at HS-G3 (ufs,pmd-attr-lane, ufs,pmd-attr-gear) and Silicium's
  * UFS driver sets FAST mode, rate B (UfsDxe.h UFS_POWER_MODE, UFS_RATE). Only a link that is up

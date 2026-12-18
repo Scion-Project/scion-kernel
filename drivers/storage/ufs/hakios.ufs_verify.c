@@ -52,7 +52,7 @@ nufs_free_units(void)
 	}
 }
 
-/* Step 1: a unit's head and backup GPT through the loader (UEFI's list in). NULL: kept; else why not. */
+/* The references: a unit's head and backup GPT through the loader (UEFI's list in). NULL: kept; else why not. */
 static const char *
 nufs_reference_unit(struct nufs_unit *u)
 {
@@ -111,7 +111,7 @@ nufs_reference_unit(struct nufs_unit *u)
 }
 
 /*
- * Step 3, a unit: which of this kernel's logical units it is -- the one of the same capacity whose head reads
+ * The self-test, a unit: which of this kernel's logical units it is -- the one of the same capacity whose head reads
  * the same, and no other. 0xff: none, or more than one.
  */
 static uint8_t
@@ -138,7 +138,7 @@ nufs_map_unit(struct nufs_unit *u, uint8_t *buf)
 	return matches == 1 ? found : 0xff;
 }
 
-/* Step 3, a mapped unit with a GPT: the GPT read here is right and has the loader's partitions. NULL: it does */
+/* The self-test, a mapped unit with a GPT: the GPT read here is right and has the loader's partitions. NULL: it does */
 static const char *
 nufs_check_gpt(const struct nufs_unit *u, const uint8_t *head, const uint8_t *backup)
 {
@@ -201,7 +201,7 @@ nufs_check_gpt(const struct nufs_unit *u, const uint8_t *head, const uint8_t *ba
 	return NULL;
 }
 
-/* Step 3: everything the loader read, read again here and compared. NULL: the same; else what differs */
+/* The self-test: everything the loader read, read again here and compared. NULL: the same; else what differs */
 const char *
 nufs_selftest(void)
 {
@@ -305,7 +305,7 @@ nufs_selftest(void)
 	return why;
 }
 
-/* Step 1: the references, through the loader (the caller holds nothing; UEFI's list is in) */
+/* The references, through the loader (the caller holds nothing; UEFI's list is in) */
 const char *
 nufs_references(void)
 {

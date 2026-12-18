@@ -22,9 +22,9 @@ const struct ufshc_soc hc_socs[] = {
 		.default_step = 1, .dma_lo = 0x80000000ULL, .dma_hi = 0x100000000ULL,
 		.carve_pa = UFSHC_S9_MEM_PA, .carve_size = UFSHC_S9_MEM_BYTES, .carve_wc = 512u << 10,
 		/*
-		 * Four requests at a time. Two in flight once looked like a hang (ufs-ro4: slot 4's read never cleared its doorbell
-		 * bit, its UTRCS and UTRLCNR bit set): that is how this controller often ends any request (ufs-rw8), which hc_done_sign
-		 * now reads from the descriptor. 221,980 reads at 4 in flight, no error; twice to three times the reads a second of
+		 * Four requests at a time. This controller often ends a request without clearing its doorbell bit (UTRCS
+		 * and the slot's UTRLCNR bit set instead), which looks like a hang unless the end is read from the descriptor,
+		 * as hc_done_sign does. 221,980 reads at 4 in flight, no error; twice to three times the reads a second of
 		 * one at a time, and more slots gain nothing: this flash peaks near 460 MB/s. ufs_native_slots=1 goes back.
 		 */
 		.default_slots = 4, .cnr = true,
@@ -172,7 +172,7 @@ hc_own_probe(const char *name, uint32_t mode, uint32_t step)
 
 			if (hc_soc->prdt_bytes && verdict < 0) {
 				/*
-				 * UEFI's leftovers do not decide (ro6: a read of its whose table this file misread): said, and
+				 * UEFI's leftovers do not decide (a read of UEFI's can have a table this file misreads): said, and
 				 * the layout read -- this driver's own READ of LUN 0's blocks 0-1 against the loader's -- does.
 				 */
 				hc_soc_own.prd_entry = 16;

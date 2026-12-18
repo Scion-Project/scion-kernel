@@ -353,7 +353,7 @@ hc_find_units(void)
  * of blocks 0 and 1 of LUN 0 through this kernel's own descriptor -- two blocks, so two PRDT
  * entries of 4 KB, the second where the entry size says -- into slot 0's page, filled with a
  * pattern first; then byte for byte against the loader's reads of the same blocks (ufs=3's
- * step 1). TEST UNIT READY before it (a unit attention is answered by trying again). Only a
+ * references). TEST UNIT READY before it (a unit attention is answered by trying again). Only a
  * read that comes back GOOD and the same lets own mode go on; anything else is a refusal and
  * the caller gives the controller back. Nothing else carrying data is sent before it.
  */

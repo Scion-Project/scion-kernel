@@ -163,7 +163,7 @@
  *     filled with a pattern, must be byte for byte the loader's reads of the same blocks (ufs=3's
  *     references); otherwise UEFI's list is put back and the run goes through the loader.
  *     ufs_native=5 shows all of it and changes nothing.
- *   The blocks beside the controller, which this kernel reads at step 1 and 2 and never writes:
+ *   The blocks beside the controller, which this kernel reads in the look and the link look and never writes:
  *     - UniPro is at 0x11110000 (32 KB): the ufs node's third reg in [BSP]'s device tree (reg =
  *       <... 0x11110000 0x8000 ...>), mapped as reg_unipro by ufs-exynos.c exynos_ufs_probe
  *       (platform_get_resource index 2); 0x11130000 is the fourth, the protector (UFSP, 0x100).

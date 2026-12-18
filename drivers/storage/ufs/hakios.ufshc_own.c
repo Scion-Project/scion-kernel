@@ -183,7 +183,7 @@ hc_look_uefi(uint64_t list_pa, uint32_t nutrs)
 		 */
 		/*
 		 * 16-byte entries first (what UEFI's reads on the S9 have shown), then the protector's 128. An entry
-		 * all zero is one UEFI left unused (ro6: a table of 256 bytes, one entry used, fifteen zero) and is
+		 * all zero is one UEFI left unused (a table of 256 bytes can have one entry used, fifteen zero) and is
 		 * not counted. A single-entry read cannot tell 16 from 128 apart; the layout read (two entries) does.
 		 */
 		for (unsigned c = 0; c < (soc->prdt_bytes ? 2u : 1u); c++) {

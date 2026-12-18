@@ -7,7 +7,7 @@ static uint32_t ufs_nufs_verify;                /* ufs_native_verify=1: every wr
 static uint32_t ufs_nufs_soak;                  /* ufs_native_soak=N: N random reads of SYSTEM both ways before the switch */
 static LCK_MTX_DECLARE(ufs_nufs_mtx, &ufs_lck_grp);      /* ufs=3: one giving back at a time */
 
-/* Step 4: the fences (before any window). false: one could not be set, and then everything stays read only. */
+/* The fences (before any window). false: one could not be set, and then everything stays read only. */
 static bool
 nufs_fences(int data_unit_lun)
 {
@@ -70,7 +70,7 @@ nufs_fences(int data_unit_lun)
 }
 
 /*
- * Step 4 again, proved: writes the whitelist must refuse, made and judged, never sent -- LBA 0, the GPTs, every
+ * The fences proved: writes the whitelist must refuse, made and judged, never sent -- LBA 0, the GPTs, every
  * protected partition's first and last block, another unit, past USERDATA -- and USERDATA's first block, which
  * passes only with the window open. false: one was not refused, or USERDATA's did not do what it should.
  */
@@ -163,7 +163,7 @@ nufs_abort(const char *why)
 
 /*
  * ufs_native_soak=N (at most NUFS_SOAK_MAX): N reads of SYSTEM at random blocks, 1 to 16 blocks each (so 1 to 16
- * PRDT entries), first through the loader at step 1 (each one's FNV-1a kept), then through this kernel's own
+ * PRDT entries), first through the loader with the references (each one's FNV-1a kept), then through this kernel's own
  * driver after the self-test, each compared with the loader's. Any read failing or different is a refusal: the
  * controller given back, the run through the loader. Read only: nothing is written.
  */
@@ -197,7 +197,7 @@ nufs_soak_free(void)
 	}
 }
 
-/* step 1: the loader's reads. NULL, or why ufs=3 is not taken */
+/* the loader's reads, the references. NULL, or why ufs=3 is not taken */
 static const char *
 nufs_soak_references(void)
 {

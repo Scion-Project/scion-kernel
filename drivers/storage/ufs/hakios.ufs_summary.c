@@ -11,7 +11,7 @@
  *
  *   1. through the loader, the references: every unit's head (protective MBR, GPT header, table) and its backup GPT,
  *      and the first, middle and last block of every partition;
- *   2. own mode on the SoC (ufs_native_soc=, the S9's exynos9810 by default) to step 5, as UEFI left the controller
+ *   2. own mode on the SoC (ufs_native_soc=, the S9's exynos9810 by default) all the way, as UEFI left the controller
  *      (hakios.ufshc.c): looked at, this kernel's list in, NOP OUT, the units' descriptors and capacities;
  *   3. the self-test: each of the loader's units is the one logical unit whose capacity is the same and whose head
  *      reads the same here, byte for byte; its GPT read here is right (header and table CRCs) and holds every

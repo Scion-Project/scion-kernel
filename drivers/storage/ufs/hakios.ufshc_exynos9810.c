@@ -55,8 +55,8 @@ exy_peek(uint64_t pa)
 }
 
 /*
- * Step 1 (and every later one): the power, reset, clocks and coherency the controller needs and
- * UEFI set up, read and compared with what the S9's kernel sets. Step 2 (link): UniPro's own
+ * The look (ufs_native_step=1 and beyond): the power, reset, clocks and coherency the controller needs
+ * and UEFI set up, read and compared with what the S9's kernel sets. The link (2 and beyond): UniPro's own
  * results of the last link startup and power mode change, and the M-PHY's PMA as the
  * calibration for HS-G3 on two lanes leaves it. Nothing is written: a block whose clock
  * CLKSTOP_CTRL says is stopped is not read at all (the S9's kernel ungates the PMA's APB clock
