@@ -70,6 +70,7 @@ struct mm_air_function {
    unsigned num_fc_values;
    bool specialized;
    bool visible; /* MM_VISIBLE: a visible function, held only (stage MESA_SHADER_NONE, no interface) */
+   bool reads_position; /* a fragment function that reads its [[position]] (mm_air_lower_position) */
    uint8_t fc_hash[32];
 };
 
@@ -535,6 +536,22 @@ mm_air_library_name(const struct mm_air_library *l, unsigned i)
    return i < l->count ? l->names[i] : NULL;
 }
 
+/* Metal's [[position]] in a fragment function is the pixel's centre, (x + 0.5, y + 0.5) at sample rate off: the
+ * translator says so (pixel_center_integer false), and Bifrost's postprocess turns load_frag_coord into the pixel's
+ * integer coordinate, expecting the centre to have been added already (PanVK runs nir_lower_wpos_center for that).
+ * Without it a fragment function reads a position half a pixel up and left of the centre: Core Animation's path
+ * coverage (path_rect_frag, path_cubic_frag) takes a row's coverage as the overlap of [y, y + 1] with the edge's span
+ * from y = pos.y, and adds its glyphs into the wrong rows, smeared sideways. */
+bool
+mm_air_lower_position(nir_shader *nir)
+{
+   if (nir->info.stage != MESA_SHADER_FRAGMENT || nir->info.fs.pixel_center_integer)
+      return false;
+   bool progress = false;
+   NIR_PASS(progress, nir, nir_lower_wpos_center);
+   return progress;
+}
+
 struct mm_air_function *
 mm_air_function_new(const struct mm_air_library *l, const char *name)
 {
@@ -553,8 +570,9 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
    f->entry = ralloc_strdup(ctx, l->names[i]);
    const char *err = NULL;
    struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
-   if (!air_to_nir(ctx, f->bitcode, f->size, f->entry, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &f->info,
-                   &err)) {
+   nir_shader *iface =
+      air_to_nir(ctx, f->bitcode, f->size, f->entry, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &f->info, &err);
+   if (!iface) {
       /* MM_VISIBLE: a visible function ([[visible]], [[stitchable]]: no stage, no interface) is one to hold, as
        * Metal's MTLFunctionTypeVisible is: what a library hands out and a stitched library names. No pipeline is
        * made of one (each refuses by the stage); a stitched kernel is a module of its own, which holds their code. */
@@ -571,6 +589,8 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
       return NULL;
    }
    f->stage = f->info.stage;
+   f->reads_position =
+      f->stage == MESA_SHADER_FRAGMENT && BITSET_TEST(iface->info.system_values_read, SYSTEM_VALUE_FRAG_COORD);
    /* Function constants: the module's own list, each at zero until nmb_function_new_specialized (M2) gives values. */
    f->num_constants = air_module_function_constants(ctx, f->bitcode, f->size, &f->constants);
    return f;
@@ -1262,6 +1282,10 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
          memcpy(formats, rt_formats, sizeof(formats));
       _mesa_blake3_update(&b, formats, sizeof(formats));
       _mesa_blake3_update(&b, vs_layout, sizeof(*vs_layout));
+      /* a function that reads [[position]]: its binary has the half pixel of mm_air_lower_position, one without
+       * it is not to be loaded */
+      if (fn->reads_position)
+         _mesa_blake3_update(&b, "position at the pixel centre", 28);
       for (unsigned i = 0; i < vs_fn->info.num_varyings; i++) {
          const struct air_varying *v = &vs_fn->info.varyings[i];
          _mesa_blake3_update(&b, v->name ? v->name : "", v->name ? strlen(v->name) + 1 : 1);
@@ -1362,6 +1386,8 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
       }
 
       air_lower_panfrost_nir(nir);
+      if (stage == MESA_SHADER_FRAGMENT)
+         mm_air_lower_position(nir);
       /* Constant data (a module's constant arrays): one more uniform buffer, past the function's own, which the
        * encoder binds to the blob kept with the binary. */
       const int const_ubo = air_lower_constant_data_to_ubo(nir, &info);
