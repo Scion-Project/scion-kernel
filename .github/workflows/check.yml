@@ -64,6 +64,12 @@ jobs:
           if [ "$(uname)" != Linux ] && ! command -v mkfs.hfsplus >/dev/null; then export HFS_GROW_TEST_SKIP=1
           else command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }; fi
           python3 gate/tests/rootfit_test.py
+      - name: "Owners on the iOS 27 root set offline, without root (hfs-own.py): read, set and checked on a volume mkfs.hfsplus makes, fsck clean after, a volume not cleanly unmounted refused"
+        run: |
+          # Linux only (ci/scion-ci/linux-only): a runner whose installed linux-only list predates this step skips it on macOS (no hfsprogs)
+          if [ "$(uname)" != Linux ] && ! command -v mkfs.hfsplus >/dev/null; then echo "skipped: no hfsprogs on macOS"; exit 0; fi
+          command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
+          python3 tools/ios27/s9/hfs-own-test.py
       - name: "The build Mac's inputs outside the repository (Xcode, KDK, donor ADT, template, inject record, firmware, loader) found in one place, a missing one named (tools/ios27/s9/stable-inputs.sh)"
         run: bash tools/ios27/s9/stable-inputs-test.sh
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
