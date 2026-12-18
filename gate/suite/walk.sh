@@ -27,7 +27,8 @@ for p in $(seq 1 $P); do home
   w "today" "touch 150 500 850 500 120@3" "touch 850 500 150 500 120@2"
   w "switcher" "touch 500 997 500 550 600@3" "touch 300 500 900 500 150@2" "$MENU"
   w "jiggle" "touch 500 760 500 760 1500@3" "$MENU" "$MENU"
-  w "context menu" "touch 382 486 382 486 900@3" "touch 500 760@2"
+  # the menu is shown and dismissed, never chosen from: its item under 500 760 was Notes' "New Audio Recording" (18 Dec)
+  w "context menu" "touch 382 486 382 486 900@3" "$MENU"
   w "settings" "touch 853 593@3"
   for r in "wifi:521" "bluetooth:581" "battery:643" "general:744" "accessibility:806" "appearance:867"; do
    w "settings ${r%%:*}" "touch 294 ${r#*:}@3" "touch 70 65@2"; done
@@ -40,4 +41,9 @@ for p in $(seq 1 $P); do home
   w "lock customise" "touch 500 400 500 400 1500@3" "button home@3" "button home@3"
   home; w "appearance toggle ($appearance pass done)" "$CCO" "touch 603 457 603 457 900@3" "touch 221 836@3" "$MENU" "$MENU"
  done
-done; home; mk "WALK-END passes $P"
+done; home
+# Hygiene: the walk must leave nothing recording. Notes' audio recording (once started by the context-menu step) runs
+# speech recognition and leaves a live activity on the lock screen that fails the lock shot; say so instead of hiding it.
+rec=$(x "ps -A -o comm | grep -c -E 'localspeechrecognition|VoiceMemos'" | grep -m1 -E '^[0-9]+$')
+[ "${rec:-0}" != 0 ] && mk "WALK-HYGIENE recording processes: $rec" && x "killall -9 MobileNotes VoiceMemos localspeechrecognition" > /dev/null
+mk "WALK-END passes $P"
