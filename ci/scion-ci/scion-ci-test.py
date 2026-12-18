@@ -272,6 +272,38 @@ with tempfile.TemporaryDirectory() as t:
               [(s["n"], s["name"], s["result"]) for s in out["main"]["steps"]] == [(4, "needs linux tools", "pass")] and out["main"]["state"] == "success"
               and out["main"]["context"] == "scion-ci/check-linux", out["main"]["steps"])
 
+    # a PR whose head moves on while a long step runs: that step is stopped within HEAD_CHECK_EVERY, nothing after it runs
+    g(src, "checkout", "-q", "-b", "slow")
+    open(os.path.join(src, ".github/workflows/check.yml"), "w").write(wf_text([("long", 'echo half > "$MESA_OUT/half-built"; sleep 30 # bifrost-check.sh'), ("after", "echo after")]))
+    os.makedirs(os.path.join(src, "tools/ios27/metal"), exist_ok=True); os.makedirs(os.path.join(src, "tools/ios27/mesa-ios"), exist_ok=True)
+    open(os.path.join(src, "tools/ios27/metal/mk-panvk27.sh"), "w").write('MESA_SHA256=abc123\nPATCHES="p1"\n')
+    open(os.path.join(src, "tools/ios27/mesa-ios/p1.patch"), "w").write("one")
+    g(src, "add", "-A"); g(src, "commit", "-q", "-m", "slow")
+    slow_sha = g(src, "rev-parse", "HEAD")
+    g(src, "checkout", "-q", "main")
+    home = os.path.join(t, "moved")
+    os.makedirs(os.path.join(home, "repo"))
+    subprocess.run(["git", "clone", "-q", "--bare", src, os.path.join(home, "repo/scion-kernel.git")], check=True, capture_output=True)
+    json.dump({"name": "moved", "min_free_gb": 0, "cap_gb": 100, "status_page": False, "publish_dir": os.path.join(home, "pub")},
+              open(os.path.join(home, "config.json"), "w"))
+    MOVED = r'''
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import scion_ci as ci
+os.makedirs(ci.STATE, exist_ok=True); os.makedirs(ci.CACHE, exist_ok=True); os.makedirs(os.path.join(ci.PUBLISH, "runs"), exist_ok=True)
+ci.HEAD_CHECK_EVERY = 1
+ci.head_still = lambda pr, sha: False
+t0 = time.time(); r = ci.run_commit(sys.argv[2], pr=9, post=False)
+mo = os.path.join(ci.CACHE, "mesa-" + r["mesa_key"]) if r.get("mesa_key") else None
+json.dump(dict(r, took=time.time() - t0, mesa_left=sorted(os.listdir(mo)) if mo and os.path.isdir(mo) else None), open(os.path.join(ci.HOME, "out.json"), "w"))
+'''
+    p = subprocess.run([sys.executable, "-c", MOVED, H, slow_sha], capture_output=True, text=True, env=dict(os.environ, SCION_CI_HOME=home))
+    mv = json.load(open(os.path.join(home, "out.json"))) if p.returncode == 0 else None
+    check("a PR head that moves on: its running step is stopped within seconds, the run is cancelled, no later step runs",
+          mv is not None and mv["cancelled"] and mv["took"] < 20 and [s["name"] for s in mv["steps"]] == ["long"], mv or (p.stdout + p.stderr)[-800:])
+    check("... and the Mesa build it stopped half way is not left for the next run (the cache dir is emptied)",
+          mv is not None and mv.get("mesa_key") and mv["mesa_left"] == [], mv and (mv.get("mesa_key"), mv.get("mesa_left")))
+
     # the queue: what plan() would test next, with GitHub's list of open pull requests made up
     PLAN = r'''
 import json, os, sys
@@ -285,16 +317,19 @@ if len(sys.argv) > 3:
 json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "plan.json"), "w"))
 '''
 
-    def plan(name, prs, res=None):
+    def plan(name, prs, res=None, cfg=None):
         home = os.path.join(t, name)
         os.makedirs(os.path.join(home, "repo"))
+        if cfg:
+            json.dump(cfg, open(os.path.join(home, "config.json"), "w"))
         subprocess.run(["git", "clone", "-q", "--bare", src, os.path.join(home, "repo/scion-kernel.git")], check=True, capture_output=True)
         p = subprocess.run([sys.executable, "-c", PLAN, H, json.dumps(prs)] + ([json.dumps(res)] if res else []), capture_output=True, text=True,
                            env=dict(os.environ, SCION_CI_HOME=home))
         return json.load(open(os.path.join(home, "plan.json"))) if p.returncode == 0 else (p.stdout + p.stderr)[-800:]
 
-    def a_pr(n, title, updated, sha, repo="Scion-Project/scion-kernel"):
-        return {"number": n, "title": title, "updated_at": updated, "draft": False, "head": {"sha": sha, "ref": "b%d" % n, "repo": {"full_name": repo} if repo else None}}
+    def a_pr(n, title, updated, sha, repo="Scion-Project/scion-kernel", draft=False, labels=()):
+        return {"number": n, "title": title, "updated_at": updated, "draft": draft, "labels": [{"name": l} for l in labels],
+                "head": {"sha": sha, "ref": "b%d" % n, "repo": {"full_name": repo} if repo else None}}
 
     prs = [a_pr(1, "older", "2026-12-12T10:00:00Z", "1" * 40), a_pr(2, "newest", "2026-12-12T12:00:00Z", "2" * 40),
            a_pr(3, "MERGE TRAIN 4: a batch", "2026-12-12T09:00:00Z", "3" * 40), a_pr(4, "from a fork", "2026-12-12T13:00:00Z", "4" * 40, "someone/fork"),
@@ -305,6 +340,14 @@ json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "
     q = plan("plan2", prs, {"0" * 40: {"run": "r0", "state": "success", "ref": "main", "time": "2026-12-12T15:00:00Z"}})
     check("the queue: when the newest finished run was a main head, one pull request goes before main's new head",
           q[:2] == [[3, "b3"], [None, "main"]] and len(q) == 5, q)
+
+    dr = prs + [a_pr(7, "a draft", "2026-12-12T14:30:00Z", "7" * 40, draft=True),
+                a_pr(8, "a draft labelled ci-mini", "2026-12-12T14:40:00Z", "8" * 40, draft=True, labels=("ci-mini",))]
+    q = plan("plan3", dr, None, {"skip_drafts": True})
+    check("the mini's queue (skip_drafts): a draft is not run, a draft labelled ci-mini is",
+          [7, "b7"] not in q and [8, "b8"] in q, q)
+    q = plan("plan4", dr)
+    check("the VPS's queue (no skip_drafts): drafts are run", [7, "b7"] in q and [8, "b8"] in q, q)
 
 print("%d failure(s)" % fails)
 sys.exit(1 if fails else 0)
