@@ -20,6 +20,8 @@
 #              names; the kernel takes the NVRAM of the module the chip's OTP names
 #   bt         /private/var/hakios/bt on the root (steps.d/92-audio-bt.sh): both modules' patches; the kernel takes the
 #              module's patch the Wi-Fi read from the chip's OTP (bt_otp_wait), or with only one there that one
+#   gnss       /private/var/hakios/gnss on the root (steps.d/98-gnss.sh): the BCM4775 baseband's code (ESW), which the host
+#              loads through the hub before the GNSS engine runs (gnssrun, the location provider)
 #   sensorhub  the boot image's device tree, /scion-firmware (make-boot-image.sh, tools/ios27/adt-firmware.py): the hub's
 #              image is loaded before there is a root
 #   audio, media and any other kind: checked, not put anywhere: no driver of the iOS 27 kernel loads them (ABOX's own CPU is
@@ -42,6 +44,7 @@
 FW_SK=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 FW_ROOT_DIR_wifi=private/var/hakios/wifi
 FW_ROOT_DIR_bt=private/var/hakios/bt
+FW_ROOT_DIR_gnss=private/var/hakios/gnss
 
 fw_say() { echo "firmware: $*" >&2; }
 
@@ -137,9 +140,12 @@ fw_summary() {
 	fi
 	for kind in $(fw_kinds); do
 		case $kind in
-		wifi | bt)
-			if [[ $kind == wifi ]]; then on=${ENABLE_WIFI:-1} why=ENABLE_WIFI dir=$FW_ROOT_DIR_wifi
-			else on=${ENABLE_AUDIO_BT:-1} why=ENABLE_AUDIO_BT dir=$FW_ROOT_DIR_bt; fi
+		wifi | bt | gnss)
+			case $kind in
+			wifi) on=${ENABLE_WIFI:-1} why=ENABLE_WIFI dir=$FW_ROOT_DIR_wifi ;;
+			bt) on=${ENABLE_AUDIO_BT:-1} why=ENABLE_AUDIO_BT dir=$FW_ROOT_DIR_bt ;;
+			*) on=${ENABLE_GNSS:-1} why=ENABLE_GNSS dir=$FW_ROOT_DIR_gnss ;;
+			esac
 			n=0 have=0
 			for f in $(fw_files "$kind"); do
 				n=$((n + 1))
