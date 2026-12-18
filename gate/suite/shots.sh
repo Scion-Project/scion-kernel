@@ -6,7 +6,7 @@
 # With MAKE_REFS=1 [REF_PHASE=night] the pictures become that phase's references (bootstrap; list them in refs/README.md).
 . "$GATE/lib/common.sh"; REF=${REFDIR:-$GATE/baseline/refs/$PHONE}; mkdir -p $REF
 home; sleep 5; shot home
-Cs "button lock" 5; Cs "button lock" 3; shot lock; Cs "button home" 3; home
+Cs "button lock" 5; Cs "button lock" 3; shot lock; Cs "button home" 3; home; screenok shots-unlocked   # Home again before any tap
 # Settings restores its last screen, sheets included: a card sheet left open (e.g. Apple Account sign-in, seen on p2
 # 18 Dec, settings ssim 0.217) is closed by its X (top left, below the back button); on the plain list that point is the
 # large "Settings" title, so the tap is harmless when no sheet is open.

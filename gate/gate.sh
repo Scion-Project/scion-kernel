@@ -14,7 +14,8 @@
 # Full (~3.6 h): install ~25 min, boot ~5, cc ~12 (suite/walk.sh + Control Centre cycles, while the shader caches are
 # as the root shipped them: run it on a freshly installed root; with --installed the caches already grew), shots ~3, 50 lock cycles ~20, 4 fps rounds x3 ~30, fault leg 20 min, stress 2 h, idle 30 min.
 # The phone's lock file must be held by the gate (GATE_HOLDER, default scion-gate). Output: ~/s9/channels/runs/TAG/
-# (report.txt, report.json, results/, shots/, marks). Exit 0 PASS, 1 FAIL, 2 usage, 3 heat stop.
+# (report.txt, report.json, results/, shots/, marks). Exit 0 PASS, 1 FAIL, 2 usage, 3 heat stop, 7 lock-screen stop (the
+# gesture guard, lib/common.sh: a tap or swipe was due and a shot showed the lock screen; RUN/LOCKSCREEN says where).
 set -u; GATE=$(cd "$(dirname "$0")" && pwd); export GATE
 PHONE=; CH=; QUICK=0; INST=0; TAG=; MR=0
 while [ $# -gt 0 ]; do case "$1" in --phone) PHONE=$2; shift;; --channel) CH=$(cd "$2" && pwd); shift;; --quick) QUICK=1;; --installed) INST=1;;
@@ -55,4 +56,5 @@ step crash; python3 $GATE/py/analyze.py crashsigs $L 1 0 > $RUN/results/crash.js
 touch $RUN/DONE; wait $HP $CP 2>/dev/null; L=$(cat $PB/logs/current)
 python3 $GATE/py/analyze.py window $L 1 0 > $RUN/results/whole.json
 step report; python3 $GATE/py/report.py $RUN $Q; rc=$?
+[ -e $RUN/LOCKSCREEN ] && { echo "LOCK-SCREEN-STOP: $(head -1 $RUN/LOCKSCREEN)"; exit 7; }
 [ -e $RUN/HOT ] && exit 3; exit $rc
