@@ -6,10 +6,10 @@
  * receiver brought up on START (gnss_bringup.h) with START_COMPLETED once it searches, STOP_COMPLETED on STOP, and one
  * PVTM a second while the on-chip engine reports a fix (its NMEA, nmea_fix.h).
  *
- *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P] [-v]
+ *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-m] [-P] [-v]
  *     -f   the ESW pieces (default /private/var/hakios/gnss)
  *     -c   without a satellite tracked for this long, gnss_stop + gnss_start (default 120)
- *     -g   GPS only (default: GPS, GLONASS and Galileo)
+ *     -m   GLONASS and Galileo besides GPS (gnss_bringup.h; default: the engine's own GPS-only search)
  *     -v   one log line per request (its type) and per completion sent
  *     -P   leave locationd's preferences alone (by default UseLegacyLibXpc is set in com.apple.locationd for mobile,
  *          which makes locationd use the client that talks to com.apple.gpsd; it takes effect at its next start)
@@ -28,6 +28,7 @@
 #include <errno.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -65,10 +66,11 @@ static xpc_connection_t client;
 static uint64_t started_ns;
 static const char *esw_dir = GB_DEFAULT_DIR;
 static double checkpoint_s = 120;
-static bool gps_only, verbose;
+static bool multi, verbose;
 
 /* asked by locationd (q), done by the chip thread */
 static atomic_bool want_on;
+static atomic_bool quit;                /* EXIT or SIGTERM: leave once the receiver is not in its bring-up */
 static atomic_int receiver;             /* enum below, written by the chip thread */
 enum { RX_OFF, RX_STARTING, RX_SEARCHING, RX_FAILED };
 static const char *const rx_names[] = { "off", "starting", "searching", "failed" };
@@ -165,7 +167,7 @@ handle_request(const uint8_t *b, size_t n)
 	case GW_REQ_EXIT:
 		say("locationd asked us to exit");
 		atomic_store(&want_on, false);
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), q, ^{ exit(0); });
+		atomic_store(&quit, true);
 		break;
 	default:
 		break;          /* assistance, configuration: acknowledged, not used */
@@ -268,6 +270,14 @@ chip_thread(void *arg)
 		bool want = atomic_load(&want_on);
 		int rx = atomic_load(&receiver);
 
+		/* never in the middle of the bring-up (it runs to its end in this thread): a hub left half-way stops answering */
+		if (atomic_load(&quit)) {
+			if (rx == RX_SEARCHING) { (void)gb_search_stop(); gc_poll(2); }
+			if (open) gc_close();
+			say("exit (%u epochs, %u with a fix)", nf.epochs, nf.fixes);
+			exit(0);
+		}
+
 		if (want && rx != RX_SEARCHING && retry <= 0) {
 			const char *failed = NULL;
 
@@ -278,7 +288,7 @@ chip_thread(void *arg)
 				if (gb_find_esw(esw_dir, &esw) < 0) failed = "no ESW";
 				else if ((failed = gb_power_on(&esw)) == NULL) powered = true;
 			}
-			if (failed == NULL && gb_search_start(gps_only) != 0) failed = "gnss_start";
+			if (failed == NULL && gb_search_start(multi) != 0) failed = "gnss_start";
 			if (failed != NULL) {
 				say("receiver: %s failed; again in 30 s", failed);
 				if (open) gc_close();
@@ -317,7 +327,7 @@ chip_thread(void *arg)
 		if (atomic_load(&receiver) == RX_SEARCHING && gr_stage(&rep) < 3 && since_cp >= checkpoint_s) {
 			(void)gb_search_stop();          /* nothing tracked: restart the search (it prints its table) */
 			gc_poll(5);
-			(void)gb_search_start(gps_only);
+			(void)gb_search_start(multi);
 			since_cp = 0;
 		}
 		if (since_log >= 60) {
@@ -364,17 +374,17 @@ main(int argc, char **argv)
 	bool pref = true;
 	pthread_t t;
 	int c;
-	static dispatch_source_t counts;
+	static dispatch_source_t counts, term;
 
-	while ((c = getopt(argc, argv, "f:c:gPv")) != -1) {
+	while ((c = getopt(argc, argv, "f:c:mPv")) != -1) {
 		switch (c) {
 		case 'f': esw_dir = optarg; break;
 		case 'c': checkpoint_s = atof(optarg); break;
-		case 'g': gps_only = true; break;
+		case 'm': multi = true; break;
 		case 'P': pref = false; break;
 		case 'v': verbose = true; break;
 		default:
-			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-g] [-P] [-v]\n");
+			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-m] [-P] [-v]\n");
 			return 2;
 		}
 	}
@@ -386,6 +396,10 @@ main(int argc, char **argv)
 	q = dispatch_queue_create("scion-gnssd", DISPATCH_QUEUE_SERIAL);
 	if (pthread_create(&t, NULL, chip_thread, NULL) != 0) { say("no thread: %s", strerror(errno)); return 1; }
 	dispatch_async(q, ^{ serve(); });
+	signal(SIGTERM, SIG_IGN);       /* launchd's stop: the chip thread leaves cleanly (the job's ExitTimeOut covers a bring-up) */
+	term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, q);
+	dispatch_source_set_event_handler(term, ^{ atomic_store(&want_on, false); atomic_store(&quit, true); });
+	dispatch_resume(term);
 	counts = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
 	dispatch_source_set_timer(counts, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), 60 * NSEC_PER_SEC, NSEC_PER_SEC);
 	dispatch_source_set_event_handler(counts, ^{ log_counts(); });
