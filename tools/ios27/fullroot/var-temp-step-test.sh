@@ -26,7 +26,7 @@ mkroot() {
 	mkdir -p "$V/folders/yy/hash2"; ln -s "$OUTSIDE" "$V/folders/yy/hash2/T"   # a T that is a link: not followed
 	mkdir -m 1777 "$V/tmp"; echo log > "$V/tmp/devsh-bg.log"; mkdir "$V/tmp/gnss"; echo esw > "$V/tmp/gnss/esw.bin"; touch "$V/tmp/.hidden"
 }
-md() { stat -c '%a %u' "$1" 2>/dev/null || stat -f '%Lp %u' "$1"; }   # GNU, else BSD (macOS)
+md() { stat -c '%a %u' "$1" 2>/dev/null || stat -f '%Mp%Lp %u' "$1" | sed 's/^0//'; }   # GNU, else BSD (macOS: %Lp alone drops the sticky bit)
 modes() { for d in "$V/dirs_cleaner" "$V/folders/zz/hash1/T" "$V/tmp"; do md "$d"; done | tr '\n' ' '; }
 kept() { cat "$V/db/keep.db" "$V/local/m2v-cache/keep.bin" "$V/mobile/Library/keep.plist" "$V/folders/zz/hash1/C/com.apple.metal/shader" "$V/folders/zz/hash1/0/u" "$OUTSIDE/precious" | tr '\n' ' '; }
 me=$(id -u); MODES="700 $me 700 $me 1777 $me "; KEPT="db m2v pref c u keep "
@@ -36,15 +36,15 @@ CLEAN_VAR_TEMP=0 bash "$S" "$R" > "$T/o"; chk "CLEAN_VAR_TEMP=0: says so" "$(tai
 chk "CLEAN_VAR_TEMP=0: changes nothing" "$(find "$V" | wc -l)" "$(mkroot; find "$V" | wc -l)"
 bash "$S" "$R" undo > "$T/o"; chk "undo: changes nothing" "$(ls "$V/dirs_cleaner" | tr '\n' ' ')" "03 0D vI "
 
-dc_n=$(find "$V/dirs_cleaner" -mindepth 1 | wc -l); dc_k=$(du -sk "$V/dirs_cleaner" | awk '{print $1}')
-t_n=$(find "$V/folders/zz/hash1/T" -mindepth 1 | wc -l); tmp_n=$(find "$V/tmp" -mindepth 1 | wc -l)
+dc_n=$(find "$V/dirs_cleaner" -mindepth 1 | wc -l | tr -d ' '); dc_k=$(du -sk "$V/dirs_cleaner" | awk '{print $1}')
+t_n=$(find "$V/folders/zz/hash1/T" -mindepth 1 | wc -l | tr -d ' '); tmp_n=$(find "$V/tmp" -mindepth 1 | wc -l | tr -d ' ')   # macOS's wc pads
 env -u CLEAN_VAR_TEMP bash "$S" "$R" | tee "$T/o"
 chk "dirs_cleaner logged (count, KiB)" "$(grep -c "^99-var-temp: /private/var/dirs_cleaner: removed $dc_n entries, $dc_k KiB$" "$T/o")" 1
 chk "folders T logged" "$(grep -c "^99-var-temp: /private/var/folders/zz/hash1/T: removed $t_n entries, " "$T/o")" 1
 chk "tmp logged" "$(grep -c "^99-var-temp: /private/var/tmp: removed $tmp_n entries, " "$T/o")" 1
 chk "a T that is a link is not followed" "$(grep -c "^99-var-temp: /private/var/folders/yy/hash2/T" "$T/o")" 0
 chk "total line" "$(tail -1 "$T/o" | sed 's/, [0-9]* KiB.*//')" "99-var-temp: removed $((dc_n + t_n + tmp_n)) entries"
-chk "dirs_cleaner, T, tmp empty" "$(find "$V/dirs_cleaner" "$V/folders/zz/hash1/T" "$V/tmp" -mindepth 1 | wc -l)" 0
+chk "dirs_cleaner, T, tmp empty" "$(find "$V/dirs_cleaner" "$V/folders/zz/hash1/T" "$V/tmp" -mindepth 1 | wc -l | tr -d ' ')" 0
 chk "the directories kept, mode and owner as before" "$(modes)" "$MODES"
 chk "the rest of /private/var, the caches and the links' targets kept" "$(kept)" "$KEPT"
 bash "$S" "$R" > "$T/o"; chk "idempotent: a second run removes nothing" "$(cat "$T/o")" "99-var-temp: removed 0 entries, 0 KiB (0.00 GiB)"
