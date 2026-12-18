@@ -216,6 +216,12 @@ eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limi
    -o "$WORK/air_fuzz_test" $LFLAGS $LFLAGS -lz -lm -lpthread
 "$WORK/air_fuzz_test" "$BC_DIR" 2000
 
+echo "== AIR metallib function list: missing and zero MDSZ =="
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_metallib_test.c" \
+   -o "$WORK/air_metallib_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_metallib_test"
+
 echo "== AIR function constant specialisation check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fc_test.c" \
