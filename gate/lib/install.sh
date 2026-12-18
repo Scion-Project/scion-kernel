@@ -6,6 +6,8 @@
 # Writes ONLY BOOT and USERDATA. VENDOR, EFS, RADIO, RPMB, PARAM are never written (PARAM changes only by the
 # bootloader's own write at reboot; it is reported, not compared). Refuses without the phone's lock held by the gate.
 # On success prints INSTALL-OK and the first console line of the new boot (for suite/boot.sh).
+# The root is written at the size it was staged (channel/fitroot.sh grows it to fill USERDATA then, so the MANIFEST's
+# root_chunks_sha256 is what lands here); lib/phonehashes.py refuses one that would reach USERDATA's last 64 MiB (TOO-BIG).
 # Refused between 21:00 and 08:00 Europe/Dublin (QUIET-HOURS, exit 10) unless GATE_OWNER_DRIVING=1 (lib/quiet-hours.sh).
 # Once SpringBoard is up the motor is stilled (common.sh quiet_motor) before any button is pressed; GATE_HAPTICS=1 leaves it.
 set -u; GATE_QUIET_AT_SOURCE=0; . "$GATE/lib/common.sh"; CH=$1; HOLD=${GATE_HOLDER:-scion-gate}
@@ -21,11 +23,12 @@ sleep 3; for k in tw_action_vibrate tw_button_vibrate tw_keyboard_vibrate; do $A
 prot() { $A shell 'for p in BOTA0 BOTA1 EFS PARAM UP_PARAM KEYSTORAGE BOTA2 DTB DTBO RECOVERY RADIO NAD_REFER PERSISTENT MISC STEADY DQMDBG CPEFS OMR HIDDEN CP_DEBUG VENDOR; do echo "$p $(sha256sum /dev/block/by-name/$p | cut -c1-16)"; done' | tr -d '\r'; }
 prot > $RUN/prot-before.txt
 if [ -e $CH/root.img ]; then
- python3 $GATE/lib/phonehashes.py $CH/root.img | tail -1 || exit 1
+ rm -f $CH/root.img.hashes   # a stale one from a stopped run must not drive a push the check below refused
+ python3 $GATE/lib/phonehashes.py $CH/root.img | tail -2; [ ${PIPESTATUS[0]} = 0 ] || { echo "HASHES-FAILED: nothing written"; exit 1; }
  echo "push of $CH/root.img since $(date -u +%FT%TZ) (gate), pid $$" > $PB/PUSH.lock
  python3 ~/s9/agents/ios27-phone-gpu/root-sync-resume.py push $CH/root.img 2>&1 | tail -4
  [ ${PIPESTATUS[0]} = 0 ] || { echo "PUSH-FAILED (PUSH.lock KEPT: nothing may reboot the phone until a person looks)"; exit 1; }
- python3 $GATE/lib/phonehashes.py $CH/root.img --verify | tail -1 || { echo VERIFY-FAILED; exit 1; }
+ python3 $GATE/lib/phonehashes.py $CH/root.img --verify | tail -1; [ ${PIPESTATUS[0]} = 0 ] || { echo VERIFY-FAILED; exit 1; }
  rm -f $PB/PUSH.lock; rm -f $CH/root.img.hashes
 fi
 N=$(stat -f %z $CH/boot.img); want=$(shasum -a 256 $CH/boot.img | cut -c1-64)
