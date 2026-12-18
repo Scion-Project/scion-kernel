@@ -48,7 +48,7 @@
  * Star2's telephoto has its own: fimc-is-actuator@0F ("ak737x", id 2, vendor_first_pos 0x78 as the others) on
  * hsi2c@10890000 -- I2C_CAM3, gpc0-6/7 function 2 with pull-ups ("hsi2c3-bus") --, nothing else on that bus, supplied
  * by VDDAF_2.8V_SUB with the tele (cmucal-sfr.c: gates 0x202C, 0x2010, 0x2078, 0x207C; Q-channel 0x3014; divider 0x180C).
- *   cam_s9_af=0  no focus (the lens left where its spring holds it)
+ * cam_s9_af, read at init (hakios.exynos_camera_star2.c), says whether to focus.
  */
 #define AK737X                  0x0C
 #define AK737X_TELE             0x0F

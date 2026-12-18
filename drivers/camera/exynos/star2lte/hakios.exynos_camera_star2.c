@@ -476,6 +476,9 @@ hakios_exynos_camera_init(void)
 	}
 	PE_parse_boot_argn("cam_s9_rear_exp", &paths[REAR].exp, sizeof(paths[REAR].exp));
 	PE_parse_boot_argn("cam_s9_rear_tp", &rear_tp, sizeof(rear_tp));
+	/*
+	 *   cam_s9_af=0  no focus (the lens left where its spring holds it)
+	 */
 	PE_parse_boot_argn("cam_s9_af", &cam_af, sizeof(cam_af));
 	{
 		uint32_t b = 1, t = 0;

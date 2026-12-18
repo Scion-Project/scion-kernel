@@ -1797,7 +1797,7 @@ worker_settings(struct work *w, const struct hakios_camera_frame *f, const uint8
 	s->frames++;
 }
 
-/* cam_pace: whether this frame's moving pictures are given (the hottest zone read once a second) */
+/* whether this frame's moving pictures are given, under cam_pace (the hottest zone read once a second) */
 static bool
 worker_pace(struct work *w)
 {
