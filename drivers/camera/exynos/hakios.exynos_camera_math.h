@@ -68,6 +68,13 @@ cam_ae_want(uint64_t now, uint32_t green, uint32_t clipped, uint32_t aim, bool h
 	return false;
 }
 
+/* camshot's picture, w x h of RGB (3 bytes a pixel) at `off' in the camera's `bytes': true when it fits (64-bit: no wrap) */
+static inline bool
+cam_picture_fits(uint32_t off, uint32_t w, uint32_t h, uint32_t bytes)
+{
+	return (uint64_t)off + (uint64_t)w * h * 3 <= bytes;
+}
+
 static inline uint32_t
 cam_isqrt(uint64_t v)
 {

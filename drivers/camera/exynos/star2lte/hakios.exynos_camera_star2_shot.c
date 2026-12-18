@@ -106,6 +106,11 @@ picture(uint32_t n, uint32_t *wp, uint32_t *hp)
 		say("exynos_camera: camshot: the DMA wrote %u bytes, %u lines' worth at %u a line: the rest of the picture is "
 		    "the buffer's fill (0xA5)\n", frame_last, frame_last / stride, stride);
 	}
+	if (!cam_picture_fits(RGB_OFF, w, h, MEM_BYTES)) {
+		say("usb: camshot failed: a picture of %u x %u does not fit the camera's memory after the ring and the still (%u "
+		    "bytes left): ask for a larger N (camshot 2)\n", w, h, MEM_BYTES - RGB_OFF);
+		return false;
+	}
 	gamma_make();
 	meter(frame, &m);
 	/*
