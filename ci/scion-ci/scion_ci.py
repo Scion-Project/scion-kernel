@@ -36,6 +36,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the runner's own files, wherever it is started from
+import diskuse
 import run_pages
 import verdict
 from run_pages import CSS  # builds.py and status_page.py take it from this module
@@ -179,38 +180,14 @@ def scrub(text):
     return text
 
 
-# ---------------------------------------------------------------- disk
-def du(path):
-    total = 0
-    for root, dirs, files in os.walk(path):
-        for f in files:
-            try:
-                total += os.lstat(os.path.join(root, f)).st_blocks * 512
-            except OSError:
-                pass
-    return total
-
-
+# ---------------------------------------------------------------- disk (the arithmetic is in diskuse.py)
 def disk_report():
-    free = shutil.disk_usage(HOME).free
-    used = du(HOME) + du(PUBLISH)
-    return free, used
-
-
-def gib(n):
-    return f"{n / 1024**3:.2f} GiB"
+    return diskuse.report(HOME, PUBLISH)
 
 
 def disk_ok(min_free=None):
-    """(ok, why). min_free: the floor for this job (default MIN_FREE, a check run's; the builds pass BUILD_MIN_FREE).
-    The numbers in the reason are the ones compared (they were once a fixed "1.5 GB" whatever the host's floor was)."""
-    need = MIN_FREE if min_free is None else min_free
-    free, used = disk_report()
-    if free < need:
-        return False, f"host disk low: {gib(free)} free, this job needs {gib(need)}"
-    if used > CAP_TOTAL:
-        return False, f"scion-ci over its cap: uses {gib(used)}, cap {gib(CAP_TOTAL)}"
-    return True, f"{gib(free)} free, scion-ci uses {used/1024**2:.0f} MiB"
+    """(ok, why). min_free: the floor for this job (default MIN_FREE, a check run's; the builds pass BUILD_MIN_FREE)."""
+    return diskuse.ok(MIN_FREE if min_free is None else min_free, CAP_TOTAL, *disk_report())
 
 
 # ---------------------------------------------------------------- state
