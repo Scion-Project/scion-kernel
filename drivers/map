@@ -48,6 +48,8 @@ storage/ufs bsd/dev/hakios.ufshc.h
 storage bsd/dev/hakios.filevol.c
 storage/ufs bsd/dev/hakios.ufshc_upiu.h
 storage/ufs bsd/dev/hakios.ufs_wfilter.h
+storage/ufs bsd/dev/hakios.ufs_gpt.h
+storage/ufs bsd/dev/hakios.ufshc_sense.h
 storage/ufs bsd/dev/hakios.ufs_filevol.h
 storage/ufs bsd/dev/hakios.ufshc.lga.h
 storage  bsd/dev/hakios.ext4.c

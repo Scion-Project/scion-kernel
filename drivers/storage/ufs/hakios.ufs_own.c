@@ -129,8 +129,9 @@ static const char *
 ufs_own_gpt(uint8_t lun, const struct ufshc_unit *u, uint32_t *added)
 {
 	uint8_t *h = kalloc_data(4096, Z_WAITOK), *t = NULL;
-	uint32_t count, esize, hsize, crc, tblocks, first_new = ufs_parts;
+	uint32_t count, tblocks, first_new = ufs_parts;
 	uint64_t elba, first, last, backup;
+	struct ufs_gpt_head g;
 	const char *why = NULL;
 
 	*added = 0;
@@ -141,33 +142,11 @@ ufs_own_gpt(uint8_t lun, const struct ufshc_unit *u, uint32_t *added)
 		why = "its block 1 could not be read";
 		goto out;
 	}
-	hsize = ufs_le32(h + 12);
-	count = ufs_le32(h + 80);
-	esize = ufs_le32(h + 84);
-	elba = ufs_le64(h + 72);
-	first = ufs_le64(h + 40);
-	last = ufs_le64(h + 48);
-	backup = ufs_le64(h + 32);
-	if (memcmp(h, "EFI PART", 8) != 0) {
-		why = "no GPT header";
+	why = ufs_gpt_head_check(h, u->blocks, &g);
+	if (why != NULL) {
 		goto out;
 	}
-	if (ufs_le32(h + 8) != 0x00010000 || hsize < 92 || hsize > 4096 || ufs_le64(h + 24) != 1) {
-		why = "the header's revision, size or own LBA";
-		goto out;
-	}
-	crc = ufs_le32(h + 16);
-	*(uint32_t *)(h + 16) = 0;
-	if (crc32(0, h, hsize) != crc) {
-		why = "the header's CRC";
-		goto out;
-	}
-	tblocks = (count * 128 + 4095) / 4096;
-	if (esize != 128 || count == 0 || count > 256 || elba < 2 || first < elba + tblocks || last < first ||
-	    last >= u->blocks || backup <= last || backup >= u->blocks) {
-		why = "its geometry (entries, usable range, backup header)";
-		goto out;
-	}
+	count = g.count, tblocks = g.tblocks, elba = g.elba, first = g.first, last = g.last, backup = g.backup;
 	t = kalloc_data(tblocks * 4096, Z_WAITOK);
 	if (t == NULL || ufshc_read(lun, elba * 4096, t, tblocks * 4096) != 0) {
 		why = "its partition table could not be read";

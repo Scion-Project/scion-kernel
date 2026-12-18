@@ -295,6 +295,7 @@ extern unsigned int cpu_broadcast_xcall(uint32_t *synch, boolean_t self_xcall, v
 #define UIC_DME_HIBERNATE_EXIT 0x18             /* and, with ufs_native_h8exit=1, the link out of Hibern8 */
 
 #include "hakios.ufshc_upiu.h"
+#include "hakios.ufshc_sense.h"
 
 #define SLOTS               32                  /* this kernel's list */
 #define SLOT_CONTROL        0                   /* shared: the proof; own: the control commands */

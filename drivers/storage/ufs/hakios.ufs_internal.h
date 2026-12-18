@@ -92,6 +92,7 @@
 #include <vm/memory_types.h>
 #include "hakios.ufshc.h"
 #include "hakios.ufs_wfilter.h"
+#include "hakios.ufs_gpt.h"
 #include "hakios.ufs_filevol.h"
 #include <sys/hakios.xnu.h>
 

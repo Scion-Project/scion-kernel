@@ -457,6 +457,7 @@ hc_scsi_result(struct hc_slot *s, uint8_t lun, const char *what, bool quiet)
 	volatile const uint8_t *r = (volatile const uint8_t *)s->ucd + hc_soc->rsp_offset;
 	uint32_t ocs = s->utrd[2] & 0xff, seg = (uint32_t)r[10] << 8 | r[11], residual = be32(r + 12);
 	uint32_t key = 0, asc = 0, ascq = 0;
+	const char *bad;
 
 	if (ocs != OCS_SUCCESS) {
 		if (!quiet) {
@@ -498,18 +499,8 @@ hc_scsi_result(struct hc_slot *s, uint8_t lun, const char *what, bool quiet)
 		}
 		seg = swapped;
 	}
-	if (seg >= 2) {
-		uint32_t sense_len = (uint32_t)r[32] << 8 | r[33];
-		volatile const uint8_t *sense = r + 34;
-
-		if (sense_len > seg - 2) {
-			return hc_protocol(s, what, "sense length");
-		}
-		if (sense_len >= 14 && ((sense[0] & 0x7f) == 0x70 || (sense[0] & 0x7f) == 0x71)) {
-			key = sense[2] & 0xf, asc = sense[12], ascq = sense[13];
-		} else if (sense_len >= 4 && ((sense[0] & 0x7f) == 0x72 || (sense[0] & 0x7f) == 0x73)) {
-			key = sense[1] & 0xf, asc = sense[2], ascq = sense[3];
-		}
+	if ((bad = ufshc_sense(r, seg, &key, &asc, &ascq)) != NULL) {
+		return hc_protocol(s, what, bad);
 	}
 	/*
 	 * The status decides, as in Linux's ufshcd: a CHECK CONDITION comes with "target failure" in the
