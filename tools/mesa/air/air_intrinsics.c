@@ -602,12 +602,8 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    } else if (!strcmp(op, "abs")) {
       r = is_float ? nir_fabs(&c->b, a[0]) : nir_iabs(&c->b, a[0]);
    } else if (!strcmp(op, "abs_diff")) {
-      /* |x - y| without modulo overflow: the larger minus the smaller, taken
-       * modulo 2^N, is the exact distance read as unsigned, for both
-       * signednesses. iabs(x - y), which this was, wraps first: abs_diff of a
-       * char's 100 and -100 came out 56, not 200, and INT_MAX/INT_MIN came out
-       * 1. The signed form is UniXNU NativeMetal's lowering (BSD-2-Clause-Patent,
-       * e82098e); tools/air/absdiff_fs.ll checks it in bifrost-check.sh. */
+      /* max - min is the exact distance read as unsigned; iabs(x - y) wrapped (char 100,-100 -> 56).
+       * Signed form from UniXNU NativeMetal (BSD-2-Clause-Patent, e82098e); tools/air/absdiff_fs.ll. */
       r = is_signed ? nir_isub(&c->b, nir_imax(&c->b, a[0], a[1]),
                                nir_imin(&c->b, a[0], a[1]))
                     : nir_isub(&c->b, nir_umax(&c->b, a[0], a[1]),
