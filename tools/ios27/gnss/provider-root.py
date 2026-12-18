@@ -8,9 +8,11 @@ locationd looks up); its program becomes ours, run as root (it opens /dev/hakios
 publishes the service again and starts the provider when locationd first asks for it.
 locationd talks to com.apple.gpsd only with UseLegacyLibXpc = YES in its domain (com.apple.locationd; without it it uses
 the CoreGPS framework, which reaches no service of ours): the key is set for every user (/private/var/preferences) and for
-mobile, beside whatever those files hold.
-The job as it was, the override's value and the key's previous values are kept in /usr/local/share/scion/gnss-job.plist; --undo puts both back and
-deletes that file. Idempotent."""
+mobile, beside whatever those files hold. Location Services' own switch is turned on as Settings stores it
+(LocationServicesEnabledIn8.0 in mobile's com.apple.locationd, which locationd reads at its start): a root comes with it
+off, and without it no fix reaches an app.
+The job as it was, the override's value and the keys' previous values are kept in /usr/local/share/scion/gnss-job.plist;
+--undo puts them back and deletes that file. Idempotent."""
 import os, plistlib, sys
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
@@ -19,8 +21,9 @@ root = args[0]
 LABEL = 'com.apple.gpsd'
 PROG = '/private/var/hakios/gnss/scion-gnssd'
 LOG = '/private/var/hakios/gnss/scion-gnssd.log'
-PREF_KEY = 'UseLegacyLibXpc'
-PREFS = ((root + '/private/var/preferences', 0, 0, 0o644), (root + '/private/var/mobile/Library/Preferences', 501, 501, 0o600))
+LEGACY = {'UseLegacyLibXpc': True}
+PREFS = ((root + '/private/var/preferences', 0, 0, 0o644, LEGACY),
+         (root + '/private/var/mobile/Library/Preferences', 501, 501, 0o600, {**LEGACY, 'LocationServicesEnabledIn8.0': True}))
 STATE = root + '/usr/local/share/scion/gnss-job.plist'
 lp = root + '/System/Library/xpc/launchd.plist'
 ov = root + '/private/var/db/com.apple.xpc.launchd/disabled.plist'
@@ -71,12 +74,12 @@ if UNDO:
     if o is not None:
         if 'override' in st: o[LABEL] = st['override']
         else: o.pop(LABEL, None)
-    for (dname, uid, gid, mode), was in zip(PREFS, st['prefs']):
+    for (dname, uid, gid, mode, ours), was in zip(PREFS, st['prefs']):
         kv = load(pref_file(dname))
-        if was.get('file') is False and (kv is None or set(kv) <= {PREF_KEY}): kv = None
+        if was.get('file') is False and (kv is None or set(kv) <= set(ours)): kv = None
         elif kv is not None:
-            kv.pop(PREF_KEY, None)
-            if 'value' in was: kv[PREF_KEY] = was['value']
+            for k in ours: kv.pop(k, None)
+            kv.update(was.get('values', {}))
         write_pref(dname, uid, gid, mode, kv)
     save()
     os.remove(STATE)
@@ -95,9 +98,9 @@ if not os.path.exists(STATE):
     st = {'key': key, 'job': dict(job)}
     if o is not None and LABEL in o: st['override'] = o[LABEL]
     st['prefs'] = []
-    for dname, _, _, _ in PREFS:
+    for dname, _, _, _, ours in PREFS:
         kv = load(pref_file(dname))
-        st['prefs'].append({'file': kv is not None, **({'value': kv[PREF_KEY]} if kv and PREF_KEY in kv else {})})
+        st['prefs'].append({'file': kv is not None, 'values': {k: kv[k] for k in ours if kv and k in kv}})
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, 'wb') as f:
         plistlib.dump(st, f, fmt=plistlib.FMT_BINARY)
@@ -112,9 +115,9 @@ job['StandardOutPath'] = job['StandardErrorPath'] = LOG
 job['ExitTimeOut'] = 90   # a stop during the receiver's bring-up (~40 s) waits for its end: a hub left half-way stops answering
 if o is not None:
     o.pop(LABEL, None)
-for dname, uid, gid, mode in PREFS:
+for dname, uid, gid, mode, ours in PREFS:
     kv = load(pref_file(dname)) or {}
-    kv[PREF_KEY] = True
+    kv.update(ours)
     write_pref(dname, uid, gid, mode, kv)
 save()
-print(f'{LABEL}: starts {PROG} (launchd.plist key {key}); the disabled override taken out; locationd: {PREF_KEY} = YES')
+print(f'{LABEL}: starts {PROG} (launchd.plist key {key}); the disabled override taken out; locationd: UseLegacyLibXpc and Location Services on')

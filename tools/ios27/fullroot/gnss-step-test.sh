@@ -5,7 +5,8 @@
 # ENABLE_GNSS=0 adds nothing, a wrong ESW stops the build with nothing on the root, a device repository without the ESW's
 # sums skips the step, undo leaves nothing; gnssrun's default ESW directory is the step's. The provider
 # (ENABLE_GNSS_PROVIDER=1): launchd's com.apple.gpsd job starts scion-gnssd, keeps its service, its disabled override is
-# out, locationd's UseLegacyLibXpc is set beside the keys already there; without the switch, and on undo, the job, the
+# out, locationd's UseLegacyLibXpc and Location Services' switch are set beside the keys already there (the switch's
+# value before, off, comes back on undo); without the switch, and on undo, the job, the
 # override and the preferences are as they were. Then faults put into a copy of
 # the step one at a time, each of which the checks must catch. CI runs it (Linux); it runs on macOS too.
 set -u
@@ -26,7 +27,7 @@ cp -R "$T/fw" "$T/fw-wrong"; echo changed >> "$T/fw-wrong/gnss/gnss-esw-1-78000.
 mkdir -p "$T/fw-old/sensorhub"; cp "$T/fw/sensorhub/"* "$T/fw-old/sensorhub/"
 
 # a scratch root: launchd.plist with Apple's gpsd job and one other, gpsd disabled in the overrides, a mobile locationd
-# preference file with one key of its own
+# preference file with a key of its own and Location Services off
 newroot() {
 	rm -rf "$1"; mkdir -p "$1/System/Library/xpc" "$1/private/var/db/com.apple.xpc.launchd" "$1/private/var/mobile/Library/Preferences"
 	python3 - "$1" <<'PY'
@@ -37,7 +38,7 @@ jobs = {'/System/Library/LaunchDaemons/com.apple.gpsd.plist': {'Label': 'com.app
         '/System/Library/LaunchDaemons/com.apple.other.plist': {'Label': 'com.apple.other', 'ProgramArguments': ['/usr/libexec/other']}}
 open(r + '/System/Library/xpc/launchd.plist', 'wb').write(plistlib.dumps({'LaunchDaemons': jobs}, fmt=plistlib.FMT_BINARY))
 open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plist', 'wb').write(plistlib.dumps({'com.apple.gpsd': True, 'com.apple.x': True}, fmt=plistlib.FMT_BINARY))
-open(r + '/private/var/mobile/Library/Preferences/com.apple.locationd.plist', 'wb').write(plistlib.dumps({'Mine': 1}, fmt=plistlib.FMT_BINARY))
+open(r + '/private/var/mobile/Library/Preferences/com.apple.locationd.plist', 'wb').write(plistlib.dumps({'Mine': 1, 'LocationServicesEnabledIn8.0': False}, fmt=plistlib.FMT_BINARY))
 PY
 }
 # the state of the provider's pieces on a root, one line each
@@ -83,8 +84,8 @@ checks() {
 	local want="job 1 ['/$D/scion-gnssd'] - root 90 ['com.apple.gpsd'] 2
 override -
 anyuser {'UseLegacyLibXpc': True}
-mobile {'Mine': 1, 'UseLegacyLibXpc': True}"
-	[[ $(provider_state "$R") == "$want" ]] && ok "provider on: gpsd's job starts scion-gnssd as root, keeps its service; override out; UseLegacyLibXpc set beside the keys there" || bad "provider on: $(provider_state "$R") ($out)"
+mobile {'LocationServicesEnabledIn8.0': True, 'Mine': 1, 'UseLegacyLibXpc': True}"
+	[[ $(provider_state "$R") == "$want" ]] && ok "provider on: gpsd's job starts scion-gnssd as root, keeps its service; override out; UseLegacyLibXpc and Location Services on beside the keys there" || bad "provider on: $(provider_state "$R") ($out)"
 	before=$(cd "$R" && find . -type f -exec cksum {} + | sort)
 	ENABLE_GNSS_PROVIDER=1 FIRMWARE_DIR=$T/fw GNSS_BIN_DIR=$T/bin bash "$step" "$R" >/dev/null 2>&1
 	[[ $(cd "$R" && find . -type f -exec cksum {} + | sort) == "$before" ]] && ok "provider on twice changes nothing" || bad "a second provider run changed the root"
@@ -151,6 +152,9 @@ tools/ios27/gnss/provider-root.py|s/kv = load(pref_file(dname)) or {}/kv = {}/
 tools/ios27/gnss/provider-root.py|s/if 'override' in st: o\[LABEL\] = st\['override'\]/if 0: pass/
 tools/ios27/gnss/provider-root.py|s/if was.get('file') is False and/if False and/
 tools/ios27/gnss/provider-root.py|s/^if not os.path.exists(STATE):$/if True:/
+tools/ios27/gnss/provider-root.py|s/{\*\*LEGACY, 'LocationServicesEnabledIn8.0': True}/LEGACY/
+tools/ios27/gnss/provider-root.py|s/kv.update(was.get('values', {}))/pass/
+tools/ios27/gnss/provider-root.py|s/for k in ours: kv.pop(k, None)/pass/
 tools/ios27/fullroot/firmware.sh|s/\*) on=\${ENABLE_GNSS:-1} why=ENABLE_GNSS dir=\$FW_ROOT_DIR_gnss ;;/*) on=${ENABLE_GNSS:-1} why=ENABLE_GNSS dir=$FW_ROOT_DIR_bt ;;/
 FAULTS
 [[ $miss == 0 ]] && echo "gnss-step-test: all passed ($i faults caught)" || { echo "gnss-step-test: $miss FAILED"; exit 1; }

@@ -176,3 +176,23 @@ The provider was started as a test launchd job that vends `com.apple.gpsd`, with
   locationd delivers its cached assistance as soon as it connects, and it sends EXIT when no client wants GNSS. That is its idle shutdown, not an error. launchd starts the provider again at the next connection.
 - Every request carried transaction 0.
 - No START came without a client that wanted a location.
+
+## Location Services' switch
+
+locationd reads `LocationServicesEnabledIn8.0` once, at its start, with `CFPreferencesCopyValue` in the `com.apple.locationd` domain for the user `mobile`. A boolean true, or a non-zero integer, means on; when the key is missing, Location Services is off. The phone's root came with it off. `provider-root.py` turns it on next to `UseLegacyLibXpc`, and `--undo` puts back whatever value was there before.
+
+## Seen on a phone (18 Dec 2026, phone 1, main-0925971, Location Services on)
+
+**Made-up fixes** (`scion-gnssd -T`, 0.5° N 0.5° E):
+
+- locationd connected and sent assistance (files, time, constellations), then START.
+- The provider answered START_COMPLETED and sent one PVTM a second: 17 in all, none refused by `gw_fix_ok`.
+- While the fixes ran, locationd sent SET_ASSISTANCE_DEM (16) about once a second, plus INJECT_ASSISTANCE_POSITION, SET_ASSISTANCE_MOTION_CONTEXT (18) and SET_ASSISTANCE_MOUNT_STATE (19).
+- STOP was answered with STOP_COMPLETED.
+- Not seen: a CoreLocation client receiving the test fix. `cl-probe` was never authorized by locationd, and locationd's cached location stayed elsewhere.
+
+**The real receiver** (indoors, no fix expected):
+
+- locationd sent START by itself at its own start.
+- The provider's bring-up took 23 s: ESW written and checked, the engine searching. locationd's STOP arrived during the bring-up; it was held until the bring-up ended, then answered.
+- At the next START, the receiver was searching again within 1.5 s, without a second bring-up.
