@@ -821,25 +821,25 @@ TU_DEBUG	arg	tu_debug	User space	u	HakiosMetalCA.m	Turnip's TU_DEBUG in the wind
 UCACHE_TRAP	arg	ucache_trap	User space	k	hakios_arm_init.h	
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size
 UFS_CHECK	arg	ufs_check	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,hakios.ufshc.c,loader.c	this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
-UFS_NATIVE_BENCH	arg	ufs_native_bench	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_BUFFER	hex	ufs_native_buffer	Storage and APFS	k	hakios.ufshc.c	
-UFS_NATIVE_CACHED	arg	ufs_native_cached	Storage and APFS	k	hakios.ufshc.c	
+UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,hakios.ufshc_own.c,loader.c	this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
+UFS_NATIVE_BENCH	arg	ufs_native_bench	Storage and APFS	k	hakios.ufs.c,hakios.ufs_own.c	
+UFS_NATIVE_BUFFER	hex	ufs_native_buffer	Storage and APFS	k	hakios.ufshc_shared.c	
+UFS_NATIVE_CACHED	arg	ufs_native_cached	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_CHECK	arg	ufs_native_check	Storage and APFS	k	hakios.ufs.c	what this kernel's own driver reads is what the loader reads, byte for byte
 UFS_NATIVE_COLD	arg	ufs_native_cold	Storage and APFS	k	hakios.ufshc.c	
 UFS_NATIVE_H8EXIT	arg	ufs_native_h8exit	Storage and APFS	k	hakios.ufshc.c	the Pixel 10's host: the link out of Hibern8 before NOP OUT (off by default; where ABL's shutdown left it)
-UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc.c	
-UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc.c	
+UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc_shared.c	
+UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LOG	arg	ufs_native_log	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufshc.c,hakios.ufshc.lga.h,init.c	Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
-UFS_NATIVE_SLOTS	arg	ufs_native_slots	Storage and APFS	k	hakios.ufshc.c	
-UFS_NATIVE_SOAK	arg	ufs_native_soak	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs.c,hakios.ufshc.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu
-UFS_NATIVE_SPIN	arg	ufs_native_spin	Storage and APFS	k	hakios.ufshc.c	
+UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufs_takeover.c,hakios.ufshc.lga.h,hakios.ufshc_shared.c,init.c	Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
+UFS_NATIVE_SLOTS	arg	ufs_native_slots	Storage and APFS	k	hakios.ufshc.c,hakios.ufshc_shared.c	
+UFS_NATIVE_SOAK	arg	ufs_native_soak	Storage and APFS	k	hakios.ufs_takeover.c	
+UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs_part.c,hakios.ufs_takeover.c,hakios.ufshc_own.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu
+UFS_NATIVE_SPIN	arg	ufs_native_spin	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_STEP	arg	ufs_native_step	Storage and APFS	k	hakios.ufshc.c	own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs)
-UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs.c	own mode's test at start: the refusals, and writes put back (2: one block left written)
-UFS_NATIVE_VERIFY	arg	ufs_native_verify	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_WRITE	arg	ufs_native_write	Storage and APFS	k	hakios.ufs.c	own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
+UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs_own.c	own mode's test at start: the refusals, and writes put back (2: one block left written)
+UFS_NATIVE_VERIFY	arg	ufs_native_verify	Storage and APFS	k	hakios.ufs_takeover.c	
+UFS_NATIVE_WRITE	arg	ufs_native_write	Storage and APFS	k	hakios.ufs_own.c	own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
 UFS_PROBE	arg	ufs_probe	Loader	l	loader.c	
 UFS_ROOT	arg	ufs_root	CPU, memory and boot	k	(patch),frankel_stubs.c	
 UFS_WRITE_GUID	arg	ufs_write_guid	Loader	l	loader.c	

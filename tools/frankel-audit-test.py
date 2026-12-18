@@ -11,7 +11,13 @@ AUDIT = ROOT / "devices" / "frankel" / "audit-image.py"
 SHIM = ROOT / "socs" / "lga" / "shim"
 UFS_SOURCE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc.c"
 UFS_POLICY = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc_upiu.h"
-UFS_GLUE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufs.c"
+UFS_DIR = ROOT / "drivers" / "storage" / "ufs"
+
+
+def ufs_text(prefix):
+    """the driver's files of one layer read as one text (hakios.ufshc_*.c the controller, hakios.ufs_*.c the block side)"""
+    files = sorted(p for p in UFS_DIR.glob(prefix + "*.c") if prefix != "hakios.ufs" or not p.name.startswith("hakios.ufshc"))
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
 FILEVOL = ROOT / "drivers" / "storage" / "hakios.filevol.c"
 USER_INIT = ROOT / "userland" / "src" / "init.c"
 FILEVOL_QEMU_TEST = ROOT / "qemu" / "filevol-write-test.py"
@@ -72,7 +78,7 @@ def main():
         # Audit the new exception independently of the pinned device-repository audit:
         # only filevol may request it, and every controller WRITE must fit one extent.
         policy = UFS_POLICY.read_text(encoding="utf-8")
-        glue = UFS_GLUE.read_text(encoding="utf-8")
+        glue = ufs_text("hakios.ufs")
         filevol = FILEVOL.read_text(encoding="utf-8")
         user_init = USER_INIT.read_text(encoding="utf-8")
         qemu_test = FILEVOL_QEMU_TEST.read_text(encoding="utf-8")
@@ -84,7 +90,7 @@ def main():
         for label, snippet in required.items():
             if snippet not in policy:
                 raise SystemExit("frankel-audit-test: missing UFS policy %s" % label)
-        controller = UFS_SOURCE.read_text(encoding="utf-8")
+        controller = ufs_text("hakios.ufshc")
         if "(!hc_pol.window && !hc_pol.filevol_window)" not in controller or \
                 'hc_scsi0(lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false)' not in controller:
             raise SystemExit("frankel-audit-test: filevol writes do not flush the selected UFS LUN")

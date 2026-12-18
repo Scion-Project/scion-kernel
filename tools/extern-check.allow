@@ -265,12 +265,6 @@ drivers/storage/hakios.sparse.c mdevgetkernelrange
 drivers/storage/hakios.sparse.c mdevlookup
 drivers/storage/sd/hakios.exynos_sd.c hakios_sdmedia_publish
 drivers/storage/sd/hakios.exynos_sd.c ml_io_map
-drivers/storage/ufs/hakios.ufs.c hakios_loader_core_take
-drivers/storage/ufs/hakios.ufs.c hakios_loader_core_taken
-drivers/storage/ufs/hakios.ufs.c sync_internal
-drivers/storage/ufs/hakios.ufshc.c cpu_broadcast_xcall
-drivers/storage/ufs/hakios.ufshc.c ml_set_interrupts_enabled
-drivers/storage/ufs/hakios.ufshc.c pmap_valid_address
 drivers/usb/hakios.dwc3.c hakios_abox_console
 drivers/usb/hakios.dwc3.c hakios_adsp_stop
 drivers/usb/hakios.dwc3.c hakios_cs47l93_console

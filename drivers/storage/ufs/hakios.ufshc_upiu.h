@@ -99,13 +99,13 @@ struct hc_deny {
 	char what[40];                          /* "protected: EFS", said in every refusal */
 };
 
-static uint32_t
+static inline uint32_t
 be32(const volatile uint8_t *p)
 {
 	return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static uint64_t
+static inline uint64_t
 be64(const volatile uint8_t *p)
 {
 	return (uint64_t)be32(p) << 32 | be32(p + 4);
@@ -116,7 +116,7 @@ be64(const volatile uint8_t *p)
  * never written, or any block of a range never written -- each refused with its name. Written
  * without sums that can wrap.
  */
-static const char *
+static inline const char *
 hc_protected(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
 {
 	if (p->force_ro) {
@@ -140,7 +140,7 @@ hc_protected(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t bloc
 }
 
 /* Require one command to fit wholly inside a single validated backing-file extent. */
-static bool
+static inline bool
 hc_filevol_contains(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blocks)
 {
 	uint32_t lo = 0, hi = p->filevol_range_count;
@@ -164,7 +164,7 @@ hc_filevol_contains(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64
 	return lba - r->first < r->blocks && blocks <= r->blocks - (lba - r->first);
 }
 
-static const char *
+static inline const char *
 hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool any_command_type)
 {
 	const uint8_t *cdb = upiu + 16;
@@ -298,7 +298,7 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	}
 }
 
-static void
+static inline void
 put_be32(uint8_t *p, uint32_t v)
 {
 	p[0] = (uint8_t)(v >> 24);
@@ -308,7 +308,7 @@ put_be32(uint8_t *p, uint32_t v)
 }
 
 /* READ or WRITE of blocks from lba: (10) while it fits, (16) beyond */
-static void
+static inline void
 hc_make_rw(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t blocks, bool write)
 {
 	uint8_t *cdb = c->upiu + 16;
@@ -333,7 +333,7 @@ hc_make_rw(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t bl
 	c->dw0 = UTRD_CT_UFS | (write ? UTRD_DD_OUT : UTRD_DD_IN);      /* no interrupt, no inline encryption */
 }
 
-static void
+static inline void
 hc_make_scsi(struct hc_cmd *c, uint8_t lun, uint8_t tag, const uint8_t *cdb, uint32_t cdb_len, uint32_t data_in)
 {
 	bzero(c, sizeof(*c));
@@ -346,7 +346,7 @@ hc_make_scsi(struct hc_cmd *c, uint8_t lun, uint8_t tag, const uint8_t *cdb, uin
 	c->dw0 = UTRD_CT_UFS | (data_in ? UTRD_DD_IN : UTRD_DD_NONE);
 }
 
-static void
+static inline void
 hc_make_tur(struct hc_cmd *c, uint8_t lun, uint8_t tag)
 {
 	static const uint8_t tur[6] = { 0x00 };
@@ -354,7 +354,7 @@ hc_make_tur(struct hc_cmd *c, uint8_t lun, uint8_t tag)
 	hc_make_scsi(c, lun, tag, tur, sizeof(tur), 0);
 }
 
-static void
+static inline void
 hc_make_query(struct hc_cmd *c, uint8_t tag, uint8_t function, uint8_t opcode, uint8_t idn, uint8_t index, uint16_t length)
 {
 	bzero(c, sizeof(*c));
