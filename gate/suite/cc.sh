@@ -24,6 +24,7 @@ kt() { local c; for c in $(pgrep -P $1); do kt $c; done; kill $1 2>/dev/null; }
    [ -e $RUN/cc-shots ] && nofr=0   # the shots hold a still screen (and the reader off the tty) on purpose
    if [ $nofr -ge $FRAMES_S ]; then echo "backboardd reported no frame for ${nofr}s at $(date -u +%T)" > $RUN/results/cc-hang.txt; touch $RUN/STOP; break; fi
   done ) & WD=$!
+rm -f $RUN/results/walk-recording.txt
 ( ( M=$RUN/marks-walk.txt bash $GATE/suite/walk.sh 1 )
   if [ ! -e $RUN/STOP ]; then mk "cc cycles home $NH lock $NL"
    for i in $(seq 1 $NH); do alive; Cs "touch 910 10 910 450 300" 2.5; Cs "touch 750 720" 1.5; done
@@ -36,12 +37,12 @@ t1=$(date +%s); while kill -0 $DR 2>/dev/null; do sleep 5
   [ -e $RUN/STOP ] || echo "the walk took over ${CC_MAX_S:-2400}s at $(date -u +%T)" > $RUN/results/cc-hang.txt
   sleep 15; kt $DR; break; fi; done; wait $DR 2>/dev/null
 rm -f $RUN/cc-shots; touch $RUN/cc-done; kill $WD 2>/dev/null; wait $WD 2>/dev/null; b=$(lnow)
-hang=$(cat $RUN/results/cc-hang.txt 2>/dev/null); [ -n "$hang" ] && { mk "CC-HANG $hang"; rm -f $RUN/STOP; }
+hang=$(cat $RUN/results/cc-hang.txt 2>/dev/null); rec=$(tr '\n' ';' < $RUN/results/walk-recording.txt 2>/dev/null); [ -n "$hang" ] && { mk "CC-HANG $hang"; rm -f $RUN/STOP; }
 steps=$(grep -c " walk " $RUN/marks-walk.txt 2>/dev/null || echo 0)
-python3 - "$L" $a $b "$RUN" "$hang" $steps $NH $NL $(( $(date +%s) - t0 )) <<'PY'
+python3 - "$L" $a $b "$RUN" "$hang" $steps $NH $NL $(( $(date +%s) - t0 )) "$rec" <<'PY'
 import json, os, sys
 sys.path.insert(0, os.path.join(os.environ['GATE'], 'py')); import analyze, img
-log, a, b, run, hang, steps, nh, nl, secs = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8]), int(sys.argv[9])
+log, a, b, run, hang, steps, nh, nl, secs, rec = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8]), int(sys.argv[9]), sys.argv[10]
 th = json.load(open(os.path.join(os.environ['GATE'], 'thresholds.json'))).get('cc', {})
 st = analyze.stalls(analyze.lines(log, a, b), th.get('stall_ms', 250.0), th.get('compile_ms', 30.0))
 bb = st.get('backboardd', {})
@@ -52,7 +53,7 @@ if all(os.path.exists(p(n)) for n in ('cc-home', 'cc-open', 'cc-closed')):
     mo = img.metrics(o)
     sh = dict(open_vs_home_layout=round(img.layout(o, h), 3), closed_vs_home_layout=round(img.layout(c, h), 3),
               open_black=round(max(r['black'] for r in mo.values()), 3), open_clip=round(max(r['clip'] for r in mo.values()), 3))
-json.dump(dict(hang=hang or None, walk_steps=steps, home_cycles=nh, lock_cycles=nl, seconds=secs, backboardd=bb,
+json.dump(dict(hang=hang or None, recording=rec or None, walk_steps=steps, home_cycles=nh, lock_cycles=nl, seconds=secs, backboardd=bb,
                others={k: dict(n2c_max=v['n2c_max'], compile_max=v['compile_max'], stalls=len(v['stalls'])) for k, v in st.items() if k != 'backboardd'},
                shots=sh), open(os.path.join(run, 'results', 'cc.json'), 'w'), indent=1)
 PY

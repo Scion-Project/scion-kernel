@@ -160,6 +160,7 @@ def judge(run, quick=False, base=None, th=None):
         n2c, comp = bb.get('n2c_max', 0.0), bb.get('compile_max', 0.0)
         fails = []
         if cc.get('hang'): fails.append('HANG: %s' % cc['hang'])
+        if cc.get('recording'): fails.append('RECORDING started by the walk: %s' % cc['recording'])
         if not bb.get('reports'): fails.append('no backboardd frame reports')
         sf, notes = ccsteps.judge(cc, run, (base.get('cc_steps') or {}).get('steps') or {}, t)
         fails += sf

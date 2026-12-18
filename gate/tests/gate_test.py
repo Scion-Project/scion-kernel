@@ -176,6 +176,7 @@ V = {
  'Control Centre freeze: cold shader cache (ccfreeze-1217)': lambda r: r['cc']['backboardd'].update(n2c_max=3829.3, compile_max=3463.4),
  'Control Centre: one small compile on the render thread': lambda r: r['cc']['backboardd'].update(compile_max=56.0),
  'Control Centre: render server hang': lambda r: r['cc'].update(hang='console silent 25s at 21:00:00'),
+ 'walk started a recording (Notes audio)': lambda r: r['cc'].update(recording='context menu: exec MobileNotes exec localspeechrecognition;'),
  'Control Centre: not drawn (shot is Home)': lambda r: r['cc']['shots'].update(open_vs_home_layout=0.97),
  'Control Centre: walk cut short': lambda r: r['cc'].update(walk_steps=12),
  'cc suite missing': lambda r: r.update(cc=None),

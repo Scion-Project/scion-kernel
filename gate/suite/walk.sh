@@ -10,7 +10,17 @@
 # cache") and is the gate's cc leg (suite/cc.sh), so what the gate checks is exactly what the cache covers.
 # Coordinates are con.sh's 0-1000 (phone 2, iOS 27 24B156 layout); each step is marked in $M ("walk STEP").
 . "$GATE/lib/common.sh"; P=${1:-1}; M=${M:-$RUN/marks-walk.txt}
-w() { mk "walk $1"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done; }
+# No step may start a capture (18 Dec: the context menu's "New Audio Recording" in Notes was once chosen). After each
+# step the console since its mark is read for a capture process starting: a microphone or camera client (Voice Memos,
+# Camera), Notes launched by any step but "notes", or speech recognition (what Notes' recording starts) outside "notes"
+# and the step after it (opening Notes starts it too: T33, 18 Dec, 12:27:29 Notes, 12:27:31 localspeechrecognition).
+# Each hit goes to results/walk-recording.txt, which fails the cc leg (py/report.py); the processes are killed at once.
+REC='exec (localspeechrecognition|VoiceMemos|Camera|CameraUI|MobileNotes)$'; PREV=
+w() { local n=$1 a=$(( $(lnow)+1 )) h ok; mk "walk $n"; shift; for s in "$@"; do Cs "${s%@*}" "${s##*@}"; done
+ case "$n" in notes) ok='MobileNotes|localspeechrecognition';; *) [ "$PREV" = notes ] && ok=localspeechrecognition || ok='^$';; esac
+ h=$(tail -n +$a $L | cut -c10- | grep -a -E "$REC" | grep -v -E "$ok" | sort -u | tr '\n' ' '); PREV=$n
+ [ -z "$h" ] || { echo "$n: $h" >> $RUN/results/walk-recording.txt; mk "WALK-RECORDING $n: $h"
+  x "killall -9 VoiceMemos Camera localspeechrecognition" > /dev/null; }; }
 CCO="touch 910 10 910 450 300@3"; MENU="button menu@2.5"
 for p in $(seq 1 $P); do home
  for appearance in first second; do
@@ -27,7 +37,8 @@ for p in $(seq 1 $P); do home
   w "today" "touch 150 500 850 500 120@3" "touch 850 500 150 500 120@2"
   w "switcher" "touch 500 997 500 550 600@3" "touch 300 500 900 500 150@2" "$MENU"
   w "jiggle" "touch 500 760 500 760 1500@3" "$MENU" "$MENU"
-  w "context menu" "touch 382 486 382 486 900@3" "touch 500 760@2"
+  # the menu is shown and dismissed, never chosen from: its item under 500 760 was Notes' "New Audio Recording" (18 Dec)
+  w "context menu" "touch 382 486 382 486 900@3" "$MENU"
   w "settings" "touch 853 593@3"
   for r in "wifi:521" "bluetooth:581" "battery:643" "general:744" "accessibility:806" "appearance:867"; do
    w "settings ${r%%:*}" "touch 294 ${r#*:}@3" "touch 70 65@2"; done
@@ -40,4 +51,8 @@ for p in $(seq 1 $P); do home
   w "lock customise" "touch 500 400 500 400 1500@3" "button home@3" "button home@3"
   home; w "appearance toggle ($appearance pass done)" "$CCO" "touch 603 457 603 457 900@3" "touch 221 836@3" "$MENU" "$MENU"
  done
-done; home; mk "WALK-END passes $P"
+done; home
+# and at the end: nothing left running that records (a capture started some way the console did not show)
+rec=$(x "ps -A -o comm | grep -c -E 'VoiceMemos|Camera'" | grep -m1 -E '^[0-9]+$')
+[ "${rec:-0}" != 0 ] && echo "end: $rec capture process(es) running" >> $RUN/results/walk-recording.txt && mk "WALK-RECORDING end: $rec"
+mk "WALK-END passes $P"
