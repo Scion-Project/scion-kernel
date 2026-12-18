@@ -150,6 +150,8 @@ jobs:
         run: sh tools/bootline-test.sh
       - name: The drivers are kept by subsystem, every one is in drivers/map, and drivers/*/conf builds each exactly once
         run: python3 tools/drivers-check.py
+      - name: Every script tools/make-kernel.sh runs is in the tree (make kernel stopped at two never committed), and a copy calling a missing one fails
+        run: sh tools/make-kernel-refs-test.sh
       - name: The architecture's rules - no new file over 800 lines in drivers/ or socs/, allowances only shrink, codecs include no kernel header and have a host test
         run: |
           # On a pull request, compare tools/arch-size.allow with the base: a raised allowance names its pull request.
