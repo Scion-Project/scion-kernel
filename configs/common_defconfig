@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1049 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1053 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -118,7 +118,7 @@ CONFIG_HAKIOS_QMI=y
 # the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1, the SIM and the ... [hakios.mpss.c, hakios.cell.c, hakios.nas.c, hakios.ipa.c; requires CONFIG_HAKIOS_QMI, CONFIG_HAKIOS_UFS]
 CONFIG_HAKIOS_MODEM=y
 
-# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c]
+# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c]
 # CONFIG_HAKIOS_SHANNON is not set
 
 # the battery: kern.hakios.battery_*, and HakiosBattery, the IOPMPowerSource Darwin reads the charge from (the state ... [hakios.battery.c, hakios.battery.cpp]
@@ -233,7 +233,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (149)
+# CPU, memory and boot (153)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -271,6 +271,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by hakios.cpufreq.c (kernel)
 # CONFIG_DDR_VOTE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_DEBUG is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_DECMPFS_PATH is not set
@@ -525,6 +528,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_SWEETCHG is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_SWEETCHG_TSTOP is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SWEETCONTEE is not set
 
 # read by the patch to Apple's files (kernel)
@@ -577,6 +583,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files, starlte_reboot.c (kernel)
 # CONFIG_SWEETHALT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETHWDOG is not set
 
 # read by the patch to Apple's files, sweet_amfi.c (kernel)
 # CONFIG_SWEETINJECT is not set
@@ -640,6 +649,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files, starlte_reboot.c (kernel)
 # CONFIG_SWEETWDOG is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETWDOGREC is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SYSSLEEP is not set
@@ -2437,7 +2449,7 @@ CONFIG_MODEM_AGAIN=y
 # the board's revision told to the modem (26, this phone's)
 # CONFIG_CP_REV is not set
 
-# an OPEN FILE answered from RAM: the file is not there
+# read by hakios.shannon.c (kernel)
 # CONFIG_CP_RFS is not set
 
 # with cp_if=1: an IPv4 default route through pdp_ip0 (only when there is none yet: Wi-Fi's wins)
