@@ -178,3 +178,9 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)haptics=1(\s|$)'
   arg: haptics
+- key: torch
+  switch: torch=1
+  what: the S2MPB02 torch with a 60 mA cap and auto-off (#614)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)torch=1(\s|$)'
+  arg: torch
