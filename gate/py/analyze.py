@@ -4,6 +4,7 @@
   analyze.py window LOG FIRST LAST            -> JSON counts for lines FIRST..LAST (1-based, inclusive; LAST 0 = end)
   analyze.py boot LOG FIRST LAST ALLOW MARKERS -> JSON: native check of every Metal client since boot
   analyze.py crashsigs LOG FIRST LAST         -> JSON list of crash signatures (name, signal, pc - slide)
+  analyze.py crashtimes LOG FIRST LAST        -> JSON: the log's first time and every crash with its time and signature
   analyze.py lock MARKS                        -> JSON of the lock suite's RESULT lines
   analyze.py stalls LOG FIRST LAST             -> JSON: render stalls and synchronous shader compiles per process (cc leg)
 
@@ -73,6 +74,23 @@ def crashsigs(ls):
             off = pc - slide if pc > slide else pc     # pc 0 (a call through NULL) stays 0
             sigs.append('%s sig %d pc+%#x' % (m.group(1), sig, off))
     return sorted(set(sigs))
+
+
+def crashtimes(ls):
+    """Every crash with its time: {"log_start": first time in the window, "crashes": [{t, sig}]} (the scoped known
+    crashes in baseline.json crash_scoped are judged by when they happened, report.py)."""
+    out = []; head = {}; start = None
+    for l in ls:
+        if start is None and re.match(r'^\d\d:\d\d:\d\d ', l): start = l[:8]
+        m = CRASH_HEAD.search(l)
+        if m:
+            head[m.group(1)] = (int(m.group(3)), int(m.group(4), 16), l[:8]); continue
+        m = CRASH_PC.search(l)
+        if m and m.group(1) in head:
+            sig, slide, t = head.pop(m.group(1)); pc = int(m.group(2), 16)
+            off = pc - slide if pc > slide else pc
+            out.append(dict(t=t, sig='%s sig %d pc+%#x' % (m.group(1), sig, off)))
+    return dict(log_start=start, crashes=out)
 
 
 def allow(path):
@@ -156,6 +174,8 @@ if __name__ == '__main__':
         print(json.dumps(window(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
     elif cmd == 'crashsigs':
         print(json.dumps(crashsigs(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
+    elif cmd == 'crashtimes':
+        print(json.dumps(crashtimes(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))), indent=1))
     elif cmd == 'boot':
         r = boot(lines(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])), sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else '')
         print(json.dumps(r, indent=1))

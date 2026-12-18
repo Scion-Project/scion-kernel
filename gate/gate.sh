@@ -51,7 +51,7 @@ step "fps $NR"; bash $GATE/suite/fps.sh $NR > $RUN/fps.out 2>&1; tail -6 $RUN/fa
 step "faultleg $SF"; bash $GATE/suite/faultleg.sh $SF > $RUN/faultleg.out 2>&1
 step "stress $SS"; bash $GATE/suite/stress.sh $SS > $RUN/stress.out 2>&1
 step "idle $SI"; bash $GATE/suite/idle.sh $SI > $RUN/idle.out 2>&1
-step crash; python3 $GATE/py/analyze.py crashsigs $L 1 0 > $RUN/results/crash.json
+step crash; python3 $GATE/py/analyze.py crashsigs $L 1 0 > $RUN/results/crash.json; python3 $GATE/py/analyze.py crashtimes $L 1 0 > $RUN/results/crash-times.json
 touch $RUN/DONE; wait $HP $CP 2>/dev/null; L=$(cat $PB/logs/current)
 python3 $GATE/py/analyze.py window $L 1 0 > $RUN/results/whole.json
 step report; python3 $GATE/py/report.py $RUN $Q; rc=$?

@@ -199,6 +199,24 @@ import ccsteps
 keep = ccsteps.is_cc; ccsteps.is_cc = lambda n: False
 check('broken rule (Control Centre held to stable like the rest) is caught: the strict case would pass', run(ccst(('21:00:12', 52.0, 41.1)))['verdict'] == 'PASS')
 ccsteps.is_cc = keep
+# known crashes within a scope (baseline.json crash_scoped, train 32): the real entries, judged by time
+base['crash_scoped'] = json.load(open(os.path.join(G, 'baseline', 'baseline.json')))['crash_scoped']
+WK, SD = 'com.apple.WebKit sig 11 pc+0x0', 'securityd sig 10 pc+0x180408300'
+def crashes(*occ, start='20:58:30', times=True):
+    def m(r):
+        r['crash'] = r['crash'] + sorted({sg for _, sg in occ})
+        if times: r['crash-times'] = dict(log_start=start, crashes=[dict(t=t, sig=sg) for t, sg in occ])
+    return m
+r = run(crashes(('21:00:44', WK), ('21:01:07', WK), ('20:59:58', SD)))
+check('crash: WebKit null pc twice within 60 s of the walk\'s Safari step, securityd SIGBUS 88 s into the boot: known in scope, PASS',
+      r['verdict'] == 'PASS' and len([i for i in r['items'] if i['item'] == 'crash'][0]['numbers']['scoped']) == 2)
+for name, mut in (('WebKit null pc three times (stable shows two)', crashes(('21:00:44', WK), ('21:01:07', WK), ('21:01:30', WK))),
+                  ('WebKit null pc outside the Safari step (at Notes + 40 s)', crashes(('21:01:50', WK))),
+                  ('WebKit null pc with no crash times recorded', crashes(('21:00:44', WK), times=False)),
+                  ('securityd SIGBUS 400 s after the boot began', crashes(('21:05:10', SD))),
+                  ('securityd SIGBUS twice', crashes(('20:59:00', SD), ('20:59:58', SD))),
+                  ('securityd SIGBUS at another pc', crashes(('20:59:58', 'securityd sig 10 pc+0x1804ffff0')))):
+    check('broken variant FAILS: crash: ' + name, run(mut)['verdict'] == 'FAIL')
 r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
 r = run(kf=['tear'])

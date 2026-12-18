@@ -29,6 +29,37 @@ def regexes(path):
     return out
 
 
+def scoped_crashes(run, sigs, entries):
+    """-> (signatures let through, notes). Each crash_scoped entry: sig (exact), issue, scope ("walk-step": within
+    seconds after the start of one of the cc walk's steps named in steps; "first-boot": within seconds of the run's
+    console log start), max (occurrences per run)."""
+    times = load(os.path.join(run, 'results', 'crash-times.json'))
+    ok, notes = set(), []
+    def ts(t): h, m, s = map(int, t.split(':')); return h * 3600 + m * 60 + s
+    for sig in sigs:
+        e = next((e for e in entries if e.get('sig') == sig), None)
+        if not e: continue
+        if not times:
+            notes.append('%s: no crash times recorded, scope not checked (stays new)' % sig); continue
+        occ = [c['t'] for c in times.get('crashes', []) if c['sig'] == sig]
+        if not occ or len(occ) > e.get('max', 1):
+            notes.append('%s: %d times > %d allowed (%s, stays new)' % (sig, len(occ), e.get('max', 1), e.get('issue'))); continue
+        if e.get('scope') == 'first-boot':
+            st = times.get('log_start')
+            inside = bool(st) and all((ts(t) - ts(st)) % 86400 <= e.get('seconds', 300) for t in occ)
+        elif e.get('scope') == 'walk-step':
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ccsteps
+            starts = [a for a, b, nm in ccsteps.steps(run) if nm in e.get('steps', [])]
+            inside = bool(starts) and all(any(0 <= (ts(t) - a) % 86400 <= e.get('seconds', 60) for a in starts) for t in occ)
+        else:
+            inside = False
+        if inside:
+            ok.add(sig); notes.append('%s x%d at %s (%s, %s)' % (sig, len(occ), ','.join(occ), e.get('scope'), e.get('issue')))
+        else:
+            notes.append('%s at %s: outside its scope %s (%s, stays new)' % (sig, ','.join(occ), e.get('scope'), e.get('issue')))
+    return ok, notes
+
+
 def judge(run, quick=False, base=None, th=None):
     th = th or load(os.path.join(G, 'thresholds.json'))
     base = base or load(os.path.join(G, 'baseline', 'baseline.json'), {})
@@ -98,7 +129,12 @@ def judge(run, quick=False, base=None, th=None):
     else:
         known = regexes(os.path.join(G, 'allow', 'crash-known.txt')) + [re.compile(re.escape(s)) for s in base.get('crash_sigs', [])]
         new = [s for s in cs if not any(k.fullmatch(s) for k in known)]
-        item('crash', len(new) <= th['crash']['new_signatures_max'], 'new signatures: %s' % (new or 'none'), dict(new=len(new), all=len(cs)))
+        # known only within a scope (baseline.json crash_scoped, train 32): a signature stable shows at one place, let
+        # through only there and only as often as stable shows it; anywhere else, more often, or with no times: new
+        scoped_ok, scoped_notes = scoped_crashes(run, [s for s in new], base.get('crash_scoped') or [])
+        new = [s for s in new if s not in scoped_ok]
+        item('crash', len(new) <= th['crash']['new_signatures_max'], 'new signatures: %s%s' % (new or 'none', ('; known in scope: ' + '; '.join(scoped_notes)) if scoped_notes else ''),
+             dict(new=len(new), all=len(cs), scoped=scoped_notes))
     # shots
     sh = R('shots')
     for s in ('home', 'lock', 'settings'):

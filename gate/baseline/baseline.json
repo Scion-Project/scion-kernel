@@ -1,5 +1,5 @@
 {
- "_doc": "Stable baseline of the Scion gate. image = what produced these numbers. fps_by_phone: pooled motion fps and share of frames > 33.3 ms per round, mean of the runs, spread = their standard deviation. A phone with no entry is judged against 'fps' until its first full PASS of the stable image is recorded here. crash_sigs: signatures seen on the baseline (allow/crash-known.txt has the older ones). known_fail: items the baseline itself fails; they are reported KNOWN-FAIL and do not fail a candidate; a candidate that passes them shows FIXED.",
+ "_doc": "Stable baseline of the Scion gate. image = what produced these numbers. fps_by_phone: pooled motion fps and share of frames > 33.3 ms per round, mean of the runs, spread = their standard deviation. A phone with no entry is judged against 'fps' until its first full PASS of the stable image is recorded here. crash_sigs: signatures seen on the baseline (allow/crash-known.txt has the older ones). crash_scoped: signatures stable shows only at one place, let through only there and at most max times a run (report.py scoped_crashes; results/crash-times.json). known_fail: items the baseline itself fails; they are reported KNOWN-FAIL and do not fail a candidate; a candidate that passes them shows FIXED.",
  "image": {
   "name": "S1-H1c-L2-345f2d16",
   "boot": "BOOT H1c f70b47f40ca7c95f (agents/lockhang-1214/img/xnu-boot-H1c.img; xnu ec8c736 tree = 9bd752f, sk c89c293 overlays; backlight=1)",
@@ -337,5 +337,26 @@
     "compile_ms": 1736.5
    }
   }
- }
+ },
+ "crash_scoped": [
+  {
+   "sig": "com.apple.WebKit sig 11 pc+0x0",
+   "issue": "scion-kernel#782",
+   "scope": "walk-step",
+   "steps": [
+    "safari"
+   ],
+   "seconds": 60,
+   "max": 2,
+   "why": "Safari's WebContent calls through NULL ~4 s after its first launch after install, respawns and crashes once more ~20 s later; Safari stays up, page blank. Stable does it too: phone 2 stable T31b fresh 17 Dec 21:58:59Z (cc-stable-fresh), stable root + RA 22:36:21Z and 22:40:48Z (cc-ra-cold); T32 23:25:11Z and 23:25:34Z (23 s after the Safari step began, so the scope runs 60 s from it). Let through only within 60 s of a cc-walk Safari step's start, at most 2 per run."
+  },
+  {
+   "sig": "securityd sig 10 pc+0x180408300",
+   "issue": "scion-kernel#783",
+   "scope": "first-boot",
+   "seconds": 300,
+   "max": 1,
+   "why": "securityd SIGBUS early in some boots, phone 2 since 9 Dec (G2, L1m, S1, Q3m4, N7a, W3, A2 logs) and T32's first boot 17 Dec 23:19:28Z; launchd restarts it. Let through only within 300 s of the run's console log start, at most 1 per run."
+  }
+ ]
 }
