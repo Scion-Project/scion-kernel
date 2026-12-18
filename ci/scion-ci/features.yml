@@ -167,10 +167,10 @@
   on_if: '(^|\s)abox_mic=3(\s|$)'
   arg: abox_mic
 - key: shub_hid
-  switch: shub_hid=0xf3
+  switch: shub_hid=243
   what: light, proximity, compass, barometer as iOS HID events (#618)
   file: tools/ios27/cmdline/starlte-rc.txt
-  on_if: '(^|\s)shub_hid=0xf3(\s|$)'
+  on_if: '(^|\s)shub_hid=243(\s|$)'
   arg: shub_hid
 - key: haptics
   switch: haptics=1

@@ -8,8 +8,9 @@
 # 27's VideoToolbox runs encoders for its clients). It registers as software, under its own ID, never as Apple's encoder.
 # Two switches, both ON by default since the enable sweep of 18 Dec (merge-first; the phone test follows on the main image):
 #   ENABLE_HEVC_ENC=0  leaves the step out (the library and the probe are not put on the root).
-#   hevcenc=0          on the boot image's command line (tools/ios27/cmdline/starlte-rc.txt has hevcenc=1): the library
-#                      registers nothing (one console line).
+#   hevcenc=1          on the boot image's command line: without it the library registers nothing (one console line).
+#                      NOT on the S9's default line yet: that line is at XNU's 607-byte limit (18 Dec); the default moves
+#                      into hevcenc27.c (absent = on) in a follow-up.
 #   HEVC_ENC_PROGRAMS  the programs the library is inserted into (default: videocodecd). The phone test may add the
 #                      writers themselves ("videocodecd PosterBoard chronod heicprobe") if VideoToolbox turns out to encode
 #                      in the writer's own process.

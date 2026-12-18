@@ -1,7 +1,8 @@
 # HEIC writing on the S9: a software HEVC encoder for iOS 27
 
 Status: written and tested on computers (Linux and a Mac); **not yet run on a phone**. On by default since the enable sweep of
-18 Dec, behind two switches: the root step (`ENABLE_HEVC_ENC=0` leaves it out) and the boot-arg `hevcenc=1` (on the S9 line).
+18 Dec, behind two switches: the root step (`ENABLE_HEVC_ENC=0` leaves it out) and the boot-arg `hevcenc=1`, which is not on the S9's
+default line yet (the line is at XNU's 607-byte limit; the default moves into `hevcenc27.c` in a follow-up).
 
 ## What is broken
 
