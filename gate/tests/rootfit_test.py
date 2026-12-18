@@ -47,6 +47,24 @@ def fitroot(img, phones, **env):
     return subprocess.run(['bash', os.path.join(GATE, 'channel', 'fitroot.sh'), img, phones], capture_output=True, text=True, env=e)
 
 
+def pure():
+    """what needs no HFS tools: room(), and the order of the steps in stage.sh and install.sh"""
+    good, line = ph.room(520 * MIB + 4096, 448 * MIB + 64 * MIB)
+    ok(not good and line.startswith('TOO-BIG'), 'room: one chunk more reaches the console log: %s' % line)
+    good, line = ph.room(600 * MIB, 256 * MIB)
+    ok(good and 'unused' in line, 'room: a smaller (unstaged) root is allowed and says so: %s' % line)
+    ok(ph.hg.fit(49200087040) == 46848 * MIB, "phone 2's USERDATA (46921 MiB) gives a 46848 MiB root, %d chunks" % (ph.hg.fit(49200087040) // (64 * MIB)))
+
+    st = open(os.path.join(GATE, 'channel', 'stage.sh')).read()
+    ok(0 <= st.find('fitroot.sh $D/root.img') < st.find('hashroot.py'), 'stage.sh grows the root before it hashes it for the MANIFEST')
+    ins = open(os.path.join(GATE, 'lib', 'install.sh')).read()
+    ok(len(re.findall(r'phonehashes\.py[^\n]*\| tail -[12]; \[ \$\{PIPESTATUS\[0\]\} = 0 \]', ins)) == 2,
+       "install.sh stops on phonehashes.py's own exit status (TOO-BIG, VERIFY), not tail's")
+    rec = [int(m) for c in os.listdir(os.path.join(GATE, 'phones')) if c.endswith('.conf')
+           for m in re.findall(r'^USERDATA_BYTES=(\d+)', open(os.path.join(GATE, 'phones', c)).read(), re.M)]
+    ok(rec and all(r % 4096 == 0 for r in rec), 'gate/phones: recorded USERDATA_BYTES %s' % rec)
+
+
 def phones(tmp, name, sizes):
     d = os.path.join(tmp, name); os.makedirs(d)
     for i, s in enumerate(sizes):
@@ -56,9 +74,10 @@ def phones(tmp, name, sizes):
 
 
 def main():
+    pure()
     if not (MKFS and FSCK):
-        print('mkfs.hfsplus / fsck.hfsplus not found (apt-get install hfsprogs)')
-        return 0 if os.environ.get('HFS_GROW_TEST_SKIP') == '1' else 1
+        print('mkfs.hfsplus / fsck.hfsplus not found (apt-get install hfsprogs): the volume half %s' % ('skipped' if os.environ.get('HFS_GROW_TEST_SKIP') == '1' else 'FAILED'))
+        return 1 if fails or os.environ.get('HFS_GROW_TEST_SKIP') != '1' else 0
     tmp = tempfile.mkdtemp()
     try:
         img = os.path.join(tmp, 'root.img'); mkvol(img, 256 * MIB)
@@ -76,12 +95,6 @@ def main():
         for name, size in (('two', 600 * MIB), ('two', 520 * MIB + 4096)):
             good, line = ph.room(size, os.path.getsize(img))
             ok(good, 'room: the staged root fits USERDATA %d bytes (%s)' % (size, line))
-        good, line = ph.room(520 * MIB + 4096, want + 64 * MIB)
-        ok(not good and line.startswith('TOO-BIG'), 'room: one chunk more reaches the console log: %s' % line)
-        good, line = ph.room(600 * MIB, 256 * MIB)
-        ok(good and 'unused' in line, 'room: a smaller (unstaged) root is allowed and says so: %s' % line)
-        ok(ph.hg.fit(49200087040) == 46848 * MIB, "phone 2's USERDATA (46921 MiB) gives a 46848 MiB root, %d chunks" % (ph.hg.fit(49200087040) // (64 * MIB)))
-
         img2 = os.path.join(tmp, 'keep.img'); mkvol(img2, 256 * MIB); h2 = sha(img2)
         p = fitroot(img2, pd, KEEP_SIZE='1')
         ok(p.returncode == 0 and 'FIT-KEPT' in p.stdout and sha(img2) == h2, 'KEEP_SIZE=1 leaves it as it is')
@@ -92,14 +105,6 @@ def main():
         h2 = sha(img2); p = fitroot(img2, pd)
         ok(p.returncode == 1 and 'FIT-FAILED' in p.stdout and sha(img2) == h2, 'a volume hfs-grow.py refuses stops staging, unchanged')
 
-        st = open(os.path.join(GATE, 'channel', 'stage.sh')).read()
-        ok(0 <= st.find('fitroot.sh $D/root.img') < st.find('hashroot.py'), 'stage.sh grows the root before it hashes it for the MANIFEST')
-        ins = open(os.path.join(GATE, 'lib', 'install.sh')).read()
-        ok(len(re.findall(r'phonehashes\.py[^\n]*\| tail -[12]; \[ \$\{PIPESTATUS\[0\]\} = 0 \]', ins)) == 2,
-           "install.sh stops on phonehashes.py's own exit status (TOO-BIG, VERIFY), not tail's")
-        rec = [int(m) for c in os.listdir(os.path.join(GATE, 'phones')) if c.endswith('.conf')
-               for m in re.findall(r'^USERDATA_BYTES=(\d+)', open(os.path.join(GATE, 'phones', c)).read(), re.M)]
-        ok(rec and all(r % 4096 == 0 for r in rec), 'gate/phones: recorded USERDATA_BYTES %s' % rec)
     finally:
         shutil.rmtree(tmp)
     print('rootfit_test: %s' % ('PASS' if not fails else '%d FAILED' % fails))
