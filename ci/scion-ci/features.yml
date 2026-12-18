@@ -123,10 +123,10 @@
   on_if: '(^|\s)sweetfb_nowait=1(\s|$)'
   arg: sweetfb_nowait
 - key: sweetfb_dpp
-  switch: sweetfb_dpp=1
-  what: DPP scaler present path
-  file: tools/ios27/cmdline/starlte-rc.txt
-  on_if: '(^|\s)sweetfb_dpp=1(\s|$)'
+  switch: sweetfb_dpp=0 turns it off
+  what: DPP scaler present path, flips latched at a refresh (no tearing); the default is in the fork (xnu#159)
+  file: docs/ios27/PRESENT.md
+  on_if: '^- \*\*Stage A, the present by the DPP\*\* \(`sweetfb_dpp`\): ON by default on the S9'
   arg: sweetfb_dpp
 - key: mtl2_msaa2
   switch: SWEET_MTL2_MSAA2=0 turns it off

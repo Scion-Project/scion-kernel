@@ -150,4 +150,5 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | `mfc=5` + `ENABLE_VIDEO_MFC` | MFC H.264 hardware decode (#671, #721) | off: shown frames stay held until backboardd restarts (open, VIDEO.md) | — |
 | `cam_metal=1` | Camera viewfinder on Metal | off: failed 10 Dec (CPU runaway, >80 C) | — |
 | `sweetafc`, the S9+/Note9 charger guard (#703) | fast charging; the guard | off by order (charger safety) | — |
-| `sweetfb_nowait`, `sweetfb_dpp` | display path experiments | off by order | — |
+| `sweetfb_nowait` | display path experiment | off by order | — |
+| `sweetfb_dpp` | the present by the DPU's scaler, flips latched at a refresh (no tearing) | ON (code default, xnu#159) | `sweetfb_dpp=0`, or `sysctl kern.hakios.sweetfb_dpp=0` |

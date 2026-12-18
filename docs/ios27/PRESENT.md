@@ -7,8 +7,10 @@ reads the 17.0 MB result at every refresh. The 16.5 line pays nothing of it: the
 (`fb_dpp=1`) and scans it out with nothing copied (`fb_zc=1`). This page is the iOS 27 side of the same thing, in two
 stages that can each be switched on alone:
 
-- **Stage A, the present by the DPP** (`sweetfb_dpp=1`): built (fork branch `agent/scion-present/present`), off by
-  default, **not run on a phone**.
+- **Stage A, the present by the DPP** (`sweetfb_dpp`): ON by default on the S9 since 18 Dec 2026 (Scion-Project/xnu#159,
+  fork b652e4de); `sweetfb_dpp=0` or `sysctl kern.hakios.sweetfb_dpp=0` is the way back. First run on a phone 18 Dec
+  (phone 2, by sysctl): every frame flipped, none waited for or left, no DPU error, the home-screen tearing of the
+  scaled copy gone (seen by the owner), the copy 1.0 ms a frame instead of 2.0. Tearing is not yet gated (#821).
 - **Stage B, zero-copy** (`sweetfb_zc=1`, reserved): designed, **not built**. One fact about iOS 27's CoreAnimation is
   missing for it to meet the standard below; Stage A's boot measures it.
 
