@@ -48,6 +48,12 @@ nmea_fix.c|s/315964800LL/315532800LL/
 nmea_fix.c|s/f->has_alt = e->has_alt \&\& e->dim != 2 \&\&/f->has_alt = e->has_alt \&\&/
 nmea_fix.c|s/if (len + 1 > cap || len < 6) return -1;/if (len < 6) return -1;/
 nmea_fix.c|s/if (x - d >= 1 || x > max) return false;/if (x > max) return false;/
+nmea_fix.c|s/(x < 0 ? 'S' : 'N')/'N'/
+nmea_fix.c|s/(a - d) \* 60, h);/(a - d) * 100, h);/
+nmea_fix.c|s/lon ? "%03d%07.4f,%c" : /lon ? "%02d%07.4f,%c" : /
+nmea_fix.c|s/(int)(unix_ms % 1000 \/ 10)/0/
+nmea_fix.c|s/tm.tm_mon + 1, /tm.tm_mon, /
+nmea_fix.c|s/if (k < 0 || (size_t)k >= cap - \*n) return false;/if (k < 0) return false;/
 FAULTS
 [ $fails = 0 ] && echo "gpsd-wire-test: all passed ($i faults caught)" || echo "gpsd-wire-test: $fails FAILED"
 [ $fails = 0 ]

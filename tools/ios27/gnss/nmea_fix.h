@@ -8,6 +8,7 @@
 #define NMEA_FIX_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "gpsd_wire.h"
@@ -37,5 +38,8 @@ void nf_reset(struct nf_state *s);
 int nf_feed(struct nf_state *s, const char *sentence, struct nf_epoch *out);
 /* A closed epoch as a gw_fix; false when it holds no position to give (no fix, no satellites, no time) */
 bool nf_to_fix(const struct nf_epoch *e, int leap_seconds, uint64_t received_ns, struct gw_fix *f);
+/* A made-up epoch for testing without the sky: a GGA, GSA and RMC (each "$...*hh\r\n", 9 satellites, HDOP 0.9, 3D) of
+ * a fix at lat/lon at unix_ms, written to buf. Its length, 0 when it does not fit. */
+size_t nf_test_epoch(int64_t unix_ms, double lat, double lon, char *buf, size_t cap);
 
 #endif
