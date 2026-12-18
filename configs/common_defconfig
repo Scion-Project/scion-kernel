@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1053 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1054 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -103,7 +103,7 @@ CONFIG_HAKIOS_EXYNOS_KEYS=y
 # the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_S6SY761=y
 
-# the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_SSP is not set
 
 # the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's ... [hakios.exynos_mfc.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
@@ -620,7 +620,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETSCAN is not set
 
-# read by the patch to Apple's files (kernel)
+# read by the patch to Apple's files, sweet_suspend.c (kernel)
 # CONFIG_SWEETSLEEP is not set
 
 # read by the patch to Apple's files (kernel)
@@ -3138,7 +3138,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (23)
+# Sensors (24)
 #
 
 # bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
@@ -3179,6 +3179,9 @@ CONFIG_MODEM_AGAIN=y
 
 # log the first bytes of every SPI frame (very loud)
 # CONFIG_SHUB_LOG is not set
+
+# read by hakios.ssp.c (kernel)
+# CONFIG_SHUB_LOGTEXT is not set
 
 # the magnetometer's PDC matrix of the S9+'s board (Samsung's ssp-mag-array): 1 the SM-G965F
 # CONFIG_SHUB_MAG is not set

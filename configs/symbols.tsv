@@ -755,7 +755,7 @@ SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)
 SWEETREBOOT	arg	sweetreboot	CPU, memory and boot	k	(patch),herolte_log.c,herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
 SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
 SWEETSCAN	arg	sweetscan	CPU, memory and boot	k	(patch)	
-SWEETSLEEP	arg	sweetsleep	CPU, memory and boot	k	(patch)	
+SWEETSLEEP	arg	sweetsleep	CPU, memory and boot	k	(patch),sweet_suspend.c	
 SWEETSPEED	arg	sweetspeed	User space	k	sweet_a64e.c	
 SWEETSURFATTACH	arg	sweetsurfattach	CPU, memory and boot	k	(patch)	
 SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)	

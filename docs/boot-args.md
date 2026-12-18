@@ -691,7 +691,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetreboot` | K | `(patch)`, `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `(patch)`, `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
 | `sweetscan` | K | `(patch)` | `CONFIG_SWEETSCAN` |  |
-| `sweetsleep` | K | `(patch)` | `CONFIG_SWEETSLEEP` |  |
+| `sweetsleep` | K | `(patch)`, `sweet_suspend.c` | `CONFIG_SWEETSLEEP` |  |
 | `sweetsurfattach` | K | `(patch)` | `CONFIG_SWEETSURFATTACH` |  |
 | `sweetsurfcomp` | K | `(patch)` | `CONFIG_SWEETSURFCOMP` |  |
 | `sweetsurfdim` | K | `(patch)` | `CONFIG_SWEETSURFDIM` |  |

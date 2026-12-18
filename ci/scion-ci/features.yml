@@ -196,3 +196,9 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)hevcenc=1(\s|$)'
   arg: hevcenc
+- key: sweetsleep
+  switch: sweetsleep=47
+  what: CPU idle (c2, M3 CPD) and suspend-to-idle (#766, xnu#152)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)sweetsleep=47(\s|$)'
+  arg: sweetsleep
