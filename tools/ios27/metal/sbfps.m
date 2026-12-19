@@ -13,8 +13,9 @@
  * What it does, in SpringBoard only: a frame rate range (CADisplayLink, CAAnimation, SBFFluidBehaviorSettings,
  * SBFAnimationSettings) whose most is under 60 gets 60 as its most and preferred rate; one whose preferred rate is under
  * 60 gets 60 as preferred; -[CADisplayLink setPreferredFramesPerSecond:] under 60 becomes 60. Ranges already allowing
- * 60 keep their minimum and maximum. No other process is touched, and nothing of Apple's is copied (public selectors,
- * replaced through the Objective-C runtime).
+ * 60 keep their minimum and maximum. Display links calling a class in sbfps_keep (the Clock icon's second hand) are
+ * left as asked, so an idle home screen is not composed 60 times a second. No other process is touched, and nothing of
+ * Apple's is copied (public selectors, replaced through the Objective-C runtime).
  *
  * ON by default. Off (requests as Apple made them): boot-arg sb_fps=0, or the file /private/var/local/sb_fps_off
  * (read when SpringBoard starts: `touch` it, then `killall SpringBoard`). One console line says which:
@@ -100,9 +101,33 @@ static void sbfps_tell(id link, const char *what, float lo, float hi, float pref
 	sbfps_say(l);
 }
 
+/*
+ * Display links left as asked, by the class of the object they call. SBUIPreciseClockTimer drives the Clock icon's second
+ * hand and runs whenever the icon is on screen: as asked (15..120 preferring 15) an idle home screen composes ~10 frames a
+ * second, raised ~60 (backboardd 600 frames in 10 s against 100, phone 2, 19 December 2026). A second hand does not need
+ * the panel's every refresh, and the flicks it would help never involve it.
+ */
+static const char *const sbfps_keep[] = { "SBUIPreciseClockTimer" };
+
+static int sbfps_kept(id link)
+{
+	NSString *who = objc_getAssociatedObject(link, &sbfps_link_key);
+	if (who == nil)
+		return 0;
+	for (size_t i = 0; i < sizeof(sbfps_keep) / sizeof(sbfps_keep[0]); i++)
+		if (strcmp(who.UTF8String, sbfps_keep[i]) == 0)
+			return 1;
+	return 0;
+}
+
 static void (*o_link_range)(id, SEL, sbfps_range);
 static void h_link_range(id self, SEL sel, sbfps_range r)
 {
+	if (sbfps_kept(self)) {
+		sbfps_tell(self, "range (kept)", r.minimum, r.maximum, r.preferred);
+		o_link_range(self, sel, r);
+		return;
+	}
 	sbfps_range up = sbfps_raise(r);
 	if (up.maximum != r.maximum || up.preferred != r.preferred)
 		sbfps_tell(self, "range", r.minimum, r.maximum, r.preferred);
@@ -113,6 +138,11 @@ static void (*o_link_fps)(id, SEL, long);
 static void h_link_fps(id self, SEL sel, long fps)
 {
 	__atomic_fetch_add(&sbfps_seen, 1, __ATOMIC_RELAXED);
+	if (sbfps_kept(self)) {
+		sbfps_tell(self, "fps (kept)", 0, (float)fps, (float)fps);
+		o_link_fps(self, sel, fps);
+		return;
+	}
 	if (fps > 0 && fps < (long)SBFPS_FLOOR)
 		sbfps_tell(self, "fps", 0, (float)fps, (float)fps);
 	if (fps > 0 && fps < (long)SBFPS_FLOOR) {
