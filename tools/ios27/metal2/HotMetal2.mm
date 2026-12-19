@@ -132,6 +132,18 @@ static void missing(const char *cls, const char *sel)
 	if (completionHandler)
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ completionHandler(nil, err); });
 }
+/*
+ * iOS 27.3 (24C69): -[_MTLDevice newArgumentEncoderWithArguments:structType:], Metal's own base method, asks the device for
+ * the layout first. The base class has no answer, so the send aborted every Poster extension on 24C69 (phone 1, 19 Dec:
+ * WeatherPoster, MercuryPosterExtension, PridePosterExtension; doesNotRecognizeSelector from Metal). No layout: the base
+ * method then sends setStructType:withDevice: to nil and returns no encoder, the answer 27.2's callers already got.
+ * device-selectors.txt lists what Metal's base methods send the device; tests/device-selectors-test.sh checks each is here.
+ */
+- (id)newIndirectArgumentBufferLayoutWithStructType:(id)structType
+{
+	(void)structType;
+	return nil;
+}
 - (id)newLibraryWithStitchedDescriptorSPI:(id)descriptor error:(NSError **)error
 {
 	return [self newLibraryWithStitchedDescriptor:descriptor error:error];

@@ -135,6 +135,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/air-reflect-test.sh
       - name: "Metal frontend: libraries from Metal source and stitched libraries as our own objects, their functions' reflection (KernelLibraries.h, only in the processes SWEET_MTL2_KERNEL_LIBS lists; unset by default): off by default checked everywhere (one install site behind the list; no root step, boot line or S9 build sets it); compared with a real Metal device where there is one (macOS)"
         run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
+      - name: "Metal frontend: every selector Metal's _MTLDevice base methods send to the device (device-selectors.txt; 24C69's newIndirectArgumentBufferLayoutWithStructType: aborted the Poster extensions) has a method in NBDeviceMethods"
+        run: sh tools/ios27/metal2/tests/device-selectors-test.sh
       - name: "Metal frontend: the runtime's callbacks (completion, scheduling, shared-event notification) inside an autorelease pool (CallbackPool.h, on by default, SWEET_MTL2_CALLBACK_POOL=0 turns it off): the three sites and the switch checked everywhere; on macOS what a callback autoreleases on a pool-less thread is freed when pooled, kept when not, and 6 broken variants must fail"
         run: sh tools/ios27/metal2/tests/callback-pool-test.sh
       - name: "Metal frontend: the native IOSurface import cache lets go of an import nothing else in the process has held for a second (SurfaceSweep.h, on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off; sanitizers, 13 broken variants)"
