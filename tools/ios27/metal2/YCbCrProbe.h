@@ -196,8 +196,10 @@ static id<MTLTexture> sweetYCbCrFlat(id<MTLTexture> texture,IOSurfaceRef surface
 #endif
 }
 #ifdef SWEET_YCC_PROBE
-// Wrapped at load: a command buffer's commit first commits, on its own queue, the copies of the flat textures it binds.
-__attribute__((constructor)) static void sweetYCbCrFlatInstall() {
+// Installed at device open when SWEET_MTL2_YCCFLAT=1: a command buffer's commit first commits, on its own queue,
+// the copies of the flat textures it binds.
+static void sweetYCbCrFlatInstall() {
+ if(!sweetYCbCrFlatOn())return;
  Class cls=NSClassFromString(@"NBCommandBuffer");const SEL commit=@selector(commit);
  Method m=cls?class_getInstanceMethod(cls,commit):nullptr;
  if(!m)return;
@@ -221,4 +223,6 @@ __attribute__((constructor)) static void sweetYCbCrFlatInstall() {
   old(self,commit);
  }));
 }
+#else
+static void sweetYCbCrFlatInstall() {}
 #endif

@@ -196,9 +196,10 @@ static bool sweetDrawNoteDraw(id encoder,const char *how,NSUInteger count) {
  }
  return false;
 }
-// The pipeline side, wrapped at load (the frontend's own methods, always; the wrappers do nothing more unless the note is on):
+// The pipeline side, installed at device open when SWEET_MTL2_DRAWNOTE is on:
 // a pipeline made keeps its summary, a pipeline set is noted on the encoder.
-__attribute__((constructor)) static void sweetDrawNoteInstall() {
+static void sweetDrawNoteInstall() {
+ if(!sweetDrawNoteOn())return;
  Class methods=NSClassFromString(@"NBDeviceMethods"),encoder=NSClassFromString(@"NBRenderEncoder");
  const SEL make=@selector(newRenderPipelineStateWithDescriptor:options:reflection:error:),set=@selector(setRenderPipelineState:);
  if(Method m=methods?class_getInstanceMethod(methods,make):nullptr) {
