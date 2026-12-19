@@ -48,4 +48,5 @@ if [ "$n_handlers" -ne 6 ]; then
 	echo "$N: expected the 6 completion-handler methods on gCompiler.async (found $n_handlers)"; fail=1
 fi
 [ $fail = 0 ] && echo "$N: rules hold (3 sync makers, 6 async handlers, no timed wait)"
+sh "$D/probe-guard-test.sh" || fail=1
 exit $fail

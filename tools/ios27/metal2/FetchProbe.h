@@ -201,9 +201,11 @@ static void sweetFetchSay(unsigned n,const char *what,const float *c,bool bytes)
  const double s=bytes?1.0/64:255.0/64;
  char said[200];snprintf(said,sizeof said,"native-metal: fetch shadow %u: %s %.0f %.0f %.0f %.0f, %u of 64 lit",n,what,r*s,g*s,b*s,a*s,lit);sm2_logs(said);
 }
-// Wrapped at load: a render encoder's making takes the shadow pass's descriptor, and its encoder is marked with the probe number;
-// with SWEET_MTL2_FBPROBE=3 every encoder keeps its color 0 texture (for the camera draw probe in DrawNote.h).
-__attribute__((constructor)) static void sweetFetchShadowEncoderInstall() {
+// Installed at device open when SWEET_MTL2_FBPROBE is on: a render encoder's making takes the shadow pass's
+// descriptor, and its encoder is marked with the probe number; with SWEET_MTL2_FBPROBE=3 every encoder keeps its
+// color 0 texture (for the camera draw probe in DrawNote.h).
+static void sweetFetchShadowEncoderInstall() {
+ if(!sweetFetchProbeOn() && !sweetFetchShadowOn() && !sweetFetchDrawProbeOn())return;
  Class cls=NSClassFromString(@"NBCommandBuffer");const SEL make=@selector(renderCommandEncoderWithDescriptor:);
  Method m=cls?class_getInstanceMethod(cls,make):nullptr;
  if(!m)return;
@@ -217,8 +219,10 @@ __attribute__((constructor)) static void sweetFetchShadowEncoderInstall() {
   return encoder;
  }));
 }
-// Wrapped at load: a command buffer with a probe request commits, then a probe of the shadow follows it on its queue.
-__attribute__((constructor)) static void sweetFetchShadowInstall() {
+// Installed at device open when SWEET_MTL2_FBPROBE=2: a command buffer with a probe request commits, then a probe
+// of the shadow follows it on its queue.
+static void sweetFetchShadowInstall() {
+ if(!sweetFetchShadowOn())return;
  Class cls=NSClassFromString(@"NBCommandBuffer");const SEL commit=@selector(commit);
  Method m=cls?class_getInstanceMethod(cls,commit):nullptr;
  if(!m)return;

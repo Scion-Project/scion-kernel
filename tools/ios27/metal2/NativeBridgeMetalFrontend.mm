@@ -3310,6 +3310,10 @@ extern "C" id native_bridge_metal_open(const char *loader,const char *cache,uint
   NBLOG(@"native-metal: MTLTextureImplementation %s",tp?([NBTexture conformsToProtocol:tp]?"adopted":"not adopted"):"missing");}
  objc_registerClassPair(cls);
  if(NBKListed(getenv("SWEET_MTL2_KERNEL_LIBS"),getprogname())){const char *mv=getenv("MM_VISIBLE");if(nmd_native() && !(mv && atoi(mv)>0))NBLOG(@"kernel-libs: not installed: this process is on mali-metal, which takes visible functions only with MM_VISIBLE=1 in mtl2-env");else NBKInstall(cls,[NBLibrary class],[NBFunction class],[](NSString *line){NBLOG(@"%@",line);});}
+ sweetYCbCrFlatInstall();
+ sweetFetchShadowEncoderInstall();
+ sweetFetchShadowInstall();
+ sweetDrawNoteInstall();
  gDeviceObject=[cls new];
  return gDeviceObject;
 }
