@@ -4105,6 +4105,22 @@ emit_clip_distance_store(struct air_ctx *c, unsigned field, const struct air_val
    return true;
 }
 
+/* The output's type comes from the interface metadata and the value's from
+ * the function's return type; in a well-formed module they agree, and where
+ * they do not the module is refused rather than handed to NIR malformed.
+ */
+static bool
+store_output(struct air_ctx *c, nir_variable *var, nir_def *d)
+{
+   if (!glsl_type_is_vector_or_scalar(var->type) ||
+       glsl_get_vector_elements(var->type) != d->num_components ||
+       glsl_get_bit_size(var->type) != d->bit_size)
+      return air_error(c, "interface: output %s is declared %s but is returned as %ux%u",
+                       var->name, glsl_get_type_name(var->type), d->num_components, d->bit_size);
+   nir_store_var(&c->b, var, d, BITFIELD_MASK(d->num_components));
+   return true;
+}
+
 static bool
 emit_return(struct air_ctx *c, const struct air_inst *in)
 {
@@ -4185,8 +4201,8 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
          nir_def *d = v->elems[i]->def;
          if (io_is_boolean(rt->members[i]) && d->bit_size == 1)
             d = nir_b2iN(&c->b, d, 32);   /* see io_is_boolean */
-         nir_store_var(&c->b, c->outputs[i].var, d,
-                       BITFIELD_MASK(d->num_components));
+         if (!store_output(c, c->outputs[i].var, d))
+            return false;
       }
       return true;
    }
@@ -4194,8 +4210,7 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
       return air_error(c, "instruction: a returned value that is not a number");
    if (!c->num_outputs || !c->outputs[0].var)
       return air_error(c, "interface: a returned value with no output");
-   nir_store_var(&c->b, c->outputs[0].var, v->def, BITFIELD_MASK(v->def->num_components));
-   return true;
+   return store_output(c, c->outputs[0].var, v->def);
 }
 
 /* The blocks in reverse post-order, so that every value is translated before
