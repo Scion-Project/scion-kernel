@@ -146,6 +146,13 @@ if r=$(bash "$H/mtl2-env-check.sh" "$R/private/var/local/mtl2-env" 2>&1); then o
 # the time zone (steps.d/41-timezone.sh): the owner's, not iOS's US/Pacific
 tz=$(readlink "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
 [[ $tz == "/var/db/timezone/zoneinfo/${SCION_TZ:-Europe/Dublin}" ]] && ok "time zone ${tz#/var/db/timezone/zoneinfo/}" || bad "time zone: localtime -> ${tz:-nothing}, not ${SCION_TZ:-Europe/Dublin} (steps.d/41-timezone.sh)"
+# /usr/lib/s.dylib (libsbca) carries this root's QuartzCore table (ca-gpu/sbca-build-of.py): another build's patches all miss
+# silently (ch-27_3-b, 19 Dec 2026: the 24B156 library on 24C69, the screen black for 15 minutes after a fresh install)
+rb=$(/usr/bin/python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["ProductBuildVersion"])' "$R/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null || true)
+sb=$(python3 -I "$H/../ca-gpu/sbca-build-of.py" "$R/usr/lib/s.dylib" 2>/dev/null | paste -sd' ' - || true)
+[[ -n $rb && " $sb " == *" $rb "* ]] && ok "s.dylib carries $rb's QuartzCore table" || bad "s.dylib's QuartzCore table is for '${sb:-no known build}', the root is ${rb:-unknown} (tools/ios27/ca-gpu/build-sbca.sh with IOS27_BUILD=$rb)"
+lo=$(stat -f %u:%g "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
+[[ $lo == 0:0 ]] && ok "localtime is root's" || bad "localtime owned ${lo:-by nobody}, not 0:0 (mkroot.sh sets it with hfs-own.py; check owners-on)"
 # the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
 # marker directory it can write (the launch guard), else it never gets the native back end
 if [[ -s $R/private/var/local/mtl2-native ]]; then

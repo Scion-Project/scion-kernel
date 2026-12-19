@@ -12,6 +12,8 @@
 # boots left there, 7.3 GB in dirs_cleaner on the Dec 2026 base. The freed blocks are not rewritten: the push to a phone
 # changes only the chunks that hold HFS's catalog, bitmap and journal.
 # CLEAN_VAR_TEMP=0 keeps it all (a channel root that is BASE plus the files above, nothing less).
+# A warm cache goes on only if its MANIFEST's "switches" (mk-mali-metal-cache.sh) are the root's own mtl2-env MM_* switches,
+# as written here from VARLOCAL_DIR: the shader cache's entries are made under them (ch-27_3-b, 19 Dec 2026).
 # The time zone is set (tools/ios27/fullroot/steps.d/41-timezone.sh: SCION_TZ, default Europe/Dublin), and the root's
 # /private/var/local/mtl2-env must hold every line of tools/ios27/fullroot/mtl2-env.required (after VARLOCAL_DIR's files):
 # MTL2-ENV-MISSING otherwise, the root still written but the run failed.
@@ -36,7 +38,9 @@ bash "$FR/mtl2-env-check.sh" $MNT/private/var/local/mtl2-env || { echo "MTL2-ENV
 if [ -n "$WARM" ]; then
  q=$(awk '/^quartzcore/{print $2}' "$WARM/MANIFEST"); mm=$(awk '/^mali_metal/{print $2}' "$WARM/MANIFEST")
  qr=$(shasum -a 256 "$MNT/System/Library/Frameworks/QuartzCore.framework/default.metallib" | cut -c1-64); mr=$(shasum -a 256 "$MB/libmali_metal.dylib" | cut -c1-64)
+ sw=$(sed -n 's/^switches //p' "$WARM/MANIFEST"); swr=$(grep -E '^MM_[A-Z0-9_]+=[^ ]*$' "$MNT/private/var/local/mtl2-env" 2>/dev/null | grep -v '^MM_PIPELINES_' | sort | paste -sd' ' -)
  if [ "$q" != "$qr" ] || [ "$mm" != "$mr" ]; then echo "WARM-MISMATCH: MANIFEST quartzcore $q mali_metal $mm, root $qr bundle $mr"; rc=1
+ elif [ "$sw" != "${swr:-none}" ]; then echo "WARM-SWITCHES: the cache was made with '${sw:-(no switches line: an older cache)}', the root's mtl2-env has '${swr:-none}' (make it with MM_CACHE_ROOT on this root)"; rc=1
  else WD=$MNT/private/var/local/m2v-cache/u501/mali-metal; mkdir -p "$WD"; n0=$(ls "$WD" | wc -l); w=0
   for f in $(cd "$WARM" && ls | grep '\.bin$'); do cat "$WARM/$f" > "$WD/$f"; cmp -s "$WARM/$f" "$WD/$f" || { echo "READBACK warm $f"; rc=1; }; w=$((w+1)); done
   chown -R 501:501 "$MNT/private/var/local/m2v-cache/u501" 2>/dev/null; chmod 755 "$WD"; find "$WD" -maxdepth 1 -name "*.bin" -type f -exec chmod 644 {} +
@@ -45,5 +49,7 @@ fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
 echo "var/local: $(ls $MNT/private/var/local | tr '\n' ' ')"; echo "markers: $(ls -A $MNT/private/var/local/mtl2-native-refused 2>/dev/null | tr '\n' ' ')"
 sync; hdiutil detach $MNT >/dev/null 2>&1 || hdiutil detach -force $MNT >/dev/null 2>&1; rmdir $MNT
+# the attach is owners-off, so the new localtime link is the builder's (501:20 on the mini): root's, as iOS ships it
+python3 "$(dirname "$0")/../../tools/ios27/s9/hfs-own.py" "$OUT" --set 0:0:755 /private/var/db/timezone/localtime || { echo "LOCALTIME-OWNER-FAILED"; rc=1; }
 [ "$(fsck $OUT)" = 0 ] || { echo "OUT not clean"; rc=1; }
 [ $rc = 0 ] && echo "MKROOT-OK $OUT" || { echo MKROOT-FAILED; exit 1; }

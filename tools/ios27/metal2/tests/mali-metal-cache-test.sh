@@ -72,6 +72,8 @@ grep -qx "entries 6" "$T/w2/MANIFEST" && grep -qx "libraries 3" "$T/w2/MANIFEST"
 	fail "manifest with a root: $(cat "$T/w2/MANIFEST")"
 grep -qx "quartzcore $(sha "$QC" | cut -d' ' -f1)" "$T/w2/MANIFEST" || fail "manifest quartzcore with a root"
 grep -q "^journal [0-9a-f]\{64\}$" "$T/w2/MANIFEST" || fail "manifest journal"
+grep -qx "switches MM_DEPTH=1 MM_LAZY_HEAP=1 MM_VISIBLE=1" "$T/w2/MANIFEST" || fail "manifest switches with a root: $(grep switches "$T/w2/MANIFEST")"
+grep -qx "switches none" "$T/w1/MANIFEST" || fail "manifest switches without a root: $(grep switches "$T/w1/MANIFEST")"
 
 # 3. kernels: none, and a list
 MM_CACHE_ROOT=$T/root MM_CACHE_KERNELS=none bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w3" >/dev/null
