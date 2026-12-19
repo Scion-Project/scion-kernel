@@ -2078,6 +2078,9 @@ pub struct NmbRenderPassDescriptor {
     pub visibility: *const NmbBuffer,
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn nmbx_pass_descriptor_bytes() -> u64 { std::mem::size_of::<NmbRenderPassDescriptor>() as u64 }
+
 fn texture_of(a: &NmbPassAttachment) -> Result<Option<Texture>, String> {
     if a.texture.is_null() { Ok(None) } else { Ok(Some(get(a.texture)?.0.clone())) }
 }

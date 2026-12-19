@@ -263,6 +263,10 @@ struct NmbRenderPassDescriptor {
     NmbBuffer *visibility; /* the pass's visibility result buffer, or null */
 };
 NmbEncoder *nmb_render_encoder_new(NmbCommandBuffer *, const struct NmbRenderPassDescriptor *);
+/* sizeof(struct NmbRenderPassDescriptor) in the bridge as it was built. A bridge built from another revision of this header
+ * reads the descriptor at other offsets (a clear value as a store action), so the frontend opens no device on it. nmbx_: the
+ * bridge's alone, not part of the nmb_ ABI mali-metal implements. */
+uint64_t nmbx_pass_descriptor_bytes(void);
 bool nmb_encoder_end(NmbEncoder *);
 void nmb_encoder_discard(NmbEncoder *);
 
