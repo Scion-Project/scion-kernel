@@ -552,6 +552,40 @@ mm_air_lower_position(nir_shader *nir)
    return progress;
 }
 
+/* Clip distance planes written by the vertex function become fragment inputs: any lane with distance < 0.0f demotes
+ * the fragment so the rasterized primitive is clipped cleanly without hardware clip-plane registers on Bifrost v6. */
+bool
+mm_air_lower_clip_distance(nir_shader *nir, const struct pan_varying_layout *vs_layout)
+{
+   if (nir->info.stage != MESA_SHADER_FRAGMENT || !vs_layout)
+      return false;
+   const gl_varying_slot slots[2] = {VARYING_SLOT_CLIP_DIST0, VARYING_SLOT_CLIP_DIST1};
+   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
+   nir_builder b = nir_builder_at(nir_before_impl(impl));
+   nir_def *kill = NULL;
+   for (unsigned s = 0; s < ARRAY_SIZE(slots); s++) {
+      const struct pan_varying_slot *vs = pan_varying_layout_find_slot(vs_layout, slots[s]);
+      if (!vs || !vs->ncomps)
+         continue;
+      nir_variable *var =
+         nir_variable_create(nir, nir_var_shader_in, glsl_vector_type(GLSL_TYPE_FLOAT, vs->ncomps),
+                             s ? "clip_distance_1" : "clip_distance");
+      var->data.location = slots[s];
+      var->data.interpolation = INTERP_MODE_SMOOTH;
+      var->data.driver_location = nir->num_inputs++;
+      nir_def *v = nir_load_var(&b, var);
+      for (unsigned c = 0; c < vs->ncomps; c++) {
+         nir_def *neg = nir_flt_imm(&b, nir_channel(&b, v, c), 0.0f);
+         kill = kill ? nir_ior(&b, kill, neg) : neg;
+      }
+   }
+   if (!kill)
+      return false;
+   nir_demote_if(&b, kill);
+   nir_progress(true, impl, nir_metadata_control_flow);
+   return true;
+}
+
 struct mm_air_function *
 mm_air_function_new(const struct mm_air_library *l, const char *name)
 {
@@ -1385,6 +1419,8 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
          }
       }
 
+      if (stage == MESA_SHADER_FRAGMENT)
+         mm_air_lower_clip_distance(nir, vs_layout);
       air_lower_panfrost_nir(nir);
       if (stage == MESA_SHADER_FRAGMENT)
          mm_air_lower_position(nir);

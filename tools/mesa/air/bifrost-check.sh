@@ -252,6 +252,15 @@ for want in "@load_subgroup_invocation" "(0x3)" "@load_subgroup_id" "@load_workg
 done
 echo "bifrost-check: quad-group inputs translate and compile"
 
+echo "== AIR clip_distance vertex outputs =="
+nir6=$("$AIR2NIR" "$BC_DIR/clip_dist_vs.bc" clip6_vs 2>&1)
+printf '%s\n' "$nir6" | grep -q "VARYING_SLOT_CLIP_DIST0" && printf '%s\n' "$nir6" | grep -q "VARYING_SLOT_CLIP_DIST1" ||
+   { echo "bifrost-check: clip6_vs missing CLIP_DIST0 or CLIP_DIST1" >&2; exit 1; }
+nir1=$("$AIR2NIR" "$BC_DIR/clip_dist_vs.bc" clip1_vs 2>&1)
+printf '%s\n' "$nir1" | grep -q "VARYING_SLOT_CLIP_DIST0" ||
+   { echo "bifrost-check: clip1_vs missing CLIP_DIST0" >&2; exit 1; }
+echo "bifrost-check: clip_distance scalar and array outputs translate and compile"
+
 echo "== AIR shader constant data check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_const_test.c" \

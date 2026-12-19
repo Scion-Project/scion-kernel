@@ -297,6 +297,8 @@ struct air_ctx {
       unsigned location;      /* gl_varying_slot or gl_frag_result */
       unsigned index;         /* dual-source index */
       nir_variable *var;
+      nir_variable *var2;     /* CLIP_DIST1 when clip_count > 4 */
+      unsigned clip_count;    /* >0 for air.clip_distance (1..8 planes) */
       bool absent;            /* under a function constant that does not hold: nothing is stored */
    } *outputs;
 
