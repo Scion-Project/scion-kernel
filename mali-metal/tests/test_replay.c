@@ -1212,6 +1212,8 @@ mm_test_replay(void)
          (unsigned long long)(bc[4].reuses - bc[2].reuses));
    struct mm_guard_stats gs;
    uint64_t ch_before0, ch_queued0, ch_before1, ch_queued1;
+   const int saved_pass_checks = mm_pass_checks;
+   mm_pass_checks = 1;
    mm_objects_pass_changes(&ch_before0, &ch_queued0);
    test_replay_inflight(&ctx, 256u << 10, 0, 0, "caches 256 KiB", &gs);
    mm_objects_pass_changes(&ch_before1, &ch_queued1);
@@ -1227,6 +1229,16 @@ mm_test_replay(void)
    CHECK(gs.scribbled > 0 && ch_queued0 - ch_queued1 == gs.scribbled && ch_before0 == ch_before1,
          "P3 twin: the %llu headers changed while queued are the %llu passes seen changed after the wait",
          (unsigned long long)gs.scribbled, (unsigned long long)(ch_queued0 - ch_queued1));
+   /* Default production mode (mm_pass_checks = 0): no pass-header snapshot allocation or walk on scribble */
+   mm_pass_checks = 0;
+   inflight_scribble = 7;
+   test_replay_inflight(&ctx, 256u << 10, 10, 0, "checks off: no per-pass snapshot overhead", &gs);
+   inflight_scribble = 0;
+   mm_objects_pass_changes(&ch_before1, &ch_queued1);
+   CHECK(ch_queued1 == ch_queued0 && ch_before1 == ch_before0,
+         "mm_pass_checks=0 skips P3 header walk (%llu/%llu)", (unsigned long long)(ch_before1 - ch_before0),
+         (unsigned long long)(ch_queued1 - ch_queued0));
+   mm_pass_checks = saved_pass_checks;
    CHECK(gs.submits > 0 && gs.ranges > gs.submits && !gs.missing,
          "the guard walked every chain (%llu submissions, %llu ranges, %llu not found)", (unsigned long long)gs.submits,
          (unsigned long long)gs.ranges, (unsigned long long)gs.missing);

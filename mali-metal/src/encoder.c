@@ -4453,6 +4453,27 @@ mm_pass_cpu(const struct mm_pass *pass, uint64_t gpu, uint64_t size)
    return NULL;
 }
 
+bool
+mm_pass_chain_faulted(const struct mm_pass *pass, uint64_t first_job)
+{
+   unsigned n = 0;
+   for (uint64_t job = first_job; job && n < 64; n++) {
+      const void *cpu = mm_pass_cpu(pass, job, pan_size(JOB_HEADER));
+      if (!cpu)
+         break;
+      uint32_t status = 0;
+      uint64_t next = 0;
+      memcpy(&status, cpu, 4);
+      if (status != 0x01)
+         return true;
+      memcpy(&next, (const char *)cpu + 24, 8);
+      if (next == job)
+         break;
+      job = next;
+   }
+   return false;
+}
+
 unsigned
 mm_pass_job_reports(const struct mm_pass *pass, uint64_t first_job, struct mm_job_report *out, unsigned max)
 {

@@ -4981,16 +4981,8 @@ mo_pass_faulted(const struct mmd_pass *rec, bool fake)
 {
    if (fake)
       return false;
-   struct mm_job_report jobs[64];
-   const uint64_t chains[2] = {rec->vtc_jc, rec->frag_jc};
-   for (unsigned c = 0; c < 2; c++) {
-      const unsigned n = chains[c] ? mm_pass_job_reports(rec->pass, chains[c], jobs, 64) : 0;
-      for (unsigned j = 0; j < n; j++) {
-         if (jobs[j].exception != 0x01)
-            return true;
-      }
-   }
-   return false;
+   return (rec->vtc_jc && mm_pass_chain_faulted(rec->pass, rec->vtc_jc)) ||
+          (rec->frag_jc && mm_pass_chain_faulted(rec->pass, rec->frag_jc));
 }
 
 static double
@@ -5137,6 +5129,22 @@ mo_cb_signals_only(const NmbCommandBuffer *cb)
    return true;
 }
 
+int mm_pass_checks = -1;
+
+static bool
+mo_pass_checks_on(void)
+{
+   if (mm_verbose)
+      return true;
+   int c = __atomic_load_n(&mm_pass_checks, __ATOMIC_RELAXED);
+   if (c < 0) {
+      const char *v = getenv("MM_PASS_CHECKS");
+      c = v && v[0] && v[0] != '0' ? 1 : 0;
+      __atomic_store_n(&mm_pass_checks, c, __ATOMIC_RELAXED);
+   }
+   return c != 0;
+}
+
 /* Submits pass `i` into the kernel's queue after any XR shadow load. */
 /* P3: passes whose job headers read differently from what the encoder wrote: before the submit, after the wait */
 static uint64_t mo_changed_before_submit, mo_changed_while_queued;
@@ -5145,6 +5153,8 @@ static unsigned mo_changed_logged;
 static void
 mo_pass_changed(const struct mmd_pass *rec, unsigned i, const NmbCommandBuffer *cb, bool queued)
 {
+   if (!mo_pass_checks_on())
+      return;
    char first[320];
    const unsigned n = mm_pass_check_jobs(rec->pass, first, sizeof(first));
    if (!n)
@@ -6517,7 +6527,8 @@ mmd_encoder_end(NmbEncoder *e)
       mmd_encoder_discard(e);
       return false;
    }
-   (void)mm_pass_record_jobs(e->pass, rec.vtc_jc, rec.frag_jc); /* P3: checked at the submit and after the wait */
+   if (mo_pass_checks_on())
+      (void)mm_pass_record_jobs(e->pass, rec.vtc_jc, rec.frag_jc); /* P3: checked at the submit and after the wait */
    if (rec.nr_xr) {
       cb->open = NULL; /* G1: the conversions it needs before it, passes of their own */
       mo_conv_before(cb, &rec);
