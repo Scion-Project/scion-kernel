@@ -296,6 +296,8 @@ jobs:
         run: sh tools/sweetfb-lockblank-test.sh
       - name: The framebuffer's display off and on in the panel (hakios.sweetfb_fadeoff.h) dims a lock in small brightness steps to a display off, lights a wake only after iOS's new frame (never later than 500 ms) at the level from before the lock's dim, and six broken variants fail (sanitizers)
         run: sh tools/sweetfb-fadeoff-test.sh
+      - name: The vsync tick locked to the panel's refresh (hakios.sweetfb_phaselock.h) puts every tick 1.5 ms after the moment a flip is taken within 3 s of a start or a DECON restart, measures the panel's period to 1 us, never moves a tick more than 0.25 ms, never puts two ticks in one refresh, and four broken variants fail (sanitizers)
+        run: sh tools/sweetfb-phaselock-test.sh
       - name: The S9 backlight's rules (hakios.sweetbl_policy.h) - CoreBrightness gets a full calibration and a rising nits table, iOS's display off is honoured after a Power press or once the display has been on 30 s but never for the boot's own off, system sleep stays disabled unless sweetsleep=1, and the service withdraws itself after two early backboardd deaths in a row (each process once, whatever its clients); seven broken rules fail (sanitizers)
         run: sh tools/sweetbl-policy-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)

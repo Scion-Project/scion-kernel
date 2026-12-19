@@ -68,6 +68,7 @@ drivers/display/sweetfb/hakios.sweetfb_present.h iokit/Kernel/arm/hakios.sweetfb
 drivers/display/sweetfb/hakios.sweetfb_frameinfo.h iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 drivers/display/sweetfb/hakios.sweetfb_lockblank.h iokit/Kernel/arm/hakios.sweetfb_lockblank.h
 drivers/display/sweetfb/hakios.sweetfb_fadeoff.h iokit/Kernel/arm/hakios.sweetfb_fadeoff.h
+drivers/display/sweetfb/hakios.sweetfb_phaselock.h iokit/Kernel/arm/hakios.sweetfb_phaselock.h
 drivers/display/sweetfb/hakios.sweetbl_policy.h iokit/Kernel/arm/hakios.sweetbl_policy.h
 drivers/display/sweetsurf/hakios.sweetsurf_format.h iokit/Kernel/arm/hakios.sweetsurf_format.h
 drivers/display/sweetsurf/hakios.sweetsurf_attach.h iokit/Kernel/arm/hakios.sweetsurf_attach.h
