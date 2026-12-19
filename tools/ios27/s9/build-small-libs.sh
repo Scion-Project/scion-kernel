@@ -6,8 +6,9 @@
 #                             the kernel starts them with ptrauth_disabled=1 and dyld takes the arm64 Metal plug-in; os_log capture
 #   OUT/usr/lib/m.dylib       the same library (sbmtlc.c with tools/ios27/metal/sbwall.m, the stop-gap static wallpaper, which
 #                             sbmtlc.c starts, and tools/ios27/metal/sbfps.m, SpringBoard's frame rate requests raised to 60,
-#                             which starts itself in SpringBoard only; off: sb_fps=0), under the name the kernel's built-in
-#                             sweetinject gives PosterBoard and SpringBoard
+#                             which starts itself in SpringBoard only; off: sb_fps=0; and tools/ios27/metal/frameobs.m, a
+#                             main-run-loop timing diagnostic, off unless /private/var/local/frameobs_on exists), under the
+#                             name the kernel's built-in sweetinject gives PosterBoard and SpringBoard
 #   OUT/usr/lib/b.dylib       tools/ios27/brightness/sbbright.m: the brightness slider, in backboardd (built-in sweetinject)
 # As the test phones' copies were made (28 November 2026, read from them): arm64, iOS 16.0 minimum, Xcode 16.4's iPhoneOS
 # SDK (DEVELOPER_DIR, as for the kernel), ad hoc signed. Nothing of Apple's is copied: the SDK's headers and stubs are linked
@@ -24,7 +25,7 @@ mkdir -p "$OUT/usr/lib"
 for lib in sbmtlc m; do
 	"${CC[@]}" -dynamiclib -install_name /usr/lib/sbmtlc.dylib -fobjc-arc -framework CoreFoundation -framework Foundation \
 		-weak_framework UIKit -framework QuartzCore -framework CoreGraphics -lobjc \
-		"$T27/metal/sbmtlc.c" "$T27/metal/sbwall.m" "$T27/metal/sbfps.m" -o "$OUT/usr/lib/$lib.dylib"
+		"$T27/metal/sbmtlc.c" "$T27/metal/sbwall.m" "$T27/metal/sbfps.m" "$T27/metal/frameobs.m" -o "$OUT/usr/lib/$lib.dylib"
 done
 "${CC[@]}" -dynamiclib -install_name /usr/lib/b.dylib -fobjc-arc -framework Foundation -lobjc \
 	"$T27/brightness/sbbright.m" -o "$OUT/usr/lib/b.dylib"
