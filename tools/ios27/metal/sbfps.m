@@ -19,6 +19,8 @@
  * ON by default. Off (requests as Apple made them): boot-arg sb_fps=0, or the file /private/var/local/sb_fps_off
  * (read when SpringBoard starts: `touch` it, then `killall SpringBoard`). One console line says which:
  * "SBFPS[pid]: raised to 60 ..." or "SBFPS[pid]: off (...)"; every 30 s while ranges were raised, a count.
+ * The first raised display link of each target class is named on the console ("display link of CLASS asked ...").
+ * /private/var/local/sb_fps_links_off (read at SpringBoard's start) leaves display links as asked and raises the rest.
  */
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -30,6 +32,8 @@
 
 #define SBFPS_FLOOR 60.0f
 #define SBFPS_OFF_FILE "/private/var/local/sb_fps_off"
+#define SBFPS_LINKS_OFF_FILE "/private/var/local/sb_fps_links_off"
+#define SBFPS_TOLD_MAX 16
 
 typedef struct { float minimum, maximum, preferred; } sbfps_range;   /* CAFrameRateRange's layout */
 
@@ -62,13 +66,55 @@ static sbfps_range sbfps_raise(sbfps_range r)
 	return r;
 }
 
+/*
+ * Which object a display link calls: noted when SpringBoard makes the link, so that the console can say, once per class,
+ * whose request was raised. A link left running on an idle home screen at 60 makes backboardd compose 60 frames a second
+ * for nothing (the Clock icon's second hand: 600 frames in 10 s raised, 100 as asked, phone 1, 19 December 2026).
+ */
+static char sbfps_link_key;
+static const char *sbfps_told[SBFPS_TOLD_MAX];
+static unsigned sbfps_ntold;
+
+static id (*o_link_make)(id, SEL, id, SEL);
+static id h_link_make(id self, SEL sel, id target, SEL action)
+{
+	id link = o_link_make(self, sel, target, action);
+	if (link != nil && target != nil)
+		objc_setAssociatedObject(link, &sbfps_link_key, NSStringFromClass(object_getClass(target)),
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	return link;
+}
+
+static void sbfps_tell(id link, const char *what, float lo, float hi, float pref)
+{
+	NSString *who = objc_getAssociatedObject(link, &sbfps_link_key);
+	const char *name = who != nil ? who.UTF8String : "(target not seen)";
+	for (unsigned i = 0; i < sbfps_ntold; i++)
+		if (strcmp(sbfps_told[i], name) == 0)
+			return;
+	if (sbfps_ntold == SBFPS_TOLD_MAX)
+		return;
+	sbfps_told[sbfps_ntold++] = strdup(name);
+	char l[200];
+	snprintf(l, sizeof(l), "display link of %s asked %s %.0f..%.0f preferring %.0f", name, what, lo, hi, pref);
+	sbfps_say(l);
+}
+
 static void (*o_link_range)(id, SEL, sbfps_range);
-static void h_link_range(id self, SEL sel, sbfps_range r) { o_link_range(self, sel, sbfps_raise(r)); }
+static void h_link_range(id self, SEL sel, sbfps_range r)
+{
+	sbfps_range up = sbfps_raise(r);
+	if (up.maximum != r.maximum || up.preferred != r.preferred)
+		sbfps_tell(self, "range", r.minimum, r.maximum, r.preferred);
+	o_link_range(self, sel, up);
+}
 
 static void (*o_link_fps)(id, SEL, long);
 static void h_link_fps(id self, SEL sel, long fps)
 {
 	__atomic_fetch_add(&sbfps_seen, 1, __ATOMIC_RELAXED);
+	if (fps > 0 && fps < (long)SBFPS_FLOOR)
+		sbfps_tell(self, "fps", 0, (float)fps, (float)fps);
 	if (fps > 0 && fps < (long)SBFPS_FLOOR) {
 		fps = (long)SBFPS_FLOOR;
 		__atomic_fetch_add(&sbfps_raised, 1, __ATOMIC_RELAXED);
@@ -109,18 +155,25 @@ __attribute__((constructor)) static void sbfps_start(void)
 		return;
 	}
 	/* the encodings of iOS 27 24B156 (read at run time on the S9, 12 December 2026); a method with another is left alone */
-	int a = sbfps_hook("CADisplayLink", "setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16",
-	    (IMP)h_link_range, (IMP *)&o_link_range);
-	int b = sbfps_hook("CADisplayLink", "setPreferredFramesPerSecond:", "v24@0:8q16", (IMP)h_link_fps, (IMP *)&o_link_fps);
+	int a = 0, b = 0, links = access(SBFPS_LINKS_OFF_FILE, F_OK) != 0;
+	if (links) {
+		Method make = class_getClassMethod(objc_getClass("CADisplayLink"), sel_registerName("displayLinkWithTarget:selector:"));
+		if (make != NULL && strcmp(method_getTypeEncoding(make), "@32@0:8@16:24") == 0)
+			o_link_make = (id (*)(id, SEL, id, SEL))method_setImplementation(make, (IMP)h_link_make);
+		a = sbfps_hook("CADisplayLink", "setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16",
+		    (IMP)h_link_range, (IMP *)&o_link_range);
+		b = sbfps_hook("CADisplayLink", "setPreferredFramesPerSecond:", "v24@0:8q16", (IMP)h_link_fps, (IMP *)&o_link_fps);
+	}
 	int c = sbfps_hook("CAAnimation", "setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16",
 	    (IMP)h_anim_range, (IMP *)&o_anim_range);
 	int d = sbfps_hook("SBFFluidBehaviorSettings", "setFrameRateRange:highFrameRateReason:",
 	    "v32@0:8{CAFrameRateRange=fff}16I28", (IMP)h_fluid_range, (IMP *)&o_fluid_range);
 	int e = sbfps_hook("SBFAnimationSettings", "setFrameRateRange:highFrameRateReason:",
 	    "v32@0:8{CAFrameRateRange=fff}16I28", (IMP)h_settings_range, (IMP *)&o_settings_range);
-	char line[200];
+	char line[240];
 	snprintf(line, sizeof(line), "raised to 60 a second (sb_fps=0 or %s: off): display link range %s fps %s, animation %s, "
-	    "fluid settings %s, animation settings %s", SBFPS_OFF_FILE, a ? "yes" : "NO", b ? "yes" : "NO", c ? "yes" : "NO",
+	    "fluid settings %s, animation settings %s", SBFPS_OFF_FILE, links ? (a ? "yes" : "NO") : "off (file)",
+	    links ? (b ? "yes" : "NO") : "off (file)", c ? "yes" : "NO",
 	    d ? "yes" : "NO", e ? "yes" : "NO");
 	sbfps_say(line);
 	static dispatch_source_t t;
