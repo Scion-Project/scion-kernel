@@ -106,7 +106,7 @@ anything that needs Apple's servers to vouch for the device (FairPlay, attestati
 | Updates | missing | UPDATING-IOS.md: an update is a new root built from a new restore image; only 24B156 and 24A446 are accepted | Apple's over-the-air path needs personalisation, which this port does not do | — | — | — |
 | Installing apps | partial | Sileo and Zebra are on the root (SILEO.md, `persona_lax=1`); README.md: refreshing sources and installing not tested. No path for unencrypted `.ipa` files | an install of a package recorded; an `.ipa` installer for unencrypted apps | D, U | M | yes |
 | Notifications | unknown | no record | — | — | — | — |
-| Home Screen widgets | partial | INSTALL-S9.md: Books and Podcasts widgets need `sweetatpath=1` (on); chronod aborts once at boot (notes p1-services-1212); `sbwarm` untested (#545) | — | U | S | — |
+| Home Screen widgets | partial | INSTALL-S9.md: Books and Podcasts widgets need `sweetatpath=1` (on); chronod's abort at boot: CoreAnimation's shader warm-up is skipped by default (`sbwarm`, sbca_warmup.h; `sbwarm=0` runs it) | — | U | S | — |
 | Wallpaper | partial | #556 (open, on hold): the picker opens; PosterBoard aborts on first open unless listed in `/var/local/mtl2-clients` (+154 MiB wired); previews stay grey | a Metal device for PosterBoard at a cost the owner accepts, then the grey previews | U, D | M | partly |
 | Spotlight | partial | notes phone2-session-1211: the first search after boot returns stale results 2 of 3 times, later 0 of 6 | the first-use cause | D | M | no |
 | Files | partial | xnu #104 (merged): fileindexerd stays up now that HFS reports clone support | a browse and an index recorded | — | — | — |
@@ -146,7 +146,7 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | `TEXTDATA_RULE_E` | rule E: nine LSE leaf functions in the cache translated (#545) | on in source; needs a full root build | `TEXTDATA_RULE_E=0` |
 | `PANVK_CACHE_ID=content` | PanVK's pipeline-cache UUID follows the build (#545; bridge only) | on in source; next bundle build | `PANVK_CACHE_ID=` |
 | root step 97 (`ENABLE_HEVC_ENC`) + `hevcenc=1` | software HEVC encoder for HEIC (#692) | off: the step is on in source but `hevcenc=1` does not fit the line; default moves into hevcenc27.c | — |
-| `sbwarm=1` | CoreAnimation's shader warm-up off backboardd's main thread (#545) | off: does not fit the line; default moves into sbca_warmup.h | — |
+| `sbwarm` | CoreAnimation's shader warm-up skipped, so backboardd shows its displays before chronod gives up (#545, #682) | on in source (sbca_warmup.h; the root's sbca build) | `sbwarm=0` |
 | `mfc=5` + `ENABLE_VIDEO_MFC` | MFC H.264 hardware decode (#671, #721) | off: shown frames stay held until backboardd restarts (open, VIDEO.md) | — |
 | `cam_metal=1` | Camera viewfinder on Metal | off: failed 10 Dec (CPU runaway, >80 C) | — |
 | `sweetafc`, the S9+/Note9 charger guard (#703) | fast charging; the guard | off by order (charger safety) | — |

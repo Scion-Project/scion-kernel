@@ -12,12 +12,18 @@
  *
  * The warm-up is a virtual function whose base (CA::OGL::Context's) does nothing, and its pipelines are built on the
  * pipeline queue as CoreAnimation builds any other asynchronously: the MetalContext table's entry is sent to a serial
- * queue of its own, where a thread waits for the pipelines instead of the main thread. Left alone unless the entry holds
+ * queue of its own, where a thread waits for the pipelines instead of the main thread; or the warm-up is skipped and each
+ * pipeline is built (from the shader cache) the first time CoreAnimation draws with it. Left alone unless the entry holds
  * this build's function (QC_METAL_WARMUP_SLOT / QC_METAL_WARMUP_SHADERS in tools/ios27/builds/<BUILD>-sbca.txt, checked
- * by sbca_table.py verify), and unless sbwarm=1 is on the boot line (off by default until a phone boot has shown it).
+ * by sbca_table.py verify).
  *
- * sbwarm=1  CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread (off by default)
- * sbwarm=2  skip CoreAnimation's shader warm-up cleanly (off by default; avoids concurrent MetalContext mutation)
+ * The skip is the default: the S9's boot line has no room for sbwarm=, and the skip is the setting phone 2 booted three
+ * times with no chronod abort and no frame rate lost. The background queue is not the default because the warm-up then
+ * fills the MetalContext's pipeline table while the window server draws with it, and that table has no lock.
+ *
+ * sbwarm=0  CoreAnimation's own warm-up on backboardd's main thread (chronod aborts while it runs)
+ * sbwarm=1  CoreAnimation's shader warm-up waits on a queue of its own, not on backboardd's main thread
+ * sbwarm=2  skip CoreAnimation's shader warm-up (the default; any other value or none is the same)
  */
 #ifndef _SBCA_WARMUP_H_
 #define _SBCA_WARMUP_H_
@@ -87,7 +93,7 @@ warmup_skip(void *context, bool flag)
 	(void)flag;
 	if (!said) {
 		said = 1;
-		say("sbca: sbwarm=2: CoreAnimation's shader warm-up skipped\n");
+		say("sbca: CoreAnimation's shader warm-up skipped (sbwarm=0 runs it, sbwarm=1 on a queue of its own)\n");
 	}
 }
 
@@ -96,12 +102,12 @@ warmup_off_the_main_thread(void)
 {
 	void *replacement = NULL;
 
-	if (scion_boot_arg_is("sbwarm", "1")) {
-		replacement = (void *)warmup_in_the_background;
-	} else if (scion_boot_arg_is("sbwarm", "2")) {
-		replacement = (void *)warmup_skip;
-	} else {
+	if (scion_boot_arg_is("sbwarm", "0")) {
 		return;
+	} else if (scion_boot_arg_is("sbwarm", "1")) {
+		replacement = (void *)warmup_in_the_background;
+	} else {
+		replacement = (void *)warmup_skip;
 	}
 	warmup_original = (void (*)(void *, bool))replace_virtual("MetalContext::warmup_shaders", QC_METAL_WARMUP_SLOT,
 	    QC_METAL_WARMUP_SHADERS, replacement);

@@ -132,25 +132,28 @@ main(int argc, char **argv)
 	if (strcmp(mode, "default") == 0) {
 		test_bootline = "sbgl=0 sbmtl=1";
 		warmup_off_the_main_thread();
-		assert(replace_calls == 0);
-		assert(mock_slot == orig_warmup);
+		assert(replace_calls == 1);
+		assert(mock_slot == warmup_skip);
+		mock_slot(&ctx_a, true);
+		assert(orig_calls == 0);
+		assert(mock_dispatch_async_calls == 0);
 	} else if (strcmp(mode, "zero") == 0) {
-		test_bootline = "sbwarm=0";
+		test_bootline = "sbgl=0 sbwarm=0 sbmtl=1";
 		warmup_off_the_main_thread();
 		assert(replace_calls == 0);
 		assert(mock_slot == orig_warmup);
 	} else if (strcmp(mode, "prefix") == 0) {
-		test_bootline = "xsbwarm=1";
+		test_bootline = "xsbwarm=1 sbwarm=01";
 		warmup_off_the_main_thread();
-		assert(replace_calls == 0);
-		assert(mock_slot == orig_warmup);
+		assert(replace_calls == 1);
+		assert(mock_slot == warmup_skip);
 	} else if (strcmp(mode, "suffix") == 0) {
-		test_bootline = "sbwarm=10 sbwarm=20";
+		test_bootline = "sbwarm=10 sbwarm=00";
 		warmup_off_the_main_thread();
-		assert(replace_calls == 0);
-		assert(mock_slot == orig_warmup);
+		assert(replace_calls == 1);
+		assert(mock_slot == warmup_skip);
 	} else if (strcmp(mode, "badslot") == 0) {
-		test_bootline = "sbwarm=2";
+		test_bootline = "sbgl=0";
 		allow_replace = false;
 		warmup_off_the_main_thread();
 		assert(replace_calls == 1);
@@ -190,7 +193,7 @@ main(int argc, char **argv)
 		assert(orig_calls == 0);
 		assert(mock_dispatch_once_calls == 0);
 		assert(mock_dispatch_async_calls == 0);
-		assert(strstr(log_buf, "sbwarm=2: CoreAnimation's shader warm-up skipped") != NULL);
+		assert(strstr(log_buf, "CoreAnimation's shader warm-up skipped") != NULL);
 		assert(strstr(log_buf + 1, "skipped") == strstr(log_buf, "skipped"));
 	} else {
 		fprintf(stderr, "unknown case: %s\n", mode);

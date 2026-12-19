@@ -28,10 +28,10 @@
   arg: sta_rejoin
   pr477: da786066
 - key: sbwarm
-  switch: sbwarm=1
-  what: chronod abort fix, CA warm-up off main thread
-  file: tools/ios27/cmdline/starlte-rc.txt
-  on_if: '(^|\s)sbwarm=1(\s|$)'
+  switch: sbwarm=2
+  what: chronod abort fix, CA shader warm-up skipped (default in the code; sbwarm=0 runs it)
+  file: userland/src/sbca_warmup.h
+  on_if: '^\t\} else \{\n\t\treplacement = \(void \*\)warmup_skip;'
   arg: sbwarm
   pr477: c786060a
 - key: cam_s9_cached
