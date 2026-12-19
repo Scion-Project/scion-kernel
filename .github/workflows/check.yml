@@ -299,6 +299,8 @@ jobs:
         run: sh tools/sweetfb-frameinfo-test.sh
       - name: The framebuffer's lock blank (hakios.sweetfb_lockblank.h) blacks the panel after a lock and lights it with iOS's next frame, never blacks a screen iOS draws, and four broken rules fail, over a model of iOS 27's locks and wakes (sanitizers)
         run: sh tools/sweetfb-lockblank-test.sh
+      - name: "The framebuffer's swap record across iOS builds (hakios.sweetfb_rec.h): iOS 27.3's (24C69) record rebuilt in 27.2's shape, every other build's copied byte for byte, over synthetic records (sanitizers); unconverted, 24C69's records must fail as on phone 1's first 27.3 boot"
+        run: sh tools/sweetfb-rec-test.sh
       - name: The framebuffer's display off and on in the panel (hakios.sweetfb_fadeoff.h) dims a lock in small brightness steps to a display off, lights a wake only after iOS's new frame (never later than 500 ms) at the level from before the lock's dim, and six broken variants fail (sanitizers)
         run: sh tools/sweetfb-fadeoff-test.sh
       - name: The vsync tick locked to the panel's refresh (hakios.sweetfb_phaselock.h) puts every tick 1.5 ms after the moment a flip is taken within 3 s of a start or a DECON restart, measures the panel's period to 1 us, never moves a tick more than 0.25 ms, never puts two ticks in one refresh, and four broken variants fail (sanitizers)
