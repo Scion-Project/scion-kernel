@@ -4,3 +4,4 @@
 bluetoothd sig [0-9]+ pc\+0x0   # at reboot teardown, after HakiosWLAN "a user client of type 0 ... there is none"
 chronod sig 6 .*            # first-launch abort (chronod-bbd-1212)
 locationd sig 6 .*          # boot-time abort ~70 s after boot: in 202 console logs since Nov, incl. the VA run on the stable kernel (gate-1216)
+IDSBlastDoorServ sig 5 .*   # __bd_sandbox_check assertion (IDS/Apple-ID refused area; MessagesBlastDoorService fails via missing binary exit 78, not sandbox)

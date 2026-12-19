@@ -220,6 +220,8 @@ for name, mut in (('WebKit null pc three times (stable shows two)', crashes(('21
     check('broken variant FAILS: crash: ' + name, run(mut)['verdict'] == 'FAIL')
 r = run(V['fade tear (pixel fade)'], kf=['tear'])
 check('known-fail item (tear) stays KNOWN-FAIL and does not fail the run', r['verdict'] == 'PASS' and any(i['status'] == 'KNOWN-FAIL' for i in r['items']))
+check('known crash signature (IDSBlastDoorServ sig 5) passes via crash-known.txt',
+      run(lambda r: r['crash'].append('IDSBlastDoorServ sig 5 pc+0x181eaa328'))['verdict'] == 'PASS')
 r = run(kf=['tear'])
 check('a known-fail item that now passes is reported FIXED', any(i['status'] == 'FIXED' and i['item'] == 'tear' for i in r['items']))
 # fps reference follows stable, ONE WAY (18 Dec): a promote may raise the reference (report.raise_ref), never lower it
