@@ -53,7 +53,7 @@ tuning ignores the interface's from|s/if (bucket < from \&\& bucket < ui_from) {
 interface from in every mode|s/if (ui \&\& mode == AMP_MODE_QOS_UI_P) {/if (ui) {/
 interface defaults to the daemons' rule|s/return amp_tune_from_valid(from) \&\& from != AMP_TUNE_MODE ? from : AMP_BUCKETS;/return amp_tune_from_valid(from) \&\& from != AMP_TUNE_MODE ? from : AMP_BUCKET_UT;/
 tuning takes interactive buckets|s/from >= AMP_BUCKET_DF \&\& from <= AMP_BUCKETS/from >= AMP_BUCKET_FG \&\& from <= AMP_BUCKETS/
-tuned spill unbounded|s/return spill == AMP_TUNE_MODE || spill <= AMP_SPILL_MAX;/return spill != 0 || spill == 0;/
+tuned spill unbounded|s/return spill == AMP_TUNE_MODE || spill <= AMP_SPILL_MAX;/return spill == AMP_TUNE_MODE || spill <= 4 * AMP_SPILL_MAX;/
 tuned spill ignored|s/return amp_tune_spill_valid(t->spill) \&\& t->spill != AMP_TUNE_MODE ? t->spill : AMP_SPILL_WEIGHT;/return (void)t, AMP_SPILL_WEIGHT;/
 down ignored|s/return amp_down(t) ? weighted : none;/return weighted;/
 down inverted|s/return !amp_tune_down_valid(t->down) || t->down != 0u;/return amp_tune_down_valid(t->down) \&\& t->down == 0u;/
