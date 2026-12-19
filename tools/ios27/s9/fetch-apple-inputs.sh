@@ -15,7 +15,7 @@ set -euo pipefail
 IPSW=${1:?usage: fetch-apple-inputs.sh IPSW [OUT_DIR]}; OUT=${2:-$PWD/inputs}
 die() { echo "fetch-apple-inputs: $*" >&2; exit 1; }
 . "$(cd "$(dirname "$0")/../builds" && pwd)/build-conf.sh"
-WANT_BUILD=${WANT_BUILD:-${IOS27_BUILD:-$(ios27_build_default)}}
+WANT_BUILD=${WANT_BUILD:-${IOS27_BUILD:-${BASE:-$(ios27_build_default)}}}
 ios27_build_check "$WANT_BUILD" || exit 1
 TOOL=${IPSW_TOOL:-ipsw}; CLASS=${DEVICE_CLASS:-$(ios27_build_get "$WANT_BUILD" DEVICE_CLASS)}
 [ -f "$IPSW" ] || die "no file $IPSW"

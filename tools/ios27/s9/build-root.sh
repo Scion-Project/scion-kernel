@@ -42,7 +42,7 @@ for f in herolte-tune-ios-root.sh patches.txt undef.txt overlay/MANIFEST.sha256;
 done
 . "$HERE/../builds/build-conf.sh"
 B_IN=$(ios27_build_of_inputs "$IN"); B_PRIV=; [ ! -f "$IOS27_PRIVATE/BUILD" ] || read -r B_PRIV < "$IOS27_PRIVATE/BUILD" || true
-BUILD=${IOS27_BUILD:-${B_IN:-${B_PRIV:-$(ios27_build_default)}}}
+BUILD=${IOS27_BUILD:-${BASE:-${B_IN:-${B_PRIV:-$(ios27_build_default)}}}}
 ios27_build_check "$BUILD" || exit 1
 ios27_build_same "the inputs ($IN/SOURCE.txt)" "$B_IN" "the build asked for (IOS27_BUILD)" "$BUILD" || exit 1
 ios27_build_same "the private directory ($IOS27_PRIVATE/BUILD)" "$B_PRIV" "the inputs" "$BUILD" || exit 1

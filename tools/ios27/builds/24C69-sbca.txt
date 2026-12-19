@@ -1,0 +1,37 @@
+# sbca's QuartzCore numbers for iOS 27.3 (24C69, iPhone12,1).
+# Found in the builder's own 24C69 restore image (SystemOS's shared cache) by the same symbols and instruction/pointer
+# patterns as 24B156-sbca.txt, and checked with sbca_table.py verify 24C69 CACHE --symbols sym/QuartzCore.txt.
+# GLES_CONTEXT_SIZE grew from 0xba0 (24A446/24B156) to 0xbb0 in -[CARenderer _initWithEAGLContext:options:].
+# NAME                      VALUE                       ANCHOR                                                          how verified
+QC_ACCEL_SERVER_VTABLE      1e21c4c90                   sym:__ZTVN2CA12WindowServer11AccelServerE                       symbol (vtable start)
+QC_RENDERER_SLOT            1e21c4e70                   sym:__ZTVN2CA12WindowServer11AccelServerE+0x1e0                 symbol + 0x1e0; holds QC_ACCEL_RENDERER
+QC_ACCEL_RENDERER           18433cdc4                   sym:__ZN2CA12WindowServer11AccelServer8rendererEv               symbol
+QC_GLES_CONTEXT_CTOR        184597f24                   sym:__ZN2CA3OGL11GLESContextC1EPv                               symbol; called by _initWithEAGLContext after the allocation
+QC_MALLOC_ZONE              1edea03e8                   sym:__ZL11malloc_zone                                           symbol
+QC_MALLOC_ZONE_ONCE         1ede9ec60                   sym:__ZZ17x_malloc_get_zoneE4once                               symbol
+QC_MALLOC_ZONE_INIT         1843dd9bc                   sym:__ZL16malloc_zone_initv                                     symbol
+QC_GLES_CONTEXT_VTABLE      1e21baf88                   sym:__ZTVN2CA3OGL11GLESContextE+0x10                            symbol + 0x10
+QC_FUNCTION_SUPPORTED_AT    480                         -                                                               vtable entry holds QC_FUNCTION_SUPPORTED
+QC_FUNCTION_SUPPORTED       18464a3e8                   sym:__ZNK2CA3OGL9GLContext18function_supportedEv                symbol
+QC_TEX_FRAGMENT_SHADERS     1e05a21b8                   sym:__ZN2CA3OGLL20tex_fragment_shadersE                         symbol; entry 20 (c3s) empty
+QC_METAL_WAIT_ONCE          1eaf526c8                   sym:__ZZ20CAMetalContextCreateE4once                            symbol
+QC_PUSH_SURFACE             18438ab48                   sym:__ZN2CA3OGL7Context12push_surfaceEPNS0_7SurfaceEbjj         symbol (evidence only)
+QC_PUSH_SURFACE_FOUND_BR    18438abcc                   sym:__ZN2CA3OGL7Context12push_surfaceEPNS0_7SurfaceEbjj+0x84    symbol + 0x84; word is PUSH_SURFACE_CBNZ
+PUSH_SURFACE_CBNZ           b50001e8                    -                                                               cbnz x8, +0x3c at QC_PUSH_SURFACE_FOUND_BR
+PUSH_SURFACE_B              1400000f                    -                                                               b +0x3c: same target
+QC_FRAMEBUFFER_PIXEL_FORMAT 184388300                   sym:__ZN2CA12WindowServer12IOMFBDisplay24framebuffer_pixel_formatEv symbol; first three words are FRAMEBUFFER_FORMAT_WAS
+FRAMEBUFFER_FORMAT_WAS      d503237f,6dbc23e9,a90157f6  -                                                               read at QC_FRAMEBUFFER_PIXEL_FORMAT
+GLES_CONTEXT_SIZE           bb0                         -                                                               _initWithEAGLContext: mov w2, #0xbb0 before QC_GLES_CONTEXT_CTOR
+RENDERER_SIZE               68                          -                                                               renderer(): mov w1, #0x68
+RENDERER_BUFFER_SIZE        40000                       -                                                               _initWithEAGLContext: mov w0, #0x40000
+SERVER_CONTEXT_AT           628                         -                                                               renderer(): str to server + 0x628
+SERVER_RENDERER_AT          630                         -                                                               renderer(): str to server + 0x630
+SERVER_DISPLAY_AT           60                          -                                                               renderer(): ldr display, [server, #0x60]
+DISPLAY_RENDERER_AT         158                         -                                                               renderer(): str renderer, [display, #0x158]
+CONTEXT_SET_COMPRESSION     f0                          -                                                               renderer(): ldr x9, [x16, #0xf0]! on context vtable
+QC_EDR_CLIENT               1846ba948                   sym:__ZN2CA9EDRClient6clientEv                                  symbol; first two words are EDR_CLIENT_WAS
+EDR_CLIENT_WAS              d503237f,d10143ff           -                                                               read at QC_EDR_CLIENT
+QC_CARENDERER_INIT_EAGL     18470e560                   sym:-[CARenderer~_initWithEAGLContext:options:]                 symbol (evidence only: GLES_CONTEXT_SIZE, RENDERER_BUFFER_SIZE)
+QC_TEXTURE_FUNCTION_CODES   1e05a8f98                   sym:__ZN2CA3OGL12MetalContext21TextureFunction_codesE           symbol (evidence only): 136 names, hakios.gl.h order
+QC_METAL_WARMUP_SLOT        1e21ba4d8                   sym:__ZTVN2CA3OGL12MetalContextE+0x100                          vtable + 0x10 + 0xf0
+QC_METAL_WARMUP_SHADERS     184612bc4                   sym:__ZN2CA3OGL12MetalContext14warmup_shadersEb                 symbol

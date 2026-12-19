@@ -27,6 +27,7 @@ IN=${1:?usage: build-overlay.sh INPUTS_DIR OUT_DIR}; OUT=${2:?usage: build-overl
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); T27=$ROOT/tools/ios27
 : "${DEVELOPER_DIR:?DEVELOPER_DIR: Xcode 16.4 (export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer)}"
 export DEVELOPER_DIR PATH=/opt/homebrew/bin:$PATH
+IOS27_BUILD=${IOS27_BUILD:-${BASE:-}}; [ -z "$IOS27_BUILD" ] || export IOS27_BUILD
 [ -f "$IN/os.dmg" ] || { echo "build-overlay: no $IN/os.dmg (tools/ios27/s9/fetch-apple-inputs.sh)" >&2; exit 1; }
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 step() { echo; echo "== build-overlay: $*"; }

@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 # the QuartzCore table of the iOS build (userland/src/sbca-qc/<BUILD>.h, from tools/ios27/builds/<BUILD>-sbca.txt)
 . tools/ios27/builds/build-conf.sh
-BUILD=${IOS27_BUILD:-$(ios27_build_default)}
+BUILD=${IOS27_BUILD:-${BASE:-$(ios27_build_default)}}
 [ -f "userland/src/sbca-qc/$BUILD.h" ] || { echo "no sbca table for $BUILD: tools/ios27/builds/$BUILD-sbca.txt, then tools/ios27/ca-gpu/sbca_table.py sync" >&2; exit 1; }
 SB=${SB:-$PWD}
 MESA=${MESA:?set MESA to the mesa-25.0.7 source tree}
