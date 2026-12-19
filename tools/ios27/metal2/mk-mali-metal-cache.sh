@@ -11,8 +11,11 @@
 #                       and a phone's own lines pulled before a reinstall, so the union grows.
 #   OUT                 written: OUT/*.bin and OUT/MANIFEST ("quartzcore <sha256>", "entries <n>", "mali_metal <sha256>" when
 #                       LIBMALI_METAL_DYLIB is given, "libraries <n>" and "kernels <made>" with MM_CACHE_ROOT; after a
-#                       compiler crash also "aborted <n>" and one "aborted-library <path> <why>" a library skipped). Step 82
-#                       and gate/channel/mkroot.sh install it only on a root whose default.metallib (and bundle) match.
+#                       compiler crash also "aborted <n>" and one "aborted-library <path> <why>" a library skipped;
+#                       "switches <MM_* sorted>" or "switches none": the driver switches it was made with). Step 82 and
+#                       gate/channel/mkroot.sh install it only on a root whose default.metallib (and bundle) match, and
+#                       mkroot only where the root's own mtl2-env has the same MM_* switches (ch-27_3-b, 19 Dec 2026: a
+#                       cache made under the base root's mtl2-env went onto a root given another one).
 #   MM_CACHE_ROOT=DIR   the root (mounted read-only): every .metallib under it is offered too, after QuartzCore's, and a
 #                       journal line's function is made from the first library that has it. The journal does not say which
 #                       library a function came from, and the key is the function's bitcode, not its library. Without it
@@ -88,5 +91,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"; find "$T/mali-metal" -name '*.bin' -exec sh -c '
   [[ -z $ROOT ]] || { echo "libraries $nlibs"
 	if [[ -n $KMADE ]]; then echo "kernels $KMADE"; echo "aborted $(wc -l < "$T/aborted" | tr -d ' ')"; cat "$T/aborted"
 	else sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; fi; }
-  echo "journal $(sha "$T/journal.log" | cut -d' ' -f1)"; } > "$OUT/MANIFEST"
+  echo "journal $(sha "$T/journal.log" | cut -d' ' -f1)"
+  sw=$(for e in ${envs[@]+"${envs[@]}"}; do [[ $e == MM_PIPELINES_* ]] || echo "$e"; done | sort | paste -sd' ' -)
+  echo "switches ${sw:-none}"; } > "$OUT/MANIFEST"
 echo "mk-mali-metal-cache: $n entries in $OUT"; cat "$OUT/MANIFEST"
