@@ -63,7 +63,9 @@ if [ ! -f "$W/host/.scion-ci-$d_host" ]; then
 		exit 1; }; touch "$W/host/.scion-ci-$d_host"
 fi
 [ -x "$W/rust/cargo/bin/rustc" ] || { echo "== rust.sh"; env -u DEVELOPER_DIR bash tools/ios27/metal/rust.sh; }
-d_br=$(cat tools/ios27/metal/bridge.sh tools/ios27/metal2/build-m2v-bridge.sh $(git ls-files tools/ios27/metal2 | grep -i -E 'bridge.*\.(patch|diff)$|/patches/' ) 2>/dev/null | shasum -a 256 | cut -c1-16)
+# the bridge's digest: its build scripts and every file under tools/ios27/metal2/bridge (the Rust/C sources and their patches:
+# a descriptor layout changed there must rebuild it, or the frontend links against the old one)
+d_br=$(cat tools/ios27/metal/bridge.sh tools/ios27/metal2/build-m2v-bridge.sh $(git ls-files tools/ios27/metal2/bridge | sort) 2>/dev/null | shasum -a 256 | cut -c1-16)
 if [ ! -f "$W/bridge-$d_br/libnative_metal_bridge.a" ]; then
 	echo "== bridge.sh (digest $d_br)"; bash tools/ios27/metal/bridge.sh
 	rm -rf "$W"/bridge-*; mkdir -p "$W/bridge-$d_br"

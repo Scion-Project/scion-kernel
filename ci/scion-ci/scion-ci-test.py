@@ -521,5 +521,30 @@ json.dump({"pick": x and x["sha"], "calls": calls, "results": ci.results()}, ope
     check("claims: a host that is not ready (on battery, paused, low disk) takes nothing and asks GitHub nothing",
           isinstance(r, dict) and r["pick"] is None and r["calls"] == [], r)
 
+# the metal bundle's bridge cache: its digest moves with the bridge's own sources, so a changed descriptor layout rebuilds it
+import builds
+br_line = [l for l in builds.METAL.splitlines() if l.startswith("d_br=")]
+with tempfile.TemporaryDirectory() as g:
+    def put(rel, text):
+        os.makedirs(os.path.join(g, os.path.dirname(rel)), exist_ok=True)
+        open(os.path.join(g, rel), "w").write(text)
+        subprocess.run(["git", "-C", g, "add", rel], check=True, capture_output=True)
+
+    def d_br():
+        return subprocess.run(["bash", "-c", br_line[0] + '; echo "$d_br"'], cwd=g, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "init", "-q", g], check=True)
+    for rel in ("tools/ios27/metal/bridge.sh", "tools/ios27/metal2/build-m2v-bridge.sh", "tools/ios27/metal2/bridge/NativeMetalObjects.h",
+                "tools/ios27/metal2/bridge/patches/0001.patch", "tools/ios27/metal2/HotMetal2.mm"):
+        put(rel, "v1 " + rel)
+    d0 = d_br() if len(br_line) == 1 else ""
+    put("tools/ios27/metal2/HotMetal2.mm", "v2")
+    d1 = d_br() if len(br_line) == 1 else ""
+    put("tools/ios27/metal2/bridge/NativeMetalObjects.h", "v2: a field more in NmbPassAttachment")
+    d2 = d_br() if len(br_line) == 1 else ""
+    put("tools/ios27/metal2/bridge/patches/0001.patch", "v2")
+    d3 = d_br() if len(br_line) == 1 else ""
+check("metal-bundle: the bridge's cache digest moves with its sources and patches, not with the frontend",
+      len(d0) == 16 and d0 == d1 and d2 != d1 and d3 != d2, (br_line, d0, d1, d2, d3))
+
 print("%d failure(s)" % fails)
 sys.exit(1 if fails else 0)
