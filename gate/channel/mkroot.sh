@@ -30,7 +30,7 @@ if [ -n "$WARM" ]; then
  if [ "$q" != "$qr" ] || [ "$mm" != "$mr" ]; then echo "WARM-MISMATCH: MANIFEST quartzcore $q mali_metal $mm, root $qr bundle $mr"; rc=1
  else WD=$MNT/private/var/local/m2v-cache/u501/mali-metal; mkdir -p "$WD"; n0=$(ls "$WD" | wc -l); w=0
   for f in $(cd "$WARM" && ls | grep '\.bin$'); do cat "$WARM/$f" > "$WD/$f"; cmp -s "$WARM/$f" "$WD/$f" || { echo "READBACK warm $f"; rc=1; }; w=$((w+1)); done
-  chown -R 501:501 "$MNT/private/var/local/m2v-cache/u501" 2>/dev/null; chmod 755 "$WD"; chmod 644 "$WD"/*.bin
+  chown -R 501:501 "$MNT/private/var/local/m2v-cache/u501" 2>/dev/null; chmod 755 "$WD"; find "$WD" -maxdepth 1 -name "*.bin" -type f -exec chmod 644 {} +
   echo "warm: $w entries written into u501/mali-metal ($n0 there before, $(ls "$WD" | wc -l) now)"; fi
 fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
