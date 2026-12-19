@@ -210,6 +210,12 @@ got=$("$AIR2NIR" --eval "$BC_DIR/absdiff_fs.bc" 2>&1 | sed -n 's/^  out  *//p')
    { echo "bifrost-check: abs_diff folded to '$got', want '4294967295 200 4294967294 60000'" >&2; exit 1; }
 echo "bifrost-check: abs_diff exact on 4 overflow cases"
 
+echo "== AIR median3 on float and integer operands =="
+got=$("$AIR2NIR" --eval "$BC_DIR/fmed3_fs.bc" 2>&1 | sed -n 's/^  out  *//p')
+[ "$got" = "1 10 4294967286 500000" ] ||
+   { echo "bifrost-check: fmed3 folded to '$got', want '1 10 4294967286 500000'" >&2; exit 1; }
+echo "bifrost-check: median3 exact on float16, float32, signed and unsigned int32"
+
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \
