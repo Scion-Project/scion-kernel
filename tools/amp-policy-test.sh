@@ -55,5 +55,8 @@ interface defaults to the daemons' rule|s/return amp_tune_from_valid(from) \&\& 
 tuning takes interactive buckets|s/from >= AMP_BUCKET_DF \&\& from <= AMP_BUCKETS/from >= AMP_BUCKET_FG \&\& from <= AMP_BUCKETS/
 tuned spill unbounded|s/return spill == AMP_TUNE_MODE || spill <= AMP_SPILL_MAX;/return spill != 0 || spill == 0;/
 tuned spill ignored|s/return amp_tune_spill_valid(t->spill) \&\& t->spill != AMP_TUNE_MODE ? t->spill : AMP_SPILL_WEIGHT;/return (void)t, AMP_SPILL_WEIGHT;/
+down ignored|s/return amp_down(t) ? weighted : none;/return weighted;/
+down inverted|s/return !amp_tune_down_valid(t->down) || t->down != 0u;/return amp_tune_down_valid(t->down) \&\& t->down == 0u;/
+down takes any value|s/return down == AMP_TUNE_MODE || down <= 1u;/return down == AMP_TUNE_MODE || down <= 2u;/
 BROKEN
 echo "amp-policy: $n broken variants, each failed as it must"

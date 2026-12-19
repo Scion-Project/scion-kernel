@@ -179,7 +179,8 @@ test_tuned(void)
 	for (uint32_t i = 0; i < 5; i++) {
 		for (uint32_t j = 0; j < 5; j++) {
 			for (uint32_t k = 0; k < 5; k++) {
-				struct amp_tune t = { froms[i], froms[j], spills[k] };
+				struct amp_tune t = { froms[i], froms[j], spills[k], k % 3 == 0 ? 0u : k % 3 == 1 ? 1u : AMP_TUNE_MODE };
+				bool down = t.down != 0u;
 				for (uint32_t m = 0; m <= AMP_MODE_MAX; m++) {
 					for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
 						uint32_t hu = amp_home_tuned(m, true, b, &t), ho = amp_home_tuned(m, false, b, &t);
@@ -201,11 +202,14 @@ test_tuned(void)
 							if (m != AMP_MODE_SYMMETRIC && s == AMP_E && b == AMP_BUCKET_BG && (ho == AMP_E || hu == AMP_E)) {
 								CHECK(!e.allowed, "mode %u: background spills up", m);
 							}
-							/* a thread off its home can always go back unless it is background */
-							if ((ho == s || hu == s) && b != AMP_BUCKET_BG) {
+							/* the edge into a home is open unless it is background (or down 0 and the home the A55s) */
+							if ((ho == s || hu == s) && b != AMP_BUCKET_BG && (down || s == AMP_P)) {
 								CHECK(amp_edge_tuned(m, b, s ^ 1u, s, &t).allowed, "mode %u bucket %u: no way home", m, b);
 							}
 							if (m != AMP_MODE_SYMMETRIC && s == AMP_P) {
+								CHECK(e.allowed == down && e.steal == down, "mode %u bucket %u: down %u, edge %d", m, b, t.down, e.allowed);
+							}
+							if (m != AMP_MODE_SYMMETRIC && s == AMP_P && down) {
 								CHECK(e.weight == (spills[k] == AMP_TUNE_MODE ? AMP_SPILL_WEIGHT : spills[k]), "mode %u: spill weight %u",
 								    m, e.weight);
 							}
@@ -216,19 +220,19 @@ test_tuned(void)
 		}
 	}
 	/* what each field does */
-	struct amp_tune t = { AMP_BUCKET_DF, AMP_TUNE_MODE, AMP_TUNE_MODE };
+	struct amp_tune t = { AMP_BUCKET_DF, AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE };
 	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, false, AMP_BUCKET_DF, &t) == AMP_E, "e_from DF: daemon default not on E");
 	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_DF, &t) == AMP_P, "e_from DF: interface default on E");
 	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_BG, &t) == AMP_P, "e_from DF: interface background on E");
-	t = (struct amp_tune){ AMP_TUNE_MODE, AMP_BUCKET_BG, AMP_TUNE_MODE };
+	t = (struct amp_tune){ AMP_TUNE_MODE, AMP_BUCKET_BG, AMP_TUNE_MODE, AMP_TUNE_MODE };
 	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_BG, &t) == AMP_E, "ui_e_from BG: interface background on P");
 	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_UT, &t) == AMP_P, "ui_e_from BG: interface utility on E");
 	CHECK(amp_home_tuned(AMP_MODE_QOS, true, AMP_BUCKET_UT, &t) == AMP_E, "ui_e_from in mode 1");
-	t = (struct amp_tune){ AMP_BUCKETS, AMP_TUNE_MODE, AMP_TUNE_MODE };
+	t = (struct amp_tune){ AMP_BUCKETS, AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE };
 	CHECK(amp_home_tuned(AMP_MODE_QOS, false, AMP_BUCKET_BG, &t) == AMP_P, "e_from none: background on E");
 	CHECK(amp_edge_tuned(AMP_MODE_QOS, AMP_BUCKET_BG, AMP_E, AMP_P, &t).allowed, "e_from none: background held on E");
 	/* values the tuning does not take are the mode's */
-	t = (struct amp_tune){ AMP_BUCKET_IN, 1, AMP_SPILL_MAX + 1 };
+	t = (struct amp_tune){ AMP_BUCKET_IN, 1, AMP_SPILL_MAX + 1, 2 };
 	for (uint32_t m = 0; m <= AMP_MODE_MAX; m++) {
 		for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
 			CHECK(amp_home_tuned(m, true, b, &t) == amp_home_tg(m, true, b), "mode %u: a bad ui_e_from taken", m);
@@ -239,6 +243,16 @@ test_tuned(void)
 	CHECK(!amp_tune_from_valid(AMP_BUCKET_IN) && amp_tune_from_valid(AMP_BUCKETS) && !amp_tune_from_valid(AMP_BUCKETS + 1),
 	    "from values");
 	CHECK(amp_tune_spill_valid(AMP_SPILL_MAX) && !amp_tune_spill_valid(AMP_SPILL_MAX + 1), "spill values");
+	CHECK(amp_tune_down_valid(0) && amp_tune_down_valid(1) && !amp_tune_down_valid(2), "down values");
+	/* down 0: every bucket that prefers the M3s stays there, utility still spills up from the A55s */
+	t = (struct amp_tune){ AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE, 0 };
+	for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
+		struct amp_edge e = amp_edge_tuned(AMP_MODE_QOS_UI_P, b, AMP_P, AMP_E, &t);
+		CHECK(!e.allowed && !e.steal, "down 0: bucket %u spills to the A55s", b);
+		CHECK(edge_eq(amp_edge_tuned(AMP_MODE_SYMMETRIC, b, AMP_P, AMP_E, &t), amp_edge(AMP_MODE_SYMMETRIC, b, AMP_P, AMP_E)),
+		    "down 0 changed symmetric");
+	}
+	CHECK(amp_edge_tuned(AMP_MODE_QOS_UI_P, AMP_BUCKET_UT, AMP_E, AMP_P, &t).allowed, "down 0: utility held on the A55s");
 }
 
 int

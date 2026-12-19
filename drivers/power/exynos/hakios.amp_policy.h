@@ -29,6 +29,11 @@
  *              AMP_BUCKETS: none), AMP_TUNE_MODE for the mode's own (UT in 1 and 3, DF in 2)
  *   ui_e_from  the same for the interface's thread groups in mode 3 (AMP_TUNE_MODE: none, every bucket on the M3s)
  *   spill      the weight of a spill from the M3s to the A55s and of an A55 bucket's spill up (AMP_TUNE_MODE: 64)
+ *   down       1: a thread that prefers the M3s may spill to the A55s (the modes); 0: never, it waits for an M3 as in
+ *              symmetric mode, where the A55s are not offered while the interface is in use. XNU's Edge scheduler sends a
+ *              thread whose cluster has no idle core to an idle core of the other at once, whatever the weight, so the
+ *              weight alone cannot keep the interface's threads off the A55s. XNU still moves threads off a cluster
+ *              that is not recommended (all M3s taken away) whatever the edges.
  * Edges are per bucket, not per thread group: a bucket that prefers the A55s in any group spills up by the weight, and
  * background that does never spills up (as the modes alone). Edge needs a lower QoS never less strict than a higher
  * one; a "from" bucket keeps that, a mask could not.
@@ -69,9 +74,10 @@ struct amp_tune {
 	uint32_t e_from;        /* AMP_BUCKET_DF..AMP_BUCKETS, or AMP_TUNE_MODE */
 	uint32_t ui_e_from;     /* the same, for the interface's thread groups in mode 3 */
 	uint32_t spill;         /* 0..AMP_SPILL_MAX, or AMP_TUNE_MODE */
+	uint32_t down;          /* 0 or 1, or AMP_TUNE_MODE (1) */
 };
 
-#define AMP_TUNE_DEFAULT        ((struct amp_tune){ AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE })
+#define AMP_TUNE_DEFAULT        ((struct amp_tune){ AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE })
 
 struct amp_edge {
 	bool allowed;           /* a thread may be placed on the destination cluster */
@@ -161,6 +167,18 @@ amp_e_from(uint32_t mode, bool ui, const struct amp_tune *t)
 	return mode == AMP_MODE_QOS_DEFAULT_E ? AMP_BUCKET_DF : AMP_BUCKET_UT;
 }
 
+static inline bool
+amp_tune_down_valid(uint32_t down)
+{
+	return down == AMP_TUNE_MODE || down <= 1u;
+}
+
+static inline bool
+amp_down(const struct amp_tune *t)
+{
+	return !amp_tune_down_valid(t->down) || t->down != 0u;
+}
+
 static inline uint32_t
 amp_spill(const struct amp_tune *t)
 {
@@ -187,7 +205,7 @@ amp_edge_tuned(uint32_t mode, uint32_t bucket, uint32_t src, uint32_t dst, const
 		return free_spill;
 	}
 	if (src == AMP_P) {
-		return weighted;
+		return amp_down(t) ? weighted : none;
 	}
 	if (bucket < from && bucket < ui_from) {
 		return free_spill;      /* no group keeps this bucket on the A55s */
