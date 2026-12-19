@@ -2900,7 +2900,40 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
    } else if (md_key(node, "air.point_size") >= 0) {
       location = VARYING_SLOT_PSIZ;
    } else if (md_key(node, "air.clip_distance") >= 0) {
-      location = VARYING_SLOT_CLIP_DIST0;
+      unsigned n = 1;
+      const struct air_type *et = t;
+      if (t->kind == AIR_TYPE_ARRAY) {
+         if (t->count < 1 || t->count > 8)
+            return air_error(c, "interface: an air.clip_distance array of %llu planes (max 8)",
+                             (unsigned long long)t->count);
+         n = (unsigned)t->count;
+         et = t->elem;
+      }
+      if (!et || (et->kind != AIR_TYPE_FLOAT && et->kind != AIR_TYPE_HALF))
+         return air_error(c, "interface: an air.clip_distance output that is not float");
+      if (c->nir->info.stage != MESA_SHADER_VERTEX)
+         return air_error(c, "interface: an air.clip_distance output outside a vertex function");
+      if (c->nir->info.clip_distance_array_size)
+         return air_error(c, "interface: multiple air.clip_distance outputs");
+      c->nir->info.clip_distance_array_size = n;
+      unsigned n0 = MIN2(n, 4);
+      nir_variable *v0 =
+         nir_variable_create(c->nir, nir_var_shader_out, glsl_vector_type(GLSL_TYPE_FLOAT, n0),
+                             name ? name : "clip_distance");
+      v0->data.location = VARYING_SLOT_CLIP_DIST0;
+      v0->data.driver_location = c->nir->num_outputs++;
+      nir_variable *v1 = NULL;
+      if (n > 4) {
+         v1 = nir_variable_create(c->nir, nir_var_shader_out, glsl_vector_type(GLSL_TYPE_FLOAT, n - 4),
+                                  name ? name : "clip_distance_1");
+         v1->data.location = VARYING_SLOT_CLIP_DIST1;
+         v1->data.driver_location = c->nir->num_outputs++;
+      }
+      c->outputs[field].location = VARYING_SLOT_CLIP_DIST0;
+      c->outputs[field].var = v0;
+      c->outputs[field].var2 = v1;
+      c->outputs[field].clip_count = n;
+      return true;
    } else if (md_key(node, "air.render_target_array_index") >= 0) {
       location = VARYING_SLOT_LAYER;
    } else if (md_key(node, "air.viewport_array_index") >= 0) {
@@ -4044,6 +4077,30 @@ ret_ptr_same(const struct air_val *a, const struct air_val *b)
 }
 
 static bool
+emit_clip_distance_store(struct air_ctx *c, unsigned field, const struct air_val *val)
+{
+   const unsigned n = c->outputs[field].clip_count;
+   nir_def *lanes[8];
+   for (unsigned i = 0; i < n; i++) {
+      const struct air_val *e = val->kind == AIR_VAL_AGG ? (i < val->num_elems ? val->elems[i] : NULL)
+                                                          : (i == 0 ? val : NULL);
+      nir_def *d = e && e->kind == AIR_VAL_SSA ? e->def : nir_imm_float(&c->b, 0.0f);
+      if (d->num_components != 1)
+         return air_error(c, "instruction: a non-scalar clip distance plane");
+      if (d->bit_size != 32)
+         d = nir_f2f32(&c->b, d);
+      lanes[i] = d;
+   }
+   unsigned n0 = MIN2(n, 4);
+   nir_store_var(&c->b, c->outputs[field].var, nir_vec(&c->b, lanes, n0), BITFIELD_MASK(n0));
+   if (n > 4) {
+      unsigned n1 = n - 4;
+      nir_store_var(&c->b, c->outputs[field].var2, nir_vec(&c->b, lanes + 4, n1), BITFIELD_MASK(n1));
+   }
+   return true;
+}
+
+static bool
 emit_return(struct air_ctx *c, const struct air_inst *in)
 {
    if (in->num_operands == 0)
@@ -4113,6 +4170,11 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
             continue;
          if (!c->outputs[i].var)
             return air_error(c, "interface: field %u of the result has no output", i);
+         if (c->outputs[i].clip_count) {
+            if (v->elems[i] && !emit_clip_distance_store(c, i, v->elems[i]))
+               return false;
+            continue;
+         }
          if (!v->elems[i] || v->elems[i]->kind != AIR_VAL_SSA)
             continue; /* a field left undef is a target nothing writes */
          nir_def *d = v->elems[i]->def;
