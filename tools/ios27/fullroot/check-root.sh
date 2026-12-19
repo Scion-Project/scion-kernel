@@ -146,6 +146,8 @@ if r=$(bash "$H/mtl2-env-check.sh" "$R/private/var/local/mtl2-env" 2>&1); then o
 # the time zone (steps.d/41-timezone.sh): the owner's, not iOS's US/Pacific
 tz=$(readlink "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
 [[ $tz == "/var/db/timezone/zoneinfo/${SCION_TZ:-Europe/Dublin}" ]] && ok "time zone ${tz#/var/db/timezone/zoneinfo/}" || bad "time zone: localtime -> ${tz:-nothing}, not ${SCION_TZ:-Europe/Dublin} (steps.d/41-timezone.sh)"
+lo=$(stat -f %u:%g "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
+[[ $lo == 0:0 ]] && ok "localtime is root's" || bad "localtime owned ${lo:-by nobody}, not 0:0 (mkroot.sh sets it with hfs-own.py; check owners-on)"
 # the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
 # marker directory it can write (the launch guard), else it never gets the native back end
 if [[ -s $R/private/var/local/mtl2-native ]]; then

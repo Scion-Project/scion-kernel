@@ -45,5 +45,7 @@ fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
 echo "var/local: $(ls $MNT/private/var/local | tr '\n' ' ')"; echo "markers: $(ls -A $MNT/private/var/local/mtl2-native-refused 2>/dev/null | tr '\n' ' ')"
 sync; hdiutil detach $MNT >/dev/null 2>&1 || hdiutil detach -force $MNT >/dev/null 2>&1; rmdir $MNT
+# the attach is owners-off, so the new localtime link is the builder's (501:20 on the mini): root's, as iOS ships it
+python3 "$(dirname "$0")/../../tools/ios27/s9/hfs-own.py" "$OUT" --set 0:0:755 /private/var/db/timezone/localtime || { echo "LOCALTIME-OWNER-FAILED"; rc=1; }
 [ "$(fsck $OUT)" = 0 ] || { echo "OUT not clean"; rc=1; }
 [ $rc = 0 ] && echo "MKROOT-OK $OUT" || { echo MKROOT-FAILED; exit 1; }
