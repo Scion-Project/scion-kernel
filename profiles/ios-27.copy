@@ -124,6 +124,9 @@ drivers/storage/ufs/hakios.ufshc.h bsd/dev/hakios.ufshc.h
 drivers/storage/ufs/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
 drivers/storage/ufs/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
 drivers/storage/ufs/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
+drivers/storage/ufs/hakios.ufs_wfilter.h bsd/dev/hakios.ufs_wfilter.h
+drivers/storage/ufs/hakios.ufs_filevol.h bsd/dev/hakios.ufs_filevol.h
+drivers/storage/hakios.filevol.c bsd/dev/hakios.filevol.c optional scion_frankel
 drivers/storage/ufs/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
 drivers/storage/ufs/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
 drivers/storage/ufs/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
@@ -147,6 +150,7 @@ drivers/storage/ufs/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional sci
 drivers/storage/ufs/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
 drivers/storage/ufs/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
 drivers/display/dpu/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
+drivers/display/dpu/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
 # the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
 drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
 drivers/display/panel/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
