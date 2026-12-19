@@ -117,6 +117,8 @@ jobs:
         run: bash tools/ios27/fullroot/storage-step-test.sh
       - name: "Root step 99-var-temp: a booted root's leftover temp (/private/var/dirs_cleaner, folders/*/*/T, tmp) emptied, the directories, caches and the rest kept, on a synthetic root"
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
+      - name: "Root switches and time zone: mtl2-env.required written by step 83 and enforced by mtl2-env-check.sh; step 41 sets Europe/Dublin (synthetic root)"
+        run: bash tools/ios27/fullroot/root-env-test.sh
       - name: "GNSS bring-up tool: gnssrun builds with -Werror, refuses a missing or gappy ESW, and its report counts the hub's search table and NMEA without keeping positions (made-up hub text)"
         run: bash tools/ios27/gnss/gnss-report-test.sh
       - name: "The sensor hub's log text kept off the console once the GNSS engine is used (hakios.ssp_logmask.h; it can hold positions), shub_logtext=1 the way back; ten broken variants must fail (sanitizers)"
