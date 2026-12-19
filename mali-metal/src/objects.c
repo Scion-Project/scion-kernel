@@ -278,14 +278,18 @@ struct mo_samplers {
    struct mm_sampler *filler;                   /* for the indices it declares not at all */
 };
 
+struct mo_stage_textures {
+   struct mo_samplers samplers;
+   uint32_t d3;         /* bit n: texture n is texture3d */
+   uint32_t cube;       /* bit n: texture n is texturecube or depthcube */
+   uint32_t tex_count, samp_count;
+};
+
 struct NmbRenderPipeline {
    struct mm_pipeline *p;
    uint32_t slot_buffer[4]; /* encoder vertex buffer index (Metal's) of each of the pipeline's buffer slots */
    uint32_t slots;
-   struct mo_samplers fs_samplers;
-   uint32_t fs_3d; /* bit n: the fragment function's texture n is a texture3d (mo_textures_3d) */
-   uint32_t fs_cube; /* bit n: ... a texturecube or depthcube (mo_textures_cube) */
-   uint32_t fs_tex_count, fs_samp_count;
+   struct mo_stage_textures stages[2]; /* [0] vertex, [1] fragment */
 };
 
 /* A queue runs its command buffers in commit order (Metal's guarantee): a persistent submit thread hands each pure-GPU
@@ -423,7 +427,7 @@ struct NmbEncoder {
    NmbComputePipeline *kernel;
    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
    uint32_t bind_mask[2], bytes_mask[2], vb_mask;
-   uint16_t tex_mask, samp_mask;
+   uint16_t tex_mask[2], samp_mask[2];
    double viewport[6];
    uint32_t scissor[4];
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
@@ -446,8 +450,8 @@ struct NmbEncoder {
    struct mm_buffer_binding bind[2][MM_MAX_BUFFERS];
    void *bytes[2][MM_MAX_BUFFERS];
    size_t bytes_cap[2][MM_MAX_BUFFERS];
-   struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   struct mm_image *textures[2][MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[2][MM_MAX_TEXTURES];
 };
 
 static void mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n);
@@ -517,20 +521,22 @@ mo_encoder_return(NmbCommandBuffer *cb, NmbEncoder *e)
       e->vb_size[i] = 0;
    }
    e->vb_mask = 0;
-   uint32_t tm = e->tex_mask;
-   while (tm) {
-      const unsigned i = (unsigned)__builtin_ctz(tm);
-      tm &= tm - 1;
-      e->textures[i] = NULL;
+   for (unsigned s = 0; s < 2; s++) {
+      uint32_t tm = e->tex_mask[s];
+      while (tm) {
+         const unsigned i = (unsigned)__builtin_ctz(tm);
+         tm &= tm - 1;
+         e->textures[s][i] = NULL;
+      }
+      e->tex_mask[s] = 0;
+      uint32_t sm = e->samp_mask[s];
+      while (sm) {
+         const unsigned i = (unsigned)__builtin_ctz(sm);
+         sm &= sm - 1;
+         e->samplers[s][i] = NULL;
+      }
+      e->samp_mask[s] = 0;
    }
-   e->tex_mask = 0;
-   uint32_t sm = e->samp_mask;
-   while (sm) {
-      const unsigned i = (unsigned)__builtin_ctz(sm);
-      sm &= sm - 1;
-      e->samplers[i] = NULL;
-   }
-   e->samp_mask = 0;
    mo_xr_uses_release(e->xr, e->nr_xr);
    e->xr = NULL;
    e->nr_xr = 0;
@@ -1824,11 +1830,11 @@ static const struct {
    {"maxFragmentBuffers", MO_COUNT, MM_MAX_BUFFERS},
    {"maxComputeBuffers", MO_COUNT, MM_MAX_BUFFERS},
    {"maxTileBuffers", MO_COUNT, 0}, /* no tile shaders */
-   {"maxVertexTextures", MO_COUNT, 0}, /* fragment textures only */
+   {"maxVertexTextures", MO_COUNT, MM_MAX_TEXTURES},
    {"maxFragmentTextures", MO_COUNT, MM_MAX_TEXTURES},
    {"maxComputeTextures", MO_COUNT, MM_MAX_TEXTURES},
    {"maxTileTextures", MO_COUNT, 0},
-   {"maxVertexSamplers", MO_COUNT, 0},
+   {"maxVertexSamplers", MO_COUNT, MM_MAX_TEXTURES},
    {"maxFragmentSamplers", MO_COUNT, MM_MAX_TEXTURES},
    {"maxComputeSamplers", MO_COUNT, MM_MAX_TEXTURES},
    {"maxTileSamplers", MO_COUNT, 0},
@@ -4436,15 +4442,20 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    mm_set_call("render_pipeline_new");
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
-   rp->fs_3d = mo_textures_3d(desc->fragment->air);
-   rp->fs_cube = mo_textures_cube(desc->fragment->air);
-   mm_pipeline_counts(rp->p, &rp->fs_tex_count, &rp->fs_samp_count);
-   if (!mo_samplers_make(d, "render_pipeline_new", desc->fragment->air, &rp->fs_samplers))
-      goto fail;
+   const struct mm_air_function *stage_fn[2] = {desc->vertex->air, desc->fragment->air};
+   mm_pipeline_vs_counts(rp->p, &rp->stages[0].tex_count, &rp->stages[0].samp_count);
+   mm_pipeline_counts(rp->p, &rp->stages[1].tex_count, &rp->stages[1].samp_count);
+   for (unsigned s = 0; s < 2; s++) {
+      rp->stages[s].d3 = mo_textures_3d(stage_fn[s]);
+      rp->stages[s].cube = mo_textures_cube(stage_fn[s]);
+      if (!mo_samplers_make(d, "render_pipeline_new", stage_fn[s], &rp->stages[s].samplers))
+         goto fail;
+   }
    mm_set_call(NULL);
    return rp;
 fail:
-   mo_samplers_free(&rp->fs_samplers);
+   for (unsigned s = 0; s < 2; s++)
+      mo_samplers_free(&rp->stages[s].samplers);
    mm_pipeline_destroy(rp->p);
    free(rp);
    return NULL;
@@ -4503,7 +4514,8 @@ mmd_render_pipeline_release(NmbRenderPipeline *rp)
    if (!rp)
       return;
    mm_pipeline_destroy(rp->p);
-   mo_samplers_free(&rp->fs_samplers);
+   for (unsigned s = 0; s < 2; s++)
+      mo_samplers_free(&rp->stages[s].samplers);
    free(rp);
 }
 
@@ -6660,9 +6672,10 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
 bool
 mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t index)
 {
-   if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (fragment or kernel textures 0..%u)", index, stage,
-                 MM_MAX_TEXTURES - 1);
+   const int s = mo_stage_slot(e, stage);
+   if (s < 0 || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (vertex and fragment, or kernel textures 0..%u)",
+                 index, stage, MM_MAX_TEXTURES - 1);
       return false;
    }
    /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
@@ -6680,27 +6693,28 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
       mo_texture_fresh_all(t);
       mo_texture_owner(t)->afbc_used = true;
    }
-   e->textures[index] = t ? t->image : NULL;
+   e->textures[s][index] = t ? t->image : NULL;
    if (t)
-      e->tex_mask |= (uint16_t)(1u << index);
+      e->tex_mask[s] |= (uint16_t)(1u << index);
    else
-      e->tex_mask &= (uint16_t)~(1u << index);
+      e->tex_mask[s] &= (uint16_t)~(1u << index);
    return true;
 }
 
 bool
 mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t index)
 {
-   if (stage != (e->compute ? 0u : 2u) || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (fragment or kernel samplers 0..%u)", index, stage,
-                 MM_MAX_TEXTURES - 1);
+   const int slot = mo_stage_slot(e, stage);
+   if (slot < 0 || index >= MM_MAX_TEXTURES) {
+      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (vertex and fragment, or kernel samplers 0..%u)",
+                 index, stage, MM_MAX_TEXTURES - 1);
       return false;
    }
-   e->samplers[index] = s ? s->s : NULL;
+   e->samplers[slot][index] = s ? s->s : NULL;
    if (s)
-      e->samp_mask |= (uint16_t)(1u << index);
+      e->samp_mask[slot] |= (uint16_t)(1u << index);
    else
-      e->samp_mask &= (uint16_t)~(1u << index);
+      e->samp_mask[slot] &= (uint16_t)~(1u << index);
    return true;
 }
 
@@ -6920,6 +6934,30 @@ mo_null_image(NmbDevice *d, enum mo_null_kind kind)
 }
 
 static bool
+mo_bind_stage_textures(NmbDevice *dev, const struct mo_stage_textures *st, struct mm_image *const bound_t[MM_MAX_TEXTURES],
+                       struct mm_sampler *const bound_s[MM_MAX_TEXTURES], struct mm_image *out_t[MM_MAX_TEXTURES],
+                       struct mm_sampler *out_s[MM_MAX_TEXTURES], uint32_t *out_ntex, uint32_t *out_nsamp)
+{
+   *out_ntex = st->tex_count;
+   *out_nsamp = st->samp_count;
+   if (st->tex_count) {
+      struct mm_image *null_image = mo_null_image(dev, MO_NULL_2D);
+      struct mm_image *null_3d = st->d3 ? mo_null_image(dev, MO_NULL_3D) : null_image;
+      struct mm_image *null_cube = st->cube ? mo_null_image(dev, MO_NULL_CUBE) : null_image;
+      if (!null_image || !null_3d || !null_cube)
+         return false;
+      for (uint32_t i = 0; i < st->tex_count; i++)
+         out_t[i] = bound_t[i]            ? bound_t[i]
+                    : (st->d3 >> i) & 1   ? null_3d
+                    : (st->cube >> i) & 1 ? null_cube
+                                          : null_image;
+   }
+   if (st->samp_count)
+      mo_samplers_bind(&st->samplers, bound_s, out_s, st->samp_count);
+   return true;
+}
+
+static bool
 mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_instance)
 {
    if (!e->pass || e->compute) {
@@ -6963,23 +7001,12 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
       d->vertex_buffer_size[s] = e->vb_size[idx];
       d->vertex_bytes[s] = d->vertex_buffers[s] ? NULL : ((e->bind_mask[0] >> idx) & 1 ? e->bind[0][idx].cpu : NULL);
    }
-   const uint32_t ntex = rp->fs_tex_count, nsamp = rp->fs_samp_count;
-   d->texture_count = ntex;
-   d->sampler_count = nsamp;
-   if (ntex) {
-      struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
-      struct mm_image *null_3d = rp->fs_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
-      struct mm_image *null_cube = rp->fs_cube ? mo_null_image(e->cb->queue->device, MO_NULL_CUBE) : null_image;
-      if (!null_image || !null_3d || !null_cube)
-         return false;
-      for (uint32_t i = 0; i < ntex; i++)
-         d->textures[i] = e->textures[i]             ? e->textures[i]
-                          : (rp->fs_3d >> i) & 1     ? null_3d
-                          : (rp->fs_cube >> i) & 1   ? null_cube
-                                                     : null_image;
-   }
-   if (nsamp)
-      mo_samplers_bind(&rp->fs_samplers, e->samplers, d->samplers, nsamp);
+   NmbDevice *dev = e->cb->queue->device;
+   if (!mo_bind_stage_textures(dev, &rp->stages[0], e->textures[0], e->samplers[0], d->vs_textures, d->vs_samplers,
+                               &d->vs_texture_count, &d->vs_sampler_count) ||
+       !mo_bind_stage_textures(dev, &rp->stages[1], e->textures[1], e->samplers[1], d->textures, d->samplers,
+                               &d->texture_count, &d->sampler_count))
+      return false;
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
    /* MM_DEPTH: the encoder's depth/stencil state, stencil references and depth bias, for a pass with a depth or a
@@ -8445,12 +8472,12 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    if (!null_image || !null_3d || !null_cube)
       return false;
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) /* mo_null_image */
-      d.textures[i] = e->textures[i]                         ? e->textures[i]
+      d.textures[i] = e->textures[0][i]                      ? e->textures[0][i]
                       : (e->kernel->textures_3d >> i) & 1    ? null_3d
                       : (e->kernel->textures_cube >> i) & 1  ? null_cube
                                                              : null_image;
-   d.written = e->tex_mask; /* MM_VISIBLE: a kernel writes the textures the encoder bound, never the null image */
-   mo_samplers_bind(&e->kernel->samplers, e->samplers, d.samplers, d.sampler_count);
+   d.written = e->tex_mask[0]; /* MM_VISIBLE: a kernel writes the textures the encoder bound, never the null image */
+   mo_samplers_bind(&e->kernel->samplers, e->samplers[0], d.samplers, d.sampler_count);
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))
       return false;

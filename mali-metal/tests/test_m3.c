@@ -118,7 +118,8 @@ test_device_queries(void)
    /* the values the OS reads at setup: truthful for this driver */
    CHECK(answer(dev, "maxColorAttachments", 0) == MM_MAX_COLORS, "maxColorAttachments");
    CHECK(answer(dev, "maxFragmentTextures", 0) == MM_MAX_TEXTURES, "maxFragmentTextures");
-   CHECK(answer(dev, "maxVertexTextures", 0) == 0, "no vertex textures");
+   CHECK(answer(dev, "maxVertexTextures", 0) == MM_MAX_TEXTURES, "maxVertexTextures");
+   CHECK(answer(dev, "maxVertexSamplers", 0) == MM_MAX_TEXTURES, "maxVertexSamplers");
    CHECK(answer(dev, "maxTextureWidth2D", 0) == 16384, "maxTextureWidth2D");
    CHECK(answer(dev, "gpuCoreCount", 0) == 18, "18 cores");
    CHECK(answer(dev, "isFramebufferReadSupported", 0) == 1, "framebuffer fetch");

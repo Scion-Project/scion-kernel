@@ -462,6 +462,7 @@ void mm_pipeline_destroy(struct mm_pipeline *);
 uint32_t mm_pipeline_vs_size(const struct mm_pipeline *);
 uint32_t mm_pipeline_fs_size(const struct mm_pipeline *);
 void mm_pipeline_counts(const struct mm_pipeline *, uint32_t *fs_textures, uint32_t *fs_samplers);
+void mm_pipeline_vs_counts(const struct mm_pipeline *, uint32_t *vs_textures, uint32_t *vs_samplers);
 
 /* ---- the render-pass encoder ----------------------------------------------------------------------------------- */
 
@@ -526,6 +527,9 @@ struct mm_draw {
    struct mm_image *textures[MM_MAX_TEXTURES];
    struct mm_sampler *samplers[MM_MAX_TEXTURES];
    uint32_t texture_count, sampler_count;
+   struct mm_image *vs_textures[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   uint32_t vs_texture_count, vs_sampler_count;
    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
    struct mm_buffer_binding buffers[2][MM_MAX_BUFFERS]; /* [0] vertex, [1] fragment, by Metal buffer index */
@@ -675,6 +679,9 @@ struct mm_dispatch {
    struct mm_image *textures[MM_MAX_TEXTURES];
    struct mm_sampler *samplers[MM_MAX_TEXTURES];
    uint32_t texture_count, sampler_count;
+   struct mm_image *vs_textures[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   uint32_t vs_texture_count, vs_sampler_count;
    uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
 };
 /* A compute pass: dispatches only, in one vertex/tiler chain of COMPUTE jobs, each after the one before (Metal's serial

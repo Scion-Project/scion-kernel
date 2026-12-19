@@ -1415,11 +1415,6 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
       uint32_t tex_sizes = 0;
       if (!mm_lower_tex_queries(nir, fn->entry, &kl.table, &tex_sizes))
          goto fail_ctx;
-      if (tex_sizes && stage == MESA_SHADER_VERTEX) {
-         mm_set_error("mali-metal: not supported: function %s: a texture in a vertex function (its size queried)",
-                      fn->entry);
-         goto fail_ctx;
-      }
       uint32_t ubo_mask;
       const char *unsupported = mm_air_unsupported(nir, &ubo_mask);
       if (unsupported) {
