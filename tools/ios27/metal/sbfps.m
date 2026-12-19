@@ -76,13 +76,32 @@ static char sbfps_link_key;
 static const char *sbfps_told[SBFPS_TOLD_MAX];
 static unsigned sbfps_ntold;
 
+/* The first SBFPS_TRACE_MAX display-link requests after SpringBoard's start, one console line each (asked -> given). */
+#define SBFPS_TRACE_MAX 48
+static unsigned sbfps_traced;
+
+static void sbfps_trace(id link, const char *what, sbfps_range asked, sbfps_range given)
+{
+	if (__atomic_fetch_add(&sbfps_traced, 1, __ATOMIC_RELAXED) >= SBFPS_TRACE_MAX)
+		return;
+	NSString *who = objc_getAssociatedObject(link, &sbfps_link_key);
+	char l[200];
+	snprintf(l, sizeof(l), "link %p (%s) %s %.0f..%.0f/%.0f -> %.0f..%.0f/%.0f", (__bridge void *)link,
+	    who != nil ? who.UTF8String : "?", what, asked.minimum, asked.maximum, asked.preferred, given.minimum, given.maximum,
+	    given.preferred);
+	sbfps_say(l);
+}
+
 static id (*o_link_make)(id, SEL, id, SEL);
 static id h_link_make(id self, SEL sel, id target, SEL action)
 {
 	id link = o_link_make(self, sel, target, action);
-	if (link != nil && target != nil)
+	if (link != nil && target != nil) {
 		objc_setAssociatedObject(link, &sbfps_link_key, NSStringFromClass(object_getClass(target)),
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		sbfps_range none = { 0, 0, 0 };
+		sbfps_trace(link, sel_getName(action), none, none);
+	}
 	return link;
 }
 
@@ -125,12 +144,14 @@ static void h_link_range(id self, SEL sel, sbfps_range r)
 {
 	if (sbfps_kept(self)) {
 		sbfps_tell(self, "range (kept)", r.minimum, r.maximum, r.preferred);
+		sbfps_trace(self, "range", r, r);
 		o_link_range(self, sel, r);
 		return;
 	}
 	sbfps_range up = sbfps_raise(r);
 	if (up.maximum != r.maximum || up.preferred != r.preferred)
 		sbfps_tell(self, "range", r.minimum, r.maximum, r.preferred);
+	sbfps_trace(self, "range", r, up);
 	o_link_range(self, sel, up);
 }
 
@@ -138,17 +159,20 @@ static void (*o_link_fps)(id, SEL, long);
 static void h_link_fps(id self, SEL sel, long fps)
 {
 	__atomic_fetch_add(&sbfps_seen, 1, __ATOMIC_RELAXED);
+	sbfps_range asked = { 0, (float)fps, (float)fps };
 	if (sbfps_kept(self)) {
 		sbfps_tell(self, "fps (kept)", 0, (float)fps, (float)fps);
+		sbfps_trace(self, "fps", asked, asked);
 		o_link_fps(self, sel, fps);
 		return;
 	}
-	if (fps > 0 && fps < (long)SBFPS_FLOOR)
-		sbfps_tell(self, "fps", 0, (float)fps, (float)fps);
 	if (fps > 0 && fps < (long)SBFPS_FLOOR) {
+		sbfps_tell(self, "fps", 0, (float)fps, (float)fps);
 		fps = (long)SBFPS_FLOOR;
 		__atomic_fetch_add(&sbfps_raised, 1, __ATOMIC_RELAXED);
 	}
+	sbfps_range given = { 0, (float)fps, (float)fps };
+	sbfps_trace(self, "fps", asked, given);
 	o_link_fps(self, sel, fps);
 }
 
