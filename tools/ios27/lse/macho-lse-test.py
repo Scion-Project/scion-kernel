@@ -225,6 +225,8 @@ def main():
         sw = sect_words(after['small'], 0, soff, n)
         done = [i for i in exp if exp[i] in 'TS' and int(sw[i]) != words[i]]
         ok(0 < len(done) < nsites and last_t in done, f'small: {len(done)} of {nsites} sites fit, the --hot one among them')
+        small_hot = [l for l in open(log) if f'{BASE + soff + 4 * last_t:#x} ' in l and ' S ' in l]
+        ok(len(small_hot) == 1, 'small: --hot site receives direct S stub instead of thunk')
 
         rc, out = run('verify', root, '--log', log)
         ok(rc == 0 and ' 0 bad' in out, 'verify: ' + out.strip())
