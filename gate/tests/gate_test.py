@@ -263,6 +263,36 @@ check('broken: cold Control Centre (a 3.8 s frame, 3.5 s of compiles) is a stall
 r = run(lambda r: r['console'].update(stalls=[{'at': '08:25:48', 'loc': '0x01100000', 'lost': '53380626'}]))
 check('a console stall cured by re-enumeration is reported, not a FAIL (17 Dec: not a hang)', r['verdict'] == 'PASS' and any(
       i['item'] == 'console' and 'stall' in i['detail'] for i in r['items']))
+# --- py/fa.py: frames shown at a refresh, not frames presented (P carries the DECON's frame counter) ---------------
+def fbt_log(pres, path):
+    # pres: [(ms, counter)] as the ring's P events, one tick (T, F, G) before each; a dump of the fps leg's shape
+    ev = []
+    for t, c in pres: ev += ['%dT0' % (t * 1000 - 900), '%dF1' % (t * 1000 - 890), '%dG0' % (t * 1000 - 880), '%dP%d' % (t * 1000, c)]
+    lines = ['00:00:01 FBT: started at mach_absolute_time 1, printed in 14 s', '00:00:02 FBT: first event at mach_absolute_time 2 (2 us)']
+    lines += ['00:00:16 FBT: ' + ' '.join(ev[i:i + 12]) for i in range(0, len(ev), 12)] + ['00:00:16 FBT: done, %d events' % len(ev)]
+    open(path, 'w').write('\n'.join(lines) + '\n')
+def fa_run(pres, tag):
+    d = os.path.join(T, 'fa-' + tag); os.makedirs(d); fbt_log(pres, os.path.join(d, 'con.log'))
+    open(os.path.join(d, 'marks-fps.txt'), 'w').write('log %s\n00:00:02 flicks-r1 start\n00:00:12 flicks-r1 end\n' % os.path.join(d, 'con.log'))
+    subprocess.run([sys.executable, os.path.join(G, 'py', 'fa.py'), 'marks-fps.txt'], cwd=d, stdout=subprocess.DEVNULL, check=True)
+    return json.load(open(os.path.join(d, 'fa-summary-fps.json')))['fps']['flicks']
+R60 = 1000.0 / 60
+even = [(1000 + i * R60, 500 + i) for i in range(120)]
+f = fa_run(even, 'even')
+check('fa: 120 presents, one a refresh: 60 shown a second, none over 16.7 ms', abs(f['fps'] - 60) < 0.05 and f['b2'] == 0 and f.get('replaced', 0) == 0)
+# the present phase on the refresh edge (p2 switcher, 18 Dec): a present flipped over before a refresh took it, then a refresh with none
+edge = [(1000 + i * R60 + 0.3, 500 + i) for i in range(60)] + [(1000 + 60 * R60 + 16.9, 561), (1000 + 61 * R60 + 16.2, 561)] + \
+       [(1000 + i * R60 + 0.3, 500 + i) for i in range(62, 121)]
+f = fa_run(edge, 'edge')
+check('fa: a present flipped over before any refresh took it is not shown (replaced 1, one 2-refresh interval)',
+      f.get('replaced', 0) == 1 and f['b2'] == 1 and f['b3'] == 0 and f['fps'] < 59.6)
+late = [(1000 + i * R60 + 16.4, 500 + i) for i in range(60)] + [(1000 + 59 * R60 + 16.4 + 35.0, 562)] + \
+       [(1000 + i * R60 + 1.4, 500 + i) for i in range(63, 120)]
+f = fa_run(late, 'late')
+check('fa: a present 35 ms after the last that the counter says came 3 refreshes later counts 3 refreshes', f['b3'] == 1 and f['mx'] > 49)
+nocount = [(1000 + i * R60, 0) for i in range(120)]
+f = fa_run(nocount, 'nocount')
+check('fa: without the counter (P0) the present times are used as before', abs(f['fps'] - 60) < 0.1 and f.get('replaced', 0) == 0)
 import phase
 sp = th['shot_phases'] if 'shot_phases' in th else json.load(open(os.path.join(G, 'thresholds.json')))['shot_phases']
 for clock, want in (('Wed 13:10 PST', 'day'), ('Wed 09:50 PST', 'day'), ('Wed 09:30 PST', None), ('Wed 16:20 PST', None),
