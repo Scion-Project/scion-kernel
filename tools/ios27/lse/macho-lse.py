@@ -8,8 +8,8 @@ This tool applies the same rewrite to them, with the same words:
 
   site      B thunk
   thunk     STR x30, [sp, #-144]! ; BL body ; LDR x30, [sp], #144 ; B site+4         (16 bytes, one per site)
-  body      lse-rewrite.stub_words(..., dual=True): on CPUs 0-3 (Cortex-A55) the instruction itself, on CPUs 4-7 (M3) an
-            exclusive-load / store-exclusive loop with the same ordering and result; shared by the sites of one encoding
+  body      lse-rewrite.stub_words(..., dual=False): exclusive-load / store-exclusive loop with the same
+            ordering and result on all cores; shared by cold sites of one encoding, direct per-site stub on --hot sites.
   x30 named by the instruction: a self-contained per-site stub (no BL), as in the cache.
 
 Where the thunks and bodies go: zero bytes inside the file's own __TEXT segment, which is mapped read-execute already:
@@ -280,7 +280,7 @@ def rewrite_slice(sl, dry, log, hot=()):
             stats['no_room'] = n
         return stats
     pool = L.Pool(regions)
-    bodies = L.Bodies(pool)
+    bodies = L.Bodies(pool, dual=L.DUAL)
 
     def write_at(addr, b):
         o = sl.foff(addr)
@@ -294,18 +294,19 @@ def rewrite_slice(sl, dry, log, hot=()):
             raise ValueError(f'pool overlaps section at {addr:#x}')
         w = sl.words(addr, size, not dry)
         secs.append((addr, w, keep_idx(sl, addr, w)))
-    for h in sorted(hot):                     # listed sites first, one word at a time
+    for h in sorted(hot):                     # listed sites first: direct per-site stubs (no thunk indirection)
         for addr, w, keep in secs:
             if addr <= h < addr + 4 * len(w):
                 i = (h - addr) // 4
                 if i in set(keep.tolist()):
                     continue
                 before = sum(stats.get(k, 0) for k in ('cas', 'casp', 'ldop', 'swp'))
-                L.rewrite_section(w[i:i + 1], h, pool, write_at, stats, log, dry, bodies)
+                L.rewrite_section(w[i:i + 1], h, pool, write_at, stats, log, dry, None,
+                                  read_word=L.make_sec_reader(w, addr), dual=L.DUAL)
                 if dry and sum(stats.get(k, 0) for k in ('cas', 'casp', 'ldop', 'swp')) > before:
                     w[i] = L.b(0)             # dry run: w is a copy; keep the main pass from counting the site again
     for addr, w, keep in secs:
-        L.rewrite_section(w, addr, pool, write_at, stats, log, dry, bodies, keep=keep)
+        L.rewrite_section(w, addr, pool, write_at, stats, log, dry, bodies, keep=keep, dual=L.DUAL)
     stats['pool_left'] = pool.left()
     return stats
 
@@ -392,6 +393,11 @@ def check_log(root, logp, restore=False, dry=False):
     ok = bad = 0
     fixmode = []
     data = sl = None
+    def rd1(a):
+        for ca, csz, _ in sl.code:
+            if ca <= a < ca + (csz & ~3):
+                return struct.unpack('<I', bytes(data[sl.foff(a):sl.foff(a) + 4]))[0]
+        return None
     rd = lambda a, n: struct.unpack(f'<{n}I', bytes(data[sl.foff(a):sl.foff(a) + 4 * n]))
     for line in open(logp):
         f = line.split()
@@ -430,7 +436,8 @@ def check_log(root, logp, restore=False, dry=False):
             bw = L.stub_words(word, redzone=0, sp_extra=L.THUNK_SP, ret=True, dual=L.DUAL)
             good = good and bw is not None and list(rd(body, len(bw))) == bw
         else:
-            sw = L.stub_words(word)
+            nz, dead = L.site_liveness(rd1, site)
+            sw = L.stub_words(word, dual=L.DUAL, nzcv_dead=nz, dead_regs=dead)
             good = good and sw is not None and list(rd(at, len(sw))) == sw and \
                 rd(at + 4 * len(sw), 1)[0] == L.b(site + 4 - (at + 4 * len(sw)))
         ok += good

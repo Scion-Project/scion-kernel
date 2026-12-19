@@ -98,10 +98,11 @@ jobs:
         run: python3 tools/ios27/a64e/fips-seal-test.py
       - name: shared-cache header facts for the AOT rewrite
         run: python3 tools/ios27/fullroot/pipeline/cache/aot/dsc_header_test.py
-      - name: The LSE rewrite of the Mach-O files outside the shared cache (macho-lse.py, made-up thin and fat files)
+      - name: The LSE rewrite of the Mach-O files outside the shared cache (macho-lse.py, made-up thin and fat files) and the LSE stub generator/liveness checks (lse-stubs-test.py, broken variants)
         run: |
           python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
           python3 tools/ios27/lse/macho-lse-test.py
+          python3 tools/ios27/lse/lse-stubs-test.py
       - name: The data-in-__text rules of the cache rewrite, rule E included (textdata-guard.py, a made-up section)
         run: |
           python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy

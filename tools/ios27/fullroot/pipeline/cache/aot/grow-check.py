@@ -113,6 +113,9 @@ def in_ext(a, n):
     rv = cref.view(a, n)                                               # in-image padding: must have been zero in the reference
     return rv is not None and len(rv) == n and not np.asarray(rv).any()
 b = rg.b
+def rd_ref(ad):
+    v = cref.view(ad, 4)
+    return None if v is None else struct.unpack('<I', bytes(v))[0]
 ivs = []; nsite = 0; ninpl = 0; ndata = 0; seen_body = {}; word_kinds = collections.Counter()
 for line in open(LOG):
     if line[0] == '#': continue
@@ -126,7 +129,20 @@ for line in open(LOG):
         nw = int(f[3], 16)
         if struct.unpack('<I', bytes(c.view(site, 4)))[0] != nw or struct.unpack('<I', bytes(cref.view(site, 4)))[0] != word: fail(f'inplace site {site:#x} mismatch')
         ninpl += 1; continue
-    if f[2] != 'T': fail(f'non-thunk record {line.strip()}'); continue
+    if f[2] == 'S':
+        at, nw = int(f[3], 16), int(f[4])
+        if struct.unpack('<I', bytes(c.view(site, 4)))[0] != b(at - site): fail(f'site {site:#x} not B stub'); continue
+        if rd_ref(site) != word: fail(f'site {site:#x} ref word != logged'); continue
+        if abs(at - site) >= 1 << 27: fail(f'site {site:#x} stub out of B range'); continue
+        if not in_ext(at, 4 * nw): fail(f'stub {at:#x} not in a grown extension'); continue
+        nz, dead = rg.site_liveness(rd_ref, site)
+        sw = rg.stub_words(word, dual=rg.DUAL, nzcv_dead=nz, dead_regs=dead)
+        exp = list(sw) + [b(site + 4 - (at + 4 * len(sw)))]
+        if list(struct.unpack(f'<{len(exp)}I', bytes(c.view(at, 4 * len(exp))))) != exp:
+            fail(f'stub {at:#x} for {word:08x} differs from generator'); continue
+        ivs.append((at, at + 4 * len(exp)))
+        continue
+    if f[2] != 'T': fail(f'unexpected record {line.strip()}'); continue
     th, body = int(f[3], 16), int(f[4], 16)
     cur = struct.unpack('<I', bytes(c.view(site, 4)))[0]
     if cur != b(th - site): fail(f'site {site:#x} not B thunk'); continue
@@ -231,20 +247,21 @@ subprocess.check_call(['clang', '-arch', 'arm64', '-c', 's.s', '-o', 's.o'], cwd
 od = subprocess.check_output(['xcrun', '--find', 'llvm-objdump']).decode().strip()
 out = subprocess.check_output([od, '-d', '--mcpu=cortex-a53', 's.o'], cwd=d).decode()
 unkn = [l for l in out.splitlines() if '<unknown>' in l]
-print('stub distinct words', len(arr), 'a53-undecodable', len(unkn), '(expected: only the native-LSE words of the dual A55 path)')
+print('stub distinct words', len(arr), 'a53-undecodable', len(unkn), '(expected: 0 unless --dual)')
 ubad = []
-ufull = [int(l.split(':')[1].split()[0], 16) for l in unkn]
-open(d + '/u.bin', 'wb').write(np.array(ufull, dtype='<u4').tobytes()); open(d + '/u.s', 'w').write('.text\n.incbin "u.bin"\n')
-subprocess.check_call(['clang', '-arch', 'arm64', '-c', 'u.s', '-o', 'u.o'], cwd=d)
-of = subprocess.check_output([od, '-d', 'u.o'], cwd=d).decode().splitlines()
-cl = collections.Counter()
-for l in of:
-    p = l.split('\t')
-    if len(p) < 3: continue
-    k = classify.cls(p[1].strip() + ' ' + p[2].strip()); cl[k] += 1
-    if not k.startswith('LSE_'): ubad.append(l)
-print('   undecodable stub words by class:', dict(cl))
-for l in ubad[:20]: print('   ', l)
+if unkn:
+    ufull = [int(l.split(':')[1].split()[0], 16) for l in unkn]
+    open(d + '/u.bin', 'wb').write(np.array(ufull, dtype='<u4').tobytes()); open(d + '/u.s', 'w').write('.text\n.incbin "u.bin"\n')
+    subprocess.check_call(['clang', '-arch', 'arm64', '-c', 'u.s', '-o', 'u.o'], cwd=d)
+    of = subprocess.check_output([od, '-d', 'u.o'], cwd=d).decode().splitlines()
+    cl = collections.Counter()
+    for l in of:
+        p = l.split('\t')
+        if len(p) < 3: continue
+        k = classify.cls(p[1].strip() + ' ' + p[2].strip()); cl[k] += 1
+        if not k.startswith('LSE_'): ubad.append(l)
+    print('   undecodable stub words by class:', dict(cl))
+    for l in ubad[:20]: print('   ', l)
 if ubad: fail(f'{len(ubad)} non-LSE stub words undecodable on cortex-a53')
 print('FAILS', len(fails))
 sys.exit(1 if fails else 0)
