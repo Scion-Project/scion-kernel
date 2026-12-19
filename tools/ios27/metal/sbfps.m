@@ -25,6 +25,8 @@
  */
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
+#include <libgen.h>
 #include <objc/runtime.h>
 #include <fcntl.h>
 #include <string.h>
@@ -80,28 +82,57 @@ static unsigned sbfps_ntold;
 #define SBFPS_TRACE_MAX 48
 static unsigned sbfps_traced;
 
-static void sbfps_trace(id link, const char *what, sbfps_range asked, sbfps_range given)
+/* Where a call came from, as image+offset (and the nearest exported symbol): names the caller of a link whose target was not seen. */
+static void sbfps_where(const void *ra, char *out, size_t n)
+{
+	Dl_info di;
+	if (ra == NULL || dladdr(ra, &di) == 0 || di.dli_fname == NULL) {
+		snprintf(out, n, "%p", ra);
+		return;
+	}
+	char path[256];
+	strlcpy(path, di.dli_fname, sizeof(path));
+	snprintf(out, n, "%s+0x%lx%s%s", basename(path), (unsigned long)((const char *)ra - (const char *)di.dli_fbase),
+	    di.dli_sname ? " near " : "", di.dli_sname ? di.dli_sname : "");
+}
+
+static void sbfps_trace(id link, const char *what, sbfps_range asked, sbfps_range given, const void *ra)
 {
 	if (__atomic_fetch_add(&sbfps_traced, 1, __ATOMIC_RELAXED) >= SBFPS_TRACE_MAX)
 		return;
 	NSString *who = objc_getAssociatedObject(link, &sbfps_link_key);
-	char l[200];
-	snprintf(l, sizeof(l), "link %p (%s) %s %.0f..%.0f/%.0f -> %.0f..%.0f/%.0f", (__bridge void *)link,
+	char from[160], l[360];
+	sbfps_where(ra, from, sizeof(from));
+	snprintf(l, sizeof(l), "link %p (%s) %s %.0f..%.0f/%.0f -> %.0f..%.0f/%.0f from %s", (__bridge void *)link,
 	    who != nil ? who.UTF8String : "?", what, asked.minimum, asked.maximum, asked.preferred, given.minimum, given.maximum,
-	    given.preferred);
+	    given.preferred, from);
 	sbfps_say(l);
+}
+
+static void sbfps_note_target(id link, id target, SEL action, const void *ra)
+{
+	if (link == nil || target == nil)
+		return;
+	objc_setAssociatedObject(link, &sbfps_link_key, NSStringFromClass(object_getClass(target)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	sbfps_range none = { 0, 0, 0 };
+	sbfps_trace(link, sel_getName(action), none, none, ra);
 }
 
 static id (*o_link_make)(id, SEL, id, SEL);
 static id h_link_make(id self, SEL sel, id target, SEL action)
 {
 	id link = o_link_make(self, sel, target, action);
-	if (link != nil && target != nil) {
-		objc_setAssociatedObject(link, &sbfps_link_key, NSStringFromClass(object_getClass(target)),
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		sbfps_range none = { 0, 0, 0 };
-		sbfps_trace(link, sel_getName(action), none, none);
-	}
+	sbfps_note_target(link, target, action, __builtin_return_address(0));
+	return link;
+}
+
+/* +[CADisplayLink displayLinkWithDisplay:target:selector:], the path of -[UIScreen displayLinkWithTarget:selector:] */
+static id (*o_link_make_disp)(id, SEL, id, id, SEL);
+static id h_link_make_disp(id self, SEL sel, id display, id target, SEL action)
+{
+	id link = o_link_make_disp(self, sel, display, target, action);
+	if (link != nil && objc_getAssociatedObject(link, &sbfps_link_key) == nil)
+		sbfps_note_target(link, target, action, __builtin_return_address(0));
 	return link;
 }
 
@@ -144,14 +175,14 @@ static void h_link_range(id self, SEL sel, sbfps_range r)
 {
 	if (sbfps_kept(self)) {
 		sbfps_tell(self, "range (kept)", r.minimum, r.maximum, r.preferred);
-		sbfps_trace(self, "range", r, r);
+		sbfps_trace(self, "range", r, r, __builtin_return_address(0));
 		o_link_range(self, sel, r);
 		return;
 	}
 	sbfps_range up = sbfps_raise(r);
 	if (up.maximum != r.maximum || up.preferred != r.preferred)
 		sbfps_tell(self, "range", r.minimum, r.maximum, r.preferred);
-	sbfps_trace(self, "range", r, up);
+	sbfps_trace(self, "range", r, up, __builtin_return_address(0));
 	o_link_range(self, sel, up);
 }
 
@@ -162,7 +193,7 @@ static void h_link_fps(id self, SEL sel, long fps)
 	sbfps_range asked = { 0, (float)fps, (float)fps };
 	if (sbfps_kept(self)) {
 		sbfps_tell(self, "fps (kept)", 0, (float)fps, (float)fps);
-		sbfps_trace(self, "fps", asked, asked);
+		sbfps_trace(self, "fps", asked, asked, __builtin_return_address(0));
 		o_link_fps(self, sel, fps);
 		return;
 	}
@@ -172,7 +203,7 @@ static void h_link_fps(id self, SEL sel, long fps)
 		__atomic_fetch_add(&sbfps_raised, 1, __ATOMIC_RELAXED);
 	}
 	sbfps_range given = { 0, (float)fps, (float)fps };
-	sbfps_trace(self, "fps", asked, given);
+	sbfps_trace(self, "fps", asked, given, __builtin_return_address(0));
 	o_link_fps(self, sel, fps);
 }
 
@@ -214,6 +245,9 @@ __attribute__((constructor)) static void sbfps_start(void)
 		Method make = class_getClassMethod(objc_getClass("CADisplayLink"), sel_registerName("displayLinkWithTarget:selector:"));
 		if (make != NULL && strcmp(method_getTypeEncoding(make), "@32@0:8@16:24") == 0)
 			o_link_make = (id (*)(id, SEL, id, SEL))method_setImplementation(make, (IMP)h_link_make);
+		Method mk2 = class_getClassMethod(objc_getClass("CADisplayLink"), sel_registerName("displayLinkWithDisplay:target:selector:"));
+		if (mk2 != NULL && strcmp(method_getTypeEncoding(mk2), "@40@0:8@16@24:32") == 0)
+			o_link_make_disp = (id (*)(id, SEL, id, id, SEL))method_setImplementation(mk2, (IMP)h_link_make_disp);
 		a = sbfps_hook("CADisplayLink", "setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16",
 		    (IMP)h_link_range, (IMP *)&o_link_range);
 		b = sbfps_hook("CADisplayLink", "setPreferredFramesPerSecond:", "v24@0:8q16", (IMP)h_link_fps, (IMP *)&o_link_fps);
