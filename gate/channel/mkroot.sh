@@ -12,6 +12,8 @@
 # boots left there, 7.3 GB in dirs_cleaner on the Dec 2026 base. The freed blocks are not rewritten: the push to a phone
 # changes only the chunks that hold HFS's catalog, bitmap and journal.
 # CLEAN_VAR_TEMP=0 keeps it all (a channel root that is BASE plus the files above, nothing less).
+# The cache fixes every root needs (Swift and audio timebase, CNTFRQ readers) are made sure of with channel/cachefix.sh:
+# a base pulled from a phone may lack them, and a channel root must not inherit that.
 # Each written file is read back. fsck_hfs -fn before and after. Run on the Mac mini (hdiutil); writes only OUT.img.
 set -u; BASE=$1; OUT=$2; BD=$3; VL=${4:-}; WARM=${5:-}; MNT=$(mktemp -d)
 [ -e "$OUT" ] && { echo "$OUT exists"; exit 1; }
@@ -21,6 +23,7 @@ cp -c "$BASE" "$OUT"
 hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint $MNT "$OUT" >/dev/null 2>&1 || { echo ATTACH-FAILED; exit 1; }
 MB=$MNT/System/Library/Extensions/StarbiteMetal.bundle; rc=0
 CLEAN_VAR_TEMP=${CLEAN_VAR_TEMP:-1} bash "$(dirname "$0")/../../tools/ios27/fullroot/steps.d/99-var-temp.sh" $MNT || { echo "VAR-TEMP-FAILED"; rc=1; }
+bash "$(dirname "$0")/cachefix.sh" $MNT || rc=1
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
 chmod 755 $MB/StarbiteMetal $MB/*.dylib 2>/dev/null
 if [ -n "$VL" ]; then for f in $(ls $VL); do cat "$VL/$f" > "$MNT/private/var/local/$f"; cmp -s "$VL/$f" "$MNT/private/var/local/$f" || { echo "READBACK $f"; rc=1; }; done; fi
