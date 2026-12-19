@@ -3151,6 +3151,11 @@ translate_binop(struct air_ctx *c, const struct air_inst *in)
    nir_def *y = air_get_ssa(c, in->operands[1]);
    if (!x || !y)
       return false;
+   /* LLVM gives both operands one type; a module where they disagree is
+    * malformed, and nir_builder would assert on it rather than refuse.
+    */
+   if (x->num_components != y->num_components || x->bit_size != y->bit_size)
+      return air_error(c, "instruction: binop operands of different types");
    bool is_float = air_type_is_float(air_type_scalar(in->base.type));
    nir_def *res;
 
