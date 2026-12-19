@@ -43,6 +43,9 @@ symmetric realtime pinned|s/return src == dst || mode == AMP_MODE_SYMMETRIC || !
 QoS modes keep the boot's 0xf1|s/return parked | AMP_E_CORES;/return parked == ~0u ? boot : parked;/
 QoS modes offer parked M3s|s/return parked | AMP_E_CORES;/return ~0u;/
 ui_cpu0 not stood down|s/!amp_mode_valid(mode) ? ui_cpu0 : 0u;/!amp_mode_valid(mode) ? ui_cpu0 : ui_cpu0;/
+interface groups not exempt|s/return mode == AMP_MODE_QOS_UI_P \&\& ui ? AMP_P : amp_home(mode, bucket);/return (void)ui, amp_home(mode, bucket);/
+every group exempt in mode 3|s/return mode == AMP_MODE_QOS_UI_P \&\& ui ? AMP_P : amp_home(mode, bucket);/return (void)ui, mode == AMP_MODE_QOS_UI_P ? AMP_P : amp_home(mode, bucket);/
+mode 3 places as symmetric|s/^\tcase AMP_MODE_QOS_UI_P:$//
 an unknown mode is not symmetric|s/return mode <= AMP_MODE_MAX;/return mode <= AMP_MODE_MAX + 2;/
 BROKEN
 echo "amp-policy: $n broken variants, each failed as it must"

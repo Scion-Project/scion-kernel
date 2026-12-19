@@ -15,7 +15,7 @@ static int failures;
 	} \
 } while (0)
 
-static const char *mode_name[] = { "symmetric", "qos", "qos-default-e" };
+static const char *mode_name[] = { "symmetric", "qos", "qos-default-e", "qos-ui-p" };
 
 static void
 test_homes(void)
@@ -25,6 +25,7 @@ test_homes(void)
 		{ AMP_P, AMP_P, AMP_P, AMP_P, AMP_P, AMP_P },
 		{ AMP_P, AMP_P, AMP_P, AMP_P, AMP_E, AMP_E },
 		{ AMP_P, AMP_P, AMP_P, AMP_E, AMP_E, AMP_E },
+		{ AMP_P, AMP_P, AMP_P, AMP_P, AMP_E, AMP_E },
 	};
 	for (uint32_t m = 0; m <= AMP_MODE_MAX; m++) {
 		for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
@@ -32,6 +33,16 @@ test_homes(void)
 			    amp_home(m, b), want[m][b]);
 		}
 	}
+	/* the interface's thread groups: every bucket on the M3s in mode 3 only; the others as amp_home() */
+	for (uint32_t m = 0; m <= AMP_MODE_MAX + 1; m++) {
+		for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
+			uint32_t ui = amp_home_tg(m, true, b), other = amp_home_tg(m, false, b);
+			CHECK(other == amp_home(m, b), "mode %u bucket %u: a non-interface group off amp_home()", m, b);
+			CHECK(ui == (m == AMP_MODE_QOS_UI_P ? AMP_P : amp_home(m, b)), "mode %u bucket %u: interface group home %u",
+			    m, b, ui);
+		}
+	}
+	CHECK(amp_home_tg(AMP_MODE_QOS_UI_P, false, AMP_BUCKET_BG) == AMP_E, "qos-ui-p: daemon background not on E");
 	/* an unknown mode is symmetric */
 	for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
 		CHECK(amp_home(7, b) == AMP_P, "mode 7 bucket %u not symmetric", b);

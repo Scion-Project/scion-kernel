@@ -20,6 +20,9 @@
  *      the A55s; realtime stays on the M3s. All eight cores offered (less M3s the governor parks); ui_cpu0 stands down.
  *   2  as 1, and default QoS prefers the A55s too (spills up by the weight): the M3s for the interface and user-initiated
  *      work only.
+ *   3  as 1 for every thread group but the interface's: the focal app's (XNU flags it THREAD_GROUP_FLAGS_UI_APP while
+ *      it is focal), SpringBoard's and backboardd's, whose every bucket prefers the M3s whatever its QoS. Their utility
+ *      and background threads (layout, image decode, prewarm) then stay with the frames; daemons go to the A55s by QoS.
  *
  * Nothing here talks to hardware, takes a lock or allocates.
  */
@@ -32,7 +35,8 @@
 #define AMP_MODE_SYMMETRIC      0u
 #define AMP_MODE_QOS            1u
 #define AMP_MODE_QOS_DEFAULT_E  2u
-#define AMP_MODE_MAX            AMP_MODE_QOS_DEFAULT_E
+#define AMP_MODE_QOS_UI_P       3u
+#define AMP_MODE_MAX            AMP_MODE_QOS_UI_P
 
 /* XNU's sched_bucket_t order (osfmk/kern/sched.h) */
 #define AMP_BUCKET_FIXPRI       0u
@@ -62,18 +66,26 @@ amp_mode_valid(uint32_t mode)
 	return mode <= AMP_MODE_MAX;
 }
 
-/* the cluster a bucket's threads prefer */
+/* the cluster a bucket's threads prefer (a thread group that is not the interface's) */
 static inline uint32_t
 amp_home(uint32_t mode, uint32_t bucket)
 {
 	switch (mode) {
 	case AMP_MODE_QOS:
+	case AMP_MODE_QOS_UI_P:
 		return bucket >= AMP_BUCKET_UT ? AMP_E : AMP_P;
 	case AMP_MODE_QOS_DEFAULT_E:
 		return bucket >= AMP_BUCKET_DF ? AMP_E : AMP_P;
 	default:
 		return AMP_P;
 	}
+}
+
+/* the cluster a bucket's threads prefer in a thread group that is (ui) or is not the interface's */
+static inline uint32_t
+amp_home_tg(uint32_t mode, bool ui, uint32_t bucket)
+{
+	return mode == AMP_MODE_QOS_UI_P && ui ? AMP_P : amp_home(mode, bucket);
 }
 
 /* the edge from cluster src to cluster dst for a bucket */
