@@ -337,7 +337,7 @@ jobs:
         run: python3 tools/ios27/speed/frameobs-phase-test.py
       - name: A channel root gets the cache fixes its base may lack (gate/channel/cachefix.sh, run by mkroot.sh), each checked by its dry run after the write; four broken variants must fail
         run: bash gate/channel/cachefix-test.sh
-      - name: Which cores the Galaxy S9's scheduler is offered while the interface is in use (hakios.ui_cores.h), cpu0 dropped by mode, for a linger after the last use, never leaving nothing; six broken variants must fail (sanitizers)
+      - name: Which cores the Galaxy S9's scheduler is offered while the interface is in use (hakios.ui_cores.h), cpu0 dropped by mode, for a linger after the last use, mode 3 only while a finger drives frames and never in a lock or wake, never leaving nothing; eighteen broken variants must fail (sanitizers)
         run: sh tools/ui-cores-test.sh
       - name: Which cluster each QoS prefers on the Galaxy S9 and when it may spill to the other (hakios.amp_policy.h, the fork's Edge scheduler policy, kern.hakios.amp), the cores offered by mode, the run-time tuning; twenty-six broken variants must fail (sanitizers)
         run: sh tools/amp-policy-test.sh

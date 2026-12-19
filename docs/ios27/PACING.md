@@ -265,7 +265,31 @@ ABBA forced 2314 while frames move (`kern.hakios.gov_frame_big=2314000`, 467 of 
   - Holes: -12 %.
   - Main-thread stall time: flicks -22 %, Settings -26 %, open/close -12 %.
   - Temperature: unchanged.
-  - It is on by default (xnu `kern.hakios.ui_cpu0`, boot-arg `ui_cpu0=`, 0 restores the old behaviour).
+  - It is off by default (xnu `kern.hakios.ui_cpu0`, boot-arg `ui_cpu0=`): mode 1 cost the lock, below.
+  - **Mode 1 cost the lock (19 Dec, phone 2, `pacing-arms-pa1`).**
+    - The gate's lock leg failed with `ui_cpu0=1`: 2 cycles never went dark, and 20 of 50 display-offs came more than
+      3 s after the Power press.
+    - A/B on one boot, 17 lock presses each (`gate/suite/lock.sh`):
+
+      | `ui_cpu0` | off under 1 s | off in 1-2.6 s | press ignored (off at the lock screen's timeout) |
+      |---|---|---|---|
+      | 0 | 14 | 1 | 2 |
+      | 1 | 7 | 3 | 7 |
+
+    - The late ones are presses acted on 4.4-5.4 s late, not slow fades. `gate/suite/lock.sh` wakes, swipes up to Home,
+      and presses Power 3-4 s later. After the swipe Home animates at 60 fps for 5-8 s with no finger down (the governor's
+      61 frames a second). A press in that phase reached the HID client (`key 0x30 down (1 clients)`), but no
+      ambient-light stop and no backlight fade (`sel 50`) followed for 4.4-5.4 s; then the normal fade and off ran,
+      labelled auto-lock (more than 3 s). When W is short the next "wake" press is the one that locks, which the gate
+      counts as "not dark" and "wake press lost": the same event.
+    - In that phase mode 1 holds cpu0 out. The A55s carry only FP16-pinned threads (the poster) and sit at 455 MHz with
+      0 % load, the M3s at 13-34 %; with cpu0 offered, cpu0 runs at 1794 MHz and 60-100 % load there. Nothing runnable
+      is starved in aggregate, so something waits; which thread on what is not proven yet (SpringBoard spindump at such a
+      press, `notes/scion/stability-1219.md`).
+  - **Mode 3** keeps the stall win where it was measured (flicks, Settings, open/close are all finger-driven) and stays out
+    of the lock and the post-unlock phase: cpu0 is held out only while frames move and a touch is under 2 s old and came after the display last
+    came on; never for 3 s after a Power press or while the display is off. Touches are SweetHID's (the panel and the
+    console's injected ones alike). Rule and tests: `hakios.ui_cores.h`, `tools/ui-cores-test.sh`.
 - **Two M3s at 2314 do not pay.**
   - fps: flicks about 0.9 lower, the rest within noise.
   - Heat: the big zone reaches 70 C within seconds of a gesture, and at idle sits above the gate's 52 C cool-down line.
