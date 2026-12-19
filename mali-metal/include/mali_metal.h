@@ -324,6 +324,9 @@ uint64_t mm_image_face_stride(const struct mm_image *);
 struct mm_image *mm_image_new_array(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
                                     unsigned layers, unsigned levels, uint64_t gpu_base);
 uint64_t mm_image_size_array(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned layers, unsigned levels);
+struct mm_image *mm_image_new_msaa(struct mm_device *, uint64_t mtl_format, uint32_t width, uint32_t height,
+                                   unsigned samples, uint64_t gpu_base);
+uint64_t mm_image_size_msaa(uint64_t mtl_format, uint32_t width, uint32_t height, unsigned samples);
 unsigned mm_image_layers(const struct mm_image *);
 uint64_t mm_image_layer_offset(const struct mm_image *);
 struct mm_image *mm_image_new_layer_view(const struct mm_image *, unsigned layer, unsigned level);

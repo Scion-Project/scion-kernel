@@ -438,8 +438,8 @@ test_msaa_refusals(void)
    REFUSED(mm_pass_begin(x.dev, &pd), "a render pass of 2 samples");
    REFUSED(mpipeline(&x, MM_FMT_BGRA8_UNORM, 0, 8), "a render pipeline of 8 samples");
    pd = ok;
-   pd.colors[0].image = x.backed; /* a multisampled image with memory: its samples would be stored */
-   REFUSED(mm_pass_begin(x.dev, &pd), "with memory of its own");
+   pd.colors[0].image = x.backed; /* a 1-sample backed image in a 4-sample pass is refused */
+   REFUSED(mm_pass_begin(x.dev, &pd), "not a 4-sample image");
    pd = ok;
    pd.colors[0].load = MM_LOAD_LOAD;
    REFUSED(mm_pass_begin(x.dev, &pd), "cannot be loaded");
@@ -488,6 +488,61 @@ test_msaa_refusals(void)
    mfix_finish(&x);
 }
 
+/* Two-pass 4x MSAA on a backed 4-sample image: pass 1 stores all 4 samples (Layered), pass 2 loads all 4 samples via
+ * pre-frame shader and resolves (Average) into resolve. */
+static void
+test_msaa_backed(void)
+{
+   struct mfix x;
+   if (!mfix_init(&x))
+      return;
+   const uint64_t ms_sz = mm_image_size_msaa(MM_FMT_BGRA8_UNORM, W, H, 4);
+   CHECK(ms_sz >= (uint64_t)W * H * 4 * 4, "4x MSAA image size %llu", (unsigned long long)ms_sz);
+   struct mm_bo ms_bo = {0};
+   CHECK(x.f->gpu.ops->bo_new(x.f->gpu.impl, ms_sz, false, "msaa4", &ms_bo), "ms_bo");
+   struct mm_image *ms4 = mm_image_new_msaa(x.dev, MM_FMT_BGRA8_UNORM, W, H, 4, ms_bo.gpu);
+   struct mm_pipeline *pipe = mpipeline(&x, MM_FMT_BGRA8_UNORM, 0, 4);
+   CHECK(ms4 && pipe, "backed 4x MSAA image/pipeline: %s", mm_last_error());
+
+   struct mm_pass_desc pd1 = {
+      .colors = {{.image = ms4, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE, .clear = {0, 0.25f, 0.5f, 1}}},
+      .sample_count = 4,
+   };
+   struct mm_pass *p1 = pipe ? mm_pass_begin(x.dev, &pd1) : NULL;
+   struct mm_draw d = {
+      .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+      .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+   };
+   uint64_t vtc1 = 0, frag1 = 0;
+   CHECK(p1 && mm_pass_draw(p1, &d) && mm_pass_end(p1, &vtc1, &frag1), "pass 1 store MSAA: %s", mm_last_error());
+   m_decode(&x, vtc1, "backed MSAA pass 1 vtc", NULL);
+   m_decode(&x, frag1, "backed MSAA pass 1 frag", "Layered");
+
+   struct mm_pass_desc pd2 = {
+      .colors = {{.image = ms4, .load = MM_LOAD_LOAD, .store = MM_STORE_RESOLVE, .resolve = x.resolve}},
+      .sample_count = 4,
+   };
+   struct mm_pass *p2 = pipe ? mm_pass_begin(x.dev, &pd2) : NULL;
+   uint64_t vtc2 = 0, frag2 = 0;
+   CHECK(p2 && mm_pass_draw(p2, &d) && mm_pass_end(p2, &vtc2, &frag2), "pass 2 load MSAA: %s", mm_last_error());
+   m_decode(&x, vtc2, "backed MSAA pass 2 vtc", NULL);
+   m_decode(&x, frag2, "backed MSAA pass 2 frag", "Average");
+   struct mrun r2 = {.x = &x};
+   mm_pass_get_stats(p2, &r2.st);
+   const uint8_t *fbd = m_fbd(x.f, &r2.st);
+   CHECK(fbd != NULL, "no fbd on pass 2");
+   if (fbd) {
+      pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+      CHECK(fb.pre_frame_0 != 0, "pass 2 MM_LOAD_LOAD missing pre_frame_0 shader");
+   }
+   mm_pass_destroy(p1);
+   mm_pass_destroy(p2);
+   mm_pipeline_destroy(pipe);
+   mm_image_destroy(ms4);
+   x.f->gpu.ops->bo_free(x.f->gpu.impl, &ms_bo);
+   mfix_finish(&x);
+}
+
 void
 mm_test_msaa(void)
 {
@@ -498,6 +553,7 @@ mm_test_msaa(void)
    mm_switches_reread();
    test_msaa_resolve(0);
    test_msaa_resolve(1);
+   test_msaa_backed();
    test_msaa_refusals();
    mm_test_msaa_abi(); /* the same through the mmd_ ABI */
    if (keep)

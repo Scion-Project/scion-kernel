@@ -404,15 +404,16 @@ test_msaa_abi_refusals(void)
    /* twin: the same checker over the count the encoder takes must report it made */
    CHECK(count_problems(&x, good, 1, true) > 0, "twin \"4 samples\": the count checker did not see it");
 
-   /* a Shared or Private 2DMultisample texture (SpringBoard's Siri orb asks for a Private one) is made as the
-    * memoryless one is: its samples live in the tile buffer only. A pass that stores it, a function that samples it
-    * and its bytes are refused by name; a pass that resolves it draws. */
+   /* A Private or Shared 2DMultisample texture (MapKit allocates Private 4x MSAA colour targets and loads/stores them
+    * across passes) now has memory: load/store/resolve work across passes, while CPU bytes and sampling remain refused. */
    NmbTexture *t = ms_texture(x.dev, 4, 0 /* shared */);
    CHECK(t, "a Shared 2DMultisample texture: %s", mmd_last_error());
    mmd_texture_release(t);
    t = ms_texture(x.dev, 4, 2ull << 4 /* private */);
    CHECK(t, "a Private 2DMultisample texture: %s", mmd_last_error());
-   if (t) {
+   NmbRenderPipeline *ms_rp = ms_pipeline(&x, 4);
+   CHECK(ms_rp, "4-sample ABI pipeline: %s", mmd_last_error());
+   if (t && ms_rp) {
       uint8_t px[AW * 4];
       const uint64_t region[6] = {0, 0, 0, AW, 1, 1};
       CHECK(!mmd_texture_get_bytes(t, px, AW * 4, 0, sizeof(px), region, 0, 0), "getBytes of a Private 2DMultisample");
@@ -421,24 +422,29 @@ test_msaa_abi_refusals(void)
       pp->colors[0] = (struct NmbPassAttachment){.texture = t, .load = 2, .store = 1};
       pp->width = AW;
       pp->height = AH;
-      CHECK(pcb && !mmd_render_encoder_new(pcb, pp) && strstr(mmd_last_error(), "cannot be stored"),
-            "a pass that stores a Private 2DMultisample texture: %s", mmd_last_error());
-      pp->colors[0] = (struct NmbPassAttachment){.texture = t, .load = 2, .store = 2, .resolve_texture = x.resolve};
       NmbEncoder *pe = pcb ? mmd_render_encoder_new(pcb, pp) : NULL;
-      CHECK(pe, "a pass that resolves a Private 2DMultisample texture: %s", mmd_last_error());
-      if (pe)
-         mmd_encoder_discard(pe);
+      CHECK(pe && abi_draw(pe, ms_rp, &x) && mmd_encoder_end(pe),
+            "a pass that stores a Private 2DMultisample texture: %s", mmd_last_error());
+      pp->colors[0] = (struct NmbPassAttachment){.texture = t, .load = 1, .store = 2, .resolve_texture = x.resolve};
+      NmbEncoder *pe2 = pcb ? mmd_render_encoder_new(pcb, pp) : NULL;
+      CHECK(pe2 && abi_draw(pe2, ms_rp, &x) && mmd_encoder_end(pe2),
+            "a pass that loads and resolves a Private 2DMultisample texture: %s", mmd_last_error());
+      CHECK(mmd_command_buffer_commit(pcb) && mmd_command_buffer_wait(pcb, 1000) == 0,
+            "two-pass Private 2DMultisample commit: %s", mmd_last_error());
       struct NmbRenderPassDescriptor *sp = calloc(1, sizeof(*sp));
       sp->colors[0] = (struct NmbPassAttachment){.texture = x.resolve, .load = 2, .store = 1};
-      NmbEncoder *se = pcb ? mmd_render_encoder_new(pcb, sp) : NULL;
+      NmbCommandBuffer *scb = mmd_command_buffer_new(x.q);
+      NmbEncoder *se = scb ? mmd_render_encoder_new(scb, sp) : NULL;
       CHECK(se && !mmd_encoder_set_texture(se, 2, t, 0) && strstr(mmd_last_error(), "no memory to sample"),
             "a function sampling a Private 2DMultisample texture: %s", mmd_last_error());
       if (se)
          mmd_encoder_discard(se);
+      mmd_command_buffer_release(scb);
       free(sp);
       free(pp);
       mmd_command_buffer_release(pcb);
    }
+   mmd_render_pipeline_release(ms_rp);
    mmd_texture_release(t);
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = AW, .height = AH, .levels = 1, .samples = 4,
                                      .options = ML};
