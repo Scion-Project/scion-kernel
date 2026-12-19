@@ -75,6 +75,13 @@ COMMON="-Dplatforms= -Dgallium-drivers= -Dglx=disabled -Degl=disabled -Dgbm=disa
 	-Dgles2=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dvalgrind=disabled -Dlibunwind=disabled
 	-Dglvnd=disabled -Dvideo-codecs= -Dtools= -Dbuild-tests=false"
 cd $B
+# The source tree is made once and records the patches it was made with. A tree made from other patches (PATCHES changed, or a
+# patch edited since) is removed here and made again; MESA_STALE=refuse stops with an error instead.
+want=$($SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "" $PATCHES)
+tree=$($SB/tools/ios27/metal/mesa-tree.sh $M "$want") || { echo "mk-panvk27: $M was patched with another PATCHES set (or a patch changed since);"
+	echo "  MESA_STALE=refuse: remove it (rm -rf $M) and run again"; exit 1; }
+[ "$tree" = stale ] && echo "mk-panvk27: $M was patched with another PATCHES set (or a patch changed since): made again"
+[ "$tree" = unrecorded ] && echo "mk-panvk27: WARNING: $M has no record of its patches (made before 9 December); if PATCHES changed since, rm -rf $M"
 if [ ! -d $M ]; then
 	T=${MESA_TARBALL:-$B/mesa-26.2.6.tar.xz}
 	[ -f "$T" ] || curl -sL --fail -o "$T" https://archive.mesa3d.org/mesa-26.2.6.tar.xz
@@ -83,15 +90,7 @@ if [ ! -d $M ]; then
 	for p in $PATCHES; do patch -s -p1 -d $M < $SB/tools/ios27/mesa-ios/$p.patch || { echo "patch $p failed"; exit 1; }; done
 	find $M -name '*.orig' -delete
 	# what the tree was patched with: a later run with other PATCHES (or a changed patch) must not build this tree as if it had them
-	$SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "" $PATCHES > $M/.scion-patches
-fi
-# The source tree is made once; patches added or edited since are NOT in it. Refuse to build a tree made from other patches.
-want=$($SB/tools/ios27/metal/panvk-build-id.sh "$MESA_SHA256" "" $PATCHES)
-if [ -f $M/.scion-patches ]; then
-	[ "$(cat $M/.scion-patches)" = "$want" ] || { echo "mk-panvk27: $M was patched with another PATCHES set (or a patch changed since):"
-		echo "  remove it (rm -rf $M) and run again, so the dylib is built from the patches this script names"; exit 1; }
-else
-	echo "mk-panvk27: WARNING: $M has no record of its patches (made before 9 December); if PATCHES changed since, rm -rf $M"
+	echo "$want" > $M/.scion-patches
 fi
 rm -rf $M/src/starbite-drm && cp -R $SB/tools/ios27/mesa-ios/starbite-drm $M/src/starbite-drm && rm -rf $M/src/starbite-drm/test
 HT=${HOST_TOOLS:-$B/build-clc-host}
