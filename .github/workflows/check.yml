@@ -320,6 +320,8 @@ jobs:
         run: sh tools/anim-floor-test.sh
       - name: The Galaxy S9's big cores while nobody uses the phone (hakios.idle_big.h), the idle floor and the screen-off parking of two M3s, back at the first look that sees the screen on or a finger, within the measured wake bound; seven broken variants must fail (sanitizers)
         run: sh tools/idle-big-test.sh
+      - name: The client frame-timing diagnostic's analysis (frameobs-phase.py) on a synthetic capture, a wrong timebase and a lost busy-across rule must fail
+        run: python3 tools/ios27/speed/frameobs-phase-test.py
       - name: Memory below an address for the Galaxy S9's 32-bit DMA engines (hakios.lowmem.h), the scan over the RAM beside the page array, which requests only it can serve, and the ceiling check after an allocation with phone 2's cases; fourteen broken variants must fail (sanitizers)
         run: sh tools/lowmem-test.sh
       - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
