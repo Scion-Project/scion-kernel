@@ -705,6 +705,9 @@ struct mm_job_expect {
    uint64_t gpu;
    uint32_t words[4];
 };
+/* MM_PASS_CHECKS=1 (or mm_verbose): snapshot each pass's job headers at end and check them before submit / after
+ * wait. -1 reads MM_PASS_CHECKS lazily (default 0: off for production passes); tests set it. */
+extern int mm_pass_checks;
 /* P3: records every job header of the pass's chains as they are now (after mm_pass_end). False: out of memory (the
  * pass is then not checked). */
 bool mm_pass_record_jobs(struct mm_pass *, uint64_t vtc_jc, uint64_t frag_jc);
@@ -744,6 +747,7 @@ void mm_device_bo_cache_disown_test(struct mm_device *, uint64_t gpu);
 extern unsigned mm_cache_mutation; /* P4: 8 = every sync is put down to its pass naming no ranges (the sync-why twin) */
 /* P3: how many passes read differently from what the encoder wrote, before their submit and after their wait */
 void mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued);
+bool mm_pass_chain_faulted(const struct mm_pass *, uint64_t first_job);
 unsigned mm_pass_job_reports(const struct mm_pass *, uint64_t first_job, struct mm_job_report *out, unsigned max);
 const char *mm_exception_name(uint32_t status);
 /* N1d (--verbose): what the GPU left in the pass's descriptors -- FBD, fragment job, tiler context and heap, the first

@@ -118,12 +118,35 @@ drm_host_sync_ranges(struct mm_drm_gpu *g, const char *when, const struct mm_ran
          bytes += drm_clean(g, bo, when, 0, bo->size);
          continue;
       }
+      uint64_t min_off = bo->size, max_off = 0;
       for (unsigned r = 0; r < n; r++) {
          const uint64_t lo = ranges[r].gpu > bo->gpu ? ranges[r].gpu : bo->gpu;
          const uint64_t hi_r = ranges[r].gpu + ranges[r].size, hi_b = bo->gpu + bo->size;
          const uint64_t hi = hi_r < hi_b ? hi_r : hi_b;
-         if (lo < hi)
-            bytes += drm_clean(g, bo, when, lo - bo->gpu, hi - lo);
+         if (lo < hi) {
+            if (lo - bo->gpu < min_off)
+               min_off = lo - bo->gpu;
+            if (hi - bo->gpu > max_off)
+               max_off = hi - bo->gpu;
+         }
+      }
+      if (min_off >= max_off)
+         continue;
+      /* Verify the covered span of this imported buffer is mapped once per BO instead of per range (vm_region_64). */
+      const bool all_mapped =
+         mm_readable_bytes((const char *)bo->cpu + min_off, max_off - min_off) == max_off - min_off;
+      for (unsigned r = 0; r < n; r++) {
+         const uint64_t lo = ranges[r].gpu > bo->gpu ? ranges[r].gpu : bo->gpu;
+         const uint64_t hi_r = ranges[r].gpu + ranges[r].size, hi_b = bo->gpu + bo->size;
+         const uint64_t hi = hi_r < hi_b ? hi_r : hi_b;
+         if (lo < hi) {
+            if (all_mapped) {
+               mm_cache_clean_invalidate((const char *)bo->cpu + (lo - bo->gpu), hi - lo);
+               bytes += hi - lo;
+            } else {
+               bytes += drm_clean(g, bo, when, lo - bo->gpu, hi - lo);
+            }
+         }
       }
    }
    if (bytes) {

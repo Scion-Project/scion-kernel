@@ -571,6 +571,7 @@ cmd_stress(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, unsigned passes,
 
    uint32_t rnd = seed ? seed : 1;
    unsigned failed = 0, wrong = 0, trims = 0, said = 0;
+   mm_pass_checks = 1;
    uint64_t draws = 0;
    const double vp[6] = {0, 0, w, h, 0, 1};
    struct timespec start, end;

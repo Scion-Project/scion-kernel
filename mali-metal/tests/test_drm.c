@@ -1467,6 +1467,78 @@ test_bo_free_unlocked(void)
    K.mem = NULL;
 }
 
+static unsigned mr_clean_calls;
+static void
+mr_clean_hook(const void *cpu, uint64_t size)
+{
+   (void)cpu;
+   (void)size;
+   mr_clean_calls++;
+}
+
+static void
+test_multi_range_sync(void)
+{
+   k_reset();
+   struct mm_gpu *g = mm_drm_gpu_open();
+   CHECK(g, "multi_range_sync: open");
+   if (!g)
+      return;
+   const size_t P = 16384;
+   char *raw = mmap(NULL, 6 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+   CHECK(raw != MAP_FAILED, "multi_range_sync: mmap");
+   if (raw == MAP_FAILED) {
+      mm_drm_gpu_close(g);
+      mm_fake_gpu_destroy(K.mem);
+      K.mem = NULL;
+      return;
+   }
+   char *buf = (char *)(((uintptr_t)raw + P - 1) & ~(uintptr_t)(P - 1));
+   memset(buf, 0x33, 4 * P);
+   struct mm_bo bo = {0};
+   CHECK(g->ops->bo_import(g->impl, buf, 4 * P, "mr", &bo), "multi_range_sync: import");
+
+   struct mm_range rs[16];
+   for (unsigned i = 0; i < 16; i++)
+      rs[i] = (struct mm_range){.gpu = bo.gpu + i * 256, .size = 128, .written = false};
+
+   struct mm_drm_stats st0, st1;
+   mm_drm_gpu_stats(g, &st0);
+   mr_clean_calls = 0;
+   mm_cache_clean_hook = mr_clean_hook;
+   g->ops->sync(g->impl, rs, 16);
+   mm_cache_clean_hook = NULL;
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(mr_clean_calls == 16 && st1.host_sync_bytes - st0.host_sync_bytes == 16 * 128 &&
+            st1.host_sync_unmapped == st0.host_sync_unmapped,
+         "multi_range_sync: mapped BO cleaned %u calls / %llu bytes", mr_clean_calls,
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
+
+   /* Owner unmaps tail: multi-range span falls back per-range and skips the unmapped portion cleanly. */
+   CHECK(munmap(buf + P, 3 * P) == 0, "multi_range_sync: munmap tail");
+   struct mm_range mix[2] = {
+      {.gpu = bo.gpu, .size = 4096, .written = false},
+      {.gpu = bo.gpu + P, .size = 4096, .written = false},
+   };
+   mm_drm_gpu_stats(g, &st0);
+   mr_clean_calls = 0;
+   mm_cache_clean_hook = mr_clean_hook;
+   g->ops->sync(g->impl, mix, 2);
+   mm_cache_clean_hook = NULL;
+   mm_drm_gpu_stats(g, &st1);
+   CHECK(mr_clean_calls == 1 && st1.host_sync_bytes - st0.host_sync_bytes == 4096 &&
+            st1.host_sync_unmapped - st0.host_sync_unmapped == 4096,
+         "multi_range_sync: partial unmap cleaned %llu skipped %llu",
+         (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes),
+         (unsigned long long)(st1.host_sync_unmapped - st0.host_sync_unmapped));
+
+   munmap(raw, 6 * P);
+   g->ops->bo_free(g->impl, &bo);
+   mm_drm_gpu_close(g);
+   mm_fake_gpu_destroy(K.mem);
+   K.mem = NULL;
+}
+
 void
 mm_test_drm(void)
 {
@@ -1474,6 +1546,7 @@ mm_test_drm(void)
    test_frame_on_drm();
    test_many_buffers();
    test_unmapped_import();
+   test_multi_range_sync();
    test_failures();
    test_unfinished_jobs();
    test_hang_report();
