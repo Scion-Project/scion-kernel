@@ -2412,6 +2412,9 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
               : desc->type == 3 /* MTLTextureType2DArray: Mesa's layout of its slices as layers */
                  ? mm_image_new_array(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
                                       (unsigned)desc->array_length, levels, base)
+              : desc->type == 4 && base /* backed MTLTextureType2DMultisample (MM_MSAA): 4 samples in Mesa's layout */
+                 ? mm_image_new_msaa(d->dev, desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                     (unsigned)desc->samples, base)
                  : mm_image_new_dim(d->dev, desc->format, desc->type == 0 /* MTLTextureType1D */, desc->width,
                                     desc->height, levels, base, levels > 1 ? 0 : row_pitch);
    if (!t->image) {
@@ -2450,6 +2453,9 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    if (desc->type == 3 /* MTLTextureType2DArray: its slices */)
       return mm_image_size_array(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
                                  (unsigned)desc->array_length, desc->levels > 1 ? (unsigned)desc->levels : 1);
+   if (desc->type == 4 /* MTLTextureType2DMultisample */)
+      return mm_image_size_msaa(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                                (unsigned)desc->samples);
    if (desc->levels > 1)
       return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
@@ -2536,9 +2542,8 @@ mo_texture_new_held(NmbDevice *d, const struct NmbTextureDescriptor *desc)
       mm_set_call("texture_new");
       return NULL;
    }
-   if (memoryless || desc->type == 4 /* MTLTextureType2DMultisample: mo_texture_msaa_ok */) {
-      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only (backboardd's colours 1 and 2); and a
-       * multisampled texture of any storage (MM_MSAA), whose samples never leave the tile buffer */
+   if (memoryless) {
+      /* MTLStorageModeMemoryless: no memory, a target in the tile buffer only */
       return mo_texture_make(d, desc, NULL, 0, pitch, NULL, false);
    }
    struct mm_bo bo;
@@ -3828,6 +3833,10 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
       /* Depth32Float_Stencil8 (mo_texture_new_d32s8): two images, not Metal's one memory of the pair */
       MO_REFUSE(call, "mali-metal: not supported: the bytes of a Depth32Float_Stencil8 texture (MM_DEPTH: a "
                 "Depth32Float and a Stencil8 image; render into it and sample it)");
+      return false;
+   }
+   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */) {
+      MO_REFUSE(call, "mali-metal: not supported: CPU bytes on a 2DMultisample texture");
       return false;
    }
    if (mo_texture_held(t, call, "the CPU's access to"))
@@ -6680,7 +6689,7 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
    }
    /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
     * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
-   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */ && !mo_texture_cpu(t)) {
+   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */) {
       MMD_REFUSE("mali-metal: not supported: texture %u is a multisampled texture of format %llu, which has no memory "
                  "to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
                  (unsigned long long)t->desc.format);
