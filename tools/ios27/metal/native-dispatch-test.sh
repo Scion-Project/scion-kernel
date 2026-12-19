@@ -33,7 +33,10 @@ special = {
     "nmb_last_error": 'return "bridge: no error";',
 }
 with open(out, "w") as c:
-    c.write('#include <stdio.h>\n#include "bridge/NativeMetalObjects.h"\n#pragma GCC diagnostic ignored "-Wunused-parameter"\n')
+    c.write('#include <stdio.h>\n#include <stdlib.h>\n#include "bridge/NativeMetalObjects.h"\n#pragma GCC diagnostic ignored "-Wunused-parameter"\n')
+    # FAKE_PASS_BYTES: a bridge built from another header revision
+    c.write('uint64_t nmbx_pass_descriptor_bytes(void)\n{\n   const char *f = getenv("FAKE_PASS_BYTES");\n'
+            '   return f ? strtoull(f, NULL, 10) : sizeof(struct NmbRenderPassDescriptor);\n}\n')
     for ret, name, args in g.prototypes(header):
         sep = "" if ret.endswith("*") else " "
         c.write(f"{ret}{sep}{name}({g.named(args)})\n{{\n   {special.get(name, g.failure(ret, name))}\n}}\n")
@@ -205,6 +208,9 @@ marks() { cat "$1" "$1"@* 2>/dev/null; }
 
 run "$LOADER" compute
 check "no mtl2-native: the bridge, silently" "$out" '^DEVICE bridge native=0' '!native-metal'
+FAKE_PASS_BYTES=8 run "$LOADER"
+check "a bridge built from another header: no device, said why" "$out" '^DEVICE \(none\) native=0' \
+	'built from another NativeMetalObjects.h \(a 8-byte render pass descriptor, this frontend.s is [0-9]+\)'
 echo "SpringBoard, -dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"
 check "not listed: the bridge, silently" "$out" '^DEVICE bridge native=0' '!native-metal'
 echo "* -dispatchtest" > "$T/var/mtl2-native"; run "$LOADER"

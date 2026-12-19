@@ -592,6 +592,10 @@ nmd_bridge_open(const char *loader, const char *cache)
               "(metal2vulkan's wires 57 MiB a process; to allow it, add the process's name to %s)", NMD_VAR "/mtl2-bridge");
       return NULL;
    }
+   if (nmbx_pass_descriptor_bytes() != sizeof(struct NmbRenderPassDescriptor)) /* it would misread every render pass */
+      return nmd_log("native-metal: metal2vulkan's bridge was built from another NativeMetalObjects.h (a %llu-byte render "
+                     "pass descriptor, this frontend's is %zu): no Metal device for this process; rebuild the bridge",
+                     (unsigned long long)nmbx_pass_descriptor_bytes(), sizeof(struct NmbRenderPassDescriptor)), NULL;
    return nmb_device_open(loader, cache);
 }
 
@@ -605,13 +609,9 @@ nmd_device_open(const char *loader, const char *cache)
       return nmd_bridge_open(loader, cache);
    nmd_stay = nmd_listed(NMD_VAR "/mtl2-native-stay");
    nmd_recover = !nmd_stay && nmd_listed(NMD_VAR "/mtl2-native-recover");
-   nmd_recover_run = nmd_env_ul("MTL2_NATIVE_RECOVER_RUN", 30);
-   if (nmd_recover_run < 1)
+   if (!(nmd_recover_run = nmd_env_ul("MTL2_NATIVE_RECOVER_RUN", 30)))
       nmd_recover_run = 1;
-   if (nmd_stay)
-      nmd_unmark();
-   else
-      nmd_reap();
+   nmd_stay ? nmd_unmark() : (void)nmd_reap();
    nmd_marker_path(path, sizeof(path));
    FILE *m = nmd_stay ? NULL : fopen(path, "r");
    if (m) {
