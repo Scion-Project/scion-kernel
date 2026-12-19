@@ -44,7 +44,7 @@ def conf(path):
 
 def sh(script, env=None, cwd=None):
     e = dict(os.environ)
-    for k in ('IOS27_BUILD', 'WANT_BUILD', 'DEVICE_CLASS', 'BUILD_VERSION', 'IOS27_PRIVATE'):
+    for k in ('IOS27_BUILD', 'BASE', 'WANT_BUILD', 'DEVICE_CLASS', 'BUILD_VERSION', 'IOS27_PRIVATE'):
         e.pop(k, None)
     e.update(env or {})
     p = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=e, cwd=cwd)
@@ -111,6 +111,9 @@ with tempfile.TemporaryDirectory() as t:
     rc, out, err = sh('"%s" /nonexistent' % os.path.join(T27, 's9', 'prepare-root-inputs.sh'), {'IOS27_BUILD': '24B156'})
     check(rc == 1 and 'NOTE' not in err and 'no dyld_shared_cache_arm64e' in err,
           'prepare-root-inputs.sh takes 24B156 (supported: no note) with its own patch list')
+    rc, out, err = sh('"%s" /nonexistent' % os.path.join(T27, 's9', 'prepare-root-inputs.sh'), {'BASE': '24C69'})
+    check(rc == 1 and 'NOTE: build 24C69 is candidate' in err and 'no dyld_shared_cache_arm64e' in err,
+          'prepare-root-inputs.sh accepts BASE=24C69 as candidate with its own patch list')
     rc, out, err = sh('"%s" /nonexistent' % os.path.join(T27, 's9', 'prepare-root-inputs.sh'))
     check(rc == 1 and 'no dyld_shared_cache_arm64e' in err and 'NOTE' not in err, 'prepare-root-inputs.sh goes on for 24A446 as before')
 

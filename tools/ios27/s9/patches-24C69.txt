@@ -1,0 +1,8 @@
+# Single-word patches of the iOS 27.3 (24C69, iPhone12,1) shared cache for the S9 build: the 24C69 counterpart of
+# patches-24B156.txt. Each word was found in the builder's own 24C69 restore image by the function the 24B156 line names
+# (its symbol in the cache) and checked by instruction pattern; prepare-root-inputs.sh verifies every EXPECT word.
+0x1ac11c438 d503237f d65f03c0 SystemConfiguration: the wait-for-IOKit-to-quiesce block returns at once (Settings hung in it)
+0x1ab215a1c d503237f d65f03c0 SafariCore: WBSSetUpAccessToAppDataContainerWithIdentifier returns at once (kbd crashed on first use)
+0x184341ef8 36000294 14000014 QuartzCore: render_for_time never takes the 0.1 s (10 Hz) update clamp (tbz w20, #0 +0x50 -> b +0x50)
+0x1c78ef398 52800044 52800024 PosterFoundation: the poster viability dictionary asks for one resource value, not two (PosterBoard)
+0x1a6210bac 947a0299 1400000e CoreImage: a default CIContext without Metal is the software context, not nil (Settings symbol icons)

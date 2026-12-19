@@ -58,7 +58,7 @@ DEVICE=${DEVICE:-starlte}
 case $DEVICE in starlte|frankel) ;; *) echo "DEVICE=starlte or frankel" >&2; exit 2;; esac
 [[ $DEVICE == frankel ]] && export OVERLAY=${OVERLAY:-$IOS27_PRIVATE/overlay-frankel}
 . "$HERE/../builds/build-conf.sh"
-BUILD_VERSION=${BUILD_VERSION:-${IOS27_BUILD:-$(ios27_build_default)}}
+BUILD_VERSION=${BUILD_VERSION:-${IOS27_BUILD:-${BASE:-$(ios27_build_default)}}}
 OS_DMG=${OS_DMG:-$IPSW/$(ios27_build_get "$BUILD_VERSION" OS_DMG || true)}
 SYS_DMG=${SYS_DMG:-$IPSW/$(ios27_build_get "$BUILD_VERSION" SYSTEMOS_DMG || true)}
 APP_DMG=${APP_DMG:-$IPSW/$(ios27_build_get "$BUILD_VERSION" APPOS_DMG || true)}

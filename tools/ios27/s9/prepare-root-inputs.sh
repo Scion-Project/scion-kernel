@@ -26,7 +26,7 @@ TUNE_COMMIT=a43e3e512a2d8841678f4d4fc8dd28f513d8fbf7
 TUNE_SHA256=6915152432af67affe8369ae7c79d1c3f1c2ef49f72ac1b56da7ac6eb2c7ab51
 die() { echo "prepare-root-inputs: $*" >&2; exit 1; }
 . "$T27/builds/build-conf.sh"
-BUILD=${IOS27_BUILD:-$(ios27_build_default)}
+BUILD=${IOS27_BUILD:-${BASE:-$(ios27_build_default)}}
 ios27_build_check "$BUILD" || exit 1
 PATCHES=$(ios27_build_patches "$BUILD") || exit 1
 # the image the cache came from says its build, when the mount has it (the OS image does; a cryptex may not)

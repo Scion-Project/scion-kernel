@@ -161,6 +161,11 @@ def main():
         h = T.header('24A446', tables['24A446'])
         check('#define DISPLAY_RENDERER(d)      (*(void **)((d) + 0x150))' in h and
               '#define GLES_CONTEXT_SIZE        0xba0' in h, '24A446: its header writes the macros as sbca.c had them')
+    if '24C69' in tables:
+        h = T.header('24C69', tables['24C69'])
+        check('#define DISPLAY_RENDERER(d)      (*(void **)((d) + 0x158))' in h and
+              '#define GLES_CONTEXT_SIZE        0xbb0' in h, '24C69: its header has the grown GLES context (0xbb0) and the '
+              'display renderer at 0x158')
     functions = T.gl_functions()
     check(len(functions) == 136 and functions[20] == 'c3s', 'hakios.gl.h: 136 iOS 27 names, c3s at %d' % T.FUNCTION_C3S)
     for b in sorted(tables):
