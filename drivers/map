@@ -120,6 +120,7 @@ display/panel iokit/Kernel/hakios.backlight.cpp
 gpu      iokit/Kernel/hakios.gpu.cpp
 gpu/mali bsd/dev/hakios.mali.c
 gpu/mali bsd/dev/hakios.mali_va.h
+gpu/mali bsd/dev/hakios.starlte_gpu_irq.h
 gpu/mali iokit/Kernel/hakios.mali.cpp
 
 camera   bsd/dev/hakios.camera.c
