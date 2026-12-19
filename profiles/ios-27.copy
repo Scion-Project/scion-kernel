@@ -89,6 +89,7 @@ drivers/power/exynos/hakios.screen_off.h bsd/dev/hakios.screen_off.h
 drivers/power/exynos/hakios.anim_floor.h bsd/dev/hakios.anim_floor.h
 drivers/power/exynos/hakios.idle_big.h bsd/dev/hakios.idle_big.h
 drivers/power/exynos/hakios.ui_cores.h bsd/dev/hakios.ui_cores.h
+drivers/power/exynos/hakios.amp_policy.h osfmk/arm64/hakios.amp_policy.h
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c bsd/dev/hakios.exynos_pcie.c
 drivers/wifi/brcmfmac/hakios.brcmfmac.c bsd/dev/hakios.brcmfmac.c
 drivers/wifi/lx/hakios.lx.c bsd/dev/hakios.lx.c
