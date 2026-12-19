@@ -12,6 +12,9 @@
 # boots left there, 7.3 GB in dirs_cleaner on the Dec 2026 base. The freed blocks are not rewritten: the push to a phone
 # changes only the chunks that hold HFS's catalog, bitmap and journal.
 # CLEAN_VAR_TEMP=0 keeps it all (a channel root that is BASE plus the files above, nothing less).
+# The time zone is set (tools/ios27/fullroot/steps.d/41-timezone.sh: SCION_TZ, default Europe/Dublin), and the root's
+# /private/var/local/mtl2-env must hold every line of tools/ios27/fullroot/mtl2-env.required (after VARLOCAL_DIR's files):
+# MTL2-ENV-MISSING otherwise, the root still written but the run failed.
 # The cache fixes every root needs (Swift and audio timebase, CNTFRQ readers) are made sure of with channel/cachefix.sh:
 # a base pulled from a phone may lack them, and a channel root must not inherit that.
 # Each written file is read back. fsck_hfs -fn before and after. Run on the Mac mini (hdiutil); writes only OUT.img.
@@ -27,6 +30,9 @@ bash "$(dirname "$0")/cachefix.sh" $MNT || rc=1
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
 chmod 755 $MB/StarbiteMetal $MB/*.dylib 2>/dev/null
 if [ -n "$VL" ]; then for f in $(ls $VL); do cat "$VL/$f" > "$MNT/private/var/local/$f"; cmp -s "$VL/$f" "$MNT/private/var/local/$f" || { echo "READBACK $f"; rc=1; }; done; fi
+FR="$(dirname "$0")/../../tools/ios27/fullroot"
+bash "$FR/steps.d/41-timezone.sh" $MNT || { echo "TIMEZONE-FAILED"; rc=1; }      # the owner's zone (SCION_TZ, default Europe/Dublin)
+bash "$FR/mtl2-env-check.sh" $MNT/private/var/local/mtl2-env || { echo "MTL2-ENV-MISSING: put the lines in VARLOCAL_DIR's mtl2-env ($FR/mtl2-env.required)"; rc=1; }
 if [ -n "$WARM" ]; then
  q=$(awk '/^quartzcore/{print $2}' "$WARM/MANIFEST"); mm=$(awk '/^mali_metal/{print $2}' "$WARM/MANIFEST")
  qr=$(shasum -a 256 "$MNT/System/Library/Frameworks/QuartzCore.framework/default.metallib" | cut -c1-64); mr=$(shasum -a 256 "$MB/libmali_metal.dylib" | cut -c1-64)

@@ -35,6 +35,8 @@
 #       merged features are on by default: without them the pipelines that ask for them are refused and those processes go
 #       to metal2vulkan; phone 2's combined images N6 to N8 ran with all three; SWEET_MTL2_KERNEL_LIBS, which MM_VISIBLE
 #       serves on mali-metal, is 80-metal-ca.sh's). A line set to 0 on the phone turns one off at the next device open.
+#       Then every line of ../mtl2-env.required (HOT_MTL2_CONSOLE=1, STARBITE_DRM_FENCES=1, MM_AFBC=0, ...), a line of the same
+#       key replaced: the switches the stable roots run with, which check-root.sh and gate/channel/mkroot.sh require.
 #   The memory budget is the kernel's: boot-args sbm_cap_mb= / sbm_client_cap_mb= (or sweetspeed&134217728: 35 % of memory
 #   for all clients, half of that for one). On a phone, edit the three files and respring; they are read at each device open.
 # Runs after 80 and 82 (they write the first two files "exactly" at every build; this rewrites them when it is on). Idempotent.
@@ -68,8 +70,10 @@ RECOVER="${METAL_NATIVE_RECOVER-backboardd}"
 if [[ -n $RECOVER ]]; then same "$RECOVER" "$L/mtl2-native-recover"; else rm -f "$L/mtl2-native-recover"; fi
 touch "$L/mtl2-native-proven"; grep -q '^\* ' "$L/mtl2-native-proven" || printf 'backboardd 600 15\n* %s\n' "${METAL_PROVEN:-1 2}" >> "$L/mtl2-native-proven"
 touch "$L/mtl2-env"
+Q=$(cd "$(dirname "$0")/.." && pwd)/mtl2-env.required; RQ=$(grep -v '^#\|^$' "$Q")   # the switches every root carries
 T=$(mktemp); grep -v '^MM_LAZY_HEAP=\|^MM_IDLE_HEAP=\|^MM_MSAA=\|^MM_DEPTH=\|^MM_VISIBLE=' "$L/mtl2-env" > "$T" || true
-printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\nMM_MSAA=1\nMM_DEPTH=1\nMM_VISIBLE=1\n' >> "$T"
+for k in $(printf '%s\n' "$RQ" | cut -d= -f1); do grep -v "^$k=" "$T" > "$T.k" || true; mv "$T.k" "$T"; done
+printf 'MM_LAZY_HEAP=1\nMM_IDLE_HEAP=1\nMM_MSAA=1\nMM_DEPTH=1\nMM_VISIBLE=1\n%s\n' "$RQ" >> "$T"
 cmp -s "$T" "$L/mtl2-env" || cat "$T" > "$L/mtl2-env"; rm -f "$T"
 chown 0:0 "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-proven" 2>/dev/null || true
 [[ ! -f $L/mtl2-native-stay ]] || chown 0:0 "$L/mtl2-native-stay" 2>/dev/null || true

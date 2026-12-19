@@ -1,0 +1,15 @@
+# mtl2-env.required: the /private/var/local/mtl2-env lines every S9 iOS 27 root carries, whatever its iOS build.
+# steps.d/83-metal-everywhere.sh writes them (any other line of the same key is replaced); check-root.sh and
+# gate/channel/mkroot.sh refuse a root without one of them (mtl2-env-check.sh). They came into the 27.2 channel roots
+# by hand over November-December, so a root built from steps.d alone (iOS 27.3 24C69 on 19 Dec 2026) went without them.
+#   HOT_MTL2_CONSOLE=1         the plug-in's lines on the console: the gate's boot check waits for backboardd's
+#                              "native-metal: this launch is proven" there
+#   STARBITE_DRM_FENCES=1      PanVK waits for its fence's own chain, not the whole queue (docs/ios27/PERFORMANCE.md)
+#   SWEET_MTL2_CALLBACK_POOL=1 the runtime's callbacks on the plug-in's pool (default on; kept explicit as in stable)
+#   SWEET_MTL2_SURFACE_SWEEP=1 imports nothing else holds are let go (default on; kept explicit as in stable)
+#   MM_AFBC=0                  AFBC off: what every stable root has run since the AFBC GPU faults of December
+HOT_MTL2_CONSOLE=1
+STARBITE_DRM_FENCES=1
+SWEET_MTL2_CALLBACK_POOL=1
+SWEET_MTL2_SURFACE_SWEEP=1
+MM_AFBC=0

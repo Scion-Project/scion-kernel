@@ -140,6 +140,12 @@ if [[ -f $R/private/var/local/macho-lse.log ]]; then
     r=$("$PY" -I "$H/../lse/macho-lse.py" verify "$R" --log "$R/private/var/local/macho-lse.log" 2>&1 | tail -1)
     case $r in "verify: "*" ok, 0 bad") ok "Mach-O LSE rewrite: $r";; *) bad "Mach-O LSE rewrite: $r";; esac
 else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run, or run with ENABLE_MACHO_LSE=0)"; fi
+# the switches every root carries (mtl2-env.required, written by steps.d/83-metal-everywhere.sh): the 24C69 root of 19 Dec 2026
+# was built from steps.d without them and ran without HOT_MTL2_CONSOLE, STARBITE_DRM_FENCES and MM_AFBC=0
+if r=$(bash "$H/mtl2-env-check.sh" "$R/private/var/local/mtl2-env" 2>&1); then ok "${r#mtl2-env-check: }"; else bad "mtl2-env: $(echo "$r" | sed 's/^mtl2-env-check: //' | tr '\n' ';')"; fi
+# the time zone (steps.d/41-timezone.sh): the owner's, not iOS's US/Pacific
+tz=$(readlink "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
+[[ $tz == "/var/db/timezone/zoneinfo/${SCION_TZ:-Europe/Dublin}" ]] && ok "time zone ${tz#/var/db/timezone/zoneinfo/}" || bad "time zone: localtime -> ${tz:-nothing}, not ${SCION_TZ:-Europe/Dublin} (steps.d/41-timezone.sh)"
 # the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
 # marker directory it can write (the launch guard), else it never gets the native back end
 if [[ -s $R/private/var/local/mtl2-native ]]; then
