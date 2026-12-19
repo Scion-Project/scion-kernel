@@ -148,6 +148,99 @@ test_offer(void)
 	CHECK(amp_mode_valid(AMP_MODE_MAX) && !amp_mode_valid(AMP_MODE_MAX + 1), "valid modes");
 }
 
+static bool
+edge_eq(struct amp_edge a, struct amp_edge b)
+{
+	return a.allowed == b.allowed && a.steal == b.steal && a.weight == b.weight;
+}
+
+static void
+test_tuned(void)
+{
+	const struct amp_tune def = AMP_TUNE_DEFAULT;
+	const uint32_t froms[] = { AMP_BUCKET_DF, AMP_BUCKET_UT, AMP_BUCKET_BG, AMP_BUCKETS, AMP_TUNE_MODE };
+	const uint32_t spills[] = { 0, 16, AMP_SPILL_WEIGHT, AMP_SPILL_MAX, AMP_TUNE_MODE };
+
+	/* left to the modes, the tuning is the modes */
+	for (uint32_t m = 0; m <= AMP_MODE_MAX + 1; m++) {
+		for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
+			for (uint32_t ui = 0; ui < 2; ui++) {
+				CHECK(amp_home_tuned(m, ui, b, &def) == amp_home_tg(m, ui, b), "mode %u ui %u bucket %u: tuned home", m, ui, b);
+			}
+			for (uint32_t s = 0; s < 2; s++) {
+				for (uint32_t d = 0; d < 2; d++) {
+					CHECK(edge_eq(amp_edge_tuned(m, b, s, d, &def), amp_edge(m, b, s, d)), "mode %u bucket %u %u->%u: tuned edge",
+					    m, b, s, d);
+				}
+			}
+		}
+	}
+	/* every tuning: Edge's order, a home's own edge free, background never up, the interface's group only in mode 3 */
+	for (uint32_t i = 0; i < 5; i++) {
+		for (uint32_t j = 0; j < 5; j++) {
+			for (uint32_t k = 0; k < 5; k++) {
+				struct amp_tune t = { froms[i], froms[j], spills[k] };
+				for (uint32_t m = 0; m <= AMP_MODE_MAX; m++) {
+					for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
+						uint32_t hu = amp_home_tuned(m, true, b, &t), ho = amp_home_tuned(m, false, b, &t);
+						if (m != AMP_MODE_QOS_UI_P) {
+							CHECK(hu == ho, "mode %u: the interface's group placed apart", m);
+						}
+						if (b < AMP_BUCKET_DF || m == AMP_MODE_SYMMETRIC) {
+							CHECK(hu == AMP_P && ho == AMP_P, "mode %u bucket %u off the M3s", m, b);
+						}
+						if (b > 0) {
+							CHECK(!(amp_home_tuned(m, false, b - 1, &t) == AMP_E && ho == AMP_P), "mode %u: home order", m);
+						}
+						for (uint32_t s = 0; s < 2; s++) {
+							struct amp_edge e = amp_edge_tuned(m, b, s, s ^ 1u, &t);
+							if (b > 0) {
+								struct amp_edge up = amp_edge_tuned(m, b - 1, s, s ^ 1u, &t);
+								CHECK(!(e.allowed && !up.allowed) && !(e.steal && !up.steal), "mode %u bucket %u: Edge order", m, b);
+							}
+							if (m != AMP_MODE_SYMMETRIC && s == AMP_E && b == AMP_BUCKET_BG && (ho == AMP_E || hu == AMP_E)) {
+								CHECK(!e.allowed, "mode %u: background spills up", m);
+							}
+							/* a thread off its home can always go back unless it is background */
+							if ((ho == s || hu == s) && b != AMP_BUCKET_BG) {
+								CHECK(amp_edge_tuned(m, b, s ^ 1u, s, &t).allowed, "mode %u bucket %u: no way home", m, b);
+							}
+							if (m != AMP_MODE_SYMMETRIC && s == AMP_P) {
+								CHECK(e.weight == (spills[k] == AMP_TUNE_MODE ? AMP_SPILL_WEIGHT : spills[k]), "mode %u: spill weight %u",
+								    m, e.weight);
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	/* what each field does */
+	struct amp_tune t = { AMP_BUCKET_DF, AMP_TUNE_MODE, AMP_TUNE_MODE };
+	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, false, AMP_BUCKET_DF, &t) == AMP_E, "e_from DF: daemon default not on E");
+	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_DF, &t) == AMP_P, "e_from DF: interface default on E");
+	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_BG, &t) == AMP_P, "e_from DF: interface background on E");
+	t = (struct amp_tune){ AMP_TUNE_MODE, AMP_BUCKET_BG, AMP_TUNE_MODE };
+	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_BG, &t) == AMP_E, "ui_e_from BG: interface background on P");
+	CHECK(amp_home_tuned(AMP_MODE_QOS_UI_P, true, AMP_BUCKET_UT, &t) == AMP_P, "ui_e_from BG: interface utility on E");
+	CHECK(amp_home_tuned(AMP_MODE_QOS, true, AMP_BUCKET_UT, &t) == AMP_E, "ui_e_from in mode 1");
+	t = (struct amp_tune){ AMP_BUCKETS, AMP_TUNE_MODE, AMP_TUNE_MODE };
+	CHECK(amp_home_tuned(AMP_MODE_QOS, false, AMP_BUCKET_BG, &t) == AMP_P, "e_from none: background on E");
+	CHECK(amp_edge_tuned(AMP_MODE_QOS, AMP_BUCKET_BG, AMP_E, AMP_P, &t).allowed, "e_from none: background held on E");
+	/* values the tuning does not take are the mode's */
+	t = (struct amp_tune){ AMP_BUCKET_IN, 1, AMP_SPILL_MAX + 1 };
+	for (uint32_t m = 0; m <= AMP_MODE_MAX; m++) {
+		for (uint32_t b = 0; b < AMP_BUCKETS; b++) {
+			CHECK(amp_home_tuned(m, true, b, &t) == amp_home_tg(m, true, b), "mode %u: a bad ui_e_from taken", m);
+			CHECK(amp_home_tuned(m, false, b, &t) == amp_home(m, b), "mode %u: a bad e_from taken", m);
+			CHECK(edge_eq(amp_edge_tuned(m, b, AMP_P, AMP_E, &t), amp_edge(m, b, AMP_P, AMP_E)), "mode %u: a bad spill taken", m);
+		}
+	}
+	CHECK(!amp_tune_from_valid(AMP_BUCKET_IN) && amp_tune_from_valid(AMP_BUCKETS) && !amp_tune_from_valid(AMP_BUCKETS + 1),
+	    "from values");
+	CHECK(amp_tune_spill_valid(AMP_SPILL_MAX) && !amp_tune_spill_valid(AMP_SPILL_MAX + 1), "spill values");
+}
+
 int
 main(void)
 {
@@ -155,6 +248,7 @@ main(void)
 	test_edges();
 	test_rt();
 	test_offer();
+	test_tuned();
 	if (failures != 0) {
 		printf("amp-policy: %d failures\n", failures);
 		return 1;

@@ -24,6 +24,15 @@
  *      it is focal), SpringBoard's and backboardd's, whose every bucket prefers the M3s whatever its QoS. Their utility
  *      and background threads (layout, image decode, prewarm) then stay with the frames; daemons go to the A55s by QoS.
  *
+ * The tuning (kern.hakios.amp_e_from, amp_ui_e_from, amp_spill; struct amp_tune), read at each mode given:
+ *   e_from     the first bucket a thread group that is not the interface's runs on the A55s (AMP_BUCKET_DF, UT or BG;
+ *              AMP_BUCKETS: none), AMP_TUNE_MODE for the mode's own (UT in 1 and 3, DF in 2)
+ *   ui_e_from  the same for the interface's thread groups in mode 3 (AMP_TUNE_MODE: none, every bucket on the M3s)
+ *   spill      the weight of a spill from the M3s to the A55s and of an A55 bucket's spill up (AMP_TUNE_MODE: 64)
+ * Edges are per bucket, not per thread group: a bucket that prefers the A55s in any group spills up by the weight, and
+ * background that does never spills up (as the modes alone). Edge needs a lower QoS never less strict than a higher
+ * one; a "from" bucket keeps that, a mask could not.
+ *
  * Nothing here talks to hardware, takes a lock or allocates.
  */
 #ifndef HAKIOS_AMP_POLICY_H
@@ -53,6 +62,16 @@
 #define AMP_P_CORES             0xF0u
 
 #define AMP_SPILL_WEIGHT        64u     /* XNU's own default weight for a P -> E spill */
+#define AMP_SPILL_MAX           1024u   /* the largest weight the tuning takes */
+#define AMP_TUNE_MODE           0xFFFFFFFFu     /* a tuning field left to the mode */
+
+struct amp_tune {
+	uint32_t e_from;        /* AMP_BUCKET_DF..AMP_BUCKETS, or AMP_TUNE_MODE */
+	uint32_t ui_e_from;     /* the same, for the interface's thread groups in mode 3 */
+	uint32_t spill;         /* 0..AMP_SPILL_MAX, or AMP_TUNE_MODE */
+};
+
+#define AMP_TUNE_DEFAULT        ((struct amp_tune){ AMP_TUNE_MODE, AMP_TUNE_MODE, AMP_TUNE_MODE })
 
 struct amp_edge {
 	bool allowed;           /* a thread may be placed on the destination cluster */
@@ -107,6 +126,73 @@ amp_edge(uint32_t mode, uint32_t bucket, uint32_t src, uint32_t dst)
 		return none;
 	}
 	return amp_home(mode, bucket) == AMP_E ? weighted : free_spill;
+}
+
+/* a tuning field's value is one it takes (a "from" bucket: DF, UT, BG or none; a weight up to AMP_SPILL_MAX) */
+static inline bool
+amp_tune_from_valid(uint32_t from)
+{
+	return from == AMP_TUNE_MODE || (from >= AMP_BUCKET_DF && from <= AMP_BUCKETS);
+}
+
+static inline bool
+amp_tune_spill_valid(uint32_t spill)
+{
+	return spill == AMP_TUNE_MODE || spill <= AMP_SPILL_MAX;
+}
+
+/* the first bucket on the A55s, the tuning's or the mode's (AMP_BUCKETS: none) */
+static inline uint32_t
+amp_e_from(uint32_t mode, bool ui, const struct amp_tune *t)
+{
+	uint32_t from;
+
+	if (mode == AMP_MODE_SYMMETRIC || !amp_mode_valid(mode)) {
+		return AMP_BUCKETS;
+	}
+	if (ui && mode == AMP_MODE_QOS_UI_P) {
+		from = t->ui_e_from;
+		return amp_tune_from_valid(from) && from != AMP_TUNE_MODE ? from : AMP_BUCKETS;
+	}
+	from = t->e_from;
+	if (amp_tune_from_valid(from) && from != AMP_TUNE_MODE) {
+		return from;
+	}
+	return mode == AMP_MODE_QOS_DEFAULT_E ? AMP_BUCKET_DF : AMP_BUCKET_UT;
+}
+
+static inline uint32_t
+amp_spill(const struct amp_tune *t)
+{
+	return amp_tune_spill_valid(t->spill) && t->spill != AMP_TUNE_MODE ? t->spill : AMP_SPILL_WEIGHT;
+}
+
+/* amp_home_tg() with the tuning */
+static inline uint32_t
+amp_home_tuned(uint32_t mode, bool ui, uint32_t bucket, const struct amp_tune *t)
+{
+	return bucket >= amp_e_from(mode, ui, t) ? AMP_E : AMP_P;
+}
+
+/* amp_edge() with the tuning: a bucket on the A55s in any thread group spills up by the weight (background never) */
+static inline struct amp_edge
+amp_edge_tuned(uint32_t mode, uint32_t bucket, uint32_t src, uint32_t dst, const struct amp_tune *t)
+{
+	const struct amp_edge free_spill = { true, true, 0 };
+	const struct amp_edge weighted = { true, true, amp_spill(t) };
+	const struct amp_edge none = { false, false, 0 };
+	uint32_t from = amp_e_from(mode, false, t), ui_from = amp_e_from(mode, true, t);
+
+	if (src == dst || mode == AMP_MODE_SYMMETRIC || !amp_mode_valid(mode)) {
+		return free_spill;
+	}
+	if (src == AMP_P) {
+		return weighted;
+	}
+	if (bucket < from && bucket < ui_from) {
+		return free_spill;      /* no group keeps this bucket on the A55s */
+	}
+	return bucket >= AMP_BUCKET_BG ? none : weighted;
 }
 
 /* the realtime edge from src to dst: symmetric spills both ways, the QoS modes keep realtime on its cluster (XNU's default) */

@@ -47,5 +47,13 @@ interface groups not exempt|s/return mode == AMP_MODE_QOS_UI_P \&\& ui ? AMP_P :
 every group exempt in mode 3|s/return mode == AMP_MODE_QOS_UI_P \&\& ui ? AMP_P : amp_home(mode, bucket);/return (void)ui, mode == AMP_MODE_QOS_UI_P ? AMP_P : amp_home(mode, bucket);/
 mode 3 places as symmetric|s/^\tcase AMP_MODE_QOS_UI_P:$//
 an unknown mode is not symmetric|s/return mode <= AMP_MODE_MAX;/return mode <= AMP_MODE_MAX + 2;/
+tuned utility spills up freely|s/return bucket >= AMP_BUCKET_BG ? none : weighted;/return bucket >= AMP_BUCKET_BG ? none : free_spill;/
+tuned background spills up|s/return bucket >= AMP_BUCKET_BG ? none : weighted;/return bucket > AMP_BUCKET_BG ? none : weighted;/
+tuning ignores the interface's from|s/if (bucket < from \&\& bucket < ui_from) {/if (bucket < from \&\& ui_from != 0) {/
+interface from in every mode|s/if (ui \&\& mode == AMP_MODE_QOS_UI_P) {/if (ui) {/
+interface defaults to the daemons' rule|s/return amp_tune_from_valid(from) \&\& from != AMP_TUNE_MODE ? from : AMP_BUCKETS;/return amp_tune_from_valid(from) \&\& from != AMP_TUNE_MODE ? from : AMP_BUCKET_UT;/
+tuning takes interactive buckets|s/from >= AMP_BUCKET_DF \&\& from <= AMP_BUCKETS/from >= AMP_BUCKET_FG \&\& from <= AMP_BUCKETS/
+tuned spill unbounded|s/return spill == AMP_TUNE_MODE || spill <= AMP_SPILL_MAX;/return spill != 0 || spill == 0;/
+tuned spill ignored|s/return amp_tune_spill_valid(t->spill) \&\& t->spill != AMP_TUNE_MODE ? t->spill : AMP_SPILL_WEIGHT;/return (void)t, AMP_SPILL_WEIGHT;/
 BROKEN
 echo "amp-policy: $n broken variants, each failed as it must"
