@@ -359,9 +359,12 @@ if len(sys.argv) > 3:
 json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "plan.json"), "w"))
 '''
 
-    def plan(name, prs, res=None, cfg=None):
+    def plan(name, prs, res=None, cfg=None, seen=None):
         home = os.path.join(t, name)
         os.makedirs(os.path.join(home, "repo"))
+        if seen:
+            os.makedirs(os.path.join(home, "state"), exist_ok=True)
+            json.dump(seen, open(os.path.join(home, "state", "queue-seen.json"), "w"))
         if cfg:
             json.dump(cfg, open(os.path.join(home, "config.json"), "w"))
         subprocess.run(["git", "clone", "-q", "--bare", src, os.path.join(home, "repo/scion-kernel.git")], check=True, capture_output=True)
@@ -377,7 +380,12 @@ json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "
            a_pr(3, "MERGE TRAIN 4: a batch", "2026-12-12T09:00:00Z", "3" * 40), a_pr(4, "from a fork", "2026-12-12T13:00:00Z", "4" * 40, "someone/fork"),
            a_pr(5, "its repository is gone", "2026-12-12T13:30:00Z", "5" * 40, None), a_pr(6, "already tested", "2026-12-12T14:00:00Z", "6" * 40)]
     q = plan("plan1", prs, {"6" * 40: {"run": "r6", "state": "success", "pr": 6, "ref": "b6", "time": "2026-12-12T14:10:00Z"}})
-    check("the queue: main's untested head first, then a merge train, then pull requests newest first; forks and tested heads are not in it",
+    check("the queue: main's untested head first, then a merge train, then pull requests oldest first; forks and tested heads are not in it",
+          q == [[None, "main"], [3, "b3"], [1, "b1"], [2, "b2"]], q)
+    # a head seen long ago waits less than one updated since: #2 was seen first, #1 was pushed again (a new head) later
+    seen = {"2" * 40: "2026-12-12T08:00:00Z", "1" * 40: "2026-12-12T11:00:00Z"}
+    q = plan("plan1s", prs, {"6" * 40: {"run": "r6", "state": "success", "pr": 6, "ref": "b6", "time": "2026-12-12T14:10:00Z"}}, seen=seen)
+    check("the queue: a pull request waiting since an earlier head goes before one updated more recently but seen later",
           q == [[None, "main"], [3, "b3"], [2, "b2"], [1, "b1"]], q)
     q = plan("plan2", prs, {"0" * 40: {"run": "r0", "state": "success", "ref": "main", "time": "2026-12-12T15:00:00Z"}})
     check("the queue: when the newest finished run was a main head, one pull request goes before main's new head",
