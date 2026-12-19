@@ -207,3 +207,91 @@ under the 70 °C big-core cap (1586 MHz). That works against the on side, so the
 - The Settings list, ~52: ~5 a second with nothing awake that we see, i.e. the app (Preferences) itself not committing,
   plus ~3 with SpringBoard awake.
   The raise does not touch apps.
+
+## 8. What the remaining holes are, and two CPU levers (19 December 2026)
+
+Phone 2, iOS 27 24B156, kernels of the ch-n4..ch-n7 line and the test kernel `pacing-arms-pa1`; holes classified by
+`holes.py` (the FBT ring: every motion refresh that shows no new frame), fps = frames shown a second. M = measured, I = inferred.
+
+**The holes are the client's main thread, CPU-bound (M).** A main-thread observer (`tools/ios27/metal/frameobs.m`, built into
+`m.dylib`, off unless `/private/var/local/frameobs_on` exists; `speed/frameobs-phase.py` aligns it with the FBT ring) and a 1 kHz
+main-thread sampler (`mt_prof`, thread state and backtrace per sample) show:
+- the client's frame work (Preferences in Settings, SpringBoard on the home screen) starts at a fixed late phase, about T+12 ms
+  after the tick, and normally lasts 1-3 ms (8 ms in the switcher);
+- the refreshes left empty are fed by frames whose main-thread work from that start runs past the next tick: spans longer
+  than 16.7 ms in which the thread is RUNNING 96-99.9 % of the samples (SwiftUI/AttributeGraph in Settings,
+  SpringBoardHome and widgets on the home screen). They are not waits on locks, IPC, or the GPU.
+
+**Dead ends (M, each one boot or one switch, holes and the client's start unchanged):**
+- the server's phase, `kern.hakios.sweetfb_fi_shift` swept from 0 to +8000 us: the client's start moves 1:1 with it (T+12 at 0,
+  T+4 at +8000). The client-to-server gap is fixed inside CoreAnimation (about 6.5 ms), so no shift gives the client more time;
+- `IOMFBDisplayRefresh` / the CAV path (the server told about each refresh): no change;
+- CoreAnimation's environment: client preferred latency, triple-buffered latency, `CA_DISPLAY_LINK_SHIFT=0.008`: no change
+  (with the shift, render-late 131, no-swap 17).
+
+**Where the main thread runs (M).** XNU here is symmetric (`hw.nperflevels=1`, clutch, one processor set) and
+`sweetspeed&65536` recommends cpu0 (an A55) with the four M3s (0xf1). The UI's main threads spend 16-25 % of their running time
+on cpu0, which in most windows sits at 455-715 MHz (it reaches 1794 only at full load); the M3s stay at 1794 MHz, Samsung's
+ceiling with three or four on.
+
+**Two levers, one test kernel, three arms (M).**
+The test kernel `pacing-arms-pa1` (never a channel default) carried both, switchable at run time, so one boot gave every arm:
+- `kern.hakios.ui_cpu0` (rule `drivers/power/exynos/hakios.ui_cores.h`): 1 takes cpu0 out of the recommended set while the
+  interface is in use and for 500 ms after; bound threads and interrupts stay where they are.
+- `kern.hakios.m3off_hold`: with the test defaults `m3off=2 ocp_guard=1 cpufreq_gov_big_max=2314000` it holds two M3s
+  offline, so the other two may run at 2314 MHz (Samsung's limit for two on). It gives them back at 70 C; the 75 C stop
+  is unchanged.
+
+Gate `fps.sh 1` per arm, shown/s from `holes.py`. Holes are render-late plus no-swap over the four workloads. Stalls are
+main-thread RUNNING runs of 16.7 ms or more in 17 s of `mt_prof` at 1 kHz (SpringBoard for flicks and open/close, Preferences
+for Settings), given as count / total ms. ABBA order base, cpu0, m3, m3, cpu0, base; each cell gives both runs.
+
+| Arm | Flicks | Settings | Open/close | Switcher | Holes | Stalls fl / se / oc | Big zone mean / max |
+|---|---|---|---|---|---|---|---|
+| base | 58.44, 58.68 | 55.87, 56.16 | 57.28, 56.82 | 54.93, 55.42 | 114, 110 | 92/2549, 66/5499, 47/1314; 91/2505, 69/5038, 51/1331 | 53.5 / 64 C |
+| `ui_cpu0=1` | 58.89, 58.89 | 56.74, 56.50 | 57.56, 56.97 | 55.07, 56.16 | 102, 96 | 76/2010, 61/3958, 50/1203; 74/1999, 59/4207, 46/1185 | 53.4 / 64 C |
+| `ui_cpu0=1` + hold | 57.95, 57.68 | 56.10, 56.93 | 56.97, 56.02 | 55.59, 56.12 | 112, 111 | (not comparable, below) | 55 / 70.7 C |
+
+With the hold, the governor put the two M3s at 1794 MHz more often than at 2314, because the rate follows load. A second
+ABBA forced 2314 while frames move (`kern.hakios.gov_frame_big=2314000`, 467 of 544 governor lines at 2314):
+
+| Arm | Flicks | Settings | Open/close | Switcher | Holes | Big zone max |
+|---|---|---|---|---|---|---|
+| `ui_cpu0=1` | 58.95, 59.10 | 55.44, 56.62 | 56.92, 57.19 | 56.40, 55.61 | 104, 99 | 63 C |
+| `ui_cpu0=1` + 2 M3s at 2314 | 58.06, 58.17 | 56.30, 57.26 | 57.45, 56.04 | 56.33, 54.80 | 98, 119 | 71.6 C |
+
+- **cpu0 kept from the UI wins everywhere.**
+  - fps: +0.3 to +0.6 on each workload.
+  - Holes: -12 %.
+  - Main-thread stall time: flicks -22 %, Settings -26 %, open/close -12 %.
+  - Temperature: unchanged.
+  - It is on by default (xnu `kern.hakios.ui_cpu0`, boot-arg `ui_cpu0=`, 0 restores the old behaviour).
+- **Two M3s at 2314 do not pay.**
+  - fps: flicks about 0.9 lower, the rest within noise.
+  - Heat: the big zone reaches 70 C within seconds of a gesture, and at idle sits above the gate's 52 C cool-down line.
+  - Its stall counts are not comparable: the sampler is starved with two M3s and three A55s offered (3,000 of 17,000 samples
+    missing, 200-360 gaps over 3 ms), so running time is under-counted.
+  - The hold stays a test switch, off.
+
+**Settings' updater, again (M).** With the 11 December fix the indexing-progress row polls about every 5 s. The roots of the
+ch-n* channels were built from a base without cache-pipeline steps 5c (`swift-timebase.py`) and 5d (`audio-timebase.py`), so
+`Task.sleep`/`ContinuousClock.sleep` returned at once again and `spotlightknowledged.updater` ran at 40-90 % whenever
+Settings was open. The updater itself is present and works; what it does is answer a poll that comes too often.
+`gate/channel/mkroot.sh` now runs `gate/channel/cachefix.sh`, which applies 5c, 5d and 5e (`cntfrq-fix.py`) to every root it
+builds and checks each with `--dry-run` ("already patched"), so a channel root can no longer lose them (#843).
+On phone 2 with the fixed root (ch-n7's root plus 5c and 5d), the updater used 1.94 s of CPU in 30 minutes covering seven
+gate Settings runs, against 1:22 in 43 minutes on ch-n7's root.
+
+**Emulated LSE atomics (I).** The M3s lack ARMv8.1 LSE; the cache's LSE atomics are rewritten to LL/SC bodies
+(`fullroot/pipeline/cache/aot/rewrite-grow.py`). They account for about 10-13 % of the UI threads' samples on the M3s. A CAS
+there is a branch to a per-site thunk (STR x30, BL), a shared body (SUB sp, STP, MRS TPIDR_EL0 and TBNZ to pick the A55's native
+op or the loop, LDAXR/compare/STLXR loop, DMB ISH for the fully ordered forms, MOV, LDP, ADD sp, RET), and the thunk's
+LDR x30 and B back: about 18 instructions and four taken branches around a two-instruction loop. The barrier is not
+redundant (an LSE `...AL` atomic is fully ordered; the LL/SC pair alone is not; Linux's arm64 LL/SC fallback does the same),
+and a failed CAS already skips it. What can be tightened: per-site self-contained stubs (no BL/RET, no x30 save) for the
+hottest sites ranked by sampled PC, and the M3 loop as the fall-through of the dual test. An inline fast path is not possible:
+the site is one instruction. Expect a fraction of the 10-13 %, not all of it; a separate change.
+
+**Caution.** `kern.hakios.sweetprof` (the kernel's per-pid profiler) is not for runs that are measured afterwards on the same
+boot: after one use backboardd's idle CPU tripled and the GPU interrupt was lost (#841). The userland samplers (`bb_prof`,
+`mt_prof`) are fine.
