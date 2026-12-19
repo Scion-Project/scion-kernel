@@ -273,11 +273,42 @@ test_nmea(void)
 	CHECK("other sentences ignored", nf_feed(&s, sum("$GPGSV,1,1,01,01,45,090,40"), &e) == 0);
 }
 
+/* the made-up epochs scion-gnssd -T gives locationd go through the parser as the chip's would */
+static void
+test_made_up(void)
+{
+	static const double pts[][2] = { { 0.5, 0.5 }, { -33.25, 151.125 }, { 51.75, -0.375 }, { -12.5, -45.25 } };
+	int64_t ms = unix_of(2026, 12, 18, 23, 59, 58) * 1000 + 250;
+	char buf[400], *line, *save;
+	struct nf_state s;
+	struct nf_epoch e;
+	struct gw_fix f;
+
+	for (size_t i = 0; i < sizeof(pts) / sizeof(pts[0]); i++) {
+		int closed = 0, r;
+
+		nf_reset(&s);
+		CHECK("made-up epoch written", nf_test_epoch(ms, pts[i][0], pts[i][1], buf, sizeof(buf)) > 0);
+		if (i == 0) CHECK("made-up: NMEA's field widths", strstr(buf, ",0030.0000,N,00030.0000,E,") != NULL);
+		for (line = strtok_r(buf, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save))
+			if ((r = nf_feed(&s, line, &e)) == 1) closed++;
+			else CHECK("made-up sentence taken", r == 0);
+		CHECK("made-up: one epoch, all sentences good", closed == 1 && s.sentences == 3 && s.bad == 0);
+		CHECK("made-up: position", fabs(e.lat - pts[i][0]) < 1e-6 && fabs(e.lon - pts[i][1]) < 1e-6);
+		CHECK("made-up: time", e.unix_ms == ms - 250 + 250 / 10 * 10);
+		CHECK("made-up: 3D, 9 used", e.valid && e.dim == 3 && e.sats_used == 9 && e.has_alt);
+		CHECK("made-up: a fix locationd takes", nf_to_fix(&e, 18, 1, &f) && f.content == GW_CONTENT_3D &&
+		    f.hacc_major < 10 && f.vacc > 0 && f.reliability == GW_REL_HIGH);
+	}
+	CHECK("made-up: too small a buffer", nf_test_epoch(ms, 0.5, 0.5, buf, 100) == 0);
+}
+
 int
 main(void)
 {
 	test_wire();
 	test_nmea();
+	test_made_up();
 	printf("gpsd-wire-test: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

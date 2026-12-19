@@ -11,7 +11,7 @@
 #   ENABLE_GNSS=0           off.   undo: the directory taken off the root, and the provider's job and preference as they were.
 #   ENABLE_GNSS_PROVIDER=1  launchd's com.apple.gpsd job starts scion-gnssd instead of Apple's gpsd (which stays off), its
 #                           disabled override is taken out, and locationd's UseLegacyLibXpc is set, which makes locationd
-#                           use that service (tools/ios27/gnss/provider-root.py). Off by default until its phone test
+#                           use that service, and Location Services is switched on (tools/ios27/gnss/provider-root.py). Off by default until its phone test
 #                           passes: without it the files wait for gnssrun, by hand.
 #   GNSS_BIN_DIR=DIR        take gnssrun and scion-gnssd from DIR instead of building them (a build without Xcode, the host test)
 #   GNSS_OWNERS_LATER=1     a build without sudo (an owners-off mount): the step does not stop when what it installed is not

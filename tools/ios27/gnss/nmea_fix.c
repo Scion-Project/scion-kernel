@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAXF 24
 #define GPS_EPOCH_UNIX 315964800LL     /* 6 January 1980 00:00:00 UTC */
@@ -197,4 +198,50 @@ nf_to_fix(const struct nf_epoch *e, int leap, uint64_t received_ns, struct gw_fi
 		}
 	}
 	return gw_fix_ok(f);
+}
+
+/* "$body*hh\r\n" appended at buf+*n; false when it does not fit */
+static bool
+put(char *buf, size_t cap, size_t *n, const char *body)
+{
+	unsigned x = 0;
+	int k;
+
+	for (const char *p = body + 1; *p; p++) x ^= (unsigned char)*p;
+	k = snprintf(buf + *n, cap - *n, "%s*%02X\r\n", body, x);
+	if (k < 0 || (size_t)k >= cap - *n) return false;
+	*n += (size_t)k;
+	return true;
+}
+
+/* signed degrees -> "ddmm.mmmm,H" (dddmm.mmmm for a longitude) */
+static void
+nmea_angle(double x, bool lon, char *out, size_t cap)
+{
+	char h = lon ? (x < 0 ? 'W' : 'E') : (x < 0 ? 'S' : 'N');
+	double a = fabs(x), d = floor(a);
+
+	snprintf(out, cap, lon ? "%03d%07.4f,%c" : "%02d%07.4f,%c", (int)d, (a - d) * 60, h);
+}
+
+size_t
+nf_test_epoch(int64_t unix_ms, double lat, double lon, char *buf, size_t cap)
+{
+	time_t t = (time_t)(unix_ms / 1000);
+	struct tm tm;
+	char hms_s[16], date[8], la[24], lo[24], s[160];
+	size_t n = 0;
+
+	if (cap == 0 || gmtime_r(&t, &tm) == NULL) return 0;
+	snprintf(hms_s, sizeof(hms_s), "%02d%02d%02d.%02d", tm.tm_hour, tm.tm_min, tm.tm_sec, (int)(unix_ms % 1000 / 10));
+	snprintf(date, sizeof(date), "%02d%02d%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year % 100);
+	nmea_angle(lat, false, la, sizeof(la));
+	nmea_angle(lon, true, lo, sizeof(lo));
+	buf[0] = 0;
+	snprintf(s, sizeof(s), "$GNGGA,%s,%s,%s,1,09,0.9,10.0,M,0.0,M,,", hms_s, la, lo);
+	if (!put(buf, cap, &n, s)) return 0;
+	if (!put(buf, cap, &n, "$GNGSA,A,3,01,03,06,09,12,17,19,22,25,,,,1.5,0.9,1.2")) return 0;
+	snprintf(s, sizeof(s), "$GNRMC,%s,A,%s,%s,0.0,,%s,,,A", hms_s, la, lo, date);
+	if (!put(buf, cap, &n, s)) return 0;
+	return n;
 }

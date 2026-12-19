@@ -6,13 +6,15 @@
  * receiver brought up on START (gnss_bringup.h) with START_COMPLETED once it searches, STOP_COMPLETED on STOP, and one
  * PVTM a second while the on-chip engine reports a fix (its NMEA, nmea_fix.h).
  *
- *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v]
+ *   scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v] [-T]
  *     -f   the ESW pieces (default /private/var/hakios/gnss)
  *     -c   without a satellite tracked for this long, gnss_stop + gnss_start (default 120)
  *     -m   GLONASS and Galileo besides GPS (gnss_bringup.h; default: the engine's own GPS-only search)
  *     -a   the receiver on from the start and kept on (a test: fixes reach locationd only between its START and STOP;
  *          its EXIT is noted, not obeyed)
  *     -v   one log line per request (its type) and per completion sent
+ *     -T   a test without the chip or the sky: made-up fixes at TEST_LAT, TEST_LON (open sea, so never mistaken for a
+ *          real one) go through the same NMEA path to locationd, once a second while it wants the receiver on
  *     -P   leave locationd's preferences alone (by default UseLegacyLibXpc is set in com.apple.locationd for mobile,
  *          which makes locationd use the client that talks to com.apple.gpsd; it takes effect at its next start)
  *
@@ -36,6 +38,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* libxpc: the iPhoneOS SDK has no headers for the listener side; the library is in libSystem */
@@ -62,13 +65,15 @@ const void *xpc_dictionary_get_data(xpc_object_t, const char *, size_t *);
 void xpc_dictionary_set_data(xpc_object_t, const char *, const void *, size_t);
 
 #define LEAP_SECONDS 18                 /* GPS - UTC since 2017 */
+#define TEST_LAT 0.5                    /* -T's made-up position: the Gulf of Guinea, nowhere a phone is */
+#define TEST_LON 0.5
 
 static dispatch_queue_t q;              /* XPC and everything sent to locationd */
 static xpc_connection_t client;
 static uint64_t started_ns;
 static const char *esw_dir = GB_DEFAULT_DIR;
 static double checkpoint_s = 120;
-static bool multi, verbose, always_on;
+static bool multi, verbose, always_on, test_fixes;
 
 /* asked by locationd (q), done by the chip thread */
 static atomic_bool want_on;
@@ -219,15 +224,13 @@ serve(void)
 static struct gr_state rep;
 static struct nf_state nf;
 
+/* one NMEA sentence from the engine; a closed epoch with a fix goes to locationd */
 static void
-on_text(const char *line, void *ctx)
+take_sentence(const char *s)
 {
-	char s[200];
 	struct nf_epoch e;
 	struct gw_fix f;
 
-	(void)ctx;
-	if (!gr_onchip_sentence(line, s, sizeof(s))) { (void)gr_chunk(&rep, line); return; }
 	(void)gr_nmea(&rep, s);
 	if (nf_feed(&nf, s, &e) != 1) return;
 	if (!nf_to_fix(&e, LEAP_SECONDS, now_ns(), &f)) return;
@@ -239,6 +242,16 @@ on_text(const char *line, void *ctx)
 		if (gw_pvtm(&w, &fx, now_ns())) { n_pvtm++; send_msg("gpsdIndication", &w); }
 		else n_pvtm_refused++;
 	});
+}
+
+static void
+on_text(const char *line, void *ctx)
+{
+	char s[200];
+
+	(void)ctx;
+	if (gr_onchip_sentence(line, s, sizeof(s))) take_sentence(s);
+	else (void)gr_chunk(&rep, line);
 }
 
 static void
@@ -344,6 +357,44 @@ chip_thread(void *arg)
 	return NULL;
 }
 
+/* -T: the chip thread's part played with made-up epochs, one a second */
+static void *
+test_thread(void *arg)
+{
+	unsigned since_log = 0;
+
+	(void)arg;
+	for (;;) {
+		bool want = always_on || atomic_load(&want_on);
+		int rx = atomic_load(&receiver);
+		struct timespec ts;
+
+		if (atomic_load(&quit)) { say("exit (test: %u epochs, %u with a fix)", nf.epochs, nf.fixes); exit(0); }
+		clock_gettime(CLOCK_REALTIME, &ts);
+		if (want && rx != RX_SEARCHING) {
+			gr_reset(&rep);
+			nf_reset(&nf);
+			say("receiver (test): made-up fixes at the test point");
+			set_rx(RX_SEARCHING);
+		} else if (!want && rx == RX_SEARCHING) {
+			say("receiver (test): stopped (%u epochs, %u with a fix)", nf.epochs, nf.fixes);
+			set_rx(RX_OFF);
+		} else if (rx == RX_SEARCHING) {
+			char buf[400], *line, *save;
+
+			if (nf_test_epoch((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, TEST_LAT, TEST_LON, buf, sizeof(buf)) > 0)
+				for (line = strtok_r(buf, "\r\n", &save); line != NULL; line = strtok_r(NULL, "\r\n", &save))
+					take_sentence(line);
+		}
+		if (++since_log >= 60) {
+			since_log = 0;
+			say("receiver %s (test): epochs %u, fixes %u", rx_names[atomic_load(&receiver)], nf.epochs, nf.fixes);
+		}
+		usleep((useconds_t)(1000000 - ts.tv_nsec / 1000));
+	}
+	return NULL;
+}
+
 /* ---- main ---------------------------------------------------------------------------------------------------- */
 
 static void
@@ -378,7 +429,7 @@ main(int argc, char **argv)
 	int c;
 	static dispatch_source_t counts, term;
 
-	while ((c = getopt(argc, argv, "f:c:amPv")) != -1) {
+	while ((c = getopt(argc, argv, "f:c:amPvT")) != -1) {
 		switch (c) {
 		case 'f': esw_dir = optarg; break;
 		case 'c': checkpoint_s = atof(optarg); break;
@@ -386,18 +437,20 @@ main(int argc, char **argv)
 		case 'm': multi = true; break;
 		case 'P': pref = false; break;
 		case 'v': verbose = true; break;
+		case 'T': test_fixes = true; break;
 		default:
-			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v]\n");
+			fprintf(stderr, "usage: scion-gnssd [-f ESW_DIR] [-c CHECKPOINT_S] [-a] [-m] [-P] [-v] [-T]\n");
 			return 2;
 		}
 	}
 	if (checkpoint_s < 30) checkpoint_s = 30;
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	started_ns = now_ns();
-	say("start; ESW from %s", esw_dir);
+	if (test_fixes) say("start; TEST: made-up fixes, not the receiver");
+	else say("start; ESW from %s", esw_dir);
 	if (pref) legacy_client_pref();
 	q = dispatch_queue_create("scion-gnssd", DISPATCH_QUEUE_SERIAL);
-	if (pthread_create(&t, NULL, chip_thread, NULL) != 0) { say("no thread: %s", strerror(errno)); return 1; }
+	if (pthread_create(&t, NULL, test_fixes ? test_thread : chip_thread, NULL) != 0) { say("no thread: %s", strerror(errno)); return 1; }
 	dispatch_async(q, ^{ serve(); });
 	signal(SIGTERM, SIG_IGN);       /* launchd's stop: the chip thread leaves cleanly (the job's ExitTimeOut covers a bring-up) */
 	term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, q);
