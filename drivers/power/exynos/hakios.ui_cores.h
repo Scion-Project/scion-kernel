@@ -19,12 +19,12 @@
  * A recommendation moves no bound thread (an FP16 pin to an A55, a per-CPU kernel thread) and no interrupt: cpu0 still
  * runs those. The mask given back always keeps a core other than cpu0, or is the caller's own.
  *
- * Why mode 3: mode 1 also holds cpu0 out on the lock screen, whose poster (MercuryPosterExtension) animates without a
- * finger. Its FP16 thread is pinned to the A55s, which then carry nothing else; the governor sees no load there and keeps
- * them at 455 MHz. Pressing Power 5-6 s after a wake was then ignored in 7 of 17 locks (2 of 17 with cpu0 offered): the
- * key reached the HID client, nothing followed, and the display went off at the lock screen's own timeout, about 11 s
- * after the wake (PACING.md). The stall win of mode 1 was measured on finger-driven workloads (flicks, Settings, open/close), which
- * mode 3 keeps.
+ * Why mode 3: mode 1 holds cpu0 out whenever frames move, with or without a finger. After an unlock Home animates at
+ * 60 fps for 5-8 s with no finger down; mode 1 keeps cpu0 out all that time, the A55s then carry only FP16-pinned threads
+ * and sit at 455 MHz (with cpu0 offered, cpu0 runs at 1794 MHz and 60-100 % load in that phase). A Power press made in
+ * it was acted on 4.4-5.4 s late in 7 of 17 locks (2 of 17 with cpu0 offered; the gate counts them as "not dark" and
+ * "wake press lost"). Mode 3 gives cpu0 back once the finger has been gone UICORES_TOUCH_MS and holds it offered from
+ * the press, and the stall win of mode 1 was measured on finger-driven workloads (flicks, Settings, open/close).
  *
  * Nothing here talks to hardware, takes a lock or allocates; the caller owns the state.
  */

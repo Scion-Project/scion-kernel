@@ -276,16 +276,18 @@ ABBA forced 2314 while frames move (`kern.hakios.gov_frame_big=2314000`, 467 of 
       | 0 | 14 | 1 | 2 |
       | 1 | 7 | 3 | 7 |
 
-    - The late ones are mostly not slow fades but ignored presses. Each was the press 5-6 s after a wake: the key reached
-      the HID client, no ambient-light stop and no backlight fade followed, and the display went off about 11 s after
-      the wake (the lock screen's own timeout). Both clusters were near idle in the gap (big 13-34 %, A55s 0 %): a wait,
-      not a starved core.
-    - What differs: on the lock screen the poster (MercuryPosterExtension) animates with no finger down, so mode 1 holds
-      cpu0 out the whole time. The poster's FP16 thread is pinned to the A55s, which then carry nothing else; the
-      governor sees no load there and keeps them at 455 MHz (328 governor lines at 455, 42 at 1794; with cpu0 offered 45 and
-      312). Which userland thread waits on what is not proven yet (stackshot on the next lock A/B).
+    - The late ones are presses acted on 4.4-5.4 s late, not slow fades. `gate/suite/lock.sh` wakes, swipes up to Home,
+      and presses Power 3-4 s later. After the swipe Home animates at 60 fps for 5-8 s with no finger down (the governor's
+      61 frames a second). A press in that phase reached the HID client (`key 0x30 down (1 clients)`), but no
+      ambient-light stop and no backlight fade (`sel 50`) followed for 4.4-5.4 s; then the normal fade and off ran,
+      labelled auto-lock (more than 3 s). When W is short the next "wake" press is the one that locks, which the gate
+      counts as "not dark" and "wake press lost": the same event.
+    - In that phase mode 1 holds cpu0 out. The A55s carry only FP16-pinned threads (the poster) and sit at 455 MHz with
+      0 % load, the M3s at 13-34 %; with cpu0 offered, cpu0 runs at 1794 MHz and 60-100 % load there. Nothing runnable
+      is starved in aggregate, so something waits; which thread on what is not proven yet (SpringBoard spindump at such a
+      press, `notes/scion/stability-1219.md`).
   - **Mode 3** keeps the stall win where it was measured (flicks, Settings, open/close are all finger-driven) and stays out
-    of the lock: cpu0 is held out only while frames move and a touch is under 2 s old and came after the display last
+    of the lock and the post-unlock phase: cpu0 is held out only while frames move and a touch is under 2 s old and came after the display last
     came on; never for 3 s after a Power press or while the display is off. Touches are SweetHID's (the panel and the
     console's injected ones alike). Rule and tests: `hakios.ui_cores.h`, `tools/ui-cores-test.sh`.
 - **Two M3s at 2314 do not pay.**
