@@ -67,13 +67,18 @@ define internal <4 x float> @scale(<4 x float> %v, ptr addrspace(1) %fns) {
   ret <4 x float> %w
 }
 
-define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 x float> %pos, <4 x float> %tint, ptr addrspace(2) %glo, ptr addrspace(1) %fns, <4 x float> %dest) local_unnamed_addr {
+define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 x float> %pos, <4 x float> %tint, ptr addrspace(2) %glo, ptr addrspace(1) %fns, <4 x float> %dest, { <4 x float>, float } %agg) local_unnamed_addr {
   %c0 = load <4 x float>, ptr addrspace(2) %glo, align 16
   %c = call <4 x float> @scale(<4 x float> %c0, ptr addrspace(1) %fns)
-  %t0 = fmul <4 x float> %c, %tint
+  %a0 = extractvalue { <4 x float>, float } %agg, 0
+  %p3 = load i8, ptr addrspace(2) @__metal_implicit_fc_pred_3, align 1
+  %p3b = icmp ne i8 %p3, 0
+  %a = select i1 %p3b, <4 x float> %a0, <4 x float> zeroinitializer
+  %c1 = fadd <4 x float> %c, %a
+  %t0 = fmul <4 x float> %c1, %tint
   %t = fadd <4 x float> %t0, %dest
-  %o0 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> undef, <4 x float> %c, 0
-  %o1 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o0, <4 x float> %c, 1
+  %o0 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> undef, <4 x float> %c1, 0
+  %o1 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o0, <4 x float> %c1, 1
   %o2 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o1, <4 x float> %t, 2
   %o3 = insertvalue <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o2, <4 x float> %c0, 3
   ret <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> %o3
@@ -90,7 +95,7 @@ define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 
 !2 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"base"}
 !3 = !{!"air.function_constant", !13, !"air.render_target", i32 1, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"copy"}
 !4 = !{!"air.function_constant", !12, !"air.render_target", i32 2, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"tinted"}
-!5 = !{!6, !7, !8, !9, !17}
+!5 = !{!6, !7, !8, !9, !17, !18}
 !6 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_unused", !"air.arg_type_name", !"float4", !"air.arg_name", !"position"}
 !7 = !{i32 1, !"air.function_constant", !12, !"air.fragment_input", !"generated(4tintDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"tint"}
 !8 = !{i32 2, !"air.buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"glo"}
@@ -101,5 +106,6 @@ define <{ <4 x float>, <4 x float>, <4 x float>, <4 x float> }> @fc_iface_fs(<4 
 !13 = !{ptr addrspace(2) @__metal_implicit_fc_pred_1, !"bool", !"plain"}
 !14 = !{ptr addrspace(2) @__metal_implicit_fc_pred_2, !"bool", !"given"}
 !17 = !{i32 4, !"air.function_constant", !12, !"air.render_target", ptr addrspace(2) @_ZL32__metal_implicit_attr_int_expr_0, !"air.arg_type_name", !"float4", !"air.arg_name", !"dest"}
+!18 = !{i32 5, !"air.function_constant", !16, !"air.imageblock_data", !"air.arg_type_name", !"CompositeView", !"air.arg_name", !"agg"}
 !16 = !{ptr addrspace(2) @__metal_implicit_fc_pred_3, !"bool", !"custom"}
 !20 = !{ptr addrspace(2) @cfg.MTL_FC_INIT_0, !"uint", !"cfg", i32 0, i1 false}

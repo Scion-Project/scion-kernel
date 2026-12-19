@@ -2455,11 +2455,16 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
    const bool present = fc_condition(c, node, &node);
    if (!present && md_key(node, "air.buffer") < 0 && md_key(node, "air.texture") < 0 &&
        md_key(node, "air.sampler") < 0 && md_key(node, "air.indirect_buffer") < 0) {
-      /* a pointer (a function table) has no number to be undef: it is no value (AIR_VAL_NONE) */
-      c->params[param] = t->kind == AIR_TYPE_POINTER
-                            ? rzalloc(c->mem_ctx, struct air_val)
-                            : air_val_ssa(c, nir_undef(&c->b, air_nir_components(t), air_nir_bit_size(c, t)));
-      return true;
+      /* a pointer (a function table) has no number to be undef: it is no value (AIR_VAL_NONE).
+       * Anything else (scalar, vector, struct, array) becomes the undef of its type. */
+      if (t->kind == AIR_TYPE_POINTER) {
+         c->params[param] = rzalloc(c->mem_ctx, struct air_val);
+         return true;
+      }
+      struct air_constant u = { .base = { .kind = AIR_VALUE_CONSTANT, .type = t },
+                                .ckind = AIR_CONST_UNDEF };
+      c->params[param] = air_constant_val(c, &u);
+      return c->params[param] != NULL;
    }
 
    /* resources */
