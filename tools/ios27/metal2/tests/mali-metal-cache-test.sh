@@ -4,7 +4,8 @@
 #   journals made as one union; MM_CACHE_ROOT offers every .metallib of the root after QuartzCore's (once), passes the
 #   root's mtl2-env MM_* switches and MM_PIPELINES_KERNELS, and the MANIFEST says how many libraries and kernels;
 #   MM_CACHE_KERNELS=none and a list file; a missing journal or a root that is not one stops it; mm-pipelines' usage
-#   error (exit 2) stops it, a pipeline it could not build (exit 1) does not.
+#   error (exit 2) stops it, a pipeline it could not build (exit 1) does not; a compiler that dies on one library's
+#   kernels (exit >= 128) costs only that library, named in MANIFEST.
 #   mm-pipelines itself (several libraries, the kernels) is checked by make -C mali-metal pipelines.
 set -euo pipefail
 H=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +25,9 @@ i=0; while IFS= read -r l; do i=$((i+1)); : > "$MM_PIPELINES_CACHE/mali-metal/r$
 echo "mm-pipelines: $n libraries (9 functions), 0 not readable"
 echo "mm-pipelines: $(grep -c '^R ' "$2") R lines, $i distinct pipelines: $i built, 0 refused, 0 failed, 0 unreadable lines"
 if [[ -n ${MM_PIPELINES_KERNELS:-} ]]; then
+	kl=${1#@}; [[ $MM_PIPELINES_KERNELS == 1 ]] || kl=$MM_PIPELINES_KERNELS
+	if [[ -n ${MM_FAKE_ABORT:-} && $1 == @* ]] && grep -q "$MM_FAKE_ABORT" "$kl"; then
+		echo "Assertion failed: bit_size == 32 (nir_builder.h)" >&2; exit 134; fi
 	k=$n; [[ $MM_PIPELINES_KERNELS == 1 ]] || k=$(wc -l < "$MM_PIPELINES_KERNELS" | tr -d ' ')
 	for j in $(seq 1 "$k"); do : > "$MM_PIPELINES_CACHE/mali-metal/k$j.bin"; done
 	echo "mm-pipelines: kernels: $k in $k libraries: $k made, 0 refused, 0 failed, 1 ms"
@@ -84,4 +88,18 @@ if MM_FAKE_EXIT=2 bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w5" >/dev/n
 [[ ! -e $T/w5 ]] || fail "nothing written when it stops"
 MM_FAKE_EXIT=1 bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w6" >/dev/null 2>&1 || fail "exit 1 (some pipelines refused) still makes the cache"
 grep -qx "entries 2" "$T/w6/MANIFEST" || fail "exit 1: entries"
+
+# 5. the compiler dies on one library's kernels: the others are made, that one is skipped and named
+out=$(MM_FAKE_ABORT=RenderBox MM_CACHE_ROOT=$T/root bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w7" 2>&1) ||
+	fail "a compiler crash in one library must not stop it: $out"
+# the stand-in names its kernel entries k<n> a process: two pipelines and one k1.bin
+# the stand-in names a process's kernel entries k1.bin..: the journal's two pipelines and one k1.bin
+grep -qx "entries 3" "$T/w7/MANIFEST" || fail "crash: the journal's pipelines: $(cat "$T/w7/MANIFEST")"
+grep -qx "kernels 2" "$T/w7/MANIFEST" && grep -qx "aborted 1" "$T/w7/MANIFEST" || fail "crash: kernels/aborted: $(cat "$T/w7/MANIFEST")"
+grep -q "^aborted-library /System/Library/PrivateFrameworks/RenderBox.framework/default.metallib Assertion failed: bit_size" \
+	"$T/w7/MANIFEST" || fail "crash: the library and why: $(cat "$T/w7/MANIFEST")"
+grep -q "1 libraries skipped" <<<"$out" || fail "crash: reported: $out"
+MM_FAKE_ABORT=RenderBox MM_CACHE_ROOT=$T/root MM_CACHE_KERNELS=none bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w8" >/dev/null 2>&1 ||
+	fail "kernels none: no crash"
+! grep -q '^aborted' "$T/w8/MANIFEST" || fail "kernels none: nothing aborted"
 echo "mali-metal-cache-test: all passed"

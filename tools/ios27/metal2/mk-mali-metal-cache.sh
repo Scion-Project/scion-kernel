@@ -10,7 +10,8 @@
 #                       joined by ':', are made as one union (a line made twice is made once): the last cache's journals
 #                       and a phone's own lines pulled before a reinstall, so the union grows.
 #   OUT                 written: OUT/*.bin and OUT/MANIFEST ("quartzcore <sha256>", "entries <n>", "mali_metal <sha256>" when
-#                       LIBMALI_METAL_DYLIB is given, "libraries <n>" and "kernels <made>" with MM_CACHE_ROOT). Step 82
+#                       LIBMALI_METAL_DYLIB is given, "libraries <n>" and "kernels <made>" with MM_CACHE_ROOT; after a
+#                       compiler crash also "aborted <n>" and one "aborted-library <path> <why>" a library skipped). Step 82
 #                       and gate/channel/mkroot.sh install it only on a root whose default.metallib (and bundle) match.
 #   MM_CACHE_ROOT=DIR   the root (mounted read-only): every .metallib under it is offered too, after QuartzCore's, and a
 #                       journal line's function is made from the first library that has it. The journal does not say which
@@ -60,12 +61,32 @@ fi
 
 rc=0; env ${envs[@]+"${envs[@]}"} MM_PIPELINES_CACHE="$T" "$MP" "$LIBS" "$T/journal.log" > "$T/out" || rc=$?
 grep -E 'libraries|R lines|after the first|kernels:|shader cache' "$T/out" || true
+# A compiler that dies on one library's kernel (an assertion of the host Mesa: 13 of 24C69's libraries, 19 Dec 2026) must not
+# cost every kernel after it: the journal again without kernels, then each library's kernels in a process of its own; the
+# libraries that die are skipped and named in MANIFEST ("aborted <n>", "aborted-library <path> <why>").
+KMADE=""
+if [[ $rc -ge 128 && -n $ROOT && $KERNELS != none ]]; then
+	echo "mk-mali-metal-cache: mm-pipelines died (exit $rc): the journal without kernels, then one library's kernels a process" >&2
+	nok=(); for e in ${envs[@]+"${envs[@]}"}; do [[ $e == MM_PIPELINES_KERNELS=* ]] || nok+=("$e"); done
+	rc=0; env ${nok[@]+"${nok[@]}"} MM_PIPELINES_CACHE="$T" "$MP" "$LIBS" "$T/journal.log" > "$T/out" || rc=$?
+	if [[ $KERNELS == all ]]; then cp "$T/libraries" "$T/klibs"; else cp "$KERNELS" "$T/klibs"; fi
+	printf '\n' > "$T/nojournal.log"; KMADE=0; : > "$T/aborted"
+	while IFS= read -r l; do [[ -n $l ]] || continue; printf '%s\n' "$l" > "$T/one"; r=0
+		env ${nok[@]+"${nok[@]}"} MM_PIPELINES_KERNELS="$T/one" MM_PIPELINES_CACHE="$T" "$MP" "@$T/one" "$T/nojournal.log" > "$T/out.k" 2>&1 || r=$?
+		k=$(sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/\1/p' "$T/out.k" | head -1); KMADE=$((KMADE + ${k:-0}))
+		[[ $r -lt 128 ]] || printf 'aborted-library %s %s\n' "${l#"$ROOT"}" "$(grep -m1 -E 'Assertion|abort|fault' "$T/out.k" | cut -c1-160 || echo "exit $r")" >> "$T/aborted"
+	done < "$T/klibs"
+	echo "mk-mali-metal-cache: kernels one library a process: $KMADE made; $(wc -l < "$T/aborted" | tr -d ' ') libraries skipped (the compiler died):" >&2
+	sed 's/^aborted-library /  /' "$T/aborted" >&2
+fi
 [[ $rc == 0 ]] || echo "mk-mali-metal-cache: mm-pipelines exit $rc: some pipelines were not built (their entries are missing; the phone compiles them)" >&2
 [[ $rc != 2 ]] || { tail -5 "$T/out" >&2; exit 1; }
 n=$(find "$T/mali-metal" -name '*.bin' 2>/dev/null | wc -l | tr -d ' ')
 [[ $n -gt 0 ]] || { echo "mk-mali-metal-cache: no entries written" >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT"; find "$T/mali-metal" -name '*.bin' -exec sh -c 'cp "$@" "$0"' "$OUT" {} +
 { echo "quartzcore $(sha "$QC" | cut -d' ' -f1)"; echo "entries $n"; [[ -z $LIB ]] || echo "mali_metal $(sha "$LIB" | cut -d' ' -f1)"
-  [[ -z $ROOT ]] || { echo "libraries $nlibs"; sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; }
+  [[ -z $ROOT ]] || { echo "libraries $nlibs"
+	if [[ -n $KMADE ]]; then echo "kernels $KMADE"; echo "aborted $(wc -l < "$T/aborted" | tr -d ' ')"; cat "$T/aborted"
+	else sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; fi; }
   echo "journal $(sha "$T/journal.log" | cut -d' ' -f1)"; } > "$OUT/MANIFEST"
 echo "mk-mali-metal-cache: $n entries in $OUT"; cat "$OUT/MANIFEST"
