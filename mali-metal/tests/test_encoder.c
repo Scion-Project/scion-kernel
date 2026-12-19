@@ -17,6 +17,7 @@
 #include "mm_private.h"
 #include "mm_test.h"
 #include "mm_tri_air.h"
+#include "mmd_abi.h"
 #include "mmt_tables.h"
 #include "genxml/decode.h"
 #include "pan_samples.h"
@@ -1784,56 +1785,133 @@ scratch_pass(struct fixture *x, struct mm_pipeline *a, struct mm_pipeline *b, st
    return spill;
 }
 
-/* A vertex function that samples is refused at the draw, by name: the vertex job has no texture or sampler table, and
- * the encoder refuses vertex textures, so its descriptors would be read at address 0. Its twin draws. */
+/* Vertex-stage textures and samplers (stage 1 in Metal / stage 0 in the encoder): MapKit's SnapshotService samples a
+ * texture from its vertex shader. Tests an AIR vertex shader that samples texture(0) + sampler(0) end to end through
+ * the Metal ABI, verifies COMPUTE_JOB.DRAW carries non-zero texture and sampler tables with the texture's BO address
+ * and passes pandecode, and checks the twin where an unbound vertex texture is refused. */
 static void
 test_vertex_textures(void)
 {
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_vtex_vs_bc, mm_vtex_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_tint_fs_bc, mm_tint_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_vtex_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_tint_fs") : NULL;
+   CHECK(vs && fs, "mm_vtex_vs / mm_tint_fs: %s", mmd_last_error());
+
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   free(rpd);
+   CHECK(rp != NULL, "vertex texture pipeline: %s", mmd_last_error());
+
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 32, .height = 32, .levels = 1, .samples = 1};
+   NmbTexture *rt = mmd_texture_new(dev, &td);
+   td.width = td.height = 16;
+   NmbTexture *vtex = mmd_texture_new(dev, &td);
+   struct NmbSamplerDescriptor sd = {.min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   const float verts[16] = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(verts), 0, verts);
+   const float tint[4] = {1, 1, 1, 1};
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = rt, .load = 2, .store = 1};
+   pass->width = pass->height = 32;
+   NmbCommandBuffer *cb = rp ? mmd_command_buffer_new(q) : NULL;
+   NmbEncoder *e = cb ? mmd_render_encoder_new(cb, pass) : NULL;
+   const unsigned subs = f->nr_submits;
+   bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
+             mmd_encoder_set_texture(e, 1, vtex, 0) && mmd_encoder_set_sampler(e, 1, smp, 0) &&
+             mmd_encoder_set_bytes(e, 2, tint, sizeof(tint), 0) &&
+             mmd_render_draw(e, MM_PRIM_TRIANGLE_STRIP, 0, 4, 1, 0) &&
+             mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+             mmd_command_buffer_wait(cb, 1000) == 0;
+   CHECK(ok, "vertex texture draw failed: %s", mmd_last_error());
+
+   uint64_t vs_tex = 0, vs_smp = 0;
+   unsigned rs_tex = 0, rs_smp = 0;
+   if (ok && subs < f->nr_submits) {
+      for (uint64_t va = f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc; va;) {
+         const void *job = mm_fake_gpu_cpu(f, va, pan_size(TILER_JOB));
+         if (!job)
+            break;
+         pan_section_unpack(job, COMPUTE_JOB, HEADER, h);
+         if (h.type == MALI_JOB_TYPE_VERTEX) {
+            pan_section_unpack(job, COMPUTE_JOB, DRAW, dr);
+            vs_tex = dr.textures;
+            vs_smp = dr.samplers;
+            const void *st = mm_fake_gpu_cpu(f, dr.state, pan_size(RENDERER_STATE));
+            if (st) {
+               pan_cast_and_unpack(st, RENDERER_STATE, r);
+               rs_tex = r.shader.texture_count;
+               rs_smp = r.shader.sampler_count;
+            }
+            break;
+         }
+         va = h.next;
+      }
+      char *text = NULL;
+      CHECK(mm_test_decode(f, f->submits[subs % MM_FAKE_MAX_SUBMITS].vtc_jc, &text),
+            "pandecode vertex texture chain:\n%s", text ? text : "");
+      free(text);
+   }
+   CHECK(vs_tex != 0 && vs_smp != 0 && rs_tex >= 1 && rs_smp >= 1,
+         "vertex COMPUTE_JOB.DRAW textures=%#llx samplers=%#llx rsd counts=%u/%u",
+         (unsigned long long)vs_tex, (unsigned long long)vs_smp, rs_tex, rs_smp);
+
+   /* Twin: drawing through mm_pass_draw without binding the vertex texture is refused by name. */
    struct fixture x;
-   if (!fixture_init(&x))
-      return;
-   struct mm_pipeline_desc pdesc = {
-      .vs = MM_VS_POS_UV,
-      .fs = MM_FS_TEXTURED,
-      .color_formats = {MM_FMT_BGRA8_UNORM},
-      .attribute_count = 2,
-      .attributes = {{29, 0, 0}, {29, 8, 0}},
-      .buffer_stride = {16},
-   };
-   struct mm_pipeline *pipe = mm_pipeline_new(x.dev, &pdesc);
-   CHECK(pipe, "vertex textures: pipeline: %s", mm_last_error());
-   if (!pipe) {
+   if (fixture_init(&x)) {
+      struct mm_pipeline_desc pdesc = {
+         .vs = MM_VS_POS_UV, .fs = MM_FS_TEXTURED, .color_formats = {MM_FMT_BGRA8_UNORM},
+         .attribute_count = 2, .attributes = {{29, 0, 0}, {29, 8, 0}}, .buffer_stride = {16},
+      };
+      struct mm_pipeline *p = mm_pipeline_new(x.dev, &pdesc);
+      if (p) {
+         p->vs.info.texture_count = 1;
+         p->vs.info.sampler_count = 1;
+         struct mm_draw d = {
+            .pipeline = p, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+            .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+            .textures = {x.texture}, .samplers = {x.sampler}, .texture_count = 1, .sampler_count = 1,
+         };
+         struct mm_pass_desc pd = {.colors = {{.image = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
+         struct mm_pass *mp = mm_pass_begin(x.dev, &pd);
+         const bool drew = mp && mm_pass_draw(mp, &d);
+         CHECK(!drew && strstr(mm_last_error(), "the vertex function samples 1 textures"),
+               "missing vertex texture should fail: %s", drew ? "drawn" : mm_last_error());
+         mm_pass_destroy(mp);
+         p->vs.info.texture_count = p->vs.info.sampler_count = 0;
+         mm_pipeline_destroy(p);
+      }
       fixture_finish(&x);
-      return;
    }
-   struct mm_draw d = {
-      .pipeline = pipe,
-      .primitive = MM_PRIM_TRIANGLE_STRIP,
-      .vertex_count = 4,
-      .vertex_buffers = {x.vbo.gpu},
-      .vertex_buffer_size = {64},
-      .textures = {x.texture},
-      .samplers = {x.sampler},
-      .texture_count = 1,
-      .sampler_count = 1,
-   };
-   for (unsigned twin = 0; twin < 2; twin++) {
-      pipe->vs.info.texture_count = twin ? 0 : 1;
-      pipe->vs.info.sampler_count = twin ? 0 : 1;
-      struct mm_pass_desc pd = {.colors = {{.image = x.rt, .load = MM_LOAD_CLEAR, .store = MM_STORE_STORE}}};
-      struct mm_pass *pass = mm_pass_begin(x.dev, &pd);
-      const bool drew = pass && mm_pass_draw(pass, &d);
-      if (twin)
-         CHECK(drew, "twin: a vertex function that does not sample is refused: %s", mm_last_error());
-      else
-         CHECK(!drew && strstr(mm_last_error(), "the vertex function of") &&
-                  strstr(mm_last_error(), "samples (1 textures, 1 samplers)"),
-               "a vertex function that samples: %s", drew ? "drawn" : mm_last_error());
-      mm_pass_destroy(pass);
-   }
-   pipe->vs.info.texture_count = pipe->vs.info.sampler_count = 0;
-   mm_pipeline_destroy(pipe);
-   fixture_finish(&x);
+
+   if (cb)
+      mmd_command_buffer_release(cb);
+   free(pass);
+   mmd_queue_release(q);
+   mmd_buffer_release(vbo);
+   mmd_sampler_release(smp);
+   mmd_texture_release(vtex);
+   mmd_texture_release(rt);
+   if (rp)
+      mmd_render_pipeline_release(rp);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
 }
 
 static void

@@ -2730,6 +2730,15 @@ mm_pipeline_counts(const struct mm_pipeline *p, uint32_t *fs_textures, uint32_t 
       *fs_samplers = MIN2(p->fs.info.sampler_count, MM_MAX_TEXTURES);
 }
 
+void
+mm_pipeline_vs_counts(const struct mm_pipeline *p, uint32_t *vs_textures, uint32_t *vs_samplers)
+{
+   if (vs_textures)
+      *vs_textures = MIN2(p->vs.info.texture_count, MM_MAX_TEXTURES);
+   if (vs_samplers)
+      *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_TEXTURES);
+}
+
 /* ---- the render pass ------------------------------------------------------------------------------------------- */
 
 /* A range the pass reads or writes, once: a range that overlaps or touches one already listed widens it (their union
@@ -3311,17 +3320,24 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       return true; /* Metal draws nothing, and so do we */
    if (mm_sw.any && mm_switch_skips(pass, p, d))
       return true;
-   if (p->vs.info.texture_count || p->vs.info.sampler_count) {
-      /* The vertex job is given no texture or sampler table (vertex textures are refused at the encoder), so a vertex
-       * function that samples reads its descriptors at address 0. */
-      mm_set_error("mali-metal: not supported: the vertex function of %s samples (%u textures, %u samplers)", p->label,
-                   p->vs.info.texture_count, p->vs.info.sampler_count);
-      return false;
-   }
-   if (d->texture_count < p->fs.info.texture_count || d->sampler_count < p->fs.info.sampler_count) {
-      mm_set_error("mali-metal: the fragment function samples %u textures with %u samplers; the draw binds %u and %u",
-                   p->fs.info.texture_count, p->fs.info.sampler_count, d->texture_count, d->sampler_count);
-      return false;
+   const struct {
+      const char *name;
+      const struct pan_shader_info *info;
+      struct mm_image *const *textures;
+      struct mm_sampler *const *samplers;
+      uint32_t texture_count, sampler_count;
+   } stage_tex[2] = {
+      {"vertex", &p->vs.info, d->vs_textures, d->vs_samplers, d->vs_texture_count, d->vs_sampler_count},
+      {"fragment", &p->fs.info, d->textures, d->samplers, d->texture_count, d->sampler_count},
+   };
+   for (unsigned s = 0; s < 2; s++) {
+      if (stage_tex[s].texture_count < stage_tex[s].info->texture_count ||
+          stage_tex[s].sampler_count < stage_tex[s].info->sampler_count) {
+         mm_set_error("mali-metal: the %s function samples %u textures with %u samplers; the draw binds %u and %u",
+                      stage_tex[s].name, stage_tex[s].info->texture_count, stage_tex[s].info->sampler_count,
+                      stage_tex[s].texture_count, stage_tex[s].sampler_count);
+         return false;
+      }
    }
    struct mm_draw vd;
    bool copied = false;
@@ -3528,39 +3544,42 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.maximum_z = MAX2(zn, zf);
    }
 
-   /* Textures and samplers: tables of the descriptors packed when the objects were made. */
-   uint64_t textures = 0, samplers = 0;
-   if (p->fs.info.texture_count) {
-      struct pan_ptr t = pan_pool_alloc_desc_array(pool, p->fs.info.texture_count, TEXTURE);
-      if (!t.cpu)
-         return false;
-      for (unsigned i = 0; i < p->fs.info.texture_count; i++) {
-         const void *src = d->textures[i] ? &d->textures[i]->texture : NULL;
-         if (!src) {
-            mm_set_error("mali-metal: fragment texture %u is not bound", i);
+   /* Textures and samplers: tables of the descriptors packed when the objects were made, one pair per stage. */
+   uint64_t textures[2] = {0}, samplers[2] = {0};
+   for (unsigned s = 0; s < 2; s++) {
+      const struct pan_shader_info *info = stage_tex[s].info;
+      if (info->texture_count) {
+         struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->texture_count, TEXTURE);
+         if (!t.cpu)
             return false;
+         for (unsigned i = 0; i < info->texture_count; i++) {
+            const struct mm_image *img = stage_tex[s].textures[i];
+            if (!img) {
+               mm_set_error("mali-metal: %s texture %u is not bound", stage_tex[s].name, i);
+               return false;
+            }
+            if (img->memoryless) {
+               mm_set_error("mali-metal: %s texture %u is memoryless (a target read with [[color(n)]], not sampled)",
+                            stage_tex[s].name, i);
+               return false;
+            }
+            memcpy((char *)t.cpu + i * pan_size(TEXTURE), &img->texture, pan_size(TEXTURE));
          }
-         if (d->textures[i]->memoryless) {
-            mm_set_error("mali-metal: fragment texture %u is memoryless (a target read with [[color(n)]], not sampled)",
-                         i);
-            return false;
-         }
-         memcpy((char *)t.cpu + i * pan_size(TEXTURE), src, pan_size(TEXTURE));
+         textures[s] = t.gpu;
       }
-      textures = t.gpu;
-   }
-   if (p->fs.info.sampler_count) {
-      struct pan_ptr t = pan_pool_alloc_desc_array(pool, p->fs.info.sampler_count, SAMPLER);
-      if (!t.cpu)
-         return false;
-      for (unsigned i = 0; i < p->fs.info.sampler_count; i++) {
-         if (!d->samplers[i]) {
-            mm_set_error("mali-metal: fragment sampler %u is not bound", i);
+      if (info->sampler_count) {
+         struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->sampler_count, SAMPLER);
+         if (!t.cpu)
             return false;
+         for (unsigned i = 0; i < info->sampler_count; i++) {
+            if (!stage_tex[s].samplers[i]) {
+               mm_set_error("mali-metal: %s sampler %u is not bound", stage_tex[s].name, i);
+               return false;
+            }
+            memcpy((char *)t.cpu + i * pan_size(SAMPLER), &stage_tex[s].samplers[i]->packed, pan_size(SAMPLER));
          }
-         memcpy((char *)t.cpu + i * pan_size(SAMPLER), &d->samplers[i]->packed, pan_size(SAMPLER));
+         samplers[s] = t.gpu;
       }
-      samplers = t.gpu;
    }
 
    /* Constant buffers: each stage's uniform buffer table by Metal buffer index (panfrost_emit_const_buf, without its
@@ -3610,14 +3629,14 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
                return false;
             memset(table.cpu, 0, MM_KT_BYTES);
             u_foreach_bit(j, sh->texture_sizes) {
-               /* texture size queries (mm_lower_tex_queries): only fragment functions have textures here */
-               if (!stage || !d->textures[j]) {
+               const struct mm_image *img = j < stage_tex[stage].texture_count ? stage_tex[stage].textures[j] : NULL;
+               if (!img) {
                   mm_set_error("mali-metal: the %s function queries the size of texture %u, which the draw does not "
                                "bind", stage ? "fragment" : "vertex", j);
                   return false;
                }
                uint32_t entry[4];
-               mm_texture_size_entry(d->textures[j], entry);
+               mm_texture_size_entry(img, entry);
                memcpy((uint8_t *)table.cpu + MM_KT_TEXTURES + 16 * j, entry, sizeof(entry));
             }
             u_foreach_bit(j, sh->device_buffers) {
@@ -3708,6 +3727,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.offset_start = first; /* both jobs, as panvk: the vertex job shades the vertices the tiler reads */
       cfg.instance_size = instances > 1 ? padded : 1;
       cfg.uniform_buffers = ubos[0];
+      cfg.textures = textures[0];
+      cfg.samplers = samplers[0];
       cfg.push_uniforms = push[0];
    }
 
@@ -3788,8 +3809,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       cfg.instance_primitive_size = pan_padded_vertex_count(
          DIV_ROUND_UP(instances > 1 ? padded : d->vertex_count, mm_vertices_per_prim(d->primitive)));
       cfg.uniform_buffers = ubos[1];
-      cfg.textures = textures;
-      cfg.samplers = samplers;
+      cfg.textures = textures[1];
+      cfg.samplers = samplers[1];
       cfg.push_uniforms = push[1];
    }
 
@@ -3824,6 +3845,8 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
     * and P4's "sync why" (phone 2, 10 Dec) found the whole of it cleaned before every submit, idle or not. A
     * `device` buffer keeps its whole binding (the function indexes it) -- P8: unless it is a vertex function's read
     * at k x vertex_id + c (QuartzCore's fixed_vert_lph_spc; P7's "sync why", phone 2), bounded by the vertices. */
+   for (unsigned i = 0; i < d->vs_texture_count; i++)
+      mm_pass_use_image(pass, d->vs_textures[i], false, MM_USE_TEXTURE, i);
    for (unsigned i = 0; i < d->texture_count; i++)
       mm_pass_use_image(pass, d->textures[i], false, MM_USE_TEXTURE, i);
    if (d->index_size)
