@@ -7869,6 +7869,20 @@ new_afterUpdating(id self, SEL cmd, void *storefront)
  * is the finished one.
  */
 static id (*old_accountForMediaType)(id, SEL, void *, BOOL);
+/*
+ * THE DOOR THAT LEADS BACK TO ITSELF (iOS 27.3). This answer asks -ams_localiTunesAccount for the account,
+ * and on 27.3 AMS's own -ams_localiTunesAccount, finding none of the iTunes type, falls back to
+ * -ams_localiTunesAccountForAccountMediaType: -- which is this selector again. So the two asked each other
+ * until the stack ran out: amsaccountsd and the App Store died of sig 11 on the guard page every launch,
+ * just after "ACAccount now answers ..." (20 Dec, phone 1 on 27.3; the original's calls read from the 27.3
+ * cache: _ams_accountsWithAccountTypeIdentifier:..., ams_firstObjectPassingTest:, then
+ * ams_localiTunesAccountForAccountMediaType: and -resultWithError:). 27.2 has no such fallback. So an
+ * answer asked for again on the same thread, from inside our own lookup, does not look again: it answers
+ * at once with what there is -- nothing, or our made account where that switch is on -- and the outer
+ * lookup finishes as it would have.
+ */
+static __thread int in_account_lookup;
+
 static id
 new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefront)
 {
@@ -7877,6 +7891,20 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 
 	(void)cmd, (void)media_type, (void)update_storefront;
 	entered[COUNT_afterUpdating]++;
+	if (in_account_lookup) {
+		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
+		static bool said;
+
+		account = fake != NULL && *fake != '0' ? fabricated_account(self) : NULL;
+		if (!said) {
+			said = true;
+			say("hakios: store: _ams_localiTunesAccountForAccountMediaType: asked again from inside our own "
+			    "lookup (27.3's fallback): answered at once, %s\n", account != NULL ? "our account" : "nothing");
+		}
+		returned[COUNT_afterUpdating]++;
+		return promise_class != Nil ? ((id (*)(id, SEL, id))objc_msgSend)((id)promise_class,
+		    sel_registerName("promiseWithResult:"), account) : NULL;
+	}
 	/*
 	 * With FairPlay unblocked the App Store bootstrap now reaches this account for the first time and a
 	 * caller sends the account -continueWithBlock: (a promise's message), which an ACAccount does not know
@@ -7902,8 +7930,12 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 		 * (-[ACAccount continueWithBlock:], the two-shapes problem again, now on THEIR account), and a
 		 * daemon that dies is not a default */
 		if (through != NULL && *through != '0' && old_accountForMediaType != NULL) {
-			id theirs = old_accountForMediaType(self, cmd, media_type, update_storefront);
+			id theirs;
 			static bool said;
+
+			in_account_lookup++;	/* their answer may ask the door, and the door this again (27.3) */
+			theirs = old_accountForMediaType(self, cmd, media_type, update_storefront);
+			in_account_lookup--;
 
 			if (theirs != NULL) {
 				/*
@@ -7927,7 +7959,9 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 			}
 		}
 	}
+	in_account_lookup++;
 	account = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("ams_localiTunesAccount"));
+	in_account_lookup--;
 	if (account == NULL) {
 		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
 
