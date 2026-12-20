@@ -14,7 +14,8 @@ driver MALI
 	requires EXYNOS_ACPM
 	help    the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up step by step (mali=N, 9 for all), and HakiosMali, the
 	help    IOKit service Mesa's panfrost draws through; mali_gov=1 sets its clock (260, 455, 572 MHz) after its load and
-	help    the G3D's temperature. HakiOS's Mali-G52 driver of the Infinix Hot 20, ported
+	help    the G3D's temperature; the Galaxy S8's Mali-G71 MP20 (Exynos 8895) on the boot's power and clock. HakiOS's
+	help    Mali-G52 driver of the Infinix Hot 20, ported
 
 standard bsd/dev/hakios.vgpu.c
 	help    the virtio GPU (AVF): the 2D display path, the cursor queue and the device's interrupts (patches 1202, 1300-1305)
