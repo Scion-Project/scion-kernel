@@ -52,8 +52,14 @@ ADSP_RETURN	arg	adsp_return	Audio and battery	k	hakios.adsp.c
 ADSP_STEP	arg	adsp_step	Audio and battery	k	hakios.adsp.c	
 ADSP_WAIT	arg	adsp_wait	Audio and battery	k	hakios.adsp.c	
 ADT_LAYER	arg	adt_layer	Loader	l	loader.c	
+AIRDROP_COMPAT	arg	airdrop-compat	CPU, memory and boot	k	(patch)	
 AKS_DEFAULT_CLASS	arg	aks_default_class	User space	k	0026-stage-hfs.patch	
 AKS_VERBOSE	arg	aks_verbose	User space	k	0026-stage-hfs.patch	
+AMP	arg	amp	User space	k	starlte_amp.c	
+AMP_DOWN	arg	amp_down	User space	k	starlte_amp.c	
+AMP_E_FROM	arg	amp_e_from	CPU, memory and boot	k	(patch),starlte_amp.c	
+AMP_SPILL	arg	amp_spill	CPU, memory and boot	k	(patch),starlte_amp.c	
+AMP_UI_E_FROM	arg	amp_ui_e_from	CPU, memory and boot	k	(patch),starlte_amp.c	
 ANIM_MAX	arg	anim_max	User space	u	inject_sb.c	
 APFS_CHEAP	arg	apfs_cheap	Storage and APFS	k	apfs_vfsops.c	
 APFS_CHECK	arg	apfs_check	Storage and APFS	k	hakios.apfs_check.c	walk the whole volume and print only the totals
@@ -87,11 +93,15 @@ APFS_WRITE_LEN	arg	apfs_write_len	Storage and APFS	k	hakios.apfs_check.c	how man
 APFS_WRITE_PATH	arg	apfs_write_path	Storage and APFS	k	hakios.apfs_check.c	the file in it, by path from the volume's root
 APPLOG	arg	applog	User space	k	hakios.exec.c	
 APPLOG_NAME	arg	applog_name	User space	k	hakios.exec.c	
+APPSTORE_COMPAT	arg	appstore-compat	CPU, memory and boot	k	(patch)	
+APPSYNC	arg	appsync	CPU, memory and boot	k	(patch)	
 AUTOUNLOCK	arg	autounlock	User space	u	inject_sb.c	
 AVF_EXIT	arg	avf_exit	CPU, memory and boot	k	loader_return.c	
 BACKLIGHT	arg	backlight	GPU and display	k	SweetBacklight.cpp,hakios.backlight.cpp	
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.scfb_battery.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c	every property once, for the log (which number is which on this phone's firmware)
+BB_MG	arg	bb_mg	User space	u	sbmg.c	
+BINDFS_STABLE_ID	arg	bindfs_stable_id	CPU, memory and boot	k	(patch)	
 BRCMFMAC	arg	brcmfmac	Wi-Fi	k	hakios.bcm4361_bt.c,hakios.brcmfmac.c,lx_brcmf.c,starlte_wifi.c	brcmfmac's probe: its PCI device table, BAR0 and BAR1 mapped, bus mastering on, the chip's ID
 BRCMFMAC_DEBUG	arg	brcmfmac_debug	Wi-Fi	k	lx_brcmf.c	
 BRCMFMAC_POLL	arg	brcmfmac_poll	Wi-Fi	k	lx_pci.c	
@@ -380,7 +390,9 @@ HFS_CORRUPTION_PANICS	arg	hfs_corruption_panics	User space	k	0026-stage-hfs.patc
 HIDQ_FORCE_USAGE_PAIR	arg	hidq_force_usage_pair	User space	k	IOHIDEventServiceUserClient.cpp	
 HIDQ_NO_FULL_MSG	arg	hidq_no_full_msg	User space	k	IOHIDEventServiceQueue.cpp	
 HIDQ_SIZE	arg	hidq_size	User space	k	IOHIDEventServiceUserClient.cpp	
+IDS_COMPAT	arg	ids-compat	CPU, memory and boot	k	(patch)	
 IOAES	arg	ioaes	User space	k	MiniIOAESAccelerator.cpp	no IOAESAccelerator at all, as the kernel was before this driver
+IOS_AUTH_COMPAT	arg	ios-auth-compat	CPU, memory and boot	k	(patch)	
 IRIS_S9	arg	iris_s9	User space	k	hakios.exynos_iris.c	run the first N steps: 1 read the pins, CIS_CLK2, LDOs and the LED's ID; 2 power the sensor
 IRIS_S9_EXP	arg	iris_s9_exp	User space	k	hakios.exynos_iris.c	exposure in lines of 6.56 us (default 0x0339 = 825, at most 5075)
 IRIS_S9_GAIN	arg	iris_s9_gain	User space	k	hakios.exynos_iris.c	analog gain, 0x20 is 1x (default 0x20, range 0x20 to 0x200)
@@ -393,6 +405,7 @@ KEYSTORE_KDF_KIB	arg	keystore_kdf_kib	User space	k	MiniAppleKeyStore.cpp
 KEYSTORE_REAL	arg	keystore_real	User space	k	MiniAppleKeyStore.cpp	
 KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c	
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
+KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
@@ -426,6 +439,7 @@ MALI_NAP_US	arg	mali_nap_us	GPU and display	k	hakios.mali.c	poll interval for a 
 MALI_PLL	arg	mali_pll	GPU and display	k	hakios.mali.c	leave PLL_G3D as the boot set it; the step stops if it is not running
 MALI_TRACE	arg	mali_trace	GPU and display	k	hakios.mali.c	one line per job: "tl: j SEQ f|v q QUEUED b BEGAN e ENDED", in microseconds
 MAX77705	arg	max77705	Audio and battery	k	hakios.max77705.c	
+MAX77705_AFC	arg	max77705_afc	Audio and battery	k	hakios.max77705_guard.h	
 MAX77705_CHG	arg	max77705_chg	Audio and battery	k	hakios.max77705_guard.h	
 MAX77705_DIAG	arg	max77705_diag	Audio and battery	k	hakios.max77705.c	
 MAX77705_FG_S	arg	max77705_fg_s	Audio and battery	k	hakios.max77705.c	the gauge's short line (only reads)
@@ -510,6 +524,7 @@ MODEM_SIM_SWITCH_OFF	arg	modem_sim_switch_off	Cellular	k	hakios.mpss.c
 MODEM_STEP	arg	modem_step	Cellular	k	hakios.mpss.c	the steps once the root is there, then back to the loader if modem_return=1 says so
 MODEM_WAIT	arg	modem_wait	Cellular	k	hakios.mpss.c	
 MODEM_WDA_OFF	arg	modem_wda_off	Cellular	k	hakios.mpss.c	
+MUSIC_BRIDGE	arg	music-bridge	CPU, memory and boot	k	(patch)	
 OCP_GUARD	arg	ocp_guard	CPU, memory and boot	k	(patch),hakios.exynos_cpufreq.c	
 OCP_GUARD_FLAGS	arg	ocp_guard_flags	CPU, memory and boot	k	(patch),hakios.exynos_cpufreq.c	
 PAN	arg	pan	CPU, memory and boot	k	(patch)	
@@ -568,7 +583,7 @@ SBOVERLAY	arg	sboverlay	User space	k	starlte_overlay.c
 SBPROF	arg	sbprof	User space	u	sbca.c	off. sbprof=NAME[,NAME...] (a process name each): on in those processes only, whatever else the line
 SBPV	arg	sbpv	CPU, memory and boot	k	(patch)	
 SBSHOT	arg	sbshot	User space	u	sbca.c	
-SBWARM	arg	sbwarm	User space	u	sbca_warmup.h	CoreAnimation's shader warm-up: skipped by default (chronod's abort at boot); 0 = on backboardd's main thread, 1 = on a queue of its own
+SBWARM	arg	sbwarm	User space	u	sbca_warmup.h	CoreAnimation's own warm-up on backboardd's main thread (chronod aborts while it runs)
 SCCAM_ADDR	arg	sccam.addr	Cameras	k	hakios.camera.c,hakios.sccam_torch.c	the app's camera (above), whatever cam= says
 SCCAM_H	arg	sccam.h	Cameras	k	hakios.camera.c	
 SCCAM_SIZE	arg	sccam.size	Cameras	k	hakios.camera.c	
@@ -722,6 +737,7 @@ SWEETFB_GPU	arg	sweetfb_gpu	User space	k	SweetFramebuffer.cpp	full-screen frames
 SWEETFB_HZ	arg	sweetfb_hz	User space	k	SweetFramebuffer.cpp	
 SWEETFB_LAYERLOG	arg	sweetfb_layerlog	CPU, memory and boot	k	(patch)	
 SWEETFB_LH	arg	sweetfb_lh	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
+SWEETFB_LOCK	arg	sweetfb_lock	CPU, memory and boot	k	(patch)	
 SWEETFB_LOCKBLANK	arg	sweetfb_lockblank	CPU, memory and boot	k	(patch)	
 SWEETFB_LW	arg	sweetfb_lw	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
 SWEETFB_NATIVE	arg	sweetfb_native	User space	k	SweetFramebuffer.cpp,SweetHID.cpp	
@@ -750,7 +766,7 @@ SWEETMEMSCALE	arg	sweetmemscale	CPU, memory and boot	k	(patch)
 SWEETMSG	arg	sweetmsg	CPU, memory and boot	k	(patch)	
 SWEETNULL	arg	sweetnull	CPU, memory and boot	k	(patch)	
 SWEETPANIC	arg	sweetpanic	CPU, memory and boot	k	(patch)	
-SWEETPROF_US	arg	sweetprof_us	User space	k	sweet_prof.c	
+SWEETPROF_US	arg	sweetprof_us	CPU, memory and boot	k	(patch),sweet_prof.c	
 SWEETQUIET	arg	sweetquiet	CPU, memory and boot	k	(patch)	
 SWEETREBOOT	arg	sweetreboot	CPU, memory and boot	k	(patch),herolte_log.c,herolte_ufs.c,starlte_reboot.c	N seconds after the log thread starts, flush the persistent log and reset into recovery (TWRP), like the loader's menu does
 SWEETSAMPLE	arg	sweetsample	CPU, memory and boot	k	(patch),sweet_sample.c	
@@ -854,6 +870,7 @@ UFSROOTLEN	arg	ufsrootlen	User space	k	herolte_ufs.c
 UFSROOTOFF	arg	ufsrootoff	User space	k	herolte_ufs.c	
 UFSRW	arg	ufsrw	User space	k	herolte_ufs.c,sweet_ufs.c	
 UFSWAIT	arg	ufswait	User space	k	herolte_ufs.c,sweet_ufs.c	
+UI_CPU0	arg	ui_cpu0	CPU, memory and boot	k	(patch)	
 UI_LITE	arg	ui_lite	User space	u	inject_sb.c	the system's own "Reduce Transparency" and "Reduce Motion" (Settings, Accessibility), for this
 USB_GADGET	arg	usb_gadget	USB	k	hakios.dwc3.c,starlte_muic.c	the steps (0, or none: nothing)
 USB_GADGET_CLK	arg	usb_gadget_clk	USB	k	hakios.dwc3.c	the glue may open a clock the boot left shut (Android's mux, divider and gate)
