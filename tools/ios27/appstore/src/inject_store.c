@@ -4922,6 +4922,41 @@ uncaught_here(id exception)
 	name = n != NULL ? text_of(n, one, sizeof(one)) : "?";
 	reason = r != NULL ? text_of(r, two, sizeof(two)) : "?";
 	say("hakios: store: UNCAUGHT %s: %.280s\n", name, reason);
+	/*
+	 * ... and where it was thrown. The kernel's backtrace of the abort is all unwinder (libc++abi and
+	 * objc_exception_rethrow); the exception carries the thrower's own return addresses, so they are said
+	 * here as image+offset, six to a line (an App Store launch on 27.3 died of -[__NSDictionaryI
+	 * exchangeData:error:], 20 Dec, with nothing to say who sent it).
+	 */
+	{
+		id stack = ((id (*)(id, SEL))objc_msgSend)(exception, sel_registerName("callStackReturnAddresses"));
+		long count = stack != NULL ? ((long (*)(id, SEL))objc_msgSend)(stack, sel_registerName("count")) : 0;
+		char line[600];
+		size_t used = 0;
+
+		for (long i = 0; i < count && i < 30; i++) {
+			id number = ((id (*)(id, SEL, unsigned long))objc_msgSend)(stack,
+			    sel_registerName("objectAtIndex:"), (unsigned long)i);
+			uintptr_t pc = number != NULL ? ((uintptr_t (*)(id, SEL))objc_msgSend)(number,
+			    sel_registerName("unsignedLongValue")) : 0;
+			Dl_info info;
+			const char *image = "?", *slash;
+			uintptr_t offset = pc;
+
+			if (pc != 0 && dladdr((const void *)pc, &info) != 0 && info.dli_fname != NULL) {
+				slash = strrchr(info.dli_fname, '/');
+				image = slash != NULL ? slash + 1 : info.dli_fname;
+				offset = pc - (uintptr_t)info.dli_fbase;
+			}
+			used += (size_t)snprintf(line + used, sizeof(line) - used, " %.40s+0x%lx", image,
+			    (unsigned long)offset);
+			if (used >= sizeof(line) - 60 || i % 6 == 5 || i + 1 == count || i == 29) {
+				say("hakios: store: UNCAUGHT thrown from #%ld:%s\n", i - (i % 6), line);
+				used = 0;
+				line[0] = '\0';
+			}
+		}
+	}
 	if (previous_uncaught != NULL) {
 		previous_uncaught(exception);
 	}
