@@ -16,9 +16,10 @@
  *   mali_max=MHZ        a level above 572 MHz, only if the APM's own G3D table (DVFS 4) has one at or below MHZ with a
  *                       voltage BUCK6 can give (950 mV at most): added as the top level, its M/P/S solved for PLL_1018X.
  *                       Samsung's star2 tree stops at 572 (gpu_max_clock_limit); this is beyond it. Default: none.
- *   mali_dvs=1          with mali_gov=1: BUCK6 follows the level, at the APM's voltage for it + mali_dvs_margin (uV,
- *                       default 25000), never below mali_dvs_floor (uV, default 800000: gpu_default_voltage) nor above
- *                       950 mV; raised before a switch up, lowered after a switch down. Default 0: 950 mV throughout.
+ *   mali_dvs=0          (on by default) with mali_gov=1, BUCK6 follows the level, at the APM's voltage for it +
+ *                       mali_dvs_margin (uV, default 25000), never below mali_dvs_floor (uV, default 800000:
+ *                       gpu_default_voltage) nor above 950 mV; raised before a switch up, lowered after a switch down (a
+ *                       GPU's energy for the same work goes with the square of its voltage). mali_dvs=0: 950 mV throughout.
  *   mali_pll=0          leave PLL_G3D as the boot set it; the step stops if it is not running.
  *   mali_acpm=0         do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
  *   mali_fastmap=0      walk the page tables through the GPU's caches; each buffer entered is then an MMU update of AS 0.
@@ -26,12 +27,14 @@
  *   mali_gov=1          the clock follows the load (see gov_window()). Needs mali_pll and mali_acpm.
  *   mali_gov_frame=MHZ  clock floor while frames are shown (default 572; 0: none).
  *   mali_nap_us=US      poll interval for a job still running after its first 200 us, clamped to 10..1000 (default 50).
- *   mali_irq=1          a job's end is waited for by the GPU's job interrupt (SPI 282, INTID 314) instead of naps of
- *                       mali_nap_us; mali_irq_us=US (default 1000) is the longest sleep before a look anyway, and
- *                       mali_spin_us=US (default 200) how long the status is looked at before the first sleep. Default 0.
- *   mali_flushred=1     the GPU's flush reduction (Linux panfrost's JS_CONFIG_ENABLE_FLUSH_REDUCTION): a chain carries the
- *                       GPU's flush count from when it was queued, and the cache flush at its start is left out when one
- *                       happened since (the end flush of the chain before, nearly always). Default 0.
+ *   mali_irq=0          (on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_EXYNOS_MALI_JOB_INTID)
+ *                       instead of naps of mali_nap_us; mali_irq_us=US (default 1000) is the longest sleep before a look
+ *                       anyway, and mali_spin_us=US (default 0) how long the status is looked at before the first sleep.
+ *                       mali_irq=0: naps as before.
+ *   mali_flushred=0     (on by default) the GPU's flush reduction (Linux panfrost's JS_CONFIG_ENABLE_FLUSH_REDUCTION): a
+ *                       chain carries the GPU's flush count from when it was queued, and the cache flush at its start is
+ *                       left out when one happened since (the end flush of the chain before, nearly always).
+ *   mali_idle_off=0     (on by default) with the screen dark and no job for 2 s, the shader cores, tiler and L2 off.
  *
  * The user client is opened by backboardd, which does not run as root. Nothing here or in hakios.mali.cpp needs root.
  *
@@ -46,6 +49,7 @@
 #include <kern/locks.h>
 #include <kern/thread.h>
 #include <kern/thread_call.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <sys/kauth.h>
@@ -59,6 +63,8 @@
 #include <vm/vm_kern.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.mali_va.h"
+#include "hakios.gic.h"
+#include "hakios.dark.h"
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
@@ -68,10 +74,8 @@ extern boolean_t pmap_valid_address(uint64_t addr);             /* memory the ke
 extern int hakios_mfc_carved(uint64_t phys);                    /* the video decoder's (hakios.exynos_mfc.c, mfc_zc; stubs.c) */
 extern int hakios_scanout_carved(uint64_t phys);                /* the DPU's pool (hakios.exynos_dpu.c; stubs.c) */
 extern void hakios_exynos_bus_busy(void);                      /* drivers/soc/exynos/hakios.exynos_acpm.c */
-extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
 extern void HakiosMaliStart(void);                              /* drivers/gpu/mali/hakios.mali.cpp */
 extern uint32_t gMaliClients, gMaliBuffers, gMaliSubmits, gMaliFailed, gMaliShown;   /* hakios.mali.cpp */
-extern uint32_t gMaliPairs;                                     /* hakios.mali.cpp: job chains submitted two to a request */
 extern struct mali_made { uint64_t address, size; uint32_t asked, flags; } gMaliMade[32];
 
 /*
@@ -141,7 +145,7 @@ static struct g3d_rate { uint32_t mhz, m, p, s, uv; } g3d_rates[G3D_RATES_MOST] 
 	{ 572, 176, 4, 1, 0 },                  /* 1144 */
 };
 static unsigned g3d_nrates = 3;                 /* a fourth only with mali_max (g3d_apm_levels()) */
-static uint32_t mali_max, mali_dvs, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
+static uint32_t mali_max, mali_dvs = 1, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
 static uint32_t mali_mhz = 260;
 static bool pll_quiet;                          /* the governor's switches: a line only when one fails */
 static uint32_t mali_pll = EXYNOS_MALI_DTZPC_G3D != 0; /* mali_pll=0: PLL_G3D as the boot left it (the default without DTZPC) */
@@ -285,13 +289,7 @@ static uint32_t gl_said, gl_middle;
  * 14 to 18 ms a frame unbound. The Metal driver binds its render thread and its worker to the big cores.
  */
 extern void *cpu_to_processor(int cpu);
-extern void *thread_bind(void *processor);
-extern int thread_block(void *continuation);
-/* the job interrupt's waits (kern/sched_prim.h, whose thread_block and thread_bind are declared otherwise above) */
-extern wait_result_t assert_wait_timeout(event_t event, wait_interrupt_t interruptible, uint32_t interval, uint32_t scale_factor);
-extern kern_return_t clear_wait(thread_t thread, wait_result_t result);
-extern kern_return_t thread_wakeup_prim(event_t event, boolean_t one_thread, wait_result_t result);
-#define thread_wakeup(x) thread_wakeup_prim((x), FALSE, THREAD_AWAKENED)
+extern void *thread_bind(void *processor);       /* (osfmk's, MACH_KERNEL_PRIVATE in kern/sched_prim.h) */
 extern unsigned int real_ncpus;
 
 static int
@@ -421,7 +419,6 @@ pause_us(uint32_t us)
 #define JS_CONFIG_FLUSH_REDUCTION (1u << 14) /* panfrost_regs.h: JS_CONFIG_ENABLE_FLUSH_REDUCTION */
 #define JS_FLUSH_ID_NEXT    0x70        /* panfrost_regs.h */
 #define GPU_LATEST_FLUSH_ID 0x38        /* panfrost_regs.h: the GPU's count of cache flushes */
-#define MALI_JOB_INTID      314         /* SPI 282 (Samsung's mali@17500000: interrupts <0 282 0 ...>, "JOB") */
 
 #define AS0                 0x2400
 #define AS_TRANSTAB_LO      0x00
@@ -489,7 +486,7 @@ gpu_cores_on(const char **which)
 }
 
 /*
- * mali_idle_off=1 (the Note9's default; 0 turns it off): with the screen dark and no job for IDLE_OFF_MS, the shader cores,
+ * mali_idle_off (on by default; mali_idle_off=0 turns it off): with the screen dark and no job for IDLE_OFF_MS, the shader cores,
  * the tiler and the L2 are powered off -- the caches cleaned and invalidated first, as kbase does before the L2 goes --
  * and on again (gpu_cores_on()) before the next job or MMU update. Until now they were powered on once at step 7 and
  * never off: 18 shader cores leaking under BUCK6 all day with the screen dark (round 23's 320 mA floor). The G3D domain
@@ -504,7 +501,7 @@ gpu_cores_on(const char **which)
 #define GPU_CMD_CLEAN_INV   8u
 #define IRQ_CLEAN_DONE      (1u << 17)
 #define IDLE_OFF_MS         2000
-static uint32_t mali_idle_off;
+static uint32_t mali_idle_off = 1;
 static bool cores_off;
 static uint64_t last_job_end;
 static uint32_t idle_offs, idle_ons;
@@ -1498,14 +1495,14 @@ job_bits(uint32_t value, uint32_t mask, uint32_t want)
 }
 
 /*
- * boot-arg mali_irq=1: the job interrupt. The line is level: it stays up while (JOB_INT_RAWSTAT & JOB_INT_MASK) is not 0,
+ * mali_irq (on by default; mali_irq=0: naps): the job interrupt. The line is level: it stays up while (JOB_INT_RAWSTAT & JOB_INT_MASK) is not 0,
  * so the handler only takes the mask away (the line goes down) and wakes the waiter, which reads the raw status itself
  * as before. The mask is set only while a waiter sleeps, to the bits it waits for. A lost interrupt costs one sleep of
  * mali_irq_us; one sleep timed out with the job then found done is counted, and after MALI_IRQ_GIVE_UP of them in a row
  * the naps come back for the rest of the boot (a line says so).
  */
 #define MALI_IRQ_GIVE_UP 64
-static uint32_t mali_irq, mali_irq_us = 1000, mali_spin_us = 200;
+static uint32_t mali_irq = 1, mali_irq_us = 1000, mali_spin_us;
 static bool mali_irq_on;
 static int mali_irq_event;
 static uint64_t mali_irq_woken, mali_irq_timed_out, mali_irq_count, mali_irq_looked;
@@ -1859,7 +1856,7 @@ walk_tables(uint64_t gpu, uint64_t walk[3])
  * finished nor failed within a second. After a failure the GPU is reset, so the next job finds it working.
  */
 #define MALI_HUNG       0xffu
-static uint32_t mali_flushred;          /* boot-arg mali_flushred=1 (the Note9's default) */
+static uint32_t mali_flushred = 1;      /* mali_flushred=0 turns it off */
 static uint32_t mali_next_flush_id;     /* the chain about to run's: its queue entry's (mali_worker) */
 static bool mali_next_flush_known;
 
@@ -1927,10 +1924,9 @@ hakios_mali_submit(uint64_t chain, bool fragment)
 }
 
 /* mali_idle_off: once a second, with the screen dark, the cores off after IDLE_OFF_MS without a job (never waits on a job) */
-extern bool hakios_dark_saving(void);   /* hakios.s6e3ha8.c: the screen dark and dark_ab's half with the savings on */
 static thread_call_t idle_call;
 
-/* (and the cores on again at once when the savings end: the screen lit, or dark_ab's other half) */
+/* (and the cores on again at once when the screen is lit) */
 static void
 idle_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
@@ -1973,7 +1969,25 @@ static struct {
 static uint32_t mali_trace;
 static unsigned mali_queue_head, mali_queue_count;
 static uint64_t mali_queued_seq, mali_done_seq;
-volatile uint64_t *gMaliStatusDone;     /* hakios.mali.cpp's status page (kMaliStatusMemoryType): mali_done_seq, for clients */
+static volatile uint64_t *gMaliStatusDone;      /* hakios.mali.cpp's status page (kMaliStatusMemoryType): mali_done_seq */
+static uint32_t gMaliPairs;                     /* job chains submitted two to a request (kHakiosMaliSubmit2) */
+
+void hakios_mali_status_page(volatile uint64_t *done);
+void
+hakios_mali_status_page(volatile uint64_t *done)
+{
+	gMaliStatusDone = done;
+	if (done != NULL) {
+		*done = mali_done_seq;
+	}
+}
+
+void hakios_mali_paired(void);
+void
+hakios_mali_paired(void)
+{
+	(void)__atomic_fetch_add(&gMaliPairs, 1, __ATOMIC_RELAXED);
+}
 static bool mali_worker_started;
 static LCK_MTX_DECLARE(mali_queue_lock, &mali_lock_group);
 
@@ -2338,53 +2352,10 @@ hakios_mali_second(uint64_t *busy_ns, uint32_t *jobs, uint64_t *queued_ns, uint3
 	return gov_on ? 2 : 1;
 }
 
-/*
- * boot-arg mali_worker_cpu=N: the queue's worker kept on logical processor N (-1: anywhere). The Note9's default is 0,
- * the boot processor, which takes the GPU's interrupt and is one of the A55s: woken at every submission and every job's
- * end, a worker that ran on whichever core it was woken on took the big core of the thread that had just submitted (the
- * window server's drawing thread) for each of those, round 17's quarter of that thread inside its submissions.
- */
-static int mali_worker_cpu = -1;
-/*
- * mali_worker_ab=S (the Note9's default for now, 20): the worker alternates every S seconds between kept on processor 0 and
- * anywhere, and says so, so that one run measures both (the submissions' round trips and the frames around each line).
- */
-static uint32_t mali_worker_ab;
-static volatile bool mali_worker_bound;
-
-const char *hakios_mali_worker_where(void);
-const char *
-hakios_mali_worker_where(void)
-{
-	return mali_worker_bound ? "on processor 0" : "anywhere";
-}
-
-static void
-worker_bind(bool bound)
-{
-	(void)thread_bind(bound ? cpu_to_processor(mali_worker_cpu >= 0 ? mali_worker_cpu : 0) : NULL);
-	(void)thread_block(NULL);       /* (the binding takes effect from here) */
-	mali_worker_bound = bound;
-	printf("mali: the queue's worker %s from now on\n", bound ? "kept on processor 0" : "on any processor");
-}
-
 static void
 mali_worker(__unused void *parameter, __unused wait_result_t result)
 {
-	uint64_t ab_next = 0, ab_interval = 0;
-
-	if (mali_worker_cpu >= 0 && mali_worker_cpu < (int)real_ncpus) {
-		worker_bind(true);
-	}
-	if (mali_worker_ab != 0) {
-		clock_interval_to_deadline(mali_worker_ab, NSEC_PER_SEC, &ab_next);
-		nanoseconds_to_absolutetime((uint64_t)mali_worker_ab * NSEC_PER_SEC, &ab_interval);
-	}
 	for (;;) {
-		if (ab_next != 0 && mach_absolute_time() >= ab_next) {
-			worker_bind(!mali_worker_bound);
-			ab_next = mach_absolute_time() + ab_interval;
-		}
 		uint64_t chain, seq;
 		bool fragment;
 
@@ -2629,10 +2600,10 @@ mali_thread(__unused void *parameter, __unused wait_result_t result)
 		kern_return_t attached;
 
 		wr(mali, JOB_INT_MASK, 0);
-		attached = gic_v3_spi_attach(MALI_JOB_INTID, false, mali_job_interrupt, NULL);
+		attached = gic_v3_spi_attach(EXYNOS_MALI_JOB_INTID, false, mali_job_interrupt, NULL);
 		mali_irq_on = attached == KERN_SUCCESS;
 		say("mali: the job interrupt (INTID %u): %s (%d); look %u us before sleeping, sleeps of %u us at most\n",
-		    MALI_JOB_INTID, mali_irq_on ? "attached" : "NOT attached: naps as before", attached, mali_spin_us, mali_irq_us);
+		    EXYNOS_MALI_JOB_INTID, mali_irq_on ? "attached" : "NOT attached: naps as before", attached, mali_spin_us, mali_irq_us);
 	}
 	if (mali_flushred) {
 		say("mali: flush reduction on (the GPU's flush count now %#x)\n", rd(mali, GPU_LATEST_FLUSH_ID));
@@ -2693,46 +2664,13 @@ hakios_mali_init(void)
 	(void)PE_parse_boot_argn("mali_dvs_floor", &mali_dvs_floor, sizeof(mali_dvs_floor));
 	(void)PE_parse_boot_argn("mali_nap_us", &mali_nap_us, sizeof(mali_nap_us));
 	mali_nap_us = mali_nap_us < 10 ? 10 : mali_nap_us > 1000 ? 1000 : mali_nap_us;
-	{
-		/* the Note9: on by default (its boot line has no room for them; mali_irq=0 / mali_flushred=0 turn them off) */
-		char platform[24] = "";
-
-		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-		if (strcmp(platform, "crownlte") == 0) {
-			mali_irq = 1;
-			mali_flushred = 1;
-			if (!PE_parse_boot_argn("mali_idle_off", &mali_idle_off, sizeof(mali_idle_off))) {
-				mali_idle_off = 1;
-			}
-			/*
-			 * BUCK6 follows the GPU's level (the APM's voltage for it + mali_dvs_margin, at least mali_dvs_floor) instead of
-			 * 950 mV throughout: a GPU's energy for the same work goes with the square of its voltage, so a lower clock at
-			 * 950 mV saved nearly nothing. mali_dvs=0 keeps 950 mV.
-			 */
-			if (!PE_parse_boot_argn("mali_dvs", &mali_dvs, sizeof(mali_dvs))) {
-				mali_dvs = 1;
-			}
-			/*
-			 * No look before sleeping for the interrupt: the worker's 200 us look at the status took the core from the
-			 * thread that submitted (the window server's drawing thread, woken by nobody, waiting to run inside its
-			 * submission): round 16 timed the submission's own work at 4 to 10 us, and the drawing thread spent a third
-			 * of its time inside the call. Most jobs were found done by that look (150 000 of 175 000 in round 13).
-			 */
-			mali_spin_us = 0;
-			/*
-			 * (the worker anywhere: round 18 measured no difference in a submission's round trip on processor 0 or
-			 * anywhere, and spikes of 9 to 19 ms on processor 0, which takes every device's interrupt)
-			 */
-		}
-	}
 	(void)PE_parse_boot_argn("mali_irq", &mali_irq, sizeof(mali_irq));
 	(void)PE_parse_boot_argn("mali_irq_us", &mali_irq_us, sizeof(mali_irq_us));
 	mali_irq_us = mali_irq_us < 50 ? 50 : mali_irq_us > 20000 ? 20000 : mali_irq_us;
 	(void)PE_parse_boot_argn("mali_spin_us", &mali_spin_us, sizeof(mali_spin_us));
 	mali_spin_us = mali_spin_us > 2000 ? 2000 : mali_spin_us;
 	(void)PE_parse_boot_argn("mali_flushred", &mali_flushred, sizeof(mali_flushred));
-	(void)PE_parse_boot_argn("mali_worker_cpu", &mali_worker_cpu, sizeof(mali_worker_cpu));
-	(void)PE_parse_boot_argn("mali_worker_ab", &mali_worker_ab, sizeof(mali_worker_ab));
+	(void)PE_parse_boot_argn("mali_idle_off", &mali_idle_off, sizeof(mali_idle_off));
 	if (!PE_parse_boot_argn("mali", &last_step, sizeof(last_step)) || last_step == 0) {
 		return;
 	}

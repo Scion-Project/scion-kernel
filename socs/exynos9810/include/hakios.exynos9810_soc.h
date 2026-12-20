@@ -72,6 +72,7 @@
 
 /* GPU */
 #define EXYNOS_MALI_PA                          0x17500000UL
+#define EXYNOS_MALI_JOB_INTID                   (282 + 32)       /* Samsung's mali@17500000: interrupts <0 282 0>, "JOB" */
 
 /* Video */
 #define EXYNOS_MFC_SYSMMU0_PA                   0x17880000UL

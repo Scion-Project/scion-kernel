@@ -449,12 +449,17 @@ mali_dvs_floor	k
 mali_dvs_margin	k
 mali_fastmap	k
 mali_flush	k
+mali_flushred	k
 mali_gov	k
 mali_gov_frame	k
+mali_idle_off	k
+mali_irq	k
+mali_irq_us	k
 mali_max	k
 mali_mhz	k
 mali_nap_us	k
 mali_pll	k
+mali_spin_us	k
 mali_trace	k
 max77705	k
 max77705_afc	k

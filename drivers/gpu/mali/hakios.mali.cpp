@@ -68,6 +68,9 @@ void hakios_mali_room(void);
 bool hakios_mali_refused(uint32_t owner);
 void hakios_mali_forget(uint32_t owner);
 bool hakios_mali_wait(uint64_t seq, uint64_t timeout_ns);
+void hakios_mali_paired(void);                          /* a kHakiosMaliSubmit2 request taken (its minute line says them) */
+void hakios_mali_status_page(volatile uint64_t * done); /* the page's word it writes as each job is done (NULL: none) */
+int proc_selfpid(void);                                 /* bsd/kern/kern_proc.c */
 
 void HakiosMaliStart(void);
 void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
@@ -105,7 +108,7 @@ enum {
 
 /*
  * clientMemoryForType's own type, not a buffer's handle: a read-only page whose first word is the number of the last job
- * the GPU finished (hakios.mali.c keeps it, gMaliStatusDone). hakios-drm reads it to answer "is this buffer idle" and
+ * the GPU finished (hakios.mali.c keeps it, hakios_mali_status_page). hakios-drm reads it to answer "is this buffer idle" and
  * "is that job done" without a request: on the Note9 those requests were 11% of the window server's drawing thread.
  */
 #define kMaliStatusMemoryType   0x7fff0001u
@@ -347,11 +350,6 @@ HakiosMali::start(IOService * provider)
 }
 
 static IOBufferMemoryDescriptor * gMaliStatus;          /* kMaliStatusMemoryType's page */
-extern "C" int proc_selfpid(void);
-extern "C" const char *hakios_mali_worker_where(void);  /* hakios.mali.c: "on processor 0" or "anywhere" (the A/B) */
-extern "C" uint32_t gMaliPairs;                         /* kHakiosMaliSubmit2 requests (hakios.mali.c says them) */
-uint32_t gMaliPairs;
-extern "C" volatile uint64_t * gMaliStatusDone;          /* hakios.mali.c: written as each job is done */
 
 void
 HakiosMaliStart(void)
@@ -364,7 +362,7 @@ HakiosMaliStart(void)
 	    PAGE_SIZE, PAGE_SIZE);
 	if (gMaliStatus != NULL) {
 		bzero(gMaliStatus->getBytesNoCopy(), PAGE_SIZE);
-		gMaliStatusDone = (volatile uint64_t *) gMaliStatus->getBytesNoCopy();
+		hakios_mali_status_page((volatile uint64_t *) gMaliStatus->getBytesNoCopy());
 	}
 	(void)PE_parse_boot_argn("mali_flush", &gMaliFlush, sizeof(gMaliFlush));
 	gpu = OSTypeAlloc(HakiosMali);
@@ -1058,7 +1056,7 @@ HakiosMaliUserClient::trapSubmit(void * p1, void * p2, void * p3 __unused, void 
 		return kIOReturnBadArgument;
 	}
 	if (count == 2) {
-		OSIncrementAtomic((SInt32 *) &gMaliPairs);
+		hakios_mali_paired();
 	}
 	ret = submit(&requests[0]);
 	if (ret == kIOReturnSuccess && count == 2) {
@@ -1154,7 +1152,7 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 	}
 	/* a job chain, and a buffer given back: neither holds the lock while it waits (submit, closeBuffer) */
 	if (selector == kHakiosMaliSubmit2) {
-		OSIncrementAtomic((SInt32 *) &gMaliPairs);
+		hakios_mali_paired();
 		ret = submit(&r.submit2.first);
 		if (ret == kIOReturnSuccess) {
 			ret = submit(&r.submit2.second);
@@ -1170,8 +1168,8 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		uint64_t calls = r.rtt.calls ? r.rtt.calls : 1;
 
 		printf("HakiosMali: pid %d's own timing of %llu submission requests: %llu us each on average, the longest %llu us; "
-		    "%llu under 50 us, %llu over 500 us; worker %s\n", proc_selfpid(), r.rtt.calls, r.rtt.sum_ns / calls / 1000,
-		    r.rtt.max_ns / 1000, r.rtt.under_50us, r.rtt.over_500us, hakios_mali_worker_where());
+		    "%llu under 50 us, %llu over 500 us\n", proc_selfpid(), r.rtt.calls, r.rtt.sum_ns / calls / 1000,
+		    r.rtt.max_ns / 1000, r.rtt.under_50us, r.rtt.over_500us);
 		return kIOReturnSuccess;
 	}
 		if (selector == kPanfrostSubmit || selector == kDrmGemClose) {

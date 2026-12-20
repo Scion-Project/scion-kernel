@@ -119,6 +119,7 @@
 #include <sys/hakios.xnu.h>
 #include <dev/hakios.drivers.h>
 #include "hakios.dev_strict.h"
+#include "hakios.dark.h"
 
 extern int hakios_panel_register(const char *name, int (*set)(int level));     /* hakios.backlight.cpp */
 
@@ -645,6 +646,13 @@ hakios_s6e3ha8_blank(int (*say_as)(const char *, ...))
  */
 static uint32_t panel_sleep;
 static bool panel_asleep;
+
+/* the screen-off savings (hakios.dark.h) are taken while the panel sleeps: from the sleep-in until the display-on */
+bool
+hakios_dark_saving(void)
+{
+	return panel_asleep;
+}
 
 int hakios_s6e3ha8_power(bool on);
 
