@@ -8,6 +8,8 @@
 	<array>
 		<string>/private/var/db/scion-sapd/sapd-ios</string>
 	</array>
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
