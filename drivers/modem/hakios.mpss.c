@@ -2657,8 +2657,11 @@ glink_find(void)
 	}
 	glink.ours = smem_item(ITEM_GLINK_OUR_QUEUE, &glink.ours_size);
 	glink.theirs = smem_item(ITEM_GLINK_THEIR_QUEUE, &glink.theirs_size);
+	/* Each item must lie wholly inside the 2 MB mapping: the queues are indexed by remote-chosen head and tail words. */
 	return glink.ours != 0 && glink.theirs != 0 && glink.ours_size >= 1024 && glink.theirs_size >= 1024 &&
-	       !(glink.ours_size & 7) && !(glink.theirs_size & 7);
+	       !(glink.ours_size & 7) && !(glink.theirs_size & 7) &&
+	       (uint64_t)glink.descriptor + 32 <= SMEM_SIZE && (uint64_t)glink.ours + glink.ours_size <= SMEM_SIZE &&
+	       (uint64_t)glink.theirs + glink.theirs_size <= SMEM_SIZE;
 }
 
 static void
