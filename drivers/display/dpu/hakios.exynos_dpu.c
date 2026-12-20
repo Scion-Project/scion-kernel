@@ -43,7 +43,17 @@
  *
  * The scaler's coefficients are not Samsung's. They are Catmull-Rom (a cubic through the four nearest pixels), computed
  * at start for each of the nine phases the registers take. The other seven of the hardware's sixteen phases are mirrors
- * of these. Units are 1/512, and each row sums to 512.
+ * of these. Units are 1/512, and each row sums to 512 (1/128 and 128 on the Exynos 8895).
+ *
+ * The Exynos 8895 (Galaxy S8, Note8): the same DECON, DPPs and IDMAs at 0x12860000, 0x12850000 and 0x128B0000, the same
+ * boot framebuffer (0xCC000000, 1440 x 2960, on window 5 and G0), and these differences, each an EXYNOS_DPU_* of its SoC
+ * table (socs/exynos8895/include/hakios.exynos8895_soc.h) as Rafi Saputra's driver for the Note8 (scion-greatlte) ran
+ * them, which S8-iOS (Wiktor Wdowiak) ran on the S8: IN_BASE_ADDR_C 0; the scaler's taps in 1/128, 9 bits; VGF0 reset
+ * and set up as Samsung's dpp_reg_init() does before it is used (the interrupts cleared and enabled, the clock gating,
+ * the QoS tables, the recovery count, the line counter); even sizes (an odd one, 1125 or 2313, is IDMA_CFG_ERR 0x10);
+ * IN_CON's IC_MAX of 7 bits, OUT_CON, the gating values Samsung's; no IN_REQ_DEST; window 5 wired to channel 5, so
+ * VGF0 takes window 0, set up as window 5 was; VGF0 kept only when its IDMA and DPP report a frame done; and a DECON
+ * that does not take the boot window back stopped and started again.
  *
  * Registers and fields (from Samsung's dpu_9810; see Sources):
  *   DECON0 0x16030000: GLOBAL_CONTROL 0x000 (bit 8 command mode, bit 4 running), SHADOW_REG_UPDATE_REQ 0x060 (bit 31
@@ -169,12 +179,59 @@ int hakios_scanout_planes(uint64_t upper, uint32_t upper_rowbytes, uint64_t lowe
 #define IDMA_VGF0               4               /* the blocks' order: G0 G1 VG0 VG1 VGF0 VGF1 */
 #define CHANNEL_VGF0            1
 
+/* what differs by SoC (the 9810's unless the SoC table says otherwise; the 8895's: see above) */
+#ifdef EXYNOS_DPU_IDMA_C_ZERO
+#define BASE_C(y)               0u
+#else
+#define BASE_C(y)               ((uint32_t)(y))
+#endif
+#ifdef EXYNOS_DPU_SCALER_UNIT
+#define COEF_UNIT               EXYNOS_DPU_SCALER_UNIT
+#define COEF_MASK               EXYNOS_DPU_SCALER_MASK
+#else
+#define COEF_UNIT               512
+#define COEF_MASK               0x7ff
+#endif
+#ifdef EXYNOS_DPU_IN_CON_KEEP
+#define VGF0_IN_CON_KEEP        EXYNOS_DPU_IN_CON_KEEP
+#else
+#define VGF0_IN_CON_KEEP        IN_CON_KEEP
+#endif
+#ifdef EXYNOS_DPU_IDMA_OUT_CON
+#define VGF0_OUT_CON(bi)        EXYNOS_DPU_IDMA_OUT_CON
+#else
+#define VGF0_OUT_CON(bi)        rd(bi, IDMA_OUT_CON)
+#endif
+#ifdef EXYNOS_DPU_IDMA_GATING
+#define VGF0_GATING(bi)         EXYNOS_DPU_IDMA_GATING
+#else
+#define VGF0_GATING(bi)         rd(bi, IDMA_GATING)
+#endif
+#ifdef EXYNOS_DPU_DPP_IN_CON
+#define VGF0_DPP_IN(d, dpp_in)  EXYNOS_DPU_DPP_IN_CON
+#else
+#define VGF0_DPP_IN(d, dpp_in)  ((rd(d, DPP_IN_CON) & ~DPP_IN_KEEP) | (dpp_in & DPP_IN_KEEP))
+#endif
+#ifdef EXYNOS_DPU_DPP_GATING
+#define VGF0_DPP_GATING(bd)     EXYNOS_DPU_DPP_GATING
+#else
+#define VGF0_DPP_GATING(bd)     rd(bd, DPP_GATING)
+#endif
+#ifdef EXYNOS_DPU_FIXED_WIN
+#define VGF0_WIN                vgf0_win        /* window 0 when the boot loader's is wired to its channel */
+#else
+#define VGF0_WIN                win             /* the boot loader's */
+#endif
+
 static const int type_of_channel[8] = { 2, 4, 5, 1, 3, 0, -1, -1 };
 static const char *const type_name[6] = { "G0", "G1", "VG0", "VG1", "VGF0", "VGF1" };
 
 static vm_offset_t decon, dpp, dma;
 static int probed;                      /* 0 until probed; 1 if the DECON is as expected; -1 if not (nothing written) */
 static unsigned win, boot_type;         /* the boot loader's window and its channel's block */
+#ifdef EXYNOS_DPU_FIXED_WIN
+static unsigned vgf0_win;               /* the window VGF0 is put on */
+#endif
 static uint32_t boot_base, boot_data_path_1;
 static int mode;                        /* 0 the boot loader's, 1 flip on its channel, 2 VGF0's scaler */
 static unsigned channel_type;           /* the block whose base address the flips write */
@@ -487,7 +544,7 @@ hakios_scanout_show(uint64_t phys, uint32_t rowbytes)
 		shown_rowbytes = rowbytes;
 	}
 	wr(i, IDMA_BASE_Y, (uint32_t)phys);
-	wr(i, IDMA_BASE_C, (uint32_t)phys);
+	wr(i, IDMA_BASE_C, BASE_C(phys));
 	plane_off();                            /* (fb_planes: one layer again) */
 	__asm__ volatile ("dsb sy" ::: "memory");
 	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
@@ -522,7 +579,7 @@ hakios_scanout_flip(unsigned index)
 		shown_rowbytes = scan_rowbytes;
 	}
 	wr(i, IDMA_BASE_Y, (uint32_t)buffers[index]);
-	wr(i, IDMA_BASE_C, (uint32_t)buffers[index]);
+	wr(i, IDMA_BASE_C, BASE_C(buffers[index]));
 	plane_off();                            /* (fb_planes: a frame drawn whole) */
 	__asm__ volatile ("dsb sy" ::: "memory");
 	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
@@ -548,7 +605,7 @@ cubic(int k, int t)
 	return (int)((w * 512 + (w >= 0 ? 4096 : -4096)) / 8192);
 }
 
-/* the nine phases of the four taps (pixels -1 .. 2), each row 512 */
+/* the nine phases of the four taps (pixels -1 .. 2), each row COEF_UNIT */
 static void
 coefficients(int16_t table[9][4])
 {
@@ -556,11 +613,18 @@ coefficients(int16_t table[9][4])
 		int sum = 0;
 
 		for (int k = 0; k < 4; k++) {
+#ifdef EXYNOS_DPU_SCALER_UNIT
+			int w = cubic(k - 1, t);
+
+			/* (from 1/512 to the SoC's unit, rounded) */
+			table[t][k] = (int16_t)((w * COEF_UNIT + (w >= 0 ? 256 : -256)) / 512);
+#else
 			table[t][k] = (int16_t)cubic(k - 1, t);
+#endif
 			sum += table[t][k];
 		}
 		/* the rounding remainder goes to the middle tap: pixel 0, or pixel 1 at phase 8 */
-		table[t][t < 8 ? 1 : 2] += (int16_t)(512 - sum);
+		table[t][t < 8 ? 1 : 2] += (int16_t)(COEF_UNIT - sum);
 	}
 }
 
@@ -577,10 +641,10 @@ setup_taps(vm_offset_t d)
 			for (unsigned s = 0; s < 8; s++) {
 				int v = s >= 2 && s <= 5 ? c[n][s - 2] : 0;
 
-				wr(d, DPP_H_COEF(n, s, x), (uint32_t)v & 0x7ff);
+				wr(d, DPP_H_COEF(n, s, x), (uint32_t)v & COEF_MASK);
 			}
 			for (unsigned s = 0; s < 4; s++) {
-				wr(d, DPP_V_COEF(n, s, x), (uint32_t)c[n][s] & 0x7ff);
+				wr(d, DPP_V_COEF(n, s, x), (uint32_t)c[n][s] & COEF_MASK);
 			}
 		}
 	}
@@ -678,7 +742,7 @@ plane_place(uint64_t lower, uint32_t rowbytes, uint32_t rows, uint32_t x, uint32
 	wr(i, IDMA_SRC_OFFSET, y << 16 | x);
 	wr(i, IDMA_IMG_SIZE, h << 16 | w);
 	wr(i, IDMA_BASE_Y, (uint32_t)lower);
-	wr(i, IDMA_BASE_C, (uint32_t)lower);
+	wr(i, IDMA_BASE_C, BASE_C(lower));
 	wr(d, DPP_IMG_SIZE, h << 16 | w);
 	wr(d, DPP_SCALED_SIZE, dh << 16 | dw);
 	if (plane_scaled[0] != w || plane_scaled[1] != h || plane_scaled[2] != dw || plane_scaled[3] != dh) {
@@ -863,12 +927,33 @@ hakios_scanout_planes(uint64_t upper, uint32_t upper_rowbytes, uint64_t lower, u
 		shown_rowbytes = upper_rowbytes;
 	}
 	wr(ui, IDMA_BASE_Y, (uint32_t)upper);
-	wr(ui, IDMA_BASE_C, (uint32_t)upper);
+	wr(ui, IDMA_BASE_C, BASE_C(upper));
 	plane_place(lower, lower_rowbytes, sh, x, y, w, h, px0, py0, px1, py1);
 	__asm__ volatile ("dsb sy" ::: "memory");
 	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
 	return 0;
 }
+
+#ifdef EXYNOS_DPU_FORCE_RECOVERY
+/* the DECON stopped, the boot loader's window and channel put back, and started again; logged */
+static void
+decon_restart(void)
+{
+	int taken;
+
+	wr(decon, GLOBAL_CONTROL, rd(decon, GLOBAL_CONTROL) & ~GC_RUN);
+	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
+	IOSleep(25);
+	wr(decon, DATA_PATH_0, 1u << (4 * win));
+	wr(decon, DATA_PATH_1, boot_data_path_1);
+	wr(decon, GLOBAL_CONTROL, rd(decon, GLOBAL_CONTROL) | GC_RUN);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
+	taken = wait_taken(100);
+	say("exynos_dpu: the DECON stopped and started again: %s (shadow request %x, control %x)\n",
+	    taken == 0 ? "taken" : "NOT TAKEN", rd(decon, SHADOW_REQ), rd(decon, GLOBAL_CONTROL));
+}
+#endif
 
 /* back to the boot loader's channel and buffer */
 void
@@ -882,6 +967,9 @@ hakios_scanout_detach(const char *why)
 	plane_restore();
 	psr_ms = 0;
 	if (mode == 2) {
+#ifdef EXYNOS_DPU_FIXED_WIN
+		wr(decon, DATA_PATH_0, 1u << (4 * win));       /* (VGF0's window off, the boot loader's on) */
+#endif
 		wr(decon, DATA_PATH_1, boot_data_path_1);
 	}
 	wr(idma(boot_type), IDMA_BASE_Y, boot_base);
@@ -890,10 +978,63 @@ hakios_scanout_detach(const char *why)
 	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
 	if (wait_taken(100) != 0) {
 		say("exynos_dpu: the DECON has not taken it after 100 ms (shadow request %x)\n", rd(decon, SHADOW_REQ));
+#ifdef EXYNOS_DPU_FORCE_RECOVERY
+		decon_restart();
+#endif
 	}
 	mode = 0;
 	channel_type = boot_type;
 }
+
+#ifdef EXYNOS_DPU_VGF0_INIT
+/*
+ * VGF0 reset and set up as Samsung's dpp_reg_init() does (the Note8's kernel, dpp_reg.c and regs-dpp.h): the DMA's clock
+ * gating on (DPU_DMA_GLB_CGEN, all of DMA_ALL_CGEN_MASK) and VGF0 on its own channel (DPU_DMA_CH_MAP's field at bits
+ * 20-21 cleared), the IDMA and DPP reset (bit 24 of each ENABLE, waited for), their interrupts cleared and enabled
+ * (IDMA_ALL_IRQ_CLEAR, the DPP's, and IRQ_ENABLE), the IDMA's QoS tables (IN_QOS_LUT07_00/15_08), its recovery count
+ * (IDMA_RECOVERY_CTRL, IDMA_RECOVERY_NUM 630000) and the DPP's line counter (DPP_LINECNT_CON). The DMA's and VGF0's state
+ * before, and the boot channel's, logged.
+ */
+#define DMA_VERSION             0x000
+#define DMA_CH_MAP              0x004
+#define DMA_QCH_EN              0x00C
+#define DMA_GLB_CGEN            0x014
+#define  DMA_ALL_CGEN           0x10fffu
+#define  DMA_VGF0_MAP           (3u << 20)
+#define SW_RESET                (1u << 24)
+#define IDMA_IRQ_CLEAR_ENABLE   ((0xfbu << 16) | 1u)
+#define DPP_IRQ_CLEAR_ENABLE    ((0x21u << 16) | 1u)
+#define IDMA_QOS_LUT_LO         0x034
+#define IDMA_QOS_LUT_HI         0x038
+#define IDMA_RECOVERY           0x05C
+#define DPP_LINECNT             0xD00
+#define SHADOW(r)               (0x800 + (r))   /* a register as the IDMA last took it */
+#define FRAME_DONE              (1u << 16)      /* IDMA_IRQ's and DPP_IRQ's */
+
+static void
+vgf0_init(vm_offset_t i, vm_offset_t d, vm_offset_t bi, uint32_t in_con, uint32_t dpp_in)
+{
+	say("exynos_dpu: DMA version %x, channel map %x, Q-channel %x, clock gating %x; the boot loader's %s: enable %x in %x "
+	    "out %x src %x img %x bus %x gating %x, DPP in %x; VGF0: enable %x irq %x in %x src %x img %x cfg-err %x/%x\n",
+	    rd(dma, DMA_VERSION), rd(dma, DMA_CH_MAP), rd(dma, DMA_QCH_EN), rd(dma, DMA_GLB_CGEN), type_name[boot_type],
+	    rd(bi, IDMA_ENABLE), in_con, rd(bi, IDMA_OUT_CON), rd(bi, IDMA_SRC_SIZE), rd(bi, IDMA_IMG_SIZE),
+	    rd(bi, IDMA_BUS_CON), rd(bi, IDMA_GATING), dpp_in, rd(i, IDMA_ENABLE), rd(i, IDMA_IRQ), rd(i, IDMA_IN_CON),
+	    rd(i, IDMA_SRC_SIZE), rd(i, IDMA_IMG_SIZE), rd(i, IDMA_CFG_ERR), rd(d, DPP_CFG_ERR));
+	wr(dma, DMA_GLB_CGEN, rd(dma, DMA_GLB_CGEN) | DMA_ALL_CGEN);
+	wr(dma, DMA_CH_MAP, rd(dma, DMA_CH_MAP) & ~DMA_VGF0_MAP);
+	wr(i, IDMA_ENABLE, rd(i, IDMA_ENABLE) | SW_RESET);
+	wr(d, DPP_ENABLE, rd(d, DPP_ENABLE) | SW_RESET);
+	for (unsigned t = 0; t < 1000 && ((rd(i, IDMA_ENABLE) | rd(d, DPP_ENABLE)) & SW_RESET); t++) {
+		IOSleep(1);
+	}
+	wr(i, IDMA_IRQ, IDMA_IRQ_CLEAR_ENABLE);
+	wr(d, DPP_IRQ, DPP_IRQ_CLEAR_ENABLE);
+	wr(i, IDMA_QOS_LUT_LO, 0x44444444u);
+	wr(i, IDMA_QOS_LUT_HI, 0x44444444u);
+	wr(i, IDMA_RECOVERY, 630000u << 1);
+	wr(d, DPP_LINECNT, 1u);
+}
+#endif
 
 /*
  * VGF0 set up to read `phys` (width x height, rowbytes a row) and scale it to the boot window's size; then the window
@@ -927,37 +1068,78 @@ attach_vgf0(uint64_t phys, uint32_t width, uint32_t height, uint32_t rowbytes)
 		return -1;
 	}
 	dump_channel("before,", IDMA_VGF0);
+#ifdef EXYNOS_DPU_VGF0_INIT
+	vgf0_init(i, d, bi, in_con, dpp_in);
+#endif
+#ifdef EXYNOS_DPU_EVEN_SIZES
+	width &= ~1u;                           /* (an odd size is a configuration error: the last column or row left out) */
+	height &= ~1u;
+#endif
 	/* IDMA: the boot channel's format and bus settings; this buffer and its sizes */
-	wr(i, IDMA_IN_CON, in_con & IN_CON_KEEP);
-	wr(i, IDMA_OUT_CON, rd(bi, IDMA_OUT_CON));
+	wr(i, IDMA_IN_CON, in_con & VGF0_IN_CON_KEEP);
+	wr(i, IDMA_OUT_CON, VGF0_OUT_CON(bi));
 	wr(i, IDMA_SRC_SIZE, height << 16 | (rowbytes / 4));
 	wr(i, IDMA_SRC_OFFSET, 0);
 	wr(i, IDMA_IMG_SIZE, height << 16 | width);
 	wr(i, IDMA_BASE_Y, (uint32_t)phys);
-	wr(i, IDMA_BASE_C, (uint32_t)phys);
+	wr(i, IDMA_BASE_C, BASE_C(phys));
 	wr(i, IDMA_DEADLOCK, rd(bi, IDMA_DEADLOCK));
 	wr(i, IDMA_BUS_CON, rd(bi, IDMA_BUS_CON));
-	wr(i, IDMA_GATING, rd(bi, IDMA_GATING));
+	wr(i, IDMA_GATING, VGF0_GATING(bi));
+#ifndef EXYNOS_DPU_NO_REQ_DEST
 	wr(i, IDMA_REQ_DEST, rd(bi, IDMA_REQ_DEST));
+#endif
 	/* DPP: the boot channel's ARGB input format, the sizes, the scaler */
-	wr(d, DPP_IN_CON, (rd(d, DPP_IN_CON) & ~DPP_IN_KEEP) | (dpp_in & DPP_IN_KEEP));
+	wr(d, DPP_IN_CON, VGF0_DPP_IN(d, dpp_in));
 	wr(d, DPP_IMG_SIZE, height << 16 | width);
 	wr(d, DPP_SCALED_SIZE, ph << 16 | pw);
 	setup_scaler(d, width, height, pw, ph);
-	wr(d, DPP_GATING, rd(bd, DPP_GATING));
+	wr(d, DPP_GATING, VGF0_DPP_GATING(bd));
 	/* VGF0 is idle, so its registers are taken now rather than at a frame of its own */
 	wr(i, IDMA_ENABLE, rd(i, IDMA_ENABLE) | SFR_UPDATE_FORCE);
 	wr(d, DPP_ENABLE, rd(d, DPP_ENABLE) | SFR_UPDATE_FORCE);
+#ifdef EXYNOS_DPU_VGF0_INIT
+	say("exynos_dpu: VGF0 forced in: IDMA configuration errors %x, irq %x; as taken: in %x src %x img %x base %08x\n",
+	    rd(i, IDMA_CFG_ERR) & 0x7ff, rd(i, IDMA_IRQ), rd(i, SHADOW(IDMA_IN_CON)), rd(i, SHADOW(IDMA_SRC_SIZE)),
+	    rd(i, SHADOW(IDMA_IMG_SIZE)), rd(i, SHADOW(IDMA_BASE_Y)));
+	/* (the force let go again, as the Note8's driver does) */
+	wr(i, IDMA_ENABLE, rd(i, IDMA_ENABLE) & ~SFR_UPDATE_FORCE);
+	wr(d, DPP_ENABLE, rd(d, DPP_ENABLE) & ~SFR_UPDATE_FORCE);
+#endif
 	dump_channel("set up,", IDMA_VGF0);
 	if (wait_taken(100) != 0) {
 		say("exynos_dpu: a shadow update is still pending (%x): not taken\n", rd(decon, SHADOW_REQ));
 		return -1;
 	}
+#ifdef EXYNOS_DPU_FIXED_WIN
+#define WIN_PIXEL_COUNT(w)      (0x101C + 0x30 * (w))
+	/* the boot loader's window is wired to its channel: VGF0 on window 0, set up as that one (its pixel count too) */
+	vgf0_win = win == EXYNOS_DPU_FIXED_WIN ? 0 : win;
+	if (vgf0_win != win) {
+		for (uint32_t off = 0; off < 0x20; off += 4) {
+			wr(decon, WIN_CONTROL_0(vgf0_win) + off, rd(decon, WIN_CONTROL_0(win) + off));
+		}
+		if (rd(decon, WIN_PIXEL_COUNT(vgf0_win)) == 0) {
+			wr(decon, WIN_PIXEL_COUNT(vgf0_win), pw * ph);
+		}
+		say("exynos_dpu: window %u is its channel's: VGF0 goes on window %u (%u pixels)\n", win, vgf0_win,
+		    rd(decon, WIN_PIXEL_COUNT(vgf0_win)));
+	}
+#endif
+#ifdef EXYNOS_DPU_VGF0_INIT
+	wr(i, IDMA_IRQ, IDMA_IRQ_CLEAR_ENABLE);
+	wr(d, DPP_IRQ, DPP_IRQ_CLEAR_ENABLE);
+#endif
 	/* move the window to VGF0 */
 	frames = rd(decon, FRAME_COUNT);
 	mode = 2;
 	channel_type = IDMA_VGF0;
-	wr(decon, DATA_PATH_1, (path1 & ~(7u << (4 * win))) | (uint32_t)CHANNEL_VGF0 << (4 * win));
+	wr(decon, DATA_PATH_1, (path1 & ~(7u << (4 * VGF0_WIN))) | (uint32_t)CHANNEL_VGF0 << (4 * VGF0_WIN));
+#ifdef EXYNOS_DPU_FIXED_WIN
+	if (vgf0_win != win) {
+		wr(decon, DATA_PATH_0, (rd(decon, DATA_PATH_0) & ~(1u << (4 * win))) | 1u << (4 * vgf0_win));
+	}
+#endif
 	__asm__ volatile ("dsb sy" ::: "memory");
 	wr(decon, SHADOW_REQ, rd(decon, SHADOW_REQ) | SHADOW_ALL);
 	if (wait_taken(100) != 0) {
@@ -975,6 +1157,21 @@ attach_vgf0(uint64_t phys, uint32_t width, uint32_t height, uint32_t rowbytes)
 	dump_channel("after the switch,", IDMA_VGF0);
 	say("exynos_dpu: VGF0 after %u refreshes: IDMA configuration errors %x, DPP's %x, IDMA error status %x, DPP's %x\n",
 	    rd(decon, FRAME_COUNT) - frames, errors_i, errors_d, irq_i, irq_d);
+#ifdef EXYNOS_DPU_VGF0_INIT
+	/*
+	 * (kept when the DECON went on, both report a frame done and neither an error interrupt, whatever the IDMA's
+	 * configuration error state reads: as the Note8's driver judged it)
+	 */
+	if (rd(decon, FRAME_COUNT) - frames < 3) {
+		hakios_scanout_detach("the DECON stalled on VGF0");
+		return -1;
+	}
+	if ((rd(i, IDMA_IRQ) & FRAME_DONE) == 0 || (rd(d, DPP_IRQ) & FRAME_DONE) == 0) {
+		hakios_scanout_detach("VGF0 did not scan out");
+		return -1;
+	}
+	errors_i = 0;
+#endif
 	if (errors_i || errors_d || irq_i || irq_d) {
 		hakios_scanout_detach("VGF0 reports errors");
 		return -1;

@@ -5,6 +5,7 @@
  * L  linux@05441d697f7f arch/arm64/boot/dts/exynos/exynos8895.dtsi
  * B  acroreiser/android_kernel_samsung_universal8895@0288020e9751 arch/arm64/boot/dts/exynos/exynos8895.dtsi
  * D  same tree, drivers/video/fbdev/exynos/dpu/regs-decon.h
+ * R  olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
  */
 #ifndef _SYS_HAKIOS_EXYNOS8895_SOC_H_
 #define _SYS_HAKIOS_EXYNOS8895_SOC_H_
@@ -45,6 +46,20 @@
 #define EXYNOS_DPP_PA                         0x12850000UL   /* B: dpp@0x12851000's first reg; R ran it */
 #define EXYNOS_DPU_DMA_PA                     0x128B0000UL   /* B: the same node's second, the IDMAs; R ran it */
 #define EXYNOS_DSIM0_PA                       0x12870000UL   /* B */
+/* The DPU's differences from the 9810's, as hakios.exynos_dpu.c takes them (see there) */
+#define EXYNOS_DPU_IDMA_C_ZERO                1              /* R: IN_BASE_ADDR_C 0 for RGB, not the Y address */
+#define EXYNOS_DPU_SCALER_UNIT                128            /* R: each phase's taps sum to 128 (the 9810's to 512) */
+#define EXYNOS_DPU_SCALER_MASK                0x1ffu         /* R: a tap is 9 bits (the 9810's 11) */
+#define EXYNOS_DPU_VGF0_INIT                  1              /* R: VGF0 reset and set up as dpp_reg_init() does, first */
+#define EXYNOS_DPU_EVEN_SIZES                 1              /* R: an odd width or height (1125, 2313) is IDMA_CFG_ERR 0x10 */
+#define EXYNOS_DPU_IN_CON_KEEP                ((0x7fu << 19) | (0x1fu << 11))  /* R: IC_MAX is 7 bits */
+#define EXYNOS_DPU_IDMA_OUT_CON               0xff000000u    /* R */
+#define EXYNOS_DPU_IDMA_GATING                0xffu          /* R */
+#define EXYNOS_DPU_NO_REQ_DEST                1              /* R: IN_REQ_DEST left alone */
+#define EXYNOS_DPU_DPP_IN_CON                 0u             /* R */
+#define EXYNOS_DPU_DPP_GATING                 0x5fu          /* R */
+#define EXYNOS_DPU_FIXED_WIN                  5              /* R: window 5 is wired to channel 5 (G0): VGF0 goes on window 0 */
+#define EXYNOS_DPU_FORCE_RECOVERY             1              /* R: the DECON stopped and started when it does not take the boot window back */
 
 /* GPU */
 #define EXYNOS_MALI_PA                        0x13900000UL   /* B */
