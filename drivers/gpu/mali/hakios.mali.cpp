@@ -1253,10 +1253,10 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 	}
 	case kHakiosMaliShow: {
 		struct mali_show * show = (struct mali_show *) &r;
-		uint64_t bytes = (uint64_t) show->rowBytes * show->height;
+		uint64_t bytes = (uint64_t) show->rowBytes * show->height;      /* the caller's rowBytes: limited below, or terabytes */
 		uint8_t * pixels;
 
-		if (show->width == 0 || show->width > 4096 || show->height == 0 || show->height > 4096 ||
+		if (show->width == 0 || show->width > 4096 || show->height == 0 || show->height > 4096 || bytes > MALI_BUFFER_MAX ||
 		    show->rowBytes < 4 * show->width || (pixels = (uint8_t *) IOMallocData(bytes)) == NULL) {
 			ret = kIOReturnBadArgument;
 			break;
