@@ -7,11 +7,11 @@
 #   firmware.sh summary ROOT   one line per kind: on the mounted root and checked, or absent and why (exit 1 if a kind a
 #                              feature that is on needs is absent)
 #
-# The files are Samsung's and Broadcom's and are in no repository of ours; only their sums are, in the device repository's
-# firmware/<kind>/SHA256SUMS (devices/starlte, scion-starlte, cloned by `python3 tools/hakios-device.py sync`). Its
-# tools/fetch-firmware.sh fetches them into firmware/<kind>/ beside the sums (git-ignored there, and devices/ here), from
-# FIRMWARE_FROM=DIR (your own copy) or else the public vendor trees it pins at fixed commits, checks each one against its
-# sum and keeps what is right for the next build. Under sudo it runs as the builder's own user. The root image the build
+# The files are Samsung's and Broadcom's and are kept, unchanged, in the device repository beside their sums (since 20 Dec
+# 2026): firmware/<kind>/ of devices/starlte (scion-starlte, cloned by `python3 tools/hakios-device.py sync`). A synced
+# checkout therefore has every file and nothing is downloaded. Its tools/fetch-firmware.sh checks each one against its sum,
+# and makes again a file that is missing or wrong, from FIRMWARE_FROM=DIR (your own copy) or else the public vendor trees
+# it pins at fixed commits. Under sudo it runs as the builder's own user. The root image the build
 # makes carries the files, so keep it private, as before; nothing here puts a file into git, a bundle or a release.
 #
 # Where each kind goes, and who reads it (the iOS 27 kernel reads nothing of the phone's VENDOR partition: it has no reader

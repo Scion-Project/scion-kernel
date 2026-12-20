@@ -9,8 +9,8 @@
 #                                          configd's preferences; a root that has never booted has none, and is left so
 # Not the test job tools/ios27/wifi/64-wifi-nettest.sh: that is for a test root only, by hand.
 #   WIFI_FW_DIR     default: the device's firmware/wifi, fetched and checked by ../firmware.sh (devices/starlte's
-#                   tools/fetch-firmware.sh: FIRMWARE_FROM=DIR, FIRMWARE_OFFLINE=1); or a directory of your own. Never in a
-#                   repository. A file missing or not matching its sum STOPS the build (until 17 November 2026 the step
+#                   tools/fetch-firmware.sh: FIRMWARE_FROM=DIR, FIRMWARE_OFFLINE=1); or a directory of your own. Never in
+#                   this repository (the device repository keeps the files). A file missing or not matching its sum STOPS the build (until 17 November 2026 the step
 #                   skipped without WIFI_FW_DIR and the root was built without Wi-Fi, with one line saying so).
 #   WIFI_EXTRAS=1   also mac.info and network (a network's name and passphrase) from WIFI_FW_DIR: the image then carries
 #                   the passphrase (a test root, kept private)

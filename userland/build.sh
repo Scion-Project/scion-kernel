@@ -130,8 +130,8 @@
 #                                   (every file but its READMEs and SHA256SUMS), in fw/: DEVICE=starlte for the Galaxy S9's
 #                                   audio, Wi-Fi, Bluetooth and sensor hub (ABOX's calliope images, DSM ...), DEVICE=star2lte
 #                                   for the S9+'s (the same files but its own speaker tuning and ABOX ext images). The vendor's
-#                                   files are not in the repository, only their sums: devices/NAME/tools/fetch-firmware.sh
-#                                   makes them complete first (FIRMWARE_FROM=DIR: from a directory of your own, else the
+#                                   files are in the device repository beside their sums: devices/NAME/tools/fetch-firmware.sh
+#                                   checks them first, and makes a missing one again (FIRMWARE_FROM=DIR: from a directory of your own, else the
 #                                   public sources it pins; devices/starlte/firmware/audio/README.md).
 #                                   Default: the device the kernel is configured for, CONFIG_DEVICE of ../.config, when
 #                                   its repository has firmware sums: so an S9 image always carries its firmware and its
@@ -1055,9 +1055,9 @@ if [ -n "$ADSP" ] && [ -f ../fw-audio/adsp.mdt ]; then
 	mkdir -p root/fw
 	install -m 0644 ../fw-audio/adsp.mdt ../fw-audio/adsp.b0[2-9] ../fw-audio/adsp.b[1-9][0-9] root/fw/
 fi
-# ... and with DEVICE=NAME the firmware of a device's repository, devices/NAME/firmware/: the vendor's files are not kept
-# there (a public repository does not carry Samsung's and Broadcom's binaries), only their sums; the device's own
-# tools/fetch-firmware.sh makes the directory complete -- from FIRMWARE_FROM=DIR, a directory of your own, else from the
+# ... and with DEVICE=NAME the firmware of a device's repository, devices/NAME/firmware/: the vendor's files are kept
+# there, unchanged, beside their sums (since 20 Dec 2026); the device's own
+# tools/fetch-firmware.sh checks the directory and makes a missing file again -- from FIRMWARE_FROM=DIR, a directory of your own, else from the
 # public sources it pins -- and stops this build with what to do if a file cannot be had or is not the pinned one
 if [ -z "${DEVICE+set}" ]; then
 	DEVICE=$(sed -n 's/^CONFIG_DEVICE="\(.*\)"$/\1/p' ../.config 2>/dev/null | tail -1)
