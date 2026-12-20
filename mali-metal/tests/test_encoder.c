@@ -1016,6 +1016,25 @@ test_function_constants(void)
    CHECK(fl && !mm_air_function_specialize(fl, "mm_fc_fs", wrong, 2), "a value of the wrong type refused");
    if (!vs || !fs)
       goto out;
+   {
+      /* the memo: the same bytes, name and values are the same function, handed out again and counted; other
+       * values are another function; each asker lets its own go */
+      uint64_t h0, m0, us, bytes, h1, m1;
+      mm_air_function_memo_stats(&h0, &m0, &us, &bytes);
+      struct mm_air_function *again = mm_air_function_specialize(fl, "mm_fc_fs", fc, 2);
+      struct mm_function_constant other[2] = {fc[0], fc[1]};
+      const int32_t two = 2;
+      memcpy(other[1].bytes, &two, 4);
+      struct mm_air_function *third = mm_air_function_specialize(fl, "mm_fc_fs", other, 2);
+      struct mm_air_function *vs2 = mm_air_function_new(vl, "mm_tri_vs");
+      mm_air_function_memo_stats(&h1, &m1, &us, &bytes);
+      CHECK(again == fs && third && third != fs && vs2 == vs && h1 == h0 + 2 && m1 == m0 + 1 && bytes > 0,
+            "the function memo: the same specialization and the same plain function handed out again, another "
+            "value made (%llu hits, %llu made)", (unsigned long long)(h1 - h0), (unsigned long long)(m1 - m0));
+      mm_air_function_destroy(again);
+      mm_air_function_destroy(third);
+      mm_air_function_destroy(vs2);
+   }
 
    struct mm_pipeline_desc pdesc = {
       .vs_air = vs, .fs_air = fs, .color_formats = {MM_FMT_BGRA8_UNORM},
