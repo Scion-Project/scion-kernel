@@ -435,7 +435,7 @@ MALI_FLUSHRED	arg	mali_flushred	GPU and display	k	hakios.mali.c
 MALI_GOV	arg	mali_gov	GPU and display	k	hakios.mali.c	the clock follows the load (see gov_window())
 MALI_GOV_FRAME	arg	mali_gov_frame	GPU and display	k	hakios.mali.c	clock floor while frames are shown (default 572; 0: none)
 MALI_IDLE_OFF	arg	mali_idle_off	GPU and display	k	hakios.mali.c	(on by default) with the screen dark and no job for 2 s, the shader cores, tiler and L2 off
-MALI_IRQ	arg	mali_irq	GPU and display	k	hakios.mali.c	(on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_EXYNOS_MALI_JOB_INTID)
+MALI_IRQ	arg	mali_irq	GPU and display	k	hakios.mali.c	(on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_MALI_JOB_INTID)
 MALI_IRQ_US	arg	mali_irq_us	GPU and display	k	hakios.mali.c	
 MALI_MAX	arg	mali_max	GPU and display	k	hakios.mali.c	
 MALI_MHZ	arg	mali_mhz	GPU and display	k	hakios.mali.c	GPU clock: 260 (default), 455 or 572 (or mali_max's level)

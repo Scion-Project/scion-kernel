@@ -73,6 +73,7 @@
 /* GPU */
 #define EXYNOS_MALI_PA                          0x17500000UL
 #define EXYNOS_MALI_JOB_INTID                   (282 + 32)       /* Samsung's mali@17500000: interrupts <0 282 0>, "JOB" */
+#define EXYNOS_MALI_NOTE9_DEFAULT               1u               /* mali_irq=, mali_flushred=, mali_idle_off=, mali_dvs= when not given: on, as the Note9 runs them */
 
 /* Video */
 #define EXYNOS_MFC_SYSMMU0_PA                   0x17880000UL

@@ -98,6 +98,8 @@
 #define EXYNOS_MALI_PA                        0x13900000UL   /* B */
 #define EXYNOS_MALI_GPU_ID                    0x60A0u        /* W: GPU_ID >> 16 read on the phone */
 #define EXYNOS_MALI_DTZPC_G3D                 0u             /* W: none */
+#define EXYNOS_MALI_JOB_INTID                 (60 + 32)      /* B: mali@13900000, interrupts <0 60 0>, "JOB" */
+#define EXYNOS_MALI_NOTE9_DEFAULT             0u             /* guess: mali_irq=, mali_flushred=, mali_idle_off=, mali_dvs= off until run on an S8 */
 #define EXYNOS_CMU_G3D_PA                     0x14AA0000UL   /* W */
 #define EXYNOS_PMU_G3D_CONF                   0x40E0         /* B: pd-g3d@164840e0 */
 #define EXYNOS_PMU_G3D_STAT                   0x40E4         /* B */

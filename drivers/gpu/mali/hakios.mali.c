@@ -27,7 +27,7 @@
  *   mali_gov=1          the clock follows the load (see gov_window()). Needs mali_pll and mali_acpm.
  *   mali_gov_frame=MHZ  clock floor while frames are shown (default 572; 0: none).
  *   mali_nap_us=US      poll interval for a job still running after its first 200 us, clamped to 10..1000 (default 50).
- *   mali_irq=0          (on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_EXYNOS_MALI_JOB_INTID)
+ *   mali_irq=0          (on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_MALI_JOB_INTID)
  *                       instead of naps of mali_nap_us; mali_irq_us=US (default 1000) is the longest sleep before a look
  *                       anyway, and mali_spin_us=US (default 0) how long the status is looked at before the first sleep.
  *                       mali_irq=0: naps as before.
@@ -145,7 +145,7 @@ static struct g3d_rate { uint32_t mhz, m, p, s, uv; } g3d_rates[G3D_RATES_MOST] 
 	{ 572, 176, 4, 1, 0 },                  /* 1144 */
 };
 static unsigned g3d_nrates = 3;                 /* a fourth only with mali_max (g3d_apm_levels()) */
-static uint32_t mali_max, mali_dvs = 1, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
+static uint32_t mali_max, mali_dvs = EXYNOS_MALI_NOTE9_DEFAULT, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
 static uint32_t mali_mhz = 260;
 static bool pll_quiet;                          /* the governor's switches: a line only when one fails */
 static uint32_t mali_pll = EXYNOS_MALI_DTZPC_G3D != 0; /* mali_pll=0: PLL_G3D as the boot left it (the default without DTZPC) */
@@ -501,7 +501,7 @@ gpu_cores_on(const char **which)
 #define GPU_CMD_CLEAN_INV   8u
 #define IRQ_CLEAN_DONE      (1u << 17)
 #define IDLE_OFF_MS         2000
-static uint32_t mali_idle_off = 1;
+static uint32_t mali_idle_off = EXYNOS_MALI_NOTE9_DEFAULT;
 static bool cores_off;
 static uint64_t last_job_end;
 static uint32_t idle_offs, idle_ons;
@@ -1502,7 +1502,7 @@ job_bits(uint32_t value, uint32_t mask, uint32_t want)
  * the naps come back for the rest of the boot (a line says so).
  */
 #define MALI_IRQ_GIVE_UP 64
-static uint32_t mali_irq = 1, mali_irq_us = 1000, mali_spin_us;
+static uint32_t mali_irq = EXYNOS_MALI_NOTE9_DEFAULT, mali_irq_us = 1000, mali_spin_us;
 static bool mali_irq_on;
 static int mali_irq_event;
 static uint64_t mali_irq_woken, mali_irq_timed_out, mali_irq_count, mali_irq_looked;
@@ -1856,7 +1856,7 @@ walk_tables(uint64_t gpu, uint64_t walk[3])
  * finished nor failed within a second. After a failure the GPU is reset, so the next job finds it working.
  */
 #define MALI_HUNG       0xffu
-static uint32_t mali_flushred = 1;      /* mali_flushred=0 turns it off */
+static uint32_t mali_flushred = EXYNOS_MALI_NOTE9_DEFAULT;     /* mali_flushred=0 turns it off */
 static uint32_t mali_next_flush_id;     /* the chain about to run's: its queue entry's (mali_worker) */
 static bool mali_next_flush_known;
 
