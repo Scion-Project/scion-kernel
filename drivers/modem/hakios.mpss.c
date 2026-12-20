@@ -2776,7 +2776,12 @@ glink_offer(struct glink_channel *channel, uint32_t size)
 	if (i >= sizeof(channel->our_intents) / sizeof(channel->our_intents[0]) || size == 0 || size > 0x10000) {
 		return false;
 	}
-	if (channel->our_intents[i].data == NULL || channel->our_intents[i].size != size) {
+	/* A kept buffer of another size is given back before it is replaced: its pointer would be lost, and the memory with it. */
+	if (channel->our_intents[i].data != NULL && channel->our_intents[i].size != size) {
+		kfree_data(channel->our_intents[i].data, channel->our_intents[i].size);
+		channel->our_intents[i].data = NULL;
+	}
+	if (channel->our_intents[i].data == NULL) {
 		channel->our_intents[i].data = kalloc_data(size, Z_WAITOK | Z_ZERO);
 	}
 	if (channel->our_intents[i].data == NULL) {
