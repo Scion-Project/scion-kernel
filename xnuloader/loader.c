@@ -311,6 +311,7 @@ clean_dcache(uint64_t start, uint64_t end)
 #include "platforms/beyondx.c"
 #include "platforms/star2lte.c"
 #include "platforms/crownlte.c"
+#include "platforms/dreamlte.c"
 #include "platforms/frankel.c"
 #include "platforms/qemu_lga.c"
 
@@ -331,6 +332,7 @@ static const struct platform *const platforms[] = {
 static const struct platform *const sibling_platforms[] = {
 	&platform_star2lte,
 	&platform_crownlte,
+	&platform_dreamlte,
 };
 
 /* Core N's MPIDR (its affinity fields), and the number of the core with that MPIDR (-1: none of the platform's) */

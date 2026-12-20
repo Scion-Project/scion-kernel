@@ -38,6 +38,8 @@ DEVICES = {
     # (... and the arm64 header's image size made the whole image's, the payload's included: a boot loader that puts
     # the device tree or anything else past the image it was told of would otherwise put it over the payload)
     'starlte': dict(fd_base=0x8F000000, gzip=False, append_dtb=False, dtb_arg=False, header_size=True),
+    # the Galaxy S8 (devices/dreamlte): Samsung's boot loader as on the S9, its UEFI's image at its own base
+    'dreamlte': dict(fd_base=0xC9000000, gzip=False, append_dtb=False, dtb_arg=False, header_size=True),
     # (no UEFI: the shim is the SoC repository's, socs/lga, and starts the loader itself)
     'frankel': dict(fd_base=0, shim=os.path.join('socs', 'lga', 'shim', 'shim.bin')),
 }
