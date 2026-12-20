@@ -5596,22 +5596,20 @@ hook_ams_log(void)
 /*
  * Done as a dyld __interpose, not MSHookFunction: inline-patching the shared-cache connect() on arm64e
  * crash-loops the app (990 signal 11). The interpose rebinds the symbol instead, which never patches code.
- * The original is reached through dlsym(RTLD_NEXT) -- a plain pointer call, so no interpose recursion --
- * with a raw syscall as the last-ditch fallback. The interpose is global across the store processes, so
- * everything except the App Store app, and everything that is not a :443 connect, is a straight pass
- * through to the real connect(); only AppStore's :443 is sent to the snipipe.
+ * The original is reached by calling connect() from here: dyld does not rebind the interposing image's own
+ * references. It was dlsym(RTLD_NEXT, "connect"), and on iOS 27 dyld applies the interposing to what dlsym
+ * returns: the pointer was my_connect again, and no connect() this hook saw reached the kernel (20 Dec 2026,
+ * phone 1, 27.3). In the App Store app, a tail call, a thread span in my_connect -> knob -> getenv for ever
+ * (AppStore at 160-177 % of a core, the screen at 20 frames a second; its stack AMSMescal -> libscion_mescal's
+ * signer request -> connect); in the daemons, where the storm count follows the call, the recursion ran off
+ * the stack (amsengagementd, appstored, itunescloudd). The hook sees only calls from outside the shared
+ * cache, this port's own libraries, so what never connected was the signer's client. Everything but the
+ * App Store app's :443 with HAKIOS_HOST set is a straight pass through.
  */
-static int (*real_connect_p)(int, const struct sockaddr *, socklen_t);
 static int
 real_connect_call(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	if (real_connect_p == NULL) {
-		real_connect_p = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
-	}
-	if (real_connect_p != NULL) {
-		return real_connect_p(fd, addr, len);
-	}
-	return (int)syscall(SYS_connect, fd, addr, (int)len);
+	return connect(fd, addr, len);
 }
 
 /*
