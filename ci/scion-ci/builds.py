@@ -4,6 +4,7 @@
   build/metal-bundle      StarbiteMetal.bundle with the native driver (build-host.sh, rust.sh, bridge.sh, mk-panvk27.sh,
                           NATIVE_METAL=1 mk-bundle27.sh)
   build/ksyntax-s9-ios16  the S9's ios-16.5 kernel, for its compile pack only (low priority: last, at most every 6 hours)
+  build/ksyntax-s8-ios16  the same for the S8 (dreamlte)
 
 Run on main's new heads (one build per job per head; a head that moved on before its build is "superseded").
 Each posts its own commit status and keeps only the last good artefact with its sha256 under ~/scion-ci/artefacts/<job>/.
@@ -46,22 +47,23 @@ mkdir -p "$OUT" && cp hakios-kernel "$OUT/hakios-kernel"
 # VPS compiles a pull request's kernel files before the merge; a failure here does not fail the kernel's build
 if [ -f tools/ios27/ksyntax.py ]; then
 	python3 tools/ios27/ksyntax.py pack --base build/dxb-12377 --tree xnu --obj build/xnu-ios.obj/DEVELOPMENT_ARM64_STARLTE \
-		--objroot build --profile ios-27 --device starlte -o "$OUT/ksyntax/ios-27.tgz" --jobs 3 ||
+		--objroot build --profile ios-27 --device starlte -o "$OUT/ksyntax/starlte-ios-27.tgz" --jobs 3 ||
 		{ echo "== ksyntax pack failed (check-linux keeps the last one)"; rm -rf "$OUT/ksyntax"; }
 fi
 '''
 
-# The S9's ios-16.5 kernel (xnu-8796 with Scion's drivers), built only for its compile pack: check-linux compiles a pull
-# request's kernel files against it (the 16.5 kernels are the ones the overnight compile breaks of #915/#917 reached).
-# Low priority: the last job, and at most every 6 hours (KSYN16_EVERY), so the ios-27 builds are not held up behind it.
+# A device's ios-16.5 kernel (xnu-8796 with Scion's drivers), built only for its compile pack: check-linux compiles a pull
+# request's kernel files against it (the 16.5 kernels are the ones the overnight compile breaks reached: #917 the S9's,
+# #915 the S8's). Low priority: the last jobs, each at most every 6 hours (KSYN16_EVERY), so the ios-27 builds are not held
+# up behind them. $DEV is the device.
 # The host's own toolchain (xnu-deps/setup.sh builds macOS host tools: Xcode 16.4's ld cannot read the macOS 27 SDK).
 KSYN16 = r'''
 set -eo pipefail
 unset DEVELOPER_DIR SDKROOT
 export PATH=/opt/homebrew/bin:$HOME/s9/prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin
 cd "$SRC"
-python3 tools/hakios-device.py sync starlte
-OS_PROFILE=ios-16.5 make starlte_defconfig
+[ -d "devices/$DEV" ] || python3 tools/hakios-device.py sync "$DEV"
+OS_PROFILE=ios-16.5 make "${DEV}_defconfig"
 OS_PROFILE=ios-16.5 make kernel JOBS=4
 # the compile database: XNU's make again with BUILD_JSON_COMPILATION_DATABASE=1 (every unit's command, nothing rebuilt)
 x=$(ls -d xnu-src/xnu-8796* | head -1)
@@ -70,7 +72,7 @@ db=$(ls -t "$x"/BUILD/obj/DEVELOPMENT_ARM64_*/compile_commands.json | head -1)
 obj=${db#$x/}; obj=${obj%/compile_commands.json}
 echo "== compile database $db"
 PATH=$PWD/xnu-deps/host/bin:$PATH python3 tools/ios27/ksyntax.py pack --base "$x" --tree . --obj "$obj" --objroot BUILD \
-	--profile ios-16.5 --device starlte --target arm64-apple-ios16.5 -o "$OUT/ksyntax/ios-16.5.tgz" --jobs 3
+	--profile ios-16.5 --device "$DEV" --target arm64-apple-ios16.5 -o "$OUT/ksyntax/$DEV-ios-16.5.tgz" --jobs 3
 '''
 
 METAL = r'''
@@ -126,7 +128,11 @@ JOBS = [
     {"name": "metal-bundle", "context": "scion-ci/build/metal-bundle", "script": METAL, "timeout": 240 * 60,
      "artefact": "StarbiteMetal.bundle.tgz"},
     {"name": "ksyntax-s9-ios16", "context": "scion-ci/build/ksyntax-s9-ios16", "script": KSYN16, "timeout": 120 * 60,
-     "artefact": "ksyntax/ios-16.5.tgz", "every": int(os.environ.get("KSYN16_EVERY", 6 * 3600))},
+     "env": {"DEV": "starlte"}, "artefact": "ksyntax/starlte-ios-16.5.tgz",
+     "every": int(os.environ.get("KSYN16_EVERY", 6 * 3600))},
+    {"name": "ksyntax-s8-ios16", "context": "scion-ci/build/ksyntax-s8-ios16", "script": KSYN16, "timeout": 120 * 60,
+     "env": {"DEV": "dreamlte"}, "artefact": "ksyntax/dreamlte-ios-16.5.tgz",
+     "every": int(os.environ.get("KSYN16_EVERY", 6 * 3600))},
 ]
 
 # what an agent's build looks like in `ps` (anything under ~/s9 compiling): the runner then waits
@@ -198,7 +204,7 @@ def run_job(ci, job, sha, was_busy=False, was_refused=False):
     stage = os.path.join(ci.HOME, "builds/out-" + job["name"])
     shutil.rmtree(stage, ignore_errors=True)
     env = {"HOME": os.path.expanduser("~"), "SRC": src, "OUT": stage, "DEVELOPER_DIR": DEVELOPER_DIR, "KDKROOT": KDKROOT,
-           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": os.path.join(ci.HOME, "tmp-builds")}  # (not tmp/: a check run removes that while a build uses it, 10 Dec)
+           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": os.path.join(ci.HOME, "tmp-builds"), **job.get("env", {})}  # (not tmp/: a check run removes that while a build uses it, 10 Dec)
     os.makedirs(env["TMPDIR"], exist_ok=True)
     t0 = time.time()
     logf = os.path.join(out_dir, "build.txt")

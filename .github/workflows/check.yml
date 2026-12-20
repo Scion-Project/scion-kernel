@@ -217,7 +217,7 @@ jobs:
         run: python3 tools/soc-check.py
       - name: "The Galaxy S8 (dreamlte, Exynos 8895) builds: its configuration, the loader with its platform, its payload and boot image (tools/dreamlte-build-test.sh; the kernel on the Mac)"
         run: bash tools/dreamlte-build-test.sh
-      - name: "The S9 kernel's C and C++ compile, ios-27 and ios-16.5 (tools/ios27/ksyntax.py: the changed units against the Mac's compile packs)"
+      - name: "The S9 and S8 kernels' C and C++ compile: S9 ios-27 and ios-16.5, S8 ios-16.5 (tools/ios27/ksyntax.py: the changed units against the Mac's compile packs)"
         run: |
           python3 tools/ios27/ksyntax.py selftest
           python3 tools/ios27/ksyntax.py check

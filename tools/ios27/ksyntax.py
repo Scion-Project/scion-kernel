@@ -19,8 +19,8 @@ is still the Mac build's to find.
       fork_copy list; a fork_commit other than the pack's: the fork's files that differ between the two commits). Every unit that
       reads a file that is now different is compiled with -fsyntax-only (--all: every unit); a source new to drivers/map with
       the arguments of a unit in its tree directory. Exit 0 all compiled, 1 a compile error, 2 no pack or a broken setup.
-      Without --pack: every profile's pack in $KSYNTAX_DIR (~/scion-ci/cache/ksyntax/<profile>.tgz), each checked; the newest
-      pack of each profile a Mac build published under $KSYNTAX_RUNS (~/private/scion-ci/runs/*/ksyntax/<profile>.tgz) is
+      Without --pack: every pack in $KSYNTAX_DIR (~/scion-ci/cache/ksyntax/<device>-<profile>.tgz), each checked; the newest
+      pack of each name a Mac build published under $KSYNTAX_RUNS (~/private/scion-ci/runs/*/ksyntax/<name>.tgz) is
       moved there first, and older ones removed (a pack holds the SDK's headers: it does not stay in the published runs).
   ksyntax.py selftest
       Made-up units and pack, no Apple file: a clean tree passes, and each broken variant (an undeclared function, a changed
@@ -44,7 +44,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PACK_DIR = os.path.expanduser(os.environ.get("KSYNTAX_DIR", "~/scion-ci/cache/ksyntax"))
-# where the Mac's kernel builds arrive on the VPS (rsync): a run's ksyntax/<profile>.tgz is taken out of there into PACK_DIR
+# where the Mac's kernel builds arrive on the VPS (rsync): a run's ksyntax/<device>-<profile>.tgz is taken out of there into PACK_DIR
 RUNS = os.path.expanduser(os.environ.get("KSYNTAX_RUNS", "~/private/scion-ci/runs"))
 FORK_URL = "https://github.com/Scion-Project/xnu.git"
 
@@ -357,7 +357,7 @@ def conf_sources(tree):
 
 
 def adopt(runs, dest_dir):
-    """For each profile, move its newest published pack (by run id, which starts with its time) to dest_dir/<profile>.tgz;
+    """For each pack name (<device>-<profile>), move its newest published one (by run id, which starts with its time) to dest_dir;
     remove the others. Returns the packs taken."""
     found = sorted(glob.glob(os.path.join(runs, "*", "ksyntax", "*.tgz")), key=lambda f: f.split(os.sep)[-3])
     newest = {}
@@ -391,7 +391,7 @@ def check(opt):
             print("ksyntax: took the %s pack of %s" % (os.path.basename(took)[:-4], took.split(os.sep)[-3]))
         packs = sorted(glob.glob(os.path.join(PACK_DIR, "*.tgz")))
         if not packs:
-            die("no pack in %s: the Mac's builds make them (scion-ci build/kernel-s9-ios27, build/ksyntax-s9-ios16)" % PACK_DIR)
+            die("no pack in %s: the Mac's builds make them (scion-ci build/kernel-s9-ios27, build/ksyntax-s9-ios16, build/ksyntax-s8-ios16)" % PACK_DIR)
     rc = 0
     for pk in packs:
         work = os.path.join(os.path.abspath(os.path.expanduser(opt.work)), os.path.basename(pk)[:-4])
@@ -646,11 +646,11 @@ def selftest(_opt):
     for rid, prof in (("20261219-0900-aaa-build-kernel-s9-ios27", "ios-27"), ("20261220-0700-bbb-build-kernel-s9-ios27", "ios-27"),
                       ("20261219-0800-ccc-build-ksyntax-s9-ios16", "ios-16.5")):
         os.makedirs(os.path.join(runs, rid, "ksyntax"))
-        shutil.copy(packs[prof], os.path.join(runs, rid, "ksyntax", prof + ".tgz"))
+        shutil.copy(packs[prof], os.path.join(runs, rid, "ksyntax", "starlte-" + prof + ".tgz"))
     dest = os.path.join(t, "cache")
     took = adopt(runs, dest)
-    ok = bool(len(took) == 2 and os.path.isfile(os.path.join(dest, "ios-27.tgz")) and os.path.isfile(os.path.join(dest, "ios-16.5.tgz"))
-              and not glob.glob(os.path.join(runs, "*", "ksyntax")) and "0700-bbb" in open(os.path.join(dest, "ios-27.tgz.from")).read())
+    ok = bool(len(took) == 2 and os.path.isfile(os.path.join(dest, "starlte-ios-27.tgz")) and os.path.isfile(os.path.join(dest, "starlte-ios-16.5.tgz"))
+              and not glob.glob(os.path.join(runs, "*", "ksyntax")) and "0700-bbb" in open(os.path.join(dest, "starlte-ios-27.tgz.from")).read())
     print(("ok   " if ok else "FAIL ") + "each profile's newest published pack is taken out of the runs, the older removed")
     fails += not ok
     a = host_args(["cc", "-arch", "arm64", "-o", "x.o", "-c", "-mlinker-version=1167.5", "-Xclang",
