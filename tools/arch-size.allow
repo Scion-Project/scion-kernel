@@ -20,9 +20,9 @@ drivers/camera/hakios.camera.c                            4754
 drivers/display/dpu/hakios.exynos_dpu.c                   1239  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
 drivers/display/panel/hakios.s6e3ha8_gamma.h               913
 drivers/gpu/adreno/hakios.adreno.c                        4114
-drivers/gpu/hakios.gpu.cpp                                1412
-drivers/gpu/mali/hakios.mali.c                            2694  # +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +1 and hakios.mali.cpp +6: a surface's job number checked against the newest job (a fix). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
-drivers/gpu/mali/hakios.mali.cpp                          1296  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
+drivers/gpu/hakios.gpu.cpp                                1372
+drivers/gpu/mali/hakios.mali.c                            2694  # +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +1 and hakios.mali.cpp +6: a surface's job number checked against the newest job (a fix). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
+drivers/gpu/mali/hakios.mali.cpp                          1261  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
 drivers/gpu/vgpu/hakios.vgpu3d.c                          1173
 drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311
 drivers/haptic/hakios.haptic.c                            1056  # #936: +32, a waveform the file does not hold is refused

@@ -119,6 +119,7 @@ display/sweetfb iokit/Kernel/arm/hakios.sweetfb_raster.h
 display/panel bsd/dev/hakios.s6e3ha8_star2.h
 display/panel iokit/Kernel/hakios.backlight.cpp
 gpu      iokit/Kernel/hakios.gpu.cpp
+gpu      iokit/Kernel/hakios.gpu_client.h
 gpu/mali bsd/dev/hakios.mali.c
 gpu/mali bsd/dev/hakios.mali_va.h
 gpu/mali bsd/dev/hakios.starlte_gpu_irq.h

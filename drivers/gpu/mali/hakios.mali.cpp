@@ -86,6 +86,8 @@ struct mali_made { uint64_t address, size; uint32_t asked, flags; };
 struct mali_made gMaliMade[32];
 }
 
+#include "hakios.gpu_client.h"       /* the handle table, the client's own pages and Show: shared with HakiosGPU */
+
 /* Linux's include/uapi/drm/panfrost_drm.h and drm.h: the requests' numbers and structures. */
 enum {
 	kDrmGemClose            = 0x09,
@@ -444,10 +446,7 @@ HakiosMaliUserClient::start(IOService * provider)
 struct mali_buffer *
 HakiosMaliUserClient::buffer(uint32_t handle)
 {
-	if (handle == 0 || handle > MALI_BUFFERS || fBuffers[handle - 1].memory == NULL) {
-		return NULL;
-	}
-	return &fBuffers[handle - 1];
+	return HakiosGPUClientSlot(fBuffers, MALI_BUFFERS, handle);
 }
 
 /* With the lock held. */
@@ -480,19 +479,9 @@ struct mali_buffer *
 HakiosMaliUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint64_t size, uint32_t * handle,
     uint32_t flags)
 {
-	struct mali_buffer * b = NULL;
+	struct mali_buffer * b = HakiosGPUClientFreeSlot(fBuffers, MALI_BUFFERS, &fNextBuffer, handle);
 	bool mapped = true;
 
-	for (uint32_t n = 0; n < MALI_BUFFERS; n++) {
-		uint32_t i = (fNextBuffer + n) % MALI_BUFFERS;
-
-		if (fBuffers[i].memory == NULL) {
-			b = &fBuffers[i];
-			*handle = i + 1;
-			fNextBuffer = i + 1;
-			break;
-		}
-	}
 	if (b == NULL) {
 		IOLog("HakiosMali: no handles left\n");
 		return NULL;
@@ -643,37 +632,21 @@ HakiosMaliUserClient::userBuffer(struct mali_user_memory * request)
 {
 	IOMemoryDescriptor * memory;
 	struct mali_buffer * b;
-	IOReturn prepared;
-	bool readOnly = false;
+	IOReturn prepared, ret;
+	bool readOnly;
 
-	if ((request->address & PAGE_MASK) || (request->size & PAGE_MASK) || request->size == 0 ||
-	    request->size > MALI_BUFFER_MAX || fTask == NULL) {
-		return kIOReturnBadArgument;
-	}
-	memory = IOMemoryDescriptor::withAddressRange(request->address, request->size, kIODirectionInOut, fTask);
-	if (memory == NULL) {
-		return kIOReturnNoMemory;
-	}
-	prepared = memory->prepare();
-	if (prepared != kIOReturnSuccess) {
-		/* not writable by the client: for reading, then */
-		memory->release();
-		memory = IOMemoryDescriptor::withAddressRange(request->address, request->size, kIODirectionOut, fTask);
-		if (memory == NULL) {
-			return kIOReturnNoMemory;
-		}
-		readOnly = true;
-		prepared = memory->prepare();
-	}
-	if (prepared != kIOReturnSuccess) {
+	/* (whole pages, at most MALI_BUFFER_MAX; for reading where the client may not write them) */
+	ret = HakiosGPUClientUserPages(fTask, request->address, request->size, MALI_BUFFER_MAX, &memory, &readOnly, &prepared);
+	if (ret == kIOReturnVMError) {
 		static uint32_t said;
 
 		if (said++ < 8) {
 			IOLog("HakiosMali: pages at %#llx (%llu bytes) of the client's cannot be wired: %#x\n",
 			    request->address, request->size, prepared);
 		}
-		memory->release();
-		return kIOReturnVMError;
+	}
+	if (ret != kIOReturnSuccess) {
+		return ret;
 	}
 	IOLockLock(gMaliLock);
 	b = newBuffer(memory, 0, request->size, &request->handle,
@@ -1258,21 +1231,13 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 	}
 	case kHakiosMaliShow: {
 		struct mali_show * show = (struct mali_show *) &r;
-		uint64_t bytes = (uint64_t) show->rowBytes * show->height;      /* the caller's rowBytes: limited below, or terabytes */
-		uint8_t * pixels;
 
-		if (show->width == 0 || show->width > 4096 || show->height == 0 || show->height > 4096 || bytes > MALI_BUFFER_MAX ||
-		    show->rowBytes < 4 * show->width || (pixels = (uint8_t *) IOMallocData(bytes)) == NULL) {
-			ret = kIOReturnBadArgument;
-			break;
-		}
-		if (copyin((user_addr_t) show->pixels, pixels, bytes) != 0) {
-			ret = kIOReturnVMError;
-		} else {
-			MiniIOMobileFramebufferShow(pixels, show->width, show->height, show->rowBytes);
+		ret = HakiosGPUClientShow(show->pixels, show->width, show->height, show->rowBytes, MALI_BUFFER_MAX);
+		if (ret == kIOReturnSuccess) {
 			gMaliShown++;
+		} else if (ret == kIOReturnNoMemory) {
+			ret = kIOReturnBadArgument;     /* (what this request has always answered when the copy had no memory) */
 		}
-		IOFreeData(pixels, bytes);
 		break;
 	}
 	case kPanfrostWaitBO:                   /* (answered above, without the lock) */
