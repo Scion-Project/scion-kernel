@@ -73,6 +73,18 @@ tools/mesa/air/air_to_nir.c                               7605  # +82 (#851): cl
 tools/mesa/hakios-drm/hakios.drm.c                        1761
 tools/metal/bridge/NativeMetalObjects.rs                  2618
 tools/metal/owesclass.py                                  1002
+tools/ios27/apple-auth-compat/anisetted/unixnu_anisetted.mm  3312  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-auth-compat/ios_auth_compat.m              2267  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-compat-suites/airdrop-compat/AirdropCompat.mm  1514  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-compat-suites/ids-compat/IdsCompat.mm           995  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-compat-suites/music-bridge/MusicBridge.mm      2124  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-compat-suites/music-bridge/MusicEmeController.mm      2944  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-compat-suites/music-bridge/MusicFairPlayController.mm 3118  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/appstore/src/inject_kc.c                          940  # HakiOS 01b45bb (verbatim upstream port)
+tools/ios27/appstore/src/inject_store.c                      9036  # HakiOS be9b210/705f1f1/01b45bb (upstream port + arm64/arm64e asm guard)
+tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
+tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
 tools/modem/shannon_test.c                                 982
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
