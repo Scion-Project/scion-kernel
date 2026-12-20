@@ -191,6 +191,14 @@ asserted=$(printf '%s\n' "$summary" | sed -n 's/.*asserted=\([0-9]*\).*/\1/p')
 [ "${ok:-0}" -ge 83 ] || { echo "bifrost-check: expected >= 83 compiled shaders, got ${ok:-0}" >&2; exit 1; }
 [ "${asserted:-1}" -eq 0 ] || { echo "bifrost-check: expected 0 asserted shaders, got ${asserted:-?}" >&2; exit 1; }
 
+echo "== AIR shapes refused before the compiler asserts (#869) =="
+# an insertelement into a <6 x float> (iOS 27.3's MLX kernels, #869) asserted in nir_op_vec: refused by name now
+grep -q "^REFUSED $BC_DIR/vec6_insert_cs.bc .*a vector of 6 components" "$WORK/sweep.log" ||
+   { echo "bifrost-check: vec6_insert_cs was not refused for its <6 x float>" >&2; grep "vec6_insert_cs" "$WORK/sweep.log" >&2; exit 1; }
+grep -q "^REFUSED $BC_DIR/stage_in_cs.bc .*a kernel's \[\[stage_in\]\]" "$WORK/sweep.log" ||
+   { echo "bifrost-check: stage_in_cs was not refused for its [[stage_in]]" >&2; grep "stage_in_cs" "$WORK/sweep.log" >&2; exit 1; }
+echo "bifrost-check: a <6 x float> insertelement and a kernel's [[stage_in]] refused, not asserted"
+
 echo "== AIR shapes the device's shaders need (mali-metal native gaps) =="
 # Each of these was a refusal that sent a process to metal2vulkan; each must compile.
 for n in fc_iface_fs ptrsel_fs aggphi_fs sincos_fs; do

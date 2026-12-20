@@ -2814,6 +2814,13 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
        */
       if (c->nir->info.stage == MESA_SHADER_VERTEX)
          return translate_vertex_attribute(c, node, param, t);
+      /* A kernel's [[stage_in]] (MTLComputePipelineDescriptor.stageInputDescriptor: SceneKit's blend_generic and
+       * a dozen more of iOS 27.3's kernels) is fetched from buffers by a layout the pipeline gives, not passed in:
+       * as an input variable it was a load_input in a compute shader, which Bifrost's compiler asserts on
+       * ("Unsupported shader stage"). Refused until the dispatch fetches it. */
+      if (c->nir->info.stage == MESA_SHADER_COMPUTE)
+         return air_error(c, "a kernel's [[stage_in]] (a compute stage input layout, which the dispatch does not "
+                             "fetch)");
       unsigned slot = VARYING_SLOT_VAR0 + (*next_varying)++;
       const char *name = md_key_str(node, "air.arg_name");
       nir_variable *var = make_io_var(c, nir_var_shader_in, t, slot, name);
@@ -3618,10 +3625,26 @@ air_store_through(struct air_ctx *c, const struct air_value *ptr_op, nir_def *va
    return p && store_value(c, ptr_op, p, air_val_ssa(c, value), NULL, stype, 0);
 }
 
+/* A vector NIR has no def for: NIR's are 1-5, 8 and 16 components, and LLVM's vectorizers make others (an
+ * `insertelement` into a <6 x float> in MLX's Winograd kernels, iOS 27.3). nir_vec and nir_vector_insert assert on
+ * one and a release build makes what NIR never validated, so the instruction that would make or read one refuses. */
+static bool
+vector_nir_can_hold(struct air_ctx *c, const struct air_inst *in)
+{
+   const struct air_type *t = in->base.type;
+   for (unsigned i = 0; i <= in->num_operands; i++) {
+      if (t && t->kind == AIR_TYPE_VECTOR && (t->count > 16 || !nir_num_components_valid((unsigned)t->count)))
+         return air_error(c, "instruction: a vector of %u components, which NIR has no value for",
+                          (unsigned)t->count), false;
+      t = i < in->num_operands && in->operands[i] ? in->operands[i]->type : NULL;
+   }
+   return true;
+}
+
 static bool
 translate_instruction(struct air_ctx *c, const struct air_inst *in)
 {
-   if (!narrow_int_gate(c, in))
+   if (!narrow_int_gate(c, in) || !vector_nir_can_hold(c, in))
       return false;
 
    switch (in->op) {
