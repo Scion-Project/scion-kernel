@@ -217,3 +217,11 @@ Fetched at build time, never committed:
 - NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
   LICENSES/BSD-2-Clause-Patent-UniXNU.txt): how tools/mesa/air/air_metallib.c and tools/ios27/metal2/AirReflect.h read a
   library entry with no MDSZ or an MDSZ of 0 follows its mtlb_parser.cpp at cd6ba94 (16 December 2026), by its contributors.
+- UniXNU (github.com/UniXNU/UniXNU, PR #381 through PR #404, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt;
+  AppSync Objective-C adapter under GPL-3.0-or-later, tools/ios27/appsync/LICENSE): tools/ios27/apple-auth-compat/,
+  tools/ios27/corefp-helper/, tools/ios27/apple-compat-suites/ (ids-compat, airdrop-compat, music-bridge), and
+  tools/ios27/appsync/. Third-party build-time sources (apple-auth MIT, MbedTLS, Procursus ldid, OpenSSL, libplist) and
+  user-supplied proprietary libraries are fetched or staged locally at build time and are not committed to this repository.
+- HakiOS (github.com/oosexgang/hakios-xnu-kernel, commits be9b210, 705f1f1, ea3a10b, 01b45bb, a5f7bae, d07af09, 507298a,
+  and ca471628d): tools/ios27/appstore/src/ (APSL-2.0) and tools/ios27/appstore/sapd/ (MIT). Proprietary Apple SAP assets
+  are fetched locally by ipatool at build time and are not committed to this repository.
