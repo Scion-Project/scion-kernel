@@ -187,6 +187,22 @@ s9dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	lck_mtx_unlock(&s9read_lock);
 	lck_mtx_lock(&s9cam_lock);
 	stream_readers--;
+	/*
+	 * As the S9's read (hakios.exynos_camera_dev.c): the ring is four frames long, the WDMA starts on this frame's slot
+	 * again when the third frame after it has ended, and it writes a frame faster than a reader packs one. If it has
+	 * finished the slot (the fourth frame after ours has ended, or the third did a whole frame's time ago), the lines
+	 * below the point it passed the reader at are the newer frame's: EAGAIN (read again), never given as a frame. (cur
+	 * is still this frame's path: a session ends only when its readers are done, and this one is counted until here.)
+	 */
+	if (error == 0 && stream_running) {
+		uint64_t frame_time;
+
+		nanoseconds_to_absolutetime((uint64_t)p->mode_lines * p->line_ns * 15 / 16, &frame_time);
+		if (stream_newest >= f.sequence + RING_SLOTS || (stream_newest == f.sequence + RING_SLOTS - 1 &&
+		    stream_newest_slot >= 0 && mach_absolute_time() - slot_info[stream_newest_slot].time > frame_time)) {
+			error = EAGAIN;
+		}
+	}
 	lck_mtx_unlock(&s9cam_lock);
 	wakeup(&stream_readers);
 	return error;
