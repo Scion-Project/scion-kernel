@@ -1452,6 +1452,13 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    char heap_line[256];
    if (mm_device_heap_line(d->dev, heap_line, sizeof(heap_line)))
       mm_log("%s", heap_line);
+   /* the functions' memo (src/air.c), when it did anything */
+   uint64_t fm_hits, fm_made, fm_us, fm_bytes;
+   mm_air_function_memo_stats(&fm_hits, &fm_made, &fm_us, &fm_bytes);
+   if (fm_hits || fm_made)
+      mm_log("mali-metal: functions: %llu made in %.0f ms, %llu handed out again (the memo keeps %.1f MiB of bitcode)",
+             (unsigned long long)fm_made, (double)fm_us / 1e3, (unsigned long long)fm_hits,
+             (double)fm_bytes / 1048576.0);
    /* P4: why the imported memory synced this interval was synced */
    uint64_t why[MM_SYNC_WHYS], last[MM_SYNC_WHYS], max;
    unsigned max_k;

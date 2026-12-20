@@ -393,6 +393,11 @@ struct mm_air_function *mm_air_function_specialize(const struct mm_air_library *
 /* How many function constants the function declares (the tests). */
 unsigned mm_air_function_constant_count(const struct mm_air_function *);
 void mm_air_function_destroy(struct mm_air_function *);
+/* A function is counted: _new and _specialize hand out one of the same bytes, name and values again (the memo in
+ * src/air.c, MM_FN_MEMO=0 turns it off), _destroy lets one go. The numbers: functions handed out of the memo,
+ * functions made, the time making them took, the bitcode the memo keeps. _clear empties it (the tests). */
+void mm_air_function_memo_stats(uint64_t *hits, uint64_t *made, uint64_t *made_us, uint64_t *bytes);
+void mm_air_function_memo_clear(void);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
 const char *mm_air_function_name(const struct mm_air_function *);
 /* A function's own sampler (`constexpr sampler`), in Metal's vocabulary (MTLSamplerDescriptor's values). */
