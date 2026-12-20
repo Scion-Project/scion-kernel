@@ -548,14 +548,46 @@ ep_config(int p, uint32_t type, uint32_t mps, uint32_t action, uint32_t interval
 
 /* Endpoint 0. */
 
+/*
+ * Endpoint 0 waits for the host's next SETUP. When the controller refuses the transfer ("endpoint 0 command 6: status
+ * 1": the one before still holds the endpoint's resource), whatever endpoint 0 has going is ended and it is asked again;
+ * if that fails too, the poll asks every 100 ms until it takes (ep0_retry()). Before, one refusal left endpoint 0 with
+ * no transfer for good: the host's next control request (the tty's open sends one) was never answered, and macOS then
+ * stopped reading the console. Phone 2, 20 Dec 2026, 19:45:54: the refusal, as two writers opened the tty in the same
+ * moment; 19:46:04, the next open: the console silent for eight minutes with the kernel running (2.6 MB of log dropped),
+ * until a bus reset from the host.
+ */
+static bool ep0_refused;        /* no SETUP transfer could be started: the poll tries again */
+static uint64_t ep0_refusals, ep0_retry_at;
+
 static void
 ep0_setup_start(void)
 {
 	ep0_state = EP0_SETUP;
 	ep0_status_pep = -1;
 	ep0_notready_pep = -1;
+	ep0_refused = false;
 	if (start_xfer(0, dma_pa + EP0_OFF, 8, TRBCTL_CONTROL_SETUP) != 0) {
-		ep0_state = EP0_IDLE;
+		ep0_refusals++;
+		end_xfer(0);
+		end_xfer(1);
+		if (start_xfer(0, dma_pa + EP0_OFF, 8, TRBCTL_CONTROL_SETUP) != 0) {
+			ep0_state = EP0_IDLE;
+			ep0_refused = true;
+			clock_interval_to_deadline(100, NSEC_PER_MSEC, &ep0_retry_at);
+			say("usb: endpoint 0 takes no SETUP transfer (refusal %llu): asked again in 100 ms\n", ep0_refusals);
+		} else {
+			say("usb: endpoint 0 took its SETUP transfer at the second asking (refusal %llu)\n", ep0_refusals);
+		}
+	}
+}
+
+/* from the poll: endpoint 0 left without a transfer is asked again */
+static void
+ep0_retry(void)
+{
+	if (ep0_refused && ep0_state == EP0_IDLE && mach_absolute_time() >= ep0_retry_at) {
+		ep0_setup_start();
 	}
 }
 
@@ -2201,6 +2233,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	}
 	if (!link_stopped) {
 		events();
+		ep0_retry();
 		pump_in();
 	}
 	if (!connected && !link_stopped && glue->phy_state != NULL) {
