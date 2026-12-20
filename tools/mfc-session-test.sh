@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # A decode session with the Exynos video codec block's firmware (drivers/media/mfc/hakios.mfc_session.h: what the iOS 27
-# fork's bsd/dev/starlte_mfc.c runs for mfc=4 and mfc=5) on this machine, with no phone and no firmware:
+# fork's bsd/dev/starlte_mfc.c runs for its self-test and its device, H.264 and HEVC) on this machine, with no phone and no firmware:
 #   1. tools/mfc_session_test.c and its parts in tools/mfc-session/ built against it under the address and undefined-behaviour sanitizers, and run: the
 #      session against a model of the firmware (what the model is, and is not, is said at the top of that file; there
 #      is no recorded decode of either line to replay), over made-up streams with sync frames, references, display
@@ -38,6 +38,11 @@ mutant() { # name, sed expression (on hakios.mfc_session.h)
 	fi
 	caught=$((caught + 1))
 }
+mutant "frames the block holds offered for the next picture" 's/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, 1u << slot);/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, s->used | (1u << slot));/'
+mutant "HEVC opened as H.264 with the firmware" 's/codec == MFC_STREAM_H264 ? MFC_FW_CODEC_H264 : MFC_FW_CODEC_HEVC/MFC_FW_CODEC_H264/'
+mutant "HEVC's luma rows to 32 as H.264's" 's/s->codec == MFC_STREAM_H264 ? (uint32_t)MFC_ROUND_UP(rows, 32) : rows/(uint32_t)MFC_ROUND_UP(rows, 32)/'
+mutant "H.264's luma rows not to 32" 's/s->codec == MFC_STREAM_H264 ? (uint32_t)MFC_ROUND_UP(rows, 32) : rows/rows/'
+mutant "a codec that is neither taken" 's/if ((codec != MFC_STREAM_H264 \&\& codec != MFC_STREAM_HEVC) || /if (/'
 mutant "the instance context not cleared" 's/^	io->clear(io->ctx, s->ctx_at, MFC_SESSION_CONTEXT);.*$//'
 mutant "a stream buffer larger than the session's memory" 's/if (bytes < MFC_SESSION_CONTEXT || cpb_bytes > bytes - MFC_SESSION_CONTEXT) {/if (bytes < MFC_SESSION_CONTEXT) {/'
 mutant "memory past 4 GB taken" 's/ || bytes > 0x100000000ull - base || / || /'
@@ -60,7 +65,6 @@ mutant "a frame at address 0 taken" 's/ || y == 0 || uv == 0 || / || /'
 mutant "a held frame given again" 's/^			return EBUSY;$/			break;/'
 mutant "a frame waiting to be shown has a free slot" 's/for (slot = 0; slot < s->slots \&\& ((s->used | s->pending) \& (1u << slot)); slot++) {/for (slot = 0; slot < s->slots \&\& (s->used \& (1u << slot)); slot++) {/'
 mutant "the client not told of frames waiting to be shown" 's/^	r->held = s->used | s->pending;\n	s->given/XX/; s/^	r->held = s->used | s->pending;$/	r->held = s->used;/'
-mutant "the referenced slots not told to the firmware" 's/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, s->used | (1u << slot));/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, 1u << slot);/'
 mutant "every waiting frame given up at once" 's/^		s->pending \&= ~(1u << slot);$/		s->pending = 0;/'
 mutant "a reference given up" 's/if ((s->pending \& ~s->used \& (1u << i)) \&\& (oldest == s->slots/if ((s->pending \& (1u << i)) \&\& (oldest == s->slots/'
 mutant "the newest waiting frame given up" 's/(int32_t)(s->slot_seq\[i\] - s->slot_seq\[oldest\]) < 0/(int32_t)(s->slot_seq[i] - s->slot_seq[oldest]) > 0/'

@@ -68,7 +68,7 @@ fi
 # everything, against the headers of directory $1: status 0 when all of it holds
 run_all() {
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/modem -I tools \
-	    tools/mfc_stream_test.c tools/mfc-stream/made.c tools/mfc-stream/memory.c tools/mfc-stream/firmware.c \
+	    tools/mfc_stream_test.c tools/mfc-stream/made.c tools/mfc-stream/memory.c tools/mfc-stream/firmware.c tools/mfc-stream/nal.c \
 	    -o "$tmp/mfc_stream_test" || return 1
 	"$tmp/mfc_stream_test" $2 || return 1
 	[ "$have_ext4" = 1 ] || return 0
@@ -89,7 +89,8 @@ run_all "$src" "$1"
 caught=0
 mutant() { # name, header, sed expression
 	mkdir -p "$tmp/m"
-	cp "$src/hakios.mfc_stream.h" "$src/hakios.mfc_fw.h" "$src/hakios.exynos_mfc_test.h" "$tmp/m/"
+	cp "$src/hakios.mfc_stream.h" "$src/hakios.mfc_fw.h" "$src/hakios.mfc_nal.h" "$src/hakios.mfc_selftest.h" "$src/hakios.exynos_mfc_test.h" \
+	    "$src/hakios.mfc_hevc_test.h" "$tmp/m/"
 	sed "$3" "$src/$2" > "$tmp/m/$2"
 	if cmp -s "$src/$2" "$tmp/m/$2"; then
 		echo "mfc-stream-test: the broken variant '$1' changed nothing in $2: its sed expression is stale"
@@ -103,6 +104,8 @@ mutant() { # name, header, sed expression
 }
 S=hakios.mfc_stream.h
 F=hakios.mfc_fw.h
+N=hakios.mfc_nal.h
+T=hakios.mfc_selftest.h
 mutant "emulation prevention bytes left in" $S 's/b->zeros >= 2 && b->p\[b->at\] == 3/b->zeros >= 9 \&\& b->p[b->at] == 3/'
 mutant "a read one byte past the unit" $S 's/if (b->at >= b->bytes) {/if (b->at > b->bytes) {/'
 mutant "8x8 scaling lists stepped over as 4x4" $S 's/i < 6 ? 16 : 64/16/'
@@ -140,4 +143,21 @@ if [ "$have_ext4" = 1 ]; then
 	mutant "the firmware looked for at the partition's root" $F 's|"/firmware/mfc_fw.bin"  |"/mfc_fw.bin"           |'
 	mutant "a too-long file's error swallowed" $F 's/if ((e = ext4ro_read_file(&fs, MFC_FW_PATH, dst, MFC_FW_ROOM, size)) != 0) {/if ((e = ext4ro_read_file(\&fs, MFC_FW_PATH, dst, MFC_FW_ROOM, size)) != 0 \&\& e != ENOSPC) {/'
 fi
+mutant "H.264: a plain slice a sync frame" $N 's/return type == 5 ? MFC_AU_PICTURE | MFC_AU_SYNC : type >= 1/return type == 1 ? MFC_AU_PICTURE | MFC_AU_SYNC : type >= 1/'
+mutant "HEVC: the type read without the shift" $N 's/type = (first >> 1) & 0x3f;/type = first \& 0x3f;/'
+mutant "HEVC: a CRA picture not a sync frame" $N 's/if (type >= 16) {/if (type >= 16 \&\& type != 21) {/'
+mutant "HEVC: an IDR picture said to have RASL pictures" $N 's/if (type == 19 || type == 20) {/if (type == 99) {/'
+mutant "HEVC: RADL pictures withheld as RASL" $N 's/if (type == 8 || type == 9) {/if (type >= 6 \&\& type <= 9) {/'
+mutant "the gate: RASL pictures of a session's first CRA decoded" $N 's/(au & MFC_AU_OPEN) && (g->fresh || g->unsound)/(au \& MFC_AU_OPEN) \&\& g->unsound/'
+mutant "the gate: a fault forgotten at the next CRA" $N 's/(au & MFC_AU_OPEN) && (g->fresh || g->unsound)/(au \& MFC_AU_OPEN) \&\& g->fresh/'
+mutant "the gate: RASL pictures withheld for ever" $N 's/	if (!(au & MFC_AU_LEADING)) {/	if (0) {/'
+mutant "the gate: every CRA's RASL pictures withheld" $N 's/		g->unsound = false;$/		g->unsound = true;/'
+mutant "times: a seek back not seen" $N 's/(!known || us <= g->latest_us || us - g->latest_us > MFC_AU_JOIN_US)/(!known || us - g->latest_us > MFC_AU_JOIN_US)/'
+mutant "times: a seek ahead not seen" $N 's/(!known || us <= g->latest_us || us - g->latest_us > MFC_AU_JOIN_US)/(!known || us <= g->latest_us)/'
+mutant "times: a sync frame with no time goes on" $N 's/(!known || us <= g->latest_us || us - g->latest_us > MFC_AU_JOIN_US)/(us <= g->latest_us || us - g->latest_us > MFC_AU_JOIN_US)/'
+mutant "times: the limit a microsecond short" $N 's/us - g->latest_us > MFC_AU_JOIN_US/us - g->latest_us >= MFC_AU_JOIN_US/'
+mutant "times: the latest time not kept" $N 's/	if (known \&\& (!g->timed || us > g->latest_us)) {/	if (known \&\& !g->timed) {/'
+mutant "the HEVC self-test's units a byte off" $T 's/{ 0, 1895, 2375,/{ 0, 1894, 2375,/'
+mutant "the HEVC self-test's header taken to the first SEI or slice of H.264's numbering" $T 's/codec == 1 ? type < 32 || type > 34 : type != 7 \&\& type != 8/type != 7 \&\& type != 8/'
+mutant "the H.264 self-test's units moved" $T 's/{ 0, 2629, 3245,/{ 0, 2629, 3145,/'
 echo "mfc-stream-test: all of it holds, and each of the $caught variants broken on purpose was caught"

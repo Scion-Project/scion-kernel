@@ -1,24 +1,27 @@
 /*
  * SPDX-License-Identifier: MIT-0
  *
- * tools/ios27/video/mfc27.c: the Galaxy S9's hardware H.264 decoder for iOS 27's VideoToolbox: a library inserted into
+ * tools/ios27/video/mfc27.c: the Galaxy S9's hardware H.264 and HEVC decoders for iOS 27's VideoToolbox: a library inserted into
  * videocodecd (the kernel's boot-arg sweetinject=...;/usr/lib/mfc27.dylib,videocodecd, from the root build's record:
  * tools/ios27/fullroot/steps.d/95-video.sh). It is iOS 16.5's userland/src/mfc_decoder.c brought to iOS 27, for the
  * frames-in-the-client's-surfaces path only (iOS 16.5 decoded in mediaserverd; iOS 27 has no mediaserverd and decodes
  * in videocodecd). The kernel's side is the fork's bsd/dev/starlte_mfc_dec.c, /dev/hakios-mfc
- * (drivers/media/mfc/hakios.mfc_dev.h), boot-arg mfc=5.
+ * (drivers/media/mfc/hakios.mfc_dev.h), which is there when the kernel's one switch is on (docs/ios27/VIDEO.md).
  *
- * What it is to VideoToolbox: one more video decoder for 'avc1', registered in the process with the call the camera's
- * library uses for its encoder's twin (VTRegisterVideoDecoderWithInfo), under its own name ("org.scion.videodecoder.
- * avc.exynos-mfc", "H.264 (Exynos MFC)": not a stand-in for Apple's hardware decoder, whose name it does not take) and
- * marked hardware accelerated, which is what puts it before the software decoder in VideoToolbox's order. The software
- * decoders stay registered behind it, untouched.
+ * What it is to VideoToolbox: one more video decoder for 'avc1' and one for 'hvc1', registered in the process with the
+ * call the camera's library uses for its encoder's twin (VTRegisterVideoDecoderWithInfo), under their own names
+ * ("org.scion.videodecoder.avc.exynos-mfc", "H.264 (Exynos MFC)", and ".hevc."/"HEVC": not stand-ins for Apple's
+ * hardware decoder, whose name they do not take) and marked hardware accelerated, which is what puts them before the
+ * software decoders in VideoToolbox's order. The software decoders stay registered behind them, untouched. HEVC is
+ * 8 bits, 4:2:0 only (Main): Main 10, the alpha layer and Dolby Vision get the reader's verdict and stay in software.
+ * An HEVC stream joined at a CRA or BLA picture (a session's start, a seek) has its RASL pictures dropped here, as the
+ * standard has a decoder do (drivers/media/mfc/hakios.mfc_nal.h).
  *
  * Take it or leave it to software, decided before the first frame. Every reason the hardware cannot do a stream is
  * found when the session starts, and answered with "could not find a decoder", on which VideoToolbox goes on to the
  * next decoder in its order, the software one:
- *   - the device is not there (no mfc=5, or the kernel's self-test failed), has its one client already, or the block
- *     has stopped answering;
+ *   - the device is not there (the switch is off), the block could not be started or failed its self-test, it has its
+ *     one client already, or it has stopped answering;
  *   - the kernel's reader of the parameter sets leaves the stream (more than 8 bits, not 4:2:0, fields, a crop at the
  *     top or left, too large for the block's memory or for the frames' allowance): its verdict is said;
  *   - the firmware and the reader disagree about the picture, or the picture is not the size the format says;
@@ -34,7 +37,7 @@
  * VideoToolbox has the same class layout and the same functions (read 12 December 2026, by disassembly: names and
  * behaviour only). Every function is looked up by name; when one is missing nothing is registered.
  *
- * Not run on a phone. docs/ios27/VIDEO.md has the test.
+ * H.264: run on phone 2 on 13 Dec 2026. HEVC: NOT run on a phone on this line. docs/ios27/VIDEO.md has the tests.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CoreMedia.h>
@@ -53,6 +56,7 @@
 #include <unistd.h>
 
 #include "hakios.mfc_dev.h"
+#include "hakios.mfc_nal.h"
 
 #define PROGRAM                 "videocodecd"
 #define ERR_COULD_NOT_FIND      (-12906)        /* kVTCouldNotFindVideoDecoderErr */
@@ -76,6 +80,8 @@ static void *(*CMBaseObjectGetDerivedStorage_)(void *object);
 
 struct mfc_decoder {
 	int fd;                         /* -1 until the session starts */
+	uint32_t codec;                 /* HAKIOS_MFC_CODEC_H264 or _HEVC, from the decoder VideoToolbox made */
+	struct mfc_au_gate gate;        /* which HEVC RASL pictures are withheld from the block (hakios.mfc_nal.h) */
 	void *session;
 	int length_size;
 	uint8_t *header;                /* the parameter sets, Annex B */
@@ -187,7 +193,7 @@ open_block(struct mfc_decoder *d, struct hakios_mfc27_open *o)
 	}
 	memset(o, 0, sizeof(*o));
 	o->abi = HAKIOS_MFC_ABI;
-	o->codec = 0;
+	o->codec = d->codec;
 	o->header = (uint64_t)(uintptr_t)d->header;
 	o->header_bytes = (uint32_t)d->header_bytes;
 	if (ioctl(d->fd, HAKIOS_MFC27_OPEN, o) != 0) {
@@ -201,6 +207,7 @@ open_block(struct mfc_decoder *d, struct hakios_mfc27_open *o)
 	d->opened = true;
 	d->drained = false;
 	d->stream_room = o->stream_room;
+	mfc_au_gate_start(&d->gate);
 	return true;
 }
 
@@ -242,7 +249,7 @@ static bool
 frame_will_do(struct mfc_decoder *d, CVPixelBufferRef image)
 {
 	static const char *const why[] = { "", "the kernel finds no such surface",
-		"it is not a frame made for the block (the pool did not pass the property on, or the kernel has no mfc=5)",
+		"it is not a frame made for the block (the pool did not pass the property on, or the kernel's switch is off)",
 		"its memory is not one piece below 4 GB (none was to be had)", "its rows or planes are not the firmware's shape" };
 	IOSurfaceRef surface = CVPixelBufferGetIOSurface(image);
 	struct hakios_mfc27_check check = { .surface = surface != NULL ? IOSurfaceGetID(surface) : 0, .why = 0 };
@@ -278,23 +285,24 @@ start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
 	size_t count = 0, room = 0;
 	const uint8_t *set;
 	size_t bytes;
+	/* the two calls have one shape; HEVC's gives the VPS, the SPS and the PPS (and any SEI the description carries) */
+	OSStatus (*const sets)(CMFormatDescriptionRef, size_t, const uint8_t **, size_t *, size_t *, int *) =
+	    d->codec == HAKIOS_MFC_CODEC_HEVC ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex;
 
 	d->session = session;
-	if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, 0, NULL, NULL, &count, &d->length_size) != noErr || count == 0 ||
-	    d->length_size < 1 || d->length_size > 4) {
+	if (sets(format, 0, NULL, NULL, &count, &d->length_size) != noErr || count == 0 || d->length_size < 1 || d->length_size > 4) {
 		say("no parameter sets in the format: software");
 		return ERR_COULD_NOT_FIND;
 	}
 	for (size_t i = 0; i < count; i++) {
-		if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &set, &bytes, NULL, NULL) != noErr ||
-		    !append(&d->header, &d->header_bytes, &room, set, bytes)) {
+		if (sets(format, i, &set, &bytes, NULL, NULL) != noErr || !append(&d->header, &d->header_bytes, &room, set, bytes)) {
 			return ERR_COULD_NOT_FIND;
 		}
 	}
 	d->fd = open(HAKIOS_MFC_DEV, O_RDWR);
 	if (d->fd < 0) {
 		say("%s: %s: software", HAKIOS_MFC_DEV, errno == EBUSY ? "another session has the block" : errno == ENOENT ?
-		    "not there (no mfc=5, or the kernel's self-test failed)" : strerror(errno));
+		    "not there (the kernel's switch is off)" : errno == ENXIO ? "the block could not be started, or failed its self-test" : strerror(errno));
 		return ERR_COULD_NOT_FIND;
 	}
 	if (!open_block(d, &o)) {
@@ -361,8 +369,9 @@ start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
 		}
 		d->checked = true;
 	}
-	say("an H.264 session of %dx%d on the block: %zu parameter sets, %u slots, frames of %u bytes a row and %u rows%s", size.width,
-	    size.height, count, o.slots, o.stride, o.rows, d->checked ? "" : " (no pool yet: its frames are looked at with the first one)");
+	say("an %s session of %dx%d on the block: %zu parameter sets, %u slots, frames of %u bytes a row and %u rows%s",
+	    d->codec == HAKIOS_MFC_CODEC_HEVC ? "HEVC" : "H.264", size.width, size.height, count, o.slots, o.stride, o.rows,
+	    d->checked ? "" : " (no pool yet: its frames are looked at with the first one)");
 	return noErr;
 }
 
@@ -378,6 +387,7 @@ emit(struct mfc_decoder *d, uint32_t tag, CVPixelBufferRef image)
 	d->pending_set[i] = false;
 	if (image == NULL) {
 		d->n_dropped++;
+		mfc_au_gate_fault(&d->gate);    /* what leans on this one is not sound until the next sync frame */
 		VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, INFO_DROPPED, NULL);
 		return;
 	}
@@ -475,6 +485,7 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 	size_t total = block != NULL ? CMBlockBufferGetDataLength(block) : 0, at = 0, out = 0, room = d->stream_bytes;
 	uint8_t *source = malloc(total + 1);
 	bool idr = false, whole = true;
+	uint32_t au = 0;
 	struct hakios_mfc27_open o;
 	OSStatus status;
 
@@ -487,7 +498,7 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 		VTDecoderSessionEmitDecodedFrame_(d->session, frame, d->failed ? ERR_MALFUNCTION : ERR_BAD_DATA, 0, NULL);
 		return noErr;
 	}
-	/* length-prefixed NAL units to Annex B; an IDR slice (type 5) makes the access unit one nothing before it is needed for */
+	/* length-prefixed NAL units to Annex B; a sync frame's slice (H.264 IDR; HEVC IDR, BLA, CRA) makes the access unit one a session can start at */
 	while (at + (size_t)d->length_size <= total) {
 		size_t unit = 0;
 
@@ -499,8 +510,8 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 			whole = false;
 			break;
 		}
-		if (unit > 0 && (source[at] & 0x1f) == 5) {
-			idr = true;
+		if (unit > 0) {
+			au |= mfc_nal_flags(d->codec, source[at]);
 		}
 		if (!append(&d->stream, &out, &room, source + at, unit)) {
 			break;
@@ -509,6 +520,7 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 	}
 	d->stream_bytes = room;
 	free(source);
+	idr = (au & MFC_AU_SYNC) != 0;
 	if (d->stream == NULL || out == 0) {
 		/* nothing to decode in it (or no memory for it): this one is an error, the session goes on */
 		VTDecoderSessionEmitDecodedFrame_(d->session, frame, ERR_BAD_DATA, 0, NULL);
@@ -517,7 +529,7 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 	if (d->drained) {
 		/*
 		 * After FinishDelayedFrames (a seek, the end of a loop) the firmware's instance has finished: a new one starts at
-		 * an IDR picture. What comes before that one has lost its references, and is dropped.
+		 * a sync frame. What comes before that one has lost its references, and is dropped.
 		 */
 		if (!idr) {
 			d->n_dropped++;
@@ -529,6 +541,19 @@ decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flag
 			VTDecoderSessionEmitDecodedFrame_(d->session, frame, ERR_MALFUNCTION, 0, NULL);
 			return noErr;
 		}
+	}
+	{
+		/* the picture's time, by which the gate tells a seek from a stream that goes on (hakios.mfc_nal.h) */
+		const CMTime when = CMSampleBufferGetPresentationTimeStamp(sample);
+		const bool known = (when.flags & kCMTimeFlags_Valid) != 0 && when.timescale > 0;
+
+		mfc_au_gate_stamp(&d->gate, au, known, known ? (int64_t)((double)when.value * 1000000.0 / when.timescale) : 0);
+	}
+	if (!mfc_au_gate_take(&d->gate, au)) {
+		/* HEVC: a RASL picture after the CRA or BLA picture this session began at or a seek landed on (or after an error): its references are gone */
+		d->n_dropped++;
+		VTDecoderSessionEmitDecodedFrame_(d->session, frame, noErr, INFO_DROPPED, NULL);
+		return noErr;
 	}
 	uint32_t tag = d->next_tag++ & 0x7FFFFFFF, slot = tag % PENDING_MAX;
 
@@ -659,7 +684,7 @@ create(uint32_t codec, CFAllocatorRef allocator, void **out)
 	void *object = NULL;
 	OSStatus status;
 
-	if (codec != 'avc1' || no_more) {
+	if ((codec != 'avc1' && codec != 'hvc1') || no_more) {
 		return ERR_COULD_NOT_FIND;      /* VideoToolbox goes on to the software decoder */
 	}
 	status = CMDerivedObjectCreate_(allocator, &vtable, VTVideoDecoderGetClassID_(), &object);
@@ -670,11 +695,16 @@ create(uint32_t codec, CFAllocatorRef allocator, void **out)
 
 	memset(d, 0, sizeof(*d));
 	d->fd = -1;
+	d->codec = codec == 'hvc1' ? HAKIOS_MFC_CODEC_HEVC : HAKIOS_MFC_CODEC_H264;
 	*out = object;
 	return noErr;
 }
 
-/* is mfc=5 (or more) on the kernel's command line? the device itself comes a while after boot (the kernel tests the block first) */
+/*
+ * Is the kernel's video codec block switched on? Then /dev/hakios-mfc is there from boot (the block itself is started
+ * when the device is first opened). A kernel from before 20 Dec 2026 made the device only a while after boot, under
+ * mfc=5: for it the command line is read as before.
+ */
 static bool
 kernel_has_mfc(void)
 {
@@ -716,12 +746,21 @@ mfc27_register(void)
 #undef LOOK
 	/* the keys by their values, as VideoToolbox's own registrations of iOS 27.0.1 have them */
 	const void *keys[] = { CFSTR("DecoderID"), CFSTR("DecoderName"), CFSTR("VTIsHardwareAccelerated") };
-	const void *values[] = { CFSTR("org.scion.videodecoder.avc.exynos-mfc"), CFSTR("H.264 (Exynos MFC)"), kCFBooleanTrue };
-	CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	OSStatus status = VTRegisterVideoDecoderWithInfo_('avc1', info, create);
+	static const struct { uint32_t codec; CFStringRef id, name; } decoders[] = {
+		{ 'avc1', CFSTR("org.scion.videodecoder.avc.exynos-mfc"), CFSTR("H.264 (Exynos MFC)") },
+		{ 'hvc1', CFSTR("org.scion.videodecoder.hevc.exynos-mfc"), CFSTR("HEVC (Exynos MFC)") },
+	};
+	OSStatus status[2];
 
-	CFRelease(info);
-	say("the Exynos MFC's decoder registered for 'avc1' (%d); the software decoders stay behind it", (int)status);
+	for (unsigned i = 0; i < 2; i++) {
+		const void *values[] = { decoders[i].id, decoders[i].name, kCFBooleanTrue };
+		CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+
+		status[i] = VTRegisterVideoDecoderWithInfo_(decoders[i].codec, info, create);
+		CFRelease(info);
+	}
+	say("the Exynos MFC's decoders registered for 'avc1' (%d) and 'hvc1' (%d); the software decoders stay behind them", (int)status[0],
+	    (int)status[1]);
 }
 
 __attribute__((constructor))
@@ -734,7 +773,7 @@ mfc27_init(void)
 		return;
 	}
 	if (!kernel_has_mfc()) {
-		say("in %s: the kernel has no video codec block (boot-arg mfc=5): nothing registered, video is decoded as it was", name);
+		say("in %s: the kernel's video codec block is off (no " HAKIOS_MFC_DEV "): nothing registered, video is decoded as it was", name);
 		return;
 	}
 	mfc27_register();

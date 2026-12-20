@@ -27,9 +27,9 @@
 #include "mfc-stream/test.h"
 #include "mfc-stream/recorded.h"
 
-static const uint8_t selftest_stream[] = {
-#include "hakios.exynos_mfc_test.h"
-};
+#include "hakios.mfc_selftest.h"
+
+#define selftest_stream mfc_selftest_h264
 
 int failures, checks;
 
@@ -309,6 +309,7 @@ main(int argc, char **argv)
 	test_hostile();
 	test_memory(argc > 1);
 	test_firmware();
+	test_nal();
 	printf("mfc_stream_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }

@@ -86,6 +86,7 @@ struct model {
 extern struct model M;
 extern bool close_refused, close_silent;
 extern bool start_decode_order;         /* start() asks for mfc_session_decode_order() */
+extern uint32_t start_codec;            /* the codec start() opens, and the model expects: MFC_STREAM_H264 (0, the default) or MFC_STREAM_HEVC */
 extern char said[400];
 extern const struct mfc_io io;
 

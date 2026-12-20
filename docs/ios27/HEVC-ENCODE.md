@@ -161,7 +161,8 @@ library writes no file and no setting.
 ## Stage 2 (design only): hardware HEVC encode on the Exynos MFC
 
 Not written; it would be off by default behind its own switch. The Exynos 9810's MFC (VIDEO.md) also encodes HEVC. Once
-its decode path (stages 2 and 3 of VIDEO.md) has passed on a phone, an encoder could use the same parts:
+its decode path (VIDEO.md) has passed on a phone for HEVC, an encoder could use the same parts (VIDEO.md, "Encode", has the
+order of work and what is missing):
 
 - **Kernel:** an encoder instance on `/dev/hakios-mfc`, reusing the decode path's firmware, power and clock handling
   unchanged: no regulator, clock-rate or thermal changes. A HEIC picture needs only a few things:
@@ -175,7 +176,7 @@ its decode path (stages 2 and 3 of VIDEO.md) has passed on a phone, an encoder c
   order tries it first. Every reason it cannot take a picture is found at session start and answered with "could not find
   an encoder", so VideoToolbox goes on to kvazaar. Reasons include: no device, the size outside the block's limits, a
   format it cannot read, a surface that does not fit.
-- **Switch:** `mfc_enc=1` (with `mfc=5`), off until its phone test passes. The test is the same probe, with the PSNR bar
+- **Switch:** the video codec block's one switch (VIDEO.md), with the encoder left out until its phone test passes. The test is the same probe, with the PSNR bar
   and the timings compared against kvazaar's.
 - **Risks to settle first:** the MFC is shared with decode, so one encode must not stall a video's decode; and the
-  firmware's encoder interface has no 16.5 code to start from (VIDEO.md).
+  firmware's encoder interface has no code in this repository to start from (VIDEO.md).

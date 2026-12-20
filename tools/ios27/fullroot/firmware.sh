@@ -24,8 +24,10 @@
 #              loads through the hub before the GNSS engine runs (gnssrun, the location provider)
 #   sensorhub  the boot image's device tree, /scion-firmware (make-boot-image.sh, tools/ios27/adt-firmware.py): the hub's
 #              image is loaded before there is a root
-#   audio, media and any other kind: checked, not put anywhere: no driver of the iOS 27 kernel loads them (ABOX's own CPU is
-#              not started, the speakers' DSM does not run; the video decoder is the 16.5 kernel's only)
+#   audio, media and any other kind: checked, not put anywhere: nothing of the iOS 27 kernel takes them from a build
+#              (ABOX's own CPU is not started, the speakers' DSM does not run). The video codec block's firmware
+#              (media: mfc_fw.bin) IS loaded by the iOS 27 kernel, but from the phone's own VENDOR partition, read only
+#              (the fork's bsd/dev/starlte_mfc.c, docs/ios27/VIDEO.md), not from here
 # Not from here, and never written by anything of this: the phone's per-device files (EFS: the Wi-Fi's MAC address, the
 # Bluetooth address, the modem's NV data), which the kernel reads from the phone itself, read only, or does without.
 #

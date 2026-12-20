@@ -3,7 +3,8 @@
  * tools/mfc-stream/test.h: what the parts of tools/mfc_stream_test.c share: the count of checks, the bit writer that
  * writes parameter sets by other code than reads them, the random numbers, and the copy in a block of exactly its size.
  * The parts: tools/mfc_stream_test.c (recorded streams, hostile bytes), made.c (parameter sets written here), memory.c
- * (a session's memory and the verdict), firmware.c (the firmware file's rules, and the file read out of an ext4 image).
+ * (a session's memory and the verdict), firmware.c (the firmware file's rules, and the file read out of an ext4 image),
+ * nal.c (hakios.mfc_nal.h: sync frames and the HEVC RASL pictures withheld).
  */
 #ifndef MFC_STREAM_TEST_H
 #define MFC_STREAM_TEST_H
@@ -50,5 +51,6 @@ void test_made_hevc(void);
 void test_memory(bool table);           /* memory.c */
 void test_firmware(void);               /* firmware.c */
 int test_image(int argc, char **argv);
+void test_nal(void);                    /* nal.c */
 
 #endif

@@ -259,6 +259,23 @@ test_streams(void)
 	}
 	run_stream(1920, 1088, 4, 2, 2, 120, 24, 0, 0, false, "decoding order, 1080p");
 	start_decode_order = false;
+	/* HEVC: the same session with the firmware's other codec number and its own sizes; in decoding order, as the library asks */
+	start_codec = MFC_STREAM_HEVC;
+	for (int order = 0; order <= 1; order++) {
+		start_decode_order = order;
+		for (uint32_t reorder = 0; reorder <= 3; reorder++) {
+			snprintf(what, sizeof(what), "HEVC%s, reorder %u", order ? ", decoding order" : "", reorder);
+			run_stream(640, 368, 3 + reorder, reorder, 3, 400, 30, 0, 0, false, what);
+			snprintf(what, sizeof(what), "HEVC%s, refused access units, reorder %u", order ? ", decoding order" : "", reorder);
+			run_stream(640, 368, 3 + reorder, reorder, 3, 500, 20, 7, AU_REFUSED, false, what);
+			snprintf(what, sizeof(what), "HEVC%s, concealed pictures, reorder %u", order ? ", decoding order" : "", reorder);
+			run_stream(640, 368, 3 + reorder, reorder, 3, 500, 20, 7, AU_CONCEALED, false, what);
+		}
+		run_stream(1920, 1088, 6, 2, 4, 120, 24, 0, 0, false, order ? "HEVC, decoding order, 1080p" : "HEVC, 1080p");
+		run_stream(1280, 720, 6, 2, 4, 120, 24, 0, 0, false, order ? "HEVC, decoding order, 720p (rows not a multiple of 32)" : "HEVC, 720p");
+	}
+	start_decode_order = false;
+	start_codec = MFC_STREAM_H264;
 	run_stream(176, 144, 16, 3, 13, 600, 250, 0, 0, false, "many references");
 	run_stream(640, 368, 2, 1, 1, 300, 1, 0, 0, false, "every frame a sync frame");
 	/* streams with errors */

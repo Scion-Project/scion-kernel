@@ -181,6 +181,7 @@ struct mfc_session {
 /* what one mfc_session_frame call did */
 struct mfc_frame_result {
 	int slot;               /* the slot the given frame took, -1 when it was not taken */
+	int decoded_slot;       /* the slot of the frame this call's picture was decoded into (the given one's, as a rule), -1: none */
 	bool finished;          /* drained: nothing more will be shown */
 	bool shown;             /* a frame is to be shown: */
 	int shown_slot;
@@ -474,6 +475,7 @@ mfc_session_frame(struct mfc_session *s, const struct mfc_io *io, uint32_t bytes
 	int at;
 
 	r->slot = -1;
+	r->decoded_slot = -1;
 	r->finished = false;
 	r->shown = false;
 	r->shown_slot = -1;
@@ -535,7 +537,16 @@ mfc_session_frame(struct mfc_session *s, const struct mfc_io *io, uint32_t bytes
 	io->wr(io->ctx, MFC_R_D_SECOND_DPB0 + 4 * slot, uv);
 	io->wr(io->ctx, MFC_R_D_DYNAMIC_LOWER, 1u << slot);
 	io->wr(io->ctx, MFC_R_D_DYNAMIC_UPPER, 0);
-	io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, s->used | (1u << slot));
+	/*
+	 * Available for a picture: this call's frame and no other. The mask says which frames the firmware may decode into,
+	 * not which it may read: its references stay its own without being named here. With the frames it still held named
+	 * too (as this was until 20 Dec 2026), the firmware decoded HEVC pictures into them: an HEVC slice lets go of
+	 * references before its picture is decoded, and the frame let go of was taken for that very picture, in 40 of 180
+	 * access units of an open-GOP clip on the phone. The client had been shown that frame already and may still have had
+	 * it on the screen; and its cached lines were the old picture's (docs/ios27/VIDEO.md, the record of 20 Dec). H.264
+	 * lets go of references after the picture, so it never showed there.
+	 */
+	io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, 1u << slot);
 	io->wr(io->ctx, MFC_R_D_AVAILABLE_UPPER, 0);
 	io->wr(io->ctx, MFC_R_D_SLICE_IF, 0);
 	io->wr(io->ctx, MFC_R_D_NAL_OPTIONS, 0);
@@ -595,6 +606,7 @@ mfc_session_frame(struct mfc_session *s, const struct mfc_io *io, uint32_t bytes
 			s->tainted = true;
 			s->n_odd++;
 		} else {
+			r->decoded_slot = at;
 			s->pending |= 1u << at;
 			s->slot_tag[at] = tag;
 			s->slot_epoch[at] = s->epoch;
@@ -687,7 +699,7 @@ mfc_session_close(struct mfc_session *s, const struct mfc_io *io)
  * The frames' pool. The block writes a picture into one piece of memory below 4 GB (its addresses are 32 bits wide and
  * physical), and on the Galaxy S9 the VM has such a piece of a frame's size only early in boot: minutes later the RAM
  * below 4 GB is too broken up by wired pages (phone 2, 13 Dec 2026, lowmem=1: four minutes after boot 1 MB in one piece
- * was had, 2 MB and 4 MB were not; a 1920x1088 frame is 3.1 MB). So with mfc=5 the surfaces' driver takes
+ * was had, 2 MB and 4 MB were not; a 1920x1088 frame is 3.1 MB). So with the block's switch on the surfaces' driver takes
  * MFC_POOL_PIECES pieces of MFC_POOL_PIECE bytes when it starts and keeps them; a frame that fits a piece gets the
  * lowest free one, and gives it back when its surface goes. A piece that comes back while somebody still has it mapped
  * is never given again (the next frame in it would be that somebody's to read). The caller holds its own lock.

@@ -79,7 +79,7 @@ header_of(uint32_t width, uint32_t height, uint32_t dpb, uint32_t reorder, uint3
 struct mfc_stream_info
 probe_of(const struct hdr *h)
 {
-	struct mfc_stream_info p = { .codec = MFC_STREAM_H264, .width = h->width, .height = h->height, .shown_width = h->width - h->crop_l - h->crop_r,
+	struct mfc_stream_info p = { .codec = start_codec, .width = h->width, .height = h->height, .shown_width = h->width - h->crop_l - h->crop_r,
 		                     .shown_height = h->height - h->crop_t - h->crop_b, .crop_left = h->crop_l, .crop_top = h->crop_t,
 		                     .depth_luma = 8, .depth_chroma = 8, .chroma = 1, .dpb = h->dpb };
 
@@ -93,6 +93,7 @@ put_stream(const struct mfc_session *s, const void *p, size_t bytes)
 }
 
 bool start_decode_order;
+uint32_t start_codec;
 
 /* open, header, buffers: the error of the first step that fails */
 int
@@ -102,7 +103,7 @@ start(struct mfc_session *s, const struct hdr *h, uint64_t cpb)
 	int e;
 
 	memset(s, 0, sizeof(*s));
-	if ((e = mfc_session_open(s, &io, MFC_STREAM_H264, WINDOW_BASE, WINDOW_BYTES, cpb)) != 0) {
+	if ((e = mfc_session_open(s, &io, start_codec, WINDOW_BASE, WINDOW_BYTES, cpb)) != 0) {
 		return e;
 	}
 	if (start_decode_order && (e = mfc_session_decode_order(s)) != 0) {
@@ -205,6 +206,22 @@ test_header(void)
 	CHECK(start(&s, &h, 1 << 20) == 0 && M.violations == 0, "larger planes: %s", M.why);
 	CHECK(s.plane0 == MFC_ROUND_UP(1920 * 1088 + 5000, 256) && s.plane1 == MFC_ROUND_UP(1920 * 544 + 600000, 256), "planes %u %u", s.plane0, s.plane1);
 	CHECK(s.rows >= 2 * ((s.plane1 + s.stride - 1) / s.stride) && s.rows * s.stride >= s.plane0, "rows %u", s.rows);
+	/* HEVC: the firmware's own codec number, luma rows to 16 and not H.264's 32, and its motion-vector buffers by 64x64 blocks */
+	model_reset();
+	start_codec = MFC_STREAM_HEVC;
+	h = header_of(640, 368, 4, 2, 3);
+	CHECK(start(&s, &h, 1 << 20) == 0 && M.violations == 0, "an HEVC session: %s", M.why);
+	CHECK(s.codec == MFC_STREAM_HEVC && s.plane0 == MFC_ROUND_UP(640 * 368, 256) && s.plane1 == MFC_ROUND_UP(640 * (184 + 16), 256), "HEVC planes %u %u",
+	    s.plane0, s.plane1);
+	CHECK(s.mv_bytes == 10 * 6 * 256 + 512, "HEVC motion-vector buffers of %u bytes", s.mv_bytes);
+	start_codec = MFC_STREAM_H264;
+	model_reset();
+	h = header_of(640, 368, 4, 2, 3);
+	CHECK(start(&s, &h, 1 << 20) == 0 && s.plane0 == MFC_ROUND_UP(640 * 384, 256), "H.264's luma rows to 32: %u", s.plane0);
+	/* a codec the session does not have */
+	model_reset();
+	memset(&s, 0, sizeof(s));
+	CHECK(mfc_session_open(&s, &io, 2, WINDOW_BASE, WINDOW_BYTES, 1 << 20) == EINVAL && M.n_cmds == 0, "a codec that is neither: nothing sent");
 	/* a crop at the right and the bottom, as 1080 rows in 1088 */
 	model_reset();
 	h = header_of(1920, 1088, 4, 2, 4);
