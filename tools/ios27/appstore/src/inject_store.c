@@ -8987,8 +8987,8 @@ hakios_store_init(void)
 	 * therefore invisible to the question that matters; the answer has to be given where the question
 	 * is asked.
 	 */
-	if (name == NULL || (strcmp(name, "appstored") != 0 && strcmp(name, "AppStore") != 0
-	    && strcmp(name, "jetpackassetd") != 0 && strcmp(name, "amsaccountsd") != 0)) {
+	if (name == NULL || (strcmp(name, "appstored") != 0 && strcmp(name, "AppStore") != 0 && strcmp(name, "itunesstored") != 0
+	    && strcmp(name, "jetpackassetd") != 0 && strcmp(name, "amsaccountsd") != 0 && strcmp(name, "amsengagementd") != 0)) {
 		return;
 	}
 	slide = (uintptr_t)_dyld_get_shared_cache_range(&length) - CACHE_BASE;

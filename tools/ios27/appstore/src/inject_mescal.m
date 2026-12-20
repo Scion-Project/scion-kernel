@@ -345,56 +345,25 @@ hook_pat_fetcher(void)
  * its own name, read from its header: this runs under dyld's loader lock, and nothing that could want
  * another lock (no class lookup, no os_log) happens before the one image that matters is here.
  */
-static void
-pat_image_added(const struct mach_header *header, __unused intptr_t slide)
-{
-	const struct load_command *command;
-	const char *name = NULL, *base;
+static bool mescal_hooked;
 
-	if (pat_hooked || header == NULL || header->magic != MH_MAGIC_64) {
-		return;
-	}
-	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
-	for (uint32_t i = 0; i < header->ncmds; i++) {
-		if (command->cmd == LC_ID_DYLIB) {
-			name = (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
-			break;
-		}
-		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
-	}
-	base = name != NULL ? strrchr(name, '/') : NULL;
-	if (base != NULL && strcmp(base + 1, "NetworkServiceProxy") == 0) {
-		hook_pat_fetcher();
-	}
-}
-
-__attribute__((constructor))
 static void
-hakios_mescal_init(void)
+install_mescal_hooks(void)
 {
-	const char *name = getprogname();
 	Class cls;
 	Method method;
 
-	/*
-	 * Any process that has the AMS Mescal classes signs the way the App Store and Weather do -- its CoreFP
-	 * returns -42184 here, so its signature is wrong and its authenticated request is refused -- and all of
-	 * them want the same thing: sapd's signature in X-Apple-ActionSignature. So this activates wherever those
-	 * classes are present (the kernel is told to insert the library into the store/media/account processes,
-	 * etc.; see etc/inject.conf), not for a fixed list of names. A process without AMS (the library may be
-	 * inserted broadly) has none of the classes, every hook below is skipped, and it does nothing.
-	 *
-	 * (Weather is one of these: WeatherDataService signs every forecast request with the same Mescal session
-	 * ("Error while creating local signature ... Mescal Failed"), and an unsigned request is never sent -- the
-	 * app shows its cities with no weather at all. The widget extension asks the same way.)
-	 */
-	ours = objc_getClass("AMSMescalSession") != Nil || objc_getClass("AMSMescal") != Nil ||
-	    objc_getClass("AMSMescalFairPlay") != Nil;
-	say("hakios: mescal: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)",
-	    ours ? "" : " (no AMS Mescal here, watching nothing)");
-	if (!ours) {
+	if (__atomic_load_n(&mescal_hooked, __ATOMIC_ACQUIRE)) {
 		return;
 	}
+	if (objc_getClass("AMSMescalSession") == Nil && objc_getClass("AMSMescal") == Nil &&
+	    objc_getClass("AMSMescalFairPlay") == Nil) {
+		return;
+	}
+	if (__atomic_exchange_n(&mescal_hooked, true, __ATOMIC_ACQ_REL)) {
+		return;
+	}
+	ours = true;
 	cls = objc_getClass("AMSMescalSession");
 	method = cls != NULL ? class_getInstanceMethod(cls, sel_registerName("signData:bag:error:")) : NULL;
 	if (method != NULL) {
@@ -482,5 +451,43 @@ hakios_mescal_init(void)
 			say("hakios: mescal: -[AMSMescalSession signData:bag:] not found\n");
 		}
 	}
+}
+
+static void
+pat_image_added(const struct mach_header *header, __unused intptr_t slide)
+{
+	const struct load_command *command;
+	const char *name = NULL, *base;
+
+	if ((pat_hooked && __atomic_load_n(&mescal_hooked, __ATOMIC_ACQUIRE)) ||
+	    header == NULL || header->magic != MH_MAGIC_64) {
+		return;
+	}
+	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (command->cmd == LC_ID_DYLIB) {
+			name = (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
+			break;
+		}
+		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
+	}
+	base = name != NULL ? strrchr(name, '/') : NULL;
+	if (base != NULL && strcmp(base + 1, "AppleMediaServices") == 0) {
+		install_mescal_hooks();
+	}
+	if (base != NULL && strcmp(base + 1, "NetworkServiceProxy") == 0) {
+		hook_pat_fetcher();
+	}
+}
+
+__attribute__((constructor))
+static void
+hakios_mescal_init(void)
+{
+	const char *name = getprogname();
+
+	install_mescal_hooks();
+	say("hakios: mescal: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)",
+	    ours ? "" : " (waiting for AppleMediaServices / NetworkServiceProxy)");
 	_dyld_register_func_for_add_image(pat_image_added);    /* also called for every image already there */
 }

@@ -202,3 +202,28 @@
   file: tools/ios27/cmdline/starlte-rc.txt
   on_if: '(^|\s)sweetsleep=47(\s|$)'
   arg: sweetsleep
+- key: apple_auth
+  switch: ENABLE_APPLE_AUTH=1 (root step 87)
+  what: on-device Apple ID, iCloud & APNs compatibility (unixnu-anisetted + libunixnu_ios_auth_compat.dylib; #878 #880)
+  file: tools/ios27/fullroot/steps.d/87-apple-auth.sh
+  on_if: '^feature_setup 87-apple-auth APPLE_AUTH$'
+- key: appstore
+  switch: ENABLE_APPSTORE=1 (root step 88)
+  what: App Store, Mescal/PAT, Weather & FairPlay compat (sapd + scion-fairplayd + libscion_{mescal,store,fairplay,mad}; #878 #880)
+  file: tools/ios27/fullroot/steps.d/88-appstore.sh
+  on_if: '^feature_setup 88-appstore APPSTORE$'
+- key: appsync
+  switch: ENABLE_APPSYNC=1 (root step 89)
+  what: UniXNU AppSync adapter (UniXNUAppSync.dylib + libunixnu-ldid.dylib + unixnu-appinst; #878 #880)
+  file: tools/ios27/fullroot/steps.d/89-appsync.sh
+  on_if: '^feature_setup 89-appsync APPSYNC$'
+- key: corefp_helper
+  switch: ENABLE_COREFP_HELPER=1 (root step 75)
+  what: pure-arm64 UniXNU CoreFP Bionic ELF helper daemon (unixnu-corefp-helper; #878)
+  file: tools/ios27/fullroot/steps.d/75-corefp-helper.sh
+  on_if: '^feature_setup 75-corefp-helper COREFP_HELPER$'
+- key: apple_compat_suites
+  switch: ENABLE_APPLE_COMPAT_SUITES=1 (root step 76)
+  what: UniXNU IDS, AirDrop & Music compatibility dylibs (#878)
+  file: tools/ios27/fullroot/steps.d/76-apple-compat-suites.sh
+  on_if: '^feature_setup 76-apple-compat-suites APPLE_COMPAT_SUITES$'
