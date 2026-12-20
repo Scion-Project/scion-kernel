@@ -643,10 +643,13 @@ window_server_chooses_its_renderer(void)
 	cls = objc_getClass("CAWindowServer");
 	method = cls ? class_getInstanceMethod(cls, sel_registerName("_detectDisplays")) : NULL;
 	original = method ? method_getImplementation(method) : NULL;
-	if (original == NULL || (uintptr_t)original != CA_DETECT_DISPLAYS + slide) {
-		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, not what was expected; left alone, "
-		    "and CoreAnimation may take the Metal road\n", original ? (uintptr_t)original - slide : 0);
+	if (original == NULL) {
+		say("hakios: -[CAWindowServer _detectDisplays]: not found; left alone\n");
 		return;
+	}
+	if ((uintptr_t)original != CA_DETECT_DISPLAYS + slide) {
+		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx (20F66 expected %#lx); replacing anyway\n",
+		    (uintptr_t)original - slide, CA_DETECT_DISPLAYS);
 	}
 	orig_detect_displays = (void (*)(id, SEL))original;
 	method_setImplementation(method, (IMP)my_detect_displays);
@@ -1798,10 +1801,13 @@ container_manager_fixes(void)
 	Method method = cls ? class_getClassMethod(cls, sel_registerName("personasAreSupported")) : NULL;
 	IMP original = method ? method_getImplementation(method) : NULL;
 
-	if (original == NULL || (uintptr_t)original != 0x1c3ea6298UL + slide) {
-		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx, not what was expected; left alone\n",
-		    original ? (uintptr_t)original - slide : 0);
+	if (original == NULL) {
+		say("hakios: +[MCMUserIdentityCache personasAreSupported]: not found; left alone\n");
 		return;
+	}
+	if ((uintptr_t)original != 0x1c3ea6298UL + slide) {
+		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx (20F66 expected 0x1c3ea6298); "
+		    "replacing anyway\n", (uintptr_t)original - slide);
 	}
 	method_setImplementation(method, (IMP)personas_are_supported);
 	say("hakios: container manager: no personas\n");

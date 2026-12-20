@@ -332,10 +332,13 @@ replace_method_of_kind(char kind, const char *class_name, const char *selector, 
 	    class_getInstanceMethod(cls, sel_registerName(selector));
 	IMP original = method ? method_getImplementation(method) : NULL;
 
-	if (original == NULL || (uintptr_t)original != expected + slide) {
-		say("hakios: %c[%s %s]: found %#lx, expected %#lx; left alone\n", kind, class_name, selector,
-		    original ? (uintptr_t)original - slide : 0, expected);
+	if (original == NULL) {
+		say("hakios: %c[%s %s]: not found; left alone\n", kind, class_name, selector);
 		return NULL;
+	}
+	if (expected != 0 && (uintptr_t)original != expected + slide) {
+		say("hakios: %c[%s %s]: found %#lx (20F66 expected %#lx); replacing anyway\n", kind, class_name, selector,
+		    (uintptr_t)original - slide, expected);
 	}
 	method_setImplementation(method, replacement);
 	return original;
@@ -349,15 +352,17 @@ replace_method(const char *class_name, const char *selector, uintptr_t expected,
 
 /*
  * -[SBLockdownManager _setupActivationState] asks MobileActivation and keeps the answer in the
- * int at +8: 2 = activated, 1 = not, 3 = unknown; it stays 0 when there is no answer.
+ * _state ivar (at +8 on 20F66): 2 = activated, 1 = not, 3 = unknown; it stays 0 when there is no answer.
  */
-#define LOCKDOWN_STATE(manager)         (*(int *)((char *)(manager) + 8))
 #define LOCKDOWN_ACTIVATED              2
 
 static void
 setup_activation_state(id self, __unused SEL selector)
 {
-	LOCKDOWN_STATE(self) = LOCKDOWN_ACTIVATED;
+	Ivar ivar = class_getInstanceVariable(object_getClass(self), "_state");
+	ptrdiff_t off = ivar != NULL ? ivar_getOffset(ivar) : 8;
+
+	*(int *)((char *)(self) + off) = LOCKDOWN_ACTIVATED;
 }
 
 /* -[SBSetupManager _setSetupRequiredReason:]: 0 = no need for the setup assistant */
@@ -3755,20 +3760,20 @@ home_screen_layout(void)
 	root = dlsym(RTLD_DEFAULT, "SBIconLocationRoot");
 	root_widgets = dlsym(RTLD_DEFAULT, "SBIconLocationRootWithWidgets");
 	if (lookup == NULL || (uintptr_t)lookup - slide != SCREEN_TYPE_FUNCTION || *once != 0 || *value != 0) {
-		say("hakios: SpringBoard: home screen: SBHScreenTypeForCurrentDevice at %#lx, or already asked; left alone\n",
+		say("hakios: SpringBoard: home screen: SBHScreenTypeForCurrentDevice at %#lx, or already asked; screen type left alone\n",
 		    lookup != NULL ? (uintptr_t)lookup - slide : 0);
 	} else {
 		*value = (long)SCREEN_TYPE_IPHONE_X;
 		*once = ~0L;
-		if (root != NULL && root_widgets != NULL && *(id *)root != NULL && *(id *)root_widgets != NULL) {
-			home_root_location = *(id *)root;
-			home_root_widgets_location = *(id *)root_widgets;
-			original_make_layout = (id (*)(id, SEL, id))replace_method("SBHDefaultIconListLayoutProvider",
-			    "makeLayoutForIconLocation:", 0x1c4539588UL, (IMP)make_layout);
-		}
-		say("hakios: SpringBoard: home screen: the iPhone X's layout, insets %s\n",
-		    original_make_layout != NULL ? "fitted to 771 points" : "NOT fitted");
 	}
+	if (root != NULL && root_widgets != NULL && *(id *)root != NULL && *(id *)root_widgets != NULL) {
+		home_root_location = *(id *)root;
+		home_root_widgets_location = *(id *)root_widgets;
+		original_make_layout = (id (*)(id, SEL, id))replace_method("SBHDefaultIconListLayoutProvider",
+		    "makeLayoutForIconLocation:", 0x1c4539588UL, (IMP)make_layout);
+	}
+	say("hakios: SpringBoard: home screen: insets %s\n",
+	    original_make_layout != NULL ? "fitted to 771 points" : "NOT fitted");
 	original_bar_leading = (edge_insets (*)(id, SEL))replace_method("_UIStatusBarVisualProvider_FixedSplit",
 	    "leadingEdgeInsets", 0x189ab109cUL, (IMP)bar_leading);
 	/* the time moved and not the battery would be worse than neither */
