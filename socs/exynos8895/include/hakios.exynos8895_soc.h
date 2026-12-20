@@ -42,8 +42,8 @@
 
 /* Display */
 #define EXYNOS_DECON_PA                       0x12860000UL   /* B */
-#define EXYNOS_DPP_PA                         0x128B0000UL   /* B */
-#define EXYNOS_DPU_DMA_PA                     0x12850000UL   /* B */
+#define EXYNOS_DPP_PA                         0x12850000UL   /* B: dpp@0x12851000's first reg; R ran it */
+#define EXYNOS_DPU_DMA_PA                     0x128B0000UL   /* B: the same node's second, the IDMAs; R ran it */
 #define EXYNOS_DSIM0_PA                       0x12870000UL   /* B */
 
 /* GPU */
