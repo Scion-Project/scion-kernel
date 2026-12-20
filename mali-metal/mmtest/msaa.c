@@ -44,6 +44,8 @@ msaa_red(const struct msaa_format *f, const uint8_t *px)
    switch (f->format) {
    case 80: /* BGRA8Unorm */
       return px[2] / 255.0f;
+   case 81: /* BGRA8Unorm_sRGB (Maps' canvas): 1 and 0 are themselves; the steps between are not checked for it */
+      return px[2] == 255 ? 1.0f : px[2] == 0 ? 0.0f : 0.5f;
    case 55: /* R32Float */
       memcpy(&f32, px, 4);
       return f32;
@@ -153,8 +155,21 @@ msaa_one(NmbDevice *dev, NmbQueue *q, NmbFunction *vs, NmbFunction *fs, NmbTextu
             outside_bad += r != 0;
          between += r > 0 && r < 4;
       }
+   unsigned alpha_bad = 0;
+   if (f->bytes == 4 && f->format != 55)
+      for (uint32_t y = 0; y < h; y++)
+         for (uint32_t x = 0; x < w; x++) {
+            const float e = (x + 0.5f) / (w - 0.37f) + (y + 0.5f) / (h - 0.37f);
+            const float clear_px = fabsf(e - 1.0f) * (w < h ? w : h) / 2.0f;
+            const uint8_t a = got[((size_t)y * w + x) * 4 + 3];
+            alpha_bad += clear_px > 1.5f && a != (e < 1.0f ? 255 : 0);
+         }
+   if (alpha_bad)
+      printf("mali-metal: msaa: %s: %u pixels' alpha is not the triangle's 255 inside or the clear's 0 outside\n", f->name,
+             alpha_bad);
    const bool averaged = !f->by_shader || mm_switch_resolve_shader();
-   const bool good = fake || (!inside_bad && !outside_bad && !off_grid && (averaged ? between > 0 : between == 0));
+   const bool good = fake || (!inside_bad && !outside_bad && !off_grid && !alpha_bad &&
+                              (f->format == 81 || (averaged ? between > 0 : between == 0)));
    printf("mali-metal: msaa: %s (%s): pixels of 0, 1/4, 1/2, 3/4, 1: %u %u %u %u %u; %u not a mean of four samples, "
           "%u wrong inside, %u wrong outside, %u between on the edge: %s%s\n", f->name,
           !f->by_shader ? "the write-back's average" : averaged ? "the post-frame shader's average" : "sample 0", steps[0], steps[1], steps[2],
@@ -205,6 +220,7 @@ mmtest_msaa(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, bool fake)
                                      : "the three float formats take sample 0, so no pixel of theirs is in between");
    static const struct msaa_format formats[] = {
       {"BGRA8Unorm", 80, 4, false},
+      {"BGRA8Unorm_sRGB", 81, 4, false},
       {"R16Float", 25, 2, true},
       {"R32Float", 55, 4, true},
       {"RGBA16Float", 115, 8, true},
