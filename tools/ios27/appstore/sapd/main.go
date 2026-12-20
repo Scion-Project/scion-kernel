@@ -273,6 +273,9 @@ func (consoleWriter) Write(p []byte) (int, error) {
 		_, _ = syscall.Write(fd, append([]byte("sapd: "), p...))
 		_ = syscall.Close(fd)
 	}
+	// Then the log file launchd gave as stderr, its result ignored. With io.MultiWriter(os.Stderr, console) a
+	// stderr that fails or never returns kept every line from the console: two builds printed nothing there.
+	_, _ = syscall.Write(2, p)
 	return len(p), nil
 }
 
@@ -297,7 +300,7 @@ func main() {
 	// the SAP setup handshake (cert GET + setup POST) would block or fail here; doing it up front then kept
 	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
 	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
-	log.SetOutput(io.MultiWriter(os.Stderr, consoleWriter{}))
+	log.SetOutput(consoleWriter{})
 	log.Printf("started (pid %d, uid %d)", os.Getpid(), os.Getuid())
 	raiseMemoryLimit()
 	installStandaloneHTTPTransport()
