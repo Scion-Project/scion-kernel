@@ -226,6 +226,8 @@ struct mm_pass {
    struct pan_fb_layout layout;
    struct pan_fb_load load;
    struct pan_fb_store store;
+   /* a multisample resolve of a format the write-back cannot average: a post-frame shader (src/frame.c) */
+   struct pan_fb_resolve resolve;
    struct pan_tls_info tls_info;
    struct pan_tiler_context tiler_ctx;
    struct pan_jc vtc_jc;
@@ -257,6 +259,7 @@ struct mm_pass {
    const struct mm_image *z_image, *s_image;
    uint8_t z_load, z_store, s_load, s_store;
    uint64_t zs_frame_shader_code;
+   uint64_t resolve_shader_code;                     /* the post-frame resolve shader the pass used, 0: none */
    const struct mm_pipeline *zs_last_pipeline;
    struct mm_draw_zs zs_last;
    uint64_t zs_last_rsd;

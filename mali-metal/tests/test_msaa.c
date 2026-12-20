@@ -22,6 +22,7 @@
 #define H 128
 #define FMT_D32F 252
 #define FMT_R32F 55
+#define FMT_R32U 53
 
 struct mfix {
    struct mm_fake_gpu *f;
@@ -190,6 +191,7 @@ M_FB_MUT(mmut_one_sample, fb.sample_count = 1)
 M_FB_MUT(mmut_pattern, fb.sample_pattern = MALI_SAMPLE_PATTERN_SINGLE_SAMPLED)
 M_FB_MUT(mmut_positions, fb.sample_locations -= 64)
 M_FB_MUT(mmut_z_write, fb.z_write_enable = true)
+M_FB_MUT(mmut_no_post, fb.post_frame = MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
 
 #define M_RT_MUT(name, stmt)                                                                                   \
    static void name(const struct mrun *r)                                                                       \
@@ -206,6 +208,7 @@ M_FB_MUT(mmut_z_write, fb.z_write_enable = true)
    }
 M_RT_MUT(mmut_single, rt.rgb.writeback_msaa = MALI_MSAA_SINGLE)
 M_RT_MUT(mmut_layered, rt.rgb.writeback_msaa = MALI_MSAA_LAYERED)
+M_RT_MUT(mmut_average, rt.rgb.writeback_msaa = MALI_MSAA_AVERAGE)
 M_RT_MUT(mmut_base, rt.rgb.writeback_buffer.base += 4096)
 M_RT_MUT(mmut_stride, rt.rgb.writeback_buffer.row_stride *= 4)
 M_RT_MUT(mmut_unwritten, rt.rgb.write_enable = false)
@@ -416,6 +419,93 @@ test_msaa_resolve(unsigned k)
    mfix_finish(&x);
 }
 
+/* A format the write-back cannot average (r32_float here; Maps' r16_float on the phone, 20 Dec, was refused and the
+ * whole command buffer with it): the post-frame shader averages the tile's samples (PanVK's resolve, src/frame.c) and
+ * the write-back takes one. What the framebuffer descriptor must say; the twin: without the shader, or with the
+ * write-back's average, the same checker reports. */
+static unsigned
+m_check_shader_resolve(struct mm_fake_gpu *f, const struct mm_pass_stats *st, uint64_t resolve_gpu, bool quiet)
+{
+   unsigned n = 0;
+   const uint8_t *fbd = m_fbd(f, st);
+   if (!fbd) {
+      MPROBLEM(quiet, n, "no framebuffer descriptor");
+      return n;
+   }
+   pan_section_unpack(fbd, FRAMEBUFFER, PARAMETERS, fb);
+   if (fb.sample_count != 4)
+      MPROBLEM(quiet, n, "%u samples a pixel, not 4", fb.sample_count);
+   if (fb.post_frame != MALI_PRE_POST_FRAME_SHADER_MODE_ALWAYS)
+      MPROBLEM(quiet, n, "the post-frame shader's mode is %u, not always", fb.post_frame);
+   if (!fb.frame_shader_dcds || !mm_fake_gpu_cpu(f, fb.frame_shader_dcds, 3 * pan_size(DRAW)))
+      MPROBLEM(quiet, n, "no frame shader draws");
+   else {
+      const uint8_t *dcd = (const uint8_t *)mm_fake_gpu_cpu(f, fb.frame_shader_dcds, 3 * pan_size(DRAW)) + 2 * pan_size(DRAW);
+      pan_cast_and_unpack(dcd, DRAW, d);
+      if (!d.state || !mm_fake_gpu_cpu(f, d.state, pan_size(RENDERER_STATE)))
+         MPROBLEM(quiet, n, "the post-frame draw has no renderer state");
+      if (d.textures)
+         MPROBLEM(quiet, n, "the post-frame draw has textures (it reads the tile buffer)");
+   }
+   pan_cast_and_unpack(fbd + m_rt_offset(fbd), RENDER_TARGET, rt);
+   if (!rt.rgb.write_enable)
+      MPROBLEM(quiet, n, "the resolve image is not written");
+   if (rt.rgb.writeback_msaa == MALI_MSAA_AVERAGE || rt.rgb.writeback_msaa == MALI_MSAA_LAYERED)
+      MPROBLEM(quiet, n, "the writeback's sampling mode is %u: one sample is to be written", rt.rgb.writeback_msaa);
+   if (rt.rgb.writeback_buffer.base != resolve_gpu)
+      MPROBLEM(quiet, n, "written to 0x%llx, not the resolve image", (unsigned long long)rt.rgb.writeback_buffer.base);
+   return n;
+}
+
+static void
+test_msaa_shader_resolve(void)
+{
+   struct mfix x;
+   if (!mfix_init(&x))
+      return;
+   struct mm_pipeline *pipe = mpipeline(&x, FMT_R32F, 0, 4);
+   CHECK(pipe, "an r32_float pipeline of 4 samples: %s", mm_last_error());
+   struct mm_pass_desc pd = {
+      .colors = {{.image = x.ms_r32, .load = MM_LOAD_CLEAR, .store = MM_STORE_RESOLVE, .resolve = x.r32,
+                  .clear = {0.25f, 0, 0, 1}}},
+      .sample_count = 4,
+   };
+   struct mm_pass *pass = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
+   CHECK(pass, "a pass of 4 samples resolving r32_float: %s", mm_last_error());
+   if (pass) {
+      struct mm_draw d = {
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+         .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+      };
+      CHECK(mm_pass_draw(pass, &d), "draw: %s", mm_last_error());
+      uint64_t vtc = 0, frag = 0;
+      struct mm_pass_stats st;
+      CHECK(mm_pass_end(pass, &vtc, &frag), "end: %s", mm_last_error());
+      mm_pass_get_stats(pass, &st);
+      m_decode(&x, vtc, "the r32_float multisampled draw", NULL);
+      m_decode(&x, frag, "the r32_float multisampled fragment job", NULL);
+      CHECK(m_check_shader_resolve(x.f, &st, x.r32_bo.gpu, false) == 0, "the shader-resolved pass has problems");
+      /* twins */
+      const struct mrun r = {.x = &x, .st = st, .vtc = vtc, .frag = frag};
+      uint8_t *fbd = m_fbd(x.f, &st);
+      if (fbd) {
+         uint8_t keep[1024];
+         memcpy(keep, fbd, sizeof(keep));
+         mmut_average(&r);
+         CHECK(m_check_shader_resolve(x.f, &st, x.r32_bo.gpu, true) != 0, "twin: the write-back's average is not noticed");
+         memcpy(fbd, keep, sizeof(keep));
+         mmut_no_post(&r);
+         CHECK(m_check_shader_resolve(x.f, &st, x.r32_bo.gpu, true) != 0,
+               "twin: a pass without the resolve shader is not noticed");
+         memcpy(fbd, keep, sizeof(keep));
+      }
+      mm_pass_destroy(pass);
+   }
+   /* the blendable format's pass still has no post-frame shader (the write-back averages) */
+   mm_pipeline_destroy(pipe);
+   mfix_finish(&x);
+}
+
 #define REFUSED(expr, what)                                                                                     \
    do {                                                                                                         \
       void *got_ = (expr);                                                                                      \
@@ -458,10 +548,16 @@ test_msaa_refusals(void)
    pd = ok;
    pd.colors[0].resolve = x.r32;
    REFUSED(mm_pass_begin(x.dev, &pd), "resolves into an image of format");
+   /* an integer format has no average (a float one the write-back cannot average is test_msaa_shader_resolve's) */
+   struct mm_image *ms_u32 = mm_image_new(x.dev, FMT_R32U, W, H, 0, W * 4);
+   struct mm_image *u32 = mm_image_new(x.dev, FMT_R32U, W, H, x.r32_bo.gpu, W * 4);
+   CHECK(ms_u32 && u32, "r32uint images: %s", mm_last_error());
    pd = ok;
-   pd.colors[0].image = x.ms_r32;
-   pd.colors[0].resolve = x.r32;
-   REFUSED(mm_pass_begin(x.dev, &pd), "the hardware averages its blendable formats only");
+   pd.colors[0].image = ms_u32;
+   pd.colors[0].resolve = u32;
+   REFUSED(mm_pass_begin(x.dev, &pd), "an integer format has no average");
+   mm_image_destroy(ms_u32);
+   mm_image_destroy(u32);
    /* a resolve in a pass of one sample */
    pd = ok;
    pd.sample_count = 1;
@@ -554,6 +650,7 @@ mm_test_msaa(void)
    test_msaa_resolve(0);
    test_msaa_resolve(1);
    test_msaa_backed();
+   test_msaa_shader_resolve();
    test_msaa_refusals();
    mm_test_msaa_abi(); /* the same through the mmd_ ABI */
    if (keep)

@@ -693,9 +693,19 @@ uses for multisampled render to texture), so there is no resolve pass and no mul
 the tiler take the rotated 4x grid, a draw's `RENDERER_STATE` has multisampling on and the function runs once a pixel.
 A depth or stencil attachment of such a pass is the tile buffer's too (`MM_DEPTH=1`).
 
+The write-back averages only the formats Mesa's `pan_format_supports_msaa_average` names: the blendable ones, and on
+v6 not the 16-bit floats. A float or normalized format outside that set (R16Float, R32Float, RGBA16Float, ...) is
+averaged by a post-frame shader instead, as PanVK resolves it (`pan_fb_resolve`, `pan_fb_resolve_shader_key_fill`;
+`src/frame.c`, the framebuffer descriptor's third frame-shader draw, mode ALWAYS): it reads the tile's four samples,
+writes their mean to all four, and the write-back stores sample 0 into the resolve image. The multisampled image still
+has no memory. Before 20 December this was a refusal, and one such pass dropped the whole command buffer and marked the
+process for metal2vulkan from its next launch (Maps on iOS 27.3, R16Float). The other way a one-sample write-back
+could be had, storing sample 0 with no shader, is not a resolve: edges would alias. `mmtest msaa W H` is the phone
+test: each resolved pixel of four formats is the mean of its four samples.
+
 Refused by name: sample counts other than 4; a multisampled attachment with memory (so `Store` and
-`StoreAndMultisampleResolve`, and `Load`); a resolve into another format or a smaller image; a resolve of a format the
-fixed-function unit cannot average (the non-blendable ones: integer and 32-bit float targets); depth or stencil
+`StoreAndMultisampleResolve`, and `Load`); a resolve into another format or a smaller image; a resolve of an integer
+format (it has no average; Metal resolves none); depth or stencil
 resolve; a pipeline whose sample count is not the pass's. Not there at all: alpha to coverage, sample masks, per-sample
 shading, sampling a multisampled texture.
 

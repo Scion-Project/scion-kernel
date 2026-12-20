@@ -188,11 +188,14 @@ mm_reg_fmt(enum pan_fb_shader_data_type data_type)
    }
 }
 
-/* One pre-frame shader's DRAW: the colour load (zs false, DCDS[0]) or the depth/stencil load (zs true, DCDS[1]) */
+/* One frame shader's DRAW: the colour load (DCDS[0]), the depth/stencil load (DCDS[1]), or the post-frame resolve
+ * (DCDS[2]: PanVK's cmd_resolve_attachments; it reads the tile buffer, so it has no textures, and runs in every tile) */
+enum { MM_DCD_COLOR = 0, MM_DCD_ZS = 1, MM_DCD_RESOLVE = 2 };
 static bool
-mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool zs, struct pan_ptr dcds,
+mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, unsigned idx_dcd, struct pan_ptr dcds,
               struct pan_fb_frame_shaders *out)
 {
+   const bool zs = idx_dcd == MM_DCD_ZS, resolve = idx_dcd == MM_DCD_RESOLVE;
    const struct pan_fb_shader_key key = *keyp;
    const struct mm_frame_shader *fs = mm_frame_shader(pass->dev, &key);
    if (!fs)
@@ -201,7 +204,7 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
    const bool preload_s = zs && pan_fb_shader_key_target_written(&key.s);
 
    const uint32_t locations = mm_key_locations(&key);
-   const unsigned tex_count = util_bitcount(locations);
+   const unsigned tex_count = resolve ? 0 : util_bitcount(locations);
    const unsigned rt_count = pass->layout.rt_count;
    struct pan_pool *pool = &pass->pool.base;
 
@@ -209,9 +212,11 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
    struct pan_ptr rsd = pan_pool_alloc_desc_aggregate(pool, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(rt_count, BLEND));
    struct pan_ptr vpd = pan_pool_alloc_desc(pool, VIEWPORT);
    struct pan_ptr sampler = pan_pool_alloc_desc(pool, SAMPLER);
-   struct pan_ptr textures = pan_pool_alloc_desc_array(pool, tex_count, TEXTURE);
+   struct pan_ptr textures = {0};
+   if (tex_count)
+      textures = pan_pool_alloc_desc_array(pool, tex_count, TEXTURE);
    struct pan_ptr faus = pan_pool_alloc_aligned(pool, sizeof(struct mm_fb_sysvals), 16);
-   if (!rsd.cpu || !vpd.cpu || !sampler.cpu || !textures.cpu || !faus.cpu)
+   if (!rsd.cpu || !vpd.cpu || !sampler.cpu || (tex_count && !textures.cpu) || !faus.cpu)
       return false;
 
    pan_cast_and_pack(rsd.cpu, RENDERER_STATE, cfg) {
@@ -242,8 +247,9 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
          cfg.properties.zs_update_operation = MALI_PIXEL_KILL_FORCE_EARLY;
          cfg.properties.pixel_kill_operation = MALI_PIXEL_KILL_FORCE_EARLY;
       }
-      cfg.properties.allow_forward_pixel_to_kill = !zs;
-      cfg.properties.allow_forward_pixel_to_be_killed = !zs;
+      /* (PanVK: only the colour preload kills or is killed) */
+      cfg.properties.allow_forward_pixel_to_kill = idx_dcd == MM_DCD_COLOR;
+      cfg.properties.allow_forward_pixel_to_be_killed = idx_dcd == MM_DCD_COLOR;
    }
    struct mali_blend_packed *bds = (void *)((char *)rsd.cpu + pan_size(RENDERER_STATE));
    for (unsigned i = 0; i < rt_count; i++) {
@@ -300,7 +306,7 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
 
    /* One texture per loaded target, in location order: each target's own descriptor, packed with its image. */
    unsigned idx = 0;
-   u_foreach_bit(loc, locations) {
+   u_foreach_bit(loc, resolve ? 0 : locations) {
       const struct mm_image *img = loc == FRAG_RESULT_DEPTH     ? pass->z_image
                                    : loc == FRAG_RESULT_STENCIL ? pass->s_image
                                                                 : pass->load_images[loc - FRAG_RESULT_DATA0];
@@ -318,7 +324,6 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
    };
    memcpy(faus.cpu, &sysvals, sizeof(sysvals));
 
-   const unsigned idx_dcd = zs ? 1 : 0;
    pan_cast_and_pack((char *)dcds.cpu + idx_dcd * pan_size(DRAW), DRAW, cfg) {
       cfg.thread_storage = pass->tls.gpu;
       cfg.state = rsd.gpu;
@@ -329,13 +334,15 @@ mm_frame_emit(struct mm_pass *pass, const struct pan_fb_shader_key *keyp, bool z
       cfg.clean_fragment_write = true; /* untouched tiles are never written back */
    }
 
-   bool always = (preload_z && pass->load.z.always) || (preload_s && pass->load.s.always);
+   bool always = resolve || (preload_z && pass->load.z.always) || (preload_s && pass->load.s.always);
    for (unsigned rt = 0; rt < PAN_MAX_RTS; rt++)
       always |= pan_fb_shader_key_target_written(&key.rts[rt]) && pass->load.rts[rt].always;
    out->dcd_pointer = dcds.gpu;
    /* v6 has no EARLY_ZS_ALWAYS (7.2 on): the Z/S load runs as the colour one, on the tiles a draw touches */
    out->modes[idx_dcd] = always ? MALI_PRE_POST_FRAME_SHADER_MODE_ALWAYS : MALI_PRE_POST_FRAME_SHADER_MODE_INTERSECT;
-   if (zs)
+   if (resolve)
+      pass->resolve_shader_code = fs->code;
+   else if (zs)
       pass->zs_frame_shader_code = fs->code;
    else
       pass->frame_shader_code = fs->code;
@@ -347,17 +354,21 @@ mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out)
 {
    *out = (struct pan_fb_frame_shaders){.dcd_pointer = 0};
 
-   struct pan_fb_shader_key color, zs;
+   struct pan_fb_shader_key color, zs, resolve;
    const bool load_color = GENX(pan_fb_load_shader_key_fill)(&color, &pass->layout, &pass->load, false);
    const bool load_zs = pan_fb_has_zs(&pass->layout) && GENX(pan_fb_load_shader_key_fill)(&zs, &pass->layout, &pass->load, true);
-   if (!load_color && !load_zs)
-      return true; /* nothing to load */
+   /* a resolve the write-back cannot do (mm_pass_begin fills pass->resolve for those targets alone) */
+   const bool do_resolve = pass->layout.sample_count > 1 &&
+                           GENX(pan_fb_resolve_shader_key_fill)(&resolve, &pass->layout, &pass->resolve);
+   if (!load_color && !load_zs && !do_resolve)
+      return true; /* nothing to load or resolve */
 
    /* pre-frame 0 (colour), 1 (Z/S), post-frame: the framebuffer descriptor points at the three */
    struct pan_ptr dcds = pan_pool_alloc_desc_array(&pass->pool.base, 3, DRAW);
    if (!dcds.cpu)
       return false;
    memset(dcds.cpu, 0, 3 * pan_size(DRAW));
-   return (!load_color || mm_frame_emit(pass, &color, false, dcds, out)) &&
-          (!load_zs || mm_frame_emit(pass, &zs, true, dcds, out));
+   return (!load_color || mm_frame_emit(pass, &color, MM_DCD_COLOR, dcds, out)) &&
+          (!load_zs || mm_frame_emit(pass, &zs, MM_DCD_ZS, dcds, out)) &&
+          (!do_resolve || mm_frame_emit(pass, &resolve, MM_DCD_RESOLVE, dcds, out));
 }
