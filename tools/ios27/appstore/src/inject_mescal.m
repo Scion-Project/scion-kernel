@@ -21,14 +21,21 @@
 #import <Foundation/Foundation.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <arpa/inet.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
+#define SAPD_HOST "127.0.0.1"
+#define SAPD_PORT 8099
 #define SAPD_URL "http://127.0.0.1:8099/sign"   /* sapd runs on the phone itself (tools/sapd, rc.jobs); no host */
 
 static bool ours;
@@ -54,28 +61,111 @@ say(const char *format, ...)
 	write(2, line, (size_t)n);
 }
 
-/* POST the bytes to sapd and wait for the signature; a straight line, so it blocks on the reply */
+/*
+ * POST the bytes to sapd over a plain BSD loopback TCP socket (127.0.0.1:8099).
+ * Avoids [NSURLSession sharedSession] so sapd calls never hit App Transport Security,
+ * nsurlsessiond XPC, or re-enter libscion_store's NSURLSession hooks.
+ */
+static bool
+sapd_send_all(int fd, const uint8_t *buf, size_t len)
+{
+	size_t off = 0;
+
+	while (off < len) {
+		ssize_t n = send(fd, buf + off, len - off, 0);
+		if (n > 0) {
+			off += (size_t)n;
+			continue;
+		}
+		if (n < 0 && errno == EINTR) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
 static NSData *
 sapd_sign(NSData *data)
 {
-	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@SAPD_URL]];
-	__block NSData *signature = nil;
-	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		return nil;
+	}
+	int one = 1;
+	(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+	struct timeval tv = { .tv_sec = 25, .tv_usec = 0 };
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-	request.HTTPMethod = @"POST";
-	request.HTTPBody = data;
-	[request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
-	[[[NSURLSession sharedSession] dataTaskWithRequest:request
-	    completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
-		    long status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+	struct sockaddr_in sin;
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_port = htons(SAPD_PORT);
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (connect(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
+		close(fd);
+		return nil;
+	}
 
-		    if (status == 200 && body.length > 0) {
-			    signature = body;
-		    }
-		    dispatch_semaphore_signal(done);
-	    }] resume];
-	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
-	return signature;
+	char hdr[256];
+	int hlen = snprintf(hdr, sizeof(hdr),
+	    "POST /sign HTTP/1.1\r\n"
+	    "Host: %s:%d\r\n"
+	    "Content-Type: application/octet-stream\r\n"
+	    "Content-Length: %lu\r\n"
+	    "Connection: close\r\n"
+	    "\r\n",
+	    SAPD_HOST, SAPD_PORT, (unsigned long)data.length);
+	if (hlen <= 0 || hlen >= (int)sizeof(hdr) ||
+	    !sapd_send_all(fd, (const uint8_t *)hdr, (size_t)hlen) ||
+	    (data.length > 0 && !sapd_send_all(fd, (const uint8_t *)data.bytes, data.length))) {
+		close(fd);
+		return nil;
+	}
+
+	NSMutableData *raw = [NSMutableData data];
+	uint8_t buf[4096];
+	for (;;) {
+		ssize_t n = recv(fd, buf, sizeof(buf), 0);
+		if (n > 0) {
+			if (raw.length + (size_t)n > 262144u) {
+				break;
+			}
+			[raw appendBytes:buf length:(size_t)n];
+			continue;
+		}
+		if (n < 0 && errno == EINTR) {
+			continue;
+		}
+		break;
+	}
+	close(fd);
+
+	const char *bytes = (const char *)raw.bytes;
+	size_t len = raw.length;
+	const char *sep = NULL;
+	for (size_t i = 0; i + 4 <= len; i++) {
+		if (bytes[i] == '\r' && bytes[i + 1] == '\n' &&
+		    bytes[i + 2] == '\r' && bytes[i + 3] == '\n') {
+			sep = bytes + i;
+			break;
+		}
+	}
+	if (sep == NULL) {
+		return nil;
+	}
+	/* Require HTTP/1.x 200 status line */
+	const char *sp = memchr(bytes, ' ', (size_t)(sep - bytes));
+	if (sp == NULL || atoi(sp + 1) != 200) {
+		return nil;
+	}
+	size_t body_off = (size_t)((sep + 4) - bytes);
+	size_t body_len = len - body_off;
+	if (body_len == 0) {
+		return nil;
+	}
+	return [NSData dataWithBytes:bytes + body_off length:body_len];
 }
 
 static id (*old_signData)(id, SEL, id, id, NSError **);
@@ -305,6 +395,55 @@ new_fp_exchange(id self, SEL _cmd, id data, NSError **error)
 	return old_fp_exchange(self, _cmd, data, error);
 }
 
+static id (*old_fp_prime)(id, SEL, id, NSError **);
+static id
+new_fp_prime(id self, SEL _cmd, id data, NSError **error)
+{
+	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
+
+	if (signature.length > 0) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		return signature;
+	}
+	if (is_bare_signer(self)) {
+		if (error != NULL) {
+			*error = [NSError errorWithDomain:@"AMSErrorDomain" code:12 userInfo:@{
+				NSLocalizedDescriptionKey: @"sapd Mescal signer unavailable",
+			}];
+		}
+		return nil;
+	}
+	return old_fp_prime(self, _cmd, data, error);
+}
+
+static BOOL (*old_fp_verifySig)(id, SEL, id, id, NSError **);
+static BOOL
+new_fp_verifySig(id self, SEL _cmd, id signature, id data, NSError **error)
+{
+	if (is_bare_signer(self)) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		return YES;
+	}
+	return old_fp_verifySig(self, _cmd, signature, data, error);
+}
+
+static BOOL (*old_fp_verifyPrime)(id, SEL, id, NSError **);
+static BOOL
+new_fp_verifyPrime(id self, SEL _cmd, id signature, NSError **error)
+{
+	if (is_bare_signer(self)) {
+		if (error != NULL) {
+			*error = nil;
+		}
+		return YES;
+	}
+	return old_fp_verifyPrime(self, _cmd, signature, error);
+}
+
 /*
  * PRIVATE ACCESS TOKENS, refused at once. Before it uses the storefront token, AppleMediaServices asks for
  * a media token backed by a Private Access Token: -[AMSMediaTokenService _fetchPatBasedToken:...] makes an
@@ -469,10 +608,25 @@ install_mescal_hooks(void)
 			}
 			{
 				Method em = class_getInstanceMethod(fp, sel_registerName("exchangeData:error:"));
+				Method pm = class_getInstanceMethod(fp, sel_registerName("primingSignatureForData:error:"));
+				Method vm = class_getInstanceMethod(fp, sel_registerName("verifySignature:forData:error:"));
+				Method vpm = class_getInstanceMethod(fp, sel_registerName("verifyPrimeSignature:error:"));
 
 				if (em != NULL) {
 					old_fp_exchange = (id (*)(id, SEL, id, NSError **))method_getImplementation(em);
 					method_setImplementation(em, (IMP)new_fp_exchange);
+				}
+				if (pm != NULL) {
+					old_fp_prime = (id (*)(id, SEL, id, NSError **))method_getImplementation(pm);
+					method_setImplementation(pm, (IMP)new_fp_prime);
+				}
+				if (vm != NULL) {
+					old_fp_verifySig = (BOOL (*)(id, SEL, id, id, NSError **))method_getImplementation(vm);
+					method_setImplementation(vm, (IMP)new_fp_verifySig);
+				}
+				if (vpm != NULL) {
+					old_fp_verifyPrime = (BOOL (*)(id, SEL, id, NSError **))method_getImplementation(vpm);
+					method_setImplementation(vpm, (IMP)new_fp_verifyPrime);
 				}
 			}
 		}

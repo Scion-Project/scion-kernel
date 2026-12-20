@@ -1874,11 +1874,11 @@ hook_um_attr_for_str_err(id self, SEL _cmd, id ident, NSError *__autoreleasing *
     return fn != NULL ? fn(self, _cmd, useIdent, err) : nil;
 }
 
-static id (*orig_c2_copy_decorate_req)(id, SEL, id);
-static id
+static __attribute__((ns_returns_retained)) id (*orig_c2_copy_decorate_req)(id, SEL, id);
+static __attribute__((ns_returns_retained)) id
 hook_c2_copy_decorate_req(id self, SEL _cmd, id req)
 {
-    id (*fn)(id, SEL, id) = __atomic_load_n(&orig_c2_copy_decorate_req, __ATOMIC_ACQUIRE);
+    __attribute__((ns_returns_retained)) id (*fn)(id, SEL, id) = __atomic_load_n(&orig_c2_copy_decorate_req, __ATOMIC_ACQUIRE);
     id decorated = fn != NULL ? fn(self, _cmd, req) : nil;
     if (g_is_cloudd && !g_disabled && decorated != nil && [decorated isKindOfClass:[NSURLRequest class]]) {
         NSURLRequest *ureq = (NSURLRequest *)decorated;

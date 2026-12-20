@@ -2,16 +2,30 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	_ "embed"
+	"encoding/json"
+	"flag"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/majd/ipatool/v2/internal/sap"
 )
+
+//go:embed apple-roots.pem
+var appleRootsPEM []byte
 
 var config = sap.Config{
 	SetupURL:       "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy",
@@ -21,9 +35,76 @@ var config = sap.Config{
 }
 
 var (
-	mu     sync.Mutex
-	signer sap.ActionSigner
+	mu      sync.Mutex
+	signer  sap.ActionSigner
+	lastErr string
 )
+
+// installStandaloneHTTPTransport configures http.DefaultTransport so ipatool's
+// internal SAP setup client verifies Apple's TLS certificates in pure Go
+// against the embedded Apple/DigiCert public root CAs (avoiding Darwin's
+// SecTrustEvaluateWithError -> com.apple.trustd XPC, which is unreachable from
+// launchd's System session on iOS 27), and falls back to direct UDP DNS if
+// system getaddrinfo fails.
+func installStandaloneHTTPTransport() {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(appleRootsPEM) {
+		log.Printf("sapd: warning: failed to parse embedded apple-roots.pem")
+		return
+	}
+	baseDialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	fallbackDNS := []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}
+	dialContext := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := baseDialer.DialContext(ctx, network, addr)
+		if err == nil {
+			return conn, nil
+		}
+		host, port, splitErr := net.SplitHostPort(addr)
+		if splitErr != nil || net.ParseIP(host) != nil {
+			return nil, err
+		}
+		for _, ns := range fallbackDNS {
+			r := &net.Resolver{
+				PreferGo: true,
+				Dial: func(rctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{Timeout: 4 * time.Second}).DialContext(rctx, "udp", ns)
+				},
+			}
+			ips, rerr := r.LookupIP(ctx, "ip4", host)
+			if rerr != nil || len(ips) == 0 {
+				continue
+			}
+			for _, ip := range ips {
+				if c, derr := baseDialer.DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), port)); derr == nil {
+					return c, nil
+				}
+			}
+		}
+		return nil, err
+	}
+
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := dt.Clone()
+		tr.DialContext = dialContext
+		tr.TLSClientConfig = &tls.Config{
+			RootCAs:    pool,
+			MinVersion: tls.VersionTLS12,
+		}
+		http.DefaultTransport = tr
+	} else {
+		http.DefaultTransport = &http.Transport{
+			DialContext:         dialContext,
+			TLSHandshakeTimeout: 15 * time.Second,
+			TLSClientConfig: &tls.Config{
+				RootCAs:    pool,
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+	}
+}
 
 // get returns a live signer, (re)building it if needed. The setup handshake talks to Apple, so it can
 // fail transiently; callers retry via a fresh signer.
@@ -35,9 +116,11 @@ func get() (sap.ActionSigner, error) {
 	}
 	s, err := sap.NewSigner(context.Background(), config)
 	if err != nil {
+		lastErr = err.Error()
 		return nil, err
 	}
 	signer = s
+	lastErr = ""
 	return signer, nil
 }
 
@@ -86,16 +169,71 @@ func handleSign(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("sign(%d bytes) -> signature %d bytes", len(body), len(sig))
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(sig)))
 	_, _ = w.Write(sig)
 }
 
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	mu.Lock()
+	ready := signer != nil
+	errMsg := lastErr
+	mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ready":      ready,
+		"last_error": errMsg,
+	})
+}
+
+func runProbe() int {
+	client := &http.Client{Timeout: 15 * time.Second}
+	rc := 0
+
+	resp, err := client.Get("http://127.0.0.1:6969/")
+	if err != nil {
+		fmt.Printf("[FAIL] unixnu-anisetted (127.0.0.1:6969): %v\n", err)
+		rc = 1
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && strings.Contains(string(body), "X-Apple-I-MD") {
+			fmt.Printf("[OK]   unixnu-anisetted (127.0.0.1:6969) returned live Anisette v3 headers\n")
+		} else {
+			fmt.Printf("[FAIL] unixnu-anisetted (127.0.0.1:6969) status=%d (no X-Apple-I-MD)\n", resp.StatusCode)
+			rc = 1
+		}
+	}
+
+	resp, err = client.Post("http://127.0.0.1:8099/sign", "application/octet-stream", bytes.NewReader([]byte("scion-healthcheck")))
+	if err != nil {
+		fmt.Printf("[FAIL] sapd (127.0.0.1:8099/sign): %v\n", err)
+		rc = 1
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && len(body) > 0 {
+			fmt.Printf("[OK]   sapd (127.0.0.1:8099/sign) returned %d-byte Mescal signature\n", len(body))
+		} else {
+			fmt.Printf("[FAIL] sapd (127.0.0.1:8099/sign) status=%d err=%s\n", resp.StatusCode, strings.TrimSpace(string(body)))
+			rc = 1
+		}
+	}
+	return rc
+}
+
 func main() {
+	probe := flag.Bool("probe", false, "probe local unixnu-anisetted (6969) and sapd (8099) services and exit")
+	flag.Parse()
+	if *probe {
+		os.Exit(runProbe())
+	}
+
 	// Listen first, warm in the background. On the phone sapd is started at boot, before the Wi-Fi is up, so
 	// the SAP setup handshake (cert GET + setup POST) would block or fail here; doing it up front then kept
-	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up is a best
-	// effort now -- if it fails because the network is not up yet, the first real /sign rebuilds the signer
-	// once the App Store or Weather asks for a signature, by when the Wi-Fi has joined.
+	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
+	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
 	log.SetOutput(os.Stderr)
+	installStandaloneHTTPTransport()
 	// The SAP asset cache (CoreFP, storeagent) is a sibling directory, <dir of this binary>/sapd-home, so its
 	// Library/Caches/ipatool/sap is where assets.Load reads. On the phone the boot job runner (init) forces a
 	// fixed HOME=/var/mobile and cannot take a HOME= prefix, so sapd sets its own HOME here, before anything
@@ -109,13 +247,22 @@ func main() {
 		}
 	}
 	go func() {
-		if _, err := get(); err != nil {
-			log.Printf("warning: initial signer setup failed (will retry on first request): %v", err)
-		} else {
-			log.Printf("sapd: signer ready")
+		backoff := 10 * time.Second
+		for attempt := 1; attempt <= 40; attempt++ {
+			if _, err := get(); err == nil {
+				log.Printf("sapd: signer ready (attempt %d)", attempt)
+				return
+			} else if attempt == 1 || attempt%5 == 0 {
+				log.Printf("sapd: warm-up attempt %d failed (will retry in %v): %v", attempt, backoff, err)
+			}
+			time.Sleep(backoff)
+			if backoff < 30*time.Second {
+				backoff += 5 * time.Second
+			}
 		}
 	}()
 	http.HandleFunc("/sign", handleSign)
+	http.HandleFunc("/health", handleHealth)
 	const addr = "127.0.0.1:8099"
 	log.Printf("sapd: listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))

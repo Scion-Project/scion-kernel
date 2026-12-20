@@ -38,6 +38,7 @@ cp -R "$(go env GOMODCACHE)/$module" ipatool
 chmod -R u+w ipatool
 mkdir ipatool/cmd/sapd
 cp "$src/main.go" ipatool/cmd/sapd/
+cp "$src/../../apple-services/apple-roots.pem" ipatool/cmd/sapd/apple-roots.pem
 mkdir ipatool/cmd/sap-assets
 cp "$src/cache.go.in" ipatool/cmd/sap-assets/main.go
 # ipatool validates all four files and obtains any missing bundle from Apple's update.

@@ -42,12 +42,20 @@ feature_apply() {
 
 	local sapd_src=${SAPD_DIR:-}
 	if [[ -z $sapd_src && ${APPSTORE_SKIP_SAPD:-0} != 1 ]]; then
-		if [[ -f $SAPD_CACHE/sapd-ios ]]; then
+		local sapd_stamp=""
+		sapd_stamp=$(cat \
+			"$FEATURE_SK/tools/ios27/appstore/sapd/main.go" \
+			"$FEATURE_SK/tools/ios27/appstore/sapd/build-ios.sh" \
+			"$FEATURE_SK/tools/ios27/apple-services/apple-roots.pem" \
+			| (command -v sha256sum >/dev/null 2>&1 && sha256sum || shasum -a 256) | awk '{print $1}')
+		if [[ -f $SAPD_CACHE/sapd-ios && -f $SAPD_CACHE/.sapd-stamp && "$(cat "$SAPD_CACHE/.sapd-stamp")" == "$sapd_stamp" ]]; then
 			sapd_src=$SAPD_CACHE
 		elif command -v go >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
 			feature_say "auto-building on-device sapd into $SAPD_CACHE"
+			feature_as_builder rm -rf "$SAPD_CACHE"
 			feature_as_builder mkdir -p "$(dirname "$SAPD_CACHE")"
 			if feature_as_builder "$FEATURE_SK/tools/ios27/appstore/sapd/build-ios.sh" "$SAPD_CACHE" >/dev/null; then
+				feature_as_builder sh -c 'printf "%s\n" "$1" > "$2"' _ "$sapd_stamp" "$SAPD_CACHE/.sapd-stamp"
 				sapd_src=$SAPD_CACHE
 			else
 				feature_say "warning: sapd auto-build failed; continuing with dylibs + scion-fairplayd (set SAPD_DIR manually)"

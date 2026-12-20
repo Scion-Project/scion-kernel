@@ -221,7 +221,7 @@ def ensure_mbedtls_source(cache_dir: Path, allow_fetch: bool) -> Path:
     return src_dir
 
 
-def build_mbedcrypto(
+def build_mbedtls(
     mbedtls_src: Path,
     cache_dir: Path,
     target: str,
@@ -229,9 +229,13 @@ def build_mbedcrypto(
     sdk: str,
     triple: str,
     arch: str = "arm64",
-) -> tuple[Path, Path]:
+) -> tuple[Path, list[Path]]:
     build_dir = cache_dir / "build" / f"{target}-{arch}" / "mbedtls"
-    lib_path = build_dir / "library/libmbedcrypto.a"
+    libs = [
+        build_dir / "library/libmbedtls.a",
+        build_dir / "library/libmbedx509.a",
+        build_dir / "library/libmbedcrypto.a",
+    ]
     stamp_path = build_dir / ".unixnu-build-stamp.json"
     expected_stamp = {
         "mbedtls_version": MBEDTLS_VERSION,
@@ -240,11 +244,12 @@ def build_mbedcrypto(
         "arch": arch,
         "triple": triple,
         "sdk": sdk,
+        "libs": ["mbedtls", "mbedx509", "mbedcrypto"],
     }
-    if lib_path.is_file() and stamp_path.is_file():
+    if all(p.is_file() for p in libs) and stamp_path.is_file():
         try:
             if json.loads(stamp_path.read_text(encoding="utf-8")) == expected_stamp:
-                return mbedtls_src / "include", lib_path
+                return mbedtls_src / "include", libs
         except json.JSONDecodeError:
             pass
 
@@ -282,13 +287,27 @@ def build_mbedcrypto(
         cfg_cmd.extend(["-G", "Ninja"])
     subprocess.run(cfg_cmd, check=True)
     subprocess.run(
-        ["cmake", "--build", str(build_dir), "--target", "mbedcrypto", "-j", str(os.cpu_count() or 4)],
+        ["cmake", "--build", str(build_dir), "--target", "mbedtls", "-j", str(os.cpu_count() or 4)],
         check=True,
     )
-    if not lib_path.is_file():
-        raise SystemExit(f"MbedTLS build did not produce {lib_path}")
+    missing = [str(p) for p in libs if not p.is_file()]
+    if missing:
+        raise SystemExit(f"MbedTLS build did not produce {', '.join(missing)}")
     stamp_path.write_text(json.dumps(expected_stamp, indent=2) + "\n", encoding="utf-8")
-    return mbedtls_src / "include", lib_path
+    return mbedtls_src / "include", libs
+
+
+def write_root_cas_header(pem_path: Path, dst_header: Path) -> None:
+    pem_text = pem_path.read_text(encoding="utf-8")
+    lines = ["/* Generated from apple-services/apple-roots.pem by build.py */", "#pragma once", "static const char kUnixnuRootCasPem[] ="]
+    for raw in pem_text.splitlines():
+        if raw.startswith("#") or not raw.strip():
+            continue
+        esc = raw.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'    "{esc}\\n"')
+    lines.append(";")
+    dst_header.parent.mkdir(parents=True, exist_ok=True)
+    dst_header.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def build_apple_auth_adi(
@@ -502,14 +521,19 @@ def main() -> None:
         if args.mbedtls_dir is not None:
             mbed_prefix = args.mbedtls_dir.expanduser().resolve()
             mbed_include = mbed_prefix / "include"
-            mbed_lib = mbed_prefix / "lib/libmbedcrypto.a"
-            if not mbed_lib.is_file():
-                mbed_lib = mbed_prefix / "library/libmbedcrypto.a"
-            if not mbed_include.is_dir() or not mbed_lib.is_file():
-                raise SystemExit(f"invalid --mbedtls-dir {mbed_prefix}: need include/ and libmbedcrypto.a")
+            mbed_libs: list[Path] = []
+            for name in ("libmbedtls.a", "libmbedx509.a", "libmbedcrypto.a"):
+                p = mbed_prefix / "lib" / name
+                if not p.is_file():
+                    p = mbed_prefix / "library" / name
+                if not p.is_file():
+                    raise SystemExit(f"invalid --mbedtls-dir {mbed_prefix}: need include/ and {name}")
+                mbed_libs.append(p)
+            if not mbed_include.is_dir():
+                raise SystemExit(f"invalid --mbedtls-dir {mbed_prefix}: missing include/")
         else:
             mbed_src = ensure_mbedtls_source(deps_cache, allow_fetch=allow_fetch)
-            mbed_include, mbed_lib = build_mbedcrypto(
+            mbed_include, mbed_libs = build_mbedtls(
                 mbed_src, deps_cache, args.target, sdk_name, sdk, triple, arch=arch
             )
 
@@ -531,6 +555,12 @@ def main() -> None:
                 apple_auth_src, mbed_include, deps_cache, args.target, sdk_name, sdk, triple, arch=arch
             )
 
+        roots_pem = ROOT.parent / "apple-services/apple-roots.pem"
+        if not roots_pem.is_file():
+            raise SystemExit(f"missing shared Apple root CA bundle: {roots_pem}")
+        gen_tls_inc = out / ".gen_inc"
+        write_root_cas_header(roots_pem, gen_tls_inc / "unixnu_root_cas.h")
+
         (out / "bin").mkdir(parents=True, exist_ok=True)
         anisetted_bin = out / "bin/unixnu-anisetted"
         subprocess.run(
@@ -551,6 +581,8 @@ def main() -> None:
                 "-I",
                 str(ROOT / "anisetted"),
                 "-I",
+                str(gen_tls_inc),
+                "-I",
                 str(apple_auth_src / "include"),
                 "-I",
                 str(aa_gen_inc),
@@ -558,16 +590,15 @@ def main() -> None:
                 str(mbed_include),
                 str(ROOT / "anisetted/unixnu_anisetted.mm"),
                 str(aa_lib),
-                str(mbed_lib),
+                *[str(p) for p in mbed_libs],
                 "-framework",
                 "Foundation",
-                "-framework",
-                "Security",
                 "-o",
                 str(anisetted_bin),
             ],
             check=True,
         )
+        shutil.rmtree(gen_tls_inc, ignore_errors=True)
         anisetted_bin.chmod(0o755)
         if args.target != "host":
             # iOS puts a daemon without this entitlement in a container.

@@ -26,7 +26,7 @@
  *     https://gsa.apple.com/grandslam/... requests (prevents GsService2 ec=-22410/-80044).
  */
 #import <Foundation/Foundation.h>
-#include <Security/Security.h>
+#include "unixnu_tls.h"
 #include <apple_auth/core.hpp>
 #include <apple_auth/store_core.hpp>
 
@@ -1219,44 +1219,6 @@ connect_nonblock_ms(struct in_addr addr, uint16_t port, int timeout_ms)
 	return fd;
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-static OSStatus
-st_read(SSLConnectionRef conn, void *data, size_t *len)
-{
-	int fd = *(const int *)conn;
-	size_t want = *len, got = 0;
-	while (got < want) {
-		ssize_t n = recv(fd, (uint8_t *)data + got, want - got, 0);
-		if (n > 0) got += (size_t)n;
-		else if (n == 0) { *len = got; return errSSLClosedGraceful; }
-		else if (errno == EINTR) continue;
-		else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-			/* Socket is blocking with SO_RCVTIMEO: EAGAIN means hard read timeout, never spin. */
-			*len = got;
-			return got > 0 ? (OSStatus)noErr : (OSStatus)errSSLClosedAbort;
-		}
-		else { *len = got; return errSSLClosedAbort; }
-	}
-	*len = got;
-	return noErr;
-}
-
-static OSStatus
-st_write(SSLConnectionRef conn, const void *data, size_t *len)
-{
-	int fd = *(const int *)conn;
-	size_t want = *len, sent = 0;
-	while (sent < want) {
-		ssize_t n = send(fd, (const uint8_t *)data + sent, want - sent, 0);
-		if (n > 0) sent += (size_t)n;
-		else if (n < 0 && errno == EINTR) continue;
-		else { *len = sent; return errSSLClosedAbort; }
-	}
-	*len = sent;
-	return noErr;
-}
-
 static NSData *
 https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData *body, long *statusOut)
 {
@@ -1298,12 +1260,12 @@ https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData 
 	}
 
 	int fd = -1;
-	SSLContextRef ssl = NULL;
+	struct unixnu_tls_conn *tls = NULL;
 	char ipbuf[64] = "";
 	int tls_attempts = 0;
 	/* Pass 1: try non-blacklisted IPs first (1.8s fast failover + TLS handshake failover);
 	 * Pass 2: fallback to blacklisted IPs if all failed. */
-	for (int pass = 0; pass < 2 && ssl == NULL && !g_stop; pass++) {
+	for (int pass = 0; pass < 2 && tls == NULL && !g_stop; pass++) {
 		for (const auto &ip : ips) {
 			if (g_stop || tls_attempts >= 4) break;
 			bool bad = is_bad_ip(ip);
@@ -1315,29 +1277,21 @@ https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData 
 				continue;
 			}
 			tls_attempts++;
-			SSLContextRef cand_ssl = SSLCreateContext(NULL, kSSLClientSide, kSSLStreamType);
-			if (!cand_ssl) {
+			int hs_err = 0;
+			struct unixnu_tls_conn *cand_tls = unixnu_tls_connect(cand_fd, host.UTF8String, &hs_err);
+			if (cand_tls == NULL) {
+				fprintf(stderr, "[unixnu-anisetted] TLS handshake %s (%s) err=-0x%04x\n",
+				    host.UTF8String, ipbuf, (unsigned)(-hs_err));
 				close(cand_fd);
-				continue;
-			}
-			fd = cand_fd;
-			SSLSetIOFuncs(cand_ssl, st_read, st_write);
-			SSLSetConnection(cand_ssl, &fd);
-			SSLSetPeerDomainName(cand_ssl, host.UTF8String, strlen(host.UTF8String));
-			OSStatus hs = SSLHandshake(cand_ssl);
-			if (hs != noErr) {
-				fprintf(stderr, "[unixnu-anisetted] TLS handshake %s (%s) err=%d\n", host.UTF8String, ipbuf, (int)hs);
-				CFRelease(cand_ssl);
-				close(fd);
-				fd = -1;
 				if (pass == 0) mark_bad_ip(ip);
 				continue;
 			}
-			ssl = cand_ssl;
+			fd = cand_fd;
+			tls = cand_tls;
 			break;
 		}
 	}
-	if (fd < 0 || ssl == NULL) {
+	if (fd < 0 || tls == NULL) {
 		fprintf(stderr, "[unixnu-anisetted] connect/TLS failed for %s (%zu candidates)\n", host.UTF8String, ips.size());
 		return nil;
 	}
@@ -1352,12 +1306,11 @@ https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData 
 	[req appendString:@"\r\n"];
 
 	NSData *reqHdr = [req dataUsingEncoding:NSUTF8StringEncoding];
-	size_t processed = 0;
-	if (!reqHdr.length || SSLWrite(ssl, reqHdr.bytes, reqHdr.length, &processed) != noErr) {
-		SSLClose(ssl); CFRelease(ssl); close(fd); return nil;
+	if (!reqHdr.length || !unixnu_tls_write_all(tls, reqHdr.bytes, reqHdr.length)) {
+		unixnu_tls_close(tls); close(fd); return nil;
 	}
-	if (body.length > 0 && SSLWrite(ssl, body.bytes, body.length, &processed) != noErr) {
-		SSLClose(ssl); CFRelease(ssl); close(fd); return nil;
+	if (body.length > 0 && !unixnu_tls_write_all(tls, body.bytes, body.length)) {
+		unixnu_tls_close(tls); close(fd); return nil;
 	}
 
 	NSMutableData *raw = [NSMutableData data];
@@ -1367,18 +1320,15 @@ https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData 
 		if (g_stop || rw_ani_monotonic_ms() >= read_deadline) {
 			break;
 		}
-		size_t n = 0;
-		OSStatus r = SSLRead(ssl, buf, sizeof(buf), &n);
+		int n = unixnu_tls_read(tls, buf, sizeof(buf));
 		if (n > 0) {
-			if (raw.length + n > 1048576u) break;
-			[raw appendBytes:buf length:n];
+			if (raw.length + (size_t)n > 1048576u) break;
+			[raw appendBytes:buf length:(size_t)n];
+			continue;
 		}
-		if (r != noErr) {
-			break;
-		}
+		break;
 	}
-	SSLClose(ssl);
-	CFRelease(ssl);
+	unixnu_tls_close(tls);
 	close(fd);
 
 	const char *bytes = (const char *)raw.bytes;
@@ -1402,7 +1352,6 @@ https_apple_ipv4(NSString *method, NSString *urlStr, NSDictionary *hdrs, NSData 
 	}
 	return [NSData dataWithBytes:bptr length:blen];
 }
-#pragma clang diagnostic pop
 
 /* ============================================================================
  * Persistent Clean-Room ADI State Manager
