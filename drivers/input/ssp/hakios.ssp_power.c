@@ -219,7 +219,6 @@ power_on(void)
 		say("shub: 2: LDO37 was off (%02x): on now (%02x); 20 ms\n", ldo, back);
 		sleep_ms(20);
 	}
-	bus.div_ratio = div_ratio;
 	hakios_exynos_spi_power(&bus);
 	hakios_exynos_spi_reset(&bus);
 	say("shub: 2: SPI set up: USI00 divider %08x (ratio %u)\n", rd(cmu_chub, CHUB_USI00_DIV),

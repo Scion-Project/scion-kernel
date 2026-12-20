@@ -135,18 +135,14 @@ now_ns(void)
 
 /* hakios.ssp.c: the boot-args (hakios_ssp_init() reads them) and the bring-up */
 extern uint32_t level SSP_SYM(level);                   /* shub=N, one of the levels above */
-extern uint32_t keep SSP_SYM(keep);
 extern uint32_t log_frames SSP_SYM(log_frames);
 extern struct shub_logmask logmask SSP_SYM(logmask);   /* hakios.ssp_link.c: which hub log records reach the console (shub_logtext=) */
-extern uint32_t div_ratio SSP_SYM(div_ratio);
 extern uint32_t chub_on_ok SSP_SYM(chub_on_ok);
 extern uint32_t cold_start SSP_SYM(cold_start);
 extern uint32_t ap_awake SSP_SYM(ap_awake);
 extern uint32_t mag_board SSP_SYM(mag_board);
 extern uint32_t want_sensors SSP_SYM(want_sensors);
 extern uint32_t period_ms SSP_SYM(period_ms);
-extern uint32_t req_rpc SSP_SYM(req_rpc);
-extern uint32_t req_len SSP_SYM(req_len);
 extern uint32_t acc_position SSP_SYM(acc_position);
 extern bool acc_cal_given SSP_SYM(acc_cal_given);
 extern bool gyro_cal_given SSP_SYM(gyro_cal_given);
