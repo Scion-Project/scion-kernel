@@ -405,6 +405,14 @@ static uint64_t in_read;                        /* frames taken from it (one rea
 static bool in_primed;                          /* the reader is IN_KEEP behind; false after it ran dry */
 static uint64_t in_skipped, in_dry;             /* frames skipped, reads that found too little, since begin */
 static volatile uint32_t in_open;               /* the device is open */
+/*
+ * The reader's side of the ring (in_read, in_primed, in_skipped, in_dry) and in_have: a read, the driver's thread
+ * (hakios_audio_input_begin() at a capture's start and when iOS takes another microphone under one that runs, _have,
+ * _counts, _select), the jack's (_headset) and the two ioctls all change them. Never held over a copy to user space
+ * (the driver's thread, which also feeds the speakers, must not wait on a reader's page fault), and not taken by
+ * hakios_audio_input_put(): one writer, in_written atomic, as before.
+ */
+static LCK_MTX_DECLARE(input_lock, &audio_lck_grp);
 /* which microphones there are and which a capture takes (hakios.mic_select.h): one, on one channel, until a driver says more */
 static struct hakios_mic_have in_have = { .mics = HAKIOS_MIC_BIT(HAKIOS_MIC_MAIN), .channels = 1, .select = HAKIOS_MIC_MAIN };
 
@@ -433,38 +441,51 @@ hakios_audio_input_wanted(void)
 void
 hakios_audio_input_begin(void)
 {
+	lck_mtx_lock(&input_lock);
 	in_primed = false;
 	in_skipped = in_dry = 0;
 	in_read = __atomic_load_n(&in_written, __ATOMIC_ACQUIRE);
+	lck_mtx_unlock(&input_lock);
 }
 
 void
 hakios_audio_input_counts(uint64_t *skipped, uint64_t *dry)
 {
+	lck_mtx_lock(&input_lock);
 	*skipped = in_skipped;
 	*dry = in_dry;
+	lck_mtx_unlock(&input_lock);
 }
 
 void
 hakios_audio_input_have(uint32_t mics, uint32_t channels)
 {
-	/* (a headset's microphone is the jack's driver's to say: hakios_audio_input_headset()) */
-	struct hakios_mic_have have = { .mics = (mics & ~HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)) | (in_have.mics &
-		                                HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)), .channels = channels == 2 ? 2 : 1 };
+	struct hakios_mic_have have;
 
+	lck_mtx_lock(&input_lock);
+	/* (a headset's microphone is the jack's driver's to say: hakios_audio_input_headset()) */
+	have = (struct hakios_mic_have){ .mics = (mics & ~HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)) | (in_have.mics &
+		                         HAKIOS_MIC_BIT(HAKIOS_MIC_HEADSET)), .channels = channels == 2 ? 2 : 1 };
 	if (!hakios_mic_has(&have, HAKIOS_MIC_MAIN) || (have.mics >> HAKIOS_MIC_COUNT) != 0) {
+		lck_mtx_unlock(&input_lock);
 		return;         /* (the main microphone is always there; nothing unknown) */
 	}
 	have.select = hakios_mic_select_ok(in_have.select, &have) ? in_have.select : hakios_mic_select_default();
 	have.generation = in_have.generation + (have.mics != in_have.mics);
 	have.comes = in_have.comes;
 	in_have = have;
+	lck_mtx_unlock(&input_lock);
 }
 
 void
 hakios_audio_input_headset(bool present)
 {
-	if (hakios_mic_have_headset(&in_have, present)) {
+	bool changed;
+
+	lck_mtx_lock(&input_lock);
+	changed = hakios_mic_have_headset(&in_have, present);
+	lck_mtx_unlock(&input_lock);
+	if (changed) {
 		printf("hakios-audio: a headset's microphone: %s\n", present ? "there" : "not there");
 	}
 }
@@ -472,27 +493,35 @@ hakios_audio_input_headset(bool present)
 uint32_t
 hakios_audio_input_select(void)
 {
-	return in_have.select;
+	uint32_t select;
+
+	lck_mtx_lock(&input_lock);
+	select = in_have.select;
+	lck_mtx_unlock(&input_lock);
+	return select;
 }
 
 /* the two ioctls of hakios.mic_select.h, on either node (the speakers' is open when no capture runs) */
 static int
 mic_select_ioctl(u_long command, caddr_t data)
 {
+	int error = ENOTTY;
+
+	lck_mtx_lock(&input_lock);
 	if (command == HAKIOS_MIC_GET_HAVE) {
 		*(struct hakios_mic_have *)(void *)data = in_have;
-		return 0;
-	}
-	if (command == HAKIOS_MIC_SET_SELECT) {
+		error = 0;
+	} else if (command == HAKIOS_MIC_SET_SELECT) {
 		uint32_t select = *(const uint32_t *)(const void *)data;
 
-		if (!hakios_mic_select_ok(select, &in_have)) {
-			return EINVAL;
+		error = EINVAL;
+		if (hakios_mic_select_ok(select, &in_have)) {
+			in_have.select = select;
+			error = 0;
 		}
-		in_have.select = select;
-		return 0;
 	}
-	return ENOTTY;
+	lck_mtx_unlock(&input_lock);
+	return error;
 }
 
 static int
@@ -504,11 +533,23 @@ input_ioctl(__unused dev_t dev, u_long command, caddr_t data, __unused int flags
 static int
 input_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	uint64_t written = __atomic_load_n(&in_written, __ATOMIC_ACQUIRE), avail, want;
-	const uint64_t channels = hakios_mic_select_channels(in_have.select), keep = IN_KEEP * channels, most = IN_MOST * channels;
+	uint64_t written, avail, want, from, channels, keep, most;
 	int error = 0;
 
-	if (in_ring == NULL || (uint64_t)uio_resid(uio) < 2 * channels) {
+	if (in_ring == NULL) {
+		return 0;
+	}
+	/*
+	 * What this read gives is worked out and taken off the ring under the lock (in_read moved on); the copy out is made
+	 * after it, from samples the writer comes round to only a third of a second later.
+	 */
+	lck_mtx_lock(&input_lock);
+	written = __atomic_load_n(&in_written, __ATOMIC_ACQUIRE);
+	channels = hakios_mic_select_channels(in_have.select);
+	keep = IN_KEEP * channels;
+	most = IN_MOST * channels;
+	if ((uint64_t)uio_resid(uio) < 2 * channels) {
+		lck_mtx_unlock(&input_lock);
 		return 0;
 	}
 	/* (in samples; whole frames only: the ring's writer puts whole frames, and a skip is by whole frames) */
@@ -523,6 +564,7 @@ input_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	}
 	if (!in_primed) {
 		if (avail < keep) {
+			lck_mtx_unlock(&input_lock);
 			return 0;
 		}
 		in_primed = true;
@@ -531,14 +573,17 @@ input_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		in_dry++;
 		in_primed = false;
 	}
-	while (want > 0 && avail > 0 && error == 0) {
-		uint64_t at = in_read % IN_RING_FRAMES, n = want < avail ? want : avail;
+	want = want < avail ? want : avail;
+	from = in_read;
+	in_read += want;
+	lck_mtx_unlock(&input_lock);
+	while (want > 0 && error == 0) {
+		uint64_t at = from % IN_RING_FRAMES, n = want;
 
 		n = n < IN_RING_FRAMES - at ? n : IN_RING_FRAMES - at;
 		error = uiomove((caddr_t)&in_ring[at], (int)(n * 2), uio);
-		in_read += n;
+		from += n;
 		want -= n;
-		avail -= n;
 	}
 	return error;
 }
