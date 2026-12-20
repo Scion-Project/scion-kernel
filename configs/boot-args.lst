@@ -589,6 +589,7 @@ poster_retry	u
 press_power	k
 press_power_ms	k
 privs	k
+processor_exit	k
 pthread_mutex_default_policy	k
 rd	kl
 rec_mb	k
@@ -606,6 +607,7 @@ return_panic	k
 root_apfs	u
 rootrw	k
 rtc_pmic	k
+rtc_pmic_set	k
 s6sy761	k
 s6sy761_ipclk	k
 s6sy761_ldo	k
