@@ -24,7 +24,7 @@ for m in \
 	'hakios.ufs_gpt.h|g->backup <= g->last|g->backup < g->last' \
 	'hakios.ufs_gpt.h|g->count > 256|g->count > 512' \
 	'hakios.ufs_gpt.h|*(uint32_t \*)(h + 16) = 0;|;' \
-	'hakios.ufs_gpt.h|g->first < g->elba + g->tblocks|g->first < g->elba'; do
+	'hakios.ufs_gpt.h|g->first - g->elba < g->tblocks|g->first - g->elba < 1'; do
 	n=$((n + 1))
 	f=${m%%|*}; rest=${m#*|}; from=${rest%%|*}; to=${rest#*|}
 	rm -rf "$tmp/m"; mkdir "$tmp/m"; cp drivers/storage/ufs/hakios.ufshc_sense.h drivers/storage/ufs/hakios.ufs_gpt.h "$tmp/m/"
