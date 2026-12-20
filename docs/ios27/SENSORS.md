@@ -115,6 +115,19 @@ What is not known yet:
 - Which of iOS 27's clients open the four services, and whether auto-brightness follows the light, is for the phone
   (below).
 
+### The light service holds the first display back (20 Dec 2026)
+
+With the light's service (0x10) on, CoreBrightness in backboardd waits 5-7 s between its last backlight question
+(`SWEET BACKLIGHT: asked for DisplayID`, then `pab-scaler-index`) and the panel's `SWEET FB: display on`; without
+it, 0-3 s. Measured on every backboardd start in the 16-19 Dec console logs: 19 of 19 with the service at 5-7 s, 121 of
+121 without at 0-3 s (the 18 Dec 17:43Z change to `shub_hid=243` is the line between them). Those seconds are on
+backboardd's main thread while the window server starts, so chronod's 5 s wait for the displays runs out and it aborts
+(`CRASH chronod[...] sig 6`, 0xfb294002) on every cold boot.
+- The S9 line therefore has `shub_hid=227` (0xe3): proximity, magnetometer and barometer stay, the light goes.
+- What CoreBrightness waits for is not known yet. Its first-sample and ALS-arrival paths both carry 5 s timeouts
+  (`-[BLControl waitForALSArrival]` waits only when no 0xFF00/4 service is found, and ours is found). A spindump of
+  backboardd's first 16 s on a boot with `shub_hid=243` names it; the light comes back once that is fixed.
+
 ### Phone test needed
 
 Nothing here needs the owner: the services only report.
