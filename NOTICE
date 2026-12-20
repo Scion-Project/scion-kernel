@@ -239,3 +239,8 @@ Fetched at build time, never committed:
 - HakiOS (github.com/oosexgang/hakios-xnu-kernel, commits be9b210, 705f1f1, ea3a10b, 01b45bb, a5f7bae, d07af09, 507298a,
   and ca471628d): tools/ios27/appstore/src/ (APSL-2.0) and tools/ios27/appstore/sapd/ (MIT). Proprietary Apple SAP assets
   are fetched locally by ipatool at build time and are not committed to this repository.
+- ios-hyper (github.com/melvincarroz/ios-hyper, by ios-hyper's authors, on HakiOS), at aae0eb9:
+  tools/ios27/appstore/src/inject_storepages.m is its components/store/storepages.m with the Apple catalogue, the Apple ID
+  sign-in and the installer daemon's requests taken out (the file's head says what changed). Its NOTICE.md has each file of
+  components/ keep the licence of where it came from, HakiOS's APSL-2.0 for what came from the user space; taken as
+  APSL-2.0 (LICENSE.APSL). The file states no licence of its own: to verify with its author.
