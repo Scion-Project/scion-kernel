@@ -81,7 +81,8 @@ nufs_reference_unit(struct nufs_unit *u)
 			return "its GPT header's geometry (through the loader)";
 		}
 		u->tblocks = (count * esize + 4095) / 4096;
-		if (u->elba + u->tblocks > NUFS_HEAD_MAX) {
+		/* (elba first, by itself: the sum of an entries' block near 2^64 wraps to a small one) */
+		if (u->elba > NUFS_HEAD_MAX || u->elba + u->tblocks > NUFS_HEAD_MAX) {
 			return "its GPT's table is further in than this keeps";
 		}
 		u->head = (uint32_t)(u->elba + u->tblocks);
