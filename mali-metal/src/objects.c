@@ -4534,10 +4534,14 @@ static struct {
    pthread_cond_t cond;
    struct mo_fill_job *head, *tail;
    bool started;
+   pthread_cond_t idle;
+   bool busy;
+   int on; /* -1: MM_ARCHIVE_FILL not read yet */
    uint8_t seen[MO_FILL_SEEN][16];
    unsigned nseen;
    uint64_t queued, made, failed, us;
-} mo_fill = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER};
+} mo_fill = {.lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER,
+             .on = -1};
 
 static void
 mo_fill_stats(uint64_t out[4])
@@ -4553,12 +4557,43 @@ mo_fill_stats(uint64_t out[4])
 static bool
 mo_fill_on(void)
 {
-   static int on = -1;
+   int on = __atomic_load_n(&mo_fill.on, __ATOMIC_RELAXED);
    if (on < 0) {
       const char *e = getenv("MM_ARCHIVE_FILL");
       on = e && e[0] == '1';
+      __atomic_store_n(&mo_fill.on, on, __ATOMIC_RELAXED);
    }
    return on;
+}
+
+/* The tests: the switch without the environment, and the wait for the thread to have nothing left. */
+void
+mm_archive_fill_set(bool on)
+{
+   __atomic_store_n(&mo_fill.on, on, __ATOMIC_RELAXED);
+}
+
+bool
+mm_archive_fill_wait(unsigned ms)
+{
+   struct timespec until;
+   clock_gettime(CLOCK_REALTIME, &until);
+   until.tv_sec += ms / 1000;
+   until.tv_nsec += (long)(ms % 1000) * 1000000;
+   if (until.tv_nsec >= 1000000000) {
+      until.tv_sec++;
+      until.tv_nsec -= 1000000000;
+   }
+   bool idle = true;
+   pthread_mutex_lock(&mo_fill.lock);
+   while (mo_fill.head || mo_fill.busy) {
+      if (pthread_cond_timedwait(&mo_fill.idle, &mo_fill.lock, &until)) {
+         idle = !mo_fill.head && !mo_fill.busy;
+         break;
+      }
+   }
+   pthread_mutex_unlock(&mo_fill.lock);
+   return idle;
 }
 
 static void *
@@ -4577,6 +4612,7 @@ mo_fill_thread(void *arg)
       mo_fill.head = j->next;
       if (!mo_fill.head)
          mo_fill.tail = NULL;
+      mo_fill.busy = true;
       pthread_mutex_unlock(&mo_fill.lock);
 
       const double t0 = mo_now();
@@ -4600,7 +4636,13 @@ mo_fill_thread(void *arg)
       }
       mm_air_function_destroy(j->vertex.air);
       mm_air_function_destroy(j->fragment.air);
+      mo_device_queue_gone(j->d); /* the job's hold on its device, taken in mo_fill_queue */
       free(j);
+      pthread_mutex_lock(&mo_fill.lock);
+      mo_fill.busy = false;
+      if (!mo_fill.head)
+         pthread_cond_broadcast(&mo_fill.idle);
+      pthread_mutex_unlock(&mo_fill.lock);
    }
    return NULL;
 }
@@ -4649,6 +4691,10 @@ mo_fill_queue(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       seen = !mo_fill.started;
    }
    if (!seen) {
+      /* the device stays while the job waits, as it does for a queue of its own (mmd_device_release) */
+      pthread_mutex_lock(&d->life_lock);
+      d->live_queues++;
+      pthread_mutex_unlock(&d->life_lock);
       j->d = d;
       j->desc = *desc;
       j->vertex = *desc->vertex;

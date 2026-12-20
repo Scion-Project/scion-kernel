@@ -246,6 +246,10 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
  * asked for yet (objects.c's archive fill): a function this driver cannot compile there is not a refusal of the
  * process. */
 void mm_set_quiet_refusals(bool on);
+/* objects.c's archive fill (MM_ARCHIVE_FILL=1): a pipeline asked with fail-on-miss and missed is also made, once,
+ * on a thread of its own, so the next ask finds it. For the tests: the switch, and the wait for that thread. */
+void mm_archive_fill_set(bool on);
+bool mm_archive_fill_wait(unsigned ms);
 /* Lines the driver must say whether or not MM_VERBOSE is set (the report of a job the GPU did not finish, once a
  * process): to the hook, one line a call without its newline; standard error when none is installed. The frontend's
  * dispatch installs its console. */

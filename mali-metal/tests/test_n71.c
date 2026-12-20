@@ -615,6 +615,44 @@ test_archive_miss(void)
    mmd_render_pipeline_release(rp);
    CHECK(n71_refusal.calls == 0, "no refusal mark at all (%u: %s)", n71_refusal.calls, n71_refusal.reason);
 
+   /* The archive fill: with the switch a miss is also made on a thread of its own, once: the same ask then finds
+    * it, nothing was compiled on this thread and nothing it could not make is a refusal. */
+   {
+      char dir2[] = "/tmp/mm-n71-XXXXXX";
+      NmbDevice *dev2 = mkdtemp(dir2) ? mmd_device_open("fake", dir2) : NULL;
+      NmbLibrary *vl2 = dev2 ? mmd_library_new(dev2, mm_tint_vs_bc, mm_tint_vs_bc_size, true) : NULL;
+      NmbLibrary *fl2 = dev2 ? mmd_library_new(dev2, mm_txs_fs_bc, mm_txs_fs_bc_size, true) : NULL;
+      NmbBinaryArchive *a2 = dev2 ? mmd_binary_archive_new(dev2, NULL) : NULL;
+      NmbBinaryArchive *const archives2[1] = {a2};
+      const struct NmbPipelineOptions lookup2 = {.flags = 4, .archives = archives2, .archive_count = 1};
+      struct NmbShaderCacheStats f0 = {0}, f1 = {0}, f2 = {0};
+      if (vl2 && fl2 && a2) {
+         mm_archive_fill_set(true);
+         mmd_device_shader_cache_stats(dev2, &f0);
+         rp = txs_pipeline(dev2, vl2, fl2, &lookup2);
+         NmbRenderPipeline *twice = txs_pipeline(dev2, vl2, fl2, &lookup2); /* queued once: seen */
+         CHECK(!rp && strstr(mmd_last_error(), "binary archive miss"), "the fill on: the first ask is still a miss (%s)",
+               mmd_last_error());
+         mmd_render_pipeline_release(twice);
+         CHECK(mm_archive_fill_wait(60000), "the fill's thread comes to rest");
+         mmd_device_shader_cache_stats(dev2, &f1);
+         rp = txs_pipeline(dev2, vl2, fl2, &lookup2);
+         mmd_device_shader_cache_stats(dev2, &f2);
+         CHECK(rp && f1.writes == f0.writes + 2 && f2.misses == f1.misses && n71_refusal.calls == 0,
+               "the fill made the missed pipeline off this thread (%llu binaries written), the next ask finds it: %s",
+               (unsigned long long)(f1.writes - f0.writes), mmd_last_error());
+         mmd_render_pipeline_release(rp);
+         mm_archive_fill_set(false);
+      } else {
+         CHECK(false, "a second device for the archive fill: %s", mmd_last_error());
+      }
+      mmd_binary_archive_release(a2);
+      mmd_library_release(vl2);
+      mmd_library_release(fl2);
+      mmd_device_release(dev2);
+      cache_rm(dir2);
+   }
+
    /* a kernel: the same, by the compute call's name */
    NmbLibrary *cl = mmd_library_new(dev, mm_tg_cs_bc, mm_tg_cs_bc_size, true);
    NmbFunction *k = cl ? mmd_function_new(cl, "mm_tg_cs") : NULL;
