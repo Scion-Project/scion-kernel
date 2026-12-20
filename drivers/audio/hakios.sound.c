@@ -1167,7 +1167,12 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 	returned = 0;
 	for (unsigned p = 0; p < PERIODS; p++) {
 		period_fill_darwin(p);
-		sent += period_write(p);
+		if (period_write(p)) {
+			sent++;
+		} else {
+			failed++;
+			OSBitOrAtomic(1u << p, &returned);      /* (not with the DSP: sent again at the next pass, below) */
+		}
 	}
 	while (!stopping) {
 		uint32_t back = returned;
@@ -1191,7 +1196,13 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 					if (period_write(p)) {
 						sent++;
 					} else {
+						/*
+						 * The DSP has not got it and will never give it back: left out, the stream would have a period
+						 * less from here on, and none after PERIODS of these. Still ours: filled and sent again at the
+						 * next pass (2 ms), with what Darwin has written by then.
+						 */
 						failed++;
+						OSBitOrAtomic(1u << p, &returned);
 					}
 				}
 			}
