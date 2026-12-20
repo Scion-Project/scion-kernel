@@ -267,6 +267,8 @@ jobs:
         run: sh tools/bcm-hci-test.sh
       - name: "The open .hcd files for the Galaxy S9's Bluetooth (tools/bt-open-hcd.py): what it writes read back, its --check held against the loader's own bcm_hcd_check (sanitizers) on made-up files and noise, each fault put in on purpose caught"
         run: sh tools/bt-open-hcd-test.sh
+      - name: "The calendar's floor on the Galaxy S9 (tools/ios27/clock): never backwards, a saved time believed only from the root's build to ten years on, the save file never back; the daemon's own line and file on made-up clocks; each fault put in on purpose caught"
+        run: sh tools/clock-floor-test.sh
       - name: The Galaxy S9's Bluetooth driver's own parsers (scan events, bt_trace) hold against hostile bytes (sanitizers)
         run: sh tools/bcm-bt-parsers-test.sh
       - name: The Galaxy S9's Wi-Fi poll (wifi/lx/brcmfmac/lx_poll_backoff.h) spaces its looks on a quiet link only when asked, never past its ceiling, and is back to brcmfmac_poll_ms at the first look that finds something (sanitizers)
