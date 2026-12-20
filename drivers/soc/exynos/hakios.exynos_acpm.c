@@ -918,6 +918,9 @@ mif_stage1(const uint32_t *levels, uint32_t count)
 	return e == 0;
 }
 
+static void pd_survey(const char *when);
+static void pd_off_unused(void);
+
 static void
 mif_dark_start(void)
 {
