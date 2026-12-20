@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1058 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1098 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -88,7 +88,7 @@ CONFIG_HAKIOS_S6E3HA8=y
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
 CONFIG_HAKIOS_ADRENO=y
 
-# the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up step by step (mali=N, 9 for all), and HakiosMali, the IOKit ... [hakios.mali.c, hakios.mali.cpp; requires CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up (mali=on; mali_stop=N stops after a step, the old mali=9 ... [hakios.mali.c, hakios.mali.cpp; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_MALI=y
 
 # the vibration motor: an Awinic AW86927 driving a linear resonant actuator (haptic=N), its waveforms from fw-haptic/ [hakios.haptic.c]
@@ -100,10 +100,10 @@ CONFIG_HAKIOS_GOODIX=y
 # the power and volume keys, read from the PMIC through the SPMI arbiter (buttons=1) [hakios.buttons.c]
 CONFIG_HAKIOS_BUTTONS=y
 
-# the Galaxy S9's power, volume and Bixby keys, pins of the Exynos 9810's ALIVE GPIO block (exynos_keys=1). Bixby is ... [hakios.exynos_keys.c]
+# the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1). Bixby is ... [hakios.exynos_keys.c]
 CONFIG_HAKIOS_EXYNOS_KEYS=y
 
-# the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file; ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_S6SY761=y
 
 # the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
@@ -236,7 +236,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (153)
+# CPU, memory and boot (171)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -255,10 +255,31 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_A5FB_KEEP_ON is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_AIRDROP_COMPAT is not set
+
+# read by the patch to Apple's files, starlte_amp.c (kernel)
+# CONFIG_AMP_E_FROM is not set
+
+# read by the patch to Apple's files, starlte_amp.c (kernel)
+# CONFIG_AMP_SPILL is not set
+
+# read by the patch to Apple's files, starlte_amp.c (kernel)
+# CONFIG_AMP_UI_E_FROM is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_APFS_SHARED_SPACE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_APPSTORE_COMPAT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_APPSYNC is not set
 
 # read by loader_return.c (kernel)
 # CONFIG_AVF_EXIT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_BINDFS_STABLE_ID is not set
 
 # run it (0, or none: the fixed rates of cpufreq_lit= and cpufreq_big=)
 # CONFIG_CPUFREQ_GOV is not set
@@ -333,6 +354,18 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HEROLOG_OFF_S is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_IDS_COMPAT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_IOS_AUTH_COMPAT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_KTRACE_BG is not set
+
+# read by the patch to Apple's files, inject_sb.c, loader.c (kernel and loader and user space)
+# CONFIG_LOADER_PLATFORM is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_LOWMEM is not set
 
 # read by the patch to Apple's files, sweet_m3off.c (kernel)
@@ -349,6 +382,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # look: the domain's and the clocks' state, read only
 # CONFIG_MFC is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_MUSIC_BRIDGE is not set
 
 # read by the patch to Apple's files, hakios.exynos_cpufreq.c (kernel)
 # CONFIG_OCP_GUARD is not set
@@ -470,8 +506,14 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # sleep_cores_after= seconds (default 10) after the screen went off, the cores of the performance
 # CONFIG_SLEEP_CORES is not set
 
+# read by the patch to Apple's files (kernel)
+# CONFIG_SLEEP_CORES_AFF1 is not set
+
 # read by GenericARMPE.cpp (kernel)
 # CONFIG_SLEEP_CORES_AFTER is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SLEEP_CORES_KEEP is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SMALL_CORES is not set
@@ -567,6 +609,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_SWEETFB_LAYERLOG is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_SWEETFB_LOCK is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_SWEETFB_LOCKBLANK is not set
 
 # read by the patch to Apple's files (kernel)
@@ -611,6 +656,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETPANIC is not set
 
+# read by the patch to Apple's files, sweet_prof.c (kernel)
+# CONFIG_SWEETPROF_US is not set
+
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETQUIET is not set
 
@@ -637,6 +685,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # scripted input for unattended test boots (screenshots of what is past the lock screen)
 # CONFIG_SWEETSWIPE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_SWEETSYSCFG is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETTRACE is not set
@@ -694,6 +745,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_UFSPROBE is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_UI_CPU0 is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_WLINNER is not set
@@ -883,7 +937,7 @@ CONFIG_UFS=2
 # CONFIG_VIRTIO_BLK_RW is not set
 
 #
-# Touch and buttons (18)
+# Touch and buttons (20)
 #
 
 # the touch screen, and the power and volume buttons
@@ -919,11 +973,17 @@ CONFIG_TOUCHSCREEN=y
 # read by hakios.s6sy761.c (kernel)
 # CONFIG_S6SY761_STEPS is not set
 
+# read by hakios.s6sy761.c (kernel)
+# CONFIG_S6SY761_STOP is not set
+
 # say the first N finger events, with their time (ms, from the 24 MHz counter), to measure the rate
 # CONFIG_S6SY761_TRACE is not set
 
 # a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
 # CONFIG_TOUCH_COALESCE is not set
+
+# read by hakios.s6sy761.c (kernel)
+# CONFIG_TOUCH_DARK_POLL is not set
 
 # read by hakios.goodix.c (kernel)
 # CONFIG_TOUCH_FLIP is not set
@@ -941,7 +1001,7 @@ CONFIG_TOUCHSCREEN=y
 # CONFIG_VIRTIO_INPUT is not set
 
 #
-# GPU and display (115)
+# GPU and display (121)
 #
 
 # rendering on Adreno (an image built with GL=1; the GPU's firmware from your phone) [needs fw-gpu/ from the phone]
@@ -1190,13 +1250,13 @@ CONFIG_GPU=y
 # read by hakios.adreno.c (kernel)
 # CONFIG_GPU_VA is not set
 
-# run the first N steps (9: all, then serve)
+# read by hakios.mali.c (kernel)
 # CONFIG_MALI is not set
 
 # do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
 # CONFIG_MALI_ACPM is not set
 
-# the voltage up before the clock goes up (a failed raise: no switch)
+# (on by default) with mali_gov=1, BUCK6 follows the level, at the APM's voltage for it + mali_dvs_margin (uV, default ...
 # CONFIG_MALI_DVS is not set
 
 # read by hakios.mali.c (kernel)
@@ -1211,11 +1271,23 @@ CONFIG_GPU=y
 # read by hakios.mali.cpp (kernel)
 # CONFIG_MALI_FLUSH is not set
 
+# read by hakios.mali.c (kernel)
+# CONFIG_MALI_FLUSHRED is not set
+
 # the clock follows the load (see gov_window())
 # CONFIG_MALI_GOV is not set
 
 # clock floor while frames are shown (default 572; 0: none)
 # CONFIG_MALI_GOV_FRAME is not set
+
+# (on by default) with the screen dark and no job for 2 s, the shader cores, tiler and L2 off
+# CONFIG_MALI_IDLE_OFF is not set
+
+# (on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_MALI_JOB_INTID)
+# CONFIG_MALI_IRQ is not set
+
+# read by hakios.mali.c (kernel)
+# CONFIG_MALI_IRQ_US is not set
 
 # read by hakios.mali.c (kernel)
 # CONFIG_MALI_MAX is not set
@@ -1228,6 +1300,12 @@ CONFIG_GPU=y
 
 # leave PLL_G3D as the boot set it; the step stops if it is not running
 # CONFIG_MALI_PLL is not set
+
+# read by hakios.mali.c (kernel)
+# CONFIG_MALI_SPIN_US is not set
+
+# debugging the bring-up: with mali=on, stop after step N of the nine (0 or unset: no stop)
+# CONFIG_MALI_STOP is not set
 
 # one line per job: "tl: j SEQ f|v q QUEUED b BEGAN e ENDED", in microseconds
 # CONFIG_MALI_TRACE is not set
@@ -1290,7 +1368,7 @@ CONFIG_GPU=y
 # CONFIG_VBLUR is not set
 
 #
-# Audio and battery (72)
+# Audio and battery (73)
 #
 
 # the audio DSP; the battery level in the UI and charging state come through it [needs fw-audio/ from the phone]
@@ -1420,6 +1498,9 @@ CONFIG_SOUND=4
 # CONFIG_MAX77705 is not set
 
 # read by hakios.max77705_guard.h (kernel)
+# CONFIG_MAX77705_AFC is not set
+
+# read by hakios.max77705_guard.h (kernel)
 # CONFIG_MAX77705_CHG is not set
 
 # read by hakios.max77705.c (kernel)
@@ -1510,7 +1591,7 @@ CONFIG_SOUND=4
 # CONFIG_VIRTIO_SOUND is not set
 
 #
-# Wi-Fi (55)
+# Wi-Fi (58)
 #
 
 # Wi-Fi: the radio, its driver, a connection (also fw-wifi/mac and fw-wifi/network) [needs fw-wifi/ from the phone]
@@ -1526,10 +1607,19 @@ CONFIG_WIFI=y
 # CONFIG_BRCMFMAC_POLL is not set
 
 # read by lx_pci.c (kernel)
+# CONFIG_BRCMFMAC_POLL_DARK_MS is not set
+
+# read by lx_pci.c (kernel)
+# CONFIG_BRCMFMAC_POLL_FIXED is not set
+
+# read by lx_pci.c (kernel)
 # CONFIG_BRCMFMAC_POLL_IDLE_MS is not set
 
 # read by lx_pci.c (kernel)
 # CONFIG_BRCMFMAC_POLL_MS is not set
+
+# read by lx_cfg.c (kernel)
+# CONFIG_BRCMFMAC_PS_OFF is not set
 
 # the rings' indices stay in the chip's RAM, not written into ours by its DMA (lx-state.patch)
 # CONFIG_BRCMFMAC_TCM_IDX is not set
@@ -2000,7 +2090,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (19)
+# Chip, thermal and PMIC (20)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2023,6 +2113,9 @@ CONFIG_MODEM_AGAIN=y
 
 # only the clock, not the inventory of every block
 # CONFIG_PMIC_LIST is not set
+
+# read by hakios.exynos_poweroff.c (kernel)
+# CONFIG_SHUTDOWN_WATCH is not set
 
 # read by hakios.socinfo.c (kernel)
 # CONFIG_SOC_SMEM_SIZE is not set
@@ -2124,7 +2217,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (11)
+# Loader (10)
 #
 
 # read by loader.c (loader)
@@ -2142,9 +2235,6 @@ CONFIG_MODEM_AGAIN=y
 # read by loader.c (loader)
 # CONFIG_GAMUT is not set
 
-# read by loader.c (loader)
-# CONFIG_LOADER_PLATFORM is not set
-
 # read by loader.c, wdt_exynos.c (loader)
 # CONFIG_RECOVERY is not set
 
@@ -2161,7 +2251,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (325)
+# User space (334)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2215,6 +2305,12 @@ CONFIG_MODEM_AGAIN=y
 # read by 0026-stage-hfs.patch (kernel)
 # CONFIG_AKS_VERBOSE is not set
 
+# read by starlte_amp.c (kernel)
+# CONFIG_AMP is not set
+
+# read by starlte_amp.c (kernel)
+# CONFIG_AMP_DOWN is not set
+
 # read by inject_sb.c (user space)
 # CONFIG_ANIM_MAX is not set
 
@@ -2226,6 +2322,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by inject_sb.c (user space)
 # CONFIG_AUTOUNLOCK is not set
+
+# read by sbmg.c (user space)
+# CONFIG_BB_MG is not set
 
 # the brightness the user sets (Control Center's slider, Settings) is taken to the panel
 # CONFIG_BRIGHTNESS_BRIDGE is not set
@@ -2498,6 +2597,12 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_CPUFREQ_GOV_BIG_SINGLE is not set
 
 # read by hakios.exynos_cpufreq.c (kernel)
+# CONFIG_CPUFREQ_GOV_DARK_WINDOW is not set
+
+# read by hakios.exynos_cpufreq.c (kernel)
+# CONFIG_CPUFREQ_GOV_LIT_DARK is not set
+
+# read by hakios.exynos_cpufreq.c (kernel)
 # CONFIG_CPUFREQ_GOV_LIT_MAX is not set
 
 # read by hakios.exynos_cpufreq.c (kernel)
@@ -2514,6 +2619,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.exynos_cpufreq.c (kernel)
 # CONFIG_CPUFREQ_OCP_REGS is not set
+
+# read by hakios.exynos_cpufreq.c (kernel)
+# CONFIG_CPUFREQ_VIDEO_BIG is not set
 
 # read by 1002-avf-security-level.patch (kernel)
 # CONFIG_CS_RELAX_PLATFORM_TASK_PORTS is not set
@@ -2782,6 +2890,12 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.exynos_mfc.c (kernel)
 # CONFIG_MFC_ZC is not set
 
+# read by hakios.exynos_acpm.c (kernel)
+# CONFIG_MIF_DARK is not set
+
+# read by hakios.exynos_acpm.c (kernel)
+# CONFIG_MIF_DEEP is not set
+
 # read by passcoded.m (user space)
 # CONFIG_PASSCODE_DEBUG is not set
 
@@ -2790,6 +2904,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_PASSCODE_SELFTEST is not set
+
+# read by hakios.exynos_acpm.c (kernel)
+# CONFIG_PD_OFF is not set
 
 # read by hakios.perfctl.c (kernel)
 # CONFIG_PERFCTL is not set
@@ -2812,6 +2929,9 @@ CONFIG_MODEM_AGAIN=y
 # read by inject_sb.c, sbfps.m (user space)
 # CONFIG_SB_FPS is not set
 
+# read by inject_sb.c (user space)
+# CONFIG_SB_KEEP_AWAKE is not set
+
 # read by sbca.c (user space)
 # CONFIG_SBC3S is not set
 
@@ -2827,7 +2947,7 @@ CONFIG_MODEM_AGAIN=y
 # read by sbca.c (user space)
 # CONFIG_SBSHOT is not set
 
-# CoreAnimation's shader warm-up: skipped by default (chronod's abort at boot); 0 = on backboardd's main thread, 1 = ...
+# CoreAnimation's own warm-up on backboardd's main thread (chronod aborts while it runs)
 # CONFIG_SBWARM is not set
 
 # read by hakios.vgpu3d_xnu.c (kernel)
@@ -2995,9 +3115,6 @@ CONFIG_MODEM_AGAIN=y
 # read by sweet_a64e.c (kernel)
 # CONFIG_SWEETM3UNPIN is not set
 
-# read by sweet_prof.c (kernel)
-# CONFIG_SWEETPROF_US is not set
-
 # read by sweet_a64e.c (kernel)
 # CONFIG_SWEETSPEED is not set
 
@@ -3150,10 +3267,10 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (24)
+# Sensors (25)
 #
 
-# bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
+# the hub brought up and its sensors read
 # CONFIG_SHUB is not set
 
 # the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
@@ -3224,6 +3341,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_SENSORS is not set
+
+# debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop)
+# CONFIG_SHUB_STOP is not set
 
 #
 # USB (10)

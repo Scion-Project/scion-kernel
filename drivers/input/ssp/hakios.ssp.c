@@ -14,8 +14,11 @@
  * (tools/ios27/adt-firmware.py puts it there; the fork's bsd/dev/starlte_fw.c answers hakios_image_file() from it).
  * Runs only when the SoC base address is the Exynos 9810's (0x10000000).
  *
- * Boot args. Nothing is touched without shub=N; the others apply only to the levels that use them.
- *   shub=N   bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS):
+ * Boot args. Nothing is touched without shub=on; the others apply only to the levels that use them.
+ *   shub=on  the hub brought up and its sensors read. off, 0 or unset: nothing.
+ *   shub_stop=N  debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop).
+ *            Deprecated, still taken: shub=6 (or more) for shub=on, shub=N below 6 for shub=on shub_stop=N
+ *            (hakios.bringup_arg.h). The levels, each with the ones below it (SHUB_LOOK .. SHUB_SENSORS):
  *            1  look, read only: CHUB power domain and clocks (nothing of CHUB is read unless both are on, since a block
  *               whose domain or clock is off can stop the bus), LDO37, the SPI's clocks and pins, the hub's five pins
  *            2  power: power up: LDO37 on if off, SPI set up, AP_SLEEP high, NSTDBY low 20 ms then high (the chip leaves
@@ -120,6 +123,7 @@
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_gpio.h"
 #include "hakios.ssp_internal.h"
+#include "hakios.bringup_arg.h"
 
 /* what the boot-args ask for (hakios_ssp_init() reads them; the head comment above says what each does) */
 uint32_t level, keep = 1, log_frames, div_ratio = 15, chub_on_ok;
@@ -320,16 +324,25 @@ void
 hakios_ssp_init(void)
 {
 	uint32_t n = 0, n_logtext = 0;
+	bool old_spelling = false;
 	thread_t thread;
 
-	if (!PE_parse_boot_argn("shub", &n, sizeof(n)) || n == 0) {
-		return;
+	{
+		char text[16] = "";
+		uint32_t stop = 0;
+		bool named = PE_parse_boot_arg_str("shub", text, sizeof(text));
+
+		PE_parse_boot_argn("shub_stop", &stop, sizeof(stop));
+		n = hakios_bringup_steps(named ? text : NULL, stop, SHUB_SENSORS, &old_spelling);
+		if (n == 0) {
+			return;
+		}
 	}
 	if (pe_arm_get_soc_base_phys() != EXYNOS_SOC_BASE_PA) {
 		return;                 /* Exynos 9810 only */
 	}
-	if (n > SHUB_SENSORS) {
-		n = SHUB_SENSORS;
+	if (old_spelling) {
+		say("shub: a number below 6 given to shub= is the old way to stop after a level: shub=on shub_stop=%u says the same\n", n);
 	}
 	PE_parse_boot_argn("shub_keep", &keep, sizeof(keep));
 	cold_start = strcmp(HAKIOS_DEVICE, "star2lte") == 0;
