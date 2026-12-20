@@ -53,6 +53,9 @@
 #include "mali_metal.h"
 #include "mmd_abi.h"
 #include "../tests/mm_test.h"
+#include "isolate.h"
+
+enum mm_isolate_result mm_compute_pipeline_isolated(NmbDevice *dev, NmbFunction *fn, char *why, size_t size);
 
 #define MAX_REASONS 64
 
@@ -1227,9 +1230,34 @@ sweep_functions(NmbLibrary *lib)
  * of library paths, one a line, as given in LIBRARY. A kernel its process specializes with constant values has another
  * key; only a journal could name those. */
 static struct {
-   unsigned libraries, kernels, made, refused, failed;
+   unsigned libraries, kernels, made, refused, failed, died;
    double ms;
 } krn;
+
+/* MM_PIPELINES_ISOLATE=1 (off by default): each kernel compiled in a child of its own (mmtest/isolate.c). */
+static void
+make_kernel_isolated(NmbDevice *dev, NmbFunction *fn, const char *name)
+{
+   char why[512];
+   switch (mm_compute_pipeline_isolated(dev, fn, why, sizeof(why))) {
+   case MM_ISOLATE_MADE:
+      krn.made++;
+      return;
+   case MM_ISOLATE_NOT:
+      if (strstr(why, "not supported"))
+         krn.refused++;
+      else
+         krn.failed++;
+      break;
+   case MM_ISOLATE_DIED:
+      krn.died++;
+      break;
+   case MM_ISOLATE_ERROR:
+      krn.failed++;
+      break;
+   }
+   count_reason(why, name);
+}
 
 static bool
 kernels_wanted(const struct library *l, const char *list)
@@ -1255,6 +1283,8 @@ make_kernels(NmbDevice *dev, const char *want)
          return 2;
       }
    }
+   const char *iso = getenv("MM_PIPELINES_ISOLATE");
+   const bool isolate = iso && !strcmp(iso, "1");
    for (unsigned l = 0; l < nr_libs; l++) {
       if (!kernels_wanted(&libs[l], list ? list : "1"))
          continue;
@@ -1267,6 +1297,12 @@ make_kernels(NmbDevice *dev, const char *want)
             continue;
          }
          krn.kernels++;
+         if (isolate) {
+            make_kernel_isolated(dev, fn, libs[l].names[i]);
+            krn.ms += now_ms() - t0;
+            mmd_function_release(fn);
+            continue;
+         }
          NmbComputePipeline *cp = mmd_compute_pipeline_new(dev, fn);
          krn.ms += now_ms() - t0;
          if (cp) {
@@ -1286,7 +1322,9 @@ make_kernels(NmbDevice *dev, const char *want)
    free(list);
    printf("mm-pipelines: kernels: %u in %u libraries: %u made, %u refused, %u failed, %.0f ms\n", krn.kernels,
           krn.libraries, krn.made, krn.refused, krn.failed, krn.ms);
-   return krn.failed ? 1 : 0;
+   if (isolate)
+      printf("mm-pipelines: kernels: %u the compiler died on, each in its own process\n", krn.died);
+   return krn.failed || krn.died ? 1 : 0;
 }
 
 int

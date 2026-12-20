@@ -159,6 +159,8 @@ jobs:
         run: bash tools/ios27/metal2/tests/warm-cache-test.sh
       - name: "mali-metal's warm shader cache: mk-mali-metal-cache.sh offers every .metallib of the root after QuartzCore's, makes their kernels, folds several journals into one union, passes the root's MM_* switches, keeps the MANIFEST"
         run: bash tools/ios27/metal2/tests/mali-metal-cache-test.sh
+      - name: "mm-pipelines' MM_PIPELINES_ISOLATE=1 (off by default): a kernel compiled in a process of its own; an assertion, a fault, a hang or a runtime's exit 1 is that kernel's death, named, never the run's (sanitizers; broken copies fail)"
+        run: sh tools/mm-isolate-test.sh
       - name: "mali-metal, the native Metal driver (M0, off by default): a clear and a textured draw encoded as Bifrost job chains for the G72, decoded by Mesa's pandecode, checked and mutated; a frame through the Metal ABI; every nmb_* has its mmd_* (sanitizers; the Mesa half skips, saying so, when the PanVK pin's Mesa cannot be fetched)"
         run: |
           missing=""

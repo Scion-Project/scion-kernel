@@ -29,8 +29,11 @@
 #                       looks up; the journal has no compute pipelines); "none"; or a file of library paths (one a line,
 #                       as found under MM_CACHE_ROOT) whose kernels are made. A kernel its process specializes with
 #                       constant values has another key and is still compiled on the phone.
+#   MM_CACHE_ISOLATE=1  with MM_CACHE_ROOT (off by default): each kernel compiled in a process of its own
+#                       (MM_PIPELINES_ISOLATE=1), so a compiler that dies costs that kernel, not its library; MANIFEST
+#                       says "died <n>" and one "died-why <count> <why> (e.g. <function>)" a reason.
 set -euo pipefail
-[[ $# -ge 4 ]] || { sed -n 2,35p "$0" >&2; exit 2; }
+[[ $# -ge 4 ]] || { sed -n 2,38p "$0" >&2; exit 2; }
 MP=$1 QC=$2 J=$3 OUT=$4 LIB=${5:-}
 ROOT=${MM_CACHE_ROOT:-} KERNELS=${MM_CACHE_KERNELS:-all}
 . "$(cd "$(dirname "$0")/../.." && pwd)/lib/sh/sha256.sh"     # sha
@@ -53,6 +56,7 @@ if [[ -n $ROOT ]]; then
 	*) [[ -f $KERNELS ]] || { echo "mk-mali-metal-cache: MM_CACHE_KERNELS $KERNELS: no such file" >&2; exit 2; }
 	   envs+=("MM_PIPELINES_KERNELS=$KERNELS") ;;
 	esac
+	[[ ${MM_CACHE_ISOLATE:-0} != 1 || $KERNELS == none ]] || envs+=(MM_PIPELINES_ISOLATE=1)
 	E=$ROOT/private/var/local/mtl2-env
 	if [[ -f $E ]]; then
 		while IFS= read -r l; do envs+=("$l"); done < <(grep -E '^MM_[A-Z0-9_]+=[^ ]*$' "$E" || true)
@@ -90,7 +94,9 @@ rm -rf "$OUT"; mkdir -p "$OUT"; find "$T/mali-metal" -name '*.bin' -exec sh -c '
 { echo "quartzcore $(sha "$QC" | cut -d' ' -f1)"; echo "entries $n"; [[ -z $LIB ]] || echo "mali_metal $(sha "$LIB" | cut -d' ' -f1)"
   [[ -z $ROOT ]] || { echo "libraries $nlibs"
 	if [[ -n $KMADE ]]; then echo "kernels $KMADE"; echo "aborted $(wc -l < "$T/aborted" | tr -d ' ')"; cat "$T/aborted"
-	else sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; fi; }
+	else sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; fi
+	sed -n 's/^mm-pipelines: kernels: \([0-9]*\) the compiler died on.*/died \1/p' "$T/out"
+	sed -n 's/^mm-pipelines: *\([0-9]*\) x the compiler died: \(.*\)  \[e\.g\. \(.*\)\]$/died-why \1 \2 (e.g. \3)/p' "$T/out" | cut -c1-240; }
   echo "journal $(sha "$T/journal.log" | cut -d' ' -f1)"
   sw=$(for e in ${envs[@]+"${envs[@]}"}; do [[ $e == MM_PIPELINES_* ]] || echo "$e"; done | sort | paste -sd' ' -)
   echo "switches ${sw:-none}"; } > "$OUT/MANIFEST"

@@ -26,6 +26,13 @@ echo "mm-pipelines: $n libraries (9 functions), 0 not readable"
 echo "mm-pipelines: $(grep -c '^R ' "$2") R lines, $i distinct pipelines: $i built, 0 refused, 0 failed, 0 unreadable lines"
 if [[ -n ${MM_PIPELINES_KERNELS:-} ]]; then
 	kl=${1#@}; [[ $MM_PIPELINES_KERNELS == 1 ]] || kl=$MM_PIPELINES_KERNELS
+	if [[ -n ${MM_FAKE_ABORT:-} && ${MM_PIPELINES_ISOLATE:-} == 1 ]] && grep -q "$MM_FAKE_ABORT" "$kl"; then
+		k=$n; [[ $MM_PIPELINES_KERNELS == 1 ]] || k=$(wc -l < "$MM_PIPELINES_KERNELS" | tr -d ' ')
+		for j in $(seq 2 "$k"); do : > "$MM_PIPELINES_CACHE/mali-metal/k$j.bin"; done
+		echo "mm-pipelines: kernels: $k in $k libraries: $((k - 1)) made, 0 refused, 0 failed, 1 ms"
+		echo "mm-pipelines: kernels: 1 the compiler died on, each in its own process"
+		echo "mm-pipelines:      1 x the compiler died: Assertion failed: bit_size == 32 (nir_builder.h)  [e.g. path_fill]"
+		exit 1; fi
 	if [[ -n ${MM_FAKE_ABORT:-} && $1 == @* ]] && grep -q "$MM_FAKE_ABORT" "$kl"; then
 		echo "Assertion failed: bit_size == 32 (nir_builder.h)" >&2; exit 134; fi
 	k=$n; [[ $MM_PIPELINES_KERNELS == 1 ]] || k=$(wc -l < "$MM_PIPELINES_KERNELS" | tr -d ' ')
@@ -94,7 +101,6 @@ grep -qx "entries 2" "$T/w6/MANIFEST" || fail "exit 1: entries"
 # 5. the compiler dies on one library's kernels: the others are made, that one is skipped and named
 out=$(MM_FAKE_ABORT=RenderBox MM_CACHE_ROOT=$T/root bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w7" 2>&1) ||
 	fail "a compiler crash in one library must not stop it: $out"
-# the stand-in names its kernel entries k<n> a process: two pipelines and one k1.bin
 # the stand-in names a process's kernel entries k1.bin..: the journal's two pipelines and one k1.bin
 grep -qx "entries 3" "$T/w7/MANIFEST" || fail "crash: the journal's pipelines: $(cat "$T/w7/MANIFEST")"
 grep -qx "kernels 2" "$T/w7/MANIFEST" && grep -qx "aborted 1" "$T/w7/MANIFEST" || fail "crash: kernels/aborted: $(cat "$T/w7/MANIFEST")"
@@ -104,4 +110,16 @@ grep -q "1 libraries skipped" <<<"$out" || fail "crash: reported: $out"
 MM_FAKE_ABORT=RenderBox MM_CACHE_ROOT=$T/root MM_CACHE_KERNELS=none bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w8" >/dev/null 2>&1 ||
 	fail "kernels none: no crash"
 ! grep -q '^aborted' "$T/w8/MANIFEST" || fail "kernels none: nothing aborted"
+
+# 6. MM_CACHE_ISOLATE=1: each kernel a process (MM_PIPELINES_ISOLATE=1), so the crash costs one kernel, not its library
+out=$(MM_CACHE_ISOLATE=1 MM_FAKE_ABORT=RenderBox MM_CACHE_ROOT=$T/root bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w9" 2>&1) ||
+	fail "isolate: $out"
+grep -qx "MM_PIPELINES_ISOLATE=1" "$MM_FAKE_LOG.env" || fail "isolate: not passed: $(cat "$MM_FAKE_LOG.env")"
+! grep -q '^aborted' "$T/w9/MANIFEST" || fail "isolate: a library skipped: $(cat "$T/w9/MANIFEST")"
+grep -qx "died 1" "$T/w9/MANIFEST" || fail "isolate: died: $(cat "$T/w9/MANIFEST")"
+grep -qx "died-why 1 Assertion failed: bit_size == 32 (nir_builder.h) (e.g. path_fill)" "$T/w9/MANIFEST" ||
+	fail "isolate: died-why: $(cat "$T/w9/MANIFEST")"
+! grep -q "MM_PIPELINES" <(grep '^switches' "$T/w9/MANIFEST") || fail "isolate: a switch of the cache's making listed as the driver's"
+MM_CACHE_ISOLATE=0 MM_CACHE_ROOT=$T/root bash "$MK" "$T/mm-pipelines" "$QC" "$T/j1.log" "$T/w10" >/dev/null 2>&1 || fail "isolate=0"
+! grep -q "MM_PIPELINES_ISOLATE" "$MM_FAKE_LOG.env" || fail "isolate off by default: $(cat "$MM_FAKE_LOG.env")"
 echo "mali-metal-cache-test: all passed"
