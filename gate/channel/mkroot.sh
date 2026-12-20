@@ -27,6 +27,9 @@ fsck() { D=$(hdiutil attach -nomount -nobrowse -imagekey diskimage-class=CRawDis
 cp -c "$BASE" "$OUT"
 hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint $MNT "$OUT" >/dev/null 2>&1 || { echo ATTACH-FAILED; exit 1; }
 MB=$MNT/System/Library/Extensions/StarbiteMetal.bundle; rc=0
+# a base that never booted makes every install of the channel root a first boot (about 20 minutes of all eight cores,
+# docs/ios27/SPEED.md "The first boot of a root"): say so. A line only: the root is built and rc is unchanged.
+bash "$(dirname "$0")/../../tools/ios27/fullroot/root-warmth.sh" $MNT | tail -1 | sed 's/^root-warmth: cold/COLD-BASE/'
 CLEAN_VAR_TEMP=${CLEAN_VAR_TEMP:-1} bash "$(dirname "$0")/../../tools/ios27/fullroot/steps.d/99-var-temp.sh" $MNT || { echo "VAR-TEMP-FAILED"; rc=1; }
 bash "$(dirname "$0")/cachefix.sh" $MNT || rc=1
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
