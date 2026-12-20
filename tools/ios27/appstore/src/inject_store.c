@@ -124,6 +124,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <dlfcn.h>
+#include <sys/un.h>
 #include <objc/message.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -5586,12 +5587,74 @@ real_connect_call(int fd, const struct sockaddr *addr, socklen_t len)
 	return (int)syscall(SYS_connect, fd, addr, (int)len);
 }
 
+/*
+ * A process that calls connect() without pause. On 27.3 (20 Dec, phone 1) the kernel's profiler had
+ * amsengagementd at 70-158 % of a core twenty minutes after boot with its samples in my_connect, this
+ * library's stubs and the kernel: connect() asked for over and over. Nothing said by whom or for what.
+ * So: count the calls, and when a second holds more than 500 of them say the rate, where the last one was
+ * called from (image + offset), what it was for and how it ended. At most once every ten seconds, and
+ * two loads and a compare on a call that is not part of a storm.
+ */
+static void
+connect_storm(const struct sockaddr *addr, int result, int error, void *caller)
+{
+	static unsigned long calls;
+	static long window_start, last_said;
+	unsigned long n = __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED);
+	struct timeval now;
+	Dl_info where;
+	char what[80] = "(no address)";
+
+	if ((n & 0xff) != 0) {
+		return;                 /* look at the clock once in 256 calls */
+	}
+	gettimeofday(&now, NULL);
+	if (now.tv_sec != __atomic_load_n(&window_start, __ATOMIC_RELAXED)) {
+		__atomic_store_n(&window_start, now.tv_sec, __ATOMIC_RELAXED);
+		__atomic_store_n(&calls, 0, __ATOMIC_RELAXED);
+		return;
+	}
+	if (n < 500 || now.tv_sec - __atomic_load_n(&last_said, __ATOMIC_RELAXED) < 10) {
+		return;
+	}
+	__atomic_store_n(&last_said, now.tv_sec, __ATOMIC_RELAXED);
+	if (addr != NULL && addr->sa_family == AF_INET) {
+		char ip[INET_ADDRSTRLEN] = "";
+
+		inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, ip, sizeof(ip));
+		snprintf(what, sizeof(what), "%s:%u", ip, ntohs(((const struct sockaddr_in *)addr)->sin_port));
+	} else if (addr != NULL && addr->sa_family == AF_UNIX) {
+		snprintf(what, sizeof(what), "unix %.60s", ((const struct sockaddr_un *)addr)->sun_path);
+	} else if (addr != NULL) {
+		snprintf(what, sizeof(what), "family %d", addr->sa_family);
+	}
+	memset(&where, 0, sizeof(where));
+	(void)dladdr(caller, &where);
+	say("hakios: store(%s): CONNECT STORM: over %lu connect() calls in a second; the last to %s gave %d "
+	    "(errno %d), called from %s+%#lx\n", who_i_am(), n, what, result, error,
+	    where.dli_fname != NULL ? where.dli_fname : "(?)",
+	    where.dli_fbase != NULL ? (unsigned long)((uintptr_t)caller - (uintptr_t)where.dli_fbase) : 0UL);
+}
+
 static int
 my_connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	const char *prog = getprogname();
+	static int is_store = -1;       /* asked once: getprogname() + strcmp on every connect() was the cost */
 
-	if (prog != NULL && strcmp(prog, "AppStore") == 0 && addr != NULL && host_ip() != NULL) {
+	if (is_store < 0) {
+		const char *prog = getprogname();
+
+		is_store = prog != NULL && strcmp(prog, "AppStore") == 0;
+	}
+	if (!is_store) {
+		int result = real_connect_call(fd, addr, len);
+		int error = errno;
+
+		connect_storm(addr, result, error, __builtin_return_address(0));
+		errno = error;
+		return result;
+	}
+	if (addr != NULL && host_ip() != NULL) {
 		if (addr->sa_family == AF_INET &&
 		    ntohs(((const struct sockaddr_in *)addr)->sin_port) == 443) {
 			struct sockaddr_in red;
