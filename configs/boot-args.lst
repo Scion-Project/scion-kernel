@@ -785,6 +785,7 @@ sweetfb_frameinfo	k
 sweetfb_gpu	k
 sweetfb_hz	k
 sweetfb_layerlog	k
+sweetfb_layers	k
 sweetfb_lh	k
 sweetfb_lock	k
 sweetfb_lockblank	k
