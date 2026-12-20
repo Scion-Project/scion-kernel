@@ -185,6 +185,9 @@ struct air_ctx {
    struct hash_table *fns;
    nir_deref_instr *ret_deref;
 
+   /* fcp_global()'s index of the module's stores (air_to_nir.c), made at the first question; NULL until then */
+   struct hash_table *fcp_stores;
+
    /* ... and, for a callee whose return type is a STRUCT, one out-parameter per
     * member instead of one for the whole value: a NIR function parameter
     * carries a number, and a struct is a tree of values in this translator and

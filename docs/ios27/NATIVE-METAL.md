@@ -380,7 +380,7 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     mali-metal: watchdog: a wait for command buffer 812 to be completed (status 3, scheduled 1, handlers started 0) has seen its queue make no progress for 5.0 s (MM_WATCHDOG_S=5.0): the queue's threads
     mali-metal: watchdog:   submit thread: waiting for the GPU, command buffer 813, for 5.0 s
     mali-metal: watchdog:   completion thread: running completed handlers, command buffer 811, for 5.0 s
-    mali-metal: watchdog: the process exits (status 70) so that it is started again, on metal2vulkan (the marker)
+    mali-metal: watchdog: the process exits (status 70) so that it is started again (the frontend counts the hang as a strike: on mali-metal again, unless it is the third in a row in one boot)
     ```
 
     With `MTL2_NATIVE_FAILED_EXIT=0` it logs "... stays and waits on" instead and keeps waiting.
@@ -417,7 +417,10 @@ makes it at the first render pass) is in METAL-MEMORY.md.
     which the launch is not armed again (`/var/local/mtl2-native-proven` sets other thresholds for the processes it names,
     §0). Before the proof a crash, a kill or a hang the watchdog ends is a strike, and three in a row in one boot
     mark (`MTL2_NATIVE_STRIKES=`); a reboot or a kernel panic never marks (the armed file names its boot); a refusal or a
-    failed command buffer marks at once, before the proof or after it. When the
+    failed command buffer marks at once, before the proof or after it. The watchdog's hang is a strike after the proof
+    too (the launch is armed again and ends unmarked): on phone 1 (20 Dec, iOS 27.3) it fired in a backboardd that had
+    run for 23 minutes, with eight cores busy and 25 MiB free, was marked as a refusal, and the compositor was
+    metal2vulkan's from then on, across reboots. When the
     marker cannot be written, the process does not try mali-metal at all. So a missing feature costs one restart of one
     process and a crash at start three, never a boot loop. backboardd never exits cleanly: without the proof (before 10 December) every
     reboot sent its next launch to the bridge.
