@@ -49,6 +49,9 @@
 #                   test image and haptics=1 becomes haptics=2, the dry run (tools/ios27/s9/cmdline-haptics.sh; test phones
 #                   never drive the motor: docs/ios27/HAPTICS.md "Test phones stay silent"). --payload: a payload whose line
 #                   has haptics=1 is refused without it.
+#   [--ramdisk R]   an HFS+ image the kernel mounts as its root with rd=md0 (mkpayload.py --ramdisk: one more payload
+#                   segment after the kernel, /chosen/memory-map RAMDisk in the device tree), e.g. scion-xnu-recovery's
+#                   ramdisk.img for a RECOVERY image. Default: none, and the payload is as before. Not with --payload.
 #   [--payload P]   pack an existing SWEETXNU payload exactly as it is instead of making one: no --kernel, --donor-adt,
 #                   --cmdline, --inject-record, --camera-node, --firmware or --canvas, no sweetepoch= added; the payload's own
 #                   command line is used as it stands. For a new loader around the payload of an image that already boots
@@ -66,7 +69,7 @@ PY=${PY:-python3}
 KERNEL= DONOR= TEMPLATE= LINE= OUT=$ROOT/out/xnu-boot-ios27.img LOADER=$ROOT/xnuloader/sboot/out/xnu_boot.Image
 LINEFILE=$T27/cmdline/starlte-rc.txt
 RECORD=default CAMERA_NODE=auto FIRMWARE=auto CANVAS=828x1702
-LOADER_KIND=sboot SCION_BOOT= SCION_CHAIN=0 SCION_ENTRIES=() PAYLOAD=
+RAMDISK= LOADER_KIND=sboot SCION_BOOT= SCION_CHAIN=0 SCION_ENTRIES=() PAYLOAD=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--kernel) KERNEL=$2; shift ;; --donor-adt) DONOR=$2; shift ;; --template) TEMPLATE=$2; shift ;;
@@ -80,7 +83,8 @@ while [ $# -gt 0 ]; do
 	--scion-entry) SCION_ENTRIES+=("$2"); shift ;;
 	--scion-chain-sboot) SCION_CHAIN=1 ;;
 	--payload) PAYLOAD=$2; shift ;;
-	-h | --help) sed -n '3,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--ramdisk) RAMDISK=$2; shift ;;
+	-h | --help) sed -n '3,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "make-boot-image: unknown argument $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -90,10 +94,12 @@ if [ -n "$PAYLOAD" ]; then
 	[ -f "$PAYLOAD" ] || die "--payload: no file at '$PAYLOAD'"
 	[ -z "$KERNEL$DONOR" ] || die "--payload replaces --kernel and --donor-adt: give one or the other"
 	[ "$(head -c 8 "$PAYLOAD")" = SWEETXNU ] || die "--payload: $PAYLOAD is not a SWEETXNU payload"
+	[ -z "$RAMDISK" ] || die "--ramdisk makes a new payload: not with --payload"
 else
 	[ -f "$KERNEL" ] || die "--kernel: no kernel at '$KERNEL' (OS_PROFILE=ios-27 make kernel)"
 	[ -f "$DONOR" ] || die "--donor-adt: no device tree at '$DONOR' (tools/ios27/s9/fetch-apple-inputs.sh)"
 fi
+[ -z "$RAMDISK" ] || [ -s "$RAMDISK" ] || die "--ramdisk: no image at '$RAMDISK'"
 [ -f "$TEMPLATE" ] || die "--template: no boot image at '$TEMPLATE' (tools/ios27/s9/flash.sh pull-template)"
 case "$LOADER_KIND" in
 sboot)
@@ -195,7 +201,8 @@ fi
 # the haptics' /product/haptics (MobileGestalt DeviceSupportsClosedLoopHaptics), copied from the donor, only when this line
 # asks the kernel for /dev/hakios-haptic (haptics=1, or 2 a dry run): tools/ios27/haptics/adt-haptics-node.py, docs/ios27/HAPTICS.md
 "$PY" "$T27/haptics/adt-haptics-node.py" "$W/starlte.adt" "$W/starlte.adt" --donor "$DONOR" --line "$LINE" --kernel "$KERNEL"
-"$PY" "$T27/herolte/mkpayload.py" "$W/kernel.x" "$W/starlte.adt" "$W/payload.bin" --cmdline "$LINE" | grep -E "^(size|fixups|entry)" || true
+"$PY" "$T27/herolte/mkpayload.py" "$W/kernel.x" "$W/starlte.adt" "$W/payload.bin" --cmdline "$LINE" \
+	${RAMDISK:+--ramdisk "$RAMDISK"} | grep -E "^(size|fixups|entry|ramdisk)" || true
 "$PY" - "$W/payload.bin" "$LINE" <<'PY'
 import sys
 from pathlib import Path
