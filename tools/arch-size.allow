@@ -74,7 +74,7 @@ tools/mesa/hakios-drm/hakios.drm.c                        1761
 tools/metal/bridge/NativeMetalObjects.rs                  2618
 tools/metal/owesclass.py                                  1002
 tools/ios27/apple-auth-compat/anisetted/unixnu_anisetted.mm  3312  # UniXNU PR #381 (verbatim upstream port)
-tools/ios27/apple-auth-compat/ios_auth_compat.m              2267  # UniXNU PR #381 (verbatim upstream port)
+tools/ios27/apple-auth-compat/ios_auth_compat.m              2296  # UniXNU PR #381 (+29: App Store / iTunes / Music HTTPS Anisette & daemon coverage)
 tools/ios27/apple-compat-suites/airdrop-compat/AirdropCompat.mm  1514  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/ids-compat/IdsCompat.mm           995  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/music-bridge/MusicBridge.mm      2124  # UniXNU PR #381 (verbatim upstream port)

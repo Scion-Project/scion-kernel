@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.scion.fairplayd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/scion-fairplayd</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.fairplayd</key>
+		<true/>
+		<key>com.apple.fairplayd.versioned</key>
+		<true/>
+		<key>com.apple.fairplayd.H2</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>StandardErrorPath</key>
+	<string>/private/var/log/scion-fairplayd.log</string>
+</dict>
+</plist>

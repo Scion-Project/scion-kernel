@@ -336,6 +336,25 @@ unixnu_is_icloud_https_url(NSURL *url)
 }
 
 static bool
+unixnu_is_store_https_url(NSURL *url)
+{
+    if (url == nil) {
+        return false;
+    }
+    NSString *scheme = url.scheme.lowercaseString;
+    NSString *host = url.host.lowercaseString;
+    if (![scheme isEqualToString:@"https"] || host == nil) {
+        return false;
+    }
+    return [host hasSuffix:@".itunes.apple.com"] ||
+           [host isEqualToString:@"itunes.apple.com"] ||
+           [host hasSuffix:@".apps.apple.com"] ||
+           [host isEqualToString:@"apps.apple.com"] ||
+           [host hasSuffix:@".music.apple.com"] ||
+           [host isEqualToString:@"music.apple.com"];
+}
+
+static bool
 unixnu_is_icloud_content_url(NSURL *url)
 {
     if (url == nil) {
@@ -499,7 +518,8 @@ unixnu_apply_gsa_identity_to_request(NSMutableURLRequest *req, bool include_md)
     NSURL *url = req.URL;
     bool is_gsa = unixnu_is_gsa_url(url);
     bool is_icloud = unixnu_is_icloud_https_url(url);
-    if (!is_gsa && !is_icloud) {
+    bool is_store = unixnu_is_store_https_url(url);
+    if (!is_gsa && !is_icloud && !is_store) {
         return;
     }
     NSDictionary *hdrs = unixnu_fetch_anisette_headers();
@@ -2240,7 +2260,17 @@ unixnu_ios_auth_compat_init(void)
                               strcmp(g_proc, "appleaccountd") == 0 ||
                               strcmp(g_proc, "Preferences") == 0 ||
                               strcmp(g_proc, "ind") == 0 ||
-                              strcmp(g_proc, "familycircled") == 0;
+                              strcmp(g_proc, "familycircled") == 0 ||
+                              strcmp(g_proc, "appstored") == 0 ||
+                              strcmp(g_proc, "AppStore") == 0 ||
+                              strcmp(g_proc, "itunesstored") == 0 ||
+                              strcmp(g_proc, "amsaccountsd") == 0 ||
+                              strcmp(g_proc, "amsengagementd") == 0 ||
+                              strcmp(g_proc, "itunescloudd") == 0 ||
+                              strcmp(g_proc, "Music") == 0 ||
+                              strcmp(g_proc, "Setup") == 0 ||
+                              strcmp(g_proc, "AuthKitUI") == 0 ||
+                              strcmp(g_proc, "PassbookUIService") == 0;
 
     g_needs_kc_compat = g_is_icloud_auth_client || g_is_apsd || g_is_cdpd || g_is_cloudd ||
                         strcmp(g_proc, "bird") == 0 ||
@@ -2254,9 +2284,8 @@ unixnu_ios_auth_compat_init(void)
                         strcmp(g_proc, "ckdiscretionaryd") == 0 ||
                         strcmp(g_proc, "identityservicesd") == 0 ||
                         strcmp(g_proc, "nsurlsessiond") == 0 ||
-                        strcmp(g_proc, "appstored") == 0 ||
-                        strcmp(g_proc, "AppStore") == 0 ||
-                        strcmp(g_proc, "itunesstored") == 0;
+                        strcmp(g_proc, "jetpackassetd") == 0 ||
+                        strcmp(g_proc, "storebookkeeperd") == 0;
 
     unixnu_install_active_hooks();
     if (g_is_cdpd || g_is_cloudd || g_is_apsd || g_is_icloud_auth_client) {

@@ -12,8 +12,8 @@ at root-build time (`ENABLE_<NAME>=0`) or at boot via XNU boot-args (`<arg>=0`).
 
 | Layer | Source | Fullroot step | Boot-arg (default `1`) | What it provides |
 |---|---|---|---|---|
-| **Apple ID, iCloud & APNs** | UniXNU `apple-auth-compat` | `87-apple-auth.sh` (`ENABLE_APPLE_AUTH`) | `ios-auth-compat` | On-device `unixnu-anisetted` (`127.0.0.1:6969`, clean-room MIT `apple-auth` v0.1.3 + MbedTLS 3.6.2) + `libunixnu_ios_auth_compat.dylib` (Keychain `akpu`→`cku`, Anisette v3 relay, GSA/iCloud headers, `cdpd`/`cloudd`/`apsd`/`akd` compat) |
-| **App Store, Mescal & Weather** | HakiOS `apple-id` + `sapd` (`tools/ios27/appstore/sapd/`) | `88-appstore.sh` (`ENABLE_APPSTORE`) | `appstore-compat` | `libscion_mescal.dylib` (AMS Mescal + Weather sync signature via `sapd` at `127.0.0.1:8099`, plus immediate Private Access Token refusal eliminating the 30 s stall), `libscion_store.dylib` (`appstored`/`amsaccountsd`/`jetpackassetd` bootstrap + `image_added()` deadlock fix + optional `HAKIOS_HOST`), `libscion_fairplay.dylib`, `libscion_mad.dylib`, and optional on-device `sapd` (`SAPD_DIR`) |
+| **Apple ID, iCloud & APNs** | UniXNU `apple-auth-compat` | `87-apple-auth.sh` (`ENABLE_APPLE_AUTH`) | `ios-auth-compat` | On-device `unixnu-anisetted` (`127.0.0.1:6969`, clean-room MIT `apple-auth` v0.1.3 + MbedTLS 3.6.2) + `libunixnu_ios_auth_compat.dylib` (Keychain `akpu`→`cku`, Anisette v3 relay, GSA/iCloud/iTunes/App Store/Music HTTPS header alignment, `cdpd`/`cloudd`/`apsd`/`akd`/`appstored`/`amsaccountsd` compat) + `/usr/local/bin/scion-apple-check` |
+| **App Store, Mescal & Weather** | HakiOS `apple-id` + `sapd` (`tools/ios27/appstore/sapd/`) | `88-appstore.sh` (`ENABLE_APPSTORE`) | `appstore-compat` | `libscion_mescal.dylib` (AMS Mescal + Weather sync signature via `sapd` at `127.0.0.1:8099`, plus immediate Private Access Token refusal eliminating the 30 s stall), `libscion_store.dylib` (`appstored`/`amsaccountsd`/`jetpackassetd` bootstrap + `image_added()` deadlock fix + optional `HAKIOS_HOST`), `libscion_fairplay.dylib`, `libscion_mad.dylib`, standalone `/usr/libexec/scion-fairplayd` (fast-error Mach MIG responder for `com.apple.fairplayd`), and auto-built on-device `sapd` (`build/cache/sapd` or `SAPD_DIR`) |
 | **App Installation (AppSync)** | UniXNU `appsync` | `89-appsync.sh` (`ENABLE_APPSYNC`) | `appsync` | `UniXNUAppSync.dylib` + `libunixnu-ldid.dylib` + `unixnu-appinst` for installing unsigned, fakesigned, or decrypted IPAs on iOS 27 and keeping them runnable across reboots |
 | **CoreFP Helper Daemon** | UniXNU `corefp-helper` | `75-corefp-helper.sh` (`ENABLE_COREFP_HELPER`) | — | Pure-`arm64` Darwin Bionic ELF loader (`unixnu-corefp-helper`) for user-supplied Android Apple Music `libCoreFP.so` (`stage-corefp.py`) |
 | **IDS, AirDrop & Music Suites** | UniXNU `ids-compat`, `airdrop-compat`, `music-bridge` | `76-apple-compat-suites.sh` (`ENABLE_APPLE_COMPAT_SUITES`) | `ids-compat`, `airdrop-compat`, `music-bridge` | Software MessageProtection P-256/Kyber + BAA opt-out (`identityservicesd`), same-Apple-ID AirDrop pairing compat (`rapportd`), and Apple Music EME+MSE playback bridge (`Music`) |
@@ -29,6 +29,11 @@ Scion's XNU fork (`scion/xnu-12377`) injects these dylibs via file-gated rules i
   so omitting a step never breaks daemon startup.
 - **Plain `arm64` compatible**: matched processes automatically receive `PTRAUTH_DISABLED_FLAG`
   so plain `arm64` dylibs load cleanly on the Galaxy S9 (ARMv8.0-A) as well as `arm64e` devices.
+- **Keystore & Data Protection enabled by default (`osfmk/arm/arm_init.c`)**:
+  `sweetspeed=24217599` enables the four S9-verified bits (`0x100000` HFS+ protection classes,
+  `0x200000` `MNT_CPROTECT`, `0x400000` `SweetKeyStore` no-passcode contract, `0x1000000`
+  APFS purgeable/dir-stats `fsctl`s) required by `installcoordinationd`, Keychain, Apple ID,
+  and `appstored`.
 - **Additional UniXNU PR #381 XNU patches**:
   - `osfmk/vm/vm_apple_protect.c`: returns `KERN_MEMORY_ERROR` (SIGBUS) instead of an infinite
     `KERN_ABORTED` retry loop on FairPlay-encrypted (`cryptid=1`) pages.

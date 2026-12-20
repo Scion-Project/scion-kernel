@@ -94,8 +94,13 @@ else
 fi
 
 mkdir -p "$stage/sap-cache/apple-assets-v2"
+if [ "$host_os" = Darwin ]; then
+    sap_cache_dir="$HOME/Library/Caches/ipatool/sap/apple-assets-v2"
+else
+    sap_cache_dir="$cache/ipatool/sap/apple-assets-v2"
+fi
 for file in CommerceKit CommerceCore CoreFP CoreFP.icxs; do
-    cp "$cache/ipatool/sap/apple-assets-v2/$file" "$stage/sap-cache/apple-assets-v2/"
+    cp "$sap_cache_dir/$file" "$stage/sap-cache/apple-assets-v2/"
 done
 mv "$stage" "$out"
 echo "SAPD_DIR=$out"

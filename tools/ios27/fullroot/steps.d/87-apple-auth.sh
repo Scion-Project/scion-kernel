@@ -13,6 +13,7 @@ ARCH=${SCION_ARCH:-arm64}
 PAGESIZE=${SCION_PAGE_SIZE:-4096}
 LIB=/usr/lib/libunixnu_ios_auth_compat.dylib
 BIN=/usr/libexec/unixnu-anisetted
+CHECK_BIN=/usr/local/bin/scion-apple-check
 STATE_DIR=/private/var/db/unixnu-auth
 DAEMON_HELPER="$FEATURE_SK/tools/ios27/apple-services/launchd-daemon.py"
 
@@ -27,6 +28,7 @@ feature_apply() {
 		"$FEATURE_OUT" ios27 --arch "$ARCH" --pagesize "$PAGESIZE" "${extra[@]}" >/dev/null
 
 	feature_put "$FEATURE_OUT/lib/libunixnu_ios_auth_compat.dylib" "$R$LIB" 0755
+	feature_put "$FEATURE_SK/tools/ios27/apple-services/scion-apple-check.sh" "$R$CHECK_BIN" 0755
 	install -d -m 0755 "$R$STATE_DIR" "$R$STATE_DIR/adi"
 	[[ $EUID != 0 ]] || chown 0:0 "$R$STATE_DIR" "$R$STATE_DIR/adi"
 
@@ -46,7 +48,7 @@ feature_apply() {
 
 feature_undo() {
 	/usr/bin/python3 "$DAEMON_HELPER" "$R" org.unixnu.anisetted --undo | sed "s/^/$FEATURE: /"
-	rm -f "$R$LIB" "$R$BIN" "$R$STATE_DIR/apns_identity.p12" "$R$STATE_DIR/apns_identity.pass"
+	rm -f "$R$LIB" "$R$BIN" "$R$CHECK_BIN" "$R$STATE_DIR/apns_identity.p12" "$R$STATE_DIR/apns_identity.pass"
 	rmdir "$R$STATE_DIR/adi" "$R$STATE_DIR" 2>/dev/null || true
 	feature_say "undone: Apple Auth compat suite removed"
 }
