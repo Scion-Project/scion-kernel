@@ -22,7 +22,7 @@
 	<key>Label</key>
 	<string>org.unixnu.anisetted</string>
 	<key>ProcessType</key>
-	<string>Adaptive</string>
+	<string>Interactive</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/libexec/unixnu-anisetted</string>
