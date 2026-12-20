@@ -1156,7 +1156,8 @@ area_alloc(void)
 		uint32_t pa = ring_pa != 0 ? ring_pa : ABOX_RMEM_PA;
 
 		area = 0;
-		if (pa < ABOX_RMEM_PA || pa + AREA_BYTES > ABOX_RMEM_PA + ABOX_RMEM_SIZE || (pa & PAGE_MASK) != 0) {
+		/* (the end in 64 bits: in 32 an abox_ring_pa near 4 GB wraps round to a small number and passes) */
+		if (pa < ABOX_RMEM_PA || (uint64_t)pa + AREA_BYTES > (uint64_t)ABOX_RMEM_PA + ABOX_RMEM_SIZE || (pa & PAGE_MASK) != 0) {
 			say("abox: %u: no %u KB below 4 GB from the kernel, and %#x is not a page of abox_rmem (%#x + %#x)\n", step,
 			    AREA_BYTES / 1024, pa, ABOX_RMEM_PA, ABOX_RMEM_SIZE);
 			return false;
