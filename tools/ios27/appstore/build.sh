@@ -39,6 +39,14 @@ codesign --verify --strict "$OUT/bin/scion-fairplayd"
 	-framework CoreFoundation -framework Foundation -lobjc -lc++abi \
 	-o "$OUT/lib/libscion_store.dylib" "$SRC/inject_store.c"
 
+# Our pages in the App Store app, from source lists (ios-hyper's storepages.m; loaded by libscion_store.dylib when
+# HAKIOS_STORE_PAGES=1). Its three warnings are ios-hyper's code as it is.
+"${CC[@]}" -fobjc-arc -dynamiclib -install_name /usr/lib/libscion_storepages.dylib \
+	-Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unneeded-internal-declaration \
+	-Wno-deprecated-declarations -Wno-implicit-enum-enum-cast -Wno-atomic-property-with-user-defined-accessor -Werror \
+	-framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
+	-o "$OUT/lib/libscion_storepages.dylib" "$SRC/inject_storepages.m"
+
 "${CC[@]}" -fblocks -dynamiclib -install_name /usr/lib/libscion_mad.dylib \
 	-framework CoreFoundation -lobjc -Wl,-undefined,dynamic_lookup \
 	-o "$OUT/lib/libscion_mad.dylib" "$SRC/inject_mad.c"
@@ -51,11 +59,11 @@ codesign --verify --strict "$OUT/bin/scion-fairplayd"
 	-framework CoreFoundation -framework Security -lobjc \
 	-o "$OUT/lib/libscion_kc.dylib" "$SRC/inject_kc.c"
 
-for f in libscion_mescal.dylib libscion_store.dylib libscion_mad.dylib libscion_fairplay.dylib libscion_kc.dylib; do
+for f in libscion_mescal.dylib libscion_store.dylib libscion_mad.dylib libscion_fairplay.dylib libscion_kc.dylib libscion_storepages.dylib; do
 	codesign --force --sign - --pagesize "$PAGESIZE" --identifier "org.scion.${f%.dylib}" "$OUT/lib/$f"
 	codesign --verify --strict "$OUT/lib/$f"
 	got=$(lipo -archs "$OUT/lib/$f")
 	[[ $got == "$ARCH" ]] || { echo "build.sh: $f arch mismatch: got $got want $ARCH" >&2; exit 1; }
 done
 
-echo "appstore: built 5 dylibs ($ARCH, pagesize=$PAGESIZE) in $OUT/lib"
+echo "appstore: built 6 dylibs ($ARCH, pagesize=$PAGESIZE) in $OUT/lib"

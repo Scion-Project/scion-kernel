@@ -493,6 +493,12 @@ afc(void)
 			CHECK(o.ask_5v && s2.type == CHG_DCP && s2.afc_failed, "%s: back to 5 V", drop[i].what);
 			CHECK(o.input_ma <= CHG_PRE_AFC_INPUT_MA || (in2.vbadc <= VBADC_5V_MAX && o.input_ma <= 1800),
 			    "%s: input %u", drop[i].what, o.input_ma);
+			/* what a guard writes of it: a stop with VBUS still up lowers the input though charging is off */
+			if (!o.enable && in2.vbadc > VBADC_5V_MAX) {
+				CHECK(chg_writes_input(&o) && o.input_ma <= CHG_PRE_AFC_INPUT_MA, "%s: charging off, the input still written (%u mA)",
+				    drop[i].what, o.input_ma);
+			}
+			CHECK(chg_writes_charge(&o) == (o.enable && o.charge_ma != 0), "%s: the charge current only while charging", drop[i].what);
 			in2.temp_dc = 250;
 			in2.chg_temp_dc = 300;
 			in2.vbadc = 2;

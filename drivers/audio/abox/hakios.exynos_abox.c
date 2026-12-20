@@ -1156,7 +1156,8 @@ area_alloc(void)
 		uint32_t pa = ring_pa != 0 ? ring_pa : ABOX_RMEM_PA;
 
 		area = 0;
-		if (pa < ABOX_RMEM_PA || pa + AREA_BYTES > ABOX_RMEM_PA + ABOX_RMEM_SIZE || (pa & PAGE_MASK) != 0) {
+		/* (the end in 64 bits: in 32 an abox_ring_pa near 4 GB wraps round to a small number and passes) */
+		if (pa < ABOX_RMEM_PA || (uint64_t)pa + AREA_BYTES > (uint64_t)ABOX_RMEM_PA + ABOX_RMEM_SIZE || (pa & PAGE_MASK) != 0) {
 			say("abox: %u: no %u KB below 4 GB from the kernel, and %#x is not a page of abox_rmem (%#x + %#x)\n", step,
 			    AREA_BYTES / 1024, pa, ABOX_RMEM_PA, ABOX_RMEM_SIZE);
 			return false;
@@ -1654,7 +1655,8 @@ static void put_back(void);
 
 static uint32_t rec_secs = 3;
 static vm_offset_t rec_ring, rec_store;
-static bool rec_pins_set, wdma_on, uaif0_on, rec_with_tone;
+static bool rec_pins_set, wdma_on, uaif0_on;
+static volatile bool rec_with_tone;      /* "abox rectone" records on the tone's steps 1-4: put_back() waits for it */
 
 static uint32_t
 isqrt64(uint64_t v)
@@ -2207,6 +2209,14 @@ put_back(void)
 {
 	uint64_t took;
 
+	/*
+	 * "abox rectone S" records on this run's steps 1-4 and S is not held to what is left of the tone: nothing is undone
+	 * under it (the stream's clocks, SYSPOWER_CTRL, the AUD domain itself, whose registers its thread reads every
+	 * millisecond). It ends by itself: REC_MAX_SECS and WDMA1's stop at the most.
+	 */
+	while (rec_with_tone) {
+		delay_for_interval(10, NSEC_PER_MSEC);
+	}
 	say("abox: putting back what was done\n");
 	if (uaif_on || rdma_on || amp_running != NULL) {
 		stream_stop();
@@ -2553,6 +2563,11 @@ hakios_abox_console(const char *arg)
 		for (unsigned i = 0; i < sizeof(settable) / sizeof(settable[0]); i++) {
 			if (strcmp(name, settable[i].name) == 0) {
 				*settable[i].value = v;
+				/* (held to what the boot's arguments are held to: hakios_exynos_abox_init()) */
+				secs = secs < 1 ? 1 : secs > 10 ? 10 : secs;
+				sbank_bytes = sbank_bytes > 0x3FF * 16 ? 0x3FF * 16 : sbank_bytes & ~15u;
+				burst = burst > 15 ? 15 : burst;
+				v = *settable[i].value;
 				say("abox> %s = %#x for the next tone\n", name, v);
 				return;
 			}

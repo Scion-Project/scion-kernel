@@ -115,9 +115,15 @@ hakios_partition_file(const char *partition, const char *mount, const char *path
 	lck_mtx_lock(&ext4_lock);
 	for (unsigned i = 0; i < kept_count; i++) {
 		if (strcmp(kept[i].partition, partition) == 0 && strcmp(kept[i].path, path) == 0 && kept[i].error != EFBIG) {
+			error = kept[i].error;
+			if (error == 0 && kept[i].size > max) {
+				/* kept for a caller that takes more: this one asked for at most max, and gets no more than that */
+				ext4_say("ext4: %s:%s: %llu bytes, %s (%llu)\n", partition, path, kept[i].size, ext4_error(EFBIG), max);
+				lck_mtx_unlock(&ext4_lock);
+				return EFBIG;
+			}
 			*data = kept[i].data;
 			*size = kept[i].size;
-			error = kept[i].error;
 			lck_mtx_unlock(&ext4_lock);
 			return error;
 		}

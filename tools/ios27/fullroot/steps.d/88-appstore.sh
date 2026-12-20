@@ -5,6 +5,9 @@
 #   SAPD_DIR=DIR         optional prebuilt sapd directory (sapd-ios + sap-cache/apple-assets-v2). If unset and
 #                        go+cmake+ninja are available, sapd is auto-built once into build/cache/sapd.
 #   APPSTORE_SKIP_SAPD=1 skip auto-building sapd (offline smoke builds).
+#   STORE_PAGES=1       our own pages in the App Store app, made from the source lists the owner adds (ios-hyper's
+#                        storepages; nothing of Apple's catalogue, nothing decrypted): writes HAKIOS_STORE_PAGES=1 to
+#                        /var/hakios-store.conf. Off by default: the pages cover Apple's own, should those load.
 # Loaded automatically by Scion XNU's file-gated compat injection (appstore-compat=1 default; 0 disables).
 set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
@@ -21,6 +24,7 @@ LIBS=(
 	/usr/lib/libscion_store.dylib
 	/usr/lib/libscion_fairplay.dylib
 	/usr/lib/libscion_mad.dylib
+	/usr/lib/libscion_storepages.dylib
 )
 
 feature_inputs() {
@@ -38,6 +42,19 @@ feature_apply() {
 	done
 
 	feature_put "$FEATURE_OUT/bin/scion-fairplayd" "$R$FAIRPLAYD_BIN" 0755
+
+	# The pages' switch: one line of the store library's conf, put in or taken out; the file's other lines are kept.
+	local conf="$R/private/var/hakios-store.conf"
+	if [[ -f $conf ]]; then
+		grep -v '^HAKIOS_STORE_PAGES=' "$conf" > "$conf.new" || true
+		mv "$conf.new" "$conf"
+		[[ -s $conf ]] || rm -f "$conf"
+	fi
+	if [[ ${STORE_PAGES:-0} == 1 ]]; then
+		install -d -m 0755 "$R/private/var"
+		echo 'HAKIOS_STORE_PAGES=1' >> "$conf"
+		feature_say "STORE_PAGES=1: the App Store app shows our pages from source lists (HAKIOS_STORE_PAGES=1 in /var/hakios-store.conf)"
+	fi
 	/usr/bin/python3 "$DAEMON_HELPER" "$R" "$FEATURE_SK/tools/ios27/appstore/org.scion.fairplayd.plist" | sed "s/^/$FEATURE: /"
 
 	local sapd_src=${SAPD_DIR:-}
@@ -105,6 +122,11 @@ feature_undo() {
 		rm -f "$R$lib"
 	done
 	rm -f "$R$FAIRPLAYD_BIN"
+	if [[ -f $R/private/var/hakios-store.conf ]]; then
+		grep -v '^HAKIOS_STORE_PAGES=' "$R/private/var/hakios-store.conf" > "$R/private/var/hakios-store.conf.new" || true
+		mv "$R/private/var/hakios-store.conf.new" "$R/private/var/hakios-store.conf"
+		[[ -s $R/private/var/hakios-store.conf ]] || rm -f "$R/private/var/hakios-store.conf"
+	fi
 	rm -rf "$R$SAPD_DST"
 	feature_say "undone: App Store dylibs, scion-fairplayd, and sapd removed"
 }

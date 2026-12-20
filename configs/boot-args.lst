@@ -466,6 +466,7 @@ mali_mhz	k
 mali_nap_us	k
 mali_pll	k
 mali_spin_us	k
+mali_stop	k
 mali_trace	k
 max77705	k
 max77705_afc	k
@@ -610,6 +611,7 @@ s6sy761_ipclk	k
 s6sy761_ldo	k
 s6sy761_pri	k
 s6sy761_steps	k
+s6sy761_stop	k
 s6sy761_trace	k
 sb_bar	u
 sb_delay	u
@@ -677,12 +679,9 @@ shub_acc_pos	k
 shub_ap_awake	k
 shub_chub_on	k
 shub_cold	k
-shub_div	k
 shub_gnss_probe	k
 shub_gyro_cal	k
-shub_hello	k
 shub_hid	k
-shub_keep	k
 shub_lcd	k
 shub_log	k
 shub_logtext	k
@@ -691,11 +690,10 @@ shub_ms	k
 shub_off_keep	k
 shub_off_ms	k
 shub_peek	k
-shub_req_len	k
-shub_req_rpc	k
 shub_say	k
 shub_selfread	k
 shub_sensors	k
+shub_stop	k
 shutdown_watch	k
 siri_orb	u
 sleep_cores	k
@@ -827,6 +825,7 @@ sweetsurfcomp	k
 sweetsurfdbg	k
 sweetsurfdim	k
 sweetswipe	k
+sweetsyscfg	k
 sweettouch	k
 sweettouchdelay	k
 sweettouchirq	k

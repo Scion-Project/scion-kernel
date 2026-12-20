@@ -747,7 +747,7 @@ vio_queue_add(vio_queue_t *q, const struct vio_sg *sg, unsigned n, void *cookie)
 		dsc->addr = sg[i].pa;
 		dsc->len = sg[i].len;
 		dsc->flags = (uint16_t)((sg[i].write ? VIRTQ_DESC_F_WRITE : 0) | (i + 1 < n ? VIRTQ_DESC_F_NEXT : 0));
-		at = dsc->next;         /* the free list's next is the chain's next */
+		at = dsc->next % q->size;       /* the free list's next is the chain's next (the table is the device's to write too) */
 	}
 	q->free_head = at;
 	q->num_free -= (uint16_t)n;
@@ -793,8 +793,8 @@ vio_queue_get(vio_queue_t *q, uint32_t *len)
 		    q->dev->name, q->index, id);
 		return NULL;
 	}
-	for (at = (uint16_t)id; q->desc[at].flags & VIRTQ_DESC_F_NEXT; n++) {
-		at = q->desc[at].next;
+	for (at = (uint16_t)id; (q->desc[at].flags & VIRTQ_DESC_F_NEXT) && n < q->size; n++) {
+		at = q->desc[at].next % q->size;
 	}
 	q->desc[at].next = q->free_head;
 	q->free_head = (uint16_t)id;

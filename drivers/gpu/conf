@@ -12,7 +12,7 @@ driver MALI
 	file    bsd/dev/hakios.mali.c
 	file    iokit/Kernel/hakios.mali.cpp iokitcpp
 	requires EXYNOS_ACPM
-	help    the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up step by step (mali=N, 9 for all), and HakiosMali, the
+	help    the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up (mali=on; mali_stop=N stops after a step, the old mali=9 still taken), and HakiosMali, the
 	help    IOKit service Mesa's panfrost draws through; mali_gov=1 sets its clock (260, 455, 572 MHz) after its load and
 	help    the G3D's temperature; the Galaxy S8's Mali-G71 MP20 (Exynos 8895) on the boot's power and clock. HakiOS's
 	help    Mali-G52 driver of the Infinix Hot 20, ported

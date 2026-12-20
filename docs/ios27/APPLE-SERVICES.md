@@ -81,10 +81,40 @@ To install and run third-party apps on iOS 27, install decrypted IPAs using AppS
 /usr/libexec/unixnu-appinst /path/on/device/Example.ipa
 ```
 
+## Our own App Store pages, from source lists (`STORE_PAGES=1`)
+
+Apple's own pages do not load on this port: the App Store app shows its tab bar and a loading view. As an option, the
+app can show pages of ours instead, made from **source lists the owner adds** (the AltStore / SideStore JSON format:
+`name`, `bundleIdentifier`, `downloadURL`, ...). This is ios-hyper's `storepages`
+([melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper), `components/store/storepages.m` at `aae0eb9`),
+ported as `tools/ios27/appstore/src/inject_storepages.m` (`libscion_storepages.dylib`) with its Apple catalogue taken out.
+
+- **What it shows:** a tab bar of its own over the App Store app: Today, Games, Apps (the sources' apps), Sources (add,
+  remove, open a list), Search (the sources' apps by name, developer, bundle id). An app has a page with GET.
+- **What GET does:** downloads the IPA at the source's `downloadURL` and installs it with LaunchServices' own
+  `installApplication:withOptions:error:` in the App Store app (AppSync in `installd` takes an IPA Apple did not sign).
+- **What it does not do:** it asks nothing of Apple (no charts, lookup, search or app pages), has no Apple ID sign-in,
+  runs no ipatool, and decrypts nothing. ios-hyper's GET for an Apple chart app (ipatool, then a FairPlay decryption on
+  the phone), its installer daemon and its account sign-in were **not** ported, and will not be. An IPA that is still
+  FairPlay-encrypted installs and does not run (see the next section).
+- **No source is built in.** The list starts empty; add only sources whose apps you may install (your own builds,
+  open-source apps, apps their developers distribute as IPAs).
+- **The switch:** off by default, because the pages cover Apple's own should those ever load. `STORE_PAGES=1` given to
+  `88-appstore.sh` writes `HAKIOS_STORE_PAGES=1` to `/var/hakios-store.conf`; `libscion_store.dylib` then loads the
+  library in the App Store app only. It is loaded from the store library, not the kernel's injection list, so a
+  root image is enough: no new boot image.
+- **State (20 December 2026):** builds; **not yet run on a phone**. Log lines start `hakios: storepages:`.
+
+ios-hyper's notes on three faults were read for the S9 and none applies: Apple's `fairplayd` is not started here
+(`scion-fairplayd` stands in and is started once), `locationd` starts once and is not held, and the clock does not
+start in 1970 (the kernel's `sweetepoch=`). It does start at the BOOT image's date, though, days behind until
+`timed` hears from the network: [CLOCK.md](CLOCK.md) has the floor that the root now carries.
+
 ## Licences
 
 - `tools/ios27/apple-auth-compat/`, `tools/ios27/corefp-helper/`, `tools/ios27/apple-compat-suites/`:
   BSD-2-Clause-Patent (UniXNU contributors), with pinned MIT `apple-auth` and Apache-2.0/GPL-2.0 MbedTLS fetched at build time.
 - `tools/ios27/appsync/`: GPL-3.0-or-later (`AppSync.m`, `Signing.m`, `appinst.m`) with Procursus `ldid`, OpenSSL, and `libplist` fetched at build time.
 - `tools/ios27/appstore/src/`: APSL-2.0 (HakiOS contributors); `tools/ios27/appstore/sapd/`: MIT (HakiOS contributors).
+- `tools/ios27/appstore/src/inject_storepages.m`: from ios-hyper (`components/store/storepages.m` at `aae0eb9`), whose `NOTICE.md` has each file of `components/` keep the licence of where it came from and names HakiOS's APSL-2.0 for what came from its user space; the file itself states no licence. Taken as APSL-2.0 (`LICENSE.APSL`); **to verify** with ios-hyper's author.
 - `tools/ios27/apple-services/`, `tools/ios27/appstore/build.sh`, `tools/ios27/fullroot/steps.d/{75,76,87,88,89}-*.sh`: MIT-0.

@@ -124,6 +124,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <dlfcn.h>
+#include <sys/un.h>
 #include <objc/message.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -211,6 +212,9 @@ enum {
 	COUNT_resultBefore, COUNT_afterUpdating, COUNT_addCookies4, COUNT_fpDeviceType, COUNT_brotli,
 	COUNT_processStream, COUNT_updateStorefront, COUNT_addCookiesBlocking, COUNT_dataTaskCreated,
 	COUNT_storefrontMedia,
+	/* iOS 27's names for the same steps (see "THE SAME STEPS UNDER iOS 27'S NAMES" by the table) */
+	COUNT_prepareRequest27, COUNT_dataTaskHandler27, COUNT_dataTaskPromiseActivity27, COUNT_bagSession27,
+	COUNT_bagAccount27, COUNT_addCookies5, COUNT_addCookiesAsync5,
 	COUNT_last
 };
 static const char *const counted[COUNT_last] = {
@@ -231,7 +235,6 @@ static const char *const counted[COUNT_last] = {
 	"-[AMSMutablePromise finishWithResult:error:]", "-[AMSMutablePromise thenWithBlock:]",
 	"-[AMSMutablePromise continueWithBlock:]", "-[AMSBagValue valueWithError:]",
 	"-[AMSPromise resultBeforeDate:error:]",
-	"-[AMSBagValue valueWithError:]", "-[AMSPromise resultBeforeDate:error:]",
 	"-[ACAccountStore _ams_localiTunesAccountAfterUpdatingStorefront:]",
 	"ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:",
 	"-[AMSUserAgent _sharedComponentFairPlayDeviceType]",
@@ -241,7 +244,14 @@ static const char *const counted[COUNT_last] = {
 	"ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies: (answered empty)",
 	"-[NSURLSession dataTaskWithRequest:...] (created, not resumed)",
 	"-[ACAccount ams_storefrontForMediaType:]",
+	"-[AMSURLSession _prepareRequest:logUUID:]", "-[AMSURLSession dataTaskWithRequest:completionHandler:]",
+	"-[AMSURLSession dataTaskPromiseWithRequest:activity:]", "-[AMSBagNetworkTask _bagURLSession]",
+	"-[AMSBagActiveAccountProvider _bagAccountForAccountMediaType:mustContainStorefront:sync:completion:]",
+	"ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:excludeAccountIdentifierCookies:",
+	"ams_addCookiesAsynchronouslyForAccount:clientInfo:bag:cleanupGlobalCookies:excludeAccountIdentifierCookies:",
 };
+/* one name a counter, in the enum's order: a name too many once put every later count under the wrong name */
+_Static_assert(sizeof(counted) / sizeof(counted[0]) == COUNT_last, "counted[] and the COUNT_ enum differ in length");
 static unsigned long entered[COUNT_last];
 /*
  * And how many times each came BACK. A method that hangs and a method that is never called look the
@@ -5577,12 +5587,74 @@ real_connect_call(int fd, const struct sockaddr *addr, socklen_t len)
 	return (int)syscall(SYS_connect, fd, addr, (int)len);
 }
 
+/*
+ * A process that calls connect() without pause. On 27.3 (20 Dec, phone 1) the kernel's profiler had
+ * amsengagementd at 70-158 % of a core twenty minutes after boot with its samples in my_connect, this
+ * library's stubs and the kernel: connect() asked for over and over. Nothing said by whom or for what.
+ * So: count the calls, and when a second holds more than 500 of them say the rate, where the last one was
+ * called from (image + offset), what it was for and how it ended. At most once every ten seconds, and
+ * two loads and a compare on a call that is not part of a storm.
+ */
+static void
+connect_storm(const struct sockaddr *addr, int result, int error, void *caller)
+{
+	static unsigned long calls;
+	static long window_start, last_said;
+	unsigned long n = __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED);
+	struct timeval now;
+	Dl_info where;
+	char what[80] = "(no address)";
+
+	if ((n & 0xff) != 0) {
+		return;                 /* look at the clock once in 256 calls */
+	}
+	gettimeofday(&now, NULL);
+	if (now.tv_sec != __atomic_load_n(&window_start, __ATOMIC_RELAXED)) {
+		__atomic_store_n(&window_start, now.tv_sec, __ATOMIC_RELAXED);
+		__atomic_store_n(&calls, 0, __ATOMIC_RELAXED);
+		return;
+	}
+	if (n < 500 || now.tv_sec - __atomic_load_n(&last_said, __ATOMIC_RELAXED) < 10) {
+		return;
+	}
+	__atomic_store_n(&last_said, now.tv_sec, __ATOMIC_RELAXED);
+	if (addr != NULL && addr->sa_family == AF_INET) {
+		char ip[INET_ADDRSTRLEN] = "";
+
+		inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, ip, sizeof(ip));
+		snprintf(what, sizeof(what), "%s:%u", ip, ntohs(((const struct sockaddr_in *)addr)->sin_port));
+	} else if (addr != NULL && addr->sa_family == AF_UNIX) {
+		snprintf(what, sizeof(what), "unix %.60s", ((const struct sockaddr_un *)addr)->sun_path);
+	} else if (addr != NULL) {
+		snprintf(what, sizeof(what), "family %d", addr->sa_family);
+	}
+	memset(&where, 0, sizeof(where));
+	(void)dladdr(caller, &where);
+	say("hakios: store(%s): CONNECT STORM: over %lu connect() calls in a second; the last to %s gave %d "
+	    "(errno %d), called from %s+%#lx\n", who_i_am(), n, what, result, error,
+	    where.dli_fname != NULL ? where.dli_fname : "(?)",
+	    where.dli_fbase != NULL ? (unsigned long)((uintptr_t)caller - (uintptr_t)where.dli_fbase) : 0UL);
+}
+
 static int
 my_connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	const char *prog = getprogname();
+	static int is_store = -1;       /* asked once: getprogname() + strcmp on every connect() was the cost */
 
-	if (prog != NULL && strcmp(prog, "AppStore") == 0 && addr != NULL && host_ip() != NULL) {
+	if (is_store < 0) {
+		const char *prog = getprogname();
+
+		is_store = prog != NULL && strcmp(prog, "AppStore") == 0;
+	}
+	if (!is_store) {
+		int result = real_connect_call(fd, addr, len);
+		int error = errno;
+
+		connect_storm(addr, result, error, __builtin_return_address(0));
+		errno = error;
+		return result;
+	}
+	if (addr != NULL && host_ip() != NULL) {
 		if (addr->sa_family == AF_INET &&
 		    ntohs(((const struct sockaddr_in *)addr)->sin_port) == 443) {
 			struct sockaddr_in red;
@@ -8469,6 +8541,96 @@ new_nwpath_status(id self, SEL sel)
 	return 1;
 }
 
+/*
+ * THE SAME STEPS UNDER iOS 27'S NAMES. Fifteen rows of the table below name selectors that iOS 27 (27.2 and
+ * 27.3 alike) does not have, so they were never taken and their counters read "NEVER ENTERED: suspect the
+ * hook". The class method lists of 27.3 say where each went:
+ *
+ *   -[AMSBagNetworkTask _queryItemsForClientInfo:...:account:storefront:]   now a CLASS method, same arguments
+ *   -[AMSBagNetworkTask _URLCookieNamesForProfile:]                         now a CLASS method, same argument
+ *   -[AMSMutablePromise _finishWithResult:error:logDuplicateFinishes:]      lost its underscore, same arguments
+ *   -[AMSURLSession _prepareRequest:properties:error:]                      _prepareRequest:logUUID:
+ *   -[AMSURLSession performRequest:completion:] / completionBlock:          gone; dataTaskWithRequest:
+ *                                                                           completionHandler: and
+ *                                                                           dataTaskPromiseWithRequest:activity:
+ *   -[AMSBagNetworkTask URLSessionPromise]                                  gone; _bagURLSession is the nearest
+ *   -[AMSBagActiveAccountProvider _bagAccountFor...:mustContainStorefront:] grew sync:completion:
+ *   ams_addAnisetteHeadersForAccount:type:bag: (NSMutableURLRequest)        +[AMSURLRequestDecoration
+ *                                                                           addAnisetteHeadersToRequest:
+ *                                                                           account:type:bag:]
+ *   ams_addStoreFrontHeaderForAccount:client:withBag: (NSMutableURLRequest) +[AMSURLRequestDecoration
+ *                                                                           addStoreFrontHeaderToRequest:
+ *                                                                           forAccount:mediaType:bag:]
+ *   ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:           grew excludeAccountIdentifierCookies:
+ *                                                                           (and an Asynchronously twin)
+ *   -[__NSCFURLSessionTask cancel]                                          -[__NSCFLocalSessionTask cancel]
+ *   -[ACAccountStore _ams_localiTunesAccountAfterUpdatingStorefront:]       gone; the ...ForAccountMediaType:
+ *                                                                           updateStorefront: row already stands in
+ *   -[ACAccountStore accountsWithAccountTypeIdentifier:]                    gone; the plural and asynchronous
+ *                                                                           doors below are the ones 27 has
+ *   -[AMSBag objectForKey:]                                                 gone; the typed ...ForKey: remain
+ *
+ * The two that only became class methods keep their old (watching) functions. The rest get the functions
+ * here, which WATCH ONLY: they count and pass through, and none of them answers for the real method,
+ * rewrites a request or adds a header. What the old replacements did on top of watching (the proxy
+ * rewrite in _prepareRequest and performRequest, the empty answer for the blocking cookies call, the
+ * anisette put on the apiToken request) was measured on names iOS 27 no longer has; it is not carried
+ * over to methods whose return values nobody has looked at yet.
+ */
+#define WATCH27(name, count, params, args) \
+static void *(*old_##name) params; \
+static void * \
+new_##name params \
+{ \
+	unsigned n = step_in(count); \
+	void *result = old_##name args; \
+	step_out(count, n, result != NULL); \
+	return result; \
+}
+WATCH27(prepareRequest27, COUNT_prepareRequest27, (id self, SEL cmd, void *a, void *b), (self, cmd, a, b))
+WATCH27(dataTaskHandler27, COUNT_dataTaskHandler27, (id self, SEL cmd, void *a, void *b), (self, cmd, a, b))
+WATCH27(dataTaskPromiseActivity27, COUNT_dataTaskPromiseActivity27, (id self, SEL cmd, void *a, void *b),
+    (self, cmd, a, b))
+WATCH27(bagSession27, COUNT_bagSession27, (id self, SEL cmd), (self, cmd))
+WATCH27(bagAccount27, COUNT_bagAccount27, (id self, SEL cmd, void *a, void *b, void *c, void *d),
+    (self, cmd, a, b, c, d))
+WATCH27(addCookies5, COUNT_addCookies5, (id self, SEL cmd, void *a, void *b, void *c, void *d, void *e),
+    (self, cmd, a, b, c, d, e))
+WATCH27(addCookiesAsync5, COUNT_addCookiesAsync5, (id self, SEL cmd, void *a, void *b, void *c, void *d, void *e),
+    (self, cmd, a, b, c, d, e))
+/* the two that moved to AMSURLRequestDecoration: the request is now the first argument, the receiver the class */
+WATCH27(addAnisette27, COUNT_addAnisette, (id self, SEL cmd, void *request, void *account, void *type, void *bag),
+    (self, cmd, request, account, type, bag))
+WATCH27(addStorefrontHeader27, COUNT_addStorefrontHeader,
+    (id self, SEL cmd, void *request, void *account, void *media, void *bag), (self, cmd, request, account, media, bag))
+
+/*
+ * The finish funnel under its iOS 27 name. It counts and marks the promise finished, as the old one does, but
+ * does not print small response bodies: on 27 that would be new output, and a sign-in's bodies are not for
+ * the console.
+ */
+static void *(*old_finishFunnel27)(id, SEL, void *, void *, void *);
+static void *
+new_finishFunnel27(id self, SEL cmd, void *a, void *b, void *c)
+{
+	void *result;
+
+	entered[COUNT_finishFunnel]++;
+	note_finished((void *)self);
+	result = old_finishFunnel27(self, cmd, a, b, c);
+	returned[COUNT_finishFunnel]++;
+	return result;
+}
+
+/* iOS 27's concrete -cancel: __NSCFLocalDataTask inherits it from here, and the base class's is never reached */
+static void (*old_localsession_cancel)(id, SEL);
+static void
+new_localsession_cancel(id self, SEL cmd)
+{
+	cancel_note(self);
+	old_localsession_cancel(self, cmd);
+}
+
 static struct replacement replacements[] = {
 	{ "ISAMSBagShim", "arrayForKey:", false, (IMP)new_arrayForKey_store, (IMP *)&old_arrayForKey_store, false },
 	/* the path the store's reachability gate reads: said every run, forced only on the switch */
@@ -8692,6 +8854,35 @@ static struct replacement replacements[] = {
 	{ "NSURLRequest", "initWithURL:cachePolicy:timeoutInterval:", false, (IMP)new_req_initURL,
 	  (IMP *)&old_req_initURL, false },
 	{ "NSMutableURLRequest", "setURL:", false, (IMP)new_mreq_setURL, (IMP *)&old_mreq_setURL, false },
+	/*
+	 * iOS 27's names (see "THE SAME STEPS UNDER iOS 27'S NAMES"). The rows above that name what 27 lacks
+	 * stay for the systems that have them; a row whose selector is absent is skipped, and no system has
+	 * both of a pair, so the two that share a function with their older row share its old_ pointer.
+	 */
+	{ "AMSBagNetworkTask", "_queryItemsForClientInfo:profile:profileVersion:cookieNames:account:storefront:", true,
+	  (IMP)new_query_items, (IMP *)&old_query_items, false },
+	{ "AMSBagNetworkTask", "_URLCookieNamesForProfile:", true, (IMP)new_cookie_names, (IMP *)&old_cookie_names, false },
+	/* watched only */
+	{ "AMSMutablePromise", "finishWithResult:error:logDuplicateFinishes:", false, (IMP)new_finishFunnel27,
+	  (IMP *)&old_finishFunnel27, false },
+	{ "AMSURLSession", "_prepareRequest:logUUID:", false, (IMP)new_prepareRequest27, (IMP *)&old_prepareRequest27, false },
+	{ "AMSURLSession", "dataTaskWithRequest:completionHandler:", false, (IMP)new_dataTaskHandler27,
+	  (IMP *)&old_dataTaskHandler27, false },
+	{ "AMSURLSession", "dataTaskPromiseWithRequest:activity:", false, (IMP)new_dataTaskPromiseActivity27,
+	  (IMP *)&old_dataTaskPromiseActivity27, false },
+	{ "AMSBagNetworkTask", "_bagURLSession", false, (IMP)new_bagSession27, (IMP *)&old_bagSession27, false },
+	{ "AMSBagActiveAccountProvider", "_bagAccountForAccountMediaType:mustContainStorefront:sync:completion:", false,
+	  (IMP)new_bagAccount27, (IMP *)&old_bagAccount27, false },
+	{ "NSMutableURLRequest", "ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:excludeAccountIdentifierCookies:",
+	  false, (IMP)new_addCookies5, (IMP *)&old_addCookies5, false },
+	{ "NSMutableURLRequest",
+	  "ams_addCookiesAsynchronouslyForAccount:clientInfo:bag:cleanupGlobalCookies:excludeAccountIdentifierCookies:",
+	  false, (IMP)new_addCookiesAsync5, (IMP *)&old_addCookiesAsync5, false },
+	{ "AMSURLRequestDecoration", "addAnisetteHeadersToRequest:account:type:bag:", true, (IMP)new_addAnisette27,
+	  (IMP *)&old_addAnisette27, false },
+	{ "AMSURLRequestDecoration", "addStoreFrontHeaderToRequest:forAccount:mediaType:bag:", true,
+	  (IMP)new_addStorefrontHeader27, (IMP *)&old_addStorefrontHeader27, false },
+	{ "__NSCFLocalSessionTask", "cancel", false, (IMP)new_localsession_cancel, (IMP *)&old_localsession_cancel, false },
 };
 
 static size_t
@@ -8939,12 +9130,34 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 	}
 }
 
+/*
+ * OUR OWN PAGES IN THE APP STORE APP (HAKIOS_STORE_PAGES=1; inject_storepages.m, libscion_storepages.dylib). Apple's
+ * pages do not load here, so when asked the App Store app also gets ios-hyper's pages made from the source lists
+ * the owner adds: nothing of Apple's catalogue, no Apple ID, nothing decrypted. Loaded from here and not by the
+ * kernel's injection list, so it needs no new boot image; off (the default), Apple's own pages are left as they are,
+ * because the library puts a tab bar of its own over them.
+ */
+static void
+storepages_load(const char *name)
+{
+	void *handle;
+
+	if (name == NULL || strcmp(name, "AppStore") != 0 || !noisy("HAKIOS_STORE_PAGES")) {
+		return;
+	}
+	handle = dlopen("/usr/lib/libscion_storepages.dylib", RTLD_NOW);
+	say("hakios: store: HAKIOS_STORE_PAGES: libscion_storepages.dylib %s%s\n", handle != NULL ? "loaded" : "NOT loaded: ",
+	    handle != NULL ? "" : dlerror());
+}
+
 __attribute__((constructor))
 static void
 hakios_store_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
+
+	storepages_load(name);
 
 	/*
 	 * libsystem_trace's one-time setup, here, before this library has a thread of its own: done later, on

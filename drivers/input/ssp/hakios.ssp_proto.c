@@ -94,14 +94,11 @@ ssp_send(const uint8_t *p, uint16_t n)
 	if (n > 64) {
 		return false;
 	}
-	if (req_len) {
-		body[0] = (uint8_t)n;
-		body[1] = (uint8_t)(n >> 8);
-		memcpy(body + 2, p, n);
-		k = shub_rpc_put(pay, (uint16_t)req_rpc, body, (uint16_t)(n + 2));
-	} else {
-		k = shub_rpc_put(pay, (uint16_t)req_rpc, p, n);
-	}
+	/* RPC 0x20, [u16 n][bytes]: the shape of the hub's own RPC 0x21 (it was shub_req_rpc= and shub_req_len=) */
+	body[0] = (uint8_t)n;
+	body[1] = (uint8_t)(n >> 8);
+	memcpy(body + 2, p, n);
+	k = shub_rpc_put(pay, SHUB_RPC_SENSOR_REQ, body, (uint16_t)(n + 2));
 	return send_packet(0, pay, (uint16_t)k, false);
 }
 

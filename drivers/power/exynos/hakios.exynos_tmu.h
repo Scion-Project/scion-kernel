@@ -202,6 +202,20 @@ tmu_reading_ok(uint32_t code, int32_t mc)
 }
 
 /*
+ * tmu=3, one read: does it count towards the stop? good: how many SoC sensors gave a reading, hottest_mc the hottest of
+ * them. The battery's limit (0: none) is asked whether or not any SoC sensor read: a TMU block that stopped answering
+ * does not switch the battery's limit off with it.
+ */
+static inline bool
+tmu_read_hot(unsigned good, int32_t hottest_mc, uint32_t stop_c, bool battery_known, int battery_c, uint32_t batt_stop_c)
+{
+	bool soc_hot = good != 0 && hottest_mc >= (int32_t)stop_c * 1000;
+	bool batt_hot = batt_stop_c != 0 && battery_known && battery_c >= (int)batt_stop_c;
+
+	return soc_hot || batt_hot;
+}
+
+/*
  * The zones: which sensors of which block (the dt's "sensors" masks: BIG 94 = 1,2,3,4,6 and LITTLE 32 = 5 of TMU_TOP; G3D 2
  * = 1 and ISP 4 = 2 of TMU_SUB), and two of each zone's trips from thermal-zones: where Android starts to cool it (BIG
  * big-control-temp 83, the power allocator's target, and hotplug_out_threshold 96 takes the big cores away; LITTLE

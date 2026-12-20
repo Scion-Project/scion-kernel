@@ -535,6 +535,24 @@ drop_9v:
 	return o;
 }
 
+/*
+ * What of a step's answer a guard writes. The input limit whenever the rules gave one, charging on or off: on a stop under
+ * 9 V (hot, cold, a fault, the session's time) chg_step() turns charging off AND lowers the input to the pre-AFC limit
+ * until VBUS is back at 5 V, and a guard that wrote the input only while charging left the 9 V limit in. The charge
+ * current only while charging (off, it means nothing).
+ */
+static inline bool
+chg_writes_input(const struct chg_out *o)
+{
+	return o->input_ma != 0;
+}
+
+static inline bool
+chg_writes_charge(const struct chg_out *o)
+{
+	return o->enable && o->charge_ma != 0;
+}
+
 /* The answer to the 9 V request (OPCODE_READ: the opcode, the result, VBADC): true only for result 0 with VBUS in the
  * 7.5-10.5 V bands, read again from USBC_STATUS1 as well (Samsung: AFC_CHARGER_9V for those bands). */
 static inline bool

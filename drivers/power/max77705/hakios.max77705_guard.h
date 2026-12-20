@@ -193,10 +193,10 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	}
 	mode = in.cnfg00 & 0x0Fu;
 	ok = true;
-	if (o.enable && o.input_ma != 0) {
+	if (chg_writes_input(&o)) {         /* (also with charging off: the rules lower it on a stop under 9 V) */
 		ok = chg_set("input limit (CNFG_09)", CHG_REG_CNFG_09, in.cnfg09, CHG_CNFG09_LIM_MASK, chg_input_code(o.input_ma)) && ok;
 	}
-	if (o.enable && o.charge_ma != 0) {
+	if (chg_writes_charge(&o)) {
 		ok = chg_set("charge current (CNFG_02)", CHG_REG_CNFG_02, in.cnfg02, CHG_CNFG02_CC_MASK, chg_charge_code(o.charge_ma)) && ok;
 	}
 	if (!ok && chg_mode >= 2) {
