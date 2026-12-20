@@ -2,10 +2,17 @@
 # SPDX-License-Identifier: MIT-0
 """launchd-daemon.py ROOT PLIST [--undo] : register or remove a LaunchDaemon on an iOS 27 root.
 
-Installs PLIST as /Library/LaunchDaemons/<Label>.plist and merges its dictionary
-into /System/Library/xpc/launchd.plist under LaunchDaemons, recording prior state
+Installs PLIST as /System/Library/LaunchDaemons/<Label>.plist and merges its dictionary
+into /System/Library/xpc/launchd.plist under LaunchDaemons (keyed by that path, with
+LimitLoadToSessionType = System unless the plist names a session), recording prior state
 under /usr/local/share/scion/daemons/<Label>.plist so --undo restores the root
 idempotently.
+
+A job keyed under /Library/LaunchDaemons in that cache is not started at boot on the S9
+port (20 Dec, phone 2, 27.2: none of the four Apple-services daemons ran); keyed under
+/System/Library/LaunchDaemons with LimitLoadToSessionType = System all four ran at boot
+(phone 1, 27.3), so the jobs live beside Apple's own. A copy left under /Library/LaunchDaemons by an older run of this
+tool (and its /Library key in the cache) is removed on install and on --undo.
 """
 from __future__ import annotations
 
@@ -44,12 +51,29 @@ def prune_empty_dirs(path: Path, stop_at: Path) -> None:
         cur = cur.parent
 
 
+DAEMON_DIR = "System/Library/LaunchDaemons"
+LEGACY_DIR = "Library/LaunchDaemons"
+
+
+def job_key(label: str) -> str:
+    return f"/{DAEMON_DIR}/{label}.plist"
+
+
+def drop_legacy(root: Path, jobs: dict, label: str) -> bool:
+    """Remove an older /Library/LaunchDaemons install of LABEL; True if the cache changed."""
+    legacy = root / LEGACY_DIR / f"{label}.plist"
+    if legacy.exists():
+        legacy.unlink()
+    return jobs.pop(f"/{LEGACY_DIR}/{label}.plist", None) is not None
+
+
 def install_daemon(root: Path, plist_path: Path) -> None:
     job = load_plist(plist_path)
     if not isinstance(job, dict) or not job.get("Label"):
         raise SystemExit(f"launchd-daemon: {plist_path} has no Label")
     label = str(job["Label"])
-    key = f"/Library/LaunchDaemons/{label}.plist"
+    job.setdefault("LimitLoadToSessionType", "System")
+    key = job_key(label)
     lp_path = root / "System/Library/xpc/launchd.plist"
     if not lp_path.is_file():
         raise SystemExit(f"launchd-daemon: {lp_path} missing (not an iOS root?)")
@@ -62,15 +86,22 @@ def install_daemon(root: Path, plist_path: Path) -> None:
     ov = load_plist(ov_path)
 
     state_path = root / "usr/local/share/scion/daemons" / f"{label}.plist"
-    if not state_path.exists():
-        state: dict[str, object] = {"label": label, "key": key}
+    state = load_plist(state_path)
+    if not isinstance(state, dict):
+        state = {"label": label, "key": key}
         if key in cache["LaunchDaemons"]:
             state["prev_job"] = cache["LaunchDaemons"][key]
         if isinstance(ov, dict) and label in ov:
             state["prev_override"] = ov[label]
         write_plist(state_path, state, plistlib.FMT_XML, 0o644)
+    elif state.get("key") != key:
+        # recorded by an older run under /Library/LaunchDaemons: its prev_job belonged to that key
+        state.pop("prev_job", None)
+        state["key"] = key
+        write_plist(state_path, state, plistlib.FMT_XML, 0o644)
 
-    daemon_dst = root / "Library/LaunchDaemons" / f"{label}.plist"
+    drop_legacy(root, cache["LaunchDaemons"], label)
+    daemon_dst = root / DAEMON_DIR / f"{label}.plist"
     write_plist(daemon_dst, job, plistlib.FMT_XML, 0o644)
 
     cache["LaunchDaemons"][key] = job
@@ -93,18 +124,18 @@ def undo_daemon(root: Path, plist_or_label: str) -> None:
     else:
         label = plist_or_label
 
-    key = f"/Library/LaunchDaemons/{label}.plist"
+    key = job_key(label)
     lp_path = root / "System/Library/xpc/launchd.plist"
     ov_path = root / "private/var/db/com.apple.xpc.launchd/disabled.plist"
     state_path = root / "usr/local/share/scion/daemons" / f"{label}.plist"
-    daemon_dst = root / "Library/LaunchDaemons" / f"{label}.plist"
+    daemon_dst = root / DAEMON_DIR / f"{label}.plist"
 
     state = load_plist(state_path)
     if lp_path.is_file():
         cache = load_plist(lp_path)
         if isinstance(cache, dict) and isinstance(cache.get("LaunchDaemons"), dict):
             jobs = cache["LaunchDaemons"]
-            changed = False
+            changed = drop_legacy(root, jobs, label)
             if isinstance(state, dict) and "prev_job" in state:
                 jobs[key] = state["prev_job"]
                 changed = True
@@ -122,6 +153,9 @@ def undo_daemon(root: Path, plist_or_label: str) -> None:
 
     if daemon_dst.exists():
         daemon_dst.unlink()
+    legacy = root / LEGACY_DIR / f"{label}.plist"
+    if legacy.exists():
+        legacy.unlink()
     if state_path.exists():
         state_path.unlink()
         prune_empty_dirs(state_path.parent, root / "usr")

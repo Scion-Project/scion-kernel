@@ -54,10 +54,10 @@ if [ "${ENABLE_APPLE_SERVICES:-1}" != 0 ]; then
   [ -e "$MNT$p" ] && OWN_755+=("$p")
  done
  for p in \
-  /Library/LaunchDaemons/org.unixnu.anisetted.plist \
-  /Library/LaunchDaemons/org.scion.fairplayd.plist \
-  /Library/LaunchDaemons/org.scion.sapd.plist \
-  /Library/LaunchDaemons/org.unixnu.corefp-helper.plist \
+  /System/Library/LaunchDaemons/org.unixnu.anisetted.plist \
+  /System/Library/LaunchDaemons/org.scion.fairplayd.plist \
+  /System/Library/LaunchDaemons/org.scion.sapd.plist \
+  /System/Library/LaunchDaemons/org.unixnu.corefp-helper.plist \
   /System/Library/xpc/launchd.plist; do
   [ -e "$MNT$p" ] && OWN_644+=("$p")
  done

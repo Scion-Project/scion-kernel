@@ -45,6 +45,27 @@ def install(library, output):
     output.chmod(0o755)
 
 
+
+def safe_extract(source, work):
+    """tarfile's 'data' filter where Python has it (3.12+, and backports); else the same refusals by hand
+    (macOS's /usr/bin/python3 is 3.9: no filter= argument)."""
+    if hasattr(tarfile, 'data_filter'):
+        source.extractall(work, filter='data')
+        return
+    root = Path(work).resolve()
+    for member in source.getmembers():
+        target = (root / member.name).resolve()
+        if root != target and root not in target.parents:
+            raise ValueError('source archive member outside the tree: ' + member.name)
+        if member.issym() or member.islnk():
+            link = Path(member.linkname)
+            dest = (target.parent / link).resolve() if member.issym() else (root / link).resolve()
+            if link.is_absolute() or (root != dest and root not in dest.parents):
+                raise ValueError('source archive link outside the tree: ' + member.name)
+        if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+            raise ValueError('source archive member of a special type: ' + member.name)
+    source.extractall(work)
+
 def build(output, host=False, arch=None):
     # Resolve through tools/ios27/appsync to share the gitignored build cache.
     cache = ROOT.parents[2] / 'build/cache/appsync-signer'
@@ -91,7 +112,7 @@ def build(output, host=False, arch=None):
         sources = {}
         for name, archive in fetched.items():
             with tarfile.open(archive) as source:
-                source.extractall(work, filter='data')
+                safe_extract(source, work)
             sources[name] = work / SOURCES[name]['directory']
         flags = ['-target', target, '-isysroot', sdk, '-O2']
         crypto_key = hashlib.sha256(json.dumps([SOURCES['openssl'], sdk, target, openssl_target,
