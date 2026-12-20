@@ -17,3 +17,5 @@ driver BCM4361_BT
 	help    /dev/cu.bluetooth, the kernel control com.apple.uart.bluetooth that iOS's BlueTool and bluetoothd open, and a
 	help    "bluetooth" registry entry for bluetoothd; userland's BT=1 has iOS use it). No host stack in the kernel. Needs
 	help    the phone's bcm4361B2 .hcd (its VENDOR, with ufs=2, or fw-bt/; BLUETOOTH.md of starlte)
+	help    The Galaxy S8's (Exynos 8895) from its table: UART_BT without a USI, BT_EN a GPIO of FSYS1 (no expander), the
+	help    PMIC's 32 kHz buffer through ACPM, the bcm4361B0 .hcd (scion-greatlte's Note8 port), not yet run on one

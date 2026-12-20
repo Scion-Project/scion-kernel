@@ -155,6 +155,15 @@
 /* CMU: a gate is open while hardware runs it (MANUAL, bit 20, clear) or it is forced on (MANUAL and CG_VAL, bit 21) */
 #define GATE_MANUAL             (1u << 20)
 #define GATE_CG_VAL             (1u << 21)
+#ifdef EXYNOS_PCIE_PHY_8895
+static const struct { uint16_t off; const char *name; } gates[] = {
+	{ 0x2000, "PHY_REFCLK_IN" }, { 0x203C, "DBI_ACLK_0" }, { 0x2044, "PHY_APB" }, { 0x2048, "MSTR_ACLK_0" },
+	{ 0x2050, "SUB_CTRL_APB" }, { 0x2058, "PCS_APB" }, { 0x205C, "SLV_ACLK_0" },
+};
+static const struct { uint16_t off; const char *name; } qchs[] = {
+	{ 0x3024, "APB" }, { 0x3028, "DBI" }, { 0x302C, "MSTR" }, { 0x303C, "PCS" }, { 0x3040, "PHY" }, { 0x3000, "SOCPLL" },
+};
+#else
 static const struct { uint16_t off; const char *name; } gates[] = {
 	{ 0x2000, "PHY_REFCLK_IN" }, { 0x2038, "DBI_ACLK" }, { 0x203C, "PHY_APB" }, { 0x2040, "MSTR_ACLK" },
 	{ 0x2044, "SUB_CTRL_APB" }, { 0x2048, "PCS_APB" }, { 0x204C, "SLV_ACLK" }, { 0x20B0, "XIU_DBI" },
@@ -163,6 +172,7 @@ static const struct { uint16_t off; const char *name; } gates[] = {
 static const struct { uint16_t off; const char *name; } qchs[] = {
 	{ 0x302C, "APB" }, { 0x3030, "DBI" }, { 0x3034, "MSTR" }, { 0x3038, "PCS" }, { 0x303C, "PHY" }, { 0x3000, "SOCPLL" },
 };
+#endif
 
 /* GPIO banks (bank_type_6/7: CON 4 bits a pin at +0, DAT 1 bit at +4, PUD 4 bits at +8) */
 #define BANK_GPG0               0x080   /* PERIC0 */
@@ -174,6 +184,22 @@ static const struct { uint16_t off; const char *name; } qchs[] = {
 #define PIN_CLKREQ              0       /* gpf2 */
 #define PIN_HOST_WAKE           7       /* gpa0 */
 #define PIN_PCIE_WAKE           2       /* gpa3 */
+#ifdef EXYNOS_PCIE_PIN_BANK
+/*
+ * The Exynos 8895 (scion-greatlte): WLAN_REG_ON is in FSYS1's GPIO, in the bank of PERST# and CLKREQ#; the names above
+ * stay, their places are the 8895's. Its config window is 2 KB.
+ */
+#undef GPIO_PERIC0_PA
+#define GPIO_PERIC0_PA          EXYNOS_GPIO_FSYS1_PA
+#undef BANK_GPG0
+#define BANK_GPG0               EXYNOS_PCIE_PIN_BANK
+#undef BANK_GPF2
+#define BANK_GPF2               EXYNOS_PCIE_PIN_BANK
+#undef PIN_WLAN_EN
+#define PIN_WLAN_EN             EXYNOS_PCIE_PIN_WLAN_EN
+#undef CFG_SIZE
+#define CFG_SIZE                EXYNOS_PCIE_CFG_SIZE
+#endif
 
 #define BCM_VENDOR              0x14e4
 #define WIFI_TURNON_MS          200     /* dhd_custom_exynos.c, WIFI_TURNON_DELAY */
@@ -243,6 +269,26 @@ say_pins(const char *when)
 
 /* ---- the PHY (pci-exynos9810_cal.c, channel 0) ------------------------------------------------------------------ */
 
+#ifdef EXYNOS_PCIE_PHY_8895
+/* the Exynos 8895's (scion-greatlte): the common block, then the transceiver's 156 words from 0x30 */
+static const uint8_t phy_cmn[48] = {
+	0x01, 0xE1, 0x05, 0x00, 0x88, 0x88, 0x88, 0x04, 0x31, 0x45, 0x65, 0x24, 0x33, 0x08, 0xA4, 0xFC,
+	0xC6, 0x05, 0xE6, 0x80, 0x00, 0x00, 0x00, 0x00, 0x60, 0x11, 0x00, 0x90, 0x10, 0x04, 0x4E, 0x8E,
+	0xC0, 0xFF, 0x9B, 0x52, 0x22, 0x73, 0x47, 0x8C, 0x40, 0x00, 0x22, 0xFF, 0xFF, 0xFF, 0x00, 0x80,
+};
+static const uint8_t phy_trsv[156] = {
+	0x31, 0x40, 0x37, 0x99, 0x85, 0x00, 0xC0, 0xFF, 0xFF, 0x3F, 0x8C, 0xC8, 0x02, 0x01, 0x88, 0x80,
+	0x06, 0x90, 0x68, 0x66, 0x09, 0x31, 0x42, 0x44, 0xC6, 0x18, 0x03, 0x33, 0x58, 0xE7, 0x20, 0x22,
+	0x80, 0x38, 0x05, 0x85, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x55, 0x15, 0xAC, 0xAA, 0x3E, 0x00,
+	0x00, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x85, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x81, 0x40, 0x37, 0x99, 0x85, 0x00, 0xC0, 0xFF, 0xFF, 0x3F, 0x8C, 0xC8, 0x02, 0x01, 0x88, 0x80,
+	0x06, 0x90, 0x68, 0x66, 0x09, 0x31, 0x42, 0x44, 0xC6, 0x18, 0x03, 0x33, 0x58, 0xE7, 0x20, 0x22,
+	0x80, 0x38, 0x05, 0x85, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x55, 0x15, 0xAC, 0xAA, 0x3E, 0x00,
+	0x00, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x85, 0xFF, 0x00,
+};
+#else
 /* the common block (26 MHz reference, Gen2), written from the PHY's offset 0 a word a byte */
 static const uint8_t phy_cmn[48] = {
 	0x01, 0xE1, 0x05, 0x00, 0x88, 0x88, 0x88, 0x0C, 0x61, 0x45, 0x65, 0x24, 0x33, 0x18, 0xE3, 0xFC,
@@ -258,6 +304,7 @@ static const uint8_t phy_trsv[80] = {
 	0x00, 0x00, 0x20, 0x3F, 0x00, 0x03, 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x85, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
+#endif
 
 /* exynos_phy_check_rx_elecidle(): PCS +0xEC bit 3, 1 = ignore the receiver's electrical idle while DBI is used */
 static void
@@ -270,10 +317,15 @@ rx_elecidle_ignore(bool ignore)
 static void
 phy_power_down_clear(void)
 {
+#ifdef EXYNOS_PCIE_PHY_8895
+	wr(phy, 0x20 * 4, 0xC0);
+	wr(phy, 0xA7 * 4, 0x7E);
+#else
 	set_bits(pcs, 0x100, 1u << 6, 0);
 	set_bits(pcs, 0x104, 1u << 7, 0);
 	wr(phy, 0x20 * 4, 0xC0);
 	wr(phy, 0x57 * 4, 0x7E);
+#endif
 }
 
 static void
@@ -293,6 +345,39 @@ phy_config(void)
 {
 	uint32_t v;
 
+#ifdef EXYNOS_PCIE_PHY_8895
+	/* the Exynos 8895's order (scion-greatlte): SYSREG's words, the resets, the tables, the PCS, the resets released, the
+	 * tables again */
+	wr(sysreg, 0x44, rd(sysreg, 0x44) & ~(1u << 1));
+	v = rd(sysreg, 0x50);
+	v = (v & ~(0xfu << 4) & ~(0xfu << 2)) | (0x3u << 2);
+	wr(sysreg, 0x50, v & ~(1u << 1));
+	wr(elbi, ELBI_MAC_RST, 0);
+	delay(10);
+	wr(elbi, ELBI_PHY_RST, 0);
+	delay(10);
+	pulse(ELBI_PCS_G_RST, 10);
+	for (unsigned pass = 0; pass < 2; pass++) {
+		for (unsigned i = 0; i < sizeof(phy_cmn); i++) {
+			wr(phy, 4 * i, phy_cmn[i]);
+		}
+		for (unsigned i = 0; i < sizeof(phy_trsv); i++) {
+			wr(phy, 4 * (0x30 + i), phy_trsv[i]);
+		}
+		if (pass == 1) {
+			break;
+		}
+		wr(phy, 0x5C * 4, 0x14);
+		wr(pcs, 0xF8, 0x70);
+		wr(pcs, 0x100, 0x81);
+		wr(pcs, 0x104, 0x50);
+		wr(pcs, 0x0C, rd(pcs, 0x0C) | (1u << 4));
+		wr(elbi, ELBI_MAC_RST, 1);
+		delay(10);
+		wr(elbi, ELBI_PHY_RST, 1);
+		delay(10);
+	}
+#else
 	/* SYSREG_FSYS1: the PCS's high speed, and lane 0 */
 	set_bits(sysreg, 0x44, 1u << 1, 1u << 1);
 	v = rd(sysreg, 0x50);
@@ -324,6 +409,7 @@ phy_config(void)
 	wr(pcs, 0xD0, v);
 	v &= ~(0x3u << 6);
 	wr(pcs, 0xD0, v);
+#endif
 }
 
 /* ---- DBI: the core's own registers (exynos_pcie_rd/_wr_own_conf: guarded while there is no link) --------------- */
@@ -411,8 +497,13 @@ look_gates(bool ungate)
 {
 	bool open = true;
 
+#ifdef EXYNOS_PCIE_CMU_TOP_GATE
+	say("exynos_pcie: 1: CMU_TOP GATE_CLKCMU_FSYS1_PCIE %08x; CMU_FSYS1 MUX_CLKCMU_FSYS1_PCIE_USER %08x\n",
+	    rd(cmu_top, EXYNOS_PCIE_CMU_TOP_GATE), rd(cmu, EXYNOS_PCIE_CMU_MUX_USER));
+#else
 	say("exynos_pcie: 1: CMU_TOP GATE_CLKCMU_FSYS1_PCIE %08x; CMU_FSYS1 MUX_CLKCMU_FSYS1_PCIE_USER %08x\n",
 	    rd(cmu_top, 0x074), rd(cmu, 0x180));
+#endif
 	for (unsigned i = 0; i < sizeof(gates) / sizeof(gates[0]); i++) {
 		uint32_t v = rd(cmu, gates[i].off);
 		bool closed = (v & GATE_MANUAL) && !(v & GATE_CG_VAL);
@@ -538,12 +629,21 @@ enumerate(void)
 
 	uint32_t id, class, hdr, sub, next = MEM_PA;
 
+#ifdef EXYNOS_PCIE_BAR0_PA
+	say("exynos_pcie: 5: the iATU: region 0 to type 0 configuration of 1:00.0 at %#lx, region 1 to BAR2 at %#lx, "
+	    "region 2 to BAR0 (%#lx to bus %#x)\n", CFG_PA, MEM_PA, EXYNOS_PCIE_BAR0_PA, EXYNOS_PCIE_BAR0_BUS);
+	atu_outbound(0, ATU_TYPE_CFG0, CFG_PA, CFG_SIZE, 1u << 24);
+	atu_outbound(1, ATU_TYPE_MEM, MEM_PA, EXYNOS_PCIE_BAR2_SIZE, MEM_PA);
+	atu_outbound(2, ATU_TYPE_MEM, EXYNOS_PCIE_BAR0_PA, EXYNOS_PCIE_BAR0_SIZE, EXYNOS_PCIE_BAR0_BUS);
+	dbi_wr(DBI_MEM_WINDOW, EXYNOS_PCIE_MEM_WINDOW);
+#else
 	say("exynos_pcie: 5: the iATU: region 1 to type 0 configuration of 1:00.0 at %#lx, region 0 to memory at %#lx\n",
 	    CFG_PA, MEM_PA);
 	atu_outbound(1, ATU_TYPE_CFG0, CFG_PA, CFG_SIZE, 1u << 24);
 	atu_outbound(0, ATU_TYPE_MEM, MEM_PA, MEM_SIZE, MEM_PA);
 	/* the bridge's memory window: 0x11800000 to 0x126FFFFF (1 MB granules inside "ranges") */
 	dbi_wr(DBI_MEM_WINDOW, (0x126Fu << 16) | 0x1180u);
+#endif
 
 	id = cfg_rd(0x00);
 	if ((id & 0xffff) == 0xffff || id == 0) {
@@ -603,6 +703,35 @@ enumerate(void)
 		if (!is64) {
 			size &= 0xffffffffu;
 		}
+#ifdef EXYNOS_PCIE_BAR0_PA
+		/* the 8895's two BARs at the bus addresses its iATU regions give them, written until they read back */
+		if (b == 0 || b == 2) {
+			uint32_t bus = b == 0 ? EXYNOS_PCIE_BAR0_BUS : (uint32_t)MEM_PA;
+			uint64_t cpu = b == 0 ? EXYNOS_PCIE_BAR0_PA : MEM_PA;
+
+			if (b == 2 && size > EXYNOS_PCIE_BAR2_SIZE) {
+				size = EXYNOS_PCIE_BAR2_SIZE;
+			}
+			for (unsigned r = 0; r < 100; r++) {
+				cfg_wr(off, bus | (was & 0xf));
+				if (is64) {
+					cfg_wr(off + 4, 0);
+				}
+				if ((cfg_rd(off) & ~0xfu) == bus) {
+					break;
+				}
+			}
+			say("exynos_pcie: 5: BAR%u: %#llx bytes at bus %#x, the CPU's %#llx (read back %08x)\n", b, size, bus,
+			    cpu, cfg_rd(off));
+			bar_address[b] = cpu;
+			bar_size[b] = size;
+			placed = true;
+			if (is64) {
+				b++;
+			}
+			continue;
+		}
+#endif
 		next = (uint32_t)((next + size - 1) & ~(size - 1));
 		if (size == 0 || next + size > MEM_PA + MEM_SIZE) {
 			say("exynos_pcie: 5: BAR%u: %s, %#llx bytes: does not fit the window, left unplaced\n", b,
@@ -711,12 +840,14 @@ hakios_exynos_pcie_intx(bool on)
 #define SYSREG_FSYS1_PA EXYNOS_SYSREG_FSYS1_PA
 #define SHARABILITY     0x700
 #define SHARABLE_CH0    (3u << 8)
+#ifdef EXYNOS_PCIE_GATE_SYSMMU
 #define GATE_SYSMMU     EXYNOS_PCIE_GATE_SYSMMU
 static const struct { uint16_t gate, qch; const char *name; } dma_path[] = {
 	{ 0x2040, 0x3034, "PCIE_GEN2 MSTR_ACLK" }, { 0x20ac, 0, "XIU_D_FSYS1" }, { GATE_SYSMMU, 0x306c, "SYSMMU_FSYS1" },
 	{ 0x2078, 0x3060, "PPMU_FSYS1" }, { 0x2018, 0x3014, "BTM_FSYS1" }, { 0x202c, 0x3024, "LHS_ACEL_D_FSYS1" },
 	{ 0x209c, 0x3070, "SYSREG_FSYS1" },
 };
+#endif
 static vm_offset_t mmu, fsys1_sysreg;
 static bool mmu_clocked, mmu_probe, coherent;
 
@@ -749,6 +880,7 @@ dma_path_open(void)
 	if (fsys1_sysreg == 0) {
 		fsys1_sysreg = ml_io_map(SYSREG_FSYS1_PA, 0x1000);
 	}
+#ifdef EXYNOS_PCIE_GATE_SYSMMU
 	if (mmu_probe && mmu == 0) {
 		mmu = ml_io_map(SYSMMU_PA, 0x1000);
 	}
@@ -770,6 +902,9 @@ dma_path_open(void)
 			mmu_clocked = (v & GATE_MANUAL) && (v & GATE_CG_VAL);
 		}
 	}
+#else
+	say("exynos_pcie: 6: this SoC's data path and SysMMU are not described: left as they are\n");
+#endif
 	if (!mmu_probe) {
 		say("exynos_pcie: 6: the PCIe SysMMU's registers are left alone (wifi_pcie_mmu_probe=1 reads them)\n");
 	} else if (mmu != 0 && mmu_clocked) {
@@ -812,9 +947,11 @@ hakios_exynos_pcie_say_dma(const char *when)
 	if (!handed_over) {
 		return;
 	}
+#ifdef EXYNOS_PCIE_GATE_SYSMMU
 	if (cmu != 0) {
 		say_kept("exynos_pcie: %s: SysMMU gate %08x Q-channel %08x\n", when, rd(cmu, GATE_SYSMMU), rd(cmu, 0x306c));
 	}
+#endif
 	if (mmu_probe && mmu != 0 && mmu_clocked) {
 		say_kept("exynos_pcie: %s: SysMMU CTRL %08x CFG %08x STATUS %08x VERSION %08x INT_STATUS %08x; "
 		    "fault AR %08x (info %08x), AW %08x (info %08x)\n", when,
@@ -857,6 +994,11 @@ hakios_exynos_pcie_intx_ack(void)
 static void
 hand_over(void)
 {
+#ifdef EXYNOS_PCIE_BAR0_PA
+	for (unsigned r = 0; r < 100 && (cfg_rd(0x10) & ~0xfu) != EXYNOS_PCIE_BAR0_BUS; r++) {
+		cfg_wr(0x10, EXYNOS_PCIE_BAR0_BUS | (cfg_rd(0x10) & 0xfu));
+	}
+#endif
 	say("exynos_pcie: 6: 1:00.0's memory decoding on (command bit 1; bus mastering is the radio driver's to set)\n");
 	cfg_wr(0x04, (cfg_rd(0x04) & 0xffffu) | 0x2u);
 	dma_path_open();
