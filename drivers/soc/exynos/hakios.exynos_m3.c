@@ -68,6 +68,7 @@ extern void hakios_esslog_start(void);
 #include <vm/memory_types.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
+#include "hakios.kern.h"
 #include <pexpert/pexpert.h>
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/systm.h>
@@ -132,18 +133,8 @@ static bool m3_read_args, m3_looked, m3_written;
  * Only for a core GenericARMPE is taking off (its bit in hakios_cpu_exit_mask): never at the system's end.
  */
 #define M3_PMU_WIDE_SIZE        0x8000u
-#define M3_INTR_PA              0x14070000u     /* the interrupt generator (sweet_m3off.c) */
 #define M3_INTR_SIZE            0x1000u
-#define M3_CPU_INFORM(core)     (0x0860u + 4u * (core))         /* physical core: A55 n = n, M3 n = 4 + n */
-#define M3_STATUS(n)            (0x2004u + 8u * (n))            /* CLUSTER1_CPUn_STATUS [3:0]: 0xF on, 0 off */
-#define M3_PMU_EVT_GRP2_EN      0x7f08u
-#define M3_INTR_GRP1_STAT       0x0108u
-#define M3_INTR_GRP1_CLEAR      0x010cu
-#define M3_INTR_GRP2_ENABLE     0x0200u
-#define M3_INTR_GRP2_STAT       0x0208u
-#define M3_INTR_GRP2_CLEAR      0x020cu
 #define PSCI_POWER_DOWN         0x10000ull
-extern uint32_t hakios_cpu_exit_mask;   /* osfmk/arm/cpu_common.c: the cores GenericARMPE is taking off */
 static vm_offset_t m3_wide, m3_intr;
 static uint32_t m3_off_lock;
 static uint32_t m3_off_taken;           /* bit n: M3 n given the off sequence, not yet the on one */
@@ -181,7 +172,7 @@ bool hakios_psci_cpu_is_off(int cpu, uint32_t mpidr);
 bool
 hakios_psci_cpu_is_off(__unused int cpu, uint32_t mpidr)
 {
-	return (mpidr & ~3u) == 0x100 && m3_wide != 0 && (m3_rd(m3_wide, M3_STATUS(mpidr & 3u)) & 0xfu) == 0;
+	return (mpidr & ~3u) == 0x100 && m3_wide != 0 && (m3_rd(m3_wide, EXYNOS_M3_PMU_CL1_CPU_STATUS(mpidr & 3u)) & 0xfu) == 0;
 }
 
 /* on the dying core, interrupts off, just before CPU_OFF (psci_smp_cpu_off()): the power_state to pass, 0 for none */
@@ -195,12 +186,12 @@ hakios_psci_cpu_off_prepare(int cpu, uint32_t mpidr)
 		return 0;
 	}
 	m3_off_take_lock();
-	*(volatile uint32_t *)(m3_wide + M3_CPU_INFORM(4 + n)) = 1;     /* C2 */
-	m3_set(m3_intr, M3_INTR_GRP2_ENABLE, bit, true);
-	if ((m3_rd(m3_intr, M3_INTR_GRP1_STAT) & bit) == bit) {
-		m3_set(m3_intr, M3_INTR_GRP1_CLEAR, bit, true);
+	*(volatile uint32_t *)(m3_wide + EXYNOS_M3_PMU_CPU_INFORM(4 + n)) = 1;     /* C2 */
+	m3_set(m3_intr, EXYNOS_M3_INTR_GRP2_ENABLE, bit, true);
+	if ((m3_rd(m3_intr, EXYNOS_M3_INTR_GRP1_STAT) & bit) == bit) {
+		m3_set(m3_intr, EXYNOS_M3_INTR_GRP1_CLEAR, bit, true);
 	}
-	m3_set(m3_wide, M3_PMU_EVT_GRP2_EN, bit, true);
+	m3_set(m3_wide, EXYNOS_M3_PMU_EVT_GRP2_EN, bit, true);
 	__builtin_arm_dsb(0xf);           /* DSB SY */
 	os_atomic_store(&m3_off_lock, 0, release);
 	os_atomic_or(&m3_off_taken, bit, release);
@@ -217,12 +208,12 @@ hakios_psci_cpu_back(__unused int cpu, uint32_t mpidr)
 		return;
 	}
 	m3_off_take_lock();
-	*(volatile uint32_t *)(m3_wide + M3_CPU_INFORM(4 + n)) = 0;
-	m3_set(m3_intr, M3_INTR_GRP2_ENABLE, bit, false);
-	if ((m3_rd(m3_intr, M3_INTR_GRP2_STAT) & bit) == bit) {
-		m3_set(m3_intr, M3_INTR_GRP2_CLEAR, bit, true);
+	*(volatile uint32_t *)(m3_wide + EXYNOS_M3_PMU_CPU_INFORM(4 + n)) = 0;
+	m3_set(m3_intr, EXYNOS_M3_INTR_GRP2_ENABLE, bit, false);
+	if ((m3_rd(m3_intr, EXYNOS_M3_INTR_GRP2_STAT) & bit) == bit) {
+		m3_set(m3_intr, EXYNOS_M3_INTR_GRP2_CLEAR, bit, true);
 	}
-	m3_set(m3_wide, M3_PMU_EVT_GRP2_EN, bit, false);
+	m3_set(m3_wide, EXYNOS_M3_PMU_EVT_GRP2_EN, bit, false);
 	__builtin_arm_dsb(0xf);           /* DSB SY */
 	os_atomic_store(&m3_off_lock, 0, release);
 	os_atomic_and(&m3_off_taken, ~bit, release);
@@ -238,7 +229,7 @@ hakios_m3_power(void)
 		return ~0u;
 	}
 	for (uint32_t n = 0; n < 4; n++) {
-		v |= (m3_rd(m3_wide, M3_STATUS(n)) & 0xfu) << (4 * n);
+		v |= (m3_rd(m3_wide, EXYNOS_M3_PMU_CL1_CPU_STATUS(n)) & 0xfu) << (4 * n);
 	}
 	return v;
 }
@@ -353,7 +344,7 @@ hakios_psci_cpu_on_prepare(int cpu, uint32_t mpidr)
 	if (m3_wide == 0) {
 		/* (here, at boot, in a context that may map: the off sequence runs on a dying core with interrupts off) */
 		m3_wide = ml_io_map(PMU_PA, M3_PMU_WIDE_SIZE);
-		m3_intr = ml_io_map(M3_INTR_PA, M3_INTR_SIZE);
+		m3_intr = ml_io_map(EXYNOS_M3_INTR_GEN_PA, M3_INTR_SIZE);
 	}
 	if (pmu == 0) {
 		pmu = ml_io_map(PMU_PA, PMU_SIZE);

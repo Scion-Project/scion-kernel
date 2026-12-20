@@ -16,6 +16,7 @@
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.battery_charger.h"
 
 
 #define LOADER_BATTERY_MAGIC            0x2154544142574452ULL
@@ -133,7 +134,6 @@ extern void HakiosBatteryReport(const void *state, unsigned size);     /* driver
  * which runs after the file systems and processes are gone, where its sysctl could not be read (taken as "attached": the
  * Note9's slide to power off restarted into TWRP instead of powering off).
  */
-int hakios_battery_charger(void);
 int
 hakios_battery_charger(void)
 {

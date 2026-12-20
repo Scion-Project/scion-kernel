@@ -183,6 +183,7 @@ audio    bsd/dev/hakios.mic_level.h
 audio    bsd/dev/hakios.mic_select.h
 
 power    bsd/dev/hakios.battery.c
+power    bsd/dev/hakios.battery_charger.h
 power    iokit/Kernel/hakios.battery.cpp
 power/max77705 bsd/dev/hakios.max77705.c
 power/max77705 bsd/dev/hakios.max77705_charge.h
@@ -245,12 +246,14 @@ core     bsd/dev/hakios.lowmem.h
 core     bsd/dev/hakios.stubs.c
 core     bsd/dev/hakios.dark.h
 core     bsd/dev/hakios.gic.h
+core     bsd/dev/hakios.kern.h
 core     bsd/dev/hakios.systrace.c
 core     bsd/dev/hakios.exec.c
 soc/exynos bsd/dev/hakios.exynos_hsi2c.c
 soc/exynos bsd/dev/hakios.exynos_spi.c
 soc/exynos bsd/dev/hakios.exynos_gpio.c
 soc/exynos bsd/dev/hakios.exynos_gpio.h
+soc/exynos bsd/dev/hakios.exynos_video.h
 soc/exynos bsd/dev/hakios.exynos_gpio_rmw.h
 soc/exynos bsd/dev/hakios.exynos_acpm.c
 soc/exynos bsd/dev/hakios.soc_runtime.c

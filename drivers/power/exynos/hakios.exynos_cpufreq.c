@@ -155,6 +155,10 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.scion_gov.h>
 #include "hakios.exynos_cpufreq_ceiling.h"
+#include "hakios.dark.h"
+#include "hakios.exynos_video.h"
+#include "hakios.gic.h"
+#include "hakios.kern.h"
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
@@ -422,7 +426,6 @@ policy_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused in
 SYSCTL_PROC(_kern_hakios, OID_AUTO, gov_policy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0,
     policy_sysctl, "I", "the governor's policy: 1 as first, 3 scion, 2 scion without parking, 4 that with frame pacing (gov_policy=)");
 
-extern uint32_t hakios_cpu_exit_mask;          /* osfmk/arm/cpu_common.c: the cores sleep_cores= took off */
 static uint64_t idle_before[MAX_CPUS];
 static bool ever_idle[MAX_CPUS];
 
@@ -654,7 +657,6 @@ big_busy(const struct cluster *c)
 
 
 /* the over-current guard's ties to this tree: the PMIC through hakios.exynos_acpm.c, SPIs through osfmk/arm64/gic_v3_irq.c */
-extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 #define OCPG_PMIC_READ(reg, v)  hakios_acpm_pmic_read(HAKIOS_ACPM_PMIC_PMIC, (reg), (v))
 #define OCPG_SPI_ATTACH         gic_v3_spi_attach
@@ -1206,8 +1208,6 @@ ocpg_start(void)
 #define VIDEO_HOLD_MS           500
 #define VIDEO_TOUCH_MS          2000
 static uint32_t video_big;
-extern uint64_t hakios_exynos_video_last(void);  /* drivers/soc/exynos/hakios.exynos_acpm.c */
-extern bool hakios_panel_asleep(void);
 static uint64_t video_since, video_time;         /* this file's thread: in video mode since (0: not), and the sum */
 static uint32_t video_entries;
 
@@ -1314,8 +1314,6 @@ dev_state_update(uint64_t now)
  */
 #define DARK_WINDOW_MS  200
 static uint32_t dark_window_ms = DARK_WINDOW_MS;
-extern bool hakios_panel_asleep(void);          /* drivers/display/panel/hakios.s6e3ha8.c (stubs.c: never) */
-extern bool hakios_dark_saving(void);           /* ... dark with the screen-off savings on (dark_ab's half) */
 
 /* the window now, in mach_absolute_time units */
 static uint64_t
@@ -2040,7 +2038,6 @@ cluster_setup(struct cluster *c, uint32_t asked_max, uint32_t asked_min, uint32_
  * the scheduler does not see; with the screen off little is read or written, and on the Note9 the phone drew about
  * 400 mA asleep (round 20, a day of use) with all eight cores held up. Dark: 598000 (cpufreq_gov_lit_dark=, 0: as lit).
  */
-extern bool hakios_panel_asleep(void);          /* drivers/display/panel/hakios.s6e3ha8.c (stubs.c: never) */
 static uint32_t
 cluster_floor(const struct cluster *c)
 {
@@ -2063,13 +2060,8 @@ hakios_exynos_cpufreq_gov_start(void)
 	if (PE_parse_boot_argn("cpufreq_gov_dark_window", &value, sizeof(value)) && value <= 1000) {
 		dark_window_ms = value;
 	}
-	{
-		char platform[24] = "";
-
-		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-		video_big = strcmp(platform, "crownlte") == 0 ? 1469000 : 0;
-		(void)PE_parse_boot_argn("cpufreq_video_big", &video_big, sizeof(video_big));
-	}
+	video_big = 1469000;    /* video mode's cap on the M3s (the Note9's measurement); cpufreq_video_big=0: none */
+	(void)PE_parse_boot_argn("cpufreq_video_big", &video_big, sizeof(video_big));
 	value = 1;
 	if (PE_parse_boot_argn("cpufreq_gov_log", &value, sizeof(value)) && value <= 3600) {
 		log_seconds = value;
@@ -2097,13 +2089,7 @@ hakios_exynos_cpufreq_gov_start(void)
 		gov_policy = value;
 	}
 	(void)PE_parse_boot_argn("gov_stat", &gov_stat, sizeof(gov_stat));
-	{
-		/* gov_wake: the Note9's default 1 from round 35 (the GPU's frame floor at the finger, not at the first late frame) */
-		char platform[24] = "";
-
-		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-		gov_wake = strcmp(platform, "crownlte") == 0;
-	}
+	gov_wake = 1;   /* the GPU's frame floor at the finger, not at the first late frame (the Note9's round 35); gov_wake=0: off */
 	(void)PE_parse_boot_argn("gov_wake", &gov_wake, sizeof(gov_wake));
 	(void)PE_parse_boot_argn("ocp_guard", &ocpg_mode, sizeof(ocpg_mode));
 	(void)PE_parse_boot_argn("ocp_guard_flags", &ocpg_flags, sizeof(ocpg_flags));
@@ -2184,14 +2170,8 @@ hakios_exynos_cpufreq_gov_start(void)
 	 * tree); cpufreq_gov_lit_max=2002000 takes it. The level must be in the APM's table, as every rate here is.
 	 */
 	clusters[0].dt_max = 2002000;
-	{
-		/* the Note9: the A55s to Samsung's own policy top, 1950000, unless cpufreq_gov_lit_max= says (widgets: all eight cores busy) */
-		char platform[24] = "";
-
-		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-		if (lit_max == 0 && strcmp(platform, "crownlte") == 0) {
-			lit_max = 1950000;
-		}
+	if (lit_max == 0) {
+		lit_max = 1950000;      /* Samsung's own policy top (the Note9's measurement: widgets, all eight cores busy) */
 	}
 	cluster_setup(&clusters[0], lit_max, lit_min, 1794000, 1053000);
 	{

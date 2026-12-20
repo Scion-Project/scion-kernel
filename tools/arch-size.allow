@@ -28,15 +28,15 @@ drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311
 drivers/haptic/hakios.haptic.c                            1024
 drivers/input/touch/hakios.focaltech_fw.h                 7288
 drivers/input/touch/hakios.goodix.c                       1562
-drivers/media/mfc/hakios.exynos_mfc.c                     1365
+drivers/media/mfc/hakios.exynos_mfc.c                      1366  # +1 (#892): video mode's stamp (cooblg, Note9)
 drivers/modem/hakios.ipa.c                                 872
 drivers/modem/hakios.mpss.c                               6383
 drivers/modem/hakios.qmi.c                                 963
 drivers/net/hakios.net.c                                  1485
-drivers/power/exynos/hakios.exynos_cpufreq.c              2120  # 1531 today, and the growth of open pull request #337
+drivers/power/exynos/hakios.exynos_cpufreq.c               2238  # +118 (#892): the Note9's dark window, video cap, A55 top and wake floor (cooblg); before: 1531 and #337's growth
 drivers/power/max77705/hakios.max77705.c                  1130  # +5: the charger guard's hooks (max77705_chg=); the guard itself is hakios.max77705_guard.h
-drivers/soc/exynos/hakios.exynos_acpm.c                    881
-drivers/soc/exynos/hakios.exynos_m3.c                      907
+drivers/soc/exynos/hakios.exynos_acpm.c                    1297  # +6: the S8's ACPM (#897). +410 (#892): MIF and INT in the dark, pd_off, video mode (cooblg, Note9)
+drivers/soc/exynos/hakios.exynos_m3.c                      1028  # +121 (#892): the M3s' PMU sequences around CPU_OFF for sleep_cores= (cooblg, Note9)
 drivers/soc/exynos/hakios.exynos_tee.c                    1232
 drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/hakios.ufshc.lga.h                     817

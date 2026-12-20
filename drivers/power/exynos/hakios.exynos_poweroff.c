@@ -11,8 +11,9 @@
  * the phone up anyway; Samsung then restarts into its charging screen, and here the run returns to the loader.
  *
  * halt_off=
- *   0  a halt returns to the loader (default)
- *   1  save the data volume, blank the panel (DCS display-off 0x28, sleep-in 0x10), release PS_HOLD unless a charger is reported
+ *   0  a halt returns to the loader
+ *   1  save the data volume, blank the panel (DCS display-off 0x28, sleep-in 0x10), release PS_HOLD unless a charger is
+ *      reported (default: the Note9 powers off this way)
  *   2  the same, and stop the APM first (Samsung's acpm_enter_wfi(), sent before every PS_HOLD by exynos_acpm_reboot())
  * If the phone is still running a second after PS_HOLD, the run returns to the loader with the panel dark.
  *
@@ -20,8 +21,9 @@
  * exynos-reboot.c writes it; the PMIC there is an S2MPS17, and its panel driver here is no S6E3HA8's, so halt_off=1 leaves it
  * lit (the stand-in says so). The numbers are its SoC's table's (EXYNOS_PMU_PA, EXYNOS_POWEROFF_PMU_PS_HOLD_CONTROL).
  *
- * Not yet run on a phone. Unknown: whether PS_HOLD alone powers off with the APM running (Samsung never does that), and
- * what the APM answers to the stop request. QEMU has no such PMU: never give halt_off= there.
+ * Level 1 is how the Note9 powers off (cooblg's rounds), and the 9810 phones' default; on the S8 it has not been run, and
+ * there the default stays 0. Level 2 has not been run anywhere: what the APM answers to the stop request is unknown. QEMU
+ * has no such PMU: never give halt_off= there.
  */
 #include <stdint.h>
 #include <kern/clock.h>
@@ -36,13 +38,11 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.battery_charger.h"
+#include "hakios.kern.h"
 extern void hakios_var_save_on_return(void);
-extern int hakios_battery_charger(void);        /* drivers/power/hakios.battery.c: 1, 0, or -1 not known */
 extern bool hakios_s6e3ha8_blank(int (*say)(const char *, ...));   /* drivers/display/panel/hakios.s6e3ha8.c; a stand-in says no */
 
-extern void hakios_thread_say_stack(thread_t thread, int (*say_as)(const char *, ...));  /* osfmk/arm64/machine_routines.c */
-extern void hakios_threads_say_blocked(thread_t except, int (*say_as)(const char *, ...));   /* (the same) */
-extern void halt_all_cpus(boolean_t reboot) __attribute__((noreturn));
 
 bool hakios_exynos_power_off(const char *who, int (*say_as)(const char *, ...));
 void hakios_exynos_halt_off(boolean_t reboot);
@@ -103,16 +103,10 @@ hakios_exynos_power_off(const char *who, int (*say_as)(const char *, ...))
 void
 hakios_exynos_halt_off(boolean_t reboot)
 {
-	uint32_t level = 0;
+	uint32_t level = EXYNOS_POWEROFF_HALT_DEFAULT;
 
 	halting = true;
-	if (!reboot && !PE_parse_boot_argn("halt_off", &level, sizeof(level))) {
-		char platform[24] = "";
-
-		/* the Note9 (the S9's SoC, PMU and panel): on by default, its boot line has no room for halt_off=1 */
-		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-		level = strcmp(platform, "crownlte") == 0 ? 1 : 0;
-	}
+	(void)PE_parse_boot_argn("halt_off", &level, sizeof(level));
 	if (reboot || level == 0) {
 		return;
 	}

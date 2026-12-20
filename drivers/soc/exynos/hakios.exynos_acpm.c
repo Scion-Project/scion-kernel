@@ -58,6 +58,9 @@
 #include <stdarg.h>
 #include <sys/systm.h>
 #include "hakios.exynos_cpufreq_ceiling.h"	/* (the M3s' rule above 1794000: cpufreq_big= too) */
+#include "hakios.dark.h"
+#include "hakios.exynos_video.h"
+#include "hakios.kern.h"
 
 #define MBOX_PA         EXYNOS_APM_MBOX_PA
 #define MBOX_INTGR0     0x08
@@ -669,8 +672,6 @@ hakios_exynos_bus_busy(void)
  * cap and MIF's video rate (mif_dark_loop()). hakios_exynos_bus_busy() above is shown frames too, so not this.
  */
 static volatile uint64_t video_at;
-void hakios_exynos_video_decoded(void);
-uint64_t hakios_exynos_video_last(void);
 
 void
 hakios_exynos_video_decoded(void)
@@ -797,7 +798,7 @@ bus_mif_step(void)
 }
 
 /*
- * MIF with the screen off, in stages (mif_dark=N; the Note9's default 1 for now; 0 elsewhere). Samsung's kernel lowers
+ * MIF with the screen off, in stages (mif_dark=N, default 2, the 9810 phones'; mif_dark=0 off). Samsung's kernel lowers
  * MIF only after it has given the APM's FVP the MIF table (exynos9810_bus_mif.c exynos9810_mif_constraint_parse(): on
  * the devfreq node's channel, 1 on this phone, each level as {level, kHz, DATA_INIT 5, INT's minimum for it} and then
  * {levels, initial kHz, DATA_INIT, SET_CONST 1}); this kernel once asked MIF for another rate without that, and the S9+
@@ -805,17 +806,17 @@ bus_mif_step(void)
  *   1  stage 0, nothing written: the ECT the boot loader left at 0xA0000000 (its header), the APM's MIF levels, MIF's
  *      rate now (FREQ_GET and PLL_MIF); and stage 1: the table given to FVP as Samsung's kernel gives it, with INT's
  *      minimum at INT's top (667000) for every level, where INT already is, so nothing moves; MIF's rate read again.
- *   2  (the Note9's default from round 29) stage 2: with the screen dark and the screen-off savings on
+ *   2  (the default; the Note9's from round 29) stage 2: with the screen dark and the screen-off savings on
  *      (hakios_dark_saving(): dark_ab's half, hakios.s6e3ha8.c), MIF down a level a second -- 1539000, 1352000, 1014000,
  *      Samsung's own suspend rate (freq_info) -- each step said before it is asked and PLL_MIF read after it; with
  *      the screen lit or the savings off, straight back to 1794000, where S-Boot leaves it. A request refused: back to
- *      1794000 and stage 2 stops for the boot. Only after stage 1 took, and only with bus_max=0 (the Note9's).
+ *      1794000 and stage 2 stops for the boot. Only after stage 1 took, and only with bus_max=0 (the default).
  */
 #define MIF_DARK_DELAY_S        45      /* the console up and the boot's work done, as bus_mif_delay */
-#define MIF_FVP_CHANNEL         1       /* crownlte.dts devfreq_mif@17000010 acpm-ipc-channel */
+#define MIF_FVP_CHANNEL         1       /* the 9810 trees' devfreq_mif@17000010 acpm-ipc-channel (starlte, crownlte) */
 #define MIF_DATA_INIT           5       /* Samsung's exynos-devfreq.h */
 #define MIF_SET_CONST           1
-#define MIF_ECT_PA              0xA0000000ull   /* crownlte.dts ect { parameter_address } */
+#define MIF_ECT_PA              0xA0000000ull   /* the 9810 trees' ect { parameter_address } */
 #define MIF_INT_TOP             667000  /* INT's top (bus_pins), its rate since the boot */
 /*
  * The INT minimum each MIF level is given in FVP's table (stage 1). Up to round 31 it was MIF_INT_TOP for every level, which
@@ -823,12 +824,8 @@ bus_mif_step(void)
  * so that stage 2 may lower INT itself while the screen is dark; with the screen lit INT is asked for its top, as it was.
  */
 #define MIF_INT_MIN_FOR_FVP     107000
-extern vm_offset_t phystokv(uint64_t pa);
-extern boolean_t pmap_valid_address(uint64_t addr);
 static uint32_t mif_dark;
 static bool mif_fvp_ok;                 /* stage 1 took */
-extern bool hakios_panel_asleep(void);  /* (stubs.c: never) */
-extern bool hakios_dark_saving(void);   /* hakios.s6e3ha8.c: the screen dark, the savings on (stubs.c: never) */
 
 /* (bus_say for a caller that takes a printf-like function) */
 static int
@@ -924,18 +921,24 @@ mif_stage1(const uint32_t *levels, uint32_t count)
 static void
 mif_dark_start(void)
 {
-	uint32_t levels[24], count = 0;
-	char platform[24] = "";
+	uint32_t levels[24], count = 0, pd_off = 1;
 
-	(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-	if (!PE_parse_boot_argn("mif_dark", &mif_dark, sizeof(mif_dark))) {
-		mif_dark = strcmp(platform, "crownlte") == 0 ? 2 : 0;
+	mif_dark = 2;
+	(void)PE_parse_boot_argn("mif_dark", &mif_dark, sizeof(mif_dark));
+	(void)PE_parse_boot_argn("pd_off", &pd_off, sizeof(pd_off));
+	if (mif_dark == 0 && pd_off == 0) {
+		return;
+	}
+	bus_say("bus: MIF dark and pd_off in %u s (mif_dark=%u, pd_off=%u)\n", MIF_DARK_DELAY_S, mif_dark, pd_off);
+	delay((uint64_t)MIF_DARK_DELAY_S * 1000000);
+	if (pd_off != 0) {
+		pd_survey("at the start");
+		pd_off_unused();
+		pd_survey("after pd_off");
 	}
 	if (mif_dark == 0) {
 		return;
 	}
-	bus_say("bus: MIF dark: stage 0 and 1 in %u s (mif_dark=%u)\n", MIF_DARK_DELAY_S, mif_dark);
-	delay((uint64_t)MIF_DARK_DELAY_S * 1000000);
 	mif_stage0(levels, &count);
 	mif_fvp_ok = mif_stage1(levels, count);
 }
@@ -974,8 +977,8 @@ pd_survey(const char *when)
 }
 
 /*
- * pd_off=1 (the Note9's default from round 30): the power domains of blocks nothing in this kernel or in iOS uses here,
- * switched off once, for the rest of the boot. Round 29 read all sixteen on, lit and dark: the boot loader leaves them on
+ * pd_off=1 (the default; the Note9's from round 30; pd_off=0 leaves them on): the power domains of blocks nothing in
+ * this kernel or in iOS uses here, switched off once, 45 s after the boot (mif_dark_start()), for the rest of the boot. Round 29 read all sixteen on, lit and dark: the boot loader leaves them on
  * and nothing turned them off. Samsung's kernel does it as exynos-pd.c exynos_pd_power_off(): the DTZPC save through its
  * SiP call (SMC 0x82000410, 0, the domain's need_smc from the device tree) -- the protection controller is inside the
  * domain -- and then pmucal's "off" sequence (flexpmu_cal_local_exynos9810.h: CONFIGURATION [3:0] := 0, STATUS waited to
@@ -1011,16 +1014,8 @@ static void
 pd_off_unused(void)
 {
 	static vm_offset_t pd;
-	char platform[24] = "";
-	uint32_t on = 0, off = 0;
+	uint32_t off = 0;
 
-	(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
-	if (!PE_parse_boot_argn("pd_off", &on, sizeof(on))) {
-		on = strcmp(platform, "crownlte") == 0;
-	}
-	if (on == 0) {
-		return;
-	}
 	if (pd == 0 && (pd = ml_io_map(PD_PMU_PA, 0x1000)) == 0) {
 		bus_say("bus: pd_off: the PMU cannot be mapped\n");
 		return;
@@ -1092,9 +1087,6 @@ mif_dark_loop(void)
 	nanoseconds_to_absolutetime(NSEC_PER_SEC, &second);
 	PE_parse_boot_argn("mif_deep", &mif_deep, sizeof(mif_deep));
 	steps = mif_deep != 0 ? (uint32_t)(sizeof(down) / sizeof(down[0])) : first_deep;
-	pd_survey("at the start");
-	pd_off_unused();
-	pd_survey("after pd_off");
 	e = hakios_acpm_dvfs_set(1, INT_LIT_KHZ);
 	bus_say("bus: MIF dark 2: INT asked for its top, %u kHz, as the lit rate: %d\n", INT_LIT_KHZ, e);
 	bus_say("bus: MIF dark 2: with the screen dark (and dark_ab's savings on), MIF a level a second to 1014000 kHz, then INT "

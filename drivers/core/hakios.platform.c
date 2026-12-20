@@ -14,6 +14,7 @@
 #include <kern/locks.h>
 #include <kern/startup.h>
 #include <libkern/libkern.h>
+#include <machine/machine_routines.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/hakios.log.h>
@@ -76,8 +77,6 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, hakios_platform_init);
  * -> loader_return() -> the drivers' quiesce -- printf's console panics: "Console I/O from interrupt-disabled context",
  * at every five-finger exit up to round 33. The line still goes to the loader's log there.)
  */
-extern boolean_t ml_get_interrupts_enabled(void);
-extern boolean_t ml_at_interrupt_context(void);
 
 int
 hakios_say(const char *format, ...)

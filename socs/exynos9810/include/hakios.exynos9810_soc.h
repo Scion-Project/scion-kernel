@@ -147,6 +147,7 @@
 
 /* poweroff */
 #define EXYNOS_POWEROFF_PMU_PS_HOLD_CONTROL     0x330Cu
+#define EXYNOS_POWEROFF_HALT_DEFAULT            1u              /* halt_off= when not given: how the Note9 powers off */
 
 /* the keys' GPIO banks */
 #define EXYNOS_KEYS_BANK_GPA0                   0x020
@@ -171,6 +172,15 @@
 #define EXYNOS_M3_PMU_CL1_L2_STATUS             0x2380
 #define EXYNOS_M3_ACPM_DVFS_CPUCL0              2u
 #define EXYNOS_M3_ACPM_DVFS_CPUCL1              3u
+/* an M3 taken off while the screen is dark (sleep_cores=; hakios.exynos_m3.c, Samsung's exynos-cpupm and pmucal) */
+#define EXYNOS_M3_PMU_CPU_INFORM(core)          (0x0860u + 4u * (core))   /* physical core: A55 n = n, M3 n = 4 + n */
+#define EXYNOS_M3_PMU_EVT_GRP2_EN               0x7F08u
+#define EXYNOS_M3_INTR_GEN_PA                   0x14070000UL    /* the interrupt generator */
+#define EXYNOS_M3_INTR_GRP1_STAT                0x0108u
+#define EXYNOS_M3_INTR_GRP1_CLEAR               0x010Cu
+#define EXYNOS_M3_INTR_GRP2_ENABLE              0x0200u
+#define EXYNOS_M3_INTR_GRP2_STAT                0x0208u
+#define EXYNOS_M3_INTR_GRP2_CLEAR               0x020Cu
 
 /* the TMU's gate */
 #define EXYNOS_TMU_CMU_PERIS_TMU_GATE           0x2014u

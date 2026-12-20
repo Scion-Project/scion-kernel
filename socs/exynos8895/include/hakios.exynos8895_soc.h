@@ -52,6 +52,7 @@
 
 /* Power off: PS_HOLD in the PMU, bit 8 */
 #define EXYNOS_POWEROFF_PMU_PS_HOLD_CONTROL   0x330Cu        /* P: EXYNOS_PMU_PS_HOLD_CONTROL, exynos_power_off() */
+#define EXYNOS_POWEROFF_HALT_DEFAULT          0u             /* guess: halt_off= when not given, 0 until run on an S8 */
 
 /* The power processor */
 #define EXYNOS_APM_MBOX_PA                    0x16440000UL   /* B */

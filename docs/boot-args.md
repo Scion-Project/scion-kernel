@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1012 arguments**: 899 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1021 arguments**: 909 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -543,13 +543,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
-## Chip, thermal and PMIC (19)
+## Chip, thermal and PMIC (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `halt_off` | K | `hakios.exynos_poweroff.c` | `CONFIG_HALT_OFF` |  |
 | `pmic` | K | `hakios.pmic.c` | `CONFIG_PMIC` |  |
 | `pmic_list` | K | `hakios.pmic.c` | `CONFIG_PMIC_LIST` |  |
+| `shutdown_watch` | K | `hakios.exynos_poweroff.c` | `CONFIG_SHUTDOWN_WATCH` |  |
 | `soc_smem_size` | K | `hakios.socinfo.c` | `CONFIG_SOC_SMEM_SIZE` |  |
 | `socinfo` | K | `hakios.socinfo.c` | `CONFIG_SOCINFO` |  |
 | `thermal` | K | `hakios.thermal.c` | `CONFIG_THERMAL` |  |
@@ -567,7 +568,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (169)
+## CPU, memory and boot (172)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -613,6 +614,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ids-compat` | K | `(patch)` | `CONFIG_IDS_COMPAT` |  |
 | `ios-auth-compat` | K | `(patch)` | `CONFIG_IOS_AUTH_COMPAT` |  |
 | `ktrace-bg` | K | `(patch)` | `CONFIG_KTRACE_BG` |  |
+| `loader_platform` | KLU | `(patch)`, `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `lowmem` | K | `(patch)` | `CONFIG_LOWMEM` |  |
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
@@ -661,7 +663,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sgu_wc_attr` | K | `(patch)` | `CONFIG_SGU_WC_ATTR` |  |
 | `sgu_wc_sh` | K | `(patch)` | `CONFIG_SGU_WC_SH` |  |
 | `sleep_cores` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES` |  |
+| `sleep_cores_aff1` | K | `(patch)` | `CONFIG_SLEEP_CORES_AFF1` |  |
 | `sleep_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES_AFTER` |  |
+| `sleep_cores_keep` | K | `(patch)` | `CONFIG_SLEEP_CORES_KEEP` |  |
 | `small_cores` | K | `(patch)` | `CONFIG_SMALL_CORES` |  |
 | `small_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SMALL_CORES_AFTER` |  |
 | `smpburst` | K | `(patch)` | `CONFIG_SMPBURST` |  |
@@ -755,7 +759,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ustacks_threads` | K | `user_exception_trace.c` | `CONFIG_USTACKS_THREADS` |  |
 | `ustacks_tname` | K | `user_exception_trace.c` | `CONFIG_USTACKS_TNAME` |  |
 
-## Loader (12)
+## Loader (11)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -765,14 +769,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cpumask` | L | `loader.c` | `CONFIG_CPUMASK` |  |
 | `cpus` | KL | `SweetCPU.cpp`, `loader.c` | `CONFIG_CPUS` |  |
 | `gamut` | L | `loader.c` | `CONFIG_GAMUT` |  |
-| `loader_platform` | LU | `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `recovery` | L | `loader.c`, `wdt_exynos.c` | `CONFIG_RECOVERY` |  |
 | `serial` | L | `loader.c` | `CONFIG_SERIAL` |  |
 | `splash` | KL | `loader.c`, `scion_splash.c` | `CONFIG_SPLASH` |  |
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (328)
+## User space (334)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -888,12 +891,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cpufreq_gov_big_oc` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_OC` |  |
 | `cpufreq_gov_big_quad` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_QUAD` |  |
 | `cpufreq_gov_big_single` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_BIG_SINGLE` |  |
+| `cpufreq_gov_dark_window` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_DARK_WINDOW` |  |
+| `cpufreq_gov_lit_dark` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_LIT_DARK` |  |
 | `cpufreq_gov_lit_max` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_LIT_MAX` |  |
 | `cpufreq_gov_lit_min` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_LIT_MIN` |  |
 | `cpufreq_gov_log` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_LOG` |  |
 | `cpufreq_gov_ms` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_GOV_MS` |  |
 | `cpufreq_ocp` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_OCP` |  |
 | `cpufreq_ocp_regs` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_OCP_REGS` |  |
+| `cpufreq_video_big` | K | `hakios.exynos_cpufreq.c` | `CONFIG_CPUFREQ_VIDEO_BIG` |  |
 | `cs_relax_platform_task_ports` | K | `1002-avf-security-level.patch` | `CONFIG_CS_RELAX_PLATFORM_TASK_PORTS` |  |
 | `decmpfs_lz4` | K | `decmpfs_lz4.c` | `CONFIG_DECMPFS_LZ4` |  |
 | `dl_max` | U | `inject_sb.c` | `CONFIG_DL_MAX` |  |
@@ -983,9 +989,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mfc_irq` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_IRQ` |  |
 | `mfc_mif_khz` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_MIF_KHZ` |  |
 | `mfc_zc` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_ZC` |  |
+| `mif_dark` | K | `hakios.exynos_acpm.c` | `CONFIG_MIF_DARK` |  |
+| `mif_deep` | K | `hakios.exynos_acpm.c` | `CONFIG_MIF_DEEP` |  |
 | `passcode_debug` | U | `passcoded.m` | `CONFIG_PASSCODE_DEBUG` |  |
 | `passcode_reset` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_RESET` |  |
 | `passcode_selftest` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_SELFTEST` |  |
+| `pd_off` | K | `hakios.exynos_acpm.c` | `CONFIG_PD_OFF` |  |
 | `perfctl` | K | `hakios.perfctl.c` | `CONFIG_PERFCTL` |  |
 | `poster_retry` | U | `poster_retry.c` | `CONFIG_POSTER_RETRY` |  |
 | `pthread_mutex_default_policy` | K | `0019-stage-libpthread.patch` | `CONFIG_PTHREAD_MUTEX_DEFAULT_POLICY` |  |

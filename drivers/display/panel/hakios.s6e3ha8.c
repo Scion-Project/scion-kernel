@@ -654,6 +654,13 @@ hakios_dark_saving(void)
 	return panel_asleep;
 }
 
+/* the panel's own state, the same span (hakios.dark.h): it sends no TE and takes no flip */
+bool
+hakios_panel_asleep(void)
+{
+	return panel_asleep;
+}
+
 int hakios_s6e3ha8_power(bool on);
 
 int
