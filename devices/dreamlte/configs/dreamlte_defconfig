@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT-0
+# Scion defconfig for the Samsung Galaxy S8 (dreamlte, SM-G950F, Exynos 8895, devices/dreamlte): the common kernel, the Exynos 8895's
+# facts (socs/exynos8895) and this phone's own (dreamlte.config).
+#include common_defconfig
+#include exynos8895.config
+#include dreamlte.config

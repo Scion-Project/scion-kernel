@@ -153,6 +153,14 @@ are `default n` and on only in that device's own configuration.
   kernel files for that family (xnu/files, APSL-2.0), with every commit's author kept. Not carried: its BCM4375 Wi-Fi driver
   (from Samsung's bcmdhd), its TEEGRIS client, its fingerprint and Apple-account tools, and its camera sensors' register tables (generated from Samsung's GPL-2.0
   setfiles; the camera driver is carried without them).
+- devices/dreamlte/ and the Exynos 8895's parts of the common drivers: S8-iOS, Wiktor Wdowiak's port to the Galaxy S8 (dreamlte,
+  github.com/WiktorWdowiak/s8-ios at ca6b895, a fork of this repository at 8accc9ca, 4-11 December 2026), ported under its
+  author's name: its device layer and loader platform (MIT-0 and MIT, devices/dreamlte/LICENSE) and its driver changes for the
+  Exynos 8895 (drivers/, APSL-2.0, LICENSE.APSL), taken into the common drivers as numbers in socs/exynos8895's table where they
+  differ from the S9's. Much of S8-iOS's driver work is scion-greatlte's (github.com/olivia-hye/scion-greatlte, Rafi Saputra's
+  port to the Galaxy Note8, greatlte, the same SoC, on the HakiOS authors' kernel; its LICENSE: drivers/ and xnu/files/ under the
+  Apple Public Source License 2.0, the rest MIT); those parts carry Rafi Saputra's name as their commits' author. Nothing of
+  either is Apple's, a firmware or a prebuilt binary; their IPSW-derived device trees and firmware stay with their users.
 
 Fetched at build time, never committed:
 
