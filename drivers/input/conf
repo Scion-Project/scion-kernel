@@ -16,14 +16,14 @@ driver BUTTONS
 
 driver EXYNOS_KEYS
 	file    bsd/dev/hakios.exynos_keys.c
-	help    the Galaxy S9's power, volume and Bixby keys, pins of the Exynos 9810's ALIVE GPIO block (exynos_keys=1).
+	help    the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1).
 	help    Bixby is the home button
 
 driver S6SY761
 	file    bsd/dev/hakios.s6sy761.c
 	requires EXYNOS_HSI2C EXYNOS_ACPM
 	help    the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this
-	help    file (s6sy761=1; s6sy761_steps=N, s6sy761_ipclk=MHz)
+	help    file; the Galaxy S8's on the Exynos 8895's hsi2c_23, the controller only (s6sy761=1; s6sy761_steps=N, s6sy761_ipclk=MHz)
 
 driver SSP
 	file    bsd/dev/hakios.ssp.c

@@ -48,7 +48,7 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `exynos2100` | needs code | table only, 6/6, built | table only | table only | table only | table only, 5/7 | needs code | different IP | needs code | needs code | table only, built | unknown | table only |
 | `exynos850` | needs code | unknown | table only | table only | table only | different IP | needs code | unknown | needs code | unknown | needs code | unknown | table only |
-| `exynos8895` | different IP | table only, 5/6 | table only | table only | table only | table only, 7/7, built | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
+| `exynos8895` | different IP | table only, 6/6, built | table only | table only | table only | table only, 7/7, built | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
 | `exynos9810` | runs | runs | runs | runs | table only | runs | runs | runs | runs | runs | runs | runs | runs |
 | `exynos9820` | needs code | table only, 6/6, built | table only | table only | table only | table only, 6/7 | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
 | `exynos990` | needs code | table only, 6/6, built | table only | table only | table only | table only, 6/7 | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |

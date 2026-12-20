@@ -26,7 +26,11 @@ default on this phone. None of it has run in Scion.
 
 | area | driver | on the line |
 |---|---|---|
+| storage | `HAKIOS_UFS` (the kernel's own UFS driver) | `ufs=2 ufs_write=1 system_apfs=ufs_SYSTEM var_hfs=ufs_USERDATA_data` |
 | display | `HAKIOS_EXYNOS_DPU` (scion-greatlte's 8895 scan-out: `EXYNOS_DPU_*` in the table): frames flipped between buffers at the DECON's refresh on the boot loader's G0 window; VGF0's scaler (`fb_dpp=1`, not on the line) with the 8895's set-up. `HAKIOS_S6E3HA8` for the panel, an S6E3HA6: brightness by the AOR alone | `fb_flip=1 fb_rt=1 fb_filter=0 ca_vbl=1 fb_ca_hz=120 panel=1 panel_gamma=0` |
+| keys | `HAKIOS_EXYNOS_KEYS`: power, volume and Bixby, the ALIVE block's gpa0/gpa2 | `exynos_keys=1` |
+| touch | `HAKIOS_S6SY761` on hsi2c_23 (USI09): the controller only, its clocks and pins as the boot chain left them (S8-iOS's UEFI set them up; another UEFI must too), its supplies not switched | `s6sy761=1` |
+| power processor | `HAKIOS_EXYNOS_ACPM` (the 8895's firmware has no build string in its header) | |
 
 ## Building
 
