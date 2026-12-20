@@ -30,6 +30,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dark.h"
+#include "hakios.bringup_arg.h"
 
 
 /* (every line also goes to the loader's log, as in the other drivers: see drivers/input/hakios.buttons.c) */
@@ -369,8 +370,8 @@ power_cycle(void)
 /* ---- the steps ---- */
 
 /*
- * The bring-up is made in steps, each said in the log before it is made. Boot-arg s6sy761_steps=N stops after the
- * first N:
+ * The bring-up is made in steps, each said in the log before it is made. Boot-arg s6sy761_stop=N (debugging; the old
+ * name s6sy761_steps=N is still taken, deprecated) stops after the first N:
  *   1  map the blocks and read what they are set to          (nothing written)
  *   2  the bus's clocks on, USI03 to I2C, the pins to I2C    (the first writes: clock gates and the mode)
  *   3  the bus reset and set to 400 kHz
@@ -501,13 +502,14 @@ touch_thread(void *arg, __unused wait_result_t wr_)
 	}
 out:
 	if (step < 6 && steps < 6) {
-		say("s6sy761: stopping here (s6sy761_steps=%u)\n", steps);
+		say("s6sy761: stopping here (s6sy761_stop=%u)\n", steps);
 	}
 	thread_terminate(current_thread());
 }
 
 /*
- * Boot args: s6sy761=1 enables the driver. s6sy761_steps=N (default 6, see touch_thread()). s6sy761_ldo=0 never
+ * Boot args: s6sy761=1 (or on) enables the driver. s6sy761_stop=N stops the bring-up after step N (debugging; default 6,
+ * all of it, see touch_thread(); s6sy761_steps=N is its old name, deprecated and still taken). s6sy761_ldo=0 never
  * switches the supplies. s6sy761_ipclk=MHz sets the HSI2C's input clock (default 400; the other drivers assume
  * 200). s6sy761_trace=N, s6sy761_pri=N: see above. touch_dark_poll=MS: the pin's period with the screen dark and no
  * finger down (default 32; 0 or 4: as lit).
@@ -515,13 +517,17 @@ out:
 void
 hakios_s6sy761_init(void)
 {
-	uint32_t enabled = 0, steps = 6;
+	uint32_t steps = 6;
+	char text[16] = "";
+	bool deprecated;
 	thread_t thread;
 
-	if (!PE_parse_boot_argn("s6sy761", &enabled, sizeof(enabled)) || enabled == 0) {
+	/* (the switch was always 0 or not 0: any number but 0 is on, so `top' is 1 and no number is a stop) */
+	if (!PE_parse_boot_arg_str("s6sy761", text, sizeof(text)) || hakios_bringup_steps(text, 0, 1, &deprecated) == 0) {
 		return;
 	}
-	PE_parse_boot_argn("s6sy761_steps", &steps, sizeof(steps));
+	PE_parse_boot_argn("s6sy761_steps", &steps, sizeof(steps));     /* the old name of s6sy761_stop */
+	PE_parse_boot_argn("s6sy761_stop", &steps, sizeof(steps));
 	PE_parse_boot_argn("s6sy761_ldo", &ldo_cycles, sizeof(ldo_cycles));
 	PE_parse_boot_argn("s6sy761_ipclk", &bus.ipclk_mhz, sizeof(bus.ipclk_mhz));
 	if (steps == 0 || bus.ipclk_mhz < 26 || bus.ipclk_mhz > 400) {

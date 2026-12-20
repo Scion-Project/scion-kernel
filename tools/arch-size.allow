@@ -21,7 +21,7 @@ drivers/display/dpu/hakios.exynos_dpu.c                   1239  # +196 (#900): t
 drivers/display/panel/hakios.s6e3ha8_gamma.h               913
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1412
-drivers/gpu/mali/hakios.mali.c                            2688  # +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
+drivers/gpu/mali/hakios.mali.c                            2693  # +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
 drivers/gpu/mali/hakios.mali.cpp                          1291  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
 drivers/gpu/vgpu/hakios.vgpu3d.c                          1173
 drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311

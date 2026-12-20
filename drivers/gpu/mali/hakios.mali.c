@@ -2,7 +2,7 @@
 /*
  * Mali-G72 MP18 on the Galaxy S9 (starlte, Exynos 9810): bring-up in nine steps, then the job interface that
  * HakiosMali (drivers/gpu/mali/hakios.mali.cpp) gives Mesa's panfrost. The steps are listed above step_look().
- * Each step's lines go to the loader's log as well as the kernel log. Nothing is touched unless boot-arg mali=N is
+ * Each step's lines go to the loader's log as well as the kernel log. Nothing is touched unless boot-arg mali=on is
  * set, and then only on the starlte SoC.
  *
  * Depends on the Exynos 9810's PMU and CMU_G3D; on the S2MPS18 PMIC (BUCK6, vdd_g3d) through ACPM
@@ -11,7 +11,9 @@
  * (hakios.exynos_tmu.c).
  *
  * Boot-args:
- *   mali=N              run the first N steps (9: all, then serve). 0 or unset: the GPU is left alone.
+ *   mali=on             bring the GPU up and serve it. off, 0 or unset: the GPU is left alone. (Deprecated, still taken:
+ *                       mali=9 or more for mali=on, mali=N below 9 for mali=on mali_stop=N; hakios.bringup_arg.h.)
+ *   mali_stop=N         debugging the bring-up: with mali=on, stop after step N of the nine (0 or unset: no stop).
  *   mali_mhz=MHZ        GPU clock: 260 (default), 455 or 572 (or mali_max's level).
  *   mali_max=MHZ        a level above 572 MHz, only if the APM's own G3D table (DVFS 4) has one at or below MHZ with a
  *                       voltage BUCK6 can give (950 mV at most): added as the top level, its M/P/S solved for PLL_1018X.
@@ -68,6 +70,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
+#include "hakios.bringup_arg.h"
 
 extern vm_offset_t phystokv(uint64_t pa);
 extern boolean_t pmap_valid_address(uint64_t addr);             /* memory the kernel manages */
@@ -1031,7 +1034,7 @@ clocks:
 }
 
 /*
- * The steps. mali=N runs the first N and stops; 0 or unset leaves the GPU alone. Each step says what it will touch
+ * The steps. mali=on runs them all, mali_stop=N stops after the first N; off or unset leaves the GPU alone. Each step says what it will touch
  * before it does. A step that does not find what it needs ends the sequence.
  *   1  reads   the PMU's G3D configuration and status; CMU_G3D's PLL, muxes and bus dividers; BUCK6 through ACPM.
  *              Nothing is written, and the GPU itself is not read: the rail is as S-Boot left it.
@@ -2549,7 +2552,7 @@ hakios_mali_wait(uint64_t seq, uint64_t timeout_ns)
 static void
 mali_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	say("mali: the Galaxy S9's Mali-G72: steps 1 to %u of %u (mali=%u)\n", last_step, STEPS, last_step);
+	say("mali: the Galaxy S9's Mali-G72: steps 1 to %u of %u%s\n", last_step, STEPS, last_step < STEPS ? " (mali_stop=)" : "");
 	for (step = 1; step <= last_step; step++) {
 		say("mali: step %u: %s\n", step, steps[step - 1].name);
 		if (!steps[step - 1].make()) {
@@ -2650,6 +2653,9 @@ mali_thread(__unused void *parameter, __unused wait_result_t result)
 void
 hakios_mali_init(void)
 {
+	char text[16] = "";
+	uint32_t stop = 0;
+	bool old;
 	thread_t thread;
 
 	(void)PE_parse_boot_argn("mali_fastmap", &mali_fastmap, sizeof(mali_fastmap));
@@ -2671,16 +2677,15 @@ hakios_mali_init(void)
 	mali_spin_us = mali_spin_us > 2000 ? 2000 : mali_spin_us;
 	(void)PE_parse_boot_argn("mali_flushred", &mali_flushred, sizeof(mali_flushred));
 	(void)PE_parse_boot_argn("mali_idle_off", &mali_idle_off, sizeof(mali_idle_off));
-	if (!PE_parse_boot_argn("mali", &last_step, sizeof(last_step)) || last_step == 0) {
-		return;
+	(void)PE_parse_boot_argn("mali_stop", &stop, sizeof(stop));
+	last_step = hakios_bringup_steps(PE_parse_boot_arg_str("mali", text, sizeof(text)) ? text : NULL, stop, STEPS, &old);
+	if (last_step == 0) {
+		return;                         /* off, or not on the line (a number is the old spelling: hakios.bringup_arg.h) */
 	}
 	if (pe_arm_get_soc_base_phys() != STARLTE_SOC_BASE) {
-		say("mali: mali= is for the Galaxy S9 (the loader's platform starlte, registers from %#lx), and this is not it "
+		say("mali: mali=on is for the Galaxy S9 (the loader's platform starlte, registers from %#lx), and this is not it "
 		    "(%#lx): nothing touched\n", STARLTE_SOC_BASE, (unsigned long)pe_arm_get_soc_base_phys());
 		return;
-	}
-	if (last_step > STEPS) {
-		last_step = STEPS;
 	}
 	if (kernel_thread_start(mali_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);

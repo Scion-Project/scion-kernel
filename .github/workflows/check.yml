@@ -305,6 +305,8 @@ jobs:
         run: sh tools/modem/shannon-test.sh
       - name: The Galaxy S9's modem driver's codecs - SIPC5 frames and the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 18 wrong copies of them that must fail
         run: sh tools/modem/shannon-codec-test.sh
+      - name: "The stepped drivers' switch (hakios.bringup_arg.h): mali=on, shub=on and their _stop=N, every old number (mali=9, shub=6) what it was; nine broken variants must fail (sanitizers)"
+        run: sh tools/bringup-arg-test.sh
       - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)
         run: sh tools/mali-va-test.sh
       - name: The Galaxy S9 GPU queue IRQ wait and recovery rules (hakios.starlte_gpu_irq.h) avoid false polling fallback on timeout-vs-IRQ races, recover from polling with exponential backoff, and four broken variants fail (sanitizers)

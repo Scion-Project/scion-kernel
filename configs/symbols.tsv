@@ -430,7 +430,7 @@ M3_PREP	arg	m3_prep	User space	k	hakios.exynos_m3.c,hakios_arm_init.h,hakios_com
 M3OFF	arg	m3off	CPU, memory and boot	k	(patch),sweet_m3off.c	
 M3OFF_AUTO	arg	m3off_auto	CPU, memory and boot	k	(patch)	
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	
-MALI	arg	mali	GPU and display	k	hakios.mali.c	run the first N steps (9: all, then serve)
+MALI	arg	mali	GPU and display	k	hakios.mali.c	
 MALI_ACPM	arg	mali_acpm	GPU and display	k	hakios.mali.c	do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
 MALI_DVS	arg	mali_dvs	GPU and display	k	hakios.mali.c	(on by default) with mali_gov=1, BUCK6 follows the level, at the APM's voltage for it + mali_dvs_margin (uV, default 25000), never below
 MALI_DVS_FLOOR	arg	mali_dvs_floor	GPU and display	k	hakios.mali.c	
@@ -448,6 +448,7 @@ MALI_MHZ	arg	mali_mhz	GPU and display	k	hakios.mali.c	GPU clock: 260 (default), 
 MALI_NAP_US	arg	mali_nap_us	GPU and display	k	hakios.mali.c	poll interval for a job still running after its first 200 us, clamped to 10..1000 (default 50)
 MALI_PLL	arg	mali_pll	GPU and display	k	hakios.mali.c	leave PLL_G3D as the boot set it; the step stops if it is not running
 MALI_SPIN_US	arg	mali_spin_us	GPU and display	k	hakios.mali.c	
+MALI_STOP	arg	mali_stop	GPU and display	k	hakios.mali.c	debugging the bring-up: with mali=on, stop after step N of the nine (0 or unset: no stop)
 MALI_TRACE	arg	mali_trace	GPU and display	k	hakios.mali.c	one line per job: "tl: j SEQ f|v q QUEUED b BEGAN e ENDED", in microseconds
 MAX77705	arg	max77705	Audio and battery	k	hakios.max77705.c	
 MAX77705_AFC	arg	max77705_afc	Audio and battery	k	hakios.max77705_guard.h	
@@ -585,6 +586,7 @@ S6SY761_IPCLK	arg	s6sy761_ipclk	Touch and buttons	k	hakios.s6sy761.c
 S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_PRI	arg	s6sy761_pri	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_STEPS	arg	s6sy761_steps	Touch and buttons	k	hakios.s6sy761.c	
+S6SY761_STOP	arg	s6sy761_stop	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_TRACE	arg	s6sy761_trace	Touch and buttons	k	hakios.s6sy761.c	say the first N finger events, with their time (ms, from the 24 MHz counter), to measure the rate
 SB_BAR	arg	sb_bar	User space	u	inject_sb.c	
 SB_FPS	arg	sb_fps	User space	u	inject_sb.c,sbfps.m	
@@ -645,7 +647,7 @@ SGU_SPIN_US	arg	sgu_spin_us	CPU, memory and boot	k	(patch)
 SGU_VA_SOON_MS	arg	sgu_va_soon_ms	CPU, memory and boot	k	(patch)	
 SGU_WC_ATTR	arg	sgu_wc_attr	CPU, memory and boot	k	(patch)	
 SGU_WC_SH	arg	sgu_wc_sh	CPU, memory and boot	k	(patch)	
-SHUB	arg	shub	Sensors	k	hakios.ssp.c	bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
+SHUB	arg	shub	Sensors	k	hakios.ssp.c	the hub brought up and its sensors read
 SHUB_ACC_CAL	arg	shub_acc_cal	Sensors	k	hakios.ssp.c	the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
 SHUB_ACC_POS	arg	shub_acc_pos	Sensors	k	hakios.ssp.c	the accelerometer's (and gyroscope's) position in the sensor formation sent when SSP starts
 SHUB_AP_AWAKE	arg	shub_ap_awake	Sensors	k	hakios.ssp.c	
@@ -670,6 +672,7 @@ SHUB_REQ_RPC	arg	shub_req_rpc	Sensors	k	hakios.ssp.c	RPC that carries SSP to the
 SHUB_SAY	arg	shub_say	Sensors	k	hakios.ssp.c	with shub=6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
 SHUB_SELFREAD	arg	shub_selfread	Sensors	k	hakios.ssp.c	with shub=6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
 SHUB_SENSORS	arg	shub_sensors	Sensors	k	hakios.ssp.c	
+SHUB_STOP	arg	shub_stop	Sensors	k	hakios.ssp.c	debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop)
 SHUTDOWN_WATCH	arg	shutdown_watch	Chip, thermal and PMIC	k	hakios.exynos_poweroff.c	
 SIRI_ORB	arg	siri_orb	User space	u	inject_sb.c	
 SLEEP_CORES	arg	sleep_cores	CPU, memory and boot	k	GenericARMPE.cpp	sleep_cores_after= seconds (default 10) after the screen went off, the cores of the performance
@@ -799,6 +802,7 @@ SWEETSURFCOMP	arg	sweetsurfcomp	CPU, memory and boot	k	(patch)
 SWEETSURFDBG	arg	sweetsurfdbg	User space	k	SweetSurface.cpp	every call (first 60) with its sizes and result, for new userlands
 SWEETSURFDIM	arg	sweetsurfdim	CPU, memory and boot	k	(patch)	
 SWEETSWIPE	arg	sweetswipe	CPU, memory and boot	k	(patch),starlte_touch.c	scripted input for unattended test boots (screenshots of what is past the lock screen)
+SWEETSYSCFG	arg	sweetsyscfg	CPU, memory and boot	k	(patch)	
 SWEETTOUCH	arg	sweettouch	User space	k	sweet_touch.c	
 SWEETTOUCHDELAY	arg	sweettouchdelay	User space	k	sweet_touch.c	
 SWEETTOUCHIRQ	arg	sweettouchirq	User space	k	sweet_touch.c	
