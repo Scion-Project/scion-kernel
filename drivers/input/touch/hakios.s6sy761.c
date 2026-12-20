@@ -34,11 +34,22 @@
 /* (every line also goes to the loader's log, as in the other drivers: see drivers/input/hakios.buttons.c) */
 
 /* ---- where things are ---- */
-#define ALIVE_PA                0x14050000UL
+#define ALIVE_PA                EXYNOS_GPIO_ALIVE_PA
 #define GPA1                    0x040
 #define IRQ_PIN                 0
 #define CHIP                    0x48
 
+#ifdef EXYNOS_TOUCH_HSI2C_PA
+/*
+ * A SoC whose touch bus the boot chain has clocked and muxed (the Galaxy S8's hsi2c_23, USI09, by its UEFI): only the
+ * controller, at the 26 MHz oscillator. Original port by Wiktor Wdowiak (S8-iOS).
+ */
+static struct hakios_hsi2c bus = {
+	.name = "s6sy761",
+	.regs_pa = EXYNOS_TOUCH_HSI2C_PA,
+	.ipclk_mhz = 26, .bus_hz = 400000,
+};
+#else
 /*
  * Addresses:
  *   HSI2C (USI03)      0x104B0000
@@ -59,6 +70,7 @@ static struct hakios_hsi2c bus = {
 	.pins_mask = 0xffu << 16, .pins_want = 0x22u << 16,
 	.ipclk_mhz = 400, .bus_hz = 400000,       /* CMU divider 0 on the 400 MHz branch, as seen on the phone */
 };
+#endif
 
 /* ---- the chip ---- */
 
@@ -273,6 +285,14 @@ irq_low(void)
 
 /* ---- the chip's supplies, switched off and on ---- */
 
+#ifdef EXYNOS_TOUCH_HSI2C_PA
+/* (the Galaxy S8's touch supplies are not known here: left as the boot chain set them) */
+static bool
+power_cycle(void)
+{
+	return false;
+}
+#else
 /*
  * LDO35 (tsp_io, 1.8 V) and LDO43 (tsp_avdd, 3.0 V) of the S2MPS18, as on the S9 and S9+ (the phone's device tree).
  * Their control registers are 0x6C and 0x74; bits 7:6 are the on mode (0xC0).
@@ -341,6 +361,7 @@ power_cycle(void)
 	ok = ldo_set(LDO43_CTRL, true) && ok;
 	return ok;
 }
+#endif
 
 /* ---- the steps ---- */
 
@@ -372,7 +393,11 @@ touch_thread(void *arg, __unused wait_result_t wr_)
 
 	say("s6sy761: step 2: the clocks of USI03 on, USI03 to I2C, its pins to I2C\n");
 	hakios_hsi2c_power(&bus);
+#ifdef EXYNOS_TOUCH_HSI2C_PA
+	say("s6sy761: the controller only: its clocks and pins as the boot chain left them\n");
+#else
 	say("s6sy761: now: USI03 mode %x, gpp1 CON %x\n", *(volatile uint32_t *)bus.usi, *(volatile uint32_t *)bus.pins);
+#endif
 	if (++step >= steps) {
 		goto out;
 	}

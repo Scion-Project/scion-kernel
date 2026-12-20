@@ -17,6 +17,7 @@
 #include <mach/mach_time.h>
 #include <mach/mach_types.h>
 #include <sys/hakios.exynos_hsi2c.h>
+#include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.xnu.h>
 
 
@@ -164,7 +165,14 @@ hakios_hsi2c_reset(struct hakios_hsi2c *bus)
 {
 	vm_offset_t r = bus->regs;
 
+#ifdef EXYNOS_USI_V1
+	/* (a USI v1 HSI2C has no USI_CON: only one that is part of a USI block is cleared) */
+	if (bus->usi) {
+		wr(r, USI_CON, 0);
+	}
+#else
 	wr(r, USI_CON, 0);
+#endif
 	wr(r, INT_STAT, rd(r, INT_STAT));
 	wr(r, CTL, rd(r, CTL) | CTL_SW_RST);
 	delay(10);
