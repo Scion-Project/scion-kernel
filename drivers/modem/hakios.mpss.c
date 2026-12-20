@@ -3270,7 +3270,8 @@ qrtr_input(const uint8_t *data, uint32_t length)
 		printf("mpss: qrtr: %u bytes that are no datagram (they begin %#x)\n", length, length ? data[0] : 0);
 		return;
 	}
-	if (header.size == 0 || at + header.size > length) {
+	/* (at + header.size would wrap for a huge size and pass: the check is a subtraction, after the size is known to fit) */
+	if (header.size == 0 || header.size > length || at > length - header.size) {
 		printf("mpss: qrtr: a datagram of %u bytes in a message of %u: dropped\n", header.size, length);
 		return;
 	}
