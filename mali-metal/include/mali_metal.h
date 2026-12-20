@@ -405,7 +405,7 @@ struct mm_own_sampler {
  * index the translator gave each, past the API's; states[] their states). False, with the error set, for a state
  * this GPU cannot sample with. */
 bool mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
-                              struct mm_own_sampler states[16 /* MM_MAX_TEXTURES */]);
+                              struct mm_own_sampler states[32 /* MM_MAX_SAMPLERS */]);
 /* A function's API bindings, for host tools that bind something at each (mm-pipelines' draws): buffers (constant and
  * device), sampled textures (one_d: a 1D texture) and the API's samplers; its own samplers, threadgroup memory and
  * storage images are not listed. Returns how many were written to out (at most max). */
@@ -514,6 +514,11 @@ struct mm_draw_zs {
 #define MM_MAX_BUFFERS 31
 /* Fragment textures and samplers a draw binds, by Metal index (CoreAnimation's functions sample at most a few) */
 #define MM_MAX_TEXTURES 16
+/* Sampler slots a stage may have: the API's 16 (MM_MAX_TEXTURES, what the device answers for max*Samplers) and a
+ * function's own `constexpr sampler`s, which the translator numbers past the API's -- RenderBox's uber_fragment binds
+ * 16 and has one of its own at 16 (20 Dec: "sampler 16 of uber_fragment (0..15)" refused SpringBoard's and the
+ * widgets' pipelines). 32: the own/API masks are 32-bit words. */
+#define MM_MAX_SAMPLERS 32
 struct mm_buffer_binding {
    uint64_t gpu;
    const void *cpu;
@@ -528,11 +533,14 @@ struct mm_draw {
    uint64_t vertex_buffer_size[4];
    const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
    struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
    uint32_t texture_count, sampler_count;
    struct mm_image *vs_textures[MM_MAX_TEXTURES];
-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
    uint32_t vs_texture_count, vs_sampler_count;
+   /* 0, or how many entries the stage's sampler table needs when its function names a sampler past the count the
+    * compiler gives (which is its texture count): a function's own sampler at 16 beside sixteen of the API's */
+   uint32_t sampler_slots, vs_sampler_slots;
    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
    struct mm_buffer_binding buffers[2][MM_MAX_BUFFERS]; /* [0] vertex, [1] fragment, by Metal buffer index */
@@ -680,11 +688,12 @@ struct mm_dispatch {
    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
    struct mm_buffer_binding buffers[MM_MAX_BUFFERS];
    struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
    uint32_t texture_count, sampler_count;
    struct mm_image *vs_textures[MM_MAX_TEXTURES];
-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
    uint32_t vs_texture_count, vs_sampler_count;
+   uint32_t sampler_slots; /* as mm_draw's */
    uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
 };
 /* A compute pass: dispatches only, in one vertex/tiler chain of COMPUTE jobs, each after the one before (Metal's serial
