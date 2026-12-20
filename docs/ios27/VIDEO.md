@@ -1,11 +1,10 @@
 # Hardware video on iOS 27 (the Exynos 9810's MFC)
 
-Status (20 Dec 2026): **H.264 decode ran right on phone 2 on 13 Dec 2026**, straight through the device and through
-VideoToolbox, up to 1920x1080 with B-frames, every frame's CRC ffmpeg's, at a seventh of the software decoder's
-processor time (the record is below). **HEVC decode (8 bits, Main) is written and host-tested, and has NOT run on a
-phone.** The driver is one switch now and starts the block when a client first opens it; that shape has **not run
-on a phone** either (the 13 Dec run was the same hardware sequence, done at boot under the old `mfc=5`). Encode: not
-written; the design and what is missing are in "Encode" below.
+Status (20 Dec 2026): **H.264 and HEVC (8 bits, Main) decode ran right on phone 2 on 20 Dec 2026**, straight through
+the device and through VideoToolbox, up to 1920x1080 with B-frames and open GOPs, every frame's CRC ffmpeg's, with the
+driver as it is now: one switch, the block started when a client first opens it (the record is below, with the fault
+that run found and its fix). HEVC at 1080p costs `videocodecd` a quarter of the software decoder's processor time;
+H.264 a seventh (13 Dec). Encode: not written; the design and what is missing are in "Encode" below.
 
 Off by default: no root has the decoder library unless it was built with `ENABLE_VIDEO_MFC=1`, and without it the
 kernel maps, reads and writes nothing of the block. iOS 27 then decodes and encodes all video in software, as before.
@@ -20,7 +19,7 @@ player", below).
 | Codec | The block (MFC v10) | iOS 27 would route it to a registered decoder | This port |
 |---|---|---|---|
 | H.264 (`avc1`), 8-bit 4:2:0, frames | decodes | yes: films, HLS, FaceTime, the camera roll | **done; ran on a phone** (to 1080p) |
-| HEVC (`hvc1`), Main, 8-bit 4:2:0 | decodes | yes: the same clients | **written, host-tested; not run on a phone** (to 1080p) |
+| HEVC (`hvc1`), Main, 8-bit 4:2:0 | decodes | yes: the same clients | **done; ran on a phone** (to 1080p) |
 | HEVC Main 10 (10 bits; HDR, Dolby Vision's base layer) | decodes, into 10-bit frames | yes | **not done**: software. Needs the firmware's 10-bit frame format and options, which nothing in this tree has run, and `x420` frames from the surfaces' driver |
 | H.264 or HEVC in fields; 4:2:2; 4:4:4 | fields: yes; the others: no | yes | software (fields: no phone has decoded them; the reader says "fields may follow") |
 | 4K (either codec) | decodes | yes | software: the session or its frames do not fit ("The memory") |
@@ -452,7 +451,8 @@ the stream: the same), `THE BLOCK IS NOT UNDERSTOOD` (stop; hardware video is of
     mfc27test direct cont h720.mp4
 
 Each must end `N frames right, 0 WRONG, ... 0 errors`; `plain` with N the clip's frame count and `0 dropped`; `seek` on
-`h720.mp4` with a few dropped (the RASL pictures of the CRA it lands on: 3) and none wrong. The kernel prints
+`h720.mp4` with a few dropped (the RASL pictures of the CRA it lands on: 1 with this clip) and none wrong; and each
+run's line `0 pictures were shown from a frame given at an earlier call` (any other count is the fault of 20 Dec back). The kernel prints
 `STARLTE MFC: device: a session: HEVC 1280x720, profile 1, ...` and at the end `the session ends: N access units in, N
 frames out, 0 of them damaged and dropped, 0 errors`. If the first `direct` run is also the device's first open of the
 boot, the `power:`, `firmware:` and `self-test` lines of step 3 come first (that is the lazy start; note how long the
@@ -470,6 +470,9 @@ For each clip, as launchd jobs:
 | `a720.mp4`, `a1080.mp4`, `bars709.mp4`, `bars601.mp4` (H.264) | all frames right | all frames right, the same list; the kernel prints `device: a session: H.264 ...` | as `hw` |
 | `h720.mp4`, `h1080.mp4` (HEVC) | all frames right | all frames right; the kernel prints `device: a session: HEVC ...`; the library `an HEVC session of ... on the block` | as `hw` |
 | `a4k.mp4`, `h4k.mp4` (do not fit), `ilace.mp4` (fields), `odd.mp4` (854 wide: the rows), `h10.mp4` (10 bits) | all frames right | `no session`: the library's line says why | all frames right, decoded by software |
+
+(`h10.mp4` under `sw` and `any`: the frames are counted, their CRCs are not ffmpeg's. The tool asks for 8-bit frames and
+VideoToolbox's conversion from 10 bits rounds differently from ffmpeg's: 30 "WRONG" there is not a decoder's fault.)
 | `corrupt.mp4` (64 bytes of noise every 200 KB) | record the count | no WRONG frame: damaged ones are dropped until the next key frame; the kernel's `the session ends:` line counts them | as `hw` |
 
 Hardware against software against ffmpeg, frame for frame: `MFC27TEST_LIST=1` prints every frame's CRC for a diff.
@@ -493,6 +496,52 @@ hardware loop above the software loop's. Nothing persists across a boot: the lib
 and `mfc=0` on the line keeps the device away whatever the root has.
 
 Playing a clip with sound is for the owner afterwards and is not part of these tests.
+
+## The record: phone 2, 20 Dec 2026 (H.264 and HEVC; the one switch, the lazy start)
+
+Kernel: xnu `mfc/ios27-codecs` with scion-kernel's `mfc/ios27-codecs`, on main's root with the library and the tools
+written over the shell. Two boots: the usual line with `mfc=1` (steps 2 to 4, and step 5 with the library put on
+`kern.exec_inject` by hand), then, with the fix below, a line with **no `mfc=` and no `lowmem=`** and
+`;/usr/lib/mfc27.dylib,videocodecd` on `sweetinject=` (the one switch; all of steps 4 to 7 again).
+
+| Step | Result |
+|---|---|
+| 2 (at boot) | the pool `16 of 16 pieces of 3584 KB below 4 GB`, `as found`, the window, `the stream reader, H.264: ... taken`, `the stream reader, HEVC: 176x144, profile 1, level 60, holds 3: taken`, `/dev/hakios-mfc is there`; no `power:` or `firmware:` line; `kern.hakios.mfc: switch on; off (not opened yet); H.264 not tested, HEVC not tested; client none`; `kern.hakios.lowmem: lowmem=1` with no `lowmem=` on the line |
+| 3 (`kern.hakios.mfc_start=1`, 6 minutes after boot) | **passed**: `the firmware runs: its date 21-01-12`, H.264 6 of 6 right both ways (31 ms and 6.5 ms), `self-test: H.264 passed both ways`, HEVC instance `176x144 ... 7 slots`, six CRCs `0x9312274d 0xa17b91bb 0x4b061988 0x9c853e8d 0xd08feb97 0x8348a73` right both ways (28 ms and 5 ms), `self-test: HEVC passed both ways`; then `switch on; ready; H.264 right, HEVC right; client none` |
+| the one switch | **passed**: with no `mfc=` on the line the same boot lines, `lowmem=1`, and `SCIONMFC[300]: the Exynos MFC's decoders registered for 'avc1' (0) and 'hvc1' (0)` |
+| the lazy start | **passed**: the boot's first open was VideoToolbox's (`hw plain h720.mp4`): power, firmware, both self-tests and the clip's 180 frames right, all inside the run's 0.69 s |
+| 4 (`direct`), fixed kernel | **passed**: `h720.mp4` plain 8 times 180 right; seek 90 right, 1 dropped; cont 150 right, 2 dropped; `h1080.mp4` 60 right; `t720.mp4`, `t1080.mp4` (plain, seek), `bars709.mp4`, `bars601.mp4` 60 right each; 0 WRONG anywhere, `0 pictures were shown from a frame given at an earlier call` every time; `h10.mp4`: `left to software: more than 8 bits a sample` |
+| 5 (VideoToolbox, launchd jobs), fixed kernel | **passed**: `hw plain h720.mp4` 5 times 180 right (263 frames a second); `sw`, `any` 180 right; `hw seek` 90 right, 1 dropped; `hw cont` 180 right; `h1080.mp4` hw plain, hw seek, sw: 60 right; H.264 `t720.mp4`, `t1080.mp4` (plain, seek, cont), `bars709.mp4`, `bars601.mp4`: 60 right each; `hw plain h10.mp4`: `no session (-12906)` and the library's `the stream is left to software: more than 8 bits a sample`. The kernel's line each time: `device: a session: HEVC 1280x720, profile 1, level 93, 9 slots ...`, `the session ends: 180 access units in, 180 frames out, 0 of them damaged and dropped, 0 errors` |
+| 6 (a player) | **passed**: `avfprobe player h1080.mp4 10`: `'hvc1' 1920x1080`, item status 1, 20 frames taken, the kernel's session 60 in, 60 out, 0 dropped; `t1080.mp4`: 35 frames taken, 60 in, 60 out |
+| 7 (load), 40 s each, not 300 | `sw loop=40 h1080.mp4`: 1080 frames right, `videocodecd` 9.65 s of processor time (8.9 ms a frame), SoC 53.5 to 57.5 C. `hw loop=40 h1080.mp4`: 960 frames right, `videocodecd` 2.10 s (2.2 ms a frame), SoC 55.5 to 53.6 C; `kern.hakios.thermal_max_mc` 52540. The five-minute pair has not been run for HEVC |
+
+Not run: `a4k`/`h4k`, `ilace`, `odd`, `corrupt` (the clips were sent over the console, 430 KB in 35 minutes: the small
+ones only), two sessions at once, a film in Safari, anything with sound.
+
+### The fault it found: HEVC pictures decoded into frames already shown
+
+On the first kernel `direct plain h720.mp4` gave 1 to 6 WRONG frames of 180, different ones each run, and
+`hw plain h720.mp4` one WRONG frame in one run of five; H.264 never. Read again with its cached lines dropped, every
+such frame was right: memory had the picture, the processor's caches had lines of an older one. The tool then counted
+`40 pictures were shown from a frame given at an earlier call` (10 of 60 on `h1080.mp4`, 0 on every H.264 clip).
+
+The session wrote "available" (`D_AVAILABLE_DPB`) as the frames the firmware still held plus the one given at that
+call, taking the mask for what the firmware may use at all. It is what the firmware may **decode into**. An HEVC slice
+lets go of references before its picture is decoded, and the firmware put the picture into the frame just let go of:
+one the client had been shown and had read (its lines cached; the driver dropped the cached lines of the frame given
+at that call only), and in a player one that may still be on the screen. H.264 lets go of references after the
+picture, so nothing showed on 13 Dec. Now only the frame given at a call is offered
+(`drivers/media/mfc/hakios.mfc_session.h`); the model in `tools/mfc-session` refuses any other, and the kernel drops
+the cached lines of whichever frame a picture went into and says so once a session if it is not the one given. On the
+fixed kernel the count is 0 in every run and no frame is wrong.
+
+Two faults of the test tool were found on the way and fixed: `direct` refused HEVC clips read by AVAssetReader (the
+codec was set by the tool's own MP4 reader only), and it numbered frames by the plain presentation time, which in a
+clip with B-frames read by AVAssetReader begins two frames late (now the output time, as VideoToolbox passes on).
+
+The boot line: `;/usr/lib/mfc27.dylib,videocodecd` is 33 bytes and phone 2's line is 603 of the loader's 607. The test
+line dropped `torch=1`, `cam_s9_cached=1` and `cam_idle_stop=3000` to fit. A root with the library needs that room
+found for good before it can be anyone's usual image.
 
 ## The record: phone 2, 13 Dec 2026 (H.264; the kernel before the one switch)
 
@@ -565,17 +614,12 @@ without the switch, as memory that is not returned; not measured.
 
 ## What is not known until a phone runs it
 
-- **HEVC, all of it**: that the firmware takes the stream with codec number 17 as the 16.5 driver gave it, the
-  sizes of its buffers as the reader computes them, that its pictures are ffmpeg's, and how it takes a CRA picture
-  with its RASL pictures withheld. Step 3 answers the first three in a minute, before any client.
-- **The lazy start**: the same register writes and firmware start as at boot on 13 Dec, but minutes later, from the
-  first client's thread; and the self-test's frames asked of the VM then ("The memory").
-- **The one switch**: that a boot image made from a root with the library turns the kernel's side on with no `mfc=`
-  and no `lowmem=` on the line (step 5), and that `lowmem` coming on by default with it changes nothing else.
-- Whether VideoToolbox orders the HEVC decoder before its software one as it does for H.264, and whether its pool
-  gives HEVC sessions frames with the property and the rows (the library checks one frame at the start, and says so).
+HEVC, the lazy start and the one switch ran on 20 Dec 2026 (the record above). Still open:
+
 - Whether `videocodecd` is where every client's decode lands on this root (a client that decodes in its own process
   does not have the library, and decodes in software). WebKit's frames do not have the property today: software.
+- A damaged HEVC stream (`corrupt.mp4`), two clients at once, and five minutes of load, on a phone.
+- A film with sound in a player, and whether frames that were put on the screen come back ("A film in a player").
 
 ## What is not here
 

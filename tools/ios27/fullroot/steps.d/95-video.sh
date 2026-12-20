@@ -12,7 +12,7 @@
 # kernel from before 20 Dec 2026 needs lowmem=1 mfc=5 on the line instead.)
 #   ENABLE_VIDEO_MFC=1 on; OFF by default: frames that were shown are not given back yet (docs/ios27/VIDEO.md).
 #   undo: the library, its record and the tools taken off the root.
-# Idempotent. Run on phone 2 on 13 Dec 2026 (H.264, with the older kernel's mfc=5); HEVC and the kernel's one switch are NOT.
+# Idempotent. The library, the tools and the one switch ran on phone 2 on 20 Dec 2026 (H.264 and HEVC); this step itself (a root built with it) has not.
 set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
 feature_setup 95-video VIDEO_MFC
