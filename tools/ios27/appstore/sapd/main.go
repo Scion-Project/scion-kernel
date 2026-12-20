@@ -1,6 +1,38 @@
 // sapd serves the on-device AMS client using ipatool's SAP engine.
 package main
 
+/*
+#include <dlfcn.h>
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <unistd.h>
+
+// launchd gives a daemon that Apple's jetsam table does not list a 24 MB limit (6 MB x sweetmemscale 4) and
+// ignores JetsamProperties in the job (tools/ios27/gpu/sbgl-test.c). The SAP engine (Unicorn plus the four
+// asset images) needs far more, so sapd raises its own limit: MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT (6, MB,
+// as root), else MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT (22, own pid). The symbol is looked up at run
+// time so the host build, where it is absent or refused, is unaffected. Returns 0 when either call worked.
+static int sapd_raise_memory_limit(uint32_t mb, int *set_errno, int *inc_errno) {
+	int (*control)(uint32_t, int32_t, uint32_t, void *, size_t) =
+	    (int (*)(uint32_t, int32_t, uint32_t, void *, size_t))dlsym(RTLD_DEFAULT, "memorystatus_control");
+	*set_errno = 0;
+	*inc_errno = 0;
+	if (control == NULL) {
+		*set_errno = ENOSYS;
+		return -1;
+	}
+	if (control(6, getpid(), mb, NULL, 0) == 0)
+		return 0;
+	*set_errno = errno;
+	if (control(22, getpid(), mb, NULL, 0) == 0)
+		return 0;
+	*inc_errno = errno;
+	return -1;
+}
+*/
+import "C"
+
 import (
 	"bytes"
 	"context"
@@ -221,6 +253,20 @@ func runProbe() int {
 	return rc
 }
 
+// sapdMemoryLimitMB is sapd's own jetsam limit. On 20 Dec 2026 phone 1 (27.3) killed sapd-ios 239 times in an
+// hour at launchd's 24 MB default, each time the SAP engine was built, so no request was ever signed.
+const sapdMemoryLimitMB = 512
+
+func raiseMemoryLimit() {
+	var setErrno, incErrno C.int
+	if C.sapd_raise_memory_limit(C.uint32_t(sapdMemoryLimitMB), &setErrno, &incErrno) == 0 {
+		log.Printf("sapd: memory limit raised to %d MB", sapdMemoryLimitMB)
+		return
+	}
+	log.Printf("sapd: memory limit NOT raised to %d MB (set errno %d, increase errno %d, uid %d)",
+		sapdMemoryLimitMB, int(setErrno), int(incErrno), os.Getuid())
+}
+
 func main() {
 	probe := flag.Bool("probe", false, "probe local unixnu-anisetted (6969) and sapd (8099) services and exit")
 	flag.Parse()
@@ -233,6 +279,7 @@ func main() {
 	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
 	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
 	log.SetOutput(os.Stderr)
+	raiseMemoryLimit()
 	installStandaloneHTTPTransport()
 	// The SAP asset cache (CoreFP, storeagent) is a sibling directory, <dir of this binary>/sapd-home, so its
 	// Library/Caches/ipatool/sap is where assets.Load reads. On the phone the boot job runner (init) forces a
