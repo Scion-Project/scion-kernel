@@ -61,7 +61,8 @@ draws nothing for hours, is not proven, and before 14 December each reboot of a 
 row write the marker, so a crash loop ends on the bridge, and says so; a proof or a clean exit starts the count again. A
 refusal or a failed command buffer marks at once, before the proof or after it. After the proof, a refusal or a failed
 command buffer still marks (and a failed one still ends the process); only a crash or kill without either no longer
-does. While the process runs and is not proven, the marker counts the command buffers that completed on mali-metal (at
+does. The watchdog's hang is never a refusal: before the proof or after it, it arms the launch (again, if the proof had
+disarmed it) and ends it unmarked, a strike for the next launch to count. While the process runs and is not proven, the marker counts the command buffers that completed on mali-metal (at
 1, 10, 100, ...), so the next launch's line says how far the last one got. Deleting the marker is how mali-metal is
 tried again.
 
@@ -415,6 +416,22 @@ nmd_on_refusal(const char *call, const char *reason)
    if (nmd_stay) {
       nmd_log("native-metal: refused: nmb_%s: %s; not marked (mtl2-native-stay): this process stays on mali-metal, at "
               "this launch and the next", call ? call : "?", reason ? reason : "");
+      return;
+   }
+   /* The watchdog's hang (mali-metal ends the process after this hook returns) is a strike, as the header says, and
+    * not a refusal: it says the queue stood still, not that the driver lacks something. On phone 1 (iOS 27.3, 20 Dec)
+    * it fired in a backboardd proven 23 minutes before, with eight cores busy and 25 MiB free; marked for it, the next
+    * backboardd was metal2vulkan's, at that launch and after every reboot until the marker was deleted by hand. So
+    * the launch is armed (again, if its proof had disarmed it) and ends unmarked: the next launch counts it with the
+    * crashes and kills (MTL2_NATIVE_STRIKES in a row in one boot mark; a proof between them starts the count again). */
+   static const char hang[] = "mali-metal: watchdog:";
+   if (reason && !strncmp(reason, hang, sizeof(hang) - 1)) {
+      pthread_mutex_lock(&nmd_marker_lock);
+      const bool armed = nmd_arm(nmd_completed);
+      pthread_mutex_unlock(&nmd_marker_lock);
+      nmd_log("native-metal: nmb_%s: %s; a hang is a strike, not a refusal: not marked (%d in a row in one boot "
+              "mark)%s", call ? call : "?", reason, nmd_strikes_max(),
+              armed ? "" : "; the armed file could not be written, so this one is not counted");
       return;
    }
    nmd_marker_path(path, sizeof(path));

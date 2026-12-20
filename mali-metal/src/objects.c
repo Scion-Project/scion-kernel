@@ -5882,8 +5882,8 @@ mo_watchdog_fire(NmbCommandBuffer *cb, int what, uint64_t quiet_ns)
       mm_log("mali-metal: watchdog: MTL2_NATIVE_FAILED_EXIT=0: the process stays and waits on");
       return;
    }
-   mm_log("mali-metal: watchdog: the process exits (status 70) so that it is started again, on metal2vulkan (the "
-          "marker)");
+   mm_log("mali-metal: watchdog: the process exits (status 70) so that it is started again (the frontend counts the "
+          "hang as a strike: on mali-metal again, unless it is the third in a row in one boot)");
    _exit(70);
 }
 
