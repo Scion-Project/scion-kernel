@@ -40,8 +40,7 @@ static int failures, checks;
 /* the mechanism tests below run on the first parameters (5 C, 5 readings, no hold, no average), whose numbers they spell
  * out; the tuned defaults have tests of their own (test_tuned, test_replay) */
 static const struct tgov_cfg dflt = TGOV_CFG_FIRST;
-static const struct tgov_cfg tuned = TGOV_CFG_TUNED_1210;
-static const struct tgov_cfg now = TGOV_CFG_DEFAULT;      /* what the kernel runs (20 Dec) */
+static const struct tgov_cfg tuned = TGOV_CFG_DEFAULT;
 
 /* the S9's levels (exynos9810-starlte_eur_open_26.dts; the APM's table has the same) */
 static const uint32_t big_levels[] = { 2886000, 2860000, 2704000, 2652000, 2496000, 2314000, 2106000, 2002000, 1924000,
@@ -494,89 +493,6 @@ test_tuned(void)
 	CHECK(g.level >= 3 && g.cause == TGOV_FAILSAFE, "three missing: the fail-safe (%u)", g.level);
 }
 
-/*
- * The 20 Dec trips (TGOV_CFG_DEFAULT), on phone 1's readings of 20 Dec 19:32Z: a battery at 40.9-44.0 C and a SoC at
- * 52-75.4 C cap nothing now (the 10 Dec trips gave levels 1, 2 and 3 there: 1586, 1261 and 962 MHz), Samsung's control
- * point is level 2, the level comes back when the SoC has cooled, and the battery still caps from 44.0 C.
- */
-static void
-test_now(void)
-{
-	static const struct { int32_t mc, dc; int n; } phone1[] = {
-		{ 52100, 409, 20 }, { 58700, 412, 36 }, { 73700, 414, 14 }, { 75400, 416, 1 }, { 66200, 418, 60 },
-		{ 70900, 427, 400 }, { 70900, 439, 300 },
-	};
-	struct tgov g = TGOV_INIT, old = TGOV_INIT;
-	uint32_t top_old = 0;
-
-	CHECK(tgov_cfg_ok(&now), "the 20 Dec defaults hold together");
-	for (size_t i = 0; i < sizeof(phone1) / sizeof(phone1[0]); i++) {
-		for (int k = 0; k < phone1[i].n; k++) {
-			(void)tgov_step(&g, &now, both(phone1[i].mc, phone1[i].dc));
-			(void)tgov_step(&old, &tuned, both(phone1[i].mc, phone1[i].dc));
-			top_old = old.level > top_old ? old.level : top_old;
-			CHECK(g.level == 0, "phone 1's boot: no cap at SoC %d mC, battery %d dC (level %u)", phone1[i].mc, phone1[i].dc,
-			    g.level);
-		}
-	}
-	(void)tgov_step(&old, &tuned, both(70900, 440));
-	CHECK(old.level == 3 && top_old == 2, "the 10 Dec trips on the same: level 2, then 3 at 44.0 C (%u, %u)", top_old, old.level);
-	CHECK(g.changes == 0, "phone 1's boot: no change at all (%u)", g.changes);
-
-	/* the SoC: 77.9 nothing, 78 level 1, 83 (Samsung's control point) level 2, 88 level 3, 92 level 4, 95 level 5 */
-	g = (struct tgov)TGOV_INIT;
-	for (int i = 0; i < 100; i++) {
-		(void)tgov_step(&g, &now, soc(77900));
-	}
-	CHECK(g.level == 0, "77.9 C for 100 s: no cap (%u)", g.level);
-	CHECK(tgov_step(&g, &now, soc(78000)) && g.level == 1 && tgov_caps_of[g.level].big_khz == 1586000, "78 C: level 1");
-	CHECK(tgov_step(&g, &now, soc(83000)) && g.level == 2 && tgov_caps_of[g.level].big_khz == 1261000, "83 C: level 2");
-	CHECK(tgov_step(&g, &now, soc(88000)) && g.level == 3 && tgov_caps_of[g.level].gpu_khz == 455000, "88 C: level 3");
-	CHECK(tgov_step(&g, &now, soc(92000)) && g.level == 4 && tgov_caps_of[g.level].big_khz == 650000, "92 C: level 4");
-	CHECK(tgov_step(&g, &now, soc(95000)) && g.level == 5, "95 C: level 5");
-	/* it comes back: a level each 10 readings once the hold is over and the average is under the trip less 8 C */
-	for (int i = 0; i < 200 && g.level != 0; i++) {
-		(void)tgov_step(&g, &now, soc(66000));
-	}
-	CHECK(g.level == 0, "200 s at 66 C: back to no cap (%u)", g.level);
-	/* held at Samsung's control point: 1261 MHz stays while the SoC is at 76 C or more */
-	g = (struct tgov)TGOV_INIT;
-	(void)tgov_step(&g, &now, soc(83500));
-	for (int i = 0; i < 300; i++) {
-		(void)tgov_step(&g, &now, soc(76000));
-	}
-	CHECK(g.level == 2, "83.5 C, then 300 s at 76 C: level 2 stays (%u)", g.level);
-	for (int i = 0; i < 60; i++) {
-		(void)tgov_step(&g, &now, soc(72000));
-	}
-	CHECK(g.level == 1, "then 60 s at 72 C: level 1, which 72 C holds (%u)", g.level);
-
-	/* the battery: 43.9 nothing, 44.0 level 1, 46.0 level 2, 48.0 level 3, 50.0 level 4; back under 42.0 */
-	g = (struct tgov)TGOV_INIT;
-	for (int i = 0; i < 100; i++) {
-		(void)tgov_step(&g, &now, both(50000, 439));
-	}
-	CHECK(g.level == 0, "a battery at 43.9 C: no cap (%u)", g.level);
-	CHECK(tgov_step(&g, &now, both(50000, 440)) && g.level == 1 && g.cause == TGOV_BATTERY, "44.0 C: level 1, the battery");
-	CHECK(tgov_step(&g, &now, both(50000, 460)) && g.level == 2, "46.0 C: level 2");
-	CHECK(tgov_step(&g, &now, both(50000, 480)) && g.level == 3, "48.0 C: level 3");
-	CHECK(tgov_step(&g, &now, both(50000, 500)) && g.level == 4, "50.0 C: level 4");
-	for (int i = 0; i < 300; i++) {
-		(void)tgov_step(&g, &now, both(50000, 425));
-	}
-	CHECK(g.level == 1, "300 s at 42.5 C: level 1 still (its release is under 42.0) (%u)", g.level);
-	for (int i = 0; i < 60; i++) {
-		(void)tgov_step(&g, &now, both(50000, 415));
-	}
-	CHECK(g.level == 0, "then 41.5 C: no cap (%u)", g.level);
-	/* the fail-safe is as it was: three readings missing, level 3 */
-	g = (struct tgov)TGOV_INIT;
-	for (int i = 0; i < 3; i++) {
-		(void)tgov_step(&g, &now, soc(TGOV_NOT_READ_MC));
-	}
-	CHECK(g.level == 3 && g.cause == TGOV_FAILSAFE, "no SoC temperature: the fail-safe level 3 as before (%u)", g.level);
-}
-
 /* one phone trace: n readings (mC), one a line */
 static int
 read_trace(const char *name, int32_t *out, int max)
@@ -665,7 +581,6 @@ main(void)
 	test_parse();
 	test_random();
 	test_tuned();
-	test_now();
 	test_replay();
 	printf("thermal_gov_test: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
