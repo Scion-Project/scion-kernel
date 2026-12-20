@@ -192,6 +192,22 @@ look(void)
 	reads++;
 	thermal_reads_value = (int)reads;
 	if (good == 0) {
+		/*
+		 * Every sensor stopped answering. Not the last reading for ever (nobody is to take it for a cool one), and
+		 * if the last sight of them was at or over the limit, this read counts as hot too: sensors that go dark in
+		 * the heat end the run, they do not hide it.
+		 */
+		thermal_max_mc = HAKIOS_THERMAL_NOT_READ_MC;
+		if (strikes > 0 && ++strikes >= 3 && !stopping) {
+			stopping = true;
+			say("\n--- thermal: no sensor reads any more, and the last reading was at or above thermal_stop=%u: back to the "
+			    "loader ---\n", stop_celsius);
+			hakios_var_save_on_return();
+			hakios_adreno_stop();
+			hakios_wifi_stop();
+			hakios_adsp_stop();
+			loader_return();
+		}
 		return;
 	}
 	strlcpy(thermal_list, list, sizeof(thermal_list));

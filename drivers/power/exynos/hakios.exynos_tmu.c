@@ -292,6 +292,26 @@ hakios_exynos_tmu_zone_now_mc(unsigned zone)
 	return hottest;
 }
 
+/* tmu=3: a read counted (hot) or the count started again; at STRIKES in a row the run ends. where, temp: the hottest zone, or "-" */
+static void
+count_read(bool hot, const char *where, const char *temp, int battery, const char *list)
+{
+	strikes = hot ? strikes + 1 : 0;
+	if (strikes > 0 && strikes < STRIKES) {
+		say("tmu: 3: %s %s C (limit %u), battery %d C (limit %u): %d of %d reads in a row\n", where, temp, stop_celsius,
+		    battery, batt_stop_celsius, strikes, STRIKES);
+	}
+	if (strikes >= STRIKES && !stopping) {
+		stopping = true;
+		say("\n--- tmu: TOO HOT: %s reads %s C (tmu_stop=%u, Android's hot trip %d), battery %d C (tmu_batt_stop=%u), %d reads "
+		    "in a row ---\n--- tmu: %s ---\n--- tmu: sensors: %s ---\n", where, temp, stop_celsius,
+		    TMU_ANDROID_HOT_MC / 1000, battery, batt_stop_celsius, STRIKES,
+		    power_off ? "powering the phone off (tmu_off=1)" : "ending the run: back to the loader, which restarts into recovery",
+		    list);
+		power_off_or_return();
+	}
+}
+
 static void
 look(void)
 {
@@ -351,13 +371,20 @@ look(void)
 		if (good != 0) {
 			temp_max_mc = hottest;
 			strlcpy(temp_hottest, tmu_zones[hot].name, sizeof(temp_hottest));
+		} else {
+			temp_max_mc = NOT_READ_MC;      /* (not the last reading for ever: nobody is to take it for a cool one) */
 		}
 	}
 	if (good == 0) {
 		if (reads == 1 || reads % 60 == 0) {
 			say("tmu: no sensor gives a reading (%s): is the block running? (step 1's CORE_EN; tmu_enable=1)\n", list);
 		}
-		strikes = 0;
+		/* blind on the SoC is not blind on the battery: its limit is still asked (tmu=3) */
+		if (steps >= 3) {
+			count_read(tmu_read_hot(0, 0, stop_celsius, battery_known, battery, batt_stop_celsius), "no zone", "-", battery, list);
+		} else {
+			strikes = 0;
+		}
 		return;
 	}
 
@@ -385,23 +412,9 @@ look(void)
 	if (steps < 3) {
 		return;
 	}
-	bool soc_hot = hottest >= (int32_t)stop_celsius * 1000;
-	bool batt_hot = batt_stop_celsius != 0 && battery_known && battery >= (int)batt_stop_celsius;
-
-	strikes = (soc_hot || batt_hot) ? strikes + 1 : 0;
-	if (strikes > 0 && strikes < STRIKES) {
-		say("tmu: 3: %s %s C (limit %u), battery %d C (limit %u): %d of %d reads in a row\n", tmu_zones[hot].name, one, stop_celsius,
-		    battery, batt_stop_celsius, strikes, STRIKES);
-	}
-	if (strikes >= STRIKES && !stopping) {
-		stopping = true;
-		say("\n--- tmu: TOO HOT: %s reads %s C (tmu_stop=%u, Android's hot trip %d), battery %d C (tmu_batt_stop=%u), %d reads "
-		    "in a row ---\n--- tmu: %s ---\n--- tmu: sensors: %s ---\n", tmu_zones[hot].name, one, stop_celsius,
-		    TMU_ANDROID_HOT_MC / 1000, battery, batt_stop_celsius, STRIKES,
-		    power_off ? "powering the phone off (tmu_off=1)" : "ending the run: back to the loader, which restarts into recovery",
-		    list);
-		power_off_or_return();
-	}
+	text_of(one, sizeof(one), hottest);
+	count_read(tmu_read_hot(good, hottest, stop_celsius, battery_known, battery, batt_stop_celsius), tmu_zones[hot].name, one,
+	    battery, list);
 }
 
 static void
