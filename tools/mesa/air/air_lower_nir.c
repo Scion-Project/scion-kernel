@@ -131,3 +131,23 @@ air_lower_constant_data_to_ubo(nir_shader *nir, struct air_shader_info *info)
    }
    return (int)state.ubo_idx;
 }
+
+bool
+air_nir_compute_reads_stage_in(nir_shader *nir)
+{
+   if (nir->info.stage != MESA_SHADER_COMPUTE)
+      return false;
+   NIR_PASS(_, nir, nir_opt_dce);
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            const nir_intrinsic_op op = nir_instr_as_intrinsic(instr)->intrinsic;
+            if (op == nir_intrinsic_load_input || op == nir_intrinsic_load_interpolated_input)
+               return true;
+         }
+      }
+   }
+   return false;
+}

@@ -3618,10 +3618,26 @@ air_store_through(struct air_ctx *c, const struct air_value *ptr_op, nir_def *va
    return p && store_value(c, ptr_op, p, air_val_ssa(c, value), NULL, stype, 0);
 }
 
+/* A vector NIR has no def for: NIR's are 1-5, 8 and 16 components, and LLVM's vectorizers make others (an
+ * `insertelement` into a <6 x float> in MLX's Winograd kernels, iOS 27.3). nir_vec and nir_vector_insert assert on
+ * one and a release build makes what NIR never validated, so the instruction that would make or read one refuses. */
+static bool
+vector_nir_can_hold(struct air_ctx *c, const struct air_inst *in)
+{
+   const struct air_type *t = in->base.type;
+   for (unsigned i = 0; i <= in->num_operands; i++) {
+      if (t && t->kind == AIR_TYPE_VECTOR && (t->count > 16 || !nir_num_components_valid((unsigned)t->count)))
+         return air_error(c, "instruction: a vector of %u components, which NIR has no value for",
+                          (unsigned)t->count), false;
+      t = i < in->num_operands && in->operands[i] ? in->operands[i]->type : NULL;
+   }
+   return true;
+}
+
 static bool
 translate_instruction(struct air_ctx *c, const struct air_inst *in)
 {
-   if (!narrow_int_gate(c, in))
+   if (!narrow_int_gate(c, in) || !vector_nir_can_hold(c, in))
       return false;
 
    switch (in->op) {
