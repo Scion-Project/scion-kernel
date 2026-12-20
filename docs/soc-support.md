@@ -121,6 +121,9 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 - L: linux@05441d697f7f arch/arm64/boot/dts/exynos/exynos8895.dtsi
 - B: acroreiser/android_kernel_samsung_universal8895@0288020e9751 arch/arm64/boot/dts/exynos/exynos8895.dtsi
 - D: same tree, drivers/video/fbdev/exynos/dpu/regs-decon.h
+- T: same tree, arch/arm64/boot/dts/exynos/exynos8895-tmu-sensor-conf.dtsi and drivers/thermal/samsung/exynos_tmu.c
+- P: same tree, drivers/soc/samsung/exynos-reboot.c
+- M: same tree, arch/arm64/boot/dts/exynos/exynos8895-dreamlte_common.dtsi, battery_data_dreamlte_common.dtsi and drivers/soc/samsung/usi.c
 - R: olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
 - W: WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
 

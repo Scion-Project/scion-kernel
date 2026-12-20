@@ -26,6 +26,12 @@
  * the TMU stop the bus, so step 1 reads the gate first and does not touch the TMU behind a closed one (tmu_ungate=1 opens
  * it, read back).
  *
+ * The Galaxy S8 (Exynos 8895): the same TMU, the same registers and arithmetic (its exynos_tmu.c reads the same CURRENT_TEMP
+ * and TRIMINFO words with the same code_to_temp_with_sensorinfo()); its two blocks at 0x10080000 and 0x10084000 and its
+ * zones' sensors (BIG 0x3d, LITTLE 0x02, G3D 0x01, ISP 0x06: the dt's tmuctrl_0-3) from its SoC's table, the trips the
+ * same as the 9810's. Where its TMU's bus clock is gated is not known here, so step 1 reads no gate; and tmu_enable=1 is
+ * refused, its sensors (TEM1002X) being started otherwise than the 9810's. S8-iOS read the zones on its phone this way.
+ *
  * THE STEPS (tmu=N does the first N):
  *   1  reads only, once at start and then every tmu_poll ms: the CMU gate; of each block CONTROL (CORE_EN, THERM_TRIP_EN,
  *      TRIP_MODE), CONTROL1, STATUS, AVG_CON, TRIM0, EMUL_CON; of each sensor of the four zones (and sensor 0) its TRIMINFO,
@@ -95,15 +101,21 @@ extern bool hakios_exynos_power_off(const char *who, int (*say)(const char *, ..
 
 SYSCTL_DECL(_kern_hakios);
 
+#ifdef EXYNOS_TMU_CMU_PERIS_TMU_GATE
 #define CMU_PERIS_PA            ((uint32_t)EXYNOS_CMU_PERIS_PA)     /* cmucal-sfr.c:36 */
 #define CMU_PERIS_TMU_GATE      EXYNOS_TMU_CMU_PERIS_TMU_GATE         /* :1656 CLK_CON_GAT_GOUT_BLK_PERIS_UID_BUSIF_TMU_IPCLKPORT_PCLK */
 #define CMU_PERIS_TMU_QCH       EXYNOS_TMU_CMU_PERIS_TMU_QCH         /* :1675 QCH_CON_BUSIF_TMU_QCH */
 #define GATE_MANUAL             (1u << 20)      /* :7017 */
 #define GATE_CG_VAL             (1u << 21)      /* :7016 */
+#endif
 #define NOT_READ_MC             (-273000)
 #define STRIKES                 3
 
+#ifdef EXYNOS_TMU_CMU_PERIS_TMU_GATE
 static vm_offset_t block_va[2], cmu_va;
+#else
+static vm_offset_t block_va[2];
+#endif
 static const uint32_t block_pa[2] = { TMU_TOP_PA, TMU_SUB_PA };
 static const char *const block_name[2] = { "TMU_TOP", "TMU_SUB" };
 static struct tmu_cal cal[2][8];
@@ -402,6 +414,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	thread_call_enter_delayed(call, deadline);
 }
 
+#ifndef EXYNOS_TMU_SENSOR_TEM1002X
 /* tmu_enable=1: exynos9810_tmu_control()'s configuration and CORE_EN, never TRIP_EN, thresholds or interrupts */
 static void
 start_block(unsigned b)
@@ -436,6 +449,7 @@ start_block(unsigned b)
 	    block_name[b], rd(va, TMU_CONTROL), want | TMU_CTRL_CORE_EN, rd(va, TMU_CONTROL1), rd(va, TMU_AVG_CON),
 	    rd(va, TMU_COUNTER_VALUE0), rd(va, TMU_COUNTER_VALUE1), rd(va, TMU_TRIM0), v);
 }
+#endif
 
 __startup_func
 static void
@@ -470,6 +484,7 @@ exynos_tmu_init(void)
 		    power_off ? "then the phone is powered off (PS_HOLD) when no charger is attached" : "then the loader restarts the phone");
 	}
 
+#ifdef EXYNOS_TMU_CMU_PERIS_TMU_GATE
 	say("tmu: 1: reading CMU_PERIS's TMU gate (%#x +%#x) and Q-channel (+%#x)\n", CMU_PERIS_PA, CMU_PERIS_TMU_GATE, CMU_PERIS_TMU_QCH);
 	cmu_va = ml_io_map(CMU_PERIS_PA, 0x4000);
 	if (cmu_va == 0) {
@@ -492,6 +507,12 @@ exynos_tmu_init(void)
 		say("tmu: the TMU's clock is shut: its registers are not touched (tmu_ungate=1 opens it); off\n");
 		return;
 	}
+#else
+	/* (the Exynos 8895: where its TMU's bus clock is gated is not in its header; S8-iOS read the blocks as the boot left them) */
+	(void)ungate;
+	say("tmu: 1: no TMU clock gate known for this SoC: %s at %#x and %s at %#x read as the boot left them\n", block_name[0],
+	    block_pa[0], block_name[1], block_pa[1]);
+#endif
 	for (unsigned b = 0; b < 2; b++) {
 		block_va[b] = ml_io_map(block_pa[b], TMU_SIZE);
 		if (block_va[b] == 0) {
@@ -508,8 +529,13 @@ exynos_tmu_init(void)
 	}
 	describe();
 	if (enable) {
+#ifdef EXYNOS_TMU_SENSOR_TEM1002X
+		/* (exynos8895_tmu_control() starts its TEM1002X sensors otherwise: no COUNTER_VALUEs, no TRIM0, another AVG_CON) */
+		say("tmu: enable: the Exynos 9810's start is not this SoC's (TEM1002X sensors): not done\n");
+#else
 		start_block(TMU_BLOCK_TOP);
 		start_block(TMU_BLOCK_SUB);
+#endif
 	}
 	if (steps >= 2) {
 		say("tmu: 2: publishing kern.hakios.temp.* and kern.hakios.thermal_*\n");

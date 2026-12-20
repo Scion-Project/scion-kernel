@@ -59,15 +59,18 @@ driver MAX77705
 	help    HakiosBattery, the power source iOS reads (max77705=1; max77705_steps=N, max77705_ipclk=MHz); the charger written
 	help    only by the charger guard, off by default (max77705_chg=2: Samsung's limits at 5 V for the S9, S9+ or Note9, the
 	help    temperature bands, max77705_siop=); and its haptic block, the vibration motor for iOS through /dev/hakios-haptic (max77705_haptic=1)
+	help    (the Galaxy S8's MAX77865 the same way, on the Exynos 8895's hsi2c_32: read only, no motor)
 
 driver EXYNOS_TMU
 	file    bsd/dev/hakios.exynos_tmu.c
 	requires EXYNOS_POWEROFF
 	help    the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses
 	help    (tmu=1), published as kern.hakios.temp.* and the POCO's kern.hakios.thermal_* (tmu=2), and the run ended or the
-	help    phone powered off when a zone or the battery is too hot (tmu=3; tmu_stop=, tmu_batt_stop=, tmu_off=1)
+	help    phone powered off when a zone or the battery is too hot (tmu=3; tmu_stop=, tmu_batt_stop=, tmu_off=1); the
+	help    Galaxy S8's the same way, the Exynos 8895's two blocks and its zones' sensors from its SoC's table
 
 driver EXYNOS_POWEROFF
 	file    bsd/dev/hakios.exynos_poweroff.c
 	help    the Galaxy S9 powered off: PS_HOLD let go in the Exynos 9810's PMU, for the TMU's tmu_off=1 and for a halt
-	help    (halt_off=1: the panel blanked first, DCS display-off and sleep-in through DSIM0; halt_off=2: the APM stopped too)
+	help    (halt_off=1: the panel blanked first, DCS display-off and sleep-in through DSIM0; halt_off=2: the APM stopped too);
+	help    the Galaxy S8's the same way, in the Exynos 8895's PMU
