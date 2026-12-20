@@ -971,8 +971,28 @@ lock_long_press(id self, SEL selector, id recognizer)
 #define UNLOCK_SOURCE_COVER_SHEET       24      /* what the lock screen itself passes */
 
 static void
+keep_display_awake(void)
+{
+	Class app_cls = objc_getClass("UIApplication");
+	id app = app_cls ? ((id (*)(Class, SEL))objc_msgSend)(app_cls, sel_registerName("sharedApplication")) : nil;
+	if (app != nil && class_getInstanceMethod(object_getClass(app), sel_registerName("setIdleTimerDisabled:")) != NULL) {
+		((void (*)(id, SEL, BOOL))objc_msgSend)(app, sel_registerName("setIdleTimerDisabled:"), YES);
+	}
+	Class bl_cls = objc_getClass("SBBacklightController");
+	if (bl_cls != Nil && class_getClassMethod(bl_cls, sel_registerName("sharedInstance")) != NULL) {
+		id bl = ((id (*)(Class, SEL))objc_msgSend)(bl_cls, sel_registerName("sharedInstance"));
+		SEL wake_sel = sel_registerName("turnOnScreenFullyWithBacklightSource:");
+		if (bl != nil && class_getInstanceMethod(object_getClass(bl), wake_sel) != NULL) {
+			((void (*)(id, SEL, long))objc_msgSend)(bl, wake_sel, 1);
+			say("hakios: SpringBoard: keep_display_awake: turnOnScreenFullyWithBacklightSource:1\n");
+		}
+	}
+}
+
+static void
 unlock(void)
 {
+	keep_display_awake();
 	Class cls = objc_getClass("SBLockScreenManager");
 	SEL shared = sel_registerName("sharedInstance"), locked = sel_registerName("isUILocked");
 	SEL unlock_ui = sel_registerName("unlockUIFromSource:withOptions:");
@@ -4118,6 +4138,7 @@ hakios_springboard_init(void)
 			((void (*)(id, SEL, BOOL))objc_msgSend)(device, monitoring, YES);
 		}
 		watch_main_loop();
+		keep_display_awake();
 		control_center_fades(scion_boot_line());
 		say("hakios: battery: SOC=%d%% battery=%d charger=%d charging=%d\n",
 		    sysctl_int("kern.hakios.battery_soc"), sysctl_int("kern.hakios.battery_present"),

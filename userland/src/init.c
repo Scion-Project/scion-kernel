@@ -277,12 +277,18 @@ system_root(const char *dev)
 	bool filevol = strcmp(dev, "filevol") == 0;
 	const char *ro_arg;
 	bool writable;
+	struct stat st;
 	int ok;
 
 	strcpy(devpath, join("/dev/", dev, ""));
 	ro_arg = filevol ? boot_arg("ufs_native_ro") : NULL;
 	writable = filevol && ro_arg != NULL && strcmp(ro_arg, "0") == 0;
 	printf("\n-- the system image on %s as the root --\n", devpath);
+	/* the mount point, and the device's node: up to 20 s for a disk the kernel is still bringing up (the S8's UFS) */
+	mkdir("/flash", 0755);
+	for (int i = 0; i < 400 && stat(devpath, &st) != 0; i++) {
+		usleep(50000);
+	}
 	ok = mount("apfs", "/flash", MNT_RDONLY, devpath) == 0;
 	if (!ok) {
 		printf("  mount %s: %s\n", devpath, strerror(errno));

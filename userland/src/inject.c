@@ -1722,18 +1722,23 @@ input_thread(__unused void *arg)
 		return NULL;
 	}
 	sleep(3);                       /* let backboardd get as far as starting its event server */
-	for (unsigned i = 0; screen == NULL && i < sizeof(types) / sizeof(types[0]); i++) {
-		/* this waits until the server (this very program) answers */
-		client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
-		if (client == NULL) {
-			say("hakios: input: no HID client of type %d\n", types[i]);
-			continue;
+	for (unsigned attempt = 0; screen == NULL && attempt < 30; attempt++) {
+		if (attempt > 0) {
+			sleep(1);
 		}
-		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
-		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true,
-		    &screen_made);
-		if (screen == NULL) {
-			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+		for (unsigned i = 0; screen == NULL && i < sizeof(types) / sizeof(types[0]); i++) {
+			/* this waits until the server (this very program) answers */
+			client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
+			if (client == NULL) {
+				say("hakios: input: no HID client of type %d\n", types[i]);
+				continue;
+			}
+			IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
+			screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true,
+			    &screen_made);
+			if (screen == NULL) {
+				say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+			}
 		}
 	}
 	if (screen != NULL) {
