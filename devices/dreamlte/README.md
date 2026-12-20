@@ -38,6 +38,8 @@ default on this phone. None of it has run in Scion.
 | battery | `HAKIOS_MAX77705`: the MAX77865 on hsi2c_32 (USI13), gauge and charger read only (USI13's mode word as the boot chain left it); no motor | `max77705=1` |
 | speaker | `HAKIOS_EXYNOS_ABOX` (ABOX with its CPU off, the speaker on UAIF4) and `HAKIOS_MAX98506` (scion-greatlte's) on hsi2c_11 (USI03) | `abox=8 max98506=3` |
 | codec, headphones | `HAKIOS_CS47L93` on USI01's SPI, the 3.5 mm jack through UAIF0, the speaker muted while it plays; the headphones' volume at the driver's cap (S8-iOS's `cs47l93_hp_vol=0x80` would be refused) | `cs47l93=6 cs47l93_hp=1` |
+| Wi-Fi | `HAKIOS_EXYNOS_PCIE` (scion-greatlte's 8895 PHY, windows and pins) looks at the BCM4361 on PCIe channel 0; `HAKIOS_BRCMFMAC` built, for `wifi_pcie=6 brcmfmac=N` with the phone's own firmware in `fw-wifi/` | `wifi_pcie=1` |
+| Bluetooth | `HAKIOS_BCM4361_BT` (scion-greatlte's): UART_BT, BT_EN a GPIO of FSYS1, the PMIC's 32 kHz buffer, the phone's own `bcm4361B0_<module>.hcd` | `bt=7` |
 
 Not ported from S8-iOS: the CPU clocks (`HAKIOS_EXYNOS_CPUFREQ` stays off). On the 8895 ACPM changes the clusters' rates only
 with its DVFS plugin, which Samsung's Linux loads from a vendor firmware file and S8-iOS carries as a generated copy; Scion
