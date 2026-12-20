@@ -2774,30 +2774,33 @@ glink_pump(void)
 	char name[33];
 
 	while (glink.up && !glink.broken) {
-		uint32_t waiting = glink_waiting(), length = sizeof(message);
+		uint32_t waiting = glink_waiting(), length;
+		/* 64 bits: the lengths below come from the DSP, and in 32 bits their sums wrap to 0 and the message is never consumed */
+		uint64_t wide = sizeof(message);
 
 		if (waiting < sizeof(message)) {
 			return;
 		}
 		glink_peek(&message, 0, sizeof(message));
 		if (message.command == GLINK_OPEN) {
-			length += message.param2;
+			wide += message.param2;
 		} else if (message.command == GLINK_INTENT) {
-			length += 8 * message.param2;
+			wide += 8ull * message.param2;
 		} else if (message.command == GLINK_DATA || message.command == GLINK_DATA_MORE) {
 			if (waiting < 16) {
 				return;
 			}
 			glink_peek(words, 8, 8);
-			length = 16 + words[0];
+			wide = 16ull + words[0];
 		}
-		length = (length + 7) & ~7u;
-		if (length > glink.theirs_size - 8) {
-			printf("mpss: glink: A MESSAGE OF %u BYTES (%s %u %#x): not believed, and nothing more is read\n", length,
+		wide = (wide + 7) & ~7ull;
+		if (wide > glink.theirs_size - 8) {
+			printf("mpss: glink: A MESSAGE OF %llu BYTES (%s %u %#x): not believed, and nothing more is read\n", wide,
 			    glink_name(message.command), message.param1, message.param2);
 			glink.broken = true;
 			return;
 		}
+		length = (uint32_t)wide;                /* (it fits the queue now, and is at least eight) */
 		if (waiting < length) {
 			return;
 		}
