@@ -48,7 +48,7 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `exynos2100` | needs code | table only, 6/6, built | table only | table only | table only | table only, 5/7 | needs code | different IP | needs code | needs code | table only, built | unknown | table only |
 | `exynos850` | needs code | unknown | table only | table only | table only | different IP | needs code | unknown | needs code | unknown | needs code | unknown | table only |
-| `exynos8895` | different IP | table only, 5/6 | table only | table only | table only | table only, 7/7, built | needs code | needs code | needs code | needs code | table only, built | unknown | table only |
+| `exynos8895` | different IP | table only, 5/6 | table only | table only | table only | table only, 7/7, built | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
 | `exynos9810` | runs | runs | runs | runs | table only | runs | runs | runs | runs | runs | runs | runs | runs |
 | `exynos9820` | needs code | table only, 6/6, built | table only | table only | table only | table only, 6/7 | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
 | `exynos990` | needs code | table only, 6/6, built | table only | table only | table only | table only, 6/7 | needs code | table only, 3/3, built | needs code | needs code | table only, built | unknown | table only |
@@ -111,7 +111,7 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 | uart | table | L | Samsung UART; no driver of ours uses a console UART |
 | ufs | table | B | same addresses as the 9810 but the PMU; taken as UEFI left it |
 | usb | code | B | PHY at another place with a different CAL |
-| dpu | code | D | 37 of 71 DECON registers same name and value as the 9810 |
+| dpu | table | D,R | 37 of 71 DECON registers same name and value as the 9810; the rest of the scan-out's differences are EXYNOS_DPU_* |
 | gpu | code | B | Panfrost and Mesa know G71; rail, PLL and PMU sequence are the 9810's |
 | mfc | code | B | samsung,mfc-v6; firmware |
 | usi | table | L | same USI, mainline has HSI2C and SPI nodes |
@@ -121,6 +121,7 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 - L: linux@05441d697f7f arch/arm64/boot/dts/exynos/exynos8895.dtsi
 - B: acroreiser/android_kernel_samsung_universal8895@0288020e9751 arch/arm64/boot/dts/exynos/exynos8895.dtsi
 - D: same tree, drivers/video/fbdev/exynos/dpu/regs-decon.h
+- R: olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
 
 ### `exynos9820`: Samsung Exynos 9820 (S5E9820), Mali-G76 MP12 (Bifrost, job manager)
 
