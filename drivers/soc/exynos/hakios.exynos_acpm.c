@@ -664,6 +664,26 @@ hakios_exynos_bus_busy(void)
 	__atomic_store_n(&bus_busy_at, mach_absolute_time(), __ATOMIC_RELAXED);
 }
 
+/*
+ * Video mode (round 33): the MFC's last decode (hakios.exynos_mfc.c, HAKIOS_MFC_DECODE), a stamp only, for the CPU governor's
+ * cap and MIF's video rate (mif_dark_loop()). hakios_exynos_bus_busy() above is shown frames too, so not this.
+ */
+static volatile uint64_t video_at;
+void hakios_exynos_video_decoded(void);
+uint64_t hakios_exynos_video_last(void);
+
+void
+hakios_exynos_video_decoded(void)
+{
+	__atomic_store_n(&video_at, mach_absolute_time(), __ATOMIC_RELAXED);
+}
+
+uint64_t
+hakios_exynos_video_last(void)
+{
+	return __atomic_load_n(&video_at, __ATOMIC_RELAXED);
+}
+
 /* PLL_MIF as the CMU has it, MHz (the DRAM's bus at about half); 0 when it cannot be read */
 static uint32_t
 bus_mif_pll_mhz(void)
@@ -776,6 +796,399 @@ bus_mif_step(void)
 	bus_mif_ready = true;
 }
 
+/*
+ * MIF with the screen off, in stages (mif_dark=N; the Note9's default 1 for now; 0 elsewhere). Samsung's kernel lowers
+ * MIF only after it has given the APM's FVP the MIF table (exynos9810_bus_mif.c exynos9810_mif_constraint_parse(): on
+ * the devfreq node's channel, 1 on this phone, each level as {level, kHz, DATA_INIT 5, INT's minimum for it} and then
+ * {levels, initial kHz, DATA_INIT, SET_CONST 1}); this kernel once asked MIF for another rate without that, and the S9+
+ * hung (bus_mif_step(), above). Every step is logged before it is taken.
+ *   1  stage 0, nothing written: the ECT the boot loader left at 0xA0000000 (its header), the APM's MIF levels, MIF's
+ *      rate now (FREQ_GET and PLL_MIF); and stage 1: the table given to FVP as Samsung's kernel gives it, with INT's
+ *      minimum at INT's top (667000) for every level, where INT already is, so nothing moves; MIF's rate read again.
+ *   2  (the Note9's default from round 29) stage 2: with the screen dark and the screen-off savings on
+ *      (hakios_dark_saving(): dark_ab's half, hakios.s6e3ha8.c), MIF down a level a second -- 1539000, 1352000, 1014000,
+ *      Samsung's own suspend rate (freq_info) -- each step said before it is asked and PLL_MIF read after it; with
+ *      the screen lit or the savings off, straight back to 1794000, where S-Boot leaves it. A request refused: back to
+ *      1794000 and stage 2 stops for the boot. Only after stage 1 took, and only with bus_max=0 (the Note9's).
+ */
+#define MIF_DARK_DELAY_S        45      /* the console up and the boot's work done, as bus_mif_delay */
+#define MIF_FVP_CHANNEL         1       /* crownlte.dts devfreq_mif@17000010 acpm-ipc-channel */
+#define MIF_DATA_INIT           5       /* Samsung's exynos-devfreq.h */
+#define MIF_SET_CONST           1
+#define MIF_ECT_PA              0xA0000000ull   /* crownlte.dts ect { parameter_address } */
+#define MIF_INT_TOP             667000  /* INT's top (bus_pins), its rate since the boot */
+/*
+ * The INT minimum each MIF level is given in FVP's table (stage 1). Up to round 31 it was MIF_INT_TOP for every level, which
+ * kept INT at its top (534 MHz, 806 mV) all the time: the APM holds INT at least there. From round 32 it is INT's lowest,
+ * so that stage 2 may lower INT itself while the screen is dark; with the screen lit INT is asked for its top, as it was.
+ */
+#define MIF_INT_MIN_FOR_FVP     107000
+extern vm_offset_t phystokv(uint64_t pa);
+extern boolean_t pmap_valid_address(uint64_t addr);
+static uint32_t mif_dark;
+static bool mif_fvp_ok;                 /* stage 1 took */
+extern bool hakios_panel_asleep(void);  /* (stubs.c: never) */
+extern bool hakios_dark_saving(void);   /* hakios.s6e3ha8.c: the screen dark, the savings on (stubs.c: never) */
+
+/* (bus_say for a caller that takes a printf-like function) */
+static int
+mif_say(const char *format, ...)
+{
+	char line[400];
+	va_list ap;
+
+	va_start(ap, format);
+	vsnprintf(line, sizeof(line), format, ap);
+	va_end(ap);
+	bus_say("%s", line);
+	return 0;
+}
+
+static void
+mif_stage0(uint32_t *levels, uint32_t *count)
+{
+	uint32_t khz[24], uv[24], n, now = 0;
+	int e;
+
+	/* the ECT's header: "PARA", a version, the size, the number of headers (Samsung's ect_parser.c struct ect_header) */
+	{
+		vm_offset_t at = pmap_valid_address(MIF_ECT_PA) ? phystokv(MIF_ECT_PA) : ml_io_map(MIF_ECT_PA, 0x1000);
+
+		if (at == 0) {
+			bus_say("bus: MIF dark 0: the ECT at %#llx cannot be mapped\n", MIF_ECT_PA);
+		} else {
+			const volatile uint8_t *b = (const volatile uint8_t *)at;
+			const volatile uint32_t *w = (const volatile uint32_t *)at;
+
+			bus_say("bus: MIF dark 0: the ECT at %#llx (%s): \"%c%c%c%c\" \"%c%c%c%c\", %u bytes, %u headers\n", MIF_ECT_PA,
+			    pmap_valid_address(MIF_ECT_PA) ? "the kernel's memory" : "not the kernel's", b[0] >= 32 && b[0] < 127 ? b[0] : '.',
+			    b[1] >= 32 && b[1] < 127 ? b[1] : '.', b[2] >= 32 && b[2] < 127 ? b[2] : '.', b[3] >= 32 && b[3] < 127 ? b[3] : '.',
+			    b[4] >= 32 && b[4] < 127 ? b[4] : '.', b[5] >= 32 && b[5] < 127 ? b[5] : '.', b[6] >= 32 && b[6] < 127 ? b[6] : '.',
+			    b[7] >= 32 && b[7] < 127 ? b[7] : '.', w[2], w[3]);
+		}
+	}
+	n = hakios_acpm_dvfs_table(0, khz, uv, 24, mif_say);
+	*count = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		bus_say("bus: MIF dark 0: the APM's MIF level %u: %u kHz, %u uV\n", i, khz[i], uv[i]);
+		if (khz[i] >= 208000 && khz[i] <= 2093000 && *count < 24) {   /* (freq_info's min and max) */
+			levels[(*count)++] = khz[i];
+		}
+	}
+	e = hakios_acpm_dvfs_get(0, &now);
+	bus_say("bus: MIF dark 0: MIF now %u kHz (FREQ_GET %d), PLL_MIF %u MHz; %u levels for FVP\n", now, e, bus_mif_pll_mhz(),
+	    *count);
+}
+
+static bool
+mif_stage1(const uint32_t *levels, uint32_t count)
+{
+	uint32_t cmd[4], now = 0, initial;
+	int e;
+
+	if (count == 0) {
+		bus_say("bus: MIF dark 1: no levels: FVP not told\n");
+		return false;
+	}
+	(void)hakios_acpm_dvfs_get(0, &initial);
+	if (initial == 0) {
+		initial = 1794000;      /* (boot_info's, where S-Boot leaves it) */
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		cmd[0] = i;
+		cmd[1] = levels[i];
+		cmd[2] = MIF_DATA_INIT;
+		cmd[3] = MIF_INT_MIN_FOR_FVP;
+		bus_say("bus: MIF dark 1: FVP: level %u = %u kHz, INT at least %u kHz: asking\n", i, levels[i], MIF_INT_MIN_FOR_FVP);
+		delay(20000);
+		e = hakios_acpm_request(MIF_FVP_CHANNEL, cmd);
+		bus_say("bus: MIF dark 1: FVP: level %u: %d (answer %#x %#x %#x %#x)\n", i, e, cmd[0], cmd[1], cmd[2], cmd[3]);
+		if (e != 0) {
+			return false;
+		}
+	}
+	cmd[0] = count;
+	cmd[1] = initial;
+	cmd[2] = MIF_DATA_INIT;
+	cmd[3] = MIF_SET_CONST;
+	bus_say("bus: MIF dark 1: FVP: %u levels, initial %u kHz, SET_CONST: asking\n", count, initial);
+	delay(20000);
+	e = hakios_acpm_request(MIF_FVP_CHANNEL, cmd);
+	bus_say("bus: MIF dark 1: FVP: SET_CONST: %d (answer %#x %#x %#x %#x)\n", e, cmd[0], cmd[1], cmd[2], cmd[3]);
+	delay(1000000);
+	(void)hakios_acpm_dvfs_get(0, &now);
+	bus_say("bus: MIF dark 1: done; MIF %u kHz, PLL_MIF %u MHz (no rate asked)\n", now, bus_mif_pll_mhz());
+	return e == 0;
+}
+
+static void
+mif_dark_start(void)
+{
+	uint32_t levels[24], count = 0;
+	char platform[24] = "";
+
+	(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
+	if (!PE_parse_boot_argn("mif_dark", &mif_dark, sizeof(mif_dark))) {
+		mif_dark = strcmp(platform, "crownlte") == 0 ? 2 : 0;
+	}
+	if (mif_dark == 0) {
+		return;
+	}
+	bus_say("bus: MIF dark: stage 0 and 1 in %u s (mif_dark=%u)\n", MIF_DARK_DELAY_S, mif_dark);
+	delay((uint64_t)MIF_DARK_DELAY_S * 1000000);
+	mif_stage0(levels, &count);
+	mif_fvp_ok = mif_stage1(levels, count);
+}
+
+/*
+ * The SoC's power domains as the PMU reads them, read only (round 29): which blocks the boot loader left powered that
+ * nothing here uses, with the screen lit and dark. Samsung's flexpmu_cal_local_exynos9810.h pmucal_pd_list: each
+ * domain's STATUS at PMU + 0x4004 + 8 n, [3:0] 0xF on, 0 off. Also PLL_MIF.
+ */
+#define PD_PMU_PA               0x14064000ull
+static const struct { const char *name; uint32_t status; } pd_list[] = {
+	{ "AUD", 0x004 }, { "DCF", 0x00c }, { "DCPOST", 0x014 }, { "DCRD", 0x01c }, { "DPU", 0x024 }, { "DSPM", 0x02c },
+	{ "DSPS", 0x034 }, { "G2D", 0x03c }, { "G3D", 0x044 }, { "ISPPRE", 0x04c }, { "ISPHQ", 0x054 }, { "ISPLP", 0x05c },
+	{ "IVA", 0x064 }, { "MFC", 0x06c }, { "VTS", 0x07c }, { "CHUB", 0x084 },
+};
+
+static void
+pd_survey(const char *when)
+{
+	static vm_offset_t pd;
+	char line[400];
+	uint32_t n, on = 0;
+
+	if (pd == 0 && (pd = ml_io_map(PD_PMU_PA, 0x1000)) == 0) {
+		bus_say("bus: power domains: the PMU cannot be mapped\n");
+		return;
+	}
+	n = (uint32_t)snprintf(line, sizeof(line), "bus: power domains %s (0xF on, 0 off):", when);
+	for (uint32_t i = 0; i < sizeof(pd_list) / sizeof(pd_list[0]) && n < sizeof(line) - 16; i++) {
+		uint32_t st = rd(pd, pd_list[i].status) & 0xfu;
+
+		on += st == 0xf;
+		n += (uint32_t)snprintf(line + n, sizeof(line) - n, " %s %x", pd_list[i].name, st);
+	}
+	bus_say("%s; %u on; PLL_MIF %u MHz\n", line, on, bus_mif_pll_mhz());
+}
+
+/*
+ * pd_off=1 (the Note9's default from round 30): the power domains of blocks nothing in this kernel or in iOS uses here,
+ * switched off once, for the rest of the boot. Round 29 read all sixteen on, lit and dark: the boot loader leaves them on
+ * and nothing turned them off. Samsung's kernel does it as exynos-pd.c exynos_pd_power_off(): the DTZPC save through its
+ * SiP call (SMC 0x82000410, 0, the domain's need_smc from the device tree) -- the protection controller is inside the
+ * domain -- and then pmucal's "off" sequence (flexpmu_cal_local_exynos9810.h: CONFIGURATION [3:0] := 0, STATUS waited to
+ * read 0). A child before its parent (DSPS before DSPM). Not here: VTS (below), AUD (sound), DPU and ISPPRE's tree (the display and
+ * the camera's CSIS), G3D (the GPU), MFC (video), CHUB (the sensors), and DCF/DCPOST/DCRD (Samsung's tree leaves them
+ * alone). A save refused or a domain that does not go off: switched on again and left on.
+ */
+#define PD_SMC                  0x82000410u     /* SMC_CMD_PREPARE_PD_ONOFF */
+static const struct { const char *name; uint32_t config; uint32_t need_smc; } pd_unused[] = {
+	{ "IVA", 0x060, 0x17010204 }, { "DSPS", 0x030, 0x16f10204 }, { "DSPM", 0x028, 0x16c10204 },
+	{ "G2D", 0x038, 0x17610204 },
+	/*
+	 * Not VTS: round 30 switched it off too, and 5 s later the battery thread's next transfer on CMGP's HSI2C
+	 * (0x14360000, the MAX77705's bus) ended in a synchronous external abort (ESR 0x96000610, a write to its INT_STAT):
+	 * the AP reaches CMGP through VTS's side of the bus. Samsung's tree marks VTS power-down-ok = <2>, not 1.
+	 */
+};
+
+static uint64_t
+pd_smc(uint64_t function, uint64_t first, uint64_t second, uint64_t third)
+{
+	register uint64_t x0 __asm__("x0") = function;
+	register uint64_t x1 __asm__("x1") = first;
+	register uint64_t x2 __asm__("x2") = second;
+	register uint64_t x3 __asm__("x3") = third;
+
+	__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : :
+            "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+	return x0;
+}
+
+static void
+pd_off_unused(void)
+{
+	static vm_offset_t pd;
+	char platform[24] = "";
+	uint32_t on = 0, off = 0;
+
+	(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
+	if (!PE_parse_boot_argn("pd_off", &on, sizeof(on))) {
+		on = strcmp(platform, "crownlte") == 0;
+	}
+	if (on == 0) {
+		return;
+	}
+	if (pd == 0 && (pd = ml_io_map(PD_PMU_PA, 0x1000)) == 0) {
+		bus_say("bus: pd_off: the PMU cannot be mapped\n");
+		return;
+	}
+	for (uint32_t i = 0; i < sizeof(pd_unused) / sizeof(pd_unused[0]); i++) {
+		uint32_t cfg = pd_unused[i].config, st = cfg + 4, waited = 0;
+		uint64_t answer;
+
+		if ((rd(pd, st) & 0xfu) == 0) {
+			bus_say("bus: pd_off: %s is off already\n", pd_unused[i].name);
+			continue;
+		}
+		bus_say("bus: pd_off: %s: the DTZPC save (SMC %#x, 0, %#x), then off\n", pd_unused[i].name, PD_SMC,
+		    pd_unused[i].need_smc);
+		answer = pd_smc(PD_SMC, 0, pd_unused[i].need_smc, 0);
+		if ((uint32_t)answer != 0) {
+			bus_say("bus: pd_off: %s: the save answered %#llx: left on\n", pd_unused[i].name, answer);
+			continue;
+		}
+		wr(pd, cfg, rd(pd, cfg) & ~0xfu);
+		while ((rd(pd, st) & 0xfu) != 0 && waited < 10000) {
+			delay(10);
+			waited += 10;
+		}
+		if ((rd(pd, st) & 0xfu) != 0) {
+			bus_say("bus: pd_off: %s did not go off (status %x after %u us): on again, left on\n", pd_unused[i].name,
+			    rd(pd, st) & 0xfu, waited);
+			wr(pd, cfg, rd(pd, cfg) | 0xfu);
+			(void)pd_smc(PD_SMC, 1, pd_unused[i].need_smc, 0);     /* (the restore, as a power-on makes it) */
+			continue;
+		}
+		off++;
+		bus_say("bus: pd_off: %s off in %u us\n", pd_unused[i].name, waited);
+	}
+	bus_say("bus: pd_off: %u of %u unused domains switched off\n", off, (uint32_t)(sizeof(pd_unused) / sizeof(pd_unused[0])));
+}
+
+/* stage 2 (see above): this thread's for the rest of the boot; a poll every MIF_DARK_POLL_MS */
+#define MIF_DARK_POLL_MS        200
+#define MIF_LIT_KHZ             1794000
+/*
+ * Down, a step a second, while the screen is dark with the savings on: MIF first (1539000, 1352000, 1014000), then INT, the
+ * SoC's interconnect (DVFS 1: 400000, 267000, 178000 kHz, from 534000 at 806 mV to 581 mV). Up at once when lit or the
+ * savings end: INT to its top first, then MIF (the reverse order). Any request refused: both to their lit rates and stage 2
+ * stops for the boot.
+ *
+ * Round 38, the deep steps: after INT, MIF on below Samsung's suspend rate through the APM's own lower levels (845000,
+ * 676000, 546000, 421000 kHz, all in FVP's table since stage 1), as Jesvi-iOS's screen-off profile takes the Exynos 990's
+ * memory to 421 MHz (redwood_exynos_acpm.c, "ACPM takes every step"). Rounds 29-32 measured ~17 mA for 1794 -> 1014. A deep
+ * step refused only ends the deep steps for the boot: MIF is asked again for the last rate it took and stays there (a
+ * refusal of that too: the lit rates, stage 2 stops). mif_deep=0: no deep steps (1014000 is the floor, as before).
+ */
+#define INT_LIT_KHZ             534000
+#define MIF_VIDEO_KHZ           1352000         /* video mode's MIF (1080p60's decode, the panel and the compositor: a fraction of it) */
+static void
+mif_dark_loop(void)
+{
+	static const struct { uint32_t domain, khz; } down[] = {
+		{ 0, 1539000 }, { 0, 1352000 }, { 0, 1014000 }, { 1, 400000 }, { 1, 267000 }, { 1, 178000 },
+		{ 0, 845000 }, { 0, 676000 }, { 0, 546000 }, { 0, 421000 },     /* (the deep steps, round 38) */
+	};
+	const uint32_t first_deep = 6;
+	uint32_t mif_at = MIF_LIT_KHZ, int_at = INT_LIT_KHZ, step = 0, downs = 0, ups = 0, mif_deep = 1, steps;
+	uint64_t last_step = 0, second;
+	uint64_t dark_since = 0;
+	bool dark_said = false;
+	int e;
+
+	nanoseconds_to_absolutetime(NSEC_PER_SEC, &second);
+	PE_parse_boot_argn("mif_deep", &mif_deep, sizeof(mif_deep));
+	steps = mif_deep != 0 ? (uint32_t)(sizeof(down) / sizeof(down[0])) : first_deep;
+	pd_survey("at the start");
+	pd_off_unused();
+	pd_survey("after pd_off");
+	e = hakios_acpm_dvfs_set(1, INT_LIT_KHZ);
+	bus_say("bus: MIF dark 2: INT asked for its top, %u kHz, as the lit rate: %d\n", INT_LIT_KHZ, e);
+	bus_say("bus: MIF dark 2: with the screen dark (and dark_ab's savings on), MIF a level a second to 1014000 kHz, then INT "
+	    "to 178000 kHz%s; back to %u and %u kHz at once when lit\n", mif_deep != 0 ? ", then MIF on to 421000 kHz (mif_deep)" :
+	    "", MIF_LIT_KHZ, INT_LIT_KHZ);
+	for (;;) {
+		uint64_t now = mach_absolute_time();
+		bool dark = hakios_dark_saving();
+
+		/* (the power domains once in each dark spell, 20 s into it) */
+		if (!hakios_panel_asleep()) {
+			dark_since = 0;
+			dark_said = false;
+		} else if (dark_since == 0) {
+			dark_since = now;
+		} else if (!dark_said && now - dark_since >= 20 * second) {
+			dark_said = true;
+			pd_survey("20 s into the dark");
+		}
+
+		/*
+		 * Lit: MIF at MIF_VIDEO_KHZ while the MFC decodes (a picture in the last second: video mode, round 33), else at
+		 * MIF_LIT_KHZ; INT at its top either way.
+		 */
+		uint64_t vlast = hakios_exynos_video_last();
+		uint32_t mif_lit = vlast != 0 && now - vlast <= second ? MIF_VIDEO_KHZ : MIF_LIT_KHZ;
+
+		if (!dark && (mif_at != mif_lit || int_at != INT_LIT_KHZ)) {
+			bool say_it = ups < 40;
+
+			if (say_it) {
+				bus_say("bus: MIF dark 2: lit%s: INT %u -> %u, MIF %u -> %u kHz: asking\n", mif_lit == MIF_VIDEO_KHZ ?
+				    " (video)" : "", int_at, INT_LIT_KHZ, mif_at, mif_lit);
+			}
+			e = int_at != INT_LIT_KHZ ? hakios_acpm_dvfs_set(1, INT_LIT_KHZ) : 0;
+			if (e == 0 && mif_at != mif_lit) {
+				e = hakios_acpm_dvfs_set(0, mif_lit);
+			}
+			if (e != 0) {
+				bus_say("bus: MIF dark 2: the way up REFUSED (%d): both asked again, stage 2 stops\n", e);
+				(void)hakios_acpm_dvfs_set(1, INT_LIT_KHZ);
+				(void)hakios_acpm_dvfs_set(0, MIF_LIT_KHZ);
+				return;
+			}
+			int_at = INT_LIT_KHZ;
+			mif_at = mif_lit;
+			step = 0;
+			ups++;
+			if (say_it) {
+				bus_say("bus: MIF dark 2: lit rates taken; PLL_MIF %u MHz (%u steps down, %u up so far)\n", bus_mif_pll_mhz(),
+				    downs, ups);
+			}
+		} else if (dark && step < steps && now - last_step >= second) {
+			uint32_t d = down[step].domain, khz = down[step].khz, from = d == 0 ? mif_at : int_at;
+
+			if (downs < 60) {
+				bus_say("bus: MIF dark 2: %s %u -> %u kHz: asking (PLL_MIF %u MHz)\n", d == 0 ? "MIF" : "INT", from, khz,
+				    bus_mif_pll_mhz());
+			}
+			e = hakios_acpm_dvfs_set(d, khz);
+			if (e != 0 && step >= first_deep) {
+				int again = hakios_acpm_dvfs_set(0, mif_at);
+
+				bus_say("bus: MIF dark 2: the deep step MIF %u kHz REFUSED (%d): no deep steps for the boot; MIF asked "
+				    "for %u kHz again: %d (PLL_MIF %u MHz)\n", khz, e, mif_at, again, bus_mif_pll_mhz());
+				steps = step;
+				if (again == 0) {
+					delay(MIF_DARK_POLL_MS * 1000);
+					continue;
+				}
+			}
+			if (e != 0) {
+				bus_say("bus: MIF dark 2: %s %u kHz REFUSED (%d): back to the lit rates, stage 2 stops\n",
+				    d == 0 ? "MIF" : "INT", khz, e);
+				(void)hakios_acpm_dvfs_set(1, INT_LIT_KHZ);
+				(void)hakios_acpm_dvfs_set(0, MIF_LIT_KHZ);
+				return;
+			}
+			if (d == 0) {
+				mif_at = khz;
+			} else {
+				int_at = khz;
+			}
+			last_step = now;
+			step++;
+			downs++;
+			if (downs <= 60) {
+				bus_say("bus: MIF dark 2: %s %u kHz taken; PLL_MIF %u MHz\n", d == 0 ? "MIF" : "INT", khz, bus_mif_pll_mhz());
+			}
+		}
+		delay(MIF_DARK_POLL_MS * 1000);
+	}
+}
+
 static void
 bus_thread(__unused void *arg, __unused wait_result_t wr)
 {
@@ -789,6 +1202,11 @@ bus_thread(__unused void *arg, __unused wait_result_t wr)
 		delay(BUS_POLL_US);
 	}
 	bus_report();
+	mif_dark_start();
+	if (bus_max == 0 && mif_dark >= 2 && mif_fvp_ok) {
+		mif_dark_loop();
+		return;
+	}
 	if (bus_max == 0) {
 		return;
 	}

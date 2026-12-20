@@ -221,6 +221,7 @@ static struct cluster {
 	uint32_t levels[LEVELS_MOST];   /* the fastest first */
 	uint32_t n;
 	uint32_t floor, ceiling;        /* kHz: boot-args within the device tree's limits */
+	uint32_t floor_dark;            /* kHz: the floor while the screen is off (0: as floor; see cluster_floor()) */
 	uint32_t thermal;               /* the thermal ceiling, a level index (0: none) */
 	uint32_t cur;                   /* kHz, as read back, or as asked when the APM says 0 */
 	bool asked;                     /* cur is the rate asked for: the APM's FREQ_GET said 0 */
@@ -421,6 +422,7 @@ policy_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused in
 SYSCTL_PROC(_kern_hakios, OID_AUTO, gov_policy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0,
     policy_sysctl, "I", "the governor's policy: 1 as first, 3 scion, 2 scion without parking, 4 that with frame pacing (gov_policy=)");
 
+extern uint32_t hakios_cpu_exit_mask;          /* osfmk/arm/cpu_common.c: the cores sleep_cores= took off */
 static uint64_t idle_before[MAX_CPUS];
 static bool ever_idle[MAX_CPUS];
 
@@ -604,6 +606,8 @@ ocp_pmic(void)
 	    on ? "the M3s' limits are Samsung's with OCP" : "not on: the M3s stay at 1794000 at most");
 	return on;
 }
+
+static uint32_t cluster_floor(const struct cluster *c);     /* (below: the floor now, by the screen) */
 
 /* the slowest level at or above khz (the fastest when none is) */
 static uint32_t
@@ -1192,10 +1196,44 @@ ocpg_start(void)
 	thread_deallocate(thread);
 }
 
+/*
+ * Video mode (round 33; cpufreq_video_big=kHz, the Note9's default 1469000, 0: off): while the MFC decodes (a picture in
+ * the last VIDEO_HOLD_MS), the screen is lit and no finger has moved for VIDEO_TOUCH_MS, the M3s at most this. The
+ * pictures are the MFC's work; what is left on the cores is the app and the compositor, and round 25's YouTube minute had
+ * the M3s at 1794 MHz and 85-100% in bursts -- the 9810's M3s spend the most energy for the least work at their top. A
+ * finger lifts the cap at once (the player's controls, the comments).
+ */
+#define VIDEO_HOLD_MS           500
+#define VIDEO_TOUCH_MS          2000
+static uint32_t video_big;
+extern uint64_t hakios_exynos_video_last(void);  /* drivers/soc/exynos/hakios.exynos_acpm.c */
+extern bool hakios_panel_asleep(void);
+static uint64_t video_since, video_time;         /* this file's thread: in video mode since (0: not), and the sum */
+static uint32_t video_entries;
+
+static bool
+video_mode(uint64_t now)
+{
+	uint64_t last, touch, hold, quiet;
+
+	if (video_big == 0) {
+		return false;
+	}
+	last = hakios_exynos_video_last();
+	touch = __atomic_load_n(&touch_last, __ATOMIC_ACQUIRE);
+	nanoseconds_to_absolutetime((uint64_t)VIDEO_HOLD_MS * NSEC_PER_MSEC, &hold);
+	nanoseconds_to_absolutetime((uint64_t)VIDEO_TOUCH_MS * NSEC_PER_MSEC, &quiet);
+	return last != 0 && now - last <= hold && (touch == 0 || now - touch > quiet) && !hakios_panel_asleep();
+}
+
 static uint32_t
 ceiling_now(struct cluster *c)
 {
 	uint32_t max = c->ceiling;
+
+	if (c == &clusters[1] && video_mode(mach_absolute_time())) {
+		max = MIN(max, video_big);
+	}
 
 	if (gov_policy != 1) {
 		if (!temp_fresh(c)) {
@@ -1269,14 +1307,32 @@ dev_state_update(uint64_t now)
 	dev_state = to;
 }
 
+/*
+ * The window with the screen dark and no boost on: DARK_WINDOW_MS (cpufreq_gov_dark_window=MS, 0: as lit). With the
+ * processors 3% busy and the clusters at their dark floors (round 23), the 40 ms window woke this thread 25 times a
+ * second for nothing; a touch or a frame still wakes it at once (boost_event).
+ */
+#define DARK_WINDOW_MS  200
+static uint32_t dark_window_ms = DARK_WINDOW_MS;
+extern bool hakios_panel_asleep(void);          /* drivers/display/panel/hakios.s6e3ha8.c (stubs.c: never) */
+extern bool hakios_dark_saving(void);           /* ... dark with the screen-off savings on (dark_ab's half) */
+
 /* the window now, in mach_absolute_time units */
 static uint64_t
 window_span(uint64_t now)
 {
 	uint64_t span;
+	uint32_t ms;
 
-	nanoseconds_to_absolutetime((uint64_t)(gov_policy != 1 && interactive(now) ? BOOST_WINDOW_MS : window_ms) * NSEC_PER_MSEC,
-	    &span);
+	if (gov_policy != 1 && interactive(now)) {
+		ms = BOOST_WINDOW_MS;
+	} else if (dark_window_ms > window_ms && !boost_on(__atomic_load_n(&touch_last, __ATOMIC_ACQUIRE), boost_span, now) &&
+	    hakios_dark_saving()) {
+		ms = dark_window_ms;
+	} else {
+		ms = window_ms;
+	}
+	nanoseconds_to_absolutetime((uint64_t)ms * NSEC_PER_MSEC, &span);
 	return span;
 }
 
@@ -1299,6 +1355,14 @@ boost_floor(struct cluster *c, uint64_t now)
 		return khz == 0 ? 0 : MIN(c->levels[level_at_least(c, khz)], ceiling_now(c));
 	}
 
+	/*
+	 * (policy 1 too, from round 35: a finger coming down puts the M3s at their ceiling for BURST_MS, as the scion policies
+	 * did. Round 32's log had the M3s reach it 34-133 ms after a gesture began -- two to eight frames at 60 a second --
+	 * while the load law climbed from the touch floor.)
+	 */
+	if (c->burst && boost_on(__atomic_load_n(&finger_edge, __ATOMIC_ACQUIRE), burst_span, now)) {
+		return ceiling_now(c);
+	}
 	if (boost_on(__atomic_load_n(&touch_last, __ATOMIC_ACQUIRE), boost_span, now)) {
 		khz = MAX(khz, c->touch_khz);
 	}
@@ -1544,6 +1608,13 @@ measure(uint64_t span)
 			continue;
 		}
 		c->online++;
+		if (i < 32 && (__atomic_load_n(&hakios_cpu_exit_mask, __ATOMIC_RELAXED) & (1u << i)) != 0) {
+			/*
+			 * Taken off (sleep_cores=, GenericARMPE.cpp): no idle time of its own to read, so neither measured nor in the
+			 * load. Still counted online: the M3s' limit stays the four's (1794000), never the two's.
+			 */
+			continue;
+		}
 		c->load = MAX(c->load, (uint32_t)(100 * busy / span));
 		c->sum_now += (uint32_t)(100 * busy / span);
 		if (c == &clusters[1]) {
@@ -1615,7 +1686,7 @@ decide_scion(struct cluster *c, uint64_t now, uint32_t window)
 		}
 	}
 	max = ceiling_now(c);
-	target = scion_rate(&c->rate, c->levels, c->n, c->cur, c->load, MAX(c->floor, c->boost_floor), max, window);
+	target = scion_rate(&c->rate, c->levels, c->n, c->cur, c->load, MAX(cluster_floor(c), c->boost_floor), max, window);
 	if (target != c->cur) {
 		set_rate(c, target, max);
 	}
@@ -1649,7 +1720,7 @@ decide(struct cluster *c, uint64_t now, uint32_t window)
 		/* no time left over to say how much more it needs: the touch-boost rate at once, then the load's again */
 		want = MAX(want, c->levels[level_at_least(c, c->touch_khz)]);
 	}
-	target = MAX(want, c->floor);
+	target = MAX(want, cluster_floor(c));
 	target = MAX(target, c->boost_floor);
 	target = MIN(target, max);
 	if (target < c->cur && c->cur <= max) {
@@ -1836,6 +1907,27 @@ summary(uint64_t seconds)
 	snprintf(ml, sizeof(ml), l->measured ? "%u" : "?", l->measured);
 	snprintf(mb, sizeof(mb), b->measured ? "%u" : "?", b->measured);
 	now = mach_absolute_time();
+	{
+		/* video mode's comings and goings (see video_mode()) */
+		bool v = video_mode(now);
+
+		if (v && video_since == 0) {
+			video_since = now;
+			if (video_entries++ < 20) {
+				say("cpufreq_gov: video mode on (the MFC decodes, no finger for %u ms): the M3s at %u kHz at most\n",
+				    VIDEO_TOUCH_MS, video_big);
+			}
+		} else if (!v && video_since != 0) {
+			uint64_t ns;
+
+			absolutetime_to_nanoseconds(now - video_since, &ns);
+			video_time += ns / NSEC_PER_MSEC;
+			video_since = 0;
+			if (video_entries <= 20) {
+				say("cpufreq_gov: video mode off after %llu ms (%llu s in it so far)\n", ns / NSEC_PER_MSEC, video_time / 1000);
+			}
+		}
+	}
 	touched = boost_on(__atomic_load_n(&touch_last, __ATOMIC_ACQUIRE), boost_span, now);
 	framed = boost_on(__atomic_load_n(&frame_last, __ATOMIC_ACQUIRE), frame_span, now);
 	touches = __atomic_exchange_n(&touch_count, 0, __ATOMIC_RELAXED);
@@ -1943,6 +2035,18 @@ cluster_setup(struct cluster *c, uint32_t asked_max, uint32_t asked_min, uint32_
 	c->temp_mc = NOT_READ_MC;
 }
 
+/*
+ * The floor now: the A55s' 1053000 holds only while the screen is on. It is there for core 0's UFS service, whose load
+ * the scheduler does not see; with the screen off little is read or written, and on the Note9 the phone drew about
+ * 400 mA asleep (round 20, a day of use) with all eight cores held up. Dark: 598000 (cpufreq_gov_lit_dark=, 0: as lit).
+ */
+extern bool hakios_panel_asleep(void);          /* drivers/display/panel/hakios.s6e3ha8.c (stubs.c: never) */
+static uint32_t
+cluster_floor(const struct cluster *c)
+{
+	return c->floor_dark != 0 && c->floor_dark < c->floor && hakios_panel_asleep() ? c->floor_dark : c->floor;
+}
+
 bool
 hakios_exynos_cpufreq_gov_start(void)
 {
@@ -1955,6 +2059,16 @@ hakios_exynos_cpufreq_gov_start(void)
 	}
 	if (PE_parse_boot_argn("cpufreq_gov_ms", &value, sizeof(value)) && value >= 20 && value <= 200) {
 		window_ms = value;
+	}
+	if (PE_parse_boot_argn("cpufreq_gov_dark_window", &value, sizeof(value)) && value <= 1000) {
+		dark_window_ms = value;
+	}
+	{
+		char platform[24] = "";
+
+		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
+		video_big = strcmp(platform, "crownlte") == 0 ? 1469000 : 0;
+		(void)PE_parse_boot_argn("cpufreq_video_big", &video_big, sizeof(video_big));
 	}
 	value = 1;
 	if (PE_parse_boot_argn("cpufreq_gov_log", &value, sizeof(value)) && value <= 3600) {
@@ -1983,6 +2097,13 @@ hakios_exynos_cpufreq_gov_start(void)
 		gov_policy = value;
 	}
 	(void)PE_parse_boot_argn("gov_stat", &gov_stat, sizeof(gov_stat));
+	{
+		/* gov_wake: the Note9's default 1 from round 35 (the GPU's frame floor at the finger, not at the first late frame) */
+		char platform[24] = "";
+
+		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
+		gov_wake = strcmp(platform, "crownlte") == 0;
+	}
 	(void)PE_parse_boot_argn("gov_wake", &gov_wake, sizeof(gov_wake));
 	(void)PE_parse_boot_argn("ocp_guard", &ocpg_mode, sizeof(ocpg_mode));
 	(void)PE_parse_boot_argn("ocp_guard_flags", &ocpg_flags, sizeof(ocpg_flags));
@@ -2063,7 +2184,24 @@ hakios_exynos_cpufreq_gov_start(void)
 	 * tree); cpufreq_gov_lit_max=2002000 takes it. The level must be in the APM's table, as every rate here is.
 	 */
 	clusters[0].dt_max = 2002000;
+	{
+		/* the Note9: the A55s to Samsung's own policy top, 1950000, unless cpufreq_gov_lit_max= says (widgets: all eight cores busy) */
+		char platform[24] = "";
+
+		(void)PE_parse_boot_arg_str("loader_platform", platform, sizeof(platform));
+		if (lit_max == 0 && strcmp(platform, "crownlte") == 0) {
+			lit_max = 1950000;
+		}
+	}
 	cluster_setup(&clusters[0], lit_max, lit_min, 1794000, 1053000);
+	{
+		uint32_t dark = 598000;
+
+		(void)PE_parse_boot_argn("cpufreq_gov_lit_dark", &dark, sizeof(dark));
+		clusters[0].floor_dark = dark != 0 ? MIN(clusters[0].levels[level_at_least(&clusters[0], MAX(dark, clusters[0].dt_min))],
+		    clusters[0].floor) : 0;
+		say("cpufreq_gov: the A55s' floor with the screen off: %u kHz\n", clusters[0].floor_dark);
+	}
 	/* (with OCP: up to the busy-count limits above, or cpufreq_gov_big_oc's) */
 	cluster_setup(&clusters[1], big_max, big_min,
 	    !ocp_on ? 1794000 : big_oc != 0 ? big_oc : MAX(big_single, MAX(big_dual, big_quad)), 650000);
