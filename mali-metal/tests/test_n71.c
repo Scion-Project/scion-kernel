@@ -246,11 +246,6 @@ tiler_sampler(struct mm_fake_gpu *f, unsigned from, unsigned i, uint32_t words[8
  * (before: "own sampler 1 (filters 2/2/2, ...)" refused the pipeline -- cameracaptured's kernels, 20 Dec) */
 static void
 test_bicubic_samplers(void)
-/* a function's own sampler past sixteen API samplers: index 16 (before: "sampler 16 of ... (0..15)" refused the
- * pipeline -- RenderBox's uber_fragment, 20 Dec). The draw's sampler table has 17 entries: the bound one at 15, the
- * function's own at 16, the filler elsewhere. */
-static void
-test_sampler_16(void)
 {
    NmbDevice *dev = mmd_device_open("fake", NULL);
    if (!dev)
@@ -259,11 +254,6 @@ test_sampler_16(void)
    NmbLibrary *fl = mmd_library_new(dev, mm_cbic_fs_bc, mm_cbic_fs_bc_size, true);
    NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
    NmbFunction *fs = fl ? mmd_function_new(fl, "mm_cbic_fs") : NULL;
-   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
-   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
-   NmbLibrary *fl = mmd_library_new(dev, mm_c16_fs_bc, mm_c16_fs_bc_size, true);
-   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
-   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_c16_fs") : NULL;
    struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
    rpd->vertex = vs;
    rpd->fragment = fs;
@@ -287,6 +277,32 @@ test_sampler_16(void)
    mmd_function_release(fs);
    mmd_library_release(vl);
    mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
+/* a function's own sampler past sixteen API samplers: index 16 (before: "sampler 16 of ... (0..15)" refused the
+ * pipeline -- RenderBox's uber_fragment, 20 Dec). The draw's sampler table has 17 entries: the bound one at 15, the
+ * function's own at 16, the filler elsewhere. */
+static void
+test_sampler_16(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_c16_fs_bc, mm_c16_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_c16_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
    CHECK(rp, "a pipeline whose fragment function's own sampler is index 16 builds: %s", mmd_last_error());
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
    NmbTexture *target = mmd_texture_new(dev, &td), *t0 = mmd_texture_new(dev, &td), *t1 = mmd_texture_new(dev, &td);
