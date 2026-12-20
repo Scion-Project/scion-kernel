@@ -49,6 +49,7 @@
 #include <os/atomic_private.h>
 
 #include "hakios.apple80211_lqm.h"
+#include "hakios.dev_strict.h"
 
 #define SIOCSA80211             0x802869c8u     /* _IOW('i', 200, struct apple80211req) */
 #define SIOCGA80211             0xc02869c9u     /* _IOWR('i', 201, struct apple80211req) */
@@ -875,6 +876,8 @@ relink_maybe(const char *who)
 	lck_mtx_unlock(&apple80211_lock);
 }
 
+static const char *const set_programs[] = { "/usr/sbin/wifid", "/usr/libexec/configd", NULL };
+
 /* An Apple80211 request for the radio's interface, from the process that is running now. */
 errno_t
 hakios_apple80211_ioctl(u_long command, void *data)
@@ -887,6 +890,14 @@ hakios_apple80211_ioctl(u_long command, void *data)
 
 	if (command != SIOCSA80211 && command != SIOCGA80211) {
 		return EOPNOTSUPP;
+	}
+	/*
+	 * hakios_dev_strict=1 (drivers/core/hakios.dev_strict.h): the radio is turned off, made to scan or joined to a network
+	 * only by root and by wifid and configd. The stack hands this ioctl down from any process's socket without asking
+	 * who it is (ifioctl()'s default case), where IO80211 asks for an entitlement.
+	 */
+	if (is_set && hakios_dev_open_check("an Apple80211 set request", set_programs) != 0) {
+		return EPERM;
 	}
 	proc_selfname(who, sizeof(who));
 	relink_maybe(who);
