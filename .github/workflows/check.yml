@@ -183,6 +183,8 @@ jobs:
           python3 tools/boot-args.py --check
       - name: User space reads the kernel's boot line whole (the S9's is longer than 1 KB) and each argument exactly (sanitizers)
         run: sh tools/bootline-test.sh
+      - name: backboardd's MobileGestalt switch (bb_mg) answers only the glass colour keys, whole, and only when on (sanitizers, broken copies)
+        run: sh tools/sbmg-test.sh
       - name: The drivers are kept by subsystem, every one is in drivers/map, and drivers/*/conf builds each exactly once
         run: python3 tools/drivers-check.py
       - name: Every script tools/make-kernel.sh runs is in the tree (make kernel stopped at two never committed), and a copy calling a missing one fails
