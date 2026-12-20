@@ -579,6 +579,10 @@ void mm_device_bo_cache_limit(struct mm_device *, uint64_t bytes); /* 0: keep no
  * tests turn it on with setenv and mm_switches_reread(). */
 bool mm_switch_depth(void);
 bool mm_switch_msaa(void); /* MM_MSAA=1: passes and pipelines of 4 samples, resolved at the store */
+/* MM_RESOLVE_SHADER=1: a resolve the write-back cannot average is averaged by the post-frame shader; off (the default)
+ * sample 0 is written. mm_resolve_by_shader: the switch as read (UINT_MAX: not yet); the tests set it. */
+bool mm_switch_resolve_shader(void);
+extern unsigned mm_resolve_by_shader;
 /* MM_VISIBLE=1: a library's visible functions ([[visible]], [[stitchable]]) are functions one can hold (type 5; no
  * pipeline is made of one), and a kernel may write and read textures of access::write and read_write -- what Core
  * Image's kernels are: a stitched kernel is one module whose entry calls the visible functions it was made of. */

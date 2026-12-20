@@ -136,10 +136,11 @@ msaa_one(NmbDevice *dev, NmbQueue *q, NmbFunction *vs, NmbFunction *fs, NmbTextu
             outside_bad += r != 0;
          between += r > 0 && r < 4;
       }
-   const bool good = fake || (!inside_bad && !outside_bad && !off_grid && between > 0);
+   const bool averaged = !f->by_shader || mm_switch_resolve_shader();
+   const bool good = fake || (!inside_bad && !outside_bad && !off_grid && (averaged ? between > 0 : between == 0));
    printf("mali-metal: msaa: %s (%s): pixels of 0, 1/4, 1/2, 3/4, 1: %u %u %u %u %u; %u not a mean of four samples, "
           "%u wrong inside, %u wrong outside, %u between on the edge: %s%s\n", f->name,
-          f->by_shader ? "the post-frame shader's average" : "the write-back's average", steps[0], steps[1], steps[2],
+          !f->by_shader ? "the write-back's average" : averaged ? "the post-frame shader's average" : "sample 0", steps[0], steps[1], steps[2],
           steps[3], steps[4], off_grid, inside_bad, outside_bad, between, good ? "ok" : "FAIL",
           fake ? " (fake GPU: nothing executes)" : "");
    rc = good ? 0 : 1;
@@ -159,7 +160,10 @@ out:
 int
 mmtest_msaa(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, bool fake)
 {
-   printf("mali-metal: mmtest msaa %ux%u (MM_MSAA %s)\n", w, h, mm_switch_msaa() ? "on" : "off");
+   printf("mali-metal: mmtest msaa %ux%u (MM_MSAA %s, MM_RESOLVE_SHADER %s: %s)\n", w, h, mm_switch_msaa() ? "on" : "off",
+          mm_switch_resolve_shader() ? "on" : "off",
+          mm_switch_resolve_shader() ? "the three float formats are averaged by the post-frame shader"
+                                     : "the three float formats take sample 0, so no pixel of theirs is in between");
    static const struct msaa_format formats[] = {
       {"BGRA8Unorm", 80, 4, false},
       {"R16Float", 25, 2, true},
@@ -192,7 +196,9 @@ mmtest_msaa(NmbDevice *dev, NmbQueue *q, uint32_t w, uint32_t h, bool fake)
    rc = 0;
    for (unsigned i = 0; i < sizeof(formats) / sizeof(formats[0]); i++)
       rc |= msaa_one(dev, q, vs, fs, white, smp, vbo, w, h, &formats[i], fake);
-   printf("mali-metal: mmtest msaa: %s\n", rc ? "FAIL" : "all four formats resolve to the mean of their samples");
+   printf("mali-metal: mmtest msaa: %s\n", rc ? "FAIL" : mm_switch_resolve_shader()
+                                                             ? "all four formats resolve to the mean of their samples"
+                                                             : "BGRA8 resolves to the mean, the float formats to sample 0");
 out:
    free(ones);
    return rc;

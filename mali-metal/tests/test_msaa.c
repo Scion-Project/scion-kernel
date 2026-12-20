@@ -470,6 +470,26 @@ test_msaa_shader_resolve(void)
                   .clear = {0.25f, 0, 0, 1}}},
       .sample_count = 4,
    };
+   /* the default (MM_RESOLVE_SHADER off): the pass is taken, sample 0 is written and no post-frame shader runs */
+   const unsigned was_by_shader = mm_resolve_by_shader;
+   mm_resolve_by_shader = 0;
+   struct mm_pass *plain = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
+   CHECK(plain, "a pass of 4 samples resolving r32_float, the shader off: %s", mm_last_error());
+   if (plain) {
+      struct mm_draw d = {
+         .pipeline = pipe, .primitive = MM_PRIM_TRIANGLE_STRIP, .vertex_count = 4,
+         .vertex_buffers = {x.vbo.gpu}, .vertex_buffer_size = {64},
+      };
+      uint64_t vtc = 0, frag = 0;
+      struct mm_pass_stats st;
+      CHECK(mm_pass_draw(plain, &d) && mm_pass_end(plain, &vtc, &frag), "draw and end: %s", mm_last_error());
+      mm_pass_get_stats(plain, &st);
+      m_decode(&x, frag, "the r32_float multisampled fragment job, sample 0 written", NULL);
+      CHECK(m_check_shader_resolve(x.f, &st, x.r32_bo.gpu, true) != 0,
+            "the shader off: the pass has no post-frame resolve shader");
+      mm_pass_destroy(plain);
+   }
+   mm_resolve_by_shader = 1;
    struct mm_pass *pass = pipe ? mm_pass_begin(x.dev, &pd) : NULL;
    CHECK(pass, "a pass of 4 samples resolving r32_float: %s", mm_last_error());
    if (pass) {
@@ -501,6 +521,7 @@ test_msaa_shader_resolve(void)
       }
       mm_pass_destroy(pass);
    }
+   mm_resolve_by_shader = was_by_shader;
    /* the blendable format's pass still has no post-frame shader (the write-back averages) */
    mm_pipeline_destroy(pipe);
    mfix_finish(&x);
