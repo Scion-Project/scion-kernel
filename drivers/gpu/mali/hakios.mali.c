@@ -1146,10 +1146,12 @@ step_power(void)
 		return true;
 	}
 	/* the power-on: PLL_CON2 and PLL_CON0's MUX_SEL as the switch left them (or the boot, with mali_pll=0) */
-	powered_here = true;            /* from the first write on, the way back is g3d_off() */
 	if (DTZPC_G3D != 0) {
 		say("mali: 2: the power-on: PLL_CON2 = %#x (was %#x), PLL_CON0 |= MUX_SEL, CMU_G3D +0x100 |= bit 4 (was %#x)\n",
 		    PLL_CON2_LOCK, rd(cmu_g3d, PLL_CON2), rd(cmu_g3d, MUX_G3D_USER));
+	}
+	powered_here = true;            /* from the first write on, the way back is g3d_off() */
+	if (DTZPC_G3D != 0) {
 		wr(cmu_g3d, PLL_CON2, PLL_CON2_LOCK);
 		wr(cmu_g3d, PLL_CON0, rd(cmu_g3d, PLL_CON0) | MUX_SEL);
 		wr(cmu_g3d, MUX_G3D_USER, rd(cmu_g3d, MUX_G3D_USER) | MUX_SEL);
@@ -1174,8 +1176,13 @@ step_dtzpc(void)
 {
 	uint64_t answer;
 
-	if (!powered_here || DTZPC_G3D == 0) {
-		say("mali: 3: %s: nothing done\n", DTZPC_G3D == 0 ? "no DTZPC on this SoC" : "the boot left the domain on");
+	if (DTZPC_G3D == 0) {
+		say("mali: 3: no DTZPC on this SoC: nothing done\n");
+		return true;
+	}
+	if (!powered_here) {
+		say("mali: 3: the boot left the domain on: its protection and bus dividers stand (the S9+ port restores them only "
+		    "after a power-on of its own); nothing done\n");
 		return true;
 	}
 	say("mali: 3: about to make SMC %#x (%u, %#x, 0): the DTZPC restore, after the G3D's power-on; Carbon, at EL2, passes "
