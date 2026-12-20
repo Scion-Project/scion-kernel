@@ -33,6 +33,7 @@ import hashlib
 import io
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -43,9 +44,11 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PACK_DIR = os.path.expanduser(os.environ.get("KSYNTAX_DIR", "~/scion-ci/cache/ksyntax"))
+# (the user's own home, not $HOME: scion-ci runs a step with HOME=~/scion-ci/home, emptied before every run)
+USER_HOME = pwd.getpwuid(os.getuid()).pw_dir
+PACK_DIR = os.environ.get("KSYNTAX_DIR", os.path.join(USER_HOME, "scion-ci/cache/ksyntax"))
 # where the Mac's kernel builds arrive on the VPS (rsync): a run's ksyntax/<device>-<profile>.tgz is taken out of there into PACK_DIR
-RUNS = os.path.expanduser(os.environ.get("KSYNTAX_RUNS", "~/private/scion-ci/runs"))
+RUNS = os.environ.get("KSYNTAX_RUNS", os.path.join(USER_HOME, "private/scion-ci/runs"))
 FORK_URL = "https://github.com/Scion-Project/xnu.git"
 
 # Arguments only Apple's clang knows (or that mean nothing without linking): dropped on the host. A flag with a value is
@@ -683,7 +686,7 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--pack")
     c.add_argument("--repo", default=ROOT)
-    c.add_argument("--work", default=os.environ.get("KSYNTAX_WORK", "~/scion-ci/cache/ksyntax/work"))
+    c.add_argument("--work", default=os.environ.get("KSYNTAX_WORK", os.path.join(PACK_DIR, "work")))
     c.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     c.add_argument("--all", action="store_true")
     c.add_argument("--clang")
