@@ -29,6 +29,7 @@
 #include <sys/systm.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.dark.h"
 
 
 /* (every line also goes to the loader's log, as in the other drivers: see drivers/input/hakios.buttons.c) */
@@ -100,11 +101,13 @@ static struct hakios_hsi2c bus = {
 #define FINGERS                 10
 
 #define POLL_MS                 4       /* the IRQ pin is polled this often */
+#define DARK_POLL_MS            32      /* ... and this often with the screen dark and no finger down (touch_dark_poll=) */
 #define MINUTE_TICKS            (60 * 1000 / POLL_MS)
 
 static vm_offset_t alive;
 static uint32_t res_x = 4096, res_y = 4096;
 static uint32_t ldo_cycles = 1;       /* s6sy761_ldo=0: never switch the chip's supplies */
+static uint32_t dark_poll_ms = DARK_POLL_MS;  /* touch_dark_poll=0: POLL_MS dark too */
 static struct {
 	uint64_t events, downs;
 } stats;
@@ -481,7 +484,20 @@ touch_thread(void *arg, __unused wait_result_t wr_)
 			all_up();               /* (no finger left down for good) */
 			break;
 		}
-		delay_for_interval(POLL_MS, NSEC_PER_MSEC);
+		/*
+		 * The screen dark with its savings on and no finger down: the pin looked at every dark_poll_ms, not POLL_MS (250
+		 * looks a second kept a core from its sleep for nothing; cooblg's Note9 round 25). A finger down when it went dark
+		 * is followed at POLL_MS to its up.
+		 */
+		{
+			bool any = false;
+
+			for (uint32_t f = 0; f < FINGERS; f++) {
+				any = any || finger_down[f];
+			}
+			delay_for_interval(dark_poll_ms > POLL_MS && !any && hakios_dark_saving() ? dark_poll_ms : POLL_MS,
+			    NSEC_PER_MSEC);
+		}
 	}
 out:
 	if (step < 6 && steps < 6) {
@@ -493,7 +509,8 @@ out:
 /*
  * Boot args: s6sy761=1 enables the driver. s6sy761_steps=N (default 6, see touch_thread()). s6sy761_ldo=0 never
  * switches the supplies. s6sy761_ipclk=MHz sets the HSI2C's input clock (default 400; the other drivers assume
- * 200). s6sy761_trace=N, s6sy761_pri=N: see above.
+ * 200). s6sy761_trace=N, s6sy761_pri=N: see above. touch_dark_poll=MS: the pin's period with the screen dark and no
+ * finger down (default 32; 0 or 4: as lit).
  */
 void
 hakios_s6sy761_init(void)
@@ -511,6 +528,7 @@ hakios_s6sy761_init(void)
 		return;
 	}
 	PE_parse_boot_argn("s6sy761_trace", &trace_left, sizeof(trace_left));
+	PE_parse_boot_argn("touch_dark_poll", &dark_poll_ms, sizeof(dark_poll_ms));
 	{
 		/*
 		 * s6sy761_pri=N: the polling thread's priority. Default 92 (BASEPRI_PREEMPT, as fb_pri, the display's
