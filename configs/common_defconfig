@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1054 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1058 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (70)
+# Drivers built in (71)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -40,10 +40,13 @@ CONFIG_HAKIOS_MIC=y
 # the Galaxy S9's two speaker amplifiers (MAX98512s on PERIC1's HSI2C), handed to ABOX's UAIF1 (max98512=N: 1 a look, ... [hakios.max98512.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
 CONFIG_HAKIOS_MAX98512=y
 
-# the Galaxy S9's speaker path through ABOX, Samsung's audio block, with its CPU off (abox=N, the first N of 8 steps: ... [hakios.exynos_abox.c; requires CONFIG_HAKIOS_GUARD, CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S8's speaker amplifier (a MAX98506 on PERIC0's hsi2c_11), handed to ABOX's UAIF4 (max98506=N: 1 a look, 2 ... [hakios.max98506.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
+# CONFIG_HAKIOS_MAX98506 is not set
+
+# the Galaxy S9's (and, built with the Exynos 8895's table, the S8's) speaker path through ABOX, Samsung's audio ... [hakios.exynos_abox.c; requires CONFIG_HAKIOS_GUARD, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_EXYNOS_ABOX=y
 
-# the Galaxy S9's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered and its ID ... [hakios.cs47l93.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's and S8's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered ... [hakios.cs47l93.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_CS47L93 is not set
 
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
@@ -1287,7 +1290,7 @@ CONFIG_GPU=y
 # CONFIG_VBLUR is not set
 
 #
-# Audio and battery (69)
+# Audio and battery (72)
 #
 
 # the audio DSP; the battery level in the UI and charging state come through it [needs fw-audio/ from the phone]
@@ -1442,6 +1445,15 @@ CONFIG_SOUND=4
 
 # the charger's watchdog kicked, only while it is on (see the top of this file)
 # CONFIG_MAX77705_WDT is not set
+
+# the first N of three steps (1 a look, 2 set up and muted, 3 handed to ABOX: on and off with UAIF4)
+# CONFIG_MAX98506 is not set
+
+# the boost converter's voltage, [7:4] of register 0x37 (0x00 8.5 V, as S8-iOS had it; 0xF0 6.5 V)
+# CONFIG_MAX98506_BOOST is not set
+
+# the speaker's gain, [4:0] of register 0x2D, 0 to 0x14 (0x14, the stock device tree's maxim,spk-gain)
+# CONFIG_MAX98506_GAIN is not set
 
 # a look: the bus brought up (its clocks, the USI, the pins), both chips' revisions and registers
 # CONFIG_MAX98512 is not set

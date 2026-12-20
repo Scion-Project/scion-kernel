@@ -126,6 +126,8 @@ table. Cells that are not `built` are not stubbed: the driver is off in the SoC'
 - M: same tree, arch/arm64/boot/dts/exynos/exynos8895-dreamlte_common.dtsi, battery_data_dreamlte_common.dtsi and drivers/soc/samsung/usi.c
 - R: olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
 - W: WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
+- S: WiktorWdowiak/s8-ios@ca6b895 drivers/audio (after scion-greatlte, Rafi Saputra): what played on an S8
+- G: olivia-hye/scion-greatlte@63860f4 drivers/wifi, drivers/bluetooth (Rafi Saputra's Note8), as S8-iOS@ca6b895 took them: never run on an S8
 
 ### `exynos9820`: Samsung Exynos 9820 (S5E9820), Mali-G76 MP12 (Bifrost, job manager)
 

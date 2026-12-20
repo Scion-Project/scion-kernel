@@ -166,6 +166,9 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_gpio.h"
+#ifdef EXYNOS_BT_RTCBUF_REG
+#include <sys/hakios.exynos_acpm.h>
+#endif
 
 extern void HakiosBTNodeStart(const uint8_t *hci_address, uint32_t speed);
 
@@ -179,9 +182,15 @@ extern void HakiosBTNodeStart(const uint8_t *hci_address, uint32_t speed);
 /* UART_BT's clocks in CMU_PERIC1 */
 #define GATE_MANUAL             (1u << 20)
 #define GATE_ON                 (1u << 21)
+#ifdef EXYNOS_BT_UART_GATE_UCLK
+static const struct { uint16_t off; const char *name; } uart_gates[] = {
+	{ EXYNOS_BT_UART_GATE_UCLK, "UART_BT UCLK" }, { EXYNOS_BT_UART_GATE_PCLK, "UART_BT PCLK" },
+};
+#else
 static const struct { uint16_t off; const char *name; } uart_gates[] = {
 	{ 0x2034, "GATE_CLK_UART_BT" }, { 0x201C, "RSTNSYNC" }, { 0x20C4, "IPCLK" }, { 0x20C8, "PCLK" },
 };
+#endif
 #define UART_QCH                0x3028
 #define UART_DIV                0x1814
 #define PERIC1_IP_USER_MUX      0x0120  /* bit 4: 1 = CLKCMU_PERIC1_IP from CMU_TOP, 0 = the oscillator */
@@ -230,6 +239,33 @@ static const struct { uint16_t off; const char *name; } uart_gates[] = {
 #define UART_PINS_MASK          0xffffu /* gpq0-0..3; -4 and -5 are SPEEDY's */
 #define UART_PINS_CON           0x2222u
 #define UART_PINS_PUD           0x3333u
+#ifdef EXYNOS_BT_EN_PIN
+/*
+ * The Exynos 8895 (scion-greatlte): no expander. BT_EN and BT_WAKE are pins of FSYS1's first GPIO bank (with Wi-Fi's),
+ * BT_HOST_WAKE is gpa2-3 of ALIVE, the UART's four pins are 1 to 4 of ALIVE's bank at 0x0A0, and UART_BT is a plain UART
+ * (no USI) in CMU_PERIC1 with its own gates, Q-channel and user mux. The names above stay; their places are the 8895's.
+ */
+#undef GPIO_PERIC0_PA
+#define GPIO_PERIC0_PA          EXYNOS_GPIO_FSYS1_PA
+#undef GPIO_PERIC1_PA
+#define GPIO_PERIC1_PA          EXYNOS_GPIO_FSYS1_PA
+#undef BANK_GPG2
+#define BANK_GPG2               EXYNOS_BT_PIN_BANK
+#undef PIN_BT_WAKE
+#define PIN_BT_WAKE             EXYNOS_BT_WAKE_PIN
+#undef BANK_GPA2
+#define BANK_GPA2               EXYNOS_BT_HOST_WAKE_BANK
+#undef UART_PINS_MASK
+#define UART_PINS_MASK          EXYNOS_BT_UART_PINS_MASK
+#undef UART_PINS_CON
+#define UART_PINS_CON           EXYNOS_BT_UART_PINS_CON
+#undef UART_PINS_PUD
+#define UART_PINS_PUD           EXYNOS_BT_UART_PINS_PUD
+#undef UART_QCH
+#define UART_QCH                EXYNOS_BT_UART_QCH
+#undef PERIC1_IP_USER_MUX
+#define PERIC1_IP_USER_MUX      EXYNOS_BT_UART_MUX
+#endif
 
 /* the expander */
 #define EXPANDER                0x22
@@ -243,6 +279,7 @@ static const struct { uint16_t off; const char *name; } uart_gates[] = {
 #define LAUNCH_MS               250     /* btbcm.c:162 */
 #define CMD_TIMEOUT_MS          3000
 
+#ifndef EXYNOS_BT_EN_PIN
 static struct hakios_hsi2c bus = {
 	.name = "bt-i2c",
 	.regs_pa = EXYNOS_PERIC1_USI10_HSI2C1_PA,                  /* hsi2c@10930000: USI10_I2C of PERIC1 */
@@ -254,6 +291,7 @@ static struct hakios_hsi2c bus = {
 	.pins_mask = 0xff00u, .pins_want = 0x3300u,
 	.ipclk_mhz = 200, .bus_hz = 100000,
 };
+#endif
 
 static vm_offset_t uart, cmu, alive, peric0, peric1;
 static uint32_t uart_mhz = 200;
@@ -311,6 +349,18 @@ pin_dat(vm_offset_t gpio, uint32_t bank, unsigned pin)
  * (alive, peric0, peric1) are for reading the pins.
  */
 
+#ifdef EXYNOS_BT_EN_PIN
+static void
+look_pins(const char *when)
+{
+	say("bt: %s: UART pins (ALIVE %#x) CON %08x PUD %08x DAT %02x (RXD TXD RTS CTS want function 2, pull-up: %08x, %08x "
+	    "of %08x)\n", when, BANK_GPQ0, rd(alive, BANK_GPQ0), rd(alive, BANK_GPQ0 + 8), rd(alive, BANK_GPQ0 + 4), UART_PINS_CON,
+	    UART_PINS_PUD, UART_PINS_MASK);
+	say("bt: %s: BT_WAKE (FSYS1 pin %u) function %x level %u; BT_HOST_WAKE (ALIVE %#x pin %u) function %x level %u\n", when,
+	    PIN_BT_WAKE, pin_con(peric0, BANK_GPG2, PIN_BT_WAKE), pin_dat(peric0, BANK_GPG2, PIN_BT_WAKE), BANK_GPA2,
+	    PIN_HOST_WAKE, pin_con(alive, BANK_GPA2, PIN_HOST_WAKE), pin_dat(alive, BANK_GPA2, PIN_HOST_WAKE));
+}
+#else
 static void
 look_pins(const char *when)
 {
@@ -322,6 +372,7 @@ look_pins(const char *when)
 	    pin_dat(alive, BANK_GPA2, PIN_HOST_WAKE), pin_con(peric1, BANK_GPG3, PIN_EXP_RESET),
 	    pin_dat(peric1, BANK_GPG3, PIN_EXP_RESET));
 }
+#endif
 
 /* a gate is open while hardware runs it (manual clear) or it is forced on */
 static bool
@@ -377,6 +428,29 @@ bt_uart_setup(void)
 {
 	struct exynos_uart_div d;
 
+#ifdef EXYNOS_BT_CMU_TOP_GATE
+	{
+		/* the 8895's UART_BT clock (scion-greatlte): CMU_TOP's PERIC1 IP clock on, PLL_SHARED2 / 2 / 2, 200 MHz, then
+		 * CMU_PERIC1's user mux to it */
+		vm_offset_t top = ml_io_map(EXYNOS_CMU_TOP_PA, 0x4000);
+
+		if (top != 0) {
+			wr(top, EXYNOS_BT_CMU_TOP_GATE, rd(top, EXYNOS_BT_CMU_TOP_GATE) | GATE_MANUAL | GATE_ON);
+			wr(top, EXYNOS_BT_CMU_TOP_MUX, (rd(top, EXYNOS_BT_CMU_TOP_MUX) & ~0x3u) | EXYNOS_BT_CMU_TOP_MUX_SEL);
+			for (unsigned w = 0; w < 1000 && (rd(top, EXYNOS_BT_CMU_TOP_MUX) & (1u << 16)); w++) {
+				delay(1);
+			}
+			wr(top, EXYNOS_BT_CMU_TOP_DIV, (rd(top, EXYNOS_BT_CMU_TOP_DIV) & ~0xfu) | EXYNOS_BT_CMU_TOP_DIV_RATIO);
+			for (unsigned w = 0; w < 1000 && (rd(top, EXYNOS_BT_CMU_TOP_DIV) & (1u << 16)); w++) {
+				delay(1);
+			}
+		}
+		wr(cmu, PERIC1_IP_USER_MUX, rd(cmu, PERIC1_IP_USER_MUX) | (1u << 4));
+		for (unsigned w = 0; w < 1000 && (rd(cmu, PERIC1_IP_USER_MUX) & (1u << 7)); w++) {
+			delay(1);
+		}
+	}
+#endif
 	if (!exynos_uart_divisor(uart_mhz * 1000000u, BAUD, &d)) {
 		say("bt: 3: no divisor for %u baud from %u MHz\n", BAUD, uart_mhz);
 		return false;
@@ -390,11 +464,13 @@ bt_uart_setup(void)
 	(void)hakios_exynos_gpio_field(GPIO_ALIVE_PA + BANK_GPQ0, EXYNOS_GPIO_CON, UART_PINS_MASK, UART_PINS_CON);
 	say("bt: 3: the UART: out of USI reset, interrupts masked, FIFOs on and emptied, 8N1, UBRDIV %u UFRACVAL %u "
 	    "(%u baud from %u MHz)\n", d.ubrdiv, d.fracval, d.actual, uart_mhz);
+#ifndef EXYNOS_BT_UART_NO_USI
 	wr(uart, USI_CON, 1);
 	delay(1);
 	wr(uart, USI_CON, 0);
 	delay(1);
 	wr(uart, USI_OPTION, USI_CLKREQ_ON);
+#endif
 	wr(uart, UINTM, 0xf);
 	wr(uart, UINTP, 0xf);
 	wr(uart, UINTSP, 0xf);
@@ -477,6 +553,46 @@ bt_uart_loopback(void)
 	return true;
 }
 
+#ifdef EXYNOS_BT_EN_PIN
+/*
+ * The Exynos 8895's BT_EN is a GPIO (scion-greatlte), not the expander's P0_7: an output's level is its DAT_OUT, and its
+ * direction (CONFIG) is set along with it. Step 2 has no expander to bring up; it turns on the PMIC's 32 kHz buffer for
+ * the chip's sleep clock (ACPM).
+ */
+static bool
+pcal_bt_en_bit(uint8_t reg, bool on)
+{
+	if (reg == PCAL_DAT_OUT) {
+		(void)hakios_exynos_gpio_out(GPIO_PERIC0_PA + EXYNOS_BT_PIN_BANK, EXYNOS_BT_EN_PIN, on);
+	}
+	return true;
+}
+
+static bool
+look_expander(const char *when)
+{
+	say("bt: %s: BT_EN (pin %u of FSYS1's bank) function %x level %u\n", when, EXYNOS_BT_EN_PIN,
+	    pin_con(peric0, EXYNOS_BT_PIN_BANK, EXYNOS_BT_EN_PIN), pin_dat(peric0, EXYNOS_BT_PIN_BANK, EXYNOS_BT_EN_PIN));
+	return true;
+}
+
+static bool
+expander_up(void)
+{
+#ifdef EXYNOS_BT_RTCBUF_REG
+	uint8_t was = 0, now = 0;
+
+	if (hakios_acpm_init(say) && hakios_acpm_pmic_read(HAKIOS_ACPM_PMIC_PMIC, EXYNOS_BT_RTCBUF_REG, &was) == 0 &&
+	    hakios_acpm_pmic_update(HAKIOS_ACPM_PMIC_PMIC, EXYNOS_BT_RTCBUF_REG, EXYNOS_BT_RTCBUF_ON, EXYNOS_BT_RTCBUF_ON) == 0 &&
+	    hakios_acpm_pmic_read(HAKIOS_ACPM_PMIC_PMIC, EXYNOS_BT_RTCBUF_REG, &now) == 0) {
+		say("bt: 2: no expander on this SoC; the PMIC's 32 kHz buffer (%#x) %#x, now %#x\n", EXYNOS_BT_RTCBUF_REG, was, now);
+	} else {
+		say("bt: 2: no expander on this SoC; the PMIC's 32 kHz buffer could not be set through ACPM\n");
+	}
+#endif
+	return look_expander("2");
+}
+#else
 static bool
 pcal_get(uint8_t reg, uint8_t *value)
 {
@@ -554,6 +670,7 @@ expander_up(void)
 	}
 	return look_expander("2");
 }
+#endif
 
 static void
 power_off(const char *why)
@@ -890,7 +1007,11 @@ module_patch(char *file, size_t room, uint64_t *size)
 	for (unsigned m = 0; m < 2 && modules[m] != NULL && data == NULL; m++) {
 		char name[48];
 
+#ifdef EXYNOS_BT_HCD_B0
+		snprintf(name, sizeof(name), "bcm4361B0_%s.hcd", modules[m]);
+#else
 		snprintf(name, sizeof(name), "bcm4361B2_%s.hcd", modules[m]);
+#endif
 		if ((data = hakios_image_file("fw", name, size, NULL)) != NULL) {
 			snprintf(file, room, "fw/%s", name);
 			say("bt: 6: the patch is fw/%s of the small image%s\n", name, guessed ? ": A GUESS of the module (bt_module="
@@ -898,7 +1019,11 @@ module_patch(char *file, size_t room, uint64_t *size)
 			break;
 		}
 		for (unsigned d = 0; d < sizeof(dirs) / sizeof(dirs[0]) && data == NULL && enabled != 0; d++) {
+#ifdef EXYNOS_BT_HCD_B0
+			snprintf(path, sizeof(path), "%sbcm4361B0_%s.hcd", dirs[d], modules[m]);
+#else
 			snprintf(path, sizeof(path), "%sbcm4361B2_%s.hcd", dirs[d], modules[m]);
+#endif
 			if (hakios_partition_file(partition, "/vendor", path, 1u << 20, &data, size) != 0) {
 				data = NULL;
 			} else {
@@ -915,7 +1040,11 @@ module_patch(char *file, size_t room, uint64_t *size)
 static bool
 patch(void)
 {
+#ifdef EXYNOS_BT_HCD_B0
+	char file[128] = "bcm4361B0.hcd";
+#else
 	char file[128] = "bcm4361B2.hcd";
+#endif
 	const uint8_t *data = NULL;
 	uint64_t size = 0;
 	struct bcm_hcd_info info;
@@ -2197,12 +2326,21 @@ bt_thread(void *arg, wait_result_t wr_unused)
 	alive = ml_io_map(GPIO_ALIVE_PA, 0x1000);
 	peric0 = ml_io_map(GPIO_PERIC0_PA, 0x1000);
 	peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
+#ifdef EXYNOS_BT_EN_PIN
+	if (!uart || !cmu || !alive || !peric0 || !peric1) {
+		say("bt: a block could not be mapped: off\n");
+		goto out;
+	}
+	say("bt: bt=%u: the BCM4361's Bluetooth on UART_BT (%#lx), BT_EN on pin %u of FSYS1's GPIO\n", steps, UART_PA,
+	    EXYNOS_BT_EN_PIN);
+#else
 	if (!uart || !cmu || !alive || !peric0 || !peric1 || !hakios_hsi2c_map(&bus, say)) {
 		say("bt: a block could not be mapped: off\n");
 		goto out;
 	}
 	say("bt: bt=%u: the BCM4361's Bluetooth on UART_BT (0x10840000), BT_EN on the PCAL6524 at 0x22 of hsi2c@10930000\n",
 	    steps);
+#endif
 	say("bt: 1: a look, reading only\n");
 	look_clocks();
 	look_pins("1");

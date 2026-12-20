@@ -478,6 +478,9 @@ max77705_siop	k
 max77705_steps	k
 max77705_usbsw	k
 max77705_wdt	k
+max98506	k
+max98506_boost	k
+max98506_gain	k
 max98512	k
 max98512_gain	k
 mc_ce	k

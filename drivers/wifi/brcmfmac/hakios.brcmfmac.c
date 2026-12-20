@@ -1,3 +1,4 @@
+#define HAKIOS_SOC_FIXED
 /*
  * The Galaxy S9's Wi-Fi, stage 2 (starlte, devices/starlte/WIFI.md): the kernel's side of brcmfmac, Broadcom's FullMAC
  * driver of Linux, compiled outside this tree on the same layer as the POCO's ath11k (tools/mk-brcmfmac.sh, wifi/lx)
@@ -61,7 +62,14 @@
 #include <sys/hakios.macaddr.h>
 #include <sys/hakios.sta.h>
 #include <sys/systm.h>
+#include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.xnu.h>
+
+#ifdef EXYNOS_PCIE_INTX_SPI
+/* the SoC's table names the root complex's INTx (the Exynos 8895's SPI 345, scion-greatlte); else the 9810's, the header's */
+#undef HAKIOS_EXYNOS_PCIE_INTX_SPI
+#define HAKIOS_EXYNOS_PCIE_INTX_SPI     EXYNOS_PCIE_INTX_SPI
+#endif
 
 extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
 extern void gic_v3_spi_mask(uint32_t intid);

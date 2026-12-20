@@ -37,21 +37,29 @@ driver MAX98512
 	help    the Galaxy S9's two speaker amplifiers (MAX98512s on PERIC1's HSI2C), handed to ABOX's UAIF1 (max98512=N:
 	help    1 a look, 2 set up and muted, 3 turned on and off by UAIF1's start and stop)
 
+driver MAX98506
+	file    bsd/dev/hakios.max98506.c
+	requires EXYNOS_HSI2C
+	default n
+	help    the Galaxy S8's speaker amplifier (a MAX98506 on PERIC0's hsi2c_11), handed to ABOX's UAIF4 (max98506=N: 1 a
+	help    look, 2 set up and muted, 3 turned on and off by UAIF4's start and stop; max98506_gain, max98506_boost)
+
 standard bsd/dev/hakios.scsnd.c
 	help    SCSND: what iOS plays, to the Scion app's audio ring in the shared framebuffer (patch 1401)
 
 driver EXYNOS_ABOX
 	file    bsd/dev/hakios.exynos_abox.c
 	requires GUARD EXYNOS_ACPM
-	help    the Galaxy S9's speaker path through ABOX, Samsung's audio block, with its CPU off (abox=N, the first N of 8 steps:
+	help    the Galaxy S9's (and, built with the Exynos 8895's table, the S8's) speaker path through ABOX, Samsung's audio
+	help    block, with its CPU off (abox=N, the first N of 8 steps:
 	help    power, clocks, pins, UAIF1, the route, RDMA0 with a tone, then /dev/hakios-audio's sink); the MAX98512s through
-	help    their driver's hook (sys/hakios.exynos_abox.h); with abox_mic=1 the codec's microphone into /dev/hakios-mic
+	help    their driver's hook (sys/hakios.exynos_abox.h; the S8's MAX98506 on UAIF4); with abox_mic=1 the codec's microphone into /dev/hakios-mic
 	help    through UAIF0 and WDMA1 while iOS listens
 
 driver CS47L93
 	file    bsd/dev/hakios.cs47l93.c
 	requires EXYNOS_SPI EXYNOS_ACPM
 	default n
-	help    the Galaxy S9's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered and
+	help    the Galaxy S9's and S8's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered and
 	help    its ID read, 3 the jack, 4 its clocks, 5 the main microphone, 6 AIF1 to ABOX's UAIF0, recorded by "abox rec");
 	help    the headphones (OUT2, the jack watched) only with cs47l93_hp=1

@@ -11,6 +11,8 @@
  *    drivers/soc/samsung/usi.c
  * R  olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
  * W  WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
+ * S  WiktorWdowiak/s8-ios@ca6b895 drivers/audio (after scion-greatlte, Rafi Saputra's Note8): what played on an S8
+ * G  olivia-hye/scion-greatlte@63860f4 drivers/wifi, drivers/bluetooth (Rafi Saputra's Note8): never run on an S8
  */
 #ifndef _SYS_HAKIOS_EXYNOS8895_SOC_H_
 #define _SYS_HAKIOS_EXYNOS8895_SOC_H_
@@ -118,5 +120,120 @@
 
 /* The touch screen's HSI2C, hsi2c_23 of USI09, clocked and muxed by the boot chain: only the controller is described */
 #define EXYNOS_TOUCH_HSI2C_PA                 0x108E0000UL   /* B */
+
+/* Audio: ABOX (CMU_ABOX, its SYSREG and GPIO, the PMU's ABOX registers). Its speakers' UAIF is UAIF4 (the MAX98506), the
+ * codec's UAIF0; no DTZPC restore by SMC when the domain comes up */
+#define EXYNOS_CMU_AUD_PA                     0x13E00000UL   /* S: CMU_ABOX */
+#define EXYNOS_GPIO_AUD_PA                    0x13E60000UL   /* S: gph0..3 */
+#define EXYNOS_ABOX_SYSREG_PA                 0x13E20000UL   /* S */
+#define EXYNOS_ABOX_SFR_PA                    0x13E50000UL   /* S */
+#define EXYNOS_ABOX_SYSMMU_PA                 0x13E30000UL   /* S */
+#define EXYNOS_ABOX_RMEM_PA                   0xEA800000u    /* S: abox_rmem, the loader's keep_out (platforms/dreamlte.c) */
+#define EXYNOS_ABOX_RMEM_SIZE                 0x00400000u    /* S */
+#define EXYNOS_ABOX_NO_DTZPC                  1              /* S: no SMC after the AUD domain's power */
+#define EXYNOS_ABOX_UAIF_SPK                  4              /* S: the speakers' UAIF, on gph3-0..3 */
+#define EXYNOS_ABOX_RDMA_STATUS               0x20           /* S: a DMA's STATUS (the 9810's at 0x30) */
+#define EXYNOS_ABOX_PMU_AUD_CONFIGURATION     0x4000         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_PMU_AUD_STATUS            0x4004         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_PMU_GPIO_MODE_ABOX        0x1308         /* S */
+#define EXYNOS_ABOX_PMU_PAD_RETENTION_ABOX    0x3048         /* S: PAD_RETENTION_ABOX_OPTION */
+#define EXYNOS_ABOX_PMU_PAD_RETENTION         0x1208         /* S: PAD_RETENTION_ABOX, bit 0 releases the pads too */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_CONFIG       0x2520         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_STATUS       0x2524         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_OPTION       0x2528         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_ENABLE       (1u << 15)     /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_STANDBY      0x3804         /* S: the 9810's, as S8-iOS left it (only read) */
+#define EXYNOS_ABOX_CMU_PLL_LOCKTIME          0x0000         /* S */
+#define EXYNOS_ABOX_CMU_PLL_CON0              0x0120         /* S */
+#define EXYNOS_ABOX_CMU_PLL_CON3              0x012C         /* S */
+#define EXYNOS_ABOX_CMU_MUX_CPU               0x1000         /* S */
+#define EXYNOS_ABOX_CMU_MUX_UAIF0             0x1004         /* S */
+#define EXYNOS_ABOX_CMU_MUX_UAIF4             0x1014         /* S */
+#define EXYNOS_ABOX_CMU_DIV_AUDIF             0x1800         /* S */
+#define EXYNOS_ABOX_CMU_DIV_BUS               0x1804         /* S */
+#define EXYNOS_ABOX_CMU_DIV_BUSP              0x1808         /* S */
+#define EXYNOS_ABOX_CMU_DIV_PLL               0x1820         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF0             0x1828         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF4             0x1838         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF_MASK         0x1F           /* S: a UAIF's DIVRATIO is 5 bits (the 9810's 9) */
+#define EXYNOS_ABOX_CMU_DIV_BUSY              (1u << 16)     /* S */
+#define EXYNOS_ABOX_AUD_DIV_AUDIF             23u            /* S: PLL_AUD / 24, 49.152 MHz */
+#define EXYNOS_ABOX_AUD_DIV_UAIF              31u            /* S: AUDIF / 32, 1.536 MHz */
+#define EXYNOS_ABOX_CMU_GATE_BCLK_UAIF0       0x2024         /* S */
+#define EXYNOS_ABOX_CMU_GATE_RSTN_UAIF0       0x209C         /* S */
+#define EXYNOS_ABOX_CMU_GATE_BCLK_UAIF4       0x2034         /* S */
+#define EXYNOS_ABOX_CMU_GATE_RSTN_UAIF4       0x20AC         /* S */
+#define EXYNOS_ABOX_CMU_QCH_DUMMY             0x3000         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_CMU_QCH_GPIO              0x3014         /* S */
+#define EXYNOS_ABOX_CMU_QCH_SYSMMU            0x302C         /* S */
+#define EXYNOS_ABOX_SYSREG_DRCG_EN            0x0200         /* S: BUS_COMPONENT_DRCG_EN, all on */
+#define EXYNOS_ABOX_GPIO_GPB0                 0x0000         /* S: UAIF0's bank, as S8-iOS left it */
+#define EXYNOS_ABOX_GPIO_SPK                  0x0040         /* S: gph3, the speakers' UAIF4 */
+
+/* Audio: the codec (a CS47L93 on PERIC0's USI01 SPI) and the speaker amplifier (a MAX98506 at 0x31 on hsi2c_11, USI03 of
+ * PERIC0). A USI v1 block's mode word: 3 its two HSI2Cs, 4 an SPI */
+#define EXYNOS_CMU_PERIC0_PA                  0x10400000UL   /* S */
+#define EXYNOS_GPIO_PERIC0_PA                 0x104D0000UL   /* S: pinctrl@104D0000, the codec's reset gpe7-0 at +0xA0 */
+#define EXYNOS_PERIC0_USI01_SPI_PA            0x10460000UL   /* S: spi_3 */
+#define EXYNOS_PERIC0_USI01_MODE_PA           0x10421004UL   /* S: usi_1 */
+#define EXYNOS_PERIC0_USI01_USI_MODE          4              /* S: USI_SPI_SINGLE_MODE */
+#define EXYNOS_PERIC0_HSI2C11_PA              0x104A0000UL   /* S: hsi2c_11, of USI03 */
+#define EXYNOS_PERIC0_USI03_MODE_PA           0x1042100CUL   /* S: usi_3 */
+#define EXYNOS_PERIC0_USI03_USI_MODE          3              /* S: "hsi2c0_hsi2c1" */
+#define EXYNOS_CS47L93_LDO_1V8                0x5D           /* S: the PMIC's LDO32 control (the S9's L33CTRL 0x6A) */
+#define EXYNOS_CS47L93_LDO_1V2                0x5E           /* S: the PMIC's LDO33 control (the S9's L34CTRL 0x6B) */
+/* Wi-Fi: PCIe channel 0 to the BCM4361 (FSYS1). Its windows are not the 9810's: config at 0x11BFF000, BAR2 at the bus
+ * address it has to the CPU, BAR0 translated (CPU 0x11B00000, bus 0x11C00000); WLAN_REG_ON, PERST# and CLKREQ# all in
+ * FSYS1's first GPIO bank */
+#define EXYNOS_PCIE_ELBI_PA                   0x116A0000UL   /* G */
+#define EXYNOS_PCIE_PHY_PA                    0x116D0000UL   /* G */
+#define EXYNOS_PCIE_PCS_PA                    0x116C0000UL   /* G */
+#define EXYNOS_PCIE_DBI_PA                    0x11700000UL   /* G */
+#define EXYNOS_PCIE_MEM_PA                    0x11800000UL   /* G: BAR2, bus address = CPU address */
+#define EXYNOS_PCIE_CFG_PA                    0x11BFF000UL   /* G */
+#define EXYNOS_PCIE_CFG_SIZE                  0x800UL        /* G */
+#define EXYNOS_PCIE_BAR2_SIZE                 0x300000UL     /* G: the most of BAR2 mapped */
+#define EXYNOS_PCIE_BAR0_PA                   0x11B00000UL   /* G: BAR0 as the CPU sees it (iATU region 2) */
+#define EXYNOS_PCIE_BAR0_BUS                  0x11C00000u    /* G: BAR0's bus address */
+#define EXYNOS_PCIE_BAR0_SIZE                 0x10000UL      /* G */
+#define EXYNOS_PCIE_MEM_WINDOW                0x11FF1180u    /* G: the bridge's memory window, 0x11800000 to 0x11FFFFFF */
+#define EXYNOS_PCIE_INTX_SPI                  345u           /* G: the RC's INTx (the 9810's 253) */
+#define EXYNOS_PCIE_PHY_8895                  1              /* G: the 8895's PHY tables and power-down (pcie_cal) */
+#define EXYNOS_PCIE_CMU_TOP_GATE              0x078          /* G: GATE_CLKCMU_FSYS1_PCIE in CMU_TOP's page */
+#define EXYNOS_PCIE_CMU_MUX_USER              0x140          /* G: MUX_CLKCMU_FSYS1_PCIE_USER */
+#define EXYNOS_PCIE_PMU_PCIE_PHY_CONTROL      0x71C          /* G: the 9810's, as that port left it */
+#define EXYNOS_PCIE_PMU_WAKEUP_MASK           0x610          /* G: the 9810's, as that port left it (read only) */
+#define EXYNOS_PCIE_PIN_BANK                  0x000          /* G: FSYS1's first bank: WLAN_REG_ON pin 3, PERST# 2, CLKREQ# 0 */
+#define EXYNOS_PCIE_PIN_WLAN_EN               3              /* G */
+#define EXYNOS_SYSREG_FSYS1_PA                0x11420000UL   /* G */
+#define EXYNOS_SYSREG_FSYS1_PAGE2_PA          0x11421000UL   /* G: channel 0's words at +0x44 and +0x50 */
+#define EXYNOS_CMU_FSYS1_PA                   0x11400000UL   /* G */
+#define EXYNOS_CMU_TOP_PAGE2_PA               0x15A82000UL   /* G */
+#define EXYNOS_GPIO_FSYS1_PA                  0x11430000UL   /* G */
+
+/* Bluetooth: the BCM4361's UART on UART_BT, a plain UART (no USI) of PERIC1 whose clock comes from CMU_TOP; BT_EN and
+ * BT_WAKE in FSYS1's first GPIO bank (no expander); its sleep clock the PMIC's 32 kHz buffer */
+#define EXYNOS_UART_BT_PA                     0x10830000UL   /* G */
+#define EXYNOS_CMU_TOP_PA                     0x15A80000UL   /* G */
+#define EXYNOS_BT_UART_GATE_UCLK              0x207C         /* G: in CMU_PERIC1 */
+#define EXYNOS_BT_UART_GATE_PCLK              0x2080         /* G */
+#define EXYNOS_BT_UART_QCH                    0x3040         /* G */
+#define EXYNOS_BT_UART_MUX                    0x0180         /* G: PERIC1's user mux, bit 4 CMU_TOP's clock, bit 7 busy */
+#define EXYNOS_BT_UART_NO_USI                 1              /* G */
+#define EXYNOS_BT_CMU_TOP_GATE                0x20D4         /* G: CMU_TOP's PERIC1 IP clock gate */
+#define EXYNOS_BT_CMU_TOP_MUX                 0x10C8         /* G: [1:0], bit 16 busy */
+#define EXYNOS_BT_CMU_TOP_MUX_SEL             0x2u           /* G: PLL_SHARED2 / 2, 400 MHz */
+#define EXYNOS_BT_CMU_TOP_DIV                 0x18D0         /* G: [3:0], bit 16 busy */
+#define EXYNOS_BT_CMU_TOP_DIV_RATIO           0x1u           /* G: / 2, 200 MHz */
+#define EXYNOS_BT_UART_PINS_MASK              0x000ffff0u    /* G: pins 1 to 4 of ALIVE's bank at 0x0A0 */
+#define EXYNOS_BT_UART_PINS_CON               0x00022220u    /* G */
+#define EXYNOS_BT_UART_PINS_PUD               0x00033330u    /* G */
+#define EXYNOS_BT_PIN_BANK                    0x000          /* G: FSYS1's first bank */
+#define EXYNOS_BT_EN_PIN                      7              /* G */
+#define EXYNOS_BT_WAKE_PIN                    4              /* G */
+#define EXYNOS_BT_HOST_WAKE_BANK              0x040          /* G: ALIVE, pin 3 */
+#define EXYNOS_BT_RTCBUF_REG                  0x11           /* G: the PMIC's RTC buffer control */
+#define EXYNOS_BT_RTCBUF_ON                   0x04           /* G */
+#define EXYNOS_BT_HCD_B0                      1              /* G: the patch is bcm4361B0_<module>.hcd */
 
 #endif /* _SYS_HAKIOS_EXYNOS8895_SOC_H_ */

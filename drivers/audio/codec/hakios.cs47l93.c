@@ -128,6 +128,13 @@
 #define LDO_VSEL                0x3F
 #define L34_1V2                 40      /* (1200000 - 700000) / 12500 */
 #define L34_RAMP_US             5000    /* regulator-enable-ramp-delay */
+#ifdef EXYNOS_CS47L93_LDO_1V8
+/* the Galaxy S8's (the Exynos 8895's table): the same two supplies, at other LDOs of its PMIC (S8-iOS) */
+#undef L33CTRL
+#define L33CTRL                 EXYNOS_CS47L93_LDO_1V8
+#undef L34CTRL
+#define L34CTRL                 EXYNOS_CS47L93_LDO_1V2
+#endif
 
 /* PERIC0's GPIO: bank gpg1 (the reset, pin 0) */
 #define GPIO_PERIC0_PA          EXYNOS_GPIO_PERIC0_PA
@@ -141,6 +148,27 @@
 #define IRQ1_RAW_STATUS_1       0x1880
 #define  BOOT_DONE              0x0080
 
+#ifdef EXYNOS_PERIC0_USI01_USI_MODE
+/*
+ * The Galaxy S8's (the Exynos 8895's table): spi_3, USI01 of PERIC0, a USI v1 block (its mode word 4, an SPI), clocked
+ * from the 26 MHz oscillator (the mux's bit 4 cleared by the bus's driver) with no divider: SCLK 6.5 MHz; the pins gpd1-4..7.
+ * Original port by Rafi Saputra (scion-greatlte) and Wiktor Wdowiak (S8-iOS).
+ */
+static struct hakios_exynos_spi bus = {
+	.name = "cs47l93",
+	.regs_pa = EXYNOS_PERIC0_USI01_SPI_PA,                  /* spi_3@10460000 */
+	.usi_mode_pa = EXYNOS_PERIC0_USI01_MODE_PA,              /* usi_1@10421004 */
+	.usi_mode = EXYNOS_PERIC0_USI01_USI_MODE,
+	.cmu_pa = EXYNOS_CMU_PERIC0_PA, .cmu_size = 0x4000,       /* CMU_PERIC0 */
+	.gates = { 0x2048, 0x204C }, .ngates = 2,               /* USI01's PCLK and SCLK */
+	.qch = 0x3024, .div = 0, .mux = 0x0160,                  /* QCH_CON_USI01_QCH; PLL_CON0_MUX_CLKCMU_PERIC0_USI01_USER */
+	.div_ratio = 0xff, .ipclk_mhz = 26,
+	.pins_pa = GPIO_PERIC0_PA + 0x20,                       /* bank gpd1: CLK, MISO, MOSI pins 4-6, nSS pin 7 */
+	.pins_mask = 0xffffu << 16, .pins_want = 0x2222u << 16,
+	.pud_mask = 0xffffu << 16, .pud_want = 0x3000u << 16,
+	.fifo_bytes = 64, .mode = 0, .fb_delay = 1,
+};
+#else
 static struct hakios_exynos_spi bus = {
 	.name = "cs47l93",
 	.regs_pa = EXYNOS_PERIC0_USI01_SPI_PA,                  /* spi@10470000: USI01 of PERIC0 */
@@ -154,6 +182,7 @@ static struct hakios_exynos_spi bus = {
 	.pud_mask = 0xffffu << 16, .pud_want = 0x3000u << 16,   /* nSS pulled up, the others not */
 	.fifo_bytes = 64, .mode = 0, .fb_delay = 1,
 };
+#endif
 
 static uint32_t steps, step;
 static volatile uint32_t busy;
@@ -415,6 +444,21 @@ step_power(void)
 		delay(5000);
 	}
 	absolutetime_to_nanoseconds(mach_absolute_time() - start, &now);
+#ifdef EXYNOS_PERIC0_USI01_USI_MODE
+	if (!(raw & BOOT_DONE)) {
+		/* the Galaxy S8's codec, after the reset pin: a software reset, and 100 ms more (S8-iOS) */
+		say("cs47l93: BOOT_DONE not seen after the reset pin (IRQ1_RAW_STATUS_1 %04x): a software reset\n", raw);
+		(void)reg_write(SOFTWARE_RESET, 0x0000);
+		delay(2000);
+		for (int i = 0; i < 20; i++) {
+			if (reg_read(IRQ1_RAW_STATUS_1, &raw) == 0 && (raw & BOOT_DONE)) {
+				break;
+			}
+			delay(5000);
+		}
+		absolutetime_to_nanoseconds(mach_absolute_time() - start, &now);
+	}
+#endif
 	if (!(raw & BOOT_DONE)) {
 		say("cs47l93: BOOT_DONE not seen in 100 ms (IRQ1_RAW_STATUS_1 %04x)\n", raw);
 		return false;
