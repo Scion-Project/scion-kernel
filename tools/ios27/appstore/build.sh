@@ -22,7 +22,14 @@ done
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 CC=(xcrun --sdk iphoneos clang -arch "$ARCH" -isysroot "$SDK" -miphoneos-version-min=16.0 -O1 -Wl,-not_for_dyld_shared_cache -Wl,-no_warn_inits)
 
-mkdir -p "$OUT/lib"
+mkdir -p "$OUT/lib" "$OUT/bin"
+
+xcrun --sdk iphoneos clang -arch "$ARCH" -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 \
+	-Wall -Wextra -Werror \
+	-o "$OUT/bin/scion-fairplayd" "$SRC/scion_fairplayd.c"
+codesign --force --sign - --pagesize "$PAGESIZE" --identifier "org.scion.fairplayd" "$OUT/bin/scion-fairplayd"
+codesign --verify --strict "$OUT/bin/scion-fairplayd"
+[[ $(lipo -archs "$OUT/bin/scion-fairplayd") == "$ARCH" ]] || { echo "build.sh: scion-fairplayd arch mismatch" >&2; exit 1; }
 
 "${CC[@]}" -fobjc-arc -dynamiclib -install_name /usr/lib/libscion_mescal.dylib \
 	-framework Foundation -lobjc \
