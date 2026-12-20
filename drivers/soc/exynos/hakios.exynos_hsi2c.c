@@ -57,6 +57,22 @@
 #define CMU_GATE_ON             (1u << 21)
 #define USI_MODE_I2C            0x4
 
+/*
+ * A USI v1 block (the Exynos 8895, its table says EXYNOS_USI_V1) is described with its I2C mode word in usi_mode; there
+ * the controller also wants CS_ENB with MASTER, its own timing (with the slave timing register), a short trailing count,
+ * a reset when TRANS_STATUS reads 0xc, and it says INT_DONE before its master-busy bit clears. A bus with usi_mode 0,
+ * and every bus on a SoC without USI v1, takes the paths below as they are for the Exynos 9810.
+ */
+#ifdef EXYNOS_USI_V1
+#define V1_MODE(bus)            ((bus)->usi_mode)
+#define  CTL_CS_ENB             (1u << 0)
+#define TIMING_SLA              0x6C
+#define CTL_MASTER_OF(bus)      (V1_MODE(bus) ? CTL_CS_ENB | CTL_MASTER : CTL_MASTER)
+#else
+#define V1_MODE(bus)            0u
+#define CTL_MASTER_OF(bus)      CTL_MASTER
+#endif
+
 /* a moment `us` microseconds from now, by the clock: a loop bounded by it spins, where delay() would sleep a tick */
 static uint64_t
 deadline_us(uint64_t us)
@@ -124,7 +140,17 @@ hakios_hsi2c_power(struct hakios_hsi2c *bus)
 	if (bus->cmu && bus->qch) {
 		wr(bus->cmu, bus->qch, rd(bus->cmu, bus->qch) | 3);
 	}
-	if (bus->usi) {
+	if (V1_MODE(bus)) {
+#ifdef EXYNOS_USI_V1
+		/* the IP clock from the 26 MHz oscillator (the mux's bit 4 clear), the block's mode in the word's low nibble */
+		if (bus->cmu && bus->mux && bus->ipclk_mhz == 26) {
+			wr(bus->cmu, bus->mux, rd(bus->cmu, bus->mux) & ~(1u << 4));
+		}
+		if (bus->usi) {
+			*(volatile uint32_t *)bus->usi = (*(volatile uint32_t *)bus->usi & ~0xfu) | V1_MODE(bus);
+		}
+#endif
+	} else if (bus->usi) {
 		*(volatile uint32_t *)bus->usi = USI_MODE_I2C;
 	}
 	if (bus->pins) {
@@ -145,6 +171,22 @@ hakios_hsi2c_power(struct hakios_hsi2c *bus)
 static void
 bus_timing(struct hakios_hsi2c *bus)
 {
+#ifdef EXYNOS_USI_V1
+	if (V1_MODE(bus)) {
+		vm_offset_t r = bus->regs;
+		uint32_t ftl = (rd(r, CONF) >> 16) & 7;
+		uint32_t temp = bus->ipclk_mhz * 1000000u / bus->bus_hz - (ftl + 3) * 2;
+		uint32_t vdiv = temp / 512;
+		uint32_t cyc = (temp + ((ftl + 3) % (vdiv + 1)) * 2) / (vdiv + 1) - 2;
+		uint32_t l = cyc * 64 / 100, h = cyc - l;
+
+		wr(r, TIMING_FS1, l << 24 | l << 16 | l << 8);
+		wr(r, TIMING_FS2, (0xFu << 16) | (l / 2) << 24 | l << 8 | h);
+		wr(r, TIMING_FS3, vdiv << 16 | cyc);
+		wr(r, TIMING_SLA, l / 2);
+		return;
+	}
+#endif
 	uint32_t div = bus->ipclk_mhz * 1000000 / (bus->bus_hz * 15);
 	uint32_t n = (9 * bus->ipclk_mhz) / ((div + 1) * 10);
 
@@ -166,8 +208,8 @@ hakios_hsi2c_reset(struct hakios_hsi2c *bus)
 	vm_offset_t r = bus->regs;
 
 #ifdef EXYNOS_USI_V1
-	/* (a USI v1 HSI2C has no USI_CON: only one that is part of a USI block is cleared) */
-	if (bus->usi) {
+	/* (a USI v1 HSI2C has no USI_CON) */
+	if (!V1_MODE(bus) && bus->usi) {
 		wr(r, USI_CON, 0);
 	}
 #else
@@ -178,8 +220,8 @@ hakios_hsi2c_reset(struct hakios_hsi2c *bus)
 	delay(10);
 	wr(r, CTL, rd(r, CTL) & ~CTL_SW_RST);
 	bus_timing(bus);
-	wr(r, CTL, CTL_MASTER);
-	wr(r, TRAILING, 0xffffff);
+	wr(r, CTL, CTL_MASTER_OF(bus));
+	wr(r, TRAILING, V1_MODE(bus) ? 0xf : 0xffffff);
 	wr(r, TIMEOUT, rd(r, TIMEOUT) & ~(1u << 31));
 	wr(r, CONF, rd(r, CONF) | CONF_AUTO);
 }
@@ -193,9 +235,12 @@ hakios_hsi2c_message(struct hakios_hsi2c *bus, uint8_t addr, bool reading, uint8
 	bool late = false;
 
 	bus->transfers++;
+	if (V1_MODE(bus) && (rd(r, TRANS_STATUS) & 0xfu) == 0xcu) {
+		hakios_hsi2c_reset(bus);        /* a USI v1 controller left in this state takes no new transfer */
+	}
 	wr(r, INT_STAT, rd(r, INT_STAT));
 	wr(r, FIFO_CTL, 0x3 | trigger << 4 | trigger << 16);
-	wr(r, CTL, CTL_MASTER | (reading ? CTL_RXCHON : CTL_TXCHON));
+	wr(r, CTL, CTL_MASTER_OF(bus) | (reading ? CTL_RXCHON : CTL_TXCHON));
 	wr(r, ADDR, (uint32_t)addr << 10);
 	wr(r, INT_EN, INT_DONE | INT_ERRORS);
 	wr(r, AUTO_CONF, len | (reading ? AUTO_READ : 0) | (stop ? AUTO_STOP : 0));
@@ -214,7 +259,7 @@ hakios_hsi2c_message(struct hakios_hsi2c *bus, uint8_t addr, bool reading, uint8
 				buf[done++] = (uint8_t)rd(r, RX_DATA);
 				fifo = rd(r, FIFO_STAT);
 			}
-			if (done == len) {
+			if (done == len && (V1_MODE(bus) != 3 || (status & INT_DONE))) {
 				break;
 			}
 		} else {
@@ -231,8 +276,23 @@ hakios_hsi2c_message(struct hakios_hsi2c *bus, uint8_t addr, bool reading, uint8
 			break;
 		}
 	}
-	/* after a STOP: the master no longer busy (the target may stretch the clock); without one it holds the bus */
-	for (deadline = deadline_us(100000); stop && (rd(r, TRANS_STATUS) & MASTER_BUSY) && mach_absolute_time() < deadline;) {
+	if (V1_MODE(bus) == 3) {
+		wr(r, CTL, CTL_MASTER_OF(bus));
+	}
+	/*
+	 * After a STOP: the master no longer busy (the target may stretch the clock); without one it holds the bus. A USI v1
+	 * controller in mode 3 has finished when it says INT_DONE, while its TRANS_STATUS may read busy until a reset.
+	 */
+	uint32_t busy = V1_MODE(bus) ? MASTER_BUSY | 0xfu : MASTER_BUSY;
+	uint64_t stop_us = V1_MODE(bus) == 3 && (status & INT_DONE) ? 10 : 100000;
+
+	for (deadline = deadline_us(stop_us); stop && (rd(r, TRANS_STATUS) & busy) && mach_absolute_time() < deadline;) {
+	}
+	if (V1_MODE(bus) && stop && !(status & INT_ERRORS) && !late) {
+		wr(r, INT_STAT, rd(r, INT_STAT));
+		if (V1_MODE(bus) != 3) {
+			delay(50);
+		}
 	}
 	if ((status & INT_ERRORS) || late) {
 		bus->errors++;
@@ -243,7 +303,7 @@ hakios_hsi2c_message(struct hakios_hsi2c *bus, uint8_t addr, bool reading, uint8
 			    "ADDR %08x USI_CON %08x USI_OPT %08x; pins CON %08x DAT %08x\n", bus->name, addr, reading ? "read" : "write",
 			    len, done, late, rd(r, CTL), rd(r, FIFO_CTL), rd(r, INT_EN), rd(r, INT_STAT), rd(r, FIFO_STAT), rd(r, CONF),
 			    rd(r, AUTO_CONF), rd(r, TIMEOUT), rd(r, TRANS_STATUS), rd(r, TIMING_FS1), rd(r, TIMING_FS2),
-			    rd(r, TIMING_FS3), rd(r, ADDR), rd(r, USI_CON), rd(r, 0xC8),
+			    rd(r, TIMING_FS3), rd(r, ADDR), V1_MODE(bus) ? 0 : rd(r, USI_CON), V1_MODE(bus) ? 0 : rd(r, 0xC8),
 			    bus->pins ? *(volatile uint32_t *)bus->pins : 0, bus->pins ? *(volatile uint32_t *)(bus->pins + 4) : 0);
 		}
 		hakios_hsi2c_reset(bus);
