@@ -78,7 +78,8 @@ The idea of a floor from what the volumes know is ios-hyper's (its CHANGELOG, "T
 
 ## Setting the hardware clock (kernel, needs a BOOT image)
 
-Fork branch `clock/rtc-set` adds `rtc_pmic_set=1`, **off by default**: when iOS sets the calendar, the platform
+The fork (Scion-Project/xnu#188, in the pin of `profiles/ios-27.conf` from `fc7a9541` on, so in every iOS 27 kernel
+built from here) adds `rtc_pmic_set=1`, **off by default**: when iOS sets the calendar, the platform
 expert's `setGMTTimeOfDay()` writes the same time to the PMIC's clock, so the next boot's read finds the real time
 and the floor above is hardly needed.
 

@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1093 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1095 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -236,7 +236,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (171)
+# CPU, memory and boot (174)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -404,6 +404,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_PERSONA_LAX is not set
 
+# read by the patch to Apple's files (kernel)
+# CONFIG_PROCESSOR_EXIT is not set
+
 # read by the patch to Apple's files, 1100-virtio-pci-transport.patch, loader.c (kernel and loader)
 # CONFIG_RD is not set
 
@@ -418,6 +421,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_ROOTRW is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_RTC_PMIC_SET is not set
 
 # load nothing, CoreAnimation keeps its CPU renderer
 # CONFIG_SBGL is not set
@@ -586,6 +592,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETEACCES is not set
+
+# a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
+# CONFIG_SWEETEPOCH is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_SWEETFAST is not set
@@ -2108,7 +2117,7 @@ CONFIG_MODEM_AGAIN=y
 # list every block of the power-management chips the SPMI arbiter shows, and read the PMIC's clock; read only
 # CONFIG_PMIC is not set
 
-# read by hakios.exynos_poweroff.c (kernel)
+# read by the patch to Apple's files, hakios.exynos_poweroff.c (kernel)
 # CONFIG_HALT_OFF is not set
 
 # only the clock, not the inventory of every block
@@ -2251,7 +2260,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (334)
+# User space (333)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2890,10 +2899,10 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.exynos_mfc.c (kernel)
 # CONFIG_MFC_ZC is not set
 
-# read by hakios.exynos_acpm.c (kernel)
+# read by hakios.exynos_acpm.c, starlte_mif_dark.c (kernel)
 # CONFIG_MIF_DARK is not set
 
-# read by hakios.exynos_acpm.c (kernel)
+# read by hakios.exynos_acpm.c, starlte_mif_dark.c (kernel)
 # CONFIG_MIF_DEEP is not set
 
 # read by passcoded.m (user space)
@@ -2905,7 +2914,7 @@ CONFIG_MODEM_AGAIN=y
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_PASSCODE_SELFTEST is not set
 
-# read by hakios.exynos_acpm.c (kernel)
+# read by hakios.exynos_acpm.c, starlte_pd_off.c (kernel)
 # CONFIG_PD_OFF is not set
 
 # read by hakios.perfctl.c (kernel)
@@ -3060,9 +3069,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by herolte_log.c, herolte_ufs.c (kernel)
 # CONFIG_SWEETDUMPFILE is not set
-
-# a floor: the calendar starts no earlier than this (the time the image was made; mkimg writes it)
-# CONFIG_SWEETEPOCH is not set
 
 # read by SweetFramebuffer.cpp (kernel)
 # CONFIG_SWEETFB_COPYTHREADS is not set

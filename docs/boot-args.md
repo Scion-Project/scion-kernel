@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1023 arguments**: 911 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1025 arguments**: 913 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -97,7 +97,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `hakios_kver` | K | `MiniIOMobileFramebuffer.cpp`, `hakios.version.c` |  | the loader (from the payload's kernel.ver) |
 | `mali` | K | `hakios.mali.c` | `CONFIG_MALI` |  |
 | `mali_acpm` | K | `hakios.mali.c` | `CONFIG_MALI_ACPM` |  |
-| `mali_dvs` | K | `hakios.mali.c` | `CONFIG_MALI_DVS` |  |
+| `mali_dvs` | K | `(patch)`, `hakios.mali.c` | `CONFIG_MALI_DVS` |  |
 | `mali_dvs_floor` | K | `hakios.mali.c` | `CONFIG_MALI_DVS_FLOOR` |  |
 | `mali_dvs_margin` | K | `hakios.mali.c` | `CONFIG_MALI_DVS_MARGIN` |  |
 | `mali_fastmap` | K | `hakios.mali.c` | `CONFIG_MALI_FASTMAP` |  |
@@ -548,7 +548,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `halt_off` | K | `hakios.exynos_poweroff.c` | `CONFIG_HALT_OFF` |  |
+| `halt_off` | K | `(patch)`, `hakios.exynos_poweroff.c` | `CONFIG_HALT_OFF` |  |
 | `pmic` | K | `hakios.pmic.c` | `CONFIG_PMIC` |  |
 | `pmic_list` | K | `hakios.pmic.c` | `CONFIG_PMIC_LIST` |  |
 | `shutdown_watch` | K | `hakios.exynos_poweroff.c` | `CONFIG_SHUTDOWN_WATCH` |  |
@@ -569,7 +569,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (173)
+## CPU, memory and boot (176)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -630,11 +630,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `panel_color` | K | `(patch)` | `CONFIG_PANEL_COLOR` |  |
 | `perfmap` | K | `(patch)` | `CONFIG_PERFMAP` |  |
 | `persona_lax` | K | `(patch)` | `CONFIG_PERSONA_LAX` |  |
+| `processor_exit` | K | `(patch)` | `CONFIG_PROCESSOR_EXIT` |  |
 | `rd` | KL | `(patch)`, `1100-virtio-pci-transport.patch`, `loader.c` | `CONFIG_RD` |  |
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
 | `return_panic` | K | `loader_return.c` | `CONFIG_RETURN_PANIC` |  |
 | `rootrw` | K | `(patch)` | `CONFIG_ROOTRW` |  |
+| `rtc_pmic_set` | K | `(patch)` | `CONFIG_RTC_PMIC_SET` |  |
 | `sbgl` | KU | `(patch)`, `sbca.c` | `CONFIG_SBGL` |  |
 | `sbm_cap_mb` | K | `(patch)` | `CONFIG_SBM_CAP_MB` |  |
 | `sbm_client_cap_mb` | K | `(patch)` | `CONFIG_SBM_CLIENT_CAP_MB` |  |
@@ -663,7 +665,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sgu_va_soon_ms` | K | `(patch)` | `CONFIG_SGU_VA_SOON_MS` |  |
 | `sgu_wc_attr` | K | `(patch)` | `CONFIG_SGU_WC_ATTR` |  |
 | `sgu_wc_sh` | K | `(patch)` | `CONFIG_SGU_WC_SH` |  |
-| `sleep_cores` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES` |  |
+| `sleep_cores` | K | `(patch)`, `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES` |  |
 | `sleep_cores_aff1` | K | `(patch)` | `CONFIG_SLEEP_CORES_AFF1` |  |
 | `sleep_cores_after` | K | `GenericARMPE.cpp` | `CONFIG_SLEEP_CORES_AFTER` |  |
 | `sleep_cores_keep` | K | `(patch)` | `CONFIG_SLEEP_CORES_KEEP` |  |
@@ -691,6 +693,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetcrashimg` | K | `(patch)` | `CONFIG_SWEETCRASHIMG` |  |
 | `sweetcrashterse` | K | `(patch)` | `CONFIG_SWEETCRASHTERSE` |  |
 | `sweeteacces` | K | `(patch)` | `CONFIG_SWEETEACCES` |  |
+| `sweetepoch` | K | `(patch)`, `starlte_rtc.c` | `CONFIG_SWEETEPOCH` |  |
 | `sweetfast` | K | `(patch)` | `CONFIG_SWEETFAST` |  |
 | `sweetfb_align` | K | `(patch)` | `CONFIG_SWEETFB_ALIGN` |  |
 | `sweetfb_cav` | K | `(patch)` | `CONFIG_SWEETFB_CAV` |  |
@@ -777,7 +780,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (334)
+## User space (333)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -991,12 +994,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mfc_irq` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_IRQ` |  |
 | `mfc_mif_khz` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_MIF_KHZ` |  |
 | `mfc_zc` | K | `hakios.exynos_mfc.c` | `CONFIG_MFC_ZC` |  |
-| `mif_dark` | K | `hakios.exynos_acpm.c` | `CONFIG_MIF_DARK` |  |
-| `mif_deep` | K | `hakios.exynos_acpm.c` | `CONFIG_MIF_DEEP` |  |
+| `mif_dark` | K | `hakios.exynos_acpm.c`, `starlte_mif_dark.c` | `CONFIG_MIF_DARK` |  |
+| `mif_deep` | K | `hakios.exynos_acpm.c`, `starlte_mif_dark.c` | `CONFIG_MIF_DEEP` |  |
 | `passcode_debug` | U | `passcoded.m` | `CONFIG_PASSCODE_DEBUG` |  |
 | `passcode_reset` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_RESET` |  |
 | `passcode_selftest` | K | `MiniAppleKeyStore.cpp` | `CONFIG_PASSCODE_SELFTEST` |  |
-| `pd_off` | K | `hakios.exynos_acpm.c` | `CONFIG_PD_OFF` |  |
+| `pd_off` | K | `hakios.exynos_acpm.c`, `starlte_pd_off.c` | `CONFIG_PD_OFF` |  |
 | `perfctl` | K | `hakios.perfctl.c` | `CONFIG_PERFCTL` |  |
 | `poster_retry` | U | `poster_retry.c` | `CONFIG_POSTER_RETRY` |  |
 | `pthread_mutex_default_policy` | K | `0019-stage-libpthread.patch` | `CONFIG_PTHREAD_MUTEX_DEFAULT_POLICY` |  |
@@ -1049,7 +1052,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetcntfrq` | K | `sweet_cntfrq.c` | `CONFIG_SWEETCNTFRQ` |  |
 | `sweetdrain` | K | `starlte_drain.c` | `CONFIG_SWEETDRAIN` |  |
 | `sweetdumpfile` | K | `herolte_log.c`, `herolte_ufs.c` | `CONFIG_SWEETDUMPFILE` |  |
-| `sweetepoch` | K | `starlte_rtc.c` | `CONFIG_SWEETEPOCH` |  |
 | `sweetfb_copythreads` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_COPYTHREADS` |  |
 | `sweetfb_gpu` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_GPU` |  |
 | `sweetfb_hz` | K | `SweetFramebuffer.cpp` | `CONFIG_SWEETFB_HZ` |  |
