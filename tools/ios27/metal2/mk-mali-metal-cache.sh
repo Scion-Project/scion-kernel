@@ -9,7 +9,8 @@
 #                       /var/local/m2v-cache/u<uid>/pipelines.log, or the pipelines.log the phone agents pull). Several,
 #                       joined by ':', are made as one union (a line made twice is made once): the last cache's journals
 #                       and a phone's own lines pulled before a reinstall, so the union grows.
-#   OUT                 written: OUT/*.bin and OUT/MANIFEST ("quartzcore <sha256>", "entries <n>", "mali_metal <sha256>" when
+#   OUT                 written: OUT/*.bin, OUT/fn/*.fn (the specialized functions' store, installed as u501/mali-metal-fn;
+#                       "functions <n>") and OUT/MANIFEST ("quartzcore <sha256>", "entries <n>", "mali_metal <sha256>" when
 #                       LIBMALI_METAL_DYLIB is given, "libraries <n>" and "kernels <made>" with MM_CACHE_ROOT; after a
 #                       compiler crash also "aborted <n>" and one "aborted-library <path> <why>" a library skipped;
 #                       "switches <MM_* sorted>" or "switches none": the driver switches it was made with). Step 82 and
@@ -33,7 +34,7 @@
 #                       (MM_PIPELINES_ISOLATE=1), so a compiler that dies costs that kernel, not its library; MANIFEST
 #                       says "died <n>" and one "died-why <count> <why> (e.g. <function>)" a reason.
 set -euo pipefail
-[[ $# -ge 4 ]] || { sed -n 2,38p "$0" >&2; exit 2; }
+[[ $# -ge 4 ]] || { sed -n 2,39p "$0" >&2; exit 2; }
 MP=$1 QC=$2 J=$3 OUT=$4 LIB=${5:-}
 ROOT=${MM_CACHE_ROOT:-} KERNELS=${MM_CACHE_KERNELS:-all}
 . "$(cd "$(dirname "$0")/../.." && pwd)/lib/sh/sha256.sh"     # sha
@@ -91,7 +92,10 @@ fi
 n=$(find "$T/mali-metal" -name '*.bin' 2>/dev/null | wc -l | tr -d ' ')
 [[ $n -gt 0 ]] || { echo "mk-mali-metal-cache: no entries written" >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT"; find "$T/mali-metal" -name '*.bin' -exec sh -c 'cp "$@" "$0"' "$OUT" {} +
-{ echo "quartzcore $(sha "$QC" | cut -d' ' -f1)"; echo "entries $n"; [[ -z $LIB ]] || echo "mali_metal $(sha "$LIB" | cut -d' ' -f1)"
+# the functions' store beside it (mali-metal/src/air.c: a specialization's hash and interface, read instead of the module)
+nf=$(find "$T/mali-metal-fn" -name '*.fn' 2>/dev/null | wc -l | tr -d ' ')
+[[ $nf == 0 ]] || { mkdir -p "$OUT/fn"; find "$T/mali-metal-fn" -name '*.fn' -exec sh -c 'cp "$@" "$0"' "$OUT/fn" {} +; }
+{ echo "quartzcore $(sha "$QC" | cut -d' ' -f1)"; echo "entries $n"; echo "functions $nf"; [[ -z $LIB ]] || echo "mali_metal $(sha "$LIB" | cut -d' ' -f1)"
   [[ -z $ROOT ]] || { echo "libraries $nlibs"
 	if [[ -n $KMADE ]]; then echo "kernels $KMADE"; echo "aborted $(wc -l < "$T/aborted" | tr -d ' ')"; cat "$T/aborted"
 	else sed -n 's/^mm-pipelines: kernels: [0-9]* in [0-9]* libraries: \([0-9]*\) made.*/kernels \1/p' "$T/out"; fi

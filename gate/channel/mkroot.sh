@@ -88,8 +88,11 @@ if [ -n "$WARM" ]; then
  elif [ "$sw" != "${swr:-none}" ]; then echo "WARM-SWITCHES: the cache was made with '${sw:-(no switches line: an older cache)}', the root's mtl2-env has '${swr:-none}' (make it with MM_CACHE_ROOT on this root)"; rc=1
  else WD=$MNT/private/var/local/m2v-cache/u501/mali-metal; mkdir -p "$WD"; n0=$(ls "$WD" | wc -l); w=0
   for f in $(cd "$WARM" && ls | grep '\.bin$'); do cat "$WARM/$f" > "$WD/$f"; cmp -s "$WARM/$f" "$WD/$f" || { echo "READBACK warm $f"; rc=1; }; w=$((w+1)); done
+  FD=$MNT/private/var/local/m2v-cache/u501/mali-metal-fn; wf=0   # the specialized functions' store (the cache's fn/, if it has one)
+  if [ -d "$WARM/fn" ]; then mkdir -p "$FD"; for f in $(cd "$WARM/fn" && ls | grep '\.fn$'); do cat "$WARM/fn/$f" > "$FD/$f"; wf=$((wf+1)); done
+   chmod 755 "$FD"; find "$FD" -maxdepth 1 -name "*.fn" -type f -exec chmod 644 {} +; fi
   chown -R 501:501 "$MNT/private/var/local/m2v-cache/u501" 2>/dev/null; chmod 755 "$WD"; find "$WD" -maxdepth 1 -name "*.bin" -type f -exec chmod 644 {} +
-  echo "warm: $w entries written into u501/mali-metal ($n0 there before, $(ls "$WD" | wc -l) now)"; fi
+  echo "warm: $w entries written into u501/mali-metal ($n0 there before, $(ls "$WD" | wc -l) now), $wf functions into u501/mali-metal-fn"; fi
 fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
 echo "var/local: $(ls $MNT/private/var/local | tr '\n' ' ')"; echo "markers: $(ls -A $MNT/private/var/local/mtl2-native-refused 2>/dev/null | tr '\n' ' ')"

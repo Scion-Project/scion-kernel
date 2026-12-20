@@ -128,7 +128,15 @@ else
         [[ -z $entries || $entries == "$n" ]] || echo "82-mtl2-native: note: MANIFEST says $entries entries, $WARM has $n .bin files" >&2
         chmod 0755 "$U/mali-metal"; find "$U/mali-metal" -type f -exec chmod 0644 {} +
         chown -R 501:501 "$U/mali-metal" 2>/dev/null || echo "82-mtl2-native: chown 501:501 failed (not root?): the cache stays with the building user"
-        cache="$n entries from $WARM (QuartzCore ${have:0:12})"
+        # the specialized functions' store beside it (mk-mali-metal-cache.sh's OUT/fn; an older cache has none)
+        nf=0; rm -rf "$U/mali-metal-fn"
+        if [[ -d $WARM/fn ]]; then
+            mkdir -p "$U/mali-metal-fn"
+            for f in "$WARM"/fn/*.fn; do [[ -f $f ]] || continue; cp "$f" "$U/mali-metal-fn/"; nf=$((nf + 1)); done
+            chmod 0755 "$U/mali-metal-fn"; find "$U/mali-metal-fn" -type f -exec chmod 0644 {} +
+            chown -R 501:501 "$U/mali-metal-fn" 2>/dev/null || true
+        fi
+        cache="$n entries and $nf functions from $WARM (QuartzCore ${have:0:12})"
     fi
 fi
 echo "82-mtl2-native: ON  mtl2-native: $(cat "$L/mtl2-native") | libmali_metal $(sha "$B/libmali_metal.dylib" | cut -c1-12) | markers: $G (0777) | proven: $(if [[ -f $P ]]; then tr '\n' ';' < "$P"; else echo "600 cbs/15 s for all"; fi) | cache: $cache"
