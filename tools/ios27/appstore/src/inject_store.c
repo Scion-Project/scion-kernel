@@ -4922,6 +4922,41 @@ uncaught_here(id exception)
 	name = n != NULL ? text_of(n, one, sizeof(one)) : "?";
 	reason = r != NULL ? text_of(r, two, sizeof(two)) : "?";
 	say("hakios: store: UNCAUGHT %s: %.280s\n", name, reason);
+	/*
+	 * ... and where it was thrown. The kernel's backtrace of the abort is all unwinder (libc++abi and
+	 * objc_exception_rethrow); the exception carries the thrower's own return addresses, so they are said
+	 * here as image+offset, six to a line (an App Store launch on 27.3 died of -[__NSDictionaryI
+	 * exchangeData:error:], 20 Dec, with nothing to say who sent it).
+	 */
+	{
+		id stack = ((id (*)(id, SEL))objc_msgSend)(exception, sel_registerName("callStackReturnAddresses"));
+		long count = stack != NULL ? ((long (*)(id, SEL))objc_msgSend)(stack, sel_registerName("count")) : 0;
+		char line[600];
+		size_t used = 0;
+
+		for (long i = 0; i < count && i < 30; i++) {
+			id number = ((id (*)(id, SEL, unsigned long))objc_msgSend)(stack,
+			    sel_registerName("objectAtIndex:"), (unsigned long)i);
+			uintptr_t pc = number != NULL ? ((uintptr_t (*)(id, SEL))objc_msgSend)(number,
+			    sel_registerName("unsignedLongValue")) : 0;
+			Dl_info info;
+			const char *image = "?", *slash;
+			uintptr_t offset = pc;
+
+			if (pc != 0 && dladdr((const void *)pc, &info) != 0 && info.dli_fname != NULL) {
+				slash = strrchr(info.dli_fname, '/');
+				image = slash != NULL ? slash + 1 : info.dli_fname;
+				offset = pc - (uintptr_t)info.dli_fbase;
+			}
+			used += (size_t)snprintf(line + used, sizeof(line) - used, " %.40s+0x%lx", image,
+			    (unsigned long)offset);
+			if (used >= sizeof(line) - 60 || i % 6 == 5 || i + 1 == count || i == 29) {
+				say("hakios: store: UNCAUGHT thrown from #%ld:%s\n", i - (i % 6), line);
+				used = 0;
+				line[0] = '\0';
+			}
+		}
+	}
 	if (previous_uncaught != NULL) {
 		previous_uncaught(exception);
 	}
@@ -7869,6 +7904,20 @@ new_afterUpdating(id self, SEL cmd, void *storefront)
  * is the finished one.
  */
 static id (*old_accountForMediaType)(id, SEL, void *, BOOL);
+/*
+ * THE DOOR THAT LEADS BACK TO ITSELF (iOS 27.3). This answer asks -ams_localiTunesAccount for the account,
+ * and on 27.3 AMS's own -ams_localiTunesAccount, finding none of the iTunes type, falls back to
+ * -ams_localiTunesAccountForAccountMediaType: -- which is this selector again. So the two asked each other
+ * until the stack ran out: amsaccountsd and the App Store died of sig 11 on the guard page every launch,
+ * just after "ACAccount now answers ..." (20 Dec, phone 1 on 27.3; the original's calls read from the 27.3
+ * cache: _ams_accountsWithAccountTypeIdentifier:..., ams_firstObjectPassingTest:, then
+ * ams_localiTunesAccountForAccountMediaType: and -resultWithError:). 27.2 has no such fallback. So an
+ * answer asked for again on the same thread, from inside our own lookup, does not look again: it answers
+ * at once with what there is -- nothing, or our made account where that switch is on -- and the outer
+ * lookup finishes as it would have.
+ */
+static __thread int in_account_lookup;
+
 static id
 new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefront)
 {
@@ -7877,6 +7926,20 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 
 	(void)cmd, (void)media_type, (void)update_storefront;
 	entered[COUNT_afterUpdating]++;
+	if (in_account_lookup) {
+		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
+		static bool said;
+
+		account = fake != NULL && *fake != '0' ? fabricated_account(self) : NULL;
+		if (!said) {
+			said = true;
+			say("hakios: store: _ams_localiTunesAccountForAccountMediaType: asked again from inside our own "
+			    "lookup (27.3's fallback): answered at once, %s\n", account != NULL ? "our account" : "nothing");
+		}
+		returned[COUNT_afterUpdating]++;
+		return promise_class != Nil ? ((id (*)(id, SEL, id))objc_msgSend)((id)promise_class,
+		    sel_registerName("promiseWithResult:"), account) : NULL;
+	}
 	/*
 	 * With FairPlay unblocked the App Store bootstrap now reaches this account for the first time and a
 	 * caller sends the account -continueWithBlock: (a promise's message), which an ACAccount does not know
@@ -7902,8 +7965,12 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 		 * (-[ACAccount continueWithBlock:], the two-shapes problem again, now on THEIR account), and a
 		 * daemon that dies is not a default */
 		if (through != NULL && *through != '0' && old_accountForMediaType != NULL) {
-			id theirs = old_accountForMediaType(self, cmd, media_type, update_storefront);
+			id theirs;
 			static bool said;
+
+			in_account_lookup++;	/* their answer may ask the door, and the door this again (27.3) */
+			theirs = old_accountForMediaType(self, cmd, media_type, update_storefront);
+			in_account_lookup--;
 
 			if (theirs != NULL) {
 				/*
@@ -7927,7 +7994,9 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 			}
 		}
 	}
+	in_account_lookup++;
 	account = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("ams_localiTunesAccount"));
+	in_account_lookup--;
 	if (account == NULL) {
 		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
 
