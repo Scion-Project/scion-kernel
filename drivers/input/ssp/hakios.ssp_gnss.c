@@ -143,9 +143,9 @@ static int
 gnss_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 {
 	lck_mtx_lock(&shub_lock);
-	if (gnss_readers > 0 && --gnss_readers == 0) {
-		gnss_tail = gnss_head;
-	}
+	/* (called once, when the last of the opens goes, however many there were: spec_close()) */
+	gnss_readers = 0;
+	gnss_tail = gnss_head;
 	lck_mtx_unlock(&shub_lock);
 	return 0;
 }
