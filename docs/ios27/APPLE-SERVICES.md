@@ -1,0 +1,81 @@
+# iOS 27 Apple ID, App Store, AppSync & Media Services
+
+This page documents the Apple Services compatibility stack ported from
+[UniXNU/UniXNU PR #381](https://github.com/UniXNU/UniXNU/pull/381) (through PR #404)
+and [HakiOS (`oosexgang/hakios-xnu-kernel`)](https://github.com/oosexgang/hakios-xnu-kernel)
+commits `be9b210`, `705f1f1`, `ea3a10b`, `01b45bb`, `a5f7bae`, `d07af09`, `507298a`, and `ca471628d`.
+
+All five fullroot steps are enabled by default (`ENABLE_*=1`) and can be disabled individually
+at root-build time (`ENABLE_<NAME>=0`) or at boot via XNU boot-args (`<arg>=0`).
+
+## Architecture overview
+
+| Layer | Source | Fullroot step | Boot-arg (default `1`) | What it provides |
+|---|---|---|---|---|
+| **Apple ID, iCloud & APNs** | UniXNU `apple-auth-compat` | `87-apple-auth.sh` (`ENABLE_APPLE_AUTH`) | `ios-auth-compat` | On-device `unixnu-anisetted` (`127.0.0.1:6969`, clean-room MIT `apple-auth` v0.1.3 + MbedTLS 3.6.2) + `libunixnu_ios_auth_compat.dylib` (Keychain `akpu`→`cku`, Anisette v3 relay, GSA/iCloud headers, `cdpd`/`cloudd`/`apsd`/`akd` compat) |
+| **App Store, Mescal & Weather** | HakiOS `apple-id` + `sapd` (`tools/ios27/appstore/sapd/`) | `88-appstore.sh` (`ENABLE_APPSTORE`) | `appstore-compat` | `libscion_mescal.dylib` (AMS Mescal + Weather sync signature via `sapd` at `127.0.0.1:8099`, plus immediate Private Access Token refusal eliminating the 30 s stall), `libscion_store.dylib` (`appstored`/`amsaccountsd`/`jetpackassetd` bootstrap + `image_added()` deadlock fix + optional `HAKIOS_HOST`), `libscion_fairplay.dylib`, `libscion_mad.dylib`, and optional on-device `sapd` (`SAPD_DIR`) |
+| **App Installation (AppSync)** | UniXNU `appsync` | `89-appsync.sh` (`ENABLE_APPSYNC`) | `appsync` | `UniXNUAppSync.dylib` + `libunixnu-ldid.dylib` + `unixnu-appinst` for installing unsigned, fakesigned, or decrypted IPAs on iOS 27 and keeping them runnable across reboots |
+| **CoreFP Helper Daemon** | UniXNU `corefp-helper` | `75-corefp-helper.sh` (`ENABLE_COREFP_HELPER`) | — | Pure-`arm64` Darwin Bionic ELF loader (`unixnu-corefp-helper`) for user-supplied Android Apple Music `libCoreFP.so` (`stage-corefp.py`) |
+| **IDS, AirDrop & Music Suites** | UniXNU `ids-compat`, `airdrop-compat`, `music-bridge` | `76-apple-compat-suites.sh` (`ENABLE_APPLE_COMPAT_SUITES`) | `ids-compat`, `airdrop-compat`, `music-bridge` | Software MessageProtection P-256/Kyber + BAA opt-out (`identityservicesd`), same-Apple-ID AirDrop pairing compat (`rapportd`), and Apple Music EME+MSE playback bridge (`Music`) |
+
+## Kernel side (`Scion-Project/xnu`)
+
+Scion's XNU fork (`scion/xnu-12377`) injects these dylibs via file-gated rules inside
+`sweet_exec_inject_env()` (`bsd/kern/kern_exec.c`):
+
+- **Zero boot-arg length cost**: does not consume any of the 607-byte bootloader command line
+  (`tools/ios27/s9/cmdline-inject.py`).
+- **Safe when absent**: checks `vnode_lookup()` + `vnode_isreg()` before appending each dylib
+  so omitting a step never breaks daemon startup.
+- **Plain `arm64` compatible**: matched processes automatically receive `PTRAUTH_DISABLED_FLAG`
+  so plain `arm64` dylibs load cleanly on the Galaxy S9 (ARMv8.0-A) as well as `arm64e` devices.
+- **Additional UniXNU PR #381 XNU patches**:
+  - `osfmk/vm/vm_apple_protect.c`: returns `KERN_MEMORY_ERROR` (SIGBUS) instead of an infinite
+    `KERN_ABORTED` retry loop on FairPlay-encrypted (`cryptid=1`) pages.
+  - `bsd/kern/kern_ktrace.c`: gates background `tailspind` ktrace behind `ktrace-bg=1`.
+  - `bsd/kern/kern_exec.c`, `osfmk/kern/thread_group.c`: connectivity daemon thread-group isolation.
+  - `bsd/miscfs/bindfs/bind_vfsops.c`: deterministic `f_fsid` and RFC-4122 `ATTR_VOL_UUID` across reboots.
+  - `iokit/Kernel/IOUserClient.cpp`: `com_apple_driver_FairPlayIOKit` external-method call recorder.
+
+## Building optional user-supplied assets
+
+Proprietary Apple/Android binaries are never committed to this repository (`tools/provenance-check.py`):
+
+1. **On-device Mescal signer (`sapd`)**:
+   ```sh
+   tools/ios27/appstore/sapd/build-ios.sh "$HOME/scion-sapd"
+   export SAPD_DIR="$HOME/scion-sapd"
+   ```
+   Then run `88-appstore.sh` (or `build-full-root.sh`) to install `sapd-ios`, its asset cache, and
+   the `org.scion.sapd` LaunchDaemon.
+
+2. **Optional Android `libCoreFP.so` staging**:
+   ```sh
+   python3 tools/ios27/corefp-helper/stage-corefp.py --from-apk /path/to/apple-music.apk
+   export COREFP_LIB_DIR="$PWD/build/cache/corefp"
+   ```
+
+3. **Optional APNs client certificate**:
+   Run `tools/ios27/apple-auth-compat/tools/mint_macos_apns_identity.sh` on a Mac and pass
+   `APNS_IDENTITY_P12=/path/to/apns_identity.p12` to `87-apple-auth.sh`.
+
+## App Store downloads and FairPlay (`cryptid=1`)
+
+Stock App Store downloads are FairPlay-encrypted (`LC_ENCRYPTION_INFO_64` with `cryptid=1`) and
+require Apple's kernel `FairPlayIOKit` + Secure Enclave UID key to decrypt executable pages on
+fault. Without SEP hardware, FairPlay-encrypted binaries fail page decryption cleanly (SIGBUS
+via the `vm_apple_protect` fix rather than hanging).
+
+To install and run third-party apps on iOS 27, install decrypted IPAs using AppSync:
+
+```sh
+/usr/libexec/unixnu-appinst /path/on/device/Example.ipa
+```
+
+## Licences
+
+- `tools/ios27/apple-auth-compat/`, `tools/ios27/corefp-helper/`, `tools/ios27/apple-compat-suites/`:
+  BSD-2-Clause-Patent (UniXNU contributors), with pinned MIT `apple-auth` and Apache-2.0/GPL-2.0 MbedTLS fetched at build time.
+- `tools/ios27/appsync/`: GPL-3.0-or-later (`AppSync.m`, `Signing.m`, `appinst.m`) with Procursus `ldid`, OpenSSL, and `libplist` fetched at build time.
+- `tools/ios27/appstore/src/`: APSL-2.0 (HakiOS contributors); `tools/ios27/appstore/sapd/`: MIT (HakiOS contributors).
+- `tools/ios27/apple-services/`, `tools/ios27/appstore/build.sh`, `tools/ios27/fullroot/steps.d/{75,76,87,88,89}-*.sh`: MIT-0.
