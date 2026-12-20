@@ -213,6 +213,8 @@ jobs:
           python3 tools/hakios-device-test.py
       - name: Each SoC's table, fragment and matrix row agree; a block without its numbers is off
         run: python3 tools/soc-check.py
+      - name: "The Galaxy S8 (dreamlte, Exynos 8895) builds: its configuration, the loader with its platform, its payload and boot image (tools/dreamlte-build-test.sh; the kernel on the Mac)"
+        run: bash tools/dreamlte-build-test.sh
       - name: The web clips (manifest, icons, plists, the room they take in etc/var.skel) are made the same way every time
         run: python3 tools/webclips-test.py
       - name: The documentation pages made from the source are current

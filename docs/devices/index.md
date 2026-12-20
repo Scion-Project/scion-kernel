@@ -23,6 +23,7 @@ Devices whose port began in another project and was brought into Scion with its 
 
 | Device | Codename | SoC | Original port by | Works, as the port reported | Maintainer |
 |---|---|---|---|---|---|
+| [Galaxy S8 (dreamlte)](dreamlte.md) | `dreamlte` | `exynos8895` | Wiktor Wdowiak, on Scion's kernel, github.com/WiktorWdowiak/s8-ios@ca6b895 (APSL-2.0 (drivers/), MIT and MIT-0 (the rest)) | display, touch, buttons, cpu, gpu, storage, battery, thermal | Scion (no phone: builds, not phone-tested) |
 | [Google Pixel 7a](lynx.md) | `lynx` | `gs201` | ArThirtyFour, github.com/ArThirtyFour/hakios-devices-lynx@40166a2 (APSL-2.0 (drivers/, xnu/), MIT (the rest; lynxld/acpm and usb from PixOS, MIT)) | display, touch, buttons, battery | Scion (no phone yet; the original porter has not been asked to maintain it here) |
 | [Galaxy S20 (x1slte)](x1slte.md) | `x1slte` | `exynos990` | jesvi-eulah, on the HakiOS authors' kernel, github.com/jesvi-eulah/Jesvi-iOS@1b184e5b (APSL-2.0 (kernel files), MIT (device layer, docs)) | display, touch, buttons, cpu, gpu, storage, audio, battery, haptic, camera, torch, wifi, bluetooth, cellular, network, thermal, usb, sensors | Scion (no phone; Jesvi-iOS's author has not been asked to maintain it here) |
 

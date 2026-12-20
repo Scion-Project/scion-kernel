@@ -2775,7 +2775,10 @@ efi_main(efi_handle image, efi_system_table *st)
 
 	int have_payload = parse_payload(&pi, 0);
 	if (have_payload && platform_sibling(PLAT, pi.cmdline) != PLAT) {
-		/* the S9+ or the Note9 (loader_platform=): the S9's description in all but the name, so nothing above changes */
+		/*
+		 * the S9+, the Note9 or the S8 (loader_platform=): UEFI's framebuffer is where the S9's is, so the S9's description
+		 * found it; from here on the phone's own (its memory, its regions kept out, its payload's home), nothing above changes
+		 */
 		print("platform %s (loader_platform=), the description of %s with its own name\n",
 		    platform_sibling(PLAT, pi.cmdline)->name, PLAT->name);
 		PLAT = platform_sibling(PLAT, pi.cmdline);
