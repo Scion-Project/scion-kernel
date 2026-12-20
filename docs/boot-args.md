@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1007 arguments**: 895 read by the kernel, 24 by the loader, 111 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1011 arguments**: 899 read by the kernel, 24 by the loader, 111 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -141,15 +141,18 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `privs` | K | `kern_minimac.c` | `CONFIG_PRIVS` |  |
 | `security` | K | `kern_minimac.c` | `CONFIG_SECURITY` |  |
 
-## Wi-Fi (55)
+## Wi-Fi (58)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `brcmfmac` | K | `hakios.bcm4361_bt.c`, `hakios.brcmfmac.c`, `lx_brcmf.c`, `starlte_wifi.c` | `CONFIG_BRCMFMAC` |  |
 | `brcmfmac_debug` | K | `lx_brcmf.c` | `CONFIG_BRCMFMAC_DEBUG` |  |
 | `brcmfmac_poll` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL` |  |
+| `brcmfmac_poll_dark_ms` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL_DARK_MS` |  |
+| `brcmfmac_poll_fixed` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL_FIXED` |  |
 | `brcmfmac_poll_idle_ms` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL_IDLE_MS` |  |
 | `brcmfmac_poll_ms` | K | `lx_pci.c` | `CONFIG_BRCMFMAC_POLL_MS` |  |
+| `brcmfmac_ps_off` | K | `lx_cfg.c` | `CONFIG_BRCMFMAC_PS_OFF` |  |
 | `brcmfmac_tcm_idx` | K | `lx_brcmf.c` | `CONFIG_BRCMFMAC_TCM_IDX` |  |
 | `sta_rejoin` | K | `hakios.sta.c` | `CONFIG_STA_REJOIN` |  |
 | `wifi` | KU | `hakios.wifi.c`, `net_test.m` | `CONFIG_WIFI` |  |
@@ -413,7 +416,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_selfread` | K | `hakios.ssp.c` | `CONFIG_SHUB_SELFREAD` |  |
 | `shub_sensors` | K | `hakios.ssp.c` | `CONFIG_SHUB_SENSORS` |  |
 
-## Touch and buttons (18)
+## Touch and buttons (19)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -429,6 +432,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s6sy761_steps` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STEPS` |  |
 | `s6sy761_trace` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_TRACE` |  |
 | `touch_coalesce` | K | `hakios.input.c` | `CONFIG_TOUCH_COALESCE` |  |
+| `touch_dark_poll` | K | `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
 | `touch_flip` | K | `hakios.goodix.c` | `CONFIG_TOUCH_FLIP` |  |
 | `touch_poll_us` | K | `hakios.goodix.c` | `CONFIG_TOUCH_POLL_US` |  |
 | `touch_rate` | K | `hakios.goodix.c` | `CONFIG_TOUCH_RATE` |  |

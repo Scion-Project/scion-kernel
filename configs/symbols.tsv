@@ -105,8 +105,11 @@ BINDFS_STABLE_ID	arg	bindfs_stable_id	CPU, memory and boot	k	(patch)
 BRCMFMAC	arg	brcmfmac	Wi-Fi	k	hakios.bcm4361_bt.c,hakios.brcmfmac.c,lx_brcmf.c,starlte_wifi.c	brcmfmac's probe: its PCI device table, BAR0 and BAR1 mapped, bus mastering on, the chip's ID
 BRCMFMAC_DEBUG	arg	brcmfmac_debug	Wi-Fi	k	lx_brcmf.c	
 BRCMFMAC_POLL	arg	brcmfmac_poll	Wi-Fi	k	lx_pci.c	
+BRCMFMAC_POLL_DARK_MS	arg	brcmfmac_poll_dark_ms	Wi-Fi	k	lx_pci.c	
+BRCMFMAC_POLL_FIXED	arg	brcmfmac_poll_fixed	Wi-Fi	k	lx_pci.c	
 BRCMFMAC_POLL_IDLE_MS	arg	brcmfmac_poll_idle_ms	Wi-Fi	k	lx_pci.c	
 BRCMFMAC_POLL_MS	arg	brcmfmac_poll_ms	Wi-Fi	k	lx_pci.c	
+BRCMFMAC_PS_OFF	arg	brcmfmac_ps_off	Wi-Fi	k	lx_cfg.c	
 BRCMFMAC_TCM_IDX	arg	brcmfmac_tcm_idx	Wi-Fi	k	lx_brcmf.c	the rings' indices stay in the chip's RAM, not written into ours by its DMA (lx-state.patch)
 BRIGHTNESS_BRIDGE	arg	brightness_bridge	User space	u	inject_sb.c	the brightness the user sets (Control Center's slider, Settings) is taken to the panel
 BT	arg	bt	User space	k	hakios.bcm4361_bt.c,hakios.bt.c	
@@ -833,6 +836,7 @@ TORCH_MA	arg	torch_ma	User space	k	starlte_torch.c
 TORCH_MAX_S	arg	torch_max_s	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c,starlte_torch.c	
 TORCH_SECS	arg	torch_secs	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c	
 TOUCH_COALESCE	arg	touch_coalesce	Touch and buttons	k	hakios.input.c	a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
+TOUCH_DARK_POLL	arg	touch_dark_poll	Touch and buttons	k	hakios.s6sy761.c	
 TOUCH_FAULT	arg	touch_fault	User space	u	inject.c	the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 TOUCH_FLIP	arg	touch_flip	Touch and buttons	k	hakios.goodix.c	
 TOUCH_LAT	arg	touch_lat	GPU and display	ku	HakiosMetalCA.m,MiniIOMobileFramebuffer.cpp,eagl.c,hakios.goodix.c,hakios.gpu.cpp,hakios.input.c,inject.c,inject_sb.c	logs each wait of 1 ms or more as tl: f KIND US at US, for tools/frames.py

@@ -10,9 +10,10 @@
  * fires, the handler brcmfmac asks for is called on the kernel's thread for it, then its threaded half if it asks for
  * that, then the line is unmasked again. Up to brcmfmac=4, or with brcmfmac_poll=1, a thread of ours calls the handler
  * every brcmfmac_poll_ms milliseconds (2 if not given) instead: brcmfmac's own handler reads the chip's mailbox register
- * through BAR0 and says whether there is anything, so looking costs one read. With the boot-arg brcmfmac_poll_idle_ms
- * given (0 or none: off), a quiet link is looked at less and less often, down to once in that many milliseconds (at
- * most 50), and the first look that finds something goes back to brcmfmac_poll_ms (lx_poll_backoff.h).
+ * through BAR0 and says whether there is anything, so looking costs one read. A quiet link is looked at less and less
+ * often, down to once in 8 ms lit and 100 ms with the screen dark (brcmfmac_poll_idle_ms=, brcmfmac_poll_dark_ms=;
+ * brcmfmac_poll_fixed=1: always brcmfmac_poll_ms), and the first look that finds something goes back to brcmfmac_poll_ms
+ * (lx_poll_backoff.h).
  */
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -220,13 +221,16 @@ _lkpi_pci_enable_msi_range(struct pci_dev *pdev, int minvec, int maxvec)
 static void
 poller(void *argument)
 {
-	unsigned ms = lx_os_option("brcmfmac_poll_ms"), idle;
+	unsigned ms = lx_os_option("brcmfmac_poll_ms"), lit = lx_os_option("brcmfmac_poll_idle_ms");
+	unsigned dark = lx_os_option("brcmfmac_poll_dark_ms");
 	struct lx_backoff backoff = { 0, 0 };
 
 	ms = ms == 0 ? 2 : ms;
-	idle = lx_backoff_ceiling(ms, lx_os_option("brcmfmac_poll_idle_ms"));
-	if (idle > ms) {
-		lx_tell("lx: pci: a quiet link is looked at down to every %u ms (every %u ms while it is not)\n", idle, ms);
+	lit = lx_os_option("brcmfmac_poll_fixed") != 0 ? 0 : lx_backoff_ceiling(ms, lit == 0 ? LX_BACKOFF_LIT_MS : lit);
+	dark = lit == 0 ? 0 : lx_backoff_ceiling(ms, dark == 0 ? LX_BACKOFF_DARK_MS : dark);
+	if (lit > ms) {
+		lx_tell("lx: pci: a quiet link is looked at down to every %u ms lit, %u ms dark (every %u ms while it is not)\n",
+		    lit, dark, ms);
 	}
 	lp.poll_self = lx_os_thread_self();
 	lp.polls = true;
@@ -243,7 +247,7 @@ poller(void *argument)
 			lp.handled++;
 			found = true;
 		}
-		lx_pause_ms(lx_backoff_next(&backoff, ms, idle, found));
+		lx_pause_ms(lx_backoff_next(&backoff, ms, lx_os_dark() != 0 ? dark : lit, found));
 	}
 	lx_os_lock();
 	lp.polls = false;

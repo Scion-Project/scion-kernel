@@ -110,8 +110,11 @@ bootcpu	kl
 brcmfmac	k
 brcmfmac_debug	k
 brcmfmac_poll	k
+brcmfmac_poll_dark_ms	k
+brcmfmac_poll_fixed	k
 brcmfmac_poll_idle_ms	k
 brcmfmac_poll_ms	k
+brcmfmac_ps_off	k
 brcmfmac_tcm_idx	k
 brightness_bridge	u
 bt	k
@@ -865,6 +868,7 @@ torch_ma	k
 torch_max_s	k
 torch_secs	k
 touch_coalesce	k
+touch_dark_poll	k
 touch_fault	u
 touch_flip	k
 touch_lat	ku

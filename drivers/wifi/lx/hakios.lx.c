@@ -31,6 +31,12 @@
 #include <vm/memory_types.h>
 #include <vm/vm_kern.h>
 #include <sys/hakios.xnu.h>
+#if __has_include("hakios.dark.h")      /* (the iOS 16.5 tree's; the iOS 27 copy has no screen-off savings to ask yet) */
+#include "hakios.dark.h"
+#define LX_DARK()       hakios_dark_saving()
+#else
+#define LX_DARK()       false
+#endif
 
 
 #define say hakios_wifi_say
@@ -377,6 +383,15 @@ unsigned
 lx_os_option(const char *name)
 {
 	return hakios_wifi_option(name);
+}
+
+/* wifi/lx/brcmfmac/lx_poll_backoff.h: the Wi-Fi poll's longer ceiling while the screen is dark with its savings on */
+unsigned lx_os_dark(void);
+
+unsigned
+lx_os_dark(void)
+{
+	return LX_DARK() ? 1 : 0;
 }
 
 int
