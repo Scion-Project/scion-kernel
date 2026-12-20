@@ -6,12 +6,12 @@
 # Taken on 17 November 2026 from main at a6816d1; where an open pull request grows the file, the allowance includes its
 # growth (its net added lines) so that it stays green, and the note names it: lower the number once it has merged.
 # hakios.focaltech_fw.h is made by a tool from the touch firmware (generated data, not code).
-drivers/audio/abox/hakios.exynos_abox.c                   2565  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h); #645: +52, the selection followed, two channels. +142 (#902): the Exynos 8895's ABOX on UAIF4, its table and its clocks (S8-iOS)
+drivers/audio/abox/hakios.exynos_abox.c                   2580  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h); #645: +52, the selection followed, two channels. +142 (#902): the Exynos 8895's ABOX on UAIF4, its table and its clocks (S8-iOS); #936: +15, three fixes (a tone's run waits for rectone, ring_pa's end, the console's set held)
 drivers/audio/codec/hakios.cs47l93.c                      1329  # #640: +151, the capture's sessions and the tone verb (the steps are hakios.cs47l93_mic.h); #651: +64, the plug measured (the steps and the reading are hakios.cs47l93_micd.h); split next. +44 (#902): the CS47L93 over SPI on the Exynos 8895 (S8-iOS)
 drivers/audio/codec/hakios.max98512.c                      906
 drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
-drivers/audio/hakios.sound.c                              1532
+drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2413  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next. +133 (#904): the S8's BCM4361 on the 8895's UART_BT (scion-greatlte)
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
@@ -25,7 +25,7 @@ drivers/gpu/mali/hakios.mali.c                            2688  # +43: the S8's 
 drivers/gpu/mali/hakios.mali.cpp                          1291  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
 drivers/gpu/vgpu/hakios.vgpu3d.c                          1173
 drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311
-drivers/haptic/hakios.haptic.c                            1024
+drivers/haptic/hakios.haptic.c                            1056  # #936: +32, a waveform the file does not hold is refused
 drivers/input/touch/hakios.focaltech_fw.h                 7288
 drivers/input/touch/hakios.goodix.c                       1562
 drivers/media/mfc/hakios.exynos_mfc.c                      1366  # +1 (#892): video mode's stamp (cooblg, Note9)
