@@ -36,6 +36,8 @@ default on this phone. None of it has run in Scion.
 | temperatures | `HAKIOS_EXYNOS_TMU`: the 8895's two TMU blocks and zones, read and published; the 9810's sensor start not done (TEM1002X sensors) | `tmu=2` |
 | power off | `HAKIOS_EXYNOS_POWEROFF`: PS_HOLD in the 8895's PMU, for `tmu_off=1` and `halt_off=N` | |
 | battery | `HAKIOS_MAX77705`: the MAX77865 on hsi2c_32 (USI13), gauge and charger read only (USI13's mode word as the boot chain left it); no motor | `max77705=1` |
+| speaker | `HAKIOS_EXYNOS_ABOX` (ABOX with its CPU off, the speaker on UAIF4) and `HAKIOS_MAX98506` (scion-greatlte's) on hsi2c_11 (USI03) | `abox=8 max98506=3` |
+| codec, headphones | `HAKIOS_CS47L93` on USI01's SPI, the 3.5 mm jack through UAIF0, the speaker muted while it plays; the headphones' volume at the driver's cap (S8-iOS's `cs47l93_hp_vol=0x80` would be refused) | `cs47l93=6 cs47l93_hp=1` |
 
 Not ported from S8-iOS: the CPU clocks (`HAKIOS_EXYNOS_CPUFREQ` stays off). On the 8895 ACPM changes the clusters' rates only
 with its DVFS plugin, which Samsung's Linux loads from a vendor firmware file and S8-iOS carries as a generated copy; Scion
