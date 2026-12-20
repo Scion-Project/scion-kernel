@@ -43,7 +43,7 @@ INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
 DRM   = ../tools/ios27/mesa-ios/starbite-drm
 DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
-MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/samplers.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
 PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/isolate.c mmtest/kernel_isolate.c \
 	mmtest/no_drm.c tests/decode.c) $(OUT)/gen/stubs.o
 
