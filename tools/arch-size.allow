@@ -81,7 +81,7 @@ tools/ios27/apple-compat-suites/music-bridge/MusicBridge.mm      2124  # UniXNU 
 tools/ios27/apple-compat-suites/music-bridge/MusicEmeController.mm      2944  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/music-bridge/MusicFairPlayController.mm 3118  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/appstore/src/inject_kc.c                          940  # HakiOS 01b45bb (verbatim upstream port)
-tools/ios27/appstore/src/inject_store.c                      9036  # HakiOS be9b210/705f1f1/01b45bb (upstream port + arm64/arm64e asm guard)
+tools/ios27/appstore/src/inject_store.c                      9233  # HakiOS be9b210/705f1f1/01b45bb (upstream port + arm64/arm64e asm guard)
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
