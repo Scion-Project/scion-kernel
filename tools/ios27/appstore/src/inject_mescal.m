@@ -104,6 +104,8 @@ sapd_sign(NSData *data)
 	sin.sin_port = htons(SAPD_PORT);
 	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 	if (connect(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
+		say("hakios: mescal: sapd: connect to 127.0.0.1:%d failed (errno %d): nothing listens, or it is not up yet\n",
+		    SAPD_PORT, errno);
 		close(fd);
 		return nil;
 	}
@@ -153,11 +155,18 @@ sapd_sign(NSData *data)
 		}
 	}
 	if (sep == NULL) {
+		say("hakios: mescal: sapd: connected, but %lu bytes of answer and no header's end (errno %d; the wait is 25 s)\n",
+		    (unsigned long)len, errno);
 		return nil;
 	}
 	/* Require HTTP/1.x 200 status line */
 	const char *sp = memchr(bytes, ' ', (size_t)(sep - bytes));
 	if (sp == NULL || atoi(sp + 1) != 200) {
+		const char *body = sep + 4;
+		int blen = (int)(len - (size_t)(body - bytes));
+
+		say("hakios: mescal: sapd: answered HTTP %d: %.*s\n", sp != NULL ? atoi(sp + 1) : 0,
+		    blen > 160 ? 160 : blen, body);
 		return nil;
 	}
 	size_t body_off = (size_t)((sep + 4) - bytes);

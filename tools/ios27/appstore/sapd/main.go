@@ -51,6 +51,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/majd/ipatool/v2/internal/sap"
@@ -265,9 +266,12 @@ const sapdMemoryLimitMB = 512
 type consoleWriter struct{}
 
 func (consoleWriter) Write(p []byte) (int, error) {
-	if f, err := os.OpenFile("/dev/console", os.O_WRONLY, 0); err == nil {
-		_, _ = f.Write(append([]byte("sapd: "), p...))
-		_ = f.Close()
+	// Raw system calls, not os.OpenFile: an *os.File is handed to Go's poller, and a device the poller takes
+	// but never reports writable would park the first log line for good (20 Dec, phone 1: the build with
+	// os.OpenFile here printed nothing at all, not even its start-up line).
+	if fd, err := syscall.Open("/dev/console", syscall.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+		_, _ = syscall.Write(fd, append([]byte("sapd: "), p...))
+		_ = syscall.Close(fd)
 	}
 	return len(p), nil
 }
@@ -294,6 +298,7 @@ func main() {
 	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
 	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
 	log.SetOutput(io.MultiWriter(os.Stderr, consoleWriter{}))
+	log.Printf("started (pid %d, uid %d)", os.Getpid(), os.Getuid())
 	raiseMemoryLimit()
 	installStandaloneHTTPTransport()
 	// The SAP asset cache (CoreFP, storeagent) is a sibling directory, <dir of this binary>/sapd-home, so its
