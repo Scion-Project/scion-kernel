@@ -38,6 +38,7 @@ mutant() { # name, sed expression (on hakios.mfc_session.h)
 	fi
 	caught=$((caught + 1))
 }
+mutant "frames the block holds offered for the next picture" 's/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, 1u << slot);/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, s->used | (1u << slot));/'
 mutant "HEVC opened as H.264 with the firmware" 's/codec == MFC_STREAM_H264 ? MFC_FW_CODEC_H264 : MFC_FW_CODEC_HEVC/MFC_FW_CODEC_H264/'
 mutant "HEVC's luma rows to 32 as H.264's" 's/s->codec == MFC_STREAM_H264 ? (uint32_t)MFC_ROUND_UP(rows, 32) : rows/(uint32_t)MFC_ROUND_UP(rows, 32)/'
 mutant "H.264's luma rows not to 32" 's/s->codec == MFC_STREAM_H264 ? (uint32_t)MFC_ROUND_UP(rows, 32) : rows/rows/'
@@ -64,7 +65,6 @@ mutant "a frame at address 0 taken" 's/ || y == 0 || uv == 0 || / || /'
 mutant "a held frame given again" 's/^			return EBUSY;$/			break;/'
 mutant "a frame waiting to be shown has a free slot" 's/for (slot = 0; slot < s->slots \&\& ((s->used | s->pending) \& (1u << slot)); slot++) {/for (slot = 0; slot < s->slots \&\& (s->used \& (1u << slot)); slot++) {/'
 mutant "the client not told of frames waiting to be shown" 's/^	r->held = s->used | s->pending;\n	s->given/XX/; s/^	r->held = s->used | s->pending;$/	r->held = s->used;/'
-mutant "the referenced slots not told to the firmware" 's/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, s->used | (1u << slot));/io->wr(io->ctx, MFC_R_D_AVAILABLE_LOWER, 1u << slot);/'
 mutant "every waiting frame given up at once" 's/^		s->pending \&= ~(1u << slot);$/		s->pending = 0;/'
 mutant "a reference given up" 's/if ((s->pending \& ~s->used \& (1u << i)) \&\& (oldest == s->slots/if ((s->pending \& (1u << i)) \&\& (oldest == s->slots/'
 mutant "the newest waiting frame given up" 's/(int32_t)(s->slot_seq\[i\] - s->slot_seq\[oldest\]) < 0/(int32_t)(s->slot_seq[i] - s->slot_seq[oldest]) > 0/'

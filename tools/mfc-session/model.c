@@ -307,8 +307,13 @@ model_command(uint32_t cmd)
 		}
 		y = *R(MFC_R_D_FIRST_DPB0 + 4 * slot);
 		uv = *R(MFC_R_D_SECOND_DPB0 + 4 * slot);
-		if (slot >= M.num_dpb || !(avail & dyn) || (model_used() & ~avail) != 0) {
-			violation("slot %u of %u, available %#x, referenced %#x", slot, M.num_dpb, avail, model_used());
+		/*
+		 * Available is what the firmware may decode into: the frame of this call alone. A frame it holds from before was
+		 * shown to the client; named here, the firmware (HEVC, on the phone) decodes the next picture into it.
+		 */
+		if (slot >= M.num_dpb || avail != dyn) {
+			violation("slot %u of %u, available %#x (only the frame given, %#x, may be), referenced %#x", slot, M.num_dpb, avail, dyn,
+			    model_used());
 		}
 		for (int i = 0; i < 64; i++) {
 			p = &M.pic[i];

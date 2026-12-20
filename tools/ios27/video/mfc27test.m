@@ -80,6 +80,23 @@ crc_of(CVPixelBufferRef image)
 	return (uint32_t)c;
 }
 
+/* every cached line of a frame's pixels dropped (written back first), on every core: what is read next is memory's */
+static void
+uncache(CVPixelBufferRef image)
+{
+	CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+	for (size_t plane = 0; plane < 2; plane++) {
+		uintptr_t at = (uintptr_t)CVPixelBufferGetBaseAddressOfPlane(image, plane) & ~(uintptr_t)63;
+		uintptr_t end = at + CVPixelBufferGetBytesPerRowOfPlane(image, plane) * CVPixelBufferGetHeightOfPlane(image, plane) + 64;
+
+		for (; at < end; at += 64) {
+			__asm__ volatile ("dc civac, %0" : : "r" (at) : "memory");
+		}
+	}
+	__asm__ volatile ("dsb sy");
+	CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+}
+
 /* one frame shown: its CRC against ffmpeg's frame `index` */
 static void
 frame_shown(struct run *r, CVPixelBufferRef image, int index)
@@ -100,7 +117,19 @@ frame_shown(struct run *r, CVPixelBufferRef image, int index)
 	} else {
 		r->wrong++;
 		if (r->reported++ < 5) {
-			printf("mfc27test: frame %d: CRC %08x, ffmpeg's %08x\n", index, crc, index >= 0 && index < r->count ? r->expected[index] : 0);
+			uint32_t again, fresh;
+
+			/*
+			 * What kind of wrong: read once more a little later (the same: the bytes rest), then with this core's and
+			 * the others' cached lines of it dropped (right now: memory has the picture and the caches had lines read
+			 * before the block wrote them, so the frame was handed over before it was whole).
+			 */
+			usleep(20000);
+			again = crc_of(image);
+			uncache(image);
+			fresh = crc_of(image);
+			printf("mfc27test: frame %d: CRC %08x, ffmpeg's %08x; read again 20 ms later: %08x; with its cached lines dropped: %08x\n", index, crc,
+			    index >= 0 && index < r->count ? r->expected[index] : 0, again, fresh);
 		}
 	}
 	fflush(stdout);
@@ -395,6 +424,14 @@ load(struct run *r, const char *path)
 		printf("mfc27test: %s: nothing to decode\n", path);
 		return false;
 	}
+	switch (CMFormatDescriptionGetMediaSubType(r->format)) {        /* whoever read the clip: AVAssetReader or load_mp4 */
+	case kCMVideoCodecType_HEVC:
+	case 'hev1':
+		r->codec = HAKIOS_MFC_CODEC_HEVC;
+		break;
+	default:
+		r->codec = HAKIOS_MFC_CODEC_H264;
+	}
 	printf("mfc27test: %s: %lu samples, %.2f a second, %d CRCs of ffmpeg's\n", path, (unsigned long)r->samples.count, r->fps, r->count);
 	return true;
 }
@@ -578,6 +615,8 @@ direct_open(struct run *r)
 	return true;
 }
 
+static int elsewhere;   /* pictures shown from a frame other than the one given at that call */
+
 /* one access unit (sample i), or with i < 0 one step of a drain; false when the session cannot go on */
 static bool
 direct_step(struct run *r, long i, bool *finished)
@@ -644,13 +683,25 @@ direct_step(struct run *r, long i, bool *finished)
 		} else {
 			/*
 			 * The session shows pictures in decoding order: which of ffmpeg's frames this is, is told by the tag (the
-			 * sample it was decoded from) and that sample's time, as VideoToolbox's output tells it by the time.
+			 * sample it was decoded from) and that sample's time, as VideoToolbox's output tells it by the time: the
+			 * output time, which is the one VideoToolbox passes on (AVAssetReader's samples have a clip's edit list in
+			 * it; the plain time of a clip with B-frames begins a few frames late).
 			 */
 			NSUInteger of = d.shown_tag;
 			int index = of < r->samples.count
-			    ? (int)(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp((__bridge CMSampleBufferRef)r->samples[of])) * r->fps + 0.5)
+			    ? (int)(CMTimeGetSeconds(CMSampleBufferGetOutputPresentationTimeStamp((__bridge CMSampleBufferRef)r->samples[of])) * r->fps + 0.5)
 			    : -1;
 
+			if (d.shown_slot != d.slot) {
+				elsewhere++;    /* the picture is in a frame given at an earlier call, not in this call's */
+				if (elsewhere <= 8) {
+					printf("mfc27test: sample %ld: its frame took slot %d, the picture shown (frame %d) is in slot %d\n", i, d.slot, index,
+					    d.shown_slot);
+				}
+			}
+			if (getenv("MFC27TEST_SETTLE_US") != NULL) {     /* a test: does a frame read later come out right? */
+				usleep((useconds_t)atoi(getenv("MFC27TEST_SETTLE_US")));
+			}
 			frame_shown(r, slot[d.shown_slot], index);
 		}
 	}
@@ -756,6 +807,9 @@ main(int argc, char **argv)
 		double t1 = CACurrentMediaTime(), mine1 = cpu_of(getpid()), theirs1 = cpu_of(direct ? -1 : pid_of("videocodecd")), heat1 = soc_temperature();
 		int total = a.right + a.wrong;
 
+		if (direct) {
+			printf("mfc27test: %d pictures were shown from a frame given at an earlier call\n", elsewhere);
+		}
 		printf("mfc27test: %s %s %s: %d frames right, %d WRONG, %d dropped, %d errors, of %lu samples; %.2f s (%.1f frames a second)\n", argv[1], argv[2],
 		    argv[3], a.right, a.wrong, a.dropped, a.errors, (unsigned long)a.samples.count, t1 - t0, total / (t1 - t0 > 0 ? t1 - t0 : 1));
 		printf("mfc27test: processor time: this tool %.2f s", mine1 - mine0);
