@@ -53,18 +53,3 @@ Boot argument `sweetfb_layerlog=1` (2 also times a CPU conversion) describes eve
   FlipVertical as bit 0, FlipHorizontal as bit 1 and CW 90 as bit 4, with flips after the turn, as
   `VTPixelRotationProperties.h` says. A wrong orientation therefore comes from the frames' own orientation (the kernel
   turns the front sensor's frames half round), not from the scaler.
-
-## How many layers a swap may enable (Maps' black map, 20 December 2026)
-
-The framebuffer did not publish `IOMFBNumLayers`, and without it QuartzCore takes the display to have several layers:
-it handed a full-screen Metal layer (Maps' map) to `SwapEnd` as a layer of its own, which our display path draws black,
-and composited only the glass over it. "a frame of more than one layer" appeared 3 s (phone 1) and 12 s (phone 2) after
-Maps opened, and never before. Scion-Project/xnu PR 192 (328f1948, in the pin from this change on) publishes
-`IOMFBNumLayers = {MaxNumLayers = 1}`, so the window server composites everything into layer 0 on the GPU.
-
-| Boot-argument | |
-|---|---|
-| `sweetfb_layers=N` | default 1: N layers are published. `sweetfb_layers=0` publishes nothing, as before the change |
-
-Run on phone 2 (27.2, 20:47Z boot, kernel fc7a9541 plus the commit): Maps draws its map over the whole screen, no
-multi-layer frame in the boot. Not checked with one layer: the camera viewfinder and video layers.

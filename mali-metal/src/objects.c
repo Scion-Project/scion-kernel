@@ -274,8 +274,9 @@ struct NmbFunction {
  * sampler_count = texture_count), and Metal binds only those the function names. */
 struct mo_samplers {
    uint32_t api;                                /* the [[sampler(n)]] the function declares: the encoder's */
-   struct mm_sampler *own[MM_MAX_TEXTURES];     /* its own, by the translator's index */
+   struct mm_sampler *own[MM_MAX_SAMPLERS];     /* its own, by the translator's index */
    struct mm_sampler *filler;                   /* for the indices it declares not at all */
+   uint32_t slots;                              /* the highest index it names, plus one (0: none) */
 };
 
 struct mo_stage_textures {
@@ -451,7 +452,7 @@ struct NmbEncoder {
    void *bytes[2][MM_MAX_BUFFERS];
    size_t bytes_cap[2][MM_MAX_BUFFERS];
    struct mm_image *textures[2][MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[2][MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[2][MM_MAX_SAMPLERS]; /* the API binds 0..MM_MAX_TEXTURES-1; the rest stay NULL */
 };
 
 static void mo_xr_uses_release(struct mmd_xr_use *xr, unsigned n);
@@ -4213,13 +4214,13 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
    memset(out, 0, sizeof(*out));
    if (!fn)
       return true; /* a built-in function: what it samples, the encoder binds */
-   struct mm_own_sampler st[MM_MAX_TEXTURES];
+   struct mm_own_sampler st[MM_MAX_SAMPLERS];
    uint32_t own = 0;
    if (!mm_air_function_samplers(fn, &out->api, &own, st)) {
       mm_set_call(call);
       return false;
    }
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
+   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++) {
       if (!(own & (1u << i)))
          continue;
       struct mmt_sampler_desc packed;
@@ -4234,6 +4235,8 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
          return false;
       }
    }
+   for (uint32_t m = out->api | own; m; m >>= 1)
+      out->slots++;
    out->filler = mm_sampler_new(d->dev, 0, 0, 0, 0);
    return out->filler != NULL;
 }
@@ -4241,7 +4244,7 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
 static void
 mo_samplers_free(struct mo_samplers *s)
 {
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
+   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++)
       mm_sampler_destroy(s->own[i]);
    mm_sampler_destroy(s->filler);
    memset(s, 0, sizeof(*s));
@@ -4252,8 +4255,8 @@ mo_samplers_free(struct mo_samplers *s)
  * that the application left unbound (Metal does not ask for a sampler the function does not use; one it does use
  * reads with the filler's nearest-filtered clamp, as a texture slot left empty reads mo_null_image). */
 static void
-mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
-                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n)
+mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_SAMPLERS],
+                 struct mm_sampler *out[MM_MAX_SAMPLERS], uint32_t n)
 {
    for (uint32_t i = 0; i < n; i++)
       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
@@ -4459,6 +4462,9 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       rp->stages[s].cube = mo_textures_cube(stage_fn[s]);
       if (!mo_samplers_make(d, "render_pipeline_new", stage_fn[s], &rp->stages[s].samplers))
          goto fail;
+      /* a sampler named past the compiler's count (its texture count): the table reaches it */
+      if (rp->stages[s].samplers.slots > rp->stages[s].samp_count)
+         rp->stages[s].samp_count = rp->stages[s].samplers.slots;
    }
    mm_set_call(NULL);
    return rp;
@@ -6944,8 +6950,8 @@ mo_null_image(NmbDevice *d, enum mo_null_kind kind)
 
 static bool
 mo_bind_stage_textures(NmbDevice *dev, const struct mo_stage_textures *st, struct mm_image *const bound_t[MM_MAX_TEXTURES],
-                       struct mm_sampler *const bound_s[MM_MAX_TEXTURES], struct mm_image *out_t[MM_MAX_TEXTURES],
-                       struct mm_sampler *out_s[MM_MAX_TEXTURES], uint32_t *out_ntex, uint32_t *out_nsamp)
+                       struct mm_sampler *const bound_s[MM_MAX_SAMPLERS], struct mm_image *out_t[MM_MAX_TEXTURES],
+                       struct mm_sampler *out_s[MM_MAX_SAMPLERS], uint32_t *out_ntex, uint32_t *out_nsamp)
 {
    *out_ntex = st->tex_count;
    *out_nsamp = st->samp_count;
@@ -6963,7 +6969,7 @@ mo_bind_stage_textures(NmbDevice *dev, const struct mo_stage_textures *st, struc
    }
    if (st->samp_count)
       mo_samplers_bind(&st->samplers, bound_s, out_s, st->samp_count);
-   return true;
+   return true; /* (the caller gives the encoder st->samplers.slots: the table's reach) */
 }
 
 static bool
@@ -7016,6 +7022,8 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
        !mo_bind_stage_textures(dev, &rp->stages[1], e->textures[1], e->samplers[1], d->textures, d->samplers,
                                &d->texture_count, &d->sampler_count))
       return false;
+   d->vs_sampler_slots = rp->stages[0].samplers.slots;
+   d->sampler_slots = rp->stages[1].samplers.slots;
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
    /* MM_DEPTH: the encoder's depth/stencil state, stencil references and depth bias, for a pass with a depth or a
@@ -8473,7 +8481,9 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       return false;
    }
    memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
-   d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
+   d.texture_count = MM_MAX_TEXTURES;
+   d.sampler_slots = e->kernel->samplers.slots;
+   d.sampler_count = d.sampler_slots > MM_MAX_TEXTURES ? d.sampler_slots : MM_MAX_TEXTURES;
    struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
    struct mm_image *null_3d = e->kernel->textures_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
    struct mm_image *null_cube =

@@ -177,35 +177,3 @@ and do not die at all on the warm base. What did loop was ours: the store librar
 their stacks), fixed in #958, and `IDSBlastDoorService`, which asserts "BlastDoor cannot run unsandboxed." at every
 start and is renamed by `steps.d/50-xpc-disable.sh`.
 
-
-## The storage is flash, and the kernel now knows (20 December 2026)
-
-The S9's storage drivers left `DKIOCISSOLIDSTATE` unanswered, so the boot log said `spec_open : … isssd is (0)` and XNU
-ran the root as a rotating disk: the low-priority I/O throttle used its disk periods (40/85/200 ms a turn for tiers 1 to
-3, against 5/15/25 ms), and the mount had no `MNTK_SSD`. A standard daemon's threads are tier 1 or 2, so every page-in
-they took while the boot's tier 0 I/O ran waited in those steps: `sapd-ios` took nine minutes to page in 8.7 MB. From the
-fork commit `1d68d4d4` (Scion-Project/xnu#190) the drivers answer 1.
-
-`sysctl debug.sweet_throttle` on the USB console is the measure: the throttle's sleeps and milliseconds slept by tier,
-then the twelve processes that slept longest (`name[pid] sleeps/ms`). Phone 2 (27.2), one boot each of the same root
-and boot line:
-
-| | `isssd is (0)` | `isssd is (1)` |
-|---|---|---|
-| Thread-seconds slept in the throttle, 2 min after SpringBoard (tiers 1 / 2 / 3) | 2224 / 13837 / 109 | 903 / 5133 / 11 |
-| The same, 10 min after | 2226 / 14515 / 111 | 904 / 5965 / 12 |
-| PerfPowerServices, searchd, duetexpertd slept (s, at 10 min) | 1850, 732, 607 | 669, 223, 239 |
-| Kernel start to the first 5 s window at 50 frames a second or more | 119 s | 99 s |
-| Ten console swipes at 5 min: frames two refreshes apart / three or more, in the first 10 s | 127 / 20 | 7 / 0 |
-| The same at 10 min | 133 / 22 | 5 / 0 |
-| Longest gap between the compositor's commits in those windows | 67 ms, 61 ms | 33 ms, 32 ms |
-
-Still there: about 6,000 thread-seconds of throttle sleep in the first two minutes. The throttle's windows (25/100/500 ms
-after the last higher-tier I/O) do not depend on the answer; nothing here changes them.
-
-Not the default, and why: `sweetucache` (the kernel does EL0's cache maintenance on the M3 cores, which cures stale
-run-time code there) was tried as the default on every core in the same session. `SCTLR_EL1.UCI` traps `DC CIVAC` with
-`IC IVAU`, and the Metal driver cleans every buffer it hands the GPU with `DC CIVAC`: the compositor's cache sync went
-from 1.2 ms a frame to 43-49 ms and the screen from 60 frames a second to 19 (86 million traps in four minutes, about
-0.65 µs a line; `kern.sweet_ucache_abs` counts the time). It needs to follow the thread of a process that writes code,
-not a core.
