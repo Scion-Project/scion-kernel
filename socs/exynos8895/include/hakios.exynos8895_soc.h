@@ -28,6 +28,8 @@
 #define EXYNOS_ACPM_SRAM_SIZE                 0xB400         /* B */
 #define EXYNOS_ACPM_SRAM_FIRST                0              /* guess: nothing known to fault */
 #define EXYNOS_ACPM_INITDATA                  0x2850         /* B */
+#define EXYNOS_ACPM_FVMAP_OFFSET              0              /* B: no fvmap_offset in the acpm node */
+#define EXYNOS_ACPM_NO_BUILD_INFO             1              /* B: the firmware's header has no build_info (its framework.h) */
 
 /* UFS */
 #define EXYNOS_UFS_HCI_PA                     0x11120000UL   /* B */
@@ -66,5 +68,16 @@
 
 /* Video */
 #define EXYNOS_MFC_PA                         0x13CE0000UL   /* B */
+
+/* The ALIVE GPIO block (pinctrl_alive): the keys and the touch screen's interrupt */
+#define EXYNOS_GPIO_ALIVE_PA                  0x164B0000UL   /* B */
+#define EXYNOS_KEYS_BANK_GPA0                 0x020          /* B */
+#define EXYNOS_KEYS_BANK_GPA2                 0x060          /* B */
+
+/* The USI blocks are v1: their mode words are not the 9810's, and an HSI2C has no USI_CON */
+#define EXYNOS_USI_V1                         1              /* B */
+
+/* The touch screen's HSI2C, hsi2c_23 of USI09, clocked and muxed by the boot chain: only the controller is described */
+#define EXYNOS_TOUCH_HSI2C_PA                 0x108E0000UL   /* B */
 
 #endif /* _SYS_HAKIOS_EXYNOS8895_SOC_H_ */

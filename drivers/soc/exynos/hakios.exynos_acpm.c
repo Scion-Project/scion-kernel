@@ -209,6 +209,11 @@ acpm_setup(int (*say)(const char *, ...))
 		say("acpm: cannot map the mailbox (%#lx) or the APM's SRAM (%#lx)\n", MBOX_PA, SRAM_PA + SRAM_FIRST);
 		return false;
 	}
+#ifdef EXYNOS_ACPM_NO_BUILD_INFO
+	/* (the Exynos 8895's firmware has no build_info in its header: named after the SoC) */
+	strlcpy(version, "exynos8895", sizeof(version));
+	strlcpy(built, "n/a", sizeof(built));
+#else
 	if (!printable(INITDATA + ID_BUILD, 25)) {
 		say("acpm: no firmware's table at SRAM +%#x (its version string is not text): not used\n", INITDATA);
 		for (uint32_t o = 0; o < 0x80; o += 0x20) {
@@ -220,6 +225,7 @@ acpm_setup(int (*say)(const char *, ...))
 	}
 	copy_string(INITDATA + ID_BUILD, version, sizeof(version));
 	copy_string(INITDATA + ID_BUILD + 25, built, sizeof(built));
+#endif
 	table = srd(INITDATA + ID_CHANNELS);
 	count = srd(INITDATA + ID_NCHANNELS);
 	ap_max = srd(INITDATA + ID_AP_MAX);
