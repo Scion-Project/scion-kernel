@@ -41,13 +41,26 @@ feature_apply() {
 	/usr/bin/python3 "$DAEMON_HELPER" "$R" "$FEATURE_SK/tools/ios27/appstore/org.scion.fairplayd.plist" | sed "s/^/$FEATURE: /"
 
 	local sapd_src=${SAPD_DIR:-}
+	# The stamp of the sapd this tree's source makes (build-ios.sh writes the same value as .sapd-stamp beside sapd-ios).
+	local sapd_stamp=""
+	sapd_stamp=$(cat \
+		"$FEATURE_SK/tools/ios27/appstore/sapd/main.go" \
+		"$FEATURE_SK/tools/ios27/appstore/sapd/build-ios.sh" \
+		"$FEATURE_SK/tools/ios27/apple-services/apple-roots.pem" \
+		| (command -v sha256sum >/dev/null 2>&1 && sha256sum || shasum -a 256) | awk '{print $1}')
+	# A SAPD_DIR of your own is taken as it is, but never silently when it was not built from this source: on 20 Dec 2026
+	# a SAPD_DIR built before #925 and #926 went onto phone 1 twice, and neither fix was on the phone. STRICT=1 stops;
+	# SAPD_ALLOW_STALE=1 takes it anyway.
+	if [[ -n $sapd_src && -f $sapd_src/sapd-ios ]]; then
+		if [[ ! -f $sapd_src/.sapd-stamp || "$(cat "$sapd_src/.sapd-stamp")" != "$sapd_stamp" ]]; then
+			feature_say "WARNING: $sapd_src/sapd-ios was NOT built from this tree's sapd source (its .sapd-stamp is missing or differs): rebuild it with tools/ios27/appstore/sapd/build-ios.sh (needs go, cmake, ninja), or SAPD_ALLOW_STALE=1"
+			if [[ ${STRICT:-0} == 1 && ${SAPD_ALLOW_STALE:-0} != 1 ]]; then
+				echo "$FEATURE: ERROR: stale sapd in SAPD_DIR under STRICT=1" >&2
+				exit 1
+			fi
+		fi
+	fi
 	if [[ -z $sapd_src && ${APPSTORE_SKIP_SAPD:-0} != 1 ]]; then
-		local sapd_stamp=""
-		sapd_stamp=$(cat \
-			"$FEATURE_SK/tools/ios27/appstore/sapd/main.go" \
-			"$FEATURE_SK/tools/ios27/appstore/sapd/build-ios.sh" \
-			"$FEATURE_SK/tools/ios27/apple-services/apple-roots.pem" \
-			| (command -v sha256sum >/dev/null 2>&1 && sha256sum || shasum -a 256) | awk '{print $1}')
 		if [[ -f $SAPD_CACHE/sapd-ios && -f $SAPD_CACHE/.sapd-stamp && "$(cat "$SAPD_CACHE/.sapd-stamp")" == "$sapd_stamp" ]]; then
 			sapd_src=$SAPD_CACHE
 		elif command -v go >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
@@ -60,6 +73,8 @@ feature_apply() {
 			else
 				feature_say "warning: sapd auto-build failed; continuing with dylibs + scion-fairplayd (set SAPD_DIR manually)"
 			fi
+		else
+			feature_say "WARNING: no sapd on this root: none is cached for this source and go, cmake or ninja is missing here. The App Store cannot sign without it: build it where they are (tools/ios27/appstore/sapd/build-ios.sh DIR) and pass SAPD_DIR=DIR"
 		fi
 	fi
 
