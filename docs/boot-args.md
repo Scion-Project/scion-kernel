@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1011 arguments**: 899 read by the kernel, 24 by the loader, 111 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1012 arguments**: 899 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -765,14 +765,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cpumask` | L | `loader.c` | `CONFIG_CPUMASK` |  |
 | `cpus` | KL | `SweetCPU.cpp`, `loader.c` | `CONFIG_CPUS` |  |
 | `gamut` | L | `loader.c` | `CONFIG_GAMUT` |  |
-| `loader_platform` | L | `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
+| `loader_platform` | LU | `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `recovery` | L | `loader.c`, `wdt_exynos.c` | `CONFIG_RECOVERY` |  |
 | `serial` | L | `loader.c` | `CONFIG_SERIAL` |  |
 | `splash` | KL | `loader.c`, `scion_splash.c` | `CONFIG_SPLASH` |  |
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (327)
+## User space (328)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -994,6 +994,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sb_bar` | U | `inject_sb.c` | `CONFIG_SB_BAR` |  |
 | `sb_delay` | U | `inject_sb.c` |  | xl (XL_SB_DELAY) |
 | `sb_fps` | U | `inject_sb.c`, `sbfps.m` | `CONFIG_SB_FPS` |  |
+| `sb_keep_awake` | U | `inject_sb.c` | `CONFIG_SB_KEEP_AWAKE` |  |
 | `sbc3s` | U | `sbca.c` | `CONFIG_SBC3S` |  |
 | `sbmtl` | K | `StarbiteAccelerator.cpp` | `CONFIG_SBMTL` |  |
 | `sboverlay` | K | `starlte_overlay.c` | `CONFIG_SBOVERLAY` |  |
