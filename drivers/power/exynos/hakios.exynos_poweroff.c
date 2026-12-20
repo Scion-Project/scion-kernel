@@ -16,6 +16,10 @@
  *   2  the same, and stop the APM first (Samsung's acpm_enter_wfi(), sent before every PS_HOLD by exynos_acpm_reboot())
  * If the phone is still running a second after PS_HOLD, the run returns to the loader with the panel dark.
  *
+ * The Galaxy S8 (Exynos 8895) the same way: its PMU (0x16480000) has PS_HOLD_CONTROL at the same offset, bit 8 the same, as its
+ * exynos-reboot.c writes it; the PMIC there is an S2MPS17, and its panel driver here is no S6E3HA8's, so halt_off=1 leaves it
+ * lit (the stand-in says so). The numbers are its SoC's table's (EXYNOS_PMU_PA, EXYNOS_POWEROFF_PMU_PS_HOLD_CONTROL).
+ *
  * Not yet run on a phone. Unknown: whether PS_HOLD alone powers off with the APM running (Samsung never does that), and
  * what the APM answers to the stop request. QEMU has no such PMU: never give halt_off= there.
  */

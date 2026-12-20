@@ -5,6 +5,14 @@
  * hakios_battery_report() (drivers/power/hakios.battery.c). Only with boot-arg max77705=1: every address below belongs
  * to this phone.
  *
+ * The Galaxy S8 (dreamlte, Exynos 8895; EXYNOS_MAX77865 in its SoC's table): the MAX77705's forerunner, a MAX77865, at
+ * the same four addresses, on hsi2c_32 (USI13 of PERIC1, 0x10970000), as Wiktor Wdowiak's S8-iOS reads it on the phone:
+ * the gauge's Current at 156.25 uA a count and RepCap/FullCapRep at 0.5 mAh; the temperature the gauge's own (0x08, no
+ * thermistor ADC known here); the PMIC's id at 0x00; a MUIC with no opcode firmware (CCDET 0x15, CONTROL1 0x19, the
+ * charger's type at 0x0D). Its battery 3000 mAh (battery_boards). Nothing written to its charger: the charger guard has
+ * no S8 limits and says so; its motor (a PWM on gpd0-5) is not ported. The S9's, S9+'s and Note9's code is the #else of
+ * each of those places, unchanged.
+ *
  * THIS DRIVER ONLY READS THE CHIP, with two exceptions that are off by default (max77705_wdt=1, below, and the charger
  * guard, max77705_chg=2, hakios.max77705_guard.h). The MAX77705 is the phone's charger: a wrong write there changes how the battery is charged. Nothing else is written to it, not even the latches its interrupt handler would clear on Android (the interrupt
  * registers are not read at all: reading them clears them). What is written is the bus's own: the clock gates of
@@ -95,6 +103,9 @@
 #define FG_QH           0x4D
 #define FG_CYCLES       0x17
 #define FG_FULLCAPREP   0x35
+#ifdef EXYNOS_MAX77865
+#define FG_TEMP         0x08            /* the MAX77865 gauge's own temperature, 1/256 C */
+#endif
 #define CHG_INT_OK      0xB2
 #define CHG_DTLS_01     0xB4
 #define CHG_CNFG_00     0xB7            /* bit 4 WDTEN: the charger's watchdog on */
@@ -114,7 +125,9 @@
 #define ADC_INT_EN      0x10
 #define ADC_INT_ST      0x14
 #define ADC_CHANNEL     4               /* the battery's thermistor (sec-battery's adc-temp) */
+#ifndef EXYNOS_MAX77865
 static const uint32_t adc_gates[] = { 0x2018, 0x201C }, adc_qch[] = { 0x3008, 0x300C };
+#endif
 
 /* the device tree's battery,temp_table_adc and _data: the ADC's reading, and tenths of a degree */
 static const uint16_t temp_adc[] = { 275, 327, 385, 451, 535, 626, 737, 864, 1013, 1210, 1361, 1554, 1769, 2007, 2239,
@@ -148,15 +161,40 @@ static const struct battery_board {
 	{ "starlte", 2967, temp_adc, temp_data, sizeof(temp_adc) / sizeof(temp_adc[0]) },
 	{ "star2lte", 3303, star2lte_temp_adc, temp_data, sizeof(star2lte_temp_adc) / sizeof(star2lte_temp_adc[0]) },
 	{ "crownlte", 3753, crownlte_temp_adc, crownlte_temp_data, sizeof(crownlte_temp_adc) / sizeof(crownlte_temp_adc[0]) },
+#ifdef EXYNOS_MAX77865
+	/* the Galaxy S8: battery_data_dreamlte_common.dtsi's battery_full_capacity; no thermistor table (the gauge's) */
+	{ "dreamlte", 3000, NULL, NULL, 0 },
+#endif
 };
 _Static_assert(sizeof(star2lte_temp_adc) / sizeof(star2lte_temp_adc[0]) == sizeof(temp_data) / sizeof(temp_data[0]),
     "the S9+'s table has the S9's temperatures");
 _Static_assert(sizeof(crownlte_temp_adc) / sizeof(crownlte_temp_adc[0]) ==
     sizeof(crownlte_temp_data) / sizeof(crownlte_temp_data[0]), "the Note9's table is in pairs");
 static const struct battery_board *board = &battery_boards[0];
+#ifndef EXYNOS_MAX77865
 static vm_offset_t adc;
+#endif
 #define POLL_MS         5000
 
+#ifdef EXYNOS_MAX77865
+/*
+ * The Galaxy S8 (Exynos 8895): a MAX77865 at the same addresses (0x66 the PMIC, 0x69 the charger, 0x36 the gauge,
+ * 0x25 the MUIC) on hsi2c_32, USI13 of PERIC1; its two gates on, its pins gpe5-6/7 to function 2, at the 26 MHz the
+ * boot chain leaves it on. USI13's mode word (EXYNOS_MAX77865_USI_MODE, "uart_hsi2c1", a USI v1 one) is not written
+ * here: the HSI2C driver writes the 9810's I2C mode (4) to any mode word it is given, which is not this USI's; the
+ * boot chain, which reads the battery itself, leaves it set. Original port by Wiktor Wdowiak (S8-iOS).
+ */
+static struct hakios_hsi2c bus = {
+	.name = "max77865",
+	.regs_pa = EXYNOS_MAX77865_HSI2C_PA,                     /* hsi2c@10970000: hsi2c_32 */
+	.usi_mode_pa = 0,
+	.cmu_pa = EXYNOS_CMU_PERIC1_PA, .cmu_size = 0x4000,      /* CMU_PERIC1 */
+	.gates = { EXYNOS_MAX77865_GATE_IPCLK, EXYNOS_MAX77865_GATE_PCLK }, .ngates = 2,
+	.pins_pa = EXYNOS_MAX77865_PINS_PA,                      /* gpe5: SCL pin 7, SDA pin 6 */
+	.pins_mask = 0xffu << 24, .pins_want = 0x22u << 24,
+	.ipclk_mhz = EXYNOS_MAX77865_IPCLK_MHZ, .bus_hz = 400000,
+};
+#else
 static struct hakios_hsi2c bus = {
 	.name = "max77705",
 	.regs_pa = EXYNOS_CMGP_USI03_HSI2C_PA,                  /* hsi2c@14360000: USI03 of CMGP */
@@ -168,6 +206,7 @@ static struct hakios_hsi2c bus = {
 	.pins_pa = 0,                           /* GPM14-0 and GPM15-0: the boot loader talks to the chip, they are set */
 	.ipclk_mhz = 400, .bus_hz = 400000,       /* CMU divider 0 on the 400 MHz branch */
 };
+#endif
 
 /* The bus is the battery's and the motor's (max77705_haptic=1): one transfer at a time, whoever asks. */
 static lck_mtx_t *bus_lock;
@@ -201,6 +240,7 @@ read8(uint8_t addr, uint8_t reg, uint8_t *value)
 	return locked_read(addr, reg, value, 1);
 }
 
+#ifndef EXYNOS_MAX77865
 static inline uint32_t
 adc_rd(uint32_t off)
 {
@@ -290,6 +330,7 @@ battery_temperature(unsigned channel, int *raw_out)
 	}
 	return 2500;
 }
+#endif
 
 static int last_adc = -1;              /* the thermistor's last reading, for the log */
 
@@ -314,8 +355,21 @@ battery_read(struct hakios_battery_state *b)
 		b->percent_hundredths = 10000;
 	}
 	b->voltage_uv = (int32_t)((uint64_t)vcell * 78125 / 1000);
+#ifdef EXYNOS_MAX77865
+	/*
+	 * The MAX77865's gauge: 156.25 uA a count of Current, 0.5 mAh of RepCap and FullCapRep (S8-iOS, as seen on an S8);
+	 * the temperature its own (0x08, 1/256 C), the S8's thermistor ADC not being known here
+	 */
+	{
+		uint16_t temp;
+
+		b->current_ua = (int32_t)current * 15625 / 100;
+		b->temperature_hundredths = read16(GAUGE, FG_TEMP, &temp) == 0 ? (int32_t)(int16_t)temp * 100 / 256 : 2500;
+	}
+#else
 	b->current_ua = (int32_t)current * 3125 / 10;
 	b->temperature_hundredths = battery_temperature(ADC_CHANNEL, &last_adc);    /* (the thermistor's: see the top of this file) */
+#endif
 	b->present = !(status & (1u << 3));
 	b->external = (ok & (3u << 5)) != 0;           /* the USB input or the wireless one */
 	switch (dtls & 0xf) {
@@ -329,8 +383,13 @@ battery_read(struct hakios_battery_state *b)
 		b->status = b->external ? 3 : 2;        /* not charging, discharging */
 		break;
 	}
+#ifdef EXYNOS_MAX77865
+	b->charge_uah = (int32_t)cap * 500;
+	b->full_uah = (int32_t)full * 500;
+#else
 	b->charge_uah = (int32_t)cap * 1000;
 	b->full_uah = (int32_t)full * 1000;
+#endif
 	b->design_uah = (int32_t)board->design_mah * 1000;
 	b->cycles = cycles / 100;
 	b->usb_type = b->external ? 2 : 0;
@@ -366,7 +425,17 @@ say_state(const char *when, const struct hakios_battery_state *b)
 #define MUIC                    0x25
 #define MUIC_USBC_STATUS1       0x06
 #define MUIC_USBC_STATUS2       0x07            /* the firmware's last SYSMSG (its errors with opcodes among them) */
+#ifdef EXYNOS_MAX77865
+/*
+ * The MAX77865's MUIC has no opcode firmware: its registers are written as they are (S8-iOS, seen on an S8). CCDET
+ * (0x15) to 0 first, then CONTROL1 (0x19), the switch, with the same values; the charger's type in STATUS1_BC (0x0D).
+ */
+#define MUIC_BC_STATUS          0x0D
+#define MUIC_CCDET              0x15
+#define MUIC_CTRL1              0x19
+#else
 #define MUIC_BC_STATUS          0x08
+#endif
 #define  BC_VBUS                (1u << 7)
 #define  BC_CHGTYP(v)           ((v) & 3u)
 #define OPCODE_WRITE            0x21
@@ -387,6 +456,31 @@ static volatile bool usbsw_test_open;           /* usb unplug, usb muic: the swi
 static volatile bool usbsw_want_say;            /* the console's usb */
 static volatile bool usbsw_want_close;          /* hakios_max77705_usb_close */
 
+#ifdef EXYNOS_MAX77865
+static uint32_t
+usbsw_write(uint8_t value)
+{
+	uint8_t w1[2] = { MUIC_CCDET, 0 }, w2[2] = { MUIC_CTRL1, value };
+	uint32_t e;
+
+	lck_mtx_lock(bus_lock);
+	e = hakios_hsi2c_message(&bus, MUIC, false, w1, 2, true);
+	if (e == 0) {
+		e = hakios_hsi2c_message(&bus, MUIC, false, w2, 2, true);
+	}
+	lck_mtx_unlock(bus_lock);
+	return e;
+}
+
+/* CONTROL1 as the MUIC says it, or -1 when it does not answer */
+static int
+usbsw_read(void)
+{
+	uint8_t v;
+
+	return read8(MUIC, MUIC_CTRL1, &v) == 0 ? v : -1;
+}
+#else
 static uint32_t
 usbsw_write(uint8_t value)
 {
@@ -423,6 +517,7 @@ usbsw_read(void)
 	}
 	return -1;
 }
+#endif
 
 static void
 usbsw_say(const char *when)
@@ -431,8 +526,11 @@ usbsw_say(const char *when)
 	uint32_t e = read8(MUIC, MUIC_BC_STATUS, &bc);
 	int ctrl1 = usbsw_read();
 
+	/* (the MAX77865 has no USB-C status there: not read) */
+#ifndef EXYNOS_MAX77865
 	(void)read8(MUIC, MUIC_USBC_STATUS1, &st1);
 	(void)read8(MUIC, MUIC_USBC_STATUS2, &st2);
+#endif
 	say("max77705: usb switch %s: CONTROL1 %#x, BC_STATUS %#x (VBUS %u, charger type %u), USBC_STATUS1 %#x, SYSMSG %#x%s\n", when, ctrl1, bc,
 	    (bc & BC_VBUS) ? 1 : 0, BC_CHGTYP(bc), st1, st2, e ? " (not read)" : "");
 }
@@ -574,6 +672,8 @@ hakios_max77705_usb_console(const char *arg)
 	}
 }
 
+/* (the S8's motor, a PWM on gpd0-5 of 0x104C0000, is not ported: S8-iOS has it) */
+#ifndef EXYNOS_MAX77865
 /* ---- the motor: the MAX77705's haptic block, driven by a PWM of the SoC (max77705_haptic=1) ------------------------ */
 
 /*
@@ -844,6 +944,7 @@ haptic_start(void)
 		thread_deallocate(thread);
 	}
 }
+#endif
 
 /*
  * max77705_diag=1: the charger's registers 0xB2-0xC5, raw, in one line, and what they say (only reads; see the top of
@@ -959,6 +1060,9 @@ battery_thread(void *arg, __unused wait_result_t result)
 	}
 	say("max77705: step 2: the clocks of CMGP's USI03 on, USI03 to I2C; the ADC's clocks on, the ADC reset\n");
 	hakios_hsi2c_power(&bus);
+#ifdef EXYNOS_MAX77865
+	say("max77705: the Exynos 8895's MAX77865: its pins set with the bus's power; no ADC (the gauge's temperature)\n");
+#else
 	{
 		/* the bus's pins: GPM14-0 (SCL) and GPM15-0 (SDA) of CMGP's pin controller (0x14220000; banks at +0x180/+0x1A0,
 		 * CON +0, DAT +4, PUD +8): function 2, no pull (the device tree's hsi2c40-bus) */
@@ -977,6 +1081,7 @@ battery_thread(void *arg, __unused wait_result_t result)
 		}
 	}
 	adc_init();
+#endif
 	if (++step >= steps) {
 		goto out;
 	}
@@ -987,7 +1092,11 @@ battery_thread(void *arg, __unused wait_result_t result)
 	}
 	say("max77705: step 4: the chip, the gauge, the charger\n");
 	/* (a first answer missed is not the end: step 5 goes on asking, and reports once one comes) */
+#ifdef EXYNOS_MAX77865
+	if (read8(PMIC, 0x00, &rev) != 0) {     /* the MAX77865's PMIC_ID (S8-iOS) */
+#else
 	if (read8(PMIC, 0x01, &rev) != 0) {
+#endif
 		say("max77705: no answer at 0x%x (%x)\n", PMIC, bus.last_error);
 	} else {
 		say("max77705: version %u, revision %u\n", rev >> 3, rev & 7);
@@ -1009,9 +1118,13 @@ battery_thread(void *arg, __unused wait_result_t result)
 		uint32_t usbsw = 0;
 
 		if (PE_parse_boot_argn("max77705_usbsw", &usbsw, sizeof(usbsw)) && usbsw != 0) {
+#ifdef EXYNOS_MAX77865
+			uint32_t e2 = usbsw_write(0x09);        /* (CCDET, then CONTROL1: see MUIC_CTRL1) */
+#else
 			uint8_t w1[3] = { 0x21, 0x06, 0x09 }, w2[2] = { 0x41, 0x00 };
 			uint32_t e1 = hakios_hsi2c_message(&bus, 0x25, false, w1, 3, true);
 			uint32_t e2 = e1 ? e1 : hakios_hsi2c_message(&bus, 0x25, false, w2, 2, true);
+#endif
 
 			say("max77705: usb switch: CONTROL1 = 0x09 (D+/D- to the AP's USB): %s (%x)\n", e2 ? "FAILED" : "written", e2);
 			if (kernel_thread_start(usbsw_thread, NULL, &thread) == KERN_SUCCESS) {
@@ -1027,7 +1140,11 @@ battery_thread(void *arg, __unused wait_result_t result)
 		uint32_t haptic = 0;
 
 		if (PE_parse_boot_argn("max77705_haptic", &haptic, sizeof(haptic)) && haptic != 0) {
+#ifdef EXYNOS_MAX77865
+			say("max77705: haptic: not on the Exynos 8895's MAX77865 (its PWM is not here): no motor\n");
+#else
 			haptic_start();
+#endif
 		}
 	}
 	say("max77705: step 5: reporting every %u s\n", POLL_MS / 1000);
@@ -1111,6 +1228,7 @@ hakios_max77705_init(void)
 		}
 	}
 	bus_lock = lck_mtx_alloc_init(lck_grp_alloc_init("max77705", LCK_GRP_ATTR_NULL), LCK_ATTR_NULL);
+#ifndef EXYNOS_MAX77865
 	{
 		/* /dev/hakios-haptic made now, before user space starts: the audio server opens it once, at its first sound,
 		 * and keeps "not there" for good if it was not there yet (seen on the phone: the motor came up later, in the
@@ -1124,6 +1242,7 @@ hakios_max77705_init(void)
 			    devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-haptic") != NULL;
 		}
 	}
+#endif
 	if (kernel_thread_start(battery_thread, (void *)(uintptr_t)steps, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}

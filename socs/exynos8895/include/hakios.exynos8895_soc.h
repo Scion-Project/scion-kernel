@@ -5,6 +5,10 @@
  * L  linux@05441d697f7f arch/arm64/boot/dts/exynos/exynos8895.dtsi
  * B  acroreiser/android_kernel_samsung_universal8895@0288020e9751 arch/arm64/boot/dts/exynos/exynos8895.dtsi
  * D  same tree, drivers/video/fbdev/exynos/dpu/regs-decon.h
+ * T  same tree, arch/arm64/boot/dts/exynos/exynos8895-tmu-sensor-conf.dtsi and drivers/thermal/samsung/exynos_tmu.c
+ * P  same tree, drivers/soc/samsung/exynos-reboot.c
+ * M  same tree, arch/arm64/boot/dts/exynos/exynos8895-dreamlte_common.dtsi, battery_data_dreamlte_common.dtsi and
+ *    drivers/soc/samsung/usi.c
  * R  olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
  * W  WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
  */
@@ -22,6 +26,32 @@
 #define EXYNOS_GIC_CPU_PA                     0x10202000UL   /* L */
 #define EXYNOS_MCT_PA                         0x10040000UL   /* L */
 #define EXYNOS_WDT_CL0_PA                     0x10060000UL   /* B */
+
+/* Thermal: two TMU blocks of the 9810's register map; the zones' sensors as the dt's tmuctrl_0-3 "sensors" masks */
+#define EXYNOS_TMU_TOP_PA                     0x10080000UL   /* B: tmuctrl_0 MNGS, tmuctrl_1 APOLLO */
+#define EXYNOS_TMU_SUB_PA                     0x10084000UL   /* B: tmuctrl_2 GPU, tmuctrl_3 ISP */
+#define EXYNOS_TMU_SENSORS_BIG                0x3d           /* B: MNGS sensors = <61> */
+#define EXYNOS_TMU_SENSORS_LITTLE             0x02           /* B: APOLLO sensors = <2> */
+#define EXYNOS_TMU_SENSORS_G3D                0x01           /* B: GPU sensors = <1> */
+#define EXYNOS_TMU_SENSORS_ISP                0x06           /* B: ISP sensors = <6> */
+#define EXYNOS_TMU_SENSOR_TEM1002X            1              /* T: tmu_sensor_type; exynos8895_tmu_control() */
+
+/*
+ * The PMIC, charger, fuel gauge and MUIC: a Maxim MAX77865 (the MAX77705's forerunner) at 0x66 on hsi2c_32, USI13 of
+ * PERIC1, on the S8 and S8+ (drivers/power/max77705, which tells the two chips apart by this)
+ */
+#define EXYNOS_MAX77865                       1              /* M: max77865@66 on hsi2c@10970000 */
+#define EXYNOS_MAX77865_HSI2C_PA              0x10970000UL   /* B: hsi2c_32 */
+#define EXYNOS_MAX77865_USI_MODE_PA           0x1082102CUL   /* B: usi_13 */
+#define EXYNOS_MAX77865_USI_MODE              0xA            /* M: usi_13's usi_mode "uart_hsi2c1", usi.c's 0xA */
+#define EXYNOS_CMU_PERIC1_PA                  0x10800000UL   /* W: CMU_PERIC1 */
+#define EXYNOS_MAX77865_GATE_IPCLK            0x20CC         /* W: USI13's gates in CMU_PERIC1 */
+#define EXYNOS_MAX77865_GATE_PCLK             0x20D0         /* W */
+#define EXYNOS_MAX77865_PINS_PA               0x109800C0UL   /* B: pinctrl@10980000's gpe5 (hsi2c32-bus: gpe5-6, gpe5-7) */
+#define EXYNOS_MAX77865_IPCLK_MHZ             26             /* W: the oscillator, as the boot chain leaves USI13 */
+
+/* Power off: PS_HOLD in the PMU, bit 8 */
+#define EXYNOS_POWEROFF_PMU_PS_HOLD_CONTROL   0x330Cu        /* P: EXYNOS_PMU_PS_HOLD_CONTROL, exynos_power_off() */
 
 /* The power processor */
 #define EXYNOS_APM_MBOX_PA                    0x16440000UL   /* B */

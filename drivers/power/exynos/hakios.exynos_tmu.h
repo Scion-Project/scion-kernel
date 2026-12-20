@@ -217,10 +217,18 @@ static const struct tmu_zone {
 	int32_t         android_cools_mc;
 	int32_t         android_hot_mc;
 } tmu_zones[] = {
+#ifdef EXYNOS_TMU_SENSORS_BIG
+	/* another SoC's masks, from its own header (the Exynos 8895's: the same trips in its thermal-zones) */
+	{ "big", TMU_BLOCK_TOP, EXYNOS_TMU_SENSORS_BIG, 83000, 115000 },
+	{ "little", TMU_BLOCK_TOP, EXYNOS_TMU_SENSORS_LITTLE, 76000, 115000 },
+	{ "g3d", TMU_BLOCK_SUB, EXYNOS_TMU_SENSORS_G3D, 88000, 115000 },
+	{ "isp", TMU_BLOCK_SUB, EXYNOS_TMU_SENSORS_ISP, 91000, 115000 },
+#else
 	{ "big", TMU_BLOCK_TOP, 0x5e, 83000, 115000 },
 	{ "little", TMU_BLOCK_TOP, 0x20, 76000, 115000 },
 	{ "g3d", TMU_BLOCK_SUB, 0x02, 88000, 115000 },
 	{ "isp", TMU_BLOCK_SUB, 0x04, 91000, 115000 },
+#endif
 };
 #define TMU_NZONES      (sizeof(tmu_zones) / sizeof(tmu_zones[0]))
 #define TMU_ANDROID_HOT_MC      115000
