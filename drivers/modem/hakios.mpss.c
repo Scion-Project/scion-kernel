@@ -4426,6 +4426,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 	}
 	/* a read: what the modem wrote earlier under that name, else the firmware partition's file */
 	file = NULL;
+	t->borrowed = false;                    /* (the slot's last transfer may have left it set) */
 	for (unsigned f = 0; f < 8 && file == NULL; f++) {
 		if (tftp_files[f].data != NULL && strcmp(tftp_files[f].name, name) == 0) {
 			file = tftp_files[f].data;
