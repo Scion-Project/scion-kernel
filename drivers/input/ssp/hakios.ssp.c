@@ -21,8 +21,11 @@
  * waited for (on the S9 it reads 0 whatever the chip does; the console's "nohello 0" still tries Samsung's way).
  * They were shub_div=, shub_req_rpc=, shub_req_len=, shub_keep= and shub_hello=.
  *
- * Boot args. Nothing is touched without shub=N; the others apply only to the levels that use them.
- *   shub=N   bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS):
+ * Boot args. Nothing is touched without shub=on; the others apply only to the levels that use them.
+ *   shub=on  the hub brought up and its sensors read. off, 0 or unset: nothing.
+ *   shub_stop=N  debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop).
+ *            Deprecated, still taken: shub=6 (or more) for shub=on, shub=N below 6 for shub=on shub_stop=N
+ *            (hakios.bringup_arg.h). The levels, each with the ones below it (SHUB_LOOK .. SHUB_SENSORS):
  *            1  look, read only: CHUB power domain and clocks (nothing of CHUB is read unless both are on, since a block
  *               whose domain or clock is off can stop the bus), LDO37, the SPI's clocks and pins, the hub's five pins
  *            2  power: power up: LDO37 on if off, SPI set up, AP_SLEEP high, NSTDBY low 20 ms then high (the chip leaves
