@@ -92,5 +92,21 @@ quiet_motor() { local why=${1:-now} o
   *) qm_say $why "no kern.hakios.haptics: chmod 000 $QM_DEV FAILED ($(echo $o | cut -c1-80))"; return 1;; esac; }
 quiet_attach() { local n; n=$(grep -a -c -E "$BOOTEV" $L 2>/dev/null) || return 0; [ "${n:-0}" -gt 0 ] || return 0
  [ "$(cat $PB/.quiet-motor 2>/dev/null)" = "$L $n" ] || quiet_motor attach; }
+# --- the display at the end of a slot ---------------------------------------------------------------------------------
+# Owner, 20 Dec: a phone was left lit at brightness 97 on a static Home screen for 5.5 h (AMOLED burn-in). Every slot ends
+# with the display dark: screen_dark WHY reads the kernel's last display line (DISP_DARK / DISP_LIT, as suite/lock.sh);
+# dark: nothing sent. Lit or not known: one Power press, then up to 8 s for a dark line; a press that lit it instead is
+# pressed again (at most 3). Marks SCREEN-DARK or SCREEN-LIT (rc 1). No other button, no gesture. gate.sh runs it on exit,
+# tools/slot-end.sh for any other slot. tests/screen_dark_test.sh.
+DISP_DARK='fade-off: display off \(28\) sent|SWEET FB: display off|lock blank: black'
+DISP_LIT='fade-off: display on \(29\) sent|SWEET FB: display on|lock blank: lit again'
+disp_state() { local e; e=$(grep -a -E "$DISP_DARK|$DISP_LIT" $L 2>/dev/null | tail -1)
+ if [ -z "$e" ]; then echo unknown; elif echo "$e" | grep -q -E "$DISP_DARK"; then echo dark; else echo lit; fi; }
+screen_dark() { local why=${1:-end} st n a t; st=$(disp_state)
+ [ "$st" = dark ] && { mk "SCREEN-DARK $why: already dark"; echo "SCREEN-DARK $why: already dark"; return 0; }
+ for n in 1 2 3; do a=$(( $(lnow)+1 )); $C "button lock"; echo "$(date +%s) lock $(wc -c < $L)" > $SCR
+  for t in $(seq 1 16); do sleep 0.5; tail -n +$a $L | grep -a -q -E "$DISP_DARK|$DISP_LIT" && break; done
+  [ "$(disp_state)" = dark ] && { mk "SCREEN-DARK $why: dark after $n press(es) (was $st)"; echo "SCREEN-DARK $why: $n press(es)"; return 0; }; done
+ mk "SCREEN-LIT $why: 3 presses, no dark line"; echo "SCREEN-LIT $why: 3 presses, no dark line"; return 1; }
 # install.sh sources this with GATE_QUIET_AT_SOURCE=0 (the phone may be in TWRP then) and calls quiet_motor after its boot
 [ "${GATE_QUIET_AT_SOURCE:-1}" = 0 ] || quiet_attach
