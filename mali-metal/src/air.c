@@ -74,7 +74,16 @@ struct mm_air_function {
    bool reads_position; /* a fragment function that reads its [[position]] (mm_air_lower_position) */
    uint8_t fc_hash[32];
    unsigned refs; /* the memo below hands one function to every asker of the same bytes, name and values */
+   struct mm_air_function *base; /* a specialized function's plain one, held: the bitcode, the name and the
+                                  * constants' list are its (one copy of uber_fragment for all its specializations) */
 };
+
+/* What the memo counts a function at: its bitcode if it is its own, little for one that borrows its base's. */
+static size_t
+mm_fn_weight(const struct mm_air_function *f)
+{
+   return f->base ? 4096 : f->size;
+}
 
 /* ---- the function memo -------------------------------------------------------------------------------------
  * A function made of the same bitcode, name and constant values is the same function: nothing writes one after
@@ -177,16 +186,16 @@ mm_fn_memo_put(const blake3_hash key, struct mm_air_function *f, uint64_t us)
          return first;
       }
    }
-   if (f->size <= MM_FN_MEMO_BYTES) {
+   if (mm_fn_weight(f) <= MM_FN_MEMO_BYTES) {
       /* room: the least recently used go until this one fits and a slot is free */
-      while (free_slot == MM_FN_MEMO_SLOTS || mm_fn_memo_bytes + f->size > MM_FN_MEMO_BYTES) {
+      while (free_slot == MM_FN_MEMO_SLOTS || mm_fn_memo_bytes + mm_fn_weight(f) > MM_FN_MEMO_BYTES) {
          unsigned old = MM_FN_MEMO_SLOTS;
          for (unsigned i = 0; i < MM_FN_MEMO_SLOTS; i++)
             if (mm_fn_memo[i].f && (old == MM_FN_MEMO_SLOTS || mm_fn_memo[i].used < mm_fn_memo[old].used))
                old = i;
          if (old == MM_FN_MEMO_SLOTS)
             break;
-         mm_fn_memo_bytes -= mm_fn_memo[old].f->size;
+         mm_fn_memo_bytes -= mm_fn_weight(mm_fn_memo[old].f);
          drop[ndrop++] = mm_fn_memo[old].f;
          mm_fn_memo[old].f = NULL;
          if (free_slot == MM_FN_MEMO_SLOTS)
@@ -196,7 +205,7 @@ mm_fn_memo_put(const blake3_hash key, struct mm_air_function *f, uint64_t us)
          memcpy(mm_fn_memo[free_slot].key, key, sizeof(blake3_hash));
          mm_fn_memo[free_slot].f = f;
          mm_fn_memo[free_slot].used = ++mm_fn_memo_tick;
-         mm_fn_memo_bytes += f->size;
+         mm_fn_memo_bytes += mm_fn_weight(f);
          __atomic_add_fetch(&f->refs, 1, __ATOMIC_RELAXED);
       }
    }
@@ -832,9 +841,25 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
          return known;
    }
    const uint64_t t0 = mm_fn_now_us();
-   struct mm_air_function *f = mm_air_function_new_raw(l, at); /* its own: the values are written into it */
-   if (!f)
+   /* The plain function (from the memo when it is there: two readings of the module saved) lends its bitcode, its
+    * name and its constants' list; the values and the interface they give are this function's own. */
+   struct mm_air_function *base = mm_air_function_new(l, name);
+   if (!base)
       return NULL;
+   void *ctx = ralloc_context(NULL);
+   struct mm_air_function *f = rzalloc(ctx, struct mm_air_function);
+   f->ctx = ctx;
+   f->refs = 1;
+   f->base = base;
+   f->bitcode = base->bitcode;
+   f->size = base->size;
+   f->entry = base->entry;
+   f->stage = base->stage;
+   f->info = base->info;
+   f->constants = base->constants;
+   f->num_constants = base->num_constants;
+   f->visible = base->visible;
+   f->reads_position = base->reads_position;
    f->fc_values = rzalloc_array(f->ctx, struct air_function_constant_value, count ? count : 1);
    for (unsigned i = 0; i < count; i++) {
       f->fc_values[i].index = values[i].index;
@@ -878,8 +903,11 @@ mm_air_function_constant_count(const struct mm_air_function *f)
 void
 mm_air_function_destroy(struct mm_air_function *f)
 {
-   if (f && __atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) == 0)
+   while (f && __atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+      struct mm_air_function *base = f->base;
       ralloc_free(f->ctx);
+      f = base; /* and its hold on its plain function */
+   }
 }
 
 /* What tells one function from another without reading its bitcode again: the name, the size, the values' hash. */
