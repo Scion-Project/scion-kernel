@@ -115,10 +115,12 @@ static int
 sensors_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 {
 	lck_mtx_lock(&shub_lock);
-	if (q_readers > 0) {
-		q_readers--;
-	}
-	if (q_readers == 0 && rates_made) {
+	/*
+	 * A character device's close is called once, when the last of its opens goes (spec_close()), however many opens
+	 * there were: counting down by one left q_readers above zero for ever after two programs had it open together.
+	 */
+	q_readers = 0;
+	if (rates_made) {
 		rates_to_boot_locked();
 	}
 	lck_mtx_unlock(&shub_lock);
