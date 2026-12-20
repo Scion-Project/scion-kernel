@@ -73,6 +73,8 @@ void HakiosGPUStop(void);
 void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
 }
 
+#include "hakios.gpu_client.h"       /* the handle table, the client's own pages and Show: shared with HakiosMali */
+
 /* Linux's include/uapi/drm/msm_drm.h and drm.h: the requests' numbers and structures. */
 enum {
 	kDrmGemClose            = 0x09,
@@ -636,14 +638,13 @@ HakiosGPUUserClient::free(void)
 struct gpu_buffer *
 HakiosGPUUserClient::buffer(uint32_t handle)
 {
-	if (handle == 0 || handle > GPU_BUFFERS || fBuffers[handle - 1].memory == NULL) {
-		/* a program naming a freed handle may be drawing into someone else's newer buffer */
-		if (handle != 0 && fStrangers++ < 16) {
-			IOLog("HakiosGPU: buffer %u is asked for and is not there\n", handle);
-		}
-		return NULL;
+	struct gpu_buffer * b = HakiosGPUClientSlot(fBuffers, GPU_BUFFERS, handle);
+
+	/* a program naming a freed handle may be drawing into someone else's newer buffer */
+	if (b == NULL && handle != 0 && fStrangers++ < 16) {
+		IOLog("HakiosGPU: buffer %u is asked for and is not there\n", handle);
 	}
-	return &fBuffers[handle - 1];
+	return b;
 }
 
 /*
@@ -654,19 +655,9 @@ HakiosGPUUserClient::buffer(uint32_t handle)
 struct gpu_buffer *
 HakiosGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint64_t size, uint32_t flags, uint32_t * handle)
 {
-	struct gpu_buffer * b = NULL;
+	struct gpu_buffer * b = HakiosGPUClientFreeSlot(fBuffers, GPU_BUFFERS, &fNextBuffer, handle);
 	bool mapped = true;
 
-	for (uint32_t n = 0; n < GPU_BUFFERS; n++) {
-		uint32_t i = (fNextBuffer + n) % GPU_BUFFERS;
-
-		if (fBuffers[i].memory == NULL) {
-			b = &fBuffers[i];
-			*handle = i + 1;
-			fNextBuffer = i + 1;
-			break;
-		}
-	}
 	if (b == NULL || (b->address = hakios_gpu_address(size)) == 0) {
 		IOLog("HakiosGPU: no %s left for a buffer of %llu bytes\n", b ? "addresses" : "handles", size);
 		return NULL;
@@ -914,42 +905,33 @@ HakiosGPUUserClient::userBuffer(struct hakios_user_memory * request)
 	IOMemoryDescriptor * memory = NULL;
 	struct gpu_buffer * b;
 	uint64_t began = mach_absolute_time();
+	bool readOnly;
+	IOReturn prepared, ret;
 
-	if ((request->address & PAGE_MASK) || (request->size & PAGE_MASK) || request->size == 0 ||
-	    request->size > GPU_BUFFER_MAX) {
+	ret = HakiosGPUClientUserPages(fTask, request->address, request->size, GPU_BUFFER_MAX, &memory, &readOnly, &prepared);
+	if (ret == kIOReturnBadArgument) {
 		static uint32_t said;
 
 		if (said++ < 8) {
 			IOLog("HakiosGPU: pages at %#llx (%llu bytes) of the client's: not whole pages of %u bytes\n",
 			    request->address, request->size, (unsigned) PAGE_SIZE);
 		}
-		return kIOReturnBadArgument;
-	}
-	/* pages the client may only read (a window server's view of another program's backing store): the GPU reads them only */
-	IOReturn prepared = kIOReturnNoMemory;
-	for (int pass = 0; pass < 2 && prepared != kIOReturnSuccess; pass++) {
-		memory = IOMemoryDescriptor::withAddressRange(request->address, request->size,
-		    pass == 0 ? kIODirectionInOut : kIODirectionOut, fTask);
-		if (memory == NULL) {
-			IOLog("HakiosGPU: pages at %#llx (%llu bytes) of the client's: no descriptor\n", request->address, request->size);
-			return kIOReturnNoMemory;
-		}
-		prepared = memory->prepare();
-		if (prepared != kIOReturnSuccess) {
-			memory->release();
-			memory = NULL;
-		} else if (pass == 1) {
-			request->flags |= MSM_BO_GPU_READONLY;
-		}
-	}
-	if (memory == NULL) {
+	} else if (ret == kIOReturnNoMemory) {
+		IOLog("HakiosGPU: pages at %#llx (%llu bytes) of the client's: no descriptor\n", request->address, request->size);
+	} else if (ret == kIOReturnVMError) {
 		static uint32_t said;
 
 		if (said++ < 8) {
 			IOLog("HakiosGPU: pages at %#llx (%llu bytes) of the client's cannot be wired: %#x\n",
 			    request->address, request->size, prepared);
 		}
-		return kIOReturnVMError;
+	}
+	if (ret != kIOReturnSuccess) {
+		return ret;
+	}
+	/* pages the client may only read (a window server's view of another program's backing store): the GPU reads them only */
+	if (readOnly) {
+		request->flags |= MSM_BO_GPU_READONLY;
 	}
 	IOLockLock(gGPULock);
 	b = newBuffer(memory, 0, request->size, request->flags, &request->handle);
@@ -1226,29 +1208,7 @@ out:
 IOReturn
 HakiosGPUUserClient::show(const struct hakios_show * request)
 {
-	uint64_t size = (uint64_t) request->rowBytes * request->height;
-	uint8_t * pixels;
-	IOReturn ret = kIOReturnSuccess;
-
-	if (request->width == 0 || request->width > 4096 || request->height == 0 || request->height > 4096 ||
-	    request->rowBytes < 4 * request->width) {
-		return kIOReturnBadArgument;
-	}
-	/* rowBytes comes from the caller; without this limit it could request terabytes of wired memory */
-	if (size > GPU_BUFFER_MAX) {
-		return kIOReturnBadArgument;
-	}
-	pixels = (uint8_t *) IOMallocData(size);
-	if (pixels == NULL) {
-		return kIOReturnNoMemory;
-	}
-	if (copyin((user_addr_t) request->pixels, pixels, size) != 0) {
-		ret = kIOReturnVMError;
-	} else {
-		MiniIOMobileFramebufferShow(pixels, request->width, request->height, request->rowBytes);
-	}
-	IOFreeData(pixels, size);
-	return ret;
+	return HakiosGPUClientShow(request->pixels, request->width, request->height, request->rowBytes, GPU_BUFFER_MAX);
 }
 
 IOReturn
