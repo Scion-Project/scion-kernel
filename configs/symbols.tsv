@@ -460,6 +460,9 @@ MAX77705_SIOP	arg	max77705_siop	Audio and battery	k	hakios.max77705_guard.h	the 
 MAX77705_STEPS	arg	max77705_steps	Audio and battery	k	hakios.max77705.c	
 MAX77705_USBSW	arg	max77705_usbsw	Audio and battery	k	hakios.max77705.c	
 MAX77705_WDT	arg	max77705_wdt	Audio and battery	k	hakios.max77705.c	the charger's watchdog kicked, only while it is on (see the top of this file)
+MAX98506	arg	max98506	Audio and battery	k	hakios.max98506.c	the first N of three steps (1 a look, 2 set up and muted, 3 handed to ABOX: on and off with UAIF4)
+MAX98506_BOOST	arg	max98506_boost	Audio and battery	k	hakios.max98506.c	the boost converter's voltage, [7:4] of register 0x37 (0x00 8.5 V, as S8-iOS had it; 0xF0 6.5 V)
+MAX98506_GAIN	arg	max98506_gain	Audio and battery	k	hakios.max98506.c	the speaker's gain, [4:0] of register 0x2D, 0 to 0x14 (0x14, the stock device tree's maxim,spk-gain)
 MAX98512	arg	max98512	Audio and battery	k	hakios.max98512.c	a look: the bus brought up (its clocks, the USI, the pins), both chips' revisions and registers
 MAX98512_GAIN	arg	max98512_gain	Audio and battery	k	hakios.max98512.c	the bottom speaker's gain at start, 1 to 5 (+3 to +15 dB; 1); the top one's is always 1
 MC_CE	arg	mc_ce	User space	k	0280-osfmk-minicrypto.patch,mc_ce.c	
