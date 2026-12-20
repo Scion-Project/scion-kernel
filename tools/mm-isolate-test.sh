@@ -18,13 +18,17 @@ cat "$tmp/out"
 mkdir -p "$tmp/mali-metal/mmtest" "$tmp/mali-metal/tests"
 cp mali-metal/mmtest/isolate.h "$tmp/mali-metal/mmtest/"
 cp mali-metal/tests/isolate_test.c "$tmp/mali-metal/tests/"
+# a time limit macOS has too (it has no timeout(1)): the alarm outlives the exec
+cut_at() { perl -e 'alarm shift; exec @ARGV or die "cut_at: $ARGV[0]: $!\n"' "$@"; }
+cut_at 5 true || { echo "mm-isolate-test: cut_at does not run a command"; exit 1; }
+if (cut_at 1 sleep 5) 2>/dev/null; then echo "mm-isolate-test: cut_at does not cut"; exit 1; fi
 n=0
 broken() {
 	n=$((n + 1))
 	sed "$1" "$c" > "$tmp/$c"
 	if cmp -s "$c" "$tmp/$c"; then echo "mm-isolate-test: broken copy $n ($2) did not change isolate.c"; exit 1; fi
-	cc -std=gnu11 -O1 -w "$tmp/mali-metal/tests/isolate_test.c" "$tmp/$c" -o "$tmp/b$n"
-	if timeout 30 "$tmp/b$n" > "$tmp/b$n.out" 2>&1 && [ "$(grep -c 'isolate_test: one line' "$tmp/b$n.out")" = 1 ]; then
+	cc -std=gnu11 -O1 -w -include stdlib.h "$tmp/mali-metal/tests/isolate_test.c" "$tmp/$c" -o "$tmp/b$n"
+	if cut_at 30 "$tmp/b$n" > "$tmp/b$n.out" 2>&1 && [ "$(grep -c 'isolate_test: one line' "$tmp/b$n.out")" = 1 ]; then
 		echo "mm-isolate-test: broken copy $n ($2) passed"; exit 1
 	fi
 	echo "mm-isolate-test: broken copy $n fails as it should: $2"
