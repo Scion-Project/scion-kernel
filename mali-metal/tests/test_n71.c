@@ -635,6 +635,32 @@ test_archive_miss(void)
    mmd_library_release(fl);
    mmd_device_release(dev);
    cache_rm(dir);
+
+   /* The same function missing a second time, with nothing having made it in between (another cold cache): Core
+    * Animation's generic pipelines are asked with 0x4 alone, again and again (phone 1, 20 Dec: one of them 526 times
+    * in SpringBoard). The second miss compiles, and the cache then holds it. */
+   char dir2[] = "/tmp/mm-n71-XXXXXX";
+   NmbDevice *dev2 = mkdtemp(dir2) ? mmd_device_open("fake", dir2) : NULL;
+   if (!dev2)
+      return;
+   NmbLibrary *vl2 = mmd_library_new(dev2, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl2 = mmd_library_new(dev2, mm_txs_fs_bc, mm_txs_fs_bc_size, true);
+   NmbBinaryArchive *a2 = mmd_binary_archive_new(dev2, NULL);
+   NmbBinaryArchive *const archives2[1] = {a2};
+   const struct NmbPipelineOptions lookup2 = {.flags = 4, .archives = archives2, .archive_count = 1};
+   struct NmbShaderCacheStats t0 = {0}, t1 = {0};
+   mmd_device_shader_cache_stats(dev2, &t0);
+   NmbRenderPipeline *rp2 = vl2 && fl2 && a2 ? txs_pipeline(dev2, vl2, fl2, &lookup2) : NULL;
+   mmd_device_shader_cache_stats(dev2, &t1);
+   CHECK(rp2 && t1.misses == t0.misses + 2 && t1.writes == t0.writes + 2,
+         "0x4 for a function that already missed once and is still not in the cache: compiled now (%llu compiled): %s",
+         (unsigned long long)(t1.misses - t0.misses), mmd_last_error());
+   mmd_render_pipeline_release(rp2);
+   mmd_binary_archive_release(a2);
+   mmd_library_release(vl2);
+   mmd_library_release(fl2);
+   mmd_device_release(dev2);
+   cache_rm(dir2);
 }
 
 /* ---- mipmaps ----------------------------------------------------------------------------------------------- */

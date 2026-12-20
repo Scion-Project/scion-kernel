@@ -4501,6 +4501,38 @@ mo_archive_missed(const char *call, const struct NmbPipelineOptions *options)
              "in the shader cache; %s)", (unsigned long long)options->flags, why);
 }
 
+/* The second miss of the same function is not answered with another miss. Core Animation asks its generic pipelines
+ * (uber_vertex and its fragment twins) with 0x4 alone, expecting the system's archive to hold them, and never makes
+ * them plainly: on phone 1 (iOS 27.3, 20 Dec) the same pipeline missed 526 times in SpringBoard and 3861 times over
+ * the day's processes, and what it draws was never drawn. Metal's archive would have had it; so the first miss is
+ * Metal's nil (the pairs still get their plain creation), and when the same function is asked for again, still
+ * missing, nobody made it in between: it is compiled then, into the shader cache, where the next process finds it. */
+#define MO_MISS_SLOTS 128
+static pthread_mutex_t mo_miss_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t mo_miss_seen[MO_MISS_SLOTS];
+static unsigned mo_miss_count, mo_miss_compiled;
+
+static bool
+mo_archive_second_ask(void)
+{
+   /* the miss names the function not in the cache (mm_cache_only_miss): FNV-1a of that text */
+   uint64_t h = 0xcbf29ce484222325ull;
+   for (const char *c = mm_last_error(); *c; c++)
+      h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
+   h |= 1;
+   bool seen = false;
+   pthread_mutex_lock(&mo_miss_lock);
+   for (unsigned i = 0; i < MO_MISS_SLOTS && !seen; i++)
+      seen = mo_miss_seen[i] == h;
+   if (!seen)
+      mo_miss_seen[mo_miss_count++ % MO_MISS_SLOTS] = h;
+   const unsigned nth = seen ? ++mo_miss_compiled : 0;
+   pthread_mutex_unlock(&mo_miss_lock);
+   if (nth && nth <= 8)
+      mm_log("mali-metal: a binary archive miss asked for again, so compiled now (%s)", mm_last_error());
+   return seen;
+}
+
 /* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns. */
 NmbRenderPipeline *
 mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc,
@@ -4512,8 +4544,11 @@ mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelin
    NmbRenderPipeline *rp = mmd_render_pipeline_new(d, desc);
    const bool missed = mm_cache_only_missed();
    mm_set_cache_only(false);
-   if (!rp && missed)
+   if (!rp && missed) {
+      if (mo_archive_second_ask())
+         return mmd_render_pipeline_new(d, desc);
       mo_archive_missed("render_pipeline_new_with_options", options);
+   }
    return rp;
 }
 
