@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # Galaxy S9 (STARLTE) CPU idle (Stage A: c2 + DENIED/backoff + M3 CPD) and suspend-to-idle (Stage B: s2idle +
 # breadcrumb/RST_STAT) policy and state machine (drivers/power/exynos/hakios.sweet_suspend{,_hw}.h) on this host
-# under ASan/UBSan; then thirty-four broken copies of the headers must each fail.
+# under ASan/UBSan; then thirty-eight broken copies of the headers must each fail.
 # usage: tools/sweet-suspend-test.sh [seeds]
 set -e
 cd "$(dirname "$0")/.."
@@ -70,3 +70,7 @@ broken "$sm" 's/m->cpu\[cpu\] = SWS_CPU_WAKING;/m->cpu[cpu] = SWS_CPU_ONLINE;/' 
 broken "$sm" 's/if (m->cpu\[c\] != SWS_CPU_ONLINE && m->cpu\[c\] != SWS_CPU_M3OFF)/if (0)/' "finish_resume allowed before secondaries finished waking (R3-7 bug)"
 broken "$sm" 's/m->saved_mask = 0u;/m->saved_mask |= 0u;/' "saved_mask left dirty after finish_resume (breaks cycle 2)"
 broken "$sm" 's/m->c2_consec_denied\[cpu\] = 0u;/m->c2_consec_denied[cpu] += 0u;/' "consecutive denials not reset on back-by-reset or OK"
+broken "$hw" 's/return (sweetsleep \& (SWS_F_S2IDLE | SWS_F_WAKE_USB)) == (SWS_F_S2IDLE | SWS_F_WAKE_USB);/return (sweetsleep \& SWS_F_WAKE_USB) != 0u;/' "usb wake without s2idle"
+broken "$hw" 's/(now \& SWS_DWC3_COUNT_MASK) > (at_entry \& SWS_DWC3_COUNT_MASK)/now != at_entry/' "any change of the raw count is a usb event"
+broken "$hw" 's/if (at_entry == 0xffffffffu || now == 0xffffffffu) {/if (0) {/' "an all-ones read counts as usb events"
+broken "$hw" 's/"auto-timer", "usb"/"usb", "auto-timer"/' "usb renumbered before the timer"

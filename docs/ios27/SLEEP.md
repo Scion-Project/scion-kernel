@@ -221,3 +221,24 @@ honest "no GNSS" answer it stops asking after.
 of 211 intervals), a set of request 481 (0 bytes) refused every 30 s, and CURRENT_NETWORK read about every 6 s. The two
 refused requests are not named by our table; naming them (the 802.11 request numbers of this iOS) is the next step, then
 answering them so that wifid stops retrying.
+
+## sweetsleep= (system sleep on the S9 line, off by default)
+
+The bits (drivers/power/exynos/hakios.sweet_suspend_hw.h; the wait loop is osfmk/arm64/sweet_suspend.c in the fork):
+
+| bit | name | what it does |
+|---|---|---|
+| 0 | S2IDLE | IOPMrootDomain's sleep allowed: the boot CPU waits in WFI, the others parked or off |
+| 1, 2 | IDLE_A55, IDLE_M3 | core c2 power-down on cores 1-3, 4-7 |
+| 3 | CPD_M3 | M3 cluster power-down (with bit 2) |
+| 4 | SEC_CPU_OFF | PSCI CPU_OFF of the other cores while asleep |
+| 5 | PSCI_PROBE | read-only PSCI and PMU probe at boot |
+| 6 | AUTO_WAKE | wake after [15:8] s (15 s when 0); `kern.hakios.suspend.wake_s` overrides it (1-3600) |
+| 7 | WAKE_USB | new USB controller events wake it: a line typed on the USB console, a host attach |
+
+Always armed: the power key (GPA2-4) and Bixby key (GPA0-6) by their pins, the PMIC/RTC line (GPA0-1), and the GIC
+lines of the SoC RTC, Wi-Fi host wake, PCIe, the modem and the MCT. Without bit 7 a console command cannot reach a
+sleeping phone: the 18 Dec "power key did not wake" run (#825) was a console `button lock`, not a key press.
+
+WDT1 (80 s) keeps running in a sleep: the wait loop feeds it on every turn (xnu, `starlte_hwdog_sleep_feed`), so a loop
+that hangs is reset 80 s later. Before that change any sleep over ~80 s ended in a CL1_WDT reset (#825).

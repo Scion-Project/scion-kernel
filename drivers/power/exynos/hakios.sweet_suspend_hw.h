@@ -27,6 +27,7 @@
 #define SWS_F_SEC_CPU_OFF       (1u << 4)       /* Stage B+: power off non-boot CPUs via PSCI CPU_OFF */
 #define SWS_F_PSCI_PROBE        (1u << 5)       /* Stage A0: read-only PSCI_VERSION / PSCI_FEATURES probe at boot */
 #define SWS_F_AUTO_WAKE         (1u << 6)       /* Stage B unattended test: wake after [15:8] s (default 15 s) */
+#define SWS_F_WAKE_USB          (1u << 7)       /* s2idle: new USB controller events (console input, an attach) wake */
 
 #define SWS_WAKE_SEC_SHIFT      8u
 #define SWS_WAKE_SEC_MASK       0xffu
@@ -58,6 +59,12 @@ static inline bool sws_sec_cpu_off_wanted(uint32_t sweetsleep) {
 }
 static inline bool sws_psci_probe_wanted(uint32_t sweetsleep) {
 	return (sweetsleep & SWS_F_PSCI_PROBE) != 0u;
+}
+
+static inline bool
+sws_usb_wake_wanted(uint32_t sweetsleep)
+{
+	return (sweetsleep & (SWS_F_S2IDLE | SWS_F_WAKE_USB)) == (SWS_F_S2IDLE | SWS_F_WAKE_USB);
 }
 
 static inline uint32_t
@@ -306,6 +313,28 @@ sws_cpd_decide(bool cpd_on, bool cpd_active, uint32_t m3_down_or_off_mask,
 #define SWS_WSPI_WLAN           (1u << 4)
 #define SWS_WSPI_MODEM          (1u << 5)
 #define SWS_WSPI_MCT            (1u << 6)
+#define SWS_WSPI_USB            (1u << 7)       /* not a GIC SPI: new DWC3 events (sws_usb_events_new) */
+
+/*
+ * USB as a wake source (SWS_F_WAKE_USB). The DWC3 at 0x10C00000 (drivers/usb/hakios.dwc3.c) is polled by the gadget's
+ * thread, not by its interrupt, and that thread does not run asleep: the controller still takes the host's OUT data
+ * into the queued TRB and adds its event to event buffer 0, so GEVNTCOUNT (+0xC40C, bytes, [15:2]) only grows while
+ * the phone sleeps. The wait loop compares it with the value at entry. Reads only: nothing is written to the
+ * controller. An all-ones read (the block not clocked) never counts as an event.
+ */
+#define SWS_DWC3_PA             0x10C00000u
+#define SWS_DWC3_SIZE           0x10000u
+#define SWS_DWC3_GEVNTCOUNT     0xc40cu
+#define SWS_DWC3_COUNT_MASK     0xfffcu
+
+static inline bool
+sws_usb_events_new(uint32_t at_entry, uint32_t now)
+{
+	if (at_entry == 0xffffffffu || now == 0xffffffffu) {
+		return false;
+	}
+	return (now & SWS_DWC3_COUNT_MASK) > (at_entry & SWS_DWC3_COUNT_MASK);
+}
 
 enum sws_wake_reason {
 	SWS_WAKE_NONE = 0,
@@ -317,6 +346,7 @@ enum sws_wake_reason {
 	SWS_WAKE_MODEM,
 	SWS_WAKE_MCT,
 	SWS_WAKE_AUTO_TIMER,
+	SWS_WAKE_USB,                   /* after the timer in the numbering: breadcrumbs keep their values */
 	SWS_WAKE_COUNT
 };
 
@@ -355,7 +385,7 @@ sws_intid_to_wspi_bit(uint32_t intid)
 	}
 }
 
-/* Decode wake sources in priority order: physical keys -> PMIC/SoC RTC -> radio/MCT -> auto-wake timer. */
+/* Decode wake sources in priority order: physical keys -> PMIC/SoC RTC -> radio/MCT -> USB -> auto-wake timer. */
 static inline enum sws_wake_reason
 sws_decode_wake_reason(uint32_t gpa0_dat, uint32_t gpa2_dat, uint32_t wake_spi_mask, bool auto_timer_expired)
 {
@@ -380,6 +410,9 @@ sws_decode_wake_reason(uint32_t gpa0_dat, uint32_t gpa2_dat, uint32_t wake_spi_m
 	if ((wake_spi_mask & SWS_WSPI_MCT) != 0u) {
 		return SWS_WAKE_MCT;
 	}
+	if ((wake_spi_mask & SWS_WSPI_USB) != 0u) {
+		return SWS_WAKE_USB;
+	}
 	if (auto_timer_expired) {
 		return SWS_WAKE_AUTO_TIMER;
 	}
@@ -391,7 +424,7 @@ sws_wake_reason_name(enum sws_wake_reason r)
 {
 	static const char *const names[SWS_WAKE_COUNT] = {
 		"none", "power-key", "bixby-key", "pmic-rtc", "soc-rtc",
-		"wlan", "modem", "mct", "auto-timer"
+		"wlan", "modem", "mct", "auto-timer", "usb"
 	};
 	return (unsigned int)r < (unsigned int)SWS_WAKE_COUNT ? names[r] : "unknown";
 }
