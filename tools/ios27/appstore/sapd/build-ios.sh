@@ -103,5 +103,11 @@ fi
 for file in CommerceKit CommerceCore CoreFP CoreFP.icxs; do
     cp "$sap_cache_dir/$file" "$stage/sap-cache/apple-assets-v2/"
 done
+# The stamp 88-appstore.sh compares: this source's main.go, this script and the root CA bundle, in that order.
+if command -v sha256sum >/dev/null 2>&1; then
+    cat "$src/main.go" "$src/build-ios.sh" "$src/../../apple-services/apple-roots.pem" | sha256sum | awk '{print $1}' > "$stage/.sapd-stamp"
+else
+    cat "$src/main.go" "$src/build-ios.sh" "$src/../../apple-services/apple-roots.pem" | shasum -a 256 | awk '{print $1}' > "$stage/.sapd-stamp"
+fi
 mv "$stage" "$out"
 echo "SAPD_DIR=$out"
