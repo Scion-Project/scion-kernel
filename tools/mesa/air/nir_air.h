@@ -699,6 +699,11 @@ const char *air_module_entry_point(void *mem_ctx, const void *bitcode, size_t si
  */
 void air_lower_panfrost_nir(nir_shader *nir);
 
+/* Whether a compute shader still reads a stage input (a kernel's [[stage_in]], MTLComputePipelineDescriptor's
+ * stageInputDescriptor): Bifrost's compiler asserts on load_input outside a vertex shader ("Unsupported shader
+ * stage"). Asked late, after pan_preprocess_nir and pan_postprocess_nir, so a read their passes remove compiles. */
+bool air_nir_compute_reads_stage_in(nir_shader *nir);
+
 /* Lowers nir->constant_data / nir_intrinsic_load_constant reads into
  * nir_load_ubo at a newly appended UBO binding (nir->info.num_ubos++). Returns
  * the assigned UBO index, or -1 if the shader has no constant_data reads.

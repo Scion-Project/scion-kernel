@@ -1700,6 +1700,11 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       struct pan_compile_inputs inputs = {.gpu_id = gpu_id};
       pan_preprocess_nir(nir, gpu_id);
       pan_postprocess_nir(nir, &inputs, &out->cs.info);
+      if (air_nir_compute_reads_stage_in(nir)) {
+         mm_set_error("mali-metal: not supported: function %s: a kernel's [[stage_in]] (a compute stage input layout, "
+                      "which the dispatch does not fetch)", fn->entry);
+         goto fail_ctx;
+      }
       pan_shader_compile(nir, &inputs, &binary, &out->cs.info);
       out->cs.info.ubo_mask = ubo_mask;
       if (binary.size == 0) {

@@ -219,6 +219,12 @@ compile_module(const char *name, const void *bc, size_t size,
 
    struct pan_shader_info pinfo;
    pan_postprocess_nir(nir, &inputs, &pinfo);
+   if (air_nir_compute_reads_stage_in(nir)) {
+      printf("REFUSED %s stage=%s reason=\"a kernel's [[stage_in]] (a compute stage input layout, which the dispatch "
+             "does not fetch)\"\n", name, mesa_shader_stage_name(nir->info.stage));
+      ralloc_free(ctx);
+      return SWEEP_REFUSED;
+   }
 
    unsigned fau_off = 32;
    NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_pan_sysvals,
