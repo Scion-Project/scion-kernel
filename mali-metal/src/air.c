@@ -430,7 +430,11 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
          continue;
       }
       const struct air_sampler_state *a = &r->sampler;
-      bool ok = a->mag_filter <= AIR_SAMPLER_LINEAR && a->min_filter <= AIR_SAMPLER_LINEAR &&
+      /* filter::bicubic (2) is taken, and sampled as linear: the Mali-G72 has no bicubic filter, Metal has none
+       * outside a function's own sampler, and the refusal it got cost the whole pipeline (cameracaptured, 20 Dec:
+       * 209 of them, kernelDownscaleAndCrop, warpCompute, disparity_refinement_sample...). Softer than Apple's by
+       * the difference of the two kernels; said once a process. */
+      bool ok = a->mag_filter <= AIR_SAMPLER_BICUBIC && a->min_filter <= AIR_SAMPLER_BICUBIC &&
                 a->mip_filter <= AIR_SAMPLER_MIP_LINEAR && a->compare_func < ARRAY_SIZE(compare) &&
                 a->border_color <= 2;
       for (unsigned c = 0; c < 3; c++)
@@ -441,9 +445,18 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
                       a->address[1], a->address[2], a->compare_func, a->border_color);
          return false;
       }
+      if (a->mag_filter == AIR_SAMPLER_BICUBIC || a->min_filter == AIR_SAMPLER_BICUBIC) {
+         static bool said;
+         if (!said)
+            mm_log("mali-metal: %s's own sampler %u asks for filter::bicubic: sampled as linear (this GPU has no bicubic "
+                   "filter); said once\n", fn->entry, r->index);
+         said = true;
+      }
       *own |= 1u << r->index;
       states[r->index] = (struct mm_own_sampler){
-         .min_filter = a->min_filter, .mag_filter = a->mag_filter, .mip_filter = a->mip_filter,
+         .min_filter = a->min_filter == AIR_SAMPLER_BICUBIC ? AIR_SAMPLER_LINEAR : a->min_filter,
+         .mag_filter = a->mag_filter == AIR_SAMPLER_BICUBIC ? AIR_SAMPLER_LINEAR : a->mag_filter,
+         .mip_filter = a->mip_filter,
          .address = {address[a->address[0]], address[a->address[1]], address[a->address[2]]},
          .compare = compare[a->compare_func], .max_anisotropy = a->max_anisotropy ? a->max_anisotropy : 1,
          .border_color = a->border_color, .lod_min = _mesa_half_to_float(a->lod_min),

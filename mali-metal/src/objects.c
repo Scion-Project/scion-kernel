@@ -3980,8 +3980,12 @@ NmbSampler *
 mmd_sampler_new(NmbDevice *d, const struct NmbSamplerDescriptor *desc)
 {
    struct mmt_sampler_desc packed;
-   if (!desc || desc->min_filter > 1 || desc->mag_filter > 1 || desc->mip_filter > 2 || desc->compare > 7 ||
-       !mmt_sampler_translate((uint32_t)desc->min_filter, (uint32_t)desc->mag_filter, (uint32_t)desc->mip_filter,
+   /* a min or mag filter of 2: bicubic, as a function's own sampler names it (src/air.c); cameracaptured makes
+    * descriptors with it (20 Dec: "filters 0/2"). Sampled as linear, as there. */
+   const uint64_t min_filter = desc && desc->min_filter == 2 ? 1 : desc ? desc->min_filter : 0;
+   const uint64_t mag_filter = desc && desc->mag_filter == 2 ? 1 : desc ? desc->mag_filter : 0;
+   if (!desc || min_filter > 1 || mag_filter > 1 || desc->mip_filter > 2 || desc->compare > 7 ||
+       !mmt_sampler_translate((uint32_t)min_filter, (uint32_t)mag_filter, (uint32_t)desc->mip_filter,
                               (uint32_t)desc->s_address, (uint32_t)desc->t_address, (uint32_t)desc->r_address,
                               (uint32_t)desc->compare, desc->lod_min, desc->lod_max, 0.0f, 1,
                               (uint32_t)desc->border_color, desc->normalized != 0, &packed)) {
