@@ -68,6 +68,7 @@ void hakios_mali_room(void);
 bool hakios_mali_refused(uint32_t owner);
 void hakios_mali_forget(uint32_t owner);
 bool hakios_mali_wait(uint64_t seq, uint64_t timeout_ns);
+extern uint64_t mali_queued_seq;                        /* the newest job's number; a client's jobs are numbered with gMaliLock held */
 void hakios_mali_paired(void);                          /* a kHakiosMaliSubmit2 request taken (its minute line says them) */
 void hakios_mali_status_page(volatile uint64_t * done); /* the page's word it writes as each job is done (NULL: none) */
 int proc_selfpid(void);                                 /* bsd/kern/kern_proc.c */
@@ -1232,7 +1233,11 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 	case kHakiosMaliSurfaceSeq: {
 		MiniIOSurface * surface = MiniIOSurfaceCopy(r.sseq.surface);
 
-		if (surface != NULL) {
+		/* a job that does not exist yet: the display would wait its whole timeout for it at every frame (HakiosMaliDrawn) */
+		if (surface != NULL && r.sseq.seq != MALI_SEQ_PENDING && r.sseq.seq > mali_queued_seq) {
+			MiniIOSurfaceDrop(surface);
+			ret = kIOReturnBadArgument;
+		} else if (surface != NULL) {
 			/* drawing begins into a surface the display still holds (queued or being copied): what it
 			 * shows would be part this frame, part the next -- counted, the first few by name */
 			static uint32_t overDisplayed;
