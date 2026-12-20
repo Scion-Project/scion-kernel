@@ -73,8 +73,8 @@ tools/mesa/air/air_to_nir.c                               7605  # +82 (#851): cl
 tools/mesa/hakios-drm/hakios.drm.c                        2184  # +423 (#888): the Note9's fewer round trips to HakiosMali (cooblg)
 tools/metal/bridge/NativeMetalObjects.rs                  2618
 tools/metal/owesclass.py                                  1002
-tools/ios27/apple-auth-compat/anisetted/unixnu_anisetted.mm  3325  # UniXNU PR #381 (MbedTLS TLS extracted to unixnu_tls.h; lowered from 3312)
-tools/ios27/apple-auth-compat/ios_auth_compat.m              2450  # UniXNU PR #381 (+29: App Store / iTunes / Music HTTPS Anisette & daemon coverage)
+tools/ios27/apple-auth-compat/anisetted/unixnu_anisetted.mm  3261  # UniXNU PR #381 (MbedTLS TLS extracted to unixnu_tls.h; lowered from 3312)
+tools/ios27/apple-auth-compat/ios_auth_compat.m              2296  # UniXNU PR #381 (+29: App Store / iTunes / Music HTTPS Anisette & daemon coverage)
 tools/ios27/apple-compat-suites/airdrop-compat/AirdropCompat.mm  1514  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/ids-compat/IdsCompat.mm           995  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/music-bridge/MusicBridge.mm      2124  # UniXNU PR #381 (verbatim upstream port)

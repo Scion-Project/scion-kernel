@@ -120,6 +120,21 @@ mm_test_depth_abi(void)
    NmbRenderPipeline *rp_z = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
    CHECK(rp_z, "a depth-only pipeline: %s", mmd_last_error());
 
+   /* fragmentFunction nil (Metal's depth-only pipeline; 20 Dec: WeatherFace, Setup and WidgetRenderer_Snapshots were
+    * refused here and sent to metal2vulkan): made, with and without a colour attachment; no vertex function still refuses */
+   rpd->fragment = NULL;
+   NmbRenderPipeline *rp_nofs = vs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp_nofs, "a depth-only pipeline with no fragment function: %s", mmd_last_error());
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   NmbRenderPipeline *rp_nofs_c = vs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp_nofs_c, "a pipeline with a colour attachment and no fragment function: %s", mmd_last_error());
+   rpd->vertex = NULL;
+   CHECK(!mmd_render_pipeline_new(dev, rpd) && strstr(mmd_last_error(), "without a vertex function"),
+         "a pipeline with no vertex function: %s", mmd_last_error());
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){0};
+
    /* depthCompareFunction Less, depthWriteEnabled; front stencil Equal / Keep, IncrementClamp, Replace, masks 0x0f and
     * 0xf0; back stencil nil (Metal's default: always, keep) */
    struct NmbDepthStencilDescriptor dsd = {
@@ -184,6 +199,8 @@ mm_test_depth_abi(void)
                mmd_render_set_depth_stencil(zenc, ds) && mmd_render_set_depth_bias(zenc, 1.0f, 0.0f, 0.0f),
             "depth-only bindings: %s", mmd_last_error());
       CHECK(mmd_render_draw(zenc, 4, 0, 4, 1, 0), "a depth-only draw: %s", mmd_last_error());
+      CHECK(rp_nofs && mmd_render_set_pipeline(zenc, rp_nofs) && mmd_render_draw(zenc, 4, 0, 4, 1, 0),
+            "a depth-only draw with no fragment function: %s", mmd_last_error());
       CHECK(mmd_encoder_end(zenc), "end: %s", mmd_last_error());
    }
    CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0, "commit: %s", mmd_last_error());
@@ -280,6 +297,8 @@ mm_test_depth_abi(void)
    mmd_depth_stencil_release(ds);
    mmd_render_pipeline_release(rp);
    mmd_render_pipeline_release(rp_z);
+   mmd_render_pipeline_release(rp_nofs);
+   mmd_render_pipeline_release(rp_nofs_c);
    mmd_function_release(vs);
    mmd_function_release(fs);
    mmd_library_release(lib);

@@ -109,55 +109,6 @@ unixnu_log(const char *fmt, ...)
     va_end(ap);
 }
 
-/*
- * A line on the kernel's console whatever UNIXNU_AUTH_VERBOSE says. On iOS 27.3 there is no shell to read a log
- * file with, and the sign-in path (akd, this library, the loopback Anisette daemon) said nothing anywhere: a
- * failed sign-in left "Verification Failed" on the screen and AKAuthenticationError -7023 in the App Store, with
- * no word on which step refused. Few lines, each counted by its caller; raw open/write so it works before and
- * after anything else does.
- */
-static void
-unixnu_console(const char *fmt, ...)
-{
-    char line[640];
-    int n = snprintf(line, sizeof(line), "unixnu_ios_auth[%s]: ", g_proc);
-    va_list ap;
-
-    if (n < 0 || n >= (int)sizeof(line)) {
-        return;
-    }
-    va_start(ap, fmt);
-    int m = vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
-    va_end(ap);
-    if (m < 0) {
-        return;
-    }
-    size_t len = strlen(line);
-    int fd = open("/dev/console", O_WRONLY | O_NONBLOCK);
-    if (fd >= 0) {
-        (void)write(fd, line, len);
-        close(fd);
-    }
-}
-
-/* why the loopback Anisette answer was not usable: said the first few times, and the first time it is */
-static void
-unixnu_anisette_said(const char *what, int err)
-{
-    static int failures, successes;
-
-    if (what == NULL) {
-        if (__atomic_fetch_add(&successes, 1, __ATOMIC_RELAXED) == 0) {
-            unixnu_console("anisette: 127.0.0.1 answers with the machine headers (after %d failure(s))\n",
-                __atomic_load_n(&failures, __ATOMIC_RELAXED));
-        }
-        return;
-    }
-    if (__atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED) < 8) {
-        unixnu_console("anisette: no machine headers from the loopback daemon: %s (errno %d)\n", what, err);
-    }
-}
-
 static int
 unixnu_open_retry(const char *path, int flags)
 {
@@ -459,7 +410,6 @@ unixnu_loopback_anisette_get(const char *override_path, bool bypass_cache)
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
-        unixnu_anisette_said("connect refused or timed out: unixnu-anisetted is not listening", errno);
         close(fd);
         return nil;
     }
@@ -489,7 +439,6 @@ unixnu_loopback_anisette_get(const char *override_path, bool bypass_cache)
 
     char *body = strstr(resp, "\r\n\r\n");
     if (body == NULL) {
-        unixnu_anisette_said(total == 0u ? "connected, no answer in 4 s" : "an answer with no header's end", errno);
         return nil;
     }
     body += 4;
@@ -506,11 +455,8 @@ unixnu_loopback_anisette_get(const char *override_path, bool bypass_cache)
     NSDictionary *dict = (NSDictionary *)parsed;
     if (![dict[@"X-Apple-I-MD-M"] isKindOfClass:[NSString class]] ||
         ![dict[@"X-Apple-I-MD"] isKindOfClass:[NSString class]]) {
-        /* the daemon answers {"provisioned":false} when its provisioning with Apple did not go through */
-        unixnu_anisette_said("the daemon answered, but it is not provisioned (its own lines say which step failed)", 0);
         return nil;
     }
-    unixnu_anisette_said(NULL, 0);
 
     pthread_mutex_lock(&g_ani_mu);
     g_ani_hdrs_cached = [dict copy];
@@ -2289,103 +2235,6 @@ unixnu_image_added(const struct mach_header *hdr, intptr_t slide)
     unixnu_install_active_hooks();
 }
 
-/*
- * akd's own errors, named. "Verification Failed" is all a refused sign-in shows, and AuthKit's error reaches the
- * App Store as a bare AKAuthenticationError code. Here every NSError akd makes in an AuthKit/AppleID/Anisette
- * domain is said once per (domain, code), with what it wraps, the names (not the values) of its userInfo keys and
- * where it was made (image + offset): the step that refused, and whether it was the server, the Anisette data or
- * something local. akd only; at most 60 lines a run.
- */
-#include <dlfcn.h>
-#include <execinfo.h>
-
-static id (*orig_error_init)(id, SEL, id, NSInteger, id);
-
-static bool
-unixnu_error_domain_watched(NSString *domain)
-{
-    return [domain hasPrefix:@"AK"] || [domain hasPrefix:@"com.apple.AuthKit"] ||
-           [domain hasPrefix:@"com.apple.AppleIDAuthSupport"] || [domain hasPrefix:@"AIDA"] ||
-           [domain hasPrefix:@"AASignIn"] || [domain hasPrefix:@"com.apple.appleaccount"] ||
-           [domain hasPrefix:@"com.apple.ak"];
-}
-
-static id
-hook_error_init(id self, SEL _cmd, id domain, NSInteger code, id info)
-{
-    static struct { char domain[48]; long code; } seen[60];
-    static int n_seen;
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-
-    if ([domain isKindOfClass:[NSString class]] && unixnu_error_domain_watched((NSString *)domain)) {
-        const char *d = [(NSString *)domain UTF8String];
-        bool is_new = true;
-
-        pthread_mutex_lock(&mu);
-        for (int i = 0; i < n_seen; i++) {
-            if (seen[i].code == (long)code && strncmp(seen[i].domain, d, sizeof(seen[i].domain) - 1u) == 0) {
-                is_new = false;
-                break;
-            }
-        }
-        if (is_new && n_seen < 60) {
-            strlcpy(seen[n_seen].domain, d, sizeof(seen[n_seen].domain));
-            seen[n_seen++].code = (long)code;
-        } else {
-            is_new = false;
-        }
-        pthread_mutex_unlock(&mu);
-        if (is_new) {
-            char keys[200] = "", under[96] = "none", from[220] = "";
-            void *frames[6];
-            int depth = backtrace(frames, 6);
-
-            if ([info isKindOfClass:[NSDictionary class]]) {
-                id u = [(NSDictionary *)info objectForKey:NSUnderlyingErrorKey];
-
-                for (id k in (NSDictionary *)info) {
-                    if ([k isKindOfClass:[NSString class]]) {
-                        strlcat(keys, [(NSString *)k UTF8String], sizeof(keys));
-                        strlcat(keys, " ", sizeof(keys));
-                    }
-                }
-                if ([u isKindOfClass:[NSError class]]) {
-                    snprintf(under, sizeof(under), "%.60s %ld", [[(NSError *)u domain] UTF8String],
-                        (long)[(NSError *)u code]);
-                }
-            }
-            for (int i = 1; i < depth; i++) {
-                Dl_info where;
-                char one[56];
-
-                memset(&where, 0, sizeof(where));
-                if (dladdr(frames[i], &where) != 0 && where.dli_fname != NULL) {
-                    const char *base = strrchr(where.dli_fname, '/');
-
-                    snprintf(one, sizeof(one), " %.30s+%#lx", base != NULL ? base + 1 : where.dli_fname,
-                        (unsigned long)((uintptr_t)frames[i] - (uintptr_t)where.dli_fbase));
-                    strlcat(from, one, sizeof(from));
-                }
-            }
-            unixnu_console("error %.47s %ld made; wraps %s; userInfo keys: %s; from%s\n", d, (long)code, under,
-                keys[0] != 0 ? keys : "(none)", from);
-        }
-    }
-    return orig_error_init(self, _cmd, domain, code, info);
-}
-
-static void
-unixnu_watch_akd_errors(void)
-{
-    Method m = class_getInstanceMethod([NSError class], @selector(initWithDomain:code:userInfo:));
-
-    if (m != NULL && orig_error_init == NULL) {
-        orig_error_init = (id (*)(id, SEL, id, NSInteger, id))method_getImplementation(m);
-        method_setImplementation(m, (IMP)hook_error_init);
-        unixnu_console("akd's AuthKit errors are said here from now on (the first of each domain and code)\n");
-    }
-}
-
 __attribute__((constructor))
 static void
 unixnu_ios_auth_compat_init(void)
@@ -2439,9 +2288,6 @@ unixnu_ios_auth_compat_init(void)
                         strcmp(g_proc, "storebookkeeperd") == 0;
 
     unixnu_install_active_hooks();
-    if (g_is_akd) {
-        unixnu_watch_akd_errors();
-    }
     if (g_is_cdpd || g_is_cloudd || g_is_apsd || g_is_icloud_auth_client) {
         __atomic_store_n(&g_in_add_image, 1, __ATOMIC_RELEASE);
         _dyld_register_func_for_add_image(unixnu_image_added);
