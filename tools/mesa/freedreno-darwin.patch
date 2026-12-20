@@ -262,7 +262,7 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
    soversion : host_machine.system() == 'windows' ? '' : '8',
 --- a/src/gallium/targets/osmesa/osmesa_target.c
 +++ b/src/gallium/targets/osmesa/osmesa_target.c
-@@ -26,6 +26,87 @@
+@@ -26,6 +26,102 @@
  
  #include "sw/null/null_sw_winsys.h"
  
@@ -332,8 +332,23 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
 +
 +   if (gpu_fd < 0 || hakios_drm_surface(gpu_fd, &s) != 0)
 +      return NULL;
-+   if (s.pixel_format != 0x42475241 /* 'BGRA' */ || s.planes != 0)
++   if (s.planes != 0)
 +      return NULL;
++   switch (s.pixel_format) {
++   case 0x42475241: /* 'BGRA' */ templ.format = PIPE_FORMAT_B8G8R8A8_UNORM; break;
++   case 0:          /* client-wrapped BGRA */
++      if (s.row_bytes < s.width * 4)
++         return NULL;
++      templ.format = PIPE_FORMAT_B8G8R8A8_UNORM;
++      break;
++   case 0x52474241: /* 'RGBA' */ templ.format = PIPE_FORMAT_R8G8B8A8_UNORM; break;
++   case 0x52476841: /* 'RGhA' */ templ.format = PIPE_FORMAT_R16G16B16A16_FLOAT; break;
++   case 0x41303038: /* 'A008' */ templ.format = PIPE_FORMAT_A8_UNORM; break;
++   case 0x4c303038: /* 'L008' */ templ.format = PIPE_FORMAT_L8_UNORM; break;
++   case 0x4c413038: /* 'LA08' */ templ.format = PIPE_FORMAT_L8A8_UNORM; break;
++   default:
++      return NULL;
++   }
 +   /* (the surface comes in as Linux's buffers come in by file descriptor: see hakios-drm) */
 +   templ.width0 = s.width;
 +   templ.height0 = s.height;
@@ -350,7 +365,7 @@ Only in b2/src/gallium/frontends/osmesa: osmesa.c.orig
  
  struct pipe_screen *
  osmesa_create_screen(void);
-@@ -37,6 +118,12 @@
+@@ -37,6 +133,12 @@
     struct sw_winsys *winsys;
     struct pipe_screen *screen;
  

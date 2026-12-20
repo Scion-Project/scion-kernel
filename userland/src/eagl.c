@@ -918,25 +918,54 @@ surface_mirrored(struct eagl *e, struct image *image)
 }
 
 /*
+ * The Mali-G71 (the Galaxy S8's and Note8's Exynos 8895, GL_RENDERER "Mali-G71 (Panfrost)"), where
+ * scion-greatlte and S8-iOS found these right: more surface formats shared (surface_shared), planes
+ * of one or two channels packed tight (surface_to_texture) and the mirror filled by the GPU
+ * (mirror_to_texture). Any other GPU -- the Galaxy S9's Mali-G72 among them -- keeps its own way.
+ */
+static bool
+mali_g71(void)
+{
+	static int g71 = -1;
+
+	if (g71 < 0) {
+		const char *renderer = (const char *)glGetString(GL_RENDERER);
+
+		g71 = renderer != NULL && strstr(renderer, "Mali-G71") != NULL;
+	}
+	return g71 != 0;
+}
+
+/*
  * Make a texture, which is bound, of its IOSurface's own memory, if that is what is asked for
- * (the whole of a surface of blue-first pixels, the same way up) and the library can do it.
+ * (the whole of a surface of blue-first pixels, the same way up; on the Mali-G71 also RGBA bytes,
+ * RGBA half floats, A8, L8 and LA8, each in its own pixel format) and the library can do it.
  */
 static bool
 surface_shared(struct eagl *e, struct image *image)
 {
 	IOSurfaceRef surface = image->surface;
+	uint32_t pf = IOSurfaceGetPixelFormat(surface);
+	bool fmt_ok = !mali_g71() ? image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE : (
+	    (image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE &&
+	    (pf == 0x42475241u /* BGRA */ || (pf == 0 && IOSurfaceGetBytesPerElement(surface) == 4))) ||
+	    (image->format == GL_RGBA && image->type == GL_UNSIGNED_BYTE && pf == 0x52474241u /* RGBA */) ||
+	    (image->format == GL_RGBA && image->type == 0x140bu /* GL_HALF_FLOAT_OES */ && pf == 0x52476841u /* RGhA */) ||
+	    (image->format == 0x1906u /* GL_ALPHA */ && image->type == GL_UNSIGNED_BYTE && pf == 0x41303038u /* A008 */) ||
+	    (image->format == 0x1909u /* GL_LUMINANCE */ && image->type == GL_UNSIGNED_BYTE && pf == 0x4c303038u /* L008 */) ||
+	    (image->format == 0x190au /* GL_LUMINANCE_ALPHA */ && image->type == GL_UNSIGNED_BYTE && pf == 0x4c413038u /* LA08 */));
 
-	if (!share_surfaces || image->invert || image->alpha_first || image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ||
+	if (!share_surfaces || image->invert || image->alpha_first || !fmt_ok ||
 	    image->plane != 0 || (size_t)image->width != IOSurfaceGetWidth(surface) ||
 	    (size_t)image->height != IOSurfaceGetHeight(surface) ||
 	    !hakios_gl_surface_texture(e->gl, IOSurfaceGetID(surface))) {
 		/* why a surface is copied rather than its memory used: the first ones of a run, for the copies to be made fewer */
 		if (e->refused < 40) {
 			say("hakios-gl: surface %u ('%.4s' %zu x %zu) copied, not shared: %s%s%s%s%s%s\n", IOSurfaceGetID(surface),
-			    (const char *)&(uint32_t){ OSSwapInt32(IOSurfaceGetPixelFormat(surface)) }, IOSurfaceGetWidth(surface),
+			    (const char *)&(uint32_t){ OSSwapInt32(pf) }, IOSurfaceGetWidth(surface),
 			    IOSurfaceGetHeight(surface), !share_surfaces ? "sharing off; " : "", image->invert ? "turned over; " : "",
 			    image->alpha_first ? "alpha first; " : "",
-			    image->format != GL_BGRA || image->type != GL_UNSIGNED_BYTE ? "not BGRA bytes; " : "",
+			    !fmt_ok ? "format unsupported; " : "",
 			    image->plane != 0 ? "a plane; " : "",
 			    (size_t)image->width != IOSurfaceGetWidth(surface) || (size_t)image->height != IOSurfaceGetHeight(surface) ?
 			    "a part of it; " : "(the library refused)");
@@ -1022,7 +1051,42 @@ surface_to_texture(struct eagl *e, struct image *image)
 		return;
 	}
 	base = planar ? IOSurfaceGetBaseAddressOfPlane(surface, image->plane) : IOSurfaceGetBaseAddress(surface);
-	if ((image->invert || alpha_first) && (flipped = calloc(row, (size_t)image->height)) != NULL) {
+	bool pack_tight = planar && (image->format == 0x1903 /* GL_RED */ || image->format == 0x8227 /* GL_RG */) && mali_g71();
+	if (pack_tight) {
+		static uint8_t *pack_buf;
+		static size_t pack_cap;
+		size_t dst_row = (size_t)image->width * pixel;
+		size_t need = dst_row * (size_t)image->height;
+
+		if (need > pack_cap) {
+			uint8_t *nb = realloc(pack_buf, need);
+
+			if (nb != NULL) {
+				pack_buf = nb;
+				pack_cap = need;
+			}
+		}
+		if (pack_buf != NULL && need <= pack_cap) {
+			for (int tries = 0; tries < 2; tries++) {
+				uint32_t s1 = IOSurfaceGetSeed(surface);
+
+				for (GLsizei y = 0; y < image->height; y++) {
+					const uint8_t *from = base + row * (size_t)(image->invert ? image->height - 1 - y : y);
+					uint8_t *to = pack_buf + dst_row * (size_t)y;
+
+					memcpy(to, from, dst_row < row ? dst_row : row);
+				}
+				uint32_t s2 = IOSurfaceGetSeed(surface);
+
+				seed = s2;
+				if (s1 == s2) {
+					break;
+				}
+			}
+			row = dst_row;
+			base = pack_buf;
+		}
+	} else if ((image->invert || alpha_first) && (flipped = calloc(row, (size_t)image->height)) != NULL) {
 		for (GLsizei y = 0; y < image->height; y++) {
 			const uint8_t *from = base + row * (size_t)(image->invert ? image->height - 1 - y : y);
 			uint8_t *to = flipped + row * (size_t)y;
@@ -1044,7 +1108,7 @@ surface_to_texture(struct eagl *e, struct image *image)
 	}
 	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
 	glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(row / pixel));
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, pack_tight ? 0 : (GLint)(row / pixel));
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexImage2D(image->to, 0, (GLint)internal_format(image->internal, image->format), image->width, image->height, 0,
 	    image->format, image->type, base);
@@ -1150,7 +1214,7 @@ target_to_surface(struct eagl *e, struct image *image)
  * target_to_surface()): the mirror is the surface's memory as the GPU has it, so a surface
  * attached again -- the display's buffers, every frame -- is not uploaded from memory. Only where
  * the library says the mirror is the surface (HAKIOS_GL_MIRROR_FILL in the environment of a
- * library that keeps them in step, gfx's); false: fill it the usual way.
+ * library that keeps them in step, gfx's), and on the Mali-G71 (mali_g71); false: fill it the usual way.
  */
 static bool
 mirror_to_texture(struct eagl *e, struct image *image)
@@ -1159,7 +1223,7 @@ mirror_to_texture(struct eagl *e, struct image *image)
 	GLint read = 0, draw = 0;
 
 	if (fill < 0) {
-		fill = strstr(hakios_gl_library(), "gfx") != NULL;
+		fill = strstr(hakios_gl_library(), "gfx") != NULL || mali_g71();
 	}
 	if (!fill || image->mirror == 0) {
 		return false;
