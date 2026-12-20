@@ -92,6 +92,8 @@ store_size(const struct air_module *m, const struct air_type *t)
    }
 }
 
+/* Never 0, whatever the datalayout says: an "f32:0" or "v64:4" (an alignment under a byte) would make it 0, and
+ * ALIGN_NPOT asserts on a 0 alignment (air_fuzz_test, a mutated datalayout reaching a getelementptr, #869). */
 unsigned
 air_type_abi_align(const struct air_module *m, const struct air_type *t)
 {
@@ -99,7 +101,7 @@ air_type_abi_align(const struct air_module *m, const struct air_type *t)
    switch (t->kind) {
    case AIR_TYPE_INT: {
       unsigned a = layout_lookup(m, 'i', t->bits, &found);
-      return a ? a / 8 : MAX2(1, util_next_power_of_two(DIV_ROUND_UP(t->bits, 8)));
+      return a ? MAX2(1, a / 8) : MAX2(1, util_next_power_of_two(DIV_ROUND_UP(t->bits, 8)));
    }
    case AIR_TYPE_HALF:
    case AIR_TYPE_BFLOAT:
@@ -107,7 +109,7 @@ air_type_abi_align(const struct air_module *m, const struct air_type *t)
    case AIR_TYPE_DOUBLE: {
       unsigned bits = air_type_bit_size(t);
       unsigned a = layout_lookup(m, 'f', bits, &found);
-      return found ? a / 8 : bits / 8;
+      return MAX2(1, found ? a / 8 : bits / 8);
    }
    case AIR_TYPE_POINTER:
       return 8; /* p:64:64:64 */
@@ -115,7 +117,7 @@ air_type_abi_align(const struct air_module *m, const struct air_type *t)
       unsigned bits = t->count * air_type_bit_size(t->elem);
       unsigned a = layout_lookup(m, 'v', bits, &found);
       if (found)
-         return a / 8;
+         return MAX2(1, a / 8);
       return MAX2(1, util_next_power_of_two64(store_size(m, t)));
    }
    case AIR_TYPE_ARRAY:
