@@ -161,6 +161,12 @@ are `default n` and on only in that device's own configuration.
   port to the Galaxy Note8, greatlte, the same SoC, on the HakiOS authors' kernel; its LICENSE: drivers/ and xnu/files/ under the
   Apple Public Source License 2.0, the rest MIT); those parts carry Rafi Saputra's name as their commits' author. Nothing of
   either is Apple's, a firmware or a prebuilt binary; their IPSW-derived device trees and firmware stay with their users.
+- The Galaxy Note9's (crownlte) original port: cooblg's (github.com/cooblg/scion-kernel, branch note9, to f75fcb45, a fork of
+  this repository, 19 November - 6 December 2026, run on an SM-N960N), ported under its author's name, each commit naming its
+  source commits: the Mali, Exynos 9810 power, charger, Wi-Fi and touch work (drivers/, APSL-2.0, LICENSE.APSL; tools/mesa,
+  MIT), the loader's Note9 RAM ranges (xnuloader/, MIT), and on the fork the M3s' off path, the GIC park fix and the shutdown
+  watch (Scion-Project/xnu#177, APSL-2.0). Its register values and sequences are Samsung's, read in Samsung's GPL kernel and
+  device trees (facts). devices/crownlte's states and its origin line credit it (Scion-Project/scion-crownlte).
 
 Fetched at build time, never committed:
 
