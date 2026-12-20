@@ -243,6 +243,8 @@ core     bsd/dev/hakios.platform.c
 core     bsd/dev/hakios.dev_strict.h
 core     bsd/dev/hakios.lowmem.h
 core     bsd/dev/hakios.stubs.c
+core     bsd/dev/hakios.dark.h
+core     bsd/dev/hakios.gic.h
 core     bsd/dev/hakios.systrace.c
 core     bsd/dev/hakios.exec.c
 soc/exynos bsd/dev/hakios.exynos_hsi2c.c

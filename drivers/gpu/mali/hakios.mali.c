@@ -16,9 +16,10 @@
  *   mali_max=MHZ        a level above 572 MHz, only if the APM's own G3D table (DVFS 4) has one at or below MHZ with a
  *                       voltage BUCK6 can give (950 mV at most): added as the top level, its M/P/S solved for PLL_1018X.
  *                       Samsung's star2 tree stops at 572 (gpu_max_clock_limit); this is beyond it. Default: none.
- *   mali_dvs=1          with mali_gov=1: BUCK6 follows the level, at the APM's voltage for it + mali_dvs_margin (uV,
- *                       default 25000), never below mali_dvs_floor (uV, default 800000: gpu_default_voltage) nor above
- *                       950 mV; raised before a switch up, lowered after a switch down. Default 0: 950 mV throughout.
+ *   mali_dvs=0          (on by default) with mali_gov=1, BUCK6 follows the level, at the APM's voltage for it +
+ *                       mali_dvs_margin (uV, default 25000), never below mali_dvs_floor (uV, default 800000:
+ *                       gpu_default_voltage) nor above 950 mV; raised before a switch up, lowered after a switch down (a
+ *                       GPU's energy for the same work goes with the square of its voltage). mali_dvs=0: 950 mV throughout.
  *   mali_pll=0          leave PLL_G3D as the boot set it; the step stops if it is not running.
  *   mali_acpm=0         do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
  *   mali_fastmap=0      walk the page tables through the GPU's caches; each buffer entered is then an MMU update of AS 0.
@@ -26,6 +27,14 @@
  *   mali_gov=1          the clock follows the load (see gov_window()). Needs mali_pll and mali_acpm.
  *   mali_gov_frame=MHZ  clock floor while frames are shown (default 572; 0: none).
  *   mali_nap_us=US      poll interval for a job still running after its first 200 us, clamped to 10..1000 (default 50).
+ *   mali_irq=0          (on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_MALI_JOB_INTID)
+ *                       instead of naps of mali_nap_us; mali_irq_us=US (default 1000) is the longest sleep before a look
+ *                       anyway, and mali_spin_us=US (default 0) how long the status is looked at before the first sleep.
+ *                       mali_irq=0: naps as before.
+ *   mali_flushred=0     (on by default) the GPU's flush reduction (Linux panfrost's JS_CONFIG_ENABLE_FLUSH_REDUCTION): a
+ *                       chain carries the GPU's flush count from when it was queued, and the cache flush at its start is
+ *                       left out when one happened since (the end flush of the chain before, nearly always).
+ *   mali_idle_off=0     (on by default) with the screen dark and no job for 2 s, the shader cores, tiler and L2 off.
  *
  * The user client is opened by backboardd, which does not run as root. Nothing here or in hakios.mali.cpp needs root.
  *
@@ -39,6 +48,8 @@
 #include <kern/clock.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
+#include <kern/thread_call.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <sys/kauth.h>
@@ -52,6 +63,8 @@
 #include <vm/vm_kern.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.mali_va.h"
+#include "hakios.gic.h"
+#include "hakios.dark.h"
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.dev_strict.h"
@@ -132,7 +145,7 @@ static struct g3d_rate { uint32_t mhz, m, p, s, uv; } g3d_rates[G3D_RATES_MOST] 
 	{ 572, 176, 4, 1, 0 },                  /* 1144 */
 };
 static unsigned g3d_nrates = 3;                 /* a fourth only with mali_max (g3d_apm_levels()) */
-static uint32_t mali_max, mali_dvs, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
+static uint32_t mali_max, mali_dvs = EXYNOS_MALI_NOTE9_DEFAULT, mali_dvs_margin = 25000, mali_dvs_floor = 800000;
 static uint32_t mali_mhz = 260;
 static bool pll_quiet;                          /* the governor's switches: a line only when one fails */
 static uint32_t mali_pll = EXYNOS_MALI_DTZPC_G3D != 0; /* mali_pll=0: PLL_G3D as the boot left it (the default without DTZPC) */
@@ -276,8 +289,7 @@ static uint32_t gl_said, gl_middle;
  * 14 to 18 ms a frame unbound. The Metal driver binds its render thread and its worker to the big cores.
  */
 extern void *cpu_to_processor(int cpu);
-extern void *thread_bind(void *processor);
-extern int thread_block(void *continuation);
+extern void *thread_bind(void *processor);       /* (osfmk's, MACH_KERNEL_PRIVATE in kern/sched_prim.h) */
 extern unsigned int real_ncpus;
 
 static int
@@ -404,6 +416,9 @@ pause_us(uint32_t us)
 #define JS_CONFIG_NEXT      0x58
 #define JS_COMMAND_NEXT     0x60
 #define JS_CONFIG           ((3u << 8) | (3u << 12) | (8u << 16))  /* AS 0, caches flushed both ends */
+#define JS_CONFIG_FLUSH_REDUCTION (1u << 14) /* panfrost_regs.h: JS_CONFIG_ENABLE_FLUSH_REDUCTION */
+#define JS_FLUSH_ID_NEXT    0x70        /* panfrost_regs.h */
+#define GPU_LATEST_FLUSH_ID 0x38        /* panfrost_regs.h: the GPU's count of cache flushes */
 
 #define AS0                 0x2400
 #define AS_TRANSTAB_LO      0x00
@@ -471,6 +486,89 @@ gpu_cores_on(const char **which)
 }
 
 /*
+ * mali_idle_off (on by default; mali_idle_off=0 turns it off): with the screen dark and no job for IDLE_OFF_MS, the shader cores,
+ * the tiler and the L2 are powered off -- the caches cleaned and invalidated first, as kbase does before the L2 goes --
+ * and on again (gpu_cores_on()) before the next job or MMU update. Until now they were powered on once at step 7 and
+ * never off: 18 shader cores leaking under BUCK6 all day with the screen dark (round 23's 320 mA floor). The G3D domain
+ * itself stays on (its protection controller's save and restore are only made at a halt). With mali_lock held.
+ */
+#define SHADER_PWROFF       0x1c0
+#define TILER_PWROFF        0x1d0
+#define L2_PWROFF           0x1e0
+#define SHADER_PWRTRANS     0x200
+#define TILER_PWRTRANS      0x210
+#define L2_PWRTRANS         0x220
+#define GPU_CMD_CLEAN_INV   8u
+#define IRQ_CLEAN_DONE      (1u << 17)
+#define IDLE_OFF_MS         2000
+static uint32_t mali_idle_off = EXYNOS_MALI_NOTE9_DEFAULT;
+static bool cores_off;
+static uint64_t last_job_end;
+static uint32_t idle_offs, idle_ons;
+
+static void
+cores_ensure_on(void)
+{
+	const char *which = NULL;
+
+	if (!cores_off) {
+		return;
+	}
+	cores_off = false;
+	idle_ons++;
+	if (!gpu_cores_on(&which)) {
+		say("mali: idle off: %s did not power up again: idle off stops\n", which);
+		mali_idle_off = 0;
+	} else if (idle_ons <= 3 || idle_ons % 100 == 0) {
+		say("mali: idle off: the cores on again for a job (%u times)\n", idle_ons);
+	}
+}
+
+static void
+cores_power_off(void)
+{
+	uint32_t tiler = rd(mali, TILER_PRESENT);
+	const char *failed = NULL, *which = NULL;
+
+	wr(mali, GPU_INT_CLEAR, IRQ_CLEAN_DONE);
+	wr(mali, GPU_CMD, GPU_CMD_CLEAN_INV);
+	if (!wait_for(mali, GPU_INT_RAWSTAT, IRQ_CLEAN_DONE, IRQ_CLEAN_DONE, CORES_WAIT_US)) {
+		failed = "the caches' clean";
+	}
+	wr(mali, GPU_INT_CLEAR, IRQ_CLEAN_DONE);
+	if (failed == NULL) {
+		wr(mali, SHADER_PWROFF, shader_mask);
+		wr(mali, TILER_PWROFF, tiler);
+		if (!wait_for(mali, SHADER_READY, shader_mask, 0, CORES_WAIT_US) ||
+		    !wait_for(mali, SHADER_PWRTRANS, shader_mask, 0, CORES_WAIT_US) ||
+		    !wait_for(mali, TILER_READY, tiler, 0, CORES_WAIT_US) || !wait_for(mali, TILER_PWRTRANS, tiler, 0, CORES_WAIT_US)) {
+			failed = "the shader cores or the tiler going off";
+		}
+	}
+	if (failed == NULL) {
+		wr(mali, L2_PWROFF, l2_mask);
+		if (!wait_for(mali, L2_READY, l2_mask, 0, CORES_WAIT_US) || !wait_for(mali, L2_PWRTRANS, l2_mask, 0, CORES_WAIT_US)) {
+			failed = "the L2 going off";
+		}
+	}
+	if (failed != NULL) {
+		say("mali: idle off: %s did not finish (shader %#x, tiler %#x, L2 %#x ready): all on again, idle off stops\n",
+		    failed, rd(mali, SHADER_READY), rd(mali, TILER_READY), rd(mali, L2_READY));
+		mali_idle_off = 0;
+		if (!gpu_cores_on(&which)) {
+			say("mali: idle off: %s did not power up again\n", which);
+		}
+		return;
+	}
+	cores_off = true;
+	idle_offs++;
+	if (idle_offs <= 3 || idle_offs % 100 == 0) {
+		say("mali: idle off: the screen dark and no job for %u ms: shader cores, tiler and L2 off (%u times)\n",
+		    IDLE_OFF_MS, idle_offs);
+	}
+}
+
+/*
  * The smallest job there is, in a page of the kernel's own: a job header that says "write value", and its payload:
  * where to write, what kind of value (a 32-bit immediate), and the value. The target is the same page, 0x800 further
  * on. `gpu` is the address the GPU knows the page by: its physical address in identity mode, or wherever the page
@@ -512,6 +610,7 @@ run_write_job(vm_offset_t page, uint64_t gpu, const char *what)
 static void
 as0_update(uint64_t transtab, uint32_t transcfg)
 {
+	cores_ensure_on();                      /* (mali_idle_off: no MMU command with the L2 off) */
 	(void)wait_for(mali, AS0 + AS_STATUS, AS_ACTIVE, 0, AS_WAIT_US);   /* no command while one runs (panfrost) */
 	wr(mali, AS0 + AS_TRANSTAB_LO, (uint32_t)transtab);
 	wr(mali, AS0 + AS_TRANSTAB_HI, (uint32_t)(transtab >> 32));
@@ -1395,18 +1494,73 @@ job_bits(uint32_t value, uint32_t mask, uint32_t want)
 	return want == 0 ? (value & mask) != 0 : (value & mask) == want;
 }
 
+/*
+ * mali_irq (on by default; mali_irq=0: naps): the job interrupt. The line is level: it stays up while (JOB_INT_RAWSTAT & JOB_INT_MASK) is not 0,
+ * so the handler only takes the mask away (the line goes down) and wakes the waiter, which reads the raw status itself
+ * as before. The mask is set only while a waiter sleeps, to the bits it waits for. A lost interrupt costs one sleep of
+ * mali_irq_us; one sleep timed out with the job then found done is counted, and after MALI_IRQ_GIVE_UP of them in a row
+ * the naps come back for the rest of the boot (a line says so).
+ */
+#define MALI_IRQ_GIVE_UP 64
+static uint32_t mali_irq = EXYNOS_MALI_NOTE9_DEFAULT, mali_irq_us = 1000, mali_spin_us;
+static bool mali_irq_on;
+static int mali_irq_event;
+static uint64_t mali_irq_woken, mali_irq_timed_out, mali_irq_count, mali_irq_looked;
+static uint32_t mali_irq_misses;
+
+static void
+mali_job_interrupt(__unused void *context, __unused uint32_t intid)
+{
+	wr(mali, JOB_INT_MASK, 0);
+	mali_irq_count++;
+	thread_wakeup((event_t)&mali_irq_event);
+}
+
 static bool
 wait_job(uint32_t at, uint32_t mask, uint32_t want, uint32_t ms)
 {
-	uint64_t deadline;
+	uint64_t deadline, spin_until;
 
-	for (int i = 0; i < 20; i++) {
+	clock_interval_to_deadline(mali_irq_on ? mali_spin_us : 200, NSEC_PER_USEC, &spin_until);
+	do {
 		if (job_bits(rd(mali, at), mask, want)) {
+			if (mali_irq_on) {
+				mali_irq_looked++;
+			}
 			return true;
 		}
 		delay(10);
-	}
+	} while (mach_absolute_time() < spin_until);
 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
+	while (mali_irq_on && at == JOB_INT_RAWSTAT && mach_absolute_time() < deadline) {
+		wait_result_t r;
+
+		/* (asserted before the look: an interrupt between the two wakes this wait instead of being lost) */
+		assert_wait_timeout((event_t)&mali_irq_event, THREAD_UNINT, mali_irq_us, NSEC_PER_USEC);
+		wr(mali, JOB_INT_MASK, mask);
+		if (job_bits(rd(mali, at), mask, want)) {
+			clear_wait(current_thread(), THREAD_AWAKENED);
+			wr(mali, JOB_INT_MASK, 0);
+			mali_irq_looked++;
+			return true;
+		}
+		r = (wait_result_t)thread_block(NULL);
+		wr(mali, JOB_INT_MASK, 0);
+		if (job_bits(rd(mali, at), mask, want)) {
+			if (r == THREAD_TIMED_OUT) {
+				mali_irq_timed_out++;
+				if (++mali_irq_misses >= MALI_IRQ_GIVE_UP) {
+					mali_irq_on = false;
+					printf("mali: %u jobs in a row found done only after a timed-out sleep: the job interrupt is not "
+					    "coming; naps from now on\n", mali_irq_misses);
+				}
+			} else {
+				mali_irq_woken++;
+				mali_irq_misses = 0;
+			}
+			return true;
+		}
+	}
 	while (mach_absolute_time() < deadline) {
 		if (job_bits(rd(mali, at), mask, want)) {
 			return true;
@@ -1702,20 +1856,31 @@ walk_tables(uint64_t gpu, uint64_t walk[3])
  * finished nor failed within a second. After a failure the GPU is reset, so the next job finds it working.
  */
 #define MALI_HUNG       0xffu
+static uint32_t mali_flushred = EXYNOS_MALI_NOTE9_DEFAULT;     /* mali_flushred=0 turns it off */
+static uint32_t mali_next_flush_id;     /* the chain about to run's: its queue entry's (mali_worker) */
+static bool mali_next_flush_known;
+
 uint32_t
 hakios_mali_submit(uint64_t chain, bool fragment)
 {
 	uint32_t slot = fragment ? 0 : 1, js = fragment ? JS0 : JS1, raw, status = 0;
 	bool finished;
+	bool reduce = mali_flushred && mali_next_flush_known;
+
+	mali_next_flush_known = false;
 
 	lck_mtx_lock(&mali_job_lock);
 	lck_mtx_lock(&mali_lock);
+	cores_ensure_on();
 	wr(mali, JOB_INT_CLEAR, (1u << slot) | (1u << (slot + 16)));
 	wr(mali, js + JS_HEAD_NEXT_LO, (uint32_t)chain);
 	wr(mali, js + JS_HEAD_NEXT_HI, (uint32_t)(chain >> 32));
 	wr(mali, js + JS_AFFINITY_NEXT_LO, shader_mask);
 	wr(mali, js + JS_AFFINITY_NEXT_HI, 0);
-	wr(mali, js + JS_CONFIG_NEXT, JS_CONFIG);
+	if (reduce) {
+		wr(mali, js + JS_FLUSH_ID_NEXT, mali_next_flush_id);
+	}
+	wr(mali, js + JS_CONFIG_NEXT, JS_CONFIG | (reduce ? JS_CONFIG_FLUSH_REDUCTION : 0));
 	wr(mali, js + JS_COMMAND_NEXT, 1);
 	lck_mtx_unlock(&mali_lock);
 	/*
@@ -1752,9 +1917,37 @@ hakios_mali_submit(uint64_t chain, bool fragment)
 		wr(mali, MMU_INT_CLEAR, 0xffffffffu);
 	}
 	wr(mali, JOB_INT_CLEAR, (1u << slot) | (1u << (slot + 16)));
+	last_job_end = mach_absolute_time();
 	lck_mtx_unlock(&mali_lock);
 	lck_mtx_unlock(&mali_job_lock);
 	return status;
+}
+
+/* mali_idle_off: once a second, with the screen dark, the cores off after IDLE_OFF_MS without a job (never waits on a job) */
+static thread_call_t idle_call;
+
+/* (and the cores on again at once when the screen is lit) */
+static void
+idle_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	uint64_t deadline, span;
+	bool saving = hakios_dark_saving();
+
+	if (mali_idle_off && (saving || cores_off) && lck_mtx_try_lock(&mali_job_lock)) {
+		lck_mtx_lock(&mali_lock);
+		nanoseconds_to_absolutetime((uint64_t)IDLE_OFF_MS * NSEC_PER_MSEC, &span);
+		if (!saving) {
+			cores_ensure_on();
+		} else if (!cores_off && mali_idle_off && mach_absolute_time() - last_job_end >= span) {
+			cores_power_off();
+		}
+		lck_mtx_unlock(&mali_lock);
+		lck_mtx_unlock(&mali_job_lock);
+	}
+	if (mali_idle_off) {
+		clock_interval_to_deadline(1000, NSEC_PER_MSEC, &deadline);
+		thread_call_enter_delayed(idle_call, deadline);
+	}
 }
 
 /*
@@ -1768,6 +1961,7 @@ hakios_mali_submit(uint64_t chain, bool fragment)
 static struct {
 	uint64_t chain, seq, queued;
 	uint32_t owner;                 /* the client's number (hakios_mali_enqueue_for), 0: none */
+	uint32_t flush_id;              /* mali_flushred: the GPU's flush count when it was queued (after its cleans) */
 	bool fragment;
 } mali_queue[MALI_QUEUE];
 
@@ -1775,6 +1969,25 @@ static struct {
 static uint32_t mali_trace;
 static unsigned mali_queue_head, mali_queue_count;
 static uint64_t mali_queued_seq, mali_done_seq;
+static volatile uint64_t *gMaliStatusDone;      /* hakios.mali.cpp's status page (kMaliStatusMemoryType): mali_done_seq */
+static uint32_t gMaliPairs;                     /* job chains submitted two to a request (kHakiosMaliSubmit2) */
+
+void hakios_mali_status_page(volatile uint64_t *done);
+void
+hakios_mali_status_page(volatile uint64_t *done)
+{
+	gMaliStatusDone = done;
+	if (done != NULL) {
+		*done = mali_done_seq;
+	}
+}
+
+void hakios_mali_paired(void);
+void
+hakios_mali_paired(void)
+{
+	(void)__atomic_fetch_add(&gMaliPairs, 1, __ATOMIC_RELAXED);
+}
 static bool mali_worker_started;
 static LCK_MTX_DECLARE(mali_queue_lock, &mali_lock_group);
 
@@ -2169,6 +2382,8 @@ mali_worker(__unused void *parameter, __unused wait_result_t result)
 		bool dropped = owner_drops(owner, seq);
 
 		fragment = mali_queue[mali_queue_head].fragment;
+		mali_next_flush_id = mali_queue[mali_queue_head].flush_id;
+		mali_next_flush_known = true;
 		if (dropped) {
 			mali_dropped++;
 		}
@@ -2216,6 +2431,12 @@ mali_worker(__unused void *parameter, __unused wait_result_t result)
 					    jobs[1], busy[1] / 1000000, jobs[1] ? busy[1] / 1000 / jobs[1] : 0, pll_mhz(),
 					    gov_switches, gov_ups, gov_capped, mc == GOV_NOT_READ_MC ? 0 : mc / 1000,
 					    mc == GOV_NOT_READ_MC ? 0 : mc % 1000 / 100);
+					if (mali_irq || mali_flushred) {
+						printf("mali: job interrupt %s: %llu jobs found done by a look, %llu woken by it, %llu "
+						    "after a timed-out sleep, %llu interrupts; flush reduction %s\n", mali_irq_on ? "on" :
+						    mali_irq ? "given up" : "off", mali_irq_looked, mali_irq_woken, mali_irq_timed_out,
+						    mali_irq_count, mali_flushred ? "on" : "off");
+					}
 					busy[0] = busy[1] = jobs[0] = jobs[1] = 0;
 					since = now;
 				}
@@ -2228,6 +2449,9 @@ mali_worker(__unused void *parameter, __unused wait_result_t result)
 		mali_queue_head = (mali_queue_head + 1) % MALI_QUEUE;
 		mali_queue_count--;
 		mali_done_seq = seq;
+		if (gMaliStatusDone != NULL) {
+			*gMaliStatusDone = seq;
+		}
 		sec_jobs++;
 		sec_busy += ended - job_began;
 		sec_queued += job_began - queued;
@@ -2266,6 +2490,7 @@ hakios_mali_enqueue_for(uint64_t chain, bool fragment, uint32_t owner)
 	unsigned at = (mali_queue_head + mali_queue_count) % MALI_QUEUE;
 
 	mali_queue[at].chain = chain;
+	mali_queue[at].flush_id = mali_flushred ? rd(mali, GPU_LATEST_FLUSH_ID) : 0;
 	mali_queue[at].fragment = fragment;
 	mali_queue[at].owner = owner;
 	mali_queue[at].seq = seq;
@@ -2365,13 +2590,31 @@ mali_thread(__unused void *parameter, __unused wait_result_t result)
 		return;
 	}
 	say("mali: came up to step %u of %u: the GPU is there for programs (HakiosMali)\n", reached, STEPS);
+	if (mali_idle_off && (idle_call = thread_call_allocate(idle_tick, NULL)) != NULL) {
+		say("mali: idle off: the shader cores, the tiler and the L2 off after %u ms dark without a job (mali_idle_off=0: "
+		    "never)\n", IDLE_OFF_MS);
+		last_job_end = mach_absolute_time();
+		idle_tick(NULL, NULL);
+	}
+	if (mali_irq) {
+		kern_return_t attached;
+
+		wr(mali, JOB_INT_MASK, 0);
+		attached = gic_v3_spi_attach(EXYNOS_MALI_JOB_INTID, false, mali_job_interrupt, NULL);
+		mali_irq_on = attached == KERN_SUCCESS;
+		say("mali: the job interrupt (INTID %u): %s (%d); look %u us before sleeping, sleeps of %u us at most\n",
+		    EXYNOS_MALI_JOB_INTID, mali_irq_on ? "attached" : "NOT attached: naps as before", attached, mali_spin_us, mali_irq_us);
+	}
+	if (mali_flushred) {
+		say("mali: flush reduction on (the GPU's flush count now %#x)\n", rd(mali, GPU_LATEST_FLUSH_ID));
+	}
 	gov_start();
 	for (;;) {
 		delay(60 * 1000 * 1000);
-		printf("mali: step %u of %u; user space says %u%s; %u clients, %u buffers, %u job chains (%u failed), "
-		    "%u pictures shown; %llu MB of the GPU's 4 GB of addresses in use\n", reached, STEPS, user_said,
+		printf("mali: step %u of %u; user space says %u%s; %u clients, %u buffers, %u job chains (%u failed, %u pairs "
+		    "in one request), %u pictures shown; %llu MB of the GPU's 4 GB of addresses in use\n", reached, STEPS, user_said,
 		    user_said == 1 ? " -- a program ran a job on the GPU" : "", gMaliClients, gMaliBuffers, gMaliSubmits,
-		    gMaliFailed, gMaliShown, mali_va.taken * MALI_VA_GRANULE >> 20);
+		    gMaliFailed, gMaliPairs, gMaliShown, mali_va.taken * MALI_VA_GRANULE >> 20);
 		if (mali_dropped != 0 || mali_refused != 0) {
 			printf("mali: %u job chains of clients whose jobs hung not run, %u submissions refused\n", mali_dropped,
 			    mali_refused);
@@ -2421,6 +2664,13 @@ hakios_mali_init(void)
 	(void)PE_parse_boot_argn("mali_dvs_floor", &mali_dvs_floor, sizeof(mali_dvs_floor));
 	(void)PE_parse_boot_argn("mali_nap_us", &mali_nap_us, sizeof(mali_nap_us));
 	mali_nap_us = mali_nap_us < 10 ? 10 : mali_nap_us > 1000 ? 1000 : mali_nap_us;
+	(void)PE_parse_boot_argn("mali_irq", &mali_irq, sizeof(mali_irq));
+	(void)PE_parse_boot_argn("mali_irq_us", &mali_irq_us, sizeof(mali_irq_us));
+	mali_irq_us = mali_irq_us < 50 ? 50 : mali_irq_us > 20000 ? 20000 : mali_irq_us;
+	(void)PE_parse_boot_argn("mali_spin_us", &mali_spin_us, sizeof(mali_spin_us));
+	mali_spin_us = mali_spin_us > 2000 ? 2000 : mali_spin_us;
+	(void)PE_parse_boot_argn("mali_flushred", &mali_flushred, sizeof(mali_flushred));
+	(void)PE_parse_boot_argn("mali_idle_off", &mali_idle_off, sizeof(mali_idle_off));
 	if (!PE_parse_boot_argn("mali", &last_step, sizeof(last_step)) || last_step == 0) {
 		return;
 	}

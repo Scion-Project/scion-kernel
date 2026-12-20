@@ -426,17 +426,22 @@ M3OFF_AUTO	arg	m3off_auto	CPU, memory and boot	k	(patch)
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	
 MALI	arg	mali	GPU and display	k	hakios.mali.c	run the first N steps (9: all, then serve)
 MALI_ACPM	arg	mali_acpm	GPU and display	k	hakios.mali.c	do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
-MALI_DVS	arg	mali_dvs	GPU and display	k	hakios.mali.c	the voltage up before the clock goes up (a failed raise: no switch)
+MALI_DVS	arg	mali_dvs	GPU and display	k	hakios.mali.c	(on by default) with mali_gov=1, BUCK6 follows the level, at the APM's voltage for it + mali_dvs_margin (uV, default 25000), never below
 MALI_DVS_FLOOR	arg	mali_dvs_floor	GPU and display	k	hakios.mali.c	
 MALI_DVS_MARGIN	arg	mali_dvs_margin	GPU and display	k	hakios.mali.c	
 MALI_FASTMAP	arg	mali_fastmap	GPU and display	k	hakios.mali.c	walk the page tables through the GPU's caches; each buffer entered is then an MMU update of AS 0
 MALI_FLUSH	arg	mali_flush	GPU and display	k	hakios.mali.cpp	
+MALI_FLUSHRED	arg	mali_flushred	GPU and display	k	hakios.mali.c	
 MALI_GOV	arg	mali_gov	GPU and display	k	hakios.mali.c	the clock follows the load (see gov_window())
 MALI_GOV_FRAME	arg	mali_gov_frame	GPU and display	k	hakios.mali.c	clock floor while frames are shown (default 572; 0: none)
+MALI_IDLE_OFF	arg	mali_idle_off	GPU and display	k	hakios.mali.c	(on by default) with the screen dark and no job for 2 s, the shader cores, tiler and L2 off
+MALI_IRQ	arg	mali_irq	GPU and display	k	hakios.mali.c	(on by default) a job's end is waited for by the GPU's job interrupt (EXYNOS_MALI_JOB_INTID)
+MALI_IRQ_US	arg	mali_irq_us	GPU and display	k	hakios.mali.c	
 MALI_MAX	arg	mali_max	GPU and display	k	hakios.mali.c	
 MALI_MHZ	arg	mali_mhz	GPU and display	k	hakios.mali.c	GPU clock: 260 (default), 455 or 572 (or mali_max's level)
 MALI_NAP_US	arg	mali_nap_us	GPU and display	k	hakios.mali.c	poll interval for a job still running after its first 200 us, clamped to 10..1000 (default 50)
 MALI_PLL	arg	mali_pll	GPU and display	k	hakios.mali.c	leave PLL_G3D as the boot set it; the step stops if it is not running
+MALI_SPIN_US	arg	mali_spin_us	GPU and display	k	hakios.mali.c	
 MALI_TRACE	arg	mali_trace	GPU and display	k	hakios.mali.c	one line per job: "tl: j SEQ f|v q QUEUED b BEGAN e ENDED", in microseconds
 MAX77705	arg	max77705	Audio and battery	k	hakios.max77705.c	
 MAX77705_AFC	arg	max77705_afc	Audio and battery	k	hakios.max77705_guard.h	

@@ -172,7 +172,6 @@ drivers/gpu/mali/hakios.mali.c phystokv
 drivers/gpu/mali/hakios.mali.c pmap_valid_address
 drivers/gpu/mali/hakios.mali.c real_ncpus
 drivers/gpu/mali/hakios.mali.c thread_bind
-drivers/gpu/mali/hakios.mali.c thread_block
 drivers/gpu/mali/hakios.mali.cpp hakios_keep
 drivers/input/hakios.input.c hakios_esslog_start
 drivers/input/hakios.input.c hakios_exynos_dvfs_start

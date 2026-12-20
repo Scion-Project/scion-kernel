@@ -68,6 +68,9 @@ void hakios_mali_room(void);
 bool hakios_mali_refused(uint32_t owner);
 void hakios_mali_forget(uint32_t owner);
 bool hakios_mali_wait(uint64_t seq, uint64_t timeout_ns);
+void hakios_mali_paired(void);                          /* a kHakiosMaliSubmit2 request taken (its minute line says them) */
+void hakios_mali_status_page(volatile uint64_t * done); /* the page's word it writes as each job is done (NULL: none) */
+int proc_selfpid(void);                                 /* bsd/kern/kern_proc.c */
 
 void HakiosMaliStart(void);
 void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
@@ -99,7 +102,16 @@ enum {
 	kHakiosMaliWait         = 0x7d,         /* ours: wait for a job by its number (struct mali_wait) */
 	kHakiosMaliSurface      = 0x7e,         /* ours, as HakiosGPU's: an IOSurface's memory as a buffer */
 	kHakiosMaliShow         = 0x7f,         /* ours, as HakiosGPU's: a test's pixels onto the panel */
+	kHakiosMaliStats        = 0x75,         /* ours: a client's own timing of its requests, said in the log (struct mali_rtt) */
+	kHakiosMaliSubmit2      = 0x76,         /* ours: two job chains in one request (struct mali_submit2: a pass's vertex/tiler, then its fragment) */
 };
+
+/*
+ * clientMemoryForType's own type, not a buffer's handle: a read-only page whose first word is the number of the last job
+ * the GPU finished (hakios.mali.c keeps it, hakios_mali_status_page). hakios-drm reads it to answer "is this buffer idle" and
+ * "is that job done" without a request: on the Note9 those requests were 11% of the window server's drawing thread.
+ */
+#define kMaliStatusMemoryType   0x7fff0001u
 
 struct mali_surface {
 	uint32_t surface;                       /* the IOSurface's ID */
@@ -186,6 +198,16 @@ struct drm_panfrost_submit {
 	uint32_t requirements;
 };
 #define PANFROST_JD_REQ_FS      (1u << 0)
+
+/* kHakiosMaliStats: hakios-drm's timing of its submissions' round trips, from its side of the call */
+struct mali_rtt {
+	uint64_t calls, sum_ns, max_ns, under_50us, over_500us;
+};
+
+/* kHakiosMaliSubmit2: as two kPanfrostSubmit requests, in order, for one round trip (both jc fields come back) */
+struct mali_submit2 {
+	struct drm_panfrost_submit first, second;
+};
 
 struct drm_panfrost_wait_bo {
 	uint32_t handle, pad;
@@ -327,6 +349,8 @@ HakiosMali::start(IOService * provider)
 	return true;
 }
 
+static IOBufferMemoryDescriptor * gMaliStatus;          /* kMaliStatusMemoryType's page */
+
 void
 HakiosMaliStart(void)
 {
@@ -334,6 +358,12 @@ HakiosMaliStart(void)
 	HakiosMali * gpu;
 
 	gMaliLock = IOLockAlloc();
+	gMaliStatus = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared,
+	    PAGE_SIZE, PAGE_SIZE);
+	if (gMaliStatus != NULL) {
+		bzero(gMaliStatus->getBytesNoCopy(), PAGE_SIZE);
+		hakios_mali_status_page((volatile uint64_t *) gMaliStatus->getBytesNoCopy());
+	}
 	(void)PE_parse_boot_argn("mali_flush", &gMaliFlush, sizeof(gMaliFlush));
 	gpu = OSTypeAlloc(HakiosMali);
 	if (gpu == NULL || provider == NULL || !gpu->init() || !gpu->attach(provider)) {
@@ -378,6 +408,9 @@ public:
 	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
 	virtual IOReturn clientMemoryForType(UInt32 type, IOOptionBits * options, IOMemoryDescriptor ** memory) APPLE_KEXT_OVERRIDE;
+	virtual IOExternalTrap * getTargetAndTrapForIndex(IOService ** targetP, UInt32 index) APPLE_KEXT_OVERRIDE;
+	IOReturn trapSubmit(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapHello(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
 	virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments * args,
 	    IOExternalMethodDispatch * dispatch, OSObject * target, void * reference) APPLE_KEXT_OVERRIDE;
 };
@@ -744,6 +777,57 @@ HakiosMaliUserClient::syncBuffer(const struct mali_sync * request)
  * pixels changed, in the queue's order (a reader that saw the seed submits after this chain). A client whose jobs hung
  * too often is answered with no job (`jc` 0, done) and nothing is run (hakios.mali.c).
  */
+/*
+ * Where a submission's time goes, every 10000 submissions a line (round 15 on the Note9: the submissions were a third of
+ * the window server's drawing thread whether one chain or two went in a request, so the time is in here, not in the call):
+ * the list read in, the surfaces looked at, the surfaces' lines cleaned (how many, how many MB), the queue, the buffers
+ * marked, the written surfaces' seeds. Nanoseconds, over all submissions; read and reset under no lock (counts may
+ * be off by one or two).
+ */
+static struct {
+	uint64_t n, handles, copy, look, clean, cleans, clean_bytes, queue, mark, written;
+	uint64_t calls, method, method_max;     /* the requests (one or two submissions each), entry to return */
+} gSubmitTimes;
+
+static inline uint64_t
+ns_since(uint64_t then)
+{
+	uint64_t ns;
+
+	absolutetime_to_nanoseconds(mach_absolute_time() - then, &ns);
+	return ns;
+}
+
+static void
+submit_times_say(void)
+{
+	uint64_t n = gSubmitTimes.n ? gSubmitTimes.n : 1;
+
+	uint64_t calls = gSubmitTimes.calls ? gSubmitTimes.calls : 1;
+
+	printf("HakiosMali: %llu submissions, %llu handles each: per submission %llu ns reading the list, %llu looking at "
+	    "surfaces, %llu cleaning surfaces' lines (%llu surfaces, %llu MB in all), %llu queueing, %llu marking buffers, %llu "
+	    "for written surfaces; %llu requests, %llu ns each in the kernel's handling (the longest %llu us)\n", gSubmitTimes.n,
+	    gSubmitTimes.handles / n, gSubmitTimes.copy / n, gSubmitTimes.look / n,
+	    gSubmitTimes.clean / n, gSubmitTimes.cleans, gSubmitTimes.clean_bytes >> 20, gSubmitTimes.queue / n,
+	    gSubmitTimes.mark / n, gSubmitTimes.written / n, gSubmitTimes.calls, gSubmitTimes.method / calls,
+	    gSubmitTimes.method_max / 1000);
+	bzero(&gSubmitTimes, sizeof(gSubmitTimes));
+}
+
+/* a submission request's time in the kernel's handling, from externalMethod's entry to its return */
+static void
+method_timed(uint64_t entered)
+{
+	uint64_t ns = ns_since(entered);
+
+	gSubmitTimes.calls++;
+	gSubmitTimes.method += ns;
+	if (ns > gSubmitTimes.method_max) {
+		gSubmitTimes.method_max = ns;
+	}
+}
+
 IOReturn
 HakiosMaliUserClient::submit(struct drm_panfrost_submit * request)
 {
@@ -763,6 +847,8 @@ HakiosMaliUserClient::submit(struct drm_panfrost_submit * request)
 		request->jc = 0;
 		return kIOReturnSuccess;
 	}
+	uint64_t t0 = mach_absolute_time(), t;
+
 	if (count != 0) {
 		handles = (uint32_t *) IOMallocData(count * sizeof(uint32_t));
 		if (handles == NULL) {
@@ -773,8 +859,11 @@ HakiosMaliUserClient::submit(struct drm_panfrost_submit * request)
 			return kIOReturnBadArgument;
 		}
 	}
+	gSubmitTimes.copy += ns_since(t0);
+	gSubmitTimes.handles += count;
 	/* first what the processors wrote into the surfaces it names, out to memory (flushSurface), a few at a time */
 	for (uint32_t i = 0; gMaliFlush && i < count;) {
+		t = mach_absolute_time();
 		IOLockLock(gMaliLock);
 		for (; i < count && cleaned < 16; i++) {
 			uint32_t seed = 0;
@@ -786,19 +875,27 @@ HakiosMaliUserClient::submit(struct drm_panfrost_submit * request)
 			}
 		}
 		IOLockUnlock(gMaliLock);
+		gSubmitTimes.look += ns_since(t);
+		t = mach_absolute_time();
 		for (uint32_t k = 0; k < cleaned; k++) {
+			gSubmitTimes.cleans++;
+			gSubmitTimes.clean_bytes += clean[k]->info.allocSize;
 			flushSurface(clean[k]);
 			MiniIOSurfaceCleaned(clean[k], seeds[k]);
 			MiniIOSurfaceDrop(clean[k]);
 		}
+		gSubmitTimes.clean += ns_since(t);
 		cleaned = 0;
 	}
+	t = mach_absolute_time();
 	IOLockLock(gMaliLock);
 	while ((seq = hakios_mali_enqueue_for(request->jc, request->requirements & PANFROST_JD_REQ_FS, fOwner)) == 0) {
 		IOLockUnlock(gMaliLock);
 		hakios_mali_room();
 		IOLockLock(gMaliLock);
 	}
+	gSubmitTimes.queue += ns_since(t);
+	t = mach_absolute_time();
 	for (uint32_t i = 0; i < count; i++) {
 		b = buffer(handles[i] & ~kMaliSubmitFlags);
 		if (b == NULL) {
@@ -813,9 +910,15 @@ HakiosMaliUserClient::submit(struct drm_panfrost_submit * request)
 		}
 	}
 	IOLockUnlock(gMaliLock);
+	gSubmitTimes.mark += ns_since(t);
+	t = mach_absolute_time();
 	for (uint32_t k = 0; k < wrote; k++) {
 		MiniIOSurfaceWritten(written[k]);
 		MiniIOSurfaceDrop(written[k]);
+	}
+	gSubmitTimes.written += ns_since(t);
+	if (++gSubmitTimes.n >= 10000) {
+		submit_times_say();
 	}
 	if (handles != NULL) {
 		IOFreeData(handles, count * sizeof(uint32_t));
@@ -887,6 +990,15 @@ HakiosMaliUserClient::clientMemoryForType(UInt32 type, IOOptionBits * options, I
 	struct mali_buffer * b;
 	IOReturn ret = kIOReturnBadArgument;
 
+	if (type == kMaliStatusMemoryType) {
+		if (gMaliStatus == NULL) {
+			return kIOReturnNoMemory;
+		}
+		gMaliStatus->retain();
+		*memory = gMaliStatus;
+		*options = kIOMapReadOnly;
+		return kIOReturnSuccess;
+	}
 	IOLockLock(gMaliLock);
 	b = buffer(type);
 	if (b != NULL) {
@@ -898,6 +1010,72 @@ HakiosMaliUserClient::clientMemoryForType(UInt32 type, IOOptionBits * options, I
 	}
 	IOLockUnlock(gMaliLock);
 	return ret;
+}
+
+/*
+ * The submissions through IOConnectTrap6 (iokit_user_client_trap): a system call with the request's address, not a Mach
+ * message carrying it. Round 18 timed a submission at 35 to 40 us from hakios-drm's side and 12 to 14 us of it here: the
+ * rest was the message, about 5,700 a second in a blurred screen, a fifth of a core. Trap 0: the submission (p1 the address
+ * of one struct drm_panfrost_submit, or of two in a row; p2 how many), both read in and their numbers written back. Trap 1:
+ * 'MALI' written at p1, which is how hakios-drm knows the traps are here (iokit_user_client_trap answers success for a
+ * trap a client does not have).
+ */
+#define kMaliTrapHello          0x4d414c49u     /* 'MALI' */
+static IOExternalTrap gMaliTraps[2] = {
+	{ NULL, (IOTrap) &HakiosMaliUserClient::trapSubmit },
+	{ NULL, (IOTrap) &HakiosMaliUserClient::trapHello },
+};
+
+IOExternalTrap *
+HakiosMaliUserClient::getTargetAndTrapForIndex(IOService ** targetP, UInt32 index)
+{
+	if (index >= sizeof(gMaliTraps) / sizeof(gMaliTraps[0])) {
+		return NULL;
+	}
+	*targetP = this;
+	return &gMaliTraps[index];
+}
+
+IOReturn
+HakiosMaliUserClient::trapSubmit(void * p1, void * p2, void * p3 __unused, void * p4 __unused, void * p5 __unused,
+    void * p6 __unused)
+{
+	struct drm_panfrost_submit requests[2];
+	uintptr_t count = (uintptr_t) p2;
+	user_addr_t at = (user_addr_t) (uintptr_t) p1;
+	uint64_t entered = mach_absolute_time();
+	IOReturn ret;
+
+	if (fBuffers == NULL || (count != 1 && count != 2)) {
+		return kIOReturnBadArgument;
+	}
+	if (!hakios_mali_ready()) {
+		return kIOReturnNotReady;
+	}
+	if (copyin(at, requests, count * sizeof(requests[0])) != 0) {
+		return kIOReturnBadArgument;
+	}
+	if (count == 2) {
+		hakios_mali_paired();
+	}
+	ret = submit(&requests[0]);
+	if (ret == kIOReturnSuccess && count == 2) {
+		ret = submit(&requests[1]);
+	}
+	if (ret == kIOReturnSuccess && copyout(requests, at, count * sizeof(requests[0])) != 0) {
+		ret = kIOReturnBadArgument;
+	}
+	method_timed(entered);
+	return ret;
+}
+
+IOReturn
+HakiosMaliUserClient::trapHello(void * p1, void * p2 __unused, void * p3 __unused, void * p4 __unused, void * p5 __unused,
+    void * p6 __unused)
+{
+	uint32_t hello = kMaliTrapHello;
+
+	return copyout(&hello, (user_addr_t) (uintptr_t) p1, sizeof(hello)) == 0 ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
 IOReturn
@@ -920,10 +1098,13 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		struct mali_user_memory user;
 		struct mali_sync sync;
 		struct mali_written written;
+		struct mali_submit2 submit2;
+		struct mali_rtt rtt;
 	} r;
 	size_t size = args->structureInputSize;
 	struct mali_buffer * b;
 	IOReturn ret = kIOReturnSuccess;
+	uint64_t entered = mach_absolute_time();
 
 	if (args->structureInput == NULL || size > sizeof(r) || fBuffers == NULL) {
 		return kIOReturnBadArgument;
@@ -970,11 +1151,35 @@ HakiosMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		return syncBuffer(&r.sync);
 	}
 	/* a job chain, and a buffer given back: neither holds the lock while it waits (submit, closeBuffer) */
-	if (selector == kPanfrostSubmit || selector == kDrmGemClose) {
+	if (selector == kHakiosMaliSubmit2) {
+		hakios_mali_paired();
+		ret = submit(&r.submit2.first);
+		if (ret == kIOReturnSuccess) {
+			ret = submit(&r.submit2.second);
+		}
+		if (ret == kIOReturnSuccess && args->structureOutput != NULL && args->structureOutputSize >= size) {
+			memcpy(args->structureOutput, &r, size);
+			args->structureOutputSize = (uint32_t) size;
+		}
+		method_timed(entered);
+		return ret;
+	}
+	if (selector == kHakiosMaliStats) {
+		uint64_t calls = r.rtt.calls ? r.rtt.calls : 1;
+
+		printf("HakiosMali: pid %d's own timing of %llu submission requests: %llu us each on average, the longest %llu us; "
+		    "%llu under 50 us, %llu over 500 us\n", proc_selfpid(), r.rtt.calls, r.rtt.sum_ns / calls / 1000,
+		    r.rtt.max_ns / 1000, r.rtt.under_50us, r.rtt.over_500us);
+		return kIOReturnSuccess;
+	}
+		if (selector == kPanfrostSubmit || selector == kDrmGemClose) {
 		ret = selector == kPanfrostSubmit ? submit(&r.submit) : closeBuffer(r.close.handle);
 		if (ret == kIOReturnSuccess && args->structureOutput != NULL && args->structureOutputSize >= size) {
 			memcpy(args->structureOutput, &r, size);
 			args->structureOutputSize = (uint32_t) size;
+		}
+		if (selector == kPanfrostSubmit) {
+			method_timed(entered);
 		}
 		return ret;
 	}

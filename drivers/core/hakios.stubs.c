@@ -28,6 +28,7 @@
 #include <sys/hakios.max98512.h>
 #include <sys/hakios.net.h>
 #include <sys/hakios.sensors.h>
+#include "hakios.dark.h"
 #include <sys/hakios.sta.h>
 #include <sys/hakios.virtio_blk.h>
 #include "hakios.cs47l93_mic.h"
@@ -246,6 +247,7 @@ void hakios_s6e3ha8_init(void) {}
 bool hakios_s6e3ha8_blank(__unused int (*say)(const char *, ...)) { return false; }      /* "not blanked" */
 int hakios_s6e3ha8_power(bool on);
 int hakios_s6e3ha8_power(__unused bool on) { return ENODEV; }    /* no panel driver: the screen as iOS draws it */
+bool hakios_dark_saving(void) { return false; }                 /* ... so no screen-off saving is taken */
 #endif
 
 #ifndef HAKIOS_EXYNOS_POWEROFF
