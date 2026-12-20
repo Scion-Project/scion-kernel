@@ -1017,8 +1017,9 @@ test_function_constants(void)
    if (!vs || !fs)
       goto out;
    {
-      /* the memo: the same bytes, name and values are the same function, handed out again and counted; other
-       * values are another function; each asker lets its own go */
+      /* the memo: the same bytes, name and values are the same function, handed out again and counted (three: the
+       * specialization, the plain function under the other values, the plain vertex function); other values are
+       * another function; each asker lets its own go */
       uint64_t h0, m0, us, bytes, h1, m1;
       mm_air_function_memo_stats(&h0, &m0, &us, &bytes);
       struct mm_air_function *again = mm_air_function_specialize(fl, "mm_fc_fs", fc, 2);
@@ -1028,7 +1029,7 @@ test_function_constants(void)
       struct mm_air_function *third = mm_air_function_specialize(fl, "mm_fc_fs", other, 2);
       struct mm_air_function *vs2 = mm_air_function_new(vl, "mm_tri_vs");
       mm_air_function_memo_stats(&h1, &m1, &us, &bytes);
-      CHECK(again == fs && third && third != fs && vs2 == vs && h1 == h0 + 2 && m1 == m0 + 1 && bytes > 0,
+      CHECK(again == fs && third && third != fs && vs2 == vs && h1 == h0 + 3 && m1 == m0 + 1 && bytes > 0,
             "the function memo: the same specialization and the same plain function handed out again, another "
             "value made (%llu hits, %llu made)", (unsigned long long)(h1 - h0), (unsigned long long)(m1 - m0));
       mm_air_function_destroy(again);
