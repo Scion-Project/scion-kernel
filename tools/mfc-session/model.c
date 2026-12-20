@@ -186,7 +186,7 @@ model_command(uint32_t cmd)
 	case MFC_H2R_OPEN_INSTANCE: {
 		uint32_t at = *R(MFC_R_CONTEXT_MEM_ADDR), bytes = *R(MFC_R_CONTEXT_MEM_SIZE);
 
-		if (M.open || bytes != MFC_SESSION_CONTEXT || !in_window(at, bytes) || (*R(MFC_R_CODEC_TYPE) != 0 && *R(MFC_R_CODEC_TYPE) != 17)) {
+		if (M.open || bytes != MFC_SESSION_CONTEXT || !in_window(at, bytes) || *R(MFC_R_CODEC_TYPE) != (start_codec == MFC_STREAM_HEVC ? 17u : 0u)) {
 			violation("OPEN_INSTANCE with a context of %u bytes at %#x, codec %u", bytes, at, *R(MFC_R_CODEC_TYPE));
 			answer(MFC_R2H_ERR, 1);
 			return;
@@ -252,7 +252,8 @@ model_command(uint32_t cmd)
 		    scratch_bytes < M.hdr.scratch || *R(MFC_R_D_FIRST_SIZE) < *R(MFC_R_D_MIN_FIRST_PLANE) ||
 		    *R(MFC_R_D_SECOND_SIZE) < *R(MFC_R_D_MIN_SECOND_PLANE) || *R(MFC_R_D_NUM_DPB) < M.hdr.dpb || *R(MFC_R_D_NUM_DPB) > 32 ||
 		    *R(MFC_R_D_FIRST_STRIDE) != ((M.hdr.width + 15) & ~15u) || *R(MFC_R_D_SECOND_STRIDE) != *R(MFC_R_D_FIRST_STRIDE) ||
-		    mv < ((M.hdr.width + 15) / 16) * ((M.hdr.height + 15) / 16) * 16) {
+		    mv < (start_codec == MFC_STREAM_HEVC ? ((M.hdr.width + 63) / 64) * ((M.hdr.height + 63) / 64) * 256 + 512 :
+		    ((M.hdr.width + 15) / 16) * ((M.hdr.height + 15) / 16) * 16)) {
 			violation("INIT_BUFFERS: %u frames, planes %u and %u, scratch %u, %u MV buffers of %u", *R(MFC_R_D_NUM_DPB), *R(MFC_R_D_FIRST_SIZE),
 			    *R(MFC_R_D_SECOND_SIZE), scratch_bytes, n, mv);
 			answer(MFC_R2H_ERR, 4);

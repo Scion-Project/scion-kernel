@@ -687,7 +687,7 @@ mfc_session_close(struct mfc_session *s, const struct mfc_io *io)
  * The frames' pool. The block writes a picture into one piece of memory below 4 GB (its addresses are 32 bits wide and
  * physical), and on the Galaxy S9 the VM has such a piece of a frame's size only early in boot: minutes later the RAM
  * below 4 GB is too broken up by wired pages (phone 2, 13 Dec 2026, lowmem=1: four minutes after boot 1 MB in one piece
- * was had, 2 MB and 4 MB were not; a 1920x1088 frame is 3.1 MB). So with mfc=5 the surfaces' driver takes
+ * was had, 2 MB and 4 MB were not; a 1920x1088 frame is 3.1 MB). So with the block's switch on the surfaces' driver takes
  * MFC_POOL_PIECES pieces of MFC_POOL_PIECE bytes when it starts and keeps them; a frame that fits a piece gets the
  * lowest free one, and gives it back when its surface goes. A piece that comes back while somebody still has it mapped
  * is never given again (the next frame in it would be that somebody's to read). The caller holds its own lock.

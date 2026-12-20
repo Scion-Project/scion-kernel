@@ -12,6 +12,8 @@ ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1920x1080:r=30 -t 10 -c:v libx264 -profil
 ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1280x720:r=30 -t 10 -c:v libx264 -profile:v high -bf 3 -b:v 1500k -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 "${N[@]}" a720.mp4
 ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1920x1080:r=30 -t 10 -c:v libx265 -tag:v hvc1 -b:v 2M -pix_fmt yuv420p -x265-params log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709 "${N[@]}" h1080.mp4
 ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1920x1080:r=30 -t 2 -c:v libx265 -tag:v hvc1 -b:v 1M -pix_fmt yuv420p10le "${X[@]}" "${N[@]}" h10.mp4
+# HEVC with open GOPs a second long: every key frame after the first is a CRA picture with RASL pictures after it (what a seek has to drop)
+ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1280x720:r=30 -t 6 -c:v libx265 -tag:v hvc1 -b:v 600k -pix_fmt yuv420p -x265-params log-level=error:keyint=30:min-keyint=30:bframes=3:open-gop=1:colorprim=bt709:transfer=bt709:colormatrix=bt709 "${N[@]}" h720.mp4
 ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=3840x2160:r=30 -t 2 -c:v libx264 -profile:v high -b:v 2M -pix_fmt yuv420p "${N[@]}" a4k.mp4
 ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=3840x2160:r=30 -t 2 -c:v libx265 -tag:v hvc1 -b:v 1500k -pix_fmt yuv420p "${X[@]}" "${N[@]}" h4k.mp4
 ffmpeg "${E_[@]}" "${L[@]}" smptebars=s=1920x1080:r=30 -t 2 -c:v libx264 -bf 0 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv "${N[@]}" bars709.mp4
@@ -24,7 +26,7 @@ ffmpeg "${E_[@]}" "${L[@]}" testsrc2=s=1920x1080:r=30 -t 4 -an -c:v libx264 -b:v
 printf '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:4.0,\ns720.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\ns1080.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\ns720.ts\n#EXT-X-ENDLIST\n' > rc.m3u8
 python3 -I - <<'P'
 import subprocess, zlib, random
-for f, w, h in [('a1080.mp4', 1920, 1080), ('a720.mp4', 1280, 720), ('h1080.mp4', 1920, 1080), ('odd.mp4', 854, 482), ('bars709.mp4', 1920, 1080), ('bars601.mp4', 640, 480), ('a4k.mp4', 3840, 2160), ('h4k.mp4', 3840, 2160), ('ilace.mp4', 1920, 1080)]:
+for f, w, h in [('a1080.mp4', 1920, 1080), ('a720.mp4', 1280, 720), ('h1080.mp4', 1920, 1080), ('h720.mp4', 1280, 720), ('odd.mp4', 854, 482), ('bars709.mp4', 1920, 1080), ('bars601.mp4', 640, 480), ('a4k.mp4', 3840, 2160), ('h4k.mp4', 3840, 2160), ('ilace.mp4', 1920, 1080)]:
     p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'nv12', '-'], stdout=subprocess.PIPE)
     n = w * h + (h // 2) * w
     with open(f + '.crc', 'w') as out:

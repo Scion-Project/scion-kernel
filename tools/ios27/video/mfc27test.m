@@ -20,7 +20,8 @@
  * The last line says how many frames were right; the exit status is 0 only when every frame shown was right, none was an
  * error and at least one was shown. MFC27TEST_LIST=1 prints every frame's CRC.
  *
- * Not run on a phone.
+ * H.264 clips: run on phone 2 on 13 Dec 2026 (as launchd jobs: docs/ios27/VIDEO.md). HEVC clips ('hvc1'): NOT run on a phone.
+ * In `direct` an HEVC clip's RASL pictures after a session's first CRA picture are dropped, as the library drops them.
  */
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -38,6 +39,7 @@
 #include <zlib.h>
 
 #include "hakios.mfc_dev.h"
+#include "hakios.mfc_nal.h"
 
 /* libproc's, which the iPhoneOS SDK has no header for */
 extern int proc_listallpids(void *buffer, int bytes);
@@ -56,6 +58,7 @@ struct run {
 	VTDecompressionSessionRef session;
 	NSMutableArray *samples;
 	CMVideoFormatDescriptionRef format;
+	uint32_t codec;                 /* HAKIOS_MFC_CODEC_H264 or _HEVC: the clip's */
 };
 
 static uint32_t
@@ -126,7 +129,7 @@ output(void *ref, void *frame, OSStatus status, VTDecodeInfoFlags flags, CVImage
  * ---- the file, read here ----
  * AVAssetReader gives a command-line tool no track on this port (phone 2, 13 Dec 2026: "no video track to read" for
  * every file, Apple's own .mov included, as root and as mobile). So when it gives none the tool reads the MP4 itself:
- * the first video track with an 'avc1' description, its samples in decode order with their times (stts, ctts), which
+ * the first video track with an 'avc1' or 'hvc1' ('hev1') description, its samples in decode order with their times (stts, ctts), which
  * are sync (stss) and where (stsc, stsz, stco/co64). Presentation times start at 0, as ffmpeg's frames are counted.
  */
 static uint32_t
@@ -181,9 +184,9 @@ load_mp4(struct run *r, const char *path)
 	NSData *file = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
 	const uint8_t *data = file.bytes, *end = data + file.length, *e = NULL, *me = NULL, *te = NULL, *se = NULL;
 	const uint8_t *moov = file != nil ? mp4_box(data, end, "moov", &me) : NULL, *trak = NULL, *stbl = NULL, *avcc = NULL;
-	const uint8_t *stts, *ctts, *stss, *stsc, *stsz, *stco, *co64, *sets[8];
+	const uint8_t *stts, *ctts, *stss, *stsc, *stsz, *stco, *co64, *sets[16], *hvcc = NULL;
 	uint32_t timescale = 0, n_stts, n_ctts, n_stss, n_stsc, n_stco, n_co64, fixed = 0, count = 0, nsets = 0;
-	size_t set_sizes[8];
+	size_t set_sizes[16];
 	CMVideoFormatDescriptionRef format = NULL;
 	int64_t *cts = NULL, dts = 0, first = INT64_MAX, total = 0;
 	uint64_t at = 0;
@@ -203,13 +206,38 @@ load_mp4(struct run *r, const char *path)
 			avcc = mp4_box(stsd + 8 + 86, stsd + 8 + be32(stsd + 8) <= e ? stsd + 8 + be32(stsd + 8) : e, "avcC", &e);
 			break;
 		}
+		if (stsd != NULL && e - stsd >= 16 + 86 && (memcmp(stsd + 12, "hvc1", 4) == 0 || memcmp(stsd + 12, "hev1", 4) == 0)) {
+			timescale = be32(mdhd + (mdhd[0] == 1 ? 20 : 12));
+			hvcc = mp4_box(stsd + 8 + 86, stsd + 8 + be32(stsd + 8) <= e ? stsd + 8 + be32(stsd + 8) : e, "hvcC", &e);
+			break;
+		}
 		stbl = NULL;
 	}
-	if (stbl == NULL || avcc == NULL || e - avcc < 7 || timescale == 0) {
+	if (stbl == NULL || timescale == 0 || (avcc == NULL && hvcc == NULL) || (avcc != NULL && e - avcc < 7) || (hvcc != NULL && e - hvcc < 23)) {
 		return false;
 	}
+	/* hvcC (ISO 14496-15): 22 bytes, the count of arrays, then each array: its NAL type, a count, and the sets with 2-byte lengths */
+	if (hvcc != NULL) {
+		const uint8_t *p = hvcc + 23;
+
+		for (uint32_t arrays = hvcc[22]; arrays > 0 && e - p >= 3; arrays--) {
+			uint32_t k = (uint32_t)p[1] << 8 | p[2];
+
+			for (p += 3; k > 0 && e - p >= 2 && nsets < 16; k--) {
+				const uint32_t len = (uint32_t)p[0] << 8 | p[1];
+				if (len > (uint64_t)(e - p - 2)) {
+					return false;
+				}
+				sets[nsets] = p + 2, set_sizes[nsets++] = len, p += 2 + len;
+			}
+		}
+		if (nsets < 3 || CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, nsets, sets, set_sizes, (hvcc[21] & 3) + 1, NULL, &format) != noErr) {
+			return false;
+		}
+		r->codec = HAKIOS_MFC_CODEC_HEVC;
+	}
 	/* avcC: the parameter sets, each with a 2-byte length; then the tables */
-	{
+	if (avcc != NULL) {
 		const uint8_t *p = avcc + 5;
 
 		for (int pass = 0; pass < 2 && p < e; pass++) {
@@ -222,7 +250,7 @@ load_mp4(struct run *r, const char *path)
 			}
 		}
 	}
-	if (nsets < 2 || CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, nsets, sets, set_sizes, (avcc[4] & 3) + 1, &format) != noErr) {
+	if (avcc != NULL && (nsets < 2 || CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, nsets, sets, set_sizes, (avcc[4] & 3) + 1, &format) != noErr)) {
 		return false;
 	}
 	stts = mp4_table(stbl, se, "stts", 8, &n_stts);
@@ -470,6 +498,7 @@ vt_drain(struct run *r)
 static int dev = -1;
 static CVPixelBufferRef slot[SLOTS], spare;
 static struct hakios_mfc27_open opened;
+static struct mfc_au_gate gate;         /* the HEVC RASL pictures the library would withhold are withheld here too */
 static uint8_t *stream;
 static size_t stream_room;
 
@@ -510,13 +539,15 @@ direct_open(struct run *r)
 	size_t count = 0, bytes, at = 0;
 	const uint8_t *set;
 	int length_size = 0;
+	OSStatus (*const sets)(CMFormatDescriptionRef, size_t, const uint8_t **, size_t *, size_t *, int *) =
+	    r->codec == HAKIOS_MFC_CODEC_HEVC ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex;
 
-	if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(r->format, 0, NULL, NULL, &count, &length_size) != noErr || count == 0 || length_size != 4) {
-		printf("mfc27test: not H.264 with 4-byte lengths: the device is not asked\n");
+	if (sets(r->format, 0, NULL, NULL, &count, &length_size) != noErr || count == 0 || length_size != 4) {
+		printf("mfc27test: not H.264 or HEVC with 4-byte lengths: the device is not asked\n");
 		return false;
 	}
 	for (size_t i = 0; i < count; i++) {
-		CMVideoFormatDescriptionGetH264ParameterSetAtIndex(r->format, i, &set, &bytes, NULL, NULL);
+		sets(r->format, i, &set, &bytes, NULL, NULL);
 		at = annexb(at, set, bytes);
 	}
 	dev = open(HAKIOS_MFC_DEV, O_RDWR);
@@ -524,7 +555,7 @@ direct_open(struct run *r)
 		printf("mfc27test: %s: %s\n", HAKIOS_MFC_DEV, strerror(errno));
 		return false;
 	}
-	opened = (struct hakios_mfc27_open){ .abi = HAKIOS_MFC_ABI, .codec = 0, .header = (uint64_t)(uintptr_t)stream, .header_bytes = (uint32_t)at };
+	opened = (struct hakios_mfc27_open){ .abi = HAKIOS_MFC_ABI, .codec = r->codec, .header = (uint64_t)(uintptr_t)stream, .header_bytes = (uint32_t)at };
 	if (ioctl(dev, HAKIOS_MFC27_OPEN, &opened) != 0) {
 		printf("mfc27test: the device does not open a session: %s\n", strerror(errno));
 		return false;
@@ -535,6 +566,7 @@ direct_open(struct run *r)
 	}
 	printf("mfc27test: a session on the device: %ux%u, frames of %u bytes a row and %u rows (%u + %u bytes), %u slots, access units to %u bytes\n",
 	    opened.width, opened.height, opened.stride, opened.rows, opened.plane0, opened.plane1, opened.slots, opened.stream_room);
+	mfc_au_gate_start(&gate);
 	spare = direct_frame();
 	struct hakios_mfc27_check check = { .surface = spare != NULL && CVPixelBufferGetIOSurface(spare) != NULL ? IOSurfaceGetID(CVPixelBufferGetIOSurface(spare)) : 0 };
 
@@ -553,6 +585,7 @@ direct_step(struct run *r, long i, bool *finished)
 	struct hakios_mfc27_decode d = { .flags = i < 0 ? HAKIOS_MFC_DRAIN : 0, .tag = (uint32_t)i };
 	CVPixelBufferRef image = direct_frame();
 	size_t at = 0;
+	uint32_t au = 0;
 
 	if (image == NULL) {
 		printf("mfc27test: no frame to be had\n");
@@ -571,13 +604,19 @@ direct_step(struct run *r, long i, bool *finished)
 			if (unit > total - p) {
 				break;
 			}
-			if (unit > 0 && (source[p] & 0x1f) == 5) {
-				d.flags |= HAKIOS_MFC_SYNC;
+			if (unit > 0) {
+				au |= mfc_nal_flags(r->codec, source[p]);
 			}
 			at = annexb(at, source + p, unit);
 			p += unit;
 		}
 		free(source);
+		d.flags |= (au & MFC_AU_SYNC) ? HAKIOS_MFC_SYNC : 0;
+		if (!mfc_au_gate_take(&gate, au)) {
+			spare = image;          /* a RASL picture whose references are before the session's start: dropped, as a decoder does */
+			r->dropped++;
+			return true;
+		}
 	}
 	d.stream = (uint64_t)(uintptr_t)stream;
 	d.bytes = (uint32_t)at;
@@ -586,6 +625,7 @@ direct_step(struct run *r, long i, bool *finished)
 		spare = image;
 		if (errno == EBADMSG || errno == EFBIG) {
 			r->dropped++;
+			mfc_au_gate_fault(&gate);
 			return true;
 		}
 		printf("mfc27test: the decode of sample %ld: %s\n", i, strerror(errno));

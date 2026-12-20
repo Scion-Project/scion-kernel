@@ -58,6 +58,7 @@
 #include <sys/hakios.physmap.h>
 #include <sys/hakios.log.h>
 #include "hakios.mfc_check.h"
+#include "hakios.mfc_selftest.h"
 
 /* a file of the small image (drivers/storage/hakios.image.c), as hakios.bcm4361_bt.c and hakios.ssp.c take theirs */
 
@@ -1003,11 +1004,9 @@ firmware_start(void)
  * Step 4: self-test. test_stream is 6 frames of H.264 baseline, 176 x 144 (ffmpeg's testsrc2, encoded with x264 for this test).
  * test_units are the access unit boundaries in test_stream. test_crc holds each frame's CRC as ffmpeg decodes it, tags 100 to 105.
  */
-static const uint8_t test_stream[] = {
-#include "hakios.exynos_mfc_test.h"
-};
-static const uint32_t test_units[] = { 0, 2629, 3245, 4002, 4640, 5258, sizeof(test_stream) };
-static const uint32_t test_crc[6] = { 0xd1ffb670, 0xc0a84809, 0x4c045182, 0xbbd7939f, 0x82230b84, 0xcd52fb70 };
+#define test_stream mfc_selftest_h264    /* hakios.mfc_selftest.h: the stream and both tables, shared with the iOS 27 line */
+#define test_units mfc_selftest_h264_units
+#define test_crc mfc_selftest_h264_crc
 
 /* CRC32 over the cropped luma rows, then the cropped chroma rows. */
 static uint32_t

@@ -93,11 +93,14 @@ display/panel bsd/dev/hakios.lga_panel.h
 display/panel bsd/dev/hakios.gs_panels.h
 media/mfc bsd/dev/hakios.exynos_mfc.c
 media/mfc bsd/dev/hakios.exynos_mfc_test.h
+media/mfc bsd/dev/hakios.mfc_hevc_test.h
+media/mfc bsd/dev/hakios.mfc_selftest.h
 media/mfc bsd/dev/hakios.mfc_check.h
 media/mfc bsd/dev/hakios.mfc_stream.h
 media/mfc bsd/dev/hakios.mfc_fw.h
 media/mfc bsd/dev/hakios.mfc_session.h
 media/mfc bsd/dev/hakios.mfc_dev.h
+media/mfc bsd/dev/hakios.mfc_nal.h
 media/m2m iokit/Kernel/hakios.m2m_core.h
 media/m2m iokit/Kernel/hakios.m2m_scaler.cpp
 display/panel bsd/dev/hakios.s6e3ha8.c

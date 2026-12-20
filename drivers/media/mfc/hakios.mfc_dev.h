@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT-0
 /*
  * drivers/media/mfc/hakios.mfc_dev.h: /dev/hakios-mfc on the iOS 27 line, between the fork's bsd/dev/starlte_mfc.c
- * and starlte_mfc_dec.c (mfc=5) and the decoder library in videocodecd (tools/ios27/video/mfc27.c). One client at a time; a
- * second open is EBUSY and that client's video stays in software. An ioctl that fails gives nothing back but its errno.
+ * and starlte_mfc_dec.c and the decoder library in videocodecd (tools/ios27/video/mfc27.c). The device is there from boot
+ * when the kernel's one switch is on (boot-arg mfc=1, or by default when the root has the library: docs/ios27/VIDEO.md);
+ * the block is switched on, its firmware started and tested when the device is first opened (that open takes about a
+ * second; ENXIO when the block could not be started, and then for every later open until the next boot). One client at a
+ * time; a second open is EBUSY and that client's video stays in software. An ioctl that fails gives nothing back but its
+ * errno.
  *
  * Frames are the client's: IOSurfaces its pixel-buffer pool makes with the property HAKIOS_MFC_FRAME_KEY, which the
  * fork's IOSurface service backs with memory the block can address (physically contiguous, below 4 GB). The block
@@ -22,10 +26,12 @@
 #define HAKIOS_MFC_DEV          "/dev/hakios-mfc"
 #define HAKIOS_MFC_ABI          0x27000001u
 #define HAKIOS_MFC_FRAME_KEY    "HakiosMFCFrame"        /* IOSurface property (any value): a frame the block decodes into */
+#define HAKIOS_MFC_CODEC_H264   0u
+#define HAKIOS_MFC_CODEC_HEVC   1u      /* a kernel from before HEVC answers EINVAL: that stream is software's */
 
 struct hakios_mfc27_open {
 	uint32_t abi;           /* in: HAKIOS_MFC_ABI */
-	uint32_t codec;         /* in: 0 H.264 (hakios.mfc_stream.h's MFC_STREAM_H264) */
+	uint32_t codec;         /* in: HAKIOS_MFC_CODEC_H264 or _HEVC (hakios.mfc_stream.h's MFC_STREAM_H264, _HEVC) */
 	uint64_t header;        /* in: the parameter sets, Annex B */
 	uint32_t header_bytes;  /* in */
 	uint32_t verdict;       /* out: enum mfc_verdict; not 0: the stream is left to software, there is no session, and the rest is not filled (the ioctl itself is 0) */
@@ -63,7 +69,7 @@ struct hakios_mfc27_decode {
 	uint32_t finished;      /* out: drained */
 	uint32_t error_code;    /* out: the firmware's, for the log */
 };
-#define HAKIOS_MFC_SYNC         1u      /* the access unit is an IDR picture */
+#define HAKIOS_MFC_SYNC         1u      /* the access unit is a sync frame: H.264 an IDR picture; HEVC an IDR, BLA or CRA picture (hakios.mfc_nal.h) */
 #define HAKIOS_MFC_DRAIN        2u
 
 /*

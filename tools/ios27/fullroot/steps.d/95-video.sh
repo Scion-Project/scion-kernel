@@ -1,20 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
-# 95-video.sh ROOT [undo] : what iOS 27 needs on the root to decode H.264 with the S9's video codec block (docs/ios27/VIDEO.md):
+# 95-video.sh ROOT [undo] : what iOS 27 needs on the root to decode H.264 and HEVC with the S9's video codec block (docs/ios27/VIDEO.md):
 # the decoder library (tools/ios27/video/mfc27.c), built here with the builder's Xcode (tools/ios27/video/build.sh) as
 # /usr/lib/mfc27.dylib and recorded for insertion into videocodecd (the record next to the image; make-boot-image.sh then
 # adds ";/usr/lib/mfc27.dylib,videocodecd" to sweetinject=), and the phone test's tool as /usr/local/bin/mfc27test.
-# The kernel's side is NOT on by default either: /dev/hakios-mfc needs mfc=5 on the boot image's command line. Without it
-# the library registers nothing in videocodecd and video is decoded in software, as before.
-#   ENABLE_VIDEO_MFC=1 on; OFF by default until a phone has run it (build-full-root.sh runs every step).
-#   undo: the library, its record and the tool taken off the root.
-# Idempotent. NOT run on a phone: neither the library nor this step.
+# This is the ONE switch of hardware video: the kernel's side follows it. A boot image made from this root's record has
+# the library on its sweetinject=, and the kernel (hakios_mfc_wanted() of the fork) switches the video codec block's
+# driver on exactly when the line inserts this library: /dev/hakios-mfc, the frames' pool and memory below 4 GB come
+# with it, and no boot-line argument has to agree with the root. (mfc=0 on a line turns the kernel's side off for that
+# boot, and the library then registers nothing; mfc=1 turns it on without the library, for the test tool alone. A
+# kernel from before 20 Dec 2026 needs lowmem=1 mfc=5 on the line instead.)
+#   ENABLE_VIDEO_MFC=1 on; OFF by default: frames that were shown are not given back yet (docs/ios27/VIDEO.md).
+#   undo: the library, its record and the tools taken off the root.
+# Idempotent. Run on phone 2 on 13 Dec 2026 (H.264, with the older kernel's mfc=5); HEVC and the kernel's one switch are NOT.
 set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
 feature_setup 95-video VIDEO_MFC
 LIB=/usr/lib/mfc27.dylib
 TOOL=/usr/local/bin/mfc27test
-[[ ${2:-} == undo || ${ENABLE_VIDEO_MFC:-0} == 1 ]] || { echo "95-video: off (ENABLE_VIDEO_MFC=1 turns it on; not yet run on a phone)"; exit 0; }
+[[ ${2:-} == undo || ${ENABLE_VIDEO_MFC:-0} == 1 ]] || { echo "95-video: off (ENABLE_VIDEO_MFC=1 turns hardware video on, kernel and root; docs/ios27/VIDEO.md)"; exit 0; }
 
 feature_inputs() {
 	feature_have_sdk || feature_skip "no Xcode with the iPhoneOS SDK: set DEVELOPER_DIR"
@@ -26,13 +30,13 @@ feature_apply() {
 	feature_put "$FEATURE_OUT/mfc27test" "$R$TOOL" 0755
 	feature_put "$FEATURE_OUT/avfprobe" "$R/usr/local/bin/avfprobe" 0755
 	feature_inject "$LIB" videocodecd
-	feature_say "$LIB built from tools/ios27/video/mfc27.c (sha256 $(shasum -a 256 "$R$LIB" | cut -c1-16)), to be inserted into videocodecd; $TOOL with it; the kernel's decoder needs mfc=5 on the boot image's line"
+	feature_say "$LIB built from tools/ios27/video/mfc27.c (sha256 $(shasum -a 256 "$R$LIB" | cut -c1-16)), to be inserted into videocodecd; $TOOL with it; a boot image made with this root's record switches the kernel's decoder on"
 }
 
 feature_undo() {
 	feature_uninject "$LIB"
-	rm -f "$R$LIB" "$R$TOOL"
-	feature_say "undone: $LIB, its record and $TOOL taken off the root"
+	rm -f "$R$LIB" "$R$TOOL" "$R/usr/local/bin/avfprobe"
+	feature_say "undone: $LIB, its record, $TOOL and avfprobe taken off the root"
 }
 
 feature_main "$@"
