@@ -68,6 +68,18 @@ Proprietary Apple/Android binaries are never committed to this repository (`tool
    Run `tools/ios27/apple-auth-compat/tools/mint_macos_apns_identity.sh` on a Mac and pass
    `APNS_IDENTITY_P12=/path/to/apns_identity.p12` to `87-apple-auth.sh`.
 
+## What the store hooks say on the console (`HAKIOS_REPORTS=1`)
+
+`libscion_store.dylib` (`tools/ios27/appstore/src/inject_store.c`) runs in five store processes (appstored,
+itunesstored, amsaccountsd, amsengagementd, jetpackassetd) and each used to print a full report every 15 s for its first
+ten minutes: on phone 1 (27.3, 20 December 2026) 2.4 MB of the 2.9 MB the console took in six minutes, 1.6 MB of it the
+lists of unfinished promises. It is quiet by default now: each process prints its numbers once, at one minute (the `KEY`
+lines, hooks `NOT TAKEN`, the entered/returned counters); the lists (promises, tasks, bag keys, errors, threads,
+selectors and classes) and the report every 15 s come back with a line `HAKIOS_REPORTS=1` in `/var/hakios-store.conf`
+(or the process environment), read once per process: write the line, kill the daemon. What a report does besides
+printing (hooks tried again for classes loaded late, prerequisites resolved) still happens every 15 s either way, and
+event lines (errors as they are made with `HAKIOS_TRACE_ERRORS=1`, steps with `HAKIOS_TRACE_STEPS=1`) are unchanged.
+
 ## App Store downloads and FairPlay (`cryptid=1`)
 
 Stock App Store downloads are FairPlay-encrypted (`LC_ENCRYPTION_INFO_64` with `cryptid=1`) and

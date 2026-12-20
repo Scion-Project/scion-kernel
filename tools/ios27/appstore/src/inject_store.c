@@ -335,6 +335,12 @@ sink_send(const char *buf, int n)
 	close(s);
 }
 
+/*
+ * The reporting thread's lines are dropped while this is set (one_report(), below). Everything the report does
+ * still happens; only the console does not get it.
+ */
+static __thread bool hushed;
+
 static void
 say(const char *format, ...)
 {
@@ -343,6 +349,9 @@ say(const char *format, ...)
 	va_list ap;
 	int n;
 
+	if (hushed) {
+		return;
+	}
 	va_start(ap, format);
 	n = vsnprintf(line, sizeof(line), format, ap);
 	va_end(ap);
@@ -4138,8 +4147,21 @@ static void
 one_report(unsigned seconds)
 {
 	bool first = seconds <= 15;
+	/*
+	 * QUIET UNLESS ASKED (20 Dec 2026). Five store processes each said all of this every fifteen seconds for ten
+	 * minutes, and on phone 1 that was 2.4 MB of the 2.9 MB the console took in six minutes (8 KB/s; the promise
+	 * lists alone 1.6 MB): every line an open, a write and a close of /dev/console, copied into the kernel log and
+	 * the USB console, on a phone with four more things to do. Now: the numbers once, at one minute; the lists
+	 * (promises, tasks, errors, threads, selectors) only with HAKIOS_REPORTS=1 in /var/hakios-store.conf or the
+	 * environment, which also brings back the report every fifteen seconds. What a report DOES (hooks tried again
+	 * for classes that turned up late, the prerequisites resolved) happens every time either way.
+	 */
+	bool all = noisy("HAKIOS_REPORTS");
+	bool numbers = all || seconds == 60;
 
-	say("hakios: store(%s): report at %u s\n", who, seconds);
+	hushed = !numbers;
+	say("hakios: store(%s): report at %u s%s\n", who, seconds,
+	    all ? "" : " (the numbers only; HAKIOS_REPORTS=1 in /var/hakios-store.conf for the lists, every 15 s)");
 	image_added(NULL, 0);           /* and try again for anything whose class has turned up since */
 	/*
 	 * These two on their own, before the long report: last time the brotli counter was one line of
@@ -4231,6 +4253,7 @@ one_report(unsigned seconds)
 		    entered[i] > returned[i] ? "   <-- STILL IN IT" :
 		    entered[i] == 0 ? "   <-- NEVER ENTERED: suspect the hook, not the code" : "");
 	}
+	hushed = !all;
 	dump_promises();
 	dump_tasks();
 	dump_bagkeys();
@@ -4239,7 +4262,9 @@ one_report(unsigned seconds)
 	dump_tracked_promises();
 	dump_tracked_conts();
 	dump_prereq_types();
+	hushed = false;                 /* what this one does is said: it changes things */
 	force_resolve_prereqs();
+	hushed = !all;
 	/* the long dumps once; the numbers in every report, because only a late one survives the log */
 	if (first) {
 		dump_selectors("AMSURLSession", "equest");
@@ -4249,7 +4274,9 @@ one_report(unsigned seconds)
 		dump_classes("Jet");
 		dump_classes("JE");
 	}
+	hushed = !numbers;
 	say("hakios: store: %lu notifications posted\n", notifications);
+	hushed = false;
 }
 
 /*
