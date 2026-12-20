@@ -321,7 +321,8 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 	if (smem == NULL) {
 		smem = (const volatile uint8_t *)ml_io_map_unmappable(smem_phys, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
-	if (offset + size > SMEM_SIZE) {
+	/* A failed map must not be read through: that would be a load from a low address. */
+	if (smem == NULL || offset + size > SMEM_SIZE) {
 		return false;
 	}
 	for (uint32_t i = 0; i < size; i++) {
@@ -333,12 +334,20 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 static void
 smem_poke(uint32_t offset, uint32_t value)
 {
+	/* An offset that came from an item of another processor must not store outside the 2 MB mapping. */
+	if (smem == NULL || offset > SMEM_SIZE - 4) {
+		return;
+	}
 	wr((vm_offset_t)smem + offset, value);
 }
 
 static uint32_t
 smem_word(uint32_t offset)
 {
+	/* An offset outside the 2 MB mapping reads as zero instead of loading from outside it. */
+	if (smem == NULL || offset > SMEM_SIZE - 4) {
+		return 0;
+	}
 	return rd((vm_offset_t)smem + offset);
 }
 
