@@ -184,6 +184,24 @@ if [[ -d $R/jb ]]; then
 else
     info "no package manager on this root (ENABLE_SILEO=0)"
 fi
+# Apple ID, App Store, AppSync & CoreFP services (steps.d/75,76,87,88,89; on by default)
+if [[ -f $R/usr/lib/libunixnu_ios_auth_compat.dylib ]]; then
+    for p in usr/libexec/unixnu-anisetted Library/LaunchDaemons/org.unixnu.anisetted.plist usr/local/bin/scion-apple-check; do
+        [[ -f $R/$p ]] && ok "apple-auth: $p" || info "apple-auth: $p absent (offline or partial build)"
+    done
+else info "apple-auth absent (ENABLE_APPLE_AUTH=0)"; fi
+if [[ -f $R/usr/lib/libscion_mescal.dylib ]]; then
+    for p in usr/lib/libscion_store.dylib usr/lib/libscion_fairplay.dylib usr/lib/libscion_mad.dylib usr/libexec/scion-fairplayd Library/LaunchDaemons/org.scion.fairplayd.plist; do
+        [[ -f $R/$p ]] && ok "appstore: $p" || bad "appstore: missing $p"
+    done
+    [[ -x $R/private/var/db/scion-sapd/sapd-ios && -f $R/Library/LaunchDaemons/org.scion.sapd.plist ]] \
+        && ok "appstore: on-device sapd installed" || info "appstore: sapd absent (APPSTORE_SKIP_SAPD=1 or missing go/cmake/ninja)"
+else info "appstore absent (ENABLE_APPSTORE=0)"; fi
+if [[ -f $R/usr/lib/UniXNUAppSync.dylib ]]; then
+    [[ -x $R/usr/libexec/unixnu-appinst ]] && ok "appsync: UniXNUAppSync.dylib + unixnu-appinst" || bad "appsync: missing unixnu-appinst"
+    [[ -f $R/usr/lib/libunixnu-ldid.dylib ]] && ok "appsync: libunixnu-ldid.dylib" || info "appsync: libunixnu-ldid.dylib absent (APPSYNC_SKIP_LDID=1)"
+else info "appsync absent (ENABLE_APPSYNC=0)"; fi
+[[ -x $R/usr/libexec/unixnu-corefp-helper ]] && ok "corefp-helper: unixnu-corefp-helper" || info "corefp-helper absent (ENABLE_COREFP_HELPER=0)"
 # the libraries the feature steps installed for sweetinject= (inject-record.sh): each one on the root
 for e in "$R"/usr/local/share/scion/sweetinject.d/*; do
     [[ -f $e ]] || continue; read -r lib progs < "$e" || true

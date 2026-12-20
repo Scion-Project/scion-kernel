@@ -34,6 +34,34 @@ chmod 755 $MB/StarbiteMetal $MB/*.dylib 2>/dev/null
 if [ -n "$VL" ]; then for f in $(ls $VL); do cat "$VL/$f" > "$MNT/private/var/local/$f"; cmp -s "$VL/$f" "$MNT/private/var/local/$f" || { echo "READBACK $f"; rc=1; }; done; fi
 FR="$(dirname "$0")/../../tools/ios27/fullroot"
 bash "$FR/steps.d/41-timezone.sh" $MNT || { echo "TIMEZONE-FAILED"; rc=1; }      # the owner's zone (SCION_TZ, default Europe/Dublin)
+OWN_755=(/private/var/db/timezone/localtime)
+OWN_644=()
+if [ "${ENABLE_APPLE_SERVICES:-1}" != 0 ]; then
+ for step in 75-corefp-helper.sh 76-apple-compat-suites.sh 87-apple-auth.sh 88-appstore.sh 89-appsync.sh; do
+  bash "$FR/steps.d/$step" $MNT || { echo "APPLE-SERVICES-FAILED $step"; rc=1; }
+ done
+ for p in \
+  /usr/libexec/unixnu-anisetted /usr/libexec/scion-fairplayd /usr/libexec/unixnu-corefp-helper \
+  /usr/libexec/unixnu-appinst /usr/local/bin/scion-apple-check \
+  /private/var/db/scion-sapd /private/var/db/scion-sapd/sapd-ios \
+  /private/var/db/unixnu-auth /private/var/db/unixnu-auth/adi \
+  /private/var/db/unixnu-corefp /private/var/db/unixnu-corefp/lib \
+  /usr/lib/libunixnu_ios_auth_compat.dylib /usr/lib/libscion_mescal.dylib \
+  /usr/lib/libscion_store.dylib /usr/lib/libscion_fairplay.dylib /usr/lib/libscion_mad.dylib \
+  /usr/lib/UniXNUAppSync.dylib /usr/lib/libunixnu-ldid.dylib \
+  /usr/lib/libunixnu_ids_compat.dylib /usr/lib/libunixnu_airdrop_compat.dylib \
+  /usr/lib/libunixnu_music_bridge.dylib; do
+  [ -e "$MNT$p" ] && OWN_755+=("$p")
+ done
+ for p in \
+  /Library/LaunchDaemons/org.unixnu.anisetted.plist \
+  /Library/LaunchDaemons/org.scion.fairplayd.plist \
+  /Library/LaunchDaemons/org.scion.sapd.plist \
+  /Library/LaunchDaemons/org.unixnu.corefp-helper.plist \
+  /System/Library/xpc/launchd.plist; do
+  [ -e "$MNT$p" ] && OWN_644+=("$p")
+ done
+fi
 bash "$FR/mtl2-env-check.sh" $MNT/private/var/local/mtl2-env || { echo "MTL2-ENV-MISSING: put the lines in VARLOCAL_DIR's mtl2-env ($FR/mtl2-env.required)"; rc=1; }
 if [ -n "$WARM" ]; then
  q=$(awk '/^quartzcore/{print $2}' "$WARM/MANIFEST"); mm=$(awk '/^mali_metal/{print $2}' "$WARM/MANIFEST")
@@ -49,7 +77,10 @@ fi
 (cd $MB && shasum -a 256 StarbiteMetal libmali_metal.dylib _CodeSignature/CodeResources | cut -c1-16,64-)
 echo "var/local: $(ls $MNT/private/var/local | tr '\n' ' ')"; echo "markers: $(ls -A $MNT/private/var/local/mtl2-native-refused 2>/dev/null | tr '\n' ' ')"
 sync; hdiutil detach $MNT >/dev/null 2>&1 || hdiutil detach -force $MNT >/dev/null 2>&1; rmdir $MNT
-# the attach is owners-off, so the new localtime link is the builder's (501:20 on the mini): root's, as iOS ships it
-python3 "$(dirname "$0")/../../tools/ios27/s9/hfs-own.py" "$OUT" --set 0:0:755 /private/var/db/timezone/localtime || { echo "LOCALTIME-OWNER-FAILED"; rc=1; }
+# the attach is owners-off, so new files are the builder's (501:20 on the mini): root's, as iOS/launchd require
+python3 "$(dirname "$0")/../../tools/ios27/s9/hfs-own.py" "$OUT" --set 0:0:755 "${OWN_755[@]}" || { echo "ROOT-OWNER-755-FAILED"; rc=1; }
+if [ ${#OWN_644[@]} -gt 0 ]; then
+ python3 "$(dirname "$0")/../../tools/ios27/s9/hfs-own.py" "$OUT" --set 0:0:644 "${OWN_644[@]}" || { echo "ROOT-OWNER-644-FAILED"; rc=1; }
+fi
 [ "$(fsck $OUT)" = 0 ] || { echo "OUT not clean"; rc=1; }
 [ $rc = 0 ] && echo "MKROOT-OK $OUT" || { echo MKROOT-FAILED; exit 1; }
