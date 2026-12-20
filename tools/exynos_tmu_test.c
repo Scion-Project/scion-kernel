@@ -187,9 +187,24 @@ arithmetic(void)
 	CHECK(!tmu_reading_ok(300, 300000) && !tmu_reading_ok(5, -50000), "range");
 }
 
+/* tmu=3's question of one read: the SoC's limit only with a reading, the battery's with or without one */
+static void
+stop_rule(void)
+{
+	CHECK(tmu_read_hot(4, 105000, 105, false, -273, 60), "a zone at the limit");
+	CHECK(!tmu_read_hot(4, 104999, 105, true, 59, 60), "both under their limits");
+	CHECK(tmu_read_hot(4, 40000, 105, true, 60, 60), "the battery at its limit, the SoC cool");
+	CHECK(tmu_read_hot(0, 0, 105, true, 61, 60), "no SoC sensor read: the battery's limit still holds");
+	CHECK(tmu_read_hot(0, INT32_MIN, 105, true, 60, 60), "no SoC sensor read, whatever the hottest says");
+	CHECK(!tmu_read_hot(0, 200000, 105, true, 59, 60), "no SoC sensor read: a hottest nobody read is not believed");
+	CHECK(!tmu_read_hot(0, 0, 105, false, 99, 60), "no SoC sensor and no battery reading: nothing to count");
+	CHECK(!tmu_read_hot(0, 0, 105, true, 99, 0), "tmu_batt_stop=0: the battery's limit off");
+}
+
 int
 main(void)
 {
+	stop_rule();
 	registers();
 	zones();
 	calibration();
