@@ -6,6 +6,7 @@
  * B  acroreiser/android_kernel_samsung_universal8895@0288020e9751 arch/arm64/boot/dts/exynos/exynos8895.dtsi
  * D  same tree, drivers/video/fbdev/exynos/dpu/regs-decon.h
  * R  olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
+ * W  WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
  */
 #ifndef _SYS_HAKIOS_EXYNOS8895_SOC_H_
 #define _SYS_HAKIOS_EXYNOS8895_SOC_H_
@@ -63,8 +64,13 @@
 #define EXYNOS_DPU_FIXED_WIN                  5              /* R: window 5 is wired to channel 5 (G0): VGF0 goes on window 0 */
 #define EXYNOS_DPU_FORCE_RECOVERY             1              /* R: the DECON stopped and started when it does not take the boot window back */
 
-/* GPU */
+/* GPU: a Mali-G71 MP20; its power domain and clock as the boot chain left them (no DTZPC call, no CMU_G3D of ours) */
 #define EXYNOS_MALI_PA                        0x13900000UL   /* B */
+#define EXYNOS_MALI_GPU_ID                    0x60A0u        /* W: GPU_ID >> 16 read on the phone */
+#define EXYNOS_MALI_DTZPC_G3D                 0u             /* W: none */
+#define EXYNOS_CMU_G3D_PA                     0x14AA0000UL   /* W */
+#define EXYNOS_PMU_G3D_CONF                   0x40E0         /* B: pd-g3d@164840e0 */
+#define EXYNOS_PMU_G3D_STAT                   0x40E4         /* B */
 
 /* Video */
 #define EXYNOS_MFC_PA                         0x13CE0000UL   /* B */
