@@ -4303,9 +4303,21 @@ mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out
 static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
-   if (!desc->vertex || !desc->fragment) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex and a fragment function");
+   if (!desc->vertex) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex function");
       return NULL;
+   }
+   /* No fragment function: Metal draws depth and stencil only, and writes no colour. Here: the built-in solid fragment
+    * with every colour attachment's write mask at 0. (20 Dec, phone 1: Core Animation's vhba... pipelines in
+    * WidgetRenderer_Snapshots and WeatherFace, refused 34 times, each a mark that moved the process to metal2vulkan.) */
+   static const NmbFunction mo_no_fragment = {.kind = MM_FS_SOLID, .type = 2};
+   struct NmbRenderPipelineDescriptor no_fs;
+   if (!desc->fragment) {
+      no_fs = *desc;
+      no_fs.fragment = (NmbFunction *)&mo_no_fragment;
+      for (unsigned i = 0; i < 8; i++)
+         no_fs.colors[i].write_mask = 0;
+      desc = &no_fs;
    }
    for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].format) {
