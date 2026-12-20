@@ -216,6 +216,15 @@ got=$("$AIR2NIR" --eval "$BC_DIR/fmed3_fs.bc" 2>&1 | sed -n 's/^  out  *//p')
    { echo "bifrost-check: fmed3 folded to '$got', want '1 10 4294967286 500000'" >&2; exit 1; }
 echo "bifrost-check: median3 exact on float16, float32, signed and unsigned int32"
 
+echo "== AIR ctz, clz and popcount on a 16-bit operand =="
+# Metal's result is the operand's type; ctz.i16 asserted in nir_builder (MPSMatrix, iOS 27.3, #869)
+got=$("$AIR2NIR" --eval "$BC_DIR/bitcount16_fs.bc" 2>&1 | sed -n 's/^  out  *//p')
+[ "$got" = "8 16 15 16" ] ||
+   { echo "bifrost-check: bitcount16 folded to '$got', want '8 16 15 16'" >&2; exit 1; }
+grep -q "^OK $BC_DIR/bitcount16_fs.bc " "$WORK/sweep.log" ||
+   { echo "bifrost-check: bitcount16_fs did not compile" >&2; exit 1; }
+echo "bifrost-check: ctz(256)=8, ctz(0)=16, clz(1)=15, popcount(0xffff)=16 at 16 bits"
+
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
    -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_fuzz_test.c" \

@@ -633,15 +633,27 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
       r = is_signed ? nir_isub_sat(&c->b, a[0], a[1]) : nir_usub_sat(&c->b, a[0], a[1]);
    } else if (!strcmp(op, "mul_hi")) {
       r = is_signed ? nir_imul_high(&c->b, a[0], a[1]) : nir_umul_high(&c->b, a[0], a[1]);
-   } else if (!strcmp(op, "popcount")) {
-      r = nir_bit_count(&c->b, a[0]);
-   } else if (!strcmp(op, "clz")) {
-      r = nir_uclz(&c->b, a[0]);
-   } else if (!strcmp(op, "ctz")) {
-      /* Metal's ctz returns the type's width when the value is zero */
-      nir_def *lsb = nir_find_lsb(&c->b, a[0]);
-      r = nir_bcsel(&c->b, nir_ieq_imm(&c->b, a[0], 0),
-                    nir_imm_intN_t(&c->b, a[0]->bit_size, a[0]->bit_size), lsb);
+   } else if (!strcmp(op, "popcount") || !strcmp(op, "clz") || !strcmp(op, "ctz")) {
+      /* Metal's popcount, clz and ctz return the operand's own type; NIR's bit_count, uclz and find_lsb give 32 bits
+       * whatever the operand (and uclz takes only 32). At i16 (MPSMatrix's MatrixSoftMaxGradient, iOS 27.3) the bcsel
+       * of a 16-bit width against a 32-bit find_lsb asserted in nir_builder (#869). */
+      const unsigned bits = a[0]->bit_size;
+      nir_def *n32;
+      if (!strcmp(op, "popcount")) {
+         n32 = nir_bit_count(&c->b, a[0]);
+      } else if (!strcmp(op, "ctz")) {
+         /* the type's width when the value is zero */
+         n32 = nir_bcsel(&c->b, nir_ieq_imm(&c->b, a[0], 0), nir_imm_int(&c->b, bits), nir_find_lsb(&c->b, a[0]));
+      } else if (bits == 64) {
+         nir_def *lo = nir_unpack_64_2x32_split_x(&c->b, a[0]);
+         nir_def *hi = nir_unpack_64_2x32_split_y(&c->b, a[0]);
+         n32 = nir_bcsel(&c->b, nir_ieq_imm(&c->b, hi, 0), nir_iadd_imm(&c->b, nir_uclz(&c->b, lo), 32),
+                         nir_uclz(&c->b, hi));
+      } else {
+         /* widened with zeros, the count has 32 - bits more of them */
+         n32 = nir_iadd_imm(&c->b, nir_uclz(&c->b, nir_u2u32(&c->b, a[0])), -(int)(32 - bits));
+      }
+      r = nir_u2uN(&c->b, n32, bits);
    } else if (!strcmp(op, "reverse_bits")) {
       r = nir_bitfield_reverse(&c->b, a[0]);
    } else if (!strcmp(op, "rotate")) {
