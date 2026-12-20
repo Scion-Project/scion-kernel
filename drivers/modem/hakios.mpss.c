@@ -4246,6 +4246,15 @@ tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *d
 			}
 			if (f < 8) {
 				if (tftp_files[f].data != NULL) {
+					/* a read still served from the old copy ends here: its memory goes */
+					for (unsigned r = 0; r < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]); r++) {
+						struct tftp_transfer *reader = &tftp_transfers[r];
+
+						if (reader->port != NULL && reader->borrowed && reader->data == tftp_files[f].data) {
+							tftp_error(reader->port, reader->node, reader->peer, TFTP_EACCESS, "file replaced");
+							tftp_transfer_end(reader);
+						}
+					}
 					kfree_data(tftp_files[f].data, tftp_files[f].size);
 				}
 				tftp_files[f].data = kalloc_data(t->written_size ? t->written_size : 1, Z_WAITOK);
