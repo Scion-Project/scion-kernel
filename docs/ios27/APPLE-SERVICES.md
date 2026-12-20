@@ -107,7 +107,8 @@ ported as `tools/ios27/appstore/src/inject_storepages.m` (`libscion_storepages.d
 
 ios-hyper's notes on three faults were read for the S9 and none applies: Apple's `fairplayd` is not started here
 (`scion-fairplayd` stands in and is started once), `locationd` starts once and is not held, and the clock does not
-start in 1970 (the kernel's `sweetepoch=`).
+start in 1970 (the kernel's `sweetepoch=`). It does start at the BOOT image's date, though, days behind until
+`timed` hears from the network: [CLOCK.md](CLOCK.md) has the floor that the root now carries.
 
 ## Licences
 

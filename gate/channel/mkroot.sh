@@ -14,6 +14,8 @@
 # CLEAN_VAR_TEMP=0 keeps it all (a channel root that is BASE plus the files above, nothing less).
 # A warm cache goes on only if its MANIFEST's "switches" (mk-mali-metal-cache.sh) are the root's own mtl2-env MM_* switches,
 # as written here from VARLOCAL_DIR: the shader cache's entries are made under them (ch-27_3-b, 19 Dec 2026).
+# The calendar's floor goes in (tools/ios27/fullroot/steps.d/42-clock.sh: scion-clockd and the time this root is built;
+# ENABLE_CLOCK_FLOOR=0 leaves it out; docs/ios27/CLOCK.md).
 # The time zone is set (tools/ios27/fullroot/steps.d/41-timezone.sh: SCION_TZ, default Europe/Dublin), and the root's
 # /private/var/local/mtl2-env must hold every line of tools/ios27/fullroot/mtl2-env.required (after VARLOCAL_DIR's files):
 # MTL2-ENV-MISSING otherwise, the root still written but the run failed.
@@ -39,6 +41,14 @@ FR="$(dirname "$0")/../../tools/ios27/fullroot"
 bash "$FR/steps.d/41-timezone.sh" $MNT || { echo "TIMEZONE-FAILED"; rc=1; }      # the owner's zone (SCION_TZ, default Europe/Dublin)
 OWN_755=(/private/var/db/timezone/localtime)
 OWN_644=()
+# the calendar's floor (42-clock.sh: scion-clockd and the time this root is built), so a boot does not start at the BOOT
+# image's sweetepoch=. ENABLE_CLOCK_FLOOR=0 leaves it out. Its own failure does not fail the root: it undoes itself.
+bash "$FR/steps.d/42-clock.sh" $MNT || { echo "CLOCK-FLOOR-FAILED"; rc=1; }
+for p in /usr/libexec/scion-clockd /private/var/db/scion-clock; do [ -e "$MNT$p" ] && OWN_755+=("$p"); done
+for p in /usr/local/share/scion/clock-build /System/Library/LaunchDaemons/org.scion.clockd.plist; do
+ [ -e "$MNT$p" ] && OWN_644+=("$p")
+done
+[ "${ENABLE_APPLE_SERVICES:-1}" = 0 ] && [ "${ENABLE_CLOCK_FLOOR:-1}" != 0 ] && OWN_644+=(/System/Library/xpc/launchd.plist)   # else named below
 if [ "${ENABLE_APPLE_SERVICES:-1}" != 0 ]; then
  for step in 75-corefp-helper.sh 76-apple-compat-suites.sh 87-apple-auth.sh 88-appstore.sh 89-appsync.sh; do
   bash "$FR/steps.d/$step" $MNT || { echo "APPLE-SERVICES-FAILED $step"; rc=1; }
