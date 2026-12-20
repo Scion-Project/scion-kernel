@@ -193,13 +193,14 @@ func handleSign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	started := time.Now()
 	sig, err := sign(body)
 	if err != nil {
-		log.Printf("sign(%d bytes) failed: %v", len(body), err)
+		log.Printf("sign(%d bytes) failed after %v: %v", len(body), time.Since(started).Round(time.Millisecond), err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	log.Printf("sign(%d bytes) -> signature %d bytes", len(body), len(sig))
+	log.Printf("sign(%d bytes) -> signature %d bytes in %v", len(body), len(sig), time.Since(started).Round(time.Millisecond))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(sig)))
 	_, _ = w.Write(sig)
@@ -257,6 +258,20 @@ func runProbe() int {
 // hour at launchd's 24 MB default, each time the SAP engine was built, so no request was ever signed.
 const sapdMemoryLimitMB = 512
 
+// consoleWriter copies each log line to the kernel console as well. sapd's own log is a file on the phone
+// (/private/var/db/scion-sapd/sapd.log) that nothing off the phone can read on 27.3, so a signer that answers
+// nothing was invisible. The console is opened per line, as the injected libraries do: it may not exist yet at
+// boot, and a failure here is never an error.
+type consoleWriter struct{}
+
+func (consoleWriter) Write(p []byte) (int, error) {
+	if f, err := os.OpenFile("/dev/console", os.O_WRONLY, 0); err == nil {
+		_, _ = f.Write(append([]byte("sapd: "), p...))
+		_ = f.Close()
+	}
+	return len(p), nil
+}
+
 func raiseMemoryLimit() {
 	var setErrno, incErrno C.int
 	if C.sapd_raise_memory_limit(C.uint32_t(sapdMemoryLimitMB), &setErrno, &incErrno) == 0 {
@@ -278,7 +293,7 @@ func main() {
 	// the SAP setup handshake (cert GET + setup POST) would block or fail here; doing it up front then kept
 	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
 	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
-	log.SetOutput(os.Stderr)
+	log.SetOutput(io.MultiWriter(os.Stderr, consoleWriter{}))
 	raiseMemoryLimit()
 	installStandaloneHTTPTransport()
 	// The SAP asset cache (CoreFP, storeagent) is a sibling directory, <dir of this binary>/sapd-home, so its
@@ -296,11 +311,13 @@ func main() {
 	go func() {
 		backoff := 10 * time.Second
 		for attempt := 1; attempt <= 40; attempt++ {
+			started := time.Now()
 			if _, err := get(); err == nil {
-				log.Printf("sapd: signer ready (attempt %d)", attempt)
+				log.Printf("signer ready (attempt %d, %v)", attempt, time.Since(started).Round(time.Millisecond))
 				return
-			} else if attempt == 1 || attempt%5 == 0 {
-				log.Printf("sapd: warm-up attempt %d failed (will retry in %v): %v", attempt, backoff, err)
+			} else {
+				log.Printf("warm-up attempt %d failed after %v (will retry in %v): %v", attempt,
+					time.Since(started).Round(time.Millisecond), backoff, err)
 			}
 			time.Sleep(backoff)
 			if backoff < 30*time.Second {
