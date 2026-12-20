@@ -3171,75 +3171,11 @@ handle_client(int cfd)
 	}
 }
 
-/*
- * This daemon's lines on the kernel's console as well as in its log file. iOS 27.3 has no shell to read
- * /private/var/log/unixnu-anisetted.log with, so whether provisioning with Apple went through -- the first thing to
- * know when a sign-in is refused -- could not be learnt. stderr goes through a pipe; a thread copies each piece to
- * the log file as before and to /dev/console, with an account's number (dsid=) written as its length only.
- */
-static void *
-rw_console_tee(void *arg)
-{
-	int *fds = (int *)arg;          /* [0] the pipe's read end, [1] the log file stderr was */
-	char buf[1024];
-
-	for (;;) {
-		ssize_t n = read(fds[0], buf, sizeof(buf) - 1);
-
-		if (n < 0 && errno == EINTR) {
-			continue;
-		}
-		if (n <= 0) {
-			break;
-		}
-		buf[n] = 0;
-		if (fds[1] >= 0) {
-			(void)write(fds[1], buf, (size_t)n);
-		}
-		for (char *d = strstr(buf, "dsid="); d != NULL; d = strstr(d + 5, "dsid=")) {
-			for (char *c = d + 5; *c >= '0' && *c <= '9'; c++) {
-				*c = '#';
-			}
-		}
-		int con = open("/dev/console", O_WRONLY | O_NONBLOCK);
-		if (con >= 0) {
-			(void)write(con, buf, (size_t)n);
-			close(con);
-		}
-	}
-	return NULL;
-}
-
-static void
-rw_console_tee_start(void)
-{
-	static int fds[2];
-	int p[2];
-	pthread_t t;
-
-	if (pipe(p) != 0) {
-		return;
-	}
-	fds[0] = p[0];
-	fds[1] = dup(2);
-	if (dup2(p[1], 2) < 0 || pthread_create(&t, NULL, rw_console_tee, fds) != 0) {
-		if (fds[1] >= 0) {
-			(void)dup2(fds[1], 2);
-		}
-		close(p[0]);
-		close(p[1]);
-		return;
-	}
-	close(p[1]);
-	(void)pthread_detach(t);
-}
-
 int
 main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	setvbuf(stderr, NULL, _IONBF, 0);
-	rw_console_tee_start();
 	signal(SIGPIPE, SIG_IGN);
 	/* Use sigaction without SA_RESTART so SIGTERM/SIGINT immediately wakes infinite poll(-1) */
 	struct sigaction sa_term;
