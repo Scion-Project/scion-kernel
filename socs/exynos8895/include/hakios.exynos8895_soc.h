@@ -11,6 +11,7 @@
  *    drivers/soc/samsung/usi.c
  * R  olivia-hye/scion-greatlte@63860f4 drivers/gpu/hakios.exynos_dpu.c (run on a Note8, and by S8-iOS on the S8)
  * W  WiktorWdowiak/s8-ios@ca6b895 (S8-iOS: numbers its author ran on a Galaxy S8)
+ * S  WiktorWdowiak/s8-ios@ca6b895 drivers/audio (after scion-greatlte, Rafi Saputra's Note8): what played on an S8
  */
 #ifndef _SYS_HAKIOS_EXYNOS8895_SOC_H_
 #define _SYS_HAKIOS_EXYNOS8895_SOC_H_
@@ -118,5 +119,67 @@
 
 /* The touch screen's HSI2C, hsi2c_23 of USI09, clocked and muxed by the boot chain: only the controller is described */
 #define EXYNOS_TOUCH_HSI2C_PA                 0x108E0000UL   /* B */
+
+/* Audio: ABOX (CMU_ABOX, its SYSREG and GPIO, the PMU's ABOX registers). Its speakers' UAIF is UAIF4 (the MAX98506), the
+ * codec's UAIF0; no DTZPC restore by SMC when the domain comes up */
+#define EXYNOS_CMU_AUD_PA                     0x13E00000UL   /* S: CMU_ABOX */
+#define EXYNOS_GPIO_AUD_PA                    0x13E60000UL   /* S: gph0..3 */
+#define EXYNOS_ABOX_SYSREG_PA                 0x13E20000UL   /* S */
+#define EXYNOS_ABOX_SFR_PA                    0x13E50000UL   /* S */
+#define EXYNOS_ABOX_SYSMMU_PA                 0x13E30000UL   /* S */
+#define EXYNOS_ABOX_RMEM_PA                   0xEA800000u    /* S: abox_rmem, the loader's keep_out (platforms/dreamlte.c) */
+#define EXYNOS_ABOX_RMEM_SIZE                 0x00400000u    /* S */
+#define EXYNOS_ABOX_NO_DTZPC                  1              /* S: no SMC after the AUD domain's power */
+#define EXYNOS_ABOX_UAIF_SPK                  4              /* S: the speakers' UAIF, on gph3-0..3 */
+#define EXYNOS_ABOX_RDMA_STATUS               0x20           /* S: a DMA's STATUS (the 9810's at 0x30) */
+#define EXYNOS_ABOX_PMU_AUD_CONFIGURATION     0x4000         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_PMU_AUD_STATUS            0x4004         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_PMU_GPIO_MODE_ABOX        0x1308         /* S */
+#define EXYNOS_ABOX_PMU_PAD_RETENTION_ABOX    0x3048         /* S: PAD_RETENTION_ABOX_OPTION */
+#define EXYNOS_ABOX_PMU_PAD_RETENTION         0x1208         /* S: PAD_RETENTION_ABOX, bit 0 releases the pads too */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_CONFIG       0x2520         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_STATUS       0x2524         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_OPTION       0x2528         /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_ENABLE       (1u << 15)     /* S */
+#define EXYNOS_ABOX_PMU_ABOX_CPU_STANDBY      0x3804         /* S: the 9810's, as S8-iOS left it (only read) */
+#define EXYNOS_ABOX_CMU_PLL_LOCKTIME          0x0000         /* S */
+#define EXYNOS_ABOX_CMU_PLL_CON0              0x0120         /* S */
+#define EXYNOS_ABOX_CMU_PLL_CON3              0x012C         /* S */
+#define EXYNOS_ABOX_CMU_MUX_CPU               0x1000         /* S */
+#define EXYNOS_ABOX_CMU_MUX_UAIF0             0x1004         /* S */
+#define EXYNOS_ABOX_CMU_MUX_UAIF4             0x1014         /* S */
+#define EXYNOS_ABOX_CMU_DIV_AUDIF             0x1800         /* S */
+#define EXYNOS_ABOX_CMU_DIV_BUS               0x1804         /* S */
+#define EXYNOS_ABOX_CMU_DIV_BUSP              0x1808         /* S */
+#define EXYNOS_ABOX_CMU_DIV_PLL               0x1820         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF0             0x1828         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF4             0x1838         /* S */
+#define EXYNOS_ABOX_CMU_DIV_UAIF_MASK         0x1F           /* S: a UAIF's DIVRATIO is 5 bits (the 9810's 9) */
+#define EXYNOS_ABOX_CMU_DIV_BUSY              (1u << 16)     /* S */
+#define EXYNOS_ABOX_AUD_DIV_AUDIF             23u            /* S: PLL_AUD / 24, 49.152 MHz */
+#define EXYNOS_ABOX_AUD_DIV_UAIF              31u            /* S: AUDIF / 32, 1.536 MHz */
+#define EXYNOS_ABOX_CMU_GATE_BCLK_UAIF0       0x2024         /* S */
+#define EXYNOS_ABOX_CMU_GATE_RSTN_UAIF0       0x209C         /* S */
+#define EXYNOS_ABOX_CMU_GATE_BCLK_UAIF4       0x2034         /* S */
+#define EXYNOS_ABOX_CMU_GATE_RSTN_UAIF4       0x20AC         /* S */
+#define EXYNOS_ABOX_CMU_QCH_DUMMY             0x3000         /* S: the 9810's, as S8-iOS left it */
+#define EXYNOS_ABOX_CMU_QCH_GPIO              0x3014         /* S */
+#define EXYNOS_ABOX_CMU_QCH_SYSMMU            0x302C         /* S */
+#define EXYNOS_ABOX_SYSREG_DRCG_EN            0x0200         /* S: BUS_COMPONENT_DRCG_EN, all on */
+#define EXYNOS_ABOX_GPIO_GPB0                 0x0000         /* S: UAIF0's bank, as S8-iOS left it */
+#define EXYNOS_ABOX_GPIO_SPK                  0x0040         /* S: gph3, the speakers' UAIF4 */
+
+/* Audio: the codec (a CS47L93 on PERIC0's USI01 SPI) and the speaker amplifier (a MAX98506 at 0x31 on hsi2c_11, USI03 of
+ * PERIC0). A USI v1 block's mode word: 3 its two HSI2Cs, 4 an SPI */
+#define EXYNOS_CMU_PERIC0_PA                  0x10400000UL   /* S */
+#define EXYNOS_GPIO_PERIC0_PA                 0x104D0000UL   /* S: pinctrl@104D0000, the codec's reset gpe7-0 at +0xA0 */
+#define EXYNOS_PERIC0_USI01_SPI_PA            0x10460000UL   /* S: spi_3 */
+#define EXYNOS_PERIC0_USI01_MODE_PA           0x10421004UL   /* S: usi_1 */
+#define EXYNOS_PERIC0_USI01_USI_MODE          4              /* S: USI_SPI_SINGLE_MODE */
+#define EXYNOS_PERIC0_HSI2C11_PA              0x104A0000UL   /* S: hsi2c_11, of USI03 */
+#define EXYNOS_PERIC0_USI03_MODE_PA           0x1042100CUL   /* S: usi_3 */
+#define EXYNOS_PERIC0_USI03_USI_MODE          3              /* S: "hsi2c0_hsi2c1" */
+#define EXYNOS_CS47L93_LDO_1V8                0x5D           /* S: the PMIC's LDO32 control (the S9's L33CTRL 0x6A) */
+#define EXYNOS_CS47L93_LDO_1V2                0x5E           /* S: the PMIC's LDO33 control (the S9's L34CTRL 0x6B) */
 
 #endif /* _SYS_HAKIOS_EXYNOS8895_SOC_H_ */
