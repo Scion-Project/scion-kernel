@@ -156,6 +156,7 @@ struct chg_phone {
 	struct chg_limit limits[CHG_TYPES];
 	uint32_t low_temp_charge_ma;    /* swelling_low_temp_current */
 	uint32_t siop_input_ma, siop_charge_ma, siop_hv_input_ma, siop_hv_charge_ma;    /* siop_*_limit_current */
+	uint32_t afc_default;           /* the iOS 16.5 guard's max77705_afc= default: the Note9's 1 (cooblg), 0 on the S9s */
 };
 
 static const struct chg_phone chg_phones[] = {
@@ -166,7 +167,7 @@ static const struct chg_phone chg_phones[] = {
 		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
 		[CHG_AFC_9V]  = { 1650, 2150, 10800, "a fast charger at 9 V (AFC)" },
 		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
-	}, 700, 1200, 1000, 500, 1000 },
+	}, 700, 1200, 1000, 500, 1000, 0 },
 	{ "star2lte", "Galaxy S9+", {
 		[CHG_NONE]    = { 0, 0, 0, "no charger" },
 		[CHG_SDP]     = { 475, 550, 36000, "a computer's USB port (SDP)" },
@@ -174,7 +175,7 @@ static const struct chg_phone chg_phones[] = {
 		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
 		[CHG_AFC_9V]  = { 1650, 2500, 10800, "a fast charger at 9 V (AFC)" },
 		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
-	}, 800, 1200, 1000, 500, 1000 },
+	}, 800, 1200, 1000, 500, 1000, 0 },
 	{ "crownlte", "Galaxy Note9", {
 		[CHG_NONE]    = { 0, 0, 0, "no charger" },
 		[CHG_SDP]     = { 475, 550, 36000, "a computer's USB port (SDP)" },
@@ -182,7 +183,7 @@ static const struct chg_phone chg_phones[] = {
 		[CHG_DCP]     = { 1800, 2100, 18000, "a wall charger at 5 V (DCP)" },
 		[CHG_AFC_9V]  = { 1650, 2850, 10800, "a fast charger at 9 V (AFC)" },
 		[CHG_UNKNOWN] = { 500, 500, 18000, "an unknown charger" },
-	}, 950, 1200, 1000, 500, 1000 },
+	}, 950, 1200, 1000, 500, 1000, 1 },
 };
 #define CHG_PHONES              (sizeof(chg_phones) / sizeof(chg_phones[0]))
 

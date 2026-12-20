@@ -53,8 +53,14 @@ adsp_return	k
 adsp_step	k
 adsp_wait	k
 adt_layer	l
+airdrop-compat	k
 aks_default_class	k
 aks_verbose	k
+amp	k
+amp_down	k
+amp_e_from	k
+amp_spill	k
+amp_ui_e_from	k
 anim_max	u
 apfs_cheap	k
 apfs_check	k
@@ -88,6 +94,8 @@ apfs_write_len	k
 apfs_write_path	k
 applog	k
 applog_name	k
+appstore-compat	k
+appsync	k
 autounlock	u
 avf_exit	k
 backlight	k
@@ -96,6 +104,8 @@ battery_shared_pa	k
 battery_stop	k
 battery_stop_poll	k
 battmgr	k
+bb_mg	u
+bindfs_stable_id	k
 bootcpu	kl
 brcmfmac	k
 brcmfmac_debug	k
@@ -397,7 +407,9 @@ hidq_force_usage_pair	k
 hidq_no_full_msg	k
 hidq_size	k
 hv_wdt_pet	k
+ids-compat	k
 ioaes	k
+ios-auth-compat	k
 iris_s9	k
 iris_s9_exp	k
 iris_s9_gain	k
@@ -410,6 +422,7 @@ keystore_kdf_kib	k
 keystore_real	k
 ksample	k
 ksample_us	k
+ktrace-bg	k
 lga_dpu	k
 lga_fb_dump	k
 lga_kick	k
@@ -444,6 +457,7 @@ mali_nap_us	k
 mali_pll	k
 mali_trace	k
 max77705	k
+max77705_afc	k
 max77705_chg	k
 max77705_diag	k
 max77705_fg_s	k
@@ -532,6 +546,7 @@ modem_sim_switch_off	k
 modem_step	k
 modem_wait	k
 modem_wda_off	k
+music-bridge	k
 net_names	k
 net_trace	k
 ocp_guard	k
@@ -750,6 +765,7 @@ sweetfb_gpu	k
 sweetfb_hz	k
 sweetfb_layerlog	k
 sweetfb_lh	k
+sweetfb_lock	k
 sweetfb_lockblank	k
 sweetfb_lw	k
 sweetfb_native	k
@@ -890,6 +906,7 @@ ufsrootlen	k
 ufsrootoff	k
 ufsrw	k
 ufswait	k
+ui_cpu0	k
 ui_lite	u
 usb_gadget	k
 usb_gadget_clk	k

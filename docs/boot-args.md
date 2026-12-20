@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **985 arguments**: 874 read by the kernel, 24 by the loader, 110 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1002 arguments**: 890 read by the kernel, 24 by the loader, 111 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -254,7 +254,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `soc_pas_mpss` | K | `hakios.mpss.c` | `CONFIG_SOC_PAS_MPSS` |  |
 | `soc_smem` | K | `hakios.mpss.c`, `hakios.socinfo.c` | `CONFIG_SOC_SMEM` |  |
 
-## Audio and battery (70)
+## Audio and battery (71)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -299,6 +299,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cs47l93_hp_vol` | K | `hakios.cs47l93.c` | `CONFIG_CS47L93_HP_VOL` |  |
 | `cs47l93_mic_vol` | K | `hakios.cs47l93.c` | `CONFIG_CS47L93_MIC_VOL` |  |
 | `max77705` | K | `hakios.max77705.c` | `CONFIG_MAX77705` |  |
+| `max77705_afc` | K | `hakios.max77705_guard.h` | `CONFIG_MAX77705_AFC` |  |
 | `max77705_chg` | K | `hakios.max77705_guard.h` | `CONFIG_MAX77705_CHG` |  |
 | `max77705_diag` | K | `hakios.max77705.c` | `CONFIG_MAX77705_DIAG` |  |
 | `max77705_fg_s` | K | `hakios.max77705.c` | `CONFIG_MAX77705_FG_S` |  |
@@ -557,14 +558,21 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (155)
+## CPU, memory and boot (169)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `-v` | K | `(patch)` | `CONFIG__V` |  |
 | `a5fb_keep_on` | K | `(patch)`, `SweetFramebuffer.cpp` | `CONFIG_A5FB_KEEP_ON` |  |
+| `airdrop-compat` | K | `(patch)` | `CONFIG_AIRDROP_COMPAT` |  |
+| `amp_e_from` | K | `(patch)`, `starlte_amp.c` | `CONFIG_AMP_E_FROM` |  |
+| `amp_spill` | K | `(patch)`, `starlte_amp.c` | `CONFIG_AMP_SPILL` |  |
+| `amp_ui_e_from` | K | `(patch)`, `starlte_amp.c` | `CONFIG_AMP_UI_E_FROM` |  |
 | `apfs_shared_space` | K | `(patch)` | `CONFIG_APFS_SHARED_SPACE` |  |
+| `appstore-compat` | K | `(patch)` | `CONFIG_APPSTORE_COMPAT` |  |
+| `appsync` | K | `(patch)` | `CONFIG_APPSYNC` |  |
 | `avf_exit` | K | `loader_return.c` | `CONFIG_AVF_EXIT` |  |
+| `bindfs_stable_id` | K | `(patch)` | `CONFIG_BINDFS_STABLE_ID` |  |
 | `bootcpu` | KL | `loader.c`, `loader_return.c` | `CONFIG_BOOTCPU` |  |
 | `cpufreq` | K | `hakios.cpufreq.c` | `CONFIG_CPUFREQ` |  |
 | `cpufreq_gov` | K | `(patch)`, `hakios.exynos_cpufreq.c`, `starlte_touch.c` | `CONFIG_CPUFREQ_GOV` |  |
@@ -593,6 +601,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gov_off_park` | K | `(patch)` | `CONFIG_GOV_OFF_PARK` |  |
 | `herolog_off_s` | K | `(patch)` | `CONFIG_HEROLOG_OFF_S` |  |
 | `hv_wdt_pet` | K | `loader_return.c` |  | the loader, when it has armed the watchdog (the runner also passes it) |
+| `ids-compat` | K | `(patch)` | `CONFIG_IDS_COMPAT` |  |
+| `ios-auth-compat` | K | `(patch)` | `CONFIG_IOS_AUTH_COMPAT` |  |
+| `ktrace-bg` | K | `(patch)` | `CONFIG_KTRACE_BG` |  |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `lowmem` | K | `(patch)` | `CONFIG_LOWMEM` |  |
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
@@ -600,6 +611,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `machine_name` | K | `GenericARMPE.cpp` | `CONFIG_MACHINE_NAME` |  |
 | `membench` | K | `hakios.cpufreq.c` | `CONFIG_MEMBENCH` |  |
 | `mfc` | KLU | `(patch)`, `hakios.exynos_mfc.c`, `inject_media.c`, `loader.c`, `starlte_mfc.c` | `CONFIG_MFC` |  |
+| `music-bridge` | K | `(patch)` | `CONFIG_MUSIC_BRIDGE` |  |
 | `ocp_guard` | K | `(patch)`, `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD` |  |
 | `ocp_guard_flags` | K | `(patch)`, `hakios.exynos_cpufreq.c` | `CONFIG_OCP_GUARD_FLAGS` |  |
 | `pan` | K | `(patch)` | `CONFIG_PAN` |  |
@@ -672,6 +684,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetfb_fadeoff` | K | `(patch)` | `CONFIG_SWEETFB_FADEOFF` |  |
 | `sweetfb_frameinfo` | K | `(patch)` | `CONFIG_SWEETFB_FRAMEINFO` |  |
 | `sweetfb_layerlog` | K | `(patch)` | `CONFIG_SWEETFB_LAYERLOG` |  |
+| `sweetfb_lock` | K | `(patch)` | `CONFIG_SWEETFB_LOCK` |  |
 | `sweetfb_lockblank` | K | `(patch)` | `CONFIG_SWEETFB_LOCKBLANK` |  |
 | `sweetfb_nowait` | K | `(patch)` | `CONFIG_SWEETFB_NOWAIT` |  |
 | `sweetfb_prof` | K | `(patch)` | `CONFIG_SWEETFB_PROF` |  |
@@ -687,6 +700,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetmsg` | K | `(patch)` | `CONFIG_SWEETMSG` |  |
 | `sweetnull` | K | `(patch)` | `CONFIG_SWEETNULL` |  |
 | `sweetpanic` | K | `(patch)` | `CONFIG_SWEETPANIC` |  |
+| `sweetprof_us` | K | `(patch)`, `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
 | `sweetquiet` | K | `(patch)` | `CONFIG_SWEETQUIET` |  |
 | `sweetreboot` | K | `(patch)`, `herolte_log.c`, `herolte_ufs.c`, `starlte_reboot.c` | `CONFIG_SWEETREBOOT` |  |
 | `sweetsample` | K | `(patch)`, `sweet_sample.c` | `CONFIG_SWEETSAMPLE` |  |
@@ -715,6 +729,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_root` | K | `(patch)`, `frankel_stubs.c` | `CONFIG_UFS_ROOT` |  |
 | `ufshb` | K | `(patch)` | `CONFIG_UFSHB` |  |
 | `ufsprobe` | K | `(patch)` | `CONFIG_UFSPROBE` |  |
+| `ui_cpu0` | K | `(patch)` | `CONFIG_UI_CPU0` |  |
 | `wlinner` | K | `(patch)` | `CONFIG_WLINNER` |  |
 
 ## Debugging (9)
@@ -748,7 +763,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (325)
+## User space (327)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -763,10 +778,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `a5touchprobe` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHPROBE` |  |
 | `aks_default_class` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_DEFAULT_CLASS` |  |
 | `aks_verbose` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_VERBOSE` |  |
+| `amp` | K | `starlte_amp.c` | `CONFIG_AMP` |  |
+| `amp_down` | K | `starlte_amp.c` | `CONFIG_AMP_DOWN` |  |
 | `anim_max` | U | `inject_sb.c` | `CONFIG_ANIM_MAX` |  |
 | `applog` | K | `hakios.exec.c` | `CONFIG_APPLOG` |  |
 | `applog_name` | K | `hakios.exec.c` | `CONFIG_APPLOG_NAME` |  |
 | `autounlock` | U | `inject_sb.c` | `CONFIG_AUTOUNLOCK` |  |
+| `bb_mg` | U | `sbmg.c` | `CONFIG_BB_MG` |  |
 | `brightness_bridge` | U | `inject_sb.c` | `CONFIG_BRIGHTNESS_BRIDGE` |  |
 | `bt` | K | `hakios.bcm4361_bt.c`, `hakios.bt.c` | `CONFIG_BT` |  |
 | `bt_addr` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_ADDR` |  |
@@ -1028,7 +1046,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweetkeys` | K | `sweet_keys.c` | `CONFIG_SWEETKEYS` |  |
 | `sweetlog` | K | `sweet_ufs.c` | `CONFIG_SWEETLOG` |  |
 | `sweetm3unpin` | K | `sweet_a64e.c` | `CONFIG_SWEETM3UNPIN` |  |
-| `sweetprof_us` | K | `sweet_prof.c` | `CONFIG_SWEETPROF_US` |  |
 | `sweetspeed` | K | `sweet_a64e.c` | `CONFIG_SWEETSPEED` |  |
 | `sweetsurfdbg` | K | `SweetSurface.cpp` | `CONFIG_SWEETSURFDBG` |  |
 | `sweettouch` | K | `sweet_touch.c` | `CONFIG_SWEETTOUCH` |  |

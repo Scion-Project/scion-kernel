@@ -232,11 +232,11 @@ adc_init(void)
 	adc_wr(ADC_INT_EN, 1);
 }
 
-/* one conversion of the thermistor's channel; -1 if it does not finish */
+/* one conversion of a thermistor's channel; -1 if it does not finish */
 static int
-adc_convert(void)
+adc_convert(unsigned channel)
 {
-	adc_wr(ADC_CON2, (adc_rd(ADC_CON2) & ~0xfu) | ADC_CHANNEL);
+	adc_wr(ADC_CON2, (adc_rd(ADC_CON2) & ~0xfu) | channel);
 	adc_wr(ADC_CON1, adc_rd(ADC_CON1) | 1);
 	for (int waited = 0; waited < 10000; waited++) {
 		if (adc_rd(ADC_INT_ST) & 1) {
@@ -250,9 +250,9 @@ adc_convert(void)
 	return -1;
 }
 
-/* the battery's temperature in hundredths of a degree, or 2500 (25 C) when the ADC does not answer */
+/* a thermistor's temperature (the battery's table) in hundredths of a degree, or 2500 (25 C) when the ADC does not answer */
 static int32_t
-battery_temperature(int *raw_out)
+battery_temperature(unsigned channel, int *raw_out)
 {
 	int sample[5], low = 0, high = 0, sum = 0, raw;
 	const uint16_t *temp_adc = board->adc;
@@ -264,7 +264,7 @@ battery_temperature(int *raw_out)
 		return 2500;
 	}
 	for (int i = 0; i < 5; i++) {
-		if ((sample[i] = adc_convert()) < 0) {
+		if ((sample[i] = adc_convert(channel)) < 0) {
 			return 2500;
 		}
 		low = (i == 0 || sample[i] < sample[low]) ? i : low;
@@ -315,7 +315,7 @@ battery_read(struct hakios_battery_state *b)
 	}
 	b->voltage_uv = (int32_t)((uint64_t)vcell * 78125 / 1000);
 	b->current_ua = (int32_t)current * 3125 / 10;
-	b->temperature_hundredths = battery_temperature(&last_adc);    /* (the thermistor's: see the top of this file) */
+	b->temperature_hundredths = battery_temperature(ADC_CHANNEL, &last_adc);    /* (the thermistor's: see the top of this file) */
 	b->present = !(status & (1u << 3));
 	b->external = (ok & (3u << 5)) != 0;           /* the USB input or the wireless one */
 	switch (dtls & 0xf) {

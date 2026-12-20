@@ -16,7 +16,7 @@
  * (chg_phones, picked by the battery's board); on any other phone it says so and does nothing.
  *   1  read only: every poll the charger, the MUIC's charger type and the battery's thermistor are read, and the log says
  *      what would be written ("would: ..."); nothing is written
- *   2  the guard: as 1, and the charger is told, at 5 V only (no AFC: no MUIC opcode is sent):
+ *   2  the guard: as 1, and the charger is told (and, with max77705_afc=1, a wall charger asked for 9 V: below):
  *        CNFG_09 (0xC0) [6:0]  the input limit, at most Samsung's for the type (SDP 475, CDP 1500, DCP 1800, unknown
  *                              500 mA), bit 7 kept as read
  *        CNFG_02 (0xB9) [5:0]  the charge current, at most Samsung's (SDP 550, CDP 1500, DCP 2100, unknown 500 mA;
@@ -28,14 +28,22 @@
  *        CNFG_06 (0xBD) [1:0]  WDTCLR = 01, the charger's watchdog kicked every poll while it is on (as max77705_wdt=1)
  *      each written only when it differs, each read back; nothing written while CNFG_06's CHGPROT ([3:2]) is not 11
  *      (unlocked), nothing at all without VBUS or when a read failed. Never written: the float voltage, the timers,
- *      CHGPROT, any other register, the gauge, the MUIC, anything non-volatile.
+ *      CHGPROT, any other register, the gauge, anything non-volatile; the MUIC only for AFC.
+ * max77705_afc=1 (with max77705_chg=2): 15 W from a Samsung fast charger, AFC's 9 V request, as Samsung's MUIC driver makes
+ * it (max77705-muic-afc.c; cooblg's Note9 work): when the rules allow it (a DCP seen for two polls, VBUS at 5 V, the
+ * battery at 15-39 C and the charger's thermistor under its limit, under 98 %, not tried yet on this cable) the input goes
+ * to 500 mA, the D+/D- switch opens and opcode 0x21 goes out with 0x46; 9 V counts only with result 0 and VBADC 5-7, read
+ * again from USBC_STATUS1, and then the phone's 9 V limits. Out of the band, full, or VBUS out of 7.5-10.5 V: 5 V asked for
+ * again (0x08) and nothing more on this cable. The default is the phone's (chg_phones): on for the Note9, off for the S9
+ * and S9+ (max77705_afc=1 turns it on there).
  * max77705_siop=0: the guard's in-use limit (SIOP) off; it is on with the guard unless this says 0.
  * On top of the rules, only ever lower: max77705_siop=1 (the default with the guard; 0 turns it off) Samsung's "in use"
  * limit while the panel is lit or its level is not known (1200 mA in, 1000 mA charge); and a computer on the USB link (the
  * gadget configured) holds the limits at the CDP's, 1500/1500 mA, whatever the MUIC called the port. The 5 V limits, the
  * bands and SIOP are the same on all three phones in Samsung's trees; only the cold-band current differs.
  */
-static uint32_t chg_mode, chg_siop = 1, chg_writes, chg_wfail, chg_differs, chg_refused;
+#define ADC_CHANNEL_CHG 3       /* the charger's thermistor (sec-battery's chg-temp): AFC's rule, on the battery's table */
+static uint32_t chg_mode, chg_siop = 1, chg_afc, chg_writes, chg_wfail, chg_differs, chg_refused, chg_afc_asked, chg_afc_good;
 static struct chg_state chg_st;
 static struct chg_out chg_last = { .why = WHY_NO_VBUS };
 static bool chg_last_siop, chg_last_host, chg_said, chg_say_would;
@@ -44,6 +52,33 @@ static const struct chg_phone *chg_phone;     /* whose limits: the battery's boa
 
 extern int hakios_panel_level(void);            /* hakios.backlight.cpp: 0-255, -1 not known */
 extern bool hakios_usb_gadget_host(void);       /* hakios.dwc3.c: a host configured the link (the stub: no) */
+
+/* an AFC request (AFC_TX_9V or AFC_TX_5V): the switch opened, the opcode sent, the answer awaited (3 s); true for 9 V taken */
+static bool
+chg_afc_ask(uint8_t tx)
+{
+	uint8_t w1[3] = { OPCODE_WRITE, MUIC_OP_AFC_RESULT, tx }, w2[2] = { OPCODE_WRITE_END, 0 }, a[3] = { 0, 0, 0 }, st1 = 0;
+	uint32_t e;
+
+	(void)usbsw_write(COM_OPEN);
+	delay_for_interval(500, NSEC_PER_MSEC);         /* (Samsung's 500 ms, "Maxim's request") */
+	lck_mtx_lock(bus_lock);
+	e = hakios_hsi2c_message(&bus, MUIC, false, w1, 3, true);
+	if (e == 0) {
+		e = hakios_hsi2c_message(&bus, MUIC, false, w2, 2, true);
+	}
+	lck_mtx_unlock(bus_lock);
+	for (int i = 0; e == 0 && i < 60; i++) {
+		delay_for_interval(50, NSEC_PER_MSEC);
+		if (locked_read(MUIC, OPCODE_READ, a, 3) == 0 && a[0] == MUIC_OP_AFC_RESULT) {
+			break;
+		}
+	}
+	(void)read8(MUIC, MUIC_USBC_STATUS1, &st1);
+	say("max77705: chg: AFC: %s asked (%#x)%s: the answer %x %x %x, USBC_STATUS1 VBADC %u\n", tx == AFC_TX_9V ? "9 V" : "5 V",
+	    tx, e != 0 ? ", NOT SENT" : "", a[0], a[1], a[2], st1 >> 4);
+	return e == 0 && tx == AFC_TX_9V && chg_afc_answer_9v(a, (uint8_t)(st1 >> 4));
+}
 
 /* one register written (only the bits of mask changed), read back; false if it did not read back as written */
 static bool
@@ -105,10 +140,16 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	in.vbadc = st1 >> 4;
 	in.temp_ok = last_adc >= 0;     /* battery_temperature() gives 25 C when the ADC does not answer: not a reading */
 	in.temp_dc = b->temperature_hundredths / 10;
-	in.chg_temp_ok = false;         /* (the charger's thermistor only matters for 9 V, which this guard never asks) */
+	if (chg_afc != 0) {
+		int raw = -1;
+		int32_t t = battery_temperature(ADC_CHANNEL_CHG, &raw);      /* (only for 9 V: AFC's rule) */
+
+		in.chg_temp_ok = raw >= 0;
+		in.chg_temp_dc = t / 10;
+	}
 	in.soc = (uint32_t)(b->percent_hundredths < 0 ? 0 : b->percent_hundredths / 100);
 	in.vcell_mv = (uint32_t)(b->voltage_uv < 0 ? 0 : b->voltage_uv / 1000);
-	in.afc_wanted = false;
+	in.afc_wanted = chg_afc != 0 && chg_mode >= 2;
 	in.phone = chg_phone;
 	o = chg_step(&chg_st, &in);
 	level = hakios_panel_level();
@@ -120,8 +161,6 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	if (o.enable && host) {
 		chg_host_cap_phone(&o, chg_phone);
 	}
-	o.ask_9v = false;               /* 5 V only (no AFC in this kernel yet) */
-	o.ask_5v = false;
 
 	chg_say_would = false;
 	if (!chg_said || chg_st.type != chg_last_type || o.why != chg_last.why || o.enable != chg_last.enable ||
@@ -163,6 +202,9 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 		o.enable = false;
 		say("max77705: chg: a limit did not read back as written: charging off until the cable is pulled\n");
 	}
+	if (o.ask_5v && chg_mode >= 2) {
+		(void)chg_afc_ask(AFC_TX_5V);
+	}
 	if (mode == 0x4 || mode == 0x5) {
 		if (o.rearm && chg_mode >= 2) {
 			/* the watchdog expired with charging wanted: kicked, and charging off and on, as Samsung's driver does */
@@ -173,6 +215,18 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 		if (!chg_set("charging (CNFG_00)", CHG_REG_CNFG_00, in.cnfg00, CHG_CNFG00_CHG, o.enable ? CHG_CNFG00_CHG : 0)) {
 			chg_st.latched_off = true;
 		}
+	}
+	if (o.ask_9v && ok && !chg_st.latched_off && chg_mode >= 2) {
+		bool good = chg_afc_ask(AFC_TX_9V);
+
+		chg_afc_asked++;
+		chg_afc_good += good;
+		chg_afc_result(&chg_st, good);
+		if (!good) {
+			(void)chg_afc_ask(AFC_TX_5V);
+		}
+		say("max77705: chg: AFC: %s\n", good ? "9 V: the phone's 9 V limits from the next poll" :
+		    "no 9 V: the 5 V limits, not asked again on this cable");
 	}
 	if (chg_mode >= 2) {
 		chg_wdt_kick();
@@ -186,6 +240,8 @@ chg_guard_start(void)
 	(void)PE_parse_boot_argn("max77705_chg", &chg_mode, sizeof(chg_mode));
 	(void)PE_parse_boot_argn("max77705_siop", &chg_siop, sizeof(chg_siop));
 	chg_phone = chg_mode != 0 ? chg_phone_of(board->platform) : NULL;
+	chg_afc = chg_phone != NULL ? chg_phone->afc_default : 0;
+	(void)PE_parse_boot_argn("max77705_afc", &chg_afc, sizeof(chg_afc));
 	if (chg_mode != 0 && chg_phone == NULL) {
 		say("max77705: chg: max77705_chg=%u has Samsung's limits for the S9, S9+ and Note9 only: not on the %s\n",
 		    chg_mode, board->platform);
@@ -193,9 +249,10 @@ chg_guard_start(void)
 	}
 	if (chg_mode != 0) {
 		chg_state_reset(&chg_st, 0);
-		say("max77705: chg: the charger guard, %s (max77705_chg=%u), 5 V only, the %s's limits (%s; DCP %u/%u mA, "
+		say("max77705: chg: the charger guard, %s (max77705_chg=%u), AFC %s (max77705_afc=%u), the %s's limits (%s; DCP %u/%u mA, "
 		    "%u mA at 15 C and down); the in-use limit %s (max77705_siop=%u)\n",
-		    chg_mode >= 2 ? "writing" : "read only, saying what it would write", chg_mode, chg_phone->name,
+		    chg_mode >= 2 ? "writing" : "read only, saying what it would write", chg_mode, chg_afc ? "on" : "off", chg_afc,
+		    chg_phone->name,
 		    chg_phone->platform, chg_phone->limits[CHG_DCP].input_ma, chg_phone->limits[CHG_DCP].charge_ma,
 		    chg_phone->low_temp_charge_ma, chg_siop ? "on" : "off", chg_siop);
 	}
@@ -206,8 +263,8 @@ static void
 chg_guard_say(void)
 {
 	if (chg_mode != 0) {
-		say("max77705: chg: %u writes, %u failed, %u read back differently, %u refused (locked); watchdog %u kicks\n",
-		    chg_writes, chg_wfail, chg_differs, chg_refused, wdt_kicks);
+		say("max77705: chg: %u writes, %u failed, %u read back differently, %u refused (locked); watchdog %u kicks; "
+		    "AFC %u asked, %u at 9 V\n", chg_writes, chg_wfail, chg_differs, chg_refused, wdt_kicks, chg_afc_asked, chg_afc_good);
 	}
 }
 
