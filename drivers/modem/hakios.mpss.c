@@ -397,6 +397,15 @@ smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsi
 		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > header.size) {
 			break;
 		}
+		/*
+		 * An entry whose data padding is larger than its data would make the item's size wrap to about 4 GB,
+		 * and one that reaches past the used part of the partition would put the item outside it (and
+		 * possibly outside the mapping): the walk ends there.
+		 */
+		if (entry.padding_data > entry.size ||
+		    (uint64_t)at + sizeof(entry) + entry.padding_header + entry.size > header.free_uncached) {
+			break;
+		}
 		if (count < max) {
 			found[count].item = entry.item;
 			found[count].offset = partition + at + sizeof(entry) + entry.padding_header;
@@ -411,6 +420,10 @@ smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsi
 	step_back = ((uint32_t)sizeof(entry) + cacheline - 1) & ~(cacheline - 1);
 	for (at = header.size - step_back; at > header.free_cached && at < header.size;) {
 		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > at) {
+			break;
+		}
+		/* A data padding larger than the data would make the item's size wrap to about 4 GB. */
+		if (entry.padding_data > entry.size) {
 			break;
 		}
 		if (count < max) {
