@@ -22,8 +22,9 @@ library does nothing when `/dev/hakios-sensors` is not there, and is not loaded 
 ## The firmware
 
 The hub runs a RAM image that the driver loads through the chip's ROM at every boot (`bcm_sensorhub_a1.bin`, 413864
-bytes). It is Broadcom's and Samsung's and is in no repository of ours: `devices/starlte/tools/fetch-firmware.sh` makes
-it from your own copy or from the pinned public tree and checks it against `SHA256SUMS`
+bytes). It is Broadcom's and Samsung's and is kept, unchanged, in the S9's device repository (since 20 Dec 2026):
+`devices/starlte/tools/fetch-firmware.sh` checks it against `SHA256SUMS`, and can make it again from your own copy or
+from the pinned public tree
 (`devices/starlte/firmware/sensorhub/README.md`).
 
 On the 16.5 line it travels in the small image's `fw/` directory. An ios-27 boot image has no RAM disk, and the hub is

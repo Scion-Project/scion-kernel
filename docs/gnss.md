@@ -771,8 +771,8 @@ open sky, the same build).
   traffic there (lhd's log with `LogFacMask` widened) and compare it with ours message by message.
 
 **Integration, when it works.**
-- **Firmware**: `devices/star2lte/firmware/gnss/` holds a README and SHA256SUMS only. `tools/fetch-firmware.sh`
-  extracts the three 4775_B0 segments from the user's own gpsd: `--from DIR`, or the pinned vendor tree if it has
+- **Firmware**: `devices/star2lte/firmware/gnss/` holds a README, SHA256SUMS and, since 20 Dec 2026, the three
+  pieces themselves. `tools/fetch-firmware.sh` checks them, and can extract the three 4775_B0 segments again from the user's own gpsd: `--from DIR`, or the pinned vendor tree if it has
   gpsd. It takes them by the `a4775_B0_ImageSegments` table (MiniDebugInfo symbols), or by hash-checked offsets.
   build.sh installs them in root/fw.
 - **Loader and engine**: a **userland daemon** (a minimal lhd). It loads the ESW through PASSTHROUGH at start, switches

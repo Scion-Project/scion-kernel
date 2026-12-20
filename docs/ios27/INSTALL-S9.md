@@ -10,6 +10,9 @@ Nothing of Apple's and nothing of Samsung's is in this repository, and nothing m
 and everything else from **your own** restore image on **your own** Mac. Do not upload or share what you build: the boot image, the
 root image and the device tree carry your restore image's identity and Apple's files.
 
+**For iOS 27.3 (24C69)** read [the short page](BUILD-27.3.md) first: the same commands with `IOS27_BUILD=24C69`. Before any
+build, `tools/ios27/s9/doctor.sh [IPSW]` says what this Mac still lacks, reading only.
+
 Written 12 November 2026, the S9's features in the root build added on 17 November. Each step below says whether it was run
 from a fresh clone of the public repositories ("clean run") or is written down from how the project's own test phones were made.
 
@@ -163,11 +166,13 @@ grows it to fill your phone's `USERDATA` before writing it.
 The root carries the vendor firmware the S9's drivers load: the Wi-Fi's firmware, NVRAMs and CLM in `/private/var/hakios/wifi`,
 and both Bluetooth patches (Murata's and SEMCO's) in `/private/var/hakios/bt`. The boot image carries the sensor hub's firmware
 (section 3). The iOS 27 kernel reads nothing from the phone's VENDOR partition: it has no reader for it. These files are
-Samsung's and Broadcom's and are in no repository; only their SHA-256 sums are, in `devices/starlte/firmware/<kind>/SHA256SUMS`.
+Samsung's and Broadcom's. Since 20 December 2026 they are kept, unchanged, in the S9's device repository beside their SHA-256
+sums (`devices/starlte/firmware/<kind>/`), so `python3 tools/hakios-device.py sync starlte` brings them and the build
+downloads nothing for them.
 
 Before it copies anything, the root build runs `tools/ios27/fullroot/firmware.sh`. That runs
-`devices/starlte/tools/fetch-firmware.sh` as your own user, which fetches every file the sums name into
-`devices/starlte/firmware/<kind>/`, a directory git ignores, and keeps each file for the next build. It takes them from
+`devices/starlte/tools/fetch-firmware.sh` as your own user, which finds every file the sums name already in
+`devices/starlte/firmware/<kind>/`. Only a file that is missing or changed is made again: it takes it from
 `FIRMWARE_FROM=DIR` (your phone's `/vendor/firmware`, an unpacked VENDOR, or a vendor tree) or else from the public LineageOS
 vendor trees it pins at fixed commits. Then it checks every file against its sum. **A file that is missing or does not match
 stops the build**, which names the file and says what to do. A root is never built without a feature's firmware while that

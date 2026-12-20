@@ -84,6 +84,7 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
   and how a file is split without changing the kernel; [the census](architecture-census.md) of the large files and their splits.
 - [Two XNU bases](two-bases.md): xnu-8796 (iOS 16.5) and xnu-12377 (iOS 26) in one tree; the profile, series and device layout; what may be taken from ios-on-pixel-10.
 - [Apps without an App Store account](apps.md): web apps on the home screen from the first boot (`WEBCLIPS=1`), what open-source iOS apps can be built from source and run on a phone at iOS 16.5, and the plan for push.
+- [Build iOS 27.3 for the Galaxy S9: the short page](ios27/BUILD-27.3.md): the commands in order for build 24C69, `tools/ios27/s9/doctor.sh` to check the Mac first, and what differs from 27.2.1
 - [iOS 27 on a Galaxy S9: build it and install it yourself](ios27/INSTALL-S9.md): what you need, the commands from your own restore image to the home screen, what works, what does not, how to get back. It erases the phone.
 - [iOS 27 on the Galaxy S9: what works, capability by capability](STATUS.md): every user-visible capability, its state on a phone (works, partial, missing, unknown), the source, the layer of the gap and whether it can be moved without a phone.
 - [The flashlight on iOS 27](ios27/TORCH.md): the Galaxy S9's rear LED as a torch only (`torch=1`, off by default): the

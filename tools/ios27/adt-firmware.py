@@ -9,7 +9,8 @@ hub: drivers/input/ssp/hakios.ssp.c, shub=4 and up) get their file through the d
 one property for each file, the property's name the file's name (at most 31 characters), its value the file's bytes.
 The fork's bsd/dev/starlte_fw.c answers the drivers' hakios_image_file("fw", NAME) from it.
 
-The files are their makers' and are in no repository of ours: devices/<device>/tools/fetch-firmware.sh makes them from
+The files are their makers' and are kept, unchanged, in the device repository (since 20 Dec 2026):
+devices/<device>/tools/fetch-firmware.sh checks them, and can make them again from
 your own copy or the pinned public trees and checks them against SHA256SUMS. Give the fetched files here; the output
 tree goes to the packing step (mkpayload.py KERNEL ADT-OUT ...) in place of the plain one. Keep images made with it
 private, as the firmware's terms are not ours to pass on.
