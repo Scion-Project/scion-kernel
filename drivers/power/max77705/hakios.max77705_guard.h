@@ -140,6 +140,7 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	in.vbadc = st1 >> 4;
 	in.temp_ok = last_adc >= 0;     /* battery_temperature() gives 25 C when the ADC does not answer: not a reading */
 	in.temp_dc = b->temperature_hundredths / 10;
+#ifndef EXYNOS_MAX77865                 /* (the S8's MAX77865: no thermistor ADC known, so no charger temperature and no 9 V) */
 	if (chg_afc != 0) {
 		int raw = -1;
 		int32_t t = battery_temperature(ADC_CHANNEL_CHG, &raw);      /* (only for 9 V: AFC's rule) */
@@ -147,6 +148,7 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 		in.chg_temp_ok = raw >= 0;
 		in.chg_temp_dc = t / 10;
 	}
+#endif
 	in.soc = (uint32_t)(b->percent_hundredths < 0 ? 0 : b->percent_hundredths / 100);
 	in.vcell_mv = (uint32_t)(b->voltage_uv < 0 ? 0 : b->voltage_uv / 1000);
 	in.afc_wanted = chg_afc != 0 && chg_mode >= 2;
