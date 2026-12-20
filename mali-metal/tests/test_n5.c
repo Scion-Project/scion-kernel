@@ -840,6 +840,9 @@ cache_rm(const char *dir)
    }
    snprintf(path, sizeof(path), "%s/mali-metal", dir);
    rmdir(path);
+   snprintf(path, sizeof(path), "rm -rf %s/mali-metal-fn", dir); /* the functions' store beside it */
+   if (system(path) != 0)
+      fprintf(stderr, "cache_rm: %s failed\n", path);
    rmdir(dir);
 }
 
@@ -886,9 +889,27 @@ test_cache_portable(void)
       return;
    }
    struct NmbShaderCacheStats s1 = {0}, s2 = {0}, s3 = {0};
+   uint64_t fh0, fw0, fh1, fw1, fh2, fw2;
+   mm_air_function_memo_clear(); /* the specialization is made here, not handed out of an earlier test's */
+   mm_air_function_store_stats(&fh0, &fw0);
    CHECK(cache_pipeline(a, &s1) && s1.misses == 2 && s1.writes == 2 && s1.hits == 0,
          "a cold cache: both functions compiled and written (%llu compiled, %llu written, %llu found): %s",
          (unsigned long long)s1.misses, (unsigned long long)s1.writes, (unsigned long long)s1.hits, mmd_last_error());
+   /* The functions' store: the specialization's hash and interface were written beside the cache; a process that
+    * has not made it (the memo emptied) reads them, and the pipeline is found by them: the same keys, nothing
+    * compiled, the module not read for the values. */
+   {
+      struct NmbShaderCacheStats s4 = {0};
+      mm_air_function_store_stats(&fh1, &fw1);
+      mm_air_function_memo_clear();
+      const bool again = cache_pipeline(a, &s4);
+      mm_air_function_store_stats(&fh2, &fw2);
+      CHECK(fw1 == fw0 + 1 && fh1 == fh0 && again && fh2 == fh1 + 1 && fw2 == fw1 && s4.hits == 2 && s4.misses == 0,
+            "the functions' store: one specialization written, then read by a process without it, its pipeline "
+            "found in the cache (%llu written, %llu read; %llu found, %llu compiled)",
+            (unsigned long long)(fw1 - fw0), (unsigned long long)(fh2 - fh1), (unsigned long long)s4.hits,
+            (unsigned long long)s4.misses);
+   }
    char names[8][80];
    const unsigned n = cache_entries(a, names);
    /* The names are the keys, and the keys are content: these two are what the G72 (gpu_id 0x62210010), this

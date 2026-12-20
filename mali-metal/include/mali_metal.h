@@ -408,6 +408,9 @@ struct mm_air_function *mm_air_function_ref(struct mm_air_function *);
 void mm_air_function_identity(const struct mm_air_function *, uint8_t out[32]);
 void mm_air_function_memo_stats(uint64_t *hits, uint64_t *made, uint64_t *made_us, uint64_t *bytes);
 void mm_air_function_memo_clear(void);
+/* The functions' store (src/air.c, MM_FN_STORE=0 turns it off): a specialization's hash and interface kept in a file
+ * beside the shader cache, for every process and boot. The numbers: specializations read from it, and written. */
+void mm_air_function_store_stats(uint64_t *hits, uint64_t *writes);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
 const char *mm_air_function_name(const struct mm_air_function *);
 /* A function's own sampler (`constexpr sampler`), in Metal's vocabulary (MTLSamplerDescriptor's values). */

@@ -1460,10 +1460,14 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    uint64_t fl[4];
    mo_fill_stats(fl);
    const uint64_t fl_queued = fl[0], fl_made = fl[1], fl_failed = fl[2], fl_us = fl[3];
+   uint64_t fs_hits, fs_writes;
+   mm_air_function_store_stats(&fs_hits, &fs_writes);
    if (fm_hits || fm_made || fl_queued)
-      mm_log("mali-metal: functions: %llu made in %.0f ms, %llu handed out again (the memo keeps %.1f MiB of bitcode); "
+      mm_log("mali-metal: functions: %llu made in %.0f ms (%llu of them read from the store, %llu written to it), "
+             "%llu handed out again (the memo keeps %.1f MiB of bitcode); "
              "archive fill: %llu asked, %llu made, %llu not, in %.0f ms",
-             (unsigned long long)fm_made, (double)fm_us / 1e3, (unsigned long long)fm_hits,
+             (unsigned long long)fm_made, (double)fm_us / 1e3, (unsigned long long)fs_hits,
+             (unsigned long long)fs_writes, (unsigned long long)fm_hits,
              (double)fm_bytes / 1048576.0, (unsigned long long)fl_queued, (unsigned long long)fl_made,
              (unsigned long long)fl_failed, (double)fl_us / 1e3);
    /* P4: why the imported memory synced this interval was synced */

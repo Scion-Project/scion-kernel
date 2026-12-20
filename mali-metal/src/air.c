@@ -825,6 +825,282 @@ mm_air_function_new_raw(const struct mm_air_library *l, unsigned i)
    return f;
 }
 
+/* ---- the function store ------------------------------------------------------------------------------------
+ * What mm_air_function_specialize reads the module twice for -- the hash of the values, and the interface they give
+ * -- kept in a file by the memo's key (the bitcode, the name, the values): <the cache>/mali-metal-fn/<key>.fn, beside
+ * the compiled shaders and under the same version (MM_CACHE_VERSION: an AIR front end that reads an interface another
+ * way raises it). The memo is one process's; this is every process's and every boot's: backboardd met 120 fixed_frag
+ * specializations in a few minutes on phone 2 (20 Dec 2026), 30 to 160 ms each on the thread that draws, although
+ * each one's pipeline was in the shader cache. MM_FN_STORE=0 turns it off. A function Metal refuses is never kept:
+ * the refusal is read again each time. The directory is the last device's cache (one a process on the phone). */
+static const char mm_fn_store_magic[8] = "mmfunc01";
+static char mm_fn_store_dir[560];
+static uint64_t mm_fn_store_hits, mm_fn_store_writes;
+
+struct mm_fn_store_header {
+   char magic[8];
+   uint32_t version, info_size, resource_size, varying_size, attribute_size, payload_size;
+   uint8_t key[32], fc_hash[32], sum[32];
+};
+
+static bool
+mm_fn_store_on(void)
+{
+   static int on = -1;
+   if (on < 0) {
+      const char *e = getenv("MM_FN_STORE");
+      on = !(e && e[0] == '0');
+   }
+   return on;
+}
+
+static void
+mm_fn_store_set_dir(const char *cache_dir)
+{
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   if (snprintf(mm_fn_store_dir, sizeof(mm_fn_store_dir), "%s-fn", cache_dir) >= (int)sizeof(mm_fn_store_dir))
+      mm_fn_store_dir[0] = 0;
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+}
+
+static bool
+mm_fn_store_path(const blake3_hash key, char *dir, size_t dir_size, char *out, size_t size)
+{
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   const bool have = mm_fn_store_dir[0] != 0;
+   if (have)
+      snprintf(dir, dir_size, "%s", mm_fn_store_dir);
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+   if (!have)
+      return false;
+   char hex[BLAKE3_HEX_LEN];
+   _mesa_blake3_format(hex, key);
+   return snprintf(out, size, "%s/%s.fn", dir, hex) < (int)size;
+}
+
+void
+mm_air_function_store_stats(uint64_t *hits, uint64_t *writes)
+{
+   *hits = __atomic_load_n(&mm_fn_store_hits, __ATOMIC_RELAXED);
+   *writes = __atomic_load_n(&mm_fn_store_writes, __ATOMIC_RELAXED);
+}
+
+/* The payload: the interface's struct, its three arrays, then every string they point at in that order (a length,
+ * ~0 for none, and the bytes), the notes, and the constant data. Pointers are written as zero. */
+static void
+mm_fn_pack_string(struct util_dynarray *out, const char *text)
+{
+   const uint32_t n = text ? (uint32_t)strlen(text) : UINT32_MAX;
+   util_dynarray_append_array(out, uint8_t, (const uint8_t *)&n, sizeof(n));
+   if (text && n)
+      util_dynarray_append_array(out, uint8_t, (const uint8_t *)text, n);
+}
+
+static void
+mm_fn_pack(struct util_dynarray *out, const struct air_shader_info *info)
+{
+   struct air_shader_info head = *info;
+   head.entry_point = NULL;
+   head.resources = NULL;
+   head.varyings = NULL;
+   head.vertex_attributes = NULL;
+   head.notes = NULL;
+   head.constant_data = NULL;
+   util_dynarray_append_array(out, uint8_t, (const uint8_t *)&head, sizeof(head));
+   for (unsigned i = 0; i < info->num_resources; i++) {
+      struct air_resource r = info->resources[i];
+      r.name = r.type_name = NULL;
+      util_dynarray_append_array(out, uint8_t, (const uint8_t *)&r, sizeof(r));
+   }
+   for (unsigned i = 0; i < info->num_varyings; i++) {
+      struct air_varying v = info->varyings[i];
+      v.name = NULL;
+      util_dynarray_append_array(out, uint8_t, (const uint8_t *)&v, sizeof(v));
+   }
+   for (unsigned i = 0; i < info->num_vertex_attributes; i++) {
+      struct air_vertex_attribute v = info->vertex_attributes[i];
+      v.name = v.type_name = v.function_constant = NULL;
+      util_dynarray_append_array(out, uint8_t, (const uint8_t *)&v, sizeof(v));
+   }
+   for (unsigned i = 0; i < info->num_resources; i++) {
+      mm_fn_pack_string(out, info->resources[i].name);
+      mm_fn_pack_string(out, info->resources[i].type_name);
+   }
+   for (unsigned i = 0; i < info->num_varyings; i++)
+      mm_fn_pack_string(out, info->varyings[i].name);
+   for (unsigned i = 0; i < info->num_vertex_attributes; i++) {
+      mm_fn_pack_string(out, info->vertex_attributes[i].name);
+      mm_fn_pack_string(out, info->vertex_attributes[i].type_name);
+      mm_fn_pack_string(out, info->vertex_attributes[i].function_constant);
+   }
+   for (unsigned i = 0; i < info->num_notes; i++)
+      mm_fn_pack_string(out, info->notes[i]);
+   if (info->constant_data && info->constant_data_size)
+      util_dynarray_append_array(out, uint8_t, (const uint8_t *)info->constant_data, info->constant_data_size);
+}
+
+struct mm_fn_reader {
+   const uint8_t *at, *end;
+   bool bad;
+};
+
+static const void *
+mm_fn_take(struct mm_fn_reader *r, size_t n)
+{
+   if (r->bad || (size_t)(r->end - r->at) < n) {
+      r->bad = true;
+      return NULL;
+   }
+   const void *p = r->at;
+   r->at += n;
+   return p;
+}
+
+static const char *
+mm_fn_take_string(struct mm_fn_reader *r, void *ctx)
+{
+   uint32_t n = 0;
+   const void *p = mm_fn_take(r, sizeof(n));
+   if (!p)
+      return NULL;
+   memcpy(&n, p, sizeof(n));
+   if (n == UINT32_MAX)
+      return NULL;
+   const char *bytes = mm_fn_take(r, n);
+   return bytes || !n ? ralloc_strndup(ctx, bytes ? bytes : "", n) : NULL;
+}
+
+/* An interface out of a payload, its memory `ctx`'s. False for one that does not read to its last byte. */
+static bool
+mm_fn_unpack(void *ctx, const uint8_t *bytes, size_t size, struct air_shader_info *info)
+{
+   struct mm_fn_reader r = {bytes, bytes + size, false};
+   const void *p = mm_fn_take(&r, sizeof(*info));
+   if (!p)
+      return false;
+   memcpy(info, p, sizeof(*info));
+   if (info->num_resources > 4096 || info->num_varyings > 4096 || info->num_vertex_attributes > 4096 ||
+       info->num_notes > 4096)
+      return false;
+   struct air_resource *res = rzalloc_array(ctx, struct air_resource, info->num_resources ? info->num_resources : 1);
+   struct air_varying *var = rzalloc_array(ctx, struct air_varying, info->num_varyings ? info->num_varyings : 1);
+   struct air_vertex_attribute *att =
+      rzalloc_array(ctx, struct air_vertex_attribute, info->num_vertex_attributes ? info->num_vertex_attributes : 1);
+   const char **notes = rzalloc_array(ctx, const char *, info->num_notes ? info->num_notes : 1);
+   if ((p = mm_fn_take(&r, sizeof(*res) * info->num_resources)) && info->num_resources)
+      memcpy(res, p, sizeof(*res) * info->num_resources);
+   if ((p = mm_fn_take(&r, sizeof(*var) * info->num_varyings)) && info->num_varyings)
+      memcpy(var, p, sizeof(*var) * info->num_varyings);
+   if ((p = mm_fn_take(&r, sizeof(*att) * info->num_vertex_attributes)) && info->num_vertex_attributes)
+      memcpy(att, p, sizeof(*att) * info->num_vertex_attributes);
+   for (unsigned i = 0; i < info->num_resources && !r.bad; i++) {
+      res[i].name = mm_fn_take_string(&r, ctx);
+      res[i].type_name = mm_fn_take_string(&r, ctx);
+   }
+   for (unsigned i = 0; i < info->num_varyings && !r.bad; i++)
+      var[i].name = mm_fn_take_string(&r, ctx);
+   for (unsigned i = 0; i < info->num_vertex_attributes && !r.bad; i++) {
+      att[i].name = mm_fn_take_string(&r, ctx);
+      att[i].type_name = mm_fn_take_string(&r, ctx);
+      att[i].function_constant = mm_fn_take_string(&r, ctx);
+   }
+   for (unsigned i = 0; i < info->num_notes && !r.bad; i++)
+      notes[i] = mm_fn_take_string(&r, ctx);
+   const void *data = info->constant_data_size ? mm_fn_take(&r, info->constant_data_size) : NULL;
+   if (r.bad || r.at != r.end)
+      return false;
+   info->resources = info->num_resources ? res : NULL;
+   info->varyings = info->num_varyings ? var : NULL;
+   info->vertex_attributes = info->num_vertex_attributes ? att : NULL;
+   info->notes = info->num_notes ? notes : NULL;
+   info->constant_data = data ? ralloc_memdup(ctx, data, info->constant_data_size) : NULL;
+   if (!data)
+      info->constant_data_size = 0;
+   return true;
+}
+
+static void
+mm_fn_store_fill(struct mm_fn_store_header *h, const blake3_hash key, const struct mm_air_function *f, const void *payload,
+                 size_t size)
+{
+   memset(h, 0, sizeof(*h));
+   memcpy(h->magic, mm_fn_store_magic, sizeof(h->magic));
+   h->version = MM_CACHE_VERSION;
+   h->info_size = sizeof(struct air_shader_info);
+   h->resource_size = sizeof(struct air_resource);
+   h->varying_size = sizeof(struct air_varying);
+   h->attribute_size = sizeof(struct air_vertex_attribute);
+   h->payload_size = (uint32_t)size;
+   memcpy(h->key, key, sizeof(h->key));
+   memcpy(h->fc_hash, f->fc_hash, sizeof(h->fc_hash));
+   struct mesa_blake3 b;
+   _mesa_blake3_init(&b);
+   _mesa_blake3_update(&b, h->fc_hash, sizeof(h->fc_hash));
+   _mesa_blake3_update(&b, payload, size);
+   _mesa_blake3_final(&b, h->sum);
+}
+
+/* The hash and the interface of `f` (its values set) out of the store. */
+static bool
+mm_fn_store_load(const blake3_hash key, struct mm_air_function *f)
+{
+   char dir[560], path[660];
+   if (!mm_fn_store_on() || !mm_fn_store_path(key, dir, sizeof(dir), path, sizeof(path)))
+      return false;
+   FILE *in = fopen(path, "rb");
+   if (!in)
+      return false;
+   struct mm_fn_store_header h, want;
+   bool ok = fread(&h, sizeof(h), 1, in) == 1 && h.payload_size >= sizeof(struct air_shader_info) &&
+             h.payload_size < (16u << 20);
+   uint8_t *payload = ok ? malloc(h.payload_size) : NULL;
+   ok = ok && payload && fread(payload, h.payload_size, 1, in) == 1 && fgetc(in) == EOF;
+   fclose(in);
+   if (ok) {
+      memcpy(f->fc_hash, h.fc_hash, sizeof(f->fc_hash));
+      mm_fn_store_fill(&want, key, f, payload, h.payload_size);
+      ok = !memcmp(&h, &want, sizeof(h)); /* the magic, the version, the sizes, the key and the sum at once */
+   }
+   struct air_shader_info info;
+   ok = ok && mm_fn_unpack(f->ctx, payload, h.payload_size, &info) && info.stage == f->info.stage;
+   free(payload);
+   if (!ok) {
+      memset(f->fc_hash, 0, sizeof(f->fc_hash));
+      return false;
+   }
+   if (!f->visible) {
+      info.entry_point = f->info.entry_point;
+      f->info = info;
+   }
+   __atomic_add_fetch(&mm_fn_store_hits, 1, __ATOMIC_RELAXED);
+   return true;
+}
+
+static void
+mm_fn_store_save(const blake3_hash key, const struct mm_air_function *f)
+{
+   char dir[560], path[660], tmp[700];
+   if (!mm_fn_store_on() || !mm_fn_store_path(key, dir, sizeof(dir), path, sizeof(path)))
+      return;
+   if (mkdir(dir, 0755) != 0 && errno != EEXIST)
+      return;
+   struct util_dynarray payload;
+   util_dynarray_init(&payload, NULL);
+   mm_fn_pack(&payload, &f->info);
+   struct mm_fn_store_header h;
+   mm_fn_store_fill(&h, key, f, payload.data, payload.size);
+   snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid());
+   FILE *out = fopen(tmp, "wb");
+   if (out) {
+      const bool ok = fwrite(&h, sizeof(h), 1, out) == 1 && fwrite(payload.data, payload.size, 1, out) == 1;
+      if (fclose(out) == 0 && ok && rename(tmp, path) == 0)
+         __atomic_add_fetch(&mm_fn_store_writes, 1, __ATOMIC_RELAXED);
+      else
+         unlink(tmp);
+   }
+   util_dynarray_fini(&payload);
+}
+
 struct mm_air_function *
 mm_air_function_specialize(const struct mm_air_library *l, const char *name, const struct mm_function_constant *values,
                            unsigned count)
@@ -834,8 +1110,8 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
       return NULL;
    blake3_hash key;
    const bool memo = mm_fn_memo_on();
+   mm_fn_memo_key(key, l->bitcode[at], l->size[at], l->names[at], values, count, true);
    if (memo) {
-      mm_fn_memo_key(key, l->bitcode[at], l->size[at], l->names[at], values, count, true);
       struct mm_air_function *known = mm_fn_memo_get(key);
       if (known)
          return known;
@@ -869,6 +1145,9 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
    }
    f->num_fc_values = count;
    f->specialized = true;
+   /* made before, by this process or another: the store has what the two readings below give */
+   if (mm_fn_store_load(key, f))
+      return memo ? mm_fn_memo_put(key, f, mm_fn_now_us() - t0) : f;
    /* air_function_constants_hash checks what Metal checks: every required constant set, each value's type */
    const char *err = NULL;
    if (!air_function_constants_hash(f->ctx, f->bitcode, f->size, f->entry, f->fc_values, count, f->fc_hash, &err)) {
@@ -891,6 +1170,7 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
    }
    if (!f->visible)
       f->info = info;
+   mm_fn_store_save(key, f);
    return memo ? mm_fn_memo_put(key, f, mm_fn_now_us() - t0) : f;
 }
 
@@ -974,6 +1254,7 @@ mm_device_set_cache(struct mm_device *dev, const char *dir)
    if (mkdir(path, 0755) != 0 && errno != EEXIST)
       return;
    memcpy(dev->cache, path, sizeof(path));
+   mm_fn_store_set_dir(path); /* the functions' store beside it: <dir>/mali-metal-fn */
 }
 
 static void
