@@ -28,6 +28,7 @@
 #include <sys/hakios.max98512.h>
 #include <sys/hakios.net.h>
 #include <sys/hakios.sensors.h>
+#include "hakios.battery_charger.h"
 #include "hakios.dark.h"
 #include <sys/hakios.sta.h>
 #include <sys/hakios.virtio_blk.h>
@@ -44,6 +45,7 @@ void hakios_var_save_on_return(void);
 void hakios_mic_quiesce(void);
 void HakiosWLANStart(const char *interface, const uint8_t *address);
 void hakios_exynos_halt_off(boolean_t reboot);          /* (machine_routines.c's halt_all_cpus(), patch 1510) */
+void hakios_shutdown_watch(int howto);                  /* (kern_shutdown.c's reboot_kernel()) */
 bool hakios_s6e3ha8_blank(int (*say)(const char *, ...));
 
 #ifndef HAKIOS_EXYNOS_ACPM
@@ -247,11 +249,13 @@ void hakios_s6e3ha8_init(void) {}
 bool hakios_s6e3ha8_blank(__unused int (*say)(const char *, ...)) { return false; }      /* "not blanked" */
 int hakios_s6e3ha8_power(bool on);
 int hakios_s6e3ha8_power(__unused bool on) { return ENODEV; }    /* no panel driver: the screen as iOS draws it */
+bool hakios_panel_asleep(void) { return false; }    /* no panel driver: never asleep */
 bool hakios_dark_saving(void) { return false; }                 /* ... so no screen-off saving is taken */
 #endif
 
 #ifndef HAKIOS_EXYNOS_POWEROFF
 void hakios_exynos_halt_off(__unused boolean_t reboot) {}  /* a halt hands the phone to the loader, as it always did */
+void hakios_shutdown_watch(__unused int howto) {}           /* no watch on a stalled shutdown */
 #endif
 #ifndef HAKIOS_EXYNOS_DPU
 /* the display's own scan-out (MiniIOMobileFramebuffer.cpp, fb_flip/fb_dpp/fps_log): none, frames go into the boot framebuffer */
@@ -303,6 +307,15 @@ int hakios_usb_picture(__unused uintptr_t rgb, __unused uint32_t width, __unused
 int hakios_psci_cpu_on_prepare(int cpu, uint32_t mpidr);
 /* before CPU_ON (psci_smp.c, patch 1508): go ahead, nothing to prepare */
 int hakios_psci_cpu_on_prepare(__unused int cpu, __unused uint32_t mpidr) { return 0; }
+/* before CPU_OFF and after a core came back (psci_smp.c, sleep_cores=): a plain CPU_OFF, nothing to undo */
+uint64_t hakios_psci_cpu_off_prepare(int cpu, uint32_t mpidr);
+uint64_t hakios_psci_cpu_off_prepare(__unused int cpu, __unused uint32_t mpidr) { return 0; }
+void hakios_psci_cpu_back(int cpu, uint32_t mpidr);
+void hakios_psci_cpu_back(__unused int cpu, __unused uint32_t mpidr) {}
+uint32_t hakios_m3_power(void);
+uint32_t hakios_m3_power(void) { return ~0u; }
+bool hakios_psci_cpu_is_off(int cpu, uint32_t mpidr);
+bool hakios_psci_cpu_is_off(__unused int cpu, __unused uint32_t mpidr) { return false; }
 #endif
 #ifndef HAKIOS_EXYNOS_USB
 struct hakios_usb_glue;
@@ -339,6 +352,7 @@ int hakios_virtio_blk_alias(__unused const char *disk, __unused const char *name
 void hakios_battery_init(void) {}
 int hakios_battery_temperature(void) { return -273; }      /* "not known", as the driver says before its first reading */
 void hakios_battery_report(__unused const struct hakios_battery_state *state) {}
+int hakios_battery_charger(void) { return -1; }      /* not known */
 #endif
 
 #ifndef HAKIOS_CPUFREQ

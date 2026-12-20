@@ -50,6 +50,7 @@
 #include <mach/vm_param.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.dev_strict.h"
+#include "hakios.exynos_video.h"
 #include <sys/hakios.exynos9810_mem.h>
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/hakios.input.h>
@@ -1208,6 +1209,7 @@ mfc_ioctl(dev_t dev __unused, u_long cmd, caddr_t data, int flag __unused, proc_
 		struct mfc_result r;
 
 		hakios_exynos_bus_busy();       /* bus_max=2: MIF and INT at their top while video is decoded */
+		hakios_exynos_video_decoded();  /* (video mode: the M3s capped, MIF at its video rate) */
 		if (!I.open || !I.buffers) {
 			error = ENXIO;
 			break;

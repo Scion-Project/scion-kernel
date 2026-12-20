@@ -200,7 +200,6 @@ drivers/modem/shannon/hakios.shannon_ctl.c pmap_valid_page
 drivers/net/hakios.net.c HakiosWLANStart
 drivers/power/exynos/hakios.exynos_cpufreq.c assert_wait_deadline
 drivers/power/exynos/hakios.exynos_cpufreq.c cpu_to_processor
-drivers/power/exynos/hakios.exynos_cpufreq.c gic_v3_spi_attach
 drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_age_ms
 drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_zone_mc
 drivers/power/exynos/hakios.exynos_cpufreq.c hakios_exynos_tmu_zone_now_mc

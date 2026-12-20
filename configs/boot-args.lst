@@ -255,12 +255,15 @@ cpufreq_gov_big_min	k
 cpufreq_gov_big_oc	k
 cpufreq_gov_big_quad	k
 cpufreq_gov_big_single	k
+cpufreq_gov_dark_window	k
+cpufreq_gov_lit_dark	k
 cpufreq_gov_lit_max	k
 cpufreq_gov_lit_min	k
 cpufreq_gov_log	k
 cpufreq_gov_ms	k
 cpufreq_ocp	k
 cpufreq_ocp_regs	k
+cpufreq_video_big	k
 cpuload	k
 cpumask	l
 cpus	kl
@@ -433,7 +436,7 @@ lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
 lga_panel_kind	k
-loader_platform	lu
+loader_platform	klu
 loader_return_after	kl
 lowmem	k
 m2m	k
@@ -512,6 +515,8 @@ mic_main	k
 mic_secs	k
 mic_tap	k
 mic_test	k
+mif_dark	k
+mif_deep	k
 modem	k
 modem_again	k
 modem_apn	k
@@ -570,6 +575,7 @@ panel_write	k
 passcode_debug	u
 passcode_reset	k
 passcode_selftest	k
+pd_off	k
 perfctl	k
 perfmap	k
 persona_lax	k
@@ -687,9 +693,12 @@ shub_req_rpc	k
 shub_say	k
 shub_selfread	k
 shub_sensors	k
+shutdown_watch	k
 siri_orb	u
 sleep_cores	k
+sleep_cores_aff1	k
 sleep_cores_after	k
+sleep_cores_keep	k
 small_cores	k
 small_cores_after	k
 smpburst	k
