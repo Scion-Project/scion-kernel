@@ -2563,6 +2563,11 @@ hakios_abox_console(const char *arg)
 		for (unsigned i = 0; i < sizeof(settable) / sizeof(settable[0]); i++) {
 			if (strcmp(name, settable[i].name) == 0) {
 				*settable[i].value = v;
+				/* (held to what the boot's arguments are held to: hakios_exynos_abox_init()) */
+				secs = secs < 1 ? 1 : secs > 10 ? 10 : secs;
+				sbank_bytes = sbank_bytes > 0x3FF * 16 ? 0x3FF * 16 : sbank_bytes & ~15u;
+				burst = burst > 15 ? 15 : burst;
+				v = *settable[i].value;
 				say("abox> %s = %#x for the next tone\n", name, v);
 				return;
 			}
