@@ -1068,6 +1068,21 @@ mm_switch_msaa(void)
    return mm_sw.msaa != 0;
 }
 
+/* A multisample resolve of a format the write-back cannot average (Maps' r16_float): 0, the default, writes back
+ * sample 0 of each pixel -- no average, so edges alias, but nothing new is asked of the hardware; 1 (MM_RESOLVE_SHADER=1)
+ * averages with the post-frame shader (src/frame.c). 20 Dec, phone 1 (iOS 27.3): with the shader Maps' map was black
+ * but for a few rows, and the shader had run on no phone before; it stays behind the switch until mmtest msaa passes
+ * on one. UINT_MAX: not read yet (the tests set it). */
+unsigned mm_resolve_by_shader = UINT_MAX;
+
+bool
+mm_switch_resolve_shader(void)
+{
+   if (mm_resolve_by_shader == UINT_MAX)
+      mm_resolve_by_shader = mm_env_uint("MM_RESOLVE_SHADER", 0, 1);
+   return mm_resolve_by_shader != 0;
+}
+
 struct mm_device *
 mm_device_new(struct mm_gpu *gpu)
 {
@@ -3115,13 +3130,15 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
                .iview = &c->resolve->view,
             };
          } else {
-            /* the write-back cannot average this format: the post-frame shader does (in every tile, and in the part
-             * of an edge tile outside the pass as well: nothing of the tile buffer is kept), sample 0 is written */
-            pass->resolve.rts[rt] = (struct pan_fb_resolve_target){
-               .in_bounds = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
-               .border = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
-               .iview = &c->resolve->view,
-            };
+            /* the write-back cannot average this format: sample 0 is written. With MM_RESOLVE_SHADER=1 the post-frame
+             * shader averages first (in every tile, and in the part of an edge tile outside the pass as well: nothing
+             * of the tile buffer is kept); without it the image is sample 0's, unaveraged (mm_switch_resolve_shader) */
+            if (mm_switch_resolve_shader())
+               pass->resolve.rts[rt] = (struct pan_fb_resolve_target){
+                  .in_bounds = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
+                  .border = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
+                  .iview = &c->resolve->view,
+               };
             pass->store.rts[rt] = pan_fb_always_store_iview_s0(&c->resolve->view);
          }
          mm_pass_use_image(pass, c->resolve, true, MM_USE_TARGET, rt);
