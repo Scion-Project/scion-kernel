@@ -42,28 +42,21 @@ for p in \
     fi
 done
 
-# 3. Live loopback Anisette-v3 daemon (127.0.0.1:6969)
-if command -v curl >/dev/null 2>&1; then
+# 3 & 4. Live loopback Anisette-v3 (127.0.0.1:6969) and sapd Mescal signer (127.0.0.1:8099/sign)
+if [ -x /private/var/db/scion-sapd/sapd-ios ]; then
+    if ! /private/var/db/scion-sapd/sapd-ios -probe; then
+        rc=1
+    fi
+elif command -v curl >/dev/null 2>&1; then
     ani=$(curl -fsS --max-time 5 http://127.0.0.1:6969/ 2>/dev/null || true)
     if printf '%s' "$ani" | grep -q "X-Apple-I-MD"; then
         ok "unixnu-anisetted (127.0.0.1:6969) returned live Anisette v3 headers"
     else
         fail "unixnu-anisetted (127.0.0.1:6969) did not return X-Apple-I-MD"
     fi
-
-    # 4. Live loopback sapd Mescal storefront signer (127.0.0.1:8099/sign)
-    if [ -x /private/var/db/scion-sapd/sapd-ios ]; then
-        sig_len=$(printf 'scion-healthcheck' | curl -fsS --max-time 10 -X POST --data-binary @- http://127.0.0.1:8099/sign 2>/dev/null | wc -c | tr -d ' ')
-        if [ "${sig_len:-0}" -gt 0 ]; then
-            ok "sapd (127.0.0.1:8099/sign) returned $sig_len-byte Mescal signature"
-        else
-            fail "sapd (127.0.0.1:8099/sign) did not return a signature (check Wi-Fi and /private/var/db/scion-sapd/sapd.log)"
-        fi
-    else
-        warn "sapd-ios not installed at /private/var/db/scion-sapd/sapd-ios"
-    fi
+    warn "sapd-ios not installed at /private/var/db/scion-sapd/sapd-ios"
 else
-    warn "curl not installed; skipping HTTP probes for unixnu-anisetted and sapd"
+    warn "sapd-ios and curl not installed; skipping HTTP probes for unixnu-anisetted and sapd"
 fi
 
 # 5. CoreFP helper socket
