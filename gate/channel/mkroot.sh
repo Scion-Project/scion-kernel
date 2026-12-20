@@ -34,6 +34,10 @@ MB=$MNT/System/Library/Extensions/StarbiteMetal.bundle; rc=0
 bash "$(dirname "$0")/../../tools/ios27/fullroot/root-warmth.sh" $MNT | tail -1 | sed 's/^root-warmth: cold/COLD-BASE/'
 CLEAN_VAR_TEMP=${CLEAN_VAR_TEMP:-1} bash "$(dirname "$0")/../../tools/ios27/fullroot/steps.d/99-var-temp.sh" $MNT || { echo "VAR-TEMP-FAILED"; rc=1; }
 bash "$(dirname "$0")/cachefix.sh" $MNT || rc=1
+# a base pulled from a phone (a warm base) carries that phone's native-Metal refusal markers and watchdog strikes: they
+# were earned by the bundle it ran, and would send the same processes of every root cloned from it to metal2vulkan.
+NR=$MNT/private/var/local/mtl2-native-refused
+if [ -n "$(ls -A $NR 2>/dev/null)" ]; then echo "markers of the base cleared: $(ls -A $NR | tr '\n' ' ')"; rm -rf "$NR"/* "$NR"/.[!.]* 2>/dev/null; fi
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
 chmod 755 $MB/StarbiteMetal $MB/*.dylib 2>/dev/null
 if [ -n "$VL" ]; then for f in $(ls $VL); do cat "$VL/$f" > "$MNT/private/var/local/$f"; cmp -s "$VL/$f" "$MNT/private/var/local/$f" || { echo "READBACK $f"; rc=1; }; done; fi
