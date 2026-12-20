@@ -19,6 +19,15 @@ loader and payload on every pull request) and has not run it: Scion has no S8.
 The Exynos 8895's numbers are in `socs/exynos8895/include/hakios.exynos8895_soc.h`, each with its source. The drivers are the
 common repository's: what differs on this SoC is in that table, not in a copy of a driver.
 
+## What Scion builds for it
+
+Each from S8-iOS (and scion-greatlte where it says), in the common drivers, the SoC's numbers in its table; on by
+default on this phone. None of it has run in Scion.
+
+| area | driver | on the line |
+|---|---|---|
+| display | `HAKIOS_EXYNOS_DPU` (scion-greatlte's 8895 scan-out: `EXYNOS_DPU_*` in the table): frames flipped between buffers at the DECON's refresh on the boot loader's G0 window; VGF0's scaler (`fb_dpp=1`, not on the line) with the 8895's set-up. `HAKIOS_S6E3HA8` for the panel, an S6E3HA6: brightness by the AOR alone | `fb_flip=1 fb_rt=1 fb_filter=0 ca_vbl=1 fb_ca_hz=120 panel=1 panel_gamma=0` |
+
 ## Building
 
     make dreamlte_defconfig      # the ios-16.5 profile (device.conf), the Exynos 8895's table, this phone's drivers
