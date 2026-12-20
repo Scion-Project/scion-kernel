@@ -33,6 +33,14 @@ default on this phone. None of it has run in Scion.
 | power processor | `HAKIOS_EXYNOS_ACPM` (the 8895's firmware has no build string in its header) | |
 | cores | all eight asked for; S8-iOS started its M2s through a PSCI trampoline below 4 GB in its own (uncommitted) xnu tree, which Scion's has not: a core the firmware refuses stays off | `cpus=8` |
 | GPU | `HAKIOS_MALI`: the Mali-G71 MP20 on the boot chain's power and clock (no DTZPC call on the 8895), reported to Mesa's panfrost as the G71 (0x6000) | `mali=9` |
+| temperatures | `HAKIOS_EXYNOS_TMU`: the 8895's two TMU blocks and zones, read and published; the 9810's sensor start not done (TEM1002X sensors) | `tmu=2` |
+| power off | `HAKIOS_EXYNOS_POWEROFF`: PS_HOLD in the 8895's PMU, for `tmu_off=1` and `halt_off=N` | |
+| battery | `HAKIOS_MAX77705`: the MAX77865 on hsi2c_32 (USI13), gauge and charger read only (USI13's mode word as the boot chain left it); no motor | `max77705=1` |
+
+Not ported from S8-iOS: the CPU clocks (`HAKIOS_EXYNOS_CPUFREQ` stays off). On the 8895 ACPM changes the clusters' rates only
+with its DVFS plugin, which Samsung's Linux loads from a vendor firmware file and S8-iOS carries as a generated copy; Scion
+does not carry it, so the clusters run at the rate the boot chain left them. Open: loading the plugin from the phone's own
+firmware.
 
 ## Building
 
