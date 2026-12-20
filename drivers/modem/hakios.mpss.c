@@ -321,7 +321,8 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 	if (smem == NULL) {
 		smem = (const volatile uint8_t *)ml_io_map_unmappable(smem_phys, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
-	if (offset + size > SMEM_SIZE) {
+	/* A failed map must not be read through: that would be a load from a low address. */
+	if (smem == NULL || offset + size > SMEM_SIZE) {
 		return false;
 	}
 	for (uint32_t i = 0; i < size; i++) {
@@ -333,12 +334,20 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 static void
 smem_poke(uint32_t offset, uint32_t value)
 {
+	/* An offset that came from an item of another processor must not store outside the 2 MB mapping. */
+	if (smem == NULL || offset > SMEM_SIZE - 4) {
+		return;
+	}
 	wr((vm_offset_t)smem + offset, value);
 }
 
 static uint32_t
 smem_word(uint32_t offset)
 {
+	/* An offset outside the 2 MB mapping reads as zero instead of loading from outside it. */
+	if (smem == NULL || offset > SMEM_SIZE - 4) {
+		return 0;
+	}
 	return rd((vm_offset_t)smem + offset);
 }
 
@@ -388,6 +397,15 @@ smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsi
 		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > header.size) {
 			break;
 		}
+		/*
+		 * An entry whose data padding is larger than its data would make the item's size wrap to about 4 GB,
+		 * and one that reaches past the used part of the partition would put the item outside it (and
+		 * possibly outside the mapping): the walk ends there.
+		 */
+		if (entry.padding_data > entry.size ||
+		    (uint64_t)at + sizeof(entry) + entry.padding_header + entry.size > header.free_uncached) {
+			break;
+		}
 		if (count < max) {
 			found[count].item = entry.item;
 			found[count].offset = partition + at + sizeof(entry) + entry.padding_header;
@@ -402,6 +420,10 @@ smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsi
 	step_back = ((uint32_t)sizeof(entry) + cacheline - 1) & ~(cacheline - 1);
 	for (at = header.size - step_back; at > header.free_cached && at < header.size;) {
 		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > at) {
+			break;
+		}
+		/* A data padding larger than the data would make the item's size wrap to about 4 GB. */
+		if (entry.padding_data > entry.size) {
 			break;
 		}
 		if (count < max) {
@@ -2635,8 +2657,11 @@ glink_find(void)
 	}
 	glink.ours = smem_item(ITEM_GLINK_OUR_QUEUE, &glink.ours_size);
 	glink.theirs = smem_item(ITEM_GLINK_THEIR_QUEUE, &glink.theirs_size);
+	/* Each item must lie wholly inside the 2 MB mapping: the queues are indexed by remote-chosen head and tail words. */
 	return glink.ours != 0 && glink.theirs != 0 && glink.ours_size >= 1024 && glink.theirs_size >= 1024 &&
-	       !(glink.ours_size & 7) && !(glink.theirs_size & 7);
+	       !(glink.ours_size & 7) && !(glink.theirs_size & 7) &&
+	       (uint64_t)glink.descriptor + 32 <= SMEM_SIZE && (uint64_t)glink.ours + glink.ours_size <= SMEM_SIZE &&
+	       (uint64_t)glink.theirs + glink.theirs_size <= SMEM_SIZE;
 }
 
 static void
@@ -2751,7 +2776,12 @@ glink_offer(struct glink_channel *channel, uint32_t size)
 	if (i >= sizeof(channel->our_intents) / sizeof(channel->our_intents[0]) || size == 0 || size > 0x10000) {
 		return false;
 	}
-	if (channel->our_intents[i].data == NULL || channel->our_intents[i].size != size) {
+	/* A kept buffer of another size is given back before it is replaced: its pointer would be lost, and the memory with it. */
+	if (channel->our_intents[i].data != NULL && channel->our_intents[i].size != size) {
+		kfree_data(channel->our_intents[i].data, channel->our_intents[i].size);
+		channel->our_intents[i].data = NULL;
+	}
+	if (channel->our_intents[i].data == NULL) {
 		channel->our_intents[i].data = kalloc_data(size, Z_WAITOK | Z_ZERO);
 	}
 	if (channel->our_intents[i].data == NULL) {
@@ -2774,30 +2804,33 @@ glink_pump(void)
 	char name[33];
 
 	while (glink.up && !glink.broken) {
-		uint32_t waiting = glink_waiting(), length = sizeof(message);
+		uint32_t waiting = glink_waiting(), length;
+		/* 64 bits: the lengths below come from the DSP, and in 32 bits their sums wrap to 0 and the message is never consumed */
+		uint64_t wide = sizeof(message);
 
 		if (waiting < sizeof(message)) {
 			return;
 		}
 		glink_peek(&message, 0, sizeof(message));
 		if (message.command == GLINK_OPEN) {
-			length += message.param2;
+			wide += message.param2;
 		} else if (message.command == GLINK_INTENT) {
-			length += 8 * message.param2;
+			wide += 8ull * message.param2;
 		} else if (message.command == GLINK_DATA || message.command == GLINK_DATA_MORE) {
 			if (waiting < 16) {
 				return;
 			}
 			glink_peek(words, 8, 8);
-			length = 16 + words[0];
+			wide = 16ull + words[0];
 		}
-		length = (length + 7) & ~7u;
-		if (length > glink.theirs_size - 8) {
-			printf("mpss: glink: A MESSAGE OF %u BYTES (%s %u %#x): not believed, and nothing more is read\n", length,
+		wide = (wide + 7) & ~7ull;
+		if (wide > glink.theirs_size - 8) {
+			printf("mpss: glink: A MESSAGE OF %llu BYTES (%s %u %#x): not believed, and nothing more is read\n", wide,
 			    glink_name(message.command), message.param1, message.param2);
 			glink.broken = true;
 			return;
 		}
+		length = (uint32_t)wide;                /* (it fits the queue now, and is at least eight) */
 		if (waiting < length) {
 			return;
 		}
@@ -3267,7 +3300,8 @@ qrtr_input(const uint8_t *data, uint32_t length)
 		printf("mpss: qrtr: %u bytes that are no datagram (they begin %#x)\n", length, length ? data[0] : 0);
 		return;
 	}
-	if (header.size == 0 || at + header.size > length) {
+	/* (at + header.size would wrap for a huge size and pass: the check is a subtraction, after the size is known to fit) */
+	if (header.size == 0 || header.size > length || at > length - header.size) {
 		printf("mpss: qrtr: a datagram of %u bytes in a message of %u: dropped\n", header.size, length);
 		return;
 	}
@@ -4212,6 +4246,15 @@ tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *d
 			}
 			if (f < 8) {
 				if (tftp_files[f].data != NULL) {
+					/* a read still served from the old copy ends here: its memory goes */
+					for (unsigned r = 0; r < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]); r++) {
+						struct tftp_transfer *reader = &tftp_transfers[r];
+
+						if (reader->port != NULL && reader->borrowed && reader->data == tftp_files[f].data) {
+							tftp_error(reader->port, reader->node, reader->peer, TFTP_EACCESS, "file replaced");
+							tftp_transfer_end(reader);
+						}
+					}
 					kfree_data(tftp_files[f].data, tftp_files[f].size);
 				}
 				tftp_files[f].data = kalloc_data(t->written_size ? t->written_size : 1, Z_WAITOK);
@@ -4392,6 +4435,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 	}
 	/* a read: what the modem wrote earlier under that name, else the firmware partition's file */
 	file = NULL;
+	t->borrowed = false;                    /* (the slot's last transfer may have left it set) */
 	for (unsigned f = 0; f < 8 && file == NULL; f++) {
 		if (tftp_files[f].data != NULL && strcmp(tftp_files[f].name, name) == 0) {
 			file = tftp_files[f].data;
