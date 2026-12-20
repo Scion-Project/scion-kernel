@@ -27,6 +27,7 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
+#include <pthread/qos.h>
 #endif
 
 #include "mali_metal.h"
@@ -144,6 +145,7 @@ struct NmbDevice {
 };
 
 static double mo_now(void);
+static void mo_fill_stats(uint64_t out[4]); /* the archive fill: asked, made, not made, microseconds */
 
 /* P7: the completion thread's CPU work between passes, for the perf line's "cpu between passes": XR and YCbCr
  * conversions, blits, and command buffers run synced (each waits for every earlier one, then at each blit). */
@@ -1452,6 +1454,18 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    char heap_line[256];
    if (mm_device_heap_line(d->dev, heap_line, sizeof(heap_line)))
       mm_log("%s", heap_line);
+   /* the function memo and the archive fill, when either did anything */
+   uint64_t fm_hits, fm_made, fm_us, fm_bytes;
+   mm_air_function_memo_stats(&fm_hits, &fm_made, &fm_us, &fm_bytes);
+   uint64_t fl[4];
+   mo_fill_stats(fl);
+   const uint64_t fl_queued = fl[0], fl_made = fl[1], fl_failed = fl[2], fl_us = fl[3];
+   if (fm_hits || fm_made || fl_queued)
+      mm_log("mali-metal: functions: %llu made in %.0f ms, %llu handed out again (the memo keeps %.1f MiB of bitcode); "
+             "archive fill: %llu asked, %llu made, %llu not, in %.0f ms",
+             (unsigned long long)fm_made, (double)fm_us / 1e3, (unsigned long long)fm_hits,
+             (double)fm_bytes / 1048576.0, (unsigned long long)fl_queued, (unsigned long long)fl_made,
+             (unsigned long long)fl_failed, (double)fl_us / 1e3);
    /* P4: why the imported memory synced this interval was synced */
    uint64_t why[MM_SYNC_WHYS], last[MM_SYNC_WHYS], max;
    unsigned max_k;
@@ -4501,6 +4515,161 @@ mo_archive_missed(const char *call, const struct NmbPipelineOptions *options)
              "in the shader cache; %s)", (unsigned long long)options->flags, why);
 }
 
+/* ---- the archive fill (MM_ARCHIVE_FILL=1, off by default) ------------------------------------------------------
+ * A pipeline asked with fail-on-miss and missed is one its framework would rather have than make: RenderBox asks for
+ * its uber pipeline before every specific one, CoreAnimation for its generic ones, and both go on without (phone 2,
+ * 20 Dec: 37 of 83 creations in three minutes were such misses, each asked again and again). With the switch a miss
+ * is also made, once a process, on a thread of its own at utility priority, so the shader cache has it and the next
+ * ask is a hit. What that thread cannot compile is not a refusal of the process (mm_set_quiet_refusals). Pipelines
+ * with linked functions or a conversion are left out: their descriptors point at the caller's memory. */
+#define MO_FILL_SEEN 512
+struct mo_fill_job {
+   struct mo_fill_job *next;
+   NmbDevice *d;
+   struct NmbRenderPipelineDescriptor desc;
+   NmbFunction vertex, fragment;
+};
+static struct {
+   pthread_mutex_t lock;
+   pthread_cond_t cond;
+   struct mo_fill_job *head, *tail;
+   bool started;
+   uint8_t seen[MO_FILL_SEEN][16];
+   unsigned nseen;
+   uint64_t queued, made, failed, us;
+} mo_fill = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER};
+
+static void
+mo_fill_stats(uint64_t out[4])
+{
+   pthread_mutex_lock(&mo_fill.lock);
+   out[0] = mo_fill.queued;
+   out[1] = mo_fill.made;
+   out[2] = mo_fill.failed;
+   out[3] = mo_fill.us;
+   pthread_mutex_unlock(&mo_fill.lock);
+}
+
+static bool
+mo_fill_on(void)
+{
+   static int on = -1;
+   if (on < 0) {
+      const char *e = getenv("MM_ARCHIVE_FILL");
+      on = e && e[0] == '1';
+   }
+   return on;
+}
+
+static void *
+mo_fill_thread(void *arg)
+{
+   (void)arg;
+#ifdef __APPLE__
+   pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+   pthread_setname_np("mali-metal archive fill");
+#endif
+   for (;;) {
+      pthread_mutex_lock(&mo_fill.lock);
+      while (!mo_fill.head)
+         pthread_cond_wait(&mo_fill.cond, &mo_fill.lock);
+      struct mo_fill_job *j = mo_fill.head;
+      mo_fill.head = j->next;
+      if (!mo_fill.head)
+         mo_fill.tail = NULL;
+      pthread_mutex_unlock(&mo_fill.lock);
+
+      const double t0 = mo_now();
+      mm_set_quiet_refusals(true);
+      NmbRenderPipeline *rp = mo_render_pipeline(j->d, &j->desc);
+      mm_set_quiet_refusals(false);
+      const double ms = (mo_now() - t0) * 1e3;
+      pthread_mutex_lock(&mo_fill.lock);
+      const uint64_t n = rp ? ++mo_fill.made : ++mo_fill.failed;
+      mo_fill.us += (uint64_t)(ms * 1e3);
+      pthread_mutex_unlock(&mo_fill.lock);
+      if (n <= 12)
+         mm_log("mali-metal: archive fill: %s + %s %s in %.0f ms%s%s", mm_air_function_name(j->vertex.air),
+                mm_air_function_name(j->fragment.air), rp ? "made" : "not made", ms, rp ? "" : ": ",
+                rp ? "" : mm_last_error());
+      if (rp) {
+         for (unsigned st = 0; st < 2; st++)
+            mo_samplers_free(&rp->stages[st].samplers);
+         mm_pipeline_destroy(rp->p);
+         free(rp);
+      }
+      mm_air_function_destroy(j->vertex.air);
+      mm_air_function_destroy(j->fragment.air);
+      free(j);
+   }
+   return NULL;
+}
+
+/* A missed pipeline, to be made once off this thread. */
+static void
+mo_fill_queue(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
+{
+   if (!mo_fill_on() || !desc->vertex || !desc->fragment || !desc->vertex->air || !desc->fragment->air ||
+       desc->vertex->conv || desc->fragment->conv || desc->vertex_linked.function_count ||
+       desc->vertex_linked.private_function_count || desc->fragment_linked.function_count ||
+       desc->fragment_linked.private_function_count)
+      return;
+   /* which pipeline: its functions and everything else the descriptor says (FNV-1a, two lanes) */
+   uint8_t id[2][32];
+   mm_air_function_identity(desc->vertex->air, id[0]);
+   mm_air_function_identity(desc->fragment->air, id[1]);
+   struct NmbRenderPipelineDescriptor plain = *desc;
+   plain.vertex = plain.fragment = NULL;
+   uint64_t h[2] = {1469598103934665603ull, 0x9e3779b97f4a7c15ull};
+   const uint8_t *parts[2] = {(const uint8_t *)id, (const uint8_t *)&plain};
+   const size_t sizes[2] = {sizeof(id), sizeof(plain)};
+   for (unsigned k = 0; k < 2; k++)
+      for (size_t i = 0; i < sizes[k]; i++) {
+         h[0] = (h[0] ^ parts[k][i]) * 1099511628211ull;
+         h[1] = (h[1] ^ parts[k][i]) * 1099511628211ull + (h[1] >> 29);
+      }
+   struct mo_fill_job *j = calloc(1, sizeof(*j));
+   if (!j)
+      return;
+   pthread_mutex_lock(&mo_fill.lock);
+   bool seen = mo_fill.nseen == MO_FILL_SEEN; /* a full table: no more of them in this process */
+   for (unsigned i = 0; i < mo_fill.nseen && !seen; i++)
+      seen = !memcmp(mo_fill.seen[i], h, sizeof(mo_fill.seen[i]));
+   if (!seen) {
+      memcpy(mo_fill.seen[mo_fill.nseen++], h, sizeof(mo_fill.seen[0]));
+      if (!mo_fill.started) {
+         pthread_t t;
+         pthread_attr_t attr;
+         pthread_attr_init(&attr);
+         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+         pthread_attr_setstacksize(&attr, 8u << 20); /* the compiler's recursion */
+         mo_fill.started = pthread_create(&t, &attr, mo_fill_thread, NULL) == 0;
+         pthread_attr_destroy(&attr);
+      }
+      seen = !mo_fill.started;
+   }
+   if (!seen) {
+      j->d = d;
+      j->desc = *desc;
+      j->vertex = *desc->vertex;
+      j->fragment = *desc->fragment;
+      mm_air_function_ref(j->vertex.air);
+      mm_air_function_ref(j->fragment.air);
+      j->desc.vertex = &j->vertex;
+      j->desc.fragment = &j->fragment;
+      if (mo_fill.tail)
+         mo_fill.tail->next = j;
+      else
+         mo_fill.head = j;
+      mo_fill.tail = j;
+      mo_fill.queued++;
+      pthread_cond_signal(&mo_fill.cond);
+      j = NULL;
+   }
+   pthread_mutex_unlock(&mo_fill.lock);
+   free(j);
+}
+
 /* newRenderPipelineStateWithDescriptor:options:...: the reflection options ask nothing the ABI returns. */
 NmbRenderPipeline *
 mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc,
@@ -4512,8 +4681,10 @@ mmd_render_pipeline_new_with_options(NmbDevice *d, const struct NmbRenderPipelin
    NmbRenderPipeline *rp = mmd_render_pipeline_new(d, desc);
    const bool missed = mm_cache_only_missed();
    mm_set_cache_only(false);
-   if (!rp && missed)
+   if (!rp && missed) {
+      mo_fill_queue(d, desc);
       mo_archive_missed("render_pipeline_new_with_options", options);
+   }
    return rp;
 }
 

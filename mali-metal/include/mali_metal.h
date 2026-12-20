@@ -242,6 +242,10 @@ void mm_set_error(const char *fmt, ...);
  * (its name without the nmb_/mmd_ prefix, set by mm_set_call just before; NULL when the encoder refused below a call).
  * The frontend's dispatch (tools/ios27/metal/gen-native-dispatch.py) installs it; nothing else does. */
 void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
+/* On this thread, while on: an error is kept as the last error and the refusal hook is not called. For work nobody
+ * asked for yet (objects.c's archive fill): a function this driver cannot compile there is not a refusal of the
+ * process. */
+void mm_set_quiet_refusals(bool on);
 /* Lines the driver must say whether or not MM_VERBOSE is set (the report of a job the GPU did not finish, once a
  * process): to the hook, one line a call without its newline; standard error when none is installed. The frontend's
  * dispatch installs its console. */
@@ -393,6 +397,13 @@ struct mm_air_function *mm_air_function_specialize(const struct mm_air_library *
 /* How many function constants the function declares (the tests). */
 unsigned mm_air_function_constant_count(const struct mm_air_function *);
 void mm_air_function_destroy(struct mm_air_function *);
+/* A function is counted: _new and _specialize hand out one of the same bytes, name and values again (the memo in
+ * src/air.c, MM_FN_MEMO=0 turns it off), _ref adds a holder, _destroy lets one go. The numbers: functions handed out
+ * of the memo, functions made, the time making them took, the bitcode the memo keeps. _clear empties it (the tests). */
+struct mm_air_function *mm_air_function_ref(struct mm_air_function *);
+void mm_air_function_identity(const struct mm_air_function *, uint8_t out[32]);
+void mm_air_function_memo_stats(uint64_t *hits, uint64_t *made, uint64_t *made_us, uint64_t *bytes);
+void mm_air_function_memo_clear(void);
 uint64_t mm_air_function_type(const struct mm_air_function *); /* MTLFunctionType: 1 vertex, 2 fragment, 3 kernel */
 const char *mm_air_function_name(const struct mm_air_function *);
 /* A function's own sampler (`constexpr sampler`), in Metal's vocabulary (MTLSamplerDescriptor's values). */
