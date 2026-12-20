@@ -180,9 +180,9 @@ static vm_offset_t adc;
 /*
  * The Galaxy S8 (Exynos 8895): a MAX77865 at the same addresses (0x66 the PMIC, 0x69 the charger, 0x36 the gauge,
  * 0x25 the MUIC) on hsi2c_32, USI13 of PERIC1; its two gates on, its pins gpe5-6/7 to function 2, at the 26 MHz the
- * boot chain leaves it on. USI13's mode word (EXYNOS_MAX77865_USI_MODE, "uart_hsi2c1", a USI v1 one) is not written
- * here: the HSI2C driver writes the 9810's I2C mode (4) to any mode word it is given, which is not this USI's; the
- * boot chain, which reads the battery itself, leaves it set. Original port by Wiktor Wdowiak (S8-iOS).
+ * boot chain leaves it on. USI13's mode word (EXYNOS_MAX77865_USI_MODE, "uart_hsi2c1", a USI v1 one) is left as the
+ * boot chain, which reads the battery itself, set it, as the touch screen's USI09 is. Original port by Wiktor Wdowiak
+ * (S8-iOS).
  */
 static struct hakios_hsi2c bus = {
 	.name = "max77865",
