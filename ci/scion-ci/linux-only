@@ -10,4 +10,5 @@ AIR shader front end -> NIR (validated) -> Mali-G72 Bifrost v6 :: same host Mesa
 Root step 99-var-temp: a booted root's leftover temp :: run with the other root-image test (hfs-grow) by check-linux; it passes on macOS too
 Test phones keep the motor still :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers the motor rule (18 Dec: test phones buzzed in the house); host-only, it passes on macOS too
 Owners on the iOS 27 root set offline, without root (hfs-own.py) :: needs mkfs.hfsplus/fsck.hfsplus (apt hfsprogs); macOS has none
+The S9 and S8 kernels' C and C++ compile :: the compile packs (they hold the SDK's headers) are kept on the VPS only, and clang-18 compiles them there; run by check-linux so every PR waits on it (the #915/#917 compile breaks of 19 Dec reached main)
 The Galaxy S8 (dreamlte, Exynos 8895) builds :: the loader is built with clang --target=aarch64-unknown-windows and lld-link (LLVM's, on the VPS); Xcode has no lld-link

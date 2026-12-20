@@ -18,6 +18,8 @@ carries it. The runner itself (poller, build jobs, status page, its lists of kno
 | Linux runner | the VPS | only the steps that need Linux (listed below) | `scion-ci/check-linux` |
 | build: kernel | the Mac mini | the S9 iOS 27 kernel from main (`OS_PROFILE=ios-27 make kernel`, the pinned fork) | `scion-ci/build/kernel-s9-ios27` |
 | build: Metal bundle | the Mac mini | `StarbiteMetal.bundle` with the native driver (build-host, rust, bridge, mk-panvk27, `mk-bundle27.sh`, native driver in by default) | `scion-ci/build/metal-bundle` |
+| build: S9 16.5 compile pack | the Mac mini | the S9's ios-16.5 kernel and its compile pack only (low priority: after the others, at most every 6 hours) | `scion-ci/build/ksyntax-s9-ios16` |
+| build: S8 16.5 compile pack | the Mac mini | the same for the S8 (dreamlte) | `scion-ci/build/ksyntax-s8-ios16` |
 
 The two Macs share one queue for `scion-ci/check` through the commit statuses themselves: the runner that starts a
 head posts `running check.yml (...) [macbook|mini]` and re-posts it every 3 minutes; the mini starts a head only when
