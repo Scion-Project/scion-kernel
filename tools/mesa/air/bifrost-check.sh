@@ -224,6 +224,9 @@ got=$("$AIR2NIR" --eval "$BC_DIR/bitcount16_fs.bc" 2>&1 | sed -n 's/^  out  *//p
 grep -q "^OK $BC_DIR/bitcount16_fs.bc " "$WORK/sweep.log" ||
    { echo "bifrost-check: bitcount16_fs did not compile" >&2; exit 1; }
 echo "bifrost-check: ctz(256)=8, ctz(0)=16, clz(1)=15, popcount(0xffff)=16 at 16 bits"
+grep -q "^OK $BC_DIR/ret_u8_cs.bc " "$WORK/sweep.log" ||
+   { echo "bifrost-check: ret_u8_cs (a called function returning a uchar) did not compile" >&2; grep ret_u8_cs "$WORK/sweep.log" >&2; exit 1; }
+echo "bifrost-check: a called function's uchar return compiles"
 
 echo "== AIR bitcode & metallib fuzz robustness check =="
 eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \

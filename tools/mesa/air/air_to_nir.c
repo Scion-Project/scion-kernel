@@ -595,7 +595,10 @@ param_glsl_type(struct air_ctx *c, const struct air_type *t)
     * stored through a uint local came back 32 bits wide, and the `br i1` on it
     * was a goto_if with a condition nir_lower_goto_ifs asserts on.
     */
+   /* An i8 (Recon3D's GenerateSurfels returns a uchar from a function it calls, iOS 27.3) had a uint here: the callee's
+    * 8-bit store through a 32-bit deref failed NIR's validation after nir_inline_functions (#869). */
    return glsl_vector_type(bits == 1 ? GLSL_TYPE_BOOL :
+                           bits == 8 ? GLSL_TYPE_UINT8 :
                            bits == 16 ? GLSL_TYPE_FLOAT16 :
                            bits == 64 ? GLSL_TYPE_UINT64 : GLSL_TYPE_UINT,
                            air_nir_components(t));
