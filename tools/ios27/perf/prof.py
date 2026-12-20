@@ -23,6 +23,13 @@ ka, kn = nm_index(KERN)
 def ksym(pc):
     i = bisect.bisect_right(ka, pc) - 1
     return kn[i] if i >= 0 else '?'
+def kcall(pc):
+    i = bisect.bisect_right(ka, pc) - 1
+    return '%s+0x%x' % (kn[i], pc - ka[i]) if i >= 0 else hex(pc)
+# A kernel pc whose low two bits are 1, 2 or 3 is not a sampled pc: the sample was taken as interrupts were unmasked
+# (inside ml_set_interrupts_enabled), and these are the addresses of the calls above it, nearest first (sweet_prof.c).
+# Level 1 stands for the sample in every sum below, named "[irq masked] caller+offset"; levels 2 and 3 are listed apart.
+masked = {2: collections.Counter(), 3: collections.Counter()}
 m3c = collections.Counter(); slide = None; names = {}; maps = []; samples = collections.Counter(); hdr = []
 emu = []
 for ln in open(LOG, errors='replace'):
@@ -72,7 +79,12 @@ def usym(pid, pc):
 proc = collections.Counter(); func = collections.Counter(); img = collections.Counter()
 for (k, pid, pc), c in samples.items():
     pn = names.get(pid, 'pid%d' % pid)
-    if k == 'k':
+    if k == 'k' and pc & 3:
+        if pc & 3 != 1:
+            masked[pc & 3][(pn, kcall(pc & ~3))] += c
+            continue
+        fn = '[irq masked] ' + kcall(pc & ~3); im = 'kernel'
+    elif k == 'k':
         fn = ksym(pc); im = 'kernel'
     else:
         im, fn = usym(pid, pc)
@@ -87,3 +99,7 @@ print('\n== by process/image')
 for (pn, im), c in img.most_common(40): print('%6.2f%%  %-20s %s' % (P(c), pn, im))
 print('\n== by function')
 for (pn, im, fn), c in func.most_common(TOPN): print('%6.2f%%  %-16s %-26s %s' % (P(c), pn[:16], im[:26], fn[:110]))
+for lvl in (2, 3):
+    if masked[lvl]:
+        print('\n== interrupts masked: caller %d levels above the unmask (the same samples as "[irq masked]" above)' % lvl)
+        for (pn, fn), c in masked[lvl].most_common(TOPN // 2): print('%6.2f%%  %-16s %s' % (P(c), pn[:16], fn[:110]))
