@@ -3,6 +3,8 @@ package main
 
 /*
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <string.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -13,6 +15,19 @@ package main
 // asset images) needs far more, so sapd raises its own limit: MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT (6, MB,
 // as root), else MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT (22, own pid). The symbol is looked up at run
 // time so the host build, where it is absent or refused, is unaffected. Returns 0 when either call worked.
+// Where a silent sapd stops (20 Dec, phone 1: three builds exec'd, idle, and not one line): a mark from the
+// loader's constructors, before Go's runtime starts; one from Go's package initialisation; one at main.
+static void sapd_mark(const char *text) {
+	int fd = open("/dev/console", O_WRONLY | O_NONBLOCK);
+	if (fd >= 0) {
+		(void)write(fd, text, strlen(text));
+		close(fd);
+	}
+}
+__attribute__((constructor)) static void sapd_loaded(void) {
+	sapd_mark("sapd: stage 1: loaded (constructors run; Go's runtime not yet)\n");
+}
+
 static int sapd_raise_memory_limit(uint32_t mb, int *set_errno, int *inc_errno) {
 	int (*control)(uint32_t, int32_t, uint32_t, void *, size_t) =
 	    (int (*)(uint32_t, int32_t, uint32_t, void *, size_t))dlsym(RTLD_DEFAULT, "memorystatus_control");
@@ -279,6 +294,10 @@ func (consoleWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func init() {
+	C.sapd_mark(C.CString("sapd: stage 2: Go's runtime is up, the packages are initialised\n"))
+}
+
 func raiseMemoryLimit() {
 	var setErrno, incErrno C.int
 	if C.sapd_raise_memory_limit(C.uint32_t(sapdMemoryLimitMB), &setErrno, &incErrno) == 0 {
@@ -290,6 +309,7 @@ func raiseMemoryLimit() {
 }
 
 func main() {
+	C.sapd_mark(C.CString("sapd: stage 3: main\n"))
 	probe := flag.Bool("probe", false, "probe local unixnu-anisetted (6969) and sapd (8099) services and exit")
 	flag.Parse()
 	if *probe {
