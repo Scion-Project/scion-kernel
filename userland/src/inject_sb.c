@@ -970,9 +970,17 @@ lock_long_press(id self, SEL selector, id recognizer)
 
 #define UNLOCK_SOURCE_COVER_SHEET       24      /* what the lock screen itself passes */
 
+/*
+ * The Galaxy S8's display, kept on (S8-iOS): its panel did not come back from the idle timer's dimming. Boot-arg
+ * sb_keep_awake=1 or 0; by default on where the loader is the S8's (loader_platform=dreamlte), off anywhere
+ * else -- the Galaxy S9's idle timer and backlight stay as they were.
+ */
 static void
 keep_display_awake(void)
 {
+	if (scion_boot_arg_number("sb_keep_awake", scion_boot_arg_is("loader_platform", "dreamlte")) == 0) {
+		return;
+	}
 	Class app_cls = objc_getClass("UIApplication");
 	id app = app_cls ? ((id (*)(Class, SEL))objc_msgSend)(app_cls, sel_registerName("sharedApplication")) : nil;
 	if (app != nil && class_getInstanceMethod(object_getClass(app), sel_registerName("setIdleTimerDisabled:")) != NULL) {
