@@ -241,7 +241,7 @@ def build_remote_install_script(
         lines.append(f"$SUDO install -m 0644 {q_src} {q_dst}")
     lines.extend([
         "$SUDO launchctl kickstart -k system/org.unixnu.corefp-helper 2>/dev/null "
-        "|| $SUDO launchctl load -w /Library/LaunchDaemons/org.unixnu.corefp-helper.plist",
+        "|| $SUDO launchctl load -w /System/Library/LaunchDaemons/org.unixnu.corefp-helper.plist",
         "sleep 1",
         "python3 - <<'PYSTATUS'\n"
         "import json, socket, struct\n"

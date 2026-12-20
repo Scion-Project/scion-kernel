@@ -34,21 +34,34 @@ def main() -> int:
         with job_plist.open("wb") as fh:
             plistlib.dump(job, fh, fmt=plistlib.FMT_XML)
 
+        # A copy an older run left under /Library/LaunchDaemons (file and cache key) is moved
+        legacy = root / "Library/LaunchDaemons/org.scion.testd.plist"
+        legacy.parent.mkdir(parents=True)
+        with legacy.open("wb") as fh:
+            plistlib.dump(job, fh, fmt=plistlib.FMT_XML)
+        with lp.open("wb") as fh:
+            plistlib.dump({"LaunchDaemons": {"/Library/LaunchDaemons/org.scion.testd.plist": job}}, fh,
+                          fmt=plistlib.FMT_BINARY)
+
         # Install twice (idempotency check)
         for _ in range(2):
             subprocess.run([sys.executable, str(SCRIPT), str(root), str(job_plist)], check=True)
 
-        assert (root / "Library/LaunchDaemons/org.scion.testd.plist").is_file()
+        want = dict(job, LimitLoadToSessionType="System")
+        dst = root / "System/Library/LaunchDaemons/org.scion.testd.plist"
+        assert dst.is_file()
+        assert plistlib.loads(dst.read_bytes()) == want
+        assert not legacy.exists()
         cache = plistlib.loads(lp.read_bytes())
-        assert cache["LaunchDaemons"]["/Library/LaunchDaemons/org.scion.testd.plist"] == job
+        assert cache["LaunchDaemons"] == {"/System/Library/LaunchDaemons/org.scion.testd.plist": want}
         disabled = plistlib.loads(ov.read_bytes())
         assert "org.scion.testd" not in disabled
 
         # Undo restores disabled override and removes job
         subprocess.run([sys.executable, str(SCRIPT), str(root), str(job_plist), "--undo"], check=True)
-        assert not (root / "Library/LaunchDaemons/org.scion.testd.plist").exists()
+        assert not dst.exists()
         cache = plistlib.loads(lp.read_bytes())
-        assert "/Library/LaunchDaemons/org.scion.testd.plist" not in cache["LaunchDaemons"]
+        assert cache["LaunchDaemons"] == {}
         disabled = plistlib.loads(ov.read_bytes())
         assert disabled.get("org.scion.testd") is True
 

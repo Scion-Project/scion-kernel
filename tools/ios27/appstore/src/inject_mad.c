@@ -119,9 +119,13 @@ new_should_hactivate(id self, SEL _cmd)
  * -[MobileActivationDaemon getActivationStateWithCompletionBlock:] to say the string it reports (and, if
  * it is not already "Activated", force it), so there is no doubt what the App Store receives.
  *
- * On 27.2 the state is a dictionary and the string read of it ends the daemon at every ask. Left so on
- * purpose for now: with the daemon answering a proper "Activated" dictionary (3f9df847), SpringBoard showed no
- * Hello and Setup drew nothing (runs 145159 to 152330, 3.12); with it ending, both come up (001519, 153403).
+ * On iOS 27 the state is a dictionary, not a string. Reading it as a string (CFStringGetCString on an
+ * NSDictionary) throws: NSXPC rethrows the exception and mobileactivationd aborts at every ask, so on a
+ * phone that has been set up SpringBoard never leaves the Apple logo (20 Dec, both S9s: 13-16 aborts a
+ * boot, .ips x23 = getActivationStateWithCompletionBlock:; with this library absent and SpringBoard
+ * restarted, phone 2 came to the lock screen). So only a string state is rewritten; a dictionary (or
+ * nil) is passed on untouched, with its ActivationState said, and the decision itself stays forced by
+ * the should_hactivate hook above.
  */
 static void (*old_get_state)(id, SEL, void (^)(id, id));
 
@@ -129,13 +133,33 @@ static void
 new_get_state(id self, SEL _cmd, void (^block)(id, id))
 {
 	void (^wrapped)(id, id) = ^(id state, id err) {
+		static unsigned told;
 		char s[128] = "(nil)";
 
-		if (state != NULL) {
+		if (state != NULL && CFGetTypeID((CFTypeRef)state) == CFStringGetTypeID()) {
 			CFStringGetCString((CFStringRef)state, s, sizeof(s), kCFStringEncodingUTF8);
+			say("hakios: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
+			block((id)CFSTR("Activated"), NULL);
+			return;
 		}
-		say("hakios: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
-		block((id)CFSTR("Activated"), NULL);
+		if (state != NULL && CFGetTypeID((CFTypeRef)state) == CFDictionaryGetTypeID()) {
+			CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)state, CFSTR("ActivationState"));
+
+			if (v != NULL && CFGetTypeID(v) == CFStringGetTypeID()) {
+				CFStringGetCString((CFStringRef)v, s, sizeof(s), kCFStringEncodingUTF8);
+			} else {
+				snprintf(s, sizeof(s), "(no ActivationState string)");
+			}
+		} else if (state != NULL) {
+			snprintf(s, sizeof(s), "(CF type %lu)", (unsigned long)CFGetTypeID((CFTypeRef)state));
+		}
+		if (told < 4) {
+			told++;
+			say("hakios: mad: getActivationState -> %s %s (err %p); passed on untouched\n",
+			    state != NULL && CFGetTypeID((CFTypeRef)state) == CFDictionaryGetTypeID() ? "dictionary, ActivationState" : "state",
+			    s, (void *)err);
+		}
+		block(state, err);
 	};
 	old_get_state(self, _cmd, wrapped);
 }
