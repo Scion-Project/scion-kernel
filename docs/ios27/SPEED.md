@@ -149,3 +149,31 @@ root from the phone and use that image as the base for channel roots, as the 27.
 now prints `COLD-BASE` when the base it is given has never booted. Which processes hold the cores cannot be read from
 a plain capture (it has no CPU per process); the kernel's `STARLTE TOP` report gives it: boot-argument `startop=1`, or
 on a running phone the USB console's `sysctl kern.hakios.sweetprof=1000`, which also turns the sampling profiler on.
+
+### Done, and measured (20 December 2026, later the same day)
+
+A 27.3 root was left to boot on one S9, the phone was put in TWRP and its root pulled (read only), and the next
+channel root was cloned from that image with `gate/channel/mkroot.sh` (`root-warmth.sh`: warm). The same phone, the
+first boot after each install, read with `boot-timeline.py`:
+
+| | cold base (19:32 boot) | warm base (20:33 boot) |
+|---|---|---|
+| kernel `bsd_init` done | 5.9 s | 1.5 s |
+| lsd builds the LaunchServices database | 48-138 s | no such work |
+| SpringBoard's GPU device (Home Screen) | 148 s | 39 s |
+| DHCP | 349 s | 28 s |
+| big cluster under 50 % from | not by minute 14 (400 %) | minute 8 (19 %), minute 10 (0 %) |
+| crashes (reason lines) in the first 10 minutes | about 45 | 2 |
+
+Two things a base pulled from a phone carries that a root must not keep, both handled by `mkroot.sh` now: the
+phone's per-boot temp (`99-var-temp.sh`, 0.62 GiB here) and its native-Metal refusal markers
+(`/private/var/local/mtl2-native-refused`: four processes had one). The image holds the phone's own data, so it
+stays on the builder's machine.
+
+**Most of "the crash loops" were lines, not crashes.** A crash prints about twenty `CRASH` lines; the cold boot's
+speech extensions (`extension check-in timeout`) died 5-8 times each in two minutes of starvation and then stopped,
+and do not die at all on the warm base. What did loop was ours: the store library's `connect()` hook
+(`tools/ios27/appstore/src/inject_store.c`, `my_connect`) called itself (the App Store app at 160-177 % of a core, three daemons overflowing
+their stacks), fixed in #958, and `IDSBlastDoorService`, which asserts "BlastDoor cannot run unsandboxed." at every
+start and is renamed by `steps.d/50-xpc-disable.sh`.
+
