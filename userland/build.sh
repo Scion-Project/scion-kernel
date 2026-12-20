@@ -1001,7 +1001,8 @@ fi
 # ... and the Galaxy S9's (drivers/wifi/brcmfmac/hakios.brcmfmac.c, brcmfmac=2 and up): the BCM4361's firmware, NVRAM and CLM,
 # pulled from the phone's own Android into ../fw-wifi under the names brcmfmac asks for (brcmfmac4361b2-pcie.bin, .txt,
 # .clm_blob; devices/starlte/WIFI.md says which of the phone's files each is). The vendor's: never in the repository
-for f in ../fw-wifi/brcmfmac4361*-pcie.*; do
+# (and the Galaxy S8's NVRAM under its Android name, nvram.txt_*, which S8-iOS's brcmfmac asks for)
+for f in ../fw-wifi/brcmfmac4361*-pcie.* ../fw-wifi/nvram.txt_*; do
 	[ -f "$f" ] || continue
 	mkdir -p root/fw
 	install -m 0644 "$f" root/fw/
