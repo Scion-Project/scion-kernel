@@ -2750,7 +2750,7 @@ mm_pipeline_counts(const struct mm_pipeline *p, uint32_t *fs_textures, uint32_t 
    if (fs_textures)
       *fs_textures = MIN2(p->fs.info.texture_count, MM_MAX_TEXTURES);
    if (fs_samplers)
-      *fs_samplers = MIN2(p->fs.info.sampler_count, MM_MAX_TEXTURES);
+      *fs_samplers = MIN2(p->fs.info.sampler_count, MM_MAX_SAMPLERS);
 }
 
 void
@@ -2759,7 +2759,7 @@ mm_pipeline_vs_counts(const struct mm_pipeline *p, uint32_t *vs_textures, uint32
    if (vs_textures)
       *vs_textures = MIN2(p->vs.info.texture_count, MM_MAX_TEXTURES);
    if (vs_samplers)
-      *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_TEXTURES);
+      *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_SAMPLERS);
 }
 
 /* ---- the render pass ------------------------------------------------------------------------------------------- */
@@ -3348,14 +3348,16 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
       const struct pan_shader_info *info;
       struct mm_image *const *textures;
       struct mm_sampler *const *samplers;
-      uint32_t texture_count, sampler_count;
+      uint32_t texture_count, sampler_count, slots;
    } stage_tex[2] = {
-      {"vertex", &p->vs.info, d->vs_textures, d->vs_samplers, d->vs_texture_count, d->vs_sampler_count},
-      {"fragment", &p->fs.info, d->textures, d->samplers, d->texture_count, d->sampler_count},
+      {"vertex", &p->vs.info, d->vs_textures, d->vs_samplers, d->vs_texture_count, d->vs_sampler_count,
+       MIN2(MAX2(p->vs.info.sampler_count, d->vs_sampler_slots), MM_MAX_SAMPLERS)},
+      {"fragment", &p->fs.info, d->textures, d->samplers, d->texture_count, d->sampler_count,
+       MIN2(MAX2(p->fs.info.sampler_count, d->sampler_slots), MM_MAX_SAMPLERS)},
    };
    for (unsigned s = 0; s < 2; s++) {
       if (stage_tex[s].texture_count < stage_tex[s].info->texture_count ||
-          stage_tex[s].sampler_count < stage_tex[s].info->sampler_count) {
+          stage_tex[s].sampler_count < stage_tex[s].slots) {
          mm_set_error("mali-metal: the %s function samples %u textures with %u samplers; the draw binds %u and %u",
                       stage_tex[s].name, stage_tex[s].info->texture_count, stage_tex[s].info->sampler_count,
                       stage_tex[s].texture_count, stage_tex[s].sampler_count);
@@ -3590,11 +3592,11 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          }
          textures[s] = t.gpu;
       }
-      if (info->sampler_count) {
-         struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->sampler_count, SAMPLER);
+      if (stage_tex[s].slots) {
+         struct pan_ptr t = pan_pool_alloc_desc_array(pool, stage_tex[s].slots, SAMPLER);
          if (!t.cpu)
             return false;
-         for (unsigned i = 0; i < info->sampler_count; i++) {
+         for (unsigned i = 0; i < stage_tex[s].slots; i++) {
             if (!stage_tex[s].samplers[i]) {
                mm_set_error("mali-metal: %s sampler %u is not bound", stage_tex[s].name, i);
                return false;
@@ -4154,7 +4156,8 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
       return false;
    }
    const struct pan_shader_info *info = &k->cs.info;
-   if (d->texture_count < info->texture_count || d->sampler_count < info->sampler_count) {
+   const uint32_t sampler_slots = MIN2(MAX2(info->sampler_count, d->sampler_slots), MM_MAX_SAMPLERS);
+   if (d->texture_count < info->texture_count || d->sampler_count < sampler_slots) {
       mm_set_error("mali-metal: the kernel samples %u textures with %u samplers; the dispatch binds %u and %u",
                    info->texture_count, info->sampler_count, d->texture_count, d->sampler_count);
       return false;
@@ -4216,11 +4219,11 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
       }
       textures = t.gpu;
    }
-   if (info->sampler_count) {
-      struct pan_ptr t = pan_pool_alloc_desc_array(pool, info->sampler_count, SAMPLER);
+   if (sampler_slots) {
+      struct pan_ptr t = pan_pool_alloc_desc_array(pool, sampler_slots, SAMPLER);
       if (!t.cpu)
          return false;
-      for (unsigned i = 0; i < info->sampler_count; i++) {
+      for (unsigned i = 0; i < sampler_slots; i++) {
          if (!d->samplers[i]) {
             mm_set_error("mali-metal: kernel sampler %u is not bound", i);
             return false;

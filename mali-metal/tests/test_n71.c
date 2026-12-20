@@ -246,6 +246,11 @@ tiler_sampler(struct mm_fake_gpu *f, unsigned from, unsigned i, uint32_t words[8
  * (before: "own sampler 1 (filters 2/2/2, ...)" refused the pipeline -- cameracaptured's kernels, 20 Dec) */
 static void
 test_bicubic_samplers(void)
+/* a function's own sampler past sixteen API samplers: index 16 (before: "sampler 16 of ... (0..15)" refused the
+ * pipeline -- RenderBox's uber_fragment, 20 Dec). The draw's sampler table has 17 entries: the bound one at 15, the
+ * function's own at 16, the filler elsewhere. */
+static void
+test_sampler_16(void)
 {
    NmbDevice *dev = mmd_device_open("fake", NULL);
    if (!dev)
@@ -254,6 +259,11 @@ test_bicubic_samplers(void)
    NmbLibrary *fl = mmd_library_new(dev, mm_cbic_fs_bc, mm_cbic_fs_bc_size, true);
    NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
    NmbFunction *fs = fl ? mmd_function_new(fl, "mm_cbic_fs") : NULL;
+   struct mm_fake_gpu *f = mm_objects_fake_gpu(dev);
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_c16_fs_bc, mm_c16_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_c16_fs") : NULL;
    struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
    rpd->vertex = vs;
    rpd->fragment = fs;
@@ -277,6 +287,49 @@ test_bicubic_samplers(void)
    mmd_function_release(fs);
    mmd_library_release(vl);
    mmd_library_release(fl);
+   CHECK(rp, "a pipeline whose fragment function's own sampler is index 16 builds: %s", mmd_last_error());
+   struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 64, .height = 64, .levels = 1, .samples = 1};
+   NmbTexture *target = mmd_texture_new(dev, &td), *t0 = mmd_texture_new(dev, &td), *t1 = mmd_texture_new(dev, &td);
+   struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 0, .s_address = 2, .t_address = 2, .normalized = 1,
+                                     .lod_max = 1000};
+   NmbSampler *smp = mmd_sampler_new(dev, &sd);
+   const float pos[16] = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+   NmbBuffer *vbo = mmd_buffer_new(dev, sizeof(pos), 0, pos);
+   const float offset[2] = {0, 0};
+   NmbQueue *q = mmd_queue_new(dev);
+   struct NmbRenderPassDescriptor *pass = calloc(1, sizeof(*pass));
+   pass->colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
+   pass->width = pass->height = 64;
+   struct mmt_sampler_desc own, api;
+   const bool packed = mmt_sampler_translate(1, 1, 2, 0, 0, 0, 0, 0.0f, 65504.0f, 0.0f, 1, 0, true, &own) &&
+                       mmt_sampler_translate(0, 0, 0, 2, 2, 0, 0, 0.0f, 1000.0f, 0.0f, 1, 0, true, &api);
+   if (rp && packed) {
+      NmbCommandBuffer *cb = mmd_command_buffer_new(q);
+      NmbEncoder *e = mmd_render_encoder_new(cb, pass);
+      const unsigned subs = f->nr_submits;
+      const bool ok = e && mmd_render_set_pipeline(e, rp) && mmd_encoder_set_buffer(e, 1, vbo, 0, 0) &&
+                      mmd_encoder_set_bytes(e, 1, offset, sizeof(offset), 1) && mmd_encoder_set_texture(e, 2, t0, 0) &&
+                      mmd_encoder_set_texture(e, 2, t1, 1) && mmd_encoder_set_sampler(e, 2, smp, 15);
+      CHECK(ok && mmd_render_draw(e, 4, 0, 4, 1, 0) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+               mmd_command_buffer_wait(cb, 1000) == 0,
+            "a draw with the function's own sampler at index 16: %s", mmd_last_error());
+      uint32_t w15[8] = {0}, w16[8] = {0};
+      if (getenv("MM_TEST_VERBOSE"))
+         for (unsigned i = 0; i < 20; i++) {
+            uint32_t w[8] = {0};
+            const bool got = tiler_sampler(f, subs, i, w);
+            fprintf(stderr, "sampler16 table %u: %s%s%s\n", i, got ? "" : "none", got && !memcmp(w, api.opaque, 32) ? "api" : "",
+                    got && !memcmp(w, own.opaque, 32) ? "own" : "");
+         }
+      CHECK(tiler_sampler(f, subs, 15, w15) && tiler_sampler(f, subs, 16, w16) && !memcmp(w15, api.opaque, 32) &&
+               !memcmp(w16, own.opaque, 32),
+            "the sampler table: the bound sampler at 15, the function's own (linear, clamp) at 16");
+      CHECK(!mmd_encoder_set_sampler(e, 2, smp, 16), "the API still binds samplers 0..15 only");
+      mmd_command_buffer_release(cb);
+   }
+   free(pass);
+   free(rpd);
+   mmd_render_pipeline_release(rp);
    mmd_device_release(dev);
 }
 
@@ -801,6 +854,7 @@ mm_test_n71(void)
    test_texture_sizes();
    test_own_samplers();
    test_bicubic_samplers();
+   test_sampler_16();
    test_archive_miss();
    test_mipmaps();
    test_null_textures();

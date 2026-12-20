@@ -78,8 +78,6 @@ Line numbers are those of `Scion-Project/android_kernel_samsung_exynos9810` at `
 | `m3off=1` | the policy decides and logs ("would take cpus 7 and 6 offline now"); no core touched, the M3s at 1794 MHz |
 | `m3off=2` | it runs; needs `processor_exit=1` (XNU's switch), `ocp_guard=1` (the PMIC warning read) and `cpufreq_gov_big_max=2314000` |
 | `m3off_auto=0` | with `m3off=2`: no policy; only `kern.hakios.m3off_test` moves cores |
-| `processor_exit=1` | XNU's own switch (`osfmk/kern/processor.c`, a line of the fork's patch, hence `(patch)` in docs/boot-args.md): a processor may be taken offline by `processor_exit_from_user`; `ml_cpu_can_exit()` then lets cores 5-7 go with `m3off=2`. It came into the catalogue with the pin at fc7a9541 (#954), from the fork's 78589415 |
-| `sleep_cores=0` | since the fork's 78589415 (in the pin from #954 on) `m3off=2 processor_exit=1 gov_off_park=1` are the defaults on the S9s: the M3s 6 and 7 go offline with the screen off and the phone still. `sleep_cores=0` turns all three off; one of them given on the line still wins |
 
 `kern.hakios.m3off_test` (from the USB console: `sysctl kern.hakios.m3off_test=N`): 1 cpu 7 offline 5 s and back; 2 cpus 7
 and 6; 3 those with the M3s at 1924 MHz for the 5 s; 4 at 2314 MHz; 1N and 2N repeat 1 or 2 N times. `kern.hakios.m3off_stats`
