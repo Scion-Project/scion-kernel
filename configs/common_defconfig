@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1098 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1093 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -3267,10 +3267,10 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (25)
+# Sensors (20)
 #
 
-# the hub brought up and its sensors read
+# bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
 # CONFIG_SHUB is not set
 
 # the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
@@ -3288,20 +3288,11 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_COLD is not set
 
-# read by hakios.ssp.c (kernel)
-# CONFIG_SHUB_DIV is not set
-
 # with shub=6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
 # CONFIG_SHUB_GNSS_PROBE is not set
 
 # the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
 # CONFIG_SHUB_GYRO_CAL is not set
-
-# wait for MCU_RESP before every exchange, as Samsung's driver does
-# CONFIG_SHUB_HELLO is not set
-
-# power the hub off again (NSTDBY low) when the bring-up ends or fails
-# CONFIG_SHUB_KEEP is not set
 
 # tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's starlte_display_power.c; ...
 # CONFIG_SHUB_LCD is not set
@@ -3327,12 +3318,6 @@ CONFIG_MODEM_AGAIN=y
 # a memory reader added to the hub's firmware as it is loaded, for the GNSS bring-up
 # CONFIG_SHUB_PEEK is not set
 
-# read by hakios.ssp.c (kernel)
-# CONFIG_SHUB_REQ_LEN is not set
-
-# RPC that carries SSP to the hub
-# CONFIG_SHUB_REQ_RPC is not set
-
 # with shub=6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
 # CONFIG_SHUB_SAY is not set
 
@@ -3342,7 +3327,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_SENSORS is not set
 
-# debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop)
+# read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_STOP is not set
 
 #

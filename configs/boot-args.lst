@@ -679,12 +679,9 @@ shub_acc_pos	k
 shub_ap_awake	k
 shub_chub_on	k
 shub_cold	k
-shub_div	k
 shub_gnss_probe	k
 shub_gyro_cal	k
-shub_hello	k
 shub_hid	k
-shub_keep	k
 shub_lcd	k
 shub_log	k
 shub_logtext	k
@@ -693,8 +690,6 @@ shub_ms	k
 shub_off_keep	k
 shub_off_ms	k
 shub_peek	k
-shub_req_len	k
-shub_req_rpc	k
 shub_say	k
 shub_selfread	k
 shub_sensors	k

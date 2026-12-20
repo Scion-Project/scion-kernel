@@ -86,7 +86,7 @@ feed(const uint8_t *p, size_t n)
 }
 
 /*
- * MCU_RESP is not waited for unless shub_hello=1: on the S9 it reads 0 whatever the chip does (pulled up or down, hub
+ * MCU_RESP is not waited for: on the S9 it reads 0 whatever the chip does (pulled up or down, hub
  * running or not), while everything else works when MCU_REQ is raised and the transfer follows 1 ms later. The
  * console's "nohello 0|1" changes it at run time.
  */
@@ -203,7 +203,7 @@ ssi_tx(const uint8_t *p, size_t m)
 }
 
 /*
- * One SSI exchange: raise MCU_REQ and, with shub_hello=1, wait for MCU_RESP (up to 100 ms, pulsing MCU_REQ every 20
+ * One SSI exchange: raise MCU_REQ and, with the console's "nohello 0", wait for MCU_RESP (up to 100 ms, pulsing MCU_REQ every 20
  * polls). While HOST_REQ is high read one frame at a time ([0x50][0 0] -> [status][len], then len + 3 bytes). Send
  * the bytes in write frames ([0x58][len][bytes][0 0]); the chip returns in the last two how many it took. Then drop
  * MCU_REQ. After bcm_gps_spi.c: bcm477x_hello/_bye, bcm_ssi_rx/_tx.

@@ -647,18 +647,15 @@ SGU_SPIN_US	arg	sgu_spin_us	CPU, memory and boot	k	(patch)
 SGU_VA_SOON_MS	arg	sgu_va_soon_ms	CPU, memory and boot	k	(patch)	
 SGU_WC_ATTR	arg	sgu_wc_attr	CPU, memory and boot	k	(patch)	
 SGU_WC_SH	arg	sgu_wc_sh	CPU, memory and boot	k	(patch)	
-SHUB	arg	shub	Sensors	k	hakios.ssp.c	the hub brought up and its sensors read
+SHUB	arg	shub	Sensors	k	hakios.ssp.c	bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
 SHUB_ACC_CAL	arg	shub_acc_cal	Sensors	k	hakios.ssp.c	the accelerometer's factory offsets, sent to the hub before the sensors go on, as Samsung does
 SHUB_ACC_POS	arg	shub_acc_pos	Sensors	k	hakios.ssp.c	the accelerometer's (and gyroscope's) position in the sensor formation sent when SSP starts
 SHUB_AP_AWAKE	arg	shub_ap_awake	Sensors	k	hakios.ssp.c	
 SHUB_CHUB_ON	arg	shub_chub_on	Sensors	k	hakios.ssp.c	when powering up, power the CHUB domain on if the look found it off, using the PMU's chub_on sequence
 SHUB_COLD	arg	shub_cold	Sensors	k	hakios.ssp.c	
-SHUB_DIV	arg	shub_div	Sensors	k	hakios.ssp.c	
 SHUB_GNSS_PROBE	arg	shub_gnss_probe	Sensors	k	hakios.ssp.c	with shub=6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
 SHUB_GYRO_CAL	arg	shub_gyro_cal	Sensors	k	hakios.ssp.c	the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
-SHUB_HELLO	arg	shub_hello	Sensors	k	hakios.ssp.c	wait for MCU_RESP before every exchange, as Samsung's driver does
 SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp	
-SHUB_KEEP	arg	shub_keep	Sensors	k	hakios.ssp.c	power the hub off again (NSTDBY low) when the bring-up ends or fails
 SHUB_LCD	arg	shub_lcd	Sensors	k	hakios.ssp.c	tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's starlte_display_power.c; hakios.ssp_lcd.h has the rules): 1 its
 SHUB_LOG	arg	shub_log	Sensors	k	hakios.ssp.c	log the first bytes of every SPI frame (very loud)
 SHUB_LOGTEXT	arg	shub_logtext	Sensors	k	hakios.ssp.c	
@@ -667,12 +664,10 @@ SHUB_MS	arg	shub_ms	Sensors	k	hakios.ssp.c	sample period in ms (default 20; ligh
 SHUB_OFF_KEEP	arg	shub_off_keep	Sensors	k	hakios.ssp.c	
 SHUB_OFF_MS	arg	shub_off_ms	Sensors	k	hakios.ssp.c	
 SHUB_PEEK	arg	shub_peek	Sensors	k	hakios.ssp.c	a memory reader added to the hub's firmware as it is loaded, for the GNSS bring-up
-SHUB_REQ_LEN	arg	shub_req_len	Sensors	k	hakios.ssp.c	
-SHUB_REQ_RPC	arg	shub_req_rpc	Sensors	k	hakios.ssp.c	RPC that carries SSP to the hub
 SHUB_SAY	arg	shub_say	Sensors	k	hakios.ssp.c	with shub=6: every n seconds two lines, the accelerometer's and the gyroscope's: the mean over
 SHUB_SELFREAD	arg	shub_selfread	Sensors	k	hakios.ssp.c	with shub=6: thirty seconds after the boot, /dev/hakios-sensors opened and read for n seconds
 SHUB_SENSORS	arg	shub_sensors	Sensors	k	hakios.ssp.c	
-SHUB_STOP	arg	shub_stop	Sensors	k	hakios.ssp.c	debugging the bring-up: with shub=on, stop after level N of the six below (0 or unset: no stop)
+SHUB_STOP	arg	shub_stop	Sensors	k	hakios.ssp.c	
 SHUTDOWN_WATCH	arg	shutdown_watch	Chip, thermal and PMIC	k	hakios.exynos_poweroff.c	
 SIRI_ORB	arg	siri_orb	User space	u	inject_sb.c	
 SLEEP_CORES	arg	sleep_cores	CPU, memory and boot	k	GenericARMPE.cpp	sleep_cores_after= seconds (default 10) after the screen went off, the cores of the performance
