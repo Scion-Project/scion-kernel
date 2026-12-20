@@ -136,6 +136,30 @@ test_psci_wake_and_breadcrumb(void)
 	CHECK(sws_decode_wake_reason(hi, hi, SWS_WSPI_MCT, true) == SWS_WAKE_MCT, "mct");
 	CHECK(sws_decode_wake_reason(hi, hi, 0u, true) == SWS_WAKE_AUTO_TIMER, "auto timer");
 
+	/* USB as a wake source: gated by bit 7 together with s2idle, decoded after the radios and before the timer. */
+	CHECK(!sws_usb_wake_wanted(SWS_OFF) && !sws_usb_wake_wanted(SWS_F_WAKE_USB), "usb wake needs s2idle");
+	CHECK(!sws_usb_wake_wanted(0x0f77u) && !sws_usb_wake_wanted(0x37u), "the R4/S5 sets do not wake on usb");
+	CHECK(sws_usb_wake_wanted(SWS_F_S2IDLE | SWS_F_WAKE_USB), "s2idle + bit 7 wakes on usb");
+	CHECK(sws_auto_wake_secs(SWS_F_S2IDLE | SWS_F_WAKE_USB) == 0u, "bit 7 is not the auto-wake bit");
+	CHECK(sws_auto_wake_secs(0x3cc1u) == 60u && sws_usb_wake_wanted(0x3cc1u), "bit 7 leaves the timer field alone");
+	CHECK(sws_decode_wake_reason(hi, hi, SWS_WSPI_USB, true) == SWS_WAKE_USB, "usb before the timer");
+	CHECK(sws_decode_wake_reason(hi, hi, SWS_WSPI_USB, false) == SWS_WAKE_USB, "usb");
+	CHECK(sws_decode_wake_reason(hi, hi & ~SWS_PIN_POWER_GPA2, SWS_WSPI_USB, false) == SWS_WAKE_POWER_KEY, "power before usb");
+	CHECK(sws_decode_wake_reason(hi, hi, SWS_WSPI_USB | SWS_WSPI_MCT, false) == SWS_WAKE_MCT, "mct before usb");
+	CHECK(SWS_WAKE_AUTO_TIMER == 8 && SWS_WAKE_USB == 9 && SWS_WAKE_COUNT == 10, "breadcrumb wake numbers kept");
+	CHECK(strcmp(sws_wake_reason_name(SWS_WAKE_USB), "usb") == 0 &&
+	    strcmp(sws_wake_reason_name(SWS_WAKE_AUTO_TIMER), "auto-timer") == 0, "wake names");
+	for (uint32_t id = 0; id < 512u; id++) {
+		CHECK(sws_intid_to_wspi_bit(id) != SWS_WSPI_USB, "no GIC INTID maps to the usb bit (%u)", id);
+	}
+	CHECK(!sws_usb_events_new(0x100u, 0x100u), "no new events");
+	CHECK(sws_usb_events_new(0x100u, 0x104u), "one new event");
+	CHECK(sws_usb_events_new(0u, 4u), "first event");
+	CHECK(!sws_usb_events_new(0x100u, 0x0fcu), "a count that fell is not a wake");
+	CHECK(!sws_usb_events_new(0x100u, 0x101u), "bits [1:0] are not events");
+	CHECK(!sws_usb_events_new(0x100u, 0xffff0100u), "bits above [15:2] are ignored");
+	CHECK(!sws_usb_events_new(0xffffffffu, 4u) && !sws_usb_events_new(0u, 0xffffffffu), "all-ones reads never wake");
+
 	/* Persistent warm-reset breadcrumb (64 B aligned) & PMU RST_STAT decoding. */
 	CHECK(sizeof(struct sws_breadcrumb) == SWS_BREADCRUMB_WORDS * sizeof(uint32_t), "breadcrumb size must be 64 B");
 	struct sws_breadcrumb bc = { 0 };
