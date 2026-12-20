@@ -30,7 +30,7 @@ drivers/input/touch/hakios.focaltech_fw.h                 7288
 drivers/input/touch/hakios.goodix.c                       1562
 drivers/media/mfc/hakios.exynos_mfc.c                      1366  # +1 (#892): video mode's stamp (cooblg, Note9)
 drivers/modem/hakios.ipa.c                                 872
-drivers/modem/hakios.mpss.c                               6383
+drivers/modem/hakios.mpss.c                               6417  # +34: the bounds checks hakios.wifi.c's copies of smem, GLINK and QRTR already had; one shared copy would give them back
 drivers/modem/hakios.qmi.c                                 963
 drivers/net/hakios.net.c                                  1485
 drivers/power/exynos/hakios.exynos_cpufreq.c               2238  # +118 (#892): the Note9's dark window, video cap, A55 top and wake floor (cooblg); before: 1531 and #337's growth
