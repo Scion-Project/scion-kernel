@@ -622,6 +622,10 @@ struct air_val *
 air_get(struct air_ctx *c, const struct air_value *v)
 {
    struct hash_entry *e = _mesa_hash_table_search(c->values, v);
+   if (e && e->data && e->data == c->absent_stage_in) {
+      air_error(c, "a kernel's [[stage_in]] (a compute stage input layout, which the dispatch does not fetch)");
+      return NULL;
+   }
    if (e)
       return e->data;
    const struct air_constant *k = air_value_as_constant(v);
@@ -2817,10 +2821,14 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
       /* A kernel's [[stage_in]] (MTLComputePipelineDescriptor.stageInputDescriptor: SceneKit's blend_generic and
        * a dozen more of iOS 27.3's kernels) is fetched from buffers by a layout the pipeline gives, not passed in:
        * as an input variable it was a load_input in a compute shader, which Bifrost's compiler asserts on
-       * ("Unsupported shader stage"). Refused until the dispatch fetches it. */
-      if (c->nir->info.stage == MESA_SHADER_COMPUTE)
-         return air_error(c, "a kernel's [[stage_in]] (a compute stage input layout, which the dispatch does not "
-                             "fetch)");
+       * ("Unsupported shader stage"). It has no value until the dispatch fetches it: a kernel that reads it is refused
+       * there (air_get), one that never reads it compiles as before. */
+      if (c->nir->info.stage == MESA_SHADER_COMPUTE) {
+         if (!c->absent_stage_in)
+            c->absent_stage_in = rzalloc(c->mem_ctx, struct air_val);
+         c->params[param] = c->absent_stage_in;
+         return true;
+      }
       unsigned slot = VARYING_SLOT_VAR0 + (*next_varying)++;
       const char *name = md_key_str(node, "air.arg_name");
       nir_variable *var = make_io_var(c, nir_var_shader_in, t, slot, name);

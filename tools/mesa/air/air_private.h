@@ -285,6 +285,7 @@ struct air_ctx {
    /* what the entry point's parameters are */
    unsigned num_params;
    struct air_val **params;
+   struct air_val *absent_stage_in; /* a kernel's [[stage_in]]: no value, refused where it is read */
 
    /* the argument buffers the entry point declares, in the order its input
     * metadata lists them, which is the order their members are numbered in */

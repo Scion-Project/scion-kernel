@@ -197,7 +197,9 @@ grep -q "^REFUSED $BC_DIR/vec6_insert_cs.bc .*a vector of 6 components" "$WORK/s
    { echo "bifrost-check: vec6_insert_cs was not refused for its <6 x float>" >&2; grep "vec6_insert_cs" "$WORK/sweep.log" >&2; exit 1; }
 grep -q "^REFUSED $BC_DIR/stage_in_cs.bc .*a kernel's \[\[stage_in\]\]" "$WORK/sweep.log" ||
    { echo "bifrost-check: stage_in_cs was not refused for its [[stage_in]]" >&2; grep "stage_in_cs" "$WORK/sweep.log" >&2; exit 1; }
-echo "bifrost-check: a <6 x float> insertelement and a kernel's [[stage_in]] refused, not asserted"
+grep -q "^OK $BC_DIR/stage_in_unused_cs.bc " "$WORK/sweep.log" ||
+   { echo "bifrost-check: stage_in_unused_cs (a [[stage_in]] never read) did not compile" >&2; grep "stage_in_unused_cs" "$WORK/sweep.log" >&2; exit 1; }
+echo "bifrost-check: a <6 x float> insertelement and a kernel's [[stage_in]] read refused, not asserted; one never read compiles"
 
 echo "== AIR shapes the device's shaders need (mali-metal native gaps) =="
 # Each of these was a refusal that sent a process to metal2vulkan; each must compile.

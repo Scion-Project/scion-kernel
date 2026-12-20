@@ -3,8 +3,9 @@
 ; pipeline's stageInputDescriptor (SceneKit's blend_generic and others in
 ; iOS 27.3, issue #869). As a shader input it became load_input in a compute
 ; shader and Bifrost's compiler asserted ("Unsupported shader stage") with
-; the whole library. The frontend must refuse it by name: bifrost-check.sh
-; wants REFUSED, never ASSERT. Shaped like:
+; the whole library. The frontend must refuse it by name where it is read:
+; bifrost-check.sh wants REFUSED, never ASSERT (stage_in_unused_cs.ll, which
+; never reads it, must compile). Shaped like:
 ;
 ;     struct In { float4 v [[attribute(0)]]; };
 ;     kernel void stage_in_cs(In in [[stage_in]], device float4 *out [[buffer(1)]],
