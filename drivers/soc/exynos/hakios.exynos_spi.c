@@ -18,6 +18,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <mach/mach_types.h>
+#include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.exynos_spi.h>
 #include <sys/hakios.xnu.h>
 
@@ -140,6 +141,12 @@ hakios_exynos_spi_power(struct hakios_exynos_spi *bus)
 	if (bus->cmu && bus->qch) {
 		wr(bus->cmu, bus->qch, rd(bus->cmu, bus->qch) | 3);
 	}
+#ifdef EXYNOS_USI_V1
+	/* a USI v1 block (the Exynos 8895): an IP clock from the 26 MHz oscillator is the mux's bit 4 clear */
+	if (bus->cmu && bus->mux && bus->ipclk_mhz == 26) {
+		wr(bus->cmu, bus->mux, rd(bus->cmu, bus->mux) & ~(1u << 4));
+	}
+#endif
 	if (bus->cmu && bus->div && bus->div_ratio <= 0xf) {
 		uint64_t deadline = deadline_us(1000);
 
@@ -147,7 +154,11 @@ hakios_exynos_spi_power(struct hakios_exynos_spi *bus)
 		while ((rd(bus->cmu, bus->div) & CMU_DIV_BUSY) && mach_absolute_time() < deadline) {
 		}
 	}
+#ifdef EXYNOS_USI_V1
+	*(volatile uint32_t *)bus->usi = bus->usi_mode ? bus->usi_mode : USI_MODE_SPI;   /* a USI v1 block's own SPI mode word */
+#else
 	*(volatile uint32_t *)bus->usi = USI_MODE_SPI;
+#endif
 	if (bus->pins) {
 		uint32_t con = *(volatile uint32_t *)bus->pins;
 
