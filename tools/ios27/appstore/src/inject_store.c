@@ -9130,12 +9130,34 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 	}
 }
 
+/*
+ * OUR OWN PAGES IN THE APP STORE APP (HAKIOS_STORE_PAGES=1; inject_storepages.m, libscion_storepages.dylib). Apple's
+ * pages do not load here, so when asked the App Store app also gets ios-hyper's pages made from the source lists
+ * the owner adds: nothing of Apple's catalogue, no Apple ID, nothing decrypted. Loaded from here and not by the
+ * kernel's injection list, so it needs no new boot image; off (the default), Apple's own pages are left as they are,
+ * because the library puts a tab bar of its own over them.
+ */
+static void
+storepages_load(const char *name)
+{
+	void *handle;
+
+	if (name == NULL || strcmp(name, "AppStore") != 0 || !noisy("HAKIOS_STORE_PAGES")) {
+		return;
+	}
+	handle = dlopen("/usr/lib/libscion_storepages.dylib", RTLD_NOW);
+	say("hakios: store: HAKIOS_STORE_PAGES: libscion_storepages.dylib %s%s\n", handle != NULL ? "loaded" : "NOT loaded: ",
+	    handle != NULL ? "" : dlerror());
+}
+
 __attribute__((constructor))
 static void
 hakios_store_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
+
+	storepages_load(name);
 
 	/*
 	 * libsystem_trace's one-time setup, here, before this library has a thread of its own: done later, on
