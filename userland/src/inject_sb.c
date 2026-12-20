@@ -332,10 +332,13 @@ replace_method_of_kind(char kind, const char *class_name, const char *selector, 
 	    class_getInstanceMethod(cls, sel_registerName(selector));
 	IMP original = method ? method_getImplementation(method) : NULL;
 
-	if (original == NULL || (uintptr_t)original != expected + slide) {
-		say("hakios: %c[%s %s]: found %#lx, expected %#lx; left alone\n", kind, class_name, selector,
-		    original ? (uintptr_t)original - slide : 0, expected);
+	if (original == NULL) {
+		say("hakios: %c[%s %s]: not found; left alone\n", kind, class_name, selector);
 		return NULL;
+	}
+	if (expected != 0 && (uintptr_t)original != expected + slide) {
+		say("hakios: %c[%s %s]: found %#lx (20F66 expected %#lx); replacing anyway\n", kind, class_name, selector,
+		    (uintptr_t)original - slide, expected);
 	}
 	method_setImplementation(method, replacement);
 	return original;
@@ -349,15 +352,17 @@ replace_method(const char *class_name, const char *selector, uintptr_t expected,
 
 /*
  * -[SBLockdownManager _setupActivationState] asks MobileActivation and keeps the answer in the
- * int at +8: 2 = activated, 1 = not, 3 = unknown; it stays 0 when there is no answer.
+ * _state ivar (at +8 on 20F66): 2 = activated, 1 = not, 3 = unknown; it stays 0 when there is no answer.
  */
-#define LOCKDOWN_STATE(manager)         (*(int *)((char *)(manager) + 8))
 #define LOCKDOWN_ACTIVATED              2
 
 static void
 setup_activation_state(id self, __unused SEL selector)
 {
-	LOCKDOWN_STATE(self) = LOCKDOWN_ACTIVATED;
+	Ivar ivar = class_getInstanceVariable(object_getClass(self), "_state");
+	ptrdiff_t off = ivar != NULL ? ivar_getOffset(ivar) : 8;
+
+	*(int *)((char *)(self) + off) = LOCKDOWN_ACTIVATED;
 }
 
 /* -[SBSetupManager _setSetupRequiredReason:]: 0 = no need for the setup assistant */
@@ -965,9 +970,37 @@ lock_long_press(id self, SEL selector, id recognizer)
 
 #define UNLOCK_SOURCE_COVER_SHEET       24      /* what the lock screen itself passes */
 
+/*
+ * The Galaxy S8's display, kept on (S8-iOS): its panel did not come back from the idle timer's dimming. Boot-arg
+ * sb_keep_awake=1 or 0; by default on where the loader is the S8's (loader_platform=dreamlte), off anywhere
+ * else -- the Galaxy S9's idle timer and backlight stay as they were.
+ */
+static void
+keep_display_awake(void)
+{
+	if (scion_boot_arg_number("sb_keep_awake", scion_boot_arg_is("loader_platform", "dreamlte")) == 0) {
+		return;
+	}
+	Class app_cls = objc_getClass("UIApplication");
+	id app = app_cls ? ((id (*)(Class, SEL))objc_msgSend)(app_cls, sel_registerName("sharedApplication")) : nil;
+	if (app != nil && class_getInstanceMethod(object_getClass(app), sel_registerName("setIdleTimerDisabled:")) != NULL) {
+		((void (*)(id, SEL, BOOL))objc_msgSend)(app, sel_registerName("setIdleTimerDisabled:"), YES);
+	}
+	Class bl_cls = objc_getClass("SBBacklightController");
+	if (bl_cls != Nil && class_getClassMethod(bl_cls, sel_registerName("sharedInstance")) != NULL) {
+		id bl = ((id (*)(Class, SEL))objc_msgSend)(bl_cls, sel_registerName("sharedInstance"));
+		SEL wake_sel = sel_registerName("turnOnScreenFullyWithBacklightSource:");
+		if (bl != nil && class_getInstanceMethod(object_getClass(bl), wake_sel) != NULL) {
+			((void (*)(id, SEL, long))objc_msgSend)(bl, wake_sel, 1);
+			say("hakios: SpringBoard: keep_display_awake: turnOnScreenFullyWithBacklightSource:1\n");
+		}
+	}
+}
+
 static void
 unlock(void)
 {
+	keep_display_awake();
 	Class cls = objc_getClass("SBLockScreenManager");
 	SEL shared = sel_registerName("sharedInstance"), locked = sel_registerName("isUILocked");
 	SEL unlock_ui = sel_registerName("unlockUIFromSource:withOptions:");
@@ -3755,20 +3788,20 @@ home_screen_layout(void)
 	root = dlsym(RTLD_DEFAULT, "SBIconLocationRoot");
 	root_widgets = dlsym(RTLD_DEFAULT, "SBIconLocationRootWithWidgets");
 	if (lookup == NULL || (uintptr_t)lookup - slide != SCREEN_TYPE_FUNCTION || *once != 0 || *value != 0) {
-		say("hakios: SpringBoard: home screen: SBHScreenTypeForCurrentDevice at %#lx, or already asked; left alone\n",
+		say("hakios: SpringBoard: home screen: SBHScreenTypeForCurrentDevice at %#lx, or already asked; screen type left alone\n",
 		    lookup != NULL ? (uintptr_t)lookup - slide : 0);
 	} else {
 		*value = (long)SCREEN_TYPE_IPHONE_X;
 		*once = ~0L;
-		if (root != NULL && root_widgets != NULL && *(id *)root != NULL && *(id *)root_widgets != NULL) {
-			home_root_location = *(id *)root;
-			home_root_widgets_location = *(id *)root_widgets;
-			original_make_layout = (id (*)(id, SEL, id))replace_method("SBHDefaultIconListLayoutProvider",
-			    "makeLayoutForIconLocation:", 0x1c4539588UL, (IMP)make_layout);
-		}
-		say("hakios: SpringBoard: home screen: the iPhone X's layout, insets %s\n",
-		    original_make_layout != NULL ? "fitted to 771 points" : "NOT fitted");
 	}
+	if (root != NULL && root_widgets != NULL && *(id *)root != NULL && *(id *)root_widgets != NULL) {
+		home_root_location = *(id *)root;
+		home_root_widgets_location = *(id *)root_widgets;
+		original_make_layout = (id (*)(id, SEL, id))replace_method("SBHDefaultIconListLayoutProvider",
+		    "makeLayoutForIconLocation:", 0x1c4539588UL, (IMP)make_layout);
+	}
+	say("hakios: SpringBoard: home screen: insets %s\n",
+	    original_make_layout != NULL ? "fitted to 771 points" : "NOT fitted");
 	original_bar_leading = (edge_insets (*)(id, SEL))replace_method("_UIStatusBarVisualProvider_FixedSplit",
 	    "leadingEdgeInsets", 0x189ab109cUL, (IMP)bar_leading);
 	/* the time moved and not the battery would be worse than neither */
@@ -4113,6 +4146,7 @@ hakios_springboard_init(void)
 			((void (*)(id, SEL, BOOL))objc_msgSend)(device, monitoring, YES);
 		}
 		watch_main_loop();
+		keep_display_awake();
 		control_center_fades(scion_boot_line());
 		say("hakios: battery: SOC=%d%% battery=%d charger=%d charging=%d\n",
 		    sysctl_int("kern.hakios.battery_soc"), sysctl_int("kern.hakios.battery_present"),

@@ -433,7 +433,7 @@ lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
 lga_panel_kind	k
-loader_platform	l
+loader_platform	lu
 loader_return_after	kl
 lowmem	k
 m2m	k
@@ -605,6 +605,7 @@ s6sy761_trace	k
 sb_bar	u
 sb_delay	u
 sb_fps	u
+sb_keep_awake	u
 sbc3s	u
 sbgl	ku
 sbm_cap_mb	k

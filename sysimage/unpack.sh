@@ -35,15 +35,22 @@ fi
 IPSW=$(cd "$(dirname "$IPSW")" && pwd)/$(basename "$IPSW")
 size=$(wc -c < "$IPSW" | tr -d ' ')
 # select-system.py and the checks below are made for this one build; another IPSW would unpack, then fail somewhere later
-if [ "$size" != 6165698198 ] && [ -z "${ANY_IPSW:-}" ]; then
-	echo "unpack.sh: $IPSW is $size bytes, not the 6165698198 of Darwin userland 16.5 20F66 for iPhone10,3/10,6 (ANY_IPSW=1 tries it anyway)" >&2
+if [ "$size" != 6171035648 ] && [ "$size" != 6165698198 ] && [ -z "${ANY_IPSW:-}" ]; then
+	echo "unpack.sh: $IPSW is $size bytes, not 6171035648 (16.7.16 20H392) or 6165698198 (16.5 20F66) for iPhone10,3/10,6 (ANY_IPSW=1 tries it anyway)" >&2
 	exit 1
 fi
 cd "$(dirname "$0")"
-ROOTFS_DMG=096-04088-077.dmg                    # the root filesystem, APFS
-CRYPTEX_DMG=096-04666-078.dmg                   # the OS cryptex: dyld shared cache and a few libraries
-APP_CRYPTEX_DMG=096-03536-083.dmg               # the App cryptex (BuildManifest: Cryptex1,AppOS)
-CACHE=20F66__iPhone10,3_6
+if [ "$size" = 6171035648 ]; then
+	ROOTFS_DMG=${ROOTFS_DMG:-087-86698-044.dmg}
+	CRYPTEX_DMG=${CRYPTEX_DMG:-087-86593-047.dmg}
+	APP_CRYPTEX_DMG=${APP_CRYPTEX_DMG:-087-86715-047.dmg}
+	CACHE=${CACHE:-20H392__iPhone10,3_6}
+else
+	ROOTFS_DMG=${ROOTFS_DMG:-096-04088-077.dmg}     # the root filesystem, APFS
+	CRYPTEX_DMG=${CRYPTEX_DMG:-096-04666-078.dmg}    # the OS cryptex: dyld shared cache and a few libraries
+	APP_CRYPTEX_DMG=${APP_CRYPTEX_DMG:-096-03536-083.dmg} # the App cryptex (BuildManifest: Cryptex1,AppOS)
+	CACHE=${CACHE:-20F66__iPhone10,3_6}
+fi
 UNZBM=../xnu-deps/host/bin/unzbm
 
 for tool in python3 7z cc; do

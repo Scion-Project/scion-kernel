@@ -643,10 +643,13 @@ window_server_chooses_its_renderer(void)
 	cls = objc_getClass("CAWindowServer");
 	method = cls ? class_getInstanceMethod(cls, sel_registerName("_detectDisplays")) : NULL;
 	original = method ? method_getImplementation(method) : NULL;
-	if (original == NULL || (uintptr_t)original != CA_DETECT_DISPLAYS + slide) {
-		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, not what was expected; left alone, "
-		    "and CoreAnimation may take the Metal road\n", original ? (uintptr_t)original - slide : 0);
+	if (original == NULL) {
+		say("hakios: -[CAWindowServer _detectDisplays]: not found; left alone\n");
 		return;
+	}
+	if ((uintptr_t)original != CA_DETECT_DISPLAYS + slide) {
+		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx (20F66 expected %#lx); replacing anyway\n",
+		    (uintptr_t)original - slide, CA_DETECT_DISPLAYS);
 	}
 	orig_detect_displays = (void (*)(id, SEL))original;
 	method_setImplementation(method, (IMP)my_detect_displays);
@@ -1719,18 +1722,23 @@ input_thread(__unused void *arg)
 		return NULL;
 	}
 	sleep(3);                       /* let backboardd get as far as starting its event server */
-	for (unsigned i = 0; screen == NULL && i < sizeof(types) / sizeof(types[0]); i++) {
-		/* this waits until the server (this very program) answers */
-		client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
-		if (client == NULL) {
-			say("hakios: input: no HID client of type %d\n", types[i]);
-			continue;
+	for (unsigned attempt = 0; screen == NULL && attempt < 30; attempt++) {
+		if (attempt > 0) {
+			sleep(1);
 		}
-		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
-		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true,
-		    &screen_made);
-		if (screen == NULL) {
-			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+		for (unsigned i = 0; screen == NULL && i < sizeof(types) / sizeof(types[0]); i++) {
+			/* this waits until the server (this very program) answers */
+			client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
+			if (client == NULL) {
+				say("hakios: input: no HID client of type %d\n", types[i]);
+				continue;
+			}
+			IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
+			screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true,
+			    &screen_made);
+			if (screen == NULL) {
+				say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+			}
 		}
 	}
 	if (screen != NULL) {
@@ -1798,10 +1806,13 @@ container_manager_fixes(void)
 	Method method = cls ? class_getClassMethod(cls, sel_registerName("personasAreSupported")) : NULL;
 	IMP original = method ? method_getImplementation(method) : NULL;
 
-	if (original == NULL || (uintptr_t)original != 0x1c3ea6298UL + slide) {
-		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx, not what was expected; left alone\n",
-		    original ? (uintptr_t)original - slide : 0);
+	if (original == NULL) {
+		say("hakios: +[MCMUserIdentityCache personasAreSupported]: not found; left alone\n");
 		return;
+	}
+	if ((uintptr_t)original != 0x1c3ea6298UL + slide) {
+		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx (20F66 expected 0x1c3ea6298); "
+		    "replacing anyway\n", (uintptr_t)original - slide);
 	}
 	method_setImplementation(method, (IMP)personas_are_supported);
 	say("hakios: container manager: no personas\n");

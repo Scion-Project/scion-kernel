@@ -168,7 +168,8 @@ CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protec
 LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 DYN="xnu-clang -arch arm64 -isysroot ${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk -O1"
 DARWIN=../sysimage
-CACHE=$DARWIN/20F66__iPhone10,3_6
+CACHE=$(ls -d "$DARWIN"/20*__iPhone10,3_6 2>/dev/null | head -1)
+CACHE=${CACHE:-$DARWIN/20F66__iPhone10,3_6}
 # sysimage/rootfs and sysimage/cryptex must be this copy's own directories of hard links, the way
 # tools/new-workspace.sh makes them. A symlink to another copy's tree makes sysroot a symlink too, because
 # cp -a does not follow one, and then every rm -rf and mv below edits the shared extraction in place. That
@@ -1000,7 +1001,8 @@ fi
 # ... and the Galaxy S9's (drivers/wifi/brcmfmac/hakios.brcmfmac.c, brcmfmac=2 and up): the BCM4361's firmware, NVRAM and CLM,
 # pulled from the phone's own Android into ../fw-wifi under the names brcmfmac asks for (brcmfmac4361b2-pcie.bin, .txt,
 # .clm_blob; devices/starlte/WIFI.md says which of the phone's files each is). The vendor's: never in the repository
-for f in ../fw-wifi/brcmfmac4361*-pcie.*; do
+# (and the Galaxy S8's NVRAM under its Android name, nvram.txt_*, which S8-iOS's brcmfmac asks for)
+for f in ../fw-wifi/brcmfmac4361*-pcie.* ../fw-wifi/nvram.txt_*; do
 	[ -f "$f" ] || continue
 	mkdir -p root/fw
 	install -m 0644 "$f" root/fw/

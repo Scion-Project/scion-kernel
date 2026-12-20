@@ -416,7 +416,7 @@ LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
-LOADER_PLATFORM	arg	loader_platform	Loader	l	loader.c	
+LOADER_PLATFORM	arg	loader_platform	Loader	lu	inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	
 M2V_UTRACE	arg	m2v_utrace	User space	u	HakiosMetalCA.m	Turnip's GPU trace of every render pass (u_trace) into a file, printed during the run
@@ -579,6 +579,7 @@ S6SY761_STEPS	arg	s6sy761_steps	Touch and buttons	k	hakios.s6sy761.c
 S6SY761_TRACE	arg	s6sy761_trace	Touch and buttons	k	hakios.s6sy761.c	say the first N finger events, with their time (ms, from the 24 MHz counter), to measure the rate
 SB_BAR	arg	sb_bar	User space	u	inject_sb.c	
 SB_FPS	arg	sb_fps	User space	u	inject_sb.c,sbfps.m	
+SB_KEEP_AWAKE	arg	sb_keep_awake	User space	u	inject_sb.c	
 SBC3S	arg	sbc3s	User space	u	sbca.c	
 SBGL	arg	sbgl	CPU, memory and boot	ku	(patch),sbca.c	load nothing, CoreAnimation keeps its CPU renderer
 SBM_CAP_MB	arg	sbm_cap_mb	CPU, memory and boot	k	(patch)	
