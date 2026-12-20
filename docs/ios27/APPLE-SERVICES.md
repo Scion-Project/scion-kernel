@@ -30,10 +30,14 @@ Scion's XNU fork (`scion/xnu-12377`) injects these dylibs via file-gated rules i
 - **Plain `arm64` compatible**: matched processes automatically receive `PTRAUTH_DISABLED_FLAG`
   so plain `arm64` dylibs load cleanly on the Galaxy S9 (ARMv8.0-A) as well as `arm64e` devices.
 - **Keystore & Data Protection enabled by default (`osfmk/arm/arm_init.c`)**:
-  `sweetspeed=24217599` enables the four S9-verified bits (`0x100000` HFS+ protection classes,
+  `sweetspeed=24217599` enables four bits (`0x100000` HFS+ protection classes,
   `0x200000` `MNT_CPROTECT`, `0x400000` `SweetKeyStore` no-passcode contract, `0x1000000`
   APFS purgeable/dir-stats `fsctl`s) required by `installcoordinationd`, Keychain, Apple ID,
   and `appstored`.
+  **`0x200000` is NOT on the S9 lines (`starlte-rc.txt`, `starlte-owner.txt`) until it is proven:** on
+  20 Dec phone 2 (27.2, HFS+ root) went into a reboot loop, with no console line, on a BOOT that
+  differed from a good one only by this bit (`sweetspeed=461211647` against `459114495`; the kernel,
+  loader and ADT were otherwise byte-identical). The other three bits are on the S9 lines that boot.
 - **Additional UniXNU PR #381 XNU patches**:
   - `osfmk/vm/vm_apple_protect.c`: returns `KERN_MEMORY_ERROR` (SIGBUS) instead of an infinite
     `KERN_ABORTED` retry loop on FairPlay-encrypted (`cryptid=1`) pages.
