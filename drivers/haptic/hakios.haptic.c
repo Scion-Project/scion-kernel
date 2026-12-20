@@ -556,6 +556,23 @@ wait_standby(unsigned ms)
  * address of each waveform, the waveforms. Written through the data port with the address counting up,
  * then read back the same way and compared.
  */
+static uint32_t waveforms;              /* how many the file's table holds (0: not known, as before the file was read) */
+
+/* a waveform the file does not hold is not played: the chip would take its two addresses from the bytes after the table */
+static bool
+waveform_there(unsigned waveform)
+{
+	static unsigned said;
+
+	if (waveform < 1 || (waveforms != 0 && waveform > waveforms)) {
+		if (said++ < 4) {
+			say("haptic: waveform %u is not one of the file's %u: not played\n", waveform, waveforms);
+		}
+		return false;
+	}
+	return true;
+}
+
 static bool
 load_waveforms(void)
 {
@@ -577,8 +594,17 @@ load_waveforms(void)
 	}
 	base = (uint32_t)(file[2] << 8 | file[3]);
 	length = (uint32_t)size - 4;
-	say("haptic: Android's waveforms: %u bytes from %#x on, %u waveforms\n", length, base, (unsigned)(((file[5] << 8 | file[6]) -
-	    base - 1) / 4));
+	{
+		/* the table: a version byte, then a start and an end address a waveform; the first waveform begins where it ends */
+		uint32_t first = (uint32_t)(file[5] << 8 | file[6]);
+
+		waveforms = first > base && (first - base - 1) % 4 == 0 && first - base <= length ? (first - base - 1) / 4 : 0;
+		if (waveforms == 0) {
+			say("haptic: the file's table is not of the shape known (the first waveform at %#x, the RAM from %#x, %u "
+			    "bytes): how many waveforms it holds is not known\n", first, base, length);
+		}
+	}
+	say("haptic: Android's waveforms: %u bytes from %#x on, %u waveforms\n", length, base, waveforms);
 	if (!wait_standby(250) || !put(AW_SYSCTRL3, (uint8_t)(android_regs[AW_SYSCTRL3] | 0x04))) {
 		give_up("the RAM could not be opened");
 		return false;
@@ -624,6 +650,9 @@ play_effect(unsigned effect)
 	uint64_t began = mach_absolute_time(), ended;
 	bool done;
 
+	if (!waveform_there(effect)) {
+		return false;
+	}
 	say("haptic: waveform %u is played once, at Android's gain %#x\n", effect, android_regs[AW_PLAYCFG2]);
 	if (!wait_standby(250) || !put(AW_PLAYCFG3, 0x04) || !put(AW_WAVCFG1, (uint8_t)effect) || !put(AW_WAVCFG2, 0x00) ||
 	    !put(AW_WAVCFG9, 0x00) || !put(AW_PLAYCFG2, android_regs[AW_PLAYCFG2]) || !healthy("before playing")) {
@@ -780,6 +809,9 @@ start_waveform(unsigned waveform, bool forever, uint8_t gain)
 {
 	uint8_t go = 0x01;
 
+	if (!waveform_there(waveform)) {
+		return false;
+	}
 	if (!put(AW_PLAYCFG3, 0x04) || !put(AW_WAVCFG1, (uint8_t)waveform) || !put(AW_WAVCFG2, 0x00) ||
 	    !put(AW_WAVCFG9, forever ? 0xf0 : 0x00) || !put(AW_PLAYCFG2, gain)) {
 		return false;

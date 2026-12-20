@@ -747,6 +747,9 @@ hakios_filevol_init(void)
 	if (fv_bmajor < 0 || devfs_make_node(makedev(fv_bmajor, 0), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0600,
 	    "filevol") == NULL) {
 		printf("filevol: could not create /dev/filevol\n");
+		if (hakios_ufs_filevol_writable()) {
+			ufshc_force_ro();       /* no device to write through: the window just opened does not stay open */
+		}
 		return;
 	}
 	fv_ready = true;

@@ -14,6 +14,8 @@
 # CLEAN_VAR_TEMP=0 keeps it all (a channel root that is BASE plus the files above, nothing less).
 # A warm cache goes on only if its MANIFEST's "switches" (mk-mali-metal-cache.sh) are the root's own mtl2-env MM_* switches,
 # as written here from VARLOCAL_DIR: the shader cache's entries are made under them (ch-27_3-b, 19 Dec 2026).
+# The calendar's floor goes in (tools/ios27/fullroot/steps.d/42-clock.sh: scion-clockd and the time this root is built;
+# ENABLE_CLOCK_FLOOR=0 leaves it out; docs/ios27/CLOCK.md).
 # The time zone is set (tools/ios27/fullroot/steps.d/41-timezone.sh: SCION_TZ, default Europe/Dublin), and the root's
 # /private/var/local/mtl2-env must hold every line of tools/ios27/fullroot/mtl2-env.required (after VARLOCAL_DIR's files):
 # MTL2-ENV-MISSING otherwise, the root still written but the run failed.
@@ -27,6 +29,9 @@ fsck() { D=$(hdiutil attach -nomount -nobrowse -imagekey diskimage-class=CRawDis
 cp -c "$BASE" "$OUT"
 hdiutil attach -owners off -nobrowse -imagekey diskimage-class=CRawDiskImage -mountpoint $MNT "$OUT" >/dev/null 2>&1 || { echo ATTACH-FAILED; exit 1; }
 MB=$MNT/System/Library/Extensions/StarbiteMetal.bundle; rc=0
+# a base that never booted makes every install of the channel root a first boot (about 20 minutes of all eight cores,
+# docs/ios27/SPEED.md "The first boot of a root"): say so. A line only: the root is built and rc is unchanged.
+bash "$(dirname "$0")/../../tools/ios27/fullroot/root-warmth.sh" $MNT | tail -1 | sed 's/^root-warmth: cold/COLD-BASE/'
 CLEAN_VAR_TEMP=${CLEAN_VAR_TEMP:-1} bash "$(dirname "$0")/../../tools/ios27/fullroot/steps.d/99-var-temp.sh" $MNT || { echo "VAR-TEMP-FAILED"; rc=1; }
 bash "$(dirname "$0")/cachefix.sh" $MNT || rc=1
 for f in $(cd $BD && find . -type f | sed 's#^\./##'); do mkdir -p "$(dirname "$MB/$f")"; cat "$BD/$f" > "$MB/$f"; cmp -s "$BD/$f" "$MB/$f" || { echo "READBACK $f"; rc=1; }; done
@@ -36,6 +41,14 @@ FR="$(dirname "$0")/../../tools/ios27/fullroot"
 bash "$FR/steps.d/41-timezone.sh" $MNT || { echo "TIMEZONE-FAILED"; rc=1; }      # the owner's zone (SCION_TZ, default Europe/Dublin)
 OWN_755=(/private/var/db/timezone/localtime)
 OWN_644=()
+# the calendar's floor (42-clock.sh: scion-clockd and the time this root is built), so a boot does not start at the BOOT
+# image's sweetepoch=. ENABLE_CLOCK_FLOOR=0 leaves it out. Its own failure does not fail the root: it undoes itself.
+bash "$FR/steps.d/42-clock.sh" $MNT || { echo "CLOCK-FLOOR-FAILED"; rc=1; }
+for p in /usr/libexec/scion-clockd /private/var/db/scion-clock; do [ -e "$MNT$p" ] && OWN_755+=("$p"); done
+for p in /usr/local/share/scion/clock-build /System/Library/LaunchDaemons/org.scion.clockd.plist; do
+ [ -e "$MNT$p" ] && OWN_644+=("$p")
+done
+[ "${ENABLE_APPLE_SERVICES:-1}" = 0 ] && [ "${ENABLE_CLOCK_FLOOR:-1}" != 0 ] && OWN_644+=(/System/Library/xpc/launchd.plist)   # else named below
 if [ "${ENABLE_APPLE_SERVICES:-1}" != 0 ]; then
  for step in 75-corefp-helper.sh 76-apple-compat-suites.sh 87-apple-auth.sh 88-appstore.sh 89-appsync.sh; do
   bash "$FR/steps.d/$step" $MNT || { echo "APPLE-SERVICES-FAILED $step"; rc=1; }

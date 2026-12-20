@@ -8,5 +8,8 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all tools/exynos_tmu_test.c -o "$tmp/exynos_tmu_test"
+# (the header takes the SoC's addresses from sys/hakios.exynos_soc.h, which the build makes from the SoC chosen: the 9810's here)
+mkdir -p "$tmp/sys"
+printf '#include "hakios.exynos9810_soc.h"\n' > "$tmp/sys/hakios.exynos_soc.h"
+cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I"$tmp" -Isocs/exynos9810/include tools/exynos_tmu_test.c -o "$tmp/exynos_tmu_test"
 "$tmp/exynos_tmu_test"

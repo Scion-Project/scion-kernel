@@ -2,13 +2,13 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1020 arguments**: 908 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1023 arguments**: 911 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
 Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl kern.bootargs`).
 
-## GPU and display (121)
+## GPU and display (122)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -113,6 +113,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mali_nap_us` | K | `hakios.mali.c` | `CONFIG_MALI_NAP_US` |  |
 | `mali_pll` | K | `hakios.mali.c` | `CONFIG_MALI_PLL` |  |
 | `mali_spin_us` | K | `hakios.mali.c` | `CONFIG_MALI_SPIN_US` |  |
+| `mali_stop` | K | `hakios.mali.c` | `CONFIG_MALI_STOP` |  |
 | `mali_trace` | K | `hakios.mali.c` | `CONFIG_MALI_TRACE` |  |
 | `metal` | KU | `HakiosMetal.m`, `MiniIOMobileFramebuffer.cpp`, `hakios_metal_shown.c`, `inject_sb.c` | `CONFIG_METAL` |  |
 | `panel` | K | `(patch)`, `hakios.s6e3ha8.c` | `CONFIG_PANEL` |  |
@@ -390,7 +391,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sccam.turn` | K | `hakios.camera.c` | `CONFIG_SCCAM_TURN` |  |
 | `sccam.w` | K | `hakios.camera.c` | `CONFIG_SCCAM_W` |  |
 
-## Sensors (19)
+## Sensors (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -413,8 +414,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_say` | K | `hakios.ssp.c` | `CONFIG_SHUB_SAY` |  |
 | `shub_selfread` | K | `hakios.ssp.c` | `CONFIG_SHUB_SELFREAD` |  |
 | `shub_sensors` | K | `hakios.ssp.c` | `CONFIG_SHUB_SENSORS` |  |
+| `shub_stop` | K | `hakios.ssp.c` | `CONFIG_SHUB_STOP` |  |
 
-## Touch and buttons (19)
+## Touch and buttons (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -428,6 +430,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s6sy761_ldo` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_LDO` |  |
 | `s6sy761_pri` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_PRI` |  |
 | `s6sy761_steps` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STEPS` |  |
+| `s6sy761_stop` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STOP` |  |
 | `s6sy761_trace` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_TRACE` |  |
 | `touch_coalesce` | K | `hakios.input.c` | `CONFIG_TOUCH_COALESCE` |  |
 | `touch_dark_poll` | K | `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |

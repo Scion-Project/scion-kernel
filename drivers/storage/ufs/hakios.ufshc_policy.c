@@ -292,10 +292,15 @@ ufshc_deny(uint8_t lun, uint64_t first, uint64_t blocks, const char *what)
 		return EINVAL;
 	}
 	lck_mtx_lock(&hc_lock);
-	if (hc_pol.window || hc_pol.ndeny >= HC_DENY_MAX) {
-		lck_mtx_unlock(&hc_lock);
-		/* no room: then nothing at all may be written */
+	if (hc_pol.window || hc_pol.filevol_window || hc_pol.ndeny >= HC_DENY_MAX) {
+		/*
+		 * no room, or a window is open already: then nothing at all may be written. force_ro, not ro alone: ro
+		 * still lets the file volume's validated ranges through (hc_refusal), and a fence that could not be set
+		 * is not one to write past. Under the lock, as every other change of the policy.
+		 */
 		hc_pol.ro = true;
+		hc_pol.force_ro = true;
+		lck_mtx_unlock(&hc_lock);
 		hc_say("ufs: nufs: protection list full or set too late (%s): EVERYTHING READ ONLY\n", what);
 		return ENOSPC;
 	}

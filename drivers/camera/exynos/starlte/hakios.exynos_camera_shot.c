@@ -243,7 +243,9 @@ shot_run(uint32_t n, bool pattern)
 		return;
 	}
 	if (cam_af && !pattern) {
-		hakios_ak737x_shot(frame, cam_stride >= LINE_BYTES ? cam_stride : LINE_BYTES, FRAME_W, FRAME_H);
+		/* (cam_s9_stride held to the slot as picture() holds it: the lens's measure reads height lines of it) */
+		hakios_ak737x_shot(frame, cam_stride >= LINE_BYTES && (uint64_t)cam_stride * FRAME_H <= SLOT_BYTES ? cam_stride :
+		    LINE_BYTES, FRAME_W, FRAME_H);
 	}
 	shot_send(n, pattern);
 }

@@ -34,7 +34,8 @@ ufs_gpt_le64(const uint8_t *p)
  * h: the 4096 bytes of LBA 1 of a unit of unit_blocks blocks of 4 KB. NULL and g filled when it is a GPT header of
  * revision 1.0 whose CRC holds, at LBA 1, with 1 to 256 entries of 128 bytes after LBA 1 and before the usable
  * blocks, and its backup past them on the unit; else what is wrong. The header's CRC field is left zero (the CRC
- * is taken over the header with that field zero).
+ * is taken over the header with that field zero). The entries' end is compared without a sum that can wrap: an
+ * entries' block near 2^64 is refused, not taken as one before the usable blocks.
  */
 static inline const char *
 ufs_gpt_head_check(uint8_t *h, uint64_t unit_blocks, struct ufs_gpt_head *g)
@@ -58,7 +59,8 @@ ufs_gpt_head_check(uint8_t *h, uint64_t unit_blocks, struct ufs_gpt_head *g)
 		return "the header's CRC";
 	}
 	g->tblocks = (g->count * 128 + 4095) / 4096;
-	if (esize != 128 || g->count == 0 || g->count > 256 || g->elba < 2 || g->first < g->elba + g->tblocks ||
+	if (esize != 128 || g->count == 0 || g->count > 256 || g->elba < 2 || g->first < g->elba ||
+	    g->first - g->elba < g->tblocks ||
 	    g->last < g->first || g->last >= unit_blocks || g->backup <= g->last || g->backup >= unit_blocks) {
 		return "its geometry (entries, usable range, backup header)";
 	}

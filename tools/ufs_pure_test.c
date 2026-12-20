@@ -195,6 +195,8 @@ gpt_tests(void)
 	check(run(d, &g) == NULL && g.tblocks == 8, "256 entries");
 	d = GOOD, d.count = 257, d.first = 2 + 9;
 	check(same(run(d, &g), GEOM), "257 entries");
+	d = GOOD, d.elba = ~0ull - 2, d.first = 6;
+	check(same(run(d, &g), GEOM), "an entries' block at 2^64 - 3: its end wraps to before the usable blocks, refused");
 	d = GOOD, d.count = 33, d.first = 2 + 2;
 	check(run(d, &g) == NULL && g.tblocks == 2, "33 entries: two blocks");
 	d = GOOD, d.count = 33, d.first = 2 + 1;
@@ -345,6 +347,11 @@ sweep(void)
 		memcpy(h2, h1, 4096);
 		e1 = old_gpt(h1, blocks, &g1);
 		e2 = ufs_gpt_head_check(h2, blocks, &g2);
+		if (d.elba + (d.count * 128 + 4095) / 4096 < d.elba) {
+			/* the code before it let the entries' end wrap; the check refuses that now (gpt_tests) */
+			check(e2 != NULL, "an entries' block whose end wraps: refused");
+			continue;
+		}
 		if (e2 != NULL) {
 			g2 = (struct ufs_gpt_head){ 0 };
 		}

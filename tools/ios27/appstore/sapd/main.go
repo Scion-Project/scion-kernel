@@ -3,6 +3,8 @@ package main
 
 /*
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <string.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -13,6 +15,19 @@ package main
 // asset images) needs far more, so sapd raises its own limit: MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT (6, MB,
 // as root), else MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT (22, own pid). The symbol is looked up at run
 // time so the host build, where it is absent or refused, is unaffected. Returns 0 when either call worked.
+// Where a silent sapd stops (20 Dec, phone 1: three builds exec'd, idle, and not one line): a mark from the
+// loader's constructors, before Go's runtime starts; one from Go's package initialisation; one at main.
+static void sapd_mark(const char *text) {
+	int fd = open("/dev/console", O_WRONLY | O_NONBLOCK);
+	if (fd >= 0) {
+		(void)write(fd, text, strlen(text));
+		close(fd);
+	}
+}
+__attribute__((constructor)) static void sapd_loaded(void) {
+	sapd_mark("sapd: stage 1: loaded (constructors run; Go's runtime not yet)\n");
+}
+
 static int sapd_raise_memory_limit(uint32_t mb, int *set_errno, int *inc_errno) {
 	int (*control)(uint32_t, int32_t, uint32_t, void *, size_t) =
 	    (int (*)(uint32_t, int32_t, uint32_t, void *, size_t))dlsym(RTLD_DEFAULT, "memorystatus_control");
@@ -51,6 +66,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/majd/ipatool/v2/internal/sap"
@@ -193,13 +209,14 @@ func handleSign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	started := time.Now()
 	sig, err := sign(body)
 	if err != nil {
-		log.Printf("sign(%d bytes) failed: %v", len(body), err)
+		log.Printf("sign(%d bytes) failed after %v: %v", len(body), time.Since(started).Round(time.Millisecond), err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	log.Printf("sign(%d bytes) -> signature %d bytes", len(body), len(sig))
+	log.Printf("sign(%d bytes) -> signature %d bytes in %v", len(body), len(sig), time.Since(started).Round(time.Millisecond))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(sig)))
 	_, _ = w.Write(sig)
@@ -257,6 +274,30 @@ func runProbe() int {
 // hour at launchd's 24 MB default, each time the SAP engine was built, so no request was ever signed.
 const sapdMemoryLimitMB = 512
 
+// consoleWriter copies each log line to the kernel console as well. sapd's own log is a file on the phone
+// (/private/var/db/scion-sapd/sapd.log) that nothing off the phone can read on 27.3, so a signer that answers
+// nothing was invisible. The console is opened per line, as the injected libraries do: it may not exist yet at
+// boot, and a failure here is never an error.
+type consoleWriter struct{}
+
+func (consoleWriter) Write(p []byte) (int, error) {
+	// Raw system calls, not os.OpenFile: an *os.File is handed to Go's poller, and a device the poller takes
+	// but never reports writable would park the first log line for good (20 Dec, phone 1: the build with
+	// os.OpenFile here printed nothing at all, not even its start-up line).
+	if fd, err := syscall.Open("/dev/console", syscall.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+		_, _ = syscall.Write(fd, append([]byte("sapd: "), p...))
+		_ = syscall.Close(fd)
+	}
+	// Then the log file launchd gave as stderr, its result ignored. With io.MultiWriter(os.Stderr, console) a
+	// stderr that fails or never returns kept every line from the console: two builds printed nothing there.
+	_, _ = syscall.Write(2, p)
+	return len(p), nil
+}
+
+func init() {
+	C.sapd_mark(C.CString("sapd: stage 2: Go's runtime is up, the packages are initialised\n"))
+}
+
 func raiseMemoryLimit() {
 	var setErrno, incErrno C.int
 	if C.sapd_raise_memory_limit(C.uint32_t(sapdMemoryLimitMB), &setErrno, &incErrno) == 0 {
@@ -268,6 +309,7 @@ func raiseMemoryLimit() {
 }
 
 func main() {
+	C.sapd_mark(C.CString("sapd: stage 3: main\n"))
 	probe := flag.Bool("probe", false, "probe local unixnu-anisetted (6969) and sapd (8099) services and exit")
 	flag.Parse()
 	if *probe {
@@ -278,7 +320,8 @@ func main() {
 	// the SAP setup handshake (cert GET + setup POST) would block or fail here; doing it up front then kept
 	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
 	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
-	log.SetOutput(os.Stderr)
+	log.SetOutput(consoleWriter{})
+	log.Printf("started (pid %d, uid %d)", os.Getpid(), os.Getuid())
 	raiseMemoryLimit()
 	installStandaloneHTTPTransport()
 	// The SAP asset cache (CoreFP, storeagent) is a sibling directory, <dir of this binary>/sapd-home, so its
@@ -296,11 +339,13 @@ func main() {
 	go func() {
 		backoff := 10 * time.Second
 		for attempt := 1; attempt <= 40; attempt++ {
+			started := time.Now()
 			if _, err := get(); err == nil {
-				log.Printf("sapd: signer ready (attempt %d)", attempt)
+				log.Printf("signer ready (attempt %d, %v)", attempt, time.Since(started).Round(time.Millisecond))
 				return
-			} else if attempt == 1 || attempt%5 == 0 {
-				log.Printf("sapd: warm-up attempt %d failed (will retry in %v): %v", attempt, backoff, err)
+			} else {
+				log.Printf("warm-up attempt %d failed after %v (will retry in %v): %v", attempt,
+					time.Since(started).Round(time.Millisecond), backoff, err)
 			}
 			time.Sleep(backoff)
 			if backoff < 30*time.Second {

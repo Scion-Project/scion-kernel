@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1090 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1093 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -88,7 +88,7 @@ CONFIG_HAKIOS_S6E3HA8=y
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
 CONFIG_HAKIOS_ADRENO=y
 
-# the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up step by step (mali=N, 9 for all), and HakiosMali, the IOKit ... [hakios.mali.c, hakios.mali.cpp; requires CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up (mali=on; mali_stop=N stops after a step, the old mali=9 ... [hakios.mali.c, hakios.mali.cpp; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_MALI=y
 
 # the vibration motor: an Awinic AW86927 driving a linear resonant actuator (haptic=N), its waveforms from fw-haptic/ [hakios.haptic.c]
@@ -937,7 +937,7 @@ CONFIG_UFS=2
 # CONFIG_VIRTIO_BLK_RW is not set
 
 #
-# Touch and buttons (19)
+# Touch and buttons (20)
 #
 
 # the touch screen, and the power and volume buttons
@@ -973,6 +973,9 @@ CONFIG_TOUCHSCREEN=y
 # read by hakios.s6sy761.c (kernel)
 # CONFIG_S6SY761_STEPS is not set
 
+# read by hakios.s6sy761.c (kernel)
+# CONFIG_S6SY761_STOP is not set
+
 # say the first N finger events, with their time (ms, from the 24 MHz counter), to measure the rate
 # CONFIG_S6SY761_TRACE is not set
 
@@ -998,7 +1001,7 @@ CONFIG_TOUCHSCREEN=y
 # CONFIG_VIRTIO_INPUT is not set
 
 #
-# GPU and display (120)
+# GPU and display (121)
 #
 
 # rendering on Adreno (an image built with GL=1; the GPU's firmware from your phone) [needs fw-gpu/ from the phone]
@@ -1247,7 +1250,7 @@ CONFIG_GPU=y
 # read by hakios.adreno.c (kernel)
 # CONFIG_GPU_VA is not set
 
-# run the first N steps (9: all, then serve)
+# read by hakios.mali.c (kernel)
 # CONFIG_MALI is not set
 
 # do not raise the rail. The GPU is then touched at the boot's voltage, which hung the S9+ (test only).
@@ -1300,6 +1303,9 @@ CONFIG_GPU=y
 
 # read by hakios.mali.c (kernel)
 # CONFIG_MALI_SPIN_US is not set
+
+# debugging the bring-up: with mali=on, stop after step N of the nine (0 or unset: no stop)
+# CONFIG_MALI_STOP is not set
 
 # one line per job: "tl: j SEQ f|v q QUEUED b BEGAN e ENDED", in microseconds
 # CONFIG_MALI_TRACE is not set
@@ -3261,7 +3267,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (19)
+# Sensors (20)
 #
 
 # bring the hub up to level N (capped at 6), each with the ones below it (SHUB_LOOK .. SHUB_SENSORS)
@@ -3320,6 +3326,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.ssp.c (kernel)
 # CONFIG_SHUB_SENSORS is not set
+
+# read by hakios.ssp.c (kernel)
+# CONFIG_SHUB_STOP is not set
 
 #
 # USB (10)

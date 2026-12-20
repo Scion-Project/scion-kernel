@@ -118,6 +118,7 @@
 #include "hakios.dev_strict.h"
 #include "hakios.exynos_gpio.h"
 #include "hakios.ssp_internal.h"
+#include "hakios.bringup_arg.h"
 
 /* what the boot-args ask for (hakios_ssp_init() reads them; the head comment above says what each does) */
 uint32_t level, log_frames, chub_on_ok;
@@ -314,16 +315,25 @@ void
 hakios_ssp_init(void)
 {
 	uint32_t n = 0, n_logtext = 0;
+	bool old_spelling = false;
 	thread_t thread;
 
-	if (!PE_parse_boot_argn("shub", &n, sizeof(n)) || n == 0) {
-		return;
+	{
+		char text[16] = "";
+		uint32_t stop = 0;
+		bool named = PE_parse_boot_arg_str("shub", text, sizeof(text));
+
+		PE_parse_boot_argn("shub_stop", &stop, sizeof(stop));
+		n = hakios_bringup_steps(named ? text : NULL, stop, SHUB_SENSORS, &old_spelling);
+		if (n == 0) {
+			return;
+		}
 	}
 	if (pe_arm_get_soc_base_phys() != EXYNOS_SOC_BASE_PA) {
 		return;                 /* Exynos 9810 only */
 	}
-	if (n > SHUB_SENSORS) {
-		n = SHUB_SENSORS;
+	if (old_spelling) {
+		say("shub: a number below 6 given to shub= is the old way to stop after a level: shub=on shub_stop=%u says the same\n", n);
 	}
 	cold_start = strcmp(HAKIOS_DEVICE, "star2lte") == 0;
 	PE_parse_boot_argn("shub_cold", &cold_start, sizeof(cold_start));

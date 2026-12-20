@@ -60,6 +60,20 @@ There are two kinds of symbol, and the difference is honest:
   pauses, traces, test modes); they are here so that a run is written down in one file with typos refused, not because each one
   is a feature.
 
+**Drivers that were brought up in numbered steps** have a plain switch since December 2026, and a separately named stop for
+debugging the bring-up (`drivers/core/hakios.bringup_arg.h`, tested by `tools/bringup-arg-test.sh`):
+
+| Driver | Switch | Debug stop | Deprecated, still taken |
+|---|---|---|---|
+| the S9's Mali (`hakios.mali.c`) | `mali=on` / `mali=off` | `mali_stop=N` (1-9) | `mali=9` is `mali=on`; `mali=N` below 9 is `mali=on mali_stop=N` |
+| the S9's sensor hub (`hakios.ssp.c`) | `shub=on` / `shub=off` | `shub_stop=N` (1-6) | `shub=6` is `shub=on`; `shub=N` below 6 is `shub=on shub_stop=N` |
+| the S9's touch screen (`hakios.s6sy761.c`) | `s6sy761=1` (or `on`) / `0` | `s6sy761_stop=N` (1-6) | `s6sy761_steps=N`, the stop's old name |
+
+A line without the switch leaves the driver off, as before: these drivers are compiled into kernels for other phones too, so
+"on" stays something a phone's configuration says (`CONFIG_MALI`, `CONFIG_SHUB` in the device's `.config`; `shub=6` in the
+ios-27 fork's built-in line for the S9). The old numbers go on working in the images and lines that carry them; new lines
+should use the words.
+
 ## `common_defconfig`: every setting, documented
 
 Linux's defconfigs list only what differs from the defaults. This one lists **every** symbol, set or `# CONFIG_X is not set`,
