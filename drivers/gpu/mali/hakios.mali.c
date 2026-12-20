@@ -1971,7 +1971,8 @@ static struct {
 /* boot-arg mali_trace=1: a line for every job, "tl: j SEQ f|v q QUEUED b BEGAN e ENDED" in us of mach_absolute_time */
 static uint32_t mali_trace;
 static unsigned mali_queue_head, mali_queue_count;
-static uint64_t mali_queued_seq, mali_done_seq;
+uint64_t mali_queued_seq;               /* the newest job's number (hakios.mali.cpp reads it, under its lock, to refuse one beyond it) */
+static uint64_t mali_done_seq;
 static volatile uint64_t *gMaliStatusDone;      /* hakios.mali.cpp's status page (kMaliStatusMemoryType): mali_done_seq */
 static uint32_t gMaliPairs;                     /* job chains submitted two to a request (kHakiosMaliSubmit2) */
 

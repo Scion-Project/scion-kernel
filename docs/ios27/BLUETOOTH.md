@@ -36,6 +36,8 @@ comes after that and has never been reached. `bt_census=N` (below) is the instru
   bluetoothd sends are rejected by the chip and left so: its stock behaviour).
 - **Firmware.** The kernel loads Broadcom's patch at `bt=6` from `/private/var/hakios/bt/` (the module's own, chosen by what
   Wi-Fi read from the chip's OTP); BlueTool's `N104AP.*.script` then only set up the controller, they load nothing.
+  An experiment with files of our own that hold none of Broadcom's code, written in a clean room and not yet run on a
+  phone: [BLUETOOTH-OPEN-HCD.md](BLUETOOTH-OPEN-HCD.md).
 - **The address.** The phone's own, Samsung-provisioned address from `EFS:/bluetooth/bt_addr`, read only, written to the chip
   with Broadcom's Write_BD_ADDR, read back with Read_BD_ADDR. Without it the chip keeps Broadcom's default, which every S9
   shares: such a phone must not be paired with anything. Nothing makes an address up.

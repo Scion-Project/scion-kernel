@@ -49,6 +49,7 @@ cat > "$T/native/objects.c" <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "mali_metal.h"
 #include "mmd_abi.h"
 static char err[256];
@@ -100,6 +101,14 @@ NmbCommandBuffer *
 mmd_command_buffer_new(NmbQueue *q)
 {
    cbn_++;
+   /* FAKE_WATCHDOG=N: the Nth command buffer hangs, as objects.c's mo_watchdog_fire ends it: the hook, then exit 70 */
+   if (getenv("FAKE_WATCHDOG") && cbn_ == atoi(getenv("FAKE_WATCHDOG"))) {
+      if (hook_)
+         hook_("command_buffer_wait_scheduled",
+               "mali-metal: watchdog: command buffer 7 not scheduled, its queue still for 5.0 s (a hang)");
+      fflush(stdout);
+      _exit(70);
+   }
    return (NmbCommandBuffer *)&cb_;
 }
 void
@@ -592,6 +601,21 @@ sed 's|if (boot\[0\] \&\& strcmp(boot, "?") \&\& strcmp(cur, "?") \&\& strcmp(bo
 n=$((n+1)); cmp -s "$T/twin3.c" "$T/gen/NativeMetalDispatch.c" && { echo "FAIL: twin: the boot comparison is not in the generated file"; bad=1; }
 $CC -std=c11 -Wall -Werror -Wno-unused-variable -I"$T/gen" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
 	-o "$T/dispatchtwin3" "$T/main.c" "$T/twin3.c" "$T/bridge.c" $LDX
+# The watchdog's hang (phone 1, 20 Dec: a proven backboardd, 23 minutes up, marked for one hang and metal2vulkan's ever after)
+rmm "$MARK"; export MTL2_NATIVE_STRIKES=3 MTL2_NATIVE_BOOT_ID=boot-A
+MTL2_NATIVE_PROVEN_CBS=5 MTL2_NATIVE_PROVEN_S=0 FAKE_WATCHDOG=9 run "$LOADER" cb12
+check "a hang after the proof: said, a strike, not marked, the process ends (70)" "$out" 'this launch is proven' \
+	'watchdog: command buffer 7 not scheduled.*a hang is a strike, not a refusal: not marked' '!metal2vulkan from its next launch'
+n=$((n+1)); [ "$rc" = 70 ] || { echo "FAIL: the hung launch ended with $rc, not 70"; bad=1; }
+n=$((n+1)); [ ! -e "$MARK" ] || { echo "FAIL: a hang wrote the marker"; cat "$MARK"; bad=1; }
+run "$LOADER" cb1
+check "... the next launch is mali-metal's, the hang counted (1 of 3)" "$out" '^DEVICE mali-metal native=1' '\(1 of 3 in a row mark\)'
+rmm "$MARK"; FAKE_WATCHDOG=1 run "$LOADER" cb2
+check "a hang before the proof: a strike too" "$out" 'a hang is a strike, not a refusal: not marked'
+FAKE_WATCHDOG=1 run "$LOADER" cb2; FAKE_WATCHDOG=1 run "$LOADER" cb2; run "$LOADER"
+check "three hangs in a row in one boot: the bridge" "$out" '^DEVICE bridge native=0' 'did not end cleanly'
+rmm "$MARK"; MTL2_NATIVE_BOOT_ID=boot-A FAKE_WATCHDOG=1 run "$LOADER" cb2; MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
+check "a hang, then a reboot: mali-metal, nothing carried over" "$out" '^DEVICE mali-metal native=1' '!did not end cleanly'
 cp "$T/dispatchtwin3" "$T/dispatchtest.real"; cp "$T/dispatchtest" "$T/dispatchtest.keep"
 rmm "$MARK"; cp "$T/dispatchtwin3" "$T/dispatchtest"
 MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-A run "$LOADER" cb1 kill; MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"

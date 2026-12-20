@@ -13,6 +13,9 @@ kernel itself was built (the iOS-target STARLTE kernel, as for #255) and not boo
 boot below with `sweetspeed=31` added (it now has `sweetspeed=2047`, with the night run's bits of `NIGHT.md`, and `sweettrace=0`, the default, is out for room) (and `a5fb_noconsole=1` taken out: the STARLTE framebuffer driver reads `sweetfb_noconsole` only, and the line is limited
 to 607 bytes).
 
+> **20 December 2026: "it takes ages to load icons" is the first boot of a root, not the boot.** See
+> [The first boot of a root](#the-first-boot-of-a-root-20-december-2026) at the end.
+
 > **18 November 2026: the daemon trim below is withdrawn.** Trimming daemons is no longer the approach ("keep iOS as intact and clean as
 > possible, we want to fix services, not remove them"). `trim-s1.list` now holds only the three hardware-less jobs it had (aned, watchdogd,
 > securityresearchdeviceinit); the full root's policy is in [FULLROOT.md](FULLROOT.md#daemon-policy). Speed comes from fixing what a daemon
@@ -100,3 +103,49 @@ The command line is `starlte-8core.txt`'s neighbour: the eight-core set with `cp
 The unpin and the governor were on in the later boots above; their effect alone was not separated from the rest.
 
 The next run, with a profiler, is in `OPTIMISE.md`.
+
+## The first boot of a root (20 December 2026)
+
+Read from the gate's console captures of 19 and 20 December with `tools/ios27/fullroot/boot-timeline.py` (eleven
+boots of iOS 27.3 roots on one S9, eight of iOS 27.2 roots on two); nothing here was measured by rebooting a phone.
+Every boot in those captures is the first boot after an install, so "warm" below means a root whose base image had
+booted before, not a second boot of the same root. **No capture holds a second boot of an iOS 27.3 root: that is the
+measurement still to take** (a plain reboot once the CPU has settled, then `boot-timeline.py` on its log).
+
+| seconds from the kernel's first line | iOS 27.3, cold root | iOS 27.2, warm base |
+|---|---|---|
+| kernel `bsd_init` done | 5.8-6.0 | 1.5 |
+| backboardd's GPU device | 32-40 | 11-22 |
+| first presented frames | 43-49 | 19-29 |
+| lsd builds the LaunchServices database | 44-53 to 115-127 | no such work |
+| SpringBoard's GPU device (it can draw the Home Screen) | 121-147 | 29-42 |
+| all eight cores busy until | 16-24 min | 2-4 min |
+
+All rows are log lines except the last, which is `cpufreq_gov`'s load (big cluster at 400 %, little at 100 %).
+
+**The cause is the base image, not the OS version.** `tools/ios27/fullroot/root-warmth.sh` on the two bases the
+channel roots are cloned from: the 27.3 base has no LaunchServices database, 0 data containers and empty caches (it
+was built from the OS images and never booted); the 27.2 base has the database, 248 application, 956 extension and 18
+daemon containers and 194 MB of caches (it was pulled from a phone). So every install of a 27.3 channel root makes
+iOS do all of its first-boot work again:
+
+1. **About 75 s before the Home Screen: the LaunchServices database.** SpringBoard starts at 6 s, says nothing from
+   9 s to about 120 s, and gets its GPU device 2-6 s after lsd's last line. lsd writes the same 1263 "denied attempt to
+   escape CPU monitor" lines in every one of these boots and none on a 27.2 boot. Not a
+   timeout: the big cluster is at 200-350 % for the whole span.
+2. **Minutes 2 to 16-24: the wallpaper gallery.** PosterBoard runs all thirteen wallpaper extensions (80-130 starts
+   a boot against one extension, the wallpaper in use, on a warm base), each compiling its pipelines with no cached
+   binary ("a binary archive miss"). The eight cores stay at 100 % while their lines run and fall to 20-50 % of the
+   big cluster two to four minutes after the last one; widget renderers and about 200 processes a warm base
+   never starts run in the same window. The one 27.3 boot in which no wallpaper extension drew settled by minute 8.
+3. **4.4 s in the kernel**: `vfs_mountroot` to `VFS_ROOT`, 4478 ms on the 27.3 roots, under 300 ms on the 27.2 ones.
+   Not looked into further (the 27.3 volume is the larger one).
+
+Loops that do not end and are not first-boot work are small beside this: a crash-looping daemon costs a crash report
+every ten seconds, and the phone still settles at about one core or less with one running.
+
+**What to do.** Boot a 27.3 root once, leave it until the load falls (`boot-timeline.py` shows the minute), pull the
+root from the phone and use that image as the base for channel roots, as the 27.2 base was made. `gate/channel/mkroot.sh`
+now prints `COLD-BASE` when the base it is given has never booted. Which processes hold the cores cannot be read from
+a plain capture (it has no CPU per process); the kernel's `STARLTE TOP` report gives it: boot-argument `startop=1`, or
+on a running phone the USB console's `sysctl kern.hakios.sweetprof=1000`, which also turns the sampling profiler on.

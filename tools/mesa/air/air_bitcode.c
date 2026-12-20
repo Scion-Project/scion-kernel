@@ -48,6 +48,20 @@ read_fixed(struct air_bitstream *bs, unsigned width)
       return 0;
    }
 
+   /* The common read, in one load: up to 57 bits with 8 bytes of the stream left at the read's first byte (the
+    * load's 64 bits less the up to 7 the read starts into it). Every abbreviation field, every VBR chunk and every
+    * operand of a module comes through here: byte by byte this loop was the hottest place of the library in
+    * WidgetRenderer and the second in MercuryPosterExtension on phone 1 (iOS 27.3, 20 Dec). The value is the same. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+   if (width <= 57 && (bs->pos >> 3) + 8 <= bs->size_bits >> 3) {
+      uint64_t word;
+      memcpy(&word, bs->data + (bs->pos >> 3), sizeof(word));
+      const uint64_t value = (word >> (bs->pos & 7)) & ((UINT64_C(1) << width) - 1);
+      bs->pos += width;
+      return value;
+   }
+#endif
+
    uint64_t v = 0;
    unsigned got = 0;
    while (got < width) {

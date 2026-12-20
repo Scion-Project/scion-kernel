@@ -6,12 +6,12 @@
 # Taken on 17 November 2026 from main at a6816d1; where an open pull request grows the file, the allowance includes its
 # growth (its net added lines) so that it stays green, and the note names it: lower the number once it has merged.
 # hakios.focaltech_fw.h is made by a tool from the touch firmware (generated data, not code).
-drivers/audio/abox/hakios.exynos_abox.c                   2565  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h); #645: +52, the selection followed, two channels. +142 (#902): the Exynos 8895's ABOX on UAIF4, its table and its clocks (S8-iOS)
+drivers/audio/abox/hakios.exynos_abox.c                   2580  # #640: +9, the capture told to the codec and its level line (the numbers are hakios.mic_level.h); #645: +52, the selection followed, two channels. +142 (#902): the Exynos 8895's ABOX on UAIF4, its table and its clocks (S8-iOS); #936: +15, three fixes (a tone's run waits for rectone, ring_pa's end, the console's set held)
 drivers/audio/codec/hakios.cs47l93.c                      1329  # #640: +151, the capture's sessions and the tone verb (the steps are hakios.cs47l93_mic.h); #651: +64, the plug measured (the steps and the reading are hakios.cs47l93_micd.h); split next. +44 (#902): the CS47L93 over SPI on the Exynos 8895 (S8-iOS)
 drivers/audio/codec/hakios.max98512.c                      906
 drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
-drivers/audio/hakios.sound.c                              1532
+drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2413  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next. +133 (#904): the S8's BCM4361 on the 8895's UART_BT (scion-greatlte)
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
@@ -21,16 +21,16 @@ drivers/display/dpu/hakios.exynos_dpu.c                   1239  # +196 (#900): t
 drivers/display/panel/hakios.s6e3ha8_gamma.h               913
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1412
-drivers/gpu/mali/hakios.mali.c                            2693  # +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
-drivers/gpu/mali/hakios.mali.cpp                          1291  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
+drivers/gpu/mali/hakios.mali.c                            2694  # +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +1 and hakios.mali.cpp +6: a surface's job number checked against the newest job (a fix). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
+drivers/gpu/mali/hakios.mali.cpp                          1296  # +205 (#888): paired and trap submissions, the status page, the timing lines (cooblg, Note9)
 drivers/gpu/vgpu/hakios.vgpu3d.c                          1173
 drivers/gpu/vgpu/hakios.vgpu3d_xnu.c                      1311
-drivers/haptic/hakios.haptic.c                            1024
+drivers/haptic/hakios.haptic.c                            1056  # #936: +32, a waveform the file does not hold is refused
 drivers/input/touch/hakios.focaltech_fw.h                 7288
 drivers/input/touch/hakios.goodix.c                       1562
 drivers/media/mfc/hakios.exynos_mfc.c                      1366  # +1 (#892): video mode's stamp (cooblg, Note9)
 drivers/modem/hakios.ipa.c                                 872
-drivers/modem/hakios.mpss.c                               6383
+drivers/modem/hakios.mpss.c                               6427  # +44: the bounds checks hakios.wifi.c's copies of smem, GLINK and QRTR already had; one shared copy would give them back
 drivers/modem/hakios.qmi.c                                 963
 drivers/net/hakios.net.c                                  1485
 drivers/power/exynos/hakios.exynos_cpufreq.c               2238  # +118 (#892): the Note9's dark window, video cap, A55 top and wake floor (cooblg); before: 1531 and #337's growth
@@ -43,7 +43,7 @@ drivers/storage/ufs/hakios.ufshc.lga.h                     817
 drivers/usb/hakios.dwc3.c                                 2315  # +4: hakios_usb_gadget_host() for the charger guard (a computer on the link); +13 (#630): end an active transfer before Clear Stall
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                1141  # +142 (#904): the Exynos 8895's PCIe PHY and windows (scion-greatlte)
-drivers/wifi/hakios.apple80211.c                           906  # 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912
+drivers/wifi/hakios.apple80211.c                           917  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912
 drivers/wifi/hakios.wifi.c                                4432
 tools/air/argbufcheck.py                                  1096
 tools/air/intrincheck.py                                  2452
@@ -81,7 +81,8 @@ tools/ios27/apple-compat-suites/music-bridge/MusicBridge.mm      2124  # UniXNU 
 tools/ios27/apple-compat-suites/music-bridge/MusicEmeController.mm      2944  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/apple-compat-suites/music-bridge/MusicFairPlayController.mm 3118  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/appstore/src/inject_kc.c                          940  # HakiOS 01b45bb (verbatim upstream port)
-tools/ios27/appstore/src/inject_store.c                      9036  # HakiOS be9b210/705f1f1/01b45bb (upstream port + arm64/arm64e asm guard)
+tools/ios27/appstore/src/inject_store.c                      9318  # HakiOS be9b210/705f1f1/01b45bb (upstream port + arm64/arm64e asm guard)
+tools/ios27/appstore/src/inject_storepages.m                3985  # ios-hyper aae0eb9 components/store/storepages.m (upstream port, source lists only)
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)

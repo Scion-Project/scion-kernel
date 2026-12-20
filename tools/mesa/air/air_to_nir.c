@@ -2185,26 +2185,44 @@ fcp_constant_of(struct air_ctx *c, const struct air_value *g)
 
 static bool fcp_eval(struct air_ctx *c, const struct air_value *v, struct fcp_val *out, unsigned depth);
 
-/* a program-scope variable's value: the one store to it, in an air.static_init function */
-static bool
-fcp_global(struct air_ctx *c, const struct air_value *g, struct fcp_val *out, unsigned depth)
+/* a program-scope variable's value: the one store to it, in an air.static_init function.
+ *
+ * The stores are indexed once a translation (c->fcp_stores: the pointer stored through -> its one air.static_init
+ * store, or fcp_no_store for a pointer stored through twice or outside air.static_init). Before, every variable asked
+ * about walked every instruction of every function of the module: on phone 1 (iOS 27.3, 20 Dec) that walk was the
+ * hottest place of this library in MercuryPosterExtension, 926 of its 9778 samples in 30 s. */
+static const struct air_inst fcp_no_store;
+
+static void
+fcp_index_stores(struct air_ctx *c)
 {
-   const struct air_inst *store = NULL;
+   c->fcp_stores = _mesa_pointer_hash_table_create(c->mem_ctx);
    for (unsigned fi = 0; fi < c->m->num_functions; fi++) {
       const struct air_function *f = c->m->functions[fi];
       const bool init = f->section && !strcmp(f->section, "air.static_init");
       for (unsigned bi = 0; bi < f->num_blocks; bi++) {
          for (unsigned ii = 0; ii < f->blocks[bi].num_insts; ii++) {
             const struct air_inst *in = f->blocks[bi].insts[ii];
-            if (in->op != AIR_OP_STORE || in->num_operands < 2 || in->operands[1] != g)
+            if (in->op != AIR_OP_STORE || in->num_operands < 2 || !in->operands[1])
                continue;
-            if (!init || store)
-               return false;
-            store = in;
+            struct hash_entry *e = _mesa_hash_table_search(c->fcp_stores, in->operands[1]);
+            if (e)
+               e->data = (void *)&fcp_no_store;
+            else
+               _mesa_hash_table_insert(c->fcp_stores, in->operands[1], (void *)(init ? in : &fcp_no_store));
          }
       }
    }
-   return store && fcp_eval(c, store->operands[0], out, depth + 1);
+}
+
+static bool
+fcp_global(struct air_ctx *c, const struct air_value *g, struct fcp_val *out, unsigned depth)
+{
+   if (!c->fcp_stores)
+      fcp_index_stores(c);
+   const struct hash_entry *e = _mesa_hash_table_search(c->fcp_stores, g);
+   const struct air_inst *store = e ? e->data : NULL;
+   return store && store != &fcp_no_store && fcp_eval(c, store->operands[0], out, depth + 1);
 }
 
 /* An integer attribute operand, either a constant or the program-scope variable clang writes for a
