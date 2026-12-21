@@ -182,6 +182,14 @@ drivers/soc/lga/hakios.lga_spi.c bsd/dev/hakios.lga_spi.c optional scion_frankel
 drivers/soc/lga/hakios.lga_spi.h bsd/dev/hakios.lga_spi.h
 drivers/soc/spi/hakios.dw_ssi.h bsd/dev/hakios.dw_ssi.h
 drivers/soc/spi/hakios.dw_ssi_regs.h bsd/dev/hakios.dw_ssi_regs.h
+# the Pixel 10's I2C buses (lga_i2c=) over the DesignWare I2C master every SoC with one shares (drivers/soc/i2c)
+drivers/soc/lga/hakios.lga_i2c.c bsd/dev/hakios.lga_i2c.c optional scion_frankel
+drivers/soc/lga/hakios.lga_i2c.h bsd/dev/hakios.lga_i2c.h
+drivers/soc/i2c/hakios.dw_i2c.h bsd/dev/hakios.dw_i2c.h
+drivers/soc/i2c/hakios.dw_i2c_regs.h bsd/dev/hakios.dw_i2c_regs.h
+# the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS
+drivers/camera/flash/hakios.lga_flash.c bsd/dev/hakios.lga_flash.c optional scion_frankel
+drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h

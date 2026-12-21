@@ -17,6 +17,15 @@ driver S2MPB02_TORCH
 	help    the Galaxy S9's flashlight: the S2MPB02's flash block on PERIC1's HSI2C, lit by a pin (torch=N there, the same
 	help    steps as the POCO's: 1 a look, 2 once, 3 for iOS through /dev/hakios-torch)
 
+driver LGA_FLASH
+	file    bsd/dev/hakios.lga_flash.c
+	requires LGA_I2C
+	default n
+	help    the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look,
+	help    nothing written to the chip; 2 each LED lit once for lga_flash_ms at 12 mA; 3 for iOS through
+	help    /dev/hakios-torch, lga_flash_ma an LED at full level, 100 at most, lga_flash_max_s at a time). Torch mode
+	help    only: never the flash mode. Needs lga_i2c=3. Not run on a phone
+
 driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera.c
 	file    bsd/dev/hakios.exynos_camera_pmic.c

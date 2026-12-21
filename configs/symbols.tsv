@@ -415,8 +415,13 @@ KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
+LGA_FLASH	arg	lga_flash	User space	k	hakios.lga_flash.c	a look: the enable pad high, the chip's ID and registers read and said, the pad low again
+LGA_FLASH_MA	arg	lga_flash_ma	User space	k	hakios.lga_flash.c	
+LGA_FLASH_MAX_S	arg	lga_flash_max_s	User space	k	hakios.lga_flash.c	
+LGA_FLASH_MS	arg	lga_flash_ms	User space	k	hakios.lga_flash.c	
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
+LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered

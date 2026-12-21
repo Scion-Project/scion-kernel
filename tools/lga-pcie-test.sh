@@ -42,6 +42,13 @@ mistake hakios.lga_pad.h '#define LGA_PAD_TX_DOUT         (1u << 2)' '#define LG
 mistake hakios.lga_pad.h 'uint32_t tx = b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK;' 'uint32_t tx = b->rd32(b->ctx, off);' 'a pad driven low still carrying the old level'
 mistake hakios.lga_pad.h 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad < b->pads;' 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad <= b->pads;' 'a pad past the end of the controller'
 mistake hakios.lga_pad.h 'b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT)' 'b->rd32(b->ctx, off) & LGA_PAD_TX_DOUT' 'the pull lost when a pad is let go'
+mistake hakios.lga_pad.h '		if (dmuxsel == (1u << n)) {' '		if (dmuxsel == n) {' 'DMUXSEL read as a number, not as one bit'
+mistake hakios.lga_pad.h '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL, 1u << n);' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL, n);' 'a function written as a number, not as one bit'
+mistake hakios.lga_pad.h 'if (!lga_pad_ok(b, pad) || n >= LGA_PAD_FUNCTIONS) {' 'if (!lga_pad_ok(b, pad)) {' 'a tenth function written'
+mistake hakios.lga_pad.h '	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_TX_OE) {
+		return false;
+	}
+	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' 'a pad still driven from here handed to a block'
 mistake hakios.lga_pcie_seq.h 'const uint8_t order[] = { p->rst_init, p->rst_power_up, p->rst_perst };' 'const uint8_t order[] = { p->rst_perst, p->rst_power_up, p->rst_init };' 'the resets released in the wrong order'
 mistake hakios.lga_pcie_seq.h '	/* the endpoint in reset before anything of the port wakes */
 	why = hw->pad(hw->ctx, p->bank, p->perst_pad, false);' '	why = NULL;' 'PERST# not held low before the port wakes'

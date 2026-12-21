@@ -432,8 +432,13 @@ ktrace-bg	k
 lga_cpm	k
 lga_dpu	k
 lga_fb_dump	k
+lga_flash	k
+lga_flash_ma	k
+lga_flash_max_s	k
+lga_flash_ms	k
 lga_gpio	k
 lga_gpu	k
+lga_i2c	k
 lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
