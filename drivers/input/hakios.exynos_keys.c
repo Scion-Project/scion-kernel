@@ -16,6 +16,9 @@
  * before it was ever released is ignored until it is. Power is the side button (HAKIOS_BUTTON_LOCK); Bixby, which an
  * iPhone X does not have, is home (HAKIOS_BUTTON_HOME).
  *
+ * After a system sleep (sweetsleep=) that the power or Bixby key ended, the press is posted here if the key was let go
+ * before this thread looked again (hakios.exynos_keys_wake.h): otherwise iOS would see no press and keep the screen dark.
+ *
  * Sources: the phone's device tree (gpio_keys), pinctrl-exynos.c of Samsung's GPL kernel, and Project Silicium's starlte
  * UEFI (KeypadDeviceLib.c), which reads the same bits.
  */
@@ -29,6 +32,15 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.exynos_keys_wake.h"
+
+#if defined(ARM64_BOARD_CONFIG_STARLTE)
+/* osfmk/arm64/sweet_suspend.c: the last system sleep's wake reason, once (0 after, and without sweetsleep=) */
+extern uint32_t sweet_suspend_take_wake(void);
+#define keys_take_wake()        sweet_suspend_take_wake()
+#else
+#define keys_take_wake()        KEYS_WAKE_NONE
+#endif
 
 /* (every line to the loader's log as well, as the other drivers do: see hakios.buttons.c) */
 
@@ -46,16 +58,17 @@ static struct key {
 	const char *name;
 	uint32_t bank, pin;
 	uint32_t button;                /* HAKIOS_BUTTON_* */
+	uint32_t wake;                  /* the sleep's wake reason for this key (KEYS_WAKE_*), or none */
 	bool usable;                    /* the pin is an input or its interrupt */
 	bool live;                      /* seen released: what it says is believed */
 	bool held;                      /* as last reported */
 	bool last;                      /* the previous look */
 	uint32_t presses;
 } keys[] = {
-	{ "power", BANK_GPA2, 4, HAKIOS_BUTTON_LOCK },
-	{ "volume-up", BANK_GPA0, 3, HAKIOS_BUTTON_VOLUME_UP },
-	{ "volume-down", BANK_GPA0, 4, HAKIOS_BUTTON_VOLUME_DOWN },
-	{ "bixby", BANK_GPA0, 6, HAKIOS_BUTTON_HOME },
+	{ "power", BANK_GPA2, 4, HAKIOS_BUTTON_LOCK, KEYS_WAKE_POWER },
+	{ "volume-up", BANK_GPA0, 3, HAKIOS_BUTTON_VOLUME_UP, KEYS_WAKE_NONE },
+	{ "volume-down", BANK_GPA0, 4, HAKIOS_BUTTON_VOLUME_DOWN, KEYS_WAKE_NONE },
+	{ "bixby", BANK_GPA0, 6, HAKIOS_BUTTON_HOME, KEYS_WAKE_BIXBY },
 };
 #define NKEYS (sizeof(keys) / sizeof(keys[0]))
 
@@ -74,10 +87,31 @@ key_held(const struct key *k, uint32_t gpa0, uint32_t gpa2)
 	return (((k->bank == BANK_GPA0 ? gpa0 : gpa2) >> k->pin) & 1) == 0;
 }
 
+/* a key that woke the phone from a sleep and was let go before this thread looked: its press, posted now */
+static void
+keys_wake_press(uint32_t woke, uint32_t gpa0, uint32_t gpa2)
+{
+	for (unsigned i = 0; i < NKEYS; i++) {
+		struct key *k = &keys[i];
+
+		if (keys_wake_post(woke, k->wake, k->usable, k->live, key_held(k, gpa0, gpa2), k->held)) {
+			k->presses++;
+			hakios_touch_post(HAKIOS_BUTTON_DOWN, k->button, 0, 0);
+			hakios_touch_post(HAKIOS_BUTTON_UP, k->button, 0, 0);
+			say("exynos_keys: %s woke the phone and was let go before this look: its press posted\n", k->name);
+		}
+	}
+}
+
 static void
 keys_poll(void)
 {
 	uint32_t gpa0 = rd(BANK_GPA0 + BANK_DAT), gpa2 = rd(BANK_GPA2 + BANK_DAT);
+	uint32_t woke = keys_take_wake();
+
+	if (woke != KEYS_WAKE_NONE) {
+		keys_wake_press(woke, gpa0, gpa2);
+	}
 
 	for (unsigned i = 0; i < NKEYS; i++) {
 		struct key *k = &keys[i];
