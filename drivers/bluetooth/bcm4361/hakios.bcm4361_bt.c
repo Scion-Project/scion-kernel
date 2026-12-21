@@ -1487,17 +1487,23 @@ bt_tty_param(struct tty *tp, struct termios *t)
 	return 0;
 }
 
+#define BT_IDLE_MS      5       /* the pump's look while the UART is open and quiet */
+#define BT_CLOSED_MS    50      /* and while nobody has it open */
+
 static void
 bt_tty_pump(__unused void *arg, __unused wait_result_t w)
 {
 	static uint8_t buf[256];
+	unsigned idle = 0;      /* looks in a row that moved nothing */
 
 	for (;;) {
 		struct tty *tp = bt_tty;
 		int out = 0, in = 0, c;
+		bool open;
 
 		tty_lock(tp);
-		if (ISSET(tp->t_state, TS_ISOPEN)) {
+		open = ISSET(tp->t_state, TS_ISOPEN);
+		if (open) {
 			out = q_to_b(&tp->t_outq, buf, sizeof(buf));
 		}
 		tty_unlock(tp);
@@ -1517,8 +1523,17 @@ bt_tty_pump(__unused void *arg, __unused wait_result_t w)
 		if (kctl_owns) {
 			kctl_pump(&in);
 		}
+		/*
+		 * Nothing moved: 1 ms for the first 50 looks (a conversation's next byte comes soon), then every BT_IDLE_MS
+		 * while someone has the UART and every BT_CLOSED_MS while nobody has. At 1 ms always, this thread alone was
+		 * 962 of the 5,230 timer wake-ups a second of a phone doing nothing (S9, 20 Dec 2026, SWEET PROF wake). What
+		 * the chip sends meanwhile waits in the UART's FIFO, and RTS holds the chip when that fills.
+		 */
 		if (out == 0 && in == 0) {
-			sleep_ms(1);
+			idle += idle < 1000 ? 1 : 0;
+			sleep_ms(idle <= 50 ? 1 : open || kctl_owns ? BT_IDLE_MS : BT_CLOSED_MS);
+		} else {
+			idle = 0;
 		}
 	}
 }

@@ -13,7 +13,7 @@ drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2413  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next. +133 (#904): the S8's BCM4361 on the 8895's UART_BT (scion-greatlte)
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2428  # +15: the pump backs off when quiet; #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next. +133 (#904): the S8's BCM4361 on the 8895's UART_BT (scion-greatlte)
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
@@ -40,7 +40,7 @@ drivers/soc/exynos/hakios.exynos_m3.c                      1028  # +121 (#892): 
 drivers/soc/exynos/hakios.exynos_tee.c                    1232
 drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/hakios.ufshc.lga.h                     817
-drivers/usb/hakios.dwc3.c                                 2315  # +4: hakios_usb_gadget_host() for the charger guard (a computer on the link); +13 (#630): end an active transfer before Clear Stall
+drivers/usb/hakios.dwc3.c                                 2343  # +28: endpoint 0 asked again after a refused SETUP transfer; +4: hakios_usb_gadget_host() for the charger guard (a computer on the link); +13 (#630): end an active transfer before Clear Stall
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                1141  # +142 (#904): the Exynos 8895's PCIe PHY and windows (scion-greatlte)
 drivers/wifi/hakios.apple80211.c                           917  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912

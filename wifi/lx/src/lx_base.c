@@ -44,6 +44,7 @@
 #include "lx.h"
 
 #define SLICE_NS	(5 * 1000000ull)	/* how long a sleep lasts before it looks again */
+#define IDLE_QUEUE_NS	(250 * 1000000ull)	/* the same for a work queue's thread with no work: it is woken when some comes */
 
 /* ---- saying things ------------------------------------------------------------------------- */
 
@@ -260,11 +261,50 @@ static struct {
 	unsigned long when;
 } later[16];
 
+/*
+ * The ticker's sleep. It was 2 ms always: 488 timer wake-ups a second on a phone doing nothing (S9, 20 Dec 2026, SWEET
+ * PROF wake), to count milliseconds nobody was reading. Now: until the nearest timer or delayed work is due, no less
+ * than TICK_MIN_MS and no more than TICK_IDLE_MS, so `jiffies` is never staler than that for code that reads it in a
+ * loop. Whoever arms a timer or delays work brings `jiffies` up to the clock first (its deadline is counted from now,
+ * not from the ticker's last look) and wakes the ticker, which then sleeps to the new deadline.
+ */
+#define TICK_MIN_MS	2
+#define TICK_IDLE_MS	10
+
+static unsigned long long ticker_began;
+
+/* (with the lock held) `jiffies` brought up to the clock */
+static void
+jiffies_now(void)
+{
+	if (ticker_began == 0) {
+		ticker_began = lx_os_nanoseconds();	/* (a timer armed before the ticker's first turn) */
+	}
+	jiffies = (unsigned long)((lx_os_nanoseconds() - ticker_began) / 1000000ull);
+}
+
+/* (with the lock held) how long the ticker may sleep, in ms */
+static unsigned
+ticker_sleep_ms(void)
+{
+	long nearest = TICK_IDLE_MS;
+
+	for (unsigned i = 0; i < nitems(armed); i++) {
+		if (armed[i] != NULL && (long)(armed[i]->expires - jiffies) < nearest) {
+			nearest = (long)(armed[i]->expires - jiffies);
+		}
+	}
+	for (unsigned i = 0; i < nitems(later); i++) {
+		if (later[i].work != NULL && (long)(later[i].when - jiffies) < nearest) {
+			nearest = (long)(later[i].when - jiffies);
+		}
+	}
+	return (nearest < TICK_MIN_MS ? TICK_MIN_MS : (unsigned)nearest);
+}
+
 static void
 ticker(void *argument)
 {
-	unsigned long long began = lx_os_nanoseconds();
-
 	ticker_self = lx_os_thread_self();
 	for (;;) {
 		struct timer_list *due = NULL;
@@ -272,8 +312,9 @@ ticker(void *argument)
 		struct workqueue_struct *queue = NULL;
 
 		lx_os_lock();
-		lx_os_sleep(&jiffies, 2 * 1000000ull);
-		jiffies = (unsigned long)((lx_os_nanoseconds() - began) / 1000000ull);
+		jiffies_now();
+		lx_os_sleep(&jiffies, ticker_sleep_ms() * 1000000ull);
+		jiffies_now();
 		for (unsigned i = 0; i < nitems(armed) && due == NULL; i++) {
 			if (armed[i] != NULL && (long)(jiffies - armed[i]->expires) >= 0) {
 				due = armed[i];
@@ -336,9 +377,11 @@ linux_queue_delayed_work_on(int cpu, struct workqueue_struct *wq, struct delayed
 		}
 	}
 	if (slot >= 0) {
+		jiffies_now();				/* (the delay counts from now; the ticker sleeps to it) */
 		later[slot].work = dwork;
 		later[slot].queue = wq;
 		later[slot].when = jiffies + delay;
+		lx_os_wakeup(&jiffies);
 	}
 	lx_os_unlock();
 	if (slot < 0) {
@@ -418,6 +461,7 @@ mod_timer(struct timer_list *timer, unsigned long expires)
 	timer->expires = expires;
 	if (slot >= 0) {
 		armed[slot] = timer;
+		lx_os_wakeup(&jiffies);			/* (the ticker sleeps to this timer's time, if it is the nearest) */
 	}
 	lx_os_unlock();
 	if (slot < 0) {
@@ -632,8 +676,12 @@ worker(void *argument)
 		lx_os_lock();
 		queue->running = NULL;
 		lx_os_wakeup(&queue->running);
+		/*
+		 * (queue_work_locked() wakes this sleep, with the lock held: the timeout is only a second look. At SLICE_NS it
+		 * was 597 timer wake-ups a second for queues with nothing in them: S9, 20 Dec 2026, SWEET PROF wake.)
+		 */
 		while (queue->count == 0) {
-			lx_os_sleep(queue, SLICE_NS);
+			lx_os_sleep(queue, IDLE_QUEUE_NS);
 		}
 		work = queue->waiting[queue->first];
 		queue->first = (queue->first + 1) % nitems(queue->waiting);
