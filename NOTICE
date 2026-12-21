@@ -57,7 +57,8 @@ In the repository:
   drivers/soc/lga/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen, with his permission). The code here is rewritten; the credit for finding the sequence is his.
-- The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping in drivers/soc/lga/hakios.lga_gpu_ta.h):
+- The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping and the firmware's hand-over in
+  drivers/soc/lga/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
   the method (a polled client on one CPU, FF-A shares never taken back, the list of SMC functions allowed to leave) and the
   order of the steps are the same port's (research/ios26-gpu-r1/s1/tests/inc/blazer_aoc.c and s1/src/blazer_gpu_tipc.c, MIT,
   "Copyright (c) 2026 hackios contributors", Anders Madsen), which brought the link up on a Pixel 10 Pro. Rewritten here in

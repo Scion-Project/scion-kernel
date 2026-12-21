@@ -93,9 +93,11 @@ driver TRUSTY
 
 driver LGA_GPU
 	file    bsd/dev/hakios.lga_gpu.c
+	file    bsd/dev/hakios.lga_gpu_service.c
 	requires LGA_CPM TRUSTY
 	default n
 	help    the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU
 	help    powered, its identity and status registers said, its clock checked, and powered off again (needs lga_cpm=3);
-	help    3 its service inside Trusty asked whether it is there (needs trusty=2). No firmware, no drawing yet. Not run
-	help    on a phone
+	help    3 its service inside Trusty asked whether it is there (needs trusty=2); 4 the phone's own firmware file
+	help    (/fw/rgx.fw.71.2.2448.1212 on the root) checked and handed to that service. The core is not started yet,
+	help    nothing is drawn. Not run on a phone
