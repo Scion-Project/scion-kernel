@@ -1,6 +1,9 @@
 """scion-ci build jobs (the Mac mini only): does main actually BUILD?
 
   build/kernel-s9-ios27   the S9 iOS 27 kernel (OS_PROFILE=ios-27 make kernel), as the integrator builds it
+  build/kernel-p10-ios27  the Pixel 10's iOS 27 kernel (MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel), then started in QEMU
+                          through the phone's own chain to process 1 (qemu/frankel-ios27-gate.sh): it stopped compiling on
+                          20 Dec 2026 and nobody saw, because nothing built it
   build/metal-bundle      StarbiteMetal.bundle with the native driver (build-host.sh, rust.sh, bridge.sh, mk-panvk27.sh,
                           NATIVE_METAL=1 mk-bundle27.sh)
   build/ksyntax-s9-ios16  the S9's ios-16.5 kernel, for its compile pack only (low priority: last, at most every 6 hours)
@@ -50,6 +53,29 @@ if [ -f tools/ios27/ksyntax.py ]; then
 		--objroot build --profile ios-27 --device starlte -o "$OUT/ksyntax/starlte-ios-27.tgz" --jobs 3 ||
 		{ echo "== ksyntax pack failed (check-linux keeps the last one)"; rm -rf "$OUT/ksyntax"; }
 fi
+'''
+
+# The Pixel 10's kernel from the same tree (another machine configuration of it: its objects go to their own directory,
+# the S9's stay), then the gate: the kernel through the Tensor G5's shim and xnuloader in QEMU, to process 1 off QEMU's UFS
+# device. The loader's identity comes from the build Mac's own inputs ($ADT, tools/ios27/s9/stable-inputs.sh's layout) and
+# stays in the worktree, which is cleaned after the job; only the kernel is kept.
+KERNEL_P10 = r'''
+set -eo pipefail
+export PATH=/opt/homebrew/bin:$HOME/s9/prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export DEVELOPER_DIR="$DEVELOPER_DIR" KDKROOT="$KDKROOT"
+cd "$SRC"
+grep fork_commit profiles/ios-27.conf
+if ! MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel JOBS=4 2>&1 | tee "$OUT.klog"; then
+	grep -q 'run with FRESH=1' "$OUT.klog" || exit 2
+	echo "== the xnu tree changed: again with FRESH=1"
+	FRESH=1 MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel JOBS=4
+fi
+rm -f "$OUT.klog"
+ls -la hakios-kernel
+mkdir -p "$OUT" && cp hakios-kernel "$OUT/hakios-kernel"
+echo "== the gate: does it start? (qemu/frankel-ios27-gate.sh)"
+[ -f "$ADT" ] || { echo "no $ADT: the loader cannot be made, so the kernel cannot be started"; exit 3; }
+bash qemu/frankel-ios27-gate.sh "$OUT/hakios-kernel" || { tail -60 out-frankel-gate/qemu.log 2>/dev/null; exit 4; }
 '''
 
 # A device's ios-16.5 kernel (xnu-8796 with Scion's drivers), built only for its compile pack: check-linux compiles a pull
@@ -125,6 +151,8 @@ mkdir -p "$OUT" && rm -rf "$OUT/StarbiteMetal.bundle" && cp -R "$W/stage/Starbit
 JOBS = [
     {"name": "kernel-s9-ios27", "context": "scion-ci/build/kernel-s9-ios27", "script": KERNEL, "timeout": 90 * 60,
      "artefact": "hakios-kernel"},
+    {"name": "kernel-p10-ios27", "context": "scion-ci/build/kernel-p10-ios27", "script": KERNEL_P10, "timeout": 90 * 60,
+     "env": {"ADT": STABLE + "/ios27-24B156/n104ap.adt"}, "artefact": "hakios-kernel"},
     {"name": "metal-bundle", "context": "scion-ci/build/metal-bundle", "script": METAL, "timeout": 240 * 60,
      "artefact": "StarbiteMetal.bundle.tgz"},
     {"name": "ksyntax-s9-ios16", "context": "scion-ci/build/ksyntax-s9-ios16", "script": KSYN16, "timeout": 120 * 60,

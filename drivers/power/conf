@@ -8,6 +8,13 @@ driver BATTERY
 	help    the battery: kern.hakios.battery_*, and HakiosBattery, the IOPMPowerSource Darwin reads the charge from
 	help    (the state comes from the audio DSP's battery manager, with adsp=1)
 
+driver BATTERY_LATEST
+	file    bsd/dev/hakios.battery_latest.c
+	default n
+	help    the ios-27 tree's stand-in for BATTERY (profiles/ios-27.copy builds it for the Pixel 10): the last report of
+	help    a fuel gauge's driver kept for that tree's own power source, SweetBattery. Never with BATTERY: both are
+	help    hakios_battery_report()
+
 driver CPUFREQ
 	file    bsd/dev/hakios.cpufreq.c
 	help    the clock of the cores the kernel runs on (cpufreq=1), and the memory bus's votes (ddr=)

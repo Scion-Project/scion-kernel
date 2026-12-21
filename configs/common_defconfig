@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1096 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1123 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (71)
+# Drivers built in (82)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -63,6 +63,9 @@ CONFIG_HAKIOS_TORCH=y
 
 # the Galaxy S9's flashlight: the S2MPB02's flash block on PERIC1's HSI2C, lit by a pin (torch=N there, the same steps ... [hakios.s2mpb02_torch.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
 CONFIG_HAKIOS_S2MPB02_TORCH=y
+
+# the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look, nothing ... [hakios.lga_flash.c; requires CONFIG_HAKIOS_LGA_I2C]
+# CONFIG_HAKIOS_LGA_FLASH is not set
 
 # the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
 # CONFIG_HAKIOS_EXYNOS_CAMERA is not set
@@ -127,6 +130,9 @@ CONFIG_HAKIOS_MODEM=y
 # the battery: kern.hakios.battery_*, and HakiosBattery, the IOPMPowerSource Darwin reads the charge from (the state ... [hakios.battery.c, hakios.battery.cpp]
 CONFIG_HAKIOS_BATTERY=y
 
+# the ios-27 tree's stand-in for BATTERY (profiles/ios-27.copy builds it for the Pixel 10): the last report of a fuel ... [hakios.battery_latest.c]
+# CONFIG_HAKIOS_BATTERY_LATEST is not set
+
 # the clock of the cores the kernel runs on (cpufreq=1), and the memory bus's votes (ddr=) [hakios.cpufreq.c]
 CONFIG_HAKIOS_CPUFREQ=y
 
@@ -151,6 +157,9 @@ CONFIG_HAKIOS_BATTGUARD=y
 # the Galaxy S9's battery: the fuel gauge and charger of its MAX77705, read over CMGP's HSI2C and handed to ... [hakios.max77705.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BATTERY]
 CONFIG_HAKIOS_MAX77705=y
 
+# the Pixel 10's battery: the fuel gauge and the charger's state of its MAX77779, read over the SPMI bus (lga_spmi=2) ... [hakios.max77779.c; requires CONFIG_HAKIOS_LGA_SPMI, CONFIG_HAKIOS_BATTERY]
+# CONFIG_HAKIOS_MAX77779 is not set
+
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
 
@@ -174,6 +183,30 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 
 # pick the SoC's numbers at boot, by its chip id, from every table in socs/: one kernel for many SoCs. Not booted [hakios.soc_runtime.c]
 # CONFIG_HAKIOS_SOC_RUNTIME is not set
+
+# the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the one ... [hakios.lga_cpm.c]
+# CONFIG_HAKIOS_LGA_CPM is not set
+
+# the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"): ... [hakios.lga_gpio.c]
+# CONFIG_HAKIOS_LGA_GPIO is not set
+
+# the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by ... [hakios.lga_pcie.c]
+# CONFIG_HAKIOS_LGA_PCIE is not set
+
+# the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers ("hakios.lga_spi.h"): ... [hakios.lga_spi.c]
+# CONFIG_HAKIOS_LGA_SPI is not set
+
+# the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers ("hakios.lga_i2c.h"): ... [hakios.lga_i2c.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_I2C is not set
+
+# the Pixel 10's SPMI bus, the wires its power chips hang on (SmartDV's master, polled), for the kernel's other ... [hakios.lga_spmi.c]
+# CONFIG_HAKIOS_LGA_SPMI is not set
+
+# the link to Trusty, the secure side's operating system on Google's Tensor phones: trusty=1 its build, API and FF-A ... [hakios.trusty.c]
+# CONFIG_HAKIOS_TRUSTY is not set
+
+# the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
+# CONFIG_HAKIOS_LGA_GPU is not set
 
 # the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_exynos9810.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
@@ -236,7 +269,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (175)
+# CPU, memory and boot (176)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -376,6 +409,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by GenericARMPE.cpp (kernel)
 # CONFIG_MACHINE_NAME is not set
+
+# one reading, said in the log
+# CONFIG_MAX77779 is not set
 
 # read by hakios.cpufreq.c (kernel)
 # CONFIG_MEMBENCH is not set
@@ -2263,7 +2299,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (333)
+# User space (348)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2788,11 +2824,35 @@ CONFIG_MODEM_AGAIN=y
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_KEYSTORE_REAL is not set
 
+# a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+# CONFIG_LGA_CPM is not set
+
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_DPU is not set
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_FB_DUMP is not set
+
+# a look: the enable pad high, the chip's ID and registers read and said, the pad low again
+# CONFIG_LGA_FLASH is not set
+
+# read by hakios.lga_flash.c (kernel)
+# CONFIG_LGA_FLASH_MA is not set
+
+# read by hakios.lga_flash.c (kernel)
+# CONFIG_LGA_FLASH_MAX_S is not set
+
+# read by hakios.lga_flash.c (kernel)
+# CONFIG_LGA_FLASH_MS is not set
+
+# pads may be read; the three keys are read once and said
+# CONFIG_LGA_GPIO is not set
+
+# read by hakios.lga_gpu.c (kernel)
+# CONFIG_LGA_GPU is not set
+
+# NULL with the bus powered, on I2C, its lines high and the block found
+# CONFIG_LGA_I2C is not set
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_KICK is not set
@@ -2808,6 +2868,18 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_panel.c (kernel)
 # CONFIG_LGA_PANEL_KIND is not set
+
+# NULL with the link up
+# CONFIG_LGA_PCIE is not set
+
+# which port, 0 (the default) or 1
+# CONFIG_LGA_PCIE_PORT is not set
+
+# NULL with the bus powered and its loopback passed
+# CONFIG_LGA_SPI is not set
+
+# a look: the block's CONTROL word as the boot loader left it, said
+# CONFIG_LGA_SPMI is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set
@@ -2826,6 +2898,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.exynos_m3.c, hakios_arm_init.h, hakios_commpage.h (kernel)
 # CONFIG_M3_PREP is not set
+
+# read by hakios.max77779.c (kernel)
+# CONFIG_MAX77779_S is not set
 
 # read by 0280-osfmk-minicrypto.patch, mc_ce.c (kernel)
 # CONFIG_MC_CE is not set
@@ -3180,6 +3255,12 @@ CONFIG_MODEM_AGAIN=y
 
 # the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 # CONFIG_TOUCH_FAULT is not set
+
+# a look: Trusty's build, its API and FF-A's version said
+# CONFIG_TRUSTY is not set
+
+# with trusty=2: that port asked for once, and what the service answered said Nothing is sent to the secure side ...
+# CONFIG_TRUSTY_PORT is not set
 
 # Turnip's TU_DEBUG in the window server (sysmem, gmem, forcebin, ...)
 # CONFIG_TU_DEBUG is not set

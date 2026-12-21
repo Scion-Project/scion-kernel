@@ -316,6 +316,8 @@ soc/spmi bsd/dev/hakios.smartdv_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi_regs.h
 power/max77779 bsd/dev/hakios.max77779.c
 power/max77779 bsd/dev/hakios.max77779_fg.h
+power    bsd/dev/hakios.battery_latest.c
+power    bsd/dev/hakios.battery_latest.h
 usb      bsd/dev/hakios.dwc3.c
 usb      bsd/dev/hakios.usb_acm.h
 usb      bsd/dev/hakios.usb_glue.h

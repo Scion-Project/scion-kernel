@@ -215,6 +215,9 @@ drivers/soc/spmi/hakios.smartdv_spmi.h bsd/dev/hakios.smartdv_spmi.h
 drivers/soc/spmi/hakios.smartdv_spmi_regs.h bsd/dev/hakios.smartdv_spmi_regs.h
 drivers/power/max77779/hakios.max77779.c bsd/dev/hakios.max77779.c optional scion_frankel
 drivers/power/max77779/hakios.max77779_fg.h bsd/dev/hakios.max77779_fg.h
+# ... through the last-report keeper SweetBattery asks (this tree has no HakiosBattery)
+drivers/power/hakios.battery_latest.c bsd/dev/hakios.battery_latest.c optional scion_frankel
+drivers/power/hakios.battery_latest.h bsd/dev/hakios.battery_latest.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
