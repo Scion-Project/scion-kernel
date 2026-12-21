@@ -1,4 +1,4 @@
-# drivers/soc/conf: the Exynos family's shared blocks: I2C and SPI on USI, the power processor, the big cluster, the secure OS.
+# drivers/soc/conf: what a SoC family's drivers share: the Exynos I2C and SPI on USI, power processor, big cluster and secure OS; the Tensor G5's CPM.
 # docs/drivers-config.md says what each word means.
 
 standard bsd/dev/hakios.exynos_gpio.c
@@ -45,3 +45,11 @@ driver SOC_RUNTIME
 	file    bsd/dev/hakios.soc_runtime.c
 	default n
 	help    pick the SoC's numbers at boot, by its chip id, from every table in socs/: one kernel for many SoCs. Not booted
+
+driver LGA_CPM
+	file    bsd/dev/hakios.lga_cpm.c
+	default n
+	help    the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the
+	help    one way a driver switches a subsystem's power or a reset or clock inside one ("hakios.lga_cpm.h"). lga_cpm=1 a
+	help    look, reading only; 2 the queue protocol started and five subsystems' states asked for; 3 the kernel's other
+	help    drivers may switch through it. The Pixel 10's alone; not run on a phone

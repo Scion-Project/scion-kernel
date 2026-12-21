@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: MIT-0
+/*
+ * drivers/soc/lga/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h and hakios.cpm_ops.h on a computer
+ * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
+ * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
+ * late, never, with another request's token, with a message of its own first, or by starting over. The script then
+ * builds this against copies of the headers with one mistake in each, and each must make it fail.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "hakios.cpm_ops.h"
+
+static int checks, failed;
+#define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
+
+static bool
+IS(const char *why, const char *text)
+{
+	return why != NULL && strcmp(why, text) == 0;
+}
+
+struct block {
+	uint32_t config, status, msg[32];
+	uint32_t slots, next;                   /* the model's own count of the slots */
+	uint32_t waiting;                       /* messages put in and not yet read (the resp block) */
+	int ack_lag;                            /* reads of the status before an acknowledge shows */
+};
+
+struct cpm {
+	struct block req, resp;
+	/* how it behaves */
+	bool no_ack, no_response, wrong_token, wrong_service, event_first, start_over_instead, stale_first;
+	uint8_t prev_token;
+	int power_lag;                          /* > 0: a set answers "started" and the end comes after this many waits */
+	uint32_t lpb_state[CPM_LPB_SUBSYSTEMS];
+	int32_t lpcm_result;
+	/* what it saw */
+	uint8_t want_seq;
+	unsigned requests, bad_headers, bad_seq, inits, waits;
+	uint32_t last[CPM_MSG_WORDS];
+	int end_in;                             /* waits until the end of a power switch is reported; 0 none pending */
+	uint32_t end_ss, end_event;
+};
+
+static void
+put(struct cpm *k, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3)
+{
+	struct block *b = &k->resp;
+	uint32_t *m = &b->msg[b->next * CPM_MSG_WORDS];
+	m[0] = w0; m[1] = w1; m[2] = w2; m[3] = w3;
+	b->next = (b->next + 1) % b->slots;
+	b->waiting++;
+	b->status |= MBA_STATUS_MSG;
+}
+
+static void
+cpm_take(struct cpm *k)
+{
+	struct block *b = &k->req;
+	uint32_t *m = &b->msg[b->next * CPM_MSG_WORDS];
+	if (k->no_ack) {
+		return;
+	}
+	b->status |= MBA_STATUS_ACK;
+	if (b->msg[0] == CPM_INIT_PROTO) {      /* looked for in slot 0, wherever its own count is */
+		m = &b->msg[0];
+		k->inits++;
+		k->req.next = k->resp.next = 0;
+		k->resp.waiting = 0;
+		k->resp.status &= ~MBA_STATUS_MSG;
+		k->want_seq = CPM_SEQ_FIRST;
+		m[0] = 0;
+		return;
+	}
+	memcpy(k->last, m, sizeof(k->last));
+	b->next = (b->next + 1) % b->slots;
+	k->requests++;
+	if (!(m[0] & CPM_HDR_VALID) || CPM_HDR_TYPE(m[0]) != CPM_TYPE_REQUEST) {
+		k->bad_headers++;
+		return;
+	}
+	if (CPM_HDR_SEQ(m[0]) != k->want_seq) {
+		k->bad_seq++;
+	}
+	k->want_seq = cpm_seq_next(k->want_seq);
+	if (k->no_response) {
+		return;
+	}
+	if (k->start_over_instead) {
+		put(k, CPM_INIT_PROTO, 0, 0, 0);
+		return;
+	}
+	uint8_t svc = CPM_HDR_DST(m[0]), ap = CPM_HDR_SRC(m[0]), token = CPM_HDR_TOKEN(m[0]);
+	if (k->event_first) {
+		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), CPM_SS_GPU, CPM_LPB_EVENT_OFF, 0);
+	}
+	if (k->stale_first) {                   /* the answer to the request before, which it never sent then */
+		put(k, cpm_hdr(svc, ap, 0, k->prev_token, CPM_TYPE_RESPONSE), CPM_LPB_OK, 77, 0);
+	}
+	k->prev_token = token;
+	uint32_t hdr = cpm_hdr(k->wrong_service ? 0x33 : svc, ap, 0, k->wrong_token ? (token + 5) & 0xf : token, CPM_TYPE_RESPONSE);
+	if (svc == CPM_SVC_LPB && m[1] == CPM_LPB_STATE_GET) {
+		put(k, hdr, CPM_LPB_OK, k->lpb_state[m[2] % CPM_LPB_SUBSYSTEMS], 0);
+	} else if (svc == CPM_SVC_LPB && m[1] == CPM_LPB_STATE_SET) {
+		if (k->power_lag > 0) {
+			put(k, hdr, CPM_LPB_OK, m[3] ? CPM_LPB_PWRUP_STARTED : CPM_LPB_PWRDN_STARTED, 0);
+			k->end_in = k->power_lag;
+			k->end_ss = m[2];
+			k->end_event = m[3] ? CPM_LPB_EVENT_ON : CPM_LPB_EVENT_OFF;
+		} else if (k->power_lag < 0) {
+			put(k, hdr, CPM_LPB_OK, CPM_LPB_FAIL, 0);
+		} else {
+			k->lpb_state[m[2] % CPM_LPB_SUBSYSTEMS] = m[3] ? 3 : 0;
+			put(k, hdr, CPM_LPB_OK, CPM_LPB_OK, 0);
+		}
+	} else if (svc == CPM_SVC_LPCM) {
+		put(k, hdr, (uint32_t)k->lpcm_result, 0, 0);
+	} else {
+		put(k, hdr, CPM_LPB_FAIL, 0, 0);
+	}
+}
+
+static uint32_t
+blk_rd(void *ctx, uint32_t off)
+{
+	struct block *b = ctx;
+	if (off == MBA_CONFIG) {
+		return b->config;
+	}
+	if (off == MBA_STATUS) {
+		if ((b->status & MBA_STATUS_ACK) && b->ack_lag > 0) {
+			b->ack_lag--;
+			return b->status & ~MBA_STATUS_ACK;
+		}
+		return b->status;
+	}
+	if (off >= MBA_MSG_V2 && off < MBA_MSG_V2 + 4 * b->slots * CPM_MSG_WORDS) {
+		return b->msg[(off - MBA_MSG_V2) / 4];
+	}
+	return 0;
+}
+
+static struct cpm *the_cpm;
+
+static void
+blk_wr(void *ctx, uint32_t off, uint32_t v)
+{
+	struct block *b = ctx;
+	if (off == MBA_CONFIG) {
+		b->config = v;
+	} else if (off == MBA_STATUS) {
+		if (v & MBA_STATUS_ACK) {
+			b->status &= ~MBA_STATUS_ACK;
+		}
+		if ((v & MBA_STATUS_MSG) && b->waiting) {
+			b->waiting--;
+			if (!b->waiting) {
+				b->status &= ~MBA_STATUS_MSG;
+			}
+		}
+	} else if (off >= MBA_MSG_V2 && off < MBA_MSG_V2 + 4 * b->slots * CPM_MSG_WORDS) {
+		b->msg[(off - MBA_MSG_V2) / 4] = v;
+	} else if (off == MBA_TRIGGER && v == 1 && b == &the_cpm->req) {
+		cpm_take(the_cpm);
+	}
+}
+
+static void
+wait_us(void *ctx, uint32_t us)
+{
+	struct cpm *k = ctx;
+	(void)us;
+	k->waits++;
+	if (k->end_in > 0 && --k->end_in == 0) {
+		k->lpb_state[k->end_ss % CPM_LPB_SUBSYSTEMS] = k->end_event == CPM_LPB_EVENT_ON ? 3 : 0;
+		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), k->end_ss, k->end_event, 1234);
+	}
+}
+
+static void
+make(struct cpm *k, struct cpm_client *c)
+{
+	memset(k, 0, sizeof(*k));
+	memset(c, 0, sizeof(*c));
+	the_cpm = k;
+	k->req.slots = 8;
+	k->resp.slots = 4;
+	k->req.next = 5;                        /* whatever ran before left the slots somewhere */
+	k->resp.next = 2;
+	k->req.msg[5 * CPM_MSG_WORDS] = 0xdeadbeef;
+	k->want_seq = 9;
+	c->req = (struct mba_q){ blk_rd, blk_wr, &k->req, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(32, CPM_MSG_WORDS), 0 };
+	c->resp = (struct mba_q){ blk_rd, blk_wr, &k->resp, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(16, CPM_MSG_WORDS), 0 };
+	c->wait_us = wait_us;
+	c->ctx = k;
+}
+
+#define POLLS 50
+
+static void
+msg_tests(void)
+{
+	uint32_t h = cpm_hdr(7, 5, 13, 9, CPM_TYPE_REQUEST);
+	CHECK(h == 0xa09d0705u, "a header's bits, by hand: valid, request, token 9, sequence 13, from 7 to 5");
+	CHECK(CPM_HDR_TYPE(h) == 1 && CPM_HDR_TOKEN(h) == 9 && CPM_HDR_SEQ(h) == 13 && CPM_HDR_SRC(h) == 7 && CPM_HDR_DST(h) == 5, "and read back");
+	CHECK(cpm_seq_next(1) == 2 && cpm_seq_next(12) == 13 && cpm_seq_next(13) == 1 && cpm_seq_next(0) == 1 && cpm_seq_next(15) == 1,
+	    "sequence numbers run 1 to 13");
+	CHECK(CPM_LPCM_WORD(CPM_LPCM_SET_RST, 5, 2, 1) == 0x01020504u, "LPCM's word: reset 2 of block 5 released");
+	CHECK(mba_q_slots(32, 4) == 8 && mba_q_slots(16, 4) == 4 && mba_q_slots(30, 4) == 0 && mba_q_slots(32, 0) == 0 && mba_q_slots(64, 16) == 0,
+	    "slots from the block's size");
+	uint32_t req[4], msg[4] = { 0 };
+	cpm_request(req, CPM_AP_POWER, CPM_SVC_LPB, 3, 4, 1, 2, 3);
+	msg[0] = cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 4, CPM_TYPE_RESPONSE);
+	CHECK(cpm_reply_error(req, msg) == NULL, "its response is its response");
+	msg[0] = cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 5, CPM_TYPE_RESPONSE);
+	CHECK(IS(cpm_reply_error(req, msg), "a response to another request"), "another token");
+	msg[0] = cpm_hdr(CPM_SVC_LPCM, CPM_AP_POWER, 0, 4, CPM_TYPE_RESPONSE);
+	CHECK(IS(cpm_reply_error(req, msg), "a response from another service"), "another service");
+	msg[0] = cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 4, CPM_TYPE_ONEWAY);
+	CHECK(IS(cpm_reply_error(req, msg), "not a response"), "a one-way message is no response");
+	msg[0] &= ~CPM_HDR_VALID;
+	CHECK(IS(cpm_reply_error(req, msg), "not a message"), "no valid bit");
+	msg[0] = CPM_INIT_PROTO;
+	CHECK(IS(cpm_reply_error(req, msg), "the CPM started the queue protocol over"), "a start-over");
+	CHECK(cpm_lpcm_result(-24) && cpm_lpcm_result(0) && !cpm_lpcm_result(-99) && cpm_lpb_result(CPM_LPB_OK) && !cpm_lpb_result(0), "results named");
+}
+
+static void
+call_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	uint32_t state = 99;
+
+	make(&k, &c);
+	CHECK(IS(cpm_power_get(&c, CPM_SS_HSIO_N, &state, POLLS), "the CPM's mailbox has not been started") && k.requests == 0,
+	    "nothing is sent before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL && k.inits == 1, "the protocol started over");
+	CHECK((k.req.config & (MBA_CONFIG_AUTO_ACK | MBA_CONFIG_MSG | MBA_CONFIG_ACK)) == (MBA_CONFIG_AUTO_ACK | MBA_CONFIG_MSG | MBA_CONFIG_ACK) &&
+	    (k.resp.config & MBA_CONFIG_AUTO_ACK), "both blocks opened");
+	CHECK(!(k.req.status & MBA_STATUS_ACK), "the acknowledge cleared");
+
+	k.lpb_state[CPM_SS_HSIO_N] = 3;
+	CHECK(cpm_power_get(&c, CPM_SS_HSIO_N, &state, POLLS) == NULL && state == 3, "a subsystem's state read");
+	CHECK(k.last[1] == CPM_LPB_STATE_GET && k.last[2] == 23 && CPM_HDR_DST(k.last[0]) == CPM_SVC_LPB && CPM_HDR_SRC(k.last[0]) == CPM_AP_POWER,
+	    "as LPB's get of subsystem 23, from the power controller's service");
+	CHECK(cpm_power_get(&c, CPM_SS_GPU, &state, POLLS) == NULL && state == 0, "another, off");
+	CHECK(IS(cpm_power_get(&c, CPM_LPB_SUBSYSTEMS, &state, POLLS), "no such subsystem") && k.requests == 2, "a subsystem that is not one: not sent");
+
+	/* more requests than either block has slots, and than there are sequence numbers and tokens */
+	for (int i = 0; i < 40; i++) {
+		k.lpb_state[CPM_SS_DPU] = 100 + (uint32_t)i;
+		CHECK(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS) == NULL && state == 100 + (uint32_t)i, "forty in a row, each its own answer");
+	}
+	CHECK(k.bad_headers == 0 && k.bad_seq == 0 && k.requests == 42, "every request in the slot and with the number the CPM expected");
+	CHECK(c.dropped == 0 && !(k.resp.status & MBA_STATUS_MSG), "nothing dropped, nothing left waiting");
+
+	CHECK(cpm_power_set(&c, CPM_SS_HSIO_N, false, POLLS, POLLS) == NULL && k.lpb_state[CPM_SS_HSIO_N] == 0 && k.last[3] == 0, "a subsystem off at once");
+	k.power_lag = 7;
+	unsigned waits = k.waits;
+	CHECK(cpm_power_set(&c, CPM_SS_HSIO_N, true, POLLS, POLLS) == NULL && k.lpb_state[CPM_SS_HSIO_N] == 3 && k.waits >= waits + 7,
+	    "a power-up that ends later: its end waited for");
+	k.power_lag = 30;
+	CHECK(IS(cpm_power_set(&c, CPM_SS_HSIO_S, true, POLLS, 10), "the CPM started switching the subsystem and never reported the end"),
+	    "an end that does not come in time: said");
+	k.power_lag = 0;
+	for (int i = 0; i < 40; i++) {
+		wait_us(&k, 0);
+	}
+	uint32_t late[CPM_MSG_WORDS];
+	CHECK(cpm_event(&c, late, POLLS) && late[1] == CPM_SS_HSIO_S, "the late end is still read as the CPM's own message");
+	k.power_lag = -1;
+	CHECK(IS(cpm_power_set(&c, CPM_SS_GPU, true, POLLS, POLLS), "the CPM could not switch the subsystem"), "a switch the CPM fails");
+	k.power_lag = 0;
+
+	/* a message of the CPM's own before the response: kept, and the response still found */
+	k.event_first = true;
+	k.lpb_state[CPM_SS_AOC] = 3;
+	CHECK(cpm_power_get(&c, CPM_SS_AOC, &state, POLLS) == NULL && state == 3 && c.nkept == 1, "the CPM's own message first: kept, the response found");
+	k.event_first = false;
+	CHECK(cpm_event(&c, late, POLLS) && late[1] == CPM_SS_GPU && late[2] == CPM_LPB_EVENT_OFF && c.nkept == 0, "and handed out afterwards");
+	CHECK(!cpm_event(&c, late, 5), "no event: the polls run out");
+	k.event_first = true;                   /* the GPU's power-down ends while HSIO_N's power-up is on its way */
+	k.power_lag = 5;
+	CHECK(cpm_power_set(&c, CPM_SS_HSIO_N, true, POLLS, POLLS) == NULL, "the end of another subsystem's switch is not this one's");
+	k.event_first = false;
+	k.power_lag = 0;
+
+	/* resets and clocks */
+	CHECK(cpm_reset(&c, 5, 2, true, POLLS) == NULL && k.last[1] == 0x01020504u && CPM_HDR_DST(k.last[0]) == CPM_SVC_LPCM && CPM_HDR_SRC(k.last[0]) == 0,
+	    "a reset released: LPCM's word");
+	CHECK(cpm_reset(&c, 5, 0, false, POLLS) == NULL && k.last[1] == 0x00000504u, "a reset held");
+	CHECK(cpm_clock(&c, 5, 3, true, POLLS) == NULL && k.last[1] == 0x00030502u, "a clock running");
+	CHECK(cpm_clock(&c, 5, 3, false, POLLS) == NULL && k.last[1] == 0x01030502u, "a clock stopped");
+	k.lpcm_result = -8;
+	CHECK(IS(cpm_reset(&c, 9, 9, true, POLLS), "invalid arguments"), "LPCM's refusal named");
+	k.lpcm_result = -77;
+	CHECK(IS(cpm_reset(&c, 9, 9, true, POLLS), "the CPM answered with an error this kernel does not know"), "an unknown error is still an error");
+	k.lpcm_result = 0;
+
+	/* an acknowledge that shows late */
+	k.req.ack_lag = 4;
+	CHECK(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS) == NULL, "an acknowledge on the fifth read");
+
+	/* what goes wrong, and that it stops the client until it is started again */
+	k.wrong_token = true;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "no response from the CPM") && c.dropped == 1, "a response with another token: not taken");
+	k.wrong_token = false;
+	unsigned before = k.requests;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "the CPM's mailbox has not been started") && k.requests == before, "and nothing more is sent");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started again");
+	k.lpb_state[CPM_SS_DPU] = 3;
+	CHECK(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS) == NULL && state == 3 && k.bad_headers == 0 && k.bad_seq == 0, "and it works again, slots and numbers from the start");
+
+	k.wrong_service = true;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "no response from the CPM"), "a response from another service: not taken");
+	k.wrong_service = false;
+	CHECK(cpm_start(&c, POLLS) == NULL, "started again");
+	k.no_response = true;
+	CHECK(IS(cpm_reset(&c, 5, 2, true, POLLS), "no response from the CPM"), "no response: said");
+	k.no_response = false;
+	CHECK(cpm_start(&c, POLLS) == NULL, "started again");
+	k.no_response = true;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "no response from the CPM"), "a request the CPM does not answer in time");
+	k.no_response = false;
+	CHECK(cpm_start(&c, POLLS) == NULL, "started again");
+	k.stale_first = true;
+	k.lpb_state[CPM_SS_DPU] = 3;
+	state = 0;
+	CHECK(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS) == NULL && state == 3, "its late answer is not taken for the next request's");
+	k.stale_first = false;
+	k.start_over_instead = true;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "the CPM started the queue protocol over") && !c.started, "the CPM starting over: said, the client stopped");
+	k.start_over_instead = false;
+	CHECK(cpm_start(&c, POLLS) == NULL, "started again");
+	k.no_ack = true;
+	CHECK(IS(cpm_power_get(&c, CPM_SS_DPU, &state, POLLS), "the CPM did not acknowledge the request"), "no acknowledge: said");
+	CHECK(IS(cpm_start(&c, POLLS), "the CPM did not acknowledge the start-over message") && !c.started, "nor of a start");
+	k.no_ack = false;
+
+	/* mailboxes that are not what this expects */
+	make(&k, &c);
+	c.req.slots = 0;
+	CHECK(IS(cpm_start(&c, POLLS), "the mailboxes are not two queues of four-word messages") && k.inits == 0 && k.req.config == 0, "no slots: nothing written");
+	make(&k, &c);
+	c.resp.words = 2;
+	CHECK(IS(cpm_start(&c, POLLS), "the mailboxes are not two queues of four-word messages"), "two-word messages: refused");
+	make(&k, &c);
+	c.req.msg_off = 0x40;
+	CHECK(IS(cpm_start(&c, POLLS), "the mailboxes are not two queues of four-word messages"), "message registers somewhere unknown: refused");
+}
+
+int
+main(void)
+{
+	msg_tests();
+	call_tests();
+	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
+	return failed ? 1 : 0;
+}

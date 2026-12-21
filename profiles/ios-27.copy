@@ -159,6 +159,17 @@ drivers/display/dpu/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
 # the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
 drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
 drivers/display/panel/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
+# the Pixel 10's power-management processor (lga_cpm=): its mailbox client and the plain-C parts it is made of
+drivers/soc/lga/hakios.lga_cpm.c bsd/dev/hakios.lga_cpm.c optional scion_frankel
+drivers/soc/lga/hakios.lga_cpm.h bsd/dev/hakios.lga_cpm.h
+drivers/soc/lga/hakios.cpm_msg.h bsd/dev/hakios.cpm_msg.h
+drivers/soc/lga/hakios.mba_q.h bsd/dev/hakios.mba_q.h
+drivers/soc/lga/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
+drivers/soc/lga/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
+# what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
+drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
+drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
+drivers/soc/pci/hakios.dwc_pcie_regs.h bsd/dev/hakios.dwc_pcie_regs.h
 drivers/display/panel/hakios.gs_panels.h bsd/dev/hakios.gs_panels.h
 drivers/audio/abox/hakios.exynos_abox.c bsd/dev/hakios.exynos_abox.c
 drivers/audio/codec/hakios.max98512.c bsd/dev/hakios.max98512.c
