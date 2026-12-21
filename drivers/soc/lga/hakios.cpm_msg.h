@@ -72,9 +72,18 @@
 #define CPM_SS_HSIO_N           23              /* PCIe port 0 (the modem), UFS's neighbours */
 #define CPM_SS_HSIO_S           24              /* PCIe port 1 (Wi-Fi), UFS */
 
+/* the subsystems whose inner power domains LPCM switches, by LPCM's own numbers (they are not the LPB's) */
+#define CPM_PD_DPU              0
+#define CPM_PD_HSIO_S           1
+#define CPM_PD_HSIO_N           2
+#define CPM_PD_HSIO_PCIE        1               /* the PCIe port's domain, in HSIO_N and in HSIO_S alike */
 /* LPCM: payload 0 = command | subsystem << 8 | id << 16 | operation << 24 */
 #define CPM_LPCM_SET_PD         1               /* operation: 1 on, 0 off */
 #define CPM_LPCM_SET_CLK        2               /* operation: 0 prepare, 1 unprepare, 2 is it on */
+#define CPM_CLK_PREPARE         0
+#define CPM_CLK_UNPREPARE       1
+#define CPM_CLK_GATE            1               /* payload 1 of a prepare or unprepare: the gate itself, */
+#define CPM_CLK_AUTO_GATE       2               /* or the CPM gating the clock by itself while unused */
 #define CPM_LPCM_SET_RST        4               /* operation: 0 assert, 1 deassert */
 #define CPM_LPCM_WORD(cmd, ss, id, op) \
 	((uint32_t)(cmd) | ((uint32_t)(ss) << 8) | ((uint32_t)(id) << 16) | ((uint32_t)(op) << 24))

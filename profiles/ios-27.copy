@@ -166,6 +166,15 @@ drivers/soc/lga/hakios.cpm_msg.h bsd/dev/hakios.cpm_msg.h
 drivers/soc/lga/hakios.mba_q.h bsd/dev/hakios.mba_q.h
 drivers/soc/lga/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
+# the Pixel 10's pads (lga_gpio=) and its PCIe ports (lga_pcie=): the modem's and Wi-Fi's way in
+drivers/soc/lga/hakios.lga_gpio.c bsd/dev/hakios.lga_gpio.c optional scion_frankel
+drivers/soc/lga/hakios.lga_gpio.h bsd/dev/hakios.lga_gpio.h
+drivers/soc/lga/hakios.lga_pad.h bsd/dev/hakios.lga_pad.h
+drivers/soc/lga/hakios.lga_pcie.c bsd/dev/hakios.lga_pcie.c optional scion_frankel
+drivers/soc/lga/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
+drivers/soc/lga/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
+drivers/soc/lga/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
+drivers/soc/lga/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h

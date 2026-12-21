@@ -432,11 +432,14 @@ ktrace-bg	k
 lga_cpm	k
 lga_dpu	k
 lga_fb_dump	k
+lga_gpio	k
 lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
 lga_panel_kind	k
+lga_pcie	k
+lga_pcie_port	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k

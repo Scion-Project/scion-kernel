@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1027 arguments**: 915 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1030 arguments**: 918 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -781,7 +781,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (334)
+## User space (337)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -960,11 +960,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
+| `lga_gpio` | K | `hakios.lga_gpio.c` | `CONFIG_LGA_GPIO` |  |
 | `lga_kick` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_KICK` |  |
 | `lga_panel` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL` |  |
 | `lga_panel_brightness` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_BRIGHTNESS` |  |
 | `lga_panel_dsi` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_DSI` |  |
 | `lga_panel_kind` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_KIND` |  |
+| `lga_pcie` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE` |  |
+| `lga_pcie_port` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE_PORT` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |

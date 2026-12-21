@@ -1,0 +1,82 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# The Pixel 10's pads and PCIe ports, as this kernel drives them (drivers/soc/lga/hakios.lga_pad.h one pad,
+# hakios.lga_pcie_seq.h a port from switched off to a trained link and back, hakios.lga_pcie_ports.h the two ports'
+# facts; what drivers/soc/lga/hakios.lga_gpio.c and hakios.lga_pcie.c are made of) on this machine:
+# tools/lga_pcie_test.c built against them under the address and undefined-behaviour sanitizers and run against a
+# made-up pin controller and a model of a port that counts what a real one would not forgive. The headers are plain C.
+# Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
+# would not have caught that mistake.
+# usage: tools/lga-pcie-test.sh
+set -e
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+build() {       # build <include dir> <output>
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/pci tools/lga_pcie_test.c -o "$2"
+}
+build drivers/soc/lga "$tmp/lga_pcie_test"
+"$tmp/lga_pcie_test"
+
+n=0
+mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
+	n=$((n + 1))
+	mkdir "$tmp/m$n"
+	cp drivers/soc/lga/*.h "$tmp/m$n/"
+	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
+import sys
+path, was, bad = sys.argv[1:]
+text = open(path).read()
+if text.count(was) != 1:
+    sys.exit("lga-pcie-test: the line of a mistake is not there exactly once: " + was)
+open(path, "w").write(text.replace(was, bad))
+PY
+	build "$tmp/m$n" "$tmp/m$n/test"
+	if "$tmp/m$n/test" >/dev/null 2>&1; then
+		echo "lga-pcie-test: NOT CAUGHT: $4" >&2
+		exit 1
+	fi
+	echo "lga-pcie-test: caught: $4"
+}
+mistake hakios.lga_pad.h '#define LGA_PAD_TX_DOUT         (1u << 2)' '#define LGA_PAD_TX_DOUT         (1u << 1)' 'the level written into the pull'
+mistake hakios.lga_pad.h 'uint32_t tx = b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK;' 'uint32_t tx = b->rd32(b->ctx, off);' 'a pad driven low still carrying the old level'
+mistake hakios.lga_pad.h 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad < b->pads;' 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad <= b->pads;' 'a pad past the end of the controller'
+mistake hakios.lga_pad.h 'b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT)' 'b->rd32(b->ctx, off) & LGA_PAD_TX_DOUT' 'the pull lost when a pad is let go'
+mistake hakios.lga_pcie_seq.h 'const uint8_t order[] = { p->rst_init, p->rst_power_up, p->rst_perst };' 'const uint8_t order[] = { p->rst_perst, p->rst_power_up, p->rst_init };' 'the resets released in the wrong order'
+mistake hakios.lga_pcie_seq.h '	/* the endpoint in reset before anything of the port wakes */
+	why = hw->pad(hw->ctx, p->bank, p->perst_pad, false);' '	why = NULL;' 'PERST# not held low before the port wakes'
+mistake hakios.lga_pcie_seq.h '		if (why) {
+			lga_pcie_hold(hw, p, i);
+		}' '' 'resets left released after one was refused'
+mistake hakios.lga_pcie_seq.h '	if (why) {
+		(void)hw->domain(hw->ctx, p->pd_group, p->pd_id, false);
+		if (p->aux_clock != LGA_PCIE_NO_CLOCK) {
+			(void)hw->aux_clock(hw->ctx, p->lpcm, p->aux_clock, false);
+		}
+	}
+	return why;' '	return why;' 'the clock left running after the domain was refused'
+mistake hakios.lga_pcie_seq.h 'if (++polls > LGA_PCIE_SRAM_POLLS) {' 'if (++polls > 0) {' 'the PHY not waited for'
+mistake hakios.lga_pcie_seq.h '	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_SRAM_EXT_LD_DONE);
+' '' 'the PHY let go without its firmware accepted'
+mistake hakios.lga_pcie_seq.h 'LGA_PCIE_AW_VC_MASK | LGA_PCIE_AR_VC_MASK, LGA_PCIE_VC(1, 1)' 'LGA_PCIE_AW_VC_MASK | LGA_PCIE_AR_VC_MASK, LGA_PCIE_VC(1, 0)' 'reads left on channel 0'
+mistake hakios.lga_pcie_seq.h '	hw->wait_us(hw->ctx, p->perst_delay_us);
+' '' 'the link started the moment PERST# is released'
+mistake hakios.lga_pcie_seq.h '		hw->wait_us(hw->ctx, LGA_PCIE_ENABLE_US);
+' '' 'PERST# released the moment the endpoint has power'
+mistake hakios.lga_pcie_seq.h '	if (why) {
+		lga_pcie_link_stop(hw, p);
+		return why;
+	}' '	if (why) {
+		return why;
+	}' 'the endpoint left powered after PERST# was refused'
+mistake hakios.lga_pcie_seq.h '== LGA_PCIE_LINKUP &&' '!= 0 &&' 'a link counted as up with only one of its layers'
+mistake hakios.lga_pcie_seq.h '	       !(dwc_dbi_rd(core, DWC_PORT_DEBUG1) & DWC_DEBUG1_IN_TRAINING);' '	       (dwc_dbi_rd(core, DWC_PORT_DEBUG1) | 1);' 'a link counted as up while it trains'
+mistake hakios.lga_pcie_seq.h 'for (unsigned polls = 0; polls <= LGA_PCIE_LINK_POLLS; polls++) {' 'for (unsigned polls = 0; polls < LGA_PCIE_LINK_POLLS; polls++) {' 'one poll too few for the link'
+mistake hakios.lga_pcie_seq.h '	lga_pcie_link_stop(hw, p);
+	return "the link never came up";' '	(void)p;
+	return "the link never came up";' 'a link that never trained left started'
+mistake hakios.lga_pcie_seq.h '	lga_pcie_hold(hw, p, 4);
+	(void)hw->domain(hw->ctx, p->pd_group, p->pd_id, false);' '	(void)hw->domain(hw->ctx, p->pd_group, p->pd_id, false);
+	lga_pcie_hold(hw, p, 4);' 'the domain switched off before its resets are held'
+mistake hakios.lga_pcie_ports.h 'CPM_SS_HSIO_S, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, 6, 4, 2, 0, 1, 0x10,' 'CPM_SS_HSIO_S, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, 6, 2, 3, 0, 1, 0x10,' 'the Wi-Fi port given the modem port reset numbers'
+echo "lga-pcie-test: $n mistakes, all caught"

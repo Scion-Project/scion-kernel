@@ -125,6 +125,19 @@ hakios_lga_cpm_power_set(uint8_t subsystem, bool on)
 }
 
 const char *
+hakios_lga_cpm_domain(uint8_t group, uint8_t id, bool on)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a power domain", cpm_domain(&client, group, id, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
 hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released)
 {
 	const char *why;
@@ -145,6 +158,19 @@ hakios_lga_cpm_clock(uint8_t block, uint8_t id, bool running)
 	why = refusal();
 	if (why == NULL) {
 		why = done("a clock", cpm_clock(&client, block, id, running, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a clock's gating", cpm_clock_auto(&client, block, id, allowed, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

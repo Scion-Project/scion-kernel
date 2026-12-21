@@ -50,6 +50,8 @@ mistake hakios.cpm_call.h 'mba_q_restart(&c->req);                 /* the start-
 mistake hakios.cpm_call.h '	mba_q_restart(&c->resp);
 	c->seq = CPM_SEQ_FIRST;' '	c->seq = CPM_SEQ_FIRST;' 'the response slots not counted from 0 after a start'
 mistake hakios.cpm_call.h 'c->token = (uint8_t)((c->token + 1) % CPM_TOKENS);' '(void)c;' 'the same token for every request'
+mistake hakios.cpm_ops.h 'running ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, CPM_CLK_GATE, polls' 'running ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, 0, polls' 'a clock switched without saying which of its gates'
+mistake hakios.cpm_ops.h 'CPM_LPCM_SET_PD, group, id, on ? 1 : 0' 'CPM_LPCM_SET_PD, id, group, on ? 1 : 0' 'a power domain and its subsystem swapped'
 mistake hakios.cpm_ops.h 'if (r[1] != (on ? CPM_LPB_PWRUP_STARTED : CPM_LPB_PWRDN_STARTED)) {' 'if (0) {' 'a failed power switch waited for'
 mistake hakios.cpm_ops.h 'return "the CPM started switching the subsystem and never reported the end";' 'return NULL;' 'a power-up whose end never came counted as done'
 mistake hakios.cpm_ops.h 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER && msg[1] == subsystem' 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER' 'the end of another subsystem taken for this one'

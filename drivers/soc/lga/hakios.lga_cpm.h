@@ -13,8 +13,12 @@
 /* subsystem: hakios.cpm_msg.h's CPM_SS_*; state: the CPM's own word (see hakios.cpm_ops.h) */
 const char *hakios_lga_cpm_power_get(uint8_t subsystem, uint32_t *state);
 const char *hakios_lga_cpm_power_set(uint8_t subsystem, bool on);
+/* group: CPM_PD_*; id: the domain's number in it (the device tree's subdomain-id) */
+const char *hakios_lga_cpm_domain(uint8_t group, uint8_t id, bool on);
 /* block: the device tree's lpcm-id; id: the reset's or clock's number in it */
 const char *hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released);
 const char *hakios_lga_cpm_clock(uint8_t block, uint8_t id, bool running);
+/* whether the CPM may stop the clock by itself while nothing needs it */
+const char *hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */
