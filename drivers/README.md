@@ -12,12 +12,12 @@ drivers/
 ├── soc/pci/            what every PCIe root complex shares: a function's configuration space, the DesignWare core's common part
 ├── soc/spi/            the DesignWare SPI master any SoC with one shares
 ├── soc/spmi/           SmartDV's SPMI master, reads only
-├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses, the SPMI bus
+├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses, the SPMI bus, the GPU's power
 ├── usb/                DWC3 in device mode, CDC-ACM, the Exynos glue
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)
 ├── media/mfc/          the video codec
-├── gpu/                adreno/, mali/, vgpu/, and the IOKit object user space talks to
+├── gpu/                adreno/, mali/, pvr/ (PowerVR, the Pixel 10's), vgpu/, and the IOKit object user space talks to
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it)
 ├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, codec/
 ├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub); the S9's keys

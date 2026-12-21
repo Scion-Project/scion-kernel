@@ -83,3 +83,11 @@ driver LGA_SPMI
 	help    the Pixel 10's SPMI bus, the wires its power chips hang on (SmartDV's master, polled), for the kernel's other
 	help    drivers ("hakios.lga_spmi.h"): lga_spmi=1 a look, nothing written; 2 the stock settings written and chips'
 	help    registers may be read. Read only: there is no command in it that writes to a chip. Not run on a phone
+
+driver LGA_GPU
+	file    bsd/dev/hakios.lga_gpu.c
+	requires LGA_CPM
+	default n
+	help    the Pixel 10's GPU (a PowerVR DXT-48-1536), first step: lga_gpu=1 a look at its subsystem's state; 2 the GPU
+	help    powered, its identity and status registers said, its clock checked, and powered off again. Needs lga_cpm=3.
+	help    No firmware, no drawing yet. Not run on a phone

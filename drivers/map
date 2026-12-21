@@ -289,6 +289,9 @@ soc/lga bsd/dev/hakios.lga_spi.c
 soc/lga bsd/dev/hakios.lga_spi.h
 soc/spi bsd/dev/hakios.dw_ssi.h
 soc/spi bsd/dev/hakios.dw_ssi_regs.h
+soc/lga bsd/dev/hakios.lga_gpu.c
+soc/lga bsd/dev/hakios.lga_gpu_seq.h
+gpu/pvr bsd/dev/hakios.pvr_core.h
 soc/lga bsd/dev/hakios.lga_spmi.c
 soc/lga bsd/dev/hakios.lga_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi.h

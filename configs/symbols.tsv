@@ -416,6 +416,7 @@ LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the vers
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
+LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered

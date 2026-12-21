@@ -53,6 +53,10 @@ In the repository:
   author's own, MIT by their headers ("Copyright (c) 2026 hackios contributors" as the source states it), used in Scion with
   the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
   UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
+- The Pixel 10's GPU bring-up: the order of the power-up steps, the registers surveyed and the timer check in
+  drivers/soc/lga/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
+  passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen, with his permission). The code here is rewritten; the credit for finding the sequence is his.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
