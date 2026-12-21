@@ -77,6 +77,14 @@ driver LGA_SPI
 	help    3 drivers may send messages. Bus 15, the modem's boot bus, is the one known so far. Needs LGA_CPM (lga_cpm=3)
 	help    and LGA_GPIO (lga_gpio=2). Not run on a phone
 
+driver LGA_EXIT
+	file    bsd/dev/hakios.lga_exit.c
+	default n
+	help    the Pixel 10's ways out of a run, for a kernel that has none of its own on this board (the ios-27 tree's):
+	help    restart and power-off by PSCI through the boot shim, a panic's restart (lga_exit_panic=0: it stays), and a
+	help    run that ends by itself (lga_exit_after=N seconds). lga_exit=0 turns it off. Nothing is written anywhere.
+	help    Not run on a phone
+
 driver LGA_I2C
 	file    bsd/dev/hakios.lga_i2c.c
 	requires LGA_CPM LGA_GPIO

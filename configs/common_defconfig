@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1123 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1128 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (82)
+# Drivers built in (83)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -196,6 +196,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers ("hakios.lga_spi.h"): ... [hakios.lga_spi.c]
 # CONFIG_HAKIOS_LGA_SPI is not set
 
+# the Pixel 10's ways out of a run, for a kernel that has none of its own on this board (the ios-27 tree's): restart ... [hakios.lga_exit.c]
+# CONFIG_HAKIOS_LGA_EXIT is not set
+
 # the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers ("hakios.lga_i2c.h"): ... [hakios.lga_i2c.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_I2C is not set
 
@@ -269,7 +272,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (176)
+# CPU, memory and boot (177)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -442,6 +445,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_PROCESSOR_EXIT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_RAMLOG is not set
 
 # read by the patch to Apple's files, 1100-virtio-pci-transport.patch, loader.c (kernel and loader)
 # CONFIG_RD is not set
@@ -2299,7 +2305,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (348)
+# User space (351)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2829,6 +2835,15 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_DPU is not set
+
+# read by hakios.lga_exit.c (kernel)
+# CONFIG_LGA_EXIT is not set
+
+# read by hakios.lga_exit.c (kernel)
+# CONFIG_LGA_EXIT_AFTER is not set
+
+# a panic does not restart the phone: its text stays on the screen (hold Power to leave)
+# CONFIG_LGA_EXIT_PANIC is not set
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_FB_DUMP is not set

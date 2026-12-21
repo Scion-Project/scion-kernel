@@ -185,6 +185,11 @@ drivers/soc/spi/hakios.dw_ssi_regs.h bsd/dev/hakios.dw_ssi_regs.h
 # the Pixel 10's I2C buses (lga_i2c=) over the DesignWare I2C master every SoC with one shares (drivers/soc/i2c)
 drivers/soc/lga/hakios.lga_i2c.c bsd/dev/hakios.lga_i2c.c optional scion_frankel
 drivers/soc/lga/hakios.lga_i2c.h bsd/dev/hakios.lga_i2c.h
+# the Pixel 10's restart and power-off (PSCI through the shim), and the console kept in a ramoops zone across a restart
+# (the zone's writer, for pexpert/arm/pe_serial.c's "sweet-ramlog")
+drivers/soc/lga/hakios.lga_exit.c bsd/dev/hakios.lga_exit.c optional scion_frankel
+drivers/soc/lga/hakios.lga_exit.h bsd/dev/hakios.lga_exit.h
+drivers/soc/pstore/hakios.pstore_ram.h pexpert/arm/hakios.pstore_ram.h
 drivers/soc/i2c/hakios.dw_i2c.h bsd/dev/hakios.dw_i2c.h
 drivers/soc/i2c/hakios.dw_i2c_regs.h bsd/dev/hakios.dw_i2c_regs.h
 # the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS

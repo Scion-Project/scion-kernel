@@ -431,6 +431,9 @@ ksample_us	k
 ktrace-bg	k
 lga_cpm	k
 lga_dpu	k
+lga_exit	k
+lga_exit_after	k
+lga_exit_panic	k
 lga_fb_dump	k
 lga_flash	k
 lga_flash_ma	k
@@ -605,6 +608,7 @@ press_power_ms	k
 privs	k
 processor_exit	k
 pthread_mutex_default_policy	k
+ramlog	k
 rd	kl
 rec_mb	k
 rec_ring	k

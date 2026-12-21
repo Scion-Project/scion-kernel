@@ -291,6 +291,9 @@ soc/spi bsd/dev/hakios.dw_ssi.h
 soc/spi bsd/dev/hakios.dw_ssi_regs.h
 soc/lga bsd/dev/hakios.lga_i2c.c
 soc/lga bsd/dev/hakios.lga_i2c.h
+soc/lga bsd/dev/hakios.lga_exit.c
+soc/lga bsd/dev/hakios.lga_exit.h
+soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
 camera/flash bsd/dev/hakios.lga_flash.c

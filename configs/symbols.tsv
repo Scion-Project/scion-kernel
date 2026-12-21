@@ -414,6 +414,9 @@ KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
+LGA_EXIT	arg	lga_exit	User space	k	hakios.lga_exit.c	
+LGA_EXIT_AFTER	arg	lga_exit_after	User space	k	hakios.lga_exit.c	
+LGA_EXIT_PANIC	arg	lga_exit_panic	User space	k	hakios.lga_exit.c	a panic does not restart the phone: its text stays on the screen (hold Power to leave)
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
 LGA_FLASH	arg	lga_flash	User space	k	hakios.lga_flash.c	a look: the enable pad high, the chip's ID and registers read and said, the pad low again
 LGA_FLASH_MA	arg	lga_flash_ma	User space	k	hakios.lga_flash.c	
@@ -580,6 +583,7 @@ PRESS_POWER_MS	arg	press_power_ms	Touch and buttons	k	hakios.buttons.c
 PRIVS	arg	privs	Security stand-ins	k	kern_minimac.c	
 PROCESSOR_EXIT	arg	processor_exit	CPU, memory and boot	k	(patch)	
 PTHREAD_MUTEX_DEFAULT_POLICY	arg	pthread_mutex_default_policy	User space	k	0019-stage-libpthread.patch	
+RAMLOG	arg	ramlog	CPU, memory and boot	k	(patch)	
 RD	arg	rd	CPU, memory and boot	kl	(patch),1100-virtio-pci-transport.patch,loader.c	
 REC_MB	arg	rec_mb	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 REC_RING	arg	rec_ring	GPU and display	k	MiniIOMobileFramebuffer.cpp	
