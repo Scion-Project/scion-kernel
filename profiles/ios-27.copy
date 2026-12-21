@@ -185,6 +185,16 @@ drivers/soc/spi/hakios.dw_ssi_regs.h bsd/dev/hakios.dw_ssi_regs.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h
+drivers/soc/lga/hakios.lga_gpu_ta.h bsd/dev/hakios.lga_gpu_ta.h
+# the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
+drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
+drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h
+drivers/soc/trusty/hakios.trusty_ffa.h bsd/dev/hakios.trusty_ffa.h
+drivers/soc/trusty/hakios.trusty_le.h bsd/dev/hakios.trusty_le.h
+drivers/soc/trusty/hakios.trusty_link.h bsd/dev/hakios.trusty_link.h
+drivers/soc/trusty/hakios.trusty_smc.h bsd/dev/hakios.trusty_smc.h
+drivers/soc/trusty/hakios.trusty_tipc.h bsd/dev/hakios.trusty_tipc.h
+drivers/soc/trusty/hakios.trusty_vring.h bsd/dev/hakios.trusty_vring.h
 drivers/gpu/pvr/hakios.pvr_core.h bsd/dev/hakios.pvr_core.h
 # the Pixel 10's SPMI bus (lga_spmi=), read only, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
 # the MAX77779's fuel gauge and charger state (max77779=), handed to HakiosBattery

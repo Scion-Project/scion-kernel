@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "hakios.lga_gpu_seq.h"
+#include "hakios.lga_gpu_ta.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -279,9 +280,29 @@ refusals(void)
 	CHECK(is(lga_gpu_power_off(&hw, &s), "the CPM would not switch it off") && m.last_gate == 8, "the CPM's refusal to switch off is passed on, the gate closed first");
 }
 
+/* The GPU's service in Trusty: its ping and its answers, the bytes restated. */
+static void
+service(void)
+{
+	uint8_t req[8], ok[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, refused[8] = { 0, 0, 0, 0, 0x34, 0x12, 0, 0x80 }, other[8] = { 1, 0, 0, 0, 0, 0, 0, 0 };
+	uint32_t result = 99;
+
+	memset(req, 0xff, sizeof(req));
+	lga_gpu_ta_ping(req);
+	CHECK(memcmp(req, ok, 8) == 0, "a ping is eight zero bytes");
+	CHECK(strcmp(LGA_GPU_TA_PORT, "com.android.trusty.pixel_gpu") == 0, "the service's port");
+	CHECK(lga_gpu_ta_answer(0, ok, 8, &result) == NULL && result == 0, "an answer to the ping");
+	CHECK(lga_gpu_ta_answer(0, refused, 8, &result) == NULL && result == 0x80001234, "a refusal's result, all four bytes");
+	result = 99;
+	CHECK(lga_gpu_ta_answer(0, other, 8, &result) != NULL && result == 99, "an answer to another command");
+	CHECK(lga_gpu_ta_answer(1, other, 8, &result) == NULL, "the command asked is the one compared");
+	CHECK(lga_gpu_ta_answer(0, ok, 7, &result) != NULL && lga_gpu_ta_answer(0, ok, 12, &result) != NULL, "an answer of another length");
+}
+
 int
 main(void)
 {
+	service();
 	identity();
 	up_and_down();
 	refusals();

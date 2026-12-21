@@ -393,8 +393,10 @@ jobs:
         run: sh tools/dw-ssi-test.sh
       - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/smartdv-spmi-test.sh
-      - name: The Pixel 10's GPU from off to a powered, clocked, identified PowerVR core and back (hakios.lga_gpu_seq.h, hakios.pvr_core.h) against a model that counts any access while the subsystem is off, the core touched behind a closed gate or without a valid clock, and thirty mistakes each caught (sanitizers)
+      - name: The Pixel 10's GPU from off to a powered, clocked, identified PowerVR core and back (hakios.lga_gpu_seq.h, hakios.pvr_core.h) against a model that counts any access while the subsystem is off, the core touched behind a closed gate or without a valid clock, the messages of its service in Trusty (hakios.lga_gpu_ta.h), and thirty-four mistakes each caught (sanitizers)
         run: sh tools/lga-gpu-test.sh
+      - name: The link to Trusty, the Pixel 10's secure side (hakios.trusty_smc.h, _ffa.h, _vring.h, _tipc.h, _link.h) against a model of Trusty that takes FF-A's descriptions apart, runs the two queues from its side and has services that echo, refuse and stay silent, and sixty-nine mistakes each caught (sanitizers)
+        run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)

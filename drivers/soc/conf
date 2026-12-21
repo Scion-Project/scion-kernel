@@ -84,10 +84,18 @@ driver LGA_SPMI
 	help    drivers ("hakios.lga_spmi.h"): lga_spmi=1 a look, nothing written; 2 the stock settings written and chips'
 	help    registers may be read. Read only: there is no command in it that writes to a chip. Not run on a phone
 
+driver TRUSTY
+	file    bsd/dev/hakios.trusty.c
+	default n
+	help    the link to Trusty, the secure side's operating system on Google's Tensor phones: trusty=1 its build, API and
+	help    FF-A version said (fast calls only); 2 the link brought up for other drivers' channels to its services;
+	help    trusty_port=<name> one port asked for. Polled, from the boot CPU. Not run on a phone
+
 driver LGA_GPU
 	file    bsd/dev/hakios.lga_gpu.c
-	requires LGA_CPM
+	requires LGA_CPM TRUSTY
 	default n
-	help    the Pixel 10's GPU (a PowerVR DXT-48-1536), first step: lga_gpu=1 a look at its subsystem's state; 2 the GPU
-	help    powered, its identity and status registers said, its clock checked, and powered off again. Needs lga_cpm=3.
-	help    No firmware, no drawing yet. Not run on a phone
+	help    the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU
+	help    powered, its identity and status registers said, its clock checked, and powered off again (needs lga_cpm=3);
+	help    3 its service inside Trusty asked whether it is there (needs trusty=2). No firmware, no drawing yet. Not run
+	help    on a phone
