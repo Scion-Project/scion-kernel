@@ -17,6 +17,7 @@ carries it. The runner itself (poller, build jobs, status page, its lists of kno
 | main runner | a MacBook while it is awake, on AC power and not paused; the Mac mini otherwise | every step of check.yml that works on macOS (all but the Linux-only ones below) | `scion-ci/check` |
 | Linux runner | the VPS | only the steps that need Linux (listed below) | `scion-ci/check-linux` |
 | build: kernel | the Mac mini | the S9 iOS 27 kernel from main (`OS_PROFILE=ios-27 make kernel`, the pinned fork) | `scion-ci/build/kernel-s9-ios27` |
+| build: Pixel 10 kernel | the Mac mini | the Pixel 10's iOS 27 kernel from main (`MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel`), then started in QEMU through the Tensor G5's shim and `xnuloader` to process 1 off QEMU's UFS device (`qemu/frankel-ios27-gate.sh`); says the kernel is whole, not that it runs on a phone | `scion-ci/build/kernel-p10-ios27` |
 | build: Metal bundle | the Mac mini | `StarbiteMetal.bundle` with the native driver (build-host, rust, bridge, mk-panvk27, `mk-bundle27.sh`, native driver in by default) | `scion-ci/build/metal-bundle` |
 | build: S9 16.5 compile pack | the Mac mini | the S9's ios-16.5 kernel and its compile pack only (low priority: after the others, at most every 6 hours) | `scion-ci/build/ksyntax-s9-ios16` |
 | build: S8 16.5 compile pack | the Mac mini | the same for the S8 (dreamlte) | `scion-ci/build/ksyntax-s8-ios16` |

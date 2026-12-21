@@ -395,6 +395,8 @@ jobs:
         run: sh tools/dw-i2c-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/lm3644-test.sh
+      - name: The last battery report kept for the ios-27 tree's power source on the Pixel 10 (hakios.battery_latest.h) - what can be a battery, when it goes stale, the units, charging against full - and thirty mistakes each caught (sanitizers)
+        run: sh tools/battery-latest-test.sh
       - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/smartdv-spmi-test.sh
       - name: The Pixel 10's GPU from off to a powered, clocked, identified PowerVR core and back (hakios.lga_gpu_seq.h, hakios.pvr_core.h) against a model that counts any access while the subsystem is off, the core touched behind a closed gate or without a valid clock, the messages of its service in Trusty (hakios.lga_gpu_ta.h), and thirty-four mistakes each caught (sanitizers)

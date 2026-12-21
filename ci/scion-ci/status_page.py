@@ -62,7 +62,7 @@ def features(ci):
 
 
 CONTEXTS = [("scion-ci/check", "check (mini)"), ("scion-ci/check-linux", "check-linux (VPS)"),
-            ("scion-ci/build/kernel-s9-ios27", "build: S9 kernel"), ("scion-ci/build/metal-bundle", "build: Metal bundle"),
+            ("scion-ci/build/kernel-s9-ios27", "build: S9 kernel"), ("scion-ci/build/kernel-p10-ios27", "build: Pixel 10 kernel"), ("scion-ci/build/metal-bundle", "build: Metal bundle"),
             ("scion-ci/build/ksyntax-s9-ios16", "build: S9 16.5 compile pack"),
             ("scion-ci/build/ksyntax-s8-ios16", "build: S8 16.5 compile pack")]
 

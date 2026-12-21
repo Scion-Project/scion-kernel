@@ -569,7 +569,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (177)
+## CPU, memory and boot (178)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -621,6 +621,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `m3off` | K | `(patch)`, `sweet_m3off.c` | `CONFIG_M3OFF` |  |
 | `m3off_auto` | K | `(patch)` | `CONFIG_M3OFF_AUTO` |  |
 | `machine_name` | K | `GenericARMPE.cpp` | `CONFIG_MACHINE_NAME` |  |
+| `max77779` | K | `(patch)`, `hakios.max77779.c` | `CONFIG_MAX77779` |  |
 | `membench` | K | `hakios.cpufreq.c` | `CONFIG_MEMBENCH` |  |
 | `mfc` | KLU | `(patch)`, `hakios.exynos_mfc.c`, `inject_media.c`, `loader.c`, `starlte_mfc.c` | `CONFIG_MFC` |  |
 | `music-bridge` | K | `(patch)` | `CONFIG_MUSIC_BRIDGE` |  |
@@ -781,7 +782,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (349)
+## User space (348)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -982,7 +983,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `m3_flush` | K | `psci_smp.c` | `CONFIG_M3_FLUSH` |  |
 | `m3_ids` | K | `psci_smp.c` | `CONFIG_M3_IDS` |  |
 | `m3_prep` | K | `hakios.exynos_m3.c`, `hakios_arm_init.h`, `hakios_commpage.h` | `CONFIG_M3_PREP` |  |
-| `max77779` | K | `hakios.max77779.c` | `CONFIG_MAX77779` |  |
 | `max77779_s` | K | `hakios.max77779.c` | `CONFIG_MAX77779_S` |  |
 | `mc_ce` | K | `0280-osfmk-minicrypto.patch`, `mc_ce.c` | `CONFIG_MC_CE` |  |
 | `md0` | K | `1101-virtio-disk-as-md0.patch` | `CONFIG_MD0` |  |

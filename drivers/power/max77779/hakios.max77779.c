@@ -1,7 +1,8 @@
 /*
  * The Pixel 10's battery: the fuel gauge and the charger's state of its MAX77779, read over the phone's SPMI bus
  * (hakios.lga_spmi.c, so lga_spmi=2 has to be there too) and handed to HakiosBattery, the power source iOS reads
- * the charge from (hakios_battery_report(), drivers/power/hakios.battery.c). What the registers mean is plain C
+ * the charge from (hakios_battery_report(), drivers/power/hakios.battery.c; in the ios-27 tree, whose power source is
+ * its own SweetBattery, drivers/power/hakios.battery_latest.c keeps the report for it). What the registers mean is plain C
  * beside this file (hakios.max77779_fg.h), run on a computer (tools/max77779-test.sh).
  *
  * Read only, and not by promise alone: neither this file, nor the header, nor the bus underneath has a way to
