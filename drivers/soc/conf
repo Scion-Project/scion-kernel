@@ -76,3 +76,10 @@ driver LGA_SPI
 	help    ("hakios.lga_spi.h"): lga_spi=1 a look; 2 each known bus powered and 64 bytes sent through its own loopback;
 	help    3 drivers may send messages. Bus 15, the modem's boot bus, is the one known so far. Needs LGA_CPM (lga_cpm=3)
 	help    and LGA_GPIO (lga_gpio=2). Not run on a phone
+
+driver LGA_SPMI
+	file    bsd/dev/hakios.lga_spmi.c
+	default n
+	help    the Pixel 10's SPMI bus, the wires its power chips hang on (SmartDV's master, polled), for the kernel's other
+	help    drivers ("hakios.lga_spmi.h"): lga_spmi=1 a look, nothing written; 2 the stock settings written and chips'
+	help    registers may be read. Read only: there is no command in it that writes to a chip. Not run on a phone

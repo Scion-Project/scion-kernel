@@ -391,6 +391,10 @@ jobs:
         run: sh tools/lga-pcie-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
+      - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)
+        run: sh tools/smartdv-spmi-test.sh
+      - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
+        run: sh tools/max77779-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
       - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)

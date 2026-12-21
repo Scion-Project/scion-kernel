@@ -11,7 +11,8 @@ drivers/
 ├── soc/exynos/         what the Exynos family's drivers share: I2C and SPI on USI, ACPM, the big cluster, the secure OS
 ├── soc/pci/            what every PCIe root complex shares: a function's configuration space, the DesignWare core's common part
 ├── soc/spi/            the DesignWare SPI master any SoC with one shares
-├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses
+├── soc/spmi/           SmartDV's SPMI master, reads only
+├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses, the SPMI bus
 ├── usb/                DWC3 in device mode, CDC-ACM, the Exynos glue
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)
@@ -20,7 +21,7 @@ drivers/
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it)
 ├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, codec/
 ├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub); the S9's keys
-├── power/              battery, thermal, PMIC, frequency; exynos/ (TMU, power off), max77705/
+├── power/              battery, thermal, PMIC, frequency; exynos/ (TMU, power off), max77705/, max77779/ (the Pixel 10's gauge)
 ├── storage/            ufs/ (UFSHCI with per-SoC hooks), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)
 ├── bluetooth/          bcm4361/, the WCN6750's first step
