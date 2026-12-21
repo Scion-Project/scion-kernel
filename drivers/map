@@ -289,6 +289,12 @@ soc/lga bsd/dev/hakios.lga_spi.c
 soc/lga bsd/dev/hakios.lga_spi.h
 soc/spi bsd/dev/hakios.dw_ssi.h
 soc/spi bsd/dev/hakios.dw_ssi_regs.h
+soc/lga bsd/dev/hakios.lga_i2c.c
+soc/lga bsd/dev/hakios.lga_i2c.h
+soc/i2c bsd/dev/hakios.dw_i2c.h
+soc/i2c bsd/dev/hakios.dw_i2c_regs.h
+camera/flash bsd/dev/hakios.lga_flash.c
+camera/flash bsd/dev/hakios.lm3644.h
 soc/lga bsd/dev/hakios.lga_gpu.c
 soc/lga bsd/dev/hakios.lga_gpu_seq.h
 soc/lga bsd/dev/hakios.lga_gpu_ta.h

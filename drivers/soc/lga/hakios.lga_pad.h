@@ -4,16 +4,19 @@
  * block: one page of registers per pad, the pads in the order of the device tree's pin numbers.
  *
  *   +0x00 PARAM    drive strength and the input enable; their bits differ between kinds of pad, so not touched here
- *   +0x04 DMUXSEL  which function has the pad; read here, never written (the functions' numbers are per controller)
+ *   +0x04 DMUXSEL  which function has the pad: one bit set, bit n the pad's n-th function of at most nine. Function 0
+ *                  is the pad as a plain pad on every controller; the others are per controller and per pad
  *   +0x08 TXDATA   1:0 the pull (0 none, 1 down, 2 up, 3 strong up), bit 2 the level driven, bit 3 output enable
  *   +0x10 RXDATA   bit 0 the level at the pad
  *
  * A pad is driven by one write that sets the level and the output enable together and leaves the pull as it was, so
- * that it never drives the old level for a moment. A controller's registers are only there while its subsystem has
- * power; that is the caller's to know.
+ * that it never drives the old level for a moment. A pad is handed to a block (its second, third ... function) or
+ * taken back (function 0) only while this kernel is not driving it, so that a pad driven as a plain pad never fights
+ * the block it is handed to. A controller's registers are only there while its subsystem has power; that is the
+ * caller's to know.
  *
- * Sources: the register offsets and the fields of TXDATA and RXDATA are facts read from Google's GPL-2.0 pin
- * controller driver for the SoC (drivers/pinctrl/google); none of its code is here. Not yet run on a phone.
+ * Sources: the register offsets, the fields of TXDATA and RXDATA and DMUXSEL's one bit per function are facts read
+ * from Google's GPL-2.0 pin controller driver for the SoC (drivers/pinctrl/google); none of its code is here. Not yet run on a phone.
  */
 #ifndef _HAKIOS_LGA_PAD_H_
 #define _HAKIOS_LGA_PAD_H_
@@ -30,9 +33,11 @@
 #define LGA_PAD_TX_DOUT         (1u << 2)
 #define LGA_PAD_TX_OE           (1u << 3)
 #define LGA_PAD_RX_LEVEL        (1u << 0)
+#define LGA_PAD_FUNCTIONS       9u              /* at most, on any pad */
+#define LGA_PAD_PLAIN           0u              /* the function that makes it a plain pad */
 
 /* the pin controllers this kernel reaches; hakios.lga_gpio.c says where each is */
-enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_LSION, LGA_GPIO_BANKS };
+enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_LSION, LGA_GPIO_LSIOE, LGA_GPIO_LSIOS, LGA_GPIO_BANKS };
 
 struct lga_pads {
 	uint32_t (*rd32)(void *ctx, uint32_t off);
@@ -91,6 +96,33 @@ lga_pad_release(const struct lga_pads *b, uint32_t pad)
 	}
 	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
 	b->wr32(b->ctx, off, b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT));
+	return true;
+}
+
+/* which of its functions the pad is on, from DMUXSEL as read; LGA_PAD_FUNCTIONS if that is not one bit of the nine */
+static inline uint32_t
+lga_pad_function_of(uint32_t dmuxsel)
+{
+	for (uint32_t n = 0; n < LGA_PAD_FUNCTIONS; n++) {
+		if (dmuxsel == (1u << n)) {
+			return n;
+		}
+	}
+	return LGA_PAD_FUNCTIONS;
+}
+
+/* the pad put on its n-th function: refused while the pad is driven from here, or for a function no pad has */
+static inline bool
+lga_pad_function(const struct lga_pads *b, uint32_t pad, uint32_t n)
+{
+	if (!lga_pad_ok(b, pad) || n >= LGA_PAD_FUNCTIONS) {
+		return false;
+	}
+	uint32_t base = pad * LGA_PAD_STRIDE;
+	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_TX_OE) {
+		return false;
+	}
+	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL, 1u << n);
 	return true;
 }
 

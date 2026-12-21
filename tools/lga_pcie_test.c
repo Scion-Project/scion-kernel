@@ -58,6 +58,22 @@ pads(void)
 	pad_writes = 0;
 	CHECK(!lga_pad_drive(&b, 4, true) && !lga_pad_read(&b, 4, &s) && !lga_pad_release(&b, 9) && pad_writes == 0, "a pad the controller does not have");
 	CHECK(padreg[0][2] == 0 && padreg[3][2] == 0, "the neighbours untouched");
+	/* a pad's function: one bit in DMUXSEL, bit n the n-th function */
+	CHECK(lga_pad_function_of(1) == 0 && lga_pad_function_of(2) == 1 && lga_pad_function_of(0x100) == 8, "which function a pad is on");
+	CHECK(lga_pad_function_of(0) == 9 && lga_pad_function_of(3) == 9 && lga_pad_function_of(0x200) == 9 && lga_pad_function_of(5) == 9,
+	    "a DMUXSEL that is not one of the nine");
+	padreg[3][1] = 1;
+	padreg[3][2] = 0x2;             /* pulled up, not driven */
+	pad_writes = 0;
+	CHECK(lga_pad_function(&b, 3, 1) && padreg[3][1] == 2 && padreg[3][2] == 0x2 && pad_writes == 1, "handed to its second function in one write, the pull kept");
+	CHECK(lga_pad_function(&b, 3, 8) && padreg[3][1] == 0x100, "its ninth function");
+	CHECK(lga_pad_function(&b, 3, 0) && padreg[3][1] == 1, "and a plain pad again");
+	pad_writes = 0;
+	CHECK(!lga_pad_function(&b, 3, 9) && !lga_pad_function(&b, 4, 1) && pad_writes == 0 && padreg[3][1] == 1, "a function or a pad there is not");
+	padreg[3][2] = 0xa;             /* driven low from here */
+	CHECK(!lga_pad_function(&b, 3, 1) && pad_writes == 0 && padreg[3][1] == 1, "a pad this kernel is driving is not handed to a block");
+	padreg[3][1] = 0;
+	padreg[3][2] = 0;
 }
 
 /* ---- a port ---- */

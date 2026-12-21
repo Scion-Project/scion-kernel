@@ -307,6 +307,27 @@ No GPU driver is planned here, and none of this is copied. Facts from Google's `
 - **What a port would face:** Imagination's closed user-space driver expects this bridge and is not an option under iOS, Mesa has no Volcanic, the open firmware does not exist for this core
   and the phone's goes through a Trusty app. Metal on Vulkan needs a Vulkan first. The estimate in soc-support.md stands.
 
+## The cameras, a step at a time
+
+What is there (the stock device tree, Google's factory image CP3A.261005.005, overlay for board 0x703xx): four LWIS
+devices, `sensor-barghest` (rear wide, on an I3C bus), `sensor-dokkaebi` (front), `sensor-leshen-uw` (ultra-wide) and
+`sensor-dokkaebi-tele`, each with an actuator, OIS and EEPROM; their supplies from an SLG51002 (0x75) and an RT6160
+(0x77) on I2C bus 7 and from pads of the DA9188; the flash, an LM3644 (0x63), on the same bus. Google's kernel has no
+camera driver in the usual sense: LWIS hands register windows of the sensors, the CSI receivers and the ISP to the
+camera HAL, which holds the sensors' mode tables and the ISP's programming. None of that is public.
+
+| Step | What | State |
+|---|---|---|
+| 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
+| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | next |
+| 3 | The front camera's supplies in the stock tree's order, its clock and reset, its ID over I2C bus 8; everything off again | planned; the first rail writes, so with the owner present |
+| 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |
+| 5 | The ISP, or raw frames demosaiced on the CPU as the S9's first frames were, then iOS's capture interface | research |
+
+Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
+exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
+vendor partition are the owner's files, not ours to publish).
+
 ## What iOS 27 would need for this phone
 
 Not implemented, not planned in this repository: this is what the evidence says, for whoever does it. The kernel here is XNU 8796 (iOS 16.5).

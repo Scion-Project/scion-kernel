@@ -8,11 +8,14 @@
  *   hsion_pinctrl  0x0c580000  12 pads  in HSIO_N: PERST# of the modem's PCIe port (2)
  *   hsios_pinctrl  0x3c590000  15 pads  in HSIO_S: PERST# of the Wi-Fi port (0x0b), Wi-Fi's power (0x0d)
  *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus)
+ *   lsioe_pinctrl  0x3a200000  32 pads  in LSIO_E: the camera flash's I2C bus (0 and 1: clock and data of bus 7)
+ *   lsios_pinctrl  0x3be00000  55 pads  in LSIO_S: the camera flash's enable (22)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
  *   lga_gpio=2   ... and the kernel's other drivers may drive pads (hakios.lga_gpio.h)
- * Nothing is mapped without lga_gpio=. A pad's function (its mux) is never changed: it is as the boot loader left it,
- * and is said when a pad is first driven so that a pad on another function shows in the log.
+ * Nothing is mapped without lga_gpio=. A pad's function (its mux) is as the boot loader left it unless a driver asks
+ * for another (hakios_lga_gpio_function, also lga_gpio=2), which is said with what it was; it is also said when a pad
+ * is first driven, so that a pad on another function shows in the log.
  *
  * Sources: hakios.lga_pad.h says where the registers are from; the device tree for the addresses and the pads.
  * Compiled against stand-ins of the kernel's headers only. Not run on a phone.
@@ -37,6 +40,8 @@ static struct bank {
 	[LGA_GPIO_HSION] = { "hsion", 0x0c580000ULL, 12, 0 },
 	[LGA_GPIO_HSIOS] = { "hsios", 0x3c590000ULL, 15, 0 },
 	[LGA_GPIO_LSION] = { "lsion", 0x0da00000ULL, 8, 0 },
+	[LGA_GPIO_LSIOE] = { "lsioe", 0x3a200000ULL, 32, 0 },
+	[LGA_GPIO_LSIOS] = { "lsios", 0x3be00000ULL, 55, 0 },
 };
 
 static LCK_GRP_DECLARE(gpio_group, "hakios.lga_gpio");
@@ -103,6 +108,36 @@ hakios_lga_gpio_drive(enum lga_gpio_bank bank, uint32_t pad, bool high)
 		if (!lga_pad_drive(&b, pad, high)) {
 			why = "no such pad";
 		}
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_function(enum lga_gpio_bank bank, uint32_t pad, uint32_t function)
+{
+	struct lga_pads b;
+	struct lga_pad_state was;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && lga_pad_read(&b, pad, &was) && lga_pad_function_of(was.function) != function) {
+		say("lga_gpio: %s pad %u from function word %x to function %u\n", banks[bank].name, pad, was.function, function);
+		if (!lga_pad_function(&b, pad, function)) {
+			why = was.driven ? "the pad is driven from here: not handed to another function" : "no such function";
+		}
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_release(enum lga_gpio_bank bank, uint32_t pad)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_release(&b, pad)) {
+		why = "no such pad";
 	}
 	lck_mtx_unlock(&gpio_lock);
 	return why;

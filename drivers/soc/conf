@@ -58,8 +58,8 @@ driver LGA_GPIO
 	file    bsd/dev/hakios.lga_gpio.c
 	default n
 	help    the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"):
-	help    lga_gpio=1 pads may be read and the three keys are said once; 2 pads may be driven. A pad's function is never
-	help    changed. The Pixel 10's alone; not run on a phone
+	help    lga_gpio=1 pads may be read and the three keys are said once; 2 pads may be driven, and put on another of
+	help    their functions when a driver asks. The Pixel 10's alone; not run on a phone
 
 driver LGA_PCIE
 	file    bsd/dev/hakios.lga_pcie.c
@@ -76,6 +76,15 @@ driver LGA_SPI
 	help    ("hakios.lga_spi.h"): lga_spi=1 a look; 2 each known bus powered and 64 bytes sent through its own loopback;
 	help    3 drivers may send messages. Bus 15, the modem's boot bus, is the one known so far. Needs LGA_CPM (lga_cpm=3)
 	help    and LGA_GPIO (lga_gpio=2). Not run on a phone
+
+driver LGA_I2C
+	file    bsd/dev/hakios.lga_i2c.c
+	requires LGA_CPM LGA_GPIO
+	default n
+	help    the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers
+	help    ("hakios.lga_i2c.h"): lga_i2c=1 a look; 2 each known bus powered, its set of pads put on I2C, both lines seen
+	help    high and the block found; 3 drivers may send messages. Bus 7, the camera flash's and the cameras' power
+	help    chips', is the one known so far. Needs lga_cpm=3 and lga_gpio=2. Not run on a phone
 
 driver LGA_SPMI
 	file    bsd/dev/hakios.lga_spmi.c
