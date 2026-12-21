@@ -441,6 +441,7 @@ lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k
 lga_spi	k
+lga_spmi	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k
@@ -484,6 +485,8 @@ max77705_siop	k
 max77705_steps	k
 max77705_usbsw	k
 max77705_wdt	k
+max77779	k
+max77779_s	k
 max98506	k
 max98506_boost	k
 max98506_gain	k

@@ -413,6 +413,15 @@ def check_one(opt, repo, pk, work):
     view = os.path.join(work, "view")
     shutil.rmtree(view, ignore_errors=True)
     shutil.copytree(base, view, symlinks=True)
+    # The pack's files carry the time of the build that made them, and xnu/sync-drivers.sh copies a driver only when the
+    # repository's file is newer than the tree's: a pack built after this checkout was written would keep its own, older
+    # text of a file this commit changed. The view is no working tree with edits to protect, so its files are made
+    # older than anything checked out.
+    for top, _, files in os.walk(os.path.join(view, meta.get("tree", "B/xnu"))):
+        for f in files:
+            p = os.path.join(top, f)
+            if not os.path.islink(p):
+                os.utime(p, (0, 0))
     for link, target in meta["links"].items():
         p = os.path.join(view, link)
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -525,7 +534,12 @@ sys.exit(0 if sys.argv[2] in v and not print(v[sys.argv[2]]) else 1)
 """
 STUB_SYNC = """#!/bin/bash
 # drivers/map: SUB TREEPATH -> copied as sync-drivers.sh does
-while read -r sub t; do [ -n "$sub" ] && mkdir -p "$1/$(dirname "$t")" && cp "drivers/$sub/$(basename "$t")" "$1/$t"; done < drivers/map
+while read -r sub t; do
+	[ -n "$sub" ] || continue
+	src="drivers/$sub/$(basename "$t")"
+	# as xnu/sync-drivers.sh: only a file newer than the tree's is copied
+	if [ ! -e "$1/$t" ] || { [ "$src" -nt "$1/$t" ] && ! cmp -s "$src" "$1/$t"; }; then mkdir -p "$1/$(dirname "$t")" && cp "$src" "$1/$t"; fi
+done < drivers/map
 """
 STUB_CONFIG = """#!/usr/bin/env python3
 import sys
@@ -554,10 +568,11 @@ def selftest(_opt):
                 b = text.encode()
                 ti = tarfile.TarInfo(arc)
                 ti.size = len(b)
+                ti.mtime = int(time.time())     # a pack is made by a build: its files are of that moment
                 tf.addfile(ti, io.BytesIO(b))
         return p
 
-    def mk_repo(name, drv_c, drv_h, extra=None):
+    def mk_repo(name, drv_c, drv_h, extra=None, checked_out_before_the_pack=False):
         r = os.path.join(t, name)
         for d in ("drivers/soc", "tools", "xnu", "profiles"):
             os.makedirs(os.path.join(r, d))
@@ -569,6 +584,8 @@ def selftest(_opt):
         for f, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(r, f)), exist_ok=True)
             open(os.path.join(r, f), "w").write(text)
+            if checked_out_before_the_pack:
+                os.utime(os.path.join(r, f), (1000000000, 1000000000))
         return r
 
     hdr = "int drv_get(void);\n"
@@ -617,6 +634,15 @@ def selftest(_opt):
             print(("ok   " if ok else "FAIL ") + profile + ": " + name +
                   ("" if ok else ": rc %d\n%s%s" % (r.returncode, r.stdout, r.stderr)))
             fails += not ok
+    # a checkout written before the pack was built (the pack of an older commit, published after this one was
+    # checked out): the commit's header is still the one compiled against
+    repo = mk_repo("rold", good_c, "long drv_get(int);\n", None, True)
+    r = subprocess.run([sys.executable, os.path.abspath(__file__), "check", "--pack", packs["ios-16.5"], "--repo", repo,
+                        "--work", os.path.join(t, "w-old"), "--jobs", "2"], capture_output=True, text=True)
+    ok = r.returncode == 1 and "FAIL bsd/dev/user.c" in r.stdout
+    print(("ok   " if ok else "FAIL ") + "ios-16.5: a header checked out before the pack was built still reaches the compile" +
+          ("" if ok else ": rc %d\n%s" % (r.returncode, r.stdout)))
+    fails += not ok
     # a new driver the build now compiles (16.5: in drivers/map, so in conf/files; ios-27: the copy list's build line;
     # the stub fork-conf-files.py writes nothing, so on ios-27 the conf line is added by hand below)
     repo = mk_repo("rnew", good_c, hdr, new_drv)
