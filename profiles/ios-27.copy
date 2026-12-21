@@ -177,6 +177,11 @@ drivers/soc/lga/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
 drivers/soc/lga/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
 drivers/soc/lga/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
 drivers/soc/lga/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
+# the Pixel 10's SPI buses (lga_spi=) over the DesignWare SPI master every SoC with one shares (drivers/soc/spi)
+drivers/soc/lga/hakios.lga_spi.c bsd/dev/hakios.lga_spi.c optional scion_frankel
+drivers/soc/lga/hakios.lga_spi.h bsd/dev/hakios.lga_spi.h
+drivers/soc/spi/hakios.dw_ssi.h bsd/dev/hakios.dw_ssi.h
+drivers/soc/spi/hakios.dw_ssi_regs.h bsd/dev/hakios.dw_ssi_regs.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h

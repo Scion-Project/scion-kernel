@@ -7,6 +7,7 @@
  *   cpm_pinctrl    0x05280000  57 pads  always powered: the keys (0x30 power, 0x33 volume down, 0x34 volume up)
  *   hsion_pinctrl  0x0c580000  12 pads  in HSIO_N: PERST# of the modem's PCIe port (2)
  *   hsios_pinctrl  0x3c590000  15 pads  in HSIO_S: PERST# of the Wi-Fi port (0x0b), Wi-Fi's power (0x0d)
+ *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
  *   lga_gpio=2   ... and the kernel's other drivers may drive pads (hakios.lga_gpio.h)
@@ -35,6 +36,7 @@ static struct bank {
 	[LGA_GPIO_CPM] = { "cpm", 0x05280000ULL, 57, 0 },
 	[LGA_GPIO_HSION] = { "hsion", 0x0c580000ULL, 12, 0 },
 	[LGA_GPIO_HSIOS] = { "hsios", 0x3c590000ULL, 15, 0 },
+	[LGA_GPIO_LSION] = { "lsion", 0x0da00000ULL, 8, 0 },
 };
 
 static LCK_GRP_DECLARE(gpio_group, "hakios.lga_gpio");

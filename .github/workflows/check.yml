@@ -389,6 +389,8 @@ jobs:
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and twenty mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
+      - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
+        run: sh tools/dw-ssi-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
       - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)
