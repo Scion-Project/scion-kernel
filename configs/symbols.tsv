@@ -415,11 +415,14 @@ KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
+LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
+LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	NULL with the link up
+LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	

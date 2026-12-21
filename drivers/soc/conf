@@ -53,3 +53,18 @@ driver LGA_CPM
 	help    one way a driver switches a subsystem's power or a reset or clock inside one ("hakios.lga_cpm.h"). lga_cpm=1 a
 	help    look, reading only; 2 the queue protocol started and five subsystems' states asked for; 3 the kernel's other
 	help    drivers may switch through it. The Pixel 10's alone; not run on a phone
+
+driver LGA_GPIO
+	file    bsd/dev/hakios.lga_gpio.c
+	default n
+	help    the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"):
+	help    lga_gpio=1 pads may be read and the three keys are said once; 2 pads may be driven. A pad's function is never
+	help    changed. The Pixel 10's alone; not run on a phone
+
+driver LGA_PCIE
+	file    bsd/dev/hakios.lga_pcie.c
+	default n
+	help    the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by
+	help    lga_pcie_port=. lga_pcie=1 a look; 2 the port powered; 3 its PHY started; 4 the link trained; 5 the endpoint
+	help    found and given its memory ("hakios.lga_pcie.h"). Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). The
+	help    PHY runs on its ROM's firmware: Google's corrections are not in this repository. Not run on a phone

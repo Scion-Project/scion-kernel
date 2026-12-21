@@ -10,7 +10,7 @@ drivers/
 ├── core/               what every kernel has: version, shared locks, stand-ins for drivers left out, physical memory
 ├── soc/exynos/         what the Exynos family's drivers share: I2C and SPI on USI, ACPM, the big cluster, the secure OS
 ├── soc/pci/            what every PCIe root complex shares: a function's configuration space, the DesignWare core's common part
-├── soc/lga/            the Tensor G5's power-management processor (the CPM): its mailbox, its messages, power, resets and clocks
+├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports
 ├── usb/                DWC3 in device mode, CDC-ACM, the Exynos glue
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)

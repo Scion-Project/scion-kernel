@@ -275,6 +275,14 @@ soc/lga bsd/dev/hakios.cpm_msg.h
 soc/lga bsd/dev/hakios.mba_q.h
 soc/lga bsd/dev/hakios.cpm_call.h
 soc/lga bsd/dev/hakios.cpm_ops.h
+soc/lga bsd/dev/hakios.lga_gpio.c
+soc/lga bsd/dev/hakios.lga_gpio.h
+soc/lga bsd/dev/hakios.lga_pad.h
+soc/lga bsd/dev/hakios.lga_pcie.c
+soc/lga bsd/dev/hakios.lga_pcie.h
+soc/lga bsd/dev/hakios.lga_pcie_seq.h
+soc/lga bsd/dev/hakios.lga_pcie_ports.h
+soc/lga bsd/dev/hakios.lga_pcie_regs.h
 usb      bsd/dev/hakios.dwc3.c
 usb      bsd/dev/hakios.usb_acm.h
 usb      bsd/dev/hakios.usb_glue.h

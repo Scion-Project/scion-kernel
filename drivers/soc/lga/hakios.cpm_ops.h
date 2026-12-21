@@ -60,9 +60,9 @@ cpm_power_set(struct cpm_client *c, uint8_t subsystem, bool on, uint32_t polls, 
 }
 
 static inline const char *
-cpm_lpcm(struct cpm_client *c, uint8_t cmd, uint8_t lpcm, uint8_t id, uint8_t op, uint32_t polls)
+cpm_lpcm(struct cpm_client *c, uint8_t cmd, uint8_t lpcm, uint8_t id, uint8_t op, uint32_t param, uint32_t polls)
 {
-	const uint32_t p[CPM_PAYLOAD_WORDS] = { CPM_LPCM_WORD(cmd, lpcm, id, op), 0, 0 };
+	const uint32_t p[CPM_PAYLOAD_WORDS] = { CPM_LPCM_WORD(cmd, lpcm, id, op), param, 0 };
 	uint32_t r[CPM_PAYLOAD_WORDS];
 	const char *why = cpm_call(c, CPM_AP_NONE, CPM_SVC_LPCM, p, r, polls);
 	if (why) {
@@ -79,14 +79,30 @@ cpm_lpcm(struct cpm_client *c, uint8_t cmd, uint8_t lpcm, uint8_t id, uint8_t op
 static inline const char *
 cpm_reset(struct cpm_client *c, uint8_t lpcm, uint8_t id, bool released, uint32_t polls)
 {
-	return cpm_lpcm(c, CPM_LPCM_SET_RST, lpcm, id, released ? 1 : 0, polls);
+	return cpm_lpcm(c, CPM_LPCM_SET_RST, lpcm, id, released ? 1 : 0, 0, polls);
 }
 
-/* a clock of block `lpcm`: running (prepared) or not */
+/* a power domain inside a subsystem: `group` is LPCM's own number of the subsystem (CPM_PD_*), not the LPB's */
+static inline const char *
+cpm_domain(struct cpm_client *c, uint8_t group, uint8_t id, bool on, uint32_t polls)
+{
+	return cpm_lpcm(c, CPM_LPCM_SET_PD, group, id, on ? 1 : 0, 0, polls);
+}
+
+/*
+ * A clock of block `lpcm`. The second word says what is switched: the clock's gate (running or stopped), or the
+ * CPM's own gating of it while it is not needed (allowed or not).
+ */
 static inline const char *
 cpm_clock(struct cpm_client *c, uint8_t lpcm, uint8_t id, bool running, uint32_t polls)
 {
-	return cpm_lpcm(c, CPM_LPCM_SET_CLK, lpcm, id, running ? 0 : 1, polls);
+	return cpm_lpcm(c, CPM_LPCM_SET_CLK, lpcm, id, running ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, CPM_CLK_GATE, polls);
+}
+
+static inline const char *
+cpm_clock_auto(struct cpm_client *c, uint8_t lpcm, uint8_t id, bool allowed, uint32_t polls)
+{
+	return cpm_lpcm(c, CPM_LPCM_SET_CLK, lpcm, id, allowed ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, CPM_CLK_AUTO_GATE, polls);
 }
 
 #endif /* _HAKIOS_CPM_OPS_H_ */
