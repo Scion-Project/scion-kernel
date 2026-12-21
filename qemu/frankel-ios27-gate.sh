@@ -88,5 +88,5 @@ run() {
 # 1. process 1 leaves after 5 s, which is a panic: the panic's restart
 run panic hello_wait=5
 # 2. process 1 stays; the kernel restarts the machine when its time is up
-run timed hello_wait=300 lga_exit_after=30
+run timed hello_wait=300 lga_exit_after=60
 echo "frankel-ios27-gate: passed"
