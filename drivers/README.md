@@ -12,7 +12,8 @@ drivers/
 ├── soc/pci/            what every PCIe root complex shares: a function's configuration space, the DesignWare core's common part
 ├── soc/spi/            the DesignWare SPI master any SoC with one shares
 ├── soc/spmi/           SmartDV's SPMI master, reads only
-├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses, the SPMI bus, the GPU's power
+├── soc/trusty/         the link to Trusty, the secure side's OS on Google's Tensor phones: calls, FF-A shares, queues, messages
+├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI buses, the SPMI bus, the GPU's power and its service in Trusty
 ├── usb/                DWC3 in device mode, CDC-ACM, the Exynos glue
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)

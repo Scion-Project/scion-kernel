@@ -867,6 +867,8 @@ TOUCH_LAT	arg	touch_lat	GPU and display	ku	HakiosMetalCA.m,MiniIOMobileFramebuff
 TOUCH_POLL_US	arg	touch_poll_us	Touch and buttons	k	hakios.goodix.c	
 TOUCH_RATE	arg	touch_rate	Touch and buttons	k	hakios.goodix.c	the chip reports twice as often (Xiaomi's game mode; 240 otherwise)
 TOUCH_SPI_HZ	arg	touch_spi_hz	Touch and buttons	k	hakios.goodix.c	the bus at N Hz (Android's device tree gives the chip 5 MHz)
+TRUSTY	arg	trusty	User space	k	hakios.trusty.c	a look: Trusty's build, its API and FF-A's version said
+TRUSTY_PORT	arg	trusty_port	User space	k	hakios.trusty.c	with trusty=2: that port asked for once, and what the service answered said Nothing is sent to the secure side without trusty=.
 TU_DEBUG	arg	tu_debug	User space	u	HakiosMetalCA.m	Turnip's TU_DEBUG in the window server (sysmem, gmem, forcebin, ...)
 UCACHE_TRAP	arg	ucache_trap	User space	k	hakios_arm_init.h	
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size

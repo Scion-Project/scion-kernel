@@ -291,6 +291,15 @@ soc/spi bsd/dev/hakios.dw_ssi.h
 soc/spi bsd/dev/hakios.dw_ssi_regs.h
 soc/lga bsd/dev/hakios.lga_gpu.c
 soc/lga bsd/dev/hakios.lga_gpu_seq.h
+soc/lga bsd/dev/hakios.lga_gpu_ta.h
+soc/trusty bsd/dev/hakios.trusty.c
+soc/trusty bsd/dev/hakios.trusty.h
+soc/trusty bsd/dev/hakios.trusty_ffa.h
+soc/trusty bsd/dev/hakios.trusty_le.h
+soc/trusty bsd/dev/hakios.trusty_link.h
+soc/trusty bsd/dev/hakios.trusty_smc.h
+soc/trusty bsd/dev/hakios.trusty_tipc.h
+soc/trusty bsd/dev/hakios.trusty_vring.h
 gpu/pvr bsd/dev/hakios.pvr_core.h
 soc/lga bsd/dev/hakios.lga_spmi.c
 soc/lga bsd/dev/hakios.lga_spmi.h

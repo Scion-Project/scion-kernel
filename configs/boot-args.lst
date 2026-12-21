@@ -900,6 +900,8 @@ touch_poll_us	k
 touch_rate	k
 touch_spi_hz	k
 touchscreen	k
+trusty	k
+trusty_port	k
 tu_debug	u
 ucache_trap	k
 ufs	kl
