@@ -11,14 +11,15 @@
  *   lga_gpu=2   ... the GPU powered, its identity said (71.2.2448.1212 is expected), eighteen of its status
  *               registers said, its timer read twice a millisecond apart to see that its clock runs, and the GPU
  *               powered off again
- *   lga_gpu=3   ... and the GPU's service inside Trusty asked whether it is there (hakios.lga_gpu_ta.h over
- *               hakios.trusty.c's link, so trusty=2 has to be there too). The question changes nothing: no
- *               firmware is handed over and the core is not started
+ *   lga_gpu=3   ... and the GPU's service inside Trusty asked whether it is there (hakios.lga_gpu_service.c over
+ *               hakios.trusty.c's link, so trusty=2 has to be there too). The question changes nothing
+ *   lga_gpu=4   ... and the GPU's firmware, the phone's own file on the root, handed to that service
+ *               (hakios.lga_gpu_service.c says how). The core is not started
  * Nothing is touched without lga_gpu=. Nothing inside the subsystem is mapped for reading before the CPM has said
  * the subsystem is on.
  *
- * What this is not yet: the GPU's firmware handed to that service and started, its MMU, the command queues, and
- * everything Metal needs above them. Those come as their own steps.
+ * What this is not yet: the firmware started, the GPU's MMU, the command queues, and everything Metal needs above
+ * them. Those come as their own steps.
  *
  * Sources: hakios.lga_gpu_seq.h and hakios.pvr_core.h say where their facts are from; the addresses are the phone's
  * stock device tree (Google's factory image CP3A.261005.005). The same steps passed on a Pixel 10 Pro in the port
@@ -36,8 +37,7 @@
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_gpu_seq.h"
-#include "hakios.lga_gpu_ta.h"
-#include "hakios.trusty.h"
+#include "hakios.lga_gpu_service.h"
 
 #define START_WAIT_MS           800             /* after the CPM's own start */
 #define CLOCK_GAP_US            1000
@@ -98,33 +98,6 @@ survey(void)
 	}
 }
 
-/* The GPU's service in Trusty asked whether it is there. */
-static void
-service(void)
-{
-	struct trusty_chan *chan = NULL;
-	uint8_t req[LGA_GPU_TA_REQ_LEN], rsp[LGA_GPU_TA_RSP_LEN];
-	uint32_t len = 0, result = 0;
-	const char *why = hakios_trusty_open(LGA_GPU_TA_PORT, &chan);
-	lga_gpu_ta_ping(req);
-	if (why == NULL) {
-		why = hakios_trusty_send(chan, req, sizeof(req));
-	}
-	if (why == NULL) {
-		why = hakios_trusty_recv(chan, rsp, sizeof(rsp), &len, LGA_GPU_TA_ANSWER_MS);
-	}
-	if (why == NULL) {
-		why = lga_gpu_ta_answer(LGA_GPU_TA_PING, rsp, len, &result);
-	}
-	if (why != NULL) {
-		say("lga_gpu: the GPU's service in Trusty: %s\n", why);
-	} else if (result != 0) {
-		say("lga_gpu: the GPU's service in Trusty is there and refused the question: result %u\n", result);
-	} else {
-		say("lga_gpu: the GPU's service in Trusty is there and answers\n");
-	}
-}
-
 static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
@@ -150,7 +123,7 @@ start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	why = lga_gpu_power_off(&hw, &s);
 	say("lga_gpu: %s\n", why != NULL ? why : "powered off again");
 	if (mode >= 3) {
-		service();
+		hakios_lga_gpu_service(mode);
 	}
 }
 

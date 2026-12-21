@@ -186,6 +186,9 @@ drivers/soc/spi/hakios.dw_ssi_regs.h bsd/dev/hakios.dw_ssi_regs.h
 drivers/soc/lga/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h
 drivers/soc/lga/hakios.lga_gpu_ta.h bsd/dev/hakios.lga_gpu_ta.h
+drivers/soc/lga/hakios.lga_gpu_fw.h bsd/dev/hakios.lga_gpu_fw.h
+drivers/soc/lga/hakios.lga_gpu_service.c bsd/dev/hakios.lga_gpu_service.c optional scion_frankel
+drivers/soc/lga/hakios.lga_gpu_service.h bsd/dev/hakios.lga_gpu_service.h
 # the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
 drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
 drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h
