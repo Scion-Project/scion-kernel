@@ -8,6 +8,10 @@
  * The buses this kernel knows (the phone's stock device tree, Google's factory image CP3A.261005.005); a bus is
  * added here with the driver of the chip on it:
  *   15   0x0db53000, in LSIO_N   the modem's boot loader takes its image over it; select: lsion pad 3, low
+ *   18   0x0db13000, in LSIO_N   the two speaker amplifiers (CS35L43); selects: aoc pads 42 (left) and 41 (right), low.
+ *        Its pads belong to the always-on core's pin controller (43 clock, 44 out, 45 in, function 5) and its set CLI18
+ *        (0x0db10000) can be another block, so both are switched to it; the AoC's subsystem has to have power for its
+ *        pads, not its processor running. Not started with the others: hakios_lga_spi_open() starts it
  *
  *   lga_spi=1   a look: the state of each known bus's subsystem as the CPM gives it. Nothing switched
  *   lga_spi=2   ... each known bus powered (subsystem, the serial blocks' domain, reset released, both clocks), its
@@ -16,13 +20,14 @@
  *   lga_spi=3   ... and the kernel's other drivers may send messages (hakios.lga_spi.h)
  * Nothing is touched without lga_spi=. A bus that fails its start is left out and said once.
  *
- * Not done here: interrupts and DMA (a message is polled, a byte at a time through the FIFO), more than one device
- * on a bus, and the pads' functions (clock and data are as the boot loader left them; a bus whose pads are not on
- * their SPI function passes the loopback and still reaches no device).
+ * Not done here: interrupts and DMA (a message is polled, a byte at a time through the FIFO), bus 15's pads' functions
+ * (clock and data are as the boot loader left them; a bus whose pads are not on their SPI function passes the loopback
+ * and still reaches no device), and the pads' drive strength and input enable.
  *
  * Sources: hakios.dw_ssi_regs.h says where the block's facts are from; the device tree for the address, the clocks
- * (LPCM block 3: 0x1e the serial clock at 200 MHz, 0x1a the register clock), the reset (block 3, number 3) and the
- * pad. Not run on a phone.
+ * (LPCM block 3: 0x1e and, bus 18, 0x09 the serial clock at 200 MHz, 0x1a and 0x0a the register clock), the resets
+ * (block 3, numbers 3 and 0x0f), the set's words ("cli_int1_spi") and the pads; the pads' function numbers are facts
+ * read from Google's GPL-2.0 pin table for the SoC. Not run on a phone.
  */
 
 #include <stdint.h>
@@ -45,6 +50,9 @@
 #define SPI_SELF_TEST_BYTES     64
 #define SPI_SELF_TEST_HZ        1000000u
 #define START_WAIT_MS           500             /* after the CPM's and the pads' own start */
+#define CLI_WORDS               3
+#define SELECTS                 2
+#define DATA_PADS               3               /* clock, out, in */
 
 static struct bus {
 	unsigned nr;
@@ -53,14 +61,25 @@ static struct bus {
 	uint8_t lpcm, reset, serial_clock, register_clock;
 	uint32_t clock_hz;
 	uint8_t cs_bank;                        /* enum lga_gpio_bank */
-	uint32_t cs_pad;                        /* low selects */
-	vm_offset_t va;
+	uint8_t selects, cs_pad[SELECTS];       /* low selects */
+	bool switched;                          /* the set and the pads are put on SPI here, with what follows */
+	uint64_t cli_pa;
+	uint32_t cli_spi[CLI_WORDS];            /* the set's words for SPI */
+	uint8_t pads_subsystem, cs_function, data_function, data_pad[DATA_PADS];
+	bool asked_for;                         /* started by hakios_lga_spi_open() alone */
+	vm_offset_t va, cli_va;
 	struct dw_ssi ssi;
-	bool up;
+	unsigned select;                        /* the one the message under way goes to */
+	bool up, tried;
 } buses[] = {
 	{ .nr = 15, .pa = 0x0db53000ULL, .subsystem = CPM_SS_LSIO_N, .pd_group = CPM_PD_LSIO_N, .pd_id = CPM_PD_LSIO_CLI,
 	  .lpcm = 3, .reset = 3, .serial_clock = 0x1e, .register_clock = 0x1a, .clock_hz = 200000000u,
-	  .cs_bank = LGA_GPIO_LSION, .cs_pad = 3 },
+	  .cs_bank = LGA_GPIO_LSION, .selects = 1, .cs_pad = { 3 } },
+	{ .nr = 18, .pa = 0x0db13000ULL, .subsystem = CPM_SS_LSIO_N, .pd_group = CPM_PD_LSIO_N, .pd_id = CPM_PD_LSIO_CLI,
+	  .lpcm = 3, .reset = 0x0f, .serial_clock = 0x09, .register_clock = 0x0a, .clock_hz = 200000000u,
+	  .cs_bank = LGA_GPIO_AOC, .selects = 2, .cs_pad = { 42, 41 }, .switched = true, .cli_pa = 0x0db10000ULL,
+	  .cli_spi = { 4, 0, 0 }, .pads_subsystem = CPM_SS_AOC, .cs_function = LGA_PAD_SHARED_PLAIN, .data_function = 5,
+	  .data_pad = { 43, 44, 45 }, .asked_for = true },
 };
 #define NBUSES (sizeof(buses) / sizeof(buses[0]))
 
@@ -91,7 +110,7 @@ static void
 bus_cs(void *ctx, bool selected)
 {
 	struct bus *b = ctx;
-	const char *why = hakios_lga_gpio_drive((enum lga_gpio_bank)b->cs_bank, b->cs_pad, !selected);
+	const char *why = hakios_lga_gpio_drive((enum lga_gpio_bank)b->cs_bank, b->cs_pad[b->select], !selected);
 	if (why != NULL) {
 		say("lga_spi: bus %u: its chip select: %s\n", b->nr, why);
 	}
@@ -102,29 +121,47 @@ no_cs(void *ctx __unused, bool selected __unused)
 {
 }
 
-const char *
-hakios_lga_spi_transfer(unsigned bus, const struct dw_ssi_mode *m, const uint8_t *tx, uint8_t *rx, size_t n)
+static struct bus *
+bus_of(unsigned nr)
 {
-	const char *why = "no such SPI bus";
+	for (unsigned i = 0; i < NBUSES; i++) {
+		if (buses[i].nr == nr) {
+			return &buses[i];
+		}
+	}
+	return NULL;
+}
+
+const char *
+hakios_lga_spi_transfer_to(unsigned bus, unsigned select, const struct dw_ssi_mode *m, const uint8_t *tx, uint8_t *rx, size_t n)
+{
+	struct bus *b = bus_of(bus);
+	const char *why = "the SPI bus did not start";
 	if (mode < 3) {
 		return "lga_spi=3 is not on the command line";
 	}
+	if (b == NULL || select >= b->selects) {
+		return "no such SPI bus, or no such select on it";
+	}
 	lck_mtx_lock(&spi_lock);
-	for (unsigned i = 0; i < NBUSES; i++) {
-		if (buses[i].nr == bus) {
-			why = buses[i].up ? dw_ssi_transfer(&buses[i].ssi, m, tx, rx, n) : "the SPI bus did not start";
-		}
+	if (b->up) {
+		b->select = select;
+		why = dw_ssi_transfer(&b->ssi, m, tx, rx, n);
 	}
 	lck_mtx_unlock(&spi_lock);
 	return why;
 }
 
-/* lga_spi=2: NULL with the bus powered and its loopback passed */
-static const char *
-bring_up(struct bus *b)
+const char *
+hakios_lga_spi_transfer(unsigned bus, const struct dw_ssi_mode *m, const uint8_t *tx, uint8_t *rx, size_t n)
 {
-	static const struct dw_ssi_mode loop = { SPI_SELF_TEST_HZ, false, false, true };
-	uint8_t out[SPI_SELF_TEST_BYTES], in[SPI_SELF_TEST_BYTES];
+	return hakios_lga_spi_transfer_to(bus, 0, m, tx, rx, n);
+}
+
+/* the subsystem, the serial blocks' domain, both clocks, and the block out of its reset */
+static const char *
+power(struct bus *b)
+{
 	const char *why = hakios_lga_cpm_power_set(b->subsystem, true);
 	if (why == NULL) {
 		why = hakios_lga_cpm_domain(b->pd_group, b->pd_id, true);
@@ -138,10 +175,56 @@ bring_up(struct bus *b)
 	if (why == NULL) {
 		why = hakios_lga_cpm_reset(b->lpcm, b->reset, true);
 	}
+	return why;
+}
+
+/* a bus whose set and pads are not SPI's from the start: the devices unselected first, then the set, then its pads */
+static const char *
+switch_pads(struct bus *b)
+{
+	volatile uint32_t *cli = (volatile uint32_t *)b->cli_va;
+	enum lga_gpio_bank bank = (enum lga_gpio_bank)b->cs_bank;
+	const char *why = hakios_lga_cpm_power_set(b->pads_subsystem, true);
+	for (unsigned i = 0; why == NULL && i < b->selects; i++) {
+		why = hakios_lga_gpio_function(bank, b->cs_pad[i], b->cs_function);
+		if (why == NULL) {
+			why = hakios_lga_gpio_drive(bank, b->cs_pad[i], true);
+		}
+	}
+	if (why != NULL) {
+		return why;
+	}
+	say("lga_spi: bus %u: its set's words were %x, %x, %x\n", b->nr, cli[0], cli[1], cli[2]);
+	for (unsigned i = 0; i < CLI_WORDS; i++) {
+		cli[i] = b->cli_spi[i];
+	}
+	if (cli[0] != b->cli_spi[0] || cli[1] != b->cli_spi[1] || cli[2] != b->cli_spi[2]) {
+		return "the set's words did not take SPI";
+	}
+	for (unsigned i = 0; why == NULL && i < DATA_PADS; i++) {
+		why = hakios_lga_gpio_release(bank, b->data_pad[i]);    /* the block's to drive, not ours */
+		if (why == NULL) {
+			why = hakios_lga_gpio_function(bank, b->data_pad[i], b->data_function);
+		}
+	}
+	return why;
+}
+
+/* lga_spi=2: NULL with the bus powered and its loopback passed */
+static const char *
+bring_up(struct bus *b)
+{
+	static const struct dw_ssi_mode loop = { SPI_SELF_TEST_HZ, false, false, true };
+	uint8_t out[SPI_SELF_TEST_BYTES], in[SPI_SELF_TEST_BYTES];
+	const char *why = power(b);
+	if (why == NULL && b->switched) {
+		why = switch_pads(b);
+	}
 	if (why != NULL) {
 		return why;
 	}
 	/* the device unselected before anything is shifted */
+	b->select = 0;
 	bus_cs(b, false);
 	b->ssi = (struct dw_ssi){ bus_rd, bus_wr, no_cs, bus_wait, b, b->clock_hz, 0, SPI_POLL_US };
 	b->ssi.fifo = dw_ssi_fifo(&b->ssi);
@@ -158,31 +241,59 @@ bring_up(struct bus *b)
 	return why;
 }
 
+/* with the lock held, once for a bus: the look, and with lga_spi=2 the bus up or left out */
+static void
+start_bus(struct bus *b)
+{
+	uint32_t state = 0;
+	const char *why = hakios_lga_cpm_power_get(b->subsystem, &state);
+	if (why != NULL) {
+		say("lga_spi: bus %u: the CPM: %s: nothing switched\n", b->nr, why);
+		return;
+	}
+	say("lga_spi: bus %u at %llx: subsystem %u is in state %u\n", b->nr, (unsigned long long)b->pa, b->subsystem, state);
+	if (mode < 2) {
+		return;
+	}
+	why = bring_up(b);
+	if (why != NULL) {
+		say("lga_spi: bus %u: %s: the bus is left out\n", b->nr, why);
+		return;
+	}
+	say("lga_spi: bus %u: %u bytes through its loopback came back as they went\n", b->nr, SPI_SELF_TEST_BYTES);
+	b->up = true;
+}
+
 static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
 	lck_mtx_lock(&spi_lock);
 	for (unsigned i = 0; i < NBUSES; i++) {
-		struct bus *b = &buses[i];
-		uint32_t state = 0;
-		const char *why = hakios_lga_cpm_power_get(b->subsystem, &state);
-		if (why != NULL) {
-			say("lga_spi: bus %u: the CPM: %s: nothing switched\n", b->nr, why);
-			continue;
+		if (!buses[i].asked_for) {
+			start_bus(&buses[i]);
 		}
-		say("lga_spi: bus %u at %llx: subsystem %u is in state %u\n", b->nr, (unsigned long long)b->pa, b->subsystem, state);
-		if (mode < 2) {
-			continue;
-		}
-		why = bring_up(b);
-		if (why != NULL) {
-			say("lga_spi: bus %u: %s: the bus is left out\n", b->nr, why);
-			continue;
-		}
-		say("lga_spi: bus %u: %u bytes through its loopback came back as they went\n", b->nr, SPI_SELF_TEST_BYTES);
-		b->up = true;
 	}
 	lck_mtx_unlock(&spi_lock);
+}
+
+const char *
+hakios_lga_spi_open(unsigned bus)
+{
+	struct bus *b = bus_of(bus);
+	if (mode < 3) {
+		return "lga_spi=3 is not on the command line";
+	}
+	if (b == NULL) {
+		return "no such SPI bus";
+	}
+	lck_mtx_lock(&spi_lock);
+	if (b->asked_for && !b->tried) {
+		b->tried = true;
+		start_bus(b);
+	}
+	const char *why = b->up ? NULL : "the SPI bus did not start";
+	lck_mtx_unlock(&spi_lock);
+	return why;
 }
 
 __startup_func
@@ -196,7 +307,10 @@ lga_spi_init(void)
 	start_call = thread_call_allocate(start, NULL);
 	for (unsigned i = 0; i < NBUSES; i++) {
 		buses[i].va = ml_io_map((vm_offset_t)buses[i].pa, SPI_BLOCK_SIZE);
-		if (buses[i].va == 0 || start_call == NULL) {
+		if (buses[i].cli_pa != 0) {
+			buses[i].cli_va = ml_io_map((vm_offset_t)buses[i].cli_pa, CLI_WORDS * sizeof(uint32_t));
+		}
+		if (buses[i].va == 0 || (buses[i].cli_pa != 0 && buses[i].cli_va == 0) || start_call == NULL) {
 			say("lga_spi: no mapping of bus %u, or no call to start from: nothing started\n", buses[i].nr);
 			mode = 0;
 			return;

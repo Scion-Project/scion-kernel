@@ -391,7 +391,7 @@ jobs:
         run: sh tools/pci-dwc-test.sh
       - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and fifteen mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
-      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and twenty mistakes each caught (sanitizers)
+      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and twenty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
@@ -399,6 +399,8 @@ jobs:
         run: sh tools/dw-i2c-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/lm3644-test.sh
+      - name: The CS35L43 speaker amplifier as the Pixel 10's (hakios.cs35l43.h) against a model that works out how loud the chip could be after every message, every gain, volume and block setting tried against the caps, and fifty-three mistakes each caught (sanitizers)
+        run: sh tools/cs35l43-test.sh
       - name: The last battery report kept for the ios-27 tree's power source on the Pixel 10 (hakios.battery_latest.h) - what can be a battery, when it goes stale, the units, charging against full - and thirty mistakes each caught (sanitizers)
         run: sh tools/battery-latest-test.sh
       - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)

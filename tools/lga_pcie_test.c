@@ -76,6 +76,22 @@ pads(void)
 	padreg[3][2] = 0;
 }
 
+/* the AoC's controller: where the second pages of its shared pads are, every register of its 91 pads */
+static void
+second_pages(void)
+{
+	static const int page_of[91] = { [12] = 1, [13] = 2, [14] = 3, [15] = 4, [16] = 5, [17] = 6, [22] = 7, [23] = 8, [24] = 9, [25] = 10,
+		[41] = 11, [42] = 12, [55] = 13, [56] = 14, [57] = 15, [58] = 16, [65] = 17, [66] = 18 };
+	for (uint32_t pad = 0; pad < 91; pad++) {
+		for (uint32_t reg = 0; reg < 0x1000; reg += 4) {
+			uint32_t second = 0xdeadbeef;
+			bool there = lga_pad_aoc_second(pad * 0x1000 + reg, &second), want = page_of[pad] != 0 && reg >= 8;
+			CHECK(there == want, "which registers have a second page");
+			CHECK(second == (want ? (uint32_t)(page_of[pad] - 1) * 0x1000 + reg : 0xdeadbeefu), "where it is");
+		}
+	}
+}
+
 /* ---- a port ---- */
 enum { EV_POWER = 1, EV_PERST_LOW, EV_PERST_HIGH, EV_EN_HIGH, EV_EN_LOW, EV_AUX_ON, EV_AUX_OFF, EV_PD_ON, EV_PD_OFF,
        EV_RST = 0x10 /* + id * 2 + released */, EV_EXT_LD = 0x40, EV_PG_MODE, EV_QOS, EV_LTSSM_ON, EV_LTSSM_OFF };
@@ -436,6 +452,7 @@ int
 main(void)
 {
 	pads();
+	second_pages();
 	facts();
 	whole(0);
 	whole(1);

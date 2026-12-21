@@ -328,6 +328,11 @@ Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 a
 exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
 vendor partition are the owner's files, not ours to publish).
 
+## The speakers and microphones
+
+[pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
+microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+
 ## What iOS 27 would need for this phone
 
 Not implemented, not planned in this repository: this is what the evidence says, for whoever does it. The kernel here is XNU 8796 (iOS 16.5).

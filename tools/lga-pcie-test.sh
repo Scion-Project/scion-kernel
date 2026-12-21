@@ -49,6 +49,10 @@ mistake hakios.lga_pad.h '	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_
 		return false;
 	}
 	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' 'a pad still driven from here handed to a block'
+mistake hakios.lga_pad.h '	if (off % LGA_PAD_STRIDE <= LGA_PAD_DMUXSEL) {' '	if (off % LGA_PAD_STRIDE < LGA_PAD_DMUXSEL) {' 'the function of a shared pad looked for in its second page'
+mistake hakios.lga_pad.h '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 41, 42, 55, 56, 57, 58, 65, 66' '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 42, 41, 55, 56, 57, 58, 65, 66' 'the two amplifiers selects swapped'
+mistake hakios.lga_pad.h '			*second = i * LGA_PAD_STRIDE + off % LGA_PAD_STRIDE;' '			*second = off;' 'the second pages taken to be laid out as the first'
+mistake hakios.lga_pad.h '		if (shared[i] == off / LGA_PAD_STRIDE) {' '		if (shared[i] >= off / LGA_PAD_STRIDE) {' 'a pad that is not shared sent to a second page'
 mistake hakios.lga_pcie_seq.h 'const uint8_t order[] = { p->rst_init, p->rst_power_up, p->rst_perst };' 'const uint8_t order[] = { p->rst_perst, p->rst_power_up, p->rst_init };' 'the resets released in the wrong order'
 mistake hakios.lga_pcie_seq.h '	/* the endpoint in reset before anything of the port wakes */
 	why = hw->pad(hw->ctx, p->bank, p->perst_pad, false);' '	why = NULL;' 'PERST# not held low before the port wakes'
