@@ -80,6 +80,9 @@ drivers/usb/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
 drivers/usb/hakios.usb_glue.h bsd/dev/hakios.usb_glue.h
 socs/exynos9810/include/hakios.exynos9810_soc.h bsd/sys/hakios.exynos9810_soc.h
 drivers/usb/hakios.dwc3.c bsd/dev/hakios.dwc3.c
+drivers/usb/hakios.dwc3_regs.h bsd/dev/hakios.dwc3_regs.h
+drivers/usb/hakios.dwc3_tune.h bsd/dev/hakios.dwc3_tune.h
+drivers/usb/hakios.exynos_usb_tune.h bsd/dev/hakios.exynos_usb_tune.h
 drivers/power/exynos/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
 drivers/power/exynos/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
@@ -177,6 +180,11 @@ drivers/soc/lga/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
 drivers/soc/lga/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
 drivers/soc/lga/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
 drivers/soc/lga/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
+# the Pixel 10's USB port as a device (lga_usb=): the lga half of hakios.dwc3.c above
+drivers/usb/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel
+drivers/usb/hakios.lga_usb_port.h bsd/dev/hakios.lga_usb_port.h
+drivers/usb/hakios.lga_usb_seq.h bsd/dev/hakios.lga_usb_seq.h
+drivers/core/hakios.kern.h bsd/dev/hakios.kern.h
 # the Pixel 10's SPI buses (lga_spi=) over the DesignWare SPI master every SoC with one shares (drivers/soc/spi)
 drivers/soc/lga/hakios.lga_spi.c bsd/dev/hakios.lga_spi.c optional scion_frankel
 drivers/soc/lga/hakios.lga_spi.h bsd/dev/hakios.lga_spi.h

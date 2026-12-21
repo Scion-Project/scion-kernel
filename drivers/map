@@ -326,6 +326,12 @@ usb      bsd/dev/hakios.dwc3.c
 usb      bsd/dev/hakios.usb_acm.h
 usb      bsd/dev/hakios.usb_glue.h
 usb      bsd/dev/hakios.exynos_usb.c
+usb      bsd/dev/hakios.exynos_usb_tune.h
+usb      bsd/dev/hakios.dwc3_regs.h
+usb      bsd/dev/hakios.dwc3_tune.h
+usb      bsd/dev/hakios.lga_usb.c
+usb      bsd/dev/hakios.lga_usb_port.h
+usb      bsd/dev/hakios.lga_usb_seq.h
 core     iokit/Kernel/hakios.stubs.cpp
 core     iokit/Kernel/hakios.physmap.cpp
 core    bsd/dev/hakios.socinfo.c

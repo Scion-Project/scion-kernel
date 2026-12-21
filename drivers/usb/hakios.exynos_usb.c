@@ -66,9 +66,11 @@
 #include <sys/systm.h>
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/hakios.exynos_soc.h>
+#include "hakios.exynos_usb_tune.h"
 #include "hakios.usb_glue.h"
 #include <sys/hakios.xnu.h>
 
+#ifdef EXYNOS_USB_CON_PA        /* a SoC whose table has no USB numbers has no glue here */
 
 #define DWC3_PA                 ((uint32_t)EXYNOS_USB_DWC3_PA)
 #define DWC3_SIZE               0x10000u
@@ -378,10 +380,14 @@ static const struct hakios_usb_glue exynos9810_glue = {
 	.name = "exynos9810",
 	.dwc3_pa = DWC3_PA,
 	.dwc3_size = DWC3_SIZE,
+	.tune = &exynos9810_dwc3_tune,
+	.s9_console = true,
 	.look = exynos_look,
 	.phy_on = exynos_phy_on,
 	.phy_state = exynos_phy_state,
 	.phy_off = exynos_phy_off,
+	.cable_console = hakios_max77705_usb_console,
+	.cable_close = hakios_max77705_usb_close,
 };
 
 const struct hakios_usb_glue *
@@ -389,3 +395,13 @@ hakios_usb_glue_exynos9810(void)
 {
 	return &exynos9810_glue;
 }
+
+#else
+
+const struct hakios_usb_glue *
+hakios_usb_glue_exynos9810(void)
+{
+	return NULL;
+}
+
+#endif /* EXYNOS_USB_CON_PA */

@@ -5,9 +5,10 @@
  * log, as it is written, for as long as the run lasts, and the panic text at the end.
  * Device-neutral: the DWC3 in device mode, its event buffer, endpoint 0 and the bulk endpoints are here; the CDC-ACM
  * descriptors and requests are plain C in hakios.usb_acm.h (checked on the build machine: tools/usb-acm-test.sh); what
- * the SoC has to do first (clocks, power, the PHY) is a glue's (hakios.usb_glue.h), today only the Exynos 9810's
- * (hakios.exynos_usb.c, the Galaxy S9). Polled from a thread call, no interrupt; one control transfer at a time, one
- * TRB per transfer (LST set), each in its own cache line of memory mapped uncached.
+ * the SoC has to do first (clocks, power, the PHY) and has a say in (hakios.dwc3_tune.h) is a glue's (hakios.usb_glue.h):
+ * the Exynos 9810's (hakios.exynos_usb.c, the Galaxy S9) or the Tensor G5's (hakios.lga_usb.c, the Pixel 10). Polled from
+ * a thread call, no interrupt; one control transfer at a time, one TRB per transfer (LST set), each in its own cache
+ * line of memory mapped uncached.
  * Nothing else in the tree provides USB device mode. The POCO loader's fastboot uses Qualcomm's UEFI USB protocol
  * (xnuloader/loader.c, usb_start()); the S9's Silicium UEFI has no USB driver in its firmware volume, and nothing of
  * that survives the hand-over into the kernel. This code is not a port of it.
@@ -16,8 +17,9 @@
  *   1  look: the glue reads the SoC's side (PMU isolation, clocks, the PHY's registers, the supplies through ACPM) and,
  *      when the controller has a clock, the DWC3's: its ID (GSNPSID), GCTL, DCTL (RUN_STOP: did S-Boot leave it running?),
  *      DSTS, the event buffer it was given. Reads only.
- *   2  PHY: a controller left running is stopped first (DCTL RUN_STOP clear, DEVCTRLHLT awaited, its events masked),
- *      then the glue's PHY sequence (Exynos 9810: hakios.exynos_usb.c's head, every write read back).
+ *   2  PHY: a controller left running is stopped first (DCTL RUN_STOP clear, DEVCTRLHLT awaited, its events masked; a
+ *      glue whose port may be off switches it on before that), then the glue's PHY sequence (hakios.exynos_usb.c's head,
+ *      every write read back; hakios.lga_usb_seq.h).
  *   3  core: a device soft reset (DCTL CSFTRST, as dwc3_soft_reset()), whatever the boot left (see below); then the
  *      USB 2.0 PHY interface, GCTL in device mode, bus bursts, the event buffer in this kernel's memory, DCFG high speed,
  *      the device events, endpoint 0 (DEPSTARTCFG, a transfer resource each, DEPCFG) and the first SETUP TRB. The pull-up
@@ -106,7 +108,7 @@
  * The restart never waits on VBUS alone: a reading that stops coming puts a stopped link back up after 3 s.
  *
  * Boot-args:
- *   usb_gadget=<1-5>      the steps (0, or none: nothing)
+ *   usb_gadget=<1-5>      the steps (0, or none: nothing) on the Exynos 9810; the Tensor G5's are lga_usb= (hakios.lga_usb.c)
  *   usb_gadget_soc=<name> the glue (exynos9810, the only one; the default)
  *   usb_gadget_clk=1      the glue may open a clock the boot left shut (Android's mux, divider and gate)
  *   usb_gadget_ldo=1      the glue puts the PHY's supplies into Android's USB mode (S9: S2MPS18 LDO9-14 mode 3, read back)
@@ -150,6 +152,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 
+#include "hakios.dwc3_regs.h"
 #include "hakios.usb_acm.h"
 #include "hakios.usb_glue.h"
 
@@ -178,118 +181,8 @@ extern struct vc_info vinfo;            /* the boot framebuffer: the panel's mem
 extern int hakios_fb_scanned(uintptr_t *base, uint32_t *width, uint32_t *height, uint32_t *rowbytes, unsigned *index);
 void hakios_usb_gadget_quiesce(void);
 void hakios_usb_gadget_vbus(bool present);
-extern void hakios_max77705_usb_console(const char *arg);       /* hakios.max77705.c (or the stub) */
-extern void hakios_max77705_usb_close(void);                    /* ... the USB-C switch closed again, on its thread */
 
 SYSCTL_DECL(_kern_hakios);
-
-/* DWC3 registers and fields: drivers/usb/dwc3/core.h of the BSP, line numbers given */
-#define GSBUSCFG0               0xc100u         /* :83 */
-#define  GSBUSCFG0_INCRBRSTEN   (1u << 0)       /* :161 */
-#define  GSBUSCFG0_INCR16BRSTEN (1u << 3)       /* :164 */
-#define  GSBUSCFG0_REQINFO      ((2u << 16) | (2u << 20) | (2u << 24) | (2u << 28))    /* :169-172 */
-#define GSBUSCFG1               0xc104u         /* :84 */
-#define  GSBUSCFG1_BREQLIMIT(n) ((n) << 8)      /* :177 */
-#define GCTL                    0xc110u         /* :87 */
-#define  GCTL_DSBLCLKGTNG       (1u << 0)       /* :227 */
-#define  GCTL_SCALEDOWN_MASK    (3u << 4)       /* :222-223 */
-#define  GCTL_SOFITPSYNC        (1u << 10)      /* :207, 221 */
-#define  GCTL_PRTCAPDIR_MASK    (3u << 12)      /* :215, 218 */
-#define  GCTL_PRTCAP_DEVICE     (2u << 12)      /* :215, 217 */
-#define GSTS                    0xc118u         /* :89 */
-#define GSNPSID                 0xc120u         /* :91; 0x5533xxxx DWC_usb3, 0x3331xxxx DWC_usb31 (core.c:804-807) */
-#define GUCTL                   0xc12cu         /* :94 */
-#define  GUCTL_USBHSTINAUTORETRYEN (1u << 14)   /* :231 */
-#define  GUCTL_REFCLKPER_MASK   (0x3ffu << 22)  /* :229-230 */
-#define  GUCTL_REFCLKPER(n)     ((n) << 22)
-#define GHWPARAMS0              0xc140u         /* :99 */
-#define GHWPARAMS1              0xc144u         /* :100 */
-#define GHWPARAMS3              0xc14cu         /* :102 */
-#define GUSB2PHYCFG             0xc200u         /* :118, port 0 */
-#define  GUSB2_PHYSOFTRST       (1u << 31)      /* :235 */
-#define  GUSB2_U2_FREECLK_EXISTS (1u << 30)     /* :236 */
-#define  GUSB2_SUSPHY           (1u << 6)       /* :237 */
-#define  GUSB2_ENBLSLPM         (1u << 8)       /* :239 */
-#define GUSB3PIPECTL            0xc2c0u         /* :123, port 0 */
-#define GEVNTADRLO              0xc400u         /* :128, buffer 0 */
-#define GEVNTADRHI              0xc404u         /* :129 */
-#define GEVNTSIZ                0xc408u         /* :130 */
-#define  GEVNTSIZ_INTMASK       (1u << 31)      /* :281 */
-#define GEVNTCOUNT              0xc40cu         /* :131 */
-#define  GEVNTCOUNT_MASK        0xfffcu         /* :68 */
-#define DCFG                    0xc700u         /* :137 */
-#define  DCFG_SPEED_MASK        7u              /* :345 */
-#define  DCFG_HIGHSPEED         0u              /* :348 */
-#define  DCFG_FULLSPEED         1u              /* :349 */
-#define  DCFG_DEVADDR_MASK      (0x7fu << 3)    /* :342-343 */
-#define  DCFG_DEVADDR(a)        ((uint32_t)(a) << 3)
-#define  DCFG_LPM_CAP           (1u << 22)      /* :356 */
-#define DCTL                    0xc704u         /* :138 */
-#define  DCTL_RUN_STOP          (1u << 31)      /* :359 */
-#define  DCTL_CSFTRST           (1u << 30)      /* :360 */
-#define  DCTL_KEEP_CONNECT      (1u << 19)      /* :381 */
-#define  DCTL_U1U2_MASK         (0xfu << 9)     /* :386-389: INITU2ENA, ACCEPTU2ENA, INITU1ENA, ACCEPTU1ENA */
-#define DEVTEN                  0xc708u         /* :139 */
-#define  DEVTEN_DISCONNEVTEN    (1u << 0)       /* :416 */
-#define  DEVTEN_USBRSTEN        (1u << 1)       /* :415 */
-#define  DEVTEN_CONNECTDONEEN   (1u << 2)       /* :414 */
-#define  DEVTEN_ULSTCNGEN       (1u << 3)       /* :413 */
-#define DSTS                    0xc70cu         /* :140 */
-#define  DSTS_CONNECTSPD        7u              /* :439; 0 high, 1 full (and 3), 4 super (:442-444) */
-#define  DSTS_USBLNKST(v)       (((v) >> 18) & 0xfu)   /* :431-432 */
-#define  DSTS_DEVCTRLHLT        (1u << 22)      /* :429 */
-#define DALEPENA                0xc720u         /* :143; bit n: physical endpoint n (:498) */
-#define DEP_BASE(n)             (0xc800u + (n) * 0x10u)        /* :145 */
-#define  DEPCMDPAR2             0x00u           /* :146 */
-#define  DEPCMDPAR1             0x04u           /* :147 */
-#define  DEPCMDPAR0             0x08u           /* :148 */
-#define  DEPCMD                 0x0cu           /* :149 */
-#define  DEPCMD_PARAM(x)        ((uint32_t)(x) << 16)  /* :475-476 */
-#define  DEPCMD_RSC_IDX(x)      (((x) >> 16) & 0x7fu)  /* :477 */
-#define  DEPCMD_STATUS(x)       (((x) >> 12) & 0xfu)   /* :478 */
-#define  DEPCMD_HIPRI_FORCERM   (1u << 11)      /* :479 */
-#define  DEPCMD_CMDACT          (1u << 10)      /* :481 */
-#define  CMD_SETEPCONFIG        0x01u           /* :495 */
-#define  CMD_SETTRANSFRESOURCE  0x02u           /* :494 */
-#define  CMD_SETSTALL           0x04u           /* :489 */
-#define  CMD_CLEARSTALL         0x05u           /* :488 */
-#define  CMD_STARTTRANSFER      0x06u           /* :487 */
-#define  CMD_ENDTRANSFER        0x08u           /* :485 */
-#define  CMD_DEPSTARTCFG        0x09u           /* :484 */
-/* DEPCFG's parameters (gadget.h) */
-#define DEPCFG_EP_TYPE(t)       (((t) & 3u) << 1)              /* gadget.h:44 */
-#define DEPCFG_MPS(n)           (((n) & 0x7ffu) << 3)          /* gadget.h:45 */
-#define DEPCFG_FIFO_NUMBER(n)   (((n) & 0x1fu) << 17)          /* gadget.h:46 */
-#define DEPCFG_ACTION_INIT      (0u << 30)                     /* gadget.h:52 */
-#define DEPCFG_ACTION_MODIFY    (2u << 30)                     /* gadget.h:54 */
-#define DEPCFG_XFER_COMPLETE_EN (1u << 8)                      /* gadget.h:32 */
-#define DEPCFG_XFER_IN_PROGRESS_EN (1u << 9)                   /* gadget.h:33 */
-#define DEPCFG_XFER_NOT_READY_EN (1u << 10)                    /* gadget.h:34 */
-#define DEPCFG_BINTERVAL_M1(n)  (((n) & 0xffu) << 16)          /* gadget.h:37 */
-#define DEPCFG_EP_NUMBER(n)     (((n) & 0x1fu) << 25)          /* gadget.h:39 */
-#define DEPXFERCFG_NUM_XFER_RES(n) ((n) & 0xffffu)             /* gadget.h:57 */
-/* the TRB (core.h:676-710) */
-#define TRB_SIZE_MASK           0x00ffffffu     /* :682 */
-#define TRB_SIZE_TRBSTS(s)      (((s) >> 28) & 0xfu)   /* :685; SETUP_PENDING 2 (:689) */
-#define TRB_CTRL_HWO            (1u << 0)       /* :693 */
-#define TRB_CTRL_LST            (1u << 1)       /* :694 */
-#define TRB_CTRL_ISP_IMI        (1u << 10)      /* :698 */
-#define TRB_CTRL_IOC            (1u << 11)      /* :699 */
-#define TRBCTL_NORMAL           (1u << 4)       /* :697, 703-707 */
-#define TRBCTL_CONTROL_SETUP    (2u << 4)
-#define TRBCTL_CONTROL_STATUS2  (3u << 4)
-#define TRBCTL_CONTROL_STATUS3  (4u << 4)
-#define TRBCTL_CONTROL_DATA     (5u << 4)
-#define TRBSTS_SETUP_PENDING    2u
-/* events (core.h:52-66, 1095-1205): bit 0 clear, an endpoint's: [5:1] the endpoint, [9:6] the event, [15:12] status */
-#define DEPEVT_XFERCOMPLETE     1u              /* :1103 */
-#define DEPEVT_XFERNOTREADY     3u              /* :1105 */
-#define DEPEVT_STATUS_CONTROL_DATA   1u         /* :1150 */
-#define DEPEVT_STATUS_CONTROL_STATUS 2u         /* :1151 */
-#define DEVT_DISCONNECT         0u              /* :56-59 */
-#define DEVT_RESET              1u
-#define DEVT_CONNECT_DONE       2u
-#define DEVT_LINK_STATUS_CHANGE 3u
 
 /* physical endpoints: 0 ep0 OUT, 1 ep0 IN, 2 EP1 OUT, 3 EP1 IN, 5 EP2 IN */
 #define PEP_OUT                 2
@@ -1636,7 +1529,9 @@ console_usb(const char *arg)
 {
 	if (*arg == 0) {
 		say_link(con_say, "now");
-		hakios_max77705_usb_console("");
+		if (glue->cable_console != NULL) {
+			glue->cable_console("");
+		}
 	} else if (strcmp(arg, "restart") == 0) {
 		want_restart = true;            /* tick() does it, after this event */
 	} else if (strncmp(arg, "drop ", 5) == 0) {
@@ -1647,10 +1542,28 @@ console_usb(const char *arg)
 		watch_storms = arg[7] == 'n';
 		con("usb: the check for resets with no SETUP: %s\n", watch_storms ? "on" : "off");
 	} else if (strncmp(arg, "unplug ", 7) == 0 || strncmp(arg, "muic ", 5) == 0 || strncmp(arg, "vbus ", 5) == 0) {
-		hakios_max77705_usb_console(arg);
+		if (glue->cable_console != NULL) {
+			glue->cable_console(arg);
+		} else {
+			con("usb: this kernel drives no USB-C switch on this phone\n");
+		}
 	} else {
 		con("usb: usb [restart | drop MS | unplug MS | muic MS | vbus MS | watch on|off]\n");
 	}
+}
+
+/* the verbs that reach the Galaxy S9's own drivers: not to be run on another SoC's registers */
+static bool
+s9_verb(const char *verb)
+{
+	static const char *const verbs[] = { "camshot", "irshot", "abox", "codec", "sensors", "bt", "warm" };
+
+	for (unsigned i = 0; i < sizeof(verbs) / sizeof(verbs[0]); i++) {
+		if (strcmp(verb, verbs[i]) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static void
@@ -1668,7 +1581,9 @@ console(char *line)
 		}
 	}
 	con("usb> %s%s%s\n", line, *arg ? " " : "", arg);
-	if (strcmp(line, "help") == 0) {
+	if (!glue->s9_console && s9_verb(line)) {
+		con("usb: %s: the Galaxy S9's only\n", line);
+	} else if (strcmp(line, "help") == 0) {
 		con("usb: help, stat, uptime, sysctl NAME, sysctl NAME=N, bl (the panel's brightness), bl N (set it, 0-255), "
 		    "log (the kernel's log again from its start), shot [N] (the panel's picture, binary: tools/usb-shot.py), "
 		    "camshot [N] [tp] (the S9's front camera, cam_s9=6: tools/usb-shot.py --cam), "
@@ -1838,15 +1753,22 @@ static int
 dma_alloc(void)
 {
 	vm_offset_t va = 0;
-	/* Any address: the 9810's DWC3 takes 64-bit TRB and event-buffer pointers, and RAM sits above 4 GB
-	 * (0x880000000 seen on the S9). */
 
-	if (kmem_alloc_contig(kernel_map, &va, round_page(DMA_SIZE), PAGE_MASK, 0, 0,
+	if (glue->dma_pa != 0) {
+		/* the glue's own window: no page of the kernel's, so nothing of it is in a cache */
+		if (glue->dma_size < round_page(DMA_SIZE)) {
+			return ENOMEM;
+		}
+		dma_pa = glue->dma_pa;
+	} else if (kmem_alloc_contig(kernel_map, &va, round_page(DMA_SIZE), PAGE_MASK, 0, 0,
 	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return ENOMEM;
+	} else {
+		/* Any address: the 9810's DWC3 takes 64-bit TRB and event-buffer pointers, and RAM sits above 4 GB
+		 * (0x880000000 seen on the S9). */
+		FlushPoC_DcacheRegion(va, round_page(DMA_SIZE));
+		dma_pa = kvtophys(va);
 	}
-	FlushPoC_DcacheRegion(va, round_page(DMA_SIZE));
-	dma_pa = kvtophys(va);
 	dma = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)dma_pa, round_page(DMA_SIZE), VM_WIMG_WCOMB);
 	if (dma == NULL) {
 		return ENOMEM;
@@ -1861,10 +1783,11 @@ dma_alloc(void)
 static int
 core_init(void)
 {
+	const struct dwc3_tune *tune = glue->tune;
 	uint32_t id = rd(GSNPSID), v;
 	int us;
 
-	if ((id & 0xffff0000u) != 0x55330000u && (id & 0xffff0000u) != 0x33310000u) {
+	if (!dwc3_is_known(id)) {
 		say("usb: 3: GSNPSID %08x is not a DWC3's: stopping\n", id);
 		return ENODEV;
 	}
@@ -1879,25 +1802,19 @@ core_init(void)
 	}
 	say("usb: 3: reset done in %d us\n", us);
 
-	/* the 2.0 PHY interface: dwc3_phy_setup (core.c:637-765); the dt's snps,dis-u2-freeclk-exists-quirk (core.c:761) */
-	v = rd(GUSB2PHYCFG) & ~(GUSB2_U2_FREECLK_EXISTS | GUSB2_ENBLSLPM | GUSB2_SUSPHY);
-	if (susphy) {
-		v |= GUSB2_SUSPHY;
+	if (tune->reset_settle_ms != 0) {
+		IOSleep(tune->reset_settle_ms);
 	}
-	wr(GUSB2PHYCFG, v);
 
-	/* GCTL: device mode; SOFITPSYNC for the same quirk (core.c:921) */
-	v = rd(GCTL) & ~(GCTL_SCALEDOWN_MASK | GCTL_PRTCAPDIR_MASK);
-	wr(GCTL, v | GCTL_PRTCAP_DEVICE | GCTL_SOFITPSYNC);
-
-	/* the bus: dwc3_core_config (core.c:140-186) */
-	v = rd(GSBUSCFG0) | GSBUSCFG0_INCRBRSTEN | GSBUSCFG0_INCR16BRSTEN;
-	if ((id & 0xffff0000u) == 0x33310000u || id >= 0x5533220au) {
-		v |= GSBUSCFG0_REQINFO;
+	/* the 2.0 PHY interface (dwc3_phy_setup, core.c:637-765), device mode, the bus, the reference clock: the glue's say */
+	wr(GUSB2PHYCFG, dwc3_tune_gusb2(tune, rd(GUSB2PHYCFG), susphy != 0));
+	wr(GCTL, dwc3_tune_gctl(tune, rd(GCTL)));
+	wr(GSBUSCFG0, dwc3_tune_gsbuscfg0(tune, rd(GSBUSCFG0), id));
+	wr(GSBUSCFG1, rd(GSBUSCFG1) | tune->gsbuscfg1_set);
+	wr(GUCTL, dwc3_tune_guctl(tune, rd(GUCTL)));
+	if (tune->refclk_hz != 0 || tune->sof_30mhz != 0) {
+		wr(GFLADJ, dwc3_tune_gfladj(tune, rd(GFLADJ)));
 	}
-	wr(GSBUSCFG0, v);
-	wr(GSBUSCFG1, rd(GSBUSCFG1) | GSBUSCFG1_BREQLIMIT(3));
-	wr(GUCTL, (rd(GUCTL) & ~GUCTL_REFCLKPER_MASK) | GUCTL_USBHSTINAUTORETRYEN | GUCTL_REFCLKPER(0x14));
 
 	/* the event buffer (core.c dwc3_event_buffers_setup, 476-495) */
 	ev_pos = 0;
@@ -1970,6 +1887,17 @@ bring_up(void)
 		return false;
 	}
 
+	if (glue->power_on != NULL) {
+		say("usb: 2: the port's power, clocks and resets (%s)\n", glue->name);
+		if ((e = glue->power_on(say, glue_flags)) != 0) {
+			say("usb: 2: the port did not come up (%d); off\n", e);
+			return false;
+		}
+		if (!readable) {
+			say_dwc3("with the port on");
+		}
+		readable = true;
+	}
 	if (readable && (rd(DCTL) & DCTL_RUN_STOP)) {
 		say("usb: 2: the controller was left running (DCTL %08x): stopping it first\n", rd(DCTL));
 		say("usb: 2: %s\n", stop_controller() ? "halted" : "NOT halted after 100 ms; going on");
@@ -2175,7 +2103,9 @@ link_watch(void)
 		absolutetime_to_nanoseconds(now - last_heard, &ns);
 		if (ns > (uint64_t)QUIET_SECONDS * NSEC_PER_SEC) {
 			quiet_restarts++;
-			hakios_max77705_usb_close();
+			if (glue->cable_close != NULL) {
+				glue->cable_close();
+			}
 			(void)link_restart("VBUS there, no host talking");
 		}
 	}
@@ -2262,24 +2192,12 @@ hakios_usb_gadget_quiesce(void)
 	stage = 0;
 }
 
-__startup_func
+/* the settings every glue's link has */
 static void
-usb_gadget_init(void)
+link_args(void)
 {
-	char soc[32] = "exynos9810";
 	uint32_t value = 0;
 
-	if (!PE_parse_boot_argn("usb_gadget", &steps, sizeof(steps)) || steps == 0) {
-		return;
-	}
-	steps = steps > 5 ? 5 : steps;
-	(void)PE_parse_boot_argn("usb_gadget_soc", soc, sizeof(soc));
-	if (PE_parse_boot_argn("usb_gadget_clk", &value, sizeof(value)) && value) {
-		glue_flags |= USB_GLUE_CLK;
-	}
-	if (PE_parse_boot_argn("usb_gadget_ldo", &value, sizeof(value)) && value) {
-		glue_flags |= USB_GLUE_LDO;
-	}
 	(void)PE_parse_boot_argn("usb_gadget_fs", &full_speed, sizeof(full_speed));
 	(void)PE_parse_boot_argn("usb_gadget_susphy", &susphy, sizeof(susphy));
 	(void)PE_parse_boot_argn("usb_gadget_crlf", &crlf, sizeof(crlf));
@@ -2289,13 +2207,21 @@ usb_gadget_init(void)
 	if (PE_parse_boot_argn("usb_gadget_drain", &value, sizeof(value)) && value <= 5000) {
 		drain_ms = value;
 	}
-	if (strcmp(soc, "exynos9810") == 0) {
-		glue = hakios_usb_glue_exynos9810();
-	}
-	if (glue == NULL) {
-		say("usb: usb_gadget=%u, but no glue for \"%s\" in this kernel; off\n", steps, soc);
+}
+
+void
+hakios_usb_gadget_start(const struct hakios_usb_glue *g, uint32_t n, uint32_t flags)
+{
+	uint64_t deadline;
+
+	if (glue != NULL) {
+		say("usb: already on %s's glue: %s's not started\n", glue->name, g->name);
 		return;
 	}
+	glue = g;
+	glue_flags = flags;
+	steps = n > 5 ? 5 : n;
+	link_args();
 	/*
 	 * The poll uses the kernel-high group, not the group thread_call_allocate() gives ("high"). That group runs its calls
 	 * one at a time (thread_call.c: TCG_NONE), and most drivers' periodic calls are in it, so a long one there would hold
@@ -2305,6 +2231,36 @@ usb_gadget_init(void)
 	 */
 	call = thread_call_allocate_with_priority(tick, NULL, THREAD_CALL_PRIORITY_KERNEL_HIGH);
 	return_call = thread_call_allocate(end_the_run, NULL);
-	thread_call_enter(call);
+	clock_interval_to_deadline(glue->start_ms, NSEC_PER_MSEC, &deadline);
+	thread_call_enter_delayed(call, deadline);
+}
+
+/* usb_gadget=: the Exynos 9810's link, and the only one without an argument of its own */
+__startup_func
+static void
+usb_gadget_init(void)
+{
+	const struct hakios_usb_glue *g = NULL;
+	char soc[32] = "exynos9810";
+	uint32_t n = 0, value = 0, flags = 0;
+
+	if (!PE_parse_boot_argn("usb_gadget", &n, sizeof(n)) || n == 0) {
+		return;
+	}
+	(void)PE_parse_boot_argn("usb_gadget_soc", soc, sizeof(soc));
+	if (PE_parse_boot_argn("usb_gadget_clk", &value, sizeof(value)) && value) {
+		flags |= USB_GLUE_CLK;
+	}
+	if (PE_parse_boot_argn("usb_gadget_ldo", &value, sizeof(value)) && value) {
+		flags |= USB_GLUE_LDO;
+	}
+	if (strcmp(soc, "exynos9810") == 0) {
+		g = hakios_usb_glue_exynos9810();
+	}
+	if (g == NULL) {
+		say("usb: usb_gadget=%u, but no glue for \"%s\" in this kernel; off\n", n, soc);
+		return;
+	}
+	hakios_usb_gadget_start(g, n, flags);
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, usb_gadget_init);
