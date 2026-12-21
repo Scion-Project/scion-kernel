@@ -227,6 +227,8 @@ modem    bsd/dev/hakios.ipa.c
 modem/shannon bsd/dev/hakios.shannon.c
 modem/shannon bsd/dev/hakios.shannon_hw.h
 modem/shannon bsd/dev/hakios.shannon_sipc.h
+modem/sipc bsd/dev/hakios.sipc5.h
+modem/sipc bsd/dev/hakios.sipc_mem.h
 modem/shannon bsd/dev/hakios.shannon_toc.h
 modem/shannon bsd/dev/hakios.shannon_inet.h
 modem/shannon bsd/dev/hakios.shannon_internal.h

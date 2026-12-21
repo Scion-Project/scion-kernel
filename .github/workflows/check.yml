@@ -307,8 +307,10 @@ jobs:
         run: sh tools/camera-seq/split-check-test.sh
       - name: The Galaxy S9's modem driver against what the CP and RADIO give it - frames, file requests, NV writes, packets, the table of contents - whole, bent and mutated (sanitizers)
         run: sh tools/modem/shannon-test.sh
-      - name: The Galaxy S9's modem driver's codecs - SIPC5 frames and the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 18 wrong copies of them that must fail
+      - name: The Galaxy S9's modem driver's codecs - the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 13 wrong copies of them that must fail
         run: sh tools/modem/shannon-codec-test.sh
+      - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and sixteen mistakes each caught (sanitizers)
+        run: sh tools/modem/sipc-test.sh
       - name: "The stepped drivers' switch (hakios.bringup_arg.h): mali=on, shub=on and their _stop=N, every old number (mali=9, shub=6) what it was; nine broken variants must fail (sanitizers)"
         run: sh tools/bringup-arg-test.sh
       - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)

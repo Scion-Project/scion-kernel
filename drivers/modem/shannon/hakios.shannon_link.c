@@ -231,15 +231,15 @@ rings_receive(void)
 			rp = (uint16_t)((rp + 1) % r->len);
 			ipc_wr16(r->rp, rp);
 			cp.frames[i]++;
-			hdr = shannon_sipc_hdr_len(frame, n);
-			if (n >= 6 && shannon_sipc_is_frame(frame)) {
-				uint32_t total = shannon_sipc_total(frame, hdr);
+			hdr = sipc5_hdr_len(frame, n);
+			if (n >= 6 && sipc5_is_frame(frame)) {
+				uint32_t total = sipc5_total(frame, hdr);
 
 				if (total > n) {
 					cp.more[i] = total - n;
 				}
 			}
-			if (n >= 5 && shannon_sipc_is_frame(frame) && hdr == 5) {
+			if (n >= 5 && sipc5_is_frame(frame) && hdr == 5) {
 				/* a message cut into several frames ("multi frame": a fifth header byte, bit 7 "more to come"):
 				 * the CP's file requests with data come so. Only the first frame is looked into; the others are
 				 * data, counted and dropped (seen: taken for requests, their first bytes were printed) */
@@ -256,7 +256,7 @@ rings_receive(void)
 					continue;
 				}
 			}
-			if (n < hdr || !shannon_sipc_is_frame(frame)) {
+			if (n < hdr || !sipc5_is_frame(frame)) {
 				say("cp: from the CP on ring %u (%s): %u bytes that are no frame\n", i, ring_cfgs[i].name, n);
 			} else if (frame[1] == CH_FMT || frame[1] == 236) {
 				fmt_received(frame + hdr, n - hdr);

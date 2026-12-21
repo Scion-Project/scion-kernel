@@ -25,23 +25,33 @@
 
 /* ---- stage 3: started ---- */
 
+/* the old raw queues, as hakios.sipc_mem.h's queues: the one to the boot loader and the one from it */
+static struct sipc_q
+boot_q(bool to_cp)
+{
+	return to_cp ? (struct sipc_q){ cp.ipc, SIPC_MEM_RAW_TX_HEAD, SIPC_MEM_RAW_TX_TAIL, IPC_RAW_TX_BUF, IPC_RAW_TX_BYTES }
+	             : (struct sipc_q){ cp.ipc, SIPC_MEM_RAW_RX_HEAD, SIPC_MEM_RAW_RX_TAIL, IPC_RAW_RX_BUF, IPC_RAW_RX_BYTES };
+}
+
+static void
+boot_sync(void)
+{
+	__builtin_arm_dsb(0xf);
+}
+
 /* a boot loader frame on the old raw queue */
 static bool
 boot_send(uint32_t word)
 {
 	uint8_t frame[8];
-	uint32_t head = ipc_rd32(IPC_RAW_TX_HEAD), tail = ipc_rd32(IPC_RAW_TX_TAIL);
+	struct sipc_q q = boot_q(true);
 
-	if (head >= IPC_RAW_TX_BYTES || tail >= IPC_RAW_TX_BYTES) {
-		say("cp: the boot queue's pointers are out of range (%u, %u)\n", head, tail);
+	sipc5_boot_frame(frame, word);
+	if (!sipc_q_put(&q, frame, sizeof(frame), boot_sync)) {
+		say("cp: the boot queue's pointers are out of range, or it is full (%u, %u)\n", ipc_rd32(SIPC_MEM_RAW_TX_HEAD),
+		    ipc_rd32(SIPC_MEM_RAW_TX_TAIL));
 		return false;
 	}
-	shannon_sipc_boot_frame(frame, word);
-	for (uint32_t i = 0; i < sizeof(frame); i++) {
-		cp.ipc[IPC_RAW_TX_BUF + (head + i) % IPC_RAW_TX_BYTES] = frame[i];
-	}
-	__builtin_arm_dsb(0xf);
-	ipc_wr32(IPC_RAW_TX_HEAD, (head + sizeof(frame)) % IPC_RAW_TX_BYTES);
 	return true;
 }
 
@@ -49,22 +59,16 @@ static bool
 boot_receive(uint32_t *word, uint32_t ms)
 {
 	uint64_t until = now_ms() + ms;
+	struct sipc_q q = boot_q(false);
 
 	do {
-		uint32_t head = ipc_rd32(IPC_RAW_RX_HEAD), tail = ipc_rd32(IPC_RAW_RX_TAIL);
-		uint32_t have;
+		uint8_t frame[8];
+		/* everything that was there is taken: the boot loader says one thing at a time */
+		uint32_t have = sipc_q_get(&q, frame, sizeof(frame), true);
 
-		if (head < IPC_RAW_RX_BYTES && tail < IPC_RAW_RX_BYTES &&
-		    (have = (head + IPC_RAW_RX_BYTES - tail) % IPC_RAW_RX_BYTES) >= 8) {
-			uint8_t frame[8];
-
-			for (uint32_t i = 0; i < 8; i++) {
-				frame[i] = cp.ipc[IPC_RAW_RX_BUF + (tail + i) % IPC_RAW_RX_BYTES];
-			}
-			/* everything that was there is taken: the boot loader says one thing at a time */
-			ipc_wr32(IPC_RAW_RX_TAIL, head);
+		if (have != 0) {
 			memcpy(word, frame + 4, 4);
-			if (!shannon_sipc_is_boot_frame(frame)) {
+			if (!sipc5_is_boot_frame(frame)) {
 				say("cp: the boot queue held %u bytes that are no boot frame: %02x %02x %02x %02x %02x %02x %02x %02x\n",
 				    have, frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]);
 				return false;
@@ -87,8 +91,8 @@ boot_ask(uint32_t question, uint32_t expected)
 	}
 	if (!boot_receive(&answer, 5000)) {
 		say("cp: the boot loader was asked %#x and said nothing in 5 s (queue to it: head %u tail %u; from it: head %u "
-		    "tail %u; mailbox status %#x, word 1 %#x, CP's state word %#x)\n", question, ipc_rd32(IPC_RAW_TX_HEAD),
-		    ipc_rd32(IPC_RAW_TX_TAIL), ipc_rd32(IPC_RAW_RX_HEAD), ipc_rd32(IPC_RAW_RX_TAIL), rd(cp.mbox, MBOX_INTSR0),
+		    "tail %u; mailbox status %#x, word 1 %#x, CP's state word %#x)\n", question, ipc_rd32(SIPC_MEM_RAW_TX_HEAD),
+		    ipc_rd32(SIPC_MEM_RAW_TX_TAIL), ipc_rd32(SIPC_MEM_RAW_RX_HEAD), ipc_rd32(SIPC_MEM_RAW_RX_TAIL), rd(cp.mbox, MBOX_INTSR0),
 		    rd(cp.mbox, MBOX_ISSR(WORD_CP_MSG)), rd(cp.mbox, MBOX_ISSR(WORD_CP_STATE)));
 		return false;
 	}

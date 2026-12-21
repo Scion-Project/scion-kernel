@@ -34,7 +34,7 @@ fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16
 	if (!cp.link || n > sizeof(frame) - 11) {       /* (cp.link is set before INIT_END is sent) */
 		return false;
 	}
-	frame_n = shannon_sipc_fmt_frame(frame, ++cp.mseq, group, index, type, data, n);
+	frame_n = sipc5_fmt_frame(frame, ++cp.mseq, group, index, type, data, n);
 	say("cp: sent to the CP on channel 235: group %#x number %#x type %#x, sequence %u, %u bytes of data\n", group, index,
 	    type, cp.mseq, n);
 	/* while the CP has not taken INIT_END the frame only waits in the ring: the "data" message would replace

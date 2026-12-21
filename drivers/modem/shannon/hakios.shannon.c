@@ -202,18 +202,18 @@ handle_msg(uint16_t v)
 			cp.phone_starts++;
 			if (!cp.up) {
 				/* the link's words as Samsung's kernel sets them when the CP reports itself started */
-				ipc_wr32(IPC_ACCESS, 0);
-				ipc_wr32(IPC_MAGIC, 0);
-				ipc_wr32(IPC_RAW_TX_HEAD, 0);
-				ipc_wr32(IPC_RAW_TX_TAIL, 0);
-				ipc_wr32(IPC_RAW_RX_HEAD, 0);
-				ipc_wr32(IPC_RAW_RX_TAIL, 0);
+				ipc_wr32(SIPC_MEM_ACCESS, 0);
+				ipc_wr32(SIPC_MEM_MAGIC, 0);
+				ipc_wr32(SIPC_MEM_RAW_TX_HEAD, 0);
+				ipc_wr32(SIPC_MEM_RAW_TX_TAIL, 0);
+				ipc_wr32(SIPC_MEM_RAW_RX_HEAD, 0);
+				ipc_wr32(SIPC_MEM_RAW_RX_TAIL, 0);
 				ipc_wr32(8, 0);
 				ipc_wr32(12, 0);
 				ipc_wr32(16, 0);
 				ipc_wr32(20, 0);
-				ipc_wr32(IPC_MAGIC, MAGIC_IPC);
-				ipc_wr32(IPC_ACCESS, 1);
+				ipc_wr32(SIPC_MEM_MAGIC, SIPC_MAGIC_IPC);
+				ipc_wr32(SIPC_MEM_ACCESS, 1);
 				cp.up = true;
 				set_state(3);
 				say("cp: the CP says PHONE_START: THE CP IS UP (its state word %#x: state %u, active %u)\n",
@@ -319,7 +319,7 @@ start(void)
 	say("cp: the mailbox cleared; the AP's state word %#x (revision %u, dual SIM field %u, PDA active)\n",
 	    rd(cp.mbox, MBOX_ISSR(WORD_AP_STATE)), cp.rev, cp.ds);
 
-	say("cp: the IPC memory before the start: magic %#x access %#x\n", ipc_rd32(IPC_MAGIC), ipc_rd32(IPC_ACCESS));
+	say("cp: the IPC memory before the start: magic %#x access %#x\n", ipc_rd32(SIPC_MEM_MAGIC), ipc_rd32(SIPC_MEM_ACCESS));
 
 	say("cp: AP2CP_CFG was %#x: writing 1, the CP's processor may run\n", rd(cp.cfg, 0));
 	cp.started = true;
@@ -347,15 +347,15 @@ start(void)
 	 * "BOOT" written (the boot loader clears the memory's first words itself when it starts: a magic written before
 	 * the start was gone, and the first question was never taken) */
 	say("cp: the IPC memory with the boot loader running: magic %#x access %#x, queue words %#x %#x %#x %#x\n",
-	    ipc_rd32(IPC_MAGIC), ipc_rd32(IPC_ACCESS), ipc_rd32(IPC_RAW_TX_HEAD), ipc_rd32(IPC_RAW_TX_TAIL),
-	    ipc_rd32(IPC_RAW_RX_HEAD), ipc_rd32(IPC_RAW_RX_TAIL));
-	for (uint32_t off = 8; off <= IPC_RAW_RX_TAIL; off += 4) {
+	    ipc_rd32(SIPC_MEM_MAGIC), ipc_rd32(SIPC_MEM_ACCESS), ipc_rd32(SIPC_MEM_RAW_TX_HEAD), ipc_rd32(SIPC_MEM_RAW_TX_TAIL),
+	    ipc_rd32(SIPC_MEM_RAW_RX_HEAD), ipc_rd32(SIPC_MEM_RAW_RX_TAIL));
+	for (uint32_t off = 8; off <= SIPC_MEM_RAW_RX_TAIL; off += 4) {
 		ipc_wr32(off, 0);
 	}
-	ipc_wr32(IPC_MAGIC, MAGIC_BOOT);
+	ipc_wr32(SIPC_MEM_MAGIC, SIPC_MAGIC_BOOT);
 	__builtin_arm_dsb(0xf);
-	if (ipc_rd32(IPC_MAGIC) != MAGIC_BOOT) {
-		say("cp: the IPC memory's magic reads back %#x, not \"BOOT\"\n", ipc_rd32(IPC_MAGIC));
+	if (ipc_rd32(SIPC_MEM_MAGIC) != SIPC_MAGIC_BOOT) {
+		say("cp: the IPC memory's magic reads back %#x, not \"BOOT\"\n", ipc_rd32(SIPC_MEM_MAGIC));
 		return false;
 	}
 	/* and the AP's "boot confirm": its own state field 1 in its state word. The boot loader takes no question

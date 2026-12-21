@@ -47,16 +47,16 @@ test_sipc_header(void)
 	static const uint8_t f6top[] = { 0xfa, 245, 0x00, 0x01, 0x02, 0x80 };
 	static const uint8_t junk[] = { 0x7a, 1, 2, 3 };
 
-	CHECK(shannon_sipc_hdr_len(f4, sizeof(f4)) == 4);
-	CHECK(shannon_sipc_hdr_len(f6, sizeof(f6)) == 6);
-	CHECK(shannon_sipc_hdr_len(f5, sizeof(f5)) == 5);
-	CHECK(shannon_sipc_hdr_len(f6, 0) == 4);                /* nothing read of an empty frame */
-	CHECK(shannon_sipc_is_frame(f4) && shannon_sipc_is_frame(f6) && shannon_sipc_is_frame(f5));
-	CHECK(!shannon_sipc_is_frame(junk));
-	CHECK(shannon_sipc_total(f4, 4) == 0x0010);
-	CHECK(shannon_sipc_total(f6, 6) == 0x00011234);
-	CHECK(shannon_sipc_total(f6, 4) == 0x1234);             /* a 4-byte header reads 16 bits only */
-	CHECK(shannon_sipc_total(f6top, 6) == 0x80020100u);
+	CHECK(sipc5_hdr_len(f4, sizeof(f4)) == 4);
+	CHECK(sipc5_hdr_len(f6, sizeof(f6)) == 6);
+	CHECK(sipc5_hdr_len(f5, sizeof(f5)) == 5);
+	CHECK(sipc5_hdr_len(f6, 0) == 4);                /* nothing read of an empty frame */
+	CHECK(sipc5_is_frame(f4) && sipc5_is_frame(f6) && sipc5_is_frame(f5));
+	CHECK(!sipc5_is_frame(junk));
+	CHECK(sipc5_total(f4, 4) == 0x0010);
+	CHECK(sipc5_total(f6, 6) == 0x00011234);
+	CHECK(sipc5_total(f6, 4) == 0x1234);             /* a 4-byte header reads 16 bits only */
+	CHECK(sipc5_total(f6top, 6) == 0x80020100u);
 }
 
 static void
@@ -73,30 +73,30 @@ test_sipc_frames(void)
 	uint8_t big[4 + 7 + 150], apn[150];
 
 	memset(frame, 0xee, sizeof(frame));
-	CHECK(shannon_sipc_fmt_frame(frame, 7, 0x01, 0x07, 0x01, data, 2) == 13);
+	CHECK(sipc5_fmt_frame(frame, 7, 0x01, 0x07, 0x01, data, 2) == 13);
 	CHECK(memcmp(frame, want_fmt, 13) == 0);
 	CHECK(frame[13] == 0xee);                               /* nothing written past it */
-	CHECK(shannon_sipc_fmt_frame(frame, 255, 0x0a, 0x01, 0x02, NULL, 0) == 11);
+	CHECK(sipc5_fmt_frame(frame, 255, 0x0a, 0x01, 0x02, NULL, 0) == 11);
 	CHECK(frame[2] == 11 && frame[4] == 7 && frame[6] == 255 && frame[8] == 0x0a && frame[10] == 0x02);
 	memset(big, 0, sizeof(big));
 	memset(apn, 'a', sizeof(apn));
-	CHECK(shannon_sipc_fmt_frame(big, 1, 0x0d, 0x01, 0x03, apn, 150) == 161);
+	CHECK(sipc5_fmt_frame(big, 1, 0x0d, 0x01, 0x03, apn, 150) == 161);
 	CHECK(big[2] == 161 && big[3] == 0 && big[4] == 157 && big[5] == 0 && big[11] == 'a' && big[160] == 'a');
 
 	memset(frame, 0xee, sizeof(frame));
-	CHECK(shannon_sipc_rfs_frame(frame, 0x02, 0x44, body, 3) == 13);
+	CHECK(sipc5_rfs_frame(frame, 0x02, 0x44, body, 3) == 13);
 	CHECK(memcmp(frame, want_rfs, 13) == 0);
 	CHECK(frame[13] == 0xee);
-	CHECK(shannon_sipc_rfs_frame(frame, 0x11, 9, NULL, 0) == 10 && frame[4] == 6 && frame[8] == 0x11 && frame[9] == 9);
+	CHECK(sipc5_rfs_frame(frame, 0x11, 9, NULL, 0) == 10 && frame[4] == 6 && frame[8] == 0x11 && frame[9] == 9);
 
-	shannon_sipc_boot_frame(frame, 0x0000900d);
+	sipc5_boot_frame(frame, 0x0000900d);
 	CHECK(memcmp(frame, want_boot, 8) == 0);
-	CHECK(shannon_sipc_is_boot_frame(frame));
+	CHECK(sipc5_is_boot_frame(frame));
 	frame[1] = 235;
-	CHECK(!shannon_sipc_is_boot_frame(frame));
+	CHECK(!sipc5_is_boot_frame(frame));
 	frame[1] = 215;
 	frame[0] = 0x7c;
-	CHECK(!shannon_sipc_is_boot_frame(frame));
+	CHECK(!sipc5_is_boot_frame(frame));
 }
 
 static void
@@ -121,7 +121,7 @@ test_sipc_layout(void)
 	CHECK(zc_offset(0) == CP_IPC_BYTES + 64);
 	CHECK(zc_offset(1) - zc_offset(0) == 4096);
 	CHECK((uint32_t)ring_cfgs[RING_DATA].dl_len * ZMB_CELL <= ZMB_BYTES);
-	CHECK(MAGIC_BOOT == 0x424f4f54u);                       /* "BOOT" */
+	CHECK(SIPC_MAGIC_BOOT == 0x424f4f54u);                       /* "BOOT" */
 }
 
 /* ---- toc ---- */
