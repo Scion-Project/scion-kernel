@@ -68,8 +68,8 @@ lga_halt_restart(unsigned int type)
 		(void)psci(function);
 		return -1;
 	}
-	kprintf("lga_exit: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" : "restart", function);
-	kprintf("lga_exit: the firmware did not take it (%d)\n", psci(function));
+	say("lga_exit: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" : "restart", function);
+	say("lga_exit: the firmware did not take it (%d)\n", psci(function));
 	return -1;
 }
 
