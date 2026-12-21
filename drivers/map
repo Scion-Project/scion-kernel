@@ -266,6 +266,9 @@ soc/exynos bsd/dev/hakios.soc_runtime.c
 soc/exynos bsd/dev/hakios.exynos_m3.c
 soc/exynos bsd/dev/hakios.exynos_tee.c
 soc/exynos bsd/dev/hakios.exynos_tee_der.h
+soc/pci bsd/dev/hakios.pci_cfg.h
+soc/pci bsd/dev/hakios.dwc_pcie.h
+soc/pci bsd/dev/hakios.dwc_pcie_regs.h
 usb      bsd/dev/hakios.dwc3.c
 usb      bsd/dev/hakios.usb_acm.h
 usb      bsd/dev/hakios.usb_glue.h
