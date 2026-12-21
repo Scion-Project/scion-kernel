@@ -4303,8 +4303,19 @@ mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out
 static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
-   if (!desc->vertex || !desc->fragment) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex and a fragment function");
+   if (!desc->vertex) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex function");
+      return NULL;
+   }
+   /* fragmentFunction nil: Metal's depth-only pipeline (shadow maps, a depth pre-pass, WeatherFace, Setup and the widget
+    * snapshots' "(name, (null))"). Rasterization still runs and the depth and stencil tests write; what a colour
+    * attachment gets is undefined, so nothing is written to one: the built-in solid fragment, every colour mask 0. */
+   const bool no_fs = !desc->fragment;
+   static const NmbFunction none_fs = {.kind = MM_FS_SOLID, .type = 2};
+   const NmbFunction *const fragment = no_fs ? &none_fs : desc->fragment;
+   if (no_fs && (desc->fragment_linked.function_count || desc->fragment_linked.private_function_count ||
+                 desc->fragment_linked.binary_function_count || desc->fragment_linked.group_count)) {
+      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: fragment linked functions and no fragment function");
       return NULL;
    }
    for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
@@ -4359,15 +4370,15 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    }
    struct mm_pipeline_desc pd = {
       .vs = desc->vertex->kind,
-      .fs = desc->fragment->kind,
+      .fs = fragment->kind,
       .vs_air = desc->vertex->air,
-      .fs_air = desc->fragment->air,
+      .fs_air = fragment->air,
       .vs_linked = vs_linked,
       .fs_linked = fs_linked,
       .vs_linked_count = vs_linked_count,
       .fs_linked_count = fs_linked_count,
       .solid_color = {1, 1, 1, 1},
-      .conv = desc->fragment->conv,
+      .conv = fragment->conv,
       .depth_format = z_format,
       .stencil_format = s_format,
       .sample_count = desc->samples > 1 ? (desc->samples > UINT32_MAX ? UINT32_MAX : (uint32_t)desc->samples) : 1,
@@ -4390,7 +4401,8 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       if (c->write_mask > 0xf ||
           !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
                                (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
-                               (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
+                               (uint32_t)c->destination_alpha, no_fs ? 0 : (uint32_t)c->write_mask, fi.blendable_hw, false,
+                               &br)) {
          MO_REFUSE("render_pipeline_new", "mali-metal: a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
                     "factors %llu %llu %llu %llu, mask %llu)", i, (unsigned long long)c->rgb_operation,
                     (unsigned long long)c->alpha_operation, (unsigned long long)c->source_rgb,
@@ -4451,12 +4463,12 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    mm_set_call("render_pipeline_new");
    if (!(rp->p = mm_pipeline_new(d->dev, &pd)))
       goto fail;
-   const struct mm_air_function *stage_fn[2] = {desc->vertex->air, desc->fragment->air};
+   const struct mm_air_function *stage_fn[2] = {desc->vertex->air, fragment->air};
    mm_pipeline_vs_counts(rp->p, &rp->stages[0].tex_count, &rp->stages[0].samp_count);
    mm_pipeline_counts(rp->p, &rp->stages[1].tex_count, &rp->stages[1].samp_count);
    for (unsigned s = 0; s < 2; s++) {
-      rp->stages[s].d3 = mo_textures_3d(stage_fn[s]);
-      rp->stages[s].cube = mo_textures_cube(stage_fn[s]);
+      rp->stages[s].d3 = stage_fn[s] ? mo_textures_3d(stage_fn[s]) : 0;
+      rp->stages[s].cube = stage_fn[s] ? mo_textures_cube(stage_fn[s]) : 0;
       if (!mo_samplers_make(d, "render_pipeline_new", stage_fn[s], &rp->stages[s].samplers))
          goto fail;
    }

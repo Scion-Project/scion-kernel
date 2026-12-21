@@ -37,10 +37,10 @@ caps the clusters from the top, M3s first:
 | Level | SoC trip (rise) | Battery trip | M3s ≤ | A55s ≤ | GPU ≤ | M3s parked |
 |---|---|---|---|---|---|---|
 | 0 | — | — | — | — | — | — |
-| 1 | 78 C | 44.0 C | 1586 MHz | — | — | — |
-| 2 | 83 C | 46.0 C | 1261 MHz | 1690 MHz | — | — |
-| 3 | 88 C | 48.0 C | 962 MHz | 1456 MHz | 455 MHz | — |
-| 4 | 92 C | 50.0 C | 650 MHz | 1248 MHz | 455 MHz | — |
+| 1 | 70 C | 40.0 C | 1586 MHz | — | — | — |
+| 2 | 75 C | 42.0 C | 1261 MHz | 1690 MHz | — | — |
+| 3 | 80 C | 44.0 C | 962 MHz | 1456 MHz | 455 MHz | — |
+| 4 | 85 C | 46.0 C | 650 MHz | 1248 MHz | 455 MHz | — |
 | 5 | 95 C | (never) | 650 MHz | 1053 MHz | 260 MHz | only with `thermgov_park=` |
 
 - **Rising is immediate**, and one reading can jump several levels.
@@ -48,7 +48,7 @@ caps the clusters from the top, M3s first:
   about 30 s) since it last changed; then `thermgov_dwell=` (10) readings in a row under the trip less `thermgov_hyst=`
   (8 C; 2.0 C for the battery); and the value tested is the higher of the reading and its average (each reading weighs
   1/2^`thermgov_filter=`, 1/4: about 4 s), so a one- or two-second dip between bursts is not cooling. Example: level 1
-  (78 C) is left once 30 s have passed and the BIG zone and its average stay under 70 C for 10 s.
+  (70 C) is left once 30 s have passed and the BIG zone and its average stay under 62 C for 10 s.
 - **Why these numbers (10 Dec).** Phone 1 ran `thermgov=1` with the first parameters (5 C, 5 readings, no hold, no
   average; `TGOV_CFG_FIRST` in the header) on 9 Dec (T1): the start burst peaked at 71.8 C instead of 78-80 C and an
   8-minute UI load held at 73.7 C, but the BIG zone swings 55-73 C within 10-30 s under that load, so level 1 was left
@@ -94,37 +94,22 @@ Samsung's S9 tree (`exynos9810-starlte_eur_open_26.dts`, lineage-24.0; read for 
 Samsung's IPA starts to budget power from 55 C and aims at 83 C on a phone that has a vapour chamber and the One UI power
 policy. Scion has neither, and with one-second stepping it was overshooting to 86 C. So the governor:
 
-- caps M3s first from 78 C (the G3D zone's switch-on, five under BIG's control point);
-- is at 1261 MHz from 83 C, Samsung's control point;
-- caps the GPU from 88 C (the G3D's control point) and reaches the floor (M3s at the 650 MHz `cpucl1` minimum) at 92 C;
+- caps M3s first from 70 C (between the switch-on and the control point);
+- is steep by 80 C (Samsung's control point less margin);
+- reaches the floor (M3s at the 650 MHz `cpucl1` minimum Samsung allows) by 85 C;
 - uses Samsung's hotplug-out 96 C as the model for the 95 C emergency;
 - keeps Samsung's 455 and 260 MHz GPU steps.
 
-The battery trips are 44.0 C (the recovery point of Samsung's `chg_high_temp`), 46.0 C (`chg_high_temp`), 48.0 C and
-50.0 C (`temp_high_threshold`, where Samsung calls the battery overheated). A hot battery alone never parks cores.
-
-**Why these trips (20 Dec).** The first ones were 70/75/80/85/95 C and 40/42/44/46 C. On phone 1 (20 Dec, the 19:32Z
-boot, on a charging port as every rig phone is) they held the M3s at half of Samsung's rate for the whole boot, with the
-SoC 12–25 C under Samsung's control point:
-
-| When | Reading | Level | M3s ≤ |
-|---|---|---|---|
-| 2 s after the start | battery 40.9 C, BIG 52.1 C | 1 (battery) | 1586 MHz |
-| 71 s | BIG 75.4 C once, battery 41.6 C | 2 (SoC), then held by the battery at 41.6–42.7 C with BIG at 58–71 C | 1261 MHz |
-| 13 min | battery 44.0 C, BIG 70.9 C | 3 (battery) | 962 MHz, GPU 455 MHz |
-
-All four M3s were at 100% throughout. Samsung's kernel has no battery trip on the CPU: 41, 42 and 46 C are its charging
-bands, and the charger driver here already stops charging at 41.0 C. `tools/thermal_gov_test.c` (`test_now`) replays those
-readings: no cap with the new trips, levels 2 and 3 with the old (kept as `TGOV_CFG_TUNED_1210`). The CPU governor's own
-cooling from 83 C, the 96 C cut, the fail-safe level and the 110 C stop are unchanged.
+The battery trips start at 40 C, one degree before Samsung's swelling block at 41 C, so the SoC heat is cut before the
+charger has to stop. They end at 46 C, Samsung's `chg_high_temp`. A hot battery alone never parks cores.
 
 ## Boot arguments
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `thermgov=` | `1` (with the 10 Dec xnu PR; `2` before) | 0 off; 1 on (caps); 2 steps and logs, caps nothing |
-| `thermgov_trips=` | `78,83,88,92,95` (20 Dec; `70,75,80,85,95` before) | Five SoC trips, C, ascending, 50–105, top under `tmu_stop=` |
-| `thermgov_batt=` | `44,46,48,50` (20 Dec; `40,42,44,46` before) | Four battery trips, C (one decimal allowed); `0` ignores the battery |
+| `thermgov_trips=` | `70,75,80,85,95` | Five SoC trips, C, ascending, 50–105, top under `tmu_stop=` |
+| `thermgov_batt=` | `40,42,44,46` | Four battery trips, C (one decimal allowed); `0` ignores the battery |
 | `thermgov_hyst=` | `8` | SoC hysteresis, C (1–10) |
 | `thermgov_dwell=` | `10` | Readings under the trip before each step down (1–60) |
 | `thermgov_hold=` | `30` | Readings a level is held at the least before it may fall (0–600; needs the 10 Dec xnu PR) |

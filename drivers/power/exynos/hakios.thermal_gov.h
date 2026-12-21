@@ -15,23 +15,12 @@
  *
  * The levels (the defaults; thermgov_trips= moves the five SoC trips, thermgov_batt= the four battery ones):
  *   level  SoC (hottest zone)  battery    M3s at most   A55s at most   GPU at most   M3s parked (thermgov_park=, off)
- *     0    under 78 C          under 44   (as before)   (as before)    (as before)   -
- *     1    78 C                44.0 C     1586 MHz      -              -             -
- *     2    83 C                46.0 C     1261 MHz      1690 MHz       -             -
- *     3    88 C                48.0 C     962 MHz       1456 MHz       455 MHz       -
- *     4    92 C                50.0 C     650 MHz       1248 MHz       455 MHz       -
+ *     0    under 70 C          under 40   (as before)   (as before)    (as before)   -
+ *     1    70 C                40.0 C     1586 MHz      -              -             -
+ *     2    75 C                42.0 C     1261 MHz      1690 MHz       -             -
+ *     3    80 C                44.0 C     962 MHz       1456 MHz       455 MHz       -
+ *     4    85 C                46.0 C     650 MHz       1248 MHz       455 MHz       -
  *     5    95 C                (never)    650 MHz       1053 MHz       260 MHz       two (park=1) or four (park=2)
- * These trips are the 20 Dec ones. The 10 Dec ones (70,75,80,85,95 and 40,42,44,46: TGOV_CFG_TUNED_1210) held the M3s at
- * 962-1586 MHz for whole boots on phone 1 (20 Dec, 19:32Z): the phone sits on a charging port, its battery read 40.9 C two
- * seconds after the start (level 1, 1586 MHz, with the SoC at 52 C), one SoC reading of 75.4 C gave level 2 (1261 MHz), which
- * the battery at 41.6-42.7 C then held with the SoC at 58-71 C, and at 44.0 C the battery gave level 3 (962 MHz, the GPU at
- * 455 MHz) with the SoC at 70.9 C: four M3s at 100% for ten minutes at half of Samsung's rate, 12-25 C under Samsung's
- * control point. Samsung's kernel has no battery trip on the CPU at all: 41/42/46 C are its charging bands (the charger
- * driver here stops charging at 41.0 C by itself), and the battery counts as overheated from 50.0 C (temp_high_threshold,
- * back at 45.0). So now: the SoC trips are Samsung's own points (78 C the G3D's switch-on, 83 C BIG's control point, 88 C
- * the G3D's control point, 92 C between BIG's hotplug-in 91 and hotplug-out 96, 95 C as before), and the battery's are
- * 44.0 C (chg_high_temp's recovery), 46.0 C (chg_high_temp), 48.0 C and 50.0 C (temp_high_threshold). The CPU governor's
- * own cooling from 83 C, the 96 C cut and the 110 C stop are as they were. NOT run on a phone when written.
  * A level is entered at once, on the raw reading that reaches its trip (several levels at once if need be). It is left one
  * level at a time, and only when all three hold:
  *   - it has been held thermgov_hold readings (30, a reading a second) since it was entered or last changed;
@@ -99,12 +88,6 @@ struct tgov_cfg {
 };
 
 #define TGOV_CFG_DEFAULT { \
-	.soc_mc = { 0, 78000, 83000, 88000, 92000, 95000 }, \
-	.batt_dc = { 0, 440, 460, 480, 500, 0 }, \
-	.soc_hyst_mc = 8000, .batt_hyst_dc = 20, .dwell = 10, .hold = 30, .filter = 2, .fail_reads = 3, .failsafe = 3 }
-
-/* the 10 Dec trips with the tuned release (the default until 20 Dec; see the head: they held the M3s at half rate) */
-#define TGOV_CFG_TUNED_1210 { \
 	.soc_mc = { 0, 70000, 75000, 80000, 85000, 95000 }, \
 	.batt_dc = { 0, 400, 420, 440, 460, 0 }, \
 	.soc_hyst_mc = 8000, .batt_hyst_dc = 20, .dwell = 10, .hold = 30, .filter = 2, .fail_reads = 3, .failsafe = 3 }
