@@ -1,0 +1,56 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/hakios.cpm_msg.h the messages,
+# hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
+# clocks; what drivers/soc/lga/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
+# never, wrongly, or by starting over. The headers are plain C.
+# Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
+# would not have caught that mistake.
+# usage: tools/lga-cpm-test.sh
+set -e
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+build() {       # build <include dir> <output>
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_cpm_test.c -o "$2"
+}
+build drivers/soc/lga "$tmp/lga_cpm_test"
+"$tmp/lga_cpm_test"
+
+n=0
+mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
+	n=$((n + 1))
+	mkdir "$tmp/m$n"
+	cp drivers/soc/lga/*.h "$tmp/m$n/"
+	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
+import sys
+path, was, bad = sys.argv[1:]
+text = open(path).read()
+if text.count(was) != 1:
+    sys.exit("lga-cpm-test: the line of a mistake is not there exactly once: " + was)
+open(path, "w").write(text.replace(was, bad))
+PY
+	build "$tmp/m$n" "$tmp/m$n/test"
+	if "$tmp/m$n/test" >/dev/null 2>&1; then
+		echo "lga-cpm-test: NOT CAUGHT: $4" >&2
+		exit 1
+	fi
+	echo "lga-cpm-test: caught: $4"
+}
+mistake hakios.cpm_msg.h '((uint32_t)(token & 0xf) << 20)' '((uint32_t)(token & 0xf) << 24)' 'the token in the wrong bits'
+mistake hakios.cpm_msg.h 'seq >= CPM_SEQ_FIRST && seq < CPM_SEQ_LAST' 'seq >= CPM_SEQ_FIRST && seq < 15' 'sequence numbers past 13'
+mistake hakios.cpm_msg.h 'if (CPM_HDR_TOKEN(msg[0]) != CPM_HDR_TOKEN(req[0])) {' 'if (0) {' 'a response taken whatever its token'
+mistake hakios.cpm_msg.h 'if (CPM_HDR_SRC(msg[0]) != CPM_HDR_DST(req[0])) {' 'if (0) {' 'a response taken from any service'
+mistake hakios.cpm_msg.h '((uint32_t)(id) << 16) | ((uint32_t)(op) << 24)' '((uint32_t)(op) << 16) | ((uint32_t)(id) << 24)' 'a reset and its operation swapped'
+mistake hakios.mba_q.h 'q->next = (q->next + 1) % q->slots;
+	q->wr32(q->ctx, MBA_TRIGGER, 1);' 'q->wr32(q->ctx, MBA_TRIGGER, 1);' 'every request into the same slot'
+mistake hakios.mba_q.h 'q->wr32(q->ctx, MBA_STATUS, MBA_STATUS_ACK);' '(void)q;' 'the acknowledge never cleared'
+mistake hakios.cpm_call.h 'mba_q_restart(&c->req);                 /* the start-over' '(void)c;                                /* the start-over' 'the start-over message not in slot 0'
+mistake hakios.cpm_call.h '	mba_q_restart(&c->resp);
+	c->seq = CPM_SEQ_FIRST;' '	c->seq = CPM_SEQ_FIRST;' 'the response slots not counted from 0 after a start'
+mistake hakios.cpm_call.h 'c->token = (uint8_t)((c->token + 1) % CPM_TOKENS);' '(void)c;' 'the same token for every request'
+mistake hakios.cpm_ops.h 'if (r[1] != (on ? CPM_LPB_PWRUP_STARTED : CPM_LPB_PWRDN_STARTED)) {' 'if (0) {' 'a failed power switch waited for'
+mistake hakios.cpm_ops.h 'return "the CPM started switching the subsystem and never reported the end";' 'return NULL;' 'a power-up whose end never came counted as done'
+mistake hakios.cpm_ops.h 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER && msg[1] == subsystem' 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER' 'the end of another subsystem taken for this one'
+echo "lga-cpm-test: $n mistakes, all caught"

@@ -1,0 +1,20 @@
+/*
+ * The Tensor G5's power-management processor (the CPM), as the kernel's other drivers ask it (hakios.lga_cpm.c): a
+ * subsystem's power, and the resets and clocks of the blocks inside one. Each returns NULL when the CPM has done it,
+ * else why not, as a sentence for the log; without lga_cpm=3 on the command line nothing is asked and the sentence
+ * says so. They sleep: not for interrupt context.
+ */
+#ifndef _HAKIOS_LGA_CPM_H_
+#define _HAKIOS_LGA_CPM_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* subsystem: hakios.cpm_msg.h's CPM_SS_*; state: the CPM's own word (see hakios.cpm_ops.h) */
+const char *hakios_lga_cpm_power_get(uint8_t subsystem, uint32_t *state);
+const char *hakios_lga_cpm_power_set(uint8_t subsystem, bool on);
+/* block: the device tree's lpcm-id; id: the reset's or clock's number in it */
+const char *hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released);
+const char *hakios_lga_cpm_clock(uint8_t block, uint8_t id, bool running);
+
+#endif /* _HAKIOS_LGA_CPM_H_ */
