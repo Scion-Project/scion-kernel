@@ -112,12 +112,12 @@ TWRP installer comes from [scion-installer](https://github.com/Scion-Project/sci
 build and install by hand, with each part's boot-arguments. [docs/devices/starlte.md](docs/devices/starlte.md) is generated from
 the device's own `device.conf` at the revision `devices/manifest.conf` pins.
 
-### Galaxy S9+ (`star2lte`, SM-G965F): run by a contributor. Galaxy Note9 (`crownlte`, SM-N960F): never run
+### Galaxy S9+ (`star2lte`, SM-G965F): run by a contributor. Galaxy Note9 (`crownlte`, SM-N960F): run by two
 
 The same SoC and, by Samsung's device trees, the same board as the S9's for everything the drivers touch, so they share the
 S9's drivers and the loader's S9 platform under their own names (`loader_platform=`, written by their image scripts).
 **Until 12 November 2026 nobody had run any of it on either phone.** Since then the S9+ has been run and worked on by
-Anan Jaser on his own phone (see [Contributors](#contributors)); the Note9 is still untried. There is no UEFI of their own (Silicium has no target for them): their images
+Anan Jaser on his own phone (see [Contributors](#contributors)); the Note9 has run under cooblg's port (an SM-N960N, his branch `note9`) and, on 21 December 2026, Scion's own first image on an SM-N960F (#978). There is no UEFI of their own (Silicium has no target for them): their images
 borrow the S9's, only when asked (`mkimage.sh -U`). Their device repositories,
 [scion-star2lte](https://github.com/Scion-Project/scion-star2lte) and [scion-crownlte](https://github.com/Scion-Project/scion-crownlte),
 say what differs from the S9, where each fact comes from, and what to try first; scion-installer's `universal/` installer
@@ -162,7 +162,7 @@ make phone SECS=600      # a 10-minute session on the phone, in RAM
 | [hakios-uefi](https://github.com/oosexgang/hakios-uefi) | the firmware that starts the loader: Mu-Silicium with HakiOS's boot path, banner and name, and HakiOS's U-Boot (`u-boot/`) |
 | [hakios-metal](https://github.com/oosexgang/hakios-metal) | Metal's command model on the Adreno, through the kernel's GPU driver |
 | [scion-starlte](https://github.com/Scion-Project/scion-starlte) | Galaxy S9 (Scion fork): its defconfig, status, UEFI platform and prebuilt UEFI, image script, and its SoC's layer (`soc/`: the Exynos 9810) |
-| [scion-star2lte](https://github.com/Scion-Project/scion-star2lte), [scion-crownlte](https://github.com/Scion-Project/scion-crownlte) | Galaxy S9+ and Note9: their defconfigs, status (the S9+'s as seen on a contributor's phone; nothing seen on a Note9), image script, and the same `soc/` as the S9's; no UEFI yet |
+| [scion-star2lte](https://github.com/Scion-Project/scion-star2lte), [scion-crownlte](https://github.com/Scion-Project/scion-crownlte) | Galaxy S9+ and Note9: their defconfigs, status (the S9+'s as seen on a contributor's phone; the Note9's from cooblg's port), image script, and the same `soc/` as the S9's; no UEFI yet |
 | [scion-installer](https://github.com/Scion-Project/scion-installer) | Scion fork: the S9's TWRP installer (boot image to `BOOT`, the system image you build to `SYSTEM`) |
 
 `devices/manifest.conf` in the common repository names each one and the revision it is at (in this fork, the Scion-Project forks of them); `tools/hakios-device.py sync` clones them

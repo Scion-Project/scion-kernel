@@ -27,7 +27,7 @@
 | wifi | works | BCM4361 on PCIe channel 0 as on the S9 (cooblg's port; its screen-off savings, Scion |
 | bluetooth | works | on and off from Settings and Control Centre, pairing, A2DP (cooblg's port; its userland hooks are in his branch) |
 | cellular | no |  |
-| haptic | no | the MAX77705's haptic block and PWM channel 1 (max77705_haptic=1), at the S9's strength (at most 70 % duty; Samsung drives this motor harder): not felt on a Note9 |
+| haptic | works | the MAX77705's haptic block and PWM channel 1 (max77705_haptic=1), at the S9's strength (at most 70 % duty; Samsung drives this motor harder): felt on an SM-N960F and an SM-N960N (scion-crownlte |
 | thermal | no | the TMU (tmu=N), the same SoC; the CPU governor's limits (cpufreq_gov=1): not seen on a Note9 |
 | camera | partly | rear wide (S5K2L3), rear tele (S5K3M3) and front (S5K3H1) through the S9+'s driver (hakios.exynos_camera_star2.c), slow software autofocus; video recorded with the MFC's H.264 encoder, its sound breaks up (cooblg's port; the encoder is in his branch) |
 | torch | no | the S2MPB02's flash block, as on the S9 (torch=N): not seen on a Note9 |
