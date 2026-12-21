@@ -17,8 +17,8 @@
 #
 #   qemu/frankel-ios27-gate.sh [KERNEL]         (default ./hakios-kernel)
 #
-# env: ADT, a device tree of your own IPSW for the loader's identity (make loader), needed unless xnuloader/loader.efi is
-#      there; OUT (out-frankel-gate); SECS (100: how long one run may take). macOS only: the root is made with hdiutil.
+# env: ADT, the decoded device tree of your own IPSW for the loader's identity, needed unless xnuloader/loader.efi or
+#      xnuloader/identity.h is there; OUT (out-frankel-gate); SECS (100: how long one run may take). macOS only: the root is made with hdiutil.
 set -eo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOP"
@@ -39,7 +39,11 @@ command -v timeout >/dev/null || {
 
 if [ ! -f xnuloader/loader.efi ]; then
 	[ -n "$ADT" ] || { echo "frankel-ios27-gate: no xnuloader/loader.efi, and no ADT= to make one with (make loader)" >&2; exit 2; }
-	ADT=$ADT make loader > "$OUT/loader.log" 2>&1 || { tail -20 "$OUT/loader.log" >&2; exit 2; }
+	# the identity straight from the decoded tree (mkidentity.sh wants the IPSW's packed one); it stays in this worktree
+	[ -f xnuloader/identity.h ] || { [ -f "$ADT" ] && python3 xnuloader/mkidentity.py "$ADT" > "$OUT/identity.h" && cp "$OUT/identity.h" xnuloader/identity.h; } ||
+		{ echo "frankel-ios27-gate: no identity out of ADT=$ADT (xnuloader/mkidentity.py)" >&2; exit 2; }
+	rm -f "$OUT/identity.h"
+	make loader > "$OUT/loader.log" 2>&1 || { tail -20 "$OUT/loader.log" >&2; exit 2; }
 fi
 [ -f userland/hello ] || make hello > "$OUT/hello.log" 2>&1 || { tail -20 "$OUT/hello.log" >&2; exit 2; }
 
