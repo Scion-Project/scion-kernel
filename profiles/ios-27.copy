@@ -104,6 +104,8 @@ drivers/net/hakios.net.c bsd/dev/hakios.net.c
 drivers/modem/shannon/hakios.shannon.c bsd/dev/hakios.shannon.c
 drivers/modem/shannon/hakios.shannon_hw.h bsd/dev/hakios.shannon_hw.h
 drivers/modem/shannon/hakios.shannon_sipc.h bsd/dev/hakios.shannon_sipc.h
+drivers/modem/sipc/hakios.sipc5.h bsd/dev/hakios.sipc5.h
+drivers/modem/sipc/hakios.sipc_mem.h bsd/dev/hakios.sipc_mem.h
 drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
 drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h

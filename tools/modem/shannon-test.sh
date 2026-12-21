@@ -20,5 +20,5 @@ smc(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t a3) { return test_smc(fid, 
 [ "$(ls $d/*.c | wc -l)" -eq 10 ] || { echo "shannon-test: drivers/modem/shannon/ has a .c this script does not name" >&2; exit 1; }
 grep -q 'return test_smc' "$tmp/shannon_body.c" || { echo "shannon-test: the driver's smc() was not found" >&2; exit 1; }
 cc -O1 -g -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-function -Wno-format -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -I "$tmp" -I drivers/modem/shannon -I drivers/modem tools/modem/shannon_test.c -o "$tmp/shannon_test"
+    -fno-sanitize-recover=all -I "$tmp" -I drivers/modem/shannon -I drivers/modem/sipc -I drivers/modem tools/modem/shannon_test.c -o "$tmp/shannon_test"
 "$tmp/shannon_test" "$@"

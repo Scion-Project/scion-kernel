@@ -235,7 +235,7 @@ look_mem(void)
 	say("cp: the CP's memory as found: bytes not zero in the first 64 KB %u, in MAIN's first MB %u, in the NV place %u "
 	    "of 1048576, in the IPC memory's first 64 KB %u; IPC magic %#x access %#x\n", not_zero(0, 0x10000),
 	    not_zero(0x10000, 0x100000), not_zero(0x4900000, 0x100000), not_zero(CP_IPC_OFFSET, 0x10000),
-	    ipc_rd32(IPC_MAGIC), ipc_rd32(IPC_ACCESS));
+	    ipc_rd32(SIPC_MEM_MAGIC), ipc_rd32(SIPC_MEM_ACCESS));
 }
 
 bool

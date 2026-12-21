@@ -865,11 +865,11 @@ boot_queue(uint32_t iterations)
 	for (uint32_t it = 0; it < iterations; it++) {
 		uint32_t word = 0;
 
-		ipc_wr32(IPC_RAW_TX_HEAD, rnd() % 8 ? rnd() % IPC_RAW_TX_BYTES : rnd());
-		ipc_wr32(IPC_RAW_TX_TAIL, rnd() % 8 ? rnd() % IPC_RAW_TX_BYTES : rnd());
+		ipc_wr32(SIPC_MEM_RAW_TX_HEAD, rnd() % 8 ? rnd() % IPC_RAW_TX_BYTES : rnd());
+		ipc_wr32(SIPC_MEM_RAW_TX_TAIL, rnd() % 8 ? rnd() % IPC_RAW_TX_BYTES : rnd());
 		(void)boot_send(rnd());
-		ipc_wr32(IPC_RAW_RX_HEAD, rnd() % 8 ? rnd() % IPC_RAW_RX_BYTES : rnd());
-		ipc_wr32(IPC_RAW_RX_TAIL, rnd() % 8 ? rnd() % IPC_RAW_RX_BYTES : rnd());
+		ipc_wr32(SIPC_MEM_RAW_RX_HEAD, rnd() % 8 ? rnd() % IPC_RAW_RX_BYTES : rnd());
+		ipc_wr32(SIPC_MEM_RAW_RX_TAIL, rnd() % 8 ? rnd() % IPC_RAW_RX_BYTES : rnd());
 		(void)boot_receive(&word, 1);
 	}
 }

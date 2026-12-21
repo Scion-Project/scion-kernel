@@ -35,7 +35,7 @@ rfs_answer(uint8_t cmd, uint8_t id, const uint8_t *body, uint32_t n)
 		say("cp: an answer of %u bytes to file request command %#x does not fit one frame: not sent\n", len, cmd);
 		return false;
 	}
-	frame_n = shannon_sipc_rfs_frame(frame, cmd, id, body, n);
+	frame_n = sipc5_rfs_frame(frame, cmd, id, body, n);
 	cp.rfs_answered++;
 	return ring_send(RING_RFS, frame, frame_n, cp.link_acked, 0);
 }
