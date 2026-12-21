@@ -14,6 +14,9 @@
  *   lga_exit_panic=0    a panic does not restart the phone: its text stays on the screen (hold Power to leave)
  *   lga_exit_after=N    the phone restarts N seconds after the kernel started (5 to 86400): a test run that ends by
  *                       itself, as loader_return_after= ends the other kernels'
+ * A panic's restart is made when its diagnostics are done (kPEPanicDiagnosticsDone: its text and backtraces are out by
+ * then), not at the restart XNU asks for after it: with the loader's debug= the kernel never asks, it waits for a
+ * debugger that a phone has no way to attach.
  * On unless lga_exit=0: nothing is called until the kernel is asked to restart or power off, panics, or N has passed.
  *
  * Nothing is written anywhere: no register, no storage. PSCI's two calls are the firmware's own. Not run on a phone;
@@ -53,7 +56,8 @@ lga_halt_restart(unsigned int type)
 {
 	enum lga_exit_kind kind = type == kPEHaltCPU ? LGA_EXIT_OFF :
 	    type == kPERestartCPU ? LGA_EXIT_RESTART :
-	    (type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts) ? LGA_EXIT_PANIC : LGA_EXIT_OTHER;
+	    (type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts || type == kPEPanicDiagnosticsDone) ?
+	    LGA_EXIT_PANIC : LGA_EXIT_OTHER;
 	uint32_t function = lga_exit_psci(kind, panic_restarts != 0);
 
 	if (function == 0) {
