@@ -71,11 +71,14 @@
 #define CPM_SS_GPU              20
 #define CPM_SS_HSIO_N           23              /* PCIe port 0 (the modem), UFS's neighbours */
 #define CPM_SS_HSIO_S           24              /* PCIe port 1 (Wi-Fi), UFS */
+#define CPM_SS_LSIO_N           29              /* seven of the SPI buses, among them the modem's boot bus */
 
 /* the subsystems whose inner power domains LPCM switches, by LPCM's own numbers (they are not the LPB's) */
 #define CPM_PD_DPU              0
 #define CPM_PD_HSIO_S           1
 #define CPM_PD_HSIO_N           2
+#define CPM_PD_LSIO_N           4
+#define CPM_PD_LSIO_CLI         0               /* the serial blocks' and pads' domain in an LSIO subsystem */
 #define CPM_PD_HSIO_PCIE        1               /* the PCIe port's domain, in HSIO_N and in HSIO_S alike */
 /* LPCM: payload 0 = command | subsystem << 8 | id << 16 | operation << 24 */
 #define CPM_LPCM_SET_PD         1               /* operation: 1 on, 0 off */

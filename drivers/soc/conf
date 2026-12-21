@@ -68,3 +68,11 @@ driver LGA_PCIE
 	help    lga_pcie_port=. lga_pcie=1 a look; 2 the port powered; 3 its PHY started; 4 the link trained; 5 the endpoint
 	help    found and given its memory ("hakios.lga_pcie.h"). Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). The
 	help    PHY runs on its ROM's firmware: Google's corrections are not in this repository. Not run on a phone
+
+driver LGA_SPI
+	file    bsd/dev/hakios.lga_spi.c
+	default n
+	help    the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers
+	help    ("hakios.lga_spi.h"): lga_spi=1 a look; 2 each known bus powered and 64 bytes sent through its own loopback;
+	help    3 drivers may send messages. Bus 15, the modem's boot bus, is the one known so far. Needs LGA_CPM (lga_cpm=3)
+	help    and LGA_GPIO (lga_gpio=2). Not run on a phone

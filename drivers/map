@@ -285,6 +285,10 @@ soc/lga bsd/dev/hakios.lga_pcie.h
 soc/lga bsd/dev/hakios.lga_pcie_seq.h
 soc/lga bsd/dev/hakios.lga_pcie_ports.h
 soc/lga bsd/dev/hakios.lga_pcie_regs.h
+soc/lga bsd/dev/hakios.lga_spi.c
+soc/lga bsd/dev/hakios.lga_spi.h
+soc/spi bsd/dev/hakios.dw_ssi.h
+soc/spi bsd/dev/hakios.dw_ssi_regs.h
 usb      bsd/dev/hakios.dwc3.c
 usb      bsd/dev/hakios.usb_acm.h
 usb      bsd/dev/hakios.usb_glue.h

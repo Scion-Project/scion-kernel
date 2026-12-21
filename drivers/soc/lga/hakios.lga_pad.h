@@ -32,7 +32,7 @@
 #define LGA_PAD_RX_LEVEL        (1u << 0)
 
 /* the pin controllers this kernel reaches; hakios.lga_gpio.c says where each is */
-enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_BANKS };
+enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_LSION, LGA_GPIO_BANKS };
 
 struct lga_pads {
 	uint32_t (*rd32)(void *ctx, uint32_t off);

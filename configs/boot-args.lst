@@ -440,6 +440,7 @@ lga_panel_dsi	k
 lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k
+lga_spi	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k
