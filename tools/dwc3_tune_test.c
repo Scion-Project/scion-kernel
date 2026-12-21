@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * tools/dwc3_tune_test.c: what a SoC has a say in when its DWC3 is set up as a USB device (drivers/usb/
- * hakios.dwc3_tune.h). The Galaxy S9's table has to give, for any value a register can hold, what hakios.dwc3.c wrote
+ * hakios.dwc3_tune.h). The Galaxy S9's table has to give, for any value a register can hold, what hakios.dwc3_core.c wrote
  * before the table was there (written out below as literal bits: that phone's link is known to work). The Tensor G5's
  * has to give the values worked out by hand from its 19.2 MHz clock. Built and run by tools/dwc3-tune-test.sh.
  */

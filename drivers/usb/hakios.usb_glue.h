@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * What the USB gadget driver (drivers/usb/hakios.dwc3.c, device-neutral: a DesignWare DWC3 in device mode with a
- * CDC-ACM function) needs from the SoC it runs on: where the controller is, how its clocks, power and PHY are brought
- * up, and the settings a SoC has a say in. One of these per SoC: the Exynos 9810's is drivers/usb/hakios.exynos_usb.c,
- * the Tensor G5's drivers/usb/hakios.lga_usb.c.
+ * What the USB gadget driver (drivers/usb/dwc3, device-neutral: a DesignWare DWC3 in device mode, with the CDC-ACM
+ * function of drivers/usb/function) needs from the SoC it runs on: where the controller is, how its clocks, power and PHY
+ * are brought up, and the settings a SoC has a say in. One of these per SoC: the Exynos 9810's is in drivers/usb/exynos,
+ * the Tensor G5's in drivers/usb/lga.
  */
 #ifndef _HAKIOS_USB_GLUE_H_
 #define _HAKIOS_USB_GLUE_H_
@@ -50,7 +50,7 @@ struct hakios_usb_glue {
 /* the link started on this glue, steps 1 to `steps` (hakios.dwc3.c); one glue a kernel: a second is refused, and said */
 void hakios_usb_gadget_start(const struct hakios_usb_glue *glue, uint32_t steps, uint32_t flags);
 
-/* drivers/usb/hakios.exynos_usb.c; NULL from hakios.stubs.c when that driver is left out */
+/* drivers/usb/exynos/hakios.exynos_usb.c; NULL from hakios.stubs.c when that driver is left out */
 const struct hakios_usb_glue *hakios_usb_glue_exynos9810(void);
 
 /* the Galaxy S9's USB-C switch (hakios.max77705.c, or the stub), which its glue hands on */

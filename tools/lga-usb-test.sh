@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's USB port, as this kernel drives it (drivers/usb/hakios.lga_usb_seq.h from switched off to a running USB
-# 2.0 PHY in device mode and back, hakios.lga_usb_port.h the port's facts; what drivers/usb/hakios.lga_usb.c is made of) on
+# The Pixel 10's USB port, as this kernel drives it (drivers/usb/lga/hakios.lga_usb_seq.h from switched off to a running USB
+# 2.0 PHY in device mode and back, hakios.lga_usb_port.h the port's facts; what drivers/usb/lga/hakios.lga_usb.c is made of) on
 # this machine: tools/lga_usb_test.c built against them under the address and undefined-behaviour sanitizers and run
 # against a model of the port, cold and as a boot loader leaves it running, with each request to the power-management
 # processor refused in turn. The headers are plain C. Then the same test against copies of the headers with one mistake in
@@ -11,17 +11,17 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/lga tools/lga_usb_test.c -o "$2"
+build() {       # build <-I of the headers> <output>
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga tools/lga_usb_test.c -o "$2"
 }
-build drivers/usb "$tmp/lga_usb_test"
+build "-I drivers/usb/dwc3 -I drivers/usb/lga" "$tmp/lga_usb_test"
 "$tmp/lga_usb_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/usb/*.h "$tmp/m$n/"
+	cp drivers/usb/dwc3/*_regs.h drivers/usb/dwc3/*_tune.h drivers/usb/lga/*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]
@@ -30,7 +30,7 @@ if text.count(was) != 1:
     sys.exit("lga-usb-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
+	build "-I $tmp/m$n" "$tmp/m$n/test"
 	if "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-usb-test: NOT CAUGHT: $4" >&2
 		exit 1

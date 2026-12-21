@@ -40,7 +40,6 @@ drivers/soc/exynos/hakios.exynos_m3.c                      1028  # +121 (#892): 
 drivers/soc/exynos/hakios.exynos_tee.c                    1232
 drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/hakios.ufshc.lga.h                     817
-drivers/usb/hakios.dwc3.c                                 2266  # +4: hakios_usb_gadget_host() for the charger guard (a computer on the link); +13 (#630): end an active transfer before Clear Stall
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                1141  # +142 (#904): the Exynos 8895's PCIe PHY and windows (scion-greatlte)
 drivers/wifi/hakios.apple80211.c                           917  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912

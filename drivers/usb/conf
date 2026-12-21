@@ -3,6 +3,16 @@
 
 driver USB_GADGET
 	file    bsd/dev/hakios.dwc3.c
+	file    bsd/dev/hakios.dwc3_core.c
+	file    bsd/dev/hakios.dwc3_ep.c
+	file    bsd/dev/hakios.dwc3_ep0.c
+	file    bsd/dev/hakios.dwc3_event.c
+	file    bsd/dev/hakios.dwc3_link.c
+	file    bsd/dev/hakios.usb_acm.c
+	file    bsd/dev/hakios.usb_console.c
+	file    bsd/dev/hakios.usb_devsh.c
+	file    bsd/dev/hakios.usb_shot.c
+	file    bsd/dev/hakios.usb_swipe.c
 	default n
 	help    a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial
 	help    port (/dev/ttyACM0) and a line console back, in steps (usb_gadget=N, 5 for all); the SoC's half is a glue

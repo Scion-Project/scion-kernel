@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# How each SoC sets its DWC3 up as a USB device (drivers/usb/hakios.dwc3_tune.h, the Exynos 9810's table in
+# How each SoC sets its DWC3 up as a USB device (drivers/usb/dwc3/hakios.dwc3_tune.h, the Exynos 9810's table in
 # hakios.exynos_usb_tune.h, the Tensor G5's in hakios.lga_usb_port.h) on this machine: tools/dwc3_tune_test.c built
 # against them under the address and undefined-behaviour sanitizers. The Galaxy S9's registers get what they got before
 # the table existed. Then the same test against copies with one mistake in each: every one has to fail, or the test would
@@ -10,17 +10,17 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/lga tools/dwc3_tune_test.c -o "$2"
+build() {       # build <-I of the headers> <output>
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga tools/dwc3_tune_test.c -o "$2"
 }
-build drivers/usb "$tmp/dwc3_tune_test"
+build "-I drivers/usb/dwc3 -I drivers/usb/exynos -I drivers/usb/lga" "$tmp/dwc3_tune_test"
 "$tmp/dwc3_tune_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/usb/*.h "$tmp/m$n/"
+	cp drivers/usb/dwc3/*_regs.h drivers/usb/dwc3/*_tune.h drivers/usb/exynos/*.h drivers/usb/lga/*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]
@@ -29,7 +29,7 @@ if text.count(was) != 1:
     sys.exit("dwc3-tune-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
+	build "-I $tmp/m$n" "$tmp/m$n/test"
 	if "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "dwc3-tune-test: NOT CAUGHT: $4" >&2
 		exit 1

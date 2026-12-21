@@ -127,7 +127,7 @@ rebuilt for this. That direction stays a (vibrating) reset. iOS into TWRP is des
    (no stale line of them may stay anywhere, a cluster's L3 included); the I-cache; then the loader at 0x80080000 +
    0x40 with x0 = the record.
 
-Ways in: the USB console's `warm` (`drivers/usb/hakios.dwc3.c`, new command: `warm`, `warm ARGS`, `warm line L`,
+Ways in: the USB console's `warm` (`drivers/usb/function/hakios.usb_console.c`, new command: `warm`, `warm ARGS`, `warm line L`,
 `warm recovery`, `warm dry`), `sysctl kern.sweetwarm_go=1|2` and `kern.sweetwarm_dry=1`, and with `sweetwarm=2` every
 restart iOS asks for (`starlte_halt_restart`'s `kPERestartCPU` calls `starlte_warm_from_restart` first; if the warm
 restart cannot be had it returns and the PMU reset happens as before). The reboot path has already synced and unmounted

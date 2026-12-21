@@ -75,14 +75,29 @@ drivers/display/sweetfb/hakios.sweetbl_policy.h iokit/Kernel/arm/hakios.sweetbl_
 drivers/display/sweetsurf/hakios.sweetsurf_format.h iokit/Kernel/arm/hakios.sweetsurf_format.h
 drivers/display/sweetsurf/hakios.sweetsurf_attach.h iokit/Kernel/arm/hakios.sweetsurf_attach.h
 drivers/gpu/mali/hakios.starlte_gpu_irq.h bsd/dev/hakios.starlte_gpu_irq.h
-drivers/usb/hakios.exynos_usb.c bsd/dev/hakios.exynos_usb.c
-drivers/usb/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
+drivers/usb/exynos/hakios.exynos_usb.c bsd/dev/hakios.exynos_usb.c
+drivers/usb/function/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
 drivers/usb/hakios.usb_glue.h bsd/dev/hakios.usb_glue.h
 socs/exynos9810/include/hakios.exynos9810_soc.h bsd/sys/hakios.exynos9810_soc.h
-drivers/usb/hakios.dwc3.c bsd/dev/hakios.dwc3.c
-drivers/usb/hakios.dwc3_regs.h bsd/dev/hakios.dwc3_regs.h
-drivers/usb/hakios.dwc3_tune.h bsd/dev/hakios.dwc3_tune.h
-drivers/usb/hakios.exynos_usb_tune.h bsd/dev/hakios.exynos_usb_tune.h
+drivers/usb/dwc3/hakios.dwc3.c bsd/dev/hakios.dwc3.c
+drivers/usb/dwc3/hakios.dwc3_regs.h bsd/dev/hakios.dwc3_regs.h
+drivers/usb/dwc3/hakios.dwc3_tune.h bsd/dev/hakios.dwc3_tune.h
+drivers/usb/exynos/hakios.exynos_usb_tune.h bsd/dev/hakios.exynos_usb_tune.h
+# the parts of hakios.dwc3.c and of the function on it: not in the fork's own bsd/conf/files
+drivers/usb/dwc3/hakios.dwc3_core.c bsd/dev/hakios.dwc3_core.c optional scion_generic_arm64
+drivers/usb/dwc3/hakios.dwc3_ep.c bsd/dev/hakios.dwc3_ep.c optional scion_generic_arm64
+drivers/usb/dwc3/hakios.dwc3_ep0.c bsd/dev/hakios.dwc3_ep0.c optional scion_generic_arm64
+drivers/usb/dwc3/hakios.dwc3_event.c bsd/dev/hakios.dwc3_event.c optional scion_generic_arm64
+drivers/usb/dwc3/hakios.dwc3_link.c bsd/dev/hakios.dwc3_link.c optional scion_generic_arm64
+drivers/usb/dwc3/hakios.dwc3.h bsd/dev/hakios.dwc3.h
+drivers/usb/dwc3/hakios.dwc3_internal.h bsd/dev/hakios.dwc3_internal.h
+drivers/usb/function/hakios.usb_acm.c bsd/dev/hakios.usb_acm.c optional scion_generic_arm64
+drivers/usb/function/hakios.usb_console.c bsd/dev/hakios.usb_console.c optional scion_generic_arm64
+drivers/usb/function/hakios.usb_devsh.c bsd/dev/hakios.usb_devsh.c optional scion_generic_arm64
+drivers/usb/function/hakios.usb_shot.c bsd/dev/hakios.usb_shot.c optional scion_generic_arm64
+drivers/usb/function/hakios.usb_swipe.c bsd/dev/hakios.usb_swipe.c optional scion_generic_arm64
+drivers/usb/function/hakios.usb_function.h bsd/dev/hakios.usb_function.h
+drivers/usb/function/hakios.usb_peers.h bsd/dev/hakios.usb_peers.h
 drivers/power/exynos/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
 drivers/power/exynos/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
@@ -181,9 +196,9 @@ drivers/soc/lga/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
 drivers/soc/lga/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
 drivers/soc/lga/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 # the Pixel 10's USB port as a device (lga_usb=): the lga half of hakios.dwc3.c above
-drivers/usb/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel
-drivers/usb/hakios.lga_usb_port.h bsd/dev/hakios.lga_usb_port.h
-drivers/usb/hakios.lga_usb_seq.h bsd/dev/hakios.lga_usb_seq.h
+drivers/usb/lga/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel
+drivers/usb/lga/hakios.lga_usb_port.h bsd/dev/hakios.lga_usb_port.h
+drivers/usb/lga/hakios.lga_usb_seq.h bsd/dev/hakios.lga_usb_seq.h
 drivers/core/hakios.kern.h bsd/dev/hakios.kern.h
 # the Pixel 10's SPI buses (lga_spi=) over the DesignWare SPI master every SoC with one shares (drivers/soc/spi)
 drivers/soc/lga/hakios.lga_spi.c bsd/dev/hakios.lga_spi.c optional scion_frankel
