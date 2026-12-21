@@ -13,7 +13,9 @@ import sys
 RAM_BASE, ZONE, ZONE_SIZE = 0x40000000, 0xE0000000, 0x10000
 BOOT = ["platform qemu-lga", "console zone e0000000..e000ffff given to the kernel", "SWEET CPU: 2/2 CPUs initialized", "GPT right",
         "FRANKEL: root on the UFS partition userdata: found", "BSD root: ufsroot0", "Hello from user space on Darwin!"]
-END = {"panic": ["panic(", "lga_exit: restart after the panic (PSCI 84000009)"],
+# a panic's restart is not announced (the kernel's print is silent in a panic): that the machine went is the proof,
+# without lga_exit it stands waiting for a debugger
+END = {"panic": ["panic(", "initproc failed to start"],
        "timed": ["lga_exit: lga_exit_after=30: the run's time is up", "lga_exit: restart (PSCI 84000009)"]}
 # the kernel's own lines: the zone must have them too (the loader's lines are before the kernel had the zone)
 KEPT = ["SWEET CPU: 2/2 CPUs initialized", "BSD root: ufsroot0", "Hello from user space on Darwin!"]
@@ -57,7 +59,7 @@ if name == "timed" and panic >= 0:
     sys.exit("frankel-ios27-gate: FAILED (timed): a panic in a run that was to end by its timer (%s)" % serial_path)
 in_order(serial[spoke:], END[name], "the serial log", serial_path)
 if stood:
-    sys.exit("frankel-ios27-gate: FAILED (%s): the kernel asked for the restart but the machine stood (%s)" % (name, serial_path))
+    sys.exit("frankel-ios27-gate: FAILED (%s): the machine stood: the kernel did not restart it (%s)" % (name, serial_path))
 kept, size = zone_text(ram_path)
 in_order(kept, KEPT + END[name], "the console zone", ram_path)
 print("frankel-ios27-gate: %s: shim, xnuloader, XNU on 2 cores, the root off the UFS device, process 1, the restart by the kernel; "

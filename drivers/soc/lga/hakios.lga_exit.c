@@ -63,8 +63,12 @@ lga_halt_restart(unsigned int type)
 	if (function == 0) {
 		return -1;
 	}
-	kprintf("lga_exit: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" :
-	    kind == LGA_EXIT_PANIC ? "restart after the panic" : "restart", function);
+	if (kind == LGA_EXIT_PANIC) {
+		/* said by nobody: in a panic kprintf is silent, and the panic's own lines are the reason, already out */
+		(void)psci(function);
+		return -1;
+	}
+	kprintf("lga_exit: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" : "restart", function);
 	kprintf("lga_exit: the firmware did not take it (%d)\n", psci(function));
 	return -1;
 }
