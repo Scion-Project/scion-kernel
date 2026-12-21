@@ -270,8 +270,6 @@ drivers/usb/hakios.dwc3.c hakios_exynos_cpufreq_touch
 drivers/usb/hakios.dwc3.c hakios_fb_scanned
 drivers/usb/hakios.dwc3.c hakios_input_console_button
 drivers/usb/hakios.dwc3.c hakios_input_console_touch
-drivers/usb/hakios.dwc3.c hakios_max77705_usb_close
-drivers/usb/hakios.dwc3.c hakios_max77705_usb_console
 drivers/usb/hakios.dwc3.c hakios_net_console_dns
 drivers/usb/hakios.dwc3.c hakios_net_console_ip
 drivers/usb/hakios.dwc3.c hakios_net_console_names

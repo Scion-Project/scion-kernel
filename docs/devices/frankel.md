@@ -28,6 +28,6 @@
 | bluetooth | no |  |
 | cellular | no |  |
 | thermal | no |  |
-| usb | no |  |
+| usb | partly | the phone as a USB 2.0 device: the kernel's log and a line console on a serial port (lga_usb=5, the default; needs lga_cpm=3), the Tensor's port and PHY brought up in the order of Google's own mainline driver, on the DWC3 driver the Galaxy S9 uses: written and host-tested, not run on a phone; whether the data pins reach the connector without touching the USB-C controller or the repeater, and whether the SMMU lets the controller at its memory, is unknown; no SuperSpeed, no host mode |
 
 The state is what has been seen on this device, written down in `devices/frankel/device.conf`; a part the table does not name has not been looked at.

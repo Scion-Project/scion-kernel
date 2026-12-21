@@ -53,8 +53,9 @@
 
 /*
  * The memory the controller is given: the last MiB of the 16 MB the boot loader keeps for itself (abl@be000000,
- * "no-map", so no kernel owns it). Its own USB driver works in there, so the controller reaches it whatever the SMMU
- * was left doing; for other memory that is not known.
+ * "no-map", so no kernel owns it). Its own USB driver works in there, and the ios-on-pixel-10 port had the controller
+ * move data in this very MiB on a Pixel 10 Pro (Anders Madsen; research/ios26-phaseb-r1, NOTICE). Whether the SMMU lets
+ * the controller at any other memory is not known.
  */
 #define LGA_USB_DMA_PA          0xbef00000ULL
 #define LGA_USB_DMA_SIZE        0x100000u
