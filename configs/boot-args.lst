@@ -433,6 +433,7 @@ lga_cpm	k
 lga_dpu	k
 lga_fb_dump	k
 lga_gpio	k
+lga_gpu	k
 lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
