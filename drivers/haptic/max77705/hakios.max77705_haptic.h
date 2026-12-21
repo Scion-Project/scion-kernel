@@ -26,12 +26,15 @@
  *   - a run of the motor (iOS playing without a pause of 30 ms) is cut at MAX77705_HAPTIC_RUN_MS_DEFAULT unless haptics_ms=
  *     gives another, never above MAX77705_HAPTIC_RUN_MS_HARD; after a cut the motor stays still for as long again, whatever
  *     iOS plays, so the motor is never driven for more than half of any stretch of time once a run is cut.
+ * The rules themselves (how iOS's sound becomes "run at a strength" or "be still") are every motor's, in
+ * hakios.haptic_request.h; here are this chip's numbers for them, and the names the fork's driver calls them by.
  */
 #ifndef HAKIOS_MAX77705_HAPTIC_H
 #define HAKIOS_MAX77705_HAPTIC_H
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "hakios.haptic_request.h"
 
 /* ---- the chip: the only bits the motor's driver may change ------------------------------------------------------ */
 
@@ -127,32 +130,12 @@ max77705_haptic_set_bits(const struct max77705_haptic_bus *bus, uint8_t addr, ui
 
 /* ---- strength, the PWM ------------------------------------------------------------------------------------------ */
 
-#define MAX77705_HAPTIC_FULL            10000u  /* 70 % duty: Samsung's maximum; never more */
+#define MAX77705_HAPTIC_FULL            HAPTIC_FULL  /* 70 % duty: Samsung's maximum; never more */
 #define MAX77705_HAPTIC_CAP_DEFAULT     6000u   /* 62 % duty, below the 16.5 driver's (which went to FULL) */
 #define MAX77705_HAPTIC_FLOOR           3000u   /* the 16.5 driver's: the least a tap is felt at (never above the cap) */
 #define MAX77705_HAPTIC_PERIOD_NS       48828u  /* 20.48 kHz */
 #define MAX77705_HAPTIC_MAX_DUTY_NS     34179u  /* 70 % of the period */
 #define MAX77705_HAPTIC_MIN_COUNT       16u     /* a period of fewer PWM ticks is too coarse: no motor */
-
-/* haptics_max=N as the driver keeps it: 0 (not given) the default, else at most FULL */
-static inline uint32_t
-max77705_haptic_cap(uint32_t asked)
-{
-	return asked == 0 ? MAX77705_HAPTIC_CAP_DEFAULT : asked > MAX77705_HAPTIC_FULL ? MAX77705_HAPTIC_FULL : asked;
-}
-
-/* the strength for a waveform whose loudest sample is `peak` (of 32768): in proportion, at least the floor, at most the cap */
-static inline uint32_t
-max77705_haptic_strength(uint32_t peak, uint32_t cap)
-{
-	uint32_t s, floor;
-
-	cap = cap > MAX77705_HAPTIC_FULL ? MAX77705_HAPTIC_FULL : cap;
-	floor = MAX77705_HAPTIC_FLOOR < cap ? MAX77705_HAPTIC_FLOOR : cap;
-	peak = peak > 32768u ? 32768u : peak;
-	s = (uint32_t)((uint64_t)peak * MAX77705_HAPTIC_FULL / 32768u);
-	return s < floor ? floor : s > cap ? cap : s;
-}
 
 /*
  * The PWM's two counters for a strength, with a period of `count` ticks (the timer counts down from TCNTB and the output
@@ -191,73 +174,47 @@ max77705_haptic_count(uint32_t tick_hz)
 #define MAX77705_HAPTIC_RUN_MS_HARD     1000u   /* ... and never later, whatever haptics_ms= says */
 #define MAX77705_HAPTIC_RUN_MS_LEAST    20u
 
+static const struct haptic_limits max77705_haptic_limits = {
+	.floor = MAX77705_HAPTIC_FLOOR, .cap_default = MAX77705_HAPTIC_CAP_DEFAULT, .active_us = MAX77705_HAPTIC_ACTIVE_US,
+	.silent_below = MAX77705_HAPTIC_SILENT_BELOW, .run_ms_default = MAX77705_HAPTIC_RUN_MS_DEFAULT,
+	.run_ms_hard = MAX77705_HAPTIC_RUN_MS_HARD, .run_ms_least = MAX77705_HAPTIC_RUN_MS_LEAST,
+};
+
+/* the shared rules (hakios.haptic_request.h) by the names of the fork's driver, with this chip's limits */
+#define max77705_haptic_state   haptic_run
+#define MAX77705_HAPTIC_STILL   HAPTIC_STILL
+#define MAX77705_HAPTIC_GO      HAPTIC_GO
+
+/* haptics_max=N as the driver keeps it: 0 (not given) the default, else at most FULL */
+static inline uint32_t
+max77705_haptic_cap(uint32_t asked)
+{
+	return haptic_cap(&max77705_haptic_limits, asked);
+}
+
 /* haptics_ms=N as the driver keeps it */
 static inline uint32_t
 max77705_haptic_run_ms(uint32_t asked)
 {
-	if (asked == 0) {
-		return MAX77705_HAPTIC_RUN_MS_DEFAULT;
-	}
-	return asked > MAX77705_HAPTIC_RUN_MS_HARD ? MAX77705_HAPTIC_RUN_MS_HARD :
-	       asked < MAX77705_HAPTIC_RUN_MS_LEAST ? MAX77705_HAPTIC_RUN_MS_LEAST : asked;
+	return haptic_run_ms(&max77705_haptic_limits, asked);
 }
 
-/* the loudest sample of a waveform of one channel, 16-bit (the audio plug-in's actuator writes these) */
+static inline uint32_t
+max77705_haptic_strength(uint32_t peak, uint32_t cap)
+{
+	return haptic_strength(&max77705_haptic_limits, peak, cap);
+}
+
 static inline uint32_t
 max77705_haptic_peak(const int16_t *samples, uint32_t n)
 {
-	uint32_t peak = 0;
-
-	for (uint32_t i = 0; i < n; i++) {
-		uint32_t v = samples[i] < 0 ? (uint32_t)(-(int32_t)samples[i]) : (uint32_t)samples[i];
-
-		peak = v > peak ? v : peak;
-	}
-	return peak;
+	return haptic_peak(samples, n);
 }
 
-struct max77705_haptic_state {
-	uint32_t cap, run_ms;           /* from max77705_haptic_cap() and _run_ms() */
-	bool on;
-	uint64_t on_since_us;           /* when this run started */
-	uint64_t rest_until_us;         /* after a cut: still until then */
-	uint32_t runs, cuts;            /* for the log */
-};
-
-enum {
-	MAX77705_HAPTIC_STILL = 0,
-	MAX77705_HAPTIC_GO,
-};
-
-/*
- * What the motor does at `now_us`, given the last time iOS played something that was not silence (`heard_us`, 0 for never)
- * and how loud (`peak`): GO with *strength, or STILL. Called by the driver on every change and every few milliseconds while
- * the motor runs. A time that goes backwards is taken as silence.
- */
 static inline int
 max77705_haptic_step(struct max77705_haptic_state *s, uint64_t now_us, uint64_t heard_us, uint32_t peak, uint32_t *strength)
 {
-	bool wanted = heard_us != 0 && heard_us <= now_us && now_us - heard_us < MAX77705_HAPTIC_ACTIVE_US &&
-	    now_us >= s->rest_until_us && peak > MAX77705_HAPTIC_SILENT_BELOW;
-	uint64_t run_us = (uint64_t)max77705_haptic_run_ms(s->run_ms) * 1000u;
-
-	if (s->on && now_us >= s->on_since_us && now_us - s->on_since_us >= run_us) {
-		s->on = false;
-		s->cuts++;
-		s->rest_until_us = now_us + run_us;
-		return MAX77705_HAPTIC_STILL;
-	}
-	if (!wanted) {
-		s->on = false;
-		return MAX77705_HAPTIC_STILL;
-	}
-	if (!s->on) {
-		s->on = true;
-		s->on_since_us = now_us;
-		s->runs++;
-	}
-	*strength = max77705_haptic_strength(peak, max77705_haptic_cap(s->cap));
-	return MAX77705_HAPTIC_GO;
+	return haptic_step(&max77705_haptic_limits, s, now_us, heard_us, peak, strength);
 }
 
 #endif /* HAKIOS_MAX77705_HAPTIC_H */

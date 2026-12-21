@@ -10,7 +10,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* bus: the stock device tree's number (7: the camera flash and the camera's power chips) */
+/* bus: the stock device tree's number (7: the camera flash and the camera's power chips; 10: the vibration motor's driver) */
 const char *hakios_lga_i2c_transfer(unsigned bus, uint32_t addr, const uint8_t *tx, size_t ntx, uint8_t *rx, size_t nrx);
+/* NULL when messages can be sent on the bus, else why not; nothing is sent. Waits for a start that is under way */
+const char *hakios_lga_i2c_ready(unsigned bus);
 
 #endif /* _HAKIOS_LGA_I2C_H_ */

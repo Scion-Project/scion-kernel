@@ -1,6 +1,11 @@
-# Haptics on iOS 27 (the Galaxy S9's vibration motor)
+# Haptics on iOS 27 (the vibration motors of the Galaxy S9 and the Pixel 10)
 
-Status: code, unit-tested on a computer; **not yet run on a phone**. Off by default (`haptics=` not given: nothing made,
+What iOS plays becomes a request to a motor in one place, `drivers/haptic/hakios.haptic_request.h` (test:
+`tools/haptic-request-test.sh`): how strong, for how long, when a run is cut and how long the rest is. Each chip has its
+own limits for those rules and its own way to carry a request out. The Galaxy S9's is this page; the Pixel 10's is
+[at the end](#the-pixel-10-cs40l27).
+
+Status of the Galaxy S9's: code, unit-tested on a computer; **not yet run on a phone**. Off by default (`haptics=` not given: nothing made,
 mapped or written).
 
 ## The parts
@@ -112,3 +117,55 @@ silent" above); step 1 is what every test image boots.
 **Safety stop**: a buzz that does not end, a hot motor, or any `STARLTE CHG` line that changes: hold power + volume
 down (the reset stops the PWM: the pin and the boost are the SoC's), and boot without `haptics=`. Any
 `STARLTE HAPTIC: ... refused` line is a bug in the driver and stops it for the run by itself.
+
+## The Pixel 10 (CS40L27)
+
+Status: written, tested on a computer; **not run on the phone**.
+
+| Part | Where |
+|---|---|
+| The chip | `drivers/haptic/cs40l27/hakios.cs40l27.h` and `hakios.cs40l27_regs.h` (plain C; `tools/cs40l27-test.sh`): the list of writes ever made, waking, playing a wave, stopping, sleeping, the faults |
+| The driver | `drivers/haptic/cs40l27/hakios.lga_haptic.c`: `/dev/hakios-haptic`, the reset pad, the policy |
+| The bus | I2C bus 10 of `drivers/soc/lga/hakios.lga_i2c.c` (`lga_i2c=3`, with `lga_cpm=3` and `lga_gpio=2`) |
+
+**What is there** (the phone's stock device tree, Google's factory image CP3A.261005.005): a Cirrus Logic CS40L27B at 0x43
+on the I2C master at 0x3a331000 (bus 10, shared with the USB 2 repeater at 0x3e and NFC at 0x08, which are not spoken to);
+its reset on lsioe pad 31, active low; its interrupt on the CPM's line 0x2a, not used; a trigger pin on lsioe pad 30, whose
+waves the driver takes away. Google allows its boost 11 V and 2.5 A.
+
+**What it plays.** Google's kernel loads the chip with a program and waves made for the phone. Those files are not free and
+not here. Without them the chip runs the program in its ROM, which plays any of 39 waves by number and stops on command. So
+a tap, a click and a buzz differ in strength and length only: iOS's own waveforms are not followed, and nothing holds the
+motor to its resonance. The chip's one-time memory and its calibration are never touched.
+
+**Limits.** The ROM has no gain that is known, so strength is a ceiling on the boost: 4.5 V (0) to 8 V (10000), at most 6.6 V
+unless `lga_haptic_max=` says more; the boost coil held to 1.5 A; a wave stopped or started again after 100 ms; a run cut at
+500 ms (`lga_haptic_ms=`, never over 1000) with as long a rest. A fault the chip reports (output shorted, too hot, a steady
+voltage, the boost) or a message it does not take puts it in reset for the rest of the run.
+
+**On by default.** The driver is only in the Pixel 10's kernels and needs no argument of its own, but the bus does: with no
+`lga_i2c=3` it says so and touches nothing.
+
+| Argument | Meaning |
+|---|---|
+| `lga_haptic=0` | off |
+| `lga_haptic=1` | the motor for iOS: the default |
+| `lga_haptic=2` | a dry run: what iOS plays counted, nothing on the bus. Also what `haptics=2`, a test image's, means here |
+| `lga_haptic=3` | a look: the chip identified, woken and its limits read back; nothing played |
+| `lga_haptic=4` | a tap, a click and a buzz at start, then as 1 |
+| `lga_haptic_wave=N` | the ROM's wave, 0-38 (default 0) |
+
+`kern.hakios.lga_haptic` (0, 1, 2) is the mode while the system runs. The gate's `quiet_motor` writes the S9's
+`kern.hakios.haptics`, which changes nothing on this phone: a gate for the Pixel 10 has to write this one.
+
+For iOS to play at all the line also needs `haptics=1` (or 2) for `AHSFirmwareReadyNotifier`, `/product/haptics` in the
+device tree and HakiosAudio.driver, as on the S9; on the Pixel 10 `haptics=1` starts no motor of its own.
+
+**The first run, owner present**: `lga_cpm=3 lga_gpio=2 lga_i2c=3 lga_haptic=3`. Expected: `lga_haptic: a CS40L27 (40a270)
+revision b2: its ROM's program runs, ...`. Then `lga_haptic=4 lga_haptic_max=3000`: a line and a short buzz for each of the
+three. **To stop it**: hold power and volume down.
+
+**Unknown until then**: whether the chip's supplies are on when the kernel starts (the stock tree names no regulator, and
+none is switched here); whether the boot loader leaves bus 10 free; which revision this phone has (A1, B0, B1 and B2 are
+known, any other is left alone); what each ROM wave feels like, whether wave 0 lasts 100 ms, and whether a lower ceiling is
+felt as weaker; what the chip does with a wave if the kernel stops while it plays: the reset pad is then left high.

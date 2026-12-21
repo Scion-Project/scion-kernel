@@ -23,6 +23,7 @@
 | gpu | no | PowerVR DXT-48-1536 |
 | audio | no |  |
 | battery | no | MAX77779 fuel gauge |
+| haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
 | wifi | no |  |
 | bluetooth | no |  |
 | cellular | no |  |
