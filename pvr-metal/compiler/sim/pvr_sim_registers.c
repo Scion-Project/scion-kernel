@@ -114,6 +114,7 @@ pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float)
 {
 	sim->predicate = (struct pvr_sim_register){ .value = value, .made = sim->count, .unit = PVR_SIM_ARITHMETIC, .there = true };
 	sim->predicate_of_float = by_float;
+	sim->predicate_of_all = false;
 }
 
 bool

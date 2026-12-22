@@ -85,6 +85,13 @@ pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
 	uint32_t rows, stride = 0, bytes, offset = 0, word;
 	uint64_t address;
 
+	if (f[PVR_OP] == PVR_MEMORY_FENCE) {
+		sim->fence = sim->count;
+		return (f[PVR_X32] == 2 && f[PVR_X29] == 1) || pvr_sim_stop(sim, "a fence that is not known");
+	}
+	if (sim->fence > sim->through[PVR_SIM_MEMORY]) {
+		return pvr_sim_stop(sim, "a load or store after the group met and before a fence was waited for");
+	}
 	if ((f[PVR_X7] | f[PVR_X11] | f[PVR_X26] | f[PVR_X28] | f[PVR_X30] | f[PVR_X32]) != 0 ||
 	    f[PVR_X29] != (f[PVR_OP] == PVR_MEMORY_ATOMIC)) {
 		return pvr_sim_stop(sim, "a load or store with a field that is not known");

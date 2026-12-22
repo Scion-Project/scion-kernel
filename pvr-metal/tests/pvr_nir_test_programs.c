@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * Random programs: variables, arithmetic, branches, loops that are left and cut short, loads and stores. Each is made
- * into NIR for the compiler and also run by a small interpreter, for several instances that go different ways.
+ * Random programs: variables, arithmetic, branches, loops that are left and cut short, early ends, loads and stores.
+ * Each is made into NIR for the compiler and also run by a small interpreter, for several instances that go different ways.
  */
 #include "pvr_nir_test.h"
 
@@ -17,7 +17,7 @@
 #define DEPTH_MOST      4u
 
 enum step_kind { STEP_ALU, STEP_WIDE, STEP_FLOAT, STEP_MATH, STEP_VECTOR, STEP_LOAD, STEP_STORE, STEP_IF, STEP_ELSE, STEP_LOOP, STEP_END, STEP_BREAK, STEP_CONTINUE,
-	STEP_KINDS };
+	STEP_RETURN, STEP_KINDS };
 
 struct step {
 	enum step_kind kind;
@@ -88,6 +88,8 @@ program_list(struct test_program *p, unsigned depth, unsigned loops, unsigned le
 			program_step(p, STEP_END)->other = start;
 		} else if (dice == 3 && loops != 0) {
 			program_step(p, test_random() % 2 != 0 ? STEP_BREAK : STEP_CONTINUE);
+		} else if (dice == 4 && depth != 0 && test_random() % 4 == 0) {
+			program_step(p, STEP_RETURN);
 		} else {
 			program_step(p, test_random() % (STEP_STORE + 1));
 		}
@@ -180,13 +182,17 @@ program_go(const struct test_program *p, unsigned at, unsigned end, uint32_t *v,
 			at = p->step[s->other].other + 1;
 			break;
 		case STEP_LOOP:
-			for (unsigned i = 0; i < s->number && how != STEP_BREAK; i++) {
+			for (unsigned i = 0; i < s->number && how != STEP_BREAK && how != STEP_RETURN; i++) {
 				how = program_go(p, at + 1, s->other, v, memory);
+			}
+			if (how == STEP_RETURN) {
+				return how;
 			}
 			at = s->other + 1;
 			break;
 		case STEP_BREAK:
 		case STEP_CONTINUE:
+		case STEP_RETURN:
 			if (yes) {
 				return s->kind;
 			}
@@ -311,8 +317,10 @@ nir_program_list(struct program_nir *n, const struct test_program *p, unsigned a
 			break;
 		case STEP_BREAK:
 		case STEP_CONTINUE:
+		case STEP_RETURN:
 			nir_push_if(b, yes);
-			nir_jump(b, s->kind == STEP_BREAK ? nir_jump_break : nir_jump_continue);
+			nir_jump(b, s->kind == STEP_BREAK ? nir_jump_break : s->kind == STEP_CONTINUE ? nir_jump_continue :
+			    s->number % 2 != 0 ? nir_jump_return : nir_jump_halt);
 			nir_pop_if(b, NULL);
 			at++;
 			break;
@@ -330,6 +338,7 @@ program_test(unsigned number, struct run *run)
 	static struct test_program p;
 	struct program_nir n;
 	uint32_t v[INSTANCES][VARIABLES_MOST], memory[INSTANCES][SLOTS];
+	bool ended[INSTANCES];          /* early, before its variables are stored */
 	nir_def *which;
 	char name[32];
 
@@ -352,7 +361,7 @@ program_test(unsigned number, struct run *run)
 		}
 		memcpy(run->buffer[2] + sizeof(memory[0]) * i, memory[i], sizeof(memory[0]));
 		memcpy(run->buffer[0] + EACH * i, v[i], sizeof(v[0]));
-		program_go(&p, 0, p.count, v[i], memory[i]);
+		ended[i] = program_go(&p, 0, p.count, v[i], memory[i]) == STEP_RETURN;
 	}
 	for (unsigned k = 0; k < p.variables; k++) {
 		n.v[k] = nir_local_variable_create(n.b.impl, glsl_uint_type(), "v");
@@ -367,7 +376,9 @@ program_test(unsigned number, struct run *run)
 	}
 	for (unsigned i = 0; i < INSTANCES; i++) {
 		for (unsigned k = 0; k < p.variables; k++) {
-			test_check(((uint32_t *)(run->buffer[1] + EACH * i))[k] == v[i][k], name, ((uint32_t *)(run->buffer[1] + EACH * i))[k], v[i][k]);
+			uint32_t got = ((uint32_t *)(run->buffer[1] + EACH * i))[k], want = ended[i] ? 0 : v[i][k];
+
+			test_check(got == want, name, got, want);
 		}
 		for (unsigned k = 0; k < SLOTS; k++) {
 			test_check(((uint32_t *)run->buffer[2])[SLOTS * i + k] == memory[i][k], name, ((uint32_t *)run->buffer[2])[SLOTS * i + k], memory[i][k]);

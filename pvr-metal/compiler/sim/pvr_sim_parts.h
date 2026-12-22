@@ -23,6 +23,13 @@ void pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float);
 bool pvr_sim_predicate(struct pvr_sim *sim, bool for_float, bool *out);
 void pvr_sim_wait(struct pvr_sim *sim, uint32_t fine, uint32_t sync);
 
+/* pvr_sim_task.c: what is done once for all instances of a task, `at` moved on. false: stopped, sims[0].wrong */
+bool pvr_sim_flow(struct pvr_sim *sims, unsigned n, const uint32_t *f, unsigned length, bool *ended);
+bool pvr_sim_mask(struct pvr_sim *sims, unsigned n, const uint32_t *f);
+/* the locals an instruction of all of them wrote, `was` being what they were */
+bool pvr_sim_together(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in,
+    const struct pvr_sim_register was[PVR_SIM_LOCALS]);
+
 /* one instruction of each kind */
 bool pvr_sim_float(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_integer(struct pvr_sim *sim, const struct pvr_instruction *in);

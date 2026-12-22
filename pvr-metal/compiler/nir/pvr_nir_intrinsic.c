@@ -38,18 +38,27 @@ pvr_nir_local_id(struct pvr_nir *c, nir_def *def)
 	c->program->local_ids = true;
 }
 
+/* a block ends here: what it was doing is through before the next one starts */
+static void
+pvr_nir_new_block(struct pvr_nir *c)
+{
+	uint32_t next = pvr_ir_block(&c->ir);
+
+	c->ir.blocks[c->ir.at].next[0] = next;
+	c->ir.at = next;
+}
+
 static void
 pvr_nir_barrier(struct pvr_nir *c)
 {
 	unsigned instances = c->nir->info.workgroup_size[0] * c->nir->info.workgroup_size[1] * c->nir->info.workgroup_size[2];
-	uint32_t next = pvr_ir_block(&c->ir);
 
-	/* a block ends here: what it was doing is through before the next one starts */
 	if (instances > PVR_GROUP_TOGETHER || c->nir->info.workgroup_size_variable) {
 		pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
+		pvr_nir_new_block(c);
+		pvr_ir_put(&c->ir, pvr_make_fence());
 	}
-	pvr_ir_go(&c->ir, next);
-	c->ir.at = next;
+	pvr_nir_new_block(c);
 }
 
 static void

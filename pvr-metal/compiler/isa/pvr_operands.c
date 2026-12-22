@@ -117,7 +117,10 @@ pvr_reads_condition(const struct pvr_instruction *in)
 	const uint32_t *f = in->field;
 
 	if (in->kind == PVR_FLOW) {
-		return f[PVR_OP] == PVR_FLOW_BRANCH && f[PVR_COND] != PVR_BRANCH_ALWAYS;
+		return f[PVR_OP] == PVR_FLOW_BRANCH && (f[PVR_COND] == PVR_BRANCH_IF_CLEAR || f[PVR_COND] == PVR_BRANCH_IF_SET);
+	}
+	if (in->kind == PVR_MASK) {
+		return f[PVR_ASKS] != 0;
 	}
 	return f[PVR_WHEN] != PVR_ALWAYS || (in->kind == PVR_FLOAT && f[PVR_OP] == PVR_FLOAT_SELECT);
 }
@@ -131,6 +134,7 @@ pvr_makes_condition(const struct pvr_instruction *in)
 	case PVR_FLOAT: return f[PVR_OP] != PVR_FLOAT_MINMAX && (f[PVR_OP] == PVR_FLOAT_COMPARE || f[PVR_CMP] != 0);
 	case PVR_INTEGER:
 	case PVR_BITS: return f[PVR_PRED] != 0;
+	case PVR_MASK: return f[PVR_OP] == PVR_MASK_LOOP;
 	default: return false;
 	}
 }

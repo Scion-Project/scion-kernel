@@ -301,6 +301,56 @@ pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_regist
 }
 
 struct pvr_instruction
+pvr_make_fence(void)
+{
+	struct pvr_instruction in = pvr_make(PVR_MEMORY);
+
+	in.field[PVR_OP] = PVR_MEMORY_FENCE;
+	in.field[PVR_X32] = 2;
+	in.field[PVR_X29] = 1;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels(enum pvr_mask_op op, uint32_t n)
+{
+	struct pvr_instruction in = { .kind = PVR_MASK };
+
+	in.field[PVR_ISSUE] = PVR_ISSUE_SYNC0;
+	in.field[PVR_OP] = op;
+	in.field[PVR_LEVELS] = n;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels_if(enum pvr_mask_op op, uint32_t n, bool set)
+{
+	struct pvr_instruction in = pvr_make_levels(op, n);
+
+	in.field[PVR_ASKS] = 1;
+	in.field[PVR_ASKS_NOT] = !set;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_leave(uint32_t level)
+{
+	struct pvr_instruction in = pvr_make_levels(PVR_MASK_LEAVE, 0);
+
+	in.field[PVR_LEVEL] = level;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels_none(void)
+{
+	struct pvr_instruction in = pvr_make_levels(PVR_MASK_IN, 0);
+
+	in.field[PVR_FIRST] = 1;
+	return in;
+}
+
+struct pvr_instruction
 pvr_make_flow(enum pvr_flow_op op)
 {
 	struct pvr_instruction in = { .kind = PVR_FLOW };

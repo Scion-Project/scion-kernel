@@ -4,7 +4,7 @@
  * What a compiler for the Pixel 10's GPU writes with, and what reads its output again. Plain C, nothing from a system.
  *
  * An instruction is one to four words; the last has its top bit set. Words at the end that would hold nothing special
- * are left out, which is why the same instruction can be four bytes or sixteen. Seven kinds are here. The fields'
+ * are left out, which is why the same instruction can be four bytes or sixteen. Eight kinds are here. The fields'
  * bits lie scattered over the words (pvr_isa_tables.c), the same in every instruction of a kind.
  *
  * Source: measured. The vendor's compiler was given instructions with one field changed at a time and the words it made
@@ -28,6 +28,7 @@ enum pvr_kind {
 	PVR_MATH,            /* reciprocals, logarithms, sines */
 	PVR_MEMORY,          /* loads, stores, atomics */
 	PVR_FLOW,            /* waits, branches, the end */
+	PVR_MASK,            /* which instances of the task go on */
 	PVR_KINDS
 };
 
@@ -133,14 +134,19 @@ enum pvr_field {
 	PVR_X29,
 	PVR_COND,              /* when the branch is taken: enum pvr_when_branch */
 	PVR_X8,
+	PVR_LEVELS,            /* how far an instance's level goes up or down */
+	PVR_LEVEL,             /* PVR_MASK_LEAVE: ... what it becomes */
+	PVR_ASKS,              /* 1: the instance's condition has a say */
+	PVR_ASKS_NOT,          /* 1: ... the other way round */
+	PVR_FIRST,             /* 1: every level is 0 before */
 	PVR_FIELDS
 };
 
 /* where an operand is */
 enum pvr_bank {
 	PVR_BANK_NONE = 0,
-	PVR_BANK_CHAIN = 1,     /* what the instruction before put aside, or any before it: eight places */
-	PVR_BANK_LOCAL = 2,     /* a few registers the next arithmetic instruction can read without a wait */
+	PVR_BANK_CHAIN = 1,     /* an instance's own, a few, that the next arithmetic instruction can read without a wait */
+	PVR_BANK_LOCAL = 2,     /* ... and a few there is one of for all instances of a task, not one each */
 	PVR_BANK_TEMP = 4,      /* a shader instance's own registers */
 	PVR_BANK_INPUT = 5,     /* ... those filled before it started */
 	PVR_BANK_SHARED = 7,    /* one set for all instances of a job */
@@ -242,7 +248,8 @@ enum pvr_math_fn {
 	PVR_MATH_ATAN = 12,
 };
 
-enum pvr_memory_op { PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5, PVR_MEMORY_ATOMIC = 6 };
+/* a fence: what others stored before they came to the group's meeting is seen by the loads behind it */
+enum pvr_memory_op { PVR_MEMORY_FENCE = 3, PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5, PVR_MEMORY_ATOMIC = 6 };
 
 enum pvr_atomic_op {
 	PVR_ATOMIC_ADD = 0,
@@ -264,11 +271,32 @@ enum pvr_flow_op {
 	PVR_FLOW_GROUP = 13,    /* on when all of the group are here */
 };
 
-/* PVR_BANK_SPECIAL. Together they say which of the groups that can run at once an instance belongs to */
-enum pvr_special { PVR_SPECIAL_CLUSTER = 9, PVR_SPECIAL_GROUP = 56 };
+/* PVR_BANK_SPECIAL */
+enum pvr_special {
+	/* together they say which of the groups that can run at once an instance belongs to */
+	PVR_SPECIAL_CLUSTER = 9, PVR_SPECIAL_GROUP = 56,
+	PVR_SPECIAL_INSTANCE = 14,      /* which of its task it is, 0 to 127 */
+};
 
-/* PVR_COND. Instances that go different ways need nothing else: the core keeps track */
-enum pvr_when_branch { PVR_BRANCH_ALWAYS = 0, PVR_BRANCH_IF_CLEAR = 5, PVR_BRANCH_IF_SET = 6 };
+/* PVR_COND. The instances of a task run together, so they all go or none does; PVR_MASK is for those that differ */
+enum pvr_when_branch {
+	PVR_BRANCH_ALWAYS = 0,
+	PVR_BRANCH_IF_NONE = 2,         /* no instance goes on here */
+	PVR_BRANCH_IF_CLEAR = 5,        /* the condition, the same in all of them */
+	PVR_BRANCH_IF_SET = 6,          /* ... or behind PVR_MASK_LOOP: some go round again */
+};
+
+/*
+ * PVR_OP of PVR_MASK. Every instance has a level. Those at 0 go on; for the others nothing that comes has any effect,
+ * whatever it is. n is PVR_LEVELS. An instance `may` when PVR_ASKS is 0 or its condition is what is asked for.
+ */
+enum pvr_mask_op {
+	PVR_MASK_IN = 0,                /* above 0: n more. At 0, and may not: n */
+	PVR_MASK_OUT = 1,               /* n less, 0 at least */
+	PVR_MASK_ELSE = 2,              /* 0 becomes 1 and 1 becomes 0 */
+	PVR_MASK_LOOP = 3,              /* at 0, and may not: n. If none is left at 0: n less for all, and the loop is over */
+	PVR_MASK_LEAVE = 4,             /* at 0, and may: PVR_LEVEL */
+};
 
 struct pvr_instruction {
 	enum pvr_kind kind;

@@ -389,6 +389,26 @@ static const struct pvr_isa_value flow_values[] = {
 	{ PVR_COND, 6, PVR_NO_INDEX, { 0, 0, 0 } },
 };
 
+static const struct pvr_isa_number mask_numbers[] = {
+	{ PVR_WAIT_SYNC, 2, { 8, 11 } },
+	{ PVR_LEVELS, 2, { 12, 13 } },
+	{ PVR_LEVEL, 4, { 21, 19, 24, 25 } },
+	{ PVR_ASKS, 1, { 6 } },
+	{ PVR_ASKS_NOT, 1, { 14 } },
+	{ PVR_FIRST, 1, { 16 } },
+};
+
+/* it always tells one of the two */
+static const struct pvr_isa_value mask_values[] = {
+	{ PVR_ISSUE, 1, PVR_NO_INDEX, { 0, 0, 0 } },
+	{ PVR_ISSUE, 2, PVR_NO_INDEX, { 0x00000200, 0, 0 } },
+	{ PVR_OP, 0, PVR_NO_INDEX, { 0, 0, 0 } },
+	{ PVR_OP, 1, PVR_NO_INDEX, { 0x00000080, 0, 0 } },
+	{ PVR_OP, 2, PVR_NO_INDEX, { 0x00000400, 0, 0 } },
+	{ PVR_OP, 3, PVR_NO_INDEX, { 0x00008400, 0, 0 } },
+	{ PVR_OP, 4, PVR_NO_INDEX, { 0x00008000, 0, 0 } },
+};
+
 const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 	[PVR_FLOAT] = {
 		.words = 3, .fixed = { 0x00008123, 0x00002808, 0 },
@@ -431,5 +451,11 @@ const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 		.left_out = { 0, 0, 0 },
 		.numbers = flow_numbers, .n_numbers = sizeof(flow_numbers) / sizeof(flow_numbers[0]),
 		.values = flow_values, .n_values = sizeof(flow_values) / sizeof(flow_values[0]),
+	},
+	[PVR_MASK] = {
+		.words = 1, .fixed = { 0x0000001e },
+		.left_out = { 0 },
+		.numbers = mask_numbers, .n_numbers = sizeof(mask_numbers) / sizeof(mask_numbers[0]),
+		.values = mask_values, .n_values = sizeof(mask_values) / sizeof(mask_values[0]),
 	},
 };
