@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1138 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1152 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (86)
+# Drivers built in (91)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -79,16 +79,16 @@ CONFIG_HAKIOS_S2MPB02_TORCH=y
 # the chip's identity from the firmware's shared memory: kern.hakios.soc_* (socinfo=1). Any Qualcomm SoC that keeps ... [hakios.socinfo.c]
 CONFIG_HAKIOS_SOCINFO=y
 
-# the Galaxy S9's display controller as the display's scan-out: frames flipped between buffers at the DECON's refresh, ... [hakios.exynos_dpu.c]
+# the Galaxy S9's display controller as the display's scan-out: frames flipped between buffers at the DECON's refresh, ... [hakios.exynos_dpu.c, hakios.exynos_disp.c]
 CONFIG_HAKIOS_EXYNOS_DPU=y
 
 # the Galaxy S9's panel brightness through DSIM0's command FIFO: the gamma worked out from the panel's MTP as ... [hakios.s6e3ha8.c]
 CONFIG_HAKIOS_S6E3HA8=y
 
-# the Pixel 10's DC9x00 display path: lga_fb_dump=1 inventories all enabled FE0/FE1 planes, their framebuffer layouts ... [hakios.lga_dpu.c]
+# the Pixel 10's DC9x00 display controller as the display core's controller: the layer the boot loader left on taken ... [hakios.lga_dpu.c, hakios.lga_dpu_report.c]
 # CONFIG_HAKIOS_LGA_DPU is not set
 
-# the Pixel 10's panel (Google's flea or fleb) as iOS's brightness: who the panel is and the level the boot loader ... [hakios.lga_panel.c]
+# the Pixel 10's panel (Google's flea or fleb) as iOS's brightness and the display core's panel, through the DSI ... [hakios.lga_panel.c, hakios.lga_panel_dsi.c]
 # CONFIG_HAKIOS_LGA_PANEL is not set
 
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
@@ -112,14 +112,23 @@ CONFIG_HAKIOS_BUTTONS=y
 # the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1). Bixby is ... [hakios.exynos_keys.c]
 CONFIG_HAKIOS_EXYNOS_KEYS=y
 
+# the Pixel 10's power and volume keys, pads of the Tensor G5's CPM pin controller, read only. On in a kernel that has ... [hakios.lga_keys.c; requires CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_KEYS is not set
+
 # the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file; ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_S6SY761=y
+
+# the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log, 3 to ... [hakios.lga_touch.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_TOUCH is not set
 
 # the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_SSP is not set
 
 # the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's ... [hakios.exynos_mfc.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_MFC is not set
+
+# the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the ... [hakios.lga_vpu.c, hakios.lga_vpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
+# CONFIG_HAKIOS_LGA_VPU is not set
 
 # the memory-to-memory scaler and colour-space converter iOS 27's IOSurfaceAccelerator opens (AppleM2ScalerCSCDriver): ... [hakios.m2m_scaler.cpp]
 # CONFIG_HAKIOS_M2M_SCALER is not set
@@ -196,6 +205,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"): ... [hakios.lga_gpio.c]
 # CONFIG_HAKIOS_LGA_GPIO is not set
 
+# the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's ... [hakios.lga_gsa.c]
+# CONFIG_HAKIOS_LGA_GSA is not set
+
 # the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by ... [hakios.lga_pcie.c]
 # CONFIG_HAKIOS_LGA_PCIE is not set
 
@@ -217,8 +229,11 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
 # CONFIG_HAKIOS_LGA_GPU is not set
 
-# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
+# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_crypto.c, hakios.ufshc_encrypt.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
+
+# the Pixel 10's security processor as the holder of the key the UFS host encrypts the iOS partition with ... [hakios.ufs_encrypt_gsa.c; requires CONFIG_HAKIOS_UFS, CONFIG_HAKIOS_LGA_GSA]
+# CONFIG_HAKIOS_UFS_ENCRYPT_GSA is not set
 
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
 CONFIG_HAKIOS_EXYNOS_SD=y
@@ -281,7 +296,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (177)
+# CPU, memory and boot (178)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -813,10 +828,13 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_UI_CPU0 is not set
 
 # read by the patch to Apple's files (kernel)
+# CONFIG_VM_SWAPIN_IO is not set
+
+# read by the patch to Apple's files (kernel)
 # CONFIG_WLINNER is not set
 
 #
-# Storage and APFS (61)
+# Storage and APFS (62)
 #
 
 # the phone's storage: 1 a survey, read only; 2 the loader's block service, through which the kernel reads it (the ...
@@ -828,7 +846,7 @@ CONFIG_UFS=2
 # keep /private/var across reboots, in the partition `darwin` [requires CONFIG_UFS_WRITE]
 # CONFIG_VAR_STORE is not set
 
-# read by hakios.ufshc.lga.h (kernel)
+# read by hakios.lga_vpu_service.c, hakios.ufshc.lga.h (kernel)
 # CONFIG_ABL_FDT is not set
 
 # read by apfs_vfsops.c (kernel)
@@ -954,6 +972,9 @@ CONFIG_UFS=2
 # read by hakios.ufshc.c (kernel)
 # CONFIG_UFS_NATIVE_COLD is not set
 
+# what those are encrypted with by the host: 0 nothing, 1 look, 3 keys tried, 4 the partition encrypted
+# CONFIG_UFS_NATIVE_ENCRYPT is not set
+
 # the Pixel 10's host: the link out of Hibern8 before NOP OUT (off by default; where ABL's shutdown left it)
 # CONFIG_UFS_NATIVE_H8EXIT is not set
 
@@ -1003,7 +1024,7 @@ CONFIG_UFS=2
 # CONFIG_VIRTIO_BLK_RW is not set
 
 #
-# Touch and buttons (20)
+# Touch and buttons (21)
 #
 
 # the touch screen, and the power and volume buttons
@@ -1017,6 +1038,9 @@ CONFIG_TOUCHSCREEN=y
 
 # read by hakios.exynos_keys.c (kernel)
 # CONFIG_EXYNOS_KEYS is not set
+
+# off, as any number not here: no pad read
+# CONFIG_LGA_KEYS is not set
 
 # a short press of the power key that many seconds after boot, and another ten seconds later, given to Darwin as the ...
 # CONFIG_PRESS_POWER is not set
@@ -1048,7 +1072,7 @@ CONFIG_TOUCHSCREEN=y
 # a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
 # CONFIG_TOUCH_COALESCE is not set
 
-# read by hakios.s6sy761.c (kernel)
+# read by hakios.lga_touch.c, hakios.s6sy761.c (kernel)
 # CONFIG_TOUCH_DARK_POLL is not set
 
 # read by hakios.goodix.c (kernel)
@@ -2332,7 +2356,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (351)
+# User space (357)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2860,10 +2884,13 @@ CONFIG_MODEM_AGAIN=y
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 # CONFIG_LGA_CPM is not set
 
-# read by hakios.lga_dpu.c (kernel)
+# not started (the boot loader's picture stays, as before this driver)
+# CONFIG_LGA_DISPLAY is not set
+
+# the controller elsewhere (a test with RAM there, on any machine)
 # CONFIG_LGA_DPU is not set
 
-# read by hakios.lga_dpu.c (kernel)
+# what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
 # CONFIG_LGA_FB_DUMP is not set
 
 # a look: the enable pad high, the chip's ID and registers read and said, the pad low again
@@ -2884,20 +2911,26 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.lga_gpu.c (kernel)
 # CONFIG_LGA_GPU is not set
 
+# a look, reading only: the version, the size, what is waiting, whether the SMMU lets a buffer through
+# CONFIG_LGA_GSA is not set
+
 # NULL with the bus powered, on I2C, its lines high and the block found
 # CONFIG_LGA_I2C is not set
 
-# read by hakios.lga_dpu.c (kernel)
+# the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
 # CONFIG_LGA_KICK is not set
 
-# read by hakios.lga_panel.c (kernel)
+# off: the DSI host is not mapped
 # CONFIG_LGA_PANEL is not set
 
-# with lga_panel=2, the level set once the panel has answered
+# the level set once the panel has answered
 # CONFIG_LGA_PANEL_BRIGHTNESS is not set
 
 # the DSI host elsewhere (a QEMU test with RAM there)
 # CONFIG_LGA_PANEL_DSI is not set
+
+# the rate set once the panel has answered
+# CONFIG_LGA_PANEL_HZ is not set
 
 # read by hakios.lga_panel.c (kernel)
 # CONFIG_LGA_PANEL_KIND is not set
@@ -2922,6 +2955,15 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
+
+# a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
+# CONFIG_LGA_TOUCH is not set
+
+# read by hakios.lga_touch.c (kernel)
+# CONFIG_LGA_TOUCH_TRACE is not set
+
+# read by hakios.lga_vpu.c (kernel)
+# CONFIG_LGA_VPU is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set

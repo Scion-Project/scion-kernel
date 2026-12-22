@@ -6,6 +6,7 @@
 # scripts; tools/mesa/air.patch adds the subdir() that reaches it.
 
 files_libair = files(
+  'air_atomics.c',
   'air_bitcode.c',
   'air_bitcode.h',
   'air_fc.c',

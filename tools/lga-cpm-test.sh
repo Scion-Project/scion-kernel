@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
-# clocks; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -55,4 +55,10 @@ mistake hakios.cpm_ops.h 'CPM_LPCM_SET_PD, group, id, on ? 1 : 0' 'CPM_LPCM_SET_
 mistake hakios.cpm_ops.h 'if (r[1] != (on ? CPM_LPB_PWRUP_STARTED : CPM_LPB_PWRDN_STARTED)) {' 'if (0) {' 'a failed power switch waited for'
 mistake hakios.cpm_ops.h 'return "the CPM started switching the subsystem and never reported the end";' 'return NULL;' 'a power-up whose end never came counted as done'
 mistake hakios.cpm_ops.h 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER && msg[1] == subsystem' 'CPM_HDR_DST(msg[0]) == CPM_AP_POWER' 'the end of another subsystem taken for this one'
+mistake hakios.cpm_pmic.h '(uint32_t)target << 24 | (uint32_t)cmd << 16 | nr' '(uint32_t)cmd << 24 | (uint32_t)target << 16 | nr' 'the command where the PMIC'"'"'s target is'
+mistake hakios.cpm_pmic.h '#define CPM_PMIC_PAD_VALUE      3' '#define CPM_PMIC_PAD_VALUE      2' 'a pad of the PMIC turned round where its level was asked'
+mistake hakios.cpm_pmic.h '(54 + (n))' '(55 + (n))' 'the supplies counted from 1'
+mistake hakios.cpm_pmic.h 'why = cpm_pmic_status(r[0] >> 24);' '(void)cpm_pmic_status;' 'a refused question answered with off'
+mistake hakios.cpm_pmic.h 'rail < CPM_PMIC_RAILS ?' 'rail <= CPM_PMIC_RAILS ?' 'a supply there is not'
+mistake hakios.cpm_pmic.h '{ direction == 1, value != 0 }' '{ direction == 0, value != 0 }' 'a pad held low taken for an input'
 echo "lga-cpm-test: $n mistakes, all caught"

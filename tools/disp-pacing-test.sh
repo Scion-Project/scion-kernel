@@ -37,6 +37,12 @@ PY
 	echo "disp-pacing-test: caught: $4"
 }
 H=hakios.disp_pacing.h
+mistake $H 'p->source = p->plain ? DISP_VSYNC_TIMER : DISP_VSYNC_HUNT;' 'p->source = DISP_VSYNC_HUNT;' 'the pulse looked for although the plain way was asked'
+mistake $H 'p->on_demand = !p->plain;' 'p->on_demand = true;' 'the plain way waiting for presents'
+mistake $H '	p->plain = true;
+	p->on_demand = false;
+	disp_pacing_hunt(p);' '	p->plain = true;
+	p->on_demand = false;' 'the plain way still looking for the pulse it had begun to look for'
 mistake $H 'p->period_ns = period != 0 ? period : disp_period_ns(60);' 'p->period_ns = period;' 'no period at all for a rate no panel has'
 mistake $H '	*p = (struct disp_pacing){ 0 };
 	p->period_ns' '	*p = (struct disp_pacing){ 0 };
@@ -53,9 +59,9 @@ mistake $H '	if (period != 0) {
 	disp_pacing_hunt(p);' '	if (period != 0) {
 		p->period_ns = period;
 	}' 'the pulse not looked for again when the rate is set'
-mistake $H '	p->on_demand = true;
-	p->dirty = true;' '	p->on_demand = true;' 'a present that shows nothing'
-mistake $H '	p->on_demand = true;
+mistake $H '	p->on_demand = !p->plain;
+	p->dirty = true;' '	p->on_demand = !p->plain;' 'a present that shows nothing'
+mistake $H '	p->on_demand = !p->plain;
 	p->dirty = true;' '	p->dirty = true;' 'a frame every refresh although somebody presents'
 mistake $H '	if (on && p->asleep) {
 		p->dirty = true;' '	if (on && p->asleep) {' 'nothing sent when the display comes back'

@@ -16,7 +16,7 @@ drivers/
 ├── soc/lga/            the Tensor G5's own blocks, a folder each: cpm/ (the power-management processor and its mailbox), gpio/ (the pads), i2c/, spi/, spmi/ (its buses), pcie/ (the two ports), gpu/ (the GPU's power and its service in Trusty), restart/ (restart and power-off)
 ├── usb/                dwc3/ (the DesignWare controller in device mode), function/ (CDC-ACM, the log and the console on it), and the SoCs' halves: exynos/, lga/ (the Tensor G5)
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
-├── display/            dpu/exynos/ (DECON, DPP), dpu/lga/ (the DC9x00), panel/ (the backlight service; s6e3ha8/, lga/), core/ (timing and pacing)
+├── display/            core/ (the display core: one interface for every controller and panel, frame pacing), dpu/exynos/ (DECON, DPP), dpu/lga/ (the Pixel 10's DC9x00), panel/ (the backlight service; s6e3ha8/; lga/, the Pixel 10's flea and fleb)
 ├── media/mfc/          the video codec
 ├── gpu/                adreno/, mali/, pvr/ (PowerVR, the Pixel 10's), vgpu/, and the IOKit object user space talks to
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it); flash/ (the LM3644, the Pixel 10's flashlight)

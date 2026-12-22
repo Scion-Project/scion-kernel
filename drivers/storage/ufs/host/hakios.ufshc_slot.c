@@ -25,9 +25,10 @@ int
 hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 {
 	const struct ufshc_soc *soc = hc_soc;
-	uint32_t n = 0, back[8], entries = (bytes + soc->prd_max - 1) / soc->prd_max;
+	struct hc_cmd back;
+	uint32_t n = 0, entries = (bytes + soc->prd_max - 1) / soc->prd_max;
 
-	if (!ufshc_permitted(c->upiu, c->dw0)) {
+	if (!ufshc_permitted(c)) {
 		return EPERM;
 	}
 	if (bytes > s->data_size || soc->prdt_offset + entries * soc->prd_entry > hc_ucd_size) {
@@ -52,9 +53,9 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 		}
 	}
 	s->utrd[0] = c->dw0;
-	s->utrd[1] = 0;
+	s->utrd[1] = (uint32_t)c->unit;         /* (0 unless it goes through a key slot) */
 	s->utrd[2] = OCS_INVALID;
-	s->utrd[3] = 0;
+	s->utrd[3] = (uint32_t)(c->unit >> 32);
 	s->utrd[4] = (uint32_t)s->ucd_pa;
 	s->utrd[5] = (uint32_t)(s->ucd_pa >> 32);
 	if (soc->prdt_bytes) {
@@ -66,10 +67,14 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");
 	for (int i = 0; i < 8; i++) {
-		back[i] = s->ucd[i];
+		uint32_t w = s->ucd[i];
+
+		memcpy(back.upiu + 4 * i, &w, 4);
 	}
-	if (memcmp(back, c->upiu, sizeof(back)) != 0 || s->utrd[0] != c->dw0 ||
-	    !ufshc_permitted((const uint8_t *)back, s->utrd[0])) {
+	back.dw0 = s->utrd[0];
+	back.unit = (uint64_t)s->utrd[3] << 32 | s->utrd[1];
+	if (memcmp(back.upiu, c->upiu, sizeof(back.upiu)) != 0 || back.dw0 != c->dw0 || back.unit != c->unit ||
+	    !ufshc_permitted(&back)) {
 		hc_say("ufs: native: slot %u does not hold what was put in it: not rung\n", s->number);
 		hc_refused++;
 		return EPERM;

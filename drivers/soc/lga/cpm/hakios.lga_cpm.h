@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "hakios.cpm_pmic.h"
 
 /* subsystem: hakios.cpm_msg.h's CPM_SS_*; state: the CPM's own word (see hakios.cpm_ops.h) */
 const char *hakios_lga_cpm_power_get(uint8_t subsystem, uint32_t *state);
@@ -20,5 +21,9 @@ const char *hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released);
 const char *hakios_lga_cpm_clock(uint8_t block, uint8_t id, bool running);
 /* whether the CPM may stop the clock by itself while nothing needs it */
 const char *hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed);
+
+/* the power-management chips, reading only (hakios.cpm_pmic.h): is a supply on, how is one of their pads */
+const char *hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on);
+const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */

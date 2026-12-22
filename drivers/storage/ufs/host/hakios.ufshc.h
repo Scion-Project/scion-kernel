@@ -11,9 +11,9 @@
  *   sm7325       the POCO's (Qualcomm, ufshc@1d84000). Nothing of Qualcomm's own registers is
  *                needed for a controller UEFI has brought up.
  *   lga          the Pixel 10's (Tensor G5: Google's host at 0x3C400000). A standard UFSHCI 4.0 host in single doorbell mode,
- *                36-bit DMA, initiator id 1 in every command UPIU; taken as ABL left it, never enabled here, and READ ONLY: no
- *                write of any kind reaches it, whatever a boot argument says. lga-qemu is QEMU's controller with the same
- *                quirks, for tests. Facts from Google's ufs-google.c and lga/ (GPL-2.0, facts only; hakios.ufshc.c's table).
+ *                36-bit DMA, initiator id 1 in every command UPIU; taken as ABL left it, and read only but
+ *                for the partitions ufs_native_allow= names, through its write guard (hakios.ufs_guard.h). lga-qemu is
+ *                QEMU's controller with the same quirks, for tests. Facts from Google's ufs-google.c and lga/ (GPL-2.0, facts only; hakios.ufshc.c's table).
  *   exynos9810   the Galaxy S9's (Samsung, ufs@11120000; the vendor's HCI registers at
  *                0x11121100). Its differences, from the S9's own kernel and from a mainline port
  *                to the S9+ (both GPL-2.0, facts only; the head of hakios.ufshc.c says which file
@@ -181,6 +181,20 @@ void ufshc_guard_stop(const char *why);
 bool ufshc_guard_allowed(uint32_t i, uint8_t *lun, uint64_t *first, uint64_t *blocks, const char **name);
 void ufshc_guard_report(const char *when);
 bool ufshc_guard_test(void);
+
+/*
+ * The partitions the guard allows, encrypted by the host as they go to the flash (hakios.ufshc_encrypt.c). The keys are the
+ * SoC's to hold: wrapped wherever they are seen, each function NULL when it is done, else why not. slot: the only one used
+ */
+struct ufs_encrypt_keys {
+	uint8_t slot;
+	const char *(*key_make)(uint8_t *key, uint32_t size, uint32_t *length);         /* to be stored */
+	const char *(*key_wrap)(const uint8_t *key, uint32_t key_length, uint8_t *wrapped, uint32_t size, uint32_t *length);
+	const char *(*slot_set)(const uint8_t *wrapped, uint32_t length);
+	const char *(*slot_clear)(void);
+};
+void ufshc_encrypt_keys(const struct ufs_encrypt_keys *keys);
+bool ufshc_encrypt_start(uint32_t step, uint32_t *tail);
 
 /* ufs=3 (hakios.ufs.c): own mode on the S9 with the loader's block service as reference and fallback */
 bool ufshc_take(const char *soc, uint32_t step, volatile uint32_t *list_in, const uint8_t *ref, uint32_t ref_blocks);

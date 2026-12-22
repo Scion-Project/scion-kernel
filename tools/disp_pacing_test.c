@@ -366,9 +366,33 @@ power(void)
 	CHECK(S.p.source == DISP_VSYNC_TE && S.p.rate.hz == 60, "and what the panel does is what is found");
 }
 
+static void
+plain(void)
+{
+	/* the plain way: a pulse is there and is not followed, somebody presents and every refresh is still a frame */
+	sim_new(60, 8333333, 5 * MS);
+	disp_pacing_plain(&S.p);
+	CHECK(S.p.source == DISP_VSYNC_TIMER, "the plain way is the timer from the start");
+	sim_run(1000 * MS);
+	CHECK(S.p.source == DISP_VSYNC_TIMER && S.p.rate.hz == 0 && S.p.period_ns == 16666667u, "a pulse is not followed");
+	CHECK(S.starts >= 60 && S.starts <= 61 && S.looks <= 62, "sixty frames and sixty looks a second");
+	disp_pacing_present(&S.p);
+	sim_seen_reset();
+	sim_run(1000 * MS);
+	CHECK(S.starts == 60 && !S.p.on_demand, "and a present does not make it wait for the next one");
+	disp_pacing_set_hz(&S.p, 120);
+	sim_run(1000 * MS);
+	CHECK(S.p.source == DISP_VSYNC_TIMER && S.p.period_ns == 8333333u, "a rate set is the timer's new rate, the pulse still not looked for");
+	disp_pacing_power(&S.p, false);
+	disp_pacing_power(&S.p, true);
+	sim_run(100 * MS);
+	CHECK(S.p.source == DISP_VSYNC_TIMER && !S.p.on_demand, "nor after the display was off");
+}
+
 int
 main(void)
 {
+	plain();
 	timer();
 	pulses();
 	frames();

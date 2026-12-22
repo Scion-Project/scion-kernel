@@ -56,6 +56,7 @@ struct disp_pacing {
 	bool dirty;                     /* presented, not yet started */
 	bool busy;                      /* started, not yet reported done */
 	bool asleep;                    /* the display is off: nothing is started */
+	bool plain;                     /* the timer alone and a frame every refresh, whatever is seen or presented */
 	uint32_t busy_vsyncs;           /* refreshes the started frame has stayed unreported */
 	uint32_t te_missed;             /* pulses missed in a row */
 	uint32_t te_looks;              /* looks since the pulse was due that did not see it */
@@ -72,7 +73,7 @@ struct disp_pacing {
 static inline void
 disp_pacing_hunt(struct disp_pacing *p)
 {
-	p->source = DISP_VSYNC_HUNT;
+	p->source = p->plain ? DISP_VSYNC_TIMER : DISP_VSYNC_HUNT;
 	p->hunted = 0;
 	p->te_missed = 0;
 	p->te_looks = 0;
@@ -110,8 +111,18 @@ disp_pacing_set_hz(struct disp_pacing *p, uint32_t hz)
 static inline void
 disp_pacing_present(struct disp_pacing *p)
 {
-	p->on_demand = true;
+	p->on_demand = !p->plain;
 	p->dirty = true;
+}
+
+/* the plain way, for a controller or a panel that turns out not to do as expected: the timer at the rate asked for, the
+ * pulse never looked for, and a frame every refresh whoever presents */
+static inline void
+disp_pacing_plain(struct disp_pacing *p)
+{
+	p->plain = true;
+	p->on_demand = false;
+	disp_pacing_hunt(p);
 }
 
 /* the display turned off or on. Off: nothing is started. On: the picture is sent again whoever presents, and the pulse

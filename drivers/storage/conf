@@ -18,6 +18,8 @@ driver UFS
 	file    bsd/dev/hakios.ufs_data.c
 	file    bsd/dev/hakios.ufs_dev.c
 	file    bsd/dev/hakios.ufshc_cmd.c
+	file    bsd/dev/hakios.ufshc_crypto.c
+	file    bsd/dev/hakios.ufshc_encrypt.c
 	file    bsd/dev/hakios.ufshc_exynos9810.c
 	file    bsd/dev/hakios.ufshc_guard.c
 	file    bsd/dev/hakios.ufshc_lga.c
@@ -50,6 +52,14 @@ driver UFS
 	help    all UFS writes off. The guarded write path is tested on QEMU's UFS device (qemu/lga-ufs-write-test.py), not on a phone.
 	help    And a file of one of its ext4 partitions, read only (hakios.ext4.c: the S9's
 	help    VENDOR, where its Wi-Fi and Bluetooth firmware is, read at run time; tools/ext4-test.py)
+
+driver UFS_ENCRYPT_GSA
+	file    bsd/dev/hakios.ufs_encrypt_gsa.c
+	requires UFS LGA_GSA
+	default n
+	help    the Pixel 10's security processor as the holder of the key the UFS host encrypts the iOS partition with
+	help    (ufs_native_encrypt=, hakios.ufshc_encrypt.c). Without it nothing can be encrypted, and an encrypted partition
+	help    stays closed. ufs_native_encrypt=3 and 4 on a phone are for its owner to approve first; not run on a phone
 
 driver EXYNOS_SD
 	file    bsd/dev/hakios.exynos_sd.c

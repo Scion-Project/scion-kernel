@@ -17,13 +17,14 @@
 |---|---|---|
 | display | partly | the boot loader's framebuffer (1080 x 2424) as the shim finds it (the DPU's layer, or scion.fb= on the boot image's command line), through the loader: written, not yet seen; the panel is a command-mode DSI panel, whether a write reaches it without a frame trigger is unknown; the kernel's display driver (on by default on the phone: it takes over the boot loader's layer without blanking the panel and starts a frame every refresh, on the panel's tearing-effect pulse where the controller reports it and on a timer where not; lga_kick=HZ is the plain timer): written, compiled and tested on a computer against a model of the controller, not seen on the phone; the panel (Google's flea or fleb, on by default on the phone: its identity and level read, iOS's brightness as DCS 0x51 inside the normal range, sleep in and out, and with lga_panel_kind= its 60 and 120 Hz commands): written and host-tested, not seen on the phone |
 | cpu | partly | core 0 alone (the first boot); all eight with bootcpu=7 cpus=8 core0=2 through the shim's PSCI (EL2 to EL1): seen in QEMU with -cpu max (PAC, BTI, MTE, SVE, SME on), not on the phone |
-| touch | no | FocalTech on SPI (0x0DB33000), shared with the AOC; interrupt on an AOC pin |
-| buttons | no |  |
+| buttons | partly | power, volume down and volume up, pads 0x30, 0x33 and 0x34 of the CPM pin controller, read only (lga_keys, on by default once lga_gpio=1 is given): written and host-tested, not run on a phone; the Pixel 10 Pro port has the same three pads working under iOS |
+| touch | partly | the FocalTech FT3683U on SPI bus 20 (0x0DB33000), polled, multitouch (lga_touch=3; needs lga_cpm=3 lga_gpio=2 lga_spi=3): written and host-tested, not run on a phone; whether the boot loader leaves its supplies on and its reset high is unknown, and this kernel switches neither |
 | storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown. Writes to a partition of this port's own (ufs_native_allow=), behind a guard that never lets Android's be written: written, tested in QEMU, not run on the phone; off by default, and no image made here can turn them on |
 | gpu | no | PowerVR DXT-48-1536 |
 | audio | no | blocked: the speakers' samples and clock and the microphones belong to the SoC's always-on core (AoC), which runs only Google's signed firmware, not loaded here; the two amplifiers' control (CS35L43 on SPI, lga_amp=, plays nothing) is written and host-tested, not run on a phone |
 | battery | no | MAX77779 fuel gauge |
 | haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
+| video | no | the Tensor G5's codec (a Chips&Media Wave6: H.264 and HEVC, decode and encode) decodes nothing yet: its firmware starts through the secure side and its memory through an SMMU shared with storage. Written and host-tested, not run on the phone: its protocol against a model, and the block powered, read and powered off (lga_vpu=2) |
 | wifi | no |  |
 | bluetooth | no |  |
 | cellular | no |  |

@@ -1,232 +1,185 @@
+/* SPDX-License-Identifier: MIT-0 */
 /*
- * The Pixel 10's frame kicker (lga_kick=HZ): starts one frame of the display controller's output 0 every period, so that what
- * the kernel and CoreAnimation draw into the buffer the boot loader left reaches the command-mode panel. The panel keeps its own
- * copy of the picture and a frame is only ever sent when the controller is told to send one (docs/pixel10-bringup.md in this
- * repository: facts 3 and 4); the splash stays on the glass whatever is written to the buffer.
+ * The Pixel 10's display controller (VeriSilicon's DC9x00 in the Tensor G5, at 0x0EE00000) as the display core's
+ * controller (hakios.disp_core.h). The panel is a command-mode one: it keeps its own copy of the picture and shows a new
+ * one only when the controller sends it, and this controller sends a frame only when told. So the boot loader's splash
+ * stays on the glass whatever is drawn into its buffer, until somebody starts frames: this does (docs/pixel10-bringup.md).
  *
- * What is written, from Google's vsi-drm driver for the DC9x00 (private/google-modules/display/vsi-drm/verisilicon/9x00/
- * vs_dc_hw.c: dc_hw_start_trigger, dc_hw_sw_sof_trigger; vs_dc_reg_be.h at 6f689be7fa23; GPL-2.0, facts only): OUTPUT0_START
- * (0xB6000) = 1, then OUTPUT0_SW_CONFIG (0xB6004) = 1, "software panel start, ready". Whether these two alone start a frame
- * with the layers, mux and DSC as ABL left them is not shown by anything read: the frame counter DEBUG_DSI0_FRAME_CNT
- * (0xB6434) is read back before and after, and a counter that does not move is said so. A frame is started only when the
- * last one has moved the counter (or has had a few periods to).
+ * What it does, at start, on a Pixel 10 (hakios.lga_board.h says whether this is one):
+ *   1. maps the controller and reads who it is: the chip has to be the 0x9400 and output 0 in command mode, or nothing
+ *      is ever written;
+ *   2. reads the controller's SMMU's two control words (reads only, ever): with the SMMU off a layer's address is
+ *      physical memory, with it on it is the SMMU's own and no other buffer can be shown;
+ *   3. takes over the one layer the boot loader left on, as it is: nothing is written, so the panel never goes blank;
+ *   4. registers with the display core, which from then on starts one frame every refresh of the panel (on its
+ *      tearing-effect pulse where the controller reports it) and shows another buffer when the display service asks.
+ * Every register access is hakios.dc9x00.h's, through the two functions below; every store is on that header's list.
  *
- * lga_kick=HZ writes the two frame-start registers only after the chip id is 0x9400 and output 0 is in command mode
- * (0xB6008 bit 1). lga_fb_dump=1 is a separate one-shot inventory: it selects the active FE0 and FE1 register-read banks and
- * restores both original selectors, then reads all enabled plane metadata and the DPU SMMU control/ack registers. It does not configure scan-out.
- * lga_dpu=BASE overrides the DPU MMIO base for a RAM-backed test. Built into the Pixel 10's kernel alone (configs/lga.config),
- * off unless lga_kick= or lga_fb_dump= asks. Neither path has been run on a physical Pixel 10.
+ * The controller's interrupts are not used: on this SoC they reach the GIC through an interrupt aggregator this kernel
+ * has no driver for, so what the controller reports is read from its status register at each look (and cleared), and its
+ * interrupt enables are left as the boot loader left them.
+ *
+ * Boot arguments:
+ *   lga_display=0   not started (the boot loader's picture stays, as before this driver)
+ *   lga_kick=HZ     the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+ *   lga_fb_dump=1   what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
+ *   lga_dpu=BASE    the controller elsewhere (a test with RAM there, on any machine)
+ *
+ * Built into the Pixel 10's kernel alone (CONFIG_HAKIOS_LGA_DPU). Written from Google's public driver's facts
+ * (hakios.dc9x00_regs.h) and held by tools/dc9x00-test.sh against a model; NOT yet seen on a Pixel 10.
  */
 
 #include <stdint.h>
-#include <kern/clock.h>
 #include <kern/startup.h>
-#include <kern/thread_call.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
-#include "hakios.lga_fb_regs.h"
+#include "hakios.disp_core.h"
+#include "hakios.lga_board.h"
+#include "hakios.lga_dpu_internal.h"
 
 #define LGA_DPU_PA              0x0EE00000ULL           /* sswrp_dpu 0x0EC00000 + dc9x00@200000 */
-#define LGA_DPU_SIZE            0xB8000                 /* through the frame counter */
-#define DPU_CHIP_ID             0x000020                /* 0x9400 */
-#define DPU_CHIP_REV            0x000024
-#define DPU_CHIP_CUSTOMER       0x000030
-#define DPU_PRODUCT_ID          0x0000A8
-#define DPU_OUT0_START          0x0B6000
-#define DPU_OUT0_SW_CONFIG      0x0B6004
-#define DPU_OUT0_MODE           0x0B6008                /* bit 1: 1 command mode */
-#define DPU_OUT0_CLK_EN         0x0B60B4
-#define DPU_DSI0_FRAME_CNT      0x0B6434
-#define DPU_CHIP_ID_DC9X00      0x9400
-#define LGA_DPU_SMMU_PA          0x0ED80000ULL
-#define LGA_DPU_SMMU_SIZE        0x1000
-#define SMMU_CR0                 0x020
-#define SMMU_CR0ACK              0x024
-#define SMMU_CR0_SMMUEN          (1u << 0)
-#define KICK_LOGGED             8                       /* kicks whose writes are each logged */
-#define KICK_STALL_TICKS        4                       /* periods without a frame after which the next kick goes anyway */
-#define KICK_REPORT_SECS        5
+#define LGA_DPU_SMMU_PA         0x0ED80000ULL
+#define LGA_DPU_SMMU_SIZE       0x1000
+#define LGA_KICK_HZ_MAX         120u
+#define LGA_START_HZ            60u                     /* until the pulse is measured or the panel's driver says */
 
 static vm_offset_t dpu;
-static thread_call_t call;
-static uint32_t period_ms, kicks, last_frames, stalled, reported_kicks, reported_frames;
-static uint64_t reported_at;
+static struct lga_dpu_smmu smmu;
+static struct dc9x00_scanout scanout;
+static bool took;                                       /* scanout is the boot loader's layer */
+static bool show_refused;                               /* said once */
 
 static uint32_t
-rd(uint32_t off)
+reg_rd(void *ctx __unused, uint32_t offset)
 {
-	return *(volatile uint32_t *)(dpu + off);
+	return *(volatile uint32_t *)(dpu + offset);
 }
 
 static void
-wr(uint32_t off, uint32_t value)
+reg_wr(void *ctx __unused, uint32_t offset, uint32_t value)
 {
-	*(volatile uint32_t *)(dpu + off) = value;
+	*(volatile uint32_t *)(dpu + offset) = value;
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
-static void
-tick(thread_call_param_t a __unused, thread_call_param_t b __unused)
-{
-	uint32_t frames = rd(DPU_DSI0_FRAME_CNT);
-	uint64_t now = mach_absolute_time(), ns;
-	uint64_t deadline;
+static const struct dc9x00 dc = { reg_rd, reg_wr, NULL };
 
-	stalled = (kicks != 0 && frames == last_frames) ? stalled + 1 : 0;
-	if (kicks == 0 || frames != last_frames || stalled >= KICK_STALL_TICKS) {
-		wr(DPU_OUT0_START, 1);
-		wr(DPU_OUT0_SW_CONFIG, 1);
-		if (kicks < KICK_LOGGED) {
-			say("lga_kick: kick %u: wrote %x <- 1, %x <- 1; frame counter %u before, %u after\n", kicks + 1,
-			    DPU_OUT0_START, DPU_OUT0_SW_CONFIG, frames, rd(DPU_DSI0_FRAME_CNT));
-		}
-		kicks++;
-		stalled = 0;
-	}
-	last_frames = frames;
-	absolutetime_to_nanoseconds(now - reported_at, &ns);
-	if (ns >= (uint64_t)KICK_REPORT_SECS * NSEC_PER_SEC) {
-		if (kicks != reported_kicks) {
-			say("lga_kick: %u kicks (+%u), frame counter %u (+%u in %llu s)%s\n", kicks, kicks - reported_kicks, frames,
-			    frames - reported_frames, ns / NSEC_PER_SEC, frames == reported_frames ? ": IT DID NOT MOVE" : "");
-		}
-		reported_at = now;
-		reported_kicks = kicks;
-		reported_frames = frames;
-	}
-	clock_interval_to_deadline(period_ms, NSEC_PER_MSEC, &deadline);
-	thread_call_enter_delayed(call, deadline);
+static uint32_t
+lga_frames(void *ctx __unused)
+{
+	return reg_rd(NULL, DC9X00_DSI0_FRAME_CNT);
 }
 
-/*
- * Read all enabled FE0/FE1 layers for a one-shot framebuffer inventory. Google
- * uses the same read-source selectors around dc_hw_reg_dump(), restoring their
- * original values afterwards. Only the FE0/FE1 register-read muxes are changed;
- * no plane, output, panel, clock or SMMU programming is performed.
- */
-static void
-lga_fb_dump_bank(const char *engine, uint32_t selector_offset, uint32_t first_layer_id,
-    bool smmu_known, bool smmu_enabled, bool smmu_uncertain)
+static uint32_t
+lga_events(void *ctx __unused)
 {
-	uint32_t selector = rd(selector_offset);
-	uint32_t i;
-
-	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
-		wr(selector_offset, selector | LGA_DPU_READ_BANK_ACTIVE);
-	}
-	for (i = 0; i < LGA_DPU_FE_LAYER_COUNT; i++) {
-		uint32_t layer_id = first_layer_id + i;
-		uint32_t base = lga_fb_layer_base(layer_id);
-		struct lga_fb_layer_raw raw;
-		struct lga_fb_layer_info info;
-		uint32_t red_mask = 0, green_mask = 0, blue_mask = 0, alpha_mask = 0;
-		bool masks_known;
-		uint32_t sid = lga_fb_layer_sid(layer_id);
-
-		raw.address_low = rd(base + LGA_DPU_LAYER_ADDRESS_OFFSET);
-		raw.address_high = rd(base + LGA_DPU_LAYER_HIGH_ADDR_OFFSET);
-		raw.stride = rd(base + LGA_DPU_LAYER_STRIDE_OFFSET);
-		raw.size = rd(base + LGA_DPU_LAYER_SIZE_OFFSET);
-		raw.config = rd(base + LGA_DPU_LAYER_CONFIG_OFFSET);
-		if (!lga_fb_layer_decode(&raw, &info)) {
-			if ((raw.config & LGA_DPU_LAYER_ENABLE) != 0) {
-				say("lga_fb_dump: %s layer%u SID=%u invalid registers addr=%x:%x stride=%x size=%x config=%x\\n",
-				    engine, layer_id, sid, raw.address_high, raw.address_low, raw.stride, raw.size, raw.config);
-			}
-			continue;
-		}
-		if (!info.enabled) {
-			continue;
-		}
-		masks_known = lga_fb_layer_masks(&info, &red_mask, &green_mask, &blue_mask, &alpha_mask);
-		say("lga_fb_dump: %s layer%u SID=%u addr=%llx stride=%u size=%ux%u format=%u swizzle=%u tile=%u rotation=%u linear=%u cpu_layout32=%u\\n",
-		    engine, layer_id, sid, info.address, info.stride_bytes, info.width, info.height, info.format,
-		    info.swizzle, info.tile_mode, info.rotation, info.linear, masks_known);
-		if (masks_known) {
-			say("lga_fb_dump: %s layer%u CPU channel masks R=%x G=%x B=%x A=%x\\n",
-			    engine, layer_id, red_mask, green_mask, blue_mask, alpha_mask);
-		}
-		if (smmu_known && (smmu_enabled || smmu_uncertain)) {
-			say("lga_fb_dump: %s layer%u address requires DPU SMMU SID %u STE audit\\n", engine, layer_id, sid);
-		}
-	}
-	if ((selector & LGA_DPU_READ_BANK_ACTIVE) == 0) {
-		wr(selector_offset, selector);
-	}
+	return dc9x00_events(&dc);
 }
 
 static void
-lga_fb_dump(void)
+lga_frame_start(void *ctx __unused)
 {
-	vm_offset_t smmu = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
-	uint32_t cr0 = 0, cr0ack = 0;
-	bool smmu_known = false, smmu_enabled = false, smmu_uncertain = false;
+	dc9x00_frame_start(&dc, took ? &scanout : NULL);
+}
 
-	if (smmu != 0) {
-		cr0 = *(volatile uint32_t *)(smmu + SMMU_CR0);
-		cr0ack = *(volatile uint32_t *)(smmu + SMMU_CR0ACK);
-		smmu_known = true;
-		smmu_enabled = (cr0 & SMMU_CR0_SMMUEN) != 0 && (cr0ack & SMMU_CR0_SMMUEN) != 0;
-		smmu_uncertain = ((cr0 ^ cr0ack) & SMMU_CR0_SMMUEN) != 0;
-		say("lga_fb_dump: DPU SMMU CR0=%x CR0ACK=%x global_active=%u enable_ack_mismatch=%u\\n",
-		    cr0, cr0ack, smmu_enabled, smmu_uncertain);
+static int
+lga_show(void *ctx __unused, uint64_t phys, uint32_t rowbytes)
+{
+	const char *why;
+
+	if (!took) {
+		why = "no layer was taken over";
+	} else if (!smmu.read || smmu.state != DC9X00_SMMU_OFF) {
+		why = "the controller reads memory through its SMMU, which this does not program";
 	} else {
-		say("lga_fb_dump: DPU SMMU mapping unavailable; address translation unknown\\n");
+		why = dc9x00_show(&dc, &scanout, phys, rowbytes);
 	}
-	lga_fb_dump_bank("FE0", LGA_DPU_FE0_REG_READ_SRC, 0, smmu_known, smmu_enabled, smmu_uncertain);
-	lga_fb_dump_bank("FE1", LGA_DPU_FE1_REG_READ_SRC, 8, smmu_known, smmu_enabled, smmu_uncertain);
+	if (why != NULL && !show_refused) {
+		show_refused = true;
+		say("lga_dpu: buffer %llx (rows of %u) not shown: %s (said once)\n", phys, rowbytes, why);
+	}
+	return why == NULL ? 0 : -1;
+}
+
+static const struct hakios_disp_ops lga_ops = {
+	.name = "lga-dc9x00",
+	.frames = lga_frames,
+	.show = lga_show,
+	.events = lga_events,
+	.frame_start = lga_frame_start,
+};
+
+static void
+smmu_read(void)
+{
+	vm_offset_t va = ml_io_map((vm_offset_t)LGA_DPU_SMMU_PA, LGA_DPU_SMMU_SIZE);
+
+	if (va == 0) {
+		return;
+	}
+	smmu.cr0 = *(volatile uint32_t *)(va + DC9X00_SMMU_CR0);
+	smmu.cr0ack = *(volatile uint32_t *)(va + DC9X00_SMMU_CR0ACK);
+	smmu.state = dc9x00_smmu_state(smmu.cr0, smmu.cr0ack);
+	smmu.read = true;
 }
 
 __startup_func
 static void
-lga_kick_init(void)
+lga_dpu_init(void)
 {
-	uint32_t hz = 0, dump = 0;
+	uint32_t on = 1, kick = 0, dump = 0;
 	uint64_t base = LGA_DPU_PA;
-	uint32_t id;
-	bool do_kick = PE_parse_boot_argn("lga_kick", &hz, sizeof(hz)) && hz != 0;
-	bool do_dump = PE_parse_boot_argn("lga_fb_dump", &dump, sizeof(dump)) && dump != 0;
+	bool elsewhere = PE_parse_boot_argn("lga_dpu", &base, sizeof(base));
+	struct dc9x00_ident id;
+	const char *why;
 
-	if (!do_kick && !do_dump) {
+	PE_parse_boot_argn("lga_display", &on, sizeof(on));
+	PE_parse_boot_argn("lga_kick", &kick, sizeof(kick));
+	PE_parse_boot_argn("lga_fb_dump", &dump, sizeof(dump));
+	if ((on == 0 && dump == 0) || (!elsewhere && !lga_board_is_phone())) {
 		return;
 	}
-	PE_parse_boot_argn("lga_dpu", &base, sizeof(base));
-	if (hz > 120) {
-		hz = 120;
-	}
-	dpu = ml_io_map((vm_offset_t)base, LGA_DPU_SIZE);
+	dpu = ml_io_map((vm_offset_t)base, DC9X00_MMIO_SIZE);
 	if (dpu == 0) {
-		say("lga_dpu: no mapping of %llx: nothing started\\n", base);
+		say("lga_dpu: no mapping of %llx: nothing started\n", base);
 		return;
 	}
-	id = rd(DPU_CHIP_ID);
-	say("lga_dpu: %llx: chip %x rev %x customer %x product %x; out0 start %x sw_config %x mode %x clk_en %x; frames %u\\n", base,
-	    id, rd(DPU_CHIP_REV), rd(DPU_CHIP_CUSTOMER), rd(DPU_PRODUCT_ID), rd(DPU_OUT0_START), rd(DPU_OUT0_SW_CONFIG),
-	    rd(DPU_OUT0_MODE), rd(DPU_OUT0_CLK_EN), rd(DPU_DSI0_FRAME_CNT));
-	if (id != DPU_CHIP_ID_DC9X00) {
-		say("lga_dpu: chip id is not the DC9x00's %x: no register writes\\n", DPU_CHIP_ID_DC9X00);
+	dc9x00_look(&dc, &id);
+	say("lga_dpu: %llx: chip %x rev %x customer %x product %x; out0 start %x sw_config %x mode %x clk_en %x; frames %u; "
+	    "interrupt enables %x (left)\n", base, id.chip, id.rev, id.customer, id.product, id.out0_start, id.out0_sw_config,
+	    id.out0_mode, id.out0_clk_en, id.frames, id.intr_enable);
+	if (!id.is_dc9x00) {
+		say("lga_dpu: chip id is not the DC9x00's %x: no register writes\n", DC9X00_CHIP_ID_9400);
 		return;
 	}
-	if (do_dump) {
-		lga_fb_dump();
+	if (!elsewhere) {
+		smmu_read();
 	}
-	if (!do_kick) {
+	if (dump != 0) {
+		lga_dpu_report(&dc, &smmu);
+	}
+	if (on == 0) {
 		return;
 	}
-	if ((rd(DPU_OUT0_MODE) & 2) == 0) {
-		say("lga_kick: output 0 is not in command mode: nothing started\\n");
+	if (!id.command_mode) {
+		say("lga_dpu: output 0 is not in command mode: nothing started\n");
 		return;
 	}
-	period_ms = 1000 / hz;
-	reported_at = mach_absolute_time();
-	call = thread_call_allocate(tick, NULL);
-	if (call == NULL) {
-		say("lga_kick: cannot allocate the frame scheduling call; output left untouched\\n");
-		return;
+	why = dc9x00_takeover(&dc, &scanout);
+	took = why == NULL;
+	if (took) {
+		say("lga_dpu: layer %u taken over as it is: %ux%u, rows of %u, at %llx (%s)\n", scanout.layer, scanout.info.width,
+		    scanout.info.height, scanout.info.stride_bytes, scanout.info.address,
+		    !smmu.read ? "SMMU not read: taken as its own address, no other buffer will be shown" :
+		    smmu.state == DC9X00_SMMU_OFF ? "physical: the SMMU is off" : "the SMMU's address: no other buffer will be shown");
+	} else {
+		say("lga_dpu: no layer taken over (%s): frames are started with the layers as they are, no buffer will be shown\n", why);
 	}
-	say("lga_kick: a frame of output 0 every %u ms\\n", period_ms);
-	tick(NULL, NULL);
+	if (kick > LGA_KICK_HZ_MAX) {
+		kick = LGA_KICK_HZ_MAX;
+	}
+	(void)hakios_disp_register(&lga_ops, NULL, kick != 0 ? kick : LGA_START_HZ, kick != 0 ? HAKIOS_DISP_PLAIN : 0);
 }
-STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_kick_init);
+STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_dpu_init);

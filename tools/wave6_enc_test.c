@@ -211,7 +211,7 @@ refusals(void)
 	end();
 	fresh("an instance past the last");
 	M.id_next = 32;
-	CHECK(ops->open(&e, &c, &need) == VCODEC_E_DEAD && ops->dead(&e));
+	CHECK(ops->open(&e, &c, &need) == VCODEC_E_DEAD && ops->dead(&e) && ops->close(&e) == VCODEC_E_DEAD);
 
 #define SAID(what, field, value) \
 	fresh(what); M.field = (value); CHECK(ops->open(&e, &c, &need) == VCODEC_E_BROKEN && !M.e_fb_set); end()

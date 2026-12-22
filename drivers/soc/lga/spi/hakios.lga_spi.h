@@ -8,7 +8,7 @@
 
 #include "hakios.dw_ssi.h"
 
-/* A bus that is not started with the others (18) is started by the driver of the devices on it, before the first message. */
+/* A bus that is not started with the others (18, 20) is started by the driver of the devices on it, before the first message. */
 const char *hakios_lga_spi_open(unsigned bus);
 
 /* bus: the stock device tree's number (15: the modem's boot bus). tx or rx may be NULL (hakios.dw_ssi.h). */

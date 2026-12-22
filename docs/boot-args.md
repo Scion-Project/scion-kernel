@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1053 arguments**: 941 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1062 arguments**: 950 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -416,13 +416,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_sensors` | K | `hakios.ssp.c` | `CONFIG_SHUB_SENSORS` |  |
 | `shub_stop` | K | `hakios.ssp.c` | `CONFIG_SHUB_STOP` |  |
 
-## Touch and buttons (20)
+## Touch and buttons (21)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `buttons` | K | `hakios.buttons.c` | `CONFIG_BUTTONS` |  |
 | `buttons_steps` | K | `hakios.buttons.c` | `CONFIG_BUTTONS_STEPS` |  |
 | `exynos_keys` | K | `hakios.exynos_keys.c` | `CONFIG_EXYNOS_KEYS` |  |
+| `lga_keys` | K | `hakios.lga_keys.c` | `CONFIG_LGA_KEYS` |  |
 | `press_power` | K | `hakios.buttons.c` | `CONFIG_PRESS_POWER` |  |
 | `press_power_ms` | K | `hakios.buttons.c` | `CONFIG_PRESS_POWER_MS` |  |
 | `s6sy761` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761` |  |
@@ -433,7 +434,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s6sy761_stop` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STOP` |  |
 | `s6sy761_trace` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_TRACE` |  |
 | `touch_coalesce` | K | `hakios.input.c` | `CONFIG_TOUCH_COALESCE` |  |
-| `touch_dark_poll` | K | `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
+| `touch_dark_poll` | K | `hakios.lga_touch.c`, `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
 | `touch_flip` | K | `hakios.goodix.c` | `CONFIG_TOUCH_FLIP` |  |
 | `touch_poll_us` | K | `hakios.goodix.c` | `CONFIG_TOUCH_POLL_US` |  |
 | `touch_rate` | K | `hakios.goodix.c` | `CONFIG_TOUCH_RATE` |  |
@@ -441,11 +442,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touchscreen` | K | `hakios.buttons.c`, `hakios.goodix.c` | `CONFIG_TOUCHSCREEN` |  |
 | `virtio_input` | K | `hakios.virtio_input.c` | `CONFIG_VIRTIO_INPUT` |  |
 
-## Storage and APFS (61)
+## Storage and APFS (62)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `abl_fdt` | K | `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
+| `abl_fdt` | K | `hakios.lga_vpu_service.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
 | `apfs_cheap` | K | `apfs_vfsops.c` | `CONFIG_APFS_CHEAP` |  |
 | `apfs_check` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHECK` |  |
 | `apfs_chunk` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHUNK` |  |
@@ -488,6 +489,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_native_cached` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_CACHED` |  |
 | `ufs_native_check` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_CHECK` |  |
 | `ufs_native_cold` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_COLD` |  |
+| `ufs_native_encrypt` | K | `hakios.ufs_rw.c` | `CONFIG_UFS_NATIVE_ENCRYPT` |  |
 | `ufs_native_h8exit` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_H8EXIT` |  |
 | `ufs_native_hang` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_HANG` |  |
 | `ufs_native_leave` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_LEAVE` |  |
@@ -576,7 +578,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (179)
+## CPU, memory and boot (180)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -758,6 +760,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufshb` | K | `(patch)` | `CONFIG_UFSHB` |  |
 | `ufsprobe` | K | `(patch)` | `CONFIG_UFSPROBE` |  |
 | `ui_cpu0` | K | `(patch)` | `CONFIG_UI_CPU0` |  |
+| `vm-swapin-io` | K | `(patch)` | `CONFIG_VM_SWAPIN_IO` |  |
 | `wlinner` | K | `(patch)` | `CONFIG_WLINNER` |  |
 
 ## Debugging (9)
@@ -790,7 +793,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (351)
+## User space (357)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -967,6 +970,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
 | `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
+| `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
 | `lga_flash` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH` |  |
@@ -975,11 +979,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_flash_ms` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH_MS` |  |
 | `lga_gpio` | K | `hakios.lga_gpio.c` | `CONFIG_LGA_GPIO` |  |
 | `lga_gpu` | K | `hakios.lga_gpu.c` | `CONFIG_LGA_GPU` |  |
+| `lga_gsa` | K | `hakios.lga_gsa.c` | `CONFIG_LGA_GSA` |  |
 | `lga_i2c` | K | `hakios.lga_i2c.c` | `CONFIG_LGA_I2C` |  |
 | `lga_kick` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_KICK` |  |
 | `lga_panel` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL` |  |
 | `lga_panel_brightness` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_BRIGHTNESS` |  |
 | `lga_panel_dsi` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_DSI` |  |
+| `lga_panel_hz` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_HZ` |  |
 | `lga_panel_kind` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_KIND` |  |
 | `lga_pcie` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE` |  |
 | `lga_pcie_port` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE_PORT` |  |
@@ -988,6 +994,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
+| `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
+| `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
+| `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |

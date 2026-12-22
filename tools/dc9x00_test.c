@@ -5,7 +5,7 @@
  * is using, takes the one for the other at a frame's start where the layer's switch is on, and notes everything that
  * would be seen on a phone: a store to a register that is not on the list restated here, a layer's buffer changed while
  * its switch was on (the hardware could take half of it), a frame with no layer on (a blank panel), a frame started
- * with the output not started, a layer taken while the panel's or the output's switch was off. The numbers are restated from the facts, not taken from the header.
+ * with the output not started or with a switch off. The numbers are restated from the facts, not taken from the header.
  */
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +31,7 @@ static struct chip {
 	bool open;                              /* a frame is being sent */
 	/* seen */
 	unsigned reads, writes, bad_writes, wild, torn, kept_changed, blank, unstarted, unswitched, frames, over, selector_bits;
+	unsigned layer_unswitched;
 	uint64_t shown;                         /* the buffer of the last frame */
 	uint32_t shown_stride;
 	uint32_t acked;
@@ -106,14 +107,15 @@ chip_frame(void)
 	C.frames++;
 	C.over += C.open ? 1 : 0;
 	C.unstarted += (C.reg[0xb6000 / 4] & 1) ? 0 : 1;
+	/* Google's driver never starts a frame with the panel's or the output's switch off */
+	C.unswitched += ((C.reg[0x8c000 / 4] & 1) && (C.reg[0xb606c / 4] & 1)) ? 0 : 1;
 	for (int layer = 0; layer < LAYERS; layer++) {
 		uint32_t base = layer_base(layer);
 		if (base == 0) {
 			continue;
 		}
+		C.layer_unswitched += ((C.act[layer][L_CONF] & 1) && (C.reg[base / 4] & 1) == 0) ? 1 : 0;
 		if (C.reg[base / 4] & 1) {
-			/* a layer taken with the panel's or the output's switch off: half a configuration */
-			C.unswitched += ((C.reg[0x8c000 / 4] & 1) && (C.reg[0xb606c / 4] & 1)) ? 0 : 1;
 			for (int r = 0; r < L_REGS; r++) {
 				C.act[layer][r] = C.reg[(base + layer_reg[r]) / 4];
 			}
@@ -200,6 +202,7 @@ chip_new(int layer, bool switches)
 	C.reg[0xb6000 / 4] = 1;
 	C.reg[0xb6008 / 4] = 0x6;               /* command mode, start-of-frame generation */
 	C.reg[0xb60b4 / 4] = 1;
+	C.reg[0x80004 / 4] = 0x06000007;
 	C.reg[0xb6434 / 4] = 1000;
 	/* other bits in the switch registers, which have to stay */
 	C.reg[0x8c000 / 4] = 0x30 | (switches ? 1 : 0);
@@ -218,7 +221,7 @@ tame(const char *what)
 	CHECK(C.torn == 0, "no layer's buffer changed while its switch was on");
 	CHECK(C.kept_changed == 0, "no layer's size, format or enable written");
 	CHECK(C.blank == 0, "no frame with no layer on");
-	CHECK(C.unstarted == 0 && C.unswitched == 0, "no frame with the output not started or half the switches off");
+	CHECK(C.unstarted == 0 && C.unswitched == 0 && C.layer_unswitched == 0, "no frame with the output not started or a switch off");
 	CHECK((C.reg[0x140 / 4] & 1) == 0 && (C.reg[0x40140 / 4] & 1) == 0, "the read selectors are as they were");
 	CHECK(C.selector_bits == 0, "and no other bit of them was ever changed");
 }
@@ -261,8 +264,14 @@ look(void)
 	CHECK(id.is_dc9x00 && id.command_mode, "the Tensor G5's controller, in command mode");
 	CHECK(id.chip == 0x9400 && id.rev == 0x5701 && id.customer == 0x318 && id.product == 0x9400, "its identity as read");
 	CHECK(id.out0_mode == 6 && id.out0_start == 1 && id.out0_clk_en == 1 && id.frames == 1000, "and the output's state");
+	CHECK(id.intr_enable == 0x06000007, "and the interrupt enables the boot loader left");
 	CHECK(C.writes == 0, "a look writes nothing");
 	tame("a look");
+
+	/* the SMMU's enable bit, asked for and acknowledged */
+	CHECK(dc9x00_smmu_state(0, 0) == DC9X00_SMMU_OFF && dc9x00_smmu_state(0xc, 0xc) == DC9X00_SMMU_OFF, "the SMMU off: addresses are physical");
+	CHECK(dc9x00_smmu_state(1, 1) == DC9X00_SMMU_ON && dc9x00_smmu_state(0xd, 0xd) == DC9X00_SMMU_ON, "the SMMU on");
+	CHECK(dc9x00_smmu_state(1, 0) == DC9X00_SMMU_BETWEEN && dc9x00_smmu_state(0xc, 0xd) == DC9X00_SMMU_BETWEEN, "asked and not acknowledged, or the reverse: not off");
 
 	chip_new(0, true);
 	C.reg[0xb6008 / 4] = 0x4;
@@ -273,6 +282,7 @@ look(void)
 	C.reg[0x20 / 4] = 0x8200;
 	dc9x00_look(&D, &id);
 	CHECK(!id.is_dc9x00 && !id.command_mode && C.reads == 4 && C.writes == 0, "another controller: nothing past its identity is read");
+	CHECK(id.intr_enable == 0 && id.frames == 0 && id.out0_mode == 0, "and nothing is made up");
 	chip_new(0, true);
 	C.reg[0x20 / 4] = 0xffffffff;
 	dc9x00_look(&D, &id);
@@ -366,7 +376,7 @@ showing(bool switches)
 	CHECK(C.frames == 0 && C.act[1][L_ADDR] == (uint32_t)BOOT_BUFFER, "nothing changes on the panel until a frame is started");
 	CHECK(C.writes == 9, "three switches off, three registers, three switches on");
 	CHECK(C.reg[0x1c000 / 4] == 0xb && C.reg[0x8c000 / 4] == 0x31 && C.reg[0xb606c / 4] == 0x501, "the switches are on after, their other bits kept");
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	CHECK(C.frames == 1 && C.shown == other && C.shown_stride == 4352, "the frame started after shows it");
 	CHECK(C.act[1][L_SIZE] == BOOT_SIZE && C.act[1][L_CONF] == CONF_ON_XRGB, "the size, the format and the enable are the boot loader's still");
 	CHECK(C.reg[0xb6000 / 4] == 1, "the output is started");
@@ -375,11 +385,11 @@ showing(bool switches)
 	/* the buffer below 4 GB after one above: the high byte is written too */
 	chip_done();
 	CHECK(dc9x00_show(&D, &s, 0x80000000ull, 4320) == NULL, "a buffer below 4 GB");
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	CHECK(C.shown == 0x80000000ull && C.shown_stride == 4320, "is shown from there, not from above");
 	CHECK(dc9x00_show(&D, &s, 0xff00001000ull, 4320) == NULL, "the highest the controller can address");
 	chip_done();
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	CHECK(C.shown == 0xff00001000ull, "is shown");
 	tame("showing more buffers");
 
@@ -408,21 +418,37 @@ starting(void)
 	/* a start reported for some earlier frame is cleared, so that the next one seen is this frame's */
 	C.reg[0x80008 / 4] = (1u << 0) | (1u << 25) | (1u << 9);
 	C.writes = 0;
-	dc9x00_frame_start(&D);
-	CHECK(C.frames == 1 && C.writes == 3 && C.shown == BOOT_BUFFER, "a frame of the boot loader's picture: three stores");
+	dc9x00_frame_start(&D, &s);
+	CHECK(C.frames == 1 && C.writes == 6 && C.shown == BOOT_BUFFER, "a frame of the boot loader's picture: three switches, three stores");
+	CHECK(C.reg[0x18000 / 4] == 0xb && C.reg[0x8c000 / 4] == 0x31 && C.reg[0xb606c / 4] == 0x501, "the switches' other bits kept");
 	CHECK(C.acked == 1, "only the frame-start report was cleared before it");
 	CHECK(C.reg[0x80008 / 4] == ((1u << 0) | (1u << 25) | (1u << 9)), "and this frame's start is there to be seen");
 	tame("a frame started");
-	/* the output not started (the boot loader stopped it): started before the frame */
-	chip_new(0, true);
+	/* the output not started and the switches off (the boot loader stopped there): all set before the frame */
+	chip_new(0, false);
 	C.reg[0xb6000 / 4] = 0;
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	CHECK(C.frames == 1 && C.unstarted == 0, "the output is started before the frame is");
+	CHECK(C.unswitched == 0 && C.layer_unswitched == 0, "and the three switches are set before it");
+	tame("a frame started from switches off");
+	/* no layer was taken over (two were on, say): the panel's and the output's switches, no layer's */
+	chip_new(0, false);
+	chip_layer(9, 0x90000000, 4320, BOOT_SIZE, CONF_ON_XRGB);
+	C.writes = 0;
+	dc9x00_frame_start(&D, NULL);
+	CHECK(C.frames == 1 && C.writes == 5 && C.unswitched == 0 && C.unstarted == 0 && C.blank == 0, "a frame with no layer taken over: two switches, three stores");
+	CHECK((C.reg[0x18000 / 4] & 1) == 0 && (C.reg[0x7c000 / 4] & 1) == 0 && C.bad_writes == 0, "no layer's switch is touched then");
+	s.layer = 7;
+	C.writes = 0;
+	C.reads = 0;
+	dc9x00_frame_start(&D, &s);
+	CHECK(C.frames == 2 && C.writes == 5 && C.reads == 2 && C.bad_writes == 0 && C.wild == 0, "nor for a layer that is not there: nothing of it is even read");
+	CHECK(dc9x00_takeover(&D, &s) != NULL, "(two layers on: not taken over)");
 
 	/* what is reported */
 	chip_new(0, true);
 	CHECK(dc9x00_events(&D) == 0 && C.writes == 0, "nothing reported, nothing cleared");
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	C.acked = 0;
 	CHECK(dc9x00_events(&D) == DISP_EV_FRAME_START && C.acked == 1, "a frame's start, cleared as read");
 	CHECK(dc9x00_events(&D) == 0, "and not reported twice");
@@ -456,7 +482,7 @@ flow(bool switches)
 
 	chip_new(0, switches);
 	CHECK(dc9x00_takeover(&D, &s) == NULL, "taken over");
-	dc9x00_frame_start(&D);
+	dc9x00_frame_start(&D, &s);
 	CHECK(C.shown == BOOT_BUFFER && C.blank == 0, "the first frame is the boot loader's picture");
 	for (int i = 1; i <= 200; i++) {
 		uint32_t events;
@@ -471,7 +497,7 @@ flow(bool switches)
 			CHECK(false, "a buffer shown");
 			break;
 		}
-		dc9x00_frame_start(&D);
+		dc9x00_frame_start(&D, &s);
 		if (C.shown != buffer[i & 1] || C.frames != (unsigned)i + 1) {
 			CHECK(false, "each frame shows the buffer given for it");
 			break;

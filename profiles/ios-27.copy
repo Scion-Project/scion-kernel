@@ -143,6 +143,9 @@ drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
 # and lga-qemu entries, ufs_native=, ufs_native_soc=, ufs_native_ro=1) and the generic PCI host bridge it needs under QEMU.
 # Built only by the FRANKEL board (bsd/conf/files: optional scion_frankel); copied for every ios-27 tree, compiled by none other.
 drivers/virtio/hakios.pci.c bsd/dev/hakios.pci.c
+drivers/storage/ufs/hakios.ufshc_crypto.h bsd/dev/hakios.ufshc_crypto.h
+drivers/storage/ufs/hakios.ufs_encrypt.h bsd/dev/hakios.ufs_encrypt.h
+drivers/storage/ufs/hakios.ufs_encrypt_open.h bsd/dev/hakios.ufs_encrypt_open.h
 drivers/storage/ufs/disk/hakios.ufs.c bsd/dev/hakios.ufs.c
 drivers/storage/ufs/host/hakios.ufshc.c bsd/dev/hakios.ufshc.c
 drivers/storage/ufs/host/hakios.ufshc.h bsd/dev/hakios.ufshc.h
@@ -155,6 +158,9 @@ drivers/storage/ufs/guard/hakios.ufs_guard_gpt.h bsd/dev/hakios.ufs_guard_gpt.h
 drivers/storage/ufs/guard/hakios.ufs_guard_frankel.h bsd/dev/hakios.ufs_guard_frankel.h
 drivers/storage/ufs/disk/hakios.ufs_filevol.h bsd/dev/hakios.ufs_filevol.h
 drivers/storage/hakios.filevol.c bsd/dev/hakios.filevol.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_crypto.c bsd/dev/hakios.ufshc_crypto.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_encrypt.c bsd/dev/hakios.ufshc_encrypt.c optional scion_frankel
+drivers/storage/ufs/hakios.ufs_encrypt_gsa.c bsd/dev/hakios.ufs_encrypt_gsa.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
 drivers/storage/ufs/disk/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
@@ -179,10 +185,18 @@ drivers/storage/ufs/disk/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c opt
 drivers/storage/ufs/disk/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
 drivers/storage/ufs/host/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
+# the Pixel 10's display: the display core (shared with the DECON's adapter, which the 16.5 tree alone has), the DC9x00
+# controller's driver and the panel's. hakios.lga_dpu.c and hakios.lga_panel.c are named by the fork's bsd/conf/files
+drivers/display/core/hakios.disp_core.c bsd/dev/hakios.disp_core.c optional scion_frankel
+drivers/display/core/hakios.disp_core.h bsd/dev/hakios.disp_core.h
 drivers/display/dpu/lga/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
+drivers/display/dpu/lga/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
+drivers/display/dpu/lga/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h
 drivers/display/dpu/lga/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
-# the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
+drivers/soc/lga/board/hakios.lga_board.h bsd/dev/hakios.lga_board.h
 drivers/display/panel/lga/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
+drivers/display/panel/lga/hakios.lga_panel_dsi.c bsd/dev/hakios.lga_panel_dsi.c optional scion_frankel
+drivers/display/panel/lga/hakios.lga_panel_internal.h bsd/dev/hakios.lga_panel_internal.h
 drivers/display/panel/lga/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
 # the Pixel 10's power-management processor (lga_cpm=): its mailbox client and the plain-C parts it is made of
 drivers/soc/lga/cpm/hakios.lga_cpm.c bsd/dev/hakios.lga_cpm.c optional scion_frankel
@@ -191,6 +205,12 @@ drivers/soc/lga/cpm/hakios.cpm_msg.h bsd/dev/hakios.cpm_msg.h
 drivers/soc/lga/cpm/hakios.mba_q.h bsd/dev/hakios.mba_q.h
 drivers/soc/lga/cpm/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
+drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
+# the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys alone
+drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
+drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
+drivers/soc/lga/gsa/hakios.gsa_msg.h bsd/dev/hakios.gsa_msg.h
+drivers/soc/lga/gsa/hakios.gsa_call.h bsd/dev/hakios.gsa_call.h
 # the Pixel 10's pads (lga_gpio=) and its PCIe ports (lga_pcie=): the modem's and Wi-Fi's way in
 drivers/soc/lga/gpio/hakios.lga_gpio.c bsd/dev/hakios.lga_gpio.c optional scion_frankel
 drivers/soc/lga/gpio/hakios.lga_gpio.h bsd/dev/hakios.lga_gpio.h
@@ -223,11 +243,22 @@ drivers/soc/i2c/hakios.dw_i2c_regs.h bsd/dev/hakios.dw_i2c_regs.h
 # the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS
 drivers/camera/flash/hakios.lga_flash.c bsd/dev/hakios.lga_flash.c optional scion_frankel
 drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
+# the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
+drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
+drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h
+drivers/input/hakios.key_state.h bsd/dev/hakios.key_state.h
+drivers/input/hakios.key_post.h bsd/dev/hakios.key_post.h
 # the Pixel 10's vibration motor (on unless lga_haptic=0): the CS40L27 on I2C bus 10, /dev/hakios-haptic for iOS
 drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional scion_frankel
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
 drivers/haptic/cs40l27/hakios.cs40l27_regs.h bsd/dev/hakios.cs40l27_regs.h
 # the Pixel 10's speaker amplifiers, their control alone (lga_amp=): two CS35L43s on SPI bus 18 (docs/pixel10-audio.md)
+# the Pixel 10's touch screen (lga_touch=): the FT3683U on SPI bus 20, polled (docs/pixel10-touch.md)
+drivers/input/touch/hakios.lga_touch.c bsd/dev/hakios.lga_touch.c optional scion_frankel
+drivers/input/touch/hakios.poll_thread.h bsd/dev/hakios.poll_thread.h
+drivers/input/touch/hakios.touch_post.h bsd/dev/hakios.touch_post.h
+drivers/input/touch/hakios.ft3683u.h bsd/dev/hakios.ft3683u.h
+drivers/input/touch/hakios.ft3683u_touch.h bsd/dev/hakios.ft3683u_touch.h
 drivers/audio/codec/cs35l43/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
 drivers/audio/codec/cs35l43/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
 drivers/audio/codec/cs35l43/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
@@ -300,6 +331,24 @@ drivers/media/mfc/hakios.mfc_dev.h bsd/dev/hakios.mfc_dev.h
 drivers/media/mfc/hakios.exynos_mfc_test.h bsd/dev/hakios.exynos_mfc_test.h
 drivers/media/mfc/hakios.mfc_hevc_test.h bsd/dev/hakios.mfc_hevc_test.h
 drivers/media/mfc/hakios.mfc_selftest.h bsd/dev/hakios.mfc_selftest.h
+# one interface to a hardware video codec, the S9's block behind it, and the Wave6 protocol of the Pixel 10's
+drivers/media/mfc/hakios.mfc_vcodec.h bsd/dev/hakios.mfc_vcodec.h
+drivers/media/codec/hakios.vcodec.h bsd/dev/hakios.vcodec.h
+drivers/media/codec/hakios.vcodec_stream.h bsd/dev/hakios.vcodec_stream.h
+drivers/media/wave6/hakios.wave6_regs.h bsd/dev/hakios.wave6_regs.h
+drivers/media/wave6/hakios.wave6_cmd.h bsd/dev/hakios.wave6_cmd.h
+drivers/media/wave6/hakios.wave6_mem.h bsd/dev/hakios.wave6_mem.h
+drivers/media/wave6/hakios.wave6_dec.h bsd/dev/hakios.wave6_dec.h
+drivers/media/wave6/hakios.wave6_enc.h bsd/dev/hakios.wave6_enc.h
+# the Pixel 10's video codec, first steps (lga_vpu=): powered, looked at, powered off
+drivers/media/lga/hakios.lga_vpu.c bsd/dev/hakios.lga_vpu.c optional scion_frankel
+drivers/media/lga/hakios.lga_vpu_hw.h bsd/dev/hakios.lga_vpu_hw.h
+drivers/media/lga/hakios.lga_vpu_seq.h bsd/dev/hakios.lga_vpu_seq.h
+drivers/media/lga/hakios.lga_vpu_service.c bsd/dev/hakios.lga_vpu_service.c optional scion_frankel
+drivers/media/lga/hakios.lga_vpu_service.h bsd/dev/hakios.lga_vpu_service.h
+drivers/media/lga/hakios.lga_vpu_fw.h bsd/dev/hakios.lga_vpu_fw.h
+drivers/media/lga/hakios.lga_vpu_ta.h bsd/dev/hakios.lga_vpu_ta.h
+drivers/media/lga/hakios.lga_vpu_tree.h bsd/dev/hakios.lga_vpu_tree.h
 drivers/media/m2m/hakios.m2m_core.h iokit/Kernel/hakios.m2m_core.h
 drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp
 # the display interface's timing and pacing, and the Pixel 10's display controller (DC9x00): the plain-C parts its driver is made of
@@ -307,12 +356,3 @@ drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
 drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
 drivers/display/dpu/lga/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
 drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
-# one codec interface (drivers/media/codec), the S9's MFC behind it, and the Pixel 10's Wave6: the plain-C parts its driver is made of
-drivers/media/codec/hakios.vcodec.h bsd/dev/hakios.vcodec.h
-drivers/media/codec/hakios.vcodec_stream.h bsd/dev/hakios.vcodec_stream.h
-drivers/media/mfc/hakios.mfc_vcodec.h bsd/dev/hakios.mfc_vcodec.h
-drivers/media/wave6/hakios.wave6_regs.h bsd/dev/hakios.wave6_regs.h
-drivers/media/wave6/hakios.wave6_cmd.h bsd/dev/hakios.wave6_cmd.h
-drivers/media/wave6/hakios.wave6_mem.h bsd/dev/hakios.wave6_mem.h
-drivers/media/wave6/hakios.wave6_dec.h bsd/dev/hakios.wave6_dec.h
-drivers/media/wave6/hakios.wave6_enc.h bsd/dev/hakios.wave6_enc.h

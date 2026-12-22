@@ -71,14 +71,17 @@ hc_again(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes, bool write, 
 	return error;
 }
 
-enum hc_way { HC_READ, HC_WRITE, HC_WRITE_THROUGH };
+enum hc_way { HC_READ, HC_READ_CLEAR, HC_WRITE, HC_WRITE_THROUGH };
 
 static void
 hc_make_way(struct hc_cmd *c, uint8_t lun, const struct hc_slot *s, uint64_t lba, uint32_t blocks, enum hc_way way)
 {
-	hc_make_rw(c, lun, (uint8_t)s->number, lba, blocks, way != HC_READ);
+	hc_make_rw(c, lun, (uint8_t)s->number, lba, blocks, way >= HC_WRITE);
 	if (way == HC_WRITE_THROUGH) {
 		hc_make_fua(c);
+	}
+	if (way != HC_READ_CLEAR) {
+		ufs_encrypt_apply(hc_pol.encrypt, c->upiu, &c->dw0, &c->unit);
 	}
 }
 
@@ -98,7 +101,7 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, enum hc_way way)
 		uint8_t *to;
 	} q[SLOTS];
 	uint32_t head = 0, tail = 0, per = hc_slot_buffer / BLOCK;
-	bool write = way != HC_READ;
+	bool write = way >= HC_WRITE;
 	int error = 0;
 
 	if (!hc_usable || !hc_in || hc_dead || hc_closed) {
@@ -215,6 +218,13 @@ ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
 	return hc_rw(lun, offset, dst, len, HC_READ);
 }
 
+/* as the flash holds it, never through a key slot (hakios.ufshc_encrypt.c: the record of a key, and the witness) */
+int
+hc_read_clear(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
+{
+	return hc_rw(lun, offset, dst, len, HC_READ_CLEAR);
+}
+
 /* the unit writes go to now -- the guard's, or an open window's; false: none does */
 bool
 hc_write_unit(uint8_t *lun)
@@ -292,6 +302,34 @@ hc_run0(const struct hc_cmd *c, uint32_t data_in, const char *what)
 		FlushPoC_DcacheRegion((vm_offset_t)s->data, data_in);
 	}
 	return e;
+}
+
+/*
+ * Nothing in flight and nothing more taken, own mode, until hc_unhold: slot 0's lock, and every slot of reads and writes.
+ * One at a time (hakios.ufshc_encrypt.c has a lock). false: the path is off, and nothing is held.
+ */
+bool
+hc_hold(struct hc_slot *held[SLOTS])
+{
+	lck_mtx_lock(&hc_ctl_lock);
+	bzero(held, SLOTS * sizeof(held[0]));
+	for (uint32_t i = 0; i < hc_nslots; i++) {
+		held[i] = hc_take(true);
+		if (held[i] == NULL) {
+			hc_unhold(held);
+			return false;
+		}
+	}
+	return true;
+}
+
+void
+hc_unhold(struct hc_slot *held[SLOTS])
+{
+	for (uint32_t i = 0; i < SLOTS && held[i] != NULL; i++) {
+		hc_give(held[i]);
+	}
+	lck_mtx_unlock(&hc_ctl_lock);
 }
 
 int

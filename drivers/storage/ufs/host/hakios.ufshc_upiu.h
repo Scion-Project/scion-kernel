@@ -27,6 +27,7 @@
 #include <string.h>
 #include "hakios.ufshc.h"
 #include "hakios.ufs_guard.h"
+#include "hakios.ufs_encrypt.h"
 
 /* the request descriptor's first word: command type, data direction */
 #define UTRD_CT_MASK        0xf0000000u
@@ -64,6 +65,7 @@
 struct hc_cmd {
 	uint8_t upiu[32];
 	uint32_t dw0;
+	uint64_t unit;                          /* the data unit number, of a command that goes through a key slot; else 0 */
 };
 
 /* what may be sent now (hc_refusal) */
@@ -98,6 +100,7 @@ struct hc_policy {
 	 * written there, ro and the windows above are not asked, and every fence of this policy still holds. NULL: none.
 	 */
 	const struct ufs_guard *guard;
+	const struct ufs_encrypt *encrypt;      /* the partitions read and written encrypted or not at all; NULL: nothing is */
 };
 
 /* a range of blocks no write may touch (ufshc_deny) */
@@ -205,6 +208,9 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	}
 	if (!any_command_type && (dw0 & UTRD_CT_MASK) != UTRD_CT_UFS) {
 		return "not a UFS storage command type";
+	}
+	if (dw0 & (UTRD_CE | UTRD_CCI_MASK)) {
+		return "encryption asked for, and nothing has allowed it";
 	}
 	if (type == UPIU_NOP_OUT) {
 		if (!p->control) {
@@ -324,6 +330,18 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	}
 }
 
+/*
+ * The whole check of a command of this kernel's own: its encryption is what its blocks need (hakios.ufs_encrypt.h), and
+ * without it hc_refusal lets it through. NULL when it may be sent.
+ */
+static inline const char *
+hc_command_refusal(const struct hc_cmd *c, const struct hc_policy *p)
+{
+	const char *why = ufs_encrypt_refusal(p->encrypt, c->upiu, c->dw0, c->unit);
+
+	return why != NULL ? why : hc_refusal(c->upiu, p->encrypt != NULL ? c->dw0 & ~(UTRD_CE | UTRD_CCI_MASK) : c->dw0, p, false);
+}
+
 static inline void
 put_be32(uint8_t *p, uint32_t v)
 {
@@ -356,7 +374,7 @@ hc_make_rw(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t bl
 		put_be32(cdb + 6, (uint32_t)lba);
 		put_be32(cdb + 10, blocks);
 	}
-	c->dw0 = UTRD_CT_UFS | (write ? UTRD_DD_OUT : UTRD_DD_IN);      /* no interrupt, no inline encryption */
+	c->dw0 = UTRD_CT_UFS | (write ? UTRD_DD_OUT : UTRD_DD_IN);      /* no interrupt; encryption is ufs_encrypt_apply's */
 }
 
 /* a write made one whose data is on the medium when it is answered (FUA) */

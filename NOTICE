@@ -57,6 +57,10 @@ In the repository:
   drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen, with his permission). The code here is rewritten; the credit for finding the sequence is his.
+- The Pixel 10's display controller (drivers/display/dpu/lga/hakios.dc9x00.h): the order of the stores that start a frame is
+  Google's public driver's (GPL-2.0: facts only), and agrees with what ios-cubs (github.com/hesm4tt/ios-cubs, MIT, by its
+  authors, on HackiOS) replays for every frame on a Pixel 11, whose controller is of the same family: the nearest thing to
+  a run on a phone that this sequence has. Nothing of it is copied; the credit for showing it on glass is theirs.
 - The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping and the firmware's hand-over in
   drivers/soc/lga/gpu/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
   the method (a polled client on one CPU, FF-A shares never taken back, the list of SMC functions allowed to leave) and the
@@ -74,6 +78,10 @@ In the repository:
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
   are findings of the same port (research/ios26-camera-r1/CAMERA.md and its test, MIT, Anders Madsen). Facts from its notes
   and log; its driver's source is not in the import and none of it is here. The chip's registers are TI's data sheet's.
+- The Pixel 10's power and volume keys (drivers/input/hakios.lga_keys.h and .c): that the three pads' level, read with no
+  request to the CPM, is enough for all three keys under iOS, and that an unpowered controller shows as all three held at once,
+  are findings of the same port on a Pixel 10 Pro (its README and research/ios26-dualboot-r8/keys/KEYS.md, MIT, Anders Madsen).
+  Facts from its notes; none of its code is here.
 - The Pixel 10's vibration motor (drivers/haptic/cs40l27/, and its I2C bus in drivers/soc/lga/i2c/hakios.lga_i2c.c): that the
   chip answers as a CS40L27 revision B2, that it plays its ROM's wave 0 with no firmware loaded and stops after 100 ms with
   no fault, and that such a buzz is felt, are findings of the same port (carried/haptic/, its log and README, MIT, Anders
@@ -89,6 +97,16 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- Facts, not code, for the Pixel 10's video codec (drivers/media/wave6/, drivers/media/lga/): register addresses, the order
+  of the power-down check, the firmware's place and the two requests to its secure service from Google's codec3p driver
+  (GPL-2.0; github.com/azagramac/pixel10-kernel-aosp 6f689be7fa23 and github.com/GrapheneOS/kernel_pixel a2ac95efc0e9); the meaning of the fields, the
+  commands and the sizes from NXP's Wave6 driver (GPL-2.0 or BSD-3; github.com/nxp-imx/linux-imx 95410b04686f). No firmware
+  of the codec is here.
+- The Pixel 10's touch screen (docs/pixel10-touch.md, drivers/input/touch/hakios.ft3683u.h, hakios.ft3683u_touch.h and
+  hakios.lga_touch.c): that the main CPU can read the chip while the always-on core is idle, and that the data pad's function
+  is what shows that core taking the bus, are findings of the same port on a Pixel 10 Pro (MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen). The chip's protocol and who has the bus were read in Google's published modules (GPL-2.0:
+  touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, facts only). No code of either is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/lga/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
@@ -115,6 +133,10 @@ In the repository:
   eb0a987 (11 November 2026) the ESR and FAR of the implementation-specific error panic in osfmk/arm64/sleh.c (from
   platform-error-name-address.patch), by its contributors, under the same notice and licence; each place names its origin.
   docs/UPSTREAM-SYNC-2026-11-18.md lists what else was read and why it was left.
+  From UniXNU at 6281515 (22 December 2026), in the fork's scion/xnu-12377, by its contributors, under the same notice and
+  licence: a demand swap-in read at I/O tier 0 (macos-swapin-io-priority.patch, PR #403), CCSIDR_EL1 in its 64-bit format
+  (arm64-ccidx-cache-info.patch) and no proc_rele(NULL) at shutdown (shutdown-initproc-fault-and-proc-rele-guard.patch).
+  docs/UPSTREAM-SYNC-2026-12-22.md lists what was left and why.
 - NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
   LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the signed air.abs_diff lowering (larger minus smaller) in
   tools/mesa/air/air_intrinsics.c, from its air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
@@ -267,6 +289,11 @@ Fetched at build time, never committed:
 - NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
   LICENSES/BSD-2-Clause-Patent-UniXNU.txt): how tools/mesa/air/air_metallib.c and tools/ios27/metal2/AirReflect.h read a
   library entry with no MDSZ or an MDSZ of 0 follows its mtlb_parser.cpp at cd6ba94 (16 December 2026), by its contributors.
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt), its commit log gone through up to 7b8620c (22 December 2026): the compare-exchange lowering in
+  tools/mesa/air/air_atomics.c and the amplification id and count in tools/mesa/air/air_to_nir.c follow its
+  air_to_nir.cpp at 89b22a0 (16 December 2026); tools/ios27/metal2/FunctionName.h fixes in our frontend the cut function
+  names it fixed in its own at 80ef94b (18 December 2026), by its contributors.
 - UniXNU (github.com/UniXNU/UniXNU, PR #381 through PR #404, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt;
   AppSync Objective-C adapter under GPL-3.0-or-later, tools/ios27/appsync/LICENSE): tools/ios27/apple-auth-compat/,
   tools/ios27/corefp-helper/, tools/ios27/apple-compat-suites/ (ids-compat, airdrop-compat, music-bridge), and
