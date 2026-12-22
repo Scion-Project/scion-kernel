@@ -327,6 +327,7 @@ filevol_qemu_test	ku
 fp_s9	k
 fps_log	k
 gamut	l
+gic_spi_test	k
 gl	u
 glblit	u
 glcensus	u

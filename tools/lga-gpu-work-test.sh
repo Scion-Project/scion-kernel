@@ -62,8 +62,8 @@ mistake lga_gpu_work 'w->recovery.generation == generation && w->recovery.mends 
 mistake lga_gpu_work 'w->recovery.generation == generation && w->recovery.mends' 'w->recovery.mends' '... or through a restart'
 mistake lga_gpu_work '	hw->ring(hw->share.ctx);
 	for (w->forget_ms' '	for (w->forget_ms' 'the command to forget without the ring'
-mistake lga_gpu_work '		if (w->forget_ms == LGA_GPU_FORGET_MS) {
-			return "the firmware did not say that it forgot: what was mapped stays taken";' '		if (w->forget_ms == LGA_GPU_FORGET_MS) {
+mistake lga_gpu_work '		if (w->forget_ms >= LGA_GPU_FORGET_MS) {
+			return "the firmware did not say that it forgot: what was mapped stays taken";' '		if (w->forget_ms >= LGA_GPU_FORGET_MS) {
 			return NULL;' 'a silent firmware said to have forgotten'
 mistake lga_gpu_work '	if ((why = lga_gpu_work_settle(w)) != NULL) {
 		return why;
@@ -72,7 +72,7 @@ mistake lga_gpu_work '	if ((why = lga_gpu_work_settle(w)) != NULL) {
 mistake lga_gpu_work 'pvr_vm_release(&w->vm, &b) || pvr_pool_give(&w->pool, memory, pages) != 0) {' 'pvr_vm_release(&w->vm, &b)) {' 'the test'\''s own memory kept'
 mistake lga_gpu_work '		if (w->queue[i].pages != 0 && !pvr_queue_close(&w->queue[i], &w->pool)) {' '		if (0) {' 'queues opened over old ones'
 mistake lga_gpu_work 'PVR71_ENGINE_NONE, i + 1, name[i]' 'PVR71_ENGINE_NONE, 1, name[i]' 'two queues with one name for the firmware'
-mistake lga_gpu_work '		if (w->jobs_ms == LGA_GPU_JOB_MS) {' '		if (w->jobs_ms == 3 * LGA_GPU_JOB_MS) {' 'three times the wait for jobs that do not finish'
+mistake lga_gpu_work '		if (w->jobs_ms >= LGA_GPU_JOB_MS) {' '		if (w->jobs_ms >= 3 * LGA_GPU_JOB_MS) {' 'three times the wait for jobs that do not finish'
 mistake lga_gpu_work '		if (!fine) {
 			return "the firmware had trouble with the jobs";
 		}
@@ -80,4 +80,6 @@ mistake lga_gpu_work '		if (!fine) {
 mistake lga_gpu_work '	if (!pvr_recovery_may_send(&w->recovery)) {
 		return w->why' '	if (0) {
 		return w->why' 'jobs sent to a firmware that did not come back'
+mistake lga_gpu_work '!pvr_vm_settled(&w->vm); w->forget_ms = lga_gpu_work_since(w, start)) {' '!pvr_vm_settled(&w->vm); w->forget_ms += start != ~0ull) {' 'naps counted for milliseconds'
+mistake lga_gpu_work 'for (w->jobs_ms = 0; ; w->jobs_ms = lga_gpu_work_since(w, start)) {' 'for (w->jobs_ms = 0; ; w->jobs_ms += start != ~0ull) {' '... for jobs as well'
 echo "lga-gpu-work-test: $n mistakes, all caught"

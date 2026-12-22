@@ -379,6 +379,7 @@ soc/lga/gpu bsd/dev/hakios.lga_gpu_ta.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_fw.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_service.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu.h
+soc/lga/gpu bsd/dev/hakios.lga_gpu_irq.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_work.c
@@ -402,6 +403,7 @@ gpu/pvr/mmu bsd/dev/hakios.pvr_vm.h
 gpu/pvr/queue bsd/dev/hakios.pvr_fwif_71_job.h
 gpu/pvr/queue bsd/dev/hakios.pvr_ring.h
 gpu/pvr/queue bsd/dev/hakios.pvr_queue.h
+gpu/pvr/interrupt bsd/dev/hakios.pvr_irq.h
 gpu/pvr/recovery bsd/dev/hakios.pvr_fwmsg.h
 gpu/pvr/recovery bsd/dev/hakios.pvr_recovery.h
 soc/lga/spmi bsd/dev/hakios.lga_spmi.c

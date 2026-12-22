@@ -40,6 +40,7 @@
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_gpu.h"
 #include "hakios.lga_gpu_seq.h"
+#include "hakios.pvr_irq.h"
 #include "hakios.pvr_kccb.h"
 
 #define START_WAIT_MS           800             /* after the CPM's own start */
@@ -120,6 +121,20 @@ hakios_lga_gpu_reg64(uint32_t off)
 {
 	struct pvr_io io = lga_gpu_core_io(&hw);
 	return off <= PVR_SURVEY_BYTES - 8 ? pvr_rd64(&io, off) : 0;
+}
+
+uint32_t
+hakios_lga_gpu_reg32(uint32_t off)
+{
+	return off <= PVR_SURVEY_BYTES - 4 ? gpu_rd(NULL, LGA_GPU_RGX, off) : 0;
+}
+
+void
+hakios_lga_gpu_irq_clear(uint32_t off, uint32_t bits)
+{
+	if (off == PVR_CR_IRQ_CLEAR) {
+		gpu_wr(NULL, LGA_GPU_RGX, off, bits);
+	}
 }
 
 static void

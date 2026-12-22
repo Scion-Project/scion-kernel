@@ -15,7 +15,7 @@ static struct lga_gpu_work work;
 static struct lga_gpu_boot_state boot;
 static struct {
 	bool power, running, rung;
-	unsigned starts, stops, offs, said;
+	unsigned starts, stops, offs, said, naps;
 	uint32_t now, no_start, no_stop, silent_starts;
 	uint64_t ranges[4];
 	uint32_t say_at, say[12], say_n, say_times;     /* a message at a time, or once the first job hung */
@@ -84,11 +84,21 @@ wait_ms(void *c, uint32_t ms)
 }
 
 static uint64_t reg64(void *c, uint32_t off) { (void)c; fw.wrong += !phone.power || off < 0xe350 || off > 0xe368 || off % 8; return phone.ranges[(off - 0xe350) / 8 % 4]; }
+/* the firmware's interrupt ends it before any time went by; so do others that mean nothing, every second one */
+static void
+nap(void *c)
+{
+	(void)c;
+	phone.naps++;
+	if (phone.running && phone.rung) { phone.rung = false; fw_run(&boot.share); return; }
+	if (phone.naps % 2) return;
+	wait_ms(c, 1);
+}
 static uint64_t now_ms(void *c) { (void)c; return phone.now; }
 static void heard(void *c, const struct pvr_fwmsg *g) { (void)c; phone.said++; phone.last_type = pvr_fwmsg_field(g, 0); }
 
 static const struct lga_gpu_boot_hw bhw = { { wr32, rd32, NULL }, power, start, ring, flush, wait_ms, stop };
-static const struct lga_gpu_work_hw whw = { &bhw, reg64, now_ms, heard };
+static const struct lga_gpu_work_hw whw = { &bhw, reg64, now_ms, nap, heard };
 
 static void
 fresh(void)
@@ -142,7 +152,7 @@ test_memory_ill(void)
 	fw.hold_forget = true;
 	{
 		const char *why = lga_gpu_work_memory(&work, &whw, &boot);
-		CHECK(why != NULL && strstr(why, "did not say") != NULL && work.forget_ms == LGA_GPU_FORGET_MS && work.vm.heap[0].first != NULL);
+		CHECK(why != NULL && strstr(why, "did not say") != NULL && work.forget_ms == LGA_GPU_FORGET_MS && phone.naps > LGA_GPU_FORGET_MS && work.vm.heap[0].first != NULL);
 	}
 	CHECK(fw.wrong == 0);
 	/* trouble meanwhile: not waited on, and the firmware restarted */
@@ -201,7 +211,7 @@ test_hang(void)
 	fresh();
 	CHECK(lga_gpu_work_memory(&work, &whw, &boot) == NULL);
 	fw.hold_jobs = true;
-	CHECK(lga_gpu_work_queues(&work) != NULL && work.jobs_ms == LGA_GPU_JOB_MS && !work.queue[0].dead && phone.starts == 1);
+	CHECK(lga_gpu_work_queues(&work) != NULL && work.jobs_ms == LGA_GPU_JOB_MS && phone.now >= LGA_GPU_JOB_MS && !work.queue[0].dead && phone.starts == 1);
 	CHECK(lga_gpu_work_queues(&work) != NULL && work.queue[0].sent == 3 && fw.wrong == 0);         /* not opened over the old ones */
 	/* the messages' ring says nonsense */
 	fresh();
@@ -235,6 +245,7 @@ test_lost(void)
 	fresh();
 	CHECK(lga_gpu_work_memory(&work, &whw, &boot) == NULL);
 	phone.say_times = 1000; phone.say_n = 1; phone.say[0] = PVR71_MSG_STATS;
+	wait_ms(NULL, 3);
 	CHECK(lga_gpu_work_queues(&work) == NULL && phone.said > 0);
 	mem[boot.share.fwccb_ctl / 4] = (m(boot.share.fwccb_ctl + 4) + 31) & 31;
 	phone.said = 0;

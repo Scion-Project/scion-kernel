@@ -73,7 +73,7 @@ In the repository:
   (research/ios26-gpu-r1/s1/src/blazer_gpu_tipc.c, hmfw_s1_layout.h, s1/tests/inc/blazer_gpu_fwif.h and
   research/ios26-gpu-native-r1/FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen), whose
   firmware started and answered a health check from them on a Pixel 10 Pro. Rewritten here as tested plain C.
-- The Pixel 10's GPU memory and queues (drivers/gpu/pvr/mmu/, queue/ and recovery/, drivers/soc/lga/gpu/hakios.lga_gpu_work.h):
+- The Pixel 10's GPU memory and queues (drivers/gpu/pvr/mmu/, queue/, recovery/ and interrupt/, drivers/soc/lga/gpu/hakios.lga_gpu_work.h):
   the page tables' form and the order they are written in, the contexts' and jobs' layout, what counts as done, and the two
   ways back from a hang are the same port's design notes (research/ios26-gpu-native-r1/MMU.md, CCB-KICK.md, FENCE-UFO.md and
   FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen). None of its code is here. A few numbers its notes

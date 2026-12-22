@@ -14,8 +14,18 @@ const char *hakios_lga_gpu_power(bool on);
 void hakios_lga_gpu_ring(void);
 /* ... one of its registers read, below PVR_SURVEY_BYTES */
 uint64_t hakios_lga_gpu_reg64(uint32_t off);
+uint32_t hakios_lga_gpu_reg32(uint32_t off);
+/* ... and the only one that is written for others: the interrupt's reasons taken back */
+void hakios_lga_gpu_irq_clear(uint32_t off, uint32_t bits);
 /* ... the core's status registers said in the log. Only with the core powered */
 void hakios_lga_gpu_survey(void);
+
+/* hakios.lga_gpu_irq.c: the GPU's interrupt taken, once the core is on, or given back, before it goes off */
+void hakios_lga_gpu_irq(bool on);
+/* ... a sleep until the firmware may have something to say, a millisecond at most. For one thread */
+void hakios_lga_gpu_nap(void);
+/* ... how many have come */
+uint32_t hakios_lga_gpu_irqs(void);
 
 /* hakios.lga_gpu_service.c, mode: lga_gpu='s value. 3: the service in Trusty asked whether it is there. 4: ... and
  * the firmware handed to it; more: ... and hakios_lga_gpu_boot(). Returns at once */
