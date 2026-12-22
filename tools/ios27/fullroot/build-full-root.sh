@@ -55,7 +55,7 @@ cmd=${1:-}; shift || true
 ADB=${ADB:-adb}
 PY=${PY:-python3}; export PY
 IPSW=${IPSW:-$HERE/ipsw}
-DEVICE=${DEVICE:-starlte}
+export DEVICE=${DEVICE:-starlte}   # the steps ask too (84-ca-software)
 case $DEVICE in starlte|frankel) ;; *) echo "DEVICE=starlte or frankel" >&2; exit 2;; esac
 [[ $DEVICE == frankel ]] && export OVERLAY=${OVERLAY:-$IOS27_PRIVATE/overlay-frankel}
 . "$HERE/../builds/build-conf.sh"

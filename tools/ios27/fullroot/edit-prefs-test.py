@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as root:
     check('default: the global domain as before (two compression keys only)',
           g == {'CAEnableFramebufferCompression': False, 'CAEnableIOSurfaceCompression': False})
     check('default: no backboardd preferences written', load(root, 'com.apple.backboardd.plist') is None)
+    check('default: Setup is done, by the Setup of 27.3', load(root, 'com.apple.purplebuddy.plist') ==
+          {'SetupDone': True, 'SetupFinishedAllSteps': True, 'SetupVersion': 15})
     r = run(root, SCION_REDUCE_TRANSPARENCY='1', SCION_REDUCE_MOTION='1', SCION_CA_DEEP='0',
             SCION_STATUSBAR_PROVIDER='_UIStatusBarVisualProvider_Split1125')
     check('switches on: succeeds', r.returncode == 0)
