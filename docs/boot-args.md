@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1076 arguments**: 964 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1079 arguments**: 967 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -556,11 +556,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
-## Chip, thermal and PMIC (20)
+## Chip, thermal and PMIC (24)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `halt_off` | K | `(patch)`, `hakios.exynos_poweroff.c` | `CONFIG_HALT_OFF` |  |
+| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_thermal` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL` |  |
+| `lga_thermal_park` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_PARK` |  |
+| `lga_thermal_stop` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_STOP` |  |
 | `pmic` | K | `hakios.pmic.c` | `CONFIG_PMIC` |  |
 | `pmic_list` | K | `hakios.pmic.c` | `CONFIG_PMIC_LIST` |  |
 | `shutdown_watch` | K | `hakios.exynos_poweroff.c` | `CONFIG_SHUTDOWN_WATCH` |  |
@@ -795,7 +799,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (369)
+## User space (368)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -974,7 +978,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_bt` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT` |  |
 | `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
 | `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |
-| `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
 | `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |

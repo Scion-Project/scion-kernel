@@ -590,6 +590,11 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 [pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
 daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
 
+## Temperatures
+
+[pixel10-thermal.md](pixel10-thermal.md): the sensors belong to the CPM, which is asked once a second (`lga_thermal=1` to `4`, off by default; needs `lga_cpm=3`). When it
+is hot the largest cores are left idle and iOS is told; at the stock limit the phone shuts down. Written and host-tested, not run on a phone.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
