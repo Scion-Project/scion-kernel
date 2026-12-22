@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The Pixel 10's three keys (drivers/input/hakios.lga_keys.h) on this machine: tools/lga-keys-test.sh runs it. The keys are
+ * The Pixel 10's three keys (drivers/input/keys/hakios.lga_keys.h) on this machine: tools/lga-keys-test.sh runs it. The keys are
  * pads of a made-up pin controller, three registers each, read through hakios.lga_pad.h as the kernel reads them; time is a
  * number that goes on by what the header asks to wait. The numbers here are the phone's, written out again and not taken
  * from the header.

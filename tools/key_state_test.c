@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * One polled key (drivers/input/hakios.key_state.h) on this machine: tools/key-state-test.sh runs it. First by hand, then a
+ * One polled key (drivers/input/keys/hakios.key_state.h) on this machine: tools/key-state-test.sh runs it. First by hand, then a
  * million random looks against the lines the Galaxy S9's driver had before they were moved into the header: the two have to
  * say the same thing at every look, so the move changed nothing on that phone.
  */

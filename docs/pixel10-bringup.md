@@ -423,7 +423,7 @@ How sure: the three pads, their level and their pulls are in the phone's stock d
 every board revision in it. Power's pad is not the key itself but a copy of the main PMIC's power-key line, which other
 chips share; it is only ever read.
 
-`drivers/input/hakios.lga_keys.c` reads the pads from a thread and writes no register. `lga_keys=0` is off, `1` says presses
+`drivers/input/keys/hakios.lga_keys.c` reads the pads from a thread and writes no register. `lga_keys=0` is off, `1` says presses
 in the log only, `2` also tells iOS and is the default where the driver is built. It needs `lga_gpio=1`; without it one line
 says so and nothing is read. Told to iOS by default because a wrong reading is bounded: a key that reads held from the start
 is not believed until it was seen released, a key held for 20 s is let go, a pad that changes over 40 times a second is

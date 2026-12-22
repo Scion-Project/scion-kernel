@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's power and volume keys (drivers/input/hakios.lga_keys.h) on this machine: tools/lga_keys_test.c built against
+# The Pixel 10's power and volume keys (drivers/input/keys/hakios.lga_keys.h) on this machine: tools/lga_keys_test.c built against
 # it, hakios.key_state.h and hakios.lga_pad.h under the address and undefined-behaviour sanitizers, and run against a made-up
 # pin controller. Then the same test against copies with one mistake in each: every one has to fail, or the test would not
 # have caught that mistake.
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/ok"
-cp drivers/input/hakios.lga_keys.h drivers/input/hakios.key_state.h drivers/soc/lga/gpio/hakios.lga_pad.h "$tmp/ok/"
+cp drivers/input/keys/hakios.lga_keys.h drivers/input/keys/hakios.key_state.h drivers/soc/lga/gpio/hakios.lga_pad.h "$tmp/ok/"
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_keys_test.c -o "$2"
 }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# One polled key (drivers/input/hakios.key_state.h, shared by the Galaxy S9's and the Pixel 10's keys) on this machine:
+# One polled key (drivers/input/keys/hakios.key_state.h, shared by the Galaxy S9's and the Pixel 10's keys) on this machine:
 # tools/key_state_test.c built against it under the address and undefined-behaviour sanitizers, and run. Then the same test
 # against copies of the header with one mistake in each: every one has to fail, or the test would not have caught that mistake.
 # usage: tools/key-state-test.sh
@@ -11,14 +11,14 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/key_state_test.c -o "$2"
 }
-build drivers/input "$tmp/key_state_test"
+build drivers/input/keys "$tmp/key_state_test"
 "$tmp/key_state_test"
 
 n=0
 mistake() {     # mistake <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	python3 - drivers/input/hakios.key_state.h "$tmp/m$n/hakios.key_state.h" "$1" "$2" <<'PY'
+	python3 - drivers/input/keys/hakios.key_state.h "$tmp/m$n/hakios.key_state.h" "$1" "$2" <<'PY'
 import sys
 path, out, was, bad = sys.argv[1:]
 text = open(path).read()
