@@ -107,6 +107,7 @@ main(int argc, char **argv)
 	glsl_type_singleton_init_or_ref();
 	test_operations();
 	test_memory();
+	test_simd();
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}

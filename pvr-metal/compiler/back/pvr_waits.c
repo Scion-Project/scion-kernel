@@ -3,7 +3,8 @@
  * The core does not look after its results: an instruction has to say which counter tells that it is through, and the
  * one that needs its result has to wait on that counter. Three units work side by side, each in the order it was
  * given: arithmetic; reciprocals and conversions; memory. So a wait for an instruction is one for everything its unit
- * was given before. Locals and chains go from arithmetic to arithmetic without a wait.
+ * was given before. Chains go from arithmetic to arithmetic without a wait; so do locals from an instance to itself, but
+ * what is in one here is always another's.
  *
  * Every unit has counters of its own here: arithmetic two, because no instruction can tell the one it waits for itself,
  * memory one for stores and one for the rest. At the end of a block, and before the levels of the instances change,
@@ -153,7 +154,7 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 
 		for (unsigned k = 0; k < op[i].words; k++) {
 			struct pvr_waits_register *reg = pvr_waits_register(w, bank, index + k);
-			bool handed_on = unit == PVR_UNIT_ARITHMETIC && bank != PVR_BANK_TEMP;
+			bool handed_on = unit == PVR_UNIT_ARITHMETIC && bank == PVR_BANK_CHAIN;
 
 			if (reg == NULL) {
 				continue;

@@ -48,13 +48,32 @@ pvr_nir_new_block(struct pvr_nir *c)
 	c->ir.at = next;
 }
 
+/*
+ * The word of the first instance with the condition set, for all; 0 when there is none (pvr_nir_subgroup.c). It goes
+ * through a register the task has one of: a move there by several leaves the first one's.
+ */
 static void
-pvr_nir_barrier(struct pvr_nir *c)
+pvr_nir_from_one(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	struct pvr_register shared = pvr_register(PVR_BANK_LOCAL, 0), to = pvr_nir_make(c, &in->def);
+	struct pvr_instruction one = pvr_make_move(shared, pvr_nir_src(c, in->src[0]));
+
+	pvr_ir_put(&c->ir, pvr_make_move(shared, PVR_ZERO));
+	one.field[PVR_WHEN] = pvr_nir_condition(c, in->src[1].ssa) ? PVR_IF_SET : PVR_IF_CLEAR;
+	pvr_ir_put(&c->ir, one);
+	pvr_nir_move(c, to, shared);
+}
+
+static void
+pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 {
 	unsigned instances = c->nir->info.workgroup_size[0] * c->nir->info.workgroup_size[1] * c->nir->info.workgroup_size[2];
 
 	if (instances > PVR_GROUP_TOGETHER || c->nir->info.workgroup_size_variable) {
-		pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
+		/* a SIMD-group is in one task */
+		if (nir_intrinsic_execution_scope(in) > SCOPE_SUBGROUP) {
+			pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
+		}
 		pvr_nir_new_block(c);
 		pvr_ir_put(&c->ir, pvr_make_fence());
 	}
@@ -114,7 +133,15 @@ pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_BUFFER_BYTES, (uint32_t)nir_src_as_uint(in->src[0]));
 		return true;
 	case nir_intrinsic_barrier:
-		pvr_nir_barrier(c);
+		pvr_nir_barrier(c, in);
+		return true;
+	case nir_intrinsic_load_subgroup_invocation:
+		/* a move has no way to these */
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_nir_make(c, &in->def), PVR_ZERO,
+		    pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_INSTANCE), PVR_ZERO));
+		return true;
+	case nir_intrinsic_read_invocation_cond_ir3:
+		pvr_nir_from_one(c, in);
 		return true;
 	default:
 		return pvr_nir_memory(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
