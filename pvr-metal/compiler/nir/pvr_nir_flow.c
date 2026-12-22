@@ -83,6 +83,7 @@ pvr_nir_block(struct pvr_nir *c, nir_block *block)
 		switch (instr->type) {
 		case nir_instr_type_alu: pvr_nir_alu(c, nir_instr_as_alu(instr)); break;
 		case nir_instr_type_intrinsic: pvr_nir_intrinsic(c, nir_instr_as_intrinsic(instr)); break;
+		case nir_instr_type_tex: pvr_nir_texture(c, nir_instr_as_tex(instr)); break;
 		case nir_instr_type_load_const: pvr_nir_constant(c, nir_instr_as_load_const(instr)); break;
 		case nir_instr_type_undef: pvr_nir_undefined(c, nir_instr_as_undef(instr)); break;
 		case nir_instr_type_jump: return pvr_nir_jump(c, nir_instr_as_jump(instr));

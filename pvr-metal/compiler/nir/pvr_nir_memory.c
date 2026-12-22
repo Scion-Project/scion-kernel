@@ -3,11 +3,6 @@
 #include "pvr_nir_select.h"
 #include "pvr_scratch.h"
 
-/* where in memory: two registers with an address, and how many bytes on */
-struct pvr_nir_place {
-	struct pvr_register address, offset;
-};
-
 static struct pvr_register
 pvr_nir_buffer(struct pvr_nir *c, enum pvr_shared_kind kind, nir_src which)
 {
@@ -52,7 +47,7 @@ pvr_nir_group(struct pvr_nir *c)
 static struct pvr_nir_place
 pvr_nir_group_place(struct pvr_nir *c, struct pvr_register offset, uint32_t more)
 {
-	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_GROUP_MEMORY, 0, 2), pvr_ir_value(&c->ir, 1) };
+	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_GROUP_MEMORY, 0, 2), pvr_ir_value(&c->ir, 1), false };
 	struct pvr_register start = pvr_nir_group(c);
 
 	if (offset.bank != PVR_BANK_NONE) {
@@ -103,7 +98,22 @@ pvr_nir_store(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place t
 	return true;
 }
 
-static bool
+static void
+pvr_nir_atomic_put(struct pvr_nir *c, nir_def *def, enum pvr_atomic_op op, struct pvr_register from, struct pvr_nir_place at)
+{
+	struct pvr_register to = at.if_there ? pvr_ir_value(&c->ir, 1) : pvr_nir_make(c, def);
+	struct pvr_instruction in = pvr_make_atomic(op, to, from, at.address, at.offset);
+
+	if (at.if_there) {
+		/* 0 is what a place that is not there has */
+		pvr_nir_move(c, to, PVR_ZERO);
+		in.field[PVR_WHEN] = PVR_IF_CLEAR;
+		pvr_nir_same(c, def, &to);
+	}
+	pvr_ir_put(&c->ir, in);
+}
+
+bool
 pvr_nir_atomic(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place at, unsigned data, bool swap)
 {
 	static const struct { nir_atomic_op nir; enum pvr_atomic_op op; } list[] = {
@@ -111,7 +121,7 @@ pvr_nir_atomic(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place 
 		{ nir_atomic_op_umax, PVR_ATOMIC_UMAX }, { nir_atomic_op_imin, PVR_ATOMIC_SMIN }, { nir_atomic_op_imax, PVR_ATOMIC_SMAX },
 		{ nir_atomic_op_ior, PVR_ATOMIC_OR }, { nir_atomic_op_ixor, PVR_ATOMIC_XOR }, { nir_atomic_op_xchg, PVR_ATOMIC_EXCHANGE },
 	};
-	struct pvr_register to, from = pvr_nir_src(c, in->src[data]);
+	struct pvr_register from = pvr_nir_src(c, in->src[data]);
 
 	if (in->def.bit_size != 32) {
 		return pvr_ir_stop(&c->ir, "an atomic that is not 32 bits wide");
@@ -122,14 +132,12 @@ pvr_nir_atomic(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place 
 
 		pvr_nir_move(c, both, pvr_nir_src(c, in->src[data + 1]));
 		pvr_nir_move(c, pvr_ir_word(both, 1), from);
-		to = pvr_nir_make(c, &in->def);
-		pvr_ir_put(&c->ir, pvr_make_atomic(PVR_ATOMIC_COMPARE, to, both, at.address, at.offset));
+		pvr_nir_atomic_put(c, &in->def, PVR_ATOMIC_COMPARE, both, at);
 		return true;
 	}
 	for (unsigned i = 0; i < ARRAY_SIZE(list); i++) {
 		if (list[i].nir == nir_intrinsic_atomic_op(in)) {
-			to = pvr_nir_make(c, &in->def);
-			pvr_ir_put(&c->ir, pvr_make_atomic(list[i].op, to, from, at.address, at.offset));
+			pvr_nir_atomic_put(c, &in->def, list[i].op, from, at);
 			return true;
 		}
 	}
@@ -139,13 +147,13 @@ pvr_nir_atomic(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place 
 static struct pvr_nir_place
 pvr_nir_buffer_place(struct pvr_nir *c, enum pvr_shared_kind kind, nir_src which, nir_src offset)
 {
-	return (struct pvr_nir_place){ pvr_nir_buffer(c, kind, which), pvr_nir_offset(c, offset) };
+	return (struct pvr_nir_place){ pvr_nir_buffer(c, kind, which), pvr_nir_offset(c, offset), false };
 }
 
 static struct pvr_nir_place
 pvr_nir_address(struct pvr_nir *c, nir_src address)
 {
-	return (struct pvr_nir_place){ pvr_nir_row(c, address.ssa, 0, 2), PVR_NOWHERE };
+	return (struct pvr_nir_place){ pvr_nir_row(c, address.ssa, 0, 2), PVR_NOWHERE, false };
 }
 
 /* Metal's threadgroup memory, behind what the group's own program put there */
@@ -159,7 +167,7 @@ pvr_nir_own(struct pvr_nir *c, nir_intrinsic_instr *in, nir_src offset)
 static struct pvr_nir_place
 pvr_nir_scratch_place(struct pvr_nir *c, nir_src offset)
 {
-	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_SCRATCH, 0, 2), pvr_scratch_start(&c->ir) };
+	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_SCRATCH, 0, 2), pvr_scratch_start(&c->ir), false };
 	struct pvr_register way = pvr_nir_offset(c, offset), start = place.offset;
 
 	if (way.bank != PVR_BANK_NONE) {

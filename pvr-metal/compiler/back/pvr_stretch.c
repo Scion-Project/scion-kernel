@@ -48,7 +48,7 @@ pvr_stretch_uses(struct pvr_stretches *r, const struct pvr_instruction *in, uint
 		s->banks &= pvr_operand_banks(in->kind, (enum pvr_field)op[i].bank);
 		room = pvr_operand_room(in->kind, (enum pvr_field)op[i].bank, PVR_BANK_TEMP);
 		s->most = room != 0 && room < s->most ? room : s->most;
-		s->slow |= op[i].written && (in->kind == PVR_MEMORY || in->kind == PVR_MATH || in->kind == PVR_CONVERT);
+		s->slow |= op[i].written && in->kind != PVR_FLOAT && in->kind != PVR_INTEGER && in->kind != PVR_BITS;
 	}
 	if (copy && in->field[PVR_DST_BANK] == PVR_BANK_VALUE && in->field[PVR_S2_BANK] == PVR_BANK_VALUE) {
 		uint32_t to = pvr_ir_value_of(in->field[PVR_DST]), from = pvr_ir_value_of(in->field[PVR_S2]);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 #include "pvr_nir_run.h"
 #include "pvr_isa.h"
+#include "pvr_layout.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,11 @@
 #define RUN_SCRATCH_STRIDE      0x200000u       /* a cluster's */
 #define RUN_SCRATCH_SLOT        3u              /* the first task's */
 #define RUN_SLOT                5u
+/* where the states of images and samplers are, in the 16 bytes a handle counts */
+#define RUN_STATE_ADDRESS       0xf000000000ull
+#define RUN_IMAGE_HANDLE(n)     (0x40u + 2u * (n))
+#define RUN_SAMPLER_HANDLE(n)   (0x60u + (n))
+#define RUN_FETCH_HANDLE        0x7fu
 
 static uint8_t *
 run_memory(struct run *run, uint64_t address, unsigned bytes)
@@ -23,10 +29,29 @@ run_memory(struct run *run, uint64_t address, unsigned bytes)
 			return run->buffer[i] + (address - RUN_ADDRESS(i));
 		}
 	}
+	for (unsigned i = 0; i < RUN_TEXTURES; i++) {
+		if (address >= RUN_TEXEL_ADDRESS(i) && address - RUN_TEXEL_ADDRESS(i) + bytes <= RUN_TEXELS) {
+			return run->texels[i] + (address - RUN_TEXEL_ADDRESS(i));
+		}
+	}
 	if (run->scratch != NULL && address >= RUN_SCRATCH_ADDRESS && address - RUN_SCRATCH_ADDRESS + bytes <= 2u * RUN_SCRATCH_STRIDE) {
 		return run->scratch + (address - RUN_SCRATCH_ADDRESS);
 	}
 	return address >= RUN_GROUP_ADDRESS && address - RUN_GROUP_ADDRESS + bytes <= room ? run->group_memory + (address - RUN_GROUP_ADDRESS) : NULL;
+}
+
+/* the state behind a handle, made when it is looked at. false: there is none, or none like that */
+static bool
+run_state(const struct run *run, uint32_t handle, uint32_t *word, unsigned bytes)
+{
+	if (handle == RUN_FETCH_HANDLE) {
+		return bytes == PVR_SAMPLER_WORDS * 4u && pvr_sampler_state(&pvr_sampler_fetch, word);
+	}
+	if (handle >= RUN_SAMPLER_HANDLE(0) && handle < RUN_SAMPLER_HANDLE(RUN_TEXTURES)) {
+		return bytes == PVR_SAMPLER_WORDS * 4u && pvr_sampler_state(&run->sampler[handle - RUN_SAMPLER_HANDLE(0)], word);
+	}
+	return handle >= RUN_IMAGE_HANDLE(0) && handle < RUN_IMAGE_HANDLE(RUN_TEXTURES) && handle % 2u == 0 && bytes == PVR_IMAGE_WORDS * 4u &&
+	    pvr_image_state(&run->image[(handle - RUN_IMAGE_HANDLE(0)) / 2u], word);
 }
 
 static bool
@@ -34,6 +59,15 @@ run_read(void *owner, uint64_t address, void *out, unsigned bytes)
 {
 	const uint8_t *from = run_memory(owner, address, bytes);
 
+	if (address >= RUN_STATE_ADDRESS && address < RUN_STATE_ADDRESS + 0x1000u) {
+		uint32_t word[PVR_IMAGE_WORDS] = { 0 };
+
+		if (bytes > sizeof(word) || !run_state(owner, (uint32_t)(address - RUN_STATE_ADDRESS) >> 4, word, bytes)) {
+			return false;
+		}
+		memcpy(out, word, bytes);
+		return true;
+	}
 	if (from != NULL) {
 		memcpy(out, from, bytes);
 	}
@@ -51,6 +85,26 @@ run_write(void *owner, uint64_t address, const void *in, unsigned bytes)
 	return to != NULL;
 }
 
+/* what a driver says of an image: PVR_SHARED_TEXTURE_SIZE */
+static uint32_t
+run_size(const struct pvr_image *image, unsigned word)
+{
+	switch (word) {
+	case 0: return pvr_level_side(image->width, image->first_level);
+	case 1: return pvr_level_side(image->height, image->first_level);
+	case 2: return image->type == PVR_IMAGE_3D ? pvr_level_side(image->depth, image->first_level) : image->layers;
+	default: return image->level_count;
+	}
+}
+
+static uint32_t
+run_pack(const struct pvr_image *image, unsigned word)
+{
+	const struct pvr_pixel_info *info = pvr_pixel_info(image->pixel);
+
+	return info == NULL ? PVR_PACK_NONE : word == 0 ? info->pack : info->srgb != 0;
+}
+
 static uint32_t
 run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 {
@@ -63,6 +117,11 @@ run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 	case PVR_SHARED_GROUPS: return run->groups[word];
 	case PVR_SHARED_GROUP_SIZE: return run->local[word];
 	case PVR_SHARED_SCRATCH_STRIDE: return RUN_SCRATCH_STRIDE;
+	case PVR_SHARED_TEXTURE: return RUN_IMAGE_HANDLE(s->index);
+	case PVR_SHARED_TEXTURE_SIZE: return run_size(&run->image[s->index % RUN_TEXTURES], word);
+	case PVR_SHARED_TEXTURE_PACK: return run_pack(&run->image[s->index % RUN_TEXTURES], word);
+	case PVR_SHARED_SAMPLER: return RUN_SAMPLER_HANDLE(s->index);
+	case PVR_SHARED_SAMPLER_FETCH: return RUN_FETCH_HANDLE;
 	case PVR_SHARED_GROUP_BYTES: return run->program.group_bytes;
 	default: return (uint32_t)(address >> (32 * word));
 	}
@@ -158,7 +217,7 @@ run_program(struct run *run)
 void
 run_print(const struct pvr_program *program)
 {
-	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW", "MASK" };
+	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW", "MASK", "TEXTURE", "TEXEL" };
 	struct pvr_instruction in;
 
 	for (unsigned at = 0, n; at < program->count; at += n) {

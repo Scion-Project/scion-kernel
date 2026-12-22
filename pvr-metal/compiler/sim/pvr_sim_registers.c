@@ -37,6 +37,27 @@ pvr_sim_register_at(struct pvr_sim *sim, uint32_t bank, uint32_t index)
 	}
 }
 
+/* the instruction at work looks at it, now or later */
+static void
+pvr_sim_looks(const struct pvr_sim *sim, struct pvr_sim_register *reg)
+{
+	if (sim->unit >= PVR_SIM_LATE) {
+		reg->read[sim->unit - PVR_SIM_LATE] = sim->count;
+	}
+}
+
+/* whether everybody has, but for the unit that is about to write it, which does one after the other */
+static bool
+pvr_sim_looked(const struct pvr_sim *sim, const struct pvr_sim_register *reg, unsigned but)
+{
+	for (unsigned unit = PVR_SIM_LATE; unit < PVR_SIM_UNITS; unit++) {
+		if (unit != but && reg->read[unit - PVR_SIM_LATE] > sim->through[unit]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool
 pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t needed, uint32_t *out)
 {
@@ -57,9 +78,7 @@ pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t ne
 	    !(reg->unit == PVR_SIM_ARITHMETIC && (bank == PVR_BANK_CHAIN || (bank == PVR_BANK_LOCAL && (sim->foreign >> index & 1u) == 0)))) {
 		return pvr_sim_stop(sim, "a register is read before its result was waited for");
 	}
-	if (sim->reads_late) {
-		reg->read = sim->count;
-	}
+	pvr_sim_looks(sim, reg);
 	*out = reg->value;
 	return true;
 }
@@ -99,22 +118,28 @@ pvr_sim_put(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t value, 
 	if (reg == NULL) {
 		return pvr_sim_stop(sim, "there is no such register to write");
 	}
-	if (reg->there && reg->unit != unit && reg->made > sim->through[reg->unit]) {
+	if (reg->there && (reg->unit != unit || unit >= PVR_SIM_TEXTURE) && reg->made > sim->through[reg->unit]) {
 		return pvr_sim_stop(sim, "a register is written while another result is on its way to it");
 	}
-	if (unit != PVR_SIM_MEMORY && reg->read > sim->through[PVR_SIM_MEMORY]) {
-		return pvr_sim_stop(sim, "a register is written that a load or store may not have read yet");
+	if (!pvr_sim_looked(sim, reg, unit)) {
+		return pvr_sim_stop(sim, "a register is written that a load, a store or a texture may not have read yet");
 	}
 	*reg = (struct pvr_sim_register){ .value = value, .made = sim->count, .unit = (uint8_t)unit, .there = true };
 	return true;
 }
 
-void
+bool
 pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float)
 {
-	sim->predicate = (struct pvr_sim_register){ .value = value, .made = sim->count, .unit = PVR_SIM_ARITHMETIC, .there = true };
+	const struct pvr_sim_register *was = &sim->predicate;
+
+	if ((was->there && was->unit != sim->unit && was->made > sim->through[was->unit]) || !pvr_sim_looked(sim, was, PVR_SIM_UNITS)) {
+		return pvr_sim_stop(sim, "a condition is made while another one is on its way or needed");
+	}
+	sim->predicate = (struct pvr_sim_register){ .value = value, .made = sim->count, .unit = sim->unit, .there = true };
 	sim->predicate_of_float = by_float;
 	sim->predicate_of_all = false;
+	return true;
 }
 
 bool
@@ -123,9 +148,10 @@ pvr_sim_predicate(struct pvr_sim *sim, bool for_float, bool *out)
 	if (!sim->predicate.there) {
 		return pvr_sim_stop(sim, "a condition is looked at that nothing made");
 	}
-	if (sim->predicate.made > sim->through[PVR_SIM_ARITHMETIC] && !(for_float && sim->predicate_of_float)) {
+	if (sim->predicate.made > sim->through[sim->predicate.unit] && !(for_float && sim->predicate_of_float)) {
 		return pvr_sim_stop(sim, "a condition is looked at before it was waited for");
 	}
+	pvr_sim_looks(sim, &sim->predicate);
 	*out = sim->predicate.value != 0;
 	return true;
 }
@@ -137,8 +163,10 @@ pvr_sim_wait(struct pvr_sim *sim, uint32_t fine, uint32_t sync)
 		bool wanted = i < 2 ? (sync >> i & 1u) != 0 : (fine >> (i - 2u) & 1u) != 0;
 		unsigned slot = i + PVR_ISSUE_SYNC0;
 
-		if (wanted && sim->through[sim->slot[slot].unit] < sim->slot[slot].made) {
-			sim->through[sim->slot[slot].unit] = sim->slot[slot].made;
+		for (unsigned unit = 0; wanted && unit < PVR_SIM_UNITS; unit++) {
+			if (sim->through[unit] < sim->slot[slot][unit]) {
+				sim->through[unit] = sim->slot[slot][unit];
+			}
 		}
 	}
 }

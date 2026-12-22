@@ -25,6 +25,8 @@ void test_operations(void);     /* pvr_nir_test_ops.c: every operation against N
 void test_programs(unsigned n); /* pvr_nir_test_programs.c: random ones, with branches and loops, against an interpreter */
 void test_memory(void);         /* pvr_nir_test_memory.c: widths, atomics, groups and barriers */
 void test_simd(void);           /* pvr_nir_test_simd.c: what the instances of a SIMD-group do together */
+void test_textures(void);       /* pvr_nir_test_textures.c: images looked at */
+void test_images(void);         /* pvr_nir_test_images.c: images written, and both at once */
 void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal kernel as Apple's compiler writes them */
 
 #endif /* PVR_NIR_TEST_H */

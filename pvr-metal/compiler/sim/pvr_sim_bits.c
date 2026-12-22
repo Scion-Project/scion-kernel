@@ -173,8 +173,8 @@ pvr_sim_bits(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (!pvr_sim_bits_shifted(sim, f[PVR_SHIFT], r, f[PVR_SHIFT] != PVR_SHIFT_NONE ? by : 0, width, &r)) {
 		return false;
 	}
-	if (f[PVR_PRED] != 0) {
-		pvr_sim_set_predicate(sim, r == 0, false);
+	if (f[PVR_PRED] != 0 && !pvr_sim_set_predicate(sim, r == 0, false)) {
+		return false;
 	}
 	if (f[PVR_CHAIN_BANK] != PVR_BANK_NONE) {
 		if (!pvr_sim_bits_operand(sim, &s, 0, &n)) {

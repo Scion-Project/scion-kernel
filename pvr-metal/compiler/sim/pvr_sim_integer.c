@@ -161,8 +161,8 @@ pvr_sim_integer(struct pvr_sim *sim, const struct pvr_instruction *in)
 		    f[PVR_S3_ON] != 0 ? s[3] : s[1], &compared)) {
 			return false;
 		}
-		if (f[PVR_PRED] != 0) {
-			pvr_sim_set_predicate(sim, compared, false);
+		if (f[PVR_PRED] != 0 && !pvr_sim_set_predicate(sim, compared, false)) {
+			return false;
 		}
 		if (f[PVR_CMP_ON] != 0) {
 			if (!pvr_sim_integer_chosen(sim, f, f[PVR_IF_TRUE], r, &if_set) ||

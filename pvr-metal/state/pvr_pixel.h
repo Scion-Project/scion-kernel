@@ -48,14 +48,13 @@ enum pvr_component { PVR_COMPONENT_0, PVR_COMPONENT_1, PVR_COMPONENT_2, PVR_COMP
  * on, and from bit PVR_PACK_ORDER on four bits for each component, which one goes there.
  */
 #define PVR_PACK_ORDER  16u
-#define PVR_PACK_SRGB   0x8000u         /* the shader has to go from linear to sRGB first: no conversion does */
 #define PVR_PACK_NONE   UINT32_MAX      /* a texel there is no way to store */
 
 struct pvr_pixel_info {
 	uint8_t bytes;                  /* a texel's, or a block's */
 	uint8_t block_width, block_height;
 	uint8_t from[4];                /* enum pvr_component: red, green, blue and alpha */
-	uint8_t srgb;                   /* which bits of the state say so */
+	uint8_t srgb;                   /* which bits of the state say so. No conversion does it for a store: the shader has to */
 	uint8_t group;                  /* bits of the state that go with the components; what they do is not known */
 	bool astc;
 	uint16_t code;                  /* the core's number for it */

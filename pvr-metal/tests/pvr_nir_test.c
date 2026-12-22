@@ -108,6 +108,8 @@ main(int argc, char **argv)
 	test_operations();
 	test_memory();
 	test_simd();
+	test_textures();
+	test_images();
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}

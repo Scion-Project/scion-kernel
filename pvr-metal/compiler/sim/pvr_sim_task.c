@@ -206,7 +206,9 @@ pvr_sim_mask(struct pvr_sim *sims, unsigned n, const uint32_t *f)
 		over = pvr_sim_going(sims, n) == 0;
 		for (unsigned i = 0; i < n; i++) {
 			sims[i].level -= over ? f[PVR_LEVELS] : 0;
-			pvr_sim_set_predicate(&sims[i], !over, false);
+			if (!pvr_sim_set_predicate(&sims[i], !over, false)) {
+				return pvr_sim_all_stop(sims, sims[i].wrong);
+			}
 			sims[i].predicate_of_all = true;
 		}
 	}
@@ -236,8 +238,9 @@ pvr_sim_together(struct pvr_sim *sims, unsigned n, const struct pvr_instruction 
 				/* moved there by several: the first one's stays */
 				now = written ? now : *one;
 				written = true;
-			} else if (!written && one->read > now.read) {
-				now.read = one->read;
+			}
+			for (unsigned u = 0; u < PVR_SIM_UNITS - PVR_SIM_LATE && !written; u++) {
+				now.read[u] = one->read[u] > now.read[u] ? one->read[u] : now.read[u];
 			}
 		}
 		for (unsigned i = 0; i < n && written; i++) {

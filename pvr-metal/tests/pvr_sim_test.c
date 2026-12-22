@@ -812,6 +812,7 @@ main(void)
 	test_memory();
 	test_narrow();
 	test_task();
+	test_textures();
 	test_rare();
 	test_banks();
 	test_fields();

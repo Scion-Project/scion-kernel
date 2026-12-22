@@ -133,7 +133,7 @@ enum pvr_field {
 	PVR_SKIP,              /* rows left out before the first: a small offset, in strides */
 	PVR_X26,
 	PVR_X28,
-	PVR_X29,
+	PVR_COHERENT,          /* 1: memory that others, or the same shader in another way, look at too */
 	PVR_COND,              /* when the branch is taken: enum pvr_when_branch */
 	PVR_X8,
 	PVR_LEVELS,            /* how far an instance's level goes up or down */
@@ -156,6 +156,7 @@ enum pvr_field {
 	PVR_FETCH,             /* texels are counted, not from 0 to 1, and nothing is filtered: a read */
 	PVR_COMPARES,          /* ... what the texels are compared with */
 	PVR_AXES,              /* how many coordinates less one, without the layer */
+	PVR_MORE,              /* a hint: another one comes soon */
 	PVR_HAS_X,             /* which coordinates of a texel are there. The third is a depth, a layer or a side */
 	PVR_HAS_Y,
 	PVR_HAS_Z,

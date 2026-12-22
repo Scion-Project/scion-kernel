@@ -312,7 +312,7 @@ static const struct pvr_isa_number memory_numbers[] = {
 	{ PVR_STRIDE, 10, { 98, 99, 100, 101, 102, 103, 104, 105, 106, 107 } },
 	{ PVR_SKIP, 2, { 110, 111 } },
 	{ PVR_X28, 1, { 126 } },
-	{ PVR_X29, 1, { 122 } },
+	{ PVR_COHERENT, 1, { 122 } },
 	{ PVR_X30, 1, { 123 } },
 	{ PVR_X32, 2, { 124, 125 } },
 };
@@ -429,6 +429,8 @@ static const struct pvr_isa_number texture_numbers[] = {
 	{ PVR_FETCH, 1, { 59 } },
 	{ PVR_COMPARES, 1, { 71 } },
 	{ PVR_AXES, 2, { 54, 55 } },
+	{ PVR_MORE, 1, { 17 } },
+	{ PVR_COHERENT, 1, { 56 } },
 };
 
 static const struct pvr_isa_value texture_values[] = {

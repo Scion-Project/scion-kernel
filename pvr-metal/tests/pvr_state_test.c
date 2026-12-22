@@ -145,7 +145,7 @@ static const struct {
 	{ "levels", { .anisotropy = 1, .least_level = 1.25f, .most_level = 6.25f }, { 0x80280fff, 0x0000000c } },
 	{ "level 0", { .anisotropy = 1 }, { 0x00000fff } },
 	{ "anisotropy", { true, true, .anisotropy = 8, .most_level = 1000 }, { 0xfe000fff, 0x0000057f } },
-	{ "compare", { .anisotropy = 1, .most_level = 1000, .compare = PVR_COMPARE_LESS_EQUAL }, { 0xfe000fff, 0x0600001f } },
+	{ "compare", { .anisotropy = 1, .most_level = 1000, .compare = PVR_SAMPLER_LESS_EQUAL }, { 0xfe000fff, 0x0600001f } },
 	{ "texels", { .address = { PVR_ADDRESS_CLAMP, PVR_ADDRESS_CLAMP }, .anisotropy = 1, .texels = true }, { 0x00000fff, 0x01024000 } },
 	{ "white", { .address = { PVR_ADDRESS_BORDER }, .anisotropy = 1, .most_level = 1000, .border = PVR_BORDER_WHITE },
 	    { 0xfe000fff, 0x0000801f, 2 } },

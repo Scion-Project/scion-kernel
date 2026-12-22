@@ -50,7 +50,7 @@ pvr_sampler_fits(const struct pvr_sampler *s)
 			return false;
 		}
 	}
-	return (unsigned)s->compare <= PVR_COMPARE_ALWAYS && (unsigned)s->border <= PVR_BORDER_WHITE && s->anisotropy != 0 &&
+	return (unsigned)s->compare <= PVR_SAMPLER_ALWAYS && (unsigned)s->border <= PVR_BORDER_WHITE && s->anisotropy != 0 &&
 	    s->anisotropy <= 16 && (s->anisotropy & (s->anisotropy - 1u)) == 0;
 }
 

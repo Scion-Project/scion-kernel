@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The core does not look after its results: an instruction has to say which counter tells that it is through, and the
- * one that needs its result has to wait on that counter. Three units work side by side, each in the order it was
- * given: arithmetic; reciprocals and conversions; memory. So a wait for an instruction is one for everything its unit
- * was given before. Chains go from arithmetic to arithmetic without a wait; so do locals from an instance to itself, but
- * what is in one here is always another's.
+ * one that needs its result has to wait on that counter. Five units work side by side, each in the order it was given:
+ * arithmetic; reciprocals and conversions; memory; textures; the places of texels. So a wait for an instruction is one for
+ * everything its unit was given before. Chains go from arithmetic to arithmetic without a wait; so do locals from an
+ * instance to itself, but what is in one here is always another's.
  *
- * Every unit has counters of its own here: arithmetic two, because no instruction can tell the one it waits for itself,
- * memory one for stores and one for the rest. At the end of a block, and before the levels of the instances change,
- * everything is waited for.
+ * Arithmetic has two counters here, because no instruction can tell the one it waits for itself, memory one for stores
+ * and one for the rest. There are only five: textures tell the one of loads, places of texels that of conversions, and a
+ * wait is for everybody who told a counter. Those two each tell for themselves: nothing says that they come in order.
+ *
+ * At the end of a block, and before the levels of the instances change, everything is waited for.
  */
 #include "pvr_back.h"
 #include "pvr_operands.h"
@@ -16,13 +18,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum pvr_waits_unit { PVR_UNIT_ARITHMETIC, PVR_UNIT_SLOW, PVR_UNIT_MEMORY, PVR_UNITS };
+enum pvr_waits_unit { PVR_UNIT_ARITHMETIC, PVR_UNIT_SLOW, PVR_UNIT_MEMORY, PVR_UNIT_TEXTURE, PVR_UNIT_TEXEL, PVR_UNITS };
+
+/* these look at their operands some time after they start */
+#define PVR_WAITS_LATE  (1u << PVR_UNIT_MEMORY | 1u << PVR_UNIT_TEXTURE | 1u << PVR_UNIT_TEXEL)
 
 #define PVR_WAITS_REGISTERS     (256u + 16u + 8u + 1u)
 #define PVR_WAITS_CONDITION     (PVR_WAITS_REGISTERS - 1u)
 
 struct pvr_waits_register {
-	unsigned made, read;            /* the instruction that writes it, the load or store that reads it; from 1 on */
+	unsigned made;                  /* the instruction that writes it, from 1 on */
+	unsigned read[PVR_UNITS];       /* the last of each unit that reads it, of those that do late */
 	uint8_t unit;
 	bool by_float;                  /* the condition: a float makes it */
 };
@@ -43,6 +49,8 @@ pvr_waits_unit_of(const struct pvr_instruction *in)
 	case PVR_MEMORY: return PVR_UNIT_MEMORY;
 	case PVR_MATH:
 	case PVR_CONVERT: return PVR_UNIT_SLOW;
+	case PVR_TEXTURE: return PVR_UNIT_TEXTURE;
+	case PVR_TEXEL: return PVR_UNIT_TEXEL;
 	default: return PVR_UNIT_ARITHMETIC;
 	}
 }
@@ -66,8 +74,10 @@ pvr_waits_counter(struct pvr_waits *w, const struct pvr_instruction *in)
 			other = in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC1 : PVR_ISSUE_SYNC0;
 		}
 		return w->told = other;
-	case PVR_UNIT_SLOW: return PVR_ISSUE_FINE1;
-	default: return in->field[PVR_OP] == PVR_MEMORY_STORE ? PVR_ISSUE_FINE2 : PVR_ISSUE_FINE0;
+	case PVR_UNIT_SLOW:
+	case PVR_UNIT_TEXEL: return PVR_ISSUE_FINE1;
+	case PVR_UNIT_TEXTURE: return PVR_ISSUE_FINE0;
+	default: return in->field[PVR_OP] == PVR_MEMORY_STORE || in->field[PVR_OP] == PVR_MEMORY_STORE_TEXEL ? PVR_ISSUE_FINE2 : PVR_ISSUE_FINE0;
 	}
 }
 
@@ -120,6 +130,17 @@ pvr_waits_need(struct pvr_waits *w, unsigned made, unsigned unit)
 	w->needs[unit] = made > w->needs[unit] ? made : w->needs[unit];
 }
 
+/* those that may not have read what is written now; `but` for the unit that writes it, which does one after the other */
+static void
+pvr_waits_readers(struct pvr_waits *w, const struct pvr_waits_register *reg, unsigned but)
+{
+	for (unsigned unit = 0; unit < PVR_UNITS; unit++) {
+		if (unit != but) {
+			pvr_waits_need(w, reg->read[unit], unit);
+		}
+	}
+}
+
 static void
 pvr_waits_needed(struct pvr_waits *w, unsigned at)
 {
@@ -136,7 +157,13 @@ pvr_waits_condition(struct pvr_waits *w, unsigned at)
 	const struct pvr_waits_register *reg = &w->reg[PVR_WAITS_CONDITION];
 
 	if (pvr_reads_condition(in) && !(reg->by_float && in->kind == PVR_FLOAT)) {
-		pvr_waits_need(w, reg->made, PVR_UNIT_ARITHMETIC);
+		pvr_waits_need(w, reg->made, reg->unit);
+	}
+	if (pvr_makes_condition(in)) {
+		if (reg->unit != pvr_waits_unit_of(in)) {
+			pvr_waits_need(w, reg->made, reg->unit);
+		}
+		pvr_waits_readers(w, reg, PVR_UNITS);
 	}
 }
 
@@ -160,13 +187,11 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 				continue;
 			}
 			if (op[i].written) {
-				/* two on their way to one register, or a load or store that may not have read it yet */
-				if (reg->unit != unit || (op[i].kept && !handed_on)) {
+				/* two on their way to one register, or one that may not have read it yet */
+				if (reg->unit != unit || unit >= PVR_UNIT_TEXTURE || (op[i].kept && !handed_on)) {
 					pvr_waits_need(w, reg->made, reg->unit);
 				}
-				if (unit != PVR_UNIT_MEMORY) {
-					pvr_waits_need(w, reg->read, PVR_UNIT_MEMORY);
-				}
+				pvr_waits_readers(w, reg, unit);
 			} else if (!(handed_on && reg->unit == PVR_UNIT_ARITHMETIC)) {
 				pvr_waits_need(w, reg->made, reg->unit);
 			}
@@ -179,13 +204,18 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 
 			if (reg != NULL && op[i].written) {
 				*reg = (struct pvr_waits_register){ .made = at + 1u, .unit = (uint8_t)unit };
-			} else if (reg != NULL && unit == PVR_UNIT_MEMORY) {
-				reg->read = at + 1u;
+			} else if (reg != NULL && (PVR_WAITS_LATE >> unit & 1u) != 0) {
+				reg->read[unit] = at + 1u;
 			}
 		}
 	}
 	if (pvr_makes_condition(in)) {
-		w->reg[PVR_WAITS_CONDITION] = (struct pvr_waits_register){ .made = at + 1u, .by_float = in->kind == PVR_FLOAT };
+		w->reg[PVR_WAITS_CONDITION] = (struct pvr_waits_register){ .made = at + 1u, .unit = (uint8_t)unit, .by_float = in->kind == PVR_FLOAT };
+	} else if (pvr_reads_condition(in) && (PVR_WAITS_LATE >> unit & 1u) != 0) {
+		w->reg[PVR_WAITS_CONDITION].read[unit] = at + 1u;
+	}
+	if (unit == PVR_UNIT_TEXTURE || unit == PVR_UNIT_TEXEL) {
+		in->field[PVR_ISSUE] = pvr_waits_counter(w, in);
 	}
 }
 
@@ -217,6 +247,22 @@ pvr_waits_levels(struct pvr_waits *w, unsigned at)
 	next->field[PVR_WAIT_SYNC] = 1u << (counter - PVR_ISSUE_SYNC0);
 }
 
+/* a texture instruction says that it is not the last one */
+static void
+pvr_waits_more(struct pvr_waits *w, unsigned end)
+{
+	bool more = false;
+
+	for (unsigned i = end; i > 0; i--) {
+		struct pvr_instruction *in = &w->block->list[i - 1u];
+
+		if (in->kind == PVR_TEXTURE) {
+			in->field[PVR_MORE] = more;
+			more = true;
+		}
+	}
+}
+
 static void
 pvr_waits_block(struct pvr_waits *w, uint32_t block)
 {
@@ -240,6 +286,7 @@ pvr_waits_block(struct pvr_waits *w, uint32_t block)
 		pvr_waits_need(w, i + 1u, pvr_waits_unit_of(&w->block->list[i]));
 	}
 	pvr_waits_needed(w, end);
+	pvr_waits_more(w, end);
 	last = &w->block->list[end];
 	if (last->kind == PVR_MASK) {
 		pvr_waits_levels(w, end);

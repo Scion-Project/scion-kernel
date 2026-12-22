@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* Kernels in AIR, the form Apple's Metal compiler writes, all the way: mali-metal/shaders/<name>.ll or the
  * one next to this says what each does. */
-#include "pvr_nir_test.h"
+#include "pvr_nir_test_textures.h"
 
 #include "nir_air.h"
 
@@ -138,11 +138,100 @@ kernel_simd(nir_builder *b)
 	}
 }
 
+/* -- textures -- */
+
+#define IMAGE_WIDTH     32u
+#define IMAGE_HEIGHT    16u
+
+/* a grid as large as image 0 is, in groups of 8 x 4, or of 8 in one row */
+static void
+kernel_grid(enum glsl_sampler_dim dim, enum pvr_pixel pixel)
+{
+	bool flat = dim == GLSL_SAMPLER_DIM_2D;
+
+	run.groups[0] = IMAGE_WIDTH / 8u;
+	run.groups[1] = flat ? IMAGE_HEIGHT / 4u : 1;
+	run.local[0] = 8;
+	run.local[1] = flat ? 4 : 1;
+	test_image(&run, 0, dim, false, pixel, 1);
+	run.sampler[0] = test_sampler(true);
+	for (unsigned i = 0; i < sizeof(run.texels[0]); i += 4) {
+		*(uint32_t *)(run.texels[0] + i) = fui((float)(test_random() % 1000u));
+	}
+}
+
+/* the middle of every texel is the texel itself */
+static void
+kernel_sampled(nir_builder *b, enum glsl_sampler_dim dim)
+{
+	kernel_grid(dim, PVR_PIXEL_RGBA32_FLOAT);
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 4u * 8u * run.groups[0] * run.local[1] * run.groups[1]; i++) {
+		uint32_t got = ((const uint32_t *)run.buffer[0])[i], want;
+
+		memcpy(&want, test_texel(&run, 0, 0, i / 4 % IMAGE_WIDTH, i / 4 / IMAGE_WIDTH, 0, 0) + 4u * (i % 4), 4);
+		test_check(got == want, "kernel: a texture sampled", got, want);
+	}
+}
+
+/* mm_sample_cs and mm_sample1d_cs: a texture copied into a buffer by sampling it */
+static void
+kernel_sample(nir_builder *b)
+{
+	kernel_sampled(b, GLSL_SAMPLER_DIM_2D);
+}
+
+static void
+kernel_sample_row(nir_builder *b)
+{
+	kernel_sampled(b, GLSL_SAMPLER_DIM_1D);
+}
+
+/* mm_texw_cs: every texel gets a number of its own, and where it is */
+static void
+kernel_write(nir_builder *b)
+{
+	kernel_grid(GLSL_SAMPLER_DIM_2D, PVR_PIXEL_RGBA32_UINT);
+	((uint32_t *)run.buffer[0])[0] = KERNEL_ADDS;
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < IMAGE_WIDTH * IMAGE_HEIGHT; i++) {
+		const uint32_t *got = (const uint32_t *)test_texel(&run, 0, 0, i % IMAGE_WIDTH, i / IMAGE_WIDTH, 0, 0);
+		const uint32_t want[4] = { i * 0x9e3779b1u + KERNEL_ADDS, i % IMAGE_WIDTH, i / IMAGE_WIDTH, 0xdead };
+
+		for (unsigned k = 0; k < 4; k++) {
+			test_check(got[k] == want[k], "kernel: a texel written", got[k], want[k]);
+		}
+	}
+}
+
+/* mm_texsz_cs: how large the image is, into its texels */
+static void
+kernel_size(nir_builder *b)
+{
+	const uint32_t want[4] = { IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_WIDTH / 2u, 48879 };
+
+	kernel_grid(GLSL_SAMPLER_DIM_2D, PVR_PIXEL_RGBA32_UINT);
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < 4u * IMAGE_WIDTH * IMAGE_HEIGHT; i++) {
+		uint32_t got = ((const uint32_t *)test_texel(&run, 0, 0, i / 4 % IMAGE_WIDTH, i / 4 / IMAGE_WIDTH, 0, 0))[i % 4];
+
+		test_check(got == want[i % 4], "kernel: a size", got, want[i % 4]);
+	}
+}
+
 void
 test_kernel(const char *file)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
 		{ "mm_tg_cs", kernel_group }, { "mm_scratch_cs", kernel_scratch }, { "mm_ballot_cs", kernel_ballot }, { "pvr_simd_cs", kernel_simd },
+		{ "mm_sample_cs", kernel_sample }, { "mm_sample1d_cs", kernel_sample_row }, { "mm_texw_cs", kernel_write },
+		{ "mm_texsz_cs", kernel_size },
 	};
 	static uint8_t code[65536];
 	const struct air_to_nir_options options = { .fold_through_scratch = true };

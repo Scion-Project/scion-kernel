@@ -64,6 +64,14 @@ pvr_nir_from_one(struct pvr_nir *c, nir_intrinsic_instr *in)
 	pvr_nir_move(c, to, shared);
 }
 
+/* what is in memory now is in order with what comes from here on */
+static void
+pvr_nir_fence(struct pvr_nir *c)
+{
+	pvr_nir_new_block(c);
+	pvr_ir_put(&c->ir, pvr_make_fence());
+}
+
 static void
 pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 {
@@ -74,8 +82,12 @@ pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 		if (nir_intrinsic_execution_scope(in) > SCOPE_SUBGROUP) {
 			pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
 		}
-		pvr_nir_new_block(c);
-		pvr_ir_put(&c->ir, pvr_make_fence());
+		pvr_nir_fence(c);
+	}
+	/* a texel stored gets to where textures look in two steps */
+	if ((nir_intrinsic_memory_modes(in) & nir_var_image) != 0) {
+		pvr_nir_fence(c);
+		pvr_nir_fence(c);
 	}
 	pvr_nir_new_block(c);
 }
@@ -144,6 +156,6 @@ pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
 		pvr_nir_from_one(c, in);
 		return true;
 	default:
-		return pvr_nir_memory(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
+		return pvr_nir_memory(c, in) || pvr_nir_image(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
 	}
 }
