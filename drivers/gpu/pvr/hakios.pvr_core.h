@@ -3,7 +3,7 @@
  * core it is and whether its clock runs: plain C with no kernel headers, so that tools/lga_gpu_test.c runs it against
  * a model on a computer (tools/lga-gpu-test.sh). It reads registers through the accessor it is given and writes
  * none. The core has to have power and a clock before any of this is called; that is the SoC's part
- * (drivers/soc/lga/hakios.lga_gpu_seq.h for the Pixel 10).
+ * (drivers/soc/lga/gpu/hakios.lga_gpu_seq.h for the Pixel 10).
  *
  *   pvr_core_id()      the core's identity, read twice and the same both times
  *   pvr_bvnc()         that identity as the four numbers Imagination names a core by (branch.version.config.core)

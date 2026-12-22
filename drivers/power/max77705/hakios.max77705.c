@@ -419,8 +419,7 @@ say_state(const char *when, const struct hakios_battery_state *b)
  * the chip's interrupts (drivers/muic/max77705-muic.c com_to_usb_ap, com_to_open, max77705_muic_handle_detach;
  * include/linux/ccic/max77705.h:470-485, include/linux/muic/max77705-muic.h:216-223). This driver has no interrupt, so a
  * thread reads VBUS four times a second: on a cable coming in it closes the switch, again as the detection may run on
- * (the firmware may leave it open meanwhile), and tells the gadget driver about VBUS (hakios.dwc3.c, THE CABLE COMING AND
- * GOING).
+ * (the firmware may leave it open meanwhile), and tells the gadget driver about VBUS (hakios.dwc3_link.c, "The cable").
  */
 #define MUIC                    0x25
 #define MUIC_USBC_STATUS1       0x06

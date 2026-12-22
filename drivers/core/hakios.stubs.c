@@ -140,7 +140,7 @@ void hakios_max77705_usb_close(void) {}
 #ifndef HAKIOS_EXYNOS_CAMERA
 void hakios_exynos_camera_init(void) {}
 void hakios_exynos_camera_quiesce(void) {}
-/* the USB console's camshot (hakios.dwc3.c): no camera here */
+/* the USB console's camshot (hakios.usb_console.c): no camera here */
 const char *hakios_exynos_camera_shot(uint32_t n, int pattern);
 const char *hakios_exynos_camera_shot(__unused uint32_t n, __unused int pattern) { return "this kernel has no Galaxy S9 camera driver (CONFIG_HAKIOS_EXYNOS_CAMERA)"; }
 #endif
@@ -154,7 +154,7 @@ void hakios_shannon_init(void) {}
 #ifndef HAKIOS_EXYNOS_IRIS
 void hakios_exynos_iris_init(void) {}
 void hakios_exynos_iris_quiesce(void) {}
-/* the USB console's irshot (hakios.dwc3.c): no iris camera here */
+/* the USB console's irshot (hakios.usb_console.c): no iris camera here */
 const char *hakios_exynos_iris_shot(uint32_t n);
 const char *hakios_exynos_iris_shot(__unused uint32_t n) { return "this kernel has no Galaxy S9 iris camera driver (CONFIG_HAKIOS_EXYNOS_IRIS)"; }
 #endif

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The DesignWare SPI master as this kernel drives it (drivers/soc/spi/hakios.dw_ssi.h; what the Pixel 10's SPI driver,
-# drivers/soc/lga/hakios.lga_spi.c, is made of) on this machine: tools/dw_ssi_test.c built against it under the
+# drivers/soc/lga/spi/hakios.lga_spi.c, is made of) on this machine: tools/dw_ssi_test.c built against it under the
 # address and undefined-behaviour sanitizers and run against a model of the block. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.

@@ -5,13 +5,91 @@
 
 static LCK_MTX_DECLARE(hc_ctl_lock, &hc_lck_grp);       /* own mode: slot 0, one control command at a time */
 
+/* ---- a command the device could not take just then, sent again ---- */
+
+/*
+ * Only a command answered with a status that says nothing is wrong with it (ufshc_verdict): a unit attention, an aborted
+ * command, a device busy, its queue full or not ready yet. Never one that was not answered (hc_wait has the path off
+ * then), nor one with a medium or hardware error. A write is the same bytes to the same blocks, so twice is as good as
+ * once. How often is the SoC's (.retries); 0: as it was before, every one of these is an error.
+ */
+#define AGAIN_FIRST_MS  2                       /* the wait before the second try of a busy device; doubled at each */
+
+static uint64_t hc_cache_lost;                  /* a device reset forgot writes answered and not yet flushed: the next flush says so */
+
+/* what to do about the slot's last answer; and what a device reset among them means */
+static enum ufshc_verdict
+hc_verdict(const struct hc_slot *s, bool write)
+{
+	enum ufshc_verdict v = ufshc_verdict(s->status, s->key, s->asc, s->ascq);
+
+	if (hc_soc->retries != 0 && ufshc_cache_lost(s->status, s->key, s->asc) && hc_dirty) {
+		hc_say("ufs: native: the device was reset with writes not yet flushed: the next flush fails for them\n");
+		os_atomic_store(&hc_cache_lost, 1, release);
+	}
+	if (v == UFSHC_PROTECTED && write) {
+		ufshc_guard_stop("the device refuses a write as protected");
+	}
+	return v;
+}
+
+/* the command c of bytes data in the slot (still held, its data still in its buffer) until it goes well, or the last error */
+static int
+hc_again(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes, bool write, const char *what, int error)
+{
+	uint32_t wait = AGAIN_FIRST_MS;
+
+	for (uint32_t i = 0; i < hc_soc->retries && error != 0 && error != ETIMEDOUT && !hc_dead; i++) {
+		enum ufshc_verdict v = hc_verdict(s, write);
+
+		if (v == UFSHC_PROTECTED) {
+			return EROFS;
+		}
+		if (v != UFSHC_AGAIN && v != UFSHC_AGAIN_LATER) {
+			break;
+		}
+		if (v == UFSHC_AGAIN_LATER) {
+			IOSleep(wait);
+			wait *= 2;
+		}
+		os_atomic_inc(&hc_retried, relaxed);
+		if (bytes != 0) {
+			FlushPoC_DcacheRegion((vm_offset_t)s->data, bytes);
+		}
+		error = hc_place(s, c, bytes);          /* (the whitelist and the guard once more) */
+		if (error == 0) {
+			error = hc_ring(s, true);
+		}
+		if (error != 0) {
+			return error;                   /* (never rung: no answer to look at) */
+		}
+		error = hc_complete(s, c->upiu[2], what, false);
+	}
+	if (error == EAGAIN) {
+		error = hc_verdict(s, write) == UFSHC_PROTECTED && hc_soc->retries != 0 ? EROFS : EIO;
+	}
+	return error;
+}
+
+enum hc_way { HC_READ, HC_WRITE, HC_WRITE_THROUGH };
+
+static void
+hc_make_way(struct hc_cmd *c, uint8_t lun, const struct hc_slot *s, uint64_t lba, uint32_t blocks, enum hc_way way)
+{
+	hc_make_rw(c, lun, (uint8_t)s->number, lba, blocks, way != HC_READ);
+	if (way == HC_WRITE_THROUGH) {
+		hc_make_fua(c);
+	}
+}
+
 /*
  * Bytes [offset, offset + len) of logical unit lun into dst (or, write, from src: whole blocks
- * only): the blocks that cover them, a slot's buffer at a time, with as many slots in flight at
- * once as are free (at least one), the wanted bytes copied out of each as it is done.
+ * only; through: on the medium when it is answered): the blocks that cover them, a slot's buffer at a
+ * time, with as many slots in flight at once as are free (at least one), the wanted bytes copied out
+ * of each as it is done.
  */
 static int
-hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
+hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, enum hc_way way)
 {
 	struct {
 		struct hc_slot *slot;
@@ -20,6 +98,7 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
 		uint8_t *to;
 	} q[SLOTS];
 	uint32_t head = 0, tail = 0, per = hc_slot_buffer / BLOCK;
+	bool write = way != HC_READ;
 	int error = 0;
 
 	if (!hc_usable || !hc_in || hc_dead || hc_closed) {
@@ -50,7 +129,7 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
 			if (take > len) {
 				take = len;
 			}
-			hc_make_rw(&c, lun, (uint8_t)s->number, first, (uint32_t)blocks, write);
+			hc_make_way(&c, lun, s, first, (uint32_t)blocks, way);
 			{
 				uint64_t t0 = mach_absolute_time(), t1;
 
@@ -96,6 +175,12 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
 			snprintf(what, sizeof(what), "%s LUN %u, blocks %llu..%llu", write ? "write" : "read", lun, e->lba,
 			    e->lba + e->blocks - 1);
 			r = hc_complete(e->slot, lun, what, false);
+			if (r != 0) {
+				struct hc_cmd c;
+
+				hc_make_way(&c, lun, e->slot, e->lba, e->blocks, way);
+				r = hc_again(e->slot, &c, e->blocks * BLOCK, write, what, r);
+			}
 			if (r == 0) {
 				uint64_t t0 = mach_absolute_time(), t1;
 
@@ -113,7 +198,7 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
 					os_atomic_add(&hc_copy_ticks, mach_absolute_time() - t1, relaxed);
 				}
 			} else if (error == 0) {
-				error = r == EAGAIN ? EIO : r;
+				error = r;
 			}
 			if (r != ETIMEDOUT) {
 				hc_give(e->slot);                       /* (a slot that never came back is not used again) */
@@ -127,22 +212,62 @@ hc_rw(uint8_t lun, uint64_t offset, uint8_t *buf, uint64_t len, bool write)
 int
 ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len)
 {
-	return hc_rw(lun, offset, dst, len, false);
+	return hc_rw(lun, offset, dst, len, HC_READ);
 }
 
-/* own mode: whole blocks into the window's unit (the whitelist refuses anything outside the window) */
+/* the unit writes go to now -- the guard's, or an open window's; false: none does */
+bool
+hc_write_unit(uint8_t *lun)
+{
+	if (hc_mode != HC_OWN) {
+		return false;
+	}
+	if (hc_pol.guard != NULL) {
+		return hc_guard_open(lun);
+	}
+	*lun = hc_pol.window ? hc_pol.w_lun : hc_pol.filevol_lun;
+	return hc_pol.window || hc_pol.filevol_window;
+}
+
+/*
+ * Own mode: whole blocks. Without a guard, into the window's unit (the whitelist refuses anything outside the window).
+ * With one, whatever is asked goes to the whitelist, so that what the guard refuses is counted there and nowhere else.
+ */
+static int
+hc_write_blocks(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len, enum hc_way way)
+{
+	uint8_t unit = 0;
+	bool open = hc_write_unit(&unit);
+	int e;
+
+	if (hc_mode != HC_OWN || (hc_pol.guard == NULL && (!open || lun != unit))) {
+		return EROFS;
+	}
+	/*
+	 * Something may need a flush from here on; and again once it is answered, for a flush that began while this
+	 * write was on its way does not cover it (ufshc_sync clears this before it sends).
+	 */
+	if (open) {
+		hc_dirty = true;
+	}
+	e = hc_rw(lun, offset, (uint8_t *)(uintptr_t)src, len, way);
+	__asm__ volatile ("dmb ish" ::: "memory");
+	if (open) {
+		hc_dirty = true;
+	}
+	return e == EPERM && hc_pol.guard != NULL ? EROFS : e;
+}
+
 int
 ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 {
-	int e;
+	return hc_write_blocks(lun, offset, src, len, HC_WRITE);
+}
 
-	if (hc_mode != HC_OWN || (hc_pol.window ? lun != hc_pol.w_lun :
-	    (!hc_pol.filevol_window || lun != hc_pol.filevol_lun))) {
-		return EROFS;
-	}
-	hc_dirty = true;
-	e = hc_rw(lun, offset, (uint8_t *)(uintptr_t)src, len, true);
-	return e;
+int
+ufshc_write_through(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
+{
+	return hc_write_blocks(lun, offset, src, len, HC_WRITE_THROUGH);
 }
 
 /* ---- own mode's control commands, in slot 0 (hc_ctl_lock held) ---- */
@@ -264,25 +389,43 @@ hc_scsi0(uint8_t lun, const uint8_t *cdb, uint32_t cdb_len, uint32_t data_in, ui
 	return e;
 }
 
-/* SYNCHRONIZE CACHE(10) of the window's unit: what was written is on the medium */
+/*
+ * SYNCHRONIZE CACHE(10) of the unit writes go to: every write answered before this was called is on the medium when it
+ * returns 0. An error is an error of those writes too: the device was reset under them, or its cache did not go out.
+ */
 int
 ufshc_sync(void)
 {
 	static const uint8_t sync10[10] = { 0x35 };
+	struct hc_slot *s = &hc_slots[SLOT_CONTROL];
+	struct hc_cmd c;
 	uint8_t lun;
 	int e;
 
-	if (hc_mode != HC_OWN || (!hc_pol.window && !hc_pol.filevol_window)) {
+	if (!hc_write_unit(&lun)) {
 		return 0;
 	}
-	if (!hc_dirty) {
+	hc_make_scsi(&c, lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);
+	lck_mtx_lock(&hc_ctl_lock);
+	if (!hc_dirty) {                        /* (looked at under the lock: another flush on its way has cleared it already) */
+		lck_mtx_unlock(&hc_ctl_lock);
 		return 0;
 	}
-	lun = hc_pol.window ? hc_pol.w_lun : hc_pol.filevol_lun;
-	e = hc_scsi0(lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false);
+	hc_dirty = false;                       /* (a write from here on sets it again: this flush may not cover it) */
+	__asm__ volatile ("dmb ish" ::: "memory");
+	e = hc_run0(&c, 0, "SYNCHRONIZE CACHE");
 	if (e == 0) {
-		hc_dirty = false;
+		e = hc_scsi_result(s, lun, "SYNCHRONIZE CACHE", false);
+		if (e != 0) {
+			e = hc_again(s, &c, 0, false, "SYNCHRONIZE CACHE", e);
+		}
 	}
+	if (e != 0) {
+		hc_dirty = true;
+	} else if (os_atomic_xchg(&hc_cache_lost, 0, acquire) != 0) {
+		e = EIO;
+	}
+	lck_mtx_unlock(&hc_ctl_lock);
 	return e;
 }
 

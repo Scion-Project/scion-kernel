@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The DWC3 as a USB device, as the function on it (drivers/usb/function) and the poll see it: the link's state, the
+ * memory the controller reaches, a transfer on an endpoint. The parts behind it are hakios.dwc3_internal.h's. Only the
+ * poll's thread calls these (hakios.dwc3.c, tick()), or the way back to the loader once that is stopped.
+ */
+#ifndef _HAKIOS_DWC3_H_
+#define _HAKIOS_DWC3_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <mach/mach_types.h>
+#include "hakios.dwc3_regs.h"
+#include "hakios.usb_glue.h"
+
+/* physical endpoints: 0 ep0 OUT, 1 ep0 IN, 2 EP1 OUT, 3 EP1 IN, 5 EP2 IN */
+#define PEP_OUT                 2
+#define PEP_IN                  3
+#define PEP_NOTIFY              5
+#define NPEPS                   6
+
+/* memory the controller reaches: one 32 KB block, mapped uncached (hakios.dwc3_core.c, dwc3_dma_alloc()) */
+#define DMA_SIZE                (32 * 1024)
+#define EVT_OFF                 0x0000u
+#define EVT_SIZE                4096u
+#define TRB_OFF(slot)           (0x1000u + (slot) * 64u)       /* one TRB per cache line */
+#define EP0_OFF                 0x2000u         /* 512 bytes */
+#define OUT_OFF                 0x2400u         /* 512 bytes */
+#define IN_OFF                  0x4000u
+#define IN_CHUNK                16384u
+
+struct dwc3_link {
+	const struct hakios_usb_glue *glue;
+	uint32_t        glue_flags, steps, full_speed, susphy;
+	vm_offset_t     regs;
+	volatile uint8_t *dma;
+	uint64_t        dma_pa;
+	uint32_t        ev_pos;
+	bool            connected, high_speed;
+	bool            link_stopped;           /* VBUS went: transfers ended, the pull-up off, the PHY down */
+	struct { bool active; uint32_t rsc; uint32_t len; } pep[NPEPS];
+	int             ep0_state;              /* hakios.dwc3_internal.h */
+	uint32_t        resets_no_setup, resets_no_config;
+	uint32_t        say_resets, say_setups; /* log lines left; a restart gives some back */
+	uint64_t        last_heard;             /* mach_absolute_time of the host's last SOF or reset, or of the last restart */
+	uint64_t        last_phy_say;
+	uint64_t        n_resets, n_setups, n_stalls, n_events, n_restarts;
+	char            state[24];              /* kern.hakios.usb.state */
+};
+extern struct dwc3_link dwc3;
+
+/* hakios.dwc3_ep.c: one transfer at a time on a physical endpoint; 0 or an errno */
+int dwc3_start_xfer(int p, uint64_t buf_pa, uint32_t len, uint32_t trbctl);
+void dwc3_end_xfer(int p);
+uint32_t dwc3_xfer_done(int p);         /* how many bytes the transfer that has just ended moved */
+int dwc3_ep_config(int p, uint32_t type, uint32_t mps, uint32_t action, uint32_t interval_m1);
+void dwc3_ep_enable(uint32_t physical); /* a bit per physical endpoint */
+void dwc3_ep_disable(uint32_t physical);
+
+/* hakios.dwc3_link.c */
+void dwc3_set_state(const char *s);
+void dwc3_link_say(int (*out)(const char *, ...), const char *when);
+/* the host has configured the link: the checks for a stuck one start over */
+void dwc3_link_configured(void);
+/* asked on the console, done by the poll: a restart; the pull-up off for ms; the check for a stuck link on or off */
+void dwc3_link_ask_restart(void);
+void dwc3_link_ask_drop(uint32_t ms);
+void dwc3_link_check(bool on);
+
+/* for the rest of the kernel: VBUS as the port driver reads it; has a computer configured the link; the way back to the loader */
+void hakios_usb_gadget_vbus(bool present);
+bool hakios_usb_gadget_host(void);
+void hakios_usb_gadget_quiesce(void);
+
+#endif /* _HAKIOS_DWC3_H_ */

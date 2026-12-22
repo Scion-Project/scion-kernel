@@ -42,13 +42,20 @@ ufs_own_unwritable(uint32_t part)
 	return NULL;
 }
 
-/* Whole blocks [offset, offset + len) of the partition that takes writes, from src. */
+/* the partition takes writes: ufs_native_write='s one, or one of those the write guard allows (hakios.ufs_rw.c) */
+bool
+ufs_own_writes(uint32_t part)
+{
+	return ufs_own && ((ufs_own_write_part >= 0 && part == (uint32_t)ufs_own_write_part) || ufs_rw_is(part));
+}
+
+/* Whole blocks [offset, offset + len) of a partition that takes writes, from src. */
 static int
 ufs_own_write(uint32_t part, uint64_t offset, const uint8_t *src, uint64_t len)
 {
 	uint64_t size;
 
-	if (!ufs_own || ufs_own_write_part < 0 || part != (uint32_t)ufs_own_write_part) {
+	if (!ufs_own_writes(part)) {
 		ufs_write_refused++;
 		return EROFS;
 	}
@@ -59,6 +66,9 @@ ufs_own_write(uint32_t part, uint64_t offset, const uint8_t *src, uint64_t len)
 	if (offset > size || len > size - offset) {
 		ufs_write_refused++;
 		return EROFS;
+	}
+	if (ufs_rw_is(part)) {
+		return ufs_rw_write(part, offset, src, len, false);
 	}
 	if (ufshc_write(ufs_lun[part], ufs_lun_offset[part] + offset, src, len) != 0) {
 		ufs_write_errors++;
@@ -76,7 +86,7 @@ ufs_own_cwrite(uint32_t part, struct uio *uio)
 	uint8_t *bounce;
 	int error = 0;
 
-	if (!ufs_ready || part >= ufs_parts || ufs_own_write_part < 0 || part != (uint32_t)ufs_own_write_part) {
+	if (!ufs_ready || part >= ufs_parts || !ufs_own_writes(part)) {
 		ufs_write_refused++;
 		return EROFS;
 	}
@@ -96,9 +106,13 @@ ufs_own_cwrite(uint32_t part, struct uio *uio)
 		}
 		error = uiomove((caddr_t)bounce, (int)want, uio);
 		if (error == 0) {
-			lck_mtx_lock(&ufs_write_mtx);
-			error = ufs_own_write(part, (uint64_t)at, bounce, (uint64_t)want);
-			lck_mtx_unlock(&ufs_write_mtx);
+			if (ufs_rw_is(part)) {                  /* (side by side: hakios.ufs_rw.c has its own lock) */
+				error = ufs_rw_write(part, (uint64_t)at, bounce, (uint64_t)want, false);
+			} else {
+				lck_mtx_lock(&ufs_write_mtx);
+				error = ufs_own_write(part, (uint64_t)at, bounce, (uint64_t)want);
+				lck_mtx_unlock(&ufs_write_mtx);
+			}
 			if (error != 0) {
 				uio_setoffset(uio, at);
 				uio_setresid(uio, uio_resid(uio) + want);
@@ -264,7 +278,7 @@ ufs_own_test(uint32_t mode)
 	for (uint32_t i = 0; i < ufs_parts; i++) {
 		int e;
 
-		if ((int)i == ufs_own_write_part || (ufs_page->part[i].flags & BLOCK_PART_UNIT)) {
+		if (ufs_own_writes(i) || (ufs_page->part[i].flags & BLOCK_PART_UNIT)) {
 			continue;
 		}
 		e = ufs_own_write(i, 0, pattern, 4096);
@@ -425,6 +439,8 @@ ufs_own_init(uint32_t mode)
 	/* ufs_native_write=NAME: own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...) */
 	if (PE_parse_boot_arg_str("ufs_native_write", wname, sizeof(wname)) && wname[0] != 0 && ufs_filevol_selected) {
 		printf("ufs: own: ufs_native_write=%s refused with system_apfs=filevol; raw partition writes stay disabled\n", wname);
+	} else if (wname[0] != 0 && ufshc_guarded()) {
+		printf("ufs: own: ufs_native_write=%s refused: this controller's writes are its write guard's (ufs_native_allow=)\n", wname);
 	} else if (wname[0] != 0) {
 		uint32_t part = ufs_entry(wname);
 		const char *why = part == BLOCK_MAX_PARTS ? "there is no partition of that name" : ufs_own_unwritable(part);
@@ -441,9 +457,11 @@ ufs_own_init(uint32_t mode)
 			    ufs_page->part[part].start_lba + ufs_page->part[part].blocks - 1);
 		}
 	}
+	ufs_rw_start();
 	/* ufs_native_test=1: own mode's test at start: the refusals, and writes put back (2: one block left written) */
 	if (PE_parse_boot_argn("ufs_native_test", &test, sizeof(test)) && test != 0) {
 		ufs_own_test(test);
+		(void)ufshc_guard_test();
 	}
 	test = 0;
 	if (PE_parse_boot_argn("ufs_native_bench", &test, sizeof(test)) && test != 0) {

@@ -19,15 +19,15 @@
 | cpu | partly | core 0 alone (the first boot); all eight with bootcpu=7 cpus=8 core0=2 through the shim's PSCI (EL2 to EL1): seen in QEMU with -cpu max (PAC, BTI, MTE, SVE, SME on), not on the phone |
 | touch | no | FocalTech on SPI (0x0DB33000), shared with the AOC; interrupt on an AOC pin |
 | buttons | no |  |
-| storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown |
+| storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown. Writes to a partition of this port's own (ufs_native_allow=), behind a guard that never lets Android's be written: written, tested in QEMU, not run on the phone; off by default, and no image made here can turn them on |
 | gpu | no | PowerVR DXT-48-1536 |
-| audio | no |  |
+| audio | no | blocked: the speakers' samples and clock and the microphones belong to the SoC's always-on core (AoC), which runs only Google's signed firmware, not loaded here; the two amplifiers' control (CS35L43 on SPI, lga_amp=, plays nothing) is written and host-tested, not run on a phone |
 | battery | no | MAX77779 fuel gauge |
 | haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
 | wifi | no |  |
 | bluetooth | no |  |
 | cellular | no |  |
 | thermal | no |  |
-| usb | no |  |
+| usb | partly | the phone as a USB 2.0 device: the kernel's log and a line console on a serial port (lga_usb=5, the default; needs lga_cpm=3), the Tensor's port and PHY brought up in the order of Google's own mainline driver, on the DWC3 driver the Galaxy S9 uses: written and host-tested, not run on a phone; whether the data pins reach the connector without touching the USB-C controller or the repeater, and whether the SMMU lets the controller at its memory, is unknown; no SuperSpeed, no host mode |
 
 The state is what has been seen on this device, written down in `devices/frankel/device.conf`; a part the table does not name has not been looked at.
