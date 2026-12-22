@@ -37,7 +37,7 @@
 #define MBA_MSG_V1              0x20
 #define MBA_MSG_V2              0x100
 
-#define MBA_Q_MAX_WORDS         8               /* of one message, for the buffers of whoever includes this */
+#define MBA_Q_MAX_WORDS         16              /* of one message: the CPM's are 4 words, the security processor's 16 */
 
 struct mba_q {
 	uint32_t (*rd32)(void *ctx, uint32_t off);

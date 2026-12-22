@@ -349,6 +349,8 @@ Read in Google's GPL-2.0 sources (GrapheneOS/kernel_pixel, branch `17-qpr2-muzel
 **Unknown until a phone run**: what the boot loader leaves in the slots, whether the GSA answers this kernel, whether that SMMU lets the buffer through as the boot
 loader leaves it, how long a wrapped key is, and whether a wrapped key made here still works after an Android update or a bootloader unlock.
 
+The keys, the mailbox client that asks the GSA for them (`lga_gsa=`) and the steps still to come: [pixel10-encryption.md](pixel10-encryption.md).
+
 **Not done, on purpose**: reading any slot (another system's can be in it), command 72, raw keys. If the GSA does not answer, AES-XTS on the CPU above the block device is the
 way that needs nothing of Google's; it is not written.
 

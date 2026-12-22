@@ -423,6 +423,7 @@ LGA_FLASH_MAX_S	arg	lga_flash_max_s	User space	k	hakios.lga_flash.c
 LGA_FLASH_MS	arg	lga_flash_ms	User space	k	hakios.lga_flash.c	
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
+LGA_GSA	arg	lga_gsa	User space	k	hakios.lga_gsa.c	a look, reading only: the version, the size, what is waiting, whether the SMMU lets a buffer through
 LGA_HAPTIC	arg	lga_haptic	Haptics and torch	k	hakios.lga_haptic.c	off, as any number not here: nothing made, nothing touched
 LGA_HAPTIC_MAX	arg	lga_haptic_max	Haptics and torch	k	hakios.lga_haptic.c	the cap on strength, 1 to 10000 (default 6000: 6.6 V across the motor at most; 10000: 8 V)
 LGA_HAPTIC_MS	arg	lga_haptic_ms	Haptics and torch	k	hakios.lga_haptic.c	

@@ -61,6 +61,15 @@ driver LGA_GPIO
 	help    lga_gpio=1 pads may be read and the three keys are said once; 2 pads may be driven, and put on another of
 	help    their functions when a driver asks. The Pixel 10's alone; not run on a phone
 
+driver LGA_GSA
+	file    bsd/dev/hakios.lga_gsa.c
+	default n
+	help    the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's
+	help    encryption keys alone ("hakios.lga_gsa.h"): three commands and one key slot, every other refused. lga_gsa=1 a
+	help    look, reading only; 2 a key made and thrown away, to see it answer; 3 the flash's encryption may ask it. 2 and
+	help    3 on a phone are for its owner to approve first. Needs LGA_CPM's mailbox code. The Pixel 10's alone; not run
+	help    on a phone
+
 driver LGA_PCIE
 	file    bsd/dev/hakios.lga_pcie.c
 	default n

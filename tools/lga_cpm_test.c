@@ -207,7 +207,7 @@ msg_tests(void)
 	CHECK(cpm_seq_next(1) == 2 && cpm_seq_next(12) == 13 && cpm_seq_next(13) == 1 && cpm_seq_next(0) == 1 && cpm_seq_next(15) == 1,
 	    "sequence numbers run 1 to 13");
 	CHECK(CPM_LPCM_WORD(CPM_LPCM_SET_RST, 5, 2, 1) == 0x01020504u, "LPCM's word: reset 2 of block 5 released");
-	CHECK(mba_q_slots(32, 4) == 8 && mba_q_slots(16, 4) == 4 && mba_q_slots(30, 4) == 0 && mba_q_slots(32, 0) == 0 && mba_q_slots(64, 16) == 0,
+	CHECK(mba_q_slots(32, 4) == 8 && mba_q_slots(16, 4) == 4 && mba_q_slots(30, 4) == 0 && mba_q_slots(32, 0) == 0 && mba_q_slots(68, 17) == 0,
 	    "slots from the block's size");
 	uint32_t req[4], msg[4] = { 0 };
 	cpm_request(req, CPM_AP_POWER, CPM_SVC_LPB, 3, 4, 1, 2, 3);

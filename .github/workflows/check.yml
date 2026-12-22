@@ -399,6 +399,8 @@ jobs:
         run: sh tools/pci-dwc-test.sh
       - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and fifteen mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
+      - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h) against a model of it, no command but three and no key slot but one
+        run: sh tools/lga-gsa-test.sh
       - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and twenty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
