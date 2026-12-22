@@ -331,10 +331,27 @@ ufs_make_nodes(void)
 	return made;
 }
 
+/* rootrw=1 of a partition that takes no writes: the file system would only find out when its first ones were lost */
+static bool
+ufs_root_not_writable(uint32_t part)
+{
+	uint32_t rootrw = 0;
+	int error;
+
+	if (!PE_parse_boot_argn("rootrw", &rootrw, sizeof(rootrw)) || rootrw == 0 || (error = ufs_rw_open(part)) == 0) {
+		return false;
+	}
+	printf("ufs: rootrw=1, and %s may not be written (%d; kern.hakios.ufs_guard has why): not a root\n",
+	    nufs_pname(part), error);
+	return true;
+}
+
 /*
  * The block device of the partition NAME (a GPT name, as /dev/ufs_NAME has it), for a kernel that roots on it directly:
- * FRANKEL's IOFindBSDRoot with rd=ufsroot0 (sweet_ufs_rootdev, ufs_root=NAME). ENODEV before hakios_ufs_init() made the
- * nodes, ENOENT when no such partition. Nothing else changes here: the device is the one every partition has, read only unless ufs_native_allow= names it.
+ * FRANKEL's IOFindBSDRoot with rd=ufsroot0 (sweet_ufs_rootdev, ufs_root=NAME), hakios_ufs_rootdev below. ENODEV before
+ * hakios_ufs_init() made the nodes, ENOENT when no such partition. Nothing else changes here: the device is the one every
+ * partition has, read only unless ufs_native_allow= names it. A root is mounted without its device being opened, so what
+ * an opening for writing would have refused is refused here: EROFS with rootrw=1.
  */
 int hakios_ufs_dev_by_name(const char *name, dev_t *dev);
 int
@@ -346,9 +363,30 @@ hakios_ufs_dev_by_name(const char *name, dev_t *dev)
 	for (uint32_t i = 0; i < ufs_parts; i++) {
 		if ((ufs_page->part[i].flags & BLOCK_PART_UNIT) == 0 &&
 		    strcmp((const char *)ufs_page->part[i].name, name) == 0) {
+			if (ufs_root_not_writable(i)) {
+				return EROFS;
+			}
 			*dev = makedev(ufs_bmajor, i);
 			return 0;
 		}
 	}
 	return ENOENT;
+}
+
+/*
+ * rd=ufsroot0 of a kernel that has no board file for it (ios-16.5: IOFindBSDRoot): the storage brought up now, and the
+ * device of the partition ufs_root=NAME (default userdata).
+ */
+int hakios_ufs_rootdev(dev_t *dev);
+int
+hakios_ufs_rootdev(dev_t *dev)
+{
+	char name[36] = "userdata";
+	int error;
+
+	hakios_ufs_init();
+	(void)PE_parse_boot_argn("ufs_root", name, sizeof(name));
+	error = hakios_ufs_dev_by_name(name, dev);
+	printf("ufs: root on the partition %s: %s (%d)\n", name, error == 0 ? "found" : "not taken", error);
+	return error;
 }

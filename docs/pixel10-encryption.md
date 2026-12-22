@@ -12,7 +12,7 @@ the facts read about them are in [pixel10-bringup.md](pixel10-bringup.md#inline-
 | The host's own report (`hakios.ufshc_crypto.c`) | written, checked on a computer; no slot touched |
 | The mailbox to the GSA (`drivers/soc/lga/gsa/`, `lga_gsa=`) | written, checked on a computer against a model of it (`tools/lga-gsa-test.sh`) |
 | Which commands are encrypted (`hakios.ufs_encrypt.h`), the partition opened and made (`hakios.ufs_encrypt_open.h`) | written, checked on a computer against a model of the flash, the engine and the GSA, the power lost at every write (`tools/ufs-encrypt-test.sh`) |
-| The slot, the stop of all I/O around it, the registers (`hakios.ufshc_encrypt.c`) | written and compiled, **run nowhere**: QEMU's controller has no inline encryption |
+| The slot, the stop of all I/O around it, the registers (`hakios.ufshc_encrypt.c`) | written; in QEMU, whose controller has no inline encryption, the kernel starts, ordinary writes go on as before, and a partition that is to be encrypted, or that has a key's record, stays closed to reads and writes (`qemu/lga-ufs-write-test.py`, cases `noengine` and `recorded`). **The slot itself was never programmed anywhere** |
 
 Each step is off without its boot arguments. **Steps 2 and up on a phone need its owner's go first**, and one step is to be seen working before the next.
 

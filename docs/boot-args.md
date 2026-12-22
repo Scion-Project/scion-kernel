@@ -442,7 +442,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touchscreen` | K | `hakios.buttons.c`, `hakios.goodix.c` | `CONFIG_TOUCHSCREEN` |  |
 | `virtio_input` | K | `hakios.virtio_input.c` | `CONFIG_VIRTIO_INPUT` |  |
 
-## Storage and APFS (62)
+## Storage and APFS (64)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -477,6 +477,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `apfs_write_len` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_LEN` |  |
 | `apfs_write_path` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_PATH` |  |
 | `filevol_qemu_test` | KU | `hakios.filevol.c`, `init.c` | `CONFIG_FILEVOL_QEMU_TEST` |  |
+| `rootrw` | K | `(patch)`, `hakios.ufs_dev.c` | `CONFIG_ROOTRW` |  |
 | `sdcard` | K | `hakios.exynos_sd.c` | `CONFIG_SDCARD` |  |
 | `system_apfs` | KU | `hakios.filevol.c`, `hakios.ufs.c`, `init.c` | `CONFIG_SYSTEM_APFS` |  |
 | `ufs` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS` |  |
@@ -503,6 +504,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_native_test` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_TEST` |  |
 | `ufs_native_verify` | K | `hakios.ufs_takeover.c` | `CONFIG_UFS_NATIVE_VERIFY` |  |
 | `ufs_native_write` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_WRITE` |  |
+| `ufs_root` | K | `(patch)`, `frankel_stubs.c`, `hakios.ufs_dev.c` | `CONFIG_UFS_ROOT` |  |
 | `ufs_shared_pa` | K | `hakios.ufs.c` |  | the loader (the address of its block-service page) |
 | `ufs_write` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS_WRITE` |  |
 | `var_save_ms` | K | `hakios.ufs.c` | `CONFIG_VAR_SAVE_MS` |  |
@@ -578,7 +580,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (180)
+## CPU, memory and boot (178)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -646,7 +648,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
 | `return_panic` | K | `loader_return.c` | `CONFIG_RETURN_PANIC` |  |
-| `rootrw` | K | `(patch)` | `CONFIG_ROOTRW` |  |
 | `rtc_pmic_set` | K | `(patch)` | `CONFIG_RTC_PMIC_SET` |  |
 | `sbgl` | KU | `(patch)`, `sbca.c` | `CONFIG_SBGL` |  |
 | `sbm_cap_mb` | K | `(patch)` | `CONFIG_SBM_CAP_MB` |  |
@@ -756,7 +757,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `thermgov_hyst` | K | `(patch)` | `CONFIG_THERMGOV_HYST` |  |
 | `thermgov_park` | K | `(patch)` | `CONFIG_THERMGOV_PARK` |  |
 | `thermgov_trips` | K | `(patch)` | `CONFIG_THERMGOV_TRIPS` |  |
-| `ufs_root` | K | `(patch)`, `frankel_stubs.c` | `CONFIG_UFS_ROOT` |  |
 | `ufshb` | K | `(patch)` | `CONFIG_UFSHB` |  |
 | `ufsprobe` | K | `(patch)` | `CONFIG_UFSPROBE` |  |
 | `ui_cpu0` | K | `(patch)` | `CONFIG_UI_CPU0` |  |

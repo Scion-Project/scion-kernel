@@ -320,8 +320,17 @@ device was reset with writes not yet flushed, the next flush fails. FUA goes to 
 `super`, `metadata`, `scion` and `spare`, a second one beside it; process 1 writes `scion` with eight processes at once and tries the rest; the guard's own test
 hands forbidden commands straight to the slots. From the host, every byte outside `scion` is what it was (SHA-256), every byte of `scion` is the pattern, and QEMU's
 own trace of the SCSI commands has no write outside it. With no list, with `ufs_native_ro=1`, with `userdata` in the list and with a damaged backup table, no write
-command reaches the device; with a table changed under the running kernel, the next opening stops the writes. **What it cannot show**: the same things on the phone's host and
+command reaches the device; with a table changed under the running kernel, the next opening stops the writes. A `scion` that is to be encrypted on a host without
+encryption, or that holds the record of a key nobody asks for, is neither read nor written. **What it cannot show**: the same things on the phone's host and
 flash, its real partition names, a device reset, busy or failing under load (QEMU's never is), FUA and the cache at a loss of power, UFS's unit attentions, and iOS writing.
+
+**The root on such a partition, read-write** (`qemu/lga-ufs-root-test.py`, the ios-16.5 kernel): `rd=ufsroot0 ufs_root=NAME ufs_native_allow=NAME`, and either `rootrw=1` (read-write from the
+start) or a root that comes read only and `mount -uw /`, as iOS's `mount-phase-1` does it. Eight starts over one disk, whose partition `ios_root` holds an empty journaled HFS Plus volume: process 1 makes it a root
+from a RAM disk, then runs off it; eight processes write, rename and delete files; `reboot(2)` unmounts it, or the machine is ended as it stands and the next start replays the journal. Every file a start had
+flushed is there in the next ones, `fsck.hfsplus` finds nothing wrong, and no byte outside the partition changed. Without the list, or with `ufs_native_ro=1`, the root stays read only and `mount -uw /` fails;
+with `rootrw=1` as well there is no root and the kernel stops, saying why, because a file system that believes it may write would lose its writes without a word. **Not run**: the same on
+the ios-27 kernel (it takes the same arguments through the same driver, and is built on macOS), Apple's `launchd` on a root it may write, a real loss of power, a phone. The volume's journal has to be at least
+1 MB: XNU refuses a smaller one on 4 KB sectors.
 
 **The file volume in `userdata`** (`docs/no-wipe-filevol.md`) can no longer be written on this phone: `userdata` is on the list, whatever `ufs_native_ro=` says.
 

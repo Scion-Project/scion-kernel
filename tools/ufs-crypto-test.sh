@@ -1,12 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# A UFS host's inline encryption (drivers/storage/ufs/hakios.ufshc_crypto.h) on this machine: tools/ufs_crypto_test.c built
+# A UFS host's inline encryption (drivers/storage/ufs/crypto/hakios.ufshc_crypto.h) on this machine: tools/ufs_crypto_test.c built
 # against it under the address and undefined-behaviour sanitizers, and run; then against broken copies, one mistake in each,
 # every one of which must compile and must fail.
 # usage: tools/ufs-crypto-test.sh
 set -e
 cd "$(dirname "$0")/.."
-src=drivers/storage/ufs H=hakios.ufshc_crypto.h
+src=drivers/storage/ufs/crypto H=hakios.ufshc_crypto.h
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {

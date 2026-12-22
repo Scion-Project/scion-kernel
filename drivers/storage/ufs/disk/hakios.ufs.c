@@ -213,7 +213,13 @@ hakios_ufs_init(void)
 	uint32_t check = 0, made = 0, native = 0;
 	char system_apfs[32] = "";
 	vm_offset_t base;
+	static bool started;
 
+	/* a kernel that roots on a partition brings the storage up before the drivers' own turn (hakios_ufs_rootdev) */
+	if (started) {
+		return;
+	}
+	started = true;
 	/* ufs_native=4: this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look) */
 	PE_parse_boot_argn("ufs_native", &native, sizeof(native));
 	// ufs_native_ro  Explicitly setting 1 forces all UFS writes off; 0, or nothing, still writes only what a write argument names (ufs_native_allow=, ufs_native_write=).
