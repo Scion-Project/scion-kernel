@@ -139,8 +139,10 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | `launchd` | every early boot task passes, the FIPS self test with Apple's own corecrypto among them |
 | shared cache | Apple's own, not rewritten |
 | backboardd | up once and stays; finds no Metal device and takes CoreAnimation's software renderer; the first frames reach the 1080 x 2424 framebuffer |
-| SpringBoard | up once and stays; on a new root it waits for LaunchServices to register the built-in apps, many minutes under TCG |
-| Home screen | not seen yet |
+| SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
+| Lock Screen | drawn, the one of a phone in Setup: the iPhone 14 Pro's wallpaper, home bar and the "i" button, no clock; a swipe up opens it |
+| Setup | opens and answers touch: "Software Update Complete", then the Wi-Fi page, where it stays without a network |
+| Home Screen | not reached: MobileActivation says "Unactivated", so SpringBoard goes to Setup whatever Setup's own preferences say |
 
 What it needed after `mount-phase-1`, each a trap for the next board of this layer:
 
@@ -153,7 +155,16 @@ What it needed after `mount-phase-1`, each a trap for the next board of this lay
   both boards have them now. Without them SpringBoard and backboardd start over and over.
 - **Default boot arguments** (`osfmk/arm/frankel_bootargs.h`), as the S9 has: the loader's own arguments come after them and win.
 
-To see what a process waits for: `sweetsample=NAME`. With `-v` the serial console keeps its log after iOS takes the screen.
+- **No Home button.** The loader's device tree has a `buttons` node (`home-button-type` 2); without it the Lock Screen says "Press home
+  to open". MobileGestalt keeps the old answer in its cache on a root that has already run.
+- **CoreAnimation without asynchronous drawing** (`84-ca-software`): backboardd's software renderer aborts in
+  `CA::OGL::Context::push_surface` when the Lock Screen is swiped up. Off until the PowerVR driver draws.
+- **Setup's version.** Setup's own check asks for it again when `SetupVersion` is 14 or lower, although `SetupDone` is set: `40-prefs`
+  writes 15. This alone does not reach Home (activation, above).
+
+Touch and buttons in QEMU: `virtio_input=1`, with a virtio tablet and keyboard; `qemu/touch.py` swipes, taps and presses.
+
+To see what a process waits for: `sweetsample=NAME`. What the system itself says is in the root's `/private/var/db/diagnostics` after a run. With `-v` the serial console keeps its log after iOS takes the screen.
 
 What QEMU cannot show: Google's firmware state (ABL, the SMMU, whether the UFS host is up), the real cores' behaviour (a `cortex-a710` is
 not an A520/A725/X4: no errata), the panel, every timing.
@@ -162,7 +173,7 @@ not an A520/A725/X4: no errata), the panel, every timing.
 
 The S9's recipe, `tools/ios27/fullroot/build-full-root.sh`, with `DEVICE=frankel`. The script itself has not been run for the Pixel; the
 root QEMU runs was made by hand, without the overlay, from the iPhone 14 Pro's 27.3 (24C69) images (the owner's own IPSW), the
-closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 99.
+closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 84, 99.
 
 - **No cache pipeline**: the stock `dyld_shared_cache_arm64e*` is staged as is (no a64e/LSE/PACGA/AOT rewrite, no `fix-cs`).
 - **Skipped steps** (`lists/skip-frankel.list`): the PAC and LSE rewrites of Mach-Os and their repair (10, 85, 96), the Mali driver
@@ -171,37 +182,29 @@ closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 
 - **Kept**: `20-launchd` (the hardware daemon list needs a Pixel version: no Wi-Fi, BT, modem, camera, sensors), `40-prefs`,
   `50-xpc-disable`, `60-sileo`, `70-lsd-extkit` (no trust cache on either phone), `86-coreimage-sw-context` (no Metal/GLES: CoreImage
   needs its software context on the Pixel too).
+- **For the Pixel only**: `84-ca-software` (CoreAnimation without a GPU, below).
 - **Overlay**: `$IOS27_PRIVATE/overlay-frankel`: the S9's minus the Mali GL/Metal pieces (`libOSMesa`, `libsbgl`, `StarbiteMetal`) and
   the `cc_fips_test` stand-in (its reason, the PAC-rewritten corecrypto, does not apply). The brightness shim `b.dylib` is S9-only.
 - `flash` refuses for `DEVICE=frankel`: nothing in the repository writes to a Pixel.
-- **Display values**: the panel is 1080 x 2424. With the N104AP (iPhone 11) identity of the S9's iOS 27 root, the canvas is
-  828 x 1792 points-pixels at @2x scaled by 1.304 to 1080 x 2337, centred (43 rows of black above and below), as the S9 scales the same canvas
-  to its 1440 x 2960. MobileGestalt's screen values come from `/product` and `/chosen` (`display-scale` 2, `artwork-device-subtype`
-  1792); `xnuloader`'s `identity.h` must be made from the iOS 27 N104AP device tree (`mkidentity.py`, the builder's own IPSW), not
-  the 16.5 one the mini's copy has.
+- **Display values**: the panel is 1080 x 2424. The identity is the iPhone 14 Pro's (1179 x 2556 at @3x, Dynamic Island): its device tree
+  from the builder's own IPSW, turned into `identity.h` by `mkidentity.py`, never in git.
 - **Graphics**: CPU only (CoreAnimation software path) until there is a PowerVR driver; expect the S9's pre-GPU speed or slower at
   first.
 
 ## First test (for the owner)
 
 The decision to unlock is the owner's alone: **unlocking wipes the phone**, and it is his daily phone. Nothing here unlocks, flashes or
-changes a Pixel, and no iOS 27 Pixel image has been made: the plan says what would be built and run, in order.
+changes a Pixel by itself; the images below are made and have run in QEMU only.
 
-1. Before anything, the existing iOS 16.5-line probes (`~/s9/p10/FIRST-TEST.md`): `p10-probe-nokick.img`, `p10-probe.img`, then
-   `xnu-frankel.img`, all `fastboot boot` (RAM only). They answer the questions iOS 27 needs answered first: does ABL take the image, does
-   a frame reach the panel (kick or not), what does the shim's `cpu:` line say about PAC on the real cores, is the UFS host up.
-2. Only then an iOS 27 kernel image, built the same way (`mkimage.sh` with this kernel, `adt_layer=s9`, the console on the DW UART or
-   the screen), first with a RAM disk root (the run above with Scion's init), then `ufs_native=4 ufs_native_soc=lga ufs_native_ro=1
-   rd=ufsroot0 ufs_root=userdata` once a Pixel root has been built and written to `userdata` by the owner (`fastboot flash userdata`,
-   the one exception, as in the 16.5 plan). `audit-image.py` needs an ios-27 mode for these arguments before it can pass such an
-   image (not done).
-3. What he should see: the shim's bands and log, the loader's banner, the kernel's log on the screen (if frames reach the panel) and
-   in ramoops; with the root, launchd's lines. Expected stop with a read-only root: `mount-phase-1`, as in QEMU.
-4. Back to Android: every run is `fastboot boot`, so a restart (hold Power) brings Android back; `fastboot erase userdata` (or a factory
-   reset) undoes the system image write. Re-locking wipes again.
-5. Risks: unlock wipes (decisive for a daily phone: a second-hand Pixel 10 is the better test phone); a command-mode panel may stay dark
-   (the frame kicker is there, but whether a kick is needed and works is the 16.5 probes' question: run them first); the A520/X4 errata (start with `cpus=1`, then the A725s, as
-   blazer did); everything else in the 16.5 plan (ABL refusing, SMMU, UFS host down). No PMIC, OTP, fuse, GSA, bl31 or RPMB write
+1. **Which images, in which order**: [scion-frankel](https://github.com/Scion-Project/scion-frankel) `FIRST-TEST.md` (submodule
+   `devices/frankel`), with what each one must show before the next is started. `devices/frankel/first-images.sh KERNEL OUTDIR` makes
+   all six: the probe, XNU on one core, on eight, the look at the CPM, USB, the look at the storage controller. Each keeps its root in
+   RAM and is started with `fastboot boot`, so nothing on the phone changes and a restart (hold Power) brings Android back.
+2. **iOS itself** needs a partition of its own, or files inside Android's data mapped by extent:
+   `devices/frankel/docs/dual-boot.md`. It is never written to `userdata`, `super` or `boot`: Android stays installed and keeps its
+   updates, and the kernel's write guard refuses `userdata` whatever the boot arguments say.
+3. **Risks**: the unlock wipes the phone once (re-locking wipes it again); a command-mode panel may stay dark; the A520/X4 errata (the
+   order starts with one core); ABL refusing the image, the SMMU, a UFS host that is down. No PMIC, OTP, fuse, GSA, bl31 or RPMB write
    exists in this kernel or the shim (the shim's `audit.py` passes; the cold UFS path keeps its own audit).
 
 ## Checks

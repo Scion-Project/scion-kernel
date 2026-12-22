@@ -63,6 +63,8 @@ setkeys('.GlobalPreferences.plist', glob, drop=gdrop)
 setkeys('com.apple.PosterBoard.plist', {'CAEnableDeepFramebuffer': False, 'CAEnableFramebufferCompression': False,
         'CAEnableIOSurfaceCompression': False})
 setkeys('com.apple.springboard.plist', {'BKNoWatchdogs': True, 'disableWatchdog': True, 'FBDisableWatchdog': True, 'SBDisableWatchdog': True})
+# Setup is done. 27.3's own check wants Setup again when the version it was done with is 14 or lower, whatever SetupDone says
+setkeys('com.apple.purplebuddy.plist', {'SetupDone': True, 'SetupFinishedAllSteps': True, 'SetupVersion': 15})
 setkeys('com.apple.frontboard.plist', {'FBDisableWatchdog': True})
 setkeys('com.apple.BacklightServices.plist', {'backlightWatchdogsDisabled': True, 'BacklightWatchdogsDisabled': True,
         'ignoreWatchdogPanicRequests': True})
