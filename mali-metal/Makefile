@@ -11,6 +11,8 @@
 #
 # Mesa is not in this tree: tools/mesa-host.sh fetches the release tarball the bundle build pins
 # (tools/ios27/metal/mk-panvk27.sh), checks its sha256 and applies the same patches.
+# What any GPU's native driver shares: the Metal objects over the encoder (native-metal/README.md).
+SHARED     = ../native-metal
 CC        ?= cc
 MESA_OUT  ?= out/mesa
 OUT        = out/host
@@ -20,22 +22,24 @@ MESA_LIBS   = $(shell cat $(MESA_OUT)/mali-metal.libs 2>/dev/null)
 MESA_BIFROST = $(foreach i,$(filter -I%/src/panfrost/compiler,$(shell cat $(MESA_OUT)/mali-metal.cflags 2>/dev/null)),$(i)/bifrost $(i)/bifrost/valhall)
 # Mesa's headers are not -Wextra clean; our files are held to -Wall -Werror with what Mesa's own build turns off.
 CFLAGS    ?= -O1 -g
-override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc
+override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc -I$(SHARED)/src
 SAN       ?= address,undefined
 ifneq ($(SAN),)
 override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
 override LDFLAGS += -fsanitize=$(SAN)
 endif
-# On a Mac host, objects.c's __APPLE__ code (the background notification, MM_IDLE_HEAP) calls CoreFoundation.
+# On a Mac host, native-metal's objects.c's __APPLE__ code (the background notification, MM_IDLE_HEAP) calls CoreFoundation.
 ifeq ($(shell uname -s),Darwin)
 override LDFLAGS += -framework CoreFoundation
 endif
 
-SRC   = src/encoder.c src/frame.c src/shaders.c src/convert.c src/air.c src/objects.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
+SHARED_SRC = src/objects.c
+SRC   = src/encoder.c src/frame.c src/shaders.c src/convert.c src/air.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
 TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_visible.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c tests/test_p5.c tests/test_pmerge.c tests/test_g1_conv.c tests/test_lazy.c tests/test_depth.c tests/test_depth_abi.c tests/test_msaa.c tests/test_msaa_abi.c tests/test_cube.c tests/test_swizzle.c tests/test_d32s8.c tests/test_array.c tests/test_afbc.c tests/test_loop_blocks.c tests/test_ra_livelist.c tests/test_position.c tests/test_clip.c
 GEN   = $(OUT)/gen
-OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(OUT)/gen/stubs.o
+SHARED_OBJS = $(patsubst src/%.c,$(OUT)/shared/%.o,$(SHARED_SRC))
+OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
 INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
 # starbite-drm's xf86drm.h (the phone's libdrm) ahead of any system libdrm; on the host the stand-in kernel of
@@ -43,9 +47,9 @@ INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
 DRM   = ../tools/ios27/mesa-ios/starbite-drm
 DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
-MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/no_drm.c) $(OUT)/gen/stubs.o
+MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/no_drm.c) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/isolate.c mmtest/kernel_isolate.c \
-	mmtest/no_drm.c tests/decode.c) $(OUT)/gen/stubs.o
+	mmtest/no_drm.c tests/decode.c) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 
 .PHONY: tsan test abi mmtest pipelines clean
 .DELETE_ON_ERROR:
@@ -55,10 +59,11 @@ $(MESA_OUT)/mali-metal.cflags:
 	@echo "mali-metal: no Mesa host build at $(MESA_OUT): run tools/mesa-host.sh first"; exit 1
 
 # The ABI from the bridge's header: every nmb_* declared as mmd_* (a definition of another type does not compile)
-# and a refusing stub for each one src/objects.c does not define, so a new nmb_* cannot be missed (tools/gen-stubs.py).
-$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h src/objects.c tools/gen-stubs.py
+# and a refusing stub for each one native-metal/src/objects.c does not define, so a new nmb_* cannot be missed
+# (native-metal/tools/gen-stubs.py).
+$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h $(addprefix $(SHARED)/,$(SHARED_SRC)) $(SHARED)/tools/gen-stubs.py
 	@mkdir -p $(GEN)
-	python3 tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h src/objects.c $(GEN)
+	python3 $(SHARED)/tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h $(addprefix $(SHARED)/,$(SHARED_SRC)) $(GEN)
 	@touch $@
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
@@ -93,9 +98,14 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
-$(OUT)/%.o: %.c src/mm_private.h src/ycbcr.h src/conv.h src/conv_body.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h $(MESA_OUT)/mali-metal.cflags
+HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/src/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
+$(OUT)/%.o: %.c $(HEADERS) $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) $(OBJ_INCS) -c $< -o $@
+
+$(OUT)/shared/%.o: $(SHARED)/src/%.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
 
 $(OUT)/tests/test_loop_blocks.o: OBJ_INCS = $(MESA_BIFROST)
 $(OUT)/tests/test_ra_livelist.o: OBJ_INCS = $(MESA_BIFROST)
@@ -192,7 +202,7 @@ pipelines: $(OUT)/bin/mm-pipelines
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
 abi: $(GEN)/.stamp
-	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only src/objects.c
+	for f in $(addprefix $(SHARED)/,$(SHARED_SRC)); do $(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $$f || exit 1; done
 	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/stubs.c
 	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/abi_check.c
 	@echo "mali-metal: every mmd_* has its nmb_*'s type"

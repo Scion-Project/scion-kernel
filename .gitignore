@@ -4,6 +4,7 @@
 /*
 !/hakios-metal/
 !/mali-metal/
+!/native-metal/
 !/pvr-metal/
 *.ipsw
 !/.gitignore
