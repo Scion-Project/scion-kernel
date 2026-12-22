@@ -30,7 +30,7 @@ IOMMU carries over, what it showed about the chip does not.
 
 | File | What |
 |---|---|
-| [`drivers/wifi/lga/hakios.lga_wifi.c`](../drivers/wifi/lga/hakios.lga_wifi.c), `hakios.lga_wifi_plan.h` | this phone's half: `lga_wifi='s five steps, the IOMMU looked at, the chip given to the driver and switched off again |
+| [`drivers/wifi/lga/hakios.lga_wifi.c`](../drivers/wifi/lga/hakios.lga_wifi.c), `hakios.lga_wifi_plan.h` | this phone's half: the five steps of `lga_wifi=`, the IOMMU looked at, the chip given to the driver and switched off again |
 | [`drivers/wifi/lga/hakios.lga_wifi_phone.c`](../drivers/wifi/lga/hakios.lga_wifi_phone.c) | what the phone has for its radio: its address, its slot, its files |
 | [`drivers/storage/super/hakios.vendor_file.c`](../drivers/storage/super/hakios.vendor_file.c), `hakios.lpro.h` | a file of `/vendor`, where Android keeps that as a logical partition; read only |
 | `drivers/soc/fdt/hakios.fdt_ro.h` | one property of the boot loader's device tree |
@@ -44,6 +44,8 @@ Above the station nothing is new: `en0`, the Apple80211 surface and `HakiosWLAN`
 
 Run on a computer, with every planted mistake caught: `tools/lga-wifi-test.sh`, `tools/bcm4383-test.sh`,
 `tools/android-super-test.sh`, `tools/lga-pcie-test.sh`.
+The whole kernel links for this phone and for the S9, and starts to process 1 in QEMU (`qemu/frankel-ios27-gate.sh`), which has
+neither the chip nor its port: there it shows only that nothing else broke.
 
 ## What it will not do
 
