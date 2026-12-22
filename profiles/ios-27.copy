@@ -259,6 +259,8 @@ drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional 
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
 drivers/haptic/cs40l27/hakios.cs40l27_regs.h bsd/dev/hakios.cs40l27_regs.h
 # the Pixel 10's speaker amplifiers, their control alone (lga_amp=): two CS35L43s on SPI bus 18 (docs/pixel10-audio.md)
+# QEMU's pointer and keyboard as a finger and the phone's buttons (virtio_input=1): nothing on a phone
+drivers/virtio/hakios.virtio_input.c bsd/dev/hakios.virtio_input.c optional scion_frankel
 # the Pixel 10's touch screen (lga_touch=): the FT3683U on SPI bus 20, polled (docs/pixel10-touch.md)
 drivers/input/touch/hakios.lga_touch.c bsd/dev/hakios.lga_touch.c optional scion_frankel
 drivers/input/touch/hakios.poll_thread.h bsd/dev/hakios.poll_thread.h
