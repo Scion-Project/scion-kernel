@@ -340,6 +340,7 @@ struct ufshc_soc {
 	uint32_t dma_bits;                      /* the controller's DMA address width where CAP's 64-bit bit does not say; 0: CAP's */
 	const struct ufs_guard_device *guard;   /* its flash holds another system: the write guard's list (hakios.ufshc_guard.c); NULL: none */
 	uint32_t retries;                       /* how often a read, a write or a flush the device could not take just then is sent again */
+	bool crypto_look;                       /* its inline encryption capabilities are read and said (hakios.ufshc_crypto.c) */
 	bool h8_exit;                           /* ufs_native_h8exit=1 may take the link out of Hibern8 before NOP OUT */
 	const char *(*look)(bool link);         /* own mode: the blocks beside the controller, read only; why not */
 	const char *(*adopt)(void);             /* own mode: the vendor's registers looked at and kept; why not */
@@ -490,6 +491,7 @@ uint64_t hc_pci_find(void);
 bool hc_poll(uint32_t reg, uint32_t mask, uint32_t want, uint32_t ms);
 int hc_h8_exit(void);
 const char * hc_link_look(void);
+void hc_crypto_look(uint32_t cap);
 const char * hc_enable_from_reset(void);
 int hc_look_uefi(uint64_t list_pa, uint32_t nutrs);
 vm_offset_t hc_dma_alloc(vm_size_t size, uint64_t *pa, bool dma32, bool data);

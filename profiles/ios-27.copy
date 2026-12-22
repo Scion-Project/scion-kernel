@@ -148,6 +148,7 @@ drivers/storage/ufs/hakios.ufshc.c bsd/dev/hakios.ufshc.c
 drivers/storage/ufs/hakios.ufshc.h bsd/dev/hakios.ufshc.h
 drivers/storage/ufs/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
 drivers/storage/ufs/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
+drivers/storage/ufs/hakios.ufshc_crypto.h bsd/dev/hakios.ufshc_crypto.h
 drivers/storage/ufs/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
 drivers/storage/ufs/hakios.ufs_wfilter.h bsd/dev/hakios.ufs_wfilter.h
 drivers/storage/ufs/hakios.ufs_guard.h bsd/dev/hakios.ufs_guard.h
@@ -160,6 +161,7 @@ drivers/storage/ufs/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion
 drivers/storage/ufs/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
 drivers/storage/ufs/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
 drivers/storage/ufs/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
+drivers/storage/ufs/hakios.ufshc_crypto.c bsd/dev/hakios.ufshc_crypto.c optional scion_frankel
 drivers/storage/ufs/hakios.ufshc_exynos9810.c bsd/dev/hakios.ufshc_exynos9810.c optional scion_frankel
 drivers/storage/ufs/hakios.ufshc_guard.c bsd/dev/hakios.ufshc_guard.c optional scion_frankel
 drivers/storage/ufs/hakios.ufshc_lga.c bsd/dev/hakios.ufshc_lga.c optional scion_frankel

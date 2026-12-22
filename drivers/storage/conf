@@ -18,6 +18,7 @@ driver UFS
 	file    bsd/dev/hakios.ufs_data.c
 	file    bsd/dev/hakios.ufs_dev.c
 	file    bsd/dev/hakios.ufshc_cmd.c
+	file    bsd/dev/hakios.ufshc_crypto.c
 	file    bsd/dev/hakios.ufshc_exynos9810.c
 	file    bsd/dev/hakios.ufshc_guard.c
 	file    bsd/dev/hakios.ufshc_lga.c
