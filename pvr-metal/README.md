@@ -9,20 +9,21 @@ What there is:
 
 | Part | Where | State |
 |---|---|---|
-| The GPU's instructions, made and read | `compiler/isa/` | eight kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on. Not here yet: textures, a fragment's inputs and outputs, a vertex's outputs |
-| Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_constants.h` | the same eight kinds |
-| A task of the core, simulated: up to 128 instances that run together | `compiler/sim/` | the same eight kinds. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a branch only some instances would take, a field nobody understands |
+| The GPU's instructions, made and read | `compiler/isa/` | ten kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on, textures, where a texel is. Not here yet: a fragment's inputs and outputs, a vertex's outputs |
+| Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_constants.h` | all but the two for textures |
+| A task of the core, simulated: up to 128 instances that run together | `compiler/sim/` | all but the two for textures. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a branch only some instances would take, a field nobody understands |
 | Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs. Not here yet: textures, vertex and fragment shaders |
 | A shader while it is compiled | `compiler/ir/` | blocks of the core's instructions on values without registers |
 | Registers, waits and words | `compiler/back/` | done for what is above. Values there is no register for go to memory |
+| What the GPU is told about images and samplers, and where their texels are | `state/` | every format Metal and this GPU both have, 1D to 3D, cubes, arrays, levels. Not here yet: more than one sample a pixel, and images compressed without loss |
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
-| Pictures: triangles, textures, targets | - | not started |
+| Pictures: triangles and targets | - | not started |
 | The Metal plug-in | - | not started |
 
 Nothing here has run on a phone.
 
-`sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions and `sh pvr-metal/tests/pvr-sim-test.sh` the simulator, on
-any machine with a C compiler and Python. `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, a Metal kernel among
+`sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
+and `sh pvr-metal/tests/pvr-sim-test.sh` the simulator, on any machine with a C compiler and Python. `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, a Metal kernel among
 them, runs them on the simulator and looks at what they stored. That one needs the build of Mesa that
 `tools/mali-metal-test.sh` makes.
 

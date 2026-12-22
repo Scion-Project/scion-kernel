@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The eight words of memory that tell a PowerVR 71.x core what an image is.
+ *
+ * A shader names them with a handle: where they are, counted in 16 bytes from a base the kernel driver sets up.
+ *
+ * Source: measured, see pvr_pixel.h.
+ */
+#ifndef PVR_IMAGE_H
+#define PVR_IMAGE_H
+
+#include "pvr_pixel.h"
+
+#define PVR_IMAGE_WORDS 8u
+
+enum pvr_image_type {
+	PVR_IMAGE_1D,
+	PVR_IMAGE_2D,
+	PVR_IMAGE_3D,
+	PVR_IMAGE_CUBE,
+	PVR_IMAGE_LINEAR,       /* two sides, rows of texels one after another: a texture made of a buffer */
+};
+
+struct pvr_image {
+	enum pvr_image_type type;
+	enum pvr_pixel pixel;
+	uint32_t width, height, depth;  /* texels of level 0, also when the view starts at another */
+	uint32_t layers;                /* a cube's six sides count as one */
+	bool array;                     /* shaders name a layer, also if there is just one */
+	uint32_t levels;                /* that are in memory */
+	uint32_t first_level, level_count;      /* that a shader sees */
+	uint32_t stride;                /* texels from one row to the next: PVR_IMAGE_LINEAR only, else 0 */
+	uint8_t swizzle[4];             /* enum pvr_component: what a shader gets as red, green, blue and alpha */
+	uint64_t address;               /* of the first layer it sees */
+};
+
+/* false: nothing the core can be told, and no word is written */
+bool pvr_image_state(const struct pvr_image *image, uint32_t word[PVR_IMAGE_WORDS]);
+
+#endif /* PVR_IMAGE_H */

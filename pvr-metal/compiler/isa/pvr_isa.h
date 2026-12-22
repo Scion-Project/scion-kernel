@@ -4,11 +4,11 @@
  * What a compiler for the Pixel 10's GPU writes with, and what reads its output again. Plain C, nothing from a system.
  *
  * An instruction is one to four words; the last has its top bit set. Words at the end that would hold nothing special
- * are left out, which is why the same instruction can be four bytes or sixteen. Eight kinds are here. The fields'
+ * are left out, which is why the same instruction can be four bytes or sixteen. Ten kinds are here. The fields'
  * bits lie scattered over the words (pvr_isa_tables.c), the same in every instruction of a kind.
  *
  * Source: measured. The vendor's compiler was given instructions with one field changed at a time and the words it made
- * were compared; none of its code, tables or shaders is here. Eighty-nine thousand instructions with fields at random
+ * were compared; none of its code, tables or shaders is here. A hundred thousand instructions with fields at random
  * came out the same. A field whose meaning is not known yet is called PVR_X and a number. The names of the MIT-licensed
  * measurements this started from (float add and multiply, loads and stores, waits) are in NOTICE.
  */
@@ -29,6 +29,8 @@ enum pvr_kind {
 	PVR_MEMORY,          /* loads, stores, atomics */
 	PVR_FLOW,            /* waits, branches, the end */
 	PVR_MASK,            /* which instances of the task go on */
+	PVR_TEXTURE,         /* an image, sampled or read: up to four numbers */
+	PVR_TEXEL,           /* where in memory a texel is, for storing one */
 	PVR_KINDS
 };
 
@@ -139,6 +141,24 @@ enum pvr_field {
 	PVR_ASKS,              /* 1: the instance's condition has a say */
 	PVR_ASKS_NOT,          /* 1: ... the other way round */
 	PVR_FIRST,             /* 1: every level is 0 before */
+	PVR_IMAGE_BANK,        /* the handle of an image: where its state is (state/pvr_image.h) */
+	PVR_IMAGE,
+	PVR_SAMPLER_BANK,      /* ... of a sampler */
+	PVR_SAMPLER,
+	PVR_LOD_BANK,          /* one level of detail for the whole task, or none here */
+	PVR_LOD,
+	PVR_LOD_HOW,           /* enum pvr_lod_how */
+	PVR_LOD_EACH,          /* every instance has its own, among what is in PVR_SRC */
+	PVR_PARTS,             /* how many components less one. PVR_TEXTURE_GATHER: which one */
+	PVR_AS_FLOAT,          /* the result as floats; else as the texel has it */
+	PVR_OFFSETS,           /* these are said to be in PVR_SRC: so many texels on */
+	PVR_LAYER,             /* ... the layer of an array */
+	PVR_FETCH,             /* texels are counted, not from 0 to 1, and nothing is filtered: a read */
+	PVR_COMPARES,          /* ... what the texels are compared with */
+	PVR_AXES,              /* how many coordinates less one, without the layer */
+	PVR_HAS_X,             /* which coordinates of a texel are there. The third is a depth, a layer or a side */
+	PVR_HAS_Y,
+	PVR_HAS_Z,
 	PVR_FIELDS
 };
 
@@ -249,7 +269,13 @@ enum pvr_math_fn {
 };
 
 /* a fence: what others stored before they came to the group's meeting is seen by the loads behind it */
-enum pvr_memory_op { PVR_MEMORY_FENCE = 3, PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5, PVR_MEMORY_ATOMIC = 6 };
+enum pvr_memory_op {
+	PVR_MEMORY_FENCE = 3,
+	PVR_MEMORY_STORE = 4,
+	PVR_MEMORY_LOAD = 5,
+	PVR_MEMORY_ATOMIC = 6,
+	PVR_MEMORY_STORE_TEXEL = 10,    /* where PVR_TEXEL said, as many bytes as a texel of that image has */
+};
 
 enum pvr_atomic_op {
 	PVR_ATOMIC_ADD = 0,
@@ -299,6 +325,26 @@ enum pvr_mask_op {
 	PVR_MASK_LOOP = 3,              /* at 0, and may not: n. If none is left at 0: n less for all, and the loop is over */
 	PVR_MASK_LEAVE = 4,             /* at 0, and may: PVR_LEVEL */
 };
+
+/* PVR_OP of PVR_TEXTURE */
+enum pvr_texture_op { PVR_TEXTURE_SAMPLE = 3, PVR_TEXTURE_GATHER = 4 };
+
+/*
+ * What PVR_SRC of PVR_TEXTURE starts, a register each and in this order, what is not asked for left out: the coordinates,
+ * the layer, what is compared with, the level of detail (PVR_LOD_EACH), the gradients, the offsets. The gradients are x
+ * by x, x by y, y by x and so on. The offsets are one register, six bits with a sign for each axis from bit 0 on. All are
+ * floats but for the offsets; with PVR_FETCH coordinates, layer and level are whole numbers.
+ */
+enum pvr_lod_how { PVR_LOD_GIVEN = 1, PVR_LOD_GRADIENTS = 2 };
+
+#define PVR_OFFSET_BITS         6u
+
+/*
+ * PVR_TEXEL takes whole numbers from PVR_SRC on and gives two registers for PVR_MEMORY: an address, and from bit
+ * PVR_TEXEL_FORMAT on of the second eight bits of the image's format. The condition becomes set where there is no such
+ * texel.
+ */
+#define PVR_TEXEL_FORMAT        18u
 
 struct pvr_instruction {
 	enum pvr_kind kind;
