@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/anim_floor_test.c: drivers/power/exynos/hakios.anim_floor.h on a computer, under the address and
+ * tools/anim_floor_test.c: drivers/power/exynos/cpufreq/hakios.anim_floor.h on a computer, under the address and
  * undefined-behaviour sanitizers (tools/anim-floor-test.sh). The A55s' floor while the screen animates (Galaxy S9).
  *
  * What is checked:
@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "../drivers/power/exynos/hakios.anim_floor.h"
+#include "../drivers/power/exynos/cpufreq/hakios.anim_floor.h"
 
 static unsigned long checks, failures;
 

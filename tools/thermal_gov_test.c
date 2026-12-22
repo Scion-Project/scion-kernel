@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The Galaxy S9's thermal governor (drivers/power/exynos/hakios.thermal_gov.h: the state machine the iOS 27 kernel's TMU
+ * The Galaxy S9's thermal governor (drivers/power/exynos/thermal/hakios.thermal_gov.h: the state machine the iOS 27 kernel's TMU
  * driver runs on every reading, whose caps its CPU governor and GPU driver apply) checked on this machine:
  *
  *   cc -O1 -Wall -Wextra tools/thermal_gov_test.c -o thermal_gov_test && ./thermal_gov_test
@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../drivers/power/exynos/hakios.thermal_gov.h"
+#include "../drivers/power/exynos/thermal/hakios.thermal_gov.h"
 
 static int failures, checks;
 

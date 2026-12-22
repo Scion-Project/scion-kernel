@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/screen_off_test.c: drivers/power/exynos/hakios.screen_off.h on a computer, under the address and undefined-behaviour
+ * tools/screen_off_test.c: drivers/power/exynos/suspend/hakios.screen_off.h on a computer, under the address and undefined-behaviour
  * sanitizers (tools/screen-off-test.sh). What the Galaxy S9's kernel changes while the screen is off (docs/ios27/SLEEP.md).
  *
  * What is checked:
@@ -17,7 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "../drivers/power/exynos/hakios.screen_off.h"
+#include "../drivers/power/exynos/suspend/hakios.screen_off.h"
 
 static unsigned long checks, failures;
 

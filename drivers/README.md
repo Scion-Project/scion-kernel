@@ -16,14 +16,14 @@ drivers/
 ├── soc/lga/            the Tensor G5's own blocks, a folder each: cpm/ (the power-management processor and its mailbox), gpio/ (the pads), i2c/, spi/, spmi/ (its buses), pcie/ (the two ports), gpu/ (the GPU's power and its service in Trusty), restart/ (restart and power-off)
 ├── usb/                dwc3/ (the DesignWare controller in device mode), function/ (CDC-ACM, the log and the console on it), and the SoCs' halves: exynos/, lga/ (the Tensor G5)
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
-├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)
+├── display/            dpu/exynos/ (DECON, DPP), dpu/lga/ (the DC9x00), panel/ (the backlight service; s6e3ha8/, lga/), core/ (timing and pacing)
 ├── media/mfc/          the video codec
 ├── gpu/                adreno/, mali/, pvr/ (PowerVR, the Pixel 10's), vgpu/, and the IOKit object user space talks to
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it); flash/ (the LM3644, the Pixel 10's flashlight)
-├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, codec/ (the speaker amplifiers and codecs; the Pixel 10's, control only)
-├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub); the S9's keys
-├── power/              battery, thermal, PMIC, frequency; exynos/ (TMU, power off), max77705/, max77779/ (the Pixel 10's gauge)
-├── storage/            ufs/ (UFSHCI with per-SoC hooks), ext4, sparse and image devices
+├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, codec/ (cs47l93/, max98/ (the S9's codec and amplifiers), cs35l43/ (the Pixel 10's, control only))
+├── input/              the event queue and buttons; keys/ (one polled key, shared; the Pixel 10's keys), touch/, ssp/ (the sensor hub: hub/ the link and firmware, sensors/ what each sensor's samples become); the S9's keys
+├── power/              battery/, thermal/, pmic/, cpufreq/; exynos/ (cpufreq/, thermal/, suspend/), max77705/, max77779/ (the Pixel 10's gauge)
+├── storage/            ufs/ (host/ UFSHCI with per-SoC hooks, disk/ the block device, partition/ the GPT, guard/ what may be written), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)
 ├── bluetooth/          bcm4361/, the WCN6750's first step
 ├── haptic/             the vibration motors: the rules they share; max77705/ (the S9's), cs40l27/ (the Pixel 10's)

@@ -1,21 +1,21 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # Galaxy S9 (STARLTE) CPU idle (Stage A: c2 + DENIED/backoff + M3 CPD) and suspend-to-idle (Stage B: s2idle +
-# breadcrumb/RST_STAT) policy and state machine (drivers/power/exynos/hakios.sweet_suspend{,_hw}.h) on this host
+# breadcrumb/RST_STAT) policy and state machine (drivers/power/exynos/suspend/hakios.sweet_suspend{,_hw}.h) on this host
 # under ASan/UBSan; then thirty-eight broken copies of the headers must each fail.
 # usage: tools/sweet-suspend-test.sh [seeds]
 set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-hw=drivers/power/exynos/hakios.sweet_suspend_hw.h
-sm=drivers/power/exynos/hakios.sweet_suspend.h
+hw=drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h
+sm=drivers/power/exynos/suspend/hakios.sweet_suspend.h
 cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     tools/sweet_suspend_test.c -o "$tmp/t"
 "$tmp/t" "${1:-500}"
 
 # Broken-variant checks: each single-line mutation of either header must be caught by the test.
-mkdir -p "$tmp/drivers/power/exynos" "$tmp/tools"
+mkdir -p "$tmp/drivers/power/exynos/suspend" "$tmp/tools"
 cp tools/sweet_suspend_test.c "$tmp/tools/"
 n=0
 broken() {

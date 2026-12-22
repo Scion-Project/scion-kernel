@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# Quieter diagnostics while the screen is off (drivers/power/exynos/hakios.quiet_diag.h, the fork's log thread and governor go
+# Quieter diagnostics while the screen is off (drivers/power/exynos/suspend/hakios.quiet_diag.h, the fork's log thread and governor go
 # through it) on this machine: tools/quiet_diag_test.c built against it under the address and undefined-behaviour sanitizers,
 # and run. Then the same test against copies of the header each with one rule broken on purpose: every one must fail.
 # usage: tools/quiet-diag-test.sh
@@ -13,8 +13,8 @@ cc $flags tools/quiet_diag_test.c -o "$tmp/quiet_diag_test"
 "$tmp/quiet_diag_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/power/exynos/hakios.quiet_diag.h
-mkdir -p "$tmp/drivers/power/exynos" "$tmp/tools"
+h=drivers/power/exynos/suspend/hakios.quiet_diag.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/quiet_diag_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

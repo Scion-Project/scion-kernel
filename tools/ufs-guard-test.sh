@@ -1,13 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The write guard of the phone's flash (drivers/storage/ufs/hakios.ufs_guard.h, hakios.ufs_guard_gpt.h, the Pixel 10's list
+# The write guard of the phone's flash (drivers/storage/ufs/guard/hakios.ufs_guard.h, hakios.ufs_guard_gpt.h, the Pixel 10's list
 # hakios.ufs_guard_frankel.h) on this machine: tools/ufs_guard_test.c built against them under the address and
 # undefined-behaviour sanitizers, and run; then against broken copies, one mistake in each, every one of which must compile
 # and must fail.
 # usage: tools/ufs-guard-test.sh
 set -e
 cd "$(dirname "$0")/.."
-src=drivers/storage/ufs
+src=drivers/storage/ufs/guard
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {

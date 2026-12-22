@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/ufshc_upiu_test.c: drivers/storage/ufs/hakios.ufshc_upiu.h on a computer, under the address and
+ * tools/ufshc_upiu_test.c: drivers/storage/ufs/host/hakios.ufshc_upiu.h on a computer, under the address and
  * undefined-behaviour sanitizers (tools/ufshc-upiu-test.sh). hc_refusal() is the one check every command of the kernel's
  * own UFS driver passes before it goes into a slot, and the last thing between a mistake anywhere above it and a write
  * to the phone's flash; the builders are what makes the commands it checks.
@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../drivers/storage/ufs/hakios.ufshc_upiu.h"
+#include "../drivers/storage/ufs/host/hakios.ufshc_upiu.h"
 
 static unsigned long checks, failures;
 

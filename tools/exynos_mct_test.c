@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/exynos_mct_test.c: drivers/power/exynos/hakios.exynos_mct.h on a computer, under the address and
+ * tools/exynos_mct_test.c: drivers/power/exynos/suspend/hakios.exynos_mct.h on a computer, under the address and
  * undefined-behaviour sanitizers (tools/exynos-mct-test.sh). The Exynos 9810's multi-core timer, the part stage 2 of
  * docs/ios27/SLEEP.md needs first.
  *
@@ -22,7 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../drivers/power/exynos/hakios.exynos_mct.h"
+#include "../drivers/power/exynos/suspend/hakios.exynos_mct.h"
 
 static unsigned long checks, failures;
 
