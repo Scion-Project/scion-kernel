@@ -178,10 +178,10 @@ run (on the 10 Pro it did); the replies' exact data types on this panel; which p
 lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. Record the
 extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set.
 
-## Storage: the system image off `userdata`, read only
+## Storage: read only, unless a partition of this port's own is named
 
 The Galaxy S9 mounts `system.apfs` from a partition of its flash and its small root from RAM; this is the same for the Pixel 10 with one
-difference: **no write of any kind**. `frankel_ufs_defconfig` (`devices/frankel`) builds `hakios.ufshc.c` with its `lga` entry and the image says
+difference: **the image writes nothing**. `frankel_ufs_defconfig` (`devices/frankel`) builds `hakios.ufshc.c` with its `lga` entry and the image says
 `ufs_native=4 ufs_native_soc=lga ufs_native_ro=1 system_apfs=ufs_userdata`; init mounts `/dev/ufs_userdata` read only and makes it the root.
 
 | What | Fact | Level |
@@ -195,11 +195,58 @@ difference: **no write of any kind**. `frankel_ufs_defconfig` (`devices/frankel`
 | What does apply from PixOS (Pixel 6a, `soc/google/gs101/docs/08-abl-ufs-shutdown.md`, MIT, nothing copied) | ABL's shutdown leaves the *device* in power-down and the *link* in Hibern8 while the host registers stay on; the cure there is hardware reset + HCE + link startup (Exynos/gs101 registers: do not apply), with "H8 exit + START STOP UNIT" as an untested softer way. Here: the driver already sends START STOP UNIT (ACTIVE) when `bCurrentPowerMode` is not active; `ufs_native_h8exit=1` (off) sends UIC DME_HIBERNATE_EXIT first (`mkimage.sh -U 5 -H`). Untested anywhere | partly guess |
 | G5 vs the 6a | whether ABL shuts the host down at all on `fastboot boot`; Google's kernel assumes it is up ("We assume the power domain is in ON state when enter kernel"); an S2MPU stopped DMA from low RAM on the 6a; none known for a Pixel 10 | unknown |
 
-**Read only, enforced three ways.** The `lga` entry has `.read_only = true`, which sets the controller layer's own fence (`hc_pol.ro`: every data-out command
-and every write refused in `hc_refusal`, and no window can be opened over a partition) and nothing clears it; `ufs_native_write=` and `ufs_write=` then
-find nothing to open. `audit-image.py --ufs-ro` refuses an image whose `.config` or command line could write (`ufs_write`, `ufs_native_write`, `var_hfs`,
-`var_store`, `ufs_native_test` and more), requires `ufs_native_soc=lga` and `ufs_native_ro=1`, and checks the source still has the entry read only. And the
-QEMU test attaches the disk `readonly=on` at the host, so a write could not have landed there either.
+**Read only is the default, enforced four ways.** The `lga` entry has `.read_only = true` (`hc_pol.ro`: no window of `ufs_native_write=`, `ufs_write=` or the
+file volume opens over a partition) and `.guard`, the write guard below, which denies everything until `ufs_native_allow=` names a partition;
+`ufs_native_ro=1` keeps it shut whatever is named. `audit-image.py --ufs-ro` refuses an image whose `.config` or command line could write, requires
+`ufs_native_soc=lga` and `ufs_native_ro=1`, and does not know `ufs_native_allow=`: **no image `mkimage.sh` makes today can write.** And
+`qemu/run-lga-ufs.sh` attaches the disk `readonly=on` at the host, so a write could not have landed there either.
+
+### Writes, and the guard over them
+
+**Written, tested in QEMU, not run on the phone.** The first write on a phone is a step of its own, for the phone's owner to approve; nothing here makes, moves or
+resizes a partition, and there is no partition of this port's own on any phone yet. `ufs_native_allow=NAME[,NAME...]` (own mode, step 5) lets
+partitions that exist already be written, through `/dev/ufs_NAME` (a file system can be mounted from it) and `/dev/rufs_NAME`.
+
+| Part | What it does |
+|---|---|
+| `hakios.ufs_guard.h` | the decisions, in plain C: names, ranges, commands; `tools/ufs-guard-test.sh` checks it and that broken copies of it fail |
+| `hakios.ufs_guard_gpt.h` | both partition tables of a unit, checked against each other; the mark by which a change is seen |
+| `hakios.ufs_guard_frankel.h` | the names never written on this phone, and the only ones this port may give its own (`scion*`, `ios*`, `darwin*`) |
+| `hakios.ufshc_guard.c` | the guard's one state in the controller's driver: armed once, stopped for good, refusals counted and said (`kern.hakios.ufs_guard`) |
+| `hakios.ufs_rw.c` | the block devices of the allowed partitions: any run of bytes, FUA, the cache flush |
+
+The guard is asked in `hc_refusal`, which every command passes twice before a doorbell is rung, so nothing above the controller's driver goes round it. The rules, by
+the names they are counted under:
+
+| Rule | Refuses |
+|---|---|
+| `default-deny` | every write while nothing is allowed: no `ufs_native_allow=`, or one with a name that may not be written (one such name refuses the whole list) |
+| `read-only` | every write under `ufs_native_ro=1` |
+| `never-sent-command` | whatever is not a read, WRITE(10), WRITE(16) or SYNCHRONIZE CACHE(10): FORMAT UNIT, UNMAP, WRITE BUFFER, MODE SELECT, SECURITY PROTOCOL OUT, task management; once armed also START STOP UNIT and every query that writes |
+| `well-known-unit` | RPMB, boot, device, REPORT LUNS |
+| `other-unit` | every general-purpose unit but the one the allowed partitions are on |
+| `partition-table` | everything before the first usable block and after the last: the protective MBR, both GPT headers, both tables |
+| `denied-partition` | any block of a partition on the phone's list: `userdata`, `super`, `metadata`, `misc`, `persist`, `frp`, `devinfo`, `boot*`, `vbmeta*`, `bl*`, `*efs*`, `modem*` and the rest, and every name ending in `_a` or `_b` |
+| `outside-the-partition` | a write not wholly inside one allowed partition |
+| `stopped` | everything after the tables were found changed or unreadable, or the device said write protected |
+
+An allowed name must be in no list of Android's, be one of this port's own patterns, and be found once, on one unit with 4096-byte blocks that is neither a boot unit nor write
+protected. Its blocks come from the GPT read in this run: both headers' and both tables' CRCs right, the copies equal, no partitions overlapping. The tables are read
+again at every opening for writing (a mount) and must be bit for bit what they were; they are not watched between openings.
+
+Errors: a command answered with a unit attention, an abort, busy, or a full queue is sent again, five times at most; one that is not answered in time turns the path off. If the
+device was reset with writes not yet flushed, the next flush fails. FUA goes to the device as FUA. There is no UNMAP, and the devices do not offer it.
+
+**What QEMU shows** (`qemu/lga-ufs-write-test.py`, QEMU 8.2.2, the kernel from `frankel_ufs_defconfig` with the ios-16.5 profile and the guard of the phone): a unit with `userdata`,
+`super`, `metadata`, `scion` and `spare`, a second one beside it; process 1 writes `scion` with eight processes at once and tries the rest; the guard's own test
+hands forbidden commands straight to the slots. From the host, every byte outside `scion` is what it was (SHA-256), every byte of `scion` is the pattern, and QEMU's
+own trace of the SCSI commands has no write outside it. With no list, with `ufs_native_ro=1`, with `userdata` in the list and with a damaged backup table, no write
+command reaches the device; with a table changed under the running kernel, the next opening stops the writes. **What it cannot show**: the same things on the phone's host and
+flash, its real partition names, a device reset, busy or failing under load (QEMU's never is), FUA and the cache at a loss of power, UFS's unit attentions, and iOS writing.
+
+**The file volume in `userdata`** (`docs/no-wipe-filevol.md`) can no longer be written on this phone: `userdata` is on the list, whatever `ufs_native_ro=` says.
+
+### Read-only system image, in QEMU
 
 **What QEMU shows** (`qemu/run-lga-ufs.sh`, QEMU 11.1.3, `-cpu max`, 8 cores, 7 GB, XNU's window 4.2 GB, the QEMU `ufs` device holding a GPT
 (`tools/mkgpt.py`: Pixel-like partition names, `userdata` holding the system image): the shim, the loader, `frankel_ufs` kernel, `ufs_native_soc=lga-qemu`
@@ -263,7 +310,7 @@ It is the flow of the factory image's own module: `ufs.ko` of frankel `cp3a.2610
 
 The link stays at **PWM-G1**: no gear change is written (Google's needs calibration, Adapt and PA_PWRMODE). Enough for NOP OUT, the GPT and a mount; a first look, not SpringBoard's speed.
 
-**Safety.** `hc_pol.ro` stays: `.read_only` on the entry. `fDeviceInit` and START STOP UNIT (a query flag and a power state, no data out) are the same as when the driver enables QEMU's host, and pass `hc_refusal`. Every store of the file is through `cold_wr` and its allow list or `cold_host` and its list; the mails are `cold_mails[]`, the SMC is one function with fixed arguments. `audit-image.py` compares those lists with its own copy, refuses names of PMIC, OTP, fuses, GSA, `bl31`, RPMB in the file, a second SMC or another store, and takes `ufs_native_cold` only with `ufs_native_ro=1` and without `h8exit`.
+**Safety.** `hc_pol.ro` stays: `.read_only` on the entry, and the write guard is in force from before the first command. `fDeviceInit` and START STOP UNIT (a query flag and a power state, no data out) are the same as when the driver enables QEMU's host, and pass `hc_refusal`. Every store of the file is through `cold_wr` and its allow list or `cold_host` and its list; the mails are `cold_mails[]`, the SMC is one function with fixed arguments. `audit-image.py` compares those lists with its own copy, refuses names of PMIC, OTP, fuses, GSA, `bl31`, RPMB in the file, a second SMC or another store, and takes `ufs_native_cold` only with `ufs_native_ro=1` and without `h8exit`.
 
 **The firmware** is an entry of the payload, in RAM from the boot image, not a file in the small root: this code runs before there is a root. `ufs-phy-fw.py vendor_boot.img out.bin`, `mkimage.sh -U 5 -F out.bin`.
 

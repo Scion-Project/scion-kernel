@@ -883,6 +883,7 @@ UCACHE_TRAP	arg	ucache_trap	User space	k	hakios_arm_init.h
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size
 UFS_CHECK	arg	ufs_check	Storage and APFS	k	hakios.ufs.c	
 UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,hakios.ufshc_own.c,loader.c	this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
+UFS_NATIVE_ALLOW	arg	ufs_native_allow	Storage and APFS	k	hakios.ufs_rw.c	the partitions of this port's own that may be written where the flash is Android's too; none by default
 UFS_NATIVE_BENCH	arg	ufs_native_bench	Storage and APFS	k	hakios.ufs.c,hakios.ufs_own.c	
 UFS_NATIVE_BUFFER	hex	ufs_native_buffer	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_CACHED	arg	ufs_native_cached	Storage and APFS	k	hakios.ufshc_shared.c	
@@ -892,10 +893,10 @@ UFS_NATIVE_H8EXIT	arg	ufs_native_h8exit	Storage and APFS	k	hakios.ufshc.c	the Pi
 UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LOG	arg	ufs_native_log	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufs_takeover.c,hakios.ufshc.lga.h,hakios.ufshc_shared.c,init.c	Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
+UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufs_takeover.c,hakios.ufshc.lga.h,hakios.ufshc_shared.c,init.c	Explicitly setting 1 forces all UFS writes off; 0, or nothing, still writes only what a write argument names (ufs_native_allow=, ufs_native_write=)
 UFS_NATIVE_SLOTS	arg	ufs_native_slots	Storage and APFS	k	hakios.ufshc.c,hakios.ufshc_shared.c	
 UFS_NATIVE_SOAK	arg	ufs_native_soak	Storage and APFS	k	hakios.ufs_takeover.c	
-UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs_part.c,hakios.ufs_takeover.c,hakios.ufshc_own.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu
+UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs_part.c,hakios.ufs_takeover.c,hakios.ufshc_own.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's), lga-qemu
 UFS_NATIVE_SPIN	arg	ufs_native_spin	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_STEP	arg	ufs_native_step	Storage and APFS	k	hakios.ufshc.c	own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs)
 UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs_own.c	own mode's test at start: the refusals, and writes put back (2: one block left written)

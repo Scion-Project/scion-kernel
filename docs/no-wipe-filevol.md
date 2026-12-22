@@ -17,7 +17,12 @@ filesystem while XNU is running.
   boot RAM APFS image.
 - `/dev/filevol` reads are mapped through the validated extent list. `system_apfs=filevol`
   selects it as the system image; userland mounts it read-only by default.
-- The in-progress write path opens a UFS whitelist for those physical extents only.
+- **Writes are off on the Pixel 10.** Since the write guard of its flash
+  (`drivers/storage/ufs/hakios.ufs_guard.h`), `userdata` is a partition that is never
+  written, by any route: with `ufs_native_ro=0` the controller's driver refuses the
+  extents, says so, and `/dev/filevol` is read only. What follows describes the route's
+  own checks, which stay in the code behind the guard.
+- The write path opens a UFS whitelist for those physical extents only.
   Enabling it requires `system_apfs=filevol` and an explicitly present
   `ufs_native_ro=0`, on `lga` or `lga-qemu`. Generic `/dev/ufs_*` and `/dev/rufs_*`
   writes remain disabled. Every write is aligned, split at extent boundaries, flushed,
@@ -26,7 +31,8 @@ filesystem while XNU is running.
 
 ## Validation status (2026-12-07, QEMU run #202)
 
-The current evidence is limited to synthetic QEMU:
+The current evidence is limited to synthetic QEMU, and from before the write guard (`qemu/filevol-write-test.py` now
+expects the guard's refusal instead of the in-range write):
 
 - The Frankel UFS path reaches GPT discovery.
 - The bounded file-volume block test passes an in-range write/read-back/restore and refuses an unmapped LBA before issuing the request.

@@ -917,6 +917,7 @@ ufs	kl
 ufs_bench	k
 ufs_check	k
 ufs_native	kl
+ufs_native_allow	k
 ufs_native_bench	k
 ufs_native_buffer	k
 ufs_native_cached	k
