@@ -8,7 +8,8 @@
  *                     /sbin/launchd: this program), and unmounted
  *   otherwise         the root is the partition (rd=ufsroot0). First every file the starts before this one left has to be
  *                     there, byte for byte: ufsroot_have=N says how many of them wrote. Then
- *     ufsroot_uw=1      the root came read only: a file cannot be made; then `mount -uw /`, as iOS's mount-phase-1 does it
+ *     ufsroot_uw=1      the root came read only: a file cannot be made; then `mount -uw /` as iOS's mount_hfs does it in
+ *                       mount-phase-1: the partition's block device opened (EBUSY: it is mounted), then the update by its path
  *     ufsroot_ro=1      the root has to stay read only: neither a file nor `mount -uw /` may work
  *     (writing)         eight processes at once make, rename and delete files of one byte to 300 KB, all flushed to the disk
  *     ufsroot_restart=1 the machine restarted by reboot(2) at the end, the root unmounted on the way; without it the script
@@ -21,7 +22,9 @@
 #define MNT_RDONLY      0x00000001
 #define MNT_UPDATE      0x00010000
 #define MNT_JOURNALED   0x00800000
+#define EBUSY           16
 #define EROFS           30
+#define ROOT_DEVICE     "/dev/ufs_ios_root"
 #define WRITERS         8
 #define FILES           24              /* each writer makes this many; every fourth is deleted again */
 #define BIGGEST         300000
@@ -209,7 +212,7 @@ static int
 check_root(int stays_ro)
 {
 	int ro = asked("ufsroot_uw=1") || stays_ro, bad = 0;
-	long made, update;
+	long made, device, update;
 
 	bad += ((root_flags() & MNT_RDONLY) != 0) != ro;
 	made = make_one();
@@ -218,15 +221,21 @@ check_root(int stays_ro)
 	say();
 	bad += made != (ro ? -EROFS : 0);
 	if (ro) {
-		update = hfs(0, "/", MNT_UPDATE);
-		begin("mount -uw /: ");
+		/* XNU opens no block device that is mounted; mount_hfs says "GetMasterBlock: Error 16" and goes on */
+		device = CALL3(SYS_open, ROOT_DEVICE, O_RDONLY, 0);
+		begin(ROOT_DEVICE " opened: ");
+		number(device);
+		say();
+		bad += device != -EBUSY;
+		update = hfs(ROOT_DEVICE, "/", MNT_UPDATE);
+		begin("mount -uw " ROOT_DEVICE " /: ");
 		number(update);
 		say();
 		made = make_one();
 		begin("a file made in it after that: ");
 		number(made);
 		say();
-		bad += stays_ro ? made == 0 : update != 0 || made != 0;
+		bad += stays_ro ? update != -EROFS || made != -EROFS : update != 0 || made != 0;
 		bad += ((root_flags() & MNT_RDONLY) != 0) != stays_ro;
 	}
 	return bad;
@@ -240,8 +249,8 @@ fill_root(void)
 	long from = CALL3(SYS_open, "/sbin/launchd", O_RDONLY, 0), size = CALL3(SYS_read, from, program, sizeof(program)), to, error;
 	int bad = size <= 0 || size == sizeof(program);
 
-	error = hfs("/dev/ufs_ios_root", "/mnt", 0);
-	begin("/dev/ufs_ios_root mounted at /mnt: ");
+	error = hfs(ROOT_DEVICE, "/mnt", 0);
+	begin(ROOT_DEVICE " mounted at /mnt: ");
 	number(error);
 	say();
 	if (error != 0) {
