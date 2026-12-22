@@ -9,6 +9,6 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tools/max77705_haptic_test.c \
+cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I drivers/haptic tools/max77705_haptic_test.c \
     -o "$tmp/max77705_haptic_test"
 "$tmp/max77705_haptic_test"

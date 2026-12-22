@@ -85,7 +85,7 @@ GROUPS = [
     ("Storage and APFS", r"hakios\.(ufs|ufshc)(_\w+)?\.|hakios\.(filevol|virtio_blk|sparse|apfs_check|exynos_sd)\.|apfs_vfsops\."),
     ("Network", r"hakios\.(net|virtio_net)\."),
     ("USB", r"hakios\.(dwc3|exynos_usb)\."),
-    ("Haptics and torch", r"hakios\.(haptic|torch|s2mpb02_torch)\."),
+    ("Haptics and torch", r"hakios\.(haptic|lga_haptic|torch|s2mpb02_torch)\."),
     ("Chip, thermal and PMIC", r"hakios\.(socinfo|thermal|pmic|exynos_tmu|exynos_poweroff)\."),
     ("Version", r"hakios\.version\."),
     ("CPU, memory and boot", r"hakios\.cpufreq\.|GenericARMPE|loader_return|\(patch\)"),
