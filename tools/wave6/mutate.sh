@@ -11,12 +11,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 name=$(basename "$0" .sh)
 caught=0
+missed=0
 includes=
 
 # build the test with $1 before every other include directory
 build() {
 	# shellcheck disable=SC2086 # lists on purpose
-	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-const-variable -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
+	cc -O0 -g -Wall -Wextra -Werror -Wno-unused-const-variable -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
 	    -Wno-unused-but-set-variable -fsanitize=address,undefined -fno-sanitize-recover=all \
 	    -I "$1" -I drivers/media/codec -I drivers/media/mfc -I drivers/media/wave6 -I tools $includes $sources -o "$tmp/test"
 }
@@ -39,20 +40,27 @@ mutant() { # name, sed expression on the subject
 	sed "$2" "$subject" > "$tmp/m/$(basename "$subject")"
 	if cmp -s "$subject" "$tmp/m/$(basename "$subject")"; then
 		echo "$name: the broken variant '$1' changed nothing: its sed expression is stale"
-		exit 1
+		missed=$((missed + 1))
+		return 0
 	fi
 	if ! build "$tmp/m" >"$tmp/m.log" 2>&1; then
 		echo "$name: the broken variant '$1' does not compile"
-		cat "$tmp/m.log"
-		exit 1
+		head -5 "$tmp/m.log"
+		missed=$((missed + 1))
+		return 0
 	fi
 	if timeout 60 "$tmp/test" >"$tmp/m.log" 2>&1; then
 		echo "$name: NOT CAUGHT: $1"
-		exit 1
+		missed=$((missed + 1))
+		return 0
 	fi
 	caught=$((caught + 1))
 }
 
 done_all() {
+	if [ "$missed" -ne 0 ]; then
+		echo "$name: $missed broken variants not caught, stale or not built; $caught caught"
+		exit 1
+	fi
 	echo "$name: all of $caught broken variants caught"
 }

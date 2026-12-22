@@ -75,7 +75,7 @@ struct model {
 	uint32_t version, std1, feature;
 	uint32_t reasons, instances;            /* latched by the test's interrupt handler */
 	/* one instance */
-	bool open, header, result, flushed, sync_ready;
+	bool open, header, result, flushed, decode_order;
 	uint32_t std, id;
 	struct hdr hdr;
 	uint32_t registered;

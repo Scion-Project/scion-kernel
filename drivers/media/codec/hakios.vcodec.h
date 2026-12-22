@@ -173,7 +173,8 @@ struct vcodec_dec_config {
 struct vcodec_need {
 	uint32_t width, height;         /* coded */
 	uint32_t crop_x, crop_y, crop_w, crop_h;
-	uint32_t stride, rows, y_bytes, uv_bytes;       /* the least a frame's planes are */
+	uint32_t stride, rows;          /* a surface with rows of this many bytes and this many of them holds both planes */
+	uint32_t y_bytes, uv_bytes;     /* the least each plane is */
 	uint32_t frames;                /* how many frames the block may hold at a time */
 };
 

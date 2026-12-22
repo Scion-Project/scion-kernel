@@ -30,6 +30,7 @@ create(void)
 	claim(R(W6_CREATE_STREAM), R(W6_CREATE_STREAM_BYTES), "the stream buffer");
 	claim((uint32_t)TEMP_BASE, chip.temp, "the scratch area");
 	M.open = true;
+	M.decode_order = R(W6_CREATE_DISPLAY_MODE) == 1;
 	M.header = M.result = false;
 	M.registered = 0;
 	memset(M.pic, 0, sizeof(M.pic));
@@ -156,7 +157,7 @@ show(bool drain)
 			}
 		}
 	}
-	if (first >= 0 && (drain || R(W6_CREATE_DISPLAY_MODE) == 1 || waiting > M.hdr.reorder)) {
+	if (first >= 0 && (drain || M.decode_order || waiting > M.hdr.reorder)) {
 		M.shown_y = M.pic[first].y;
 		M.pic[first].lent = false;
 	} else if (drain) {
@@ -275,7 +276,7 @@ model_dec_result(void)
 		R(W6_RD_SAMPLES) = h->chroma << 8 | h->depth << 4 | 8;
 		R(W6_RD_CROP_H) = h->crop_l << 16 | h->crop_r;
 		R(W6_RD_CROP_V) = h->crop_t << 16 | h->crop_b;
-		R(W6_RD_FBC_COUNT) = h->refs - (h->motion > 0);
+		R(W6_RD_FBC_COUNT) = h->refs > 0 ? h->refs - (h->motion > 0) : 0;
 		R(W6_RD_MOTION_COUNT) = h->refs;
 		R(W6_RD_REORDER) = h->reorder;
 		return;
