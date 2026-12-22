@@ -115,6 +115,10 @@ In the repository:
   eb0a987 (11 November 2026) the ESR and FAR of the implementation-specific error panic in osfmk/arm64/sleh.c (from
   platform-error-name-address.patch), by its contributors, under the same notice and licence; each place names its origin.
   docs/UPSTREAM-SYNC-2026-11-18.md lists what else was read and why it was left.
+  From UniXNU at 6281515 (22 December 2026), in the fork's scion/xnu-12377, by its contributors, under the same notice and
+  licence: a demand swap-in read at I/O tier 0 (macos-swapin-io-priority.patch, PR #403), CCSIDR_EL1 in its 64-bit format
+  (arm64-ccidx-cache-info.patch) and no proc_rele(NULL) at shutdown (shutdown-initproc-fault-and-proc-rele-guard.patch).
+  docs/UPSTREAM-SYNC-2026-12-22.md lists what was left and why.
 - NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
   LICENSES/BSD-2-Clause-Patent-UniXNU.txt): the signed air.abs_diff lowering (larger minus smaller) in
   tools/mesa/air/air_intrinsics.c, from its air_to_nir.cpp at e82098e (11 December 2026), by its contributors.
