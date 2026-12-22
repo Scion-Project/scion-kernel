@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1138 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1140 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (86)
+# Drivers built in (87)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -195,6 +195,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 
 # the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"): ... [hakios.lga_gpio.c]
 # CONFIG_HAKIOS_LGA_GPIO is not set
+
+# the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's ... [hakios.lga_gsa.c]
+# CONFIG_HAKIOS_LGA_GSA is not set
 
 # the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by ... [hakios.lga_pcie.c]
 # CONFIG_HAKIOS_LGA_PCIE is not set
@@ -2332,7 +2335,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (351)
+# User space (352)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2883,6 +2886,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_gpu.c (kernel)
 # CONFIG_LGA_GPU is not set
+
+# a look, reading only: the version, the size, what is waiting, whether the SMMU lets a buffer through
+# CONFIG_LGA_GSA is not set
 
 # NULL with the bus powered, on I2C, its lines high and the block found
 # CONFIG_LGA_I2C is not set

@@ -439,6 +439,7 @@ lga_flash_max_s	k
 lga_flash_ms	k
 lga_gpio	k
 lga_gpu	k
+lga_gsa	k
 lga_haptic	k
 lga_haptic_max	k
 lga_haptic_ms	k
