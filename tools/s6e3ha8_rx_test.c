@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The Galaxy S9 panel's reads (drivers/display/panel/hakios.s6e3ha8_rx.h) against a made-up DSIM and panel: an RX FIFO
+ * The Galaxy S9 panel's reads (drivers/display/panel/s6e3ha8/hakios.s6e3ha8_rx.h) against a made-up DSIM and panel: an RX FIFO
  * whose words land at set moments of a pretend clock, and a panel that answers each request by a script -- among them
  * what phone 2 showed on every boot (an error report first, the answer late; an earlier answer still streaming in).
  * Each case checks the bytes, the tries and the time taken. Then the same cases with broken variants of the reads
@@ -13,7 +13,7 @@
 
 static unsigned ha8_rx_mutation;
 #define HA8_RX_MUTATION(n) (ha8_rx_mutation == (n))
-#include "../drivers/display/panel/hakios.s6e3ha8_rx.h"
+#include "../drivers/display/panel/s6e3ha8/hakios.s6e3ha8_rx.h"
 
 #define FIFO_MAX 1024
 

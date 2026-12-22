@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# Which of the S9 sensor hub's log records reach the console (drivers/input/ssp/hakios.ssp_logmask.h, hakios.ssp.c goes
+# Which of the S9 sensor hub's log records reach the console (drivers/input/ssp/hub/hakios.ssp_logmask.h, hakios.ssp.c goes
 # through it) on this machine: tools/ssp_logmask_test.c built against it under the address and undefined-behaviour
 # sanitizers, and run; then broken copies of the header, each of which must fail.
 set -e
@@ -12,8 +12,8 @@ cc $flags tools/ssp_logmask_test.c -o "$tmp/ssp_logmask_test"
 "$tmp/ssp_logmask_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/input/ssp/hakios.ssp_logmask.h
-mkdir -p "$tmp/drivers/input/ssp" "$tmp/tools"
+h=drivers/input/ssp/hub/hakios.ssp_logmask.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/ssp_logmask_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

@@ -224,7 +224,7 @@ answering them so that wifid stops retrying.
 
 ## sweetsleep= (system sleep on the S9 line, off by default)
 
-The bits (drivers/power/exynos/hakios.sweet_suspend_hw.h; the wait loop is osfmk/arm64/sweet_suspend.c in the fork):
+The bits (drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h; the wait loop is osfmk/arm64/sweet_suspend.c in the fork):
 
 | bit | name | what it does |
 |---|---|---|

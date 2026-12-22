@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The storage driver's write filter (drivers/storage/ufs/hakios.ufs_wfilter.h, what hakios.ufs.c's ufs_write() and its
+ * The storage driver's write filter (drivers/storage/ufs/guard/hakios.ufs_wfilter.h, what hakios.ufs.c's ufs_write() and its
  * choice of the write partition ask) on a computer: a Galaxy S9's partition table as the loader gives it (a 64 GB
  * SM-G960F, LUN 0, blocks of 4096: names and block ranges only), hostile writes and hostile tables, and the old
  * decision (ufs_write() and the selection loop as they were before the header, copied below) compared with the new one
@@ -13,7 +13,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "../drivers/storage/ufs/hakios.ufs_wfilter.h"
+#include "../drivers/storage/ufs/guard/hakios.ufs_wfilter.h"
 
 static int fails, checks;
 

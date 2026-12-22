@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* drivers/input/ssp/hakios.ssp_logmask.h on the host (tools/ssp-logmask-test.sh); the hub text below is made up. */
+/* drivers/input/ssp/hub/hakios.ssp_logmask.h on the host (tools/ssp-logmask-test.sh); the hub text below is made up. */
 #include <stdio.h>
 #include <string.h>
-#include "../drivers/input/ssp/hakios.ssp_logmask.h"
+#include "../drivers/input/ssp/hub/hakios.ssp_logmask.h"
 
 static int bad;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); bad++; } } while (0)

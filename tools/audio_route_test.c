@@ -1,6 +1,6 @@
 /*
  * The headphone route on a computer (tools/audio-route-test.sh):
- *   the CS47L93's jack (drivers/audio/codec/hakios.cs47l93_jack.h): the value phones have logged reads as nothing
+ *   the CS47L93's jack (drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h): the value phones have logged reads as nothing
  *   plugged in, a change is taken after three equal reads and not before, bounces are ignored, the volume's cap holds;
  *   HakiosAudio.driver's decisions (userland/src/hakios_audio_route.h): which device shows a jack in which scope, and
  *   whose samples the kernel is given, over a made-up session of plugging in, playing and pulling out; the earpiece's

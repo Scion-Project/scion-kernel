@@ -105,7 +105,7 @@ brightness, a double, in it; from `kern_SwapSetBrightness` the record (the frame
 double at `+0x35e`. With bit 512 the framebuffer decodes it on change (integer arithmetic, no floating point in the kernel): a value up to 1.0 is a fraction of
 255, above that nits, taken through the S6E3HA8 table (`hakios_panel_brightness_nits`: the lowest level whose luminance row reaches it), with a floor of
 16/255 so that a misread value never leaves the panel dark; `SWEET FB: swap brightness X -> panel level N` says what it did. A `setProperties` of a
-number under a key that starts with `brightness` (iOS 16.5's path) goes to the panel too. The panel driver is `drivers/display/panel/hakios.s6e3ha8.c`
+number under a key that starts with `brightness` (iOS 16.5's path) goes to the panel too. The panel driver is `drivers/display/panel/s6e3ha8/hakios.s6e3ha8.c`
 as it is for iOS 16.5, taken to this tree by `0428`; on the phone it read the panel's ID, MTP and gamma, and the calculation agreed with Samsung's.
 
 **Not seen working**: the slider was not moved on the phone (the scripted drag drew a few frames and no swap brightness line). If nothing logs when the

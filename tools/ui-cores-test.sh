@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# Which cores the scheduler is offered while the interface is in use (drivers/power/exynos/hakios.ui_cores.h, the fork's
+# Which cores the scheduler is offered while the interface is in use (drivers/power/exynos/cpufreq/hakios.ui_cores.h, the fork's
 # governor goes through it) on this machine: tools/ui_cores_test.c built against it under the address and
 # undefined-behaviour sanitizers, and run. Then the same test against copies of the header each with one rule broken on
 # purpose: every one must fail.
@@ -14,8 +14,8 @@ cc $flags tools/ui_cores_test.c -o "$tmp/ui_cores_test"
 "$tmp/ui_cores_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/power/exynos/hakios.ui_cores.h
-mkdir -p "$tmp/drivers/power/exynos" "$tmp/tools"
+h=drivers/power/exynos/cpufreq/hakios.ui_cores.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/ui_cores_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

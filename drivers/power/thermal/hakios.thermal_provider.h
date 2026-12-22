@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The SoC's temperature, whichever phone: the driver that reads a phone's sensors registers here
- * (hakios_thermal_register()), and drivers/power/hakios.thermal_provider.c publishes what it reads under the one set of
+ * (hakios_thermal_register()), and drivers/power/thermal/hakios.thermal_provider.c publishes what it reads under the one set of
  * names, kern.hakios.thermal_max_mc, thermal_hottest, thermal_sensors and thermal_reads, and hands the hottest to other
  * drivers (hakios_thermal_max_mc()). The POCO's Qualcomm TSENS (hakios.thermal.c, thermal=1) and the Galaxy S9's
  * Exynos TMU (hakios.exynos_tmu.c, tmu=2) both register; the first to register keeps the names.

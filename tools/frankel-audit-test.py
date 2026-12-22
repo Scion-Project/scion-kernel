@@ -9,14 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_TOOL = ROOT / "tools" / "hakios-config.py"
 AUDIT = ROOT / "devices" / "frankel" / "audit-image.py"
 SHIM = ROOT / "socs" / "lga" / "shim"
-UFS_SOURCE = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc.c"
-UFS_POLICY = ROOT / "drivers" / "storage" / "ufs" / "hakios.ufshc_upiu.h"
+UFS_SOURCE = ROOT / "drivers" / "storage" / "ufs" / "host" / "hakios.ufshc.c"
+UFS_POLICY = ROOT / "drivers" / "storage" / "ufs" / "host" / "hakios.ufshc_upiu.h"
 UFS_DIR = ROOT / "drivers" / "storage" / "ufs"
 
 
 def ufs_text(prefix):
     """the driver's files of one layer read as one text (hakios.ufshc_*.c the controller, hakios.ufs_*.c the block side)"""
-    files = sorted(p for p in UFS_DIR.glob(prefix + "*.c") if prefix != "hakios.ufs" or not p.name.startswith("hakios.ufshc"))
+    files = sorted(p for p in UFS_DIR.rglob(prefix + "*.c") if prefix != "hakios.ufs" or not p.name.startswith("hakios.ufshc"))
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 FILEVOL = ROOT / "drivers" / "storage" / "hakios.filevol.c"
 USER_INIT = ROOT / "userland" / "src" / "init.c"
@@ -146,7 +146,7 @@ def main():
         if count != 1:
             raise SystemExit("frankel-audit-test: could not locate the LGA read-only declaration")
         altered_root = temp / "altered-source"
-        altered_file = altered_root / "drivers" / "storage" / "ufs" / "hakios.ufshc.c"
+        altered_file = altered_root / "drivers" / "storage" / "ufs" / "host" / "hakios.ufshc.c"
         altered_file.parent.mkdir(parents=True)
         altered_file.write_text(changed, encoding="utf-8")
         audit(ufs_ro, ro_args, ufs_root=altered_root, success=False,

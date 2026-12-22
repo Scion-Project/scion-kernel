@@ -4,7 +4,7 @@ Scion's iOS 27 kernel already cooled the Exynos 9810 in three separate places. T
 was missing. It then describes the governor added on top of them (`thermgov=`; `thermgov=1`, which applies the caps, is the kernel's default since 10 Dec (xnu#85, with the tuned release of #536; the tuned release has been replayed on phone 1's readings, not yet run on a phone; `thermgov=0` turns it off); `thermgov=2` steps and says its levels but caps nothing) and the reasons for its
 numbers. It also lists its boot arguments, sysctls and log lines, and what it costs.
 
-The rule is the plain C header [`drivers/power/exynos/hakios.thermal_gov.h`](../../drivers/power/exynos/hakios.thermal_gov.h),
+The rule is the plain C header [`drivers/power/exynos/thermal/hakios.thermal_gov.h`](../../drivers/power/exynos/thermal/hakios.thermal_gov.h),
 which `profiles/ios-27.copy` copies to `bsd/sys/`. It is tested on the host by
 [`tools/thermal_gov_test.c`](../../tools/thermal_gov_test.c) (`sh tools/thermal-gov-test.sh`, a step of `check.yml`). The
 fork's `bsd/dev/hakios.exynos_tmu.c` steps the rule with every TMU reading. `hakios.exynos_cpufreq.c` applies the CPU caps
