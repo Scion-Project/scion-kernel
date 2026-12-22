@@ -1,7 +1,15 @@
 10-macho-a64e.sh
 80-metal-ca.sh
+81-m2v-cache.sh
+82-mtl2-native.sh
+83-metal-everywhere.sh
 85-textdata-restore.sh
 90-sensors.sh
 91-wifi.sh
 92-audio-bt.sh
 93-modem.sh
+94-camera.sh
+95-video.sh
+96-macho-lse.sh
+97-hevc-enc.sh
+98-gnss.sh
