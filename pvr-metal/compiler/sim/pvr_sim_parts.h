@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* The parts of the simulator among themselves (pvr_sim.h is what others use). */
+#ifndef PVR_SIM_PARTS_H
+#define PVR_SIM_PARTS_H
+
+#include "pvr_sim.h"
+
+#include <stddef.h>
+#include <string.h>
+
+/* the first thing that is wrong is the one that is told */
+bool pvr_sim_stop(struct pvr_sim *sim, const char *why);
+
+/* pvr_sim_registers.c: the bank and the number are what the instruction's fields say. false: stopped */
+bool pvr_sim_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t *out);
+/* the same when only the bits of `needed` are looked at: of some constants no more is known */
+bool pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t needed, uint32_t *out);
+bool pvr_sim_put(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t value, enum pvr_sim_unit unit);
+/* what a register holds, to change half of it; 0 when there is nothing yet */
+bool pvr_sim_old(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t *out);
+bool pvr_sim_get_pair(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint64_t *out);
+void pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float);
+bool pvr_sim_predicate(struct pvr_sim *sim, bool for_float, bool *out);
+void pvr_sim_wait(struct pvr_sim *sim, uint32_t fine, uint32_t sync);
+
+/* one instruction of each kind */
+bool pvr_sim_float(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_integer(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_bits(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_convert(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_math(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in);
+
+static inline float
+pvr_sim_as_float(uint32_t bits)
+{
+	float f;
+
+	memcpy(&f, &bits, sizeof(f));
+	return f;
+}
+
+static inline uint32_t
+pvr_sim_as_bits(float f)
+{
+	uint32_t bits;
+
+	memcpy(&bits, &f, sizeof(bits));
+	return bits;
+}
+
+/* pvr_sim_half.c */
+float pvr_sim_from_half(uint16_t half);
+uint16_t pvr_sim_to_half(float f);
+
+#endif /* PVR_SIM_PARTS_H */
