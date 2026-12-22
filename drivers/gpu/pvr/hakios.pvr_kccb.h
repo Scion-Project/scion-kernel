@@ -12,8 +12,8 @@
  * A return word with any other bit beside "executed" is an error, not a success with a note.
  *
  * The caller holds one lock around post, orders its writes (pvr_kccb_post writes the command, then the index: a
- * barrier belongs after each, which is the caller's `flush`), and rings the firmware afterwards (a write of 0 to the
- * core's MTS_SCHEDULE register): a ring without a command is harmless, a command without a ring waits for the next.
+ * barrier belongs after each, which is the caller's `flush`), and rings the firmware afterwards (PVR_MTS_KERNEL
+ * into the core's PVR_MTS_SCHEDULE): a ring without a command is harmless, a command without a ring waits for the next.
  *
  * Source: the stock driver's rules as the Pixel 10 Pro port wrote them down and ran them (Anders Madsen,
  * blazer_gpu_tipc.c and FIRMWARE.md, MIT; see NOTICE). Not yet run by this kernel on a phone.
@@ -24,6 +24,9 @@
 #include <stdint.h>
 #include "hakios.pvr_fwshare.h"
 
+/* the register that rings the firmware, and what is written for "a command from the kernel" */
+#define PVR_MTS_SCHEDULE        0xb00u
+#define PVR_MTS_KERNEL          0u
 #define PVR_KCCB_DATA_MAX       (PVR71_SZ_KCCB_CMD - PVR71_CMD_DATA)   /* a command's payload, in bytes */
 
 enum {

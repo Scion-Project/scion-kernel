@@ -611,7 +611,7 @@ REGTRACE	arg	regtrace	CPU, memory and boot	k	(patch)
 RETURN_CPU	arg	return_cpu	CPU, memory and boot	k	loader_return.c	
 RETURN_PANIC	arg	return_panic	CPU, memory and boot	k	loader_return.c	
 ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
-ROOTRW	arg	rootrw	CPU, memory and boot	k	(patch)	
+ROOTRW	arg	rootrw	Storage and APFS	k	(patch),hakios.ufs_dev.c	
 RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c,starlte_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 RTC_PMIC_SET	arg	rtc_pmic_set	CPU, memory and boot	k	(patch)	
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
@@ -917,7 +917,7 @@ UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs_own.c	own mode
 UFS_NATIVE_VERIFY	arg	ufs_native_verify	Storage and APFS	k	hakios.ufs_takeover.c	
 UFS_NATIVE_WRITE	arg	ufs_native_write	Storage and APFS	k	hakios.ufs_own.c	own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
 UFS_PROBE	arg	ufs_probe	Loader	l	loader.c	
-UFS_ROOT	arg	ufs_root	CPU, memory and boot	k	(patch),frankel_stubs.c	
+UFS_ROOT	arg	ufs_root	Storage and APFS	k	(patch),frankel_stubs.c,hakios.ufs_dev.c	
 UFS_WRITE_GUID	arg	ufs_write_guid	Loader	l	loader.c	
 UFSCACHE	arg	ufscache	User space	k	herolte_ufs.c,sweet_ufs.c	
 UFSHB	arg	ufshb	CPU, memory and boot	k	(patch)	

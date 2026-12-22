@@ -143,14 +143,14 @@ drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
 # and lga-qemu entries, ufs_native=, ufs_native_soc=, ufs_native_ro=1) and the generic PCI host bridge it needs under QEMU.
 # Built only by the FRANKEL board (bsd/conf/files: optional scion_frankel); copied for every ios-27 tree, compiled by none other.
 drivers/virtio/hakios.pci.c bsd/dev/hakios.pci.c
-drivers/storage/ufs/hakios.ufshc_crypto.h bsd/dev/hakios.ufshc_crypto.h
-drivers/storage/ufs/hakios.ufs_encrypt.h bsd/dev/hakios.ufs_encrypt.h
-drivers/storage/ufs/hakios.ufs_encrypt_open.h bsd/dev/hakios.ufs_encrypt_open.h
 drivers/storage/ufs/disk/hakios.ufs.c bsd/dev/hakios.ufs.c
 drivers/storage/ufs/host/hakios.ufshc.c bsd/dev/hakios.ufshc.c
 drivers/storage/ufs/host/hakios.ufshc.h bsd/dev/hakios.ufshc.h
 drivers/storage/ufs/host/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
 drivers/storage/ufs/host/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
+drivers/storage/ufs/crypto/hakios.ufshc_crypto.h bsd/dev/hakios.ufshc_crypto.h
+drivers/storage/ufs/crypto/hakios.ufs_encrypt.h bsd/dev/hakios.ufs_encrypt.h
+drivers/storage/ufs/crypto/hakios.ufs_encrypt_open.h bsd/dev/hakios.ufs_encrypt_open.h
 drivers/storage/ufs/partition/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
 drivers/storage/ufs/guard/hakios.ufs_wfilter.h bsd/dev/hakios.ufs_wfilter.h
 drivers/storage/ufs/guard/hakios.ufs_guard.h bsd/dev/hakios.ufs_guard.h
@@ -158,14 +158,14 @@ drivers/storage/ufs/guard/hakios.ufs_guard_gpt.h bsd/dev/hakios.ufs_guard_gpt.h
 drivers/storage/ufs/guard/hakios.ufs_guard_frankel.h bsd/dev/hakios.ufs_guard_frankel.h
 drivers/storage/ufs/disk/hakios.ufs_filevol.h bsd/dev/hakios.ufs_filevol.h
 drivers/storage/hakios.filevol.c bsd/dev/hakios.filevol.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_crypto.c bsd/dev/hakios.ufshc_crypto.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_encrypt.c bsd/dev/hakios.ufshc_encrypt.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_encrypt_gsa.c bsd/dev/hakios.ufs_encrypt_gsa.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
 drivers/storage/ufs/disk/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
+drivers/storage/ufs/crypto/hakios.ufshc_crypto.c bsd/dev/hakios.ufshc_crypto.c optional scion_frankel
+drivers/storage/ufs/crypto/hakios.ufshc_encrypt.c bsd/dev/hakios.ufshc_encrypt.c optional scion_frankel
+drivers/storage/ufs/crypto/hakios.ufs_encrypt_gsa.c bsd/dev/hakios.ufs_encrypt_gsa.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc_exynos9810.c bsd/dev/hakios.ufshc_exynos9810.c optional scion_frankel
 drivers/storage/ufs/guard/hakios.ufshc_guard.c bsd/dev/hakios.ufshc_guard.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc_lga.c bsd/dev/hakios.ufshc_lga.c optional scion_frankel
@@ -268,7 +268,9 @@ drivers/soc/lga/gpu/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h
 drivers/soc/lga/gpu/hakios.lga_gpu_ta.h bsd/dev/hakios.lga_gpu_ta.h
 drivers/soc/lga/gpu/hakios.lga_gpu_fw.h bsd/dev/hakios.lga_gpu_fw.h
 drivers/soc/lga/gpu/hakios.lga_gpu_service.c bsd/dev/hakios.lga_gpu_service.c optional scion_frankel
-drivers/soc/lga/gpu/hakios.lga_gpu_service.h bsd/dev/hakios.lga_gpu_service.h
+drivers/soc/lga/gpu/hakios.lga_gpu.h bsd/dev/hakios.lga_gpu.h
+drivers/soc/lga/gpu/hakios.lga_gpu_boot.c bsd/dev/hakios.lga_gpu_boot.c optional scion_frankel
+drivers/soc/lga/gpu/hakios.lga_gpu_boot.h bsd/dev/hakios.lga_gpu_boot.h
 # the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
 drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
 drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h

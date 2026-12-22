@@ -84,7 +84,7 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Touch | the FT3683U read on SPI bus 20 (`lga_touch=`, docs/pixel10-touch.md); fingers go to the fork's `sweet_hid_touch()` | stock device tree, Google's GPL-2.0 modules (facts) | written and host-tested, not run on a phone |
 | USB | none (DWC3 at 0x0C400000) | | missing; the S9's dwc3 console is refused on this board |
 | PMIC / charging | none, read or write; the S9 PMIC entry points are answered "no" (`frankel_stubs.c`) | | missing by design; any write needs the owner's go |
-| GPU | none: software rendering (CoreAnimation's CPU path, CoreImage software context) | PowerVR DXT-48-1536 | missing; expect no GPU for a long time |
+| GPU | nothing that draws yet: software rendering (CoreAnimation's CPU path, CoreImage software context). The PowerVR driver's first steps (`lga_gpu=1` to `6`): the core powered and identified, its firmware handed over, started and asked how it is | `hakios.lga_gpu.c`, `hakios.lga_gpu_boot.c` | written and host-tested, not run on a phone; expect no GPU for a long time |
 | Wi-Fi / BT / modem | none | | out of scope |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
@@ -138,9 +138,10 @@ Mac mini, QEMU 11.1.3 (Homebrew), `-M virt,virtualization=on,gic-version=4 -cpu 
 
 **Where it stops, and why:** `mount-phase-1` runs `mount -uw /`; `mount_hfs` gets `Read-only file system` because the UFS block device
 of this driver never writes (by design on this SoC), `mount` exits 1 and launchd, for which that task is critical, panics
-(`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes); a writable root on the
-Pixel is a decision for later (see the first-test plan: the system image goes in `userdata`, written by the owner, and the kernel
-writes nothing). Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
+(`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes). The driver can write since, but
+only inside a partition `ufs_native_allow=` names, and never in `userdata`: `rd=ufsroot0 ufs_root=NAME ufs_native_allow=NAME rootrw=1` is shown in
+QEMU with the ios-16.5 kernel ([pixel10-bringup.md](../pixel10-bringup.md)), not yet with this one. Which partition that is on a phone, and how it comes to be,
+is its owner's decision; the first-test plan has the system image in `userdata`, and the kernel writes nothing. Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
 `cs_enforcement_disable=1 cs_integrity_skip=1` arguments), and the NULL copy in `hakios.ufs.c`.
 
 What QEMU cannot show: Google's firmware state (ABL, the SMMU, whether the UFS host is up), the real cores' behaviour (`-cpu max` is
