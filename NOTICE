@@ -73,6 +73,12 @@ In the repository:
   (research/ios26-gpu-r1/s1/src/blazer_gpu_tipc.c, hmfw_s1_layout.h, s1/tests/inc/blazer_gpu_fwif.h and
   research/ios26-gpu-native-r1/FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen), whose
   firmware started and answered a health check from them on a Pixel 10 Pro. Rewritten here as tested plain C.
+- The Pixel 10's GPU memory and queues (drivers/gpu/pvr/mmu/, queue/ and recovery/, drivers/soc/lga/gpu/hakios.lga_gpu_work.h):
+  the page tables' form and the order they are written in, the contexts' and jobs' layout, what counts as done, and the two
+  ways back from a hang are the same port's design notes (research/ios26-gpu-native-r1/MMU.md, CCB-KICK.md, FENCE-UFO.md and
+  FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen). None of its code is here. A few numbers its notes
+  leave out (the page size registers' fields, the "forget" command's, the reset message's last ones) were read in Google's
+  published headers of the vendor's driver (dual MIT/GPL-2.0).
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
   drivers/soc/lga/i2c/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,

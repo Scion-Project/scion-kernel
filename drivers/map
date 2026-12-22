@@ -381,6 +381,8 @@ soc/lga/gpu bsd/dev/hakios.lga_gpu_service.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.h
+soc/lga/gpu bsd/dev/hakios.lga_gpu_work.c
+soc/lga/gpu bsd/dev/hakios.lga_gpu_work.h
 soc/trusty bsd/dev/hakios.trusty.c
 soc/trusty bsd/dev/hakios.trusty.h
 soc/trusty bsd/dev/hakios.trusty_ffa.h
@@ -393,6 +395,15 @@ gpu/pvr bsd/dev/hakios.pvr_core.h
 gpu/pvr bsd/dev/hakios.pvr_fwif_71.h
 gpu/pvr bsd/dev/hakios.pvr_fwshare.h
 gpu/pvr bsd/dev/hakios.pvr_kccb.h
+gpu/pvr/mmu bsd/dev/hakios.pvr_pool.h
+gpu/pvr/mmu bsd/dev/hakios.pvr_mmu.h
+gpu/pvr/mmu bsd/dev/hakios.pvr_heap.h
+gpu/pvr/mmu bsd/dev/hakios.pvr_vm.h
+gpu/pvr/queue bsd/dev/hakios.pvr_fwif_71_job.h
+gpu/pvr/queue bsd/dev/hakios.pvr_ring.h
+gpu/pvr/queue bsd/dev/hakios.pvr_queue.h
+gpu/pvr/recovery bsd/dev/hakios.pvr_fwmsg.h
+gpu/pvr/recovery bsd/dev/hakios.pvr_recovery.h
 soc/lga/spmi bsd/dev/hakios.lga_spmi.c
 soc/lga/spmi bsd/dev/hakios.lga_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi.h

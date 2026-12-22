@@ -281,6 +281,8 @@ drivers/soc/lga/gpu/hakios.lga_gpu_service.c bsd/dev/hakios.lga_gpu_service.c op
 drivers/soc/lga/gpu/hakios.lga_gpu.h bsd/dev/hakios.lga_gpu.h
 drivers/soc/lga/gpu/hakios.lga_gpu_boot.c bsd/dev/hakios.lga_gpu_boot.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_boot.h bsd/dev/hakios.lga_gpu_boot.h
+drivers/soc/lga/gpu/hakios.lga_gpu_work.c bsd/dev/hakios.lga_gpu_work.c optional scion_frankel
+drivers/soc/lga/gpu/hakios.lga_gpu_work.h bsd/dev/hakios.lga_gpu_work.h
 # the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
 drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
 drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h
@@ -294,6 +296,15 @@ drivers/gpu/pvr/hakios.pvr_core.h bsd/dev/hakios.pvr_core.h
 drivers/gpu/pvr/hakios.pvr_fwif_71.h bsd/dev/hakios.pvr_fwif_71.h
 drivers/gpu/pvr/hakios.pvr_fwshare.h bsd/dev/hakios.pvr_fwshare.h
 drivers/gpu/pvr/hakios.pvr_kccb.h bsd/dev/hakios.pvr_kccb.h
+drivers/gpu/pvr/mmu/hakios.pvr_pool.h bsd/dev/hakios.pvr_pool.h
+drivers/gpu/pvr/mmu/hakios.pvr_mmu.h bsd/dev/hakios.pvr_mmu.h
+drivers/gpu/pvr/mmu/hakios.pvr_heap.h bsd/dev/hakios.pvr_heap.h
+drivers/gpu/pvr/mmu/hakios.pvr_vm.h bsd/dev/hakios.pvr_vm.h
+drivers/gpu/pvr/queue/hakios.pvr_fwif_71_job.h bsd/dev/hakios.pvr_fwif_71_job.h
+drivers/gpu/pvr/queue/hakios.pvr_ring.h bsd/dev/hakios.pvr_ring.h
+drivers/gpu/pvr/queue/hakios.pvr_queue.h bsd/dev/hakios.pvr_queue.h
+drivers/gpu/pvr/recovery/hakios.pvr_fwmsg.h bsd/dev/hakios.pvr_fwmsg.h
+drivers/gpu/pvr/recovery/hakios.pvr_recovery.h bsd/dev/hakios.pvr_recovery.h
 # the Pixel 10's SPMI bus (lga_spmi=), read only, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
 # the MAX77779's fuel gauge and charger state (max77779=), handed to HakiosBattery
 drivers/soc/lga/spmi/hakios.lga_spmi.c bsd/dev/hakios.lga_spmi.c optional scion_frankel

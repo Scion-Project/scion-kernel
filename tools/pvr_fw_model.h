@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * A small model of a PowerVR core's firmware for the tests: it reads the kernel's ring, runs contexts' rings, writes
+ * fences and sends messages, all in an array that stands for the GPU's reserved memory. It is written from the
+ * layout's description and shares only the numbers with the code under test. What a real firmware would trip over
+ * (a pointer out of place, a head in the wrong place, a ring overrun, a page table it cannot walk) counts in `wrong`.
+ */
+#ifndef PVR_FW_MODEL_H
+#define PVR_FW_MODEL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "hakios.pvr_fwif_71.h"
+#include "hakios.pvr_fwif_71_job.h"
+#include "hakios.pvr_fwshare.h"
+
+#define FW_CONTEXTS 16
+static uint32_t *mem;
+static struct {
+	unsigned wrong, unflushed, rings;
+	uint32_t ran[4096], n_ran;              /* jobs done: context id << 16 | number */
+	uint32_t context[FW_CONTEXTS], n_contexts, end[FW_CONTEXTS];
+	uint32_t forgets, types[4096], n_types;
+	bool hold_forget, hold_jobs, deaf;      /* told to do nothing of one kind, or nothing at all */
+	uint32_t hang_job;                      /* the job (as in ran) that never finishes */
+	bool hung;
+	uint32_t reserved_pa;
+} fw;
+
+static uint32_t m(uint32_t off) { return mem[off / 4]; }
+static uint64_t m64(uint32_t off) { return (uint64_t)mem[off / 4 + 1] << 32 | mem[off / 4]; }
+
+static void
+wr32(void *ctx, uint32_t off, uint32_t value)
+{
+	(void)ctx;
+	if ((off & 3) || off < PVR71_MAIN_HEAP || off >= PVR71_RAW_SIZE) {
+		fw.wrong++;
+		return;
+	}
+	mem[off / 4] = value;
+	fw.unflushed++;
+}
+
+static uint32_t
+rd32(void *ctx, uint32_t off)
+{
+	(void)ctx;
+	if ((off & 3) || off < PVR71_MAIN_HEAP || off >= PVR71_RAW_SIZE) {
+		fw.wrong++;
+		return 0xffffffffu;
+	}
+	return mem[off / 4];
+}
+
+static void flush(void *ctx) { (void)ctx; fw.unflushed = 0; }
+
+/* a pointer as the firmware holds it, to `len` bytes of the shared part */
+static uint32_t
+fw_at(uint32_t pointer, uint32_t len)
+{
+	const uint32_t off = pointer - PVR71_VA_UNCACHED;
+	if (pointer < PVR71_VA_UNCACHED + PVR71_MAIN_HEAP || off > PVR71_RAW_SIZE - len || (off & 3)) {
+		fw.wrong++;
+		return PVR71_MAIN_HEAP;
+	}
+	return off;
+}
+
+static bool
+fw_step(uint32_t slot)
+{
+	const uint32_t cx = fw.context[slot], ctl = fw_at(m(cx), 0x20), ring = fw_at(m(cx + 4), PVR71_RING_SIZE), id = m(cx + 0x6c);
+	uint32_t r = m(ctl + 4), type, size, number;
+
+	if (r == fw.end[slot]) {
+		return false;
+	}
+	if (r + 16 > PVR71_RING_SIZE || (r & 7)) {
+		fw.wrong++;
+		return false;
+	}
+	type = m(ring + r);
+	size = m(ring + r + 4);
+	number = m(ring + r + 8);
+	fw.wrong += r + 16 + size > PVR71_RING_SIZE || (size & 7) || m(ring + r + 12) != number;
+	if (size > PVR71_RING_SIZE - r - 16) {
+		return false;
+	}
+	switch (type) {
+	case 0x2abc00d4:
+		fw.wrong += size == 0;
+		for (uint32_t i = 0; i < size; i += 8) {
+			if (m(fw_at(m(ring + r + 16 + i), 4)) != m(ring + r + 20 + i)) {
+				mem[(cx + 0x60) / 4] = m(ring + r + 16 + i);
+				return false;
+			}
+		}
+		break;
+	case 0x2abc00d5:
+		fw.wrong += size != 8;
+		if (fw.hold_jobs) {
+			return false;
+		}
+		if (fw.hang_job == (id << 16 | number)) {
+			fw.hung = true;
+			return false;
+		}
+		mem[fw_at(m(ring + r + 16), 4) / 4] = m(ring + r + 20);
+		fw.ran[fw.n_ran++ % 4096] = id << 16 | number;
+		break;
+	case 0x2abc80d2:
+		fw.wrong += size != 0;
+		break;
+	case 0x2abc80cd:
+		fw.wrong += size == 0 || m(cx + 0xe0) != 4;
+		for (uint32_t i = 0; i < size; i += 4) {
+			fw.wrong += m(ring + r + 16 + i) != (number << 16 | i / 4);     /* what the test puts there */
+		}
+		break;
+	case 0x2abc00dd:
+		fw.wrong += r + 16 + size != PVR71_RING_SIZE;
+		break;
+	default:
+		fw.wrong++;
+		return false;
+	}
+	r = (r + 16 + size) & (PVR71_RING_SIZE - 1);
+	mem[(ctl + 4) / 4] = r;
+	mem[(ctl + 8) / 4] = r;
+	return true;
+}
+
+static void
+fw_kick(uint32_t cmd)
+{
+	const uint32_t cx = fw_at(m(cmd + 8), PVR71_SZ_CONTEXT), mc = fw_at(m(cx + 0x68), 0x40);
+	uint32_t i;
+
+	fw.wrong += m(cmd + 0x10) != PVR71_RING_SIZE - 1 || m(cmd + 0x14) != 0 || (m(cmd + 0xc) & 15) != 0 || m(cmd + 0xc) >= PVR71_RING_SIZE;
+	fw.wrong += m64(cx + 8) != PVR71_RAW_HEAP_VA + (m(cx + 4) & ~PVR71_VA_UNCACHED) || m(cx + 0x24) != 2 || m(cx + 0x84) >> 24 != 0;
+	fw.wrong += m(fw_at(m(cx), 0x20) + 0xc) != PVR71_RING_SIZE - 1 || m(fw_at(m(cx), 0x20)) != 0;
+	fw.wrong += m64(mc) < fw.reserved_pa + PVR71_MAIN_HEAP || m64(mc) >= fw.reserved_pa + PVR71_RAW_SIZE || (m64(mc) & 0xfff) || m(mc + 8) != 0xffffffffu;
+	for (i = 0; i < fw.n_contexts && fw.context[i] != cx; i++) {
+	}
+	if (i == fw.n_contexts) {
+		if (i == FW_CONTEXTS) {
+			fw.wrong++;
+			return;
+		}
+		fw.context[fw.n_contexts++] = cx;
+	}
+	fw.end[i] = m(cmd + 0xc);
+}
+
+/* everything it can do now */
+static void
+fw_run(const struct pvr_share *s)
+{
+	bool more = true;
+
+	fw.wrong += fw.unflushed != 0;
+	if (fw.deaf) {
+		return;
+	}
+	while (m(s->kccb_ctl + 4) != m(s->kccb_ctl)) {
+		const uint32_t slot = m(s->kccb_ctl + 4), cmd = s->kccb + slot * PVR71_SZ_KCCB_CMD;
+		fw.types[fw.n_types++ % 4096] = m(cmd);
+		if (m(cmd) == PVR71_CMD_FORGET && fw.hold_forget) {
+			break;
+		}
+		switch (m(cmd)) {
+		case 0x2abc0065:
+			fw_kick(cmd);
+			break;
+		case 0x2abc0066:
+			fw.wrong += m(cmd + 8) != 0x807;
+			mem[fw_at(m(cmd + 12), 4) / 4] = m(cmd + 16);
+			fw.forgets++;
+			break;
+		case 0x2abc00c8:
+			fw.wrong += m(cmd + 8) != 1 || m(cmd + 12) != 1;
+			mem[(s->sysdata + 8) / 4] = 0;
+			break;
+		case PVR71_CMD_HEALTH:
+		case PVR71_CMD_STATEFLAGS:
+			break;
+		default:
+			fw.wrong++;
+		}
+		mem[(s->kccb_rtn + slot * 4) / 4] |= 1;
+		mem[(s->kccb_ctl + 4) / 4] = (slot + 1) & 0x3ff;
+	}
+	while (more) {
+		more = false;
+		for (uint32_t i = 0; i < fw.n_contexts; i++) {
+			more |= fw_step(i);
+		}
+	}
+}
+
+/* a message for the kernel: its words from the type on. false: the ring is full */
+static bool
+fw_say(const struct pvr_share *s, const uint32_t *words, uint32_t n)
+{
+	const uint32_t w = m(s->fwccb_ctl), next = (w + 1) & 0x1f;
+
+	if (next == m(s->fwccb_ctl + 4)) {
+		return false;
+	}
+	memset(&mem[(s->fwccb + w * 0x70) / 4], 0, 0x70);
+	memcpy(&mem[(s->fwccb + w * 0x70) / 4], words, n * 4);
+	mem[s->fwccb_ctl / 4] = next;
+	return true;
+}
+
+#endif

@@ -1,0 +1,251 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * Work for a PowerVR core: a context the firmware knows, its ring (hakios.pvr_ring.h), and which jobs are done.
+ * Plain C with no kernel headers (tools/pvr_queue_test.c runs it against a model of the firmware's side).
+ *
+ * A job is done when the firmware has written the job's own number into the job's own word, and by nothing else: not
+ * when the firmware took the announcement, not on an interrupt (which only says "look"), not after a time. Each of
+ * the last 64 jobs has a word; a new job whose word may still be looked at, by this side or by another queue's fence,
+ * is refused until it is not. Jobs of one queue run in the order they came. A job may wait for a job of another queue:
+ * the firmware compares for "equal", which is why the word may not be used again under a fence.
+ *
+ * A job that never finishes does not free anything by being old. pvr_queue_kill() gives up on all that is not
+ * done, says so to whoever asks, and the queue takes no more work: only for a context that is no longer the
+ * firmware's, after it was reset or the core lost its power (hakios.pvr_recovery.h).
+ *
+ * The caller holds one lock around everything here and the kernel's ring, and rings the firmware after a send.
+ */
+#ifndef _HAKIOS_PVR_QUEUE_H_
+#define _HAKIOS_PVR_QUEUE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "hakios.pvr_kccb.h"
+#include "hakios.pvr_pool.h"
+#include "hakios.pvr_ring.h"
+
+#define PVR_QUEUE_JOBS          64u             /* on their way at once, in one queue */
+#define PVR_QUEUE_WAITS         4u              /* other queues' jobs one job can wait for */
+#define PVR_QUEUE_OPEN          0xc0de0000u     /* in the word after the jobs': a fence that is always open */
+#define PVR_QUEUE_PAGES         4u              /* context; ring control and the jobs' words; ring (2) */
+#define PVR_QUEUE_WORDS         0x800u          /* in the second page */
+
+enum {
+	PVR_QUEUE_BAD = -1,     /* a job that is not whole, or waits for one that was never sent */
+	PVR_QUEUE_FULL = -2,    /* later */
+	PVR_QUEUE_DEAD = -3,    /* killed: open another */
+};
+
+enum pvr_job_state { PVR_JOB_UNKNOWN, PVR_JOB_WAITING, PVR_JOB_DONE, PVR_JOB_FAILED };
+
+struct pvr_queue;
+
+struct pvr_wait {
+	struct pvr_queue *queue;
+	uint32_t number;
+};
+
+struct pvr_queue {
+	const struct pvr_share_io *io;
+	struct pvr_ring ring;
+	uint32_t pages;                         /* its memory; the context block is at the start */
+	uint32_t id;                            /* what the firmware calls it in a message */
+	uint32_t sent, done;                    /* the last job's number of each; 0: none yet */
+	uint32_t failed_from;                   /* killed: the first job that was not done */
+	bool dead;
+	uint16_t watched[PVR_QUEUE_JOBS];       /* fences of other queues' jobs on this word */
+	struct pvr_wait waits[PVR_QUEUE_JOBS][PVR_QUEUE_WAITS];
+};
+
+static inline uint32_t
+pvr_queue_word(const struct pvr_queue *q, uint32_t number)
+{
+	return q->pages + PVR_POOL_PAGE + PVR_QUEUE_WORDS + (number % PVR_QUEUE_JOBS) * 4u;
+}
+
+/* memctx: the address space's block (struct pvr_vm). name: for the firmware's own notes */
+static inline int
+pvr_queue_open(struct pvr_queue *q, struct pvr_pool *pool, uint32_t memctx, uint32_t engine, uint32_t id, const char *name,
+    void (*flush)(void *ctx))
+{
+	const struct pvr_share_io *io = pool->io;
+	uint32_t cx, ctl, ring;
+
+	__builtin_memset(q, 0, sizeof(*q));     /* not by assignment: it is too large for a kernel's stack */
+	q->io = io;
+	q->id = id;
+	cx = q->pages = pvr_pool_take(pool, PVR_QUEUE_PAGES);
+	if (cx == 0) {
+		return PVR_QUEUE_FULL;
+	}
+	ctl = cx + PVR_POOL_PAGE;
+	ring = cx + 2 * PVR_POOL_PAGE;
+	q->ring = (struct pvr_ring){ .io = io, .ctl = ctl, .bytes = ring };
+	io->wr32(io->ctx, ctl + PVR71_RG_MASK, PVR71_RING_SIZE - 1);
+	io->wr32(io->ctx, ctl + PVR_QUEUE_WORDS + PVR_QUEUE_JOBS * 4u, PVR_QUEUE_OPEN);
+	io->wr32(io->ctx, cx + PVR71_CX_RING_CTL, PVR71_VA_UNCACHED | ctl);
+	io->wr32(io->ctx, cx + PVR71_CX_RING, PVR71_VA_UNCACHED | ring);
+	pvr_share_w64(io, cx + PVR71_CX_RING_VA, PVR71_RAW_HEAP_VA + ring);
+	io->wr32(io->ctx, cx + PVR71_CX_FLAGS, PVR71_CX_FLAGS_STOCK);
+	io->wr32(io->ctx, cx + PVR71_CX_MEMCTX, PVR71_VA_UNCACHED | memctx);
+	io->wr32(io->ctx, cx + PVR71_CX_ID, id);
+	io->wr32(io->ctx, cx + PVR71_CX_ENGINE, engine);
+	for (uint32_t i = 0, end = 0; i < PVR71_CX_NAME_LEN && !end; i += 4) {
+		uint32_t word = 0;
+		for (uint32_t k = 0; k < 4 && !end; k++) {
+			end = name[i + k] == 0 || i + k == PVR71_CX_NAME_LEN - 1;       /* the last one stays 0 */
+			word |= end ? 0 : (uint32_t)(unsigned char)name[i + k] << (8 * k);
+		}
+		io->wr32(io->ctx, cx + PVR71_CX_NAME + i, word);
+	}
+	flush(io->ctx);
+	return 0;
+}
+
+static inline enum pvr_job_state
+pvr_queue_job(const struct pvr_queue *q, uint32_t number)
+{
+	if (number == 0 || (int32_t)(q->sent - number) < 0) {
+		return PVR_JOB_UNKNOWN;
+	}
+	if (q->dead && (int32_t)(number - q->failed_from) >= 0) {
+		return PVR_JOB_FAILED;
+	}
+	return (int32_t)(q->done - number) >= 0 ? PVR_JOB_DONE : PVR_JOB_WAITING;
+}
+
+static inline void
+pvr_queue_unwatch(struct pvr_queue *q, uint32_t number)
+{
+	for (uint32_t i = 0; i < PVR_QUEUE_WAITS; i++) {
+		struct pvr_wait *w = &q->waits[number % PVR_QUEUE_JOBS][i];
+		if (w->queue != NULL) {
+			w->queue->watched[w->number % PVR_QUEUE_JOBS]--;
+			w->queue = NULL;
+		}
+	}
+}
+
+/* what the firmware wrote taken in, oldest first; how many jobs that finished */
+static inline uint32_t
+pvr_queue_look(struct pvr_queue *q)
+{
+	uint32_t n = 0;
+
+	while (!q->dead && q->done != q->sent) {
+		const uint32_t next = q->done + 1;
+		if (q->io->rd32(q->io->ctx, pvr_queue_word(q, next)) != next) {
+			break;
+		}
+		q->done = next;
+		pvr_queue_unwatch(q, next);
+		n++;
+	}
+	return n;
+}
+
+/*
+ * One job sent. waits: other queues' jobs it is not to start before; those already done cost nothing, and one that
+ * failed fails this. Its number, 1 and up, in *number. 0 or a negative; after anything but 0 nothing was sent.
+ */
+static inline int
+pvr_queue_send(struct pvr_queue *q, const struct pvr_share *s, uint32_t type, const uint32_t *body, uint32_t body_words,
+    const struct pvr_wait *waits, uint32_t n_waits, uint32_t *number, void (*flush)(void *ctx))
+{
+	const struct pvr_fence open = { pvr_queue_word(q, 0) + PVR_QUEUE_JOBS * 4u, PVR_QUEUE_OPEN };
+	const uint32_t next = q->sent + 1;
+	struct pvr_fence fences[PVR_QUEUE_WAITS + 1];
+	struct pvr_job job = { .type = type, .body = body, .body_words = body_words, .fences = fences,
+		.done = { pvr_queue_word(q, next), next }, .number = next };
+	uint32_t kick[7] = { PVR71_VA_UNCACHED | q->pages, 0, PVR71_RING_SIZE - 1 };
+	int end, slot;
+
+	if (q->dead) {
+		return PVR_QUEUE_DEAD;
+	}
+	if (n_waits > PVR_QUEUE_WAITS || next == 0) {
+		return next == 0 ? PVR_QUEUE_DEAD : PVR_QUEUE_BAD;      /* four thousand million jobs: open another */
+	}
+	if (q->sent - q->done >= PVR_QUEUE_JOBS || q->watched[next % PVR_QUEUE_JOBS] != 0) {
+		return PVR_QUEUE_FULL;
+	}
+	for (uint32_t i = 0; i < n_waits; i++) {
+		switch (pvr_queue_job(waits[i].queue, waits[i].number)) {
+		case PVR_JOB_DONE:
+			break;
+		case PVR_JOB_WAITING:
+			if (waits[i].queue != q) {      /* its own queue's jobs come first anyway */
+				fences[job.n_fences++] = (struct pvr_fence){ pvr_queue_word(waits[i].queue, waits[i].number), waits[i].number };
+			}
+			break;
+		default:
+			return PVR_QUEUE_BAD;
+		}
+	}
+	if ((job.n_fences & 1) == 0) {
+		fences[job.n_fences++] = open;
+	}
+	end = pvr_ring_write(&q->ring, &job);
+	if (end < 0) {
+		return end == PVR_RING_FULL ? PVR_QUEUE_FULL : PVR_QUEUE_BAD;
+	}
+	kick[1] = (uint32_t)end;
+	slot = pvr_kccb_post(q->io, s, PVR71_CMD_KICK, kick, 7, 0, flush);
+	if (slot < 0) {
+		return slot == PVR_KCCB_FULL ? PVR_QUEUE_FULL : PVR_QUEUE_BAD;
+	}
+	pvr_ring_commit(&q->ring, (uint32_t)end);
+	for (uint32_t i = 0, k = 0; i < n_waits; i++) {
+		if (waits[i].queue != q && pvr_queue_job(waits[i].queue, waits[i].number) == PVR_JOB_WAITING) {
+			waits[i].queue->watched[waits[i].number % PVR_QUEUE_JOBS]++;
+			q->waits[next % PVR_QUEUE_JOBS][k++] = waits[i];
+		}
+	}
+	q->sent = *number = next;
+	return 0;
+}
+
+/*
+ * No more from this one: what is done stays done (looked at once more), the rest failed. How many failed. The words of
+ * the failed are written here, the only time this side does: another queue's job that waits for one would wait for
+ * ever. It runs with what is there, as under the stock driver, and pvr_queue_job() says what became of the one before.
+ */
+static inline uint32_t
+pvr_queue_kill(struct pvr_queue *q)
+{
+	uint32_t failed;
+
+	if (q->dead) {
+		return 0;
+	}
+	(void)pvr_queue_look(q);
+	failed = q->sent - q->done;
+	for (uint32_t n = q->done + 1; n != q->sent + 1; n++) {
+		pvr_queue_unwatch(q, n);
+		q->io->wr32(q->io->ctx, pvr_queue_word(q, n), n);
+	}
+	q->failed_from = q->done + 1;
+	q->dead = true;
+	return failed;
+}
+
+/* its memory given back: when nothing of it is on its way and no other queue waits for it. The context has to have
+ * left the firmware as well: a clean-up, a reset or a power cut, which the caller knows */
+static inline bool
+pvr_queue_close(struct pvr_queue *q, struct pvr_pool *pool)
+{
+	if (q->pages == 0 || (!q->dead && q->done != q->sent)) {
+		return false;
+	}
+	for (uint32_t i = 0; i < PVR_QUEUE_JOBS; i++) {
+		if (q->watched[i] != 0) {
+			return false;
+		}
+	}
+	(void)pvr_pool_give(pool, q->pages, PVR_QUEUE_PAGES);
+	__builtin_memset(q, 0, sizeof(*q));
+	q->dead = true;
+	return true;
+}
+
+#endif /* _HAKIOS_PVR_QUEUE_H_ */

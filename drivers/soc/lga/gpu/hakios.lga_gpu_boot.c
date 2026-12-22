@@ -6,13 +6,13 @@
  *   lga_gpu=5   the memory the firmware and this kernel share laid out, the core powered, the firmware started
  *   lga_gpu=6   ... and two commands sent to it: the stock driver's "are you there", and one that changes nothing
  *               and has to come back executed
+ *   lga_gpu=7.. and on to hakios.lga_gpu_work.c
  *
  * The shared memory is the 30 MiB after the firmware's private 2 MiB in the same reserved range (gpu_fw in the
  * device tree), which the boot loader keeps out of the kernel's memory. It is mapped uncached, as the firmware uses it.
  *
- * After this the core stays on with its firmware running until the phone restarts: nothing here can stop it, and
- * after a minute without work it asks to be switched off, which is not answered yet. A step for a test of a few
- * minutes, not for a phone in use.
+ * After this the core stays on with its firmware running until the phone restarts, and after a minute without work
+ * it asks to be switched off, which is not answered yet. A step for a test of a few minutes, not for a phone in use.
  *
  * Sources: hakios.lga_gpu_boot.h's. This code has not run on a phone.
  */
@@ -63,12 +63,12 @@ wait_ms(void *ctx __unused, uint32_t ms)
 	IOSleep(ms);
 }
 
-/* The only call to the monitor made here; its function and argument are constants. */
+/* The only call to the monitor made here; its function is a constant, and `what` one of two. */
 static uint32_t
-monitor_start(void *ctx __unused)
+monitor(uint64_t what)
 {
 	register uint64_t x0 __asm__ ("x0") = LGA_GPU_SMC;
-	register uint64_t x1 __asm__ ("x1") = LGA_GPU_SMC_START;
+	register uint64_t x1 __asm__ ("x1") = what;
 	register uint64_t x2 __asm__ ("x2") = 0;
 	register uint64_t x3 __asm__ ("x3") = 0;
 	const boolean_t were = ml_set_interrupts_enabled(FALSE);
@@ -79,8 +79,20 @@ monitor_start(void *ctx __unused)
 	return (uint32_t)x0;
 }
 
+static uint32_t
+monitor_start(void *ctx __unused)
+{
+	return monitor(LGA_GPU_SMC_START);
+}
+
+static uint32_t
+monitor_stop(void *ctx __unused)
+{
+	return monitor(LGA_GPU_SMC_STOP);
+}
+
 static const struct lga_gpu_boot_hw hw = {
-	{ shared_wr, shared_rd, NULL }, core_power, monitor_start, ring, flush, wait_ms,
+	{ shared_wr, shared_rd, NULL }, core_power, monitor_start, ring, flush, wait_ms, monitor_stop,
 };
 
 void
@@ -111,6 +123,13 @@ hakios_lga_gpu_boot(uint32_t mode)
 		say("lga_gpu: NOT CLEAN: the firmware has a message nobody asked for, type %x: it had trouble of its own\n", s.trouble);
 	} else {
 		say("lga_gpu: no trouble reported by the firmware\n");
+	}
+	if (mode >= 7) {
+		if (why == NULL && s.trouble == 0) {
+			hakios_lga_gpu_work(mode, &hw, &s);
+		} else {
+			say("lga_gpu: no work is given to a firmware that is not well\n");
+		}
 	}
 	hakios_lga_gpu_survey();
 }

@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * An address space on a PowerVR core: page tables (hakios.pvr_mmu.h), the heaps buffers get their addresses from
+ * (hakios.pvr_heap.h), the block the firmware knows it by, and the rule that makes taking memory away safe.
+ * Plain C with no kernel headers (tools/pvr_mmu_test.c).
+ *
+ * The rule. The GPU remembers what it read from page tables. A change to them holds only once the firmware has been
+ * told to forget, has done it, and has written the number it was given with that command. So here:
+ *   work may be sent for an address space only when every change to it is known to hold   pvr_vm_settled()
+ *   memory that was unmapped goes back to its owner, and its address to the heap, not before   pvr_vm_release()
+ * A firmware that does not answer in time has not forgotten: the memory stays taken until it does or the core lost its power.
+ *
+ * That no job still uses a buffer when it is unmapped is the queue's business (hakios.pvr_queue.h), and the caller's.
+ */
+#ifndef _HAKIOS_PVR_VM_H_
+#define _HAKIOS_PVR_VM_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "hakios.pvr_fwif_71_job.h"
+#include "hakios.pvr_heap.h"
+#include "hakios.pvr_kccb.h"
+#include "hakios.pvr_mmu.h"
+
+/* one for the core: the "forget" commands, counted, and the word the firmware writes each one's number to */
+struct pvr_forget {
+	const struct pvr_share_io *io;
+	uint32_t word;                  /* an offset in the reserved range */
+	uint32_t sent;
+};
+
+enum pvr_heap_kind { PVR_HEAP_GENERAL, PVR_HEAP_PDS, PVR_HEAP_USC, PVR_HEAPS };
+
+struct pvr_vm {
+	struct pvr_mmu mmu;
+	struct pvr_heap heap[PVR_HEAPS];
+	uint32_t shift[PVR_HEAPS];      /* the GPU's page size in each */
+	uint32_t memctx;                /* the firmware's block, an offset in the reserved range */
+	struct pvr_forget *forget;
+	uint32_t holds_after;           /* the "forget" that makes the last change hold */
+};
+
+enum pvr_buffer_state { PVR_BUFFER_NONE, PVR_BUFFER_MAPPED, PVR_BUFFER_LEAVING };
+
+struct pvr_buffer {
+	struct pvr_range range;         /* its address, once pvr_vm_reserve() gave one */
+	enum pvr_heap_kind kind;
+	enum pvr_buffer_state state;
+	uint32_t gone_after;            /* leaving: the "forget" after which nothing remembers it */
+};
+
+static inline int
+pvr_forget_init(struct pvr_forget *f, struct pvr_pool *pool)
+{
+	*f = (struct pvr_forget){ .io = pool->io, .word = pvr_pool_take(pool, 1) };
+	return f->word != 0 ? 0 : -1;
+}
+
+/* the command sent; the slot it is in, or pvr_kccb_post()'s negative with nothing counted. The caller rings */
+static inline int
+pvr_forget_send(struct pvr_forget *f, const struct pvr_share *s, void (*flush)(void *ctx))
+{
+	const uint32_t cmd[3] = { PVR71_FORGET_ALL, PVR71_VA_UNCACHED | f->word, f->sent + 1 };
+	const int slot = pvr_kccb_post(f->io, s, PVR71_CMD_FORGET, cmd, 3, 0, flush);
+
+	if (slot >= 0) {
+		f->sent++;
+	}
+	return slot;
+}
+
+/* has the firmware done number `n`? 1, 0: not yet, -1: the word holds a number never sent */
+static inline int
+pvr_forget_done(const struct pvr_forget *f, uint32_t n)
+{
+	const uint32_t done = f->io->rd32(f->io->ctx, f->word);
+
+	if ((int32_t)(f->sent - done) < 0) {
+		return -1;
+	}
+	return (int32_t)(done - n) >= 0;
+}
+
+/* the core was without power: it remembers nothing, and the commands not answered never will be */
+static inline void
+pvr_forget_power_lost(struct pvr_forget *f)
+{
+	f->sent++;                      /* also for what was changed since the last command */
+	f->io->wr32(f->io->ctx, f->word, f->sent);
+}
+
+/* ranges: the core's four page size registers as read. PVR_MMU_BAD: a heap has a page size this does not build */
+static inline int
+pvr_vm_init(struct pvr_vm *vm, struct pvr_pool *pool, struct pvr_forget *forget, uint64_t reserved_pa,
+    const uint64_t ranges[PVR_MMU_RANGES], void (*flush)(void *ctx))
+{
+	static const uint64_t base[PVR_HEAPS] = { PVR_HEAP_GENERAL_BASE, PVR_HEAP_PDS_BASE, PVR_HEAP_USC_BASE };
+	static const uint64_t size[PVR_HEAPS] = { PVR_HEAP_GENERAL_SIZE, PVR_HEAP_PDS_SIZE, PVR_HEAP_USC_SIZE };
+	int why;
+
+	*vm = (struct pvr_vm){ .forget = forget };
+	for (uint32_t i = 0; i < PVR_HEAPS; i++) {
+		vm->shift[i] = pvr_mmu_shift(ranges, base[i], size[i]);
+		if (vm->shift[i] != 12 && vm->shift[i] != 14) {
+			return PVR_MMU_BAD;
+		}
+		pvr_heap_init(&vm->heap[i], base[i], size[i], 1ull << 14);      /* addresses by the kernel's pages, whichever the GPU's */
+	}
+	if ((why = pvr_mmu_init(&vm->mmu, pool, reserved_pa, flush)) != PVR_MMU_OK) {
+		return why;
+	}
+	vm->memctx = pvr_pool_take(pool, 1);
+	if (vm->memctx == 0) {
+		pvr_mmu_destroy(&vm->mmu);
+		return PVR_MMU_FULL;
+	}
+	pvr_share_w64(pool->io, vm->memctx + PVR71_MC_ROOT_PA, reserved_pa + vm->mmu.root);
+	pool->io->wr32(pool->io->ctx, vm->memctx + PVR71_MC_REGISTER_SET, PVR71_MC_NO_SET);
+	flush(pool->io->ctx);
+	vm->holds_after = forget->sent;
+	return PVR_MMU_OK;
+}
+
+/* an address for `size` bytes, nothing behind it yet. b: zeroed, or released */
+static inline int
+pvr_vm_reserve(struct pvr_vm *vm, struct pvr_buffer *b, enum pvr_heap_kind kind, uint64_t size, uint64_t align)
+{
+	if (b->state != PVR_BUFFER_NONE || (uint32_t)kind >= PVR_HEAPS) {
+		return PVR_MMU_BAD;
+	}
+	if (pvr_heap_take(&vm->heap[kind], &b->range, size, align) != 0) {
+		return PVR_MMU_FULL;
+	}
+	b->kind = kind;
+	b->state = PVR_BUFFER_MAPPED;
+	return PVR_MMU_OK;
+}
+
+/* a piece of the buffer's memory put behind its address. Holds once pvr_vm_settled() */
+static inline int
+pvr_vm_back(struct pvr_vm *vm, const struct pvr_buffer *b, uint64_t off, uint64_t pa, uint64_t len, int read_only)
+{
+	if (b->state != PVR_BUFFER_MAPPED || off > b->range.size || len > b->range.size - off) {
+		return PVR_MMU_BAD;
+	}
+	vm->holds_after = vm->forget->sent + 1;
+	return pvr_mmu_map(&vm->mmu, b->range.va + off, pa, len, vm->shift[b->kind], read_only);
+}
+
+/* no page of it mapped any more; its memory and address stay taken until pvr_vm_release() */
+static inline void
+pvr_vm_unmap(struct pvr_vm *vm, struct pvr_buffer *b)
+{
+	if (b->state != PVR_BUFFER_MAPPED) {
+		return;
+	}
+	(void)pvr_mmu_unmap(&vm->mmu, b->range.va, b->range.size, vm->shift[b->kind]);
+	b->gone_after = vm->holds_after = vm->forget->sent + 1;
+	b->state = PVR_BUFFER_LEAVING;
+}
+
+/* true: the GPU cannot reach it, the memory is the caller's again. false: not yet, or never unmapped */
+static inline bool
+pvr_vm_release(struct pvr_vm *vm, struct pvr_buffer *b)
+{
+	if (b->state != PVR_BUFFER_LEAVING || pvr_forget_done(vm->forget, b->gone_after) != 1) {
+		return false;
+	}
+	(void)pvr_heap_give(&vm->heap[b->kind], &b->range);
+	*b = (struct pvr_buffer){ .state = PVR_BUFFER_NONE };
+	return true;
+}
+
+/* does every change so far hold: may work that uses this address space be sent */
+static inline bool
+pvr_vm_settled(const struct pvr_vm *vm)
+{
+	return pvr_forget_done(vm->forget, vm->holds_after) == 1;
+}
+
+/* true when it is gone. false: buffers are left in it, or a change does not hold yet. No context of it may be left */
+static inline bool
+pvr_vm_destroy(struct pvr_vm *vm)
+{
+	for (uint32_t i = 0; i < PVR_HEAPS; i++) {
+		if (vm->heap[i].first != NULL) {
+			return false;
+		}
+	}
+	if (!pvr_vm_settled(vm)) {
+		return false;
+	}
+	(void)pvr_pool_give(vm->mmu.pool, vm->memctx, 1);
+	pvr_mmu_destroy(&vm->mmu);
+	vm->memctx = 0;
+	return true;
+}
+
+#endif /* _HAKIOS_PVR_VM_H_ */

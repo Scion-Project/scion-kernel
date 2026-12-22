@@ -115,6 +115,13 @@ hakios_lga_gpu_ring(void)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
+uint64_t
+hakios_lga_gpu_reg64(uint32_t off)
+{
+	struct pvr_io io = lga_gpu_core_io(&hw);
+	return off <= PVR_SURVEY_BYTES - 8 ? pvr_rd64(&io, off) : 0;
+}
+
 static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
