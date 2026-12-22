@@ -140,7 +140,10 @@ Mac mini, QEMU 11.1.3 (Homebrew), `-M virt,virtualization=on,gic-version=4 -cpu 
 of this driver never writes (by design on this SoC), `mount` exits 1 and launchd, for which that task is critical, panics
 (`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes). The driver can write since, but
 only inside a partition `ufs_native_allow=` names, and never in `userdata`: `rd=ufsroot0 ufs_root=NAME ufs_native_allow=NAME rootrw=1` is shown in
-QEMU with the ios-16.5 kernel ([pixel10-bringup.md](../pixel10-bringup.md)), not yet with this one. Which partition that is on a phone, and how it comes to be,
+QEMU with the ios-16.5 kernel ([pixel10-bringup.md](../pixel10-bringup.md)), not yet with this one. The two messages mean two things: `GetMasterBlock: Error 16 opening
+/dev/ufs_NAME` is XNU's usual answer for the device of a mounted volume, with the guard open too, and `mount_hfs` goes on after it; `Read-only file system`
+is a partition the guard does not let be written (no `ufs_native_allow=NAME`, or `ufs_native_ro=1`, which `qemu/frankel-ios27-gate.sh` gives, or a drive
+QEMU has read only). Which partition that is on a phone, and how it comes to be,
 is its owner's decision; the first-test plan has the system image in `userdata`, and the kernel writes nothing. Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
 `cs_enforcement_disable=1 cs_integrity_skip=1` arguments), and the NULL copy in `hakios.ufs.c`.
 
