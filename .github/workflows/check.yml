@@ -411,6 +411,8 @@ jobs:
         run: sh tools/pstore-ram-test.sh
       - name: How the Pixel 10's kernel leaves a run (hakios.lga_restart.h) - which PSCI call for power-off, restart and a panic, the timed restart's bounds - and sixteen mistakes each caught (sanitizers)
         run: sh tools/lga-restart-test.sh
+      - name: One polled key (hakios.key_state.h), shared by the Galaxy S9's and the Pixel 10's - debounce, a key held at the start, two at once - against the lines the S9 ran before they were shared, a million looks, and thirteen mistakes each caught (sanitizers)
+        run: sh tools/key-state-test.sh
       - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/smartdv-spmi-test.sh
       - name: The Pixel 10's GPU from off to a powered, clocked, identified PowerVR core and back (hakios.lga_gpu_seq.h, hakios.pvr_core.h) against a model that counts any access while the subsystem is off, the core touched behind a closed gate or without a valid clock, the messages of its service in Trusty (hakios.lga_gpu_ta.h), and thirty-four mistakes each caught (sanitizers)

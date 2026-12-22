@@ -13,8 +13,8 @@
  * Read only: the firmware has left the pins as Android wants them. A pin set to anything else is not taken for a key.
  *
  * A thread polls DAT at 100 Hz and takes a change when two reads agree (Android debounces for 5 ms). A key seen held
- * before it was ever released is ignored until it is. Power is the side button (HAKIOS_BUTTON_LOCK); Bixby, which an
- * iPhone X does not have, is home (HAKIOS_BUTTON_HOME).
+ * before it was ever released is ignored until it is. Both rules are hakios.key_state.h's, shared with other phones' keys.
+ * Power is the side button (HAKIOS_BUTTON_LOCK); Bixby, which an iPhone X does not have, is home (HAKIOS_BUTTON_HOME).
  *
  * Sources: the phone's device tree (gpio_keys), pinctrl-exynos.c of Samsung's GPL kernel, and Project Silicium's starlte
  * UEFI (KeypadDeviceLib.c), which reads the same bits.
@@ -29,6 +29,8 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.key_post.h"
+#include "hakios.key_state.h"
 
 /* (every line to the loader's log as well, as the other drivers do: see hakios.buttons.c) */
 
@@ -46,16 +48,12 @@ static struct key {
 	const char *name;
 	uint32_t bank, pin;
 	uint32_t button;                /* HAKIOS_BUTTON_* */
-	bool usable;                    /* the pin is an input or its interrupt */
-	bool live;                      /* seen released: what it says is believed */
-	bool held;                      /* as last reported */
-	bool last;                      /* the previous look */
-	uint32_t presses;
+	struct hakios_key state;        /* hakios.key_state.h; usable: the pin is an input or its interrupt */
 } keys[] = {
-	{ "power", BANK_GPA2, 4, HAKIOS_BUTTON_LOCK },
-	{ "volume-up", BANK_GPA0, 3, HAKIOS_BUTTON_VOLUME_UP },
-	{ "volume-down", BANK_GPA0, 4, HAKIOS_BUTTON_VOLUME_DOWN },
-	{ "bixby", BANK_GPA0, 6, HAKIOS_BUTTON_HOME },
+	{ "power", BANK_GPA2, 4, HAKIOS_BUTTON_LOCK, { 0 } },
+	{ "volume-up", BANK_GPA0, 3, HAKIOS_BUTTON_VOLUME_UP, { 0 } },
+	{ "volume-down", BANK_GPA0, 4, HAKIOS_BUTTON_VOLUME_DOWN, { 0 } },
+	{ "bixby", BANK_GPA0, 6, HAKIOS_BUTTON_HOME, { 0 } },
 };
 #define NKEYS (sizeof(keys) / sizeof(keys[0]))
 
@@ -81,29 +79,21 @@ keys_poll(void)
 
 	for (unsigned i = 0; i < NKEYS; i++) {
 		struct key *k = &keys[i];
-		bool now = key_held(k, gpa0, gpa2);
 
-		if (!k->usable) {
-			continue;
-		}
-		if (now != k->last) {
-			k->last = now;          /* one look: wait for a second that agrees */
-			continue;
-		}
-		if (!k->live) {
-			if (!now) {
-				k->live = true;
-				say("exynos_keys: %s seen released: watching it\n", k->name);
-			}
-			continue;
-		}
-		if (now != k->held) {
-			k->held = now;
-			if (now) {
-				k->presses++;
-			}
-			hakios_touch_post(now ? HAKIOS_BUTTON_DOWN : HAKIOS_BUTTON_UP, k->button, 0, 0);
-			say("exynos_keys: %s %s\n", k->name, now ? "down" : "up");
+		switch (hakios_key_look(&k->state, key_held(k, gpa0, gpa2))) {
+		case HAKIOS_KEY_RELEASED:
+			say("exynos_keys: %s seen released: watching it\n", k->name);
+			break;
+		case HAKIOS_KEY_DOWN:
+			hakios_key_post(k->button, true);
+			say("exynos_keys: %s down\n", k->name);
+			break;
+		case HAKIOS_KEY_UP:
+			hakios_key_post(k->button, false);
+			say("exynos_keys: %s up\n", k->name);
+			break;
+		case HAKIOS_KEY_NOTHING:
+			break;
 		}
 	}
 }
@@ -125,19 +115,17 @@ keys_thread(__unused void *arg, __unused wait_result_t wr)
 		struct key *k = &keys[i];
 		uint32_t con = (rd(k->bank + BANK_CON) >> (4 * k->pin)) & 0xf;
 
-		k->usable = con == 0x0 || con == 0xf;
-		k->last = key_held(k, gpa0, gpa2);
-		k->live = k->usable && !k->last;
+		hakios_key_begin(&k->state, con == 0x0 || con == 0xf, key_held(k, gpa0, gpa2));
 		say("exynos_keys: %s: bank 0x%x pin %u, CON %x (%s), %s\n", k->name, k->bank, k->pin, con,
 		    con == 0 ? "input" : con == 0xf ? "interrupt" : "SOMETHING ELSE: not a key here, left alone",
-		    k->last ? "reads as held: believed once it has been seen released" : "released");
+		    k->state.last ? "reads as held: believed once it has been seen released" : "released");
 	}
 	say("exynos_keys: watching every %u ms: power is the side button, Bixby the home button\n", POLL_MS);
 	for (unsigned tick = 1;; tick++) {
 		keys_poll();
 		if (tick % MINUTE_TICKS == 0) {
 			say("exynos_keys: a minute: presses power %u, volume-up %u, volume-down %u, bixby %u\n",
-			    keys[0].presses, keys[1].presses, keys[2].presses, keys[3].presses);
+			    keys[0].state.presses, keys[1].state.presses, keys[2].state.presses, keys[3].state.presses);
 		}
 		delay_for_interval(POLL_MS, NSEC_PER_MSEC);
 	}
