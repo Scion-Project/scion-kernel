@@ -173,9 +173,9 @@ family replays on a Pixel 11 ([hesm4tt/ios-cubs](https://github.com/hesm4tt/ios-
 - whether the register switches are levels or act on each store, and which state the boot loader leaves them in (they are stored before every frame);
 - whether the controller waits for the pulse itself after a software start, in which case the pacing is doubled work but harmless.
 
-**Not done.** The controller's interrupt through the aggregator (a driver of its own). The display service does not call `hakios_disp_present()` yet on
-either phone (it is in the kernel fork): until it does, the core starts a frame every refresh, which shows whatever is in the buffer; with the call, only
-frames that were drawn are sent. A buffer of the display service's own (zero-copy) needs the SMMU off or a driver for it.
+**Not done.** The controller's interrupt through the aggregator (a driver of its own). The S9's display service has its own way to its DECON; the Pixel's calls
+`hakios_disp_present()` for every frame it drew (iOS 27: the fork's `SweetFramebufferPanel.h`), so only frames that were drawn are sent; until its
+first call the core starts a frame every refresh. A buffer of the display service's own (zero-copy) needs the SMMU off or a driver for it.
 
 QEMU (`qemu/run-lga-ufs.sh`, needs a kernel built on the Mac): RAM stands where the controller would be (`lga_dpu=0x90000000`; chip id, command mode and
 one layer put there by `-device loader`). The log shows the identity line, the layer taken over, and the five-second line with the counter at 0: nothing
