@@ -1787,7 +1787,7 @@ queued before them: 0.1 s or more later. With fb_zc that buffer is one of backbo
 (on here, with fb_zc_hold 3) the window server draws its next frame into it as soon as the flip after it is taken. A shot
 taken during an animation therefore showed the top of one frame, the bottom of an earlier one and, between them, a
 full-width band of the GPU's tiles part-way through a later frame. A shot of the lock screen fading out showed the same
-band, so the opening animation is not what causes it. Fixed in scion-kernel (`drivers/usb/hakios.dwc3.c`, `shot_freeze()`):
+band, so the opening animation is not what causes it. Fixed in scion-kernel (`drivers/usb/function/hakios.usb_shot.c`, `shot_freeze()`):
 the pixels are copied once, when the shot is asked for, and sent from that copy (as a camshot is sent). If the copy cannot be
 allocated (`Z_NOWAIT`), the shot is read as before and its line says "(read as it went out)". Not built yet. Earlier shots of
 animations, `w3-*` and `w4-*`, are unreliable between frames.

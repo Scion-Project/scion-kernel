@@ -75,6 +75,10 @@ In the repository:
 - Facts, not code, for the CS40L27: its registers, mailbox commands, ROM addresses and the order of its start from Google's
   driver (kernel/google-modules/amplifiers, cs40l26/, branch android-gs-caimito-6.1-android16, GPL-2.0):
   drivers/haptic/cs40l27/hakios.cs40l27_regs.h and hakios.cs40l27.h. No firmware or wave file of the chip is here.
+- The Pixel 10's USB port (drivers/usb/lga/hakios.lga_usb_port.h, hakios.lga_usb.c): that its registers fault before the CPM has
+  switched its power and clocks on, that the core is a DWC_usb31, and that the controller can be given the last MiB of the
+  boot loader's reservation (abl@be000000) are findings of the same port on a Pixel 10 Pro (research/ios26-phaseb-r1,
+  Anders Madsen). Facts from its notes; none of its code is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness

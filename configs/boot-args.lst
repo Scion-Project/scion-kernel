@@ -455,6 +455,7 @@ lga_pcie	k
 lga_pcie_port	k
 lga_spi	k
 lga_spmi	k
+lga_usb	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k

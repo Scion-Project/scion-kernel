@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1133 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1130 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -199,9 +199,6 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers ("hakios.lga_spi.h"): ... [hakios.lga_spi.c]
 # CONFIG_HAKIOS_LGA_SPI is not set
 
-# the Pixel 10's ways out of a run, for a kernel that has none of its own on this board (the ios-27 tree's): restart ... [hakios.lga_exit.c]
-# CONFIG_HAKIOS_LGA_EXIT is not set
-
 # the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers ("hakios.lga_i2c.h"): ... [hakios.lga_i2c.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_I2C is not set
 
@@ -220,11 +217,14 @@ CONFIG_HAKIOS_UFS=y
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
 CONFIG_HAKIOS_EXYNOS_SD=y
 
-# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c]
+# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
 
 # the Galaxy S9's USB port, the SoC's half for USB_GADGET: the Exynos 9810's PMU isolation, clocks and USB 2.0 PHY ... [hakios.exynos_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_USB is not set
+
+# the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked of ... [hakios.lga_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_USB is not set
 
 # QEMU's virtio sound device as the player of /dev/hakios-audio (virtio_sound=1). QEMU only [hakios.virtio_sound.c]
 CONFIG_HAKIOS_VIRTIO_SOUND=y
@@ -275,7 +275,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (177)
+# CPU, memory and boot (176)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -448,9 +448,6 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_PROCESSOR_EXIT is not set
-
-# read by the patch to Apple's files (kernel)
-# CONFIG_RAMLOG is not set
 
 # read by the patch to Apple's files, 1100-virtio-pci-transport.patch, loader.c (kernel and loader)
 # CONFIG_RD is not set
@@ -2323,7 +2320,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (350)
+# User space (347)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2850,15 +2847,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_DPU is not set
-
-# read by hakios.lga_exit.c (kernel)
-# CONFIG_LGA_EXIT is not set
-
-# read by hakios.lga_exit.c (kernel)
-# CONFIG_LGA_EXIT_AFTER is not set
-
-# a panic does not restart the phone: its text stays on the screen (hold Power to leave)
-# CONFIG_LGA_EXIT_PANIC is not set
 
 # read by hakios.lga_dpu.c (kernel)
 # CONFIG_LGA_FB_DUMP is not set
@@ -3451,11 +3439,14 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (10)
+# USB (11)
 #
 
-# read by hakios.dwc3.c (kernel)
+# read by hakios.usb_devsh.c (kernel)
 # CONFIG_DEVSH is not set
+
+# read by hakios.lga_usb.c (kernel)
+# CONFIG_LGA_USB is not set
 
 # the steps (0, or none: nothing)
 # CONFIG_USB_GADGET is not set

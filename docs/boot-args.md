@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1050 arguments**: 938 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1047 arguments**: 935 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -517,11 +517,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `virtio_net_vsock` | K | `hakios.virtio_net.c` | `CONFIG_VIRTIO_NET_VSOCK` |  |
 | `virtio_net_wifi` | K | `hakios.virtio_net.c` | `CONFIG_VIRTIO_NET_WIFI` |  |
 
-## USB (10)
+## USB (11)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `devsh` | K | `hakios.dwc3.c` | `CONFIG_DEVSH` |  |
+| `devsh` | K | `hakios.usb_devsh.c` | `CONFIG_DEVSH` |  |
+| `lga_usb` | K | `hakios.lga_usb.c` | `CONFIG_LGA_USB` |  |
 | `usb_gadget` | K | `hakios.dwc3.c`, `starlte_muic.c` | `CONFIG_USB_GADGET` |  |
 | `usb_gadget_clk` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_CLK` |  |
 | `usb_gadget_crlf` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_CRLF` |  |
@@ -574,7 +575,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (179)
+## CPU, memory and boot (178)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -637,7 +638,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `perfmap` | K | `(patch)` | `CONFIG_PERFMAP` |  |
 | `persona_lax` | K | `(patch)` | `CONFIG_PERSONA_LAX` |  |
 | `processor_exit` | K | `(patch)` | `CONFIG_PROCESSOR_EXIT` |  |
-| `ramlog` | K | `(patch)` | `CONFIG_RAMLOG` |  |
 | `rd` | KL | `(patch)`, `1100-virtio-pci-transport.patch`, `loader.c` | `CONFIG_RD` |  |
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
@@ -788,7 +788,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (350)
+## User space (347)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -965,9 +965,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
-| `lga_exit` | K | `hakios.lga_exit.c` | `CONFIG_LGA_EXIT` |  |
-| `lga_exit_after` | K | `hakios.lga_exit.c` | `CONFIG_LGA_EXIT_AFTER` |  |
-| `lga_exit_panic` | K | `hakios.lga_exit.c` | `CONFIG_LGA_EXIT_PANIC` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
 | `lga_flash` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH` |  |
 | `lga_flash_ma` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH_MA` |  |

@@ -316,7 +316,7 @@ sws_cpd_decide(bool cpd_on, bool cpd_active, uint32_t m3_down_or_off_mask,
 #define SWS_WSPI_USB            (1u << 7)       /* not a GIC SPI: new DWC3 events (sws_usb_events_new) */
 
 /*
- * USB as a wake source (SWS_F_WAKE_USB). The DWC3 at 0x10C00000 (drivers/usb/hakios.dwc3.c) is polled by the gadget's
+ * USB as a wake source (SWS_F_WAKE_USB). The DWC3 at 0x10C00000 (drivers/usb/dwc3) is polled by the gadget's
  * thread, not by its interrupt, and that thread does not run asleep: the controller still takes the host's OUT data
  * into the queued TRB and adds its event to event buffer 0, so GEVNTCOUNT (+0xC40C, bytes, [15:2]) only grows while
  * the phone sleeps. The wait loop compares it with the value at entry. Reads only: nothing is written to the

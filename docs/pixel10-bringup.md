@@ -29,7 +29,7 @@ fastboot boot xnu-frankel.img  ->  ABL  ->  socs/lga/shim  ->  xnuloader ("frank
 | 7. Picture from CoreAnimation | the lock screen | **guess**: the software route is QEMU's; the kernel's frame kicker (below) | whether its two writes start a frame |
 | 8. The system image | SpringBoard | read-only UFS driver for Google's host, GPT, mount, to the home screen in QEMU (below) | whether ABL leaves the host up; DMA; everything on the phone |
 
-No GPU, no touch, no USB, no modem are in this list on purpose. Storage is a second route, below ("Storage: the system image off `userdata`").
+No GPU, no touch, no USB, no modem are in this list on purpose (USB has its own section below). Storage is a second route, below ("Storage: the system image off `userdata`").
 
 ## CPU rasterizer: portable core, not yet connected to the Pixel
 
@@ -327,6 +327,39 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
 exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
 vendor partition are the owner's files, not ours to publish).
+
+## USB: the phone as a device (`lga_usb=`)
+
+The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
+**Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
+and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
+mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+
+`lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
+where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
+even read them. A first run on a phone, one step at a time:
+
+| Line | Expect | If not |
+|---|---|---|
+| `lga_cpm=3 lga_usb=1` | the state of subsystem 23 | the CPM's own lines say why |
+| `lga_cpm=3 lga_usb=2` | `DWC3 with the port on:` and an ID beginning `3331`; the SMMU's line; the PHY's step | a reset or clock the CPM refused is named |
+| `lga_cpm=3 lga_usb=3` | the soft reset done, `set up` | no end of the reset: the PHY gives no clock |
+| `lga_cpm=3 lga_usb=5` | a computer sees `1209:0001`, and the log | the questions below |
+
+What only a phone can answer:
+
+- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11, on three PMIC rails) and the USB-C controller's
+  own switch. The boot loader uses both for fastboot; whether it leaves them on is unknown. This kernel writes neither: a
+  rail, or the USB-C controller's `USBSW_CTRL`, would be a decision for the phone's owner first.
+- **Does the SMMU let the controller at its memory?** It is given a MiB of the boot loader's own reservation, which worked
+  on a Pixel 10 Pro (NOTICE). The driver says what the SMMU does and writes nothing to it.
+- **Does the port run without SuperSpeed** after a boot loader that may have used it? SuperSpeed itself needs Google's
+  firmware for its PHY, which is not ours to carry.
+- **An unplugged cable** is not noticed as such: nothing here reads the USB-C controller.
+
+The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
+the boot loader left them.
 
 ## What iOS 27 would need for this phone
 

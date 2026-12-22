@@ -379,6 +379,8 @@ jobs:
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
         run: sh tools/usb-acm-test.sh
+      - name: How each SoC sets its DWC3 up as a USB device (hakios.dwc3_tune.h) - the Galaxy S9's registers get what they got before the table, the Tensor G5's the values of its 19.2 MHz clock, never a USB host; twenty-one mistakes each caught (sanitizers)
+        run: sh tools/dwc3-tune-test.sh
       - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)
         run: sh tools/s2mpb02-flash-test.sh
       - name: The flashlight does not trust its own off-write - the LED's pins are read back, looked at at every wake, and no light outlasts the torch's limit whoever lit it (the fork's hakios.torch_watch.h; six wrong rules must fail; sanitizers)
@@ -393,6 +395,8 @@ jobs:
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and twenty mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
+      - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
+        run: sh tools/lga-usb-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
       - name: The DesignWare I2C master as this kernel drives it (hakios.dw_i2c.h) against a model of the block in front of a device with registers, that writes down what was on the wire, and thirty-five mistakes each caught (sanitizers)
