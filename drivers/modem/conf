@@ -15,6 +15,13 @@ driver MODEM
 	help    the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1,
 	help    the SIM and the network registration. Research; needs fw-modem/ from the phone
 
+driver CELL
+	file    bsd/dev/hakios.cell_pdp.c
+	file    bsd/dev/hakios.cell_info.c
+	default n
+	help    what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and
+	help    kern.hakios.cp for user space. Does nothing by itself: SHANNON (the Galaxy S9) or S5400 (the Pixel 10) uses it
+
 driver SHANNON
 	file    bsd/dev/hakios.shannon.c
 	file    bsd/dev/hakios.shannon_ctl.c
@@ -23,9 +30,9 @@ driver SHANNON
 	file    bsd/dev/hakios.shannon_link.c
 	file    bsd/dev/hakios.shannon_fmt.c
 	file    bsd/dev/hakios.shannon_rfs.c
-	file    bsd/dev/hakios.shannon_pdp.c
 	file    bsd/dev/hakios.shannon_data.c
 	file    bsd/dev/hakios.shannon_sysctl.c
+	requires CELL
 	default n
 	help    the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its
 	help    mailbox and the RADIO partition's table of contents; 2 its image copied from RADIO, read only and as it is,

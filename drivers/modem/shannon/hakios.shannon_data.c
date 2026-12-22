@@ -24,6 +24,20 @@
 #include <net/kpi_interface.h>
 #include "hakios.shannon_internal.h"
 
+/* cp_if=1: one packet of pdp_ip0's into the data ring of context DATA_CID */
+static bool
+pdp_send(const uint8_t *packet, uint32_t n)
+{
+	if (!ring_send(RING_DATA, packet, n, true, (CH_PDP0 + DATA_CID - 1u) << 16)) {
+		return false;
+	}
+	cp.data_up++;
+	cp.data_up_bytes += n;
+	return true;
+}
+
+struct cell_pdp pdp = { .who = "cp", .budget_arg = "cp_if_kb", .context = DATA_CID, .send = pdp_send };
+
 /* a packet from the CP (a copy, n >= 1 bytes of it): checked, counted, never passed on; the answers to our two */
 void
 data_received(uint8_t ch, const uint8_t *p, uint32_t n)
@@ -51,7 +65,7 @@ data_received(uint8_t ch, const uint8_t *p, uint32_t n)
 		return;
 	}
 	if (pdp.ifp != NULL && cp.have4 && memcmp(p + 16, cp.ip4, 4) == 0) {
-		pdp_input(p, total);            /* cp_if=1: to the stack (and still looked at below, for stage 7's own) */
+		hakios_cell_pdp_input(&pdp, p, total);            /* cp_if=1: to the stack (and still looked at below, for stage 7's own) */
 	}
 	if (!cp.have4 || memcmp(p + 16, cp.ip4, 4) != 0 || (p[6] & 0x3f) != 0 || p[7] != 0) {
 		cp.data_other++;                /* not to our address, or a fragment */
@@ -252,9 +266,11 @@ data_stage(void)
 			if ((pdp.ifp == NULL || !pdp.addressed || (cp.route_on && !pdp.routed && now - cp.data_ms < 60000)) &&
 			    now - cp.data_ms >= 1000 && now >= next_try) {
 				next_try = now + 5000;
-				pdp_attach();
+				if (!hakios_cell_pdp_attach(&pdp, cp.ip4, cp.route_on != 0)) {
+					cp.if_on = 0;
+				}
 			}
-			pdp_drain();
+			hakios_cell_pdp_drain(&pdp);
 			if (next_say == 0) {
 				next_say = now + 60000;
 			} else if (now >= next_say) {

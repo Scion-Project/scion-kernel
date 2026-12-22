@@ -154,6 +154,7 @@ struct ifnet_init_eparams {
 	errno_t (*add_proto)(ifnet_t, protocol_family_t, const struct ifnet_demux_desc *, u_int32_t);
 	errno_t (*del_proto)(ifnet_t, protocol_family_t);
 	errno_t (*ioctl)(ifnet_t, unsigned long, void *);
+	void *softc;
 };
 struct ifnet_attach_proto_param {
 	errno_t (*input)(ifnet_t, protocol_family_t, mbuf_t, char *);
@@ -301,6 +302,7 @@ ifnet_input(ifnet_t i, mbuf_t m, const struct ifnet_stat_increment_param *st)
 static errno_t ifnet_set_flags(ifnet_t i, uint16_t a, uint16_t b) { (void)i; (void)a; (void)b; return 0; }
 static uint16_t ifnet_flags(ifnet_t i) { (void)i; return 0; }
 static errno_t proto_input(protocol_family_t f, mbuf_t m) { (void)f; (void)m; return 0; }
+static void *ifnet_softc(ifnet_t i) { (void)i; return NULL; }
 static errno_t ifnet_allocate_extended(const struct ifnet_init_eparams *p, ifnet_t *i) { (void)p; (void)i; return ENOMEM; }
 static errno_t ifnet_set_mtu(ifnet_t i, uint32_t m) { (void)i; (void)m; return 0; }
 static errno_t ifnet_set_hdrlen(ifnet_t i, uint32_t m) { (void)i; (void)m; return 0; }
@@ -707,8 +709,49 @@ fmt_lengths(void)
 	{
 		struct sysctl_req req = { 0 };
 
+		hakios_cell_info_from(cell_view);
 		CHECK(cp_info_sysctl(NULL, NULL, 0, &req) == 0 && req.outlen > 0 && req.out[req.outlen - 1] == 0);
 		CHECK(cp_addr_sysctl(NULL, NULL, 0, &req) == 0 && req.out[req.outlen - 1] == 0);
+		/* the texts user space reads, whole: as they were before the Pixel 10's modem shared them */
+		static const struct shannon_state none;
+		struct shannon_state was = cp;
+
+		cp = none;
+		cp.stage = 6;
+		cp.state = 4;
+		cp.reg_state = 5;
+		cp.tech = 4;
+		cp.bars = 3;
+		cp.dbm = -97;
+		strlcpy(cp.oper, "272031", sizeof(cp.oper));
+		cp.sim_status = 0x83;
+		cp.phone_state = 2;
+		cp.data_step = 3;
+		cp.have4 = true;
+		cp.if_kb = 2048;
+		cp.gen = 77;
+		memcpy(cp.ip4, (const uint8_t[4]){ 10, 1, 2, 3 }, 4);
+		memcpy(cp.dns4, (const uint8_t[4]){ 10, 9, 9, 9 }, 4);
+		memcpy(cp.dns4b, (const uint8_t[4]){ 10, 9, 9, 8 }, 4);
+		pdp.addressed = true;
+		pdp.in_bytes = 1000;
+		pdp.out_bytes = 234;
+		CHECK(cp_info_sysctl(NULL, NULL, 0, &req) == 0 && strcmp(req.out, "stage=6 state=4 reg=5 tech=4 bars=3 dbm=-97 oper=272031 sim=131 "
+		    "phone=2 data=1 used=1234 budget=2097152 gen=77") == 0);
+		CHECK(cp_addr_sysctl(NULL, NULL, 0, &req) == 0 && strcmp(req.out, "10.1.2.3 10.9.9.9 10.9.9.8") == 0);
+		cp.have4 = false;
+		CHECK(cp_addr_sysctl(NULL, NULL, 0, &req) == 0 && req.out[0] == 0);
+		CHECK(cp_info_sysctl(NULL, NULL, 0, &req) == 0 && strstr(req.out, " data=1 ") != NULL);
+		cp.data_step = 4;
+		cp.have4 = true;
+		CHECK(cp_addr_sysctl(NULL, NULL, 0, &req) == 0 && req.out[0] == 0);
+		CHECK(cp_info_sysctl(NULL, NULL, 0, &req) == 0 && strstr(req.out, " data=0 ") != NULL);
+		cp = none;
+		pdp.addressed = false;
+		pdp.in_bytes = pdp.out_bytes = 0;
+		CHECK(cp_info_sysctl(NULL, NULL, 0, &req) == 0 && strcmp(req.out, "stage=0 state=0 reg=0 tech=0 bars=0 dbm=0 oper=- sim=0 phone=0 "
+		    "data=0 used=0 budget=0 gen=0") == 0);
+		cp = was;
 		is_root = false;
 		CHECK(cp_addr_sysctl(NULL, NULL, 0, &req) == EPERM);
 		is_root = true;
@@ -752,7 +795,7 @@ data_path(uint32_t iterations)
 
 	link_up(7);
 	pdp.ifp = (ifnet_t)(uintptr_t)1;
-	cp.if_kb = 1u << 20;
+	cp.if_kb = pdp.budget_kb = 1u << 20;
 	cp.have4 = true;
 	memcpy(cp.ip4, (const uint8_t[4]){ 10, 1, 2, 3 }, 4);
 	memcpy(cp.dns4, (const uint8_t[4]){ 10, 9, 9, 9 }, 4);
@@ -902,7 +945,7 @@ radio_make(void)
 
 		strlcpy(t.name, e[i].name, sizeof(t.name));
 		if (i > 0 && i < 4) {
-			t.crc = shannon_crc32(radio + e[i].offset, e[i].size);
+			t.crc = sipc_crc32(radio + e[i].offset, e[i].size);
 		}
 		memcpy(radio + 32 * i, &t, sizeof(t));
 	}

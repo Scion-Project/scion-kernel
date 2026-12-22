@@ -299,6 +299,12 @@ modem/shannon bsd/dev/hakios.shannon_hw.h
 modem/shannon bsd/dev/hakios.shannon_sipc.h
 modem/sipc bsd/dev/hakios.sipc5.h
 modem/sipc bsd/dev/hakios.sipc_mem.h
+modem/sipc bsd/dev/hakios.sipc_ctl.h
+modem/sipc bsd/dev/hakios.sipc_toc.h
+modem/sipc bsd/dev/hakios.cell_pdp.c
+modem/sipc bsd/dev/hakios.cell_pdp.h
+modem/sipc bsd/dev/hakios.cell_info.c
+modem/sipc bsd/dev/hakios.cell_info.h
 modem/shannon bsd/dev/hakios.shannon_toc.h
 modem/shannon bsd/dev/hakios.shannon_inet.h
 modem/shannon bsd/dev/hakios.shannon_internal.h
@@ -308,7 +314,6 @@ modem/shannon bsd/dev/hakios.shannon_boot.c
 modem/shannon bsd/dev/hakios.shannon_link.c
 modem/shannon bsd/dev/hakios.shannon_fmt.c
 modem/shannon bsd/dev/hakios.shannon_rfs.c
-modem/shannon bsd/dev/hakios.shannon_pdp.c
 modem/shannon bsd/dev/hakios.shannon_data.c
 modem/shannon bsd/dev/hakios.shannon_sysctl.c
 modem    bsd/dev/hakios.ext4ro.h
@@ -365,6 +370,7 @@ soc/lga/pcie bsd/dev/hakios.lga_pcie.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_seq.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_phy_table.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_ports.h
+soc/lga/pcie bsd/dev/hakios.lga_pcie_smmu.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_regs.h
 soc/lga/spi bsd/dev/hakios.lga_spi.c
 soc/lga/spi bsd/dev/hakios.lga_spi.h

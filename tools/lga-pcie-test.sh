@@ -108,4 +108,6 @@ mistake hakios.lga_pcie_seq.h '	for (uint32_t row = 0; table != NULL && row < LG
 	for (uint32_t row = 0; table != NULL && row < LGA_PCIE_PHY_ROWS; row++) {
 		hw->phy_ram(hw->ctx, lga_pcie_phy_row_offset(table, row), lga_pcie_phy_row_value(table, row));
 	}' 'the corrections written after the PHY was told to go on'
+mistake hakios.lga_pcie_ports.h 'return asked == 0 || asked > p->max_speed ? p->max_speed : asked;' 'return asked == 99 ? 99 : p->max_speed;' "the modem's boot ROM trained too fast"
+mistake hakios.lga_pcie_ports.h 'asked == 0 || asked > p->max_speed ?' 'asked == 0 ?' "a link trained faster than its port allows"
 echo "lga-pcie-test: $n mistakes, all caught"

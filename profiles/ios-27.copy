@@ -129,6 +129,12 @@ drivers/modem/shannon/hakios.shannon_hw.h bsd/dev/hakios.shannon_hw.h
 drivers/modem/shannon/hakios.shannon_sipc.h bsd/dev/hakios.shannon_sipc.h
 drivers/modem/sipc/hakios.sipc5.h bsd/dev/hakios.sipc5.h
 drivers/modem/sipc/hakios.sipc_mem.h bsd/dev/hakios.sipc_mem.h
+drivers/modem/sipc/hakios.sipc_ctl.h bsd/dev/hakios.sipc_ctl.h
+drivers/modem/sipc/hakios.sipc_toc.h bsd/dev/hakios.sipc_toc.h
+drivers/modem/sipc/hakios.cell_pdp.c bsd/dev/hakios.cell_pdp.c optional scion_generic_arm64
+drivers/modem/sipc/hakios.cell_pdp.h bsd/dev/hakios.cell_pdp.h
+drivers/modem/sipc/hakios.cell_info.c bsd/dev/hakios.cell_info.c optional scion_generic_arm64
+drivers/modem/sipc/hakios.cell_info.h bsd/dev/hakios.cell_info.h
 drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
 drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h
@@ -138,7 +144,6 @@ drivers/modem/shannon/hakios.shannon_boot.c bsd/dev/hakios.shannon_boot.c option
 drivers/modem/shannon/hakios.shannon_link.c bsd/dev/hakios.shannon_link.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_fmt.c bsd/dev/hakios.shannon_fmt.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_rfs.c bsd/dev/hakios.shannon_rfs.c optional scion_generic_arm64
-drivers/modem/shannon/hakios.shannon_pdp.c bsd/dev/hakios.shannon_pdp.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
@@ -228,6 +233,7 @@ drivers/soc/lga/pcie/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
 drivers/soc/lga/pcie/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
 drivers/soc/lga/pcie/hakios.lga_pcie_phy_table.h bsd/dev/hakios.lga_pcie_phy_table.h
 drivers/soc/lga/pcie/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
+drivers/soc/lga/pcie/hakios.lga_pcie_smmu.h bsd/dev/hakios.lga_pcie_smmu.h
 drivers/soc/lga/pcie/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 # the Pixel 10's USB port as a device (lga_usb=): the lga half of hakios.dwc3.c above
 drivers/usb/lga/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel

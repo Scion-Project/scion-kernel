@@ -10,6 +10,7 @@
 #include <string.h>
 #include "hakios.fdt_ro.h"
 #include "hakios.lga_abl_text.h"
+#include "hakios.lga_pcie_smmu.h"
 #include "hakios.lga_wifi_plan.h"
 #include "hakios.mac_scrub.h"
 
@@ -155,13 +156,13 @@ main(void)
 	CHECK(LGA_WIFI_PORT == 1, "the port");
 
 	/* the SMMU: a Pixel 10 Pro's registers were 0, 0, 0x2e1f */
-	CHECK(LGA_WIFI_SMMU_PA == 0x35100000ull && LGA_WIFI_SMMU_CR0 == 0x20 && LGA_WIFI_SMMU_CR0ACK == 0x24 && LGA_WIFI_SMMU_GBPA == 0x44, "where it is");
-	CHECK(lga_wifi_smmu_does(0, 0, 0x2e1f) == LGA_WIFI_SMMU_BYPASS && lga_wifi_smmu_ok(LGA_WIFI_SMMU_BYPASS), "off, and all goes through");
-	CHECK(lga_wifi_smmu_does(0, 0, 0x102e1f) == LGA_WIFI_SMMU_REFUSES && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_REFUSES), "off, and all is refused");
-	CHECK(lga_wifi_smmu_does(0xd, 0xd, 0x2e1f) == LGA_WIFI_SMMU_TRANSLATES && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_TRANSLATES), "on");
-	CHECK(lga_wifi_smmu_does(1, 0, 0) == LGA_WIFI_SMMU_CHANGING && lga_wifi_smmu_does(0, 1, 0) == LGA_WIFI_SMMU_CHANGING &&
-	    lga_wifi_smmu_does(0, 0, 0x80002e1f) == LGA_WIFI_SMMU_CHANGING && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_CHANGING), "being switched");
-	CHECK(lga_wifi_smmu_does(0xc, 0, 0x2e1f) == LGA_WIFI_SMMU_BYPASS, "its queues alone do not translate");
+	CHECK(LGA_PCIE_SMMU_PA == 0x35100000ull && LGA_PCIE_SMMU_CR0 == 0x20 && LGA_PCIE_SMMU_CR0ACK == 0x24 && LGA_PCIE_SMMU_GBPA == 0x44, "where it is");
+	CHECK(lga_pcie_smmu_does(0, 0, 0x2e1f) == LGA_PCIE_SMMU_BYPASS && lga_pcie_smmu_ok(LGA_PCIE_SMMU_BYPASS), "off, and all goes through");
+	CHECK(lga_pcie_smmu_does(0, 0, 0x102e1f) == LGA_PCIE_SMMU_REFUSES && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_REFUSES), "off, and all is refused");
+	CHECK(lga_pcie_smmu_does(0xd, 0xd, 0x2e1f) == LGA_PCIE_SMMU_TRANSLATES && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_TRANSLATES), "on");
+	CHECK(lga_pcie_smmu_does(1, 0, 0) == LGA_PCIE_SMMU_CHANGING && lga_pcie_smmu_does(0, 1, 0) == LGA_PCIE_SMMU_CHANGING &&
+	    lga_pcie_smmu_does(0, 0, 0x80002e1f) == LGA_PCIE_SMMU_CHANGING && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_CHANGING), "being switched");
+	CHECK(lga_pcie_smmu_does(0xc, 0, 0x2e1f) == LGA_PCIE_SMMU_BYPASS, "its queues alone do not translate");
 
 	/* the address */
 	CHECK(mac("00:11:22:ab:CD:eF", out) && memcmp(out, right, 6) == 0, "with colons");
