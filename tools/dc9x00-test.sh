@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's display controller as this kernel drives it (drivers/display/dpu/hakios.dc9x00.h and
+# The Pixel 10's display controller as this kernel drives it (drivers/display/dpu/lga/hakios.dc9x00.h and
 # hakios.dc9x00_regs.h: the layer the boot loader left on taken over without a blank frame, another buffer shown on it, a
 # frame started, what the controller reported) on this machine: tools/dc9x00_test.c built against them under the address
 # and undefined-behaviour sanitizers and run against a model of the controller that keeps the registers written apart
@@ -20,14 +20,14 @@ build() {       # build <output> <include dir>...
 	# shellcheck disable=SC2086
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $inc tools/dc9x00_test.c -o "$out"
 }
-build "$tmp/dc9x00_test" drivers/display/dpu drivers/display/core
+build "$tmp/dc9x00_test" drivers/display/dpu/lga drivers/display/core
 "$tmp/dc9x00_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/display/dpu/hakios.dc9x00.h drivers/display/dpu/hakios.dc9x00_regs.h drivers/display/dpu/hakios.lga_fb_regs.h \
+	cp drivers/display/dpu/lga/hakios.dc9x00.h drivers/display/dpu/lga/hakios.dc9x00_regs.h drivers/display/dpu/lga/hakios.lga_fb_regs.h \
 	    drivers/display/core/hakios.disp_pacing.h drivers/display/core/hakios.disp_timing.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys

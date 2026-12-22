@@ -1,7 +1,7 @@
 /*
  * The Galaxy S20's sensor hub (x1slte: the MCU inside the Broadcom BCM4775 B1 GNSS chip, "ssp,BCM4773" in Samsung's
  * device tree, on SPI): what travels between the AP and the hub, in plain C with no kernel in it. Ported from Scion's
- * drivers/input/ssp/hakios.bcm_shub.h (the Galaxy S9's BCM4775 B0, same protocol: checked on a computer by Scion's
+ * drivers/input/ssp/hub/hakios.bcm_shub.h (the Galaxy S9's BCM4775 B0, same protocol: checked on a computer by Scion's
  * tools/bcm_shub_test.c and on the S9 on 3 November) for the S20's firmware ("picasso", HUBB23030400), whose samples
  * have other sizes (below). The driver is bsd/dev/redwood_ssp.c; proposals/sensors/NOTES.md has the whole picture.
  *

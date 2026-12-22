@@ -41,7 +41,7 @@
 #include "hakios.battery_charger.h"
 #include "hakios.kern.h"
 extern void hakios_var_save_on_return(void);
-extern bool hakios_s6e3ha8_blank(int (*say)(const char *, ...));   /* drivers/display/panel/hakios.s6e3ha8.c; a stand-in says no */
+extern bool hakios_s6e3ha8_blank(int (*say)(const char *, ...));   /* drivers/display/panel/s6e3ha8/hakios.s6e3ha8.c; a stand-in says no */
 
 
 bool hakios_exynos_power_off(const char *who, int (*say_as)(const char *, ...));

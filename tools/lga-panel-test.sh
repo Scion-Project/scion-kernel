@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# drivers/display/panel/hakios.lga_panel.h and hakios.gs_panels.h, the Pixel 10 panel driver's arithmetic and tables (the
+# drivers/display/panel/lga/hakios.lga_panel.h and hakios.gs_panels.h, the Pixel 10 panel driver's arithmetic and tables (the
 # brightness of a level, the commands of a refresh rate and of sleep, the list of commands that may be sent, each as the
 # DSI packet it goes out as), with tools/lga_panel_test.c built against them under the address and undefined-behaviour
 # sanitizers, and run. Then the same test against copies of the headers with one mistake in each: every one has to fail,
@@ -18,14 +18,14 @@ build() {       # build <output> <include dir>...
 	# shellcheck disable=SC2086
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $inc tools/lga_panel_test.c -o "$out"
 }
-build "$tmp/lga_panel_test" drivers/display/panel drivers/display/core
+build "$tmp/lga_panel_test" drivers/display/panel/lga drivers/display/core
 "$tmp/lga_panel_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/display/panel/hakios.lga_panel.h drivers/display/panel/hakios.gs_panels.h drivers/display/core/hakios.disp_timing.h "$tmp/m$n/"
+	cp drivers/display/panel/lga/hakios.lga_panel.h drivers/display/panel/lga/hakios.gs_panels.h drivers/display/core/hakios.disp_timing.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]

@@ -30,40 +30,40 @@ drivers/soc/exynos/hakios.exynos_spi.c bsd/dev/hakios.exynos_spi.c
 drivers/soc/exynos/hakios.exynos_gpio.c bsd/dev/hakios.exynos_gpio.c
 drivers/soc/exynos/hakios.exynos_gpio.h bsd/dev/hakios.exynos_gpio.h
 drivers/soc/exynos/hakios.exynos_gpio_rmw.h bsd/dev/hakios.exynos_gpio_rmw.h
-drivers/input/ssp/hakios.ssp.c bsd/dev/hakios.ssp.c
-drivers/input/ssp/hakios.ssp_power.c bsd/dev/hakios.ssp_power.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_link.c bsd/dev/hakios.ssp_link.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_fw.c bsd/dev/hakios.ssp_fw.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_proto.c bsd/dev/hakios.ssp_proto.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_samples.c bsd/dev/hakios.ssp_samples.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_dev.c bsd/dev/hakios.ssp_dev.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_screen.c bsd/dev/hakios.ssp_screen.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_gnss.c bsd/dev/hakios.ssp_gnss.c optional scion_generic_arm64
-drivers/input/ssp/hakios.ssp_console.c bsd/dev/hakios.ssp_console.c optional scion_generic_arm64
-drivers/input/ssp/hakios.bcm_shub.h bsd/dev/hakios.bcm_shub.h
-drivers/input/ssp/hakios.ssp_hw.h bsd/dev/hakios.ssp_hw.h
-drivers/input/ssp/hakios.ssp_internal.h bsd/dev/hakios.ssp_internal.h
-drivers/input/ssp/hakios.ssp_bytes.h bsd/dev/hakios.ssp_bytes.h
-drivers/input/ssp/hakios.ssp_motion.h bsd/dev/hakios.ssp_motion.h
-drivers/input/ssp/hakios.ssp_mag.h bsd/dev/hakios.ssp_mag.h
-drivers/input/ssp/hakios.ssp_baro.h bsd/dev/hakios.ssp_baro.h
-drivers/input/ssp/hakios.ssp_light.h bsd/dev/hakios.ssp_light.h
-drivers/input/ssp/hakios.ssp_prox.h bsd/dev/hakios.ssp_prox.h
-drivers/input/ssp/hakios.gnss_meif.h bsd/dev/hakios.gnss_meif.h
-drivers/input/ssp/hakios.ssp_lcd.h bsd/dev/hakios.ssp_lcd.h
-drivers/input/ssp/hakios.ssp_logmask.h bsd/dev/hakios.ssp_logmask.h
-drivers/input/ssp/hakios.shub_hid.h iokit/Kernel/arm/hid/hakios.shub_hid.h
-drivers/input/ssp/hakios.ssp_bytes.h iokit/Kernel/arm/hid/hakios.ssp_bytes.h
-drivers/input/ssp/hakios.ssp_light.h iokit/Kernel/arm/hid/hakios.ssp_light.h
-drivers/input/ssp/hakios.ssp_prox.h iokit/Kernel/arm/hid/hakios.ssp_prox.h
-drivers/input/ssp/hakios.ssp_mag.h iokit/Kernel/arm/hid/hakios.ssp_mag.h
-drivers/input/ssp/hakios.ssp_baro.h iokit/Kernel/arm/hid/hakios.ssp_baro.h
+drivers/input/ssp/hub/hakios.ssp.c bsd/dev/hakios.ssp.c
+drivers/input/ssp/hub/hakios.ssp_power.c bsd/dev/hakios.ssp_power.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.ssp_link.c bsd/dev/hakios.ssp_link.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.ssp_fw.c bsd/dev/hakios.ssp_fw.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.ssp_proto.c bsd/dev/hakios.ssp_proto.c optional scion_generic_arm64
+drivers/input/ssp/sensors/hakios.ssp_samples.c bsd/dev/hakios.ssp_samples.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.ssp_dev.c bsd/dev/hakios.ssp_dev.c optional scion_generic_arm64
+drivers/input/ssp/sensors/hakios.ssp_screen.c bsd/dev/hakios.ssp_screen.c optional scion_generic_arm64
+drivers/input/ssp/sensors/hakios.ssp_gnss.c bsd/dev/hakios.ssp_gnss.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.ssp_console.c bsd/dev/hakios.ssp_console.c optional scion_generic_arm64
+drivers/input/ssp/hub/hakios.bcm_shub.h bsd/dev/hakios.bcm_shub.h
+drivers/input/ssp/hub/hakios.ssp_hw.h bsd/dev/hakios.ssp_hw.h
+drivers/input/ssp/hub/hakios.ssp_internal.h bsd/dev/hakios.ssp_internal.h
+drivers/input/ssp/hub/hakios.ssp_bytes.h bsd/dev/hakios.ssp_bytes.h
+drivers/input/ssp/sensors/hakios.ssp_motion.h bsd/dev/hakios.ssp_motion.h
+drivers/input/ssp/sensors/hakios.ssp_mag.h bsd/dev/hakios.ssp_mag.h
+drivers/input/ssp/sensors/hakios.ssp_baro.h bsd/dev/hakios.ssp_baro.h
+drivers/input/ssp/sensors/hakios.ssp_light.h bsd/dev/hakios.ssp_light.h
+drivers/input/ssp/sensors/hakios.ssp_prox.h bsd/dev/hakios.ssp_prox.h
+drivers/input/ssp/sensors/hakios.gnss_meif.h bsd/dev/hakios.gnss_meif.h
+drivers/input/ssp/sensors/hakios.ssp_lcd.h bsd/dev/hakios.ssp_lcd.h
+drivers/input/ssp/hub/hakios.ssp_logmask.h bsd/dev/hakios.ssp_logmask.h
+drivers/input/ssp/sensors/hakios.shub_hid.h iokit/Kernel/arm/hid/hakios.shub_hid.h
+drivers/input/ssp/hub/hakios.ssp_bytes.h iokit/Kernel/arm/hid/hakios.ssp_bytes.h
+drivers/input/ssp/sensors/hakios.ssp_light.h iokit/Kernel/arm/hid/hakios.ssp_light.h
+drivers/input/ssp/sensors/hakios.ssp_prox.h iokit/Kernel/arm/hid/hakios.ssp_prox.h
+drivers/input/ssp/sensors/hakios.ssp_mag.h iokit/Kernel/arm/hid/hakios.ssp_mag.h
+drivers/input/ssp/sensors/hakios.ssp_baro.h iokit/Kernel/arm/hid/hakios.ssp_baro.h
 drivers/core/hakios.physmap.cpp iokit/Kernel/hakios.physmap.cpp
-drivers/display/panel/hakios.s6e3ha8_gamma.h bsd/dev/hakios.s6e3ha8_gamma.h
-drivers/display/panel/hakios.s6e3ha8_color.h bsd/dev/hakios.s6e3ha8_color.h
-drivers/display/panel/hakios.s6e3ha8_star2.h bsd/dev/hakios.s6e3ha8_star2.h
-drivers/display/panel/hakios.s6e3ha8_rx.h bsd/dev/hakios.s6e3ha8_rx.h
-drivers/display/panel/hakios.s6e3ha8_state.h bsd/dev/hakios.s6e3ha8_state.h
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h bsd/dev/hakios.s6e3ha8_gamma.h
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_color.h bsd/dev/hakios.s6e3ha8_color.h
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_star2.h bsd/dev/hakios.s6e3ha8_star2.h
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_rx.h bsd/dev/hakios.s6e3ha8_rx.h
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_state.h bsd/dev/hakios.s6e3ha8_state.h
 drivers/display/sweetfb/hakios.sweetfb_present.h iokit/Kernel/arm/hakios.sweetfb_present.h
 drivers/display/sweetfb/hakios.sweetfb_frameinfo.h iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 drivers/display/sweetfb/hakios.sweetfb_lockblank.h iokit/Kernel/arm/hakios.sweetfb_lockblank.h
@@ -98,19 +98,19 @@ drivers/usb/function/hakios.usb_shot.c bsd/dev/hakios.usb_shot.c optional scion_
 drivers/usb/function/hakios.usb_swipe.c bsd/dev/hakios.usb_swipe.c optional scion_generic_arm64
 drivers/usb/function/hakios.usb_function.h bsd/dev/hakios.usb_function.h
 drivers/usb/function/hakios.usb_peers.h bsd/dev/hakios.usb_peers.h
-drivers/power/exynos/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
-drivers/power/exynos/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
-drivers/power/exynos/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
-drivers/power/exynos/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
-drivers/power/exynos/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
-drivers/power/exynos/hakios.sweet_suspend_hw.h osfmk/arm64/hakios.sweet_suspend_hw.h
-drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h bsd/dev/hakios.exynos_cpufreq_ceiling.h
-drivers/power/exynos/hakios.quiet_diag.h bsd/dev/hakios.quiet_diag.h
-drivers/power/exynos/hakios.screen_off.h bsd/dev/hakios.screen_off.h
-drivers/power/exynos/hakios.anim_floor.h bsd/dev/hakios.anim_floor.h
-drivers/power/exynos/hakios.idle_big.h bsd/dev/hakios.idle_big.h
-drivers/power/exynos/hakios.ui_cores.h bsd/dev/hakios.ui_cores.h
-drivers/power/exynos/hakios.amp_policy.h osfmk/arm64/hakios.amp_policy.h
+drivers/power/exynos/thermal/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
+drivers/power/exynos/thermal/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
+drivers/power/exynos/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
+drivers/power/exynos/suspend/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
+drivers/power/exynos/suspend/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
+drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h osfmk/arm64/hakios.sweet_suspend_hw.h
+drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h bsd/dev/hakios.exynos_cpufreq_ceiling.h
+drivers/power/exynos/suspend/hakios.quiet_diag.h bsd/dev/hakios.quiet_diag.h
+drivers/power/exynos/suspend/hakios.screen_off.h bsd/dev/hakios.screen_off.h
+drivers/power/exynos/cpufreq/hakios.anim_floor.h bsd/dev/hakios.anim_floor.h
+drivers/power/exynos/cpufreq/hakios.idle_big.h bsd/dev/hakios.idle_big.h
+drivers/power/exynos/cpufreq/hakios.ui_cores.h bsd/dev/hakios.ui_cores.h
+drivers/power/exynos/cpufreq/hakios.amp_policy.h osfmk/arm64/hakios.amp_policy.h
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c bsd/dev/hakios.exynos_pcie.c
 drivers/wifi/brcmfmac/hakios.brcmfmac.c bsd/dev/hakios.brcmfmac.c
 drivers/wifi/lx/hakios.lx.c bsd/dev/hakios.lx.c
@@ -143,59 +143,59 @@ drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
 # and lga-qemu entries, ufs_native=, ufs_native_soc=, ufs_native_ro=1) and the generic PCI host bridge it needs under QEMU.
 # Built only by the FRANKEL board (bsd/conf/files: optional scion_frankel); copied for every ios-27 tree, compiled by none other.
 drivers/virtio/hakios.pci.c bsd/dev/hakios.pci.c
-drivers/storage/ufs/hakios.ufs.c bsd/dev/hakios.ufs.c
-drivers/storage/ufs/hakios.ufshc.c bsd/dev/hakios.ufshc.c
-drivers/storage/ufs/hakios.ufshc.h bsd/dev/hakios.ufshc.h
-drivers/storage/ufs/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
-drivers/storage/ufs/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
-drivers/storage/ufs/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
-drivers/storage/ufs/hakios.ufs_wfilter.h bsd/dev/hakios.ufs_wfilter.h
-drivers/storage/ufs/hakios.ufs_guard.h bsd/dev/hakios.ufs_guard.h
-drivers/storage/ufs/hakios.ufs_guard_gpt.h bsd/dev/hakios.ufs_guard_gpt.h
-drivers/storage/ufs/hakios.ufs_guard_frankel.h bsd/dev/hakios.ufs_guard_frankel.h
-drivers/storage/ufs/hakios.ufs_filevol.h bsd/dev/hakios.ufs_filevol.h
+drivers/storage/ufs/disk/hakios.ufs.c bsd/dev/hakios.ufs.c
+drivers/storage/ufs/host/hakios.ufshc.c bsd/dev/hakios.ufshc.c
+drivers/storage/ufs/host/hakios.ufshc.h bsd/dev/hakios.ufshc.h
+drivers/storage/ufs/host/hakios.ufshc_upiu.h bsd/dev/hakios.ufshc_upiu.h
+drivers/storage/ufs/host/hakios.ufshc_sense.h bsd/dev/hakios.ufshc_sense.h
+drivers/storage/ufs/partition/hakios.ufs_gpt.h bsd/dev/hakios.ufs_gpt.h
+drivers/storage/ufs/guard/hakios.ufs_wfilter.h bsd/dev/hakios.ufs_wfilter.h
+drivers/storage/ufs/guard/hakios.ufs_guard.h bsd/dev/hakios.ufs_guard.h
+drivers/storage/ufs/guard/hakios.ufs_guard_gpt.h bsd/dev/hakios.ufs_guard_gpt.h
+drivers/storage/ufs/guard/hakios.ufs_guard_frankel.h bsd/dev/hakios.ufs_guard_frankel.h
+drivers/storage/ufs/disk/hakios.ufs_filevol.h bsd/dev/hakios.ufs_filevol.h
 drivers/storage/hakios.filevol.c bsd/dev/hakios.filevol.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
-drivers/storage/ufs/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_exynos9810.c bsd/dev/hakios.ufshc_exynos9810.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_guard.c bsd/dev/hakios.ufshc_guard.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_lga.c bsd/dev/hakios.ufshc_lga.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_link.c bsd/dev/hakios.ufshc_link.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_log.c bsd/dev/hakios.ufshc_log.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_own.c bsd/dev/hakios.ufshc_own.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_policy.c bsd/dev/hakios.ufshc_policy.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_shared.c bsd/dev/hakios.ufshc_shared.c optional scion_frankel
-drivers/storage/ufs/hakios.ufshc_slot.c bsd/dev/hakios.ufshc_slot.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_io.c bsd/dev/hakios.ufs_io.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_native.c bsd/dev/hakios.ufs_native.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_own.c bsd/dev/hakios.ufs_own.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_part.c bsd/dev/hakios.ufs_part.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_rw.c bsd/dev/hakios.ufs_rw.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_summary.c bsd/dev/hakios.ufs_summary.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
-drivers/storage/ufs/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
-drivers/storage/ufs/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
+drivers/storage/ufs/host/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
+drivers/storage/ufs/disk/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_exynos9810.c bsd/dev/hakios.ufshc_exynos9810.c optional scion_frankel
+drivers/storage/ufs/guard/hakios.ufshc_guard.c bsd/dev/hakios.ufshc_guard.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_lga.c bsd/dev/hakios.ufshc_lga.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_link.c bsd/dev/hakios.ufshc_link.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_log.c bsd/dev/hakios.ufshc_log.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_own.c bsd/dev/hakios.ufshc_own.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_policy.c bsd/dev/hakios.ufshc_policy.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_shared.c bsd/dev/hakios.ufshc_shared.c optional scion_frankel
+drivers/storage/ufs/host/hakios.ufshc_slot.c bsd/dev/hakios.ufshc_slot.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_io.c bsd/dev/hakios.ufs_io.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_native.c bsd/dev/hakios.ufs_native.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_own.c bsd/dev/hakios.ufs_own.c optional scion_frankel
+drivers/storage/ufs/partition/hakios.ufs_part.c bsd/dev/hakios.ufs_part.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_rw.c bsd/dev/hakios.ufs_rw.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_summary.c bsd/dev/hakios.ufs_summary.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
+drivers/storage/ufs/host/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
 # the Pixel 10's display: the display core (shared with the DECON's adapter, which the 16.5 tree alone has), the DC9x00
 # controller's driver and the panel's. hakios.lga_dpu.c and hakios.lga_panel.c are named by the fork's bsd/conf/files
 drivers/display/core/hakios.disp_core.c bsd/dev/hakios.disp_core.c optional scion_frankel
 drivers/display/core/hakios.disp_core.h bsd/dev/hakios.disp_core.h
 drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
 drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
-drivers/display/dpu/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
-drivers/display/dpu/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
-drivers/display/dpu/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h
-drivers/display/dpu/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
-drivers/display/dpu/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
-drivers/display/dpu/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
+drivers/display/dpu/lga/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
+drivers/display/dpu/lga/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
+drivers/display/dpu/lga/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h
+drivers/display/dpu/lga/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
+drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
+drivers/display/dpu/lga/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
 drivers/soc/lga/board/hakios.lga_board.h bsd/dev/hakios.lga_board.h
-drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
-drivers/display/panel/hakios.lga_panel_dsi.c bsd/dev/hakios.lga_panel_dsi.c optional scion_frankel
-drivers/display/panel/hakios.lga_panel_internal.h bsd/dev/hakios.lga_panel_internal.h
-drivers/display/panel/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
+drivers/display/panel/lga/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
+drivers/display/panel/lga/hakios.lga_panel_dsi.c bsd/dev/hakios.lga_panel_dsi.c optional scion_frankel
+drivers/display/panel/lga/hakios.lga_panel_internal.h bsd/dev/hakios.lga_panel_internal.h
+drivers/display/panel/lga/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
 # the Pixel 10's power-management processor (lga_cpm=): its mailbox client and the plain-C parts it is made of
 drivers/soc/lga/cpm/hakios.lga_cpm.c bsd/dev/hakios.lga_cpm.c optional scion_frankel
 drivers/soc/lga/cpm/hakios.lga_cpm.h bsd/dev/hakios.lga_cpm.h
@@ -240,9 +240,9 @@ drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional 
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
 drivers/haptic/cs40l27/hakios.cs40l27_regs.h bsd/dev/hakios.cs40l27_regs.h
 # the Pixel 10's speaker amplifiers, their control alone (lga_amp=): two CS35L43s on SPI bus 18 (docs/pixel10-audio.md)
-drivers/audio/codec/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
-drivers/audio/codec/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
-drivers/audio/codec/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
+drivers/audio/codec/cs35l43/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
+drivers/audio/codec/cs35l43/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
+drivers/audio/codec/cs35l43/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/gpu/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h
@@ -272,19 +272,19 @@ drivers/soc/spmi/hakios.smartdv_spmi_regs.h bsd/dev/hakios.smartdv_spmi_regs.h
 drivers/power/max77779/hakios.max77779.c bsd/dev/hakios.max77779.c optional scion_frankel
 drivers/power/max77779/hakios.max77779_fg.h bsd/dev/hakios.max77779_fg.h
 # ... through the last-report keeper SweetBattery asks (this tree has no HakiosBattery)
-drivers/power/hakios.battery_latest.c bsd/dev/hakios.battery_latest.c optional scion_frankel
-drivers/power/hakios.battery_latest.h bsd/dev/hakios.battery_latest.h
+drivers/power/battery/hakios.battery_latest.c bsd/dev/hakios.battery_latest.c optional scion_frankel
+drivers/power/battery/hakios.battery_latest.h bsd/dev/hakios.battery_latest.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
 drivers/soc/pci/hakios.dwc_pcie_regs.h bsd/dev/hakios.dwc_pcie_regs.h
-drivers/display/panel/hakios.gs_panels.h bsd/dev/hakios.gs_panels.h
+drivers/display/panel/lga/hakios.gs_panels.h bsd/dev/hakios.gs_panels.h
 drivers/audio/abox/hakios.exynos_abox.c bsd/dev/hakios.exynos_abox.c
-drivers/audio/codec/hakios.max98512.c bsd/dev/hakios.max98512.c
-drivers/audio/codec/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
-drivers/audio/codec/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
-drivers/audio/codec/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
-drivers/audio/codec/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
+drivers/audio/codec/max98/hakios.max98512.c bsd/dev/hakios.max98512.c
+drivers/audio/codec/cs47l93/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
+drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
+drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
+drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
 drivers/audio/hakios.mic_select.h bsd/dev/hakios.mic_select.h
 drivers/audio/hakios.audio.c bsd/dev/hakios.audio.c

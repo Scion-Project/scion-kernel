@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The last battery state kept for the power source (drivers/power/hakios.battery_latest.h; what the ios-27 tree's power
+# The last battery state kept for the power source (drivers/power/battery/hakios.battery_latest.h; what the ios-27 tree's power
 # source reads on the Pixel 10) on this machine: tools/battery_latest_test.c built against it under the address and
 # undefined-behaviour sanitizers. The header is plain C. Then the same test against copies of the header with one mistake
 # in each: every one has to fail, or the test would not have caught that mistake.
@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/battery_latest_test.c -o "$2"
 }
-build drivers/power "$tmp/battery_latest_test"
+build drivers/power/battery "$tmp/battery_latest_test"
 "$tmp/battery_latest_test"
 
 n=0
@@ -20,7 +20,7 @@ H=hakios.battery_latest.h
 mistake() {     # mistake <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/power/$H "$tmp/m$n/"
+	cp drivers/power/battery/$H "$tmp/m$n/"
 	python3 - "$tmp/m$n/$H" "$1" "$2" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]

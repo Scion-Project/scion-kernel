@@ -56,7 +56,7 @@ FE0 has hardware layers 0–5, based at `0x18000 + layer_id * 0x4000`; FE1 has l
 The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. The device tree assigns layer 0–5 stream IDs 1–6 and layer 8–13 stream IDs 9–14. Treat the global SMMU as active only when `CR0.SMMUEN` and `CR0ACK.SMMUEN` are both set; a mismatch is reported as uncertain. Even an active SMMU does **not** prove that a stream is translated: each active layer's stream-table entry must be inspected to distinguish stage-1/stage-2 translation from bypass. The diagnostic logs the stream ID requiring that audit, not an assumed `IOVA`. If both global bits are clear, a layer address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
 
 Implemented:
-- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
+- `drivers/display/dpu/lga/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
 - It converts the four documented swizzles into explicit channel masks; the rasterizer still receives masks rather than guessing a format.
 - `lga_fb_dump=1` scans all 12 FE0/FE1 hardware layers, logging each enabled layer's address, SID, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU global state once at startup.
 - Host tests cover FE0/FE1 base offsets and SIDs, address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
@@ -122,9 +122,9 @@ whatever is drawn into its buffer, until something starts frames. The driver is 
 | `drivers/display/core/hakios.disp_core.h`, `.c` | the display core, shared by every SoC: a controller's driver registers a table (`struct hakios_disp_ops`), a panel's driver another (`struct hakios_disp_panel_ops`), and the display service calls `hakios_disp_present / _latched / _refreshes / _hz / _power / _set_hz`. The Galaxy S9's DECON is behind the same table (`hakios.exynos_disp.c`) |
 | `drivers/display/core/hakios.disp_pacing.h` | plain C: one frame a refresh. On the panel's tearing-effect pulse when the controller reports it, on a timer when not; no frame while the panel sleeps, none when nothing was drawn (once the display service presents), a frame forced when the controller never says "done" |
 | `drivers/display/core/hakios.disp_timing.h` | plain C: a refresh as nanoseconds (60 and 120 Hz), and whether a DSI link carries a compressed picture at a rate |
-| `drivers/display/dpu/hakios.dc9x00_regs.h`, `hakios.dc9x00.h` | plain C: the controller's registers and the list of the ones this kernel may store to; taking over the boot loader's layer, showing another buffer on it, starting a frame, reading what the controller reported |
-| `drivers/display/dpu/hakios.lga_dpu.c` | the kernel side: maps the controller, checks who it is, registers with the core |
-| `drivers/display/dpu/hakios.lga_dpu_report.c` | `lga_fb_dump=1`: the layers and the SMMU as the boot loader left them, in the log |
+| `drivers/display/dpu/lga/hakios.dc9x00_regs.h`, `hakios.dc9x00.h` | plain C: the controller's registers and the list of the ones this kernel may store to; taking over the boot loader's layer, showing another buffer on it, starting a frame, reading what the controller reported |
+| `drivers/display/dpu/lga/hakios.lga_dpu.c` | the kernel side: maps the controller, checks who it is, registers with the core |
+| `drivers/display/dpu/lga/hakios.lga_dpu_report.c` | `lga_fb_dump=1`: the layers and the SMMU as the boot loader left them, in the log |
 | `drivers/soc/lga/board/hakios.lga_board.h` | is this a Pixel 10 or QEMU running its kernel (the device tree's `/arm-io` `device_type`, which the loader sets to its platform's name) |
 
 **What it does at start**, on the phone (in QEMU nothing is mapped unless `lga_dpu=BASE` says where RAM stands in for the controller):
@@ -184,7 +184,7 @@ run for this change (no kernel is built on the machine it was written on).
 
 ## The panel: brightness, sleep and refresh rate (`hakios.lga_panel.c`, on by default on the phone)
 
-`drivers/display/panel/hakios.lga_panel.c` (what is said to the panel) over `hakios.lga_panel_dsi.c` (the DSI host's command interface), with the
+`drivers/display/panel/lga/hakios.lga_panel.c` (what is said to the panel) over `hakios.lga_panel_dsi.c` (the DSI host's command interface), with the
 arithmetic and the list of commands that may be sent in `hakios.lga_panel.h` and the panels' facts and command tables in `hakios.gs_panels.h`. Built into
 the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`), on by default on the phone (`lga_panel=0` turns it off), nowhere else unless `lga_panel_dsi=BASE`
 says where a DSI host is. **Written and host-tested; not run on a Pixel 10.**
@@ -331,7 +331,7 @@ panel. `lga-qemu` and `lga` differ in exactly the PCI discovery, `may_enable` (Q
 
 ## Cold re-init (`ufs_native_cold=1`)
 
-For a phone whose ABL leaves the host down (PixOS saw that on a 6a; **not known for a Pixel 10**). `drivers/storage/ufs/hakios.ufshc.lga.h`, entered from
+For a phone whose ABL leaves the host down (PixOS saw that on a 6a; **not known for a Pixel 10**). `drivers/storage/ufs/host/hakios.ufshc.lga.h`, entered from
 `hc_own_probe` before any host register is read; `mkimage.sh -U 5 -F FW` asks for it. **Never run on a phone.** After step 20 the existing driver goes on from NOP OUT.
 
 **Sources.** *GOS*: [GrapheneOS kernel_pixel](https://github.com/GrapheneOS/kernel_pixel) `17-muzel`, `private/google-modules/soc/rdo/` (blob `3dc90b3e` of `ufs-google.c`, line numbers below; GPL-2.0, facts only, nothing copied).

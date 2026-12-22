@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/display/dpu/hakios.dc9x00.h on a computer (tools/dc9x00-test.sh, under the sanitizers): a model of the DC9x00
+ * drivers/display/dpu/lga/hakios.dc9x00.h on a computer (tools/dc9x00-test.sh, under the sanitizers): a model of the DC9x00
  * as far as this kernel uses it. The model keeps, for every layer, the registers written and the registers the hardware
  * is using, takes the one for the other at a frame's start where the layer's switch is on, and notes everything that
  * would be seen on a phone: a store to a register that is not on the list restated here, a layer's buffer changed while

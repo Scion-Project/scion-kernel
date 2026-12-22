@@ -1,5 +1,5 @@
 /*
- * gnss_chip: the BCM4775's GNSS side through the kernel's /dev/hakios-gnss (drivers/input/ssp/hakios.ssp.c), the
+ * gnss_chip: the BCM4775's GNSS side through the kernel's /dev/hakios-gnss (drivers/input/ssp/hub/hakios.ssp.c), the
  * sequence docs/gnss.md found: the AR table cut, the external LNA's pin mux, GnssPvtDataStart, the ESW through the measurement engine's
  * PASSTHROUGH and the baseband's boot ROM (bri, every block checked), RESET, esw_ctrl (retain), IDLE, ON, then the
  * on-chip engine's requests (disable_indoor, gnss_start; gnss_stop). The same steps gnsstool takes one at a time.

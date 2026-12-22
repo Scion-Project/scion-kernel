@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/audio/codec/hakios.cs35l43.h on a computer (tools/cs35l43-test.sh, under the sanitizers): a model of the
+ * drivers/audio/codec/cs35l43/hakios.cs35l43.h on a computer (tools/cs35l43-test.sh, under the sanitizers): a model of the
  * amplifier behind its ten-byte messages. After every message the model works out how loud the chip could be, and
  * keeps the most it ever saw, together with every write to a register nobody may touch, and everything done in the
  * wrong order. The checks restate the registers and the caps as numbers instead of taking them from the headers.
