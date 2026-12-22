@@ -8,22 +8,24 @@ static struct hc_deny hc_denied[HC_DENY_MAX];           /* hc_pol.deny: only eve
 /* ---- the whitelist: the one check every command passes before it goes into a slot ---- */
 
 bool
-ufshc_permitted(const uint8_t *upiu, uint32_t dw0)
+ufshc_permitted(const struct hc_cmd *c)
 {
-	const char *why = hc_refusal(upiu, dw0, &hc_pol, false);
+	const char *why = hc_command_refusal(c, &hc_pol);
+	const uint8_t *upiu = c->upiu;
 
 	if (why == NULL) {
 		return true;
 	}
 	hc_refused++;
 	hc_guard_refused(upiu);
+	hc_encrypt_refused(c);
 	if (hc_pol.guard != NULL) {
 		return false;           /* (said there, a few of each rule's; counted all) */
 	}
 	hakios_ufs_refused(why);
 	hc_say("ufs: native: REFUSED (%s): UPIU %02x %02x %02x %02x, CDB %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x, "
 	    "descriptor %08x; it goes into no slot\n", why, upiu[0], upiu[1], upiu[2], upiu[3], upiu[16], upiu[17], upiu[18],
-	    upiu[19], upiu[20], upiu[21], upiu[22], upiu[23], upiu[24], upiu[25], dw0);
+	    upiu[19], upiu[20], upiu[21], upiu[22], upiu[23], upiu[24], upiu[25], c->dw0);
 	return false;
 }
 
@@ -272,7 +274,8 @@ ufshc_selftest_refusal(uint8_t lun, uint64_t lba)
 	struct hc_cmd c;
 
 	hc_make_rw(&c, lun, 2, lba, 1, true);
-	return ufshc_permitted(c.upiu, c.dw0) ? 0 : EPERM;
+	ufs_encrypt_apply(hc_pol.encrypt, c.upiu, &c.dw0, &c.unit);
+	return ufshc_permitted(&c) ? 0 : EPERM;
 }
 
 /* ---- ufs=3 (hakios.ufs.c): the fences, said into the loader's log ---- */
@@ -399,5 +402,6 @@ ufshc_write_refusal(uint8_t lun, uint64_t lba, uint32_t blocks)
 	struct hc_cmd c;
 
 	hc_make_rw(&c, lun, 2, lba, blocks, true);
-	return hc_refusal(c.upiu, c.dw0, &hc_pol, false);
+	ufs_encrypt_apply(hc_pol.encrypt, c.upiu, &c.dw0, &c.unit);
+	return hc_command_refusal(&c, &hc_pol);
 }

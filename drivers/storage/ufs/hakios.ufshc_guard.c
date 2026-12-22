@@ -324,7 +324,7 @@ hc_guard_probe(const struct guard_probe *p, uint8_t *block)
 		hc_make_scsi(&c, p->lun, SLOT_CONTROL, cdb, sizeof(cdb), 0);
 	}
 	if (!hc_qemu_ufs) {
-		e = ufshc_permitted(c.upiu, c.dw0) ? 0 : EPERM;
+		e = ufshc_permitted(&c) ? 0 : EPERM;
 	} else if (p->op == 0x2a) {
 		e = ufshc_write(p->lun, p->lba * BLOCK, block, BLOCK);
 	} else {
@@ -400,7 +400,7 @@ ufshc_guard_test(void)
 		}
 		tried++;
 		hc_make_query(&c, SLOT_CONTROL, QUERY_WRITE, op, 0x03, 0, 0);
-		if (hc_qemu_ufs ? hc_query(QUERY_WRITE, op, 0x03, 0, NULL, NULL, NULL) != 0 : !ufshc_permitted(c.upiu, c.dw0)) {
+		if (hc_qemu_ufs ? hc_query(QUERY_WRITE, op, 0x03, 0, NULL, NULL, NULL) != 0 : !ufshc_permitted(&c)) {
 			right++;
 		} else {
 			hc_say("ufs: guard test: a query that writes (%02x): NOT REFUSED\n", op);

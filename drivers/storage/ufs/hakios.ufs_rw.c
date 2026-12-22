@@ -35,6 +35,7 @@ void
 ufs_rw_start(void)
 {
 	static char names[128];
+	uint32_t encrypt = 0, tail;
 	uint64_t first, blocks;
 	const char *name;
 	uint8_t lun;
@@ -61,9 +62,18 @@ ufs_rw_start(void)
 		    ufs_page->part[part].start_lba != first || ufs_page->part[part].blocks != blocks ||
 		    ufs_page->part[part].block_size != 4096) {
 			ufshc_guard_stop("the driver's own table has an allowed partition somewhere else");
-			memset(ufs_rw_part, 0, sizeof(ufs_rw_part));
 			return;
 		}
+	}
+	/* ufs_native_encrypt=N: what those are encrypted with by the host: 0 nothing, 1 look, 3 keys tried, 4 the partition encrypted */
+	(void)PE_parse_boot_argn("ufs_native_encrypt", &encrypt, sizeof(encrypt));
+	if (!ufshc_encrypt_start(encrypt, &tail)) {
+		return;                 /* (said) */
+	}
+	for (uint32_t i = 0; ufshc_guard_allowed(i, &lun, &first, &blocks, &name); i++) {
+		uint32_t part = ufs_entry(name);
+
+		ufs_page->part[part].blocks = blocks - tail;    /* (its end is the encryption's own) */
 		ufs_rw_part[part] = true;
 		if (ufs_own_write_part < 0) {
 			ufs_own_write_part = (int)part;         /* (the one ufs_native_test= tries) */

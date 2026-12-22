@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * hakios.ufshc_crypto.h: a UFS host's inline encryption (UFSHCI, JESD223) in plain C: what the host says it can do, the
- * word that turns a key slot's configuration on, and the fields that send one request through a slot. No register is
- * touched here; tools/ufs-crypto-test.sh runs it on a computer. hakios.ufshc_crypto.c says the capabilities in the log.
- *
- * NOTHING IN THE KERNEL ENCRYPTS YET: ufshc_crypto_slot_word and ufshc_crypto_request have no caller, and hc_refusal
- * (hakios.ufshc_upiu.h) refuses every descriptor that asks for encryption. On the Pixel 10 a key reaches a slot only
- * through Google's security processor (docs/pixel10-bringup.md, "Inline encryption").
+ * word that turns a key slot's configuration on, and the bits a request names its slot with. No register is touched here;
+ * tools/ufs-crypto-test.sh runs it on a computer. hakios.ufshc_crypto.c says the capabilities in the log,
+ * hakios.ufs_encrypt.h which requests go through a slot. On the Pixel 10 a key reaches a slot only through Google's
+ * security processor (docs/pixel10-encryption.md).
  */
 #ifndef _HAKIOS_UFSHC_CRYPTO_H_
 #define _HAKIOS_UFSHC_CRYPTO_H_
@@ -31,7 +29,7 @@
 
 struct ufshc_crypto_caps {
 	uint32_t count, slots;
-	uint32_t slots_at;                      /* the slots' registers: known, never read here (they can be another system's) */
+	uint32_t slots_at;                      /* the slots' registers. Only this kernel's own slot is ever read or written */
 	struct {
 		uint8_t algorithm, units, key;  /* units: bit n is 512 << n bytes */
 	} cap[UFSHC_CRYPTOCAP_MAX];
@@ -115,22 +113,6 @@ ufshc_crypto_slot_word(const struct ufshc_crypto_caps *c, int cap, uint32_t byte
 		return 0;
 	}
 	return UFSHC_CRYPTO_CFG_ON | (uint32_t)cap << 8 | unit;
-}
-
-/*
- * One request through a slot: the data unit number of its first byte into the descriptor's words 1 and 3, encryption and
- * the slot into word 0. false, and nothing changed: no such slot, or the words are in use already.
- */
-static inline bool
-ufshc_crypto_request(uint32_t utrd[4], const struct ufshc_crypto_caps *c, uint32_t slot, uint64_t unit)
-{
-	if (slot >= c->slots || (utrd[0] & (UTRD_CE | UTRD_CCI_MASK)) != 0 || utrd[1] != 0 || utrd[3] != 0) {
-		return false;
-	}
-	utrd[0] |= UTRD_CE | slot;
-	utrd[1] = (uint32_t)unit;
-	utrd[3] = (uint32_t)(unit >> 32);
-	return true;
 }
 
 #endif /* _HAKIOS_UFSHC_CRYPTO_H_ */
