@@ -160,6 +160,7 @@ display/sweetfb iokit/Kernel/arm/hakios.sweetfb_fadeoff.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_phaselock.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_dpp_retry.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_rec.h
+display/sweetfb iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetbl_policy.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_format.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_attach.h
