@@ -1,0 +1,113 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* What NIR asks for that is neither arithmetic nor memory: registers, who an instance is, barriers. */
+#include "pvr_nir_select.h"
+
+/* a group this large runs as one: its instances take turns only where they wait */
+#define PVR_GROUP_TOGETHER      128u
+
+/* what a vector takes out of this very register was put aside when the vector was made (pvr_nir_alu_same) */
+static void
+pvr_nir_store_reg(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	const nir_def *data = in->src[0].ssa;
+	struct pvr_register to = c->at[in->src[1].ssa->index][0];
+	unsigned each = pvr_nir_words(data);
+
+	for (unsigned i = 0; i < pvr_nir_all_words(data); i++) {
+		if ((nir_intrinsic_write_mask(in) >> i / each & 1u) != 0) {
+			pvr_nir_move(c, pvr_ir_word(to, i), pvr_nir_word(c, data, i));
+		}
+	}
+}
+
+/* x in input 0; y and z as the halves of input 1 */
+static void
+pvr_nir_local_id(struct pvr_nir *c, nir_def *def)
+{
+	struct pvr_register to = pvr_nir_make(c, def);
+	struct pvr_register both = pvr_register(PVR_BANK_INPUT, 1);
+	struct pvr_instruction in;
+
+	pvr_nir_move(c, to, pvr_register(PVR_BANK_INPUT, 0));
+	for (unsigned i = 1; i < def->num_components; i++) {
+		in = pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_ir_word(to, i), both, PVR_ZERO, PVR_ZERO);
+		in.field[PVR_S0_TYPE] = PVR_TYPE_U16;
+		in.field[PVR_S0_PART] = i - 1;
+		pvr_ir_put(&c->ir, in);
+	}
+	c->program->local_ids = true;
+}
+
+static void
+pvr_nir_barrier(struct pvr_nir *c)
+{
+	unsigned instances = c->nir->info.workgroup_size[0] * c->nir->info.workgroup_size[1] * c->nir->info.workgroup_size[2];
+	uint32_t next = pvr_ir_block(&c->ir);
+
+	/* a block ends here: what it was doing is through before the next one starts */
+	if (instances > PVR_GROUP_TOGETHER || c->nir->info.workgroup_size_variable) {
+		pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
+	}
+	pvr_ir_go(&c->ir, next);
+	c->ir.at = next;
+}
+
+static void
+pvr_nir_from_shared(struct pvr_nir *c, nir_def *def, enum pvr_shared_kind kind, uint32_t index)
+{
+	struct pvr_register words[NIR_MAX_VEC_COMPONENTS], first = pvr_ir_shared(&c->ir, kind, index, def->num_components);
+
+	for (unsigned i = 0; i < def->num_components; i++) {
+		words[i] = pvr_ir_word(first, i);
+	}
+	pvr_nir_same(c, def, words);
+}
+
+bool
+pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	struct pvr_register words[NIR_MAX_VEC_COMPONENTS * 2];
+
+	switch (in->intrinsic) {
+	case nir_intrinsic_decl_reg:
+		if (nir_intrinsic_num_array_elems(in) != 0) {
+			return pvr_ir_stop(&c->ir, "an array in registers");
+		}
+		words[0] = pvr_ir_value(&c->ir, nir_intrinsic_num_components(in) * (nir_intrinsic_bit_size(in) == 64 ? 2u : 1u));
+		pvr_nir_same(c, &in->def, words);
+		return true;
+	case nir_intrinsic_load_reg:
+		for (unsigned i = 0; i < pvr_nir_all_words(&in->def); i++) {
+			words[i] = pvr_ir_word(c->at[in->src[0].ssa->index][0], i);
+		}
+		pvr_nir_same(c, &in->def, words);
+		return true;
+	case nir_intrinsic_store_reg:
+		pvr_nir_store_reg(c, in);
+		return true;
+	case nir_intrinsic_load_local_invocation_id:
+		pvr_nir_local_id(c, &in->def);
+		return true;
+	case nir_intrinsic_load_num_workgroups:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUPS, 0);
+		return true;
+	case nir_intrinsic_load_base_workgroup_id:
+		/* Metal's groups start at 0 */
+		for (unsigned i = 0; i < in->def.num_components; i++) {
+			words[i] = PVR_ZERO;
+		}
+		pvr_nir_same(c, &in->def, words);
+		return true;
+	case nir_intrinsic_load_workgroup_size:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUP_SIZE, 0);
+		return true;
+	case nir_intrinsic_get_ssbo_size:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_BUFFER_BYTES, (uint32_t)nir_src_as_uint(in->src[0]));
+		return true;
+	case nir_intrinsic_barrier:
+		pvr_nir_barrier(c);
+		return true;
+	default:
+		return pvr_nir_memory(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
+	}
+}

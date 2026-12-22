@@ -249,10 +249,23 @@ enum pvr_atomic_op {
 	PVR_ATOMIC_EXCHANGE = 2,
 	PVR_ATOMIC_COMPARE = 3,         /* the new value, then the one it has to find */
 	PVR_ATOMIC_UMIN = 4,
+	PVR_ATOMIC_SMIN = 5,
+	PVR_ATOMIC_UMAX = 6,
+	PVR_ATOMIC_SMAX = 7,
 	PVR_ATOMIC_AND = 8,
+	PVR_ATOMIC_OR = 9,
+	PVR_ATOMIC_XOR = 10,
 };
 
-enum pvr_flow_op { PVR_FLOW_BRANCH = 0, PVR_FLOW_WAIT = 10, PVR_FLOW_END = 12 };
+enum pvr_flow_op {
+	PVR_FLOW_BRANCH = 0,
+	PVR_FLOW_WAIT = 10,
+	PVR_FLOW_END = 12,
+	PVR_FLOW_GROUP = 13,    /* on when all of the group are here */
+};
+
+/* PVR_BANK_SPECIAL. Together they say which of the groups that can run at once an instance belongs to */
+enum pvr_special { PVR_SPECIAL_CLUSTER = 9, PVR_SPECIAL_GROUP = 56 };
 
 /* PVR_COND. Instances that go different ways need nothing else: the core keeps track */
 enum pvr_when_branch { PVR_BRANCH_ALWAYS = 0, PVR_BRANCH_IF_CLEAR = 5, PVR_BRANCH_IF_SET = 6 };

@@ -26,6 +26,8 @@ mistakes = [
     ("isa/pvr_make.c", "in.field[PVR_NO_MASK] = 1;", "in.field[PVR_NO_MASK] = 0;", "a mask where an operand belongs"),
     ("sim/pvr_sim_registers.c", "if (!reg->there) {", "if (0) {", "a register nobody wrote is read"),
     ("sim/pvr_sim_registers.c", "reg->unit != unit && reg->made > sim->through[reg->unit]", "0", "two results race for a register"),
+    ("sim/pvr_sim_registers.c", "reg->read > sim->through[PVR_SIM_MEMORY]", "0", "a register written before a store has read it"),
+    ("sim/pvr_sim_registers.c", "(sim->temps != 0 ? sim->temps : PVR_SIM_TEMPS)", "PVR_SIM_TEMPS", "more registers than there are"),
     ("sim/pvr_sim_registers.c", "sim->predicate.made > sim->through[PVR_SIM_ARITHMETIC]", "0", "a condition without a wait"),
     ("sim/pvr_sim_registers.c", "!(for_float && sim->predicate_of_float)", "!sim->predicate_of_float", "a float's condition is there for everybody at once"),
     ("sim/pvr_sim_registers.c", "(fine >> (i - 2u) & 1u) != 0", "false", "the waits on the slow counters do nothing"),
