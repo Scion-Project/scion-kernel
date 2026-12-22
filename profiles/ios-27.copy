@@ -214,6 +214,7 @@ drivers/soc/lga/cpm/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
+drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h bsd/dev/hakios.cpm_sensor_rail.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys alone
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
