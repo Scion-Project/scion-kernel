@@ -20,6 +20,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,7 +73,176 @@ struct mm_air_function {
    bool visible; /* MM_VISIBLE: a visible function, held only (stage MESA_SHADER_NONE, no interface) */
    bool reads_position; /* a fragment function that reads its [[position]] (mm_air_lower_position) */
    uint8_t fc_hash[32];
+   unsigned refs; /* the memo below hands one function to every asker of the same bytes, name and values */
+   struct mm_air_function *base; /* a specialized function's plain one, held: the bitcode, the name and the
+                                  * constants' list are its (one copy of uber_fragment for all its specializations) */
 };
+
+/* What the memo counts a function at: its bitcode if it is its own, little for one that borrows its base's. */
+static size_t
+mm_fn_weight(const struct mm_air_function *f)
+{
+   return f->base ? 4096 : f->size;
+}
+
+/* ---- the function memo -------------------------------------------------------------------------------------
+ * A function made of the same bitcode, name and constant values is the same function: nothing writes one after
+ * mm_air_function_new / _specialize return. Making one reads the module three or four times (the interface, the
+ * constants, their hash, the interface the values give); for RenderBox's uber_fragment and QuartzCore's fixed_frag
+ * that is 0.3 to 0.4 s on an M3 at 1.8 GHz, and RenderBox asks for the same specialization before every pipeline it
+ * tries (phone 2, 20 Dec: 36 of 101 specializations in three minutes were five functions asked again, 19.7 s of
+ * 22.9 s, on the threads that draw). MM_FN_MEMO=0 turns it off. */
+#define MM_FN_MEMO_SLOTS 96
+#define MM_FN_MEMO_BYTES (24u << 20) /* of bitcode the memo alone may keep alive */
+struct mm_fn_memo_slot {
+   blake3_hash key;
+   struct mm_air_function *f;
+   uint64_t used;
+};
+static pthread_mutex_t mm_fn_memo_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct mm_fn_memo_slot mm_fn_memo[MM_FN_MEMO_SLOTS];
+static uint64_t mm_fn_memo_tick, mm_fn_memo_bytes;
+static uint64_t mm_fn_memo_hits, mm_fn_memo_made, mm_fn_memo_made_us;
+
+static bool
+mm_fn_memo_on(void)
+{
+   static int on = -1;
+   if (on < 0) {
+      const char *e = getenv("MM_FN_MEMO");
+      on = !(e && e[0] == '0');
+   }
+   return on;
+}
+
+static uint64_t
+mm_fn_now_us(void)
+{
+   struct timespec t;
+   clock_gettime(CLOCK_MONOTONIC, &t);
+   return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000ull;
+}
+
+static void
+mm_fn_memo_key(blake3_hash key, const void *bitcode, size_t size, const char *name,
+               const struct mm_function_constant *values, unsigned count, bool specialized)
+{
+   struct mesa_blake3 b;
+   _mesa_blake3_init(&b);
+   _mesa_blake3_update(&b, specialized ? "mm fn spec" : "mm fn base", 10);
+   _mesa_blake3_update(&b, &size, sizeof(size));
+   _mesa_blake3_update(&b, bitcode, size);
+   _mesa_blake3_update(&b, name, strlen(name) + 1);
+   _mesa_blake3_update(&b, &count, sizeof(count));
+   for (unsigned i = 0; i < count; i++) {
+      _mesa_blake3_update(&b, &values[i].index, sizeof(values[i].index));
+      _mesa_blake3_update(&b, values[i].name ? values[i].name : "", values[i].name ? strlen(values[i].name) + 1 : 1);
+      _mesa_blake3_update(&b, &values[i].type, sizeof(values[i].type));
+      _mesa_blake3_update(&b, values[i].bytes, sizeof(values[i].bytes));
+   }
+   _mesa_blake3_final(&b, key);
+}
+
+/* The memo's function of this key with a reference for the caller, or NULL. */
+static struct mm_air_function *
+mm_fn_memo_get(const blake3_hash key)
+{
+   struct mm_air_function *f = NULL;
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   for (unsigned i = 0; i < MM_FN_MEMO_SLOTS; i++) {
+      if (mm_fn_memo[i].f && !memcmp(mm_fn_memo[i].key, key, sizeof(blake3_hash))) {
+         f = mm_fn_memo[i].f;
+         __atomic_add_fetch(&f->refs, 1, __ATOMIC_RELAXED);
+         mm_fn_memo[i].used = ++mm_fn_memo_tick;
+         mm_fn_memo_hits++;
+         break;
+      }
+   }
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+   return f;
+}
+
+/* Keeps `f` (made in `us`) under `key`; returns the function the caller is to use: `f`, or the one another thread
+ * put there first (then `f` is let go). The memo's own reference is dropped when the slot is taken by another. */
+static struct mm_air_function *
+mm_fn_memo_put(const blake3_hash key, struct mm_air_function *f, uint64_t us)
+{
+   struct mm_air_function *drop[MM_FN_MEMO_SLOTS + 1];
+   unsigned ndrop = 0;
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   mm_fn_memo_made++;
+   mm_fn_memo_made_us += us;
+   unsigned free_slot = MM_FN_MEMO_SLOTS;
+   for (unsigned i = 0; i < MM_FN_MEMO_SLOTS; i++) {
+      if (!mm_fn_memo[i].f) {
+         if (free_slot == MM_FN_MEMO_SLOTS)
+            free_slot = i;
+      } else if (!memcmp(mm_fn_memo[i].key, key, sizeof(blake3_hash))) {
+         struct mm_air_function *first = mm_fn_memo[i].f;
+         __atomic_add_fetch(&first->refs, 1, __ATOMIC_RELAXED);
+         mm_fn_memo[i].used = ++mm_fn_memo_tick;
+         pthread_mutex_unlock(&mm_fn_memo_lock);
+         mm_air_function_destroy(f);
+         return first;
+      }
+   }
+   if (mm_fn_weight(f) <= MM_FN_MEMO_BYTES) {
+      /* room: the least recently used go until this one fits and a slot is free */
+      while (free_slot == MM_FN_MEMO_SLOTS || mm_fn_memo_bytes + mm_fn_weight(f) > MM_FN_MEMO_BYTES) {
+         unsigned old = MM_FN_MEMO_SLOTS;
+         for (unsigned i = 0; i < MM_FN_MEMO_SLOTS; i++)
+            if (mm_fn_memo[i].f && (old == MM_FN_MEMO_SLOTS || mm_fn_memo[i].used < mm_fn_memo[old].used))
+               old = i;
+         if (old == MM_FN_MEMO_SLOTS)
+            break;
+         mm_fn_memo_bytes -= mm_fn_weight(mm_fn_memo[old].f);
+         drop[ndrop++] = mm_fn_memo[old].f;
+         mm_fn_memo[old].f = NULL;
+         if (free_slot == MM_FN_MEMO_SLOTS)
+            free_slot = old;
+      }
+      if (free_slot != MM_FN_MEMO_SLOTS) {
+         memcpy(mm_fn_memo[free_slot].key, key, sizeof(blake3_hash));
+         mm_fn_memo[free_slot].f = f;
+         mm_fn_memo[free_slot].used = ++mm_fn_memo_tick;
+         mm_fn_memo_bytes += mm_fn_weight(f);
+         __atomic_add_fetch(&f->refs, 1, __ATOMIC_RELAXED);
+      }
+   }
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+   for (unsigned i = 0; i < ndrop; i++)
+      mm_air_function_destroy(drop[i]);
+   return f;
+}
+
+void
+mm_air_function_memo_stats(uint64_t *hits, uint64_t *made, uint64_t *made_us, uint64_t *bytes)
+{
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   *hits = mm_fn_memo_hits;
+   *made = mm_fn_memo_made;
+   *made_us = mm_fn_memo_made_us;
+   *bytes = mm_fn_memo_bytes;
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+}
+
+/* Every function the memo holds is let go (the tests' leak check; a device's close does not need it). */
+void
+mm_air_function_memo_clear(void)
+{
+   struct mm_air_function *drop[MM_FN_MEMO_SLOTS];
+   unsigned ndrop = 0;
+   pthread_mutex_lock(&mm_fn_memo_lock);
+   for (unsigned i = 0; i < MM_FN_MEMO_SLOTS; i++) {
+      if (mm_fn_memo[i].f)
+         drop[ndrop++] = mm_fn_memo[i].f;
+      mm_fn_memo[i].f = NULL;
+   }
+   mm_fn_memo_bytes = 0;
+   pthread_mutex_unlock(&mm_fn_memo_lock);
+   for (unsigned i = 0; i < ndrop; i++)
+      mm_air_function_destroy(drop[i]);
+}
 
 /* P5: what a function can read of each constant buffer, by Metal index: its `air.buffer_size` (a `constant T &`), 0
  * where Apple's metadata gives none (a pointer the function indexes, an argument buffer's member) or two resources
@@ -586,19 +756,44 @@ mm_air_lower_clip_distance(nir_shader *nir, const struct pan_varying_layout *vs_
    return true;
 }
 
-struct mm_air_function *
-mm_air_function_new(const struct mm_air_library *l, const char *name)
+static unsigned
+mm_air_library_find(const struct mm_air_library *l, const char *name)
 {
    unsigned i = 0;
    while (i < l->count && (!name || strcmp(l->names[i], name)))
       i++;
-   if (i == l->count) {
+   if (i == l->count)
       mm_set_error("mali-metal: no function \"%s\" in the library", name ? name : "(null)");
+   return i;
+}
+
+static struct mm_air_function *mm_air_function_new_raw(const struct mm_air_library *l, unsigned i);
+
+struct mm_air_function *
+mm_air_function_new(const struct mm_air_library *l, const char *name)
+{
+   const unsigned i = mm_air_library_find(l, name);
+   if (i == l->count)
       return NULL;
-   }
+   if (!mm_fn_memo_on())
+      return mm_air_function_new_raw(l, i);
+   blake3_hash key;
+   mm_fn_memo_key(key, l->bitcode[i], l->size[i], l->names[i], NULL, 0, false);
+   struct mm_air_function *f = mm_fn_memo_get(key);
+   if (f)
+      return f;
+   const uint64_t t0 = mm_fn_now_us();
+   f = mm_air_function_new_raw(l, i);
+   return f ? mm_fn_memo_put(key, f, mm_fn_now_us() - t0) : NULL;
+}
+
+static struct mm_air_function *
+mm_air_function_new_raw(const struct mm_air_library *l, unsigned i)
+{
    void *ctx = ralloc_context(NULL);
    struct mm_air_function *f = rzalloc(ctx, struct mm_air_function);
    f->ctx = ctx;
+   f->refs = 1;
    f->bitcode = ralloc_memdup(ctx, l->bitcode[i], l->size[i]); /* a function outlives its library */
    f->size = l->size[i];
    f->entry = ralloc_strdup(ctx, l->names[i]);
@@ -634,9 +829,37 @@ struct mm_air_function *
 mm_air_function_specialize(const struct mm_air_library *l, const char *name, const struct mm_function_constant *values,
                            unsigned count)
 {
-   struct mm_air_function *f = mm_air_function_new(l, name);
-   if (!f)
+   const unsigned at = mm_air_library_find(l, name);
+   if (at == l->count)
       return NULL;
+   blake3_hash key;
+   const bool memo = mm_fn_memo_on();
+   if (memo) {
+      mm_fn_memo_key(key, l->bitcode[at], l->size[at], l->names[at], values, count, true);
+      struct mm_air_function *known = mm_fn_memo_get(key);
+      if (known)
+         return known;
+   }
+   const uint64_t t0 = mm_fn_now_us();
+   /* The plain function (from the memo when it is there: two readings of the module saved) lends its bitcode, its
+    * name and its constants' list; the values and the interface they give are this function's own. */
+   struct mm_air_function *base = mm_air_function_new(l, name);
+   if (!base)
+      return NULL;
+   void *ctx = ralloc_context(NULL);
+   struct mm_air_function *f = rzalloc(ctx, struct mm_air_function);
+   f->ctx = ctx;
+   f->refs = 1;
+   f->base = base;
+   f->bitcode = base->bitcode;
+   f->size = base->size;
+   f->entry = base->entry;
+   f->stage = base->stage;
+   f->info = base->info;
+   f->constants = base->constants;
+   f->num_constants = base->num_constants;
+   f->visible = base->visible;
+   f->reads_position = base->reads_position;
    f->fc_values = rzalloc_array(f->ctx, struct air_function_constant_value, count ? count : 1);
    for (unsigned i = 0; i < count; i++) {
       f->fc_values[i].index = values[i].index;
@@ -668,7 +891,7 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
    }
    if (!f->visible)
       f->info = info;
-   return f;
+   return memo ? mm_fn_memo_put(key, f, mm_fn_now_us() - t0) : f;
 }
 
 unsigned
@@ -680,8 +903,11 @@ mm_air_function_constant_count(const struct mm_air_function *f)
 void
 mm_air_function_destroy(struct mm_air_function *f)
 {
-   if (f)
+   while (f && __atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+      struct mm_air_function *base = f->base;
       ralloc_free(f->ctx);
+      f = base; /* and its hold on its plain function */
+   }
 }
 
 const char *
