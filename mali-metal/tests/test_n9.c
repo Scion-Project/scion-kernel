@@ -257,10 +257,63 @@ test_loads_and_targets(void)
    mmd_device_release(dev);
 }
 
+/* A heap's counts from several threads at once (20 Dec, phone 1: backboardd makes a heap's textures on one thread and
+ * releases earlier ones on others; unlocked, a lost change of the heap's reference count freed it under its users).
+ * Each thread makes and releases textures of one heap; at the end the heap counts nothing used and is still there. */
+#define N9_HEAP_THREADS 8
+#define N9_HEAP_ROUNDS  3000
+struct n9_heap_thread {
+   NmbHeap *heap;
+   unsigned made;
+};
+
+static void *
+n9_heap_thread(void *arg)
+{
+   struct n9_heap_thread *t = arg;
+   const struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 16, .height = 16, .levels = 1, .samples = 1};
+   for (unsigned i = 0; i < N9_HEAP_ROUNDS; i++) {
+      NmbTexture *x = mmd_heap_new_texture(t->heap, &td, UINT64_MAX);
+      if (x) {
+         t->made++;
+         mmd_texture_release(x);
+      }
+   }
+   return NULL;
+}
+
+static void
+test_heap_from_threads(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   NmbHeap *heap = dev ? mmd_heap_new(dev, 0, 64ull << 20, 0) : NULL;
+   CHECK(heap, "a heap of 64 MiB: %s", mmd_last_error());
+   if (heap) {
+      struct n9_heap_thread t[N9_HEAP_THREADS] = {0};
+      pthread_t th[N9_HEAP_THREADS];
+      for (unsigned i = 0; i < N9_HEAP_THREADS; i++) {
+         t[i].heap = heap;
+         pthread_create(&th[i], NULL, n9_heap_thread, &t[i]);
+      }
+      unsigned made = 0;
+      for (unsigned i = 0; i < N9_HEAP_THREADS; i++) {
+         pthread_join(th[i], NULL);
+         made += t[i].made;
+      }
+      CHECK(made == N9_HEAP_THREADS * N9_HEAP_ROUNDS && mmd_heap_used_size(heap) == 0,
+            "%u threads' textures of one heap: %u of %u made, %llu bytes still counted used at the end (0: no change "
+            "of the heap's counts was lost)",
+            N9_HEAP_THREADS, made, N9_HEAP_THREADS * N9_HEAP_ROUNDS, (unsigned long long)mmd_heap_used_size(heap));
+      mmd_heap_release(heap);
+   }
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n9(void)
 {
    test_pools_grow_and_code_is_shared();
    test_pools_from_threads();
+   test_heap_from_threads();
    test_loads_and_targets();
 }

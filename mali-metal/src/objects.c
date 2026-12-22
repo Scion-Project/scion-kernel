@@ -7947,6 +7947,12 @@ struct NmbHeap {
    unsigned full; /* resources an automatic heap had no room for (logged: the first) */
 };
 
+/* The counts of every heap (used, refs, full) change under this one lock. Core Animation makes a heap's textures on
+ * one thread while others release its earlier ones; unlocked, two changes of refs lost one, the heap was freed with
+ * resources still to come, and the next newTexture read its device out of whatever had taken the memory (20 Dec,
+ * phone 1: backboardd, SIGSEGV in mo_bo_take under mmd_heap_new_texture, the "device" an Objective-C isa). */
+static pthread_mutex_t mo_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+
 #define MO_HEAP_ALIGN 16384ull /* a page: what every allocation of this driver is rounded to */
 
 static uint64_t
@@ -7958,7 +7964,12 @@ mo_heap_round(uint64_t bytes)
 static void
 mo_heap_unref(struct NmbHeap *h)
 {
-   if (h && !--h->refs)
+   if (!h)
+      return;
+   pthread_mutex_lock(&mo_heap_lock);
+   const bool last = !--h->refs;
+   pthread_mutex_unlock(&mo_heap_lock);
+   if (last)
       free(h);
 }
 
@@ -7967,8 +7978,10 @@ mo_heap_drop(struct mo_heap_ref *r)
 {
    if (!r->heap)
       return;
+   pthread_mutex_lock(&mo_heap_lock);
    if (!r->aliasable)
       r->heap->used -= r->bytes;
+   pthread_mutex_unlock(&mo_heap_lock);
    mo_heap_unref(r->heap);
    r->heap = NULL;
 }
@@ -8037,7 +8050,10 @@ mmd_heap_size(const NmbHeap *h)
 uint64_t
 mmd_heap_used_size(const NmbHeap *h)
 {
-   return h->used;
+   pthread_mutex_lock(&mo_heap_lock);
+   const uint64_t used = h->used;
+   pthread_mutex_unlock(&mo_heap_lock);
+   return used;
 }
 
 uint64_t
@@ -8050,7 +8066,8 @@ uint64_t
 mmd_heap_max_available_size(const NmbHeap *h, uint64_t alignment)
 {
    (void)alignment; /* every place is page aligned, past any alignment Metal asks for */
-   return h->used >= h->size ? 0 : h->size - h->used;
+   const uint64_t used = mmd_heap_used_size(h);
+   return used >= h->size ? 0 : h->size - used;
 }
 
 uint64_t
@@ -8065,7 +8082,7 @@ mmd_heap_set_purgeable_state(const NmbHeap *h, uint64_t state)
 
 /* Room for `bytes` at `offset` (UINT64_MAX: the heap places it): placement heaps take the offset they are given */
 static bool
-mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, struct mo_heap_ref *r)
+mo_heap_take_locked(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, struct mo_heap_ref *r)
 {
    const uint64_t need = mo_heap_round(bytes);
    if (h->type == 1 && offset == UINT64_MAX) {
@@ -8095,6 +8112,15 @@ mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, stru
    h->refs++;
    *r = (struct mo_heap_ref){.heap = h, .offset = at, .bytes = need};
    return true;
+}
+
+static bool
+mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, struct mo_heap_ref *r)
+{
+   pthread_mutex_lock(&mo_heap_lock);
+   const bool ok = mo_heap_take_locked(h, call, bytes, offset, r);
+   pthread_mutex_unlock(&mo_heap_lock);
+   return ok;
 }
 
 NmbBuffer *
@@ -8137,10 +8163,12 @@ bool
 mmd_buffer_make_aliasable(const NmbBuffer *b)
 {
    struct mo_heap_ref *r = (struct mo_heap_ref *)&b->heap;
+   pthread_mutex_lock(&mo_heap_lock);
    if (r->heap && !r->aliasable) {
       r->aliasable = true;
       r->heap->used -= r->bytes;
    }
+   pthread_mutex_unlock(&mo_heap_lock);
    return true;
 }
 
@@ -8160,10 +8188,12 @@ bool
 mmd_texture_make_aliasable(const NmbTexture *t)
 {
    struct mo_heap_ref *r = (struct mo_heap_ref *)&t->heap;
+   pthread_mutex_lock(&mo_heap_lock);
    if (r->heap && !r->aliasable) {
       r->aliasable = true;
       r->heap->used -= r->bytes;
    }
+   pthread_mutex_unlock(&mo_heap_lock);
    return true;
 }
 
