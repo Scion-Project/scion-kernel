@@ -27,7 +27,7 @@ input/ssp/hub bsd/dev/hakios.ssp_console.c
 input/ssp/hub bsd/dev/hakios.bcm_shub.h
 input/ssp/hub bsd/dev/hakios.ssp_hw.h
 input/ssp/hub bsd/dev/hakios.ssp_internal.h
-input/ssp/hub bsd/dev/hakios.ssp_bytes.h
+input/ssp/sensors bsd/dev/hakios.ssp_bytes.h
 input/ssp/sensors bsd/dev/hakios.ssp_motion.h
 input/ssp/sensors bsd/dev/hakios.ssp_mag.h
 input/ssp/sensors bsd/dev/hakios.ssp_baro.h
@@ -37,7 +37,7 @@ input/ssp/sensors bsd/dev/hakios.gnss_meif.h
 input/ssp/sensors bsd/dev/hakios.ssp_lcd.h
 input/ssp/hub bsd/dev/hakios.ssp_logmask.h
 input/ssp/sensors iokit/Kernel/arm/hid/hakios.shub_hid.h
-input/ssp/hub iokit/Kernel/arm/hid/hakios.ssp_bytes.h
+input/ssp/sensors iokit/Kernel/arm/hid/hakios.ssp_bytes.h
 input/ssp/sensors iokit/Kernel/arm/hid/hakios.ssp_light.h
 input/ssp/sensors iokit/Kernel/arm/hid/hakios.ssp_prox.h
 input/ssp/sensors iokit/Kernel/arm/hid/hakios.ssp_mag.h

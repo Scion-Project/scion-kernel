@@ -14,7 +14,7 @@ flags="-O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-r
 cc $flags tools/shub_hid_test.c -o "$tmp/shub_hid_test"
 "$tmp/shub_hid_test" tools/shub-hid/recorded.txt
 
-# broken on purpose: header (in drivers/input/ssp/)|name|sed expression on it
+# broken on purpose: header (in drivers/input/ssp/sensors/)|name|sed expression on it
 d=drivers/input/ssp/sensors
 mkdir -p "$tmp/$d" "$tmp/tools"
 cp tools/shub_hid_test.c "$tmp/tools/"
