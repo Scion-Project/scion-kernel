@@ -788,7 +788,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (347)
+## User space (348)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -963,6 +963,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_entcheck` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_ENTCHECK` |  |
 | `keystore_kdf_kib` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_KDF_KIB` |  |
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
+| `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |

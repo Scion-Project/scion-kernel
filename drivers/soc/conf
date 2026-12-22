@@ -74,8 +74,8 @@ driver LGA_SPI
 	default n
 	help    the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers
 	help    ("hakios.lga_spi.h"): lga_spi=1 a look; 2 each known bus powered and 64 bytes sent through its own loopback;
-	help    3 drivers may send messages. Bus 15, the modem's boot bus, is the one known so far. Needs LGA_CPM (lga_cpm=3)
-	help    and LGA_GPIO (lga_gpio=2). Not run on a phone
+	help    3 drivers may send messages. Bus 15, the modem's boot bus, and 18, the speaker amplifiers', started when their
+	help    driver asks. Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). Not run on a phone
 
 driver LGA_EXIT
 	file    bsd/dev/hakios.lga_exit.c

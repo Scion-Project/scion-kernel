@@ -188,6 +188,9 @@ audio/codec bsd/dev/hakios.cs47l93.c
 audio/codec bsd/dev/hakios.cs47l93_jack.h
 audio/codec bsd/dev/hakios.cs47l93_mic.h
 audio/codec bsd/dev/hakios.cs47l93_micd.h
+audio/codec bsd/dev/hakios.lga_amp.c
+audio/codec bsd/dev/hakios.cs35l43.h
+audio/codec bsd/dev/hakios.cs35l43_regs.h
 audio    bsd/dev/hakios.mic_level.h
 audio    bsd/dev/hakios.mic_select.h
 

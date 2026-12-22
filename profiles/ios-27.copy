@@ -222,6 +222,10 @@ drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
 drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional scion_frankel
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
 drivers/haptic/cs40l27/hakios.cs40l27_regs.h bsd/dev/hakios.cs40l27_regs.h
+# the Pixel 10's speaker amplifiers, their control alone (lga_amp=): two CS35L43s on SPI bus 18 (docs/pixel10-audio.md)
+drivers/audio/codec/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
+drivers/audio/codec/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
+drivers/audio/codec/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h

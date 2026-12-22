@@ -21,7 +21,7 @@
 | buttons | no |  |
 | storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown |
 | gpu | no | PowerVR DXT-48-1536 |
-| audio | no |  |
+| audio | no | blocked: the speakers' samples and clock and the microphones belong to the SoC's always-on core (AoC), which runs only Google's signed firmware, not loaded here; the two amplifiers' control (CS35L43 on SPI, lga_amp=, plays nothing) is written and host-tested, not run on a phone |
 | battery | no | MAX77779 fuel gauge |
 | haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
 | wifi | no |  |
