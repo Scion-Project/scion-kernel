@@ -336,7 +336,7 @@ enum pvr_special {
 	PVR_SPECIAL_SCRATCH_SLOT = 0, PVR_SPECIAL_SCRATCH_BYTES = 11,
 	PVR_SPECIAL_INSTANCE = 14,      /* which of its task it is, 0 to 127 */
 	/* a fragment's */
-	PVR_SPECIAL_BACK = 8,           /* which side of the triangle: not 0 for the one the state calls the front */
+	PVR_SPECIAL_FRONT = 8,          /* not 0 on the side of the triangle the state calls the front */
 	PVR_SPECIAL_SAMPLE = 16,        /* which sample, when each has an instance */
 	PVR_SPECIAL_X = 27,             /* the middle of its pixel, floats. Only PVR_COMPARE_PAIR gets these */
 	PVR_SPECIAL_Y = 29,
@@ -373,7 +373,12 @@ enum pvr_texture_op { PVR_TEXTURE_SAMPLE = 3, PVR_TEXTURE_GATHER = 4 };
  * by x, x by y, y by x and so on. The offsets are one register, six bits with a sign for each axis from bit 0 on. All are
  * floats but for the offsets; with PVR_FETCH coordinates, layer and level are whole numbers.
  */
-enum pvr_lod_how { PVR_LOD_GIVEN = 1, PVR_LOD_GRADIENTS = 2 };
+enum pvr_lod_how {
+	PVR_LOD_BIAS = 0,               /* a fragment's own, and what PVR_LOD_EACH says added to it */
+	PVR_LOD_GIVEN = 1,
+	PVR_LOD_GRADIENTS = 2,
+	PVR_LOD_OWN = 3,                /* a fragment's: by how far the places its quad looks at are apart */
+};
 
 #define PVR_OFFSET_BITS         6u
 

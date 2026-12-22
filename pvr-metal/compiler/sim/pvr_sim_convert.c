@@ -77,6 +77,9 @@ pvr_sim_convert(struct pvr_sim *sim, const struct pvr_instruction *in)
 	const uint32_t *f = in->field;
 	uint32_t n = f[PVR_N], word, packed = 0;
 
+	if (f[PVR_SRC_BANK] == PVR_BANK_COEFFICIENT) {
+		return pvr_sim_plane(sim, in);
+	}
 	if (f[PVR_FMT_BANK] == PVR_BANK_SHARED) {
 		return pvr_sim_convert_packed(sim, f);
 	}

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* A compute shader compiled and run on the simulated core, as the driver and the core's own programs would start it. */
+/* A shader compiled and run on the simulated core, as the driver and the core's own programs would start it. */
 #ifndef PVR_NIR_RUN_H
 #define PVR_NIR_RUN_H
 
@@ -8,7 +8,7 @@
 #include "pvr_sampler.h"
 #include "pvr_sim.h"
 
-#define RUN_BUFFERS     3u
+#define RUN_BUFFERS     4u
 #define RUN_BYTES       16384u          /* of each buffer */
 #define RUN_GROUP_SLOTS 256u
 #define RUN_TEXTURES    4u              /* and as many samplers */
@@ -24,6 +24,7 @@ struct run {
 	uint32_t groups[3];
 	uint32_t local[3];
 	unsigned more_bytes;            /* threadgroup memory a dispatch adds to the shader's own */
+	float blend[4];                 /* the constant colour */
 	struct pvr_program program;
 	const char *wrong;
 };
@@ -35,6 +36,33 @@ struct run {
 
 /* every group of run->groups, one after the other; the instances of a group take turns at its barriers */
 bool run_program(struct run *run);
+
+/* `count` vertices from `first` on, for each of `instances`: program.vertex.words of each, one behind the other */
+bool run_vertices(struct run *run, uint32_t first, uint32_t count, uint32_t first_instance, uint32_t instances, uint32_t *results);
+
+/* what a fragment said of itself */
+struct run_fragment {
+	bool kept;
+	uint32_t gave, depth, samples;  /* struct pvr_sim */
+};
+
+/* pixels from where a tile starts, width and height even, all inside of one triangle or with only those of `covered` */
+struct run_area {
+	uint32_t width, height;
+	const uint32_t (*coefficient)[3];       /* program.fragment.coefficients of them */
+	uint32_t *pixel;                        /* the storage of each, one behind the other */
+	unsigned pixel_words;
+	const bool *covered;                    /* or NULL */
+	bool back;
+	uint32_t layer;
+	struct run_fragment *said;              /* of each, or NULL */
+};
+bool run_fragments(struct run *run, const struct run_area *area);
+
+/* what all of them have in common: memory of its own around a run, an instance with the driver's registers */
+void run_begin(struct run *run);
+void run_end(struct run *run);
+void run_instance(struct run *run, struct pvr_sim *sim, uint32_t i);
 void run_print(const struct pvr_program *program);
 
 #endif /* PVR_NIR_RUN_H */

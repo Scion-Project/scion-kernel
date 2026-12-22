@@ -66,12 +66,38 @@ pvr_operand_converted(const uint32_t *f)
 	return f[PVR_FMT_BANK] != PVR_BANK_NUMBER ? 4 : f[PVR_FMT] == PVR_UNORM8_TO_FLOAT ? f[PVR_N] : 1;
 }
 
+/* what only vertices and fragments have (pvr_make_graphics.h) */
+static void
+pvr_operands_graphics(struct pvr_operand_list *list, unsigned *read)
+{
+	const uint32_t *f = list->in->field;
+
+	switch (list->in->kind) {
+	case PVR_RESULT:
+		pvr_operand_add(list, PVR_SRC_BANK, 1, false);
+		pvr_operand_add(list, PVR_TO_BANK, 1, false);
+		*read = list->n;
+		break;
+	case PVR_PIXEL:
+		pvr_operand_add(list, PVR_SRC_BANK, f[PVR_WIDE] + 1u, false);
+		pvr_operand_add(list, PVR_CONST_BANK, 2, false);
+		*read = list->n;
+		break;
+	case PVR_PIXEL_LOAD:
+		pvr_operand_add(list, PVR_DST_BANK, 2, true);
+		break;
+	default:
+		pvr_operand_add(list, PVR_DST_BANK, f[PVR_HALF] != 0 ? (f[PVR_ROWS] + 1u) / 2u : f[PVR_ROWS], true);
+		break;
+	}
+}
+
 unsigned
 pvr_operands(const struct pvr_instruction *in, struct pvr_operand out[PVR_OPERANDS_MOST])
 {
 	struct pvr_operand_list list = { in, out, 0 };
 	const uint32_t *f = in->field;
-	unsigned read;
+	unsigned read = 0;
 
 	switch (in->kind) {
 	case PVR_FLOAT:
@@ -112,6 +138,12 @@ pvr_operands(const struct pvr_instruction *in, struct pvr_operand out[PVR_OPERAN
 	case PVR_TEXTURE:
 	case PVR_TEXEL:
 		pvr_operands_texture(&list, &read);
+		break;
+	case PVR_VARYING:
+	case PVR_RESULT:
+	case PVR_PIXEL:
+	case PVR_PIXEL_LOAD:
+		pvr_operands_graphics(&list, &read);
 		break;
 	default:
 		return 0;
@@ -159,6 +191,12 @@ pvr_reads_condition(const struct pvr_instruction *in)
 	}
 	if (in->kind == PVR_MASK) {
 		return f[PVR_ASKS] != 0;
+	}
+	if (in->kind == PVR_RESULT) {
+		return (f[PVR_OP] & PVR_RESULT_FRAGMENT) != 0 && f[PVR_TO_BANK] != PVR_BANK_NUMBER;
+	}
+	if (in->kind == PVR_PIXEL) {
+		return false;
 	}
 	return f[PVR_WHEN] != PVR_ALWAYS || (in->kind == PVR_FLOAT && f[PVR_OP] == PVR_FLOAT_SELECT);
 }

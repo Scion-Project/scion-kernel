@@ -89,7 +89,7 @@ pvr_texture_offsets(nir_builder *b, nir_tex_instr *tex)
 	nir_tex_instr_add_src(tex, nir_tex_src_backend1, word);
 }
 
-/* a compute shader has no neighbours to tell a level by: it is 0, and what the call adds to it */
+/* a level the shader names. Without neighbours to tell one by it is 0, and what the call adds to it */
 static void
 pvr_texture_level(nir_builder *b, nir_tex_instr *tex)
 {
@@ -101,6 +101,33 @@ pvr_texture_level(nir_builder *b, nir_tex_instr *tex)
 	level = least != NULL ? nir_fmax(b, level, pvr_texture_wide(b, least, nir_type_float)) : level;
 	nir_tex_instr_add_src(tex, nir_tex_src_lod, level);
 	tex->op = nir_texop_txl;
+}
+
+/* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that */
+static bool
+pvr_texture_least(nir_builder *b, nir_tex_instr *tex, void *data)
+{
+	nir_def *coord, *bias, *x, *y;
+
+	(void)data;
+	if ((tex->op != nir_texop_tex && tex->op != nir_texop_txb) || nir_tex_instr_src_index(tex, nir_tex_src_min_lod) < 0) {
+		return false;
+	}
+	b->cursor = nir_before_instr(&tex->instr);
+	bias = nir_steal_tex_src(tex, nir_tex_src_bias);
+	coord = pvr_texture_wide(b, nir_get_tex_src(tex, nir_tex_src_coord), nir_type_float);
+	coord = nir_trim_vector(b, coord, tex->coord_components - tex->is_array);
+	x = nir_ddx(b, coord);
+	y = nir_ddy(b, coord);
+	if (bias != NULL) {
+		bias = nir_fexp2(b, pvr_texture_wide(b, bias, nir_type_float));
+		x = nir_fmul(b, x, bias);
+		y = nir_fmul(b, y, bias);
+	}
+	nir_tex_instr_add_src(tex, nir_tex_src_ddx, x);
+	nir_tex_instr_add_src(tex, nir_tex_src_ddy, y);
+	tex->op = nir_texop_txd;
+	return true;
 }
 
 static bool
@@ -140,7 +167,10 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 	case nir_texop_tex:
 	case nir_texop_txb:
 	case nir_texop_txl:
-		pvr_texture_level(b, tex);
+		/* a fragment has neighbours: the core finds the level */
+		if (tex->op == nir_texop_txl || b->shader->info.stage != MESA_SHADER_FRAGMENT) {
+			pvr_texture_level(b, tex);
+		}
 		break;
 	case nir_texop_txf:
 	case nir_texop_txd:
@@ -315,6 +345,9 @@ pvr_nir_lower_textures(nir_shader *nir)
 	};
 	struct pvr_texture_use use = { 0 };
 
+	if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+		NIR_PASS(_, nir, nir_shader_tex_pass, pvr_texture_least, nir_metadata_control_flow, NULL);
+	}
 	NIR_PASS(_, nir, nir_lower_tex, &options);
 	nir_shader_intrinsics_pass(nir, pvr_texture_uses, nir_metadata_all, &use);
 	NIR_PASS(_, nir, nir_shader_instructions_pass, pvr_texture_one, nir_metadata_none, &use);

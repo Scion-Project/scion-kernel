@@ -25,6 +25,7 @@
 #define PVR_SIM_CHAINS      8u
 #define PVR_SIM_SPECIALS    64u
 #define PVR_SIM_TASK        128u        /* instances */
+#define PVR_SIM_RESULTS     128u        /* words a vertex gives */
 
 /* false: there is no such memory */
 struct pvr_sim_memory {
@@ -34,7 +35,8 @@ struct pvr_sim_memory {
 };
 
 /* which part of the core makes a result: each does its own work in order, none waits for another by itself */
-enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_TEXTURE, PVR_SIM_TEXEL, PVR_SIM_UNITS };
+enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_TEXTURE, PVR_SIM_TEXEL,
+	PVR_SIM_VARYING, PVR_SIM_RESULT, PVR_SIM_PIXEL, PVR_SIM_UNITS };
 #define PVR_SIM_LATE    PVR_SIM_MEMORY  /* the units from this one on look at their operands some time after they start */
 
 struct pvr_sim_register {
@@ -72,6 +74,23 @@ struct pvr_sim {
 	uint64_t written;               /* the image this instance stored to last, and the fences since then */
 	uint64_t placed;                /* the image PVR_TEXEL looked at last */
 	uint32_t fences;
+
+	/* a fragment, four of them next to each other: x, y, and what the triangle has for it, as enum pvr_plane says, all from
+	 * the caller. PVR_SPECIAL_X and _Y are counted from where the tile starts */
+	const uint32_t (*coefficient)[3];
+	unsigned coefficients;
+	uint32_t *pixel;                /* its storage */
+	unsigned pixel_words;
+	float slope[3][2];              /* of what the instruction at work looks at, to the right and down */
+	uint32_t ordered;               /* a bit an enum pvr_order: it was its turn */
+	bool told, kept;                /* it said whether it is there; it is */
+	uint32_t gave, depth, samples;  /* ... which of the two it said as well: PVR_RESULT_DEPTH, PVR_RESULT_SAMPLES */
+	bool colored;
+	/* a vertex */
+	uint32_t result[PVR_SIM_RESULTS];
+	uint32_t results;
+	bool last;                      /* the last result or colour is given */
+
 	uint32_t slot[6][PVR_SIM_UNITS];        /* by enum pvr_issue: the last of each unit that will tell it */
 
 	uint8_t unit;                   /* enum pvr_sim_unit: of the instruction at work */

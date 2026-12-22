@@ -28,6 +28,10 @@ pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 	case PVR_MEMORY: return pvr_sim_memory(sim, in);
 	case PVR_TEXTURE: return pvr_sim_texture(sim, in);
 	case PVR_TEXEL: return pvr_sim_texel(sim, in);
+	case PVR_VARYING: return pvr_sim_varying(sim, in);
+	case PVR_RESULT: return pvr_sim_result(sim, in);
+	case PVR_PIXEL: return pvr_sim_color(sim, in);
+	case PVR_PIXEL_LOAD: return pvr_sim_color_load(sim, in);
 	default: return pvr_sim_stop(sim, "an instruction that is not known");
 	}
 }
@@ -41,6 +45,10 @@ pvr_sim_unit_of(enum pvr_kind kind)
 	case PVR_CONVERT: return PVR_SIM_SLOW;
 	case PVR_TEXTURE: return PVR_SIM_TEXTURE;
 	case PVR_TEXEL: return PVR_SIM_TEXEL;
+	case PVR_VARYING: return PVR_SIM_VARYING;
+	case PVR_RESULT: return PVR_SIM_RESULT;
+	case PVR_PIXEL:
+	case PVR_PIXEL_LOAD: return PVR_SIM_PIXEL;
 	default: return PVR_SIM_ARITHMETIC;
 	}
 }
@@ -54,7 +62,7 @@ pvr_sim_tell(struct pvr_sim *sim, const struct pvr_instruction *in)
 
 	sim->given[unit] = sim->count;
 	if (issue == PVR_ISSUE_NONE) {
-		return unit < PVR_SIM_TEXTURE || pvr_sim_stop(sim, "a texture instruction that tells nobody");
+		return unit < PVR_SIM_TEXTURE || pvr_sim_stop(sim, "an instruction that has to tell somebody and does not");
 	}
 	if (unit == PVR_SIM_ARITHMETIC && issue > PVR_ISSUE_SYNC1) {
 		return pvr_sim_stop(sim, "an arithmetic instruction tells a counter that is not for it");
@@ -76,6 +84,10 @@ pvr_sim_step(struct pvr_sim *sim, const struct pvr_instruction *in)
 	const uint32_t *f = in->field;
 	bool runs = true;
 
+	/* a fragment's result and its colours have no condition; the first asks for one itself */
+	if (f[PVR_WHEN] == 0 && (in->kind == PVR_RESULT || in->kind == PVR_PIXEL)) {
+		return pvr_sim_one(sim, in);
+	}
 	if (f[PVR_WHEN] != PVR_ALWAYS) {
 		if (f[PVR_WHEN] != PVR_IF_CLEAR && f[PVR_WHEN] != PVR_IF_SET) {
 			return pvr_sim_stop(sim, "an instruction with a condition that is not known");
@@ -94,6 +106,9 @@ pvr_sim_steps(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in
 {
 	struct pvr_sim_register was[PVR_SIM_LOCALS];
 
+	if (!pvr_sim_quads(sims, n, in)) {
+		return false;
+	}
 	memcpy(was, sims[0].local, sizeof(was));
 	for (unsigned i = 0; i < n; i++) {
 		memcpy(sims[i].local, was, sizeof(was));

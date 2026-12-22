@@ -33,7 +33,8 @@ pvr_dead_is_read(const struct pvr_live *live, const uint32_t *set, const struct 
 static bool
 pvr_dead_does_more(const struct pvr_instruction *in)
 {
-	return in->kind == PVR_FLOW || in->kind == PVR_MASK || (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD);
+	return in->kind == PVR_FLOW || in->kind == PVR_MASK || in->kind == PVR_RESULT || in->kind == PVR_PIXEL ||
+	    (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD);
 }
 
 /* how many instructions went */

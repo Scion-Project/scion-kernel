@@ -9,22 +9,23 @@ What there is:
 
 | Part | Where | State |
 |---|---|---|
-| The GPU's instructions, made and read | `compiler/isa/` | ten kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on, textures, where a texel is. Not here yet: a fragment's inputs and outputs, a vertex's outputs |
-| Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_constants.h` | all of them |
+| The GPU's instructions, made and read | `compiler/isa/` | fourteen kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on, textures, where a texel is, a fragment's inputs, results of vertices and fragments, colours stored or blended, and read back |
+| Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_make_graphics.h`, `pvr_constants.h` | all of them |
 | A task of the core, simulated: up to 128 instances that run together | `compiler/sim/` | all of them, textures with the filters of a sampler too. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a branch only some instances would take, a field nobody understands |
-| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, images written and atomics on them. Not here yet: vertex and fragment shaders, texture buffers, textures chosen at run time |
+| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, images written and atomics on them. Not here yet: texture buffers, textures chosen at run time |
+| Vertex and fragment shaders | `compiler/graphics/` | attributes in all of Metal's formats, instances, point sizes, layers, viewports, clip distances; inputs over w or not, slopes and a texture's own level, fragments given up, depth and sample masks of the shader's own; every format there is to draw to, up to eight targets, read, masked and blended, by the core where it can and in the shader where it cannot. Not here yet: more than one sample a pixel, inputs worked out at a place the shader counts out, a stencil value of the shader's own |
 | A shader while it is compiled | `compiler/ir/` | blocks of the core's instructions on values without registers |
 | Registers, waits and words | `compiler/back/` | done for what is above. Values there is no register for go to memory |
 | What the GPU is told about images and samplers, and where their texels are | `state/` | every format Metal and this GPU both have, 1D to 3D, cubes, arrays, levels. Not here yet: more than one sample a pixel, and images compressed without loss |
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
-| Pictures: triangles and targets | - | not started |
+| Pictures: what the GPU is told about triangles, targets and passes | - | not started |
 | The Metal plug-in | - | not started |
 
 Nothing here has run on a phone.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
 and `sh pvr-metal/tests/pvr-sim-test.sh` the simulator, on any machine with a C compiler and Python.
-`sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal kernels among them, runs them on the simulator and looks at
+`sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
 what they stored. That one needs the build of Mesa that `tools/mali-metal-test.sh` makes.
 
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
@@ -34,3 +35,6 @@ What the instructions do was found the same way: small shaders with known answer
 gave those answers for random inputs. Half floats are worked out in full precision, and what the core does with numbers
 that are none (NaN) is not known, so neither is tested against a core. The same goes for the simulator's filters: a core
 weighs texels with a few bits.
+
+The core's own way to blend is a model too: `compiler/sim/pvr_sim_graphics.c` does it by Metal's sentences, with sRGB kept
+between 0 and 1. How it rounds nobody has measured.

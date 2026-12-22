@@ -60,15 +60,21 @@ pvr_nir_texture_gradients(struct pvr_nir *c, struct pvr_nir_row *row, nir_tex_in
 	}
 }
 
-/* what a level is said with, if it is not the slopes: one number for everybody, or each its own */
+/* what a level is said with, if it is not gradients: nothing, one number for everybody, or each its own */
 static void
 pvr_nir_texture_level(struct pvr_nir *c, struct pvr_nir_row *row, nir_tex_instr *tex, struct pvr_instruction *in)
 {
-	nir_def *level = nir_get_tex_src(tex, nir_tex_src_lod);
+	nir_def *level = nir_get_tex_src(tex, tex->op == nir_texop_txb ? nir_tex_src_bias : nir_tex_src_lod);
 	struct pvr_register all = PVR_NOWHERE;
 
-	in->field[PVR_LOD_HOW] = PVR_LOD_GIVEN;
-	if (level == NULL) {
+	in->field[PVR_LOD_HOW] = tex->op == nir_texop_tex ? PVR_LOD_OWN : tex->op == nir_texop_txb ? PVR_LOD_BIAS : PVR_LOD_GIVEN;
+	if (tex->op == nir_texop_tex) {
+		return;
+	}
+	if (tex->op == nir_texop_txb) {
+		in->field[PVR_LOD_EACH] = 1;
+		pvr_nir_row_add(c, row, level, 0, 1);
+	} else if (level == NULL) {
 		all = pvr_ir_shared(&c->ir, PVR_SHARED_NUMBER, 0, 1);
 	} else if (nir_src_is_const(nir_src_for_ssa(level))) {
 		all = pvr_ir_shared(&c->ir, PVR_SHARED_NUMBER, (uint32_t)nir_src_as_uint(nir_src_for_ssa(level)), 1);
@@ -115,13 +121,16 @@ pvr_nir_texture_fits(struct pvr_nir *c, nir_tex_instr *tex, unsigned axes)
 		case nir_tex_src_coord:
 		case nir_tex_src_comparator:
 		case nir_tex_src_lod:
+		case nir_tex_src_bias:
 		case nir_tex_src_ddx:
 		case nir_tex_src_ddy:
 		case nir_tex_src_backend1: break;
 		default: return pvr_ir_stop(&c->ir, "a texture that is chosen at run time, or a way to look at one that is not known");
 		}
 	}
-	if (tex->op != nir_texop_txl && tex->op != nir_texop_txf && tex->op != nir_texop_txd && tex->op != nir_texop_tg4) {
+	if ((tex->op == nir_texop_tex || tex->op == nir_texop_txb) && c->nir->info.stage == MESA_SHADER_FRAGMENT) {
+		;       /* the only ones with neighbours */
+	} else if (tex->op != nir_texop_txl && tex->op != nir_texop_txf && tex->op != nir_texop_txd && tex->op != nir_texop_tg4) {
 		return pvr_ir_stop(&c->ir, "a question to a texture that is not known");
 	}
 	if (axes == 0 || tex->is_sparse || tex->def.bit_size != 32) {

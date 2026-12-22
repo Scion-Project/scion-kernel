@@ -39,6 +39,19 @@ bool pvr_sim_math(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_texture(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_texel(struct pvr_sim *sim, const struct pvr_instruction *in);
+
+/* pvr_sim_graphics.c. A coefficient, and two registers at once, are kinds of a conversion and of a choice */
+bool pvr_sim_varying(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_plane(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_pair(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_result(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_color(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_color_load(struct pvr_sim *sim, const struct pvr_instruction *in);
+/* before an instruction that looks at the pixels around: `slope` of all */
+bool pvr_sim_quads(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in);
+/* at the end */
+bool pvr_sim_all_given(struct pvr_sim *sim);
+
 /* pvr_sim_pack.c: four registers made into a texel's words, as an image's pack word says, and how many */
 bool pvr_sim_pack(struct pvr_sim *sim, uint32_t how, const uint32_t from[4], uint32_t to[4], uint32_t *words);
 

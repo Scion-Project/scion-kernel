@@ -328,9 +328,40 @@ memory_array(unsigned elements, unsigned words, unsigned bits)
 	}
 }
 
+/* an array of constants, by a number nobody knows before: words and bytes, with some in front of it */
+static void
+test_tables(void)
+{
+	static uint32_t tables[24];
+	nir_builder b = test_shader("memory: a table", 32, 1, 1);
+	nir_def *i = nir_load_local_invocation_index(&b), *word, *byte;
+
+	for (unsigned k = 0; k < ARRAY_SIZE(tables); k++) {
+		tables[k] = test_random();
+	}
+	b.shader->constant_data = rzalloc_size(b.shader, sizeof(tables));
+	memcpy(b.shader->constant_data, tables, sizeof(tables));
+	b.shader->constant_data_size = sizeof(tables);
+	word = nir_load_constant(&b, 2, 32, nir_imul_imm(&b, nir_iand_imm(&b, i, 7), 8), .base = 32, .range = 64, .align_mul = 8);
+	byte = nir_load_constant(&b, 1, 8, i, .base = 3, .range = 64, .align_mul = 1);
+	test_store(&b, nir_vec3(&b, nir_channel(&b, word, 0), nir_channel(&b, word, 1), nir_u2u32(&b, byte)), 0, nir_imul_imm(&b, i, 12));
+	run.groups[0] = run.groups[1] = run.groups[2] = 1;
+	if (!test_run(&b, &run)) {
+		return;
+	}
+	for (unsigned k = 0; k < 32; k++) {
+		const uint32_t *got = (const uint32_t *)run.buffer[0] + 3 * k, want[3] = { tables[8 + k % 8 * 2], tables[9 + k % 8 * 2], ((const uint8_t *)tables)[3 + k] };
+
+		for (unsigned n = 0; n < 3; n++) {
+			test_check(got[n] == want[n], "memory: out of a table", got[n], want[n]);
+		}
+	}
+}
+
 void
 test_memory(void)
 {
+	test_tables();
 	static const nir_atomic_op atoms[] = { nir_atomic_op_iadd, nir_atomic_op_umin, nir_atomic_op_umax, nir_atomic_op_imin, nir_atomic_op_imax,
 	    nir_atomic_op_iand, nir_atomic_op_ior, nir_atomic_op_ixor, nir_atomic_op_xchg, nir_atomic_op_cmpxchg };
 

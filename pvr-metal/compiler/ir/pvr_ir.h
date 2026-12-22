@@ -28,6 +28,7 @@ enum pvr_shared_kind {
 	PVR_SHARED_NUMBER,              /* `index` itself */
 	PVR_SHARED_BUFFER,              /* the address of a buffer the shader may write, two registers */
 	PVR_SHARED_CONSTANTS,           /* ... of one it only reads */
+	PVR_SHARED_TABLES,              /* ... of the shader's own: the program brings what is in it, two registers */
 	PVR_SHARED_BUFFER_BYTES,        /* the size of a buffer */
 	PVR_SHARED_GROUPS,              /* how many groups there are, three registers */
 	PVR_SHARED_GROUP_SIZE,          /* how many instances a group has in each direction, three registers */
@@ -40,6 +41,8 @@ enum pvr_shared_kind {
 	PVR_SHARED_TEXTURE_PACK,        /* how a texel is stored: pack of state/pvr_pixel.h, then whether it is sRGB, two registers */
 	PVR_SHARED_SAMPLER,             /* the handle of a sampler's state (state/pvr_sampler.h) */
 	PVR_SHARED_SAMPLER_FETCH,       /* ... of pvr_sampler_fetch */
+	PVR_SHARED_BLEND_COLOR,         /* the constant colour of a pipeline's blending, four registers */
+	PVR_SHARED_BLEND_HALVES,        /* ... as halves, two registers */
 };
 
 struct pvr_shared {

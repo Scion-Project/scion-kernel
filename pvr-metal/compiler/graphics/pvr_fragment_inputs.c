@@ -1,0 +1,232 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * What comes from the triangle. An input is a row of coefficients: 1 / w first if anything is over it, since only the first
+ * sixteen can be that, then the smooth ones, the others, and how deep the triangle is.
+ */
+#include "pvr_stage.h"
+
+#define PVR_COEFFICIENTS_MOST   128u
+#define PVR_INPUT_KINDS         (PVR_INPUT_DEPTH + 1u)
+
+struct pvr_fragment_rows {
+	uint8_t parts[PVR_INPUT_KINDS][NUM_TOTAL_VARYING_SLOTS];        /* what is looked at, the first of them always */
+	uint8_t at[PVR_INPUT_KINDS][NUM_TOTAL_VARYING_SLOTS];
+	const char **wrong;
+};
+
+static enum pvr_input_kind
+pvr_fragment_kind(nir_intrinsic_instr *in)
+{
+	nir_intrinsic_instr *where;
+
+	if (in->intrinsic == nir_intrinsic_load_input) {
+		return nir_intrinsic_io_semantics(in).location == VARYING_SLOT_PRIMITIVE_ID ? PVR_INPUT_PRIMITIVE : PVR_INPUT_FLAT;
+	}
+	where = nir_def_as_intrinsic(in->src[0].ssa);
+	return nir_intrinsic_interp_mode(where) == INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR : PVR_INPUT_SMOOTH;
+}
+
+/* a pixel has one sample, in its middle: every place is that one but for one the shader counts out */
+static bool
+pvr_fragment_place(nir_intrinsic_instr *in)
+{
+	switch (nir_def_as_intrinsic(in->src[0].ssa)->intrinsic) {
+	case nir_intrinsic_load_barycentric_pixel:
+	case nir_intrinsic_load_barycentric_centroid:
+	case nir_intrinsic_load_barycentric_sample:
+	case nir_intrinsic_load_barycentric_at_sample:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static unsigned
+pvr_fragment_slot(nir_intrinsic_instr *in)
+{
+	nir_src *offset = nir_get_io_offset_src(in);
+	unsigned slot = nir_intrinsic_io_semantics(in).location;
+
+	return nir_src_is_const(*offset) ? slot + (unsigned)nir_src_as_uint(*offset) : NUM_TOTAL_VARYING_SLOTS;
+}
+
+static void
+pvr_fragment_wants(struct pvr_fragment_rows *rows, enum pvr_input_kind kind, unsigned slot, unsigned parts)
+{
+	rows->parts[kind][slot] = MAX2(rows->parts[kind][slot], (uint8_t)parts);
+}
+
+/* the values that are not an output of the vertices, made of what the core has; then what each input needs */
+static bool
+pvr_fragment_known(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	nir_def *is;
+
+	(void)data;
+	b->cursor = nir_before_instr(&in->instr);
+	switch (in->intrinsic) {
+	case nir_intrinsic_load_frag_coord:
+		is = nir_load_frag_coord_xy(b);
+		is = nir_vec4(b, nir_channel(b, is, 0), nir_channel(b, is, 1), nir_load_frag_coord_z(b), nir_load_frag_coord_w(b));
+		break;
+	case nir_intrinsic_load_primitive_id:
+		is = nir_load_input(b, 1, 32, nir_imm_int(b, 0), .dest_type = nir_type_uint32,
+		    .io_semantics = { .location = VARYING_SLOT_PRIMITIVE_ID, .num_slots = 1 });
+		break;
+	case nir_intrinsic_load_input:
+		if (nir_intrinsic_io_semantics(in).location != VARYING_SLOT_LAYER) {
+			return false;
+		}
+		is = nir_u2uN(b, nir_load_layer_id(b), in->def.bit_size);
+		break;
+	case nir_intrinsic_load_sample_id:
+		is = nir_imm_int(b, 0);
+		break;
+	case nir_intrinsic_load_sample_pos:
+	case nir_intrinsic_load_sample_pos_or_center:
+		is = nir_imm_vec2(b, 0.5f, 0.5f);
+		break;
+	default:
+		return false;
+	}
+	nir_def_replace(&in->def, is);
+	return true;
+}
+
+static bool
+pvr_fragment_count(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	struct pvr_fragment_rows *rows = data;
+	enum pvr_input_kind kind;
+	unsigned slot;
+
+	(void)b;
+	switch (in->intrinsic) {
+	case nir_intrinsic_load_frag_coord_z: pvr_fragment_wants(rows, PVR_INPUT_DEPTH, 0, 1); return false;
+	case nir_intrinsic_load_frag_coord_w: pvr_fragment_wants(rows, PVR_INPUT_OVER_W, 0, 1); return false;
+	case nir_intrinsic_load_point_coord: pvr_fragment_wants(rows, PVR_INPUT_LINEAR, VARYING_SLOT_PNTC, 2); return false;
+	case nir_intrinsic_load_interpolated_input:
+	case nir_intrinsic_load_input: break;
+	default: return false;
+	}
+	slot = pvr_fragment_slot(in);
+	if (slot >= NUM_TOTAL_VARYING_SLOTS || (in->intrinsic == nir_intrinsic_load_interpolated_input && !pvr_fragment_place(in))) {
+		return pvr_stage_stop(rows->wrong, "an input that is chosen at run time, or worked out somewhere else in the pixel");
+	}
+	kind = pvr_fragment_kind(in);
+	pvr_fragment_wants(rows, kind, slot, nir_intrinsic_component(in) + in->def.num_components);
+	if (kind == PVR_INPUT_SMOOTH) {
+		pvr_fragment_wants(rows, PVR_INPUT_OVER_W, 0, 1);
+	}
+	return false;
+}
+
+static bool
+pvr_fragment_give(struct pvr_fragment_rows *rows, struct pvr_fragment_program *program)
+{
+	for (unsigned kind = 0; kind < PVR_INPUT_KINDS; kind++) {
+		for (unsigned slot = 0; slot < NUM_TOTAL_VARYING_SLOTS; slot++) {
+			unsigned parts = rows->parts[kind][slot];
+
+			if (parts == 0) {
+				continue;
+			}
+			if (program->n_inputs == PVR_LINKS_MOST || program->coefficients + parts > PVR_COEFFICIENTS_MOST) {
+				return pvr_stage_stop(rows->wrong, "more inputs than there is room for");
+			}
+			rows->at[kind][slot] = (uint8_t)program->coefficients;
+			program->input[program->n_inputs++] = (struct pvr_input){ (enum pvr_input_kind)kind, (uint8_t)slot, (uint8_t)parts,
+			    (uint8_t)program->coefficients };
+			program->coefficients += parts;
+		}
+	}
+	return true;
+}
+
+/* a value in the middle of the pixel, the base being its first coefficient */
+static nir_def *
+pvr_fragment_varying(nir_builder *b, unsigned parts, unsigned at, bool over_w)
+{
+	nir_def *place = nir_load_barycentric_pixel(b, 32, .interp_mode = over_w ? INTERP_MODE_SMOOTH : INTERP_MODE_NOPERSPECTIVE);
+
+	return nir_load_interpolated_input(b, parts, 32, place, nir_imm_int(b, 0), .base = (int)at, .dest_type = nir_type_float32,
+	    .io_semantics = { .location = VARYING_SLOT_VAR0, .num_slots = 1 });
+}
+
+static nir_def *
+pvr_fragment_input(nir_builder *b, nir_intrinsic_instr *in, const struct pvr_fragment_rows *rows)
+{
+	enum pvr_input_kind kind = pvr_fragment_kind(in);
+	unsigned at = rows->at[kind][pvr_fragment_slot(in)] + nir_intrinsic_component(in);
+	nir_def *is;
+
+	if (in->intrinsic == nir_intrinsic_load_interpolated_input) {
+		is = pvr_fragment_varying(b, in->def.num_components, at, kind == PVR_INPUT_SMOOTH);
+	} else {
+		is = nir_load_input(b, in->def.num_components, 32, nir_imm_int(b, 0), .base = (int)at, .dest_type = nir_type_uint32,
+		    .io_semantics = { .location = kind == PVR_INPUT_PRIMITIVE ? VARYING_SLOT_PRIMITIVE_ID : VARYING_SLOT_VAR0, .num_slots = 1 });
+	}
+	return nir_convert_to_bit_size(b, is, nir_alu_type_get_base_type(nir_intrinsic_dest_type(in)), in->def.bit_size);
+}
+
+static bool
+pvr_fragment_place_input(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	const struct pvr_fragment_rows *rows = data;
+	nir_def *is;
+
+	b->cursor = nir_before_instr(&in->instr);
+	switch (in->intrinsic) {
+	case nir_intrinsic_load_frag_coord_z: is = pvr_fragment_varying(b, 1, rows->at[PVR_INPUT_DEPTH][0], false); break;
+	case nir_intrinsic_load_frag_coord_w: is = pvr_fragment_varying(b, 1, rows->at[PVR_INPUT_OVER_W][0], false); break;
+	case nir_intrinsic_load_point_coord: is = pvr_fragment_varying(b, 2, rows->at[PVR_INPUT_LINEAR][VARYING_SLOT_PNTC], false); break;
+	case nir_intrinsic_load_interpolated_input:
+	case nir_intrinsic_load_input: is = pvr_fragment_input(b, in, rows); break;
+	default: return false;
+	}
+	nir_def_replace(&in->def, is);
+	return true;
+}
+
+/* slopes of halves are worked out of whole floats */
+static bool
+pvr_fragment_slope(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	nir_def *is, *of = in->src[0].ssa;
+
+	(void)data;
+	b->cursor = nir_before_instr(&in->instr);
+	switch (in->intrinsic) {
+	case nir_intrinsic_ddx:
+	case nir_intrinsic_ddx_fine:
+	case nir_intrinsic_ddx_coarse: break;
+	case nir_intrinsic_ddy:
+	case nir_intrinsic_ddy_fine:
+	case nir_intrinsic_ddy_coarse: break;
+	default: return false;
+	}
+	if (of->bit_size == 32) {
+		return false;
+	}
+	of = nir_f2f32(b, of);
+	is = in->intrinsic == nir_intrinsic_ddx || in->intrinsic == nir_intrinsic_ddx_fine || in->intrinsic == nir_intrinsic_ddx_coarse ?
+	    nir_ddx(b, of) : nir_ddy(b, of);
+	nir_def_replace(&in->def, nir_f2fN(b, is, in->def.bit_size));
+	return true;
+}
+
+bool
+pvr_fragment_inputs(nir_shader *nir, struct pvr_fragment_program *program, const char **wrong)
+{
+	struct pvr_fragment_rows rows = { .wrong = wrong };
+
+	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_fragment_known, nir_metadata_control_flow, NULL);
+	NIR_PASS(_, nir, nir_opt_dce);
+	nir_shader_intrinsics_pass(nir, pvr_fragment_count, nir_metadata_all, &rows);
+	if (*wrong != NULL || !pvr_fragment_give(&rows, program)) {
+		return false;
+	}
+	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_fragment_place_input, nir_metadata_control_flow, &rows);
+	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_fragment_slope, nir_metadata_control_flow, NULL);
+	return true;
+}

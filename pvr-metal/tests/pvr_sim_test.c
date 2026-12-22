@@ -558,7 +558,7 @@ test_stops(void)
 	put(in);
 	stops("a result is not kept");
 	start(1, ones);
-	in = pvr_make_float(3, temp(1), temp(0), temp(0), PVR_ZERO);
+	in = pvr_make_float(5, temp(1), temp(0), temp(0), PVR_ZERO);
 	put(in);
 	stops("a float operation that is not known");
 	start(1, ones);
@@ -813,6 +813,7 @@ main(void)
 	test_narrow();
 	test_task();
 	test_textures();
+	test_graphics();
 	test_rare();
 	test_banks();
 	test_fields();

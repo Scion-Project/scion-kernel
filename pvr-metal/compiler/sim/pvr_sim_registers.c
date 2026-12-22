@@ -66,6 +66,9 @@ pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t ne
 	if (bank == PVR_BANK_CONSTANT) {
 		return pvr_constant(index, needed, out) || pvr_sim_stop(sim, "a constant that is not known is read");
 	}
+	if (bank == PVR_BANK_SPECIAL && (index == PVR_SPECIAL_X || index == PVR_SPECIAL_Y)) {
+		return pvr_sim_stop(sim, "where the pixel is, in a way that is not known");
+	}
 	reg = bank == PVR_BANK_SPECIAL && index < PVR_SIM_SPECIALS ? &sim->special[index] : pvr_sim_register_at(sim, bank, index);
 	if (reg == NULL) {
 		return pvr_sim_stop(sim, "there is no such register to read");

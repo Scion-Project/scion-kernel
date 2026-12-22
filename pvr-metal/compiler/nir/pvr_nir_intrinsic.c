@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* What NIR asks for that is neither arithmetic nor memory: registers, who an instance is, barriers. */
 #include "pvr_nir_select.h"
+#include "pvr_select.h"
 
 /* a group this large runs as one: its instances take turns only where they wait */
 #define PVR_GROUP_TOGETHER      128u
@@ -38,8 +39,7 @@ pvr_nir_local_id(struct pvr_nir *c, nir_def *def)
 	c->program->local_ids = true;
 }
 
-/* a block ends here: what it was doing is through before the next one starts */
-static void
+void
 pvr_nir_new_block(struct pvr_nir *c)
 {
 	uint32_t next = pvr_ir_block(&c->ir);
@@ -92,7 +92,7 @@ pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 	pvr_nir_new_block(c);
 }
 
-static void
+void
 pvr_nir_from_shared(struct pvr_nir *c, nir_def *def, enum pvr_shared_kind kind, uint32_t index)
 {
 	struct pvr_register words[NIR_MAX_VEC_COMPONENTS], first = pvr_ir_shared(&c->ir, kind, index, def->num_components);
@@ -101,6 +101,53 @@ pvr_nir_from_shared(struct pvr_nir *c, nir_def *def, enum pvr_shared_kind kind, 
 		words[i] = pvr_ir_word(first, i);
 	}
 	pvr_nir_same(c, def, words);
+}
+
+/* what an instance of a group is told of it, and does with the others */
+static bool
+pvr_nir_group(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	struct pvr_register words[3];
+
+	switch (in->intrinsic) {
+	case nir_intrinsic_load_local_invocation_id:
+		pvr_nir_local_id(c, &in->def);
+		return true;
+	case nir_intrinsic_load_num_workgroups:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUPS, 0);
+		return true;
+	case nir_intrinsic_load_base_workgroup_id:
+		/* Metal's groups start at 0 */
+		for (unsigned i = 0; i < in->def.num_components; i++) {
+			words[i] = PVR_ZERO;
+		}
+		pvr_nir_same(c, &in->def, words);
+		return true;
+	case nir_intrinsic_load_workgroup_size:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUP_SIZE, 0);
+		return true;
+	case nir_intrinsic_load_subgroup_invocation:
+		/* a move has no way to these */
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_nir_make(c, &in->def), PVR_ZERO,
+		    pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_INSTANCE), PVR_ZERO));
+		return true;
+	case nir_intrinsic_read_invocation_cond_ir3:
+		pvr_nir_from_one(c, in);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* what only shaders of this kind can ask for */
+static bool
+pvr_nir_of_stage(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	switch (c->nir->info.stage) {
+	case MESA_SHADER_VERTEX: return pvr_select_vertex(c, in);
+	case MESA_SHADER_FRAGMENT: return pvr_select_fragment(c, in);
+	default: return pvr_nir_group(c, in);
+	}
 }
 
 bool
@@ -125,37 +172,13 @@ pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_store_reg:
 		pvr_nir_store_reg(c, in);
 		return true;
-	case nir_intrinsic_load_local_invocation_id:
-		pvr_nir_local_id(c, &in->def);
-		return true;
-	case nir_intrinsic_load_num_workgroups:
-		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUPS, 0);
-		return true;
-	case nir_intrinsic_load_base_workgroup_id:
-		/* Metal's groups start at 0 */
-		for (unsigned i = 0; i < in->def.num_components; i++) {
-			words[i] = PVR_ZERO;
-		}
-		pvr_nir_same(c, &in->def, words);
-		return true;
-	case nir_intrinsic_load_workgroup_size:
-		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUP_SIZE, 0);
-		return true;
 	case nir_intrinsic_get_ssbo_size:
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_BUFFER_BYTES, (uint32_t)nir_src_as_uint(in->src[0]));
 		return true;
 	case nir_intrinsic_barrier:
 		pvr_nir_barrier(c, in);
 		return true;
-	case nir_intrinsic_load_subgroup_invocation:
-		/* a move has no way to these */
-		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_nir_make(c, &in->def), PVR_ZERO,
-		    pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_INSTANCE), PVR_ZERO));
-		return true;
-	case nir_intrinsic_read_invocation_cond_ir3:
-		pvr_nir_from_one(c, in);
-		return true;
 	default:
-		return pvr_nir_memory(c, in) || pvr_nir_image(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
+		return pvr_nir_of_stage(c, in) || pvr_nir_memory(c, in) || pvr_nir_image(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);
 	}
 }

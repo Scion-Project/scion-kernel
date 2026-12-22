@@ -17,6 +17,11 @@ struct pvr_nir {
 	unsigned depth;                 /* ifs around this, inside the loop around it */
 	struct pvr_register group;      /* where the group's own memory starts, from PVR_SHARED_GROUP_MEMORY on. Bank 0: not asked for */
 	struct pvr_program *program;
+
+	/* a fragment: its targets, enum pvr_order done already, and what goes with whether it is there */
+	const struct pvr_fragment_state *fragment;
+	uint32_t ordered;
+	struct pvr_register depth_given, samples_given;
 };
 
 /* a float operand, and what is done to it on the way */
@@ -68,6 +73,9 @@ bool pvr_nir_alu_compare(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_regis
 
 /* -- everything else -- */
 
+/* a block ends here: what it was doing is through before the next one starts */
+void pvr_nir_new_block(struct pvr_nir *c);
+void pvr_nir_from_shared(struct pvr_nir *c, nir_def *def, enum pvr_shared_kind kind, uint32_t index);
 bool pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in);
 bool pvr_nir_memory(struct pvr_nir *c, nir_intrinsic_instr *in);
 /* an atomic at an address, or address and offset: where NIR has the operand, and whether it is an exchange that compares */
