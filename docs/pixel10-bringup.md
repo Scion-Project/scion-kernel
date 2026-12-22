@@ -565,6 +565,10 @@ nothing here writes to it. Google's help says
 [at least 30 seconds](https://support.google.com/pixelphone/answer/16250690), and Power with volume down for
 [up to 30 seconds](https://support.google.com/pixelphone/answer/16493042) for fastboot on a Pixel 6 or later. Whether either
 is shorter on this phone is not known. Android's own power and volume up for 6 s is its kernel's debugging aid and does not exist here.
+## Wi-Fi
+
+[pixel10-wifi.md](pixel10-wifi.md): a BCM4383 on PCIe port 1, driven by the Galaxy S9's brcmfmac (`lga_wifi=1` to `5`, off by default) with the phone's own firmware, read
+from its Android at run time. Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
 ## The speakers and microphones
 

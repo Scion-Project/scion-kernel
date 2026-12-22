@@ -157,8 +157,12 @@ lx_register_netdev(struct net_device *ndev)
 	ndev->reg_state = NETREG_REGISTERED;
 	if (c.ndev == NULL) {
 		c.ndev = ndev;
+#ifdef LX_ADDRESS_NEVER_SAID
+		lx_tell("lx: the network device %s is registered\n", ndev->name);
+#else
 		lx_tell("lx: the network device %s is registered (%02x:%02x:%02x:..:..:..)\n", ndev->name, ndev->dev_addr[0],
 		    ndev->dev_addr[1], ndev->dev_addr[2]);
+#endif
 	}
 	return (0);
 }

@@ -25,7 +25,7 @@
 | battery | no | MAX77779 fuel gauge |
 | haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
 | video | no | the Tensor G5's codec (a Chips&Media Wave6: H.264 and HEVC, decode and encode) decodes nothing yet: its firmware starts through the secure side and its memory through an SMMU shared with storage. Written and host-tested, not run on the phone: its protocol against a model, and the block powered, read and powered off (lga_vpu=2) |
-| wifi | no |  |
+| wifi | partly | Broadcom's BCM4383 on port 1 of the SoC's PCIe, with Linux's brcmfmac, up to iOS's own Wi-Fi settings (lga_wifi=1 to 5, off by default; needs lga_cpm=3 lga_gpio=2 and the storage image, because the firmware is read at run time from the phone's own /vendor): written and host-tested, not run on a phone; whether the link trains, the chip reaches memory through the SMMU the boot loader leaves and the firmware starts is unknown |
 | bluetooth | no |  |
 | cellular | no |  |
 | thermal | no |  |

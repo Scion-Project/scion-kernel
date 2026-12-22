@@ -9,7 +9,7 @@ A5LOG	arg	a5log	User space	k	a5xelte_emmc.c
 A5TOUCHBUS	arg	a5touchbus	User space	k	a5xelte_touch.c	
 A5TOUCHLOG	arg	a5touchlog	User space	k	a5xelte_touch.c	
 A5TOUCHPROBE	arg	a5touchprobe	User space	k	a5xelte_touch.c	
-ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_vpu_service.c,hakios.ufshc.lga.h	
+ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_vpu_service.c,hakios.lga_wifi_phone.c,hakios.ufshc.lga.h	
 ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eight steps (1 only looks, 7 plays a tone, 8 serves iOS); 0 or none: left alone
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
@@ -53,6 +53,9 @@ ADSP_STEP	arg	adsp_step	Audio and battery	k	hakios.adsp.c
 ADSP_WAIT	arg	adsp_wait	Audio and battery	k	hakios.adsp.c	
 ADT_LAYER	arg	adt_layer	Loader	l	loader.c	
 AIRDROP_COMPAT	arg	airdrop-compat	CPU, memory and boot	k	(patch)	
+AKS	arg	aks	Security stand-ins	k	SweetKeyStoreBoard.cpp	
+AKS_KEYBAG	arg	aks-keybag	Security stand-ins	k	NativeKeyStoreEvents.cpp,SweetKeyStoreBoard.cpp	
+AKS_REFKEY	arg	aks-refkey	Security stand-ins	k	NativeKeyStoreEvents.cpp,SweetKeyStoreBoard.cpp	
 AKS_DEFAULT_CLASS	arg	aks_default_class	User space	k	0026-stage-hfs.patch	
 AKS_VERBOSE	arg	aks_verbose	User space	k	0026-stage-hfs.patch	
 AMP	arg	amp	User space	k	starlte_amp.c	
@@ -436,7 +439,7 @@ LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	th
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
 LGA_PANEL_HZ	arg	lga_panel_hz	User space	k	hakios.lga_panel.c	the rate set once the panel has answered
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
-LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	NULL with the link up
+LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
 LGA_RESTART	arg	lga_restart	User space	k	hakios.lga_restart.c	
 LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c	
@@ -447,6 +450,10 @@ LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
+LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
+LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
+LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone
+LGA_WIFI_SLOT	arg	lga_wifi_slot	User space	k	hakios.lga_wifi_phone.c	which half's files are read, whatever the boot loader says
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	
@@ -582,6 +589,7 @@ PANEL_GAMMA	arg	panel_gamma	GPU and display	k	hakios.s6e3ha8.c	gamma and AOR sen
 PANEL_GAMMA_LOG	arg	panel_gamma_log	GPU and display	k	hakios.s6e3ha8.c	all 74 rows in the log, as Android's kernel prints them at start ("gamma[nits] : ...") to set beside Android's log of the same phone
 PANEL_SLEEP	arg	panel_sleep	GPU and display	k	GenericARMPE.cpp,hakios.s6e3ha8.c	
 PANEL_WRITE	arg	panel_write	GPU and display	k	hakios.s6e3ha8.c	
+PASSCODE_RESET	arg	passcode-reset	Security stand-ins	k	NativeKeyStoreEvents.cpp,SweetKeyStoreBoard.cpp	a file the checks of NativeKeyStoreKeybagFile.h refuse only for its size (a creation cut short) is made
 PASSCODE_DEBUG	arg	passcode_debug	User space	u	passcoded.m	
 PASSCODE_RESET	arg	passcode_reset	User space	k	MiniAppleKeyStore.cpp	
 PASSCODE_SELFTEST	arg	passcode_selftest	User space	k	MiniAppleKeyStore.cpp	
@@ -979,7 +987,7 @@ WIFI_DMA_AT	arg	wifi_dma_at	Wi-Fi	k	hakios.lx.c
 WIFI_ENDING	arg	wifi_ending	Wi-Fi	k	lx_bus.c	
 WIFI_FILE	arg	wifi_file	Wi-Fi	k	hakios.wifi.c	with wifi=1: the network of fw/network is not joined at the start
 WIFI_FINE	arg	wifi_fine	Wi-Fi	k	hakios.wifi.c	such a step waits like that before every single write and call
-WIFI_FW	arg	wifi_fw	Wi-Fi	k	hakios.brcmfmac.c	the station firmware's bcmdhd name, in fw/ or VENDOR (default bcmdhd_sta.bin_b2 for B2)
+WIFI_FW	arg	wifi_fw	User space	k	hakios.bcm4361.c	
 WIFI_HOLD	arg	wifi_hold	Wi-Fi	k	lx_bus.c	
 WIFI_IRQ	arg	wifi_irq	Wi-Fi	k	lx_bus.c	
 WIFI_JOIN	arg	wifi_join	Wi-Fi	k	lx_bus.c	
@@ -988,11 +996,11 @@ WIFI_LISTEN	arg	wifi_listen	Wi-Fi	k	hakios.wifi.c	how long step 14 waits for the
 WIFI_LOUD	arg	wifi_loud	Wi-Fi	k	hakios.wifi.c	
 WIFI_LX	arg	wifi_lx	Wi-Fi	k	hakios.wifi.c,lx_bus.c	
 WIFI_LX_STEP	arg	wifi_lx_step	Wi-Fi	k	lx_base.c	
-WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.brcmfmac.c,hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
+WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.bcm4361.c,hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
 WIFI_MISSION	arg	wifi_mission	Wi-Fi	k	hakios.wlfw.c	
 WIFI_NEW	arg	wifi_new	Wi-Fi	k	hakios.wifi.c	steps K and later have not been seen to work (default: the last one)
 WIFI_NOISE	arg	wifi_noise	Wi-Fi	k	hakios.apple80211.c	the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout
-WIFI_NVRAM	arg	wifi_nvram	Wi-Fi	k	hakios.brcmfmac.c	the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
+WIFI_NVRAM	arg	wifi_nvram	User space	k	hakios.bcm4361.c	
 WIFI_PAUSE	arg	wifi_pause	Wi-Fi	k	hakios.wifi.c	
 WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	(patch),hakios.exynos_pcie.c,starlte_wifi.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
 WIFI_PCIE_COHERENT	arg	wifi_pcie_coherent	Wi-Fi	k	hakios.exynos_pcie.c	
@@ -1014,8 +1022,8 @@ WIFI_SMMU	arg	wifi_smmu	Wi-Fi	k	hakios.wifi.c	before any step: read what the boo
 WIFI_SSID	arg	wifi_ssid	Wi-Fi	k	hakios.brcmfmac.c	brcmfmac=8 without fw/network: the network's name, a byte as %XX (a space is %20)
 WIFI_STATION	arg	wifi_station	Wi-Fi	k	lx_bus.c	
 WIFI_STEP	arg	wifi_step	Wi-Fi	k	hakios.wifi.c	
-WIFI_VENDOR	arg	wifi_vendor	Wi-Fi	k	hakios.brcmfmac.c	never read the radio's files from the phone's VENDOR partition (default: read them there, ufs=2)
-WIFI_VENDOR_PART	arg	wifi_vendor_part	Wi-Fi	k	hakios.brcmfmac.c	the partition the radio's files are read from (default VENDOR)
+WIFI_VENDOR	arg	wifi_vendor	User space	k	hakios.bcm4361.c	
+WIFI_VENDOR_PART	arg	wifi_vendor_part	User space	k	hakios.bcm4361.c	
 WIFI_WAIT	arg	wifi_wait	Wi-Fi	k	hakios.wifi.c	how long step 11 watches for the DSP to say that it is up (default 10)
 WIFI_WATCH	arg	wifi_watch	Wi-Fi	k	hakios.wifi.c	
 WIFI_WIDE	arg	wifi_wide	Wi-Fi	k	lx_80211.c	

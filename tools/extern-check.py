@@ -13,7 +13,8 @@ usage: tools/extern-check.py [--profile PROFILE] [--shrink] [--report]
 What is read:
   fork     the lines the profile's fork (tools/xnu-tree.py, default ios-27) adds to Apple's XNU, in .c, .cpp, .m and .mm files:
            Scion's kernel files whole and Scion's lines in Apple's files; Apple's own declarations are not counted. Apple's
-           sources the fork carries as they are (HFS Plus, libpthread: APPLE_PORTS) are not read.
+           sources the fork carries as they are (HFS Plus, libpthread: APPLE_PORTS) are not read, nor is UniXNU's key store,
+           kept close to its origin so that a later version can be taken (UPSTREAM; docs/ios27/KEYSTORE.md).
   tracked  this repository's drivers/ and socs/ sources.
 
 A declaration is `extern` (or `extern "C"`) at file or block scope, named by the symbol it declares; one inside an
@@ -33,6 +34,7 @@ ROOT = os.path.dirname(HERE)
 ALLOW = os.path.join(HERE, "extern-check.allow")
 SOURCE = (".c", ".cpp", ".m", ".mm")
 TRACKED = ("drivers", "socs")
+UPSTREAM = ("iokit/Kernel/arm/NativeKeyStore",)
 APPLE_PORTS = ("bsd/sweet_hfs/core/", "bsd/sweet_hfs/hfs_encodings/", "bsd/pthread/sweet_libpthread/")
 EXTERN = re.compile(r'^\s*extern\s+(?:"C"\s*)?(?=[A-Za-z_])')      # not an extern "C" { block
 NOISE = re.compile(r"\b(?:__attribute__|__asm__|__asm|asm|__printflike|__scanflike|__XNU_INTERNAL|__abortlike)\s*\(")
@@ -118,7 +120,7 @@ def fork_found(diff_text):
     """{("fork:" + path, symbol)} declared in the lines the fork adds."""
     found = set()
     for path, runs in added_runs(diff_text).items():
-        if not path.endswith(SOURCE) or path.startswith(APPLE_PORTS):
+        if not path.endswith(SOURCE) or path.startswith(APPLE_PORTS + UPSTREAM):
             continue
         for run in runs:
             found.update(("fork:" + path, name) for _, name in declarations(run))

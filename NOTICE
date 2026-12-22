@@ -165,6 +165,15 @@ In the repository:
 - the Galaxy S9's Wi-Fi driver: Linux's brcmfmac and brcmutil (ISC), of the same pinned release, are fetched by
   tools/mk-brcmfmac.sh, patched with wifi/lx/brcmfmac/patches/ (ISC, as the files it changes) and built on the same
   layer (wifi/lx/brcmfmac, MIT); only the layer and the patch are here.
+- the Pixel 10's Wi-Fi driver: the same brcmfmac with wifi/lx/brcmfmac/patches/bcm4383/ on top: 43 patches of Asahi Linux
+  (Hector Martin, Daniel Berlin, Patrick Blass, Michael Reeves; ISC, as the files they change; each file has its author's name)
+  for the chips of that generation, and two of ours for the BCM4383. That the radio's port trains with the phone's own table of
+  PHY corrections, that it needs no rail switched by the kernel, that the radio reads and writes memory at its physical addresses
+  with the SMMU as the boot loader leaves it, and that a scan answers, are findings of the Pixel 10 Pro port
+  (Scion-Project/scion-blazer, research/ios26-wifi-r1, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its
+  own phone; no code of it is here. The chip's IDs and memory map, the files' names in the phone and the pads are facts read in
+  Google's published kernel for the Pixel 10 (GPL-2.0) and in public dumps of its Android (docs/pixel10-wifi.md); no code and
+  no firmware of theirs is here.
 
 - the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
   authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the
@@ -294,6 +303,11 @@ Fetched at build time, never committed:
   tools/mesa/air/air_atomics.c and the amplification id and count in tools/mesa/air/air_to_nir.c follow its
   air_to_nir.cpp at 89b22a0 (16 December 2026); tools/ios27/metal2/FunctionName.h fixes in our frontend the cut function
   names it fixed in its own at 80ef94b (18 December 2026), by its contributors.
+- AppleKeyStoreState (github.com/UniXNU/AppleKeyStoreState at f08daaacce161c5eb462c5fc29fc3aded248e1a9, original work by its
+  contributors, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt), the key store of the iOS 27 kernel, in the fork:
+  scion/xnu-12377:iokit/Kernel/arm/NativeKeyStoreEvents.cpp and NativeKeyStore{Crypto,IdentityFile,Keybag,KeybagFile,PasscodePolicy,
+  RefKey}.h, and tools/aks/test_closed_boundary.py and test_keybag_crypto.py, with their notices. What Scion changed in them is marked
+  "Scion:"; the SweetKeyStore* files beside them, bsd/dev/starlte_chipid.c and the rest of tools/aks are Scion's (MIT-0). docs/ios27/KEYSTORE.md says what it does.
 - UniXNU (github.com/UniXNU/UniXNU, PR #381 through PR #404, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt;
   AppSync Objective-C adapter under GPL-3.0-or-later, tools/ios27/appsync/LICENSE): tools/ios27/apple-auth-compat/,
   tools/ios27/corefp-helper/, tools/ios27/apple-compat-suites/ (ids-compat, airdrop-compat, music-bridge), and

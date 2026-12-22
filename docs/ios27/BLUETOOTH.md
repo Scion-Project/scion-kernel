@@ -44,8 +44,8 @@ comes after that and has never been reached. `bt_census=N` (below) is the instru
 - **Key storage.** Link keys, LE long-term keys, IRKs and the phone's own root keys (IRK, ER, ...) are generic-password keychain
   items in access group `com.apple.bluetooth`, accessibility "always" / "always, this device only" (and "until reboot" for
   some), some sys-bound in the system keychain; device records in `/var/mobile/Library/MobileBluetooth/` (`*.db`, plists).
-  On this port the keychain works through the kernel's key-store stand-in (docs/ios27/KEYSTORE.md, `sweetspeed&0x400000`):
-  items are kept by securityd, and their keys are **not protected at rest** (there is no Secure Enclave). That is the same
+  On this port the keychain works through the kernel's key store (docs/ios27/KEYSTORE.md):
+  items are kept by securityd, and their keys are **not protected by any hardware** (there is no Secure Enclave; the wrapping key comes from a number the phone shows). That is the same
   software-backed path every keychain user on this image takes today; nothing Bluetooth needs is beyond it, and nothing here
   fakes a hardware key.
 - **Entitlements and MobileGestalt.** This kernel has no sandbox or AMFI enforcement (`sweet_amfi.c`); `sweet_priv_ent=1` grants

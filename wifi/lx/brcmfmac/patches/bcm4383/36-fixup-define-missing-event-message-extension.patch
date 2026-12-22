@@ -1,0 +1,15 @@
+fixup! define missing event message extension
+
+From Daniel Berlin, Sun, 12 Nov 2023 15:50:57 -0500
+Asahi Linux (github.com/AsahiLinux/linux), commit 9dde28bbeab4555fa24cbab6f1bbee7af9bec312. ISC, as the files it changes.
+
+--- a/brcmfmac/feature.h
++++ b/brcmfmac/feature.h
+@@ -35,6 +35,7 @@
+  * SCAN_v3: Version 3 scan params
+  * PMKID_V2: Version 2 PMKID
+  * PMKID_V3: Version 3 PMKID
++ * EVENT_MSGS_EXT: Event messages extension
+  * JOIN_V1: Version 1 join struct
+  * GCMP: GCMP Cipher suite support
+  */

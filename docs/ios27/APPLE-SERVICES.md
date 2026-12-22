@@ -31,7 +31,7 @@ Scion's XNU fork (`scion/xnu-12377`) injects these dylibs via file-gated rules i
   so plain `arm64` dylibs load cleanly on the Galaxy S9 (ARMv8.0-A) as well as `arm64e` devices.
 - **Keystore & Data Protection enabled by default (`osfmk/arm/arm_init.c`)**:
   `sweetspeed=24217599` enables four bits (`0x100000` HFS+ protection classes,
-  `0x200000` `MNT_CPROTECT`, `0x400000` `SweetKeyStore` no-passcode contract, `0x1000000`
+  `0x200000` `MNT_CPROTECT`, `0x400000` `SweetKeyStore` no-passcode contract (always on since 22 December 2026, KEYSTORE.md), `0x1000000`
   APFS purgeable/dir-stats `fsctl`s) required by `installcoordinationd`, Keychain, Apple ID,
   and `appstored`.
   **`0x200000` is NOT on the S9 lines (`starlte-rc.txt`, `starlte-owner.txt`) until it is proven:** on

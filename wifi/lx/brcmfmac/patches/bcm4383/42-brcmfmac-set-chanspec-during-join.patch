@@ -1,0 +1,18 @@
+[brcmfmac] Set chanspec during join.
+
+From Daniel Berlin, Sun, 29 Oct 2023 16:22:24 -0400
+Asahi Linux (github.com/AsahiLinux/linux), commit 42fef6ccda8c9748df5767868e03724f146f033b. ISC, as the files it changes.
+
+--- a/brcmfmac/cfg80211.c
++++ b/brcmfmac/cfg80211.c
+@@ -1793,9 +1793,8 @@ static s32 brcmf_cfg80211_join_ibss(struct wiphy *wiphy,
+ 
+ 		/* set chanspec */
+ 		err = brcmf_fil_iovar_int_set(ifp, "chanspec", chanspec);
+-
+ 		if (err) {
+-			bphy_err(drvr, "WLC_SET_CHANNEL failed (%d)\n", err);
++			bphy_err(drvr, "Setting chanspec failed (%d)\n", err);
+ 			goto done;
+ 		}
+ 	}

@@ -76,6 +76,7 @@ storage/ufs/disk bsd/dev/hakios.ufs_native.c
 storage/ufs/disk bsd/dev/hakios.ufs_own.c
 storage/ufs/partition bsd/dev/hakios.ufs_part.c
 storage/ufs/disk bsd/dev/hakios.ufs_rw.c
+storage/ufs/disk bsd/dev/hakios.ufs_serial.c
 storage/ufs/disk bsd/dev/hakios.ufs_summary.c
 storage/ufs/disk bsd/dev/hakios.ufs_takeover.c
 storage/ufs/disk bsd/dev/hakios.ufs_verify.c
@@ -263,11 +264,26 @@ power/cpufreq    bsd/dev/hakios.cpufreq.c
 wifi     bsd/dev/hakios.wifi.c
 wifi     bsd/dev/hakios.wlfw.c
 wifi/lx  bsd/dev/hakios.lx.c
+wifi/lx  bsd/dev/hakios.lx_log.c
 wifi     bsd/dev/hakios.sta.c
 wifi     bsd/dev/hakios.apple80211.c
 wifi     bsd/dev/hakios.apple80211_lqm.h
 wifi/brcmfmac bsd/dev/hakios.exynos_pcie.c
 wifi/brcmfmac bsd/dev/hakios.brcmfmac.c
+wifi/brcmfmac bsd/dev/hakios.brcmfmac_internal.h
+wifi/brcmfmac bsd/dev/hakios.brcmfmac_intx.c
+wifi/brcmfmac bsd/dev/hakios.bcm4361.c
+wifi/brcmfmac bsd/dev/hakios.bcm4383.h
+wifi/lx  bsd/dev/hakios.mac_scrub.h
+wifi/lx  bsd/dev/hakios.radio_port.h
+wifi/lga bsd/dev/hakios.lga_wifi.c
+wifi/lga bsd/dev/hakios.lga_wifi_phone.c
+wifi/lga bsd/dev/hakios.lga_wifi_internal.h
+wifi/lga bsd/dev/hakios.lga_wifi_plan.h
+storage/super bsd/dev/hakios.vendor_file.c
+storage/super bsd/dev/hakios.vendor_file.h
+storage/super bsd/dev/hakios.lpro.h
+soc/fdt  bsd/dev/hakios.fdt_ro.h
 wifi     iokit/Kernel/hakios.wlan.cpp
 
 modem    bsd/dev/hakios.mpss.c
@@ -340,6 +356,7 @@ soc/lga/board bsd/dev/hakios.lga_board.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie.c
 soc/lga/pcie bsd/dev/hakios.lga_pcie.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_seq.h
+soc/lga/pcie bsd/dev/hakios.lga_pcie_phy_table.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_ports.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_regs.h
 soc/lga/spi bsd/dev/hakios.lga_spi.c

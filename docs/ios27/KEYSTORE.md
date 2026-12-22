@@ -1,5 +1,8 @@
 # iOS 27 on the Galaxy S9: the key store and data protection (9 November 2026)
 
+**Since 22 December 2026 the key store is UniXNU's AppleKeyStoreState with Scion's answers in front of it: [the last section](#22-december-2026-unixnus-applekeystorestate) says
+what changed, what is on by default and what it protects.** The sections before it describe the stand-in of November; its answers for a phone without a passcode are still the ones given.
+
 What iOS 27.0.1 (24A446) asks of AppleKeyStore and of the data volume's protection classes, what this kernel answers, and what it does
 not do. The kernel side is two files of the fork's ios-27 layer: `iokit/Kernel/arm/SweetKeyStore.cpp` (the stand-in for Apple's
 AppleKeyStore) and `bsd/sweet_hfs/sweet_hfs_pclass.c` (protection classes on the built-in HFS Plus). The changes of this page are behind bits
@@ -9,10 +12,10 @@ of the boot-argument `sweetspeed=<mask>` and are **off by default**:
 |---|---|---|
 | `0x100000` (1048576) | the built-in HFS Plus keeps, reports and inherits data-protection classes, as labels; what has no class reads back as D | `bsd/sweet_hfs/sweet_hfs_pclass.c`, hooks in `core/hfs_vnops.c`, `hfs_attrlist.c`, `hfs_readwrite.c` |
 | `0x200000` (2097152) | with the bit above: the mount says `MNT_CPROTECT` (what `MKBDeviceFormattedForContentProtection()` and SQLite read), and an update mount keeps it | `core/hfs_vfsutils.c`, `bsd/vfs/vfs_syscalls.c` |
-| `0x400000` (4194304) | the key store answers as a device with **no passcode** does, in full (below) | `iokit/Kernel/arm/SweetKeyStore.cpp` |
+| `0x400000` (4194304) | **no effect since 22 December 2026**: the key store always answers as a device with **no passcode** does, in full (below) | `iokit/Kernel/arm/SweetKeyStore.cpp` |
 | `0x1000000` (16777216) | APFS's purgeable-file and directory-statistics `fsctl()`s are accepted (and forgotten) by the built-in HFS Plus | `core/hfs_readwrite.c` |
 | `0x2000000` (33554432) | sandbox extensions are issued and consumed by the sandbox stand-in: tokens that grant nothing, there being no sandbox | `bsd/kern/sweet_amfi.c` |
-| `0x4000000` (67108864) | a passcode that gates the screen, answered to Apple's keybagd (the fork's `wip/ios27-keystore-passcode`, not in `wip/ios27-keystore`) | `iokit/Kernel/arm/SweetKeyStorePasscode.cpp` |
+| `0x4000000` (67108864) | **no effect in the main line, and replaced by `aks-keybag=1`**: a passcode that gates the screen, answered to Apple's keybagd (the fork's old branch `wip/ios27-keystore-passcode`) | `iokit/Kernel/arm/SweetKeyStorePasscode.cpp`, in that branch only |
 
 **In short: nothing here encrypts anything.** There is no Secure Enclave, no passcode, no key that lives outside the kernel. A protection
 class is a label that programs can set and read back; a file marked A is as readable from the flash, and while the screen is locked, as one
@@ -203,3 +206,120 @@ setting and reading them, and after reopening; the key bag state through MobileK
 item added, read back and deleted for three accessibility classes; MobileGestalt's passcode answers; a system container path. `build.sh`
 builds it with your Xcode; `install-dptest.sh MOUNTPOINT` puts it and its two jobs in an attached root image (and in the root's launchd job
 cache), `uninstall-dptest.sh` takes them out. It calls no selector that changes the key store's state. A third job, installed only with `DPTEST_PASSCODE=1 install-dptest.sh`, is the passcode test (`dptest passcode`, report `dptest-passcode.log`): it sets a passcode, locks, tries a wrong and the right passcode, and removes it again, first by raw calls and then through MobileKeyBag; a last step in a separate process removes the passcode whatever happened before. It needs the passcode branch's kernel; on any other it changes nothing.
+
+## 22 December 2026: UniXNU's AppleKeyStoreState
+
+`SweetKeyStore.cpp` was a table of answers for a phone without a passcode. The fork now has UniXNU's
+[AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState) (commit `f08daaacce161c5eb462c5fc29fc3aded248e1a9`, BSD-2-Clause-Patent) as its key store, in files of its own beside it:
+`iokit/Kernel/arm/NativeKeyStore*`. `SweetKeyStore.cpp` is what iOS 27 asks in its own shapes, asked before upstream's switch. `tools/aks/README.md` in the fork lists every line changed upstream.
+
+**This is software protection, not hardware data protection.** There is no Secure Enclave. Whoever runs code in the kernel, or has the phone's hardware number and this source, has every key that no passcode
+protects. Files are not encrypted at all.
+
+**None of it has run on a phone yet.** It is compiled for the S9 and tested on a host.
+
+### On by default, and behind an argument
+
+| Boot argument | Default | |
+|---|---|---|
+| (none) | always on | The state of a device without a passcode, as the table above under `sweetspeed&0x400000`. That bit has no effect any more |
+| `aks=` | 1 | Keys are wrapped with a key derived from the phone's hardware number. `0`: as before, a tag and the key in clear. Both kinds are read with either |
+| `aks-refkey=` | 1 | Reference keys (selector 43), software only. They were unsupported before |
+| `aks-keybag=` | **0** | `1`: a keybag with a passcode, in `/private/var/.unixnu-aks-keybag-v1` |
+| `passcode-reset=` | 0 | `1`, with `aks-keybag=1`: empties that keybag at this boot. The phone is open and has no passcode; what the passcode protected is lost |
+
+`aks-keybag=1` stays off although its tests pass, a write cut short and `passcode-reset=1` among them. The answers it gives to keybagd, the lock screen and Settings are read from the programs and have never met them. A mistake there
+is a phone that does not open, and the way out is a boot argument that needs a computer. It should be turned on by whoever tests it first, on a phone whose data may be lost.
+
+### What it answers, compared
+
+"Before" is `SweetKeyStore.cpp` with `sweetspeed&0x400000`. "Upstream" is AppleKeyStoreState as published, which is written for macOS's callers first.
+
+| Selector | Before | Upstream | Now |
+|---|---|---|---|
+| 0, 4, 12, 13, 27, 55 | success | success | upstream's |
+| 5 set system bag | success | success | success; with a keybag, the handle that 15 gave becomes the system's |
+| 7 lock state | 6 | 4 (unlocked since boot) | 6; with a keybag, the real flags |
+| 8, 32 lock | success, nothing to lock | macOS's soft lock, or the keybag's | success without a passcode; else the keybag locks |
+| 9 unlock | success | takes the passcode as a structure | iOS's address and length |
+| 10, 11 wrap, unwrap | tag and key in clear | a hash stream with an 8-byte check, under the device key; `UXKW` (RFC 3394, class keys) with a passcode | upstream's; the old blobs are read, and written with `aks=0` or without a hardware number |
+| 14 system bag | 0 | 0 | 0, or the handle of the last change |
+| 15 change secret | unsupported | needs macOS's shape and class keys | unsupported without `aks-keybag=1`; with it, iOS's 12 scalars |
+| 3 save bag | unsupported | the 4 KB record | with a keybag, 64 bytes for keybagd's file that hold no key |
+| 17, 35 device state | `ss` 6, `sls` 3 | `ss` 4 or the keybag's; the attempts always 0 | `ss` 6, `sls` 3; with a keybag, its state, attempts and wait |
+| 23 bag UUID | 16 fixed bytes | derived from the device key | the 16 fixed bytes, so that nothing sees another bag |
+| 26, 100, 101 assertions | success | 26 and 101 success, 100 unsupported | success; not permitted while locked |
+| 30, 31 configuration | grace period kept; `bd` `gp` `mua` | macOS's, 30 unsupported | as before |
+| 40 generation | 0 | 0 | upstream's |
+| 42 verify | success | unsupported, or macOS's 5 scalars | success without a passcode; else iOS's packed list |
+| 43 reference keys | unsupported | symmetric keys with an access list; asymmetric, biometric and passcode-bound ones refused | upstream's |
+| 102, 103, 105, 107, 115 | answered | 107 only, others unsupported | as before |
+| 139 memento state | unsupported | answered with a keybag | unsupported: keybagd then takes its path for a device without a Secure Enclave |
+| 34, 74, 76, 78, 84, 85, 88, 94, 142 | unsupported | macOS and FileVault, with a keybag | upstream's |
+| 160 cache flow | success | success | upstream's |
+| messages to clients | none | none | with a keybag: lock state changed, first unlock (`MKBEventsRegister`) |
+
+Upstream alone would not do on iOS: its state 4 says that a passcode is set, and with a keybag its 9, 15 and 42 read other arguments than iOS sends, so a phone would lock and not open.
+
+Left as they were: the protection classes of files (`sweet_hfs_pclass.c`, `sweetspeed&0x100000` and `&0x200000`), the purgeable calls and the sandbox extensions.
+
+### The hardware number
+
+The key that wraps comes from a number that is the same at every boot of one phone, differs between phones, and that the kernel can read:
+
+- **Galaxy S9 (starlte):** the chip ID of the Exynos 9810 (the fork's `bsd/dev/starlte_chipid.c`), after the block's product ID says it is one.
+- **Pixel 10 (frankel):** the serial number string of its UFS part, read once by `drivers/storage/ufs/disk/hakios.ufs_serial.c`, in the driver's own mode (`ufs_native=4`).
+- **Any other board:** none. Keys are then wrapped as before, `aks-keybag=1` and `aks-refkey=1` do nothing, and one line in the log says so.
+
+It is hashed with a label of ours. The number and the hash are never logged and are in no sysctl or registry property. It is not an Apple identity and is not used as one. It is also not a secret: the chip shows it to anyone who runs code
+on the phone. So it stops someone who has only a copy of the storage, and nobody else.
+
+### With `aks-keybag=1`
+
+- The passcode goes through Argon2id (16 MiB, 2 passes; not timed on a phone) and the binding below to a key that wraps the master key, which wraps five class keys. A wrong passcode opens nothing; the attempts are counted in the file.
+- Waits: 60 s after the 5th wrong passcode, then 300, 900, 900 and 3600 s. A restart starts the current wait again. Nothing is ever erased. A copy of the file is attacked with no limit at all.
+- While locked, classes A, B and "when passcode set" are out of memory; "after first unlock" opens with the first unlock of a boot.
+- Keys wrapped **before** a passcode was set are not wrapped again: they stay readable while the phone is locked, and to whoever has the hardware number.
+- With both records damaged the phone stays locked and nothing is written over; `passcode-reset=1` is the way out.
+
+### The keychain a phone already has, and going back
+
+The kernel before this one kept no keybag file. What it left on a phone is the keychain, each key as `S9AKSW01` and the key itself. All of those open, with `aks` 0 or 1, with and without a hardware number, a keybag or a passcode.
+4800 of them, made by the old source file (fork commit 0c97181) built beside the new one, were opened by the new one; `tools/aks/keystore_host_test.cpp` keeps the check. They are not wrapped again, so they stay as readable from the flash as they were.
+
+securityd deletes an item when the key store answers "error" for its key, and keeps it when the answer is "not permitted" (Apple's `SecKeybagSupport.c`, `ks_crypt`). Upstream answers "error" when the device number or the keybag is missing. Ours says "not permitted", so a boot without the
+UFS driver's number, or without `aks-keybag=1` on a phone that has a keybag, hides the items until the next good boot and loses none.
+
+**Going back to an older kernel:** it cannot open what was wrapped with `aks=1`. It answers "bad argument", which securityd takes as "not available": those items are missing there and come back with the newer kernel. Boot with `aks=0` from the start on a phone that will change between the two; both read what it writes.
+Keys wrapped under a passcode (`UXKW`) need `aks-keybag=1`, and are lost with `passcode-reset=1`.
+
+### Binding to hardware
+
+There is one place where a keybag is tied to the phone: `iokit/Kernel/arm/SweetKeyStoreBinding.h`. A back end has two functions: `prepare()` makes or finds its key and names it, `tangle()` turns 32 bytes into 32 others that need that key. The one there now is
+software, and mixes in the hardware number. A driver can register another; `docs/keystore.md` has the proposal for the Pixel 10's KeyMint.
+
+Each record of a keybag has the type, version and id of what it was made with. A record made with something this kernel does not have is not misread: the bag stays shut, nothing is written over it, and it is looked at again when a client opens, since a driver may come later.
+A back end that does not answer, or refuses for now, does not count as a wrong passcode. A software bag moves to a registered back end when its passcode is next changed. Reference keys and keys wrapped without a passcode do not go through it.
+
+### Files of classes A to D
+
+AppleKeyStoreState gives nothing for files. It has the class keys a file key could be wrapped with, lock events and an engine that drops class keys when it locks. What is missing before `/private/var` could have protected files:
+
+| Needed | Today |
+|---|---|
+| AKS's five calls that HFS asks for: new key, unwrap, rewrap, invalidate, backup (`cp_register_wraps` on the 16.5 kernel) | not there. This XNU has only their types in `bsd/sys/cprotect.h`, no function to register them |
+| Class keys for files, apart from the keychain's | upstream maps file classes 1 to 4 and keychain classes to the same five keys. Files need their own |
+| Class B: a file can be created while locked | missing: B needs a key pair (X25519); here it is a symmetric key that goes away at a lock |
+| Class C as the default, D for what boot needs | missing: a list of what has to be D before the first unlock |
+| `cp_key_store_action()` at lock and unlock | the function is there and calls every mount (`bsd/vfs/vfs_cprotect.c`); nobody calls it, and HFS's answer to it is compiled out |
+| Keys per file in HFS Plus | `bsd/sweet_hfs/core/hfs_cprotect.c` is there and compiled out (`CONFIG_PROTECT`); the volume would have to be made again |
+| Encryption on the way to the flash | missing on both phones: no driver takes a key with a buffer |
+
+### Tests
+
+- `sh tools/aks/run-tests.sh` in the fork, on any host with clang++ and python3, and in this repository's checks at the pinned commit: upstream's two test files, unchanged, and Scion's own. Scion's builds the kernel's sources and calls them with iOS's
+  shapes, each boot a process: the phone without a passcode, the keychain of the older kernel, new blobs, a passcode from set to removal, the waits over a restart, power lost at ten places of every kind of write, damaged records, bindings that are missing, relabelled, silent or refusing, and `passcode-reset=1` on
+  a phone that is locked, waiting or damaged.
+- Compiled for the S9 by `tools/ios27/ksyntax.py`; both kernels (STARLTE and FRANKEL) link. In QEMU the Pixel 10's kernel registers the key store and starts process 1 (`qemu/frankel-ios27-gate.sh`), which asks nothing of it.
+- **Not tested:** the file and thread code of `SweetKeyStoreBoard.cpp`, both hardware numbers, and everything on a phone. First things to look at there: that saved Wi-Fi passwords and accounts are still there after the update, the log line `SWEET AKS: AppleKeyStore registered`, and that no
+  `no hardware number` line follows it. Then, on a phone whose data may be lost, `aks-keybag=1`: set a passcode in Settings, lock, unlock, restart, unlock.

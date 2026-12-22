@@ -14,6 +14,9 @@ tools/ios27/fullroot/warm-*                       # both of those
 tools/ios27/gnss/scion-gnssd                      # built by tools/ios27/gnss/build.sh (OUTDIR/scion-gnssd)
 tools/ios27/fullroot/steps.d/9N-*.sh              # a placeholder: the 9x steps of steps.d/
 
+# In the fork of XNU (Scion-Project/xnu, scion/xnu-12377)
+tools/aks/*                                       # the iOS 27 key store's tests and notes
+
 # Proposed or removed, and named by docs/CLEANUP-AUDIT-2026-12.md
 tools/lib/sh/common.sh                            # A4's proposed file of shared shell helpers
 tools/ios27/metal2/build-starbite-metal.sh        # A9: removed by scion-kernel #587
