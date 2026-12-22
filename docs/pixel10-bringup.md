@@ -579,6 +579,11 @@ is shorter on this phone is not known. Android's own power and volume up for 6 s
 [pixel10-wifi.md](pixel10-wifi.md): a BCM4383 on PCIe port 1, driven by the Galaxy S9's brcmfmac (`lga_wifi=1` to `5`, off by default) with the phone's own firmware, read
 from its Android at run time. Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
+## GPS
+
+[pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
+daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the

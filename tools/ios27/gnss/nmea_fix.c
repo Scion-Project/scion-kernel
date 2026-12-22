@@ -11,7 +11,6 @@
 #include <time.h>
 
 #define MAXF 24
-#define GPS_EPOCH_UNIX 315964800LL     /* 6 January 1980 00:00:00 UTC */
 #define KNOT 0.514444
 #define UERE 5.0                       /* m: a receiver's 1-sigma range error, to turn DOPs into metres */
 
@@ -91,9 +90,8 @@ hms(const char *s)
 	return c;
 }
 
-/* days since 1970-01-01 of a Gregorian date */
-static long long
-days_from_civil(int y, int m, int d)
+long long
+nf_days_from_civil(int y, int m, int d)
 {
 	y -= m <= 2;
 	long long era = (y >= 0 ? y : y - 399) / 400;
@@ -149,7 +147,7 @@ nf_feed(struct nf_state *s, const char *in, struct nf_epoch *out)
 		if (s->gsa_epoch_t != t) e.dim = 0, e.vdop = 0;
 		int dd = (int)date / 10000, mm = (int)date / 100 % 100, yy = (int)date % 100;
 		if (dd < 1 || dd > 31 || mm < 1 || mm > 12) { s->bad++; s->sentences--; return -1; }
-		long long days = days_from_civil(2000 + yy, mm, dd);
+		long long days = nf_days_from_civil(2000 + yy, mm, dd);
 		e.unix_ms = (days * 86400 + (t / 1000000) * 3600 + (t / 10000 % 100) * 60 + t / 100 % 100) * 1000 + t % 100 * 10;
 		e.valid = f[2][0] == 'A' && f[2][1] == 0;
 		if (e.valid && !(angle(f[3], f[4], 90, &e.lat) && angle(f[5], f[6], 180, &e.lon))) e.valid = false;
@@ -163,6 +161,12 @@ nf_feed(struct nf_state *s, const char *in, struct nf_epoch *out)
 		return 1;
 	}
 	return 0;
+}
+
+uint32_t
+nf_reliability(double hdop)
+{
+	return hdop < 2 ? GW_REL_HIGH : hdop < 5 ? GW_REL_MEDIUM : GW_REL_LOW;
 }
 
 bool
@@ -186,7 +190,7 @@ nf_to_fix(const struct nf_epoch *e, int leap, uint64_t received_ns, struct gw_fi
 		f->vacc = (e->vdop > 0 ? e->vdop : hdop * 1.5) * UERE;
 	}
 	f->content = f->has_alt ? GW_CONTENT_3D : GW_CONTENT_2D;
-	f->reliability = hdop < 2 ? GW_REL_HIGH : hdop < 5 ? GW_REL_MEDIUM : GW_REL_LOW;
+	f->reliability = nf_reliability(hdop);
 	if (e->has_speed) {
 		f->has_speed = true;
 		f->speed = e->speed_mps;

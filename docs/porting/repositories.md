@@ -51,7 +51,7 @@ device redwood
 | `firmware` | the script that pulls its firmware |
 | `maintainer` | who answers for it |
 | `origin` | for a port that began in another project, one line per source: `authors \| repository@commit \| licence`. Its porters are named here, as the original port, and as `maintainer` only if they agree to answer for it in Scion; the devices table lists every such device |
-| `status <area> works\|partial\|missing <note>` | how far a part works, **as seen on this device**; the note says how it is turned on and what is not done. Areas: display, touch, buttons, cpu, gpu, storage, audio, battery, haptic, camera, torch, wifi, bluetooth, cellular, network, thermal, usb, sensors |
+| `status <area> works\|partial\|missing <note>` | how far a part works, **as seen on this device**; the note says how it is turned on and what is not done. Areas: display, touch, buttons, cpu, gpu, storage, audio, battery, haptic, camera, torch, wifi, bluetooth, gps, cellular, network, thermal, usb, sensors |
 
 The device's page in this documentation ([redwood](../devices/redwood.md)) and the table of [all devices](../devices/index.md)
 are made from it by `tools/docs-gen.py`: the status is written once, next to the code it describes.

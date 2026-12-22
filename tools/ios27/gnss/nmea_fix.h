@@ -13,6 +13,8 @@
 
 #include "gpsd_wire.h"
 
+#define GPS_EPOCH_UNIX 315964800LL     /* 6 January 1980 00:00:00 UTC */
+
 struct nf_epoch {
 	int64_t unix_ms;               /* UTC, ms since 1970 */
 	bool valid;                    /* RMC status A */
@@ -38,6 +40,9 @@ void nf_reset(struct nf_state *s);
 int nf_feed(struct nf_state *s, const char *sentence, struct nf_epoch *out);
 /* A closed epoch as a gw_fix; false when it holds no position to give (no fix, no satellites, no time) */
 bool nf_to_fix(const struct nf_epoch *e, int leap_seconds, uint64_t received_ns, struct gw_fix *f);
+/* Shared with the receivers that give no NMEA: days since 1970-01-01 of a Gregorian date, and what an HDOP is worth */
+long long nf_days_from_civil(int y, int m, int d);
+uint32_t nf_reliability(double hdop);
 /* A made-up epoch for testing without the sky: a GGA, GSA and RMC (each "$...*hh\r\n", 9 satellites, HDOP 0.9, 3D) of
  * a fix at lat/lon at unix_ms, written to buf. Its length, 0 when it does not fit. */
 size_t nf_test_epoch(int64_t unix_ms, double lat, double lon, char *buf, size_t cap);

@@ -401,3 +401,6 @@ drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
 drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
 drivers/display/dpu/lga/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
 drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
+# the Pixel 10's GNSS receiver (lga_gnss=): a pipe over SPI bus 6
+drivers/gnss/kepler/hakios.lga_gnss.c bsd/dev/hakios.lga_gnss.c optional scion_frankel
+drivers/gnss/kepler/hakios.kepler_link.h bsd/dev/hakios.kepler_link.h

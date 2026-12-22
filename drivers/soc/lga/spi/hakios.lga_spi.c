@@ -15,6 +15,9 @@
  *   20   0x0db33000, in LSIO_N   the touch chip; select: aoc pad 74, low, one of the pads the AoC does not share, so it
  *        is a plain pad on function 0. Its other pads (71 clock, 72 out, 73 in, function 5) and its set CLI20 (0x0db30000)
  *        are switched as bus 18's are, and it is started the same way
+ *   6    0x3bf63000, in LSIO_S   the GNSS chip; select: lsios pad 53, low, a plain pad on function 0. Its other pads (50
+ *        clock, 51 out, 52 in, function 1) are the same controller's, its set is CLI6 (0x3bf60000), and it is started the
+ *        same way as 18 and 20
  *
  *   lga_spi=1   a look: the state of each known bus's subsystem as the CPM gives it. Nothing switched
  *   lga_spi=2   ... each known bus powered (subsystem, the serial blocks' domain, reset released, both clocks), its
@@ -28,8 +31,9 @@
  * and still reaches no device), and the pads' drive strength.
  *
  * Sources: hakios.dw_ssi_regs.h says where the block's facts are from; the device tree for the address, the clocks
- * (LPCM block 3: 0x1e, bus 18 0x09 and bus 20 0x13 the serial clock at 200 MHz, 0x1a, 0x0a and 0x14 the register clock),
- * the resets (block 3, numbers 3, 0x0f and 0x17), the set's words ("cli_int1_spi", "cli_int3_spi"), the input enable on
+ * (LPCM block 3: 0x1e, bus 18 0x09 and bus 20 0x13 the serial clock at 200 MHz, 0x1a, 0x0a and 0x14 the register clock;
+ * bus 6 is block 4's: 0x11 and 0x0a), the resets (block 3, numbers 3, 0x0f and 0x17; block 4, number 0x1b), the set's
+ * words ("cli_int1_spi", "cli_int3_spi", "cli6_spi": 4, 0, 0 for each), the input enable on
  * the pad the data comes in on, and the pads; the pads' function numbers are facts
  * read from Google's GPL-2.0 pin table for the SoC. Not run on a phone.
  */
@@ -90,6 +94,11 @@ static struct bus {
 	  .cs_bank = LGA_GPIO_AOC, .selects = 1, .cs_pad = { 74 }, .switched = true, .cli_pa = 0x0db30000ULL,
 	  .cli_spi = { 4, 0, 0 }, .pads_subsystem = CPM_SS_AOC, .cs_function = LGA_PAD_PLAIN, .data_function = 5,
 	  .data_pad = { 71, 72, 73 }, .asked_for = true },
+	{ .nr = 6, .pa = 0x3bf63000ULL, .subsystem = CPM_SS_LSIO_S, .pd_group = CPM_PD_LSIO_S, .pd_id = CPM_PD_LSIO_CLI,
+	  .lpcm = 4, .reset = 0x1b, .serial_clock = 0x11, .register_clock = 0x0a, .clock_hz = 200000000u,
+	  .cs_bank = LGA_GPIO_LSIOS, .selects = 1, .cs_pad = { 53 }, .switched = true, .cli_pa = 0x3bf60000ULL,
+	  .cli_spi = { 4, 0, 0 }, .pads_subsystem = CPM_SS_LSIO_S, .cs_function = LGA_PAD_PLAIN, .data_function = 1,
+	  .data_pad = { 50, 51, 52 }, .asked_for = true },
 };
 #define NBUSES (sizeof(buses) / sizeof(buses[0]))
 

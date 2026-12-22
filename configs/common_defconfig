@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1163 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1166 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (93)
+# Drivers built in (94)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -90,6 +90,9 @@ CONFIG_HAKIOS_S6E3HA8=y
 
 # the Pixel 10's panel (Google's flea or fleb) as iOS's brightness and the display core's panel, through the DSI ... [hakios.lga_panel.c, hakios.lga_panel_dsi.c]
 # CONFIG_HAKIOS_LGA_PANEL is not set
+
+# the Pixel 10's GNSS receiver (Samsung's S5540 on SPI bus 6) as a pipe of bytes, /dev/hakios-kepler, root only: ... [hakios.lga_gnss.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_SPI]
+# CONFIG_HAKIOS_LGA_GNSS is not set
 
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
 CONFIG_HAKIOS_ADRENO=y
@@ -2362,7 +2365,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (366)
+# User space (367)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2935,7 +2938,7 @@ CONFIG_MODEM_AGAIN=y
 # the DSI host elsewhere (a QEMU test with RAM there)
 # CONFIG_LGA_PANEL_DSI is not set
 
-# the rate set once the panel has answered
+# the rate set once the panel has answered (120 when not given; 0: none, the boot loader's stays)
 # CONFIG_LGA_PANEL_HZ is not set
 
 # read by hakios.lga_panel.c (kernel)
@@ -3256,6 +3259,9 @@ CONFIG_MODEM_AGAIN=y
 # read by SweetFramebuffer.cpp (kernel)
 # CONFIG_SWEETFB_COPYTHREADS is not set
 
+# read by SweetFramebufferFlip.h (kernel)
+# CONFIG_SWEETFB_FLIP is not set
+
 # full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
 # CONFIG_SWEETFB_GPU is not set
 
@@ -3474,8 +3480,11 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (20)
+# Sensors (21)
 #
+
+# off, as any number not here
+# CONFIG_LGA_GNSS is not set
 
 # the hub brought up and its sensors read
 # CONFIG_SHUB is not set

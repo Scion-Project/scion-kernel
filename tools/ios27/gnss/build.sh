@@ -13,8 +13,11 @@ mkdir -p "$OUT"
 CC="xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=16.0 -std=c11 -D_DEFAULT_SOURCE -Os -Wall -Wextra"
 INC="-I$HERE -I$SK/userland/src"
 $CC $INC "$HERE/gnssrun.c" "$HERE/gnss_bringup.c" "$SK/userland/src/gnss_chip.c" -o "$OUT/gnssrun"
-$CC $INC -fblocks "$HERE/scion-gnssd.c" "$HERE/gnss_bringup.c" "$HERE/gpsd_wire.c" "$HERE/nmea_fix.c" \
-	"$SK/userland/src/gnss_chip.c" -framework CoreFoundation -o "$OUT/scion-gnssd"
+$CC $INC -fblocks "$HERE/scion-gnssd.c" "$HERE/gpsd_wire.c" "$HERE/nmea_fix.c" \
+	"$HERE/receiver_loop.c" "$HERE/receiver_made_up.c" "$HERE/nmea_receiver.c" \
+	"$HERE/receiver_s9.c" "$HERE/gnss_bringup.c" "$SK/userland/src/gnss_chip.c" \
+	"$HERE/receiver_kepler.c" "$HERE/kepler/session.c" "$HERE/kepler/chpp.c" "$HERE/kepler/betp.c" "$HERE/kepler/osp.c" \
+	-framework CoreFoundation -o "$OUT/scion-gnssd"
 xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=16.0 -Os -Wall -Wextra -fobjc-arc "$HERE/cl-probe.m" \
 	-framework Foundation -framework CoreLocation -o "$OUT/cl-probe"
 codesign -f -s - "$OUT/gnssrun"

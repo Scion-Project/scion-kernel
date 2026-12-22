@@ -129,6 +129,10 @@ jobs:
         run: sh tools/ssp-logmask-test.sh
       - name: "GNSS provider: what scion-gnssd sends locationd (com.apple.gpsd's protobuf) decoded again field by field, NMEA turned into fixes, 22 broken variants each caught"
         run: bash tools/ios27/gnss/gpsd-wire-test.sh
+      - name: "GNSS receivers of scion-gnssd: the S9's calls in the order they are known to work in, the Pixel 10's from a sleeping chip to fixes and through a lost bus, a dead and a mute chip (made-up chip and time), and twenty-four mistakes each caught (sanitizers)"
+        run: bash tools/ios27/gnss/receiver-test.sh
+      - name: "The Pixel 10's GNSS protocol (tools/ios27/gnss/kepler: CHPP, the positioning service, the navigation message) against a made-up chip that loses, spoils and repeats packets and starts over; no fix ever made of a message that says it is none; and fifty-seven mistakes each caught (sanitizers)"
+        run: bash tools/ios27/gnss/kepler-test.sh
       - name: "Root step 40-prefs: every switch off by default, sets exactly its keys, and goes again (the frame-rate switches and SCION_GPSD_OFF) on a scratch root"
         run: python3 tools/ios27/fullroot/edit-prefs-test.py
       - name: "A job that is on has the services it needs (job-needs.py, lists/job-needs.list): made-up roots, and seven broken checkers each caught"
@@ -439,6 +443,8 @@ jobs:
         run: sh tools/lga-usb-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
+      - name: The Pixel 10's GNSS chip on the wire (hakios.kepler_link.h) - its two lines, both directions, the byte order, a chip that never answers, a bus that reads nothing - against a made-up chip, and twenty-four mistakes each caught (sanitizers)
+        run: sh tools/kepler-link-test.sh
       - name: The DesignWare I2C master as this kernel drives it (hakios.dw_i2c.h) against a model of the block in front of a device with registers, that writes down what was on the wire, and thirty-five mistakes each caught (sanitizers)
         run: sh tools/dw-i2c-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)

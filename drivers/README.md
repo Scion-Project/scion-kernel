@@ -26,6 +26,7 @@ drivers/
 ├── storage/            ufs/ (host/ UFSHCI with per-SoC hooks, disk/ the block device, partition/ the GPT, guard/ what may be written), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)
 ├── bluetooth/          bcm4361/, the WCN6750's first step
+├── gnss/               kepler/ (the Pixel 10's satellite receiver, a pipe over SPI)
 ├── haptic/             the vibration motors: the rules they share; max77705/ (the S9's), cs40l27/ (the Pixel 10's)
 ├── modem/, net/
 ```
