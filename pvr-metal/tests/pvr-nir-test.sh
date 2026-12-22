@@ -1,0 +1,120 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# The shader compiler for the Pixel 10's GPU (pvr-metal/compiler/nir, ir, back): shaders in NIR and one of Apple's kind
+# (AIR) compiled, run on the simulated core and their results looked at, under the address and undefined-behaviour
+# sanitizers; then with one mistake at a time, each of which has to be caught.
+# It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
+# Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
+# usage: pvr-metal/tests/pvr-nir-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa)
+set -e
+cd "$(dirname "$0")/.."
+OUT=${MESA_OUT:-$(cd .. && pwd)/mali-metal/out/mesa}
+skip() {
+	echo "pvr-nir-test: SKIPPED: $1"
+	[ -z "$PVR_METAL_REQUIRE_MESA" ] || exit 1
+	exit 0
+}
+[ ! -x "$OUT/venv/bin/meson" ] || PATH=$OUT/venv/bin:$PATH
+if [ ! -f "$OUT/mali-metal.libs" ]; then
+	command -v meson >/dev/null && command -v ninja >/dev/null || skip "no build of Mesa and no meson to make one: tools/mali-metal-test.sh gets both"
+	rc=0
+	../mali-metal/tools/mesa-host.sh "$OUT" || rc=$?
+	[ "$rc" -ne 2 ] || skip "the Mesa 26.2.6 tarball is not available"
+	[ "$rc" -eq 0 ] || exit "$rc"
+fi
+for t in ${LLVM_AS:-llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15}; do
+	command -v "$t" >/dev/null && LLVM_AS=$t && break
+	LLVM_AS=
+done
+[ -n "$LLVM_AS" ] || skip "no llvm-as"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+"$LLVM_AS" ../mali-metal/shaders/mm_tg_cs.ll -o "$tmp/kernel.bc"
+python3 - "$tmp" "$OUT" <<'PY'
+import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
+tmp, out = sys.argv[1:]
+flags = shlex.split(open(out + "/mali-metal.cflags").read())
+libs = shlex.split(open(out + "/mali-metal.libs").read())
+flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Itests"]
+parts = ["isa", "sim", "ir", "back", "nir"]
+sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("tests/pvr_nir_*.c"))
+pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
+
+def compile_one(source, to, extra, root="compiler"):
+    subprocess.run(["cc"] + extra + ["-I%s/%s" % (root, p) for p in parts] + flags + ["-c", source, "-o", to], check=True)
+    return to
+def build(to, extra):
+    os.mkdir(to)
+    return list(pool.map(lambda s: compile_one(s, "%s/%s.o" % (to, os.path.basename(s)), extra), sources))
+def link(objects, to, extra):
+    subprocess.run(["cc"] + extra + objects + libs + ["-lm", "-o", to], check=True)
+def run(test, programs, **more):
+    # a large mmap randomisation can stop the sanitizers before main
+    calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
+    return subprocess.run(calm + [test, str(programs), tmp + "/kernel.bc"], **more).returncode
+
+checked = ["-O1", "-g", "-Werror"] + sanitizers
+link(build(tmp + "/checked", checked), tmp + "/test", checked)
+if run(tmp + "/test", 400):
+    sys.exit("pvr-nir-test: failed")
+
+# file, text as it is, text with the mistake, what it is
+mistakes = [
+    ("nir/pvr_nir_alu.c", "a.neg ^= b.neg;", "", "the sign of the second factor"),
+    ("nir/pvr_nir_alu.c", "\t\tfirst = 1;", "\t\tfirst = 0;", "the upper half of 64 bits"),
+    ("nir/pvr_nir_alu.c", "if (pvr_nir_can_change(alu->src[i].src.ssa)) {", "if (0) {", "a register's value read after it changed"),
+    ("nir/pvr_nir_compare.c", "|| pvr_nir_can_change(alu->src[0].src.ssa)", "", "a comparison made again with what is there now"),
+    ("nir/pvr_nir_compare.c", "PVR_ZERO, no, yes)", "PVR_ZERO, yes, no)", "a choice the wrong way round"),
+    ("nir/pvr_nir_compare.c", "least ? PVR_COMPARE_LT : PVR_COMPARE_GT", "PVR_COMPARE_LT", "the most of two is the least"),
+    ("nir/pvr_nir_integer.c", "with_sign ? PVR_TYPE_S8 : PVR_TYPE_U8", "PVR_TYPE_U8", "a byte without its sign"),
+    ("nir/pvr_nir_integer.c", "in.field[PVR_S0_PART] = part;", "", "always the lowest part of a word"),
+    ("nir/pvr_nir_integer.c", "if (bits != 32) {", "if (0) {", "a float made of what is above a byte"),
+    ("nir/pvr_nir_memory.c", "\t\tpvr_nir_move(c, both, pvr_nir_src(c, in->src[data + 1]));\n\t\tpvr_nir_move(c, pvr_ir_word(both, 1), from);",
+     "\t\tpvr_nir_move(c, both, from);\n\t\tpvr_nir_move(c, pvr_ir_word(both, 1), pvr_nir_src(c, in->src[data + 1]));", "the two values of an exchange"),
+    ("nir/pvr_nir_memory.c", "in.field[PVR_BYTES] = def->bit_size / 8;", "", "a load wider than what is loaded"),
+    ("nir/pvr_nir_memory.c", "store.field[PVR_BYTES] = data->bit_size / 8;", "", "a store over its neighbours"),
+    ("nir/pvr_nir_memory.c", "PVR_GROUP_OWN + (uint32_t)nir_intrinsic_base(in)", "(uint32_t)nir_intrinsic_base(in)", "threadgroup memory on top of the group's number"),
+    ("nir/pvr_nir_memory.c", "in.field[PVR_S0_PART] = 2;", "in.field[PVR_S0_PART] = 3;", "another cluster's memory"),
+    ("nir/pvr_nir_intrinsic.c", "in.field[PVR_S0_PART] = i - 1;", "in.field[PVR_S0_PART] = 0;", "z is y"),
+    ("nir/pvr_nir_intrinsic.c", "pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));", "", "a barrier nobody waits at"),
+    ("nir/pvr_nir_flow.c", "pvr_ir_go_if(&c->ir, !set, other, then);", "pvr_ir_go_if(&c->ir, set, other, then);", "the other branch"),
+    ("nir/pvr_nir_flow.c", "c->loop_end = was_end;", "", "out of the inner loop again and not the outer one"),
+    ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, nir_lower_continue_constructs);\n", "", "what a loop does before it goes round"),
+    ("ir/pvr_ir.c", "ir->shared[i].kind == kind && ", "", "a number for an address"),
+    ("back/pvr_dead.c", "condition = (condition && !(makes && in->field[PVR_WHEN] == PVR_ALWAYS)) || pvr_reads_condition(in);", "condition = false;", "a comparison somebody reads goes"),
+    ("back/pvr_dead.c", "in->kind == PVR_FLOW || (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD)", "in->kind == PVR_FLOW", "stores make nothing"),
+    ("back/pvr_registers.c", "pvr_registers_edge(r, pvr_live_out(&r->live, b), at);", "", "a value that is not kept to the end of a loop"),
+    ("back/pvr_registers.c", "s->most = room != 0 && room < s->most ? room : s->most;", "", "a register an operand cannot name"),
+    ("back/pvr_registers.c", "|| r->temp[index] > s->from", "", "a copy's register although it is taken"),
+    ("back/pvr_registers.c", "r->ir->temps = s->index + words >", "r->ir->temps = s->index >", "fewer registers than are used"),
+    ("back/pvr_waits.c", "pvr_waits_for(w, end, last[unit], (enum pvr_waits_unit)unit);", "", "a block that starts before the one in front is through"),
+    ("back/pvr_waits.c", "pvr_waits_for(w, at, reg->read, PVR_UNIT_MEMORY);", "", "a register written before a store has read it"),
+    ("back/pvr_waits.c", "w->through[unit] = tells;", "w->through[unit] = at + 1u;", "a wait that is taken for more than it is"),
+    ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
+    ("back/pvr_words.c", "last->field[PVR_OFF] != b + 1", "last->field[PVR_OFF] == b + 1", "a branch that is needed goes"),
+]
+plain = ["-O1", "-w"]
+objects = build(tmp + "/plain", plain)
+def one(n):
+    path, was, bad, what = mistakes[n]
+    d = "%s/m%d" % (tmp, n)
+    text = open("compiler/" + path).read()
+    if text.count(was) < 1:
+        return "the line of a mistake is not there: " + was
+    os.mkdir(d)
+    source = d + "/" + os.path.basename(path)
+    open(source, "w").write(text.replace(was, bad))
+    o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0]])
+    link([o if x.endswith("/" + os.path.basename(path) + ".o") else x for x in objects], d + "/test", [])
+    try:
+        r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except subprocess.TimeoutExpired:
+        r = 1
+    shutil.rmtree(d)
+    return None if r else "NOT CAUGHT: " + what
+missed = [m for m in pool.map(one, range(len(mistakes))) if m]
+if missed:
+    sys.exit("\n".join("pvr-nir-test: " + m for m in missed))
+print("pvr-nir-test: %d mistakes, all caught" % len(mistakes))
+PY

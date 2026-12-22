@@ -23,6 +23,7 @@
 #define PVR_SIM_INPUTS      128u
 #define PVR_SIM_SHAREDS     512u
 #define PVR_SIM_CHAINS      8u
+#define PVR_SIM_SPECIALS    64u
 
 /* false: there is no such memory */
 struct pvr_sim_memory {
@@ -37,6 +38,7 @@ enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_UN
 struct pvr_sim_register {
 	uint32_t value;
 	uint32_t made;                  /* the number of the instruction that wrote it, 0: there from the start */
+	uint32_t read;                  /* the last load or store that looks at it, some time after it starts */
 	uint8_t unit;                   /* enum pvr_sim_unit */
 	bool there;                     /* somebody wrote it */
 };
@@ -48,15 +50,19 @@ struct pvr_sim {
 	struct pvr_sim_register input[PVR_SIM_INPUTS];
 	struct pvr_sim_register shared[PVR_SIM_SHAREDS];
 	struct pvr_sim_register chain[PVR_SIM_CHAINS];
+	struct pvr_sim_register special[PVR_SIM_SPECIALS];
 	struct pvr_sim_register predicate;
 	bool predicate_of_float;        /* a float comparison made it: the float instructions after it need no wait */
 
 	uint32_t count;                 /* instructions so far */
 	uint32_t most;                  /* stop after this many; 0: a million */
+	uint32_t temps;                 /* how many of `temp` it was given; 0: all */
 	uint32_t through[PVR_SIM_UNITS];        /* everything up to this instruction of a unit is done */
 	uint32_t stored;                /* the last store */
 	struct { uint32_t made; uint8_t unit; } slot[6];        /* by enum pvr_issue: the last that will tell it */
 
+	bool reads_late;                /* the instruction at work is a load or store */
+	bool held;                      /* it waits for the rest of its group: pvr_sim_go_on() once they are here */
 	unsigned at;                    /* the word the run is at, or stopped at */
 	const char *wrong;              /* why it stopped; NULL: nothing is */
 };
@@ -67,7 +73,9 @@ void pvr_sim_reset(struct pvr_sim *sim);
 /* what was there before the shader starts */
 void pvr_sim_give(struct pvr_sim_register *reg, uint32_t value);
 
-/* from word 0 to the end instruction. false: `wrong` and `at` say what happened */
+/* from word 0 to the end instruction, or to where it waits for its group. false: `wrong` and `at` say what happened */
 bool pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n);
+/* ... and on from there */
+bool pvr_sim_go_on(struct pvr_sim *sim, const uint32_t *words, unsigned n);
 
 #endif /* PVR_SIM_H */

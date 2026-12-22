@@ -27,7 +27,7 @@ pvr_sim_register_at(struct pvr_sim *sim, uint32_t bank, uint32_t index)
 	case PVR_BANK_LOCAL:
 		return index < PVR_SIM_LOCALS ? &sim->local[index] : NULL;
 	case PVR_BANK_TEMP:
-		return index < PVR_SIM_TEMPS ? &sim->temp[index] : NULL;
+		return index < (sim->temps != 0 ? sim->temps : PVR_SIM_TEMPS) ? &sim->temp[index] : NULL;
 	case PVR_BANK_INPUT:
 		return index < PVR_SIM_INPUTS ? &sim->input[index] : NULL;
 	case PVR_BANK_SHARED:
@@ -40,12 +40,12 @@ pvr_sim_register_at(struct pvr_sim *sim, uint32_t bank, uint32_t index)
 bool
 pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t needed, uint32_t *out)
 {
-	const struct pvr_sim_register *reg;
+	struct pvr_sim_register *reg;
 
 	if (bank == PVR_BANK_CONSTANT) {
 		return pvr_constant(index, needed, out) || pvr_sim_stop(sim, "a constant that is not known is read");
 	}
-	reg = pvr_sim_register_at(sim, bank, index);
+	reg = bank == PVR_BANK_SPECIAL && index < PVR_SIM_SPECIALS ? &sim->special[index] : pvr_sim_register_at(sim, bank, index);
 	if (reg == NULL) {
 		return pvr_sim_stop(sim, "there is no such register to read");
 	}
@@ -56,6 +56,9 @@ pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t ne
 	if (reg->made > sim->through[reg->unit] &&
 	    !(reg->unit == PVR_SIM_ARITHMETIC && (bank == PVR_BANK_LOCAL || bank == PVR_BANK_CHAIN))) {
 		return pvr_sim_stop(sim, "a register is read before its result was waited for");
+	}
+	if (sim->reads_late) {
+		reg->read = sim->count;
 	}
 	*out = reg->value;
 	return true;
@@ -98,6 +101,9 @@ pvr_sim_put(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t value, 
 	}
 	if (reg->there && reg->unit != unit && reg->made > sim->through[reg->unit]) {
 		return pvr_sim_stop(sim, "a register is written while another result is on its way to it");
+	}
+	if (unit != PVR_SIM_MEMORY && reg->read > sim->through[PVR_SIM_MEMORY]) {
+		return pvr_sim_stop(sim, "a register is written that a load or store may not have read yet");
 	}
 	*reg = (struct pvr_sim_register){ .value = value, .made = sim->count, .unit = (uint8_t)unit, .there = true };
 	return true;

@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * A shader while it is compiled: blocks of the core's own instructions (compiler/isa) whose operands may be values
+ * that have no register yet. compiler/nir fills one, the steps of compiler/back turn it into words.
+ */
+#ifndef PVR_IR_H
+#define PVR_IR_H
+
+#include "pvr_make.h"
+
+/* a bank next to those of enum pvr_bank: the register is a value's number and which of its words */
+#define PVR_BANK_VALUE          64u
+#define PVR_IR_WORDS_MOST       16u
+#define PVR_SHAREDS_MOST        480u    /* an operand can name 512; the rest is the driver's */
+#define PVR_IR_NOWHERE          UINT32_MAX
+
+struct pvr_ir_block {
+	struct pvr_instruction *list;
+	unsigned count, room;
+	uint32_t next[2];               /* the blocks that can come after it, or PVR_IR_NOWHERE */
+};
+
+/* what the driver puts into the shared registers before a shader starts */
+enum pvr_shared_kind {
+	PVR_SHARED_NUMBER,              /* `index` itself */
+	PVR_SHARED_BUFFER,              /* the address of a buffer the shader may write, two registers */
+	PVR_SHARED_CONSTANTS,           /* ... of one it only reads */
+	PVR_SHARED_BUFFER_BYTES,        /* the size of a buffer */
+	PVR_SHARED_GROUPS,              /* how many groups there are, three registers */
+	PVR_SHARED_GROUP_SIZE,          /* how many instances a group has in each direction, three registers */
+	PVR_SHARED_GROUP_MEMORY,        /* the address of the groups' own memory, two registers: PVR_GROUP_ID, PVR_GROUP_OWN */
+	PVR_SHARED_GROUP_BYTES,         /* ... how much of it a group has */
+};
+
+struct pvr_shared {
+	enum pvr_shared_kind kind;
+	uint32_t index;                 /* which buffer, or the number */
+	uint32_t at;                    /* the first of its registers */
+	uint32_t words;
+};
+
+struct pvr_ir {
+	struct pvr_ir_block *blocks;
+	unsigned n_blocks, blocks_room;
+	uint8_t *words;                 /* how many each value has */
+	unsigned n_values, values_room;
+	struct pvr_shared *shared;
+	unsigned n_shared, shared_room, shared_words;
+	unsigned temps;                 /* how many it needs, once the values have registers */
+	unsigned at;                    /* the block instructions go to */
+	const char *wrong;              /* the first thing that did not work */
+};
+
+void pvr_ir_start(struct pvr_ir *ir);
+void pvr_ir_end(struct pvr_ir *ir);
+/* says that the shader cannot be compiled; false */
+bool pvr_ir_stop(struct pvr_ir *ir, const char *why);
+
+uint32_t pvr_ir_block(struct pvr_ir *ir);
+void pvr_ir_put(struct pvr_ir *ir, struct pvr_instruction in);
+/* in front of instruction `where` of a block */
+void pvr_ir_put_at(struct pvr_ir *ir, uint32_t block, unsigned where, struct pvr_instruction in);
+void pvr_ir_remove(struct pvr_ir *ir, uint32_t block, unsigned where);
+/* the end of the block instructions go to: on to `next`, or there only if the condition is (not) set and else to `other` */
+void pvr_ir_go(struct pvr_ir *ir, uint32_t next);
+void pvr_ir_go_if(struct pvr_ir *ir, bool set, uint32_t next, uint32_t other);
+
+/* a new value of `words` registers; its first word */
+struct pvr_register pvr_ir_value(struct pvr_ir *ir, unsigned words);
+
+static inline struct pvr_register
+pvr_ir_word(struct pvr_register r, uint32_t word)
+{
+	return (struct pvr_register){ r.bank, r.index + word };
+}
+
+static inline uint32_t pvr_ir_value_of(uint32_t index) { return index / PVR_IR_WORDS_MOST; }
+static inline uint32_t pvr_ir_word_of(uint32_t index) { return index % PVR_IR_WORDS_MOST; }
+
+/* a number: from the core's table, or a shared register the driver fills */
+struct pvr_register pvr_ir_number(struct pvr_ir *ir, uint32_t value);
+struct pvr_register pvr_ir_shared(struct pvr_ir *ir, enum pvr_shared_kind kind, uint32_t index, uint32_t words);
+
+#endif /* PVR_IR_H */

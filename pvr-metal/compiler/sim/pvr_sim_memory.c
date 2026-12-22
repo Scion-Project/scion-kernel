@@ -24,7 +24,12 @@ pvr_sim_atomic(struct pvr_sim *sim, const uint32_t *f, uint64_t address)
 	case PVR_ATOMIC_ADD: now = was + with; break;
 	case PVR_ATOMIC_EXCHANGE: now = with; break;
 	case PVR_ATOMIC_UMIN: now = with < was ? with : was; break;
+	case PVR_ATOMIC_UMAX: now = with > was ? with : was; break;
+	case PVR_ATOMIC_SMIN: now = (int32_t)with < (int32_t)was ? with : was; break;
+	case PVR_ATOMIC_SMAX: now = (int32_t)with > (int32_t)was ? with : was; break;
 	case PVR_ATOMIC_AND: now = was & with; break;
+	case PVR_ATOMIC_OR: now = was | with; break;
+	case PVR_ATOMIC_XOR: now = was ^ with; break;
 	case PVR_ATOMIC_COMPARE:
 		if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA] + 1u, &looked_for)) {
 			return false;
@@ -38,6 +43,39 @@ pvr_sim_atomic(struct pvr_sim *sim, const uint32_t *f, uint64_t address)
 	}
 	sim->stored = sim->count;
 	return f[PVR_DST_BANK] == PVR_BANK_NONE || pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST], was, PVR_SIM_MEMORY);
+}
+
+/* one byte or one half. What a load leaves in the rest of the register is not known: something no shader may count on */
+static bool
+pvr_sim_narrow(struct pvr_sim *sim, const uint32_t *f, uint64_t address, uint32_t bytes)
+{
+	uint32_t mask = bytes == 1 ? 0xffu : 0xffffu, word = 0;
+	uint16_t half;
+	uint8_t byte;
+
+	if (address % bytes != 0) {
+		return pvr_sim_stop(sim, "a load or store of a half that lies in two");
+	}
+	if (f[PVR_OP] == PVR_MEMORY_LOAD) {
+		if (!sim->memory.read(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes)) {
+			return pvr_sim_stop(sim, "a load from memory that is not there");
+		}
+		word = bytes == 1 ? byte : half;
+		return pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST], word | (0xa5c396e1u & ~mask), PVR_SIM_MEMORY);
+	}
+	if (f[PVR_OP] != PVR_MEMORY_STORE) {
+		return pvr_sim_stop(sim, "something else than a load or a store");
+	}
+	if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA], &word)) {
+		return false;
+	}
+	byte = (uint8_t)word;
+	half = (uint16_t)word;
+	if (!sim->memory.write(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes)) {
+		return pvr_sim_stop(sim, "a store to memory that is not there");
+	}
+	sim->stored = sim->count;
+	return true;
 }
 
 bool
@@ -64,6 +102,9 @@ pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
 		return false;
 	}
 	address += (uint64_t)f[PVR_SKIP] * stride;
+	if (rows == 1 && (bytes == 1 || bytes == 2)) {
+		return pvr_sim_narrow(sim, f, address, bytes);
+	}
 	if (rows == 0 || bytes == 0 || bytes % 4 != 0 || (address & 3u) != 0) {
 		return pvr_sim_stop(sim, "a load or store that is not of whole words");
 	}

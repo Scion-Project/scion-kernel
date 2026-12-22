@@ -8,11 +8,12 @@ void
 pvr_sim_reset(struct pvr_sim *sim)
 {
 	struct pvr_sim_memory memory = sim->memory;
-	uint32_t most = sim->most;
+	uint32_t most = sim->most, temps = sim->temps;
 
 	memset(sim, 0, sizeof(*sim));
 	sim->memory = memory;
 	sim->most = most;
+	sim->temps = temps;
 }
 
 static bool
@@ -30,6 +31,10 @@ pvr_sim_flow(struct pvr_sim *sim, const uint32_t *f, unsigned length, bool *ende
 	case PVR_FLOW_END:
 		*ended = true;
 		return sim->stored <= sim->through[PVR_SIM_MEMORY] || pvr_sim_stop(sim, "the end, with a store nobody waited for");
+	case PVR_FLOW_GROUP:
+		sim->at += length;
+		sim->held = true;
+		return sim->stored <= sim->through[PVR_SIM_MEMORY] || pvr_sim_stop(sim, "the group meets, with a store nobody waited for");
 	case PVR_FLOW_BRANCH:
 		break;
 	default:
@@ -57,6 +62,7 @@ pvr_sim_flow(struct pvr_sim *sim, const uint32_t *f, unsigned length, bool *ende
 static bool
 pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 {
+	sim->reads_late = in->kind == PVR_MEMORY;
 	switch (in->kind) {
 	case PVR_FLOAT: return pvr_sim_float(sim, in);
 	case PVR_INTEGER: return pvr_sim_integer(sim, in);
@@ -104,14 +110,13 @@ pvr_sim_step(struct pvr_sim *sim, const struct pvr_instruction *in, unsigned len
 }
 
 bool
-pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n)
+pvr_sim_go_on(struct pvr_sim *sim, const uint32_t *words, unsigned n)
 {
 	uint32_t most = sim->most != 0 ? sim->most : PVR_SIM_MOST;
 	bool ended = false;
 
-	sim->at = 0;
-	sim->wrong = NULL;
-	while (!ended) {
+	sim->held = false;
+	while (!ended && !sim->held) {
 		struct pvr_instruction in;
 		unsigned length;
 
@@ -139,4 +144,12 @@ pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n)
 		pvr_sim_wait(sim, in.field[PVR_WAIT_FINE], 0);
 	}
 	return true;
+}
+
+bool
+pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n)
+{
+	sim->at = 0;
+	sim->wrong = NULL;
+	return pvr_sim_go_on(sim, words, n);
 }

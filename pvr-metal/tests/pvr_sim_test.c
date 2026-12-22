@@ -448,6 +448,8 @@ test_memory(void)
 	static const struct { enum pvr_atomic_op op; uint32_t with, looked_for, now; } atomics[] = {
 		{ PVR_ATOMIC_ADD, 5, 0, 108 }, { PVR_ATOMIC_EXCHANGE, 5, 0, 5 }, { PVR_ATOMIC_UMIN, 5, 0, 5 }, { PVR_ATOMIC_UMIN, 500, 0, 103 },
 		{ PVR_ATOMIC_AND, 6, 0, 6 }, { PVR_ATOMIC_COMPARE, 5, 103, 5 }, { PVR_ATOMIC_COMPARE, 5, 104, 103 },
+		{ PVR_ATOMIC_UMAX, 0x80000000, 0, 0x80000000 }, { PVR_ATOMIC_SMAX, 0x80000000, 0, 103 }, { PVR_ATOMIC_SMIN, 0x80000000, 0, 0x80000000 },
+		{ PVR_ATOMIC_SMIN, 104, 0, 103 }, { PVR_ATOMIC_OR, 0x18, 0, 0x7f }, { PVR_ATOMIC_XOR, 0x7, 0, 0x60 },
 	};
 	for EACH(i, atomics) {
 		memory_words[3] = 103;
@@ -456,6 +458,49 @@ test_memory(void)
 		end(0);
 		CHECK(run() && sim.temp[9].value == 103 && memory_words[3] == atomics[i].now);
 	}
+}
+
+/* bytes and halves; what is above one in its register is left open, so nobody may count on it */
+static void
+test_narrow(void)
+{
+	struct pvr_instruction in;
+
+	for (uint32_t bytes = 1; bytes <= 2; bytes++) {
+		uint32_t mask = bytes == 1 ? 0xffu : 0xffffu;
+
+		memory_words[1] = 0x89abcdef;
+		memory_words[2] = 0;
+		start(2, (const uint32_t[2]){ 6, 10 });
+		in = pvr_make_load(1, temp(4), shared(0), temp(0));
+		in.field[PVR_BYTES] = bytes;
+		put_with(in, PVR_ISSUE_FINE0, 1, 0);
+		in = pvr_make_store(1, temp(4), shared(0), temp(1));
+		in.field[PVR_BYTES] = bytes;
+		put_with(in, PVR_ISSUE_SYNC0, 0, 0);
+		end(1);
+		CHECK(run() && (sim.temp[4].value & mask) == (0x89abu & mask) && (sim.temp[4].value & ~mask) != 0);
+		CHECK(memory_words[2] == (0x89abu & mask) << 16);
+	}
+}
+
+/* the group: a shader stops where all of it meets and goes on from there; what the core knows of an instance */
+static void
+test_group(void)
+{
+	start(1, (const uint32_t[1]){ 7 });
+	pvr_sim_give(&sim.special[PVR_SPECIAL_GROUP], 33);
+	put_with(pvr_make_move(temp(1), temp(0)), PVR_ISSUE_SYNC0, 0, 0);
+	put(pvr_make_flow(PVR_FLOW_GROUP));
+	put(pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, temp(2), pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_GROUP), PVR_ZERO, PVR_ZERO));
+	end(0);
+	CHECK(run() && sim.held && sim.temp[1].value == 7 && !sim.temp[2].there);
+	CHECK(pvr_sim_go_on(&sim, program, program_words) && !sim.held && sim.temp[2].value == 33);
+	start(1, (const uint32_t[1]){ 7 });
+	put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
+	put(pvr_make_flow(PVR_FLOW_GROUP));
+	end(0);
+	stops("the group meets");
 }
 
 /* r = 0; for (q = 0; q != n; q++) r += words[q]; words[0] = r */
@@ -554,6 +599,16 @@ test_stops(void)
 	put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
 	end(2);
 	stops("nobody waited for");
+	/* a store looks at its registers when it gets to them */
+	start(1, ones);
+	put(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE));
+	put(pvr_make_move(temp(0), PVR_ZERO));
+	stops("may not have read yet");
+	start(1, ones);
+	sim.temps = 4;
+	put(pvr_make_move(temp(4), temp(0)));
+	stops("there is no such register");
+	sim.temps = 0;
 	start(1, (const uint32_t[1]){ MEMORY_WORDS * 4 });
 	put(pvr_make_load(1, temp(1), shared(0), temp(0)));
 	stops("a load from memory that is not there");
@@ -836,6 +891,8 @@ main(void)
 	test_bits();
 	test_slow();
 	test_memory();
+	test_narrow();
+	test_group();
 	test_loop();
 	test_rare();
 	test_banks();

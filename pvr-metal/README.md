@@ -12,14 +12,19 @@ What there is:
 | The GPU's instructions, made and read | `compiler/isa/` | seven kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches. Not here yet: textures, a fragment's inputs and outputs, a vertex's outputs |
 | Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_constants.h` | the same seven kinds |
 | One shader instance of the core, simulated | `compiler/sim/` | the same seven kinds. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a field nobody understands |
-| A compiler from NIR | - | next. The front end from Apple's AIR to NIR is `tools/mesa/air` |
+| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches, loops, buffers, addresses, atomics, threadgroup memory, barriers. Not here yet: textures, SIMD-group functions, arrays of a shader's own, vertex and fragment shaders |
+| A shader while it is compiled | `compiler/ir/` | blocks of the core's instructions on values without registers |
+| Registers, waits and words | `compiler/back/` | done for what is above, except that a shader with too many values at once is refused |
+| From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
 | Pictures: triangles, textures, targets | - | not started |
 | The Metal plug-in | - | not started |
 
 Nothing here has run on a phone.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions and `sh pvr-metal/tests/pvr-sim-test.sh` the simulator, on
-any machine with a C compiler and Python.
+any machine with a C compiler and Python. `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, a Metal kernel among
+them, runs them on the simulator and looks at what they stored. That one needs the build of Mesa that
+`tools/mali-metal-test.sh` makes.
 
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.
