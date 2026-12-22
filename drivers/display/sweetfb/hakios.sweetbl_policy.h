@@ -18,7 +18,11 @@
  *     milliAmps2NitsScaleFactor), each a number in 16.16 fixed point (nits);
  *   - the nits table: "backlight-marketing-table", data of little-endian 32-bit 16.16 values, the nits of each step of
  *     the user's brightness, low to high. Without it the display's table stays NULL and is read (the crash).
- * The numbers below are ours: an S9 panel (AMOLED, about 2 to 500 nits for the user) on a power-2.2 curve.
+ * The numbers below are ours: an S9 panel (AMOLED, about 2 to 500 nits for the user) on a power-2.2 curve, and the Pixel 10's
+ * to 1000 nits on the same.
+ *
+ * What comes back (QEMU, 22 December 2026, iOS 27.3): CoreBrightness sets "brightness-nits" on the service, 16.16 nits, at
+ * every step of the slider, of a dim and of a lock (0 at its end).
  */
 #ifndef HAKIOS_SWEETBL_POLICY_H
 #define HAKIOS_SWEETBL_POLICY_H
@@ -27,8 +31,13 @@
 
 #define SBL_FIX(nits)           ((uint32_t)(nits) << 16)        /* whole nits in 16.16 */
 #define SBL_NITS_MIN            2
+#if defined(ARM64_BOARD_CONFIG_FRANKEL)         /* the Pixel 10: its panels reach 1400 nits in their normal range (hakios.gs_panels.h) */
+#define SBL_NITS_MID            300
+#define SBL_NITS_MAX            1000
+#else
 #define SBL_NITS_MID            150
 #define SBL_NITS_MAX            500
+#endif
 #define SBL_TABLE_N             17              /* points of the nits table (0 % .. 100 % in 16ths) */
 
 /* the calibration dictionary's keys and their 16.16 values (product: what the user is offered; panel: what it does) */
@@ -45,9 +54,27 @@ static const struct sbl_cal_entry sbl_calibration[] = {
  * x = i / 16, rounded (the kernel has no floating point; tools/sweetbl_policy_test.c checks them against libm's pow).
  */
 static const uint32_t sbl_marketing_table[SBL_TABLE_N] = {
+#if defined(ARM64_BOARD_CONFIG_FRANKEL)
+	0x00020000, 0x00043d33, 0x000c49bd, 0x001b1a7b, 0x0031457b, 0x004f3b8b, 0x0075585c, 0x00a3e9c8, 0x00db33ce,
+	0x011b7302, 0x0164de27, 0x01b7a751, 0x0213fcb4, 0x027a0945, 0x02e9f52d, 0x0363e633, 0x03e80000,
+#else
 	0x00020000, 0x00031e07, 0x0007223b, 0x000e86cd, 0x0019969d, 0x002889f6, 0x003b8e97, 0x0052cb5b, 0x006e6230,
 	0x008e714f, 0x00b3140c, 0x00dc6365, 0x010a7667, 0x013d6282, 0x01753bc1, 0x01b214fc, 0x01f40000,
+#endif
 };
+
+/* "brightness-nits" as whole nits to give the panel: 0 (nothing to do) for the end of a lock, which the display's own off
+ * makes dark, and never above what the table offers */
+static inline uint32_t
+sbl_nits_of(uint64_t fixed)
+{
+	uint64_t nits = (fixed + 0x8000) >> 16;
+
+	if (fixed == 0) {
+		return 0;
+	}
+	return nits < SBL_NITS_MIN ? SBL_NITS_MIN : nits > SBL_NITS_MAX ? SBL_NITS_MAX : (uint32_t)nits;
+}
 
 /*
  * iOS's own "display off" (IOMFB selector 12 with 0). backboardd also asks for it on its own when it starts (the boot or
