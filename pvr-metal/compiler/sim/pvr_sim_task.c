@@ -94,6 +94,11 @@ pvr_sim_flow(struct pvr_sim *sims, unsigned n, const uint32_t *f, unsigned lengt
 		if (!pvr_sim_all_stored(sims, n)) {
 			return pvr_sim_all_stop(sims, "the end, or the group meets, with a store nobody waited for");
 		}
+		for (unsigned i = 0; i < n; i++) {
+			if (!pvr_sim_all_given(&sims[i])) {
+				return pvr_sim_all_stop(sims, sims[i].wrong);
+			}
+		}
 		if (f[PVR_OP] == PVR_FLOW_END) {
 			*ended = true;
 			return true;
@@ -102,6 +107,17 @@ pvr_sim_flow(struct pvr_sim *sims, unsigned n, const uint32_t *f, unsigned lengt
 			sims[i].fence = UINT32_MAX;
 		}
 		sims[0].held = true;
+		break;
+	case PVR_FLOW_ORDER:
+		if (f[PVR_OFF] != PVR_ORDER_PIXEL && f[PVR_OFF] != PVR_ORDER_RESULT) {
+			return pvr_sim_all_stop(sims, "a turn that is not known");
+		}
+		if (pvr_sim_going(sims, n) != n) {
+			return pvr_sim_all_stop(sims, "a turn while instances are held up elsewhere");
+		}
+		for (unsigned i = 0; i < n; i++) {
+			sims[i].ordered |= 1u << f[PVR_OFF];
+		}
 		break;
 	case PVR_FLOW_BRANCH:
 		if (!pvr_sim_branch(sims, n, f[PVR_COND], &taken)) {

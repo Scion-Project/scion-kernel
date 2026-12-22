@@ -140,6 +140,9 @@ pvr_sim_integer(struct pvr_sim *sim, const struct pvr_instruction *in)
 	uint64_t s[4], r, if_set, if_clear;
 	bool compared;
 
+	if (f[PVR_CMP] == PVR_COMPARE_PAIR) {
+		return pvr_sim_pair(sim, in);
+	}
 	if ((f[PVR_X30] | f[PVR_X32] | f[PVR_X34]) != 0 || f[PVR_CMP_ON] > 1) {
 		return pvr_sim_stop(sim, "a whole-number instruction with a field that is not known");
 	}

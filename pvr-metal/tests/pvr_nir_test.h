@@ -27,6 +27,11 @@ void test_memory(void);         /* pvr_nir_test_memory.c: widths, atomics, group
 void test_simd(void);           /* pvr_nir_test_simd.c: what the instances of a SIMD-group do together */
 void test_textures(void);       /* pvr_nir_test_textures.c: images looked at */
 void test_images(void);         /* pvr_nir_test_images.c: images written, and both at once */
-void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal kernel as Apple's compiler writes them */
+void test_vertex(void);         /* pvr_nir_test_vertex.c: attributes and results */
+void test_fragment(void);       /* pvr_nir_test_fragment.c: what a triangle gives them, slopes, those given up */
+void test_colors(void);         /* pvr_nir_test_colors.c: every kind of target, written, read and blended */
+void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal function as Apple's compiler writes them */
+/* pvr_nir_test_air_draw.c: those for vertices and fragments. False: that is none it knows */
+bool test_air_draw(const char *file, nir_builder *b);
 
 #endif /* PVR_NIR_TEST_H */

@@ -150,6 +150,20 @@ pvr_nir_buffer_place(struct pvr_nir *c, enum pvr_shared_kind kind, nir_src which
 	return (struct pvr_nir_place){ pvr_nir_buffer(c, kind, which), pvr_nir_offset(c, offset), false };
 }
 
+/* the shader's own arrays of constants */
+static struct pvr_nir_place
+pvr_nir_table(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_TABLES, 0, 2), pvr_nir_src(c, in->src[0]), false };
+	struct pvr_register at = place.offset;
+
+	if (nir_intrinsic_base(in) != 0) {
+		place.offset = pvr_ir_value(&c->ir, 1);
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, place.offset, at, pvr_ir_number(&c->ir, (uint32_t)nir_intrinsic_base(in)), PVR_ZERO));
+	}
+	return place;
+}
+
 static struct pvr_nir_place
 pvr_nir_address(struct pvr_nir *c, nir_src address)
 {
@@ -185,6 +199,8 @@ pvr_nir_memory(struct pvr_nir *c, nir_intrinsic_instr *in)
 		return pvr_nir_load(c, &in->def, pvr_nir_buffer_place(c, PVR_SHARED_BUFFER, in->src[0], in->src[1]));
 	case nir_intrinsic_load_ubo:
 		return pvr_nir_load(c, &in->def, pvr_nir_buffer_place(c, PVR_SHARED_CONSTANTS, in->src[0], in->src[1]));
+	case nir_intrinsic_load_constant:
+		return pvr_nir_load(c, &in->def, pvr_nir_table(c, in));
 	case nir_intrinsic_load_global:
 	case nir_intrinsic_load_global_constant:
 		return pvr_nir_load(c, &in->def, pvr_nir_address(c, in->src[0]));

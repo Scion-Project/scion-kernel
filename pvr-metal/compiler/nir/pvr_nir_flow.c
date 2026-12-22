@@ -5,6 +5,7 @@
  * where nobody goes on; it never leads past the instruction that brings instances back.
  */
 #include "pvr_nir_select.h"
+#include "pvr_select.h"
 
 static void
 pvr_nir_constant(struct pvr_nir *c, nir_load_const_instr *load)
@@ -231,6 +232,9 @@ pvr_nir_flow(struct pvr_nir *c, nir_function_impl *impl)
 {
 	c->ir.at = pvr_ir_block(&c->ir);
 	c->loop_end = c->none = PVR_IR_NOWHERE;
+	if (c->fragment != NULL) {
+		pvr_select_fragment_start(c);
+	}
 	if (exec_list_length(&impl->body) > 1) {
 		pvr_nir_levels(c, pvr_make_levels_none(), PVR_IR_NOWHERE);
 		pvr_nir_on(c);

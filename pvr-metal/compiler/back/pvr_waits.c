@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The core does not look after its results: an instruction has to say which counter tells that it is through, and the
- * one that needs its result has to wait on that counter. Five units work side by side, each in the order it was given:
- * arithmetic; reciprocals and conversions; memory; textures; the places of texels. So a wait for an instruction is one for
+ * one that needs its result has to wait on that counter. Eight units work side by side, each in the order it was given:
+ * arithmetic; reciprocals and conversions; memory; textures; the places of texels; a fragment's inputs; results; the
+ * pixels' colours. So a wait for an instruction is one for
  * everything its unit was given before. Chains go from arithmetic to arithmetic without a wait; so do locals from an
  * instance to itself, but what is in one here is always another's.
  *
  * Arithmetic has two counters here, because no instruction can tell the one it waits for itself, memory one for stores
  * and one for the rest. There are only five: textures tell the one of loads, places of texels that of conversions, and a
- * wait is for everybody who told a counter. Those two each tell for themselves: nothing says that they come in order.
+ * wait is for everybody who told a counter. Those two each tell for themselves: nothing says that they come in order. So
+ * do inputs, with the counter of stores, which few fragments have, results with theirs too and colours with that of loads.
  *
  * At the end of a block, and before the levels of the instances change, everything is waited for.
  */
@@ -18,10 +20,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum pvr_waits_unit { PVR_UNIT_ARITHMETIC, PVR_UNIT_SLOW, PVR_UNIT_MEMORY, PVR_UNIT_TEXTURE, PVR_UNIT_TEXEL, PVR_UNITS };
+enum pvr_waits_unit { PVR_UNIT_ARITHMETIC, PVR_UNIT_SLOW, PVR_UNIT_MEMORY, PVR_UNIT_TEXTURE, PVR_UNIT_TEXEL,
+	PVR_UNIT_VARYING, PVR_UNIT_RESULT, PVR_UNIT_PIXEL, PVR_UNITS };
 
 /* these look at their operands some time after they start */
-#define PVR_WAITS_LATE  (1u << PVR_UNIT_MEMORY | 1u << PVR_UNIT_TEXTURE | 1u << PVR_UNIT_TEXEL)
+#define PVR_WAITS_LATE  (1u << PVR_UNIT_MEMORY | 1u << PVR_UNIT_TEXTURE | 1u << PVR_UNIT_TEXEL | 1u << PVR_UNIT_RESULT | 1u << PVR_UNIT_PIXEL)
 
 #define PVR_WAITS_REGISTERS     (256u + 16u + 8u + 1u)
 #define PVR_WAITS_CONDITION     (PVR_WAITS_REGISTERS - 1u)
@@ -51,6 +54,10 @@ pvr_waits_unit_of(const struct pvr_instruction *in)
 	case PVR_CONVERT: return PVR_UNIT_SLOW;
 	case PVR_TEXTURE: return PVR_UNIT_TEXTURE;
 	case PVR_TEXEL: return PVR_UNIT_TEXEL;
+	case PVR_VARYING: return PVR_UNIT_VARYING;
+	case PVR_RESULT: return PVR_UNIT_RESULT;
+	case PVR_PIXEL:
+	case PVR_PIXEL_LOAD: return PVR_UNIT_PIXEL;
 	default: return PVR_UNIT_ARITHMETIC;
 	}
 }
@@ -76,7 +83,10 @@ pvr_waits_counter(struct pvr_waits *w, const struct pvr_instruction *in)
 		return w->told = other;
 	case PVR_UNIT_SLOW:
 	case PVR_UNIT_TEXEL: return PVR_ISSUE_FINE1;
+	case PVR_UNIT_PIXEL:
 	case PVR_UNIT_TEXTURE: return PVR_ISSUE_FINE0;
+	case PVR_UNIT_VARYING:
+	case PVR_UNIT_RESULT: return PVR_ISSUE_FINE2;
 	default: return in->field[PVR_OP] == PVR_MEMORY_STORE || in->field[PVR_OP] == PVR_MEMORY_STORE_TEXEL ? PVR_ISSUE_FINE2 : PVR_ISSUE_FINE0;
 	}
 }
@@ -214,7 +224,7 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 	} else if (pvr_reads_condition(in) && (PVR_WAITS_LATE >> unit & 1u) != 0) {
 		w->reg[PVR_WAITS_CONDITION].read[unit] = at + 1u;
 	}
-	if (unit == PVR_UNIT_TEXTURE || unit == PVR_UNIT_TEXEL) {
+	if (unit >= PVR_UNIT_TEXTURE) {
 		in->field[PVR_ISSUE] = pvr_waits_counter(w, in);
 	}
 }

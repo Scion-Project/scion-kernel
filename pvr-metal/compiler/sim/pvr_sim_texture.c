@@ -112,6 +112,30 @@ pvr_sim_source(struct pvr_sim_look *l)
 	return true;
 }
 
+/* a quad that looks at one side of a cube: its slopes on there */
+static bool
+pvr_sim_cube_slopes(struct pvr_sim_look *l)
+{
+	float here[3] = { l->at[0], l->at[1], l->at[2] };
+	uint32_t side = pvr_sim_cube(here);
+
+	for (unsigned way = 0; way < 2; way++) {
+		float there[3];
+
+		for (unsigned i = 0; i < 3; i++) {
+			there[i] = l->at[i] + l->slope[i][way];
+		}
+		if (pvr_sim_cube(there) != side) {
+			return pvr_sim_stop(l->sim, "pixels next to each other that look at different sides of a cube");
+		}
+		/* the last is the depth, which has no part in it */
+		l->slope[0][way] = there[0] - here[0];
+		l->slope[1][way] = there[1] - here[1];
+		l->slope[2][way] = 0.0f;
+	}
+	return true;
+}
+
 /* the level its slopes ask for, or the one for the whole task */
 static bool
 pvr_sim_level(struct pvr_sim_look *l)
@@ -119,12 +143,23 @@ pvr_sim_level(struct pvr_sim_look *l)
 	const struct pvr_size size = pvr_sim_image_size(&l->image, 0);
 	const float side[3] = { (float)size.width, (float)size.height, (float)size.depth };
 	const uint32_t *f = l->f;
+	bool of_quad = f[PVR_LOD_HOW] == PVR_LOD_OWN || f[PVR_LOD_HOW] == PVR_LOD_BIAS;
+	float bias = f[PVR_LOD_HOW] == PVR_LOD_BIAS ? l->level : 0.0f;
 	uint32_t word;
 
-	if (f[PVR_LOD_HOW] == PVR_LOD_GRADIENTS) {
+	if (of_quad && (f[PVR_LOD_BANK] != PVR_BANK_NONE || l->fetch || (f[PVR_LOD_EACH] != 0) != (f[PVR_LOD_HOW] == PVR_LOD_BIAS))) {
+		return pvr_sim_stop(l->sim, "a level by its neighbours, and another one");
+	}
+	if (of_quad) {
+		memcpy(l->slope, l->sim->slope, sizeof(l->slope));
+		if (l->image.type == PVR_IMAGE_CUBE && !pvr_sim_cube_slopes(l)) {
+			return false;
+		}
+	}
+	if (f[PVR_LOD_HOW] == PVR_LOD_GRADIENTS || of_quad) {
 		float most = 0.0f;
 
-		if (l->image.type == PVR_IMAGE_CUBE) {
+		if (l->image.type == PVR_IMAGE_CUBE && !of_quad) {
 			return pvr_sim_stop(l->sim, "a cube with slopes, which nothing here works out");
 		}
 		for (unsigned way = 0; way < 2; way++) {
@@ -135,7 +170,7 @@ pvr_sim_level(struct pvr_sim_look *l)
 			}
 			most = fmaxf(most, square);
 		}
-		l->level = log2f(most) / 2.0f;
+		l->level = log2f(most) / 2.0f + bias;
 		return true;
 	}
 	if (f[PVR_LOD_HOW] != PVR_LOD_GIVEN || (f[PVR_LOD_EACH] != 0) == (f[PVR_LOD_BANK] != PVR_BANK_NONE)) {

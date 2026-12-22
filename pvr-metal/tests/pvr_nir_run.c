@@ -3,11 +3,14 @@
 #include "pvr_isa.h"
 #include "pvr_layout.h"
 
+#include "util/half_float.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define RUN_GROUP_ADDRESS       0x9000000000ull
+#define RUN_TABLES_ADDRESS      0xb0fffff000ull
 #define RUN_CLUSTER             1u
 #define RUN_SCRATCH_ADDRESS     0xa000000000ull
 #define RUN_SCRATCH_STRIDE      0x200000u       /* a cluster's */
@@ -36,6 +39,9 @@ run_memory(struct run *run, uint64_t address, unsigned bytes)
 	}
 	if (run->scratch != NULL && address >= RUN_SCRATCH_ADDRESS && address - RUN_SCRATCH_ADDRESS + bytes <= 2u * RUN_SCRATCH_STRIDE) {
 		return run->scratch + (address - RUN_SCRATCH_ADDRESS);
+	}
+	if (address >= RUN_TABLES_ADDRESS && address - RUN_TABLES_ADDRESS + bytes <= run->program.table_bytes) {
+		return (uint8_t *)run->program.tables + (address - RUN_TABLES_ADDRESS);
 	}
 	return address >= RUN_GROUP_ADDRESS && address - RUN_GROUP_ADDRESS + bytes <= room ? run->group_memory + (address - RUN_GROUP_ADDRESS) : NULL;
 }
@@ -109,7 +115,8 @@ static uint32_t
 run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 {
 	uint64_t address = s->kind == PVR_SHARED_GROUP_MEMORY ? RUN_GROUP_ADDRESS : s->kind == PVR_SHARED_SCRATCH ? RUN_SCRATCH_ADDRESS :
-	    RUN_ADDRESS(s->index);
+	    s->kind == PVR_SHARED_TABLES ? RUN_TABLES_ADDRESS : RUN_ADDRESS(s->index);
+	uint32_t bits;
 
 	switch (s->kind) {
 	case PVR_SHARED_NUMBER: return s->index;
@@ -123,15 +130,16 @@ run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 	case PVR_SHARED_SAMPLER: return RUN_SAMPLER_HANDLE(s->index);
 	case PVR_SHARED_SAMPLER_FETCH: return RUN_FETCH_HANDLE;
 	case PVR_SHARED_GROUP_BYTES: return run->program.group_bytes;
+	case PVR_SHARED_BLEND_COLOR: memcpy(&bits, &run->blend[word], sizeof(bits)); return bits;
+	case PVR_SHARED_BLEND_HALVES:
+		return _mesa_float_to_half(run->blend[2 * word]) | (uint32_t)_mesa_float_to_half(run->blend[2 * word + 1]) << 16;
 	default: return (uint32_t)(address >> (32 * word));
 	}
 }
 
-static void
-run_start(struct run *run, struct pvr_sim *sim, uint32_t i)
+void
+run_instance(struct run *run, struct pvr_sim *sim, uint32_t i)
 {
-	uint32_t x = i % run->local[0], y = i / run->local[0] % run->local[1], z = i / run->local[0] / run->local[1];
-
 	sim->memory = (struct pvr_sim_memory){ run, run_read, run_write };
 	sim->temps = run->program.temps;
 	pvr_sim_reset(sim);
@@ -142,15 +150,23 @@ run_start(struct run *run, struct pvr_sim *sim, uint32_t i)
 			pvr_sim_give(&sim->shared[s->at + w], run_shared(run, s, w));
 		}
 	}
-	if (run->program.local_ids) {
-		pvr_sim_give(&sim->input[0], x);
-		pvr_sim_give(&sim->input[1], y | z << 16);
-	}
 	pvr_sim_give(&sim->special[PVR_SPECIAL_CLUSTER], RUN_CLUSTER);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_GROUP], RUN_SLOT);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_INSTANCE], i % PVR_SIM_TASK);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_SCRATCH_SLOT], RUN_SCRATCH_SLOT + i / PVR_SIM_TASK);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_SCRATCH_BYTES], run->program.scratch_bytes);
+}
+
+static void
+run_start(struct run *run, struct pvr_sim *sim, uint32_t i)
+{
+	uint32_t x = i % run->local[0], y = i / run->local[0] % run->local[1], z = i / run->local[0] / run->local[1];
+
+	run_instance(run, sim, i);
+	if (run->program.local_ids) {
+		pvr_sim_give(&sim->input[0], x);
+		pvr_sim_give(&sim->input[1], y | z << 16);
+	}
 }
 
 /* each task as far as it gets, until all are at the end */
@@ -181,13 +197,9 @@ run_group(struct run *run, struct pvr_sim *sims, unsigned n)
 	return true;
 }
 
-bool
-run_program(struct run *run)
+void
+run_begin(struct run *run)
 {
-	unsigned n = run->local[0] * run->local[1] * run->local[2];
-	struct pvr_sim *sims = calloc(n, sizeof(sims[0]));
-	bool good = true;
-
 	run->wrong = NULL;
 	run->program.group_bytes += run->more_bytes;
 	run->group_memory = calloc(run->program.group_bytes + 1u, RUN_GROUP_SLOTS);
@@ -195,6 +207,25 @@ run_program(struct run *run)
 		run->scratch = malloc(2u * RUN_SCRATCH_STRIDE);
 		memset(run->scratch, 0xa7, 2u * RUN_SCRATCH_STRIDE);
 	}
+}
+
+void
+run_end(struct run *run)
+{
+	free(run->group_memory);
+	run->group_memory = NULL;
+	free(run->scratch);
+	run->scratch = NULL;
+}
+
+bool
+run_program(struct run *run)
+{
+	unsigned n = run->local[0] * run->local[1] * run->local[2];
+	struct pvr_sim *sims = calloc(n, sizeof(sims[0]));
+	bool good = true;
+
+	run_begin(run);
 	for (uint32_t g = 0; good && g < run->groups[0] * run->groups[1] * run->groups[2]; g++) {
 		uint32_t id[3] = { g % run->groups[0], g / run->groups[0] % run->groups[1], g / run->groups[0] / run->groups[1] };
 
@@ -206,10 +237,7 @@ run_program(struct run *run)
 		}
 		good = run_group(run, sims, n);
 	}
-	free(run->group_memory);
-	run->group_memory = NULL;
-	free(run->scratch);
-	run->scratch = NULL;
+	run_end(run);
 	free(sims);
 	return good;
 }
@@ -217,7 +245,8 @@ run_program(struct run *run)
 void
 run_print(const struct pvr_program *program)
 {
-	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW", "MASK", "TEXTURE", "TEXEL" };
+	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW", "MASK", "TEXTURE", "TEXEL",
+	    "VARYING", "RESULT", "PIXEL", "LOAD" };
 	struct pvr_instruction in;
 
 	for (unsigned at = 0, n; at < program->count; at += n) {

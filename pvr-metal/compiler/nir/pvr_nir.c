@@ -3,8 +3,23 @@
 #include "pvr_back.h"
 #include "pvr_nir_lower.h"
 #include "pvr_nir_select.h"
+#include "pvr_stage.h"
 
 #include <stdlib.h>
+
+/* arrays of constants, where the shader still looks at one: the rest of them became numbers on the way */
+static void
+pvr_nir_tables(const nir_shader *nir, struct pvr_program *program)
+{
+	for (unsigned i = 0; i < program->n_shared; i++) {
+		if (program->shared[i].kind == PVR_SHARED_TABLES) {
+			program->table_bytes = nir->constant_data_size;
+			program->tables = malloc(program->table_bytes);
+			memcpy(program->tables, nir->constant_data, program->table_bytes);
+			return;
+		}
+	}
+}
 
 static void
 pvr_nir_finish(struct pvr_nir *c, struct pvr_program *program)
@@ -15,22 +30,19 @@ pvr_nir_finish(struct pvr_nir *c, struct pvr_program *program)
 	program->shared = c->ir.shared;
 	program->scratch_bytes = c->ir.scratch_bytes;
 	c->ir.shared = NULL;
+	pvr_nir_tables(c->nir, program);
 	if (c->group.bank != PVR_BANK_NONE) {
 		program->group_bytes = ALIGN_POT(PVR_GROUP_OWN + c->nir->info.shared_size, 16);
 	}
 }
 
-bool
-pvr_nir_compile(nir_shader *nir, struct pvr_program *program)
+/* `fragment`: NULL for any other shader */
+static bool
+pvr_nir_make_program(nir_shader *nir, const struct pvr_fragment_state *fragment, struct pvr_program *program)
 {
-	struct pvr_nir c = { .nir = nir, .program = program };
+	struct pvr_nir c = { .nir = nir, .program = program, .fragment = fragment };
 	nir_function_impl *impl;
 
-	memset(program, 0, sizeof(*program));
-	if (nir->info.stage != MESA_SHADER_COMPUTE) {
-		program->wrong = "only compute shaders so far";
-		return false;
-	}
 	pvr_nir_lower(nir);
 	impl = nir_shader_get_entrypoint(nir);
 	pvr_ir_start(&c.ir);
@@ -46,10 +58,39 @@ pvr_nir_compile(nir_shader *nir, struct pvr_program *program)
 	return program->wrong == NULL;
 }
 
+static bool
+pvr_nir_start(const nir_shader *nir, mesa_shader_stage stage, struct pvr_program *program)
+{
+	memset(program, 0, sizeof(*program));
+	program->wrong = nir->info.stage == stage ? NULL : "a shader for something else";
+	return program->wrong == NULL;
+}
+
+bool
+pvr_nir_compile(nir_shader *nir, struct pvr_program *program)
+{
+	return pvr_nir_start(nir, MESA_SHADER_COMPUTE, program) && pvr_nir_make_program(nir, NULL, program);
+}
+
+bool
+pvr_nir_compile_vertex(nir_shader *nir, const struct pvr_vertex_state *state, struct pvr_program *program)
+{
+	return pvr_nir_start(nir, MESA_SHADER_VERTEX, program) && pvr_vertex_lower(nir, state, &program->vertex, &program->wrong) &&
+	    pvr_nir_make_program(nir, NULL, program);
+}
+
+bool
+pvr_nir_compile_fragment(nir_shader *nir, const struct pvr_fragment_state *state, struct pvr_program *program)
+{
+	return pvr_nir_start(nir, MESA_SHADER_FRAGMENT, program) && pvr_fragment_lower(nir, state, &program->fragment, &program->wrong) &&
+	    pvr_nir_make_program(nir, state, program);
+}
+
 void
 pvr_program_end(struct pvr_program *program)
 {
 	free(program->words);
 	free(program->shared);
+	free(program->tables);
 	memset(program, 0, sizeof(*program));
 }

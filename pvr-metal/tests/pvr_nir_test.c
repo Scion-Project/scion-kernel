@@ -3,6 +3,7 @@
  * The shader compiler (compiler/nir, ir, back) end to end: shaders are built in NIR, compiled, run on the simulated
  * core (compiler/sim) and what they stored is compared with what it should be. Needs Mesa: pvr-nir-test.sh.
  *   pvr_nir_test [how many random programs [kernel.bc ...]]
+ * PVR_SHOW=<name of a shader>: what becomes of it. PVR_FIRST=1: nothing more behind the first thing that is wrong
  */
 #include "pvr_nir_test.h"
 
@@ -43,6 +44,9 @@ test_check(bool good, const char *what, uint64_t got, uint64_t want)
 	if (!good && test_wrong++ < 40) {
 		fprintf(stderr, "%s: 0x%llx, not 0x%llx\n", what, (unsigned long long)got, (unsigned long long)want);
 	}
+	if (!good && getenv("PVR_FIRST") != NULL) {
+		exit(1);
+	}
 }
 
 nir_builder
@@ -79,11 +83,10 @@ test_run(nir_builder *b, struct run *run)
 	} else {
 		good = run_program(run);
 	}
-	test_checks++;
 	if (!good) {
-		test_wrong++;
 		fprintf(stderr, "%s: %s\n", b->shader->info.name, run->wrong);
 	}
+	test_check(good, "it runs", good, true);
 	pvr_program_end(&run->program);
 	ralloc_free(b->shader);
 	return good;
@@ -110,6 +113,9 @@ main(int argc, char **argv)
 	test_simd();
 	test_textures();
 	test_images();
+	test_vertex();
+	test_fragment();
+	test_colors();
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}

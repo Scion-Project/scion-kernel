@@ -239,7 +239,7 @@ test_kernel(const char *file)
 	const char *error = "cannot be read";
 	void *all = ralloc_context(NULL);
 	size_t size = kernel_read(file, code, sizeof(code));
-	nir_builder b = { .shader = size != 0 ? air_to_nir(all, code, size, NULL, &options, &pvr_nir_options, &about, &error) : NULL };
+	nir_builder b = { .fp_math_ctrl = nir_fp_no_fast_math, .shader = size != 0 ? air_to_nir(all, code, size, NULL, &options, &pvr_nir_options, &about, &error) : NULL };
 
 	test_check(b.shader != NULL, file, 0, 1);
 	if (b.shader == NULL) {
@@ -256,6 +256,6 @@ test_kernel(const char *file)
 			return;
 		}
 	}
-	test_check(false, "a kernel nobody has a test for", 0, 1);
+	test_check(test_air_draw(file, &b), "a kernel nobody has a test for", 0, 1);
 	ralloc_free(all);
 }

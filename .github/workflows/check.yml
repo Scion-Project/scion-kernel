@@ -174,7 +174,7 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build flex bison zlib1g-dev || echo "mali-metal: could not install$missing"
           fi
           sh tools/mali-metal-test.sh
-      - name: "pvr-metal, the shader compiler for the Pixel 10's GPU (compiler/nir, ir, back): every operation, random programs with branches and loops, memory, atomics, barriers and a Metal kernel compiled and run on the simulated core, and thirty-one mistakes each caught (sanitizers; skips, saying so, without the step above's Mesa)"
+      - name: "pvr-metal, the shader compiler for the Pixel 10's GPU (compiler/nir, graphics, ir, back): every operation, random programs with branches and loops, memory, atomics, barriers, textures, vertices, fragments and blending in every format, and Metal functions of all three kinds compiled and run on the simulated core, and more than a hundred mistakes each caught (sanitizers; skips, saying so, without the step above's Mesa)"
         run: sh pvr-metal/tests/pvr-nir-test.sh
 
       - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"

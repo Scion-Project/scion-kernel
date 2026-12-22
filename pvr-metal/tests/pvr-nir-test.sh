@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The shader compiler for the Pixel 10's GPU (pvr-metal/compiler/nir, ir, back): shaders in NIR and some of Apple's kind
+# The shader compiler for the Pixel 10's GPU (pvr-metal/compiler/nir, graphics, ir, back): shaders in NIR and some of Apple's kind
 # (AIR) compiled, run on the simulated core and their results looked at, under the address and undefined-behaviour
 # sanitizers; then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
@@ -34,13 +34,17 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	tests/pvr_simd_cs; do
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
+for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
+	tri_fs tint_fs ptint_fs ctex_fs tex3d_fs txs_fs sm_fs np_fs mrt_fs fetch_fs devbuf_fs; do
+	"$LLVM_AS" ../mali-metal/shaders/mm_$k.ll -o "$tmp/mm_$k.bc"
+done
 python3 - "$tmp" "$OUT" <<'PY'
 import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
 flags = shlex.split(open(out + "/mali-metal.cflags").read())
 libs = shlex.split(open(out + "/mali-metal.libs").read())
 flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Itests"]
-parts = ["isa", "sim", "ir", "back", "nir"]
+parts = ["isa", "sim", "ir", "back", "nir", "graphics"]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + glob.glob("tests/pvr_nir_*.c"))
 pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
@@ -93,7 +97,8 @@ mistakes = [
     ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, nir_lower_continue_constructs);\n", "", "what a loop does before it goes round"),
     ("ir/pvr_ir.c", "ir->shared[i].kind == kind && ", "", "a number for an address"),
     ("back/pvr_dead.c", "condition = (condition && !(makes && in->field[PVR_WHEN] == PVR_ALWAYS)) || pvr_reads_condition(in);", "condition = false;", "a comparison somebody reads goes"),
-    ("back/pvr_dead.c", "in->kind == PVR_MASK || (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD)", "in->kind == PVR_MASK", "stores make nothing"),
+    ("back/pvr_dead.c", "|| in->kind == PVR_PIXEL ||\n\t    (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD)", "|| in->kind == PVR_PIXEL", "stores make nothing"),
+    ("back/pvr_dead.c", "|| in->kind == PVR_RESULT || in->kind == PVR_PIXEL", "|| in->kind == PVR_RESULT", "colours make nothing"),
     ("back/pvr_stretch.c", "pvr_stretch_reach(&r->stretch[v], at, at + 1u);", "", "a value that is not kept to the end of a loop"),
     ("back/pvr_stretch.c", "s->most = room != 0 && room < s->most ? room : s->most;", "", "a register an operand cannot name"),
     ("back/pvr_registers.c", "|| r->temp[index] > s->from", "", "a copy's register although it is taken"),
@@ -141,6 +146,38 @@ mistakes = [
     ("nir/pvr_nir_texture.c", "tex->texture_index, 1)", "0, 1)", "always the first texture"),
     ("nir/pvr_nir_texture.c", "tex->sampler_index, 1)", "0, 1)", "always the first sampler"),
     ("nir/pvr_nir_texture.c", "(uint32_t)(deep || array) << 2", "(uint32_t)deep << 2", "always the first layer"),
+    ("graphics/pvr_vertex_fetch.c", "nir_iadd(b, instance, nir_load_base_instance(b))", "instance", "an instance's attribute without the draw's first one"),
+    ("graphics/pvr_vertex_fetch.c", "a->rate <= 1", "true", "an attribute that goes on with every instance"),
+    ("graphics/pvr_vertex_fetch.c", "a->stride), a->offset)", "a->stride), 0)", "an attribute's offset"),
+    ("graphics/pvr_vertex_lower.c", "<< nir_intrinsic_component(in));", "<< 0);", "always the first parts of an attribute"),
+    ("graphics/pvr_vertex_lower.c", "VARYING_SLOT_PSIZ, VARYING_SLOT_VIEWPORT, VARYING_SLOT_LAYER", "VARYING_SLOT_PSIZ, VARYING_SLOT_LAYER, VARYING_SLOT_VIEWPORT", "results in another order than the core's"),
+    ("graphics/pvr_vertex_lower.c", "nir_imm_int(b, 0);\n\n\t\tnir_store_output", "nir_imm_int(b, 0);\n\n\t\tif (all->word[slot][i] != NULL) nir_store_output", "a word nobody stores is left out"),
+    ("graphics/pvr_select_vertex.c", "less.field[PVR_S1_NEG] = 1;", "", "an instance's number with the draw's first one"),
+    ("graphics/pvr_select_vertex.c", "+ 1u == c->program->vertex.words", "== c->program->vertex.words", "nobody says which result is the last"),
+    ("graphics/pvr_fragment_kill.c", "gone = nir_ior(b, nir_load_var(b, all->gone), nir_load_helper_invocation(b, 1));", "gone = nir_load_helper_invocation(b, 1);", "one that is gone goes on storing"),
+    ("graphics/pvr_fragment_kill.c", "nir_ior(b, nir_load_var(b, all->gone), in->src[0].ssa)", "in->src[0].ssa", "one that is gone comes back"),
+    ("graphics/pvr_fragment_kill.c", "nir_lower_helper_writes, true", "nir_lower_helper_writes, false", "neighbours that load less"),
+    ("graphics/pvr_fragment_lower.c", "program->stores && !program->early", "false", "the core is not told how deep a fragment is that stores"),
+    ("graphics/pvr_fragment_inputs.c", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_SMOOTH", "everything over w"),
+    ("graphics/pvr_fragment_inputs.c", "of = nir_f2f32(b, of);", "of = nir_f2f32(b, nir_fneg(b, of));", "a half's slope the other way"),
+    ("graphics/pvr_fragment_inputs.c", "+ nir_intrinsic_component(in);\n\tnir_def *is;", ";\n\tnir_def *is;", "always the first parts of an input"),
+    ("graphics/pvr_select_fragment.c", "PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE", "PVR_PERSPECTIVE_NONE : PVR_PERSPECTIVE_NONE", "nothing over w"),
+    ("graphics/pvr_select_fragment.c", "? PVR_PLANE_X : PVR_PLANE_AT", "? PVR_PLANE_AT : PVR_PLANE_AT", "a triangle's number where a flat input is"),
+    ("graphics/pvr_select_fragment.c", "PVR_SPECIAL_FRONT, true", "PVR_SPECIAL_FRONT, false", "the back for the front"),
+    ("graphics/pvr_select_fragment.c", "pvr_select_order(c, PVR_ORDER_RESULT);\n\tset", "set", "a result before it is the fragment's turn"),
+    ("graphics/pvr_select_fragment.c", "\tpvr_select_order(c, PVR_ORDER_PIXEL);\n\tfor", "\tfor", "colours before it is the fragment's turn"),
+    ("graphics/pvr_select_fragment.c", "in.field[PVR_LAST] = last && i + n == words->num_components;", "in.field[PVR_LAST] = last;", "two colours that are the last"),
+    ("graphics/pvr_fragment_colors.c", "return nir_f2f32(b, i % 2u != 0", "return nir_f2f32(b, i % 2u == 0", "red for green"),
+    ("graphics/pvr_fragment_colors.c", "color = nir_fsat(b, color);", "", "more than white"),
+    ("graphics/pvr_fragment_colors.c", "nir_vec4(b, one, one, one, one)", "nir_vec4(b, one, one, one, nir_imm_float(b, 1.0f))", "a target of alpha alone blended as if it were opaque"),
+    ("graphics/pvr_fragment_colors.c", "nir_vec4(b, none, none, none, nir_channel(b, is, 0))", "is", "alpha read as red"),
+    ("graphics/pvr_storage_blend.c", "return factor == PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE ? PIPE_BLENDFACTOR_ZERO : util_blend_dst_alpha_to_one(factor);", "return factor;", "the alpha of an image without one"),
+    ("graphics/pvr_storage_blend.c", "util_format_is_float(rt->format) &&", "false &&", "an alpha below nothing"),
+    ("graphics/pvr_storage_blend.c", "how->color_src = how->color_dst = PVR_BLEND_ONE;", "", "the least of two colours with factors"),
+    ("graphics/pvr_storage_blend.c", "\t\thow->alpha_dst = PVR_ALPHA_ONE;\n\t\treturn true;", "\t\treturn true;", "an alpha that is not written becomes 0"),
+    ("graphics/pvr_storage_blend.c", "case PIPE_BLEND_SUBTRACT: *op = PVR_BLEND_SUBTRACT;", "case PIPE_BLEND_SUBTRACT: *op = PVR_BLEND_FROM;", "the new colour taken from the old one"),
+    ("graphics/pvr_storage.c", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, false);", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, true);\n\t\ts->format = PVR_PIXEL_UNORM8;", "ten bits stored as eight"),
+    ("nir/pvr_nir_memory.c", "pvr_ir_number(&c->ir, (uint32_t)nir_intrinsic_base(in)), PVR_ZERO));\n\t}\n\treturn place;", "PVR_ZERO, PVR_ZERO));\n\t}\n\treturn place;", "always the first table"),
     ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
 ]
 plain = ["-O1", "-w"]
@@ -157,7 +194,7 @@ def one(n):
     o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0]])
     link([o if x.endswith("/" + os.path.basename(path) + ".o") else x for x in objects], d + "/test", [])
     try:
-        r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "PVR_FIRST": "1"})
     except subprocess.TimeoutExpired:
         r = 1
     shutil.rmtree(d)
