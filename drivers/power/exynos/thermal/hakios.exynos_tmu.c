@@ -89,6 +89,7 @@
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.exynos_tmu.h"
 #include "hakios.thermal_provider.h"
+#include "hakios.thermal_say.h"
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 
@@ -193,14 +194,6 @@ wr(vm_offset_t base, uint32_t off, uint32_t value)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
-static void
-text_of(char *out, size_t size, int32_t mc)
-{
-	int32_t tenth = mc / 100, whole = tenth / 10, frac = tenth % 10;
-
-	snprintf(out, size, "%s%d.%d", (tenth < 0 && whole == 0) ? "-" : "", whole, frac < 0 ? -frac : frac);
-}
-
 static uint32_t
 code_of(unsigned block, unsigned sensor)
 {
@@ -242,8 +235,8 @@ describe(void)
 			uint32_t r7 = (thd >> 16) & 0x1ff, r6 = thd & 0x1ff;
 			const struct tmu_cal *c = &cal[b][s];
 
-			text_of(one, sizeof(one), tmu_code_to_mc(c, code));
-			text_of(two, sizeof(two), tmu_code_to_mc(c, r7));
+			thermal_text(one, sizeof(one), tmu_code_to_mc(c, code));
+			thermal_text(two, sizeof(two), tmu_code_to_mc(c, r7));
 			say("tmu: 1: %s sensor %u%s: TRIMINFO %08x (25 C = %u, 85 C = %u%s), code %u = %s C; RISE7 %u (%s C) RISE6 %u, "
 			    "INTEN %08x\n", block_name[b], s, used ? "" : " (in no zone)", trim, c->error1, c->error2,
 			    c->fell_back == 1 ? ", fuse empty: the dt's 55" : c->fell_back == 2 ? ", second point unusable: one-point" : "",
@@ -334,7 +327,7 @@ look(void)
 			if (!tmu_reading_ok(code, mc)) {
 				snprintf(item, sizeof(item), "%s%u=? ", zone->name, s);
 			} else {
-				text_of(one, sizeof(one), mc);
+				thermal_text(one, sizeof(one), mc);
 				snprintf(item, sizeof(item), "%s%u=%s ", zone->name, s, one);
 				good++;
 				if (mc > zone_mc[z]) {
@@ -389,10 +382,10 @@ look(void)
 	}
 
 	uint64_t now = mach_absolute_time(), ns;
-	int step = hottest >= 60000 ? hottest / 5000 : 0;       /* a step each 5 degrees from 60 */
+	int step = thermal_log_step(hottest);
 
 	absolutetime_to_nanoseconds(now - last_log, &ns);
-	text_of(one, sizeof(one), hottest);
+	thermal_text(one, sizeof(one), hottest);
 	if (step > last_step || last_log == 0 || (log_seconds != 0 && ns / NSEC_PER_SEC >= log_seconds)) {
 		say("tmu: %u sensors read; hottest %s at %s C; %s\n", good, tmu_zones[hot].name, one, list);
 		last_log = now;
@@ -401,7 +394,7 @@ look(void)
 	for (unsigned z = 0; z < TMU_NZONES; z++) {
 		if (zone_mc[z] != INT32_MIN && zone_mc[z] >= tmu_zones[z].android_cools_mc && !warned_cools[z]) {
 			warned_cools[z] = true;
-			text_of(one, sizeof(one), zone_mc[z]);
+			thermal_text(one, sizeof(one), zone_mc[z]);
 			say("tmu: WARNING: %s at %s C: Android would be cooling it from %d C; nothing here does%s\n", tmu_zones[z].name, one,
 			    tmu_zones[z].android_cools_mc / 1000, steps >= 3 ? "" : " (and without tmu=3 nothing stops the run)");
 		} else if (zone_mc[z] != INT32_MIN && zone_mc[z] < tmu_zones[z].android_cools_mc - 5000) {
@@ -412,7 +405,7 @@ look(void)
 	if (steps < 3) {
 		return;
 	}
-	text_of(one, sizeof(one), hottest);
+	thermal_text(one, sizeof(one), hottest);
 	count_read(tmu_read_hot(good, hottest, stop_celsius, battery_known, battery, batt_stop_celsius), tmu_zones[hot].name, one,
 	    battery, list);
 }
