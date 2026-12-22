@@ -296,7 +296,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (178)
+# CPU, memory and boot (176)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -484,9 +484,6 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by loader_return.c (kernel)
 # CONFIG_RETURN_PANIC is not set
-
-# read by the patch to Apple's files (kernel)
-# CONFIG_ROOTRW is not set
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_RTC_PMIC_SET is not set
@@ -815,9 +812,6 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # read by the patch to Apple's files (kernel)
 # CONFIG_THERMGOV_TRIPS is not set
 
-# read by the patch to Apple's files, frankel_stubs.c (kernel)
-# CONFIG_UFS_ROOT is not set
-
 # read by the patch to Apple's files (kernel)
 # CONFIG_UFSHB is not set
 
@@ -834,7 +828,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_WLINNER is not set
 
 #
-# Storage and APFS (62)
+# Storage and APFS (64)
 #
 
 # the phone's storage: 1 a survey, read only; 2 the loader's block service, through which the kernel reads it (the ...
@@ -939,6 +933,9 @@ CONFIG_UFS=2
 # on lga-qemu, verify a mapped write, restore it, then refuse an unmapped block
 # CONFIG_FILEVOL_QEMU_TEST is not set
 
+# read by the patch to Apple's files, hakios.ufs_dev.c (kernel)
+# CONFIG_ROOTRW is not set
+
 # the microSD slot looked at (1) or read, read only (2); off by default
 # CONFIG_SDCARD is not set
 
@@ -1013,6 +1010,9 @@ CONFIG_UFS=2
 
 # own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
 # CONFIG_UFS_NATIVE_WRITE is not set
+
+# read by the patch to Apple's files, frankel_stubs.c, hakios.ufs_dev.c (kernel)
+# CONFIG_UFS_ROOT is not set
 
 # read by hakios.ufs.c (kernel)
 # CONFIG_VAR_SAVE_MS is not set

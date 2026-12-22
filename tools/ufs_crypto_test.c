@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * A UFS host's inline encryption on this machine (drivers/storage/ufs/hakios.ufshc_crypto.h): the capability registers
+ * A UFS host's inline encryption on this machine (drivers/storage/ufs/crypto/hakios.ufshc_crypto.h): the capability registers
  * read back field by field, the word of a slot against the standard's layout, and what is refused. The requests are
  * tools/ufs_encrypt_test.c's. Built and run by tools/ufs-crypto-test.sh, which also shows that broken copies of the header fail.
  */

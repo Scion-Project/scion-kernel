@@ -325,6 +325,8 @@ const struct hakios_usb_glue *hakios_usb_glue_exynos9810(void) { return NULL; } 
 
 #ifndef HAKIOS_UFS
 void hakios_ufs_init(void) {}
+int hakios_ufs_rootdev(dev_t *dev);
+int hakios_ufs_rootdev(__unused dev_t *dev) { return ENXIO; }     /* rd=ufsroot0 (IOFindBSDRoot asks whatever the configuration) */
 void hakios_ufs_report(__unused const char *when) {}
 bool hakios_ufs_dev(__unused dev_t dev) { return false; }
 void hakios_ufs_quiesce(void) {}

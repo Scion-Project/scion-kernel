@@ -1,18 +1,21 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The encrypted partition of a flash that holds another system (drivers/storage/ufs/hakios.ufs_encrypt.h, which commands go
+# The encrypted partition of a flash that holds another system (drivers/storage/ufs/crypto/hakios.ufs_encrypt.h, which commands go
 # through this kernel's key slot; hakios.ufs_encrypt_open.h, the record of the key, opening and making) on this machine:
 # tools/ufs_encrypt_test.c built against them under the address and undefined-behaviour sanitizers, and run; then against
 # broken copies, one mistake in each, every one of which must compile and must fail.
 # usage: tools/ufs-encrypt-test.sh
 set -e
 cd "$(dirname "$0")/.."
-src=drivers/storage/ufs
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# the headers name each other by "..." as in the kernel, where they are in one folder: so they are here
+src=$tmp/src
+mkdir "$src"
+for d in crypto guard host; do cp drivers/storage/ufs/$d/hakios.ufs*.h "$src/"; done
 build() {
 	${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-		-I "$1" -I "$src" tools/ufs_encrypt_test.c -o "$2"
+		-I "$1" tools/ufs_encrypt_test.c -o "$2"
 }
 build "$src" "$tmp/good"
 "$tmp/good"
@@ -21,9 +24,7 @@ while IFS='@' read -r file from to; do
 	[ -n "$file" ] || continue
 	n=$((n + 1))
 	rm -rf "$tmp/m"
-	mkdir "$tmp/m"
-	# the headers name each other by "...", which looks beside the includer first: all of them are copied
-	cp "$src"/hakios.ufs*.h "$tmp/m/"
+	cp -r "$src" "$tmp/m"
 	python3 - "$src/hakios.$file.h" "$tmp/m/hakios.$file.h" "$from" "$to" <<'PY' || exit 1
 import sys
 text = open(sys.argv[1]).read()

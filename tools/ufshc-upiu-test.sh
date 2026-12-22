@@ -9,6 +9,6 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I drivers/storage/ufs/guard tools/ufshc_upiu_test.c \
+cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I drivers/storage/ufs/guard -I drivers/storage/ufs/crypto tools/ufshc_upiu_test.c \
     -o "$tmp/ufshc_upiu_test"
 "$tmp/ufshc_upiu_test"
