@@ -69,8 +69,8 @@ This is what the reader could not tell from the files, and what only a phone can
 
 ## Phone test plan (not yet run)
 
-The driver's own lines below are in `drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c` (`module_patch()`, `patch()`, the
-lines after it, `stage7()`).
+The driver's own lines below are in `drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c` (`module_patch()`)
+and `drivers/bluetooth/bcm/` (`hakios.bcm_link.h`: the patch checked and sent; `hakios.bcm_bt.c`: the steps).
 
 **Putting a file on a test root.** The driver looks in `/private/var/hakios/bt/` for `bcm4361B2_murata.hcd` and
 `bcm4361B2_semco.hcd`, or for the file `bt_hcd=<name or absolute path>` names on the boot line. The way that needs no

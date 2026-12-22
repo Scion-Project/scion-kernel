@@ -213,6 +213,7 @@ drivers/soc/lga/cpm/hakios.mba_q.h bsd/dev/hakios.mba_q.h
 drivers/soc/lga/cpm/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
+drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys alone
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -355,6 +356,18 @@ drivers/bluetooth/bcm/hakios.bcm_hci.h bsd/dev/hakios.bcm_hci.h
 drivers/bluetooth/bcm/hakios.bt_vsc.h bsd/dev/hakios.bt_vsc.h
 drivers/bluetooth/bcm/hakios.bt_census.h bsd/dev/hakios.bt_census.h
 drivers/bluetooth/bcm/hakios.bt_node.cpp iokit/Kernel/hakios.bt_node.cpp
+# the Pixel 10's Bluetooth (lga_bt=): its steps, its serial port (a DesignWare one) and power lines, its patch and address
+drivers/bluetooth/lga/hakios.lga_bt.c bsd/dev/hakios.lga_bt.c optional scion_frankel
+drivers/bluetooth/lga/hakios.lga_bt_hw.c bsd/dev/hakios.lga_bt_hw.c optional scion_frankel
+drivers/bluetooth/lga/hakios.lga_bt_phone.c bsd/dev/hakios.lga_bt_phone.c optional scion_frankel
+drivers/bluetooth/lga/hakios.lga_bt_internal.h bsd/dev/hakios.lga_bt_internal.h
+drivers/bluetooth/lga/hakios.lga_bt_plan.h bsd/dev/hakios.lga_bt_plan.h
+drivers/soc/uart/hakios.dw_uart.h bsd/dev/hakios.dw_uart.h
+drivers/soc/uart/hakios.dw_uart_regs.h bsd/dev/hakios.dw_uart_regs.h
+# what the boot loader's tree says of the phone, for its Wi-Fi and its Bluetooth
+drivers/soc/lga/board/hakios.lga_abl.c bsd/dev/hakios.lga_abl.c optional scion_frankel
+drivers/soc/lga/board/hakios.lga_abl.h bsd/dev/hakios.lga_abl.h
+drivers/soc/lga/board/hakios.lga_abl_text.h bsd/dev/hakios.lga_abl_text.h
 drivers/core/hakios.dev_strict.h bsd/dev/hakios.dev_strict.h
 # a stepped driver's on/off switch and its debug stop (shub=on, shub_stop=N; the old shub=6 still taken)
 drivers/core/hakios.bringup_arg.h bsd/dev/hakios.bringup_arg.h

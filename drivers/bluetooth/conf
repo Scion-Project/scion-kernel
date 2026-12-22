@@ -30,3 +30,15 @@ driver BCM4361_BT
 	help    the phone's bcm4361B2 .hcd (its VENDOR, with ufs=2, or fw-bt/; BLUETOOTH.md of starlte)
 	help    The Galaxy S8's (Exynos 8895) from its table: UART_BT without a USI, BT_EN a GPIO of FSYS1 (no expander), the
 	help    PMIC's 32 kHz buffer through ACPM, the bcm4361B0 .hcd (scion-greatlte's Note8 port), not yet run on one
+
+driver LGA_BT
+	file    bsd/dev/hakios.lga_bt.c
+	file    bsd/dev/hakios.lga_bt_hw.c
+	file    bsd/dev/hakios.lga_bt_phone.c
+	requires BCM_BT LGA_CPM LGA_GPIO VENDOR_FILE WIFI_STA
+	default n
+	help    the Pixel 10's Bluetooth (the other half of its Wi-Fi's BCM4383, on a DesignWare serial port of the Tensor G5).
+	help    lga_bt=1 a look; 2 the port powered; 3 its own loop; 4 the chip switched on; 5 its version; 6 the phone's own patch;
+	help    7 4 Mbaud, the phone's own address, and the chip kept for the console and iOS. From 4 on it needs lga_bt_power=1
+	help    (two pads of the power chip) and waits for Wi-Fi (lga_wifi=5). Needs lga_cpm=3, lga_gpio=2 and the phone's storage.
+	help    Off until asked for. Not run on a phone (docs/pixel10-bluetooth.md)

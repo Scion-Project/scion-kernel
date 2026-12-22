@@ -87,7 +87,8 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | GPU | nothing that draws yet: software rendering (CoreAnimation's CPU path, CoreImage software context). The PowerVR driver's first steps (`lga_gpu=1` to `10`): the core powered and identified, its firmware handed over and started, page tables, queues, recovery, and one small shader of the kernel's own that stores a value | `hakios.lga_gpu.c`, `hakios.lga_gpu_boot.c` | written and host-tested, not run on a phone; expect no GPU for a long time |
 | Wi-Fi | the BCM4383 over PCIe ([pixel10-wifi.md](../pixel10-wifi.md)) | brcmfmac (ISC) | written and host-tested, not run on a phone |
 | Modem | the Shannon link shared with the S9; the Pixel's PCIe start is not finished | stock device tree | not run on a phone |
-| Bluetooth, GPS, sensors, thermal, sleep | none | | missing |
+| Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
+| GPS, sensors, thermal, sleep | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel

@@ -13,7 +13,7 @@ drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1237  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1238  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754

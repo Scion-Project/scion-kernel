@@ -192,6 +192,11 @@ In the repository:
   own phone; no code of it is here. The chip's IDs and memory map, the files' names in the phone and the pads are facts read in
   Google's published kernel for the Pixel 10 (GPL-2.0) and in public dumps of its Android (docs/pixel10-wifi.md); no code and
   no firmware of theirs is here.
+- the Pixel 10's Bluetooth driver (drivers/bluetooth/lga/): that the chip's half starts from two pads of the power chip and the
+  serial port of LSIO_E, in that order and after its Wi-Fi, is a finding of the same Pixel 10 Pro port (Scion-Project/scion-blazer,
+  MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own phone; no code of it is here. The registers, pads,
+  clock and file names are facts read in Google's published kernel (GPL-2.0), the stock device tree and a public copy of the
+  phone's Android (docs/pixel10-bluetooth.md); no code and no firmware of theirs is here.
 
 - the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
   authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the

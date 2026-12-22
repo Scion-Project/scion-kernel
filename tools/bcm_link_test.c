@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bcm_chip_model.h"
+#include "bcm_made_up.h"
 #include "hakios.bcm_link.h"
 
 static int checks, failed;
@@ -93,8 +94,6 @@ static unsigned powered_off, ttys, nodes, addresses;
 static bool power_fails, node_says_address;
 static uint8_t node_address[6];
 static uint32_t node_speed;
-static uint8_t file[1024];
-static uint64_t file_size;
 static uint8_t own[6];
 static bool has_own;
 
@@ -174,34 +173,6 @@ p_address(uint8_t want[6], const char **from)
 }
 static struct hakios_bcm_bt_port port;
 
-/* ---- a patch: three Write_RAM with the description in the first, and Launch_RAM ---- */
-static uint32_t
-make_file(const char *description)
-{
-	uint32_t sum = 0;
-	size_t at = 0;
-
-	for (unsigned r = 0; r < 3; r++) {
-		uint8_t n = (uint8_t)(r == 0 ? 4 + strlen(description) + 1 : 40 + r);
-
-		file[at++] = 0x4c;
-		file[at++] = 0xfc;
-		file[at++] = n;
-		for (unsigned i = 0; i < n; i++) {
-			file[at + i] = i < 4 ? (uint8_t)(r * 0x40 >> (8 * i)) : r == 0 ? (uint8_t)description[i - 4] : (uint8_t)(i * 7 + r);
-			sum = sum * 31 + file[at + i];
-		}
-		at += n;
-	}
-	memcpy(file + at, (const uint8_t[]){ 0x4e, 0xfc, 4, 0xff, 0xff, 0xff, 0xff }, 7);
-	file_size = at + 7;
-	return sum;
-}
-
-static const uint8_t OWN[6] = { 0xe7, 0xd9, 0xcb, 0xbd, 0xaf, 0x9c };           /* HCI's order */
-static const uint8_t FACTORY[6] = { 0x5a, 0x6b, 0x7c, 0x8d, 0x9e, 0x3f };
-#define DESCRIPTION "BCM4383A3 REL made up for a test"
-
 /* a phone: `s9`, or as the Pixel 10's back end sets the link */
 static void
 fresh(bool s9)
@@ -229,29 +200,6 @@ fresh(bool s9)
 	said_n = 0;
 	said[0] = 0;
 	(void)p_power_on();
-}
-
-/* two neighbouring bytes of an address, whatever is between them, in any order: nothing of the kind may be said */
-static bool
-says_part_of(const uint8_t a[6])
-{
-	static const char *const forms[] = { "%02x:%02x", "%02X:%02X", "%02x%02x", "%02x %02x", "%02x-%02x" };
-
-	for (unsigned i = 0; i < 5; i++) {
-		for (unsigned f = 0; f < sizeof(forms) / sizeof(forms[0]); f++) {
-			char t[16];
-
-			snprintf(t, sizeof(t), forms[f], a[i], a[i + 1]);
-			if (strstr(said, t) != NULL) {
-				return true;
-			}
-			snprintf(t, sizeof(t), forms[f], a[i + 1], a[i]);
-			if (strstr(said, t) != NULL) {
-				return true;
-			}
-		}
-	}
-	return false;
 }
 
 /* ---- the link by itself ---- */
@@ -354,7 +302,7 @@ address(bool required, bool want, bool refuses, bool ignores, bool silent, bool 
 		CHECK(memcmp(now, want && !refuses && !ignores ? OWN : FACTORY, 6) == 0, "the address given back is the chip's");
 	}
 	if (required) {
-		CHECK(!says_part_of(OWN) && !says_part_of(FACTORY), "no part of an address is said");
+		CHECK(!says_part_of(said, OWN) && !says_part_of(said, FACTORY), "no part of an address is said");
 	} else {
 		CHECK(strstr(said, "9c") == NULL && strstr(said, "af") == NULL && strstr(said, "bd") == NULL, "at most its last two bytes are said");
 	}
@@ -396,10 +344,10 @@ runs(void)
 		CHECK(chip.baud == 4000000 && port.link.baud == 4000000 && node_speed == 4000000 && powered_off == 0, "... at 4 Mbaud");
 		CHECK(memcmp(node_address, OWN, 6) == 0 && node_says_address == (s9 == 1), "... iOS given the phone's own address");
 		CHECK(chip.complaints == 0, chip.complaint);
-		CHECK(s9 || (!says_part_of(OWN) && !says_part_of(FACTORY)), "no part of an address in a whole run's log");
+		CHECK(s9 || (!says_part_of(said, OWN) && !says_part_of(said, FACTORY)), "no part of an address in a whole run's log");
 		said_n = 0;
 		hakios_bt_console("");
-		CHECK(strstr(said, "up, patched, 4000000 baud") != NULL && (s9 || !says_part_of(OWN)), "the console's bt");
+		CHECK(strstr(said, "up, patched, 4000000 baud") != NULL && (s9 || !says_part_of(said, OWN)), "the console's bt");
 		said_n = 0;
 		hakios_bt_console("scan");
 		CHECK(strstr(said, "scan: 2 devices (1 BR/EDR, 1 LE), 2 reports") != NULL && bt_busy == 0 && port.link.event == NULL,

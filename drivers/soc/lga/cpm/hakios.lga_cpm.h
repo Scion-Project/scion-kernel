@@ -25,5 +25,7 @@ const char *hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed);
 /* the power-management chips, reading only (hakios.cpm_pmic.h): is a supply on, how is one of their pads */
 const char *hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on);
 const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
+/* ... and the only two of them that may be set, Bluetooth's (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
+const char *hakios_lga_cpm_bt_pad(uint16_t pad, bool high);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */
