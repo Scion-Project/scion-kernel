@@ -85,7 +85,7 @@ mistake hakios.lga_gpu_boot.h '	return s->taken_ms == LGA_GPU_NEVER ? -1 : slot;
 B=hakios.lga_gpu_boot.h
 mistake $B '#define LGA_GPU_SMC_STOP        2u' '#define LGA_GPU_SMC_STOP        1u' 'the firmware started a second time for stopped'
 mistake $B 'static const uint32_t off[2] = { PVR71_POWER_OFF, 1 };' 'static const uint32_t off[2] = { PVR71_POWER_OFF, 0 };' 'a request to switch off that may be refused'
-mistake $B '	if (answers && pvr_kccb_post' '	if (pvr_kccb_post' 'a firmware that does not answer asked and waited for'
+mistake $B '	if (answers && pvr_kccb_post' '	if ((answers || 1) && pvr_kccb_post' 'a firmware that does not answer asked and waited for'
 mistake $B 'ms < LGA_GPU_IDLE_OFF_MS &&' 'ms < 5000 &&' 'ten times the wait for one that does not switch itself off'
 mistake $B '		hw->ring(hw->share.ctx);
 		for' '		for' 'the request to switch off without the ring'
