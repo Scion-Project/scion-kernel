@@ -5,6 +5,9 @@
 standard bsd/dev/hakios.input.c
 	help    /dev/hakios-touch, the queue of touches and buttons, and where the phone's drivers are started from
 
+standard bsd/dev/hakios.sensor_feed.c
+	help    what a phone's sensor driver hands its samples to: /dev/hakios-sensors, made only when a driver asks for it
+
 driver GOODIX
 	file    bsd/dev/hakios.goodix.c
 	help    the touch screen: a Goodix GT9916 ("Berlin-D") or a FocalTech FT3680 on SPI (touchscreen=1). The bus,

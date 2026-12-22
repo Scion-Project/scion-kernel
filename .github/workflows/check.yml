@@ -323,6 +323,8 @@ jobs:
         run: sh tools/gnss-meif-test.sh
       - name: The Galaxy S9's sensor hub samples decode field by field, and its light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
         run: sh tools/shub-hid-test.sh
+      - name: A phone's sensor samples on their way to iOS (drivers/input/sensors/hakios.sensor_feed.c), with the Galaxy S9's driver as the source, print to the letter what the S9's driver printed before that way was shared, and twenty-two mistakes each caught (sanitizers)
+        run: sh tools/sensor-feed-test.sh
       - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
         run: sh tools/ios27/camera/build-test.sh
       - name: The S9's iOS 27 camera runs without capture audio that cannot start ('nope', -10868 the format not supported) and still passes on any other audio failure (tools/ios27/camera/camera_audio.h, sanitizers)

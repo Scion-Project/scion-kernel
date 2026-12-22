@@ -23,6 +23,9 @@ input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
 input/touch bsd/dev/hakios.ft3683u.h
 input/touch bsd/dev/hakios.ft3683u_touch.h
+input/sensors bsd/dev/hakios.sensor_feed.c
+input/sensors bsd/dev/hakios.sensor_feed.h
+input/sensors bsd/dev/hakios.sensor_queue.h
 input/ssp/hub bsd/dev/hakios.ssp.c
 input/ssp/hub bsd/dev/hakios.ssp_power.c
 input/ssp/hub bsd/dev/hakios.ssp_link.c

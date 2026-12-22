@@ -30,6 +30,9 @@ drivers/soc/exynos/hakios.exynos_spi.c bsd/dev/hakios.exynos_spi.c
 drivers/soc/exynos/hakios.exynos_gpio.c bsd/dev/hakios.exynos_gpio.c
 drivers/soc/exynos/hakios.exynos_gpio.h bsd/dev/hakios.exynos_gpio.h
 drivers/soc/exynos/hakios.exynos_gpio_rmw.h bsd/dev/hakios.exynos_gpio_rmw.h
+drivers/input/sensors/hakios.sensor_feed.c bsd/dev/hakios.sensor_feed.c optional scion_generic_arm64
+drivers/input/sensors/hakios.sensor_feed.h bsd/dev/hakios.sensor_feed.h
+drivers/input/sensors/hakios.sensor_queue.h bsd/dev/hakios.sensor_queue.h
 drivers/input/ssp/hub/hakios.ssp.c bsd/dev/hakios.ssp.c
 drivers/input/ssp/hub/hakios.ssp_power.c bsd/dev/hakios.ssp_power.c optional scion_generic_arm64
 drivers/input/ssp/hub/hakios.ssp_link.c bsd/dev/hakios.ssp_link.c optional scion_generic_arm64
