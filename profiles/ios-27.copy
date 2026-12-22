@@ -101,6 +101,8 @@ drivers/usb/function/hakios.usb_function.h bsd/dev/hakios.usb_function.h
 drivers/usb/function/hakios.usb_peers.h bsd/dev/hakios.usb_peers.h
 drivers/power/exynos/thermal/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/thermal/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
+drivers/power/thermal/hakios.thermal_ladder.h bsd/sys/hakios.thermal_ladder.h
+drivers/power/thermal/hakios.thermal_reading.h bsd/sys/hakios.thermal_reading.h
 drivers/power/exynos/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
 drivers/power/exynos/suspend/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
 drivers/power/exynos/suspend/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
@@ -214,6 +216,9 @@ drivers/soc/lga/cpm/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
+drivers/soc/lga/cpm/hakios.cpm_thermal.h bsd/dev/hakios.cpm_thermal.h
+drivers/soc/lga/cpm/hakios.cpm_thermal_set.h bsd/dev/hakios.cpm_thermal_set.h
+drivers/soc/lga/cpm/hakios.cpm_thermal_stock.h bsd/dev/hakios.cpm_thermal_stock.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys alone
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -326,6 +331,19 @@ drivers/power/max77779/hakios.max77779_fg.h bsd/dev/hakios.max77779_fg.h
 # ... through the last-report keeper SweetBattery asks (this tree has no HakiosBattery)
 drivers/power/battery/hakios.battery_latest.c bsd/dev/hakios.battery_latest.c optional scion_frankel
 drivers/power/battery/hakios.battery_latest.h bsd/dev/hakios.battery_latest.h
+# the Pixel 10's temperatures (lga_thermal=), asked of the CPM above, with what its governor shares with the Galaxy S9's (those
+# two headers are above too, in bsd/sys, where the fork's hakios.exynos_tmu.c takes them from) and the names they are read under
+drivers/power/thermal/lga/hakios.lga_thermal.c bsd/dev/hakios.lga_thermal.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_act.c bsd/dev/hakios.lga_thermal_act.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_act.h bsd/dev/hakios.lga_thermal_act.h
+drivers/power/thermal/lga/hakios.lga_thermal_cores.h bsd/dev/hakios.lga_thermal_cores.h
+drivers/power/thermal/lga/hakios.lga_thermal_rules.h bsd/dev/hakios.lga_thermal_rules.h
+drivers/power/thermal/lga/hakios.lga_ntc.h bsd/dev/hakios.lga_ntc.h
+drivers/power/thermal/hakios.thermal_ladder.h bsd/dev/hakios.thermal_ladder.h
+drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
+drivers/power/thermal/hakios.thermal_say.h bsd/dev/hakios.thermal_say.h
+drivers/power/thermal/hakios.thermal_provider.c bsd/dev/hakios.thermal_provider.c optional scion_frankel
+drivers/power/thermal/hakios.thermal_provider.h bsd/dev/hakios.thermal_provider.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h

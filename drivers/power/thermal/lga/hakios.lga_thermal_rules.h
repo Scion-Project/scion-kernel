@@ -1,0 +1,176 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The Pixel 10's sensors and what their readings mean: a level from 0 to 3, and whether the phone has to be shut down. Plain C, no
+ * kernel: hakios.lga_thermal.c runs it once a second, tools/lga_thermal_test.c runs it on a computer.
+ *
+ * The points a level begins at are each zone's own in the stock device tree (hakios.cpm_thermal_stock.h), taken from there and
+ * not written down again:
+ *   level 1   the third trip point, where stock starts to lower the clocks (85 C for the big core, 90 to 97 the others)
+ *   level 2   the fourth, the temperature stock's governor aims at (95 to 100)
+ *   level 3   the seventh, "dfs" (102 to 105)
+ *   shutdown  the last, "hot", 115
+ * soc_therm, the thermistor on the board beside the chip, is the one sensor with a "critical" point in the stock tree: 80 C.
+ * That is where the phone is shut down. The tree has no points under it, so its three levels, 65, 70 and 75 C, are this file's
+ * choice. The battery's three, 46, 48 and 55 C, are the last three of the stock charger's limits (google,chg-temp-limits); it
+ * has no shutdown point in the tree and gets none here. The other thermistors have no point but 125 C and are only shown.
+ *
+ * A reading that is missing or not believed is never a cool one. The level it last justified stays. After three in a row the
+ * sensor counts as lost, and the level is at least 2 until it reads again. A core's zone counts from the start; another sensor
+ * only once it was read, as its block may not be there, and one without a point never. A block the CPM says is off has no
+ * temperature and is left out.
+ *
+ * Nor does a bad reading shut the phone down. That takes three believed readings in a row at the point, of one sensor, and another
+ * zone of the chip that is warm too (45 C): the chip is one piece of silicon and the thermistor sits beside it, so one of them
+ * that is nearly boiling next to nine that are cool is a broken sensor. It still holds level 3. If no other zone can be read
+ * there is nothing to say it is wrong, and it is believed.
+ */
+#ifndef HAKIOS_LGA_THERMAL_RULES_H
+#define HAKIOS_LGA_THERMAL_RULES_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "hakios.cpm_thermal_stock.h"
+#include "hakios.thermal_ladder.h"
+#include "hakios.thermal_reading.h"
+
+#define LGA_THERMAL_CORE_ZONES  4                               /* BIG, BIG_MID, MID, LITTLE */
+#define LGA_THERMAL_NTCS        8
+#define LGA_THERMAL_BATTERY     (CPM_THERMAL_ZONES + LGA_THERMAL_NTCS)
+#define LGA_THERMAL_SENSORS     (LGA_THERMAL_BATTERY + 1)
+#define LGA_THERMAL_NTC_SOC     7                               /* soc_therm's channel */
+
+#define LGA_THERMAL_OFF_MC      (-274000)                       /* the CPM says that block is off */
+#define LGA_THERMAL_LEVELS      4
+#define LGA_THERMAL_LOST_LEVEL  2
+#define LGA_THERMAL_LOST_AFTER  3
+#define LGA_THERMAL_STOP_AFTER  3
+#define LGA_THERMAL_WARM_MC     45000
+#define LGA_THERMAL_HYST_MC     5000
+#define LGA_THERMAL_HOLD        30                              /* readings, one a second: as the Galaxy S9's */
+#define LGA_THERMAL_DWELL       10
+#define LGA_THERMAL_NOBODY      LGA_THERMAL_SENSORS             /* no sensor */
+
+struct lga_thermal_sensor {
+	const char *name;
+	struct thermal_range range;
+	int32_t trip_mc[LGA_THERMAL_LEVELS];    /* [k]: where level k begins; 0: nowhere */
+	int32_t stop_mc;                        /* 0: none */
+};
+
+static inline struct lga_thermal_sensor
+lga_thermal_sensor(uint32_t i)
+{
+	/* the overlay's names, without their "_therm" */
+	static const char *const ntc[LGA_THERMAL_NTCS] = {
+		"rfpa", "quiet", "charging", "usb_pwr", "flash", "disp0", "north", "soc_therm",
+	};
+
+	if (i < CPM_THERMAL_ZONES) {
+		const struct cpm_thermal_stock *z = &cpm_thermal_stock[i];
+
+		/* the CPM gives whole degrees and never a negative one: a 0 is an answer with nothing in it */
+		return (struct lga_thermal_sensor){ z->name, { 1000, 125000, 25000 },
+			{ 0, z->trip_c[2] * 1000, z->trip_c[3] * 1000, z->trip_c[6] * 1000 }, z->trip_c[7] * 1000 };
+	}
+	if (i == CPM_THERMAL_ZONES + LGA_THERMAL_NTC_SOC) {
+		return (struct lga_thermal_sensor){ ntc[LGA_THERMAL_NTC_SOC], { -25000, 130000, 15000 },
+			{ 0, 65000, 70000, 75000 }, 80000 };
+	}
+	if (i < LGA_THERMAL_BATTERY) {
+		return (struct lga_thermal_sensor){ ntc[i - CPM_THERMAL_ZONES], { -25000, 130000, 15000 }, { 0 }, 0 };
+	}
+	return (struct lga_thermal_sensor){ "battery", { -20000, 90000, 15000 }, { 0, 46000, 48000, 55000 }, 0 };
+}
+
+struct lga_thermal {
+	struct thermal_ladder ladder;
+	struct {
+		struct thermal_reading reading;
+		uint32_t stay;                  /* the level its last believed reading still justifies */
+		uint32_t at_stop;               /* believed readings in a row at its shutdown point */
+	} s[LGA_THERMAL_SENSORS];
+};
+
+/* what one round of readings says; the sensors are numbers for lga_thermal_sensor(), LGA_THERMAL_NOBODY for none */
+struct lga_thermal_verdict {
+	bool changed;
+	uint32_t cause;                 /* the sensor that holds the level up; nobody while it only runs out its time */
+	uint32_t hottest;               /* the hottest zone of the chip believed this time */
+	uint32_t lost;                  /* a sensor that is lost (the first) */
+	uint32_t stop;                  /* the sensor that says: shut down, now */
+	uint32_t odd;                   /* one at its shutdown point that nothing else agrees with */
+};
+
+/* is another zone of the chip than `but` warm, or none to be read that could say otherwise? */
+static inline bool
+lga_thermal_agreed(const struct lga_thermal *t, uint32_t but)
+{
+	bool any = false;
+
+	for (uint32_t i = 0; i < CPM_THERMAL_ZONES; i++) {
+		if (i != but && t->s[i].reading.seen && t->s[i].reading.missed == 0) {
+			any = true;
+			if (t->s[i].reading.last_mc >= LGA_THERMAL_WARM_MC) {
+				return true;
+			}
+		}
+	}
+	return !any;
+}
+
+/*
+ * One round: mc[i] is sensor i's temperature, THERMAL_NOT_READ_MC or LGA_THERMAL_OFF_MC. stop_mc lowers every shutdown point to
+ * it and never raises one; 0 leaves them.
+ */
+static inline struct lga_thermal_verdict
+lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], int32_t stop_mc)
+{
+	struct lga_thermal_verdict v = { false, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY,
+		LGA_THERMAL_NOBODY };
+	uint32_t want = 0, stay = 0;
+
+	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {
+		const struct lga_thermal_sensor sensor = lga_thermal_sensor(i);
+		struct thermal_reading *r = &t->s[i].reading;
+
+		if (mc[i] == LGA_THERMAL_OFF_MC && i >= LGA_THERMAL_CORE_ZONES) {
+			t->s[i].stay = t->s[i].at_stop = 0;
+			*r = (struct thermal_reading){ .rejected = r->rejected };
+			continue;
+		}
+		if (thermal_reading_take(r, &sensor.range, mc[i] == LGA_THERMAL_OFF_MC ? THERMAL_NOT_READ_MC : mc[i])) {
+			uint32_t level = thermal_level_at(sensor.trip_mc, LGA_THERMAL_LEVELS, mc[i], 0);
+			int32_t stop = stop_mc != 0 && stop_mc < sensor.stop_mc ? stop_mc : sensor.stop_mc;
+
+			want = level > want ? level : want;
+			t->s[i].stay = thermal_level_at(sensor.trip_mc, LGA_THERMAL_LEVELS, mc[i], LGA_THERMAL_HYST_MC);
+			t->s[i].at_stop = stop != 0 && mc[i] >= stop ? t->s[i].at_stop + 1 : 0;
+			if (i < CPM_THERMAL_ZONES && (v.hottest == LGA_THERMAL_NOBODY || mc[i] > mc[v.hottest])) {
+				v.hottest = i;
+			}
+		} else if (r->missed >= LGA_THERMAL_LOST_AFTER && sensor.trip_mc[1] != 0 &&
+		    (r->seen || i < LGA_THERMAL_CORE_ZONES)) {
+			want = want > LGA_THERMAL_LOST_LEVEL ? want : LGA_THERMAL_LOST_LEVEL;
+			t->s[i].stay = t->s[i].stay > LGA_THERMAL_LOST_LEVEL ? t->s[i].stay : LGA_THERMAL_LOST_LEVEL;
+			v.lost = v.lost == LGA_THERMAL_NOBODY ? i : v.lost;
+		}
+		if (t->s[i].stay > stay) {
+			stay = t->s[i].stay;
+			v.cause = i;
+		}
+	}
+	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {            /* (after the loop: every zone's reading is this round's) */
+		if (t->s[i].at_stop >= LGA_THERMAL_STOP_AFTER && t->s[i].reading.missed == 0) {
+			if (lga_thermal_agreed(t, i)) {
+				v.stop = v.stop == LGA_THERMAL_NOBODY ? i : v.stop;
+			} else {
+				v.odd = i;
+			}
+		}
+	}
+	v.changed = thermal_ladder_step(&t->ladder, want, stay, LGA_THERMAL_HOLD, LGA_THERMAL_DWELL);
+	v.cause = t->ladder.level != 0 ? v.cause : LGA_THERMAL_NOBODY;
+	return v;
+}
+
+#endif /* HAKIOS_LGA_THERMAL_RULES_H */
