@@ -16,7 +16,8 @@
  *   lga_cpm=2   ... the queue protocol started over (the blocks told to acknowledge by themselves, one message sent),
  *               then the state of five subsystems asked for: AOC, DPU, GPU, HSIO_N, HSIO_S. Asking changes nothing
  *   lga_cpm=3   ... and the kernel's other drivers may switch power, resets and clocks through it
- *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say
+ *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say. The power-
+ *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command)
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
  * and nothing is written. A failure of the transport is said once and stops everything until the next boot.
  *
@@ -171,6 +172,32 @@ hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed)
 	why = refusal();
 	if (why == NULL) {
 		why = done("a clock's gating", cpm_clock_auto(&client, block, id, allowed, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a supply's state", cpm_pmic_rail_is_on(&client, rail, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a pad of the PMIC", cpm_pmic_pad_read(&client, pad, state, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

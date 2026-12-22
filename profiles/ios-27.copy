@@ -255,6 +255,7 @@ drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_fra
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
 drivers/soc/lga/gsa/hakios.gsa_msg.h bsd/dev/hakios.gsa_msg.h
 drivers/soc/lga/gsa/hakios.gsa_call.h bsd/dev/hakios.gsa_call.h
+drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 # the Pixel 10's pads (lga_gpio=) and its PCIe ports (lga_pcie=): the modem's and Wi-Fi's way in
 drivers/soc/lga/gpio/hakios.lga_gpio.c bsd/dev/hakios.lga_gpio.c optional scion_frankel
 drivers/soc/lga/gpio/hakios.lga_gpio.h bsd/dev/hakios.lga_gpio.h
@@ -300,6 +301,15 @@ drivers/haptic/cs40l27/hakios.cs40l27_regs.h bsd/dev/hakios.cs40l27_regs.h
 drivers/audio/codec/cs35l43/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
 drivers/audio/codec/cs35l43/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
 drivers/audio/codec/cs35l43/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
+drivers/audio/codec/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
+drivers/audio/codec/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
+drivers/audio/codec/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
+# the Pixel 10's touch screen (lga_touch=): the FT3683U on SPI bus 20, polled (docs/pixel10-touch.md)
+drivers/input/touch/hakios.lga_touch.c bsd/dev/hakios.lga_touch.c optional scion_frankel
+drivers/input/touch/hakios.poll_thread.h bsd/dev/hakios.poll_thread.h
+drivers/input/touch/hakios.touch_post.h bsd/dev/hakios.touch_post.h
+drivers/input/touch/hakios.ft3683u.h bsd/dev/hakios.ft3683u.h
+drivers/input/touch/hakios.ft3683u_touch.h bsd/dev/hakios.ft3683u_touch.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/gpu/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h

@@ -49,6 +49,8 @@ mistake hakios.lga_pad.h '	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_
 		return false;
 	}
 	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' 'a pad still driven from here handed to a block'
+mistake hakios.lga_pad.h 'b->wr32(b->ctx, off, param | LGA_PAD_PARAM_INPUT);' 'b->wr32(b->ctx, off, LGA_PAD_PARAM_INPUT);' 'the drive strength lost with the input let in'
+mistake hakios.lga_pad.h '#define LGA_PAD_PARAM_INPUT     (1u << 8)' '#define LGA_PAD_PARAM_INPUT     (1u << 7)' 'another bit of the pad for its input'
 mistake hakios.lga_pad.h '	if (off % LGA_PAD_STRIDE <= LGA_PAD_DMUXSEL) {' '	if (off % LGA_PAD_STRIDE < LGA_PAD_DMUXSEL) {' 'the function of a shared pad looked for in its second page'
 mistake hakios.lga_pad.h '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 41, 42, 55, 56, 57, 58, 65, 66' '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 42, 41, 55, 56, 57, 58, 65, 66' 'the two amplifiers selects swapped'
 mistake hakios.lga_pad.h '			*second = i * LGA_PAD_STRIDE + off % LGA_PAD_STRIDE;' '			*second = off;' 'the second pages taken to be laid out as the first'

@@ -12,7 +12,8 @@
  *   lsioe_pinctrl  0x3a200000  32 pads  in LSIO_E: the camera flash's I2C bus (0 and 1: clock and data of bus 7)
  *   lsios_pinctrl  0x3be00000  55 pads  in LSIO_S: the camera flash's enable (22)
  *   aoc_pinctrl    0x0b400000  91 pads  in the AoC's subsystem, and the second page of its 18 shared pads at 0x052b9000,
- *                                       always powered: the speaker amplifiers' SPI bus (43 to 45, selects 41 and 42)
+ *                                       always powered: the speaker amplifiers' SPI bus (43 to 45, selects 41 and 42),
+ *                                       the touch chip's (71 to 73, select 74) and its interrupt (65)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
  *   lga_gpio=2   ... and the kernel's other drivers may drive pads (hakios.lga_gpio.h)
@@ -159,6 +160,23 @@ hakios_lga_gpio_release(enum lga_gpio_bank bank, uint32_t pad)
 	lck_mtx_lock(&gpio_lock);
 	const char *why = reach(bank, pad, 2, &b);
 	if (why == NULL && !lga_pad_release(&b, pad)) {
+		why = "no such pad";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_input(enum lga_gpio_bank bank, uint32_t pad)
+{
+	struct lga_pads b;
+	const char *why = bank == LGA_GPIO_AOC ? NULL : "where that controller's input enables are is not known";
+	if (why != NULL) {
+		return why;
+	}
+	lck_mtx_lock(&gpio_lock);
+	why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_input(&b, pad)) {
 		why = "no such pad";
 	}
 	lck_mtx_unlock(&gpio_lock);

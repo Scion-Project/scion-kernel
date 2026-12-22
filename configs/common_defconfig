@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1140 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1141 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -112,20 +112,17 @@ CONFIG_HAKIOS_BUTTONS=y
 # the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1). Bixby is ... [hakios.exynos_keys.c]
 CONFIG_HAKIOS_EXYNOS_KEYS=y
 
-# the Pixel 10's power and volume keys, pads of the Tensor G5's CPM pin controller, read only. On in a kernel that has ... [hakios.lga_keys.c; requires CONFIG_HAKIOS_LGA_GPIO]
-# CONFIG_HAKIOS_LGA_KEYS is not set
-
 # the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file; ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_S6SY761=y
+
+# the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log, 3 to ... [hakios.lga_touch.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_TOUCH is not set
 
 # the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_SSP is not set
 
 # the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's ... [hakios.exynos_mfc.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_MFC is not set
-
-# the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the ... [hakios.lga_vpu.c, hakios.lga_vpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
-# CONFIG_HAKIOS_LGA_VPU is not set
 
 # the memory-to-memory scaler and colour-space converter iOS 27's IOSurfaceAccelerator opens (AppleM2ScalerCSCDriver): ... [hakios.m2m_scaler.cpp]
 # CONFIG_HAKIOS_M2M_SCALER is not set
@@ -834,7 +831,7 @@ CONFIG_UFS=2
 # keep /private/var across reboots, in the partition `darwin` [requires CONFIG_UFS_WRITE]
 # CONFIG_VAR_STORE is not set
 
-# read by hakios.lga_vpu_service.c, hakios.ufshc.lga.h (kernel)
+# read by hakios.ufshc.lga.h (kernel)
 # CONFIG_ABL_FDT is not set
 
 # read by apfs_vfsops.c (kernel)
@@ -1009,7 +1006,7 @@ CONFIG_UFS=2
 # CONFIG_VIRTIO_BLK_RW is not set
 
 #
-# Touch and buttons (21)
+# Touch and buttons (20)
 #
 
 # the touch screen, and the power and volume buttons
@@ -1023,9 +1020,6 @@ CONFIG_TOUCHSCREEN=y
 
 # read by hakios.exynos_keys.c (kernel)
 # CONFIG_EXYNOS_KEYS is not set
-
-# off, as any number not here: no pad read
-# CONFIG_LGA_KEYS is not set
 
 # a short press of the power key that many seconds after boot, and another ten seconds later, given to Darwin as the ...
 # CONFIG_PRESS_POWER is not set
@@ -1057,7 +1051,7 @@ CONFIG_TOUCHSCREEN=y
 # a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
 # CONFIG_TOUCH_COALESCE is not set
 
-# read by hakios.s6sy761.c (kernel)
+# read by hakios.lga_touch.c, hakios.s6sy761.c (kernel)
 # CONFIG_TOUCH_DARK_POLL is not set
 
 # read by hakios.goodix.c (kernel)
@@ -2341,7 +2335,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (352)
+# User space (353)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2932,8 +2926,11 @@ CONFIG_MODEM_AGAIN=y
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
 
-# read by hakios.lga_vpu.c (kernel)
-# CONFIG_LGA_VPU is not set
+# a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
+# CONFIG_LGA_TOUCH is not set
+
+# read by hakios.lga_touch.c (kernel)
+# CONFIG_LGA_TOUCH_TRACE is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set
