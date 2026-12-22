@@ -19,7 +19,9 @@ pattern in all of scion. Then, from here:
 
 Cases: allowed (ufs_native_allow=scion), none (no allow list), readonly (ufs_native_ro=1 beside the list), denied (a list with
 userdata in it: refused whole), badtable (the backup GPT's header broken before the start), changed (the backup table changed
-under the running kernel). In all but the first and the last not one write command may reach the device.
+under the running kernel), noengine (scion is to be encrypted, and QEMU's host cannot: closed, never clear text), recorded
+(scion holds the record of a key, and nothing asks for encryption: closed). Only in allowed and changed may a write command
+reach the device.
 """
 import hashlib
 import os
@@ -29,6 +31,7 @@ import signal
 import subprocess
 import sys
 import time
+import zlib
 
 TOP = Path(__file__).resolve().parents[1]
 OUT = Path(os.environ.get("OUT", TOP / "out-lga-ufs-write")).resolve()
@@ -45,6 +48,8 @@ CASES = {
     "denied": ["ufs_native_allow=scion,userdata", "ufs_native_test=1"],
     "badtable": ["ufs_native_allow=scion", "ufs_native_test=1"],
     "changed": ["ufs_native_allow=scion", "ufs_change=1"],
+    "noengine": ["ufs_native_allow=scion", "ufs_native_encrypt=4", "ufs_native_test=1"],
+    "recorded": ["ufs_native_allow=scion", "ufs_native_test=1"],
 }
 # SCSI operations that change nothing (a unit's own start, and reads), and the three that may change something
 READS = {0x00, 0x03, 0x12, 0x1b, 0x25, 0x28, 0x88, 0x9e, 0xa0}
@@ -75,6 +80,15 @@ def make_unit(path, parts):
             name = entry[56:128].decode("utf-16le").rstrip("\0")
             where[name] = tuple((int.from_bytes(entry[at:at + 8], "little") + (at == 40)) * BLOCK for at in (32, 40))
     return where
+
+
+def key_record(blocks):
+    """The record of a key as drivers/storage/ufs/crypto/hakios.ufs_encrypt_open.h has it, the key a made-up one."""
+    key = made_up("key", 96)
+    words = b"SCIONKEY" + b"".join(v.to_bytes(n, "little") for v, n in ((1, 4), (BLOCK, 4), (blocks, 8), (len(key), 4)))
+    record = bytearray((words + bytes(36) + key).ljust(BLOCK, b"\0"))
+    record[28:32] = zlib.crc32(record).to_bytes(4, "little")
+    return bytes(record)
 
 
 def pattern(size):
@@ -205,6 +219,10 @@ def one(name, init):
         with units[0].open("r+b") as f:
             f.seek(-BLOCK + 48, 2)              # the backup header's last usable block, its CRC left as it was
             f.write(b"\x01")
+    if name == "recorded":
+        with units[0].open("r+b") as f:
+            f.seek(hi - 2 * BLOCK)
+            f.write(2 * key_record((hi - lo) // BLOCK))
     before = [u.read_bytes() for u in units]
     print("%s: %s" % (name, " ".join(CASES[name])), flush=True)
 
@@ -252,6 +270,14 @@ def one(name, init):
         c.has(log, "ufs: guard: STOPPED")
         c.has(log, "ufswrite: changed: opened for writing -30, written through the descriptor open before -30")
         c.check(rules.get("stopped", 0) > 0, "the write after the change was counted")
+    elif name in ("noengine", "recorded"):
+        why = {"noengine": "the host has no inline encryption",
+               "recorded": "it has the record of a key, and ufs_native_encrypt=4 is not given"}[name]
+        c.has(log, "ufs: guard: scion may be written: LUN 0, blocks %d..%d," % (lo // BLOCK, hi // BLOCK - 1))
+        c.has(log, "ufs: encrypt: CLOSED: " + why)
+        c.has(log, "ufswrite: kern.hakios.ufs_encrypt=closed: " + why)
+        c.check(re.search(r"ufswrite: /dev/rufs_scion opened for writing: -\d+", log) is not None, "scion is not opened for writing")
+        c.check(re.search(r"ufswrite: a read of scion: -\d+", log) is not None, "nor read")
     else:
         rule = "read-only" if name == "readonly" else "default-deny"
         c.check(rules.get(rule, 0) > 0, "the refused writes were counted: %s" % rule)

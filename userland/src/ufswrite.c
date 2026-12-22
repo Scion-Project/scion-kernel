@@ -402,6 +402,11 @@ start(void)
 			bad += changed();
 		}
 	}
+	fd = CALL3(SYS_open, "/dev/rufs_scion", O_RDONLY, 0);
+	begin("a read of scion: ");
+	number(CALL4(SYS_pread, fd, in_buffer, SMALL, 0));
+	say();
+	show("kern.hakios.ufs_encrypt");
 	show("kern.hakios.ufs_guard");
 	begin(bad == 0 ? "DONE, nothing wrong" : "DONE, WRONG: ");
 	if (bad != 0) {

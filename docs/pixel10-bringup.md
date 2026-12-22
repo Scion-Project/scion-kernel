@@ -241,7 +241,8 @@ device was reset with writes not yet flushed, the next flush fails. FUA goes to 
 `super`, `metadata`, `scion` and `spare`, a second one beside it; process 1 writes `scion` with eight processes at once and tries the rest; the guard's own test
 hands forbidden commands straight to the slots. From the host, every byte outside `scion` is what it was (SHA-256), every byte of `scion` is the pattern, and QEMU's
 own trace of the SCSI commands has no write outside it. With no list, with `ufs_native_ro=1`, with `userdata` in the list and with a damaged backup table, no write
-command reaches the device; with a table changed under the running kernel, the next opening stops the writes. **What it cannot show**: the same things on the phone's host and
+command reaches the device; with a table changed under the running kernel, the next opening stops the writes. A `scion` that is to be encrypted on a host without
+encryption, or that holds the record of a key nobody asks for, is neither read nor written. **What it cannot show**: the same things on the phone's host and
 flash, its real partition names, a device reset, busy or failing under load (QEMU's never is), FUA and the cache at a loss of power, UFS's unit attentions, and iOS writing.
 
 **The file volume in `userdata`** (`docs/no-wipe-filevol.md`) can no longer be written on this phone: `userdata` is on the list, whatever `ufs_native_ro=` says.
