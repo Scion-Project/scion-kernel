@@ -7,6 +7,7 @@
  *   lga_vpu_look()    the codec's subsystem on (the CPM), its status registers read, its processor found idle, the
  *                     subsystem off again
  *   lga_vpu_verdict() what those registers say, as a sentence for the log
+ *   lga_vpu_untouched() ... and whether they say that the processor was never started
  *
  * The order it keeps: no register is read while the subsystem is off (the bus does not answer, and the kernel takes an
  * error for it), and the power goes only when the block says it is idle: it shares its SMMU with storage, and a block
@@ -102,10 +103,20 @@ lga_vpu_verdict(const struct lga_vpu_state *s)
 	if (any == 0) {
 		return "every register reads 0: the block may answer, or the bus answers for it";
 	}
-	if (s->value[0] != 0) {
+	if (s->value[0] != 0 || s->value[1] != 0) {
 		return "its processor has been somewhere: something before this kernel started it";
 	}
 	return "the block answers, and its processor has not run";
+}
+
+/*
+ * The processor was never started since the block got its power: no place it stands at, no start asked. (Every register at 0
+ * says the same; whether the block or the bus answered makes no difference to that.)
+ */
+static inline bool
+lga_vpu_untouched(const struct lga_vpu_state *s)
+{
+	return s->read && s->value[0] == 0 && s->value[1] == 0;
 }
 
 #endif /* HAKIOS_LGA_VPU_SEQ_H */

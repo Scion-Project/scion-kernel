@@ -385,6 +385,11 @@ drivers/media/wave6/hakios.wave6_enc.h bsd/dev/hakios.wave6_enc.h
 drivers/media/lga/hakios.lga_vpu.c bsd/dev/hakios.lga_vpu.c optional scion_frankel
 drivers/media/lga/hakios.lga_vpu_hw.h bsd/dev/hakios.lga_vpu_hw.h
 drivers/media/lga/hakios.lga_vpu_seq.h bsd/dev/hakios.lga_vpu_seq.h
+drivers/media/lga/hakios.lga_vpu_service.c bsd/dev/hakios.lga_vpu_service.c optional scion_frankel
+drivers/media/lga/hakios.lga_vpu_service.h bsd/dev/hakios.lga_vpu_service.h
+drivers/media/lga/hakios.lga_vpu_fw.h bsd/dev/hakios.lga_vpu_fw.h
+drivers/media/lga/hakios.lga_vpu_ta.h bsd/dev/hakios.lga_vpu_ta.h
+drivers/media/lga/hakios.lga_vpu_tree.h bsd/dev/hakios.lga_vpu_tree.h
 drivers/media/m2m/hakios.m2m_core.h iokit/Kernel/hakios.m2m_core.h
 drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp
 # the display interface's timing and pacing, and the Pixel 10's display controller (DC9x00): the plain-C parts its driver is made of
