@@ -30,6 +30,15 @@
 #include <sys/hakios.input.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
+#if __has_include(<vm/vm_kern_xnu.h>)
+#include <vm/vm_kern_xnu.h>          /* xnu-12377: kmem_alloc and its flags */
+#endif
+#if __has_include(<sys/hakios.sweet_hid.h>)
+/* the iOS 27 tree: its touch and key drivers' way to the HID service, copied beside this file (profiles/ios-27.copy) */
+#include "hakios.key_post.h"
+#include "hakios.touch_post.h"
+#define INPUT_HID               1
+#endif
 #if __has_include(<sys/hakios.virtio.h>)
 #include <sys/hakios.virtio.h>
 #include <sys/hakios.scgpu.h>
@@ -184,7 +193,49 @@ reg_write64(struct input_device *d, uint32_t reg, uint64_t value)
 	reg_write(d, reg + 4, (uint32_t)(value >> 32));
 }
 
+#ifdef INPUT_HID
+/* x, y: 0 to 65535, as they are here; the HID service takes pixels of the panel, which is the boot screen */
+static void
+post_finger(uint32_t type, uint32_t finger, uint32_t x, uint32_t y, __unused uint64_t when)
+{
+	PE_Video screen = { 0 };
+	struct hakios_touch_place at = { .x = (uint16_t)x, .y = (uint16_t)y };
+
+	if (PE_current_console(&screen) != 0 || screen.v_width == 0 || screen.v_height == 0) {
+		return;
+	}
+	at.pixel_x = (uint32_t)((uint64_t)x * (screen.v_width - 1) / 65535);
+	at.pixel_y = (uint32_t)((uint64_t)y * (screen.v_height - 1) / 65535);
+	hakios_touch_post_finger(type, finger, &at);
+}
+
+static void
+post_button(uint32_t button, bool down)
+{
+	hakios_key_post(button, down);
+}
+
+/* no such printer in this tree: sweetsample=NAME samples a process by itself */
+static void
+ustacks_now(const char *name)
+{
+	printf("virtio-input: no stacks of \"%s\" from here in this kernel: boot with sweetsample=%s\n", name, name);
+}
+#else
 extern void ustacks_now(const char *name);
+
+static void
+post_finger(uint32_t type, uint32_t finger, uint32_t x, uint32_t y, uint64_t when)
+{
+	hakios_touch_post_at(type, finger, x, y, when);         /* 0: now */
+}
+
+static void
+post_button(uint32_t button, bool down)
+{
+	hakios_touch_post(down ? HAKIOS_BUTTON_DOWN : HAKIOS_BUTTON_UP, button, 0, 0);
+}
+#endif
 
 #define KEY_ENTER               28
 #define KEY_LEFTSHIFT           42
@@ -314,11 +365,11 @@ mt_report(struct input_device *d)
 		bool down = d->contact[i].id >= 0;
 
 		if (down && !d->contact[i].down) {
-			hakios_touch_post_at(HAKIOS_TOUCH_DOWN, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
+			post_finger(HAKIOS_TOUCH_DOWN, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
 		} else if (down && d->contact[i].moved) {
-			hakios_touch_post_at(HAKIOS_TOUCH_MOVE, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
+			post_finger(HAKIOS_TOUCH_MOVE, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
 		} else if (!down && d->contact[i].down) {
-			hakios_touch_post_at(HAKIOS_TOUCH_UP, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
+			post_finger(HAKIOS_TOUCH_UP, (uint32_t)i, d->contact[i].x, d->contact[i].y, when);
 		}
 		d->contact[i].down = down;
 		d->contact[i].moved = false;
@@ -364,10 +415,10 @@ input_event(struct input_device *d, const struct input_event *e)
 		} else if (e->code == KEY_F11 && e->value < 2) {
 			/* five more fingers, for as long as the key is held: the way out of hakios.input.c */
 			for (uint32_t i = 0; i < 5; i++) {
-				hakios_touch_post(e->value ? HAKIOS_TOUCH_DOWN : HAKIOS_TOUCH_UP, 5 + i, 13107 + 9830 * i, 32768);
+				post_finger(e->value ? HAKIOS_TOUCH_DOWN : HAKIOS_TOUCH_UP, 5 + i, 13107 + 9830 * i, 32768, 0);
 			}
 		} else if ((button = button_for_key(e->code)) != 0 && e->value < 2) {   /* 2 = key repeat */
-			hakios_touch_post(e->value ? HAKIOS_BUTTON_DOWN : HAKIOS_BUTTON_UP, button, 0, 0);
+			post_button(button, e->value != 0);
 		}
 		break;
 	case EV_MSC:
@@ -384,11 +435,11 @@ input_event(struct input_device *d, const struct input_event *e)
 		}
 		d->have_ts = false;
 		if (d->pressed && !d->touching) {
-			hakios_touch_post(HAKIOS_TOUCH_DOWN, 0, d->x, d->y);
+			post_finger(HAKIOS_TOUCH_DOWN, 0, d->x, d->y, 0);
 		} else if (d->pressed && d->moved) {
-			hakios_touch_post(HAKIOS_TOUCH_MOVE, 0, d->x, d->y);
+			post_finger(HAKIOS_TOUCH_MOVE, 0, d->x, d->y, 0);
 		} else if (!d->pressed && d->touching) {
-			hakios_touch_post(HAKIOS_TOUCH_UP, 0, d->x, d->y);
+			post_finger(HAKIOS_TOUCH_UP, 0, d->x, d->y, 0);
 		}
 		d->touching = d->pressed;
 		d->moved = false;

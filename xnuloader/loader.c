@@ -1905,6 +1905,17 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	dt_end(&w);
 
+	if (adt_layer_s9) {
+		/*
+		 * The phone's own buttons. MobileGestalt takes HomeButtonType from here: 2 is none. Without the node iOS believes
+		 * in a Home button on every iPhone but the iPhone X ("Press home to open", no swipe up, no Dynamic Island).
+		 */
+		dt_begin(&w, "buttons");
+		dt_prop_u32(&w, "home-button-type", 2);
+		dt_prop_u32(&w, "opposed-power-vol-buttons", 1);
+		dt_end(&w);
+	}
+
 	/* IOKit publishes its NVRAM object on this node; without it IOKit asserts. */
 	dt_begin(&w, "options");
 	dt_end(&w);
