@@ -110,7 +110,8 @@ from this kernel, only a phone can say.
 
 **2. The codec's other memory goes through `inf_smmu`.** The scratch area, the stream, the references and the pictures are all
 addresses behind that SMMU, whichever way the firmware starts. This kernel has no driver for it, storage uses the same one,
-and how the boot loader leaves it is not known. A mistake there takes the root file system away. The next section is the design.
+and how the boot loader leaves it is not known. A mistake there takes the root file system away. The design is
+in a section of its own, below.
 
 **3. The work area's size is a guess.** NXP's driver lists 512 KB to 1.5 MB by core; `lga_vpu_hw.h` takes the largest and says
 `sized = false`. The block's own name settles it.
@@ -170,7 +171,8 @@ reaches through the SMMU of the next section, and nobody knows yet what that let
 
 ## The SMMU it shares with storage: a design
 
-Facts and a plan. **No code here reads or writes `inf_smmu`**, and none should before the phone has answered question 1.
+Facts and a plan. **No code here reads or writes `inf_smmu`**, and none should write it before the phone has said how the
+boot loader leaves it.
 
 What is known:
 
