@@ -182,6 +182,20 @@ bool ufshc_guard_allowed(uint32_t i, uint8_t *lun, uint64_t *first, uint64_t *bl
 void ufshc_guard_report(const char *when);
 bool ufshc_guard_test(void);
 
+/*
+ * The partitions the guard allows, encrypted by the host as they go to the flash (hakios.ufshc_encrypt.c). The keys are the
+ * SoC's to hold: wrapped wherever they are seen, each function NULL when it is done, else why not. slot: the only one used
+ */
+struct ufs_encrypt_keys {
+	uint8_t slot;
+	const char *(*key_make)(uint8_t *key, uint32_t size, uint32_t *length);         /* to be stored */
+	const char *(*key_wrap)(const uint8_t *key, uint32_t key_length, uint8_t *wrapped, uint32_t size, uint32_t *length);
+	const char *(*slot_set)(const uint8_t *wrapped, uint32_t length);
+	const char *(*slot_clear)(void);
+};
+void ufshc_encrypt_keys(const struct ufs_encrypt_keys *keys);
+bool ufshc_encrypt_start(uint32_t step, uint32_t *tail);
+
 /* ufs=3 (hakios.ufs.c): own mode on the S9 with the loader's block service as reference and fallback */
 bool ufshc_take(const char *soc, uint32_t step, volatile uint32_t *list_in, const uint8_t *ref, uint32_t ref_blocks);
 const char *ufshc_take_why(void);       /* why it was not taken (the first reason), or NULL */

@@ -32,7 +32,6 @@ PY
 	echo "ufs-crypto-test: broken copy $n ($from): caught"
 done <<'M'
 (0x104 + 4 * (n))@(0x100 + 4 * (n))
-#define UTRD_CE                 (1u << 23)@#define UTRD_CE                 (1u << 24)
 #define UFSHC_CRYPTO_CFG_ON     (1u << 31)@#define UFSHC_CRYPTO_CFG_ON     (1u << 30)
 c->count = ccap & 0xff;@c->count = ccap & 0x7f;
 ((ccap >> 8) & 0xff) + 1;@((ccap >> 8) & 0xff);
@@ -53,12 +52,5 @@ i < c->count && i < UFSHC_CRYPTOCAP_MAX@i < UFSHC_CRYPTOCAP_MAX
 (uint32_t)cap >= c->count || @
  || (c->cap[cap].units & unit) == 0@
 (uint32_t)cap << 8@(uint32_t)cap << 9
-slot >= c->slots@slot > c->slots
-(utrd[0] & (UTRD_CE | UTRD_CCI_MASK)) != 0@(utrd[0] & UTRD_CE) != 0
- || utrd[1] != 0@
- || utrd[3] != 0@
-utrd[0] |= UTRD_CE | slot;@utrd[0] |= slot;
-utrd[1] = (uint32_t)unit;@utrd[1] = (uint32_t)(unit >> 32);
-(uint32_t)(unit >> 32);@0;
 M
 echo "ufs-crypto-test: ok ($n broken copies caught)"

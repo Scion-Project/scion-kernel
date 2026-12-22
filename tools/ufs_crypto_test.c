@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * A UFS host's inline encryption on this machine (drivers/storage/ufs/hakios.ufshc_crypto.h): the capability registers
- * read back field by field, the word of a slot and the fields of a request against the standard's layout, and what is
- * refused. Built and run by tools/ufs-crypto-test.sh, which also shows that broken copies of the header fail.
+ * read back field by field, the word of a slot against the standard's layout, and what is refused. The requests are
+ * tools/ufs_encrypt_test.c's. Built and run by tools/ufs-crypto-test.sh, which also shows that broken copies of the header fail.
  */
 #include <stdio.h>
 #include <string.h>
@@ -113,34 +113,6 @@ slot_tests(void)
 	check(ufshc_crypto_slot_word(&c, 16, 4096) == 0, "beyond what is kept");
 }
 
-static void
-request_tests(void)
-{
-	struct ufshc_crypto_caps c = g5();
-
-	for (uint32_t slot = 0; slot < 300; slot++) {
-		uint32_t d[4] = { 0x12000000, 0, 0xf, 0 }, was[4];
-
-		memcpy(was, d, sizeof(d));
-		if (slot < 64) {
-			check(ufshc_crypto_request(d, &c, slot, 0x0123456789abcdefull), "a slot there is");
-			check(d[0] == (0x12800000 | slot) && d[1] == 0x89abcdef && d[2] == 0xf && d[3] == 0x01234567, "the request's fields");
-			memcpy(was, d, sizeof(d));
-			check(!ufshc_crypto_request(d, &c, 1, 0), "not twice");
-		} else {
-			check(!ufshc_crypto_request(d, &c, slot, 1), "a slot there is not");
-		}
-		check(memcmp(was, d, sizeof(d)) == 0, "a refusal changes nothing");
-	}
-	for (int w = 0; w < 3; w++) {
-		static const uint32_t used[3][4] = { { 0x12000001, 0, 0xf, 0 }, { 0x12000000, 1, 0xf, 0 }, { 0x12000000, 0, 0xf, 1 } };
-		uint32_t d[4];
-
-		memcpy(d, used[w], sizeof(d));
-		check(!ufshc_crypto_request(d, &c, 2, 9) && memcmp(d, used[w], sizeof(d)) == 0, "words in use");
-	}
-}
-
 int
 main(void)
 {
@@ -148,7 +120,6 @@ main(void)
 	unit_tests();
 	find_tests();
 	slot_tests();
-	request_tests();
 	printf("ufs_crypto_test: %lu checks, %lu failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

@@ -47,13 +47,15 @@
 #define MBA_VERSION_2           2                       /* the message registers at +0x100 */
 #define GSA_POLLS               30000                   /* 3 s of GSA_POLL_US */
 
+_Static_assert(HAKIOS_LGA_GSA_SLOT == GSA_SLOT, "the slot said is the slot used");
+
 static LCK_GRP_DECLARE(gsa_group, "hakios.lga_gsa");
 static LCK_MTX_DECLARE(gsa_lock, &gsa_group);            /* one command at a time, and the client's state */
 static struct gsa_client client;
 static vm_offset_t global_va, box_va, smmu_va;
 static thread_call_t start_call;
 static uint32_t mode;
-static bool ready;
+static bool started, ready;
 
 static uint32_t
 blk_rd(void *ctx, uint32_t off)
@@ -81,10 +83,27 @@ buffer_sync(void *ctx __unused, void *buffer, uint32_t size, bool wrote __unused
 	FlushPoC_DcacheRegion((vm_offset_t)buffer, size);
 }
 
+static bool begin(void);
+static bool look(void);
+
+/* once, under gsa_lock: at the start, or when somebody asks before that */
+static void
+start_locked(void)
+{
+	if (!started) {
+		started = true;
+		ready = look() && mode >= 2 && begin();
+	}
+}
+
 static const char *
 refusal(void)
 {
-	return mode < 3 ? "lga_gsa=3 is not on the command line" : ready ? NULL : "the security processor's mailbox is not started";
+	if (mode < 3) {
+		return "lga_gsa=3 is not on the command line";
+	}
+	start_locked();
+	return ready ? NULL : "the security processor's mailbox is not started";
 }
 
 const char *
@@ -192,7 +211,7 @@ static void
 start(thread_call_param_t a __unused, thread_call_param_t b __unused)
 {
 	lck_mtx_lock(&gsa_lock);
-	ready = look() && mode >= 2 && begin();
+	start_locked();
 	lck_mtx_unlock(&gsa_lock);
 }
 

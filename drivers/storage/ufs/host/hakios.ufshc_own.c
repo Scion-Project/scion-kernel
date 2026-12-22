@@ -93,6 +93,7 @@ ufshc_release(const char *why)
 	for (uint64_t t = mach_absolute_time(); hc_in_flight != 0 && hc_us_since(t) < 2000000;) {
 		IOSleep(1);
 	}
+	hc_encrypt_end();
 	hc_put_back(&r);
 	hc_put_back_print(why, &r, false);
 	hc_in = false;
@@ -410,6 +411,7 @@ hc_own_give_back(void)
 			    s->utrd[2] & 0xff);
 		}
 	}
+	hc_encrypt_end();
 	if (hc_enabled_here) {
 		hc_write(UFSHC_UTRLRSR, 0);
 		hc_write(UFSHC_IE, hc_uefi_ie);
@@ -450,6 +452,7 @@ hc_quiesce(void)
 		}
 	}
 	if (!hc_usable) {
+		hc_encrypt_end();
 		return;
 	}
 	hc_closed = true;

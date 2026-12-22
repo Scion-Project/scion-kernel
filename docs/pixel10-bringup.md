@@ -327,9 +327,9 @@ flash, its real partition names, a device reset, busy or failing under load (QEM
 
 ### Inline encryption
 
-**Nothing is encrypted yet.** The kernel says in the log what the host can do (`hakios.ufshc_crypto.c`: `CAP`, `CCAP`, the capability registers and `ENC_STAT`,
-reading only, at the first look), and `hc_refusal` refuses every descriptor that asks for encryption. `tools/ufs-crypto-test.sh` checks the register fields, a slot's
-word and a request's fields on a computer. QEMU's controller has no inline encryption, so what the G5 answers is unknown until a phone run.
+**Off by default, and never run on a phone.** The kernel says in the log what the host can do (`hakios.ufshc_crypto.c`: `CAP`, `CCAP`, the capability registers and `ENC_STAT`,
+reading only, at the first look). `ufs_native_encrypt=4` would have the host encrypt the iOS partition: [pixel10-encryption.md](pixel10-encryption.md) has the steps, the keys and
+what they are worth. Without it every descriptor that asks for encryption is refused. QEMU's controller has no inline encryption, so what the G5 answers is unknown until a phone run.
 
 Read in Google's GPL-2.0 sources (GrapheneOS/kernel_pixel, branch `17-qpr2-muzel`: `soc/rdo/drivers/ufs/ufs-pixel-crypto.c`, `ufs-google.c`, `lga/ufs-regs-gen.h`,
 `soc/gs/include/linux/gsa/gsa_kdn.h`, `soc/gs/drivers/soc/google/gsa/`, `lga-base.dtsi`, `lga-mba.dtsi`); facts only, no code taken:
@@ -349,9 +349,7 @@ Read in Google's GPL-2.0 sources (GrapheneOS/kernel_pixel, branch `17-qpr2-muzel
 **Unknown until a phone run**: what the boot loader leaves in the slots, whether the GSA answers this kernel, whether that SMMU lets the buffer through as the boot
 loader leaves it, how long a wrapped key is, and whether a wrapped key made here still works after an Android update or a bootloader unlock.
 
-The keys, the mailbox client that asks the GSA for them (`lga_gsa=`) and the steps still to come: [pixel10-encryption.md](pixel10-encryption.md).
-
-**Not done, on purpose**: reading any slot (another system's can be in it), command 72, raw keys. If the GSA does not answer, AES-XTS on the CPU above the block device is the
+**Not done, on purpose**: reading or writing any slot but this kernel's own (14; the others can be another system's), command 72, raw keys. If the GSA does not answer, AES-XTS on the CPU above the block device is the
 way that needs nothing of Google's; it is not written.
 
 ### Read-only system image, in QEMU

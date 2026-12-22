@@ -87,6 +87,8 @@ storage/ufs bsd/dev/hakios.ufs_data.c
 storage/ufs bsd/dev/hakios.ufs_dev.c
 storage/ufs bsd/dev/hakios.ufshc_cmd.c
 storage/ufs bsd/dev/hakios.ufshc_crypto.c
+storage/ufs bsd/dev/hakios.ufshc_encrypt.c
+storage/ufs bsd/dev/hakios.ufs_encrypt_gsa.c
 storage/ufs bsd/dev/hakios.ufshc_exynos9810.c
 storage/ufs bsd/dev/hakios.ufshc_guard.c
 storage/ufs bsd/dev/hakios.ufshc_lga.c
@@ -116,6 +118,8 @@ storage/ufs bsd/dev/hakios.ufs_guard_frankel.h
 storage/ufs bsd/dev/hakios.ufs_gpt.h
 storage/ufs bsd/dev/hakios.ufshc_sense.h
 storage/ufs bsd/dev/hakios.ufshc_crypto.h
+storage/ufs bsd/dev/hakios.ufs_encrypt.h
+storage/ufs bsd/dev/hakios.ufs_encrypt_open.h
 storage/ufs bsd/dev/hakios.ufs_filevol.h
 storage/ufs bsd/dev/hakios.ufshc.lga.h
 storage  bsd/dev/hakios.ext4.c

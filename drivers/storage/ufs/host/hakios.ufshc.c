@@ -48,7 +48,7 @@ const struct ufshc_soc hc_socs[] = {
 		.name = "lga", .pa = 0x3c400000, .size = 0x1000, .vs_pa = 0x3c410000, .vs_size = 0x504,
 		.prd_entry = 16, .prd_max = 256u << 10, .rsp_offset = 512, .rsp_length = 512, .prdt_offset = 1024,
 		.slot_buffer = SLOT_BUFFER_DEFAULT, .default_step = 1, .read_only = true, .dma_bits = 36, .h8_exit = true, .crypto_look = true,
-		.guard = &ufs_guard_frankel, .retries = 5,
+		.guard = &ufs_guard_frankel, .retries = 5, .encrypt_ready = lga_encrypt_ready,
 		.look = lga_look, .cold = lga_cold, .nexus = lga_nexus,
 	},
 	/* QEMU's -device ufs with the lga quirks (IID, 36-bit DMA, read only): what a test can check of the entry above */

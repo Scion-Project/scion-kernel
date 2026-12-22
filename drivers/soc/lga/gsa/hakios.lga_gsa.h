@@ -10,6 +10,8 @@
 
 #include <stdint.h>
 
+#define HAKIOS_LGA_GSA_SLOT     14              /* the one key slot (hakios.gsa_msg.h says why this one) */
+
 /* a new long-term key: what is stored, and is good on this phone alone */
 const char *hakios_lga_gsa_key_make(uint8_t *key, uint32_t size, uint32_t *length);
 /* the same key wrapped for this boot, for hakios_lga_gsa_slot_set() */

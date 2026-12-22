@@ -48,6 +48,14 @@ lga_look(bool link)
 	return NULL;
 }
 
+/* the encryption engine tests itself with a slot that has no key: before it says it is right, no key goes in */
+const char *
+lga_encrypt_ready(void)
+{
+	return (vs_read(LGA_TOP_ENC_STAT) & (LGA_ENC_KAT_DONE | LGA_ENC_KAT_FAIL)) == LGA_ENC_KAT_DONE ? NULL :
+	       "the encryption engine's self-test is not done, or failed";
+}
+
 /* initiator id 1 (the high nibble of the UPIU's byte 4) in every command, as Google's driver sets it on this host */
 void
 lga_nexus(uint32_t slot, bool scsi)
