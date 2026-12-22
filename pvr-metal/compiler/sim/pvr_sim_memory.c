@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* Loads, stores and atomics, through what the caller calls memory. */
+#include "pvr_sim_parts.h"
+
+static bool
+pvr_sim_number(struct pvr_sim *sim, const uint32_t *f, enum pvr_field bank, uint32_t *out)
+{
+	*out = f[bank + 1];
+	return f[bank] == PVR_BANK_NUMBER || pvr_sim_stop(sim, "a load or store whose size is not in it");
+}
+
+static bool
+pvr_sim_atomic(struct pvr_sim *sim, const uint32_t *f, uint64_t address)
+{
+	uint32_t was, with, now, looked_for;
+
+	if ((address & 3u) != 0 || !sim->memory.read(sim->memory.owner, address, &was, sizeof(was))) {
+		return pvr_sim_stop(sim, "an atomic on memory that is not there");
+	}
+	if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA], &with)) {
+		return false;
+	}
+	switch (f[PVR_ATOMIC]) {
+	case PVR_ATOMIC_ADD: now = was + with; break;
+	case PVR_ATOMIC_EXCHANGE: now = with; break;
+	case PVR_ATOMIC_UMIN: now = with < was ? with : was; break;
+	case PVR_ATOMIC_AND: now = was & with; break;
+	case PVR_ATOMIC_COMPARE:
+		if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA] + 1u, &looked_for)) {
+			return false;
+		}
+		now = was == looked_for ? with : was;
+		break;
+	default: return pvr_sim_stop(sim, "an atomic that is not known");
+	}
+	if (!sim->memory.write(sim->memory.owner, address, &now, sizeof(now))) {
+		return pvr_sim_stop(sim, "an atomic on memory that is not there");
+	}
+	sim->stored = sim->count;
+	return f[PVR_DST_BANK] == PVR_BANK_NONE || pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST], was, PVR_SIM_MEMORY);
+}
+
+bool
+pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
+{
+	const uint32_t *f = in->field;
+	uint32_t rows, stride = 0, bytes, offset = 0, word;
+	uint64_t address;
+
+	if ((f[PVR_X7] | f[PVR_X11] | f[PVR_X26] | f[PVR_X28] | f[PVR_X30] | f[PVR_X32]) != 0 ||
+	    f[PVR_X29] != (f[PVR_OP] == PVR_MEMORY_ATOMIC)) {
+		return pvr_sim_stop(sim, "a load or store with a field that is not known");
+	}
+	if (!pvr_sim_get_pair(sim, f[PVR_ADDR_BANK], f[PVR_ADDR], &address) ||
+	    (f[PVR_OFF_BANK] != PVR_BANK_NONE && !pvr_sim_get(sim, f[PVR_OFF_BANK], f[PVR_OFF], &offset)) ||
+	    !pvr_sim_number(sim, f, PVR_ROWS_BANK, &rows) || !pvr_sim_number(sim, f, PVR_BYTES_BANK, &bytes)) {
+		return false;
+	}
+	address += offset;
+	if (f[PVR_OP] == PVR_MEMORY_ATOMIC && f[PVR_SKIP] == 0) {
+		return pvr_sim_atomic(sim, f, address);
+	}
+	if (!pvr_sim_number(sim, f, PVR_STRIDE_BANK, &stride)) {
+		return false;
+	}
+	address += (uint64_t)f[PVR_SKIP] * stride;
+	if (rows == 0 || bytes == 0 || bytes % 4 != 0 || (address & 3u) != 0) {
+		return pvr_sim_stop(sim, "a load or store that is not of whole words");
+	}
+	for (uint32_t i = 0; i < rows * (bytes / 4); i++) {
+		uint64_t at = address + (uint64_t)(i / (bytes / 4)) * stride + (uint64_t)(i % (bytes / 4)) * 4u;
+
+		if (f[PVR_OP] == PVR_MEMORY_LOAD) {
+			if (!sim->memory.read(sim->memory.owner, at, &word, 4)) {
+				return pvr_sim_stop(sim, "a load from memory that is not there");
+			}
+			if (!pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST] + i, word, PVR_SIM_MEMORY)) {
+				return false;
+			}
+		} else if (f[PVR_OP] == PVR_MEMORY_STORE) {
+			if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA] + i, &word)) {
+				return false;
+			}
+			if (!sim->memory.write(sim->memory.owner, at, &word, 4)) {
+				return pvr_sim_stop(sim, "a store to memory that is not there");
+			}
+			sim->stored = sim->count;
+		} else {
+			return pvr_sim_stop(sim, "something else than a load or a store");
+		}
+	}
+	return true;
+}

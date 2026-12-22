@@ -106,7 +106,7 @@ test_refused(void)
 	uint32_t w[PVR_ISA_WORDS];
 
 	/* temp 200 = temp 1 * temp 2 + temp 3 */
-	in.field[PVR_RPT] = 1;
+	in.field[PVR_WHEN] = 1;
 	in.field[PVR_DST_BANK] = in.field[PVR_S0_BANK] = in.field[PVR_S1_BANK] = in.field[PVR_S2_BANK] = PVR_BANK_TEMP;
 	in.field[PVR_DST] = 200; in.field[PVR_S0] = 1; in.field[PVR_S1] = 2; in.field[PVR_S2] = 3;
 	in.field[PVR_DST_FMT] = in.field[PVR_S0_FMT] = in.field[PVR_S1_FMT] = in.field[PVR_S2_FMT] = 2;
@@ -122,7 +122,7 @@ test_refused(void)
 	{ struct pvr_instruction b = in; b.field[PVR_BYTES] = 4; CHECK(nothing_written(&b)); }
 	{ struct pvr_instruction b = in; b.field[PVR_SAT] = 2; CHECK(nothing_written(&b)); }
 	{ struct pvr_instruction b = in; b.kind = PVR_KINDS; CHECK(nothing_written(&b)); }
-	CHECK(pvr_isa_has(PVR_MEMORY, PVR_BYTES) && !pvr_isa_has(PVR_FLOAT, PVR_BYTES) && !pvr_isa_has(PVR_KINDS, PVR_RPT));
+	CHECK(pvr_isa_has(PVR_MEMORY, PVR_BYTES) && !pvr_isa_has(PVR_FLOAT, PVR_BYTES) && !pvr_isa_has(PVR_KINDS, PVR_WHEN));
 	CHECK(pvr_isa_has(PVR_FLOAT, PVR_DST_BANK) && pvr_isa_has(PVR_BITS, PVR_LUT));
 	/* no end in sight */
 	{ const uint32_t open[5] = { 0, 0, 0, 0, 0x80000000u }; struct pvr_instruction b; CHECK(pvr_isa_decode(open, 5, &b) == 0 && pvr_isa_decode(open, 0, &b) == 0); }

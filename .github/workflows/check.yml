@@ -475,6 +475,8 @@ jobs:
         run: sh tools/pvr-program-test.sh
       - name: The instructions of the Pixel 10's GPU (pvr-metal/compiler/isa) made and read against measured ones, random words, what must be refused, and a mistake in every row of the tables and seven in the code each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-isa-test.sh
+      - name: One shader instance of the Pixel 10's GPU simulated (pvr-metal/compiler/sim) and whole instructions made for it (compiler/isa/pvr_make.h, pvr_constants.h) - small shaders against the same sums in C, everything that has to stop a run, and twenty-nine mistakes each caught (sanitizers)
+        run: sh pvr-metal/tests/pvr-sim-test.sh
       - name: The interrupt of the Pixel 10's GPU firmware (hakios.pvr_irq.h) taken back before anybody looks, none lost between a look and a sleep, a line that stays up given up, and ten mistakes each caught (sanitizers)
         run: sh tools/pvr-irq-test.sh
       - name: The link to Trusty, the Pixel 10's secure side (hakios.trusty_smc.h, _ffa.h, _vring.h, _tipc.h, _link.h) against a model of Trusty that takes FF-A's descriptions apart, runs the two queues from its side and has services that echo, refuse and stay silent, and sixty-nine mistakes each caught (sanitizers)

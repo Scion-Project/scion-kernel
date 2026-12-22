@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * One instance of a shader for a PowerVR 71.x core, run on this machine: what the compiler here is tested with, since
+ * the phone is not at hand and says little when a shader is wrong.
+ *
+ * It is stricter than a GPU. A register read before anything was written to it, a result used before the instruction
+ * waited for it, an end with stores still on their way, memory the caller does not have: each stops the run with a
+ * sentence that says which. So does whatever this does not know: a guess would make a wrong compiler look right.
+ *
+ * What the instructions do was found by reading what the vendor's compiler makes of small shaders of known meaning,
+ * and by running the same shaders here against the answers a CPU gives. None of its output is in this repository.
+ */
+#ifndef PVR_SIM_H
+#define PVR_SIM_H
+
+#include "pvr_isa.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define PVR_SIM_TEMPS       256u
+#define PVR_SIM_LOCALS      16u
+#define PVR_SIM_INPUTS      128u
+#define PVR_SIM_SHAREDS     512u
+#define PVR_SIM_CHAINS      8u
+
+/* false: there is no such memory */
+struct pvr_sim_memory {
+	void *owner;
+	bool (*read)(void *owner, uint64_t address, void *out, unsigned bytes);
+	bool (*write)(void *owner, uint64_t address, const void *in, unsigned bytes);
+};
+
+/* which part of the core makes a result: each does its own work in order, none waits for another by itself */
+enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_UNITS };
+
+struct pvr_sim_register {
+	uint32_t value;
+	uint32_t made;                  /* the number of the instruction that wrote it, 0: there from the start */
+	uint8_t unit;                   /* enum pvr_sim_unit */
+	bool there;                     /* somebody wrote it */
+};
+
+struct pvr_sim {
+	struct pvr_sim_memory memory;
+	struct pvr_sim_register temp[PVR_SIM_TEMPS];
+	struct pvr_sim_register local[PVR_SIM_LOCALS];
+	struct pvr_sim_register input[PVR_SIM_INPUTS];
+	struct pvr_sim_register shared[PVR_SIM_SHAREDS];
+	struct pvr_sim_register chain[PVR_SIM_CHAINS];
+	struct pvr_sim_register predicate;
+	bool predicate_of_float;        /* a float comparison made it: the float instructions after it need no wait */
+
+	uint32_t count;                 /* instructions so far */
+	uint32_t most;                  /* stop after this many; 0: a million */
+	uint32_t through[PVR_SIM_UNITS];        /* everything up to this instruction of a unit is done */
+	uint32_t stored;                /* the last store */
+	struct { uint32_t made; uint8_t unit; } slot[6];        /* by enum pvr_issue: the last that will tell it */
+
+	unsigned at;                    /* the word the run is at, or stopped at */
+	const char *wrong;              /* why it stopped; NULL: nothing is */
+};
+
+/* a new instance: every register empty, everything through, the memory kept */
+void pvr_sim_reset(struct pvr_sim *sim);
+
+/* what was there before the shader starts */
+void pvr_sim_give(struct pvr_sim_register *reg, uint32_t value);
+
+/* from word 0 to the end instruction. false: `wrong` and `at` say what happened */
+bool pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n);
+
+#endif /* PVR_SIM_H */

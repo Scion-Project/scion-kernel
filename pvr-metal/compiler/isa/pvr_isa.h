@@ -33,17 +33,17 @@ enum pvr_kind {
 
 /* a field; which kind has which is in the tables, and one a kind does not have must stay 0 */
 enum pvr_field {
-	PVR_RPT,               /* how often it runs, 1 and up */
+	PVR_WHEN,              /* whether it runs at all: enum pvr_when */
 	PVR_ISSUE,             /* what says that it is through: enum pvr_issue */
-	PVR_WAIT_FINE,         /* a bit a counter that has to be through before it starts: the three PVR_ISSUE_FINE */
-	PVR_WAIT_SYNC,         /* ... and the two PVR_ISSUE_SYNC */
+	PVR_WAIT_FINE,         /* a bit a counter, the three PVR_ISSUE_FINE: the next instruction starts when they are through */
+	PVR_WAIT_SYNC,         /* a bit a counter, the two PVR_ISSUE_SYNC: this one starts when they are through */
 	PVR_DST_BANK,          /* enum pvr_bank */
 	PVR_DST,
-	PVR_CHAIN_BANK,        /* the result goes to the chain or a local as well: enum pvr_bank */
+	PVR_CHAIN_BANK,        /* a float: where an operand goes as well. Whole numbers: where the upper word goes. A count: the count */
 	PVR_CHAIN,             /* ... in which of its places */
 	PVR_DST_FMT,
 	PVR_SAT,
-	PVR_CHAIN_OP,
+	PVR_CHAIN_OP,          /* which operand, 0 to 2, as it lay in its register */
 	PVR_S0_BANK,
 	PVR_S0,
 	PVR_S0_FMT,
@@ -56,12 +56,12 @@ enum pvr_field {
 	PVR_S2,
 	PVR_S2_FMT,
 	PVR_S2_ABS,
-	PVR_S0_NEG,            /* the operand turned round, before that made positive, before that rounded down */
+	PVR_S0_NEG,            /* rounded down, before that turned round, before that made positive */
 	PVR_S0_FLOOR,
 	PVR_S2_NEG,
 	PVR_S2_FLOOR,
 	PVR_OP,                /* what it does: enum pvr_float_op, pvr_integer_op, pvr_memory_op, pvr_flow_op */
-	PVR_CMP,               /* enum pvr_compare for whole numbers; for floats measured only */
+	PVR_CMP,               /* enum pvr_compare for whole numbers, enum pvr_float_compare for floats */
 	PVR_CMP_TO,
 	PVR_S0_TYPE,
 	PVR_S0_PART,
@@ -70,30 +70,30 @@ enum pvr_field {
 	PVR_S1_NEG,
 	PVR_S2_TYPE,
 	PVR_S2_PART,
-	PVR_S3_BANK,
+	PVR_S3_BANK,           /* a local, a chain, or the constant 0. In logic: local 0, chain 0 or the constant 0 */
 	PVR_S3,
 	PVR_S3_TYPE,
 	PVR_X30,
-	PVR_S3_ON,
+	PVR_S3_ON,             /* the comparison is with s3: of s0 when the operation is a choice, else of the sum */
 	PVR_X32,
 	PVR_X34,
-	PVR_PRED,
-	PVR_IF_FALSE,
+	PVR_PRED,              /* the comparison is kept as the condition. Logic: whether nothing is left */
+	PVR_IF_FALSE,          /* with PVR_CMP_ON: which operand is the result, 0 to 3 */
 	PVR_IF_TRUE,
 	PVR_DST_TYPE,
-	PVR_X39,
+	PVR_WRITES,            /* 1: a result is kept */
 	PVR_CMP_ON,
-	PVR_X18,
-	PVR_X19,
-	PVR_X20,
-	PVR_X21,
-	PVR_X22,
-	PVR_X23,
-	PVR_X24,
-	PVR_LUT,               /* sixteen bits: the answer for each combination */
+	PVR_MASK_WIDTH,        /* first operand of the logic: a mask so wide, PVR_BITS_... and which byte */
+	PVR_MASK_PLACE,        /* ... and so far up. With PVR_NO_MASK: the operand itself */
+	PVR_NO_MASK,
+	PVR_LEFT_BY,           /* how far PVR_LANE1_LEFT shifts */
+	PVR_LANE1,             /* second operand of the logic: enum pvr_lane1 */
+	PVR_LANE1_HOW,         /* enum pvr_lane1_how */
+	PVR_LANE2_S3,          /* the third is s3, not s2. The fourth is s0 */
+	PVR_LUT,               /* sixteen bits: the answer for each combination, the first operand counting 1, the second 2 */
 	PVR_X27,
-	PVR_COUNT,
-	PVR_SHIFT,
+	PVR_COUNT,             /* enum pvr_count, of s0, into the chain */
+	PVR_SHIFT,             /* what the logic made, shifted right by s0: enum pvr_shift */
 	PVR_X31,
 	PVR_SRC_BANK,
 	PVR_SRC,
@@ -103,12 +103,14 @@ enum pvr_field {
 	PVR_SRC2,
 	PVR_X16,
 	PVR_X17,
+	PVR_X22,
 	PVR_FMT_BANK,
 	PVR_FMT,               /* the pair of formats */
 	PVR_N_BANK,
 	PVR_N,
 	PVR_SRC_NEG,
 	PVR_SRC_ABS,
+	PVR_X12,
 	PVR_X13,
 	PVR_FN,                /* enum pvr_math_fn */
 	PVR_X7,
@@ -118,18 +120,18 @@ enum pvr_field {
 	PVR_ADDR_BANK,
 	PVR_ADDR,              /* the first of the two registers with the address */
 	PVR_OFF_BANK,
-	PVR_OFF,               /* a branch: how many words on */
-	PVR_COUNT_X_BANK,
-	PVR_COUNT_X,           /* how many rows */
+	PVR_OFF,               /* bytes. A branch: how many words on from its own first */
+	PVR_ROWS_BANK,
+	PVR_ROWS,              /* how often it is done, the registers one after the other */
 	PVR_BYTES_BANK,
-	PVR_BYTES,             /* ... of a store or a load */
-	PVR_COUNT_Y_BANK,
-	PVR_COUNT_Y,
-	PVR_X25,
+	PVR_BYTES,             /* of a row */
+	PVR_STRIDE_BANK,
+	PVR_STRIDE,            /* ... and how many bytes on each time */
+	PVR_SKIP,              /* rows left out before the first: a small offset, in strides */
 	PVR_X26,
 	PVR_X28,
 	PVR_X29,
-	PVR_COND,              /* when the branch is taken */
+	PVR_COND,              /* when the branch is taken: enum pvr_when_branch */
 	PVR_X8,
 	PVR_FIELDS
 };
@@ -137,16 +139,22 @@ enum pvr_field {
 /* where an operand is */
 enum pvr_bank {
 	PVR_BANK_NONE = 0,
-	PVR_BANK_CHAIN = 1,     /* what the instruction before put into its chain */
-	PVR_BANK_LOCAL = 2,     /* a few registers that do not outlive a wait */
+	PVR_BANK_CHAIN = 1,     /* what the instruction before put aside, or any before it: eight places */
+	PVR_BANK_LOCAL = 2,     /* a few registers the next arithmetic instruction can read without a wait */
 	PVR_BANK_TEMP = 4,      /* a shader instance's own registers */
 	PVR_BANK_INPUT = 5,     /* ... those filled before it started */
 	PVR_BANK_SHARED = 7,    /* one set for all instances of a job */
 	PVR_BANK_CONSTANT = 8,  /* a table of common numbers, 0 the number 0 */
+	PVR_BANK_SPECIAL = 10,  /* what the core knows of the instance */
 	PVR_BANK_NUMBER = 12,   /* the field is the number itself */
+	PVR_BANK_NEXT = 13,     /* PVR_CHAIN_BANK only: the register after PVR_DST */
 };
 
+enum pvr_when { PVR_ALWAYS = 1, PVR_IF_CLEAR = 2, PVR_IF_SET = 3 };     /* the condition of the last comparison kept */
+
 enum pvr_issue { PVR_ISSUE_NONE, PVR_ISSUE_SYNC0, PVR_ISSUE_SYNC1, PVR_ISSUE_FINE0, PVR_ISSUE_FINE1, PVR_ISSUE_FINE2 };
+
+enum pvr_float_format { PVR_FORMAT_HALF = 0, PVR_FORMAT_HIGH_HALF = 1, PVR_FORMAT_FLOAT = 2 };
 
 /* s0 * s1 + s2, and what is left of it: the other two are the constant 0 or not looked at */
 enum pvr_float_op {
@@ -160,7 +168,69 @@ enum pvr_float_op {
 	PVR_FLOAT_FRACT = 11,
 };
 
+enum pvr_float_compare {
+	PVR_FLOAT_NE = 0,
+	PVR_FLOAT_EQ = 1,
+	PVR_FLOAT_NAN = 2,
+	PVR_FLOAT_INF = 3,
+	PVR_FLOAT_GT = 4,
+	PVR_FLOAT_GE = 5,
+	PVR_FLOAT_LE = 6,
+	PVR_FLOAT_LT = 7,
+};
+
+/* s0 + s1; s0 * s2; s0 * s2 + s1; s0, or one of the others after a comparison */
 enum pvr_integer_op { PVR_INTEGER_ADD = 0, PVR_INTEGER_MUL = 1, PVR_INTEGER_MAD = 2, PVR_INTEGER_SELECT = 3 };
+
+/* the upper word of a wide s0 is s2, that of a wide s1 is s3; of a narrow one PVR_S0_PART says which byte or half */
+enum pvr_type {
+	PVR_TYPE_U8, PVR_TYPE_S8, PVR_TYPE_U16, PVR_TYPE_S16, PVR_TYPE_U32, PVR_TYPE_S32, PVR_TYPE_U64, PVR_TYPE_S64
+};
+
+enum pvr_compare {
+	PVR_COMPARE_ZERO = 0,
+	PVR_COMPARE_GT_ZERO = 1,
+	PVR_COMPARE_GE_ZERO = 2,
+	PVR_COMPARE_EQ = 3,
+	PVR_COMPARE_GT = 4,
+	PVR_COMPARE_GE = 5,
+	PVR_COMPARE_NE = 6,
+	PVR_COMPARE_LT = 7,
+	PVR_COMPARE_LE = 8,
+};
+
+/* where a mask's width, its place or a distance to shift by is: one of these, and 0 to 3 for the byte (five bits of it) */
+enum pvr_bits_number { PVR_BITS_S0 = 0, PVR_BITS_S1 = 4, PVR_BITS_S2 = 8, PVR_BITS_NOTHING = 12 };
+
+enum pvr_lane1 { PVR_LANE1_S0 = 0, PVR_LANE1_S1 = 2, PVR_LANE1_S2 = 4, PVR_LANE1_S3 = 6 };
+
+enum pvr_lane1_how { PVR_LANE1_REVERSED = 1, PVR_LANE1_LEFT = 2, PVR_LANE1_PLAIN = 3 };
+
+enum pvr_shift {
+	PVR_SHIFT_NONE = 0,
+	PVR_SHIFT_RIGHT = 2,
+	PVR_SHIFT_RIGHT_SIGNED = 3,
+	PVR_SHIFT_RIGHT_SIGNED_HALF = 4,        /* bit 15 is the sign */
+	PVR_SHIFT_RIGHT_SIGNED_FIELD = 5,       /* the top bit of the mask is; PVR_NO_MASK: bit PVR_MASK_WIDTH from s0 on */
+};
+
+/* bits that are set; the place of the first one from the top; how many are clear above it. None is set: -1 for these */
+enum pvr_count { PVR_COUNT_SET = 0, PVR_COUNT_TOP = 1, PVR_COUNT_ABOVE = 3 };
+
+/* PVR_FMT with PVR_FMT_BANK a number; PVR_N says how many registers of floats belong to it */
+enum pvr_conversion {
+	PVR_FLOAT_TO_S32 = 0x1e,
+	PVR_FLOAT_TO_SNORM16 = 0x27,
+	PVR_FLOAT_TO_U32 = 0x32,
+	PVR_FLOAT_TO_UNORM16 = 0x39,
+	PVR_FLOAT_TO_UNORM8 = 0x3b,
+	PVR_S32_TO_FLOAT = 0x42,
+	PVR_S8_TO_FLOAT = 0x46,
+	PVR_U16_TO_FLOAT = 0x52,
+	PVR_U32_TO_FLOAT = 0x54,
+	PVR_U8_TO_FLOAT = 0x5a,
+	PVR_UNORM8_TO_FLOAT = 0x5f,
+};
 
 enum pvr_math_fn {
 	PVR_MATH_RCP = 0,
@@ -169,11 +239,23 @@ enum pvr_math_fn {
 	PVR_MATH_EXP2 = 5,
 	PVR_MATH_SIN = 8,
 	PVR_MATH_COS = 10,
+	PVR_MATH_ATAN = 12,
 };
 
-enum pvr_memory_op { PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5 };
+enum pvr_memory_op { PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5, PVR_MEMORY_ATOMIC = 6 };
+
+enum pvr_atomic_op {
+	PVR_ATOMIC_ADD = 0,
+	PVR_ATOMIC_EXCHANGE = 2,
+	PVR_ATOMIC_COMPARE = 3,         /* the new value, then the one it has to find */
+	PVR_ATOMIC_UMIN = 4,
+	PVR_ATOMIC_AND = 8,
+};
 
 enum pvr_flow_op { PVR_FLOW_BRANCH = 0, PVR_FLOW_WAIT = 10, PVR_FLOW_END = 12 };
+
+/* PVR_COND. Instances that go different ways need nothing else: the core keeps track */
+enum pvr_when_branch { PVR_BRANCH_ALWAYS = 0, PVR_BRANCH_IF_CLEAR = 5, PVR_BRANCH_IF_SET = 6 };
 
 struct pvr_instruction {
 	enum pvr_kind kind;
