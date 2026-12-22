@@ -91,9 +91,7 @@ slots, two counters and two positions. There are two kinds that matter:
 The AoC sees the reserved memory at `0x98000000`, so addresses given to it are translated. The mailboxes are twenty
 pages from `0x0b4a0000`.
 
-**Playing.** Commands go to the queue `audio_output_control`: the speaker's endpoint set up, a source bound to the TDM port of
-the speakers, the port's format, the source started. Samples go into the ring of `audio_playback`*n*. **Recording** is the
-same through `audio_input_control` (the microphones' power, then the capture started) and the ring of `audio_capture`*n*.
+**Playing** and **recording** are laid out step by step in [the next section but one](#the-phones-own-firmware-can-it-be-used).
 In this kernel that would be three pieces, in the layers of [architecture.md](architecture.md): the shared area as a codec with a model (`drivers/soc/aoc/`), the
 loader and mailbox beside it, and an audio client that gives `/dev/hakios-audio` its sink through the speakers' guard,
 as `hakios.exynos_abox.c` does on the Galaxy S9.
@@ -111,11 +109,118 @@ amplifiers' bit clock or of the microphones' clock.** There is no second way in:
 | Firmware of our own on the AoC | the GSA checks the signature |
 | The PCM registers of the AoC written from the main CPU | not in any public source, and its domain is the firmware's |
 
-What would unblock it is a decision, not code: letting the owner's own phone provide its firmware from its vendor
-partition at install time, as is done for the display and DSP firmware of the POCO X5 Pro 5G (nothing would be in this repository). It also has a cost on this
-phone: once the AoC runs it owns the pads of the touch screen and the sensors, which a driver of ours would then have to share.
+What would unblock it is the owner's decision to let the phone's own firmware be used, and then an answer to why it did not come
+up on the one phone where a kernel other than Android's tried. Both are the next section.
 
 What can make sound without the AoC, later: USB-C headphones through the USB host controller, and Bluetooth. Neither is written for this phone.
+
+## The phone's own firmware: can it be used?
+
+The question: the AoC with its stock, signed firmware, unchanged, read at run time from the phone's own Android partition, as
+the GPU's is ([`hakios.lga_gpu_fw.h`](../drivers/soc/lga/hakios.lga_gpu_fw.h)). Nothing of it would be in this repository, and
+the signature check would stay as it is: the GSA does it, and this kernel only hands the file over.
+
+**The answer: loading it looks feasible; that it then runs is not shown.** On a Pixel 10 Pro the GSA accepted the stock file from
+a kernel that is not Android's, twice, and the secure side reported the AoC running. In both boots the firmware then
+said nothing for the 12 seconds it was given, and its port's notes have no cause yet. So the first
+half is known to work on the sister phone and the second half is open.
+
+How each point is known: **source** is Google's published kernel modules or the stock device tree, read; **10 Pro** is a line a
+Pixel 10 Pro printed, in the public notes of its port (see Sources); **guess** is a conclusion of ours. Nothing is from a Pixel 10.
+
+### Who loads it, who checks it
+
+| Point | Known from |
+|---|---|
+| Android's kernel driver loads the firmware. It asks for the file `aoc.bin`; whether by itself at start or when told through sysfs is a setting, off unless given | source |
+| The file is `vendor/firmware/aoc.bin` on this phone | the file list of LineageOS's device tree for it |
+| The driver refuses a file that has no signature, before the GSA sees it | source |
+| The GSA copies the header, checks it, closes the body's memory to everyone else, checks the body, and leaves it ready to start. The body stays closed afterwards; the header's copy can be thrown away | source |
+| The body has to be where the signed header says; that is the reserved memory's start | source |
+| There are two headers: 4 KiB (command 90), and 20 KiB with a second, post-quantum signature (another command, with the sizes too). The file says which it has | source |
+| The 10 Pro's file has the 4 KiB header, is 24.8 MB, and was accepted in 50 ms with command 90 | 10 Pro |
+| This phone's file has the same header | guess |
+| An unlocked boot loader does not make the GSA refuse Google's own file | 10 Pro: it was started with `fastboot boot` |
+| Starting is a message to Trusty, not to the GSA's mailbox | source; 10 Pro |
+
+### Does the boot loader leave it running?
+
+| Point | Known from |
+|---|---|
+| Google's driver has no path for an AoC that already runs: it always loads | source |
+| Its power domains are on from the start; that is power, not firmware | source, the device tree |
+| Asked at the start of a boot, the secure side answers 0, "inactive", and the shared area's first word is 0 | 10 Pro, two boots |
+| The same on this phone | guess, a strong one; the first test below asks |
+
+So there is nothing to attach to: whoever wants the AoC has to load it.
+
+### Mailboxes, queues, rings
+
+| Point | Known from |
+|---|---|
+| Twenty mailbox pages from `0x0b4a0000`, 4 KiB apart, one interrupt each (SPI 0 for the first). They carry no message (`payload-size` 0): they are doorbells, in both directions. The block is the one [`hakios.mba_q.h`](../drivers/soc/lga/hakios.mba_q.h) describes; the twentieth is the AoC saying it crashed | source |
+| The first interrupt after the start, with the number `0xa0c00a0c` in the shared area, means "up" | source |
+| Which mailbox a service uses is in its flags: the low byte is the mailbox, the next one its number for sorting (255: the same) | source |
+| A queue message rings the doorbell; bytes put in a ring do not, unless the ring's flags ask for it | source |
+| How far a ring was played or filled is read from its counters. Android looks every 10 ms unless the service has an interrupt of its own | source |
+| Every command is answered in the queue it went to. Four bytes back are an error code. No answer in time and Android restarts the AoC | source |
+
+**Playback**, by command number (all to `audio_output_control`; source):
+
+| # | Step | Command |
+|---|---|---|
+| 1 | the ring of `audio_playback`*n* emptied | none: its counters |
+| 2 | the endpoint *n* set up: rate, sample size, fixed or floating point, channels, playback; then its buffer | 206, then 298 |
+| 3 | the endpoint bound to the speakers' sink (number 0, which is the first TDM port) | 271 |
+| 4 | samples written into the ring, the write counter moved on | none |
+| 5 | the source on | 201 |
+| 6 | to stop: the source off, the binding taken away | 201, 271 |
+
+No command says what the TDM port looks like: the driver's port functions are empty, so slots and bit clock are fixed inside the firmware (guess), and
+the amplifiers have to be set to match it (source: the device tree's numbers in [the wiring](#the-wiring)).
+
+**Capture** (all to `audio_input_control`; source):
+
+| # | Step | Command |
+|---|---|---|
+| 1 | which microphones and in what order, rate, format, periods of 10 ms, four of them | 224 |
+| 2 | the microphones on, the built-in ones as the input | 208 |
+| 3 | the ring of `audio_capture`*n* emptied, then the data started | none, then 293 |
+| 4 | samples read out of the ring, the read counter moved on | none |
+| 5 | to stop: the microphones off | 209 |
+
+Android can also power each microphone by itself (203); whether the firmware has them on without it is not known.
+
+### What stands in the way
+
+1. **It did not come up on the 10 Pro.** The load was accepted, the start was answered with "running" (2), and the first word of the shared
+   area still was the parameter block's number, `0x0a0cda7a`, 12 seconds later. The port's notes name two differences from
+   Android, neither shown to be the cause: Trusty's own interrupt was not served, so its calls ended by running into their time limits (the
+   start took 3 s, on Android 12 ms); and three of the 28 parameters were 0 where Android has values (the chip's revision, its product,
+   and one that by its name is about calls and the memory). Our Trusty link is polled too, so the first of the two is ours as well.
+2. **Two supplies.** Android turns on the sensors' 1.8 V and 3.3 V before it loads. Both were off at the start on the 10 Pro. This project does
+   not write to a rail without the owner's word, so a load has to wait for that.
+3. **What it takes over.** Once it runs, the pads of the touch screen and of the sensors are the AoC's (source: its device tree node and pin tables), and
+   a touch driver of ours would lose its bus or have to ask for it.
+4. **The file has to be there.** 24.8 MB is a lot for a boot image; it would be read from the root file system at `/fw/`, as the GPU's file is.
+5. **Protection of the speakers** stays what it is above: the limits are in the amplifiers and hold whatever the AoC sends.
+
+### The first test: is the AoC alive?
+
+Read-only as far as the AoC goes: nothing loaded, started, or switched. Both steps use the Trusty link that is already in the kernel.
+
+| Step | What | Code | A good answer |
+|---|---|---|---|
+| A | boot with `trusty=2 trusty_port=com.android.trusty.gsa.hwmgr.aoc` | none, it exists | the service opens the channel |
+| B | on that channel, one message of two words, {1, 0}: "what state is the AoC in?" The answer is three words: the command with its top bit set, an error, the state | about a page, and a model of the service to test it on a computer | 0 inactive, 1 loaded, 2 running |
+
+Step B is to have no way to send anything but the 0: the same command with a 1 is the start. The shared area is not read, whatever the answer:
+that is a separate step, and only worth it if the state is 2. What is not read-only is the link itself: Trusty keeps the message pages it is given until the
+next boot, as with the GPU's service.
+
+- **0** (expected): the page above holds on this phone, and the next step is the owner's to allow: supplies, load, start, each a boot of its own.
+- **2**: the boot loader does leave it running, and a client could attach without loading anything. That would change this page for the better.
+- **No channel**: the service has another name here, or wants something first; nothing else can be tried.
 
 ## Open until a phone has run it
 
@@ -134,3 +239,8 @@ The phone's stock device tree, from Google's factory image CP3A.261005.005 (read
 phone as GrapheneOS mirrors them (`kernel_pixel_6.12` at `5940a3171fc6`, `private/google-modules/`): `amplifiers/cs35l43` and `aoc`
 (GPL-2.0), `aoc_ipc` (GPL-2.0 or Apache-2.0), `gsa`, and the pin tables of `pinctrl-lga.c`. All were read for facts: addresses, field
 meanings, orders. No code of theirs is here, and no firmware or tuning.
+
+The Pixel 10 Pro's part: its port's public notes, `TheAndersMadsen/ios-on-pixel-10` at `803ec976174e` (Anders Madsen), read for facts:
+`devices/blazer/evidence/a7-aoc6-r3.txt` and `a7-aoc13-tlog-r1.txt` (the two boots' lines), `NOTES.md` (item 5, the differences from
+Android), `research/ios26-hw-investigation-r1/AOC.md`. The firmware's place in the vendor partition:
+`LineageOS/android_device_google_muzel`, `frankel/proprietary-files-vendor.txt`.
