@@ -85,7 +85,8 @@ dropped whole. After 25 failed reads in a row every finger is lifted and the chi
 ## Not known until a phone run
 
 1. Whether the boot loader leaves both supplies on and the reset high.
-2. Whether the CPM lets this kernel ask about the PMIC (Google's kernel asks the same questions).
+2. Whether the CPM lets this kernel ask about the PMIC (Google's kernel asks the same questions). If it will not answer, the
+   driver logs that and goes on: it opens the bus without knowing that the chip has power.
 3. Whether the chip reports in format 2 (sixteenths of a pixel; Android makes tenths of them) without being told to; format 0 is read too, and that it
    counts in panel pixels is a guess.
 4. Whether X and Y run the way the picture does. On iOS 27, Scion-Project/xnu#197 gives the HID service this panel's height;
