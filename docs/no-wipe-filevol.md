@@ -18,7 +18,7 @@ filesystem while XNU is running.
 - `/dev/filevol` reads are mapped through the validated extent list. `system_apfs=filevol`
   selects it as the system image; userland mounts it read-only by default.
 - **Writes are off on the Pixel 10.** Since the write guard of its flash
-  (`drivers/storage/ufs/hakios.ufs_guard.h`), `userdata` is a partition that is never
+  (`drivers/storage/ufs/guard/hakios.ufs_guard.h`), `userdata` is a partition that is never
   written, by any route: with `ufs_native_ro=0` the controller's driver refuses the
   extents, says so, and `/dev/filevol` is read only. What follows describes the route's
   own checks, which stay in the code behind the guard.

@@ -64,11 +64,12 @@ export QEMU_EXTRA="-drive file=$OUT/ufs-lun0.img,if=none,id=lu0,format=raw,reado
 
 # run NAME ARGS...: one start of the kernel. It has to end by itself: the kernel restarts the machine (PSCI through the
 # shim, drivers/soc/lga/restart/hakios.lga_restart.c), which ends QEMU. A machine still there after SECS is ended here and fails.
+# wdt=-1: XNU's checks on how long interrupts stay masked read the host's clock here: a busy Mac failed them, not the kernel.
 run() {
 	name=$1
 	shift
 	rm -f "$OUT/ram.bin"
-	socs/lga/shim/qemu-test.sh "$SECS" adt_layer=s9 cpus=2 ufs_native=4 ufs_native_soc=lga-qemu ufs_native_ro=1 \
+	socs/lga/shim/qemu-test.sh "$SECS" adt_layer=s9 wdt=-1 cpus=2 ufs_native=4 ufs_native_soc=lga-qemu ufs_native_ro=1 \
 		ufs_native_step=5 rd=ufsroot0 ufs_root=userdata "$@" > "$OUT/$name.log" 2>&1 &
 	pid=$!
 	waited=0

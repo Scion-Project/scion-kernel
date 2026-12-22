@@ -1,5 +1,5 @@
 /*
- * The GNSS side of the Galaxy S9's BCM4775 (the same chip as the sensor hub, drivers/input/ssp/hakios.ssp.c): the byte
+ * The GNSS side of the Galaxy S9's BCM4775 (the same chip as the sensor hub, drivers/input/ssp/hub/hakios.ssp.c): the byte
  * formats of the one question this port's kernel may ask it, "is the measurement engine there, and in which state", and
  * of its answer. Plain C with no kernel in it, so that tools/gnss_meif_test.c can check it on a computer.
  *

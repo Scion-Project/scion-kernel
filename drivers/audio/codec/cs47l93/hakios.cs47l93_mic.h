@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The Galaxy S9's microphones as the CS47L93's driver switches them (drivers/audio/codec/hakios.cs47l93.c): which of the
+ * The Galaxy S9's microphones as the CS47L93's driver switches them (drivers/audio/codec/cs47l93/hakios.cs47l93.c): which of the
  * codec's inputs each one is on, the registers that power it and take it away again, in order, and its gain with a
  * hard cap. Plain C with no kernel headers (a codec, tools/arch-layers.conf), checked on a computer by
  * tools/mic_test.c (tools/mic-test.sh) against the register values a phone has logged.

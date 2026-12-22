@@ -71,7 +71,7 @@ Line numbers are those of `Scion-Project/android_kernel_samsung_exynos9810` at `
 | `osfmk/arm/cpu_common.c` | `ml_cpu_can_exit()`: cores 5-7 with `m3off=2` and `processor_exit=1` (every core was "required online" on SWEET) |
 | `bsd/dev/hakios.exynos_cpufreq.c` | the policy, the test verbs, offline cores neither measured nor counted, the rule's inputs (below) |
 | `bsd/dev/herolte_ufs.c` | `kern.sweetwdog_test` and its two ages get CTLFLAG_KERN: the USB console's `sysctl` could not reach them (EPERM) |
-| scion-kernel `drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h` | the rule's second way (below); `tools/exynos_cpufreq_ceiling_test.c` checks it (1439 checks) |
+| scion-kernel `drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h` | the rule's second way (below); `tools/exynos_cpufreq_ceiling_test.c` checks it (1439 checks) |
 
 | Boot-argument | |
 |---|---|

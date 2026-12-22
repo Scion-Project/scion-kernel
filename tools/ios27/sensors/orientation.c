@@ -12,7 +12,7 @@
  * replaces that manager's start, stop, blocking read and "available" in backboardd, and works the orientation out
  * itself.
  *
- * From what. The kernel's sensor-hub driver (drivers/input/ssp/hakios.ssp.c, boot-arg shub=6) hands the hub's samples
+ * From what. The kernel's sensor-hub driver (drivers/input/ssp/hub/hakios.ssp.c, boot-arg shub=6) hands the hub's samples
  * out on /dev/hakios-sensors (userland/src/hakios.sensors.h). Without that device this library does nothing at all:
  * no method is replaced. The accelerometer and the gyroscope themselves reach iOS as HID events from the kernel
  * (the fork's SweetHIDSensors.cpp, boot-arg shub_hid); this is only the orientation.

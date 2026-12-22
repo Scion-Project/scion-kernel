@@ -33,7 +33,7 @@ DRIVERS = {
     "acpm": (("EXYNOS_ACPM", "drivers/soc/exynos/hakios.exynos_acpm.c"),),
     "ufs": (("UFS", "drivers/storage/ufs/hakios.ufshc*"),),   # the controller is several files: all of them
     "usb": (("EXYNOS_USB", "drivers/usb/exynos/hakios.exynos_usb.c"),),
-    "dpu": (("EXYNOS_DPU", "drivers/display/dpu/hakios.exynos_dpu.c"),),
+    "dpu": (("EXYNOS_DPU", "drivers/display/dpu/exynos/hakios.exynos_dpu.c"),),
     "gpu": (("MALI", "drivers/gpu/mali/hakios.mali.c"),),
     "mfc": (("EXYNOS_MFC", "drivers/media/mfc/hakios.exynos_mfc.c"),),
     "usi": (("EXYNOS_HSI2C", "drivers/soc/exynos/hakios.exynos_hsi2c.c"), ("EXYNOS_SPI", "drivers/soc/exynos/hakios.exynos_spi.c")),
