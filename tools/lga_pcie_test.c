@@ -72,6 +72,11 @@ pads(void)
 	CHECK(!lga_pad_function(&b, 3, 9) && !lga_pad_function(&b, 4, 1) && pad_writes == 0 && padreg[3][1] == 1, "a function or a pad there is not");
 	padreg[3][2] = 0xa;             /* driven low from here */
 	CHECK(!lga_pad_function(&b, 3, 1) && pad_writes == 0 && padreg[3][1] == 1, "a pad this kernel is driving is not handed to a block");
+
+	padreg[3][0] = 0x35;
+	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "its input let in, the drive strength kept");
+	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "already let in: nothing written");
+	CHECK(!lga_pad_input(&b, 4) && pad_writes == 1, "nor on a pad there is not");
 	padreg[3][1] = 0;
 	padreg[3][2] = 0;
 }

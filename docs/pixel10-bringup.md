@@ -29,7 +29,7 @@ fastboot boot xnu-frankel.img  ->  ABL  ->  socs/lga/shim  ->  xnuloader ("frank
 | 7. Picture from CoreAnimation | the lock screen | **guess**: the software route is QEMU's; the kernel's frame kicker (below) | whether its two writes start a frame |
 | 8. The system image | SpringBoard | read-only UFS driver for Google's host, GPT, mount, to the home screen in QEMU (below) | whether ABL leaves the host up; DMA; everything on the phone |
 
-No GPU, no touch, no USB, no modem are in this list on purpose (USB has its own section below). Storage is a second route, below ("Storage: the system image off `userdata`").
+No GPU, no touch, no USB, no modem are in this list on purpose (USB and touch have their own sections below). Storage is a second route, below ("Storage: the system image off `userdata`").
 
 ## CPU rasterizer: portable core, not yet connected to the Pixel
 
@@ -411,6 +411,11 @@ the boot loader left them.
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
 microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+
+## The touch screen
+
+[pixel10-touch.md](pixel10-touch.md): the chip is on an SPI bus the main CPU has at the start, and has a driver (`lga_touch=`; 1 a look, 2 the fingers to the
+log, 3 to iOS). Not run on a phone.
 
 ## What iOS 27 would need for this phone
 

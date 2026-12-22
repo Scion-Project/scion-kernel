@@ -439,6 +439,8 @@ LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c
 LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a panic does not restart the phone: its text stays on the screen (hold Power to leave)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
+LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
@@ -875,7 +877,7 @@ TORCH_MA	arg	torch_ma	User space	k	starlte_torch.c
 TORCH_MAX_S	arg	torch_max_s	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c,starlte_torch.c	
 TORCH_SECS	arg	torch_secs	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c	
 TOUCH_COALESCE	arg	touch_coalesce	Touch and buttons	k	hakios.input.c	a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
-TOUCH_DARK_POLL	arg	touch_dark_poll	Touch and buttons	k	hakios.s6sy761.c	
+TOUCH_DARK_POLL	arg	touch_dark_poll	Touch and buttons	k	hakios.lga_touch.c,hakios.s6sy761.c	
 TOUCH_FAULT	arg	touch_fault	User space	u	inject.c	the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 TOUCH_FLIP	arg	touch_flip	Touch and buttons	k	hakios.goodix.c	
 TOUCH_LAT	arg	touch_lat	GPU and display	ku	HakiosMetalCA.m,MiniIOMobileFramebuffer.cpp,eagl.c,hakios.goodix.c,hakios.gpu.cpp,hakios.input.c,inject.c,inject_sb.c	logs each wait of 1 ms or more as tl: f KIND US at US, for tools/frames.py

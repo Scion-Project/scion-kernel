@@ -456,6 +456,8 @@ lga_restart_after	k
 lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
+lga_touch	k
+lga_touch_trace	k
 lga_usb	k
 loader_platform	klu
 loader_return_after	kl
