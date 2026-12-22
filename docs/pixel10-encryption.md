@@ -32,8 +32,8 @@ Only the one partition `ufs_native_allow=` names, and only through the [write gu
 judged twice just before it is sent (`hc_command_refusal`):
 
 - **outside the partition** a command that asks for encryption is refused, reads of Android's partitions too;
-- **the partition's data** goes through slot 14 with the right data unit number (the block's number in the partition), and only once the key has been proven. In the clear: never. A closed
-  partition is not even read;
+- **the partition's data** goes through slot 14 with the right data unit number (the block's number in the partition), and only once the key has been proven. Never written in
+  the clear; read so only at the start, to see whether anything is there. A closed partition is not even read;
 - **its last four blocks** are the encryption's own, and the block device ends before them: the witness (a known text, encrypted), one block never used, and the record of the key, twice.
 
 A partition is **opened** when the GSA takes the key of its record, the witness comes out right through the key, and does not come out right without it. It is **made** only where there is no record and

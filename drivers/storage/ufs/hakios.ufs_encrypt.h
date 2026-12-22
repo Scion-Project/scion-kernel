@@ -7,7 +7,8 @@
  *
  *   outside the partitions   never encrypted: a command that names a key slot is refused, a read of Android's too
  *   a partition's data       only with this kernel's slot and the right data unit number, and only once its key has been
- *                            proven (UFS_ENCRYPT_OPEN). In the clear: never, in no state
+ *                            proven (UFS_ENCRYPT_OPEN). Written in the clear: never, in no state; read so only while
+ *                            it is looked at whether anything is there (UFS_ENCRYPT_LOOKING)
  *   its last four blocks     the witness (a known text, encrypted: how a key is proven), one never used, and two copies of
  *                            the record that holds the wrapped key, in the clear (hakios.ufs_encrypt_open.h)
  *
