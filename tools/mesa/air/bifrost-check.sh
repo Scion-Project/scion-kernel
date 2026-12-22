@@ -280,6 +280,25 @@ for want in "@load_subgroup_invocation" "(0x3)" "@load_subgroup_id" "@load_workg
 done
 echo "bifrost-check: quad-group inputs translate and compile"
 
+echo "== AIR compare-exchange =="
+# translated, compiled for Bifrost, and run word by word (a swapped operand or a lost write-back compiles too)
+for n in cas_device_cs cas_threadgroup_cs; do
+   grep -q "^OK $BC_DIR/$n.bc " "$WORK/sweep.log" ||
+      { echo "bifrost-check: $n did not compile" >&2; grep "$n" "$WORK/sweep.log" >&2; exit 1; }
+done
+eval cc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-type-limits \
+   -Wno-missing-field-initializers $CFLAGS "$AIR_DIR/air_cas_test.c" \
+   -o "$WORK/air_cas_test" $LFLAGS $LFLAGS -lz -lm -lpthread
+"$WORK/air_cas_test" "$BC_DIR/cas_device_cs.bc" "$BC_DIR/cas_threadgroup_cs.bc" "$BC_DIR/cas_ordered_cs.bc"
+
+echo "== AIR vertex amplification inputs =="
+got=$("$AIR2NIR" --eval "$BC_DIR/amplification_fs.bc" 2>&1 | sed -n 's/^  out  *//p')
+[ "$got" = "0 1 11 12" ] ||
+   { echo "bifrost-check: amplification id and count are '$got', want '0 1 11 12'" >&2; exit 1; }
+grep -q "^REFUSED $BC_DIR/amplification_cs.bc .*air.amplification_id" "$WORK/sweep.log" ||
+   { echo "bifrost-check: an amplification_id in a kernel was not refused" >&2; exit 1; }
+echo "bifrost-check: [[amplification_id]] is 0 and [[amplification_count]] 1; a kernel's is refused"
+
 echo "== AIR clip_distance vertex outputs =="
 nir6=$("$AIR2NIR" "$BC_DIR/clip_dist_vs.bc" clip6_vs 2>&1)
 printf '%s\n' "$nir6" | grep -q "VARYING_SLOT_CLIP_DIST0" && printf '%s\n' "$nir6" | grep -q "VARYING_SLOT_CLIP_DIST1" ||

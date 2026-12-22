@@ -26,20 +26,6 @@
 #include "nir_builtin_builder.h"
 #include "util/u_math.h"
 
-/* the dot-separated parts of an air.* name, after "air." */
-#define AIR_MAX_PARTS 8
-/* 48 and not 32: air.normalize_function_constant_predicate's first part is 37
- * characters, and at 32 split_name refused the whole name rather than the
- * operation -- "a name this cannot take apart", which reads like a malformed
- * module and was a buffer. It is the longest part in Apple's own vocabulary
- * list (section 3.2); the longest multi-part name there,
- * air.next_intersection_query.instancing.triangle_data, has no part over 14.
- */
-struct air_name {
-   unsigned num;
-   char part[AIR_MAX_PARTS][48];
-};
-
 static bool
 split_name(const char *name, struct air_name *out)
 {
@@ -942,126 +928,6 @@ fc_defined_op(struct air_ctx *c, const struct air_inst *in)
     */
    bool defined = air_fc_is_defined(c, p->ptr.binding);
    air_set(c, &in->base, air_val_ssa(c, nir_imm_bool(&c->b, defined)));
-   return true;
-}
-
-/* -- atomics ------------------------------------------------------------ */
-
-static bool
-atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n)
-{
-   /* air.atomic.{global,local}.<op>[.<sign>].<type>(ptr, value?, order,
-    * scope, volatile)
-    */
-   if (n->num < 3)
-      return air_error(c, "intrinsic: an atomic without a name");
-   const char *where = n->part[1];
-   const char *op = n->part[2];
-   bool is_signed = n->num >= 5 ? is_signed_part(n->part[3]) : true;
-
-   struct air_val *pv = air_get(c, in->operands[1]);
-   if (!pv)
-      return false;
-   if (pv->kind != AIR_VAL_PTR)
-      return air_error(c, "intrinsic: an atomic on something that is not a pointer");
-   struct air_ptr p = pv->ptr;
-
-   bool shared = !strcmp(where, "local");
-   if (shared != (p.class == AIR_PTR_SHARED))
-      return air_error(c, "intrinsic: air.atomic.%s on %s memory", where,
-                       p.class == AIR_PTR_SHARED ? "threadgroup" : "device");
-
-   nir_def *off = p.offset ? p.offset : nir_imm_int(&c->b, 0);
-
-   /* Compare-exchange, refused before the memory order is read -- because its
-    * arguments are in different places and reading them as the others' gave a
-    * sentence about the wrong thing. Its signature, decoded from the call
-    * sites so that implementing it needs no second reading:
-    *
-    *   i32 air.atomic.<global|local>.cmpxchg.weak.i32(
-    *          ptr object, ptr expected, i32 desired,
-    *          i32 success_order, i32 failure_order, i32 scope, i1 volatile)
-    *
-    * so the order this used to read as argument 3 is the DESIRED VALUE, which
-    * is not a constant, and 4 modules of Resident Evil 4 were told "with a
-    * memory order that is not a constant" about an operation this does not
-    * implement at all.
-    *
-    * THE RESULT IS THE OBJECT'S OLD VALUE and not a boolean, which is read off
-    * what the callers do with it rather than from the name: Metal's
-    * atomic_compare_exchange_weak_explicit returns bool, and every call site
-    * here instead feeds the result to `icmp ne i32 %expected, %result` and
-    * then re-loads *expected -- the weak-CAS retry loop HLSL's
-    * InterlockedCompareExchange compiles to. A lowering is three operations
-    * (load *expected, nir_atomic_op_cmpxchg, store the old value back through
-    * `expected`, whose conditional-on-failure store may be unconditional
-    * because on success it writes the value already there), and what stops it
-    * is not the operation but the check: nothing in tools/air/atomiccheck.py
-    * can make a wrong compare-exchange show, and an atomic that is only
-    * compiled is the one kind this project will not claim.
-    */
-   if (!strcmp(op, "cmpxchg"))
-      return air_error(c, "intrinsic: air.atomic.%s.cmpxchg -- compare-exchange, whose "
-                          "result is the old value and whose `expected` is a pointer "
-                          "this does not write back yet", where);
-
-   /* The memory order, which this lowering is right for exactly one value of.
-    * That argument is Metal's memory_order, and every atomic in the corpus
-    * passes 0 -- memory_order_relaxed. A relaxed load or store of an aligned
-    * 32-bit word is a plain load or store, which is what happens below, and a
-    * relaxed read-modify-write needs no barrier either. A stronger order would
-    * need one that is not emitted, so rather than ignore the argument and be
-    * quietly wrong on a shader that asks for more, refuse it by name. Read
-    * through air_const_uint because a zero arrives as CST_CODE_NULL about as
-    * often as as an integer.
-    */
-   unsigned iorder = !strcmp(op, "load") ? 2 : 3;
-   uint64_t order;
-   if (in->num_operands <= iorder ||
-       !air_const_uint(in->operands[iorder], &order))
-      return air_error(c, "intrinsic: air.atomic.%s.%s with a memory order that is "
-                          "not a constant", where, op);
-   if (order != 0)
-      return air_error(c, "intrinsic: air.atomic.%s.%s with memory_order %u; only "
-                          "relaxed (0) is translated, and a stronger one needs a "
-                          "barrier this does not emit", where, op, (unsigned)order);
-
-   if (!strcmp(op, "load")) {
-      nir_def *r = air_load_ptr(c, p, in->base.type, 0);
-      if (!r)
-         return false;
-      air_set(c, &in->base, air_val_ssa(c, r));
-      return true;
-   }
-   if (!strcmp(op, "store")) {
-      nir_def *v = air_get_ssa(c, in->operands[2]);
-      return v && air_store_ptr(c, p, v, 0);
-   }
-
-   nir_atomic_op aop;
-   if (!strcmp(op, "add")) aop = nir_atomic_op_iadd;
-   else if (!strcmp(op, "min")) aop = is_signed ? nir_atomic_op_imin : nir_atomic_op_umin;
-   else if (!strcmp(op, "max")) aop = is_signed ? nir_atomic_op_imax : nir_atomic_op_umax;
-   else if (!strcmp(op, "and")) aop = nir_atomic_op_iand;
-   else if (!strcmp(op, "or")) aop = nir_atomic_op_ior;
-   else if (!strcmp(op, "xor")) aop = nir_atomic_op_ixor;
-   else if (!strcmp(op, "xchg")) aop = nir_atomic_op_xchg;
-   else return air_error(c, "intrinsic: atomic %s", op);
-
-   nir_def *v = air_get_ssa(c, in->operands[2]);
-   if (!v)
-      return false;
-   nir_def *r;
-   if (shared) {
-      r = nir_shared_atomic(&c->b, v->bit_size, off, v, .atomic_op = aop);
-   } else if (p.class == AIR_PTR_SSBO) {
-      r = nir_ssbo_atomic(&c->b, v->bit_size, nir_imm_int(&c->b, p.binding), off, v,
-                          .atomic_op = aop);
-   } else {
-      return air_error(c, "intrinsic: an atomic on a pointer that is not a buffer");
-   }
-   if (in->base.type && in->base.type->kind != AIR_TYPE_VOID)
-      air_set(c, &in->base, air_val_ssa(c, r));
    return true;
 }
 
@@ -2721,7 +2587,7 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
    if (n.num >= 2 && !strcmp(n.part[0], "simdgroup") && !strcmp(n.part[1], "barrier"))
       return barrier_op(c, in, true);
    if (!strcmp(n.part[0], "atomic"))
-      return atomic_op(c, in, &n);
+      return air_atomic_op(c, in, &n);
    if (!strcmp(n.part[0], "discard_fragment"))
       return discard_op(c, in);
    /* air.get_read_sampler(): the sampler operand the iOS 26+ form of air.read_texture_* carries (texture, read

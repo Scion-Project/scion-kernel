@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c and air_intrinsics.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -369,5 +369,22 @@ nir_def *air_fc_load(struct air_ctx *c, struct air_ptr ptr, unsigned comps,
 bool air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *name);
 /* a call of a function defined in this module, folded in by nir_inline_functions */
 bool air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *name);
+
+/* the dot-separated parts of an air.* name, after "air." */
+#define AIR_MAX_PARTS 8
+/* 48 and not 32: air.normalize_function_constant_predicate's first part is 37
+ * characters, and at 32 split_name refused the whole name rather than the
+ * operation -- "a name this cannot take apart", which reads like a malformed
+ * module and was a buffer. It is the longest part in Apple's own vocabulary
+ * list (section 3.2); the longest multi-part name there,
+ * air.next_intersection_query.instancing.triangle_data, has no part over 14.
+ */
+struct air_name {
+   unsigned num;
+   char part[AIR_MAX_PARTS][48];
+};
+
+/* air_atomics.c: air.atomic.{global,local}.* */
+bool air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
 
 #endif /* AIR_PRIVATE_H */

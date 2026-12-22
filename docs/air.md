@@ -4431,7 +4431,7 @@ The 31 refusals and the 6 unbindable, grouped, with the number of modules each n
 | 222 | 7 | **SIMD-group and quad operations** — `simd_broadcast_first`, `simd_ballot`, `simd_all`, `simd_is_helper_thread`, `simd_shuffle`, `quad_shuffle_xor` |
 | 183 | 7 | **inverse trigonometric and hyperbolic** — `fast_acos`, `fast_asin` (in two widths), `fast_atan`, `fast_sinh`, `fast_cosh`, `tanh` |
 | 28 | 2 | **depth compare sampling** — `sample_compare_depth_2d{,_array}`. ~~Refused on purpose~~ **translated now**, with the comparison checked on real texels in both directions (section 3.3). The module count is the one measured when the refusal was there; the library is not on this machine to re-measure |
-| 8 | 2 | **atomic compare-exchange** — `atomic.{global,local}.cmpxchg.weak.i32` |
+| 8 | 2 | **atomic compare-exchange** — `atomic.{global,local}.cmpxchg.weak.i32`. **Translated since 22 December 2026** (relaxed order only; `tools/mesa/air/air_cas_test.c` runs it) |
 | 4 | 1 | **`air.get_sample_position`** |
 | 1 | 6 | **indirect command buffers** — `reset_render_command`, `set_pipeline_state_render_command`, `set_{vertex,fragment}_buffer_render_command`, `draw_indexed_primitives_render_command`: one compute kernel in the whole library encodes draws on the GPU |
 
@@ -4459,8 +4459,8 @@ The same 37 flat, in the order of what closing one buys — the module count is 
 | 14 | `air.simd_broadcast_first.s.i32` | no case in the dispatcher |
 | 10 | `air.gather_texture_2d_array.v4f32` | air.gather_texture_2d_array with a 2-component coordinate, wanting 3 |
 | 9 | `air.write_texture_2d_array.u.v4i32` | argument 3 is not a constant |
-| 8 | `air.atomic.local.cmpxchg.weak.i32` | atomic cmpxchg |
-| 6 | `air.atomic.global.cmpxchg.weak.i32` | atomic cmpxchg |
+| 8 | `air.atomic.local.cmpxchg.weak.i32` | ~~atomic cmpxchg~~ — translated |
+| 6 | `air.atomic.global.cmpxchg.weak.i32` | ~~atomic cmpxchg~~ — translated |
 | 4 | `air.get_sample_position.v2f32` | no case in the dispatcher |
 | 4 | `air.simd_shuffle.u.i16` | no case in the dispatcher |
 | 3 | `air.quad_shuffle_xor.u.i32` | no case in the dispatcher |
