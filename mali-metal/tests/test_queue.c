@@ -313,11 +313,14 @@ case_handler_commits(void)
  * only the waiting thread could is not (1 / false, at once). */
 static NmbCommandBuffer *hw_cb[3];
 static int hw_r[6] = {-1, -1, -1, -1, -1, -1};
+static bool hw_committed; /* all three are: a wait for one not committed yet is another case (refused), and a race */
 
 static void
 hw_a_completed(void *context)
 {
    (void)context;
+   while (!__atomic_load_n(&hw_committed, __ATOMIC_ACQUIRE))
+      usleep(100);
    hw_r[0] = mmd_command_buffer_wait(hw_cb[1], 0);       /* B: only this thread completes it: 1 */
    hw_r[1] = mmd_command_buffer_wait(hw_cb[0], 0);       /* A itself: its status is set, 0 */
    hw_r[2] = mmd_command_buffer_wait_scheduled(hw_cb[2]); /* C: the submit thread schedules it: true */
@@ -356,6 +359,7 @@ case_handler_waits(void)
    for (int i = 0; i < 3; i++)
       if (!mmd_command_buffer_commit(hw_cb[i]))
          return 1;
+   __atomic_store_n(&hw_committed, true, __ATOMIC_RELEASE);
    qt_wait_completed(3);
    for (int i = 0; i < 3; i++)
       mmd_command_buffer_release(hw_cb[i]);
