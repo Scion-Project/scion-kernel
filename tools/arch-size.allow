@@ -17,7 +17,7 @@ drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2413  # #625: +58, bt_
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
-drivers/display/dpu/hakios.exynos_dpu.c                   1239  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
+drivers/display/dpu/hakios.exynos_dpu.c                   1226  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
 drivers/display/panel/hakios.s6e3ha8_gamma.h               913
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1372

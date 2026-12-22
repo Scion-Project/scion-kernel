@@ -6,12 +6,12 @@
  * the refresh count. The driver itself is unchanged and is still what the display service sets up (probe, memory,
  * attach); this only puts its three per-frame calls behind the interface the Pixel 10's controller is behind too.
  *
- * Registered on a SoC with a DECON (its table has DECON_PA), and nowhere else.
+ * Registered when that driver's probe has found the DECON as it expects it (hakios_scanout_probe: the display service
+ * asks for it with fb_flip, fb_dpp, fb_zc or fps_log), and so never on a phone without one, whatever its kernel is built
+ * with.
  */
 
 #include <stdint.h>
-#include <kern/startup.h>
-#include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.disp_core.h"
 #include "hakios.scanout.h"
@@ -43,12 +43,8 @@ static const struct hakios_disp_ops exynos_ops = {
 	.latched = exynos_latched,
 };
 
-__startup_func
-static void
-exynos_disp_init(void)
+void
+hakios_exynos_disp_found(void)
 {
-	if (HAKIOS_SOC_HAS(DECON_PA)) {
-		(void)hakios_disp_register(&exynos_ops, NULL, EXYNOS_PANEL_HZ, 0);
-	}
+	(void)hakios_disp_register(&exynos_ops, NULL, EXYNOS_PANEL_HZ, 0);
 }
-STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, exynos_disp_init);

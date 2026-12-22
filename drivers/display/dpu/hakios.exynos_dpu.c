@@ -101,21 +101,7 @@
 #define HAKIOS_DEVICE           "starlte"
 #endif
 
-/* the display driver's side (MiniIOMobileFramebuffer.cpp); stand-ins in drivers/core/hakios.stubs.c */
-int hakios_scanout_probe(uint64_t fb_phys, uint32_t width, uint32_t height, uint32_t rowbytes);
-int hakios_scanout_memory(uint64_t bytes, unsigned count, uint64_t *phys);
-int hakios_scanout_attach(int mode, const uint64_t *phys, unsigned count, uint32_t width, uint32_t height,
-    uint32_t rowbytes, unsigned shown);
-int hakios_scanout_flip(unsigned index);
-int hakios_scanout_latched(void);
-void hakios_scanout_detach(const char *why);
-uint32_t hakios_scanout_refreshes(void);
-int hakios_scanout_carve(uint64_t bytes, uint64_t *phys);
-void hakios_scanout_uncarve(uint64_t phys);
-int hakios_scanout_carved(uint64_t phys);
-int hakios_scanout_show(uint64_t phys, uint32_t rowbytes);
-int hakios_scanout_planes(uint64_t upper, uint32_t upper_rowbytes, uint64_t lower, uint32_t lower_rowbytes, uint32_t x,
-    uint32_t y, uint32_t w, uint32_t h);
+#include "hakios.scanout.h"              /* this file's calls, and the display core's table over them */
 
 #define DECON_PA                EXYNOS_DECON_PA
 #define DPP_PA                  EXYNOS_DPP_PA
@@ -346,6 +332,7 @@ hakios_scanout_probe(uint64_t fb_phys, uint32_t width, uint32_t height, uint32_t
 	boot_data_path_1 = path1;
 	channel_type = boot_type;
 	probed = 1;
+	hakios_exynos_disp_found();
 	say("exynos_dpu: probe: as expected (window %u on %s reading the boot framebuffer, command mode, running; the "
 	    "boot channel's IDMA enable reads %x, not checked): flips and the scaler may be asked for\n", win,
 	    type_name[boot_type], rd(idma(boot_type), IDMA_ENABLE));
