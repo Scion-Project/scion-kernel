@@ -156,6 +156,9 @@ lga_dpu_init(void)
 	}
 	if (!elsewhere) {
 		smmu_read();
+	} else {
+		smmu.read = true;       /* a test's memory has no SMMU in front of it */
+		smmu.state = DC9X00_SMMU_OFF;
 	}
 	if (dump != 0) {
 		lga_dpu_report(&dc, &smmu);

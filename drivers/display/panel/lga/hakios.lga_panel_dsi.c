@@ -79,7 +79,7 @@ lga_dsi_read(uint8_t dcs, uint8_t *out, uint32_t want, uint32_t *n)
 
 	*n = 0;
 	if (dcs != GS_DCS_GET_POWER_MODE && dcs != GS_DCS_EXTINFO_0 && dcs != GS_DCS_EXTINFO_1 && dcs != GS_DCS_EXTINFO_2 &&
-	    dcs != GS_DCS_GET_BRIGHTNESS) {
+	    dcs != GS_DCS_GET_BRIGHTNESS && dcs != GS_DCS_GET_PPS) {
 		return EPERM;
 	}
 	if (wait_status(LGA_DSI_CRI_BUSY, 0, CRI_TIMEOUT_US) != 0) {

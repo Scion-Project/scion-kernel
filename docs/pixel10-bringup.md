@@ -196,7 +196,8 @@ the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`), on by default on the ph
 says where a DSI host is. **Written and host-tested; not run on a Pixel 10.**
 
 **Which panel.** A frankel carries one of two panels, and its device tree lists both (`lga-frankel-display.dtsi`: `google,gs-flea` and `google,gs-fleb`,
-DSI at 756 Mbps); the boot loader picks one. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
+DSI at 756 Mbps); the boot loader picks one, and the driver asks the panel itself which it is: its picture parameter set (DCS 0xA2, the panel's own
+copy of the DSC settings) names the slice, 540 x 101 on a flea and 540 x 24 on a fleb. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
 differ in their vendor command sets, their DSC slice height (flea 101 lines, fleb 24), their porches and their brightness ranges:
 
 | | flea | fleb |
@@ -226,10 +227,10 @@ It uses the command interface (CRI) of the DSI host the boot loader left running
 | Brightness | a level 0-255 becomes DCS 0x51 with a DBV inside the panel's normal range, high byte first; the first four are read back with 0x52 |
 | Sleep (`hakios_disp_power(false)`) | display off (0x28), sleep in (0x10), with the panel's waits (flea 0 and 120 ms, fleb 100 and 120 ms; a panel that is not known gets the longer). The core starts no frame meanwhile. The rails and the reset line are not touched: the panel sleeps powered |
 | Wake (`hakios_disp_power(true)`) | sleep out (0x11), 120 ms, display on (0x29); then the rate and the brightness it had are sent again |
-| Rate (`hakios_disp_set_hz`, `lga_panel_hz=60\|120`) | flea: `F0 5A 5A`, `83 08` (60 Hz) or `83 00` (120 Hz), `F7 2F`, `F0 A5 A5`; fleb: `2F 02` (60 Hz) or `2F 00` (120 Hz), then the empty command. Only for a panel that is known (`lga_panel_kind=`); never on fleb at revision EVT1.1 or with its revision unread (Google's driver sends that revision a 71-byte table too, which is not here). Not sent unless asked: the panel stays at the rate the boot loader left, and the display core measures it |
+| Rate (`hakios_disp_set_hz`, `lga_panel_hz=60\|120`) | flea: `F0 5A 5A`, `83 08` (60 Hz) or `83 00` (120 Hz), `F7 2F`, `F0 A5 A5`; fleb: `2F 02` (60 Hz) or `2F 00` (120 Hz), then the empty command. Only for a panel that is known; never on fleb at revision EVT1.1 or with its revision unread (Google's driver sends that revision a 71-byte table too, which is not here). **120 is sent at start** (`lga_panel_hz=0`: nothing, the panel stays at the rate the boot loader left); the display core measures what came of it from the panel's pulses, and iOS is told that and not what was asked |
 
-`lga_panel_kind=1` says flea, `=2` fleb. Without it only the DBVs inside every normal range of both panels are sent (184-3427), so a wrong guess cannot
-reach high brightness mode on either, and no rate is set. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the
+`lga_panel_kind=1` says flea, `=2` fleb, for a panel that does not answer 0xA2 or answers something else. Such a panel, without it, gets only the DBVs inside every normal range of both panels (184-3427), so a wrong guess cannot
+reach high brightness mode on either, and no rate. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the
 panel answers its power mode with "sleep out, display on"; the only stores are to the CRI's header and payload FIFOs; the only commands sent are the ones
 above: no init sequence, no high brightness mode, no vendor command but the two panels' rate commands. Level 0 is the range's bottom, not "pixels off" as
 in Google's drivers. The rate and sleep commands are from the same MIT panel drivers (`flea_change_frequency()`, `fleb_change_frequency()`,
@@ -245,7 +246,7 @@ same display block, a different panel).
 ends, 12-bit DBVs); the revision decode for every build code; every level's DBV, for every panel and revision and for "either", inside the normal range,
 never in high brightness mode, never darker for a higher level; the 0x51 bytes against the 0x51 commands Google's drivers send whole (flea's AOD levels 0x016D
 and 0x02F5, fleb's 0x0EF2 = 3826, its normal top); the CRI words; the rate and sleep sequences byte for byte against Google's, the list of commands that may be
-sent against every one-, two- and three-byte command, and each command as its DSI packet; 44 mistakes put into copies of the headers, each caught.
+sent against every one-, two- and three-byte command, and each command as its DSI packet; 48 mistakes put into copies of the headers, each caught.
 **Not checked anywhere**: whether a rate command alone changes the rate without the rest of Google's mode set (its drivers also retune the tearing-effect
 width); whether the panel keeps its state across sleep in and out with its rails on (the rate and brightness are sent again in case not); which rate the
 boot loader leaves; that this host takes CRI commands while the boot loader's frames
@@ -253,9 +254,17 @@ run (on the 10 Pro it did); the replies' exact data types on this panel; which p
 
 **First run on a Pixel 10** (after the bring-up checklist's steps 1 to 7, on a phone whose data is expendable): boot with `lga_panel=1` and read the log's
 `lga_panel:` lines (power mode, extinfo, revision, DBV now). If the power mode reads with bits 4 and 2 set, boot again with `lga_panel=2
-lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. Record the
-extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set. With the kind set, `lga_panel_hz=60` and then `=120`: the log's
-`lga_panel: ... Hz set` line, and the display core's five-second line should measure the new rate from the pulses.
+lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. The
+`lga_panel:` lines say which panel answered and that 120 Hz was sent, and the display core's five-second line should measure 120 from the pulses;
+`lga_panel_hz=60` is the way back.
+
+**iOS at 120 Hz.** iOS's display service (the fork's `SweetFramebuffer.cpp`, `SweetFramebufferPace.h`) waits at its start for the panel's driver to be
+through and takes the rate the core measured. At more than 60 Hz it says so as an iPhone 14 Pro does: `supports-apt` in the device tree's `disp0`, and in
+`IOMFBDisplayRefresh` the shortest interval and the length of a step, half a refresh. CoreAnimation then draws up to 120 frames a second and holds what has
+not asked for more to 60, as on the iPhone. At 60 Hz `supports-apt` is left out: with it apps would be held to 30. Its ticks come from the core, right
+after each refresh, so a frame has the whole refresh to be drawn in. Frames go into two buffers in turn and are shown whole (`SweetFramebufferFlip.h`): one
+takes about 7 of the 8.3 ms to be sent, and drawn into the buffer that is being sent it would show torn. `sweetfb_flip=0` is one buffer, as before, and so
+is a core that does not take the second one (a controller behind its SMMU).
 
 ## Storage: read only, unless a partition of this port's own is named
 

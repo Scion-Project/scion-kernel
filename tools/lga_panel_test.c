@@ -206,6 +206,27 @@ rates(void)
 		CHECK((lga_panel_hz_seq(GS_PANEL_FLEB, GS_REV_MP, hz) != 0) == (hz == 60 || hz == 120));
 	}
 
+	/* which panel, by the parameters its frames are compressed with: 2424 lines of 1080 in slices of 540 by 101 or 24 */
+	{
+		uint8_t pps[LGA_PANEL_PPS_BYTES] = { 0x12, 0, 0, 0x89, 0x30, 0x80, 0x09, 0x78, 0x04, 0x38, 0, 101, 0x02, 0x1C };
+
+		CHECK(lga_panel_kind_of_pps(pps, sizeof(pps)) == GS_PANEL_FLEA);
+		pps[11] = 24;
+		CHECK(lga_panel_kind_of_pps(pps, sizeof(pps)) == GS_PANEL_FLEB);
+		CHECK(lga_panel_kind_of_pps(pps, sizeof(pps) - 1) == LGA_PANEL_EITHER);
+		CHECK(lga_panel_kind_of_pps(0, sizeof(pps)) == LGA_PANEL_EITHER);
+		/* any other number in any of the eight bytes is neither panel */
+		for (uint32_t i = 6; i < LGA_PANEL_PPS_BYTES; i++) {
+			uint8_t was = pps[i];
+
+			for (uint32_t v = 0; v < 256; v++) {
+				pps[i] = (uint8_t)v;
+				CHECK(v == was || (i == 11 && v == 101) || lga_panel_kind_of_pps(pps, sizeof(pps)) == LGA_PANEL_EITHER);
+			}
+			pps[i] = was;
+		}
+	}
+
 	/* both rates fit the link: 1080 x 2424 at 8 bits a pixel compressed is 2.5 Gbit/s at 120 Hz against 3 Gbit/s */
 	for (int k = 0; k < GS_PANEL_COUNT; k++) {
 		CHECK(lga_panel_hz_fits(k, 60) && lga_panel_hz_fits(k, 120) && !lga_panel_hz_fits(k, 240));

@@ -12,10 +12,9 @@
  *   sleep       display off and sleep in; sleep out and display on, with the panel's waits, then the brightness and the
  *               rate it had (a panel is not relied on to keep them across sleep). The panel's rails and its reset line
  *               are not touched: the panel sleeps powered.
- *   rate        the panel's own commands for 60 and 120 Hz. Only for a panel that is known (lga_panel_kind=) and a
- *               revision whose commands are all here (hakios.gs_panels.h: hz_more_rev). Not sent unless asked for
- *               (lga_panel_hz=, or the display service through hakios_disp_set_hz): the panel stays at the rate the
- *               boot loader left, which the display core measures.
+ *   rate        the panel's own commands for 60 and 120 Hz: 120 once the panel has answered. Only for a panel that is
+ *               known and a revision whose commands are all here (hakios.gs_panels.h: hz_more_rev); any other stays at
+ *               the rate the boot loader left (60), which the display core measures either way.
  *
  * On by default on the phone (hakios.lga_board.h), nowhere else unless lga_panel_dsi= says where a DSI host is.
  *
@@ -24,11 +23,11 @@
  *                 0xDB, 0xDC: the build code gives the revision, as Google's driver decodes it) and the brightness the
  *                 boot loader set (0x52). Nothing is written but the DSI host's command FIFO for those reads.
  *   lga_panel=2   (the default) the same, then the brightness, the sleep and the rate as above.
- *   lga_panel_kind=1 flea, =2 fleb: which panel (the boot loader's device tree knows; this does not read it). Without it,
- *                 only DBVs inside the normal range of both panels, at every revision, are sent (184-3427), sleep uses
- *                 the longer of the two panels' waits, and no rate is set.
+ *   lga_panel_kind=1 flea, =2 fleb: which panel, whatever it answers. Without it the panel is asked (its compression
+ *                 parameters differ: lga_panel_kind_of_pps); one that does not say gets only DBVs inside the normal range
+ *                 of both panels, at every revision (184-3427), the longer of the two panels' waits, and no rate.
  *   lga_panel_brightness=N   the level set once the panel has answered.
- *   lga_panel_hz=60|120       the rate set once the panel has answered.
+ *   lga_panel_hz=60|120|0     the rate set once the panel has answered (120 when not given; 0: none, the boot loader's stays).
  *   lga_panel_dsi=BASE        the DSI host elsewhere (a QEMU test with RAM there).
  *
  * Nothing is written unless the panel answers a read of its power mode with "sleep out, display on" (bits 4 and 2).
@@ -62,7 +61,7 @@ static uint32_t mode = MODE_DRIVE;      /* lga_panel= */
 static int kind = LGA_PANEL_EITHER;
 static uint8_t rev = GS_REV_UNKNOWN;
 static int start_level = -1;
-static uint32_t start_hz;               /* lga_panel_hz= */
+static uint32_t start_hz = 120;         /* lga_panel_hz= */
 static uint32_t sets, wakes;
 static thread_call_t probe_call;
 /* what the panel was last told, to tell it again after sleep. Under the lock. */
@@ -193,22 +192,38 @@ static const struct hakios_disp_panel_ops panel_ops = {
 	.set_hz = panel_set_hz,
 };
 
+/* held: the lock. Which panel, unless lga_panel_kind= said: by the parameters its frames are compressed with */
 static void
-probe(thread_call_param_t a __unused, thread_call_param_t b __unused)
+ask_kind(void)
+{
+	uint8_t pps[LGA_PANEL_PPS_BYTES] = { 0 };
+	uint32_t n = 0;
+	int error;
+
+	if (kind != LGA_PANEL_EITHER) {
+		return;
+	}
+	error = lga_dsi_read(GS_DCS_GET_PPS, pps, sizeof(pps), &n);
+	kind = error == 0 ? lga_panel_kind_of_pps(pps, n) : LGA_PANEL_EITHER;
+	say("lga_panel: compression parameters: %u bytes (%d), picture %u x %u, slices %u x %u: %s\n", n, error, pps[8] << 8 | pps[9],
+	    pps[6] << 8 | pps[7], pps[12] << 8 | pps[13], pps[10] << 8 | pps[11], panel_name());
+}
+
+/* held: the lock. Who the panel is and how it stands; reads only. Is it awake and showing? */
+static bool
+ask(void)
 {
 	uint8_t pm = 0, id[3] = { 0, 0, 0 }, br[2] = { 0, 0 };
 	uint32_t n;
 	int error;
 	uint16_t lo, hi;
 
-	lck_mtx_lock(&lga_panel_mtx);
 	say("lga_panel: DSI host: id %x version %x mode status %x core status %x\n", lga_dsi_reg(LGA_DSI_CORE_ID),
 	    lga_dsi_reg(LGA_DSI_VERSION), lga_dsi_reg(LGA_DSI_MODE_STATUS), lga_dsi_reg(LGA_DSI_CORE_STATUS));
 	error = lga_dsi_read(GS_DCS_GET_POWER_MODE, &pm, 1, &n);
 	if (error != 0 || n < 1) {
 		say("lga_panel: the panel did not answer its power mode (%d): nothing more is sent\n", error);
-		lck_mtx_unlock(&lga_panel_mtx);
-		return;
+		return false;
 	}
 	for (int i = 0; i < 3; i++) {
 		if (lga_dsi_read((uint8_t)(GS_DCS_EXTINFO_0 + i), &id[i], 1, &n) != 0) {
@@ -216,22 +231,23 @@ probe(thread_call_param_t a __unused, thread_call_param_t b __unused)
 		}
 	}
 	rev = lga_panel_rev(id[1]);
+	ask_kind();
 	error = lga_dsi_read(GS_DCS_GET_BRIGHTNESS, br, 2, &n);
 	lga_panel_range(kind, rev, &lo, &hi);
 	say("lga_panel: power mode %x; extinfo %02x%02x%02x, build code %x: revision %s; panel %s; DBV now %u%s; range %u-%u\n",
-	    pm, id[0], id[1], id[2], id[1], lga_panel_rev_name(rev),
-	    kind == LGA_PANEL_EITHER ? "flea or fleb (lga_panel_kind= not given)" : gs_panels[kind].name,
+	    pm, id[0], id[1], id[2], id[1], lga_panel_rev_name(rev), panel_name(),
 	    error == 0 && n == 2 ? lga_panel_dbv_of_reply(br) : 0, error == 0 && n == 2 ? "" : " (not read)", lo, hi);
 	awake = (pm & PM_AWAKE) == PM_AWAKE;
-	lck_mtx_unlock(&lga_panel_mtx);
 	if (!awake) {
 		say("lga_panel: the panel is not awake (sleep out and display on): nothing is sent to it\n");
-		return;
 	}
-	if (mode < MODE_DRIVE) {
-		say("lga_panel: read only (lga_panel=1): brightness, sleep and rate not taken\n");
-		return;
-	}
+	return awake;
+}
+
+/* the panel answered: its brightness is iOS's from now on, its sleep and its rate the display core's */
+static void
+take(void)
+{
 	if (hakios_panel_register(kind == GS_PANEL_FLEB ? "lga:fleb" : kind == GS_PANEL_FLEA ? "lga:flea" : "lga:flea/fleb",
 	    panel_set) != 0) {
 		say("lga_panel: another panel driver holds the brightness\n");
@@ -240,12 +256,26 @@ probe(thread_call_param_t a __unused, thread_call_param_t b __unused)
 	}
 	if (hakios_disp_panel_register(&panel_ops, NULL) != 0) {
 		say("lga_panel: another panel driver is the display core's\n");
-		return;
-	}
-	if (start_hz != 0) {
+	} else if (start_hz != 0) {
 		/* through the core, which then paces frames at the new rate */
 		(void)hakios_disp_set_hz(start_hz);
 	}
+}
+
+static void
+probe(thread_call_param_t a __unused, thread_call_param_t b __unused)
+{
+	bool answers;
+
+	lck_mtx_lock(&lga_panel_mtx);
+	answers = ask();
+	lck_mtx_unlock(&lga_panel_mtx);
+	if (answers && mode < MODE_DRIVE) {
+		say("lga_panel: read only (lga_panel=1): brightness, sleep and rate not taken\n");
+	} else if (answers) {
+		take();
+	}
+	hakios_disp_panel_settled();
 }
 
 __startup_func
@@ -272,6 +302,7 @@ lga_panel_init(void)
 		say("lga_panel: no mapping of %llx: nothing started\n", base);
 		return;
 	}
+	hakios_disp_panel_coming();
 	probe_call = thread_call_allocate(probe, NULL);
 	thread_call_enter(probe_call);
 }

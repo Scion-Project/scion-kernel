@@ -438,7 +438,7 @@ LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
-LGA_PANEL_HZ	arg	lga_panel_hz	User space	k	hakios.lga_panel.c	the rate set once the panel has answered
+LGA_PANEL_HZ	arg	lga_panel_hz	User space	k	hakios.lga_panel.c	the rate set once the panel has answered (120 when not given; 0: none, the boot loader's stays)
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
 LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
@@ -793,6 +793,7 @@ SWEETFB_CAV	arg	sweetfb_cav	CPU, memory and boot	k	(patch)
 SWEETFB_COPYTHREADS	arg	sweetfb_copythreads	User space	k	SweetFramebuffer.cpp	
 SWEETFB_DPP	arg	sweetfb_dpp	CPU, memory and boot	k	(patch),starlte_warm.c	
 SWEETFB_FADEOFF	arg	sweetfb_fadeoff	CPU, memory and boot	k	(patch)	
+SWEETFB_FLIP	arg	sweetfb_flip	User space	k	SweetFramebufferFlip.h	
 SWEETFB_FRAMEINFO	arg	sweetfb_frameinfo	CPU, memory and boot	k	(patch)	
 SWEETFB_GPU	arg	sweetfb_gpu	User space	k	SweetFramebuffer.cpp	full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
 SWEETFB_HZ	arg	sweetfb_hz	User space	k	SweetFramebuffer.cpp	

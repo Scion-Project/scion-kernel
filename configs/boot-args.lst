@@ -821,6 +821,7 @@ sweetfb_cav	k
 sweetfb_copythreads	k
 sweetfb_dpp	k
 sweetfb_fadeoff	k
+sweetfb_flip	k
 sweetfb_frameinfo	k
 sweetfb_gpu	k
 sweetfb_hz	k
