@@ -17,7 +17,10 @@
  *               then the state of five subsystems asked for: AOC, DPU, GPU, HSIO_N, HSIO_S. Asking changes nothing
  *   lga_cpm=3   ... and the kernel's other drivers may switch power, resets and clocks through it
  *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say. The power-
- *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command)
+ *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command),
+ *               but for two pads:
+ *   lga_bt_power=1   with lga_cpm=3, the Bluetooth driver may set its chip's power switch and the line of its low-energy half
+ *               (hakios.cpm_bt_pad.h). Without it those are read only too
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
  * and nothing is written. A failure of the transport is said once and stops everything until the next boot.
  *
@@ -35,6 +38,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.lga_cpm.h"
 
@@ -198,6 +202,23 @@ hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state)
 	why = refusal();
 	if (why == NULL) {
 		why = done("a pad of the PMIC", cpm_pmic_pad_read(&client, pad, state, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_bt_pad(uint16_t pad, bool high)
+{
+	uint32_t allowed = 0;
+	const char *why;
+	if (!PE_parse_boot_argn("lga_bt_power", &allowed, sizeof(allowed)) || allowed != 1) {
+		return "lga_bt_power=1 is not on the command line";
+	}
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("one of Bluetooth's lines", cpm_bt_pad_set(&client, pad, high, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

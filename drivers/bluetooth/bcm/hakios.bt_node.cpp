@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * HakiosBluetooth: the registry entry by which iOS's bluetoothd finds the S9's Bluetooth (drivers/bluetooth/
- * hakios.bcm4361_bt.c, bt=7).
+ * HakiosBluetooth: the registry entry by which iOS's bluetoothd finds the phone's Bluetooth (hakios.bcm_bt.c, step 7).
  *
  * bluetoothd 16.5 (iPhone X build) looks for a service named "bluetooth" (the device tree's node on an iPhone) and
  * takes the controller's address from its property local-mac-address; with none, or all zeros, it says "Not a valid
@@ -20,7 +19,7 @@
 #include <IOKit/IOService.h>
 #include <libkern/c++/OSData.h>
 
-extern "C" void HakiosBTNodeStart(const uint8_t * hci_address, uint32_t speed);
+extern "C" void HakiosBTNodeStart(const uint8_t * hci_address, uint32_t speed, bool say_address);
 
 class HakiosBluetooth : public IOService
 {
@@ -29,9 +28,9 @@ class HakiosBluetooth : public IOService
 
 OSDefineMetaClassAndStructors(HakiosBluetooth, IOService);
 
-/* Once, when the chip is up, patched and its address read. */
+/* Once, when the chip is up, patched and its address read. say_address: its last two bytes may be in the log. */
 void
-HakiosBTNodeStart(const uint8_t * hci_address, uint32_t speed)
+HakiosBTNodeStart(const uint8_t * hci_address, uint32_t speed, bool say_address)
 {
 	IOService * platform = IOService::getPlatform();
 	OSDictionary * match = IOService::nameMatching("bluetooth");
@@ -72,6 +71,12 @@ HakiosBTNodeStart(const uint8_t * hci_address, uint32_t speed)
 			return;
 		}
 		node->registerService();
+	}
+	if (!say_address) {
+		IOLog("HakiosBluetooth: %s \"bluetooth\": local-mac-address (not said), transport-speed %u\n",
+		    ours ? "our" : "the device tree's", speed);
+		node->release();
+		return;
 	}
 	IOLog("HakiosBluetooth: %s \"bluetooth\": local-mac-address ..:..:..:..:%02x:%02x (its last two bytes), transport-speed %u\n",
 	    ours ? "our" : "the device tree's", mac[4], mac[5], speed);

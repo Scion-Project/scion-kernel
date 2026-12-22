@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/bcm_bt_parsers_test.c: the parsers of drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c that are in the driver
- * itself, on a computer under the sanitizers (tools/bcm-bt-parsers-test.sh takes them out of the driver as they stand
+ * tools/bcm_bt_parsers_test.c: the parsers of drivers/bluetooth/bcm (hakios.bcm_bt_scan.c, hakios.bcm_bt_trace.c) that are in
+ * the driver itself, on a computer under the sanitizers (tools/bcm-bt-parsers-test.sh takes them out of the driver as they stand
  * into bt_pieces.h). The chip passes on what radio peers send, so every count and length here is taken as hostile.
  *
  * What stands in for the kernel: say() (formats into a buffer, so that its arguments are read), the clock (a counter), strlcpy (Linux's C library has none before 2.38).
@@ -14,7 +14,7 @@
  *     a buffer of exactly 2 + length bytes, so the sanitizer stops any read past it; the list stops at SCAN_MAX
  *     devices; a name is at most 32 characters and ends;
  *   - 300000 events made from the good ones by a fixed-seed mutator, the same way;
- *   - trace_bytes() and trace_line() (bt_trace): mutated streams with the longest numbers the line can carry; the phone's
+ *   - bt_trace_bytes() and trace_line() (bt_trace): mutated streams with the longest numbers the line can carry; the phone's
  *     address in Read_BD_ADDR's reply and Write_BD_ADDR shown by its last two bytes only.
  */
 #include <stdarg.h>
@@ -88,7 +88,9 @@ absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns)
 #define CTLFLAG_LOCKED 0
 #define OID_AUTO 0
 
-static bool inquiry_done;
+#ifndef __unused
+#define __unused __attribute__((unused))
+#endif
 
 #include "bt_pieces.h"          /* the driver's own lines (tools/bcm-bt-parsers-test.sh) */
 
@@ -115,7 +117,7 @@ scan(uint8_t code, const uint8_t *params, unsigned len)
 	if (len != 0) {
 		memcpy(e + 2, params, len);
 	}
-	scan_event(e);
+	scan_event(NULL, e);
 	free(e);
 }
 
@@ -323,19 +325,19 @@ trace(void)
 
 	trace_per_s = 0;
 	before = lines;
-	trace_bytes(&trace_in, evt, sizeof(evt));
+	bt_trace_bytes(&bt_trace_in, evt, sizeof(evt));
 	CHECK(lines == before, "bt_trace off: nothing said");
 	trace_per_s = 0xffffffffu;
 	trace_skipped = 0xffffffffu;    /* the longest "(N not shown before)" */
-	trace_bytes(&trace_out, cmd, sizeof(cmd));
+	bt_trace_bytes(&bt_trace_out, cmd, sizeof(cmd));
 	CHECK(strstr(said, "H> cmd 0c03 len 0:") != NULL, "a command's line: %s", said);
 	trace_skipped = 0xffffffffu;
-	trace_bytes(&trace_in, acl, sizeof(acl));
+	bt_trace_bytes(&bt_trace_in, acl, sizeof(acl));
 	CHECK(strstr(said, "<C acl fff pb3 len 20: 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10") != NULL &&
 	    strstr(said, "(4294967295 not shown before)") != NULL && said[strlen(said) - 1] == '\n', "an ACL packet's line: %s",
 	    said);
 	for (size_t i = 0; i < sizeof(evt); i++) {
-		trace_bytes(&trace_in, evt + i, 1);
+		bt_trace_bytes(&bt_trace_in, evt + i, 1);
 	}
 	CHECK(strstr(said, "<C evt 0e len 4: 01 03 0c 00") != NULL, "an event's line, a byte at a time: %s", said);
 	{
@@ -343,22 +345,22 @@ trace(void)
 		static const uint8_t rd[] = { 0x04, 0x0e, 0x0a, 0x01, 0x09, 0x10, 0x00, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6 };
 		static const uint8_t wr[] = { 0x01, 0x01, 0xfc, 0x06, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6 };
 
-		trace_bytes(&trace_in, rd, sizeof(rd));
+		bt_trace_bytes(&bt_trace_in, rd, sizeof(rd));
 		CHECK(strstr(said, "01 09 10 00 a1 a2 .. .. .. ..") != NULL && strstr(said, "a6") == NULL, "Read_BD_ADDR: %s", said);
-		trace_bytes(&trace_out, wr, sizeof(wr));
+		bt_trace_bytes(&bt_trace_out, wr, sizeof(wr));
 		CHECK(strstr(said, "b1 b2 .. .. .. ..") != NULL && strstr(said, "b6") == NULL, "Write_BD_ADDR: %s", said);
 		{
 			static const uint8_t adv[] = { 0x04, 0x3e, 0x0c, 0x02, 0x01, 0x00, 0x00, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6,
 				0x00, 0xb0 };
 
-			trace_bytes(&trace_in, adv, sizeof(adv));
+			bt_trace_bytes(&bt_trace_in, adv, sizeof(adv));
 			CHECK(strstr(said, "c1 c2 .. .. .. ..") != NULL && strstr(said, "c6") == NULL, "an advertising report: %s",
 			    said);
 		}
 		{
 			static const uint8_t inq[] = { 0x04, 0x2f, 0x0a, 0x01, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0x01, 0x00, 0x00 };
 
-			trace_bytes(&trace_in, inq, sizeof(inq));
+			bt_trace_bytes(&bt_trace_in, inq, sizeof(inq));
 			CHECK(strstr(said, "01 d1 d2 .. .. .. ..") != NULL && strstr(said, "d6") == NULL, "an inquiry result: %s", said);
 		}
 	}
@@ -387,12 +389,12 @@ trace(void)
 		if (mut() % 4 == 0) {
 			trace_skipped = 0xffffffffu;
 		}
-		trace_bytes(mut() % 2 ? &trace_in : &trace_out, s, n);
-		if (trace_in.hlen > sizeof(trace_in.hdr) || trace_out.hlen > sizeof(trace_out.hdr)) {
-			CHECK(false, "the trace's header is %u bytes", trace_in.hlen);
+		bt_trace_bytes(mut() % 2 ? &bt_trace_in : &bt_trace_out, s, n);
+		if (bt_trace_in.hlen > sizeof(bt_trace_in.hdr) || bt_trace_out.hlen > sizeof(bt_trace_out.hdr)) {
+			CHECK(false, "the trace's header is %u bytes", bt_trace_in.hlen);
 		}
 		if (mut() % 16 == 0) {
-			trace_in.type = trace_out.type = 0;     /* as a new client does (kctl_connect) */
+			bt_trace_in.type = bt_trace_out.type = 0;     /* as a new client does (kctl_connect) */
 		}
 	}
 }

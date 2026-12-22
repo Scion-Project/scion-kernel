@@ -6,7 +6,6 @@
  *
  * The address is never said, not even in part. A phone whose boot loader gives none keeps the one in the radio's own memory.
  *
- *   lga_wifi_slot=a|b   which half's files are read, whatever the boot loader says
  *   lga_wifi_phy=0      without the PHY's corrections: its ROM's firmware alone
  */
 #include <kern/clock.h>
@@ -15,50 +14,20 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include <sys/systm.h>
-#include <vm/memory_types.h>
-#include "hakios.fdt_ro.h"
+#include "hakios.lga_abl.h"
 #include "hakios.lga_pcie_phy_table.h"
 #include "hakios.lga_wifi_internal.h"
 #include "hakios.lga_wifi_plan.h"
 #include "hakios.vendor_file.h"
 
-#define TREE_MOST       (4u << 20)
 #define STORAGE_WAIT_S  60
 #define PHY_FILE        "/firmware/laguna_pcie_phy_fw.bin"
 
 void
 lga_wifi_read_tree(struct lga_wifi_phone *phone)
 {
-	uint64_t physical = 0;
-	const uint8_t *tree, *value;
-	uint32_t size, length;
-	vm_offset_t page;
-	char given[4] = "";
-
-	if (PE_parse_boot_arg_str("lga_wifi_slot", given, sizeof(given)) && (given[0] == 'a' || given[0] == 'b') && given[1] == 0) {
-		phone->slot = given[0];
-	}
-	if (!PE_parse_boot_argn("abl_fdt", &physical, sizeof(physical)) || physical == 0) {
-		say("lga_wifi: the loader does not say where the boot loader's tree is (abl_fdt=): the radio keeps its own address\n");
-		return;
-	}
-	/* (as hakios.ufshc.lga.h maps it; the loader keeps XNU out of that memory. Its first page first: how large it is) */
-	page = ml_io_map_unmappable((vm_offset_t)trunc_page(physical), PAGE_SIZE, VM_WIMG_DEFAULT);
-	size = page == 0 ? 0 : fdt_ro_size((const uint8_t *)page + (physical & PAGE_MASK));
-	if (size == 0 || size > TREE_MOST) {
-		say("lga_wifi: no tree of the boot loader's at %#llx (%u bytes): the radio keeps its own address\n", physical, size);
-		return;
-	}
-	page = ml_io_map_unmappable((vm_offset_t)trunc_page(physical), round_page((physical & PAGE_MASK) + size), VM_WIMG_DEFAULT);
-	if (page == 0) {
-		return;
-	}
-	tree = (const uint8_t *)page + (physical & PAGE_MASK);
-	phone->has_address = fdt_ro_property(tree, size, "/chosen/config", "wlan_mac1", &value, &length) &&
-	    lga_wifi_mac(value, length, phone->address);
-	if (phone->slot == 0 && fdt_ro_property(tree, size, "/chosen", "bootargs", &value, &length)) {
-		phone->slot = lga_wifi_slot(value, length);
-	}
+	phone->has_address = hakios_lga_abl_address("wlan_mac1", phone->address);
+	phone->slot = hakios_lga_abl_slot();
 	say("lga_wifi: the boot loader's tree %s, and %s\n", phone->has_address ? "has the phone's Wi-Fi address" :
 	    "HAS NO WI-FI ADDRESS OF THE PHONE'S: the radio keeps its own", phone->slot == 'a' ? "the files are those of slot a" :
 	    phone->slot == 'b' ? "the files are those of slot b" : "no slot is named: a is tried, then b (lga_wifi_slot=)");

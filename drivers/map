@@ -348,6 +348,7 @@ soc/lga/cpm bsd/dev/hakios.mba_q.h
 soc/lga/cpm bsd/dev/hakios.cpm_call.h
 soc/lga/cpm bsd/dev/hakios.cpm_ops.h
 soc/lga/cpm bsd/dev/hakios.cpm_pmic.h
+soc/lga/cpm bsd/dev/hakios.cpm_bt_pad.h
 soc/lga/gsa bsd/dev/hakios.lga_gsa.c
 soc/lga/gsa bsd/dev/hakios.lga_gsa.h
 soc/lga/gsa bsd/dev/hakios.gsa_msg.h
@@ -356,6 +357,9 @@ soc/lga/gpio bsd/dev/hakios.lga_gpio.c
 soc/lga/gpio bsd/dev/hakios.lga_gpio.h
 soc/lga/gpio bsd/dev/hakios.lga_pad.h
 soc/lga/board bsd/dev/hakios.lga_board.h
+soc/lga/board bsd/dev/hakios.lga_abl.c
+soc/lga/board bsd/dev/hakios.lga_abl.h
+soc/lga/board bsd/dev/hakios.lga_abl_text.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie.c
 soc/lga/pcie bsd/dev/hakios.lga_pcie.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_seq.h
@@ -373,6 +377,8 @@ soc/lga/restart bsd/dev/hakios.lga_restart.h
 soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
+soc/uart bsd/dev/hakios.dw_uart.h
+soc/uart bsd/dev/hakios.dw_uart_regs.h
 camera/flash bsd/dev/hakios.lga_flash.c
 camera/flash bsd/dev/hakios.lm3644.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu.c
@@ -459,10 +465,24 @@ power/pmic   bsd/dev/hakios.s2mps18_rtc.c
 power/battery   bsd/dev/hakios.battguard.c
 bluetooth bsd/dev/hakios.bt.c
 bluetooth/bcm4361 bsd/dev/hakios.bcm4361_bt.c
-bluetooth/bcm4361 iokit/Kernel/hakios.bt_node.cpp
-bluetooth/bcm4361 bsd/dev/hakios.bcm_hci.h
-bluetooth/bcm4361 bsd/dev/hakios.bt_vsc.h
-bluetooth/bcm4361 bsd/dev/hakios.bt_census.h
+bluetooth/bcm4361 bsd/dev/hakios.bcm4361_uart.h
+bluetooth/bcm iokit/Kernel/hakios.bt_node.cpp
+bluetooth/bcm bsd/dev/hakios.bcm_bt.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_scan.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_tty.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_kctl.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_trace.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt.h
+bluetooth/bcm bsd/dev/hakios.bcm_bt_internal.h
+bluetooth/bcm bsd/dev/hakios.bcm_link.h
+bluetooth/bcm bsd/dev/hakios.bcm_hci.h
+bluetooth/bcm bsd/dev/hakios.bt_vsc.h
+bluetooth/bcm bsd/dev/hakios.bt_census.h
+bluetooth/lga bsd/dev/hakios.lga_bt.c
+bluetooth/lga bsd/dev/hakios.lga_bt_hw.c
+bluetooth/lga bsd/dev/hakios.lga_bt_phone.c
+bluetooth/lga bsd/dev/hakios.lga_bt_internal.h
+bluetooth/lga bsd/dev/hakios.lga_bt_plan.h
 
 # The AVF guest's (Scion: avf/README.md): the PCI bus and the virtio transport every virtio driver goes through, the
 # console, the virtio GPU and its 3D path (SCGPU), and the Scion app's sound, flashlight and battery

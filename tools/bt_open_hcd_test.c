@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * The loader's own reading of a .hcd file, as one line: what drivers/bluetooth/bcm4361/hakios.bcm_hci.h's
+ * The loader's own reading of a .hcd file, as one line: what drivers/bluetooth/bcm/hakios.bcm_hci.h's
  * bcm_hcd_check() answers for the file named, in the form tools/bt-open-hcd.py --check --machine prints, so that
  * tools/bt-open-hcd-test.sh can hold the tool's rules against the driver's code and not against a copy of it.
  *   RESULT records writes write_bytes others launch_address name          (one line for each file named)
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../drivers/bluetooth/bcm4361/hakios.bcm_hci.h"
+#include "../drivers/bluetooth/bcm/hakios.bcm_hci.h"
 
 static const char *
 result(int r)

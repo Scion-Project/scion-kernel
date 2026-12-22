@@ -9,7 +9,7 @@ A5LOG	arg	a5log	User space	k	a5xelte_emmc.c
 A5TOUCHBUS	arg	a5touchbus	User space	k	a5xelte_touch.c	
 A5TOUCHLOG	arg	a5touchlog	User space	k	a5xelte_touch.c	
 A5TOUCHPROBE	arg	a5touchprobe	User space	k	a5xelte_touch.c	
-ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_vpu_service.c,hakios.lga_wifi_phone.c,hakios.ufshc.lga.h	
+ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_abl.c,hakios.lga_vpu_service.c,hakios.ufshc.lga.h	
 ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eight steps (1 only looks, 7 plays a tone, 8 serves iOS); 0 or none: left alone
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
@@ -119,22 +119,22 @@ BT	arg	bt	User space	k	hakios.bcm4361_bt.c,hakios.bt.c
 BT_ADDR	hex	bt_addr	User space	k	hakios.bcm4361_bt.c	
 BT_ADDR_EFS	arg	bt_addr_efs	User space	k	hakios.bcm4361_bt.c	the text of EFS:/bluetooth/bt_addr (hakios.ext4ro.h: no write path; EFS is not mounted)
 BT_AGAIN	arg	bt_again	User space	k	hakios.bt.c	the second look this many seconds later (0: no second look; 30)
-BT_BAUD	arg	bt_baud	User space	k	hakios.bcm4361_bt.c	
-BT_CENSUS	arg	bt_census	User space	k	hakios.bcm4361_bt.c	
+BT_BAUD	arg	bt_baud	User space	k	hakios.bcm_bt.c	at step 7, the rate (default 4000000)
+BT_CENSUS	arg	bt_census	User space	k	hakios.bcm_bt_kctl.c	
 BT_EXPANDER_RESET	arg	bt_expander_reset	User space	k	hakios.bcm4361_bt.c	at bt=2 and up, take the expander out of reset if it is held there
 BT_HCD	arg	bt_hcd	User space	k	hakios.bcm4361_bt.c	the patch file's name in fw/ (default bcm4361B2.hcd); without it, the phone's own from VENDOR
 BT_HCD_WAIT	arg	bt_hcd_wait	User space	k	hakios.bcm4361_bt.c	
 BT_KEEP	arg	bt_keep	User space	k	hakios.bcm4361_bt.c	leave the chip powered at the end (default: BT_EN and BT_WAKE low once the steps are done or one fails)
 BT_MODULE	arg	bt_module	User space	k	hakios.bcm4361_bt.c	murata or semco: which patch (bcm4361B2_<m>.hcd; default: the module Wi-Fi read in OTP, else a guess)
 BT_OTP_WAIT	arg	bt_otp_wait	User space	k	hakios.bcm4361_bt.c	seconds to wait for Wi-Fi's reading of the module in OTP when both patches are on the root (120)
-BT_SCAN	arg	bt_scan	User space	k	hakios.bcm4361_bt.c	
-BT_TRACE	arg	bt_trace	User space	k	hakios.bcm4361_bt.c	
-BT_TTY	arg	bt_tty	User space	k	hakios.bcm4361_bt.c	
+BT_SCAN	arg	bt_scan	User space	k	hakios.bcm_bt.c	
+BT_TRACE	arg	bt_trace	User space	k	hakios.bcm_bt_trace.c	
+BT_TTY	arg	bt_tty	User space	k	hakios.bcm_bt.c	at step 7, without the ttys, the kernel control and the registry entry
 BT_UART_MHZ	arg	bt_uart_mhz	User space	k	hakios.bcm4361_bt.c	UART_BT's clock in MHz, if bt=1 shows the divider or mux not as Android leaves them (default 200)
 BT_VENDOR	arg	bt_vendor	User space	k	hakios.bcm4361_bt.c	never read the patch from the phone's VENDOR partition (default: read it there with ufs=2)
 BT_VENDOR_PART	arg	bt_vendor_part	User space	k	hakios.bcm4361_bt.c	the partition the patch is read from (default VENDOR)
-BT_VSC	arg	bt_vsc	User space	k	hakios.bcm4361_bt.c	a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
-BT_VSC_OK	arg	bt_vsc_ok	User space	k	hakios.bcm4361_bt.c	
+BT_VSC	arg	bt_vsc	User space	k	hakios.bcm_bt_kctl.c	a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
+BT_VSC_OK	arg	bt_vsc_ok	User space	k	hakios.bcm_bt_kctl.c	
 BUS_LOG	arg	bus_log	User space	k	hakios.exynos_acpm.c	do not log the APM's tables at boot (default: one line per domain, read only)
 BUS_MASK	arg	bus_mask	User space	k	hakios.exynos_acpm.c	
 BUS_MAX	arg	bus_max	User space	k	hakios.exynos_acpm.c	MIF, INT and DISP to their top at boot, kept there (re-asked every 10 s, cheap)
@@ -417,6 +417,9 @@ KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
+LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsystem and the chip's two power lines, read
+LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
+LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
@@ -452,10 +455,10 @@ LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
-LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
+LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_bt.c,hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
 LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone
-LGA_WIFI_SLOT	arg	lga_wifi_slot	User space	k	hakios.lga_wifi_phone.c	which half's files are read, whatever the boot loader says
+LGA_WIFI_SLOT	arg	lga_wifi_slot	User space	k	hakios.lga_abl.c	which half of the partitions the radios' files are from (Wi-Fi's and Bluetooth's), whatever the tree says
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	

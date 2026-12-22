@@ -434,6 +434,9 @@ ksample	k
 ksample_us	k
 ktrace-bg	k
 lga_amp	k
+lga_bt	k
+lga_bt_alone	k
+lga_bt_power	k
 lga_cpm	k
 lga_display	k
 lga_dpu	k

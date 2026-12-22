@@ -4,7 +4,7 @@
 #   1. what it writes is what the description of the format says (read back here by a parser of this test's own), and
 #      holds nothing that is the vendor code's: no write into the code or patch-data regions, no patch entry, no code
 #      call, no poke;
-#   2. its --check answers exactly as the kernel's loader does: drivers/bluetooth/bcm4361/hakios.bcm_hci.h's
+#   2. its --check answers exactly as the kernel's loader does: drivers/bluetooth/bcm/hakios.bcm_hci.h's
 #      bcm_hcd_check() (lines 313-355), built here as tools/bt_open_hcd_test.c under the address and undefined-behaviour
 #      sanitizers, on the files made, on one made-up file for each of its seven refusals, and on 600 files of noise
 #      and of damaged good files;

@@ -102,7 +102,7 @@ The two host tests that existed but were not run by CI, `tools/mali-va-test.sh` 
 ### Files and names
 
 - A driver of more than one file, or of more than a few hundred lines, has a directory: `drivers/<class>/<driver>/`
-  (`drivers/storage/ufs/`, `drivers/bluetooth/bcm4361/`).
+  (`drivers/storage/ufs/`, `drivers/bluetooth/bcm/`).
 - Its files are `hakios.<driver>.c` (the driver: its policy, its steps, its init) and `hakios.<driver>_<part>.<ext>`
   for each other part, `<part>` saying what it holds: `_upiu.h` (a codec), `_loader.c` (a transport), `_exynos.c` (a SoC
   block), `_os.c` (the OS interface), `_diag.c` (diagnostics), `_internal.h` (what the driver's files share). The
@@ -190,7 +190,7 @@ static const struct hakios_step bt_steps[] = {
 
 `hakios_steps_run` (core) says each step's number and name before it runs it, stops at the first that returns false, and
 says how far it got: the sentence every driver writes by hand today. ABOX already works this way (`abox_thread_run`,
-`hakios.exynos_abox.c`); the S9's Bluetooth, sensor hub, camera and modem drivers each compare `step >= N` in one long
+`hakios.exynos_abox.c`); the S9's own half of Bluetooth, its sensor hub, camera and modem drivers each compare `step >= N` in one long
 thread function. A step's function is in the file of the layer it belongs to; the table is policy, in `hakios.<driver>.c`.
 `tools/boot-args.py` keeps finding the argument, which is still read with `PE_parse_boot_argn` in the driver.
 

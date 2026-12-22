@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h and hakios.cpm_pmic.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h and hakios.cpm_bt_pad.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
 
@@ -36,8 +37,9 @@ struct cpm {
 	int power_lag;                          /* > 0: a set answers "started" and the end comes after this many waits */
 	uint32_t lpb_state[CPM_LPB_SUBSYSTEMS];
 	int32_t lpcm_result;
-	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[32], pad_value[32];
+	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[64], pad_value[64];
 	unsigned pmic_sets;                     /* anything asked of the PMIC that is not one of the three questions */
+	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
 	/* what it saw */
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
@@ -123,8 +125,15 @@ cpm_take(struct cpm *k)
 		uint32_t nr = m[1] & 0xffff, v = 0;
 		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
 		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
-		case 0x0301: v = k->pad_direction[nr % 32]; break;
-		case 0x0303: v = k->pad_value[nr % 32]; break;
+		case 0x0301: v = k->pad_direction[nr % 64]; break;
+		case 0x0303: v = k->pad_value[nr % 64]; break;
+		case 0x0304:
+			k->pmic_sets++;
+			if ((nr == 38 || nr == 39) && m[2] <= 1 && m[3] == 0) {
+				k->bt_sets++;
+				k->pad_value[nr] = m[2];
+			}
+			break;
 		default: k->pmic_sets++;
 		}
 		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
@@ -394,7 +403,7 @@ pmic_tests(void)
 	k.pmic_status = 5;
 	on = true;
 	k.rail_on[80] = 0;
-	CHECK(IS(cpm_pmic_rail_is_on(&c, 80, &on, POLLS), "the CPM does not let this kernel read that of the PMIC") && on, "not permitted: said, no answer made up");
+	CHECK(IS(cpm_pmic_rail_is_on(&c, 80, &on, POLLS), "the CPM does not allow this kernel that of the PMIC") && on, "not permitted: said, no answer made up");
 	k.pmic_status = 6;
 	pad = (struct cpm_pmic_pad){ true, false };
 	CHECK(IS(cpm_pmic_pad_read(&c, 17, &pad, POLLS), "the PMIC did not answer the CPM") && pad.output && !pad.high, "the PMIC silent: said");
@@ -404,12 +413,44 @@ pmic_tests(void)
 	CHECK(c.started, "a refusal does not stop the client");
 }
 
+/* Bluetooth's two lines, and nothing else, may be set */
+static void
+bt_pad_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	struct cpm_pmic_pad pad;
+	make(&k, &c);
+	CHECK(IS(cpm_bt_pad_set(&c, 38, true, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing set before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.pad_direction[38] = 1;
+	CHECK(cpm_bt_pad_set(&c, CPM_BT_PAD_POWER, true, POLLS) == NULL && k.last[1] == 0x03040026u && k.last[2] == 1 && k.last[3] == 0 &&
+	    CPM_HDR_DST(k.last[0]) == 0xa, "the power switch on: pad 38, command 4, value 1, by hand");
+	CHECK(cpm_pmic_pad_read(&c, 38, &pad, POLLS) == NULL && pad.output && pad.high, "... and read back");
+	CHECK(cpm_bt_pad_set(&c, CPM_BT_PAD_POWER, false, POLLS) == NULL && k.pad_value[38] == 0 && k.last[2] == 0, "off again");
+	CHECK(cpm_bt_pad_set(&c, CPM_BT_PAD_LE, true, POLLS) == NULL && k.last[1] == 0x03040027u && k.pad_value[39] == 1, "the other line");
+	unsigned before = k.requests;
+	for (unsigned nr = 0; nr < 0x10000; nr++) {
+		if (nr != 38 && nr != 39 && !IS(cpm_bt_pad_set(&c, (uint16_t)nr, true, POLLS), "not one of Bluetooth's two lines: not sent")) {
+			CHECK(false, "another pad");
+			break;
+		}
+	}
+	CHECK(k.requests == before && k.pmic_sets == 3 && k.bt_sets == 3, "no other pad is ever asked for");
+	k.pmic_status = 5;
+	CHECK(IS(cpm_bt_pad_set(&c, 38, true, POLLS), "the CPM does not allow this kernel that of the PMIC") && c.started, "not permitted: said");
+	k.pmic_status = 0;
+	k.no_response = true;
+	CHECK(cpm_bt_pad_set(&c, 38, true, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
+}
+
 int
 main(void)
 {
 	msg_tests();
 	call_tests();
 	pmic_tests();
+	bt_pad_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

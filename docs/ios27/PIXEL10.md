@@ -88,7 +88,8 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Wi-Fi | the BCM4383 over PCIe ([pixel10-wifi.md](../pixel10-wifi.md)) | brcmfmac (ISC) | written and host-tested, not run on a phone |
 | Modem | the Shannon link shared with the S9; the Pixel's PCIe start is not finished | stock device tree | not run on a phone |
 | GPS | the S5540 on SPI bus 6 as a pipe (`lga_gnss=`), its protocol and a back end of `scion-gnssd` ([pixel10-gnss.md](../pixel10-gnss.md)) | stock device tree, AOSP's CHPP, gpsd (facts) | written and host-tested, not run on a phone; **no position until the modem's driver gives the chip its firmware** |
-| Bluetooth, sensors, thermal, sleep | none | | missing |
+| Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
+| Sensors, thermal, sleep | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel

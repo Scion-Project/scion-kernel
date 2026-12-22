@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/bt_census_test.c: drivers/bluetooth/bcm4361/hakios.bt_census.h (bt_census=N, the count-only census of what passes
+ * tools/bt_census_test.c: drivers/bluetooth/bcm/hakios.bt_census.h (bt_census=N, the count-only census of what passes
  * between bluetoothd and the Galaxy S9's BCM4361) on a computer, under the address and undefined-behaviour sanitizers
  * (tools/bt-census-test.sh). Both directions are taken as hostile: the chip passes on what radio peers send.
  *
@@ -23,7 +23,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
-#include "../drivers/bluetooth/bcm4361/hakios.bt_census.h"
+#include "../drivers/bluetooth/bcm/hakios.bt_census.h"
 
 static int failures, checks;
 

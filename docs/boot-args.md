@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1073 arguments**: 961 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1076 arguments**: 964 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -447,7 +447,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `abl_fdt` | K | `hakios.lga_vpu_service.c`, `hakios.lga_wifi_phone.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
+| `abl_fdt` | K | `hakios.lga_abl.c`, `hakios.lga_vpu_service.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
 | `apfs_cheap` | K | `apfs_vfsops.c` | `CONFIG_APFS_CHEAP` |  |
 | `apfs_check` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHECK` |  |
 | `apfs_chunk` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHUNK` |  |
@@ -795,7 +795,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (366)
+## User space (369)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -822,22 +822,22 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `bt_addr` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_ADDR` |  |
 | `bt_addr_efs` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_ADDR_EFS` |  |
 | `bt_again` | K | `hakios.bt.c` | `CONFIG_BT_AGAIN` |  |
-| `bt_baud` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_BAUD` |  |
-| `bt_census` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_CENSUS` |  |
+| `bt_baud` | K | `hakios.bcm_bt.c` | `CONFIG_BT_BAUD` |  |
+| `bt_census` | K | `hakios.bcm_bt_kctl.c` | `CONFIG_BT_CENSUS` |  |
 | `bt_expander_reset` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_EXPANDER_RESET` |  |
 | `bt_hcd` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_HCD` |  |
 | `bt_hcd_wait` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_HCD_WAIT` |  |
 | `bt_keep` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_KEEP` |  |
 | `bt_module` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_MODULE` |  |
 | `bt_otp_wait` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_OTP_WAIT` |  |
-| `bt_scan` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_SCAN` |  |
-| `bt_trace` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_TRACE` |  |
-| `bt_tty` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_TTY` |  |
+| `bt_scan` | K | `hakios.bcm_bt.c` | `CONFIG_BT_SCAN` |  |
+| `bt_trace` | K | `hakios.bcm_bt_trace.c` | `CONFIG_BT_TRACE` |  |
+| `bt_tty` | K | `hakios.bcm_bt.c` | `CONFIG_BT_TTY` |  |
 | `bt_uart_mhz` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_UART_MHZ` |  |
 | `bt_vendor` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VENDOR` |  |
 | `bt_vendor_part` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VENDOR_PART` |  |
-| `bt_vsc` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VSC` |  |
-| `bt_vsc_ok` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VSC_OK` |  |
+| `bt_vsc` | K | `hakios.bcm_bt_kctl.c` | `CONFIG_BT_VSC` |  |
+| `bt_vsc_ok` | K | `hakios.bcm_bt_kctl.c` | `CONFIG_BT_VSC_OK` |  |
 | `bus_log` | K | `hakios.exynos_acpm.c` | `CONFIG_BUS_LOG` |  |
 | `bus_mask` | K | `hakios.exynos_acpm.c` | `CONFIG_BUS_MASK` |  |
 | `bus_max` | K | `hakios.exynos_acpm.c` | `CONFIG_BUS_MAX` |  |
@@ -971,6 +971,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_kdf_kib` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_KDF_KIB` |  |
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
 | `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
+| `lga_bt` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT` |  |
+| `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
+| `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
 | `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
@@ -999,10 +1002,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
 | `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
 | `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |
-| `lga_wifi` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI` |  |
+| `lga_wifi` | K | `hakios.lga_bt.c`, `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI` |  |
 | `lga_wifi_coherent` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI_COHERENT` |  |
 | `lga_wifi_phy` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_PHY` |  |
-| `lga_wifi_slot` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_SLOT` |  |
+| `lga_wifi_slot` | K | `hakios.lga_abl.c` | `CONFIG_LGA_WIFI_SLOT` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |
