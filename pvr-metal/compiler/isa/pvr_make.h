@@ -76,6 +76,22 @@ struct pvr_instruction pvr_make_apart(struct pvr_instruction access, uint32_t ap
 struct pvr_instruction pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from,
     struct pvr_register address, struct pvr_register offset);
 
+/*
+ * An image looked at: `source` is a row of registers with the coordinates, the layer, what is compared, the instance's own
+ * level, the gradients (x by x, x by y, y by x ...) and the offsets, of those there are; the fields that say which and
+ * PVR_PARTS are the caller's. Four numbers that were gathered come as (0, 0), (1, 0), (0, 1), (1, 1).
+ */
+struct pvr_instruction pvr_make_texture(enum pvr_texture_op op, struct pvr_register to, struct pvr_register source,
+    struct pvr_register image, struct pvr_register sampler);
+/* offsets in texels, -32 to 31, in one word */
+#define PVR_OFFSET(axis, texels)        (((uint32_t)(texels) & 0x3fu) << (PVR_OFFSET_BITS * (axis)))
+/* two registers for pvr_make_store_texel() and atomics. The condition is set where there is no such texel. `axes`: a bit
+ * each for x, y, and the depth or layer; `at` is a row of those there are */
+struct pvr_instruction pvr_make_texel(uint32_t axes, struct pvr_register to, struct pvr_register at, struct pvr_register image);
+/* four numbers as a texel has them, in up to four registers. `how`: a shared register with an image's pack word (state/pvr_pixel.h) */
+struct pvr_instruction pvr_make_pack(struct pvr_register to, struct pvr_register from, struct pvr_register how);
+struct pvr_instruction pvr_make_store_texel(struct pvr_register packed, struct pvr_register texel);
+
 /* what was stored before the group met is there for the loads behind it */
 struct pvr_instruction pvr_make_fence(void);
 

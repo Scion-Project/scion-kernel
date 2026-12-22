@@ -19,7 +19,7 @@ bool pvr_sim_put(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t va
 /* what a register holds, to change half of it; 0 when there is nothing yet */
 bool pvr_sim_old(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t *out);
 bool pvr_sim_get_pair(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint64_t *out);
-void pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float);
+bool pvr_sim_set_predicate(struct pvr_sim *sim, bool value, bool by_float);
 bool pvr_sim_predicate(struct pvr_sim *sim, bool for_float, bool *out);
 void pvr_sim_wait(struct pvr_sim *sim, uint32_t fine, uint32_t sync);
 
@@ -37,6 +37,10 @@ bool pvr_sim_bits(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_convert(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_math(struct pvr_sim *sim, const struct pvr_instruction *in);
 bool pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_texture(struct pvr_sim *sim, const struct pvr_instruction *in);
+bool pvr_sim_texel(struct pvr_sim *sim, const struct pvr_instruction *in);
+/* pvr_sim_pack.c: four registers made into a texel's words, as an image's pack word says, and how many */
+bool pvr_sim_pack(struct pvr_sim *sim, uint32_t how, const uint32_t from[4], uint32_t to[4], uint32_t *words);
 
 static inline float
 pvr_sim_as_float(uint32_t bits)

@@ -25,6 +25,13 @@ struct pvr_nir_float {
 	bool abs, neg;
 };
 
+/* a place in memory */
+struct pvr_nir_place {
+	struct pvr_register address;    /* two registers */
+	struct pvr_register offset;     /* or PVR_NOWHERE */
+	bool if_there;                  /* the condition is set when there is none: nothing is done then */
+};
+
 /* -- defs (pvr_nir_defs.c) -- */
 
 /* the 32-bit words of one component, and of a whole def */
@@ -63,6 +70,14 @@ bool pvr_nir_alu_compare(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_regis
 
 bool pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in);
 bool pvr_nir_memory(struct pvr_nir *c, nir_intrinsic_instr *in);
+/* an atomic at an address, or address and offset: where NIR has the operand, and whether it is an exchange that compares */
+bool pvr_nir_atomic(struct pvr_nir *c, nir_intrinsic_instr *in, struct pvr_nir_place at, unsigned data, bool swap);
+
+/* -- textures (pvr_nir_texture.c) -- */
+
+bool pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex);
+/* false: not one of an image */
+bool pvr_nir_image(struct pvr_nir *c, nir_intrinsic_instr *in);
 void pvr_nir_flow(struct pvr_nir *c, nir_function_impl *impl);
 
 #endif /* PVR_NIR_SELECT_H */

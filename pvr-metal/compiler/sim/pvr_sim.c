@@ -19,7 +19,6 @@ pvr_sim_reset(struct pvr_sim *sim)
 static bool
 pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 {
-	sim->reads_late = in->kind == PVR_MEMORY;
 	switch (in->kind) {
 	case PVR_FLOAT: return pvr_sim_float(sim, in);
 	case PVR_INTEGER: return pvr_sim_integer(sim, in);
@@ -27,6 +26,8 @@ pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 	case PVR_CONVERT: return pvr_sim_convert(sim, in);
 	case PVR_MATH: return pvr_sim_math(sim, in);
 	case PVR_MEMORY: return pvr_sim_memory(sim, in);
+	case PVR_TEXTURE: return pvr_sim_texture(sim, in);
+	case PVR_TEXEL: return pvr_sim_texel(sim, in);
 	default: return pvr_sim_stop(sim, "an instruction that is not known");
 	}
 }
@@ -38,6 +39,8 @@ pvr_sim_unit_of(enum pvr_kind kind)
 	case PVR_MEMORY: return PVR_SIM_MEMORY;
 	case PVR_MATH:
 	case PVR_CONVERT: return PVR_SIM_SLOW;
+	case PVR_TEXTURE: return PVR_SIM_TEXTURE;
+	case PVR_TEXEL: return PVR_SIM_TEXEL;
 	default: return PVR_SIM_ARITHMETIC;
 	}
 }
@@ -51,19 +54,18 @@ pvr_sim_tell(struct pvr_sim *sim, const struct pvr_instruction *in)
 
 	sim->given[unit] = sim->count;
 	if (issue == PVR_ISSUE_NONE) {
-		return true;
+		return unit < PVR_SIM_TEXTURE || pvr_sim_stop(sim, "a texture instruction that tells nobody");
 	}
 	if (unit == PVR_SIM_ARITHMETIC && issue > PVR_ISSUE_SYNC1) {
 		return pvr_sim_stop(sim, "an arithmetic instruction tells a counter that is not for it");
 	}
-	if (unit == PVR_SIM_SLOW && issue < PVR_ISSUE_FINE0) {
+	if ((unit == PVR_SIM_SLOW || unit >= PVR_SIM_TEXTURE) && issue < PVR_ISSUE_FINE0) {
 		return pvr_sim_stop(sim, "a slow instruction tells a counter that is not for it");
 	}
 	if (issue <= PVR_ISSUE_SYNC1 && (in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0) {
 		return pvr_sim_stop(sim, "an instruction tells the counter it waits for");
 	}
-	sim->slot[issue].made = sim->count;
-	sim->slot[issue].unit = (uint8_t)unit;
+	sim->slot[issue][unit] = sim->count;
 	return true;
 }
 
@@ -110,6 +112,7 @@ pvr_sim_next(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in,
 
 	for (unsigned i = 0; i < n; i++) {
 		sims[i].count++;
+		sims[i].unit = (uint8_t)pvr_sim_unit_of(in->kind);
 		pvr_sim_wait(&sims[i], flow ? in->field[PVR_WAIT_FINE] : 0, in->field[PVR_WAIT_SYNC]);
 	}
 	if (sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]) {

@@ -29,7 +29,9 @@ done
 [ -n "$LLVM_AS" ] || skip "no llvm-as"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../mali-metal/shaders/mm_ballot_cs tests/pvr_simd_cs; do
+for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../mali-metal/shaders/mm_ballot_cs \
+	../mali-metal/shaders/mm_sample_cs ../mali-metal/shaders/mm_sample1d_cs ../mali-metal/shaders/mm_texw_cs ../mali-metal/shaders/mm_texsz_cs \
+	tests/pvr_simd_cs; do
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
@@ -37,10 +39,10 @@ import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
 flags = shlex.split(open(out + "/mali-metal.cflags").read())
 libs = shlex.split(open(out + "/mali-metal.libs").read())
-flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Itests"]
+flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Itests"]
 parts = ["isa", "sim", "ir", "back", "nir"]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("tests/pvr_nir_*.c"))
+sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + glob.glob("tests/pvr_nir_*.c"))
 pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
 
 def compile_one(source, to, extra, root="compiler"):
@@ -97,7 +99,7 @@ mistakes = [
     ("back/pvr_registers.c", "|| r->temp[index] > s->from", "", "a copy's register although it is taken"),
     ("back/pvr_registers.c", "r->ir->temps = s->index + words >", "r->ir->temps = s->index >", "fewer registers than are used"),
     ("back/pvr_waits.c", "pvr_waits_need(w, i + 1u, pvr_waits_unit_of(&w->block->list[i]));", "", "a block that starts before the one in front is through"),
-    ("back/pvr_waits.c", "pvr_waits_need(w, reg->read, PVR_UNIT_MEMORY);", "", "a register written before a store has read it"),
+    ("back/pvr_waits.c", "pvr_waits_readers(w, reg, unit);", "", "a register written before a store has read it"),
     ("back/pvr_waits.c", "w->through[unit] = tells;", "w->through[unit] = at + 1u;", "a wait that is taken for more than it is"),
     ("back/pvr_waits.c", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC1", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC0", "a counter told and waited for at once"),
     ("ir/pvr_scratch.c", "PVR_SCRATCH_APART, near));", "PVR_SCRATCH_APART, 0));", "another value's place in scratch"),
@@ -117,6 +119,28 @@ mistakes = [
     ("nir/pvr_nir_lower.c", "bytes = MIN2(bytes, 4);", "", "two words of scratch at once"),
     ("back/pvr_registers.c", "s->bank = PVR_BANK_CHAIN;", "s->bank = PVR_BANK_LOCAL;", "a register all instances share"),
     ("back/pvr_words.c", "pvr_make_flow(PVR_FLOW_WAIT)", "pvr_make_flow(PVR_FLOW_END)", "the end where a branch got shorter"),
+    ("back/pvr_waits.c", "pvr_waits_readers(w, reg, PVR_UNITS);", "", "a condition made again while a store looks at it"),
+    ("isa/pvr_operands.c", "+ f[PVR_OFFSETS]", "", "the offsets of a texture are nobody's"),
+    ("nir/pvr_nir_memory.c", "pvr_nir_move(c, to, PVR_ZERO);", "", "an atomic beside an image gives what was there"),
+    ("nir/pvr_nir_memory.c", "in.field[PVR_WHEN] = PVR_IF_CLEAR;", "", "an atomic beside an image"),
+    ("nir/pvr_nir_intrinsic.c", "\t\tpvr_nir_fence(c);\n\t\tpvr_nir_fence(c);\n", "\t\tpvr_nir_fence(c);\n", "one fence between a texel stored and a look at it"),
+    ("nir/pvr_nir_lower_texture.c", "nir_ushr(b, nir_channel(b, words, i), level)", "nir_channel(b, words, i)", "every level as large as the first"),
+    ("nir/pvr_nir_lower_texture.c", "nir_channel(b, words, 2);", "nir_channel(b, words, 3);", "levels for layers"),
+    ("nir/pvr_nir_lower_texture.c", "6 * i", "8 * i", "offsets of eight bits"),
+    ("nir/pvr_nir_lower_texture.c", "bias != NULL ? bias :", "", "a bias that is lost"),
+    ("nir/pvr_nir_lower_texture.c", "least != NULL ? nir_fmax(b, level, pvr_texture_wide(b, least, nir_type_float)) :", "", "no least level"),
+    ("nir/pvr_nir_lower_texture.c", ".lower_txd_clamp = true,", "", "gradients that do not stop at a level"),
+    ("nir/pvr_nir_lower_texture.c", "nir_pop_if(b, NULL);\n\treturn nir_if_phi(b, curved, color);", "nir_pop_if(b, NULL);\n\treturn color;", "sRGB stored as it is"),
+    ("nir/pvr_nir_lower_texture.c", "shared ? PVR_TEXTURE_SHARED : 0", "0", "an image read as if nobody wrote it"),
+    ("nir/pvr_nir_texture.c", "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);",
+     "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t}\n\tfor (unsigned i = 0; i < axes; i++) {\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);", "gradients one after the other"),
+    ("nir/pvr_nir_texture.c", "pvr_ir_word(from, 2), pvr_ir_word(from, 3), pvr_ir_word(from, 1), from", "from, pvr_ir_word(from, 1), pvr_ir_word(from, 2), pvr_ir_word(from, 3)", "four texels in the core's order"),
+    ("nir/pvr_nir_texture.c", "in.field[PVR_AS_FLOAT] = nir_alu_type_get_base_type(tex->dest_type) == nir_type_float;", "in.field[PVR_AS_FLOAT] = 1;", "whole numbers made floats"),
+    ("nir/pvr_nir_texture.c", "PVR_TEXTURE_GATHER ? tex->component : parts - 1u", "PVR_TEXTURE_GATHER ? 0 : parts - 1u", "always the first component gathered"),
+    ("nir/pvr_nir_texture.c", "store.field[PVR_WHEN] = PVR_IF_CLEAR;", "", "a texel stored beside the image"),
+    ("nir/pvr_nir_texture.c", "tex->texture_index, 1)", "0, 1)", "always the first texture"),
+    ("nir/pvr_nir_texture.c", "tex->sampler_index, 1)", "0, 1)", "always the first sampler"),
+    ("nir/pvr_nir_texture.c", "(uint32_t)(deep || array) << 2", "(uint32_t)deep << 2", "always the first layer"),
     ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
 ]
 plain = ["-O1", "-w"]

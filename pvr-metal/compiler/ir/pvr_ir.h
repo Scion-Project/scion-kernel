@@ -35,11 +35,16 @@ enum pvr_shared_kind {
 	PVR_SHARED_GROUP_BYTES,         /* ... how much of it a group has */
 	PVR_SHARED_SCRATCH,             /* the address of the instances' own memory (pvr_scratch.h), two registers */
 	PVR_SHARED_SCRATCH_STRIDE,      /* ... how far one cluster's is from the next one's */
+	PVR_SHARED_TEXTURE,             /* the handle of an image's state (state/pvr_image.h) */
+	PVR_SHARED_TEXTURE_SIZE,        /* width, height, depth or how many layers, how many levels: four registers */
+	PVR_SHARED_TEXTURE_PACK,        /* how a texel is stored: pack of state/pvr_pixel.h, then whether it is sRGB, two registers */
+	PVR_SHARED_SAMPLER,             /* the handle of a sampler's state (state/pvr_sampler.h) */
+	PVR_SHARED_SAMPLER_FETCH,       /* ... of pvr_sampler_fetch */
 };
 
 struct pvr_shared {
 	enum pvr_shared_kind kind;
-	uint32_t index;                 /* which buffer, or the number */
+	uint32_t index;                 /* which buffer, texture or sampler, or the number */
 	uint32_t at;                    /* the first of its registers */
 	uint32_t words;
 };

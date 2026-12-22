@@ -17,9 +17,10 @@ enum pvr_address_mode {
 	PVR_ADDRESS_REPEAT, PVR_ADDRESS_MIRROR, PVR_ADDRESS_CLAMP, PVR_ADDRESS_MIRROR_CLAMP, PVR_ADDRESS_BORDER,
 };
 
-enum pvr_compare {
-	PVR_COMPARE_NEVER, PVR_COMPARE_LESS, PVR_COMPARE_EQUAL, PVR_COMPARE_LESS_EQUAL, PVR_COMPARE_GREATER,
-	PVR_COMPARE_NOT_EQUAL, PVR_COMPARE_GREATER_EQUAL, PVR_COMPARE_ALWAYS,
+enum pvr_sampler_compare {
+	/* the value the shader brings, compared with the texel */
+	PVR_SAMPLER_NEVER, PVR_SAMPLER_LESS, PVR_SAMPLER_EQUAL, PVR_SAMPLER_LESS_EQUAL, PVR_SAMPLER_GREATER,
+	PVR_SAMPLER_NOT_EQUAL, PVR_SAMPLER_GREATER_EQUAL, PVR_SAMPLER_ALWAYS,
 };
 
 /* which colour of the table the kernel driver gives the core */
@@ -30,7 +31,7 @@ enum pvr_border {
 struct pvr_sampler {
 	bool mag_linear, min_linear, mip_linear;
 	enum pvr_address_mode address[3];
-	enum pvr_compare compare;       /* only for a shader that asks to compare */
+	enum pvr_sampler_compare compare;       /* only for a shader that asks to compare */
 	enum pvr_border border;
 	uint32_t anisotropy;            /* 1, 2, 4, 8 or 16 samples */
 	float least_level, most_level, bias;

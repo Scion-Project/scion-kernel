@@ -34,12 +34,13 @@ struct pvr_sim_memory {
 };
 
 /* which part of the core makes a result: each does its own work in order, none waits for another by itself */
-enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_UNITS };
+enum pvr_sim_unit { PVR_SIM_ARITHMETIC, PVR_SIM_SLOW, PVR_SIM_MEMORY, PVR_SIM_TEXTURE, PVR_SIM_TEXEL, PVR_SIM_UNITS };
+#define PVR_SIM_LATE    PVR_SIM_MEMORY  /* the units from this one on look at their operands some time after they start */
 
 struct pvr_sim_register {
 	uint32_t value;
 	uint32_t made;                  /* the number of the instruction that wrote it, 0: there from the start */
-	uint32_t read;                  /* the last load or store that looks at it, some time after it starts */
+	uint32_t read[PVR_SIM_UNITS - PVR_SIM_LATE];    /* the last instruction of those units that looks at it */
 	uint8_t unit;                   /* enum pvr_sim_unit */
 	bool there;                     /* somebody wrote it */
 };
@@ -68,9 +69,12 @@ struct pvr_sim {
 	uint32_t given[PVR_SIM_UNITS];  /* the last instruction each unit was given */
 	uint32_t stored;                /* the last store */
 	uint32_t fence;                 /* the fence behind the last place where the group met; UINT32_MAX: none yet */
-	struct { uint32_t made; uint8_t unit; } slot[6];        /* by enum pvr_issue: the last that will tell it */
+	uint64_t written;               /* the image this instance stored to last, and the fences since then */
+	uint64_t placed;                /* the image PVR_TEXEL looked at last */
+	uint32_t fences;
+	uint32_t slot[6][PVR_SIM_UNITS];        /* by enum pvr_issue: the last of each unit that will tell it */
 
-	bool reads_late;                /* the instruction at work is a load or store */
+	uint8_t unit;                   /* enum pvr_sim_unit: of the instruction at work */
 	bool held;                      /* the task waits for the rest of its group: pvr_sim_go_on() once they are here */
 	unsigned at;                    /* the word the run is at, or stopped at */
 	const char *wrong;              /* why it stopped; NULL: nothing is */

@@ -49,5 +49,7 @@ void stops(const char *why);
 
 /* pvr_sim_test_task.c */
 void test_task(void);
+/* pvr_sim_test_texture.c */
+void test_textures(void);
 
 #endif /* PVR_SIM_TEST_H */

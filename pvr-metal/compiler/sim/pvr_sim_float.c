@@ -120,10 +120,9 @@ pvr_sim_float(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (looks && f[PVR_OP] != PVR_FLOAT_MINMAX) {
 		/* a comparison of its own, or one of what this instruction made */
 		if (!pvr_sim_float_compare(sim, f[PVR_CMP], f[PVR_OP] == PVR_FLOAT_COMPARE ? s[0] : r,
-		    f[PVR_OP] == PVR_FLOAT_COMPARE ? s[2] : 0.0f, &compared)) {
+		    f[PVR_OP] == PVR_FLOAT_COMPARE ? s[2] : 0.0f, &compared) || !pvr_sim_set_predicate(sim, compared, true)) {
 			return false;
 		}
-		pvr_sim_set_predicate(sim, compared, true);
 	}
 	/* the chain gets an operand as it was in its register */
 	if (f[PVR_CHAIN_BANK] != PVR_BANK_NONE &&
