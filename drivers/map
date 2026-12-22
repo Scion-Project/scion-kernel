@@ -59,6 +59,9 @@ storage/ufs/disk bsd/dev/hakios.ufs_check.c
 storage/ufs/disk bsd/dev/hakios.ufs_data.c
 storage/ufs/disk bsd/dev/hakios.ufs_dev.c
 storage/ufs/host bsd/dev/hakios.ufshc_cmd.c
+storage/ufs/crypto bsd/dev/hakios.ufshc_crypto.c
+storage/ufs/crypto bsd/dev/hakios.ufshc_encrypt.c
+storage/ufs/crypto bsd/dev/hakios.ufs_encrypt_gsa.c
 storage/ufs/host bsd/dev/hakios.ufshc_exynos9810.c
 storage/ufs/guard bsd/dev/hakios.ufshc_guard.c
 storage/ufs/host bsd/dev/hakios.ufshc_lga.c
@@ -87,6 +90,9 @@ storage/ufs/guard bsd/dev/hakios.ufs_guard_gpt.h
 storage/ufs/guard bsd/dev/hakios.ufs_guard_frankel.h
 storage/ufs/partition bsd/dev/hakios.ufs_gpt.h
 storage/ufs/host bsd/dev/hakios.ufshc_sense.h
+storage/ufs/crypto bsd/dev/hakios.ufshc_crypto.h
+storage/ufs/crypto bsd/dev/hakios.ufs_encrypt.h
+storage/ufs/crypto bsd/dev/hakios.ufs_encrypt_open.h
 storage/ufs/disk bsd/dev/hakios.ufs_filevol.h
 storage/ufs/host bsd/dev/hakios.ufshc.lga.h
 storage  bsd/dev/hakios.ext4.c
@@ -434,9 +440,3 @@ display/core bsd/dev/hakios.disp_timing.h
 display/core bsd/dev/hakios.disp_pacing.h
 display/dpu/lga bsd/dev/hakios.dc9x00.h
 display/dpu/lga bsd/dev/hakios.dc9x00_regs.h
-storage/ufs bsd/dev/hakios.ufshc_crypto.c
-storage/ufs bsd/dev/hakios.ufshc_encrypt.c
-storage/ufs bsd/dev/hakios.ufs_encrypt_gsa.c
-storage/ufs bsd/dev/hakios.ufshc_crypto.h
-storage/ufs bsd/dev/hakios.ufs_encrypt.h
-storage/ufs bsd/dev/hakios.ufs_encrypt_open.h

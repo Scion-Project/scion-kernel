@@ -138,9 +138,10 @@ Mac mini, QEMU 11.1.3 (Homebrew), `-M virt,virtualization=on,gic-version=4 -cpu 
 
 **Where it stops, and why:** `mount-phase-1` runs `mount -uw /`; `mount_hfs` gets `Read-only file system` because the UFS block device
 of this driver never writes (by design on this SoC), `mount` exits 1 and launchd, for which that task is critical, panics
-(`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes); a writable root on the
-Pixel is a decision for later (see the first-test plan: the system image goes in `userdata`, written by the owner, and the kernel
-writes nothing). Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
+(`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes). The driver can write since, but
+only inside a partition `ufs_native_allow=` names, and never in `userdata`: `rd=ufsroot0 ufs_root=NAME ufs_native_allow=NAME rootrw=1` is shown in
+QEMU with the ios-16.5 kernel ([pixel10-bringup.md](../pixel10-bringup.md)), not yet with this one. Which partition that is on a phone, and how it comes to be,
+is its owner's decision; the first-test plan has the system image in `userdata`, and the kernel writes nothing. Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
 `cs_enforcement_disable=1 cs_integrity_skip=1` arguments), and the NULL copy in `hakios.ufs.c`.
 
 What QEMU cannot show: Google's firmware state (ABL, the SMMU, whether the UFS host is up), the real cores' behaviour (`-cpu max` is

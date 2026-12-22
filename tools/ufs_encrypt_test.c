@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/ufs_encrypt_test.c: the encrypted partition (drivers/storage/ufs/hakios.ufs_encrypt.h, hakios.ufs_encrypt_open.h)
+ * tools/ufs_encrypt_test.c: the encrypted partition (drivers/storage/ufs/crypto/hakios.ufs_encrypt.h, hakios.ufs_encrypt_open.h)
  * and the check every command passes (hc_command_refusal, hakios.ufshc_upiu.h) on a computer, under the address and
  * undefined-behaviour sanitizers (tools/ufs-encrypt-test.sh).
  *
