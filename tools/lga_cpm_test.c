@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h and hakios.cpm_ops.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h and hakios.cpm_ops.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then

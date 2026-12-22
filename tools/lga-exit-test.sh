@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# How the Pixel 10's kernel leaves a run (drivers/soc/lga/hakios.lga_exit.h: which PSCI call ends what, the timed
+# How the Pixel 10's kernel leaves a run (drivers/soc/lga/exit/hakios.lga_exit.h: which PSCI call ends what, the timed
 # restart's bounds) on this machine: tools/lga_exit_test.c built against it under the address and undefined-behaviour
 # sanitizers. Then the same test against copies of the header with one mistake in each: every one has to fail.
 # usage: tools/lga-exit-test.sh
@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_exit_test.c -o "$2"
 }
-build drivers/soc/lga "$tmp/lga_exit_test"
+build drivers/soc/lga/exit "$tmp/lga_exit_test"
 "$tmp/lga_exit_test"
 
 n=0
@@ -19,7 +19,7 @@ H=hakios.lga_exit.h
 mistake() {     # mistake <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/soc/lga/$H "$tmp/m$n/"
+	cp drivers/soc/lga/exit/$H "$tmp/m$n/"
 	python3 - "$tmp/m$n/$H" "$1" "$2" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]

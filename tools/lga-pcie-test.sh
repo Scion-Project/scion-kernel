@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's pads and PCIe ports, as this kernel drives them (drivers/soc/lga/hakios.lga_pad.h one pad,
+# The Pixel 10's pads and PCIe ports, as this kernel drives them (drivers/soc/lga/gpio/hakios.lga_pad.h one pad,
 # hakios.lga_pcie_seq.h a port from switched off to a trained link and back, hakios.lga_pcie_ports.h the two ports'
-# facts; what drivers/soc/lga/hakios.lga_gpio.c and hakios.lga_pcie.c are made of) on this machine:
+# facts; what drivers/soc/lga/gpio/hakios.lga_gpio.c and hakios.lga_pcie.c are made of) on this machine:
 # tools/lga_pcie_test.c built against them under the address and undefined-behaviour sanitizers and run against a
 # made-up pin controller and a model of a port that counts what a real one would not forgive. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -13,16 +13,16 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/pci tools/lga_pcie_test.c -o "$2"
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/lga/gpio -I drivers/soc/lga/cpm -I drivers/soc/pci tools/lga_pcie_test.c -o "$2"
 }
-build drivers/soc/lga "$tmp/lga_pcie_test"
+build drivers/soc/lga/pcie "$tmp/lga_pcie_test"
 "$tmp/lga_pcie_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/soc/lga/*.h "$tmp/m$n/"
+	cp drivers/soc/lga/pcie/*.h drivers/soc/lga/gpio/*.h drivers/soc/lga/cpm/*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]

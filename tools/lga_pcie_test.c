@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/hakios.lga_pad.h and hakios.lga_pcie_seq.h (with the ports of hakios.lga_pcie_ports.h) on a computer
+ * drivers/soc/lga/gpio/hakios.lga_pad.h and hakios.lga_pcie_seq.h (with the ports of hakios.lga_pcie_ports.h) on a computer
  * (tools/lga-pcie-test.sh, under the sanitizers): a made-up pin controller, and a model of one PCIe port of the
  * Tensor G5 that keeps the order things were done in and counts what a real port would not forgive: a register read
  * while the port has no power, the PHY let go before its firmware was accepted, a link started with the endpoint

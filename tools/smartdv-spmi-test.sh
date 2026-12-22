@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # SmartDV's SPMI master as this kernel drives it (drivers/soc/spmi/hakios.smartdv_spmi.h; what the Pixel 10's SPMI
-# driver, drivers/soc/lga/hakios.lga_spmi.c, is made of) on this machine: tools/smartdv_spmi_test.c built against it
+# driver, drivers/soc/lga/spmi/hakios.lga_spmi.c, is made of) on this machine: tools/smartdv_spmi_test.c built against it
 # under the address and undefined-behaviour sanitizers and run against a model of the block. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.

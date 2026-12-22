@@ -54,21 +54,21 @@ In the repository:
   the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
   UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
 - The Pixel 10's GPU bring-up: the order of the power-up steps, the registers surveyed and the timer check in
-  drivers/soc/lga/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
+  drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen, with his permission). The code here is rewritten; the credit for finding the sequence is his.
 - The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping and the firmware's hand-over in
-  drivers/soc/lga/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
+  drivers/soc/lga/gpu/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
   the method (a polled client on one CPU, FF-A shares never taken back, the list of SMC functions allowed to leave) and the
   order of the steps are the same port's (research/ios26-gpu-r1/s1/tests/inc/blazer_aoc.c and s1/src/blazer_gpu_tipc.c, MIT,
   "Copyright (c) 2026 hackios contributors", Anders Madsen), which brought the link up on a Pixel 10 Pro. Rewritten here in
   layers with a model-based test; the credit for the working client is his. Trusty's own protocol headers are MIT.
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
-  drivers/soc/lga/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
+  drivers/soc/lga/i2c/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
   are findings of the same port (research/ios26-camera-r1/CAMERA.md and its test, MIT, Anders Madsen). Facts from its notes
   and log; its driver's source is not in the import and none of it is here. The chip's registers are TI's data sheet's.
-- The Pixel 10's vibration motor (drivers/haptic/cs40l27/, and its I2C bus in drivers/soc/lga/hakios.lga_i2c.c): that the
+- The Pixel 10's vibration motor (drivers/haptic/cs40l27/, and its I2C bus in drivers/soc/lga/i2c/hakios.lga_i2c.c): that the
   chip answers as a CS40L27 revision B2, that it plays its ROM's wave 0 with no firmware loaded and stops after 100 ms with
   no fault, and that such a buzz is felt, are findings of the same port (carried/haptic/, its log and README, MIT, Anders
   Madsen). Facts, no code.

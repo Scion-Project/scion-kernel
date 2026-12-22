@@ -63,7 +63,7 @@ export KERNEL=$K ROOT_IMG=$TOP/userland/hello OUT QEMU_CPU=cortex-a76 QEMU_SMP=2
 export QEMU_EXTRA="-drive file=$OUT/ufs-lun0.img,if=none,id=lu0,format=raw,readonly=on -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0 -object memory-backend-file,id=ram,size=4G,mem-path=$OUT/ram.bin,share=on -machine memory-backend=ram"
 
 # run NAME ARGS...: one start of the kernel. It has to end by itself: the kernel restarts the machine (PSCI through the
-# shim, drivers/soc/lga/hakios.lga_exit.c), which ends QEMU. A machine still there after SECS is ended here and fails.
+# shim, drivers/soc/lga/exit/hakios.lga_exit.c), which ends QEMU. A machine still there after SECS is ended here and fails.
 run() {
 	name=$1
 	shift

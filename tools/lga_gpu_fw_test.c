@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/hakios.lga_gpu_fw.h on a computer (tools/lga-gpu-fw-test.sh, under the sanitizers): a made-up
+ * drivers/soc/lga/gpu/hakios.lga_gpu_fw.h on a computer (tools/lga-gpu-fw-test.sh, under the sanitizers): a made-up
  * firmware image of the real one's shape (no byte of the real one is here or needed), each way a file can be the
  * wrong one, the GPU's private memory as a model that refuses reads and counts writes outside it or out of order,
  * and the hand-over message compared byte for byte with one written out here. Every number is restated.

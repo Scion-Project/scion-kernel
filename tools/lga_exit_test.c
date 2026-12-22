@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* drivers/soc/lga/hakios.lga_exit.h on a computer: tools/lga-exit-test.sh */
+/* drivers/soc/lga/exit/hakios.lga_exit.h on a computer: tools/lga-exit-test.sh */
 #include <stdio.h>
 #include "hakios.lga_exit.h"
 
