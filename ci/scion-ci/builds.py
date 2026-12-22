@@ -75,7 +75,7 @@ ls -la hakios-kernel
 mkdir -p "$OUT" && cp hakios-kernel "$OUT/hakios-kernel"
 echo "== the gate: does it start? (qemu/frankel-ios27-gate.sh)"
 [ -f "$ADT" ] || { echo "no $ADT: the loader cannot be made, so the kernel cannot be started"; exit 3; }
-bash qemu/frankel-ios27-gate.sh "$OUT/hakios-kernel" || { tail -60 out-frankel-gate/qemu.log 2>/dev/null; exit 4; }
+bash qemu/frankel-ios27-gate.sh "$OUT/hakios-kernel" || { tail -n 60 out-frankel-gate/panic.log out-frankel-gate/timed.log 2>/dev/null; exit 4; }
 '''
 
 # A device's ios-16.5 kernel (xnu-8796 with Scion's drivers), built only for its compile pack: check-linux compiles a pull
