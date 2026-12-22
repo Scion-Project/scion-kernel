@@ -242,6 +242,44 @@ tiler_sampler(struct mm_fake_gpu *f, unsigned from, unsigned i, uint32_t words[8
    return false;
 }
 
+/* filter::bicubic in a function's own sampler, and 2 as an API sampler's min or mag filter: taken, and packed as linear
+ * (before: "own sampler 1 (filters 2/2/2, ...)" refused the pipeline -- cameracaptured's kernels, 20 Dec) */
+static void
+test_bicubic_samplers(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbLibrary *fl = mmd_library_new(dev, mm_cbic_fs_bc, mm_cbic_fs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   NmbFunction *fs = fl ? mmd_function_new(fl, "mm_cbic_fs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->fragment = fs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs && fs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "a pipeline whose fragment function's own sampler is filter::bicubic builds: %s", mmd_last_error());
+   struct NmbSamplerDescriptor sd = {.min_filter = 0, .mag_filter = 2, .normalized = 1, .lod_max = 1000};
+   NmbSampler *bic = mmd_sampler_new(dev, &sd);
+   CHECK(bic, "an API sampler whose mag filter is 2 (bicubic): %s", mmd_last_error());
+   sd.mag_filter = 3;
+   CHECK(!mmd_sampler_new(dev, &sd) && strstr(mmd_last_error(), "this sampler"), "an API sampler whose mag filter is 3: %s",
+         mmd_last_error());
+   mmd_sampler_release(bic);
+   mmd_render_pipeline_release(rp);
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_function_release(fs);
+   mmd_library_release(vl);
+   mmd_library_release(fl);
+   mmd_device_release(dev);
+}
+
 static void
 test_own_samplers(void)
 {
@@ -762,6 +800,7 @@ mm_test_n71(void)
 {
    test_texture_sizes();
    test_own_samplers();
+   test_bicubic_samplers();
    test_archive_miss();
    test_mipmaps();
    test_null_textures();
