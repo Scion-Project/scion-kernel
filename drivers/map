@@ -310,6 +310,9 @@ soc/trusty bsd/dev/hakios.trusty_smc.h
 soc/trusty bsd/dev/hakios.trusty_tipc.h
 soc/trusty bsd/dev/hakios.trusty_vring.h
 gpu/pvr bsd/dev/hakios.pvr_core.h
+gpu/pvr bsd/dev/hakios.pvr_fwif_71.h
+gpu/pvr bsd/dev/hakios.pvr_fwshare.h
+gpu/pvr bsd/dev/hakios.pvr_kccb.h
 soc/lga bsd/dev/hakios.lga_spmi.c
 soc/lga bsd/dev/hakios.lga_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi.h

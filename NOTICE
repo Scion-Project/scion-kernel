@@ -63,6 +63,12 @@ In the repository:
   order of the steps are the same port's (research/ios26-gpu-r1/s1/tests/inc/blazer_aoc.c and s1/src/blazer_gpu_tipc.c, MIT,
   "Copyright (c) 2026 hackios contributors", Anders Madsen), which brought the link up on a Pixel 10 Pro. Rewritten here in
   layers with a model-based test; the credit for the working client is his. Trusty's own protocol headers are MIT.
+- The memory the Pixel 10's GPU firmware and the kernel share, and the command rings between them
+  (drivers/gpu/pvr/hakios.pvr_fwif_71.h, hakios.pvr_fwshare.h, hakios.pvr_kccb.h): the layout numbers, the order the
+  blocks are made in, the core-memory address and the rules for a command's three kinds of answer are the same port's
+  (research/ios26-gpu-r1/s1/src/blazer_gpu_tipc.c, hmfw_s1_layout.h, s1/tests/inc/blazer_gpu_fwif.h and
+  research/ios26-gpu-native-r1/FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen), whose
+  firmware started and answered a health check from them on a Pixel 10 Pro. Rewritten here as tested plain C.
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
   drivers/soc/lga/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
