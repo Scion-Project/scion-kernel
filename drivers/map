@@ -180,6 +180,10 @@ camera/exynos bsd/dev/hakios.exynos_camera_hw.h
 camera/exynos bsd/dev/hakios.exynos_camera_math.h
 
 haptic   bsd/dev/hakios.haptic.c
+haptic   bsd/dev/hakios.haptic_request.h
+haptic/cs40l27 bsd/dev/hakios.cs40l27.h
+haptic/cs40l27 bsd/dev/hakios.cs40l27_regs.h
+haptic/cs40l27 bsd/dev/hakios.lga_haptic.c
 haptic/max77705 bsd/dev/hakios.max77705_haptic.h
 
 audio    bsd/dev/hakios.adsp.c

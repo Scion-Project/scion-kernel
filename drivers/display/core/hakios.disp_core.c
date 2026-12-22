@@ -120,7 +120,8 @@ hakios_disp_register(const struct hakios_disp_ops *ops, void *ctx, uint32_t hz, 
 		say("disp: %s: its frames are started here, one a refresh, at %u Hz until the panel's pulse is measured%s\n", ops->name,
 		    (uint32_t)((NSEC_PER_SEC + pacing.period_ns / 2) / pacing.period_ns),
 		    (flags & HAKIOS_DISP_PLAIN) ? " (asked not to look for it: a timer alone)" : "");
-		pace(NULL, NULL);
+		/* the first look, like every other, from the thread call: a driver registers from its startup function */
+		thread_call_enter(pace_call);
 	} else {
 		say("disp: %s: it sends its frames by itself\n", ops->name);
 	}

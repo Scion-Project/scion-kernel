@@ -16,7 +16,7 @@ drivers/
 ├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI and I2C buses, the SPMI bus, the GPU's power and its service in Trusty
 ├── usb/                DWC3 in device mode, CDC-ACM, the Exynos glue
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
-├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)
+├── display/            core/ (the display core: one interface for every controller and panel, frame pacing), dpu/ (DECON, DPP; the Pixel 10's DC9x00), panel/ (S6E3HA8, the Pixel 10's flea and fleb, the backlight service)
 ├── media/mfc/          the video codec
 ├── gpu/                adreno/, mali/, pvr/ (PowerVR, the Pixel 10's), vgpu/, and the IOKit object user space talks to
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it); flash/ (the LM3644, the Pixel 10's flashlight)
@@ -26,7 +26,8 @@ drivers/
 ├── storage/            ufs/ (UFSHCI with per-SoC hooks), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)
 ├── bluetooth/          bcm4361/, the WCN6750's first step
-├── modem/, net/, haptic/
+├── haptic/             the vibration motors: the rules they share; max77705/ (the S9's), cs40l27/ (the Pixel 10's)
+├── modem/, net/
 ```
 
 What each driver is, its files, its boot arguments and which devices build it: [docs/reference/drivers.md](../docs/reference/drivers.md),

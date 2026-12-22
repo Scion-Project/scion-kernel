@@ -377,6 +377,10 @@ jobs:
         run: sh tools/max77705-charge-test.sh
       - name: The Galaxy S9's vibration motor (hakios.max77705_haptic.h) changes no MAX77705 bit off its allow-list (no charger, fuel-gauge or USB-C switch register, refused before the bus is touched), keeps its strength, duty and run-time limits (sanitizers)
         run: sh tools/max77705-haptic-test.sh
+      - name: What iOS asks of a vibration motor and what the motor is asked in turn (hakios.haptic_request.h, the Galaxy S9's and the Pixel 10's) - strength within its floor and cap, a run cut and rested as long - and twenty-four mistakes each caught (sanitizers)
+        run: sh tools/haptic-request-test.sh
+      - name: The CS40L27 as the Pixel 10's vibration motor's driver (hakios.cs40l27.h) against a model of the chip that hibernates and forgets, every register tried against the list of writes ever made (no calibration, no one-time memory, no firmware), the bus failing at every message, and fifty-eight mistakes each caught (sanitizers)
+        run: sh tools/cs40l27-test.sh
       - name: The S9's /product/haptics (adt-haptics-node.py) is the donor's as it is, and only with haptics= on the line
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)

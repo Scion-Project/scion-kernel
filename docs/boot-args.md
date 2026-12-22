@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1044 arguments**: 932 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1048 arguments**: 936 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -532,12 +532,17 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `usb_gadget_soc` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_SOC` |  |
 | `usb_gadget_susphy` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_SUSPHY` |  |
 
-## Haptics and torch (7)
+## Haptics and torch (12)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `haptic` | K | `hakios.haptic.c` | `CONFIG_HAPTIC` |  |
 | `haptic_effect` | K | `hakios.haptic.c` | `CONFIG_HAPTIC_EFFECT` |  |
+| `haptics` | K | `SweetHaptics.cpp`, `hakios.lga_haptic.c`, `starlte_haptic.c` | `CONFIG_HAPTICS` |  |
+| `lga_haptic` | K | `hakios.lga_haptic.c` | `CONFIG_LGA_HAPTIC` |  |
+| `lga_haptic_max` | K | `hakios.lga_haptic.c` | `CONFIG_LGA_HAPTIC_MAX` |  |
+| `lga_haptic_ms` | K | `hakios.lga_haptic.c` | `CONFIG_LGA_HAPTIC_MS` |  |
+| `lga_haptic_wave` | K | `hakios.lga_haptic.c` | `CONFIG_LGA_HAPTIC_WAVE` |  |
 | `torch` | KL | `hakios.exynos_iris.c`, `hakios.s2mpb02_torch.c`, `hakios.sccam_torch.c`, `hakios.torch.c`, `loader.c`, `starlte_torch.c` | `CONFIG_TORCH` |  |
 | `torch_code_max` | K | `hakios.s2mpb02_torch.c` | `CONFIG_TORCH_CODE_MAX` |  |
 | `torch_flash_ms` | K | `hakios.s2mpb02_torch.c` | `CONFIG_TORCH_FLASH_MS` |  |
@@ -782,7 +787,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (350)
+## User space (349)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -933,7 +938,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu3d` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D` |  |
 | `gpu3d_size` | K | `hakios.vgpu3d_xnu.c` | `CONFIG_GPU3D_SIZE` |  |
 | `hakios_dev_strict` | K | `hakios.dev_strict.h` | `CONFIG_HAKIOS_DEV_STRICT` |  |
-| `haptics` | K | `SweetHaptics.cpp`, `starlte_haptic.c` | `CONFIG_HAPTICS` |  |
 | `haptics_boost_hold` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_BOOST_HOLD` |  |
 | `haptics_max` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_MAX` |  |
 | `haptics_ms` | K | `starlte_haptic.c` | `CONFIG_HAPTICS_MS` |  |

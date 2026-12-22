@@ -6,3 +6,12 @@ driver HAPTIC
 	file    bsd/dev/hakios.haptic.c
 	help    the vibration motor: an Awinic AW86927 driving a linear resonant actuator (haptic=N), its waveforms
 	help    from fw-haptic/
+
+driver LGA_HAPTIC
+	file    bsd/dev/hakios.lga_haptic.c
+	requires LGA_I2C
+	default n
+	help    the Pixel 10's vibration motor for iOS (/dev/hakios-haptic): Cirrus Logic's CS40L27 on I2C bus 10, playing a
+	help    wave of its own ROM, with no firmware file. On in a kernel that has it, once lga_i2c=3 is on the command
+	help    line: lga_haptic=0 off, 1 the motor, 2 a dry run, 3 a look, 4 a tap, a click and a buzz at start. 6.6 V at
+	help    most (lga_haptic_max=), a run cut at 500 ms (lga_haptic_ms=). Not run on a phone

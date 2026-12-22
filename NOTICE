@@ -72,6 +72,13 @@ In the repository:
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
   are findings of the same port (research/ios26-camera-r1/CAMERA.md and its test, MIT, Anders Madsen). Facts from its notes
   and log; its driver's source is not in the import and none of it is here. The chip's registers are TI's data sheet's.
+- The Pixel 10's vibration motor (drivers/haptic/cs40l27/, and its I2C bus in drivers/soc/lga/hakios.lga_i2c.c): that the
+  chip answers as a CS40L27 revision B2, that it plays its ROM's wave 0 with no firmware loaded and stops after 100 ms with
+  no fault, and that such a buzz is felt, are findings of the same port (carried/haptic/, its log and README, MIT, Anders
+  Madsen). Facts, no code.
+- Facts, not code, for the CS40L27: its registers, mailbox commands, ROM addresses and the order of its start from Google's
+  driver (kernel/google-modules/amplifiers, cs40l26/, branch android-gs-caimito-6.1-android16, GPL-2.0):
+  drivers/haptic/cs40l27/hakios.cs40l27_regs.h and hakios.cs40l27.h. No firmware or wave file of the chip is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
