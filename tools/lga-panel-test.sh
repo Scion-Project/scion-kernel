@@ -81,6 +81,12 @@ mistake hakios.lga_panel.h '	p = &gs_panels[kind];
 	if (hz != 0) return true;
 	return disp_dsi_fits' "the link never asked"
 
+# which panel
+mistake hakios.lga_panel.h 'n < LGA_PANEL_PPS_BYTES' 'n == 0' "a panel named by an answer that was cut short"
+mistake hakios.lga_panel.h 'p->dsc_slice_height, p->dsc_slice_width }' 'p->dsc_slice_width, p->dsc_slice_height }' "a slice's two sizes swapped"
+mistake hakios.lga_panel.h 'for (uint32_t i = 0; i < 4; i++) {' 'for (uint32_t i = 2; i < 3; i++) {' "only the slice's height looked at"
+mistake hakios.lga_panel.h 'same = same && (pps' 'same = (pps' "only the last size looked at"
+
 # sleep
 mistake hakios.lga_panel.h 'return on ? &p->on : &p->off;' 'return on ? &p->off : &p->on;' "sleep and wake swapped"
 mistake hakios.lga_panel.h '? kind : GS_PANEL_FLEB];' '? kind : GS_PANEL_FLEA];' "a panel that is not known given the shorter waits"

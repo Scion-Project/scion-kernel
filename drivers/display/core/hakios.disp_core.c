@@ -20,6 +20,7 @@
 #include "hakios.disp_pacing.h"
 
 #define REPORT_NS       (5ull * NSEC_PER_SEC)
+#define SETTLE_LOOK_MS  5
 
 static LCK_GRP_DECLARE(disp_group, "hakios.disp");
 static LCK_MTX_DECLARE(disp_lock, &disp_group);         /* everything below, and every call into the two drivers' tables */
@@ -33,6 +34,9 @@ static bool paced;                                      /* the controller's fram
 static struct disp_pacing pacing;
 static thread_call_t pace_call;
 static uint64_t reported_ns, reported_starts;
+static bool panel_coming;                               /* a panel's driver is still asking its panel */
+static void (*refresh_fn)(void *arg);                   /* the display service's, after every refresh */
+static void *refresh_arg;
 
 static uint64_t
 now_ns(void)
@@ -70,17 +74,27 @@ report(uint64_t now)
 static void
 pace(thread_call_param_t a __unused, thread_call_param_t b __unused)
 {
-	uint64_t now, deadline;
+	uint64_t now, deadline, refreshes;
+	void (*fn)(void *arg) = NULL;
+	void *arg;
 
 	lck_mtx_lock(&disp_lock);
 	now = now_ns();
+	refreshes = pacing.vsyncs;
 	if (disp_pacing_tick(&pacing, ctl->events != NULL ? ctl->events(ctl_ctx) : 0, ctl->frames(ctl_ctx), now)) {
 		ctl->frame_start(ctl_ctx);
 	}
 	report(now);
 	nanoseconds_to_absolutetime(disp_pacing_next_ns(&pacing, now), &deadline);
+	if (pacing.vsyncs != refreshes) {
+		fn = refresh_fn;
+	}
+	arg = refresh_arg;
 	lck_mtx_unlock(&disp_lock);
 	thread_call_enter_delayed(pace_call, deadline);
+	if (fn != NULL) {
+		fn(arg);
+	}
 }
 
 int
@@ -142,6 +156,55 @@ hakios_disp_panel_register(const struct hakios_disp_panel_ops *ops, void *ctx)
 	} else {
 		panel_ctx = ctx;
 		panel = ops;
+	}
+	lck_mtx_unlock(&disp_lock);
+	return err;
+}
+
+void
+hakios_disp_panel_coming(void)
+{
+	lck_mtx_lock(&disp_lock);
+	panel_coming = true;
+	lck_mtx_unlock(&disp_lock);
+}
+
+void
+hakios_disp_panel_settled(void)
+{
+	lck_mtx_lock(&disp_lock);
+	panel_coming = false;
+	lck_mtx_unlock(&disp_lock);
+}
+
+bool
+hakios_disp_wait_settled(uint32_t ms)
+{
+	uint64_t until = now_ns() + (uint64_t)ms * NSEC_PER_MSEC;
+	bool settled;
+
+	for (;;) {
+		lck_mtx_lock(&disp_lock);
+		settled = !panel_coming && !(paced && pacing.source == DISP_VSYNC_HUNT);
+		lck_mtx_unlock(&disp_lock);
+		if (settled || now_ns() >= until) {
+			return settled;
+		}
+		delay_for_interval(SETTLE_LOOK_MS, NSEC_PER_MSEC);
+	}
+}
+
+int
+hakios_disp_on_refresh(void (*fn)(void *arg), void *arg)
+{
+	int err = 0;
+
+	lck_mtx_lock(&disp_lock);
+	if (!paced) {
+		err = ctl == NULL ? ENODEV : ENOTSUP;
+	} else {
+		refresh_arg = arg;
+		refresh_fn = fn;
 	}
 	lck_mtx_unlock(&disp_lock);
 	return err;
