@@ -289,6 +289,11 @@ Fetched at build time, never committed:
 - NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
   LICENSES/BSD-2-Clause-Patent-UniXNU.txt): how tools/mesa/air/air_metallib.c and tools/ios27/metal2/AirReflect.h read a
   library entry with no MDSZ or an MDSZ of 0 follows its mtlb_parser.cpp at cd6ba94 (16 December 2026), by its contributors.
+- NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD-2-Clause-Patent,
+  LICENSES/BSD-2-Clause-Patent-UniXNU.txt), its commit log gone through up to 7b8620c (22 December 2026): the compare-exchange lowering in
+  tools/mesa/air/air_atomics.c and the amplification id and count in tools/mesa/air/air_to_nir.c follow its
+  air_to_nir.cpp at 89b22a0 (16 December 2026); tools/ios27/metal2/FunctionName.h fixes in our frontend the cut function
+  names it fixed in its own at 80ef94b (18 December 2026), by its contributors.
 - UniXNU (github.com/UniXNU/UniXNU, PR #381 through PR #404, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt;
   AppSync Objective-C adapter under GPL-3.0-or-later, tools/ios27/appsync/LICENSE): tools/ios27/apple-auth-compat/,
   tools/ios27/corefp-helper/, tools/ios27/apple-compat-suites/ (ids-compat, airdrop-compat, music-bridge), and

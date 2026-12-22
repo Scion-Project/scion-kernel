@@ -36,6 +36,7 @@
 #include "NativeMetalDispatch.h"
 #include "PassLog.h"
 #include "CompileQueue.h"
+#include "FunctionName.h"   // -[MTLLibrary functionNames]: names of any length
 #include "SurfaceSweep.h"   // SWEET_MTL2_SURFACE_SWEEP: the import cache lets go of surfaces nothing else holds
 #import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
 #include <sys/sysctl.h>
@@ -902,8 +903,7 @@ static std::string quartzCoreCallers();
 - (NSArray<NSString *> *)functionNames {
  NSMutableArray *names=[NSMutableArray array];
  for(uint32_t i=0,n=nmb_library_function_count(_handle);i<n;i++) {
-  char name[256];nmb_library_function_name(_handle,i,name,sizeof name);[names addObject:[NSString stringWithUTF8String:name]];
- }
+  char *name=sweetFunctionName(nmb_library_function_name,_handle,i);NSString *string=name?@(name):nil;free(name);if(string)[names addObject:string];}
  return names;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name {

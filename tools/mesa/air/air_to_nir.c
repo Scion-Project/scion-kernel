@@ -1225,7 +1225,7 @@ enum air_sysval {
    AIR_SV_THREADS_PER_TG, AIR_SV_TGS_PER_GRID, AIR_SV_THREAD_INDEX_TG,
    AIR_SV_THREADS_PER_GRID, AIR_SV_SIMD_LANE, AIR_SV_SIMD_INDEX, AIR_SV_SIMD_WIDTH,
    AIR_SV_SIMDS_PER_TG, AIR_SV_QUAD_LANE, AIR_SV_QUAD_INDEX, AIR_SV_QUAD_WIDTH,
-   AIR_SV_QUADS_PER_TG,
+   AIR_SV_QUADS_PER_TG, AIR_SV_AMPLIFICATION_ID, AIR_SV_AMPLIFICATION_COUNT,
 };
 
 static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
@@ -1262,6 +1262,11 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
    { "air.quadgroup_index_in_threadgroup", AIR_SV_QUAD_INDEX },
    { "air.threads_per_quadgroup", AIR_SV_QUAD_WIDTH },
    { "air.quadgroups_per_threadgroup", AIR_SV_QUADS_PER_TG },
+   /* Metal's [[amplification_id]] and [[amplification_count]]: the device answers 1 to
+    * maxVertexAmplificationCount, so the id is 0 and the count 1. After UniXNU's
+    * NativeMetal (BSD-2-Clause-Patent, 89b22a0). */
+   { "air.amplification_id", AIR_SV_AMPLIFICATION_ID },
+   { "air.amplification_count", AIR_SV_AMPLIFICATION_COUNT },
 };
 
 static nir_def *
@@ -1315,6 +1320,12 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
                    nir_channel(&c->b, n, 2));
       return nir_ushr_imm(&c->b, nir_iadd_imm(&c->b, n, 3), 2);
    }
+   /* a vertex or fragment function's: refused in a kernel, which has no such input in Metal */
+   case AIR_SV_AMPLIFICATION_ID:
+   case AIR_SV_AMPLIFICATION_COUNT:
+      if (c->nir->info.stage == MESA_SHADER_COMPUTE)
+         return NULL;
+      return nir_imm_int(&c->b, sv == AIR_SV_AMPLIFICATION_COUNT);
    }
    return NULL;
 }
