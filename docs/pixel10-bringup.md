@@ -407,6 +407,50 @@ What only a phone can answer:
 
 The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
 the boot loader left them.
+
+## The keys (`lga_keys=`)
+
+Power, volume down and volume up as iOS's side button and volume. **Written and tested on a computer, not run on a phone.**
+On a Pixel 10 Pro, whose keys are on the same pads, the Pixel 10 Pro port's owner has seen all three work under iOS (NOTICE).
+
+| Key | Arrives at | Held | Its pull | Its interrupt (not used) |
+|---|---|---|---|---|
+| power | CPM pin controller (0x05280000), pad 0x30 | low | up, in the pad | SPI 613 |
+| volume down | pad 0x33 | low | up, in the pad | SPI 608 |
+| volume up | pad 0x34 | low | none in the pad: the board's | SPI 607 |
+
+How sure: the three pads, their level and their pulls are in the phone's stock device tree (`gpio-keys`), the same for
+every board revision in it. Power's pad is not the key itself but a copy of the main PMIC's power-key line, which other
+chips share; it is only ever read.
+
+`drivers/input/hakios.lga_keys.c` reads the pads from a thread and writes no register. `lga_keys=0` is off, `1` says presses
+in the log only, `2` also tells iOS and is the default where the driver is built. It needs `lga_gpio=1`; without it one line
+says so and nothing is read. Told to iOS by default because a wrong reading is bounded: a key that reads held from the start
+is not believed until it was seen released, a key held for 20 s is let go, a pad that changes over 40 times a second is
+dropped, and a pin controller that reads all zeros or all ones is no key.
+
+What the polling costs: 33 wake-ups a second and nine register reads at each, screen on or off, because nothing here can
+tell the thread to stop. The pads' interrupts would cost nothing, but need writes to the pads' interrupt registers.
+
+First test, with any image that reaches a log (`lga_gpio=1 lga_keys=1` first, for a run that tells iOS nothing):
+
+| Do | Expect | If not |
+|---|---|---|
+| start, no key held | for each key `cpm pad 30, function 1, pull 2, reads released` (33: the same; 34: `pull 0`), then `watching every 30 ms` | `not as the stock kernel sets it`: send the line. `reads held` with no finger on it: that key stays silent, on purpose |
+| press volume up, volume down and power, one after another | a `down` and an `up` for each, with the right name | nothing for power alone: its line is the PMIC's copy; say so |
+| hold power, press volume down | both `down`, then both `up` | |
+| leave it alone for five minutes | no key line at all | presses nobody made, most likely of volume up: its pull is the board's |
+| again with `lga_keys=2`, once iOS shows a screen | volume moves; a short press of power locks, another wakes | the log has the `down` but iOS does nothing: the HID service, not the keys |
+
+What only a phone can answer: whether the boot loader leaves the pads as the stock kernel sets them; whether volume up has
+its pull on the board; whether power's copy follows the key while this kernel runs.
+
+**The way out of a hang is not this driver's.** Holding Power alone restarts the phone from the PMIC, whatever the kernel does;
+nothing here writes to it. Google's help says
+[at least 30 seconds](https://support.google.com/pixelphone/answer/16250690), and Power with volume down for
+[up to 30 seconds](https://support.google.com/pixelphone/answer/16493042) for fastboot on a Pixel 6 or later. Whether either
+is shorter on this phone is not known. Android's own power and volume up for 6 s is its kernel's debugging aid and does not exist here.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
