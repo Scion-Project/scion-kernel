@@ -2884,8 +2884,11 @@ mm_pass_uses(const struct mm_pass *pass, const struct mm_range **ranges, bool *a
 
 /* MM_MSAA: a colour attachment of a pass of four samples. The multisampled image is the tile buffer's alone (a
  * memoryless image: Metal's usual multisampled target, and what this slice has); what leaves the pass is the average
- * of each pixel's samples, written by the hardware into the resolve image -- a format the fixed-function unit can
- * average (Mesa's pan_format_supports_msaa_average: the blendable ones), the attachment's own. */
+ * of each pixel's samples in the resolve image, whose format is the attachment's own. A format the fixed-function
+ * unit averages (Mesa's pan_format_supports_msaa_average: the blendable ones, without the 16-bit floats before v11)
+ * is averaged by the write-back. Any other float or normalized format (Maps' r16_float, 20 Dec) is averaged by a
+ * post-frame shader, as PanVK does it (pan_fb_resolve, src/frame.c): it reads the tile's four samples, writes their
+ * mean to all four, and the write-back takes sample 0. Integer formats have no average (Metal resolves none). */
 static bool
 mm_pass_msaa_color_ok(const struct mm_pass_color *c, unsigned rt, uint32_t width, uint32_t height)
 {
@@ -2914,9 +2917,9 @@ mm_pass_msaa_color_ok(const struct mm_pass_color *c, unsigned rt, uint32_t width
                    util_format_short_name(r->view.format));
       return false;
    }
-   if (!GENX(pan_format_supports_msaa_average)(r->view.format)) {
-      mm_set_error("mali-metal: not supported: a multisample resolve of format %s (the hardware averages its "
-                   "blendable formats only)", util_format_short_name(r->view.format));
+   if (util_format_is_pure_integer(r->view.format) || util_format_is_depth_or_stencil(r->view.format)) {
+      mm_set_error("mali-metal: not supported: a multisample resolve of format %s (an integer format has no average)",
+                   util_format_short_name(r->view.format));
       return false;
    }
    return true;
@@ -3105,11 +3108,22 @@ mm_pass_begin(struct mm_device *dev, const struct mm_pass_desc *desc)
        * one-sample resolve image (MALI_MSAA_AVERAGE, as Panfrost's multisampled render to texture); every tile, as a
        * clear's (the pass begins with no image load) */
       if (c->store == MM_STORE_RESOLVE) {
-         pass->store.rts[rt] = (struct pan_fb_store_target){
-            .store = true,
-            .msaa = PAN_FB_MSAA_COPY_AVERAGE,
-            .iview = &c->resolve->view,
-         };
+         if (GENX(pan_format_supports_msaa_average)(c->resolve->view.format)) {
+            pass->store.rts[rt] = (struct pan_fb_store_target){
+               .store = true,
+               .msaa = PAN_FB_MSAA_COPY_AVERAGE,
+               .iview = &c->resolve->view,
+            };
+         } else {
+            /* the write-back cannot average this format: the post-frame shader does (in every tile, and in the part
+             * of an edge tile outside the pass as well: nothing of the tile buffer is kept), sample 0 is written */
+            pass->resolve.rts[rt] = (struct pan_fb_resolve_target){
+               .in_bounds = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
+               .border = {.resolve = PAN_FB_RESOLVE_RT(rt), .msaa = PAN_FB_MSAA_COPY_AVERAGE},
+               .iview = &c->resolve->view,
+            };
+            pass->store.rts[rt] = pan_fb_always_store_iview_s0(&c->resolve->view);
+         }
          mm_pass_use_image(pass, c->resolve, true, MM_USE_TARGET, rt);
       }
    }
@@ -4940,6 +4954,7 @@ mm_pass_continue(struct mm_pass *pass, struct mm_pass *next)
    pass->load = pass->load0;
    memcpy(pass->load_images, pass->load_images0, sizeof(pass->load_images));
    pass->store = pass->store0 = next->store0;
+   pass->resolve = next->resolve;
    pass->layout.tiling_area_px = next->layout.tiling_area_px;
    pass->jobs--; /* the fragment job of its first end, which never runs: the next end makes another */
    pass->fbd = (struct pan_ptr){0};

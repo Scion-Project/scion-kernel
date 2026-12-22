@@ -426,6 +426,19 @@ new_constant(struct reader *r, const struct air_type *t, enum air_const_kind k)
    return c;
 }
 
+/* A scalar constant record under a vector type: every element has that value. LLVM 22 and later write a vector of
+ * equal floats this way (a ConstantFP of vector type) where older ones, and the Metal compiler, write a DATA record;
+ * it is read as that DATA record. Without it the host checks refuse their own .ll shaders assembled by a new llvm-as. */
+static void
+splat_constant(struct reader *r, const struct air_type *t, uint64_t v)
+{
+   struct air_constant *c = new_constant(r, t, AIR_CONST_DATA);
+   c->num_elems = (unsigned)t->count;
+   c->data = rzalloc_array(r->m, uint64_t, MAX2(c->num_elems, 1));
+   for (unsigned i = 0; i < c->num_elems; i++)
+      c->data[i] = v;
+}
+
 static void
 expr_operands(struct reader *r, struct air_constant *c, unsigned n)
 {
@@ -473,6 +486,10 @@ read_constants_block(struct reader *r)
       case CST_CODE_INTEGER:
          if (e.num_ops < 1)
             return fail(r, "INTEGER constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR && cur->elem && cur->elem->kind == AIR_TYPE_INT && cur->count <= 64) {
+            splat_constant(r, cur, truncate_to(cur, (uint64_t)decode_signed(e.ops[0])));
+            break;
+         }
          c = new_constant(r, cur, AIR_CONST_INT);
          c->u = truncate_to(cur, (uint64_t)decode_signed(e.ops[0]));
          break;
@@ -481,6 +498,10 @@ read_constants_block(struct reader *r)
       case CST_CODE_FLOAT:
          if (e.num_ops < 1)
             return fail(r, "FLOAT constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR && cur->elem && air_type_is_float(cur->elem) && cur->count <= 64) {
+            splat_constant(r, cur, e.ops[0]);
+            break;
+         }
          if (!air_type_is_float(cur))
             return fail(r, "FLOAT constant of a non-float type");
          c = new_constant(r, cur, AIR_CONST_FLOAT);
