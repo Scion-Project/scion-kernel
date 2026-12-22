@@ -17,6 +17,8 @@
  * A panic's restart is made when its diagnostics are done (kPEPanicDiagnosticsDone: its text and backtraces are out by
  * then), not at the restart XNU asks for after it: with the loader's debug= the kernel never asks, it waits for a
  * debugger that a phone has no way to attach.
+ * The hook is set as soon as the boot arguments can be read, so that a panic in any driver's start restarts as well (with
+ * xnu#198: before IOKit has its platform expert, PEHaltRestart() asked nobody).
  * On unless lga_restart=0: nothing is called until the kernel is asked to restart or power off, panics, or N has passed.
  *
  * Nothing is written anywhere: no register, no storage. PSCI's two calls are the firmware's own. Not run on a phone;
@@ -80,12 +82,12 @@ after(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	(void)lga_halt_restart(kPERestartCPU);
 }
 
+/* The hook, before any driver can panic: it needs the boot arguments and nothing else. Said later, with the timer. */
 __startup_func
 static void
-lga_restart_init(void)
+lga_restart_hook(void)
 {
-	uint32_t on = 1, asked = 0;
-	uint64_t deadline;
+	uint32_t on = 1;
 
 	(void)PE_parse_boot_argn("lga_restart", &on, sizeof(on));
 	if (on == 0) {
@@ -93,6 +95,20 @@ lga_restart_init(void)
 	}
 	(void)PE_parse_boot_argn("lga_restart_panic", &panic_restarts, sizeof(panic_restarts));
 	PE_halt_restart = lga_halt_restart;
+}
+STARTUP(TUNABLES, STARTUP_RANK_LAST, lga_restart_hook);
+
+/* The timed restart, before the drivers that start in EARLY_BOOT: one of them may stand still. */
+__startup_func
+static void
+lga_restart_timer(void)
+{
+	uint32_t asked = 0;
+	uint64_t deadline;
+
+	if (PE_halt_restart != lga_halt_restart) {
+		return;
+	}
 	(void)PE_parse_boot_argn("lga_restart_after", &asked, sizeof(asked));
 	switch (lga_restart_after(asked, &after_s)) {
 	case -1:
@@ -114,4 +130,4 @@ lga_restart_init(void)
 	say("lga_restart: restart and power-off by PSCI; a panic %s; %s%u s\n", panic_restarts ? "restarts" : "stays",
 	    after_s ? "the run ends after " : "no timed restart: ", after_s);
 }
-STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_restart_init);
+STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, lga_restart_timer);
