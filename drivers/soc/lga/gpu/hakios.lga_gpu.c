@@ -40,6 +40,7 @@
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_gpu.h"
 #include "hakios.lga_gpu_seq.h"
+#include "hakios.pvr_kccb.h"
 
 #define START_WAIT_MS           800             /* after the CPM's own start */
 #define CLOCK_GAP_US            1000
