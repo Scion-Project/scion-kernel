@@ -25,6 +25,14 @@ driver S6SY761
 	help    the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this
 	help    file; the Galaxy S8's on the Exynos 8895's hsi2c_23, the controller only (s6sy761=1; s6sy761_stop=N, s6sy761_ipclk=MHz)
 
+driver LGA_TOUCH
+	file    bsd/dev/hakios.lga_touch.c
+	requires LGA_SPI LGA_CPM LGA_GPIO
+	default n
+	help    the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log,
+	help    3 to iOS; lga_touch_trace=N). Reads the chip only; switches no supply and drives no reset. Not in one kernel
+	help    with S6SY761: both have kern.hakios.touch_events. Not run on a phone
+
 driver SSP
 	file    bsd/dev/hakios.ssp.c
 	file    bsd/dev/hakios.ssp_power.c

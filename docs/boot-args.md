@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1053 arguments**: 941 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1055 arguments**: 943 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -433,7 +433,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s6sy761_stop` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STOP` |  |
 | `s6sy761_trace` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_TRACE` |  |
 | `touch_coalesce` | K | `hakios.input.c` | `CONFIG_TOUCH_COALESCE` |  |
-| `touch_dark_poll` | K | `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
+| `touch_dark_poll` | K | `hakios.lga_touch.c`, `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
 | `touch_flip` | K | `hakios.goodix.c` | `CONFIG_TOUCH_FLIP` |  |
 | `touch_poll_us` | K | `hakios.goodix.c` | `CONFIG_TOUCH_POLL_US` |  |
 | `touch_rate` | K | `hakios.goodix.c` | `CONFIG_TOUCH_RATE` |  |
@@ -790,7 +790,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (351)
+## User space (353)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -988,6 +988,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
+| `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
+| `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |

@@ -3,7 +3,8 @@
  * against a made-up controller on a computer (tools/lga-pcie-test.sh). Every pin controller of the SoC is the same
  * block: one page of registers per pad, the pads in the order of the device tree's pin numbers.
  *
- *   +0x00 PARAM    drive strength and the input enable; their bits differ between kinds of pad, so not touched here
+ *   +0x00 PARAM    drive strength and the input enable; their bits differ between kinds of pad. Only the input enable
+ *                  of the standard kind (bit 8; every pad of the always-on core's controller) is ever set here
  *   +0x04 DMUXSEL  which function has the pad: one bit set, bit n the pad's n-th function of at most nine. Function 0
  *                  is the pad as a plain pad on every controller; the others are per controller and per pad
  *   +0x08 TXDATA   1:0 the pull (0 none, 1 down, 2 up, 3 strong up), bit 2 the level driven, bit 3 output enable
@@ -31,6 +32,8 @@
 #include <stdint.h>
 
 #define LGA_PAD_STRIDE          0x1000u
+#define LGA_PAD_PARAM           0x00
+#define LGA_PAD_PARAM_INPUT     (1u << 8)       /* on a pad of the standard kind alone */
 #define LGA_PAD_DMUXSEL         0x04
 #define LGA_PAD_TXDATA          0x08
 #define LGA_PAD_RXDATA          0x10
@@ -125,6 +128,20 @@ lga_pad_release(const struct lga_pads *b, uint32_t pad)
 	}
 	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
 	b->wr32(b->ctx, off, b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT));
+	return true;
+}
+
+/* a pad of the standard kind lets the level at the pad in, for the block that has it: nothing else of PARAM changes */
+static inline bool
+lga_pad_input(const struct lga_pads *b, uint32_t pad)
+{
+	if (!lga_pad_ok(b, pad)) {
+		return false;
+	}
+	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_PARAM, param = b->rd32(b->ctx, off);
+	if (!(param & LGA_PAD_PARAM_INPUT)) {
+		b->wr32(b->ctx, off, param | LGA_PAD_PARAM_INPUT);
+	}
 	return true;
 }
 

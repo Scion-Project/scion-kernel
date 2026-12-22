@@ -89,6 +89,11 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- The Pixel 10's touch screen (docs/pixel10-touch.md, drivers/input/touch/hakios.ft3683u.h, hakios.ft3683u_touch.h and
+  hakios.lga_touch.c): that the main CPU can read the chip while the always-on core is idle, and that the data pad's function
+  is what shows that core taking the bus, are findings of the same port on a Pixel 10 Pro (MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen). The chip's protocol and who has the bus were read in Google's published modules (GPL-2.0:
+  touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, facts only). No code of either is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h and hakios.cpm_ops.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h and hakios.cpm_pmic.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.cpm_ops.h"
+#include "hakios.cpm_pmic.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -35,6 +36,8 @@ struct cpm {
 	int power_lag;                          /* > 0: a set answers "started" and the end comes after this many waits */
 	uint32_t lpb_state[CPM_LPB_SUBSYSTEMS];
 	int32_t lpcm_result;
+	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[32], pad_value[32];
+	unsigned pmic_sets;                     /* anything asked of the PMIC that is not one of the three questions */
 	/* what it saw */
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
@@ -116,6 +119,15 @@ cpm_take(struct cpm *k)
 		}
 	} else if (svc == CPM_SVC_LPCM) {
 		put(k, hdr, (uint32_t)k->lpcm_result, 0, 0);
+	} else if (svc == CPM_SVC_PMIC) {
+		uint32_t nr = m[1] & 0xffff, v = 0;
+		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
+		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
+		case 0x0301: v = k->pad_direction[nr % 32]; break;
+		case 0x0303: v = k->pad_value[nr % 32]; break;
+		default: k->pmic_sets++;
+		}
+		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
 	} else {
 		put(k, hdr, CPM_LPB_FAIL, 0, 0);
 	}
@@ -355,11 +367,49 @@ call_tests(void)
 	CHECK(IS(cpm_start(&c, POLLS), "the mailboxes are not two queues of four-word messages"), "message registers somewhere unknown: refused");
 }
 
+static void
+pmic_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	struct cpm_pmic_pad pad = { true, true };
+	bool on = true;
+	make(&k, &c);
+	CHECK(IS(cpm_pmic_rail_is_on(&c, CPM_PMIC_LDO_S(26), &on, POLLS), "the CPM's mailbox has not been started") && on && k.requests == 0,
+	    "no supply asked about before the start, the answer left alone");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.rail_on[80] = 1;
+	CHECK(cpm_pmic_rail_is_on(&c, CPM_PMIC_LDO_S(26), &on, POLLS) == NULL && on && k.last[1] == 0x01010050u && k.last[2] == 0 && k.last[3] == 0 &&
+	    CPM_HDR_DST(k.last[0]) == 0xa, "LDO26S on: supply 80 asked of service 10, by hand");
+	CHECK(cpm_pmic_rail_is_on(&c, CPM_PMIC_LDO_S(27), &on, POLLS) == NULL && !on && k.last[1] == 0x01010051u, "LDO27S off");
+	k.rail_on[82] = 1;
+	CHECK(cpm_pmic_rail_is_on(&c, CPM_PMIC_LDO_S(28), &on, POLLS) == NULL && on, "the last supply");
+	unsigned before = k.requests;
+	CHECK(IS(cpm_pmic_rail_is_on(&c, CPM_PMIC_LDO_S(29), &on, POLLS), "no such supply") && k.requests == before, "one past it: not sent");
+	k.pad_direction[17] = 1;
+	CHECK(cpm_pmic_pad_read(&c, 17, &pad, POLLS) == NULL && pad.output && !pad.high && k.last[1] == 0x03030011u, "pad 17: driven, low");
+	k.pad_direction[17] = 0;
+	k.pad_value[17] = 1;
+	CHECK(cpm_pmic_pad_read(&c, 17, &pad, POLLS) == NULL && !pad.output && pad.high, "pad 17: an input, high");
+	k.pmic_status = 5;
+	on = true;
+	k.rail_on[80] = 0;
+	CHECK(IS(cpm_pmic_rail_is_on(&c, 80, &on, POLLS), "the CPM does not let this kernel read that of the PMIC") && on, "not permitted: said, no answer made up");
+	k.pmic_status = 6;
+	pad = (struct cpm_pmic_pad){ true, false };
+	CHECK(IS(cpm_pmic_pad_read(&c, 17, &pad, POLLS), "the PMIC did not answer the CPM") && pad.output && !pad.high, "the PMIC silent: said");
+	k.pmic_status = 2;
+	CHECK(IS(cpm_pmic_rail_is_on(&c, 80, &on, POLLS), "the CPM did not take the question about the PMIC"), "any other status");
+	CHECK(k.pmic_sets == 0, "nothing but the three questions was ever asked");
+	CHECK(c.started, "a refusal does not stop the client");
+}
+
 int
 main(void)
 {
 	msg_tests();
 	call_tests();
+	pmic_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }
