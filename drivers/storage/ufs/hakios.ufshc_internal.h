@@ -302,6 +302,8 @@ extern unsigned int cpu_broadcast_xcall(uint32_t *synch, boolean_t self_xcall, v
 #define SLOT_BUFFER_DEFAULT (256u << 10)
 
 #define TIMEOUT_MS          10000
+#define TIMEOUT_WRITE_MS    30000               /* a write; Linux's sd gives it as long */
+#define TIMEOUT_FLUSH_MS    60000               /* SYNCHRONIZE CACHE: a whole write cache onto the medium */
 
 /* ---- the SoCs ---- */
 
@@ -334,8 +336,10 @@ struct ufshc_soc {
 	uint32_t carve_wc;                      /* carve_size: its first bytes are the list's and the descriptors', write-combined;
 	                                         * the slots' buffers after them cached (hc_carve_cached), or all of it write-combined with 0 */
 	bool cnr;                               /* has UTRLCNR below UFSHCI 3.0 (cleared per slot as 3.0's) */
-	bool read_only;                         /* default read-only; only validated filevol extents may bypass it */
+	bool read_only;                         /* read only: no window is opened on it; only what its guard, if it has one, lets through is written */
 	uint32_t dma_bits;                      /* the controller's DMA address width where CAP's 64-bit bit does not say; 0: CAP's */
+	const struct ufs_guard_device *guard;   /* its flash holds another system: the write guard's list (hakios.ufshc_guard.c); NULL: none */
+	uint32_t retries;                       /* how often a read, a write or a flush the device could not take just then is sent again */
 	bool h8_exit;                           /* ufs_native_h8exit=1 may take the link out of Hibern8 before NOP OUT */
 	const char *(*look)(bool link);         /* own mode: the blocks beside the controller, read only; why not */
 	const char *(*adopt)(void);             /* own mode: the vendor's registers looked at and kept; why not */
@@ -370,6 +374,7 @@ struct hc_slot {
 	uint64_t data_pa;
 	uint32_t data_size;
 	uint64_t rung, done_at;                 /* mach_absolute_time at its doorbell, and when seen done */
+	uint32_t status, key, asc, ascq;        /* its last SCSI answer (hc_scsi_result); UFSHC_NO_STATUS: none */
 	uint32_t cnr_rung[2];                   /* UTRLCNR before and after its bit was cleared at the doorbell */
 };
 
@@ -433,7 +438,7 @@ extern bool hc_enabled_here, hc_dirty;
 extern uint32_t hc_uefi_ie, hc_uefi_rsr;
 extern struct ufshc_unit hc_units[UFSHC_LUNS];
 extern uint32_t hc_step, hc_stopped_at;
-extern uint64_t hc_writes, hc_write_bytes, hc_protocol_errors;
+extern uint64_t hc_writes, hc_write_bytes, hc_protocol_errors, hc_retried;
 extern char hc_take_why[160];
 extern const uint8_t *hc_layout_ref;
 extern uint32_t hc_layout_ref_blocks;
@@ -455,6 +460,10 @@ void
 hc_say_late(const char *format, ...) __printflike(1, 2);
 bool ufshc_permitted(const uint8_t *upiu, uint32_t dw0);
 bool hc_whitelist_selftest(void);
+void hc_guard_start(const struct ufs_guard_device *device, bool read_only);
+bool hc_guard_open(uint8_t *lun);
+void hc_guard_refused(const uint8_t *upiu);
+bool hc_write_unit(uint8_t *lun);
 void hc_put(volatile uint32_t *to, const void *from, uint32_t bytes);
 int hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes);
 bool hc_cnr_on(void);

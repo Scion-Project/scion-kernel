@@ -19,7 +19,7 @@
 | cpu | partly | core 0 alone (the first boot); all eight with bootcpu=7 cpus=8 core0=2 through the shim's PSCI (EL2 to EL1): seen in QEMU with -cpu max (PAC, BTI, MTE, SVE, SME on), not on the phone |
 | touch | no | FocalTech on SPI (0x0DB33000), shared with the AOC; interrupt on an AOC pin |
 | buttons | no |  |
-| storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown |
+| storage | partly | Google's UFS host (0x3C400000) read only, the system image from `userdata` (system_apfs=ufs_userdata): seen to SpringBoard in QEMU on QEMU's UFS device (lga-qemu), not on a phone; whether ABL leaves the host up is unknown. Writes to a partition of this port's own (ufs_native_allow=), behind a guard that never lets Android's be written: written, tested in QEMU, not run on the phone; off by default, and no image made here can turn them on |
 | gpu | no | PowerVR DXT-48-1536 |
 | audio | no | blocked: the speakers' samples and clock and the microphones belong to the SoC's always-on core (AoC), which runs only Google's signed firmware, not loaded here; the two amplifiers' control (CS35L43 on SPI, lga_amp=, plays nothing) is written and host-tested, not run on a phone |
 | battery | no | MAX77779 fuel gauge |

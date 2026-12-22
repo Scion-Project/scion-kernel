@@ -169,8 +169,18 @@ const struct ufshc_unit *ufshc_unit(uint8_t lun);
 int ufshc_open_window(uint8_t lun, uint64_t first_lba, uint64_t blocks);
 int ufshc_open_filevol_window(uint8_t lun, const struct hc_write_range *ranges, uint32_t count);
 int ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);
+int ufshc_write_through(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);        /* FUA: on the medium when it returns */
 int ufshc_sync(void);
 int ufshc_selftest_refusal(uint8_t lun, uint64_t lba);
+
+/* own mode on a SoC whose flash holds another system: its write guard (hakios.ufshc_guard.c) */
+bool ufshc_guarded(void);
+int ufshc_guard_arm(const char *names);
+int ufshc_guard_recheck(void);
+void ufshc_guard_stop(const char *why);
+bool ufshc_guard_allowed(uint32_t i, uint8_t *lun, uint64_t *first, uint64_t *blocks, const char **name);
+void ufshc_guard_report(const char *when);
+bool ufshc_guard_test(void);
 
 /* ufs=3 (hakios.ufs.c): own mode on the S9 with the loader's block service as reference and fallback */
 bool ufshc_take(const char *soc, uint32_t step, volatile uint32_t *list_in, const uint8_t *ref, uint32_t ref_blocks);

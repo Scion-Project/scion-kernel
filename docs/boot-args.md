@@ -441,7 +441,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touchscreen` | K | `hakios.buttons.c`, `hakios.goodix.c` | `CONFIG_TOUCHSCREEN` |  |
 | `virtio_input` | K | `hakios.virtio_input.c` | `CONFIG_VIRTIO_INPUT` |  |
 
-## Storage and APFS (60)
+## Storage and APFS (61)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -482,6 +482,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_bench` | K | `hakios.ufs.c` | `CONFIG_UFS_BENCH` |  |
 | `ufs_check` | K | `hakios.ufs.c` | `CONFIG_UFS_CHECK` |  |
 | `ufs_native` | KL | `hakios.ufs.c`, `hakios.ufshc_own.c`, `loader.c` | `CONFIG_UFS_NATIVE` |  |
+| `ufs_native_allow` | K | `hakios.ufs_rw.c` | `CONFIG_UFS_NATIVE_ALLOW` |  |
 | `ufs_native_bench` | K | `hakios.ufs.c`, `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_BENCH` |  |
 | `ufs_native_buffer` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_BUFFER` |  |
 | `ufs_native_cached` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_CACHED` |  |

@@ -25,6 +25,9 @@ ufs_open(dev_t dev, int flags, __unused int devtype, __unused proc_t p)
 	if (!ufs_ready || (uint32_t)minor(dev) >= ufs_parts || (ufs_page->part[minor(dev)].flags & BLOCK_PART_UNIT)) {
 		return ENXIO;
 	}
+	if ((flags & FWRITE) && ufs_rw_is((uint32_t)minor(dev))) {
+		return ufs_rw_open((uint32_t)minor(dev));       /* the partition tables read again first */
+	}
 	if (flags & FWRITE) {
 		nufs_refused("/dev/ufs_%s opened for writing: a block device of this driver never writes",
 		    nufs_pname((uint32_t)minor(dev)));
@@ -43,16 +46,21 @@ ufs_copen(dev_t dev, int flags, int devtype, proc_t p)
 		}
 		flags &= ~FWRITE;
 	}
-	if ((flags & FWRITE) && ufs_own && ufs_own_write_part >= 0 && (uint32_t)minor(dev) == (uint32_t)ufs_own_write_part) {
+	if ((flags & FWRITE) && ufs_own_writes((uint32_t)minor(dev)) && !ufs_rw_is((uint32_t)minor(dev))) {
 		flags &= ~FWRITE;
 	}
 	return ufs_open(dev, flags, devtype, p);
 }
 
 int
-ufs_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
+ufs_close(dev_t dev, int flags, __unused int devtype, __unused proc_t p)
 {
-	return 0;
+	int e = 0;
+
+	if ((flags & FWRITE) && !ufs_is_data(dev) && ufs_own_writes((uint32_t)minor(dev)) && (e = ufshc_sync()) != 0) {
+		printf("ufs: own: %s: SYNCHRONIZE CACHE at close failed (%d)\n", ufs_page->part[minor(dev)].name, e);
+	}
+	return e;
 }
 
 /* The last close of /dev/rufs_darwin ends the writing: this kernel's own transfer list goes back in. */
@@ -61,13 +69,6 @@ ufs_cclose(dev_t dev, int flags, int devtype, proc_t p)
 {
 	if (ufs_write_part >= 0 && (uint32_t)minor(dev) == (uint32_t)ufs_write_part) {
 		ufs_write_restore();
-	}
-	if (ufs_own && ufs_own_write_part >= 0 && (uint32_t)minor(dev) == (uint32_t)ufs_own_write_part && (flags & FWRITE)) {
-		int e = ufshc_sync();
-
-		if (e != 0) {
-			printf("ufs: own: %s: SYNCHRONIZE CACHE at close failed (%d)\n", ufs_page->part[minor(dev)].name, e);
-		}
 	}
 	return ufs_close(dev, flags, devtype, p);
 }
@@ -86,6 +87,10 @@ ufs_strategy(buf_t bp)
 	if (!ufs_ready || part >= ufs_parts) {
 		buf_seterror(bp, ENXIO);
 		buf_biodone(bp);
+		return;
+	}
+	if (!(buf_flags(bp) & B_READ) && ufs_rw_is(part)) {
+		ufs_rw_strategy(bp, part, (uint64_t)buf_blkno(bp) * ufs_bsize[part]);
 		return;
 	}
 	if (!(buf_flags(bp) & B_READ)) {
@@ -136,12 +141,16 @@ int
 ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc_t p)
 {
 	uint32_t part = (uint32_t)minor(dev), native;
+	int error;
 
 	if (ufs_is_data(dev)) {
 		return ufs_data_ioctl(cmd, data);
 	}
 	if (!ufs_ready || part >= ufs_parts) {
 		return ENXIO;
+	}
+	if (ufs_rw_is(part) && ufs_rw_ioctl(part, cmd, data, ufs_bsize[part], &error)) {
+		return error;
 	}
 	native = ufs_page->part[part].block_size;
 	switch (cmd) {
@@ -325,7 +334,7 @@ ufs_make_nodes(void)
 /*
  * The block device of the partition NAME (a GPT name, as /dev/ufs_NAME has it), for a kernel that roots on it directly:
  * FRANKEL's IOFindBSDRoot with rd=ufsroot0 (sweet_ufs_rootdev, ufs_root=NAME). ENODEV before hakios_ufs_init() made the
- * nodes, ENOENT when no such partition. Nothing else changes here: the device is the read-only one every partition has.
+ * nodes, ENOENT when no such partition. Nothing else changes here: the device is the one every partition has, read only unless ufs_native_allow= names it.
  */
 int hakios_ufs_dev_by_name(const char *name, dev_t *dev);
 int

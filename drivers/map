@@ -51,6 +51,7 @@ storage/ufs bsd/dev/hakios.ufs_data.c
 storage/ufs bsd/dev/hakios.ufs_dev.c
 storage/ufs bsd/dev/hakios.ufshc_cmd.c
 storage/ufs bsd/dev/hakios.ufshc_exynos9810.c
+storage/ufs bsd/dev/hakios.ufshc_guard.c
 storage/ufs bsd/dev/hakios.ufshc_lga.c
 storage/ufs bsd/dev/hakios.ufshc_link.c
 storage/ufs bsd/dev/hakios.ufshc_log.c
@@ -62,6 +63,7 @@ storage/ufs bsd/dev/hakios.ufs_io.c
 storage/ufs bsd/dev/hakios.ufs_native.c
 storage/ufs bsd/dev/hakios.ufs_own.c
 storage/ufs bsd/dev/hakios.ufs_part.c
+storage/ufs bsd/dev/hakios.ufs_rw.c
 storage/ufs bsd/dev/hakios.ufs_summary.c
 storage/ufs bsd/dev/hakios.ufs_takeover.c
 storage/ufs bsd/dev/hakios.ufs_verify.c
@@ -71,6 +73,9 @@ storage/ufs bsd/dev/hakios.ufshc.h
 storage bsd/dev/hakios.filevol.c
 storage/ufs bsd/dev/hakios.ufshc_upiu.h
 storage/ufs bsd/dev/hakios.ufs_wfilter.h
+storage/ufs bsd/dev/hakios.ufs_guard.h
+storage/ufs bsd/dev/hakios.ufs_guard_gpt.h
+storage/ufs bsd/dev/hakios.ufs_guard_frankel.h
 storage/ufs bsd/dev/hakios.ufs_gpt.h
 storage/ufs bsd/dev/hakios.ufshc_sense.h
 storage/ufs bsd/dev/hakios.ufs_filevol.h
