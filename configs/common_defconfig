@@ -121,7 +121,7 @@ CONFIG_HAKIOS_S6SY761=y
 # the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's ... [hakios.exynos_mfc.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_MFC is not set
 
-# the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the ... [hakios.lga_vpu.c; requires CONFIG_HAKIOS_LGA_CPM]
+# the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the ... [hakios.lga_vpu.c, hakios.lga_vpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
 # CONFIG_HAKIOS_LGA_VPU is not set
 
 # the memory-to-memory scaler and colour-space converter iOS 27's IOSurfaceAccelerator opens (AppleM2ScalerCSCDriver): ... [hakios.m2m_scaler.cpp]
@@ -831,7 +831,7 @@ CONFIG_UFS=2
 # keep /private/var across reboots, in the partition `darwin` [requires CONFIG_UFS_WRITE]
 # CONFIG_VAR_STORE is not set
 
-# read by hakios.ufshc.lga.h (kernel)
+# read by hakios.lga_vpu_service.c, hakios.ufshc.lga.h (kernel)
 # CONFIG_ABL_FDT is not set
 
 # read by apfs_vfsops.c (kernel)

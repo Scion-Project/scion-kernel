@@ -183,7 +183,14 @@ bad(void)
 	/* what the registers say */
 	fresh();
 	m.pc = 0x1234;
-	OK(look() == NULL && says(lga_vpu_verdict(&s), "something before this kernel"));
+	OK(look() == NULL && says(lga_vpu_verdict(&s), "something before this kernel") && !lga_vpu_untouched(&s));
+	fresh();
+	OK(look() == NULL && lga_vpu_untouched(&s));
+	s.value[1] = 1;                 /* a start asked for */
+	OK(says(lga_vpu_verdict(&s), "something before this kernel") && !lga_vpu_untouched(&s));
+	s.value[1] = 0;
+	s.read = false;
+	OK(!lga_vpu_untouched(&s));
 	fresh();
 	m.fill = 0xffffffffu;
 	OK(look() != NULL && says(lga_vpu_verdict(&s), "ones"));

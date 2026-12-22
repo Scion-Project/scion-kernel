@@ -10,12 +10,14 @@ driver EXYNOS_MFC
 
 driver LGA_VPU
 	file    bsd/dev/hakios.lga_vpu.c
-	requires LGA_CPM
+	file    bsd/dev/hakios.lga_vpu_service.c
+	requires LGA_CPM TRUSTY
 	default n
 	help    the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the
 	help    subsystem powered, the codec's status registers said, and powered off again (needs lga_cpm=3); 3 the user's own
-	help    /fw/seurat.bin read and said whether it can be the firmware. It decodes nothing yet: the firmware is not started
-	help    (docs/ios27/VIDEO-LGA.md). Off by default. Not run on a phone
+	help    /fw/seurat.bin read and said whether it can be the firmware; 4 that file handed to the codec's service inside
+	help    Trusty, which checks its signature, and taken back (needs trusty=2, and the owner's word for each run). It decodes
+	help    nothing yet: the codec is not started (docs/ios27/VIDEO-LGA.md). Off by default. Not run on a phone
 
 driver M2M_SCALER
 	file    iokit/Kernel/hakios.m2m_scaler.cpp iokitcpp

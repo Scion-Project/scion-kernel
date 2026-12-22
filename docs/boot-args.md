@@ -445,7 +445,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `abl_fdt` | K | `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
+| `abl_fdt` | K | `hakios.lga_vpu_service.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
 | `apfs_cheap` | K | `apfs_vfsops.c` | `CONFIG_APFS_CHEAP` |  |
 | `apfs_check` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHECK` |  |
 | `apfs_chunk` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHUNK` |  |
