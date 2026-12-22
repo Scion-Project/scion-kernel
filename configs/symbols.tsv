@@ -427,6 +427,7 @@ LGA_HAPTIC_MAX	arg	lga_haptic_max	Haptics and torch	k	hakios.lga_haptic.c	the ca
 LGA_HAPTIC_MS	arg	lga_haptic_ms	Haptics and torch	k	hakios.lga_haptic.c	
 LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c	
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
+LGA_KEYS	arg	lga_keys	Touch and buttons	k	hakios.lga_keys.c	off, as any number not here: no pad read
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered

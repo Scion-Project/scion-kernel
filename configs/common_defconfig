@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1138 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1140 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (86)
+# Drivers built in (87)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -111,6 +111,9 @@ CONFIG_HAKIOS_BUTTONS=y
 
 # the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1). Bixby is ... [hakios.exynos_keys.c]
 CONFIG_HAKIOS_EXYNOS_KEYS=y
+
+# the Pixel 10's power and volume keys, pads of the Tensor G5's CPM pin controller, read only. On in a kernel that has ... [hakios.lga_keys.c; requires CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_KEYS is not set
 
 # the Galaxy S9's touch screen: a Samsung S6SY761 on the Exynos 9810's HSI2C of USI03, the bus driven by this file; ... [hakios.s6sy761.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_S6SY761=y
@@ -1003,7 +1006,7 @@ CONFIG_UFS=2
 # CONFIG_VIRTIO_BLK_RW is not set
 
 #
-# Touch and buttons (20)
+# Touch and buttons (21)
 #
 
 # the touch screen, and the power and volume buttons
@@ -1017,6 +1020,9 @@ CONFIG_TOUCHSCREEN=y
 
 # read by hakios.exynos_keys.c (kernel)
 # CONFIG_EXYNOS_KEYS is not set
+
+# off, as any number not here: no pad read
+# CONFIG_LGA_KEYS is not set
 
 # a short press of the power key that many seconds after boot, and another ten seconds later, given to Darwin as the ...
 # CONFIG_PRESS_POWER is not set
