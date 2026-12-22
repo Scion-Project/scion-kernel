@@ -13,6 +13,10 @@ input/touch bsd/dev/hakios.focaltech_fw.h
 input    bsd/dev/hakios.input.c
 input    bsd/dev/hakios.buttons.c
 input    bsd/dev/hakios.exynos_keys.c
+input    bsd/dev/hakios.key_state.h
+input    bsd/dev/hakios.key_post.h
+input    bsd/dev/hakios.lga_keys.c
+input    bsd/dev/hakios.lga_keys.h
 input/touch bsd/dev/hakios.s6sy761.c
 input/ssp/hub bsd/dev/hakios.ssp.c
 input/ssp/hub bsd/dev/hakios.ssp_power.c

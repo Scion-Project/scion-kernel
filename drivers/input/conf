@@ -19,6 +19,14 @@ driver EXYNOS_KEYS
 	help    the Galaxy S9's and S8's power, volume and Bixby keys, pins of the Exynos ALIVE GPIO block (exynos_keys=1).
 	help    Bixby is the home button
 
+driver LGA_KEYS
+	file    bsd/dev/hakios.lga_keys.c
+	requires LGA_GPIO
+	default n
+	help    the Pixel 10's power and volume keys, pads of the Tensor G5's CPM pin controller, read only. On in a kernel
+	help    that has it, once lga_gpio=1 is on the command line: lga_keys=0 off, 1 said in the log only, 2 for iOS.
+	help    Polled 33 times a second. Not run on a phone
+
 driver S6SY761
 	file    bsd/dev/hakios.s6sy761.c
 	requires EXYNOS_HSI2C EXYNOS_ACPM

@@ -287,6 +287,11 @@ drivers/soc/i2c/hakios.dw_i2c_regs.h bsd/dev/hakios.dw_i2c_regs.h
 # the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS
 drivers/camera/flash/hakios.lga_flash.c bsd/dev/hakios.lga_flash.c optional scion_frankel
 drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
+# the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
+drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
+drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h
+drivers/input/hakios.key_state.h bsd/dev/hakios.key_state.h
+drivers/input/hakios.key_post.h bsd/dev/hakios.key_post.h
 # the Pixel 10's vibration motor (on unless lga_haptic=0): the CS40L27 on I2C bus 10, /dev/hakios-haptic for iOS
 drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional scion_frankel
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
