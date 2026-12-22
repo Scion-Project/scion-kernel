@@ -24,7 +24,7 @@
 #define LGA_VPU_SIZE            0x8000u
 #define LGA_VPU_IRQ             562u            /* GIC SPI, level, high */
 
-/* The firmware's place in the phone's memory: the boot loader keeps it out of the kernel's. Not used yet. */
+/* The firmware's place in the phone's memory: the boot loader keeps it out of the kernel's (hakios.lga_vpu_fw.h). */
 #define LGA_VPU_FW_PA           0xa1000000ULL
 #define LGA_VPU_FW_RESERVED     0x200000u
 #define LGA_VPU_FW_MAX          0x100000u       /* of which the image may fill this much */

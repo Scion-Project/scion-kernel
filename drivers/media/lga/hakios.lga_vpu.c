@@ -9,6 +9,8 @@
  *   lga_vpu=2   ... the subsystem powered, the codec's status registers read and said, the subsystem off again
  *   lga_vpu=3   ... and /fw/seurat.bin on the root read, and said whether it can be the codec's firmware. The file is
  *               the phone's own, put there by the user, and never in the repository; it is not handed to anything
+ *   lga_vpu=4   ... and handed to the codec's service on the secure side, which checks its signature, and taken back. The
+ *               codec is not started. Needs trusty=2 too, and the owner's word for each run (hakios.lga_vpu_service.c)
  * Nothing happens without lga_vpu=. The power is asked of hakios.lga_cpm.c, so lga_cpm=3 has to be there too.
  *
  * The order of the steps is plain C beside this file (hakios.lga_vpu_seq.h) and runs on a computer against a model
@@ -17,29 +19,22 @@
 
 #include <stdint.h>
 #include <kern/clock.h>
-#include <kern/kalloc.h>
 #include <kern/startup.h>
-#include <kern/thread.h>
 #include <kern/thread_call.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
-#include <sys/kauth.h>
 #include <sys/systm.h>
-#include <sys/vnode.h>
-#include <sys/vnode_internal.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_vpu_hw.h"
 #include "hakios.lga_vpu_seq.h"
-#include "hakios.wave6_mem.h"
+#include "hakios.lga_vpu_service.h"
 
 #define START_WAIT_MS           900             /* after the CPM's own start, and the GPU's look */
-#define ROOT_WAIT_S             120
-#define FW_PATH                 "/fw/" LGA_VPU_FW_NAME
 
 static vm_offset_t registers;
 static thread_call_t start_call;
@@ -84,63 +79,9 @@ look(void)
 	}
 }
 
-/* The user's firmware file read and judged; it stays in this function. */
-static void
-firmware(void)
-{
-	vfs_context_t context = vfs_context_kernel();
-	vnode_t vnode = NULLVP;
-	struct vnode_attr attributes;
-	uint8_t *data;
-	const char *why;
-	uint32_t size;
-	int left = 0, error;
-
-	for (unsigned waited = 0; waited < ROOT_WAIT_S * 2 && rootvnode == NULLVP; waited++) {
-		IOSleep(500);
-	}
-	if (rootvnode == NULLVP || vnode_lookup(FW_PATH, 0, &vnode, context) != 0) {
-		say("lga_vpu: no %s on the root (the phone's own firmware goes there)\n", FW_PATH);
-		return;
-	}
-	VATTR_INIT(&attributes);
-	VATTR_WANTED(&attributes, va_data_size);
-	error = vnode_getattr(vnode, &attributes, context);
-	if (error != 0 || attributes.va_data_size == 0 || attributes.va_data_size > LGA_VPU_FW_MAX) {
-		say("lga_vpu: %s: no size, or one no firmware of this codec has\n", FW_PATH);
-		vnode_put(vnode);
-		return;
-	}
-	size = (uint32_t)attributes.va_data_size;
-	data = kalloc_data(size, Z_WAITOK);
-	if (data == NULL) {
-		say("lga_vpu: no memory for %s\n", FW_PATH);
-		vnode_put(vnode);
-		return;
-	}
-	error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)size, 0, UIO_SYSSPACE, 0, vfs_context_ucred(context), &left,
-	    vfs_context_proc(context));
-	vnode_put(vnode);
-	if (error != 0 || left != 0) {
-		say("lga_vpu: %s: read error %d, %d bytes left\n", FW_PATH, error, left);
-	} else {
-		why = wave6_firmware_wrong(data, size, LGA_VPU_FW_MAX);
-		say("lga_vpu: %s, %u bytes: %s\n", FW_PATH, size, why != NULL ? why : "can be the codec's firmware. It is not started");
-	}
-	kfree_data(data, size);
-}
-
-static void
-firmware_thread(void *arg __unused, wait_result_t wr __unused)
-{
-	firmware();
-	thread_terminate(current_thread());
-}
-
 static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
-	thread_t thread;
 	uint32_t state = 0;
 	const char *why = hakios_lga_cpm_power_get(CPM_SS_CODEC_3P, &state);
 
@@ -152,13 +93,8 @@ start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 			look();
 		}
 	}
-	/* the root is mounted later than this runs: a thread waits for it */
 	if (mode >= 3) {
-		if (kernel_thread_start(firmware_thread, NULL, &thread) != KERN_SUCCESS) {
-			say("lga_vpu: no thread to read the firmware from\n");
-			return;
-		}
-		thread_deallocate(thread);
+		hakios_lga_vpu_service(mode, &hw);
 	}
 }
 

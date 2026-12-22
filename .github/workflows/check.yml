@@ -269,6 +269,8 @@ jobs:
         run: sh tools/wave6-enc-test.sh
       - name: "The Pixel 10's video codec powered, looked at and powered off (hakios.lga_vpu_seq.h) against a model that counts any access while the subsystem is off; and each rule broken in turn, each caught (sanitizers)"
         run: sh tools/lga-vpu-test.sh
+      - name: "The Pixel 10's video codec firmware handed to the secure side and taken back (hakios.lga_vpu_fw.h, _ta.h, _tree.h) against a model that counts memory touched that is not ours and requests off the list; and each rule broken in turn, each caught (sanitizers)"
+        run: sh tools/lga-vpu-fw-test.sh
       - name: "The S9's software HEVC encoder (HEIC writing): kvazaar at its pinned commit, pictures encoded and decoded back by ffmpeg against PSNR bars, the core broken 7 ways and each caught (sanitizers)"
         run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }; sh tools/hevcenc-test.sh
       - name: "HakiosAudio.driver opens the speaker's node again when its first open failed: tries spaced and bounded, the failures said (issue #402)"

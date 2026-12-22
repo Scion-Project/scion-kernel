@@ -27,7 +27,11 @@ mutant "a register short" 's/i < LGA_VPU_REGS; i++) {$/i + 1 < LGA_VPU_REGS; i++
 mutant "read and not said" 's/^	s->read = true;$/	(void)0;/'
 mutant "ones taken for an answer" 's/if (ones == 0xffffffffu) {/if (0) {/'
 mutant "zeros taken for an answer" 's/^	if (any == 0) {$/	if (0) {/'
-mutant "a running processor missed" 's/if (s->value\[0\] != 0) {/if (0) {/'
+mutant "a running processor missed" 's/if (s->value\[0\] != 0 || s->value\[1\] != 0) {/if (0) {/'
+mutant "a start asked for missed" 's/ || s->value\[1\] != 0//'
+mutant "a running processor untouched" 's/ \&\& s->value\[0\] == 0//'
+mutant "a started processor untouched" 's/ \&\& s->value\[1\] == 0//'
+mutant "nothing read, and untouched" 's/return s->read \&\& /return /'
 subject=drivers/media/lga/hakios.lga_vpu_hw.h
 mutant "the registers somewhere else" 's/0x3f140000ULL/0x3f170000ULL/'
 mutant "another block's interrupt" 's/IRQ             562u/IRQ             563u/'

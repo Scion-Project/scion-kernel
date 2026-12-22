@@ -117,6 +117,11 @@ media/wave6 bsd/dev/hakios.wave6_enc.h
 media/lga bsd/dev/hakios.lga_vpu.c
 media/lga bsd/dev/hakios.lga_vpu_hw.h
 media/lga bsd/dev/hakios.lga_vpu_seq.h
+media/lga bsd/dev/hakios.lga_vpu_service.c
+media/lga bsd/dev/hakios.lga_vpu_service.h
+media/lga bsd/dev/hakios.lga_vpu_fw.h
+media/lga bsd/dev/hakios.lga_vpu_ta.h
+media/lga bsd/dev/hakios.lga_vpu_tree.h
 media/m2m iokit/Kernel/hakios.m2m_core.h
 media/m2m iokit/Kernel/hakios.m2m_scaler.cpp
 display/panel bsd/dev/hakios.s6e3ha8.c
