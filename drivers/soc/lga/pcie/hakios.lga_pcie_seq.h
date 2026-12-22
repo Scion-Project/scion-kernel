@@ -5,7 +5,8 @@
  * these in order; each returns NULL when its part is done, else why not as a sentence, having undone its own part:
  *
  *   lga_pcie_power_on()    the subsystem on, PERST# held low, the port's power domain on, three resets released
- *   lga_pcie_phy_start()   the PHY's firmware waited for and accepted as it is, the PHY let go, the bus's channel set
+ *   lga_pcie_phy_start()   the PHY's firmware waited for, corrected if there is a table, accepted, the PHY let go, the
+ *                          bus's channel set
  *   (the driver sets the DesignWare core up: dwc_rc_setup(), dwc_rc_tune())
  *   lga_pcie_link_start()  the endpoint's power on if it has a pad for it, PERST# released, the link started
  *   lga_pcie_link_wait()   until the link is up and no longer training
@@ -14,8 +15,9 @@
  *                          storage or USB is in it too
  *
  * The PHY's firmware: Google's kernel writes a table of corrections into the PHY's RAM before letting it go. That
- * table is theirs and is not in this repository, so the PHY runs on what its ROM copied. Whether the link trains
- * like that is not known.
+ * table is theirs and is not in this repository: a driver that has read the phone's own copy hands it over
+ * (hakios.lga_pcie_phy_table.h), and without one the PHY runs on what its ROM copied. Whether the link trains like
+ * that is not known; with the table it does on a Pixel 10 Pro (the MIT port of iOS to that phone).
  *
  * Sources: the order of the steps, the waits and the registers are facts read from Google's GPL-2.0 driver for the
  * port (pcie-google.c); none of its code is here. Not yet run on a phone.
@@ -25,6 +27,7 @@
 
 #include <stddef.h>
 #include "hakios.dwc_pcie.h"
+#include "hakios.lga_pcie_phy_table.h"
 #include "hakios.lga_pcie_ports.h"
 #include "hakios.lga_pcie_regs.h"
 
@@ -32,13 +35,13 @@
 #define LGA_PCIE_SRAM_POLL_US   100
 #define LGA_PCIE_LINK_POLLS     4800            /* of 10 us: 48 ms, Android's patience */
 #define LGA_PCIE_LINK_POLL_US   10
-#define LGA_PCIE_ENABLE_US      10000           /* from the endpoint's power to PERST# released */
 
 enum lga_pcie_space { LGA_PCIE_TOP, LGA_PCIE_SII };
 
 struct lga_pcie_hw {
 	uint32_t (*rd32)(void *ctx, enum lga_pcie_space space, uint32_t off);
 	void (*wr32)(void *ctx, enum lga_pcie_space space, uint32_t off, uint32_t v);
+	void (*phy_ram)(void *ctx, uint32_t off, uint16_t v);   /* one half-word of the PHY's program RAM */
 	/* each NULL when done, else why not */
 	const char *(*power)(void *ctx, uint8_t subsystem);
 	const char *(*domain)(void *ctx, uint8_t group, uint8_t id, bool on);
@@ -110,9 +113,12 @@ lga_pcie_power_off(const struct lga_pcie_hw *hw, const struct lga_pcie_port *p)
 	}
 }
 
-/* after lga_pcie_power_on(). On failure the port is as lga_pcie_power_on() left it. */
+/*
+ * After lga_pcie_power_on(). `table` is a file lga_pcie_phy_table_ok() has taken, or NULL. On failure the port is as
+ * lga_pcie_power_on() left it.
+ */
 static inline const char *
-lga_pcie_phy_start(const struct lga_pcie_hw *hw, const struct lga_pcie_port *p)
+lga_pcie_phy_start(const struct lga_pcie_hw *hw, const struct lga_pcie_port *p, const uint8_t *table)
 {
 	unsigned polls = 0;
 	while (!(hw->rd32(hw->ctx, LGA_PCIE_TOP, LGA_PCIE_PHY_STATUS1) & LGA_PCIE_SRAM_INIT_DONE)) {
@@ -120,6 +126,9 @@ lga_pcie_phy_start(const struct lga_pcie_hw *hw, const struct lga_pcie_port *p)
 			return "the PHY never said its firmware was in its RAM";
 		}
 		hw->wait_us(hw->ctx, LGA_PCIE_SRAM_POLL_US);
+	}
+	for (uint32_t row = 0; table != NULL && row < LGA_PCIE_PHY_ROWS; row++) {
+		hw->phy_ram(hw->ctx, lga_pcie_phy_row_offset(table, row), lga_pcie_phy_row_value(table, row));
 	}
 	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_SRAM_EXT_LD_DONE);
 	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_PG_MODE_EN);
@@ -148,7 +157,7 @@ lga_pcie_link_start(const struct lga_pcie_hw *hw, const struct lga_pcie_port *p)
 	const char *why = NULL;
 	if (p->enable_pad != LGA_PCIE_NO_PAD) {
 		why = hw->pad(hw->ctx, p->bank, p->enable_pad, true);
-		hw->wait_us(hw->ctx, LGA_PCIE_ENABLE_US);
+		hw->wait_us(hw->ctx, p->enable_delay_us);
 	}
 	if (why == NULL) {
 		why = hw->pad(hw->ctx, p->bank, p->perst_pad, true);

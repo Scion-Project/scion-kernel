@@ -1,0 +1,32 @@
+wifi: brcmfmac: pcie: Initialize IRQs before firmware boot
+
+From Hector Martin, Wed, 4 Oct 2023 05:08:25 +0900
+Asahi Linux (github.com/AsahiLinux/linux), commit 2c31b13b5188736e2fb7486f0b004f9c9347ee32. ISC, as the files it changes.
+
+--- a/brcmfmac/pcie.c
++++ b/brcmfmac/pcie.c
+@@ -2630,6 +2630,14 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 	 */
+ 	brcmf_pcie_adjust_ramsize(devinfo, (u8 *)fw->data, fw->size);
+ 
++	/* Newer firmwares will signal firmware boot via MSI, so make sure we
++	 * initialize that upfront.
++	 */
++	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
++	ret = brcmf_pcie_request_irq(devinfo);
++	if (ret)
++		goto fail;
++
+ 	ret = brcmf_pcie_download_fw_nvram(devinfo, fw, fwsig, nvram, nvram_len);
+ 	if (ret)
+ 		goto fail;
+@@ -2647,9 +2655,6 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 	if (!lx_brcmf_may(4, "the chip's interrupt, the firmware's interface: commands, events, cfg80211"))
+ 		return;		/* (as it is: the firmware runs, nothing is sent to it) */
+ 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+-	ret = brcmf_pcie_request_irq(devinfo);
+-	if (ret)
+-		goto fail;
+ 
+ 	/* hook the commonrings in the bus structure. */
+ 	for (i = 0; i < BRCMF_NROF_COMMON_MSGRINGS; i++)

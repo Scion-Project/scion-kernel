@@ -1,0 +1,143 @@
+The BCM4383 (the Pixel 10's radio) in Linux 7.0.14's brcmfmac, after Asahi's patches (01 to 46): its chip and PCI IDs, its RAM's
+base, its firmware's name for revision 2 (a3, the only one known: any other finds no firmware and stops), its random seed, its
+shared area's version 9, and its Wi-Fi power domain asked for while the firmware is written and started. The BCM4361's OTP is not
+looked for in it. ISC, as the files it changes.
+
+Facts from Google's bcmdhd for the Pixel 10 (GPL-2.0; read for these facts only, no code taken): chip 0x4383, PCI device 0x4449,
+revision 2 = a3, RAM at 0x6e0000, the PCIe core's power control at 0xa0c from core revision 64, bits 9 (asked) and 17 (on),
+versions 5, 6, 7 and 9 of the shared area taken.
+
+--- a/brcmfmac/chip.c
++++ b/brcmfmac/chip.c
+@@ -730,6 +730,8 @@ static u32 brcmf_chip_tcm_rambase(struct brcmf_chip_priv *ci)
+ 		return 0x352000;
+ 	case BRCM_CC_4387_CHIP_ID:
+ 		return 0x740000;
++	case BRCM_CC_4383_CHIP_ID:	/* (HakiOS) */
++		return 0x6e0000;
+ 	default:
+ 		brcmf_err("unknown chip: %s\n", ci->pub.name);
+ 		break;
+--- a/brcmfmac/pcie.c
++++ b/brcmfmac/pcie.c
+@@ -84,6 +84,7 @@ BRCMF_FW_CLM_DEF(43752, "brcmfmac43752-pcie");
+ BRCMF_FW_CLM_DEF(4377B3, "brcmfmac4377b3-pcie");
+ BRCMF_FW_CLM_DEF(4378B1, "brcmfmac4378b1-pcie");
+ BRCMF_FW_CLM_DEF(4378B3, "brcmfmac4378b3-pcie");
++BRCMF_FW_CLM_DEF(4383A3, "brcmfmac4383a3-pcie");	/* (HakiOS) */
+ BRCMF_FW_CLM_DEF(4387C2, "brcmfmac4387c2-pcie");
+ BRCMF_FW_CLM_DEF(4388B0, "brcmfmac4388b0-pcie");
+ BRCMF_FW_CLM_DEF(4388C0, "brcmfmac4388c0-pcie");
+@@ -132,6 +133,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
+ 	BRCMF_FW_ENTRY(BRCM_CC_4377_CHIP_ID, 0xFFFFFFFF, 4377B3), /* revision ID 4 */
+ 	BRCMF_FW_ENTRY(BRCM_CC_4378_CHIP_ID, 0x0000000F, 4378B1), /* revision ID 3 */
+ 	BRCMF_FW_ENTRY(BRCM_CC_4378_CHIP_ID, 0xFFFFFFE0, 4378B3), /* revision ID 5 */
++	BRCMF_FW_ENTRY(BRCM_CC_4383_CHIP_ID, 0x00000004, 4383A3), /* (HakiOS) revision 2 is a3; no other is known */
+ 	BRCMF_FW_ENTRY(BRCM_CC_4387_CHIP_ID, 0xFFFFFFFF, 4387C2), /* revision ID 7 */
+ 	BRCMF_FW_ENTRY(BRCM_CC_4388_CHIP_ID, 0x0000000F, 4388B0),
+ 	BRCMF_FW_ENTRY(BRCM_CC_4388_CHIP_ID, 0xFFFFFFF0, 4388C0), /* revision ID 4 */
+@@ -843,8 +845,44 @@ static void brcmf_pcie_attach(struct brcmf_pciedev_info *devinfo)
+ }
+ 
+ 
++/* (HakiOS) The BCM4383's processor and RAM are in a power domain of their own, which the host asks to be kept on while the
++ * firmware is written and started, and no longer once it has started: a bit of the PCIe core's power control register, with
++ * the state of the domain beside it. (The register and its bits are facts read from Google's GPL-2.0 bcmdhd; none of
++ * its code is here.) What the domain says is only told: a processor that does not start is found by its silence.
++ */
++#define LX_PCIE_PWR_CTRL_64		0xa0c
++#define  LX_PCIE_PWR_WL_ASKED		0x00000200
++#define  LX_PCIE_PWR_WL_ON		0x00020000
++
++static void lx_pcie_wl_power(struct brcmf_pciedev_info *devinfo, bool on)
++{
++	u32 val, polls;
++
++	if (devinfo->ci->chip != BRCM_CC_4383_CHIP_ID)
++		return;
++	if (devinfo->reginfo != &brcmf_reginfo_64) {
++		pr_err("lx: the BCM4383's PCIe core is older than revision 64: its power domain is not asked for\n");
++		return;
++	}
++	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
++	val = brcmf_pcie_read_pcie32(devinfo, LX_PCIE_PWR_CTRL_64);
++	val = on ? val | LX_PCIE_PWR_WL_ASKED : val & ~LX_PCIE_PWR_WL_ASKED;
++	brcmf_pcie_write_pcie32(devinfo, LX_PCIE_PWR_CTRL_64, val);
++	for (polls = 0; on && polls < 10; polls++) {
++		val = brcmf_pcie_read_pcie32(devinfo, LX_PCIE_PWR_CTRL_64);
++		if (val & LX_PCIE_PWR_WL_ON)
++			break;
++		msleep(1);
++	}
++	pr_err("lx: the BCM4383's Wi-Fi power domain %s: the register reads %#x%s\n", on ? "asked for" : "let go", val,
++	       on && !(val & LX_PCIE_PWR_WL_ON) ? " (NOT SAID TO BE ON)" : "");
++}
++
++
+ static int brcmf_pcie_enter_download_state(struct brcmf_pciedev_info *devinfo)
+ {
++	lx_pcie_wl_power(devinfo, true);	/* (HakiOS) */
++
+ 	if (devinfo->ci->chip == BRCM_CC_43602_CHIP_ID) {
+ 		brcmf_pcie_select_core(devinfo, BCMA_CORE_ARM_CR4);
+ 		brcmf_pcie_write_reg32(devinfo, BRCMF_PCIE_ARMCR4REG_BANKIDX,
+@@ -1810,7 +1848,11 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
+ 
+ 	shared->version = (u8)(shared->flags & BRCMF_PCIE_SHARED_VERSION_MASK);
+ 	brcmf_dbg(PCIE, "PCIe protocol version %d\n", shared->version);
+-	if ((shared->version > BRCMF_PCIE_MAX_SHARED_VERSION) ||
++	/* (HakiOS) the BCM4383's firmware may say 9: what that adds (aggregated work items, a log area) is only used by a
++	 * host that asks for it in the shared area, and this one does not. 8 and 10 are not known to be so: refused.
++	 */
++	if (((shared->version > BRCMF_PCIE_MAX_SHARED_VERSION) &&
++	     !(devinfo->ci->chip == BRCM_CC_4383_CHIP_ID && shared->version == 9)) ||
+ 	    (shared->version < BRCMF_PCIE_MIN_SHARED_VERSION)) {
+ 		brcmf_err(bus, "Unsupported PCIE version %d\n",
+ 			  shared->version);
+@@ -2153,7 +2195,9 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
+ 	}
+ 	brcmf_dbg(PCIE, "Shared RAM addr: 0x%08x\n", sharedram_addr);
+ 
+-	return (brcmf_pcie_init_share_ram_info(devinfo, sharedram_addr));
++	err = brcmf_pcie_init_share_ram_info(devinfo, sharedram_addr);
++	lx_pcie_wl_power(devinfo, false);	/* (HakiOS) */
++	return err;
+ }
+ 
+ 
+@@ -3063,7 +3107,8 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	timer_setup(&devinfo->timer, brcmf_pcie_fwcon, 0);
+ #endif
+ 
+-	lx_brcmf_identify(devinfo, devinfo->ci->chip, devinfo->ci->chiprev);	/* (HakiOS) */
++	if (devinfo->ci->chip != BRCM_CC_4383_CHIP_ID)	/* (HakiOS: whose OTP and PMU are elsewhere) */
++		lx_brcmf_identify(devinfo, devinfo->ci->chip, devinfo->ci->chiprev);	/* (HakiOS) */
+ 	fwreq = brcmf_pcie_prepare_fw_request(devinfo);
+ 	if (!fwreq) {
+ 		ret = -ENOMEM;
+@@ -3274,6 +3319,7 @@ static const struct pci_device_id brcmf_pcie_devid_table[] = {
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_43596_DEVICE_ID, CYW),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4377_DEVICE_ID, WCC_SEED),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4378_DEVICE_ID, WCC_SEED),
++	BRCMF_PCIE_DEVICE(BRCM_PCIE_4383_DEVICE_ID, WCC_SEED),	/* (HakiOS) */
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4387_DEVICE_ID, WCC_SEED),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4388_DEVICE_ID, WCC_SEED),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_43752_DEVICE_ID, WCC_SEED),
+--- a/include/brcm_hw_ids.h
++++ b/include/brcm_hw_ids.h
+@@ -58,6 +58,7 @@
+ #define BRCM_CC_43752_CHIP_ID		43752
+ #define BRCM_CC_4377_CHIP_ID		0x4377
+ #define BRCM_CC_4378_CHIP_ID		0x4378
++#define BRCM_CC_4383_CHIP_ID		0x4383
+ #define BRCM_CC_4387_CHIP_ID		0x4387
+ #define BRCM_CC_4388_CHIP_ID		0x4388
+ #define CY_CC_4373_CHIP_ID		0x4373
+@@ -102,6 +103,7 @@
+ #define BRCM_PCIE_43752_DEVICE_ID	0x449d
+ #define BRCM_PCIE_4377_DEVICE_ID	0x4488
+ #define BRCM_PCIE_4378_DEVICE_ID	0x4425
++#define BRCM_PCIE_4383_DEVICE_ID	0x4449
+ #define BRCM_PCIE_4387_DEVICE_ID	0x4433
+ #define BRCM_PCIE_4388_DEVICE_ID	0x4434
+ #define CY_PCIE_54591_DEVICE_ID		0x4417

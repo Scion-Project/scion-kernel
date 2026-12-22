@@ -1,0 +1,31 @@
+wifi: brcmfmac: Add a new bus op for D2H mailbox message handling
+
+From Hector Martin, Tue, 18 Oct 2022 21:56:53 +0900
+Asahi Linux (github.com/AsahiLinux/linux), commit 6812d2a2af94eae679a3c9bab048a6c7d7bd9fe2. ISC, as the files it changes.
+
+--- a/brcmfmac/bus.h
++++ b/brcmfmac/bus.h
+@@ -107,6 +107,7 @@ struct brcmf_bus_ops {
+ 	void (*debugfs_create)(struct device *dev);
+ 	int (*reset)(struct device *dev);
+ 	void (*remove)(struct device *dev);
++	void (*d2h_mb_rx)(struct device *dev, u32 data);
+ };
+ 
+ 
+@@ -286,6 +287,15 @@ static inline void brcmf_bus_remove(struct brcmf_bus *bus)
+ 	bus->ops->remove(bus->dev);
+ }
+ 
++static inline
++void brcmf_bus_d2h_mb_rx(struct brcmf_bus *bus, u32 data)
++{
++	if (!bus->ops->d2h_mb_rx)
++		return;
++
++	return bus->ops->d2h_mb_rx(bus->dev, data);
++}
++
+ /*
+  * interface functions from common layer
+  */

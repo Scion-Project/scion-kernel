@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1062 arguments**: 950 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1057 arguments**: 945 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -142,7 +142,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `privs` | K | `kern_minimac.c` | `CONFIG_PRIVS` |  |
 | `security` | K | `kern_minimac.c` | `CONFIG_SECURITY` |  |
 
-## Wi-Fi (58)
+## Wi-Fi (54)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -166,7 +166,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_ending` | K | `lx_bus.c` | `CONFIG_WIFI_ENDING` |  |
 | `wifi_file` | K | `hakios.wifi.c` | `CONFIG_WIFI_FILE` |  |
 | `wifi_fine` | K | `hakios.wifi.c` | `CONFIG_WIFI_FINE` |  |
-| `wifi_fw` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_FW` |  |
 | `wifi_hold` | K | `lx_bus.c` | `CONFIG_WIFI_HOLD` |  |
 | `wifi_irq` | K | `lx_bus.c` | `CONFIG_WIFI_IRQ` | implied by wifi=1 |
 | `wifi_join` | K | `lx_bus.c` | `CONFIG_WIFI_JOIN` |  |
@@ -175,11 +174,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_loud` | K | `hakios.wifi.c` | `CONFIG_WIFI_LOUD` |  |
 | `wifi_lx` | K | `hakios.wifi.c`, `lx_bus.c` | `CONFIG_WIFI_LX` | implied by wifi=1 (as 2) |
 | `wifi_lx_step` | K | `lx_base.c` | `CONFIG_WIFI_LX_STEP` |  |
-| `wifi_mac` | K | `hakios.brcmfmac.c`, `hakios.wifi.c` | `CONFIG_WIFI_MAC` |  |
+| `wifi_mac` | K | `hakios.bcm4361.c`, `hakios.wifi.c` | `CONFIG_WIFI_MAC` |  |
 | `wifi_mission` | K | `hakios.wlfw.c` | `CONFIG_WIFI_MISSION` |  |
 | `wifi_new` | K | `hakios.wifi.c` | `CONFIG_WIFI_NEW` |  |
 | `wifi_noise` | K | `hakios.apple80211.c` | `CONFIG_WIFI_NOISE` |  |
-| `wifi_nvram` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_NVRAM` |  |
 | `wifi_pause` | K | `hakios.wifi.c` | `CONFIG_WIFI_PAUSE` |  |
 | `wifi_pcie` | K | `(patch)`, `hakios.exynos_pcie.c`, `starlte_wifi.c` | `CONFIG_WIFI_PCIE` |  |
 | `wifi_pcie_coherent` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE_COHERENT` |  |
@@ -199,8 +197,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_ssid` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_SSID` |  |
 | `wifi_station` | K | `lx_bus.c` | `CONFIG_WIFI_STATION` | implied by wifi=1 |
 | `wifi_step` | K | `hakios.wifi.c` | `CONFIG_WIFI_STEP` |  |
-| `wifi_vendor` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_VENDOR` |  |
-| `wifi_vendor_part` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_VENDOR_PART` |  |
 | `wifi_wait` | K | `hakios.wifi.c` | `CONFIG_WIFI_WAIT` |  |
 | `wifi_watch` | K | `hakios.wifi.c` | `CONFIG_WIFI_WATCH` |  |
 | `wifi_wide` | K | `lx_80211.c` | `CONFIG_WIFI_WIDE` | implied by wifi=1 |
@@ -416,14 +412,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `shub_sensors` | K | `hakios.ssp.c` | `CONFIG_SHUB_SENSORS` |  |
 | `shub_stop` | K | `hakios.ssp.c` | `CONFIG_SHUB_STOP` |  |
 
-## Touch and buttons (21)
+## Touch and buttons (20)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `buttons` | K | `hakios.buttons.c` | `CONFIG_BUTTONS` |  |
 | `buttons_steps` | K | `hakios.buttons.c` | `CONFIG_BUTTONS_STEPS` |  |
 | `exynos_keys` | K | `hakios.exynos_keys.c` | `CONFIG_EXYNOS_KEYS` |  |
-| `lga_keys` | K | `hakios.lga_keys.c` | `CONFIG_LGA_KEYS` |  |
 | `press_power` | K | `hakios.buttons.c` | `CONFIG_PRESS_POWER` |  |
 | `press_power_ms` | K | `hakios.buttons.c` | `CONFIG_PRESS_POWER_MS` |  |
 | `s6sy761` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761` |  |
@@ -434,7 +429,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s6sy761_stop` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_STOP` |  |
 | `s6sy761_trace` | K | `hakios.s6sy761.c` | `CONFIG_S6SY761_TRACE` |  |
 | `touch_coalesce` | K | `hakios.input.c` | `CONFIG_TOUCH_COALESCE` |  |
-| `touch_dark_poll` | K | `hakios.lga_touch.c`, `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
+| `touch_dark_poll` | K | `hakios.s6sy761.c` | `CONFIG_TOUCH_DARK_POLL` |  |
 | `touch_flip` | K | `hakios.goodix.c` | `CONFIG_TOUCH_FLIP` |  |
 | `touch_poll_us` | K | `hakios.goodix.c` | `CONFIG_TOUCH_POLL_US` |  |
 | `touch_rate` | K | `hakios.goodix.c` | `CONFIG_TOUCH_RATE` |  |
@@ -442,11 +437,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touchscreen` | K | `hakios.buttons.c`, `hakios.goodix.c` | `CONFIG_TOUCHSCREEN` |  |
 | `virtio_input` | K | `hakios.virtio_input.c` | `CONFIG_VIRTIO_INPUT` |  |
 
-## Storage and APFS (64)
+## Storage and APFS (61)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `abl_fdt` | K | `hakios.lga_vpu_service.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
+| `abl_fdt` | K | `hakios.lga_wifi_phone.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
 | `apfs_cheap` | K | `apfs_vfsops.c` | `CONFIG_APFS_CHEAP` |  |
 | `apfs_check` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHECK` |  |
 | `apfs_chunk` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHUNK` |  |
@@ -477,7 +472,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `apfs_write_len` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_LEN` |  |
 | `apfs_write_path` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_PATH` |  |
 | `filevol_qemu_test` | KU | `hakios.filevol.c`, `init.c` | `CONFIG_FILEVOL_QEMU_TEST` |  |
-| `rootrw` | K | `(patch)`, `hakios.ufs_dev.c` | `CONFIG_ROOTRW` |  |
 | `sdcard` | K | `hakios.exynos_sd.c` | `CONFIG_SDCARD` |  |
 | `system_apfs` | KU | `hakios.filevol.c`, `hakios.ufs.c`, `init.c` | `CONFIG_SYSTEM_APFS` |  |
 | `ufs` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS` |  |
@@ -490,7 +484,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_native_cached` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_CACHED` |  |
 | `ufs_native_check` | K | `hakios.ufs.c` | `CONFIG_UFS_NATIVE_CHECK` |  |
 | `ufs_native_cold` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_COLD` |  |
-| `ufs_native_encrypt` | K | `hakios.ufs_rw.c` | `CONFIG_UFS_NATIVE_ENCRYPT` |  |
 | `ufs_native_h8exit` | K | `hakios.ufshc.c` | `CONFIG_UFS_NATIVE_H8EXIT` |  |
 | `ufs_native_hang` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_HANG` |  |
 | `ufs_native_leave` | K | `hakios.ufshc_shared.c` | `CONFIG_UFS_NATIVE_LEAVE` |  |
@@ -504,7 +497,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_native_test` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_TEST` |  |
 | `ufs_native_verify` | K | `hakios.ufs_takeover.c` | `CONFIG_UFS_NATIVE_VERIFY` |  |
 | `ufs_native_write` | K | `hakios.ufs_own.c` | `CONFIG_UFS_NATIVE_WRITE` |  |
-| `ufs_root` | K | `(patch)`, `frankel_stubs.c`, `hakios.ufs_dev.c` | `CONFIG_UFS_ROOT` |  |
 | `ufs_shared_pa` | K | `hakios.ufs.c` |  | the loader (the address of its block-service page) |
 | `ufs_write` | KL | `hakios.ufs.c`, `loader.c` | `CONFIG_UFS_WRITE` |  |
 | `var_save_ms` | K | `hakios.ufs.c` | `CONFIG_VAR_SAVE_MS` |  |
@@ -580,7 +572,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (178)
+## CPU, memory and boot (179)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -648,6 +640,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
 | `return_panic` | K | `loader_return.c` | `CONFIG_RETURN_PANIC` |  |
+| `rootrw` | K | `(patch)` | `CONFIG_ROOTRW` |  |
 | `rtc_pmic_set` | K | `(patch)` | `CONFIG_RTC_PMIC_SET` |  |
 | `sbgl` | KU | `(patch)`, `sbca.c` | `CONFIG_SBGL` |  |
 | `sbm_cap_mb` | K | `(patch)` | `CONFIG_SBM_CAP_MB` |  |
@@ -757,10 +750,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `thermgov_hyst` | K | `(patch)` | `CONFIG_THERMGOV_HYST` |  |
 | `thermgov_park` | K | `(patch)` | `CONFIG_THERMGOV_PARK` |  |
 | `thermgov_trips` | K | `(patch)` | `CONFIG_THERMGOV_TRIPS` |  |
+| `ufs_root` | K | `(patch)`, `frankel_stubs.c` | `CONFIG_UFS_ROOT` |  |
 | `ufshb` | K | `(patch)` | `CONFIG_UFSHB` |  |
 | `ufsprobe` | K | `(patch)` | `CONFIG_UFSPROBE` |  |
 | `ui_cpu0` | K | `(patch)` | `CONFIG_UI_CPU0` |  |
-| `vm-swapin-io` | K | `(patch)` | `CONFIG_VM_SWAPIN_IO` |  |
 | `wlinner` | K | `(patch)` | `CONFIG_WLINNER` |  |
 
 ## Debugging (9)
@@ -793,7 +786,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (357)
+## User space (359)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -970,7 +963,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
 | `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
-| `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
 | `lga_flash` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH` |  |
@@ -979,13 +971,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_flash_ms` | K | `hakios.lga_flash.c` | `CONFIG_LGA_FLASH_MS` |  |
 | `lga_gpio` | K | `hakios.lga_gpio.c` | `CONFIG_LGA_GPIO` |  |
 | `lga_gpu` | K | `hakios.lga_gpu.c` | `CONFIG_LGA_GPU` |  |
-| `lga_gsa` | K | `hakios.lga_gsa.c` | `CONFIG_LGA_GSA` |  |
 | `lga_i2c` | K | `hakios.lga_i2c.c` | `CONFIG_LGA_I2C` |  |
 | `lga_kick` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_KICK` |  |
 | `lga_panel` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL` |  |
 | `lga_panel_brightness` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_BRIGHTNESS` |  |
 | `lga_panel_dsi` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_DSI` |  |
-| `lga_panel_hz` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_HZ` |  |
 | `lga_panel_kind` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_KIND` |  |
 | `lga_pcie` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE` |  |
 | `lga_pcie_port` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE_PORT` |  |
@@ -994,9 +984,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
-| `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
-| `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
-| `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |
+| `lga_wifi` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI` |  |
+| `lga_wifi_coherent` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI_COHERENT` |  |
+| `lga_wifi_phy` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_PHY` |  |
+| `lga_wifi_slot` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_SLOT` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |
@@ -1151,6 +1142,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wdt` | L | `wdt_exynos.c` | `CONFIG_WDT` |  |
 | `wifi_delay` | K | `starlte_wifi.c` | `CONFIG_WIFI_DELAY` |  |
 | `wifi_dir` | K | `starlte_wifi.c` | `CONFIG_WIFI_DIR` |  |
+| `wifi_fw` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_FW` |  |
+| `wifi_nvram` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_NVRAM` |  |
 | `wifi_reserve_mb` | K | `starlte_wifi.c` | `CONFIG_WIFI_RESERVE_MB` |  |
 | `wifi_root_wait` | K | `starlte_wifi.c` | `CONFIG_WIFI_ROOT_WAIT` |  |
+| `wifi_vendor` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_VENDOR` |  |
+| `wifi_vendor_part` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_VENDOR_PART` |  |
 | `xpcproxy_idversion` | K | `hakios.exec.c` | `CONFIG_XPCPROXY_IDVERSION` |  |

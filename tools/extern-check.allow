@@ -269,11 +269,11 @@ drivers/virtio/hakios.virtio_input.c hakios_scgpu_bell_attach
 drivers/virtio/hakios.virtio_input.c kvtophys
 drivers/virtio/hakios.virtio_input.c ml_io_map
 drivers/virtio/hakios.virtio_input.c ustacks_now
-drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_attach
-drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_count
-drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_detach
-drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_mask
-drivers/wifi/brcmfmac/hakios.brcmfmac.c gic_v3_spi_unmask
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c gic_v3_spi_attach
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c gic_v3_spi_count
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c gic_v3_spi_detach
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c gic_v3_spi_mask
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c gic_v3_spi_unmask
 drivers/wifi/hakios.wifi.c hakios_aop_mailbox_lock
 drivers/wifi/hakios.wifi.c mdevgetkernelrange
 drivers/wifi/hakios.wifi.c mdevlookup

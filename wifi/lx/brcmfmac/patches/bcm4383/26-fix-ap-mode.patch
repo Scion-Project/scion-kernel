@@ -1,0 +1,44 @@
+brcmfmac: Fix AP mode
+
+From Patrick Blass, Sun, 3 Sep 2023 15:34:06 +0200
+Asahi Linux (github.com/AsahiLinux/linux), commit 78ef6e7ba9eceae4a90860f0ac0ac8f93c3e456d. ISC, as the files it changes.
+
+--- a/brcmfmac/cfg80211.c
++++ b/brcmfmac/cfg80211.c
+@@ -5158,6 +5158,25 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
+ 		  settings->inactivity_timeout);
+ 	dev_role = ifp->vif->wdev.iftype;
+ 	mbss = ifp->vif->mbss;
++	/* Bring firmware into correct state for AP mode*/
++	if (dev_role == NL80211_IFTYPE_AP) {
++		brcmf_dbg(TRACE, "set AP mode\n");
++		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_AP, 1);
++		if (err < 0) {
++			bphy_err(drvr, "setting AP mode failed %d\n",
++				err);
++			goto exit;
++		}
++
++		bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
++		bss_enable.enable = cpu_to_le32(WLC_AP_IOV_OP_MANUAL_AP_BSSCFG_CREATE);
++		err = brcmf_fil_iovar_data_set(ifp, "bss", &bss_enable,
++							sizeof(bss_enable));
++		if (err < 0) {
++			bphy_err(drvr, "AP role set error, %d\n", err);
++			goto exit;
++		}
++	}
+ 
+ 	/* store current 11d setting */
+ 	if (brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_REGULATORY,
+--- a/include/brcmu_wifi.h
++++ b/include/brcmu_wifi.h
+@@ -94,6 +94,8 @@
+ #define	WLC_BAND_2G			2	/* 2.4 Ghz */
+ #define	WLC_BAND_ALL			3	/* all bands */
+ 
++#define WLC_AP_IOV_OP_MANUAL_AP_BSSCFG_CREATE	2
++
+ #define CHSPEC_CHANNEL(chspec)	((u8)((chspec) & WL_CHANSPEC_CHAN_MASK))
+ #define CHSPEC_BAND(chspec)	((chspec) & WL_CHANSPEC_BAND_MASK)
+ 

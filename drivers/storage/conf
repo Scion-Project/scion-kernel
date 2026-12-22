@@ -67,3 +67,10 @@ driver EXYNOS_SD
 	help    the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the
 	help    card's MBR and /dev/disk9, disk9s1 and an external IOMedia for them, only when a loader left the card
 	help    initialised); Jesvi-iOS's S20 driver moved to the S9 (docs/devices/starlte-microsd.md)
+
+driver VENDOR_FILE
+	file    bsd/dev/hakios.vendor_file.c
+	requires UFS
+	default n
+	help    a file of the phone's own /vendor, where Android keeps it as a logical partition inside "super" (the Pixel 10),
+	help    read only, for the drivers whose chips run the vendor's firmware ("hakios.vendor_file.h"). Not run on a phone

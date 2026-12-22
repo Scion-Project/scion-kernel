@@ -1,0 +1,16 @@
+fixup! fix FWIL definition to use SSID length constant
+
+From Daniel Berlin, Sun, 12 Nov 2023 15:49:54 -0500
+Asahi Linux (github.com/AsahiLinux/linux), commit 05b18a7390f34faf3d6d7f022cf2b4d8c45ebb40. ISC, as the files it changes.
+
+--- a/brcmfmac/fwil_types.h
++++ b/brcmfmac/fwil_types.h
+@@ -332,7 +332,7 @@ struct brcmf_bss_info_le {
+ 	__le16 beacon_period;	/* units are Kusec */
+ 	__le16 capability;	/* Capability information */
+ 	u8 SSID_len;
+-	u8 SSID[32];
++	u8 SSID[IEEE80211_MAX_SSID_LEN];
+ 	u8 bcnflags;		/* additional flags w.r.t. beacon */
+ 	struct {
+ 		__le32 count;   /* # rates in this set */

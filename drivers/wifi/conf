@@ -8,6 +8,9 @@ standard bsd/dev/hakios.lx.c
 	help    or BRCMFMAC's (the BCM4361); hakios.stubs.c answers for a kernel with neither, and for the station without
 	help    WIFI_STA. The object itself is linked in only with one of those two
 
+standard bsd/dev/hakios.lx_log.c
+	help    what that object says: its lines to the kernel's log, the last 32 KB kept and said again on the USB console
+
 driver WIFI
 	file    bsd/dev/hakios.wifi.c
 	file    bsd/dev/hakios.wlfw.c
@@ -32,6 +35,8 @@ driver EXYNOS_PCIE
 
 driver BRCMFMAC
 	file    bsd/dev/hakios.brcmfmac.c
+	file    bsd/dev/hakios.brcmfmac_intx.c
+	file    bsd/dev/hakios.bcm4361.c
 	requires EXYNOS_PCIE
 	help    the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh,
 	help    is linked in with this unless WIFI's is), on the device stage 1 hands over (wifi_pcie=6, brcmfmac=N, 8 steps:
@@ -39,3 +44,13 @@ driver BRCMFMAC
 	help    (without it there is no station to give Darwin),
 	help    and the radio unpowered on the way back to the loader. Needs the firmware, NVRAM and CLM of the user's own phone
 	help    in fw-wifi/ (WIFI.md of starlte)
+
+driver LGA_WIFI
+	file    bsd/dev/hakios.lga_wifi.c
+	file    bsd/dev/hakios.lga_wifi_phone.c
+	requires LGA_PCIE VENDOR_FILE BRCMFMAC WIFI_STA
+	default n
+	help    the Pixel 10's Wi-Fi (Broadcom's BCM4383 on port 1 of the Tensor G5's PCIe), with Linux's brcmfmac: the object of
+	help    tools/mk-brcmfmac.sh bcm4383. lga_wifi=1 a look; 2 the chip powered and named; 3 the phone's own firmware started in
+	help    it; 4 one scan, iOS not told; 5 iOS's Wi-Fi. Its files are read from the phone's own /vendor at run time. Needs
+	help    lga_cpm=3, lga_gpio=2 and the phone's storage. Off until asked for. Not run on a phone (docs/pixel10-wifi.md)

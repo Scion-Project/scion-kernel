@@ -74,7 +74,7 @@ mistake hakios.lga_pcie_seq.h '	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_
 mistake hakios.lga_pcie_seq.h 'LGA_PCIE_AW_VC_MASK | LGA_PCIE_AR_VC_MASK, LGA_PCIE_VC(1, 1)' 'LGA_PCIE_AW_VC_MASK | LGA_PCIE_AR_VC_MASK, LGA_PCIE_VC(1, 0)' 'reads left on channel 0'
 mistake hakios.lga_pcie_seq.h '	hw->wait_us(hw->ctx, p->perst_delay_us);
 ' '' 'the link started the moment PERST# is released'
-mistake hakios.lga_pcie_seq.h '		hw->wait_us(hw->ctx, LGA_PCIE_ENABLE_US);
+mistake hakios.lga_pcie_seq.h '		hw->wait_us(hw->ctx, p->enable_delay_us);
 ' '' 'PERST# released the moment the endpoint has power'
 mistake hakios.lga_pcie_seq.h '	if (why) {
 		lga_pcie_link_stop(hw, p);
@@ -92,4 +92,20 @@ mistake hakios.lga_pcie_seq.h '	lga_pcie_hold(hw, p, 4);
 	(void)hw->domain(hw->ctx, p->pd_group, p->pd_id, false);' '	(void)hw->domain(hw->ctx, p->pd_group, p->pd_id, false);
 	lga_pcie_hold(hw, p, 4);' 'the domain switched off before its resets are held'
 mistake hakios.lga_pcie_ports.h 'CPM_SS_HSIO_S, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, 6, 4, 2, 0, 1, 0x10,' 'CPM_SS_HSIO_S, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, 6, 2, 3, 0, 1, 0x10,' 'the Wi-Fi port given the modem port reset numbers'
+mistake hakios.lga_pcie_ports.h '200000, 18000, 1, 2, true, 0x49 }' '10000, 18000, 1, 2, true, 0x49 }' 'the Wi-Fi chip given 10 ms to wake'
+mistake hakios.lga_pcie_ports.h '200000, 18000, 1, 2, true, 0x49 }' '200000, 18000, 1, 3, true, 0x49 }' 'the Wi-Fi port trained to generation 3'
+mistake hakios.lga_pcie_ports.h '200000, 18000, 1, 2, true, 0x49 }' '200000, 18000, 1, 2, true, 0x51 }' 'the Wi-Fi port given the credits of the tree under the overlay'
+mistake hakios.lga_pcie_ports.h '0x3c520000ull, 0x3c550000ull' '0x3c520000ull, 0x0c550000ull' 'the modem PHY corrected for the Wi-Fi one'
+mistake hakios.lga_pcie_phy_table.h 'length != LGA_PCIE_PHY_FILE' 'length < LGA_PCIE_PHY_FILE' 'a table with more rows than the RAM has'
+mistake hakios.lga_pcie_phy_table.h 'row < LGA_PCIE_PHY_ROWS; row++' 'row + 1 < LGA_PCIE_PHY_ROWS; row++' 'the last row of the table not looked at'
+mistake hakios.lga_pcie_phy_table.h ' | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 24;' ';' 'an offset past the RAM read as one inside it'
+mistake hakios.lga_pcie_phy_table.h 'return (uint16_t)(r[4] | r[5] << 8);' 'return (uint16_t)(r[5] | r[4] << 8);' 'the values with their bytes swapped'
+mistake hakios.lga_pcie_seq.h 'table != NULL && row < LGA_PCIE_PHY_ROWS; row++' 'table != NULL && row + 1 < LGA_PCIE_PHY_ROWS; row++' 'the last correction left out'
+mistake hakios.lga_pcie_seq.h '	for (uint32_t row = 0; table != NULL && row < LGA_PCIE_PHY_ROWS; row++) {
+		hw->phy_ram(hw->ctx, lga_pcie_phy_row_offset(table, row), lga_pcie_phy_row_value(table, row));
+	}
+	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_SRAM_EXT_LD_DONE);' '	lga_pcie_set(hw, LGA_PCIE_PHY_CFG1, 0, LGA_PCIE_SRAM_EXT_LD_DONE);
+	for (uint32_t row = 0; table != NULL && row < LGA_PCIE_PHY_ROWS; row++) {
+		hw->phy_ram(hw->ctx, lga_pcie_phy_row_offset(table, row), lga_pcie_phy_row_value(table, row));
+	}' 'the corrections written after the PHY was told to go on'
 echo "lga-pcie-test: $n mistakes, all caught"

@@ -1,0 +1,18 @@
+wifi: brcmfmac: Shut up p2p unknown frame error
+
+From Hector Martin, Sat, 25 Mar 2023 15:23:04 +0900
+Asahi Linux (github.com/AsahiLinux/linux), commit ec75796f0ab7315c22f0a8053d54fb896fea27b2. ISC, as the files it changes.
+
+--- a/brcmfmac/p2p.c
++++ b/brcmfmac/p2p.c
+@@ -1784,8 +1784,8 @@ bool brcmf_p2p_send_action_frame(struct brcmf_if *ifp,
+ 		/* do not configure anything. it will be */
+ 		/* sent with a default configuration     */
+ 	} else {
+-		bphy_err(drvr, "Unknown Frame: category 0x%x, action 0x%x\n",
+-			 category, action);
++		bphy_info_once(drvr, "Unknown Frame: category 0x%x, action 0x%x\n",
++			       category, action);
+ 		return false;
+ 	}
+ 
