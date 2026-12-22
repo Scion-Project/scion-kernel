@@ -970,7 +970,7 @@ WIFI_DMA_AT	arg	wifi_dma_at	Wi-Fi	k	hakios.lx.c
 WIFI_ENDING	arg	wifi_ending	Wi-Fi	k	lx_bus.c	
 WIFI_FILE	arg	wifi_file	Wi-Fi	k	hakios.wifi.c	with wifi=1: the network of fw/network is not joined at the start
 WIFI_FINE	arg	wifi_fine	Wi-Fi	k	hakios.wifi.c	such a step waits like that before every single write and call
-WIFI_FW	arg	wifi_fw	Wi-Fi	k	hakios.brcmfmac.c	the station firmware's bcmdhd name, in fw/ or VENDOR (default bcmdhd_sta.bin_b2 for B2)
+WIFI_FW	arg	wifi_fw	User space	k	hakios.bcm4361.c	
 WIFI_HOLD	arg	wifi_hold	Wi-Fi	k	lx_bus.c	
 WIFI_IRQ	arg	wifi_irq	Wi-Fi	k	lx_bus.c	
 WIFI_JOIN	arg	wifi_join	Wi-Fi	k	lx_bus.c	
@@ -979,11 +979,11 @@ WIFI_LISTEN	arg	wifi_listen	Wi-Fi	k	hakios.wifi.c	how long step 14 waits for the
 WIFI_LOUD	arg	wifi_loud	Wi-Fi	k	hakios.wifi.c	
 WIFI_LX	arg	wifi_lx	Wi-Fi	k	hakios.wifi.c,lx_bus.c	
 WIFI_LX_STEP	arg	wifi_lx_step	Wi-Fi	k	lx_base.c	
-WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.brcmfmac.c,hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
+WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.bcm4361.c,hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
 WIFI_MISSION	arg	wifi_mission	Wi-Fi	k	hakios.wlfw.c	
 WIFI_NEW	arg	wifi_new	Wi-Fi	k	hakios.wifi.c	steps K and later have not been seen to work (default: the last one)
 WIFI_NOISE	arg	wifi_noise	Wi-Fi	k	hakios.apple80211.c	the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout
-WIFI_NVRAM	arg	wifi_nvram	Wi-Fi	k	hakios.brcmfmac.c	the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
+WIFI_NVRAM	arg	wifi_nvram	User space	k	hakios.bcm4361.c	
 WIFI_PAUSE	arg	wifi_pause	Wi-Fi	k	hakios.wifi.c	
 WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	(patch),hakios.exynos_pcie.c,starlte_wifi.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
 WIFI_PCIE_COHERENT	arg	wifi_pcie_coherent	Wi-Fi	k	hakios.exynos_pcie.c	
@@ -1005,8 +1005,8 @@ WIFI_SMMU	arg	wifi_smmu	Wi-Fi	k	hakios.wifi.c	before any step: read what the boo
 WIFI_SSID	arg	wifi_ssid	Wi-Fi	k	hakios.brcmfmac.c	brcmfmac=8 without fw/network: the network's name, a byte as %XX (a space is %20)
 WIFI_STATION	arg	wifi_station	Wi-Fi	k	lx_bus.c	
 WIFI_STEP	arg	wifi_step	Wi-Fi	k	hakios.wifi.c	
-WIFI_VENDOR	arg	wifi_vendor	Wi-Fi	k	hakios.brcmfmac.c	never read the radio's files from the phone's VENDOR partition (default: read them there, ufs=2)
-WIFI_VENDOR_PART	arg	wifi_vendor_part	Wi-Fi	k	hakios.brcmfmac.c	the partition the radio's files are read from (default VENDOR)
+WIFI_VENDOR	arg	wifi_vendor	User space	k	hakios.bcm4361.c	
+WIFI_VENDOR_PART	arg	wifi_vendor_part	User space	k	hakios.bcm4361.c	
 WIFI_WAIT	arg	wifi_wait	Wi-Fi	k	hakios.wifi.c	how long step 11 watches for the DSP to say that it is up (default 10)
 WIFI_WATCH	arg	wifi_watch	Wi-Fi	k	hakios.wifi.c	
 WIFI_WIDE	arg	wifi_wide	Wi-Fi	k	lx_80211.c	

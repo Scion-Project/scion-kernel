@@ -142,7 +142,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `privs` | K | `kern_minimac.c` | `CONFIG_PRIVS` |  |
 | `security` | K | `kern_minimac.c` | `CONFIG_SECURITY` |  |
 
-## Wi-Fi (58)
+## Wi-Fi (54)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -166,7 +166,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_ending` | K | `lx_bus.c` | `CONFIG_WIFI_ENDING` |  |
 | `wifi_file` | K | `hakios.wifi.c` | `CONFIG_WIFI_FILE` |  |
 | `wifi_fine` | K | `hakios.wifi.c` | `CONFIG_WIFI_FINE` |  |
-| `wifi_fw` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_FW` |  |
 | `wifi_hold` | K | `lx_bus.c` | `CONFIG_WIFI_HOLD` |  |
 | `wifi_irq` | K | `lx_bus.c` | `CONFIG_WIFI_IRQ` | implied by wifi=1 |
 | `wifi_join` | K | `lx_bus.c` | `CONFIG_WIFI_JOIN` |  |
@@ -175,11 +174,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_loud` | K | `hakios.wifi.c` | `CONFIG_WIFI_LOUD` |  |
 | `wifi_lx` | K | `hakios.wifi.c`, `lx_bus.c` | `CONFIG_WIFI_LX` | implied by wifi=1 (as 2) |
 | `wifi_lx_step` | K | `lx_base.c` | `CONFIG_WIFI_LX_STEP` |  |
-| `wifi_mac` | K | `hakios.brcmfmac.c`, `hakios.wifi.c` | `CONFIG_WIFI_MAC` |  |
+| `wifi_mac` | K | `hakios.bcm4361.c`, `hakios.wifi.c` | `CONFIG_WIFI_MAC` |  |
 | `wifi_mission` | K | `hakios.wlfw.c` | `CONFIG_WIFI_MISSION` |  |
 | `wifi_new` | K | `hakios.wifi.c` | `CONFIG_WIFI_NEW` |  |
 | `wifi_noise` | K | `hakios.apple80211.c` | `CONFIG_WIFI_NOISE` |  |
-| `wifi_nvram` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_NVRAM` |  |
 | `wifi_pause` | K | `hakios.wifi.c` | `CONFIG_WIFI_PAUSE` |  |
 | `wifi_pcie` | K | `(patch)`, `hakios.exynos_pcie.c`, `starlte_wifi.c` | `CONFIG_WIFI_PCIE` |  |
 | `wifi_pcie_coherent` | K | `hakios.exynos_pcie.c` | `CONFIG_WIFI_PCIE_COHERENT` |  |
@@ -199,8 +197,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_ssid` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_SSID` |  |
 | `wifi_station` | K | `lx_bus.c` | `CONFIG_WIFI_STATION` | implied by wifi=1 |
 | `wifi_step` | K | `hakios.wifi.c` | `CONFIG_WIFI_STEP` |  |
-| `wifi_vendor` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_VENDOR` |  |
-| `wifi_vendor_part` | K | `hakios.brcmfmac.c` | `CONFIG_WIFI_VENDOR_PART` |  |
 | `wifi_wait` | K | `hakios.wifi.c` | `CONFIG_WIFI_WAIT` |  |
 | `wifi_watch` | K | `hakios.wifi.c` | `CONFIG_WIFI_WATCH` |  |
 | `wifi_wide` | K | `lx_80211.c` | `CONFIG_WIFI_WIDE` | implied by wifi=1 |
@@ -790,7 +786,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (351)
+## User space (355)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1142,6 +1138,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wdt` | L | `wdt_exynos.c` | `CONFIG_WDT` |  |
 | `wifi_delay` | K | `starlte_wifi.c` | `CONFIG_WIFI_DELAY` |  |
 | `wifi_dir` | K | `starlte_wifi.c` | `CONFIG_WIFI_DIR` |  |
+| `wifi_fw` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_FW` |  |
+| `wifi_nvram` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_NVRAM` |  |
 | `wifi_reserve_mb` | K | `starlte_wifi.c` | `CONFIG_WIFI_RESERVE_MB` |  |
 | `wifi_root_wait` | K | `starlte_wifi.c` | `CONFIG_WIFI_ROOT_WAIT` |  |
+| `wifi_vendor` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_VENDOR` |  |
+| `wifi_vendor_part` | K | `hakios.bcm4361.c` | `CONFIG_WIFI_VENDOR_PART` |  |
 | `xpcproxy_idversion` | K | `hakios.exec.c` | `CONFIG_XPCPROXY_IDVERSION` |  |

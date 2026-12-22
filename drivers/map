@@ -229,6 +229,9 @@ wifi     bsd/dev/hakios.apple80211.c
 wifi     bsd/dev/hakios.apple80211_lqm.h
 wifi/brcmfmac bsd/dev/hakios.exynos_pcie.c
 wifi/brcmfmac bsd/dev/hakios.brcmfmac.c
+wifi/brcmfmac bsd/dev/hakios.brcmfmac_internal.h
+wifi/brcmfmac bsd/dev/hakios.brcmfmac_intx.c
+wifi/brcmfmac bsd/dev/hakios.bcm4361.c
 wifi     iokit/Kernel/hakios.wlan.cpp
 
 modem    bsd/dev/hakios.mpss.c

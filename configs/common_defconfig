@@ -253,7 +253,7 @@ CONFIG_HAKIOS_WIFI_STA=y
 # the Galaxy S9's Wi-Fi, stage 1: the Exynos 9810's PCIe root complex of channel 0 (DesignWare and Samsung's PHY), ... [hakios.exynos_pcie.c]
 CONFIG_HAKIOS_EXYNOS_PCIE=y
 
-# the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh, is linked ... [hakios.brcmfmac.c; requires CONFIG_HAKIOS_EXYNOS_PCIE]
+# the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh, is linked ... [hakios.brcmfmac.c, hakios.brcmfmac_intx.c, hakios.bcm4361.c; requires CONFIG_HAKIOS_EXYNOS_PCIE]
 CONFIG_HAKIOS_BRCMFMAC=y
 
 # the Pixel 7a's AoC (audio, sensors): started cold through the GSA's mailbox (gsa-ns 0x17c90000: load, cmd 90) and ... [hakios.lynx_aoc.c; requires CONFIG_HAKIOS_GUARD]
@@ -1657,7 +1657,7 @@ CONFIG_SOUND=4
 # CONFIG_VIRTIO_SOUND is not set
 
 #
-# Wi-Fi (58)
+# Wi-Fi (54)
 #
 
 # Wi-Fi: the radio, its driver, a connection (also fw-wifi/mac and fw-wifi/network) [needs fw-wifi/ from the phone]
@@ -1720,9 +1720,6 @@ CONFIG_WIFI=y
 # such a step waits like that before every single write and call
 # CONFIG_WIFI_FINE is not set
 
-# the station firmware's bcmdhd name, in fw/ or VENDOR (default bcmdhd_sta.bin_b2 for B2)
-# CONFIG_WIFI_FW is not set
-
 # read by lx_bus.c (kernel)
 # CONFIG_WIFI_HOLD is not set
 
@@ -1758,9 +1755,6 @@ CONFIG_WIFI=y
 
 # the noise floor the radio measured, and the SNR over it, told to wifid; the RSSI event in iOS 27's layout
 # CONFIG_WIFI_NOISE is not set
-
-# the NVRAM's name there (default: the module's, from the chip's OTP; else a guess, logged)
-# CONFIG_WIFI_NVRAM is not set
 
 # read by hakios.wifi.c (kernel)
 # CONFIG_WIFI_PAUSE is not set
@@ -1818,12 +1812,6 @@ CONFIG_WIFI=y
 
 # read by hakios.wifi.c (kernel)
 # CONFIG_WIFI_STEP is not set
-
-# never read the radio's files from the phone's VENDOR partition (default: read them there, ufs=2)
-# CONFIG_WIFI_VENDOR is not set
-
-# the partition the radio's files are read from (default VENDOR)
-# CONFIG_WIFI_VENDOR_PART is not set
 
 # how long step 11 watches for the DSP to say that it is up (default 10)
 # CONFIG_WIFI_WAIT is not set
@@ -2332,7 +2320,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (351)
+# User space (355)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3379,11 +3367,23 @@ CONFIG_MODEM_AGAIN=y
 # read by starlte_wifi.c (kernel)
 # CONFIG_WIFI_DIR is not set
 
+# read by hakios.bcm4361.c (kernel)
+# CONFIG_WIFI_FW is not set
+
+# read by hakios.bcm4361.c (kernel)
+# CONFIG_WIFI_NVRAM is not set
+
 # read by starlte_wifi.c (kernel)
 # CONFIG_WIFI_RESERVE_MB is not set
 
 # read by starlte_wifi.c (kernel)
 # CONFIG_WIFI_ROOT_WAIT is not set
+
+# read by hakios.bcm4361.c (kernel)
+# CONFIG_WIFI_VENDOR is not set
+
+# read by hakios.bcm4361.c (kernel)
+# CONFIG_WIFI_VENDOR_PART is not set
 
 # read by hakios.exec.c (kernel)
 # CONFIG_XPCPROXY_IDVERSION is not set

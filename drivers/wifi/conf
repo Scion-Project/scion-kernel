@@ -32,6 +32,8 @@ driver EXYNOS_PCIE
 
 driver BRCMFMAC
 	file    bsd/dev/hakios.brcmfmac.c
+	file    bsd/dev/hakios.brcmfmac_intx.c
+	file    bsd/dev/hakios.bcm4361.c
 	requires EXYNOS_PCIE
 	help    the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh,
 	help    is linked in with this unless WIFI's is), on the device stage 1 hands over (wifi_pcie=6, brcmfmac=N, 8 steps:

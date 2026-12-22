@@ -113,6 +113,9 @@ drivers/power/exynos/hakios.ui_cores.h bsd/dev/hakios.ui_cores.h
 drivers/power/exynos/hakios.amp_policy.h osfmk/arm64/hakios.amp_policy.h
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c bsd/dev/hakios.exynos_pcie.c
 drivers/wifi/brcmfmac/hakios.brcmfmac.c bsd/dev/hakios.brcmfmac.c
+drivers/wifi/brcmfmac/hakios.brcmfmac_internal.h bsd/dev/hakios.brcmfmac_internal.h
+drivers/wifi/brcmfmac/hakios.brcmfmac_intx.c bsd/dev/hakios.brcmfmac_intx.c optional scion_generic_arm64
+drivers/wifi/brcmfmac/hakios.bcm4361.c bsd/dev/hakios.bcm4361.c optional scion_generic_arm64
 drivers/wifi/lx/hakios.lx.c bsd/dev/hakios.lx.c
 drivers/wifi/hakios.sta.c bsd/dev/hakios.sta.c
 drivers/wifi/hakios.apple80211.c bsd/dev/hakios.apple80211.c
