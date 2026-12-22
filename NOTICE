@@ -216,6 +216,9 @@ In the repository:
   AdrenoMetal (NativeMetal contributors, MIT). Its bridge/patches are patches to metal2vulkan, under metal2vulkan's licence.
   Its bridge/patches-46e7cc96/ (the opt-in re-pinned runtime, M2V_REPIN=1) holds AdrenoMetal's 0063 and 0064 unchanged
   (UniXNU/AdrenoMetal cc0a4e8, MIT repository) and one of ours: patches to metal2vulkan, under metal2vulkan's licence.
+- UniXNU NativeMetal (github.com/UniXNU/NativeMetal, original work by UniXNU contributors, BSD): mali-metal's MM_QUEUE_PRIO=1
+  (mali-metal/src/objects.c, mo_queue_follow_rt) follows the design of its RealtimeExecutor (4cc561f; PR #74, merge
+  2728550b06), queue threads that take the committing thread's Mach time-constraint policy; written anew, no code copied.
 
 - patches to Mesa, tools/mesa/*.patch, and the libdrm stand-in tools/mesa/hakios-drm/: Mesa's and X.Org's MIT terms.
 - patches to UniXNU's AdrenoMetal, tools/m2v/adrenometal-ios16.patch: MIT, Copyright (c) 2026 NativeMetal contributors.

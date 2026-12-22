@@ -17,6 +17,7 @@
 #endif
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,8 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
 #endif
 
 #include "mali_metal.h"
@@ -320,6 +323,8 @@ struct NmbQueue {
    int state[3];
    uint64_t state_ticket[3], state_since[3];
    uint64_t progress;
+   int prio; /* MM_QUEUE_PRIO: the priority its threads were last raised to (0: never; with the queue's lock) */
+   bool rt;  /* MM_QUEUE_PRIO=1: its threads took a committer's time-constraint policy (with the queue's lock) */
 };
 
 /* MTLEvent and MTLSharedEvent within the process: a value, waiters, and listeners notified once on their own thread. */
@@ -5661,6 +5666,73 @@ mo_queue_start_threads(NmbQueue *q)
    return true;
 }
 
+/* MM_QUEUE_PRIO (mm_switch_queue_prio; pacing-1212, after UniXNU NativeMetal's RealtimeExecutor, 4cc561f). Core
+ * Animation's render thread commits at priority 55 and then waits for "scheduled" (commitAndWaitUntilSubmitted), which
+ * only the submit thread can give; at the default pthread priority (31) that thread sat runnable behind other work for
+ * 71 % of the render thread's wait (spindump, phone 2, 12 Dec). An iPhone has no such hop: its commit submits on the
+ * committing thread. 1 (the default): the queue's two threads follow the committer, taking its Mach time-constraint
+ * policy when it has one (backboardd's render thread does) and else its pthread priority; 2..63: a fixed priority;
+ * 0: left at the default. Never lowered; each committing thread is looked at once per queue.
+ * With the queue's lock, after mo_queue_start_threads. */
+static _Thread_local NmbQueue *mo_tls_prio_queue; /* the last queue this thread's priority was compared with */
+
+#if defined(__APPLE__)
+/* The committer's time-constraint policy onto the queue's threads; false when the committer has none. */
+static bool
+mo_queue_follow_rt(NmbQueue *q)
+{
+   thread_time_constraint_policy_data_t tc;
+   mach_msg_type_number_t count = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+   boolean_t get_default = FALSE;
+   if (thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc,
+                         &count, &get_default) != KERN_SUCCESS ||
+       get_default)
+      return false;
+   if (q->rt)
+      return true;
+   const kern_return_t ks = thread_policy_set(pthread_mach_thread_np(q->sub_thread), THREAD_TIME_CONSTRAINT_POLICY,
+                                              (thread_policy_t)&tc, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+   const kern_return_t kc = thread_policy_set(pthread_mach_thread_np(q->cmp_thread), THREAD_TIME_CONSTRAINT_POLICY,
+                                              (thread_policy_t)&tc, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+   mm_log("mali-metal: MM_QUEUE_PRIO=1: queue threads -> time constraint (period %u computation %u constraint %u "
+          "preemptible %u): submit %s, completion %s",
+          tc.period, tc.computation, tc.constraint, (unsigned)tc.preemptible, ks ? mach_error_string(ks) : "ok",
+          kc ? mach_error_string(kc) : "ok");
+   q->rt = true; /* (also when refused: not asked again for every commit) */
+   return true;
+}
+#endif
+
+static void
+mo_queue_follow_prio(NmbQueue *q)
+{
+   const unsigned mode = mm_switch_queue_prio();
+   if (!mode || (mo_tls_prio_queue == q && (q->prio || q->rt)) || mo_tls_role != MO_ROLE_NONE)
+      return;
+   mo_tls_prio_queue = q;
+#if defined(__APPLE__)
+   if (mode == 1 && mo_queue_follow_rt(q))
+      return;
+#endif
+   if (q->rt)
+      return; /* (a time-constraint thread is above any pthread priority) */
+   int policy = SCHED_OTHER;
+   struct sched_param sp = {0};
+   if (mode == 1) {
+      if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0)
+         return;
+   } else {
+      sp.sched_priority = (int)mode;
+   }
+   if (sp.sched_priority <= q->prio)
+      return;
+   const int rs = pthread_setschedparam(q->sub_thread, policy, &sp);
+   const int rc = pthread_setschedparam(q->cmp_thread, policy, &sp);
+   mm_log("mali-metal: MM_QUEUE_PRIO=%u: queue threads %d -> %d (policy %d): submit %s, completion %s", mode, q->prio,
+          sp.sched_priority, policy, rs ? strerror(rs) : "ok", rc ? strerror(rc) : "ok");
+   q->prio = sp.sched_priority; /* (also when refused: not asked again for every commit) */
+}
+
 bool
 mmd_command_buffer_commit(NmbCommandBuffer *cb)
 {
@@ -5695,6 +5767,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       MMD_REFUSE("mali-metal: no completion thread");
       return false;
    }
+   mo_queue_follow_prio(q);
    cb->ticket = ++q->next_ticket; /* from 1: a queue thread between command buffers works on ticket 0 */
    cb->qnext = NULL;
    if (q->sub_tail)
