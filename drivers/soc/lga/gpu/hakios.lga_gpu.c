@@ -14,11 +14,13 @@
  *   lga_gpu=3   ... and the GPU's service inside Trusty asked whether it is there (hakios.lga_gpu_service.c over
  *               hakios.trusty.c's link, so trusty=2 has to be there too). The question changes nothing
  *   lga_gpu=4   ... and the GPU's firmware, the phone's own file on the root, handed to that service
- *               (hakios.lga_gpu_service.c says how). The core is not started
+ *               (hakios.lga_gpu_service.c says how)
+ *   lga_gpu=5   ... and the firmware started, the core staying on
+ *   lga_gpu=6   ... and asked how it is (both: hakios.lga_gpu_boot.c)
  * Nothing is touched without lga_gpu=. Nothing inside the subsystem is mapped for reading before the CPM has said
  * the subsystem is on.
  *
- * What this is not yet: the firmware started, the GPU's MMU, the command queues, and everything Metal needs above
+ * What this is not yet: the GPU's MMU, the command queues, and everything Metal needs above
  * them. Those come as their own steps.
  *
  * Sources: hakios.lga_gpu_seq.h and hakios.pvr_core.h say where their facts are from; the addresses are the phone's
@@ -36,8 +38,8 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cpm.h"
+#include "hakios.lga_gpu.h"
 #include "hakios.lga_gpu_seq.h"
-#include "hakios.lga_gpu_service.h"
 
 #define START_WAIT_MS           800             /* after the CPM's own start */
 #define CLOCK_GAP_US            1000
@@ -74,8 +76,8 @@ gpu_wait(void *ctx __unused, uint32_t us)
 
 static const struct lga_gpu_hw hw = { gpu_rd, gpu_wr, gpu_power, gpu_wait, NULL };
 
-static void
-survey(void)
+void
+hakios_lga_gpu_survey(void)
 {
 	struct pvr_io io = lga_gpu_core_io(&hw);
 	uint64_t ticks = 0;
@@ -96,6 +98,20 @@ survey(void)
 	} else {
 		say("lga_gpu: the core's clock runs: its timer moved %llu in %u us\n", (unsigned long long)ticks, CLOCK_GAP_US);
 	}
+}
+
+const char *
+hakios_lga_gpu_power(bool on)
+{
+	struct lga_gpu_state s = { 0 };
+	return on ? lga_gpu_power_on(&hw, &s) : lga_gpu_power_off(&hw, &s);
+}
+
+void
+hakios_lga_gpu_ring(void)
+{
+	gpu_wr(NULL, LGA_GPU_RGX, PVR_MTS_SCHEDULE, PVR_MTS_KERNEL);
+	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
 static void
@@ -119,7 +135,7 @@ start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	}
 	say("lga_gpu: %s: %u.%u.%u.%u (gate %x, clock state %x)\n", s.core->name, s.core->bvnc.branch, s.core->bvnc.version,
 	    s.core->bvnc.config, s.core->bvnc.core, s.control, s.pfsm);
-	survey();
+	hakios_lga_gpu_survey();
 	why = lga_gpu_power_off(&hw, &s);
 	say("lga_gpu: %s\n", why != NULL ? why : "powered off again");
 	if (mode >= 3) {

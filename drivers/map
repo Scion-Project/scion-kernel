@@ -354,7 +354,9 @@ soc/lga/gpu bsd/dev/hakios.lga_gpu_seq.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_ta.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_fw.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_service.c
-soc/lga/gpu bsd/dev/hakios.lga_gpu_service.h
+soc/lga/gpu bsd/dev/hakios.lga_gpu.h
+soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.c
+soc/lga/gpu bsd/dev/hakios.lga_gpu_boot.h
 soc/trusty bsd/dev/hakios.trusty.c
 soc/trusty bsd/dev/hakios.trusty.h
 soc/trusty bsd/dev/hakios.trusty_ffa.h

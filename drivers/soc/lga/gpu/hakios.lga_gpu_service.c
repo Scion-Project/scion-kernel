@@ -8,8 +8,8 @@
  *   lga_gpu=4   ... and the firmware handed over: the phone's own file, /fw/rgx.fw.71.2.2448.1212 on the root
  *               (userland/build.sh puts ../fw-gpu there; the file is the vendor's and never in the repository),
  *               checked to be the one all this was worked out for, written into the GPU's private memory, and the
- *               service told where it is. The service checks its signature. The core is not started: that is the
- *               next step
+ *               service told where it is. The service checks its signature
+ *   lga_gpu=5   ... and the firmware started, which is hakios.lga_gpu_boot.c's
  *
  * The hand-over happens once in a boot: the service refuses a second. It waits for the root to be mounted (up to two
  * minutes), so it runs on a thread of its own. The private memory (2 MiB at 0xb9f00000, the device tree's gpu_fw
@@ -33,8 +33,8 @@
 #include <sys/vnode_internal.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.lga_gpu.h"
 #include "hakios.lga_gpu_fw.h"
-#include "hakios.lga_gpu_service.h"
 #include "hakios.lga_gpu_ta.h"
 #include "hakios.trusty.h"
 
@@ -98,7 +98,8 @@ private_wr32(void *ctx, uint32_t off, uint32_t v)
 	*(volatile uint32_t *)((vm_offset_t)ctx + off) = v;
 }
 
-static void
+/* true once the service has the firmware */
+static bool
 hand_over(struct trusty_chan *chan)
 {
 	static uint8_t req[LGA_GPU_TA_SEND_LEN];
@@ -108,7 +109,7 @@ hand_over(struct trusty_chan *chan)
 	vm_offset_t private;
 	const char *why;
 	if (file == NULL) {
-		return;
+		return false;
 	}
 	why = lga_gpu_fw_check(file, size, &fw);
 	private = why == NULL ? ml_io_map((vm_offset_t)LGA_GPU_FW_PA, LGA_GPU_FW_PRIVATE) : 0;
@@ -118,7 +119,7 @@ hand_over(struct trusty_chan *chan)
 	if (why != NULL) {
 		say("lga_gpu: %s (%u bytes): %s: nothing handed over\n", FW_PATH, size, why);
 		kfree_data(file, size);
-		return;
+		return false;
 	}
 	lga_gpu_fw_place(&fw, private_wr32, (void *)private);
 	__sync_synchronize();
@@ -132,8 +133,10 @@ hand_over(struct trusty_chan *chan)
 	} else if (result != 0) {
 		say("lga_gpu: the GPU's service refused the firmware: result %u\n", result);
 	} else {
-		say("lga_gpu: the GPU's service has the firmware. The core is not started\n");
+		say("lga_gpu: the GPU's service has the firmware\n");
+		return true;
 	}
+	return false;
 }
 
 static void
@@ -153,8 +156,8 @@ service(void *arg __unused, wait_result_t wr __unused)
 		say("lga_gpu: the GPU's service in Trusty is there and refused the question: result %u\n", result);
 	} else {
 		say("lga_gpu: the GPU's service in Trusty is there and answers\n");
-		if (asked >= 4) {
-			hand_over(chan);
+		if (asked >= 4 && hand_over(chan) && asked >= 5) {
+			hakios_lga_gpu_boot(asked);
 		}
 	}
 	thread_terminate(current_thread());

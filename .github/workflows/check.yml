@@ -451,6 +451,8 @@ jobs:
         run: sh tools/lga-gpu-test.sh
       - name: The Pixel 10's GPU firmware on its way to the service that starts it (hakios.lga_gpu_fw.h) - a made-up image of the real one's shape and each way a file can be the wrong one, the private memory as a model that counts writes outside it or out of order, the hand-over message byte for byte, and forty-one mistakes each caught (sanitizers)
         run: sh tools/lga-gpu-fw-test.sh
+      - name: The Pixel 10's GPU firmware from handed over to running and answering (hakios.lga_gpu_boot.h) - a model of the firmware that starts only when everything was ready for it, and can refuse, stay silent, take a command and not execute it or report trouble of its own - and twenty-six mistakes each caught (sanitizers)
+        run: sh tools/lga-gpu-boot-test.sh
       - name: What a PowerVR core's firmware and the kernel share, and the commands between them (hakios.pvr_fwshare.h, hakios.pvr_kccb.h, hakios.pvr_fwif_71.h) - the reserved memory as an array that counts any access outside it or to the firmware's private part, a model of the firmware's side of the rings, and sixty-seven mistakes each caught (sanitizers)
         run: sh tools/pvr-fwshare-test.sh
       - name: The link to Trusty, the Pixel 10's secure side (hakios.trusty_smc.h, _ffa.h, _vring.h, _tipc.h, _link.h) against a model of Trusty that takes FF-A's descriptions apart, runs the two queues from its side and has services that echo, refuse and stay silent, and sixty-nine mistakes each caught (sanitizers)
