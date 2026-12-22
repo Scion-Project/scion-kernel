@@ -325,6 +325,33 @@ flash, its real partition names, a device reset, busy or failing under load (QEM
 
 **The file volume in `userdata`** (`docs/no-wipe-filevol.md`) can no longer be written on this phone: `userdata` is on the list, whatever `ufs_native_ro=` says.
 
+### Inline encryption
+
+**Nothing is encrypted yet.** The kernel says in the log what the host can do (`hakios.ufshc_crypto.c`: `CAP`, `CCAP`, the capability registers and `ENC_STAT`,
+reading only, at the first look), and `hc_refusal` refuses every descriptor that asks for encryption. `tools/ufs-crypto-test.sh` checks the register fields, a slot's
+word and a request's fields on a computer. QEMU's controller has no inline encryption, so what the G5 answers is unknown until a phone run.
+
+Read in Google's GPL-2.0 sources (GrapheneOS/kernel_pixel, branch `17-qpr2-muzel`: `soc/rdo/drivers/ufs/ufs-pixel-crypto.c`, `ufs-google.c`, `lga/ufs-regs-gen.h`,
+`soc/gs/include/linux/gsa/gsa_kdn.h`, `soc/gs/drivers/soc/google/gsa/`, `lga-base.dtsi`, `lga-mba.dtsi`); facts only, no code taken:
+
+| What | Fact | Level |
+|---|---|---|
+| Registers | UFSHCI's own: `CCAP` 0x100, `CRYPTOCAP_0` 0x104, `_1` 0x108; each slot 0x80 bytes from 0x500. Reset values: 2 capabilities, both AES-XTS with a 256-bit key and data units of 512 bytes to 32 KB; 64 slots | source-read; the values on a phone unknown |
+| Slots | the hardware that hands keys over (KDN) has 16; 15 are usable, 0 to 14: one has to stay empty for the engine's self-test with a zero key, which one is not said (Google's driver never uses 15) | source-read |
+| Keys | **wrapped ones only.** Google's security processor (the GSA) is "the only entity that can manage these keys": the kernel hands it a wrapped key and a slot's number, and never sees the key. Whether the host's own key registers take a raw key is not said, and is not to be tried | source-read |
+| What Google uses | AES-256-XTS, 4096-byte data units, a data unit number of 8 bytes; after the GSA has put the key in, the kernel writes 0x80000008 and 0 to the slot's words 16 and 17 (on, capability 0, 4096 bytes) | source-read |
+| Turning it on | always on; the standard's enable bit in `HCE` is not there | source-read |
+| A slot changing | no encrypted request may run: Google's driver stops all I/O and waits for what is in flight | source-read |
+| The request | the GSA can be told to expect the slot and the data unit number in the request descriptor or in the PRDT (command 75). Google's UFS driver never tells it, and has no PRDT code of its own, so the request descriptor's standard fields are what is left | inferred |
+| Self-test | `ENC_STAT` (top block + 0x8): bit 4 done, 3:0 failures; Google's driver waits for it after the host is powered | source-read |
+| The GSA | mailbox block at 0x0E010000 (the same block as the CPM's, version 2, one message at a time, 16 words): request {command, count, arguments}, answer {command with bit 31, error, count, values}. 70 makes a long-term wrapped key, 71 rewraps one for this boot, 72 derives a secret from one, 73 puts one into a slot (or empties it), 74 puts all back after a power loss, 75 chooses the mode. Data through one 4096-byte buffer below 2^36, which the GSA reads behind an SMMUv3 (`amb_smmu`, 0x05B80000, stream 0x8201) | source-read |
+
+**Unknown until a phone run**: what the boot loader leaves in the slots, whether the GSA answers this kernel, whether that SMMU lets the buffer through as the boot
+loader leaves it, how long a wrapped key is, and whether a wrapped key made here still works after an Android update or a bootloader unlock.
+
+**Not done, on purpose**: reading any slot (another system's can be in it), command 72, raw keys. If the GSA does not answer, AES-XTS on the CPU above the block device is the
+way that needs nothing of Google's; it is not written.
+
 ### Read-only system image, in QEMU
 
 **What QEMU shows** (`qemu/run-lga-ufs.sh`, QEMU 11.1.3, `-cpu max`, 8 cores, 7 GB, XNU's window 4.2 GB, the QEMU `ufs` device holding a GPT

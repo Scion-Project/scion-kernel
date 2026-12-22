@@ -415,6 +415,7 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 
 	CHECK(dd != UTRD_DD_MASK, "%s: direction 3 passes", pol_name[pi]);
 	CHECK((dw0 & UTRD_CT_MASK) == UTRD_CT_UFS, "%s: command type %08x passes", pol_name[pi], dw0);
+	CHECK((dw0 & 0x008000ff) == 0, "%s: inline encryption passes (%08x)", pol_name[pi], dw0);
 	bool filevol_write = false;
 	if (type == UPIU_COMMAND && (cdb[0] == 0x2a || cdb[0] == 0x8a)) {
 		uint64_t lba = cdb[0] == 0x2a ? rd_be(cdb + 2, 4) : rd_be(cdb + 2, 8);

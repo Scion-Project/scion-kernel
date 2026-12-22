@@ -27,6 +27,7 @@
 #include <string.h>
 #include "hakios.ufshc.h"
 #include "hakios.ufs_guard.h"
+#include "hakios.ufshc_crypto.h"
 
 /* the request descriptor's first word: command type, data direction */
 #define UTRD_CT_MASK        0xf0000000u
@@ -205,6 +206,9 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	}
 	if (!any_command_type && (dw0 & UTRD_CT_MASK) != UTRD_CT_UFS) {
 		return "not a UFS storage command type";
+	}
+	if (dw0 & (UTRD_CE | UTRD_CCI_MASK)) {
+		return "inline encryption asked for (no key slot is this kernel's)";
 	}
 	if (type == UPIU_NOP_OUT) {
 		if (!p->control) {
