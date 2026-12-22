@@ -4,7 +4,14 @@ What [UniXNU](https://github.com/UniXNU/UniXNU) has done since our last import f
 why. The last import was at `edd7aff` (10 November 2026); this one is at `6281515` (22 December 2026), 503 commits later.
 "The S9" is the Galaxy S9 (STARLTE, Exynos 9810); "the Pixel 10" is FRANKEL (Tensor G5).
 
-Nothing here has run on a phone yet.
+Nothing here has run on a phone yet. The Pixel 10's kernel was started in QEMU on a CPU without FEAT_CCIDX (Cortex-A76) and on one
+with it (Cortex-A710), and the values it holds were read from the machine's memory:
+
+| Kernel and CPU | L1 data | L2 | Page colours |
+|---|---|---|---|
+| before, with FEAT_CCIDX | 256 bytes | 512 bytes | 0 |
+| after, with FEAT_CCIDX | 64 KB | 512 KB | 4 |
+| after, without | 64 KB | 512 KB | 4 |
 
 ## Taken
 
@@ -46,6 +53,7 @@ Nothing here has run on a phone yet.
 ## What a phone has to show
 
 - **S9, iOS 27**: `sysctl vm.swapin_iotier_grants` rises in use, and swipes are no slower than with `vm-swapin-io=0`.
-- **Pixel 10**: the `do_cacheid()` line and `vm_cache_geometry_colors` at boot. They say whether its cores report FEAT_CCIDX, which is
-  assumed here and not measured.
+- **Pixel 10**: `sysctl hw.l1dcachesize hw.l2cachesize`. Before this change a CPU with FEAT_CCIDX reports a few hundred bytes for each;
+  after it, the real sizes. That the Tensor G5's cores have FEAT_CCIDX is assumed here and not measured. (The kernel's own line
+  about its caches is printed before its console is on, so it is in no log.)
 - **Metal**: an app that uses compare-exchange, and a Core Image filter chain with long kernel names.
