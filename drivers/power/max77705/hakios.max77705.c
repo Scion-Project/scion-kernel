@@ -2,7 +2,7 @@
 /*
  * The Galaxy S9's battery (starlte, Exynos 9810): its fuel gauge and charger, both blocks of a Maxim MAX77705 on the I2C
  * of USI03 of the CMGP block (HSI2C at 0x14360000), read every few seconds and handed to iOS's power source through
- * hakios_battery_report() (drivers/power/hakios.battery.c). Only with boot-arg max77705=1: every address below belongs
+ * hakios_battery_report() (drivers/power/battery/hakios.battery.c). Only with boot-arg max77705=1: every address below belongs
  * to this phone.
  *
  * The Galaxy S8 (dreamlte, Exynos 8895; EXYNOS_MAX77865 in its SoC's table): the MAX77705's forerunner, a MAX77865, at

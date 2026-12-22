@@ -1,7 +1,7 @@
 # Lines from the iOS 27 console of a Galaxy S9 (shub=6), November-December 2026, as the kernel logged them.
 # Only the sensor hub's lines are kept. Where another thread's text ran into a line on the console, the text before
 # "shub:" was cut; nothing after it was changed. The "sensors: N ..." lines come from the console command "sensors"
-# (drivers/input/ssp/hakios.ssp.c), which prints the last sample of each sensor as the HID services get it.
+# (drivers/input/ssp/hub/hakios.ssp.c), which prints the last sample of each sensor as the HID services get it.
 # Used by tools/shub_hid_test.c (tools/shub-hid-test.sh).
 01:28:30 shub: hub says: Sensor_Baro-4171214,1018.36, 180,-1.
 01:54:36 shub: hub says: Sensor_Baro-4171668,1018.47, 180,-1.

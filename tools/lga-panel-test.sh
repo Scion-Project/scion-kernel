@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# drivers/display/panel/hakios.lga_panel.h and hakios.gs_panels.h, the Pixel 10 panel driver's arithmetic and table, with
+# drivers/display/panel/lga/hakios.lga_panel.h and hakios.gs_panels.h, the Pixel 10 panel driver's arithmetic and table, with
 # tools/lga_panel_test.c built against them under the address and undefined-behaviour sanitizers, and run. Plain C.
 # usage: tools/lga-panel-test.sh
 set -e

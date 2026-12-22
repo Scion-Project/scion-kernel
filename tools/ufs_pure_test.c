@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The UFS driver's pure parts on this machine: the sense data of a response (drivers/storage/ufs/hakios.ufshc_sense.h)
- * and a logical unit's GPT header (drivers/storage/ufs/hakios.ufs_gpt.h), against made-up responses and headers, every
+ * The UFS driver's pure parts on this machine: the sense data of a response (drivers/storage/ufs/host/hakios.ufshc_sense.h)
+ * and a logical unit's GPT header (drivers/storage/ufs/partition/hakios.ufs_gpt.h), against made-up responses and headers, every
  * edge on both sides. Built and run by tools/ufs-pure-test.sh, which also shows that broken copies of the headers fail.
  */
 #include <stdint.h>

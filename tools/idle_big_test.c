@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/idle_big_test.c: drivers/power/exynos/hakios.idle_big.h on a computer, under the address and undefined-behaviour
+ * tools/idle_big_test.c: drivers/power/exynos/cpufreq/hakios.idle_big.h on a computer, under the address and undefined-behaviour
  * sanitizers (tools/idle-big-test.sh). The Galaxy S9's big cores while nobody uses the phone (docs/ios27/SLEEP.md).
  *
  * What is checked:
@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../drivers/power/exynos/hakios.idle_big.h"
+#include "../drivers/power/exynos/cpufreq/hakios.idle_big.h"
 
 static unsigned long checks, failures;
 

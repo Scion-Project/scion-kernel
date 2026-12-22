@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Galaxy S9 panel's state read back (drivers/display/panel/hakios.s6e3ha8_state.h, kern.hakios.panel_state) on this
+# The Galaxy S9 panel's state read back (drivers/display/panel/s6e3ha8/hakios.s6e3ha8_state.h, kern.hakios.panel_state) on this
 # machine: tools/s6e3ha8_state_test.c under the address and undefined-behaviour sanitizers, then the four broken
 # variants (HA8_STATE_MUTATION=1..4), each of which must fail. Plain C: nothing of the kernel.
 set -e

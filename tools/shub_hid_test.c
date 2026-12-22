@@ -1,5 +1,5 @@
 /*
- * drivers/input/ssp/hakios.shub_hid.h on this machine (tools/shub-hid-test.sh): the S9's environment sensors as iOS's HID
+ * drivers/input/ssp/sensors/hakios.shub_hid.h on this machine (tools/shub-hid-test.sh): the S9's environment sensors as iOS's HID
  * events, checked against lines the hub really logged (tools/shub-hid/recorded.txt), and the rule that nothing is
  * invented: an invalid reading gives no event, and nothing is sent before the first valid one.
  * Also the hub's samples taken apart byte by byte (hakios.ssp_motion.h and the four sensors' headers): little-endian,
@@ -10,8 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../drivers/input/ssp/hakios.shub_hid.h"
-#include "../drivers/input/ssp/hakios.ssp_motion.h"
+#include "../drivers/input/ssp/sensors/hakios.shub_hid.h"
+#include "../drivers/input/ssp/sensors/hakios.ssp_motion.h"
 
 static int failures;
 

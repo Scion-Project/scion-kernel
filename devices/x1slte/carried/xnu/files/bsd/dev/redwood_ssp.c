@@ -3,7 +3,7 @@
  * (AK09918-class, "ssp-mag-type 1"), the barometer (LPS22HH), the front light and proximity sensor (TMD4907) all sit
  * behind one sensor hub, the MCU inside the Broadcom BCM4775 B1 GNSS chip ("ssp,BCM4773"), which the AP reaches over
  * one SPI bus and five pins. On Android the daemon lhd powers it, loads its firmware through the chip's ROM and carries
- * Samsung's sensor protocol (SSP); here this file does all of it. A port of Scion's drivers/input/ssp/hakios.ssp.c (the
+ * Samsung's sensor protocol (SSP); here this file does all of it. A port of Scion's drivers/input/ssp/hub/hakios.ssp.c (the
  * Galaxy S9's BCM4775 B0, working there since 3 November) with the S20's SoC side: no CHUB here, the hub's SPI is a
  * plain PERIC0 USI. Only with boot-arg shub=N; nothing is touched without it.
  *

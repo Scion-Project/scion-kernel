@@ -3,7 +3,7 @@
 
 suite/lock.sh takes a snapshot before cycle 1 (c0) and after its last cycle (cN): a Home shot, a lock-screen shot (after
 a lock and one wake press, before any swipe), the phone's clock, and kern.hakios.panel_state (the panel's registers read
-back with nothing sent first; drivers/display/panel/hakios.s6e3ha8_state.h) taken right after setting the brightness
+back with nothing sent first; drivers/display/panel/s6e3ha8/hakios.s6e3ha8_state.h) taken right after setting the brightness
 to a fixed level. Owner's report 17 Dec: "every time I lock and unlock, the wallpaper colours get more blown out".
 
   drift.py RUNDIR A B   -> JSON {ok, detail, inconclusive?, shots{}, panel{}} for snapshot A (c0) against B (cN)

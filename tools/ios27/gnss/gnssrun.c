@@ -17,7 +17,7 @@
  * a time of day or a hub line as it is: nothing it prints can say where the phone is.
  *
  * It gives the chip no time, position or orbit (no assistance): a cold start, which needs open sky for minutes.
- * The device is the kernel's (drivers/input/ssp/hakios.ssp.c, made at shub=6); one program at a time has it.
+ * The device is the kernel's (drivers/input/ssp/hub/hakios.ssp.c, made at shub=6); one program at a time has it.
  * Exit: 0 a fix was seen, 1 none (the last status line says how far it got), 2 usage, 3 the device or a step failed.
  */
 #include "gnss_bringup.h"

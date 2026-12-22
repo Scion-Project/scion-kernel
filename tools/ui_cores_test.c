@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/ui_cores_test.c: drivers/power/exynos/hakios.ui_cores.h on a computer, under the address and undefined-behaviour
+ * tools/ui_cores_test.c: drivers/power/exynos/cpufreq/hakios.ui_cores.h on a computer, under the address and undefined-behaviour
  * sanitizers (tools/ui-cores-test.sh). Which cores the scheduler is offered while the interface is in use.
  *
  * What is checked:
@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "../drivers/power/exynos/hakios.ui_cores.h"
+#include "../drivers/power/exynos/cpufreq/hakios.ui_cores.h"
 
 static unsigned long checks, failures;
 
