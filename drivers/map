@@ -298,6 +298,7 @@ soc/lga/gpio bsd/dev/hakios.lga_pad.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie.c
 soc/lga/pcie bsd/dev/hakios.lga_pcie.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_seq.h
+soc/lga/pcie bsd/dev/hakios.lga_pcie_phy_table.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_ports.h
 soc/lga/pcie bsd/dev/hakios.lga_pcie_regs.h
 soc/lga/spi bsd/dev/hakios.lga_spi.c

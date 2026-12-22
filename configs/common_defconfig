@@ -2890,7 +2890,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.lga_panel.c (kernel)
 # CONFIG_LGA_PANEL_KIND is not set
 
-# NULL with the link up
+# read by hakios.lga_pcie.c (kernel)
 # CONFIG_LGA_PCIE is not set
 
 # which port, 0 (the default) or 1

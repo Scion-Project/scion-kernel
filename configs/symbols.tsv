@@ -432,7 +432,7 @@ LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
-LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	NULL with the link up
+LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
 LGA_RESTART	arg	lga_restart	User space	k	hakios.lga_restart.c	
 LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c	

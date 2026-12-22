@@ -14,11 +14,14 @@
  *   lga_pcie=4   ... the core set up and the link started; its speed and width said, or where training stuck
  *   lga_pcie=5   ... the endpoint identified, its BARs sized and placed, memory and mastering on; then
  *                hakios_lga_pcie_endpoint() gives it to the chip's driver
- * Nothing is touched without lga_pcie=. Whatever step fails, the port is switched off again (resets held, its domain
- * off) and the failure said once. The subsystem is never switched off: UFS and USB are in them.
+ * A chip's own driver does not need these: it asks for its port with hakios_lga_pcie_bring_up() (hakios.lga_pcie.h) and
+ * switches it off with hakios_lga_pcie_down(). Nothing is touched without lga_pcie= or such a driver. Whatever step fails,
+ * the port is switched off again (resets held, its domain off) and the failure said once. The subsystem is never switched
+ * off: UFS and USB are in them.
  *
- * Not done here: interrupts (nothing is taken; a chip's driver polls for now), the low-power link states, and the
- * PHY's firmware corrections (see hakios.lga_pcie_seq.h: Google's table is not in this repository).
+ * Not done here: interrupts (nothing is taken; a chip's driver polls for now) and the low-power link states. The PHY's
+ * firmware corrections are Google's and not in this repository: a driver that has read the phone's own copy hands it over
+ * (hakios.lga_pcie_phy_table.h); lga_pcie= alone runs the PHY on its ROM's firmware.
  *
  * Sources: the headers above say where each fact is from (Google's GPL-2.0 driver, read for the facts; the stock
  * device tree for the addresses and numbers). The secure monitor's clock call is the one hakios.ufshc.lga.h already
@@ -28,6 +31,7 @@
 
 #include <stdint.h>
 #include <kern/clock.h>
+#include <kern/locks.h>
 #include <kern/startup.h>
 #include <kern/thread_call.h>
 #include <machine/machine_routines.h>
@@ -37,61 +41,86 @@
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_gpio.h"
 #include "hakios.lga_pcie.h"
+#include "hakios.lga_pcie_phy_table.h"
 #include "hakios.lga_pcie_seq.h"
 
 #define SIP_CLK_CONTROL         0x82000702u     /* the clocks the stock tree marks use-smc */
 #define START_WAIT_MS           500             /* after the CPM's and the pads' own start */
 
-static const struct lga_pcie_port *port;
-static unsigned port_nr;
-static vm_offset_t sii_va, top_va, dbi_va, atu_va, cfg_va;
-static struct lga_pcie_hw hw;
-static struct dwc_pcie core;
-static struct hakios_lga_pcie_endpoint endpoint;
-static volatile bool endpoint_ready;
+/* one port: its mappings, how its parts are reached (each function below gets this as its context), and how far it is */
+struct port {
+	const struct lga_pcie_port *facts;
+	unsigned nr;
+	vm_offset_t sii, top, phy, dbi, atu, cfg;
+	struct lga_pcie_hw hw;
+	struct dwc_pcie core;
+	struct hakios_lga_pcie_endpoint endpoint;
+	bool powered, linked;
+	volatile bool ready;
+};
+
+static LCK_GRP_DECLARE(pcie_group, "hakios-lga-pcie");
+static LCK_MTX_DECLARE(pcie_lock, &pcie_group);          /* a port on its way up or down */
+static struct port ports[LGA_PCIE_PORTS];
 static thread_call_t start_call;
-static uint32_t mode;
+static uint32_t mode;                                   /* lga_pcie= */
+static unsigned mode_port;                              /* lga_pcie_port= */
 
 static uint32_t
-glue_rd(void *ctx __unused, enum lga_pcie_space space, uint32_t off)
+glue_rd(void *ctx, enum lga_pcie_space space, uint32_t off)
 {
-	return *(volatile uint32_t *)((space == LGA_PCIE_TOP ? top_va : sii_va) + off);
+	struct port *p = ctx;
+	return *(volatile uint32_t *)((space == LGA_PCIE_TOP ? p->top : p->sii) + off);
 }
 
 static void
-glue_wr(void *ctx __unused, enum lga_pcie_space space, uint32_t off, uint32_t v)
+glue_wr(void *ctx, enum lga_pcie_space space, uint32_t off, uint32_t v)
 {
-	*(volatile uint32_t *)((space == LGA_PCIE_TOP ? top_va : sii_va) + off) = v;
-}
-
-static uint32_t
-core_rd(void *ctx __unused, enum dwc_space space, uint32_t off)
-{
-	return *(volatile uint32_t *)((space == DWC_ATU ? atu_va : dbi_va) + off);
+	struct port *p = ctx;
+	*(volatile uint32_t *)((space == LGA_PCIE_TOP ? p->top : p->sii) + off) = v;
 }
 
 static void
-core_wr(void *ctx __unused, enum dwc_space space, uint32_t off, uint32_t v)
+phy_ram(void *ctx, uint32_t off, uint16_t v)
 {
-	*(volatile uint32_t *)((space == DWC_ATU ? atu_va : dbi_va) + off) = v;
+	*(volatile uint16_t *)(((struct port *)ctx)->phy + off) = v;
 }
 
 static uint32_t
-ep_rd(void *ctx __unused, uint16_t off)
+core_rd(void *ctx, enum dwc_space space, uint32_t off)
 {
-	return *(volatile uint32_t *)(cfg_va + (off & ~3u));
+	struct port *p = ctx;
+	return *(volatile uint32_t *)((space == DWC_ATU ? p->atu : p->dbi) + off);
 }
 
 static void
-ep_wr(void *ctx __unused, uint16_t off, uint32_t v)
+core_wr(void *ctx, enum dwc_space space, uint32_t off, uint32_t v)
 {
-	*(volatile uint32_t *)(cfg_va + (off & ~3u)) = v;
+	struct port *p = ctx;
+	*(volatile uint32_t *)((space == DWC_ATU ? p->atu : p->dbi) + off) = v;
 }
 
+static uint32_t
+ep_rd(void *ctx, uint16_t off)
+{
+	return *(volatile uint32_t *)(((struct port *)ctx)->cfg + (off & ~3u));
+}
+
+static void
+ep_wr(void *ctx, uint16_t off, uint32_t v)
+{
+	*(volatile uint32_t *)(((struct port *)ctx)->cfg + (off & ~3u)) = v;
+}
+
+/* the long waits (an endpoint's power, PERST#) without the CPU, which the callers may: they are threads */
 static void
 wait_us(void *ctx __unused, uint32_t us)
 {
-	delay((int)us);
+	if (us >= 1000) {
+		delay_for_interval(us, NSEC_PER_USEC);
+	} else {
+		delay((int)us);
+	}
 }
 
 static const char *
@@ -132,115 +161,204 @@ pad(void *ctx __unused, uint8_t bank, uint32_t nr, bool high)
 	return hakios_lga_gpio_drive((enum lga_gpio_bank)bank, nr, high);
 }
 
-bool
-hakios_lga_pcie_endpoint(unsigned nr, struct hakios_lga_pcie_endpoint *ep)
+/* a port's registers mapped, and the functions above given to its parts; once. False: no such port, or no mapping */
+static bool
+prepare(unsigned nr)
 {
-	if (!endpoint_ready || nr != port_nr) {
+	if (nr >= LGA_PCIE_PORTS) {
 		return false;
 	}
-	*ep = endpoint;
+	struct port *p = &ports[nr];
+	const struct lga_pcie_port *f = &lga_pcie_ports[nr];
+	if (p->facts != NULL) {
+		return true;
+	}
+	p->nr = nr;
+	p->sii = ml_io_map((vm_offset_t)f->sii_pa, LGA_PCIE_SII_SIZE);
+	p->top = ml_io_map((vm_offset_t)f->top_pa, LGA_PCIE_TOP_SIZE);
+	p->phy = ml_io_map((vm_offset_t)f->phy_pa, LGA_PCIE_PHY_RAM_SIZE);
+	p->dbi = ml_io_map((vm_offset_t)f->dbi_pa, LGA_PCIE_DBI_SIZE);
+	p->atu = ml_io_map((vm_offset_t)f->atu_pa, LGA_PCIE_ATU_SIZE);
+	p->cfg = ml_io_map((vm_offset_t)f->cfg_pa, 0x1000);
+	if (p->sii == 0 || p->top == 0 || p->phy == 0 || p->dbi == 0 || p->atu == 0 || p->cfg == 0) {
+		return false;
+	}
+	p->hw = (struct lga_pcie_hw){ glue_rd, glue_wr, phy_ram, power, domain, reset, aux_clock, pad, wait_us, p };
+	p->core = (struct dwc_pcie){ core_rd, core_wr, wait_us, p, true, f->cfg_pa, LGA_PCIE_CFG_SIZE, f->mem_pa, LGA_PCIE_MEM_SIZE,
+		                     f->lanes, f->max_speed };
+	p->facts = f;
 	return true;
 }
 
-/* lga_pcie=4: NULL with the link up */
+bool
+hakios_lga_pcie_endpoint(unsigned nr, struct hakios_lga_pcie_endpoint *ep)
+{
+	if (nr >= LGA_PCIE_PORTS || !ports[nr].ready) {
+		return false;
+	}
+	*ep = ports[nr].endpoint;
+	return true;
+}
+
+/* step 4: NULL with the link up */
 static const char *
-link(void)
+link(struct port *p)
 {
 	uint8_t ltssm = 0;
-	if (!dwc_rc_setup(&core)) {
+	if (!dwc_rc_setup(&p->core)) {
 		return "the core is not a PCIe root port as this kernel knows one";
 	}
-	dwc_rc_tune(&core, port->eq_off, port->rx_data_credits);
-	const char *why = lga_pcie_link_start(&hw, port);
+	dwc_rc_tune(&p->core, p->facts->eq_off, p->facts->rx_data_credits);
+	const char *why = lga_pcie_link_start(&p->hw, p->facts);
 	if (why == NULL) {
-		why = lga_pcie_link_wait(&hw, port, &core, &ltssm);
+		why = lga_pcie_link_wait(&p->hw, p->facts, &p->core, &ltssm);
 		if (why != NULL) {
 			say("lga_pcie: training stopped in state %x\n", ltssm);
 		}
 	}
-	if (why == NULL && dwc_link_now(&core, &endpoint.speed, &endpoint.width)) {
-		say("lga_pcie: the link is up: generation %u, %u lane(s)\n", endpoint.speed, endpoint.width);
+	p->linked = why == NULL;
+	if (why == NULL && dwc_link_now(&p->core, &p->endpoint.speed, &p->endpoint.width)) {
+		say("lga_pcie: the link is up: generation %u, %u lane(s)\n", p->endpoint.speed, p->endpoint.width);
 	}
 	return why;
 }
 
-/* lga_pcie=5: NULL with the endpoint decoding its memory */
+/* step 5: NULL with the endpoint decoding its memory */
 static const char *
-find(void)
+find(struct port *p, bool mastering)
 {
-	endpoint.cfg = (struct pci_cfg){ ep_rd, ep_wr, NULL };
-	if (!dwc_map_cfg(&core, 1, 0, 0)) {
+	struct hakios_lga_pcie_endpoint *ep = &p->endpoint;
+	ep->cfg = (struct pci_cfg){ ep_rd, ep_wr, p };
+	if (!dwc_map_cfg(&p->core, 1, 0, 0)) {
 		return "the core did not take the configuration window";
 	}
-	if (!pci_cfg_ident(&endpoint.cfg, &endpoint.ident)) {
+	if (!pci_cfg_ident(&ep->cfg, &ep->ident)) {
 		return "nothing answers behind the port";
 	}
-	say("lga_pcie: %04x:%04x, class %06x, revision %x\n", endpoint.ident.vendor, endpoint.ident.device,
-	    endpoint.ident.class_code, endpoint.ident.revision);
-	if (!pci_cfg_probe_bars(&endpoint.cfg, endpoint.bars)) {
+	say("lga_pcie: %04x:%04x, class %06x, revision %x\n", ep->ident.vendor, ep->ident.device, ep->ident.class_code, ep->ident.revision);
+	if (!pci_cfg_probe_bars(&ep->cfg, ep->bars)) {
 		return "the endpoint was already decoding: its BARs are not sized";
 	}
-	if (!pci_cfg_place_bars(&endpoint.cfg, endpoint.bars, core.mem_base, core.mem_size)) {
+	if (!pci_cfg_place_bars(&ep->cfg, ep->bars, p->core.mem_base, p->core.mem_size)) {
 		return "the endpoint's BARs do not fit the port's window";
 	}
-	if (!dwc_map_mem(&core)) {
+	if (!dwc_map_mem(&p->core)) {
 		return "the core did not take the memory window";
 	}
-	pci_cfg_command(&endpoint.cfg, true, true);
+	pci_cfg_command(&ep->cfg, true, mastering);
 	for (unsigned i = 0; i < PCI_CFG_BARS; i++) {
-		if (endpoint.bars[i].present) {
-			say("lga_pcie: BAR %u: %llx bytes at %llx%s\n", i, (unsigned long long)endpoint.bars[i].size, (unsigned long long)endpoint.bars[i].addr,
-			    endpoint.bars[i].is64 ? " (64-bit)" : "");
+		if (ep->bars[i].present) {
+			say("lga_pcie: BAR %u: %llx bytes at %llx%s\n", i, (unsigned long long)ep->bars[i].size, (unsigned long long)ep->bars[i].addr,
+			    ep->bars[i].is64 ? " (64-bit)" : "");
 		}
 	}
 	return NULL;
 }
 
+/* with the lock held */
+static void
+down(struct port *p)
+{
+	if (p->ready) {
+		p->ready = false;
+		pci_cfg_command(&p->endpoint.cfg, false, false);
+	}
+	if (p->linked) {
+		p->linked = false;
+		lga_pcie_link_stop(&p->hw, p->facts);
+	}
+	if (p->powered) {
+		p->powered = false;
+		lga_pcie_power_off(&p->hw, p->facts);
+	}
+}
+
+static const char *
+up(struct port *p, const struct hakios_lga_pcie_want *want)
+{
+	const struct lga_pcie_port *f = p->facts;
+	const uint8_t *table = want->phy_table;
+	uint32_t state = 0;
+	const char *why = hakios_lga_cpm_power_get(f->subsystem, &state);
+	say("lga_pcie: port %u (%s): registers at %llx, windows at %llx and %llx, %u lane(s), up to generation %u\n", p->nr, f->what,
+	    (unsigned long long)f->sii_pa, (unsigned long long)f->cfg_pa, (unsigned long long)f->mem_pa, f->lanes, f->max_speed);
+	if (why != NULL) {
+		say("lga_pcie: the CPM: nothing switched\n");
+		return why;
+	}
+	say("lga_pcie: subsystem %u is in state %u\n", f->subsystem, state);
+	if (want->step < 2) {
+		return NULL;
+	}
+	why = lga_pcie_power_on(&p->hw, f);
+	if (why != NULL) {
+		return why;
+	}
+	p->powered = true;
+	say("lga_pcie: powered: PHY config %x, PHY status %x, link status %x, reset status %x\n", glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_PHY_CFG1),
+	    glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_PHY_STATUS1), glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_CTL_STATUS1),
+	    glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_RESET_STATUS));
+	if (want->step >= 3) {
+		if (table != NULL && !lga_pcie_phy_table_ok(table, want->phy_table_length)) {
+			say("lga_pcie: the PHY's corrections (%zu bytes) are not a table this kernel knows: left out\n", want->phy_table_length);
+			table = NULL;
+		}
+		why = lga_pcie_phy_start(&p->hw, f, table);
+		if (why == NULL) {
+			say("lga_pcie: the PHY is started on %s: status %x, pipe %x, power state %x\n", table != NULL ? "the phone's own corrections" :
+			    "its ROM's firmware alone", glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_PHY_STATUS1),
+			    glue_rd(p, LGA_PCIE_TOP, LGA_PCIE_PIPE_COMMON_STATUS), glue_rd(p, LGA_PCIE_SII, LGA_PCIE_PM_STATE));
+		}
+	}
+	if (why == NULL && want->step >= 4) {
+		why = link(p);
+	}
+	if (why == NULL && want->step >= 5) {
+		why = find(p, want->mastering);
+		p->ready = why == NULL;
+	}
+	if (why != NULL) {
+		down(p);
+		say("lga_pcie: port %u is switched off again\n", p->nr);
+	}
+	return why;
+}
+
+const char *
+hakios_lga_pcie_bring_up(unsigned nr, const struct hakios_lga_pcie_want *want)
+{
+	const char *why;
+	lck_mtx_lock(&pcie_lock);
+	if (!prepare(nr)) {
+		why = "no such port, or no mapping of its registers";
+	} else if (ports[nr].powered) {
+		why = "the port is already up for another";
+	} else {
+		why = up(&ports[nr], want);
+	}
+	lck_mtx_unlock(&pcie_lock);
+	return why;
+}
+
+void
+hakios_lga_pcie_down(unsigned nr)
+{
+	if (nr >= LGA_PCIE_PORTS) {
+		return;
+	}
+	lck_mtx_lock(&pcie_lock);
+	down(&ports[nr]);
+	lck_mtx_unlock(&pcie_lock);
+}
+
 static void
 start(thread_call_param_t a __unused, thread_call_param_t b __unused)
 {
-	uint32_t state = 0;
-	const char *why = hakios_lga_cpm_power_get(port->subsystem, &state);
-	say("lga_pcie: port %u (%s): registers at %llx, windows at %llx and %llx, %u lane(s), up to generation %u\n", port_nr, port->what,
-	    (unsigned long long)port->sii_pa, (unsigned long long)port->cfg_pa, (unsigned long long)port->mem_pa, port->lanes, port->max_speed);
+	const struct hakios_lga_pcie_want want = { .step = mode, .mastering = true };
+	const char *why = hakios_lga_pcie_bring_up(mode_port, &want);
 	if (why != NULL) {
-		say("lga_pcie: the CPM: %s: nothing switched\n", why);
-		return;
+		say("lga_pcie: %s\n", why);
 	}
-	say("lga_pcie: subsystem %u is in state %u\n", port->subsystem, state);
-	if (mode < 2) {
-		return;
-	}
-	why = lga_pcie_power_on(&hw, port);
-	if (why != NULL) {
-		say("lga_pcie: power: %s\n", why);
-		return;
-	}
-	say("lga_pcie: powered: PHY config %x, PHY status %x, link status %x, reset status %x\n", glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_PHY_CFG1),
-	    glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_PHY_STATUS1), glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_CTL_STATUS1),
-	    glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_RESET_STATUS));
-	if (mode >= 3) {
-		why = lga_pcie_phy_start(&hw, port);
-		if (why == NULL) {
-			say("lga_pcie: the PHY is started: status %x, pipe %x, power state %x\n", glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_PHY_STATUS1),
-			    glue_rd(NULL, LGA_PCIE_TOP, LGA_PCIE_PIPE_COMMON_STATUS), glue_rd(NULL, LGA_PCIE_SII, LGA_PCIE_PM_STATE));
-		}
-	}
-	if (why == NULL && mode >= 4) {
-		why = link();
-	}
-	if (why == NULL && mode >= 5) {
-		why = find();
-		if (why != NULL) {
-			lga_pcie_link_stop(&hw, port);
-		}
-	}
-	if (why != NULL) {
-		say("lga_pcie: %s: the port is switched off again\n", why);
-		lga_pcie_power_off(&hw, port);
-		return;
-	}
-	endpoint_ready = mode >= 5;
 }
 
 __startup_func
@@ -251,27 +369,16 @@ lga_pcie_init(void)
 	if (!PE_parse_boot_argn("lga_pcie", &mode, sizeof(mode)) || mode == 0) {
 		return;
 	}
-	(void)PE_parse_boot_argn("lga_pcie_port", &port_nr, sizeof(port_nr));
-	if (port_nr >= LGA_PCIE_PORTS) {
-		say("lga_pcie: no port %u: nothing started\n", port_nr);
-		mode = 0;
+	(void)PE_parse_boot_argn("lga_pcie_port", &mode_port, sizeof(mode_port));
+	if (mode_port >= LGA_PCIE_PORTS) {
+		say("lga_pcie: no port %u: nothing started\n", mode_port);
 		return;
 	}
-	port = &lga_pcie_ports[port_nr];
-	sii_va = ml_io_map((vm_offset_t)port->sii_pa, LGA_PCIE_SII_SIZE);
-	top_va = ml_io_map((vm_offset_t)port->top_pa, LGA_PCIE_TOP_SIZE);
-	dbi_va = ml_io_map((vm_offset_t)port->dbi_pa, LGA_PCIE_DBI_SIZE);
-	atu_va = ml_io_map((vm_offset_t)port->atu_pa, LGA_PCIE_ATU_SIZE);
-	cfg_va = ml_io_map((vm_offset_t)port->cfg_pa, 0x1000);
 	start_call = thread_call_allocate(start, NULL);
-	if (sii_va == 0 || top_va == 0 || dbi_va == 0 || atu_va == 0 || cfg_va == 0 || start_call == NULL) {
-		say("lga_pcie: no mapping of the port, or no call to start from: nothing started\n");
-		mode = 0;
+	if (start_call == NULL) {
+		say("lga_pcie: no call to start from: nothing started\n");
 		return;
 	}
-	hw = (struct lga_pcie_hw){ glue_rd, glue_wr, power, domain, reset, aux_clock, pad, wait_us, NULL };
-	core = (struct dwc_pcie){ core_rd, core_wr, wait_us, NULL, true, port->cfg_pa, LGA_PCIE_CFG_SIZE, port->mem_pa, LGA_PCIE_MEM_SIZE,
-		                  port->lanes, port->max_speed };
 	clock_interval_to_deadline(START_WAIT_MS, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(start_call, deadline);
 }

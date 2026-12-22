@@ -67,7 +67,8 @@ driver LGA_PCIE
 	help    the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by
 	help    lga_pcie_port=. lga_pcie=1 a look; 2 the port powered; 3 its PHY started; 4 the link trained; 5 the endpoint
 	help    found and given its memory ("hakios.lga_pcie.h"). Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). The
-	help    PHY runs on its ROM's firmware: Google's corrections are not in this repository. Not run on a phone
+	help    PHY runs on its ROM's firmware unless a chip's driver brings the phone's own copy of Google's corrections
+	help    (they are not in this repository). Not run on a phone
 
 driver LGA_SPI
 	file    bsd/dev/hakios.lga_spi.c

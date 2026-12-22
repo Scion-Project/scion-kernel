@@ -201,6 +201,7 @@ drivers/soc/lga/gpio/hakios.lga_pad.h bsd/dev/hakios.lga_pad.h
 drivers/soc/lga/pcie/hakios.lga_pcie.c bsd/dev/hakios.lga_pcie.c optional scion_frankel
 drivers/soc/lga/pcie/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
 drivers/soc/lga/pcie/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
+drivers/soc/lga/pcie/hakios.lga_pcie_phy_table.h bsd/dev/hakios.lga_pcie_phy_table.h
 drivers/soc/lga/pcie/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
 drivers/soc/lga/pcie/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 # the Pixel 10's USB port as a device (lga_usb=): the lga half of hakios.dwc3.c above

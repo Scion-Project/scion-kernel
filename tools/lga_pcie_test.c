@@ -113,6 +113,8 @@ struct port {
 	unsigned unpowered, phy_early, link_early, enable_late;
 	unsigned sram_reads, link_polls;
 	bool phy_ok, started;
+	uint16_t ram[0x5000];           /* the PHY's program */
+	unsigned ram_writes, ram_bad;
 	uint32_t debug1;
 };
 
@@ -197,6 +199,18 @@ m_wr(void *ctx, enum lga_pcie_space space, uint32_t off, uint32_t v)
 			m->started = false;
 		}
 	}
+}
+
+static void
+m_phy_ram(void *ctx, uint32_t off, uint16_t v)
+{
+	struct port *m = ctx;
+	if (!alive(m) || (off & 1) || off >= 0xa000 || m->sram_reads <= m->sram_after || (m->top[LGA_PCIE_PHY_CFG1 / 4] & LGA_PCIE_SRAM_EXT_LD_DONE)) {
+		m->ram_bad++;                   /* without power, outside the RAM, before the ROM is done with it, or after it was accepted */
+		return;
+	}
+	m->ram_writes++;
+	m->ram[off / 2] = v;
 }
 
 static const char *
@@ -284,7 +298,7 @@ m_pad(void *ctx, uint8_t bank, uint32_t pad, bool high)
 		ev(m, high ? EV_PERST_HIGH : EV_PERST_LOW);
 		m->perst_high = high;
 		m->perst_high_at = m->now;
-		if (high && m->p->enable_pad != LGA_PCIE_NO_PAD && (!m->enable_high || m->now - m->enable_at < LGA_PCIE_ENABLE_US)) {
+		if (high && m->p->enable_pad != LGA_PCIE_NO_PAD && (!m->enable_high || m->now - m->enable_at < 200000)) {
 			m->enable_late++;
 		}
 	} else if (pad == m->p->enable_pad && pad != LGA_PCIE_NO_PAD) {
@@ -328,7 +342,7 @@ fresh(unsigned port)
 	m.refuse_reset = -1;
 	m.sram_after = 3;
 	m.link_after = 700;
-	hw = (struct lga_pcie_hw){ m_rd, m_wr, m_power, m_domain, m_reset, m_aux, m_pad, m_wait, &m };
+	hw = (struct lga_pcie_hw){ m_rd, m_wr, m_phy_ram, m_power, m_domain, m_reset, m_aux, m_pad, m_wait, &m };
 	core = (struct dwc_pcie){ .rd32 = core_rd, .wr32 = core_wr, .ctx = &m };
 }
 
@@ -359,7 +373,7 @@ whole(unsigned port)
 		CHECK(order(want, sizeof(want)), "the Wi-Fi port: its auxiliary clock before the domain, and its own reset numbers");
 	}
 	m.nev = 0;
-	CHECK(lga_pcie_phy_start(&hw, p) == NULL && m.phy_ok && m.phy_early == 0, "the PHY let go with its firmware accepted first");
+	CHECK(lga_pcie_phy_start(&hw, p, NULL) == NULL && m.phy_ok && m.phy_early == 0, "the PHY let go with its firmware accepted first");
 	{
 		const uint8_t want[] = { EV_EXT_LD, EV_PG_MODE, EV_RST + 1 * 2 + 1, EV_QOS };
 		CHECK(order(want, sizeof(want)) && m.top[LGA_PCIE_AXI_QOS / 4] == 0x09, "accepted, power-gating mode, the PHY's reset, then channel 1 both ways");
@@ -399,39 +413,72 @@ refusals(void)
 	fresh(1);
 	m.refuse_pad = "the pad";
 	m.refuse_pad_nr = p->perst_pad;
-	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p) == NULL, "(up to the PHY)");
+	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p, NULL) == NULL, "(up to the PHY)");
 	CHECK(is(lga_pcie_link_start(&hw, p), "the pad") && !m.started && !m.enable_high && !m.perst_high, "PERST# refused: no link started, the endpoint's power off again");
 	fresh(1);
 	m.refuse_pad = "the pad";
 	m.refuse_pad_nr = p->enable_pad;
-	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p) == NULL, "(up to the PHY)");
+	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p, NULL) == NULL, "(up to the PHY)");
 	CHECK(is(lga_pcie_link_start(&hw, p), "the pad") && !m.started && !m.perst_high, "the endpoint's power refused: PERST# stays low");
 
 	fresh(0);
 	m.sram_after = ~0u;
 	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL, "(power)");
 	m.nev = 0;
-	CHECK(is(lga_pcie_phy_start(&hw, &lga_pcie_ports[0]), "the PHY never said its firmware was in its RAM") && m.nev == 0 && m.now == LGA_PCIE_SRAM_POLLS * LGA_PCIE_SRAM_POLL_US,
+	CHECK(is(lga_pcie_phy_start(&hw, &lga_pcie_ports[0], NULL), "the PHY never said its firmware was in its RAM") && m.nev == 0 && m.now == LGA_PCIE_SRAM_POLLS * LGA_PCIE_SRAM_POLL_US,
 	    "a PHY whose ROM never finishes: nothing written, a millisecond waited");
 	fresh(0);
 	m.sram_after = LGA_PCIE_SRAM_POLLS;
-	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0]) == NULL, "a PHY ready at the last poll");
+	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0], NULL) == NULL, "a PHY ready at the last poll");
 	fresh(0);
 	m.refuse_reset = lga_pcie_ports[0].rst_hold_phy;
-	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && is(lga_pcie_phy_start(&hw, &lga_pcie_ports[0]), "the CPM refused the reset") && m.top[LGA_PCIE_AXI_QOS / 4] == 0,
+	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && is(lga_pcie_phy_start(&hw, &lga_pcie_ports[0], NULL), "the CPM refused the reset") && m.top[LGA_PCIE_AXI_QOS / 4] == 0,
 	    "the PHY's reset refused: said, and no further");
 
 	fresh(0);
 	m.link_after = ~0u;
-	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_link_start(&hw, &lga_pcie_ports[0]) == NULL, "(a link started)");
+	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0], NULL) == NULL && lga_pcie_link_start(&hw, &lga_pcie_ports[0]) == NULL, "(a link started)");
 	uint64_t before = m.now;
 	CHECK(is(lga_pcie_link_wait(&hw, &lga_pcie_ports[0], &core, &ltssm), "the link never came up") && ltssm == 0x11 && !m.started && !m.perst_high,
 	    "a link that never trains: said with where it stuck, stopped, PERST# low");
 	CHECK(m.now - before >= 48000 && m.now - before < 50000, "after Android's 48 ms");
 	fresh(0);
 	m.link_after = LGA_PCIE_LINK_POLLS;
-	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_link_start(&hw, &lga_pcie_ports[0]) == NULL &&
+	CHECK(lga_pcie_power_on(&hw, &lga_pcie_ports[0]) == NULL && lga_pcie_phy_start(&hw, &lga_pcie_ports[0], NULL) == NULL && lga_pcie_link_start(&hw, &lga_pcie_ports[0]) == NULL &&
 	    lga_pcie_link_wait(&hw, &lga_pcie_ports[0], &core, &ltssm) == NULL, "a link up at the last poll");
+}
+
+/* the phone's corrections: a made-up file of the shape the real one has */
+static void
+corrections(void)
+{
+	static uint8_t file[122880 + 6];
+	const struct lga_pcie_port *p = &lga_pcie_ports[1];
+	for (unsigned i = 0; i < 20480; i++) {
+		uint8_t *r = file + 6 * i;
+		r[0] = (uint8_t)(2 * i);
+		r[1] = (uint8_t)(2 * i >> 8);
+		r[4] = (uint8_t)(i * 7 + 3);
+		r[5] = (uint8_t)(i >> 5);
+	}
+	CHECK(lga_pcie_phy_table_ok(file, 122880), "a whole table");
+	CHECK(!lga_pcie_phy_table_ok(NULL, 122880) && !lga_pcie_phy_table_ok(file, 122874) && !lga_pcie_phy_table_ok(file, 122886) && !lga_pcie_phy_table_ok(file, 0), "none, a short one, a long one, an empty one");
+	file[6 * 20479 + 1] ^= 0x80;
+	CHECK(!lga_pcie_phy_table_ok(file, 122880), "the last row for another offset");
+	file[6 * 20479 + 1] ^= 0x80;
+	file[6 * 9 + 2] = 1;
+	CHECK(!lga_pcie_phy_table_ok(file, 122880), "a row past the RAM's end");
+	file[6 * 9 + 2] = 0;
+
+	fresh(1);
+	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p, file) == NULL && m.phy_ok && m.ram_bad == 0 && m.ram_writes == 20480,
+	    "every half-word written once, after the ROM's copy and before it is accepted");
+	CHECK(m.ram[0] == 0x0003 && m.ram[1] == 0x000a && m.ram[300] == 0x0937 && m.ram[20479] == 0x7ffc, "each value in its place, low byte first");
+	fresh(1);
+	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p, NULL) == NULL && m.phy_ok && m.ram_writes == 0, "without a table the RAM is left as the ROM made it");
+	fresh(1);
+	m.sram_after = ~0u;
+	CHECK(lga_pcie_power_on(&hw, p) == NULL && lga_pcie_phy_start(&hw, p, file) != NULL && m.ram_writes == 0 && m.ram_bad == 0, "a ROM that never finishes: no table written");
 }
 
 static void
@@ -445,7 +492,10 @@ facts(void)
 	CHECK(a->enable_pad == LGA_PCIE_NO_PAD && a->aux_clock == LGA_PCIE_NO_CLOCK && b->enable_pad == 0x0d && b->aux_clock == 0x10, "only Wi-Fi has a power pad and an auxiliary clock");
 	struct dwc_pcie c = { .rd32 = core_rd, .wr32 = core_wr, .cfg_base = b->cfg_pa, .cfg_size = LGA_PCIE_CFG_SIZE, .mem_base = b->mem_pa, .mem_size = LGA_PCIE_MEM_SIZE,
 		              .lanes = b->lanes, .max_speed = b->max_speed };
-	CHECK(dwc_params_ok(&c) && b->max_speed == 3 && a->max_speed == 4, "numbers the shared core takes");
+	CHECK(dwc_params_ok(&c) && b->max_speed == 2 && a->max_speed == 4, "numbers the shared core takes");
+	CHECK(a->rx_data_credits == 0x51 && b->rx_data_credits == 0x49, "frankel's Wi-Fi port has fewer receive credits");
+	CHECK(b->enable_delay_us == 200000 && b->perst_delay_us == 18000 && a->perst_delay_us == 20000, "the waits Android gives each endpoint");
+	CHECK(a->phy_pa == 0x0c550000 && b->phy_pa == 0x3c550000, "each PHY's program RAM");
 }
 
 int
@@ -454,6 +504,7 @@ main(void)
 	pads();
 	second_pages();
 	facts();
+	corrections();
 	whole(0);
 	whole(1);
 	refusals();
