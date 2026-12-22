@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The A55s' floor while the screen animates (drivers/power/exynos/hakios.anim_floor.h; the fork's governor goes through it)
+# The A55s' floor while the screen animates (drivers/power/exynos/cpufreq/hakios.anim_floor.h; the fork's governor goes through it)
 # on this machine: tools/anim_floor_test.c built against it under the address and undefined-behaviour sanitizers, and run;
 # then the seven deliberately wrong rules (ANIM_FLOOR_BREAK=1..7), each of which must fail. The header is plain C.
 # usage: tools/anim-floor-test.sh

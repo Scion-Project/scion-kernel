@@ -7,9 +7,9 @@ Files read in full (paths in the fork's `scion/xnu-8796`):
 | File | Lines |
 |---|---|
 | `drivers/audio/hakios.adsp.c` | 3244 |
-| `drivers/power/hakios.battery.c` | 198 |
-| `drivers/power/hakios.battery.cpp` | 230 |
-| `drivers/power/hakios.cpufreq.c` | 597 |
+| `drivers/power/battery/hakios.battery.c` | 198 |
+| `drivers/power/battery/hakios.battery.cpp` | 230 |
+| `drivers/power/cpufreq/hakios.cpufreq.c` | 597 |
 
 Context also read: the callers `drivers/input/hakios.input.c:217-226`, `osfmk/arm64/loader_return.c:377-379,445,492`, the consumer `drivers/camera/hakios.torch.c:454`, and the lock declarations in `hakios.wifi.c:190-192`. Nothing from the modem files was analysed.
 

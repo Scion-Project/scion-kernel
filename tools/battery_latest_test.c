@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* drivers/power/hakios.battery_latest.h on a computer: tools/battery-latest-test.sh */
+/* drivers/power/battery/hakios.battery_latest.h on a computer: tools/battery-latest-test.sh */
 #include <stdio.h>
 #include <string.h>
 #include "hakios.battery_latest.h"

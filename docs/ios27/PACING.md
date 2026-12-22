@@ -236,7 +236,7 @@ ceiling with three or four on.
 
 **Two levers, one test kernel, three arms (M).**
 The test kernel `pacing-arms-pa1` (never a channel default) carried both, switchable at run time, so one boot gave every arm:
-- `kern.hakios.ui_cpu0` (rule `drivers/power/exynos/hakios.ui_cores.h`): 1 takes cpu0 out of the recommended set while the
+- `kern.hakios.ui_cpu0` (rule `drivers/power/exynos/cpufreq/hakios.ui_cores.h`): 1 takes cpu0 out of the recommended set while the
   interface is in use and for 500 ms after; bound threads and interrupts stay where they are.
 - `kern.hakios.m3off_hold`: with the test defaults `m3off=2 ocp_guard=1 cpufreq_gov_big_max=2314000` it holds two M3s
   offline, so the other two may run at 2314 MHz (Samsung's limit for two on). It gives them back at 70 C; the 75 C stop

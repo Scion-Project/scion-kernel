@@ -2108,7 +2108,7 @@ pll_mhz(void)
 }
 
 /*
- * mali_gov=1: the GPU's clock follows its load, as drivers/power/exynos/hakios.exynos_cpufreq.c does for the cores.
+ * mali_gov=1: the GPU's clock follows its load, as drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c does for the cores.
  * Each GOV_WINDOW_MS, the share of that window the GPU spent running jobs is measured. The clock goes to the lowest of
  * the three rates at which that load would be at most GOV_TARGET%. It goes up at once, and down only after GOV_DOWN
  * windows in a row. It never exceeds the G3D temperature cap. The switch is pll_switch(), run between jobs and under

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# drivers/input/ssp/hakios.gnss_meif.h (shub_gnss_probe=1: the one question the kernel asks the Galaxy S9's GNSS engine,
+# drivers/input/ssp/sensors/hakios.gnss_meif.h (shub_gnss_probe=1: the one question the kernel asks the Galaxy S9's GNSS engine,
 # its framing, and the reading of the answer) with tools/gnss_meif_test.c built against it under the address and
 # undefined-behaviour sanitizers, and run. The header is plain C.
 #
@@ -11,9 +11,9 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-h=drivers/input/ssp/hakios.gnss_meif.h
+h=drivers/input/ssp/sensors/hakios.gnss_meif.h
 flags="-O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all"
-cc $flags -I drivers/input/ssp tools/gnss_meif_test.c -o "$tmp/gnss_meif_test"
+cc $flags -I drivers/input/ssp/sensors tools/gnss_meif_test.c -o "$tmp/gnss_meif_test"
 "$tmp/gnss_meif_test"
 
 n=0

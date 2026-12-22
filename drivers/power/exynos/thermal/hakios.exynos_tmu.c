@@ -6,7 +6,7 @@
  * Why. Under Android the S9 is kept cool by Linux's thermal framework and Samsung's APM firmware (ACPM): they slow the
  * big cores from 83 degrees, take them away at 96, slow the GPU from 88. HakiOS has none of that. With bootcpu=4 cpus=8
  * the four M3s run at the loader's clock, the Mali-G72 at whatever mali=N set, and nothing would notice the heat. This
- * driver is the S9's counterpart of the POCO's drivers/power/hakios.thermal.c (whose sysctls it also fills, so that
+ * driver is the S9's counterpart of the POCO's drivers/power/thermal/hakios.thermal.c (whose sysctls it also fills, so that
  * whatever reads those on the POCO reads the same here) and battguard.c's way of ending a run.
  *
  * The hardware (hakios.exynos_tmu.h has every register, field and line of the BSP it comes from). Two TMU blocks:
@@ -96,7 +96,7 @@ extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_wifi_stop(void);
 extern void hakios_adsp_stop(void);
-extern int hakios_battery_temperature(void);  /* drivers/power/hakios.battery.c; a stand-in says -273 */
+extern int hakios_battery_temperature(void);  /* drivers/power/battery/hakios.battery.c; a stand-in says -273 */
 extern bool hakios_exynos_power_off(const char *who, int (*say)(const char *, ...));  /* hakios.exynos_poweroff.c */
 
 SYSCTL_DECL(_kern_hakios);
@@ -130,7 +130,7 @@ static int temp_zone_mc[TMU_NZONES] = { NOT_READ_MC, NOT_READ_MC, NOT_READ_MC, N
 static int temp_max_mc = NOT_READ_MC, temp_reads, temp_battery_c = -273;
 static char temp_hottest[16] = "", temp_sensors[400] = "";
 
-SYSCTL_NODE(_kern_hakios, OID_AUTO, temp, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the Exynos 9810's TMU (drivers/power/exynos/hakios.exynos_tmu.c, tmu=2)");
+SYSCTL_NODE(_kern_hakios, OID_AUTO, temp, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the Exynos 9810's TMU (drivers/power/exynos/thermal/hakios.exynos_tmu.c, tmu=2)");
 SYSCTL_INT(_kern_hakios_temp, OID_AUTO, big_mc, CTLFLAG_RD | CTLFLAG_LOCKED, &temp_zone_mc[0], 0, "the big cores' hottest sensor, millidegrees");
 SYSCTL_INT(_kern_hakios_temp, OID_AUTO, little_mc, CTLFLAG_RD | CTLFLAG_LOCKED, &temp_zone_mc[1], 0, "the little cores' sensor, millidegrees");
 SYSCTL_INT(_kern_hakios_temp, OID_AUTO, g3d_mc, CTLFLAG_RD | CTLFLAG_LOCKED, &temp_zone_mc[2], 0, "the GPU's sensor, millidegrees");
@@ -144,7 +144,7 @@ SYSCTL_INT(_kern_hakios_temp, OID_AUTO, battery_c, CTLFLAG_RD | CTLFLAG_LOCKED, 
     "the battery's temperature as the battery driver says it (-273: not known)");
 
 /*
- * Every zone's last reading for other drivers (the CPU governor, drivers/power/exynos/hakios.exynos_cpufreq.c), whatever the step:
+ * Every zone's last reading for other drivers (the CPU governor, drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c), whatever the step:
  * the zones in tmu_zones' order (0 BIG, 1 LITTLE, 2 G3D, 3 ISP), millidegrees, NOT_READ_MC before the first reading.
  * Asked directly: the governor read kern.hakios.temp.* through kernel_sysctlbyname at first, and got nothing on the phone.
  */

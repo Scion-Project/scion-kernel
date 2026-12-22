@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The UFS driver's pure parts (drivers/storage/ufs/hakios.ufshc_sense.h: the sense data of a response, and what is done about it; hakios.ufs_gpt.h:
+# The UFS driver's pure parts (drivers/storage/ufs/host/hakios.ufshc_sense.h: the sense data of a response, and what is done about it; hakios.ufs_gpt.h:
 # a unit's GPT header) on this machine: tools/ufs_pure_test.c built against them under the address and undefined-behaviour
 # sanitizers, and run; then against broken copies of the headers, each of which must fail.
 # usage: tools/ufs-pure-test.sh
@@ -12,7 +12,8 @@ build() {
 	${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 		-I "$1" tools/ufs_pure_test.c -o "$2"
 }
-build drivers/storage/ufs "$tmp/good"
+mkdir "$tmp/src"; cp drivers/storage/ufs/host/hakios.ufshc_sense.h drivers/storage/ufs/partition/hakios.ufs_gpt.h "$tmp/src/"
+build "$tmp/src" "$tmp/good"
 "$tmp/good"
 n=0
 for m in \
@@ -32,9 +33,9 @@ for m in \
 	'hakios.ufs_gpt.h|g->first - g->elba < g->tblocks|g->first - g->elba < 1'; do
 	n=$((n + 1))
 	f=${m%%|*}; rest=${m#*|}; from=${rest%%|*}; to=${rest#*|}
-	rm -rf "$tmp/m"; mkdir "$tmp/m"; cp drivers/storage/ufs/hakios.ufshc_sense.h drivers/storage/ufs/hakios.ufs_gpt.h "$tmp/m/"
-	sed "s/$from/$to/" "drivers/storage/ufs/$f" > "$tmp/m/$f"
-	if cmp -s "drivers/storage/ufs/$f" "$tmp/m/$f"; then echo "ufs-pure-test: broken copy $n ($f: $from) changed nothing"; exit 1; fi
+	rm -rf "$tmp/m"; mkdir "$tmp/m"; cp "$tmp/src/"* "$tmp/m/"
+	sed "s/$from/$to/" "$tmp/src/$f" > "$tmp/m/$f"
+	if cmp -s "$tmp/src/$f" "$tmp/m/$f"; then echo "ufs-pure-test: broken copy $n ($f: $from) changed nothing"; exit 1; fi
 	build "$tmp/m" "$tmp/broken"
 	if "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-pure-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
 	echo "ufs-pure-test: broken copy $n ($f: $from -> $to): caught ($(grep -c FAIL "$tmp/out") checks failed$(grep -q Sanitizer "$tmp/out" && echo ", the sanitizer stopped it"))"
