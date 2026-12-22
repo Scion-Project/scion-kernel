@@ -53,8 +53,17 @@ test_calibration(void)
 	    "product min < mid < max");
 	CHECK(cal("lMinPanel")->fixed < cal("lMidPanel")->fixed && cal("lMidPanel")->fixed < cal("lMaxPanel")->fixed,
 	    "panel min < mid < max");
-	CHECK(cal("lMaxProduct")->fixed == 500u << 16 && cal("lMinProduct")->fixed == 2u << 16, "16.16: %u %u",
+	CHECK(cal("lMaxProduct")->fixed == (uint32_t)SBL_NITS_MAX << 16 && cal("lMinProduct")->fixed == 2u << 16, "16.16: %u %u",
 	    cal("lMaxProduct")->fixed, cal("lMinProduct")->fixed);
+}
+
+static void
+test_nits(void)
+{
+	CHECK(sbl_nits_of(0) == 0, "0 is nothing to do");
+	CHECK(sbl_nits_of(1) == SBL_NITS_MIN && sbl_nits_of(SBL_FIX(1)) == SBL_NITS_MIN, "the bottom of the range");
+	CHECK(sbl_nits_of(32573024) == 497, "497.03 nits (a value iOS 27.3 set): %u", sbl_nits_of(32573024));
+	CHECK(sbl_nits_of(SBL_FIX(5000)) == SBL_NITS_MAX && sbl_nits_of(~0ULL >> 1) == SBL_NITS_MAX, "the top of the range");
 }
 
 static void
@@ -198,6 +207,7 @@ main(int argc, char **argv)
 {
 	int seeds = argc > 1 ? atoi(argv[1]) : 300;
 	test_calibration();
+	test_nits();
 	test_table();
 	test_off_fixed();
 	test_off_model(seeds);

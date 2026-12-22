@@ -68,6 +68,7 @@ drivers/display/sweetfb/hakios.sweetfb_present.h iokit/Kernel/arm/hakios.sweetfb
 drivers/display/sweetfb/hakios.sweetfb_frameinfo.h iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 drivers/display/sweetfb/hakios.sweetfb_lockblank.h iokit/Kernel/arm/hakios.sweetfb_lockblank.h
 drivers/display/sweetfb/hakios.sweetfb_rec.h iokit/Kernel/arm/hakios.sweetfb_rec.h
+drivers/display/sweetfb/hakios.sweetfb_swapbright.h iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 drivers/display/sweetfb/hakios.sweetfb_fadeoff.h iokit/Kernel/arm/hakios.sweetfb_fadeoff.h
 drivers/display/sweetfb/hakios.sweetfb_phaselock.h iokit/Kernel/arm/hakios.sweetfb_phaselock.h
 drivers/display/sweetfb/hakios.sweetfb_dpp_retry.h iokit/Kernel/arm/hakios.sweetfb_dpp_retry.h
@@ -194,6 +195,7 @@ drivers/storage/ufs/host/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
 # controller's driver and the panel's. hakios.lga_dpu.c and hakios.lga_panel.c are named by the fork's bsd/conf/files
 drivers/display/core/hakios.disp_core.c bsd/dev/hakios.disp_core.c optional scion_frankel
 drivers/display/core/hakios.disp_core.h bsd/dev/hakios.disp_core.h
+drivers/display/core/hakios.disp_core.h iokit/Kernel/arm/hakios.disp_core.h
 drivers/display/dpu/lga/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
 drivers/display/dpu/lga/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
 drivers/display/dpu/lga/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h

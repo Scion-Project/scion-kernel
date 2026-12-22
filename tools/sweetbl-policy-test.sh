@@ -12,6 +12,8 @@ trap 'rm -rf "$tmp"' EXIT
 h=drivers/display/sweetfb/hakios.sweetbl_policy.h
 cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all tools/sweetbl_policy_test.c -o "$tmp/t" -lm
 "$tmp/t" "${1:-300}"
+cc -O1 -g -Wall -Wextra -DARM64_BOARD_CONFIG_FRANKEL -fsanitize=address,undefined -fno-sanitize-recover=all tools/sweetbl_policy_test.c -o "$tmp/p" -lm
+"$tmp/p" "${1:-300}"     # the Pixel 10's range
 # broken copies: each must be caught
 mkdir -p "$tmp/drivers/display/sweetfb" "$tmp/tools"
 cp tools/sweetbl_policy_test.c "$tmp/tools/"
