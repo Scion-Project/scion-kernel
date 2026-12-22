@@ -24,6 +24,7 @@
 | audio | no | blocked: the speakers' samples and clock and the microphones belong to the SoC's always-on core (AoC), which runs only Google's signed firmware, not loaded here; the two amplifiers' control (CS35L43 on SPI, lga_amp=, plays nothing) is written and host-tested, not run on a phone |
 | battery | no | MAX77779 fuel gauge |
 | haptic | partly | the CS40L27 on I2C bus 10 playing its own ROM waves for iOS (lga_haptic, on by default once lga_i2c=3 is given), no firmware file: written and host-tested, not run on the phone |
+| video | no | the Tensor G5's codec (a Chips&Media Wave6: H.264 and HEVC, decode and encode) decodes nothing yet: its firmware starts through the secure side and its memory through an SMMU shared with storage. Written and host-tested, not run on the phone: its protocol against a model, and the block powered, read and powered off (lga_vpu=2) |
 | wifi | no |  |
 | bluetooth | no |  |
 | cellular | no |  |

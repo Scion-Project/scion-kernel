@@ -461,6 +461,7 @@ lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
 lga_usb	k
+lga_vpu	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k

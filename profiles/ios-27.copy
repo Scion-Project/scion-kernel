@@ -372,11 +372,23 @@ drivers/media/mfc/hakios.mfc_selftest.h bsd/dev/hakios.mfc_selftest.h
 drivers/media/m2m/hakios.m2m_core.h iokit/Kernel/hakios.m2m_core.h
 drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp
 # one codec interface (drivers/media/codec), the S9's MFC behind it, and the Pixel 10's Wave6: the plain-C parts its driver is made of
+# one interface to a hardware video codec, the S9's block behind it, and the Wave6 protocol of the Pixel 10's
+drivers/media/mfc/hakios.mfc_vcodec.h bsd/dev/hakios.mfc_vcodec.h
 drivers/media/codec/hakios.vcodec.h bsd/dev/hakios.vcodec.h
 drivers/media/codec/hakios.vcodec_stream.h bsd/dev/hakios.vcodec_stream.h
-drivers/media/mfc/hakios.mfc_vcodec.h bsd/dev/hakios.mfc_vcodec.h
 drivers/media/wave6/hakios.wave6_regs.h bsd/dev/hakios.wave6_regs.h
 drivers/media/wave6/hakios.wave6_cmd.h bsd/dev/hakios.wave6_cmd.h
 drivers/media/wave6/hakios.wave6_mem.h bsd/dev/hakios.wave6_mem.h
 drivers/media/wave6/hakios.wave6_dec.h bsd/dev/hakios.wave6_dec.h
 drivers/media/wave6/hakios.wave6_enc.h bsd/dev/hakios.wave6_enc.h
+# the Pixel 10's video codec, first steps (lga_vpu=): powered, looked at, powered off
+drivers/media/lga/hakios.lga_vpu.c bsd/dev/hakios.lga_vpu.c optional scion_frankel
+drivers/media/lga/hakios.lga_vpu_hw.h bsd/dev/hakios.lga_vpu_hw.h
+drivers/media/lga/hakios.lga_vpu_seq.h bsd/dev/hakios.lga_vpu_seq.h
+drivers/media/m2m/hakios.m2m_core.h iokit/Kernel/hakios.m2m_core.h
+drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp
+# the display interface's timing and pacing, and the Pixel 10's display controller (DC9x00): the plain-C parts its driver is made of
+drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
+drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
+drivers/display/dpu/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
+drivers/display/dpu/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h

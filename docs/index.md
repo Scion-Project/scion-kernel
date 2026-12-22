@@ -99,6 +99,8 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
   screen, it does not encrypt), and how to get back in (`passcode_reset=1`).
 - [Haptics on iOS 27](ios27/HAPTICS.md): the Galaxy S9's vibration motor for iOS's haptics (`haptics=1`, off by default): the
   MAX77705 bits it may change and nothing else of the charger's chip, its limits, and the phone test.
+- [Hardware video on the Pixel 10](ios27/VIDEO-LGA.md): the Tensor G5's Wave6 codec: what it is, the codec interface both
+  phones share, its protocol tested against a model, the first steps of a driver (`lga_vpu=`), and what blocks a first picture.
 - [Hardware video on iOS 27](ios27/VIDEO.md): the Exynos 9810's video codec block (MFC) for iOS 27 (one switch,
   off by default): which codecs (H.264 and HEVC decode), how iOS 27 finds a decoder, the driver (the block powered and its
   firmware read from the phone's own VENDOR partition when a client first opens the device), the memory, the encoder's

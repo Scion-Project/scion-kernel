@@ -791,7 +791,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (351)
+## User space (352)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -989,6 +989,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
+| `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |

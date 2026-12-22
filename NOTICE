@@ -97,6 +97,11 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- Facts, not code, for the Pixel 10's video codec (drivers/media/wave6/, drivers/media/lga/): register addresses, the order
+  of the power-down check and the firmware's place from Google's codec3p driver (GPL-2.0; github.com/azagramac/
+  pixel10-kernel-aosp 6f689be7fa23 and github.com/GrapheneOS/kernel_pixel a2ac95efc0e9); the meaning of the fields, the
+  commands and the sizes from NXP's Wave6 driver (GPL-2.0 or BSD-3; github.com/nxp-imx/linux-imx 95410b04686f). No firmware
+  of the codec is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/lga/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness

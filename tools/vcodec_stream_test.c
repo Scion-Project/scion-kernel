@@ -318,6 +318,10 @@ written_vp9(void)
 		CHECK(got.profile == profile && got.depth == depth && got.chroma == chroma && got.width == width && got.height == height);
 		CHECK(got.shown_width == width && got.shown_height == height && got.crop_left == 0);
 		CHECK(parse(VCODEC_VP9, o.p, (end - 1) / 8, &got) == MFC_STREAM_EINVAL);
+		if (profile == 3) {
+			o.p[0] |= 0x08;         /* its reserved bit, and nothing else wrong */
+			CHECK(parse(VCODEC_VP9, o.p, (end + 7) / 8, &got) == MFC_STREAM_EINVAL);
+		}
 	}
 	uint8_t f[24];
 
@@ -373,6 +377,8 @@ parts(void)
 	struct vcodec_bits b = { .p = p, .bits = 24 };
 
 	CHECK(vcodec_u(&b, 0) == 0 && vcodec_u(&b, 33) == 0 && b.over && vcodec_u(&b, 1) == 0);
+	b = (struct vcodec_bits){ .p = p, .bits = 64 };
+	CHECK(vcodec_u(&b, 33) == 0 && b.over && b.at == 64);   /* more than a value holds, though it is there */
 	b = (struct vcodec_bits){ .p = p, .bits = 24 };
 	CHECK(vcodec_u(&b, 24) == 0x16aa02 && !b.over && vcodec_u(&b, 1) == 0 && b.over);
 }
@@ -393,8 +399,8 @@ chain(void)
 	CHECK(vcodec_sets(VCODEC_HEVC, hevc_8, sizeof(hevc_8), &s) == NULL && s.vps == 1 && s.sps == 1 && s.want_vps == 1 && s.want_sps == 1);
 	CHECK(s.pps_count == 1);
 	CHECK(vcodec_sets(VCODEC_HEVC, hevc_10, sizeof(hevc_10), NULL) == NULL);
-	CHECK(vcodec_sets(VCODEC_AV1, av1_8, sizeof(av1_8), NULL) != NULL);
 #define SAYS(codec, at, n, text) do { const char *t = vcodec_sets(codec, at, n, NULL); CHECK(t != NULL && strstr(t, text) != NULL); } while (0)
+	SAYS(VCODEC_AV1, av1_8, sizeof(av1_8), "has no parameter sets");
 	SAYS(VCODEC_H264, h264_8, H_PPS, "no picture");
 	SAYS(VCODEC_H264, h264_8 + H_PPS, sizeof(h264_8) - H_PPS, "no sequence");
 	SAYS(VCODEC_HEVC, hevc_8, V_PPS, "no picture");

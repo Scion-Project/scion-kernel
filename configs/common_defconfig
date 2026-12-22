@@ -124,6 +124,9 @@ CONFIG_HAKIOS_S6SY761=y
 # the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's ... [hakios.exynos_mfc.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_MFC is not set
 
+# the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the ... [hakios.lga_vpu.c; requires CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_VPU is not set
+
 # the memory-to-memory scaler and colour-space converter iOS 27's IOSurfaceAccelerator opens (AppleM2ScalerCSCDriver): ... [hakios.m2m_scaler.cpp]
 # CONFIG_HAKIOS_M2M_SCALER is not set
 
@@ -2338,7 +2341,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (351)
+# User space (352)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2928,6 +2931,9 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
+
+# read by hakios.lga_vpu.c (kernel)
+# CONFIG_LGA_VPU is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set

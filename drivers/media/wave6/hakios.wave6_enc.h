@@ -276,7 +276,7 @@ wave6_enc_open(void *self, const struct vcodec_enc_config *c, struct vcodec_enc_
 	e->refs_count = wave6_rd(b, W6_RE_FBC_COUNT);
 	motion = wave6_rd(b, W6_RE_MOTION_COUNT);
 	sources = wave6_rd(b, W6_RE_SOURCES);
-	if (e->refs_count == 0 || e->refs_count > W6_FB_MAX || motion == 0 || motion > e->refs_count || sources > W6_ENC_SOURCES) {
+	if (e->refs_count > W6_FB_MAX || motion == 0 || motion > e->refs_count || sources > W6_ENC_SOURCES) {
 		return VCODEC_E_BROKEN;         /* numbers no encoder of this kind has */
 	}
 	sizes = wave6_ref_size(e->std, e->width, e->height, depth);
@@ -348,7 +348,8 @@ wave6_enc_result(struct wave6_enc *e, struct vcodec_coded *out)
 		e->n_dropped++;
 		return VCODEC_OK;
 	}
-	if (bytes == 0 || at < e->stream || at - e->stream > e->config.stream_bytes || bytes > e->config.stream_bytes - (at - e->stream)) {
+	/* (a stream before its buffer wraps round to one far past it) */
+	if (bytes == 0 || at - e->stream > e->config.stream_bytes || bytes > e->config.stream_bytes - (at - e->stream)) {
 		e->state = W6E_ENDED;
 		return VCODEC_E_BROKEN;
 	}

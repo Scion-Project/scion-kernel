@@ -67,6 +67,7 @@
 
 /* the subsystems this kernel names; the rest of the 33 are in the source the head names */
 #define CPM_SS_AOC              0
+#define CPM_SS_CODEC_3P         2               /* the video codec */
 #define CPM_SS_DPU              5
 #define CPM_SS_GPU              20
 #define CPM_SS_HSIO_N           23              /* PCIe port 0 (the modem), UFS's neighbours */

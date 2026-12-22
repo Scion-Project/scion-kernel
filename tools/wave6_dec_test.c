@@ -212,7 +212,7 @@ refusals(void)
 
 	fresh("an instance past the last");
 	M.id_next = 32;
-	CHECK(ops->open(&d, &c) == VCODEC_E_DEAD && ops->dead(&d));
+	CHECK(ops->open(&d, &c) == VCODEC_E_DEAD && ops->dead(&d) && ops->close(&d) == VCODEC_E_DEAD);
 
 	c = config(VCODEC_HEVC, VCODEC_NV12);
 #define HEADER(what, field, value, answer) \
