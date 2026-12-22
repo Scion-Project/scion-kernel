@@ -359,6 +359,8 @@ jobs:
         run: sh tools/sweetfb-phaselock-test.sh
       - name: The DPP scaler retry rule (hakios.sweetfb_dpp_retry.h) recovers across periodic multi-layer frames, backs off on transient errors with bounded retries before giving up, resets after healthy frames, and five broken variants fail (sanitizers)
         run: sh tools/sweetfb-dpp-retry-test.sh
+      - name: "The brightness in a swap's record (hakios.sweetfb_swapbright.h): a fraction or nits, without floating point; short records, none set, not a number (sanitizers)"
+        run: cc -Wall -Wextra -Werror -fsanitize=address,undefined -Idrivers/display/sweetfb tools/sweetfb_swapbright_test.c -lm -o /tmp/swapbright && /tmp/swapbright
       - name: The S9 backlight's rules (hakios.sweetbl_policy.h) - CoreBrightness gets a full calibration and a rising nits table, iOS's display off is honoured after a Power press or once the display has been on 30 s but never for the boot's own off, system sleep stays disabled unless sweetsleep=1, and the service withdraws itself after two early backboardd deaths in a row (each process once, whatever its clients); seven broken rules fail (sanitizers)
         run: sh tools/sweetbl-policy-test.sh
       - name: The IOSurface stand-in's refusal of Apple's compressed pixel-format spellings (hakios.sweetsurf_format.h), every top byte in every sweetsurfcomp= mode (sanitizers)
