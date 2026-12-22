@@ -224,6 +224,7 @@ power/cpufreq    bsd/dev/hakios.cpufreq.c
 wifi     bsd/dev/hakios.wifi.c
 wifi     bsd/dev/hakios.wlfw.c
 wifi/lx  bsd/dev/hakios.lx.c
+wifi/lx  bsd/dev/hakios.lx_log.c
 wifi     bsd/dev/hakios.sta.c
 wifi     bsd/dev/hakios.apple80211.c
 wifi     bsd/dev/hakios.apple80211_lqm.h

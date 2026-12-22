@@ -8,6 +8,9 @@ standard bsd/dev/hakios.lx.c
 	help    or BRCMFMAC's (the BCM4361); hakios.stubs.c answers for a kernel with neither, and for the station without
 	help    WIFI_STA. The object itself is linked in only with one of those two
 
+standard bsd/dev/hakios.lx_log.c
+	help    what that object says: its lines to the kernel's log, the last 32 KB kept and said again on the USB console
+
 driver WIFI
 	file    bsd/dev/hakios.wifi.c
 	file    bsd/dev/hakios.wlfw.c
