@@ -19,15 +19,19 @@
 #   qemu/frankel-ios27-gate.sh [KERNEL]         (default ./hakios-kernel)
 #
 # env: ADT, the decoded device tree of your own IPSW for the loader's identity, needed unless xnuloader/loader.efi or
-#      xnuloader/identity.h is there; OUT (out-frankel-gate); SECS (100: how long one run may take). macOS only: the root is made with hdiutil.
+#      xnuloader/identity.h is there; GATE_OUT (out-frankel-gate: emptied first); SECS (100: how long one run may take).
+#      macOS only: the root is made with hdiutil. OUT from outside is not read: scion-ci's jobs have it set to the
+#      directory they keep the kernel in, and the gate emptied that, kernel and all, before it started it.
 set -eo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOP"
 K=${1:-$TOP/hakios-kernel}
-OUT=${OUT:-$TOP/out-frankel-gate}
+OUT=${GATE_OUT:-$TOP/out-frankel-gate}
 SECS=${SECS:-100}
 [ -f "$K" ] || { echo "frankel-ios27-gate: no kernel at $K (MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel)" >&2; exit 2; }
 [ "$(uname)" = Darwin ] || { echo "frankel-ios27-gate: macOS only (hdiutil makes the root)" >&2; exit 2; }
+# the scratch directory is emptied below: never one with the kernel in it
+[ ! "$K" -ef "$OUT/$(basename "$K")" ] || { echo "frankel-ios27-gate: the kernel $K is in GATE_OUT=$OUT, which the gate empties: give another" >&2; exit 2; }
 [ -f socs/lga/shim/qemu-test.sh ] || python3 tools/hakios-device.py sync lga
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/mnt"
