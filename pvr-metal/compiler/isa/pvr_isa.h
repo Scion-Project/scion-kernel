@@ -275,6 +275,8 @@ enum pvr_flow_op {
 enum pvr_special {
 	/* together they say which of the groups that can run at once an instance belongs to */
 	PVR_SPECIAL_CLUSTER = 9, PVR_SPECIAL_GROUP = 56,
+	/* the product of the two is where a task's part of the scratch memory starts, for one instance */
+	PVR_SPECIAL_SCRATCH_SLOT = 0, PVR_SPECIAL_SCRATCH_BYTES = 11,
 	PVR_SPECIAL_INSTANCE = 14,      /* which of its task it is, 0 to 127 */
 };
 

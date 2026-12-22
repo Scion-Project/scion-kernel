@@ -59,6 +59,8 @@ mistake pvr_cdm '(end ? PVR_CDM_ALL_PROCESSORS : 0)' '0' 'the last fence for one
 mistake pvr_fwif_71_compute 'j->borders >> 2);' 'j->borders);' 'a table'\''s address not shifted'
 mistake pvr_fwif_71_compute '(j->stack & 0xff) != 0' '(j->stack & 0x7f) != 0' 'a stack between two places'
 mistake pvr_fwif_71_compute 'PVR71_CJ_TIMES, 1);' 'PVR71_CJ_TIMES, 0);' 'a list gone through no times'
+mistake pvr_fwif_71_compute '(uint64_t)j->scratch << 32 |' '' 'scratch without its size'
+mistake pvr_fwif_71_compute '(128u * j->scratch)' '(64u * j->scratch)' 'more tasks with scratch than there is of it'
 mistake pvr_store_job 'code[0] = PVR_PDS_UNLESS_SETUP(2);' 'code[0] = PVR_PDS_UNLESS_SETUP(1);' 'the store left out: the setup'\''s shader instead'
 mistake pvr_store_job '[2] = pvr_pds_inputs(0, 0), [3] = pvr_pds_inputs(2, 1),' '[2] = pvr_pds_inputs(0, 0), [3] = pvr_pds_inputs(2, 0),' 'inputs never said to be complete'
 mistake pvr_store_job 'pvr_usc_end(PVR_USC_COUNTER_0);' 'pvr_usc_end(0);' 'a shader over before its store is'

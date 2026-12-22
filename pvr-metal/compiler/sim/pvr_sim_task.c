@@ -137,6 +137,9 @@ pvr_sim_level(struct pvr_sim *sim, const uint32_t *f)
 	uint32_t n = f[PVR_LEVELS];
 	bool may = true;
 
+	if (f[PVR_FIRST] == 0 && sim->levelled == 0) {
+		return pvr_sim_stop(sim, "the first change of levels does not set them");
+	}
 	sim->level = f[PVR_FIRST] != 0 ? 0 : sim->level;
 	if (sim->level == 0 && !pvr_sim_may(sim, f, &may)) {
 		return false;

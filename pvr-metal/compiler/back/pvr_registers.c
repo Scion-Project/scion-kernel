@@ -5,30 +5,21 @@
  * each gets the first registers that are free. A short one goes to a chain: those need no wait between arithmetic. None
  * goes to a local, which is not the instance's own.
  * Some operands can only name the first 128 registers. If those run out, all is done again with everything else kept
- * out of them as long as there is room above.
+ * out of them as long as there is room above. If that is not enough either, values go to scratch and all is done once
+ * more.
  */
 #include "pvr_back.h"
-#include "pvr_live.h"
+#include "pvr_stretch.h"
 #include "pvr_operands.h"
+#include "pvr_scratch.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-#define PVR_TEMPS_MOST          248u
 #define PVR_TEMPS_NEAR          128u    /* every operand can name these */
 #define PVR_CHAINS_MOST         2u      /* nobody has seen a shader with more */
 #define PVR_CHAINS_FREE         1u      /* the first stays for what cannot be anywhere else */
 #define PVR_SHORT               24u     /* twelve instructions */
-
-struct pvr_stretch {
-	uint32_t value, from, to;       /* twice an instruction's place where it reads, one more where it writes */
-	uint32_t banks, most;           /* where it can be, and in how many of the registers */
-	uint32_t like;                  /* a value it is a copy of, or that is a copy of it */
-	enum pvr_bank bank;
-	uint32_t index;
-	bool slow;                      /* something else than an arithmetic instruction makes it */
-	bool out;                       /* it is needed in more than one block */
-};
 
 struct pvr_registers {
 	struct pvr_ir *ir;
@@ -37,57 +28,9 @@ struct pvr_registers {
 	uint32_t temp[PVR_TEMPS_MOST];          /* until when each is taken */
 	uint32_t chain[PVR_CHAINS_MOST];
 	bool crowded;                           /* the registers every operand can name are for those who need them */
+	uint32_t spilled;                       /* the values from this one on are there for one in scratch */
+	bool gone;                              /* some value is */
 };
-
-static void
-pvr_stretch_reach(struct pvr_stretch *s, uint32_t from, uint32_t to)
-{
-	s->from = from < s->from ? from : s->from;
-	s->to = to > s->to ? to : s->to;
-}
-
-/* everything that is read behind a block edge */
-static void
-pvr_registers_edge(struct pvr_registers *r, const uint32_t *set, uint32_t at)
-{
-	for (uint32_t v = 0; v < r->ir->n_values; v++) {
-		for (unsigned w = 0; w < r->ir->words[v]; w++) {
-			if (pvr_live_has(set, r->live.first[v] + w)) {
-				pvr_stretch_reach(&r->stretch[v], at, at + 1u);
-				r->stretch[v].out = true;
-			}
-		}
-	}
-}
-
-static void
-pvr_registers_uses(struct pvr_registers *r, const struct pvr_instruction *in, uint32_t at)
-{
-	struct pvr_operand op[PVR_OPERANDS_MOST];
-	unsigned n = pvr_operands(in, op);
-	bool copy = in->kind == PVR_FLOAT && in->field[PVR_OP] == PVR_FLOAT_MOVE;
-
-	for (unsigned i = 0; i < n; i++) {
-		struct pvr_stretch *s;
-		uint32_t room;
-
-		if (in->field[op[i].bank] != PVR_BANK_VALUE) {
-			continue;
-		}
-		s = &r->stretch[pvr_ir_value_of(in->field[op[i].bank + 1u])];
-		pvr_stretch_reach(s, at + op[i].written, at + (op[i].written ? 2u : 0u));
-		s->banks &= pvr_operand_banks(in->kind, (enum pvr_field)op[i].bank);
-		room = pvr_operand_room(in->kind, (enum pvr_field)op[i].bank, PVR_BANK_TEMP);
-		s->most = room != 0 && room < s->most ? room : s->most;
-		s->slow |= op[i].written && (in->kind == PVR_MEMORY || in->kind == PVR_MATH || in->kind == PVR_CONVERT);
-	}
-	if (copy && in->field[PVR_DST_BANK] == PVR_BANK_VALUE && in->field[PVR_S2_BANK] == PVR_BANK_VALUE) {
-		uint32_t to = pvr_ir_value_of(in->field[PVR_DST]), from = pvr_ir_value_of(in->field[PVR_S2]);
-
-		r->stretch[to].like = in->field[PVR_S2];
-		r->stretch[from].like = in->field[PVR_DST];
-	}
-}
 
 static int
 pvr_stretch_order(const void *a, const void *b)
@@ -135,6 +78,66 @@ pvr_registers_like(struct pvr_registers *r, struct pvr_stretch *s, uint32_t word
 	return true;
 }
 
+/* room among the temporaries; s->most: there is none */
+static uint32_t
+pvr_registers_room(const struct pvr_registers *r, const struct pvr_stretch *s, uint32_t words)
+{
+	uint32_t index = s->most;
+
+	if (r->crowded && s->most == PVR_TEMPS_MOST) {
+		index = pvr_registers_free(r->temp, PVR_TEMPS_NEAR, s->most, words, s->from);
+	}
+	return index != s->most ? index : pvr_registers_free(r->temp, 0, s->most, words, s->from);
+}
+
+/* `s` has no room. The value that is best in scratch: it has a register `s` could have, for long, and is seldom looked
+ * at. It can be `s` itself; NULL: none */
+static struct pvr_stretch *
+pvr_registers_worst(struct pvr_registers *r, const struct pvr_stretch *s)
+{
+	struct pvr_stretch *worst = NULL;
+	uint64_t most = 0;
+
+	for (uint32_t v = 0; v < r->spilled; v++) {
+		struct pvr_stretch *one = &r->stretch[v];
+		bool in_the_way = one->bank == PVR_BANK_TEMP && one->index < s->most && one->to > s->from;
+		uint64_t good;
+
+		if ((!in_the_way && one != s) || (r->ir->scratch.bank != PVR_BANK_NONE && v == pvr_ir_value_of(r->ir->scratch.index))) {
+			continue;
+		}
+		good = ((uint64_t)(one->to - one->from) * r->ir->words[v] << 16) / one->cost;
+		if (good > most) {
+			most = good;
+			worst = one;
+		}
+	}
+	return worst;
+}
+
+/* values go to scratch until `s` has room, or is gone itself */
+static bool
+pvr_registers_make_room(struct pvr_registers *r, struct pvr_stretch *s, uint32_t words)
+{
+	while (s->index == s->most) {
+		struct pvr_stretch *worst = pvr_registers_worst(r, s);
+
+		if (worst == NULL) {
+			return pvr_ir_stop(r->ir, "an instruction with more values than there are registers");
+		}
+		worst->gone = r->gone = true;
+		if (worst == s) {
+			return true;
+		}
+		worst->bank = PVR_BANK_NONE;
+		for (uint32_t w = 0; w < r->ir->words[worst->value]; w++) {
+			r->temp[worst->index + w] = s->from;
+		}
+		s->index = pvr_registers_room(r, s, words);
+	}
+	return true;
+}
+
 static bool
 pvr_registers_give(struct pvr_registers *r, struct pvr_stretch *s)
 {
@@ -145,7 +148,7 @@ pvr_registers_give(struct pvr_registers *r, struct pvr_stretch *s)
 		r->temp[s->index] = s->to;
 		return true;
 	}
-	if (chain && (!temp || (s->to - s->from <= PVR_SHORT && !s->slow && !s->out))) {
+	if (chain && (!temp || (s->to - s->from <= PVR_SHORT && !s->slow))) {
 		s->index = temp ? PVR_CHAINS_FREE : 0;
 		if (r->chain[s->index] <= s->from) {
 			s->bank = PVR_BANK_CHAIN;
@@ -156,15 +159,12 @@ pvr_registers_give(struct pvr_registers *r, struct pvr_stretch *s)
 	if (!temp) {
 		return pvr_ir_stop(r->ir, "two values at once where there is one register for them");
 	}
-	s->index = s->most;
-	if (r->crowded && s->most == PVR_TEMPS_MOST) {
-		s->index = pvr_registers_free(r->temp, PVR_TEMPS_NEAR, s->most, words, s->from);
-	}
-	if (s->index == s->most) {
-		s->index = pvr_registers_free(r->temp, 0, s->most, words, s->from);
-	}
-	if (s->index == s->most) {
+	s->index = pvr_registers_room(r, s, words);
+	if (s->index == s->most && (!r->crowded || !pvr_registers_make_room(r, s, words))) {
 		return false;
+	}
+	if (s->gone) {
+		return true;
 	}
 	s->bank = PVR_BANK_TEMP;
 	for (uint32_t w = 0; w < words; w++) {
@@ -172,26 +172,6 @@ pvr_registers_give(struct pvr_registers *r, struct pvr_stretch *s)
 	}
 	r->ir->temps = s->index + words > r->ir->temps ? s->index + words : r->ir->temps;
 	return true;
-}
-
-static void
-pvr_registers_find(struct pvr_registers *r)
-{
-	uint32_t at = 2;
-
-	for (uint32_t v = 0; v < r->ir->n_values; v++) {
-		r->stretch[v] = (struct pvr_stretch){ .value = v, .from = UINT32_MAX, .banks = UINT32_MAX,
-			.most = PVR_TEMPS_MOST, .like = PVR_IR_NOWHERE };
-	}
-	for (uint32_t b = 0; b < r->ir->n_blocks; b++) {
-		pvr_registers_edge(r, pvr_live_in(&r->live, b), at);
-		at += 2;
-		for (unsigned i = 0; i < r->ir->blocks[b].count; i++, at += 2) {
-			pvr_registers_uses(r, &r->ir->blocks[b].list[i], at);
-		}
-		pvr_registers_edge(r, pvr_live_out(&r->live, b), at);
-		at += 2;
-	}
 }
 
 static void
@@ -244,6 +224,7 @@ pvr_registers_try(struct pvr_registers *r, const struct pvr_stretch *sorted, boo
 	return good;
 }
 
+/* a register for each, except for those that are gone */
 static bool
 pvr_registers_all(struct pvr_registers *r)
 {
@@ -258,7 +239,52 @@ pvr_registers_all(struct pvr_registers *r)
 	qsort(sorted, ir->n_values, sizeof(sorted[0]), pvr_stretch_order);
 	good = pvr_registers_try(r, sorted, false) || (ir->wrong == NULL && pvr_registers_try(r, sorted, true));
 	free(sorted);
-	return good || pvr_ir_stop(ir, "more values at once than there are registers");
+	return good;
+}
+
+static void
+pvr_registers_name_all(struct pvr_registers *r)
+{
+	struct pvr_ir *ir = r->ir;
+
+	for (uint32_t b = 0; b < ir->n_blocks; b++) {
+		for (unsigned i = 0; i < ir->blocks[b].count; i++) {
+			pvr_registers_name(r, &ir->blocks[b].list[i]);
+			if (pvr_registers_idle(&ir->blocks[b].list[i])) {
+				pvr_ir_remove(ir, b, i--);
+			}
+		}
+	}
+}
+
+/* one go at it. Whether there is nothing left to do; otherwise values went to scratch, or something is wrong */
+static bool
+pvr_registers_go(struct pvr_registers *r)
+{
+	struct pvr_ir *ir = r->ir;
+	uint32_t known = ir->n_values;
+	bool good = false;
+
+	r->gone = false;
+	r->stretch = calloc(known + 1u, sizeof(r->stretch[0]));
+	if (r->stretch == NULL) {
+		return pvr_ir_stop(ir, "no memory");
+	}
+	if (pvr_live_find(ir, &r->live)) {
+		pvr_stretch_find(ir, &r->live, r->stretch);
+		good = pvr_registers_all(r);
+	}
+	pvr_live_end(&r->live);
+	if (good && !r->gone) {
+		pvr_registers_name_all(r);
+	}
+	for (uint32_t v = 0; good && r->gone && v < known; v++) {
+		if (r->stretch[v].gone) {
+			pvr_scratch_spill(ir, v);
+		}
+	}
+	free(r->stretch);
+	return good && !r->gone;
 }
 
 bool
@@ -271,23 +297,10 @@ pvr_back_registers(struct pvr_ir *ir)
 		return pvr_ir_stop(ir, "no memory");
 	}
 	r->ir = ir;
-	r->stretch = calloc(ir->n_values + 1u, sizeof(r->stretch[0]));
-	if (r->stretch == NULL) {
-		pvr_ir_stop(ir, "no memory");
-	} else if (pvr_live_find(ir, &r->live)) {
-		pvr_registers_find(r);
-		good = pvr_registers_all(r);
+	r->spilled = ir->n_values;
+	while (!good && ir->wrong == NULL) {
+		good = pvr_registers_go(r);
 	}
-	for (uint32_t b = 0; good && b < ir->n_blocks; b++) {
-		for (unsigned i = 0; i < ir->blocks[b].count; i++) {
-			pvr_registers_name(r, &ir->blocks[b].list[i]);
-			if (pvr_registers_idle(&ir->blocks[b].list[i])) {
-				pvr_ir_remove(ir, b, i--);
-			}
-		}
-	}
-	pvr_live_end(&r->live);
-	free(r->stretch);
 	free(r);
 	return good;
 }

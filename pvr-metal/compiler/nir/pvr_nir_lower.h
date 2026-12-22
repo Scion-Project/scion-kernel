@@ -7,4 +7,8 @@
 
 void pvr_nir_lower(nir_shader *nir);
 
+/* arrays of a shader's own (pvr_nir_scratch.c): into registers or scratch, then to where its words are */
+void pvr_nir_lower_arrays(nir_shader *nir);
+void pvr_nir_lower_scratch(nir_shader *nir);
+
 #endif /* PVR_NIR_LOWER_H */

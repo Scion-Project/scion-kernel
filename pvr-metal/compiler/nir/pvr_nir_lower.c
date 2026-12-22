@@ -96,7 +96,10 @@ pvr_nir_access(nir_intrinsic_op op, uint8_t bytes, uint8_t bit_size, uint32_t al
 {
 	uint32_t align = nir_combined_align(align_mul, align_offset);
 
-	(void)op;
+	/* the next word of an instance is not the next one in scratch */
+	if (op == nir_intrinsic_load_scratch || op == nir_intrinsic_store_scratch) {
+		bytes = MIN2(bytes, 4);
+	}
 	(void)bit_size;
 	(void)offset_is_const;
 	(void)access;
@@ -135,7 +138,8 @@ pvr_nir_lower(nir_shader *nir)
 {
 	const nir_lower_mem_access_bit_sizes_options access = {
 		.callback = pvr_nir_access,
-		.modes = nir_var_mem_ssbo | nir_var_mem_ubo | nir_var_mem_global | nir_var_mem_constant | nir_var_mem_shared,
+		.modes = nir_var_mem_ssbo | nir_var_mem_ubo | nir_var_mem_global | nir_var_mem_constant | nir_var_mem_shared |
+		    nir_var_function_temp,
 	};
 	const nir_lower_idiv_options divisions = { .allow_fp16 = false };
 
@@ -143,9 +147,11 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_halt_to_return);
 	NIR_PASS(_, nir, nir_lower_returns);
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
+	pvr_nir_lower_arrays(nir);
 	NIR_PASS(_, nir, nir_lower_system_values);
 	NIR_PASS(_, nir, nir_lower_compute_system_values, NULL);
 	NIR_PASS(_, nir, nir_lower_mem_access_bit_sizes, &access);
+	pvr_nir_lower_scratch(nir);
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_flrp, 16 | 32, false);
 	NIR_PASS(_, nir, nir_lower_int64);

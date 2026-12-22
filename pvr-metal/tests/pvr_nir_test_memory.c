@@ -291,6 +291,43 @@ memory_barrier(unsigned size)
 	}
 }
 
+/* an array of the shader's own, filled and then read by an index only known at run time, by two tasks of a group */
+static void
+memory_array(unsigned elements, unsigned words, unsigned bits)
+{
+	const struct glsl_type *type = glsl_array_type(glsl_vector_type(bits == 8 ? GLSL_TYPE_UINT8 : bits == 16 ? GLSL_TYPE_UINT16 :
+	    bits == 64 ? GLSL_TYPE_UINT64 : GLSL_TYPE_UINT, words), elements, 0);
+	nir_builder b = test_shader("array", 200, 1, 1);
+	nir_variable *array = nir_local_variable_create(b.impl, type, "array"), *turn = nir_local_variable_create(b.impl, glsl_uint_type(), "turn");
+	const uint32_t *out = (const uint32_t *)run.buffer[1];
+	nir_def *which, *k, *number, *sum;
+
+	memory_start(1, 1, 1);
+	which = nir_load_local_invocation_index(&b);
+	nir_store_var(&b, turn, nir_imm_int(&b, 0), 1);
+	nir_push_loop(&b);
+	k = nir_load_var(&b, turn);
+	nir_break_if(&b, nir_uge_imm(&b, k, elements));
+	number = nir_iadd(&b, nir_imul_imm(&b, which, 7), nir_imul_imm(&b, k, 3));
+	nir_store_deref(&b, nir_build_deref_array(&b, nir_build_deref_var(&b, array), k), nir_replicate(&b, nir_u2uN(&b, number, bits), words),
+	    nir_component_mask(words));
+	nir_store_var(&b, turn, nir_iadd_imm(&b, k, 1), 1);
+	nir_pop_loop(&b, NULL);
+	k = nir_umod_imm(&b, nir_imul_imm(&b, which, 13), elements);
+	number = nir_load_deref(&b, nir_build_deref_array(&b, nir_build_deref_var(&b, array), k));
+	sum = nir_u2u32(&b, nir_channel(&b, number, words - 1));
+	test_store(&b, sum, 1, nir_imul_imm(&b, which, 4));
+	if (!test_run(&b, &run)) {
+		fprintf(stderr, "  %u times %u times %u bits\n", elements, words, bits);
+		return;
+	}
+	for (unsigned i = 0; i < 200; i++) {
+		uint32_t want = (i * 7 + i * 13 % elements * 3) & (bits == 8 ? 0xffu : bits == 16 ? 0xffffu : UINT32_MAX);
+
+		test_check(out[i] == want, "array", out[i], want);
+	}
+}
+
 void
 test_memory(void)
 {
@@ -315,6 +352,11 @@ test_memory(void)
 	memory_who(4, 3, 2);
 	memory_who(1, 1, 1);
 	memory_who(8, 8, 1);
+	for (unsigned bits = 8; bits <= 64; bits *= 2) {
+		memory_array(5, 1, bits);
+		memory_array(40, 1, bits);
+		memory_array(11, 3, bits);
+	}
 	/* above 128 the core needs to be told to wait; up to that a group runs as one */
 	memory_barrier(16);
 	memory_barrier(128);

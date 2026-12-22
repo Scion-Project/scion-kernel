@@ -54,6 +54,7 @@ mistakes = [
     ("sim/pvr_sim.c", "(in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0", "0", "a counter told and waited for at once"),
     ("sim/pvr_sim.c", "sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]", "0", "levels nobody waited for"),
     ("sim/pvr_sim.c", "sims[i].level == 0 && !pvr_sim_step", "!pvr_sim_step", "an instance that is held up works on"),
+    ("sim/pvr_sim_task.c", "f[PVR_FIRST] == 0 && sim->levelled == 0", "0", "levels nobody set"),
     ("sim/pvr_sim_task.c", "any && one != *out", "0", "a branch some take and others do not"),
     ("sim/pvr_sim_task.c", "pvr_sim_going(sims, n) != n", "0", "the end with instances that are held up"),
     ("sim/pvr_sim_task.c", "!pvr_sim_quiet(&sims[i])", "0", "instances that come back too early"),

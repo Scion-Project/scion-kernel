@@ -287,6 +287,16 @@ pvr_make_store(uint32_t words, struct pvr_register from, struct pvr_register add
 }
 
 struct pvr_instruction
+pvr_make_apart(struct pvr_instruction access, uint32_t apart, uint32_t skip)
+{
+	access.field[PVR_ROWS] = access.field[PVR_BYTES] / 4u;
+	access.field[PVR_BYTES] = 4;
+	access.field[PVR_STRIDE] = apart;
+	access.field[PVR_SKIP] = skip;
+	return access;
+}
+
+struct pvr_instruction
 pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from, struct pvr_register address,
     struct pvr_register offset)
 {

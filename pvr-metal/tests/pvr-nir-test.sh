@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The shader compiler for the Pixel 10's GPU (pvr-metal/compiler/nir, ir, back): shaders in NIR and one of Apple's kind
+# The shader compiler for the Pixel 10's GPU (pvr-metal/compiler/nir, ir, back): shaders in NIR and some of Apple's kind
 # (AIR) compiled, run on the simulated core and their results looked at, under the address and undefined-behaviour
 # sanitizers; then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
@@ -29,7 +29,9 @@ done
 [ -n "$LLVM_AS" ] || skip "no llvm-as"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"$LLVM_AS" ../mali-metal/shaders/mm_tg_cs.ll -o "$tmp/kernel.bc"
+for k in mm_tg_cs mm_scratch_cs; do
+	"$LLVM_AS" ../mali-metal/shaders/$k.ll -o "$tmp/$k.bc"
+done
 python3 - "$tmp" "$OUT" <<'PY'
 import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
@@ -52,7 +54,7 @@ def link(objects, to, extra):
 def run(test, programs, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
-    return subprocess.run(calm + [test, str(programs), tmp + "/kernel.bc"], **more).returncode
+    return subprocess.run(calm + [test, str(programs)] + sorted(glob.glob(tmp + "/*.bc")), **more).returncode
 
 checked = ["-O1", "-g", "-Werror"] + sanitizers
 link(build(tmp + "/checked", checked), tmp + "/test", checked)
@@ -90,15 +92,19 @@ mistakes = [
     ("ir/pvr_ir.c", "ir->shared[i].kind == kind && ", "", "a number for an address"),
     ("back/pvr_dead.c", "condition = (condition && !(makes && in->field[PVR_WHEN] == PVR_ALWAYS)) || pvr_reads_condition(in);", "condition = false;", "a comparison somebody reads goes"),
     ("back/pvr_dead.c", "in->kind == PVR_MASK || (in->kind == PVR_MEMORY && in->field[PVR_OP] != PVR_MEMORY_LOAD)", "in->kind == PVR_MASK", "stores make nothing"),
-    ("back/pvr_registers.c", "pvr_stretch_reach(&r->stretch[v], at, at + 1u);", "", "a value that is not kept to the end of a loop"),
-    ("back/pvr_registers.c", "s->most = room != 0 && room < s->most ? room : s->most;", "", "a register an operand cannot name"),
+    ("back/pvr_stretch.c", "pvr_stretch_reach(&r->stretch[v], at, at + 1u);", "", "a value that is not kept to the end of a loop"),
+    ("back/pvr_stretch.c", "s->most = room != 0 && room < s->most ? room : s->most;", "", "a register an operand cannot name"),
     ("back/pvr_registers.c", "|| r->temp[index] > s->from", "", "a copy's register although it is taken"),
     ("back/pvr_registers.c", "r->ir->temps = s->index + words >", "r->ir->temps = s->index >", "fewer registers than are used"),
     ("back/pvr_waits.c", "pvr_waits_need(w, i + 1u, pvr_waits_unit_of(&w->block->list[i]));", "", "a block that starts before the one in front is through"),
     ("back/pvr_waits.c", "pvr_waits_need(w, reg->read, PVR_UNIT_MEMORY);", "", "a register written before a store has read it"),
     ("back/pvr_waits.c", "w->through[unit] = tells;", "w->through[unit] = at + 1u;", "a wait that is taken for more than it is"),
     ("back/pvr_waits.c", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC1", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC0", "a counter told and waited for at once"),
-    ("back/pvr_registers.c", " && !s->slow && !s->out", " && !s->slow", "a chain from one block to the next"),
+    ("ir/pvr_scratch.c", "PVR_SCRATCH_APART, near));", "PVR_SCRATCH_APART, 0));", "another value's place in scratch"),
+    ("ir/pvr_scratch.c", "PVR_SPECIAL_SCRATCH_SLOT)", "PVR_SPECIAL_INSTANCE)", "another task's scratch"),
+    ("nir/pvr_nir_scratch.c", "PVR_SCRATCH_APART / 4u", "1", "another instance's scratch"),
+    ("nir/pvr_nir_scratch.c", "nir_iand_imm(b, offset->ssa, 3) :", "nir_imm_int(b, 0) :", "the first byte of a word for all four"),
+    ("nir/pvr_nir_lower.c", "bytes = MIN2(bytes, 4);", "", "two words of scratch at once"),
     ("back/pvr_registers.c", "s->bank = PVR_BANK_CHAIN;", "s->bank = PVR_BANK_LOCAL;", "a register all instances share"),
     ("back/pvr_words.c", "pvr_make_flow(PVR_FLOW_WAIT)", "pvr_make_flow(PVR_FLOW_END)", "the end where a branch got shorter"),
     ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
