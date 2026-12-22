@@ -439,7 +439,7 @@ jobs:
         run: sh tools/bcm4383-test.sh
       - name: A file's bytes out of a logical partition of Android's super (hakios.lpro.h) and a property out of the boot loader's device tree (hakios.fdt_ro.h), sound and spoilt, and thirty-one mistakes each caught (sanitizers)
         run: sh tools/android-super-test.sh
-      - name: The Pixel 10's Wi-Fi steps, its IOMMU's state (hakios.lga_wifi_plan.h), its address and its slot (hakios.lga_abl_text.h), and forty-five mistakes each caught (sanitizers)
+      - name: The Pixel 10's Wi-Fi steps, its IOMMU's state (hakios.lga_pcie_smmu.h), its address and its slot (hakios.lga_abl_text.h), and forty-five mistakes each caught (sanitizers)
         run: sh tools/lga-wifi-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usb-test.sh

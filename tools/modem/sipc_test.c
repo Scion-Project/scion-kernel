@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/modem/sipc/hakios.sipc5.h and hakios.sipc_mem.h on a computer (tools/modem/sipc-test.sh, under the
- * sanitizers): SIPC5 frames by hand, and the shared memory's queues against a second copy kept the plain way, with the
+ * drivers/modem/sipc/hakios.sipc5.h, hakios.sipc_ctl.h and hakios.sipc_mem.h on a computer (tools/modem/sipc-test.sh, under
+ * the sanitizers): SIPC5 frames by hand, the words of the control message, and the shared memory's queues against a second copy kept the plain way, with the
  * other side's head and tail words bent. The memory is allocated exactly: a byte read or written outside it stops the
  * test.
  */
@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.sipc5.h"
+#include "hakios.sipc_ctl.h"
 #include "hakios.sipc_mem.h"
 
 static int checks, failed;
@@ -42,6 +43,18 @@ frames(void)
 	CHECK(memcmp(f, want_boot, 8) == 0 && sipc5_is_boot_frame(f), "a boot loader frame");
 	f[1] = 235;
 	CHECK(!sipc5_is_boot_frame(f), "another channel is not the boot loader's");
+}
+
+/* the control message as both phones' modems send and expect it: the words written out */
+static void
+control(void)
+{
+	const uint32_t command = SIPC_CTL_VALID | SIPC_CTL_COMMAND;
+	CHECK((command | SIPC_CMD_INIT_START) == 0xc1 && (command | SIPC_CMD_INIT_END) == 0xc2 && (command | SIPC_CMD_PHONE_START) == 0xc8 &&
+	    (command | SIPC_CMD_PIF_INIT_DONE) == 0xcd, "the commands of a start");
+	CHECK((command | SIPC_CMD_CRASH_RESET) == 0xc7 && (command | SIPC_CMD_CRASH_EXIT) == 0xc9, "the commands of a crash");
+	CHECK((SIPC_CTL_VALID | SIPC_CTL_RAW) == 0x81 && (SIPC_CTL_VALID | SIPC_CTL_FMT) == 0x82, "the words that name a queue");
+	CHECK((0xcd & SIPC_CTL_NUMBER) == SIPC_CMD_PIF_INIT_DONE && ((SIPC_CTL_RAW | SIPC_CTL_FMT) & command) == 0, "a command's number, and no queue bit is one of its marks");
 }
 
 static unsigned syncs;
@@ -160,6 +173,7 @@ int
 main(void)
 {
 	frames();
+	control();
 	queues();
 	printf("sipc-test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;

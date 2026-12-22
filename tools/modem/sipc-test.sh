@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# What every Samsung modem's driver here shares (drivers/modem/sipc/hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the
-# shared memory's first words and its byte queues) on this machine: tools/modem/sipc_test.c built against them under
+# What every Samsung modem's driver here shares (drivers/modem/sipc/hakios.sipc5.h a SIPC5 frame, hakios.sipc_ctl.h the
+# control message's words, hakios.sipc_mem.h the shared memory's first words and its byte queues) on this machine: tools/modem/sipc_test.c built against them under
 # the address and undefined-behaviour sanitizers and run. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.
@@ -42,6 +42,8 @@ mistake hakios.sipc5.h 'frame[7] = 0;' 'frame[7] = seq;' 'a control frame whose 
 mistake hakios.sipc5.h 'frame[9] = id;' 'frame[9] = (uint8_t)(id + 1);' 'a file answer with another request id'
 mistake hakios.sipc5.h 'frame[0] = 0xfc;' 'frame[0] = 0xf8;' 'a boot frame with the ordinary marker'
 mistake hakios.sipc5.h '&& frame[1] == SIPC5_CH_BOOT;' ';' 'any channel taken for the boot loader'
+mistake hakios.sipc_ctl.h '#define SIPC_CMD_PHONE_START    0x08' '#define SIPC_CMD_PHONE_START    0x09' 'the modem taken for crashed when it is ready'
+mistake hakios.sipc_ctl.h '#define SIPC_CTL_RAW            0x01' '#define SIPC_CTL_RAW            0x02' 'the wrong queue looked at'
 mistake hakios.sipc_mem.h 'return q->size != 0 && *head < q->size && *tail < q->size;' 'return q->size != 0 && *head <= q->size && *tail < q->size;' 'a head one past the buffer followed'
 mistake hakios.sipc_mem.h 'return q->size != 0 && *head < q->size && *tail < q->size;' 'return q->size != 0 && *head < q->size;' 'a tail outside the buffer followed'
 mistake hakios.sipc_mem.h 'n >= q->size - sipc_q_used(q, head, tail)' 'n > q->size - sipc_q_used(q, head, tail)' 'a queue filled to its last byte'
