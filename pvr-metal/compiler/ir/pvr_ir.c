@@ -37,6 +37,7 @@ pvr_ir_end(struct pvr_ir *ir)
 		free(ir->blocks[i].list);
 	}
 	free(ir->blocks);
+	free(ir->later);
 	free(ir->words);
 	free(ir->shared);
 	memset(ir, 0, sizeof(*ir));
@@ -89,20 +90,51 @@ pvr_ir_remove(struct pvr_ir *ir, uint32_t block, unsigned where)
 	memmove(b->list + where, b->list + where + 1, (b->count - where) * sizeof(b->list[0]));
 }
 
-/* until the end is laid out a branch has the number of the block it goes to for its distance */
-void
-pvr_ir_go(struct pvr_ir *ir, uint32_t next)
+uint32_t
+pvr_ir_later(struct pvr_ir *ir)
 {
-	pvr_ir_put(ir, pvr_make_branch(PVR_BRANCH_ALWAYS, (int32_t)next));
-	ir->blocks[ir->at].next[0] = next;
+	if (!pvr_ir_grow(ir, (void **)&ir->later, ir->n_later, &ir->later_room, sizeof(ir->later[0]))) {
+		return PVR_IR_NOWHERE;
+	}
+	ir->later[ir->n_later] = PVR_IR_NOWHERE;
+	return PVR_IR_LATER + ir->n_later++;
 }
 
 void
-pvr_ir_go_if(struct pvr_ir *ir, bool set, uint32_t next, uint32_t other)
+pvr_ir_here(struct pvr_ir *ir, uint32_t later)
 {
-	pvr_ir_put(ir, pvr_make_branch(set ? PVR_BRANCH_IF_SET : PVR_BRANCH_IF_CLEAR, (int32_t)next));
-	pvr_ir_go(ir, other);
-	ir->blocks[ir->at].next[1] = next;
+	ir->at = pvr_ir_block(ir);
+	if (later != PVR_IR_NOWHERE) {
+		ir->later[later - PVR_IR_LATER] = ir->at;
+	}
+}
+
+static bool
+pvr_ir_settle_one(struct pvr_ir *ir, uint32_t *block)
+{
+	if (*block == PVR_IR_NOWHERE || *block < PVR_IR_LATER) {
+		return true;
+	}
+	*block = ir->later[*block - PVR_IR_LATER];
+	return *block != PVR_IR_NOWHERE || pvr_ir_stop(ir, "a way to nowhere");
+}
+
+bool
+pvr_ir_settle(struct pvr_ir *ir)
+{
+	bool good = ir->wrong == NULL;
+
+	for (uint32_t b = 0; good && b < ir->n_blocks; b++) {
+		struct pvr_ir_block *block = &ir->blocks[b];
+
+		good = pvr_ir_settle_one(ir, &block->next[0]) && pvr_ir_settle_one(ir, &block->next[1]);
+		for (unsigned i = 0; good && i < block->count; i++) {
+			if (block->list[i].kind == PVR_FLOW && block->list[i].field[PVR_OP] == PVR_FLOW_BRANCH) {
+				good = pvr_ir_settle_one(ir, &block->list[i].field[PVR_OFF]);
+			}
+		}
+	}
+	return good;
 }
 
 struct pvr_register

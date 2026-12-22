@@ -2,7 +2,8 @@
 /*
  * Registers for values. Each value has one stretch of the shader, from where the first of its words is written to where
  * the last is read, and keeps its registers all the way. The values are taken by where their stretch starts, and
- * each gets the first registers that are free. A short one goes to a local: those need no wait between arithmetic.
+ * each gets the first registers that are free. A short one goes to a chain: those need no wait between arithmetic. None
+ * goes to a local, which is not the instance's own.
  * Some operands can only name the first 128 registers. If those run out, all is done again with everything else kept
  * out of them as long as there is room above.
  */
@@ -15,8 +16,8 @@
 
 #define PVR_TEMPS_MOST          248u
 #define PVR_TEMPS_NEAR          128u    /* every operand can name these */
-#define PVR_LOCALS_MOST         4u      /* nobody has seen a shader with more */
-#define PVR_LOCALS_FREE         3u      /* one stays for what cannot be anywhere else */
+#define PVR_CHAINS_MOST         2u      /* nobody has seen a shader with more */
+#define PVR_CHAINS_FREE         1u      /* the first stays for what cannot be anywhere else */
 #define PVR_SHORT               24u     /* twelve instructions */
 
 struct pvr_stretch {
@@ -26,6 +27,7 @@ struct pvr_stretch {
 	enum pvr_bank bank;
 	uint32_t index;
 	bool slow;                      /* something else than an arithmetic instruction makes it */
+	bool out;                       /* it is needed in more than one block */
 };
 
 struct pvr_registers {
@@ -33,7 +35,7 @@ struct pvr_registers {
 	struct pvr_live live;
 	struct pvr_stretch *stretch;            /* by value */
 	uint32_t temp[PVR_TEMPS_MOST];          /* until when each is taken */
-	uint32_t local[PVR_LOCALS_MOST];
+	uint32_t chain[PVR_CHAINS_MOST];
 	bool crowded;                           /* the registers every operand can name are for those who need them */
 };
 
@@ -52,6 +54,7 @@ pvr_registers_edge(struct pvr_registers *r, const uint32_t *set, uint32_t at)
 		for (unsigned w = 0; w < r->ir->words[v]; w++) {
 			if (pvr_live_has(set, r->live.first[v] + w)) {
 				pvr_stretch_reach(&r->stretch[v], at, at + 1u);
+				r->stretch[v].out = true;
 			}
 		}
 	}
@@ -135,24 +138,23 @@ pvr_registers_like(struct pvr_registers *r, struct pvr_stretch *s, uint32_t word
 static bool
 pvr_registers_give(struct pvr_registers *r, struct pvr_stretch *s)
 {
-	uint32_t words = r->ir->words[s->value], most;
-	bool local = (s->banks >> PVR_BANK_LOCAL & 1u) != 0 && words == 1, temp = (s->banks >> PVR_BANK_TEMP & 1u) != 0;
+	uint32_t words = r->ir->words[s->value];
+	bool chain = (s->banks >> PVR_BANK_CHAIN & 1u) != 0 && words == 1, temp = (s->banks >> PVR_BANK_TEMP & 1u) != 0;
 
 	if (pvr_registers_like(r, s, words)) {
 		r->temp[s->index] = s->to;
 		return true;
 	}
-	most = temp ? PVR_LOCALS_FREE : PVR_LOCALS_MOST;
-	if (local && (!temp || (s->to - s->from <= PVR_SHORT && !s->slow))) {
-		s->index = pvr_registers_free(r->local, 0, most, 1, s->from);
-		if (s->index != most) {
-			s->bank = PVR_BANK_LOCAL;
-			r->local[s->index] = s->to;
+	if (chain && (!temp || (s->to - s->from <= PVR_SHORT && !s->slow && !s->out))) {
+		s->index = temp ? PVR_CHAINS_FREE : 0;
+		if (r->chain[s->index] <= s->from) {
+			s->bank = PVR_BANK_CHAIN;
+			r->chain[s->index] = s->to;
 			return true;
 		}
 	}
 	if (!temp) {
-		return pvr_ir_stop(r->ir, "more values at once than there are locals");
+		return pvr_ir_stop(r->ir, "two values at once where there is one register for them");
 	}
 	s->index = s->most;
 	if (r->crowded && s->most == PVR_TEMPS_MOST) {
@@ -228,7 +230,7 @@ pvr_registers_try(struct pvr_registers *r, const struct pvr_stretch *sorted, boo
 	bool good = true;
 
 	memset(r->temp, 0, sizeof(r->temp));
-	memset(r->local, 0, sizeof(r->local));
+	memset(r->chain, 0, sizeof(r->chain));
 	r->ir->temps = 0;
 	r->crowded = crowded;
 	for (uint32_t i = 0; i < r->ir->n_values; i++) {

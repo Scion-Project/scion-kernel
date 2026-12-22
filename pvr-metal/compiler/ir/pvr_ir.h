@@ -13,11 +13,14 @@
 #define PVR_IR_WORDS_MOST       16u
 #define PVR_SHAREDS_MOST        480u    /* an operand can name 512; the rest is the driver's */
 #define PVR_IR_NOWHERE          UINT32_MAX
+#define PVR_IR_LATER            0x20000000u     /* the first of the places that are not there yet */
 
 struct pvr_ir_block {
 	struct pvr_instruction *list;
 	unsigned count, room;
-	uint32_t next[2];               /* the blocks that can come after it, or PVR_IR_NOWHERE */
+	/* the blocks an instance can go on with, or PVR_IR_NOWHERE. The task itself goes on with the one behind it unless a
+	 * branch says otherwise, and until there are words a branch has the number of a block for its distance */
+	uint32_t next[2];
 };
 
 /* what the driver puts into the shared registers before a shader starts */
@@ -42,6 +45,8 @@ struct pvr_shared {
 struct pvr_ir {
 	struct pvr_ir_block *blocks;
 	unsigned n_blocks, blocks_room;
+	uint32_t *later;                /* the block of each place pvr_ir_later() gave out */
+	unsigned n_later, later_room;
 	uint8_t *words;                 /* how many each value has */
 	unsigned n_values, values_room;
 	struct pvr_shared *shared;
@@ -61,9 +66,12 @@ void pvr_ir_put(struct pvr_ir *ir, struct pvr_instruction in);
 /* in front of instruction `where` of a block */
 void pvr_ir_put_at(struct pvr_ir *ir, uint32_t block, unsigned where, struct pvr_instruction in);
 void pvr_ir_remove(struct pvr_ir *ir, uint32_t block, unsigned where);
-/* the end of the block instructions go to: on to `next`, or there only if the condition is (not) set and else to `other` */
-void pvr_ir_go(struct pvr_ir *ir, uint32_t next);
-void pvr_ir_go_if(struct pvr_ir *ir, bool set, uint32_t next, uint32_t other);
+/* a place further on that can be gone to before it is there: next[] and branches take one for a block's number */
+uint32_t pvr_ir_later(struct pvr_ir *ir);
+/* ... it is a new block, the one instructions go to now */
+void pvr_ir_here(struct pvr_ir *ir, uint32_t later);
+/* the numbers of the blocks for all of those, once every one is there */
+bool pvr_ir_settle(struct pvr_ir *ir);
 
 /* a new value of `words` registers; its first word */
 struct pvr_register pvr_ir_value(struct pvr_ir *ir, unsigned words);

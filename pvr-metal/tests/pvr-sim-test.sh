@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The simulated instance of the Pixel 10's GPU (pvr-metal/compiler/sim) and the makers of instructions
+# The simulated task of the Pixel 10's GPU (pvr-metal/compiler/sim) and the makers of instructions
 # (compiler/isa/pvr_make.h, pvr_constants.h) on this machine, under the address and undefined-behaviour sanitizers;
 # then with one mistake at a time, each of which has to be caught.
 # usage: pvr-metal/tests/pvr-sim-test.sh
@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <directory with isa/ and sim/> <output>
 	cc -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
-		-I "$1/isa" -I "$1/sim" tests/pvr_sim_test.c "$1"/isa/*.c "$1"/sim/*.c -lm -o "$2"
+		-I "$1/isa" -I "$1/sim" -I tests tests/pvr_sim_test*.c "$1"/isa/*.c "$1"/sim/*.c -lm -o "$2"
 }
 build compiler "$tmp/pvr_sim_test"
 "$tmp/pvr_sim_test"
@@ -31,8 +31,8 @@ mistakes = [
     ("sim/pvr_sim_registers.c", "sim->predicate.made > sim->through[PVR_SIM_ARITHMETIC]", "0", "a condition without a wait"),
     ("sim/pvr_sim_registers.c", "!(for_float && sim->predicate_of_float)", "!sim->predicate_of_float", "a float's condition is there for everybody at once"),
     ("sim/pvr_sim_registers.c", "(fine >> (i - 2u) & 1u) != 0", "false", "the waits on the slow counters do nothing"),
-    ("sim/pvr_sim.c", "f[PVR_ISSUE] < PVR_ISSUE_FINE0", "0", "a slow instruction may tell any counter"),
-    ("sim/pvr_sim.c", "++sim->count > most", "++sim->count > most + 1", "one instruction too many"),
+    ("sim/pvr_sim.c", "unit == PVR_SIM_SLOW && issue < PVR_ISSUE_FINE0", "0", "a slow instruction may tell any counter"),
+    ("sim/pvr_sim.c", "sims[0].count >= most", "sims[0].count > most", "one instruction too many"),
     ("sim/pvr_sim.c", "runs = runs == (f[PVR_WHEN] == PVR_IF_SET);", "runs = runs != (f[PVR_WHEN] == PVR_IF_SET);", "conditions the wrong way round"),
     ("sim/pvr_sim_float.c", "f = positive != 0 ? fabsf(f) : f;\n\tf = negated != 0 ? -f : f;", "f = negated != 0 ? -f : f;\n\tf = positive != 0 ? fabsf(f) : f;", "a sign turned before it is taken off"),
     ("sim/pvr_sim_float.c", "raw[f[PVR_CHAIN_OP]]", "raw[0]", "the chain always gets the first operand"),
@@ -50,6 +50,17 @@ mistakes = [
     ("sim/pvr_sim_convert.c", "i * bits >= 32", "0", "more packed than fits"),
     ("sim/pvr_sim_memory.c", "now = was == looked_for ? with : was;", "now = with;", "an exchange that does not compare"),
     ("sim/pvr_sim_memory.c", "* stride", "* 8u", "rows without their distance"),
+    ("sim/pvr_sim_memory.c", "sim->fence > sim->through[PVR_SIM_MEMORY]", "0", "no fence where the group met"),
+    ("sim/pvr_sim.c", "(in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0", "0", "a counter told and waited for at once"),
+    ("sim/pvr_sim.c", "sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]", "0", "levels nobody waited for"),
+    ("sim/pvr_sim.c", "sims[i].level == 0 && !pvr_sim_step", "!pvr_sim_step", "an instance that is held up works on"),
+    ("sim/pvr_sim_task.c", "any && one != *out", "0", "a branch some take and others do not"),
+    ("sim/pvr_sim_task.c", "pvr_sim_going(sims, n) != n", "0", "the end with instances that are held up"),
+    ("sim/pvr_sim_task.c", "!pvr_sim_quiet(&sims[i])", "0", "instances that come back too early"),
+    ("sim/pvr_sim_task.c", "written && one->value != now.value && !move", "0", "several values for a register that is shared"),
+    ("sim/pvr_sim_task.c", "now = written ? now : *one;", "now = *one;", "the last instance's value and not the first one's"),
+    ("sim/pvr_sim_task.c", "over ? f[PVR_LEVELS] : 0", "0", "nobody comes out of a loop"),
+    ("sim/pvr_sim_task.c", "*may = *may != (f[PVR_ASKS_NOT] != 0);", "", "a question the wrong way round"),
 ]
 def one(n):
     path, was, bad, what = mistakes[n]
@@ -59,8 +70,8 @@ def one(n):
     if text.count(was) < 1:
         return "the line of a mistake is not there: " + was
     open(d + "/" + path, "w").write(text.replace(was, bad))
-    subprocess.run(["sh", "-c", 'cc -std=c11 -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=all -I "$0/isa" -I "$0/sim" '
-        'tests/pvr_sim_test.c "$0"/isa/*.c "$0"/sim/*.c -lm -o "$0/test"', d], check=True)
+    subprocess.run(["sh", "-c", 'cc -std=c11 -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=all -I "$0/isa" -I "$0/sim" -I tests '
+        'tests/pvr_sim_test*.c "$0"/isa/*.c "$0"/sim/*.c -lm -o "$0/test"', d], check=True)
     try:
         r = subprocess.run([d + "/test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode
     except subprocess.TimeoutExpired:

@@ -140,6 +140,8 @@ pvr_nir_lower(nir_shader *nir)
 	const nir_lower_idiv_options divisions = { .allow_fp16 = false };
 
 	NIR_PASS(_, nir, nir_lower_continue_constructs);
+	NIR_PASS(_, nir, nir_lower_halt_to_return);
+	NIR_PASS(_, nir, nir_lower_returns);
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
 	NIR_PASS(_, nir, nir_lower_system_values);
 	NIR_PASS(_, nir, nir_lower_compute_system_values, NULL);

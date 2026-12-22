@@ -14,7 +14,7 @@ pvr_places_fits(const struct pvr_instruction *in, const struct pvr_operand *op)
 	uint32_t bank = in->field[op->bank], index = in->field[op->bank + 1u], can = pvr_operand_banks(in->kind, (enum pvr_field)op->bank);
 
 	if (bank == PVR_BANK_VALUE) {
-		/* where only a local will do there is always a new value: there are few, so none is held for long */
+		/* where only a chain will do there is always a new value: there are few, so none is held for long */
 		return (can >> PVR_BANK_TEMP & 1u) != 0;
 	}
 	/* the fourth operand of a whole-number instruction knows one constant, 0 */

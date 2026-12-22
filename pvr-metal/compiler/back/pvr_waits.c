@@ -5,7 +5,8 @@
  * given: arithmetic; reciprocals and conversions; memory. So a wait for an instruction is one for everything its unit
  * was given before. Locals and chains go from arithmetic to arithmetic without a wait.
  *
- * Every unit has counters of its own here, memory one for stores and one for the rest, and at the end of a block
+ * Every unit has counters of its own here: arithmetic two, because no instruction can tell the one it waits for itself,
+ * memory one for stores and one for the rest. At the end of a block, and before the levels of the instances change,
  * everything is waited for.
  */
 #include "pvr_back.h"
@@ -30,6 +31,8 @@ struct pvr_waits {
 	struct pvr_ir_block *block;
 	struct pvr_waits_register reg[PVR_WAITS_REGISTERS];
 	unsigned through[PVR_UNITS];    /* everything up to this instruction is */
+	unsigned needs[PVR_UNITS];      /* what the instruction looked at has to wait for */
+	enum pvr_issue told;            /* the counter arithmetic told last */
 };
 
 static enum pvr_waits_unit
@@ -43,13 +46,27 @@ pvr_waits_unit_of(const struct pvr_instruction *in)
 	}
 }
 
-static enum pvr_issue
-pvr_waits_counter(const struct pvr_instruction *in)
+static bool
+pvr_waits_is_end(const struct pvr_instruction *in)
 {
+	return in->kind == PVR_FLOW || in->kind == PVR_MASK;
+}
+
+/* the counter an instruction tells that has all its own waits */
+static enum pvr_issue
+pvr_waits_counter(struct pvr_waits *w, const struct pvr_instruction *in)
+{
+	enum pvr_issue other = w->told == PVR_ISSUE_SYNC0 ? PVR_ISSUE_SYNC1 : PVR_ISSUE_SYNC0;
+
 	switch (pvr_waits_unit_of(in)) {
-	case PVR_UNIT_ARITHMETIC: return PVR_ISSUE_SYNC0;
+	case PVR_UNIT_ARITHMETIC:
+		/* never more than one: a wait for the last of two instructions is one for both */
+		if (in->field[PVR_WAIT_SYNC] != 0) {
+			other = in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC1 : PVR_ISSUE_SYNC0;
+		}
+		return w->told = other;
 	case PVR_UNIT_SLOW: return PVR_ISSUE_FINE1;
-	default: return in->field[PVR_OP] == PVR_MEMORY_STORE ? PVR_ISSUE_SYNC1 : PVR_ISSUE_FINE0;
+	default: return in->field[PVR_OP] == PVR_MEMORY_STORE ? PVR_ISSUE_FINE2 : PVR_ISSUE_FINE0;
 	}
 }
 
@@ -78,13 +95,15 @@ pvr_waits_for(struct pvr_waits *w, unsigned at, unsigned made, enum pvr_waits_un
 	}
 	/* it tells itself, unless one behind it in its unit does anyway */
 	for (unsigned i = made; i <= at; i++) {
-		if (list[i - 1].kind != PVR_FLOW && pvr_waits_unit_of(&list[i - 1]) == unit && list[i - 1].field[PVR_ISSUE] != PVR_ISSUE_NONE) {
+		if (!pvr_waits_is_end(&list[i - 1]) && pvr_waits_unit_of(&list[i - 1]) == unit && list[i - 1].field[PVR_ISSUE] != PVR_ISSUE_NONE) {
 			tells = i;
 			break;
 		}
 	}
-	counter = pvr_waits_counter(&list[tells - 1]);
-	list[tells - 1].field[PVR_ISSUE] = counter;
+	if (list[tells - 1].field[PVR_ISSUE] == PVR_ISSUE_NONE) {
+		list[tells - 1].field[PVR_ISSUE] = pvr_waits_counter(w, &list[tells - 1]);
+	}
+	counter = (enum pvr_issue)list[tells - 1].field[PVR_ISSUE];
 	if (counter >= PVR_ISSUE_FINE0) {
 		/* a branch and the like has these in front of it, the others behind them */
 		list[list[at].kind == PVR_FLOW ? at : at - 1].field[PVR_WAIT_FINE] |= 1u << (counter - PVR_ISSUE_FINE0);
@@ -95,13 +114,28 @@ pvr_waits_for(struct pvr_waits *w, unsigned at, unsigned made, enum pvr_waits_un
 }
 
 static void
+pvr_waits_need(struct pvr_waits *w, unsigned made, unsigned unit)
+{
+	w->needs[unit] = made > w->needs[unit] ? made : w->needs[unit];
+}
+
+static void
+pvr_waits_needed(struct pvr_waits *w, unsigned at)
+{
+	for (unsigned unit = 0; unit < PVR_UNITS; unit++) {
+		pvr_waits_for(w, at, w->needs[unit], (enum pvr_waits_unit)unit);
+		w->needs[unit] = 0;
+	}
+}
+
+static void
 pvr_waits_condition(struct pvr_waits *w, unsigned at)
 {
 	const struct pvr_instruction *in = &w->block->list[at];
 	const struct pvr_waits_register *reg = &w->reg[PVR_WAITS_CONDITION];
 
 	if (pvr_reads_condition(in) && !(reg->by_float && in->kind == PVR_FLOAT)) {
-		pvr_waits_for(w, at, reg->made, PVR_UNIT_ARITHMETIC);
+		pvr_waits_need(w, reg->made, PVR_UNIT_ARITHMETIC);
 	}
 }
 
@@ -127,16 +161,17 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 			if (op[i].written) {
 				/* two on their way to one register, or a load or store that may not have read it yet */
 				if (reg->unit != unit || (op[i].kept && !handed_on)) {
-					pvr_waits_for(w, at, reg->made, (enum pvr_waits_unit)reg->unit);
+					pvr_waits_need(w, reg->made, reg->unit);
 				}
 				if (unit != PVR_UNIT_MEMORY) {
-					pvr_waits_for(w, at, reg->read, PVR_UNIT_MEMORY);
+					pvr_waits_need(w, reg->read, PVR_UNIT_MEMORY);
 				}
 			} else if (!(handed_on && reg->unit == PVR_UNIT_ARITHMETIC)) {
-				pvr_waits_for(w, at, reg->made, (enum pvr_waits_unit)reg->unit);
+				pvr_waits_need(w, reg->made, reg->unit);
 			}
 		}
 	}
+	pvr_waits_needed(w, at);
 	for (unsigned i = 0; i < n; i++) {
 		for (unsigned k = 0; k < op[i].words; k++) {
 			struct pvr_waits_register *reg = pvr_waits_register(w, in->field[op[i].bank], in->field[op[i].bank + 1u] + k);
@@ -153,22 +188,39 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 	}
 }
 
-/* the first instruction that goes somewhere, or where one that only waits is put */
+/* the first instruction that goes somewhere or changes levels, or where one that only waits is put */
 static unsigned
 pvr_waits_end(struct pvr_waits *w)
 {
 	unsigned at = 0;
 
-	while (at < w->block->count && w->block->list[at].kind != PVR_FLOW) {
+	while (at < w->block->count && !pvr_waits_is_end(&w->block->list[at])) {
 		at++;
 	}
 	return at;
 }
 
+/* what is behind a change of levels starts with the new ones */
+static void
+pvr_waits_levels(struct pvr_waits *w, unsigned at)
+{
+	struct pvr_instruction *mask = &w->block->list[at], *next = mask + 1;
+	enum pvr_issue counter;
+
+	if (at + 1u >= w->block->count || next->kind != PVR_FLOW) {
+		pvr_ir_stop(w->ir, "levels that nothing waits for");
+		return;
+	}
+	counter = pvr_waits_counter(w, mask);
+	mask->field[PVR_ISSUE] = counter;
+	next->field[PVR_WAIT_SYNC] = 1u << (counter - PVR_ISSUE_SYNC0);
+}
+
 static void
 pvr_waits_block(struct pvr_waits *w, uint32_t block)
 {
-	unsigned end, last[PVR_UNITS] = { 0 };
+	struct pvr_instruction *last;
+	unsigned end;
 
 	w->block = &w->ir->blocks[block];
 	memset(w->reg, 0, sizeof(w->reg));
@@ -176,7 +228,6 @@ pvr_waits_block(struct pvr_waits *w, uint32_t block)
 	end = pvr_waits_end(w);
 	for (unsigned i = 0; i < end; i++) {
 		pvr_waits_instruction(w, i);
-		last[pvr_waits_unit_of(&w->block->list[i])] = i + 1;
 	}
 	if (end == w->block->count) {
 		pvr_ir_put_at(w->ir, block, end, pvr_make_flow(PVR_FLOW_WAIT));
@@ -184,12 +235,14 @@ pvr_waits_block(struct pvr_waits *w, uint32_t block)
 	if (w->ir->wrong != NULL) {
 		return;
 	}
-	pvr_waits_condition(w, end);
-	for (unsigned unit = 0; unit < PVR_UNITS && w->ir->wrong == NULL; unit++) {
-		pvr_waits_for(w, end, last[unit], (enum pvr_waits_unit)unit);
+	for (unsigned i = 0; i < end; i++) {
+		pvr_waits_need(w, i + 1u, pvr_waits_unit_of(&w->block->list[i]));
 	}
-	if (w->ir->wrong == NULL && w->block->list[end].field[PVR_OP] == PVR_FLOW_WAIT &&
-	    (w->block->list[end].field[PVR_WAIT_FINE] | w->block->list[end].field[PVR_WAIT_SYNC]) == 0) {
+	pvr_waits_needed(w, end);
+	last = &w->block->list[end];
+	if (last->kind == PVR_MASK) {
+		pvr_waits_levels(w, end);
+	} else if (last->field[PVR_OP] == PVR_FLOW_WAIT && (last->field[PVR_WAIT_FINE] | last->field[PVR_WAIT_SYNC]) == 0) {
 		pvr_ir_remove(w->ir, block, end);
 	}
 }

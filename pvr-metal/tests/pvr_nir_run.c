@@ -61,8 +61,10 @@ run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 }
 
 static void
-run_start(struct run *run, struct pvr_sim *sim, uint32_t x, uint32_t y, uint32_t z)
+run_start(struct run *run, struct pvr_sim *sim, uint32_t i)
 {
+	uint32_t x = i % run->local[0], y = i / run->local[0] % run->local[1], z = i / run->local[0] / run->local[1];
+
 	sim->memory = (struct pvr_sim_memory){ run, run_read, run_write };
 	sim->temps = run->program.temps;
 	pvr_sim_reset(sim);
@@ -79,27 +81,30 @@ run_start(struct run *run, struct pvr_sim *sim, uint32_t x, uint32_t y, uint32_t
 	}
 	pvr_sim_give(&sim->special[PVR_SPECIAL_CLUSTER], RUN_CLUSTER);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_GROUP], RUN_SLOT);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_INSTANCE], i % PVR_SIM_TASK);
 }
 
-/* each instance as far as it gets, until all are at the end */
+/* each task as far as it gets, until all are at the end */
 static bool
 run_group(struct run *run, struct pvr_sim *sims, unsigned n)
 {
-	unsigned held = n;
+	unsigned tasks = (n + PVR_SIM_TASK - 1u) / PVR_SIM_TASK, held = tasks;
 
 	for (bool first = true; held != 0; first = false) {
 		held = 0;
-		for (unsigned i = 0; i < n; i++) {
-			bool good = first ? pvr_sim_run(&sims[i], run->program.words, run->program.count) :
-			    pvr_sim_go_on(&sims[i], run->program.words, run->program.count);
+		for (unsigned t = 0; t < tasks; t++) {
+			struct pvr_sim *task = &sims[t * PVR_SIM_TASK];
+			unsigned with = t + 1u < tasks ? PVR_SIM_TASK : n - t * PVR_SIM_TASK;
+			bool good = first ? pvr_sim_run_task(task, with, run->program.words, run->program.count) :
+			    pvr_sim_go_on(task, with, run->program.words, run->program.count);
 
 			if (!good) {
-				run->wrong = sims[i].wrong;
+				run->wrong = task->wrong;
 				return false;
 			}
-			held += sims[i].held;
+			held += task->held;
 		}
-		if (held != 0 && held != n) {
+		if (held != 0 && held != tasks) {
 			run->wrong = "a part of the group waits, the rest is at the end";
 			return false;
 		}
@@ -124,7 +129,7 @@ run_program(struct run *run)
 			memcpy(run->group_memory + run->program.group_bytes * (128u * RUN_CLUSTER + RUN_SLOT) + PVR_GROUP_ID, id, sizeof(id));
 		}
 		for (unsigned i = 0; i < n; i++) {
-			run_start(run, &sims[i], i % run->local[0], i / run->local[0] % run->local[1], i / run->local[0] / run->local[1]);
+			run_start(run, &sims[i], i);
 		}
 		good = run_group(run, sims, n);
 	}
@@ -137,7 +142,7 @@ run_program(struct run *run)
 void
 run_print(const struct pvr_program *program)
 {
-	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW" };
+	static const char *const kinds[] = { "FLOAT", "INTEGER", "BITS", "CONVERT", "MATH", "MEMORY", "FLOW", "MASK" };
 	struct pvr_instruction in;
 
 	for (unsigned at = 0, n; at < program->count; at += n) {

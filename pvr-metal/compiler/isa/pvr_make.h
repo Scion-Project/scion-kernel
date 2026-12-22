@@ -72,6 +72,19 @@ struct pvr_instruction pvr_make_store(uint32_t words, struct pvr_register from, 
 struct pvr_instruction pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from,
     struct pvr_register address, struct pvr_register offset);
 
+/* what was stored before the group met is there for the loads behind it */
+struct pvr_instruction pvr_make_fence(void);
+
+/* the instances' levels by `n`: see enum pvr_mask_op */
+struct pvr_instruction pvr_make_levels(enum pvr_mask_op op, uint32_t n);
+/* ... only where the condition is set, or clear */
+struct pvr_instruction pvr_make_levels_if(enum pvr_mask_op op, uint32_t n, bool set);
+/* out of `level` - 1 ifs and loops, a loop counting twice */
+struct pvr_instruction pvr_make_leave(uint32_t level);
+#define PVR_LEVEL_MOST  15u
+/* ... every one is 0: before the first of these */
+struct pvr_instruction pvr_make_levels_none(void);
+
 struct pvr_instruction pvr_make_flow(enum pvr_flow_op op);
 /* `words`: from the first of this one, back when below 0 */
 struct pvr_instruction pvr_make_branch(enum pvr_when_branch when, int32_t words);

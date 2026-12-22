@@ -250,19 +250,20 @@ memory_who(unsigned x, unsigned y, unsigned z)
 	}
 }
 
-/* each instance leaves a number for its neighbour, everybody waits, and it takes the one left for it; three times */
+/* each instance leaves a number for its neighbour, everybody waits, and it takes the one left for it; three times. One
+ * in three goes another way in between */
 static void
 memory_barrier(unsigned size)
 {
 	nir_builder b = test_shader("barrier", size, 1, 1);
-	nir_def *which, *next, *value;
+	nir_def *which, *next, *value, *other;
 	const uint32_t *out = (const uint32_t *)run.buffer[1];
 
-	memory_start(2, 1, 1);
+	memory_start(1, 2, 1);
 	b.shader->info.shared_size = 4 * size;
 	which = nir_load_local_invocation_index(&b);
 	next = nir_umod_imm(&b, nir_iadd_imm(&b, which, 1), size);
-	value = nir_iadd(&b, nir_imul_imm(&b, which, 1000), nir_channel(&b, nir_load_workgroup_id(&b), 0));
+	value = nir_iadd(&b, nir_imul_imm(&b, nir_iadd_imm(&b, which, 1), 1000), nir_channel(&b, nir_load_workgroup_id(&b), 1));
 	for (unsigned i = 0; i < 3; i++) {
 		nir_store_shared(&b, value, nir_imul_imm(&b, next, 4), .align_mul = 4);
 		nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP, .memory_semantics = NIR_MEMORY_ACQ_REL,
@@ -270,14 +271,22 @@ memory_barrier(unsigned size)
 		value = nir_iadd_imm(&b, nir_load_shared(&b, 1, 32, nir_imul_imm(&b, which, 4), .align_mul = 4), 1);
 		nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP, .memory_semantics = NIR_MEMORY_ACQ_REL,
 		    .memory_modes = nir_var_mem_shared);
+		other = nir_iadd_imm(&b, value, 0);
+		nir_push_if(&b, nir_ieq_imm(&b, nir_umod_imm(&b, which, 3), 0));
+		value = nir_iadd_imm(&b, other, 1000000);
+		nir_pop_if(&b, NULL);
+		value = nir_if_phi(&b, value, other);
 	}
-	test_store(&b, value, 1, nir_imul_imm(&b, nir_iadd(&b, which, nir_imul_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), size)), 4));
+	test_store(&b, value, 1, nir_imul_imm(&b, nir_iadd(&b, which, nir_imul_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 1), size)), 4));
 	if (!test_run(&b, &run)) {
 		return;
 	}
 	for (unsigned i = 0; i < 2 * size; i++) {
-		unsigned want = (i % size + size - 3) % size * 1000 + i / size + 3;
+		unsigned want = (i % size + size - 3) % size * 1000 + 1000 + i / size + 3;
 
+		for (unsigned k = 0; k < 3; k++) {
+			want += (i % size + size - k) % size % 3 == 0 ? 1000000 : 0;
+		}
 		test_check(out[i] == want, "barrier", out[i], want);
 	}
 }
@@ -306,7 +315,9 @@ test_memory(void)
 	memory_who(4, 3, 2);
 	memory_who(1, 1, 1);
 	memory_who(8, 8, 1);
-	/* above 128 the core needs to be told to wait; below, a group runs as one and the simulator cannot show it */
+	/* above 128 the core needs to be told to wait; up to that a group runs as one */
+	memory_barrier(16);
+	memory_barrier(128);
 	memory_barrier(200);
 	memory_barrier(256);
 }

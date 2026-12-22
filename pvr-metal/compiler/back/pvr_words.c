@@ -4,27 +4,6 @@
 
 #include <stdlib.h>
 
-/* a branch to the block that comes next anyway */
-static void
-pvr_words_fall(struct pvr_ir *ir)
-{
-	for (uint32_t b = 0; b < ir->n_blocks; b++) {
-		struct pvr_ir_block *block = &ir->blocks[b];
-		struct pvr_instruction *last = block->count != 0 ? &block->list[block->count - 1] : NULL;
-
-		if (last == NULL || last->kind != PVR_FLOW || last->field[PVR_OP] != PVR_FLOW_BRANCH ||
-		    last->field[PVR_COND] != PVR_BRANCH_ALWAYS || last->field[PVR_OFF] != b + 1) {
-			continue;
-		}
-		if ((last->field[PVR_WAIT_FINE] | last->field[PVR_WAIT_SYNC]) == 0) {
-			pvr_ir_remove(ir, b, block->count - 1);
-		} else {
-			last->field[PVR_OP] = PVR_FLOW_WAIT;
-			last->field[PVR_OFF] = 0;
-		}
-	}
-}
-
 struct pvr_words {
 	struct pvr_ir *ir;
 	uint32_t *starts;               /* of each block */
@@ -44,17 +23,18 @@ pvr_words_is_branch(const struct pvr_instruction *in)
 static unsigned
 pvr_words_branch(struct pvr_words *w, struct pvr_instruction one, uint32_t words[2 * PVR_ISA_WORDS])
 {
-	struct pvr_instruction filler = pvr_make_flow(PVR_FLOW_END);
+	struct pvr_instruction filler = pvr_make_flow(PVR_FLOW_WAIT);
 	uint8_t *length = &w->branch[w->branches++];
 	unsigned n;
 
+	filler.field[PVR_WAIT_SYNC] = one.field[PVR_WAIT_SYNC];
 	one.field[PVR_OFF] = (w->starts[one.field[PVR_OFF]] - w->count) & 0x3fffffffu;
 	n = pvr_isa_encode(&one, words);
 	if (n > *length) {
 		w->grew = true;
 		*length = (uint8_t)n;
 	}
-	/* only one that is always taken can be short: nothing gets to the word behind it */
+	/* one that is shorter now: whoever does not take it waits once more for what is through */
 	while (n != 0 && n < *length) {
 		n += pvr_isa_encode(&filler, words + n);
 	}
@@ -115,7 +95,6 @@ pvr_back_words(struct pvr_ir *ir, uint32_t **words, unsigned *count)
 
 	*words = NULL;
 	*count = 0;
-	pvr_words_fall(ir);
 	w.starts = calloc(ir->n_blocks + 1u, sizeof(w.starts[0]));
 	w.branch = calloc(pvr_words_branches(ir) + 1u, sizeof(w.branch[0]));
 	if (w.starts == NULL || w.branch == NULL) {

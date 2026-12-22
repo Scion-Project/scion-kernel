@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* The simulated shader instance from its first instruction to its end: conditions, waits, branches. */
+/* The simulated task from its first instruction to its end: whose turn it is, conditions, waits. */
 #include "pvr_sim_parts.h"
 
 #define PVR_SIM_MOST    1000000u
@@ -17,49 +17,6 @@ pvr_sim_reset(struct pvr_sim *sim)
 }
 
 static bool
-pvr_sim_flow(struct pvr_sim *sim, const uint32_t *f, unsigned length, bool *ended)
-{
-	bool condition;
-
-	if ((f[PVR_X7] | f[PVR_X8] | f[PVR_X11] | f[PVR_X13]) != 0) {
-		return pvr_sim_stop(sim, "a branch with a field that is not known");
-	}
-	switch (f[PVR_OP]) {
-	case PVR_FLOW_WAIT:
-		sim->at += length;
-		return true;
-	case PVR_FLOW_END:
-		*ended = true;
-		return sim->stored <= sim->through[PVR_SIM_MEMORY] || pvr_sim_stop(sim, "the end, with a store nobody waited for");
-	case PVR_FLOW_GROUP:
-		sim->at += length;
-		sim->held = true;
-		return sim->stored <= sim->through[PVR_SIM_MEMORY] || pvr_sim_stop(sim, "the group meets, with a store nobody waited for");
-	case PVR_FLOW_BRANCH:
-		break;
-	default:
-		return pvr_sim_stop(sim, "a branch that is not known");
-	}
-	switch (f[PVR_COND]) {
-	case PVR_BRANCH_ALWAYS:
-		condition = true;
-		break;
-	case PVR_BRANCH_IF_CLEAR:
-	case PVR_BRANCH_IF_SET:
-		if (!pvr_sim_predicate(sim, false, &condition)) {
-			return false;
-		}
-		condition = condition == (f[PVR_COND] == PVR_BRANCH_IF_SET);
-		break;
-	default:
-		return pvr_sim_stop(sim, "a branch that is not known");
-	}
-	/* thirty bits, with a sign */
-	sim->at += condition ? (uint32_t)((int32_t)(f[PVR_OFF] << 2) >> 2) : length;
-	return true;
-}
-
-static bool
 pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 {
 	sim->reads_late = in->kind == PVR_MEMORY;
@@ -74,13 +31,47 @@ pvr_sim_one(struct pvr_sim *sim, const struct pvr_instruction *in)
 	}
 }
 
-/* everything but a branch: whether it runs, what it does, who is told */
+static enum pvr_sim_unit
+pvr_sim_unit_of(enum pvr_kind kind)
+{
+	switch (kind) {
+	case PVR_MEMORY: return PVR_SIM_MEMORY;
+	case PVR_MATH:
+	case PVR_CONVERT: return PVR_SIM_SLOW;
+	default: return PVR_SIM_ARITHMETIC;
+	}
+}
+
+/* who is told when an instruction is through. That is so whether this instance has any part in it or not */
 static bool
-pvr_sim_step(struct pvr_sim *sim, const struct pvr_instruction *in, unsigned length)
+pvr_sim_tell(struct pvr_sim *sim, const struct pvr_instruction *in)
+{
+	enum pvr_sim_unit unit = pvr_sim_unit_of(in->kind);
+	uint32_t issue = in->field[PVR_ISSUE];
+
+	sim->given[unit] = sim->count;
+	if (issue == PVR_ISSUE_NONE) {
+		return true;
+	}
+	if (unit == PVR_SIM_ARITHMETIC && issue > PVR_ISSUE_SYNC1) {
+		return pvr_sim_stop(sim, "an arithmetic instruction tells a counter that is not for it");
+	}
+	if (unit == PVR_SIM_SLOW && issue < PVR_ISSUE_FINE0) {
+		return pvr_sim_stop(sim, "a slow instruction tells a counter that is not for it");
+	}
+	if (issue <= PVR_ISSUE_SYNC1 && (in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0) {
+		return pvr_sim_stop(sim, "an instruction tells the counter it waits for");
+	}
+	sim->slot[issue].made = sim->count;
+	sim->slot[issue].unit = (uint8_t)unit;
+	return true;
+}
+
+/* everything but branches and levels: whether it runs, what it does */
+static bool
+pvr_sim_step(struct pvr_sim *sim, const struct pvr_instruction *in)
 {
 	const uint32_t *f = in->field;
-	enum pvr_sim_unit unit = in->kind == PVR_MEMORY ? PVR_SIM_MEMORY :
-	    in->kind == PVR_MATH || in->kind == PVR_CONVERT ? PVR_SIM_SLOW : PVR_SIM_ARITHMETIC;
 	bool runs = true;
 
 	if (f[PVR_WHEN] != PVR_ALWAYS) {
@@ -92,64 +83,97 @@ pvr_sim_step(struct pvr_sim *sim, const struct pvr_instruction *in, unsigned len
 		}
 		runs = runs == (f[PVR_WHEN] == PVR_IF_SET);
 	}
-	if (runs && !pvr_sim_one(sim, in)) {
-		return false;
-	}
-	if (f[PVR_ISSUE] != PVR_ISSUE_NONE) {
-		if ((unit == PVR_SIM_ARITHMETIC) && f[PVR_ISSUE] > PVR_ISSUE_SYNC1) {
-			return pvr_sim_stop(sim, "an arithmetic instruction tells a counter that is not for it");
+	return !runs || pvr_sim_one(sim, in);
+}
+
+/* one instruction of every instance that goes on: all read before any of them writes what they share */
+static bool
+pvr_sim_steps(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in)
+{
+	struct pvr_sim_register was[PVR_SIM_LOCALS];
+
+	memcpy(was, sims[0].local, sizeof(was));
+	for (unsigned i = 0; i < n; i++) {
+		memcpy(sims[i].local, was, sizeof(was));
+		if ((sims[i].level == 0 && !pvr_sim_step(&sims[i], in)) || !pvr_sim_tell(&sims[i], in)) {
+			return pvr_sim_stop(&sims[0], sims[i].wrong);
 		}
-		if (unit == PVR_SIM_SLOW && f[PVR_ISSUE] < PVR_ISSUE_FINE0) {
-			return pvr_sim_stop(sim, "a slow instruction tells a counter that is not for it");
-		}
-		sim->slot[f[PVR_ISSUE]].made = sim->count;
-		sim->slot[f[PVR_ISSUE]].unit = (uint8_t)unit;
 	}
-	sim->at += length;
-	return true;
+	return pvr_sim_together(sims, n, in, was);
+}
+
+/* the instruction at sims[0].at */
+static bool
+pvr_sim_next(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in, unsigned length, bool *ended)
+{
+	bool flow = in->kind == PVR_FLOW, good;
+
+	for (unsigned i = 0; i < n; i++) {
+		sims[i].count++;
+		pvr_sim_wait(&sims[i], flow ? in->field[PVR_WAIT_FINE] : 0, in->field[PVR_WAIT_SYNC]);
+	}
+	if (sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]) {
+		return pvr_sim_stop(&sims[0], "an instruction before the levels were waited for");
+	}
+	for (unsigned i = 0; (flow || in->kind == PVR_MASK) && i < n; i++) {
+		/* nobody has seen one read behind these */
+		memset(sims[i].chain, 0, sizeof(sims[i].chain));
+	}
+	if (flow) {
+		return pvr_sim_flow(sims, n, in->field, length, ended);
+	}
+	good = in->kind == PVR_MASK ? pvr_sim_mask(sims, n, in->field) : pvr_sim_steps(sims, n, in);
+	for (unsigned i = 0; good && i < n; i++) {
+		if (in->kind == PVR_MASK && !pvr_sim_tell(&sims[i], in)) {
+			return pvr_sim_stop(&sims[0], sims[i].wrong);
+		}
+		pvr_sim_wait(&sims[i], in->field[PVR_WAIT_FINE], 0);
+	}
+	sims[0].at += good ? length : 0;
+	return good;
 }
 
 bool
-pvr_sim_go_on(struct pvr_sim *sim, const uint32_t *words, unsigned n)
+pvr_sim_go_on(struct pvr_sim *sims, unsigned n, const uint32_t *words, unsigned count)
 {
-	uint32_t most = sim->most != 0 ? sim->most : PVR_SIM_MOST;
+	uint32_t most = sims[0].most != 0 ? sims[0].most : PVR_SIM_MOST;
 	bool ended = false;
 
-	sim->held = false;
-	while (!ended && !sim->held) {
+	sims[0].held = false;
+	while (!ended && !sims[0].held) {
 		struct pvr_instruction in;
 		unsigned length;
 
-		if (sim->at >= n) {
-			return pvr_sim_stop(sim, "the shader goes on behind its last word");
+		if (sims[0].at >= count) {
+			return pvr_sim_stop(&sims[0], "the shader goes on behind its last word");
 		}
-		length = pvr_isa_decode(words + sim->at, n - sim->at, &in);
+		length = pvr_isa_decode(words + sims[0].at, count - sims[0].at, &in);
 		if (length == 0) {
-			return pvr_sim_stop(sim, "words that are no instruction");
+			return pvr_sim_stop(&sims[0], "words that are no instruction");
 		}
-		if (++sim->count > most) {
-			return pvr_sim_stop(sim, "the shader does not end");
+		if (sims[0].count >= most) {
+			return pvr_sim_stop(&sims[0], "the shader does not end");
 		}
-		pvr_sim_wait(sim, 0, in.field[PVR_WAIT_SYNC]);
-		if (in.kind == PVR_FLOW) {
-			pvr_sim_wait(sim, in.field[PVR_WAIT_FINE], 0);
-			if (!pvr_sim_flow(sim, in.field, length, &ended)) {
-				return false;
-			}
-			continue;
-		}
-		if (!pvr_sim_step(sim, &in, length)) {
+		if (!pvr_sim_next(sims, n, &in, length, &ended)) {
 			return false;
 		}
-		pvr_sim_wait(sim, in.field[PVR_WAIT_FINE], 0);
 	}
 	return true;
 }
 
 bool
-pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned n)
+pvr_sim_run_task(struct pvr_sim *sims, unsigned n, const uint32_t *words, unsigned count)
 {
-	sim->at = 0;
-	sim->wrong = NULL;
-	return pvr_sim_go_on(sim, words, n);
+	sims[0].at = 0;
+	sims[0].wrong = NULL;
+	if (n == 0 || n > PVR_SIM_TASK) {
+		return pvr_sim_stop(&sims[0], "a task has 1 to 128 instances");
+	}
+	return pvr_sim_go_on(sims, n, words, count);
+}
+
+bool
+pvr_sim_run(struct pvr_sim *sim, const uint32_t *words, unsigned count)
+{
+	return pvr_sim_run_task(sim, 1, words, count);
 }

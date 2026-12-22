@@ -12,7 +12,9 @@ struct pvr_nir {
 	const nir_shader *nir;
 	struct pvr_register **at;       /* by a def's index: where each of its 32-bit words is */
 
-	uint32_t loop_end;
+	uint32_t loop_end;              /* where those go on that leave the loop around this, or PVR_IR_NOWHERE */
+	uint32_t none;                  /* where the next instances come back: the way when nobody goes on here */
+	unsigned depth;                 /* ifs around this, inside the loop around it */
 	struct pvr_register group;      /* where the group's own memory starts, from PVR_SHARED_GROUP_MEMORY on. Bank 0: not asked for */
 	struct pvr_program *program;
 };
