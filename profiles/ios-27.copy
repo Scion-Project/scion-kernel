@@ -248,6 +248,9 @@ drivers/soc/trusty/hakios.trusty_smc.h bsd/dev/hakios.trusty_smc.h
 drivers/soc/trusty/hakios.trusty_tipc.h bsd/dev/hakios.trusty_tipc.h
 drivers/soc/trusty/hakios.trusty_vring.h bsd/dev/hakios.trusty_vring.h
 drivers/gpu/pvr/hakios.pvr_core.h bsd/dev/hakios.pvr_core.h
+drivers/gpu/pvr/hakios.pvr_fwif_71.h bsd/dev/hakios.pvr_fwif_71.h
+drivers/gpu/pvr/hakios.pvr_fwshare.h bsd/dev/hakios.pvr_fwshare.h
+drivers/gpu/pvr/hakios.pvr_kccb.h bsd/dev/hakios.pvr_kccb.h
 # the Pixel 10's SPMI bus (lga_spmi=), read only, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
 # the MAX77779's fuel gauge and charger state (max77779=), handed to HakiosBattery
 drivers/soc/lga/hakios.lga_spmi.c bsd/dev/hakios.lga_spmi.c optional scion_frankel
