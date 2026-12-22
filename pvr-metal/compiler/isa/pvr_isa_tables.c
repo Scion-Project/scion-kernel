@@ -392,7 +392,7 @@ static const struct pvr_isa_value flow_values[] = {
 
 static const struct pvr_isa_number mask_numbers[] = {
 	{ PVR_WAIT_SYNC, 2, { 8, 11 } },
-	{ PVR_LEVELS, 2, { 12, 13 } },
+	{ PVR_LEVELS, 3, { 12, 13, 20 } },
 	{ PVR_LEVEL, 4, { 21, 19, 24, 25 } },
 	{ PVR_ASKS, 1, { 6 } },
 	{ PVR_ASKS_NOT, 1, { 14 } },
@@ -482,6 +482,105 @@ static const struct pvr_isa_value texel_values[] = {
 	{ PVR_SRC_BANK, 5, 7, { 0x20000000, 0 } },
 };
 
+static const struct pvr_isa_number varying_numbers[] = {
+	{ PVR_WHEN, 2, { 29, 27 } },
+	{ PVR_WAIT_FINE, 3, { 9, 30, 35 } },
+	{ PVR_WAIT_SYNC, 2, { 19, 28 } },
+	{ PVR_SRC, 7, { 20, 18, 21, 24, 26, 34, 38 } },
+	{ PVR_W, 4, { 42, 43, 44, 62 } },
+	{ PVR_PERSPECTIVE, 2, { 16, 8 } },
+	{ PVR_DST, 8, { 14, 13, 17, 25, 32, 37, 41, 45 } },
+	{ PVR_HALF, 1, { 7 } },
+	{ PVR_PLACE, 2, { 40, 33 } },
+	{ PVR_SAT, 1, { 36 } },
+	{ PVR_ROWS, 4, { 10, 6, 11, 23 } },
+};
+
+static const struct pvr_isa_value varying_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00001000, 0 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0, 0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0x00401000, 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0x00400000, 0 } },
+	{ PVR_DST_BANK, 4, 8, { 0, 0 } },
+	{ PVR_DST_BANK, 5, 7, { 0, 0x00004000 } },
+};
+
+static const struct pvr_isa_number result_numbers[] = {
+	{ PVR_WHEN, 2, { 38, 42 } },
+	{ PVR_WAIT_FINE, 3, { 21, 20, 23 } },
+	{ PVR_WAIT_SYNC, 2, { 16, 17 } },
+	{ PVR_OP, 5, { 37, 24, 35, 22, 25 } },
+	{ PVR_ASKS_NOT, 1, { 40 } },
+	{ PVR_TO, 8, { 7, 8, 9, 19, 28, 39, 41, 43 } },
+	{ PVR_SRC, 9, { 12, 13, 15, 26, 29, 36, 30, 27, 14 } },
+};
+
+static const struct pvr_isa_value result_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00000c00, 0 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0x00000800, 0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0x00000400, 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0, 0 } },
+	{ PVR_TO_BANK, 0, 0, { 0, 0x00000007 } },
+	{ PVR_TO_BANK, 4, 8, { 0, 0x00000006 } },
+	{ PVR_TO_BANK, 12, 8, { 0, 0 } },
+	{ PVR_SRC_BANK, 0, 0, { 0x48000000, 0 } },
+	{ PVR_SRC_BANK, 2, 4, { 0x08000000, 0 } },
+	{ PVR_SRC_BANK, 4, 8, { 0x00004000, 0 } },
+	{ PVR_SRC_BANK, 5, 7, { 0, 0 } },
+	{ PVR_SRC_BANK, 7, 9, { 0x00044000, 0 } },
+};
+
+static const struct pvr_isa_number pixel_numbers[] = {
+	{ PVR_WHEN, 2, { 8, 55 } },
+	{ PVR_WAIT_FINE, 3, { 12, 11, 22 } },
+	{ PVR_WAIT_SYNC, 2, { 10, 16 } },
+	{ PVR_OVER, 1, { 14 } },
+	{ PVR_SRC, 8, { 24, 15, 25, 35, 49, 62, 64, 65 } },
+	{ PVR_CONST, 8, { 68, 69, 54, 70, 71, 72, 73, 74 } },
+	{ PVR_OFF, 5, { 19, 18, 44, 57, 58 } },
+	{ PVR_WIDE, 1, { 20 } },
+	{ PVR_LAST, 1, { 13 } },
+	{ PVR_PIXEL_FMT, 2, { 59, 9 } },
+	{ PVR_PARTS, 2, { 48, 17 } },
+	{ PVR_COLOR_OP, 3, { 43, 46, 53 } },
+	{ PVR_ALPHA_OP, 3, { 45, 47, 52 } },
+	{ PVR_COLOR_SRC, 4, { 26, 32, 33, 41 } },
+	{ PVR_COLOR_DST, 4, { 21, 39, 29, 40 } },
+	{ PVR_ALPHA_SRC, 4, { 28, 27, 38, 51 } },
+	{ PVR_ALPHA_DST, 4, { 23, 30, 42, 50 } },
+	{ PVR_SRGB, 1, { 34 } },
+};
+
+static const struct pvr_isa_value pixel_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00000080, 0, 0 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0, 0, 0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0x000000c0, 0, 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0x00000040, 0, 0 } },
+	{ PVR_SRC_BANK, 4, 8, { 0, 0, 0 } },
+	{ PVR_SRC_BANK, 5, 7, { 0, 0, 0x00000004 } },
+	{ PVR_CONST_BANK, 0, 0, { 0, 0, 0 } },
+	{ PVR_CONST_BANK, 2, 4, { 0, 0x00000010, 0 } },
+	{ PVR_CONST_BANK, 7, 8, { 0, 0x00000030, 0 } },
+};
+
+static const struct pvr_isa_number pixel_load_numbers[] = {
+	{ PVR_WHEN, 2, { 21, 22 } },
+	{ PVR_WAIT_FINE, 3, { 11, 9, 18 } },
+	{ PVR_WAIT_SYNC, 2, { 16, 19 } },
+	{ PVR_DST, 8, { 12, 8, 13, 17, 23, 24, 25, 26 } },
+	{ PVR_OFF, 5, { 15, 14, 20, 28, 29 } },
+	{ PVR_PIXEL_FMT, 1, { 10 } },
+};
+
+static const struct pvr_isa_value pixel_load_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00000040 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0x000000c0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0x00000080 } },
+	{ PVR_DST_BANK, 4, 8, { 0 } },
+	{ PVR_DST_BANK, 5, 7, { 0x08000000 } },
+};
+
 const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 	[PVR_FLOAT] = {
 		.words = 3, .fixed = { 0x00008123, 0x00002808, 0 },
@@ -542,5 +641,29 @@ const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 		.left_out = { 0, 0x00040024 },
 		.numbers = texel_numbers, .n_numbers = sizeof(texel_numbers) / sizeof(texel_numbers[0]),
 		.values = texel_values, .n_values = sizeof(texel_values) / sizeof(texel_values[0]),
+	},
+	[PVR_VARYING] = {
+		.words = 2, .fixed = { 0x0000100c, 0x21000080 },
+		.left_out = { 0, 0x21000080 },
+		.numbers = varying_numbers, .n_numbers = sizeof(varying_numbers) / sizeof(varying_numbers[0]),
+		.values = varying_values, .n_values = sizeof(varying_values) / sizeof(varying_values[0]),
+	},
+	[PVR_RESULT] = {
+		.words = 2, .fixed = { 0x00044c3a, 0x00003002 },
+		.left_out = { 0, 0x0000304a },
+		.numbers = result_numbers, .n_numbers = sizeof(result_numbers) / sizeof(result_numbers[0]),
+		.values = result_values, .n_values = sizeof(result_values) / sizeof(result_values[0]),
+	},
+	[PVR_PIXEL] = {
+		.words = 3, .fixed = { 0x000000aa, 0x00000030, 0x00001008 },
+		.left_out = { 0, 0x00010030, 0x00001008 },
+		.numbers = pixel_numbers, .n_numbers = sizeof(pixel_numbers) / sizeof(pixel_numbers[0]),
+		.values = pixel_values, .n_values = sizeof(pixel_values) / sizeof(pixel_values[0]),
+	},
+	[PVR_PIXEL_LOAD] = {
+		.words = 1, .fixed = { 0x0000006c },
+		.left_out = { 0 },
+		.numbers = pixel_load_numbers, .n_numbers = sizeof(pixel_load_numbers) / sizeof(pixel_load_numbers[0]),
+		.values = pixel_load_values, .n_values = sizeof(pixel_load_values) / sizeof(pixel_load_values[0]),
 	},
 };
