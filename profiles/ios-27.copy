@@ -43,7 +43,7 @@ drivers/input/ssp/hub/hakios.ssp_console.c bsd/dev/hakios.ssp_console.c optional
 drivers/input/ssp/hub/hakios.bcm_shub.h bsd/dev/hakios.bcm_shub.h
 drivers/input/ssp/hub/hakios.ssp_hw.h bsd/dev/hakios.ssp_hw.h
 drivers/input/ssp/hub/hakios.ssp_internal.h bsd/dev/hakios.ssp_internal.h
-drivers/input/ssp/hub/hakios.ssp_bytes.h bsd/dev/hakios.ssp_bytes.h
+drivers/input/ssp/sensors/hakios.ssp_bytes.h bsd/dev/hakios.ssp_bytes.h
 drivers/input/ssp/sensors/hakios.ssp_motion.h bsd/dev/hakios.ssp_motion.h
 drivers/input/ssp/sensors/hakios.ssp_mag.h bsd/dev/hakios.ssp_mag.h
 drivers/input/ssp/sensors/hakios.ssp_baro.h bsd/dev/hakios.ssp_baro.h
@@ -53,7 +53,7 @@ drivers/input/ssp/sensors/hakios.gnss_meif.h bsd/dev/hakios.gnss_meif.h
 drivers/input/ssp/sensors/hakios.ssp_lcd.h bsd/dev/hakios.ssp_lcd.h
 drivers/input/ssp/hub/hakios.ssp_logmask.h bsd/dev/hakios.ssp_logmask.h
 drivers/input/ssp/sensors/hakios.shub_hid.h iokit/Kernel/arm/hid/hakios.shub_hid.h
-drivers/input/ssp/hub/hakios.ssp_bytes.h iokit/Kernel/arm/hid/hakios.ssp_bytes.h
+drivers/input/ssp/sensors/hakios.ssp_bytes.h iokit/Kernel/arm/hid/hakios.ssp_bytes.h
 drivers/input/ssp/sensors/hakios.ssp_light.h iokit/Kernel/arm/hid/hakios.ssp_light.h
 drivers/input/ssp/sensors/hakios.ssp_prox.h iokit/Kernel/arm/hid/hakios.ssp_prox.h
 drivers/input/ssp/sensors/hakios.ssp_mag.h iokit/Kernel/arm/hid/hakios.ssp_mag.h
