@@ -5,7 +5,7 @@
   adt-firmware.py ADT-IN ADT-OUT FILE [FILE ...]
 
 The ios-27 kernel has no RAM disk beside it, so the chips whose RAM image a driver loads at boot (the Galaxy S9's sensor
-hub: drivers/input/ssp/hakios.ssp.c, shub=4 and up) get their file through the device tree: a node /scion-firmware with
+hub: drivers/input/ssp/hub/hakios.ssp.c, shub=4 and up) get their file through the device tree: a node /scion-firmware with
 one property for each file, the property's name the file's name (at most 31 characters), its value the file's bytes.
 The fork's bsd/dev/starlte_fw.c answers the drivers' hakios_image_file("fw", NAME) from it.
 

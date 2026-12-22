@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
-# The S9 CPU governor's real source (drivers/power/exynos/hakios.exynos_cpufreq.c) run on the host against a model of the M3s, for
+# The S9 CPU governor's real source (drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c) run on the host against a model of the M3s, for
 # comparing the governor's policies before a phone is free. Not a phone: see README.md.
 #   tools/gov-replay/run.sh CONSOLE.log          the log's cpufreq_gov lines replayed, both policies
 #   tools/gov-replay/run.sh scen:scroll|tap|hold|two synthetic gestures, every policy
@@ -13,7 +13,7 @@ for h in kern/clock.h kern/thread.h libkern/libkern.h mach/mach_time.h mach/mach
 	echo '#include "simstub.h"' > "$tmp/stub/$h"
 done
 cp "$root/socs/exynos9810/include/hakios.exynos9810_soc.h" "$tmp/stub/sys/hakios.exynos_soc.h"
-clang -O1 -w -I "$here" -I "$tmp/stub" -I "$root/drivers/power/exynos" -I "$(python3 "$root/tools/xnu-tree.py" added)/bsd" -o "$tmp/sim" "$here/sim.c" -lm
+clang -O1 -w -I "$here" -I "$tmp/stub" -I "$root/drivers/power/exynos/cpufreq" -I "$root/drivers/power/exynos/suspend" -I "$root/drivers/power/exynos/thermal" -I "$(python3 "$root/tools/xnu-tree.py" added)/bsd" -o "$tmp/sim" "$here/sim.c" -lm
 input=$1; shift
 if [ "$input" = test ]; then
 	for t in stale garbage burst cut; do "$tmp/sim" 3 test:$t; done

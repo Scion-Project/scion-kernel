@@ -17,7 +17,7 @@ com.apple.xpc.launchd|2026-12-10 21:08:36.524589 <Notice>: hello, launchd ...
 - So the calendar starts at `sweetepoch=`, which `tools/ios27/s9/make-boot-image.sh` writes into the BOOT image's
   command line when the image is made. A BOOT image flashed ten days ago starts every boot ten days ago.
 - The kernel never wrote the PMIC's clock: the platform expert's `setGMTTimeOfDay()` was empty, and both drivers
-  (`bsd/dev/starlte_rtc.c` in the fork, `drivers/power/hakios.s2mps18_rtc.c` on the 16.5 line) are read-only by design.
+  (`bsd/dev/starlte_rtc.c` in the fork, `drivers/power/pmic/hakios.s2mps18_rtc.c` on the 16.5 line) are read-only by design.
 
 Later in the boot the time is corrected. The console log does not say by whom; `timed` is the only time daemon
 running (started within ten seconds of boot), so it is taken to be `timed`, from the network. launchd's own dated

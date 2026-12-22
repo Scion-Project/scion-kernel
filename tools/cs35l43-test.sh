@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The CS35L43 speaker amplifier as this kernel sets it up, holds it back and turns it on (drivers/audio/codec/
-# hakios.cs35l43.h; what the Pixel 10's amplifier driver, drivers/audio/codec/hakios.lga_amp.c, is made of) on this
+# The CS35L43 speaker amplifier as this kernel sets it up, holds it back and turns it on (drivers/audio/codec/cs35l43/
+# hakios.cs35l43.h; what the Pixel 10's amplifier driver, drivers/audio/codec/cs35l43/hakios.lga_amp.c, is made of) on this
 # machine: tools/cs35l43_test.c built against it under the address and undefined-behaviour sanitizers and run against a
 # model of the chip that works out how loud it could be after every message. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -14,14 +14,14 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/cs35l43_test.c -o "$2"
 }
-build drivers/audio/codec "$tmp/cs35l43_test"
+build drivers/audio/codec/cs35l43 "$tmp/cs35l43_test"
 "$tmp/cs35l43_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/audio/codec/hakios.cs35l43*.h "$tmp/m$n/"
+	cp drivers/audio/codec/cs35l43/hakios.cs35l43*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]

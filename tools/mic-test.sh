@@ -1,6 +1,6 @@
 #!/bin/sh
 # The Galaxy S9's microphones on this machine (sanitizers): tools/mic_test.c built against the CS47L93's microphone
-# steps (drivers/audio/codec/hakios.cs47l93_mic.h), what is in the jack (hakios.cs47l93_micd.h, beside it) and the
+# steps (drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h), what is in the jack (hakios.cs47l93_micd.h, beside it) and the
 # level's numbers (drivers/audio/hakios.mic_level.h). No header needs the kernel. Then the same test against
 # deliberately broken copies of the headers: each must FAIL, or the test would not have noticed that fault.
 set -e
@@ -12,7 +12,7 @@ build() {       # build <directory with the two headers> <output>
 		-I"$1" tools/mic_test.c -lm -o "$2"
 }
 mkdir "$tmp/good"
-cp drivers/audio/codec/hakios.cs47l93_mic.h drivers/audio/codec/hakios.cs47l93_micd.h drivers/audio/hakios.mic_level.h "$tmp/good/"
+cp drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h drivers/audio/hakios.mic_level.h "$tmp/good/"
 build "$tmp/good" "$tmp/mic_test"
 "$tmp/mic_test"
 

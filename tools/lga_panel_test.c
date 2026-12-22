@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * Host test of the Pixel 10 panel driver's arithmetic (drivers/display/panel/hakios.lga_panel.h and the table it reads,
+ * Host test of the Pixel 10 panel driver's arithmetic (drivers/display/panel/lga/hakios.lga_panel.h and the table it reads,
  * hakios.gs_panels.h): the table against itself, the revision decode against Google's stage codes, the DBV of every level
  * for every panel and revision inside the panel's normal range and never in high brightness mode, the bytes of DCS 0x51
  * against the 0x51 commands Google's own drivers send, and the DSI host's command-interface words. Run by
@@ -8,7 +8,7 @@
  */
 #include <stdio.h>
 #include <string.h>
-#include "../drivers/display/panel/hakios.lga_panel.h"
+#include "../drivers/display/panel/lga/hakios.lga_panel.h"
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)

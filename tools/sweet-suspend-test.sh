@@ -8,8 +8,8 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-hw=drivers/power/exynos/hakios.sweet_suspend_hw.h
-sm=drivers/power/exynos/hakios.sweet_suspend.h
+hw=drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h
+sm=drivers/power/exynos/suspend/hakios.sweet_suspend.h
 cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     tools/sweet_suspend_test.c -o "$tmp/t"
 "$tmp/t" "${1:-500}"

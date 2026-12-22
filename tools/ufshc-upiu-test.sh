@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The UFS driver's commands and the whitelist every one passes before it reaches the flash
-# (drivers/storage/ufs/hakios.ufshc_upiu.h, what drivers/storage/ufs/hakios.ufshc.c builds and checks its commands with) on
+# (drivers/storage/ufs/host/hakios.ufshc_upiu.h, what drivers/storage/ufs/host/hakios.ufshc.c builds and checks its commands with) on
 # this machine: tools/ufshc_upiu_test.c built against it under the address and undefined-behaviour sanitizers, and run.
 # The header is plain C.
 # usage: tools/ufshc-upiu-test.sh

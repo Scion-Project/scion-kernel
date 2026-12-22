@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/quiet_diag_test.c: drivers/power/exynos/hakios.quiet_diag.h on a computer, under the address and
+ * tools/quiet_diag_test.c: drivers/power/exynos/suspend/hakios.quiet_diag.h on a computer, under the address and
  * undefined-behaviour sanitizers (tools/quiet-diag-test.sh). Quieter diagnostics while the Galaxy S9's screen is off.
  *
  * What is checked:
@@ -17,7 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "../drivers/power/exynos/hakios.quiet_diag.h"
+#include "../drivers/power/exynos/suspend/hakios.quiet_diag.h"
 
 static unsigned long checks, failures;
 

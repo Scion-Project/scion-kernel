@@ -190,7 +190,7 @@ Samsung allows.
 ### What Scion has seen
 
 - 16.5, S9+ (Anan Jaser, 12 November): `cpufreq_ocp=1` writes OCP_WARN1 = 0x80 and lets the M3s go to 2314 MHz with one or two
-  of them *busy* and 1924 or 2106 MHz with more (Apollo's limits; `drivers/power/exynos/hakios.exynos_cpufreq.c`, its OCP
+  of them *busy* and 1924 or 2106 MHz with more (Apollo's limits; `drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c`, its OCP
   note); `cpufreq_ocp_regs=1` read the OCP registers on an M3 and **the governor's thread never came back from the first read**
   (builds 14-19), which left the M3s at their starting rate, 105 C at boot (commit dab99986). Why is not known: a trap to a
   higher exception level that never returns would look like that.
@@ -276,7 +276,7 @@ proves that the block raises its interrupt. That part can only be seen when a tr
 
 ## (3) The implementation: `ocp_guard=`
 
-In `bsd/dev/hakios.exynos_cpufreq.c` of the fork (iOS 27, STARLTE only) and `drivers/power/exynos/hakios.exynos_cpufreq.c`
+In `bsd/dev/hakios.exynos_cpufreq.c` of the fork (iOS 27, STARLTE only) and `drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c`
 (16.5), the same code; a few lines differ (the SPI and PMIC calls, the cluster bits of a core's id). Without `ocp_guard` none
 of it runs and the governor is what it was.
 
@@ -305,7 +305,7 @@ The lines (on the console and, on 16.5, the loader's log):
 ## (3a) Every other option held at 1794 MHz
 
 The owner's decision of 17 November: none of Scion's own options takes the M3s above 1794 MHz unless the guard's stage two
-allows it. The rule is one function, `drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h` (plain C, host-tested by
+allows it. The rule is one function, `drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h` (plain C, host-tested by
 `tools/exynos-cpufreq-ceiling-test.sh` in CI), the same stage two uses: above 1794 MHz only with `ocp_guard=4`, stage one armed
 and alive, a fresh big-zone temperature under 83 C and at most two M3s on (of four, the ones not taken offline by CPU_OFF);
 then 2314 MHz at most. Both kernels use it: 16.5's driver (scion-kernel) and the iOS 27 fork's copy, which takes the header

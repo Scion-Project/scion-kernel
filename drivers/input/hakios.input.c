@@ -82,7 +82,7 @@ SYSCTL_UINT(_kern_hakios, OID_AUTO, touch_coalesced, CTLFLAG_RD | CTLFLAG_LOCKED
 #define EXIT_HOLD_MS    1500
 
 extern void loader_return(void);
-extern void hakios_var_save_on_return(void);    /* drivers/storage/ufs/hakios.ufs.c: the data volume synced into the flash */
+extern void hakios_var_save_on_return(void);    /* drivers/storage/ufs/disk/hakios.ufs.c: the data volume synced into the flash */
 
 static thread_call_t exit_call;
 static uint32_t fingers_down;           /* one bit for each finger a driver says is down */

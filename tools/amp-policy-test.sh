@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# Which cluster each QoS prefers on the Galaxy S9 and when it may spill to the other (drivers/power/exynos/hakios.amp_policy.h,
+# Which cluster each QoS prefers on the Galaxy S9 and when it may spill to the other (drivers/power/exynos/cpufreq/hakios.amp_policy.h,
 # the fork's osfmk/arm64/starlte_amp.c hands it to XNU's Edge scheduler): tools/amp_policy_test.c built against it under the
 # address and undefined-behaviour sanitizers, and run. Then the same test against copies of the header each with one rule
 # broken on purpose: every one must fail.
@@ -14,8 +14,8 @@ cc $flags tools/amp_policy_test.c -o "$tmp/amp_policy_test"
 "$tmp/amp_policy_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/power/exynos/hakios.amp_policy.h
-mkdir -p "$tmp/drivers/power/exynos" "$tmp/tools"
+h=drivers/power/exynos/cpufreq/hakios.amp_policy.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/amp_policy_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

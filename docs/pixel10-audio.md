@@ -29,8 +29,8 @@ it: 48 kHz, four slots of 32 bits, 16-bit samples, two channels), and the chip h
 
 | File | What |
 |---|---|
-| [`drivers/audio/codec/hakios.cs35l43.h`](../drivers/audio/codec/hakios.cs35l43.h), `hakios.cs35l43_regs.h` | the amplifier in plain C: its messages, its ID, set up, on, off, its protections' events; one gate every write goes through. `tools/cs35l43-test.sh`: a model of the chip that works out how loud it could be after every message, and 53 mistakes each caught |
-| [`drivers/audio/codec/hakios.lga_amp.c`](../drivers/audio/codec/hakios.lga_amp.c) | the two chips on this phone (`lga_amp=`): 1 a look, 2 set up and muted, 3 asked to turn on, muted, which without a bit clock has to be refused. Ends with both in reset |
+| [`drivers/audio/codec/cs35l43/hakios.cs35l43.h`](../drivers/audio/codec/cs35l43/hakios.cs35l43.h), `hakios.cs35l43_regs.h` | the amplifier in plain C: its messages, its ID, set up, on, off, its protections' events; one gate every write goes through. `tools/cs35l43-test.sh`: a model of the chip that works out how loud it could be after every message, and 53 mistakes each caught |
+| [`drivers/audio/codec/cs35l43/hakios.lga_amp.c`](../drivers/audio/codec/cs35l43/hakios.lga_amp.c) | the two chips on this phone (`lga_amp=`): 1 a look, 2 set up and muted, 3 asked to turn on, muted, which without a bit clock has to be refused. Ends with both in reset |
 | `drivers/soc/lga/spi/hakios.lga_spi.c` | SPI bus 18 beside the modem's: its set of pads, two selects, started only when the amplifiers' driver asks |
 | `drivers/soc/lga/gpio/hakios.lga_gpio.c`, `hakios.lga_pad.h` | the AoC's pin controller, whose eighteen shared pads have a second page of registers |
 

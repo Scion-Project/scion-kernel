@@ -47,7 +47,7 @@ Every `make` target is a script below it; run the script itself for its options 
 | `metal-cache-seed.sh` | the window server's compiled shader stages off the phone, into the next image | [Windows](../windows.md#metal-a-run-measured-from-windows) |
 | `mk-mesa.sh`, `mk-turnip.sh` | Mesa 25.0.7 for the Darwin user space, and its Vulkan driver | [Metal](metal.md#build) |
 | `mk-m2v.sh` | UniXNU's Metal on Vulkan: AdrenoMetal's frontend over metal2vulkan, fetched at pinned revisions | [Metal](metal.md#build) |
-| `s6e3ha8-gamma-test.sh` | the Galaxy S9 panel's gamma (`drivers/display/panel/hakios.s6e3ha8_gamma.h`) worked out from made-up MTPs and checked, under sanitizers; `--rows` the 74 rows for a panel's own MTP | |
+| `s6e3ha8-gamma-test.sh` | the Galaxy S9 panel's gamma (`drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h`) worked out from made-up MTPs and checked, under sanitizers; `--rows` the 74 rows for a panel's own MTP | |
 | `modem-cycle.sh` | a whole phone session in one command | [On the phone](../getting-started/phone.md) |
 | `soc-args.py` | the `soc_*` addresses out of a device tree | |
 | `backup-partitions.py` | a read-only backup of the phone's partitions, each copy proven | [Install, safely](../install-safe.md) |
