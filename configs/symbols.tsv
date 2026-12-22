@@ -381,7 +381,7 @@ GPU_VA	arg	gpu_va	GPU and display	k	hakios.adreno.c
 HAKIOS_DEV_STRICT	arg	hakios_dev_strict	User space	k	hakios.dev_strict.h	
 HALT_OFF	arg	halt_off	Chip, thermal and PMIC	k	(patch),hakios.exynos_poweroff.c	
 HAPTIC_EFFECT	arg	haptic_effect	Haptics and torch	k	hakios.haptic.c	
-HAPTICS	arg	haptics	User space	k	SweetHaptics.cpp,starlte_haptic.c	the motor (off without it: nothing made, mapped or written)
+HAPTICS	arg	haptics	Haptics and torch	k	SweetHaptics.cpp,hakios.lga_haptic.c,starlte_haptic.c	the motor (off without it: nothing made, mapped or written)
 HAPTICS_BOOST_HOLD	arg	haptics_boost_hold	User space	k	starlte_haptic.c	
 HAPTICS_MAX	arg	haptics_max	User space	k	starlte_haptic.c	the strength cap, 1-10000 (10000 = 70 % duty, Samsung's maximum; default 6000)
 HAPTICS_MS	arg	haptics_ms	User space	k	starlte_haptic.c	a run's cut, 20-1000 ms (default 500)
@@ -424,6 +424,10 @@ LGA_FLASH_MAX_S	arg	lga_flash_max_s	User space	k	hakios.lga_flash.c
 LGA_FLASH_MS	arg	lga_flash_ms	User space	k	hakios.lga_flash.c	
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
+LGA_HAPTIC	arg	lga_haptic	Haptics and torch	k	hakios.lga_haptic.c	off, as any number not here: nothing made, nothing touched
+LGA_HAPTIC_MAX	arg	lga_haptic_max	Haptics and torch	k	hakios.lga_haptic.c	the cap on strength, 1 to 10000 (default 6000: 6.6 V across the motor at most; 10000: 8 V)
+LGA_HAPTIC_MS	arg	lga_haptic_ms	Haptics and torch	k	hakios.lga_haptic.c	
+LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c	
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	

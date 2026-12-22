@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1128 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1133 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (83)
+# Drivers built in (84)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -96,6 +96,9 @@ CONFIG_HAKIOS_MALI=y
 
 # the vibration motor: an Awinic AW86927 driving a linear resonant actuator (haptic=N), its waveforms from fw-haptic/ [hakios.haptic.c]
 CONFIG_HAKIOS_HAPTIC=y
+
+# the Pixel 10's vibration motor for iOS (/dev/hakios-haptic): Cirrus Logic's CS40L27 on I2C bus 10, playing a wave of ... [hakios.lga_haptic.c; requires CONFIG_HAKIOS_LGA_I2C]
+# CONFIG_HAKIOS_LGA_HAPTIC is not set
 
 # the touch screen: a Goodix GT9916 ("Berlin-D") or a FocalTech FT3680 on SPI (touchscreen=1). The bus, pins and ... [hakios.goodix.c]
 CONFIG_HAKIOS_GOODIX=y
@@ -2122,7 +2125,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SCCAM_W is not set
 
 #
-# Haptics and torch (6)
+# Haptics and torch (11)
 #
 
 # the vibration motor (5 is what the README's phone line uses) [needs fw-haptic/ from the phone]
@@ -2130,6 +2133,21 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.haptic.c (kernel)
 # CONFIG_HAPTIC_EFFECT is not set
+
+# the motor (off without it: nothing made, mapped or written)
+# CONFIG_HAPTICS is not set
+
+# off, as any number not here: nothing made, nothing touched
+# CONFIG_LGA_HAPTIC is not set
+
+# the cap on strength, 1 to 10000 (default 6000: 6.6 V across the motor at most; 10000: 8 V)
+# CONFIG_LGA_HAPTIC_MAX is not set
+
+# read by hakios.lga_haptic.c (kernel)
+# CONFIG_LGA_HAPTIC_MS is not set
+
+# read by hakios.lga_haptic.c (kernel)
+# CONFIG_LGA_HAPTIC_WAVE is not set
 
 # a look, reading only: the bus as found, the chip's ID, the flash block's registers, the two pins
 # CONFIG_TORCH is not set
@@ -2305,7 +2323,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (351)
+# User space (350)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2754,9 +2772,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.dev_strict.h (kernel)
 # CONFIG_HAKIOS_DEV_STRICT is not set
-
-# the motor (off without it: nothing made, mapped or written)
-# CONFIG_HAPTICS is not set
 
 # read by starlte_haptic.c (kernel)
 # CONFIG_HAPTICS_BOOST_HOLD is not set

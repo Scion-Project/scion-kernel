@@ -10,6 +10,8 @@
  * added here with the driver of a chip on it:
  *   7   0x3a301000, in LSIO_E, 400 kHz   the camera flash (LM3644, 0x63), the cameras' power chips (SLG51002 0x75,
  *       RT6160 0x77). Set CLI7's words at 0x3a300000; clock lsioe pad 0, data lsioe pad 1, both on function 1
+ *   10  0x3a331000, in LSIO_E, 400 kHz   the vibration motor's driver (CS40L27, 0x43); also the USB 2 repeater (0x3e)
+ *       and NFC (0x08), which nothing here talks to. Set CLI10's words at 0x3a330000; lsioe pads 16 and 17, function 1
  *
  *   lga_i2c=1   a look: each known bus's subsystem as the CPM gives it. Nothing switched, nothing mapped beyond that
  *   lga_i2c=2   ... each known bus powered (subsystem, the serial blocks' domain, both clocks, reset released), its
@@ -26,8 +28,8 @@
  * the pads' drive strength and input enable (as the boot loader left them).
  *
  * Sources: hakios.dw_i2c_regs.h says where the block's facts are from; the device tree for the addresses, the clocks
- * (LPCM block 2: 0x11 the block's clock at 200 MHz, 0x01 the set's register clock), the reset (block 2, number 0),
- * the set's words and the pads; the pads' function number is a fact read from Google's GPL-2.0 pin table for the SoC.
+ * (LPCM block 2, for buses 7 and 10: 0x11 and 0x14 the block's clock at 200 MHz, 0x01 and 0x04 the set's register
+ * clock), the resets (block 2, numbers 0 and 12), the set's words and the pads; the pads' function number is a fact read from Google's GPL-2.0 pin table for the SoC.
  * That the set is found as a UART: Anders Madsen's Pixel 10 Pro port (MIT; NOTICE), a fact from its log, no code.
  * Not run on a phone.
  */
@@ -70,6 +72,10 @@ static struct bus {
 	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 2, .reset = 0, .block_clock = 0x11, .register_clock = 0x01,
 	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOE, .scl_pad = 0, .sda_pad = 1, .pad_function = 1,
 	  .cli_i2c = { 1, 3, 3 } },
+	{ .nr = 10, .pa = 0x3a331000ULL, .cli_pa = 0x3a330000ULL, .subsystem = CPM_SS_LSIO_E, .pd_group = CPM_PD_LSIO_E,
+	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 2, .reset = 12, .block_clock = 0x14, .register_clock = 0x04,
+	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOE, .scl_pad = 16, .sda_pad = 17, .pad_function = 1,
+	  .cli_i2c = { 1, 3, 3 } },
 };
 #define NBUSES (sizeof(buses) / sizeof(buses[0]))
 
@@ -94,6 +100,23 @@ static void
 bus_wait(void *ctx __unused, uint32_t us)
 {
 	delay((int)us);
+}
+
+const char *
+hakios_lga_i2c_ready(unsigned bus)
+{
+	const char *why = "no such I2C bus";
+	if (mode < 3) {
+		return "lga_i2c=3 is not on the command line";
+	}
+	lck_mtx_lock(&i2c_lock);
+	for (unsigned i = 0; i < NBUSES; i++) {
+		if (buses[i].nr == bus) {
+			why = buses[i].up ? NULL : "the I2C bus did not start";
+		}
+	}
+	lck_mtx_unlock(&i2c_lock);
+	return why;
 }
 
 const char *
