@@ -457,6 +457,10 @@ lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
 lga_usb	k
+lga_wifi	k
+lga_wifi_coherent	k
+lga_wifi_phy	k
+lga_wifi_slot	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k

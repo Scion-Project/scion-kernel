@@ -237,6 +237,22 @@ main(void)
 	CHECK(mac_scrub(line) == 1 && strcmp(line, "fxx:xx:xx:xx:xx:xx") == 0, "one behind another digit");
 	strcpy(line, "00:11:22:33:44:55");
 	CHECK(mac_scrub(line) == 1 && strcmp(line, "xx:xx:xx:xx:xx:xx") == 0, "one alone");
+	strcpy(line, "etheraddr 0011223344eF ok, 00112233445, ffffff8012345678, 001122334455");
+	CHECK(mac_scrub(line) == 2 && strcmp(line, "etheraddr xxxxxxxxxxxx ok, 00112233445, ffffff8012345678, xxxxxxxxxxxx") == 0,
+	    "twelve digits together, and neither eleven nor sixteen");
+	mac_scrub_copy(line, sizeof(line), "own 00:11:22:33:44:55\n");
+	CHECK(strcmp(line, "own xx:xx:xx:xx:xx:xx\n") == 0, "a copy");
+	for (unsigned room = 0; room < 34; room++) {
+		char *small = malloc(room + 1);
+
+		small[room] = '#';
+		mac_scrub_copy(small, room, "wl0: the address 00:11:22:33:44:55\n");
+		CHECK(small[room] == '#' && (room == 0 || (strlen(small) < room && strstr(small, "00") == NULL)), "a copy cut anywhere");
+		CHECK(room < 18 || room > 33 || strcmp(small, "wl0: the address\n") == 0, "cut at the last whole word");
+		free(small);
+	}
+	mac_scrub_copy(line, 7, "a:b:c:d:e:f:0:1:2");
+	CHECK(strcmp(line, "\n") == 0, "one word that does not fit is not begun");
 
 	printf("lga-wifi-test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;

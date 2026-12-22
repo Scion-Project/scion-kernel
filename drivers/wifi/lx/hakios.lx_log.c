@@ -11,6 +11,8 @@
 #include <sys/hakios.lx.h>
 #include <sys/systm.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.mac_scrub.h"
+#include "hakios.radio_port.h"
 
 #define say hakios_wifi_say
 
@@ -151,9 +153,24 @@ hakios_wifi_report(bool first)
 	}
 }
 
+/* a line of another phone's radio: without the hardware addresses that are in it (hakios.radio_port.h) */
+__attribute__((noinline)) static void
+port_line(const char *text, int (*to)(const char *format, ...) __printflike(1, 2))
+{
+	char line[400];
+
+	mac_scrub_copy(line, sizeof(line), text);
+	hakios_wifi_report_add(line);
+	to("%s", line);
+}
+
 void
 lx_os_print(const char *text)
 {
+	if (hakios_radio_port != NULL) {
+		port_line(text, hakios_wifi_say);
+		return;
+	}
 	hakios_wifi_report_add(text);
 	say("%s", text);
 }
@@ -161,6 +178,10 @@ lx_os_print(const char *text)
 void
 lx_os_tell(const char *text)
 {
+	if (hakios_radio_port != NULL) {
+		port_line(text, hakios_wifi_tell);
+		return;
+	}
 	hakios_wifi_report_add(text);
 	hakios_wifi_tell("%s", text);
 }

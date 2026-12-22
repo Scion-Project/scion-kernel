@@ -44,3 +44,13 @@ driver BRCMFMAC
 	help    (without it there is no station to give Darwin),
 	help    and the radio unpowered on the way back to the loader. Needs the firmware, NVRAM and CLM of the user's own phone
 	help    in fw-wifi/ (WIFI.md of starlte)
+
+driver LGA_WIFI
+	file    bsd/dev/hakios.lga_wifi.c
+	file    bsd/dev/hakios.lga_wifi_phone.c
+	requires LGA_PCIE VENDOR_FILE BRCMFMAC WIFI_STA
+	default n
+	help    the Pixel 10's Wi-Fi (Broadcom's BCM4383 on port 1 of the Tensor G5's PCIe), with Linux's brcmfmac: the object of
+	help    tools/mk-brcmfmac.sh bcm4383. lga_wifi=1 a look; 2 the chip powered and named; 3 the phone's own firmware started in
+	help    it; 4 one scan, iOS not told; 5 iOS's Wi-Fi. Its files are read from the phone's own /vendor at run time. Needs
+	help    lga_cpm=3, lga_gpio=2 and the phone's storage. Off until asked for. Not run on a phone (docs/pixel10-wifi.md)

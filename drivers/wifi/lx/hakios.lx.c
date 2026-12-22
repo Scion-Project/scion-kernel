@@ -31,6 +31,7 @@
 #include <vm/memory_types.h>
 #include <vm/vm_kern.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.radio_port.h"
 #if __has_include("hakios.dark.h")      /* (the iOS 16.5 tree's; the iOS 27 copy has no screen-off savings to ask yet) */
 #include "hakios.dark.h"
 #define LX_DARK()       hakios_dark_saving()
@@ -43,6 +44,9 @@
 
 static LCK_GRP_DECLARE(lx_lock_group, "hakios-lx");
 static LCK_MTX_DECLARE(lx_lock, &lx_lock_group);
+
+/* another phone's radio than the S9's or the POCO's, when its driver has set it (hakios.radio_port.h) */
+const struct hakios_radio_port *hakios_radio_port;
 
 /* ---- memory ------------------------------------------------------------------------------------------ */
 
@@ -106,11 +110,12 @@ lx_os_radio_memory(unsigned long size, unsigned long long *address)
 		__asm__ volatile ("dc civac, %0" : : "r" (line));
 	}
 	__asm__ volatile ("dsb sy");
-	if (hakios_wifi_radio_coherent()) {
+	if (hakios_radio_port != NULL ? hakios_radio_port->coherent : hakios_wifi_radio_coherent()) {
 		if (!hakios_wifi_radio_map(physical, size, address)) {
 			return NULL;
 		}
-		say("lx: the radio's memory is cached: its reads and writes look in the caches (wifi_pcie_coherent=1)\n");
+		say("lx: the radio's memory is cached: its reads and writes look in the caches%s\n",
+		    hakios_radio_port != NULL ? "" : " (wifi_pcie_coherent=1)");
 		return (void *)cached;
 	}
 	uncached = ml_io_map_unmappable(physical, size, VM_WIMG_WCOMB);
@@ -223,6 +228,11 @@ lx_os_random(void *buffer, unsigned long size)
 unsigned
 lx_os_option(const char *name)
 {
+	uint32_t value = 0;
+
+	if (hakios_radio_port != NULL && hakios_radio_port->option(name, &value)) {
+		return value;
+	}
 	return hakios_wifi_option(name);
 }
 
@@ -239,7 +249,8 @@ int
 lx_os_firmware(const char *name, const void **data, unsigned long *size)
 {
 	uint64_t length = 0;
-	const uint8_t *file = hakios_wifi_driver_file(name, &length);
+	const uint8_t *file = hakios_radio_port != NULL ? hakios_radio_port->file(name, &length) :
+	    hakios_wifi_driver_file(name, &length);
 
 	if (file == NULL) {
 		return ENOENT;
@@ -258,7 +269,7 @@ lx_os_rproc_boot(void)
 int
 lx_os_radio_address(unsigned char *address)
 {
-	return hakios_wifi_radio_address(address);
+	return hakios_radio_port != NULL ? hakios_radio_port->address(address) : hakios_wifi_radio_address(address);
 }
 
 int
@@ -352,6 +363,10 @@ lx_os_net_attach(const unsigned char *address)
 	if (lx_link_attached) {
 		return;
 	}
+	if (hakios_radio_port != NULL && !hakios_radio_port->to_ios) {
+		say("lx: no en0 on this radio in this run: nothing above the driver sees it\n");
+		return;
+	}
 	lx_queue = kalloc_data(LX_QUEUE * sizeof(*lx_queue), Z_WAITOK | Z_ZERO);
 	if (lx_queue == NULL || kernel_thread_start(lx_queue_runs, NULL, &thread) != KERN_SUCCESS) {
 		say("lx: no memory or no thread for the frames to send: the radio's frames go nowhere\n");
@@ -375,7 +390,7 @@ hakios_lx_net_early(void)
 {
 	uint8_t address[6];
 
-	if (hakios_wifi_radio_address(address)) {
+	if (lx_os_radio_address(address)) {
 		lx_os_net_attach(address);
 	}
 }

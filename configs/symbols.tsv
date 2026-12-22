@@ -9,7 +9,7 @@ A5LOG	arg	a5log	User space	k	a5xelte_emmc.c
 A5TOUCHBUS	arg	a5touchbus	User space	k	a5xelte_touch.c	
 A5TOUCHLOG	arg	a5touchlog	User space	k	a5xelte_touch.c	
 A5TOUCHPROBE	arg	a5touchprobe	User space	k	a5xelte_touch.c	
-ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.ufshc.lga.h	
+ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_wifi_phone.c,hakios.ufshc.lga.h	
 ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eight steps (1 only looks, 7 plays a tone, 8 serves iOS); 0 or none: left alone
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
@@ -440,6 +440,10 @@ LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a pani
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
+LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
+LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
+LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone
+LGA_WIFI_SLOT	arg	lga_wifi_slot	User space	k	hakios.lga_wifi_phone.c	which half's files are read, whatever the boot loader says
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	

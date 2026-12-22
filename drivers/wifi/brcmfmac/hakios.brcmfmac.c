@@ -60,6 +60,7 @@
 #include <sys/hakios.xnu.h>
 
 #include "hakios.brcmfmac_internal.h"
+#include "hakios.radio_port.h"
 
 static LCK_GRP_DECLARE(brcmfmac_lock_group, "hakios-brcmfmac");
 static LCK_MTX_DECLARE(say_lock, &brcmfmac_lock_group);
@@ -254,6 +255,9 @@ lx_os_pci_device(unsigned *vendor, unsigned *device)
 {
 	uint32_t id;
 
+	if (hakios_radio_port != NULL) {
+		return hakios_radio_port->device(vendor, device);
+	}
 	if (!hakios_exynos_pcie_ready()) {
 		return 0;
 	}
@@ -266,12 +270,16 @@ lx_os_pci_device(unsigned *vendor, unsigned *device)
 unsigned
 lx_os_pci_config_read(unsigned offset)
 {
-	return hakios_exynos_pcie_config_read(offset);
+	return hakios_radio_port != NULL ? hakios_radio_port->config_read(offset) : hakios_exynos_pcie_config_read(offset);
 }
 
 void
 lx_os_pci_config_write(unsigned offset, unsigned value)
 {
+	if (hakios_radio_port != NULL) {
+		hakios_radio_port->config_write(offset, value);
+		return;
+	}
 	hakios_exynos_pcie_config_write(offset, value);
 }
 
@@ -280,7 +288,7 @@ lx_os_pci_bar(unsigned bar, unsigned long long *address, unsigned long long *siz
 {
 	uint64_t a, s;
 
-	if (!hakios_exynos_pcie_bar(bar, &a, &s)) {
+	if (!(hakios_radio_port != NULL ? hakios_radio_port->bar(bar, &a, &s) : hakios_exynos_pcie_bar(bar, &a, &s))) {
 		return 0;
 	}
 	*address = a;
@@ -291,6 +299,10 @@ lx_os_pci_bar(unsigned bar, unsigned long long *address, unsigned long long *siz
 void
 lx_os_pci_say_dma(const char *when)
 {
+	if (hakios_radio_port != NULL) {
+		hakios_radio_port->say_dma(when);
+		return;
+	}
 	hakios_exynos_pcie_say_dma(when);
 }
 
@@ -315,6 +327,10 @@ hakios_wifi_stop(void)
 	if (started) {
 		say("brcmfmac: the run ends in order: the driver taken down (lx_stop)\n");
 		hakios_lx_stop();
+	}
+	if (hakios_radio_port != NULL) {
+		hakios_radio_port->off();
+		return;
 	}
 	hakios_exynos_pcie_quiesce();
 }
@@ -362,13 +378,11 @@ join_given(__unused void *parameter, __unused wait_result_t result)
 }
 #endif
 
-/* ---- the start: called by wifi_pcie=6 on stage 1's thread ---------------------------------------------------- */
+/* ---- the start: called by wifi_pcie=6 on stage 1's thread, or by the driver of another phone's radio ----------- */
 
 void
 hakios_brcmfmac_start(void)
 {
-	int error;
-
 #ifdef HAKIOS_WIFI
 	say("brcmfmac: this kernel has the WCN6750's driver, and its object: brcmfmac is not started\n");
 	return;
@@ -378,9 +392,18 @@ hakios_brcmfmac_start(void)
 		return;
 	}
 	say("brcmfmac: brcmfmac=%u: Linux's brcmfmac on the BCM4361, step by step (devices/starlte/WIFI.md)\n", brcmfmac_steps);
+	(void)hakios_brcmfmac_run(brcmfmac_steps);
+}
+
+int
+hakios_brcmfmac_run(uint32_t steps)
+{
+	int error;
+
+	brcmfmac_steps = steps;
 	if ((error = hakios_lx_prepare()) != 0) {
 		say("brcmfmac: the driver's preparation fails: %d\n", error);
-		return;
+		return error;
 	}
 	started = true;
 	if (brcmfmac_steps >= 7) {
@@ -401,4 +424,5 @@ hakios_brcmfmac_start(void)
 	}
 	error = hakios_lx_start();
 	say("brcmfmac: the driver's start returns %d\n", error);
+	return error;
 }

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1053 arguments**: 941 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1057 arguments**: 945 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -441,7 +441,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
-| `abl_fdt` | K | `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
+| `abl_fdt` | K | `hakios.lga_wifi_phone.c`, `hakios.ufshc.lga.h` | `CONFIG_ABL_FDT` |  |
 | `apfs_cheap` | K | `apfs_vfsops.c` | `CONFIG_APFS_CHEAP` |  |
 | `apfs_check` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHECK` |  |
 | `apfs_chunk` | K | `hakios.apfs_check.c` | `CONFIG_APFS_CHUNK` |  |
@@ -786,7 +786,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (355)
+## User space (359)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -984,6 +984,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
+| `lga_wifi` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI` |  |
+| `lga_wifi_coherent` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI_COHERENT` |  |
+| `lga_wifi_phy` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_PHY` |  |
+| `lga_wifi_slot` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_SLOT` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `m3_diag` | K | `psci_smp.c` | `CONFIG_M3_DIAG` |  |

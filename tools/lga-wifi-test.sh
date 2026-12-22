@@ -79,9 +79,14 @@ mistake $F 'if (parts == FDT_RO_DEPTH) {' 'if (parts == FDT_RO_DEPTH + 1) {' 'a 
 mistake $F 'at = (at + n + 3) & ~3u;' 'at = at + n;' 'a value not padded'
 mistake $S "n % 3 == 2 ? p[n] == ':' || p[n] == '-' :" "n % 3 == 2 ? p[n] == ':' :" 'an address with dashes left in the log'
 mistake $S "|| (c >= 'A' && c <= 'F')" "" 'capitals left in the log'
-mistake $S 'if (n < 17) {' 'if (n < 14) {' 'five pairs taken for an address'
-mistake $S '		p += 17;' '		p += 40;' 'the rest of the line not looked at'
-mistake $S '			p++;
-' '			p += n + 1;
-' 'one behind another digit missed'
+mistake $S 'if (n == 17) {' 'if (n >= 14) {' 'five pairs taken for an address'
+mistake $S '			p += 17;' '			p += 40;' 'the rest of the line not looked at'
+mistake $S 'if (p != line && mac_scrub_hex(p[-1])) {' 'if (0) {' 'the end of a longer number taken for an address'
+mistake $S 'if (n != 12) {' 'if (n != 11) {' 'twelve digits together left in the log'
+mistake $S 'if (n != 12) {
+			p++;' 'if (n != 12) {
+			p += n + 1;' 'one behind another digit missed'
+mistake $S 'n < room - 1' 'n < room' 'a copy one byte too long'
+mistake $S "while (n > 0 && to[n - 1] != ' ') {" "while (n > room && to[n - 1] != ' ') {" 'half an address left at the cut'
+mistake $S '	(void)mac_scrub(to);' '' 'a copy with the addresses in it'
 echo "lga-wifi-test: all $n mistakes caught"

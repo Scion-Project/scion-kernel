@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1138 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1144 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (86)
+# Drivers built in (88)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -223,6 +223,9 @@ CONFIG_HAKIOS_UFS=y
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
 CONFIG_HAKIOS_EXYNOS_SD=y
 
+# a file of the phone's own /vendor, where Android keeps it as a logical partition inside "super" (the Pixel 10), read ... [hakios.vendor_file.c; requires CONFIG_HAKIOS_UFS]
+# CONFIG_HAKIOS_VENDOR_FILE is not set
+
 # a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
 
@@ -255,6 +258,9 @@ CONFIG_HAKIOS_EXYNOS_PCIE=y
 
 # the Galaxy S9's Wi-Fi, stage 2: Linux's brcmfmac on the BCM4361 (its object, made by tools/mk-brcmfmac.sh, is linked ... [hakios.brcmfmac.c, hakios.brcmfmac_intx.c, hakios.bcm4361.c; requires CONFIG_HAKIOS_EXYNOS_PCIE]
 CONFIG_HAKIOS_BRCMFMAC=y
+
+# the Pixel 10's Wi-Fi (Broadcom's BCM4383 on port 1 of the Tensor G5's PCIe), with Linux's brcmfmac: the object of ... [hakios.lga_wifi.c, hakios.lga_wifi_phone.c; requires CONFIG_HAKIOS_LGA_PCIE, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_BRCMFMAC, CONFIG_HAKIOS_WIFI_STA]
+# CONFIG_HAKIOS_LGA_WIFI is not set
 
 # the Pixel 7a's AoC (audio, sensors): started cold through the GSA's mailbox (gsa-ns 0x17c90000: load, cmd 90) and ... [hakios.lynx_aoc.c; requires CONFIG_HAKIOS_GUARD]
 # CONFIG_HAKIOS_LYNX_AOC is not set
@@ -828,7 +834,7 @@ CONFIG_UFS=2
 # keep /private/var across reboots, in the partition `darwin` [requires CONFIG_UFS_WRITE]
 # CONFIG_VAR_STORE is not set
 
-# read by hakios.ufshc.lga.h (kernel)
+# read by hakios.lga_wifi_phone.c, hakios.ufshc.lga.h (kernel)
 # CONFIG_ABL_FDT is not set
 
 # read by apfs_vfsops.c (kernel)
@@ -2320,7 +2326,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (355)
+# User space (359)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2910,6 +2916,18 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
+
+# a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
+# CONFIG_LGA_WIFI is not set
+
+# read by hakios.lga_wifi.c (kernel)
+# CONFIG_LGA_WIFI_COHERENT is not set
+
+# without the PHY's corrections: its ROM's firmware alone
+# CONFIG_LGA_WIFI_PHY is not set
+
+# which half's files are read, whatever the boot loader says
+# CONFIG_LGA_WIFI_SLOT is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
 # CONFIG_M2M is not set
