@@ -565,6 +565,35 @@ txs_pipeline(NmbDevice *dev, NmbLibrary *vl, NmbLibrary *fl, const struct NmbPip
    return rp;
 }
 
+/* A pipeline with no fragment function (Core Animation's depth and stencil only draws): made, with no colour written. */
+static void
+test_no_fragment(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   if (!dev)
+      return;
+   NmbLibrary *vl = mmd_library_new(dev, mm_tint_vs_bc, mm_tint_vs_bc_size, true);
+   NmbFunction *vs = vl ? mmd_function_new(vl, "mm_tint_vs") : NULL;
+   struct NmbRenderPipelineDescriptor *rpd = calloc(1, sizeof(*rpd));
+   rpd->vertex = vs;
+   rpd->colors[0] = (struct NmbColorAttachment){.format = 80, .write_mask = 0xf};
+   rpd->vertex_inputs = 1;
+   rpd->attributes[0] = (struct NmbVertexAttribute){29, 0, 0};
+   rpd->attributes[1] = (struct NmbVertexAttribute){29, 8, 0};
+   rpd->layouts[0] = (struct NmbVertexLayout){16, 1, 1};
+   NmbRenderPipeline *rp = vs ? mmd_render_pipeline_new(dev, rpd) : NULL;
+   CHECK(rp, "a render pipeline with no fragment function: %s", mmd_last_error());
+   mmd_render_pipeline_release(rp);
+   rpd->vertex = NULL;
+   rp = mmd_render_pipeline_new(dev, rpd);
+   CHECK(!rp && strstr(mmd_last_error(), "without a vertex function"), "none without a vertex function: %s",
+         mmd_last_error());
+   free(rpd);
+   mmd_function_release(vs);
+   mmd_library_release(vl);
+   mmd_device_release(dev);
+}
+
 static void
 test_archive_miss(void)
 {
@@ -762,6 +791,7 @@ mm_test_n71(void)
 {
    test_texture_sizes();
    test_own_samplers();
+   test_no_fragment();
    test_archive_miss();
    test_mipmaps();
    test_null_textures();
