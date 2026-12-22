@@ -482,6 +482,8 @@ jobs:
       - name: The commits of the fork of XNU that the profiles pin can be fetched
         run: |
           for p in ios-16.5 ios-26 ios-27; do python3 tools/xnu-tree.py path "$p"; done
+      - name: The iOS 27 key store (the fork's tools/aks) - UniXNU's own tests; the older kernel's keychain, passcodes, waits, writes cut short, bindings and the reset through iOS 27's calls (sanitizers)
+        run: sh "$(python3 tools/xnu-tree.py path ios-27)/tools/aks/run-tests.sh"
       - name: APFS tools self-test
         run: |
           [ -x tools/apfs/run-tests.sh ] && tools/apfs/run-tests.sh || echo "no self-test on this runner"

@@ -34,6 +34,7 @@ driver UFS
 	file    bsd/dev/hakios.ufs_own.c
 	file    bsd/dev/hakios.ufs_part.c
 	file    bsd/dev/hakios.ufs_rw.c
+	file    bsd/dev/hakios.ufs_serial.c
 	file    bsd/dev/hakios.ufs_summary.c
 	file    bsd/dev/hakios.ufs_takeover.c
 	file    bsd/dev/hakios.ufs_verify.c

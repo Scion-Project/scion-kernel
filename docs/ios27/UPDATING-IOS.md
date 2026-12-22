@@ -143,7 +143,7 @@ whether the tool itself fixes something of 24A446). **(b)** It was found by hand
 | commit 0120, `bsd/kern/sys_pipe.c:400`, `kern_descrip.c:2537`, `vfs_syscalls.c:7990,8909,11335,13855`, `kern_aio.c:3478` | Darwin 27's eight system calls, found by comparing 27.0.1's kernelcache with xnu-12377 (`docs/ios27-starlte.md:103-122`) | b (repeat the comparison for 13432.42.3) |
 | `bsd/kern/lockdown_mode.c:43` | `security.mac.lockdown_mode_state_public`: libsystem_darwin aborts without it | b (sysctl names that 27.2's libraries read) |
 | `bsd/kern/sweet_amfi.c:292-312,575-594` | Sandbox extension argument layouts "as libsystem_sandbox of iOS 27.0.1 passes them". AMFI sysctls `developer_mode_status`, `developer_mode_resolved`, `hw.features.allows_security_research`. | b |
-| `iokit/Kernel/arm/SweetKeyStore.cpp:24-40`, `KEYSTORE.md` | AppleKeyStore selectors and answers ("24A446: the selector numbers and argument shapes ...") | b (AppleKeyStore 2383.2.1 → 2383.40.14 adds key-state fields: check the state's consumers) |
+| `iokit/Kernel/arm/SweetKeyStore.cpp`, `KEYSTORE.md` | AppleKeyStore selectors and answers ("24A446: the selector numbers and argument shapes ...") | b (AppleKeyStore 2383.2.1 → 2383.40.14 adds key-state fields: check the state's consumers) |
 | `bsd/sweet_hfs/sweet_hfs_pclass.h:21-27` | APFS purgeable `fsctl` numbers "as iOS 27.0.1's PosterFoundation makes them" | b |
 | `drivers/wifi/hakios.apple80211.c:17` (scion-kernel, `HAKIOS_APPLE80211_27`) | IO80211's request and event layouts of 27.0.1 | b |
 | The other `sweetspeed` bits, the AMFI stand-in, IOSurface and IOMFB stand-ins | Answers seen to be needed on 24A446 | c until a boot says otherwise |

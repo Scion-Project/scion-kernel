@@ -37,7 +37,7 @@ the same protected place. The same holds for apps: a keychain item that asks for
 **The kernel's part.** The kernelcache has an IOKit driver for the Secure Enclave's biometric service (the shared cache names
 `ApplePearlSEPDriver`; `AppleMesaSEPDriver` is Touch ID's), the SEP manager, the camera driver that runs the TrueDepth streams, the key
 store (AppleKeyStore) and the credential manager (AppleCredentialManager, "ACM"). Scion's iOS 27 kernel is its own build and has none of
-these; its key store is the stand-in `iokit/Kernel/arm/SweetKeyStore.cpp` of the fork.
+these; its key store is software: UniXNU's AppleKeyStoreState behind `iokit/Kernel/arm/SweetKeyStore.cpp` of the fork ([KEYSTORE.md](KEYSTORE.md)).
 
 **User space, as laid out in the 24A446 root:**
 
@@ -86,6 +86,7 @@ What that means for the strength of a match, in plain terms:
 - **Security, really:** a screen gate. The passcode stage (`wip/ios27-keystore-passcode`, `sweetspeed&0x4000000`) keeps a PBKDF2
   verifier and wrong-attempt delays in `/private/var/keybags/scion-passcode`; no data is encrypted. Someone with the phone can still
   boot something else (the boot loader is unlocked) and read the volume, or remove the record.
+- **Since 22 December 2026** a keybag with a passcode is in the main line instead, behind `aks-keybag=1` and not run on a phone; it does protect the keychain's keys ([KEYSTORE.md](KEYSTORE.md)).
 - **Cost:** already written; it needs the lock screen's keypad tried by hand, a restart with a passcode, and Settings' panes (KEYSTORE.md).
 - **What must be said:** "the passcode locks the screen; it does not encrypt your data".
 

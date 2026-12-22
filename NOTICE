@@ -303,6 +303,11 @@ Fetched at build time, never committed:
   tools/mesa/air/air_atomics.c and the amplification id and count in tools/mesa/air/air_to_nir.c follow its
   air_to_nir.cpp at 89b22a0 (16 December 2026); tools/ios27/metal2/FunctionName.h fixes in our frontend the cut function
   names it fixed in its own at 80ef94b (18 December 2026), by its contributors.
+- AppleKeyStoreState (github.com/UniXNU/AppleKeyStoreState at f08daaacce161c5eb462c5fc29fc3aded248e1a9, original work by its
+  contributors, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt), the key store of the iOS 27 kernel, in the fork:
+  scion/xnu-12377:iokit/Kernel/arm/NativeKeyStoreEvents.cpp and NativeKeyStore{Crypto,IdentityFile,Keybag,KeybagFile,PasscodePolicy,
+  RefKey}.h, and tools/aks/test_closed_boundary.py and test_keybag_crypto.py, with their notices. What Scion changed in them is marked
+  "Scion:"; the SweetKeyStore* files beside them, bsd/dev/starlte_chipid.c and the rest of tools/aks are Scion's (MIT-0). docs/ios27/KEYSTORE.md says what it does.
 - UniXNU (github.com/UniXNU/UniXNU, PR #381 through PR #404, BSD-2-Clause-Patent, LICENSES/BSD-2-Clause-Patent-UniXNU.txt;
   AppSync Objective-C adapter under GPL-3.0-or-later, tools/ios27/appsync/LICENSE): tools/ios27/apple-auth-compat/,
   tools/ios27/corefp-helper/, tools/ios27/apple-compat-suites/ (ids-compat, airdrop-compat, music-bridge), and
