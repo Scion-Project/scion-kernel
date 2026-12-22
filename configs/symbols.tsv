@@ -440,6 +440,7 @@ LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a pani
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
+LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	
