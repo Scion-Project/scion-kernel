@@ -64,7 +64,7 @@ user-space files over the ceiling), xnu #29 (`StarbiteMali.cpp`).
 | `gpu/mali/hakios.mali.c` | 2395 (2216 at 131697c, ranges of then) | 187-414 log, CPU binding, MMIO; 415-499 reset, cores, a write job; 500-690 the page tables; 691-842 PLL, rails, SMC; 843-1347 nine steps; 1348-1712 the job interface HakiosMali uses; 1713-1972 the governor; 1973-2216 the worker, queue, thread, init | `hakios.mali_pt.h` (codec: descriptors), `_mmu.c`, `_g3d.c` (SoC block: PLL, rails, domain), `_jobs.c`, `_gov.c`, `hakios.mali.c` (steps) | 3 | 2 |
 | `gpu/mali/hakios.mali.cpp` | 1086 (755 at 131697c) | the IOKit service and user client | `_uc.cpp` (the user client's selectors, with their argument checks) | 3 | 2 |
 | `input/ssp/hakios.ssp.c` | 2831 (2594 at 131697c, ranges of then) | 234-472 MMIO, pins, CHUB power; 473-662 SSI frames (transport); 663-1012 packets, acks, reliable sends, RPCs; 1013-1160 the patch; 1161-1505 SSP, samples, calibration; 1506-1552 `parse_triple`; 1553-1779 `convert` (pure), `/dev/hakios-sensors`; 1780-1875 the self-read; 1876-2086 `/dev/hakios-gnss`; 2087-2233 steps; 2234-2393 console experiments; 2394-2594 init, console | `hakios.bcm_shub.h` gains `convert` and `parse_triple`; `_ssi.c` (transport), `_os.c` (both nodes), `_diag.c`, `hakios.ssp.c` (steps) | 3 | 2 |
-| `usb/hakios.dwc3.c` | 2294 (2244 at 131697c, ranges of then) | 402-588 registers, TRBs, endpoint commands; 589-761 ep0 and control requests; 762-1005 pictures over USB; 1006-1196 the bulk pump and events; 1197-1709 the console (sysctl, devsh, swipe, backlight, dispatch); 1710-1890 the end of a run, DMA, core init; 1891-2244 bring-up, link, VBUS, init | `_ep.c` (transport), `_ep0.c` (with `hakios.usb_acm.h`), `_console.c` (OS and diagnostics: the console's command table), `_shot.c` (diagnostics), `hakios.dwc3.c` | 2 | 2 |
+| `usb/hakios.dwc3.c` (split since: `usb/dwc3/`, `usb/function/`) | 2294 (2244 at 131697c, ranges of then) | 402-588 registers, TRBs, endpoint commands; 589-761 ep0 and control requests; 762-1005 pictures over USB; 1006-1196 the bulk pump and events; 1197-1709 the console (sysctl, devsh, swipe, backlight, dispatch); 1710-1890 the end of a run, DMA, core init; 1891-2244 bring-up, link, VBUS, init | `_ep.c` (transport), `_ep0.c` (with `hakios.usb_acm.h`), `_console.c` (OS and diagnostics: the console's command table), `_shot.c` (diagnostics), `hakios.dwc3.c` | 2 | 2 |
 | `display/dpu/hakios.exynos_dpu.c` | 1043 (749 at 131697c) | DECON and DPP | `_decon.c`, `_dpp.c` once over; and the fork's diverged copy (item 3) | 2 | 2 |
 
 ### Waiting for an open pull request
@@ -136,7 +136,7 @@ kernel or a device sends:
 6. **The files freed on 17 November**, now that #319, #320, #328 and #329 have merged: `hakios.shannon.c` first (its SIPC
    codec makes #319's harness, which cuts the driver up with `sed`, a plain include), then `hakios.ssp.c` (the sensor
    hub's parsers are the next most exposed), `hakios.mali.c` with the fork's `StarbiteMali.cpp`, `hakios.exynos_mfc.c`,
-   `hakios.dwc3.c`, `hakios.exynos_dpu.c`.
+   `hakios.dwc3.c` (done), `hakios.exynos_dpu.c`.
 7. **The busy files**, in the order their pull requests merge: the camera core after #334 (`hakios.exynos_camera.c`,
    `_rear.c`, `hakios.ak737x.c`, and `_star2.c` with them), the governor after #337 and xnu #38 (made one file in both
    repositories first), the fork's `starlte_gpu.c` and `SweetFramebuffer.cpp` after xnu #37.

@@ -9,8 +9,9 @@
  *   - the builders: hc_make_rw gives READ(10)/WRITE(10) while the range fits 32 bits and 65535 blocks, (16) beyond,
  *     with the LBA, the length, the expected byte count and the data direction read back as they were asked for, at
  *     the edges (2^32 - 1, 2^32, 65535 and 65536 blocks); hc_make_tur, hc_make_scsi, hc_make_query lay out their bytes;
- *   - hand-made commands under six policies (shared mode, own mode with a window, own mode enabling QEMU's
- *     controller, ufs=3's fences, read only, a window on a unit never written), each with the answer it must get;
+ *   - hand-made commands under every policy (shared mode, own mode with a window, own mode enabling QEMU's controller,
+ *     ufs=3's fences, read only, a window on a unit never written, the file extents, and a write guard in force, armed or
+ *     not, with the windows wide open beside it), each with the answer it must get;
  *   - every command the builders make for reads and writes all over a window and the ranges around it, against what the
  *     window and the fences allow, worked out here independently, including windows and fences at the top of the
  *     64-bit block space, where a sum would wrap;
@@ -56,7 +57,14 @@ static const struct hc_write_range filevol_ranges[] = {
 	{ .first = 6000, .blocks = 8 },
 };
 
-enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_FILEVOL, P_FILEVOL_FORCE_RO, P_COUNT };
+enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_FILEVOL, P_FILEVOL_FORCE_RO, P_GUARD, P_GUARD_UNARMED, P_COUNT };
+
+/* a guard that lets blocks 4000 to 5999 of unit 0 be written but for ten of them, and one nothing armed */
+static const struct ufs_guard guard_armed = {
+	.armed = true, .lun = 0, .unit_blocks = 20000, .usable_first = 6, .usable_last = 19993, .allowed_count = 1, .denied_count = 1,
+	.allowed = { { .first = 4000, .blocks = 2000, .name = "scion" } }, .denied = { { .first = 5000, .blocks = 10, .name = "efs" } },
+};
+static const struct ufs_guard guard_unarmed = { .lun = 0 };
 
 static struct hc_policy pol[P_COUNT] = {
 	[P_SHARED] = { .read_luns = 1 },
@@ -74,10 +82,16 @@ static struct hc_policy pol[P_COUNT] = {
 			.filevol_ranges = filevol_ranges, .filevol_range_count = 2 },
 	[P_FILEVOL_FORCE_RO] = { .read_luns = 1, .control = true, .ro = true, .force_ro = true,
 			  .filevol_window = true, .filevol_lun = 0, .filevol_ranges = filevol_ranges, .filevol_range_count = 2 },
+	/* the guard alone decides: the SoC's read-only word does not stop it, and no window, however wide, opens anything */
+	[P_GUARD] = { .read_luns = 3, .control = true, .ro = true, .guard = &guard_armed, .window = true, .w_lun = 0, .w_first = 0,
+		      .w_blocks = UINT64_MAX, .filevol_window = true, .filevol_lun = 1, .filevol_ranges = filevol_ranges,
+		      .filevol_range_count = 2 },
+	[P_GUARD_UNARMED] = { .read_luns = 3, .control = true, .guard = &guard_unarmed, .window = true, .w_lun = 0, .w_first = 0,
+			      .w_blocks = UINT64_MAX },
 };
 
 static const char *const pol_name[P_COUNT] = { "shared", "own", "enabling", "fenced", "read only", "denied unit", "top",
-	"filevol extents", "filevol forced read only" };
+	"filevol extents", "filevol forced read only", "guard", "guard, unarmed" };
 
 /* ---- what a command says, read here independently of the header ---- */
 
@@ -98,6 +112,9 @@ write_allowed(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64_t blo
 {
 	bool filevol = false;
 	unsigned __int128 end = (unsigned __int128)lba + blocks;
+	if (p->guard != NULL) {
+		return p->guard->armed && lun == 0 && blocks != 0 && lba >= 4000 && end <= 6000 && (end <= 5000 || lba >= 5010);
+	}
 	if (p->filevol_window && lun == p->filevol_lun && blocks != 0) {
 		for (uint32_t i = 0; i < p->filevol_range_count; i++) {
 			unsigned __int128 range_end = (unsigned __int128)p->filevol_ranges[i].first + p->filevol_ranges[i].blocks;
@@ -294,6 +311,34 @@ test_by_hand(void)
 	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, BLOCK, write10, sizeof(write10));
 	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_FILEVOL_FORCE_RO), "filevol: explicit read-only latch blocks an in-range WRITE");
 	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_FILEVOL_FORCE_RO), "filevol: explicit read-only latch blocks cache sync");
+	/* under a guard: its partition's blocks, and a forced write's shape is still the whitelist's to look at */
+	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, BLOCK, write10, sizeof(write10));
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_GUARD), "guard: a write of its partition, whatever the SoC's read-only word says");
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_GUARD_UNARMED), "guard, unarmed: a write in a window");
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_GUARD), "guard: a write without data");
+	u[17] = 0x08;
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_GUARD), "guard: WRITE(10) FUA");
+	u[17] = 0x10;
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_GUARD), "guard: WRITE(10) DPO");
+	cmd(u, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, 2 * BLOCK, write10, sizeof(write10));
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_OUT, P_GUARD), "guard: a write of one block that expects two");
+	cmd(u, UPIU_COMMAND, 0, 0, 0, sync10, sizeof(sync10));
+	CHECK(passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_GUARD), "guard: SYNCHRONIZE CACHE");
+	CHECK(!passes(u, UTRD_CT_UFS | UTRD_DD_NONE, P_GUARD_UNARMED), "guard, unarmed: SYNCHRONIZE CACHE");
+	{
+		struct hc_policy fenced = pol[P_GUARD];
+		struct hc_cmd c;
+
+		hc_make_rw(&c, 0, 2, 5500, 1, true);
+		hc_make_fua(&c);
+		CHECK(c.upiu[17] == 0x08 && hc_refusal(c.upiu, c.dw0, &fenced, false) == NULL, "guard: hc_make_fua");
+		fenced.deny_luns = 1;
+		CHECK(hc_refusal(c.upiu, c.dw0, &fenced, false) != NULL, "guard: a unit never written stays that");
+		fenced.deny_luns = 0;
+		fenced.force_ro = true;
+		cmd(u, UPIU_COMMAND, 0, 0, 0, sync10, sizeof(sync10));
+		CHECK(hc_refusal(u, UTRD_CT_UFS | UTRD_DD_NONE, &fenced, false) != NULL, "guard: forced read only, SYNCHRONIZE CACHE");
+	}
 	const uint8_t *const never[] = { unmap, format, wbuf, sec_out, vendor, sai_other };
 	for (int p = 0; p < P_COUNT; p++) {
 		for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
@@ -329,7 +374,8 @@ static void
 test_windows(void)
 {
 	struct hc_cmd c;
-	static const int ps[] = { P_OWN, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_SHARED, P_FILEVOL, P_FILEVOL_FORCE_RO };
+	static const int ps[] = { P_OWN, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_SHARED, P_FILEVOL, P_FILEVOL_FORCE_RO, P_GUARD,
+	    P_GUARD_UNARMED };
 
 	for (unsigned k = 0; k < sizeof(ps) / sizeof(ps[0]); k++) {
 		const struct hc_policy *p = &pol[ps[k]];
@@ -375,7 +421,7 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 		uint64_t blocks = cdb[0] == 0x2a ? rd_be(cdb + 7, 2) : rd_be(cdb + 10, 4);
 		filevol_write = hc_filevol_contains(p, lun, lba, blocks);
 	}
-	CHECK(!(p->ro && !filevol_write && (dd == UTRD_DD_OUT || (type == UPIU_COMMAND && (flags & UPIU_FLAG_WRITE)))),
+	CHECK(!(p->ro && p->guard == NULL && !filevol_write && (dd == UTRD_DD_OUT || (type == UPIU_COMMAND && (flags & UPIU_FLAG_WRITE)))),
 	    "%s: data to the device while read only", pol_name[pi]);
 	if (type == UPIU_NOP_OUT || type == UPIU_QUERY) {
 		CHECK(p->control && dd == UTRD_DD_NONE, "%s: a %s passes", pol_name[pi], type ? "query" : "NOP OUT");
@@ -412,7 +458,7 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 		break;
 	}
 	case 0x35:
-		CHECK(((p->window && !p->ro && lun == p->w_lun) ||
+		CHECK((p->guard != NULL ? p->guard->armed && lun == 0 : (p->window && !p->ro && lun == p->w_lun) ||
 		    (p->filevol_window && !p->force_ro && lun == p->filevol_lun)) &&
 		    !(p->deny_luns & (1u << lun)) && dd == UTRD_DD_NONE,
 		    "%s: SYNCHRONIZE CACHE of LUN %u passes", pol_name[pi], lun);

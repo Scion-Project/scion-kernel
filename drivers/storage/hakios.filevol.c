@@ -740,8 +740,9 @@ hakios_filevol_init(void)
 		return;
 	}
 	if (fv_write_requested && hakios_ufs_filevol_write_enable(fv_write_ranges, fv_extent_count) != 0) {
-		printf("filevol: ufs_native_ro=0 requested writes but userdata extent whitelist could not be opened; no device exposed\n");
-		return;
+		/* (on the Pixel 10 always: USERDATA is on its write guard's list, hakios.ufs_guard_frankel.h) */
+		printf("filevol: ufs_native_ro=0 asked for writes and the controller's driver refused them: read only\n");
+		fv_write_requested = false;
 	}
 	fv_bmajor = bdevsw_add(-1, &fv_bdevsw);
 	if (fv_bmajor < 0 || devfs_make_node(makedev(fv_bmajor, 0), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0600,

@@ -31,6 +31,13 @@ static const struct platform platform_frankel = {
 	 * crash-reset"): Android reads it back as /sys/fs/pstore/pmsg-ramoops-0.
 	 */
 	.ram_log = 0x95400000, .ram_log_size = 0x10000,
+	/*
+	 * ... and its console zone (the first 2 MB), where the boot shim leaves its lines (socs/lga/shim ring_flush) and a
+	 * kernel of the S9's layer its whole console after them (the ADT's "sweet-ramlog"): /sys/fs/pstore/console-ramoops-0.
+	 * Kept out of UEFI's and XNU's memory whatever the boot loader's memory map says of a region that is reserved but mapped.
+	 */
+	.ram_console = 0x95200000, .ram_console_size = 0x200000,
+	.keep_out = { { 0x95200000, 0x400000, "ramoops: the logs Android's pstore shows" } },
 	/* CNTFRQ_EL0: set by the firmware (no clock-frequency in the timer's node) */
 	.timer_hz = 0,
 	/* the framebuffer is the boot loader's, wherever it is: not a way to tell this phone apart */

@@ -15,6 +15,11 @@
  * the block it is handed to. A controller's registers are only there while its subsystem has power; that is the
  * caller's to know.
  *
+ * The always-on core's controller (AoC) has eighteen pads it shares with the CPM, and each of those has a second page
+ * in the CPM's part of the SoC. PARAM and DMUXSEL stay in the first page; the level, the output enable and the pull
+ * are in the second one while the pad is on its CPM function, which is what makes it the main CPU's plain pad there
+ * (LGA_PAD_SHARED_PLAIN, not function 0: that one is the AoC's own). lga_pad_aoc_second() says where a register is.
+ *
  * Sources: the register offsets, the fields of TXDATA and RXDATA and DMUXSEL's one bit per function are facts read
  * from Google's GPL-2.0 pin controller driver for the SoC (drivers/pinctrl/google); none of its code is here. Not yet run on a phone.
  */
@@ -35,9 +40,11 @@
 #define LGA_PAD_RX_LEVEL        (1u << 0)
 #define LGA_PAD_FUNCTIONS       9u              /* at most, on any pad */
 #define LGA_PAD_PLAIN           0u              /* the function that makes it a plain pad */
+#define LGA_PAD_SHARED_PLAIN    6u              /* ... that makes one of the AoC's shared pads the main CPU's plain pad */
+#define LGA_PAD_AOC_SHARED      18u             /* how many pads of the AoC's controller have a second page */
 
 /* the pin controllers this kernel reaches; hakios.lga_gpio.c says where each is */
-enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_LSION, LGA_GPIO_LSIOE, LGA_GPIO_LSIOS, LGA_GPIO_BANKS };
+enum lga_gpio_bank { LGA_GPIO_CPM, LGA_GPIO_HSION, LGA_GPIO_HSIOS, LGA_GPIO_LSION, LGA_GPIO_LSIOE, LGA_GPIO_LSIOS, LGA_GPIO_AOC, LGA_GPIO_BANKS };
 
 struct lga_pads {
 	uint32_t (*rd32)(void *ctx, uint32_t off);
@@ -56,6 +63,28 @@ static inline bool
 lga_pad_ok(const struct lga_pads *b, uint32_t pad)
 {
 	return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad < b->pads;
+}
+
+/*
+ * Where a register of the AoC's controller is: false, in the first block, at the offset asked for; true, in the second
+ * block, at *second. The second block's pages are in the order of the list (the device tree's "shared-pads").
+ */
+static inline bool
+lga_pad_aoc_second(uint32_t off, uint32_t *second)
+{
+	static const uint8_t shared[LGA_PAD_AOC_SHARED] = {
+		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 41, 42, 55, 56, 57, 58, 65, 66
+	};
+	if (off % LGA_PAD_STRIDE <= LGA_PAD_DMUXSEL) {
+		return false;
+	}
+	for (uint32_t i = 0; i < LGA_PAD_AOC_SHARED; i++) {
+		if (shared[i] == off / LGA_PAD_STRIDE) {
+			*second = i * LGA_PAD_STRIDE + off % LGA_PAD_STRIDE;
+			return true;
+		}
+	}
+	return false;
 }
 
 /* reading only */

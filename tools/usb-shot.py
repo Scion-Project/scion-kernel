@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A picture of the phone's screen, or of its front camera, over the USB console (drivers/usb/hakios.dwc3.c, usb_gadget=5).
+"""A picture of the phone's screen, or of its front camera, over the USB console (drivers/usb/function/hakios.usb_console.c, usb_gadget=5).
 
 usage: tools/usb-shot.py [-p PORT] [-n N] [-o FILE.png] [--log FILE] [--timeout S] [--raw FILE] [--cam [--tp] | --iris]
 

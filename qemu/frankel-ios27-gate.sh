@@ -6,8 +6,10 @@
 # The kernel (MACHINE_CONFIG=FRANKEL OS_PROFILE=ios-27 make kernel) goes through the whole chain the phone uses, in QEMU:
 # the Tensor G5's boot shim at EL2, xnuloader, XNU, two cores through the shim's PSCI, the kernel's own UFS driver reading
 # a GUID partition table off QEMU's UFS device (read only on the host and in XNU), `userdata` mounted as the root, and
-# process 1: this repository's static `hello` as /sbin/launchd. It passes when every line of WANT is in the log, in order,
-# and no panic came before process 1 spoke. (The panic after it is hello leaving: process 1 may not exit.)
+# process 1: this repository's static `hello` as /sbin/launchd. Twice: once process 1 leaves (a panic), once the run's
+# time is up (lga_restart_after=). Each time the kernel has to restart the machine by itself, and the console it kept in
+# RAM (the zone Android's pstore shows on the phone) has to hold the run's lines when read the way Linux reads it:
+# qemu/frankel-ios27-gate.py has the lines.
 #
 # What this does not show: anything of the phone. QEMU's `virt` has none of the Tensor G5's blocks, so no lga_* driver
 # runs here (each is behind its own boot argument, none given); Google's cores, the boot loader's state, the panel and every
@@ -15,8 +17,8 @@
 #
 #   qemu/frankel-ios27-gate.sh [KERNEL]         (default ./hakios-kernel)
 #
-# env: ADT, a device tree of your own IPSW for the loader's identity (make loader), needed unless xnuloader/loader.efi is
-#      there; OUT (out-frankel-gate); SECS (100). macOS only: the root is made with hdiutil.
+# env: ADT, the decoded device tree of your own IPSW for the loader's identity, needed unless xnuloader/loader.efi or
+#      xnuloader/identity.h is there; OUT (out-frankel-gate); SECS (100: how long one run may take). macOS only: the root is made with hdiutil.
 set -eo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOP"
@@ -37,7 +39,11 @@ command -v timeout >/dev/null || {
 
 if [ ! -f xnuloader/loader.efi ]; then
 	[ -n "$ADT" ] || { echo "frankel-ios27-gate: no xnuloader/loader.efi, and no ADT= to make one with (make loader)" >&2; exit 2; }
-	ADT=$ADT make loader > "$OUT/loader.log" 2>&1 || { tail -20 "$OUT/loader.log" >&2; exit 2; }
+	# the identity straight from the decoded tree (mkidentity.sh wants the IPSW's packed one); it stays in this worktree
+	[ -f xnuloader/identity.h ] || { [ -f "$ADT" ] && python3 xnuloader/mkidentity.py "$ADT" > "$OUT/identity.h" && cp "$OUT/identity.h" xnuloader/identity.h; } ||
+		{ echo "frankel-ios27-gate: no identity out of ADT=$ADT (xnuloader/mkidentity.py)" >&2; exit 2; }
+	rm -f "$OUT/identity.h"
+	make loader > "$OUT/loader.log" 2>&1 || { tail -20 "$OUT/loader.log" >&2; exit 2; }
 fi
 [ -f userland/hello ] || make hello > "$OUT/hello.log" 2>&1 || { tail -20 "$OUT/hello.log" >&2; exit 2; }
 
@@ -52,38 +58,35 @@ trap - EXIT
 python3 tools/mkgpt.py "$OUT/ufs-lun0.img" "userdata:20:$OUT/root.dmg" > /dev/null
 
 export KERNEL=$K ROOT_IMG=$TOP/userland/hello OUT QEMU_CPU=cortex-a76 QEMU_SMP=2 QEMU_MEM=4G
-export QEMU_EXTRA="-drive file=$OUT/ufs-lun0.img,if=none,id=lu0,format=raw,readonly=on -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0"
-# (process 1 leaving is a panic, after which QEMU stands still until qemu-test.sh's timeout: so the run is ended here, as
-# soon as process 1 has spoken or the kernel has panicked, or after SECS)
-socs/lga/shim/qemu-test.sh "$SECS" adt_layer=s9 cpus=2 hello_wait=20 ufs_native=4 ufs_native_soc=lga-qemu ufs_native_ro=1 \
-	ufs_native_step=5 rd=ufsroot0 ufs_root=userdata > "$OUT/qemu.log" 2>&1 &
-run=$!
-waited=0
-while kill -0 $run 2>/dev/null && [ $waited -lt "$SECS" ]; do
-	grep -a -q -e 'Hello from user space on Darwin!' -e 'panic(' "$OUT/qemu.log" 2>/dev/null && break
-	sleep 2
-	waited=$((waited + 2))
-done
-sleep 2
-pkill -f "qemu-system-aarch64.*$OUT/Image" 2>/dev/null || true
-wait $run 2>/dev/null || true
+# QEMU's RAM in a file, so that what the kernel left in the console zone (xnuloader's platform qemu-lga: 0xE0000000,
+# 64 KB, 0xA0000000 into the RAM) can be read after the machine has gone, as Android reads the phone's after a restart
+export QEMU_EXTRA="-drive file=$OUT/ufs-lun0.img,if=none,id=lu0,format=raw,readonly=on -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0 -object memory-backend-file,id=ram,size=4G,mem-path=$OUT/ram.bin,share=on -machine memory-backend=ram"
 
-python3 - "$OUT/qemu.log" <<'PY'
-import sys
-WANT = ["platform qemu-lga", "SWEET CPU: 2/2 CPUs initialized", "GPT right", "FRANKEL: root on the UFS partition userdata: found",
-        "BSD root: ufsroot0", "Hello from user space on Darwin!"]
-log = open(sys.argv[1], errors="replace").read()
-at = 0
-for want in WANT:
-    found = log.find(want, at)
-    if found < 0:
-        last = [line for line in log[at:].splitlines() if line.strip()][-12:]
-        sys.exit("frankel-ios27-gate: FAILED: no '%s' after the lines before it; the log's last lines:\n  %s\n(%s)"
-                 % (want, "\n  ".join(last), sys.argv[1]))
-    at = found
-panic = log.find("panic(")
-if 0 <= panic < at:
-    sys.exit("frankel-ios27-gate: FAILED: a panic before process 1 spoke (%s)" % sys.argv[1])
-print("frankel-ios27-gate: passed: shim, xnuloader, XNU on 2 cores, the root off the UFS device, process 1 (%d lines of log)"
-      % log.count("\n"))
-PY
+# run NAME ARGS...: one start of the kernel. It has to end by itself: the kernel restarts the machine (PSCI through the
+# shim, drivers/soc/lga/restart/hakios.lga_restart.c), which ends QEMU. A machine still there after SECS is ended here and fails.
+run() {
+	name=$1
+	shift
+	rm -f "$OUT/ram.bin"
+	socs/lga/shim/qemu-test.sh "$SECS" adt_layer=s9 cpus=2 ufs_native=4 ufs_native_soc=lga-qemu ufs_native_ro=1 \
+		ufs_native_step=5 rd=ufsroot0 ufs_root=userdata "$@" > "$OUT/$name.log" 2>&1 &
+	pid=$!
+	waited=0
+	while kill -0 $pid 2>/dev/null && [ $waited -lt "$SECS" ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	stood=
+	if kill -0 $pid 2>/dev/null; then
+		stood=1
+		pkill -f "qemu-system-aarch64.*$OUT/Image" 2>/dev/null || true
+	fi
+	wait $pid 2>/dev/null || true
+	python3 "$TOP/qemu/frankel-ios27-gate.py" "$name" "$OUT/$name.log" "$OUT/ram.bin" "${stood:+stood}"
+}
+
+# 1. process 1 leaves after 5 s, which is a panic: the panic's restart
+run panic hello_wait=5
+# 2. process 1 stays; the kernel restarts the machine when its time is up
+run timed hello_wait=300 lga_restart_after=60
+echo "frankel-ios27-gate: passed"

@@ -1,12 +1,22 @@
-# drivers/usb/conf: the USB port: DWC3 in device mode, CDC-ACM, the Exynos glue.
+# drivers/usb/conf: the USB port: DWC3 in device mode, CDC-ACM, the Exynos and Tensor glues.
 # docs/drivers-config.md says what each word means.
 
 driver USB_GADGET
 	file    bsd/dev/hakios.dwc3.c
+	file    bsd/dev/hakios.dwc3_core.c
+	file    bsd/dev/hakios.dwc3_ep.c
+	file    bsd/dev/hakios.dwc3_ep0.c
+	file    bsd/dev/hakios.dwc3_event.c
+	file    bsd/dev/hakios.dwc3_link.c
+	file    bsd/dev/hakios.usb_acm.c
+	file    bsd/dev/hakios.usb_console.c
+	file    bsd/dev/hakios.usb_devsh.c
+	file    bsd/dev/hakios.usb_shot.c
+	file    bsd/dev/hakios.usb_swipe.c
 	default n
 	help    a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial
 	help    port (/dev/ttyACM0) and a line console back, in steps (usb_gadget=N, 5 for all); the SoC's half is a glue
-	help    driver (EXYNOS_USB). Device-neutral; descriptors and requests in hakios.usb_acm.h
+	help    driver (EXYNOS_USB, LGA_USB). Device-neutral; descriptors and requests in hakios.usb_acm.h
 
 driver EXYNOS_USB
 	file    bsd/dev/hakios.exynos_usb.c
@@ -14,3 +24,11 @@ driver EXYNOS_USB
 	requires USB_GADGET EXYNOS_ACPM
 	help    the Galaxy S9's USB port, the SoC's half for USB_GADGET: the Exynos 9810's PMU isolation, clocks and USB 2.0
 	help    PHY (the BSP's USB 3.1 CAL sequence), the SuperSpeed side held idle; usb_gadget_clk=1, usb_gadget_ldo=1
+
+driver LGA_USB
+	file    bsd/dev/hakios.lga_usb.c
+	default n
+	requires USB_GADGET LGA_CPM
+	help    the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked
+	help    of its CPM and the USB 2.0 PHY, a device only, high speed (lga_usb=0..5, 5 by default; needs lga_cpm=3).
+	help    Not run on a phone

@@ -32,7 +32,7 @@ bool hc_enabled_here, hc_dirty;
 uint32_t hc_uefi_ie, hc_uefi_rsr;
 struct ufshc_unit hc_units[UFSHC_LUNS];
 uint32_t hc_step = 5, hc_stopped_at;     /* ufs_native_step=: how far own mode goes; where it stopped as asked */
-uint64_t hc_writes, hc_write_bytes, hc_protocol_errors;
+uint64_t hc_writes, hc_write_bytes, hc_protocol_errors, hc_retried;
 char hc_take_why[160];                   /* ufs=3: why own mode was not taken (ufshc_take_why) */
 const uint8_t *hc_layout_ref;            /* ufs=3: the loader's blocks 0.. of its unit 0 (ufshc_take) */
 uint32_t hc_layout_ref_blocks;
@@ -345,7 +345,7 @@ ufshc_own_probe(void)
 	char name[32] = "pci";
 
 	PE_parse_boot_argn("ufs_native", &mode, sizeof(mode));
-	/* ufs_native_soc=NAME: the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu */
+	/* ufs_native_soc=NAME: the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's), lga-qemu */
 	(void)PE_parse_boot_arg_str("ufs_native_soc", name, sizeof(name));
 	return hc_own_probe(name, mode, 0);
 }
@@ -372,17 +372,18 @@ hc_own_give_back(void)
 {
 	struct hc_put_back_result r;
 	uint64_t t;
+	uint8_t lun;
 
 	for (t = mach_absolute_time(); hc_read(UFSHC_UTRLDBR) != 0 && hc_us_since(t) < 1000000;) {
 		__builtin_arm_yield();
 	}
-	if (hc_dirty && (hc_pol.window || hc_pol.filevol_window) && hc_read(UFSHC_UTRLDBR) == 0 && !hc_dead) {
+	if (hc_dirty && hc_write_unit(&lun) && hc_read(UFSHC_UTRLDBR) == 0 && !hc_dead) {
 		/* SYNCHRONIZE CACHE in slot 0, no locks (the other processors are stopped) */
 		static const uint8_t sync10[10] = { 0x35 };
 		struct hc_slot *s = &hc_slots[SLOT_CONTROL];
 		struct hc_cmd c;
 
-		hc_make_scsi(&c, hc_pol.window ? hc_pol.w_lun : hc_pol.filevol_lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);
+		hc_make_scsi(&c, lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);
 		if (hc_refusal(c.upiu, c.dw0, &hc_pol, false) == NULL) {
 			hc_put(s->ucd, c.upiu, sizeof(c.upiu));
 			s->utrd[0] = c.dw0;

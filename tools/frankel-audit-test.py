@@ -91,9 +91,20 @@ def main():
             if snippet not in policy:
                 raise SystemExit("frankel-audit-test: missing UFS policy %s" % label)
         controller = ufs_text("hakios.ufshc")
-        if "(!hc_pol.window && !hc_pol.filevol_window)" not in controller or \
-                'hc_scsi0(lun, sync10, sizeof(sync10), 0, NULL, "SYNCHRONIZE CACHE", false)' not in controller:
+        if "return hc_pol.window || hc_pol.filevol_window;" not in controller or \
+                "if (!hc_write_unit(&lun)) {" not in controller or \
+                "hc_make_scsi(&c, lun, SLOT_CONTROL, sync10, sizeof(sync10), 0);" not in controller:
             raise SystemExit("frankel-audit-test: filevol writes do not flush the selected UFS LUN")
+        # The Pixel 10's flash holds its owner's Android: both of its entries have the write guard, and the guard closes
+        # the filevol window and the generic one (what it refuses is tools/ufs-guard-test.sh's to check).
+        for name in ("lga", "lga-qemu"):
+            entry = re.search(r'\{\s*\.name = "%s",.*?\n\t\},' % name, controller, flags=re.S)
+            if entry is None or ".guard = &ufs_guard_frankel" not in entry.group(0):
+                raise SystemExit("frankel-audit-test: the %s entry has no write guard" % name)
+        for opener in ("ufshc_open_window(", "ufshc_open_filevol_window("):
+            body = controller[controller.index("\n" + opener):]
+            if "hc_pol.guard != NULL" not in body[:body.index("\n}\n")]:
+                raise SystemExit("frankel-audit-test: %s...) opens a window beside the write guard" % opener)
         for snippet in (
                 "!ufs_filevol_selected", "!ufs_native_ro_present", "ufs_native_ro_value != 0",
                 'strcmp(soc, "lga") != 0', 'strcmp(soc, "lga-qemu") != 0',

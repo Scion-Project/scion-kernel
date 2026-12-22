@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1128 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1138 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (83)
+# Drivers built in (86)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -48,6 +48,9 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 
 # the Galaxy S9's and S8's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered ... [hakios.cs47l93.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_CS47L93 is not set
+
+# the Pixel 10's two speaker amplifiers (CS35L43s on SPI bus 18), their control alone (lga_amp=N: 1 a look, 2 set up ... [hakios.lga_amp.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_AMP is not set
 
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
@@ -199,6 +202,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers ("hakios.lga_spi.h"): ... [hakios.lga_spi.c]
 # CONFIG_HAKIOS_LGA_SPI is not set
 
+# the Pixel 10's ways out of a run, for a kernel that has none of its own on this board (the ios-27 tree's): restart ... [hakios.lga_restart.c]
+# CONFIG_HAKIOS_LGA_RESTART is not set
+
 # the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers ("hakios.lga_i2c.h"): ... [hakios.lga_i2c.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_I2C is not set
 
@@ -211,17 +217,20 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
 # CONFIG_HAKIOS_LGA_GPU is not set
 
-# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_exynos9810.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
+# the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
 
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
 CONFIG_HAKIOS_EXYNOS_SD=y
 
-# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c]
+# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
 
 # the Galaxy S9's USB port, the SoC's half for USB_GADGET: the Exynos 9810's PMU isolation, clocks and USB 2.0 PHY ... [hakios.exynos_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_USB is not set
+
+# the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked of ... [hakios.lga_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_USB is not set
 
 # QEMU's virtio sound device as the player of /dev/hakios-audio (virtio_sound=1). QEMU only [hakios.virtio_sound.c]
 CONFIG_HAKIOS_VIRTIO_SOUND=y
@@ -272,7 +281,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (176)
+# CPU, memory and boot (177)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -445,6 +454,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_PROCESSOR_EXIT is not set
+
+# read by the patch to Apple's files (kernel)
+# CONFIG_RAMLOG is not set
 
 # read by the patch to Apple's files, 1100-virtio-pci-transport.patch, loader.c (kernel and loader)
 # CONFIG_RD is not set
@@ -804,7 +816,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_WLINNER is not set
 
 #
-# Storage and APFS (60)
+# Storage and APFS (61)
 #
 
 # the phone's storage: 1 a survey, read only; 2 the loader's block service, through which the kernel reads it (the ...
@@ -924,6 +936,9 @@ CONFIG_UFS=2
 # this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
 # CONFIG_UFS_NATIVE is not set
 
+# the partitions of this port's own that may be written where the flash is Android's too; none by default
+# CONFIG_UFS_NATIVE_ALLOW is not set
+
 # read by hakios.ufs.c, hakios.ufs_own.c (kernel)
 # CONFIG_UFS_NATIVE_BENCH is not set
 
@@ -951,7 +966,7 @@ CONFIG_UFS=2
 # read by hakios.ufs.c (kernel)
 # CONFIG_UFS_NATIVE_LOG is not set
 
-# Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
+# Explicitly setting 1 forces all UFS writes off; 0, or nothing, still writes only what a write argument names ...
 # CONFIG_UFS_NATIVE_RO is not set
 
 # read by hakios.ufshc.c, hakios.ufshc_shared.c (kernel)
@@ -960,7 +975,7 @@ CONFIG_UFS=2
 # read by hakios.ufs_takeover.c (kernel)
 # CONFIG_UFS_NATIVE_SOAK is not set
 
-# the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except ...
+# the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's), lga-qemu
 # CONFIG_UFS_NATIVE_SOC is not set
 
 # read by hakios.ufshc_shared.c (kernel)
@@ -2317,7 +2332,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (347)
+# User space (351)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2839,6 +2854,9 @@ CONFIG_MODEM_AGAIN=y
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_KEYSTORE_REAL is not set
 
+# a look: out of reset, each chip's ID, revision and state read and said
+# CONFIG_LGA_AMP is not set
+
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 # CONFIG_LGA_CPM is not set
 
@@ -2889,6 +2907,15 @@ CONFIG_MODEM_AGAIN=y
 
 # which port, 0 (the default) or 1
 # CONFIG_LGA_PCIE_PORT is not set
+
+# read by hakios.lga_restart.c (kernel)
+# CONFIG_LGA_RESTART is not set
+
+# read by hakios.lga_restart.c (kernel)
+# CONFIG_LGA_RESTART_AFTER is not set
+
+# a panic does not restart the phone: its text stays on the screen (hold Power to leave)
+# CONFIG_LGA_RESTART_PANIC is not set
 
 # NULL with the bus powered and its loopback passed
 # CONFIG_LGA_SPI is not set
@@ -3436,11 +3463,14 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (10)
+# USB (11)
 #
 
-# read by hakios.dwc3.c (kernel)
+# read by hakios.usb_devsh.c (kernel)
 # CONFIG_DEVSH is not set
+
+# read by hakios.lga_usb.c (kernel)
+# CONFIG_LGA_USB is not set
 
 # the steps (0, or none: nothing)
 # CONFIG_USB_GADGET is not set

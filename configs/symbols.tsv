@@ -267,7 +267,7 @@ DDR_VOTE	arg	ddr_vote	CPU, memory and boot	k	hakios.cpufreq.c
 DEBUG	arg	debug	CPU, memory and boot	k	(patch)	
 DECMPFS_LZ4	arg	decmpfs_lz4	User space	k	decmpfs_lz4.c	
 DECMPFS_PATH	arg	decmpfs_path	CPU, memory and boot	k	(patch)	
-DEVSH	arg	devsh	USB	k	hakios.dwc3.c	
+DEVSH	arg	devsh	USB	k	hakios.usb_devsh.c	
 DISPLAY_PROBE	arg	display_probe	GPU and display	k	hakios.adreno.c	before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written)
 DL_MAX	arg	dl_max	User space	u	inject_sb.c	
 DPU_PROBE	arg	dpu_probe	User space	k	hakios.exynos_dpu.c	
@@ -412,6 +412,7 @@ KEYSTORE_REAL	arg	keystore_real	User space	k	MiniAppleKeyStore.cpp
 KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c	
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
+LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
@@ -433,8 +434,12 @@ LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host els
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
 LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	NULL with the link up
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
+LGA_RESTART	arg	lga_restart	User space	k	hakios.lga_restart.c	
+LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c	
+LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a panic does not restart the phone: its text stays on the screen (hold Power to leave)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LOADER_PLATFORM	arg	loader_platform	CPU, memory and boot	klu	(patch),inject_sb.c,loader.c	
 LOWMEM	arg	lowmem	CPU, memory and boot	k	(patch)	
 M2M	arg	m2m	User space	k	hakios.m2m_scaler.cpp	
@@ -584,6 +589,7 @@ PRESS_POWER_MS	arg	press_power_ms	Touch and buttons	k	hakios.buttons.c
 PRIVS	arg	privs	Security stand-ins	k	kern_minimac.c	
 PROCESSOR_EXIT	arg	processor_exit	CPU, memory and boot	k	(patch)	
 PTHREAD_MUTEX_DEFAULT_POLICY	arg	pthread_mutex_default_policy	User space	k	0019-stage-libpthread.patch	
+RAMLOG	arg	ramlog	CPU, memory and boot	k	(patch)	
 RD	arg	rd	CPU, memory and boot	kl	(patch),1100-virtio-pci-transport.patch,loader.c	
 REC_MB	arg	rec_mb	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 REC_RING	arg	rec_ring	GPU and display	k	MiniIOMobileFramebuffer.cpp	
@@ -883,6 +889,7 @@ UCACHE_TRAP	arg	ucache_trap	User space	k	hakios_arm_init.h
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size
 UFS_CHECK	arg	ufs_check	Storage and APFS	k	hakios.ufs.c	
 UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,hakios.ufshc_own.c,loader.c	this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
+UFS_NATIVE_ALLOW	arg	ufs_native_allow	Storage and APFS	k	hakios.ufs_rw.c	the partitions of this port's own that may be written where the flash is Android's too; none by default
 UFS_NATIVE_BENCH	arg	ufs_native_bench	Storage and APFS	k	hakios.ufs.c,hakios.ufs_own.c	
 UFS_NATIVE_BUFFER	hex	ufs_native_buffer	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_CACHED	arg	ufs_native_cached	Storage and APFS	k	hakios.ufshc_shared.c	
@@ -892,10 +899,10 @@ UFS_NATIVE_H8EXIT	arg	ufs_native_h8exit	Storage and APFS	k	hakios.ufshc.c	the Pi
 UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LOG	arg	ufs_native_log	Storage and APFS	k	hakios.ufs.c	
-UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufs_takeover.c,hakios.ufshc.lga.h,hakios.ufshc_shared.c,init.c	Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window
+UFS_NATIVE_RO	arg	ufs_native_ro	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,hakios.ufs_takeover.c,hakios.ufshc.lga.h,hakios.ufshc_shared.c,init.c	Explicitly setting 1 forces all UFS writes off; 0, or nothing, still writes only what a write argument names (ufs_native_allow=, ufs_native_write=)
 UFS_NATIVE_SLOTS	arg	ufs_native_slots	Storage and APFS	k	hakios.ufshc.c,hakios.ufshc_shared.c	
 UFS_NATIVE_SOAK	arg	ufs_native_soak	Storage and APFS	k	hakios.ufs_takeover.c	
-UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs_part.c,hakios.ufs_takeover.c,hakios.ufshc_own.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10; read only except validated filevol extents), lga-qemu
+UFS_NATIVE_SOC	arg	ufs_native_soc	Storage and APFS	k	hakios.filevol.c,hakios.ufs_part.c,hakios.ufs_takeover.c,hakios.ufshc_own.c	the controller own mode takes: pci (QEMU's, the default), sm7325, exynos9810, lga (the Pixel 10's), lga-qemu
 UFS_NATIVE_SPIN	arg	ufs_native_spin	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_STEP	arg	ufs_native_step	Storage and APFS	k	hakios.ufshc.c	own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs)
 UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs_own.c	own mode's test at start: the refusals, and writes put back (2: one block left written)

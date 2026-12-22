@@ -429,6 +429,7 @@ keystore_real	k
 ksample	k
 ksample_us	k
 ktrace-bg	k
+lga_amp	k
 lga_cpm	k
 lga_dpu	k
 lga_fb_dump	k
@@ -450,8 +451,12 @@ lga_panel_dsi	k
 lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k
+lga_restart	k
+lga_restart_after	k
+lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
+lga_usb	k
 loader_platform	klu
 loader_return_after	kl
 lowmem	k
@@ -609,6 +614,7 @@ press_power_ms	k
 privs	k
 processor_exit	k
 pthread_mutex_default_policy	k
+ramlog	k
 rd	kl
 rec_mb	k
 rec_ring	k
@@ -917,6 +923,7 @@ ufs	kl
 ufs_bench	k
 ufs_check	k
 ufs_native	kl
+ufs_native_allow	k
 ufs_native_bench	k
 ufs_native_buffer	k
 ufs_native_cached	k

@@ -28,6 +28,7 @@ is still the Mac build's to find.
 """
 import argparse
 import concurrent.futures
+import fcntl
 import glob
 import hashlib
 import io
@@ -405,10 +406,22 @@ def check(opt):
 
 
 def check_one(opt, repo, pk, work):
+    """One pack checked, alone in its work directory: a second check of it on this machine would remove the view the
+    first is compiling in, so it waits. The lock goes with the process."""
+    os.makedirs(work, exist_ok=True)
+    with open(os.path.join(work, ".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("ksyntax: another check of %s is running here; waiting for it" % os.path.basename(pk), flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        return check_locked(opt, repo, pk, work)
+
+
+def check_locked(opt, repo, pk, work):
     clang = opt.clang or shutil.which("clang-18") or shutil.which("clang")
     if not clang:
         die("no clang on PATH")
-    os.makedirs(work, exist_ok=True)
     base, meta = unpack(pk, work)
     view = os.path.join(work, "view")
     shutil.rmtree(view, ignore_errors=True)
@@ -670,6 +683,20 @@ def selftest(_opt):
                         os.path.join(t, "r0ios-27"), "--work", os.path.join(t, "w-none")], capture_output=True, text=True)
     ok = r.returncode == 2 and "no pack" in r.stdout
     print(("ok   " if ok else "FAIL ") + "a missing pack is an error, not a pass")
+    fails += not ok
+    # two checks of one pack on one machine: the second waits for the first, then passes
+    w = os.path.join(t, "w-lock")
+    held = os.path.join(w, os.path.basename(packs["ios-27"])[:-4])
+    os.makedirs(held)
+    with open(os.path.join(held, ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pr = subprocess.Popen([sys.executable, os.path.abspath(__file__), "check", "--pack", packs["ios-27"], "--repo",
+                               os.path.join(t, "r0ios-27"), "--work", w, "--jobs", "2"], stdout=subprocess.PIPE, text=True)
+        first = pr.stdout.readline()
+        waited = "waiting for it" in first and pr.poll() is None and not os.path.exists(os.path.join(held, "view"))
+    rest = pr.communicate()[0]
+    ok = waited and pr.returncode == 0
+    print(("ok   " if ok else "FAIL ") + "a second check of the same pack waits for the first" + ("" if ok else ": rc %s\n%s%s" % (pr.returncode, first, rest)))
     fails += not ok
     runs = os.path.join(t, "runs")
     for rid, prof in (("20261219-0900-aaa-build-kernel-s9-ios27", "ios-27"), ("20261220-0700-bbb-build-kernel-s9-ios27", "ios-27"),
