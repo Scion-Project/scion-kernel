@@ -341,10 +341,20 @@ drivers/audio/hakios.mic_select.h bsd/dev/hakios.mic_select.h
 drivers/audio/hakios.audio.c bsd/dev/hakios.audio.c
 drivers/audio/hakios.guard.c bsd/dev/hakios.guard.c
 drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c bsd/dev/hakios.bcm4361_bt.c
-drivers/bluetooth/bcm4361/hakios.bcm_hci.h bsd/dev/hakios.bcm_hci.h
-drivers/bluetooth/bcm4361/hakios.bt_vsc.h bsd/dev/hakios.bt_vsc.h
-drivers/bluetooth/bcm4361/hakios.bt_census.h bsd/dev/hakios.bt_census.h
-drivers/bluetooth/bcm4361/hakios.bt_node.cpp iokit/Kernel/hakios.bt_node.cpp
+drivers/bluetooth/bcm4361/hakios.bcm4361_uart.h bsd/dev/hakios.bcm4361_uart.h
+# ... and the half every phone with Broadcom's Bluetooth on a serial port shares (the S9's here, the Pixel 10's lga_bt=)
+drivers/bluetooth/bcm/hakios.bcm_bt.c bsd/dev/hakios.bcm_bt.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt_scan.c bsd/dev/hakios.bcm_bt_scan.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt_tty.c bsd/dev/hakios.bcm_bt_tty.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt_kctl.c bsd/dev/hakios.bcm_bt_kctl.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt_trace.c bsd/dev/hakios.bcm_bt_trace.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt.h bsd/dev/hakios.bcm_bt.h
+drivers/bluetooth/bcm/hakios.bcm_bt_internal.h bsd/dev/hakios.bcm_bt_internal.h
+drivers/bluetooth/bcm/hakios.bcm_link.h bsd/dev/hakios.bcm_link.h
+drivers/bluetooth/bcm/hakios.bcm_hci.h bsd/dev/hakios.bcm_hci.h
+drivers/bluetooth/bcm/hakios.bt_vsc.h bsd/dev/hakios.bt_vsc.h
+drivers/bluetooth/bcm/hakios.bt_census.h bsd/dev/hakios.bt_census.h
+drivers/bluetooth/bcm/hakios.bt_node.cpp iokit/Kernel/hakios.bt_node.cpp
 drivers/core/hakios.dev_strict.h bsd/dev/hakios.dev_strict.h
 # a stepped driver's on/off switch and its debug stop (shub=on, shub_stop=N; the old shub=6 still taken)
 drivers/core/hakios.bringup_arg.h bsd/dev/hakios.bringup_arg.h

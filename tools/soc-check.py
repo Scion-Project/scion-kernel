@@ -40,7 +40,7 @@ DRIVERS = {
 }
 # the 9810's phones' own drivers, and the blocks not in the matrix: off for every other SoC
 PHONE_ONLY = ("EXYNOS_ABOX", "EXYNOS_CAMERA", "EXYNOS_CPUFREQ", "EXYNOS_IRIS", "EXYNOS_KEYS", "EXYNOS_M3", "EXYNOS_PCIE",
-              "EXYNOS_POWEROFF", "EXYNOS_TEE", "EXYNOS_TMU", "BCM4361_BT", "BRCMFMAC", "CS47L93", "MAX77705", "MAX98512",
+              "EXYNOS_POWEROFF", "EXYNOS_TEE", "EXYNOS_TMU", "BCM4361_BT", "BCM_BT", "BRCMFMAC", "CS47L93", "MAX77705", "MAX98512",
               "S2MPB02_TORCH", "S2MPS18_RTC", "S6E3HA8", "S6SY761", "SSP")
 REFERENCE = "exynos9810"
 MACRO = re.compile(r"^#define\s+(EXYNOS_[A-Z0-9_]+)(?:\([^)]*\))?\s+(.*)$", re.M)

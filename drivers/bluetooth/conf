@@ -6,10 +6,21 @@ driver BT
 	file    bsd/dev/hakios.bt.c
 	help    the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1)
 
+driver BCM_BT
+	file    bsd/dev/hakios.bcm_bt.c
+	file    bsd/dev/hakios.bcm_bt_scan.c
+	file    bsd/dev/hakios.bcm_bt_tty.c
+	file    bsd/dev/hakios.bcm_bt_kctl.c
+	file    bsd/dev/hakios.bcm_bt_trace.c
+	file    iokit/Kernel/hakios.bt_node.cpp iokitcpp
+	help    Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised,
+	help    the USB console's "bt", /dev/cu.bluetooth, the kernel control com.apple.uart.bluetooth and the "bluetooth"
+	help    registry entry for iOS's bluetoothd. Does nothing by itself: BCM4361_BT (the Galaxy S9) or LGA_BT (the Pixel 10)
+	help    gives it a powered controller and its UART
+
 driver BCM4361_BT
 	file    bsd/dev/hakios.bcm4361_bt.c
-	file    iokit/Kernel/hakios.bt_node.cpp iokitcpp
-	requires EXYNOS_HSI2C
+	requires EXYNOS_HSI2C BCM_BT
 	help    the Galaxy S9's Bluetooth: the BCM4361's Bluetooth half on UART_BT (out of its USI reset), powered by BT_EN on
 	help    the PCAL6524 expander, HCI over H4, Broadcom's patch from the phone, then 4 Mbaud with RTS/CTS (bt=N there, 7
 	help    steps: 1 a look, 2 the expander, 3 the UART in loopback, 4 the chip powered, 5 HCI_Reset and its version, 6 the

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# drivers/bluetooth/bcm4361/hakios.bt_vsc.h, the table and filter for the vendor commands of iOS's bluetoothd on the Galaxy
+# drivers/bluetooth/bcm/hakios.bt_vsc.h, the table and filter for the vendor commands of iOS's bluetoothd on the Galaxy
 # S9's BCM4361 (bt_vsc=), with tools/bt_vsc_test.c built against it under the address and undefined-behaviour sanitizers,
 # and run. The header is plain C.
 # usage: tools/bt-vsc-test.sh
