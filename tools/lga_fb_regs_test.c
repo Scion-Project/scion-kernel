@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include "../drivers/display/dpu/hakios.lga_fb_regs.h"
+#include "../drivers/display/dpu/lga/hakios.lga_fb_regs.h"
 
 static void
 test_hardware_layer_bases_and_stream_ids(void)

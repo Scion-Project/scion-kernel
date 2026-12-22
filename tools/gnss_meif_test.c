@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/gnss_meif_test.c: drivers/input/ssp/hakios.gnss_meif.h (shub_gnss_probe=1, the one question the kernel asks the
+ * tools/gnss_meif_test.c: drivers/input/ssp/sensors/hakios.gnss_meif.h (shub_gnss_probe=1, the one question the kernel asks the
  * Galaxy S9's GNSS engine, and its answer) on a computer, under the address and undefined-behaviour sanitizers
  * (tools/gnss-meif-test.sh). What the chip sends is taken as hostile.
  *

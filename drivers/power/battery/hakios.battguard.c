@@ -1,6 +1,6 @@
 /*
  * A run nobody watches must not empty the battery: with boot-arg battery_stop=<percent>, hand control back to the boot loader
- * when the charge is at or below that for three looks in a row, the way drivers/power/hakios.thermal.c does for heat.
+ * when the charge is at or below that for three looks in a row, the way drivers/power/thermal/hakios.thermal.c does for heat.
  *
  * Why. The phone is not charged while HakiOS runs (the kernel has no charging path yet: docs/install-safe.md), and a session
  * left going overnight ends with a flat battery, which is a phone that has gone off USB until somebody plugs it in. This is the

@@ -14,7 +14,7 @@ message sent from here, CONTROL(RESET), made the chip assert and hang the hub un
 
 The S9's GNSS receiver is the Broadcom BCM4775 B0, the same chip that carries the sensor hub (`devices/starlte/SENSORS.md`):
 one SPI bus (`spi@13AC0000`, `BCM4773@0`), MCU_REQ / MCU_RESP / HOST_REQ / AP_SLEEP and NSTDBY (gpg0-2, the `gps`
-node). There is no UART. `drivers/input/ssp/hakios.ssp.c` already powers it, loads the firmware through the ROM and talks
+node). There is no UART. `drivers/input/ssp/hub/hakios.ssp.c` already powers it, loads the firmware through the ROM and talks
 Samsung's sensor protocol over Broadcom's packet/RPC transport.
 
 On Android, Samsung's kernel (`drivers/sensorhub/brcm/bbdpl/`) only moves bytes: `/dev/ttyBCM` is the raw SPI stream,
@@ -864,7 +864,7 @@ unmasked).
 
 ## The tools (kernel and userland)
 
-- `/dev/hakios-gnss` (made at `shub=6`, root only; `drivers/input/ssp/hakios.ssp_gnss.c`): every RPC from the hub that is
+- `/dev/hakios-gnss` (made at `shub=6`, root only; `drivers/input/ssp/sensors/hakios.ssp_gnss.c`): every RPC from the hub that is
   not SSP arrives as an `'R'` record; user space can send any RPC (reliable or plain packet) and any SSP transaction.
 - `shub_peek=1` (boot-arg): as the firmware is sent, SSP command 0xEC (`SH_MSG2SSP_GLASS_TYPE`, which nothing sends)
   is pointed at 22 bytes of our own code written over that command's log string: a READ of 0xEC with data = an address
@@ -879,7 +879,7 @@ unmasked).
   `kern.hakios.gnss_probe_result` is the result (low byte), the state left (second byte) and the state entered (third).
   Results: 1 answered, 2 hub not running, 3 device busy, 4 and 5 an RPC not acknowledged, 6 silent, 7 bytes without a
   good message, 8 NACK or ERROR, 9 the chip asserted, 10 messages but no state report. The bytes and the rules are
-  `drivers/input/ssp/hakios.gnss_meif.h`; `tools/gnss-meif-test.sh` checks them on a computer (the question's 16 bytes
+  `drivers/input/ssp/sensors/hakios.gnss_meif.h`; `tools/gnss-meif-test.sh` checks them on a computer (the question's 16 bytes
   against the ones above, the RPC's length field against its bytes, hostile answers) and then puts 15 faults into the
   header, one at a time, each of which the test has to catch. The malformed RPC 0x1E of build 30 (below, "explained")
   is the reason for both.

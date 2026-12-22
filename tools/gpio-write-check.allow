@@ -10,7 +10,7 @@
 # Set once while a driver starts (a bus's pins to their function, a pull, a codec's reset): the same lost update, far
 # less often. Each moves when its driver is next touched and can be tried on a phone.
 drivers/audio/abox/hakios.exynos_abox.c 2
-drivers/audio/codec/hakios.cs47l93.c 1
+drivers/audio/codec/cs47l93/hakios.cs47l93.c 1
 drivers/power/max77705/hakios.max77705.c 3
 drivers/soc/exynos/hakios.exynos_hsi2c.c 2
 drivers/soc/exynos/hakios.exynos_spi.c 2

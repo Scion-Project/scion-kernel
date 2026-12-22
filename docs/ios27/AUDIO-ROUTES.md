@@ -56,7 +56,7 @@ and carries on. HakiosAudio.driver stands in for it.
 
 The work is spread over three places:
 
-- **Kernel** (`drivers/audio/codec/hakios.cs47l93.c`, unchanged in behaviour). With `cs47l93_hp=1` the jack is
+- **Kernel** (`drivers/audio/codec/cs47l93/hakios.cs47l93.c`, unchanged in behaviour). With `cs47l93_hp=1` the jack is
   read every 100 ms. A change is taken after three equal reads. Plugged in: ABOX first, then OUT2 is unmuted.
   Pulled out: OUT2 is muted and switched off first, then ABOX gives the sound back to the speakers. Every change
   is told to `/dev/hakios-audio` (`HAKIOS_AUDIO_GET_ROUTE`). The jack's reading, its debounce and the volume cap

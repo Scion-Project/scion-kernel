@@ -13,7 +13,7 @@ a phone on 12 November 2026, and what is still open.
 | its place in the tree | the fork (`Scion-Project/xnu`): `bsd/conf/files`, `bsd/sys/hakios.sensors.h`, `bsd/sys/hakios.exynos_spi.h`, the call in `IOKitBSDInit.cpp`, the PMIC's registers through `starlte_pmic_read/write` | |
 | the hub's firmware | not in any repository (below); the fork's `bsd/dev/starlte_fw.c` hands it to the driver from the device tree | `tools/ios27/adt-firmware.py` when the image is packed |
 | the accelerometer and the gyroscope for iOS | the fork's `iokit/Kernel/arm/hid/SweetHIDSensors.cpp`: two HID event services of Apple's vendor page (0xFF00, usages 3 and 9), fed by the driver's `hakios_ssp_tap()` | `shub_hid=3` |
-| the light, proximity, magnetometer and barometer for iOS | the same file: four more services (below), with the units and the rules in `drivers/input/ssp/hakios.shub_hid.h`, which `profiles/ios-27.copy` puts beside it | `shub_hid=0x10`, `0x20`, `0x40`, `0x80` |
+| the light, proximity, magnetometer and barometer for iOS | the same file: four more services (below), with the units and the rules in `drivers/input/ssp/sensors/hakios.shub_hid.h`, which `profiles/ios-27.copy` puts beside it | `shub_hid=0x10`, `0x20`, `0x40`, `0x80` |
 | the device's orientation | `tools/ios27/sensors/orientation.c`, a library in backboardd (`/usr/lib/o.dylib`), put on the root by the root build's step `90-sensors` | `;/usr/lib/o.dylib,backboardd` in `sweetinject=`, which `make-boot-image.sh` adds from the root build's record |
 
 Nothing of this runs without its argument: no `shub=`, nothing mapped or powered; no `shub_hid=`, no HID services; the

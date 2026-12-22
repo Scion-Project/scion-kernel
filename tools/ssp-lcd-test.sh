@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Galaxy S9's sensor hub told whether the screen is on (drivers/input/ssp/hakios.ssp_lcd.h, hakios.ssp.c goes
+# The Galaxy S9's sensor hub told whether the screen is on (drivers/input/ssp/sensors/hakios.ssp_lcd.h, hakios.ssp.c goes
 # through it) on this machine: tools/ssp_lcd_test.c built against it under the address and undefined-behaviour sanitizers,
 # and run. Then the same test against copies of the header each with one rule broken on purpose: every one must fail.
 # usage: tools/ssp-lcd-test.sh
@@ -13,8 +13,8 @@ cc $flags tools/ssp_lcd_test.c -o "$tmp/ssp_lcd_test"
 "$tmp/ssp_lcd_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/input/ssp/hakios.ssp_lcd.h
-mkdir -p "$tmp/drivers/input/ssp" "$tmp/tools"
+h=drivers/input/ssp/sensors/hakios.ssp_lcd.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/ssp_lcd_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

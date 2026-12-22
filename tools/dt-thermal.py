@@ -3,7 +3,7 @@
 
 usage: tools/dt-thermal.py DEVICE-TREE.dtb [--c]
 
-drivers/power/hakios.thermal.c reads the SoC's temperature sensors (TSENS) and wants to name each one the
+drivers/power/thermal/hakios.thermal.c reads the SoC's temperature sensors (TSENS) and wants to name each one the
 way the phone's own tree does (cpu-0-0, gpuss-0, ...) and to know the temperatures the vendor chose to act at.
 This reads those out of the tree: for every node under /soc/thermal-zones that has a "thermal-sensors" =
 <&tsensN id>, the zone's name, which TSENS block (by the block's register address) and which of its sensors,

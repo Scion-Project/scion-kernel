@@ -85,19 +85,19 @@ In the repository:
   switched its power and clocks on, that the core is a DWC_usb31, and that the controller can be given the last MiB of the
   boot loader's reservation (abl@be000000) are findings of the same port on a Pixel 10 Pro (research/ios26-phaseb-r1,
   Anders Madsen). Facts from its notes; none of its code is here.
-- The Pixel 10's audio (docs/pixel10-audio.md, drivers/audio/codec/hakios.cs35l43.h and hakios.lga_amp.c): that the speaker
+- The Pixel 10's audio (docs/pixel10-audio.md, drivers/audio/codec/cs35l43/hakios.cs35l43.h and hakios.lga_amp.c): that the speaker
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
-  6f689be7fa23): drivers/display/panel/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
+  6f689be7fa23): drivers/display/panel/lga/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness
   ranges and the revision decode, under their MIT terms (the notice in the file; LICENSES/MIT-Google-gs_panel.txt). No code of
   those drivers is copied; the driver that uses the table, hakios.lga_panel.c/.h, is ours (MIT-0).
 - Facts, not code, for the Pixel 10's DSI host: the command interface's registers from Linux's generic Synopsys DSI2 driver
   (drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi2.c, GPL-2.0+), and the header word's low-power, read and long bits and the
   host's address as the Pixel 10 Pro port's shim used them on a phone (Scion-Project/scion-blazer shim/tgl_dcs.c, MIT,
-  Anders Madsen, with his permission): drivers/display/panel/hakios.lga_panel.h. Google's VeriSilicon DC9x00 driver
+  Anders Madsen, with his permission): drivers/display/panel/lga/hakios.lga_panel.h. Google's VeriSilicon DC9x00 driver
   (GPL-2.0) remains a source of facts only (docs/pixel10-bringup.md).
 - libdeflate (Eric Biggers), scion/xnu-8796:bsd/miscfs/apfs/libdeflate/: MIT, see its COPYING.
 - Monocypher 4.0.2 (Loup Vaillant and others), scion/xnu-8796:osfmk/minicrypto/third_party/monocypher.*: CC0-1.0 or BSD-2-Clause.
@@ -247,7 +247,7 @@ Fetched at build time, never committed:
   orhunnx and A5XELTE contributors): the layers under it, patches 0003-0128; their notices are LICENSES/MIT-ios-sweet.txt and MIT-ios-a5xelte.txt.
 - blacktop/darwin-xnu-build (MIT, Copyright (c) 2023-2025 blacktop): xnu/stage/00_setup_coreentitlements.sh (LICENSES/MIT-blacktop.txt), the edits among the commits of the fork's scion/xnu-12377-starlte, and tools/ios27/dxb-ios.patch.
 - Anan Jaser (github.com/ananjaser1211): his commits to this repository, from 12 November 2026, under the licence of the files they
-  change or, for new files, as their headers say. drivers/display/panel/hakios.s6e3ha8_star2.h is data (the Galaxy S9+ panel's
+  change or, for new files, as their headers say. drivers/display/panel/s6e3ha8/hakios.s6e3ha8_star2.h is data (the Galaxy S9+ panel's
   dimming tables) made by tools/extract-star2-panel.py from the tables of Samsung's GPL-2.0 kernel as carried in his Apollo tree;
   no code of that kernel is in it.
   drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c (his Galaxy S9+ camera driver) includes two headers that are not in this
@@ -257,11 +257,11 @@ Fetched at build time, never committed:
   userland/src/gnssd.m and gnss_chip.c (his GNSS daemon) load the BCM4775's baseband code (the "ESW", Broadcom's), which is
   not in this repository: the S9+'s device repository (scion-star2lte, tools/fetch-firmware.sh) cuts it out of Broadcom's
   gpsd at build time and checks it by its sums. The protocol bytes in gnss_chip.c and gnsstool.c are the messages as seen
-  on the wire; the magnetometer matrices in drivers/input/ssp/hakios.ssp.c are numbers from the S9+'s device trees.
+  on the wire; the magnetometer matrices in drivers/input/ssp/hub/hakios.ssp.c are numbers from the S9+'s device trees.
   His patches under tools/mesa/panvk/ change Mesa (MIT) and those under tools/metal/m2v/ change metal2vulkan
   (GPL-2.0-or-later OR LGPL-3.0-or-later), each under the licence of the code it changes, as their headers say.
 - Nils (github.com/dwaris): his commits to this repository, from 12 November 2026 (drivers/audio/abox/hakios.exynos_abox.c,
-  drivers/audio/codec/hakios.max98512.c; from 18 November also drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c,
+  drivers/audio/codec/max98/hakios.max98512.c; from 18 November also drivers/camera/exynos/star2lte/hakios.exynos_camera_star2.c,
   userland/src/camera_device.c and userland/src/inject_media.c), under the licence of the files they change.
 - deLiseLINO (github.com/deLiseLINO): his commits to this repository, from 18 November 2026 (avf/shim/avfboot.c,
   avf/shim/start.S, userland/src/eagl.c, drivers/virtio/hakios.virtio_net.c, avf/scion/avf.properties), under the licence

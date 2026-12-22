@@ -13,7 +13,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <directory with the header> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-		-I"$1" -Idrivers/audio/codec tools/mic_select_test.c -o "$2"
+		-I"$1" -Idrivers/audio/codec/cs47l93 tools/mic_select_test.c -o "$2"
 }
 mkdir "$tmp/good"
 cp drivers/audio/hakios.mic_select.h "$tmp/good/"

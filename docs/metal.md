@@ -1715,7 +1715,7 @@ a debugging switch, not a fix. And a blend on the GPU from the kernel would need
 of its own. The display controller has the windows for it.
 
 **Fixed in the kernel: fb_planes** (xnu fork `465e98532b5c`, `MiniIOMobileFramebuffer.cpp`, `planeShow()`; scion-kernel
-`33355ca`, `drivers/display/dpu/hakios.exynos_dpu.c`, `hakios_scanout_planes()`). A frame of two layers -- a detached layer
+`33355ca`, `drivers/display/dpu/exynos/hakios.exynos_dpu.c`, `hakios_scanout_planes()`). A frame of two layers -- a detached layer
 not scaled, under the window server's surface of the scan-out pool over the whole display: `overEligible()`'s frames -- is
 put together by the DECON:
 
