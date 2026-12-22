@@ -43,7 +43,7 @@ codesign --verify --strict "$OUT/bin/scion-fairplayd"
 # HAKIOS_STORE_PAGES=1). Its three warnings are ios-hyper's code as it is.
 "${CC[@]}" -fobjc-arc -dynamiclib -install_name /usr/lib/libscion_storepages.dylib \
 	-Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unneeded-internal-declaration \
-	-Wno-deprecated-declarations -Wno-implicit-enum-enum-cast -Wno-atomic-property-with-user-defined-accessor -Werror \
+	-Wno-deprecated-declarations -Wno-unknown-warning-option -Wno-implicit-enum-enum-cast -Wno-atomic-property-with-user-defined-accessor -Werror \
 	-framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
 	-o "$OUT/lib/libscion_storepages.dylib" "$SRC/inject_storepages.m"
 

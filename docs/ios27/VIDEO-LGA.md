@@ -182,7 +182,7 @@ What is known:
 | Its users: UFS (stream `0x8100`, marked "iommu-idmapped"), the PCIe port at `0x3c500000` (`0x8000`, marked the same), four general DMA engines (`0x8200` to `0x8203`), the memory compressor (`0x8300`), the 2D block (`0x8501`), the camera's blocks (`0x87xx`, `0x88xx`, `0x8cxx` to `0x8fxx`), and the codec (`0x89xx`) | [DT] |
 | Nobody else has a stream in `0x8900` to `0x89ff` | [DT] |
 | Google's boot loader hands over at EL2, and what Android has there (pKVM) is part of the kernel this one replaces: no hypervisor of Google's is left in front of these registers | `socs/lga/README.md` |
-| This kernel's UFS driver gives the host physical addresses and says nothing to the SMMU. So for stream `0x8100` it relies on either a bypass or a 1:1 table, left by the boot loader | `drivers/storage/ufs/hakios.ufshc.c` |
+| This kernel's UFS driver gives the host physical addresses and says nothing to the SMMU. So for stream `0x8100` it relies on either a bypass or a 1:1 table, left by the boot loader | `drivers/storage/ufs/host/hakios.ufshc.c` |
 
 What an SMMUv3 is made of (Arm IHI 0070): **one** stream table, found by `STRTAB_BASE` and `STRTAB_BASE_CFG`, for all the
 streams of the non-secure side; one command queue; and one switch, `CR0.SMMUEN`. Off, `GBPA` decides for every stream at
