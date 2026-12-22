@@ -1,6 +1,6 @@
 # iOS 27 on the Pixel 10 (frankel, Tensor G5 "lga")
 
-Written 14 November 2026, offline: **no Pixel 10 was used for any of this, and nothing here has run on a phone.** Every result
+Written 14 November 2026, brought up to date 22 December 2026: **nothing here has run on a Pixel 10 yet.** Every result
 below is from builds on the Mac mini and from QEMU, and says so. A QEMU result is not a phone result.
 
 The order this page answers: what exists for the Pixel 10 on each line; what the Tensor G5 needs that the Galaxy S9's Exynos 9810
@@ -13,7 +13,7 @@ did not, and the reverse; the drivers; the iOS 27 kernel for this phone; how far
 | iOS 16.5 (`ios-16.5`, xnu-8796, arm64) | `make frankel_defconfig` / `frankel_ufs_defconfig`, HakiOS's own GICv3 code | the lga boot shim ([scion-soc-lga](https://github.com/Scion-Project/scion-soc-lga)), `xnuloader` `platform_frankel`, read-only UFS for Google's host (`hakios.ufshc.c`'s `lga` entry, and `ufs_native_cold=1`), the frame kicker `lga_kick=`, boot images on the mini (`~/s9/p10/`, [scion-frankel](https://github.com/Scion-Project/scion-frankel) `FIRST-TEST.md`) | QEMU only: to SpringBoard off QEMU's UFS (6 November). Never on a phone |
 | iOS 26 (`ios-26`, xnu-12377, VMAPPLE) | Scion's own: `make blazer_defconfig`, `SCION_NATIVE_PAC=1` | `devices/blazer` (Pixel 10 Pro) with the author's MIT `carried/` files, not built; [two-bases.md](../two-bases.md) | QEMU: to `image4 interface not available` (trust caches). Never on a phone |
 | iOS 26, ios-on-pixel-10 (Anders Madsen, private `Scion-Project/scion-blazer`, used with permission) | its own xnu-12377 tree, carrying ios-tegu's changes (no licence: not importable) | iOS 26 to Home and Settings on **his Pixel 10 Pro**, five A725 cores, touch, display, UFS reads, a boot chooser (his `NOTES.md`, 4 November) | **On a phone** (his). The only Tensor G5 phone result there is, and not Scion's code |
-| iOS 27 (`ios-27`, xnu-12377, the S9's layer) | **`MACHINE_CONFIG=FRANKEL`**, this page: Scion-Project/xnu `p10/frankel-ios27` | the board, its console and PSCI, the UFS driver, the loader's device tree for it, the root recipe changes | QEMU: Apple's iOS 27 `launchd` runs its boot tasks and stops at `mount-phase-1` (below). Never on a phone |
+| iOS 27 (`ios-27`, xnu-12377, the S9's layer) | **`MACHINE_CONFIG=FRANKEL`**, this page: Scion-Project/xnu `p10/frankel-ios27` | the board, its console and PSCI, the UFS driver, the loader's device tree for it, the root recipe changes | QEMU: iOS 27.3 (24C69) through every boot task to SpringBoard and backboardd, on 8 cores, its root writable (below). Never on a phone |
 
 What blazer proves for this SoC, as facts (credit: Anders Madsen, ios-on-pixel-10): XNU 12377 and arm64e iOS user space run on
 Tensor G5 cores; ABL's framebuffer and the panel can be driven; Google's UFS host can be read. What it did not do: run on the two
@@ -79,13 +79,15 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | UART | `pe_serial.c` 16550 with `reg-shift`/`reg-io-width` (`snps,dw-apb-uart`), PL011 for QEMU; xnuloader gives `/defaults serial-device` | Google `lga-lsio.dtsi` (via `lga-check`) | QEMU PL011: works. DW UART: written, not run |
 | Timers / GIC | the layer's GICv3 (`pe_fiq.c`, SWEET), `GICR_PE_SIZE` 256 KB, timer INTID 27 | `lga.dtsi`, `frankel.c` | QEMU `virt,gic-version=4`: 8 cores, SGIs verified |
 | CPU bring-up / PSCI | SweetCPU, PSCI `CPU_ON` by `hvc #0` to the shim | `frankel.c` (`psci_hvc`) | QEMU: 8/8 cores came alive through the shim. A520/X4 errata: open (blazer kept to the A725s) |
-| UFS | Scion's `hakios.ufs.c` + `hakios.ufshc.c` (read only; `lga` entry, `ufs_native_cold=1` path behind its existing argument), `rd=ufsroot0 ufs_root=NAME` | `lga-check.md`, Google `ufs-google.c` | QEMU (`lga-qemu`, QEMU's UFS): GPT read, iOS 27 root mounted read only. lga entry: not run; `lga-check` mismatches M1-M2 (LPB state) still open |
+| UFS | Scion's `hakios.ufs.c` + `hakios.ufshc.c` (`lga` entry, `ufs_native_cold=1` path behind its existing argument), `rd=ufsroot0 ufs_root=NAME`; writes only inside the partition `ufs_native_allow=` names | `lga-check.md`, Google `ufs-google.c` | QEMU (`lga-qemu`, QEMU's UFS): GPT read, iOS 27.3 root mounted and written. lga entry: not run; `lga-check` mismatches M1-M2 (LPB state) still open |
 | Display | framebuffer from boot_args (xnuloader's GOP via the shim), `sweet-fbcon`, AppleCLCD (`sweet,display`); the display driver `hakios.lga_dpu.c` over the shared display core `hakios.disp_core.c` (on by default on the phone, `lga_display=0` off; only on a controller that reads as a DC9x00: it takes over the boot loader's layer without blanking and starts a frame every refresh, on the panel's pulse where the controller reports it; `lga_kick=HZ` is the plain timer as before), the panel's driver `hakios.lga_panel.c` (brightness, sleep, 60/120 Hz) | `pixel10-bringup.md`, `lga-check.md` | framebuffer: written, QEMU had none in these runs. Kicker: QEMU against RAM standing in for the DC9x00 (`q/k1-kicker.log`): it reads the chip id, writes `OUTPUT0_START`/`SW_CONFIG` every 33 ms; the counter cannot move there (plumbing only, as on 16.5) |
 | Touch | the FT3683U read on SPI bus 20 (`lga_touch=`, docs/pixel10-touch.md); fingers go to the fork's `sweet_hid_touch()` | stock device tree, Google's GPL-2.0 modules (facts) | written and host-tested, not run on a phone |
-| USB | none (DWC3 at 0x0C400000) | | missing; the S9's dwc3 console is refused on this board |
-| PMIC / charging | none, read or write; the S9 PMIC entry points are answered "no" (`frankel_stubs.c`) | | missing by design; any write needs the owner's go |
+| USB | the DWC3 port as a serial console and log (`lga_usb=`), [pixel10-bringup.md](../pixel10-bringup.md) | stock device tree, Google's GPL-2.0 modules (facts) | written and host-tested, not run on a phone |
+| PMIC / charging | the battery gauge and power chips are read; nothing is written. The S9 PMIC entry points are answered "no" (`frankel_stubs.c`) | stock device tree | not run on a phone; any write needs the owner's go |
 | GPU | nothing that draws yet: software rendering (CoreAnimation's CPU path, CoreImage software context). The PowerVR driver's first steps (`lga_gpu=1` to `6`): the core powered and identified, its firmware handed over, started and asked how it is | `hakios.lga_gpu.c`, `hakios.lga_gpu_boot.c` | written and host-tested, not run on a phone; expect no GPU for a long time |
-| Wi-Fi / BT / modem | none | | out of scope |
+| Wi-Fi | the BCM4383 over PCIe ([pixel10-wifi.md](../pixel10-wifi.md)) | brcmfmac (ISC) | written and host-tested, not run on a phone |
+| Modem | the Shannon link shared with the S9; the Pixel's PCIe start is not finished | stock device tree | not run on a phone |
+| Bluetooth, GPS, sensors, thermal, sleep | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel
@@ -127,37 +129,45 @@ QEMU, the DesignWare UART on frankel), `disp0` (`sweet,display`) and `sweet-fbco
 
 ## QEMU: how far it runs
 
-Mac mini, QEMU 11.1.3 (Homebrew), `-M virt,virtualization=on,gic-version=4 -cpu max`, TCG; the lga shim at EL2, xnuloader platform
-`qemu-lga`, the FRANKEL kernel; `~/s9/agents/p10-ios27-port/qrun.sh`, `qufs.sh`. Logs: `q/r5-pid1.log`, `q/u3-launchd.log`, `q/u5-8cpu-launchd.log`.
+Mac mini, QEMU 11.1.3 (Homebrew), `-M virt,virtualization=on,gic-version=4 -cpu cortex-a710`, 8 cores, 8 GB, TCG; the lga shim at EL2,
+xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `ios` partition is the iOS 27.3 root (below). Not
+`-cpu max`: it claims 52-bit addresses, which the kernel's `vm_sanitize` checks refuse and none of the Tensor G5's cores has.
 
-| Run | What it reached |
+| What | State, 22 December 2026 |
 |---|---|
-| no root device | platform expert, CPUs, AMFI/Sandbox/Quarantine stand-ins, built-in HFS, networking; `Waiting on IOMedia Apple_HFS` |
-| a 16 MB HFS RAM disk with Scion's own static init (no Apple code) as `/sbin/launchd` | process 1 runs, its checks (22, 8 fail on HakiOS-only sysctls), `etc/rc` |
-| QEMU's UFS (the `lga-qemu` entry of the read-only driver) over a GPT whose `userdata` is an iOS 27 root image of the S9's, read only | GPT read, `BSD root: ufsroot0`, root mounted (unsealed); **Apple's iOS 27 `launchd` and `dyld` run** with the shared cache mapped; libignition; `hello, launchd`; boot tasks `exclaves-boot`, `fsck`, `mount-phase-1`; on 1 and on 8 cores |
+| root | `rd=ufsroot0 ufs_root=ios ufs_native_allow=ios rootrw=1`: mounted, then made writable by `mount-phase-1` |
+| `launchd` | every early boot task passes, the FIPS self test with Apple's own corecrypto among them |
+| shared cache | Apple's own, not rewritten |
+| backboardd | up once and stays; finds no Metal device and takes CoreAnimation's software renderer; the first frames reach the 1080 x 2424 framebuffer |
+| SpringBoard | up once and stays; on a new root it waits for LaunchServices to register the built-in apps, many minutes under TCG |
+| Home screen | not seen yet |
 
-**Where it stops, and why:** `mount-phase-1` runs `mount -uw /`; `mount_hfs` gets `Read-only file system` because the UFS block device
-of this driver never writes (by design on this SoC), `mount` exits 1 and launchd, for which that task is critical, panics
-(`mount[3] exited`). The S9 boots with its root read-write (`rootrw=1`, `ufsrw=1` and its own UFS writes). The driver can write since, but
-only inside a partition `ufs_native_allow=` names, and never in `userdata`: `rd=ufsroot0 ufs_root=NAME ufs_native_allow=NAME rootrw=1` is shown in
-QEMU with the ios-16.5 kernel ([pixel10-bringup.md](../pixel10-bringup.md)), not yet with this one. The two messages mean two things: `GetMasterBlock: Error 16 opening
-/dev/ufs_NAME` is XNU's usual answer for the device of a mounted volume, with the guard open too, and `mount_hfs` goes on after it; `Read-only file system`
-is a partition the guard does not let be written (no `ufs_native_allow=NAME`, or `ufs_native_ro=1`, which `qemu/frankel-ios27-gate.sh` gives, or a drive
-QEMU has read only). Which partition that is on a phone, and how it comes to be,
-is its owner's decision; the first-test plan has the system image in `userdata`, and the kernel writes nothing. Two earlier stops were fixed on the way: the launchd hostname check (`kern.hostname` needs a platform binary: the S9's
-`cs_enforcement_disable=1 cs_integrity_skip=1` arguments), and the NULL copy in `hakios.ufs.c`.
+What it needed after `mount-phase-1`, each a trap for the next board of this layer:
 
-What QEMU cannot show: Google's firmware state (ABL, the SMMU, whether the UFS host is up), the real cores' behaviour (`-cpu max` is
+- **A partition the driver may write.** Only one that `ufs_native_allow=` names, whose own name begins with `scion`, `ios` or `darwin`;
+  never `userdata`. Without it `mount_hfs` says `Read-only file system` and launchd stops. `GetMasterBlock: Error 16 opening
+  /dev/ufs_NAME` is XNU's usual answer for a mounted volume's device and harmless.
+- **Real owners on the root.** A root staged on a volume mounted with owners off has every file owned by the builder, and dyld refuses a
+  shared cache that root does not own.
+- **The layer's fixes for iOS 27's user space**, which were compiled for STARLTE only (work queue limits, ACLs, exit reasons and others):
+  both boards have them now. Without them SpringBoard and backboardd start over and over.
+- **Default boot arguments** (`osfmk/arm/frankel_bootargs.h`), as the S9 has: the loader's own arguments come after them and win.
+
+To see what a process waits for: `sweetsample=NAME`. With `-v` the serial console keeps its log after iOS takes the screen.
+
+What QEMU cannot show: Google's firmware state (ABL, the SMMU, whether the UFS host is up), the real cores' behaviour (a `cortex-a710` is
 not an A520/A725/X4: no errata), the panel, every timing.
 
 ## The iOS 27 root for the Pixel
 
-The S9's recipe, `tools/ios27/fullroot/build-full-root.sh`, with `DEVICE=frankel` (scion-kernel `p10/ios27-frankel`; **not run**: the
-mini has 40 GB free and the build wants 62; the QEMU runs used an existing S9 root read only, which is enough for the kernel):
+The S9's recipe, `tools/ios27/fullroot/build-full-root.sh`, with `DEVICE=frankel`. The script itself has not been run for the Pixel; the
+root QEMU runs was made by hand, without the overlay, from the iPhone 14 Pro's 27.3 (24C69) images (the owner's own IPSW), the
+closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 99.
 
 - **No cache pipeline**: the stock `dyld_shared_cache_arm64e*` is staged as is (no a64e/LSE/PACGA/AOT rewrite, no `fix-cs`).
-- **Skipped steps** (`lists/skip-frankel.list`): `10-macho-a64e` (PAC rewrite of Mach-Os), `85-textdata-restore` (repairs the rewrite's
-  damage), `80-metal-ca` (the S9's Mali Metal bundle).
+- **Skipped steps** (`lists/skip-frankel.list`): the PAC and LSE rewrites of Mach-Os and their repair (10, 85, 96), the Mali driver
+  (80 to 83), and what is made for the S9's own chips: sensors, Wi-Fi, audio and Bluetooth, modem, camera, video codec, GNSS (90 to 95,
+  97, 98).
 - **Kept**: `20-launchd` (the hardware daemon list needs a Pixel version: no Wi-Fi, BT, modem, camera, sensors), `40-prefs`,
   `50-xpc-disable`, `60-sileo`, `70-lsd-extkit` (no trust cache on either phone), `86-coreimage-sw-context` (no Metal/GLES: CoreImage
   needs its software context on the Pixel too).
