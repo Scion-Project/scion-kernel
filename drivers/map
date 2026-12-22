@@ -232,6 +232,11 @@ wifi/brcmfmac bsd/dev/hakios.brcmfmac.c
 wifi/brcmfmac bsd/dev/hakios.brcmfmac_internal.h
 wifi/brcmfmac bsd/dev/hakios.brcmfmac_intx.c
 wifi/brcmfmac bsd/dev/hakios.bcm4361.c
+wifi/brcmfmac bsd/dev/hakios.bcm4383.h
+wifi/lx  bsd/dev/hakios.mac_scrub.h
+wifi/lga bsd/dev/hakios.lga_wifi_plan.h
+storage/super bsd/dev/hakios.lpro.h
+soc/fdt  bsd/dev/hakios.fdt_ro.h
 wifi     iokit/Kernel/hakios.wlan.cpp
 
 modem    bsd/dev/hakios.mpss.c

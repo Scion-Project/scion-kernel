@@ -1,0 +1,31 @@
+wifi: brcmfmac: msgbuf: Increase RX ring sizes to 2048
+
+From Hector Martin, Tue, 3 Oct 2023 18:33:36 +0900
+Asahi Linux (github.com/AsahiLinux/linux), commit 97bea96039a67ab13c8b062ffb26afb243bfd583. ISC, as the files it changes.
+
+--- a/brcmfmac/msgbuf.c
++++ b/brcmfmac/msgbuf.c
+@@ -75,7 +75,7 @@
+ #define MSGBUF_TYPE_D2H_RING_DELETE_CMPLT	0x2E
+ 
+ #define NR_TX_PKTIDS				2048
+-#define NR_RX_PKTIDS				1024
++#define NR_RX_PKTIDS				2048
+ 
+ #define BRCMF_IOCTL_REQ_PKTID			0xFFFE
+ 
+--- a/brcmfmac/msgbuf.h
++++ b/brcmfmac/msgbuf.h
+@@ -8,10 +8,10 @@
+ #ifdef CONFIG_BRCMFMAC_PROTO_MSGBUF
+ 
+ #define BRCMF_H2D_MSGRING_CONTROL_SUBMIT_MAX_ITEM	64
+-#define BRCMF_H2D_MSGRING_RXPOST_SUBMIT_MAX_ITEM	1024
++#define BRCMF_H2D_MSGRING_RXPOST_SUBMIT_MAX_ITEM	2048
+ #define BRCMF_D2H_MSGRING_CONTROL_COMPLETE_MAX_ITEM	64
+ #define BRCMF_D2H_MSGRING_TX_COMPLETE_MAX_ITEM		1024
+-#define BRCMF_D2H_MSGRING_RX_COMPLETE_MAX_ITEM		1024
++#define BRCMF_D2H_MSGRING_RX_COMPLETE_MAX_ITEM		2048
+ #define BRCMF_H2D_TXFLOWRING_MAX_ITEM			512
+ 
+ #define BRCMF_H2D_MSGRING_CONTROL_SUBMIT_ITEMSIZE	40

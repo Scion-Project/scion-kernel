@@ -23,7 +23,11 @@
 #   out/stubs.txt      what is not there yet
 # The two archives are mk-ath11k.sh's, taken from xnu-deps/build/ath11k when they are there.
 #
-# usage: tools/mk-brcmfmac.sh [fetch]      "fetch" stops when the driver's sources are there
+# The Pixel 10's radio is another chip of the family (the BCM4383), of a generation Linux 7.0.14's brcmfmac does not know:
+# "bcm4383" builds the same driver with wifi/lx/brcmfmac/patches/bcm4383/*.patch on top (Asahi Linux's work for the chips of that
+# generation, then ours for this one), in xnu-deps/build/brcmfmac-bcm4383. A kernel has one of the two objects.
+#
+# usage: tools/mk-brcmfmac.sh [bcm4383] [fetch]      "fetch" stops when the driver's sources are there
 set -e
 # macOS's own sha256sum (Darwin 1.0) takes no GNU options (--quiet): shasum, which every Mac has, in its place
 # (a command on PATH, so that every program this runs finds it too)
@@ -38,7 +42,9 @@ SHA256=de9999b784d2293f00d39c62d8f92a08ab8a54bc4e80ffd250a0c09cb07a0f98
 FREEBSD=15.1
 FREEBSD_SHA256=cf5762da53fd52e1eaf0f9ceee9bf58cbe314c821031d0d9ffa76823185a89e1
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-B=$ROOT/xnu-deps/build/brcmfmac
+CHIP=
+[ "$1" != bcm4383 ] || { CHIP=$1; shift; }
+B=$ROOT/xnu-deps/build/brcmfmac${CHIP:+-$CHIP}
 A=$ROOT/xnu-deps/build/ath11k
 BRCM=drivers/net/wireless/broadcom/brcm80211
 W=$ROOT/wifi/lx
@@ -49,7 +55,8 @@ archive() {		# archive FILE URL SHA256: here, from mk-ath11k.sh's directory or f
 	fetch_archive "$1" "$2" "$3" "$A" || { echo "mk-brcmfmac.sh: no $1 with SHA-256 $3" >&2; exit 1; }
 }
 
-BPATCHES=$(cat "$W"/brcmfmac/patches/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
+DRIVER_PATCHES=$(ls "$W"/brcmfmac/patches/*.patch ${CHIP:+"$W"/brcmfmac/patches/$CHIP/*.patch} 2>/dev/null)
+BPATCHES=$(cat $DRIVER_PATCHES 2>/dev/null | sha256sum | cut -d' ' -f1)
 if [ "$(cat src/.release 2>/dev/null)" != "$VERSION $SHA256 $BPATCHES" ]; then
 	archive linux-$VERSION.tar.xz https://cdn.kernel.org/pub/linux/kernel/v${VERSION%%.*}.x/linux-$VERSION.tar.xz $SHA256
 	rm -rf src unpacked
@@ -66,8 +73,8 @@ if [ "$(cat src/.release 2>/dev/null)" != "$VERSION $SHA256 $BPATCHES" ]; then
 	mkdir src
 	mv unpacked/$BRCM src/brcm80211
 	rm -rf unpacked
-	for p in "$W"/brcmfmac/patches/*.patch; do
-		[ ! -f "$p" ] || patch -s --no-backup-if-mismatch -d src/brcm80211 -p1 < "$p"
+	for p in $DRIVER_PATCHES; do
+		patch -s --no-backup-if-mismatch -d src/brcm80211 -p1 < "$p"
 	done
 	echo "$VERSION $SHA256 $BPATCHES" > src/.release
 fi
@@ -80,6 +87,10 @@ FSYS="compat/linuxkpi sys arm64/include net net80211 netinet netinet6 netlink vm
 	dev/pci dev/ofw dev/fdt dev/acpica dev/usb dev/iicbus dev/backlight
 	contrib/ck/include contrib/dev/acpica/include contrib/libnv"
 PATCHES=$( (echo $FSYS; cat "$W"/patches/*.patch 2>/dev/null) | sha256sum | cut -d' ' -f1)
+# (the same for every chip: the S9's, when it is there)
+if [ -n "$CHIP" ] && [ ! -e freebsd ] && [ "$(cat ../brcmfmac/freebsd/.release 2>/dev/null)" = "$FREEBSD $FREEBSD_SHA256 $PATCHES" ]; then
+	ln -s ../brcmfmac/freebsd freebsd
+fi
 if [ "$(cat freebsd/.release 2>/dev/null)" != "$FREEBSD $FREEBSD_SHA256 $PATCHES" ]; then
 	archive freebsd-$FREEBSD-src.txz https://download.freebsd.org/releases/amd64/$FREEBSD-RELEASE/src.txz $FREEBSD_SHA256
 	rm -rf freebsd gen obj
@@ -115,6 +126,11 @@ DRIVER="brcmfmac/pcie brcmfmac/chip brcmfmac/firmware brcmfmac/common brcmfmac/c
 	brcmfmac/commonring brcmfmac/flowring brcmfmac/msgbuf brcmfmac/fwil brcmfmac/fweh brcmfmac/feature
 	brcmfmac/fwvid brcmfmac/xtlv brcmfmac/wcc/core brcmfmac/cyw/core brcmfmac/bca/core brcmfmac/cfg80211
 	brcmfmac/p2p brcmfmac/btcoex brcmfmac/vendor brcmfmac/pno brcmutil/utils brcmutil/d11"
+CHIPFLAGS=
+[ "$CHIP" != bcm4383 ] || {
+	DRIVER="$DRIVER brcmfmac/scan_param brcmfmac/join_param"
+	CHIPFLAGS="-include $W/brcmfmac/lx_bcm4383.h"
+}
 OURS="$W/src/lx_base.c $W/src/lx_wpa.c"	# (lx_wpa.c: the four-way handshake, the POCO's, for lx_cfg.c's station)
 for f in "$W"/brcmfmac/*.c; do [ ! -f "$f" ] || OURS="$OURS $f"; done
 CC="clang -target arm64-apple-ios16.5"
@@ -128,7 +144,7 @@ CFLAGS="-mkernel -mgeneral-regs-only -fno-builtin -fno-common -ffreestanding -fn
 	-I$S/compat/linuxkpi/common/include -I$S/compat/linuxkpi/dummy/include
 	-include $S/compat/linuxkpi/common/include/linux/kconfig.h -DLINUXKPI_VERSION=70000"
 D=src/brcm80211
-DFLAGS="-I$D/brcmfmac -I$D/include -include $W/brcmfmac/lx_prelude.h -I$W/brcmfmac
+DFLAGS="-I$D/brcmfmac -I$D/include -include $W/brcmfmac/lx_prelude.h $CHIPFLAGS -I$W/brcmfmac
 	-DCONFIG_BRCMFMAC_PCIE -DCONFIG_BRCMFMAC_PROTO_MSGBUF -DCONFIG_BRCMDBG -DDEBUG -DCONFIG_DMI -DKBUILD_MODNAME=\"brcmfmac\""
 source "$ROOT/xnu-env.sh"
 [ -f "$XNU_SRC/bsd/sys/hakios.lx.h" ] || { echo "mk-brcmfmac.sh: the kernel tree has no bsd/sys/hakios.lx.h" >&2; exit 1; }
@@ -183,6 +199,6 @@ $LD -r -arch arm64 -exported_symbols_list out/exported.txt out/all.o out/stubs.o
 	{ cat out/ld.err; exit 1; }
 rm -f out/all.o
 SIZE=$(command -v llvm-size || xcrun -f llvm-size)
-echo "mk-brcmfmac.sh: out/brcmfmac.o: $($SIZE out/brcmfmac.o | awk 'NR == 2 { print $1 + $2 }') bytes of code and data from" \
+echo "mk-brcmfmac.sh: ${B##*/}/out/brcmfmac.o: $($SIZE out/brcmfmac.o | awk 'NR == 2 { print $1 + $2 }') bytes of code and data from" \
 	"$(echo $DRIVER | wc -w) of the driver's files; $(wc -l < out/stubs.txt) functions of the others are stubs (out/stubs.txt);" \
 	"asks the kernel for $($NM -u --format=just-symbols out/brcmfmac.o | grep -vc 'section\$') names"

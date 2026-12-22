@@ -1,0 +1,326 @@
+The chip's RAM through a BAR1 smaller than where the RAM ends: every access of it goes through a window moved as needed
+(wifi/lx/brcmfmac/lx_tcm_window.h has the arithmetic and says where the facts are from). With a BAR that shows all of it the window
+is set once. ISC, as the file it changes.
+
+--- a/brcmfmac/pcie.c
++++ b/brcmfmac/pcie.c
+@@ -39,6 +39,7 @@
+ #include "msgbuf.h"
+ #include "pcie.h"
+ #include "firmware.h"
++#include "lx_tcm_window.h"	/* (HakiOS) */
+ #include "chip.h"
+ #include "core.h"
+ #include "common.h"
+@@ -427,6 +428,9 @@ struct brcmf_pciedev_info {
+ 	const struct brcmf_pcie_reginfo *reginfo;
+ 	void __iomem *regs;
+ 	void __iomem *tcm;
++	ulong tcm_size;		/* (HakiOS) of the BAR, and where in the chip it looks now (lx_tcm_window.h) */
++	u32 tcm_at;
++	spinlock_t tcm_lock;
+ 	u32 fw_size;
+ 	bool skip_reset_vector;
+ 	struct brcmf_chip *ci;
+@@ -591,21 +595,97 @@ brcmf_pcie_write_pcie32(struct brcmf_pciedev_info *devinfo, u32 reg_offset,
+ 	brcmf_pcie_write_reg32(devinfo, 0x2000 + reg_offset, value);
+ }
+ 
++/* (HakiOS) The chip's RAM through a BAR that may be smaller than the RAM's end: the window moved when an address is not in
++ * it (lx_tcm_window.h). With tcm_lock held until the access is done.
++ */
++static void __iomem *
++lx_tcm(struct brcmf_pciedev_info *devinfo, u32 address)
++{
++	u32 at = lx_tcm_window(address, devinfo->tcm_size);
++
++	if (at != devinfo->tcm_at) {
++		pci_write_config_dword(devinfo->pdev, LX_TCM_WINDOW_REG, at);
++		pci_read_config_dword(devinfo->pdev, LX_TCM_WINDOW_REG, &devinfo->tcm_at);
++		if (devinfo->tcm_at != at) {
++			pr_err("lx: BAR1's window did not move to %#x: it is at %#x\n", at, devinfo->tcm_at);
++			devinfo->tcm_at = at;
++		}
++	}
++	return devinfo->tcm + (address - at);
++}
++
++/* no more than this with the lock held: the firmware is over a megabyte */
++#define LX_TCM_CHUNK	4096u
++
++static void
++lx_tcm_put(struct brcmf_pciedev_info *devinfo, u32 address, const void *from, u32 len)
++{
++	const u8 *p = from;
++
++	while (len) {
++		u32 n = lx_tcm_room(address, min(len, LX_TCM_CHUNK), devinfo->tcm_size);
++
++		spin_lock(&devinfo->tcm_lock);
++		memcpy_toio(lx_tcm(devinfo, address), p, n);
++		spin_unlock(&devinfo->tcm_lock);
++		address += n;
++		p += n;
++		len -= n;
++	}
++}
++
++static void
++lx_tcm_get(struct brcmf_pciedev_info *devinfo, u32 address, void *to, u32 len)
++{
++	u8 *p = to;
++
++	while (len) {
++		u32 n = lx_tcm_room(address, min(len, LX_TCM_CHUNK), devinfo->tcm_size);
++
++		spin_lock(&devinfo->tcm_lock);
++		memcpy_fromio(p, lx_tcm(devinfo, address), n);
++		spin_unlock(&devinfo->tcm_lock);
++		address += n;
++		p += n;
++		len -= n;
++	}
++}
++
++static void
++lx_tcm_clear(struct brcmf_pciedev_info *devinfo, u32 address, u32 len)
++{
++	while (len) {
++		u32 n = lx_tcm_room(address, min(len, LX_TCM_CHUNK), devinfo->tcm_size);
++
++		spin_lock(&devinfo->tcm_lock);
++		memset_io(lx_tcm(devinfo, address), 0, n);
++		spin_unlock(&devinfo->tcm_lock);
++		address += n;
++		len -= n;
++	}
++}
++
+ static u8
+ brcmf_pcie_read_tcm8(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
++	u8 value;
+ 
+-	return (ioread8(address));
++	spin_lock(&devinfo->tcm_lock);
++	value = ioread8(lx_tcm(devinfo, mem_offset));
++	spin_unlock(&devinfo->tcm_lock);
++	return value;
+ }
+ 
+ 
+ static u16
+ brcmf_pcie_read_tcm16(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
++	u16 value;
+ 
+-	return (ioread16(address));
++	spin_lock(&devinfo->tcm_lock);
++	value = ioread16(lx_tcm(devinfo, mem_offset));
++	spin_unlock(&devinfo->tcm_lock);
++	return value;
+ }
+ 
+ 
+@@ -613,9 +693,9 @@ static void
+ brcmf_pcie_write_tcm16(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ 		       u16 value)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
+-
+-	iowrite16(value, address);
++	spin_lock(&devinfo->tcm_lock);
++	iowrite16(value, lx_tcm(devinfo, mem_offset));
++	spin_unlock(&devinfo->tcm_lock);
+ }
+ 
+ 
+@@ -641,9 +721,12 @@ brcmf_pcie_write_idx(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ static u32
+ brcmf_pcie_read_tcm32(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
++	u32 value;
+ 
+-	return (ioread32(address));
++	spin_lock(&devinfo->tcm_lock);
++	value = ioread32(lx_tcm(devinfo, mem_offset));
++	spin_unlock(&devinfo->tcm_lock);
++	return value;
+ }
+ 
+ 
+@@ -651,18 +734,16 @@ static void
+ brcmf_pcie_write_tcm32(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ 		       u32 value)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
+-
+-	iowrite32(value, address);
++	spin_lock(&devinfo->tcm_lock);
++	iowrite32(value, lx_tcm(devinfo, mem_offset));
++	spin_unlock(&devinfo->tcm_lock);
+ }
+ 
+ 
+ static u32
+ brcmf_pcie_read_ram32(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
+ {
+-	void __iomem *addr = devinfo->tcm + devinfo->ci->rambase + mem_offset;
+-
+-	return (ioread32(addr));
++	return brcmf_pcie_read_tcm32(devinfo, devinfo->ci->rambase + mem_offset);
+ }
+ 
+ 
+@@ -670,9 +751,7 @@ static void
+ brcmf_pcie_write_ram32(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ 		       u32 value)
+ {
+-	void __iomem *addr = devinfo->tcm + devinfo->ci->rambase + mem_offset;
+-
+-	iowrite32(value, addr);
++	brcmf_pcie_write_tcm32(devinfo, devinfo->ci->rambase + mem_offset, value);
+ }
+ 
+ 
+@@ -680,11 +759,19 @@ static void
+ brcmf_pcie_copy_dev_tomem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ 			  void *dstaddr, u32 len)
+ {
+-	void __iomem *address = devinfo->tcm + mem_offset;
++	void __iomem *address;
+ 	__le32 *dst32;
+ 	__le16 *dst16;
+ 	u8 *dst8;
+ 
++	if (lx_tcm_room(mem_offset, len, devinfo->tcm_size) < len) {
++		/* (HakiOS) the end of the window is inside: a byte at a time */
++		for (dst8 = (u8 *)dstaddr; len; len--)
++			*dst8++ = brcmf_pcie_read_tcm8(devinfo, mem_offset++);
++		return;
++	}
++	spin_lock(&devinfo->tcm_lock);
++	address = lx_tcm(devinfo, mem_offset);
+ 	if (((ulong)address & 4) || ((ulong)dstaddr & 4) || (len & 4)) {
+ 		if (((ulong)address & 2) || ((ulong)dstaddr & 2) || (len & 2)) {
+ 			dst8 = (u8 *)dstaddr;
+@@ -714,6 +801,7 @@ brcmf_pcie_copy_dev_tomem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+ 			len--;
+ 		}
+ 	}
++	spin_unlock(&devinfo->tcm_lock);
+ }
+ 
+ 
+@@ -808,6 +896,8 @@ static void brcmf_pcie_reset_device(struct brcmf_pciedev_info *devinfo)
+ 		msleep(100);
+ 	}
+ 
++	devinfo->tcm_at = LX_TCM_WINDOW_NONE;	/* (HakiOS) the reset may have moved it */
++
+ 	/* Restore ASPM */
+ 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+ 	pci_write_config_dword(devinfo->pdev, BRCMF_PCIE_REG_LINK_STATUS_CTRL,
+@@ -1449,8 +1539,8 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
+ 	u16 max_submissionrings;
+ 	u16 max_completionrings;
+ 
+-	memcpy_fromio(&ringinfo, devinfo->tcm + devinfo->shared.ring_info_addr,
+-		      sizeof(ringinfo));
++	lx_tcm_get(devinfo, devinfo->shared.ring_info_addr, &ringinfo,
++		   sizeof(ringinfo));
+ 	if (devinfo->shared.version >= 6) {
+ 		max_submissionrings = le16_to_cpu(ringinfo.max_submissionrings);
+ 		max_flowrings = le16_to_cpu(ringinfo.max_flowrings);
+@@ -1523,8 +1613,8 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
+ 		ringinfo.d2h_r_idx_hostaddr.high_addr =
+ 			cpu_to_le32(address >> 32);
+ 
+-		memcpy_toio(devinfo->tcm + devinfo->shared.ring_info_addr,
+-			    &ringinfo, sizeof(ringinfo));
++		lx_tcm_put(devinfo, devinfo->shared.ring_info_addr,
++			   &ringinfo, sizeof(ringinfo));
+ 		brcmf_dbg(PCIE, "Using host memory indices\n");
+ 	}
+ 
+@@ -2007,8 +2097,8 @@ static int brcmf_alloc_rtlv(struct brcmf_pciedev_info *devinfo, u32 *address, u3
+ 	else
+ 		footer.length = length | ((length ^ 0xffff) << 16);
+ 
+-	memcpy_toio(devinfo->tcm + *address - sizeof(struct brcmf_rtlv_footer),
+-		    &footer, sizeof(struct brcmf_rtlv_footer));
++	lx_tcm_put(devinfo, *address - sizeof(struct brcmf_rtlv_footer),
++		   &footer, sizeof(struct brcmf_rtlv_footer));
+ 
+ 	*address = start_addr;
+ 
+@@ -2032,7 +2122,7 @@ brcmf_pcie_add_random_seed(struct brcmf_pciedev_info *devinfo, u32 *address)
+ 	brcmf_dbg(PCIE, "Download random seed\n");
+ 
+ 	get_random_bytes(randbuf, BRCMF_RANDOM_SEED_LENGTH);
+-	memcpy_toio(devinfo->tcm + *address, randbuf, BRCMF_RANDOM_SEED_LENGTH);
++	lx_tcm_put(devinfo, *address, randbuf, BRCMF_RANDOM_SEED_LENGTH);
+ 
+ 	return 0;
+ }
+@@ -2071,9 +2161,9 @@ static int brcmf_pcie_add_signature(struct brcmf_pciedev_info *devinfo,
+ 	if (memmap.heap.end > *address)
+ 		return -ENOMEM;
+ 
+-	memcpy_toio(devinfo->tcm + memmap.sig.start, fwsig->data, fwsig->size);
+-	memset_io(devinfo->tcm + memmap.vstatus.start, 0, BRCMF_VSTATUS_SIZE);
+-	memcpy_toio(devinfo->tcm + *address, &memmap, sizeof(memmap));
++	lx_tcm_put(devinfo, memmap.sig.start, fwsig->data, fwsig->size);
++	lx_tcm_clear(devinfo, memmap.vstatus.start, BRCMF_VSTATUS_SIZE);
++	lx_tcm_put(devinfo, *address, &memmap, sizeof(memmap));
+ 
+ 	err = brcmf_alloc_rtlv(devinfo, address, BRCMF_END_MAGIC, 0);
+ 	if (err)
+@@ -2128,8 +2218,8 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
+ 		return err;
+ 
+ 	brcmf_dbg(PCIE, "Download FW %s\n", devinfo->fw_name);
+-	memcpy_toio(devinfo->tcm + devinfo->ci->rambase,
+-		    (void *)fw->data, fw->size);
++	lx_tcm_put(devinfo, devinfo->ci->rambase,
++		   (void *)fw->data, fw->size);
+ 
+ 	resetintr = get_unaligned_le32(fw->data);
+ 	devinfo->fw_size = fw->size;
+@@ -2145,7 +2235,7 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
+ 	if (nvram) {
+ 		brcmf_dbg(PCIE, "Download NVRAM %s\n", devinfo->nvram_name);
+ 		address -= nvram_len;
+-		memcpy_toio(devinfo->tcm + address, nvram, nvram_len);
++		lx_tcm_put(devinfo, address, nvram, nvram_len);
+ 		brcmf_fw_nvram_free(nvram);
+ 
+ 		err = brcmf_pcie_populate_footers(devinfo, &address, fwsig);
+@@ -2162,8 +2252,8 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
+ 	 * makes debugging memory dumps a lot easier since we
+ 	 * don't get a bunch of junk filling up the free space.
+ 	 */
+-	memset_io(devinfo->tcm + devinfo->ci->rambase + devinfo->fw_size,
+-		  0, address - devinfo->fw_size - devinfo->ci->rambase);
++	lx_tcm_clear(devinfo, devinfo->ci->rambase + devinfo->fw_size,
++		     address - devinfo->fw_size - devinfo->ci->rambase);
+ 
+ 	sharedram_addr_written = brcmf_pcie_read_ram32(devinfo,
+ 						       devinfo->ci->ramsize -
+@@ -2229,6 +2319,13 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
+ 		return -EINVAL;
+ 	}
+ 
++	if (!lx_tcm_bar_ok(bar1_size)) {	/* (HakiOS) */
++		brcmf_err(bus, "BAR1 is no window: size %#lx\n", bar1_size);
++		return -EINVAL;
++	}
++	spin_lock_init(&devinfo->tcm_lock);
++	devinfo->tcm_size = bar1_size;
++	devinfo->tcm_at = LX_TCM_WINDOW_NONE;
+ 	devinfo->regs = ioremap(bar0_addr, BRCMF_PCIE_REG_MAP_SIZE);
+ 	devinfo->tcm = ioremap(bar1_addr, bar1_size);
+ 

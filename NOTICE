@@ -143,6 +143,15 @@ In the repository:
 - the Galaxy S9's Wi-Fi driver: Linux's brcmfmac and brcmutil (ISC), of the same pinned release, are fetched by
   tools/mk-brcmfmac.sh, patched with wifi/lx/brcmfmac/patches/ (ISC, as the files it changes) and built on the same
   layer (wifi/lx/brcmfmac, MIT); only the layer and the patch are here.
+- the Pixel 10's Wi-Fi driver: the same brcmfmac with wifi/lx/brcmfmac/patches/bcm4383/ on top: 43 patches of Asahi Linux
+  (Hector Martin, Daniel Berlin, Patrick Blass, Michael Reeves; ISC, as the files they change; each file has its author's name)
+  for the chips of that generation, and two of ours for the BCM4383. That the radio's port trains with the phone's own table of
+  PHY corrections, that it needs no rail switched by the kernel, that the radio reads and writes memory at its physical addresses
+  with the SMMU as the boot loader leaves it, and that a scan answers, are findings of the Pixel 10 Pro port
+  (Scion-Project/scion-blazer, research/ios26-wifi-r1, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its
+  own phone; no code of it is here. The chip's IDs and memory map, the files' names in the phone and the pads are facts read in
+  Google's published kernel for the Pixel 10 (GPL-2.0) and in public dumps of its Android (docs/pixel10-wifi.md); no code and
+  no firmware of theirs is here.
 
 - the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
   authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the
