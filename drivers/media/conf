@@ -1,4 +1,4 @@
-# drivers/media/conf: the Exynos video codec, and the memory-to-memory scaler iOS 27 opens.
+# drivers/media/conf: the Exynos video codec, the Pixel 10's, and the memory-to-memory scaler iOS 27 opens.
 # docs/drivers-config.md says what each word means.
 
 driver EXYNOS_MFC
@@ -7,6 +7,15 @@ driver EXYNOS_MFC
 	default n
 	help    the Exynos 9810's hardware video decoder, MFC v10 (mfc=N: 1 a look, 2 the block, 3 the firmware from the phone's
 	help    VENDOR partition, 4 a test stream decoded at boot and checked against ffmpeg's CRCs, 5 /dev/hakios-mfc). Off by default
+
+driver LGA_VPU
+	file    bsd/dev/hakios.lga_vpu.c
+	requires LGA_CPM
+	default n
+	help    the Pixel 10's video codec (a Chips&Media Wave6), first steps: lga_vpu=1 a look at its subsystem's state; 2 the
+	help    subsystem powered, the codec's status registers said, and powered off again (needs lga_cpm=3); 3 the user's own
+	help    /fw/seurat.bin read and said whether it can be the firmware. It decodes nothing yet: the firmware is not started
+	help    (docs/ios27/VIDEO-LGA.md). Off by default. Not run on a phone
 
 driver M2M_SCALER
 	file    iokit/Kernel/hakios.m2m_scaler.cpp iokitcpp
