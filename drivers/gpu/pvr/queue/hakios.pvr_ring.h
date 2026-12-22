@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * One context's ring of work on a PowerVR core (the "client CCB"): 8 KiB the kernel fills and the firmware empties.
+ * Plain C with no kernel headers (tools/pvr_queue_test.c).
+ *
+ * What goes in is one job at a time, in one piece: fences to wait for, the work, the word to write when it is done,
+ * each with a 16-byte head that carries the job's number. A piece never crosses the ring's end: one that would is
+ * put at the start, behind a "padding" command over the rest. 16 bytes stay free behind every piece so that there is
+ * always room for that command's head.
+ *
+ * How far the ring is filled is this side's own count. It is told to the firmware in the command that announces the
+ * job (hakios.pvr_queue.h), never written to the ring's control block, which is the firmware's.
+ */
+#ifndef _HAKIOS_PVR_RING_H_
+#define _HAKIOS_PVR_RING_H_
+
+#include <stdint.h>
+#include "hakios.pvr_fwif_71_job.h"
+#include "hakios.pvr_fwshare.h"
+
+#define PVR_RING_BODY_MAX       768u    /* words: with every fence a job still fits an empty ring wherever that starts */
+
+enum {
+	PVR_RING_BAD = -1,      /* a job that can never fit or is not whole, or a read offset outside the ring */
+	PVR_RING_FULL = -2,     /* later */
+};
+
+struct pvr_ring {
+	const struct pvr_share_io *io;
+	uint32_t ctl, bytes;    /* offsets in the reserved range */
+	uint32_t written;       /* this side's count, 0..PVR71_RING_SIZE - 16 */
+};
+
+struct pvr_fence {
+	uint32_t word;          /* an offset in the reserved range */
+	uint32_t value;
+};
+
+struct pvr_job {
+	uint32_t type;                          /* PVR71_JOB_NOTHING or an engine's command */
+	const uint32_t *body;                   /* its payload: a multiple of 16 bytes, or none */
+	uint32_t body_words;
+	const struct pvr_fence *fences;         /* an odd number, which keeps the piece a multiple of 16 bytes */
+	uint32_t n_fences;
+	struct pvr_fence done;                  /* written by the firmware when the work is done */
+	uint32_t number;
+};
+
+static inline uint32_t
+pvr_ring_head(const struct pvr_ring *r, uint32_t at, uint32_t type, uint32_t payload, uint32_t number)
+{
+	r->io->wr32(r->io->ctx, r->bytes + at, type);
+	r->io->wr32(r->io->ctx, r->bytes + at + 4, payload);
+	r->io->wr32(r->io->ctx, r->bytes + at + 8, number);
+	r->io->wr32(r->io->ctx, r->bytes + at + 12, number);
+	return at + PVR71_SZ_HEAD;
+}
+
+static inline uint32_t
+pvr_ring_fence(const struct pvr_ring *r, uint32_t at, struct pvr_fence f)
+{
+	r->io->wr32(r->io->ctx, r->bytes + at, PVR71_VA_UNCACHED | f.word);
+	r->io->wr32(r->io->ctx, r->bytes + at + 4, f.value);
+	return at + 8;
+}
+
+/*
+ * The job written. The offset the ring is then filled to, or a negative with nothing changed that the firmware looks
+ * at. It is not the ring's until pvr_ring_commit(): an announcement that did not go out leaves the ring as it was.
+ */
+static inline int
+pvr_ring_write(const struct pvr_ring *r, const struct pvr_job *job)
+{
+	const uint32_t size = PVR71_RING_SIZE, mask = size - 1, w = r->written;
+	const uint32_t read = r->io->rd32(r->io->ctx, r->ctl + PVR71_RG_READ);
+	uint32_t bytes, room, at = w;
+
+	if (read > mask || (read & 7) != 0 || (job->n_fences & 1) == 0 || job->n_fences > PVR71_FENCES_MAX ||
+	    (job->body_words & 3) != 0 || job->body_words > PVR_RING_BODY_MAX || (job->type == PVR71_JOB_NOTHING && job->body_words != 0)) {
+		return PVR_RING_BAD;
+	}
+	bytes = 3 * PVR71_SZ_HEAD + job->n_fences * 8 + job->body_words * 4 + 8;
+	room = (read - w + size - 1) & mask;
+	if (w + bytes + PVR71_SZ_HEAD > size) {
+		if (room <= size - w + bytes) {
+			return PVR_RING_FULL;
+		}
+		(void)pvr_ring_head(r, w, PVR71_JOB_PADDING, size - w - PVR71_SZ_HEAD, 0);
+		at = 0;
+	} else if (room <= bytes) {
+		return PVR_RING_FULL;
+	}
+	at = pvr_ring_head(r, at, PVR71_JOB_FENCE, job->n_fences * 8, job->number);
+	for (uint32_t i = 0; i < job->n_fences; i++) {
+		at = pvr_ring_fence(r, at, job->fences[i]);
+	}
+	at = pvr_ring_head(r, at, job->type, job->body_words * 4, job->number);
+	for (uint32_t i = 0; i < job->body_words; i++, at += 4) {
+		r->io->wr32(r->io->ctx, r->bytes + at, job->body[i]);
+	}
+	at = pvr_ring_head(r, at, PVR71_JOB_UPDATE, 8, job->number);
+	return (int)pvr_ring_fence(r, at, job->done);
+}
+
+static inline void
+pvr_ring_commit(struct pvr_ring *r, uint32_t end)
+{
+	r->written = end;
+}
+
+/* has the firmware gone through all of it: read and fenced both where this side stopped */
+static inline int
+pvr_ring_drained(const struct pvr_ring *r)
+{
+	return r->io->rd32(r->io->ctx, r->ctl + PVR71_RG_READ) == r->written &&
+	       r->io->rd32(r->io->ctx, r->ctl + PVR71_RG_FENCED) == r->written;
+}
+
+#endif /* _HAKIOS_PVR_RING_H_ */

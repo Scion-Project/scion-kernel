@@ -10,11 +10,14 @@
  *   lga_gpu_boot_health()   two commands: the stock driver's "are you there", which has to be taken off the ring, and
  *                           one that changes nothing and has to come back executed. The second is not sent behind a
  *                           first that was not taken
+ *   lga_gpu_boot_stop()     the firmware stopped and the core off, for a restart: lga_gpu_boot_start() after it lays
+ *                           the shared memory out again. The firmware's image stays where the hand-over put it, and
+ *                           is not handed over a second time
  *
  * What goes wrong and what is then done: the shared memory refused, no power: nothing is started. The start refused:
  * the core is powered off again. A firmware that was started and does not say so, or does not answer: everything is
- * left as it is and said, because a running firmware's core is not to be switched off under it, and nothing here can
- * stop one. The phone's restart does.
+ * left as it is and said, because a running firmware's core is not to be switched off under it. Stopping it is for
+ * whoever decides that it is beyond help (hakios.pvr_recovery.h); a stop the monitor refuses leaves the core on.
  *
  * A firmware that started and already has a message for this side is not a clean start, and `trouble` says so: on the
  * Pixel 10 Pro it was a report of a fault of its own while it was starting (see hakios.pvr_fwshare.h's coremem_off),
@@ -29,11 +32,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hakios.lga_gpu_fw.h"
+#include "hakios.pvr_fwif_71_job.h"
 #include "hakios.pvr_kccb.h"
 
-/* the one call to the secure monitor that this makes, and its argument */
+/* the one call to the secure monitor that this makes, and its two arguments */
 #define LGA_GPU_SMC             0xc300000cu
 #define LGA_GPU_SMC_START       1u
+#define LGA_GPU_SMC_STOP        2u
 /* the core as the device tree describes it */
 #define LGA_GPU_CORE_HZ         300000000u
 #define LGA_GPU_TIMER_HZ        38400000u
@@ -45,6 +50,7 @@
 #define LGA_GPU_ACTIVE_MS       3000u
 #define LGA_GPU_TAKEN_MS        1000u
 #define LGA_GPU_EXECUTED_MS     1000u
+#define LGA_GPU_IDLE_OFF_MS     500u            /* from asked to switch itself off to having done it */
 #define LGA_GPU_NEVER           0xffffffffu
 
 struct lga_gpu_boot_hw {
@@ -54,6 +60,7 @@ struct lga_gpu_boot_hw {
 	void (*ring)(void *ctx);                        /* the firmware told to look at its ring */
 	void (*flush)(void *ctx);                       /* everything written so far is out */
 	void (*wait_ms)(void *ctx, uint32_t ms);
+	uint32_t (*stop)(void *ctx);                    /* the monitor's other call: 0 for done */
 };
 
 struct lga_gpu_boot_state {
@@ -169,6 +176,32 @@ lga_gpu_boot_health(const struct lga_gpu_boot_hw *hw, struct lga_gpu_boot_state 
 	}
 	return pvr_kccb_result(&hw->share, &s->share, (uint32_t)slot) == 1 ? NULL :
 	       "the firmware executed the second command and reported an error";
+}
+
+/* `answers`: the firmware still does, and is asked to finish and switch itself off first; one that does not is not
+ * waited for. NULL with the core off; else why it is still on */
+static inline const char *
+lga_gpu_boot_stop(const struct lga_gpu_boot_hw *hw, struct lga_gpu_boot_state *s, bool answers)
+{
+	static const uint32_t off[2] = { PVR71_POWER_OFF, 1 };
+	const char *why;
+
+	if (!s->running) {
+		return "the firmware is not running: nothing to stop";
+	}
+	if (answers && pvr_kccb_post(&hw->share, &s->share, PVR71_CMD_POWER, off, 2, 0, hw->flush) >= 0) {
+		hw->ring(hw->share.ctx);
+		for (uint32_t ms = 0; ms < LGA_GPU_IDLE_OFF_MS &&
+		    hw->share.rd32(hw->share.ctx, s->share.sysdata + PVR71_SD_POWER) != 0; ms++) {
+			hw->wait_ms(hw->share.ctx, 1);
+		}
+	}
+	if ((s->refused = hw->stop(hw->share.ctx)) != 0) {
+		return "the secure monitor refused to stop the firmware: the core is left on";
+	}
+	s->running = false;
+	why = hw->power(hw->share.ctx, false);
+	return why;
 }
 
 #endif /* _HAKIOS_LGA_GPU_BOOT_H_ */

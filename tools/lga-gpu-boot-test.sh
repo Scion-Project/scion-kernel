@@ -15,7 +15,7 @@ build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_gpu_boot_test.c -o "$2"
 }
 mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_boot.h drivers/soc/lga/gpu/hakios.lga_gpu_fw.h \
-	drivers/soc/lga/gpu/hakios.lga_gpu_ta.h drivers/gpu/pvr/hakios.pvr_*.h "$tmp/src/"
+	drivers/soc/lga/gpu/hakios.lga_gpu_ta.h drivers/gpu/pvr/hakios.pvr_*.h drivers/gpu/pvr/queue/hakios.pvr_fwif_71_job.h "$tmp/src/"
 build "$tmp/src" "$tmp/lga_gpu_boot_test"
 "$tmp/lga_gpu_boot_test"
 
@@ -69,8 +69,10 @@ mistake hakios.lga_gpu_boot.h '	if (s->trouble == 0) {
 mistake hakios.lga_gpu_boot.h '		s->trouble = pvr_fwccb_first(&hw->share, &s->share);
 	}' '	}' 'trouble during the commands not looked for'
 mistake hakios.lga_gpu_boot.h '	hw->ring(hw->share.ctx);
-' '' 'a command without the ring'
-mistake hakios.lga_gpu_boot.h '	if (!s->running) {' '	if (0) {' 'commands for a firmware that is not running'
+	s->taken' '	s->taken' 'a command without the ring'
+mistake hakios.lga_gpu_boot.h '	if (!s->running) {
+		return "the firmware is not running: nothing asked' '	if (0) {
+		return "the firmware is not running: nothing asked' 'commands for a firmware that is not running'
 mistake hakios.lga_gpu_boot.h '	if (lga_gpu_boot_command(hw, s, PVR71_CMD_HEALTH) < 0) {
 		return "the firmware did not take \"are you there\" off its ring";
 	}' '	(void)lga_gpu_boot_command(hw, s, PVR71_CMD_HEALTH);' 'a second command behind one that was not taken'
@@ -79,4 +81,18 @@ mistake hakios.lga_gpu_boot.h '	if (s->executed_ms == LGA_GPU_NEVER) {' '	if (0)
 mistake hakios.lga_gpu_boot.h '== 1 ? NULL :' '>= -1 ? NULL :' 'an error bit beside executed taken for success'
 mistake hakios.lga_gpu_boot.h '		if (waited == ms) {' '		if (waited > ms) {' 'a millisecond too many'
 mistake hakios.lga_gpu_boot.h '	return s->taken_ms == LGA_GPU_NEVER ? -1 : slot;' '	return slot;' 'a command not taken called taken'
+# stopping
+B=hakios.lga_gpu_boot.h
+mistake $B '#define LGA_GPU_SMC_STOP        2u' '#define LGA_GPU_SMC_STOP        1u' 'the firmware started a second time for stopped'
+mistake $B 'static const uint32_t off[2] = { PVR71_POWER_OFF, 1 };' 'static const uint32_t off[2] = { PVR71_POWER_OFF, 0 };' 'a request to switch off that may be refused'
+mistake $B '	if (answers && pvr_kccb_post' '	if ((answers || 1) && pvr_kccb_post' 'a firmware that does not answer asked and waited for'
+mistake $B 'ms < LGA_GPU_IDLE_OFF_MS &&' 'ms < 5000 &&' 'ten times the wait for one that does not switch itself off'
+mistake $B '		hw->ring(hw->share.ctx);
+		for' '		for' 'the request to switch off without the ring'
+mistake $B '	if ((s->refused = hw->stop(hw->share.ctx)) != 0) {
+		return "the secure monitor refused to stop' '	if ((s->refused = hw->stop(hw->share.ctx)) != 0 && 0) {
+		return "the secure monitor refused to stop' 'the core switched off under a firmware that was not stopped'
+mistake $B '	s->running = false;
+	why = hw' '	why = hw' 'a stopped firmware taken for running'
+mistake $B '		return "the firmware is not running: nothing to stop";' '		;' 'a firmware stopped that does not run'
 echo "lga-gpu-boot-test: $n mistakes, all caught"

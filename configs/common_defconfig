@@ -226,7 +226,7 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the link to Trusty, the secure side's operating system on Google's Tensor phones: trusty=1 its build, API and FF-A ... [hakios.trusty.c]
 # CONFIG_HAKIOS_TRUSTY is not set
 
-# the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c, hakios.lga_gpu_boot.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
+# the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c, hakios.lga_gpu_boot.c, hakios.lga_gpu_work.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
 # CONFIG_HAKIOS_LGA_GPU is not set
 
 # the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_crypto.c, hakios.ufshc_encrypt.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_serial.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]

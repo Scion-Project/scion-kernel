@@ -20,7 +20,8 @@ static struct {
 	uint32_t refuse, start_after, active_after, take_after, execute_after, rtn, take_max, trouble_at_start, trouble_later;
 	/* what happened */
 	bool power, started, ready_when_started;
-	unsigned starts, offs, rings, unflushed, wrong;
+	unsigned starts, stops, offs, rings, unflushed, wrong;
+	uint32_t no_stop, off_after;            /* the monitor will not; how long to switch itself off once asked */
 	uint32_t now, start_at, ring_at, taken, taken_at;
 	uint32_t types[4];
 } f;
@@ -88,6 +89,9 @@ firmware(void)
 			fw_message(f.trouble_later);
 		}
 	}
+	if (f.taken == 3 && f.off_after && f.now - f.taken_at >= f.off_after) {
+		mem[(at(SI + PVR71_SI_SYSDATA) + PVR71_SD_POWER) / 4] = 0;
+	}
 	if (f.taken == 2 && f.now - f.taken_at >= f.execute_after) {
 		mem[(rtn + 4) / 4] |= f.rtn;
 	}
@@ -140,7 +144,20 @@ ring(void *ctx)
 static void flush(void *ctx) { (void)ctx; f.unflushed = 0; }
 static void wait_ms(void *ctx, uint32_t ms) { (void)ctx; f.now += ms; firmware(); }
 
-static const struct lga_gpu_boot_hw hw = { { wr32, rd32, NULL }, power, start, ring, flush, wait_ms };
+static uint32_t
+stop(void *ctx)
+{
+	(void)ctx;
+	f.stops++;
+	f.wrong += !f.started || !f.power;
+	if (f.no_stop) {
+		return f.no_stop;
+	}
+	f.started = false;
+	return 0;
+}
+
+static const struct lga_gpu_boot_hw hw = { { wr32, rd32, NULL }, power, start, ring, flush, wait_ms, stop };
 
 static void
 fresh(void)
@@ -221,6 +238,35 @@ main(void)
 	fresh(); f.rtn = PVR71_RTN_EXECUTED | PVR71_RTN_POLL_FAILURE;
 	CHECK(lga_gpu_boot_start(&hw, &s) == NULL && lga_gpu_boot_health(&hw, &s) != NULL && s.executed_ms == 2);
 	CHECK(f.offs == 0 && f.wrong == 0);
+
+	CHECK(LGA_GPU_SMC == 0xc300000cu && LGA_GPU_SMC_START == 1u && LGA_GPU_SMC_STOP == 2u);
+	/* stopped: asked to switch itself off, and then the monitor, and then the core */
+	fresh(); f.take_max = 3; f.off_after = 4;
+	memset(&s, 0, sizeof(s));
+	CHECK(lga_gpu_boot_stop(&hw, &s, true) != NULL && f.stops == 0);
+	CHECK(lga_gpu_boot_start(&hw, &s) == NULL && lga_gpu_boot_health(&hw, &s) == NULL);
+	mem[(s.share.sysdata + PVR71_SD_POWER) / 4] = 2;
+	f.now = 1000; f.ring_at = 1000;
+	CHECK(lga_gpu_boot_stop(&hw, &s, true) == NULL && f.types[2] == 0x2abc00c8u && f.now == 1007 && f.stops == 1 && f.offs == 1 && !f.power && !s.running);
+	{
+		const uint32_t cmd = at(OS + PVR71_OI_KCCB) + 2 * PVR71_SZ_KCCB_CMD;
+		CHECK(m(cmd + 8) == 1 && m(cmd + 12) == 1);
+	}
+	CHECK(lga_gpu_boot_stop(&hw, &s, true) != NULL && f.stops == 1);
+	CHECK(lga_gpu_boot_start(&hw, &s) == NULL && f.starts == 2 && s.running);
+	/* it does not switch itself off: half a second, and stopped all the same */
+	fresh(); f.take_max = 3;
+	CHECK(lga_gpu_boot_start(&hw, &s) == NULL && lga_gpu_boot_health(&hw, &s) == NULL);
+	mem[(s.share.sysdata + PVR71_SD_POWER) / 4] = 2;
+	f.now = 1000;
+	CHECK(lga_gpu_boot_stop(&hw, &s, true) == NULL && f.now == 1500 && f.stops == 1 && f.offs == 1);
+	/* one that does not answer is not asked; a monitor that refuses leaves the core on */
+	fresh();
+	CHECK(lga_gpu_boot_start(&hw, &s) == NULL);
+	mem[(s.share.sysdata + PVR71_SD_POWER) / 4] = 2;
+	f.now = 1000; f.no_stop = 3;
+	CHECK(lga_gpu_boot_stop(&hw, &s, false) != NULL && s.refused == 3 && f.rings == 0 && f.now == 1000 && f.offs == 0 && f.power && s.running);
+	CHECK(f.wrong == 0);
 
 	printf("lga_gpu_boot_test: %d checks, %d failed\n", checks, failed);
 	free(mem);
