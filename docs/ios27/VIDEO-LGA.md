@@ -127,11 +127,77 @@ through the ordinary SMMU. Whether a Pixel 10 as sold lets the codec run that wa
 
 **2. The codec's other memory goes through `inf_smmu`.** The scratch area, the stream, the references and the pictures are all
 addresses behind that SMMU, whichever way the firmware starts. This kernel has no driver for it, storage uses the same one,
-and how the boot loader leaves it is not known. A mistake there takes the root file system away. It needs its own driver, for
-this block's fourteen stream ids only, written together with whoever owns storage's.
+and how the boot loader leaves it is not known. A mistake there takes the root file system away. The next section is the design.
 
 **3. The work area's size is a guess.** NXP's driver lists 512 KB to 1.5 MB by core; `lga_vpu_hw.h` takes the largest and says
 `sized = false`. The block's own name settles it.
+
+## The SMMU it shares with storage: a design
+
+Facts and a plan. **No code here reads or writes `inf_smmu`**, and none should before the phone has answered question 1.
+
+What is known:
+
+| Fact | Source |
+|---|---|
+| One SMMUv3, registers `0x35100000`, 0x40000 bytes, "dma-coherent" (its own table reads are coherent with the processors' caches), stream ids of at most 16 bits | [DT] |
+| Its users: UFS (stream `0x8100`, marked "iommu-idmapped"), the PCIe port at `0x3c500000` (`0x8000`, marked the same), four general DMA engines (`0x8200` to `0x8203`), the memory compressor (`0x8300`), the 2D block (`0x8501`), the camera's blocks (`0x87xx`, `0x88xx`, `0x8cxx` to `0x8fxx`), and the codec (`0x89xx`) | [DT] |
+| Nobody else has a stream in `0x8900` to `0x89ff` | [DT] |
+| Google's boot loader hands over at EL2, and what Android has there (pKVM) is part of the kernel this one replaces: no hypervisor of Google's is left in front of these registers | `socs/lga/README.md` |
+| This kernel's UFS driver gives the host physical addresses and says nothing to the SMMU. So for stream `0x8100` it relies on either a bypass or a 1:1 table, left by the boot loader | `drivers/storage/ufs/hakios.ufshc.c` |
+
+What an SMMUv3 is made of (Arm IHI 0070): **one** stream table, found by `STRTAB_BASE` and `STRTAB_BASE_CFG`, for all the
+streams of the non-secure side; one command queue; and one switch, `CR0.SMMUEN`. Off, `GBPA` decides for every stream at
+once: pass, or refuse. On, a stream's 64-byte entry says refuse, pass or translate. The table's address can only be
+changed while the switch is off. The secure side has a table and a switch of its own, which is what request 1 above sets
+up; ours cannot see it.
+
+**What state the boot loader leaves it in for the codec's streams: not known**, from any source here. There are four cases, told
+apart by reading `CR0`, `CR0ACK`, `GBPA` and, if it is on, the table's address and two entries (`0x8100`'s and one of the codec's):
+
+| Found | The codec's streams | What could be done |
+|---|---|---|
+| A. Off, `GBPA` passes | pass: the codec's addresses are physical ones | No SMMU work is needed for a first picture. But nothing then confines the codec: a wrong address in a command, or a hostile stream that gets the better of the firmware, reads or writes any memory, the kernel's and storage's buffers included. Good for one test clip of our own, not for the web |
+| B. On, the codec's entries pass | as A | as A, and C's plan is open |
+| C. On, the codec's entries refuse, or are not there | every access is refused, and recorded if the event queue is on | the codec's own entries, below |
+| D. Off, `GBPA` refuses | refused, and so is storage | cannot be while UFS works |
+
+**Can the codec have a translation of its own without touching UFS's stream?** In B and C, yes as far as the architecture
+goes. A two-level table is split by the id's upper bits; with the usual split of 8, `0x8900` to `0x89ff` is one first-level
+descriptor, which only the codec uses, and UFS's is another (`0x81`). In a one-level table the entries are 64 bytes each and
+apart. The writes would be:
+
+1. A page table for the codec alone, in our memory, with only its buffers in it.
+2. A second-level table (or the fourteen entries) with every entry refusing, then the codec's fourteen pointing at that page table.
+3. The one first-level descriptor `0x89`, a single 8-byte store.
+4. On the shared command queue: "forget the entry" for those fourteen streams, then a sync, then "forget the translations"
+   for the codec's address space number only.
+
+In A it is **not** possible without touching storage. To translate anything the SMMU has to be switched on for everybody, so there
+would first have to be a whole table of ours in which `0x8100`, `0x8000`, `0x82xx` and `0x8300` pass, written before the switch, with UFS
+idle, and with the attributes of the accesses (cacheable, shareable) as `GBPA` gives them today: UFS here relies on coherent DMA.
+
+What could go wrong for storage, worst first:
+
+| Mistake | What storage sees |
+|---|---|
+| The switch turned on over a table where `0x8100` is missing or refuses | every UFS transfer fails at once; the root is gone, and nothing can be logged to it |
+| The switch turned off to change the table's address | UFS runs through `GBPA` meanwhile: refused, or passed with other attributes. With coherency lost, reads return **old data without an error**, which a file system then writes back. This is the case that can damage a disk, not just stop the phone |
+| The boot loader's table lies in memory it has since given away, and this kernel uses it for something else | the entry of `0x8100` changes to anything at any time. It has to be checked before anything is done, video or not: the table's address against this kernel's memory |
+| A wrong command, or a wrong producer index, on the shared queue | the queue stops with an error, and from then on no entry can be forgotten for anybody |
+| "Forget everything" used instead of the codec's own | slower for a moment, not wrong |
+| Two drivers that both write the queue | lost commands. So there is **one** SMMU driver, with a lock, and the codec asks it |
+| The codec powered off with accesses under way | the bus, and with it storage, can hang: `lga_vpu_look()` and the start step leave a busy block powered for this reason |
+
+The plan, each step a change of its own, with the phone's answer before the next:
+
+1. Read only: `CR0`, `CR0ACK`, `CR1`, `GBPA`, `IDR0`, `IDR1`, `STRTAB_BASE`, `STRTAB_BASE_CFG`, the queue's two indices, and from the table the
+   entries of `0x8100` and `0x8940`. The USB driver does the first three with its own SMMU already (`lga_usb_smmu_does()`).
+2. A driver in `drivers/iommu`, owned with storage's: the table's and the entries' arithmetic in plain C, tested against a model
+   that has a UFS stream running and fails if that stream's entry, its attributes or its answers ever change.
+3. In B or C: the codec's entries as above. In A: a first test with physical addresses and our own clip; the switch only after a full
+   backup of the phone, first on a boot whose root is in memory with UFS never started, then with UFS mounted read-only.
+4. Only then a session, and a device that iOS can see.
 
 ## What only a phone can say
 
