@@ -9,7 +9,7 @@ A5LOG	arg	a5log	User space	k	a5xelte_emmc.c
 A5TOUCHBUS	arg	a5touchbus	User space	k	a5xelte_touch.c	
 A5TOUCHLOG	arg	a5touchlog	User space	k	a5xelte_touch.c	
 A5TOUCHPROBE	arg	a5touchprobe	User space	k	a5xelte_touch.c	
-ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_wifi_phone.c,hakios.ufshc.lga.h	
+ABL_FDT	arg	abl_fdt	Storage and APFS	k	hakios.lga_vpu_service.c,hakios.lga_wifi_phone.c,hakios.ufshc.lga.h	
 ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eight steps (1 only looks, 7 plays a tone, 8 serves iOS); 0 or none: left alone
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
@@ -417,23 +417,27 @@ KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
-LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
-LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
+LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
+LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
+LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
 LGA_FLASH	arg	lga_flash	User space	k	hakios.lga_flash.c	a look: the enable pad high, the chip's ID and registers read and said, the pad low again
 LGA_FLASH_MA	arg	lga_flash_ma	User space	k	hakios.lga_flash.c	
 LGA_FLASH_MAX_S	arg	lga_flash_max_s	User space	k	hakios.lga_flash.c	
 LGA_FLASH_MS	arg	lga_flash_ms	User space	k	hakios.lga_flash.c	
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
+LGA_GSA	arg	lga_gsa	User space	k	hakios.lga_gsa.c	a look, reading only: the version, the size, what is waiting, whether the SMMU lets a buffer through
 LGA_HAPTIC	arg	lga_haptic	Haptics and torch	k	hakios.lga_haptic.c	off, as any number not here: nothing made, nothing touched
 LGA_HAPTIC_MAX	arg	lga_haptic_max	Haptics and torch	k	hakios.lga_haptic.c	the cap on strength, 1 to 10000 (default 6000: 6.6 V across the motor at most; 10000: 8 V)
 LGA_HAPTIC_MS	arg	lga_haptic_ms	Haptics and torch	k	hakios.lga_haptic.c	
 LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c	
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
-LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
-LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
-LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
+LGA_KEYS	arg	lga_keys	Touch and buttons	k	hakios.lga_keys.c	off, as any number not here: no pad read
+LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
+LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
+LGA_PANEL_HZ	arg	lga_panel_hz	User space	k	hakios.lga_panel.c	the rate set once the panel has answered
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
 LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
@@ -442,7 +446,10 @@ LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c
 LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a panic does not restart the phone: its text stays on the screen (hold Power to leave)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
+LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
+LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
 LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
 LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone
@@ -612,7 +619,7 @@ REGTRACE	arg	regtrace	CPU, memory and boot	k	(patch)
 RETURN_CPU	arg	return_cpu	CPU, memory and boot	k	loader_return.c	
 RETURN_PANIC	arg	return_panic	CPU, memory and boot	k	loader_return.c	
 ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read only
-ROOTRW	arg	rootrw	CPU, memory and boot	k	(patch)	
+ROOTRW	arg	rootrw	Storage and APFS	k	(patch),hakios.ufs_dev.c	
 RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c,starlte_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 RTC_PMIC_SET	arg	rtc_pmic_set	CPU, memory and boot	k	(patch)	
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
@@ -883,7 +890,7 @@ TORCH_MA	arg	torch_ma	User space	k	starlte_torch.c
 TORCH_MAX_S	arg	torch_max_s	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c,starlte_torch.c	
 TORCH_SECS	arg	torch_secs	Haptics and torch	k	hakios.s2mpb02_torch.c,hakios.torch.c	
 TOUCH_COALESCE	arg	touch_coalesce	Touch and buttons	k	hakios.input.c	a reader that falls behind gets the newest pending MOVE of a finger, never a lost DOWN/UP. Off by default
-TOUCH_DARK_POLL	arg	touch_dark_poll	Touch and buttons	k	hakios.s6sy761.c	
+TOUCH_DARK_POLL	arg	touch_dark_poll	Touch and buttons	k	hakios.lga_touch.c,hakios.s6sy761.c	
 TOUCH_FAULT	arg	touch_fault	User space	u	inject.c	the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 TOUCH_FLIP	arg	touch_flip	Touch and buttons	k	hakios.goodix.c	
 TOUCH_LAT	arg	touch_lat	GPU and display	ku	HakiosMetalCA.m,MiniIOMobileFramebuffer.cpp,eagl.c,hakios.goodix.c,hakios.gpu.cpp,hakios.input.c,inject.c,inject_sb.c	logs each wait of 1 ms or more as tl: f KIND US at US, for tools/frames.py
@@ -903,6 +910,7 @@ UFS_NATIVE_BUFFER	hex	ufs_native_buffer	Storage and APFS	k	hakios.ufshc_shared.c
 UFS_NATIVE_CACHED	arg	ufs_native_cached	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_CHECK	arg	ufs_native_check	Storage and APFS	k	hakios.ufs.c	what this kernel's own driver reads is what the loader reads, byte for byte
 UFS_NATIVE_COLD	arg	ufs_native_cold	Storage and APFS	k	hakios.ufshc.c	
+UFS_NATIVE_ENCRYPT	arg	ufs_native_encrypt	Storage and APFS	k	hakios.ufs_rw.c	what those are encrypted with by the host: 0 nothing, 1 look, 3 keys tried, 4 the partition encrypted
 UFS_NATIVE_H8EXIT	arg	ufs_native_h8exit	Storage and APFS	k	hakios.ufshc.c	the Pixel 10's host: the link out of Hibern8 before NOP OUT (off by default; where ABL's shutdown left it)
 UFS_NATIVE_HANG	arg	ufs_native_hang	Storage and APFS	k	hakios.ufshc_shared.c	
 UFS_NATIVE_LEAVE	arg	ufs_native_leave	Storage and APFS	k	hakios.ufshc_shared.c	
@@ -917,7 +925,7 @@ UFS_NATIVE_TEST	arg	ufs_native_test	Storage and APFS	k	hakios.ufs_own.c	own mode
 UFS_NATIVE_VERIFY	arg	ufs_native_verify	Storage and APFS	k	hakios.ufs_takeover.c	
 UFS_NATIVE_WRITE	arg	ufs_native_write	Storage and APFS	k	hakios.ufs_own.c	own mode: the one partition that takes writes, through /dev/rufs_NAME (never EFS, BOOT, PARAM ...)
 UFS_PROBE	arg	ufs_probe	Loader	l	loader.c	
-UFS_ROOT	arg	ufs_root	CPU, memory and boot	k	(patch),frankel_stubs.c	
+UFS_ROOT	arg	ufs_root	Storage and APFS	k	(patch),frankel_stubs.c,hakios.ufs_dev.c	
 UFS_WRITE_GUID	arg	ufs_write_guid	Loader	l	loader.c	
 UFSCACHE	arg	ufscache	User space	k	herolte_ufs.c,sweet_ufs.c	
 UFSHB	arg	ufshb	CPU, memory and boot	k	(patch)	
@@ -964,6 +972,7 @@ VIRTIO_NET_VSOCK	arg	virtio_net_vsock	Network	k	hakios.virtio_net.c
 VIRTIO_NET_WIFI	arg	virtio_net_wifi	Network	k	hakios.virtio_net.c	iOS is told that en0 is a radio, the way the phone's is (hakios.net.c, hakios.wlan.cpp, hakios.apple80211.c), and a station of this file's stands
 VIRTIO_POLL	arg	virtio_poll	User space	k	hakios.virtio.c	
 VIRTIO_SOUND	arg	virtio_sound	Audio and battery	k	hakios.virtio_sound.c	
+VM_SWAPIN_IO	arg	vm-swapin-io	CPU, memory and boot	k	(patch)	
 WALLPAPER_CACHE	arg	wallpaper_cache	User space	u	inject_sb.c	the window that shows the wallpaper rasterized by the window server (CALayer's shouldRasterize), drawn from one texture instead of composed again
 WALLPAPER_FREEZE	arg	wallpaper_freeze	User space	u	inject_sb.c	the wallpaper as one still picture
 WDT	arg	wdt	User space	l	wdt_exynos.c	the Galaxy S9's hardware watchdog is not armed (a restart still goes to recovery: INFORM3 is written)

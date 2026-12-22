@@ -434,6 +434,7 @@ ksample_us	k
 ktrace-bg	k
 lga_amp	k
 lga_cpm	k
+lga_display	k
 lga_dpu	k
 lga_fb_dump	k
 lga_flash	k
@@ -442,15 +443,18 @@ lga_flash_max_s	k
 lga_flash_ms	k
 lga_gpio	k
 lga_gpu	k
+lga_gsa	k
 lga_haptic	k
 lga_haptic_max	k
 lga_haptic_ms	k
 lga_haptic_wave	k
 lga_i2c	k
+lga_keys	k
 lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
+lga_panel_hz	k
 lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k
@@ -459,7 +463,10 @@ lga_restart_after	k
 lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
+lga_touch	k
+lga_touch_trace	k
 lga_usb	k
+lga_vpu	k
 lga_wifi	k
 lga_wifi_coherent	k
 lga_wifi_phy	k
@@ -937,6 +944,7 @@ ufs_native_buffer	k
 ufs_native_cached	k
 ufs_native_check	k
 ufs_native_cold	k
+ufs_native_encrypt	k
 ufs_native_h8exit	k
 ufs_native_hang	k
 ufs_native_leave	k
@@ -1002,6 +1010,7 @@ virtio_net_vsock	k
 virtio_net_wifi	k
 virtio_poll	k
 virtio_sound	k
+vm-swapin-io	k
 wallpaper_cache	u
 wallpaper_freeze	u
 wdt	l

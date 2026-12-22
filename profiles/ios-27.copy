@@ -348,6 +348,19 @@ drivers/media/wave6/hakios.wave6_cmd.h bsd/dev/hakios.wave6_cmd.h
 drivers/media/wave6/hakios.wave6_mem.h bsd/dev/hakios.wave6_mem.h
 drivers/media/wave6/hakios.wave6_dec.h bsd/dev/hakios.wave6_dec.h
 drivers/media/wave6/hakios.wave6_enc.h bsd/dev/hakios.wave6_enc.h
+# the Pixel 10's Wi-Fi (lga_wifi=): its steps, and the readers of what the phone's own Android has for its radio (the boot loader's
+# tree, files of a logical partition in super). hakios.radio_port.h is hakios.lx.c's and hakios.brcmfmac.c's on every board
+drivers/wifi/lx/hakios.radio_port.h bsd/dev/hakios.radio_port.h
+drivers/wifi/lx/hakios.mac_scrub.h bsd/dev/hakios.mac_scrub.h
+drivers/wifi/lga/hakios.lga_wifi.c bsd/dev/hakios.lga_wifi.c optional scion_frankel
+drivers/wifi/lga/hakios.lga_wifi_phone.c bsd/dev/hakios.lga_wifi_phone.c optional scion_frankel
+drivers/wifi/lga/hakios.lga_wifi_internal.h bsd/dev/hakios.lga_wifi_internal.h
+drivers/wifi/lga/hakios.lga_wifi_plan.h bsd/dev/hakios.lga_wifi_plan.h
+drivers/wifi/brcmfmac/hakios.bcm4383.h bsd/dev/hakios.bcm4383.h
+drivers/storage/super/hakios.vendor_file.c bsd/dev/hakios.vendor_file.c optional scion_frankel
+drivers/storage/super/hakios.vendor_file.h bsd/dev/hakios.vendor_file.h
+drivers/storage/super/hakios.lpro.h bsd/dev/hakios.lpro.h
+drivers/soc/fdt/hakios.fdt_ro.h bsd/dev/hakios.fdt_ro.h
 # the Pixel 10's video codec, first steps (lga_vpu=): powered, looked at, powered off
 drivers/media/lga/hakios.lga_vpu.c bsd/dev/hakios.lga_vpu.c optional scion_frankel
 drivers/media/lga/hakios.lga_vpu_hw.h bsd/dev/hakios.lga_vpu_hw.h
@@ -364,16 +377,3 @@ drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
 drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
 drivers/display/dpu/lga/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
 drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
-# the Pixel 10's Wi-Fi (lga_wifi=): its steps, and the readers of what the phone's own Android has for its radio (the boot loader's
-# tree, files of a logical partition in super). hakios.radio_port.h is hakios.lx.c's and hakios.brcmfmac.c's on every board
-drivers/wifi/lx/hakios.radio_port.h bsd/dev/hakios.radio_port.h
-drivers/wifi/lx/hakios.mac_scrub.h bsd/dev/hakios.mac_scrub.h
-drivers/wifi/lga/hakios.lga_wifi.c bsd/dev/hakios.lga_wifi.c optional scion_frankel
-drivers/wifi/lga/hakios.lga_wifi_phone.c bsd/dev/hakios.lga_wifi_phone.c optional scion_frankel
-drivers/wifi/lga/hakios.lga_wifi_internal.h bsd/dev/hakios.lga_wifi_internal.h
-drivers/wifi/lga/hakios.lga_wifi_plan.h bsd/dev/hakios.lga_wifi_plan.h
-drivers/wifi/brcmfmac/hakios.bcm4383.h bsd/dev/hakios.bcm4383.h
-drivers/storage/super/hakios.vendor_file.c bsd/dev/hakios.vendor_file.c optional scion_frankel
-drivers/storage/super/hakios.vendor_file.h bsd/dev/hakios.vendor_file.h
-drivers/storage/super/hakios.lpro.h bsd/dev/hakios.lpro.h
-drivers/soc/fdt/hakios.fdt_ro.h bsd/dev/hakios.fdt_ro.h
