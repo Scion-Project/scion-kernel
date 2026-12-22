@@ -245,8 +245,14 @@ jobs:
         run: sh tools/s6e3ha8-rx-test.sh
       - name: "The Galaxy S9 panel's state read back (hakios.s6e3ha8_state.h, kern.hakios.panel_state): every byte of CA/B1/DF/DE/DD drifting changes the line, a missing read is not as sent; every broken variant caught (sanitizers)"
         run: sh tools/s6e3ha8-state-test.sh
-      - name: The Pixel 10 panel's table (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the DSI host's command words (sanitizers)
+      - name: The Pixel 10 panel's tables (hakios.gs_panels.h) and the driver's arithmetic (hakios.lga_panel.h) - revisions, every level's DBV inside the normal range, the 0x51 bytes, the refresh-rate and sleep commands against Google's, the list of commands that may be sent gone through byte by byte, each as its DSI packet - and forty-four mistakes each caught (sanitizers)
         run: sh tools/lga-panel-test.sh
+      - name: A panel's refresh as time (hakios.disp_timing.h) - the period of 60 and 120 Hz to the nanosecond, the refresh a time falls in, whether a DSI link carries a compressed picture at a rate - and twenty-five mistakes each caught (sanitizers)
+        run: sh tools/disp-timing-test.sh
+      - name: The display core's pacing (hakios.disp_pacing.h) - one frame a refresh on the panel's tearing-effect pulse, on a timer when there is none, no frame while the panel sleeps or nothing was drawn, a frame forced when the controller never says done - against simulated panels at 60 and 120 Hz, and fifty-three mistakes each caught (sanitizers)
+        run: sh tools/disp-pacing-test.sh
+      - name: The Pixel 10's display controller (hakios.dc9x00.h) against a model that keeps the registers written apart from the registers in use - the boot loader's layer taken over with no blank frame, a buffer changed only under its switch, every store on the list - and seventy-seven mistakes each caught (sanitizers)
+        run: sh tools/dc9x00-test.sh
       - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)
         run: sh tools/mfc-check-test.sh
       - name: "The Exynos video codec block's stream reader and firmware rules (hakios.mfc_stream.h, hakios.mfc_fw.h): recorded and made parameter sets, hostile bytes, a session's memory, the firmware read from ext4 images, and every variant broken on purpose caught (sanitizers)"

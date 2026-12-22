@@ -26,6 +26,10 @@
  *   private/google-modules/display/common/gs_panel/gs_panel_funcs_defaults.c   (gs_panel_get_panel_rev: the build code)
  *   private/google-modules/display/common/gs_panel/gs_panel.c      (ext_info_regs: 0xDA 0xDB 0xDC 0xA1)
  *
+ * and, from the same two panel drivers, the commands a panel is told its refresh rate with (flea_change_frequency(),
+ * fleb_change_frequency()) and is put to sleep and woken with (flea_off_cmds, fleb_off_cmds, the two init lists' first
+ * command and the enable functions' last).
+ *
  * Which of the two a frankel carries is in its device tree (lga-frankel-display.dtsi lists both, with DSI at 756 Mbps:
  * "google,gs-flea" and "google,gs-fleb"), chosen by the boot loader; nothing read here says which a given phone has.
  * The struct and its layout are Scion's; the numbers are Google's. Plain C, no kernel header (tools/arch-layers.conf: a
@@ -51,6 +55,7 @@
 #define GS_REV_UNKNOWN          0xFF    /* any other value: Google's driver takes it as the latest revision */
 
 /* the DCS registers Google's driver reads the panel's identity from (gs_panel.c ext_info_regs), and the brightness */
+#define GS_DCS_GET_POWER_MODE   0x0A    /* bit 4 sleep out, bit 2 display on */
 #define GS_DCS_EXTINFO_0        0xDA
 #define GS_DCS_EXTINFO_1        0xDB    /* the build code */
 #define GS_DCS_EXTINFO_2        0xDC
@@ -65,6 +70,21 @@ struct gs_panel_brightness {
 	uint16_t dbv_140_nits;          /* default_brightness, "dbv_for_140_nits" */
 };
 
+/* one DCS command of a sequence: its bytes (the first is the command), and how long to wait after it */
+#define GS_PANEL_CMD_BYTES      3
+#define GS_PANEL_SEQ_CMDS       4
+struct gs_panel_cmd {
+	uint8_t len;
+	uint8_t bytes[GS_PANEL_CMD_BYTES];
+	uint16_t wait_ms;
+};
+struct gs_panel_seq {
+	uint8_t count;
+	struct gs_panel_cmd cmd[GS_PANEL_SEQ_CMDS];
+};
+
+#define GS_REV_NONE             0xFE    /* no revision (hz_more_rev: every revision's rate is set by hz_60/hz_120 alone) */
+
 struct gs_panel_fact {
 	const char *name;               /* the device tree's label */
 	const char *compatible;
@@ -78,6 +98,10 @@ struct gs_panel_fact {
 	uint8_t lanes;
 	struct gs_panel_brightness late;        /* the first configuration: Google's driver takes it for MP phones */
 	struct gs_panel_brightness early;       /* the prototypes' (flea: below EVT1; fleb: PROTO1 and PROTO1.1 only) */
+	struct gs_panel_seq hz_60, hz_120;      /* the panel told its refresh rate */
+	uint8_t hz_more_rev;            /* the revision Google's driver sends more to with a rate (a long table of its own):
+	                                 * a rate is not set on it here. GS_REV_NONE: no such revision */
+	struct gs_panel_seq off, on;            /* display off and sleep in; sleep out and display on */
 };
 
 #define GS_PANEL_FLEA   0
@@ -99,6 +123,15 @@ static const struct gs_panel_fact gs_panels[GS_PANEL_COUNT] = {
 		          .nits_min = 1, .nits_max = 1400, .hbm_nits_max = 2000, .dbv_140_nits = 1225 },
 		.early = { .dbv_min = 184, .dbv_max = 3427, .hbm_min = 3428, .hbm_max = 4095,
 		           .nits_min = 2, .nits_max = 1200, .hbm_nits_max = 1800, .dbv_140_nits = 1290 },
+		/* flea_change_frequency(): test_key_enable, 0x83 with 0x08 for 60 Hz and 0x00 for 120, panel_update,
+		 * test_key_disable */
+		.hz_60 = { 4, { { 3, { 0xF0, 0x5A, 0x5A }, 0 }, { 2, { 0x83, 0x08 }, 0 }, { 2, { 0xF7, 0x2F }, 0 }, { 3, { 0xF0, 0xA5, 0xA5 }, 0 } } },
+		.hz_120 = { 4, { { 3, { 0xF0, 0x5A, 0x5A }, 0 }, { 2, { 0x83, 0x00 }, 0 }, { 2, { 0xF7, 0x2F }, 0 }, { 3, { 0xF0, 0xA5, 0xA5 }, 0 } } },
+		.hz_more_rev = GS_REV_NONE,
+		/* flea_off_cmds: display off, then sleep in and 120 ms; flea_init_cmds' first: sleep out and 120 ms; flea_enable()'s
+		 * last: display on */
+		.off = { 2, { { 1, { 0x28 }, 0 }, { 1, { 0x10 }, 120 } } },
+		.on = { 2, { { 1, { 0x11 }, 120 }, { 1, { 0x29 }, 0 } } },
 	},
 	[GS_PANEL_FLEB] = {
 		/* panel-gs-fleb.c: the same names, fleb_modes, fleb_dsc_cfg, MIPI_DSI_FREQ_MBPS_DEFAULT/ALTERNATIVE, gs_fleb,
@@ -114,6 +147,15 @@ static const struct gs_panel_fact gs_panels[GS_PANEL_COUNT] = {
 		          .nits_min = 1, .nits_max = 1400, .hbm_nits_max = 2000, .dbv_140_nits = 1870 },
 		.early = { .dbv_min = 1, .dbv_max = 3628, .hbm_min = 3629, .hbm_max = 3939,
 		           .nits_min = 2, .nits_max = 1200, .hbm_nits_max = 1800, .dbv_140_nits = 1816 },
+		/* fleb_change_frequency(): 0x2F with 0x02 for 60 Hz and 0x00 for 120, then an empty command "for flush"; at
+		 * PANEL_REVID_EVT1_1 a 71-byte 0xA9 goes between the two, which is not sent from here */
+		.hz_60 = { 2, { { 2, { 0x2F, 0x02 }, 0 }, { 1, { 0x00 }, 0 } } },
+		.hz_120 = { 2, { { 2, { 0x2F, 0x00 }, 0 }, { 1, { 0x00 }, 0 } } },
+		.hz_more_rev = GS_REV_EVT1_1,
+		/* fleb_off_cmds: display off and 100 ms, sleep in and 120 ms; fleb_init_cmds' sleep out and 120 ms; fleb_enable()'s
+		 * last: display on */
+		.off = { 2, { { 1, { 0x28 }, 100 }, { 1, { 0x10 }, 120 } } },
+		.on = { 2, { { 1, { 0x11 }, 120 }, { 1, { 0x29 }, 0 } } },
 	},
 };
 

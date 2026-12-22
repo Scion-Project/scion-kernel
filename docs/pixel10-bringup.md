@@ -111,25 +111,89 @@ and writes its log to ramoops' console zone. What it cannot say: why a frame did
 | Linux `drivers/gpu/drm/verisilicon` at 05441d697f7f | mainline DC-series driver; Kconfig `depends on RISCV`. Whether it covers a DC9x00 is **not established** | GPL-2.0-only | facts only |
 | `lga-dpu.dtsi`, `lga-smmu.dtsi` through `scion-soc-lga`'s README | addresses, layers, SMMU | GPL-2.0 | facts, as already recorded |
 
-## The frame kicker (`lga_kick=HZ`)
+## The display driver (`hakios.lga_dpu.c`, on by default on the phone)
 
-`drivers/display/dpu/lga/hakios.lga_dpu.c`, built into the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_DPU=y` in `scion-soc-lga`'s `lga.config`, `default n`
-elsewhere), off until `lga_kick=` asks (`mkimage.sh -K` asks for 30). A thread call every 1/HZ seconds writes `OUTPUT0_START` (0xB6000) = 1 and then
-`OUTPUT0_SW_CONFIG` (0xB6004) = 1 (fact 4), reads `DEBUG_DSI0_FRAME_CNT` (0xB6434) before and after (fact 6), and starts the next frame only when the counter
-has moved since the last kick or four periods have passed. It writes nothing unless the chip id (0x20) is 0x9400 and output 0 is in command mode
-(0xB6008 bit 1). The first eight kicks log their writes and the counter; then every five seconds `lga_kick: N kicks, frame counter C (+D in 5 s)`, with
-"IT DID NOT MOVE" when D is 0. The buffer it makes visible is the one the kernel and CoreAnimation already draw into (MiniIOMobileFramebuffer takes
-ABL's buffer through the boot arguments): no framebuffer driver of its own is needed.
+**Written, compiled and host-tested against a model; not seen on a Pixel 10.** The panel is a command-mode one: it keeps its own copy of the picture and
+shows a new one only when the controller sends it, and the DC9x00 sends a frame only when told (fact 4). So the boot loader's picture stays on the glass
+whatever is drawn into its buffer, until something starts frames. The driver is in parts, one responsibility each:
 
-QEMU (`qemu/run-lga-ufs.sh`): RAM stands where the controller would be (`lga_dpu=0x90000000`, chip id and command mode put there by `-device loader`).
-The log shows the identity line, `a frame of output 0 every 33 ms`, `kick 1: wrote b6000 <- 1, b6004 <- 1; frame counter 0 before, 0 after` for eight kicks, then
-about 30 kicks per five seconds with the counter at 0: nothing counts frames in RAM, so QEMU shows the writes and the reporting, and **nothing about whether a
-frame starts**. That is the phone's to say.
+| File | What |
+|---|---|
+| `drivers/display/core/hakios.disp_core.h`, `.c` | the display core, shared by every SoC: a controller's driver registers a table (`struct hakios_disp_ops`), a panel's driver another (`struct hakios_disp_panel_ops`), and the display service calls `hakios_disp_present / _latched / _refreshes / _hz / _power / _set_hz`. The Galaxy S9's DECON is behind the same table (`hakios.exynos_disp.c`) |
+| `drivers/display/core/hakios.disp_pacing.h` | plain C: one frame a refresh. On the panel's tearing-effect pulse when the controller reports it, on a timer when not; no frame while the panel sleeps, none when nothing was drawn (once the display service presents), a frame forced when the controller never says "done" |
+| `drivers/display/core/hakios.disp_timing.h` | plain C: a refresh as nanoseconds (60 and 120 Hz), and whether a DSI link carries a compressed picture at a rate |
+| `drivers/display/dpu/lga/hakios.dc9x00_regs.h`, `hakios.dc9x00.h` | plain C: the controller's registers and the list of the ones this kernel may store to; taking over the boot loader's layer, showing another buffer on it, starting a frame, reading what the controller reported |
+| `drivers/display/dpu/lga/hakios.lga_dpu.c` | the kernel side: maps the controller, checks who it is, registers with the core |
+| `drivers/display/dpu/lga/hakios.lga_dpu_report.c` | `lga_fb_dump=1`: the layers and the SMMU as the boot loader left them, in the log |
+| `drivers/soc/lga/board/hakios.lga_board.h` | is this a Pixel 10 or QEMU running its kernel (the device tree's `/arm-io` `device_type`, which the loader sets to its platform's name) |
 
-## The panel's brightness (`lga_panel=`)
+**What it does at start**, on the phone (in QEMU nothing is mapped unless `lga_dpu=BASE` says where RAM stands in for the controller):
 
-`drivers/display/panel/lga/hakios.lga_panel.c`, with its arithmetic in `hakios.lga_panel.h` and the panels' facts in `hakios.gs_panels.h`. Built into the
-Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`, `default n`), off until `lga_panel=` asks. **Written and host-tested; not run on a Pixel 10.**
+1. reads the chip id (0x20: has to be 0x9400) and output 0's mode (0xB6008 bit 1: has to be command mode), or nothing is ever written;
+2. reads the controller's SMMU's `CR0` and `CR0ACK` (reads only, ever): with the SMMU off a layer's address is physical memory; with it on, or between
+   the two, it is the SMMU's own and no other buffer can be shown (the boot loader's buffer still is, and frames are still started);
+3. takes over the one layer the boot loader left on, **as it is**: exactly one layer on, linear, unrotated, 32-bit, or none is taken. Nothing is
+   written, so the panel never goes blank;
+4. registers with the display core, which starts a frame every refresh.
+
+**A frame** (`dc9x00_frame_start`): the three register switches (the layer's `LAYERn_CONFIG` bit 0, `PANEL0_CONFIG`, `OUT0_CONFIG`) are set, `FRM_START` is
+cleared in `BE_INTR_STATUS` (write 1), then `OUTPUT0_START` = 1 and `OUTPUT0_SW_CONFIG` = 1 (fact 4). **Another buffer** (`dc9x00_show`): the layer's switch
+off, its address (low and high) and stride stored, the switch on again; the size, the format and everything else stay the boot loader's. The complete list
+of registers ever stored to is `dc9x00_may_write()`: those seven and the read selectors. The mux, the DSC, the clocks, the output path, the interrupt enables,
+the SMMU and every rail are never written.
+
+**Vsync without interrupts.** The controller's interrupts reach the GIC through an interrupt aggregator this kernel has no driver for, so they are not
+used: `BE_INTR_STATUS` (0x80008) is read at each look and what was seen cleared. At first the pacer looks every half millisecond, which tells a 60 Hz
+panel from a 120 Hz one by the pulses' spacing; once it has the pulse it looks a sixteenth of a period after one is due and every eighth of a period
+after that until it comes, so a frame starts within an eighth of a period of the pulse. With four pulses missed in a row it looks quickly again, and
+with none for 120 refreshes it settles on a timer and the frame counter (0xB6434) until the rate is set or the panel woken. On the pulse it looks once
+a refresh, so a panel that changed its rate unasked would not be noticed: the panel's driver says when it changes one (`hakios_disp_mode_changed`).
+
+| Boot argument | What |
+|---|---|
+| `lga_display=0` | not started: the boot loader's picture stays |
+| `lga_kick=HZ` | the plain way, as before: a frame every 1/HZ s on a timer alone, the pulse not looked for (`mkimage.sh -K` asks for 30) |
+| `lga_fb_dump=1` | the layers and the SMMU's state, once, in the log |
+| `lga_dpu=BASE` | the controller elsewhere: RAM, in QEMU (`qemu/run-lga-ufs.sh`) |
+
+**Checked on a computer**: `tools/disp-timing-test.sh` (25 mistakes each caught), `tools/disp-pacing-test.sh` (simulated panels at 60 and 120 Hz with
+jitter, lost pulses and a controller that never says done; 53 mistakes), `tools/dc9x00-test.sh` (a model that keeps the registers written apart from the
+registers in use and counts every blank frame, every buffer changed under a switch that was on, every store off the list; 77 mistakes); every kernel file
+compiles against the S9's ios-16.5 and ios-27 trees (`tools/ios27/ksyntax.py`). The per-frame order agrees with what another port of this controller
+family replays on a Pixel 11 ([hesm4tt/ios-cubs](https://github.com/hesm4tt/ios-cubs), MIT; nothing copied).
+
+**Not known until a phone runs it**, each with what the log will say:
+
+- whether the boot loader leaves the DPU's SMMU on (`lga_dpu: layer N taken over ... (physical: the SMMU is off)` or `the SMMU's address`);
+- whether `BE_INTR_STATUS` latches the tearing-effect pulse and "frame done" with the interrupt enables as the boot loader left them (the identity line
+  prints them; the five-second `disp: lga-dc9x00: N Hz by the panel's pulse` (or `by a timer`) line says which, and how many pulses were seen);
+- whether the pulse reaches the controller at all, and whether its rising edge is the blanking's start (used) or its end;
+- whether `OUTPUT0_START` and `OUTPUT0_SW_CONFIG` start a frame with the mux, DSC and output path exactly as the boot loader left them (the frame counter
+  in the five-second line moves, or does not);
+- whether the register switches are levels or act on each store, and which state the boot loader leaves them in (they are stored before every frame);
+- whether the controller waits for the pulse itself after a software start, in which case the pacing is doubled work but harmless.
+
+**Not done.** The controller's interrupt through the aggregator (a driver of its own). The display service does not call `hakios_disp_present()` yet on
+either phone (it is in the kernel fork): until it does, the core starts a frame every refresh, which shows whatever is in the buffer; with the call, only
+frames that were drawn are sent. A buffer of the display service's own (zero-copy) needs the SMMU off or a driver for it.
+
+QEMU (`qemu/run-lga-ufs.sh`, needs a kernel built on the Mac): RAM stands where the controller would be (`lga_dpu=0x90000000`; chip id, command mode and
+one layer put there by `-device loader`). The log shows the identity line, the layer taken over, and the five-second line with the counter at 0: nothing
+counts frames in RAM, so QEMU shows the flow and the reporting, and **nothing about whether a frame starts**. That is the phone's to say.
+
+Run once that way on the build Mac (22 Dec 2026, the iOS 27 kernel and the root of `qemu/frankel-ios27-gate.sh`, with the same RAM and `lga_dpu=0x90000000
+lga_fb_dump=1`): `lga_dpu: layer 0 taken over as it is: 1080x2424, rows of 4320, at 80000000`, then the pulse looked for, none found, and
+`disp: lga-dc9x00: 60 Hz by a timer; 297 refreshes, 75 frames started (+75), 0 done, 74 not reported done in time, 0 underruns, 0 pulses seen` every five
+seconds, 300 refreshes apart: a frame every fourth refresh, as nothing in RAM says one is done. That was with `wfi=0`. Without it the same run counts about
+60 refreshes in five seconds: a core of QEMU's that has halted is woken tens of milliseconds late on a busy host, so QEMU's timers say nothing about
+the phone's. With `lga_display=0` the driver prints its identity line and starts nothing.
+
+## The panel: brightness, sleep and refresh rate (`hakios.lga_panel.c`, on by default on the phone)
+
+`drivers/display/panel/lga/hakios.lga_panel.c` (what is said to the panel) over `hakios.lga_panel_dsi.c` (the DSI host's command interface), with the
+arithmetic and the list of commands that may be sent in `hakios.lga_panel.h` and the panels' facts and command tables in `hakios.gs_panels.h`. Built into
+the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`), on by default on the phone (`lga_panel=0` turns it off), nowhere else unless `lga_panel_dsi=BASE`
+says where a DSI host is. **Written and host-tested; not run on a Pixel 10.**
 
 **Which panel.** A frankel carries one of two panels, and its device tree lists both (`lga-frankel-display.dtsi`: `google,gs-flea` and `google,gs-fleb`,
 DSI at 756 Mbps); the boot loader picks one. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
@@ -153,13 +217,23 @@ It uses the command interface (CRI) of the DSI host the boot loader left running
 
 | `lga_panel=` | What |
 |---|---|
+| 0 | off: the DSI host is not mapped |
 | 1 | read only: the host's id, version and status; the panel's power mode (DCS 0x0A), identity (0xDA, 0xDB, 0xDC) and the brightness the boot loader set (0x52), in the log |
-| 2 | the same, then it registers as the panel's brightness (`hakios_panel_register`): a level 0-255 becomes DCS 0x51 with a DBV inside the panel's normal range, high byte first; the first four are read back with 0x52 |
+| 2 (the default) | the same, then it registers as the panel's brightness (`hakios_panel_register`) and as the display core's panel (`hakios_disp_panel_register`) |
+
+| | Commands (all from `hakios.gs_panels.h`, each checked against `lga_panel_may_send()` before it is sent) |
+|---|---|
+| Brightness | a level 0-255 becomes DCS 0x51 with a DBV inside the panel's normal range, high byte first; the first four are read back with 0x52 |
+| Sleep (`hakios_disp_power(false)`) | display off (0x28), sleep in (0x10), with the panel's waits (flea 0 and 120 ms, fleb 100 and 120 ms; a panel that is not known gets the longer). The core starts no frame meanwhile. The rails and the reset line are not touched: the panel sleeps powered |
+| Wake (`hakios_disp_power(true)`) | sleep out (0x11), 120 ms, display on (0x29); then the rate and the brightness it had are sent again |
+| Rate (`hakios_disp_set_hz`, `lga_panel_hz=60\|120`) | flea: `F0 5A 5A`, `83 08` (60 Hz) or `83 00` (120 Hz), `F7 2F`, `F0 A5 A5`; fleb: `2F 02` (60 Hz) or `2F 00` (120 Hz), then the empty command. Only for a panel that is known (`lga_panel_kind=`); never on fleb at revision EVT1.1 or with its revision unread (Google's driver sends that revision a 71-byte table too, which is not here). Not sent unless asked: the panel stays at the rate the boot loader left, and the display core measures it |
 
 `lga_panel_kind=1` says flea, `=2` fleb. Without it only the DBVs inside every normal range of both panels are sent (184-3427), so a wrong guess cannot
-reach high brightness mode on either. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the panel answers its power
-mode with "sleep out, display on"; the only stores are to the CRI's header and payload FIFOs; the only command sent is 0x51. Level 0 is the range's bottom,
-not "pixels off" as in Google's drivers.
+reach high brightness mode on either, and no rate is set. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the
+panel answers its power mode with "sleep out, display on"; the only stores are to the CRI's header and payload FIFOs; the only commands sent are the ones
+above: no init sequence, no high brightness mode, no vendor command but the two panels' rate commands. Level 0 is the range's bottom, not "pixels off" as
+in Google's drivers. The rate and sleep commands are from the same MIT panel drivers (`flea_change_frequency()`, `fleb_change_frequency()`,
+`flea_off_cmds`, `fleb_off_cmds`, the init lists' sleep out).
 
 **The DSI host's command interface**: CORE_STATUS 0x20 (bit 16 busy, bit 18 read data available), TX header 0x2C0, TX payload 0x2C4, RX header 0x2C8, RX
 payload 0x2CC, from Linux's generic Synopsys DSI2 driver (`dw-mipi-dsi2.c` at c720af66fe0f, GPL-2.0+: facts only); the header word's bit 24 (low power), 28
@@ -170,13 +244,18 @@ same display block, a different panel).
 **Checked on the host** (`tools/lga-panel-test.sh`, sanitizers, in CI): the table against itself (slices tile the picture, high brightness starts where normal
 ends, 12-bit DBVs); the revision decode for every build code; every level's DBV, for every panel and revision and for "either", inside the normal range,
 never in high brightness mode, never darker for a higher level; the 0x51 bytes against the 0x51 commands Google's drivers send whole (flea's AOD levels 0x016D
-and 0x02F5, fleb's 0x0EF2 = 3826, its normal top); the CRI words. **Not checked anywhere**: that this host takes CRI commands while the boot loader's frames
+and 0x02F5, fleb's 0x0EF2 = 3826, its normal top); the CRI words; the rate and sleep sequences byte for byte against Google's, the list of commands that may be
+sent against every one-, two- and three-byte command, and each command as its DSI packet; 44 mistakes put into copies of the headers, each caught.
+**Not checked anywhere**: whether a rate command alone changes the rate without the rest of Google's mode set (its drivers also retune the tearing-effect
+width); whether the panel keeps its state across sleep in and out with its rails on (the rate and brightness are sent again in case not); which rate the
+boot loader leaves; that this host takes CRI commands while the boot loader's frames
 run (on the 10 Pro it did); the replies' exact data types on this panel; which panel a given phone has; the panel's brightness curve between the range's ends.
 
 **First run on a Pixel 10** (after the bring-up checklist's steps 1 to 7, on a phone whose data is expendable): boot with `lga_panel=1` and read the log's
 `lga_panel:` lines (power mode, extinfo, revision, DBV now). If the power mode reads with bits 4 and 2 set, boot again with `lga_panel=2
 lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. Record the
-extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set.
+extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set. With the kind set, `lga_panel_hz=60` and then `=120`: the log's
+`lga_panel: ... Hz set` line, and the display core's five-second line should measure the new rate from the pulses.
 
 ## Storage: read only, unless a partition of this port's own is named
 

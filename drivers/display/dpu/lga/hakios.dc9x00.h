@@ -5,6 +5,7 @@
  * keeps no state and says nothing; the phone's driver (hakios.lga_dpu.c) gives it the registers (struct dc9x00).
  *
  *   dc9x00_look()         is this the controller, in command mode? Reads only
+ *   dc9x00_smmu_state()   is a layer's address physical, or the SMMU's (from the SMMU's control words, read elsewhere)
  *   dc9x00_layer_read()   one layer as the hardware is using it now (the read selector set and put back)
  *   dc9x00_takeover()     the one layer the boot loader left on, if it is a plain 32-bit picture a processor can draw:
  *                         nothing is written, so the panel never goes blank
@@ -15,8 +16,11 @@
  *
  * The sequences are facts from Google's driver (hakios.dc9x00_regs.h says where): a frame's registers are written with
  * the switches off, the switches are set, then output 0 is started and, in command mode, the software's start of frame
- * given (vs_dc_post.c vs_dc_commit, vs_dc_hw.c dc_hw_enable_shadow_register, dc_hw_start_trigger). What is left out on
- * purpose: the output mux (the boot loader's stays), the interrupt enables, every clock, power domain and timing.
+ * given (vs_dc_post.c vs_dc_commit, vs_dc_hw.c dc_hw_enable_shadow_register, dc_hw_start_trigger). The same order of
+ * stores is what github.com/hesm4tt/ios-cubs (MIT) replays for every frame on the Pixel 11, whose controller is of this
+ * family at the same offsets, and its panel refreshes: the nearest thing to a run there is, on another phone. What is left
+ * out on purpose: the output mux and each layer's output path (the boot loader's stay), the interrupt enables, every
+ * clock, power domain and timing.
  *
  * Every store goes through dc9x00_put(), which takes only the registers of dc9x00_may_write(); a layer's enable, size
  * and format are never written. Not yet run on a phone.
@@ -39,6 +43,7 @@ struct dc9x00 {
 struct dc9x00_ident {
 	uint32_t chip, rev, customer, product;
 	uint32_t out0_mode, out0_start, out0_sw_config, out0_clk_en, frames;
+	uint32_t intr_enable;           /* the back end's interrupt enables as the boot loader left them: read, never written */
 	bool is_dc9x00, command_mode;
 };
 
@@ -47,6 +52,21 @@ struct dc9x00_scanout {
 	uint32_t layer;
 	struct lga_fb_layer_info info;
 };
+
+/* the controller's SMMU, from its two control words: off (a layer's address is physical), on (it is the SMMU's own),
+ * or between the two (asked for and not yet acknowledged, or the other way: taken as on) */
+#define DC9X00_SMMU_OFF         0u
+#define DC9X00_SMMU_ON          1u
+#define DC9X00_SMMU_BETWEEN     2u
+
+static inline uint32_t
+dc9x00_smmu_state(uint32_t cr0, uint32_t cr0ack)
+{
+	if (((cr0 ^ cr0ack) & DC9X00_SMMU_CR0_SMMUEN) != 0) {
+		return DC9X00_SMMU_BETWEEN;
+	}
+	return (cr0 & DC9X00_SMMU_CR0_SMMUEN) != 0 ? DC9X00_SMMU_ON : DC9X00_SMMU_OFF;
+}
 
 /* a store, if the register is one this kernel may write; false and nothing written otherwise */
 static inline bool
@@ -73,6 +93,7 @@ dc9x00_look(const struct dc9x00 *dc, struct dc9x00_ident *id)
 	id->out0_sw_config = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_OUT0_SW_CONFIG) : 0;
 	id->out0_clk_en = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_OUT0_CLK_EN) : 0;
 	id->frames = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_DSI0_FRAME_CNT) : 0;
+	id->intr_enable = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_BE_INTR_ENABLE) : 0;
 	id->command_mode = id->is_dc9x00 && (id->out0_mode & DC9X00_OUT0_MODE_COMMAND) != 0;
 }
 
@@ -188,11 +209,21 @@ dc9x00_show(const struct dc9x00 *dc, const struct dc9x00_scanout *s, uint64_t ad
 	return NULL;
 }
 
-/* one frame of output 0: a start seen before is cleared (so that the next one is this frame's), the output started,
- * and the software's start of frame given */
+/*
+ * One frame of output 0: the switches set (the layer's too when one was taken over; `s` NULL when none was), a start
+ * seen before cleared (so that the next one is this frame's), the output started, and the software's start of frame
+ * given. The switches are stored every time, set already or not: Google's driver sets them before every frame, and
+ * nothing read says whether it is the bit or the store that the hardware goes by.
+ */
 static inline void
-dc9x00_frame_start(const struct dc9x00 *dc)
+dc9x00_frame_start(const struct dc9x00 *dc, const struct dc9x00_scanout *s)
 {
+	if (s != NULL && lga_fb_layer_base(s->layer) != 0) {
+		dc9x00_switches(dc, s->layer, true);
+	} else {
+		dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, true);
+		dc9x00_switch(dc, DC9X00_OUT0_CONFIG, true);
+	}
 	(void)dc9x00_put(dc, DC9X00_BE_INTR_STATUS, DC9X00_BE_OUT0_FRM_START);
 	(void)dc9x00_put(dc, DC9X00_OUT0_START, 1);
 	(void)dc9x00_put(dc, DC9X00_OUT0_SW_CONFIG, 1);

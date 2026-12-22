@@ -16,8 +16,10 @@
 #                4.2 GB block above the payload, as the phone's window is)
 #      UFS_FW    with ufs_native_cold=1: goes into the payload as the M-PHY firmware (a test: it reads the file, QEMU's host has no PHY)
 #      QEMU_MONITOR  a Unix socket for the monitor: qemu/fbshot.py takes a picture of the framebuffer (in RAM at FB_BASE) through it
-# The frame kicker is on (lga_kick=30) against RAM standing where the display controller would be (FAKE_DPU, with the DC9x00's chip
-# id and command mode in it): the log shows the writes, and a counter that never moves, as nothing counts frames there.
+# The display driver runs (lga_dpu=FAKE_DPU, on the plain timer: lga_kick=30) against RAM standing where the display controller
+# would be, with the DC9x00's chip id, command mode and one layer on (the framebuffer's) in it: the log shows the layer taken over
+# and frames started, and a counter that never moves, as nothing counts frames there. Leave lga_kick= out and the driver looks
+# for the panel's pulse, finds none in RAM and falls back to its timer by itself.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/.." && pwd)
@@ -38,7 +40,8 @@ if [ ! -f "$DISK" ] || [ "$SYSTEM" -nt "$DISK" ]; then
 fi
 DPU() { printf -- "-device loader,addr=%#x,data=%#x,data-len=4 " $((FAKE_DPU + $1)) "$2"; }
 export QEMU_EXTRA="-drive file=$DISK,if=none,id=lu0,format=raw,readonly=on -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0 \
-$(DPU 0x20 0x9400) $(DPU 0xb6008 2)"
+$(DPU 0x20 0x9400) $(DPU 0xb6008 2) \
+$(DPU 0x1802c "$FB_BASE") $(DPU 0x18044 4320) $(DPU 0x1805c $((1080 | 2424 << 16))) $(DPU 0x18088 1)"
 [ -z "${UFS_FW:-}" ] || export PAYLOAD_EXTRA="ufsphyfw=$UFS_FW"
 export QEMU_CPU=${QEMU_CPU:-max} QEMU_MEM=${QEMU_MEM:-7G} OUT SHIM_ARGS="scion.fb=$FB_BASE,1080,2424,4320"
 exec "$TOP/socs/lga/shim/qemu-test.sh" "$SECS" ufs_native=4 ufs_native_soc=lga-qemu ufs_native_ro=1 system_apfs=ufs_userdata \

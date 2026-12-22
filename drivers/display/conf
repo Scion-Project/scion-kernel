@@ -6,13 +6,24 @@ standard iokit/Kernel/hakios.backlight.cpp iokitcpp
 	help    "brightness" reaches them; boot-arg backlight=1 publishes AppleARMBacklight and says what iOS sets on it,
 	help    backlight=2 also takes its brightness
 
+standard bsd/dev/hakios.disp_core.c
+	help    the display core: the one interface between what draws and what puts a picture on a panel, whichever SoC
+	help    (hakios.disp_core.h). A display controller's driver registers a table of what it can do, a panel's driver
+	help    another; the display service presents frames, counts refreshes, puts the panel to sleep and sets its rate
+	help    through hakios_disp_*() and does not know which phone it is on. Where the controller's frames are started by
+	help    software (a command-mode panel) the core paces them: one a refresh, on the panel's tearing-effect pulse
+	help    when the controller reports it and on a timer when not (hakios.disp_pacing.h)
+
 driver EXYNOS_DPU
 	file    bsd/dev/hakios.exynos_dpu.c
+	file    bsd/dev/hakios.exynos_disp.c
 	help    the Galaxy S9's display controller as the display's scan-out: frames flipped between buffers at the DECON's
 	help    refresh, no tearing (fb_flip=1), and the iPhone's picture enlarged to the panel by the DPP's VGF0 scaler
 	help    instead of the processor (fb_dpp=1); with fb_zc=1 the window server's display surfaces are made of its
 	help    pool and scanned out as they are, nothing copied; fps_log=1 reads its refresh count. Off unless asked for.
-	help    The Exynos 8895's (Galaxy S8) too, with its differences from its SoC table (EXYNOS_DPU_*)
+	help    The Exynos 8895's (Galaxy S8) too, with its differences from its SoC table (EXYNOS_DPU_*). hakios.exynos_disp.c
+	help    gives its buffer flip, its latch and its refresh count to the display core (hakios.disp_core.h), the
+	help    interface the Pixel 10's controller is behind too
 
 driver S6E3HA8
 	file    bsd/dev/hakios.s6e3ha8.c
@@ -23,15 +34,23 @@ driver S6E3HA8
 
 driver LGA_DPU
 	file    bsd/dev/hakios.lga_dpu.c
+	file    bsd/dev/hakios.lga_dpu_report.c
 	default n
-	help    the Pixel 10's DC9x00 display path: lga_fb_dump=1 inventories all enabled FE0/FE1 planes, their framebuffer layouts
-	help    and SMMU stream IDs without reconfiguring scan-out; lga_kick=HZ starts command-mode panel frames through OUTPUT0_START
-	help    and OUTPUT0_SW_CONFIG, with the frame counter read back. Both are off unless explicitly requested.
+	help    the Pixel 10's DC9x00 display controller as the display core's controller: the layer the boot loader left on
+	help    taken over as it is (the panel is never blanked), frames of the command-mode panel started through
+	help    OUTPUT0_START and OUTPUT0_SW_CONFIG, another buffer shown on the layer under its register switch, and the
+	help    controller's status polled for the panel's tearing-effect pulse and frame done (hakios.dc9x00.h). On by
+	help    default on the phone: lga_display=0 turns it off, lga_kick=HZ starts a frame on a plain timer instead,
+	help    lga_fb_dump=1 inventories all enabled FE0/FE1 planes and SMMU stream IDs. The Pixel 10's alone; not run on
+	help    a phone
 
 driver LGA_PANEL
 	file    bsd/dev/hakios.lga_panel.c
+	file    bsd/dev/hakios.lga_panel_dsi.c
 	default n
-	help    the Pixel 10's panel (Google's flea or fleb) as iOS's brightness: who the panel is and the level the boot loader set,
-	help    read through the DSI host's command interface (lga_panel=1), and with lga_panel=2 a level of 0-255 sent as DCS 0x51
-	help    inside the panel's normal range (lga_panel_kind=1 flea, 2 fleb; without it the range both share). Nothing else is
-	help    sent: the boot loader's init stays. The Pixel 10's alone; not run on a phone
+	help    the Pixel 10's panel (Google's flea or fleb) as iOS's brightness and the display core's panel, through the DSI
+	help    host's command interface: who the panel is and the level the boot loader set are read, a level of 0-255 is
+	help    sent as DCS 0x51 inside the panel's normal range, sleep in and out and the panel's 60 and 120 Hz commands
+	help    come from the tables of hakios.gs_panels.h (lga_panel_kind=1 flea, 2 fleb; without it the range both share
+	help    and no rate). Nothing else is sent: the boot loader's init stays. On by default on the phone (lga_panel=0
+	help    off, =1 read only; lga_panel_hz=60|120, lga_panel_brightness=N). The Pixel 10's alone; not run on a phone
