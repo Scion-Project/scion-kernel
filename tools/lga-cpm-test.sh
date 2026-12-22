@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
-# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it, hakios.cpm_thermal.h
+# temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -66,4 +67,23 @@ mistake hakios.cpm_bt_pad.h '#define CPM_BT_PAD_POWER        38' '#define CPM_BT
 mistake hakios.cpm_bt_pad.h '#define CPM_PMIC_PAD_SET_VALUE  4' '#define CPM_PMIC_PAD_SET_VALUE  2' 'its direction set'
 mistake hakios.cpm_bt_pad.h '| pad, high, 0 }' '| pad, high | 1, 0 }' 'the power switch never off'
 mistake hakios.cpm_bt_pad.h 'return why != NULL ? why : cpm_pmic_status(r[0] >> 24);' 'return why;' 'a refusal taken for done'
+T=hakios.cpm_thermal.h
+S=hakios.cpm_thermal_set.h
+mistake $T '#define CPM_SVC_THERMAL                 0x15' '#define CPM_SVC_THERMAL                 0x16' 'temperatures asked of another service'
+mistake $T '#define CPM_THERMAL_NTC_READ            9' '#define CPM_THERMAL_NTC_READ            16' "a thermistor's average read"
+mistake $T '(uint32_t)which << 16 | (uint32_t)what << 8 | cmd' '(uint32_t)which << 8 | (uint32_t)what << 16 | cmd' 'the zone where the parameter is'
+mistake $T 'switch ((int8_t)(word >> 24)) {' 'switch ((int8_t)(word >> 8)) {' 'the status looked for in another byte'
+mistake $T 'why = cpm_thermal_status(r[0]);' '(void)cpm_thermal_status;' 'a refusal taken for a temperature'
+mistake $T '*value = (uint16_t)r[1];' '*value = (uint16_t)(r[1] >> 16);' 'the other half of the word'
+mistake $T 'zone < CPM_THERMAL_ZONES ?' 'zone <= CPM_THERMAL_ZONES ?' 'a zone there is not'
+mistake $T 'ntc < CPM_THERMAL_NTCS ?' 'ntc <= CPM_THERMAL_NTCS ?' 'a thermistor there is not'
+mistake $S 'return why != NULL ? why : cpm_thermal_status(r[0]);' 'return why;' 'refused settings taken for taken'
+mistake $S 'for (unsigned i = 0; why == NULL && i <' 'for (unsigned i = 0; i <' 'going on after a refusal'
+mistake $S '#define CPM_THERMAL_NTC_ENABLE          8' '#define CPM_THERMAL_NTC_ENABLE          7' "the sensors' own switch"
+mistake $S '#define CPM_THERMAL_SET_TRIP_TEMP       3' '#define CPM_THERMAL_SET_TRIP_TEMP       2' 'a made-up temperature set'
+mistake $S 'CPM_THERMAL_EARLY_K_P = 4,' 'CPM_THERMAL_EARLY_K_P = 3,' 'the gain in the wrong parameter'
+mistake $S '(uint32_t)v[6] << 16 | (uint32_t)v[7] << 24, polls);' '(uint32_t)v[7] << 16 | (uint32_t)v[6] << 24, polls);' 'two trips swapped'
+mistake $S 'CPM_THERMAL_SET_TRIP_HYST, zone, s->hyst_c' 'CPM_THERMAL_SET_TRIP_HYST, zone, s->trip_c' 'the trips as their hysteresis'
+mistake hakios.cpm_thermal_stock.h '{ 20, 80, 85, 95, 97, 107, 102, 115 }' '{ 20, 80, 85, 95, 97, 107, 102, 120 }' 'the last trip of the big core raised'
+mistake hakios.cpm_thermal_stock.h '{ "BIG", 5, PI_ALL,' '{ "BIG", 5, PI_ALL | 0x04,' 'a table asked for that nobody gave'
 echo "lga-cpm-test: $n mistakes, all caught"

@@ -21,6 +21,8 @@
  *               but for two pads:
  *   lga_bt_power=1   with lga_cpm=3, the Bluetooth driver may set its chip's power switch and the line of its low-energy half
  *               (hakios.cpm_bt_pad.h). Without it those are read only too
+ *   lga_thermal=3, 4   with lga_cpm=3, the temperature driver may have the board's thermistors measured, and at 4 give the CPM
+ *               its own thermal governor's stock settings (hakios.cpm_thermal_set.h). Under 3 temperatures are only read
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
  * and nothing is written. A failure of the transport is said once and stops everything until the next boot.
  *
@@ -40,6 +42,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
+#include "hakios.cpm_thermal_set.h"
 #include "hakios.lga_cpm.h"
 
 #define LGA_CPM_GLOBAL_PA       0x05250000ULL
@@ -219,6 +222,73 @@ hakios_lga_cpm_bt_pad(uint16_t pad, bool high)
 	why = refusal();
 	if (why == NULL) {
 		why = done("one of Bluetooth's lines", cpm_bt_pad_set(&client, pad, high, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a temperature", cpm_thermal_zone(&client, zone, celsius, CPM_POLLS));
+	}
+	*off = why == cpm_thermal_is_off;       /* here and not in the caller: each file has its own copy of the sentence */
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *share)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a thermistor", cpm_thermal_ntc(&client, ntc, share, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+/* what lga_thermal= leaves to the temperature driver; asked for here, so that no other caller can go round it */
+static bool
+thermal_step(uint32_t least)
+{
+	uint32_t step = 0;
+	return PE_parse_boot_argn("lga_thermal", &step, sizeof(step)) && step >= least && step <= 4;
+}
+
+const char *
+hakios_lga_cpm_thermistors_on(void)
+{
+	const char *why;
+	if (!thermal_step(3)) {
+		return "lga_thermal=3 is not on the command line";
+	}
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the thermistors' switch", cpm_thermal_ntc_enable(&client, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_thermal_stock(uint8_t zone)
+{
+	const char *why;
+	if (!thermal_step(4)) {
+		return "lga_thermal=4 is not on the command line";
+	}
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a zone's settings", cpm_thermal_set_stock(&client, zone, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

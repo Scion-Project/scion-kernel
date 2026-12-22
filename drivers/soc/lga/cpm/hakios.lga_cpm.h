@@ -28,4 +28,13 @@ const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
 /* ... and the only two of them that may be set, Bluetooth's (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
 const char *hakios_lga_cpm_bt_pad(uint16_t pad, bool high);
 
+/* temperatures, reading only (hakios.cpm_thermal.h): a zone of the chip in whole degrees (*off: refused because that part
+ * of the chip is off, which is no failure), a thermistor of the board as a share of 65536 */
+const char *hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off);
+const char *hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *share);
+/* ... and the two things that may be told (hakios.cpm_thermal_set.h): have the thermistors measured, with lga_thermal=3 besides;
+ * a zone's stock settings, with lga_thermal=4 */
+const char *hakios_lga_cpm_thermistors_on(void);
+const char *hakios_lga_cpm_thermal_stock(uint8_t zone);
+
 #endif /* _HAKIOS_LGA_CPM_H_ */
