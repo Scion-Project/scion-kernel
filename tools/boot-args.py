@@ -75,7 +75,7 @@ HM_ARG = re.compile(r'\bhm_boot_arg_set\(\s*"([a-z][a-z0-9_]*)=')
 # the group an argument is listed under: by the file that reads it (the first match decides)
 GROUPS = [
     ("GPU and display", r"hakios\.(adreno|gpu|s6e3ha8|mali|backlight)\.|MiniIO(Surface|MobileFramebuffer)|gl_osmesa|eagl\.c"),
-    ("Security stand-ins", r"kern_minimac|miniamfi"),
+    ("Security stand-ins", r"kern_minimac|miniamfi|SweetKeyStore"),
     ("Wi-Fi", r"hakios\.(wifi|wlfw|lx|sta|apple80211|exynos_pcie|brcmfmac)\.|^lx_[a-z0-9]+\.c$"),     # wifi/lx/*/lx_*.c: the Linux layer
     ("Cellular", r"hakios\.(mpss|ipa|cell|nas|qmi)\."),
     ("Audio and battery", r"hakios\.(adsp|audio|sound|speaker|mic|virtio_sound|battery|battguard|max77705|max77705_guard|exynos_abox|max98506|max98512|cs47l93|guard)\."),

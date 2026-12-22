@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1062 arguments**: 950 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1066 arguments**: 954 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -135,10 +135,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touch_lat` | KU | `HakiosMetalCA.m`, `MiniIOMobileFramebuffer.cpp`, `eagl.c`, `hakios.goodix.c`, `hakios.gpu.cpp`, `hakios.input.c`, `inject.c`, `inject_sb.c` | `CONFIG_TOUCH_LAT` |  |
 | `vblur` | U | `eagl.c` | `CONFIG_VBLUR` |  |
 
-## Security stand-ins (2)
+## Security stand-ins (6)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
+| `aks` | K | `SweetKeyStoreBoard.cpp` | `CONFIG_AKS` |  |
+| `aks-keybag` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_AKS_KEYBAG` |  |
+| `aks-refkey` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_AKS_REFKEY` |  |
+| `passcode-reset` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_PASSCODE_RESET` |  |
 | `privs` | K | `kern_minimac.c` | `CONFIG_PRIVS` |  |
 | `security` | K | `kern_minimac.c` | `CONFIG_SECURITY` |  |
 

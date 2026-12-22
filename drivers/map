@@ -76,6 +76,7 @@ storage/ufs/disk bsd/dev/hakios.ufs_native.c
 storage/ufs/disk bsd/dev/hakios.ufs_own.c
 storage/ufs/partition bsd/dev/hakios.ufs_part.c
 storage/ufs/disk bsd/dev/hakios.ufs_rw.c
+storage/ufs/disk bsd/dev/hakios.ufs_serial.c
 storage/ufs/disk bsd/dev/hakios.ufs_summary.c
 storage/ufs/disk bsd/dev/hakios.ufs_takeover.c
 storage/ufs/disk bsd/dev/hakios.ufs_verify.c

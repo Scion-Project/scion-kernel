@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # The real key store
 
+This page is the iOS 16.5 kernel's key store (`MiniAppleKeyStore.cpp`). The iOS 27 kernel has another one, UniXNU's AppleKeyStoreState: [ios27/KEYSTORE.md](ios27/KEYSTORE.md). They share no code and no
+file format, and only this page's encrypts the keychain by default. [The TEE route](#the-tee-route) is for both.
+
 **On by default on the Galaxy S9 (`starlte`), off everywhere else.** `keystore_real=0` turns it off on the S9, `keystore_real=1` turns it on elsewhere. The S9's default is compiled in (`HAKIOS_DEVICE` from `CONFIG_DEVICE`, in `hakios.drivers.h`), because its boot line has no room for another argument. With it off the kernel behaves as [the passcode](passcode.md) describes: the passcode gates the screen and
 encrypts nothing. With it on, the keychain's keys are protected by the passcode. This page says what that means and where it stops. This is
 not Apple-grade security: there is no Secure Enclave, and today no key that lives outside the kernel.
@@ -187,7 +190,14 @@ Possible, large, and not started.
 
 ## The TEE route
 
-Nothing in the key store depends on the TEE yet: `hwTangle()` in `MiniAppleKeyStore.cpp` is still a copy, and it is the one place this would go in. Changing it makes existing bags unreadable. No keys are extracted from firmware, and EL3 and the TEE are not patched.
+Nothing in either key store depends on the TEE yet. Each has one place where it would go in:
+
+- **iOS 27:** `iokit/Kernel/arm/SweetKeyStoreBinding.h` in the fork: an interface, a software back end, and the type, version and id of the back end in every record of the bag. A bag made with one is recognised by a kernel that only has the other, and stays shut instead of being misread.
+- **iOS 16.5:** `hwTangle()` in `MiniAppleKeyStore.cpp`, still a copy. Its bag has no such field: changing it makes existing bags unreadable.
+
+No keys are extracted from firmware, and EL3 and the TEE are not patched.
+
+### The Galaxy S9: Kinibi
 
 Kinibi starts under HakiOS on a Galaxy S9 (`tee_probe=2`: state 2, one boot on one phone). Beyond that, `drivers/soc/exynos/hakios.exynos_tee.c` has two test modes, off unless asked. **Neither has run on a phone:**
 
@@ -201,6 +211,33 @@ What it would and wouldn't do, some of it not yet tested:
 - **Would:** stop guessing off the phone, if the blob can't be opened elsewhere. That's inferred from the TA's use of `tlApiDeriveKeyWithREK`; it hasn't been shown.
 - **Wouldn't:** stop a modified kernel from capturing the passcode as it's typed, or from calling the TA with guesses at the TEE's speed. There's no retry limit outside the kernel without Samsung's gatekeeper TA, which isn't approved here.
 - **Unknown:** whether the blob survives an OS version or boot state change, whether it's bound to boot state, and whether the TA's ICCC code writes anything that persists. The configure call here leaves out the TIMA measurement file because the real HAL's path with it reaches an ICCC flag write. A published analysis of Samsung's keymaster blobs (Shakevsky et al., 2022) found weaknesses in older blob formats. Whether they apply to this TA's version hasn't been checked.
+
+### The Pixel 10: KeyMint (a proposal, nothing is written)
+
+The Pixel 10's Trusty has Android's KeyMint service, and `drivers/soc/trusty/` can talk to Trusty's services. The back end would be an ordinary client of it: it asks for an HMAC-SHA-256 key of its own, which KeyMint makes and never shows, keeps the key blob KeyMint returns (KeyMint alone can open it), and asks for one HMAC per passcode attempt. It would not touch the Titan chip,
+Android's own keys, or the calls that delete or change keys that are not its own (`deleteAllKeys` above all).
+
+`tangle(in)` is that HMAC over `in`. The key's blob goes into a file next to the keybag, written and synced before a record names it by its id. The hash around it (`SweetKeyStoreBinding.cpp`) keeps the passcode's own strength if the HMAC turns out to be worth nothing.
+
+| What happens | What it means for the bag |
+|---|---|
+| An Android update | KeyMint ties a key to the system's version and patch levels, and answers `KEY_REQUIRES_UPGRADE` after a newer one. `upgradeKey` returns a new blob for the same key, so the bag still opens: write the new blob, sync it, then drop the old one. After going back to an older patch level the key can be refused for good |
+| Relocking or unlocking the bootloader, another boot key | KeyMint ties keys to the root of trust, which is the boot key and the lock state. The blob is refused, and the bag stays shut |
+| An Android factory reset | It wipes `userdata`, and with it a `/private/var` kept there, bag and blob included. If the bag is kept elsewhere, KeyMint may or may not refuse the blob: only a key made with `ROLLBACK_RESISTANCE` is certain to be gone |
+| The blob's file is lost or KeyMint does not answer | Shut, nothing written over, not counted as a wrong passcode. A lost blob is final: `passcode-reset=1`, and the keychain starts again |
+
+**Guesses.** The gain is that guessing needs this phone. How fast it can go on the phone is a separate question, in two steps:
+
+1. The key alone: every guess is a call to Trusty, and `MAX_USES_PER_BOOT` can cap the calls per boot (hardware-enforced where supported, and there is no minimum time between uses: that tag is obsolete). A kernel of the attacker's can restart and go on, so a 6-digit code still falls, in days instead of minutes. The cap also counts the owner's own unlocks.
+2. With Gatekeeper, the service Android checks its lock screen with: a passcode of ours enrolled under an id of our own, and the key made with `USER_SECURE_ID`, so that KeyMint only uses it after Gatekeeper accepts the passcode. Gatekeeper keeps the failure count in the TEE and makes the caller wait, whatever kernel asks. This is the step that makes a 6-digit code hold.
+
+**To find out first, read only, on a phone:** whether Trusty's KeyMint and Gatekeeper answer this kernel at all; whether the bootloader has already given KeyMint the root of trust and patch levels when Android does not run, or who has to; whether `MAX_USES_PER_BOOT` is accepted; how long one HMAC takes; and whether an enrolment under another id
+leaves Android's own untouched. If that last one is not certain, step 2 is not taken.
+
+**The flash's encryption is a separate key.** [The iOS partition's key](pixel10-encryption.md) is one key for the whole volume, made and wrapped by the phone's security processor. KeyMint has no part in it and there is nowhere to mix in a passcode. The volume needs it when it is mounted, before
+the bag on it can be read. So it is like class D: it stops someone who takes the flash out, not someone who can boot the phone. What a passcode protects has to come from this bag, and for files from class keys above the volume.
+
+Sources: Android's [version binding](https://source.android.com/docs/security/features/keystore/version-binding) and [Gatekeeper](https://source.android.com/docs/security/features/authentication/gatekeeper) pages, and KeyMint's interface files `Tag.aidl` and `IKeyMintDevice.aidl`.
 
 ## Boot arguments
 

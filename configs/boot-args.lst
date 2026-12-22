@@ -54,6 +54,9 @@ adsp_step	k
 adsp_wait	k
 adt_layer	l
 airdrop-compat	k
+aks	k
+aks-keybag	k
+aks-refkey	k
 aks_default_class	k
 aks_verbose	k
 amp	k
@@ -606,6 +609,7 @@ panel_gamma	k
 panel_gamma_log	k
 panel_sleep	k
 panel_write	k
+passcode-reset	k
 passcode_debug	u
 passcode_reset	k
 passcode_selftest	k

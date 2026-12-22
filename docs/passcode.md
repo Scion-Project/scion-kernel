@@ -14,6 +14,8 @@ apart or boots something else.
 
 With the key bag (on by default on the Galaxy S9; `keystore_real=0` turns it off, `keystore_real=1` turns it on elsewhere) the keychain's keys are protected by the passcode instead: see [the real key store](keystore.md). This page describes the kernel without it.
 
+Both are about the iOS 16.5 kernel. The iOS 27 kernel has its own key store, where a passcode is behind `aks-keybag=1`: [ios27/KEYSTORE.md](ios27/KEYSTORE.md).
+
 ## How it works
 
 | Piece | What it does |

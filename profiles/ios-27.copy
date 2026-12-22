@@ -180,6 +180,7 @@ drivers/storage/ufs/disk/hakios.ufs_native.c bsd/dev/hakios.ufs_native.c optiona
 drivers/storage/ufs/disk/hakios.ufs_own.c bsd/dev/hakios.ufs_own.c optional scion_frankel
 drivers/storage/ufs/partition/hakios.ufs_part.c bsd/dev/hakios.ufs_part.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_rw.c bsd/dev/hakios.ufs_rw.c optional scion_frankel
+drivers/storage/ufs/disk/hakios.ufs_serial.c bsd/dev/hakios.ufs_serial.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_summary.c bsd/dev/hakios.ufs_summary.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
