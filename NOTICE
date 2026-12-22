@@ -84,6 +84,10 @@ In the repository:
   contributors", Anders Madsen), none of its code. The shader instructions, the fences and the job's payload were measured: the
   vendor's compiler and driver were given shaders of this project's own and what they wrote was read. None of their code, and
   nothing they made, is here.
+- The Pixel 10's GPU instructions (pvr-metal/compiler/isa/): the way to measure them, and the first of them (float add and
+  multiply, loads, stores, waits, the end), are the same port's native/metal/isa (MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen). The tables here were measured again for all seven kinds and share no code with it. The
+  words in pvr-metal/tests/pvr_isa_vectors.h are the encodings of instructions this project made up at random.
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
   drivers/soc/lga/i2c/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
