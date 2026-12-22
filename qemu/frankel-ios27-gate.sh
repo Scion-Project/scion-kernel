@@ -10,7 +10,8 @@
 # and no panic came before process 1 spoke. (The panic after it is hello leaving: process 1 may not exit.)
 #
 # What this does not show: anything of the phone. QEMU's `virt` has none of the Tensor G5's blocks, so no lga_* driver
-# runs here (each is behind its own boot argument, none given); Google's cores, the boot loader's state, the panel and every
+# runs here (each is behind its own boot argument, none given, but the display's and the panel's, which start by themselves on the
+# phone alone: drivers/soc/lga/hakios.lga_board.h); Google's cores, the boot loader's state, the panel and every
 # timing are the phone's to answer. A pass means the kernel is whole; it does not mean it runs on a Pixel 10.
 #
 #   qemu/frankel-ios27-gate.sh [KERNEL]         (default ./hakios-kernel)

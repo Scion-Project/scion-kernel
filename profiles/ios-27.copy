@@ -156,10 +156,22 @@ drivers/storage/ufs/hakios.ufs_takeover.c bsd/dev/hakios.ufs_takeover.c optional
 drivers/storage/ufs/hakios.ufs_verify.c bsd/dev/hakios.ufs_verify.c optional scion_frankel
 drivers/storage/ufs/hakios.ufs_internal.h bsd/dev/hakios.ufs_internal.h
 drivers/storage/ufs/hakios.ufshc_internal.h bsd/dev/hakios.ufshc_internal.h
+# the Pixel 10's display: the display core (shared with the DECON's adapter, which the 16.5 tree alone has), the DC9x00
+# controller's driver and the panel's. hakios.lga_dpu.c and hakios.lga_panel.c are named by the fork's bsd/conf/files
+drivers/display/core/hakios.disp_core.c bsd/dev/hakios.disp_core.c optional scion_frankel
+drivers/display/core/hakios.disp_core.h bsd/dev/hakios.disp_core.h
+drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
+drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
 drivers/display/dpu/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
+drivers/display/dpu/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
+drivers/display/dpu/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h
+drivers/display/dpu/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
+drivers/display/dpu/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
 drivers/display/dpu/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
-# the panel's brightness (lga_panel=): compiled once the fork's bsd/conf/files names hakios.lga_panel.c for scion_frankel
+drivers/soc/lga/hakios.lga_board.h bsd/dev/hakios.lga_board.h
 drivers/display/panel/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
+drivers/display/panel/hakios.lga_panel_dsi.c bsd/dev/hakios.lga_panel_dsi.c optional scion_frankel
+drivers/display/panel/hakios.lga_panel_internal.h bsd/dev/hakios.lga_panel_internal.h
 drivers/display/panel/hakios.lga_panel.h bsd/dev/hakios.lga_panel.h
 # the Pixel 10's power-management processor (lga_cpm=): its mailbox client and the plain-C parts it is made of
 drivers/soc/lga/hakios.lga_cpm.c bsd/dev/hakios.lga_cpm.c optional scion_frankel

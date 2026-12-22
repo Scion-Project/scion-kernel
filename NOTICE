@@ -57,6 +57,10 @@ In the repository:
   drivers/soc/lga/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen, with his permission). The code here is rewritten; the credit for finding the sequence is his.
+- The Pixel 10's display controller (drivers/display/dpu/hakios.dc9x00.h): the order of the stores that start a frame is
+  Google's public driver's (GPL-2.0: facts only), and agrees with what ios-cubs (github.com/hesm4tt/ios-cubs, MIT, by its
+  authors, on HackiOS) replays for every frame on a Pixel 11, whose controller is of the same family: the nearest thing to
+  a run on a phone that this sequence has. Nothing of it is copied; the credit for showing it on glass is theirs.
 - The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping and the firmware's hand-over in
   drivers/soc/lga/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
   the method (a polled client on one CPU, FF-A shares never taken back, the list of SMC functions allowed to leave) and the

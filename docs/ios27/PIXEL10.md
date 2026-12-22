@@ -66,7 +66,7 @@ a boot argument; not done here.
 | Page size | 4 KB (A5XELTE layout) | 16 KB (SWEET's, iOS's own) | the iOS-native page size |
 | Console | framebuffer, USB CDC-ACM (dwc3) | DesignWare 16550 at `0x0DB62000` (reg-shift 2, 32-bit) on USB-C SBU after `fastboot oem uart enable`; framebuffer; ramoops | `snps,dw-apb-uart` support added |
 | Boot chain | S-Boot -> Starbite shim (GPL, private) -> XNU | ABL -> lga shim (Scion) -> xnuloader (Scion) -> XNU | Scion's own code end to end; an ADT built by `xnuloader` (`adt_layer=s9`) |
-| Display | command-mode panel through DECON, kicked by the S9 driver | command-mode DSI (flea), DC9x00, frame kick at `OUTPUT0_START` | the 8796 line's frame kicker (`lga_kick=HZ`), carried to this base |
+| Display | command-mode panel through DECON, kicked by the S9 driver | command-mode DSI (flea), DC9x00, frame kick at `OUTPUT0_START` | the display core and the DC9x00's driver (`hakios.disp_core.c`, `hakios.lga_dpu.c`), built for both bases; on by default on the phone |
 | RAM | 4 GB, banks | 12 GB, ABL's map | xnuloader's window (largest free block, up to 6 GB) |
 
 What the S9 has that the Pixel does not need: the AOT/PAC rewrite and its repair steps, PAC trap emulation (`sweet_a64e`, compiled
@@ -80,7 +80,7 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Timers / GIC | the layer's GICv3 (`pe_fiq.c`, SWEET), `GICR_PE_SIZE` 256 KB, timer INTID 27 | `lga.dtsi`, `frankel.c` | QEMU `virt,gic-version=4`: 8 cores, SGIs verified |
 | CPU bring-up / PSCI | SweetCPU, PSCI `CPU_ON` by `hvc #0` to the shim | `frankel.c` (`psci_hvc`) | QEMU: 8/8 cores came alive through the shim. A520/X4 errata: open (blazer kept to the A725s) |
 | UFS | Scion's `hakios.ufs.c` + `hakios.ufshc.c` (read only; `lga` entry, `ufs_native_cold=1` path behind its existing argument), `rd=ufsroot0 ufs_root=NAME` | `lga-check.md`, Google `ufs-google.c` | QEMU (`lga-qemu`, QEMU's UFS): GPT read, iOS 27 root mounted read only. lga entry: not run; `lga-check` mismatches M1-M2 (LPB state) still open |
-| Display | framebuffer from boot_args (xnuloader's GOP via the shim), `sweet-fbcon`, AppleCLCD (`sweet,display`); the frame kicker `hakios.lga_dpu.c` (`lga_kick=HZ`, off without it; only on a controller that reads as a DC9x00) | `pixel10-bringup.md`, `lga-check.md` | framebuffer: written, QEMU had none in these runs. Kicker: QEMU against RAM standing in for the DC9x00 (`q/k1-kicker.log`): it reads the chip id, writes `OUTPUT0_START`/`SW_CONFIG` every 33 ms; the counter cannot move there (plumbing only, as on 16.5) |
+| Display | framebuffer from boot_args (xnuloader's GOP via the shim), `sweet-fbcon`, AppleCLCD (`sweet,display`); the display driver `hakios.lga_dpu.c` over the shared display core `hakios.disp_core.c` (on by default on the phone, `lga_display=0` off; only on a controller that reads as a DC9x00: it takes over the boot loader's layer without blanking and starts a frame every refresh, on the panel's pulse where the controller reports it; `lga_kick=HZ` is the plain timer as before), the panel's driver `hakios.lga_panel.c` (brightness, sleep, 60/120 Hz) | `pixel10-bringup.md`, `lga-check.md` | framebuffer: written, QEMU had none in these runs. Kicker: QEMU against RAM standing in for the DC9x00 (`q/k1-kicker.log`): it reads the chip id, writes `OUTPUT0_START`/`SW_CONFIG` every 33 ms; the counter cannot move there (plumbing only, as on 16.5) |
 | Touch | none (FocalTech on the AOC's SPI, bus negotiated with the AOC) | `frankel` README | missing |
 | USB | none (DWC3 at 0x0C400000) | | missing; the S9's dwc3 console is refused on this board |
 | PMIC / charging | none, read or write; the S9 PMIC entry points are answered "no" (`frankel_stubs.c`) | | missing by design; any write needs the owner's go |
@@ -102,7 +102,7 @@ it). One tree for both phones: FRANKEL is a machine configuration of the same la
 - UFS: `profiles/ios-27.copy` (scion-kernel `p10/ios27-frankel`) copies Scion's UFS driver and PCI bridge into the tree; only FRANKEL
   compiles them. `hakios.ufs.c` now maps an unmapped buffer (`buf_map`) instead of copying to NULL (the first QEMU root mount hit that).
 - The SWEET board's Redmi-specific early framebuffer (`0x9c000000`) is off for FRANKEL.
-- The 16.5 line's frame kicker (`hakios.lga_dpu.c`, `lga_kick=HZ lga_dpu=BASE`) is built for FRANKEL, unchanged, behind the same argument.
+- The display driver (`hakios.disp_core.c`, `hakios.lga_dpu.c`, `hakios.lga_dpu_report.c`) and the panel's (`hakios.lga_panel.c`, `hakios.lga_panel_dsi.c`) are built for FRANKEL from the same files as the 16.5 line (`profiles/ios-27.copy`). They start by themselves on the phone and map nothing in QEMU (`hakios.lga_board.h` reads which machine the loader started on); `lga_dpu=BASE` puts the controller on RAM for a QEMU run. SweetFramebuffer does not call `hakios_disp_present()` yet: until it does, a frame is started every refresh. Written, compiled, host-tested; **not seen on a phone, and this kernel has not been linked or run in QEMU with them yet** (the Mac's build does both).
 
 Build from this repository on macOS, with Xcode and the Kernel Debug Kit set as in [IOS27-TARGET.md](IOS27-TARGET.md):
 

@@ -430,6 +430,7 @@ ksample	k
 ksample_us	k
 ktrace-bg	k
 lga_cpm	k
+lga_display	k
 lga_dpu	k
 lga_fb_dump	k
 lga_flash	k
@@ -443,6 +444,7 @@ lga_kick	k
 lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
+lga_panel_hz	k
 lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k

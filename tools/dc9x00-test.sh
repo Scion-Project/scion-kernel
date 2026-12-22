@@ -85,6 +85,11 @@ mistake $H 'id->is_dc9x00 = id->chip == DC9X00_CHIP_ID_9400;' 'id->is_dc9x00 = i
 mistake $H 'id->out0_mode = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_OUT0_MODE) : 0;' 'id->out0_mode = dc->rd(dc->ctx, DC9X00_OUT0_MODE);' 'a block that is not the controller read further'
 mistake $H 'id->command_mode = id->is_dc9x00 && (id->out0_mode & DC9X00_OUT0_MODE_COMMAND) != 0;' 'id->command_mode = id->is_dc9x00;' 'video mode not told from command mode'
 mistake $H 'id->frames = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_DSI0_FRAME_CNT) : 0;' 'id->frames = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_OUT0_START) : 0;' 'the frame counter not read in a look'
+mistake $R '#define  DC9X00_SMMU_CR0_SMMUEN         (1u << 0)' '#define  DC9X00_SMMU_CR0_SMMUEN         (1u << 2)' 'another bit of the SMMU taken for its enable'
+mistake $H '	if (((cr0 ^ cr0ack) & DC9X00_SMMU_CR0_SMMUEN) != 0) {
+		return DC9X00_SMMU_BETWEEN;
+	}' '	(void)cr0ack;' 'an SMMU that is being turned on taken as off'
+mistake $H 'return (cr0 & DC9X00_SMMU_CR0_SMMUEN) != 0 ? DC9X00_SMMU_ON : DC9X00_SMMU_OFF;' 'return (cr0 & DC9X00_SMMU_CR0_SMMUEN) != 0 ? DC9X00_SMMU_OFF : DC9X00_SMMU_ON;' 'the SMMU on taken as off: a physical address given to it'
 # reading a layer
 mistake $H 'return layer < 8u ? LGA_DPU_FE0_REG_READ_SRC : LGA_DPU_FE1_REG_READ_SRC;' 'return layer < 16u ? LGA_DPU_FE0_REG_READ_SRC : LGA_DPU_FE1_REG_READ_SRC;' 'the second front end read through the first one selector'
 mistake $H '	if (base == 0) {
@@ -127,6 +132,22 @@ mistake $H '	dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, on);
 	dc9x00_switch(dc, DC9X00_OUT0_CONFIG, on);' '	dc9x00_switch(dc, DC9X00_OUT0_CONFIG, on);' 'the panel switch left'
 mistake $H '	dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, on);
 	dc9x00_switch(dc, DC9X00_OUT0_CONFIG, on);' '	dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, on);' 'the output switch left'
+mistake $H '	if (s != NULL && lga_fb_layer_base(s->layer) != 0) {
+		dc9x00_switches(dc, s->layer, true);
+	} else {' '	if (s != NULL) {
+		dc9x00_switches(dc, s->layer, true);
+	} else {' 'the switch of a layer that is not there written'
+mistake $H '	if (s != NULL && lga_fb_layer_base(s->layer) != 0) {
+		dc9x00_switches(dc, s->layer, true);
+	} else {
+		dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, true);
+		dc9x00_switch(dc, DC9X00_OUT0_CONFIG, true);
+	}' '	(void)s;' 'a frame started with the switches as they happened to be'
+mistake $H '	} else {
+		dc9x00_switch(dc, DC9X00_PANEL0_CONFIG, true);
+		dc9x00_switch(dc, DC9X00_OUT0_CONFIG, true);
+	}' '	}' 'no switch set when no layer was taken over'
+mistake $H 'id->intr_enable = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_BE_INTR_ENABLE) : 0;' 'id->intr_enable = id->is_dc9x00 ? dc->rd(dc->ctx, DC9X00_BE_INTR_STATUS) : 0;' 'the interrupt status read as the enables'
 mistake $H '	dc9x00_switches(dc, s->layer, false);
 	(void)dc9x00_put(dc, base + LGA_DPU_LAYER_ADDRESS_OFFSET' '	(void)dc9x00_put(dc, base + LGA_DPU_LAYER_ADDRESS_OFFSET' 'a buffer changed with the switch on'
 mistake $H '	(void)dc9x00_put(dc, base + LGA_DPU_LAYER_STRIDE_OFFSET, stride);

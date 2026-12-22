@@ -4,6 +4,11 @@
  * which brightness range a panel has, a level of 0-255 as the panel's DBV, the two bytes of a DCS 0x51, the build code as
  * a revision, and the header words of the DSI host's command interface. Plain C (a codec: tools/arch-layers.conf).
  *
+ * And what the display core asks of a panel (hakios.disp_core.h): its refresh rate and its sleep, as the sequences of
+ * hakios.gs_panels.h picked for a panel and a revision, each command as the DSI packet it is sent as, and the list of
+ * every command this driver may ever send (lga_panel_may_send): brightness, display off and on, sleep in and out, and the
+ * two panels' refresh-rate commands. Nothing else: no init sequence, no high brightness mode, no power sequencing.
+ *
  * The command interface (CRI) of the DSI host behind the Tensor G5's display controller, a Synopsys DesignWare DSI2 host at
  * 0x0EFD8000, as used here. Facts, and where they are from:
  *   - offsets: CORE_STATUS 0x20 (bit 16 CRI busy, bit 18 read data available), CRI_TX_HDR 0x2C0, CRI_TX_PLD 0x2C4,
@@ -18,7 +23,9 @@
 #ifndef HAKIOS_LGA_PANEL_H
 #define HAKIOS_LGA_PANEL_H
 
+#include <stdbool.h>
 #include <stdint.h>
+#include "hakios.disp_timing.h"
 #include "hakios.gs_panels.h"
 
 #define LGA_DSI0_PA             0x0EFD8000ULL   /* dsi2host@3d8000 under sswrp_dpu@ec00000 */
@@ -232,6 +239,105 @@ lga_cri_reply_is_long(uint32_t hdr)
 	uint8_t dt = hdr & 0x3F;
 
 	return dt == 0x1C || dt == 0x1A;
+}
+
+/*
+ * Every DCS command this driver may send, by its bytes: the brightness (0x51 and two bytes), display off (0x28) and on
+ * (0x29), sleep in (0x10) and out (0x11), the empty command (0x00), and the two panels' refresh-rate commands exactly as
+ * hakios.gs_panels.h has them (flea: 0xF0 0x5A 0x5A, 0x83 with 0x08 or 0x00, 0xF7 0x2F, 0xF0 0xA5 0xA5; fleb: 0x2F with
+ * 0x02 or 0x00). A command that is not one of these is not sent, whatever asks.
+ */
+static inline bool
+lga_panel_may_send(const uint8_t *b, uint32_t len)
+{
+	if (b == 0) {
+		return false;
+	}
+	if (len == 1) {
+		return b[0] == 0x28 || b[0] == 0x29 || b[0] == 0x10 || b[0] == 0x11 || b[0] == 0x00;
+	}
+	if (len == 2) {
+		return (b[0] == 0x83 && (b[1] == 0x08 || b[1] == 0x00)) || (b[0] == 0xF7 && b[1] == 0x2F) ||
+		       (b[0] == 0x2F && (b[1] == 0x02 || b[1] == 0x00));
+	}
+	if (len == 3) {
+		return b[0] == GS_DCS_SET_BRIGHTNESS || (b[0] == 0xF0 && ((b[1] == 0x5A && b[2] == 0x5A) || (b[1] == 0xA5 && b[2] == 0xA5)));
+	}
+	return false;
+}
+
+/* a command as the DSI packet it is sent as: one byte a DCS short write, two a DCS short write with a parameter (both
+ * whole in the header word), more a DCS long write with its bytes in `words`. Returns how many payload words (0 for a
+ * short packet), or -1 for no command or more than `max` words hold. Low-power, as every command of this driver is. */
+static inline int
+lga_cri_cmd(const uint8_t *bytes, uint32_t len, uint32_t *hdr, uint32_t *words, int max)
+{
+	if (bytes == 0 || len == 0 || len > 0xFFFF) {
+		return -1;
+	}
+	if (len == 1) {
+		*hdr = lga_cri_short(DSI_DT_DCS_SHORT_WRITE_0, bytes[0], 0, 1);
+		return 0;
+	}
+	if (len == 2) {
+		*hdr = lga_cri_short(DSI_DT_DCS_SHORT_WRITE_1, bytes[0], bytes[1], 1);
+		return 0;
+	}
+	*hdr = lga_cri_long(DSI_DT_DCS_LONG_WRITE, (uint16_t)len, 1);
+	return lga_cri_words(bytes, len, words, max);
+}
+
+/* does a rate fit the panel's DSI link (hakios.disp_timing.h: the whole compressed picture every frame)? */
+static inline bool
+lga_panel_hz_fits(int kind, uint32_t hz)
+{
+	const struct gs_panel_fact *p;
+
+	if (kind < 0 || kind >= GS_PANEL_COUNT) {
+		return false;
+	}
+	p = &gs_panels[kind];
+	return disp_dsi_fits(p->hdisplay, p->vdisplay, p->dsc_bpp_x16, hz, p->dsi_mbps, p->lanes);
+}
+
+/* the commands that put a panel at 60 or 120 Hz, or 0: the panel has to be known (the two panels' commands are not each
+ * other's), the rate one of the two and one the link carries, and the revision not the one that needs more than is here.
+ * On a panel that has such a revision, a revision that could not be read might be it: no rate then either. */
+static inline const struct gs_panel_seq *
+lga_panel_hz_seq(int kind, uint8_t rev, uint32_t hz)
+{
+	if (kind < 0 || kind >= GS_PANEL_COUNT || (hz != 60 && hz != 120) || !lga_panel_hz_fits(kind, hz)) {
+		return 0;
+	}
+	if (gs_panels[kind].hz_more_rev != GS_REV_NONE && (rev == gs_panels[kind].hz_more_rev || rev == GS_REV_UNKNOWN)) {
+		return 0;
+	}
+	return hz == 60 ? &gs_panels[kind].hz_60 : &gs_panels[kind].hz_120;
+}
+
+/* the commands that put a panel to sleep or wake it. They are the standard ones on both panels and differ only in the
+ * waits: a panel that is not known gets the one with the longer waits (fleb's) */
+static inline const struct gs_panel_seq *
+lga_panel_power_seq(int kind, bool on)
+{
+	const struct gs_panel_fact *p = &gs_panels[(kind >= 0 && kind < GS_PANEL_COUNT) ? kind : GS_PANEL_FLEB];
+
+	return on ? &p->on : &p->off;
+}
+
+/* is every command of a sequence one that may be sent, and the sequence whole? */
+static inline bool
+lga_panel_seq_ok(const struct gs_panel_seq *seq)
+{
+	if (seq == 0 || seq->count == 0 || seq->count > GS_PANEL_SEQ_CMDS) {
+		return false;
+	}
+	for (uint32_t i = 0; i < seq->count; i++) {
+		if (seq->cmd[i].len == 0 || seq->cmd[i].len > GS_PANEL_CMD_BYTES || !lga_panel_may_send(seq->cmd[i].bytes, seq->cmd[i].len)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 #endif /* HAKIOS_LGA_PANEL_H */

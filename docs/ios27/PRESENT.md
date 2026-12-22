@@ -64,8 +64,9 @@ failure back to today's path by itself, reversible at run time.
   2960, stride 5760. **No iOS 27 boot has read the DECON yet**: the fork has the DPU service
   (`bsd/dev/hakios.exynos_dpu.c`, ported, compiled for STARLTE and FRANKEL, `optional scion_generic_arm64`) with no
   caller but the read-only probe of `dpu_probe=1` (`iokit/bsddev/IOKitBSDInit.cpp:842`), and no phone log on the Mac
-  mini has its lines. (`profiles/ios-27.copy` lists only the Pixel 10's `hakios.lga_dpu.c`, the frame kicker of its
-  command-mode panel; the S9's DPU service lives in the fork.) Its carve-out on this path is 0xD8000000-0xDFFFFFFF
+  mini has its lines. (`profiles/ios-27.copy` lists only the Pixel 10's display driver, `hakios.lga_dpu.c` over the shared
+  display core `hakios.disp_core.c`; the S9's DPU service lives in the fork, and its table for that core,
+  `hakios.exynos_disp.c`, is in the 16.5 tree alone so far.) Its carve-out on this path is 0xD8000000-0xDFFFFFFF
   (`bsd/sys/hakios.exynos9810_mem.h`): scan-out buffers 0xD8000000-0xDAFFFFFF, `fb_zc`'s pool 0xDB000000-0xDDFFFFFF (four
   12 MB slots), the camera 0xDE000000-0xDFFFFFFF. The extra RAM the ADT gives the VM (`extra_ram=1 extra_ram_mask=127`
   on phone 1) ends at 0xD8000000; `carve_out_is_free()` refuses every buffer if any page of the carve-out is the VM's.

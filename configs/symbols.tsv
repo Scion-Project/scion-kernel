@@ -413,8 +413,9 @@ KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
-LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	
-LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	
+LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
+LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
+LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
 LGA_FLASH	arg	lga_flash	User space	k	hakios.lga_flash.c	a look: the enable pad high, the chip's ID and registers read and said, the pad low again
 LGA_FLASH_MA	arg	lga_flash_ma	User space	k	hakios.lga_flash.c	
 LGA_FLASH_MAX_S	arg	lga_flash_max_s	User space	k	hakios.lga_flash.c	
@@ -422,10 +423,11 @@ LGA_FLASH_MS	arg	lga_flash_ms	User space	k	hakios.lga_flash.c
 LGA_GPIO	arg	lga_gpio	User space	k	hakios.lga_gpio.c	pads may be read; the three keys are read once and said
 LGA_GPU	arg	lga_gpu	User space	k	hakios.lga_gpu.c	
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
-LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	
-LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	
-LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	with lga_panel=2, the level set once the panel has answered
+LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
+LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
+LGA_PANEL_HZ	arg	lga_panel_hz	User space	k	hakios.lga_panel.c	the rate set once the panel has answered
 LGA_PANEL_KIND	arg	lga_panel_kind	User space	k	hakios.lga_panel.c	
 LGA_PCIE	arg	lga_pcie	User space	k	hakios.lga_pcie.c	NULL with the link up
 LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (the default) or 1
