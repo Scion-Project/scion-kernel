@@ -468,6 +468,8 @@ lga_touch	k
 lga_touch_trace	k
 lga_usb	k
 lga_vpu	k
+lga_wdt	k
+lga_wdt_test	k
 lga_wifi	k
 lga_wifi_coherent	k
 lga_wifi_phy	k

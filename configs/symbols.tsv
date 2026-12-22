@@ -451,6 +451,8 @@ LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
+LGA_WDT	arg	lga_wdt	User space	k	hakios.lga_wdt.c	armed for N seconds (10 to 100) before the drivers that start in EARLY_BOOT, and fed every N/4
+LGA_WDT_TEST	arg	lga_wdt_test	User space	k	hakios.lga_wdt.c	
 LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
 LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone
