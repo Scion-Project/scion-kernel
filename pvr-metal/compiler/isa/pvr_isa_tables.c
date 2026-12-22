@@ -260,6 +260,7 @@ static const struct pvr_isa_value convert_values[] = {
 	{ PVR_X16, 5, PVR_NO_INDEX, { 0, 0, 0x60001000 } },
 	{ PVR_X16, 7, PVR_NO_INDEX, { 0, 0, 0x00001000 } },
 	{ PVR_X16, 12, PVR_NO_INDEX, { 0, 0, 0 } },
+	{ PVR_FMT_BANK, 2, 4, { 0, 0, 0x00000200 } },
 	{ PVR_FMT_BANK, 7, 9, { 0, 0, 0x00000020 } },
 	{ PVR_FMT_BANK, 12, 8, { 0, 0, 0 } },
 	{ PVR_N_BANK, 2, 4, { 0, 0, 0x00200000 } },
@@ -299,7 +300,7 @@ static const struct pvr_isa_number memory_numbers[] = {
 	{ PVR_WHEN, 2, { 6, 7 } },
 	{ PVR_WAIT_FINE, 3, { 11, 12, 13 } },
 	{ PVR_WAIT_SYNC, 2, { 14, 15 } },
-	{ PVR_OP, 3, { 16, 17, 18 } },
+	{ PVR_OP, 4, { 16, 17, 18, 19 } },
 	{ PVR_X7, 1, { 20 } },
 	{ PVR_ATOMIC, 4, { 21, 22, 23, 24 } },
 	{ PVR_DATA, 10, { 25, 26, 27, 28, 29, 30, 32, 33, 34, 35 } },
@@ -409,6 +410,76 @@ static const struct pvr_isa_value mask_values[] = {
 	{ PVR_OP, 4, PVR_NO_INDEX, { 0x00008000, 0, 0 } },
 };
 
+static const struct pvr_isa_number texture_numbers[] = {
+	{ PVR_WHEN, 2, { 72, 60 } },
+	{ PVR_WAIT_FINE, 3, { 37, 47, 53 } },
+	{ PVR_WAIT_SYNC, 2, { 12, 21 } },
+	{ PVR_DST, 8, { 34, 16, 18, 33, 48, 61, 75, 93 } },
+	{ PVR_IMAGE, 9, { 20, 11, 7, 9, 27, 39, 50, 64, 69 } },
+	{ PVR_SAMPLER, 9, { 19, 14, 8, 10, 30, 41, 51, 66, 70 } },
+	{ PVR_LOD, 9, { 42, 40, 43, 38, 44, 45, 52, 67, 25 } },
+	{ PVR_SRC, 8, { 32, 22, 26, 36, 49, 58, 74, 86 } },
+	{ PVR_LOD_HOW, 2, { 57, 23 } },
+	{ PVR_LOD_EACH, 1, { 76 } },
+	{ PVR_OP, 3, { 82, 83, 84 } },
+	{ PVR_PARTS, 2, { 13, 29 } },
+	{ PVR_AS_FLOAT, 1, { 62 } },
+	{ PVR_OFFSETS, 1, { 79 } },
+	{ PVR_LAYER, 1, { 65 } },
+	{ PVR_FETCH, 1, { 59 } },
+	{ PVR_COMPARES, 1, { 71 } },
+	{ PVR_AXES, 2, { 54, 55 } },
+};
+
+static const struct pvr_isa_value texture_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00008000, 0, 0 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0x10008000, 0, 0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0, 0, 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0x10000000, 0, 0 } },
+	{ PVR_DST_BANK, 4, 8, { 0, 0, 0 } },
+	{ PVR_DST_BANK, 5, 7, { 0, 0, 0x00000200 } },
+	{ PVR_IMAGE_BANK, 2, 4, { 0, 0, 0x00020021 } },
+	{ PVR_IMAGE_BANK, 4, 8, { 0, 0, 0x00020000 } },
+	{ PVR_IMAGE_BANK, 5, 7, { 0, 0, 0x00020020 } },
+	{ PVR_IMAGE_BANK, 7, 9, { 0, 0, 0 } },
+	{ PVR_SAMPLER_BANK, 2, 4, { 0, 0, 0x00200044 } },
+	{ PVR_SAMPLER_BANK, 4, 8, { 0, 0, 0x00200000 } },
+	{ PVR_SAMPLER_BANK, 5, 7, { 0, 0, 0x00200040 } },
+	{ PVR_SAMPLER_BANK, 7, 9, { 0, 0, 0 } },
+	{ PVR_LOD_BANK, 0, 0, { 0x03000000, 0, 0 } },
+	{ PVR_LOD_BANK, 2, 4, { 0x01000000, 0, 0 } },
+	{ PVR_LOD_BANK, 7, 9, { 0, 0, 0 } },
+	{ PVR_SRC_BANK, 4, 8, { 0, 0, 0 } },
+	{ PVR_SRC_BANK, 5, 7, { 0, 0, 0x00002000 } },
+};
+
+static const struct pvr_isa_number texel_numbers[] = {
+	{ PVR_WHEN, 2, { 50, 51 } },
+	{ PVR_WAIT_FINE, 3, { 11, 9, 20 } },
+	{ PVR_WAIT_SYNC, 2, { 10, 12 } },
+	{ PVR_DST, 8, { 26, 28, 23, 25, 36, 46, 40, 52 } },
+	{ PVR_IMAGE, 9, { 8, 7, 18, 24, 33, 42, 48, 41, 55 } },
+	{ PVR_SRC, 8, { 22, 21, 19, 15, 27, 32, 35, 45 } },
+	{ PVR_HAS_X, 1, { 37 } },
+	{ PVR_HAS_Y, 1, { 34 } },
+	{ PVR_HAS_Z, 1, { 17 } },
+};
+
+static const struct pvr_isa_value texel_values[] = {
+	{ PVR_ISSUE, 0, PVR_NO_INDEX, { 0x00010000, 0 } },
+	{ PVR_ISSUE, 3, PVR_NO_INDEX, { 0x00012000, 0 } },
+	{ PVR_ISSUE, 4, PVR_NO_INDEX, { 0, 0 } },
+	{ PVR_ISSUE, 5, PVR_NO_INDEX, { 0x00002000, 0 } },
+	{ PVR_DST_BANK, 4, 8, { 0, 0 } },
+	{ PVR_DST_BANK, 5, 7, { 0x00004000, 0 } },
+	{ PVR_IMAGE_BANK, 2, 4, { 0, 0x00820200 } },
+	{ PVR_IMAGE_BANK, 4, 8, { 0, 0x00020000 } },
+	{ PVR_IMAGE_BANK, 5, 7, { 0, 0x00820000 } },
+	{ PVR_IMAGE_BANK, 7, 9, { 0, 0 } },
+	{ PVR_SRC_BANK, 4, 8, { 0, 0 } },
+	{ PVR_SRC_BANK, 5, 7, { 0x20000000, 0 } },
+};
+
 const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 	[PVR_FLOAT] = {
 		.words = 3, .fixed = { 0x00008123, 0x00002808, 0 },
@@ -457,5 +528,17 @@ const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 		.left_out = { 0 },
 		.numbers = mask_numbers, .n_numbers = sizeof(mask_numbers) / sizeof(mask_numbers[0]),
 		.values = mask_values, .n_values = sizeof(mask_values) / sizeof(mask_values[0]),
+	},
+	[PVR_TEXTURE] = {
+		.words = 3, .fixed = { 0x0000803e, 0, 0 },
+		.left_out = { 0, 0, 0x000c0100 },
+		.numbers = texture_numbers, .n_numbers = sizeof(texture_numbers) / sizeof(texture_numbers[0]),
+		.values = texture_values, .n_values = sizeof(texture_values) / sizeof(texture_values[0]),
+	},
+	[PVR_TEXEL] = {
+		.words = 2, .fixed = { 0x0001003c, 0 },
+		.left_out = { 0, 0x00040024 },
+		.numbers = texel_numbers, .n_numbers = sizeof(texel_numbers) / sizeof(texel_numbers[0]),
+		.values = texel_values, .n_values = sizeof(texel_values) / sizeof(texel_values[0]),
 	},
 };
