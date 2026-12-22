@@ -13,7 +13,8 @@ off a RAM disk the first time and off ios_root from then on:
 
   fill      ios_root mounted from the RAM disk's process 1, and made a root
   rootrw    rootrw=1, the root read-write from the start; files written by eight processes; reboot(2)
-  update    the root read only, then `mount -uw /`, as iOS's mount-phase-1 does; files written; the machine ended as it stands
+  update    the root read only, then `mount -uw /` by the device's path, as iOS's mount_hfs does in mount-phase-1; files
+            written; the machine ended as it stands
   replay    rootrw=1 over the volume nobody unmounted: every file of the two before is there; more written; reboot(2)
   readonly  ufs_native_ro=1 beside the list: the root is read only and stays so
   nolist    no list: the same
