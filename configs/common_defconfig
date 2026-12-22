@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1128 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1130 symbols in 20 groups; 55 are set, 46 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (83)
+# Drivers built in (84)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -217,11 +217,14 @@ CONFIG_HAKIOS_UFS=y
 # the Galaxy S9's microSD slot (dwmmc2), read only, off by default (sdcard=1 a look, nothing written; sdcard=2 the ... [hakios.exynos_sd.c, hakios.sdmedia.cpp]
 CONFIG_HAKIOS_EXYNOS_SD=y
 
-# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c]
+# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
 
 # the Galaxy S9's USB port, the SoC's half for USB_GADGET: the Exynos 9810's PMU isolation, clocks and USB 2.0 PHY ... [hakios.exynos_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_USB is not set
+
+# the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked of ... [hakios.lga_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_USB is not set
 
 # QEMU's virtio sound device as the player of /dev/hakios-audio (virtio_sound=1). QEMU only [hakios.virtio_sound.c]
 CONFIG_HAKIOS_VIRTIO_SOUND=y
@@ -3436,11 +3439,14 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (10)
+# USB (11)
 #
 
-# read by hakios.dwc3.c (kernel)
+# read by hakios.usb_devsh.c (kernel)
 # CONFIG_DEVSH is not set
+
+# read by hakios.lga_usb.c (kernel)
+# CONFIG_LGA_USB is not set
 
 # the steps (0, or none: nothing)
 # CONFIG_USB_GADGET is not set
