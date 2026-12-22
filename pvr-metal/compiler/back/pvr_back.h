@@ -12,7 +12,7 @@
 bool pvr_back_places(struct pvr_ir *ir);
 /* what makes nothing anybody reads goes away */
 bool pvr_back_dead(struct pvr_ir *ir);
-/* every value gets registers: locals for the short ones, else temporaries */
+/* every value gets registers: chains for the short ones, else temporaries, and scratch for those there is no room for */
 bool pvr_back_registers(struct pvr_ir *ir);
 /* what has to be waited for is */
 bool pvr_back_waits(struct pvr_ir *ir);

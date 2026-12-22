@@ -33,6 +33,8 @@ enum pvr_shared_kind {
 	PVR_SHARED_GROUP_SIZE,          /* how many instances a group has in each direction, three registers */
 	PVR_SHARED_GROUP_MEMORY,        /* the address of the groups' own memory, two registers: PVR_GROUP_ID, PVR_GROUP_OWN */
 	PVR_SHARED_GROUP_BYTES,         /* ... how much of it a group has */
+	PVR_SHARED_SCRATCH,             /* the address of the instances' own memory (pvr_scratch.h), two registers */
+	PVR_SHARED_SCRATCH_STRIDE,      /* ... how far one cluster's is from the next one's */
 };
 
 struct pvr_shared {
@@ -51,6 +53,8 @@ struct pvr_ir {
 	unsigned n_values, values_room;
 	struct pvr_shared *shared;
 	unsigned n_shared, shared_room, shared_words;
+	struct pvr_register scratch;    /* pvr_scratch_start(). Bank 0: not asked for */
+	unsigned scratch_bytes;         /* an instance's */
 	unsigned temps;                 /* how many it needs, once the values have registers */
 	unsigned at;                    /* the block instructions go to */
 	const char *wrong;              /* the first thing that did not work */

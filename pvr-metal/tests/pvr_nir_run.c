@@ -8,6 +8,9 @@
 
 #define RUN_GROUP_ADDRESS       0x9000000000ull
 #define RUN_CLUSTER             1u
+#define RUN_SCRATCH_ADDRESS     0xa000000000ull
+#define RUN_SCRATCH_STRIDE      0x200000u       /* a cluster's */
+#define RUN_SCRATCH_SLOT        3u              /* the first task's */
 #define RUN_SLOT                5u
 
 static uint8_t *
@@ -19,6 +22,9 @@ run_memory(struct run *run, uint64_t address, unsigned bytes)
 		if (address >= RUN_ADDRESS(i) && address - RUN_ADDRESS(i) + bytes <= RUN_BYTES) {
 			return run->buffer[i] + (address - RUN_ADDRESS(i));
 		}
+	}
+	if (run->scratch != NULL && address >= RUN_SCRATCH_ADDRESS && address - RUN_SCRATCH_ADDRESS + bytes <= 2u * RUN_SCRATCH_STRIDE) {
+		return run->scratch + (address - RUN_SCRATCH_ADDRESS);
 	}
 	return address >= RUN_GROUP_ADDRESS && address - RUN_GROUP_ADDRESS + bytes <= room ? run->group_memory + (address - RUN_GROUP_ADDRESS) : NULL;
 }
@@ -48,13 +54,15 @@ run_write(void *owner, uint64_t address, const void *in, unsigned bytes)
 static uint32_t
 run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 {
-	uint64_t address = s->kind == PVR_SHARED_GROUP_MEMORY ? RUN_GROUP_ADDRESS : RUN_ADDRESS(s->index);
+	uint64_t address = s->kind == PVR_SHARED_GROUP_MEMORY ? RUN_GROUP_ADDRESS : s->kind == PVR_SHARED_SCRATCH ? RUN_SCRATCH_ADDRESS :
+	    RUN_ADDRESS(s->index);
 
 	switch (s->kind) {
 	case PVR_SHARED_NUMBER: return s->index;
 	case PVR_SHARED_BUFFER_BYTES: return RUN_BYTES;
 	case PVR_SHARED_GROUPS: return run->groups[word];
 	case PVR_SHARED_GROUP_SIZE: return run->local[word];
+	case PVR_SHARED_SCRATCH_STRIDE: return RUN_SCRATCH_STRIDE;
 	case PVR_SHARED_GROUP_BYTES: return run->program.group_bytes;
 	default: return (uint32_t)(address >> (32 * word));
 	}
@@ -82,6 +90,8 @@ run_start(struct run *run, struct pvr_sim *sim, uint32_t i)
 	pvr_sim_give(&sim->special[PVR_SPECIAL_CLUSTER], RUN_CLUSTER);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_GROUP], RUN_SLOT);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_INSTANCE], i % PVR_SIM_TASK);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_SCRATCH_SLOT], RUN_SCRATCH_SLOT + i / PVR_SIM_TASK);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_SCRATCH_BYTES], run->program.scratch_bytes);
 }
 
 /* each task as far as it gets, until all are at the end */
@@ -122,6 +132,10 @@ run_program(struct run *run)
 	run->wrong = NULL;
 	run->program.group_bytes += run->more_bytes;
 	run->group_memory = calloc(run->program.group_bytes + 1u, RUN_GROUP_SLOTS);
+	if (run->program.scratch_bytes != 0) {
+		run->scratch = malloc(2u * RUN_SCRATCH_STRIDE);
+		memset(run->scratch, 0xa7, 2u * RUN_SCRATCH_STRIDE);
+	}
 	for (uint32_t g = 0; good && g < run->groups[0] * run->groups[1] * run->groups[2]; g++) {
 		uint32_t id[3] = { g % run->groups[0], g / run->groups[0] % run->groups[1], g / run->groups[0] / run->groups[1] };
 
@@ -135,6 +149,8 @@ run_program(struct run *run)
 	}
 	free(run->group_memory);
 	run->group_memory = NULL;
+	free(run->scratch);
+	run->scratch = NULL;
 	free(sims);
 	return good;
 }

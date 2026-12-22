@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* A kernel in AIR, the form Apple's Metal compiler writes, all the way: mali-metal/shaders/mm_tg_cs.ll says what it does. */
+/* Kernels in AIR, the form Apple's Metal compiler writes, all the way: mali-metal/shaders/<name>.ll says what each does. */
 #include "pvr_nir_test.h"
 
 #include "nir_air.h"
@@ -20,13 +20,56 @@ kernel_read(const char *file, void *to, size_t room)
 	return n;
 }
 
+static struct run run;
+
+/* mm_tg_cs: threadgroup memory of its own and of the dispatch's, a barrier */
+static void
+kernel_group(nir_builder *b)
+{
+	const uint32_t *out = (const uint32_t *)run.buffer[0], *info = (const uint32_t *)run.buffer[2];
+
+	run.groups[0] = KERNEL_GROUPS;
+	run.local[0] = KERNEL_SIZE;
+	run.more_bytes = 128 * KERNEL_SIZE;
+	((uint32_t *)run.buffer[1])[0] = KERNEL_ADDS;
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < KERNEL_SIZE * KERNEL_GROUPS; i++) {
+		uint32_t next = (i % KERNEL_SIZE + 1) % KERNEL_SIZE;
+
+		test_check(out[2 * i] == next + KERNEL_ADDS, "kernel: its own array", out[2 * i], next + KERNEL_ADDS);
+		test_check(out[2 * i + 1] == next + 2000, "kernel: the argument", out[2 * i + 1], next + 2000);
+	}
+	test_check(info[0] == KERNEL_GROUPS, "kernel: groups", info[0], KERNEL_GROUPS);
+	test_check(info[1] == KERNEL_SIZE, "kernel: size", info[1], KERNEL_SIZE);
+}
+
+/* mm_scratch_cs: an array of its own */
+static void
+kernel_scratch(nir_builder *b)
+{
+	const uint32_t *out = (const uint32_t *)run.buffer[0];
+
+	run.groups[0] = 2;
+	run.local[0] = KERNEL_SIZE;
+	((uint32_t *)run.buffer[1])[0] = KERNEL_ADDS;
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 2 * KERNEL_SIZE; i++) {
+		test_check(out[i] == (i & 15) * KERNEL_ADDS, "kernel: an array", out[i], (i & 15) * KERNEL_ADDS);
+	}
+}
+
 void
 test_kernel(const char *file)
 {
+	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
+		{ "mm_tg_cs", kernel_group }, { "mm_scratch_cs", kernel_scratch },
+	};
 	static uint8_t code[65536];
-	static struct run run;
 	const struct air_to_nir_options options = { .fold_through_scratch = true };
-	const uint32_t *out = (const uint32_t *)run.buffer[0], *info = (const uint32_t *)run.buffer[2];
 	struct air_shader_info about;
 	const char *error = "cannot be read";
 	void *all = ralloc_context(NULL);
@@ -40,22 +83,14 @@ test_kernel(const char *file)
 		return;
 	}
 	memset(&run, 0, sizeof(run));
-	run.groups[0] = KERNEL_GROUPS;
-	run.groups[1] = run.groups[2] = run.local[1] = run.local[2] = 1;
-	run.local[0] = KERNEL_SIZE;
-	run.more_bytes = 128 * KERNEL_SIZE;
-	((uint32_t *)run.buffer[1])[0] = KERNEL_ADDS;
-	if (!test_run(&b, &run)) {
-		ralloc_free(all);
-		return;
+	run.groups[0] = run.groups[1] = run.groups[2] = run.local[1] = run.local[2] = 1;
+	for (unsigned i = 0; i < ARRAY_SIZE(kernels); i++) {
+		if (strstr(file, kernels[i].name) != NULL) {
+			kernels[i].test(&b);
+			ralloc_free(all);
+			return;
+		}
 	}
-	for (unsigned i = 0; i < KERNEL_SIZE * KERNEL_GROUPS; i++) {
-		uint32_t next = (i % KERNEL_SIZE + 1) % KERNEL_SIZE;
-
-		test_check(out[2 * i] == next + KERNEL_ADDS, "kernel: its own array", out[2 * i], next + KERNEL_ADDS);
-		test_check(out[2 * i + 1] == next + 2000, "kernel: the argument", out[2 * i + 1], next + 2000);
-	}
-	test_check(info[0] == KERNEL_GROUPS, "kernel: groups", info[0], KERNEL_GROUPS);
-	test_check(info[1] == KERNEL_SIZE, "kernel: size", info[1], KERNEL_SIZE);
+	test_check(false, "a kernel nobody has a test for", 0, 1);
 	ralloc_free(all);
 }

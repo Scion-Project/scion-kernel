@@ -37,22 +37,25 @@ test_group(void)
 	}
 }
 
-/* a chain is for the instructions that follow, not for what is behind a branch or a change of levels */
+/* what is in a chain is still there behind a change of levels; the first of those says where all start */
 static void
-test_chain(void)
+test_first(void)
 {
-	for (unsigned i = 0; i < 3; i++) {
+	for (unsigned first = 0; first < 2; first++) {
+		struct pvr_instruction in = pvr_make_levels(PVR_MASK_IN, 1);
+
+		in.field[PVR_FIRST] = first;
 		start(1, (const uint32_t[1]){ 7 });
 		put_with(pvr_make_move(chain(0), temp(0)), PVR_ISSUE_SYNC0, 0, 0);
-		if (i == 1) {
-			put_with(pvr_make_flow(PVR_FLOW_WAIT), 0, 0, 1);
-		} else if (i == 2) {
-			put_with(pvr_make_levels(PVR_MASK_IN, 1), PVR_ISSUE_SYNC1, 0, 1);
-			put_with(pvr_make_flow(PVR_FLOW_WAIT), 0, 0, 2);
-		}
+		put_with(in, PVR_ISSUE_SYNC1, 0, 1);
+		put_with(pvr_make_flow(PVR_FLOW_WAIT), 0, 0, 2);
 		put_with(pvr_make_move(temp(1), chain(0)), PVR_ISSUE_SYNC0, 0, 0);
 		end(1);
-		CHECK(run() == (i == 0));
+		if (first != 0) {
+			CHECK(run() && sim.temp[1].value == 7);
+		} else {
+			stops("does not set them");
+		}
 	}
 }
 
@@ -310,20 +313,24 @@ test_task_stops(void)
 	put_with(pvr_make_branch(PVR_BRANCH_IF_SET, 2), 0, 0, 1);
 	stops_task(values, "some instances would take");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_compare(PVR_COMPARE_GT, temp(0), number(7));
 	put_levels(pvr_make_levels_if(PVR_MASK_IN, 1, true));
 	end(0);
 	stops_task(values, "held up elsewhere");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_compare(PVR_COMPARE_GT, temp(0), number_at(64));
 	put_levels(pvr_make_levels_if(PVR_MASK_IN, 1, true));
 	put(pvr_make_branch(PVR_BRANCH_IF_SET, 2));
 	stops_task(values, "when no instance goes on");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_with(pvr_make_levels(PVR_MASK_IN, 2), PVR_ISSUE_SYNC0, 0, 0);
 	put(pvr_make_move(temp(1), PVR_ZERO));
 	stops_task(values, "before the levels were waited for");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_with(pvr_make_move(temp(1), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
 	put_with(pvr_make_levels(PVR_MASK_OUT, 1), PVR_ISSUE_SYNC1, 0, 0);
 	stops_task(values, "come back before");
@@ -331,19 +338,24 @@ test_task_stops(void)
 	put_with(pvr_make_move(temp(1), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 1);
 	stops_task(values, "tells the counter it waits for");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_levels(pvr_make_leave(1));
 	put_levels(pvr_make_levels(PVR_MASK_LOOP, 2));
 	stops_task(values, "a loop with levels that are not known");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_levels(pvr_make_leave(0));
 	stops_task(values, "leaves and stays");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_levels(pvr_make_levels(PVR_MASK_IN, 0));
 	stops_task(values, "do not change");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_levels(pvr_make_levels(PVR_MASK_OUT, 0));
 	stops_task(values, "do not change");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	put_levels(pvr_make_levels(PVR_MASK_ELSE, 2));
 	stops_task(values, "of more than one level");
 	start(0, NULL);
@@ -352,6 +364,7 @@ test_task_stops(void)
 	put_levels(in);
 	stops_task(values, "a field that is not known");
 	start(0, NULL);
+	put_levels(pvr_make_levels_none());
 	in = pvr_make_levels(PVR_MASK_IN, 1);
 	in.field[PVR_ASKS_NOT] = 1;
 	put_levels(in);
@@ -366,7 +379,7 @@ void
 test_task(void)
 {
 	test_group();
-	test_chain();
+	test_first();
 	test_loop();
 	test_levels();
 	test_shared_by_all();

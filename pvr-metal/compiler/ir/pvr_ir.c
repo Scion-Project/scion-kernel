@@ -162,6 +162,10 @@ pvr_ir_shared(struct pvr_ir *ir, enum pvr_shared_kind kind, uint32_t index, uint
 	if (!pvr_ir_grow(ir, (void **)&ir->shared, ir->n_shared, &ir->shared_room, sizeof(ir->shared[0]))) {
 		return pvr_register(PVR_BANK_SHARED, 0);
 	}
+	if (ir->shared_words + words > PVR_SHAREDS_MOST) {
+		pvr_ir_stop(ir, "more shared registers than there are");
+		return pvr_register(PVR_BANK_SHARED, 0);
+	}
 	ir->shared[ir->n_shared++] = (struct pvr_shared){ kind, index, ir->shared_words, words };
 	ir->shared_words += words;
 	return pvr_register(PVR_BANK_SHARED, ir->shared_words - words);

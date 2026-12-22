@@ -115,10 +115,6 @@ pvr_sim_next(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in,
 	if (sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]) {
 		return pvr_sim_stop(&sims[0], "an instruction before the levels were waited for");
 	}
-	for (unsigned i = 0; (flow || in->kind == PVR_MASK) && i < n; i++) {
-		/* nobody has seen one read behind these */
-		memset(sims[i].chain, 0, sizeof(sims[i].chain));
-	}
 	if (flow) {
 		return pvr_sim_flow(sims, n, in->field, length, ended);
 	}

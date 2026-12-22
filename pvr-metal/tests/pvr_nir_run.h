@@ -7,12 +7,13 @@
 #include "pvr_sim.h"
 
 #define RUN_BUFFERS     3u
-#define RUN_BYTES       4096u           /* of each buffer */
+#define RUN_BYTES       16384u          /* of each buffer */
 #define RUN_GROUP_SLOTS 256u
 
 struct run {
 	uint8_t buffer[RUN_BUFFERS][RUN_BYTES];
 	uint8_t *group_memory;
+	uint8_t *scratch;
 	uint32_t groups[3];
 	uint32_t local[3];
 	unsigned more_bytes;            /* threadgroup memory a dispatch adds to the shader's own */

@@ -13,6 +13,7 @@ pvr_nir_finish(struct pvr_nir *c, struct pvr_program *program)
 	program->shared_words = c->ir.shared_words;
 	program->n_shared = c->ir.n_shared;
 	program->shared = c->ir.shared;
+	program->scratch_bytes = c->ir.scratch_bytes;
 	c->ir.shared = NULL;
 	if (c->group.bank != PVR_BANK_NONE) {
 		program->group_bytes = ALIGN_POT(PVR_GROUP_OWN + c->nir->info.shared_size, 16);
@@ -33,11 +34,9 @@ pvr_nir_compile(nir_shader *nir, struct pvr_program *program)
 	pvr_nir_lower(nir);
 	impl = nir_shader_get_entrypoint(nir);
 	pvr_ir_start(&c.ir);
+	c.ir.scratch_bytes = ALIGN_POT(nir->scratch_size, 4);
 	c.at = rzalloc_array(NULL, struct pvr_register *, impl->ssa_alloc);
 	pvr_nir_flow(&c, impl);
-	if (c.ir.shared_words > PVR_SHAREDS_MOST) {
-		pvr_ir_stop(&c.ir, "more shared registers than there are");
-	}
 	if (pvr_back(&c.ir, &program->words, &program->count)) {
 		pvr_nir_finish(&c, program);
 	}

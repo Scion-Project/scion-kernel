@@ -9,7 +9,7 @@
 
 #include <math.h>
 
-#define VARIABLES_MOST  110u
+#define VARIABLES_MOST  300u
 #define STEPS_MOST      400u
 #define INSTANCES       8u
 #define EACH            (RUN_BYTES / INSTANCES)         /* bytes for an instance's variables */
@@ -342,8 +342,8 @@ program_test(unsigned number, struct run *run)
 	nir_def *which;
 	char name[32];
 
-	/* now and then more than fit into the registers every operand can name */
-	p.variables = number % 32 == 8 ? VARIABLES_MOST : number % 8 == 0 ? 60 : 3 + test_random() % 14;
+	/* now and then more than fit into the registers every operand can name, or into all of them */
+	p.variables = number % 32 == 8 ? VARIABLES_MOST : number % 32 == 24 ? 110 : number % 8 == 0 ? 60 : 3 + test_random() % 14;
 	p.count = 0;
 	program_list(&p, 0, 0, 4 + test_random() % (number % 8 == 0 ? 120 : 40));
 	snprintf(name, sizeof(name), "program %u", number);

@@ -69,6 +69,10 @@ struct pvr_instruction pvr_make_math(enum pvr_math_fn fn, struct pvr_register to
 /* `words` registers; the address is in two registers, `offset` one more or PVR_NOWHERE */
 struct pvr_instruction pvr_make_load(uint32_t words, struct pvr_register to, struct pvr_register address, struct pvr_register offset);
 struct pvr_instruction pvr_make_store(uint32_t words, struct pvr_register from, struct pvr_register address, struct pvr_register offset);
+/* one of those whose words are `apart` bytes from each other, the first `skip` of them left out */
+#define PVR_APART_MOST  1023u
+#define PVR_SKIP_MOST   3u
+struct pvr_instruction pvr_make_apart(struct pvr_instruction access, uint32_t apart, uint32_t skip);
 struct pvr_instruction pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from,
     struct pvr_register address, struct pvr_register offset);
 

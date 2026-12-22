@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* Loads, stores and atomics from NIR: buffers, addresses, and a group's own memory. */
 #include "pvr_nir_select.h"
+#include "pvr_scratch.h"
 
 /* where in memory: two registers with an address, and how many bytes on */
 struct pvr_nir_place {
@@ -154,6 +155,20 @@ pvr_nir_own(struct pvr_nir *c, nir_intrinsic_instr *in, nir_src offset)
 	return pvr_nir_group_place(c, pvr_nir_offset(c, offset), PVR_GROUP_OWN + (uint32_t)nir_intrinsic_base(in));
 }
 
+/* the instance's own: pvr_nir_lower_scratch() has made the offset one of the memory */
+static struct pvr_nir_place
+pvr_nir_scratch_place(struct pvr_nir *c, nir_src offset)
+{
+	struct pvr_nir_place place = { pvr_ir_shared(&c->ir, PVR_SHARED_SCRATCH, 0, 2), pvr_scratch_start(&c->ir) };
+	struct pvr_register way = pvr_nir_offset(c, offset), start = place.offset;
+
+	if (way.bank != PVR_BANK_NONE) {
+		place.offset = pvr_ir_value(&c->ir, 1);
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, place.offset, start, way, PVR_ZERO));
+	}
+	return place;
+}
+
 bool
 pvr_nir_memory(struct pvr_nir *c, nir_intrinsic_instr *in)
 {
@@ -167,6 +182,10 @@ pvr_nir_memory(struct pvr_nir *c, nir_intrinsic_instr *in)
 		return pvr_nir_load(c, &in->def, pvr_nir_address(c, in->src[0]));
 	case nir_intrinsic_load_shared:
 		return pvr_nir_load(c, &in->def, pvr_nir_own(c, in, in->src[0]));
+	case nir_intrinsic_load_scratch:
+		return pvr_nir_load(c, &in->def, pvr_nir_scratch_place(c, in->src[0]));
+	case nir_intrinsic_store_scratch:
+		return pvr_nir_store(c, in, pvr_nir_scratch_place(c, in->src[1]));
 	case nir_intrinsic_store_ssbo:
 		return pvr_nir_store(c, in, pvr_nir_buffer_place(c, PVR_SHARED_BUFFER, in->src[1], in->src[2]));
 	case nir_intrinsic_store_global:
