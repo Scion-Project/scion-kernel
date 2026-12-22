@@ -29,8 +29,8 @@ done
 [ -n "$LLVM_AS" ] || skip "no llvm-as"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for k in mm_tg_cs mm_scratch_cs; do
-	"$LLVM_AS" ../mali-metal/shaders/$k.ll -o "$tmp/$k.bc"
+for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../mali-metal/shaders/mm_ballot_cs tests/pvr_simd_cs; do
+	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
 import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
@@ -104,6 +104,16 @@ mistakes = [
     ("ir/pvr_scratch.c", "PVR_SPECIAL_SCRATCH_SLOT)", "PVR_SPECIAL_INSTANCE)", "another task's scratch"),
     ("nir/pvr_nir_scratch.c", "PVR_SCRATCH_APART / 4u", "1", "another instance's scratch"),
     ("nir/pvr_nir_scratch.c", "nir_iand_imm(b, offset->ssa, 3) :", "nir_imm_int(b, 0) :", "the first byte of a word for all four"),
+    ("nir/pvr_nir_subgroup.c", "nir_iadd_imm(b, number, g * PVR_SIMD_WIDTH)", "number", "all groups read the first one"),
+    ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g);", "nir_imm_true(b);", "the first of the task for all its groups"),
+    ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g), one, mine", "nir_ine_imm(b, s->group, g), one, mine", "what another group read"),
+    ("nir/pvr_nir_subgroup.c", "	value = nir_ixor(b, value, none);", "", "instances that are somewhere else count as 0"),
+    ("nir/pvr_nir_subgroup.c", "nir_uge(b, s->lane, turn)", "nir_ult(b, turn, s->lane)", "a scan without the instance itself"),
+    ("nir/pvr_nir_subgroup.c", "turn), cluster)", "turn), 2 * cluster)", "a quad of eight"),
+    ("nir/pvr_nir_subgroup.c", "nir_uge_imm(&s->b, next, s->width)", "nir_uge_imm(&s->b, next, s->width - 1u)", "the last of a SIMD-group has no turn"),
+    ("nir/pvr_nir_intrinsic.c", "	pvr_ir_put(&c->ir, pvr_make_move(shared, PVR_ZERO));\n", "", "nobody's word is what was there before"),
+    ("nir/pvr_nir_intrinsic.c", "? PVR_IF_SET : PVR_IF_CLEAR;", "? PVR_IF_CLEAR : PVR_IF_SET;", "the word of one that was not asked"),
+    ("back/pvr_waits.c", "bank == PVR_BANK_CHAIN;", "bank != PVR_BANK_TEMP;", "another instance's word without a wait"),
     ("nir/pvr_nir_lower.c", "bytes = MIN2(bytes, 4);", "", "two words of scratch at once"),
     ("back/pvr_registers.c", "s->bank = PVR_BANK_CHAIN;", "s->bank = PVR_BANK_LOCAL;", "a register all instances share"),
     ("back/pvr_words.c", "pvr_make_flow(PVR_FLOW_WAIT)", "pvr_make_flow(PVR_FLOW_END)", "the end where a branch got shorter"),

@@ -52,9 +52,9 @@ pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t ne
 	if (!reg->there) {
 		return pvr_sim_stop(sim, "a register is read that nothing was written to");
 	}
-	/* an arithmetic instruction hands its locals and its chain to the next by itself; nothing else does that */
+	/* an arithmetic instruction hands its chain and the locals this instance wrote to the next by itself */
 	if (reg->made > sim->through[reg->unit] &&
-	    !(reg->unit == PVR_SIM_ARITHMETIC && (bank == PVR_BANK_LOCAL || bank == PVR_BANK_CHAIN))) {
+	    !(reg->unit == PVR_SIM_ARITHMETIC && (bank == PVR_BANK_CHAIN || (bank == PVR_BANK_LOCAL && (sim->foreign >> index & 1u) == 0)))) {
 		return pvr_sim_stop(sim, "a register is read before its result was waited for");
 	}
 	if (sim->reads_late) {

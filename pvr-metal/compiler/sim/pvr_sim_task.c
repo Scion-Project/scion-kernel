@@ -240,6 +240,12 @@ pvr_sim_together(struct pvr_sim *sims, unsigned n, const struct pvr_instruction 
 				now.read = one->read;
 			}
 		}
+		for (unsigned i = 0; i < n && written; i++) {
+			const struct pvr_sim_register *one = &sims[i].local[r];
+			bool own = sims[i].level == 0 && one->there && one->made == sims[i].count && one->value == now.value;
+
+			sims[i].foreign = (sims[i].foreign & ~(1u << r)) | (uint32_t)!own << r;
+		}
 		sims[0].local[r] = now;
 	}
 	return true;

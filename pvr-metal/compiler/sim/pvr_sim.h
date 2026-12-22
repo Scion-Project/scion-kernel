@@ -49,6 +49,7 @@ struct pvr_sim {
 	struct pvr_sim_memory memory;
 	struct pvr_sim_register temp[PVR_SIM_TEMPS];
 	struct pvr_sim_register local[PVR_SIM_LOCALS];          /* one set for the task: the first instance's */
+	uint32_t foreign;               /* a bit a local: what is in it is not what this instance put there */
 	struct pvr_sim_register input[PVR_SIM_INPUTS];
 	struct pvr_sim_register shared[PVR_SIM_SHAREDS];
 	struct pvr_sim_register chain[PVR_SIM_CHAINS];

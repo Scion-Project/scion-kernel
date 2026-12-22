@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* Kernels in AIR, the form Apple's Metal compiler writes, all the way: mali-metal/shaders/<name>.ll says what each does. */
+/* Kernels in AIR, the form Apple's Metal compiler writes, all the way: mali-metal/shaders/<name>.ll or the
+ * one next to this says what each does. */
 #include "pvr_nir_test.h"
 
 #include "nir_air.h"
@@ -62,11 +63,86 @@ kernel_scratch(nir_builder *b)
 	}
 }
 
+/* mm_ballot_cs: who of a SIMD-group has a number that can be divided by three; the odd ones store the upper half */
+static void
+kernel_ballot(nir_builder *b)
+{
+	const uint32_t *out = (const uint32_t *)run.buffer[0];
+
+	run.groups[0] = 3;
+	run.local[0] = 64;
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 3 * 64; i++) {
+		uint32_t want = 0;
+
+		for (unsigned lane = 0; lane < 32 && i % 2 == 0; lane++) {
+			want |= (uint32_t)((i / 32 * 32 + lane) % 3 == 0) << lane;
+		}
+		test_check(out[i] == want, "kernel: a ballot", out[i], want);
+	}
+}
+
+#define SIMD_SIZE       64u
+
+/* what thread `at` of a group gives to pvr_simd_cs's functions, and with `filling` the other one */
+static uint32_t
+simd_given(unsigned at, bool filling)
+{
+	uint32_t v = at * 0x01010101u + 7u;
+
+	return filling ? ~v : v;
+}
+
+/* pvr_simd_cs: shifts with filling, rotations, and what a quad does, by the tables of Metal's specification */
+static void
+kernel_simd(nir_builder *b)
+{
+	const uint32_t *out = (const uint32_t *)run.buffer[0];
+
+	run.groups[0] = 2;
+	run.local[0] = SIMD_SIZE;
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 2 * SIMD_SIZE; i++) {
+		unsigned lane = i % 32, group = i - lane, eight = i - i % 8, quad = i - i % 4;
+		uint32_t product = 1, every = 0, before = 0, sum = 0, want[16];
+
+		for (unsigned k = 0; k < 32; k++) {
+			product *= 2 * k + 1;
+			every ^= simd_given(group + k, false);
+			before += k <= lane ? simd_given(group + k, false) : 0;
+			sum += k < 4 ? simd_given(quad + k, false) : 0;
+		}
+		want[0] = i % 8 < 6 ? simd_given(i + 2, false) : simd_given(eight + i % 8 - 6, true);
+		want[1] = i % 8 >= 2 ? simd_given(i - 2, false) : simd_given(eight + i % 8 + 6, true);
+		want[2] = lane < 27 ? simd_given(i + 5, false) : simd_given(group + lane - 27, true);
+		want[3] = simd_given(group + (lane + 3) % 32, false);
+		want[4] = simd_given(group + (lane + 29) % 32, false);
+		want[5] = simd_given(quad + (i + 3) % 4, false);
+		want[6] = i % 4 >= 1 ? simd_given(i - 1, false) : simd_given(quad + 3, true);
+		want[7] = product;
+		want[8] = every;
+		want[9] = before;
+		want[10] = sum;
+		want[11] = simd_given(quad + 3, false);
+		want[12] = simd_given(quad, false);
+		want[13] = i % 4 == 0;
+		want[14] = quad % 3 != 0 && (quad + 1) % 3 != 0 && (quad + 2) % 3 != 0 && (quad + 3) % 3 != 0;
+		want[15] = quad % 7 == 0 || quad % 7 > 3;
+		for (unsigned k = 0; k < 16; k++) {
+			test_check(out[16 * i + k] == want[k], "kernel: simd", out[16 * i + k], want[k]);
+		}
+	}
+}
+
 void
 test_kernel(const char *file)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
-		{ "mm_tg_cs", kernel_group }, { "mm_scratch_cs", kernel_scratch },
+		{ "mm_tg_cs", kernel_group }, { "mm_scratch_cs", kernel_scratch }, { "mm_ballot_cs", kernel_ballot }, { "pvr_simd_cs", kernel_simd },
 	};
 	static uint8_t code[65536];
 	const struct air_to_nir_options options = { .fold_through_scratch = true };

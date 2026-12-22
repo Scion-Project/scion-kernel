@@ -7,6 +7,7 @@
 
 files_libair = files(
   'air_atomics.c',
+  'air_groups.c',
   'air_bitcode.c',
   'air_bitcode.h',
   'air_fc.c',

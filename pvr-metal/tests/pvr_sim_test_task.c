@@ -269,8 +269,8 @@ test_shared_by_all(void)
 	in = pvr_make_levels_if(PVR_MASK_IN, 1, true);
 	in.field[PVR_FIRST] = 1;
 	put_levels(in);
-	put(pvr_make_move(local(0), temp(0)));
-	put_with(pvr_make_move(temp(1), local(0)), PVR_ISSUE_SYNC0, 0, 0);
+	put_with(pvr_make_move(local(0), temp(0)), PVR_ISSUE_SYNC1, 0, 0);
+	put_with(pvr_make_move(temp(1), local(0)), PVR_ISSUE_SYNC0, 0, 2);
 	put_levels(pvr_make_levels(PVR_MASK_OUT, 1));
 	put(pvr_make_move(local(1), PVR_ZERO));
 	put_with(pvr_make_move(local(2), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
@@ -283,8 +283,8 @@ test_shared_by_all(void)
 	put(pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, local(2), local(2), number(1), PVR_ZERO));
 	put_with(pvr_make_integer_compare(PVR_COMPARE_LT, PVR_TYPE_U32, local(2), number_at(64)), PVR_ISSUE_SYNC0, 0, 0);
 	put_with(pvr_make_branch(PVR_BRANCH_IF_SET, (int32_t)back - (int32_t)program_words), 0, 0, 1);
-	put_with(pvr_make_move(temp(2), local(1)), PVR_ISSUE_SYNC0, 0, 0);
-	end(1);
+	put_with(pvr_make_move(temp(2), local(1)), PVR_ISSUE_SYNC1, 0, 1);
+	end(2);
 	if (!run_task(values)) {
 		fprintf(stderr, "pvr_sim_test: locals: %s, word %u\n", task[0].wrong, task[0].at);
 		exit(1);
@@ -308,6 +308,10 @@ test_task_stops(void)
 	start(0, NULL);
 	put(pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, local(0), temp(0), number(1), PVR_ZERO));
 	stops_task(values, "given more than one value");
+	start(0, NULL);
+	put(pvr_make_move(local(0), temp(0)));
+	put(pvr_make_move(temp(1), local(0)));
+	stops_task(values, "read before its result");
 	start(0, NULL);
 	put_compare(PVR_COMPARE_GT, temp(0), number(7));
 	put_with(pvr_make_branch(PVR_BRANCH_IF_SET, 2), 0, 0, 1);
