@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/bt_vsc_test.c: drivers/bluetooth/bcm4361/hakios.bt_vsc.h (the vendor commands of iOS's bluetoothd on the Galaxy
+ * tools/bt_vsc_test.c: drivers/bluetooth/bcm/hakios.bt_vsc.h (the vendor commands of iOS's bluetoothd on the Galaxy
  * S9's BCM4361) on a computer, under the address and undefined-behaviour sanitizers (tools/bt-vsc-test.sh). The chip passes
  * on what radio peers send and bluetoothd sends what it likes, so both directions are taken as hostile.
  *
@@ -23,7 +23,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
-#include "../drivers/bluetooth/bcm4361/hakios.bt_vsc.h"
+#include "../drivers/bluetooth/bcm/hakios.bt_vsc.h"
 
 static int failures, checks;
 

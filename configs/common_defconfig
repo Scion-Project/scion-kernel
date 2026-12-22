@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1163 symbols in 20 groups; 55 are set, 46 of them drivers built in.
+# 1169 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (93)
+# Drivers built in (95)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -55,8 +55,14 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
 
-# the Galaxy S9's Bluetooth: the BCM4361's Bluetooth half on UART_BT (out of its USI reset), powered by BT_EN on the ... [hakios.bcm4361_bt.c, hakios.bt_node.cpp; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
+# Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised, ... [hakios.bcm_bt.c, hakios.bcm_bt_scan.c, hakios.bcm_bt_tty.c, hakios.bcm_bt_kctl.c, hakios.bcm_bt_trace.c, hakios.bt_node.cpp]
+CONFIG_HAKIOS_BCM_BT=y
+
+# the Galaxy S9's Bluetooth: the BCM4361's Bluetooth half on UART_BT (out of its USI reset), powered by BT_EN on the ... [hakios.bcm4361_bt.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BCM_BT]
 CONFIG_HAKIOS_BCM4361_BT=y
+
+# the Pixel 10's Bluetooth (the other half of its Wi-Fi's BCM4383, on a DesignWare serial port of the Tensor G5). ... [hakios.lga_bt.c, hakios.lga_bt_hw.c, hakios.lga_bt_phone.c; requires CONFIG_HAKIOS_BCM_BT, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_WIFI_STA]
+# CONFIG_HAKIOS_LGA_BT is not set
 
 # the cameras (cam=N): the sensors on the CCI bus and the ISP's interface. The sensors, their tables (fw-camera/) and ... [hakios.camera.c]
 CONFIG_HAKIOS_CAMERA=y
@@ -199,7 +205,7 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # pick the SoC's numbers at boot, by its chip id, from every table in socs/: one kernel for many SoCs. Not booted [hakios.soc_runtime.c]
 # CONFIG_HAKIOS_SOC_RUNTIME is not set
 
-# the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the one ... [hakios.lga_cpm.c]
+# the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the one ... [hakios.lga_cpm.c, hakios.lga_abl.c]
 # CONFIG_HAKIOS_LGA_CPM is not set
 
 # the Pixel 10's pads (the Tensor G5's pin controllers), for the kernel's other drivers ("hakios.lga_gpio.h"): ... [hakios.lga_gpio.c]
@@ -849,7 +855,7 @@ CONFIG_UFS=2
 # keep /private/var across reboots, in the partition `darwin` [requires CONFIG_UFS_WRITE]
 # CONFIG_VAR_STORE is not set
 
-# read by hakios.lga_vpu_service.c, hakios.lga_wifi_phone.c, hakios.ufshc.lga.h (kernel)
+# read by hakios.lga_abl.c, hakios.lga_vpu_service.c, hakios.ufshc.lga.h (kernel)
 # CONFIG_ABL_FDT is not set
 
 # read by apfs_vfsops.c (kernel)
@@ -2362,7 +2368,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (366)
+# User space (370)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2452,10 +2458,10 @@ CONFIG_MODEM_AGAIN=y
 # the second look this many seconds later (0: no second look; 30)
 # CONFIG_BT_AGAIN is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# at step 7, the rate (default 4000000)
 # CONFIG_BT_BAUD is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# read by hakios.bcm_bt_kctl.c (kernel)
 # CONFIG_BT_CENSUS is not set
 
 # at bt=2 and up, take the expander out of reset if it is held there
@@ -2476,13 +2482,13 @@ CONFIG_MODEM_AGAIN=y
 # seconds to wait for Wi-Fi's reading of the module in OTP when both patches are on the root (120)
 # CONFIG_BT_OTP_WAIT is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# read by hakios.bcm_bt.c (kernel)
 # CONFIG_BT_SCAN is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# read by hakios.bcm_bt_trace.c (kernel)
 # CONFIG_BT_TRACE is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# at step 7, without the ttys, the kernel control and the registry entry
 # CONFIG_BT_TTY is not set
 
 # UART_BT's clock in MHz, if bt=1 shows the divider or mux not as Android leaves them (default 200)
@@ -2497,7 +2503,7 @@ CONFIG_MODEM_AGAIN=y
 # a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
 # CONFIG_BT_VSC is not set
 
-# read by hakios.bcm4361_bt.c (kernel)
+# read by hakios.bcm_bt_kctl.c (kernel)
 # CONFIG_BT_VSC_OK is not set
 
 # do not log the APM's tables at boot (default: one line per domain, read only)
@@ -2887,6 +2893,15 @@ CONFIG_MODEM_AGAIN=y
 # a look: out of reset, each chip's ID, revision and state read and said
 # CONFIG_LGA_AMP is not set
 
+# a look: the serial port's subsystem and the chip's two power lines, read
+# CONFIG_LGA_BT is not set
+
+# steps 4 to 7 without waiting for Wi-Fi Off by default
+# CONFIG_LGA_BT_ALONE is not set
+
+# without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
+# CONFIG_LGA_BT_POWER is not set
+
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 # CONFIG_LGA_CPM is not set
 
@@ -2935,7 +2950,7 @@ CONFIG_MODEM_AGAIN=y
 # the DSI host elsewhere (a QEMU test with RAM there)
 # CONFIG_LGA_PANEL_DSI is not set
 
-# the rate set once the panel has answered
+# the rate set once the panel has answered (120 when not given; 0: none, the boot loader's stays)
 # CONFIG_LGA_PANEL_HZ is not set
 
 # read by hakios.lga_panel.c (kernel)
@@ -2980,7 +2995,7 @@ CONFIG_MODEM_AGAIN=y
 # without the PHY's corrections: its ROM's firmware alone
 # CONFIG_LGA_WIFI_PHY is not set
 
-# which half's files are read, whatever the boot loader says
+# which half of the partitions the radios' files are from (Wi-Fi's and Bluetooth's), whatever the tree says
 # CONFIG_LGA_WIFI_SLOT is not set
 
 # read by hakios.m2m_scaler.cpp (kernel)
@@ -3255,6 +3270,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by SweetFramebuffer.cpp (kernel)
 # CONFIG_SWEETFB_COPYTHREADS is not set
+
+# read by SweetFramebufferFlip.h (kernel)
+# CONFIG_SWEETFB_FLIP is not set
 
 # full-screen frames go through the Mali instead (herolte_gpu.c), bilinear; scaledCopy() stays the fallback
 # CONFIG_SWEETFB_GPU is not set

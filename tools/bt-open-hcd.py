@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """Open .hcd files for the Bluetooth half of the Galaxy S9's BCM4361 B2, and a check of any .hcd against the loader's rules.
 
-A .hcd is what the kernel's Bluetooth driver sends to the chip before it is used (drivers/bluetooth/bcm4361/hakios.bcm_hci.h,
+A .hcd is what the kernel's Bluetooth driver sends to the chip before it is used (drivers/bluetooth/bcm/hakios.bcm_hci.h,
 "the .hcd file"; hakios.bcm4361_bt.c, patch()). Broadcom's own carries about 91 KB of code for the chip, which this
 project can host but not publish under a licence of its own. This tool writes files that hold NO Broadcom code and no
 Broadcom bytes: it was written in a clean room, from a written description of the format only (docs/ios27/BLUETOOTH-OPEN-HCD.md),

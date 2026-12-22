@@ -2,7 +2,7 @@
 /*
  * What the Pixel 10's power-management chips (DA9188 and DA9189, behind the CPM) say about one supply and one of their
  * pads. Reading only: the service can also set voltages, switch supplies and drive pads, and none of those commands is
- * here, so nothing that includes this file can send one. A driver asks before it talks to a chip, because a chip
+ * here, so nothing that includes this file can send one (hakios.cpm_bt_pad.h sets Bluetooth's two lines, and those alone). A driver asks before it talks to a chip, because a chip
  * without its supplies must not have its pads driven, and one held in reset does not answer.
  *
  * Plain C with no kernel headers; tools/lga_cpm_test.c runs it against a model of the CPM (tools/lga-cpm-test.sh).
@@ -38,7 +38,7 @@ cpm_pmic_status(uint32_t status)
 {
 	switch (status) {
 	case 0:  return NULL;
-	case 5:  return "the CPM does not let this kernel read that of the PMIC";
+	case 5:  return "the CPM does not allow this kernel that of the PMIC";
 	case 6:  return "the PMIC did not answer the CPM";
 	default: return "the CPM did not take the question about the PMIC";
 	}

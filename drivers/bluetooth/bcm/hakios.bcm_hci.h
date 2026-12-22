@@ -1,7 +1,7 @@
 /*
- * The arithmetic and the byte formats of the Galaxy S9's Bluetooth bring-up (drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c), in
- * plain C with no kernel headers, so that tools/bcm_hci_test.c checks every one of them on a computer
- * (tools/bcm-hci-test.sh). Nothing in here touches hardware.
+ * The byte formats of a Broadcom Bluetooth controller on a serial port, as every phone with one here brings it up
+ * (hakios.bcm_link.h; the Galaxy S9's BCM4361, the Pixel 10's BCM4383), in plain C with no kernel headers, so that
+ * tools/bcm_hci_test.c checks every one of them on a computer (tools/bcm-hci-test.sh). Nothing in here touches hardware.
  *
  *   H4           the UART transport of HCI: a packet is one type byte and the packet itself; 1 command (opcode le16,
  *                parameter length u8, parameters), 2 ACL data (handle and flags le16, length le16), 3 SCO (handle le16,
@@ -17,11 +17,8 @@
  *                the S9's kernel). The S9's two files (bcm4361B2_murata.hcd, _semco.hcd of the phone's /vendor/firmware)
  *                were checked to be exactly that, 440 Write_RAM and one Launch_RAM each, but they are not in this
  *                repository and the test does not use them.
- *   the UART     the divisor of an Exynos UART for a baud rate from its clock: UBRDIV = div / 16 - 1 and UFRACVAL =
- *                div % 16, where div = clock / baud, rounded up when that lands nearer (unless the sixteenths are 15),
- *                as Samsung's serial driver does (drivers/tty/serial/samsung.c:1088-1110 and 1186-1212).
  *
- * The GPL sources above were read for these facts (field orders, numbers, the rounding rule), not copied.
+ * The GPL sources above were read for these facts (field orders, numbers), not copied.
  */
 #ifndef _HAKIOS_BCM_HCI_H_
 #define _HAKIOS_BCM_HCI_H_
@@ -352,47 +349,6 @@ bcm_hcd_check(const uint8_t *data, size_t size, struct bcm_hcd_info *info)
 		return BCM_HCD_EMPTY;
 	}
 	return launched ? BCM_HCD_OK : BCM_HCD_NO_LAUNCH;
-}
-
-/* ---- the UART's divisor --------------------------------------------------------------------------------------- */
-
-struct exynos_uart_div {
-	uint32_t ubrdiv;                /* UBRDIV (0x28) */
-	uint32_t fracval;               /* UFRACVAL (0x2C): sixteenths */
-	uint32_t actual;                /* the baud rate that gives */
-};
-
-/* false when the clock is too slow for the rate (fewer than 16 clocks a bit) or a value is 0. */
-static inline bool
-exynos_uart_divisor(uint32_t clock_hz, uint32_t baud, struct exynos_uart_div *d)
-{
-	uint32_t div;
-
-	if (clock_hz == 0 || baud == 0 || clock_hz / baud < 16) {
-		return false;
-	}
-	div = clock_hz / baud;
-	if ((div & 15) != 15) {
-		uint32_t down = clock_hz / div, up = clock_hz / (div + 1);
-		uint32_t e_down = baud > down ? baud - down : down - baud;
-		uint32_t e_up = baud > up ? baud - up : up - baud;
-
-		if (e_down > e_up) {
-			div++;
-		}
-	}
-	d->ubrdiv = div / 16 - 1;
-	d->fracval = div & 15;
-	d->actual = clock_hz / div;
-	return true;
-}
-
-/* ---- the GPIO expander (PCAL6524): one bit of a port register --------------------------------------------------- */
-
-static inline uint8_t
-pcal_with_bit(uint8_t value, unsigned bit, bool on)
-{
-	return on ? (uint8_t)(value | (1u << bit)) : (uint8_t)(value & ~(1u << bit));
 }
 
 #endif /* _HAKIOS_BCM_HCI_H_ */

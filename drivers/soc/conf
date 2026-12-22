@@ -48,11 +48,14 @@ driver SOC_RUNTIME
 
 driver LGA_CPM
 	file    bsd/dev/hakios.lga_cpm.c
+	file    bsd/dev/hakios.lga_abl.c
 	default n
 	help    the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the
 	help    one way a driver switches a subsystem's power or a reset or clock inside one ("hakios.lga_cpm.h"). lga_cpm=1 a
 	help    look, reading only; 2 the queue protocol started and five subsystems' states asked for; 3 the kernel's other
-	help    drivers may switch through it. The Pixel 10's alone; not run on a phone
+	help    drivers may switch through it. The Pixel 10's alone; not run on a phone. With it, what the boot loader says of the
+	help    phone in its own device tree (abl_fdt=; "hakios.lga_abl.h"), for the drivers of its radios: the addresses of its
+	help    Wi-Fi and Bluetooth, never said, and which half of the partitions Android runs from (lga_wifi_slot= goes before it)
 
 driver LGA_GPIO
 	file    bsd/dev/hakios.lga_gpio.c

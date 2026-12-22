@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.fdt_ro.h"
+#include "hakios.lga_abl_text.h"
 #include "hakios.lga_wifi_plan.h"
 #include "hakios.mac_scrub.h"
 
@@ -125,13 +126,13 @@ static bool
 mac(const char *text, uint8_t out[6])
 {
 	memset(out, 0xee, 6);
-	return lga_wifi_mac((const uint8_t *)text, strlen(text), out);
+	return lga_abl_mac((const uint8_t *)text, strlen(text), out);
 }
 
 static char
 slot(const char *line)
 {
-	return lga_wifi_slot((const uint8_t *)line, strlen(line) + 1);
+	return lga_abl_slot_of((const uint8_t *)line, strlen(line) + 1);
 }
 
 int
@@ -165,20 +166,20 @@ main(void)
 	/* the address */
 	CHECK(mac("00:11:22:ab:CD:eF", out) && memcmp(out, right, 6) == 0, "with colons");
 	CHECK(mac("001122abCDeF", out) && memcmp(out, right, 6) == 0, "without");
-	CHECK(lga_wifi_mac((const uint8_t *)"00:11:22:ab:cd:ef\0\0", 19, out) && memcmp(out, right, 6) == 0, "zero bytes after it");
+	CHECK(lga_abl_mac((const uint8_t *)"00:11:22:ab:cd:ef\0\0", 19, out) && memcmp(out, right, 6) == 0, "zero bytes after it");
 	static const char *const wrong[] = { "", "00:11:22:ab:cd", "00:11:22:ab:cd:ef:01", "001122abcdef0", "00-11-22-ab-cd-ef", "0:11:22:ab:cd:ef0",
 		"00:11:22:ab:cd:eg", "00:11:22:ab:cd:e:", "02:11:22:ab:cd:ef", "01:11:22:ab:cd:ef", "03:11:22:ab:cd:ef", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff",
 		"000000000000", "025244570001", "00:11:22:ab:cd ef", " 0:11:22:ab:cd:ef" };
 	for (unsigned i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
 		CHECK(!mac(wrong[i], out) && memcmp(out, untouched, 6) == 0, "no address of a maker's");
 	}
-	CHECK(!lga_wifi_mac((const uint8_t *)"00:11\0002:ab:cd:ef", 17, out), "a zero byte in the middle");
+	CHECK(!lga_abl_mac((const uint8_t *)"00:11\0002:ab:cd:ef", 17, out), "a zero byte in the middle");
 
 	/* Android's half */
 	CHECK(slot("androidboot.slot_suffix=_a") == 'a' && slot("quiet androidboot.slot_suffix=_b androidboot.x=1") == 'b', "a slot");
 	CHECK(slot("") == 0 && slot("androidboot.slot_suffix=") == 0 && slot("androidboot.slot_suffix=_") == 0 && slot("androidboot.slot_suffix=_c") == 0 &&
 	    slot("androidboot.slot_suffix=_ab") == 0 && slot("xandroidboot.slot_suffix=_a") == 0 && slot("androidboot.slot=_a") == 0, "none");
-	CHECK(lga_wifi_slot((const uint8_t *)"androidboot.slot_suffix=_a", 26) == 'a' && lga_wifi_slot((const uint8_t *)"androidboot.slot_suffix=_a", 25) == 0, "a line that just ends");
+	CHECK(lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 26) == 'a' && lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 25) == 0, "a line that just ends");
 
 	/* the tree */
 	size = make_tree();

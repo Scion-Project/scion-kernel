@@ -169,8 +169,10 @@ void hakios_s2mpb02_bus_unlock(void) {}
 #endif
 #ifndef HAKIOS_BCM4361_BT
 void hakios_bcm4361_bt_init(void) {}
+#endif
+#ifndef HAKIOS_BCM_BT
 extern void loader_log_line(const char *line);
-void hakios_bt_console(__unused const char *arg) { loader_log_line("usb: bt: this kernel has no Bluetooth driver (BCM4361_BT)\n"); }
+void hakios_bt_console(__unused const char *arg) { loader_log_line("usb: bt: this kernel has no Bluetooth driver (BCM_BT)\n"); }
 #endif
 /* the USB console's "warm": the warm restart is the iOS 27 kernel's (its fork's bsd/dev/starlte_warm.c) */
 extern void loader_log_line(const char *line);

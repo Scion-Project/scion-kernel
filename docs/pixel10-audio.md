@@ -112,7 +112,8 @@ amplifiers' bit clock or of the microphones' clock.** There is no second way in:
 What would unblock it is the owner's decision to let the phone's own firmware be used, and then an answer to why it did not come
 up on the one phone where a kernel other than Android's tried. Both are the next section.
 
-What can make sound without the AoC, later: USB-C headphones through the USB host controller, and Bluetooth. Neither is written for this phone.
+What can make sound without the AoC, later: USB-C headphones through the USB host controller, and Bluetooth (its driver is
+[written, not run on a phone](pixel10-bluetooth.md); no sound goes through it yet).
 
 ## The phone's own firmware: can it be used?
 
