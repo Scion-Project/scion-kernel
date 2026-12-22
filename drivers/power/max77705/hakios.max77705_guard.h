@@ -51,7 +51,7 @@ static enum chg_type chg_last_type = CHG_TYPES;
 static const struct chg_phone *chg_phone;     /* whose limits: the battery's board's, NULL with the guard off */
 
 extern int hakios_panel_level(void);            /* hakios.backlight.cpp: 0-255, -1 not known */
-extern bool hakios_usb_gadget_host(void);       /* hakios.dwc3.c: a host configured the link (the stub: no) */
+extern bool hakios_usb_gadget_host(void);       /* hakios.dwc3_link.c: a host configured the link (the stub: no) */
 
 /* an AFC request (AFC_TX_9V or AFC_TX_5V): the switch opened, the opcode sent, the answer awaited (3 s); true for 9 V taken */
 static bool

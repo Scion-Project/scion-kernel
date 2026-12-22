@@ -750,7 +750,7 @@ hakios_net_init(void)
 }
 
 /*
- * USB console commands "wifi ip", "wifi ping", "wifi dns", "wifi tcp" and "wifi stat" (from drivers/usb/hakios.dwc3.c).
+ * USB console commands "wifi ip", "wifi ping", "wifi dns", "wifi tcp" and "wifi stat" (from drivers/usb/function/hakios.usb_console.c).
  *
  * "wifi ip" shows en0's address and mask and the default route's gateway, as configd's DHCP gave them. "wifi ping"
  * sends four ICMP echo requests on the kernel's own ICMP datagram socket (the kind ping uses without root), to the

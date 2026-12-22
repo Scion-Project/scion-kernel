@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's GPU firmware on its way to the service that starts it (drivers/soc/lga/hakios.lga_gpu_fw.h over
+# The Pixel 10's GPU firmware on its way to the service that starts it (drivers/soc/lga/gpu/hakios.lga_gpu_fw.h over
 # hakios.lga_gpu_ta.h: the file checked, placed in the GPU's private memory, and the message that hands it over) on
 # this machine: tools/lga_gpu_fw_test.c built against the headers under the address and undefined-behaviour
 # sanitizers and run on a made-up image of the real one's shape. No firmware is in this repository or needed here.
@@ -14,7 +14,7 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_gpu_fw_test.c -o "$2"
 }
-mkdir "$tmp/src" && cp drivers/soc/lga/hakios.lga_gpu_fw.h drivers/soc/lga/hakios.lga_gpu_ta.h "$tmp/src/"
+mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_fw.h drivers/soc/lga/gpu/hakios.lga_gpu_ta.h "$tmp/src/"
 build "$tmp/src" "$tmp/lga_gpu_fw_test"
 "$tmp/lga_gpu_fw_test"
 

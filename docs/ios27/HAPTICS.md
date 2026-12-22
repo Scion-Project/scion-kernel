@@ -126,7 +126,7 @@ Status: written, tested on a computer; **not run on the phone**.
 |---|---|
 | The chip | `drivers/haptic/cs40l27/hakios.cs40l27.h` and `hakios.cs40l27_regs.h` (plain C; `tools/cs40l27-test.sh`): the list of writes ever made, waking, playing a wave, stopping, sleeping, the faults |
 | The driver | `drivers/haptic/cs40l27/hakios.lga_haptic.c`: `/dev/hakios-haptic`, the reset pad, the policy |
-| The bus | I2C bus 10 of `drivers/soc/lga/hakios.lga_i2c.c` (`lga_i2c=3`, with `lga_cpm=3` and `lga_gpio=2`) |
+| The bus | I2C bus 10 of `drivers/soc/lga/i2c/hakios.lga_i2c.c` (`lga_i2c=3`, with `lga_cpm=3` and `lga_gpio=2`) |
 
 **What is there** (the phone's stock device tree, Google's factory image CP3A.261005.005): a Cirrus Logic CS40L27B at 0x43
 on the I2C master at 0x3a331000 (bus 10, shared with the USB 2 repeater at 0x3e and NFC at 0x08, which are not spoken to);

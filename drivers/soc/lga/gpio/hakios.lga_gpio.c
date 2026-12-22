@@ -7,9 +7,12 @@
  *   cpm_pinctrl    0x05280000  57 pads  always powered: the keys (0x30 power, 0x33 volume down, 0x34 volume up)
  *   hsion_pinctrl  0x0c580000  12 pads  in HSIO_N: PERST# of the modem's PCIe port (2)
  *   hsios_pinctrl  0x3c590000  15 pads  in HSIO_S: PERST# of the Wi-Fi port (0x0b), Wi-Fi's power (0x0d)
- *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus)
+ *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus),
+ *                                       the speaker amplifiers' reset (6)
  *   lsioe_pinctrl  0x3a200000  32 pads  in LSIO_E: the camera flash's I2C bus (0 and 1: clock and data of bus 7)
  *   lsios_pinctrl  0x3be00000  55 pads  in LSIO_S: the camera flash's enable (22)
+ *   aoc_pinctrl    0x0b400000  91 pads  in the AoC's subsystem, and the second page of its 18 shared pads at 0x052b9000,
+ *                                       always powered: the speaker amplifiers' SPI bus (43 to 45, selects 41 and 42)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
  *   lga_gpio=2   ... and the kernel's other drivers may drive pads (hakios.lga_gpio.h)
@@ -35,29 +38,42 @@ static struct bank {
 	uint64_t pa;
 	uint32_t pads;
 	vm_offset_t va;
+	uint64_t second_pa;                     /* the shared pads' second pages: the AoC's controller alone */
+	vm_offset_t second_va;
 } banks[LGA_GPIO_BANKS] = {
-	[LGA_GPIO_CPM] = { "cpm", 0x05280000ULL, 57, 0 },
-	[LGA_GPIO_HSION] = { "hsion", 0x0c580000ULL, 12, 0 },
-	[LGA_GPIO_HSIOS] = { "hsios", 0x3c590000ULL, 15, 0 },
-	[LGA_GPIO_LSION] = { "lsion", 0x0da00000ULL, 8, 0 },
-	[LGA_GPIO_LSIOE] = { "lsioe", 0x3a200000ULL, 32, 0 },
-	[LGA_GPIO_LSIOS] = { "lsios", 0x3be00000ULL, 55, 0 },
+	[LGA_GPIO_CPM] = { "cpm", 0x05280000ULL, 57, 0, 0, 0 },
+	[LGA_GPIO_HSION] = { "hsion", 0x0c580000ULL, 12, 0, 0, 0 },
+	[LGA_GPIO_HSIOS] = { "hsios", 0x3c590000ULL, 15, 0, 0, 0 },
+	[LGA_GPIO_LSION] = { "lsion", 0x0da00000ULL, 8, 0, 0, 0 },
+	[LGA_GPIO_LSIOE] = { "lsioe", 0x3a200000ULL, 32, 0, 0, 0 },
+	[LGA_GPIO_LSIOS] = { "lsios", 0x3be00000ULL, 55, 0, 0, 0 },
+	[LGA_GPIO_AOC] = { "aoc", 0x0b400000ULL, 91, 0, 0x052b9000ULL, 0 },
 };
 
 static LCK_GRP_DECLARE(gpio_group, "hakios.lga_gpio");
 static LCK_MTX_DECLARE(gpio_lock, &gpio_group);          /* the mappings, and a pad's read-then-write */
 static uint32_t mode;
 
+static volatile uint32_t *
+bank_reg(const struct bank *b, uint32_t off)
+{
+	uint32_t second;
+	if (b->second_va != 0 && lga_pad_aoc_second(off, &second)) {
+		return (volatile uint32_t *)(b->second_va + second);
+	}
+	return (volatile uint32_t *)(b->va + off);
+}
+
 static uint32_t
 bank_rd(void *ctx, uint32_t off)
 {
-	return *(volatile uint32_t *)(((struct bank *)ctx)->va + off);
+	return *bank_reg(ctx, off);
 }
 
 static void
 bank_wr(void *ctx, uint32_t off, uint32_t v)
 {
-	*(volatile uint32_t *)(((struct bank *)ctx)->va + off) = v;
+	*bank_reg(ctx, off) = v;
 }
 
 /* with the lock held */
@@ -69,6 +85,12 @@ reach(enum lga_gpio_bank bank, uint32_t pad, uint32_t need, struct lga_pads *b)
 	}
 	if ((unsigned)bank >= LGA_GPIO_BANKS || pad >= banks[bank].pads) {
 		return "no such pad";
+	}
+	if (banks[bank].second_pa != 0 && banks[bank].second_va == 0) {
+		banks[bank].second_va = ml_io_map((vm_offset_t)banks[bank].second_pa, LGA_PAD_AOC_SHARED * LGA_PAD_STRIDE);
+		if (banks[bank].second_va == 0) {
+			return "the pin controller's shared pads could not be mapped";
+		}
 	}
 	if (banks[bank].va == 0) {
 		banks[bank].va = ml_io_map((vm_offset_t)banks[bank].pa, banks[bank].pads * LGA_PAD_STRIDE);

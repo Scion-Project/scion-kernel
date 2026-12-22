@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's pads and PCIe ports, as this kernel drives them (drivers/soc/lga/hakios.lga_pad.h one pad,
+# The Pixel 10's pads and PCIe ports, as this kernel drives them (drivers/soc/lga/gpio/hakios.lga_pad.h one pad,
 # hakios.lga_pcie_seq.h a port from switched off to a trained link and back, hakios.lga_pcie_ports.h the two ports'
-# facts; what drivers/soc/lga/hakios.lga_gpio.c and hakios.lga_pcie.c are made of) on this machine:
+# facts; what drivers/soc/lga/gpio/hakios.lga_gpio.c and hakios.lga_pcie.c are made of) on this machine:
 # tools/lga_pcie_test.c built against them under the address and undefined-behaviour sanitizers and run against a
 # made-up pin controller and a model of a port that counts what a real one would not forgive. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -13,16 +13,16 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/pci tools/lga_pcie_test.c -o "$2"
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/lga/gpio -I drivers/soc/lga/cpm -I drivers/soc/pci tools/lga_pcie_test.c -o "$2"
 }
-build drivers/soc/lga "$tmp/lga_pcie_test"
+build drivers/soc/lga/pcie "$tmp/lga_pcie_test"
 "$tmp/lga_pcie_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/soc/lga/*.h "$tmp/m$n/"
+	cp drivers/soc/lga/pcie/*.h drivers/soc/lga/gpio/*.h drivers/soc/lga/cpm/*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]
@@ -49,6 +49,10 @@ mistake hakios.lga_pad.h '	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_
 		return false;
 	}
 	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' 'a pad still driven from here handed to a block'
+mistake hakios.lga_pad.h '	if (off % LGA_PAD_STRIDE <= LGA_PAD_DMUXSEL) {' '	if (off % LGA_PAD_STRIDE < LGA_PAD_DMUXSEL) {' 'the function of a shared pad looked for in its second page'
+mistake hakios.lga_pad.h '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 41, 42, 55, 56, 57, 58, 65, 66' '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 42, 41, 55, 56, 57, 58, 65, 66' 'the two amplifiers selects swapped'
+mistake hakios.lga_pad.h '			*second = i * LGA_PAD_STRIDE + off % LGA_PAD_STRIDE;' '			*second = off;' 'the second pages taken to be laid out as the first'
+mistake hakios.lga_pad.h '		if (shared[i] == off / LGA_PAD_STRIDE) {' '		if (shared[i] >= off / LGA_PAD_STRIDE) {' 'a pad that is not shared sent to a second page'
 mistake hakios.lga_pcie_seq.h 'const uint8_t order[] = { p->rst_init, p->rst_power_up, p->rst_perst };' 'const uint8_t order[] = { p->rst_perst, p->rst_power_up, p->rst_init };' 'the resets released in the wrong order'
 mistake hakios.lga_pcie_seq.h '	/* the endpoint in reset before anything of the port wakes */
 	why = hw->pad(hw->ctx, p->bank, p->perst_pad, false);' '	why = NULL;' 'PERST# not held low before the port wakes'

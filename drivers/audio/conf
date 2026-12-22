@@ -63,3 +63,11 @@ driver CS47L93
 	help    the Galaxy S9's and S8's audio codec, a Cirrus CS47L93 on PERIC0's SPI (cs47l93=N of 6 steps: 1 a look, 2 powered and
 	help    its ID read, 3 the jack, 4 its clocks, 5 the main microphone, 6 AIF1 to ABOX's UAIF0, recorded by "abox rec");
 	help    the headphones (OUT2, the jack watched) only with cs47l93_hp=1
+
+driver LGA_AMP
+	file    bsd/dev/hakios.lga_amp.c
+	requires LGA_SPI LGA_CPM LGA_GPIO
+	default n
+	help    the Pixel 10's two speaker amplifiers (CS35L43s on SPI bus 18), their control alone (lga_amp=N: 1 a look, 2 set
+	help    up and muted, 3 asked to turn on, muted, which needs a bit clock). Plays nothing: the samples come from the SoC's
+	help    always-on core, which runs only Google's signed firmware (docs/pixel10-audio.md). Not run on a phone

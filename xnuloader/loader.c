@@ -2088,6 +2088,18 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		dt_prop_u32(&w, "stride", (uint32_t)SCREEN.stride);
 		dt_end(&w);
 	}
+	if (adt_layer_s9 && PLAT->ram_console_size != 0) {
+		/* the console in RAM that outlives a restart (pe_serial.c ramlog_probe): only a zone that is not the kernel's own memory */
+		uint64_t zone[2] = { PLAT->ram_console, PLAT->ram_console_size };
+		if (zone[0] + zone[1] <= win_base || zone[0] >= win_base + win_size) {
+			dt_begin(&w, "sweet-ramlog");
+			dt_prop(&w, "reg", zone, sizeof(zone));
+			dt_end(&w);
+			print("console zone %x..%x given to the kernel (sweet-ramlog)\n", zone[0], zone[0] + zone[1] - 1);
+		} else {
+			print("console zone %x..%x is inside XNU's RAM: not given\n", zone[0], zone[0] + zone[1] - 1);
+		}
+	}
 
 	dt_end(&w);
 

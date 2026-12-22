@@ -322,6 +322,24 @@ hc_finish(struct hc_slot *s, int by)
 	return true;
 }
 
+/* how long the slot's command may take, ms: a write and a cache flush longer than anything else */
+static uint32_t
+hc_time_limit(const struct hc_slot *s)
+{
+	if ((s->ucd[0] & 0x3f) != UPIU_COMMAND) {
+		return TIMEOUT_MS;
+	}
+	switch (s->ucd[4] & 0xff) {             /* the CDB's operation */
+	case 0x2a:
+	case 0x8a:
+		return TIMEOUT_WRITE_MS;
+	case 0x35:
+		return TIMEOUT_FLUSH_MS;
+	default:
+		return TIMEOUT_MS;
+	}
+}
+
 /*
  * Until the controller is done with the slot's command (hc_done_sign, then hc_finish), and (ShengUfs)
  * its descriptor's OCS written back -- a cleared bit alone is not taken for a completion.
@@ -330,9 +348,11 @@ int
 hc_wait(struct hc_slot *s, const char *what, bool count)
 {
 	uint64_t started = mach_absolute_time(), us, polls = 1;
-	uint32_t bit = 1u << s->number, ocs;
+	uint32_t bit = 1u << s->number, ocs, limit = hc_time_limit(s);
 	bool slept = false;
 	int by;
+
+	s->status = UFSHC_NO_STATUS;            /* (until hc_scsi_result has read one) */
 
 	for (;;) {
 		while ((by = hc_done_sign(s)) == 0 && hc_us_since(started) < hc_spin_us) {
@@ -365,9 +385,9 @@ hc_wait(struct hc_slot *s, const char *what, bool count)
 			return ETIMEDOUT;
 		}
 		us = hc_us_since(started);
-		if (us > TIMEOUT_MS * 1000ULL) {
+		if (us > limit * 1000ULL) {
 			hc_say("ufs: native: slot %u (%s) not done in %u s (doorbell %08x, IS %08x, HCS %08x): "
-			    "this path is off from now on\n", s->number, what, TIMEOUT_MS / 1000, hc_read(UFSHC_UTRLDBR),
+			    "this path is off from now on\n", s->number, what, limit / 1000, hc_read(UFSHC_UTRLDBR),
 			    hc_read(UFSHC_IS), hc_read(UFSHC_HCS));
 			hc_stuck(s);
 			hc_off();
@@ -459,6 +479,7 @@ hc_scsi_result(struct hc_slot *s, uint8_t lun, const char *what, bool quiet)
 	uint32_t key = 0, asc = 0, ascq = 0;
 	const char *bad;
 
+	s->status = UFSHC_NO_STATUS;
 	if (ocs != OCS_SUCCESS) {
 		if (!quiet) {
 			hc_say("ufs: native: slot %u (%s): OCS %x\n", s->number, what, ocs);
@@ -502,6 +523,7 @@ hc_scsi_result(struct hc_slot *s, uint8_t lun, const char *what, bool quiet)
 	if ((bad = ufshc_sense(r, seg, &key, &asc, &ascq)) != NULL) {
 		return hc_protocol(s, what, bad);
 	}
+	s->status = r[7], s->key = key, s->asc = asc, s->ascq = ascq;
 	/*
 	 * The status decides, as in Linux's ufshcd: a CHECK CONDITION comes with "target failure" in the
 	 * response field from some devices (QEMU's), with "target success" from others.
