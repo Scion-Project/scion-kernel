@@ -1,6 +1,6 @@
 /*
  * The Galaxy S9's microphones on a computer (tools/mic-test.sh):
- *   the CS47L93's steps (drivers/audio/codec/hakios.cs47l93_mic.h): powering the main microphone writes exactly what a
+ *   the CS47L93's steps (drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h): powering the main microphone writes exactly what a
  *   phone logged, in its order; from any set of microphones on to any set wanted, an enabled input never loses its
  *   supply, nothing but the microphones' registers is touched, and with none wanted every MICBIAS ends off; no volume
  *   leaves above its cap whatever is asked;

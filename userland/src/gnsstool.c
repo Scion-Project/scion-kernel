@@ -1,6 +1,6 @@
 /*
  * gnsstool: the GNSS bring-up's hands on the BCM4775's link, through the kernel's /dev/hakios-gnss
- * (drivers/input/ssp/hakios.ssp.c; docs/gnss.md says what is known and what this is for).
+ * (drivers/input/ssp/hub/hakios.ssp.c; docs/gnss.md says what is known and what this is for).
  *
  *   gnsstool listen [SECONDS]            print every RPC the hub sends that is not SSP (logs, GNSS traffic), as it comes
  *   gnsstool rpc ID [HEX] [SECONDS]      send RPC ID (hex) with HEX bytes in a reliable packet, then listen

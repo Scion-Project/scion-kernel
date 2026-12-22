@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* Host test of drivers/power/exynos/hakios.amp_policy.h (tools/amp-policy-test.sh). */
+/* Host test of drivers/power/exynos/cpufreq/hakios.amp_policy.h (tools/amp-policy-test.sh). */
 #include <stdio.h>
 #include <stdlib.h>
-#include "../drivers/power/exynos/hakios.amp_policy.h"
+#include "../drivers/power/exynos/cpufreq/hakios.amp_policy.h"
 
 static int failures;
 

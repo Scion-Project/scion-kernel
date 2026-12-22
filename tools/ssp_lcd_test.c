@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/ssp_lcd_test.c: drivers/input/ssp/hakios.ssp_lcd.h on a computer, under the address and undefined-behaviour
+ * tools/ssp_lcd_test.c: drivers/input/ssp/sensors/hakios.ssp_lcd.h on a computer, under the address and undefined-behaviour
  * sanitizers (tools/ssp-lcd-test.sh). The Galaxy S9's sensor hub told whether the screen is on (docs/ios27/SLEEP.md).
  *
  * What is checked:
@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../drivers/input/ssp/hakios.ssp_lcd.h"
+#include "../drivers/input/ssp/sensors/hakios.ssp_lcd.h"
 
 static unsigned long checks, failures;
 
