@@ -179,8 +179,14 @@ frames that were drawn are sent. A buffer of the display service's own (zero-cop
 
 QEMU (`qemu/run-lga-ufs.sh`, needs a kernel built on the Mac): RAM stands where the controller would be (`lga_dpu=0x90000000`; chip id, command mode and
 one layer put there by `-device loader`). The log shows the identity line, the layer taken over, and the five-second line with the counter at 0: nothing
-counts frames in RAM, so QEMU shows the flow and the reporting, and **nothing about whether a frame starts**. That is the phone's to say. This flow was not
-run for this change (no kernel is built on the machine it was written on).
+counts frames in RAM, so QEMU shows the flow and the reporting, and **nothing about whether a frame starts**. That is the phone's to say.
+
+Run once that way on the build Mac (22 Dec 2026, the iOS 27 kernel and the root of `qemu/frankel-ios27-gate.sh`, with the same RAM and `lga_dpu=0x90000000
+lga_fb_dump=1`): `lga_dpu: layer 0 taken over as it is: 1080x2424, rows of 4320, at 80000000`, then the pulse looked for, none found, and
+`disp: lga-dc9x00: 60 Hz by a timer; 297 refreshes, 75 frames started (+75), 0 done, 74 not reported done in time, 0 underruns, 0 pulses seen` every five
+seconds, 300 refreshes apart: a frame every fourth refresh, as nothing in RAM says one is done. That was with `wfi=0`. Without it the same run counts about
+60 refreshes in five seconds: a core of QEMU's that has halted is woken tens of milliseconds late on a busy host, so QEMU's timers say nothing about
+the phone's. With `lga_display=0` the driver prints its identity line and starts nothing.
 
 ## The panel: brightness, sleep and refresh rate (`hakios.lga_panel.c`, on by default on the phone)
 
