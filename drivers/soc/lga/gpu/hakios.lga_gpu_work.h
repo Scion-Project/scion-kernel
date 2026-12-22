@@ -37,6 +37,7 @@ struct lga_gpu_work_hw {
 	const struct lga_gpu_boot_hw *boot;
 	uint64_t (*reg64)(void *ctx, uint32_t off);             /* one of the core's registers read */
 	uint64_t (*now_ms)(void *ctx);
+	void (*nap)(void *ctx);                                 /* until the firmware may have news, a millisecond at most */
 	void (*heard)(void *ctx, const struct pvr_fwmsg *m);    /* said in the log */
 };
 
@@ -53,6 +54,13 @@ struct lga_gpu_work {
 	uint32_t forget_ms, jobs_ms;            /* how long the last of each took */
 	const char *why;                        /* the last restart that failed, in words */
 };
+
+/* by the clock, not by counting naps: an interrupt ends one early */
+static inline uint32_t
+lga_gpu_work_since(const struct lga_gpu_work *w, uint64_t start)
+{
+	return (uint32_t)(w->hw->now_ms(w->hw->boot->share.ctx) - start);
+}
 
 static inline void
 lga_gpu_work_kill(struct lga_gpu_work *w, bool everyone, uint32_t id)
@@ -145,6 +153,7 @@ static inline const char *
 lga_gpu_work_settle(struct lga_gpu_work *w)
 {
 	const struct lga_gpu_boot_hw *hw = w->hw->boot;
+	const uint64_t start = w->hw->now_ms(hw->share.ctx);
 
 	if (!lga_gpu_work_listen(w)) {
 		return "the firmware had trouble before it could be told to forget";
@@ -153,14 +162,14 @@ lga_gpu_work_settle(struct lga_gpu_work *w)
 		return "no room for the command to forget";
 	}
 	hw->ring(hw->share.ctx);
-	for (w->forget_ms = 0; !pvr_vm_settled(&w->vm); w->forget_ms++) {
+	for (w->forget_ms = 0; !pvr_vm_settled(&w->vm); w->forget_ms = lga_gpu_work_since(w, start)) {
 		if (!lga_gpu_work_listen(w)) {
 			return "the firmware had trouble instead of forgetting";
 		}
-		if (w->forget_ms == LGA_GPU_FORGET_MS) {
+		if (w->forget_ms >= LGA_GPU_FORGET_MS) {
 			return "the firmware did not say that it forgot: what was mapped stays taken";
 		}
-		hw->wait_ms(hw->share.ctx, 1);
+		w->hw->nap(hw->share.ctx);
 	}
 	return NULL;
 }
@@ -248,6 +257,7 @@ lga_gpu_work_queues(struct lga_gpu_work *w)
 	const struct lga_gpu_boot_hw *hw = w->hw->boot;
 	struct pvr_queue *a = &w->queue[0], *b = &w->queue[1];
 	uint32_t a1, a2, a3, b1;
+	uint64_t start;
 
 	for (uint32_t i = 0; i < LGA_GPU_QUEUES; i++) {
 		if (w->queue[i].pages != 0 && !pvr_queue_close(&w->queue[i], &w->pool)) {
@@ -263,7 +273,8 @@ lga_gpu_work_queues(struct lga_gpu_work *w)
 	    !lga_gpu_work_send(w, 0, (struct pvr_wait){ b, b1 }, &a3)) {
 		return "a job could not be sent";
 	}
-	for (w->jobs_ms = 0; ; w->jobs_ms++) {
+	start = w->hw->now_ms(hw->share.ctx);
+	for (w->jobs_ms = 0; ; w->jobs_ms = lga_gpu_work_since(w, start)) {
 		const bool fine = lga_gpu_work_listen(w);
 		(void)pvr_queue_look(a);
 		(void)pvr_queue_look(b);
@@ -274,10 +285,10 @@ lga_gpu_work_queues(struct lga_gpu_work *w)
 		    pvr_ring_drained(&a->ring) && pvr_ring_drained(&b->ring)) {
 			return NULL;
 		}
-		if (w->jobs_ms == LGA_GPU_JOB_MS) {
+		if (w->jobs_ms >= LGA_GPU_JOB_MS) {
 			return "the jobs did not finish: left with the firmware";
 		}
-		hw->wait_ms(hw->share.ctx, 1);
+		w->hw->nap(hw->share.ctx);
 	}
 }
 

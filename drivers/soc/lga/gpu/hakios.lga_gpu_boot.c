@@ -42,7 +42,17 @@ shared_rd(void *ctx __unused, uint32_t off)
 static const char *
 core_power(void *ctx __unused, bool on)
 {
-	return hakios_lga_gpu_power(on);
+	const char *why;
+
+	if (!on) {
+		hakios_lga_gpu_irq(false);              /* its handler reads the core */
+		return hakios_lga_gpu_power(false);
+	}
+	why = hakios_lga_gpu_power(true);
+	if (why == NULL) {
+		hakios_lga_gpu_irq(true);
+	}
+	return why;
 }
 
 static void

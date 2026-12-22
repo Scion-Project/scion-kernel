@@ -7,8 +7,7 @@
  *   lga_gpu=8   ... two queues, and four empty jobs that wait for each other across them
  *   lga_gpu=9   ... the firmware stopped and started again, as after a hang nothing else helped, and the jobs again
  *
- * Nothing is drawn: an empty job is read, ordered and reported by the firmware, and no engine of the GPU runs. The
- * firmware is asked, not listened to by interrupt: FRANKEL's kernel has no way yet for a driver to take one.
+ * Nothing is drawn: an empty job is read, ordered and reported by the firmware, and no engine of the GPU runs.
  *
  * Sources: hakios.lga_gpu_work.h's. This code has not run on a phone.
  */
@@ -39,6 +38,12 @@ now_ms(void *ctx __unused)
 }
 
 static void
+nap(void *ctx __unused)
+{
+	hakios_lga_gpu_nap();
+}
+
+static void
 heard(void *ctx __unused, const struct pvr_fwmsg *m)
 {
 	const uint32_t type = pvr_fwmsg_field(m, PVR71_CMD_TYPE);
@@ -59,7 +64,7 @@ work_hw(const struct lga_gpu_boot_hw *boot)
 {
 	static struct lga_gpu_work_hw hw;
 
-	hw = (struct lga_gpu_work_hw){ boot, reg64, now_ms, heard };
+	hw = (struct lga_gpu_work_hw){ boot, reg64, now_ms, nap, heard };
 	return &hw;
 }
 
@@ -90,7 +95,8 @@ hakios_lga_gpu_work(uint32_t mode, const struct lga_gpu_boot_hw *hw, struct lga_
 	if (mode < 8 || !said("queues", lga_gpu_work_queues(&work))) {
 		return;
 	}
-	say("lga_gpu: four empty jobs went through two queues in order, in %u ms\n", work.jobs_ms);
+	say("lga_gpu: four empty jobs went through two queues in order, in %u ms; interrupts from the GPU so far: %u\n",
+	    work.jobs_ms, hakios_lga_gpu_irqs());
 	if (mode < 9 || !said("restart", lga_gpu_work_restart(&work))) {
 		return;
 	}

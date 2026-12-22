@@ -279,6 +279,8 @@ drivers/soc/lga/gpu/hakios.lga_gpu_ta.h bsd/dev/hakios.lga_gpu_ta.h
 drivers/soc/lga/gpu/hakios.lga_gpu_fw.h bsd/dev/hakios.lga_gpu_fw.h
 drivers/soc/lga/gpu/hakios.lga_gpu_service.c bsd/dev/hakios.lga_gpu_service.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu.h bsd/dev/hakios.lga_gpu.h
+drivers/core/hakios.gic.h bsd/dev/hakios.gic.h
+drivers/soc/lga/gpu/hakios.lga_gpu_irq.c bsd/dev/hakios.lga_gpu_irq.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_boot.c bsd/dev/hakios.lga_gpu_boot.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_boot.h bsd/dev/hakios.lga_gpu_boot.h
 drivers/soc/lga/gpu/hakios.lga_gpu_work.c bsd/dev/hakios.lga_gpu_work.c optional scion_frankel
@@ -303,6 +305,7 @@ drivers/gpu/pvr/mmu/hakios.pvr_vm.h bsd/dev/hakios.pvr_vm.h
 drivers/gpu/pvr/queue/hakios.pvr_fwif_71_job.h bsd/dev/hakios.pvr_fwif_71_job.h
 drivers/gpu/pvr/queue/hakios.pvr_ring.h bsd/dev/hakios.pvr_ring.h
 drivers/gpu/pvr/queue/hakios.pvr_queue.h bsd/dev/hakios.pvr_queue.h
+drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h
 drivers/gpu/pvr/recovery/hakios.pvr_fwmsg.h bsd/dev/hakios.pvr_fwmsg.h
 drivers/gpu/pvr/recovery/hakios.pvr_recovery.h bsd/dev/hakios.pvr_recovery.h
 # the Pixel 10's SPMI bus (lga_spmi=), read only, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:

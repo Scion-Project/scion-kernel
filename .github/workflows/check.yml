@@ -469,8 +469,10 @@ jobs:
         run: sh tools/pvr-mmu-test.sh
       - name: Work for a PowerVR core and what is done when it goes wrong (hakios.pvr_ring.h, hakios.pvr_queue.h, hakios.pvr_fwif_71_job.h, hakios.pvr_fwmsg.h, hakios.pvr_recovery.h) against a model of the firmware that takes the rings apart from its side, and fifty mistakes each caught (sanitizers)
         run: sh tools/pvr-queue-test.sh
-      - name: The Pixel 10's GPU given memory and work, and brought back after a hang, a silence or a refusal (hakios.lga_gpu_work.h), and twenty-two mistakes each caught (sanitizers)
+      - name: The Pixel 10's GPU given memory and work, and brought back after a hang, a silence or a refusal (hakios.lga_gpu_work.h), and twenty-four mistakes each caught (sanitizers)
         run: sh tools/lga-gpu-work-test.sh
+      - name: The interrupt of the Pixel 10's GPU firmware (hakios.pvr_irq.h) taken back before anybody looks, none lost between a look and a sleep, a line that stays up given up, and ten mistakes each caught (sanitizers)
+        run: sh tools/pvr-irq-test.sh
       - name: The link to Trusty, the Pixel 10's secure side (hakios.trusty_smc.h, _ffa.h, _vring.h, _tipc.h, _link.h) against a model of Trusty that takes FF-A's descriptions apart, runs the two queues from its side and has services that echo, refuse and stay silent, and sixty-nine mistakes each caught (sanitizers)
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)

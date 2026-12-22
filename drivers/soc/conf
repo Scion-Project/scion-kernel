@@ -121,6 +121,7 @@ driver TRUSTY
 driver LGA_GPU
 	file    bsd/dev/hakios.lga_gpu.c
 	file    bsd/dev/hakios.lga_gpu_service.c
+	file    bsd/dev/hakios.lga_gpu_irq.c
 	file    bsd/dev/hakios.lga_gpu_boot.c
 	file    bsd/dev/hakios.lga_gpu_work.c
 	requires LGA_CPM TRUSTY
