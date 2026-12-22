@@ -11,6 +11,9 @@ kernel maps, reads and writes nothing of the block. iOS 27 then decodes and enco
 It stays off by default for one open fault: frames that were put on the screen are not given back ("A film in a
 player", below).
 
+The Pixel 10's codec is another block: [VIDEO-LGA.md](VIDEO-LGA.md). Both are written to one interface,
+`drivers/media/codec/hakios.vcodec.h`.
+
 ## Which codecs
 
 "All codecs" is three questions: what the block can do, what iOS 27 would hand to a decoder registered in

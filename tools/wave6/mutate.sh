@@ -36,7 +36,7 @@ mutant() { # name, sed expression on the subject
 	rm -rf "$tmp/m"
 	mkdir -p "$tmp/m"
 	# a quoted include looks beside the file it is in first: the subject alone is replaced, so its neighbours come along
-	cp drivers/media/codec/*.h drivers/media/mfc/*.h drivers/media/wave6/*.h "$tmp/m/"
+	cp drivers/media/codec/*.h drivers/media/mfc/*.h drivers/media/wave6/*.h drivers/media/lga/*.h "$tmp/m/"
 	sed "$2" "$subject" > "$tmp/m/$(basename "$subject")"
 	if cmp -s "$subject" "$tmp/m/$(basename "$subject")"; then
 		echo "$name: the broken variant '$1' changed nothing: its sed expression is stale"
