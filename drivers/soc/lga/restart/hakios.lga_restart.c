@@ -5,19 +5,19 @@
  * panic stopped at "MACH Reboot" with the phone still on, to be ended by holding Power. Here they are made the way
  * the boot shim and the loader already make theirs: Arm's PSCI, SYSTEM_RESET and SYSTEM_OFF, by HVC to the shim
  * (socs/lga/shim), which keeps EL2 and passes the call to the firmware at EL3. Which call ends what is plain C beside
- * this file (hakios.lga_exit.h), run on a computer (tools/lga-exit-test.sh).
+ * this file (hakios.lga_restart.h), run on a computer (tools/lga-restart-test.sh).
  *
  * A restart goes back to whatever the boot loader starts: for an image run from RAM (fastboot boot), Android. With the
  * console kept in RAM (the ADT's "sweet-ramlog"), Android then has this run's log in /sys/fs/pstore.
  *
- *   lga_exit=0          this file does nothing: the kernel ends as it did without it
- *   lga_exit_panic=0    a panic does not restart the phone: its text stays on the screen (hold Power to leave)
- *   lga_exit_after=N    the phone restarts N seconds after the kernel started (5 to 86400): a test run that ends by
+ *   lga_restart=0          this file does nothing: the kernel ends as it did without it
+ *   lga_restart_panic=0    a panic does not restart the phone: its text stays on the screen (hold Power to leave)
+ *   lga_restart_after=N    the phone restarts N seconds after the kernel started (5 to 86400): a test run that ends by
  *                       itself, as loader_return_after= ends the other kernels'
  * A panic's restart is made when its diagnostics are done (kPEPanicDiagnosticsDone: its text and backtraces are out by
  * then), not at the restart XNU asks for after it: with the loader's debug= the kernel never asks, it waits for a
  * debugger that a phone has no way to attach.
- * On unless lga_exit=0: nothing is called until the kernel is asked to restart or power off, panics, or N has passed.
+ * On unless lga_restart=0: nothing is called until the kernel is asked to restart or power off, panics, or N has passed.
  *
  * Nothing is written anywhere: no register, no storage. PSCI's two calls are the firmware's own. Not run on a phone;
  * in QEMU (qemu/frankel-ios27-gate.sh) the restart ends the machine.
@@ -32,7 +32,7 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
-#include "hakios.lga_exit.h"
+#include "hakios.lga_restart.h"
 
 static uint32_t panic_restarts = 1, after_s;
 static thread_call_t after_call;
@@ -54,55 +54,55 @@ psci(uint32_t function)
 static int
 lga_halt_restart(unsigned int type)
 {
-	enum lga_exit_kind kind = type == kPEHaltCPU ? LGA_EXIT_OFF :
-	    type == kPERestartCPU ? LGA_EXIT_RESTART :
+	enum lga_end_kind kind = type == kPEHaltCPU ? LGA_END_OFF :
+	    type == kPERestartCPU ? LGA_END_RESTART :
 	    (type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts || type == kPEPanicDiagnosticsDone) ?
-	    LGA_EXIT_PANIC : LGA_EXIT_OTHER;
-	uint32_t function = lga_exit_psci(kind, panic_restarts != 0);
+	    LGA_END_PANIC : LGA_END_OTHER;
+	uint32_t function = lga_restart_psci(kind, panic_restarts != 0);
 
 	if (function == 0) {
 		return -1;
 	}
-	if (kind == LGA_EXIT_PANIC) {
+	if (kind == LGA_END_PANIC) {
 		/* said by nobody: in a panic kprintf is silent, and the panic's own lines are the reason, already out */
 		(void)psci(function);
 		return -1;
 	}
-	say("lga_exit: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" : "restart", function);
-	say("lga_exit: the firmware did not take it (%d)\n", psci(function));
+	say("lga_restart: %s (PSCI %x)\n", function == LGA_PSCI_SYSTEM_OFF ? "power off" : "restart", function);
+	say("lga_restart: the firmware did not take it (%d)\n", psci(function));
 	return -1;
 }
 
 static void
 after(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
-	say("lga_exit: lga_exit_after=%u: the run's time is up\n", after_s);
+	say("lga_restart: lga_restart_after=%u: the run's time is up\n", after_s);
 	(void)lga_halt_restart(kPERestartCPU);
 }
 
 __startup_func
 static void
-lga_exit_init(void)
+lga_restart_init(void)
 {
 	uint32_t on = 1, asked = 0;
 	uint64_t deadline;
 
-	(void)PE_parse_boot_argn("lga_exit", &on, sizeof(on));
+	(void)PE_parse_boot_argn("lga_restart", &on, sizeof(on));
 	if (on == 0) {
 		return;
 	}
-	(void)PE_parse_boot_argn("lga_exit_panic", &panic_restarts, sizeof(panic_restarts));
+	(void)PE_parse_boot_argn("lga_restart_panic", &panic_restarts, sizeof(panic_restarts));
 	PE_halt_restart = lga_halt_restart;
-	(void)PE_parse_boot_argn("lga_exit_after", &asked, sizeof(asked));
-	switch (lga_exit_after(asked, &after_s)) {
+	(void)PE_parse_boot_argn("lga_restart_after", &asked, sizeof(asked));
+	switch (lga_restart_after(asked, &after_s)) {
 	case -1:
-		say("lga_exit: lga_exit_after=%u is not %u to %u seconds: no timed restart\n", asked, LGA_EXIT_AFTER_MIN_S,
-		    LGA_EXIT_AFTER_MAX_S);
+		say("lga_restart: lga_restart_after=%u is not %u to %u seconds: no timed restart\n", asked, LGA_RESTART_AFTER_MIN_S,
+		    LGA_RESTART_AFTER_MAX_S);
 		break;
 	case 1:
 		after_call = thread_call_allocate(after, NULL);
 		if (after_call == NULL) {
-			say("lga_exit: no call to time the restart with: none\n");
+			say("lga_restart: no call to time the restart with: none\n");
 			break;
 		}
 		clock_interval_to_deadline(after_s, NSEC_PER_SEC, &deadline);
@@ -111,7 +111,7 @@ lga_exit_init(void)
 	default:
 		break;
 	}
-	say("lga_exit: restart and power-off by PSCI; a panic %s; %s%u s\n", panic_restarts ? "restarts" : "stays",
+	say("lga_restart: restart and power-off by PSCI; a panic %s; %s%u s\n", panic_restarts ? "restarts" : "stays",
 	    after_s ? "the run ends after " : "no timed restart: ", after_s);
 }
-STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_exit_init);
+STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_restart_init);

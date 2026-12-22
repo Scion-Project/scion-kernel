@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <-I of the headers> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga tools/dwc3_tune_test.c -o "$2"
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga/cpm tools/dwc3_tune_test.c -o "$2"
 }
 build "-I drivers/usb/dwc3 -I drivers/usb/exynos -I drivers/usb/lga" "$tmp/dwc3_tune_test"
 "$tmp/dwc3_tune_test"

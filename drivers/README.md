@@ -13,7 +13,7 @@ drivers/
 ├── soc/spi/            the DesignWare SPI master any SoC with one shares
 ├── soc/spmi/           SmartDV's SPMI master, reads only
 ├── soc/trusty/         the link to Trusty, the secure side's OS on Google's Tensor phones: calls, FF-A shares, queues, messages
-├── soc/lga/            the Tensor G5's own blocks: the power-management processor (the CPM), the pads, the two PCIe ports, the SPI and I2C buses, the SPMI bus, the GPU's power and its service in Trusty
+├── soc/lga/            the Tensor G5's own blocks, a folder each: cpm/ (the power-management processor and its mailbox), gpio/ (the pads), i2c/, spi/, spmi/ (its buses), pcie/ (the two ports), gpu/ (the GPU's power and its service in Trusty), restart/ (restart and power-off)
 ├── usb/                dwc3/ (the DesignWare controller in device mode), function/ (CDC-ACM, the log and the console on it), and the SoCs' halves: exynos/, lga/ (the Tensor G5)
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            dpu/ (DECON, DPP), panel/ (S6E3HA8, the backlight service)

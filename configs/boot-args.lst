@@ -432,9 +432,6 @@ ktrace-bg	k
 lga_amp	k
 lga_cpm	k
 lga_dpu	k
-lga_exit	k
-lga_exit_after	k
-lga_exit_panic	k
 lga_fb_dump	k
 lga_flash	k
 lga_flash_ma	k
@@ -454,6 +451,9 @@ lga_panel_dsi	k
 lga_panel_kind	k
 lga_pcie	k
 lga_pcie_port	k
+lga_restart	k
+lga_restart_after	k
+lga_restart_panic	k
 lga_spi	k
 lga_spmi	k
 lga_usb	k

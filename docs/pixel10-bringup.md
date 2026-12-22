@@ -365,7 +365,7 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 
 | Step | What | State |
 |---|---|---|
-| 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
+| 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/i2c/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
 | 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | next |
 | 3 | The front camera's supplies in the stock tree's order, its clock and reset, its ID over I2C bus 8; everything off again | planned; the first rail writes, so with the owner present |
 | 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |

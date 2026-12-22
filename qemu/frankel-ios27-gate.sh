@@ -7,7 +7,7 @@
 # the Tensor G5's boot shim at EL2, xnuloader, XNU, two cores through the shim's PSCI, the kernel's own UFS driver reading
 # a GUID partition table off QEMU's UFS device (read only on the host and in XNU), `userdata` mounted as the root, and
 # process 1: this repository's static `hello` as /sbin/launchd. Twice: once process 1 leaves (a panic), once the run's
-# time is up (lga_exit_after=). Each time the kernel has to restart the machine by itself, and the console it kept in
+# time is up (lga_restart_after=). Each time the kernel has to restart the machine by itself, and the console it kept in
 # RAM (the zone Android's pstore shows on the phone) has to hold the run's lines when read the way Linux reads it:
 # qemu/frankel-ios27-gate.py has the lines.
 #
@@ -63,7 +63,7 @@ export KERNEL=$K ROOT_IMG=$TOP/userland/hello OUT QEMU_CPU=cortex-a76 QEMU_SMP=2
 export QEMU_EXTRA="-drive file=$OUT/ufs-lun0.img,if=none,id=lu0,format=raw,readonly=on -device ufs,id=ufs0 -device ufs-lu,drive=lu0,bus=ufs0,lun=0 -object memory-backend-file,id=ram,size=4G,mem-path=$OUT/ram.bin,share=on -machine memory-backend=ram"
 
 # run NAME ARGS...: one start of the kernel. It has to end by itself: the kernel restarts the machine (PSCI through the
-# shim, drivers/soc/lga/hakios.lga_exit.c), which ends QEMU. A machine still there after SECS is ended here and fails.
+# shim, drivers/soc/lga/restart/hakios.lga_restart.c), which ends QEMU. A machine still there after SECS is ended here and fails.
 run() {
 	name=$1
 	shift
@@ -88,5 +88,5 @@ run() {
 # 1. process 1 leaves after 5 s, which is a panic: the panic's restart
 run panic hello_wait=5
 # 2. process 1 stays; the kernel restarts the machine when its time is up
-run timed hello_wait=300 lga_exit_after=60
+run timed hello_wait=300 lga_restart_after=60
 echo "frankel-ios27-gate: passed"

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1047 arguments**: 935 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1053 arguments**: 941 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -576,7 +576,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (178)
+## CPU, memory and boot (179)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -639,6 +639,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `perfmap` | K | `(patch)` | `CONFIG_PERFMAP` |  |
 | `persona_lax` | K | `(patch)` | `CONFIG_PERSONA_LAX` |  |
 | `processor_exit` | K | `(patch)` | `CONFIG_PROCESSOR_EXIT` |  |
+| `ramlog` | K | `(patch)` | `CONFIG_RAMLOG` |  |
 | `rd` | KL | `(patch)`, `1100-virtio-pci-transport.patch`, `loader.c` | `CONFIG_RD` |  |
 | `regtrace` | K | `(patch)` | `CONFIG_REGTRACE` |  |
 | `return_cpu` | K | `loader_return.c` | `CONFIG_RETURN_CPU` |  |
@@ -789,7 +790,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (348)
+## User space (351)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -982,6 +983,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_panel_kind` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_KIND` |  |
 | `lga_pcie` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE` |  |
 | `lga_pcie_port` | K | `hakios.lga_pcie.c` | `CONFIG_LGA_PCIE_PORT` |  |
+| `lga_restart` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART` |  |
+| `lga_restart_after` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_AFTER` |  |
+| `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
 | `m2m` | K | `hakios.m2m_scaler.cpp` | `CONFIG_M2M` |  |

@@ -31,8 +31,8 @@ it: 48 kHz, four slots of 32 bits, 16-bit samples, two channels), and the chip h
 |---|---|
 | [`drivers/audio/codec/hakios.cs35l43.h`](../drivers/audio/codec/hakios.cs35l43.h), `hakios.cs35l43_regs.h` | the amplifier in plain C: its messages, its ID, set up, on, off, its protections' events; one gate every write goes through. `tools/cs35l43-test.sh`: a model of the chip that works out how loud it could be after every message, and 53 mistakes each caught |
 | [`drivers/audio/codec/hakios.lga_amp.c`](../drivers/audio/codec/hakios.lga_amp.c) | the two chips on this phone (`lga_amp=`): 1 a look, 2 set up and muted, 3 asked to turn on, muted, which without a bit clock has to be refused. Ends with both in reset |
-| `drivers/soc/lga/hakios.lga_spi.c` | SPI bus 18 beside the modem's: its set of pads, two selects, started only when the amplifiers' driver asks |
-| `drivers/soc/lga/hakios.lga_gpio.c`, `hakios.lga_pad.h` | the AoC's pin controller, whose eighteen shared pads have a second page of registers |
+| `drivers/soc/lga/spi/hakios.lga_spi.c` | SPI bus 18 beside the modem's: its set of pads, two selects, started only when the amplifiers' driver asks |
+| `drivers/soc/lga/gpio/hakios.lga_gpio.c`, `hakios.lga_pad.h` | the AoC's pin controller, whose eighteen shared pads have a second page of registers |
 
 `lga_amp=` needs `lga_cpm=3 lga_gpio=2 lga_spi=3`. It is in the frankel kernel and does nothing without its argument:
 there is nothing to turn on by default while nothing can play. `/dev/hakios-audio` has no sink on this phone.
@@ -117,7 +117,7 @@ What can make sound without the AoC, later: USB-C headphones through the USB hos
 ## The phone's own firmware: can it be used?
 
 The question: the AoC with its stock, signed firmware, unchanged, read at run time from the phone's own Android partition, as
-the GPU's is ([`hakios.lga_gpu_fw.h`](../drivers/soc/lga/hakios.lga_gpu_fw.h)). Nothing of it would be in this repository, and
+the GPU's is ([`hakios.lga_gpu_fw.h`](../drivers/soc/lga/gpu/hakios.lga_gpu_fw.h)). Nothing of it would be in this repository, and
 the signature check would stay as it is: the GSA does it, and this kernel only hands the file over.
 
 **The answer: loading it looks feasible; that it then runs is not shown.** On a Pixel 10 Pro the GSA accepted the stock file from
@@ -158,7 +158,7 @@ So there is nothing to attach to: whoever wants the AoC has to load it.
 
 | Point | Known from |
 |---|---|
-| Twenty mailbox pages from `0x0b4a0000`, 4 KiB apart, one interrupt each (SPI 0 for the first). They carry no message (`payload-size` 0): they are doorbells, in both directions. The block is the one [`hakios.mba_q.h`](../drivers/soc/lga/hakios.mba_q.h) describes; the twentieth is the AoC saying it crashed | source |
+| Twenty mailbox pages from `0x0b4a0000`, 4 KiB apart, one interrupt each (SPI 0 for the first). They carry no message (`payload-size` 0): they are doorbells, in both directions. The block is the one [`hakios.mba_q.h`](../drivers/soc/lga/cpm/hakios.mba_q.h) describes; the twentieth is the AoC saying it crashed | source |
 | The first interrupt after the start, with the number `0xa0c00a0c` in the shared area, means "up" | source |
 | Which mailbox a service uses is in its flags: the low byte is the mailbox, the next one its number for sorting (255: the same) | source |
 | A queue message rings the doorbell; bytes put in a ring do not, unless the ring's flags ask for it | source |

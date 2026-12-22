@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {       # build <-I of the headers> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga tools/lga_usb_test.c -o "$2"
+	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $1 -I drivers/soc/lga/cpm tools/lga_usb_test.c -o "$2"
 }
 build "-I drivers/usb/dwc3 -I drivers/usb/lga" "$tmp/lga_usb_test"
 "$tmp/lga_usb_test"

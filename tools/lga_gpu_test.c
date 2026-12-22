@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h on a computer (tools/lga-gpu-test.sh,
+ * drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h on a computer (tools/lga-gpu-test.sh,
  * under the sanitizers): a model of the Tensor G5's GPU subsystem that counts what the real one would not forgive:
  * any access inside the subsystem while it is off, the gate's register read before it was written, the core touched
  * with the gate closed or before the clock's state was read as valid, any write other than the gate's two values.

@@ -14,9 +14,9 @@ RAM_BASE, ZONE, ZONE_SIZE = 0x40000000, 0xE0000000, 0x10000
 BOOT = ["platform qemu-lga", "console zone e0000000..e000ffff given to the kernel", "SWEET CPU: 2/2 CPUs initialized", "GPT right",
         "FRANKEL: root on the UFS partition userdata: found", "BSD root: ufsroot0", "Hello from user space on Darwin!"]
 # a panic's restart is not announced (the kernel's print is silent in a panic): that the machine went is the proof,
-# without lga_exit it stands waiting for a debugger
+# without lga_restart it stands waiting for a debugger
 END = {"panic": ["panic(", "initproc failed to start"],
-       "timed": ["lga_exit: lga_exit_after=60: the run's time is up", "lga_exit: restart (PSCI 84000009)"]}
+       "timed": ["lga_restart: lga_restart_after=60: the run's time is up", "lga_restart: restart (PSCI 84000009)"]}
 # the kernel's own lines: the zone must have them too (the loader's lines are before the kernel had the zone)
 KEPT = ["SWEET CPU: 2/2 CPUs initialized", "BSD root: ufsroot0", "Hello from user space on Darwin!"]
 

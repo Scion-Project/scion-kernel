@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/hakios.cpm_msg.h the messages,
+# The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
-# clocks; what drivers/soc/lga/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# clocks; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -15,14 +15,14 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_cpm_test.c -o "$2"
 }
-build drivers/soc/lga "$tmp/lga_cpm_test"
+build drivers/soc/lga/cpm "$tmp/lga_cpm_test"
 "$tmp/lga_cpm_test"
 
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp drivers/soc/lga/*.h "$tmp/m$n/"
+	cp drivers/soc/lga/cpm/*.h "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]
