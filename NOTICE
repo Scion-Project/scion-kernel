@@ -79,6 +79,11 @@ In the repository:
   FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen). None of its code is here. A few numbers its notes
   leave out (the page size registers' fields, the "forget" command's, the reset message's last ones) were read in Google's
   published headers of the vendor's driver (dual MIT/GPL-2.0).
+- What the Pixel 10's GPU runs (drivers/gpu/pvr/program/ and job/, queue/hakios.pvr_fwif_71_compute.h): a dispatch's fields, the
+  output instruction and a shader's launch words are the same port's native/metal/streams (MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen), none of its code. The shader instructions, the fences and the job's payload were measured: the
+  vendor's compiler and driver were given shaders of this project's own and what they wrote was read. None of their code, and
+  nothing they made, is here.
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
   drivers/soc/lga/i2c/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,

@@ -7,7 +7,9 @@
  *   lga_gpu=8   ... two queues, and four empty jobs that wait for each other across them
  *   lga_gpu=9   ... the firmware stopped and started again, as after a hang nothing else helped, and the jobs again
  *
- * Nothing is drawn: an empty job is read, ordered and reported by the firmware, and no engine of the GPU runs.
+ *   lga_gpu=10  ... and a shader: eight bytes stored by the GPU itself, and looked at (hakios.lga_gpu_compute.h)
+ *
+ * Nothing is drawn. Up to 9 no engine of the GPU runs: an empty job is read, ordered and reported by the firmware.
  *
  * Sources: hakios.lga_gpu_work.h's. This code has not run on a phone.
  */
@@ -18,9 +20,11 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.lga_gpu.h"
+#include "hakios.lga_gpu_compute.h"
 #include "hakios.lga_gpu_work.h"
 
 static struct lga_gpu_work work;
+static struct lga_gpu_compute compute;
 
 static uint64_t
 reg64(void *ctx __unused, uint32_t off)
@@ -102,4 +106,13 @@ hakios_lga_gpu_work(uint32_t mode, const struct lga_gpu_boot_hw *hw, struct lga_
 	}
 	say("lga_gpu: the firmware was stopped and started again (generation %u), and the jobs went through in %u ms\n",
 	    work.recovery.generation, work.jobs_ms);
+	if (mode < 10) {
+		return;
+	}
+	if (!said("shader", lga_gpu_compute_run(&work, &compute))) {
+		say("lga_gpu: at the shader's target: %08x%08x after %u ms\n", compute.found[1], compute.found[0], compute.ms);
+		return;
+	}
+	say("lga_gpu: the GPU ran a shader: %08x%08x stored where it was told, in %u ms\n", compute.found[1], compute.found[0],
+	    compute.ms);
 }

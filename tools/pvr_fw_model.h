@@ -24,10 +24,12 @@ static struct {
 	uint32_t ran[4096], n_ran;              /* jobs done: context id << 16 | number */
 	uint32_t context[FW_CONTEXTS], n_contexts, end[FW_CONTEXTS];
 	uint32_t forgets, types[4096], n_types;
-	bool hold_forget, hold_jobs, deaf;      /* told to do nothing of one kind, or nothing at all */
+	bool hold_forget, hold_jobs, hold_write_back, deaf;      /* told to do nothing of one kind, or nothing at all */
 	uint32_t hang_job;                      /* the job (as in ran) that never finishes */
 	bool hung;
 	uint32_t reserved_pa;
+	bool (*compute)(uint32_t cx, uint32_t body, uint32_t size);     /* a core (tools/pvr_core_model.h), or none */
+	void (*write_back)(void);
 } fw;
 
 static uint32_t m(uint32_t off) { return mem[off / 4]; }
@@ -117,6 +119,12 @@ fw_step(uint32_t slot)
 		break;
 	case 0x2abc80cd:
 		fw.wrong += size == 0 || m(cx + 0xe0) != 4;
+		if (fw.compute != NULL) {
+			if (!fw.compute(cx, ring + r + 16, size)) {
+				return false;
+			}
+			break;
+		}
 		for (uint32_t i = 0; i < size; i += 4) {
 			fw.wrong += m(ring + r + 16 + i) != (number << 16 | i / 4);     /* what the test puts there */
 		}
@@ -169,7 +177,7 @@ fw_run(const struct pvr_share *s)
 	while (m(s->kccb_ctl + 4) != m(s->kccb_ctl)) {
 		const uint32_t slot = m(s->kccb_ctl + 4), cmd = s->kccb + slot * PVR71_SZ_KCCB_CMD;
 		fw.types[fw.n_types++ % 4096] = m(cmd);
-		if (m(cmd) == PVR71_CMD_FORGET && fw.hold_forget) {
+		if ((m(cmd) == PVR71_CMD_FORGET && fw.hold_forget) || (m(cmd) == 0x2abc0068 && fw.hold_write_back)) {
 			break;
 		}
 		switch (m(cmd)) {
@@ -180,6 +188,12 @@ fw_run(const struct pvr_share *s)
 			fw.wrong += m(cmd + 8) != 0x807;
 			mem[fw_at(m(cmd + 12), 4) / 4] = m(cmd + 16);
 			fw.forgets++;
+			break;
+		case 0x2abc0068:
+			fw.wrong += m(cmd + 12) != 0x100 || fw.n_contexts == 0 || fw_at(m(cmd + 8), PVR71_SZ_CONTEXT) == 0;
+			if (fw.write_back != NULL) {
+				fw.write_back();
+			}
 			break;
 		case 0x2abc00c8:
 			fw.wrong += m(cmd + 8) != 1 || m(cmd + 12) != 1;

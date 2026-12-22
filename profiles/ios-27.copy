@@ -285,6 +285,7 @@ drivers/soc/lga/gpu/hakios.lga_gpu_boot.c bsd/dev/hakios.lga_gpu_boot.c optional
 drivers/soc/lga/gpu/hakios.lga_gpu_boot.h bsd/dev/hakios.lga_gpu_boot.h
 drivers/soc/lga/gpu/hakios.lga_gpu_work.c bsd/dev/hakios.lga_gpu_work.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_work.h bsd/dev/hakios.lga_gpu_work.h
+drivers/soc/lga/gpu/hakios.lga_gpu_compute.h bsd/dev/hakios.lga_gpu_compute.h
 # the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
 drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
 drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h
@@ -305,6 +306,11 @@ drivers/gpu/pvr/mmu/hakios.pvr_vm.h bsd/dev/hakios.pvr_vm.h
 drivers/gpu/pvr/queue/hakios.pvr_fwif_71_job.h bsd/dev/hakios.pvr_fwif_71_job.h
 drivers/gpu/pvr/queue/hakios.pvr_ring.h bsd/dev/hakios.pvr_ring.h
 drivers/gpu/pvr/queue/hakios.pvr_queue.h bsd/dev/hakios.pvr_queue.h
+drivers/gpu/pvr/program/hakios.pvr_usc.h bsd/dev/hakios.pvr_usc.h
+drivers/gpu/pvr/program/hakios.pvr_pds.h bsd/dev/hakios.pvr_pds.h
+drivers/gpu/pvr/program/hakios.pvr_cdm.h bsd/dev/hakios.pvr_cdm.h
+drivers/gpu/pvr/queue/hakios.pvr_fwif_71_compute.h bsd/dev/hakios.pvr_fwif_71_compute.h
+drivers/gpu/pvr/job/hakios.pvr_store_job.h bsd/dev/hakios.pvr_store_job.h
 drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h
 drivers/gpu/pvr/recovery/hakios.pvr_fwmsg.h bsd/dev/hakios.pvr_fwmsg.h
 drivers/gpu/pvr/recovery/hakios.pvr_recovery.h bsd/dev/hakios.pvr_recovery.h

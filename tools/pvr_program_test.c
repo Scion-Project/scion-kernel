@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The programs and lists drivers/gpu/pvr/program makes for a PowerVR 71.x core, and the store job made of them
+ * (drivers/gpu/pvr/job): words compared with known ones, what cannot be said refused, and the whole job run on
+ * tools/pvr_core_model.h's core. Run by tools/pvr-program-test.sh.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "pvr_core_model.h"
+#include "hakios.pvr_store_job.h"
+
+#define RESERVED        0x90000000u
+#define SHADERS         0x1100000u              /* offsets in the reserved range, 16 KiB each */
+#define PROGRAMS        0x1104000u
+#define LIST            0x1108000u
+#define TARGET          0x110c000u
+#define TABLES          0x1110000u
+#define TARGET_VA       0x8000100000ull
+
+static unsigned checks, failed;
+#define CHECK(x) do { checks++; if (!(x)) { failed++; printf("pvr_program_test: FAILED line %d: %s\n", __LINE__, #x); } } while (0)
+static const struct pvr_share_io io = { .wr32 = wr32, .rd32 = rd32 };
+
+static void
+test_usc(void)
+{
+	uint32_t w[4];
+	pvr_usc_store(w, 0, 2, 4);
+	CHECK(w[0] == 0x0404044e && w[1] == 0x180c021c && w[2] == 0x008003f0 && w[3] == 0x83000004);
+	pvr_usc_store(w, 2, 4, 8);
+	CHECK(w[0] == 0x0804044e && w[1] == 0x180c0a1c && w[2] == 0x010003f0 && w[3] == 0x83000004);
+	pvr_usc_store(w, 4, 0, 64);
+	CHECK(w[0] == 0x0004044e && w[1] == 0x180c121c && w[2] == 0x080003f0);
+	CHECK(pvr_usc_end(0) == 0x8000031c && pvr_usc_end(PVR_USC_COUNTER_0) == 0x8000071c);
+}
+
+static void
+test_pds(void)
+{
+	CHECK(PVR_PDS_UNLESS_SETUP(2) == 0xdcb40002 && PVR_PDS_STOP == 0xd2800000);
+	CHECK(pvr_pds_out(PVR_PDS_FENCE, 0, 2, PVR_PDS_LAST) == 0xf4001003);
+	CHECK(pvr_pds_out(PVR_PDS_SHADER, 0, 2, PVR_PDS_LAST) == 0xf4001002);
+	CHECK(pvr_pds_out(PVR_PDS_SHADER, 4, 3, PVR_PDS_TASK) == 0xf8001812);
+	/* the first two registers of four, then the other two: which, and which half of the 64 bits */
+	CHECK(pvr_pds_inputs(0, 0) == 0x00000043 && pvr_pds_inputs(2, 0) == 0x0000040c);
+	CHECK(pvr_pds_inputs(4, 1) == 0x80002043 && pvr_pds_inputs(6, 1) == 0x8000240c);
+	CHECK(pvr_pds_shader(0x1000, 0) == 0x400 && pvr_pds_shader(0x1000, 3) == 0x400000400ull);
+}
+
+static bool
+refused(struct pvr_dispatch d)
+{
+	uint32_t w[8];
+	memset(w, 0x55, sizeof(w));
+	return pvr_cdm_dispatch(w, &d) == -1 && w[0] == 0x55555555 && w[7] == 0x55555555;
+}
+
+static void
+test_cdm(void)
+{
+	struct pvr_dispatch d = { .data = 0x1d780, .code = 0x1d700, .data_words = 8, .inputs = 0, .groups = { 1, 1, 1 }, .local = { 1, 1, 1 } }, b;
+	uint32_t w[8];
+	CHECK(pvr_cdm_dispatch(w, &d) == 0);
+	CHECK(w[0] == 0x85 && w[1] == 0x1d780 && w[2] == 0x1d700 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x10001000 && w[7] == 0);
+	b = d;
+	b.data_words = 9; b.inputs = 5;
+	b.groups[0] = 7; b.groups[1] = 1; b.groups[2] = 0x10000;
+	b.local[0] = 4; b.local[1] = 2; b.local[2] = 1;
+	CHECK(pvr_cdm_dispatch(w, &b) == 0);
+	CHECK(w[0] == 0x3087 && w[3] == 6 && w[4] == 0 && w[5] == 0xffff && w[6] == 0x80001000 && w[7] == 0x00300400);
+	b.local[0] = 8; b.local[1] = 4; b.local[2] = 4;
+	CHECK(pvr_cdm_dispatch(w, &b) == 0 && w[6] == 0x1000 && w[7] == 0x00700c03);    /* 128 and more are said as 0 */
+	b.local[0] = 24; b.local[1] = 1; b.local[2] = 1;
+	CHECK(pvr_cdm_dispatch(w, &b) == 0 && w[6] == 0x1000 && w[7] == 0x01700000);
+	b.local[0] = 8; b.local[1] = 4; b.local[2] = 5;
+	CHECK(refused(b));
+	b.local[0] = 2; b.local[1] = 0x80000000u; b.local[2] = 1;
+	CHECK(refused(b));
+	b = d; b.data = 8; CHECK(refused(b));
+	b = d; b.code = 4; CHECK(refused(b));
+	b = d; b.data_words = 0; CHECK(refused(b));
+	b = d; b.data_words = 193; CHECK(refused(b));
+	b = d; b.inputs = 255; CHECK(refused(b));
+	b = d; b.groups[1] = 0; CHECK(refused(b));
+	b = d; b.local[2] = 0; CHECK(refused(b));
+	pvr_cdm_fence(w, 0x19a80, 0x19b00, 0);
+	CHECK(w[0] == 0xc8000002 && w[1] == 0x19a84 && w[2] == 0x19b00 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x10000000 && w[7] == 0);
+	pvr_cdm_fence(w, 0x19a80, 0x19b00, 1);
+	CHECK(w[0] == 0xd8000002 && w[1] == 0x19a86 && w[2] == 0x19b00 && w[6] == 0x10000000);
+}
+
+static void
+test_body(void)
+{
+	const struct pvr_compute_job good = { .list = 0x8000380000, .stack = 0x8000056000, .state = 0x8000023000, .borders = 0x8000363000, .yuv = 0x8000000080 };
+	struct pvr_compute_job b;
+	uint32_t w[PVR71_CJ_WORDS + 1];
+	memset(w, 0x55, sizeof(w));
+	CHECK(pvr_compute_body(w, &good) == 0 && w[PVR71_CJ_WORDS] == 0x55555555);
+	CHECK(w[2] == 0x000d8c00 && w[3] == 0x20 && w[4] == 0x20 && w[5] == 0x20 && w[6] == 0x380000 && w[7] == 0x80 && w[8] == 0x56000 && w[9] == 0x80);
+	CHECK(w[0] == 0 && w[1] == 0 && w[10] == 0x1402083 && w[11] == 0 && w[12] == 0x23000 && w[13] == 0x80 && w[20] == 1 && w[21] == 0 && w[16] == 0);
+	b = good; b.list = 0; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.list += 16; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.stack = 0; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.stack += 0x80; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.state = 0; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.state += 0x40; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.borders = 0; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.borders += 0x20; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.yuv = 0; CHECK(pvr_compute_body(w, &b) == -1);
+	b = good; b.yuv += 0x20; CHECK(pvr_compute_body(w, &b) == -1);
+}
+
+/* page tables by hand, one 16 KiB page, so that the headers' own are not needed here */
+static void
+map(uint64_t va, uint32_t off)
+{
+	static uint32_t next;
+	uint32_t *pc = &mem[(TABLES + (uint32_t)(va >> 30 & 1023) * 4) / 4];
+	uint32_t pd, pt;
+	if (va == 0) { next = TABLES + 0x1000; return; }
+	if (!(*pc & 1)) { *pc = (uint32_t)((RESERVED + next) >> 8) | 1; next += 0x1000; }
+	pd = (uint32_t)(((uint64_t)(*pc & ~15u) << 8) - RESERVED) + (uint32_t)(va >> 21 & 511) * 8;
+	if (!(mem[pd / 4] & 1)) { const uint64_t e = (RESERVED + next) | 1; mem[pd / 4] = (uint32_t)e; mem[pd / 4 + 1] = (uint32_t)(e >> 32); next += 0x1000; }
+	pt = (uint32_t)(((uint64_t)mem[pd / 4 + 1] << 32 | (mem[pd / 4] & ~31u)) - RESERVED) + (uint32_t)((va & 0x1fffff) >> 14) * 8;
+	{ const uint64_t e = (RESERVED + off) | 1; mem[pt / 4] = (uint32_t)e; mem[pt / 4 + 1] = (uint32_t)(e >> 32); }
+}
+
+#define CX      0x1130000u
+#define MC      0x1131000u
+#define BODY    0x1132000u
+
+static struct pvr_seen usc = { SHADERS, PVR_HEAP_USC_BASE + 0x8000 }, pds = { PROGRAMS, PVR_HEAP_PDS_BASE + 0x4000 }, list = { LIST, 0x8000200000ull };
+
+static int
+run(uint64_t target, uint64_t value, uint32_t bytes)
+{
+	uint32_t body[PVR71_CJ_WORDS];
+	int r;
+	memset(&fw, 0, sizeof(fw));
+	fw.reserved_pa = RESERVED;
+	core_there();
+	memset(&mem[SHADERS / 4], 0, CX + 0x10000 - SHADERS);
+	map(0, 0);
+	map(usc.va, SHADERS); map(pds.va, PROGRAMS); map(list.va, LIST); map(TARGET_VA, TARGET);
+	r = pvr_store_job(&io, &usc, &pds, &list, target, value, bytes, body);
+	if (r != 0) return r;
+	mem[(CX + 0x10) / 4] = PVR71_VA_UNCACHED | (CX + 0x800);
+	mem[(CX + 0x68) / 4] = PVR71_VA_UNCACHED | MC;
+	mem[MC / 4] = (uint32_t)(RESERVED + TABLES);
+	mem[MC / 4 + 1] = 0;
+	memcpy(&mem[BODY / 4], body, sizeof(body));
+	CHECK(core_compute(CX, BODY, sizeof(body)) && core.wrong == 0 && fw.wrong == 0);
+	CHECK(core.dispatches == 1 && core.setups == 1 && core.stores == 1 && core.fences == 2);
+	core_write_back();
+	return 0;
+}
+
+static void
+test_job(void)
+{
+	const uint32_t at = (TARGET + 0x238) / 4;
+	CHECK(run(TARGET_VA + 0x238, 0x1122334455667788ull, 8) == 0);
+	CHECK(mem[at] == 0x55667788 && mem[at + 1] == 0x11223344 && mem[at - 1] == 0 && mem[at + 2] == 0);
+	CHECK(run(TARGET_VA + 0x238, 0x1122334455667788ull, 4) == 0 && mem[at] == 0x55667788 && mem[at + 1] == 0);
+	CHECK(run(TARGET_VA + 0x23c, 0x99, 4) == 0 && mem[at] == 0 && mem[at + 1] == 0x99);
+	CHECK(run(TARGET_VA + 0x23c, 0x99, 8) == -1 && mem[LIST / 4] == 0 && mem[SHADERS / 4] == 0 && mem[PROGRAMS / 4] == 0);
+	CHECK(run(TARGET_VA + 0x23a, 0x99, 4) == -1 && run(TARGET_VA, 0x99, 16) == -1 && run(TARGET_VA, 0x99, 0) == -1);
+	/* a piece outside its heap, or at its very end */
+	{
+		const struct pvr_seen u = usc, p = pds, l = list;
+		usc.va = PVR_HEAP_USC_BASE - 0x4000; CHECK(run(TARGET_VA, 1, 4) == -1);
+		usc.va = PVR_HEAP_USC_BASE + PVR_HEAP_USC_SIZE - 0x40; CHECK(run(TARGET_VA, 1, 4) == -1);
+		usc = u; usc.va += 8; CHECK(run(TARGET_VA, 1, 4) == -1);
+		usc = u;
+		pds.va = PVR_HEAP_PDS_BASE - 0x4000; CHECK(run(TARGET_VA, 1, 4) == -1);
+		pds.va = PVR_HEAP_PDS_BASE + PVR_HEAP_PDS_SIZE - 0x100; CHECK(run(TARGET_VA, 1, 4) == -1);
+		pds = p; pds.va += 8; CHECK(run(TARGET_VA, 1, 4) == -1);
+		pds = p;
+		list.va += 32; CHECK(run(TARGET_VA, 1, 4) == -1);
+		list = l;
+	}
+}
+
+int
+main(void)
+{
+	mem = calloc(1, PVR71_RAW_SIZE);
+	test_usc();
+	test_pds();
+	test_cdm();
+	test_body();
+	test_job();
+	free(mem);
+	printf("pvr_program_test: %u checks, %u failed\n", checks, failed);
+	return failed != 0;
+}

@@ -132,4 +132,5 @@ driver LGA_GPU
 	help    (/fw/rgx.fw.71.2.2448.1212 on the root) checked and handed to that service; 5 the firmware started, the core
 	help    staying on until the phone restarts; 6 two commands sent to it that it has to answer; 7 page tables made
 	help    for an address space, used and taken back; 8 empty jobs through two queues; 9 the firmware stopped and started
-	help    again, and the jobs once more. Nothing is drawn. Not run on a phone
+	help    again, and the jobs once more; 10 a shader of eight bytes' store run, and what it wrote looked at. Nothing is
+	help    drawn. Not run on a phone

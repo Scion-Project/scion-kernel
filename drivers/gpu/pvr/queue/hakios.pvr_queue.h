@@ -29,6 +29,7 @@
 #define PVR_QUEUE_OPEN          0xc0de0000u     /* in the word after the jobs': a fence that is always open */
 #define PVR_QUEUE_PAGES         4u              /* context; ring control and the jobs' words; ring (2) */
 #define PVR_QUEUE_WORDS         0x800u          /* in the second page */
+#define PVR_QUEUE_STATE         0x100u          /* ... and what the firmware keeps of an engine's interrupted job */
 
 enum {
 	PVR_QUEUE_BAD = -1,     /* a job that is not whole, or waits for one that was never sent */
@@ -86,6 +87,9 @@ pvr_queue_open(struct pvr_queue *q, struct pvr_pool *pool, uint32_t memctx, uint
 	io->wr32(io->ctx, cx + PVR71_CX_RING_CTL, PVR71_VA_UNCACHED | ctl);
 	io->wr32(io->ctx, cx + PVR71_CX_RING, PVR71_VA_UNCACHED | ring);
 	pvr_share_w64(io, cx + PVR71_CX_RING_VA, PVR71_RAW_HEAP_VA + ring);
+	if (engine != PVR71_ENGINE_NONE) {
+		io->wr32(io->ctx, cx + PVR71_CX_STATE, PVR71_VA_UNCACHED | (ctl + PVR_QUEUE_STATE));
+	}
 	io->wr32(io->ctx, cx + PVR71_CX_FLAGS, PVR71_CX_FLAGS_STOCK);
 	io->wr32(io->ctx, cx + PVR71_CX_MEMCTX, PVR71_VA_UNCACHED | memctx);
 	io->wr32(io->ctx, cx + PVR71_CX_ID, id);
