@@ -987,6 +987,7 @@ virtio_net_vsock	k
 virtio_net_wifi	k
 virtio_poll	k
 virtio_sound	k
+vm-swapin-io	k
 wallpaper_cache	u
 wallpaper_freeze	u
 wdt	l
