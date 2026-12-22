@@ -407,6 +407,12 @@ What only a phone can answer:
 
 The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
 the boot loader left them.
+
+## Wi-Fi
+
+[pixel10-wifi.md](pixel10-wifi.md): a BCM4383 on PCIe port 1, driven by the Galaxy S9's brcmfmac (`lga_wifi=1` to `5`, off by default) with the phone's own firmware, read
+from its Android at run time. Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
