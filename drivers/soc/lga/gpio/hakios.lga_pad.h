@@ -3,8 +3,9 @@
  * against a made-up controller on a computer (tools/lga-pcie-test.sh). Every pin controller of the SoC is the same
  * block: one page of registers per pad, the pads in the order of the device tree's pin numbers.
  *
- *   +0x00 PARAM    drive strength and the input enable; their bits differ between kinds of pad. Only the input enable
- *                  of the standard kind (bit 8; every pad of the always-on core's controller) is ever set here
+ *   +0x00 PARAM    drive strength and the input enable. Google's driver knows three kinds of pad whose bits differ, and
+ *                  its table for this SoC marks no pad as anything but the standard kind. Only that kind's input enable
+ *                  (bit 8) is ever set here
  *   +0x04 DMUXSEL  which function has the pad: one bit set, bit n the pad's n-th function of at most nine. Function 0
  *                  is the pad as a plain pad on every controller; the others are per controller and per pad
  *   +0x08 TXDATA   1:0 the pull (0 none, 1 down, 2 up, 3 strong up), bit 2 the level driven, bit 3 output enable

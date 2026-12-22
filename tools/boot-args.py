@@ -80,7 +80,7 @@ GROUPS = [
     ("Cellular", r"hakios\.(mpss|ipa|cell|nas|qmi)\."),
     ("Audio and battery", r"hakios\.(adsp|audio|sound|speaker|mic|virtio_sound|battery|battguard|max77705|max77705_guard|exynos_abox|max98506|max98512|cs47l93|guard)\."),
     ("Cameras", r"hakios\.(camera|exynos_camera)\."),
-    ("Sensors", r"hakios\.ssp\."),
+    ("Sensors", r"hakios\.(ssp|lga_gnss)\."),
     ("Touch and buttons", r"hakios\.(goodix|input|buttons|exynos_keys|lga_keys|s6sy761|exynos_hsi2c|virtio_input)\."),
     ("Storage and APFS", r"hakios\.(ufs|ufshc)(_\w+)?\.|hakios\.(filevol|virtio_blk|sparse|apfs_check|exynos_sd)\.|apfs_vfsops\."),
     ("Network", r"hakios\.(net|virtio_net)\."),

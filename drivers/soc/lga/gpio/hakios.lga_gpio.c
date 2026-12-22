@@ -4,13 +4,16 @@
  * controller (tools/lga-pcie-test.sh). This file is where the controllers are, and the policy.
  *
  * What is where (the phone's stock device tree, Google's factory image CP3A.261005.005):
- *   cpm_pinctrl    0x05280000  57 pads  always powered: the keys (0x30 power, 0x33 volume down, 0x34 volume up)
+ *   cpm_pinctrl    0x05280000  57 pads  always powered: the keys (0x30 power, 0x33 volume down, 0x34 volume up),
+ *                                       the GNSS chip's line (0x14)
  *   hsion_pinctrl  0x0c580000  12 pads  in HSIO_N: PERST# of the modem's PCIe port (2)
  *   hsios_pinctrl  0x3c590000  15 pads  in HSIO_S: PERST# of the Wi-Fi port (0x0b), Wi-Fi's power (0x0d)
  *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus),
  *                                       the speaker amplifiers' reset (6)
- *   lsioe_pinctrl  0x3a200000  32 pads  in LSIO_E: the camera flash's I2C bus (0 and 1: clock and data of bus 7)
- *   lsios_pinctrl  0x3be00000  55 pads  in LSIO_S: the camera flash's enable (22)
+ *   lsioe_pinctrl  0x3a200000  32 pads  in LSIO_E: the camera flash's I2C bus (0 and 1: clock and data of bus 7), the
+ *                                       phone's line to the GNSS chip (18)
+ *   lsios_pinctrl  0x3be00000  55 pads  in LSIO_S: the camera flash's enable (22), the GNSS chip's SPI bus (50 to 52,
+ *                                       select 53)
  *   aoc_pinctrl    0x0b400000  91 pads  in the AoC's subsystem, and the second page of its 18 shared pads at 0x052b9000,
  *                                       always powered: the speaker amplifiers' SPI bus (43 to 45, selects 41 and 42),
  *                                       the touch chip's (71 to 73, select 74) and its interrupt (65)
@@ -170,12 +173,8 @@ const char *
 hakios_lga_gpio_input(enum lga_gpio_bank bank, uint32_t pad)
 {
 	struct lga_pads b;
-	const char *why = bank == LGA_GPIO_AOC ? NULL : "where that controller's input enables are is not known";
-	if (why != NULL) {
-		return why;
-	}
 	lck_mtx_lock(&gpio_lock);
-	why = reach(bank, pad, 2, &b);
+	const char *why = reach(bank, pad, 2, &b);
 	if (why == NULL && !lga_pad_input(&b, pad)) {
 		why = "no such pad";
 	}

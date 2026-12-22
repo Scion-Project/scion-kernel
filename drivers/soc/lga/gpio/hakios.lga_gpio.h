@@ -14,7 +14,7 @@ const char *hakios_lga_gpio_drive(enum lga_gpio_bank bank, uint32_t pad, bool hi
 const char *hakios_lga_gpio_release(enum lga_gpio_bank bank, uint32_t pad);
 /* the pad on its n-th function (hakios.lga_pad.h; LGA_PAD_PLAIN makes it a plain pad). Not while it is driven from here */
 const char *hakios_lga_gpio_function(enum lga_gpio_bank bank, uint32_t pad, uint32_t function);
-/* a pad of the AoC's controller lets its level in for the block that has it (its input enable; the other banks' differ) */
+/* a pad lets its level in, for the block that has it or for a read (its input enable: the same bit on every controller here) */
 const char *hakios_lga_gpio_input(enum lga_gpio_bank bank, uint32_t pad);
 
 #endif /* _HAKIOS_LGA_GPIO_H_ */

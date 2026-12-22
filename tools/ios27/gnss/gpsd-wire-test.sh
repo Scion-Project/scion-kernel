@@ -44,7 +44,7 @@ nmea_fix.c|s/ + (int64_t)leap \* 1000//
 nmea_fix.c|s/if (t == s->gga_t) e = s->gga;/e = s->gga;/
 nmea_fix.c|s/#define KNOT 0.514444/#define KNOT 1.0/
 nmea_fix.c|s/e->dim == 1 || //
-nmea_fix.c|s/315964800LL/315532800LL/
+nmea_fix.h|s/315964800LL/315532800LL/
 nmea_fix.c|s/f->has_alt = e->has_alt \&\& e->dim != 2 \&\&/f->has_alt = e->has_alt \&\&/
 nmea_fix.c|s/if (len + 1 > cap || len < 6) return -1;/if (len < 6) return -1;/
 nmea_fix.c|s/if (x - d >= 1 || x > max) return false;/if (x > max) return false;/

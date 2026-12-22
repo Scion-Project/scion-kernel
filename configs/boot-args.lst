@@ -445,6 +445,7 @@ lga_flash	k
 lga_flash_ma	k
 lga_flash_max_s	k
 lga_flash_ms	k
+lga_gnss	k
 lga_gpio	k
 lga_gpu	k
 lga_gsa	k

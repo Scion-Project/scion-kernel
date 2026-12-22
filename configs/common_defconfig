@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1169 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1171 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (95)
+# Drivers built in (96)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -96,6 +96,9 @@ CONFIG_HAKIOS_S6E3HA8=y
 
 # the Pixel 10's panel (Google's flea or fleb) as iOS's brightness and the display core's panel, through the DSI ... [hakios.lga_panel.c, hakios.lga_panel_dsi.c]
 # CONFIG_HAKIOS_LGA_PANEL is not set
+
+# the Pixel 10's GNSS receiver (Samsung's S5540 on SPI bus 6) as a pipe of bytes, /dev/hakios-kepler, root only: ... [hakios.lga_gnss.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_SPI]
+# CONFIG_HAKIOS_LGA_GNSS is not set
 
 # the Adreno 642L of the SC7280 woken step by step (adreno=N), and HakiosGPU, the IOKit service Mesa, Metal and the ... [hakios.adreno.c, hakios.gpu.cpp]
 CONFIG_HAKIOS_ADRENO=y
@@ -3492,8 +3495,11 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_BOOTARGS is not set
 
 #
-# Sensors (20)
+# Sensors (21)
 #
+
+# off, as any number not here
+# CONFIG_LGA_GNSS is not set
 
 # the hub brought up and its sensors read
 # CONFIG_SHUB is not set
