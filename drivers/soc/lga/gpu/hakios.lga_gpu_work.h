@@ -11,8 +11,8 @@
  *   lga_gpu_work_listen()    the firmware's messages read and acted on. In every wait here, and before every send
  *
  * The jobs are empty ones: the firmware reads them, waits at their fences and writes their numbers, and the GPU's
- * engines do nothing. They show that work is taken, ordered and said to be done. A picture, a copy, even a cleared
- * page needs a shader, and those are not here.
+ * engines do nothing. They show that work is taken, ordered and said to be done. The first that makes the GPU itself
+ * do something is hakios.lga_gpu_compute.h's.
  *
  * Sources: see the pieces. Not run on a phone.
  */
@@ -31,7 +31,9 @@
 #define LGA_GPU_SETTLE_MS       200u            /* the firmware resets the hardware in this, and is left alone meanwhile */
 #define LGA_GPU_TEST_PAGE       0x4000u
 #define LGA_GPU_TEST_PAGES      4u
-#define LGA_GPU_QUEUES          2u
+#define LGA_GPU_EMPTY_QUEUES    2u              /* the two for empty jobs */
+#define LGA_GPU_COMPUTE         2u              /* and one for shaders (hakios.lga_gpu_compute.h) */
+#define LGA_GPU_QUEUES          3u
 
 struct lga_gpu_work_hw {
 	const struct lga_gpu_boot_hw *boot;
@@ -253,13 +255,13 @@ lga_gpu_work_send(struct lga_gpu_work *w, uint32_t q, struct pvr_wait wait, uint
 static inline const char *
 lga_gpu_work_queues(struct lga_gpu_work *w)
 {
-	static const char *const name[LGA_GPU_QUEUES] = { "scion-a", "scion-b" };
+	static const char *const name[LGA_GPU_EMPTY_QUEUES] = { "scion-a", "scion-b" };
 	const struct lga_gpu_boot_hw *hw = w->hw->boot;
 	struct pvr_queue *a = &w->queue[0], *b = &w->queue[1];
 	uint32_t a1, a2, a3, b1;
 	uint64_t start;
 
-	for (uint32_t i = 0; i < LGA_GPU_QUEUES; i++) {
+	for (uint32_t i = 0; i < LGA_GPU_EMPTY_QUEUES; i++) {
 		if (w->queue[i].pages != 0 && !pvr_queue_close(&w->queue[i], &w->pool)) {
 			return "an old queue is still in use";
 		}
@@ -303,6 +305,10 @@ lga_gpu_work_restart(struct lga_gpu_work *w)
 	lga_gpu_work_act(w, pvr_recovery_restarted(&w->recovery, lga_gpu_work_again(w, true)));
 	if (!pvr_recovery_may_send(&w->recovery)) {
 		return w->why != NULL ? w->why : "the firmware did not come back";
+	}
+	/* the one for shaders is opened by who needs it */
+	if (w->queue[LGA_GPU_COMPUTE].pages != 0 && !pvr_queue_close(&w->queue[LGA_GPU_COMPUTE], &w->pool)) {
+		return "the old queue for shaders is still in use";
 	}
 	return lga_gpu_work_queues(w);
 }

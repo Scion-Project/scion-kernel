@@ -15,7 +15,7 @@ build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -fsanitize=address,undefined \
 		-fno-sanitize-recover=all -I "$1" -I tools tools/lga_gpu_work_test.c -o "$2"
 }
-mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_work.h drivers/soc/lga/gpu/hakios.lga_gpu_boot.h \
+mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_work.h drivers/soc/lga/gpu/hakios.lga_gpu_compute.h drivers/soc/lga/gpu/hakios.lga_gpu_boot.h \
 	drivers/soc/lga/gpu/hakios.lga_gpu_fw.h drivers/soc/lga/gpu/hakios.lga_gpu_ta.h drivers/gpu/pvr/hakios.pvr_*.h drivers/gpu/pvr/*/hakios.pvr_*.h "$tmp/src/"
 build "$tmp/src" "$tmp/lga_gpu_work_test"
 "$tmp/lga_gpu_work_test"
@@ -82,4 +82,19 @@ mistake lga_gpu_work '	if (!pvr_recovery_may_send(&w->recovery)) {
 		return w->why' 'jobs sent to a firmware that did not come back'
 mistake lga_gpu_work '!pvr_vm_settled(&w->vm); w->forget_ms = lga_gpu_work_since(w, start)) {' '!pvr_vm_settled(&w->vm); w->forget_ms += start != ~0ull) {' 'naps counted for milliseconds'
 mistake lga_gpu_work 'for (w->jobs_ms = 0; ; w->jobs_ms = lga_gpu_work_since(w, start)) {' 'for (w->jobs_ms = 0; ; w->jobs_ms += start != ~0ull) {' '... for jobs as well'
+mistake lga_gpu_compute '		return "the queue for shaders is dead until the GPU is restarted";' '		(void)pvr_queue_close(q, &w->pool);' 'a queue opened where the firmware still knows the dead one'
+mistake lga_gpu_compute '	if (c->busy) {' '	if (0) {' 'memory given back that a shader may still write to'
+mistake lga_gpu_compute '	return c->memory == 0 ? NULL : lga_gpu_compute_unmap(w, c);' '	return NULL;' 'what a failed run left behind kept'
+mistake lga_gpu_compute '	if (pvr_pool_give(&w->pool, c->memory, c->pages) != 0) {' '	if (0) {' 'a shader'\''s memory never given back'
+mistake lga_gpu_compute '			c->busy = false;
+			return NULL;' '			return NULL;' 'memory called busy after all is written back'
+mistake lga_gpu_compute '		if (slot < 0 && pvr_queue_job(q, number) == PVR_JOB_DONE && pvr_ring_drained(&q->ring)) {' '		if (slot < 0) {' 'the cache written back before the shader is done'
+mistake lga_gpu_compute '			return slot < 0 ? "the shader did not finish: left with the firmware" : "the GPU'\''s cache was not written back in time";' '			return slot < 0 ? "the shader did not finish: left with the firmware" : NULL;' 'memory read that the cache was never written back to'
+mistake lga_gpu_compute '			return "the shader wrote beside its target";' '			break;' 'a store beside the target passed over'
+mistake lga_gpu_compute 'c->found[0] != (uint32_t)LGA_GPU_COMPUTE_VALUE || c->found[1]' 'c->found[0] != (uint32_t)LGA_GPU_COMPUTE_VALUE && c->found[1]' 'half a value called the value'
+mistake lga_gpu_compute '		if (!lga_gpu_work_listen(w)) {
+			return "the firmware had trouble with the shader";
+		}
+' '' 'a shader waited for after its queue was reset'
+mistake lga_gpu_compute '{ PVR_HEAP_USC, PVR_HEAP_PDS, ' '{ PVR_HEAP_PDS, PVR_HEAP_USC, ' 'shaders and programs in each other'\''s heap'
 echo "lga-gpu-work-test: $n mistakes, all caught"

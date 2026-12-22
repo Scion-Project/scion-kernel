@@ -5,14 +5,15 @@
  * It works on time when it is asked to, hangs, faults, or goes silent. tools/lga-gpu-work-test.sh builds and runs it,
  * and again against headers with one mistake in each.
  */
-#include "pvr_fw_model.h"
-#include "hakios.lga_gpu_work.h"
+#include "pvr_core_model.h"
+#include "hakios.lga_gpu_compute.h"
 
 static int checks, failed;
 #define CHECK(x) do { checks++; if (!(x)) { failed++; if (failed < 20) printf("lga_gpu_work_test: FAILED line %d: %s\n", __LINE__, #x); } } while (0)
 
 static struct lga_gpu_work work;
 static struct lga_gpu_boot_state boot;
+static struct lga_gpu_compute compute;
 static struct {
 	bool power, running, rung;
 	unsigned starts, stops, offs, said, naps;
@@ -252,6 +253,109 @@ test_lost(void)
 	CHECK(lga_gpu_work_listen(&work) == false || phone.said == 31);
 }
 
+/* everything before the shader, and a core that can run it */
+static void
+fresh_core(void)
+{
+	fresh();
+	memset(&compute, 0, sizeof(compute));
+	CHECK(lga_gpu_work_memory(&work, &whw, &boot) == NULL && lga_gpu_work_queues(&work) == NULL);
+	core_there();
+}
+
+static void
+test_shader(void)
+{
+	uint32_t taken;
+	const char *why;
+	fresh_core();
+	taken = work.pool.taken;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why == NULL);
+	if (why != NULL) printf("lga_gpu_work_test: %s (core %u, firmware %u)\n", why, core.wrong, fw.wrong);
+	CHECK(core.dispatches == 1 && core.setups == 1 && core.stores == 1 && core.fences == 2 && core.tasks == 2);
+	CHECK(compute.found[0] == 0x5c102ab1 && compute.found[1] == 0x1a7e57ed && core.wrong == 0 && fw.wrong == 0);
+	/* the queue and the tables stay, the memory went back */
+	CHECK(work.pool.taken <= taken + PVR_QUEUE_PAGES + 4 && work.vm.heap[0].first == NULL && work.vm.heap[1].first == NULL && work.vm.heap[2].first == NULL);
+	taken = work.pool.taken;
+	CHECK(lga_gpu_compute_run(&work, &compute) == NULL && work.pool.taken == taken && core.stores == 2 && core.wrong == 0 && fw.wrong == 0);
+	CHECK(lga_gpu_work_restart(&work) == NULL && lga_gpu_compute_run(&work, &compute) == NULL && core.stores == 3 && core.wrong == 0 && fw.wrong == 0);
+	/* 4 KiB pages */
+	fresh();
+	memset(phone.ranges, 0, sizeof(phone.ranges));
+	CHECK(lga_gpu_work_memory(&work, &whw, &boot) == NULL && lga_gpu_work_queues(&work) == NULL);
+	core_there();
+	core.shift = 12;
+	CHECK(lga_gpu_compute_run(&work, &compute) == NULL && core.stores == 1 && core.wrong == 0 && fw.wrong == 0);
+}
+
+static bool
+beside(uint32_t cx, uint32_t body, uint32_t size)
+{
+	const bool done = core_compute(cx, body, size);
+	core.cached[core.n_cached][0] = compute.seen[LGA_GPU_RESULT].off + LGA_GPU_COMPUTE_TARGET + 0x40;
+	core.cached[core.n_cached++][1] = 1;
+	return done;
+}
+
+static bool
+half(uint32_t cx, uint32_t body, uint32_t size)
+{
+	const bool done = core_compute(cx, body, size);
+	core.n_cached = 1;
+	return done;
+}
+
+static void
+test_shader_ill(void)
+{
+	uint32_t taken;
+	const char *why;
+	/* said to be done, and nothing there; half of it; something beside it */
+	fresh_core();
+	core.lazy = true;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "wrote nothing") != NULL && fw.wrong == 0);
+	fresh_core();
+	fw.compute = half;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "something else") != NULL && fw.wrong == 0);
+	/* the next one gives back what that one left */
+	fw.compute = core_compute;
+	taken = work.pool.taken;
+	CHECK(compute.memory != 0 && lga_gpu_compute_run(&work, &compute) == NULL && work.pool.taken + compute.pages == taken && work.vm.heap[0].first == NULL);
+	fresh_core();
+	fw.compute = beside;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "beside") != NULL && fw.wrong == 0);
+	/* it never finishes: given up, and the memory not given back */
+	fresh_core();
+	fw.hang_job = 0x30001;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "did not finish") != NULL && compute.ms == LGA_GPU_JOB_MS && work.vm.heap[0].first != NULL && fw.wrong == 0);
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "still in use") != NULL);
+	/* reset for it: the queue is dead, and another can be opened */
+	fresh_core();
+	hang(0, 3);
+	fw.hang_job = 0x30001;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "trouble") != NULL && work.queue[LGA_GPU_COMPUTE].dead && !work.queue[0].dead && work.failed == 1);
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "until the GPU is restarted") != NULL);
+	taken = work.pool.taken;
+	fw.hang_job = 0;
+	CHECK(lga_gpu_work_restart(&work) == NULL);
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why == NULL && work.pool.taken + compute.pages == taken && core.wrong == 0 && fw.wrong == 0);
+	if (why != NULL) printf("lga_gpu_work_test: %s\n", why);
+	/* the cache is never written back */
+	fresh_core();
+	fw.hold_write_back = true;
+	why = lga_gpu_compute_run(&work, &compute);
+	CHECK(why != NULL && strstr(why, "in time") != NULL && core.stores == 1 && fw.wrong == 0);
+}
+
 int
 main(void)
 {
@@ -260,6 +364,8 @@ main(void)
 	test_memory_ill();
 	test_hang();
 	test_lost();
+	test_shader();
+	test_shader_ill();
 	free(mem);
 	printf("lga_gpu_work_test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;
