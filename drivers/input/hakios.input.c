@@ -360,7 +360,7 @@ hakios_input_init(void)
 }
 
 /*
- * The USB console's "touch X Y" and "touch X1 Y1 X2 Y2 [MS]" (drivers/usb/hakios.dwc3.c): a tap, or a swipe over MS
+ * The USB console's "touch X Y" and "touch X1 Y1 X2 Y2 [MS]" (drivers/usb/function/hakios.usb_console.c): a tap, or a swipe over MS
  * milliseconds (300 if not given), put into the queue as the panel's driver would, so that the phone can be worked
  * from the console with nobody at it (with "shot" to see what it did); and "button lock|home|up|down", a press of
  * that button as its driver would give it (the side button wakes a screen that has gone dark). X and Y are thousandths of the screen's width

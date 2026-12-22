@@ -10,6 +10,8 @@
  *   the policy    struct hc_policy: what may be sent now -- the units reads may go to, own mode's control commands,
  *                 the one window writes may go into, and ufs=3's fences (read only, units never written, ranges of
  *                 blocks never written: struct hc_deny)
+ *   the guard     policy.guard: on a phone whose flash holds another system (hakios.ufs_guard.h) every command that
+ *                 changes anything is the guard's to let through, and no window of this policy opens anything beside it
  *   the check     hc_refusal(): NULL when a command may be sent, else why not; hc_protected(), the fences of a write
  *   the builders  hc_make_rw (READ or WRITE, (10) while it fits, (16) beyond), hc_make_scsi, hc_make_tur,
  *                 hc_make_query, and the big-endian helpers they and the check use
@@ -24,6 +26,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "hakios.ufshc.h"
+#include "hakios.ufs_guard.h"
 
 /* the request descriptor's first word: command type, data direction */
 #define UTRD_CT_MASK        0xf0000000u
@@ -90,6 +93,11 @@ struct hc_policy {
 	uint32_t deny_luns;
 	const struct hc_deny *deny;
 	uint32_t ndeny;
+	/*
+	 * A SoC whose flash holds another system has a guard (struct ufshc_soc's .guard): it alone decides what may be
+	 * written there, ro and the windows above are not asked, and every fence of this policy still holds. NULL: none.
+	 */
+	const struct ufs_guard *guard;
 };
 
 /* a range of blocks no write may touch (ufshc_deny) */
@@ -164,6 +172,19 @@ hc_filevol_contains(const struct hc_policy *p, uint8_t lun, uint64_t lba, uint64
 	return lba - r->first < r->blocks && blocks <= r->blocks - (lba - r->first);
 }
 
+/* a WRITE(10) or (16) that is not one plain write of whole blocks, forced to the medium or not: what is wrong with it */
+static inline const char *
+hc_write_shape(const uint8_t *upiu, uint32_t dd, uint64_t blocks)
+{
+	if (dd != UTRD_DD_OUT || (upiu[1] & UPIU_FLAG_WRITE) == 0 || (upiu[1] & UPIU_FLAG_READ)) {
+		return "a write without data to the device";
+	}
+	if ((upiu[17] & ~0x08) != 0) {
+		return "a write with options other than FUA";
+	}
+	return blocks == 0 || be32(upiu + 12) != blocks * BLOCK ? "a write whose length is not what the UPIU expects" : NULL;
+}
+
 static inline const char *
 hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool any_command_type)
 {
@@ -172,6 +193,13 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	uint64_t expected = be32(upiu + 12);
 	uint8_t type = upiu[0] & 0x3f, flags = upiu[1], lun = upiu[2];
 
+	if (p->guard != NULL) {
+		enum ufs_guard_rule rule = ufs_guard_command(p->guard, upiu);
+
+		if (rule != UFS_GUARD_PASS) {
+			return ufs_guard_rule_name(rule);
+		}
+	}
 	if (dd == UTRD_DD_MASK) {
 		return "data direction 3";
 	}
@@ -241,7 +269,11 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 		uint64_t lba = cdb[0] == 0x2a ? be32(cdb + 2) : be64(cdb + 2);
 		uint64_t blocks = cdb[0] == 0x2a ? ((uint64_t)cdb[7] << 8 | cdb[8]) : be32(cdb + 10);
 		bool filevol = hc_filevol_contains(p, lun, lba, blocks);
+		const char *shape = hc_write_shape(upiu, dd, blocks);
 
+		if (p->guard != NULL) {                 /* (it let these blocks through, above) */
+			return shape != NULL ? shape : hc_protected(p, lun, lba, blocks);
+		}
 		if (p->force_ro || (p->ro && !filevol)) {
 			return "data to the device, and everything is read only (ufs_native_ro=1, or no write asked for)";
 		}
@@ -251,14 +283,8 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 		if (p->window && lun != p->w_lun) {
 			return "a write to a logical unit other than the window's";
 		}
-		if (dd != UTRD_DD_OUT || (flags & UPIU_FLAG_WRITE) == 0 || (flags & UPIU_FLAG_READ)) {
-			return "a write without data to the device";
-		}
-		if ((cdb[1] & ~0x08) != 0) {
-			return "a write with options other than FUA";
-		}
-		if (blocks == 0 || expected != blocks * BLOCK) {
-			return "a write whose length is not what the UPIU expects";
+		if (shape != NULL) {
+			return shape;
 		}
 		if (p->window && (lba < p->w_first || lba - p->w_first >= p->w_blocks ||
 		    blocks > p->w_blocks - (lba - p->w_first))) {
@@ -270,10 +296,10 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 		return hc_protected(p, lun, lba, blocks);
 	}
 	case 0x35:      /* SYNCHRONIZE CACHE(10) */
-		if ((!p->window || lun != p->w_lun) && (!p->filevol_window || lun != p->filevol_lun)) {
+		if (p->guard == NULL && (!p->window || lun != p->w_lun) && (!p->filevol_window || lun != p->filevol_lun)) {
 			return "SYNCHRONIZE CACHE outside the window's unit";
 		}
-		if (p->force_ro || (p->ro && !p->filevol_window) || (p->deny_luns & (1u << lun))) {
+		if (p->force_ro || (p->guard == NULL && p->ro && !p->filevol_window) || (p->deny_luns & (1u << lun))) {
 			return "SYNCHRONIZE CACHE, and nothing is written (read only, or a unit never written)";
 		}
 		return dd == UTRD_DD_NONE && flags == 0 && expected == 0 ? NULL : "SYNCHRONIZE CACHE with data";
@@ -331,6 +357,13 @@ hc_make_rw(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t bl
 		put_be32(cdb + 10, blocks);
 	}
 	c->dw0 = UTRD_CT_UFS | (write ? UTRD_DD_OUT : UTRD_DD_IN);      /* no interrupt, no inline encryption */
+}
+
+/* a write made one whose data is on the medium when it is answered (FUA) */
+static inline void
+hc_make_fua(struct hc_cmd *c)
+{
+	c->upiu[17] |= 0x08;
 }
 
 static inline void

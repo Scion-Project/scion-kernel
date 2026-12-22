@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
-"""Boot a read-only APFS system image stored in one bounded userdata extent on synthetic QEMU UFS."""
+"""Boot a read-only APFS system image stored in one bounded userdata extent on synthetic QEMU UFS, with writes asked for
+(ufs_native_ro=0): the write guard of the Pixel 10's flash refuses them (USERDATA is never written), and the image is read."""
 import hashlib
 import json
 import os
@@ -148,8 +149,9 @@ def run_qemu():
     log = log_path.read_text(errors="replace")
     required = (
         "ufs: own: lga-qemu: step 5 of 5",
-        "filevol: /dev/filevol is writable within mapped extents",
-        "FILEVOL-QEMU-TEST: PASS in-range write/read-back, restore, and unmapped LBA ",
+        "ufs: guard: no file volume in USERDATA is written",
+        "filevol: ufs_native_ro=0 asked for writes and the controller's driver refused them: read only",
+        "filevol: /dev/filevol is read only",
         "[ ok ] mount the file-backed system image read-only",
         "[ ok ] the system image is the root, this image on /redwood",
         "FILEVOL-APFS-TEST: PASS read-only APFS root refuses create with EROFS",
@@ -210,10 +212,10 @@ def verify_disk(missing):
     if outside:
         raise SystemExit("filevol-write-test: changed disk bytes fall outside the mapped APFS file extent")
     if changed:
-        raise SystemExit("filevol-write-test: read-only APFS test or UFS restore changed the synthetic disk image")
+        raise SystemExit("filevol-write-test: something changed the synthetic disk image")
     if missing or not report["final_check_summary_present"]:
         raise SystemExit("filevol-write-test: read-only APFS root integration did not pass; see " + str(LOG))
-    print("filevol-write-test: synthetic QEMU UFS unchanged after bounded block write/read-back/restore and read-only APFS test")
+    print("filevol-write-test: synthetic QEMU UFS unchanged with writes asked for and refused, and read-only APFS test")
 
 
 def main():

@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT-0
- * devshd: the user-space half of the USB console's "sh" (kernel boot-arg devsh=1, drivers/usb/hakios.dwc3.c). A TEST ROOT ONLY
+ * devshd: the user-space half of the USB console's "sh" (kernel boot-arg devsh=1, drivers/usb/function/hakios.usb_devsh.c). A TEST ROOT ONLY
  * (tools/ios27/devsh/devsh-step.sh adds it; check-root.sh is told it is not for a release). Runs as root under launchd: takes a
  * queued line with sysctl kern.hakios.devsh.cmd, runs it with the prefix's sh, and hands what it prints back to the console
  * line by line (kern.hakios.devsh.out), then "rc=N". Nothing listens: the only way in is the console on the USB cable.

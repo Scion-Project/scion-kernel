@@ -24,7 +24,7 @@ bool ufs_nufs_ro;                        /* ufs_native_ro=1 */
 uint64_t ufs_nufs_unmapped, ufs_nufs_verify_bad;
 struct nufs_summary nufs_sum;
 bool ufs_own;
-int ufs_own_write_part = -1;             /* the partition ufs_native_write= names; -1: none */
+int ufs_own_write_part = -1;             /* the partition ufs_native_write= names (or the first of ufs_native_allow='s); -1: none */
 bool ufs_native_ro_present;
 uint32_t ufs_native_ro_value;
 bool ufs_filevol_selected;
@@ -216,7 +216,7 @@ hakios_ufs_init(void)
 
 	/* ufs_native=4: this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look) */
 	PE_parse_boot_argn("ufs_native", &native, sizeof(native));
-	// ufs_native_ro  Explicitly setting 1 forces all UFS writes off; explicitly setting 0 permits only the validated filevol extent window.
+	// ufs_native_ro  Explicitly setting 1 forces all UFS writes off; 0, or nothing, still writes only what a write argument names (ufs_native_allow=, ufs_native_write=).
 	ufs_native_ro_present = PE_parse_boot_argn("ufs_native_ro", &ufs_native_ro_value, sizeof(ufs_native_ro_value));
 	ufs_filevol_selected = PE_parse_boot_arg_str("system_apfs", system_apfs, sizeof(system_apfs)) &&
 	    strcmp(system_apfs, "filevol") == 0;

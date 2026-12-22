@@ -3,6 +3,7 @@
  */
 #include "hakios.ufshc_internal.h"
 #include "hakios.ufshc.lga.h"
+#include "hakios.ufs_guard_frankel.h"
 
 const struct ufshc_soc hc_socs[] = {
 	{
@@ -15,6 +16,7 @@ const struct ufshc_soc hc_socs[] = {
 		.rsp_offset = 512, .rsp_length = 512, .prdt_offset = 1024, .slot_buffer = SLOT_BUFFER_DEFAULT,
 		.default_step = 5,
 	},
+#ifdef EXYNOS9810_MEM_UFS_PA            /* (the iOS 27 path's table of the S9's lower bank has no range for UFS: no own mode there) */
 	{
 		.name = "exynos9810", .pa = UFSHC_EXY_HCI, .size = 0x200, .vs_pa = UFSHC_EXY_VS, .vs_size = 0x200,
 		.prdt_bytes = true, .prd_entry = 128, .prd_max = 4096, .rsp_offset = 1024, .rsp_length = 1024,
@@ -30,6 +32,7 @@ const struct ufshc_soc hc_socs[] = {
 		.default_slots = 4, .cnr = true,
 		.look = exynos_look, .adopt = exynos_adopt, .nexus = exynos_nexus, .give_back = exynos_give_back,
 	},
+#endif
 	/*
 	 * The Pixel 10's (Tensor G5, "google,ufshc" at 0x3C400000), from Google's ufs-google.c, lga/ufs-platform.h and
 	 * lga/ufs-regs-gen.h (private/google-modules/soc/rdo/drivers/ufs at 6f689be7fa23, GPL-2.0, facts only) and the lga
@@ -37,7 +40,7 @@ const struct ufshc_soc hc_socs[] = {
 	 * used here), 16-byte PRDT entries, no vendor nexus bit. What differs: 36-bit DMA whatever CAP says
 	 * (UFSHCD_ANDROID_QUIRK_36BIT_ADDRESS_DMA); initiator id 1 in every command UPIU
 	 * (UFSHCD_ANDROID_QUIRK_SET_IID_TO_ONE, lga only); the SMMUv3 in front of it is identity-mapped by the tree.
-	 * Taken as ABL left it, read only; or, with ufs_native_cold=1, brought up from nothing (hakios.ufshc.lga.h: the
+	 * Taken as ABL left it, read only but for what its write guard lets through (.guard); or, with ufs_native_cold=1, brought up from nothing (hakios.ufshc.lga.h: the
 	 * CPM's power domains, the reset pad, the reference clock, 40 KB of M-PHY firmware). Whether ABL leaves it up, as
 	 * Google's kernel assumes, or shuts it down, as PixOS found on the Pixel 6a, is not known for a Pixel 10 booted by fastboot.
 	 */
@@ -45,13 +48,15 @@ const struct ufshc_soc hc_socs[] = {
 		.name = "lga", .pa = 0x3c400000, .size = 0x1000, .vs_pa = 0x3c410000, .vs_size = 0x504,
 		.prd_entry = 16, .prd_max = 256u << 10, .rsp_offset = 512, .rsp_length = 512, .prdt_offset = 1024,
 		.slot_buffer = SLOT_BUFFER_DEFAULT, .default_step = 1, .read_only = true, .dma_bits = 36, .h8_exit = true,
+		.guard = &ufs_guard_frankel, .retries = 5,
 		.look = lga_look, .cold = lga_cold, .nexus = lga_nexus,
 	},
 	/* QEMU's -device ufs with the lga quirks (IID, 36-bit DMA, read only): what a test can check of the entry above */
 	{
 		.name = "lga-qemu", .may_enable = true, .prd_entry = 16, .prd_max = 256u << 10, .rsp_offset = 512,
 		.rsp_length = 512, .prdt_offset = 1024, .slot_buffer = SLOT_BUFFER_DEFAULT, .default_step = 5,
-		.read_only = true, .dma_bits = 36, .h8_exit = true, .cold = lga_cold, .nexus = lga_nexus,
+		.read_only = true, .dma_bits = 36, .h8_exit = true,
+		.guard = &ufs_guard_frankel, .retries = 5, .cold = lga_cold, .nexus = lga_nexus,
 	},
 };
 
@@ -92,8 +97,9 @@ hc_own_probe(const char *name, uint32_t mode, uint32_t step)
 		return false;
 	}
 	hc_slot_buffer = hc_soc->slot_buffer;
-	hc_pol.ro |= hc_soc->read_only;         /* (nothing clears it: a SoC marked read only takes no write of any kind) */
+	hc_pol.ro |= hc_soc->read_only;         /* (nothing clears it: a SoC marked read only takes no write but one its guard lets through) */
 	hc_boot_args();
+	hc_guard_start(hc_soc->guard, hc_pol.force_ro);
 	/* ufs_native_step=N: own mode goes as far as step N: 1 look, 2 the link, 3 NOP OUT, 4 READ CAPACITY, 5 all (the GPTs) */
 	hc_step = step != 0 ? step : hc_soc->default_step;
 	PE_parse_boot_argn("ufs_native_step", &hc_step, sizeof(hc_step));

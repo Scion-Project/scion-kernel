@@ -16,6 +16,10 @@ ufshc_permitted(const uint8_t *upiu, uint32_t dw0)
 		return true;
 	}
 	hc_refused++;
+	hc_guard_refused(upiu);
+	if (hc_pol.guard != NULL) {
+		return false;           /* (said there, a few of each rule's; counted all) */
+	}
 	hakios_ufs_refused(why);
 	hc_say("ufs: native: REFUSED (%s): UPIU %02x %02x %02x %02x, CDB %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x, "
 	    "descriptor %08x; it goes into no slot\n", why, upiu[0], upiu[1], upiu[2], upiu[3], upiu[16], upiu[17], upiu[18],
@@ -224,7 +228,7 @@ ufshc_open_window(uint8_t lun, uint64_t first_lba, uint64_t blocks)
 	if (hc_mode != HC_OWN || !hc_usable) {
 		return ENXIO;
 	}
-	if (hc_pol.ro || hc_pol.force_ro) {
+	if (hc_pol.ro || hc_pol.force_ro || hc_pol.guard != NULL) {
 		return EROFS;              /* only the validated filevol window may bypass a SoC read-only policy */
 	}
 	if (hc_pol.window) {
@@ -334,6 +338,7 @@ ufshc_force_ro(void)
 	hc_pol.ro = true;
 	hc_pol.force_ro = true;
 	lck_mtx_unlock(&hc_lock);
+	ufshc_guard_stop("the storage was made read only");
 }
 
 /*
@@ -348,6 +353,11 @@ ufshc_open_filevol_window(uint8_t lun, const struct hc_write_range *ranges, uint
 
 	if (hc_mode != HC_OWN || !hc_usable) {
 		return ENXIO;
+	}
+	if (hc_pol.guard != NULL) {
+		/* the owner's USERDATA is on the guard's list: its blocks take no write, whoever has validated them */
+		hc_say("ufs: guard: no file volume in USERDATA is written: USERDATA is a partition that is never written\n");
+		return EROFS;
 	}
 	if (hc_pol.force_ro || hc_pol.filevol_window || hc_pol.window) {
 		return EROFS;

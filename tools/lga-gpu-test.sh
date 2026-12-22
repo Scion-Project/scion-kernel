@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The Tensor G5's GPU from off to a powered, clocked, identified PowerVR core and back, as this kernel does it
-# (drivers/soc/lga/hakios.lga_gpu_seq.h over drivers/gpu/pvr/hakios.pvr_core.h, and the messages of its service in
-# Trusty, drivers/soc/lga/hakios.lga_gpu_ta.h; what the Pixel 10's GPU driver,
+# (drivers/soc/lga/gpu/hakios.lga_gpu_seq.h over drivers/gpu/pvr/hakios.pvr_core.h, and the messages of its service in
+# Trusty, drivers/soc/lga/gpu/hakios.lga_gpu_ta.h; what the Pixel 10's GPU driver,
 # hakios.lga_gpu.c, is made of) on this machine: tools/lga_gpu_test.c built against them under the address and
 # undefined-behaviour sanitizers and run against a model of the subsystem. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -15,7 +15,7 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_gpu_test.c -o "$2"
 }
-mkdir "$tmp/src" && cp drivers/soc/lga/hakios.lga_gpu_seq.h drivers/soc/lga/hakios.lga_gpu_ta.h drivers/gpu/pvr/hakios.pvr_core.h "$tmp/src/"
+mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_seq.h drivers/soc/lga/gpu/hakios.lga_gpu_ta.h drivers/gpu/pvr/hakios.pvr_core.h "$tmp/src/"
 build "$tmp/src" "$tmp/lga_gpu_test"
 "$tmp/lga_gpu_test"
 

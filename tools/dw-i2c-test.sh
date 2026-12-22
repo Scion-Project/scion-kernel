@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The DesignWare I2C master as this kernel drives it (drivers/soc/i2c/hakios.dw_i2c.h; what the Pixel 10's I2C driver,
-# drivers/soc/lga/hakios.lga_i2c.c, is made of) on this machine: tools/dw_i2c_test.c built against it under the
+# drivers/soc/lga/i2c/hakios.lga_i2c.c, is made of) on this machine: tools/dw_i2c_test.c built against it under the
 # address and undefined-behaviour sanitizers and run against a model of the block and a device (tools/dw_i2c_model.h). The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.

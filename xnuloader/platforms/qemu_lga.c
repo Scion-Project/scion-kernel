@@ -11,4 +11,7 @@ static const struct platform platform_qemu_lga = {
 	.gic_dist = 0x08000000, .gic_redist = 0x080A0000, .gic_redist_size = 0x200000, .uart = 0x09000000, .psci_hvc = 1,
 	.cores = 8, .core_shift = 0, .small_cores = 0x03,
 	.timeout_scale = 20,
+	/* a console zone as the phone has one, in RAM nothing else gets: what qemu/frankel-ios27-gate.sh reads the kernel's log out of */
+	.ram_console = 0xE0000000, .ram_console_size = 0x10000,
+	.keep_out = { { 0xE0000000, 0x10000, "the test's console zone" } },
 };

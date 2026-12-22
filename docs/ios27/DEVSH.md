@@ -1,6 +1,6 @@
 # iOS 27 on the S9: a shell line over the USB console (test roots only)
 
-The USB console (`drivers/usb/hakios.dwc3.c`) answers `sysctl`, `touch`, `shot` and the rest, but until now it could not ask
+The USB console (`drivers/usb/function/hakios.usb_console.c`) answers `sysctl`, `touch`, `shot` and the rest, but until now it could not ask
 user space anything: every question about a program on the phone meant a launchd job on the root, a reboot, and reading a
 log back from the root in TWRP. `devsh` is a line of shell over the same cable, for a test image.
 

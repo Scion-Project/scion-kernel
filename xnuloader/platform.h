@@ -23,6 +23,7 @@ struct platform {
 	uint32_t vol_down_bit;
 	uint64_t ram_log, ram_log_size;  /* where the log is kept across a restart when there is no log partition (write_ram_log) */
 	uint64_t ram_dump, ram_dump_size; /* ... and the start of the kernel's, in ramoops' dmesg record (write_ram_dump) */
+	uint64_t ram_console, ram_console_size; /* a ramoops console zone outside the kernel's RAM, for a kernel that writes its console there itself (adt_layer=s9: "sweet-ramlog"); 0: none */
 	uint64_t ufs_hc;                 /* the UFS host controller the kernel's own driver may take over (ufs_native=); 0: none */
 	uint64_t timer_hz;               /* the timer's frequency where CNTFRQ_EL0 reads 0 (the firmware never set it), 0: none */
 	uint64_t recovery_pmu;           /* Samsung: the PMU whose INFORM registers send a restart into recovery (recovery_after_reset) */

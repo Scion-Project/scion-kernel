@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/hakios.lga_pad.h and hakios.lga_pcie_seq.h (with the ports of hakios.lga_pcie_ports.h) on a computer
+ * drivers/soc/lga/gpio/hakios.lga_pad.h and hakios.lga_pcie_seq.h (with the ports of hakios.lga_pcie_ports.h) on a computer
  * (tools/lga-pcie-test.sh, under the sanitizers): a made-up pin controller, and a model of one PCIe port of the
  * Tensor G5 that keeps the order things were done in and counts what a real port would not forgive: a register read
  * while the port has no power, the PHY let go before its firmware was accepted, a link started with the endpoint
@@ -74,6 +74,22 @@ pads(void)
 	CHECK(!lga_pad_function(&b, 3, 1) && pad_writes == 0 && padreg[3][1] == 1, "a pad this kernel is driving is not handed to a block");
 	padreg[3][1] = 0;
 	padreg[3][2] = 0;
+}
+
+/* the AoC's controller: where the second pages of its shared pads are, every register of its 91 pads */
+static void
+second_pages(void)
+{
+	static const int page_of[91] = { [12] = 1, [13] = 2, [14] = 3, [15] = 4, [16] = 5, [17] = 6, [22] = 7, [23] = 8, [24] = 9, [25] = 10,
+		[41] = 11, [42] = 12, [55] = 13, [56] = 14, [57] = 15, [58] = 16, [65] = 17, [66] = 18 };
+	for (uint32_t pad = 0; pad < 91; pad++) {
+		for (uint32_t reg = 0; reg < 0x1000; reg += 4) {
+			uint32_t second = 0xdeadbeef;
+			bool there = lga_pad_aoc_second(pad * 0x1000 + reg, &second), want = page_of[pad] != 0 && reg >= 8;
+			CHECK(there == want, "which registers have a second page");
+			CHECK(second == (want ? (uint32_t)(page_of[pad] - 1) * 0x1000 + reg : 0xdeadbeefu), "where it is");
+		}
+	}
 }
 
 /* ---- a port ---- */
@@ -436,6 +452,7 @@ int
 main(void)
 {
 	pads();
+	second_pages();
 	facts();
 	whole(0);
 	whole(1);

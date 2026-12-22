@@ -366,10 +366,35 @@ sweep(void)
 	printf("sweep: %d of 100000 GPT headers taken\n", taken);
 }
 
+/* what a write does about each answer: every status and sense key, and the additional codes that matter */
+static void
+verdict_tests(void)
+{
+	for (uint32_t status = 0; status <= 0x100; status++) {
+		enum ufshc_verdict want = status == 0 ? UFSHC_DONE : status == 0x08 || status == 0x28 ? UFSHC_AGAIN_LATER : UFSHC_FAILED;
+
+		if (status != 2) {
+			check(ufshc_verdict(status, 6, 0x29, 0) == want, "a status other than CHECK CONDITION: its sense data does not count");
+			check(!ufshc_cache_lost(status, 6, 0x29), "no CHECK CONDITION, no lost cache");
+		}
+	}
+	for (uint32_t key = 0; key < 16; key++) {
+		enum ufshc_verdict want = key == 1 || key == 6 || key == 0xb ? UFSHC_AGAIN : key == 7 ? UFSHC_PROTECTED : UFSHC_FAILED;
+
+		check(ufshc_verdict(2, key, 0x29, 0) == want, "CHECK CONDITION: the sense key decides");
+		check(ufshc_cache_lost(2, key, 0x29) == (key == 6), "a reset is a unit attention");
+		check(!ufshc_cache_lost(2, key, 0x28), "another unit attention loses nothing");
+	}
+	check(ufshc_verdict(2, 2, 4, 1) == UFSHC_AGAIN_LATER, "becoming ready: again later");
+	check(ufshc_verdict(2, 2, 4, 2) == UFSHC_FAILED && ufshc_verdict(2, 2, 5, 1) == UFSHC_FAILED, "not ready for another reason: failed");
+	check(ufshc_verdict(UFSHC_NO_STATUS, 0, 0, 0) == UFSHC_FAILED, "no answer at all: never sent again");
+}
+
 int
 main(void)
 {
 	sense_tests();
+	verdict_tests();
 	gpt_tests();
 	sweep();
 	printf("ufs_pure_test: %d checks, %d failed\n", checks, failed);
