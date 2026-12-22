@@ -58,6 +58,8 @@ IPSW=${IPSW:-$HERE/ipsw}
 export DEVICE=${DEVICE:-starlte}   # the steps ask too (84-ca-software)
 case $DEVICE in starlte|frankel) ;; *) echo "DEVICE=starlte or frankel" >&2; exit 2;; esac
 [[ $DEVICE == frankel ]] && export OVERLAY=${OVERLAY:-$IOS27_PRIVATE/overlay-frankel}
+# a library put into Apple's own arm64e programs has to be arm64e too, and signed for the Pixel kernel's 16 KB pages
+[[ $DEVICE == frankel ]] && export SCION_ARCH=${SCION_ARCH:-arm64e} SCION_PAGE_SIZE=${SCION_PAGE_SIZE:-16384}
 . "$HERE/../builds/build-conf.sh"
 BUILD_VERSION=${BUILD_VERSION:-${IOS27_BUILD:-${BASE:-$(ios27_build_default)}}}
 OS_DMG=${OS_DMG:-$IPSW/$(ios27_build_get "$BUILD_VERSION" OS_DMG || true)}

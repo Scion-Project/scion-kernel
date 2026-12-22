@@ -140,9 +140,10 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | shared cache | Apple's own, not rewritten |
 | backboardd | up once and stays; finds no Metal device and takes CoreAnimation's software renderer; the first frames reach the 1080 x 2424 framebuffer |
 | SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
-| Lock Screen | drawn, the one of a phone in Setup: the iPhone 14 Pro's wallpaper, home bar and the "i" button, no clock; a swipe up opens it |
-| Setup | opens and answers touch: "Software Update Complete", then the Wi-Fi page, where it stays without a network |
-| Home Screen | not reached: MobileActivation says "Unactivated", so SpringBoard goes to Setup whatever Setup's own preferences say |
+| Lock Screen | drawn: the iPhone 14 Pro's wallpaper, the date, battery and home bar; a swipe up opens it |
+| Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
+| Home Screen | drawn with its icons, answers touch; the two widgets at the top stay blank |
+| App Store | opens and stays at "Loading": QEMU's phone has no network |
 
 What it needed after `mount-phase-1`, each a trap for the next board of this layer:
 
@@ -160,7 +161,10 @@ What it needed after `mount-phase-1`, each a trap for the next board of this lay
 - **CoreAnimation without asynchronous drawing** (`84-ca-software`): backboardd's software renderer aborts in
   `CA::OGL::Context::push_surface` when the Lock Screen is swiped up. Off until the PowerVR driver draws.
 - **Setup's version.** Setup's own check asks for it again when `SetupVersion` is 14 or lower, although `SetupDone` is set: `40-prefs`
-  writes 15. This alone does not reach Home (activation, above).
+  writes 15. This alone does not reach Home.
+- **The Apple service steps** (75, 76, 87, 88, 89), which the S9's root has too. Without `88-appstore` MobileActivation says
+  "Unactivated" and SpringBoard goes to Setup whatever the preferences say. Their libraries go into Apple's own arm64e programs, so
+  on this phone they are built with `SCION_ARCH=arm64e SCION_PAGE_SIZE=16384` (`build-full-root.sh` sets both for `DEVICE=frankel`).
 
 Touch and buttons in QEMU: `virtio_input=1`, with a virtio tablet and keyboard; `qemu/touch.py` swipes, taps and presses.
 
@@ -173,7 +177,7 @@ not an A520/A725/X4: no errata), the panel, every timing.
 
 The S9's recipe, `tools/ios27/fullroot/build-full-root.sh`, with `DEVICE=frankel`. The script itself has not been run for the Pixel; the
 root QEMU runs was made by hand, without the overlay, from the iPhone 14 Pro's 27.3 (24C69) images (the owner's own IPSW), the
-closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 84, 99.
+closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 75, 76, 84, 87, 88, 89, 99.
 
 - **No cache pipeline**: the stock `dyld_shared_cache_arm64e*` is staged as is (no a64e/LSE/PACGA/AOT rewrite, no `fix-cs`).
 - **Skipped steps** (`lists/skip-frankel.list`): the PAC and LSE rewrites of Mach-Os and their repair (10, 85, 96), the Mali driver
