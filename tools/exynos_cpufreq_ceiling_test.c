@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/exynos_cpufreq_ceiling_test.c: drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h on a computer, under the
+ * tools/exynos_cpufreq_ceiling_test.c: drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h on a computer, under the
  * address and undefined-behaviour sanitizers (tools/exynos-cpufreq-ceiling-test.sh). The rule every option of the governor
  * goes through before the Galaxy S9's M3s may run above 1794000 kHz (docs/ios27/OCP.md).
  *
@@ -16,7 +16,7 @@
  */
 #include <stdio.h>
 
-#include "../drivers/power/exynos/hakios.exynos_cpufreq_ceiling.h"
+#include "../drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h"
 
 static unsigned long checks, failures;
 

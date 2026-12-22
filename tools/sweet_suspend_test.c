@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/sweet_suspend_test.c: host model and property test of drivers/power/exynos/hakios.sweet_suspend.h and
+ * tools/sweet_suspend_test.c: host model and property test of drivers/power/exynos/suspend/hakios.sweet_suspend.h and
  * hakios.sweet_suspend_hw.h (run by tools/sweet-suspend-test.sh under ASan/UBSan plus broken-variant checks).
  *
  * Tests:
@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../drivers/power/exynos/hakios.sweet_suspend.h"
+#include "../drivers/power/exynos/suspend/hakios.sweet_suspend.h"
 
 static int fails;
 #define CHECK(cond, ...) do { \

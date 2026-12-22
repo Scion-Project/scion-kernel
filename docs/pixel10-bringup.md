@@ -56,7 +56,7 @@ FE0 has hardware layers 0–5, based at `0x18000 + layer_id * 0x4000`; FE1 has l
 The DPU SMMUv3 node is at `0x0ED80000`. The ARM SMMUv3 global `CR0` is at offset `0x20`, `CR0ACK` at `0x24`, and `CR0.SMMUEN` is bit 0. The device tree assigns layer 0–5 stream IDs 1–6 and layer 8–13 stream IDs 9–14. Treat the global SMMU as active only when `CR0.SMMUEN` and `CR0ACK.SMMUEN` are both set; a mismatch is reported as uncertain. Even an active SMMU does **not** prove that a stream is translated: each active layer's stream-table entry must be inspected to distinguish stage-1/stage-2 translation from bypass. The diagnostic logs the stream ID requiring that audit, not an assumed `IOVA`. If both global bits are clear, a layer address is only a physical-address candidate; memory ownership and cache attributes still need validation before CPU writes.
 
 Implemented:
-- `drivers/display/dpu/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
+- `drivers/display/dpu/lga/hakios.lga_fb_regs.h` decodes FE0/FE1 layer register words and hardware-layer/SID offsets and recognizes only enabled, linear, unrotated 32-bit RGB layouts as directly compatible with the current CPU rasterizer.
 - It converts the four documented swizzles into explicit channel masks; the rasterizer still receives masks rather than guessing a format.
 - `lga_fb_dump=1` scans all 12 FE0/FE1 hardware layers, logging each enabled layer's address, SID, byte stride, dimensions, format, swizzle, tile mode, rotation, channel masks and SMMU global state once at startup.
 - Host tests cover FE0/FE1 base offsets and SIDs, address reconstruction, geometry, byte stride, layout rejection and all four channel-mask mappings.
@@ -113,7 +113,7 @@ and writes its log to ramoops' console zone. What it cannot say: why a frame did
 
 ## The frame kicker (`lga_kick=HZ`)
 
-`drivers/display/dpu/hakios.lga_dpu.c`, built into the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_DPU=y` in `scion-soc-lga`'s `lga.config`, `default n`
+`drivers/display/dpu/lga/hakios.lga_dpu.c`, built into the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_DPU=y` in `scion-soc-lga`'s `lga.config`, `default n`
 elsewhere), off until `lga_kick=` asks (`mkimage.sh -K` asks for 30). A thread call every 1/HZ seconds writes `OUTPUT0_START` (0xB6000) = 1 and then
 `OUTPUT0_SW_CONFIG` (0xB6004) = 1 (fact 4), reads `DEBUG_DSI0_FRAME_CNT` (0xB6434) before and after (fact 6), and starts the next frame only when the counter
 has moved since the last kick or four periods have passed. It writes nothing unless the chip id (0x20) is 0x9400 and output 0 is in command mode
@@ -128,7 +128,7 @@ frame starts**. That is the phone's to say.
 
 ## The panel's brightness (`lga_panel=`)
 
-`drivers/display/panel/hakios.lga_panel.c`, with its arithmetic in `hakios.lga_panel.h` and the panels' facts in `hakios.gs_panels.h`. Built into the
+`drivers/display/panel/lga/hakios.lga_panel.c`, with its arithmetic in `hakios.lga_panel.h` and the panels' facts in `hakios.gs_panels.h`. Built into the
 Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`, `default n`), off until `lga_panel=` asks. **Written and host-tested; not run on a Pixel 10.**
 
 **Which panel.** A frankel carries one of two panels, and its device tree lists both (`lga-frankel-display.dtsi`: `google,gs-flea` and `google,gs-fleb`,
@@ -287,7 +287,7 @@ panel. `lga-qemu` and `lga` differ in exactly the PCI discovery, `may_enable` (Q
 
 ## Cold re-init (`ufs_native_cold=1`)
 
-For a phone whose ABL leaves the host down (PixOS saw that on a 6a; **not known for a Pixel 10**). `drivers/storage/ufs/hakios.ufshc.lga.h`, entered from
+For a phone whose ABL leaves the host down (PixOS saw that on a 6a; **not known for a Pixel 10**). `drivers/storage/ufs/host/hakios.ufshc.lga.h`, entered from
 `hc_own_probe` before any host register is read; `mkimage.sh -U 5 -F FW` asks for it. **Never run on a phone.** After step 20 the existing driver goes on from NOP OUT.
 
 **Sources.** *GOS*: [GrapheneOS kernel_pixel](https://github.com/GrapheneOS/kernel_pixel) `17-muzel`, `private/google-modules/soc/rdo/` (blob `3dc90b3e` of `ufs-google.c`, line numbers below; GPL-2.0, facts only, nothing copied).

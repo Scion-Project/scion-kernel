@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * tools/ufs_guard_test.c: the write guard of the phone's flash (drivers/storage/ufs/hakios.ufs_guard.h, the Pixel 10's list
+ * tools/ufs_guard_test.c: the write guard of the phone's flash (drivers/storage/ufs/guard/hakios.ufs_guard.h, the Pixel 10's list
  * hakios.ufs_guard_frankel.h, and the reading of a unit's two partition tables, hakios.ufs_guard_gpt.h) on a computer, under
  * the address and undefined-behaviour sanitizers. tools/ufs-guard-test.sh also runs it against broken copies of the three,
  * each of which must fail here.

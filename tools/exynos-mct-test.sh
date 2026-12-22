@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Exynos 9810's multi-core timer (drivers/power/exynos/hakios.exynos_mct.h, the fork's starlte_mct.c goes
+# The Exynos 9810's multi-core timer (drivers/power/exynos/suspend/hakios.exynos_mct.h, the fork's starlte_mct.c goes
 # through it) on this machine: tools/exynos_mct_test.c built against it under the address and undefined-behaviour sanitizers,
 # and run. Then the same test against copies of the header each with one rule broken on purpose: every one must fail.
 # usage: tools/exynos-mct-test.sh
@@ -13,8 +13,8 @@ cc $flags tools/exynos_mct_test.c -o "$tmp/exynos_mct_test"
 "$tmp/exynos_mct_test"
 
 # broken on purpose: name|sed expression on the header
-h=drivers/power/exynos/hakios.exynos_mct.h
-mkdir -p "$tmp/drivers/power/exynos" "$tmp/tools"
+h=drivers/power/exynos/suspend/hakios.exynos_mct.h
+mkdir -p "$tmp/$(dirname "$h")" "$tmp/tools"
 cp tools/exynos_mct_test.c "$tmp/tools/"
 n=0
 while IFS='|' read -r name expr; do

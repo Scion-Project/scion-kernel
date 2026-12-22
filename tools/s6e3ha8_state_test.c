@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* drivers/display/panel/hakios.s6e3ha8_state.h: the panel-state verdict and line (kern.hakios.panel_state). */
+/* drivers/display/panel/s6e3ha8/hakios.s6e3ha8_state.h: the panel-state verdict and line (kern.hakios.panel_state). */
 #include <stdio.h>
 #include <string.h>
-#include "../drivers/display/panel/hakios.s6e3ha8_state.h"
+#include "../drivers/display/panel/s6e3ha8/hakios.s6e3ha8_state.h"
 
 static int failed, checks;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL: %s\n", what); } } while (0)

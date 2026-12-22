@@ -10,7 +10,7 @@ configuration of the phone. No code from them is here.
 | Stage | What it is | Where |
 |---|---|---|
 | The microphone | a digital (PDM) MEMS microphone at the bottom of the phone, on the codec's DMIC1 pins, fed by MICBIAS1 (1.8 V) through its switch 1A | board |
-| IN3L | the codec's third input, digital only (it has no analogue gain). Clock 3.072 MHz, a high-pass filter, a digital volume (`cs47l93_mic_vol`, +8 dB) | `drivers/audio/codec/hakios.cs47l93_mic.h` (the steps), `hakios.cs47l93.c` (the SPI) |
+| IN3L | the codec's third input, digital only (it has no analogue gain). Clock 3.072 MHz, a high-pass filter, a digital volume (`cs47l93_mic_vol`, +8 dB) | `drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h` (the steps), `hakios.cs47l93.c` (the SPI) |
 | AIF1TX1 and AIF1TX2 | the codec's I2S, a slave: 2 slots of 16 bits at 48 kHz, IN3L on both | `hakios.cs47l93.c`, step 6 |
 | UAIF0, NSRC0, WDMA1 | ABOX, the SoC's audio block, is the I2S master and writes the two slots into a ring in its memory | `drivers/audio/abox/hakios.exynos_abox.c` |
 | `/dev/hakios-mic` | the kernel takes the left slot, 40 ms behind the writer, into a mono ring | `hakios.exynos_abox.c` (`live_follow`), `drivers/audio/hakios.audio.c` |
@@ -90,7 +90,7 @@ what it does with a two-channel codec input (it may want a channel layout the pl
 ## The headset's microphone
 
 A plug with four contacts carries a microphone. The codec tells the two kinds of plug apart by measuring the
-resistance between the plug's microphone contact and ground (`drivers/audio/codec/hakios.cs47l93_micd.h`; the
+resistance between the plug's microphone contact and ground (`drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h`; the
 facts are the S9's device tree and Cirrus's driver for the chip's family, read for facts): MICBIAS2 (2.8 V)
 through its switch A onto MICDET1, MICDET2 as ground, the chip's ADC mode, at most one second. The chip's
 value is an index into its table of resistances: 64 or more is a microphone (1.26 kOhm to 30 kOhm, and the open

@@ -4,7 +4,7 @@
  * whose gauge is one of this repository's drivers: the Pixel 10's MAX77779, drivers/power/max77779). The gauge's driver
  * reports; this keeps the last report that can be a battery's (hakios.battery_latest.h, plain C, run on a computer by
  * tools/battery-latest-test.sh); the power source asks with hakios_battery_latest() when it polls. The other trees have
- * drivers/power/hakios.battery.c and HakiosBattery for this, and never build this file.
+ * drivers/power/battery/hakios.battery.c and HakiosBattery for this, and never build this file.
  *
  * Nothing here touches hardware. kern.hakios.battery_kept and battery_refused count the reports. Not run on a phone.
  */
