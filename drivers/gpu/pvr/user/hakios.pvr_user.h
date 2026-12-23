@@ -26,6 +26,7 @@ enum pvr_user_call {
 	PVR_USER_SUBMIT = 6,            /* struct pvr_user_job */
 	PVR_USER_WAIT = 7,              /* struct pvr_user_wait */
 	PVR_USER_WRITTEN = 8,           /* struct pvr_user_written */
+	PVR_USER_DRAWN = 9,             /* struct pvr_user_drawn */
 	PVR_USER_CALLS
 };
 
@@ -73,7 +74,7 @@ struct pvr_user_handle {
 	uint32_t reserved;
 };
 
-/* an IOSurface's memory; the program needs the right to use the surface */
+/* an IOSurface's memory. Any there is, by its number: whoever may open the service sees them all, as with the display's */
 struct pvr_user_surface {
 	uint32_t surface;               /* its ID */
 	uint32_t handle;                /* out, as all that follows */
@@ -125,7 +126,8 @@ struct pvr_user_background {
 #define PVR_USER_STENCIL        0x10u   /* ... a stencil image */
 #define PVR_USER_STENCIL_LOADS  0x20u
 #define PVR_USER_STENCIL_STORES 0x40u
-#define PVR_USER_PASS_FLAGS     0x7fu
+#define PVR_USER_PASS_ATOMICS   0x80u   /* a fragment shader changes memory with atomics (a vertex shader's do not count) */
+#define PVR_USER_PASS_FLAGS     0xffu
 
 /* struct pvr_stores */
 struct pvr_user_stores {
@@ -151,8 +153,11 @@ struct pvr_user_pass {
 struct pvr_user_grid {
 	uint64_t list;
 	uint32_t scratch;               /* pvr_scratch() of the largest shader in it, or 0 (hakios.pvr_scratch.h) */
-	uint32_t reserved;
+	uint32_t flags;                 /* PVR_USER_GRID_ */
 };
+#define PVR_USER_GRID_ATOMICS   1u      /* a shader in it changes memory with atomics, groups' own memory too */
+#define PVR_USER_GRID_WAITS     2u      /* ... has more than 128 instances a group, and they wait for each other */
+#define PVR_USER_GRID_FLAGS     3u
 
 struct pvr_user_job {
 	uint32_t queue;                 /* enum pvr_user_queue: which of the two it is */
@@ -175,7 +180,8 @@ struct pvr_user_wait {
 	uint32_t reserved;
 };
 
-/* the display does not show a surface before the job that draws it is through */
+/* this job draws that surface, which is in the connection's memory (PVR_USER_SURFACE): the display does not show it before,
+ * and PVR_USER_DRAWN says "not yet" */
 struct pvr_user_written {
 	uint64_t job;
 	uint32_t surface;
@@ -183,14 +189,28 @@ struct pvr_user_written {
 };
 
 /*
+ * Before a job that reads a surface another program draws: jobs of two connections know nothing of each other's
+ * order. Those of the asking connection do not count: PVR_USER_SUBMIT is told what each of them comes
+ * after.
+ */
+struct pvr_user_drawn {
+	uint64_t ns;                    /* at most; 0: only look */
+	uint32_t surface;
+	uint32_t state;                 /* out: PVR_USER_DONE or PVR_USER_NOT_YET */
+};
+
+/*
  * A page the program can map and only read, so that it can see what is done without a call: the place of the last job of
  * each queue that is over, and how many jobs have failed so far. When that number is another than before, PVR_USER_WAIT
- * says which.
+ * says which. `drawing`: how many surfaces jobs of other connections are drawing now; while there are none PVR_USER_DRAWN is
+ * not needed. Whoever has a surface from another program heard of it after that program's PVR_USER_WRITTEN, and by then the
+ * number counts it.
  */
 #define PVR_USER_STATUS_TYPE    0x7fff0001u     /* IOConnectMapMemory64()'s type for it */
 struct pvr_user_status {
 	uint64_t over[PVR_USER_QUEUES];
 	uint64_t failed;
+	uint64_t drawing;
 };
 
 #endif /* _HAKIOS_PVR_USER_H_ */

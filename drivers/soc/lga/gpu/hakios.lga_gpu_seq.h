@@ -4,7 +4,8 @@
  * (tools/lga-gpu-test.sh). The driver (hakios.lga_gpu.c) fills in struct lga_gpu_hw and calls:
  *
  *   lga_gpu_power_on()    the GPU's subsystem on (the CPM), its core logic's power gate opened and acknowledged,
- *                         the clock's state machine asked whether the clock is valid, the core's identity read
+ *                         the clock's state machine asked whether the clock is valid, the core's identity read,
+ *                         then the table of how its requests use the chip's shared cache set to "not at all"
  *   lga_gpu_power_off()   the gate closed and acknowledged, the subsystem off
  *
  * The rule the order keeps: nothing inside the subsystem is read or written while the subsystem is off (the bus
@@ -21,7 +22,8 @@
  * Sources: the registers, values and waits are facts from Google's GPL-2.0 modules (gpu_core_logic.c,
  * gpu_pf_state.c) and the phone's stock device tree; the order is the one the Pixel 10 Pro port ran on a phone, where
  * it passed (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, Anders Madsen, with his
- * permission; NOTICE). Rewritten for Scion. Not yet run on a Pixel 10 by this code.
+ * permission; NOTICE). The table of the shared cache, cleared after every power-on, is a fact from omamobile's Linux,
+ * which drew 3D on this chip (GPL-2.0, facts only); its address is the device tree's. Rewritten for Scion. Not yet run on a Pixel 10 by this code.
  */
 #ifndef _HAKIOS_LGA_GPU_SEQ_H_
 #define _HAKIOS_LGA_GPU_SEQ_H_
@@ -35,6 +37,7 @@
 #define LGA_GPU_CONTROL_PA      0x3480a000ULL   /* gpu_core_logic_pd: gpu_control */
 #define LGA_GPU_PFSM_PA         0x34813000ULL   /* gpu0: pfsm */
 #define LGA_GPU_RGX_PA          0x34f00000ULL   /* gpu0: rgx, 1 MiB */
+#define LGA_GPU_SLC_PA          0x34e08000ULL   /* gpu0: req_pbha_lut, 4 KiB */
 
 /* gpu_control, the only register at LGA_GPU_CONTROL */
 #define LGA_GPU_GATE_OPEN       0x0u
@@ -47,7 +50,11 @@
 #define   LGA_GPU_PFSM_VALID    (1u << 5)
 #define   LGA_GPU_PFSM_ERRORS   ((1u << 8) | (1u << 9))
 
-enum lga_gpu_space { LGA_GPU_CONTROL, LGA_GPU_PFSM, LGA_GPU_RGX };
+/* how a request uses the chip's shared cache, by the number its page carries: 0 passes the cache by */
+#define LGA_GPU_SLC_ENTRIES     128u
+#define LGA_GPU_SLC_STRIDE      0x20u
+
+enum lga_gpu_space { LGA_GPU_CONTROL, LGA_GPU_PFSM, LGA_GPU_RGX, LGA_GPU_SLC, LGA_GPU_SPACES };
 
 struct lga_gpu_hw {
 	uint32_t (*rd32)(void *ctx, enum lga_gpu_space space, uint32_t off);
@@ -129,8 +136,12 @@ lga_gpu_power_on(const struct lga_gpu_hw *hw, struct lga_gpu_state *s)
 	}
 	if (why != NULL) {
 		(void)lga_gpu_power_off(hw, s);         /* what fails here is not said: the first failure was */
+		return why;
 	}
-	return why;
+	for (uint32_t i = 0; i < LGA_GPU_SLC_ENTRIES; i++) {
+		hw->wr32(hw->ctx, LGA_GPU_SLC, i * LGA_GPU_SLC_STRIDE, 0);      /* lost with the power: what it holds now is not known */
+	}
+	return NULL;
 }
 
 #endif /* _HAKIOS_LGA_GPU_SEQ_H_ */

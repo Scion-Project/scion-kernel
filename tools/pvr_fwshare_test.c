@@ -139,8 +139,12 @@ main(void)
 	CHECK(block_ok(os + PVR71_OI_KCCB, s.kccb, 1024u * 0x70u));
 	CHECK(block_ok(os + PVR71_OI_KCCB_RTN, s.kccb_rtn, 1024u * 4u));
 	CHECK(block_ok(os + PVR71_OI_FWCCB, s.fwccb, 32u * 0x70u));
+	CHECK(m(s.osdata) == 0x40000);           /* the one thing said there */
+	mem[s.osdata / 4] = 0;
 	CHECK(block_ok(os + PVR71_OI_OSDATA, s.osdata, PVR71_SZ_OSDATA));
 	CHECK(block_ok(si + PVR71_SI_TRACEBUF, s.tracebuf, PVR71_SZ_TRACEBUF));
+	CHECK(m(s.sysdata) == 0x20450);          /* and the one here */
+	mem[s.sysdata / 4] = 0;
 	CHECK(block_ok(si + PVR71_SI_SYSDATA, s.sysdata, PVR71_SZ_SYSDATA));
 	CHECK(m(os + PVR71_OI_KCCB_CTL) == (PVR71_VA_UNCACHED | s.kccb_ctl) && m(os + PVR71_OI_FWCCB_CTL) == (PVR71_VA_UNCACHED | s.fwccb_ctl));
 	CHECK(m(s.kccb_ctl + PVR71_CCB_WRITE) == 0 && m(s.kccb_ctl + PVR71_CCB_READ) == 0 && m(s.kccb_ctl + PVR71_CCB_MASK) == 1023u);
@@ -272,7 +276,7 @@ main(void)
 	CHECK(pvr_kccb_consumed(&io, &s, 1) && !pvr_kccb_consumed(&io, &s, 2));
 	fw_take(&s, 1, 0x1u | PVR71_RTN_POLL_FAILURE);
 	CHECK(pvr_kccb_consumed(&io, &s, 2) && pvr_kccb_result(&io, &s, 2) == -1);
-	mem[(s.kccb_rtn + 8) / 4] = PVR71_RTN_CLEANUP_BUSY;
+	mem[(s.kccb_rtn + 8) / 4] = PVR71_RTN_BUSY;
 	CHECK(pvr_kccb_result(&io, &s, 2) == -1);
 	mem[(s.kccb_rtn + 8) / 4] = 0x8u;
 	CHECK(pvr_kccb_result(&io, &s, 2) == -1 && pvr_kccb_result(&io, &s, 1024) == -1);

@@ -27,7 +27,7 @@ enum lga_gpu_piece { LGA_GPU_SHADERS, LGA_GPU_PROGRAMS, LGA_GPU_LIST, LGA_GPU_RE
 
 struct lga_gpu_compute {
 	struct pvr_buffer buffer[LGA_GPU_PIECES];
-	struct pvr_seen seen[LGA_GPU_PIECES];
+	struct pvr_store_seen seen[LGA_GPU_PIECES];
 	uint32_t memory, pages;
 	bool busy;                              /* the GPU may still write to it, or has it in its cache */
 	uint32_t found[2];                      /* what was at the target at the end */
@@ -51,7 +51,7 @@ lga_gpu_compute_map(struct lga_gpu_work *w, struct lga_gpu_compute *c)
 		    pvr_vm_back(&w->vm, &c->buffer[i], 0, at, LGA_GPU_TEST_PAGE, 0) != PVR_MMU_OK) {
 			return "a shader's memory could not be mapped";
 		}
-		c->seen[i] = (struct pvr_seen){ (uint32_t)(at - LGA_GPU_FW_PA), c->buffer[i].range.va };
+		c->seen[i] = (struct pvr_store_seen){ (uint32_t)(at - LGA_GPU_FW_PA), c->buffer[i].range.va };
 	}
 	return lga_gpu_work_settle(w);
 }
@@ -63,7 +63,7 @@ lga_gpu_compute_unmap(struct lga_gpu_work *w, struct lga_gpu_compute *c)
 	const char *why;
 
 	for (uint32_t i = 0; i < LGA_GPU_PIECES; i++) {
-		pvr_vm_unmap(&w->vm, &c->buffer[i]);
+		pvr_vm_unmap(&w->vm, &c->buffer[i], true);
 	}
 	if ((why = lga_gpu_work_settle(w)) != NULL) {
 		return why;
@@ -107,7 +107,7 @@ lga_gpu_compute_finish(struct lga_gpu_work *w, struct lga_gpu_compute *c, uint32
 {
 	const struct lga_gpu_boot_hw *hw = w->hw->boot;
 	struct pvr_queue *q = &w->queue[LGA_GPU_COMPUTE];
-	const uint32_t written[2] = { PVR71_VA_UNCACHED | q->pages, PVR71_WRITE_BACK_CONTEXT };
+	const uint32_t written[2] = { PVR71_VA_UNCACHED | q->context, PVR71_WRITE_BACK_CONTEXT };
 	const uint64_t start = w->hw->now_ms(hw->share.ctx);
 	int slot = -1, answer;
 

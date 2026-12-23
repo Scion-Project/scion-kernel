@@ -17,11 +17,10 @@
  *               (hakios.lga_gpu_service.c says how)
  *   lga_gpu=5   ... and the firmware started, the core staying on
  *   lga_gpu=6   ... and asked how it is (both: hakios.lga_gpu_boot.c)
+ *   lga_gpu=7   ... page tables, 8 queues, 9 a restart, 10 a shader, 11 a triangle into memory, 12 one on the display,
+ *               13 the GPU for programs (all: hakios.lga_gpu_work.c; docs/pixel10-gpu.md)
  * Nothing is touched without lga_gpu=. Nothing inside the subsystem is mapped for reading before the CPM has said
  * the subsystem is on.
- *
- * What this is not yet: the GPU's MMU, the command queues, and everything Metal needs above
- * them. Those come as their own steps.
  *
  * Sources: hakios.lga_gpu_seq.h and hakios.pvr_core.h say where their facts are from; the addresses are the phone's
  * stock device tree (Google's factory image CP3A.261005.005). The same steps passed on a Pixel 10 Pro in the port
@@ -47,8 +46,9 @@
 #define CLOCK_GAP_US            1000
 #define CONTROL_SIZE            0x1000
 #define PFSM_SIZE               0x1000
+#define SLC_SIZE                (LGA_GPU_SLC_ENTRIES * LGA_GPU_SLC_STRIDE)
 
-static vm_offset_t spaces[3];                   /* by enum lga_gpu_space */
+static vm_offset_t spaces[LGA_GPU_SPACES];      /* by enum lga_gpu_space */
 static thread_call_t start_call;
 static uint32_t mode;
 
@@ -170,17 +170,18 @@ __startup_func
 static void
 lga_gpu_init(void)
 {
-	static const struct { uint64_t pa; uint32_t size; } map[3] = {
+	static const struct { uint64_t pa; uint32_t size; } map[LGA_GPU_SPACES] = {
 		[LGA_GPU_CONTROL] = { LGA_GPU_CONTROL_PA, CONTROL_SIZE },
 		[LGA_GPU_PFSM] = { LGA_GPU_PFSM_PA, PFSM_SIZE },
 		[LGA_GPU_RGX] = { LGA_GPU_RGX_PA, PVR_SURVEY_BYTES },
+		[LGA_GPU_SLC] = { LGA_GPU_SLC_PA, SLC_SIZE },
 	};
 	uint64_t deadline;
 	if (!PE_parse_boot_argn("lga_gpu", &mode, sizeof(mode)) || mode == 0) {
 		return;
 	}
 	start_call = thread_call_allocate(start, NULL);
-	for (unsigned i = 0; i < 3; i++) {
+	for (unsigned i = 0; i < LGA_GPU_SPACES; i++) {
 		spaces[i] = ml_io_map((vm_offset_t)map[i].pa, map[i].size);        /* mapped, not touched */
 		if (spaces[i] == 0 || start_call == NULL) {
 			say("lga_gpu: no mapping of the GPU's registers, or no call to start from: nothing started\n");

@@ -53,6 +53,10 @@ In the repository:
   author's own, MIT by their headers ("Copyright (c) 2026 hackios contributors" as the source states it), used in Scion with
   the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
   UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
+- Dual boot on the Pixel 10 (tools/lga-split): the size of LUN 0 on a 128 GB phone, that its backup table's header block repeats the
+  beginning of the entries, and that a phone of the family starts Android with userdata made shorter and partitions after it, are the
+  Pixel 10 Pro port's findings (TheAndersMadsen/ios-on-pixel-10: GOAL.md, docs/DUALBOOT.md, tools/gpt_plan.py, MIT, "Copyright (c)
+  2026 hackios contributors", Anders Madsen). None of its code is here.
 - The Pixel 10's GPU bring-up: the order of the power-up steps, the registers surveyed and the timer check in
   drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
@@ -79,11 +83,14 @@ In the repository:
   FIRMWARE.md, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen). None of its code is here. A few numbers its notes
   leave out (the page size registers' fields, the "forget" command's, the reset message's last ones) were read in Google's
   published headers of the vendor's driver (dual MIT/GPL-2.0).
-- What the Pixel 10's GPU runs (drivers/gpu/pvr/program/ and job/, queue/hakios.pvr_fwif_71_compute.h): a dispatch's fields, the
+- What the Pixel 10's GPU runs (drivers/gpu/pvr/program/ and job/, compute/hakios.pvr_fwif_71_compute.h): a dispatch's fields, the
   output instruction and a shader's launch words are the same port's native/metal/streams (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen), none of its code. The shader instructions, the fences and the job's payload were measured: the
   vendor's compiler and driver were given shaders of this project's own and what they wrote was read. None of their code, and
   nothing they made, is here.
+- Pictures sent to the Pixel 10's GPU, and programs that send them (drivers/gpu/pvr/render/, compute/ and user/): the layout of the firmware's
+  render contexts, tile data, lists of free pages and both jobs of a picture, and how large the core's own tables are, are from Google's
+  published headers of the vendor's driver (dual MIT/GPL-2.0, used as MIT, "Copyright (c) Imagination Technologies Ltd."). None of its code is here.
 - What the Pixel 10's GPU is told of a picture (drivers/gpu/pvr/program/hakios.pvr_vdm.h, _ppp.h, _launch.h, _target.h, _pass.h):
   what most fields are for was read in Mesa's descriptions of older cores (src/imagination/csbgen, "Copyright © 2022" and "2025
   Imagination Technologies Ltd.", MIT; ppp.xml, pbestate.xml and the job's registers). None of its code is here. The values were

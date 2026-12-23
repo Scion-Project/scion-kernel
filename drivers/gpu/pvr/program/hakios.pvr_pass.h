@@ -79,6 +79,7 @@ struct pvr_pass {
 	/* the second */
 	struct pvr_stores end;
 	bool everywhere;                /* also tiles where nothing is drawn: their colours were given, and are stored */
+	bool atomics;                   /* a fragment shader changes memory with atomics */
 	struct pvr_background background;
 	struct pvr_pass_depth depth;
 	uint32_t fragment_scratch;
@@ -256,7 +257,7 @@ pvr_pass_fragment_for(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p, 
 	pvr_pass_background(&w[0x72], &p->background);
 	pvr_pass_background(&w[0x78], &p->again);
 	pvr_pass_pair(&w[0x84], pvr_pass_samples(p->samples_log2));
-	w[0x88] = p->spill.images > p->end.images ? 0x80000u : 0;
+	w[0x88] = (p->spill.images > p->end.images ? 0x80000u : 0) | (p->atomics ? 8u : 0);
 	pvr_scratch_words(&w[0x8c], p->fragment_scratch);
 	w[0x8e] = 0x10;
 	pvr_pass_depth_words(w, p);

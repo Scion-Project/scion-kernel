@@ -68,6 +68,8 @@ mistake $S '	pvr_share_zero(io, si, PVR71_SZ_SYSINIT);' '	pvr_share_zero(io, si,
 mistake $S '	pvr_share_zero(io, s->conn, PVR71_SZ_CONNECTION);' '	pvr_share_zero(io, s->conn, 8);' 'the connection'\''s second half left as it was'
 mistake $S '	io->wr32(io->ctx, s->kccb_ctl + PVR71_CCB_MASK, (1u << PVR71_KCCB_LOG2) - 1);' '	io->wr32(io->ctx, s->kccb_ctl + PVR71_CCB_MASK, 1u << PVR71_KCCB_LOG2);' 'the ring'\''s length for its mask'
 mistake $S '	io->wr32(io->ctx, s->fwccb_ctl + PVR71_CCB_MASK, (1u << PVR71_FWCCB_LOG2) - 1);' '	io->wr32(io->ctx, s->fwccb_ctl + PVR71_CCB_MASK, (1u << PVR71_KCCB_LOG2) - 1);' 'the firmware'\''s ring given the kernel'\''s mask'
+mistake $S 'PVR71_SD_CONFIG, PVR71_SD_SETTINGS);' 'PVR71_SD_CONFIG, 0);' 'the system'\''s settings left unsaid'
+mistake $S 'PVR71_OD_CONFIG, PVR71_OD_TWO_CATALOGUES);' 'PVR71_OD_CONFIG, 0);' 'the second catalogue kept to itself'
 mistake $S '	io->wr32(io->ctx, os + PVR71_OI_HWR_DUMP_LIMIT, 1);' '	io->wr32(io->ctx, os + PVR71_OI_HWR_DUMP_LIMIT, 0);' 'no limit on the firmware'\''s dumps'
 mistake $S '	pvr_share_w64(io, si + PVR71_SI_FAULT_PA, cfg->reserved_pa + s->fault);' '	pvr_share_w64(io, si + PVR71_SI_FAULT_PA, s->fault);' 'the fault page by its offset, not its address'
 mistake $S '		io->wr32(io->ctx, s->fault + i, 0xdeadbeefu);   /* what a faulting read sees: plainly not data */' '		io->wr32(io->ctx, s->fault, 0xdeadbeefu);' 'a fault page marked in its first word only'

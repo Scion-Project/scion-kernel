@@ -468,7 +468,7 @@ fastboot (`docs/AUTOMATION.md`). Its QR log channel answers a problem step 4 als
 
 ## The GPU's interface, for later
 
-No GPU driver is planned here, and none of this is copied. Facts from Google's `private/google-modules/powervr/pvrsrvkm` at the same commit, whose files are headed
+The driver written since does not use this interface: [pixel10-gpu.md](pixel10-gpu.md). None of this is copied. Facts from Google's `private/google-modules/powervr/pvrsrvkm` at the same commit, whose files are headed
 **Dual MIT/GPLv2**. What the phone's firmware is: [soc-support.md](soc-support.md).
 
 - **To user space:** one DRM node. `DRM_PVR_SRVKM_CMD` (command 0) carries nearly everything, as a services "bridge" call: 27 server bridges (`srvcore`, `mm`, `sync`, `rgxta3d`

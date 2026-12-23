@@ -96,6 +96,12 @@ mistake hakios.lga_gpu_seq.h '	if (!lga_gpu_gate(hw, LGA_GPU_GATE_CLOSED, &s->co
 	return hw->power(hw->ctx, false);' '	(void)lga_gpu_gate(hw, LGA_GPU_GATE_CLOSED, &s->control);
 	return hw->power(hw->ctx, false);' 'the subsystem cut under a gate that did not close'
 mistake hakios.lga_gpu_seq.h '	return hw->power(hw->ctx, false);' '	return NULL;' 'the subsystem left on after the gate closed'
+mistake hakios.lga_gpu_seq.h '#define LGA_GPU_SLC_ENTRIES     128u' '#define LGA_GPU_SLC_ENTRIES     127u' 'the last kind of request left to the shared cache'
+mistake hakios.lga_gpu_seq.h '#define LGA_GPU_SLC_STRIDE      0x20u' '#define LGA_GPU_SLC_STRIDE      0x4u' 'the shared cache'\''s table taken for words side by side'
+mistake hakios.lga_gpu_seq.h '		return why;
+	}
+	for (uint32_t i' '	}
+	for (uint32_t i' 'the shared cache'\''s table written with the subsystem off'
 mistake hakios.lga_gpu_ta.h '	if (len != LGA_GPU_TA_RSP_LEN) {' '	if (len < LGA_GPU_TA_RSP_LEN) {' 'a longer answer taken for the service'\''s'
 mistake hakios.lga_gpu_ta.h '	if (lga_gpu_ta_g32(rsp) != command) {' '	if (lga_gpu_ta_g32(rsp) != command && lga_gpu_ta_g32(rsp) != 1) {' 'another command'\''s answer taken'
 mistake hakios.lga_gpu_ta.h '	*result = lga_gpu_ta_g32(rsp + 4);' '	*result = lga_gpu_ta_g32(rsp + 4) & 0xffff;' 'half of the service'\''s result'

@@ -301,6 +301,11 @@ test_spills(void)
 	pvr_pass_fragment(end, &p);
 	pvr_pass_fragment_spill(spill, &p);
 	CHECK(end[0x18] == 0x400001 && end[0x88] == 0x80180 && end[0x15] == 0x1f040 && (end[0x3e] | end[0x40] | end[0x41]) == 0);
+	p.atomics = true;
+	pvr_pass_fragment(spill, &p);
+	CHECK(spill[0x88] == 0x80188);                                  /* measured: this bit and no other */
+	p.atomics = false;
+	pvr_pass_fragment_spill(spill, &p);
 	CHECK(spill[0x18] == 0x3001 && spill[0x88] == 0x80180 && spill[0x15] == 0x1d800);
 	CHECK(spill[0x3e] == 0xe75a2100 && spill[0x40] == 0x5f && spill[0x41] == 0x7f);
 	for (uint32_t i = 0; i < PVR_FRAGMENT_WORDS; i++) {

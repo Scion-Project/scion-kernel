@@ -485,6 +485,8 @@ jobs:
         run: sh tools/lga-wifi-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usb-test.sh
+      - name: Dual boot on the Pixel 10 (tools/lga-split) - the partition table's change and Android's data volume grown back, on made-up disks, cut after every write, gone on with and taken back, a save of another disk refused, and forty-eight mistakes each caught
+        run: sh tools/lga-split-test.sh
       - name: A USB-C port's rules (drivers/usb/typec/core) and the standard port controller's registers (tcpci) with a made-up cable, both ways round, pulled, turned, shaken and half dead, and thirty-nine mistakes each caught (sanitizers)
         run: sh tools/typec-port-test.sh
       - name: The Pixel 10's USB-C driver as it stands on a made-up phone, cable, computer and charger - every register and value tried against its list of writes, plugs, re-plugs, glitches, cold boots, a stuck interrupt, a dead bus - and sixty-five mistakes each caught (sanitizers)
@@ -549,6 +551,18 @@ jobs:
         run: sh tools/pvr-program-test.sh
       - name: What a PowerVR core is told of a picture (hakios.pvr_vdm.h, hakios.pvr_ppp.h, hakios.pvr_launch.h, hakios.pvr_target.h, hakios.pvr_pass.h) - lists, states, small programs, the ends of tiles, both jobs - against measured words for hundreds of settings, and a hundred mistakes each caught (sanitizers)
         run: sh tools/pvr-graphics-test.sh
+      - name: Pictures and computes sent to a PowerVR core (hakios.pvr_fwif_71_render.h, hakios.pvr_tiles.h, hakios.pvr_lists.h, hakios.pvr_freelist.h, hakios.pvr_let_go.h, hakios.pvr_draw.h, hakios.pvr_compute.h, hakios.pvr_pages.h) against a model of the firmware and of the unit that sorts triangles, which takes pages until there are none, and seventy-one mistakes each caught (sanitizers)
+        run: sh tools/pvr-render-test.sh
+      - name: What a program may ask of a PowerVR core (hakios.pvr_user.h, hakios.pvr_take.h, hakios.pvr_line.h, hakios.pvr_client.h, hakios.pvr_shown.h) - every field at its limits and past them, jobs that fail in every order, connections that end in the middle - and a hundred and two mistakes each caught (sanitizers)
+        run: sh tools/pvr-user-test.sh
+      - name: The kernel's own first picture for a PowerVR core (hakios.pvr_triangle_job.h) - laid out, its shaders run on the simulated core, every pixel looked at - and fifty-four mistakes each caught (sanitizers)
+        run: sh tools/pvr-triangle-test.sh
+      - name: The Pixel 10's GPU shared by several programs (hakios.lga_gpu_clients.h) - hangs told to whom they belong, a firmware that stands still, one that does not come back - and thirty-one mistakes each caught (sanitizers)
+        run: sh tools/lga-gpu-clients-test.sh
+      - name: The Pixel 10's GPU drawing a triangle into memory and into the display's frame (hakios.lga_gpu_draw.h), and twenty-eight mistakes each caught (sanitizers)
+        run: sh tools/lga-gpu-draw-test.sh
+      - name: The Pixel 10's GPU for programs, the driver's own C file over real threads (hakios.lga_gpu_device.c) - waits, wakes, closes in the middle, memory given back once - and thirty-nine mistakes each caught (sanitizers, threads too)
+        run: sh tools/lga-gpu-device-test.sh
       - name: The instructions of the Pixel 10's GPU (pvr-metal/compiler/isa) made and read against measured ones, random words, what must be refused, and a mistake in every row of the tables and seven in the code each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-isa-test.sh
       - name: What the Pixel 10's GPU is told about images and samplers, and where their texels are (pvr-metal/state), against measured words and places, and 399 mistakes each caught
@@ -563,9 +577,9 @@ jobs:
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
-      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the phone's surface out of eight thermistors, the shutdown at the stock limits, the cut-off over it and neither on a broken sensor's or thermistor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and a hundred and one mistakes each caught (sanitizers)
+      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the phone's surface out of eight thermistors, the shutdown at the stock limits, the cut-off over it and neither on a broken sensor's or thermistor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and a hundred and two mistakes each caught (sanitizers)
         run: sh tools/lga-thermal-test.sh
-      - name: The Pixel 10's CPU speeds (drivers/power/cpufreq/lga, and the governors' law hakios.scion_gov.c) - only levels of the chip's own table, the ceiling at a temperature and without one, the limits of each step, a register that does not hold what is written - with the driver as it stands on a made-up phone that heats, and forty-seven mistakes each caught (sanitizers)
+      - name: The Pixel 10's CPU speeds (drivers/power/cpufreq/lga, and the governors' law hakios.scion_gov.c) - only levels of the chip's own table, the ceiling at a temperature and without one, the limits of each step, a register that does not hold what is written, the battery before full speed - with the driver as it stands on a made-up phone that heats, and fifty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-cpufreq-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh

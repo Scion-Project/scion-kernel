@@ -25,6 +25,7 @@
 #define PVR71_CX_STATE          0x10u           /* 16 bytes for a job of an engine that is interrupted */
 #define PVR71_CX_FLAGS          0x24u
 #define PVR71_CX_FLAGS_STOCK    0x2u            /* "has a deferral count" */
+#define PVR71_CX_DEADLINE       0x48u           /* ms a job may take before the firmware resets the core for it */
 #define PVR71_CX_WAITS_ON       0x60u           /* the fence it last found closed: an address and a value */
 #define PVR71_CX_MEMCTX         0x68u
 #define PVR71_CX_ID             0x6cu
@@ -55,8 +56,9 @@
 #define PVR71_CMD_KICK          0x2abc0065u     /* context, new write offset, mask, how many cleanups (0) and those */
 #define PVR71_CMD_FORGET        0x2abc0066u     /* the MMU's memory of page tables: what, then an address and the value to put there */
 #define PVR71_FORGET_ALL        0x807u          /* tables, directories, catalogues, in every address space */
-#define PVR71_CMD_WRITE_BACK    0x2abc0068u     /* the GPU's cache to memory: a context, and of what */
+#define PVR71_CMD_WRITE_BACK    0x2abc0068u     /* the GPU's cache to memory: a context, of what, an address and how much */
 #define PVR71_WRITE_BACK_CONTEXT 0x100u         /* ... what that context's jobs wrote, kept in the cache as well */
+#define PVR71_WRITE_BACK_DROP   0x1u            /* ... and nothing kept; without a context and an address, of everything */
 #define PVR71_CMD_POWER         0x2abc00c8u     /* what, and whether it may be refused */
 #define PVR71_POWER_OFF         1u
 

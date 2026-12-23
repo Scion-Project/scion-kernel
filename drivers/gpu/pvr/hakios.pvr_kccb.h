@@ -92,7 +92,14 @@ pvr_kccb_consumed(const struct pvr_share_io *io, const struct pvr_share *s, uint
 	return ((slot - rd) & mask) >= ((wr - rd) & mask);
 }
 
-/* a waited command's answer: 0 not yet, 1 executed and nothing else, -1 executed with an error bit or an unknown one */
+/* a waited command's return word as it is; 0: not yet */
+static inline uint32_t
+pvr_kccb_word(const struct pvr_share_io *io, const struct pvr_share *s, uint32_t slot)
+{
+	return io->rd32(io->ctx, s->kccb_rtn + slot * 4u);
+}
+
+/* its answer: 0 not yet, 1 executed and nothing else, -1 executed with an error bit or an unknown one */
 static inline int
 pvr_kccb_result(const struct pvr_share_io *io, const struct pvr_share *s, uint32_t slot)
 {
@@ -101,7 +108,7 @@ pvr_kccb_result(const struct pvr_share_io *io, const struct pvr_share *s, uint32
 	if (slot >= (1u << PVR71_KCCB_LOG2)) {
 		return -1;
 	}
-	rtn = io->rd32(io->ctx, s->kccb_rtn + slot * 4u);
+	rtn = pvr_kccb_word(io, s, slot);
 	if (rtn == 0) {
 		return 0;
 	}

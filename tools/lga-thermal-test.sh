@@ -147,6 +147,7 @@ mistake $D 'if (step >= 3) {' 'if (step >= 2) {' 'the CPM told something at the 
 mistake $D 'step >= 4 && z <' 'step >= 3 && z <' 'the governor set up a step early'
 mistake $D 'if (step < 2) {' 'if (0) {' 'one look that never ends'
 mistake $D 'off ? LGA_THERMAL_OFF_MC : THERMAL_NOT_READ_MC' '0' "a refusal, or a block that is off, taken for zero degrees"
+mistake $D 'the chip: %.*s\n", (int)now_board - 1, now_sensors' 'the chip: %s\n", now_sensors' 'a line longer than the log shows'
 mistake $D 'if (why != why_not[i] &&' 'if (' 'the same line every second'
 mistake $D 'if (!off_said[i]) {' 'if (1) {' 'a line each time the GPU rests'
 mistake $D 'since_all = pause + (all ? 0 : since_all);' 'since_all = pause;' 'the board and the battery asked once and never again'

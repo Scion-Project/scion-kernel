@@ -2,9 +2,10 @@
 /*
  * The plain C of the Pixel 10's CPU speeds on a computer (tools/lga-cpufreq-test.sh, under the sanitizers):
  * hakios.lga_speed_table.h (which table is believed, which level is which speed) and hakios.lga_speed_ceiling.h (how fast it may go
- * at a temperature). tools/lga_cpufreq_driver_test.c runs the driver over them on a made-up phone.
+ * at a temperature), hakios.lga_speed_battery.h (with which battery at full speed). tools/lga_cpufreq_driver_test.c runs the driver over them on a made-up phone.
  */
 #include <stdio.h>
+#include "hakios.lga_speed_battery.h"
 #include "hakios.lga_speed_ceiling.h"
 #include "hakios.lga_speed_table.h"
 
@@ -228,12 +229,78 @@ ceiling_tests(void)
 	CHECK(window(1, 40000, 0) == 900, "then a step up");
 }
 
+/* why, after so many seconds of one report; a drawn current is less than 0 */
+static enum lga_speed_battery_why
+report(struct lga_speed_battery *b, unsigned seconds, unsigned percent, unsigned mv, int ma, int centi)
+{
+	const struct lga_speed_charge is = { true, percent, mv, ma, centi };
+
+	for (unsigned i = 0; i < seconds; i++) {
+		lga_speed_battery_look(b, &is, 1000);
+	}
+	return b->why;
+}
+
+static struct lga_speed_battery
+good_one(void)
+{
+	struct lga_speed_battery b = { 0 };
+
+	CHECK(report(&b, 60, 80, 4100, -500, 2500) == LGA_SPEED_ENOUGH, "a good battery for a minute");
+	return b;
+}
+
+static void
+battery_tests(void)
+{
+	const struct lga_speed_charge nothing = { false, 100, 4400, 0, 2500 };
+	struct lga_speed_battery b = { 0 };
+
+	CHECK(b.why == LGA_SPEED_NO_GAUGE, "before any report: not enough");
+	lga_speed_battery_look(&b, &nothing, 1000);
+	CHECK(b.why == LGA_SPEED_NO_GAUGE, "no answer is not enough, whatever else is in it");
+	CHECK(report(&b, 59, 50, 3800, -5199, 1000) == LGA_SPEED_NOT_YET, "just good enough, 59 s");
+	CHECK(report(&b, 1, 50, 3800, -5199, 1000) == LGA_SPEED_ENOUGH, "a minute");
+	/* the edges to get it, each alone */
+	static const struct { unsigned percent, mv; int ma, centi; enum lga_speed_battery_why why; } bad[] = {
+		{ 49, 4100, 0, 2500, LGA_SPEED_LOW }, { 90, 3799, 0, 2500, LGA_SPEED_SAGS }, { 90, 4100, 0, 999, LGA_SPEED_COLD },
+		{ 90, 4100, -5200, 2500, LGA_SPEED_DRAWN }, { 90, 4100, 0, -1500, LGA_SPEED_COLD },
+	};
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		b = (struct lga_speed_battery){ 0 };
+		CHECK(report(&b, 200, bad[i].percent, bad[i].mv, bad[i].ma, bad[i].centi) == bad[i].why, "not good enough, however long");
+		CHECK(report(&b, 59, 90, 4100, 0, 2500) == LGA_SPEED_NOT_YET, "the minute begins with the first good one");
+		CHECK(report(&b, 1, bad[i].percent, bad[i].mv, bad[i].ma, bad[i].centi) == bad[i].why, "one bad second");
+		CHECK(report(&b, 59, 90, 4100, 0, 2500) == LGA_SPEED_NOT_YET && report(&b, 1, 90, 4100, 0, 2500) == LGA_SPEED_ENOUGH, "and it begins again");
+	}
+	/* once had: kept a little lower */
+	b = good_one();
+	CHECK(report(&b, 500, 40, 3600, -5199, 500) == LGA_SPEED_ENOUGH, "kept at the lower edges");
+	/* and lost at once, and not back for a minute */
+	static const struct { unsigned percent, mv; int ma, centi; enum lga_speed_battery_why why; } end[] = {
+		{ 39, 4100, 0, 2500, LGA_SPEED_LOW }, { 90, 3599, 0, 2500, LGA_SPEED_SAGS }, { 90, 4100, 0, 499, LGA_SPEED_COLD },
+		{ 90, 4100, -5200, 2500, LGA_SPEED_DRAWN },
+	};
+	for (unsigned i = 0; i < sizeof(end) / sizeof(end[0]); i++) {
+		b = good_one();
+		CHECK(report(&b, 1, end[i].percent, end[i].mv, end[i].ma, end[i].centi) == end[i].why, "lost with one report");
+		CHECK(report(&b, 59, 90, 4100, 0, 2500) == LGA_SPEED_NOT_YET && report(&b, 1, 90, 4100, 0, 2500) == LGA_SPEED_ENOUGH, "a minute until it is back");
+	}
+	b = good_one();
+	lga_speed_battery_look(&b, &nothing, 1000);
+	CHECK(b.why == LGA_SPEED_NO_GAUGE && report(&b, 59, 90, 4100, 0, 2500) == LGA_SPEED_NOT_YET, "lost with the gauge");
+	/* charging is not drawing */
+	b = good_one();
+	CHECK(report(&b, 5, 90, 4100, 6000, 2500) == LGA_SPEED_ENOUGH, "6 A into the battery");
+}
+
 int
 main(void)
 {
 	table_tests();
 	cluster_tests();
 	ceiling_tests();
+	battery_tests();
 	printf("lga_cpufreq_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

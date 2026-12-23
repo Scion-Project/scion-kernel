@@ -22,8 +22,9 @@ void hakios_lga_gpu_survey(void);
 
 /* hakios.lga_gpu_irq.c: the GPU's interrupt taken, once the core is on, or given back, before it goes off */
 void hakios_lga_gpu_irq(bool on);
-/* ... a sleep until the firmware may have something to say, a millisecond at most. For one thread */
-void hakios_lga_gpu_nap(void);
+/* ... a sleep until the firmware may have something to say or hakios_lga_gpu_wake(), `ms` at most. For one thread */
+void hakios_lga_gpu_sleep(uint32_t ms);
+void hakios_lga_gpu_wake(void);
 /* ... how many have come */
 uint32_t hakios_lga_gpu_irqs(void);
 
@@ -36,7 +37,8 @@ void hakios_lga_gpu_service(uint32_t mode);
 void hakios_lga_gpu_boot(uint32_t mode);
 
 /* hakios.lga_gpu_work.c, with the firmware running and answering. 7: page tables made, used and taken back.
- * 8: ... and jobs sent through two queues. 9: ... and the firmware restarted, and jobs sent again. Waits */
+ * 8: ... and jobs sent through two queues. 9: ... and the firmware restarted, and jobs sent again. 10 to 12: ... and a
+ * shader, a picture, one on the display. Waits. 13: behind 8's, programs may come, and this does not return */
 struct lga_gpu_boot_hw;
 struct lga_gpu_boot_state;
 void hakios_lga_gpu_work(uint32_t mode, const struct lga_gpu_boot_hw *hw, struct lga_gpu_boot_state *boot);
