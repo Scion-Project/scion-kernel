@@ -344,6 +344,9 @@ drivers/camera/lga/sensor/hakios.lga_cam_table.h bsd/dev/hakios.lga_cam_table.h
 drivers/camera/lga/lens/hakios.lga_cam_lens.c bsd/dev/hakios.lga_cam_lens.c optional scion_frankel
 drivers/camera/lga/lens/hakios.lga_cam_lens.h bsd/dev/hakios.lga_cam_lens.h
 drivers/camera/lga/lens/hakios.lga_lens.h bsd/dev/hakios.lga_lens.h
+drivers/camera/lga/factory/hakios.lga_cam_factory.c bsd/dev/hakios.lga_cam_factory.c optional scion_frankel
+drivers/camera/lga/factory/hakios.lga_cam_factory.h bsd/dev/hakios.lga_cam_factory.h
+drivers/camera/lga/factory/hakios.lga_factory.h bsd/dev/hakios.lga_factory.h
 drivers/camera/lga/live/hakios.lga_cam_live.c bsd/dev/hakios.lga_cam_live.c optional scion_frankel
 drivers/camera/lga/live/hakios.lga_cam_live.h bsd/dev/hakios.lga_cam_live.h
 drivers/camera/lga/live/hakios.lga_cam_view.h bsd/dev/hakios.lga_cam_view.h

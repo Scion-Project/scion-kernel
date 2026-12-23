@@ -409,3 +409,6 @@ Fetched at build time, never committed:
   Samsung modem's IMS messages, of a data context, the first attach and the data profile, and the order of the start in
   userland/src/phone/sit_wire.h and sit_start.c, and the answers of the made-up modem in tools/phone/modem.c, follow its description
   and its simulator. The files are written for Scion, in another language.
+- AltRaw (github.com/zidage/AltRaw, camera_matrices.hpp at abcab50b, Apache-2.0): the two colour matrices of each of the Pixel 10's four
+  cameras in userland/src/camera_sensor.h. Numbers only, no code of it is here; by its own account they come out of the camera profiles
+  that Adobe's DNG Converter carries.

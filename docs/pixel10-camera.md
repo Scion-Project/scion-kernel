@@ -60,7 +60,7 @@ With `lga_camera=8` the driver is the back end of the shared camera core ([camer
   places say which is which, and the log says so once per camera.
 - **Focus is iOS's side's**, by contrast, as on the S9; with `lga_lens=2` the driver puts the lens where the search asks, between the two ends the module's
   factory measured. Without it the frames say that there is no lens to move. The ultra-wide has none.
-- The black level is 64 of 1023, from the phone's own tuning files (by the separate reader). Shading at the corners is not corrected yet.
+- The black level is 64 of 1023, from the phone's own tuning files (by the separate reader). Shading at the corners is corrected only with `lga_cam_factory=2`.
 
 ## The arguments
 
@@ -80,6 +80,8 @@ With `lga_camera=8` the driver is the back end of the shared camera core ([camer
 | `lga_cam_tele=N` | with step 8: how much closer the telephoto's picture is than the main camera's, in hundredths. Without it 447, from the makers' fields of view |
 | `lga_cam_test=1` | with step 7: the sensor's own flat colours in place of what the lens sees. They tell the order of its colours: red `768`, the green on red's lines `512`, the other green `384`, blue `256` |
 | `lga_cam_smmu=1` | with steps 5 to 7: if the front end's SMMU refuses everything after power-up, one bit of it is changed so that addresses pass. Without this argument such a run ends |
+| `lga_cam_factory=1` | with any step that switches a camera on: what the factory measured of its module is read, once, and judged. The log says whether it is believable, and no number of it |
+| `lga_cam_factory=2` | ... and given to iOS's camera program, which moves the white balance's lights to the module's own and corrects its shading |
 | **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4, 7 and 8 stop without it |
 
 All need `lga_cpm=3`; steps 2, 3, 4, 7 and 8 also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
@@ -107,6 +109,8 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **13** run 10 with `lga_lens=2`: the back camera at something 20 cm away, then at the window; a tap on something near | sharp in under a second, both ways | always sharpest at the far end: infinity and the closest are the wrong way round. Sharp in the middle only: the stabiliser does not hold the lens in its middle |
 | **14** run 10 with iOS's camera library of this version: the back camera, pinched slowly from 1x to 6x; then an app that lets one choose the lens | the picture changes to the telephoto's at about 4.5x and stays the same size; the app lists an ultra-wide camera, and its picture is wide | a jump in size at the change: say `lga_cam_tele=` 447 times the size after over the size before. No ultra-wide in the list: its line `the device made` in the log |
 | **15** run 10 with iOS's camera library of this version, each camera in turn: a grey or white card in daylight, then under a lamp; something red, green and blue; the same with `cam_colour=0` and `cam_colour=2` on the command line | one line per camera, `the gn8's colours from its published matrices` (`imx712`, `3j1-tele`, `3j1-front`); the card grey in both lights; red, green and blue stronger than with `0` and not brighter than life | `sensor 0`, or no such line: the library or the kernel is an older one. The card green or pink in every light: the raw samples are not what the matrices were measured on; send a picture of the card with the log. Red and blue changed places: the colours' order (run 8) |
+| **16** run 4's arguments with `lga_cam_factory=1` | for each camera `white under three lights: believable; the shading: believable, as brightness` (or `as a gain`: just as good) | `never written` for all four: the place is wrong. `its checksum does not fit`, front only and the shading only: what the sum covers was guessed wrongly. For the main camera both orders of its bytes were tried. Whatever is not believable is not used |
+| **17** run 15 with `lga_cam_factory=2`: each camera held close before an evenly lit white wall or a sheet of paper, moved a little every second, ten seconds; then the grey card again | `the gn8's factory measurements: its lights taken, its shading taken`, then once per camera `raw frames have 1.0 of the module's shading, after ... views: corrected`; the wall as bright in the corners as in the middle | about `0.0` and `not corrected any more`: the raw frames come corrected from the sensor already, or the grid is something else. Between `0.3` and `0.7`: something in between; send the line. No such line: every view was too bright, too dark or the same. Corners that get worse on one side: the grid is turned or mirrored; send a picture of the wall. `too far from the model's`: the module's lights and the published matrices disagree by more than a quarter |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -116,8 +120,9 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
   first, and an LDO they do not allow stays off. A supply that is found on at another voltage is left alone.
 - **Write any other register of the power chips**, or switch the SLG51002's LDO 8, which nothing on this phone is on.
 - **Stay on after a failure.** Whatever fails, what is on goes off, in the stock order, and the run ends.
-- **Write a calibration memory.** Of the modules' factory memories only the twelve bytes with the two ends of the lens's travel are read, and only with
-  `lga_lens=`. A lens chip is sent only what `lga_lens_may()` allows, register by register: not the registers its own permanent settings are changed with.
+- **Write a calibration memory.** Of the modules' factory memories the twelve bytes with the two ends of the lens's travel are read with `lga_lens=`, the
+  white balance and the shading with `lga_cam_factory=`; never the first bytes, with the serial number. The numbers are one phone's own: they are not
+  logged, not stored, and only iOS's camera program and root can ask for them. A lens chip is sent only what `lga_lens_may()` allows, register by register: not the registers its own permanent settings are changed with.
 - **Send a lens past the two ends its module's factory measured**, or drive one whose ends are not believable or that does not follow.
 - **Write outside the front end's own blocks that are named in `frontend/hakios.lga_fe.h`**, or give its writer an address that is not one of this
   driver's own pieces of memory. That memory is never given back, and a front end whose writer did not stop keeps its power.
@@ -136,6 +141,9 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 - In which order does the main lens chip give its bytes, and does its module's travel fit in 12 bits? (run 11)
 - Does the front's lens take 14 bits? Its two ends say so when one is above 4095. (run 11)
 - Do the published colour matrices fit these raw samples: is a grey card grey, in daylight and under a lamp? (run 15)
+- Are the modules' factory measurements where they were said to be, and do the two that have a checksum fit it? (run 16)
+- Is the shading grid a brightness, does it lie the same way up as the picture, and do the raw frames still have that shading? The first is judged from the
+  numbers, the last from the first frames, the way up by nothing but a look at a wall. (run 17)
 - Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
 
 ## iOS's side
@@ -156,7 +164,20 @@ the line of lights the white balance keeps to. They are the model's, not one pho
 | `cam_colour=1` | the default: the file, else the table |
 | `cam_colour=2` | a guess of usual strength that is no sensor's own, to compare with. A sensor without a row gets it too |
 
+**The module's own measurements** (`lga_cam_factory=2`). The factory looked at a white through each module under 5800, 4000 and 3100 K, and at a flat field at
+17 x 13 points for each colour. `drivers/camera/lga/factory/` reads both and believes them only if they look like a camera's: the ratios are those of the
+levels beside them, warmer light is redder, neighbours are near one another, the extreme is near the middle and the same way in all four colours.
+Then `userland/src/camera_factory.c`:
+
+- moves the published lights by what the module differs from the model, if that is no more than a quarter; else they stay;
+- corrects the shading, at most four times, for the part of the lens's picture the frame shows;
+- **checks that against the raw frames**: how much darker the frame is towards its edges is held to how much darker the grid says it should be. Evenly lit
+  views count for much and streets for little; when enough of them agree, the log says which part of the shading the frames have, and
+  under 0.4 the correction is switched off for as long as the program runs.
+
+A tuning file's own shading, if it has one, wins. The light the grid was measured under is not known; it is used for all.
+
 ## What is next
 
 The Camera app's 0.5x: iOS has it only on a camera made of several (`Back Triple Camera`), whose streams have to run at the same time and in step; this
-driver runs one sensor at a time. Then shading, the flash with a photograph, the stabilisers.
+driver runs one sensor at a time. Then the flash with a photograph, the stabilisers.
