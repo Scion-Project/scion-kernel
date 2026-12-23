@@ -228,6 +228,7 @@ COHTEST_DELAY	arg	cohtest_delay	User space	k	hakios.exynos_m3.c
 CONSOLE_QUIET	arg	console_quiet	User space	k	1003-avf-console-quiet.patch	
 CORE0	arg	core0	Loader	kl	loader.c,psci_smp.c	the kernel's box for this core (above), if it has one, and only with a kernel on another core to watch
 CORE1	arg	core1	Loader	l	loader.c	core 1, which S-Boot uses for its own display work, listed for the kernel all the same
+COW_MB	arg	cow_mb	User space	k	hakios.overlay_dev.c	
 CP	arg	cp	User space	k	hakios.shannon.c	
 CP_APN	arg	cp_apn	User space	k	hakios.shannon.c	the access point name stage 6 asks the data context for (the operator's published default; none: no stage 6)
 CP_DELAY	arg	cp_delay	User space	k	hakios.shannon.c	seconds after the boot before the modem's driver does anything (30), so that its lines are in the log
@@ -994,6 +995,8 @@ UFSRW	arg	ufsrw	User space	k	herolte_ufs.c,sweet_ufs.c
 UFSWAIT	arg	ufswait	User space	k	herolte_ufs.c,sweet_ufs.c	
 UI_CPU0	arg	ui_cpu0	CPU, memory and boot	k	(patch)	
 UI_LITE	arg	ui_lite	User space	u	inject_sb.c	the system's own "Reduce Transparency" and "Reduce Motion" (Settings, Accessibility), for this
+USB_DISK	arg	usb_disk	USB	k	hakios.usb_disk.c	the device gets a third interface for it, beside the serial port with the log (hakios.usb_acm.h)
+USB_DISK_WAIT	arg	usb_disk_wait	USB	k	hakios.usb_disk.c	how many seconds the start waits for the computer (300); once a root is mounted it waits without end
 USB_GADGET	arg	usb_gadget	USB	k	hakios.dwc3.c,starlte_muic.c	the steps (0, or none: nothing)
 USB_GADGET_CLK	arg	usb_gadget_clk	USB	k	hakios.dwc3.c	the glue may open a clock the boot left shut (Android's mux, divider and gate)
 USB_GADGET_CRLF	arg	usb_gadget_crlf	USB	k	hakios.dwc3.c	send the log's line ends as they are (LF) rather than CR LF

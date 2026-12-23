@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1235 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1240 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (111)
+# Drivers built in (113)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -283,6 +283,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_crypto.c, hakios.ufshc_encrypt.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_serial.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
 CONFIG_HAKIOS_UFS=y
 
+# a root file system that is only read, its writes kept in memory and gone at the next start, for runs that may write ... [hakios.overlay_dev.c; requires CONFIG_HAKIOS_UFS]
+# CONFIG_HAKIOS_RAM_ROOT is not set
+
 # the Pixel 10's security processor as the holder of the key the UFS host encrypts the iOS partition with ... [hakios.ufs_encrypt_gsa.c; requires CONFIG_HAKIOS_UFS, CONFIG_HAKIOS_LGA_GSA]
 # CONFIG_HAKIOS_UFS_ENCRYPT_GSA is not set
 
@@ -294,6 +297,9 @@ CONFIG_HAKIOS_EXYNOS_SD=y
 
 # a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
+
+# a disk image that a computer serves over the USB cable (tools/usb-disk.py), only read, as the root: usb_disk=1 ... [hakios.usb_disk.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_RAM_ROOT]
+# CONFIG_HAKIOS_USB_DISK is not set
 
 # the Galaxy S9's USB port, the SoC's half for USB_GADGET: the Exynos 9810's PMU isolation, clocks and USB 2.0 PHY ... [hakios.exynos_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_USB is not set
@@ -2500,7 +2506,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (390)
+# User space (391)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2790,6 +2796,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by 1003-avf-console-quiet.patch (kernel)
 # CONFIG_CONSOLE_QUIET is not set
+
+# read by hakios.overlay_dev.c (kernel)
+# CONFIG_COW_MB is not set
 
 # read by hakios.shannon.c (kernel)
 # CONFIG_CP is not set
@@ -3751,7 +3760,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (12)
+# USB (14)
 #
 
 # read by hakios.usb_devsh.c (kernel)
@@ -3762,6 +3771,12 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the port read and every change said
 # CONFIG_LGA_USBC is not set
+
+# the device gets a third interface for it, beside the serial port with the log (hakios.usb_acm.h)
+# CONFIG_USB_DISK is not set
+
+# how many seconds the start waits for the computer (300); once a root is mounted it waits without end
+# CONFIG_USB_DISK_WAIT is not set
 
 # the steps (0, or none: nothing)
 # CONFIG_USB_GADGET is not set
