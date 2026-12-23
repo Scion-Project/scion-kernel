@@ -201,6 +201,10 @@ jobs:
         run: sh tools/sbmg-test.sh
       - name: The drivers are kept by subsystem, every one is in drivers/map, and drivers/*/conf builds each exactly once
         run: python3 tools/drivers-check.py
+      - name: "Every hakios header a copied driver includes is copied too (drivers/map, profiles/ios-27.copy) - the kernel is built on a Mac only, so a header missing from a list was seen by nothing here; and the lists without one must fail"
+        run: |
+          python3 tools/copy-check-test.py
+          python3 tools/copy-check.py
       - name: Every script tools/make-kernel.sh runs is in the tree (make kernel stopped at two never committed), and a copy calling a missing one fails
         run: sh tools/make-kernel-refs-test.sh
       - name: The architecture's rules - no new file over 800 lines in drivers/ or socs/, allowances only shrink, codecs include no kernel header and have a host test
