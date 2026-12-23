@@ -9,7 +9,7 @@
  *
  * The arithmetic is integer only: the CPU path's own tables (tables.c, mo_conv_lut_fill) in one R16Uint texture,
  * the lookup atlas, and held/ycbcr.h's fixed-point maths over 32-bit lanes, so a GPU result is the CPU path's, bit for
- * bit. held/conv_body.h holds the arithmetic once; src/convert.c builds it as NIR (the built-in fragment function
+ * bit. held/conv_body.h holds the arithmetic once; src/mesa/convert.c builds it as NIR (the built-in fragment function
  * MM_FS_CONVERT) and as C (mm_conv_emulate, which the tests run against the CPU path).
  *
  * Textures of a conversion pass, the fragment stage's: 0 the atlas, 1 the first source (a plane, or the shadow), 2 the
@@ -89,11 +89,10 @@ extern unsigned mm_conv_mutation;
 /* Targets and their formats (MTLPixelFormat) for a key; the count. */
 unsigned mm_conv_targets(const struct mm_conv_key *key, uint64_t formats[2]);
 
-struct mm_device;
-struct mm_shader;
-struct pan_varying_layout;
-/* The NIR of the key's fragment function, compiled for the device (encoder.c: a pipeline's MM_FS_CONVERT) */
-bool mm_conv_compile(struct mm_device *dev, const struct mm_conv_key *key, const struct pan_varying_layout *vs_layout,
-                     struct mm_shader *out);
+struct nir_shader;
+struct nir_shader_compiler_options;
+/* The NIR of the key's fragment function (a pipeline's MM_FS_CONVERT), for the back end's compiler; NULL with the error
+ * set */
+struct nir_shader *mm_conv_nir(const struct mm_conv_key *key, const struct nir_shader_compiler_options *options);
 
 #endif

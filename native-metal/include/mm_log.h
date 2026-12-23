@@ -17,6 +17,8 @@ extern "C" {
 extern int mm_verbose;
 /* Where MM_VERBOSE's lines go: the file MM_LOG_FILE names (capped by MM_LOG_MAX_MB), else standard error. */
 FILE *mm_verbose_out(void);
+/* MM_LOG_FILE as it is now, opened: a back end's device does it */
+void mm_log_open(void);
 /* N10's experiment switches the command buffers read (src/encoder.c): MM_PASS_LIMIT, MM_HANG_REPORTS */
 uint32_t mm_switch_pass_limit(void);
 unsigned mm_switch_hang_reports(void);

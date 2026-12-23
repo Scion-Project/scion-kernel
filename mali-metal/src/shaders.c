@@ -11,6 +11,7 @@
  */
 #include <string.h>
 
+#include "held/conv.h"
 #include "mm_private.h"
 #include "mmt_tables.h"
 
@@ -255,7 +256,7 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
    return mm_compile_nir(dev, nir, vs_layout, vs_layout_out, out);
 }
 
-/* A built-in function's NIR (this file's, src/convert.c's) through the pipeline above: preprocess, postprocess,
+/* A built-in function's NIR (this file's, native-metal/src/mesa/convert.c's) through the pipeline above: preprocess, postprocess,
  * compile, upload; freed here. */
 bool
 mm_compile_nir(struct mm_device *dev, nir_shader *nir, const struct pan_varying_layout *vs_layout,
@@ -314,4 +315,12 @@ mm_compile_nir(struct mm_device *dev, nir_shader *nir, const struct pan_varying_
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);
    }
    return true;
+}
+
+bool
+mm_conv_compile(struct mm_device *dev, const struct mm_conv_key *key, const struct pan_varying_layout *vs_layout,
+                struct mm_shader *out)
+{
+   nir_shader *nir = mm_conv_nir(key, mm_air_nir_options(MESA_SHADER_FRAGMENT));
+   return nir && mm_compile_nir(dev, nir, vs_layout, NULL, out);
 }

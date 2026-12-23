@@ -18,13 +18,7 @@
  * every load (an entry that does not match is a miss, and is rewritten). Writes go to a temporary file renamed into
  * place, so a reader never sees half an entry.
  */
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "mm_private.h"
 
@@ -32,8 +26,6 @@
 #include "compiler/nir/nir_format_convert.h"
 #include "lib/pan_blend.h"
 #include "lib/pan_shader.h"
-#include "nir_air.h"
-#include "util/half_float.h"
 #include "util/hash_table.h"
 #include "util/mesa-blake3.h"
 #include "util/ralloc.h"
@@ -46,33 +38,6 @@
                             * buffers (the trailer's table and buffer words); 7: fragment functions reserve FAU
                             * words 0-3 (the blend colour); 8: texture size queries through the driver's table
                             * (the trailer's texture word) */
-static const char mm_cache_magic[8] = "mmshade1";
-
-struct mm_air_library {
-   void *ctx;
-   unsigned count;
-   const char **names;
-   const void **bitcode;
-   size_t *size;
-};
-
-struct mm_air_function {
-   void *ctx;
-   const void *bitcode;
-   size_t size;
-   const char *entry;
-   mesa_shader_stage stage;
-   struct air_shader_info info; /* the interface: stage, varyings, attributes, resources */
-   struct air_constant_value *constants;
-   unsigned num_constants;
-   /* specialized (nmb_function_new_specialized): the values, and the hash of (bitcode, entry, values) for the key */
-   struct air_function_constant_value *fc_values;
-   unsigned num_fc_values;
-   bool specialized;
-   bool visible; /* MM_VISIBLE: a visible function, held only (stage MESA_SHADER_NONE, no interface) */
-   bool reads_position; /* a fragment function that reads its [[position]] (mm_air_lower_position) */
-   uint8_t fc_hash[32];
-};
 
 /* P5: what a function can read of each constant buffer, by Metal index: its `air.buffer_size` (a `constant T &`), 0
  * where Apple's metadata gives none (a pointer the function indexes, an argument buffer's member) or two resources
@@ -370,170 +335,10 @@ mm_entry_code(const struct util_dynarray *binary, struct mm_ubo_ext *ubo, bool *
    return code;
 }
 
-/* ---- samplers -------------------------------------------------------------------------------------------- */
-
-unsigned
-mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding *out, unsigned max)
-{
-   unsigned n = 0;
-   for (unsigned i = 0; fn && i < fn->info.num_resources && n < max; i++) {
-      const struct air_resource *r = &fn->info.resources[i];
-      struct mm_air_binding b = {.index = r->index, .size = r->size, .air_kind = r->kind, .type_name = r->type_name};
-      switch (r->kind) {
-      case AIR_RESOURCE_CONSTANT_BUFFER:
-      case AIR_RESOURCE_DEVICE_BUFFER:
-         b.kind = 0;
-         break;
-      case AIR_RESOURCE_TEXTURE:
-         b.kind = 1;
-         b.one_d = r->type_name && strstr(r->type_name, "texture1d");
-         break;
-      case AIR_RESOURCE_SAMPLER:
-         if (r->inline_sampler)
-            continue; /* the function's own (constexpr) sampler */
-         b.kind = 2;
-         break;
-      default:
-         continue;
-      }
-      out[n++] = b;
-   }
-   return n;
-}
-
-/* A `constexpr sampler` is a module global holding a state word (air_decode_sampler_state); the translator gives it
- * the sampler index past the API's. Its fields into MTLSamplerDescriptor's values, as air_metal.c's
- * sampler_state_from_air: the word's compare_func is NOT MTLCompareFunction's order (its default, 8, is never). */
-bool
-mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
-                         struct mm_own_sampler states[MM_MAX_TEXTURES])
-{
-   static const uint32_t address[] = {
-      [AIR_SAMPLER_CLAMP_TO_ZERO] = 4,   /* MTLSamplerAddressModeClampToZero */
-      [AIR_SAMPLER_CLAMP_TO_EDGE] = 0,   /* ClampToEdge */
-      [AIR_SAMPLER_REPEAT] = 2,          /* Repeat */
-      [AIR_SAMPLER_MIRRORED_REPEAT] = 3, /* MirrorRepeat */
-      [AIR_SAMPLER_CLAMP_TO_BORDER] = 5, /* ClampToBorderColor */
-   };
-   static const uint32_t compare[] = {0, 1, 3, 4, 6, 2, 5, 7, 0}; /* none, less, ..., always, never */
-   *api = *own = 0;
-   for (unsigned i = 0; fn && i < fn->info.num_resources; i++) {
-      const struct air_resource *r = &fn->info.resources[i];
-      if (r->kind != AIR_RESOURCE_SAMPLER)
-         continue;
-      if (r->index >= MM_MAX_TEXTURES) {
-         mm_set_error("mali-metal: not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
-         return false;
-      }
-      if (!r->inline_sampler) {
-         *api |= 1u << r->index;
-         continue;
-      }
-      const struct air_sampler_state *a = &r->sampler;
-      bool ok = a->mag_filter <= AIR_SAMPLER_LINEAR && a->min_filter <= AIR_SAMPLER_LINEAR &&
-                a->mip_filter <= AIR_SAMPLER_MIP_LINEAR && a->compare_func < ARRAY_SIZE(compare) &&
-                a->border_color <= 2;
-      for (unsigned c = 0; c < 3; c++)
-         ok = ok && a->address[c] < ARRAY_SIZE(address);
-      if (!ok) {
-         mm_set_error("mali-metal: not supported: %s's own sampler %u (filters %u/%u/%u, address %u/%u/%u, compare %u, "
-                      "border %u)", fn->entry, r->index, a->min_filter, a->mag_filter, a->mip_filter, a->address[0],
-                      a->address[1], a->address[2], a->compare_func, a->border_color);
-         return false;
-      }
-      *own |= 1u << r->index;
-      states[r->index] = (struct mm_own_sampler){
-         .min_filter = a->min_filter, .mag_filter = a->mag_filter, .mip_filter = a->mip_filter,
-         .address = {address[a->address[0]], address[a->address[1]], address[a->address[2]]},
-         .compare = compare[a->compare_func], .max_anisotropy = a->max_anisotropy ? a->max_anisotropy : 1,
-         .border_color = a->border_color, .lod_min = _mesa_half_to_float(a->lod_min),
-         .lod_max = _mesa_half_to_float(a->lod_max), .normalized = !a->pixel_coord,
-      };
-   }
-   return true;
-}
-
-static const nir_shader_compiler_options *
+const nir_shader_compiler_options *
 mm_air_nir_options(mesa_shader_stage stage)
 {
    return pan_get_nir_shader_compiler_options(6, stage == MESA_SHADER_NONE ? MESA_SHADER_FRAGMENT : stage, false);
-}
-
-/* ---- libraries and functions ------------------------------------------------------------------------------- */
-
-struct mm_air_library *
-mm_air_library_new(const void *bytes, size_t size, bool bare_air)
-{
-   if (!bytes || !size) {
-      mm_set_error("mali-metal: an empty library");
-      return NULL;
-   }
-   void *ctx = ralloc_context(NULL);
-   struct mm_air_library *l = rzalloc(ctx, struct mm_air_library);
-   l->ctx = ctx;
-   void *copy = ralloc_memdup(ctx, bytes, size);
-   if (bare_air) {
-      /* One module: its entry point is its name. */
-      struct air_shader_info info;
-      const char *err = NULL;
-      struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
-      if (!air_to_nir(ctx, copy, size, NULL, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, &err)) {
-         /* MM_VISIBLE: a module of one visible function is a library of that function (mm_air_function_new) */
-         const char *serr = NULL;
-         memset(&info, 0, sizeof(info));
-         if (mm_switch_visible() && air_module_stage(ctx, copy, size, NULL, &serr) == MESA_SHADER_NONE)
-            info.entry_point = air_module_entry_point(ctx, copy, size);
-         if (!info.entry_point) {
-            mm_set_error("mali-metal: not supported: AIR module: %s", err ? err : "unreadable");
-            ralloc_free(ctx);
-            return NULL;
-         }
-      }
-      l->count = 1;
-      l->names = ralloc_array(ctx, const char *, 1);
-      l->bitcode = ralloc_array(ctx, const void *, 1);
-      l->size = ralloc_array(ctx, size_t, 1);
-      l->names[0] = ralloc_strdup(ctx, info.entry_point);
-      l->bitcode[0] = copy;
-      l->size[0] = size;
-      return l;
-   }
-   struct air_metallib lib;
-   const char *err = NULL;
-   if (!air_metallib_parse(ctx, copy, size, &lib, &err)) {
-      mm_set_error("mali-metal: not supported: metallib: %s", err ? err : "unreadable");
-      ralloc_free(ctx);
-      return NULL;
-   }
-   l->count = lib.num_functions;
-   l->names = ralloc_array(ctx, const char *, lib.num_functions);
-   l->bitcode = ralloc_array(ctx, const void *, lib.num_functions);
-   l->size = ralloc_array(ctx, size_t, lib.num_functions);
-   for (unsigned i = 0; i < lib.num_functions; i++) {
-      l->names[i] = lib.functions[i].name;
-      l->bitcode[i] = lib.functions[i].bitcode;
-      l->size[i] = lib.functions[i].bitcode_size;
-   }
-   return l;
-}
-
-void
-mm_air_library_destroy(struct mm_air_library *l)
-{
-   if (l)
-      ralloc_free(l->ctx);
-}
-
-unsigned
-mm_air_library_count(const struct mm_air_library *l)
-{
-   return l->count;
-}
-
-const char *
-mm_air_library_name(const struct mm_air_library *l, unsigned i)
-{
-   return i < l->count ? l->names[i] : NULL;
 }
 
 /* Metal's [[position]] in a fragment function is the pixel's centre, (x + 0.5, y + 0.5) at sample rate off: the
@@ -586,232 +391,14 @@ mm_air_lower_clip_distance(nir_shader *nir, const struct pan_varying_layout *vs_
    return true;
 }
 
-struct mm_air_function *
-mm_air_function_new(const struct mm_air_library *l, const char *name)
-{
-   unsigned i = 0;
-   while (i < l->count && (!name || strcmp(l->names[i], name)))
-      i++;
-   if (i == l->count) {
-      mm_set_error("mali-metal: no function \"%s\" in the library", name ? name : "(null)");
-      return NULL;
-   }
-   void *ctx = ralloc_context(NULL);
-   struct mm_air_function *f = rzalloc(ctx, struct mm_air_function);
-   f->ctx = ctx;
-   f->bitcode = ralloc_memdup(ctx, l->bitcode[i], l->size[i]); /* a function outlives its library */
-   f->size = l->size[i];
-   f->entry = ralloc_strdup(ctx, l->names[i]);
-   const char *err = NULL;
-   struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
-   nir_shader *iface =
-      air_to_nir(ctx, f->bitcode, f->size, f->entry, &opts, mm_air_nir_options(MESA_SHADER_FRAGMENT), &f->info, &err);
-   if (!iface) {
-      /* MM_VISIBLE: a visible function ([[visible]], [[stitchable]]: no stage, no interface) is one to hold, as
-       * Metal's MTLFunctionTypeVisible is: what a library hands out and a stitched library names. No pipeline is
-       * made of one (each refuses by the stage); a stitched kernel is a module of its own, which holds their code. */
-      const char *serr = NULL;
-      if (mm_switch_visible() && air_module_stage(ctx, f->bitcode, f->size, NULL, &serr) == MESA_SHADER_NONE) {
-         memset(&f->info, 0, sizeof(f->info));
-         f->info.stage = MESA_SHADER_NONE;
-         f->stage = MESA_SHADER_NONE;
-         f->visible = true;
-         return f;
-      }
-      mm_set_error("mali-metal: not supported: function %s: %s", f->entry, err ? err : "unreadable");
-      ralloc_free(ctx);
-      return NULL;
-   }
-   f->stage = f->info.stage;
-   f->reads_position =
-      f->stage == MESA_SHADER_FRAGMENT && BITSET_TEST(iface->info.system_values_read, SYSTEM_VALUE_FRAG_COORD);
-   /* Function constants: the module's own list, each at zero until nmb_function_new_specialized (M2) gives values. */
-   f->num_constants = air_module_function_constants(ctx, f->bitcode, f->size, &f->constants);
-   return f;
-}
-
-struct mm_air_function *
-mm_air_function_specialize(const struct mm_air_library *l, const char *name, const struct mm_function_constant *values,
-                           unsigned count)
-{
-   struct mm_air_function *f = mm_air_function_new(l, name);
-   if (!f)
-      return NULL;
-   f->fc_values = rzalloc_array(f->ctx, struct air_function_constant_value, count ? count : 1);
-   for (unsigned i = 0; i < count; i++) {
-      f->fc_values[i].index = values[i].index;
-      f->fc_values[i].name = values[i].name ? ralloc_strdup(f->ctx, values[i].name) : NULL;
-      f->fc_values[i].type = values[i].type;
-      memcpy(f->fc_values[i].bytes, values[i].bytes, sizeof(f->fc_values[i].bytes));
-   }
-   f->num_fc_values = count;
-   f->specialized = true;
-   /* air_function_constants_hash checks what Metal checks: every required constant set, each value's type */
-   const char *err = NULL;
-   if (!air_function_constants_hash(f->ctx, f->bitcode, f->size, f->entry, f->fc_values, count, f->fc_hash, &err)) {
-      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
-                   err ? err : "refused");
-      mm_air_function_destroy(f);
-      return NULL;
-   }
-   /* The interface is the one these values give: a varying, a target or a resource under a predicate is there or
-    * not by them (mm_air_function_new's is read with every constant at zero), and a pipeline links by it. */
-   struct air_to_nir_options opts = {.interface_only = true, .interface_inline_samplers = true};
-   struct air_shader_info info;
-   if (!f->visible && !air_to_nir_specialized(f->ctx, f->bitcode, f->size, f->entry, &opts,
-                                              mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, f->fc_values, count,
-                                              &err)) {
-      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
-                   err ? err : "refused");
-      mm_air_function_destroy(f);
-      return NULL;
-   }
-   if (!f->visible)
-      f->info = info;
-   return f;
-}
-
-unsigned
-mm_air_function_constant_count(const struct mm_air_function *f)
-{
-   return f->num_constants;
-}
-
-void
-mm_air_function_destroy(struct mm_air_function *f)
-{
-   if (f)
-      ralloc_free(f->ctx);
-}
-
-const char *
-mm_air_function_name(const struct mm_air_function *f)
-{
-   return f && f->entry ? f->entry : "?";
-}
-
-uint64_t
-mm_air_function_type(const struct mm_air_function *f)
-{
-   switch (f->stage) {
-   case MESA_SHADER_VERTEX:
-      return 1; /* MTLFunctionTypeVertex */
-   case MESA_SHADER_FRAGMENT:
-      return 2;
-   case MESA_SHADER_COMPUTE:
-      return 3; /* MTLFunctionTypeKernel */
-   default:
-      return f->visible ? 5 /* MTLFunctionTypeVisible */ : 0;
-   }
-}
-
-/* ---- the disk cache ---------------------------------------------------------------------------------------- */
-
-struct mm_cache_header {
-   char magic[8];
-   uint32_t version, info_size, layout_size, code_size;
-   blake3_hash key;
-   blake3_hash sum; /* of what follows the header */
-};
-
 void
 mm_device_set_cache(struct mm_device *dev, const char *dir)
 {
-   dev->cache[0] = 0;
-   if (!dir || !*dir)
-      return;
-   char path[sizeof(dev->cache)];
-   if (snprintf(path, sizeof(path), "%s/mali-metal", dir) >= (int)sizeof(path))
-      return;
-   if (mkdir(path, 0755) != 0 && errno != EEXIST)
-      return;
-   memcpy(dev->cache, path, sizeof(path));
-}
-
-static void
-mm_cache_path(const struct mm_device *dev, const blake3_hash key, char *out, size_t size)
-{
-   char hex[BLAKE3_HEX_LEN];
-   _mesa_blake3_format(hex, key);
-   snprintf(out, size, "%s/%s.bin", dev->cache, hex);
-}
-
-static bool
-mm_cache_load(struct mm_device *dev, const blake3_hash key, struct pan_shader_info *info,
-              struct pan_varying_layout *layout, struct util_dynarray *code)
-{
-   if (!dev->cache[0])
-      return false;
-   char path[600];
-   mm_cache_path(dev, key, path, sizeof(path));
-   FILE *f = fopen(path, "rb");
-   if (!f)
-      return false;
-   struct mm_cache_header h;
-   bool ok = fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, mm_cache_magic, sizeof(h.magic)) &&
-             h.version == MM_CACHE_VERSION && h.info_size == sizeof(*info) && h.layout_size == sizeof(*layout) &&
-             h.code_size > 0 && h.code_size < (64u << 20) && !memcmp(h.key, key, sizeof(blake3_hash));
-   void *code_bytes = ok ? malloc(h.code_size) : NULL;
-   ok = ok && code_bytes && fread(info, sizeof(*info), 1, f) == 1 && fread(layout, sizeof(*layout), 1, f) == 1 &&
-        fread(code_bytes, h.code_size, 1, f) == 1 && fgetc(f) == EOF;
-   fclose(f);
-   if (ok) {
-      struct mesa_blake3 b;
-      blake3_hash sum;
-      _mesa_blake3_init(&b);
-      _mesa_blake3_update(&b, info, sizeof(*info));
-      _mesa_blake3_update(&b, layout, sizeof(*layout));
-      _mesa_blake3_update(&b, code_bytes, h.code_size);
-      _mesa_blake3_final(&b, sum);
-      ok = !memcmp(sum, h.sum, sizeof(sum));
-   }
-   if (ok) {
-      util_dynarray_append_array(code, uint8_t, code_bytes, h.code_size);
-      dev->cache_hits++;
-   } else {
-      memset(info, 0, sizeof(*info));
-      memset(layout, 0, sizeof(*layout));
-   }
-   free(code_bytes);
-   return ok;
-}
-
-static void
-mm_cache_store(struct mm_device *dev, const blake3_hash key, const struct pan_shader_info *info,
-               const struct pan_varying_layout *layout, const struct util_dynarray *code)
-{
-   if (!dev->cache[0])
-      return;
-   struct mm_cache_header h = {
-      .version = MM_CACHE_VERSION,
-      .info_size = sizeof(*info),
-      .layout_size = sizeof(*layout),
-      .code_size = code->size,
-   };
-   memcpy(h.magic, mm_cache_magic, sizeof(h.magic));
-   memcpy(h.key, key, sizeof(blake3_hash));
-   struct mesa_blake3 b;
-   _mesa_blake3_init(&b);
-   _mesa_blake3_update(&b, info, sizeof(*info));
-   _mesa_blake3_update(&b, layout, sizeof(*layout));
-   _mesa_blake3_update(&b, code->data, code->size);
-   _mesa_blake3_final(&b, h.sum);
-
-   char path[600], tmp[640];
-   mm_cache_path(dev, key, path, sizeof(path));
-   /* the process's and this store's: two threads storing one key (pipelines are made on several) write two files */
-   static unsigned stores;
-   snprintf(tmp, sizeof(tmp), "%s.%d.%u.tmp", path, (int)getpid(), __atomic_add_fetch(&stores, 1, __ATOMIC_RELAXED));
-   FILE *f = fopen(tmp, "wb");
-   if (!f)
-      return;
-   bool ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(info, sizeof(*info), 1, f) == 1 &&
-             fwrite(layout, sizeof(*layout), 1, f) == 1 && fwrite(code->data, code->size, 1, f) == 1;
-   ok = fclose(f) == 0 && ok;
-   if (ok && rename(tmp, path) == 0)
-      dev->cache_stores++;
-   else
-      unlink(tmp);
+   dev->cache.driver = "mali-metal";
+   dev->cache.version = MM_CACHE_VERSION;
+   dev->cache.info_size = sizeof(struct pan_shader_info);
+   dev->cache.layout_size = sizeof(struct pan_varying_layout);
+   mm_shader_cache_open(&dev->cache, dir);
 }
 
 /* ---- compiling ------------------------------------------------------------------------------------------- */
@@ -1041,35 +628,6 @@ lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
       v = nir_trim_vector(b, v, intr->def.num_components);
    }
    nir_def_replace(&intr->def, v);
-   return true;
-}
-
-/* MTLPipelineOptionFailOnBinaryArchiveMiss with archives listed (native-metal/src/pipeline): this thread's creation may use what the
- * shader cache holds and nothing else; a function it would have to compile is a miss (a failure, not a refusal),
- * which the caller answers as Metal does: nil and an error, after which CoreAnimation makes the pipeline again
- * without the option (N7.1's journal: each miss followed by the plain creation). */
-static _Thread_local bool mm_cache_only, mm_cache_missed;
-
-void
-mm_set_cache_only(bool on)
-{
-   mm_cache_only = on;
-   mm_cache_missed = false;
-}
-
-bool
-mm_cache_only_missed(void)
-{
-   return mm_cache_missed;
-}
-
-static bool
-mm_cache_only_miss(const struct mm_air_function *fn)
-{
-   if (!mm_cache_only)
-      return false;
-   mm_cache_missed = true;
-   mm_set_error("mali-metal: a binary archive miss: function %s is not in the shader cache", fn->entry);
    return true;
 }
 
@@ -1334,8 +892,8 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
    memset(out, 0, sizeof(*out));
    memset(&layout, 0, sizeof(layout));
 
-   bool hit = mm_cache_load(dev, key, &out->info, &layout, &binary);
-   if (hit && !mm_cache_only) {
+   bool hit = mm_shader_cache_load(&dev->cache, key, &out->info, &layout, &binary);
+   if (hit && !mm_shader_cache_only()) {
       /* P7: an entry from before the extents (P6 and earlier) of a function that reads a constant buffer through a
        * pointer: compiled again, once, and stored with them, or every draw of it copies 64 KiB a buffer. P8: the same
        * for a vertex function's device buffers (from before P8), or every draw of it syncs the rest of the buffer. */
@@ -1352,13 +910,13 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
          util_dynarray_clear(&binary);
          memset(&out->info, 0, sizeof(out->info));
          memset(&layout, 0, sizeof(layout));
-         dev->cache_hits--;
+         dev->cache.hits--;
          dev->cache_upgrades++;
          hit = false;
       }
    }
    if (!hit) {
-      if (mm_cache_only_miss(fn))
+      if (mm_shader_cache_only_miss(fn->entry))
          goto fail;
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
@@ -1518,7 +1076,7 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
       util_dynarray_append(&binary, csize);
       util_dynarray_append(&binary, cubo);
       ralloc_free(ctx);
-      mm_cache_store(dev, key, &out->info, &layout, &binary);
+      mm_shader_cache_store(&dev->cache, key, &out->info, &layout, &binary);
       dev->air_compiles++;
       goto compiled;
    fail_ctx:
@@ -1644,8 +1202,8 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
    struct pan_varying_layout layout;
    memset(&layout, 0, sizeof(layout));
 
-   if (!mm_cache_load(dev, key, &out->cs.info, &layout, &binary)) {
-      if (mm_cache_only_miss(fn))
+   if (!mm_shader_cache_load(&dev->cache, key, &out->cs.info, &layout, &binary)) {
+      if (mm_shader_cache_only_miss(fn->entry))
          goto fail;
       void *ctx = ralloc_context(NULL);
       const char *err = NULL;
@@ -1722,7 +1280,7 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       util_dynarray_append(&binary, csize);
       util_dynarray_append(&binary, cubo);
       ralloc_free(ctx);
-      mm_cache_store(dev, key, &out->cs.info, &layout, &binary);
+      mm_shader_cache_store(&dev->cache, key, &out->cs.info, &layout, &binary);
       dev->air_compiles++;
       goto compiled;
    fail_ctx:
