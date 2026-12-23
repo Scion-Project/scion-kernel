@@ -419,7 +419,7 @@ jobs:
         run: sh tools/amp-policy-test.sh
       - name: Memory below an address for the Galaxy S9's 32-bit DMA engines (hakios.lowmem.h), the scan over the RAM beside the page array, which requests only it can serve, and the ceiling check after an allocation with phone 2's cases; fourteen broken variants must fail (sanitizers)
         run: sh tools/lowmem-test.sh
-      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
+      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails, rejects absurd readings and does to the letter what it did before it shared its ladder with the Pixel 10 (sanitizers)
         run: sh tools/thermal-gov-test.sh
       - name: Quieter diagnostics while the Galaxy S9's screen is off (hakios.quiet_diag.h), the UFS log written less often but never a line lost, the governor's lines never more often than today; seven broken variants must fail (sanitizers)
         run: sh tools/quiet-diag-test.sh
@@ -447,7 +447,7 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and fifty-two mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and seventy-four mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h, hakios.gsa_aoc.h) against a model of it, no command but four, no key slot but one and no memory but the always-on core's, and fifty-six mistakes each caught
         run: sh tools/lga-gsa-test.sh
@@ -537,6 +537,8 @@ jobs:
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
+      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the shutdown at the stock limit, the cut-off over it and neither on a broken sensor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and eighty-three mistakes each caught (sanitizers)
+        run: sh tools/lga-thermal-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
       - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)

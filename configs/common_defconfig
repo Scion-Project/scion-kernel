@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1208 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1213 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (103)
+# Drivers built in (104)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -157,7 +157,7 @@ CONFIG_HAKIOS_QMI=y
 # the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1, the SIM and the ... [hakios.mpss.c, hakios.cell.c, hakios.nas.c, hakios.ipa.c; requires CONFIG_HAKIOS_QMI, CONFIG_HAKIOS_UFS]
 CONFIG_HAKIOS_MODEM=y
 
-# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c, hakios.cell_dev.c]
+# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c]
 CONFIG_HAKIOS_CELL=y
 
 # the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
@@ -201,6 +201,9 @@ CONFIG_HAKIOS_MAX77705=y
 
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
+
+# the Pixel 10's temperatures, asked of the Tensor G5's power-management processor (lga_cpm=3): lga_thermal=1 one look ... [hakios.lga_thermal.c, hakios.lga_thermal_act.c, hakios.lga_thermal_watch.c; requires CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_THERMAL is not set
 
 # the Galaxy S9 powered off: PS_HOLD let go in the Exynos 9810's PMU, for the TMU's tmu_off=1 and for a halt ... [hakios.exynos_poweroff.c]
 CONFIG_HAKIOS_EXYNOS_POWEROFF=y
@@ -1886,7 +1889,7 @@ CONFIG_WIFI=y
 # CONFIG_WIFI_WIDE is not set
 
 #
-# Cellular (63)
+# Cellular (62)
 #
 
 # the modem beside the system: its firmware, file systems, IPA, SIM, NAS [needs fw-modem/ from the phone] [requires CONFIG_UFS=2]
@@ -2041,9 +2044,6 @@ CONFIG_MODEM_AGAIN=y
 
 # the link goes down while the modem's line is low, as on Android
 # CONFIG_S5400_SLEEP is not set
-
-# with s5400=8: the telephone is a program's (scion-phoned, docs/pixel10-cellular.md), through /dev/scion-modem
-# CONFIG_S5400_USER is not set
 
 # read by hakios.mpss.c (kernel)
 # CONFIG_SOC_CMD_DB is not set
@@ -2252,7 +2252,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (23)
+# Chip, thermal and PMIC (29)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2281,6 +2281,24 @@ CONFIG_MODEM_AGAIN=y
 
 # started again after a crash, at most N times; 0, the default: it stays off until the next boot
 # CONFIG_LGA_AOC_RESTART is not set
+
+# a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+# CONFIG_LGA_CPM is not set
+
+# one look: every sensor and what the CPM answers, in the log
+# CONFIG_LGA_THERMAL is not set
+
+# read by hakios.lga_thermal.c (kernel)
+# CONFIG_LGA_THERMAL_CUT is not set
+
+# leave every core in use, whatever the temperature
+# CONFIG_LGA_THERMAL_PARK is not set
+
+# read by hakios.lga_thermal.c (kernel)
+# CONFIG_LGA_THERMAL_STOP is not set
+
+# with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+# CONFIG_LGA_THERMAL_WATCH is not set
 
 # only the clock, not the inventory of every block
 # CONFIG_PMIC_LIST is not set
@@ -2431,7 +2449,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (386)
+# User space (385)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2985,9 +3003,6 @@ CONFIG_MODEM_AGAIN=y
 
 # all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 # CONFIG_LGA_CAMERA is not set
-
-# a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
-# CONFIG_LGA_CPM is not set
 
 # not started (the boot loader's picture stays, as before this driver)
 # CONFIG_LGA_DISPLAY is not set
