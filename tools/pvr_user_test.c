@@ -167,7 +167,8 @@ test_take(void)
 	u->end.images = 8;
 	CHECK(pvr_user_pass_take(&p, u));
 	u->end.images = 9;
-	CHECK(!pvr_user_pass_take(&p, u));
+	/* ... and not written behind the array first: the sanitizers take an array at a structure's end for one without */
+	CHECK(!pvr_user_pass_take(&p, u) && p.spill.program == 0);
 	REFUSED(u->end.images = 9); REFUSED(u->spill.images = 9); REFUSED(u->end.images = 2); REFUSED(u->spill.images = 3);
 	REFUSED(u->end.image[0][0] |= 8); REFUSED(u->end.image[0][0] &= ~0x100u); REFUSED(u->end.image[0][0] |= 1u << 9); REFUSED(u->end.image[0][1] |= 4);
 	REFUSED(u->spill.image[1][1] |= 1u << 31); REFUSED(u->end.image[0][2]++); REFUSED(u->end.image[0][2] = 199); REFUSED(u->end.image[0][3]--); REFUSED(u->end.image[0][4] = 1);
@@ -279,6 +280,81 @@ test_again_and_again(void)
 	CHECK(open_client(1, true, false) == 0 && pvr_client_add(&c[1], 0, 0x4000, false, a_piece(1, 0x4000, 0x4000), &h) == 0);
 }
 
+/* a job that was done while the cache was written back for the one before it: that did not write back what this one left */
+static void
+test_done_since(void)
+{
+	struct pvr_user_job k = a_grid();
+	fresh(true);
+	fw.compute = core_grid;
+	fw.hold_write_back = true;
+	CHECK(submit(0, &k) == 0 && k.number == G(1));
+	step();
+	CHECK(c[0].compute.writing == 1 && submit(0, &k) == 0 && k.number == G(2));
+	fw.hold_write_back = false;
+	fw_run(&share);
+	look();
+	CHECK(c[0].compute.queue.done == 2 && pvr_client_job(&c[0], G(1)) == PVR_USER_DONE && pvr_client_job(&c[0], G(2)) == PVR_USER_NOT_YET);
+	step();
+	CHECK(pvr_client_job(&c[0], G(2)) == PVR_USER_DONE);
+	(void)end(0);
+	all_gone();
+}
+
+/* a picture's two halves wait each for its own, and nothing is sent or made too early */
+static void
+test_halves(void)
+{
+	struct pvr_user_job j = a_picture(64, 64), k = a_grid();
+	uint32_t sorted, coloured;
+	fresh(true);
+	fw.compute = core_grid;
+	k.grid.scratch = 5;
+	CHECK(pvr_client_submit(&c[0], &share, &k) == PVR_CLIENT_BAD && c[0].compute.phase == PVR_COMPUTE_NONE);
+	k = a_grid();
+	CHECK(pvr_client_submit(&c[0], &share, &k) == PVR_CLIENT_LATER && c[0].line[1].sent == 0);      /* its first memory, as a picture's */
+	CHECK(submit(0, &k) == 0 && k.number == G(1));
+	fw.hang_job = c[0].compute.queue.id << 16 | 1;
+	sorted = draw.sorted; coloured = draw.coloured;
+	j.pixels.job[0] = G(1);
+	CHECK(submit(0, &j) == 0);
+	step(); step();
+	CHECK(draw.sorted == sorted + 1 && draw.coloured == coloured);
+	j = a_picture(64, 64); j.vertices.job[0] = G(1);
+	CHECK(submit(0, &j) == 0);
+	step(); step();
+	CHECK(draw.sorted == sorted + 1 && draw.coloured == coloured);
+	fw.hang_job = 0;
+	step(); step(); step();
+	CHECK(draw.sorted == sorted + 2 && draw.coloured == coloured + 2);
+	(void)end(0);
+	all_gone();
+}
+
+/* a picture that hung is over at once, and its memory stays where it is for as long as the firmware has the context */
+static void
+test_over_not_gone(void)
+{
+	struct pvr_user_job j = a_picture(64, 64);
+	uint32_t h;
+	fresh(true);
+	CHECK(pvr_client_add(&c[0], 0, 0x4000, false, a_piece(0, 0x4000, 0x4000), &h) == 0 && submit(0, &j) == 0);
+	fw.hang_job = c[0].draw.fragment.id << 16 | 1;
+	CHECK(pvr_client_free(&c[0], h) == 0);
+	step();
+	fw.stubborn = true;
+	CHECK(pvr_client_kill(&c[0], false, c[0].draw.fragment.id, 0));
+	flush(NULL);
+	fw.hang_job = 0;
+	for (int i = 0; i < 10; i++) step();
+	CHECK(pvr_client_job(&c[0], P(1)) == PVR_USER_FAILED && piece[0].out && memory[0][0].state == PVR_MEMORY_GOES);
+	fw.stubborn = false;
+	for (int i = 0; i < 10; i++) step();
+	CHECK(!piece[0].out);
+	(void)end(0);
+	all_gone();
+}
+
 /* a job sent behind the program's "I need it no more" can name the memory all the same, for as long as that is mapped */
 static void
 test_named_late(void)
@@ -366,6 +442,7 @@ test_jobs(void)
 #define NOT_SENT(change) do { change; CHECK(submit(0, &j) == PVR_CLIENT_BAD); } while (0)
 	j = a_picture(64, 64); NOT_SENT(j.size--); j = a_picture(64, 64); NOT_SENT(j.queue = 2); j = a_picture(64, 64); NOT_SENT(j.queue = 0xffffffff);
 	j = a_picture(64, 64); NOT_SENT(j.pass.width = 0); j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = P(4)); j = a_picture(64, 64); NOT_SENT(j.pixels.job[3] = G(4));
+	j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = P((1ull << 32) + 1));      /* a queue's own numbers have 32 bits */
 	j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = PVR_USER_JOB(2, 1)); j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = PVR_USER_JOB(1, 0));
 	j = a_grid(); NOT_SENT(j.grid.list = 0); j = a_grid(); NOT_SENT(j.grid.list += 8); j = a_grid(); NOT_SENT(j.grid.list = PVR_MMU_KEEPS_BASE);
 	j = a_grid(); NOT_SENT(j.grid.scratch = 5); j = a_grid(); NOT_SENT(j.grid.flags = 4); j = a_grid(); NOT_SENT(j.grid.flags = 0x80000001); j = a_grid(); NOT_SENT(j.vertices.job[1] = G(4));
@@ -658,6 +735,9 @@ main(void)
 	for (shift = 12; shift <= 14; shift += 2) {
 		test_memory();
 		test_again_and_again();
+		test_done_since();
+		test_halves();
+		test_over_not_gone();
 		test_named_late();
 		test_jobs();
 		test_hang();

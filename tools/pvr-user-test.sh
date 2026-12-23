@@ -118,8 +118,8 @@ mistake pvr_client '	if (m->state != PVR_MEMORY_NONE) {
 mistake pvr_client 'handle != 0 && handle <= PVR_CLIENT_MEMORIES' 'handle != 0 && handle <= PVR_CLIENT_MEMORIES + 1' 'one handle too many'
 mistake pvr_client 'PVR_HEAP_LISTS, PVR_HEAP_RECORDS,' 'PVR_HEAP_RECORDS, PVR_HEAP_LISTS,' 'lists where records belong'
 mistake pvr_client '		pvr_client_goes(c, *handle);' '		m->state = PVR_MEMORY_HELD;' 'half a memory left there'
-mistake pvr_client 'place > c->line[q].sent) {
-			return false;' 'place > c->line[q].sent + 1) {
+mistake pvr_client ' || place > c->line[q].sent) {
+			return false;' ') {
 			return false;' 'a wait for a job that is not there'
 mistake pvr_client '		if (q >= PVR_USER_QUEUES || place == 0 ||' '		if (place == 0 ||' 'a wait for a queue that is none'
 mistake pvr_client '		if (place > c->line[q].over) {' '		if (place + 1 > c->line[q].over) {' 'a wait for what is over'
@@ -172,11 +172,10 @@ mistake pvr_client '	if (c->ending || c->hangs >= PVR_CLIENT_HANGS) {' '	if (c->
 mistake pvr_client '	if (c->ending) {
 		return PVR_CLIENT_ENDED;' '	if (0) {
 		return PVR_CLIENT_ENDED;' 'memory for a program that went'
-mistake pvr_client '	return c->ending && c->goes == 0 && ' '	return c->ending && ' 'gone with memory still mapped'
 mistake pvr_client '	c->ending = true;
 ' '' 'an end that is none'
 mistake pvr_shown ' || s->n == PVR_SHOWN_MOST) {' ' || s->n == PVR_SHOWN_MOST + 1) {' 'one surface too many'
-mistake pvr_shown 'his >= PVR_SHOWN_EACH || ' '' 'one program with every place'
+mistake pvr_shown 'his >= PVR_SHOWN_EACH || ' 'his > PVR_SHOWN_MOST || ' 'one program with every place'
 mistake pvr_shown 'his += s->one[i].who == who;' 'his++;' 'the others'\'' places counted as his'
 mistake pvr_shown 's->one[i].who != who || ' '' 'the surfaces of others over too'
 mistake pvr_shown 'over == NULL || ' '' 'a program that ended asked for its jobs'

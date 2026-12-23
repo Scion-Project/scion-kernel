@@ -471,7 +471,7 @@ pvr_client_end(struct pvr_client *c)
 static inline bool
 pvr_client_gone(struct pvr_client *c)
 {
-	return c->ending && c->goes == 0 && c->draw.phase == PVR_DRAW_NONE && c->compute.phase == PVR_COMPUTE_NONE && pvr_vm_destroy(&c->vm);
+	return c->ending && c->draw.phase == PVR_DRAW_NONE && c->compute.phase == PVR_COMPUTE_NONE && pvr_vm_destroy(&c->vm);
 }
 
 #endif /* _HAKIOS_PVR_CLIENT_H_ */

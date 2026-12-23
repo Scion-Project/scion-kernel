@@ -146,6 +146,17 @@ nobody(void)
 }
 static bool all_back(void) { return owned_out == 0; }
 
+static struct hakios_pvr_connection *closed;
+static bool
+at_its_end(void)
+{
+	bool gone;
+	lck_mtx_lock(&lock);
+	gone = closed->gone;
+	lck_mtx_unlock(&lock);
+	return gone;
+}
+
 static pthread_t gpu;
 static uint64_t pieces_before;
 
@@ -295,6 +306,8 @@ test_one(void)
 	}
 	hakios_pvr_close(c);
 	wait_until(all_back);
+	closed = c;
+	wait_until(at_its_end);
 	hakios_pvr_drop(c);
 	wait_until(nobody);
 	free(page);
