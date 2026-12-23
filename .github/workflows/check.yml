@@ -545,7 +545,7 @@ jobs:
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
-      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the shutdown at the stock limit, the cut-off over it and neither on a broken sensor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and eighty-three mistakes each caught (sanitizers)
+      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the phone's surface out of eight thermistors, the shutdown at the stock limits, the cut-off over it and neither on a broken sensor's or thermistor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and a hundred and one mistakes each caught (sanitizers)
         run: sh tools/lga-thermal-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh

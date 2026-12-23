@@ -475,7 +475,7 @@ LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga
 LGA_THERMAL_CUT	arg	lga_thermal_cut	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
 LGA_THERMAL_PARK	arg	lga_thermal_park	Chip, thermal and PMIC	k	hakios.lga_thermal.c	leave every core in use, whatever the temperature
 LGA_THERMAL_STOP	arg	lga_thermal_stop	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
-LGA_THERMAL_WATCH	arg	lga_thermal_watch	Chip, thermal and PMIC	k	hakios.lga_thermal.c	with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+LGA_THERMAL_WATCH	arg	lga_thermal_watch	Chip, thermal and PMIC	k	hakios.lga_thermal.c	with lga_thermal=2 to 4: a line a second in the log, every zone, the skin and how idle each core was
 LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	

@@ -141,7 +141,8 @@ In the repository:
 - Facts, not code, for the Pixel 10's temperatures (drivers/power/thermal/lga/, drivers/soc/lga/cpm/hakios.cpm_thermal*.h): the
   power-management processor's messages, the order Android sends them in and the values it falls back on, and eight pairs of a
   thermistor's register and its temperature, from Google's thermal modules (GPL-2.0; perf/thermal in
-  github.com/azagramac/pixel10-kernel-aosp). The trip points and settings are the phone's stock device tree's.
+  github.com/azagramac/pixel10-kernel-aosp). The trip points and settings are the phone's stock device tree's;
+  the surface's sums and limits (hakios.lga_skin.h) the settings of Android's thermal service on the phone.
   How fast the chip heats, the answers without a temperature and the CPM's own notices: from omamobile's Linux for phones of this
   chip (GPL-2.0; github.com/DominicBoettger/linux-omamobile 2bf71ae75c0b, and the text of omamobile's pull request 1545).
 - The Pixel 10's touch screen (docs/pixel10-touch.md, drivers/input/touch/hakios.ft3683u.h, hakios.ft3683u_touch.h and

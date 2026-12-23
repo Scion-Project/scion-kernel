@@ -2300,7 +2300,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.lga_thermal.c (kernel)
 # CONFIG_LGA_THERMAL_STOP is not set
 
-# with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+# with lga_thermal=2 to 4: a line a second in the log, every zone, the skin and how idle each core was
 # CONFIG_LGA_THERMAL_WATCH is not set
 
 # only the clock, not the inventory of every block

@@ -581,6 +581,7 @@ power/thermal/lga bsd/dev/hakios.lga_thermal_rules.h
 power/thermal/lga bsd/dev/hakios.lga_thermal_watch.c
 power/thermal/lga bsd/dev/hakios.lga_thermal_watch.h
 power/thermal/lga bsd/dev/hakios.lga_ntc.h
+power/thermal/lga bsd/dev/hakios.lga_skin.h
 power/pmic   bsd/dev/hakios.pmic.c
 power/pmic   bsd/dev/hakios.s2mps18_rtc.c
 power/battery   bsd/dev/hakios.battguard.c

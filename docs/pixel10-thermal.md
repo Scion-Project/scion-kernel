@@ -30,10 +30,13 @@ only what the firmware does by itself, see [below](#what-the-hardware-does-behin
 | What the CPM does by itself | it lowers the CPU clusters' highest clocks when hot and sends a notice each time (type 3 to number 0x6f; about 200 a minute under load); types 1 and 2 are the GPU's and TPU's clocks and the thermistors | omamobile's kernel, which sends the CPM no settings | certain that it does; **from which temperature, and whether it is enough, is not known** |
 | The hardware's own limit | Android arms a "fault trip" for the thermistors through the CPM | Google's modules | certain that it exists for the thermistors; one for the zones is not in what is published |
 | The battery | its gauge's reading; the stock charger's limits 46, 48 and 55 °C | [`hakios.max77779.c`](../drivers/power/max77779/hakios.max77779.c); the stock tree (`google,chg-temp-limits`) | certain |
+| How warm the phone is in the hand | the largest of five weighted sums of the eight thermistors; Android mixes a small neural network in, and from 55 °C up these sums decide alone | Android's settings for its thermal service (build CP4A.261205.008.B3) | certain as numbers; that the sums are enough for a driver is inferred |
+| Android's limits there | 39, 43, 45, 46.5, 52 °C, shutdown at 55; the battery's shutdown at 60 | the same | certain |
 
 Stock tree and image: CP3A.261005.005. Google's modules: `perf/thermal` of the published GPL-2.0 kernel. omamobile: a mainline Linux
 for phones of this chip, GPL-2.0 (`google_lga_tmu.c` and its history, `DominicBoettger/linux-omamobile` 2bf71ae7; the load test is
-in the text of omamobile's pull request 1545). Both read for facts, nothing copied. Nothing here comes from a closed file.
+in the text of omamobile's pull request 1545). Both read for facts, nothing copied. The last two
+rows were read from the phone's own settings files, plain text, by a separate reader; no program was opened.
 
 ## The points
 
@@ -48,8 +51,12 @@ stock tree ([`hakios.cpm_thermal_stock.h`](../drivers/soc/lga/cpm/hakios.cpm_the
 | GPU, TPU, AUR | 95 | 100 | 105 | 115 | the same |
 | ISP, MEM, AOC | 90 | 95 | 105 | 115 | the same |
 | soc_therm | 65 | 70 | 75 | 80 | 80 is stock's critical point; **the three under it are our choice**, the tree has none |
-| battery | 46 | 48 | 55 | none | the charger's stock limits |
+| skin (the surface) | 43 | 45 | 52 | 55 | Android's "moderate", "severe", "emergency" and "shutdown" |
+| battery | 46 | 48 | 55 | 60 | the charger's stock limits; Android's shutdown |
 | the other seven thermistors | | | | none | shown only |
+
+The skin is what stock keeps down in daily use: far under the 80 °C of soc_therm. It needs all eight thermistors, so with one of
+them missing it is lost, see [below](#a-reading-that-is-wrong). **Until any of them reads (step 3 below) the phone's surface is not watched.**
 
 In stock the third trip is where throttling starts, the fourth what the governor aims at, the seventh is called "dfs".
 
@@ -63,11 +70,13 @@ In stock the third trip is where throttling starts, the fourth what the governor
 | 3 | trapping | two left |
 
 - A level begins at the first reading at its point. It is left one at a time, after 30 seconds at that level and ten in a row
-  5 °C under the point: the Galaxy S9's rule, now shared with it
+  5 °C under the point (2 °C for the skin and the battery; stock has 1.9): the Galaxy S9's rule, now shared with it
   ([`hakios.thermal_ladder.h`](../drivers/power/thermal/hakios.thermal_ladder.h)).
 - A core is left idle by asking the scheduler not to use it, the same call the S9 makes. It is not switched off. The core the
   kernel started on always stays, and two always work.
-- **The shutdown** takes three believed readings in a row at the point, from one sensor. iOS is then shut down in order (every
+- **The shutdown** takes three believed readings in a row at the point, from one sensor: for a zone of the cores 0.2 s from the first to the
+  third, for the skin, soc_therm and the battery, which are asked once a second, two seconds. A round that does not ask a sensor
+  does not count for it. Two seconds are nothing to a board or a battery. iOS is then shut down in order (every
   process told, disks written) and the phone switched off by PSCI. If that hangs for a minute, it is switched off anyway.
 - **The cut-off**: a zone of the chip at 120 °C twice in a row, with another at 60 °C or more, switches the phone off on the spot by
   PSCI, with nothing written; a restart is asked for if the firmware does not take that. Shutting down in order takes seconds that the chip may not have. The
@@ -95,6 +104,17 @@ cent of a core if the CPM answers at once.
 - It does not shut the phone down either. A believed reading at the limit also needs **one other zone of the chip at 45 °C or
   more**: the zones are one piece of silicon, so one at 115 beside nine cool ones is a broken sensor. The level stays 3 and the log says
   so. If no other zone can be read, the one is believed.
+- **One broken thermistor** neither shuts the phone down nor hides that it is hot. 45 °C is no test there, as a chip at work is always
+  that warm. So, all three numbers our own choice:
+  - soc_therm shuts the phone down only if a zone of the chip, which is what heats it, is at most 20 °C cooler than it.
+  - The surface's sums give one thermistor up to 53 hundredths. For the shutdown the sum has to reach 55 °C also with the hottest
+    thermistor counted as no more than 10 °C over the next one (soc_therm is not the next one: it is hotter than the rest as a rule). The
+    levels do not ask for that: one stuck at 125 °C holds level 3, and the log says it is not believed.
+  - One that reads far too cold counts as 10 °C under the next coldest. In a phone at 60 °C all over that leaves at least 59.5.
+  - With one missing the surface is lost and the level at least 2, from the start too if any other thermistor reads. If the sums reach
+    45 °C even with the missing one at 10 °C under the coldest, that is the reading, and it can shut the phone down.
+  - The price: a real hot spot under a single thermistor, more than 10 °C over all the others, does not shut the phone down at 55 °C.
+    It holds level 3. And with the others at 50 °C already, one stuck hot is enough. **Two broken thermistors at a time, or a battery gauge that is wrong, are not covered.**
 - A block the CPM says is off, or whose sensor "is not ready" or "in no state to be read" (the GPU, the TPU when they rest), has no
   temperature and is left out, and is asked again each time. If it was hot, its level is still held for its 30 seconds. A core's zone
   is never left out.
@@ -137,34 +157,35 @@ before the next:
    a second or two only, with the log read after it.
 3. `lga_thermal=2 lga_thermal_stop=50`, on a phone doing work: it shuts down in order at 50 °C. This tries the last line of defence without a hot phone.
 4. `lga_thermal=3`: the first step that sends something, "measure the thermistors", as Android does. Now `soc_therm` and the others should read; compare
-   with a thermometer or Android's values for the same state. If they already read at step 1, this step is not needed.
+   with a thermometer or Android's values for the same state (`skin` against Android's `VIRTUAL-SKIN`). If they already read at step 1, this step is not needed.
 5. `lga_thermal=4`: the CPM is given the stock tree's settings, zone by zone, so that it lowers the clocks. Each zone's answer is in the log. Only
    after 1 to 4.
 
 **`lga_thermal_watch=1`**, with any step from 2 on, writes a line a second for these runs:
 
-    lga_thermal: watch 12: BIG=61 BIG_MID=58 MID=57 LITTLE=55 GPU=48 TPU=? AUR=? ISP=46 MEM=47 AOC=46; idle 0:97 1:99 2:- ... 7:-; level 0
+    lga_thermal: watch 12: BIG=61 BIG_MID=58 MID=57 LITTLE=55 GPU=48 TPU=? AUR=? ISP=46 MEM=47 AOC=46 skin=36; idle 0:97 1:99 2:- ... 7:-; level 0
 
-Each zone's highest reading in that second (`?` none), and per core of the chip the per cent of it that was idle (`-` not running). A core
+Each zone's highest reading in that second and the surface's (`?` none; it is asked once a second), and per core of the chip the per cent of it that was idle (`-` not running). A core
 that should have nothing to do and shows a low number is spinning, and eight of those are full load. "Idle" is what the scheduler counts: a
 core whose WFI returns at once, again and again, still counts as idle, so **watch the temperature as well**: it should settle, not climb.
 Before eight cores: one core, then two for 20 seconds, and only if the lines show idle cores and a temperature that settles.
 
 `lga_thermal_park=0` keeps every core in use, to tell a scheduling problem from a thermal one.
 
-For daily use on iOS 27 step 2 is the least, and 4 the aim: idle cores are a blunt tool, and clocks are what stock uses.
+For daily use on iOS 27 step 3 is the least, as the surface's limit is the one that counts, and 4 the aim: idle cores are a blunt tool, and clocks are what stock uses.
 
 ## Tested, and what that does not show
 
 | | What |
 |---|---|
-| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, eleven boots, one of them with 40 to 103 °C in two seconds and on; 83 planted mistakes, all caught |
+| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, fourteen boots, one of them with 40 to 103 °C in two seconds and on; 101 planted mistakes, all caught |
 | `tools/lga-cpm-test.sh` | the questions and the stock settings against a model of the CPM, also with its own notices in between; 74 mistakes in all, all caught |
 | `tools/thermal-gov-test.sh` | the S9's governor does to the letter what it did before the split: three hashes over runs of its output, taken from the old code |
 | QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. With no CPM there: every sensor missing, level 2, three cores left idle, the line a second with every core 98 to 100 % idle, the system goes on. **With the CPM's answers replaced by a made-up heating chip (a throwaway change, not in the repository)**: levels 1, 2, 3 and their cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI. That second run was made with the first, slower version; the cut-off at 120 °C was run by the test above only |
 
 QEMU had a small test program in place of iOS, and `thermald` was not in it. The model of the CPM was written from the same description as
-the code: **what both have wrong, no test here can show.**
+the code: **what both have wrong, no test here can show.** The QEMU runs were before the surface's temperature was added: that part, and the
+shutdown limits of the surface and the battery, have only run in the test on a computer.
 
 ## What only a phone can answer
 
@@ -173,7 +194,7 @@ the code: **what both have wrong, no test here can show.**
 - Does resting cores stop the rise at full load? (Not known; this is the first thing to look at.)
 - Does the zone of a core that sleeps answer, or say "off"? Off counts as missing here and would hold level 2, for good if it
   is the resting big core's own.
-- Do the thermistors read before "enable"? Is the fit of their degrees right?
+- Do the thermistors read before "enable"? Is the fit of their degrees right? Are all eight there? One that never answers holds level 2.
 - Is a zone at 0 °C possible in the cold? It would count as missing.
 - 33 questions a second when cool and 63 when warm share the mailbox with every other driver: does it matter, for them or for the battery?
 
@@ -186,5 +207,7 @@ the code: **what both have wrong, no test here can show.**
 - The BIG zone's table of temperatures and clocks, which stock also sends: this kernel does not have it, and the bit that asks for it is left out.
 - The thermistors' hardware fault trip is not armed. Android's kernel arms it.
 - The GPU's power and the display's brightness are not touched. When the GPU draws, its driver can ask `hakios_thermal_max_mc()`.
-- Android's limits for the temperature of the phone's surface are in its vendor files, not in the device tree, and are not used.
+- From 37 °C at the surface stock also has the CPM throttle every zone 10 °C earlier (the tree's `junction-offset`). Step 4 sends the settings without it.
+- At 52 °C at the surface stock caps the clocks (little 268 MHz, mid 307, GPU 198); here two cores are left instead. Its power budgets from 36 °C up have nothing in their place.
+- Charging is not slowed or stopped by heat here, and the USB socket's own rule (stock stops the current when the socket is hotter than 52 and 57 °C) is not there.
 - The modem's and the display's own sensors.
