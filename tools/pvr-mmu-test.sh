@@ -152,7 +152,13 @@ mistake pvr_vm '		pvr_mmu_destroy(&vm->mmu);
 mistake pvr_vm '	vm->holds_after = vm->forget->sent + 1;
 	return' '	return' 'work allowed before a new page is known'
 mistake pvr_vm '	b->gone_after = vm->holds_after = vm->forget->sent + 1;' '	b->gone_after = vm->holds_after = vm->forget->sent;' 'memory given back on an answer to an earlier question'
-mistake pvr_vm 'b->state != PVR_BUFFER_LEAVING || pvr_forget_done(vm->forget, b->gone_after) != 1) {' 'b->state != PVR_BUFFER_LEAVING) {' 'memory given back at once'
+mistake pvr_vm '	if (b->state != PVR_BUFFER_LEAVING || pvr_forget_done(vm->forget, b->gone_after) != 1) {
+		return false;
+	}
+	(void)pvr_heap_give' '	if (b->state != PVR_BUFFER_LEAVING) {
+		return false;
+	}
+	(void)pvr_heap_give' 'memory given back at once'
 mistake pvr_vm '	if (b->state != PVR_BUFFER_MAPPED || off > b->range.size || len > b->range.size - off) {' '	if (b->state != PVR_BUFFER_MAPPED) {' 'pages mapped past a buffer'\''s end'
 mistake pvr_vm '	if (!pvr_vm_settled(vm)) {
 		return false;
