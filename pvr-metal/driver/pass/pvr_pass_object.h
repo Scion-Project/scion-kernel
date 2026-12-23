@@ -12,7 +12,7 @@
 #include "pvr_blocks.h"
 #include "pvr_device.h"
 #include "pvr_image_object.h"
-#include "pvr_order.h"
+#include "pvr_hazards.h"
 #include "pvr_picture.h"
 #include "support/uses.h"
 

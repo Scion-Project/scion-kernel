@@ -142,13 +142,18 @@ mistake("pass/pvr_pass_draw.c", "from = MIN2((uint64_t)p->slot_stride[slot] * d-
 mistake("pass/pvr_pass_draw.c", "\t\tpass->pipeline = NULL;\n\t\tpass->encoder.changed = PVR_CHANGED_ALL;\n", "", "a refused draw that takes the next one's changes with it")
 mistake("pass/pvr_pass_compute.c", "pvr_pass_lend(pass, each * PVR_CDM_GROUPS)", "pvr_pass_lend(pass, each)", "memory for one group of many")
 mistake("pass/pvr_pass_compute.c", "pass->drawn.draws != 0 ? pvr_grid_barrier", "false ? pvr_grid_barrier", "dispatches side by side")
+# numbers
+mistake("gpu/pvr_submit.c", "if (gpu->ops->over(impl, (enum pvr_user_queue)queue) >= place) {", "if (queue != (number >> PVR_PLACE_BITS != 0 ? 0 : 1)) {", "a wait for one queue of two")
+mistake("gpu/pvr_submit.c", "return last - (uint32_t)((uint32_t)last - low);", "return low;", "a place without its high bits")
+mistake("gpu/pvr_submit.c", "if (work->job.number == 0 || gpu->ops->failures(gpu->gpu.impl) == work->failures) {", "if (true) {", "a failure nobody hears of")
+mistake("gpu/pvr_submit.c", "|| state == PVR_USER_FAILED;", "|| state != PVR_USER_NOT_YET;", "all passes failed for one")
 # what a job waits for
-mistake("gpu/pvr_order.c", "(r->written || past->range[k].written) &&", "", "two that only read, one behind the other")
-mistake("gpu/pvr_order.c", "(r->written || past->range[k].written) &&", "past->range[k].written &&", "what is written over while it is read")
-mistake("gpu/pvr_order.c", "r->gpu < past->range[k].to &&", "r->gpu <= past->range[k].to &&", "neighbours that wait for each other")
-mistake("gpu/pvr_order.c", "return place > over ? PVR_USER_JOB(queue, place) : 0;", "return 0;", "a job so long ago that it is forgotten")
-mistake("gpu/pvr_order.c", "\t\torder->last[work->job.queue] = place;\n", "", "nobody waits for anything")
-mistake("gpu/pvr_order.c", "over[PVR_USER_COMPUTE], &work->uses);", "over[PVR_USER_COMPUTE], &work->early);", "a texture pixels need before a kernel has made it")
+mistake("gpu/pvr_hazards.c", "(r->written || past->range[k].written) &&", "", "two that only read, one behind the other")
+mistake("gpu/pvr_hazards.c", "(r->written || past->range[k].written) &&", "past->range[k].written &&", "what is written over while it is read")
+mistake("gpu/pvr_hazards.c", "r->gpu < past->range[k].to &&", "r->gpu <= past->range[k].to &&", "neighbours that wait for each other")
+mistake("gpu/pvr_hazards.c", "return place > over ? PVR_USER_JOB(queue, place) : 0;", "return 0;", "a job so long ago that it is forgotten")
+mistake("gpu/pvr_hazards.c", "\t\thazards->last[work->job.queue] = place;\n", "", "nobody waits for anything")
+mistake("gpu/pvr_hazards.c", "over[PVR_USER_COMPUTE], &work->uses);", "over[PVR_USER_COMPUTE], &work->early);", "a texture pixels need before a kernel has made it")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

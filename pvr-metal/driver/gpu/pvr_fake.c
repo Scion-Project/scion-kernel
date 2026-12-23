@@ -2,6 +2,8 @@
 #include "pvr_fake.h"
 
 #include "hakios.pvr_heap.h"
+#include "mm_log.h"
+#include "pvr_submit.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -176,53 +178,59 @@ pvr_fake_live(struct pvr_fake *fake, enum pvr_user_heap heap)
 /* -- jobs -- */
 
 static bool
-pvr_fake_submit(void *impl, uint64_t address, uint64_t nothing, uint64_t *number)
+pvr_fake_kick(void *impl, struct pvr_user_job *job)
 {
-	struct pvr_work *work = (struct pvr_work *)(uintptr_t)address;
-	struct pvr_user_job *job = &work->job;
 	struct pvr_fake *fake = impl;
-	uint64_t over[PVR_USER_QUEUES];
 
-	(void)nothing;
 	if (job->queue >= PVR_USER_QUEUES || job->size != sizeof(*job)) {
+		mm_set_error(MM_DRIVER ": the tests' GPU: a job of queue %u and %u bytes", job->queue, job->size);
 		return false;
 	}
-	pthread_mutex_lock(&fake->lock);
-	memcpy(over, fake->over, sizeof(over));
-	pthread_mutex_unlock(&fake->lock);
-	pvr_order_before(&fake->order, work, over);
 	pthread_mutex_lock(&fake->lock);
 	job->number = PVR_USER_JOB(job->queue, ++fake->last[job->queue]);
 	if (!fake->slow) {
 		fake->over[job->queue] = fake->last[job->queue];
 	}
+	fake->failures += job->number == fake->failed;
 	fake->job[fake->jobs++ % PVR_FAKE_JOBS] = *job;
 	fake->stats.submits++;
 	pthread_mutex_unlock(&fake->lock);
-	pvr_order_behind(&fake->order, work, job->number);
 	if (fake->run != NULL) {
 		fake->run(fake, job, fake->context);
 	}
-	*number = job->number;
 	return true;
 }
 
-static int
-pvr_fake_wait(void *impl, uint64_t number, uint64_t ns)
+static bool
+pvr_fake_wait(void *impl, uint64_t number, uint64_t ns, uint32_t *state)
 {
 	const uint32_t queue = PVR_USER_JOB_QUEUE(number);
+	const uint64_t place = PVR_USER_JOB_PLACE(number);
 	struct pvr_fake *fake = impl;
-	int result;
+	bool there;
 
-	(void)ns;
 	pthread_mutex_lock(&fake->lock);
 	fake->stats.waits++;
-	result = number == fake->failed && number != 0 ? -1 : 0;
-	if (queue < PVR_USER_QUEUES) {
-		fake->over[queue] = PVR_USER_JOB_PLACE(number) > fake->over[queue] ? PVR_USER_JOB_PLACE(number) : fake->over[queue];
+	if ((there = queue < PVR_USER_QUEUES && place <= fake->last[queue])) {
+		if (ns != 0 && place > fake->over[queue]) {
+			fake->over[queue] = place;
+		}
+		*state = place > fake->over[queue] ? PVR_USER_NOT_YET : number == fake->failed ? PVR_USER_FAILED : PVR_USER_DONE;
 	}
 	pthread_mutex_unlock(&fake->lock);
-	return result;
+	return there;
+}
+
+static uint64_t
+pvr_fake_failures(void *impl)
+{
+	struct pvr_fake *fake = impl;
+	uint64_t failures;
+
+	pthread_mutex_lock(&fake->lock);
+	failures = fake->failures;
+	pthread_mutex_unlock(&fake->lock);
+	return failures;
 }
 
 static uint64_t
@@ -259,7 +267,7 @@ pvr_fake_close(void *impl)
 			pvr_fake_free(fake, &(struct mm_bo){ .gpu = fake->memory[heap]->gpu });
 		}
 	}
-	pvr_order_end(&fake->order);
+	pvr_hazards_end(&fake->gpu.hazards);
 	pthread_mutex_destroy(&fake->lock);
 	free(fake);
 }
@@ -268,14 +276,16 @@ struct pvr_fake *
 pvr_fake_new(void)
 {
 	static const struct mm_gpu_ops common = { .bo_new = pvr_fake_new_memory, .bo_import = pvr_fake_import, .bo_free = pvr_fake_free,
-		.submit = pvr_fake_submit, .wait = pvr_fake_wait };
-	static const struct pvr_gpu_ops own = { .heap_new = pvr_fake_heap_new, .over = pvr_fake_over, .stats = pvr_fake_stats, .close = pvr_fake_close };
+		.submit = pvr_submit, .wait = pvr_submit_wait };
+	static const struct pvr_gpu_ops own = { .heap_new = pvr_fake_heap_new, .kick = pvr_fake_kick, .wait = pvr_fake_wait, .over = pvr_fake_over,
+		.failures = pvr_fake_failures, .stats = pvr_fake_stats, .close = pvr_fake_close };
 	struct pvr_fake *fake = calloc(1, sizeof(*fake));
 
 	if (fake != NULL) {
 		pthread_mutex_init(&fake->lock, NULL);
-		pvr_order_begin(&fake->order);
-		fake->gpu = (struct pvr_gpu){ .gpu = { .ops = &common, .impl = fake, .simulated = true }, .ops = &own };
+		fake->gpu.gpu = (struct mm_gpu){ .ops = &common, .impl = fake, .simulated = true };
+		fake->gpu.ops = &own;
+		pvr_hazards_begin(&fake->gpu.hazards);
 	}
 	return fake;
 }

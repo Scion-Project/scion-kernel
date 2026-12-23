@@ -182,10 +182,88 @@ test_waits(struct scene *s)
 	test_check(order_waits(s, picture, other, 0), "a texture that is written over", 0);
 	picture = order_picture(s, s->tiles, s->texture, s->bo[SCENE_INDICES].gpu);
 	test_check(order_waits(s, 0, 0, compute), "a texture that only colours need", 0);
-	ops->wait(s->gpu.fake, compute, ~0ull);
-	ops->wait(s->gpu.fake, picture, ~0ull);
+	test_check(ops->wait(s->gpu.fake, s->line, ~0ull) == 0, "a wait", 0);
 	order_compute(s, s->target, out);
 	test_check(order_waits(s, 0, 0, 0), "everything is over", 0);
+	s->gpu.fake->slow = false;
+}
+
+/* -- numbers -- */
+
+static bool
+order_all_over(const struct scene *s)
+{
+	return s->gpu.fake->over[0] == s->gpu.fake->last[0] && s->gpu.fake->over[1] == s->gpu.fake->last[1];
+}
+
+/* one number stands for both queues, and a pass without a job has one */
+static void
+test_one_line(struct scene *s)
+{
+	const struct mm_gpu_ops *ops = s->gpu.fake->gpu.gpu.ops;
+	struct mm_pass *pass;
+	uint64_t early, waits;
+
+	s->gpu.fake->slow = true;
+	order_picture(s, s->target, s->texture, s->bo[SCENE_VERTICES].gpu);
+	early = s->line;
+	order_compute(s, s->texture, s->bo[SCENE_OUT].gpu);
+	test_check(ops->wait(s->gpu.fake, s->line, 0) == 1, "not yet", 0);
+	test_check(ops->wait(s->gpu.fake, early, ~0ull) == 0 && s->gpu.fake->over[PVR_USER_COMPUTE] < s->gpu.fake->last[PVR_USER_COMPUTE], "only the first", 0);
+	order_picture(s, s->target, s->texture, s->bo[SCENE_VERTICES].gpu);
+	order_compute(s, s->texture, s->bo[SCENE_OUT].gpu);
+	pass = mm_compute_begin(s->gpu.device);
+	test_check(scene_submit(s, pass) == 0 && ops->wait(s->gpu.fake, s->line, ~0ull) == 0 && order_all_over(s), "a pass without a job, behind two that have one", 0);
+	mm_pass_destroy_done(pass, true);
+	waits = s->gpu.fake->stats.waits;
+	test_check(ops->wait(s->gpu.fake, s->line, ~0ull) == 0 && s->gpu.fake->stats.waits == waits, "what is over is not asked for", 0);
+	s->gpu.fake->slow = false;
+}
+
+/* which pass it was that failed */
+static void
+test_failure(struct scene *s)
+{
+	const struct mm_pass_desc desc = scene_pass(s);
+	struct mm_pass *pass[3];
+
+	for (unsigned i = 0; i < 3; i++) {
+		pass[i] = mm_pass_begin(s->gpu.device, &desc);
+		CHECK(pass[i] != NULL);
+		if (i == 1) {
+			s->gpu.fake->failed = PVR_USER_JOB(PVR_USER_PICTURES, s->gpu.fake->last[PVR_USER_PICTURES] + 1);
+		}
+		scene_submit(s, pass[i]);
+	}
+	test_check(s->gpu.fake->gpu.gpu.ops->wait(s->gpu.fake, s->line, ~0ull) == 0, "failed is over too", 0);
+	for (unsigned i = 0; i < 3; i++) {
+		test_check(mm_pass_chain_faulted(pass[i], 1) == (i == 1), "the pass that failed", i);
+		mm_pass_destroy_done(pass[i], i != 1);
+	}
+	s->gpu.fake->failed = 0;
+}
+
+/* a place has more bits than its half of a number */
+static void
+test_many_jobs(struct scene *s)
+{
+	const struct mm_gpu_ops *ops = s->gpu.fake->gpu.gpu.ops;
+	uint64_t *const last[3] = { s->gpu.fake->last, s->gpu.fake->over, s->gpu.fake->gpu.hazards.last };
+	uint64_t first;
+
+	for (unsigned i = 0; i < 3; i++) {
+		last[i][PVR_USER_PICTURES] = 0x2fffffffeull;
+		last[i][PVR_USER_COMPUTE] = 0xffffffffull;
+	}
+	s->gpu.fake->slow = true;
+	order_picture(s, s->target, s->texture, s->bo[SCENE_VERTICES].gpu);
+	first = s->line;
+	for (unsigned i = 0; i < 3; i++) {
+		order_picture(s, s->target, s->texture, s->bo[SCENE_VERTICES].gpu);
+		order_compute(s, s->texture, s->bo[SCENE_OUT].gpu);
+	}
+	test_check(ops->wait(s->gpu.fake, first, ~0ull) == 0 && s->gpu.fake->over[0] == 0x2ffffffffull && s->gpu.fake->over[1] == 0xffffffffull, "a place before a carry", 0);
+	test_check(ops->wait(s->gpu.fake, s->line, ~0ull) == 0 && order_all_over(s) && s->gpu.fake->last[0] == 0x300000002ull, "... and behind it", 0);
 	s->gpu.fake->slow = false;
 }
 
@@ -198,10 +276,10 @@ test_long_ago(struct scene *s)
 	s->gpu.fake->over[0] = s->gpu.fake->last[0];
 	s->gpu.fake->over[1] = s->gpu.fake->last[1];
 	s->gpu.fake->slow = true;
-	for (unsigned i = 0; i <= PVR_ORDER_JOBS; i++) {
+	for (unsigned i = 0; i <= PVR_HAZARDS_JOBS; i++) {
 		number = order_compute(s, s->texture, s->bo[SCENE_OUT].gpu + i * 1024);
 		first = i == 0 ? number : first;
-		test_check(i == PVR_ORDER_JOBS || order_waits(s, 0, 0, 0), "kernels that write one beside the other", i);
+		test_check(i == PVR_HAZARDS_JOBS || order_waits(s, 0, 0, 0), "kernels that write one beside the other", i);
 	}
 	order_picture(s, s->tiles, s->texture, s->bo[SCENE_VERTICES].gpu);
 	test_check(order_waits(s, first, 0, first), "a job so long ago that nobody knows what it did", 0);
@@ -360,11 +438,14 @@ test_passes_in_order(void)
 	scene_begin(&s);
 	test_dispatches(&s);
 	test_waits(&s);
+	test_one_line(&s);
+	test_failure(&s);
 	test_long_ago(&s);
 	test_frames(&s);
 	test_code_stays(&s);
 	test_not_yet(&s);
 	test_not_over(&s);
+	test_many_jobs(&s);
 	if (getenv("PVR_TIME") != NULL) {
 		order_time(&s);
 	}

@@ -30,6 +30,7 @@ struct scene {
 	struct mm_pipeline *pipeline;
 	struct mm_kernel *groups, *samples, *fills;
 	float offset[2], tint[4];                       /* what the draw brings itself */
+	uint64_t line;                                  /* what submit() said last: everything up to there */
 };
 
 /* the tests of streams read memory through this (pvr_stream_walk.c) */
@@ -38,7 +39,7 @@ void scene_end(struct scene *s);
 /* cleared to a quarter, a half, three quarters, 1; stored */
 struct mm_pass_desc scene_pass(const struct scene *s);
 struct mm_draw scene_draw(struct scene *s);
-/* the pass ends and is given to the GPU; the number of its job, 0: it had none */
+/* the pass ends and is given to the GPU; the kernel's number of its job, 0: it had none */
 uint64_t scene_submit(struct scene *s, struct mm_pass *pass);
 const struct pvr_user_job *scene_job(const struct scene *s);
 /* the first register that has such a word, or -1 */

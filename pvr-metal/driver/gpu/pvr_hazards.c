@@ -1,19 +1,19 @@
 /* SPDX-License-Identifier: MIT-0 */
-#include "pvr_order.h"
+#include "pvr_hazards.h"
 
 #include <string.h>
 
 void
-pvr_order_begin(struct pvr_order *order)
+pvr_hazards_begin(struct pvr_hazards *hazards)
 {
-	memset(order, 0, sizeof(*order));
-	pthread_mutex_init(&order->lock, NULL);
+	memset(hazards, 0, sizeof(*hazards));
+	pthread_mutex_init(&hazards->lock, NULL);
 }
 
 void
-pvr_order_end(struct pvr_order *order)
+pvr_hazards_end(struct pvr_hazards *hazards)
 {
-	pthread_mutex_destroy(&order->lock);
+	pthread_mutex_destroy(&hazards->lock);
 }
 
 static bool
@@ -36,15 +36,15 @@ pvr_past_is_in_the_way(const struct pvr_past *past, const struct pvr_ranges *use
 
 /* the newest job of a queue that has to be through before anything with `uses` begins; 0: none */
 static uint64_t
-pvr_order_newest(const struct pvr_order *order, enum pvr_user_queue queue, uint64_t over, const struct pvr_ranges *uses)
+pvr_hazards_newest(const struct pvr_hazards *hazards, enum pvr_user_queue queue, uint64_t over, const struct pvr_ranges *uses)
 {
-	uint64_t place = order->last[queue];
+	uint64_t place = hazards->last[queue];
 
 	if (uses->n == 0 && !uses->all) {
 		return 0;
 	}
-	for (unsigned i = 0; i < PVR_ORDER_JOBS && place > over; i++, place--) {
-		const struct pvr_past *past = &order->past[queue][place % PVR_ORDER_JOBS];
+	for (unsigned i = 0; i < PVR_HAZARDS_JOBS && place > over; i++, place--) {
+		const struct pvr_past *past = &hazards->past[queue][place % PVR_HAZARDS_JOBS];
 
 		/* one that is not written down could be anything */
 		if (past->place != place || pvr_past_is_in_the_way(past, uses)) {
@@ -55,18 +55,18 @@ pvr_order_newest(const struct pvr_order *order, enum pvr_user_queue queue, uint6
 }
 
 void
-pvr_order_before(struct pvr_order *order, struct pvr_work *work, const uint64_t over[PVR_USER_QUEUES])
+pvr_hazards_before(struct pvr_hazards *hazards, struct pvr_work *work, const uint64_t over[PVR_USER_QUEUES])
 {
 	struct pvr_user_job *job = &work->job;
 	const bool picture = job->queue == PVR_USER_PICTURES;
 	const struct pvr_ranges *first = picture ? &work->early : &work->uses;
 	unsigned n = 0;
 
-	pthread_mutex_lock(&order->lock);
+	pthread_mutex_lock(&hazards->lock);
 	memset(&job->vertices, 0, sizeof(job->vertices));
 	memset(&job->pixels, 0, sizeof(job->pixels));
 	for (unsigned queue = 0; queue < PVR_USER_QUEUES; queue++) {
-		const uint64_t before = pvr_order_newest(order, (enum pvr_user_queue)queue, over[queue], first);
+		const uint64_t before = pvr_hazards_newest(hazards, (enum pvr_user_queue)queue, over[queue], first);
 
 		if (before != 0) {
 			job->vertices.job[n++] = before;
@@ -74,28 +74,37 @@ pvr_order_before(struct pvr_order *order, struct pvr_work *work, const uint64_t 
 	}
 	/* pictures are coloured one after the other anyway */
 	if (picture) {
-		job->pixels.job[0] = pvr_order_newest(order, PVR_USER_COMPUTE, over[PVR_USER_COMPUTE], &work->uses);
+		job->pixels.job[0] = pvr_hazards_newest(hazards, PVR_USER_COMPUTE, over[PVR_USER_COMPUTE], &work->uses);
 	}
 }
 
 void
-pvr_order_behind(struct pvr_order *order, const struct pvr_work *work, uint64_t number)
+pvr_hazards_behind(struct pvr_hazards *hazards, const struct pvr_work *work, uint64_t number, uint64_t last[PVR_USER_QUEUES])
 {
 	const uint64_t place = PVR_USER_JOB_PLACE(number);
 	const struct pvr_ranges *uses = &work->uses;
 	struct pvr_past *past;
 
 	if (number != 0) {
-		past = &order->past[work->job.queue][place % PVR_ORDER_JOBS];
+		past = &hazards->past[work->job.queue][place % PVR_HAZARDS_JOBS];
 		past->place = place;
-		past->all = uses->all || uses->n > PVR_ORDER_RANGES;
+		past->all = uses->all || uses->n > PVR_HAZARDS_RANGES;
 		past->n = past->all ? 0 : uses->n;
 		for (unsigned i = 0; i < past->n; i++) {
 			past->range[i].from = uses->range[i].gpu;
 			past->range[i].to = uses->range[i].gpu + uses->range[i].size;
 			past->range[i].written = uses->range[i].written;
 		}
-		order->last[work->job.queue] = place;
+		hazards->last[work->job.queue] = place;
 	}
-	pthread_mutex_unlock(&order->lock);
+	memcpy(last, hazards->last, sizeof(hazards->last));
+	pthread_mutex_unlock(&hazards->lock);
+}
+
+void
+pvr_hazards_last(struct pvr_hazards *hazards, uint64_t last[PVR_USER_QUEUES])
+{
+	pthread_mutex_lock(&hazards->lock);
+	memcpy(last, hazards->last, sizeof(hazards->last));
+	pthread_mutex_unlock(&hazards->lock);
 }

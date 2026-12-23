@@ -3,6 +3,7 @@
 #include "pvr_pass_object.h"
 
 #include "mm_log.h"
+#include "pvr_submit.h"
 
 #include <inttypes.h>
 #include <string.h>
@@ -98,13 +99,11 @@ mm_pass_report(const struct mm_pass *pass, FILE *f, uint64_t job, uint64_t none)
 	mm_pass_report_queued(pass, f, job, none);
 }
 
-/* whether a job failed is the kernel's to say (mm_gpu_ops.wait) */
 bool
 mm_pass_chain_faulted(const struct mm_pass *pass, uint64_t job)
 {
-	(void)pass;
 	(void)job;
-	return false;
+	return pvr_submit_failed(pass->device->gpu, &pass->work);
 }
 
 /* -- MM_PASS_CHECKS: the lists as they were at the pass's end -- */

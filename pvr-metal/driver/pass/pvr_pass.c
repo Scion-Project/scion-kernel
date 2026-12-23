@@ -204,7 +204,7 @@ pvr_pass_count(struct mm_device *dev, const struct mm_draw_stats *drawn)
 	pthread_mutex_unlock(&dev->counts);
 }
 
-/* the job is one address for both halves of a picture (gpu/pvr_order.h) */
+/* the job is one address for both halves of a picture (gpu/pvr_hazards.h) */
 bool
 mm_pass_end(struct mm_pass *pass, uint64_t *job, uint64_t *none)
 {

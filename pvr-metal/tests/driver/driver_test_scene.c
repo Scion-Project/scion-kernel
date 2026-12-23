@@ -107,13 +107,11 @@ scene_draw(struct scene *s)
 uint64_t
 scene_submit(struct scene *s, struct mm_pass *pass)
 {
-	uint64_t job, none, number = 0;
+	uint64_t job, none;
 
 	CHECK(mm_pass_end(pass, &job, &none) && none == 0);
-	if (job != 0) {
-		CHECK(s->gpu.fake->gpu.gpu.ops->submit(s->gpu.fake, job, none, &number) && number != 0);
-	}
-	return number;
+	CHECK(s->gpu.fake->gpu.gpu.ops->submit(s->gpu.fake, job, none, &s->line));
+	return job != 0 ? scene_job(s)->number : 0;
 }
 
 const struct pvr_user_job *

@@ -9,7 +9,6 @@
 #include <pthread.h>
 
 #include "pvr_gpu.h"
-#include "pvr_order.h"
 
 #define PVR_FAKE_JOBS   64u     /* the last ones are kept */
 
@@ -20,10 +19,9 @@ struct pvr_fake {
 	pthread_mutex_t lock;
 	struct pvr_fake_memory *memory[PVR_USER_HEAPS];  /* what there is, by address */
 	struct mm_gpu_stats stats;
-	struct pvr_order order;
 	uint64_t last[PVR_USER_QUEUES], over[PVR_USER_QUEUES];
 	bool slow;                                       /* a job is through when somebody has waited for it, and not at once */
-	uint64_t failed;                                 /* a number in struct pvr_user_job: this one fails. 0: none does */
+	uint64_t failed, failures;                       /* a number in struct pvr_user_job: this one fails. 0: none does */
 	struct pvr_user_job job[PVR_FAKE_JOBS];          /* job n is at n % PVR_FAKE_JOBS, n from 0 on */
 	unsigned jobs;
 	void (*run)(struct pvr_fake *fake, const struct pvr_user_job *job, void *context);
