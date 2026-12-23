@@ -440,6 +440,13 @@ lga_aoc_restart	k
 lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
+lga_cam	k
+lga_cam_full	k
+lga_cam_power	k
+lga_cam_smmu	k
+lga_cam_tele	k
+lga_cam_test	k
+lga_camera	k
 lga_cpm	k
 lga_display	k
 lga_dpu	k
@@ -459,6 +466,7 @@ lga_haptic_wave	k
 lga_i2c	k
 lga_keys	k
 lga_kick	k
+lga_lens	k
 lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k

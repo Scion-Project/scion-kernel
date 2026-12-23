@@ -281,19 +281,14 @@ ext4ro_lookup(struct ext4ro *fs, uint32_t dir_ino, const char *name, size_t name
 	return ENOENT;
 }
 
-/*
- * The regular file at path (e.g. "/nv_data.bin") into dst, at most cap bytes; *size gets its size. ENOSPC when it is
- * bigger than cap (nothing read then). fs->blk and fs->blk2 must point at the caller's scratch blocks.
- */
+/* the inode of the regular file at path (e.g. "/nv_data.bin"); fs->blk and fs->blk2 must point at the caller's scratch blocks */
 static int
-ext4ro_read_file(struct ext4ro *fs, const char *path, uint8_t *dst, uint64_t cap, uint64_t *size)
+ext4ro_find(struct ext4ro *fs, const char *path, uint8_t inode[256])
 {
 	uint32_t ino = EXT4RO_ROOT_INO;
-	uint8_t inode[256];
 	const char *p = path;
 	int e;
 
-	*size = 0;
 	while (*p) {
 		const char *q;
 
@@ -313,8 +308,74 @@ ext4ro_read_file(struct ext4ro *fs, const char *path, uint8_t *dst, uint64_t cap
 	if ((e = ext4ro_inode(fs, ino, inode)) != 0) {
 		return e;
 	}
-	if ((ext4ro_le16(inode) & 0xF000) != 0x8000) {
-		return EISDIR;
+	return (ext4ro_le16(inode) & 0xF000) == 0x8000 ? 0 : EISDIR;
+}
+
+/*
+ * len bytes from byte `at` on of a file ext4ro_find() found, all inside its size, into dst; `at` has to be the start of a
+ * block. Blocks that lie one after another on the disk are read in one piece.
+ */
+static inline int
+ext4ro_read_part(struct ext4ro *fs, const uint8_t inode[256], uint64_t at, uint8_t *dst, uint32_t len)
+{
+	int e;
+
+	if (at % fs->block_size != 0 || at > ext4ro_size(inode) || len > ext4ro_size(inode) - at) {
+		return EINVAL;
+	}
+	for (uint32_t done = 0; done < len;) {
+		const uint32_t first = (uint32_t)((at + done) / fs->block_size), whole = (len - done) / fs->block_size;
+		uint64_t pblk, next;
+		uint32_t n = 1;
+
+		if ((e = ext4ro_map(fs, inode, first, &pblk)) != 0) {
+			return e;
+		}
+		if (whole == 0) {                       /* the last block, of which only a part is wanted */
+			if (pblk == 0) {
+				bzero(dst + done, len - done);
+				return 0;
+			}
+			if ((e = ext4ro_read_block(fs, pblk, fs->blk)) != 0) {
+				return e;
+			}
+			memcpy(dst + done, fs->blk, len - done);
+			return 0;
+		}
+		while (n < whole) {
+			if ((e = ext4ro_map(fs, inode, first + n, &next)) != 0) {
+				return e;
+			}
+			if (next != (pblk == 0 ? 0 : pblk + n)) {
+				break;
+			}
+			n++;
+		}
+		if (pblk == 0) {
+			bzero(dst + done, (size_t)n * fs->block_size);
+		} else if (pblk >= fs->blocks || n > fs->blocks - pblk) {
+			return EIO;
+		} else if ((e = fs->read(fs->ctx, pblk * fs->block_size, dst + done, n * fs->block_size)) != 0) {
+			return e;
+		}
+		done += n * fs->block_size;
+	}
+	return 0;
+}
+
+/*
+ * The regular file at path (e.g. "/nv_data.bin") into dst, at most cap bytes; *size gets its size. ENOSPC when it is
+ * bigger than cap (nothing read then). fs->blk and fs->blk2 must point at the caller's scratch blocks.
+ */
+static int
+ext4ro_read_file(struct ext4ro *fs, const char *path, uint8_t *dst, uint64_t cap, uint64_t *size)
+{
+	uint8_t inode[256];
+	int e;
+
+	*size = 0;
+	if ((e = ext4ro_find(fs, path, inode)) != 0) {
+		return e;
 	}
 	*size = ext4ro_size(inode);
 	if (*size > cap) {

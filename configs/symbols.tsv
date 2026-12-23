@@ -423,6 +423,13 @@ LGA_AOC_RESTART	arg	lga_aoc_restart	Chip, thermal and PMIC	k	hakios.lga_aoc.c	st
 LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsystem and the chip's two power lines, read
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
+LGA_CAM	arg	lga_cam	User space	k	hakios.lga_camera.c	
+LGA_CAM_FULL	arg	lga_cam_full	User space	k	hakios.lga_cam_live.c	
+LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
+LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through
+LGA_CAM_TELE	arg	lga_cam_tele	User space	k	hakios.lga_cam_live.c	
+LGA_CAM_TEST	arg	lga_cam_test	User space	k	hakios.lga_cam_capture.c	the sensor's own flat colours, to learn the order of its colours
+LGA_CAMERA	arg	lga_camera	User space	k	hakios.lga_camera.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
@@ -442,6 +449,7 @@ LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
 LGA_KEYS	arg	lga_keys	Touch and buttons	k	hakios.lga_keys.c	off, as any number not here: no pad read
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+LGA_LENS	arg	lga_lens	User space	k	hakios.lga_cam_lens.c	(also without the argument) no message to a lens chip or to a module's factory memory
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)

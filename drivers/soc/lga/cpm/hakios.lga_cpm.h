@@ -19,13 +19,15 @@ const char *hakios_lga_cpm_domain(uint8_t group, uint8_t id, bool on);
 /* block: the device tree's lpcm-id; id: the reset's or clock's number in it */
 const char *hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released);
 const char *hakios_lga_cpm_clock(uint8_t block, uint8_t id, bool running);
+/* the cameras' front end at its fastest */
+const char *hakios_lga_cpm_ispfe_fast(void);
 /* whether the CPM may stop the clock by itself while nothing needs it */
 const char *hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed);
 
 /* the power-management chips, reading only (hakios.cpm_pmic.h): is a supply on, how is one of their pads */
 const char *hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on);
 const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
-/* ... and the only two pads that may be set, Bluetooth's (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
+/* ... and those that may be set. Bluetooth's two pads (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
 const char *hakios_lga_cpm_bt_pad(uint16_t pad, bool high);
 /* the USB repeater's two supplies (hakios.cpm_rail_on.h) turned on, if they are off and set to their stock voltage. A write to
  * the PMIC: the caller has an argument of its own for it (lga_usbc=3) */
@@ -37,5 +39,9 @@ const char *hakios_lga_cpm_sensor_rails(bool *on_1v8, bool *on_3v3);
  * own on the command line for it (lga_sensors_power=1). There is no way to turn them off: they have two users
  */
 const char *hakios_lga_cpm_sensor_rails_on(void);
+/* the cameras' (hakios.cpm_cam.h), with lga_cam_power=1 besides: a pad (CPM_CAM_PAD_*), the 1.85 V supply, a sensor's clock */
+const char *hakios_lga_cpm_cam_pad(uint16_t pad, bool high);
+const char *hakios_lga_cpm_cam_io(bool on);
+const char *hakios_lga_cpm_cam_mclk(unsigned mclk, bool running);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */
