@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* What camera_tuning.h says. */
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -99,6 +100,7 @@ load_numbered(struct isp *isp, uint32_t sensor)
 
 /* what the raw frames say of each camera's shading: for as long as the program runs, whichever stream they were for */
 static struct camera_shading shadings[5];
+static pthread_mutex_t shadings_lock = PTHREAD_MUTEX_INITIALIZER;        /* (each stream has a thread of its own) */
 
 /* the module's own lights and shading, where the kernel has them: which of them were taken is said, none of the numbers */
 static void
@@ -112,23 +114,35 @@ load_factory(struct isp *isp, const struct camera_sensor *s, const struct hakios
 		say("the %s's factory measurements: its lights %s, its shading %s", s->name, taken & 1 ? "taken" : c.white_good ?
 		    "too far from the model's, not taken" : "none", taken & 2 ? "taken" : c.grid_is ? "not taken" : "none");
 	}
+	pthread_mutex_lock(&shadings_lock);
 	if ((taken & 2) != 0 && shadings[s->sensor].judged && shadings[s->sensor].sum / shadings[s->sensor].weight < CAMERA_SHADING_LEAST) {
 		isp->tuning->lsc.lights = 0;            /* (known from before) */
 	}
+	pthread_mutex_unlock(&shadings_lock);
 }
 
 static void
 check_shading(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw)
 {
 	const struct camera_sensor *s = camera_sensor_find(f);
+	unsigned views = 0;
 	float part;
 
-	/* four times a second: a view that is no other than the last does not count anyway */
-	if (s == NULL || shadings[s->sensor].frames++ % 8 != 0 || !camera_shading_see(&shadings[s->sensor], isp->tuning, f, raw) ||
-	    !camera_shading_judge(&shadings[s->sensor], &part)) {
+	if (s == NULL) {
 		return;
 	}
-	say("the %s's raw frames have %.2f of the module's shading, after %u views: %s", s->name, part, shadings[s->sensor].views,
+	pthread_mutex_lock(&shadings_lock);
+	struct camera_shading *is = &shadings[s->sensor];
+
+	/* four times a second: a view that is no other than the last does not count anyway */
+	if (is->frames++ % 8 == 0 && camera_shading_see(is, isp->tuning, f, raw) && camera_shading_judge(is, &part)) {
+		views = is->views;
+	}
+	pthread_mutex_unlock(&shadings_lock);
+	if (views == 0) {
+		return;
+	}
+	say("the %s's raw frames have %.2f of the module's shading, after %u views: %s", s->name, part, views,
 	    part < CAMERA_SHADING_LEAST ? "not corrected any more" : "corrected");
 	if (part < CAMERA_SHADING_LEAST) {
 		isp->tuning->lsc.lights = 0;
@@ -152,11 +166,15 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 {
 	const struct camera_sensor *s = camera_sensor_find(f);
 	const long colour = scion_boot_arg_number("cam_colour", 1);
+	/* cam_clean=0: the pictures with their noise and as soft as they come; 1: camera_clean.c's; 2: only the noise out */
+	const long clean = scion_boot_arg_number("cam_clean", 1);
 	const float was = isp_cct(isp), light = was > 0 ? was : 5000;   /* another camera's a moment ago, of the same scene; else a cloudy noon */
 	char path[96];
 
 	isp->lsc.on = false;
 	isp->loops = s != NULL ? &s->loops : NULL;
+	isp->noise = s != NULL && clean != 0 ? s->noise : NULL;
+	isp->soft = clean == 2;
 	isp->asked = false;                     /* (it was another camera's) */
 	isp->digital = 1;
 	if (s != NULL && colour == 1) {
@@ -196,6 +214,7 @@ camera_load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
 		load_modelled(isp, f);
 	} else {
 		isp->loops = NULL;
+		isp->noise = NULL;
 		load_numbered(isp, f->sensor);
 	}
 }

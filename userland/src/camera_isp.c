@@ -3,7 +3,7 @@
  * cell, the nearest cell for each pixel of the picture (previews), or every pixel by bilinear
  * demosaic (stills); per pixel, in this order: the black level off, lens shading (a grid of gains per
  * colour, when there is one), the white balance's and AE's gains, the colour matrix (identity until
- * one is set), sRGB's curve. Grey-world white balance; no noise reduction yet. The colour matrix and
+ * one is set), sRGB's curve. Grey-world white balance; noise reduction only in camera_clean.c. The colour matrix and
  * the lens shading can come from the camera's own tuning (isp_load_tuning(), isp_tune()).
  */
 #include <fcntl.h>
