@@ -313,11 +313,21 @@ case_handler_commits(void)
  * only the waiting thread could is not (1 / false, at once). */
 static NmbCommandBuffer *hw_cb[3];
 static int hw_r[6] = {-1, -1, -1, -1, -1, -1};
+static int hw_committed;
+
+/* the first one can be over before the last is committed, and what is not committed is not waited for */
+static void
+hw_all_committed(void)
+{
+   while (!__atomic_load_n(&hw_committed, __ATOMIC_ACQUIRE))
+      qt_sleep_ms(1);
+}
 
 static void
 hw_a_completed(void *context)
 {
    (void)context;
+   hw_all_committed();
    hw_r[0] = mmd_command_buffer_wait(hw_cb[1], 0);       /* B: only this thread completes it: 1 */
    hw_r[1] = mmd_command_buffer_wait(hw_cb[0], 0);       /* A itself: its status is set, 0 */
    hw_r[2] = mmd_command_buffer_wait_scheduled(hw_cb[2]); /* C: the submit thread schedules it: true */
@@ -328,6 +338,7 @@ static void
 hw_b_scheduled(void *context)
 {
    (void)context;
+   hw_all_committed();
    hw_r[3] = mmd_command_buffer_wait(hw_cb[0], 0); /* A, earlier: the completion thread completes it: 0 */
    hw_r[4] = mmd_command_buffer_wait(hw_cb[1], 0); /* B itself: it is not on the completion thread yet: 1 */
 }
@@ -356,6 +367,7 @@ case_handler_waits(void)
    for (int i = 0; i < 3; i++)
       if (!mmd_command_buffer_commit(hw_cb[i]))
          return 1;
+   __atomic_store_n(&hw_committed, 1, __ATOMIC_RELEASE);
    qt_wait_completed(3);
    for (int i = 0; i < 3; i++)
       mmd_command_buffer_release(hw_cb[i]);
