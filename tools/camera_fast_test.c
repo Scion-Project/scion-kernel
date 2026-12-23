@@ -246,6 +246,40 @@ test_picture(const struct isp *isp, uint32_t fw, uint32_t fh, uint32_t bayer, ui
 	free(raw), free(y), free(uv), free(y8), free(uv8);
 }
 
+/* a picture too small for eight pixels at once is left to the usual way: every size is drawn as a grey picture or not at all */
+static void
+small_pictures(void)
+{
+	static const uint32_t widths[] = { 8, 16, 24, 40, 48, 49, 50, 52, 64, 100 };
+	static uint8_t y[100 * 76], uv[100 * 38];
+	int drawn = 0;
+
+	for (uint32_t i = 0; i < 2 * sizeof(widths) / sizeof(widths[0]); i++) {
+		const uint32_t width = widths[i / 2], height = width * 3 / 4;
+		uint8_t *raw;
+		const struct hakios_camera_frame f = frame(800, 600, 0, &raw);
+		struct isp isp;
+		uint8_t least = 255, most = 0;
+
+		isp_init(&isp);
+		isp.turned = i & 1;
+		memset(raw, 0x55, (size_t)f.stride * f.height);
+		memset(y, 0xa5, sizeof(y));
+		if (isp_fast_nv12(&isp, &f, raw, y, width, uv, (width + 1) & ~1u, width, height, 0, height, false)) {
+			drawn++;
+			for (uint32_t k = 0; k < width * height; k++) {
+				least = y[k] < least ? y[k] : least;
+				most = y[k] > most ? y[k] : most;
+			}
+			CHECK(most - least <= 2 && least > 0, "%ux%u of a grey frame: Y from %d to %d", width, height, least, most);
+		} else {
+			CHECK(width < 50 && y[0] == 0xa5, "%ux%u: left alone though it can be drawn, or after drawing", width, height);
+		}
+		free(raw);
+	}
+	CHECK(drawn >= 6, "only %d small pictures drawn", drawn);
+}
+
 static void
 test_level(void)
 {
@@ -375,6 +409,7 @@ main(int argc, char **argv)
 	}
 	first_ends = argc > 1 && strcmp(argv[1], "first") == 0;
 	test_level();
+	small_pictures();
 	CHECK(sum == PICTURES, "one sum: the pictures' checksum is 0x%016llxu", (unsigned long long)sum);
 	printf("camera_fast_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;

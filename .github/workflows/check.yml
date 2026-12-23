@@ -376,6 +376,8 @@ jobs:
         run: sh tools/camera-loops-test.sh
       - name: The software ISP's quick pictures (userland/src/camera_fast.c, NEON written out in C here) are within two levels of the same worked out plainly, for every order of colours, size, zoom and range, whole or in eight pieces - and twenty-two mistakes each caught (sanitizers)
         run: sh tools/camera-fast-test.sh
+      - name: The noise the software ISP takes out of its pictures (userland/src/camera_clean.c) is what the Pixel 10's sensors put in, at every gain and size, edges get clearer without rims and colours stay inside them - and twenty-three mistakes each caught (sanitizers)
+        run: sh tools/camera-clean-test.sh
       - name: The S9's software ISP makes the same pictures, to the byte, as before render_nv12_bilinear() was taken apart (8640 fingerprints), and six broken copies make others
         run: sh tools/camera-isp-same-test.sh
       - name: The Exynos 9810 camera drivers (the S9's front and rear, the S9+'s) were split into files by moving code only (tools/camera-seq/split-check.py on the commits that split them), and seven broken splits are caught
