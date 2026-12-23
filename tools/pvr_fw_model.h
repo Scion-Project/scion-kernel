@@ -17,7 +17,7 @@
 #include "hakios.pvr_fwif_71_job.h"
 #include "hakios.pvr_fwshare.h"
 
-#define FW_CONTEXTS 16
+#define FW_CONTEXTS 256
 static uint32_t *mem;
 static struct {
 	unsigned wrong, unflushed, rings;

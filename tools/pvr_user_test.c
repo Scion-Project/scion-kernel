@@ -21,6 +21,7 @@ static uint32_t ids, shift;
 static uint64_t ranges[4];
 
 #include "pvr_program_model.h"
+#include "hakios.pvr_shown.h"
 
 static struct pvr_client c[3];
 static struct pvr_client_memory memory[3][PVR_CLIENT_MEMORIES];
@@ -530,12 +531,47 @@ test_line(void)
 	CHECK(l.over == l.sent - 1);
 }
 
+/* -- surfaces a job still draws -- */
+
+static uint64_t shown_through;
+static const void *shown_asked;
+static bool shown_over(const void *who, uint64_t job) { shown_asked = who; return job <= shown_through; }
+
+static void
+test_shown(void)
+{
+	static struct pvr_shown s;
+	const int a = 0, b = 0;
+
+	CHECK(pvr_shown_drawn(&s, NULL, 0) && !pvr_shown_look(&s, &a, NULL));
+	/* two jobs draw one surface, and another program draws it too */
+	CHECK(pvr_shown_add(&s, &a, 1, 7) && pvr_shown_add(&s, &a, 2, 8) && pvr_shown_add(&s, &a, 3, 7) && pvr_shown_add(&s, &b, 1, 7));
+	shown_through = 0;
+	CHECK(!pvr_shown_look(&s, &a, shown_over) && s.n == 4 && shown_asked == &a);
+	CHECK(!pvr_shown_drawn(&s, NULL, 7) && !pvr_shown_drawn(&s, NULL, 8) && pvr_shown_drawn(&s, NULL, 9));
+	/* its own do not hold a program up */
+	CHECK(!pvr_shown_drawn(&s, &a, 7) && pvr_shown_drawn(&s, &a, 8) && !pvr_shown_drawn(&s, &b, 8));
+	CHECK(pvr_shown_others(&s, NULL) == 4 && pvr_shown_others(&s, &a) == 1 && pvr_shown_others(&s, &b) == 3);
+	shown_through = 2;
+	CHECK(pvr_shown_look(&s, &a, shown_over) && s.n == 2 && !pvr_shown_drawn(&s, NULL, 7) && pvr_shown_drawn(&s, NULL, 8));
+	shown_through = 3;
+	CHECK(pvr_shown_look(&s, &a, shown_over) && s.n == 1 && !pvr_shown_drawn(&s, NULL, 7));
+	CHECK(pvr_shown_look(&s, &b, shown_over) && s.n == 0 && pvr_shown_drawn(&s, NULL, 7));
+	/* full, and a program that ends takes only its own with it */
+	for (uint32_t i = 0; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_add(&s, i % 3 ? &a : &b, i, i));
+	CHECK(!pvr_shown_add(&s, &a, 99, 99) && pvr_shown_drawn(&s, NULL, 99));
+	CHECK(pvr_shown_look(&s, &b, NULL) && s.n == PVR_SHOWN_MOST - (PVR_SHOWN_MOST + 2) / 3);
+	for (uint32_t i = 0; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_drawn(&s, NULL, i) == (i % 3 == 0));
+	CHECK(pvr_shown_add(&s, &a, 99, 99) && !pvr_shown_drawn(&s, NULL, 99));
+}
+
 int
 main(void)
 {
 	mem = malloc(PVR71_RAW_SIZE);
 	test_take();
 	test_line();
+	test_shown();
 	for (shift = 12; shift <= 14; shift += 2) {
 		test_memory();
 		test_jobs();

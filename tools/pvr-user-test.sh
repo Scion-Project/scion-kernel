@@ -164,4 +164,13 @@ mistake pvr_client '		pvr_compute_leave(&c->compute, false);
 mistake pvr_client '	return c->ending && c->goes == 0 && ' '	return c->ending && ' 'gone with memory still mapped'
 mistake pvr_client '	c->ending = true;
 ' '' 'an end that is none'
+mistake pvr_shown 's->n == PVR_SHOWN_MOST' 's->n == PVR_SHOWN_MOST + 1' 'one surface too many'
+mistake pvr_shown 's->one[i].who != who || ' '' 'the surfaces of others over too'
+mistake pvr_shown 'over == NULL || ' '' 'a program that ended asked for its jobs'
+mistake pvr_shown '	s->n = kept;' '' 'surfaces never over'
+mistake pvr_shown 'kept != s->n;' 'false;' 'nobody told that one is over'
+mistake pvr_shown '			s->one[kept++] = s->one[i];' '			kept++;' 'the wrong ones kept'
+mistake pvr_shown 's->one[i].surface == surface' 's->one[i].surface == surface && i == 0' 'only the first looked at'
+mistake pvr_shown ' && s->one[i].who != who' '' 'a program held up by its own jobs'
+mistake pvr_shown 'n += s->one[i].who != who' 'n++' 'its own counted among those of others'
 echo "pvr-user-test: $n mistakes, all caught"
