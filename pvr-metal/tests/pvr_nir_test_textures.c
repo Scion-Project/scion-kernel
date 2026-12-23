@@ -362,13 +362,14 @@ test_compare(bool level)
 
 /* -- cubes -- */
 
-/* the side is the number of the axis that is longest, the ones below 0 behind the others */
+/* the side is the number of the axis that is longest, the ones below 0 behind the others. Of two as long it is the later one,
+ * as in the simulator; what the core does there was not measured. */
 static unsigned
 cube_side(const float way[3])
 {
-	unsigned most = fabsf(way[1]) > fabsf(way[0]) ? 1 : 0;
+	unsigned most = fabsf(way[1]) >= fabsf(way[0]) ? 1 : 0;
 
-	most = fabsf(way[2]) > fabsf(way[most]) ? 2 : most;
+	most = fabsf(way[2]) >= fabsf(way[most]) ? 2 : most;
 	return 2u * most + (way[most] < 0.0f);
 }
 

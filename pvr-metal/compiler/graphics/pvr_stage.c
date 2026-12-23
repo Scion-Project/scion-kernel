@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 #include "pvr_stage.h"
+#include "pvr_nir_lower.h"
 
 static unsigned
 pvr_stage_slots(const struct glsl_type *type, bool bindless)
@@ -13,6 +14,7 @@ pvr_stage_begin(nir_shader *nir)
 {
 	NIR_PASS(_, nir, nir_lower_halt_to_return);
 	NIR_PASS(_, nir, nir_lower_returns);
+	NIR_PASS(_, nir, pvr_nir_lower_simd);
 	NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries, nir_shader_get_entrypoint(nir), nir_var_shader_out);
 	NIR_PASS(_, nir, nir_lower_global_vars_to_local);
 	NIR_PASS(_, nir, nir_split_var_copies);
