@@ -18,6 +18,14 @@ driver USB_GADGET
 	help    port (/dev/ttyACM0) and a line console back, in steps (usb_gadget=N, 5 for all); the SoC's half is a glue
 	help    driver (EXYNOS_USB, LGA_USB). Device-neutral; descriptors and requests in hakios.usb_acm.h
 
+driver USB_DISK
+	file    bsd/dev/hakios.usb_disk.c
+	default n
+	requires USB_GADGET RAM_ROOT
+	help    a disk image that a computer serves over the USB cable (tools/usb-disk.py), only read, as the root: usb_disk=1
+	help    ufs_root=usb. ufs_root=loop:NAME asks this kernel itself, of a partition: the protocol without the cable (QEMU).
+	help    The cable's half has not been run on a phone
+
 driver EXYNOS_USB
 	file    bsd/dev/hakios.exynos_usb.c
 	default n

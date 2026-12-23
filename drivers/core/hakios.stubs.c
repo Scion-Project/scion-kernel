@@ -460,3 +460,24 @@ void hakios_torch_quiesce(void) {}
 void hakios_camera_init(void) {}
 void hakios_camera_quiesce(void) {}
 #endif
+
+#ifndef HAKIOS_RAM_ROOT
+bool hakios_overlay_root(const char *name, dev_t *dev, int *error);
+bool hakios_overlay_root(__unused const char *name, __unused dev_t *dev, __unused int *error) { return false; }     /* ufs_root=ram:NAME, usb: then no partition has that name */
+#endif
+
+#ifndef HAKIOS_USB_DISK
+struct ovl_disk;
+int usb_disk_find(const char *loop, const struct ovl_disk **disk);
+int usb_disk_find(__unused const char *loop, __unused const struct ovl_disk **disk) { return ENXIO; }     /* ufs_root=usb */
+bool usb_disk_on(void);
+bool usb_disk_on(void) { return false; }
+void usb_disk_up(void);
+void usb_disk_up(void) {}
+void usb_disk_down(void);
+void usb_disk_down(void) {}
+void usb_disk_pump(void);
+void usb_disk_pump(void) {}
+void usb_disk_complete(int p);
+void usb_disk_complete(__unused int p) {}
+#endif
