@@ -104,7 +104,7 @@
 #define PVR71_CMD_HEALTH        0x2abc006fu     /* "are you there": consumed, and marked executed */
 #define PVR71_CMD_STATEFLAGS    0x2abc00ceu     /* with no flags to change: executed, changing nothing */
 #define PVR71_RTN_EXECUTED      0x1u
-#define PVR71_RTN_CLEANUP_BUSY  0x2u
+#define PVR71_RTN_BUSY          0x2u            /* beside "executed": not yet, ask again */
 #define PVR71_RTN_POLL_FAILURE  0x4u
 
 /* the sizes and offsets the firmware checks its own against before it will start, in its order */
@@ -112,5 +112,22 @@
 	                          0x1e0, 0x1e0, 0x0, 0x1e0, 0x0, 0x1e0, 0x68, 0x58, 0x4, 0xc, 0x0, 0x4, 0x8 }
 #define PVR71_ALIGN_KM_N        28u
 #define PVR71_ALIGN_UM_MAX      128u            /* room for the user side's list, left empty */
+
+/* what the operating system and the firmware tell each other they can do (struct pvr_share's osdata) */
+#define PVR71_OD_CONFIG         0x0u
+#define PVR71_OD_TWO_CATALOGUES (1u << 18)      /* this side: a second catalogue is in each address space's block */
+#define PVR71_OD_FIRMWARE       0x18u
+#define PVR71_OD_FW_TWO         1u              /* the firmware: it uses that */
+
+/*
+ * What the system's own settings say to the firmware (struct pvr_share's sysdata). The bits are the published kernel
+ * module's; which of them this chip runs with is what drew 3D on one (omamobile's Linux: GPL-2.0, facts only).
+ */
+#define PVR71_SD_CONFIG         0x0u
+#define PVR71_SD_POWER_ISLANDS  (1u << 4)       /* shader units with nothing to do switched off */
+#define PVR71_SD_FBCDC_31       (1u << 6)       /* the compressed pictures' layout */
+#define PVR71_SD_ROADBLOCKS     (1u << 10)      /* a kind of work waits for the one before it: this core cannot overlap them */
+#define PVR71_SD_PROFILE_MEDIUM (2u << 16)      /* how readily one kind of work makes way for another */
+#define PVR71_SD_SETTINGS       (PVR71_SD_POWER_ISLANDS | PVR71_SD_FBCDC_31 | PVR71_SD_ROADBLOCKS | PVR71_SD_PROFILE_MEDIUM)
 
 #endif /* _HAKIOS_PVR_FWIF_71_H_ */

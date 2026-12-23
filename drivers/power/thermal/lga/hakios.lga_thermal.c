@@ -65,6 +65,7 @@ static uint32_t rounds;                                 /* that asked every sens
 /* what the provider publishes: written by the round alone */
 static int now_max_mc = HAKIOS_THERMAL_NOT_READ_MC, now_reads, now_pressure;
 static char now_hottest[16], now_sensors[400], now_table[1600];
+static size_t now_board;                                /* where the board's sensors begin in now_sensors */
 static const struct hakios_thermal_provider provider = {
 	.name = "lga_thermal",
 	.max_mc = &now_max_mc,
@@ -158,6 +159,9 @@ publish(const struct lga_thermal_verdict *v)
 		if (believed(i)) {
 			thermal_text(t, sizeof(t), state.s[i].reading.last_mc);
 		}
+		if (i == CPM_THERMAL_ZONES) {
+			now_board = strlen(list) + 1;
+		}
 		snprintf(item, sizeof(item), "%s%s=%s", i != 0 ? " " : "", sensor.name, t);
 		strlcat(list, item, sizeof(list));
 		for (uint32_t k = 0; k < LGA_THERMAL_LEVELS; k++) {     /* [0]: the shutdown point */
@@ -175,6 +179,14 @@ publish(const struct lga_thermal_verdict *v)
 	strlcpy(now_hottest, v->hottest < LGA_THERMAL_SENSORS ? lga_thermal_sensor(v->hottest).name : "", sizeof(now_hottest));
 	now_pressure = (int)state.ladder.level;
 	now_reads++;
+}
+
+/* in two lines: the kernel's console cuts a line off at 255 characters, its end too, and every sensor is more than that */
+static void
+say_sensors(void)
+{
+	say("lga_thermal: the chip: %.*s\n", (int)now_board - 1, now_sensors);
+	say("lga_thermal: the board: %s\n", now_sensors + now_board);
 }
 
 static void
@@ -206,8 +218,9 @@ say_round(const struct lga_thermal_verdict *v, bool all)
 		}
 	}
 	if (now_step > last_step || (all && rounds % SAY_EVERY == 0)) {
-		say("lga_thermal: level %u; the CPM has changed the CPU's clock limits %u times; %s\n", state.ladder.level,
-		    hakios_lga_cpm_caps(), now_sensors);
+		say("lga_thermal: level %u; the CPM has changed the CPU's clock limits %u times\n", state.ladder.level,
+		    hakios_lga_cpm_caps());
+		say_sensors();
 	}
 	last_step = all || now_step > last_step ? now_step : last_step;         /* a temperature on the edge: one line a second at most */
 }
@@ -231,8 +244,9 @@ limit(const struct lga_thermal_verdict *v, bool all)
 	if (v->stop != LGA_THERMAL_NOBODY && !said) {
 		said = now = true;
 		thermal_text(t, sizeof(t), state.s[v->stop].reading.last_mc);
-		say("lga_thermal: TOO HOT: %s at %s C, %u readings in a row: the phone is shut down (%s)\n", lga_thermal_sensor(v->stop).name,
-		    t, LGA_THERMAL_STOP_AFTER, now_sensors);
+		say("lga_thermal: TOO HOT: %s at %s C, %u readings in a row: the phone is shut down\n", lga_thermal_sensor(v->stop).name,
+		    t, LGA_THERMAL_STOP_AFTER);
+		say_sensors();
 	}
 	if (now || (said && all)) {     /* once begun it is carried through, cooler or not: a call a second */
 		lga_thermal_shut_down();

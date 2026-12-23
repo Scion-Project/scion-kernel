@@ -86,6 +86,7 @@ tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
 tools/modem/shannon_test.c                                 1038  # +13: the address taken off again
+tools/pvr_graphics_words.h                                880  # measured words, a table: nothing in it to split
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
