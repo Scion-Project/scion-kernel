@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h
- * hakios.cpm_rail_on.h and hakios.cpm_cam.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h,
+ * hakios.cpm_rail_on.h, hakios.cpm_cam.h and hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -15,6 +15,7 @@
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
 #include "hakios.cpm_rail_on.h"
+#include "hakios.cpm_thermal_set.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -47,11 +48,18 @@ struct cpm {
 	bool clock_on;
 	unsigned cam_sets, cam_wrong;           /* sets of the cameras', and those that are not on this file's own list */
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
+	uint16_t zone_c[16], ntc_share[16];
+	int8_t thermal_status;
+	int notice_waits;                       /* a notice at every wait */
+	int notices;                            /* thermal notices of its own put in before each response, and at each wait */
+	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
 	uint32_t selector[CPM_PMIC_RAILS];
 	unsigned rail_switches;                 /* a supply turned on or off ... */
 	uint16_t switched[8];                   /* ... which, in order */
 	bool rail_stays_off, rail_refused;
 	/* what it saw */
+	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
+	unsigned ntold;
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
 	uint32_t last[CPM_MSG_WORDS];
@@ -108,6 +116,9 @@ cpm_take(struct cpm *k)
 		return;
 	}
 	uint8_t svc = CPM_HDR_DST(m[0]), ap = CPM_HDR_SRC(m[0]), token = CPM_HDR_TOKEN(m[0]);
+	for (int i = 0; i < k->notices; i++) {          /* type 3, and one of another kind; by hand from the source */
+		put(k, 0x8000156fu, i == 1 ? 1 : 3, 0, 0);
+	}
 	if (k->event_first) {
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), CPM_SS_GPU, CPM_LPB_EVENT_OFF, 0);
 	}
@@ -188,6 +199,20 @@ cpm_take(struct cpm *k)
 		default: k->pmic_sets++;
 		}
 		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
+	} else if (svc == 0x15 && ap == 0x6f) {         /* the thermal service, by hand from the sources */
+		uint32_t cmd = m[1] & 0xff, which = m[1] >> 16 & 0xff, v = 0;
+		int8_t stat = k->thermal_status;
+		if (cmd == 1) {
+			v = 0xabcd0000u | k->zone_c[which % 16];
+		} else if (cmd == 9) {
+			v = 0xabcd0000u | k->ntc_share[which % 16];
+		} else {
+			if (k->thermal_refuses >= 0 && (int)k->ntold == k->thermal_refuses) {
+				stat = -17;
+			}
+			memcpy(k->told[k->ntold++ % 256], &m[1], 3 * sizeof(uint32_t));
+		}
+		put(k, hdr, (uint32_t)(uint8_t)stat << 24 | (which & 0xff) << 16 | cmd, v, 0);
 	} else {
 		put(k, hdr, CPM_LPB_FAIL, 0, 0);
 	}
@@ -244,6 +269,9 @@ wait_us(void *ctx, uint32_t us)
 	struct cpm *k = ctx;
 	(void)us;
 	k->waits++;
+	if (k->notice_waits && k->resp.waiting == 0) {
+		put(k, 0x8000156fu, 3, 0, 0);
+	}
 	if (k->end_in > 0 && --k->end_in == 0) {
 		k->lpb_state[k->end_ss % CPM_LPB_SUBSYSTEMS] = k->end_event == CPM_LPB_EVENT_ON ? 3 : 0;
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), k->end_ss, k->end_event, 1234);
@@ -262,6 +290,7 @@ make(struct cpm *k, struct cpm_client *c)
 	k->resp.next = 2;
 	k->req.msg[5 * CPM_MSG_WORDS] = 0xdeadbeef;
 	k->want_seq = 9;
+	k->thermal_refuses = -1;
 	c->req = (struct mba_q){ blk_rd, blk_wr, &k->req, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(32, CPM_MSG_WORDS), 0 };
 	c->resp = (struct mba_q){ blk_rd, blk_wr, &k->resp, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(16, CPM_MSG_WORDS), 0 };
 	c->wait_us = wait_us;
@@ -665,6 +694,8 @@ cam_tests(void)
 	CHECK(IS(cpm_cam_pad(&c, 8, true, POLLS), "the CPM does not allow this kernel that of the PMIC") && c.started, "not permitted: said");
 }
 
+#include "lga_cpm_thermal_test.h"
+
 int
 main(void)
 {
@@ -676,6 +707,9 @@ main(void)
 	rail_step_tests();
 	sensor_rail_tests();
 	cam_tests();
+	notice_tests();
+	thermal_read_tests();
+	thermal_set_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

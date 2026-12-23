@@ -15,7 +15,8 @@
  *   lga_gsa=3   ... and the flash's encryption may ask it (hakios.lga_gsa.h)
  * and, for the driver of the always-on core (drivers/soc/lga/aoc), its firmware is checked with lga_aoc=4 or more, whatever
  * lga_gsa= says; no key is made for that.
- * Nothing is touched without one of the two. ON A PHONE 2 AND 3 ARE FOR ITS OWNER TO APPROVE FIRST. Nothing is sent when the
+ * Nothing is touched without one of the two, nor off the phone (hakios.lga_board.h): reading the block where there is none
+ * is an external abort, a panic. ON A PHONE 2 AND 3 ARE FOR ITS OWNER TO APPROVE FIRST. Nothing is sent when the
  * version is not 2, the block does not hold 16 words, or the SMMU does anything. No key's bytes are ever logged.
  *
  * Compiled against stand-ins of the kernel's headers only; not run on a phone.
@@ -36,6 +37,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.gsa_call.h"
+#include "hakios.lga_board.h"
 #include "hakios.lga_gsa.h"
 
 #define LGA_GSA_GLOBAL_PA       0x0E000000ULL
@@ -207,6 +209,10 @@ look(void)
 static bool
 map(void)
 {
+	if (!lga_board_is_phone()) {
+		say("lga_gsa: this is not the phone: nothing is touched\n");
+		return false;
+	}
 	if (smmu_va == 0) {
 		global_va = ml_io_map((vm_offset_t)LGA_GSA_GLOBAL_PA, LGA_GSA_GLOBAL_SIZE);
 		box_va = ml_io_map((vm_offset_t)LGA_GSA_BOX_PA, LGA_GSA_BOX_SIZE);

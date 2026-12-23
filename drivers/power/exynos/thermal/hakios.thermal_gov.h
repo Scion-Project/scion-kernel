@@ -73,9 +73,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* what every phone's governor shares (drivers/power/thermal): which reading is believed, how a level climbs and falls */
+#include "hakios.thermal_ladder.h"
+#include "hakios.thermal_reading.h"
+
 #define TGOV_LEVELS             6               /* 0 (none) to 5 */
 #define TGOV_TOP                (TGOV_LEVELS - 1)
-#define TGOV_NOT_READ_MC        (-273000)
+#define TGOV_NOT_READ_MC        THERMAL_NOT_READ_MC
 #define TGOV_NOT_READ_DC        (-2730)
 #define TGOV_SOC_MIN_MC         (-20000)        /* a SoC reading outside these is not believed */
 #define TGOV_SOC_MAX_MC         125000          /* (tmu.h EXYNOS_MAX_TEMP: the BSP's clamp) */
@@ -156,14 +160,7 @@ struct tgov {
 static inline uint32_t
 tgov_level_at(const int32_t *trip, int32_t t, int32_t less)
 {
-	uint32_t level = 0;
-
-	for (uint32_t k = 1; k < TGOV_LEVELS; k++) {
-		if (trip[k] != 0 && t >= trip[k] - less) {
-			level = k;
-		}
-	}
-	return level;
+	return thermal_level_at(trip, TGOV_LEVELS, t, less);
 }
 
 /* a configuration holds together: trips ascending, inside their ranges, the fail-safe a real level */
@@ -200,24 +197,20 @@ tgov_cfg_ok(const struct tgov_cfg *cfg)
 static inline bool
 tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 {
-	uint32_t before = g->level, want_soc = 0, want_batt = 0, hold_soc, hold_batt = 0, hold, failing_level, want;
-	bool soc_ok = in.soc_mc != TGOV_NOT_READ_MC && in.soc_mc >= TGOV_SOC_MIN_MC && in.soc_mc <= TGOV_SOC_MAX_MC;
+	const struct thermal_range range = { TGOV_SOC_MIN_MC, TGOV_SOC_MAX_MC, TGOV_JUMP_MC };
+	struct thermal_reading reading = { g->last_mc, g->missed, g->rejected, g->seen };
+	struct thermal_ladder ladder = { g->level, g->below, g->since, g->changes };
+	uint32_t want_soc = 0, want_batt = 0, hold_soc, hold_batt = 0, hold, failing_level, want;
+	bool soc_ok = thermal_reading_take(&reading, &range, in.soc_mc), changed;
 	bool batt_ok = in.batt_dc != TGOV_NOT_READ_DC && in.batt_dc >= TGOV_BATT_MIN_DC && in.batt_dc <= TGOV_BATT_MAX_DC;
 
-	if (soc_ok && g->seen) {
-		int64_t d = (int64_t)in.soc_mc - g->last_mc, allow = (int64_t)TGOV_JUMP_MC * ((int64_t)g->missed + 1);
-
-		soc_ok = d <= allow && -d <= allow;
-	}
-	if (!soc_ok && in.soc_mc != TGOV_NOT_READ_MC) {
-		g->rejected++;
-	}
+	g->last_mc = reading.last_mc;
+	g->missed = reading.missed;
+	g->rejected = reading.rejected;
+	g->seen = reading.seen;
 	if (soc_ok) {
 		int32_t release_mc;
 
-		g->seen = true;
-		g->last_mc = in.soc_mc;
-		g->missed = 0;
 		if (g->avg_mc == TGOV_NOT_READ_MC || cfg->filter == 0) {
 			g->avg_mc = in.soc_mc;
 		} else {
@@ -228,7 +221,6 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 		want_soc = tgov_level_at(cfg->soc_mc, in.soc_mc, 0);
 		hold_soc = tgov_level_at(cfg->soc_mc, release_mc, cfg->soc_hyst_mc);
 	} else {
-		g->missed = g->missed < UINT32_MAX ? g->missed + 1 : g->missed;
 		hold_soc = g->level;    /* a reading or two missing never lets the level fall */
 	}
 	g->batt_dc = batt_ok ? in.batt_dc : TGOV_NOT_READ_DC;
@@ -243,18 +235,11 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 	want = want_soc > want_batt ? want_soc : want_batt;
 	want = want > failing_level ? want : failing_level;
 	hold = hold_soc > hold_batt ? hold_soc : hold_batt;
-	g->since = g->since < UINT32_MAX ? g->since + 1 : g->since;
-	if (want > g->level) {
-		g->level = want;
-		g->below = 0;
-	} else if (hold < g->level && g->since > cfg->hold) {
-		if (++g->below >= cfg->dwell) {
-			g->level--;
-			g->below = 0;
-		}
-	} else {
-		g->below = 0;
-	}
+	changed = thermal_ladder_step(&ladder, want, hold, cfg->hold, cfg->dwell);
+	g->level = ladder.level;
+	g->below = ladder.below;
+	g->since = ladder.since;
+	g->changes = ladder.changes;
 	/* what holds it: the fail-safe when nothing read is as high, else the higher of SoC and battery (a SoC reading or two
 	 * missing keeps the cause it had) */
 	if (g->level == 0) {
@@ -266,12 +251,7 @@ tgov_step(struct tgov *g, const struct tgov_cfg *cfg, struct tgov_in in)
 	} else if (g->cause == TGOV_NONE || g->cause == TGOV_FAILSAFE) {
 		g->cause = hold_batt >= g->level ? TGOV_BATTERY : TGOV_SOC;
 	}
-	if (g->level != before) {
-		g->since = 0;
-		g->changes++;
-		return true;
-	}
-	return false;
+	return changed;
 }
 
 /*

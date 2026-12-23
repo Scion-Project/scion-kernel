@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1207 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1213 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (103)
+# Drivers built in (104)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -201,6 +201,9 @@ CONFIG_HAKIOS_MAX77705=y
 
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
+
+# the Pixel 10's temperatures, asked of the Tensor G5's power-management processor (lga_cpm=3): lga_thermal=1 one look ... [hakios.lga_thermal.c, hakios.lga_thermal_act.c, hakios.lga_thermal_watch.c; requires CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_THERMAL is not set
 
 # the Galaxy S9 powered off: PS_HOLD let go in the Exynos 9810's PMU, for the TMU's tmu_off=1 and for a halt ... [hakios.exynos_poweroff.c]
 CONFIG_HAKIOS_EXYNOS_POWEROFF=y
@@ -2249,7 +2252,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (23)
+# Chip, thermal and PMIC (29)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2278,6 +2281,24 @@ CONFIG_MODEM_AGAIN=y
 
 # started again after a crash, at most N times; 0, the default: it stays off until the next boot
 # CONFIG_LGA_AOC_RESTART is not set
+
+# a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+# CONFIG_LGA_CPM is not set
+
+# one look: every sensor and what the CPM answers, in the log
+# CONFIG_LGA_THERMAL is not set
+
+# read by hakios.lga_thermal.c (kernel)
+# CONFIG_LGA_THERMAL_CUT is not set
+
+# leave every core in use, whatever the temperature
+# CONFIG_LGA_THERMAL_PARK is not set
+
+# read by hakios.lga_thermal.c (kernel)
+# CONFIG_LGA_THERMAL_STOP is not set
+
+# with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+# CONFIG_LGA_THERMAL_WATCH is not set
 
 # only the clock, not the inventory of every block
 # CONFIG_PMIC_LIST is not set
@@ -2428,7 +2449,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (386)
+# User space (385)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2982,9 +3003,6 @@ CONFIG_MODEM_AGAIN=y
 
 # all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 # CONFIG_LGA_CAMERA is not set
-
-# a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
-# CONFIG_LGA_CPM is not set
 
 # not started (the boot loader's picture stays, as before this driver)
 # CONFIG_LGA_DISPLAY is not set
