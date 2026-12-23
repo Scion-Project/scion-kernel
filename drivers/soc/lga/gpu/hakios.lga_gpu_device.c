@@ -313,10 +313,9 @@ hakios_pvr_close(struct hakios_pvr_connection *c)
 	if (!c->closed) {
 		c->closed = true;
 		lga_gpu_clients_end(&all, &c->client);
-		thread_wakeup((event_t)&looks);         /* those who wait for its jobs */
 	}
 	unlock();
-	hakios_lga_gpu_wake();
+	hakios_lga_gpu_wake();                          /* the thread looks, and wakes who waits for its jobs */
 }
 
 void

@@ -97,7 +97,6 @@ mistake $D '	if (c->gone) {
 mistake $D '	if (c->gone) {
 		connection_free(c);
 	}' '	connection_free(c);' 'a connection freed that the GPU still has'
-mistake $D '		thread_wakeup((event_t)&looks);         /* those who wait for its jobs */' '' 'who waits is not told that the connection closed'
 mistake $D 'why = c->closed ? PVR_CLIENT_ENDED : lga_gpu_clients_submit(' 'why = lga_gpu_clients_submit(' 'work for a connection that is closed'
 mistake $D 'state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);' 'state = pvr_client_job(&c->client, wait->job);' 'waits on a connection that is closed'
 mistake $D 'state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, written->job);' 'state = PVR_USER_NOT_YET;' 'surfaces of jobs that are not'
