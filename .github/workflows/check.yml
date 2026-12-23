@@ -393,6 +393,8 @@ jobs:
         run: sh tools/exynos-mct-test.sh
       - name: The Galaxy S9's CPU idle and suspend-to-idle rules (hakios.sweet_suspend.h, hakios.sweet_suspend_hw.h), sweetsleep= off by default, core c2 DENIED backoff and M3 CPD entry accounting, 32-bit trampoline routing, CPU_INFORM self-check (including opt-in 0x10000 clear), overdue-core watchdog, wake/RST_STAT/breadcrumb decoding, and multi-cycle async Stage B save/restore ordering; thirty-four broken variants must fail (sanitizers)
         run: sh tools/sweet-suspend-test.sh
+      - name: Switching idle cores off (drivers/power/idle), the rules and both phones' tables, by themselves and on a made-up phone with a model of PSCI; forty mistakes must each fail (sanitizers)
+        run: sh tools/idle-down-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)

@@ -476,6 +476,9 @@ core     iokit/Kernel/hakios.physmap.cpp
 core    bsd/dev/hakios.socinfo.c
 core    bsd/dev/hakios.cryptobench.c
 power/cpufreq   bsd/dev/hakios.perfctl.c
+power/idle   bsd/dev/hakios.idle_down.h
+power/idle/exynos   bsd/dev/hakios.idle_exynos9810.h
+power/idle/lga   bsd/dev/hakios.idle_lga.h
 power/thermal   bsd/dev/hakios.thermal.c
 power/thermal   bsd/dev/hakios.thermal_provider.c
 power/thermal   bsd/dev/hakios.thermal_provider.h
