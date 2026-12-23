@@ -32,6 +32,9 @@ To see it: a few files at the very end, the ioctl, an unmount. Android's own che
 (`fsck.f2fs -a`) mended every such volume here, but that is not to be relied on. So after the ioctl: enough small writes that the
 kernel empties that list, then `stale` reads both checkpoints, and only when neither names such a segment is the table changed.
 
+And one moment of the ioctl itself has no protection: between its superblocks and its checkpoint a cut leaves a volume that does not mount
+and that Android's check does not mend. The way back is the volume's first two blocks, saved right before (`lab/README.md`).
+
 ## Why grow() and not resize.f2fs
 
 The kernel only shrinks. `resize.f2fs` grows, by rewriting the volume's own tables in place: a cut in the middle has no way back. A

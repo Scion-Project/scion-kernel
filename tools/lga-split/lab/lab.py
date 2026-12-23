@@ -160,6 +160,10 @@ def wrong(want):
 
 
 if __name__ == '__main__':
+    with open('/proc/cmdline') as cmdline:
+        if ' lab=' not in cmdline.read():
+            sys.exit('this writes to %s: it runs in the virtual machine of vm.sh only' % DISK)
     import tests
     nodes()
-    tests.TESTS[sys.argv[1]]()
+    test, *numbers = sys.argv[1].split(':')
+    tests.TESTS[test](*map(int, numbers))

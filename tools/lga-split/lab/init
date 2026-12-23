@@ -8,5 +8,5 @@ exec >/dev/console 2>&1 </dev/null
 mkdir -p /dev/mapper /android/dev /android/proc /mnt/a
 mknod /dev/mapper/control c 10 "$(awk '/device-mapper/{print $1}' /proc/misc)"
 mount -o bind /dev /android/dev; mount -o bind /proc /android/proc
-python3 -u /lab/lab.py "$(sed 's/.*lab=\([a-z]*\).*/\1/' /proc/cmdline)"; echo "LAB-EXIT $?"
+python3 -u /lab/lab.py "$(sed 's/.*lab=\([a-z0-9:]*\).*/\1/' /proc/cmdline)"; echo "LAB-EXIT $?"
 sync; poweroff -f

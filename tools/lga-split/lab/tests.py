@@ -138,7 +138,13 @@ class Cut:
         os.unlink('/tmp/cow')
 
 
-def after(others, sums, back):
+def put_back(d, t, supers):
+    """The volume's two superblocks as they lay on the medium, still encrypted, before the change: no key is needed for this."""
+    for i, b in enumerate(supers):
+        d.write(t.find(layout.USER).start + i, b)
+
+
+def after(others, sums, supers, back):
     """One cut: (what was found, whether all is right)."""
     c, said = Cut(), []
     try:
@@ -152,6 +158,12 @@ def after(others, sums, back):
         dev = lab.data(c.dev, t.find(layout.USER))
         ok, mended = lab.start(dev)
         said += ['mended by Android\'s check'] if mended else []
+        if not ok:              # between the kernel's superblocks and its checkpoint: README.md
+            lab.close_data()
+            put_back(c.disk, t, supers)
+            dev = lab.data(c.dev, t.find(layout.USER))
+            ok = lab.start(dev)[0]
+            said.append('does not mount; superblocks put back')
         if not ok:
             return ', '.join(said + ['DOES NOT MOUNT']), False
         n, blocks = lab.wrong(sums), lab.size(dev)
@@ -178,10 +190,11 @@ def after(others, sums, back):
         c.close()
 
 
-def cuts():
+def cuts(first=0, last=1 << 30):
     r, base, bad, tested, rnd = Record('/dev/nvme1n1'), lab.Disk(lab.DISK), 0, 0, random.Random(1)
     t = gpt.read(base)
     others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.DATA)]
+    supers = [base.read(t.find(layout.USER).start + i) for i in (0, 1)]
     lab.run('mount', '-t', 'f2fs', '-o', 'ro', lab.data(lab.DISK, t.find(layout.USER)), lab.AT)     # the record begins from this disk
     sums = lab.sums()
     lab.close_data()
@@ -190,8 +203,10 @@ def cuts():
 
     def one(i, what):          # every second cut is taken back, the others are finished
         nonlocal bad, tested
+        if not first <= i <= last:
+            return
         lab.forget(lab.DISK)
-        words, ok = after(others, sums, tested % 2)
+        words, ok = after(others, sums, supers, tested % 2)
         tested, bad = tested + 1, bad + (not ok)
         print(i, what, 'ok:' if ok else 'BAD:', words)
     for i, op in enumerate(r.ops):

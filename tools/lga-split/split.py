@@ -17,6 +17,7 @@ apply and back write the partition table of a disk image, one block at a time, a
 a cut the same command goes on where it stopped, and back puts the old table in place. There is no command that writes a phone.
 """
 import argparse
+import contextlib
 import os
 import stat
 import sys
@@ -95,7 +96,9 @@ def plan(a):
         slack = (a.volume or was) % layout.SEGMENT
         print('  %d. on the running Android, the f2fs volume of /data is shrunk to %d blocks (it will then say %d), and checked' % (
             n, size - (layout.SEGMENT if slack else 0), size - (layout.SEGMENT if slack else 0) + slack))
-        print('     for a segment past its end (f2fs.py, stale) BEFORE anything else: with one, Android does not start again')
+        print('     for a segment past its end (f2fs.py, stale) BEFORE anything else: with one, Android does not start again.')
+        print('     Right before the shrink the first two blocks of userdata are saved as they lie there (encrypted): cut at one')
+        print('     moment of it, the volume does not mount until they are put back (lab/README.md)')
     else:
         print('  %d. iOS\'s own volume is first made smaller, or saved: its partition\'s beginning moves' % n)
     c = Copy(disk)
@@ -112,13 +115,16 @@ def plan(a):
     print('  everything of his own in Android')
 
 
+@contextlib.contextmanager
 def image(path):
-    if not stat.S_ISREG(os.stat(path).st_mode):
-        raise Refused('%s is not a plain file: this writes disk images only' % path)
-    size = os.path.getsize(path)
-    if size % BS:
-        raise Refused('the image is not a whole number of 4096-byte blocks')
-    return size // BS
+    """The open image. What was opened is looked at, not the name again."""
+    with open(path, 'r+b') as f:
+        s = os.fstat(f.fileno())
+        if not stat.S_ISREG(s.st_mode):
+            raise Refused('%s is not a plain file: this writes disk images only' % path)
+        if s.st_size % BS:
+            raise Refused('the image is not a whole number of 4096-byte blocks')
+        yield Synced(f, s.st_size // BS)
 
 
 class Synced(gpt.Disk):
@@ -129,15 +135,13 @@ class Synced(gpt.Disk):
 
 
 def apply(a):
-    blocks = image(a.image)
-    with open(a.image, 'r+b') as f:
-        disk = Synced(f, blocks)
+    with image(a.image) as disk:
         if os.path.exists(a.save):              # a run that was cut: the old table is what was saved, not what the disk has
-            old, _ = saved(a.save, blocks)
+            old = saved(a.save, disk)
         else:
             old = gpt.read(disk)
             with open(a.save, 'xb') as s:
-                s.write(disk.read(0, 6) + disk.read(blocks - 5, 5))
+                s.write(disk.read(0, 6) + disk.read(disk.blocks - 5, 5))
                 s.flush()
                 os.fsync(s.fileno())
         new, _, _ = wanted(old, a)
@@ -157,21 +161,28 @@ def _same_guid(new, now):
     return new.but([p.but(guid=g) if p.name == layout.DATA else p for p in new.parts])
 
 
-def saved(path, blocks):
-    b = open(path, 'rb').read()
+def saved(path, disk):
+    """The table in what apply saved, if it was saved from this very disk."""
+    with open(path, 'rb') as f:
+        b, blocks = f.read(), disk.blocks
     if len(b) != 11 * BS:
         raise Refused('%s is not what apply saved' % path)
     c = Copy(gpt.Disk(None, blocks))
     for i in range(11):
         c.new[i if i < 6 else blocks - 11 + i] = b[i * BS:(i + 1) * BS]
-    return gpt.read(c), c
+    old = gpt.read(c)
+    now = gpt.read_copy(disk, 1) or gpt.read_copy(disk, blocks - 1)
+    if now is None:
+        raise Refused('neither copy of the image\'s table is whole: nothing says that %s was saved from it' % path)
+    if (now[0].guid, now[0].first, now[0].last) != (old.header.guid, old.header.first, old.header.last):
+        raise Refused('%s was saved from another disk' % path)
+    layout.changed(old, gpt.Table(*now))        # refuses when a partition differs that this tool never changes
+    return old
 
 
 def back(a):
-    blocks = image(a.image)
-    old, c = saved(a.save, blocks)
-    with open(a.image, 'r+b') as f:
-        disk = Synced(f, blocks)
+    with image(a.image) as disk:
+        old = saved(a.save, disk)
         if gpt.read_copy(disk, 1) is None:
             for lba, block, why in gpt.restore_primary(disk):
                 disk.write(lba, block)

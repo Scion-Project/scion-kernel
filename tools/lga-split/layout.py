@@ -82,9 +82,11 @@ def changed(old, new):
     for p in new.parts:
         q = was.pop(p.guid, None)
         if q is None:
+            if p.name != DATA:
+                raise Refused('%s would be new' % p.name)
             out.append('new     %-16s blocks %d to %d (%.2f GiB)' % (p.name, p.start, p.end, p.blocks / GIB))
         elif q.raw != p.raw:
-            if q.name not in (AI, USER, DATA) or q.attr != p.attr:
+            if q.name not in (AI, SYSTEM, USER, DATA) or q.attr != p.attr:
                 raise Refused('%s would change' % q.name)
             out.append('changed %-16s blocks %d to %d (%.2f GiB), was %s, blocks %d to %d (%.2f GiB)' % (
                 p.name, p.start, p.end, p.blocks / GIB, q.name, q.start, q.end, q.blocks / GIB))

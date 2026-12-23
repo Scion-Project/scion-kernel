@@ -19,7 +19,15 @@ Nothing of Google's is in this directory. You bring, from your own copy of the f
 | test `prepare` | the AI partition claimed for iOS, `/data` made, checksummed files, some at the very end |
 | test `take` | space taken from the running volume: the kernel's ioctl, settled and checked, then the table |
 | test `give` | space given back: the table, then `f2fs.py`'s `grow` |
-| test `cuts` | DISK as it was before a recorded run, SECOND its record: the state after each write, and again with a random half of the writes since the last flush lost; each is started as Android does it (its check, then the mount), every file is compared, and the change is then finished or taken back |
+| test `cuts` | DISK as it was before a recorded run, SECOND its record: the state after each write, and again with a random half of the writes since the last flush lost; `cuts:110:123` tries only those operations; each is started as Android does it (its check, then the mount), every file is compared, and the change is then finished or taken back |
 
 What it takes from Android: `fs_mgr` runs `fsck.f2fs -a -c 10000 --debug-cache` before each mount (AOSP
 `system/core/fs_mgr/fs_mgr.cpp`, `check_fs`).
+
+## The one moment that needs help
+
+`F2FS_IOC_RESIZE_FS` writes both superblocks with the new size and then a checkpoint. Cut between the two, the volume does not mount
+(`Wrong user_block_count`), and Android's check (`-a`) and `-p` give up on it; only `fsck.f2fs -f` mends it, which Android never runs by
+itself. The checkpoint is still the old one, so the old superblocks make the volume whole again. They are the first two blocks of
+`userdata`, and they can be saved and written back as they lie on the medium, encrypted: the same key and block number give the
+same bytes, and nobody needs the key. So: **save those two blocks just before the ioctl.** The test does it that way.

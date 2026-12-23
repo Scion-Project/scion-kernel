@@ -71,14 +71,14 @@ def entry(name, start, end, attr=0):
             name.encode('utf-16le').ljust(72, b'\0'))
 
 
-def header(my, alt, last, at, array, rest=b''):
-    h = struct.pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 0x10000, 92, 0, 0, my, alt, FIRST, last, b'made-up disk 01.', at, 128, 128,
+def header(my, alt, last, at, array, rest=b'', number=b'made-up disk 01.'):
+    h = struct.pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 0x10000, 92, 0, 0, my, alt, FIRST, last, number, at, 128, 128,
                     zlib.crc32(array))
     h = h[:16] + struct.pack('<I', zlib.crc32(h)) + h[20:]
     return (h + rest).ljust(BS, b'\0')
 
 
-def disk(ai=layout.GIB // 64, user=3 * layout.GIB + 37, tail=True, names=33, change=lambda e: e):
+def disk(ai=layout.GIB // 64, user=3 * layout.GIB + 37, tail=True, names=33, change=lambda e: e, number=b'made-up disk 01.'):
     e, at = [], FIRST
     for i in range(names):
         e.append(entry('made_up_%d' % i, at, at + 9, i & 1))
@@ -93,8 +93,8 @@ def disk(ai=layout.GIB // 64, user=3 * layout.GIB + 37, tail=True, names=33, cha
     m.b[0] = bytes(450) + b'\xee' + bytes(59) + b'\x55\xaa' + bytes(BS - 512)
     for i in range(4):
         m.b[2 + i] = m.b[last + 1 + i] = a[i * BS:(i + 1) * BS]
-    m.b[1] = header(1, last + 5, last, 2, a)
-    m.b[last + 5] = header(last + 5, 1, last, last + 1, a, a[92:BS] if tail else b'')
+    m.b[1] = header(1, last + 5, last, 2, a, number=number)
+    m.b[last + 5] = header(last + 5, 1, last, last + 1, a, a[92:BS] if tail else b'', number)
     return m
 
 
@@ -344,11 +344,14 @@ def command():
             f = open(at, 'wb')
             f.write(b)
             f.close()
-        with open(img, 'wb') as f:
+        def write(at, m):
+            f = open(at, 'wb')
             f.truncate(m.blocks * BS)
             for lba, b in m.b.items():
                 f.seek(lba * BS)
                 f.write(b)
+            f.close()
+        write(img, m)
         put(head, m.read(0, 6))
         put(tail, m.read(m.blocks - 5, 5))
 
@@ -378,6 +381,28 @@ def command():
         r, out = run('apply', img, '--ios', 24, '--save', save2)            # as after a cut
         need(r == 0 and gpt.read(on()).find('ios_data').guid == g, 'going on made another partition: ' + out)
         need(run('back', img, '--save', save2)[0] == 0 and run('back', img, '--save', save)[0] == 0, 'back')
+        need(run('apply', img, '--ios', 24, '--save', save + '3')[0] != 0, 'space from a volume of two devices')
+        for i, c in enumerate((('--claim',), ('--ios', 24), ('--undo',))):
+            r, out = run('apply', img, *c, '--save', save + 'u%d' % i)
+            need(r == 0, 'apply %s: %s' % (c[0], out))
+        need(linux(on()) == linux(m), '--undo is not the table Google ships')
+        with open(img, 'r+b') as f:             # a primary table that is not whole, and the save of this very disk
+            f.seek(BS)
+            f.write(bytes(BS))
+        need(run('back', img, '--save', save)[0] == 0, 'back, from a broken primary table')
+        others = {'number': disk(user=60 * layout.GIB, number=b'made-up disk 02.'),
+                  'one more': disk(user=60 * layout.GIB, change=lambda e: e[:-1] + [
+                      e[-1][:40] + struct.pack('<Q', m.blocks - 1000) + e[-1][48:], entry('x', m.blocks - 999, m.blocks - 6)]),
+                  'partition': disk(user=60 * layout.GIB, change=lambda e: [entry('another', 6, 15)] + e[1:])}
+        for what, o in others.items():          # as large as the first, and not the one the save is from
+            img2 = img + what
+            write(img2, o)
+            for c in (('back',), ('apply', '--claim')):
+                r, out = run(c[0], img2, *c[1:], '--save', save)
+                with open(img2, 'rb') as f:
+                    f.seek(BS)
+                    same = f.read(5 * BS) == o.read(1, 5)
+                need(r != 0 and same, 'another disk\'s table written: %s, %s: %s' % (what, c[0], out))
         need(linux(on()) == linux(m) and all(on().read(i) == m.read(i) for i in range(6)), 'back is not the old table')
 
 
