@@ -12,6 +12,9 @@
  *       RT6160 0x77). Set CLI7's words at 0x3a300000; clock lsioe pad 0, data lsioe pad 1, both on function 1
  *   10  0x3a331000, in LSIO_E, 400 kHz   the vibration motor's driver (CS40L27, 0x43); also the USB 2 repeater (0x3e)
  *       and NFC (0x08), which nothing here talks to. Set CLI10's words at 0x3a330000; lsioe pads 16 and 17, function 1
+ *   1, 3, 8, 13   the cameras' sensors and lens chips: main, telephoto (0x3bf11000 and 0x3bf31000, in LSIO_S), front and
+ *       ultra-wide (0x3a311000 and 0x3a361000, in LSIO_E). Their pull-ups have power only while the cameras' interface
+ *       supply is on, so they are started when the camera driver asks, after it has switched that on, and never here
  *
  *   lga_i2c=1   a look: each known bus's subsystem as the CPM gives it. Nothing switched, nothing mapped beyond that
  *   lga_i2c=2   ... each known bus powered (subsystem, the serial blocks' domain, both clocks, reset released), its
@@ -28,8 +31,8 @@
  * the pads' drive strength and input enable (as the boot loader left them).
  *
  * Sources: hakios.dw_i2c_regs.h says where the block's facts are from; the device tree for the addresses, the clocks
- * (LPCM block 2, for buses 7 and 10: 0x11 and 0x14 the block's clock at 200 MHz, 0x01 and 0x04 the set's register
- * clock), the resets (block 2, numbers 0 and 12), the set's words and the pads; the pads' function number is a fact read from Google's GPL-2.0 pin table for the SoC.
+ * (LPCM block 2 in LSIO_E and 4 in LSIO_S; for each bus the block's clock at 200 MHz and the set's register
+ * clock), the resets (in the same LPCM block), the set's words and the pads; the pads' function number is a fact read from Google's GPL-2.0 pin table for the SoC.
  * That the set is found as a UART: Anders Madsen's Pixel 10 Pro port (MIT; NOTICE), a fact from its log, no code.
  * Not run on a phone.
  */
@@ -66,6 +69,7 @@ static struct bus {
 	uint32_t cli_i2c[CLI_WORDS];            /* the set's words for I2C */
 	vm_offset_t va, cli_va;
 	struct dw_i2c i2c;
+	bool when_asked;                        /* started by hakios_lga_i2c_start() alone */
 	bool up;
 } buses[] = {
 	{ .nr = 7, .pa = 0x3a301000ULL, .cli_pa = 0x3a300000ULL, .subsystem = CPM_SS_LSIO_E, .pd_group = CPM_PD_LSIO_E,
@@ -76,6 +80,22 @@ static struct bus {
 	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 2, .reset = 12, .block_clock = 0x14, .register_clock = 0x04,
 	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOE, .scl_pad = 16, .sda_pad = 17, .pad_function = 1,
 	  .cli_i2c = { 1, 3, 3 } },
+	{ .nr = 1, .pa = 0x3bf11000ULL, .cli_pa = 0x3bf10000ULL, .subsystem = CPM_SS_LSIO_S, .pd_group = CPM_PD_LSIO_S,
+	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 4, .reset = 4, .block_clock = 0x13, .register_clock = 0x05,
+	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOS, .scl_pad = 11, .sda_pad = 12, .pad_function = 1,
+	  .cli_i2c = { 1, 0, 0 }, .when_asked = true },
+	{ .nr = 3, .pa = 0x3bf31000ULL, .cli_pa = 0x3bf30000ULL, .subsystem = CPM_SS_LSIO_S, .pd_group = CPM_PD_LSIO_S,
+	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 4, .reset = 12, .block_clock = 0x15, .register_clock = 0x07,
+	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOS, .scl_pad = 19, .sda_pad = 20, .pad_function = 1,
+	  .cli_i2c = { 1, 0, 0 }, .when_asked = true },
+	{ .nr = 8, .pa = 0x3a311000ULL, .cli_pa = 0x3a310000ULL, .subsystem = CPM_SS_LSIO_E, .pd_group = CPM_PD_LSIO_E,
+	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 2, .reset = 4, .block_clock = 0x12, .register_clock = 0x02,
+	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOE, .scl_pad = 4, .sda_pad = 5, .pad_function = 1,
+	  .cli_i2c = { 1, 0, 0 }, .when_asked = true },
+	{ .nr = 13, .pa = 0x3a361000ULL, .cli_pa = 0x3a360000ULL, .subsystem = CPM_SS_LSIO_E, .pd_group = CPM_PD_LSIO_E,
+	  .pd_id = CPM_PD_LSIO_CLI, .lpcm = 2, .reset = 24, .block_clock = 0x17, .register_clock = 0x07,
+	  .clock_hz = 200000000u, .hz = 400000u, .pad_bank = LGA_GPIO_LSIOE, .scl_pad = 8, .sda_pad = 9, .pad_function = 1,
+	  .cli_i2c = { 1, 0, 0 }, .when_asked = true },
 };
 #define NBUSES (sizeof(buses) / sizeof(buses[0]))
 
@@ -137,12 +157,15 @@ hakios_lga_i2c_transfer(unsigned bus, uint32_t addr, const uint8_t *tx, size_t n
 	return why;
 }
 
-/* one of the bus's two pads on the set's function, and high (the bus's pull-up has power) */
+/* one of the bus's two pads on the set's function, letting its level in as stock has it, and high (the bus's pull-up has power) */
 static const char *
 line(struct bus *b, uint32_t pad)
 {
 	struct lga_pad_state s;
 	const char *why = hakios_lga_gpio_function((enum lga_gpio_bank)b->pad_bank, pad, b->pad_function);
+	if (why == NULL) {
+		why = hakios_lga_gpio_input((enum lga_gpio_bank)b->pad_bank, pad);
+	}
 	if (why == NULL) {
 		why = hakios_lga_gpio_read((enum lga_gpio_bank)b->pad_bank, pad, &s);
 	}
@@ -199,6 +222,24 @@ bring_up(struct bus *b)
 	return why;
 }
 
+const char *
+hakios_lga_i2c_start(unsigned bus)
+{
+	const char *why = "no such I2C bus that is started when asked";
+	if (mode < 3) {
+		return "lga_i2c=3 is not on the command line";
+	}
+	lck_mtx_lock(&i2c_lock);
+	for (unsigned i = 0; i < NBUSES; i++) {
+		if (buses[i].nr == bus && buses[i].when_asked) {
+			why = bring_up(&buses[i]);
+			buses[i].up = why == NULL;
+		}
+	}
+	lck_mtx_unlock(&i2c_lock);
+	return why;
+}
+
 static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
@@ -206,6 +247,9 @@ start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	for (unsigned i = 0; i < NBUSES; i++) {
 		struct bus *b = &buses[i];
 		uint32_t state = 0;
+		if (b->when_asked) {
+			continue;
+		}
 		const char *why = hakios_lga_cpm_power_get(b->subsystem, &state);
 		if (why != NULL) {
 			say("lga_i2c: bus %u: the CPM: %s: nothing switched\n", b->nr, why);

@@ -11,6 +11,7 @@
  */
 #include <string.h>
 
+#include "held/conv.h"
 #include "mm_private.h"
 #include "mmt_tables.h"
 
@@ -37,7 +38,7 @@ mm_pipe_format(uint64_t mtl_format)
  * HDR, the block size in the surface pointer's low bits, pan_texture's astc_compression_tag). Never a render target. */
 /* MM_DEPTH=1: the depth and stencil formats an attachment (and a sampled texture) takes, each one plane: Depth16Unorm
  * and Depth32Float (Bifrost v6's Z16 and Z32F, pan_format's v6 table), Stencil8 (S8). Not Depth24Unorm_Stencil8 (not
- * an iOS format: the capability query says no). Depth32Float_Stencil8 is not one format here: objects.c makes it of a
+ * an iOS format: the capability query says no). Depth32Float_Stencil8 is not one format here: native-metal makes it of a
  * Depth32Float and a Stencil8 texture (mo_texture_new_d32s8), Panfrost's separate stencil. */
 unsigned
 mm_zs_format_kind(uint64_t mtl_format)
@@ -255,7 +256,7 @@ mm_compile_builtin(struct mm_device *dev, enum mm_builtin_shader which, const st
    return mm_compile_nir(dev, nir, vs_layout, vs_layout_out, out);
 }
 
-/* A built-in function's NIR (this file's, src/convert.c's) through the pipeline above: preprocess, postprocess,
+/* A built-in function's NIR (this file's, native-metal/src/mesa/convert.c's) through the pipeline above: preprocess, postprocess,
  * compile, upload; freed here. */
 bool
 mm_compile_nir(struct mm_device *dev, nir_shader *nir, const struct pan_varying_layout *vs_layout,
@@ -314,4 +315,12 @@ mm_compile_nir(struct mm_device *dev, nir_shader *nir, const struct pan_varying_
       pan_shader_prepare_rsd(&out->info, out->code, &cfg);
    }
    return true;
+}
+
+bool
+mm_conv_compile(struct mm_device *dev, const struct mm_conv_key *key, const struct pan_varying_layout *vs_layout,
+                struct mm_shader *out)
+{
+   nir_shader *nir = mm_conv_nir(key, mm_air_nir_options(MESA_SHADER_FRAGMENT));
+   return nir && mm_compile_nir(dev, nir, vs_layout, NULL, out);
 }

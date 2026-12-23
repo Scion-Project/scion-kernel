@@ -96,6 +96,23 @@ camera_read_failure(ssize_t n, int err)
 }
 
 /*
+ * How much closer than the wide camera's the telephoto's picture is, from the kernel's kern.hakios.camera_tele_zoom in
+ * hundredths (KNOWN: it was there): 2 where the kernel does not say, the Galaxy S9+'s 26 and 52 mm.
+ */
+static inline float
+camera_tele_lens(bool known, int hundredths)
+{
+	return known && hundredths >= 110 && hundredths <= 2000 ? (float)hundredths / 100 : 2.0f;
+}
+
+/* whether the back camera at ZOOM takes the telephoto's frames, ON_TELE: it does now. Back at 0.95 of the lens's, no flapping */
+static inline bool
+camera_on_tele(float zoom, bool on_tele, float lens)
+{
+	return zoom >= (on_tele ? lens * 0.95f : lens);
+}
+
+/*
  * The ISP's zoom for a frame (*ZOOM, *LENS_ZOOM) from the stream's ZOOM: the telephoto's frames (ON_TELE) are already
  * TELE_LENS times the wide camera's, never under 1; a stand-in's (STAND_IN) are zoomed FALLBACK more, to MAX_ZOOM at most.
  */

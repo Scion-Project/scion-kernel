@@ -19,9 +19,13 @@
  *   lga_cpm=3   ... and the kernel's other drivers may switch power, resets and clocks through it
  *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say. The power-
  *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command),
- *               but for two pads and four supplies:
+ *               but for four supplies, two pads of Bluetooth's and the cameras':
+ *   lga_cam_power=1   with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
+ *               voltage (hakios.cpm_cam.h). Without it those are read only
  *   lga_bt_power=1   with lga_cpm=3, the Bluetooth driver may set its chip's power switch and the line of its low-energy half
  *               (hakios.cpm_bt_pad.h). Without it those are read only too
+ *   lga_thermal=3, 4   with lga_cpm=3, the temperature driver may have the board's thermistors measured, and at 4 give the CPM
+ *               its own thermal governor's stock settings (hakios.cpm_thermal_set.h). Under 3 temperatures are only read
  * The USB repeater's two supplies and the sensors' two can be turned on, at the voltage they are already set to and never off
  * (hakios.cpm_rail_on.h): the drivers that ask for it have an argument of their own for it, off by default.
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
@@ -42,7 +46,9 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_bt_pad.h"
+#include "hakios.cpm_cam.h"
 #include "hakios.cpm_ops.h"
+#include "hakios.cpm_thermal_set.h"
 #include "hakios.cpm_rail_on.h"
 #include "hakios.lga_cpm.h"
 
@@ -141,6 +147,19 @@ hakios_lga_cpm_domain(uint8_t group, uint8_t id, bool on)
 	why = refusal();
 	if (why == NULL) {
 		why = done("a power domain", cpm_domain(&client, group, id, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_ispfe_fast(void)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the front end's level", cpm_level(&client, CPM_LPCM_ISPFE, 0, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;
@@ -265,6 +284,127 @@ hakios_lga_cpm_sensor_rails_on(void)
 	why = refusal();
 	if (why == NULL) {
 		why = done("the sensors' supplies on", cpm_rails_on(&client, cpm_sensor_rails, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+/* what the cameras may have set, and only with their own argument: NULL, or why not */
+static const char *
+cam_refusal(void)
+{
+	uint32_t allowed = 0;
+	return PE_parse_boot_argn("lga_cam_power", &allowed, sizeof(allowed)) && allowed == 1 ? refusal() :
+	    "lga_cam_power=1 is not on the command line";
+}
+
+const char *
+hakios_lga_cpm_cam_pad(uint16_t pad, bool high)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = cam_refusal();
+	if (why == NULL) {
+		why = done("one of the cameras' pads", cpm_cam_pad(&client, pad, high, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_cam_io(bool on)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = cam_refusal();
+	if (why == NULL) {
+		why = done("the cameras' interface supply", cpm_cam_io(&client, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_cam_mclk(unsigned mclk, bool running)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = cam_refusal();
+	if (why == NULL) {
+		why = done("a camera's clock", cpm_cam_mclk(&client, mclk, running, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a temperature", cpm_thermal_zone(&client, zone, celsius, CPM_POLLS));
+	}
+	*off = cpm_thermal_nothing_now(why);    /* here and not in the caller: each file has its own copy of the sentence */
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+uint32_t
+hakios_lga_cpm_caps(void)
+{
+	return client.caps;             /* one word, and only shown: no lock */
+}
+
+const char *
+hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *share)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a thermistor", cpm_thermal_ntc(&client, ntc, share, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+/* what lga_thermal= leaves to the temperature driver; asked for here, so that no other caller can go round it */
+static bool
+thermal_step(uint32_t least)
+{
+	uint32_t step = 0;
+	return PE_parse_boot_argn("lga_thermal", &step, sizeof(step)) && step >= least && step <= 4;
+}
+
+const char *
+hakios_lga_cpm_thermistors_on(void)
+{
+	const char *why;
+	if (!thermal_step(3)) {
+		return "lga_thermal=3 is not on the command line";
+	}
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the thermistors' switch", cpm_thermal_ntc_enable(&client, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_thermal_stock(uint8_t zone)
+{
+	const char *why;
+	if (!thermal_step(4)) {
+		return "lga_thermal=4 is not on the command line";
+	}
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a zone's settings", cpm_thermal_set_stock(&client, zone, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

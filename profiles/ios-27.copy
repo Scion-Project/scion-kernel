@@ -108,6 +108,8 @@ drivers/usb/function/hakios.usb_function.h bsd/dev/hakios.usb_function.h
 drivers/usb/function/hakios.usb_peers.h bsd/dev/hakios.usb_peers.h
 drivers/power/exynos/thermal/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/thermal/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
+drivers/power/thermal/hakios.thermal_ladder.h bsd/sys/hakios.thermal_ladder.h
+drivers/power/thermal/hakios.thermal_reading.h bsd/sys/hakios.thermal_reading.h
 drivers/power/exynos/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
 drivers/power/exynos/suspend/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
 drivers/power/exynos/suspend/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
@@ -136,6 +138,12 @@ drivers/modem/shannon/hakios.shannon_hw.h bsd/dev/hakios.shannon_hw.h
 drivers/modem/shannon/hakios.shannon_sipc.h bsd/dev/hakios.shannon_sipc.h
 drivers/modem/sipc/hakios.sipc5.h bsd/dev/hakios.sipc5.h
 drivers/modem/sipc/hakios.sipc_mem.h bsd/dev/hakios.sipc_mem.h
+drivers/modem/sipc/hakios.sipc_ctl.h bsd/dev/hakios.sipc_ctl.h
+drivers/modem/sipc/hakios.sipc_toc.h bsd/dev/hakios.sipc_toc.h
+drivers/modem/sipc/hakios.cell_pdp.c bsd/dev/hakios.cell_pdp.c optional scion_generic_arm64
+drivers/modem/sipc/hakios.cell_pdp.h bsd/dev/hakios.cell_pdp.h
+drivers/modem/sipc/hakios.cell_info.c bsd/dev/hakios.cell_info.c optional scion_generic_arm64
+drivers/modem/sipc/hakios.cell_info.h bsd/dev/hakios.cell_info.h
 drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
 drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h
@@ -149,6 +157,7 @@ drivers/modem/shannon/hakios.shannon_pdp.c bsd/dev/hakios.shannon_pdp.c optional
 drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
+drivers/modem/hakios.f2fsro.h bsd/dev/hakios.f2fsro.h
 # renamex_np(RENAME_SWAP) on the HFS+ root: the plan that bsd/sweet_hfs/core/hfs_vnops.c includes as <dev/hakios.sweet_hfs_swap.h>
 drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
 # FRANKEL (the Pixel 10, Scion-Project/xnu p10/frankel-ios27): Scion's own UFS driver for Google's host (read only but for ufs_native_allow='s partitions; the lga
@@ -222,6 +231,10 @@ drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
 drivers/soc/lga/cpm/hakios.cpm_rail_on.h bsd/dev/hakios.cpm_rail_on.h
+drivers/soc/lga/cpm/hakios.cpm_cam.h bsd/dev/hakios.cpm_cam.h
+drivers/soc/lga/cpm/hakios.cpm_thermal.h bsd/dev/hakios.cpm_thermal.h
+drivers/soc/lga/cpm/hakios.cpm_thermal_set.h bsd/dev/hakios.cpm_thermal_set.h
+drivers/soc/lga/cpm/hakios.cpm_thermal_stock.h bsd/dev/hakios.cpm_thermal_stock.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys and the always-on core's firmware
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -249,6 +262,7 @@ drivers/soc/lga/pcie/hakios.lga_pcie.h bsd/dev/hakios.lga_pcie.h
 drivers/soc/lga/pcie/hakios.lga_pcie_seq.h bsd/dev/hakios.lga_pcie_seq.h
 drivers/soc/lga/pcie/hakios.lga_pcie_phy_table.h bsd/dev/hakios.lga_pcie_phy_table.h
 drivers/soc/lga/pcie/hakios.lga_pcie_ports.h bsd/dev/hakios.lga_pcie_ports.h
+drivers/soc/lga/pcie/hakios.lga_pcie_smmu.h bsd/dev/hakios.lga_pcie_smmu.h
 drivers/soc/lga/pcie/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 # the Pixel 10's USB port as a device (lga_usb=): the lga half of hakios.dwc3.c above
 drivers/usb/lga/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel
@@ -286,6 +300,39 @@ drivers/soc/i2c/hakios.soft_i2c.h bsd/dev/hakios.soft_i2c.h
 # the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS
 drivers/camera/flash/hakios.lga_flash.c bsd/dev/hakios.lga_flash.c optional scion_frankel
 drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
+# the Pixel 10's four cameras (lga_camera=): powered, identified, off again
+drivers/camera/lga/hakios.lga_camera.c bsd/dev/hakios.lga_camera.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_board.c bsd/dev/hakios.lga_cam_board.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_board.h bsd/dev/hakios.lga_cam_board.h
+drivers/camera/lga/power/hakios.slg51002.h bsd/dev/hakios.slg51002.h
+drivers/camera/lga/power/hakios.rt6160.h bsd/dev/hakios.rt6160.h
+drivers/camera/lga/power/hakios.lga_cam_rails.h bsd/dev/hakios.lga_cam_rails.h
+drivers/camera/lga/sensor/hakios.lga_cam_parts.h bsd/dev/hakios.lga_cam_parts.h
+drivers/camera/lga/sensor/hakios.lga_cam_seq.h bsd/dev/hakios.lga_cam_seq.h
+drivers/camera/lga/hakios.lga_cam_capture.c bsd/dev/hakios.lga_cam_capture.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_fe.c bsd/dev/hakios.lga_cam_fe.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_memory.c bsd/dev/hakios.lga_cam_memory.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_vendor.c bsd/dev/hakios.lga_cam_vendor.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_capture.h bsd/dev/hakios.lga_cam_capture.h
+drivers/camera/lga/hakios.lga_cam_hw.h bsd/dev/hakios.lga_cam_hw.h
+drivers/camera/lga/hakios.lga_cam_shoot.h bsd/dev/hakios.lga_cam_shoot.h
+drivers/camera/lga/frontend/hakios.lga_fe.h bsd/dev/hakios.lga_fe.h
+drivers/camera/lga/frontend/hakios.lga_fe_judge.h bsd/dev/hakios.lga_fe_judge.h
+drivers/camera/lga/frontend/hakios.lga_fe_ring.h bsd/dev/hakios.lga_fe_ring.h
+drivers/camera/lga/frontend/hakios.lga_fe_smmu.h bsd/dev/hakios.lga_fe_smmu.h
+drivers/camera/lga/frontend/hakios.lga_fe_stream.h bsd/dev/hakios.lga_fe_stream.h
+drivers/camera/lga/link/hakios.lga_cam_link.h bsd/dev/hakios.lga_cam_link.h
+drivers/camera/lga/link/hakios.lga_cam_phy.h bsd/dev/hakios.lga_cam_phy.h
+drivers/camera/lga/sensor/hakios.lga_cam_mode.h bsd/dev/hakios.lga_cam_mode.h
+drivers/camera/lga/sensor/hakios.lga_cam_run.h bsd/dev/hakios.lga_cam_run.h
+drivers/camera/lga/sensor/hakios.lga_cam_search.h bsd/dev/hakios.lga_cam_search.h
+drivers/camera/lga/sensor/hakios.lga_cam_table.h bsd/dev/hakios.lga_cam_table.h
+drivers/camera/lga/lens/hakios.lga_cam_lens.c bsd/dev/hakios.lga_cam_lens.c optional scion_frankel
+drivers/camera/lga/lens/hakios.lga_cam_lens.h bsd/dev/hakios.lga_cam_lens.h
+drivers/camera/lga/lens/hakios.lga_lens.h bsd/dev/hakios.lga_lens.h
+drivers/camera/lga/live/hakios.lga_cam_live.c bsd/dev/hakios.lga_cam_live.c optional scion_frankel
+drivers/camera/lga/live/hakios.lga_cam_live.h bsd/dev/hakios.lga_cam_live.h
+drivers/camera/lga/live/hakios.lga_cam_view.h bsd/dev/hakios.lga_cam_view.h
 # the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
 drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h
@@ -366,6 +413,7 @@ drivers/gpu/pvr/queue/hakios.pvr_queue.h bsd/dev/hakios.pvr_queue.h
 drivers/gpu/pvr/program/hakios.pvr_usc.h bsd/dev/hakios.pvr_usc.h
 drivers/gpu/pvr/program/hakios.pvr_pds.h bsd/dev/hakios.pvr_pds.h
 drivers/gpu/pvr/program/hakios.pvr_cdm.h bsd/dev/hakios.pvr_cdm.h
+drivers/gpu/pvr/program/hakios.pvr_scratch.h bsd/dev/hakios.pvr_scratch.h
 drivers/gpu/pvr/queue/hakios.pvr_fwif_71_compute.h bsd/dev/hakios.pvr_fwif_71_compute.h
 drivers/gpu/pvr/job/hakios.pvr_store_job.h bsd/dev/hakios.pvr_store_job.h
 drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h
@@ -383,6 +431,21 @@ drivers/power/max77779/hakios.max77779_fg.h bsd/dev/hakios.max77779_fg.h
 # ... through the last-report keeper SweetBattery asks (this tree has no HakiosBattery)
 drivers/power/battery/hakios.battery_latest.c bsd/dev/hakios.battery_latest.c optional scion_frankel
 drivers/power/battery/hakios.battery_latest.h bsd/dev/hakios.battery_latest.h
+# the Pixel 10's temperatures (lga_thermal=), asked of the CPM above, with what its governor shares with the Galaxy S9's (those
+# two headers are above too, in bsd/sys, where the fork's hakios.exynos_tmu.c takes them from) and the names they are read under
+drivers/power/thermal/lga/hakios.lga_thermal.c bsd/dev/hakios.lga_thermal.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_act.c bsd/dev/hakios.lga_thermal_act.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_act.h bsd/dev/hakios.lga_thermal_act.h
+drivers/power/thermal/lga/hakios.lga_thermal_cores.h bsd/dev/hakios.lga_thermal_cores.h
+drivers/power/thermal/lga/hakios.lga_thermal_rules.h bsd/dev/hakios.lga_thermal_rules.h
+drivers/power/thermal/lga/hakios.lga_thermal_watch.c bsd/dev/hakios.lga_thermal_watch.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_watch.h bsd/dev/hakios.lga_thermal_watch.h
+drivers/power/thermal/lga/hakios.lga_ntc.h bsd/dev/hakios.lga_ntc.h
+drivers/power/thermal/hakios.thermal_ladder.h bsd/dev/hakios.thermal_ladder.h
+drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
+drivers/power/thermal/hakios.thermal_say.h bsd/dev/hakios.thermal_say.h
+drivers/power/thermal/hakios.thermal_provider.c bsd/dev/hakios.thermal_provider.c optional scion_frankel
+drivers/power/thermal/hakios.thermal_provider.h bsd/dev/hakios.thermal_provider.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
@@ -485,3 +548,24 @@ drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
 # the Pixel 10's GNSS receiver (lga_gnss=): a pipe over SPI bus 6
 drivers/gnss/kepler/hakios.lga_gnss.c bsd/dev/hakios.lga_gnss.c optional scion_frankel
 drivers/gnss/kepler/hakios.kepler_link.h bsd/dev/hakios.kepler_link.h
+# the Pixel 10's modem (s5400=): Samsung's S5400 behind a PCIe port
+drivers/modem/s5400/hakios.s5400.c bsd/dev/hakios.s5400.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_hw.c bsd/dev/hakios.s5400_hw.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_files.c bsd/dev/hakios.s5400_files.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_start.c bsd/dev/hakios.s5400_start.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_link.c bsd/dev/hakios.s5400_link.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_radio.c bsd/dev/hakios.s5400_radio.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_gnss.c bsd/dev/hakios.s5400_gnss.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_map.h bsd/dev/hakios.s5400_map.h
+drivers/modem/s5400/hakios.s5400_plan.h bsd/dev/hakios.s5400_plan.h
+drivers/modem/s5400/hakios.s5400_image.h bsd/dev/hakios.s5400_image.h
+drivers/modem/s5400/hakios.s5400_board.h bsd/dev/hakios.s5400_board.h
+drivers/modem/s5400/hakios.s5400_row.h bsd/dev/hakios.s5400_row.h
+drivers/modem/s5400/hakios.s5400_rfs.h bsd/dev/hakios.s5400_rfs.h
+drivers/modem/s5400/hakios.s5400_ril.h bsd/dev/hakios.s5400_ril.h
+drivers/modem/s5400/hakios.s5400_gnss.h bsd/dev/hakios.s5400_gnss.h
+drivers/modem/s5400/hakios.s5400_wake.h bsd/dev/hakios.s5400_wake.h
+drivers/modem/s5400/hakios.s5400_internal.h bsd/dev/hakios.s5400_internal.h
+drivers/modem/sipc/hakios.sit.h bsd/dev/hakios.sit.h
+drivers/modem/sipc/hakios.pktproc.h bsd/dev/hakios.pktproc.h
+drivers/modem/sipc/hakios.modem_store.h bsd/dev/hakios.modem_store.h
