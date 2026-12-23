@@ -115,6 +115,11 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- The Pixel 10's always-on core (drivers/soc/lga/aoc/, drivers/soc/lga/gsa/hakios.gsa_aoc.h, docs/pixel10-aoc.md): the name of the
+  trusted service that starts it, its messages, that the security processor takes the stock firmware from a kernel other than Android's,
+  and where such a start stopped are findings of the same port on a Pixel 10 Pro (MIT, Anders Madsen; the files are named in the page). The
+  order of the start, the parameters, the queues and rings, the mailboxes and the crash dump are facts from Google's modules
+  aoc, aoc_ipc and gsa (GPL-2.0 or Apache-2.0). No code of either and nothing of the firmware is here.
 - Facts, not code, for the Pixel 10's video codec (drivers/media/wave6/, drivers/media/lga/): register addresses, the order
   of the power-down check, the firmware's place and the two requests to its secure service from Google's codec3p driver
   (GPL-2.0; github.com/azagramac/pixel10-kernel-aosp 6f689be7fa23 and github.com/GrapheneOS/kernel_pixel a2ac95efc0e9); the meaning of the fields, the
@@ -126,7 +131,7 @@ In the repository:
   contributors", Anders Madsen). The chip's protocol and who has the bus were read in Google's published modules (GPL-2.0:
   touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, facts only). No code of either is here.
 - The Pixel 10's sensors (docs/pixel10-sensors.md, drivers/input/sensors/lga/, drivers/input/sensors/chips/,
-  drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h): that the main CPU can read the chips over the pads while the always-on core
+  drivers/soc/lga/cpm/hakios.cpm_rail_on.h): that the main CPU can read the chips over the pads while the always-on core
   is idle, on which pads they are, that both supplies are off after the boot loader, the chips' IDs, and how to tell that the
   magnetometer has stopped measuring are findings of the same port on a Pixel 10 Pro (MIT, Anders Madsen). The registers are
   facts from MEMSIC's data sheet of the MMC5616WA, Goermicro's of the SPL07-003, TDK's register headers of the ICM-45686 and
@@ -200,6 +205,12 @@ In the repository:
   own phone; no code of it is here. The chip's IDs and memory map, the files' names in the phone and the pads are facts read in
   Google's published kernel for the Pixel 10 (GPL-2.0) and in public dumps of its Android (docs/pixel10-wifi.md); no code and
   no firmware of theirs is here.
+- the Pixel 10's USB-C driver (drivers/usb/typec/, drivers/usb/lga/hakios.lga_usbc*): that USB data passes after `fastboot boot`
+  with nothing written to the port controller or the repeater, and not by itself after an ordinary start, are findings of the
+  same Pixel 10 Pro port (Scion-Project/scion-blazer, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own
+  phone; no code of it is here. The registers, supplies and voltages are facts read in Google's published kernel (GPL-2.0), the
+  stock device tree and a mainline Linux for the same SoC (Omamobile, GPL-2.0); what the boot loader leaves was described by a
+  separate reader (docs/pixel10-usbc.md). No code of theirs is here.
 - the Pixel 10's Bluetooth driver (drivers/bluetooth/lga/): that the chip's half starts from two pads of the power chip and the
   serial port of LSIO_E, in that order and after its Wi-Fi, is a finding of the same Pixel 10 Pro port (Scion-Project/scion-blazer,
   MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own phone; no code of it is here. The registers, pads,

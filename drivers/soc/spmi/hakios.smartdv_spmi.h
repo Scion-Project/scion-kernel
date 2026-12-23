@@ -7,9 +7,9 @@
  *   smartdv_spmi_start()    the block's interrupts masked (commands are polled) and the settings written
  *   smartdv_spmi_read()     1 to 16 bytes read from a device's registers (1 to 8 above address 0xff)
  *
- * There is no write: this header can read a device's registers and nothing else, and the test holds it to that
- * (every command the model is given is one of the two extended reads). A power chip's registers are not this
- * kernel's to change.
+ * There is no write here: a power chip's registers are not this kernel's to change, and the test holds this header to
+ * that (every command the model is given by it is one of the two extended reads). The one device that takes writes, a
+ * USB-C port controller, has them in a header of its own, hakios.smartdv_spmi_write.h.
  *
  * One command: the answer's registers cleared, the master enabled, the command given, its end polled for (100 ms at
  * most), the status cleared, the master disabled again whatever happened, and only then the bytes taken, and only
@@ -90,12 +90,38 @@ smartdv_spmi_error(uint32_t status)
 	return NULL;
 }
 
+/* one command from its start to its end, the data registers already as it needs them: NULL when it ended without an error */
+static inline const char *
+smartdv_spmi_run(const struct smartdv_spmi *s, uint32_t opcode, uint8_t device, uint16_t addr, size_t n)
+{
+	uint32_t status = 0, waited = 0;
+	/* what an earlier command left behind is not this command's end */
+	s->wr32(s->ctx, SDV_SPMI_IRQ_STATUS, s->rd32(s->ctx, SDV_SPMI_IRQ_STATUS));
+	s->wr32(s->ctx, SDV_SPMI_CONTROL, s->control | SDV_SPMI_MASTER_EN);
+	s->wr32(s->ctx, SDV_SPMI_REQ_COMMAND, SDV_SPMI_CMD_NEW | SDV_SPMI_CMD_PRIMARY_ARB | SDV_SPMI_CMD_OPCODE(opcode) |
+	    SDV_SPMI_CMD_DEVICE(device) | SDV_SPMI_CMD_COUNT((uint32_t)n) | SDV_SPMI_CMD_ADDRESS(addr));
+	for (;;) {
+		status = s->rd32(s->ctx, SDV_SPMI_IRQ_STATUS);
+		if ((status & SDV_SPMI_IRQ_DONE) || waited >= SDV_SPMI_TIMEOUT_US) {
+			break;
+		}
+		s->wait_us(s->ctx, s->poll_us);
+		waited += s->poll_us;
+	}
+	s->wr32(s->ctx, SDV_SPMI_IRQ_STATUS, status);
+	s->wr32(s->ctx, SDV_SPMI_CONTROL, s->control);
+	if (!(status & SDV_SPMI_IRQ_DONE)) {
+		return "the SPMI command did not end";
+	}
+	return smartdv_spmi_error(status);
+}
+
 /* NULL with n bytes of the device's registers from addr in buf; else why not, and buf as it was */
 static inline const char *
 smartdv_spmi_read(const struct smartdv_spmi *s, uint8_t device, uint16_t addr, uint8_t *buf, size_t n)
 {
 	bool is_long = addr > 0xff;
-	uint32_t status = 0, waited = 0;
+	uint32_t word = 0;
 	const char *why;
 	if (device > 15) {
 		return "no such SPMI device";
@@ -113,34 +139,15 @@ smartdv_spmi_read(const struct smartdv_spmi *s, uint8_t device, uint16_t addr, u
 		s->wr32(s->ctx, SDV_SPMI_REQ_DATA0 + 4 * i, 0);
 	}
 	s->wr32(s->ctx, SDV_SPMI_REQ_RD_STATUS, 0);
-	/* what an earlier command left behind is not this command's end */
-	s->wr32(s->ctx, SDV_SPMI_IRQ_STATUS, s->rd32(s->ctx, SDV_SPMI_IRQ_STATUS));
-	s->wr32(s->ctx, SDV_SPMI_CONTROL, s->control | SDV_SPMI_MASTER_EN);
-	s->wr32(s->ctx, SDV_SPMI_REQ_COMMAND, SDV_SPMI_CMD_NEW | SDV_SPMI_CMD_PRIMARY_ARB |
-	    SDV_SPMI_CMD_OPCODE(is_long ? SDV_SPMI_OP_EXT_READ_LONG : SDV_SPMI_OP_EXT_READ) | SDV_SPMI_CMD_DEVICE(device) |
-	    SDV_SPMI_CMD_COUNT((uint32_t)n) | SDV_SPMI_CMD_ADDRESS(addr));
-	for (;;) {
-		status = s->rd32(s->ctx, SDV_SPMI_IRQ_STATUS);
-		if ((status & SDV_SPMI_IRQ_DONE) || waited >= SDV_SPMI_TIMEOUT_US) {
-			break;
-		}
-		s->wait_us(s->ctx, s->poll_us);
-		waited += s->poll_us;
-	}
-	s->wr32(s->ctx, SDV_SPMI_IRQ_STATUS, status);
-	s->wr32(s->ctx, SDV_SPMI_CONTROL, s->control);
-	if (!(status & SDV_SPMI_IRQ_DONE)) {
-		return "the SPMI command did not end";
-	}
-	why = smartdv_spmi_error(status);
+	why = smartdv_spmi_run(s, is_long ? SDV_SPMI_OP_EXT_READ_LONG : SDV_SPMI_OP_EXT_READ, device, addr, n);
 	if (why != NULL) {
 		return why;
 	}
 	for (size_t i = 0; i < n; i++) {
 		if (i % 4 == 0) {
-			status = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0 + (uint32_t)i);
+			word = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0 + (uint32_t)i);
 		}
-		buf[i] = (uint8_t)(status >> (8 * (i % 4)));
+		buf[i] = (uint8_t)(word >> (8 * (i % 4)));
 	}
 	return NULL;
 }

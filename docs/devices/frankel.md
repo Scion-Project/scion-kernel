@@ -29,7 +29,6 @@
 | bluetooth | no |  |
 | gps | partly | Samsung's S5540 on SPI bus 6, a receiver that works out the position itself: the driver (lga_gnss=2, the default; touches nothing until it is opened; needs lga_cpm=3 lga_gpio=2 lga_spi=3) and the back end of iOS's location service that speaks its protocol, written and host-tested against a model of the chip, not run on a phone. No position yet: the chip's firmware is handed to it by the modem, and nothing here drives the Pixel's modem |
 | cellular | no |  |
-| sensors | partly | motion, compass, barometer, light and proximity (ICM-45631, MMC5616WA, SPL07-003, TMD3743), read by the main CPU over the always-on core's pads while that core does not run (lga_sensors=3 with shub_hid=N; needs lga_cpm=3 lga_gpio=2, and lga_sensors_power=1 where the boot loader leaves their two supplies off): written and host-tested, not run on a phone; not together with lga_aoc=4 |
 | thermal | no |  |
 | usb | partly | the phone as a USB 2.0 device: the kernel's log and a line console on a serial port (lga_usb=5, the default; needs lga_cpm=3), the Tensor's port and PHY brought up in the order of Google's own mainline driver, on the DWC3 driver the Galaxy S9 uses: written and host-tested, not run on a phone; whether the data pins reach the connector without touching the USB-C controller or the repeater, and whether the SMMU lets the controller at its memory, is unknown; no SuperSpeed, no host mode |
 
