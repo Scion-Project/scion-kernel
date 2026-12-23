@@ -17,7 +17,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
       return NULL;
    if (bytes_per_row < desc->width * bpp || bytes_per_row * desc->height > b->length ||
        offset > b->length - bytes_per_row * desc->height || !b->bo.cpu) {
-      MMD_REFUSE("mali-metal: an extended-range %llux%llu texture of format %llu at %llu, %llu bytes a row, outside a "
+      MMD_REFUSE(MM_DRIVER ": an extended-range %llux%llu texture of format %llu at %llu, %llu bytes a row, outside a "
                  "%llu-byte buffer (or one the CPU cannot read)", (unsigned long long)desc->width,
                  (unsigned long long)desc->height, (unsigned long long)desc->format, (unsigned long long)offset,
                  (unsigned long long)bytes_per_row, (unsigned long long)b->length);
@@ -28,7 +28,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    if (planes && (alpha_bytes_per_row < desc->width || alpha_offset < offset + bytes_per_row * (desc->height - 1) +
                   desc->width * bpp || alpha_bytes_per_row * desc->height > b->length ||
                   alpha_offset > b->length - alpha_bytes_per_row * desc->height)) {
-      MMD_REFUSE("mali-metal: a two-plane extended-range %llux%llu texture (format %llu) whose alpha plane at %llu, "
+      MMD_REFUSE(MM_DRIVER ": a two-plane extended-range %llux%llu texture (format %llu) whose alpha plane at %llu, "
                  "%llu bytes a row, overlaps its colour plane at %llu or lies outside a %llu-byte buffer",
                  (unsigned long long)desc->width, (unsigned long long)desc->height, (unsigned long long)desc->format,
                  (unsigned long long)alpha_offset, (unsigned long long)alpha_bytes_per_row,
@@ -44,7 +44,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    NmbTexture *t = xr && xr->mirror ? mo_shadow_new(b->device, &held, xr, gpu_converts) : NULL;
    if (!t) {
       if (!xr || !xr->mirror)
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
       else
          mm_set_call("texture_new_iosurface");
       mo_xr_free(xr);

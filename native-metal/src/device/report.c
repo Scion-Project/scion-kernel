@@ -32,13 +32,13 @@ mo_cpu_note(unsigned kind, double t0, uint64_t bytes, const char *what, uint64_t
 void
 mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
 {
-   if (!d || d->fake)
+   if (!d || d->gpu->simulated)
       return;
    const double now = mo_now();
-   struct mm_drm_stats cur = {0};
+   struct mm_gpu_stats cur = {0};
    double elapsed = 0;
    uint64_t frames = 0;
-   struct mm_drm_stats prev = {0};
+   struct mm_gpu_stats prev = {0};
    bool emit = false;
 
    pthread_mutex_lock(&d->stats_lock);
@@ -51,7 +51,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       emit = true;
       frames = d->perf_frames;
       prev = d->perf_last;
-      mm_drm_gpu_stats(d->gpu, &cur);
+      mm_gpu_get_stats(d->gpu, &cur);
       d->perf_last = cur;
       d->perf_frames = 0;
       d->perf_t0 = now;
@@ -65,7 +65,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    const uint64_t di = cur.imports - prev.imports, dh = cur.import_hits - prev.import_hits;
    const uint64_t ds = cur.submits - prev.submits, dw = cur.waits - prev.waits;
    const uint64_t dy = cur.host_syncs - prev.host_syncs, db = cur.host_sync_bytes - prev.host_sync_bytes;
-   mm_log("mali-metal: perf (%.1f s, %llu frames): create %llu (%.1f/f), close %llu (%.1f/f), import %llu (%.1f/f, "
+   mm_log(MM_DRIVER ": perf (%.1f s, %llu frames): create %llu (%.1f/f), close %llu (%.1f/f), import %llu (%.1f/f, "
           "hits %llu), submit %llu (%.1f/f), wait %llu (%.1f/f), sync %llu (%.1f/f, %.1f KiB/f)",
           elapsed > 0 ? elapsed : 0.0, (unsigned long long)frames, (unsigned long long)dc, dc / f,
           (unsigned long long)dl, dl / f, (unsigned long long)di, di / f, (unsigned long long)dh,
@@ -81,7 +81,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
             ca += (size_t)snprintf(ck + ca, sizeof(ck) - ca, "%s%s %llu", ca ? ", " : "", mm_bo_kind_names[k],
                                    (unsigned long long)n);
       }
-      mm_log("mali-metal: creates by kind: %s", ca ? ck : "none");
+      mm_log(MM_DRIVER ": creates by kind: %s", ca ? ck : "none");
    }
    /* P5: what encoding cost, by the bytes it wrote and read (mm_draw_stats) */
    struct mm_draw_stats es, ep;
@@ -91,7 +91,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    d->perf_draw_last = es;
    pthread_mutex_unlock(&d->stats_lock);
    const double ndraws = es.draws > ep.draws ? (double)(es.draws - ep.draws) : 0.0;
-   mm_log("mali-metal: encode (per frame): passes %.1f, draws %.1f, pass memory %.1f KiB (%.0f B/draw); constant copies "
+   mm_log(MM_DRIVER ": encode (per frame): passes %.1f, draws %.1f, pass memory %.1f KiB (%.0f B/draw); constant copies "
           "%.1f (%.2f KiB, %.2f KiB out of buffers, %.1f unbounded); indices read %.2f KiB; pass memory zeroed %.1f KiB",
           (double)(es.passes - ep.passes) / f, ndraws / f, (double)(es.pass_bytes - ep.pass_bytes) / 1024.0 / f,
           ndraws > 0 ? (double)(es.pass_bytes - ep.pass_bytes) / ndraws : 0.0, (double)(es.ubo_copies - ep.ubo_copies) / f,
@@ -144,7 +144,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       snprintf(lw, sizeof(lw), "%s", longest ? mo_cpu.longest : "none");
       mo_cpu.longest_us = 0;
       pthread_mutex_unlock(&mo_cpu.lock);
-      mm_log("mali-metal: cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
+      mm_log(MM_DRIVER ": cpu between passes (per frame): %s %.1f (%.2f ms, %.0f KiB), %s %.1f (%.2f ms, %.0f KiB read, "
              "%llu from write-combined memory), %s %.1f (%.2f ms, %.0f KiB); blits on the GPU %.1f (%.1f passes); "
              "synced command buffers %.1f (blits %.1f, events %.1f, XR/YCbCr stores %.1f; waited for the earlier ones "
              "%.2f ms, ran %.2f ms); signals after the passes, not synced %.1f; conversions as GPU passes %.1f in, "
@@ -176,7 +176,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
          if (no[k])
             at += (size_t)snprintf(nots + at, sizeof(nots) - at, "%s%s %.1f", at ? ", " : "", mo_merge_why_names[k],
                                    no[k] / f);
-      mm_log("mali-metal: pass merge %s (per frame): candidates %.1f, merged %.1f (%.2f Mpx of writeback and reload "
+      mm_log(MM_DRIVER ": pass merge %s (per frame): candidates %.1f, merged %.1f (%.2f Mpx of writeback and reload "
              "saved); not: %s",
              __atomic_load_n(&mm_pass_merge, __ATOMIC_RELAXED) == 2 ? "on" : "counted only", c / f, m / f,
              (double)px / 1e6 / f, at ? nots : "none");
@@ -203,7 +203,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
    mm_objects_pass_changes(&before, &queued);
    uint64_t t_idle = 0, t_pressure = 0, t_bytes = 0;
    mm_objects_trim_stats(d, &t_idle, &t_pressure, &t_bytes);
-   mm_log("mali-metal: memory: %llu buffers (%.1f MiB): %s; pass cache %u (%.1f MiB), resource cache %u (%.1f MiB); "
+   mm_log(MM_DRIVER ": memory: %llu buffers (%.1f MiB): %s; pass cache %u (%.1f MiB), resource cache %u (%.1f MiB); "
           "trims: idle %llu, pressure %llu (%.1f MiB); refused: owned twice %llu, put twice %llu; pass memory changed: "
           "before the submit %llu, while queued %llu",
           (unsigned long long)nb, (double)bytes / 1048576.0, kinds, pc.count, (double)pc.bytes / 1048576.0, rc.count,
@@ -236,7 +236,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
       snprintf(mu, sizeof(mu), "; most of it (%.1f KiB) in a range named for %s %u (%.1f KiB from that use)",
                (double)max_use.size / 1024.0, max_use.kind < MM_USE_KINDS ? mm_use_kind_names[max_use.kind] : "?",
                max_use.slot, (double)max_use.big / 1024.0);
-   mm_log("mali-metal: sync why (KiB/f): %s; largest one buffer %.1f KiB (%s%s)", wl, (double)max / 1024.0,
+   mm_log(MM_DRIVER ": sync why (KiB/f): %s; largest one buffer %.1f KiB (%s%s)", wl, (double)max / 1024.0,
           max ? mm_sync_why_names[max_k] : "none", mu);
    /* P10b: where each frame's time went (command buffers with passes), and the longest gaps between their commits */
    struct mm_frame_timing ft;
@@ -248,7 +248,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
          ta += (size_t)snprintf(tl + ta, sizeof(tl) - ta, "%s%s %.1f/%.1f/%.1f",
                                 k == 0 ? "" : k == MM_FT_CREATE ? "; its thread's driver calls: " : ", ", mm_ft_names[k],
                                 ft.p50[k], ft.p95[k], ft.max[k]);
-      mm_log("mali-metal: frame timing (ms, p50/p95/max of %u command buffers with passes, passes each p50 %u max %u, "
+      mm_log(MM_DRIVER ": frame timing (ms, p50/p95/max of %u command buffers with passes, passes each p50 %u max %u, "
              "two SUBMITs a pass): %s; commits apart in refreshes: under 0.5 %u, 1 %u, 2 %u, 3+ %u",
              ft.n, ft.passes_p50, ft.passes_max, tl, ft.vsyncs[0], ft.vsyncs[1], ft.vsyncs[2], ft.vsyncs[3]);
       char sl[900];
@@ -265,7 +265,7 @@ mo_perf_tick(NmbDevice *d, bool force, bool count_frame)
                                 r->ms[MM_FT_WAIT]);
       }
       if (ft.nslow)
-         mm_log("mali-metal: slowest gaps (ms): %s", sl);
+         mm_log(MM_DRIVER ": slowest gaps (ms): %s", sl);
    }
 }
 

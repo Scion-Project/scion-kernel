@@ -122,7 +122,7 @@ mmd_queue_new(NmbDevice *d)
 {
    NmbQueue *q = calloc(1, sizeof(*q));
    if (!q) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    q->device = d;

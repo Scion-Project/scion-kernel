@@ -27,7 +27,7 @@ mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
    if (t->type != 4 /* MTLTextureType2DMultisample */ || t->samples != 4 || t->levels > 1 ||
        (t->depth && t->depth != 1) || t->array_length > 1 || t->width == 0 || t->height == 0 ||
        mo_compressed(t->format) || !mo_block(t->format, &bw, &bh)) {
-      MMD_REFUSE("mali-metal: not supported: a multisampled texture of type %llu format %llu %llux%llux%llu, %llu levels, "
+      MMD_REFUSE(MM_DRIVER ": not supported: a multisampled texture of type %llu format %llu %llux%llux%llu, %llu levels, "
                  "%llu samples, %llu layers (MM_MSAA: 2DMultisample of 4 samples, one level, one layer, an uncompressed "
                  "format)", (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
                  (unsigned long long)t->height, (unsigned long long)t->depth, (unsigned long long)t->levels,
@@ -35,7 +35,7 @@ mo_texture_msaa_ok(const struct NmbTextureDescriptor *t, bool own_memory)
       return false;
    }
    if (!own_memory) {
-      MMD_REFUSE("mali-metal: not supported: a multisampled texture (format %llu, 4 samples) over a buffer or an "
+      MMD_REFUSE(MM_DRIVER ": not supported: a multisampled texture (format %llu, 4 samples) over a buffer or an "
                  "IOSurface (MM_MSAA: its samples live in the tile buffer only and leave through a multisample resolve)",
                  (unsigned long long)t->format);
       return false;
@@ -55,14 +55,14 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
     * memory, up to Metal's 2048 */
    const bool array = t->type == 3 /* MTLTextureType2DArray */;
    if (array && (!own_memory || t->array_length == 0 || t->array_length > 2048 || mo_compressed(t->format))) {
-      MMD_REFUSE("mali-metal: not supported: a 2D array texture of format %llu, %llu slices%s (on the driver's own "
+      MMD_REFUSE(MM_DRIVER ": not supported: a 2D array texture of format %llu, %llu slices%s (on the driver's own "
                  "memory, 1..2048 slices, an uncompressed format: Mesa's layout of array layers)",
                  (unsigned long long)t->format, (unsigned long long)t->array_length,
                  own_memory ? "" : ", over a buffer or an IOSurface");
       return false;
    }
    if (cube && (!own_memory || t->width != t->height)) {
-      MMD_REFUSE("mali-metal: not supported: a cube texture of format %llu, %llux%llu faces%s (on the driver's own "
+      MMD_REFUSE(MM_DRIVER ": not supported: a cube texture of format %llu, %llux%llu faces%s (on the driver's own "
                  "memory, square faces: Mesa's layout of six array layers)", (unsigned long long)t->format,
                  (unsigned long long)t->width, (unsigned long long)t->height,
                  own_memory ? "" : ", over a buffer or an IOSurface");
@@ -77,13 +77,13 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
    uint32_t bw, bh;
    if (mo_compressed(t->format) && (t->type != 2 || !own_memory)) {
       mo_block(t->format, &bw, &bh);
-      MMD_REFUSE("mali-metal: not supported: a compressed texture (format %llu, %ux%u blocks) of type %llu%s (N11: 2D, "
+      MMD_REFUSE(MM_DRIVER ": not supported: a compressed texture (format %llu, %ux%u blocks) of type %llu%s (N11: 2D, "
                  "in the driver's own memory)", (unsigned long long)t->format, bw, bh, (unsigned long long)t->type,
                  own_memory ? "" : " over a buffer or an IOSurface");
       return false;
    }
    if (mm_zs_format_kind(t->format) && mo_bytes_per_pixel(t->format) && (t->type != 2 || !own_memory)) {
-      MMD_REFUSE("mali-metal: not supported: a depth or stencil texture (format %llu) of type %llu%s (MM_DEPTH: 2D, in "
+      MMD_REFUSE(MM_DRIVER ": not supported: a depth or stencil texture (format %llu) of type %llu%s (MM_DEPTH: 2D, in "
                  "the driver's own memory)", (unsigned long long)t->format, (unsigned long long)t->type,
                  own_memory ? "" : " over a buffer or an IOSurface");
       return false;
@@ -95,7 +95,7 @@ mo_texture_desc_ok(const struct NmbTextureDescriptor *t, bool own_memory)
        (!three_d && t->depth && t->depth != 1) ||
        (three_d && (t->depth == 0 || t->depth > 2048 || t->width > 2048 || t->height > 2048)) ||
        (t->array_length > 1 && !array) || t->width == 0 || t->height == 0) {
-      MMD_REFUSE("mali-metal: not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
+      MMD_REFUSE(MM_DRIVER ": not supported: texture type %llu format %llu %llux%llux%llu, %llu levels, %llu samples "
                  "(M3: 2D or 1D, uncompressed one-plane colour formats, one sample; levels, 3D, cube and 2D array, on "
                  "the driver's own memory; N11: 2D ASTC)",
                  (unsigned long long)t->type, (unsigned long long)t->format, (unsigned long long)t->width,
@@ -112,7 +112,7 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
 {
    NmbTexture *t = calloc(1, sizeof(*t));
    if (!t) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    const unsigned levels = desc->levels > 1 ? (unsigned)desc->levels : 1;
@@ -182,7 +182,7 @@ mo_ycc_elsewhere(const struct NmbTextureDescriptor *desc, const char *call)
 {
    if (!desc || !mo_ycc_format(desc->format, NULL))
       return false;
-   MO_REFUSE(call, "mali-metal: not supported: a two-plane YCbCr texture (format %llu) but over an IOSurface's planes "
+   MO_REFUSE(call, MM_DRIVER ": not supported: a two-plane YCbCr texture (format %llu) but over an IOSurface's planes "
              "(Metal makes it only with newTextureWithDescriptor:iosurface:plane:)", (unsigned long long)desc->format);
    return true;
 }
@@ -218,7 +218,7 @@ mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    if (mo_ycc_elsewhere(desc, "texture_new"))
       return NULL;
    if (desc && desc->format >= 576 && desc->format <= 579) {
-      MMD_REFUSE("mali-metal: not supported: a texture of format %llu without memory (Metal makes R10Unorm_X6 and "
+      MMD_REFUSE(MM_DRIVER ": not supported: a texture of format %llu without memory (Metal makes R10Unorm_X6 and "
                  "RG10Unorm_X12 over an IOSurface's plane or a buffer only)", (unsigned long long)desc->format);
       return NULL;
    }

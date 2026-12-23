@@ -18,12 +18,12 @@ NmbEncoder *
 mmd_blit_encoder_new(NmbCommandBuffer *cb)
 {
    if (cb->committed || cb->open) {
-      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      MMD_REFUSE(MM_DRIVER ": an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
    NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    e->first_blit = cb->nr_blits;
@@ -36,14 +36,14 @@ mo_blit_add(NmbEncoder *e, const char *call, struct mmd_blit_op op)
 {
    NmbCommandBuffer *cb = e ? e->cb : NULL;
    if (!e || e->pass || cb->open != e) {
-      MO_REFUSE(call, "mali-metal: a blit outside an open blit encoder");
+      MO_REFUSE(call, MM_DRIVER ": a blit outside an open blit encoder");
       return false;
    }
    if (cb->nr_blits == cb->cap_blits) {
       const unsigned cap = cb->cap_blits ? cb->cap_blits * 2 : 8;
       struct mmd_blit_op *n = realloc(cb->blits, cap * sizeof(*n));
       if (!n) {
-         MO_REFUSE(call, "mali-metal: out of memory");
+         MO_REFUSE(call, MM_DRIVER ": out of memory");
          return false;
       }
       cb->blits = n;
@@ -65,22 +65,22 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
    uint32_t bw, bh;
    if (t && mm_image_is_afbc(t->image)) {
       /* a backstop: every blit settles its AFBC textures first (mo_afbc_settle) */
-      MO_REFUSE(call, "mali-metal: not supported: a CPU blit with an AFBC private texture");
+      MO_REFUSE(call, MM_DRIVER ": not supported: a CPU blit with an AFBC private texture");
       return false;
    }
    if (mo_xr_root((NmbTexture *)t)) {
       /* its shadow is filled and drained at pass boundaries only (N11); a blit on the CPU would see neither */
-      MO_REFUSE(call, "mali-metal: not supported: a blit with an extended-range texture over a buffer (format %llu)",
+      MO_REFUSE(call, MM_DRIVER ": not supported: a blit with an extended-range texture over a buffer (format %llu)",
                 (unsigned long long)t->desc.format);
       return false;
    }
    if (!t || !mo_block(mo_texture_format(t), &bw, &bh) || !mo_texture_cpu(t)) {
-      MO_REFUSE(call, "mali-metal: not supported: a blit with a texture that is memoryless or of format %llu",
+      MO_REFUSE(call, MM_DRIVER ": not supported: a blit with a texture that is memoryless or of format %llu",
                 t ? (unsigned long long)t->desc.format : 0ull);
       return false;
    }
    if (slice || (t->desc.type != 7 /* MTLTextureType3D */ && (origin[2] || size[2] != 1))) {
-      MO_REFUSE(call, "mali-metal: not supported: a blit of slice %llu, z %llu, depth %llu (1D and 2D textures: "
+      MO_REFUSE(call, MM_DRIVER ": not supported: a blit of slice %llu, z %llu, depth %llu (1D and 2D textures: "
                 "slice 0; 3D: z slices of slice 0; a cube: face 0, its other faces by replaceRegion and getBytes)", (unsigned long long)slice, (unsigned long long)origin[2],
                 (unsigned long long)size[2]);
       return false;
@@ -89,7 +89,7 @@ mo_blit_region(const char *call, const NmbTexture *t, uint64_t slice, uint64_t l
       mm_image_level_3d(t->image, (unsigned)level, &ld, &zs);
    if (!mo_texture_level(t, level, &lw, &lh, &off, &pitch) || origin[0] > lw || size[0] > lw - origin[0] ||
        origin[1] > lh || size[1] > lh - origin[1] || origin[2] > ld || size[2] > ld - origin[2]) {
-      MO_REFUSE(call, "mali-metal: a blit region outside level %llu of the texture", (unsigned long long)level);
+      MO_REFUSE(call, MM_DRIVER ": a blit region outside level %llu of the texture", (unsigned long long)level);
       return false;
    }
    return mo_block_region(call, t->desc.format, origin[0], origin[1], size[0], size[1], lw, lh);
@@ -99,7 +99,7 @@ static bool
 mo_blit_buffer_range(const char *call, const NmbBuffer *b, uint64_t offset, uint64_t size)
 {
    if (!mo_buffer_cpu(b) || offset > b->length || size > b->length - offset) {
-      MO_REFUSE(call, "mali-metal: a blit range [%llu, +%llu) outside its buffer", (unsigned long long)offset,
+      MO_REFUSE(call, MM_DRIVER ": a blit range [%llu, +%llu) outside its buffer", (unsigned long long)offset,
                 (unsigned long long)size);
       return false;
    }
@@ -138,13 +138,13 @@ mmd_blit_copy_texture(NmbEncoder *e, NmbTexture *source, uint64_t source_slice, 
    uint32_t sbw, sbh, dbw, dbh;
    if ((mo_compressed(source->desc.format) || mo_compressed(destination->desc.format)) &&
        source->desc.format != destination->desc.format) {
-      MO_REFUSE(call, "mali-metal: not supported: a texture copy between formats %llu and %llu (N11: a compressed "
+      MO_REFUSE(call, MM_DRIVER ": not supported: a texture copy between formats %llu and %llu (N11: a compressed "
                 "texture copies to and from its own format only, in blocks)", (unsigned long long)source->desc.format,
                 (unsigned long long)destination->desc.format);
       return false;
    }
    if (mo_block(mo_texture_format(source), &sbw, &sbh) != mo_block(mo_texture_format(destination), &dbw, &dbh)) {
-      MO_REFUSE(call, "mali-metal: a texture copy between formats %llu and %llu of other sizes",
+      MO_REFUSE(call, MM_DRIVER ": a texture copy between formats %llu and %llu of other sizes",
                 (unsigned long long)source->desc.format, (unsigned long long)destination->desc.format);
       return false;
    }
@@ -204,8 +204,8 @@ mmd_blit_texture_to_buffer(NmbEncoder *e, NmbTexture *source, uint64_t slice, ui
 bool
 mo_mipmap_format(uint64_t format, unsigned *channels, bool *srgb)
 {
-   struct mmt_pixel_format_info fi;
-   if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || fi.block_w != 1 ||
+   struct mm_format fi;
+   if (!mm_format_info(format, &fi) || !fi.supported || fi.block_w != 1 ||
        fi.planes != 1 || fi.depth_stencil || fi.held_as_rgba16f || !fi.linear_filter)
       return false;
    switch (format) {
@@ -231,7 +231,7 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
       return false;
    if (!t || !mo_texture_cpu(t) ||
        (!mo_mipmap_format(mo_texture_format(t), &channels, &srgb) && !mm_mipmap_format_ok(mo_texture_format(t)))) {
-      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of %s %llu (filterable "
+      MO_REFUSE("blit_generate_mipmaps", MM_DRIVER ": not supported: generating the mipmaps of %s %llu (filterable "
                 "colour formats with memory: not integer, depth/stencil, compressed, planar or memoryless)",
                 t && !mo_texture_cpu(t) ? "a memoryless texture of format" : "format",
                 t ? (unsigned long long)t->desc.format : 0ull);
@@ -240,7 +240,7 @@ mmd_blit_generate_mipmaps(NmbEncoder *e, NmbTexture *t)
    if (t->desc.type != 0 && t->desc.type != 2) {
       /* the levels are made for slice 0 (MTLTextureType1D, 2D); an array's, a cube's or a 3D texture's other slices
        * and depths would keep what they held */
-      MO_REFUSE("blit_generate_mipmaps", "mali-metal: not supported: generating the mipmaps of a texture of type "
+      MO_REFUSE("blit_generate_mipmaps", MM_DRIVER ": not supported: generating the mipmaps of a texture of type "
                 "%llu (1D and 2D textures)", (unsigned long long)t->desc.type);
       return false;
    }

@@ -90,7 +90,7 @@ mo_conv_tex_get(NmbTexture *t)
       g->ok = g->shadow && g->a && (xr->ycc_plane1 || g->b);
    }
    if (!g->ok) {
-      mm_log("mali-metal: G1: a %llux%llu held texture (format %llu) keeps its conversions on the CPU: its planes "
+      mm_log(MM_DRIVER ": G1: a %llux%llu held texture (format %llu) keeps its conversions on the CPU: its planes "
              "(at 0x%llx, %llu bytes a row) are not linear images the GPU takes", (unsigned long long)w,
              (unsigned long long)h, (unsigned long long)t->desc.format, (unsigned long long)xr->gpu,
              (unsigned long long)xr->pitch);
@@ -198,7 +198,7 @@ mo_conv_before(NmbCommandBuffer *cb, struct mmd_pass *rec)
          t->xr->stats.gpu_loads++;
          pthread_mutex_unlock(&t->xr->lock);
          if (mm_verbose)
-            fprintf(mm_verbose_out(), "mali-metal: G1: %llux%llu format %llu: a load pass before pass %u\n",
+            fprintf(mm_verbose_out(), MM_DRIVER ": G1: %llux%llu format %llu: a load pass before pass %u\n",
                     (unsigned long long)t->desc.width, (unsigned long long)t->desc.height,
                     (unsigned long long)t->desc.format, cb->nr_passes);
       }
@@ -289,7 +289,7 @@ mo_conv_commit(NmbCommandBuffer *cb)
       struct mmd_pass *last = &cb->passes[cb->nr_passes - 1];
       struct mmd_xr_use *n = realloc(last->xr, (last->nr_xr + 1) * sizeof(*n));
       if (!n) {
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
          return false;
       }
       t->refs++;

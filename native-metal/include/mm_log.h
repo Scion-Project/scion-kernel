@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "mm_driver.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,7 +30,7 @@ void mm_verbose_check(void);
 void mm_switches_reread(void);
 const char *mm_last_error(void);
 void mm_set_error(const char *fmt, ...);
-/* Refusals: an error that starts "mali-metal: not supported" also goes to the hook, with the ABI call that refused
+/* Refusals: an error that starts MM_DRIVER ": not supported" also goes to the hook, with the ABI call that refused
  * (its name without the nmb_/mmd_ prefix, set by mm_set_call just before; NULL when the encoder refused below a call).
  * The frontend's dispatch (tools/ios27/metal/gen-native-dispatch.py) installs it; nothing else does. */
 void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));

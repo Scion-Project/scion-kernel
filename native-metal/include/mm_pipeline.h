@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "mm_device.h"
+#include "mm_driver.h"
 #include "mm_shader.h"
 
 #ifdef __cplusplus
@@ -36,19 +37,9 @@ struct mm_pipeline_desc {
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
    const struct mm_conv_key *conv; /* MM_FS_CONVERT only (held/conv.h): read while the pipeline is made */
-   /* Each colour attachment's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
-    * blending off with every channel written). */
-   struct mm_blend_state {
-      bool set;
-      uint32_t equation; /* packed MALI_BLEND_EQUATION, the colour mask included */
-      uint32_t color_mask; /* R 1, G 2, B 4, A 8; 0 turns the target's blend unit off */
-      bool opaque, load_destination, alpha_zero_nop, alpha_one_store;
-      /* shader: what v6's fixed-function unit cannot blend (a float target, MIN/MAX, a blend colour): a blend shader
-       * of Metal's equation -- its operations and factors as MTLBlendOperation / MTLBlendFactor (rgb op, source,
-       * destination, then alpha's) -- and `equation` unused */
-      bool shader;
-      uint8_t metal[6];
-   } blend[MM_MAX_COLORS];
+   /* Each colour attachment's blending, as the back end packs it (mm_state.h; all zero is blending off with every channel
+    * written) */
+   struct mm_blend_state blend[MM_MAX_COLORS];
    /* MM_DEPTH=1: MTLPixelFormat of the depth and of the stencil attachment the pipeline draws with (0: none):
     * Depth16Unorm 250 or Depth32Float 252, Stencil8 253. With one set, colour attachment 0 may be absent (a depth-only
     * pipeline). */
@@ -82,8 +73,8 @@ struct mm_kernel_props {
 };
 void mm_kernel_get_props(const struct mm_kernel *, struct mm_kernel_props *);
 
-#define MM_DISPATCH_MAX_THREADS 256 /* Metal's maxTotalThreadsPerThreadgroup here (MO_THREADS_PER_GROUP) */
-#define MM_DISPATCH_MAX_WLS 32768   /* Metal's maxThreadgroupMemoryLength here (the device's answer, PanVK's maxComputeSharedMemorySize) */
+#define MM_DISPATCH_MAX_THREADS MM_THREADS_PER_GROUP /* Metal's maxTotalThreadsPerThreadgroup here */
+#define MM_DISPATCH_MAX_WLS MM_THREADGROUP_MEMORY /* Metal's maxThreadgroupMemoryLength here (the device's answer) */
 
 #ifdef __cplusplus
 }

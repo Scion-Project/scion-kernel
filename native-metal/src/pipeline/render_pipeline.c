@@ -3,12 +3,12 @@
 #include "device/device.h"
 #include "texture/texture.h"
 #include "pipeline/pipeline.h"
-#include "mmt_tables.h"
+#include "mm_state.h"
 
 #define MO_MAX_LINKED 16
 
 /* A stage's linked functions (functions and privateFunctions) as the AIR functions the compile links by name: each
- * a visible function of a library mali-metal read, MM_VISIBLE on. Binary functions and groups (function pointer
+ * a visible function of a library the driver read, MM_VISIBLE on. Binary functions and groups (function pointer
  * tables filled at pipeline time) are refused by name. */
 static bool
 mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out, uint32_t *count)
@@ -17,12 +17,12 @@ mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out
    if (!l->function_count && !l->private_function_count && !l->binary_function_count && !l->group_count)
       return true;
    if (!mm_switch_visible()) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked functions (MM_VISIBLE=1 "
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline with linked functions (MM_VISIBLE=1 "
                  "links them)");
       return false;
    }
    if (l->binary_function_count || l->group_count) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with linked %s",
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline with linked %s",
                 l->binary_function_count ? "binary functions" : "function groups");
       return false;
    }
@@ -32,12 +32,12 @@ mo_linked(const struct NmbLinkedFunctions *l, const struct mm_air_function **out
       for (uint32_t i = 0; i < n; i++) {
          const NmbFunction *f = fns[i];
          if (!f || !f->air || mm_air_function_type(f->air) != 5 /* MTLFunctionTypeVisible */) {
-            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a linked function that is not a visible function "
+            MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a linked function that is not a visible function "
                        "of an AIR library (%s)", f && f->air ? mm_air_function_name(f->air) : "built-in");
             return false;
          }
          if (*count == MO_MAX_LINKED) {
-            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: more than %u linked functions", MO_MAX_LINKED);
+            MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: more than %u linked functions", MO_MAX_LINKED);
             return false;
          }
          out[(*count)++] = f->air;
@@ -50,12 +50,12 @@ static NmbRenderPipeline *
 mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
 {
    if (!desc->vertex || !desc->fragment) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without a vertex and a fragment function");
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline without a vertex and a fragment function");
       return NULL;
    }
    for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].format) {
-         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
+         MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
          return NULL;
       }
    }
@@ -68,14 +68,14 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    /* none at all (no colour, depth or stencil attachment): a pipeline for passes of no attachments, whose fragments
     * write buffers and textures only */
    if (!desc->colors[0].format && !(zs_on && has_zs) && (any_color || has_zs)) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline without colour attachment 0");
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline without colour attachment 0");
       return NULL;
    }
    /* MM_MSAA=1: rasterSampleCount reaches the encoder, which takes 4 and refuses any other count by name (off: the
     * refusal below, as before) */
    const bool msaa_on = mm_switch_msaa();
    if ((has_zs && !zs_on) || (desc->samples > 1 && !msaa_on)) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: this render pipeline (M2: no depth/stencil, one sample)");
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: this render pipeline (M2: no depth/stencil, one sample)");
       return NULL;
    }
    /* MM_VISIBLE: linked functions, the visible functions a stage calls by name (RenderBox's custom_blend) */
@@ -88,7 +88,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    const uint64_t z_format = desc->depth_format == 260 ? 252 : desc->depth_format;
    const uint64_t s_format = desc->stencil_format == 260 ? 253 : desc->stencil_format;
    if (has_zs && ((z_format && mm_zs_format_kind(z_format) != 1) || (s_format && mm_zs_format_kind(s_format) != 2))) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with depth attachment format %llu and "
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline with depth attachment format %llu and "
                 "stencil attachment format %llu (MM_DEPTH: depth is Depth16Unorm 250, Depth32Float 252 or "
                 "Depth32Float_Stencil8 260, stencil is Stencil8 253 or Depth32Float_Stencil8 260; Depth24Unorm_Stencil8 "
                 "255 is not taken)",
@@ -98,7 +98,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
    if (!desc->colors[0].format) {
       for (unsigned i = 1; i < MM_MAX_COLORS; i++) {
          if (desc->colors[i].format) {
-            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: a render pipeline with colour attachment %u and not 0", i);
+            MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: a render pipeline with colour attachment %u and not 0", i);
             return NULL;
          }
       }
@@ -119,25 +119,20 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
       .sample_count = desc->samples > 1 ? (desc->samples > UINT32_MAX ? UINT32_MAX : (uint32_t)desc->samples) : 1,
       .alpha_to_coverage = desc->alpha_to_coverage != 0,
    };
-   /* Blending through mali-metal/tables, per attachment: the fixed-function unit's equation, or a blend shader where
-    * v6 needs one (MIN/MAX, a constant colour, a target format the tile buffer cannot blend). */
+   /* Each attachment's blending, packed once (mm_state.h) */
    for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
       const struct NmbColorAttachment *c = &desc->colors[i];
       if (!c->format)
          continue;
-      struct mmt_pixel_format_info fi;
-      struct mmt_blend_result br;
+      struct mm_format fi;
       const uint64_t format = mo_pipeline_format(c->format);
-      if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || !fi.render_target) {
-         MO_REFUSE("render_pipeline_new", "mali-metal: not supported: colour format %llu on attachment %u (%s)",
+      if (!mm_format_info(format, &fi) || !fi.supported || !fi.render_target) {
+         MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: colour format %llu on attachment %u (%s)",
                     (unsigned long long)c->format, i, fi.reason ? fi.reason : "not a colour render target");
          return NULL;
       }
-      if (c->write_mask > 0xf ||
-          !mmt_blend_translate(c->blending != 0, (uint32_t)c->rgb_operation, (uint32_t)c->source_rgb,
-                               (uint32_t)c->destination_rgb, (uint32_t)c->alpha_operation, (uint32_t)c->source_alpha,
-                               (uint32_t)c->destination_alpha, (uint32_t)c->write_mask, fi.blendable_hw, false, &br)) {
-         MO_REFUSE("render_pipeline_new", "mali-metal: a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
+      if (!mm_blend_pack(format, c, &pd.blend[i])) {
+         MO_REFUSE("render_pipeline_new", MM_DRIVER ": a blend state outside Metal's values on attachment %u (operations %llu/%llu, "
                     "factors %llu %llu %llu %llu, mask %llu)", i, (unsigned long long)c->rgb_operation,
                     (unsigned long long)c->alpha_operation, (unsigned long long)c->source_rgb,
                     (unsigned long long)c->destination_rgb, (unsigned long long)c->source_alpha,
@@ -145,21 +140,10 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
          return NULL;
       }
       pd.color_formats[i] = format;
-      if (br.needs_shader) {
-         /* v6's fixed-function unit cannot (br.reason): a blend shader of Metal's equation, made with the pipeline */
-         pd.blend[i] = (struct mm_blend_state){
-            .set = true, .shader = true, .color_mask = br.mali_color_mask,
-            .metal = {(uint8_t)c->rgb_operation, (uint8_t)c->source_rgb, (uint8_t)c->destination_rgb,
-                      (uint8_t)c->alpha_operation, (uint8_t)c->source_alpha, (uint8_t)c->destination_alpha}};
-         continue;
-      }
-      pd.blend[i] = (struct mm_blend_state){.set = true, .equation = br.equation_word, .color_mask = br.mali_color_mask,
-                                            .opaque = br.opaque, .load_destination = br.load_destination,
-                                            .alpha_zero_nop = br.alpha_zero_nop, .alpha_one_store = br.alpha_one_store};
    }
    NmbRenderPipeline *rp = calloc(1, sizeof(*rp));
    if (!rp) {
-      MO_REFUSE("render_pipeline_new", "mali-metal: out of memory");
+      MO_REFUSE("render_pipeline_new", MM_DRIVER ": out of memory");
       return NULL;
    }
    /* Metal's vertex buffer indices (0..30) folded onto the encoder's four buffer slots, in first-use order. */
@@ -169,13 +153,13 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
          if (!a->format)
             continue;
          if (i >= 8 || a->buffer >= 31) {
-            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: vertex attribute %u on buffer %llu (M0: attributes 0..7)", i,
+            MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: vertex attribute %u on buffer %llu (M0: attributes 0..7)", i,
                        (unsigned long long)a->buffer);
             goto fail;
          }
          const struct NmbVertexLayout *lay = &desc->layouts[a->buffer];
          if (lay->step_function != 1 /* per vertex */ || lay->stride == 0) {
-            MO_REFUSE("render_pipeline_new", "mali-metal: not supported: vertex buffer %llu's step function %llu (M0: per vertex)",
+            MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: vertex buffer %llu's step function %llu (M0: per vertex)",
                        (unsigned long long)a->buffer, (unsigned long long)lay->step_function);
             goto fail;
          }
@@ -184,7 +168,7 @@ mo_render_pipeline(NmbDevice *d, const struct NmbRenderPipelineDescriptor *desc)
             slot++;
          if (slot == rp->slots) {
             if (rp->slots == 4) {
-               MO_REFUSE("render_pipeline_new", "mali-metal: not supported: more than four vertex buffers");
+               MO_REFUSE("render_pipeline_new", MM_DRIVER ": not supported: more than four vertex buffers");
                goto fail;
             }
             rp->slot_buffer[rp->slots++] = (uint32_t)a->buffer;
@@ -243,7 +227,7 @@ mo_archive_missed(const char *call, const struct NmbPipelineOptions *options)
 {
    char why[256]; /* mm_set_error writes the buffer mm_last_error reads */
    snprintf(why, sizeof(why), "%s", mm_last_error());
-   MO_REFUSE(call, "mali-metal: a binary archive miss (pipeline options 0x%llx: not "
+   MO_REFUSE(call, MM_DRIVER ": a binary archive miss (pipeline options 0x%llx: not "
              "in the shader cache; %s)", (unsigned long long)options->flags, why);
 }
 

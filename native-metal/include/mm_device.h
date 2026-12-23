@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 struct mm_device;      /* device-wide: tiler heap, sample positions, descriptor arena, shader arena */
-struct mm_shader;      /* one compiled Bifrost program and its packed state */
+struct mm_shader;      /* one compiled program and its packed state */
 struct mm_pipeline;    /* a render pipeline: VS + FS, colour formats, blend, vertex layout, linked varyings */
 struct mm_image;       /* a texture or render target, or a view of one: linear 2D, one or more levels */
 struct mm_sampler;     /* a packed SAMPLER */
@@ -47,7 +47,7 @@ extern unsigned mm_lazy_heap_mutation;
 uint64_t mm_device_heap_release(struct mm_device *);
 /* The tests' twins: 1 gives the heap back under a pass that is alive; 2 forgets a give-back that had to wait */
 extern unsigned mm_idle_heap_mutation;
-/* "mali-metal: tiler heap: high-water N KiB of 16 MiB (...)": said with the driver's 10 s memory line. False before a
+/* "tiler heap: high-water N KiB of 16 MiB (...)": said with the driver's 10 s memory line. False before a
  * completed render pass was read. The tests' twin: 1 keeps the last pass's use as the high-water mark. */
 bool mm_device_heap_line(struct mm_device *, char *out, size_t size);
 extern unsigned mm_heap_mark_mutation;
@@ -55,7 +55,7 @@ extern unsigned mm_heap_mark_mutation;
 struct mm_device *mm_device_new(struct mm_gpu *gpu);
 void mm_device_destroy(struct mm_device *);
 struct mm_gpu *mm_device_gpu(struct mm_device *);
-/* Where compiled shaders are kept: DIR/mali-metal (nmb_device_open's cache directory); NULL or "": nowhere. */
+/* Where compiled shaders are kept: DIR/<the driver's name> (nmb_device_open's cache directory); NULL or "": nowhere. */
 void mm_device_set_cache(struct mm_device *, const char *dir);
 /* What the shader cache did since the device opened (the tests). */
 void mm_device_shader_stats(const struct mm_device *, unsigned *compiles, unsigned *hits, unsigned *stores);

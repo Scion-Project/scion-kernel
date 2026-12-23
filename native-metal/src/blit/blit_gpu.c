@@ -3,7 +3,7 @@
 #include "held/held.h"
 #include "queue/queue.h"
 #include "blit/blit.h"
-#include "mmt_tables.h"
+#include "mm_state.h"
 
 /* ---- P7: blits as GPU passes ------------------------------------------------------------------------------------
  *
@@ -123,8 +123,8 @@ mo_gpu_blit_state(NmbDevice *d, uint64_t format, unsigned level, bool linear, Nm
 static bool
 mo_gpu_blit_format(uint64_t format, bool copy)
 {
-   struct mmt_pixel_format_info fi;
-   if (format > UINT32_MAX || !mmt_pixel_format((uint32_t)format, &fi) || !fi.supported || !fi.render_target ||
+   struct mm_format fi;
+   if (!mm_format_info(format, &fi) || !fi.supported || !fi.render_target ||
        !fi.texturable || !fi.linear_filter || fi.depth_stencil || fi.block_w != 1 || fi.block_h != 1 ||
        fi.planes != 1 || fi.held_as_rgba16f || mo_held_format(format) != format)
       return false;
@@ -225,7 +225,7 @@ mo_gpu_blit_op(NmbCommandBuffer *cb, const struct mmd_blit_op *op, unsigned *pas
 void
 mo_blits_to_gpu(NmbCommandBuffer *cb, unsigned first)
 {
-   if (mm_gpu_blit_mutation == 1 || (cb->queue->device->fake && !mm_gpu_blit_on_fake))
+   if (mm_gpu_blit_mutation == 1 || (cb->queue->device->gpu->simulated && !mm_gpu_blit_on_fake))
       return;
    unsigned keep = first;
    const unsigned n = cb->nr_blits;

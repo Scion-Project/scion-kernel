@@ -8,12 +8,12 @@ NmbEncoder *
 mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescriptor *desc)
 {
    if (cb->committed || cb->open) {
-      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      MMD_REFUSE(MM_DRIVER ": an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
    for (unsigned i = MM_MAX_COLORS; i < 8; i++) {
       if (desc->colors[i].texture) {
-         MMD_REFUSE("mali-metal: not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
+         MMD_REFUSE(MM_DRIVER ": not supported: colour attachment %u (M2: 0..%u)", i, MM_MAX_COLORS - 1);
          return NULL;
       }
    }
@@ -43,7 +43,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    else if (empty && (!desc->width || !desc->height))
       why = "no attachment and no renderTargetWidth/Height";
    if (why) {
-      MMD_REFUSE("mali-metal: not supported: this render pass: %s (M2: colour attachments 0..%u with 0 set, "
+      MMD_REFUSE(MM_DRIVER ": not supported: this render pass: %s (M2: colour attachments 0..%u with 0 set, "
                  "depth/stencil with MM_DEPTH, 4 samples with MM_MSAA, one layer; or no attachment at all, with "
                  "renderTargetWidth/Height)", why, MM_MAX_COLORS - 1);
       return NULL;
@@ -64,7 +64,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
             samples = n;
             first = false;
          } else if (n != samples) {
-            MMD_REFUSE("mali-metal: a render pass whose attachments are of %llu and %llu samples (%s %u%s)",
+            MMD_REFUSE(MM_DRIVER ": a render pass whose attachments are of %llu and %llu samples (%s %u%s)",
                        (unsigned long long)samples, (unsigned long long)n,
                        i < MM_MAX_COLORS ? "colour attachment" : i == MM_MAX_COLORS ? "depth" : "stencil",
                        i < MM_MAX_COLORS ? i : 0, desc->samples > 1 ? ", or defaultRasterSampleCount" : "");
@@ -91,7 +91,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       const uint64_t ztype = zt->desc.type;
       if (mm_zs_format_kind(f) != i + 1 ||
           (ztype != 2 /* MTLTextureType2D */ && !(msaa && ztype == 4 /* 2DMultisample, in the tile buffer */))) {
-         MMD_REFUSE("mali-metal: not supported: a texture of format %llu, type %llu as the %s attachment (MM_DEPTH: a 2D "
+         MMD_REFUSE(MM_DRIVER ": not supported: a texture of format %llu, type %llu as the %s attachment (MM_DEPTH: a 2D "
                     "texture; depth is Depth16Unorm 250, Depth32Float 252 or Depth32Float_Stencil8 260, stencil is "
                     "Stencil8 253 or Depth32Float_Stencil8 260)", (unsigned long long)a->texture->desc.format,
                     (unsigned long long)a->texture->desc.type, zs_name[i]);
@@ -99,7 +99,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       }
       struct mm_image *img = mo_texture_level_image(zt, a->level);
       if (!img || a->slice || a->depth_plane || a->store > 1 || a->load > 2) {
-         MMD_REFUSE("mali-metal: not supported: the %s attachment's level/slice/plane %llu/%llu/%llu, load %llu, store "
+         MMD_REFUSE(MM_DRIVER ": not supported: the %s attachment's level/slice/plane %llu/%llu/%llu, load %llu, store "
                     "%llu (a level it has, slice 0, load, clear or don't care, store or don't care)", zs_name[i],
                     (unsigned long long)a->level, (unsigned long long)a->slice, (unsigned long long)a->depth_plane,
                     (unsigned long long)a->load, (unsigned long long)a->store);
@@ -109,7 +109,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       *z = (struct mm_pass_zs){.image = img, .load = (uint32_t)a->load, .store = (uint32_t)a->store};
       if (i == 0) {
          if (!(a->clear[0] >= 0.0 && a->clear[0] <= 1.0)) {
-            MMD_REFUSE("mali-metal: not supported: a depth clear value outside 0..1 (%g)", a->clear[0]);
+            MMD_REFUSE(MM_DRIVER ": not supported: a depth clear value outside 0..1 (%g)", a->clear[0]);
             return NULL;
          }
          z->clear_depth = (float)a->clear[0];
@@ -122,30 +122,30 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
       if (!c->texture)
          continue;
       if (c->texture->desc.type == 0 /* MTLTextureType1D */) {
-         MMD_REFUSE("mali-metal: not supported: a 1D texture as colour attachment %u (Metal renders into 2D and "
+         MMD_REFUSE(MM_DRIVER ": not supported: a 1D texture as colour attachment %u (Metal renders into 2D and "
                     "array textures; a 1D one is for sampling and blits here)", i);
          return NULL;
       }
       if (c->texture->desc.type == 7 /* MTLTextureType3D */) {
-         MMD_REFUSE("mali-metal: not supported: a 3D texture as colour attachment %u (a z slice as a target: 3D "
+         MMD_REFUSE(MM_DRIVER ": not supported: a 3D texture as colour attachment %u (a z slice as a target: 3D "
                     "textures are for sampling and blits here)", i);
          return NULL;
       }
       if (mo_texture_owner(c->texture)->desc.type == 5 /* MTLTextureTypeCube */) {
          /* a face as a target needs a 2D view of one array layer, which the pass's image is not */
-         MMD_REFUSE("mali-metal: not supported: a cube texture as colour attachment %u (slice %llu: a face as a "
+         MMD_REFUSE(MM_DRIVER ": not supported: a cube texture as colour attachment %u (slice %llu: a face as a "
                     "target; cubes are for sampling, replaceRegion and getBytes here)", i,
                     (unsigned long long)c->slice);
          return NULL;
       }
       /* The memory's format must be one v6 renders into (a held one is RGBA16Float): RGB9E5 and RGBX8Snorm are for
        * sampling here, and a pass into one would write a target descriptor of a format the tile buffer has not. */
-      struct mmt_pixel_format_info fi;
+      struct mm_format fi;
       const uint64_t memory = mo_texture_format(c->texture);
-      if (memory > UINT32_MAX || !mmt_pixel_format((uint32_t)memory, &fi) || !fi.supported || !fi.render_target) {
-         MMD_REFUSE("mali-metal: not supported: rendering into MTLPixelFormat %llu on colour attachment %u (%s)",
+      if (!mm_format_info(memory, &fi) || !fi.supported || !fi.render_target) {
+         MMD_REFUSE(MM_DRIVER ": not supported: rendering into MTLPixelFormat %llu on colour attachment %u (%s)",
                     (unsigned long long)c->texture->desc.format, i,
-                    fi.reason && fi.reason[0] ? fi.reason : "not a colour render target on Bifrost v6");
+                    fi.reason && fi.reason[0] ? fi.reason : MM_NOT_A_TARGET);
          return NULL;
       }
       if (!mo_ycc_target_ok(c->texture, i))
@@ -156,7 +156,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
        * has nowhere to go, as the multisampled texture is memoryless (mo_texture_msaa_ok): both are the encoder's
        * resolve, the writeback averaging the tile's four samples into the resolve texture */
       if (!img || c->depth_plane || c->store > (msaa ? 3 : 1) || c->load > 2) {
-         MMD_REFUSE("mali-metal: not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
+         MMD_REFUSE(MM_DRIVER ": not supported: colour attachment %u's level/slice/plane %llu/%llu/%llu, load %llu, "
                     "store %llu (M2: a level it has, slice 0 or a 2D array's slice, load, clear or don't care, store or "
                     "don't care%s)", i,
                     (unsigned long long)c->level, (unsigned long long)c->slice, (unsigned long long)c->depth_plane,
@@ -170,7 +170,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
          NmbTexture *r = c->resolve_texture;
          if (r->desc.type != 2 /* MTLTextureType2D */ || mo_xr_root(r) || mo_texture_format(r) != r->desc.format ||
              c->resolve_slice || !(resolve = mo_texture_level_image(r, c->resolve_level))) {
-            MMD_REFUSE("mali-metal: not supported: colour attachment %u resolves into a texture of type %llu format "
+            MMD_REFUSE(MM_DRIVER ": not supported: colour attachment %u resolves into a texture of type %llu format "
                        "%llu, level/slice %llu/%llu (MM_MSAA: a 2D texture's level, slice 0, in its own format: the "
                        "writeback averages into the bytes the texture is; not an extended-range or YCbCr one)", i,
                        (unsigned long long)r->desc.type, (unsigned long long)r->desc.format,
@@ -188,7 +188,7 @@ mmd_render_encoder_new(NmbCommandBuffer *cb, const struct NmbRenderPassDescripto
    }
    NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    if (!(e->pass = mm_pass_begin(cb->queue->device->dev, &pd))) {

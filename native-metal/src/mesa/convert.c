@@ -143,7 +143,7 @@ struct nir_shader *
 mm_conv_nir(const struct mm_conv_key *key, const struct nir_shader_compiler_options *options)
 {
    if (!key || !key->kind) {
-      mm_set_error("mali-metal: a conversion function without its key");
+      mm_set_error(MM_DRIVER ": a conversion function without its key");
       return NULL;
    }
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, options, "mm_fs_convert");

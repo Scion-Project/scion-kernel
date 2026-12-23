@@ -74,13 +74,13 @@ mmd_heap_new(NmbDevice *d, uint64_t type, uint64_t size, uint64_t options)
 {
    (void)options;
    if (type > 1 || size == 0) {
-      MMD_REFUSE("mali-metal: not supported: a heap of type %llu and %llu bytes (automatic 0 and placement 1)",
+      MMD_REFUSE(MM_DRIVER ": not supported: a heap of type %llu and %llu bytes (automatic 0 and placement 1)",
                  (unsigned long long)type, (unsigned long long)size);
       return NULL;
    }
    NmbHeap *h = calloc(1, sizeof(*h));
    if (!h) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    h->device = d;
@@ -137,7 +137,7 @@ mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, stru
 {
    const uint64_t need = mo_heap_round(bytes);
    if (h->type == 1 && offset == UINT64_MAX) {
-      MO_REFUSE(call, "mali-metal: a resource of a placement heap without an offset");
+      MO_REFUSE(call, MM_DRIVER ": a resource of a placement heap without an offset");
       return false;
    }
    const uint64_t at = h->type == 1 ? offset : h->used;
@@ -147,15 +147,15 @@ mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, stru
        * frontend's mark for an answer it does not log (the old path's words); the first of each heap is logged here,
        * so the phone still sees a heap fill up once. */
       if (!h->full++)
-         mm_log("mali-metal: %s: an automatic heap of %llu bytes is full: %llu used, %llu asked (a nil, as Metal; "
+         mm_log(MM_DRIVER ": %s: an automatic heap of %llu bytes is full: %llu used, %llu asked (a nil, as Metal; "
                 "later ones of this heap not logged)",
                 call, (unsigned long long)h->size, (unsigned long long)h->used, (unsigned long long)need);
-      mm_set_error("mali-metal: OutOfMemory(Heap): %llu bytes do not fit a heap of %llu (%llu used)",
+      mm_set_error(MM_DRIVER ": OutOfMemory(Heap): %llu bytes do not fit a heap of %llu (%llu used)",
                    (unsigned long long)need, (unsigned long long)h->size, (unsigned long long)h->used);
       return false;
    }
    if (at > h->size || need > h->size - at) {
-      MO_REFUSE(call, "mali-metal: %llu bytes at %llu do not fit a heap of %llu (%llu used)", (unsigned long long)need,
+      MO_REFUSE(call, MM_DRIVER ": %llu bytes at %llu do not fit a heap of %llu (%llu used)", (unsigned long long)need,
                 (unsigned long long)at, (unsigned long long)h->size, (unsigned long long)h->used);
       return false;
    }

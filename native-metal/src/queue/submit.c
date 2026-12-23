@@ -6,21 +6,6 @@
 
 /* The completion thread: one per committed command buffer in M0 (M1: one per queue, waiting on the kernel's
  * job-done events). It submits the passes in order, waits for each, then runs the handlers. */
-/* What the GPU left in a pass's job headers (MM_VERBOSE=1, mmtest --verbose): the phone's first runs said nothing. */
-static void
-mo_report_chain(const struct mm_pass *pass, const char *name, uint64_t first)
-{
-   struct mm_job_report jobs[64];
-   const unsigned n = first ? mm_pass_job_reports(pass, first, jobs, 64) : 0;
-   if (!first)
-      fprintf(mm_verbose_out(), "mali-metal:   %s chain: none\n", name);
-   for (unsigned j = 0; j < n; j++)
-      fprintf(mm_verbose_out(), "mali-metal:   %s job %u at 0x%llx: type %u index %u, exception status 0x%02x (%s), first incomplete "
-              "task %u, fault pointer 0x%llx\n", name, j, (unsigned long long)jobs[j].gpu, jobs[j].type, jobs[j].index,
-              jobs[j].exception, mm_exception_name(jobs[j].exception), jobs[j].first_incomplete,
-              (unsigned long long)jobs[j].fault);
-}
-
 static int mo_hang_reported; /* mm_pass_hang_report: the first unfinished pass of the process */
 
 void
@@ -33,17 +18,10 @@ static void
 mo_report_pass(unsigned i, const struct mmd_pass *rec, bool submitted, uint64_t seqno, int waited)
 {
    struct mm_pass_stats st;
-   struct mm_rt_report rt;
    mm_pass_get_stats(rec->pass, &st);
-   fprintf(mm_verbose_out(), "mali-metal: pass %u: %u draws, %u jobs; submit %s, seqno %llu; wait -> %d (0 done, 1 timed out, -1 "
+   fprintf(mm_verbose_out(), MM_DRIVER ": pass %u: %u draws, %u jobs; submit %s, seqno %llu; wait -> %d (0 done, 1 timed out, -1 "
            "failed)\n", i, st.draws, st.jobs, submitted ? "ok" : "FAILED", (unsigned long long)seqno, waited);
-   if (mm_pass_rt_report(rec->pass, 0, &rt))
-      fprintf(mm_verbose_out(), "mali-metal:   fbd 0x%llx: rt0 base 0x%llx, row stride %u, write enable %d, writeback format %u, "
-              "internal format %u\n", (unsigned long long)st.fbd, (unsigned long long)rt.base, rt.row_stride,
-              rt.write_enable, rt.writeback_format, rt.internal_format);
-   mo_report_chain(rec->pass, "vertex/tiler", rec->vtc_jc);
-   mo_report_chain(rec->pass, "fragment", rec->frag_jc);
-   mm_pass_dump(rec->pass, mm_verbose_out());
+   mm_pass_report(rec->pass, mm_verbose_out(), rec->vtc_jc, rec->frag_jc);
    mm_verbose_check();
 }
 
@@ -185,7 +163,7 @@ mo_pass_changed(const struct mmd_pass *rec, unsigned i, const NmbCommandBuffer *
       return;
    __atomic_fetch_add(queued ? &mo_changed_while_queued : &mo_changed_before_submit, 1, __ATOMIC_RELAXED);
    if (__atomic_fetch_add(&mo_changed_logged, 1, __ATOMIC_RELAXED) < 20)
-      mm_log("mali-metal: pass memory changed %s: pass %u of %u of command buffer %llu, %u job headers: %s",
+      mm_log(MM_DRIVER ": pass memory changed %s: pass %u of %u of command buffer %llu, %u job headers: %s",
              queued ? "while queued (read after the wait)" : "between the pass's end and its submit", i, cb->nr_passes,
              (unsigned long long)cb->ticket, n, first);
 }
@@ -202,10 +180,8 @@ mm_objects_pass_changes(uint64_t *before_submit, uint64_t *while_queued)
 bool
 mo_submit_pass(NmbCommandBuffer *cb, struct mm_gpu *gpu, unsigned i, uint64_t *seqno)
 {
-   if (mm_verbose) { /* N1d: what the headers say before the GPU has them (pan_jc_add_job leaves status 0) */
-      mo_report_chain(cb->passes[i].pass, "before the submit: vertex/tiler", cb->passes[i].vtc_jc);
-      mo_report_chain(cb->passes[i].pass, "before the submit: fragment", cb->passes[i].frag_jc);
-   }
+   if (mm_verbose)
+      mm_pass_report_queued(cb->passes[i].pass, mm_verbose_out(), cb->passes[i].vtc_jc, cb->passes[i].frag_jc);
    mo_xr_pass(&cb->passes[i], false);
    mo_pass_changed(&cb->passes[i], i, cb, false);
    if (!gpu->ops->submit(gpu->impl, cb->passes[i].vtc_jc, cb->passes[i].frag_jc, seqno)) {
@@ -240,7 +216,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
       if (mm_verbose)
          mo_report_pass(i, &cb->passes[i], true, i + 1 == end ? last_seqno : 0, i + 1 == end ? waited : 0);
       if (status == 4 && mo_pass_faulted(&cb->passes[i], fake)) {
-         snprintf(cb->error, sizeof(cb->error), "mali-metal: a job of pass %u did not complete (the hang report says which)",
+         snprintf(cb->error, sizeof(cb->error), MM_DRIVER ": a job of pass %u did not complete (the hang report says which)",
                   i);
          status = 5;
       }
@@ -250,7 +226,7 @@ mo_retire_passes(NmbCommandBuffer *cb, struct mm_gpu *gpu, bool fake, unsigned f
          char what[96];
          snprintf(what, sizeof(what), "pass %u of %u of command buffer %llu", i, cb->nr_passes,
                   (unsigned long long)cb->ticket);
-         mm_log("mali-metal: hang: %s (wait -> %d): %s", what, waited, cb->error);
+         mm_log(MM_DRIVER ": hang: %s (wait -> %d): %s", what, waited, cb->error);
          mm_pass_hang_report(cb->passes[i].pass, what, cb->passes[i].vtc_jc, cb->passes[i].frag_jc);
       }
    }

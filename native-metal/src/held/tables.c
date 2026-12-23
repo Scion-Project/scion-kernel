@@ -34,7 +34,7 @@ mo_conv_on(void)
       const char *s = getenv("MM_CPU_SHADOWS");
       v = s && atoi(s) ? 1 : 0;
       __atomic_store_n(&mm_cpu_shadows, v, __ATOMIC_RELAXED);
-      mm_log("mali-metal: held-format conversions %s", v ? "on the CPU (MM_CPU_SHADOWS=1)" : "as GPU passes (G1)");
+      mm_log(MM_DRIVER ": held-format conversions %s", v ? "on the CPU (MM_CPU_SHADOWS=1)" : "as GPU passes (G1)");
    }
    return v == 0;
 }
@@ -119,7 +119,7 @@ mo_conv_dev_get(NmbDevice *d)
       g->smp = mmd_sampler_new(d, &sd);
       g->failed = !g->lut || !g->smp;
       if (g->failed)
-         mm_log("mali-metal: G1: no conversion atlas (%s): held-format conversions stay on the CPU", mm_last_error());
+         mm_log(MM_DRIVER ": G1: no conversion atlas (%s): held-format conversions stay on the CPU", mm_last_error());
       d->conv = g;
    }
    pthread_mutex_unlock(&make_lock);
@@ -150,7 +150,7 @@ mo_conv_pipeline(NmbDevice *d, struct mo_conv_dev *g, const struct mm_conv_key *
          pd->layouts[30] = (struct NmbVertexLayout){16, 1, 1};
          rp = mmd_render_pipeline_new(d, pd);
          if (!rp)
-            mm_log("mali-metal: G1: no conversion pipeline (kind %u): %s", key->kind, mm_last_error());
+            mm_log(MM_DRIVER ": G1: no conversion pipeline (kind %u): %s", key->kind, mm_last_error());
       }
       free(pd);
       if (rp) {

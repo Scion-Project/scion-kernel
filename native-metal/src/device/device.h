@@ -31,7 +31,6 @@ struct mo_res_cache {
 };
 
 struct NmbDevice {
-   struct mm_fake_gpu *fake;
    struct mm_gpu *gpu;
    struct mm_device *dev;
    /* nmb_device_work_stats: render and compute pipelines made (count, total and longest microseconds, failed) */
@@ -39,7 +38,7 @@ struct NmbDevice {
    uint64_t pipelines, pipeline_us, pipeline_max_us, pipelines_failed;
    double perf_t0;
    uint64_t perf_frames;
-   struct mm_drm_stats perf_last;
+   struct mm_gpu_stats perf_last;
    struct mm_draw_stats perf_draw_last; /* P5: the encode line */
    pthread_mutex_t imports_lock;
    NmbBuffer *imports_head;
@@ -116,9 +115,6 @@ struct mo_cpu_work {
 };
 #define MO_MERGE_WHYS_N 9
 
-#define MO_LINEAR_ALIGN 64 /* a texture's base and rows over a buffer or a surface: what the driver's own use */
-#define MO_MAX_TEXTURE_SIDE 16384
-#define MO_THREADS_PER_GROUP 256 /* compute: Bifrost runs 256 threads a workgroup at any register count */
 
 /* -- device.c -- */
 

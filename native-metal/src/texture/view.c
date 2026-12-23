@@ -9,7 +9,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                      bool whole)
 {
    if (!t) {
-      MMD_REFUSE("mali-metal: a view of no texture");
+      MMD_REFUSE(MM_DRIVER ": a view of no texture");
       return NULL;
    }
    const uint64_t first = whole ? 0 : levels[0], count = whole ? t->desc.levels : levels[1];
@@ -27,7 +27,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
          t->refs++;
          return t;
       }
-      MMD_REFUSE("mali-metal: not supported: a view as format %llu, levels %llu+%llu of a Depth32Float_Stencil8 texture "
+      MMD_REFUSE(MM_DRIVER ": not supported: a view as format %llu, levels %llu+%llu of a Depth32Float_Stencil8 texture "
                  "(MM_DEPTH: X32_Stencil8, or the whole texture as itself)", (unsigned long long)format,
                  (unsigned long long)first, (unsigned long long)count);
       return NULL;
@@ -38,7 +38,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
    const bool held_ok = (held == format || memory == 115) && (memory == t->desc.format || held == 115);
    if (!whole && (kind != t->desc.type || (kind != 2 /* MTLTextureType2D */ && kind != 0 /* 1D */) || slices[0] != 0 ||
                   slices[1] != 1)) {
-      MMD_REFUSE("mali-metal: not supported: a view of type %llu, slices %llu+%llu of a texture of type %llu (M3: 2D "
+      MMD_REFUSE(MM_DRIVER ": not supported: a view of type %llu, slices %llu+%llu of a texture of type %llu (M3: 2D "
                  "views of a 2D texture's one slice, 1D views of a 1D texture)", (unsigned long long)kind,
                  (unsigned long long)slices[0], (unsigned long long)slices[1], (unsigned long long)t->desc.type);
       return NULL;
@@ -51,7 +51,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                         format + 20 == t->desc.format) && t->desc.format >= 500 && t->desc.format <= 530 &&
                         format >= 500 && format <= 530 && mo_ycc_format(format, NULL);
       if (!twin) {
-         MMD_REFUSE("mali-metal: not supported: a view as format %llu of a texture of format %llu (N13: a two-plane "
+         MMD_REFUSE(MM_DRIVER ": not supported: a view as format %llu of a texture of format %llu (N13: a two-plane "
                     "YCbCr texture is viewed as its own format, or a converted one whole as its _sRGB twin)",
                     (unsigned long long)format, (unsigned long long)t->desc.format);
          return NULL;
@@ -70,14 +70,14 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
    uint32_t vbw, vbh, tbw, tbh;
    const uint32_t vbb = mo_block(held, &vbw, &vbh), tbb = mo_block(memory, &tbw, &tbh);
    if ((mo_compressed(format) || mo_compressed(t->desc.format)) && format != t->desc.format) {
-      MMD_REFUSE("mali-metal: not supported: a view as format %llu of a texture of format %llu (N11: a compressed "
+      MMD_REFUSE(MM_DRIVER ": not supported: a view as format %llu of a texture of format %llu (N11: a compressed "
                  "texture is viewed as its own format only)", (unsigned long long)format,
                  (unsigned long long)t->desc.format);
       return NULL;
    }
    if (!vbb || vbb != tbb || vbw != tbw || vbh != tbh || !held_ok || !count ||
        first >= t->desc.levels || count > t->desc.levels - first) {
-      MMD_REFUSE("mali-metal: not supported: a view of levels %llu+%llu as format %llu of a texture of %llu levels "
+      MMD_REFUSE(MM_DRIVER ": not supported: a view of levels %llu+%llu as format %llu of a texture of %llu levels "
                  "as format %llu (M2: levels it has, a format of the same size)", (unsigned long long)first,
                  (unsigned long long)count, (unsigned long long)format, (unsigned long long)t->desc.levels,
                  (unsigned long long)t->desc.format);
@@ -89,7 +89,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       if (v)
          mm_set_call("texture_new_view");
       else
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
       free(v);
       return NULL;
    }
@@ -123,7 +123,7 @@ mm_texture_swizzle(NmbTexture *t, uint64_t swizzle)
 {
    if (!t || !t->image) {
       mm_set_call("texture_swizzle");
-      mm_set_error("mali-metal: not supported: a swizzle of no texture");
+      mm_set_error(MM_DRIVER ": not supported: a swizzle of no texture");
       return false;
    }
    const uint32_t word = swizzle == 0x05040302u ? 0 : (uint32_t)swizzle;
@@ -131,7 +131,7 @@ mm_texture_swizzle(NmbTexture *t, uint64_t swizzle)
       return true;
    if ((swizzle >> 32) || t->stencil || t->refs > 1) {
       mm_set_call("texture_swizzle");
-      mm_set_error("mali-metal: not supported: swizzle %016llx of a texture %s", (unsigned long long)swizzle,
+      mm_set_error(MM_DRIVER ": not supported: swizzle %016llx of a texture %s", (unsigned long long)swizzle,
                    (swizzle >> 32) ? "(not four bytes)" : t->stencil ? "of format Depth32Float_Stencil8" :
                                                                        "another object holds (a view of it)");
       return false;

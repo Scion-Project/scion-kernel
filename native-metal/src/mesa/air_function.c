@@ -61,7 +61,7 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
       if (r->kind != AIR_RESOURCE_SAMPLER)
          continue;
       if (r->index >= MM_MAX_TEXTURES) {
-         mm_set_error("mali-metal: not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
+         mm_set_error(MM_DRIVER ": not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
          return false;
       }
       if (!r->inline_sampler) {
@@ -75,7 +75,7 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
       for (unsigned c = 0; c < 3; c++)
          ok = ok && a->address[c] < ARRAY_SIZE(address);
       if (!ok) {
-         mm_set_error("mali-metal: not supported: %s's own sampler %u (filters %u/%u/%u, address %u/%u/%u, compare %u, "
+         mm_set_error(MM_DRIVER ": not supported: %s's own sampler %u (filters %u/%u/%u, address %u/%u/%u, compare %u, "
                       "border %u)", fn->entry, r->index, a->min_filter, a->mag_filter, a->mip_filter, a->address[0],
                       a->address[1], a->address[2], a->compare_func, a->border_color);
          return false;
@@ -96,7 +96,7 @@ struct mm_air_library *
 mm_air_library_new(const void *bytes, size_t size, bool bare_air)
 {
    if (!bytes || !size) {
-      mm_set_error("mali-metal: an empty library");
+      mm_set_error(MM_DRIVER ": an empty library");
       return NULL;
    }
    void *ctx = ralloc_context(NULL);
@@ -115,7 +115,7 @@ mm_air_library_new(const void *bytes, size_t size, bool bare_air)
          if (mm_switch_visible() && air_module_stage(ctx, copy, size, NULL, &serr) == MESA_SHADER_NONE)
             info.entry_point = air_module_entry_point(ctx, copy, size);
          if (!info.entry_point) {
-            mm_set_error("mali-metal: not supported: AIR module: %s", err ? err : "unreadable");
+            mm_set_error(MM_DRIVER ": not supported: AIR module: %s", err ? err : "unreadable");
             ralloc_free(ctx);
             return NULL;
          }
@@ -132,7 +132,7 @@ mm_air_library_new(const void *bytes, size_t size, bool bare_air)
    struct air_metallib lib;
    const char *err = NULL;
    if (!air_metallib_parse(ctx, copy, size, &lib, &err)) {
-      mm_set_error("mali-metal: not supported: metallib: %s", err ? err : "unreadable");
+      mm_set_error(MM_DRIVER ": not supported: metallib: %s", err ? err : "unreadable");
       ralloc_free(ctx);
       return NULL;
    }
@@ -174,7 +174,7 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
    while (i < l->count && (!name || strcmp(l->names[i], name)))
       i++;
    if (i == l->count) {
-      mm_set_error("mali-metal: no function \"%s\" in the library", name ? name : "(null)");
+      mm_set_error(MM_DRIVER ": no function \"%s\" in the library", name ? name : "(null)");
       return NULL;
    }
    void *ctx = ralloc_context(NULL);
@@ -199,7 +199,7 @@ mm_air_function_new(const struct mm_air_library *l, const char *name)
          f->visible = true;
          return f;
       }
-      mm_set_error("mali-metal: not supported: function %s: %s", f->entry, err ? err : "unreadable");
+      mm_set_error(MM_DRIVER ": not supported: function %s: %s", f->entry, err ? err : "unreadable");
       ralloc_free(ctx);
       return NULL;
    }
@@ -230,7 +230,7 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
    /* air_function_constants_hash checks what Metal checks: every required constant set, each value's type */
    const char *err = NULL;
    if (!air_function_constants_hash(f->ctx, f->bitcode, f->size, f->entry, f->fc_values, count, f->fc_hash, &err)) {
-      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
+      mm_set_error(MM_DRIVER ": not supported: function %s with %u constant values: %s", f->entry, count,
                    err ? err : "refused");
       mm_air_function_destroy(f);
       return NULL;
@@ -242,7 +242,7 @@ mm_air_function_specialize(const struct mm_air_library *l, const char *name, con
    if (!f->visible && !air_to_nir_specialized(f->ctx, f->bitcode, f->size, f->entry, &opts,
                                               mm_air_nir_options(MESA_SHADER_FRAGMENT), &info, f->fc_values, count,
                                               &err)) {
-      mm_set_error("mali-metal: not supported: function %s with %u constant values: %s", f->entry, count,
+      mm_set_error(MM_DRIVER ": not supported: function %s with %u constant values: %s", f->entry, count,
                    err ? err : "refused");
       mm_air_function_destroy(f);
       return NULL;

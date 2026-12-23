@@ -15,7 +15,7 @@ static void
 mo_gave_up(const NmbCommandBuffer *cb, bool completed, const char *why)
 {
    static int said;
-   mm_set_error("mali-metal: a %s handler waited for command buffer %llu of its own queue to be %s, which %s: not "
+   mm_set_error(MM_DRIVER ": a %s handler waited for command buffer %llu of its own queue to be %s, which %s: not "
                 "waited", mo_tls_role == MO_ROLE_SUBMIT ? "scheduled" : "completed", (unsigned long long)cb->ticket,
                 completed ? "completed" : "scheduled", why);
    if (!__atomic_exchange_n(&said, 1, __ATOMIC_SEQ_CST))
@@ -149,7 +149,7 @@ mo_watchdog_fire(NmbCommandBuffer *cb, int what, uint64_t quiet_ns)
    const uint64_t status = cb->status;
    const bool sched = cb->scheduled, sched_started = cb->sched_started;
    pthread_mutex_unlock(&cb->lock);
-   mm_log("mali-metal: watchdog: a wait for command buffer %llu to be %s (status %llu, scheduled %d, handlers started "
+   mm_log(MM_DRIVER ": watchdog: a wait for command buffer %llu to be %s (status %llu, scheduled %d, handlers started "
           "%d) has seen its queue make no progress for %.1f s (MM_WATCHDOG_S=%.1f): the queue's threads",
           (unsigned long long)cb->ticket, whats[what], (unsigned long long)status, sched,
           sched_started, quiet_ns / 1e9, mo_watchdog_ns() / 1e9);
@@ -158,25 +158,25 @@ mo_watchdog_fire(NmbCommandBuffer *cb, int what, uint64_t quiet_ns)
       const int st = __atomic_load_n(&q->state[r], __ATOMIC_RELAXED);
       const uint64_t t = __atomic_load_n(&q->state_ticket[r], __ATOMIC_RELAXED);
       const uint64_t since = __atomic_load_n(&q->state_since[r], __ATOMIC_RELAXED);
-      mm_log("mali-metal: watchdog:   %s thread: %s, command buffer %llu, for %.1f s", names[r],
+      mm_log(MM_DRIVER ": watchdog:   %s thread: %s, command buffer %llu, for %.1f s", names[r],
              st >= 0 && st <= MO_WAITING_OWN ? mo_state_names[st] : "?", (unsigned long long)t,
              since && now > since ? (now - since) / 1e9 : 0.0);
    }
-   mm_log("mali-metal: watchdog:   %u to submit, %u to complete, %u not yet retired; last committed %llu; blocked in a "
+   mm_log(MM_DRIVER ": watchdog:   %u to submit, %u to complete, %u not yet retired; last committed %llu; blocked in a "
           "handler's wait: submit %d, completion %d", to_submit, to_complete, in_complete,
           (unsigned long long)last_ticket, blocked_sub, blocked_cmp);
    char why[200];
-   snprintf(why, sizeof(why), "mali-metal: watchdog: command buffer %llu not %s, its queue still for %.1f s (a hang)",
+   snprintf(why, sizeof(why), MM_DRIVER ": watchdog: command buffer %llu not %s, its queue still for %.1f s (a hang)",
             (unsigned long long)cb->ticket, whats[what], quiet_ns / 1e9);
    /* the marker first (the frontend's refusal hook writes it), then the end a failed command buffer has (N10) */
    mm_refuse_now(calls[what], why);
    const char *stay = getenv("MTL2_NATIVE_FAILED_EXIT");
    if (stay && !strcmp(stay, "0")) {
-      mm_log("mali-metal: watchdog: MTL2_NATIVE_FAILED_EXIT=0: the process stays and waits on");
+      mm_log(MM_DRIVER ": watchdog: MTL2_NATIVE_FAILED_EXIT=0: the process stays and waits on");
       return;
    }
-   mm_log("mali-metal: watchdog: the process exits (status 70) so that it is started again (the frontend counts the "
-          "hang as a strike: on mali-metal again, unless it is the third in a row in one boot)");
+   mm_log(MM_DRIVER ": watchdog: the process exits (status 70) so that it is started again (the frontend counts the "
+          "hang as a strike: on " MM_DRIVER " again, unless it is the third in a row in one boot)");
    _exit(70);
 }
 
@@ -225,7 +225,7 @@ bool
 mmd_command_buffer_wait_scheduled(NmbCommandBuffer *cb)
 {
    if (!cb->committed) {
-      MMD_REFUSE("mali-metal: waitUntilScheduled before commit");
+      MMD_REFUSE(MM_DRIVER ": waitUntilScheduled before commit");
       return false;
    }
    if (mo_tls_queue == cb->queue)

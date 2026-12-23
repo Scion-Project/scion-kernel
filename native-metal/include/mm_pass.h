@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "mm_gpu.h"
 #include "mm_image.h"
@@ -52,14 +53,13 @@ struct mm_pass_desc {
    uint32_t sample_count;
 };
 
-/* A draw's depth/stencil state, as mali-metal/tables packs Metal's (mmt_depth_stencil_translate: the RENDERER_STATE's
- * MULTISAMPLE_MISC and STENCIL_MASK_MISC words and its two STENCIL words), the stencil reference values and the depth
+/* A draw's depth/stencil state, as the back end packed it (mm_state.h), the stencil reference values and the depth
  * bias (setDepthBias:slopeScale:clamp:). set false: Metal's default -- no test, no write. It acts only on what the
  * pass has: the depth function and write without a depth attachment, the stencil test without a stencil attachment,
  * are off. */
 struct mm_draw_zs {
    bool set;
-   uint32_t multisample_misc, stencil_mask_misc, stencil_front, stencil_back;
+   struct mm_depth_stencil state;
    uint8_t reference_front, reference_back;
    float bias, slope_scale, bias_clamp;
 };
@@ -137,6 +137,10 @@ void mm_pass_draw_stats(const struct mm_pass *, struct mm_draw_stats *);
  * pipeline's functions, vertex range, instances and their padded size, indices, primitive), the framebuffer and its
  * targets, the tiler heap and the polygon list. To mm_log, a line at a time; `what` names the pass. */
 void mm_pass_hang_report(const struct mm_pass *, const char *what, uint64_t vtc_jc, uint64_t frag_jc);
+/* MM_VERBOSE=1: a pass as it is given to the GPU */
+void mm_pass_report_queued(const struct mm_pass *, FILE *f, uint64_t vtc_jc, uint64_t frag_jc);
+/* MM_VERBOSE=1: what the GPU left of a pass it was given (its own words for it), after the wait */
+void mm_pass_report(const struct mm_pass *, FILE *f, uint64_t vtc_jc, uint64_t frag_jc);
 /* The tests: the next unfinished pass is reported again. */
 void mm_hang_report_rearm(void);
 struct mm_dispatch {

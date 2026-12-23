@@ -2,7 +2,7 @@
 /* What a function samples: its textures' dimensions, and samplers of its own. */
 #include "device/device.h"
 #include "pipeline/pipeline.h"
-#include "mmt_tables.h"
+#include "mm_state.h"
 
 /* The texture slots a function declares texture3d (its AIR resources' type names): their empty slots get the 3D null
  * image. */
@@ -49,13 +49,10 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
    for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
       if (!(own & (1u << i)))
          continue;
-      struct mmt_sampler_desc packed;
+      uint32_t words[8];
       const struct mm_own_sampler *o = &st[i];
-      if (!mmt_sampler_translate(o->min_filter, o->mag_filter, o->mip_filter, o->address[0], o->address[1],
-                                 o->address[2], o->compare, o->lod_min, o->lod_max, 0.0f, o->max_anisotropy,
-                                 o->border_color, o->normalized, &packed) ||
-          !(out->own[i] = mm_sampler_new_packed(d->dev, packed.opaque))) {
-         MO_REFUSE(call, "mali-metal: not supported: the function's own sampler %u (filters %u/%u/%u, address "
+      if (!mm_sampler_pack(o, words) || !(out->own[i] = mm_sampler_new_packed(d->dev, words))) {
+         MO_REFUSE(call, MM_DRIVER ": not supported: the function's own sampler %u (filters %u/%u/%u, address "
                    "%u/%u/%u, compare %u, border %u)", i, o->min_filter, o->mag_filter, o->mip_filter, o->address[0],
                    o->address[1], o->address[2], o->compare, o->border_color);
          return false;

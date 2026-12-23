@@ -191,8 +191,8 @@ mo_trim_commit(NmbDevice *d)
       pthread_cond_broadcast(&d->trim_cond);
    pthread_mutex_unlock(&d->trim_lock);
 #if defined(__APPLE__)
-   if (start && !d->fake) {
-      d->pressure_q = dispatch_queue_create("mali-metal.memory-pressure", DISPATCH_QUEUE_SERIAL);
+   if (start && !d->gpu->simulated) {
+      d->pressure_q = dispatch_queue_create(MM_DRIVER ".memory-pressure", DISPATCH_QUEUE_SERIAL);
       d->pressure = d->pressure_q ? dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
                                                            DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
                                                            d->pressure_q)

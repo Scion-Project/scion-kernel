@@ -19,12 +19,12 @@ mo_count_pipeline(NmbDevice *d, double t0, bool made)
 }
 
 /* The bridge's ten words: pipeline makings (count, total us, longest us, waited us, failed), runtime messages (info,
- * warning+: mali-metal keeps none), shader cache hits / misses (AIR compiles) / writes. */
+ * warning+: the driver keeps none), shader cache hits / misses (AIR compiles) / writes. */
 bool
 mmd_device_work_stats(const NmbDevice *d, uint64_t out[10])
 {
    if (!d || !out) {
-      MMD_REFUSE("mali-metal: work stats of no device");
+      MMD_REFUSE(MM_DRIVER ": work stats of no device");
       return false;
    }
    unsigned compiled = 0, hits = 0, stores = 0;
@@ -47,7 +47,7 @@ bool
 mmd_device_shader_cache_stats(const NmbDevice *d, struct NmbShaderCacheStats *out)
 {
    if (!d || !out) {
-      MMD_REFUSE("mali-metal: shader cache stats of no device");
+      MMD_REFUSE(MM_DRIVER ": shader cache stats of no device");
       return false;
    }
    unsigned compiled = 0, hits = 0, stores = 0;
@@ -66,7 +66,7 @@ mmd_device_work_counts_text(const NmbDevice *d, char *out, size_t size)
    if (!mmd_device_work_stats(d, w))
       return 0;
    char text[160];
-   const int n = snprintf(text, sizeof(text), "mali-metal pipelines %llu (%llu failed), shader compiles %llu, cache hits "
+   const int n = snprintf(text, sizeof(text), MM_DRIVER " pipelines %llu (%llu failed), shader compiles %llu, cache hits "
                           "%llu, stores %llu", (unsigned long long)w[0], (unsigned long long)w[4],
                           (unsigned long long)w[8], (unsigned long long)w[7], (unsigned long long)w[9]);
    if (out && size) {

@@ -4,13 +4,18 @@
 #define NM_ENCODE_H
 
 #include "objects.h"
-#include "mmt_tables.h"
+#include "mm_state.h"
 
 struct mmd_xr_use;
 
 struct NmbFence {
    NmbDevice *device;
 };
+
+/* MTLCullMode, MTLWinding and MTLTriangleFillMode */
+enum { MO_CULL_NONE, MO_CULL_FRONT, MO_CULL_BACK };
+enum { MO_WINDING_CW, MO_WINDING_CCW };
+enum { MO_FILL_FILL, MO_FILL_LINES };
 
 #define MMD_MAX_VB 31
 struct NmbEncoder {
@@ -30,7 +35,7 @@ struct NmbEncoder {
    /* State that only acts on a depth/stencil attachment (none can be made yet: such a pass refuses at
     * render_encoder_new), recorded, so the calls are not refusals and the draw can use them the day the attachment
     * exists; and the blend colour, which each draw passes to its fragment function's FAU (a blend shader reads it). */
-   struct mmt_depth_stencil_state ds;
+   struct mm_depth_stencil ds;
    bool ds_set;
    uint32_t stencil_ref[2]; /* front, back */
    float depth_bias[3];     /* bias, slope scale, clamp */
@@ -50,7 +55,7 @@ struct NmbEncoder {
 };
 
 struct NmbDepthStencil {
-   struct mmt_depth_stencil_state st;
+   struct mm_depth_stencil st;
 };
 
 /* Metal's null texture: a 1x1 texture of zeros (transparent black), made once a device, bound at every texture slot a

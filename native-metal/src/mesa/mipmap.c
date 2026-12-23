@@ -4,7 +4,7 @@
 
 #include "mm_image.h"
 #include "mm_private.h"
-#include "mmt_tables.h"
+#include "mm_state.h"
 
 #include "util/format/u_format.h"
 
@@ -15,8 +15,8 @@
 bool
 mm_mipmap_format_ok(uint64_t mtl_format)
 {
-   struct mmt_pixel_format_info fi;
-   if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported ||
+   struct mm_format fi;
+   if (!mm_format_info(mtl_format, &fi) || !fi.supported ||
        fi.block_w != 1 || fi.block_h != 1 || fi.planes != 1 || fi.depth_stencil || !fi.linear_filter ||
        !fi.render_target)
       return false;

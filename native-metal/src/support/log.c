@@ -75,7 +75,7 @@ mm_set_error(const char *fmt, ...)
    va_end(ap);
    /* A refusal (something this driver does not do, as opposed to a failure such as running out of memory): the
     * frontend's hook logs it once and keeps the process on metal2vulkan from its next launch (NATIVE-METAL.md, §7). */
-   static const char refused[] = "mali-metal: not supported";
+   static const char refused[] = MM_DRIVER ": not supported";
    if (mm_refusal && !strncmp(mm_error, refused, sizeof(refused) - 1))
       mm_refusal(mm_call, mm_error);
    mm_call = NULL;
@@ -95,7 +95,7 @@ mm_verbose_check(void)
 {
    if (mm_vfile && mm_verbose && ftell(mm_vfile) > (long)mm_vfile_max) {
       mm_verbose = 0;
-      mm_log("mali-metal: switch: MM_LOG_FILE reached MM_LOG_MAX_MB (%u MiB): verbose lines stop",
+      mm_log(MM_DRIVER ": switch: MM_LOG_FILE reached MM_LOG_MAX_MB (%u MiB): verbose lines stop",
              (unsigned)(mm_vfile_max >> 20));
    }
 }
@@ -125,7 +125,7 @@ mm_log_open(void)
       mm_vfile = fopen(file, "a");
       if (mm_vfile)
          setvbuf(mm_vfile, NULL, _IOLBF, 0);
-      mm_log("mali-metal: switch: mali-metal's lines (the hang report, MM_VERBOSE's) also to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
+      mm_log(MM_DRIVER ": switch: " MM_DRIVER "'s lines (the hang report, MM_VERBOSE's) also to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
              mm_vfile ? "" : strerror(errno));
    }
 }

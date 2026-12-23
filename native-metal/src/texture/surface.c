@@ -12,7 +12,7 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    if (mo_ycc_elsewhere(desc, "texture_new_on_buffer"))
       return NULL;
    if (desc && (desc->format == 550 || desc->format == 551)) {
-      MMD_REFUSE("mali-metal: not supported: a two-plane extended-range texture (format %llu) over a buffer or a "
+      MMD_REFUSE(MM_DRIVER ": not supported: a two-plane extended-range texture (format %llu) over a buffer or a "
                  "surface without planes (N12: over plane 0 of a two-plane 'b3a8' IOSurface only)",
                  (unsigned long long)desc->format);
       return NULL;
@@ -22,7 +22,7 @@ mmd_texture_new_on_buffer(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    if (!mo_texture_desc_ok(desc, false))
       return NULL;
    if (bytes_per_row * desc->height > b->length || offset > b->length - bytes_per_row * desc->height) {
-      MMD_REFUSE("mali-metal: a %llux%llu texture at %llu, %llu bytes a row, past a %llu-byte buffer",
+      MMD_REFUSE(MM_DRIVER ": a %llux%llu texture at %llu, %llu bytes a row, past a %llu-byte buffer",
                  (unsigned long long)desc->width, (unsigned long long)desc->height, (unsigned long long)offset,
                  (unsigned long long)bytes_per_row, (unsigned long long)b->length);
       return NULL;
@@ -63,20 +63,20 @@ NmbTexture *
 mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const struct NmbSurfacePlane *sp)
 {
    if (!b || !desc || !sp) {
-      MMD_REFUSE("mali-metal: an IOSurface texture without a buffer, a descriptor or a plane");
+      MMD_REFUSE(MM_DRIVER ": an IOSurface texture without a buffer, a descriptor or a plane");
       return NULL;
    }
    char cc[5];
    if (desc->format == 550 || desc->format == 551) {
       if (!sp->has_ycbcr || sp->plane != 0 || sp->pixel_format != 0x62336138 /* 'b3a8' */) {
-         MMD_REFUSE("mali-metal: not supported: a two-plane extended-range texture (format %llu) over plane %llu of an "
+         MMD_REFUSE(MM_DRIVER ": not supported: a two-plane extended-range texture (format %llu) over plane %llu of an "
                     "IOSurface of OSType '%s'%s (N12: plane 0 of a two-plane 'b3a8' surface)",
                     (unsigned long long)desc->format, (unsigned long long)sp->plane, mo_fourcc(sp->pixel_format, cc),
                     sp->has_ycbcr ? "" : " without a second plane");
          return NULL;
       }
       if (!sp->bytes_per_row || sp->bytes_per_row < desc->width * 4) {
-         MMD_REFUSE("mali-metal: an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
+         MMD_REFUSE(MM_DRIVER ": an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
                     (unsigned long long)sp->bytes_per_row, (unsigned long long)desc->width);
          return NULL;
       }
@@ -85,7 +85,7 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    if (mo_ycc_format(desc->format, NULL))
       return mo_texture_new_ycc(b, desc, sp, mo_ycc_matrix(sp->matrix));
    if ((sp->planar || sp->has_ycbcr) && mo_two_plane_ycbcr(desc->format)) {
-      MMD_REFUSE("mali-metal: not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
+      MMD_REFUSE(MM_DRIVER ": not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
                  "OSType '%s' (N12: a plane as a one-plane format, R8/RG8/R16/RG16)", (unsigned long long)desc->format,
                  (unsigned long long)sp->plane, mo_fourcc(sp->pixel_format, cc));
       return NULL;
@@ -93,7 +93,7 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
    const uint32_t bpp = mo_xr_bytes_per_pixel(desc->format) ? mo_xr_bytes_per_pixel(desc->format)
                                                              : mo_bytes_per_pixel(desc->format);
    if (!sp->bytes_per_row || sp->bytes_per_row < desc->width * bpp) {
-      MMD_REFUSE("mali-metal: an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
+      MMD_REFUSE(MM_DRIVER ": an IOSurface of %llu bytes a row for a %llu-pixel-wide texture",
                  (unsigned long long)sp->bytes_per_row, (unsigned long long)desc->width);
       return NULL;
    }
@@ -110,11 +110,11 @@ mmd_texture_new_linear(NmbBuffer *b, const struct NmbTextureDescriptor *desc, ui
       return NULL;
    (void)bytes_per_image; /* one slice */
    if (!b || !desc) {
-      MMD_REFUSE("mali-metal: a linear texture without a buffer or a descriptor");
+      MMD_REFUSE(MM_DRIVER ": a linear texture without a buffer or a descriptor");
       return NULL;
    }
    if (offset % 64 || bytes_per_row % 64) {
-      MMD_REFUSE("mali-metal: a linear texture at %llu, %llu bytes a row: not at the device's 64-byte alignment",
+      MMD_REFUSE(MM_DRIVER ": a linear texture at %llu, %llu bytes a row: not at the device's 64-byte alignment",
                  (unsigned long long)offset, (unsigned long long)bytes_per_row);
       return NULL;
    }

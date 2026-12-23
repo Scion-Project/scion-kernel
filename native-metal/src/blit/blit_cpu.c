@@ -53,7 +53,7 @@ mo_mipmap_level(uint8_t *base, const NmbTexture *t, unsigned level, unsigned cha
 }
 
 /* What the processors wrote or are about to read of imported memory: cleaned and invalidated (the pages are
- * cacheable and the Mali does not snoop them). Memory mali-metal allocated needs nothing. */
+ * cacheable and the Mali does not snoop them). Memory the driver allocated needs nothing. */
 static void
 mo_blit_sync(NmbDevice *d, const struct mm_bo *bo)
 {

@@ -10,46 +10,22 @@ mmd_last_error(void)
    return mm_last_error();
 }
 
-static void
-mo_gpu_close(NmbDevice *d)
-{
-   if (d->fake)
-      mm_fake_gpu_destroy(d->fake);
-   else
-      mm_drm_gpu_close(d->gpu);
-}
-
-/* loader: "fake" opens the host tests' fake GPU; NULL, "panfrost" or "starbite" the phone's (src/drm_gpu.c: Panfrost's
- * DRM requests through starbite-drm to StarbiteMali). */
+/* loader: which GPU (mm_gpu_open, the back end's); cache: where compiled shaders are kept. */
 NmbDevice *
 mmd_device_open(const char *loader, const char *cache)
 {
-   const bool fake = loader && strcmp(loader, "fake") == 0;
-   if (!fake && loader && strcmp(loader, "panfrost") != 0 && strcmp(loader, "starbite") != 0) {
-      MMD_REFUSE("mali-metal: not supported: a GPU backend for \"%s\" (fake, panfrost or starbite)", loader);
+   struct mm_gpu *gpu = mm_gpu_open(loader);
+   if (!gpu)
       return NULL;
-   }
    NmbDevice *d = calloc(1, sizeof(*d));
-   if (!d) {
-      MMD_REFUSE("mali-metal: out of memory");
-      return NULL;
-   }
-   if (fake) {
-      if (!(d->fake = mm_fake_gpu_new())) {
-         free(d);
-         MMD_REFUSE("mali-metal: out of memory");
-         return NULL;
-      }
-      d->gpu = &d->fake->gpu;
-   } else if (!(d->gpu = mm_drm_gpu_open())) {
+   if (!d)
+      MMD_REFUSE(MM_DRIVER ": out of memory");
+   if (!d || !(d->dev = mm_device_new(gpu))) {
+      mm_gpu_close(gpu);
       free(d);
       return NULL;
    }
-   if (!(d->dev = mm_device_new(d->gpu))) {
-      mo_gpu_close(d);
-      free(d);
-      return NULL;
-   }
+   d->gpu = gpu;
    mm_device_set_cache(d->dev, cache);
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
@@ -92,12 +68,6 @@ mmd_device_open(const char *loader, const char *cache)
    return d;
 }
 
-struct mm_fake_gpu *
-mm_objects_fake_gpu(struct NmbDevice *d)
-{
-   return d ? d->fake : NULL;
-}
-
 struct mm_pipeline *
 mm_objects_pipeline(struct NmbRenderPipeline *rp)
 {
@@ -133,7 +103,7 @@ mo_device_destroy(NmbDevice *d)
    mo_conv_dev_destroy(d);
    mo_res_cache_finish(d);
    mm_device_destroy(d->dev);
-   mo_gpu_close(d);
+   mm_gpu_close(d->gpu);
    pthread_mutex_destroy(&d->stats_lock);
    pthread_mutex_destroy(&d->imports_lock);
    pthread_mutex_destroy(&d->life_lock);
@@ -170,7 +140,7 @@ mo_device_queue_gone(NmbDevice *d)
 size_t
 mmd_device_name(const NmbDevice *d, char *out, size_t size)
 {
-   static const char name[] = "Mali-G72 MP18 (mali-metal)";
+   static const char name[] = MM_DEVICE_NAME;
    (void)d;
    if (out && size) {
       strncpy(out, name, size - 1);
@@ -179,7 +149,7 @@ mmd_device_name(const NmbDevice *d, char *out, size_t size)
    return sizeof(name) - 1;
 }
 
-/* mali-metal keeps no runtime messages: its refusals reach the frontend's hook, its errors nmb_last_error. */
+/* The driver keeps no runtime messages: its refusals reach the frontend's hook, its errors nmb_last_error. */
 size_t
 mmd_last_warning(char *out, size_t size)
 {

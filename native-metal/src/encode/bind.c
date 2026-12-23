@@ -142,7 +142,7 @@ mmd_encoder_end(NmbEncoder *e)
       struct mmd_pass *n = realloc(cb->passes, cap * sizeof(*n));
       if (!n) {
          mmd_encoder_discard(e);
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
          return false;
       }
       cb->passes = n;
@@ -175,12 +175,12 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
 {
    const int s = mo_stage_slot(e, stage);
    if (s < 0 || index >= MM_MAX_BUFFERS) {
-      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
+      MMD_REFUSE(MM_DRIVER ": not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
                  "compute encoders: the kernel's 0..30)", index, stage);
       return false;
    }
    if (b && offset > b->length) {
-      MMD_REFUSE("mali-metal: buffer %u's offset %llu is past its length", index, (unsigned long long)offset);
+      MMD_REFUSE(MM_DRIVER ": buffer %u's offset %llu is past its length", index, (unsigned long long)offset);
       return false;
    }
    e->buffer[s][index] = b;
@@ -213,13 +213,13 @@ mmd_encoder_set_buffer_offset(NmbEncoder *e, uint32_t stage, uint64_t offset, ui
 {
    const int s = mo_stage_slot(e, stage);
    if (s < 0 || index >= MM_MAX_BUFFERS) {
-      MMD_REFUSE("mali-metal: not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
+      MMD_REFUSE(MM_DRIVER ": not supported: buffer %u of stage %u (render encoders: vertex and fragment 0..30; "
                  "compute encoders: the kernel's 0..30)", index, stage);
       return false;
    }
    NmbBuffer *b = e->buffer[s][index];
    if (!b) {
-      MMD_REFUSE("mali-metal: an offset for buffer %u, which no setBuffer bound", index);
+      MMD_REFUSE(MM_DRIVER ": an offset for buffer %u, which no setBuffer bound", index);
       return false;
    }
    return mmd_encoder_set_buffer(e, stage, b, offset, index);
@@ -231,7 +231,7 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
 {
    const int s = mo_stage_slot(e, stage);
    if (s < 0 || index >= MM_MAX_BUFFERS || length > 4096 || (length && !bytes)) {
-      MMD_REFUSE("mali-metal: not supported: %zu bytes at buffer %u of stage %u (vertex and fragment, or a kernel's, "
+      MMD_REFUSE(MM_DRIVER ": not supported: %zu bytes at buffer %u of stage %u (vertex and fragment, or a kernel's, "
                  "up to 4 KiB)", length, index, stage);
       return false;
    }
@@ -240,7 +240,7 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
    if (need > e->bytes_cap[s][index]) {
       copy = realloc(copy, need);
       if (!copy) {
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
          return false;
       }
       e->bytes[s][index] = copy;
@@ -265,14 +265,14 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
 {
    const int s = mo_stage_slot(e, stage);
    if (s < 0 || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: texture %u of stage %u (vertex and fragment, or kernel textures 0..%u)",
+      MMD_REFUSE(MM_DRIVER ": not supported: texture %u of stage %u (vertex and fragment, or kernel textures 0..%u)",
                  index, stage, MM_MAX_TEXTURES - 1);
       return false;
    }
    /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
     * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
    if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */) {
-      MMD_REFUSE("mali-metal: not supported: texture %u is a multisampled texture of format %llu, which has no memory "
+      MMD_REFUSE(MM_DRIVER ": not supported: texture %u is a multisampled texture of format %llu, which has no memory "
                  "to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
                  (unsigned long long)t->desc.format);
       return false;
@@ -297,7 +297,7 @@ mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t i
 {
    const int slot = mo_stage_slot(e, stage);
    if (slot < 0 || index >= MM_MAX_TEXTURES) {
-      MMD_REFUSE("mali-metal: not supported: sampler %u of stage %u (vertex and fragment, or kernel samplers 0..%u)",
+      MMD_REFUSE(MM_DRIVER ": not supported: sampler %u of stage %u (vertex and fragment, or kernel samplers 0..%u)",
                  index, stage, MM_MAX_TEXTURES - 1);
       return false;
    }
@@ -317,7 +317,7 @@ mmd_fence_new(NmbDevice *d)
 {
    NmbFence *f = calloc(1, sizeof(*f));
    if (!f) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    f->device = d;
@@ -335,7 +335,7 @@ mmd_encoder_update_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
 {
    (void)stages;
    if (!e || !f) {
-      MMD_REFUSE("mali-metal: updateFence: without an encoder or a fence");
+      MMD_REFUSE(MM_DRIVER ": updateFence: without an encoder or a fence");
       return false;
    }
    return true;
@@ -346,7 +346,7 @@ mmd_encoder_wait_fence(NmbEncoder *e, NmbFence *f, uint64_t stages)
 {
    (void)stages;
    if (!e || !f) {
-      MMD_REFUSE("mali-metal: waitForFence: without an encoder or a fence");
+      MMD_REFUSE(MM_DRIVER ": waitForFence: without an encoder or a fence");
       return false;
    }
    return true;

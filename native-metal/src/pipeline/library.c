@@ -20,7 +20,7 @@ mmd_library_new(NmbDevice *d, const void *bytes, size_t length, bool air)
 {
    NmbLibrary *l = calloc(1, sizeof(*l));
    if (!l) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    l->device = d;
@@ -70,7 +70,7 @@ mmd_function_new(NmbLibrary *l, const char *name)
    if (l->air) {
       NmbFunction *f = calloc(1, sizeof(*f));
       if (!f) {
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
          return NULL;
       }
       MMD_CALL();
@@ -86,7 +86,7 @@ mmd_function_new(NmbLibrary *l, const char *name)
       if (name && strcmp(name, mmd_builtins[i].name) == 0) {
          NmbFunction *f = calloc(1, sizeof(*f));
          if (!f) {
-            MMD_REFUSE("mali-metal: out of memory");
+            MMD_REFUSE(MM_DRIVER ": out of memory");
             return NULL;
          }
          f->kind = mmd_builtins[i].kind;
@@ -94,7 +94,7 @@ mmd_function_new(NmbLibrary *l, const char *name)
          return f;
       }
    }
-   MMD_REFUSE("mali-metal: no function \"%s\" in the library", name ? name : "(null)");
+   MMD_REFUSE(MM_DRIVER ": no function \"%s\" in the library", name ? name : "(null)");
    return NULL;
 }
 
@@ -104,11 +104,11 @@ NmbFunction *
 mmd_function_new_specialized(NmbLibrary *l, const char *name, const struct NmbConstant *constants, uint32_t count)
 {
    if (!l->air) {
-      MMD_REFUSE("mali-metal: not supported: function constants for the built-in functions");
+      MMD_REFUSE(MM_DRIVER ": not supported: function constants for the built-in functions");
       return NULL;
    }
    if (count > 256) {
-      MMD_REFUSE("mali-metal: not supported: %u function constant values", count);
+      MMD_REFUSE(MM_DRIVER ": not supported: %u function constant values", count);
       return NULL;
    }
    struct mm_function_constant *v = calloc(count ? count : 1, sizeof(*v));
@@ -116,13 +116,13 @@ mmd_function_new_specialized(NmbLibrary *l, const char *name, const struct NmbCo
    if (!v || !f) {
       free(v);
       free(f);
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    for (uint32_t i = 0; i < count; i++) {
       const struct NmbConstant *c = &constants[i];
       if (c->length > sizeof(v[i].bytes) || (c->length && !c->bytes) || c->index > UINT32_MAX || c->type > UINT32_MAX) {
-         MMD_REFUSE("mali-metal: not supported: function constant %u (%llu bytes of type %llu)", i,
+         MMD_REFUSE(MM_DRIVER ": not supported: function constant %u (%llu bytes of type %llu)", i,
                     (unsigned long long)c->length, (unsigned long long)c->type);
          free(v);
          free(f);
@@ -152,7 +152,7 @@ mmd_function_new_with_descriptor(NmbLibrary *l, const char *name, const char *sp
 {
    (void)specialized_name;
    if (options & ~1ull) { /* MTLFunctionOptionCompileToBinary: compiled at pipeline creation anyway */
-      MMD_REFUSE("mali-metal: not supported: function options 0x%llx", (unsigned long long)options);
+      MMD_REFUSE(MM_DRIVER ": not supported: function options 0x%llx", (unsigned long long)options);
       return NULL;
    }
    return has_constants ? mmd_function_new_specialized(l, name, constants, count) : mmd_function_new(l, name);

@@ -21,7 +21,7 @@ mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
 {
    for (unsigned i = 0; i < 4; i++) {
       if (rect[i] > 16384) {
-         MMD_REFUSE("mali-metal: a scissor past 16384");
+         MMD_REFUSE(MM_DRIVER ": a scissor past 16384");
          return false;
       }
    }
@@ -34,36 +34,15 @@ mmd_render_set_scissor(NmbEncoder *e, const uint64_t rect[4])
    return true;
 }
 
-/* A side's stencil is off when it is Metal's default (nil): compare Always, every operation Keep. */
-static bool
-mo_stencil_enabled(const struct NmbStencil *s)
-{
-   return !(s->compare == 7 && s->failure == 0 && s->depth_failure == 0 && s->pass == 0);
-}
-
-/* newDepthStencilStateWithDescriptor:, through mali-metal/tables (checked against Mesa's Panfrost depth/stencil
- * packing). Values outside Metal's enums refuse by name. */
+/* newDepthStencilStateWithDescriptor:. Values outside Metal's enums refuse by name. */
 NmbDepthStencil *
 mmd_depth_stencil_new(NmbDevice *d, const struct NmbDepthStencilDescriptor *desc)
 {
    (void)d;
    const struct NmbStencil *f = &desc->front, *b = &desc->back;
-   struct mmt_depth_stencil_state st;
-   bool ok = desc->compare <= 7 && desc->write <= 1;
-   const uint64_t v[] = {f->compare, f->failure, f->depth_failure, f->pass, b->compare, b->failure, b->depth_failure, b->pass};
-   for (unsigned i = 0; i < 8; i++)
-      ok = ok && v[i] <= 7;
-   /* Metal's two sides are independent: a nil side is Always/Keep, not the other side's (the table's "side off" is
-    * Gallium's one-sided stencil, where the back takes the front's). So with either side on, both go as given. */
-   const bool stencil = mo_stencil_enabled(f) || mo_stencil_enabled(b);
-   ok = ok && mmt_depth_stencil_translate((uint32_t)desc->compare, desc->write != 0, stencil,
-                                          (uint32_t)f->compare, (uint32_t)f->failure, (uint32_t)f->depth_failure,
-                                          (uint32_t)f->pass, (uint8_t)f->read_mask, (uint8_t)f->write_mask,
-                                          stencil, (uint32_t)b->compare, (uint32_t)b->failure,
-                                          (uint32_t)b->depth_failure, (uint32_t)b->pass, (uint8_t)b->read_mask,
-                                          (uint8_t)b->write_mask, 0, 0, 0, false, false, 0 /* clip */, &st);
-   if (!ok) {
-      MMD_REFUSE("mali-metal: not supported: a depth/stencil state outside Metal's values (compare %llu, write %llu, "
+   struct mm_depth_stencil st;
+   if (!mm_depth_stencil_pack(desc, &st)) {
+      MMD_REFUSE(MM_DRIVER ": not supported: a depth/stencil state outside Metal's values (compare %llu, write %llu, "
                  "stencil front %llu/%llu/%llu/%llu, back %llu/%llu/%llu/%llu)",
                  (unsigned long long)desc->compare, (unsigned long long)desc->write, (unsigned long long)f->compare,
                  (unsigned long long)f->failure, (unsigned long long)f->depth_failure, (unsigned long long)f->pass,
@@ -84,7 +63,7 @@ mmd_depth_stencil_release(NmbDepthStencil *ds)
 }
 
 /* setDepthStencilState: (nil: the default, no test, no writes). Metal applies it only with a depth or stencil
- * attachment; a pass with one refuses at render_encoder_new until mali-metal draws into one, so here it is recorded. */
+ * attachment; a pass with one refuses at render_encoder_new until the driver draws into one, so here it is recorded. */
 bool
 mmd_render_set_depth_stencil(NmbEncoder *e, NmbDepthStencil *ds)
 {
@@ -129,7 +108,7 @@ mmd_render_set_line_width(NmbEncoder *e, float width)
 {
    (void)e;
    if (width != 1.0f) {
-      MMD_REFUSE("mali-metal: not supported: line width %g (lines are drawn 1 pixel wide)", (double)width);
+      MMD_REFUSE(MM_DRIVER ": not supported: line width %g (lines are drawn 1 pixel wide)", (double)width);
       return false;
    }
    return true;
@@ -142,25 +121,23 @@ mmd_render_set_visibility_mode(NmbEncoder *e, uint64_t mode, uint64_t offset)
 {
    (void)e;
    if (mode != 0) {
-      MMD_REFUSE("mali-metal: not supported: visibility result mode %llu (offset %llu): occlusion queries",
+      MMD_REFUSE(MM_DRIVER ": not supported: visibility result mode %llu (offset %llu): occlusion queries",
                  (unsigned long long)mode, (unsigned long long)offset);
       return false;
    }
    return true;
 }
 
-/* setCullMode:, setFrontFacingWinding: and setTriangleFillMode:, translated at the draw by mali-metal/tables (culling
- * applies to triangles only). Lines fill has no Bifrost v6 equivalent: refused. */
+/* setCullMode:, setFrontFacingWinding: and setTriangleFillMode:, applied at the draw (culling to triangles only). Lines
+ * are refused where the GPU fills only (MM_FILL_LINES). */
 bool
 mmd_render_set_raster(NmbEncoder *e, uint64_t cull_mode, uint64_t winding, uint64_t fill_mode)
 {
-   struct mmt_draw_state st;
-   if (cull_mode > UINT32_MAX || winding > UINT32_MAX || fill_mode > UINT32_MAX ||
-       !mmt_draw_state_translate((uint32_t)cull_mode, (uint32_t)winding, (uint32_t)fill_mode, true, &st) ||
-       st.fill_unsupported) {
-      MMD_REFUSE("mali-metal: not supported: cull mode %llu, winding %llu, fill mode %llu%s%s",
+   const bool known = cull_mode <= MO_CULL_BACK && winding <= MO_WINDING_CCW && fill_mode <= MO_FILL_LINES;
+   if (!known || (fill_mode == MO_FILL_LINES && !MM_FILL_LINES)) {
+      MMD_REFUSE(MM_DRIVER ": not supported: cull mode %llu, winding %llu, fill mode %llu%s%s",
                  (unsigned long long)cull_mode, (unsigned long long)winding, (unsigned long long)fill_mode,
-                 st.reason ? ": " : "", st.reason ? st.reason : "");
+                 known ? ": " : "", known ? MM_NO_FILL_LINES : "");
       return false;
    }
    e->cull_mode = (uint32_t)cull_mode;

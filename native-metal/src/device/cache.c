@@ -166,7 +166,7 @@ mo_trim_keep(NmbDevice *d, const char *why, uint64_t keep_pass, uint64_t keep_re
       struct mm_bo_cache_stats pc = {0}, rc = {0};
       mm_device_bo_cache_stats(d->dev, &pc);
       mm_objects_res_cache_stats(d, &rc);
-      mm_log("mali-metal: trim (%s): pass cache %u buffers (%.1f MiB), resource cache %u (%.1f MiB) given back; kept "
+      mm_log(MM_DRIVER ": trim (%s): pass cache %u buffers (%.1f MiB), resource cache %u (%.1f MiB) given back; kept "
              "%u (%.1f MiB) and %u (%.1f MiB)",
              why, np, (double)bp / 1048576.0, nr, (double)br / 1048576.0, pc.count, (double)pc.bytes / 1048576.0,
              rc.count, (double)rc.bytes / 1048576.0);
@@ -189,7 +189,7 @@ mo_heap_give_back(NmbDevice *d, const char *why)
       d->trimmed_bytes += bytes;
       d->heap_given_bytes += bytes;
       pthread_mutex_unlock(&d->trim_lock);
-      mm_log("mali-metal: tiler heap: %u MiB given back (%s; MM_IDLE_HEAP=1); the next render pass makes it again",
+      mm_log(MM_DRIVER ": tiler heap: %u MiB given back (%s; MM_IDLE_HEAP=1); the next render pass makes it again",
              (unsigned)(bytes >> 20), why);
    }
    return bytes;

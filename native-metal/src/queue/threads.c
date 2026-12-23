@@ -47,7 +47,7 @@ mo_complete_thread(void *arg)
 {
    NmbQueue *q = arg;
    struct mm_gpu *gpu = q->device->gpu;
-   const bool fake = q->device->fake != NULL;
+   const bool fake = q->device->gpu->simulated;
    mo_tls_queue = q;
    mo_tls_role = MO_ROLE_COMPLETE;
    for (;;) {
@@ -105,7 +105,7 @@ mo_run_synced_cb(NmbCommandBuffer *cb)
 {
    NmbQueue *q = cb->queue;
    struct mm_gpu *gpu = q->device->gpu;
-   const bool fake = q->device->fake != NULL;
+   const bool fake = q->device->gpu->simulated;
    const uint32_t limit = mm_switch_pass_limit();
    uint64_t status = 4;
    bool hang_logged = false;
@@ -280,7 +280,7 @@ bool
 mmd_command_buffer_commit(NmbCommandBuffer *cb)
 {
    if (cb->committed || cb->open) {
-      MMD_REFUSE("mali-metal: commit of a committed command buffer or one with an open encoder");
+      MMD_REFUSE(MM_DRIVER ": commit of a committed command buffer or one with an open encoder");
       return false;
    }
    if (cb->nr_conv && !mo_conv_commit(cb)) /* G1: the stores its passes owe, passes at its end */
@@ -307,7 +307,7 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       cb->finished = true;
       pthread_cond_broadcast(&cb->done);
       pthread_mutex_unlock(&cb->lock);
-      MMD_REFUSE("mali-metal: no completion thread");
+      MMD_REFUSE(MM_DRIVER ": no completion thread");
       return false;
    }
    cb->ticket = ++q->next_ticket; /* from 1: a queue thread between command buffers works on ticket 0 */

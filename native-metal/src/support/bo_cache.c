@@ -124,7 +124,7 @@ mm_bo_cache_take(struct mm_bo_cache *c, uint64_t size, bool exec, struct mm_bo *
       }
       /* a live pass owns it: not ours to hand out (nor to free); dropped, and the search goes on */
       c->double_owned++;
-      mm_log("mali-metal: pass cache: buffer 0x%llx (%llu bytes) is a live pass's already: not handed out again "
+      mm_log(MM_DRIVER ": pass cache: buffer 0x%llx (%llu bytes) is a live pass's already: not handed out again "
              "(%llu times)", (unsigned long long)out->gpu, (unsigned long long)out->size,
              (unsigned long long)c->double_owned);
       best = -1;
@@ -145,7 +145,7 @@ mm_bo_cache_own_new(struct mm_bo_cache *c, const struct mm_bo *bo)
    pthread_mutex_lock(&c->lock);
    if (!mm_owned_add(c, bo->gpu) && !mm_cache_mutation) {
       c->double_owned++;
-      mm_log("mali-metal: pass cache: a new buffer at 0x%llx is a live pass's already (%llu times)",
+      mm_log(MM_DRIVER ": pass cache: a new buffer at 0x%llx is a live pass's already (%llu times)",
              (unsigned long long)bo->gpu, (unsigned long long)c->double_owned);
    }
    pthread_mutex_unlock(&c->lock);
@@ -173,7 +173,7 @@ mm_bo_cache_put(struct mm_bo_cache *c, struct mm_bo *bo)
       if (twice) { /* in the cache already: a second put would hand it to two passes */
          c->double_put++;
          pthread_mutex_unlock(&c->lock);
-         mm_log("mali-metal: pass cache: buffer 0x%llx put back twice: the second refused (%llu times)",
+         mm_log(MM_DRIVER ": pass cache: buffer 0x%llx put back twice: the second refused (%llu times)",
                 (unsigned long long)bo->gpu, (unsigned long long)c->double_put);
          memset(bo, 0, sizeof(*bo));
          return;

@@ -3,7 +3,7 @@
  * The Metal objects: the bridge's nmb_* ABI (tools/ios27/metal2/bridge/NativeMetalObjects.h) as mmd_*, over the GPU's
  * own half. Every mmd_* has its nmb_*'s type exactly (gen/mmd_abi.h is generated from the header and declares them), so
  * the frontend's per-process switch can take either table. What is not here is generated too (gen/stubs.c) and refuses
- * with "mali-metal: not supported: <name>"; a refusal is the frontend's cue to fall back to metal2vulkan for the process
+ * with MM_DRIVER ": not supported: <name>"; a refusal is the frontend's cue to fall back to metal2vulkan for the process
  * (docs/ios27/NATIVE-METAL.md, §7).
  *
  * Plain C11: no type of a GPU's or of its compiler's is visible here. This header is what every file of it needs.
@@ -22,7 +22,14 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "mali_metal.h"
+#include "mm_device.h"
+#include "mm_gpu.h"
+#include "mm_image.h"
+#include "mm_log.h"
+#include "mm_objects.h"
+#include "mm_pass.h"
+#include "mm_pipeline.h"
+#include "mm_shader.h"
 #include "mmd_abi.h"
 
 #define MMD_REFUSE(...)                                                                                        \

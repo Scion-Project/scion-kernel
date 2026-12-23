@@ -45,7 +45,7 @@ static bool
 mo_event_op(NmbCommandBuffer *cb, NmbEvent *ev, uint64_t value, bool signal)
 {
    if (cb->committed || cb->open || !ev || cb->nr_event_ops == MMD_MAX_EVENT_OPS) {
-      MMD_REFUSE("mali-metal: not supported: an event %s %s (after commit, inside an encoder, or a ninth)",
+      MMD_REFUSE(MM_DRIVER ": not supported: an event %s %s (after commit, inside an encoder, or a ninth)",
                  signal ? "signal" : "wait", cb->nr_event_ops == MMD_MAX_EVENT_OPS ? "past eight" : "here");
       return false;
    }
@@ -71,7 +71,7 @@ mmd_event_new(NmbDevice *d, bool shared)
    (void)d;
    NmbEvent *ev = calloc(1, sizeof(*ev));
    if (!ev) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    ev->shared = shared;
@@ -195,7 +195,7 @@ mmd_shared_event_notify(NmbEvent *ev, uint64_t value, void (*handler)(void *cont
 {
    struct mmd_listener *l = calloc(1, sizeof(*l));
    if (!l) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return false;
    }
    pthread_mutex_lock(&ev->lock);

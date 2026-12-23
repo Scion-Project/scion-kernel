@@ -105,7 +105,7 @@ mo_pass_merge_try(NmbCommandBuffer *cb, NmbEncoder *e, int mode, uint64_t px)
       char a[256], b[256];
       mm_pass_describe_targets(cb->passes[k].pass, a, sizeof(a));
       mm_pass_describe_targets(e->pass, b, sizeof(b));
-      mm_log("mali-metal: pass merge: not (%s): pass %d of %u, %s; then %s", mo_merge_why_names[why], k,
+      mm_log(MM_DRIVER ": pass merge: not (%s): pass %d of %u, %s; then %s", mo_merge_why_names[why], k,
              cb->nr_passes, a, b);
    }
 }

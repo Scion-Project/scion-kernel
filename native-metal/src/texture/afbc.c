@@ -25,7 +25,7 @@ mo_afbc_on(void)
    const bool v = mm_env_uint("MM_AFBC", 1, 1) != 0;
    static int logged;
    if (v && !__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
-      mm_log("mali-metal: AFBC on (the default; MM_AFBC=0 turns it off): one-level private 2D render targets are AFBC 16x16 sparse");
+      mm_log(MM_DRIVER ": AFBC on (the default; MM_AFBC=0 turns it off): one-level private 2D render targets are AFBC 16x16 sparse");
    return v;
 }
 
@@ -87,7 +87,7 @@ mo_afbc_settle(const char *call, NmbTexture *t)
       return true;
    if (t->afbc_used || t->of || t->refs != 1 || t->afbc_old) {
       __atomic_add_fetch(&mo_afbc_refused, 1, __ATOMIC_RELAXED);
-      MO_REFUSE(call, "mali-metal: not supported: a CPU blit with an AFBC private texture the GPU has used "
+      MO_REFUSE(call, MM_DRIVER ": not supported: a CPU blit with an AFBC private texture the GPU has used "
                 "(AFBC is on by default; MM_AFBC=0 makes such textures linear)");
       return false;
    }

@@ -10,17 +10,17 @@ NmbEncoder *
 mmd_compute_encoder_new(NmbCommandBuffer *cb)
 {
    if (cb->committed || cb->open) {
-      MMD_REFUSE("mali-metal: an encoder on a committed command buffer or beside an open one");
+      MMD_REFUSE(MM_DRIVER ": an encoder on a committed command buffer or beside an open one");
       return NULL;
    }
    NmbEncoder *e = mo_encoder_take(cb);
    if (!e) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    if (!(e->pass = mm_compute_begin(cb->queue->device->dev))) {
       mo_encoder_return(cb, e);
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    e->compute = true;
@@ -32,7 +32,7 @@ bool
 mmd_compute_set_pipeline(NmbEncoder *e, NmbComputePipeline *cp)
 {
    if (!e || !e->compute) {
-      MMD_REFUSE("mali-metal: setComputePipelineState: outside a compute encoder");
+      MMD_REFUSE(MM_DRIVER ": setComputePipelineState: outside a compute encoder");
       return false;
    }
    e->kernel = cp;
@@ -45,16 +45,16 @@ bool
 mmd_compute_set_threadgroup_memory(NmbEncoder *e, uint32_t length, uint32_t index)
 {
    if (!e || !e->compute) {
-      MMD_REFUSE("mali-metal: setThreadgroupMemoryLength: outside a compute encoder");
+      MMD_REFUSE(MM_DRIVER ": setThreadgroupMemoryLength: outside a compute encoder");
       return false;
    }
    if (index != 0) {
-      MMD_REFUSE("mali-metal: not supported: threadgroup memory at index %u (a kernel's [[threadgroup(0)]] only)",
+      MMD_REFUSE(MM_DRIVER ": not supported: threadgroup memory at index %u (a kernel's [[threadgroup(0)]] only)",
                  index);
       return false;
    }
    if (length % 16 || length > MM_DISPATCH_MAX_WLS) {
-      MMD_REFUSE("mali-metal: %u bytes of threadgroup memory (a multiple of 16, at most %u)", length,
+      MMD_REFUSE(MM_DRIVER ": %u bytes of threadgroup memory (a multiple of 16, at most %u)", length,
                  MM_DISPATCH_MAX_WLS);
       return false;
    }
@@ -69,18 +69,18 @@ bool
 mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_group[3], bool threads)
 {
    if (!e || !e->compute) {
-      MMD_REFUSE("mali-metal: a dispatch outside a compute encoder");
+      MMD_REFUSE(MM_DRIVER ": a dispatch outside a compute encoder");
       return false;
    }
    if (!e->kernel) {
-      MMD_REFUSE("mali-metal: a dispatch without a compute pipeline state");
+      MMD_REFUSE(MM_DRIVER ": a dispatch without a compute pipeline state");
       return false;
    }
    struct mm_dispatch d = {.kernel = e->kernel->k, .threadgroup_length = e->threadgroup_length};
    uint64_t threads_in_group = 1;
    for (unsigned i = 0; i < 3; i++) {
-      if (!per_group[i] || per_group[i] > MO_THREADS_PER_GROUP) {
-         MMD_REFUSE("mali-metal: a threadgroup of %llux%llux%llu threads", (unsigned long long)per_group[0],
+      if (!per_group[i] || per_group[i] > MM_THREADS_PER_GROUP) {
+         MMD_REFUSE(MM_DRIVER ": a threadgroup of %llux%llux%llu threads", (unsigned long long)per_group[0],
                     (unsigned long long)per_group[1], (unsigned long long)per_group[2]);
          return false;
       }
@@ -88,7 +88,7 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       uint64_t groups = size[i];
       if (threads) {
          if (size[i] % per_group[i]) {
-            MMD_REFUSE("mali-metal: not supported: dispatchThreads: of %llux%llux%llu in threadgroups of "
+            MMD_REFUSE(MM_DRIVER ": not supported: dispatchThreads: of %llux%llux%llu in threadgroups of "
                        "%llux%llux%llu (non-uniform threadgroups: Apple4 and later)", (unsigned long long)size[0],
                        (unsigned long long)size[1], (unsigned long long)size[2], (unsigned long long)per_group[0],
                        (unsigned long long)per_group[1], (unsigned long long)per_group[2]);
@@ -97,14 +97,14 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
          groups = size[i] / per_group[i];
       }
       if (groups > UINT32_MAX) {
-         MMD_REFUSE("mali-metal: a grid of %llu threadgroups along %c", (unsigned long long)groups, "xyz"[i]);
+         MMD_REFUSE(MM_DRIVER ": a grid of %llu threadgroups along %c", (unsigned long long)groups, "xyz"[i]);
          return false;
       }
       d.groups[i] = (uint32_t)groups;
       d.group_size[i] = (uint32_t)per_group[i];
    }
    if (threads_in_group > e->kernel->max_threads) {
-      MMD_REFUSE("mali-metal: %llu threads in a threadgroup, past the pipeline's %llu",
+      MMD_REFUSE(MM_DRIVER ": %llu threads in a threadgroup, past the pipeline's %llu",
                  (unsigned long long)threads_in_group, (unsigned long long)e->kernel->max_threads);
       return false;
    }

@@ -3,20 +3,19 @@
 #include "device/device.h"
 #include "pipeline/pipeline.h"
 
-#define MO_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */
 
 static NmbComputePipeline *
 mo_compute_pipeline(NmbDevice *d, NmbFunction *fn, uint64_t max_threads)
 {
    if (!fn || !fn->air || mm_air_function_type(fn->air) != 3) {
-      MO_REFUSE("compute_pipeline_new", "mali-metal: %s",
+      MO_REFUSE("compute_pipeline_new", MM_DRIVER ": %s",
                 !fn ? "a compute pipeline without a function"
                     : "not supported: a compute pipeline of a function that is not a kernel");
       return NULL;
    }
    NmbComputePipeline *cp = calloc(1, sizeof(*cp));
    if (!cp) {
-      MO_REFUSE("compute_pipeline_new", "mali-metal: out of memory");
+      MO_REFUSE("compute_pipeline_new", MM_DRIVER ": out of memory");
       return NULL;
    }
    mm_set_call("compute_pipeline_new");
@@ -30,7 +29,7 @@ mo_compute_pipeline(NmbDevice *d, NmbFunction *fn, uint64_t max_threads)
    }
    mm_set_call(NULL);
    cp->device = d;
-   cp->max_threads = max_threads && max_threads < MO_THREADS_PER_GROUP ? max_threads : MO_THREADS_PER_GROUP;
+   cp->max_threads = max_threads && max_threads < MM_THREADS_PER_GROUP ? max_threads : MM_THREADS_PER_GROUP;
    return cp;
 }
 
@@ -64,11 +63,11 @@ mmd_compute_pipeline_new_with_descriptor(NmbDevice *d, const struct NmbComputePi
                                          const struct NmbPipelineOptions *options)
 {
    if (!desc) {
-      MMD_REFUSE("mali-metal: a compute pipeline without a descriptor");
+      MMD_REFUSE(MM_DRIVER ": a compute pipeline without a descriptor");
       return NULL;
    }
    if (desc->linked.function_count || desc->indirect || desc->adding_binary_functions) {
-      MO_REFUSE("compute_pipeline_new_with_descriptor", "mali-metal: not supported: this compute pipeline (%s)",
+      MO_REFUSE("compute_pipeline_new_with_descriptor", MM_DRIVER ": not supported: this compute pipeline (%s)",
                 desc->indirect ? "indirect command buffers" : "linked or binary functions");
       return NULL;
    }
@@ -106,7 +105,7 @@ mmd_compute_pipeline_max_threads(const NmbComputePipeline *cp)
 uint64_t
 mmd_compute_pipeline_execution_width(const NmbComputePipeline *cp)
 {
-   return cp ? MO_EXECUTION_WIDTH : 0;
+   return cp ? MM_EXECUTION_WIDTH : 0;
 }
 
 uint64_t
@@ -124,7 +123,7 @@ bool
 mmd_compute_pipeline_required_threads(const NmbComputePipeline *cp, uint64_t out[3])
 {
    if (!cp || !out) {
-      MMD_REFUSE("mali-metal: requiredThreadsPerThreadgroup without a pipeline or an answer");
+      MMD_REFUSE(MM_DRIVER ": requiredThreadsPerThreadgroup without a pipeline or an answer");
       return false;
    }
    out[0] = out[1] = out[2] = 0;

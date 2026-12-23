@@ -153,6 +153,6 @@ mm_shader_cache_only_miss(const char *function)
    if (!mm_cache_only)
       return false;
    mm_cache_missed = true;
-   mm_set_error("mali-metal: a binary archive miss: function %s is not in the shader cache", function);
+   mm_set_error(MM_DRIVER ": a binary archive miss: function %s is not in the shader cache", function);
    return true;
 }

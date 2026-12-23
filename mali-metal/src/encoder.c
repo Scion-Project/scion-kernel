@@ -1607,9 +1607,9 @@ mm_zs_resolve(const struct mm_draw_zs *zs, bool has_z, bool has_s, struct mm_zs_
    r->front.mask = r->back.mask = r->mask_front = r->mask_back = 0xFF;
    if (!zs || !zs->set)
       return;
-   struct mali_multisample_misc_packed msp = {.opaque = {zs->multisample_misc}};
-   struct mali_stencil_mask_misc_packed smp = {.opaque = {zs->stencil_mask_misc}};
-   struct mali_stencil_packed fp = {.opaque = {zs->stencil_front}}, bp = {.opaque = {zs->stencil_back}};
+   struct mali_multisample_misc_packed msp = {.opaque = {zs->state.multisample_misc}};
+   struct mali_stencil_mask_misc_packed smp = {.opaque = {zs->state.stencil_mask_misc}};
+   struct mali_stencil_packed fp = {.opaque = {zs->state.stencil_front}}, bp = {.opaque = {zs->state.stencil_back}};
    pan_unpack(&msp, MULTISAMPLE_MISC, ms);
    pan_unpack(&smp, STENCIL_MASK_MISC, sm);
    if (has_z) {

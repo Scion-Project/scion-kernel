@@ -23,12 +23,12 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
 {
    if (t && mo_texture_owner(t)->stencil) {
       /* Depth32Float_Stencil8 (mo_texture_new_d32s8): two images, not Metal's one memory of the pair */
-      MO_REFUSE(call, "mali-metal: not supported: the bytes of a Depth32Float_Stencil8 texture (MM_DEPTH: a "
+      MO_REFUSE(call, MM_DRIVER ": not supported: the bytes of a Depth32Float_Stencil8 texture (MM_DEPTH: a "
                 "Depth32Float and a Stencil8 image; render into it and sample it)");
       return false;
    }
    if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */) {
-      MO_REFUSE(call, "mali-metal: not supported: CPU bytes on a 2DMultisample texture");
+      MO_REFUSE(call, MM_DRIVER ": not supported: CPU bytes on a 2DMultisample texture");
       return false;
    }
    if (mo_texture_held(t, call, "the CPU's access to"))
@@ -53,7 +53,7 @@ mo_texture_region(const char *call, const NmbTexture *t, const uint64_t region[6
    if (level >= t->desc.levels || slice >= layers || z > ld || d > ld - z || x > lw || w > lw - x || y > lh || h > lh - y ||
        bytes_per_row < row || (d > 1 && bytes_per_image < bytes_per_row * rows) ||
        (h && (d - 1) * bytes_per_image + image > length)) {
-      MMD_REFUSE("mali-metal: a texture region outside the texture or its bytes");
+      MMD_REFUSE(MM_DRIVER ": a texture region outside the texture or its bytes");
       return false;
    }
    if (!mo_block_region(call, t->desc.format, x, y, w, h, lw, lh))
@@ -80,12 +80,12 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
                           &pitch, &zs))
       return false;
    if (mm_image_is_afbc(t->image)) {
-      MMD_REFUSE("mali-metal: replaceRegion: on an AFBC private texture");
+      MMD_REFUSE(MM_DRIVER ": replaceRegion: on an AFBC private texture");
       return false;
    }
    uint8_t *dst = mo_texture_cpu(t);
    if (!dst) {
-      MMD_REFUSE("mali-metal: replaceRegion: on a memoryless texture");
+      MMD_REFUSE(MM_DRIVER ": replaceRegion: on a memoryless texture");
       return false;
    }
    {
@@ -141,13 +141,13 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
       t->device->gpu->ops->sync(t->device->gpu->impl, &r, 1);
    }
    if (mm_image_is_afbc(t->image)) {
-      MMD_REFUSE("mali-metal: getBytes: on an AFBC private texture");
+      MMD_REFUSE(MM_DRIVER ": getBytes: on an AFBC private texture");
       return false;
    }
    mo_texture_fresh(t, (unsigned)level, 1);
    const uint8_t *src = mo_texture_cpu(t);
    if (!src) {
-      MMD_REFUSE("mali-metal: getBytes: on a memoryless texture");
+      MMD_REFUSE(MM_DRIVER ": getBytes: on a memoryless texture");
       return false;
    }
    src += offset;

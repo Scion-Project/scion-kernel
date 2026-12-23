@@ -213,7 +213,7 @@ mo_xr_load(NmbTexture *t)
    pthread_mutex_unlock(&xr->lock);
    mo_cpu_note(MO_CPU_LOAD, t0, (uint64_t)rows * t->row_pitch, "XR load", w, h, t->desc.format);
    if (mm_verbose)
-      fprintf(mm_verbose_out(), "mali-metal: XR texture %llux%llu fmt %llu: %u rows into its shadow\n",
+      fprintf(mm_verbose_out(), MM_DRIVER ": XR texture %llux%llu fmt %llu: %u rows into its shadow\n",
               (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
 }
 
@@ -288,7 +288,7 @@ mo_xr_note(NmbEncoder *e, NmbTexture *t, bool load, bool store, bool discard)
       }
    struct mmd_xr_use *n = realloc(e->xr, (e->nr_xr + 1) * sizeof(*n));
    if (!n) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return false;
    }
    e->xr = n;
@@ -333,7 +333,7 @@ mo_ycc_target_ok(NmbTexture *t, unsigned i)
    if (!root || !root->xr->is_ycc ||
        (!root->xr->ycc_plane1 && mo_ycc_renders(&root->xr->ycc, root->desc.width, root->desc.height)))
       return true;
-   MMD_REFUSE("mali-metal: not supported: rendering into a %llux%llu two-plane YCbCr texture of format %llu%s on colour "
+   MMD_REFUSE(MM_DRIVER ": not supported: rendering into a %llux%llu two-plane YCbCr texture of format %llu%s on colour "
               "attachment %u (N13: the unpacked YCBCR8/10 formats at sizes their chroma blocks tile, and RGB8/10_444_2P; "
               "not the _sRGB twins, the packed or the subsampled code formats, nor a texture over plane 1)", (unsigned long long)root->desc.width,
               (unsigned long long)root->desc.height, (unsigned long long)root->desc.format,

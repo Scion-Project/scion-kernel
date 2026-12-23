@@ -43,7 +43,7 @@ with open(out, "w") as c:
 EOF
 
 # the stand-in mali-metal: three calls of its own, the generated refusals for the rest, and the error/refusal plumbing of
-# mali-metal/src/encoder.c (copied in shape: mm_set_error hands "not supported" errors to the hook)
+# native-metal/src/support/log.c (copied in shape: mm_set_error hands "not supported" errors to the hook)
 cat > "$T/native/objects.c" <<'EOF'
 #include <stdarg.h>
 #include <stdio.h>
@@ -143,7 +143,7 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
 }
 EOF
 python3 "$SB/native-metal/tools/gen-stubs.py" "$H" "$T/native" "$T/native/objects.c" 2>/dev/null
-NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
+NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$SB/native-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
 $CC $NF -shared -o "$T/lib/libmali_metal.so" "$T/native/objects.c" "$T/native/stubs.c"
 # N10's library as the phone had it: no mm_set_log_hook to find (mk-mmtest.sh's export list lacked it)
 $CC $NF -DNO_LOG_HOOK -shared -o "$T/libmali_metal-nohook.so" "$T/native/objects.c" "$T/native/stubs.c"

@@ -63,7 +63,7 @@ static bool
 mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_instance)
 {
    if (!e->pass || e->compute) {
-      MMD_REFUSE("mali-metal: a draw in a %s encoder", e->compute ? "compute" : "blit");
+      MMD_REFUSE(MM_DRIVER ": a draw in a %s encoder", e->compute ? "compute" : "blit");
       return false;
    }
    if (instances == 0)
@@ -71,21 +71,17 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
    d->instance_count = instances;
    d->base_instance = base_instance;
    if (!e->pipeline) {
-      MMD_REFUSE("mali-metal: a draw without a render pipeline state");
+      MMD_REFUSE(MM_DRIVER ": a draw without a render pipeline state");
       return false;
    }
    NmbRenderPipeline *rp = e->pipeline;
    d->pipeline = rp->p;
    if (e->scissor_empty)
       return true; /* an empty scissor: nothing of the draw is inside it */
-   struct mmt_draw_state st;
    const bool polygon = d->primitive == MM_PRIM_TRIANGLE || d->primitive == MM_PRIM_TRIANGLE_STRIP;
-   d->cull_front = d->cull_back = d->front_ccw = false;
-   if (mmt_draw_state_translate(e->cull_mode, e->winding, e->fill_mode, polygon, &st)) {
-      d->cull_front = st.cull_front;
-      d->cull_back = st.cull_back;
-      d->front_ccw = st.front_face_ccw;
-   }
+   d->cull_front = polygon && e->cull_mode == MO_CULL_FRONT;
+   d->cull_back = polygon && e->cull_mode == MO_CULL_BACK;
+   d->front_ccw = e->winding == MO_WINDING_CCW;
    d->buffer_mask_valid = true;
    for (unsigned s = 0; s < 2; s++) {
       uint32_t m = e->bind_mask[s];
@@ -115,10 +111,7 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
     * stencil attachment (mm_pass_draw ignores it in any other) */
    memset(&d->zs, 0, sizeof(d->zs));
    d->zs.set = e->ds_set;
-   d->zs.multisample_misc = e->ds.multisample_misc;
-   d->zs.stencil_mask_misc = e->ds.stencil_mask_misc;
-   d->zs.stencil_front = e->ds.stencil_front;
-   d->zs.stencil_back = e->ds.stencil_back;
+   d->zs.state = e->ds;
    d->zs.reference_front = (uint8_t)e->stencil_ref[0];
    d->zs.reference_back = (uint8_t)e->stencil_ref[1];
    d->zs.bias = e->depth_bias[0];
@@ -150,12 +143,12 @@ mmd_render_draw_indexed(NmbEncoder *e, uint64_t primitive, uint32_t count, uint6
 {
    const uint32_t size = index_type == 0 ? 2 : index_type == 1 ? 4 : 0;
    if (!size || !indices) {
-      MMD_REFUSE("mali-metal: an indexed draw with index type %llu and %s index buffer", (unsigned long long)index_type,
+      MMD_REFUSE(MM_DRIVER ": an indexed draw with index type %llu and %s index buffer", (unsigned long long)index_type,
                  indices ? "an" : "no");
       return false;
    }
    if (offset % size || offset > indices->length || (uint64_t)count * size > indices->length - offset) {
-      MMD_REFUSE("mali-metal: %u indices at offset %llu do not fit the index buffer (%llu bytes)", count,
+      MMD_REFUSE(MM_DRIVER ": %u indices at offset %llu do not fit the index buffer (%llu bytes)", count,
                  (unsigned long long)offset, (unsigned long long)indices->length);
       return false;
    }

@@ -57,6 +57,7 @@ struct mm_gpu_ops {
 struct mm_gpu {
    const struct mm_gpu_ops *ops;
    void *impl;
+   bool simulated; /* a host test's GPU: nothing runs, so nothing is timed, reported or given back */
    /* true: the caller syncs imported memory per submission (ops->sync with the pass's ranges, mm_pass_uses); false:
     * submit and wait sync every imported buffer themselves (the probe, M1's way) */
    bool sync_by_caller;
@@ -71,7 +72,7 @@ struct mm_gpu {
 /* What the backend did (mmtest --verbose, the host tests). host_sync_bytes: imported (cached, caller-owned) memory whose
  * processor cache lines were cleaned and invalidated (DC CIVAC) around the GPU's use of it: the Mali does not snoop the
  * processors' caches, so a no-copy buffer or texture the GPU writes is read back from memory only after this. */
-struct mm_drm_stats {
+struct mm_gpu_stats {
    uint64_t submits, waits, host_syncs, host_sync_bytes;
    /* N10.2: imported bytes a sync or an import found not mapped readable (their owner unmapped them), not touched */
    uint64_t host_sync_unmapped;
@@ -88,7 +89,11 @@ enum { MM_BO_KIND_PASS, MM_BO_KIND_STATE, MM_BO_KIND_CODE, MM_BO_KIND_TEXTURE, M
 /* P3: a buffer's kind by its name ("mm-pass", "mmd-texture", ...); imports are MM_BO_KIND_IMPORT */
 unsigned mm_bo_kind(const char *name);
 extern const char *const mm_bo_kind_names[MM_BO_KINDS];
-void mm_drm_gpu_stats(struct mm_gpu *, struct mm_drm_stats *);
+void mm_gpu_get_stats(struct mm_gpu *, struct mm_gpu_stats *);
+/* The GPU a device is opened over: loader is nmb_device_open's (NULL: the phone's own). NULL, with the error set, where
+ * there is none. */
+struct mm_gpu *mm_gpu_open(const char *loader);
+void mm_gpu_close(struct mm_gpu *);
 /* Cleans and invalidates the processors' cache lines of [cpu, cpu + size) to the point of coherency (aarch64: DC CIVAC
  * from EL0, which the S9's kernel traps and does; elsewhere nothing). */
 void mm_cache_clean_invalidate(const void *cpu, uint64_t size);

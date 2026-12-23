@@ -8,12 +8,12 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
 {
    (void)options; /* every buffer is shared CPU/GPU memory on this SoC */
    if (length == 0 || length > mmd_device_max_buffer_length(d)) {
-      MMD_REFUSE("mali-metal: a buffer of %llu bytes", (unsigned long long)length);
+      MMD_REFUSE(MM_DRIVER ": a buffer of %llu bytes", (unsigned long long)length);
       return NULL;
    }
    NmbBuffer *b = calloc(1, sizeof(*b));
    if (!b) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    if (!mo_bo_take(d, length, bytes == NULL, "mmd-buffer", &b->bo, NULL)) {
@@ -33,12 +33,12 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
 {
    (void)options;
    if (!d->gpu->ops->bo_import) {
-      MMD_REFUSE("mali-metal: not supported: caller memory on this GPU backend");
+      MMD_REFUSE(MM_DRIVER ": not supported: caller memory on this GPU backend");
       return NULL;
    }
    NmbBuffer *b = calloc(1, sizeof(*b));
    if (!b) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    const double t0 = mo_now();
@@ -116,7 +116,7 @@ mo_purgeable(uint64_t *slot, uint64_t state)
 {
    const uint64_t before = *slot ? *slot : 2;
    if (state < 1 || state > 4) {
-      MMD_REFUSE("mali-metal: MTLPurgeableState %llu", (unsigned long long)state);
+      MMD_REFUSE(MM_DRIVER ": MTLPurgeableState %llu", (unsigned long long)state);
       return 0;
    }
    if (state != 1)

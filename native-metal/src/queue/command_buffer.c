@@ -9,7 +9,7 @@ mmd_command_buffer_new(NmbQueue *q)
 {
    NmbCommandBuffer *cb = calloc(1, sizeof(*cb));
    if (!cb) {
-      MMD_REFUSE("mali-metal: out of memory");
+      MMD_REFUSE(MM_DRIVER ": out of memory");
       return NULL;
    }
    pthread_mutex_lock(&q->lock);
@@ -75,7 +75,7 @@ bool
 mmd_command_buffer_on_completed(NmbCommandBuffer *cb, void (*handler)(void *context), void *context)
 {
    if (cb->committed || cb->nr_on_completed == 4) {
-      MMD_REFUSE("mali-metal: a completion handler after commit (or a fifth one)");
+      MMD_REFUSE(MM_DRIVER ": a completion handler after commit (or a fifth one)");
       return false;
    }
    cb->on_completed[cb->nr_on_completed] = handler;
@@ -87,7 +87,7 @@ bool
 mmd_command_buffer_on_scheduled(NmbCommandBuffer *cb, void (*handler)(void *context), void *context)
 {
    if (cb->committed || cb->nr_on_scheduled == 4) {
-      MMD_REFUSE("mali-metal: a scheduled handler after commit (or a fifth one)");
+      MMD_REFUSE(MM_DRIVER ": a scheduled handler after commit (or a fifth one)");
       return false;
    }
    cb->on_scheduled[cb->nr_on_scheduled] = handler;

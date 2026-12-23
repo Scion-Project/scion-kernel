@@ -75,7 +75,7 @@ mo_ycc_load(NmbTexture *t)
    pthread_mutex_unlock(&xr->lock);
    mo_cpu_note(MO_CPU_LOAD, t0, (uint64_t)rows * t->row_pitch, "YCbCr load", w, h, t->desc.format);
    if (mm_verbose)
-      fprintf(mm_verbose_out(), "mali-metal: YCbCr texture %llux%llu fmt %llu: %u rows into its shadow\n",
+      fprintf(mm_verbose_out(), MM_DRIVER ": YCbCr texture %llux%llu fmt %llu: %u rows into its shadow\n",
               (unsigned long long)w, (unsigned long long)h, (unsigned long long)t->desc.format, rows);
 }
 
@@ -247,7 +247,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
    const bool plane1 = sp->plane == 1;
    if (!known || sbits != y.bits || spacked != y.packed || (ssx && !y.sx) || (ssy && !y.sy) || sp->plane > 1 ||
        (plane1 && (spacked || ssy)) || matrix < 0) {
-      MMD_REFUSE("mali-metal: not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
+      MMD_REFUSE(MM_DRIVER ": not supported: a two-plane YCbCr texture (format %llu) over plane %llu of an IOSurface of "
                  "OSType '%s'%s%s%s (N13: plane 0 of a two-plane surface of the format's codes and no coarser chroma, "
                  "or plane 1 of an unpacked one whose chroma is not halved vertically; matrix BT.601, BT.709, BT.2020 "
                  "or SMPTE 240M)", (unsigned long long)desc->format, (unsigned long long)sp->plane,
@@ -266,7 +266,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
                                       (sp->chroma_offset >= lend || cend <= sp->offset);
    if (!w || !h || w != sp->width || h != sp->height || desc->levels != 1 || sp->bytes_per_row < row ||
        lend > b->length || !b->bo.cpu || !planes_ok) {
-      MMD_REFUSE("mali-metal: not supported: a %llux%llu two-plane YCbCr texture (format %llu) over plane %llu of a "
+      MMD_REFUSE(MM_DRIVER ": not supported: a %llux%llu two-plane YCbCr texture (format %llu) over plane %llu of a "
                  "%llux%llu IOSurface of OSType '%s', at %llu (%llu bytes a row), chroma at %llu (%llu bytes a row), in "
                  "a %llu-byte buffer (N13: the surface's size, one level, rows that hold their codes, planes apart and "
                  "inside the buffer)", (unsigned long long)w, (unsigned long long)h, (unsigned long long)desc->format,
@@ -297,7 +297,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
    NmbTexture *t = mem ? mo_shadow_new(b->device, &held, xr, gpu_converts) : NULL;
    if (!t) {
       if (!mem)
-         MMD_REFUSE("mali-metal: out of memory");
+         MMD_REFUSE(MM_DRIVER ": out of memory");
       else
          mm_set_call("texture_new_iosurface");
       mo_xr_free(xr);
