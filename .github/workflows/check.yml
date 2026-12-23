@@ -70,6 +70,7 @@ jobs:
           if [ "$(uname)" != Linux ] && ! command -v mkfs.hfsplus >/dev/null; then echo "skipped: no hfsprogs on macOS"; exit 0; fi
           command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
           python3 tools/ios27/s9/hfs-own-test.py
+          python3 tools/ios27/pixel/hfs-sync-owners-test.py    # the same for the Pixel's root, made without sudo
       - name: "The build Mac's inputs outside the repository (Xcode, KDK, donor ADT, template, inject record, firmware, loader) found in one place, a missing one named (tools/ios27/s9/stable-inputs.sh)"
         run: bash tools/ios27/s9/stable-inputs-test.sh
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
@@ -117,6 +118,8 @@ jobs:
         run: bash tools/ios27/fullroot/storage-step-test.sh
       - name: "Root step 84-ca-software: CoreAnimation's asynchronous drawing off for backboardd on the Pixel only (and undone) on a synthetic root"
         run: bash tools/ios27/fullroot/ca-software-step-test.sh
+      - name: The steps of the Pixel's iOS root (the counter's rate, thermald, Wi-Fi, camera, Metal off by default) on a made-up root
+        run: bash tools/ios27/fullroot/frankel-steps-test.sh
       - name: "Root step 99-var-temp: a booted root's leftover temp (/private/var/dirs_cleaner, folders/*/*/T, tmp) emptied, the directories, caches and the rest kept, on a synthetic root"
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
       - name: "Root switches and time zone: mtl2-env.required written by step 83 and enforced by mtl2-env-check.sh; step 41 sets Europe/Dublin (synthetic root)"
@@ -379,7 +382,7 @@ jobs:
         run: sh tools/modem/shannon-codec-test.sh
       - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and eighteen mistakes each caught (sanitizers)
         run: sh tools/modem/sipc-test.sh
-      - name: "The phone's side above the modem (userland/src/phone: the Pixel 10's SIT client, texts on the air and on the storage, the daemon and its sockets) against a made-up modem and made-up programs that loses, delays, shortens, refuses, damages and starts over - nothing dialled, sent or tried twice, no number, text or PIN in a log line - and eighty-five mistakes each caught (sanitizers)"
+      - name: "The phone's side above the modem (userland/src/phone: the Pixel 10's SIT client, texts on the air and on the storage, the daemon and its sockets) against a made-up modem and made-up programs that loses, delays, shortens, refuses, damages and starts over - nothing dialled, sent or tried twice, no number, text or PIN in a log line - and eighty-six mistakes each caught (sanitizers)"
         run: sh tools/phone-test.sh
       - name: The readers a modem driver takes the phone's own files with, ext4 (hakios.ext4ro.h) and f2fs (hakios.f2fsro.h) - images their own tools made, whole, cut and bent, one that was not closed refused, nothing that writes - and seventeen mistakes each caught (sanitizers)
         run: |
@@ -433,6 +436,8 @@ jobs:
         run: sh tools/idle-down-test.sh
       - name: Suspend to idle on any phone (hakios.s2idle.h) with the Pixel 10's wake lines (hakios.lga_wake.h) - when a sleep may begin, what wakes it, a line that is stuck, a pulse, a controller that goes away - and thirty-five mistakes each caught (sanitizers)
         run: sh tools/s2idle-test.sh
+      - name: The Pixel 10's memory that neither the loader nor XNU may have (xnuloader/platforms/frankel.c) - every reserved-memory node of the stock device tree covered, nothing over the payload's place - and six mistakes each caught (sanitizers)
+        run: sh tools/lga-keep-out-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)
@@ -465,6 +470,8 @@ jobs:
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
         run: sh tools/usb-acm-test.sh
+      - name: The root whose writes stay in memory (hakios.overlay.h) against a plain copy of the disk, and the disk on the USB cable (hakios.usb_disk.h, tools/usb-disk.py) with its answers lost, cut, late and broken - planted mistakes caught (sanitizers)
+        run: sh tools/overlay-test.sh && bash tools/usb-disk-test.sh
       - name: How each SoC sets its DWC3 up as a USB device (hakios.dwc3_tune.h) - the Galaxy S9's registers get what they got before the table, the Tensor G5's the values of its 19.2 MHz clock, never a USB host; twenty-one mistakes each caught (sanitizers)
         run: sh tools/dwc3-tune-test.sh
       - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)
