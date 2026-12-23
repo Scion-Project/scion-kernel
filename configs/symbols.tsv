@@ -228,6 +228,7 @@ COHTEST_DELAY	arg	cohtest_delay	User space	k	hakios.exynos_m3.c
 CONSOLE_QUIET	arg	console_quiet	User space	k	1003-avf-console-quiet.patch	
 CORE0	arg	core0	Loader	kl	loader.c,psci_smp.c	the kernel's box for this core (above), if it has one, and only with a kernel on another core to watch
 CORE1	arg	core1	Loader	l	loader.c	core 1, which S-Boot uses for its own display work, listed for the kernel all the same
+COW_MB	arg	cow_mb	User space	k	hakios.overlay_dev.c	
 CP	arg	cp	User space	k	hakios.shannon.c	
 CP_APN	arg	cp_apn	User space	k	hakios.shannon.c	the access point name stage 6 asks the data context for (the operator's published default; none: no stage 6)
 CP_DELAY	arg	cp_delay	User space	k	hakios.shannon.c	seconds after the boot before the modem's driver does anything (30), so that its lines are in the log
@@ -436,7 +437,7 @@ LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, th
 LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through
 LGA_CAM_TELE	arg	lga_cam_tele	User space	k	hakios.lga_cam_live.c	
 LGA_CAM_TEST	arg	lga_cam_test	User space	k	hakios.lga_cam_capture.c	the sensor's own flat colours, to learn the order of its colours
-LGA_CAMERA	arg	lga_camera	User space	k	hakios.lga_camera.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
+LGA_CAMERA	arg	lga_camera	Loader	kl	hakios.lga_camera.c,loader.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_cpufreq.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_CPUFREQ	arg	lga_cpufreq	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
 LGA_CPUFREQ_LOG	arg	lga_cpufreq_log	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
@@ -997,6 +998,8 @@ UFSRW	arg	ufsrw	User space	k	herolte_ufs.c,sweet_ufs.c
 UFSWAIT	arg	ufswait	User space	k	herolte_ufs.c,sweet_ufs.c	
 UI_CPU0	arg	ui_cpu0	CPU, memory and boot	k	(patch)	
 UI_LITE	arg	ui_lite	User space	u	inject_sb.c	the system's own "Reduce Transparency" and "Reduce Motion" (Settings, Accessibility), for this
+USB_DISK	arg	usb_disk	USB	k	hakios.usb_disk.c	the device gets a third interface for it, beside the serial port with the log (hakios.usb_acm.h)
+USB_DISK_WAIT	arg	usb_disk_wait	USB	k	hakios.usb_disk.c	how many seconds the start waits for the computer (300); once a root is mounted it waits without end
 USB_GADGET	arg	usb_gadget	USB	k	hakios.dwc3.c,starlte_muic.c	the steps (0, or none: nothing)
 USB_GADGET_CLK	arg	usb_gadget_clk	USB	k	hakios.dwc3.c	the glue may open a clock the boot left shut (Android's mux, divider and gate)
 USB_GADGET_CRLF	arg	usb_gadget_crlf	USB	k	hakios.dwc3.c	send the log's line ends as they are (LF) rather than CR LF

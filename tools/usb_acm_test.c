@@ -32,6 +32,8 @@ static int checks, failures;
 } while (0)
 
 static struct usbacm s;
+static bool with_disk;
+#define CONFIG_LEN      (s.disk ? USBACM_CONFIG_LEN + USBACM_DISK_LEN : USBACM_CONFIG_LEN)
 static struct usbacm_reply r;
 
 static int
@@ -57,10 +59,10 @@ check_config(const uint8_t *d, size_t n, bool hs, uint8_t type)
 	bool header = false, callmgmt = false, acmfd = false, uni = false;
 	uint16_t bulk = hs ? 512 : 64;
 
-	CHECK(n == USBACM_CONFIG_LEN, "configuration length %zu", n);
+	CHECK(n == CONFIG_LEN, "configuration length %zu", n);
 	CHECK(d[0] == 9 && d[1] == type, "configuration header %u %u", d[0], d[1]);
 	CHECK((size_t)(d[2] | d[3] << 8) == n, "wTotalLength %u", d[2] | d[3] << 8);
-	CHECK(d[4] == 2 && d[5] == 1, "bNumInterfaces %u bConfigurationValue %u", d[4], d[5]);
+	CHECK(d[4] == (s.disk ? 3 : 2) && d[5] == 1, "bNumInterfaces %u bConfigurationValue %u", d[4], d[5]);
 	CHECK((d[7] & 0x80) != 0, "bmAttributes bit 7 must be set (%02x)", d[7]);
 	while (at < n) {
 		uint8_t len = d[at], t = d[at + 1];
@@ -80,6 +82,8 @@ check_config(const uint8_t *d, size_t n, bool hs, uint8_t type)
 			if (cur_if == 0) {
 				CHECK(d[at + 5] == 2 && d[at + 6] == 2, "interface 0 is not CDC ACM (%u/%u)", d[at + 5], d[at + 6]);
 				CHECK(d[at + 8] == 4, "interface 0's string %u", d[at + 8]);
+			} else if (cur_if == 2) {
+				CHECK(d[at + 5] == 0xff && s.disk, "interface 2 is not the disk's (%u)", d[at + 5]);
 			} else {
 				CHECK(d[at + 5] == 0x0a, "interface 1 is not CDC data (%u)", d[at + 5]);
 			}
@@ -92,10 +96,15 @@ check_config(const uint8_t *d, size_t n, bool hs, uint8_t type)
 			if (cur_if == 0) {
 				CHECK(ep == USBACM_EP_NOTIFY && attr == 3 && mps == 16, "notify endpoint %02x %u %u", ep, attr, mps);
 				CHECK(hs ? d[at + 6] >= 1 && d[at + 6] <= 16 : d[at + 6] >= 1, "interval %u", d[at + 6]);
+			} else if (cur_if == 2) {
+				CHECK((ep == USBACM_EP_DISK_OUT || ep == USBACM_EP_DISK_IN) && attr == 2 && mps == bulk, "disk endpoint %02x %u %u",
+				    ep, attr, mps);
 			} else {
 				CHECK((ep == USBACM_EP_OUT || ep == USBACM_EP_IN) && attr == 2 && mps == bulk, "bulk endpoint %02x %u %u",
 				    ep, attr, mps);
 			}
+		} else if (t == 11) {
+			CHECK(s.disk && len == 8 && cur_if == -1 && d[at + 2] == 0 && d[at + 3] == 2, "the association of the serial port's two interfaces");
 		} else if (t == 0x24) {
 			CHECK(cur_if == 0, "functional descriptor outside interface 0");
 			switch (d[at + 2]) {
@@ -120,10 +129,10 @@ check_config(const uint8_t *d, size_t n, bool hs, uint8_t type)
 		at += len;
 	}
 	CHECK(endpoints == want_eps, "last interface had %d endpoints, said %d", endpoints, want_eps);
-	CHECK(interfaces == 2, "%d interfaces", interfaces);
+	CHECK(interfaces == (s.disk ? 3 : 2), "%d interfaces", interfaces);
 	CHECK(header && callmgmt && acmfd && uni, "functional descriptors: header %d call %d acm %d union %d", header, callmgmt,
 	    acmfd, uni);
-	CHECK(header && (d[9 + 9] == 5), "the header functional descriptor must come first after interface 0");
+	CHECK(header && (d[(s.disk ? 8 : 0) + 9 + 9] == 5), "the header functional descriptor must come first after interface 0");
 }
 
 static void
@@ -146,10 +155,11 @@ check_string(uint8_t index, const char *want)
 static void
 enumerate(bool hs)
 {
-	uint8_t cfg[USBACM_CONFIG_LEN];
+	uint8_t cfg[USBACM_CONFIG_LEN + USBACM_DISK_LEN];
 
 	usbacm_init(&s);
 	s.high_speed = hs;
+	s.disk = with_disk;
 
 	/* Windows and Linux: the device descriptor's first 64 (or 8) bytes at address 0 */
 	CHECK(setup(0x80, 6, 0x0100, 0, 64) == USBACM_IN && r.len == 18, "GET_DESCRIPTOR(device, 64): %d %u", r.action, r.len);
@@ -157,17 +167,17 @@ enumerate(bool hs)
 	CHECK(setup(0x00, 5, 7, 0, 0) == USBACM_STATUS && (r.effects & USBACM_EFF_ADDRESS) && r.value == 7, "SET_ADDRESS(7)");
 	CHECK(s.address == 7, "address %u", s.address);
 	CHECK(setup(0x80, 6, 0x0100, 0, 18) == USBACM_IN && r.len == 18, "GET_DESCRIPTOR(device, 18)");
-	CHECK(memcmp(r.data, usbacm_device_desc, 18) == 0, "device descriptor");
-	CHECK(r.data[0] == 18 && r.data[1] == 1 && r.data[2] == 0x00 && r.data[3] == 0x02 && r.data[4] == 2 && r.data[17] == 1,
+	CHECK(s.disk || memcmp(r.data, usbacm_device_desc, 18) == 0, "device descriptor");
+	CHECK(r.data[0] == 18 && r.data[1] == 1 && r.data[2] == 0x00 && r.data[3] == 0x02 && r.data[4] == (s.disk ? 0xef : 2) && r.data[17] == 1,
 	    "device descriptor fields");
-	CHECK(r.data[8] == 0x09 && r.data[9] == 0x12 && r.data[10] == 0x01 && r.data[11] == 0x00, "VID/PID 1209:0001");
+	CHECK(r.data[8] == 0x09 && r.data[9] == 0x12 && r.data[10] == (s.disk ? 0x02 : 0x01) && r.data[11] == 0x00, "VID/PID 1209:0001");
 	CHECK(setup(0x80, 6, 0x0600, 0, 10) == USBACM_IN && r.len == 10 && r.data[1] == 6, "GET_DESCRIPTOR(qualifier)");
 	CHECK(setup(0x80, 6, 0x0200, 0, 9) == USBACM_IN && r.len == 9, "GET_DESCRIPTOR(config, 9)");
-	CHECK((r.data[2] | r.data[3] << 8) == USBACM_CONFIG_LEN, "wTotalLength in the first 9 bytes");
-	CHECK(setup(0x80, 6, 0x0200, 0, 255) == USBACM_IN && r.len == USBACM_CONFIG_LEN, "GET_DESCRIPTOR(config, 255)");
+	CHECK((r.data[2] | r.data[3] << 8) == CONFIG_LEN, "wTotalLength in the first 9 bytes");
+	CHECK(setup(0x80, 6, 0x0200, 0, 255) == USBACM_IN && r.len == CONFIG_LEN, "GET_DESCRIPTOR(config, 255)");
 	memcpy(cfg, r.data, r.len);
 	check_config(cfg, r.len, hs, 2);
-	CHECK(setup(0x80, 6, 0x0700, 0, 255) == USBACM_IN && r.len == USBACM_CONFIG_LEN, "GET_DESCRIPTOR(other speed)");
+	CHECK(setup(0x80, 6, 0x0700, 0, 255) == USBACM_IN && r.len == CONFIG_LEN, "GET_DESCRIPTOR(other speed)");
 	memcpy(cfg, r.data, r.len);
 	check_config(cfg, r.len, !hs, 7);
 	CHECK(setup(0x80, 6, 0x0300, 0, 255) == USBACM_IN && r.len == 4 && r.data[2] == 0x09 && r.data[3] == 0x04, "string 0");
@@ -209,7 +219,9 @@ enumerate(bool hs)
 	CHECK(setup(0x82, 0, 0, USBACM_EP_IN, 2) == USBACM_IN && r.data[0] == 1, "GET_STATUS(0x81) halted");
 	CHECK(setup(0x02, 1, 0, USBACM_EP_IN, 0) == USBACM_STATUS && (r.effects & USBACM_EFF_CLEAR_HALT), "CLEAR_FEATURE(halt, 0x81)");
 	CHECK(setup(0x82, 0, 0, USBACM_EP_IN, 2) == USBACM_IN && r.data[0] == 0, "GET_STATUS(0x81) clear");
-	CHECK(setup(0x02, 1, 0, 0x03, 0) == USBACM_STALL, "CLEAR_FEATURE(halt) of an endpoint that is not there must stall");
+	CHECK(setup(0x02, 1, 0, USBACM_EP_DISK_OUT, 0) == (s.disk ? USBACM_STATUS : USBACM_STALL), "CLEAR_FEATURE(halt) of the disk's endpoint");
+	CHECK(setup(0x81, 0x0a, 0, 2, 1) == (s.disk ? USBACM_IN : USBACM_STALL), "GET_INTERFACE(2)");
+	CHECK(setup(0x02, 1, 0, 0x04, 0) == USBACM_STALL, "CLEAR_FEATURE(halt) of an endpoint that is not there must stall");
 	CHECK(setup(0x02, 1, 0, 0x00, 0) == USBACM_STATUS, "CLEAR_FEATURE(halt, ep0)");
 
 	/* a reset */
@@ -230,6 +242,7 @@ sweep(void)
 	for (int hs = 0; hs < 2; hs++) {
 		usbacm_init(&s);
 		s.high_speed = hs;
+		s.disk = with_disk;
 		for (size_t v = 0; v < sizeof(values) / sizeof(values[0]); v++) {
 			for (uint16_t len = 1; len <= 300; len++) {
 				int a = setup(0x80, 6, values[v], (values[v] >> 8) == 3 && (values[v] & 0xff) ? 0x0409 : 0, len);
@@ -273,9 +286,12 @@ main(void)
 {
 	uint8_t buf[8];
 
-	enumerate(true);
-	enumerate(false);
-	sweep();
+	for (int d = 0; d < 2; d++) {   /* the serial port alone, and with the disk's interface */
+		with_disk = d;
+		enumerate(true);
+		enumerate(false);
+		sweep();
+	}
 	lines();
 	CHECK(usbacm_string_desc(buf, sizeof(buf), "abcdefgh") == 8 && buf[0] == 8, "a string cut to its buffer");
 	printf("usb_acm_test: %d checks, %d failures\n", checks, failures);

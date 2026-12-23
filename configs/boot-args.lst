@@ -238,6 +238,7 @@ cohtest_delay	k
 console_quiet	k
 core0	kl
 core1	l
+cow_mb	k
 cp	k
 cp_apn	k
 cp_delay	k
@@ -453,7 +454,7 @@ lga_cam_power	k
 lga_cam_smmu	k
 lga_cam_tele	k
 lga_cam_test	k
-lga_camera	k
+lga_camera	kl
 lga_cpm	k
 lga_cpufreq	k
 lga_cpufreq_log	k
@@ -1033,6 +1034,8 @@ ufsrw	k
 ufswait	k
 ui_cpu0	k
 ui_lite	u
+usb_disk	k
+usb_disk_wait	k
 usb_gadget	k
 usb_gadget_clk	k
 usb_gadget_crlf	k

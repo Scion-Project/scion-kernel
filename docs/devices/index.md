@@ -8,7 +8,7 @@ Every device with a repository, and how far each part of it works. A device of y
 | Device | SoC | display | touch | buttons | cpu | gpu | storage | audio | battery | haptic | camera | video | torch | wifi | bluetooth | gps | cellular | network | thermal | usb | sensors |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | [Pixel 10 Pro](blazer.md) | `lga` | no | no | no | no | no | no | no | no | no |  |  |  | no | no |  | no |  | no | no | no |
-| [Pixel 10](frankel.md) | `lga` | partly | partly | partly | partly | no | partly | no | partly | partly | partly | no |  | partly | partly | partly | partly |  | partly | partly | partly |
+| [Pixel 10](frankel.md) | `lga` | partly | partly | partly | partly | partly | partly | partly | partly | partly | partly | no | partly | partly | partly | partly | partly |  | partly | partly | partly |
 | [QEMU virt (aarch64)](qemu.md) | `none` | yes | yes | yes |  | no | yes | yes |  |  |  |  |  |  |  |  |  | yes |  |  |  |
 | [POCO X5 Pro 5G](redwood.md) | `sc7280` | yes | yes | yes | yes | yes | yes | yes | partly | yes | yes |  | partly | yes | no |  | partly |  | partly |  |  |
 | [Galaxy S9+](star2lte.md) | `exynos9810` | yes | yes | partly | yes | partly | yes | partly | yes | partly | partly |  | partly | yes | partly |  | no |  | yes | yes | partly |

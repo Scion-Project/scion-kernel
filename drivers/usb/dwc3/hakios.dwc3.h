@@ -13,14 +13,22 @@
 #include "hakios.dwc3_regs.h"
 #include "hakios.usb_glue.h"
 
-/* physical endpoints: 0 ep0 OUT, 1 ep0 IN, 2 EP1 OUT, 3 EP1 IN, 5 EP2 IN */
+/* physical endpoints: 0 ep0 OUT, 1 ep0 IN, 2 EP1 OUT, 3 EP1 IN, 5 EP2 IN; with the disk (usb_disk=1) 6 EP3 OUT, 7 EP3 IN */
 #define PEP_OUT                 2
 #define PEP_IN                  3
 #define PEP_NOTIFY              5
-#define NPEPS                   6
+#define PEP_DISK_OUT            6
+#define PEP_DISK_IN             7
+#define NPEPS                   8
+#define NPEPS_PLAIN             6       /* without the disk: the other two are never touched */
 
 /* memory the controller reaches: one 32 KB block, mapped uncached (hakios.dwc3_core.c, dwc3_dma_alloc()) */
 #define DMA_SIZE                (32 * 1024)
+/* and after it, only with the disk: a question on its way out, and an answer (hakios.usb_disk.c), whole packets of it */
+#define DISK_ASK_OFF            (DMA_SIZE + 0x0000u)
+#define DISK_ANSWER_OFF         (DMA_SIZE + 0x1000u)
+#define DISK_ANSWER_SIZE        (128u * 1024u + 512u)
+#define DMA_SIZE_DISK           (DMA_SIZE + 0x1000u + 0x21000u)
 #define EVT_OFF                 0x0000u
 #define EVT_SIZE                4096u
 #define TRB_OFF(slot)           (0x1000u + (slot) * 64u)       /* one TRB per cache line */
@@ -33,6 +41,7 @@ struct dwc3_link {
 	const struct hakios_usb_glue *glue;
 	uint32_t        glue_flags, steps, full_speed, susphy;
 	vm_offset_t     regs;
+	int             npeps;                  /* physical endpoints in use: NPEPS_PLAIN, or all */
 	volatile uint8_t *dma;
 	uint64_t        dma_pa;
 	uint32_t        ev_pos;
@@ -56,6 +65,9 @@ uint32_t dwc3_xfer_done(int p);         /* how many bytes the transfer that has 
 int dwc3_ep_config(int p, uint32_t type, uint32_t mps, uint32_t action, uint32_t interval_m1);
 void dwc3_ep_enable(uint32_t physical); /* a bit per physical endpoint */
 void dwc3_ep_disable(uint32_t physical);
+
+/* hakios.dwc3.c: the controller's events looked at now, by a thread that waits for one; false: somebody else has it, or there is no link */
+bool dwc3_poll_now(void);
 
 /* hakios.dwc3_link.c */
 void dwc3_set_state(const char *s);

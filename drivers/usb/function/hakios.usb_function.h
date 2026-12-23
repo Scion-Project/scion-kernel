@@ -33,6 +33,13 @@ void usb_acm_down(void);
 void usb_acm_complete(int p);
 void usb_acm_pump(void);
 
+/* hakios.usb_disk.c: the disk's two endpoints; without that driver, or without usb_disk=1, there are none (drivers/core/hakios.stubs.c) */
+bool usb_disk_on(void);
+void usb_disk_up(void);                 /* the host has configured the device */
+void usb_disk_down(void);
+void usb_disk_complete(int p);
+void usb_disk_pump(void);
+
 /* hakios.usb_shot.c: a picture on bulk IN, framed, between two parts of the log */
 enum usb_shot_phase { SHOT_OFF, SHOT_LOG, SHOT_HEAD, SHOT_PIXELS, SHOT_END, SHOT_PREP };
 

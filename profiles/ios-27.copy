@@ -195,6 +195,12 @@ drivers/storage/ufs/host/hakios.ufshc.lga.h bsd/dev/hakios.ufshc.lga.h
 drivers/storage/ufs/disk/hakios.ufs_check.c bsd/dev/hakios.ufs_check.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_data.c bsd/dev/hakios.ufs_data.c optional scion_frankel
 drivers/storage/ufs/disk/hakios.ufs_dev.c bsd/dev/hakios.ufs_dev.c optional scion_frankel
+drivers/storage/overlay/hakios.overlay.h bsd/dev/hakios.overlay.h
+drivers/storage/overlay/hakios.overlay_dev.h bsd/dev/hakios.overlay_dev.h
+drivers/storage/overlay/hakios.overlay_dev.c bsd/dev/hakios.overlay_dev.c optional scion_frankel
+drivers/usb/function/hakios.usb_disk.h bsd/dev/hakios.usb_disk.h
+drivers/usb/function/hakios.usb_disk_dev.h bsd/dev/hakios.usb_disk_dev.h
+drivers/usb/function/hakios.usb_disk.c bsd/dev/hakios.usb_disk.c optional scion_frankel
 drivers/storage/ufs/host/hakios.ufshc_cmd.c bsd/dev/hakios.ufshc_cmd.c optional scion_frankel
 drivers/storage/ufs/crypto/hakios.ufshc_crypto.c bsd/dev/hakios.ufshc_crypto.c optional scion_frankel
 drivers/storage/ufs/crypto/hakios.ufshc_encrypt.c bsd/dev/hakios.ufshc_encrypt.c optional scion_frankel
