@@ -77,14 +77,11 @@ pvr_vertex_collect(nir_builder *b, nir_block *last, struct pvr_vertex_outputs *a
 	return true;
 }
 
+/* the first `parts` words of an output. What the shader does not store is 0 */
 static bool
-pvr_vertex_slot(nir_builder *b, struct pvr_vertex_outputs *all, unsigned slot, struct pvr_vertex_program *program, const char **wrong)
+pvr_vertex_put(nir_builder *b, const struct pvr_vertex_outputs *all, unsigned slot, unsigned parts, struct pvr_vertex_program *program,
+    const char **wrong)
 {
-	unsigned parts = slot == VARYING_SLOT_POS ? PVR_POSITION_WORDS : all->parts[slot];
-
-	if (parts == 0) {
-		return true;
-	}
 	if (program->n_outputs == PVR_LINKS_MOST || program->words + parts > PVR_VERTEX_WORDS_MOST) {
 		return pvr_stage_stop(wrong, "more outputs than there is room for");
 	}
@@ -95,12 +92,46 @@ pvr_vertex_slot(nir_builder *b, struct pvr_vertex_outputs *all, unsigned slot, s
 		nir_store_output(b, word, nir_imm_int(b, 0), .base = (int)program->words++, .write_mask = 1, .component = 0,
 		    .src_type = nir_type_uint32, .io_semantics = (nir_io_semantics){ .location = slot, .num_slots = 1 });
 	}
-	all->parts[slot] = 0;
 	return true;
 }
 
 static bool
-pvr_vertex_give(nir_shader *nir, struct pvr_vertex_program *program, const char **wrong)
+pvr_vertex_slot(nir_builder *b, struct pvr_vertex_outputs *all, unsigned slot, struct pvr_vertex_program *program, const char **wrong)
+{
+	unsigned parts = slot == VARYING_SLOT_POS ? PVR_POSITION_WORDS : all->parts[slot];
+
+	all->parts[slot] = 0;
+	return parts == 0 || pvr_vertex_put(b, all, slot, parts, program, wrong);
+}
+
+/* what a fragment shader reads, and in the order the core has for it: it is only told how many words of each kind */
+static bool
+pvr_vertex_link(nir_builder *b, struct pvr_vertex_outputs *all, const struct pvr_fragment_program *to, struct pvr_vertex_program *program,
+    const char **wrong)
+{
+	const struct { enum pvr_input_kind kind; uint8_t *words; } order[] = {
+		{ PVR_INPUT_SMOOTH, &program->smooth }, { PVR_INPUT_FLAT, &program->flat }, { PVR_INPUT_LINEAR, &program->linear }
+	};
+
+	for (unsigned k = 0; k < ARRAY_SIZE(order); k++) {
+		for (unsigned i = 0; i < to->n_inputs; i++) {
+			if (to->input[i].kind != order[k].kind) {
+				continue;
+			}
+			if (!pvr_vertex_put(b, all, to->input[i].slot, to->input[i].parts, program, wrong)) {
+				return false;
+			}
+			*order[k].words += to->input[i].parts;
+		}
+	}
+	for (unsigned slot = VARYING_SLOT_VAR0; slot <= VARYING_SLOT_VAR31; slot++) {
+		all->parts[slot] = 0;
+	}
+	return true;
+}
+
+static bool
+pvr_vertex_give(nir_shader *nir, const struct pvr_fragment_program *to, struct pvr_vertex_program *program, const char **wrong)
 {
 	static const uint8_t behind[] = { VARYING_SLOT_PSIZ, VARYING_SLOT_VIEWPORT, VARYING_SLOT_LAYER, VARYING_SLOT_CLIP_DIST0, VARYING_SLOT_CLIP_DIST1 };
 	nir_builder b = nir_builder_create(nir_shader_get_entrypoint(nir));
@@ -110,6 +141,11 @@ pvr_vertex_give(nir_shader *nir, struct pvr_vertex_program *program, const char 
 
 	b.cursor = nir_after_block(last);
 	good = good && pvr_vertex_slot(&b, &all, VARYING_SLOT_POS, program, wrong);
+	good = good && (to == NULL || pvr_vertex_link(&b, &all, to, program, wrong));
+	program->gives_size = all.parts[VARYING_SLOT_PSIZ] != 0;
+	program->gives_viewport = all.parts[VARYING_SLOT_VIEWPORT] != 0;
+	program->gives_layer = all.parts[VARYING_SLOT_LAYER] != 0;
+	program->clips = (uint8_t)((1u << all.parts[VARYING_SLOT_CLIP_DIST0]) - 1u) | (uint8_t)(((1u << all.parts[VARYING_SLOT_CLIP_DIST1]) - 1u) << 4);
 	for (unsigned slot = VARYING_SLOT_VAR0; slot <= VARYING_SLOT_VAR31 && good; slot++) {
 		good = pvr_vertex_slot(&b, &all, slot, program, wrong);
 	}
@@ -130,5 +166,5 @@ pvr_vertex_lower(nir_shader *nir, const struct pvr_vertex_state *state, struct p
 
 	pvr_stage_begin(nir);
 	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_vertex_attribute, nir_metadata_control_flow, &inputs);
-	return *wrong == NULL && pvr_vertex_give(nir, program, wrong);
+	return *wrong == NULL && pvr_vertex_give(nir, state->fragment, program, wrong);
 }

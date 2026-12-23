@@ -7,6 +7,14 @@
 
 #include "pvr_layout.h"
 
+/* every format there is, and what Mesa calls it */
+struct test_format {
+	enum pvr_pixel pixel;
+	enum pipe_format format;
+};
+extern const struct test_format test_formats[];
+extern const unsigned test_formats_n;
+
 /* image `n` of a run: 32 texels wide, 16 high and 8 deep, as far as it has those sides; a cube's have 8. An array has 3 layers */
 void test_image(struct run *r, unsigned n, enum glsl_sampler_dim dim, bool array, enum pvr_pixel pixel, uint32_t levels);
 /* where a texel of it is */

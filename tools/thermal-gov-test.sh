@@ -8,6 +8,6 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tools/thermal_gov_test.c \
+cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I drivers/power/thermal tools/thermal_gov_test.c \
     -o "$tmp/thermal_gov_test"
 "$tmp/thermal_gov_test"

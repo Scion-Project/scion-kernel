@@ -56,6 +56,7 @@
 #include "camera_isp.h"
 #include "camera_pace.h"
 #include "camera_say.h"
+#include "camera_table.h"
 #include "scion_bootline.h"
 #ifdef HAKIOS_CAMERA_N104
 #include "camera_formats.h"     /* tools/ios27/camera: the streams' formats on iOS 27 */
@@ -113,6 +114,7 @@ static CMBaseClassID (*stream_class_id)(void);
 static CFStringRef port_back;           /* kFigCapturePortType_BackFacingCamera */
 static CFStringRef port_front;          /* kFigCapturePortType_FrontFacingCamera */
 static CFStringRef port_tele;           /* kFigCapturePortType_BackFacingTelephotoCamera (none: no telephoto stream) */
+static CFStringRef port_ultrawide;      /* kFigCapturePortType_BackFacingSuperWideCamera (none: no ultra-wide stream) */
 
 /*
  * The frames' metadata: what H10ISP's stream attaches to every frame (a dictionary under
@@ -162,6 +164,8 @@ find_functions(void)
 	port_front = port != NULL ? *port : NULL;
 	port = dlsym(RTLD_DEFAULT, "kFigCapturePortType_BackFacingTelephotoCamera");
 	port_tele = port != NULL ? *port : NULL;
+	port = dlsym(RTLD_DEFAULT, "kFigCapturePortType_BackFacingSuperWideCamera");
+	port_ultrawide = port != NULL ? *port : NULL;
 	port = dlsym(RTLD_DEFAULT, "kFigCaptureSampleBufferAttachmentKey_MetadataDictionary");
 	md_attachment = port != NULL ? *port : NULL;
 	for (int i = 0; i < MD_KEYS; i++) {
@@ -385,63 +389,6 @@ static const char *const output_names[OUTPUTS] = { "PrimaryScaler", "SecondarySc
 
 #define MAX_ZOOM        16              /* (the most the iPhone X's wide camera zooms digitally) */
 
-/*
- * The device's cameras, a stream each, as the iPhone X's are in CMCapture's D22/AVCaptureSession.plist
- * (its devices' uniqueIDs, and the stream formats its formats and presets are matched to by sensor size
- * and frame rate): the wide camera as the back camera, the front one as the front camera. The kernel
- * gives one sensor's frames at a time; a stream's frames start with its own sensor's (see worker()).
- */
-static const struct camera {
-	uint32_t        sensor;         /* the kernel's (the frames' sensor, HAKIOS_CAMERA_SENSOR) */
-	const char      *name, *unique_id;
-	bool            turned;         /* its sensor the other way up from the iPhone's: the pictures turned half round */
-	double          focal_length, f_number, pixel_size, fov;
-	int             formats[2][3];  /* sensor width, height, frames a second of "Photo" and of a video format */
-	uint32_t        fallback;       /* the sensor whose frames stand in when the kernel's is gone (0: none) ... */
-	float           fallback_zoom;  /* ... zoomed this much more, so that the picture is the same part of the scene */
-	/*
-	 * The zoom the camera's own picture is at, in the units the graph asks in (ZoomFactor). With the identity an
-	 * iPhone 11, Camera.app sees a dual wide camera: 1.0 is the ultra-wide's picture, and its "1x" asks the wide
-	 * camera for 2.0 -- which was taken as a digital zoom of 2 on the wide sensor: every picture, the photograph too,
-	 * the middle quarter of the sensor, and the preview made the slow way, bilinearly between cells, at 9 a second
-	 * (28.11). 0: 1. (Scion: none of the Galaxy S9's cameras below sets it, so their zoom is as it was: the S9's
-	 * wide and telephoto lenses are lens_zoom's.)
-	 */
-	double          base_zoom;
-} cameras[3] = {
-#ifdef HAKIOS_CAMERA_N104
-	/* iOS 27 (N104's plist): the streams offer tools/ios27/camera/camera_formats.c's formats; the lenses are the iPhone X's */
-	{ 1, "Back Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:0", false, 4.0, 1.8, 1.22, 65.0,
-	  { { 4224, 3168, 60 }, { 4224, 2384, 60 } }, 0, 1, 0 },  /* "Photo", "Video-60" */
-	{ 2, "Front Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:1", false, 2.87, 2.2, 1.0, 70.0,
-	  { { 4032, 3024, 30 }, { 4032, 2272, 30 } }, 0, 1, 0 },  /* "Photo", "Video-30" */
-#else
-	{ 1, "Back Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:0", false, 4.0, 1.8, 1.22, 65.0,
-	  { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 0, 1, 0 },  /* "Photo", "Video-60" */
-	{ 2, "Front Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:1", false, 2.87, 2.2, 1.0, 70.0,
-	  { { 3088, 2320, 30 }, { 3840, 2160, 30 } }, 0, 1, 0 },  /* "Photo", "Video-30" */
-#endif
-	/*
-	 * Star2's telephoto (the kernel's sensor 4, S5K3M3 on CSIS2) as D22's "Back Telephoto Camera" (built-in_video:2,
-	 * whose baseCaptureDeviceUniqueID is the back camera's: its formats are named from the back camera's
-	 * FigCaptureStreamFormats, so they are the back camera's here too). The iPhone X's telephoto: 6 mm, f/2.4, 1.0 um.
-	 * If the kernel's telephoto fails (kern.hakios.camera_tele = 0), the wide camera's frames at twice the zoom.
-	 */
-	{ HAKIOS_CAMERA_SENSOR_TELE, "Back Telephoto Camera", "com.apple.avfoundation.avcapturedevice.built-in_video:2", false,
-	  6.0, 2.4, 1.0, 35.0, { { 4032, 3024, 30 }, { 4224, 2376, 60 } }, 1, 2, 0 },
-};
-#define CAMERAS (sizeof(cameras) / sizeof(cameras[0]))
-
-/* kern.hakios.camera_tele (hakios.exynos_camera.c): 0 no telephoto (or it failed), 1 offered, 2 offered and answered */
-static uint32_t
-tele_state(void)
-{
-	uint32_t v = 0;
-	size_t n = sizeof(v);
-
-	return sysctlbyname("kern.hakios.camera_tele", &v, &n, NULL, 0) == 0 && n == sizeof(v) ? v : 0;
-}
-
 static bool
 tele_offered(void)
 {
@@ -449,23 +396,20 @@ tele_offered(void)
 }
 
 /*
- * The back camera zoomed to 2x and more takes the telephoto's frames (twice the focal length: the S9+'s 26 and
- * 52 mm), its zoom halved, as D22's Dual Camera switches over -- Camera.app's 2x, Portrait and pinch zoom
- * all set the back camera's ZoomFactor, as there is no Dual Camera device here. Only with the telephoto there
- * and answering (kern.hakios.camera_tele 2); back to the wide camera below 1.9x (no flapping at 2x).
+ * The back camera zoomed to the telephoto's own zoom and more (tele_lens(): 2x on the S9+, whose lenses are 26 and 52 mm;
+ * what the kernel says elsewhere) takes the telephoto's frames, its zoom divided by that, as D22's Dual Camera switches
+ * over -- Camera.app's 2x, Portrait and pinch zoom all set the back camera's ZoomFactor, as there is no Dual Camera
+ * device here. Only with the telephoto there and answering (kern.hakios.camera_tele 2); back to the wide camera a
+ * twentieth below it (no flapping).
  * HAKIOS_CAMERA_NO_TELE_ZOOM in mediaserverd's environment: the wide camera's frames, zoomed, as before.
  */
-#define TELE_ZOOM_ON    2.0f
-#define TELE_ZOOM_OFF   1.9f
-#define TELE_LENS_ZOOM  2.0f
-
 static bool
 tele_for_zoom(const struct camera *c, float zoom, bool on_tele, uint32_t tele)
 {
 	if (c->sensor != 1 || tele < 2 || getenv("HAKIOS_CAMERA_NO_TELE_ZOOM") != NULL) {
 		return false;
 	}
-	return zoom >= (on_tele ? TELE_ZOOM_OFF : TELE_ZOOM_ON);
+	return camera_on_tele(zoom, on_tele, tele_lens());
 }
 
 /* the sensor whose frames a camera's stream takes now: its own, or (its own gone in the kernel) its stand-in's */
@@ -1735,7 +1679,7 @@ worker_frame(struct work *w, ssize_t n)
 	}
 	w->failures = 0;
 	if (tele_for_zoom(s->camera, s->zoom, w->on_tele, w->tele) != w->on_tele) {
-		/* zoomed across 2x: the other lens's frames from the next header on (see above) */
+		/* zoomed across the telephoto's: the other lens's frames from the next header on (see above) */
 		say("zoom %.2fx: the back camera to the %s", s->zoom, w->on_tele ? "wide lens" : "telephoto");
 		worker_unsize(w);
 		w->switched = false;
@@ -1778,9 +1722,9 @@ worker_settings(struct work *w, const struct hakios_camera_frame *f, const uint8
 	w->lux = w->lux < 0 ? lux_index(isp, f) : w->lux * 0.9f + lux_index(isp, f) * 0.1f;
 	w->cct = w->cct < 0 ? colour_temperature(isp) : w->cct * 0.97f + colour_temperature(isp) * 0.03f;
 	isp_tune(isp, w->lux, w->cct);
-	/* the telephoto's frames are already twice the wide camera's zoom; (the stand-in's frames: the same part of the scene as
+	/* the telephoto's frames are already closer than the wide camera's by its lens's zoom; (the stand-in's frames: the same part of the scene as
 	 * the telephoto's would be) */
-	camera_frame_zoom(s->zoom, w->on_tele, w->want != s->camera->sensor, s->camera->fallback_zoom, TELE_LENS_ZOOM, MAX_ZOOM,
+	camera_frame_zoom(s->zoom, w->on_tele, w->want != s->camera->sensor, tele_lens(), tele_lens(), MAX_ZOOM,
 	    &isp->zoom, &isp->lens_zoom);
 	isp->turned = s->camera->turned;
 	if (isp_ae(isp, f, &w->st, &c)) {
@@ -2243,7 +2187,7 @@ stream_create(CFAllocatorRef allocator, const struct camera *camera, CFStringRef
 		format(camera->formats[1][0], camera->formats[1][1], camera->formats[1][2], false, camera->fov) };
 
 #ifdef HAKIOS_CAMERA_N104
-	s->formats = scioncam_n104_formats(camera->sensor, camera->name, camera->fov, format);
+	s->formats = scioncam_formats(camera->sensor, camera->name, camera->fov, format);
 #endif
 	s->formats = s->formats != NULL ? s->formats : CFArrayCreate(NULL, (const void **)f, 2, &kCFTypeArrayCallBacks);
 	s->supported = supported(stream_props, sizeof(stream_props) / sizeof(stream_props[0]));
@@ -2415,10 +2359,18 @@ hakios_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, C
 	 * "Back Dual Camera" (built-in_video:3, wide and tele switched over by zoom) is not made of it
 	 */
 	if (tele_offered()) {
-		if ((stream[2] = stream_create(allocator, &cameras[2], port_tele)) != NULL) {
-			count = 3;
+		if ((stream[count] = stream_create(allocator, &cameras[2], port_tele)) != NULL) {
+			count++;
 		} else {
-			say("the telephoto's stream cannot be made: the back and front cameras only");
+			say("the telephoto's stream cannot be made: the device goes without");
+		}
+	}
+	/* the ultra-wide, a separate camera as well (AVCaptureDeviceTypeBuiltInUltraWideCamera), where the kernel has one */
+	if (port_ultrawide != NULL && kernel_says("kern.hakios.camera_ultrawide", 0) != 0) {
+		if ((stream[count] = stream_create(allocator, &cameras[3], port_ultrawide)) != NULL) {
+			count++;
+		} else {
+			say("the ultra-wide's stream cannot be made: the device goes without");
 		}
 	}
 	if (derived_create(allocator, &device_vtable, device_class_id(), &device) != 0 || device == NULL) {
@@ -2442,12 +2394,8 @@ hakios_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, C
 	}
 	*out = device;
 	hakios_camera_trace_callers("device: made", NULL);
-	if (count == 3) {
-		say("the device made: three streams, the back camera (also the flashlight's), the front one and the back "
-		    "telephoto (kern.hakios.camera_tele %u)", tele_state());
-	} else {
-		say("the device made: two streams, the back camera (also the flashlight's) and the front one%s",
-		    port_tele == NULL ? "" : " (no telephoto: kern.hakios.camera_tele is 0)");
-	}
+	say("the device made: %u streams: the back camera (also the flashlight's), the front one%s%s (kern.hakios.camera_tele %u, its "
+	    "lens %.1fx)", count, tele_offered() ? ", the telephoto" : "", count > 2u + tele_offered() ? ", the ultra-wide" : "", tele_state(),
+	    (double)tele_lens());
 	return 0;
 }

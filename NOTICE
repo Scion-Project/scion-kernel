@@ -84,10 +84,23 @@ In the repository:
   contributors", Anders Madsen), none of its code. The shader instructions, the fences and the job's payload were measured: the
   vendor's compiler and driver were given shaders of this project's own and what they wrote was read. None of their code, and
   nothing they made, is here.
+- What the Pixel 10's GPU is told of a picture (drivers/gpu/pvr/program/hakios.pvr_vdm.h, _ppp.h, _launch.h, _target.h, _pass.h):
+  what most fields are for was read in Mesa's descriptions of older cores (src/imagination/csbgen, "Copyright © 2022" and "2025
+  Imagination Technologies Ltd.", MIT; ppp.xml, pbestate.xml and the job's registers). None of its code is here. The values were
+  measured: the stock driver was given pictures of this project's own with one setting changed at a time, on a computer, and
+  what it would have told the GPU was compared (tools/pvr_graphics_words.h).
+- Pictures and compute for the Pixel 10's GPU (pvr-metal/stream/, drivers/gpu/pvr/program/hakios.pvr_scratch.h and _cdm.h):
+  the order of the lists and most values were measured the same way. Names of a few compute fields, that one size of scratch
+  memory goes for every program that shares a buffer, that a list's piece must stay small, and what has to be stored and loaded
+  when a picture runs out of memory half way are findings of the FreePVR project (github.com/freesilicon: its Mesa branch, MIT,
+  and its specification, Apache-2.0). Facts only; none of its code or text is here.
 - The Pixel 10's GPU instructions (pvr-metal/compiler/isa/): the way to measure them, and the first of them (float add and
   multiply, loads, stores, waits, the end), are the same port's native/metal/isa (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The tables here were measured again for all kinds and share no code with it. The
   words in pvr-metal/tests/pvr_isa_vectors.h are the encodings of instructions this project made up at random.
+  What the core does wrong, and what follows from it for waits and for texels read by number (pvr-metal/compiler/back/pvr_waits.c,
+  compiler/nir/pvr_nir_lower_texture.c): facts from FreeSilicon's Mesa driver (github.com/freesilicon/mesa, MIT) and its notes on the
+  core (github.com/freesilicon/freepvr, Apache-2.0); no code or text of either is here.
 - What the Pixel 10's GPU is told about images and samplers, and where texels are (pvr-metal/state/): measured the same way.
   The vendor's driver was asked for images and samplers of this project's choice and the numbers it wrote were read. The words
   in pvr-metal/tests/pvr_state_test.c and pvr_state_pixels.h are those numbers.
@@ -125,6 +138,12 @@ In the repository:
   (GPL-2.0; github.com/azagramac/pixel10-kernel-aosp 6f689be7fa23 and github.com/GrapheneOS/kernel_pixel a2ac95efc0e9); the meaning of the fields, the
   commands and the sizes from NXP's Wave6 driver (GPL-2.0 or BSD-3; github.com/nxp-imx/linux-imx 95410b04686f). No firmware
   of the codec is here.
+- Facts, not code, for the Pixel 10's temperatures (drivers/power/thermal/lga/, drivers/soc/lga/cpm/hakios.cpm_thermal*.h): the
+  power-management processor's messages, the order Android sends them in and the values it falls back on, and eight pairs of a
+  thermistor's register and its temperature, from Google's thermal modules (GPL-2.0; perf/thermal in
+  github.com/azagramac/pixel10-kernel-aosp). The trip points and settings are the phone's stock device tree's.
+  How fast the chip heats, the answers without a temperature and the CPM's own notices: from omamobile's Linux for phones of this
+  chip (GPL-2.0; github.com/DominicBoettger/linux-omamobile 2bf71ae75c0b, and the text of omamobile's pull request 1545).
 - The Pixel 10's touch screen (docs/pixel10-touch.md, drivers/input/touch/hakios.ft3683u.h, hakios.ft3683u_touch.h and
   hakios.lga_touch.c): that the main CPU can read the chip while the always-on core is idle, and that the data pad's function
   is what shows that core taking the bus, are findings of the same port on a Pixel 10 Pro (MIT, "Copyright (c) 2026 hackios
@@ -216,6 +235,13 @@ In the repository:
   MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own phone; no code of it is here. The registers, pads,
   clock and file names are facts read in Google's published kernel (GPL-2.0), the stock device tree and a public copy of the
   phone's Android (docs/pixel10-bluetooth.md); no code and no firmware of theirs is here.
+- the Pixel 10's modem driver (drivers/modem/s5400/): that the modem's ROM shows itself as 144d:a5a5 behind the first port is a
+  finding of the same Pixel 10 Pro port (Scion-Project/scion-blazer, research/ios26-modem-r1, MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen). That a modem of this kind starts on a Pixel 10a without a word to its power chip, on one lane, and
+  only with its interrupts switched on, is a finding of omamobile (github.com/omamobile): facts from its notes, no code. The order of
+  the lines, the frames and the packet rings are facts read in Google's published modules (GPL-2.0) and the stock device tree; the
+  boot program's, file service's and telephony's messages come from a separate reader's description (docs/pixel10-modem.md). No
+  code and no firmware of theirs is here.
 
 - the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
   authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the

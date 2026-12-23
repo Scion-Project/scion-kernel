@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h
- * and hakios.cpm_rail_on.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h,
+ * hakios.cpm_rail_on.h, hakios.cpm_cam.h and hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -11,9 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.cpm_bt_pad.h"
+#include "hakios.cpm_cam.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
 #include "hakios.cpm_rail_on.h"
+#include "hakios.cpm_thermal_set.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -41,12 +43,23 @@ struct cpm {
 	int32_t lpcm_result;
 	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[64], pad_value[64];
 	unsigned pmic_sets;                     /* anything asked of the PMIC that is not one of the three questions */
+	bool stuck;                             /* a set is answered and does nothing */
+	uint32_t clock_id, clock_hz;            /* the last rate asked for */
+	bool clock_on;
+	unsigned cam_sets, cam_wrong;           /* sets of the cameras', and those that are not on this file's own list */
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
+	uint16_t zone_c[16], ntc_share[16];
+	int8_t thermal_status;
+	int notice_waits;                       /* a notice at every wait */
+	int notices;                            /* thermal notices of its own put in before each response, and at each wait */
+	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
 	uint32_t selector[CPM_PMIC_RAILS];
 	unsigned rail_switches;                 /* a supply turned on or off ... */
 	uint16_t switched[8];                   /* ... which, in order */
 	bool rail_stays_off, rail_refused;
 	/* what it saw */
+	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
+	unsigned ntold;
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
 	uint32_t last[CPM_MSG_WORDS];
@@ -103,6 +116,9 @@ cpm_take(struct cpm *k)
 		return;
 	}
 	uint8_t svc = CPM_HDR_DST(m[0]), ap = CPM_HDR_SRC(m[0]), token = CPM_HDR_TOKEN(m[0]);
+	for (int i = 0; i < k->notices; i++) {          /* type 3, and one of another kind; by hand from the source */
+		put(k, 0x8000156fu, i == 1 ? 1 : 3, 0, 0);
+	}
 	if (k->event_first) {
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), CPM_SS_GPU, CPM_LPB_EVENT_OFF, 0);
 	}
@@ -126,37 +142,77 @@ cpm_take(struct cpm *k)
 			put(k, hdr, CPM_LPB_OK, CPM_LPB_OK, 0);
 		}
 	} else if (svc == CPM_SVC_LPCM) {
+		if (m[1] >> 24 == 5) {
+			k->clock_id = m[1];
+			k->clock_hz = m[2];
+		} else {
+			k->clock_on = m[1] >> 24 == 0;
+		}
 		put(k, hdr, (uint32_t)k->lpcm_result, 0, 0);
 	} else if (svc == CPM_SVC_PMIC) {
 		uint32_t nr = m[1] & 0xffff, v = 0;
 		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
 		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
 		case 0x0103: v = k->selector[nr % CPM_PMIC_RAILS]; break;
-		case 0x0102:
-			k->switched[k->rail_switches++ % 8] = (uint16_t)nr;
-			if (m[2] != 1 || m[3] != 0) {
-				k->pmic_sets++;         /* off, or something else: never asked for */
-			}
-			if (k->rail_refused) {
-				put(k, hdr, 5u << 24 | (m[1] & 0xffffff), 0, 0);
-				return;
-			}
-			if (k->pmic_status == 0 && !k->rail_stays_off) {
-				k->rail_on[nr % CPM_PMIC_RAILS] = m[2];
-			}
-			break;
 		case 0x0301: v = k->pad_direction[nr % 64]; break;
 		case 0x0303: v = k->pad_value[nr % 64]; break;
+		case 0x0104:                            /* 1.85 V, while it is off */
+		case 0x0102:
+			if (nr != 76 && m[1] >> 16 == 0x0102) { /* the USB repeater's and the sensors' */
+				k->switched[k->rail_switches++ % 8] = (uint16_t)nr;
+				if (m[2] != 1 || m[3] != 0) {
+					k->pmic_sets++;         /* off, or something else: never asked for */
+				}
+				if (k->rail_refused) {
+					put(k, hdr, 5u << 24 | (m[1] & 0xffffff), 0, 0);
+					return;
+				}
+				if (k->pmic_status == 0 && !k->rail_stays_off) {
+					k->rail_on[nr % CPM_PMIC_RAILS] = m[2];
+				}
+				break;
+			}
+			k->pmic_sets++;
+			k->cam_sets++;
+			k->cam_wrong += nr != 76 || (m[1] >> 16 == 0x0104 ? m[2] != 65 || k->rail_on[76] : m[2] > 1 || k->selector[76] != 65);
+			if (!k->stuck && nr == 76) {
+				*(m[1] >> 16 == 0x0104 ? &k->selector[76] : &k->rail_on[76]) = m[2];
+			}
+			break;
+		case 0x0302:
+			k->pmic_sets++;
+			k->cam_sets++;
+			k->cam_wrong += m[2] != 1;
+			k->pad_direction[nr % 64] = m[2];
+			break;
 		case 0x0304:
 			k->pmic_sets++;
 			if ((nr == 38 || nr == 39) && m[2] <= 1 && m[3] == 0) {
 				k->bt_sets++;
+				k->pad_value[nr] = m[2];
+			} else if (nr < 64 && !k->stuck) {
+				k->cam_sets++;
+				k->cam_wrong += k->pad_direction[nr] != 1 || m[2] > 1;
 				k->pad_value[nr] = m[2];
 			}
 			break;
 		default: k->pmic_sets++;
 		}
 		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
+	} else if (svc == 0x15 && ap == 0x6f) {         /* the thermal service, by hand from the sources */
+		uint32_t cmd = m[1] & 0xff, which = m[1] >> 16 & 0xff, v = 0;
+		int8_t stat = k->thermal_status;
+		if (cmd == 1) {
+			v = 0xabcd0000u | k->zone_c[which % 16];
+		} else if (cmd == 9) {
+			v = 0xabcd0000u | k->ntc_share[which % 16];
+		} else {
+			if (k->thermal_refuses >= 0 && (int)k->ntold == k->thermal_refuses) {
+				stat = -17;
+			}
+			memcpy(k->told[k->ntold++ % 256], &m[1], 3 * sizeof(uint32_t));
+		}
+		put(k, hdr, (uint32_t)(uint8_t)stat << 24 | (which & 0xff) << 16 | cmd, v, 0);
 	} else {
 		put(k, hdr, CPM_LPB_FAIL, 0, 0);
 	}
@@ -213,6 +269,9 @@ wait_us(void *ctx, uint32_t us)
 	struct cpm *k = ctx;
 	(void)us;
 	k->waits++;
+	if (k->notice_waits && k->resp.waiting == 0) {
+		put(k, 0x8000156fu, 3, 0, 0);
+	}
 	if (k->end_in > 0 && --k->end_in == 0) {
 		k->lpb_state[k->end_ss % CPM_LPB_SUBSYSTEMS] = k->end_event == CPM_LPB_EVENT_ON ? 3 : 0;
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), k->end_ss, k->end_event, 1234);
@@ -231,6 +290,7 @@ make(struct cpm *k, struct cpm_client *c)
 	k->resp.next = 2;
 	k->req.msg[5 * CPM_MSG_WORDS] = 0xdeadbeef;
 	k->want_seq = 9;
+	k->thermal_refuses = -1;
 	c->req = (struct mba_q){ blk_rd, blk_wr, &k->req, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(32, CPM_MSG_WORDS), 0 };
 	c->resp = (struct mba_q){ blk_rd, blk_wr, &k->resp, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(16, CPM_MSG_WORDS), 0 };
 	c->wait_us = wait_us;
@@ -337,6 +397,8 @@ call_tests(void)
 	CHECK(cpm_clock_auto(&c, 5, 3, true, POLLS) == NULL && k.last[1] == 0x00030502u && k.last[2] == 2, "a clock the CPM may gate by itself");
 	CHECK(cpm_clock_auto(&c, 5, 3, false, POLLS) == NULL && k.last[1] == 0x01030502u && k.last[2] == 2, "and may not");
 	CHECK(cpm_domain(&c, CPM_PD_HSIO_N, CPM_PD_HSIO_PCIE, true, POLLS) == NULL && k.last[1] == 0x01010201u && k.last[2] == 0, "a power domain inside a subsystem on");
+	CHECK(cpm_level(&c, CPM_LPCM_ISPFE, 0, POLLS) == NULL && k.last[1] == 0x00001a00u && k.last[2] == 0, "a block at its fastest");
+	CHECK(cpm_level(&c, CPM_LPCM_ISPFE, 5, POLLS) == NULL && k.last[1] == 0x00051a00u, "and at another level");
 	CHECK(cpm_domain(&c, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, false, POLLS) == NULL && k.last[1] == 0x00010101u, "and one off");
 	k.lpcm_result = -8;
 	CHECK(IS(cpm_reset(&c, 9, 9, true, POLLS), "invalid arguments"), "LPCM's refusal named");
@@ -563,6 +625,77 @@ sensor_rail_tests(void)
 	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
+/* the cameras' five pads, their one supply at its one voltage, and their clocks' one rate */
+static void
+cam_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	static const uint8_t pads[] = { 2, 5, 8, 9, 15 };
+	make(&k, &c);
+	CHECK(IS(cpm_cam_pad(&c, 8, true, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing set before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	for (unsigned i = 0; i < sizeof(pads); i++) {
+		CHECK(cpm_cam_pad(&c, pads[i], true, POLLS) == NULL && k.pad_direction[pads[i]] == 1 && k.pad_value[pads[i]] == 1, "a pad driven high");
+		CHECK(cpm_cam_pad(&c, pads[i], false, POLLS) == NULL && k.pad_value[pads[i]] == 0, "and low");
+	}
+	unsigned before = k.requests;
+	for (unsigned nr = 0; nr < 0x10000; nr++) {
+		if (memchr(pads, (int)nr, sizeof(pads)) != NULL && nr < 256) {
+			continue;
+		}
+		if (!IS(cpm_cam_pad(&c, (uint16_t)nr, true, POLLS), "not one of the cameras' pads: not sent")) {
+			CHECK(false, "another pad");
+			break;
+		}
+	}
+	CHECK(k.requests == before && k.cam_wrong == 0 && k.bt_sets == 0, "no other pad is ever asked for");
+	k.stuck = true;
+	CHECK(IS(cpm_cam_pad(&c, 9, true, POLLS), "the PMIC's pad did not take the level"), "a pad that does not move: said");
+	k.stuck = false;
+
+	unsigned writes = k.cam_sets;
+	k.selector[55] = 105;                   /* the boot loader's count: 1.85 V there */
+	k.selector[76] = 60;
+	CHECK(IS(cpm_cam_io(&c, true, POLLS), "the second power chip's supplies are not numbered as this kernel numbers them: not touched") &&
+	    cpm_cam_io(&c, false, POLLS) != NULL && k.cam_sets == writes && k.rail_switches == 0, "another count: nothing written");
+	k.selector[55] = 70;                    /* 0.75 V */
+	CHECK(cpm_cam_io(&c, true, POLLS) == NULL && k.selector[76] == 65 && k.rail_on[76] == 1, "the interface supply: 1.85 V, then on");
+	unsigned sets = k.cam_sets;
+	CHECK(cpm_cam_io(&c, true, POLLS) == NULL && k.cam_sets == sets, "on already: nothing set");
+	k.selector[76] = 60;
+	CHECK(IS(cpm_cam_io(&c, true, POLLS), "the cameras' interface supply is on at another voltage: left alone") && k.cam_sets == sets,
+	    "on at another voltage: left");
+	k.selector[76] = 65;
+	CHECK(cpm_cam_io(&c, false, POLLS) == NULL && k.rail_on[76] == 0 && k.cam_wrong == 0, "off");
+	k.stuck = true;
+	k.selector[76] = 60;
+	CHECK(IS(cpm_cam_io(&c, true, POLLS), "the cameras' interface supply did not take 1.85 V: not switched on") && k.rail_on[76] == 0 && k.cam_wrong == 0,
+	    "a voltage not taken: never switched on");
+	k.selector[76] = 65;
+	CHECK(IS(cpm_cam_io(&c, true, POLLS), "the cameras' interface supply did not switch"), "a supply that does not switch: said");
+	k.stuck = false;
+
+	static const struct { unsigned mclk; uint8_t id; } clocks[] = { { 1, 0x27 }, { 2, 0x28 }, { 3, 0x29 }, { 6, 0x2c } };
+	for (unsigned i = 0; i < 4; i++) {
+		CHECK(cpm_cam_mclk(&c, clocks[i].mclk, true, POLLS) == NULL && k.clock_id == (0x05000402u | (uint32_t)clocks[i].id << 16) &&
+		    k.clock_hz == 24576000 && k.clock_on, "a sensor's clock at its rate, then running");
+		k.clock_hz = 0;
+		CHECK(cpm_cam_mclk(&c, clocks[i].mclk, false, POLLS) == NULL && !k.clock_on && k.clock_hz == 0, "and stopped");
+	}
+	before = k.requests;
+	for (unsigned i = 0; i < 256; i++) {
+		if (i != 1 && i != 2 && i != 3 && i != 6) {
+			CHECK(IS(cpm_cam_mclk(&c, i, true, POLLS), "not one of the cameras' clocks: not sent"), "another clock");
+		}
+	}
+	CHECK(k.requests == before && k.rail_switches == 0, "no other clock is ever asked for, and no other supply was switched");
+	k.pmic_status = 5;
+	CHECK(IS(cpm_cam_pad(&c, 8, true, POLLS), "the CPM does not allow this kernel that of the PMIC") && c.started, "not permitted: said");
+}
+
+#include "lga_cpm_thermal_test.h"
+
 int
 main(void)
 {
@@ -573,6 +706,10 @@ main(void)
 	usb_rail_tests();
 	rail_step_tests();
 	sensor_rail_tests();
+	cam_tests();
+	notice_tests();
+	thermal_read_tests();
+	thermal_set_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

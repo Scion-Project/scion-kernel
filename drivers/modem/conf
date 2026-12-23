@@ -15,6 +15,12 @@ driver MODEM
 	help    the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1,
 	help    the SIM and the network registration. Research; needs fw-modem/ from the phone
 
+driver CELL
+	file    bsd/dev/hakios.cell_pdp.c
+	file    bsd/dev/hakios.cell_info.c
+	help    what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and
+	help    kern.hakios.cp for user space. Does nothing by itself: SHANNON (the Galaxy S9) or S5400 (the Pixel 10) uses it
+
 driver SHANNON
 	file    bsd/dev/hakios.shannon.c
 	file    bsd/dev/hakios.shannon_ctl.c
@@ -26,6 +32,7 @@ driver SHANNON
 	file    bsd/dev/hakios.shannon_pdp.c
 	file    bsd/dev/hakios.shannon_data.c
 	file    bsd/dev/hakios.shannon_sysctl.c
+	requires CELL
 	default n
 	help    the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its
 	help    mailbox and the RADIO partition's table of contents; 2 its image copied from RADIO, read only and as it is,
@@ -37,3 +44,21 @@ driver SHANNON
 	help    requests are not answered. Only where the CP's memory is not XNU's: the ios-27 tree, and the 16.5 line since
 	help    its loader moves the payload out of it and keeps it out of XNU's RAM (xnuloader/platforms/starlte.c). The driver
 	help    checks that itself and does nothing otherwise. Off unless asked
+
+driver S5400
+	file    bsd/dev/hakios.s5400.c
+	file    bsd/dev/hakios.s5400_hw.c
+	file    bsd/dev/hakios.s5400_files.c
+	file    bsd/dev/hakios.s5400_start.c
+	file    bsd/dev/hakios.s5400_link.c
+	file    bsd/dev/hakios.s5400_radio.c
+	file    bsd/dev/hakios.s5400_gnss.c
+	requires CELL UFS VENDOR_FILE LGA_CPM LGA_GPIO LGA_PCIE
+	default n
+	help    the Pixel 10's modem, Samsung's S5400 on PCIe port 0. s5400=1 a look at its lines; 2 its files, read only, from
+	help    the phone's own modem partition, EFS and /vendor; 3 its power and its ROM on the link; 4 its boot loader; 5 its
+	help    whole image, to "ready"; each of them off again at its end; 6 kept, its files served, started again after a crash
+	help    (three times); 7 the GPS chip's firmware handed over; 8 the telephone: registration and a data context as pdp_ip0.
+	help    From 3 on it needs s5400_power=1, for the radio s5400_radio=1, for data s5400_apn=. What the modem writes stays in
+	help    memory: nothing of the phone's is ever written. No texts, no calls, NO EMERGENCY CALLS. Needs lga_cpm=3,
+	help    lga_gpio=2 and the phone's storage. Off until asked for. Not run on a phone (docs/pixel10-modem.md)

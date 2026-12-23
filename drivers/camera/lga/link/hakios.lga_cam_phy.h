@@ -1,0 +1,126 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * The settings of the PHYs behind the Pixel 10's camera links, as data: a four-lane D-PHY link has a pair of PHYs (the
+ * first carries the clock too), a C-PHY link of three trios has one. They are written in the order given, before the PHY
+ * runs. What the values mean is known only for a few; they are the stock settings of the production chip for its
+ * equaliser setting 5, and stay as they are.
+ *
+ * Offsets are inside LGA_FE_LINKS (hakios.lga_fe.h). A D-PHY entry has two values, one for links up to 1500 Mb/s a lane
+ * and one for faster ones. One value goes with the rate itself (lga_dphy_rate()): only for the rates it is known for,
+ * any other is refused.
+ *
+ * Sources: read from the phone's own camera library by a separate reader, who wrote the numbers down; nobody who wrote
+ * this file has opened it. Not run on a phone.
+ */
+#ifndef _HAKIOS_LGA_CAM_PHY_H_
+#define _HAKIOS_LGA_CAM_PHY_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define LGA_DPHY_FAST_MBPS      1500u
+
+struct lga_phy_set {
+	uint32_t at;
+	uint16_t slow, fast;
+};
+
+#define ALL(at, v)              { at, v, v }
+#define TWO(at, slow, fast)     { at, slow, fast }
+
+/* before the rate's own value goes to LGA_DPHY_RATE_AT */
+#define LGA_DPHY_RATE_AT        0x8388cu
+/* the three data lanes' and the three clocks' registers, a group each */
+#define LANES(o, a, b, c)       ALL(0x84100 + (o), a), ALL(0x84900 + (o), b), ALL(0x85100 + (o), c)
+#define LANES2(o, slow, fast)   TWO(0x84100 + (o), slow, fast), TWO(0x84900 + (o), slow, fast), TWO(0x85100 + (o), slow, fast)
+#define DRIVE(o, v)             ALL(0x8c000 + (o), v), ALL(0x8c800 + (o), v), ALL(0x8e000 + (o), v)
+#define DRIVE2(o, slow, fast)   TWO(0x8c000 + (o), slow, fast), TWO(0x8c800 + (o), slow, fast), TWO(0x8e000 + (o), slow, fast)
+
+static const struct lga_phy_set lga_dphy_first[] = {
+	ALL(0x83028, 0x30), ALL(0x83040, 0x2f), ALL(0x873c8, 0x444), ALL(0x873c0, 0x1bfd), ALL(0x83044, 0x233), ALL(0x83018, 0x27),
+	ALL(0x83098, 0x1f4), ALL(0x83144, 0xc), ALL(0x83148, 0x833), ALL(0x83808, 0x320), ALL(0x8380c, 0x1b), ALL(0x83814, 0xfe2f),
+	ALL(0x83818, 0x17ef), ALL(0x83820, 0x105), ALL(0x83008, 0x5), ALL(0x83900, 0x26), ALL(0x83940, 0x7), ALL(0x83804, 0x99),
+	ALL(0x87080, 0x0), ALL(0x87084, 0x400), ALL(0x8708c, 0x43b6), ALL(0x87098, 0x7000), ALL(0x87094, 0x4000), ALL(0x87124, 0xcc),
+	ALL(0x87090, 0x1a92), ALL(0x870ac, 0x4), ALL(0x87100, 0xde), ALL(0x8711c, 0x0), TWO(0x8301c, 0x68, 0x28), ALL(0x83020, 0x50),
+	ALL(0x83880, 0xbf), ALL(0x8389c, 0x1113), ALL(0x838a0, 0x2026), ALL(0x83888, 0x4b26), ALL(0x83890, 0xa), ALL(0x83898, 0xa),
+	ALL(LGA_DPHY_RATE_AT, 0), ALL(0x83884, 0x3000), TWO(0x83894, 0x0, 0x1000), ALL(0x838a4, 0x8000),
+	LANES(0x08, 0x1000, 0x1001, 0x1000), LANES(0x24, 0, 0, 0), DRIVE(0x100, 0x163d), ALL(0x87118, 0x9), LANES2(0x34, 0x1002, 0x1000),
+	LANES(0x28, 0x2bd, 0x285, 0x2bd), LANES(0x2c, 0x4, 0x4, 0x4), DRIVE(0x200, 0x1c), DRIVE2(0x004, 0xa, 0x4), DRIVE(0x108, 0x0),
+	DRIVE(0x21c, 0x1b06), DRIVE(0x218, 0x0),
+	ALL(0x830ac, 0x2), ALL(0x830b8, 0x18), ALL(0x870a0, 0x2599), ALL(0x8709c, 0x7800), ALL(0x838d8, 0x3),
+	LANES2(0x40, 0x18, 0x1b), LANES2(0x38, 0x400a, 0x4000),
+};
+/* the second PHY of a pair has no clock lane, and other values here */
+#define LGA_DPHY_SECOND_AT      0x84940u
+#define LGA_DPHY_SECOND_SLOW    0x0
+#define LGA_DPHY_SECOND_FAST    0x3
+
+/* then the skew table, twice through one register, and the rest */
+#define LGA_DPHY_SKEW_AT        0x87fc0u
+#define LGA_DPHY_SKEWS          128u
+
+static const struct lga_phy_set lga_dphy_last[] = {
+	ALL(0x83894, 0x1133), LANES(0x0c, 0x110, 0x110, 0x110), LANES(0x10, 0x800, 0x800, 0x800), LANES(0x00, 0x100, 0x100, 0x100),
+	DRIVE(0x20c, 0x27ff), DRIVE(0x210, 0xffff), DRIVE(0x204, 0x4009), DRIVE(0x208, 0x1a99), DRIVE(0x224, 0x0), DRIVE(0x230, 0x6),
+	DRIVE(0x214, 0x0), DRIVE(0x228, 0xf), DRIVE(0x22c, 0x1e),
+};
+
+static inline uint16_t
+lga_dphy_skew(unsigned n)
+{
+	static const uint8_t step[32] = {
+		0x04, 0x0c, 0x14, 0x1c, 0x23, 0x29, 0x30, 0x3a, 0x45, 0x4a, 0x50, 0x5a, 0x65, 0x69, 0x72, 0x7a,
+		0x85, 0x89, 0x90, 0x9a, 0xa4, 0xac, 0xb4, 0xbc, 0xc4, 0xcc, 0xd4, 0xdc, 0xe4, 0xec, 0xf4, 0xfc,
+	};
+	const uint16_t v = (uint16_t)(1u << 10 | (n / 32) << 8 | step[n % 32]);
+	return v == 0x630 ? 0x632 : v == 0x729 ? 0x72a : v;     /* the two that are off the pattern */
+}
+
+/* a rate's own value; 0: not known for that rate */
+static inline uint16_t
+lga_dphy_rate(uint32_t mbps)
+{
+	static const struct { uint16_t from, to; uint16_t value; } known[] = {
+		{ 1, 1500, 0x76 }, { 1665, 1665, 0x83 }, { 2000, 2010, 0x9d }, { 2021, 2021, 0x9e }, { 2030, 2030, 0x9f },
+	};
+	for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+		if (mbps >= known[i].from && mbps <= known[i].to) {
+			return known[i].value;
+		}
+	}
+	return 0;
+}
+
+/* the C-PHY of the main camera's link, for its 2740 Msym/s a trio, the one rate known */
+#define LGA_CPHY_MSPS           2740u
+#define TRIOS(o, v)             TRIOS5(o, v, v, v, v, v)
+#define TRIOS5(o, a, b, c, d, e) ALL(0x24100 + (o), a), ALL(0x24900 + (o), b), ALL(0x25100 + (o), c), ALL(0x25900 + (o), d), ALL(0x26100 + (o), e)
+#define CLOCKS(o, v)            ALL(0x34000 + (o), v), ALL(0x34800 + (o), v), ALL(0x35000 + (o), v)
+#define PAIRS(o, v)             ALL(0x24200 + (o), v), ALL(0x24a00 + (o), v), ALL(0x25200 + (o), v)
+
+static const struct lga_phy_set lga_cphy[] = {
+	ALL(0x23028, 0x30), ALL(0x23040, 0x2f), ALL(0x273c8, 0x444), ALL(0x273c0, 0x1bfd), ALL(0x23044, 0x233), ALL(0x23018, 0x27),
+	ALL(0x23098, 0x1f4), ALL(0x23140, 0x0), ALL(0x23144, 0xc), ALL(0x23148, 0x833), ALL(0x23808, 0x320), ALL(0x2380c, 0x1b),
+	ALL(0x23814, 0xfe2f), ALL(0x23818, 0x17ef), ALL(0x23820, 0x105), ALL(0x23008, 0x5), ALL(0x23900, 0x26), ALL(0x23940, 0x7),
+	ALL(0x23804, 0x99), ALL(0x27080, 0x0), ALL(0x27084, 0x400), ALL(0x27098, 0x7000), ALL(0x27094, 0x4000), ALL(0x2708c, 0x43b6),
+	ALL(0x27090, 0x1a92), ALL(0x270ac, 0xc), ALL(0x27100, 0x4000), ALL(0x27118, 0x89), TRIOS(0x34, 0x1000), TRIOS(0x2c, 0x0),
+	ALL(0x230ac, 0x802), ALL(0x230b8, 0x8), ALL(0x2301c, 0x68), ALL(0x2711c, 0x155), ALL(0x23020, 0x10), CLOCKS(0x108, 0x0),
+	ALL(0x238b0, 0x213), ALL(0x230c0, 0x3), ALL(0x230c4, 0x26), ALL(0x230d4, 0x26), ALL(0x230cc, 0xa), TRIOS5(0x08, 1, 0, 1, 1, 0),
+	CLOCKS(0x00, 0xf0), ALL(0x270a0, 0x2599), ALL(0x2709c, 0x7800), ALL(0x238d8, 0xb), PAIRS(0x08, 0x5), PAIRS(0x04, 0xfffb),
+	PAIRS(0x00, 0x164a), CLOCKS(0x100, 0x173d), CLOCKS(0x200, 0x67), TRIOS(0x28, 0x2bd), TRIOS(0x20, 0x0), ALL(0x230c8, 0x187),
+	TRIOS(0x38, 0x4000), TRIOS(0x24, 0x0),
+};
+
+#undef ALL
+#undef TWO
+#undef LANES
+#undef LANES2
+#undef DRIVE
+#undef DRIVE2
+#undef TRIOS
+#undef TRIOS5
+#undef CLOCKS
+#undef PAIRS
+
+#endif /* _HAKIOS_LGA_CAM_PHY_H_ */

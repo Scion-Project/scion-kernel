@@ -21,7 +21,7 @@ driver CPUFREQ
 
 standard bsd/dev/hakios.thermal_provider.c
 	help    the SoC's temperature, whichever phone: the driver that reads the sensors registers (hakios_thermal_register),
-	help    and kern.hakios.thermal_* and hakios_thermal_max_mc() read it; THERMAL and EXYNOS_TMU both register
+	help    and kern.hakios.thermal_* and hakios_thermal_max_mc() read it; THERMAL, EXYNOS_TMU and LGA_THERMAL register
 
 driver PERFCTL
 	file    bsd/dev/hakios.perfctl.c
@@ -92,6 +92,19 @@ driver EXYNOS_TMU
 	help    (tmu=1), published as kern.hakios.temp.* and the POCO's kern.hakios.thermal_* (tmu=2), and the run ended or the
 	help    phone powered off when a zone or the battery is too hot (tmu=3; tmu_stop=, tmu_batt_stop=, tmu_off=1); the
 	help    Galaxy S8's the same way, the Exynos 8895's two blocks and its zones' sensors from its SoC's table
+
+driver LGA_THERMAL
+	file    bsd/dev/hakios.lga_thermal.c
+	file    bsd/dev/hakios.lga_thermal_act.c
+	file    bsd/dev/hakios.lga_thermal_watch.c
+	requires LGA_CPM
+	default n
+	help    the Pixel 10's temperatures, asked of the Tensor G5's power-management processor (lga_cpm=3): lga_thermal=1 one
+	help    look in the log; 2 readings all the time, kern.hakios.thermal_*, the pressure for iOS, the largest cores left idle
+	help    when it is hot and the phone shut down at the stock device tree's limit; 3 the board's thermistors switched on
+	help    in the CPM first; 4 the CPM's own governor given the stock settings. lga_thermal_stop= and
+	help    lga_thermal_cut= only lower the limits.
+	help    Off by default; not run on a phone
 
 driver EXYNOS_POWEROFF
 	file    bsd/dev/hakios.exynos_poweroff.c

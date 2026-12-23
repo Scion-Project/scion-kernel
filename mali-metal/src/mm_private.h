@@ -6,6 +6,10 @@
 #include <pthread.h>
 
 #include "mali_metal.h"
+#include "mesa/air_function.h"
+#include "mesa/shader_cache.h"
+#include "support/bo_cache.h"
+#include "support/uses.h"
 
 #include "genxml/gen_macros.h"
 #include "compiler/pan_compiler.h"
@@ -22,25 +26,6 @@
 
 /* A bump allocator over GPU buffers, the pool Mesa's pan_pool_alloc_* draw from. Device-lifetime objects (packed
  * pipeline state, texture descriptors, shader code) and per-pass transient descriptors each have one. */
-/* N11: the buffers of finished passes, kept for the next ones, so a steady frame makes no kernel buffer (N10.2 on the
- * phone: 1807 creates of 366 us each per 10 s, every pass creating and closing its 64 KiB descriptor buffers). A
- * buffer comes back only from a command buffer that completed cleanly (a faulted or timed-out job may still write
- * it); the cache keeps at most `limit` bytes, the oldest given back to the kernel first. */
-struct mm_bo_cache {
-   pthread_mutex_t lock;
-   struct mm_gpu *gpu;
-   struct mm_bo *bos; /* oldest first */
-   unsigned n, cap;
-   uint64_t bytes, limit;
-   uint64_t creates, reuses, trims; /* kernel buffers made for passes, taken from the cache, given back over the limit */
-   /* P3: the buffers live passes own, by GPU address (open addressing, 0 empty): a buffer handed to a second pass, or
-    * put in the cache twice, is refused and counted instead (the 22-minute fault of N12.1 looked like two passes
-    * writing one buffer) */
-   uint64_t *owned;
-   unsigned owned_cap, owned_n;
-   uint64_t double_owned, double_put;
-};
-
 struct mm_pool {
    struct pan_pool base;
    struct mm_gpu *gpu;
@@ -104,8 +89,8 @@ struct mm_device {
    struct mm_pool state; /* pipelines, textures, samplers: packed once */
    struct mm_pool code;  /* shader binaries: executable, never across a 16 MB line */
    struct mm_bo_cache bo_cache; /* passes' descriptor buffers, recycled (N11) */
-   char cache[512];      /* <the frontend's cache>/mali-metal, or empty: compiled AIR shaders (src/air.c) */
-   unsigned cache_hits, cache_stores, air_compiles;
+   struct mm_shader_cache cache; /* compiled AIR shaders, in <the frontend's cache>/mali-metal (src/air.c) */
+   unsigned air_compiles;
    unsigned cache_upgrades; /* P7: entries compiled again for their constant buffers' extents (mm_ubo_ext) */
    /* The device's tables of shaders, made on whichever thread first needs one (pipelines are made on several threads,
     * passes encoded on others): under tables_lock. Each grows as needed. */
@@ -209,7 +194,7 @@ struct mm_switches {
    char skip_pipelines[256]; /* MM_SKIP_PIPELINES: draws whose functions' names contain one of these (comma list) */
    uint32_t draw_limit, pass_limit; /* MM_DRAW_LIMIT (a pass's first N draws), MM_PASS_LIMIT (a command buffer's) */
    unsigned skip_instanced, skip_indexed, skip_blend_shaders, skip_textured, no_tiler;
-   uint64_t tiler_heap_bytes, log_max_bytes;
+   uint64_t tiler_heap_bytes;
    unsigned hang_reports; /* MM_HANG_REPORTS: how many unfinished passes a process reports (1) */
    unsigned lazy_heap;    /* MM_LAZY_HEAP=1: the tiler heap and the sample positions at the first render pass */
    unsigned idle_heap;    /* MM_IDLE_HEAP=1: the tiler heap given back at deep idle, memory pressure and the background */
@@ -244,10 +229,7 @@ struct mm_pass {
    struct mm_dispatch_report dbg_dispatch[8];
    uint32_t hierarchy_mask;
    const struct mm_image *load_images[PAN_MAX_RTS]; /* MTLLoadActionLoad: the images the frame shader reads */
-   struct mm_range *uses;                            /* what the pass reads and writes (mm_pass_uses): grown */
-   unsigned nr_uses, cap_uses;
-   bool uses_all;                                    /* out of memory for uses: every imported buffer is synced */
-   bool uses_dirty;                                  /* unsorted/unmerged uses appended in O(1); coalesced in end/uses */
+   struct mm_uses uses;                              /* what the pass reads and writes (mm_pass_uses) */
    uint64_t zero_ubo_gpu;                            /* shared 16 zero bytes for unused UBO slots in this pass */
    struct mm_draw_stats stats;                       /* P5: what its draws copied and read (mm_pass_draw_stats) */
    uint64_t frame_shader_code;                       /* the pre-frame shader the pass used, 0: none */
@@ -330,6 +312,10 @@ extern unsigned mm_swizzle_mutation; /* tests: 1 drops a texture's swizzle (the 
 bool mm_pass_frame_shaders(struct mm_pass *pass, struct pan_fb_frame_shaders *out);
 /* src/shaders.c */
 struct nir_shader;
+/* A held format's conversion (held/conv.h), its key a pipeline's MM_FS_CONVERT */
+struct mm_conv_key;
+bool mm_conv_compile(struct mm_device *dev, const struct mm_conv_key *key, const struct pan_varying_layout *vs_layout,
+                     struct mm_shader *out);
 /* A built-in function's NIR compiled as mm_compile_builtin's are (src/shaders.c); the NIR is freed */
 bool mm_compile_nir(struct mm_device *dev, struct nir_shader *nir, const struct pan_varying_layout *vs_layout,
                     struct pan_varying_layout *vs_layout_out, struct mm_shader *out);
