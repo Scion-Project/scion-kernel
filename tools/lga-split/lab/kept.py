@@ -161,7 +161,7 @@ def kept():
         print('asking the kernel all the same for %.2f GiB' % less)
         try:
             lab.ask(lab.size(dev) - int(less * layout.GIB))
-            said = 'went through'
+            said = 'went through, %d blocks now' % lab.size(dev)
         except RuntimeError as e:
             said = str(e)
         lab.run('umount', lab.AT, ok=True)

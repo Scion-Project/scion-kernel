@@ -147,7 +147,8 @@ def shrink(dev, blocks):
 
 
 def ask(blocks):
-    """The kernel's own shrink, whatever the volume is."""
+    """The kernel's own shrink, whatever the volume is. A size that is no whole number of segments it refuses at once, so it never gets one."""
+    blocks = blocks // layout.SEGMENT * layout.SEGMENT
     f = os.open(AT, os.O_RDONLY)
     try:
         fcntl.ioctl(f, RESIZE, struct.pack('<Q', blocks))

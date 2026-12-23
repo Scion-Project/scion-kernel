@@ -31,9 +31,10 @@ aliasing). So the split comes with a wipe of Android, and is done on an empty ph
 Google's `make_f2fs` skips it when it empties the devices ("Skip Discarding as aliased") and only marks its room as used. In the lab, with
 Google's own image in the partition, not one block of it was written or discarded through all of it (`lab/untouched.py`).
 
-**What it costs: every later change of the size is a wipe of Android too.** A volume of two partitions gives nothing up: the kernel's shrink
-refuses (EINVAL), or, on a disk as large as the phone's, stopped the whole filesystem (EIO). `f2fs.py` refuses such a volume before anything is asked of the kernel (`one_device`), `grow` too, and
-`split.py` refuses a table that is already split another way. The way to another size is `restore`, then `split` with the new one.
+**What it costs: every later change of the size is a wipe of Android too.** A volume of two partitions gives nothing up. Asked for more than
+the AI partition holds, the kernel refuses (EINVAL); asked for less, it stops the whole filesystem (EIO; the files were right after a restart).
+`f2fs.py` refuses such a volume before anything is asked of the kernel (`one_device`), `grow` too, and `split.py` refuses a table that is already
+split another way. The way to another size is `restore`, then `split` with the new one.
 
 `--drop-ai` is the other choice: the partition's entry goes, its contents are lost, Android makes `/data` of `userdata` alone, and
 then its end can move without a wipe. The chapters on shrinking and growing below are about that case only.
