@@ -158,7 +158,7 @@ then Trusty's interrupt are what is left.
 `tools/lga-aoc-test.sh` runs the driver as it is, all of its files, on a computer with real threads, against a made-up phone: a power
 processor, a trusted service, a security processor that checks what it is given, a vendor partition with a made-up image, and a
 firmware that writes its tables, answers, says nothing, answers nonsense, rings without end, or crashes. 27 scenarios, under the address,
-undefined-behaviour and thread sanitizers. Then 78 mistakes are put into the driver one at a time, and each has to be noticed. The request to
+undefined-behaviour and thread sanitizers. Then 77 mistakes are put into the driver one at a time, and each has to be noticed. The request to
 the security processor has its own test (`tools/lga-gsa-test.sh`).
 
 That shows the order, the locking, the bounds, and what happens when something fails. It cannot show that the real firmware does what
