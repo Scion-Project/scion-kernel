@@ -199,4 +199,16 @@ mistake $H '	if (status & DC9X00_BE_OUT0_UNDERRUN) {
 		events |= DISP_EV_UNDERRUN;
 	}' '' 'an underrun not reported'
 mistake $H '		events |= DISP_EV_FRAME_START;' '		events |= DISP_EV_FRAME_DONE;' 'a frame start reported as its end'
+# somebody else's surface
+mistake $H '	if (smmu_state != DC9X00_SMMU_OFF) {
+		return "the controller reads memory' '	if (smmu_state == DC9X00_SMMU_ON) {
+		return "the controller reads memory' 'a surface shown while the SMMU is between on and off'
+mistake $H 'if ((gbpa & DC9X00_SMMU_GBPA_ABORT) != 0) {' 'if (gbpa == DC9X00_SMMU_GBPA_ABORT + 1u) {' 'a surface the SMMU would refuse'
+mistake $R '#define  DC9X00_SMMU_GBPA_ABORT         (1u << 20)' '#define  DC9X00_SMMU_GBPA_ABORT         (1u << 12)' 'the wrong bit for a refusal'
+mistake $H 'if (address == 0 || (address & (DC9X00_SCAN_ALIGN - 1u)) != 0) {' 'if ((address & (DC9X00_SCAN_ALIGN - 1u)) != 0) {' 'a surface at address 0'
+mistake $H '#define DC9X00_SCAN_ALIGN       256u' '#define DC9X00_SCAN_ALIGN       128u' 'a surface on 128 bytes'
+mistake $H '#define DC9X00_SCAN_ALIGN       256u' '#define DC9X00_SCAN_ALIGN       512u' 'a surface on 256 bytes refused'
+mistake $H 'if (((end - 1u) >> 32) > LGA' 'if (((end - end + address) >> 32) > LGA' 'a surface whose end is past what the controller can address'
+mistake $H 'if (((end - 1u) >> 32) > LGA' 'if ((end >> 32) > LGA' 'the last place in memory refused'
+mistake $H '(stride & (DC9X00_SCAN_ROW_ALIGN - 1u)) != 0) {' '(stride & 3u) != 0) {' 'rows that are not whole 64s'
 echo "dc9x00-test: $n mistakes, all caught"

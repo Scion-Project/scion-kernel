@@ -57,6 +57,8 @@
 #define DC9X00_SMMU_CR0                 0x020u
 #define DC9X00_SMMU_CR0ACK              0x024u
 #define  DC9X00_SMMU_CR0_SMMUEN         (1u << 0)
+#define DC9X00_SMMU_GBPA                0x044u          /* what becomes of an access while the SMMU is off (Arm IHI 0070, SMMU_GBPA) */
+#define  DC9X00_SMMU_GBPA_ABORT         (1u << 20)      /* it is refused */
 
 /*
  * Every register this kernel may store to, and no other: a layer's switch and its buffer (address, its high byte, the

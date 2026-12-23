@@ -288,6 +288,9 @@ debug	k
 decmpfs_lz4	k
 decmpfs_path	k
 devsh	k
+disp_idle_hz	k
+disp_idle_ms	k
+disp_scanout	k
 display_probe	k
 dl_max	u
 dpu_probe	k

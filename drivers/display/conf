@@ -12,7 +12,11 @@ standard bsd/dev/hakios.disp_core.c
 	help    another; the display service presents frames, counts refreshes, puts the panel to sleep and sets its rate
 	help    through hakios_disp_*() and does not know which phone it is on. Where the controller's frames are started by
 	help    software (a command-mode panel) the core paces them: one a refresh, on the panel's tearing-effect pulse
-	help    when the controller reports it and on a timer when not (hakios.disp_pacing.h)
+	help    when the controller reports it and on a timer when not (hakios.disp_pacing.h). With disp_scanout=2 it shows
+	help    iOS's own finished surfaces instead of a copy where the controller can read them, and gives each back once the
+	help    next is on the panel (hakios.disp_flip.h; disp_scanout=1 only looks and says whether it could);
+	help    disp_idle_hz=60 rests the panel at that rate while nothing changes. Both off by default, not run on a phone:
+	help    docs/pixel10-scanout.md
 
 driver EXYNOS_DPU
 	file    bsd/dev/hakios.exynos_dpu.c
