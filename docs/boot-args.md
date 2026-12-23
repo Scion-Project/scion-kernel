@@ -1122,7 +1122,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweet_amfi_debug` | K | `sweet_amfi.c` | `CONFIG_SWEET_AMFI_DEBUG` |  |
 | `sweetafc` | K | `starlte_charger.c` | `CONFIG_SWEETAFC` |  |
 | `sweetbattery` | K | `SweetBattery.cpp` | `CONFIG_SWEETBATTERY` |  |
-| `sweetc2` | K | `sweet_c2.c` | `CONFIG_SWEETC2` |  |
+| `sweetc2` | K | `hakios.lga_idle_guard.c`, `sweet_c2.c` | `CONFIG_SWEETC2` |  |
 | `sweetc2cpu` | K | `sweet_c2.c` | `CONFIG_SWEETC2CPU` |  |
 | `sweetc2delay` | K | `sweet_c2.c` | `CONFIG_SWEETC2DELAY` |  |
 | `sweetc2dry` | K | `sweet_c2.c` | `CONFIG_SWEETC2DRY` |  |

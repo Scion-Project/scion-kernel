@@ -89,6 +89,12 @@ driver MAX77779
 	help    reading every max77779_s seconds (5). Read only: nothing of the gauge or the charger is written. Not run on
 	help    a phone
 
+driver LGA_IDLE_GUARD
+	file    bsd/dev/hakios.lga_idle_guard.c
+	default n
+	help    the Pixel 10's idle cores held on, whatever sweetc2= asks, in a kernel or behind a boot shim that cannot bring a core
+	help    back that was switched off: said in the log. Without sweetc2= it does nothing
+
 driver EXYNOS_TMU
 	file    bsd/dev/hakios.exynos_tmu.c
 	requires EXYNOS_POWEROFF
