@@ -126,8 +126,8 @@ test_texture_sizes(void)
          "queries\"; sizes 0x%x, table %d): %s", fok ? fsh.texture_sizes : 0, fok ? fsh.table_ubo : 0,
          mm_last_error());
    CHECK(vok && vsh.texture_sizes == 0, "the vertex function queries nothing");
-   const unsigned hits = mdev->cache_hits;
-   CHECK(fok && cached && mm_compile_air(mdev, f0, v0, &layout, NULL, rts, &again) && mdev->cache_hits == hits + 1 &&
+   const unsigned hits = mdev->cache.hits;
+   CHECK(fok && cached && mm_compile_air(mdev, f0, v0, &layout, NULL, rts, &again) && mdev->cache.hits == hits + 1 &&
             again.texture_sizes == fsh.texture_sizes && again.table_ubo == fsh.table_ubo,
          "from the cache, the trailer keeps the queried textures and the table: %s", mm_last_error());
    mm_air_function_destroy(v0);

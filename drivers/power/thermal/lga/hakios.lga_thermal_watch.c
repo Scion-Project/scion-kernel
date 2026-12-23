@@ -17,11 +17,13 @@
 #include <mach/processor_info.h>
 #include <machine/machine_routines.h>
 #include <sys/hakios.log.h>
-#include <sys/hakios.xnu.h>            /* cpu_to_processor() */
+#include <sys/hakios.xnu.h>
 #include "hakios.lga_thermal_cores.h"
 #include "hakios.lga_thermal_watch.h"
 
 #define CORES                   8
+
+extern processor_t cpu_to_processor(int cpu);   /* kern/processor.h has it from xnu-12377 on; the iOS 16.5 base in no header */
 
 /* a core's idle ticks since the start; false for one that is not running */
 static bool

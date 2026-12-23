@@ -20,6 +20,12 @@ int hakios_vendor_open(char slot, struct hakios_vendor **vendor);
  * for good; or an errno. Said in the log by name and size, never by what is in it.
  */
 int hakios_vendor_file(struct hakios_vendor *vendor, const char *path, uint64_t most, const uint8_t **data, uint64_t *size);
+/*
+ * A piece of a file too big to be read whole: its size into *size and, with length not 0, `length` bytes from byte `at` on
+ * into dst. All of them have to be inside the file, and `at` a multiple of HAKIOS_VENDOR_PART. Not said in the log.
+ */
+#define HAKIOS_VENDOR_PART      (64u << 10)
+int hakios_vendor_part(struct hakios_vendor *vendor, const char *path, uint64_t at, void *dst, uint32_t length, uint64_t *size);
 void hakios_vendor_close(struct hakios_vendor *vendor);
 
 #endif /* _HAKIOS_VENDOR_FILE_H_ */

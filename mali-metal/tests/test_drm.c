@@ -356,11 +356,11 @@ test_failures(void)
    /* Imported pages are cached and the Mali does not snoop: their lines are cleaned and invalidated around the GPU. */
    void *host = aligned_alloc(16384, 32768);
    struct mm_bo hb;
-   struct mm_drm_stats st0, st1;
-   mm_drm_gpu_stats(g, &st0);
+   struct mm_gpu_stats st0, st1;
+   mm_gpu_get_stats(g, &st0);
    CHECK(host && g->ops->bo_import(g->impl, host, 32768, "host", &hb) && hb.imported, "a no-copy buffer");
    CHECK(g->ops->submit(g->impl, bo.gpu, 0, &seqno) && g->ops->wait(g->impl, seqno, 1000000) == 0, "a submission");
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * 32768,
          "the imported pages synced before the submit and after the wait (%llu, %llu bytes)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs), (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
@@ -369,16 +369,16 @@ test_failures(void)
    /* M2: the caller syncs a pass's ranges (sync_by_caller): submit and wait sync nothing, ops->sync only the part of
     * each import a range covers (here the second 16 KiB of the 32, and a range in no import). */
    g->sync_by_caller = true;
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    CHECK(g->ops->submit(g->impl, bo.gpu, 0, &seqno) && g->ops->wait(g->impl, seqno, 1000000) == 0, "a submission");
    const struct mm_range part[2] = {{.gpu = hb.gpu + 16384, .size = 65536, .written = true}, {.gpu = bo.gpu, .size = 64}};
    g->ops->sync(g->impl, part, 2);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == 16384,
          "synced by the caller: only the range's part of the import (%llu, %llu bytes)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs), (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
    g->ops->sync(g->impl, NULL, 0);
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    CHECK(st0.host_sync_bytes - st1.host_sync_bytes == 32768, "synced by the caller, every import: all of it");
    g->sync_by_caller = false;
    g->ops->bo_free(g->impl, &hb);
@@ -410,12 +410,12 @@ test_failures(void)
       const char *seen = mm_fake_gpu_cpu(K.mem, imp.gpu, odd[i].size);
       CHECK(seen == pages + odd[i].at && seen[odd[i].size - 1] == pages[odd[i].at + odd[i].size - 1],
             "the buffer's GPU address is the caller's first byte, its last byte the caller's last");
-      mm_drm_gpu_stats(g, &st0);
+      mm_gpu_get_stats(g, &st0);
       const struct mm_range all = {.gpu = imp.gpu - 65536, .size = 1u << 20};
       g->sync_by_caller = true;
       g->ops->sync(g->impl, &all, 1);
       g->sync_by_caller = false;
-      mm_drm_gpu_stats(g, &st1);
+      mm_gpu_get_stats(g, &st1);
       CHECK(st1.host_sync_bytes - st0.host_sync_bytes == odd[i].size, "cache maintenance of the caller's bytes only (%llu)",
             (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
       const unsigned live = k_live_bos();
@@ -873,7 +873,7 @@ test_unmapped_import(void)
    CHECK(mm_readable_bytes(buf, 4 * P) == 3 * P && mm_readable_bytes(buf, 3 * P) == 3 * P,
          "readable: up to the guard (%llu)", (unsigned long long)mm_readable_bytes(buf, 4 * P));
 
-   struct mm_drm_stats st0, st1;
+   struct mm_gpu_stats st0, st1;
    struct mm_bo past = {0}, bo = {0};
    const unsigned imports0 = K.imports;
    CHECK(!g->ops->bo_import(g->impl, buf, 4 * P, "past", &past) &&
@@ -884,9 +884,9 @@ test_unmapped_import(void)
 
    /* all mapped: every byte cleaned, nothing skipped; the walk as it was is fine too (twin) */
    g->sync_by_caller = true;
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    g->ops->sync(g->impl, NULL, 0);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_sync_bytes - st0.host_sync_bytes == 3 * P && st1.host_sync_unmapped == st0.host_sync_unmapped,
          "all mapped: %llu bytes cleaned (want %llu), %llu skipped",
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes), (unsigned long long)(3 * P),
@@ -896,13 +896,13 @@ test_unmapped_import(void)
 
    /* its owner unmaps pages 1 and 2 while the buffer is still listed */
    CHECK(munmap(buf + P, 2 * P) == 0, "the owner unmaps the tail");
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    g->ops->sync(g->impl, NULL, 0);
    const struct mm_range whole = {.gpu = bo.gpu, .size = 3 * P, .written = true};
    g->ops->sync(g->impl, &whole, 1);
    const struct mm_range head = {.gpu = bo.gpu, .size = P, .written = true};
    g->ops->sync(g->impl, &head, 1);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_sync_bytes - st0.host_sync_bytes == 3 * P && st1.host_sync_unmapped - st0.host_sync_unmapped == 4 * P,
          "unmapped tail: the whole walk, the buffer's range and its head cleaned %llu bytes (want %llu: the head "
          "each time), %llu skipped (want %llu)",
@@ -916,9 +916,9 @@ test_unmapped_import(void)
    /* something else mapped at page 1 by then, unreadable (N10.1: 80 KiB of another mapping): not touched either */
    char *other = mmap(buf + P, P, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
    CHECK(other == buf + P, "another mapping at page 1");
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    g->ops->sync(g->impl, NULL, 0);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_sync_bytes - st0.host_sync_bytes == P && st1.host_sync_unmapped - st0.host_sync_unmapped == 2 * P,
          "an unreadable mapping in the buffer's place: %llu cleaned, %llu skipped",
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes),
@@ -953,8 +953,8 @@ test_chained_passes(void)
 
    for (unsigned split = 0; split < 2 && q && target && b0 && b1; split++) {
       K.nr_subs = K.waits = 0;
-      struct mm_drm_stats st0, st1;
-      mm_drm_gpu_stats(mm_objects_gpu(dev), &st0);
+      struct mm_gpu_stats st0, st1;
+      mm_gpu_get_stats(mm_objects_gpu(dev), &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = 64, .height = 32};
       rp.colors[0] = (struct NmbPassAttachment){.texture = target, .load = 2, .store = 1};
@@ -968,7 +968,7 @@ test_chained_passes(void)
       }
       CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4,
             "chained cb completed (split=%u)", split);
-      mm_drm_gpu_stats(mm_objects_gpu(dev), &st1);
+      mm_gpu_get_stats(mm_objects_gpu(dev), &st1);
       CHECK(st1.submits - st0.submits == 3 && st1.waits - st0.waits == (split ? 2u : 1u) &&
                K.waits == (split ? 2u : 1u),
             "3 passes: 3 submits, %u wait(s) (split=%u: got %u waits)", split ? 2u : 1u, split, K.waits);
@@ -1031,13 +1031,13 @@ test_import_cache(void)
    void *va = mmap(NULL, 4 * P, PROT_READ | PROT_WRITE, MAP_SHARED, fdA, 0);
    CHECK(va != MAP_FAILED, "mapped A");
 
-   struct mm_drm_stats st0, st1;
+   struct mm_gpu_stats st0, st1;
    const unsigned base_bos = k_live_bos();
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    struct mm_bo b1 = {0}, b2 = {0}, b3 = {0};
    CHECK(g->ops->bo_import(g->impl, va, 3 * P, "a1", &b1) && g->ops->bo_import(g->impl, va, 3 * P, "a2", &b2),
          "two live imports of the same mapping");
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(b1.gpu == b2.gpu && K.imports == 1 && st1.imports - st0.imports == 1 && st1.import_hits - st0.import_hits == 1 &&
             k_live_bos() == base_bos + 1,
          "cache hit: 1 IMPORT_HOST, 1 hit, same GPU VA (%u live BO)", k_live_bos());
@@ -1049,9 +1049,9 @@ test_import_cache(void)
    /* Mutation twin A: remap fdB at the exact same VA and length -> different VM mapping tag must miss cache! */
    void *va2 = mmap(va, 3 * P, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdB, 0);
    CHECK(va2 == va, "remapped B at exact same VA");
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    CHECK(g->ops->bo_import(g->impl, va, 3 * P, "b3", &b3), "re-import after remap: %s", mmd_last_error());
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(K.imports == 2 && st1.imports - st0.imports == 1 && st1.import_hits == st0.import_hits && b3.gpu != b2.gpu,
          "remap twin: VA remap invalidated cached import (imports=%u, hits_delta=%llu)", K.imports,
          (unsigned long long)(st1.import_hits - st0.import_hits));
@@ -1072,9 +1072,9 @@ test_import_cache(void)
       struct mm_bo h1 = {0}, h2 = {0};
       CHECK(g->ops->bo_import(g->impl, va, P, "h1", &h1), "import of B's head");
       void *again = mmap(NULL, 4 * P, PROT_READ, MAP_SHARED, fdB, 0);
-      mm_drm_gpu_stats(g, &st0);
+      mm_gpu_get_stats(g, &st0);
       CHECK(again != MAP_FAILED && g->ops->bo_import(g->impl, va, P, "h2", &h2), "B mapped again elsewhere, re-import");
-      mm_drm_gpu_stats(g, &st1);
+      mm_gpu_get_stats(g, &st1);
       CHECK(st1.import_hits - st0.import_hits == 1 && st1.imports == st0.imports && h1.gpu == h2.gpu,
             "a second mapping of the object (more references) keeps the cached import a hit (hits +%llu)",
             (unsigned long long)(st1.import_hits - st0.import_hits));
@@ -1171,12 +1171,12 @@ test_sync_reduction(void)
    NmbTexture *t_cpu = b_cpu ? mmd_texture_new_on_buffer(b_cpu, &td, 0, row, false) : NULL;
    CHECK(t_io && t_cpu, "sync reduction textures");
 
-   struct mm_drm_stats st0, st1;
+   struct mm_gpu_stats st0, st1;
    uint64_t w0[MM_SYNC_WHYS], w1[MM_SYNC_WHYS];
 #define WHY(k) (w1[k] - w0[k])
    for (unsigned fr = 0; fr < 6; fr++) {
       mm_objects_sync_why(dev, w0);
-      mm_drm_gpu_stats(g, &st0);
+      mm_gpu_get_stats(g, &st0);
       NmbCommandBuffer *cb = mmd_command_buffer_new(q);
       struct NmbRenderPassDescriptor rp = {.width = W, .height = H};
       rp.colors[0] = (struct NmbPassAttachment){.texture = t_io, .load = 2, .store = 1};
@@ -1185,7 +1185,7 @@ test_sync_reduction(void)
       CHECK(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 1000) == 0 && mmd_command_buffer_status(cb) == 4,
             "iosurface cb frame %u", fr);
       mmd_command_buffer_release(cb);
-      mm_drm_gpu_stats(g, &st1);
+      mm_gpu_get_stats(g, &st1);
       mm_objects_sync_why(dev, w1);
       {
          uint64_t sum = 0;
@@ -1221,7 +1221,7 @@ test_sync_reduction(void)
    static const uint8_t px[4] = {1, 2, 3, 4};
    const uint64_t reg[6] = {0, 0, 0, 1, 1, 1};
    CHECK(mmd_texture_replace(t_io, reg, 0, 0, px, 4, 4, 4), "replace marks dirty");
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    NmbCommandBuffer *cb_rep = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor rp_io = {.width = W, .height = H};
    rp_io.colors[0] = (struct NmbPassAttachment){.texture = t_io, .load = 1, .store = 1};
@@ -1229,7 +1229,7 @@ test_sync_reduction(void)
             mmd_command_buffer_commit(cb_rep) && mmd_command_buffer_wait(cb_rep, 1000) == 0,
          "replace cb");
    mmd_command_buffer_release(cb_rep);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_syncs - st0.host_syncs == 2 && st1.host_sync_bytes - st0.host_sync_bytes == 2 * surf_sz,
          "twin A: texture_replace triggers 1 pre-submit clean and the post-wait invalidates again (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
@@ -1237,7 +1237,7 @@ test_sync_reduction(void)
 
    /* Twin B: non-IOSurface CPU-exposed target syncs pre-submit + post-wait (2 syncs); getBytes invalidates IOSurface. */
    mm_objects_sync_why(dev, w0);
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    NmbCommandBuffer *cb_cpu = mmd_command_buffer_new(q);
    struct NmbRenderPassDescriptor rp_cpu = {.width = W, .height = H};
    rp_cpu.colors[0] = (struct NmbPassAttachment){.texture = t_cpu, .load = 2, .store = 1};
@@ -1245,7 +1245,7 @@ test_sync_reduction(void)
             mmd_command_buffer_commit(cb_cpu) && mmd_command_buffer_wait(cb_cpu, 1000) == 0,
          "cpu-exposed cb");
    mmd_command_buffer_release(cb_cpu);
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    mm_objects_sync_why(dev, w1);
    CHECK(WHY(MM_SYNC_BEFORE_PLAIN) == surf_sz && WHY(MM_SYNC_AFTER_PLAIN) == surf_sz && WHY(MM_SYNC_BEFORE_ALL) == 0 &&
             WHY(MM_SYNC_AFTER_ALL) == 0,
@@ -1274,9 +1274,9 @@ test_sync_reduction(void)
          (unsigned long long)(st1.host_sync_bytes - st0.host_sync_bytes));
 
    uint8_t out_px[4] = {0};
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    CHECK(mmd_texture_get_bytes(t_io, out_px, 4, 4, 4, reg, 0, 0), "getBytes on IOSurface");
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(st1.host_syncs - st0.host_syncs == 1 && st1.host_sync_bytes - st0.host_sync_bytes == surf_sz,
          "twin B: getBytes invalidates IOSurface on demand (%llu syncs, %llu B)",
          (unsigned long long)(st1.host_syncs - st0.host_syncs),
@@ -1307,7 +1307,7 @@ test_res_bo_cache(void)
    if (!dev || !g)
       return;
 
-   struct mm_drm_stats ds0, ds1;
+   struct mm_gpu_stats ds0, ds1;
    struct mm_bo_cache_stats rs0, rs1;
    struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 256, .height = 256, .levels = 1, .samples = 1,
                                      .usage = 5};
@@ -1320,7 +1320,7 @@ test_res_bo_cache(void)
    mmd_buffer_release(b0);
    mmd_texture_release(t0);
 
-   mm_drm_gpu_stats(g, &ds0);
+   mm_gpu_get_stats(g, &ds0);
    mm_objects_res_cache_stats(dev, &rs0);
 
    /* Frame 1: same size class -> 0 kernel creates, 0 closes, 2 reuses; buffer with bytes==NULL must be zeroed! */
@@ -1331,7 +1331,7 @@ test_res_bo_cache(void)
    bool zero_ok = true;
    for (size_t i = 0; i < 44 * 1024 && zero_ok; i += 512)
       zero_ok &= (p[i] == 0);
-   mm_drm_gpu_stats(g, &ds1);
+   mm_gpu_get_stats(g, &ds1);
    mm_objects_res_cache_stats(dev, &rs1);
    CHECK(ds1.creates == ds0.creates && ds1.closes == ds0.closes && rs1.reuses - rs0.reuses == 2 && zero_ok,
          "size-class cache hit: 0 kernel creates, 2 reuses, bytes==NULL zeroed (creates %llu->%llu, reuses +%llu)",
@@ -1418,8 +1418,8 @@ static void *
 close_probe_worker(void *arg)
 {
    struct close_probe *p = arg;
-   struct mm_drm_stats st;
-   mm_drm_gpu_stats(p->gpu, &st);
+   struct mm_gpu_stats st;
+   mm_gpu_get_stats(p->gpu, &st);
    __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
    return NULL;
 }
@@ -1502,13 +1502,13 @@ test_multi_range_sync(void)
    for (unsigned i = 0; i < 16; i++)
       rs[i] = (struct mm_range){.gpu = bo.gpu + i * 256, .size = 128, .written = false};
 
-   struct mm_drm_stats st0, st1;
-   mm_drm_gpu_stats(g, &st0);
+   struct mm_gpu_stats st0, st1;
+   mm_gpu_get_stats(g, &st0);
    mr_clean_calls = 0;
    mm_cache_clean_hook = mr_clean_hook;
    g->ops->sync(g->impl, rs, 16);
    mm_cache_clean_hook = NULL;
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(mr_clean_calls == 16 && st1.host_sync_bytes - st0.host_sync_bytes == 16 * 128 &&
             st1.host_sync_unmapped == st0.host_sync_unmapped,
          "multi_range_sync: mapped BO cleaned %u calls / %llu bytes", mr_clean_calls,
@@ -1520,12 +1520,12 @@ test_multi_range_sync(void)
       {.gpu = bo.gpu, .size = 4096, .written = false},
       {.gpu = bo.gpu + P, .size = 4096, .written = false},
    };
-   mm_drm_gpu_stats(g, &st0);
+   mm_gpu_get_stats(g, &st0);
    mr_clean_calls = 0;
    mm_cache_clean_hook = mr_clean_hook;
    g->ops->sync(g->impl, mix, 2);
    mm_cache_clean_hook = NULL;
-   mm_drm_gpu_stats(g, &st1);
+   mm_gpu_get_stats(g, &st1);
    CHECK(mr_clean_calls == 1 && st1.host_sync_bytes - st0.host_sync_bytes == 4096 &&
             st1.host_sync_unmapped - st0.host_sync_unmapped == 4096,
          "multi_range_sync: partial unmap cleaned %llu skipped %llu",

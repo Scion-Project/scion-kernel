@@ -59,33 +59,6 @@ static struct lga_wifi_plan plan;
 static struct lga_wifi_phone phone;
 static struct hakios_lga_pcie_endpoint chip;
 static volatile bool chip_there;                /* the port is up and chip is what is behind it */
-static vm_offset_t smmu;
-
-/* ---- the SMMU in front of the port: read, never written ----------------------------------------------------- */
-
-static enum lga_wifi_smmu
-smmu_look(const char *when)
-{
-	static const char *const does[] = {
-		[LGA_WIFI_SMMU_BYPASS] = "everything passes through it as it is",
-		[LGA_WIFI_SMMU_REFUSES] = "IT REFUSES what it does not translate",
-		[LGA_WIFI_SMMU_TRANSLATES] = "IT TRANSLATES",
-		[LGA_WIFI_SMMU_CHANGING] = "IT IS BEING CHANGED",
-	};
-	uint32_t cr0, ack, gbpa;
-	enum lga_wifi_smmu state;
-
-	if (smmu == 0 && (smmu = ml_io_map(LGA_WIFI_SMMU_PA, LGA_WIFI_SMMU_SIZE)) == 0) {
-		say("lga_wifi: the port's SMMU cannot be mapped\n");
-		return LGA_WIFI_SMMU_CHANGING;
-	}
-	cr0 = *(volatile uint32_t *)(smmu + LGA_WIFI_SMMU_CR0);
-	ack = *(volatile uint32_t *)(smmu + LGA_WIFI_SMMU_CR0ACK);
-	gbpa = *(volatile uint32_t *)(smmu + LGA_WIFI_SMMU_GBPA);
-	state = lga_wifi_smmu_does(cr0, ack, gbpa);
-	say("lga_wifi: %s: the port's SMMU: CR0 %x (acknowledged %x), GBPA %x: %s\n", when, cr0, ack, gbpa, does[state]);
-	return state;
-}
 
 /* ---- what the shared half asks (hakios.radio_port.h) ---------------------------------------------------------- */
 
@@ -164,7 +137,7 @@ radio_bar(unsigned bar, uint64_t *address, uint64_t *size)
 static void
 radio_say_dma(const char *when)
 {
-	(void)smmu_look(when);
+	(void)hakios_lga_pcie_smmu("lga_wifi", when);
 	if (chip_there) {
 		say("lga_wifi: %s: the chip's command and status %08x\n", when, radio_config_read(PCI_CFG_COMMAND));
 	}
@@ -291,7 +264,7 @@ run(void)
 			return;
 		}
 	}
-	if (!lga_wifi_smmu_ok(smmu_look("before anything")) && plan.dma) {
+	if (!lga_pcie_smmu_ok(hakios_lga_pcie_smmu("lga_wifi", "before anything")) && plan.dma) {
 		say("lga_wifi: THE CHIP'S READS AND WRITES WOULD NOT REACH OUR MEMORY AS THEY ARE: nothing is switched on. That SMMU is the "
 		    "phone's storage's too, and this driver does not write it\n");
 		return;
