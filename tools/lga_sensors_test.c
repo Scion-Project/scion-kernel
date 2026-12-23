@@ -295,6 +295,24 @@ static struct hakios_sensor_sample last[SENSOR_TYPES];
 void hakios_sensor_feed_make_device(const struct hakios_sensor_source *from) { CHECK(source == NULL); source = from; }
 bool hakios_sensor_feed_tapped(void) { return tapped; }
 bool hakios_sensor_feed_open(void) { return opened; }
+
+#ifdef HAKIOS_SENSOR_HID_RATES
+/* the HID services: what iOS asked of each before the driver came, and how the driver hears of more */
+static uint32_t ios_asks_ms[SENSOR_TYPES] = {
+	[HAKIOS_SENSOR_ACCEL] = 50, [HAKIOS_SENSOR_GYRO] = 50, [HAKIOS_SENSOR_MAG] = 100, [HAKIOS_SENSOR_PRESSURE] = 1000,
+};
+static void (*hid_wants)(uint32_t type, uint32_t period_ms);
+
+void
+hakios_sensors_hid_rates(void (*wants)(uint32_t type, uint32_t period_ms))
+{
+	CHECK(hid_wants == NULL && wants != NULL);
+	hid_wants = wants;
+	for (uint32_t type = 1; type < SENSOR_TYPES; type++) {
+		wants(type, ios_asks_ms[type]);
+	}
+}
+#endif
 void
 hakios_sensor_feed_post(const struct hakios_sensor_sample *s)
 {
@@ -518,6 +536,63 @@ only_while_somebody_listens(void)
 	CHECK(at_close != 0);
 }
 
+#ifdef HAKIOS_SENSOR_HID_RATES
+/* iOS asks for nothing, then for the accelerometer; a program asks for less, then for more, and goes; then iOS has enough */
+static unsigned at_second[21], light_at_15;
+static void
+ios_asks(uint64_t ms)
+{
+	static uint64_t was;
+	const uint64_t s = ms / 1000;
+
+	if (s == was || s > 20) {
+		return;
+	}
+	was = s;
+	at_second[s] = got[HAKIOS_SENSOR_ACCEL];
+	if (s == 3) {
+		CHECK(at_second[3] == 0 && got[HAKIOS_SENSOR_GYRO] == 0 && got[HAKIOS_SENSOR_MAG] == 0 && got[HAKIOS_SENSOR_PRESSURE] == 0);
+		CHECK((imu.reg[0x10] & 0x0f) != 0x0f);          /* never started */
+		CHECK(got[HAKIOS_SENSOR_LIGHT] > 10 && got[HAKIOS_SENSOR_PROXIMITY] > 10);
+		hid_wants(HAKIOS_SENSOR_ACCEL, 20);
+	} else if (s == 6) {
+		opened = true;
+		source->rate(HAKIOS_SENSOR_ACCEL, 100);
+	} else if (s == 9) {
+		source->rate(HAKIOS_SENSOR_ACCEL, 10);
+	} else if (s == 12) {
+		opened = false;
+		source->rates_over();
+	} else if (s == 15) {
+		hid_wants(HAKIOS_SENSOR_ACCEL, 0);
+		hid_wants(HAKIOS_SENSOR_LIGHT, 1000);
+		hid_wants(HAKIOS_SENSOR_PROXIMITY, 1000);
+		light_at_15 = got[HAKIOS_SENSOR_LIGHT];
+	} else if (s == 18) {
+		CHECK((imu.reg[0x10] & 0x0f) == 0);
+		opened = true;          /* the rotation's program, which says nothing: the usual rate */
+	}
+}
+
+static void
+as_often_as_ios_asks(void)
+{
+	tapped = true;
+	events = ios_asks;
+	memset(ios_asks_ms, 0, sizeof(ios_asks_ms));
+	boot("lga_sensors", 3);
+	boot("lga_sensors_power", 1);
+	boot("shub_hid", 0xf3);
+	run(20);
+	CHECK(at_second[6] - at_second[3] > 130 && at_second[6] - at_second[3] <= 151);
+	CHECK(at_second[9] - at_second[6] > 130 && at_second[9] - at_second[6] <= 151);
+	CHECK(at_second[12] - at_second[9] > 230 && at_second[12] - at_second[9] <= 301);
+	CHECK(at_second[15] - at_second[12] > 130 && at_second[15] - at_second[12] <= 151);
+	CHECK(at_second[18] - at_second[15] <= 1 && got[HAKIOS_SENSOR_ACCEL] - at_second[18] > 30);
+	CHECK(got[HAKIOS_SENSOR_GYRO] == 0 && light_at_15 > 60 && got[HAKIOS_SENSOR_LIGHT] - light_at_15 <= 6);
+}
+#endif
+
 /* one chip gone for a while: the others go on, it comes back, and the log is not full of it */
 static unsigned gone_got, imu_got;
 static void
@@ -609,6 +684,9 @@ other_axes(void)
 	boot("lga_sensors_power", 1);
 	boot("shub_hid", 0x41);
 	boot("lga_sensors_ms", 100);
+#ifdef HAKIOS_SENSOR_HID_RATES
+	ios_asks_ms[HAKIOS_SENSOR_ACCEL] = 100;
+#endif
 	boot_text("lga_sensors_axes", "1,2,3");
 	boot_text("lga_sensors_mag_axes", "1,2,-3");    /* a mirror: refused */
 	run(3);
@@ -673,6 +751,9 @@ main(void)
 		S(nothing_without_the_argument), S(supplies_off_and_no_leave), S(one_supply_refused), S(no_cpm), S(supplies_already_on), S(a_look),
 		S(only_the_chips_named), S(to_the_log), S(all_to_ios), S(only_while_somebody_listens), S(a_chip_goes_and_comes_back),
 		S(rates_out_of_reach), S(the_aoc_takes_the_wires), S(wires_that_are_somebody_elses), S(other_axes), S(in_step_with_the_display), S(turns),
+#ifdef HAKIOS_SENSOR_HID_RATES
+		S(as_often_as_ios_asks),
+#endif
 	};
 	for (unsigned i = 0; i < sizeof(scenario) / sizeof(scenario[0]); i++) {
 		int status = 0;
