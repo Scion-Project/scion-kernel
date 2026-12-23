@@ -104,8 +104,7 @@ mistake $D '	if (c->gone) {
 mistake $D '	if (c->gone) {
 		connection_free(c);
 	}' '	connection_free(c);' 'a connection freed that the GPU still has'
-mistake $D 'why = c->closed ? PVR_CLIENT_ENDED : lga_gpu_clients_submit(' 'why = lga_gpu_clients_submit(' 'work for a connection that is closed'
-mistake $D 'state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);' 'state = pvr_client_job(&c->client, wait->job);' 'waits on a connection that is closed'
+mistake $D 'state = c->client.ending ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);' 'state = pvr_client_job(&c->client, wait->job);' 'waits on a connection that is closed'
 mistake $D ' :
 		    pvr_client_job(&c->client, written->job);' ' :
 		    PVR_USER_NOT_YET;' 'surfaces of jobs that are not'
@@ -116,13 +115,12 @@ mistake $D '	if (*handle == 0) {
 mistake $D '	} else {
 		*handle = 0;                            /* on its way back already */
 	}' '	}' 'a handle for memory that was refused'
-mistake $D 'held = c->closed ? NULL : pvr_client_held(' 'held = pvr_client_held(' 'memory of a closed connection mapped'
 mistake $D '		if (why != PVR_CLIENT_LATER || slept != 0) {' '		if (why != PVR_CLIENT_LATER || 1) {' 'a full queue is an error'
 mistake $D '		if (why != PVR_CLIENT_LATER || slept != 0) {' '		if (why != PVR_CLIENT_LATER) {' 'a killed program sends for ever'
 mistake $D '		if (state != PVR_USER_NOT_YET || slept != 0) {' '		if (state != PVR_USER_NOT_YET) {' 'a killed program waits for ever'
 mistake $D 'state == PVR_USER_NOT_YET && slept == EINTR ? EINTR : 0' '0' 'nobody told that the wait was broken off'
 mistake $D 'slept = wait->ns == 0 ? ETIMEDOUT : 0' 'slept = ETIMEDOUT' 'waits never wait'
-mistake $D 'busy ? LOOK_MS : IDLE_MS' 'LOOK_MS' 'the thread never rests'
+mistake $D 'busy ? LOOK_MS : IDLE_MS' 'busy ? LOOK_MS : LOOK_MS' 'the thread never rests'
 mistake $D '	lck_mtx_lock(&lock);
 	busy = lga_gpu_clients_look(&all);' '	lck_mtx_lock(&lock);
 	busy = true;' 'nobody looks'

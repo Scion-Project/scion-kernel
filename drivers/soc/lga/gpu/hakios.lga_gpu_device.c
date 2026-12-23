@@ -49,7 +49,7 @@ void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);      /* osfmk/arm64/c
 struct hakios_pvr_connection {
 	struct pvr_client client;               /* first: ->gone() gets this */
 	struct pvr_user_status *status;         /* NULL: the program's side is gone */
-	bool closed, gone;
+	bool gone;                              /* closed: ->client.ending */
 	struct pvr_client_memory memory[PVR_CLIENT_MEMORIES];
 };
 
@@ -313,8 +313,7 @@ void
 hakios_pvr_close(struct hakios_pvr_connection *c)
 {
 	lck_mtx_lock(&lock);
-	if (!c->closed) {
-		c->closed = true;
+	if (!c->client.ending) {
 		lga_gpu_clients_end(&all, &c->client);
 	}
 	unlock();
@@ -336,13 +335,10 @@ int
 hakios_pvr_add(struct hakios_pvr_connection *c, uint32_t heap, uint64_t size, bool read_only, struct hakios_pvr_memory *m, uint32_t *handle,
     uint64_t *gpu)
 {
-	int why = PVR_CLIENT_ENDED;
+	int why;
 
-	*handle = 0;
 	lck_mtx_lock(&lock);
-	if (!c->closed) {
-		why = pvr_client_add(&c->client, heap, size, read_only, m, handle);
-	}
+	why = pvr_client_add(&c->client, heap, size, read_only, m, handle);
 	if (*handle == 0) {
 		memory_back(NULL, m);
 	} else if (why == 0) {
@@ -361,7 +357,7 @@ hakios_pvr_free(struct hakios_pvr_connection *c, uint32_t handle)
 	int why = PVR_CLIENT_ENDED;
 
 	lck_mtx_lock(&lock);
-	if (!c->closed) {
+	if (!c->client.ending) {
 		why = pvr_client_free(&c->client, handle);
 	}
 	unlock();
@@ -376,7 +372,7 @@ hakios_pvr_keep(struct hakios_pvr_connection *c, uint32_t handle, void (*keep)(s
 	struct hakios_pvr_memory *m;
 
 	lck_mtx_lock(&lock);
-	held = c->closed ? NULL : pvr_client_held(&c->client, handle);
+	held = pvr_client_held(&c->client, handle);
 	m = held != NULL ? held->owner : NULL;
 	if (m != NULL) {
 		keep(m);
@@ -394,7 +390,7 @@ hakios_pvr_submit(struct hakios_pvr_connection *c, struct pvr_user_job *job)
 
 	lck_mtx_lock(&lock);
 	for (;;) {
-		why = c->closed ? PVR_CLIENT_ENDED : lga_gpu_clients_submit(&all, &c->client, job);
+		why = lga_gpu_clients_submit(&all, &c->client, job);
 		if (first || why == 0) {
 			hakios_lga_gpu_wake();          /* not every time: the two would keep each other awake */
 		}
@@ -416,7 +412,7 @@ hakios_pvr_wait(struct hakios_pvr_connection *c, struct pvr_user_wait *wait)
 
 	lck_mtx_lock(&lock);
 	for (;;) {
-		state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);
+		state = c->client.ending ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);
 		if (state != PVR_USER_NOT_YET || slept != 0) {
 			break;
 		}
@@ -456,7 +452,7 @@ hakios_pvr_written(struct hakios_pvr_connection *c, const struct pvr_user_writte
 
 	lck_mtx_lock(&lock);
 	for (;;) {
-		state = c->closed ? PVR_CLIENT_ENDED : !has_surface(c, written->surface) ? PVR_CLIENT_BAD :
+		state = c->client.ending ? PVR_CLIENT_ENDED : !has_surface(c, written->surface) ? PVR_CLIENT_BAD :
 		    pvr_client_job(&c->client, written->job);
 		if (state == PVR_USER_NOT_YET) {
 			lck_mtx_lock(&shown_lock);

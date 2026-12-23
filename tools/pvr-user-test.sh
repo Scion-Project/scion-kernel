@@ -168,6 +168,10 @@ mistake pvr_client '		pvr_compute_leave(&c->compute, false);
 	c->stuck' '		pvr_compute_leave(&c->compute, true);
 	}
 	c->stuck' '... about old grids'
+mistake pvr_client '	if (c->ending || c->hangs >= PVR_CLIENT_HANGS) {' '	if (c->hangs >= PVR_CLIENT_HANGS) {' 'work for a program that went'
+mistake pvr_client '	if (c->ending) {
+		return PVR_CLIENT_ENDED;' '	if (0) {
+		return PVR_CLIENT_ENDED;' 'memory for a program that went'
 mistake pvr_client '	return c->ending && c->goes == 0 && ' '	return c->ending && ' 'gone with memory still mapped'
 mistake pvr_client '	c->ending = true;
 ' '' 'an end that is none'

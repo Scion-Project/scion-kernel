@@ -356,6 +356,37 @@ test_ends(void)
 	}
 }
 
+/*
+ * A connection goes and one of its jobs was never told of. Its context's own memory takes a look longer than the job, so
+ * that does not come of itself today; were it so, whoever waits for the surface would wait for nobody. Made by hand
+ */
+static void
+test_goes_first(void)
+{
+	struct pvr_user_status *page = a_page();
+	struct hakios_pvr_connection *c;
+	pthread_t t;
+
+	CHECK(hakios_pvr_open(page, &c) == 0);
+	LOCKED({
+		lck_mtx_lock(&shown_lock);
+		c->client.line[PVR_USER_PICTURES].sent = 1;
+		CHECK(pvr_shown_add(&shown, c, P(1), 8));
+		lck_mtx_unlock(&shown_lock);
+	});
+	CHECK(!hakios_pvr_drawn(NULL, 8, 3000000));
+	sleeper.what = 2; sleeper.answer = 1000;
+	CHECK(pthread_create(&t, NULL, sleeps_for, NULL) == 0);
+	usleep(20000);
+	CHECK(sleeper.answer == 1000);
+	hakios_pvr_close(c);
+	hakios_pvr_drop(c);
+	wait_until(nobody);
+	pthread_join(t, NULL);
+	CHECK(sleeper.answer == 1 && shown.n == 0);
+	free(page);
+}
+
 /* -- many at once -- */
 
 #define PROGRAMS_AT_ONCE        6
@@ -496,6 +527,7 @@ main(void)
 	test_one();
 	CHECK(hakios_pvr_used());                       /* nobody has it now: what was drawn is still to be read */
 	test_ends();
+	test_goes_first();
 	test_many();
 	LOCKED(CHECK(fw.wrong == 0 && draw.wrong == 0 && fw.unflushed == 0));
 	test_trouble();
