@@ -21,6 +21,7 @@
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
+#include <sys/proc.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.disp_core.h"

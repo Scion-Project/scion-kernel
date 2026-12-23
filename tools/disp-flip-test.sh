@@ -103,7 +103,7 @@ mistake $I '|| i->full_hz <= i->idle_hz)' ')' 'a rate no lower asked for'
 mistake $I 'if (i->idle_hz == 0 || i->changing' 'if (i->changing' 'an idle rate nobody asked for'
 mistake $I 'now_ns - i->last_ns >= i->after_ns' 'now_ns - i->last_ns >= i->after_ns / 2' 'sooner than asked'
 mistake $I 'return i->full_hz;' 'return i->idle_hz;' 'never back to the full rate'
-mistake $I 'i->low = hz < i->full_hz;' 'i->low = false;' 'the low rate forgotten'
+mistake $I 'i->low = hz < i->full_hz;' 'i->low = hz > i->full_hz;' 'the low rate forgotten'
 mistake $I '		i->idle_hz = 0;' '' 'a panel that refuses asked for ever'
 mistake $I '	i->full_hz = hz;
 	i->low = false;' '	i->full_hz = hz;' 'the full rate set by somebody taken for the low one'
