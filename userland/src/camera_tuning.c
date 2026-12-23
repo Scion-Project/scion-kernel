@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "camera_factory.h"
+#include "camera_fast.h"
 #include "camera_say.h"
 #include "camera_sensor.h"
 #include "camera_tuning.h"
@@ -22,7 +24,7 @@ camera_lux_index(const struct isp *isp, const struct hakios_camera_frame *f)
 {
 	double exposure = f->exposure_lines * (double)f->line_ns / 1e9 * f->gain / f->gain_unity * isp->digital;
 
-	return (float)(197 + 46 * log2(exposure > 1e-6 ? exposure / 0.0333 : 1e-6 / 0.0333));
+	return (float)((isp->loops != NULL ? isp->loops : &isp_loops_usual)->lux_first + 46 * log2(exposure > 1e-6 ? exposure / 0.0333 : 1e-6 / 0.0333));
 }
 
 /*
@@ -95,6 +97,52 @@ load_numbered(struct isp *isp, uint32_t sensor)
 	}
 }
 
+/* what the raw frames say of each camera's shading: for as long as the program runs, whichever stream they were for */
+static struct camera_shading shadings[5];
+
+/* the module's own lights and shading, where the kernel has them: which of them were taken is said, none of the numbers */
+static void
+load_factory(struct isp *isp, const struct camera_sensor *s, const struct hakios_camera_frame *f)
+{
+	struct camera_factory c;
+	unsigned taken = 0;
+
+	if (camera_factory_read(f, &c)) {
+		taken = camera_factory_tune(isp->tuning, &c, f);
+		say("the %s's factory measurements: its lights %s, its shading %s", s->name, taken & 1 ? "taken" : c.white_good ?
+		    "too far from the model's, not taken" : "none", taken & 2 ? "taken" : c.grid_is ? "not taken" : "none");
+	}
+	if ((taken & 2) != 0 && shadings[s->sensor].judged && shadings[s->sensor].sum / shadings[s->sensor].weight < CAMERA_SHADING_LEAST) {
+		isp->tuning->lsc.lights = 0;            /* (known from before) */
+	}
+}
+
+static void
+check_shading(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw)
+{
+	const struct camera_sensor *s = camera_sensor_find(f);
+	float part;
+
+	/* four times a second: a view that is no other than the last does not count anyway */
+	if (s == NULL || shadings[s->sensor].frames++ % 8 != 0 || !camera_shading_see(&shadings[s->sensor], isp->tuning, f, raw) ||
+	    !camera_shading_judge(&shadings[s->sensor], &part)) {
+		return;
+	}
+	say("the %s's raw frames have %.2f of the module's shading, after %u views: %s", s->name, part, shadings[s->sensor].views,
+	    part < CAMERA_SHADING_LEAST ? "not corrected any more" : "corrected");
+	if (part < CAMERA_SHADING_LEAST) {
+		isp->tuning->lsc.lights = 0;
+		isp->lsc.on = false;
+	}
+}
+
+void
+camera_tune(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, float lux, float cct)
+{
+	check_shading(isp, f, raw);
+	isp_tune(isp, lux, cct);
+}
+
 /*
  * A sensor that says its number: its own file (tools/camtuning-dng.py makes one from a DNG of the same phone), else its row of
  * the table. cam_colour= says otherwise: 0 no colour matrix, as before the table; 2 the guess that is no sensor's own.
@@ -104,18 +152,26 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 {
 	const struct camera_sensor *s = camera_sensor_find(f);
 	const long colour = scion_boot_arg_number("cam_colour", 1);
+	const float was = isp_cct(isp), light = was > 0 ? was : 5000;   /* another camera's a moment ago, of the same scene; else a cloudy noon */
 	char path[96];
 
 	isp->lsc.on = false;
+	isp->loops = s != NULL ? &s->loops : NULL;
+	isp->asked = false;                     /* (it was another camera's) */
+	isp->digital = 1;
 	if (s != NULL && colour == 1) {
 		snprintf(path, sizeof(path), HAKIOS_CAMERA_FW "/camera-%s.isp", s->name);
 		if (isp_load_tuning(isp, path)) {
 			say("the %s's colour tuning from %s: %u colour matrices' lights, %u lens shadings'", s->name, path,
 			    isp->tuning->ccm.lights, isp->tuning->lsc.lights);
+			load_factory(isp, s, f);
+			isp_awb_start(isp, light);
 			return;
 		}
 		if ((isp->tuning = camera_sensor_tuning(s)) != NULL) {
 			say("the %s's colours from its published matrices (no %s), not measured on this phone", s->name, path);
+			load_factory(isp, s, f);
+			isp_awb_start(isp, light);
 			return;
 		}
 	}
@@ -132,9 +188,14 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 void
 camera_load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
 {
+	/* cam_fast=0: camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any */
+	const long fast = scion_boot_arg_number("cam_fast", 1);
+
+	isp->fast = fast == 2 || (fast == 1 && f->reserved[CAMERA_MODEL] != 0) ? isp_fast_nv12 : NULL;
 	if (f->reserved[CAMERA_MODEL] != 0) {
 		load_modelled(isp, f);
 	} else {
+		isp->loops = NULL;
 		load_numbered(isp, f->sensor);
 	}
 }

@@ -49,11 +49,13 @@ test_calls(void)
 
 	begin_ready("numbers that are not dialled");
 	{
-		static const char *const never[] = { "112", "911", "+112", "999", "000", "08", "110", "118", "119" };
+		static const char *const never[] = { "112", "911", "+112", "999", "000", "08", "110", "118", "119", "7", "100", "113", "190", "1122", "10111", "+10177" };
 		static const char *const bad[] = { "", "+", "*21*5550100#", "#06#", "12a4", "1234 5678", "123456789012345678901", "tel:5550100", "+49+1" };
 
-		for (unsigned i = 0; i < 9; i++) {
+		for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
 			CHECK(sit_backend.dial(&client, never[i], &id, now) == PHONE_EMERGENCY);
+		}
+		for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 			CHECK(sit_backend.dial(&client, bad[i], &id, now) == PHONE_BAD);
 		}
 		CHECK(modem.asked[0xd00] == 0 && modem.asked[1] == 0 && host.calls_said == 0);

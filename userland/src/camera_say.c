@@ -13,6 +13,7 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -101,6 +102,40 @@ hakios_camera_say_once(const char *what, CFStringRef key, CFTypeRef value)
 	if (first) {
 		hakios_camera_say_value(what, key, value);
 	}
+}
+
+/* ---- how long a picture takes ----------------------------------------------------------------------------------- */
+
+void
+hakios_camera_took(const char *name, uint32_t width, uint32_t height, uint64_t took, bool still)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static mach_timebase_info_data_t tb;
+	static uint64_t all, longest, since;
+	static uint32_t pictures;
+	double ms;
+
+	pthread_mutex_lock(&lock);
+	if (tb.denom == 0) {
+		mach_timebase_info(&tb);
+	}
+	ms = (double)tb.numer / tb.denom / 1e6;
+	if (still) {
+		pthread_mutex_unlock(&lock);
+		hakios_camera_say("%s: %ux%u made of every pixel in %.0f ms", name, width, height, (double)took * ms);
+		return;
+	}
+	const uint64_t now = mach_absolute_time();
+
+	since = pictures == 0 ? now - took : since;
+	all += took;
+	longest = took > longest ? took : longest;
+	if (++pictures == 300) {
+		hakios_camera_say("300 pictures, the last %ux%u (%s): %.1f ms each, the longest %.1f, %.1f made a second", width, height, name,
+		    (double)all * ms / 300, (double)longest * ms, 300e3 / ((double)(now - since) * ms));
+		all = longest = pictures = 0;
+	}
+	pthread_mutex_unlock(&lock);
 }
 
 /* ---- the trace ---------------------------------------------------------------------------------------------------- */

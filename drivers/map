@@ -493,6 +493,9 @@ camera/lga/sensor bsd/dev/hakios.lga_cam_table.h
 camera/lga/lens bsd/dev/hakios.lga_cam_lens.c
 camera/lga/lens bsd/dev/hakios.lga_cam_lens.h
 camera/lga/lens bsd/dev/hakios.lga_lens.h
+camera/lga/factory bsd/dev/hakios.lga_cam_factory.c
+camera/lga/factory bsd/dev/hakios.lga_cam_factory.h
+camera/lga/factory bsd/dev/hakios.lga_factory.h
 camera/lga/live bsd/dev/hakios.lga_cam_live.c
 camera/lga/live bsd/dev/hakios.lga_cam_live.h
 camera/lga/live bsd/dev/hakios.lga_cam_view.h

@@ -2893,7 +2893,7 @@ static bool neverWritable(const void *pointer,size_t length) {
  }
  if(!rowBytes)return nil;
  NmbSurfacePlane sp={};
- sp.offset=offset;sp.bytes_per_row=rowBytes;sp.planar=planeCount>0;
+ sp.offset=offset;sp.bytes_per_row=rowBytes;sp.planar=planeCount>0;sp.surface=IOSurfaceGetID(surface);
  char matrixBuf[64]={};
  if(planeCount==2) {
   void *chromaBase=IOSurfaceGetBaseAddressOfPlane(surface,1);

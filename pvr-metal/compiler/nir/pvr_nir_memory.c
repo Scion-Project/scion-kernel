@@ -111,6 +111,7 @@ pvr_nir_atomic_put(struct pvr_nir *c, nir_def *def, enum pvr_atomic_op op, struc
 		pvr_nir_same(c, def, &to);
 	}
 	pvr_ir_put(&c->ir, in);
+	c->program->atomics = true;
 }
 
 bool

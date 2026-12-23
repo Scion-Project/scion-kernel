@@ -60,15 +60,18 @@ hakios_dev_strict_refuse(const char *what, const char *path)
 	}
 }
 
-/* 0, or EPERM (said in the log); programs: the executables' paths that may, ended by NULL */
+/*
+ * 0, or EPERM (said in the log); programs: the executables' paths that may, ended by NULL. Asked with or without the argument:
+ * for what a phone has no other node or control for yet, so that nothing stops working by it.
+ */
 static inline int
-hakios_dev_open_check(const char *what, const char *const *programs)
+hakios_dev_caller_check(const char *what, const char *const *programs)
 {
 	char path[200] = "";
 	int len = sizeof(path);
 	vnode_t vp;
 
-	if (!hakios_dev_strict_enabled() || kauth_cred_getuid(kauth_cred_get()) == 0) {
+	if (kauth_cred_getuid(kauth_cred_get()) == 0) {
 		return 0;
 	}
 	vp = proc_getexecutablevnode(current_proc());
@@ -88,6 +91,12 @@ hakios_dev_open_check(const char *what, const char *const *programs)
 	}
 	hakios_dev_strict_refuse(what, path[0] != 0 ? path : "(no executable path)");
 	return EPERM;
+}
+
+static inline int
+hakios_dev_open_check(const char *what, const char *const *programs)
+{
+	return hakios_dev_strict_enabled() ? hakios_dev_caller_check(what, programs) : 0;
 }
 
 static inline int

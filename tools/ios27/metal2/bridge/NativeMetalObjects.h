@@ -98,6 +98,8 @@ struct NmbSurfacePlane {
     uint32_t pixel_format;
     uint64_t plane, width, height, chroma_offset, chroma_bytes_per_row;
     const char *matrix;
+    /* its ID, or 0: a GPU that several programs use at once tells the display and the others when it is drawn */
+    uint32_t surface;
 };
 NmbTexture *nmb_texture_new_iosurface(NmbBuffer *, const struct NmbTextureDescriptor *, const struct NmbSurfacePlane *);
 NmbTexture *nmb_texture_new_linear(NmbBuffer *, const struct NmbTextureDescriptor *, uint64_t offset, uint64_t bytes_per_row, uint64_t bytes_per_image);

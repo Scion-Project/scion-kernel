@@ -41,6 +41,7 @@
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cam_board.h"
 #include "hakios.lga_cam_capture.h"
+#include "hakios.lga_cam_factory.h"
 #include "hakios.lga_cam_lens.h"
 #include "hakios.lga_cam_live.h"
 #include "hakios.lga_cpm.h"
@@ -145,6 +146,7 @@ identify(struct lga_cam_board *board, unsigned cam, const char *(*use)(struct lg
 	say("lga_camera: %s (%s), bus %u at %x: number %x, expected %x: %s\n", part->name, part->sensor, part->bus, part->addr, id,
 	    part->id, why != NULL ? why : "it is there");
 	if (why == NULL) {
+		hakios_lga_cam_factory(board, cam);
 		hakios_lga_cam_lens_begin(board, cam);
 		if (use != NULL) {
 			why = use(board, cam);

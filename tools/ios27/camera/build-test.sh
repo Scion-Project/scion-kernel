@@ -21,7 +21,7 @@ if ! sh "$HERE/build.sh" "$T/cam.dylib" > "$T/build.log" 2>&1; then
 fi
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 if ! xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 -Wall -Wextra \
-	-Wno-unused-parameter -I"$SRC" -o "$T/camera_test" "$SRC/camera_test.c" "$SRC/camera_isp.c" >> "$T/build.log" 2>&1; then
+	-Wno-unused-parameter -I"$SRC" -o "$T/camera_test" "$SRC/camera_test.c" "$SRC/camera_isp.c" "$SRC/camera_loops.c" >> "$T/build.log" 2>&1; then
 	cat "$T/build.log"
 	echo "camera build-test: FAILED: camera_test did not build for iOS 27" >&2
 	exit 1

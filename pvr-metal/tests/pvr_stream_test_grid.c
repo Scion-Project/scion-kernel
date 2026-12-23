@@ -61,6 +61,7 @@ kernels_make(void)
 		p->group_bytes = own ? 500 : 0;
 		p->local_ids = i % 2 == 0;
 		p->meets = i == 5;
+		p->atomics = i == 6;
 		p->scratch_bytes = i == 7 ? 4000 : i == 8 ? 900 : 0;
 		WITH_ROOM(&rooms, result, pvr_shader_place(&shader[i], p, &rooms, say));
 		CHECK(result == PVR_OK);
@@ -123,7 +124,7 @@ test_many(uint32_t n)
 	struct pvr_say say_, *say = &say_;
 	struct pvr_user_job job;
 	enum pvr_result result;
-	uint32_t made = 0, fences = 0;
+	uint32_t made = 0, fences = 0, flags = 0;
 	bool waits = false;
 
 	pvr_grid_begin(&grid, &rooms, &parts);
@@ -141,6 +142,8 @@ test_many(uint32_t n)
 		fake_bindings(&b, a->seed);
 		a->s.bindings = &b;
 		s = a->s;
+		flags |= (a->kernel == 6 ? PVR_USER_GRID_ATOMICS : 0) |
+		    (a->kernel == 5 && s.size[0] * s.size[1] * s.size[2] > 128 ? PVR_USER_GRID_WAITS : 0);
 		if (random_below(5) == 0) {     /* nothing in one direction: nothing at all */
 			s.groups[random_below(3)] = 0;
 			CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_OK);
@@ -163,6 +166,7 @@ test_many(uint32_t n)
 	CHECK(walk_grid(job.grid.list, &parts, look, &n, &fences) == n);
 	CHECK(fences == (n == 0 ? 1u : 2u));
 	CHECK(n < 1000 || job.grid.scratch == 4000);
+	CHECK(job.grid.flags == flags && (n < 1000 || flags == PVR_USER_GRID_FLAGS));
 }
 
 static void
@@ -202,6 +206,29 @@ test_refused(void)
 	CHECK(result == PVR_OK && pvr_kernel_make(&made, &placed, &parts, &rooms, say) == PVR_NO);
 }
 
+/* what the kernel is told of the shaders: 128 instances of a group are in one task, and nobody in it waits for another */
+static void
+test_told(void)
+{
+	static const struct { uint32_t kernel, instances, flags; } told[] = {
+		{ 5, 128, 0 }, { 5, 130, PVR_USER_GRID_WAITS }, { 4, 256, 0 }, { 6, 1, PVR_USER_GRID_ATOMICS }, { 6, 256, PVR_USER_GRID_ATOMICS },
+	};
+	static struct pvr_bindings b;
+
+	for (uint32_t i = 0; i < sizeof(told) / sizeof(told[0]); i++) {
+		const struct pvr_dispatch_state s = { .kernel = &kernel[told[i].kernel], .bindings = &b, .groups = { 1, 1, 1 },
+			.size = { told[i].instances, 1, 1 }, .group_memory = 0xb900000000ull, .group_bytes = 512 };
+		struct pvr_user_job job;
+		enum pvr_result result;
+
+		pvr_grid_begin(&grid, &rooms, &parts);
+		WITH_ROOM(&rooms, result, pvr_grid_dispatch(&grid, &s, say));
+		CHECK(result == PVR_OK);
+		WITH_ROOM(&rooms, result, pvr_grid_end(&grid, &job, say));
+		CHECK(result == PVR_OK && job.grid.flags == told[i].flags);
+	}
+}
+
 void
 test_grids(void)
 {
@@ -213,6 +240,7 @@ test_grids(void)
 	test_many(1);
 	test_many(30);
 	test_many(DISPATCHES);
+	test_told();
 	test_refused();
 	free(asked);
 }

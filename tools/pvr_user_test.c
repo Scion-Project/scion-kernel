@@ -331,6 +331,31 @@ test_halves(void)
 	all_gone();
 }
 
+/* room for small triangles given up for a larger picture's, and that never asked for again: it comes back all the same */
+static void
+test_given_up(void)
+{
+	struct pvr_user_job j = a_picture(64, 64), big = a_picture(4096, 4096);
+	uint32_t going = 0;
+	fresh(true);
+	/* none is through before all are sent: each gets room of its own */
+	CHECK(submit(0, &j) == 0);
+	fw.hang_job = c[0].draw.fragment.id << 16 | 1;
+	for (uint32_t i = 1; i < PVR_DRAW_TILES; i++) CHECK(submit(0, &j) == 0);
+	fw.hang_job = 0;
+	step(); step();
+	for (uint32_t i = 0; i < PVR_DRAW_TILES && going == 0; i++) {
+		(void)pvr_client_submit(&c[0], &share, &big);
+		for (uint32_t k = 0; k < PVR_DRAW_TILES; k++) going += c[0].draw.tiles[k].phase > PVR_TILES_OPEN;
+	}
+	flush(NULL);
+	CHECK(going == 1);
+	for (int i = 0; i < 10; i++) step();
+	for (uint32_t k = 0; k < PVR_DRAW_TILES; k++) CHECK(c[0].draw.tiles[k].phase <= PVR_TILES_OPEN);
+	(void)end(0);
+	all_gone();
+}
+
 /* a picture that hung is over at once, and its memory stays where it is for as long as the firmware has the context */
 static void
 test_over_not_gone(void)
@@ -737,6 +762,7 @@ main(void)
 		test_again_and_again();
 		test_done_since();
 		test_halves();
+		test_given_up();
 		test_over_not_gone();
 		test_named_late();
 		test_jobs();
