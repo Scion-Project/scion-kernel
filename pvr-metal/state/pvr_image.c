@@ -23,6 +23,7 @@
 #define PVR_IMAGE_ALWAYS        126, 1          /* not understood: set for every format there is here */
 #define PVR_IMAGE_FIRST_LEVEL   128, 4
 #define PVR_IMAGE_SRGB          132, 2
+#define PVR_IMAGE_SAMPLES       134, 2          /* a power of two */
 #define PVR_IMAGE_GROUP         136, 2
 #define PVR_IMAGE_LEVELS        138, 4
 #define PVR_IMAGE_ASTC          240, 1
@@ -80,15 +81,26 @@ pvr_image_shape_fits(const struct pvr_image *i)
 	return false;
 }
 
+/* of several samples, what has been seen: flat, one level, one layer */
+static bool
+pvr_image_samples_fit(const struct pvr_image *i)
+{
+	return i->samples_log2 == 0 || (i->samples_log2 <= PVR_SAMPLES_LOG2_MOST && i->type == PVR_IMAGE_2D && i->levels == 1 && !i->array);
+}
+
+static uint32_t
+pvr_image_align(const struct pvr_image *i)
+{
+	return i->type == PVR_IMAGE_LINEAR ? PVR_LINEAR_ALIGN : i->samples_log2 != 0 ? PVR_SAMPLES_ALIGN : PVR_ADDRESS_ALIGN;
+}
+
 static bool
 pvr_image_fits(const struct pvr_image *i, const struct pvr_pixel_info *info)
 {
-	uint32_t align = i->type == PVR_IMAGE_LINEAR ? PVR_LINEAR_ALIGN : PVR_ADDRESS_ALIGN;
-
-	if (info == NULL || !pvr_image_shape_fits(i)) {
+	if (info == NULL || !pvr_image_shape_fits(i) || !pvr_image_samples_fit(i)) {
 		return false;
 	}
-	if (i->type == PVR_IMAGE_LINEAR && info->block_width != 1) {
+	if ((i->type == PVR_IMAGE_LINEAR || i->samples_log2 != 0) && info->block_width != 1) {
 		return false;
 	}
 	for (unsigned c = 0; c < 4; c++) {
@@ -97,7 +109,7 @@ pvr_image_fits(const struct pvr_image *i, const struct pvr_pixel_info *info)
 		}
 	}
 	return i->levels != 0 && i->levels <= pvr_image_levels_most(i) && i->first_level < i->levels && i->level_count != 0 &&
-	    i->level_count <= i->levels - i->first_level && i->address % align == 0 && i->address >> PVR_ADDRESS_BITS == 0;
+	    i->level_count <= i->levels - i->first_level && i->address % pvr_image_align(i) == 0 && i->address >> PVR_ADDRESS_BITS == 0;
 }
 
 /* a component as the shader names it, looked up in how the format has them */
@@ -149,6 +161,7 @@ pvr_image_state(const struct pvr_image *i, uint32_t word[PVR_IMAGE_WORDS])
 	pvr_state_put(word, PVR_IMAGE_ALWAYS, 1);
 	pvr_state_put(word, PVR_IMAGE_FIRST_LEVEL, i->first_level);
 	pvr_state_put(word, PVR_IMAGE_SRGB, info->srgb);
+	pvr_state_put(word, PVR_IMAGE_SAMPLES, i->samples_log2);
 	pvr_state_put(word, PVR_IMAGE_GROUP, info->group);
 	pvr_state_put(word, PVR_IMAGE_LEVELS, i->level_count - 1u);
 	pvr_state_put(word, PVR_IMAGE_ASTC, info->astc);

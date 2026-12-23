@@ -44,6 +44,7 @@ struct pvr_target {
 
 struct pvr_fragment_state {
 	struct pvr_target target[PVR_TARGETS_MOST];
+	uint8_t samples_log2;           /* 0: a pixel has one, and it is in its middle */
 };
 
 /* how many words of a pixel's storage a target needs; 0: nothing can be drawn to that */

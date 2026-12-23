@@ -172,7 +172,7 @@ pvr_pipeline_make(struct pvr_pipeline *pipeline, const struct pvr_pipeline_state
 	pipeline->vertex_code = pipeline->vertex_data + pvr_piece_code(&piece) * 4;
 
 	/* what a sample has already is its own: a shader that reads it runs for each */
-	piece = pvr_fragment_piece(w, state->fragment->code, fragment->temps, many && fragment->fragment.reads_pixel);
+	piece = pvr_fragment_piece(w, state->fragment->code, fragment->temps, many && (fragment->fragment.reads_pixel || fragment->fragment.each_sample));
 	r.launch = pvr_piece_put(rooms, w, &piece);
 	r.shared_code = state->fragment->shared_code;
 	r.shared_data_words = pvr_shared_data_words(state->fragment->shared_loads);

@@ -9,18 +9,23 @@
 #   process metal2vulkan.
 #   NATIVE_DRIVER=pvr makes the Pixel 10's bundle instead (default mali, the Galaxy S9's): libpvr_metal.dylib
 #   (tools/ios27/metal2/mk-pvr-metal.sh) in the place of libmali_metal.dylib, and no PanVK, which is a driver for Mali GPUs. The
-#   frontend's fallback then has nothing to open: a process whose native driver is refused, or that is not listed, has no
-#   Metal device.
+#   frontend's fallback is not in it either (gen-no-bridge.py): a process whose native driver is refused, or that is not listed,
+#   has no Metal device. It needs neither bridge.sh nor mk-panvk27.sh.
+#   SCION_ARCH=arm64e SCION_PAGE_SIZE=16384, as the Pixel's root builds everything: only with NATIVE_DRIVER=pvr, as the bridge
+#   and PanVK are built for arm64 alone.
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
-CC="xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=16.0"
+ARCH=${SCION_ARCH:-arm64}
+CC="xcrun --sdk iphoneos clang -arch $ARCH -mios-version-min=16.0"
+. tools/ios27/metal2/native-lib.sh      # sign()
 # BRIDGE=<path> names another bridge library (the re-pinned one: build/m2v-bridge-repin/ios/libnative_metal_bridge.a)
 BRIDGE=${BRIDGE:-$SB/build/m2v-bridge/ios/libnative_metal_bridge.a}
 PANVK=$W/build/mesa/build-vk26/src/panfrost/vulkan/libvulkan_panfrost.dylib
 B=$W/stage/StarbiteMetal.bundle
 case ${NATIVE_DRIVER:-mali} in
-mali) NATIVE_LIB=libmali_metal.dylib ;;
+mali) NATIVE_LIB=libmali_metal.dylib
+	[ "$ARCH" = arm64 ] || { echo "mk-bundle27.sh: SCION_ARCH=$ARCH: the bridge and PanVK are arm64"; exit 1; } ;;
 pvr) NATIVE_LIB=libpvr_metal.dylib
 	[ "${NATIVE_METAL:-1}" != 0 ] || { echo "mk-bundle27.sh: NATIVE_DRIVER=pvr with NATIVE_METAL=0: a bundle without any driver"; exit 1; } ;;
 *) echo "mk-bundle27.sh: NATIVE_DRIVER=$NATIVE_DRIVER: mali or pvr"; exit 1 ;;
@@ -52,6 +57,11 @@ xcrun -sdk iphoneos metallib $W/src27/fetch-probe.air -o $W/src27/fetch-probe.me
 python3 tools/ios27/metal/gen-native-dispatch.py $M2/bridge/NativeMetalObjects.h $M2 || exit 1
 $CC -std=c11 -O2 -g -Wall -Werror -DNMD_LIBRARY_NAME="\"$NATIVE_LIB\"" -I$M2 -c $M2/NativeMetalDispatch.c -o $W/src27/nmd.o || exit 1
 NMD_OBJ=$W/src27/nmd.o
+if [ $NATIVE_LIB = libpvr_metal.dylib ]; then
+	python3 tools/ios27/metal/gen-no-bridge.py $M2/bridge/NativeMetalObjects.h $W/src27/no-bridge.c || exit 1
+	BRIDGE=$W/src27/no-bridge.o
+	$CC -std=c11 -O2 -g -Wall -Werror -I$M2/bridge -c $W/src27/no-bridge.c -o "$BRIDGE" || exit 1
+fi
 $CC -x objective-c++ -std=c++17 -fobjc-arc -O2 -g -Wall -Wno-deprecated-declarations -Wno-unused-function -bundle \
 	-o "$B/StarbiteMetal" $M2/HotMetal2.mm $M2/NativeBridgeMetalFrontend.mm -x none $NMD_OBJ "$BRIDGE" \
 	-Wl,-dead_strip -lc++ -framework Foundation -framework Metal -framework IOSurface -framework IOKit \
@@ -80,7 +90,13 @@ elif [ "${NATIVE_METAL:-1}" != 0 ]; then
 	TARGETS=dylib W=$W tools/ios27/metal2/mk-mmtest.sh || exit 1
 fi
 [ "${NATIVE_METAL:-1}" = 0 ] || cp "$W/stage/$NATIVE_LIB" "$B/$NATIVE_LIB"
-codesign -f -s - "$B" 2>/dev/null
+sign "$B" 2>/dev/null
+[ "$(lipo -archs "$B/StarbiteMetal")" = "$ARCH" ] || { echo "mk-bundle27.sh: StarbiteMetal is not $ARCH alone"; exit 1; }
+if [ $NATIVE_LIB = libpvr_metal.dylib ]; then
+	# (m2vtest runs the bridge, which is not here)
+	ls -la "$B"
+	exit 0
+fi
 $CC -O2 -Wall -o $W/stage/m2vtest tools/ios27/metal2/m2vtest.c "$BRIDGE" -Wl,-dead_strip -lc++ 2>&1 | grep -E "error" || true
 xcrun strip -x $W/stage/m2vtest && codesign -f -s - $W/stage/m2vtest
 ls -la "$B" $W/stage

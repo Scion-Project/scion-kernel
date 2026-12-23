@@ -52,6 +52,7 @@ pvr_render_targets(const struct mm_pipeline_desc *desc, struct mm_pipeline *pipe
 	unsigned at = 0;
 
 	memset(state, 0, sizeof(*state));
+	state->samples_log2 = pipeline->samples_log2;
 	for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
 		const enum pipe_format format = desc->color_formats[i] != 0 ? mm_pipe_format(desc->color_formats[i]) : PIPE_FORMAT_NONE;
 		struct pvr_target *t = &state->target[i];

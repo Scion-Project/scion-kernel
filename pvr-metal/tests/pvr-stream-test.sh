@@ -90,6 +90,8 @@ mistake("draw", "d->indices.wide ? 0xffffffffu : 0xffffu", "0xffffu", "a strip t
 mistake("draw", "d->primitive != PVR_LINE_STRIP && d->primitive", "d->primitive", "lines that never start again")
 mistake("draw", "d->arguments == 0 && (d->numbers.count", "(d->numbers.count", "a draw left out whose numbers are in memory")
 mistake("draw", "list->pieces == PVR_PIECES_MOST", "false", "more pieces than the table has")
+mistake("pipeline", "fragment->fragment.reads_pixel || fragment->fragment.each_sample", "fragment->fragment.reads_pixel", "a shader for each sample that runs once a pixel")
+mistake("pipeline", "many && (fragment", "(fragment", "a shader for each sample of one")
 mistake("draw", "e->pipeline->samples_log2 != list->samples_log2", "false", "a pipeline for other samples")
 mistake("draw", "(e->pipeline->vertex->scratch != 0 && e->vertex.scratch == 0) ||", "", "vertices without their scratch")
 mistake("draw", "pvr_draw_most(list->fragment_scratch, pipeline->fragment->scratch)", "pipeline->fragment->scratch", "the last shader's scratch for all")

@@ -46,8 +46,17 @@ pvr_nir_texture_axes(nir_tex_instr *tex)
 	case GLSL_SAMPLER_DIM_2D: return 2;
 	case GLSL_SAMPLER_DIM_3D: return 3;
 	case GLSL_SAMPLER_DIM_CUBE: return tex->op == nir_texop_txf ? 0 : 3;
+	/* an array of these nobody has seen */
+	case GLSL_SAMPLER_DIM_MS: return tex->op == nir_texop_txf_ms && !tex->is_array ? 2 : 0;
 	default: return 0;
 	}
+}
+
+/* whether it wants texels by their numbers */
+static bool
+pvr_nir_texture_fetches(const nir_tex_instr *tex)
+{
+	return tex->op == nir_texop_txf || tex->op == nir_texop_txf_ms;
 }
 
 /* x by x and by y, then the next side's */
@@ -90,14 +99,20 @@ static struct pvr_register
 pvr_nir_texture_source(struct pvr_nir *c, nir_tex_instr *tex, unsigned axes, struct pvr_instruction *in)
 {
 	const nir_def *compared = nir_get_tex_src(tex, nir_tex_src_comparator), *offsets = nir_get_tex_src(tex, nir_tex_src_backend1);
+	const nir_def *sample = nir_get_tex_src(tex, nir_tex_src_ms_index);
 	struct pvr_nir_row row = { 0 };
 
 	in->field[PVR_AXES] = axes - 1u;
-	in->field[PVR_FETCH] = tex->op == nir_texop_txf;
+	in->field[PVR_FETCH] = pvr_nir_texture_fetches(tex);
+	in->field[PVR_SAMPLE_NUMBER] = sample != NULL;
+	in->field[PVR_OF_FRAGMENT] = c->nir->info.stage == MESA_SHADER_FRAGMENT;
 	in->field[PVR_LAYER] = tex->is_array;
 	in->field[PVR_COMPARES] = compared != NULL;
 	in->field[PVR_OFFSETS] = offsets != NULL;
 	pvr_nir_row_add(c, &row, nir_get_tex_src(tex, nir_tex_src_coord), 0, axes + tex->is_array);
+	if (sample != NULL) {
+		pvr_nir_row_add(c, &row, sample, 0, 1);
+	}
 	if (compared != NULL) {
 		pvr_nir_row_add(c, &row, compared, 0, 1);
 	}
@@ -120,6 +135,7 @@ pvr_nir_texture_fits(struct pvr_nir *c, nir_tex_instr *tex, unsigned axes)
 		switch (tex->src[i].src_type) {
 		case nir_tex_src_coord:
 		case nir_tex_src_comparator:
+		case nir_tex_src_ms_index:
 		case nir_tex_src_lod:
 		case nir_tex_src_bias:
 		case nir_tex_src_ddx:
@@ -130,10 +146,10 @@ pvr_nir_texture_fits(struct pvr_nir *c, nir_tex_instr *tex, unsigned axes)
 	}
 	if ((tex->op == nir_texop_tex || tex->op == nir_texop_txb) && c->nir->info.stage == MESA_SHADER_FRAGMENT) {
 		;       /* the only ones with neighbours */
-	} else if (tex->op != nir_texop_txl && tex->op != nir_texop_txf && tex->op != nir_texop_txd && tex->op != nir_texop_tg4) {
+	} else if (tex->op != nir_texop_txl && !pvr_nir_texture_fetches(tex) && tex->op != nir_texop_txd && tex->op != nir_texop_tg4) {
 		return pvr_ir_stop(&c->ir, "a question to a texture that is not known");
 	}
-	if (axes == 0 || tex->is_sparse || tex->def.bit_size != 32) {
+	if (axes == 0 || tex->is_sparse || tex->def.bit_size != 32 || (tex->op == nir_texop_txf_ms && nir_get_tex_src(tex, nir_tex_src_backend1) != NULL)) {
 		return pvr_ir_stop(&c->ir, "a kind of texture that is not known");
 	}
 	return true;
@@ -159,7 +175,7 @@ pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 	if (!pvr_nir_texture_fits(c, tex, axes)) {
 		return false;
 	}
-	sampler = tex->op == nir_texop_txf ? pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER_FETCH, 0, 1) :
+	sampler = pvr_nir_texture_fetches(tex) ? pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER_FETCH, 0, 1) :
 	    pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER, tex->sampler_index, 1);
 	in = pvr_make_texture(op, PVR_NOWHERE, PVR_NOWHERE, pvr_ir_shared(&c->ir, PVR_SHARED_TEXTURE, tex->texture_index, 1), sampler);
 	to = pvr_nir_texture_source(c, tex, axes, &in);
