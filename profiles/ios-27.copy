@@ -221,7 +221,7 @@ drivers/soc/lga/cpm/hakios.cpm_call.h bsd/dev/hakios.cpm_call.h
 drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
-drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h bsd/dev/hakios.cpm_sensor_rail.h
+drivers/soc/lga/cpm/hakios.cpm_rail_on.h bsd/dev/hakios.cpm_rail_on.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys and the always-on core's firmware
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -254,6 +254,18 @@ drivers/soc/lga/pcie/hakios.lga_pcie_regs.h bsd/dev/hakios.lga_pcie_regs.h
 drivers/usb/lga/hakios.lga_usb.c bsd/dev/hakios.lga_usb.c optional scion_frankel
 drivers/usb/lga/hakios.lga_usb_port.h bsd/dev/hakios.lga_usb_port.h
 drivers/usb/lga/hakios.lga_usb_seq.h bsd/dev/hakios.lga_usb_seq.h
+# ... and its USB-C connector (lga_usbc=), through the port controller on the SPMI bus: the port's rules, the chips
+drivers/usb/lga/hakios.lga_usbc.c bsd/dev/hakios.lga_usbc.c optional scion_frankel
+drivers/usb/lga/hakios.lga_usbc.h bsd/dev/hakios.lga_usbc.h
+drivers/usb/lga/hakios.lga_usbc_run.h bsd/dev/hakios.lga_usbc_run.h
+drivers/usb/typec/core/hakios.typec_offer.h bsd/dev/hakios.typec_offer.h
+drivers/usb/typec/core/hakios.typec_port.h bsd/dev/hakios.typec_port.h
+drivers/usb/typec/tcpci/hakios.tcpci.h bsd/dev/hakios.tcpci.h
+drivers/usb/typec/tcpci/hakios.tcpci_regs.h bsd/dev/hakios.tcpci_regs.h
+drivers/usb/typec/max77779/hakios.max77779_tcpc.h bsd/dev/hakios.max77779_tcpc.h
+drivers/usb/typec/max77779/hakios.max77779_tcpc_gate.h bsd/dev/hakios.max77779_tcpc_gate.h
+drivers/usb/typec/max77779/hakios.max77779_tcpc_regs.h bsd/dev/hakios.max77779_tcpc_regs.h
+drivers/usb/typec/tusb2e11/hakios.tusb2e11.h bsd/dev/hakios.tusb2e11.h
 drivers/core/hakios.kern.h bsd/dev/hakios.kern.h
 # the Pixel 10's SPI buses (lga_spi=) over the DesignWare SPI master every SoC with one shares (drivers/soc/spi)
 drivers/soc/lga/spi/hakios.lga_spi.c bsd/dev/hakios.lga_spi.c optional scion_frankel
@@ -359,12 +371,13 @@ drivers/gpu/pvr/job/hakios.pvr_store_job.h bsd/dev/hakios.pvr_store_job.h
 drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h
 drivers/gpu/pvr/recovery/hakios.pvr_fwmsg.h bsd/dev/hakios.pvr_fwmsg.h
 drivers/gpu/pvr/recovery/hakios.pvr_recovery.h bsd/dev/hakios.pvr_recovery.h
-# the Pixel 10's SPMI bus (lga_spmi=), read only, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
+# the Pixel 10's SPMI bus (lga_spmi=), read only but for the USB-C port controller's few writes, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
 # the MAX77779's fuel gauge and charger state (max77779=), handed to HakiosBattery
 drivers/soc/lga/spmi/hakios.lga_spmi.c bsd/dev/hakios.lga_spmi.c optional scion_frankel
 drivers/soc/lga/spmi/hakios.lga_spmi.h bsd/dev/hakios.lga_spmi.h
 drivers/soc/spmi/hakios.smartdv_spmi.h bsd/dev/hakios.smartdv_spmi.h
 drivers/soc/spmi/hakios.smartdv_spmi_regs.h bsd/dev/hakios.smartdv_spmi_regs.h
+drivers/soc/spmi/hakios.smartdv_spmi_write.h bsd/dev/hakios.smartdv_spmi_write.h
 drivers/power/max77779/hakios.max77779.c bsd/dev/hakios.max77779.c optional scion_frankel
 drivers/power/max77779/hakios.max77779_fg.h bsd/dev/hakios.max77779_fg.h
 # ... through the last-report keeper SweetBattery asks (this tree has no HakiosBattery)

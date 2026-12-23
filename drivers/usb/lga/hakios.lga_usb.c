@@ -17,11 +17,11 @@
  *
  * A device and only a device: the controller's direction is always "device" and no host or OTG register is written. The
  * PHY tells the controller that VBUS is there, which switches no power. Nothing here writes the charger, the gauge, the
- * USB-C port controller or a supply, so all of them stay as the boot loader left them. If the phone needs one of those
- * for data (the switch on D+ and D-, the repeater between the PHY and the connector and its three supplies), the
- * computer sees nothing, and that is for a look on a phone first.
+ * USB-C port controller or a supply.
  *
- * The cable coming out is not seen either: nobody here reads it. The link then rests until the host is back.
+ * What is between the PHY and the computer (the repeater and its supplies, the switch on D+ and D-, the cable) is the
+ * USB-C driver's, hakios.lga_usbc.c: it tells the link when the cable goes and comes, and says what of the way is open.
+ * Without it (lga_usbc=0, or no lga_spmi=2) the cable coming out is not seen: the link rests until the host is back.
  *
  * Memory: the controller works in 1 MiB of the boot loader's own reservation (hakios.lga_usb_port.h says why), and only
  * if this kernel does not count that memory as its own. The SMMU in front of it is read and said, never written.
@@ -39,6 +39,7 @@
 #include "hakios.kern.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_usb_seq.h"
+#include "hakios.lga_usbc.h"
 #include "hakios.usb_glue.h"
 
 #define START_WAIT_MS           1000            /* after the CPM's own start, and the other blocks' */
@@ -214,6 +215,8 @@ static const struct hakios_usb_glue lga_glue = {
 	.phy_on = lga_phy_on,
 	.phy_state = lga_phy_state,
 	.phy_off = lga_phy_off,
+	.cable_console = hakios_lga_usbc_console,
+	.cable_close = hakios_lga_usbc_no_host,
 };
 
 /* the controller's window is not memory this kernel gives to anyone */

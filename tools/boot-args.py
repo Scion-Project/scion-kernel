@@ -84,7 +84,7 @@ GROUPS = [
     ("Touch and buttons", r"hakios\.(goodix|input|buttons|exynos_keys|lga_keys|s6sy761|exynos_hsi2c|virtio_input)\."),
     ("Storage and APFS", r"hakios\.(ufs|ufshc)(_\w+)?\.|hakios\.(filevol|virtio_blk|sparse|apfs_check|exynos_sd)\.|apfs_vfsops\."),
     ("Network", r"hakios\.(net|virtio_net)\."),
-    ("USB", r"hakios\.(dwc3|exynos_usb|lga_usb|usb_[a-z]+)\."),
+    ("USB", r"hakios\.(dwc3|exynos_usb|lga_usbc?|usb_[a-z]+)\."),
     ("Haptics and torch", r"hakios\.(haptic|lga_haptic|torch|s2mpb02_torch)\."),
     ("Chip, thermal and PMIC", r"hakios\.(socinfo|thermal|pmic|exynos_tmu|exynos_poweroff|lga_aoc)\."),
     ("Version", r"hakios\.version\."),

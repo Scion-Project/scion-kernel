@@ -127,7 +127,8 @@ driver LGA_SPMI
 	default n
 	help    the Pixel 10's SPMI bus, the wires its power chips hang on (SmartDV's master, polled), for the kernel's other
 	help    drivers ("hakios.lga_spmi.h"): lga_spmi=1 a look, nothing written; 2 the stock settings written and chips'
-	help    registers may be read. Read only: there is no command in it that writes to a chip. Not run on a phone
+	help    registers may be read; 3 the USB-C port controller's few allowed writes (LGA_USBC), and no other device's.
+	help    Not run on a phone
 
 driver TRUSTY
 	file    bsd/dev/hakios.trusty.c

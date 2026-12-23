@@ -520,17 +520,17 @@ even read them. A first run on a phone, one step at a time:
 
 What only a phone can answer:
 
-- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11, on three PMIC rails) and the USB-C controller's
-  own switch. The boot loader uses both for fastboot; whether it leaves them on is unknown. This kernel writes neither: a
-  rail, or the USB-C controller's `USBSW_CTRL`, would be a decision for the phone's owner first.
+- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11) and a switch in the USB-C port controller. After
+  `fastboot boot` both should be on, after a start from flash the repeater's 3.3 V should be off. `lga_usbc=`
+  ([pixel10-usbc.md](pixel10-usbc.md)) says in the log which, and can turn it on.
 - **Does the SMMU let the controller at its memory?** It is given a MiB of the boot loader's own reservation, which worked
   on a Pixel 10 Pro (NOTICE). The driver says what the SMMU does and writes nothing to it.
 - **Does the port run without SuperSpeed** after a boot loader that may have used it? SuperSpeed itself needs Google's
   firmware for its PHY, which is not ours to carry.
-- **An unplugged cable** is not noticed as such: nothing here reads the USB-C controller.
 
-The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
-the boot loader left them.
+An unplugged cable is noticed where the USB-C driver runs (`lga_spmi=2`); without it the link rests until the computer is back.
+
+The phone is only ever the device: no host mode, no power out. The charger and the gauge stay as the boot loader left them.
 
 ## The keys (`lga_keys=`)
 
