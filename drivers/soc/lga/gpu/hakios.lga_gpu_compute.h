@@ -107,7 +107,7 @@ lga_gpu_compute_finish(struct lga_gpu_work *w, struct lga_gpu_compute *c, uint32
 {
 	const struct lga_gpu_boot_hw *hw = w->hw->boot;
 	struct pvr_queue *q = &w->queue[LGA_GPU_COMPUTE];
-	const uint32_t written[2] = { PVR71_VA_UNCACHED | q->pages, PVR71_WRITE_BACK_CONTEXT };
+	const uint32_t written[2] = { PVR71_VA_UNCACHED | q->context, PVR71_WRITE_BACK_CONTEXT };
 	const uint64_t start = w->hw->now_ms(hw->share.ctx);
 	int slot = -1, answer;
 
