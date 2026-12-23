@@ -4,6 +4,8 @@
 # broken, then the same questions to tools/usb-disk.py, then copies of the header with one mistake each, every one of which must fail.
 set -e
 cd "$(dirname "$0")/.."
+# without it every mistake would seem to be caught
+command -v timeout >/dev/null || { echo "usb-disk-test: needs timeout (macOS: brew install coreutils)" >&2; exit 2; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 build() { cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/usb_disk_test.c -o "$2" -lz; }
 build drivers/usb/function "$tmp/t"; "$tmp/t"
