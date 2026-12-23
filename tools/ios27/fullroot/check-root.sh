@@ -17,6 +17,13 @@ for f in sbin/launchd System/Library/CoreServices/SpringBoard.app/SpringBoard us
 M=$R/private/var/mobile/Media/iTunes_Control
 # (a hard check since 9 Dec 2026: a root built before 18 Nov lacked it and Settings > General > About aborted on phone 1 again)
 if [[ -d $M && $(stat -f %u "$M") == 501 ]]; then ok "iTunes_Control owned by mobile"; else bad "no iTunes_Control owned by mobile (Settings > About and atc abort in MusicLibrary; steps.d/45-media-library.sh)"; fi
+# a root that has run holds files of its daemons' users. Given to root, logd ends at once and SpringBoard waits for ever
+while read -r u f; do
+    [[ -e $R/private/var/$f ]] || continue
+    [[ $(stat -f %u "$R/private/var/$f") == "$u" ]] && ok "/private/var/$f belongs to user $u" || bad "/private/var/$f does not belong to user $u"
+done <<< "64 Keychains/keychain-2.db
+272 db/diagnostics/logd.0.log
+501 mobile/Containers/Data/Application"
 # the wallpaper stand-in and the brightness library: the phone starts without them (docs/ios27/INSTALL-S9.md, section 4)
 [[ -z $S9 ]] || for f in usr/lib/m.dylib usr/lib/b.dylib; do [[ -e $R/$f ]] && ok "present $f" || info "absent $f (optional: wallpaper stand-in / brightness slider)"; done
 # full-ness: nothing trimmed, symbols out

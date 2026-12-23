@@ -18,7 +18,15 @@ def check(cond, what):
 if not shutil.which('mkfs.hfsplus') or not shutil.which('fsck.hfsplus'):
     print('hfs-sync-owners-test.py: needs mkfs.hfsplus and fsck.hfsplus (apt-get install hfsprogs)'); sys.exit(1)
 sys.path.insert(0, os.path.dirname(TOOL))
-HFSVol = __import__('hfs-sync-owners').HFSVol
+tool = __import__('hfs-sync-owners'); HFSVol = tool.HFSVol
+# whose a file is, by its path: Apple's images know the first, a base image that has run the next two, nobody the last
+meta = {'private/var/root': (0, 0, 0o750), 'private/var/db/x': (0, 0, 0o755), 'sbin/launchd': (0, 0, 0o755)}
+lived = {'private/var/db/x': (272, 272), 'private/var/mobile/Containers/a': (501, 501), 'Library/Caches/m': (65, 80), 'sbin/launchd': (99, 99)}
+for path, want, what in (('private/var/root', (1, 0, 0, 0o750), 'Apple\'s own'), ('private/var/db/x', (2, 272, 272, 0o600), 'a daemon\'s, kept'),
+                         ('private/var/mobile/Containers/a', (2, 501, 501, 0o600), 'mobile\'s, kept'), ('Library/Caches/m', (2, 65, 80, 0o600), 'mDNSResponder\'s, kept'), ('sbin/launchd', (1, 0, 0, 0o755), 'Apple\'s, whatever the base says'),
+                         ('private/var/tmp', (3, 0, 0, 0o1777), 'the table\'s'),
+                         ('private/var/mobile/Library/Preferences/a.plist', (2, 501, 501, 0o600), 'a preference file'), ('usr/libexec/ours', (0, 0, 0, 0o600), 'ours')):
+    check(tool.owner(path, 0o600, meta, lived) == want, 'the owner of %s: %s' % (path, what))
 with tempfile.TemporaryDirectory() as t:
     img, mounts = os.path.join(t, 'v.img'), [os.path.join(t, d) for d in ('os', 'sys', 'app')]
     for d in mounts: os.mkdir(d)

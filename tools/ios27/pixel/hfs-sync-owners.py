@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT-0
 """hfs-sync-owners.py ROOT.img OS_MNT SYS_MNT APP_MNT : the owners and modes of a root that an ordinary user made (build-root.sh), written
 straight into the image's HFS+ catalogue. The image must be detached and cleanly unmounted. The three mounts are Apple's images with owners
-on; OS_SHADOW=DIR, the OS image mounted without owners, lists what an ordinary user may not read there. What is in none of them is ours:
-root:wheel with its own mode, except the table EXPLICIT below. Hard links are followed to their one file. Idempotent."""
+on; OS_SHADOW=DIR, the OS image mounted without owners, lists what an ordinary user may not read there. BASE_IMG=IMG is the image this one
+was cloned from: what iOS made there, and everything under /private/var, keeps its owner. What is in none of them is ours: root:wheel with
+its own mode, except the table EXPLICIT below. Hard links are followed to their one file. Idempotent."""
 import os, struct, sys, unicodedata
 
 BS_OFF = 1024
@@ -182,6 +183,67 @@ EXPLICIT = {
 }
 
 
+def named_records(vol):
+    """[(path, record's place, uid, gid, mode)] of every file and directory; '' is the root, a hard link gives its one file's record."""
+    dirs, records, inodes, private_data = {}, [], {}, None
+    for parent, name, typ, cnid, off, ft, fc, ino_num, uid, gid, mode in vol.walk_catalog():
+        if parent == 2 and name == '\x00\x00\x00\x00HFS+ Private Data':
+            private_data = cnid
+            continue
+        if parent == 2 and name in ('.journal', '.journal_info_block', '.HFS+ Private Directory Data\r'):
+            continue
+        if private_data is not None and parent == private_data:
+            inodes[name] = (off, uid, gid, mode)
+            continue
+        if typ == 1:
+            dirs[cnid] = (parent, name)
+        link = typ == 2 and ft == b'hlnk' and fc == b'hfs+'
+        records.append((parent, name, cnid, f'iNode{ino_num}' if link else None, (off, uid, gid, mode)))
+
+    path_cache = {2: ''}
+    def dir_path(cnid):
+        chain = []
+        while cnid not in path_cache:
+            if cnid not in dirs:
+                return None
+            chain.append(cnid)
+            cnid = dirs[cnid][0]
+        base = path_cache[cnid]
+        for c in reversed(chain):
+            base = f'{base}/{dirs[c][1]}' if base else dirs[c][1]
+            path_cache[c] = base
+        return base
+
+    out = []
+    for parent, name, cnid, inode, rec in records:
+        if cnid == 2:
+            out.append(('', *rec))
+            continue
+        pdir, rec = dir_path(parent), inodes.get(inode) if inode else rec
+        if pdir is None or rec is None:
+            continue
+        out.append((unicodedata.normalize('NFD', f'{pdir}/{name}' if pdir else name), *rec))
+    return out
+
+
+def owner(rel, mode, meta, lived):
+    """(priority, uid, gid, mode) for a path: a file with several names gets what the name of the highest priority asks for. `lived` is
+    for a root that has run (BASE_IMG=...): it holds files the system made, with owners nothing else knows: mobile's, logd's, securityd's."""
+    if rel in EXPLICIT:
+        return (3, *EXPLICIT[rel])
+    if rel in lived and (rel not in meta or rel.startswith('private/var/')):
+        return (2, *lived[rel], mode)
+    if rel.startswith(('private/var/mobile/Library/Preferences/', 'private/var/local/m2v-cache/u501/', 'jb/var/mobile/')):
+        return 2, 501, 501, mode
+    if rel.startswith('Applications/Sileo.app/'):
+        return 2, 0, 0, 0o4755 if rel == 'Applications/Sileo.app/giveMeRoot' else mode & ~0o022
+    if rel in meta:
+        return (1, *meta[rel])
+    if rel.startswith(('System/Library/Caches/com.apple.dyld/', 'private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/')):
+        return 1, 0, 0, 0o644     # the shared cache files we rewrote
+    return 0, 0, 0, mode          # ours
+
+
 def main():
     if len(sys.argv) < 5:
         print('usage: hfs-sync-owners.py ROOT.img OS_MNT SYS_MNT APP_MNT [JB_VAR_JB]', file=sys.stderr)
@@ -213,91 +275,16 @@ def main():
         meta['jb/var/mobile'] = (501, 501, 0o755)
     print(f'Loaded {len(meta)} source path records')
 
+    base = os.environ.get('BASE_IMG')
+    lived = {rel: (uid, gid) for rel, _off, uid, gid, _mode in named_records(HFSVol(base, write=False))} if base else {}
+
     vol = HFSVol(img, write=True)
-    dirs = {}
-    records = []
-    inodes = {}
-    private_data_cnid = None
-    for item in vol.walk_catalog():
-        parent, name, typ, cnid, rec_off, ft, fc, ino_num, uid, gid, mode = item
-        if parent == 2 and name == '\x00\x00\x00\x00HFS+ Private Data':
-            private_data_cnid = cnid
-            continue
-        if parent == 2 and name in ('.journal', '.journal_info_block', '.HFS+ Private Directory Data\r'):
-            continue
-        if private_data_cnid is not None and parent == private_data_cnid:
-            inodes[name] = (rec_off, mode)
-            continue
-        if typ == 1 and cnid >= 2:
-            dirs[cnid] = (parent, name)
-        records.append(item)
-
-    # Resolve parent paths once
-    path_cache = {2: ''}
-    def dir_path(cnid):
-        if cnid in path_cache:
-            return path_cache[cnid]
-        chain = []
-        cur = cnid
-        while cur not in path_cache:
-            info = dirs.get(cur)
-            if info is None:
-                return None
-            par, nm = info
-            chain.append((cur, nm))
-            cur = par
-        base = path_cache[cur]
-        for cid, nm in reversed(chain):
-            base = f'{base}/{nm}' if base else nm
-            path_cache[cid] = base
-        return base
-
     pending = {}  # target_rec_off -> (priority, uid, gid, perm_bits)
-    missing_inodes = 0
-    for parent, name, typ, cnid, rec_off, ft, fc, ino_num, cur_uid, cur_gid, cur_mode in records:
-        if cnid == 2:
-            pending[rec_off] = (3, 0, 0, 0o755)
+    for nfd_rel, target_off, _uid, _gid, target_mode in named_records(vol):
+        if not nfd_rel:
+            pending[target_off] = (3, 0, 0, 0o755)
             continue
-        pdir = dir_path(parent)
-        if pdir is None:
-            continue
-        rel = f'{pdir}/{name}' if pdir else name
-        is_hlnk = (typ == 2 and ft == b'hlnk' and fc == b'hfs+')
-        if is_hlnk:
-            ino_key = f'iNode{ino_num}'
-            if ino_key not in inodes:
-                missing_inodes += 1
-                continue
-            target_off, target_mode = inodes[ino_key]
-        else:
-            target_off, target_mode = rec_off, cur_mode
-
-        nfd_rel = unicodedata.normalize('NFD', rel)
-        # Decide ownership/mode + priority
-        if nfd_rel in EXPLICIT:
-            uid, gid, perm = EXPLICIT[nfd_rel]
-            prio = 3
-        elif nfd_rel.startswith('private/var/mobile/Library/Preferences/'):
-            uid, gid, perm, prio = 501, 501, target_mode & 0o7777, 2
-        elif nfd_rel.startswith('private/var/local/m2v-cache/u501/'):
-            uid, gid, perm, prio = 501, 501, target_mode & 0o7777, 2
-        elif nfd_rel.startswith('jb/var/mobile/'):
-            uid, gid, perm, prio = 501, 501, target_mode & 0o7777, 2
-        elif nfd_rel.startswith('Applications/Sileo.app/'):
-            perm = (target_mode & 0o7777) & ~0o022
-            if nfd_rel == 'Applications/Sileo.app/giveMeRoot':
-                perm = 0o4755
-            uid, gid, prio = 0, 0, 2
-        elif nfd_rel in meta:
-            uid, gid, perm = meta[nfd_rel]
-            # Keep rewritten shared cache files 0:0 keeping staged mode
-            prio = 1
-        elif nfd_rel.startswith(('System/Library/Caches/com.apple.dyld/', 'private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/')):
-            uid, gid, perm, prio = 0, 0, 0o644, 1
-        else:
-            # Scion-created fallback: root:wheel, keep mode (note 501 -> 0)
-            uid, gid, perm, prio = 0, 0, target_mode & 0o7777, 0
-
+        prio, uid, gid, perm = owner(nfd_rel, target_mode & 0o7777, meta, lived)
         prev = pending.get(target_off)
         if prev is None or prio > prev[0]:
             pending[target_off] = (prio, uid, gid, perm)
@@ -308,7 +295,7 @@ def main():
             changed += 1
     vol.f.flush()
     vol.f.close()
-    print(f'Synced {len(pending)} catalog/inode records ({changed} updated, {missing_inodes} missing inodes)')
+    print(f'Synced {len(pending)} catalog/inode records ({changed} updated, {len(lived)} owners known from the base)')
 
 if __name__ == '__main__':
     main()
