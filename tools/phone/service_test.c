@@ -45,7 +45,7 @@ static struct {
 
 static void host_line(void *a, uint32_t client, const char *line) { (void)a; strcat(strcat(heard[client], line), "\n"); CHECK(strlen(line) < PHONE_LINE); }
 static bool host_write(void *a, const uint8_t *m, uint32_t n) { (void)a; (void)m; return n != 0; }
-static uint32_t host_keep(void *a, const uint8_t *p, uint32_t n) { (void)a; host.kept++; return host.full ? 0 : phone_store_put(&store, p, n); }
+static uint32_t host_keep(void *a, const uint8_t *p, uint32_t n) { (void)a; host.kept++; CHECK(n <= PHONE_TPDU + 13); return host.full ? 0 : phone_store_put(&store, p, n); }
 static void host_forget(void *a, uint32_t id) { (void)a; CHECK(phone_store_drop(&store, id)); }
 static void host_notice(void *a, enum phone_notice what, int tries) { (void)a; host.notices++; host.notice = what; host.tries = tries; }
 static void host_log(void *a, const char *line) { (void)a; strcat(strcat(host.log, line), "\n"); }
@@ -547,6 +547,32 @@ test_flood(void)
 	CHECK(files() == 0);
 }
 
+/* the modem says more bytes than a text can have (189 with the centre's address): what is over is no text's, the rest is read */
+static void
+test_too_long(void)
+{
+	uint8_t b[255] = { 0 };
+	char line[40];
+
+	start();
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	for (unsigned i = 0; i < 2; i++) {                      /* (the second: nothing in it can be read, and that is said) */
+		if (i == 0) {
+			(void)bytes(HELLO, b);
+		} else {
+			memset(b, 0xff, sizeof(b));
+		}
+		quiet();
+		CHECK(up.text(up.arg, b, 200 + 55 * i) && files() == 1);
+		CHECK(strstr(heard[1], i == 0 ? " 68656c6c6f" : " 2841206d657373616765") != NULL);
+		snprintf(line, sizeof(line), "K %u", number_heard());
+		quiet();
+		CHECK(up.text(up.arg, b, 200 + 55 * i) && files() == 1 && heard[1][0] == 0);       /* (said again: shown once) */
+		says(1, line);
+		CHECK(files() == 0);
+	}
+}
+
 /* a text nobody takes: the user is told that there is one, once, and not for one that is taken */
 static void
 test_unseen(void)
@@ -770,6 +796,7 @@ main(int argc, char **argv)
 	test_texts_in();
 	test_numbers();
 	test_flood();
+	test_too_long();
 	test_unseen();
 	test_texts_out();
 	test_store();
