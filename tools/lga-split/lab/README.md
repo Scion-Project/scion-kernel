@@ -2,25 +2,30 @@
 # The split, tried with Android's own kernel and tools
 
 A virtual machine starts the stock kernel of the phone's own factory build on a disk image laid out as the Pixel 10's LUN 0, and
-Android's own `make_f2fs`, `fsck.f2fs` and `resize.f2fs` work on `/data` as Android makes it: f2fs with Android's options, under a
+Android's own `make_f2fs` and `fsck.f2fs` work on `/data` as Android makes it: f2fs with Android's options, under a
 `default-key` mapping (with a made-up key in software; the phone's keys are wrapped by its hardware). No phone takes part.
 
 Nothing of Google's is in this directory. You bring, from your own copy of the factory image:
 
-- `Image`: the kernel out of `boot.img` (it has the NVMe driver built in, so the image can be a disk);
-- `android.cpio`: the recovery ramdisk out of `vendor_boot.img` (it holds the three tools and the libraries they need);
-- `root/`: a small Linux root with Python 3, `dmsetup` and `losetup` (Alpine's minirootfs with those packages);
-- `table.txt`: one line for each partition of LUN 0, in order: name and size in bytes.
+- `Image`: the kernel out of `boot.img` (it has the drivers for QEMU's UFS and NVMe devices built in);
+- `android.cpio`: the recovery ramdisk out of `vendor_boot.img` (it holds these tools, Android's shell and toybox, and the libraries they need);
+- `root/`: a small Linux root with Python 3, `dmsetup` and `losetup` (Alpine's minirootfs with those packages).
 
 | step | what it does |
 |---|---|
-| `make-disk.py OUT GIB table.txt` | the disk image: the table with every name; `full` for the size of a 128 GB phone, else userdata of GIB GiB and the biggest others made small |
-| `vm.sh TEST DISK [LOG] [SECOND]` | starts one test; with LOG every write to DISK is recorded (QEMU's `blklogwrites`) |
-| test `prepare` | the AI partition claimed for iOS, `/data` made, checksummed files, some at the very end |
+| `make-disk.py OUT GIB` | the disk image: Google's table (`layout.py`); `full` for a 128 GB phone's, to the block, else userdata of GIB GiB and the biggest others made small |
+| `vm.sh TEST DISK [LOG] [SECOND]` | starts one test; with LOG every write to DISK is recorded (QEMU's `blklogwrites`). `BUS=ufs`: a UFS device as in the phone, DISK its unit 0, SECOND its unit 1; else NVMe |
+| test `first` | `BUS=ufs`, a `full` disk, SECOND any other: the first split as the owner does it. `split.py` as it is, with `adb` standing for the cable and Android's own shell and toybox running `phone-write.sh`, while Google's `/data` of two partitions is mounted: save, rehearsal, split, refused a second time and on another unit, back, again; the table read again by the kernel; `userdata` erased as fastbootd does it, a new key, `make_f2fs` as vold calls it, files, a restart, Android's check; marks in iOS's partitions untouched; all the way back |
+| test `order` | DISK as before, SECOND the record of `first`: every block of the table was on the medium before the next was written |
+| test `firstcuts` | `BUS=ufs`, a `full` disk: the table as each write of the split and of the way back left it, given to the kernel as at a start; then on, and back |
+| test `prepare` | for a later change: a small disk split, `/data` made, checksummed files, some at the very end |
 | test `take` | space taken from the running volume: the kernel's ioctl, settled and checked, then the table |
-| test `whole` | on a `full` disk, without cuts: 32 GiB taken (`whole:24`: 24) and given back |
+| test `whole` | on a `full` disk, without cuts: after the first split 16 GiB more taken (`whole:8`: 8) and given back |
 | test `give` | space given back: the table, then `f2fs.py`'s `grow` |
 | test `cuts` | DISK as it was before a recorded run, SECOND its record: the state after each write, and again with a random half of the writes since the last flush lost; `cuts:110:123` tries only those operations; each is started as Android does it (its check, then the mount), every file is compared, and then the space is taken for iOS, or given back to Android (both, where a write stands alone); at the end Android's check without a change has to find nothing |
+
+**On macOS use qcow2 for DISK and LOG** (`qemu-img convert`, and an empty one of 900 GB for the record): QEMU writes a guest's "all zeros" out in full into a plain
+file there, 109 GB for one `make_f2fs` on a `full` disk. As qcow2 the whole of `first` takes 1.4 GB.
 
 What it takes from Android: `fs_mgr` runs `fsck.f2fs -a -c 10000 --debug-cache` before each mount (AOSP
 `system/core/fs_mgr/fs_mgr.cpp`, `check_fs`).

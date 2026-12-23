@@ -2,6 +2,7 @@
 """Inside the virtual machine: what every test needs. Runs the test named by its argument (README.md)."""
 import errno
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -13,7 +14,6 @@ import sys
 import f2fs
 import gpt
 
-DISK, SECOND = ('/dev/sda', '/dev/sdb') if os.path.exists('/sys/class/block/sda') else ('/dev/nvme0n1', '/dev/nvme1n1')
 AT = '/mnt/a'
 KEY = '11' * 32 + '22' * 32
 # Android's own options for /data, less the ones that need its keys (inlinecrypt) or name a file of its own
@@ -22,6 +22,17 @@ OPTIONS = ('noatime,nosuid,nodev,discard,reserve_root=32768,reserve_node=8192,re
 # vold's own for /data (AOSP, system/vold/fs/F2fs.cpp, android17-qpr2)
 MAKE = ('-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8', '-b', '4096')
 RESIZE, BLKFLSBUF, FIEMAP = 0x4008f510, 0x1261, 0xC020660B
+
+
+def unit(n):
+    """A UFS device's unit by its number: the letters are given out in the order of finding, which is not always the same."""
+    for d in glob.glob('/sys/class/block/sd?'):
+        if os.path.realpath(d + '/device').endswith(':0:0:%d' % n):
+            return '/dev/' + os.path.basename(d)
+    return '/dev/nvme%dn1' % n
+
+
+DISK, SECOND = unit(0), unit(1)
 
 
 def run(*a, ok=False, android=False):

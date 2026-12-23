@@ -139,6 +139,10 @@ def act(cmd, a, place):
         raise Refused('read back, the table is not the one planned. Do not restart the phone; run "restore"')
     gpt.read(place.now())
     print('Done: written, and read back from the storage; both copies are whole.')
+    if cmd == 'split':
+        print('After a restart fastbootd has to say:')
+        for n in (layout.USER, layout.SYSTEM, layout.DATA):
+            print('  fastboot getvar partition-size:%-12s 0x%X' % (n, gpt.read(disk).find(n).blocks * BS))
 
 
 def main():

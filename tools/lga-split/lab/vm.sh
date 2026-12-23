@@ -17,14 +17,20 @@ else
 	size=logical_block_size=4096,physical_block_size=4096
 	bus=() unit0=nvme,serial=a,$size unit1=nvme,serial=b,$size
 fi
-drive=(-blockdev "driver=file,filename=$DISK,node-name=f0,discard=unmap")
+file() {	# file NAME NODE: a disk image. On macOS QEMU writes a guest's "all zeros" out in full, 109 GB for one make_f2fs: use *.qcow2 there
+	case $1 in
+	*.qcow2) echo "driver=qcow2,node-name=$2,discard=unmap,file.driver=file,file.filename=$1" ;;
+	*) echo "driver=file,filename=$1,node-name=$2,discard=unmap" ;;
+	esac
+}
+drive=(-blockdev "$(file "$DISK" f0)")
 if [ -n "$LOG" ]; then
-	: > "$LOG"
-	drive+=(-blockdev "driver=file,filename=$LOG,node-name=l0" -blockdev driver=blklogwrites,node-name=d0,file=f0,log=l0,log-sector-size=4096)
+	case $LOG in *.qcow2) ;; *) : > "$LOG" ;; esac
+	drive+=(-blockdev "$(file "$LOG" l0)" -blockdev driver=blklogwrites,node-name=d0,file=f0,log=l0,log-sector-size=4096)
 else
 	drive+=(-blockdev driver=raw,node-name=d0,file=f0,discard=unmap,detect-zeroes=unmap)
 fi
 drive+=("${bus[@]}" -device "$unit0,drive=d0")
-[ -z "$SECOND" ] || drive+=(-blockdev "driver=file,filename=$SECOND,node-name=e0" -device "$unit1,drive=e0")
+[ -z "$SECOND" ] || drive+=(-blockdev "$(file "$SECOND" e0)" -device "$unit1,drive=e0")
 "${QEMU:-qemu-system-aarch64}" -M virt -accel tcg,thread=multi -cpu max,pauth-impdef=on -smp 4 -m "${MEM:-5G}" -nographic -no-reboot \
 	-kernel "$LAB/Image" -initrd "$tmp/initrd" -append "console=ttyAMA0 loglevel=1 rdinit=/init lab=$TEST" "${drive[@]}"

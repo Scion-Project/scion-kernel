@@ -172,6 +172,7 @@ def good(d):
     need('everything in Android is lost' in plans[0], 'the wipe is not said')
     r, out = f.run('split', real=True)
     n = names(f.ends())
+    need('partition-size:userdata     0x1151A00000\n' in out and out.endswith('ios_data     0x800115000\n'), 'the sizes for fastbootd: ' + out)
     need(r == 0 and 'userdata_exp.ai' not in n and n['userdata'][0] == 2500838 and n['ios_data'][1] == N - 6, 'split: ' + out)
     gib = {k: (b - a + 1) / layout.GIB for k, (a, b) in n.items()}
     need(gib['ios_system'] == 8 and 40 <= gib['ios_system'] + gib['ios_data'] < 40.01 and 69.2 < gib['userdata'] < 69.4, 'the sizes: %s' % gib)

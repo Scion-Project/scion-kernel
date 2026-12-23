@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT-0
 """The first split as on the phone: split.py as it is, on a UFS disk of the phone's size, Android's shell doing the writing."""
+import errno
 import fcntl
 import os
 import re
@@ -43,9 +44,10 @@ def names():
             continue
         with open('/sys/class/block/%s/uevent' % d) as f:
             e = dict(line.strip().split('=', 1) for line in f)
-        if not os.path.exists('/dev/block/' + d):
-            os.mknod('/dev/block/' + d, 0o600 | stat.S_IFBLK, os.makedev(int(e['MAJOR']), int(e['MINOR'])))
-        if d.startswith('sda') and 'PARTNAME' in e:
+        if os.path.exists('/dev/block/' + d):   # a partition's number is another one after the table was read again
+            os.unlink('/dev/block/' + d)
+        os.mknod('/dev/block/' + d, 0o600 | stat.S_IFBLK, os.makedev(int(e['MAJOR']), int(e['MINOR'])))
+        if d.startswith(os.path.basename(lab.DISK)) and 'PARTNAME' in e:
             os.symlink('/dev/block/' + d, '/dev/block/by-name/' + e['PARTNAME'])
             with open('/sys/class/block/%s/start' % d) as a, open('/sys/class/block/%s/size' % d) as b:
                 found[e['PARTNAME']] = (int(a.read()) // 8, int(b.read()) // 8)
@@ -93,7 +95,10 @@ def close_stock():
 def erase():
     """What fastbootd does with `erase userdata` (AOSP, ext4_utils/wipe.cpp): all of it discarded, zeros in the first block."""
     f = os.open('/dev/block/by-name/userdata', os.O_RDWR)
-    fcntl.ioctl(f, BLKDISCARD, struct.pack('<QQ', 0, os.lseek(f, 0, 2)))
+    try:
+        fcntl.ioctl(f, BLKDISCARD, struct.pack('<QQ', 0, os.lseek(f, 0, 2)))
+    except OSError as e:        # fastbootd goes on too
+        print('erase: no discard here (%s)' % errno.errorcode[e.errno])
     os.lseek(f, 0, 0)
     os.write(f, bytes(4096))
     os.fsync(f)
@@ -148,6 +153,8 @@ def same(found, t):
 
 def first():
     phone()
+    with open('/sys/class/block/%s/queue/discard_max_bytes' % os.path.basename(lab.DISK)) as f:
+        print('discard:', f.read().strip())
     t = table()
     layout.stock(t, lab.Disk(lab.DISK).blocks)
     same(names(), t)
@@ -171,7 +178,7 @@ def first():
         raise RuntimeError('Google\'s /data after split and restore')
     was = os.readlink('/dev/block/by-name/userdata')
     os.unlink('/dev/block/by-name/userdata')
-    os.symlink('/dev/block/sdb1', '/dev/block/by-name/userdata')
+    os.symlink('/dev/block/%s1' % os.path.basename(lab.SECOND), '/dev/block/by-name/userdata')
     split('split', fails=True)          # another unit
     os.unlink('/dev/block/by-name/userdata')
     os.symlink(was, '/dev/block/by-name/userdata')
