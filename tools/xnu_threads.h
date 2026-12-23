@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#undef __unused                  /* a Mac has one */
 #define __unused                __attribute__((unused))
 #define NSEC_PER_MSEC           1000000ull
 #undef PAGE_MASK
