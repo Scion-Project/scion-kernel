@@ -54,6 +54,10 @@ sitc_line_ended(struct sit_client *c, struct sit_line *l, enum phone_call_end en
 		c->host.call(c->host.arg, &last);
 	}
 	memset(last.number, 0, sizeof(last.number));
+	if (c->muted && sitc_live_lines(c) == 0) {      /* (the next call would begin without the user's voice) */
+		c->muted = false;
+		(void)sitc_ask_byte(c, SIT_MUTE, 0, 4, SIT_FOR_NOTHING);
+	}
 	for (uint32_t i = 0; sitc_live_lines(c) == 1 && i < PHONE_CALLS; i++) {
 		struct sit_line *other = &c->lines[i];
 

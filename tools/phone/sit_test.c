@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "modem.h"
-#include "sit_client.h"
+#include "sit_internal.h"
 
 #define CALLER   "+15550100123"
 #define CALLED   "+15550100999"
@@ -347,6 +347,10 @@ test_switches(void)
 	run(60000);
 	CHECK(!modem.radio);
 	CHECK(sit_backend.radio(&client, true, now) == PHONE_OK);
+	while (state()->power != PHONE_RADIO_ON) {
+		run(100);
+	}
+	CHECK(!state()->voice);                         /* (what was registered before is not now) */
 	run(60000);
 	CHECK(modem.radio && state()->data.up && state()->voice);
 	look_at();
@@ -482,6 +486,7 @@ test_network(void)
 
 	begin("the answer about data is lost: seen in the list");
 	modem.faults[0] = (struct fault){ LOSE, 0x0600, 0, 1 };
+	modem.keeps_quiet = 0x0604;
 	power_on();
 	run(90000);
 	CHECK(state()->data.up && state()->voice && modem.asked[0x600] == 2);
@@ -673,12 +678,31 @@ test_calls(void)
 	two = host.last.id;
 	CHECK(two != id && host.last.state == PHONE_CALL_WAITING);
 	CHECK(sit_backend.answer(&client, two, now) == PHONE_NOT_NOW);
+	CHECK(sit_backend.mute(&client, true, now) == PHONE_OK && modem.muted);
 	CHECK(sit_backend.hang_up(&client, id, now) == PHONE_OK);
 	run(500);
 	CHECK(host.ended.id == id && host.last.id == two && host.last.state == PHONE_CALL_INCOMING);
 	CHECK(sit_backend.answer(&client, two, now) == PHONE_OK);
 	run(500);
-	CHECK(host.last.id == two && host.last.state == PHONE_CALL_ACTIVE);
+	CHECK(host.last.id == two && host.last.state == PHONE_CALL_ACTIVE && modem.muted);
+	CHECK(sit_backend.hang_up(&client, two, now) == PHONE_OK);
+	run(500);
+	CHECK(!modem.muted && sit_backend.mute(&client, true, now) == PHONE_NOT_NOW);
+	look_at();
+
+	begin_ready("two ring at once: answered when it is sure which");
+	modem_ring(&modem, 7, CALLER, true);
+	run(100);
+	id = host.last.id;
+	modem_ring(&modem, 8, CALLED, true);
+	run(100);
+	two = host.last.id;
+	CHECK(sit_backend.answer(&client, id, now) == PHONE_NOT_NOW && modem.asked[0xd02] == 0);
+	CHECK(sit_backend.hang_up(&client, two, now) == PHONE_OK);
+	run(500);
+	CHECK(sit_backend.answer(&client, id, now) == PHONE_OK);
+	run(500);
+	CHECK(host.last.id == id && host.last.state == PHONE_CALL_ACTIVE);
 	look_at();
 
 	begin("circuit calls");
@@ -882,6 +906,20 @@ test_strangers(void)
 	before = host.states;
 	hears(b, 60);
 	CHECK(client.strays == 1 && client.late == 0 && host.states == before);
+	{       /* one that looks like the refusal of what was just dialled, with another token */
+		uint8_t no[12] = { 1, 0, 0x00, 0x0d, 12, 0, 9, 0, 0, 0, 2, 0 }, id;
+
+		CHECK(sit_backend.dial(&client, CALLED, &id, now) == PHONE_OK);
+		hears(no, 12);
+		CHECK(host.ends == 0 && client.strays == 2);
+		CHECK(sit_backend.hang_up(&client, id, now) == PHONE_OK);
+		run(3000);
+		before = host.states;
+	}
+	for (uint32_t what = 0; what < 0x10000; what++) {
+		CHECK(sit_may_ask((uint16_t)what) == modem_takes((uint16_t)what));
+	}
+	CHECK(!sitc_ask(&client, 0x0804, SIT_HEAD, SIT_FOR_NOTHING, 0, 1000));
 	b[0] = 2;
 	b[2] = 0x77;
 	b[3] = 0x77;

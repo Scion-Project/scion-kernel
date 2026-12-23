@@ -210,6 +210,22 @@ sit_tone(void *b, uint8_t id, char digit, uint64_t now)
 }
 
 static enum phone_result
+sit_mute(void *b, bool on, uint64_t now)
+{
+	struct sit_client *c = b;
+
+	c->now = now;
+	if (sitc_live_lines(c) == 0) {
+		return PHONE_NOT_NOW;
+	}
+	if (!sitc_ask_byte(c, SIT_MUTE, on ? 1 : 0, 4, SIT_FOR_NOTHING)) {
+		return PHONE_NOT_NOW;
+	}
+	c->muted = on;
+	return PHONE_OK;
+}
+
+static enum phone_result
 sit_send_text(void *b, uint32_t tag, const uint8_t *tpdu, uint32_t n, uint64_t now)
 {
 	struct sit_client *c = b;
@@ -274,5 +290,5 @@ sit_client_init(struct sit_client *c, const struct sit_config *cfg, const struct
 
 const struct phone_backend sit_backend = {
 	.name = "SIT", .heard = sitc_heard, .modem = sitc_modem, .tick = sitc_tick, .radio = sit_radio, .pin = sit_pin, .dial = sit_dial,
-	.answer = sit_answer, .hang_up = sit_hang_up, .tone = sit_tone, .send_text = sit_send_text, .state = sit_state, .call = sit_call,
+	.answer = sit_answer, .hang_up = sit_hang_up, .tone = sit_tone, .mute = sit_mute, .send_text = sit_send_text, .state = sit_state, .call = sit_call,
 };

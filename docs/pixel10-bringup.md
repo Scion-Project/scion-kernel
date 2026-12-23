@@ -590,6 +590,11 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 [pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
 daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
 
+## Calls, texts and mobile data
+
+[pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
+the modem and the texts' coding are written and tested against a made-up modem; the daemon and iOS's side are not written yet. No emergency calls.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the

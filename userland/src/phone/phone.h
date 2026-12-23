@@ -97,6 +97,7 @@ struct phone_backend {
 	enum phone_result (*answer)(void *b, uint8_t id, uint64_t now);
 	enum phone_result (*hang_up)(void *b, uint8_t id, uint64_t now);
 	enum phone_result (*tone)(void *b, uint8_t id, char digit, uint64_t now);
+	enum phone_result (*mute)(void *b, bool on, uint64_t now);      /* in the call there is; gone with it */
 	enum phone_result (*send_text)(void *b, uint32_t tag, const uint8_t *tpdu, uint32_t n, uint64_t now);
 	const struct phone_state *(*state)(void *b);
 	const struct phone_call *(*call)(void *b, unsigned i);  /* the i-th call there is, NULL after the last */

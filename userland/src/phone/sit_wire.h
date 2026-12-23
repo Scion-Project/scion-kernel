@@ -13,7 +13,7 @@
  * Sources: the ids, the header and groups 01 to 09 from a separate reader's page on the phone's own files (libsitril.so,
  * vendor.radio.protocol.sit.*; none of them opened by who wrote this). The calls and texts over the network's IMS (group 0d),
  * the 983-byte form of a data context, the attach and profile forms and the order of the start-up from omamobile-modem-sit
- * (github.com/omamobile/omamobile, MIT, Copyright (c) 2026 the omamobile authors; NOTICE), where they worked on a Pixel 7 Pro
+ * (github.com/omamobile/omamobile, MIT, Copyright (c) 2026 Derek Ross; NOTICE), where they worked on a Pixel 7 Pro
  * and a Pixel 9a: NOT YET ON A PIXEL 10.
  */
 #ifndef SCION_SIT_WIRE_H
@@ -30,16 +30,17 @@ enum sit_what {
 	SIT_CALLS = 0x0000, SIT_DIAL = 0x0001, SIT_ANSWER = 0x0004, SIT_HANG_UP = 0x0008, SIT_CALLS_CHANGED = 0x0009, SIT_RING = 0x000a,
 	SIT_TEXT = 0x0100, SIT_TEXT_ACK = 0x0102, SIT_TEXT_CENTRE = 0x0108, SIT_TEXT_CAME = 0x010c, SIT_REPORT_CAME = 0x010d,
 	SIT_SIM = 0x0200, SIT_PIN = 0x0201, SIT_SIM_CHANGED = 0x0210,
-	SIT_DATA = 0x0600, SIT_DATA_END = 0x0601, SIT_DATA_LIST = 0x0602, SIT_ATTACH = 0x0603, SIT_DATA_CHANGED = 0x0604,
+	SIT_DATA = 0x0600, SIT_DATA_LIST = 0x0602, SIT_ATTACH = 0x0603, SIT_DATA_CHANGED = 0x0604,
 	SIT_PROFILE = 0x0613, SIT_ALLOW_DATA = 0x0625,
 	SIT_REG_VOICE = 0x0700, SIT_REG_PACKET = 0x0701, SIT_OPERATOR = 0x0702, SIT_NETWORK_CHANGED = 0x070e, SIT_ALLOW_PACKET = 0x0710,
 	SIT_5G_MODE = 0x0748,
 	SIT_RADIO = 0x0800, SIT_RADIO_STATE = 0x0801, SIT_RADIO_CHANGED = 0x0802, SIT_READY = 0x0803, SIT_RESET = 0x0804,
 	SIT_RESTARTED = 0x0805,
 	SIT_SIGNAL = 0x0900, SIT_SIGNAL_CHANGED = 0x0906,
+	SIT_MUTE = 0x0a00,
 	SIT_IMS_DIAL = 0x0d00, SIT_IMS_RING = 0x0d01, SIT_IMS_ANSWER = 0x0d02, SIT_IMS_HANG_UP = 0x0d03, SIT_IMS_CALL = 0x0d04,
 	SIT_IMS_REG = 0x0d05, SIT_IMS_MENU = 0x0d07, SIT_IMS_BEARER = 0x0d08, SIT_IMS_TONE = 0x0d0a, SIT_IMS_TEXT = 0x0d1b,
-	SIT_IMS_TEXT_ACK = 0x0d1d, SIT_IMS_TEXT_CAME = 0x0d1e, SIT_IMS_REPORT_CAME = 0x0d20, SIT_IMS_BEARER_END = 0x0d38,
+	SIT_IMS_TEXT_ACK = 0x0d1d, SIT_IMS_TEXT_CAME = 0x0d1e, SIT_IMS_REPORT_CAME = 0x0d20,
 	SIT_IMS_START = 0x0d39,
 };
 
@@ -62,10 +63,10 @@ static inline bool
 sit_may_ask(uint16_t what)
 {
 	static const uint16_t may[] = {
-		SIT_CALLS, SIT_DIAL, SIT_ANSWER, SIT_HANG_UP, SIT_TEXT, SIT_TEXT_ACK, SIT_TEXT_CENTRE, SIT_SIM, SIT_PIN, SIT_DATA, SIT_DATA_END,
+		SIT_CALLS, SIT_DIAL, SIT_ANSWER, SIT_HANG_UP, SIT_TEXT, SIT_TEXT_ACK, SIT_TEXT_CENTRE, SIT_SIM, SIT_PIN, SIT_DATA,
 		SIT_DATA_LIST, SIT_ATTACH, SIT_PROFILE, SIT_ALLOW_DATA, SIT_REG_VOICE, SIT_REG_PACKET, SIT_OPERATOR, SIT_ALLOW_PACKET, SIT_5G_MODE,
-		SIT_RADIO, SIT_RADIO_STATE, SIT_SIGNAL, SIT_IMS_DIAL, SIT_IMS_ANSWER, SIT_IMS_HANG_UP, SIT_IMS_MENU, SIT_IMS_BEARER, SIT_IMS_TONE,
-		SIT_IMS_TEXT, SIT_IMS_TEXT_ACK, SIT_IMS_BEARER_END, SIT_IMS_START,
+		SIT_RADIO, SIT_RADIO_STATE, SIT_SIGNAL, SIT_MUTE, SIT_IMS_DIAL, SIT_IMS_ANSWER, SIT_IMS_HANG_UP, SIT_IMS_MENU, SIT_IMS_BEARER, SIT_IMS_TONE,
+		SIT_IMS_TEXT, SIT_IMS_TEXT_ACK, SIT_IMS_START,
 	};
 
 	for (size_t i = 0; i < sizeof(may) / sizeof(may[0]); i++) {

@@ -58,6 +58,9 @@ modem_say(struct modem *m, uint16_t what, const void *body, uint32_t n, uint32_t
 {
 	uint8_t b[1400] = { 2, 0 };
 
+	if (what != 0 && what == m->keeps_quiet) {
+		return;
+	}
 	le16(b + 2, what);
 	le16(b + 4, 8 + n);
 	if (n != 0) {
@@ -320,6 +323,7 @@ length_of(uint32_t what, uint32_t n)
 	case 0x0625: case 0x0d39: return 14;
 	case 0x0710: case 0x0748: return 13;
 	case 0x0800: return 18;
+	case 0x0a00: return 16;
 	case 0x0d00: return 691;
 	case 0x0d02: return 18;
 	case 0x0d03: case 0x0d0a: return 15;
@@ -328,6 +332,12 @@ length_of(uint32_t what, uint32_t n)
 	case 0x0d1b: return 272;
 	default: return 0;
 	}
+}
+
+bool
+modem_takes(uint16_t what)
+{
+	return length_of(what, 21) != 0;
 }
 
 static bool
@@ -693,6 +703,9 @@ modem_hear(struct modem *m, const uint8_t *q, uint32_t n, uint64_t now)
 		le32(b + 2 + 4 * 16, 95);
 		reply(m, q, f, 0, b, 150, 20);
 		return;
+	case 0x0a00:
+		m->muted = rd32(q + 12) == 1;
+		break;
 	case 0x0d00: hear_dial(m, q, f, true); return;
 	case 0x0d02: hear_answer(m, q, f, true); return;
 	case 0x0d03: hear_hang_up(m, q, f, true); return;

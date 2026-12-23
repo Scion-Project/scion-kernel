@@ -67,6 +67,7 @@ struct sit_client {
 	struct sit_ask asks[SIT_ASKS];
 	struct sit_line lines[PHONE_CALLS];
 	uint8_t last_id;
+	bool muted;
 	struct sit_card card;
 	/* the start */
 	uint8_t step, tries;

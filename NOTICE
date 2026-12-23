@@ -356,3 +356,7 @@ Fetched at build time, never committed:
   67,16 mean and in which order they come, for tools/ios27/gnss/kepler/osp.c (the Pixel 10's GNSS). Facts; no code of it is here.
 - CHPP, the Context Hub peripheral protocol of the Android Open Source Project (system/chre, chpp/, Apache-2.0): its packets, times and
   order of things, for tools/ios27/gnss/kepler/chpp.c. That file is written for Scion; no code of AOSP's is in it.
+- omamobile-modem-sit (github.com/omamobile/omamobile, Copyright (c) 2026 Derek Ross, MIT, LICENSES/MIT-omamobile.txt): the layouts of the
+  Samsung modem's IMS messages, of a data context, the first attach and the data profile, and the order of the start in
+  userland/src/phone/sit_wire.h and sit_start.c, and the answers of the made-up modem in tools/phone/modem.c, follow its description
+  and its simulator. The files are written for Scion, in another language.

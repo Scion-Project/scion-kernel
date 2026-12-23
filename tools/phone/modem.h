@@ -56,11 +56,14 @@ struct modem {
 	uint32_t asked[0x1000];         /* how often: by what & 0xfff (no two of them collide) */
 	uint8_t last_text[180];         /* the last text sent, its length first */
 	char last_number[90];
+	bool muted;
+	uint16_t keeps_quiet;           /* what it does not say by itself */
 	uint32_t acks, last_ack, last_ack_reference;
 	char wrong[200];                /* the first thing it was asked that it does not take: the test fails */
 };
 
 void modem_power_on(struct modem *m, uint64_t now);     /* starts it, and forgets what it was doing */
+bool modem_takes(uint16_t what);                         /* a question with this number is one that may be asked */
 void modem_hear(struct modem *m, const uint8_t *q, uint32_t n, uint64_t now);
 uint32_t modem_next(struct modem *m, uint8_t *b, uint64_t now);        /* the next message it has said by now, 0: none */
 void modem_say(struct modem *m, uint16_t what, const void *body, uint32_t n, uint32_t after);
