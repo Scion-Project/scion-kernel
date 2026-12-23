@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# SmartDV's SPMI master as this kernel drives it (drivers/soc/spmi/hakios.smartdv_spmi.h; what the Pixel 10's SPMI
+# SmartDV's SPMI master as this kernel drives it (drivers/soc/spmi/hakios.smartdv_spmi.h, and the write in hakios.smartdv_spmi_write.h; what the Pixel 10's SPMI
 # driver, drivers/soc/lga/spmi/hakios.lga_spmi.c, is made of) on this machine: tools/smartdv_spmi_test.c built against it
 # under the address and undefined-behaviour sanitizers and run against a model of the block. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -74,6 +74,14 @@ mistake hakios.smartdv_spmi.h '	if (why != NULL) {
 	for (size_t i = 0; i < n; i++) {' 'a failed read'\''s rubbish handed on'
 mistake hakios.smartdv_spmi.h '	if (status & SDV_SPMI_IRQ_NACK) {' '	if (0) {' 'a refusal not told from a lost command'
 mistake hakios.smartdv_spmi.h '	if (status & SDV_SPMI_IRQ_ERRORS) {' '	if (status & SDV_SPMI_IRQ_ABORT) {' 'a parity error in the command passed over'
-mistake hakios.smartdv_spmi.h 'buf[i] = (uint8_t)(status >> (8 * (i % 4)));' 'buf[i] = (uint8_t)(status >> (8 * (3 - i % 4)));' 'the bytes of a word the wrong way round'
-mistake hakios.smartdv_spmi.h 'status = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0 + (uint32_t)i);' 'status = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0);' 'every word taken from the first'
+mistake hakios.smartdv_spmi.h 'buf[i] = (uint8_t)(word >> (8 * (i % 4)));' 'buf[i] = (uint8_t)(word >> (8 * (3 - i % 4)));' 'the bytes of a word the wrong way round'
+mistake hakios.smartdv_spmi.h 'word = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0 + (uint32_t)i);' 'word = s->rd32(s->ctx, SDV_SPMI_REQ_DATA0);' 'every word taken from the first'
+W=hakios.smartdv_spmi_write.h
+mistake $W '#define SDV_SPMI_OP_EXT_WRITE   2u' '#define SDV_SPMI_OP_EXT_WRITE   0u' 'the short write command sent, which holds one byte'
+mistake $W '<< (8 * j)' '<< (8 * (3 - j))' 'a written word the wrong way round'
+mistake $W 'j < 4 && 4 * i + j < n' 'j < 4 && j < n' 'bytes past the caller'\''s sent'
+mistake $W ' || addr + n - 1 > 0xffu' '' 'a write past the last register'
+mistake $W 'n > SDV_SPMI_MAX_BYTES' 'n > SDV_SPMI_MAX_BYTES + 1' 'a write longer than the command'\''s count'
+mistake $W '	if (device > 15) {' '	if (device > 16) {' 'a write to device 16 sent to device 0'
+mistake $W 'SDV_SPMI_OP_EXT_WRITE, device, addr, n)' 'SDV_SPMI_OP_EXT_WRITE, device, addr, SDV_SPMI_MAX_BYTES)' 'sixteen bytes written for one'
 echo "smartdv-spmi-test: $n mistakes, all caught"

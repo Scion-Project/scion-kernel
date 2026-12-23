@@ -609,10 +609,10 @@ zs_state(uint32_t compare, bool write, bool stencil)
    CHECK(ok, "the tables refuse the depth/stencil state");
    return (struct mm_draw_zs){
       .set = true,
-      .multisample_misc = st.multisample_misc,
-      .stencil_mask_misc = st.stencil_mask_misc,
-      .stencil_front = st.stencil_front,
-      .stencil_back = st.stencil_back,
+      .state.multisample_misc = st.multisample_misc,
+      .state.stencil_mask_misc = st.stencil_mask_misc,
+      .state.stencil_front = st.stencil_front,
+      .state.stencil_back = st.stencil_back,
    };
 }
 

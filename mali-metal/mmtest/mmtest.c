@@ -212,8 +212,8 @@ drm_report(NmbDevice *dev, bool fake)
 {
    if (!mm_verbose || fake)
       return;
-   struct mm_drm_stats st;
-   mm_drm_gpu_stats(mm_objects_gpu(dev), &st);
+   struct mm_gpu_stats st;
+   mm_gpu_get_stats(mm_objects_gpu(dev), &st);
    printf("mali-metal: drm: %llu submits (last: vertex/tiler %d, fragment %d, errno %d), %llu waits (last: %d, errno %d, "
           "%llu us), imported memory synced %llu times, %llu bytes\n", (unsigned long long)st.submits,
           st.last_submit_vtc, st.last_submit_frag, st.last_submit_errno, (unsigned long long)st.waits, st.last_wait,

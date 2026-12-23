@@ -158,6 +158,7 @@ test_coefficients(const struct pvr_fragment_program *program, const struct test_
 			switch (in->kind) {
 			case PVR_INPUT_OVER_W: test_plane(plane, 1.0f / t->w[0], 1.0f / t->w[1], 1.0f / t->w[2]); break;
 			case PVR_INPUT_SMOOTH: test_plane(plane, v[0] / t->w[0], v[1] / t->w[1], v[2] / t->w[2]); break;
+			case PVR_INPUT_POINT:
 			case PVR_INPUT_LINEAR: test_plane(plane, v[0], v[1], v[2]); break;
 			case PVR_INPUT_FLAT: plane[PVR_PLANE_AT] = fui(v[0]); break;
 			case PVR_INPUT_PRIMITIVE: plane[PVR_PLANE_X] = t->number; break;
@@ -222,6 +223,7 @@ test_storage_bits(enum pipe_format format)
 	case PIPE_FORMAT_R16G16_FLOAT:
 	case PIPE_FORMAT_R16G16B16A16_FLOAT:
 	case PIPE_FORMAT_R8_SRGB:
+	case PIPE_FORMAT_R8G8_SRGB:
 	case PIPE_FORMAT_R8G8B8A8_SRGB:
 	case PIPE_FORMAT_B8G8R8A8_SRGB:
 	case PIPE_FORMAT_R10G10B10A2_UNORM:

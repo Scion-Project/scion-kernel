@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/ios27/metal/native-dispatch-test.sh: the frontend's per-process driver switch (gen-native-dispatch.py, NATIVE-METAL.md §7)
 # on the host, against a stand-in bridge (every nmb_* fails, but for a device named "bridge") and a stand-in mali-metal (the
-# generated mmd_abi[] of mali-metal/tools/gen-stubs.py over an eight-call objects file: its device is named "mali-metal", its
+# generated mmd_abi[] of native-metal/tools/gen-stubs.py over an eight-call objects file: its device is named "mali-metal", its
 # command buffers report the status FAKE_CB_STATUS says; the other 131 calls are the real generated refusals). No Mesa, no
 # Metal: cc, python3 and a POSIX shell.
 #   sh tools/ios27/metal/native-dispatch-test.sh   (exit 1 on any failed check)
@@ -25,7 +25,7 @@ python3 "$M/gen-native-dispatch.py" "$H" "$T/gen" 2>/dev/null
 python3 - "$SB" "$H" "$T/bridge.c" <<'EOF'
 import importlib.util, os, sys
 sb, header, out = sys.argv[1:4]
-spec = importlib.util.spec_from_file_location("g", os.path.join(sb, "mali-metal/tools/gen-stubs.py"))
+spec = importlib.util.spec_from_file_location("g", os.path.join(sb, "native-metal/tools/gen-stubs.py"))
 g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
 special = {
     "nmb_device_open": "static int dev; return (NmbDevice *)&dev;",
@@ -43,7 +43,7 @@ with open(out, "w") as c:
 EOF
 
 # the stand-in mali-metal: three calls of its own, the generated refusals for the rest, and the error/refusal plumbing of
-# mali-metal/src/encoder.c (copied in shape: mm_set_error hands "not supported" errors to the hook)
+# native-metal/src/support/log.c (copied in shape: mm_set_error hands "not supported" errors to the hook)
 cat > "$T/native/objects.c" <<'EOF'
 #include <stdarg.h>
 #include <stdio.h>
@@ -142,8 +142,8 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
    return (size_t)snprintf(out, size, "GPU fault 0x58 (stand-in)");
 }
 EOF
-python3 "$SB/mali-metal/tools/gen-stubs.py" "$H" "$T/native/objects.c" "$T/native" 2>/dev/null
-NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
+python3 "$SB/native-metal/tools/gen-stubs.py" "$H" "$T/native" "$T/native/objects.c" 2>/dev/null
+NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$SB/native-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
 $CC $NF -shared -o "$T/lib/libmali_metal.so" "$T/native/objects.c" "$T/native/stubs.c"
 # N10's library as the phone had it: no mm_set_log_hook to find (mk-mmtest.sh's export list lacked it)
 $CC $NF -DNO_LOG_HOOK -shared -o "$T/libmali_metal-nohook.so" "$T/native/objects.c" "$T/native/stubs.c"

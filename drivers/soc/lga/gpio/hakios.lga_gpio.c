@@ -5,7 +5,7 @@
  *
  * What is where (the phone's stock device tree, Google's factory image CP3A.261005.005):
  *   cpm_pinctrl    0x05280000  57 pads  always powered: the keys (0x30 power, 0x33 volume down, 0x34 volume up),
- *                                       the GNSS chip's line (0x14)
+ *                                       the GNSS chip's line (0x14), the USB-C port controller's (0x27)
  *   hsion_pinctrl  0x0c580000  12 pads  in HSIO_N: PERST# of the modem's PCIe port (2)
  *   hsios_pinctrl  0x3c590000  15 pads  in HSIO_S: PERST# of the Wi-Fi port (0x0b), Wi-Fi's power (0x0d)
  *   lsion_pinctrl  0x0da00000   8 pads  in LSIO_N: the chip selects of its SPI buses (3: bus 15, the modem's boot bus),
@@ -20,7 +20,7 @@
  *                                       sensors' three I2C buses (33 to 36, 67 and 68)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
- *   lga_gpio=2   ... and the kernel's other drivers may drive pads (hakios.lga_gpio.h)
+ *   lga_gpio=2   ... and the kernel's other drivers may drive pads and have their interrupts (hakios.lga_gpio.h)
  * Nothing is mapped without lga_gpio=. A pad's function (its mux) is as the boot loader left it unless a driver asks
  * for another (hakios_lga_gpio_function, also lga_gpio=2), which is said with what it was; it is also said when a pad
  * is first driven, so that a pad on another function shows in the log.
@@ -203,6 +203,45 @@ hakios_lga_gpio_input(enum lga_gpio_bank bank, uint32_t pad)
 	lck_mtx_lock(&gpio_lock);
 	const char *why = reach(bank, pad, 2, &b);
 	if (why == NULL && !lga_pad_input(&b, pad)) {
+		why = "no such pad";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_low_irq(enum lga_gpio_bank bank, uint32_t pad)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_low_irq(&b, pad)) {
+		why = "not a plain pad, or one that is driven from here";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_irq_done(enum lga_gpio_bank bank, uint32_t pad)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_irq_done(&b, pad)) {
+		why = "no such pad";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_no_irq(enum lga_gpio_bank bank, uint32_t pad)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_no_irq(&b, pad)) {
 		why = "no such pad";
 	}
 	lck_mtx_unlock(&gpio_lock);

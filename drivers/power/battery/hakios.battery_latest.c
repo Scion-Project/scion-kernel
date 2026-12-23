@@ -52,6 +52,9 @@ hakios_battery_report(const struct hakios_battery_state *b)
 	r.status = b->status;
 	r.charge_uah = b->charge_uah;
 	r.full_uah = b->full_uah;
+	r.usb_type = b->usb_type;
+	r.usb_uv = b->usb_voltage_uv;
+	r.usb_ua = b->usb_current_ua;
 	lck_mtx_lock(&latest_lock);
 	(void)battery_latest_put(&latest, &r, now_s());
 	lck_mtx_unlock(&latest_lock);
@@ -81,8 +84,23 @@ hakios_battery_latest(struct hakios_battery_shown *out)
 		out->external = s.external;
 		out->charging = s.charging;
 		out->full = s.full;
+#ifdef HAKIOS_BATTERY_SHOWN_ADAPTER              /* a tree whose struct has what is on the cable, too */
+		out->adapter = s.adapter;
+		out->adapter_ma = s.adapter_ma;
+		out->adapter_mv = s.adapter_mv;
+#endif
 	}
 	return have;
+}
+
+/* for the temperature drivers, as in hakios.battery.c: whole degrees; -273 without a report of the last two minutes. (Here, as
+ * only this tree has no other: the others take it from hakios.battery.c or hakios.stubs.c.) */
+int
+hakios_battery_temperature(void)
+{
+	struct hakios_battery_shown s;
+
+	return hakios_battery_latest(&s) ? s.temperature_centi / 100 : -273;
 }
 #endif /* HAVE_SHOWN */
 

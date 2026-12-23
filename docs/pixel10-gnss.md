@@ -2,9 +2,9 @@
 
 The Pixel 10 (`frankel`, Tensor G5) has a Samsung System LSI GNSS receiver, called **KEPLER** or **K042**, silicon **S5540**, on an
 SPI bus of the main CPU. It works its position out itself: no closed library is needed for that. But it has **no firmware of its
-own, and the phone hands it over through the modem**. This kernel has no driver for the Pixel's modem yet, so **there is no
-position on this phone today, whatever is switched on**. What is written is everything between that point and iOS's Location
-Services: the wire, the protocol, the daemon. **None of it has been run on a Pixel 10.**
+own, and the phone hands it over through the modem**. The modem's driver does that with `s5400=7` ([pixel10-modem.md](pixel10-modem.md)):
+**without the modem running there is no position on this phone**. The rest, between that point and iOS's Location Services, is here:
+the wire, the protocol, the daemon. **None of it has been run on a Pixel 10.**
 
 ## How sure each fact is
 
@@ -26,19 +26,19 @@ Services: the wire, the protocol, the daemon. **None of it has been run on a Pix
 Read from Google's factory image CP4A.261205.008.B3 and the published kernel (`google-modules/soc/gs`, `private/devices/google`,
 GPL-2.0). The GNSS is **not** behind the AoC: that has lines of its own to the chip, which the SPI path does not use.
 
-## What is in the way: the modem
+## How the chip gets its firmware: the modem
 
-Four steps are missing, all of them the modem's, none of them this driver's:
+The chip sits behind the modem, which holds its reset and has a link of its own to it. `s5400=7 s5400_power=1` (drivers/modem/s5400/hakios.s5400_gnss.c;
+needs everything the modem needs, [pixel10-modem.md](pixel10-modem.md)):
 
-1. the S5400 modem running, on PCIe port 0 (its own firmware, from the phone's partitions);
-2. its shared memory laid out as Google's driver does: the region `GNSS_FW` is 4 MB at 8 MB into the modem's reserved memory (`0xea400000`);
-3. `kepler.bin`, read from the phone's own `/vendor` at run time ([`hakios.vendor_file.c`](../drivers/storage/super/hakios.vendor_file.c)
-   does that already), copied there;
-4. two messages on the modem's channel `0xf0` (`gnss_boot`): the image's address and size, then "run".
+1. the modem runs, its radio off;
+2. `kepler.bin`, read from the phone's own `/vendor` at run time, is copied to `0xeac00000`: the last 4 MB of the 12 at `0xea400000` that the phone and
+   the modem share;
+3. on the modem's channel `0xf0`, messages of 14 bytes, each answered: how often the chip was started; does it run already (then nothing is loaded);
+   its power, its reset held and let go; the image's address and size; run; and its word `0x60000001` that it does.
 
-`drivers/modem/shannon` is the S9's modem; the Pixel's start over PCIe is not finished (docs/ios27/PIXEL10.md). When it is, step 3 and 4 are
-one function more in it: *give the GNSS chip this image and start it*. Nothing here has to change for that: the daemon finds the
-chip asleep, says so and tries again every 30 s.
+After that the chip talks for itself, over SPI. The daemon needs no change: until then it finds the chip asleep, says so and tries again every 30 s.
+The messages were read from the phone's own `gnssd` by a separate reader; Android changes some of the chip's settings afterwards, which is left out.
 
 No other way in was found: over SPI, Google's driver only ever talks to a chip that is already running.
 

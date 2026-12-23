@@ -21,7 +21,11 @@ build() {       # build <directory of the files> <output> <more>
 	    -I "$tmp/kernel" -I "$1" -I drivers/soc/lga/cpm -I drivers/soc/lga/gpio -I tools \
 	    tools/lga_sensors_test.c "$1/hakios.lga_sensors.c" "$1/hakios.lga_sensor_wires.c" -o "$2"
 }
+# as with a tree whose HID services say how often iOS wants samples, and as with one whose do not
+rates=-DHAKIOS_SENSOR_HID_RATES=1
 build "$tmp/right" "$tmp/test"
+"$tmp/test"
+build "$tmp/right" "$tmp/test" $rates
 "$tmp/test"
 
 n=0
@@ -36,7 +40,7 @@ if text.count(was) != 1:
     sys.exit("lga-sensors-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test" "-Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function"
+	build "$tmp/m$n" "$tmp/m$n/test" "$rates -Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function"
 	if timeout 120 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-sensors-test: NOT CAUGHT: $4" >&2
 		exit 1
@@ -62,10 +66,17 @@ mistake $D '	if (mode < 3) {
 mistake $D '	if (mode >= 3) {
 		hakios_sensor_feed_post(s);' '	if (mode >= 9) {
 		hakios_sensor_feed_post(s);' 'nothing handed on'
-mistake $D '(hid_mask & hid_bit[type])' 'true' 'chips that measure what no service takes'
+mistake $D '!(hid_mask & hid_bit[type])' 'false' 'chips that measure what no service takes'
 mistake $D 'hakios_sensor_feed_open() &&' 'false &&' 'the rotation without its samples'
-mistake $D 'type == HAKIOS_SENSOR_ACCEL) ?' 'true) ?' 'everything measured for the rotation'
-mistake $D 'if (asked != HAKIOS_SENSOR_RATE_BOOT)' 'if (false)' 'what programs ask for not heard'
+mistake $D 'type == HAKIOS_SENSOR_ACCEL ? usual' 'true ? usual' 'everything measured for the rotation'
+mistake $D 'if (program == HAKIOS_SENSOR_RATE_BOOT)' 'if (true)' 'what programs ask for not heard'
+mistake $D 'program < hid' 'program > hid' 'the longer of two rates taken'
+mistake $D '(hid == 0 || program' '(program' 'a program without iOS not heard'
+mistake $D 'program != 0 && (' '(' 'a program that turns off what iOS wants'
+mistake $D '			hakios_sensors_hid_rates(take_hid_rate);
+' '' 'iOS not heard'
+mistake $D 'hid_ms[type] != 0 || ' '' 'the light at its own rate whatever iOS asks'
+mistake $D '(type != HAKIOS_SENSOR_LIGHT && type != HAKIOS_SENSOR_PROXIMITY)' 'true' 'light and proximity not read before they are asked for'
 mistake $D 'asked_ms[type] = HAKIOS_SENSOR_RATE_BOOT;' ';' 'what programs asked for kept after they are gone'
 mistake $D 'ms - traced_ms[s->type] >= TRACE_EVERY_MS' 'true' 'every sample in the log'
 mistake $D 'imu_axes[3] = { 2, -1, 3 }' 'imu_axes[3] = { 1, 2, 3 }' 'the IMU as the Pixel 10 Pro has it'

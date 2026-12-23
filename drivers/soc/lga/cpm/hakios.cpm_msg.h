@@ -52,6 +52,8 @@
  * the CPM sends the end of a power-up or power-down to (payload 0 the subsystem, payload 1: 0 it is on, 1 it is off) */
 #define CPM_AP_NONE             0x0
 #define CPM_AP_POWER            0x7
+#define CPM_AP_THERMAL          0x6f            /* temperatures: requests, and the CPM's notices when it is hot */
+#define CPM_THERMAL_NOTICE_CPU  3               /* in payload 0, 7:0 of a notice */
 #define CPM_LPB_EVENT_ON        0
 #define CPM_LPB_EVENT_OFF       1
 
@@ -72,6 +74,7 @@
 #define CPM_SS_GPU              20
 #define CPM_SS_HSIO_N           23              /* PCIe port 0 (the modem), UFS's neighbours */
 #define CPM_SS_HSIO_S           24              /* PCIe port 1 (Wi-Fi), UFS */
+#define CPM_SS_ISPFE            27              /* the cameras' front end */
 #define CPM_SS_LSIO_E           28              /* the camera's I2C buses, among them the flash's */
 #define CPM_SS_LSIO_N           29              /* seven of the SPI buses, among them the modem's boot bus */
 #define CPM_SS_LSIO_S           30              /* the flash's enable pad, the rear cameras' buses */
@@ -83,9 +86,14 @@
 #define CPM_PD_LSIO_S           3
 #define CPM_PD_LSIO_N           4
 #define CPM_PD_LSIO_E           5
+#define CPM_PD_ISPFE            8
+#define CPM_PD_ISPFE_PIPE       1               /* the front end's own two domains */
+#define CPM_PD_ISPFE_CSIS       2
 #define CPM_PD_LSIO_CLI         0               /* the serial blocks' and pads' domain in an LSIO subsystem */
 #define CPM_PD_HSIO_PCIE        1               /* the PCIe port's domain, in HSIO_N and in HSIO_S alike */
 /* LPCM: payload 0 = command | subsystem << 8 | id << 16 | operation << 24 */
+#define CPM_LPCM_SET_LEVEL      0               /* id: the level a block runs at, 0 the fastest */
+#define CPM_LPCM_ISPFE          26              /* the cameras' front end, in LPCM's list of blocks with levels */
 #define CPM_LPCM_SET_PD         1               /* operation: 1 on, 0 off */
 #define CPM_LPCM_SET_CLK        2               /* operation: 0 prepare, 1 unprepare, 2 is it on */
 #define CPM_CLK_PREPARE         0

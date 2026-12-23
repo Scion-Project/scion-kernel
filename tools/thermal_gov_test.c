@@ -652,6 +652,48 @@ test_replay(void)
 	}
 }
 
+/*
+ * Nothing the Galaxy S9 does changed when its steps moved to drivers/power/thermal's shared headers (hakios.thermal_ladder.h,
+ * hakios.thermal_reading.h): a hash of everything tgov_step() says and keeps, over 300,000 readings a parameter set (slow
+ * climbs and falls, jumps, missing and absurd readings, the battery there or not). The three numbers are what the header gave
+ * on 22 December 2026, before the move (commit 1738d7cd).
+ */
+static uint32_t
+hash_of_a_run(const struct tgov_cfg *cfg)
+{
+	struct tgov g = TGOV_INIT;
+	uint32_t h = 2166136261u;
+	int32_t mc = 40000, dc = 300;
+
+	rng = 20261222;
+	for (int i = 0; i < 300000; i++) {
+		uint32_t kind = rnd(100);
+		struct tgov_in in;
+
+		mc += (int32_t)rnd(6001) - 3000 + (mc < 45000 ? 400 : mc > 100000 ? -400 : 0);
+		dc += (int32_t)rnd(7) - 3 + (dc < 250 ? 1 : dc > 520 ? -1 : 0);
+		in = (struct tgov_in){ kind < 3 || (i / 500) % 40 == 7 ? TGOV_NOT_READ_MC : kind < 5 ? (int32_t)rnd(400000) - 100000 : mc,
+			(i / 3000) % 3 == 1 ? TGOV_NOT_READ_DC : kind == 50 ? 2000 : dc };
+		const bool changed = tgov_step(&g, cfg, in);
+		const uint32_t say[] = { changed, g.level, (uint32_t)g.cause, g.below, g.since, (uint32_t)g.avg_mc, g.missed, g.seen,
+			(uint32_t)g.last_mc, (uint32_t)g.batt_dc, g.rejected, g.changes };
+
+		for (size_t k = 0; k < sizeof(say) / sizeof(say[0]); k++) {
+			h = (h ^ say[k]) * 16777619u;
+		}
+	}
+	printf("300000 readings: hash %08x, %u level changes, %u not believed\n", h, g.changes, g.rejected);
+	return h;
+}
+
+static void
+test_as_before(void)
+{
+	CHECK(hash_of_a_run(&now) == 0x4842eedbu, "today's parameters: every step as before the move");
+	CHECK(hash_of_a_run(&tuned) == 0xc8c48867u, "the 10 Dec ones");
+	CHECK(hash_of_a_run(&dflt) == 0x4c0de893u, "the first ones");
+}
+
 int
 main(void)
 {
@@ -667,6 +709,7 @@ main(void)
 	test_tuned();
 	test_now();
 	test_replay();
+	test_as_before();
 	printf("thermal_gov_test: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
 }

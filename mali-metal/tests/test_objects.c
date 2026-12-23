@@ -402,7 +402,7 @@ test_refusal_hook(void)
    CHECK(!mmd_device_open("vulkan", NULL) && refusal.calls == 1 && !strcmp(refusal.call, "device_open") &&
             strstr(refusal.reason, "not supported"),
          "device_open's refusal: %u %s %s", refusal.calls, refusal.call, refusal.reason);
-   /* a call src/objects.c does not define: its generated stub */
+   /* a call native-metal does not define: its generated stub */
    for (unsigned i = 0; i < mmd_abi_count; i++) {
       if (!mmd_abi[i].implemented && !strcmp(mmd_abi[i].name, "nmb_function_constant_air")) {
          const void *(*fn)(size_t *) = (void *)mmd_abi[i].fn;

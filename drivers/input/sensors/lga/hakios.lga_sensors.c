@@ -21,7 +21,8 @@
  * Not together with the AoC (lga_aoc=4 and up): both would move the same wires. Whoever starts the AoC takes the pads from their plain
  * function; this driver sees that at its next message and writes nothing any more.
  *
- * Polled, with no interrupt: a chip measures only what somebody takes, nothing is read when nobody does, and one read of the accelerometer is
+ * Polled, with no interrupt: a chip measures only what somebody takes, as often as the most hurried asks (iOS through the HID services, in a
+ * tree whose services say so, and programs through the device), nothing is read when nobody does, and one read of the accelerometer is
  * a third of a millisecond. docs/pixel10-sensors.md has the reasons, the sources and what only the phone can say. Not run on a phone.
  */
 #include <stdint.h>
@@ -67,6 +68,17 @@ static uint32_t usual_ms[SENSOR_TYPES] = {
 	[HAKIOS_SENSOR_PRESSURE] = 1000, [HAKIOS_SENSOR_LIGHT] = 200, [HAKIOS_SENSOR_PROXIMITY] = 100,
 };
 static volatile uint32_t asked_ms[SENSOR_TYPES];        /* what programs asked for */
+#ifdef HAKIOS_SENSOR_HID_RATES          /* sys/hakios.sensors.h: the tree's HID services say how often iOS wants each */
+static volatile uint32_t hid_ms[SENSOR_TYPES];          /* 0: nobody asked, as before the first word from them */
+
+static void
+take_hid_rate(uint32_t type, uint32_t period_ms)
+{
+	if (type < SENSOR_TYPES) {
+		hid_ms[type] = period_ms;
+	}
+}
+#endif
 
 static struct icm45631 imu;
 static struct mmc5616 mag;
@@ -159,19 +171,36 @@ find_chips(void)
 
 /* ---- the samples ---- */
 
+/* how often the HID services want a type; 0 not at all */
+static uint32_t
+hid_period(uint32_t type)
+{
+	if (!hakios_sensor_feed_tapped() || !(hid_mask & hid_bit[type])) {
+		return 0;
+	}
+#ifdef HAKIOS_SENSOR_HID_RATES
+	/* the services of light and proximity pass everything on, asked or not; the others nothing before they are asked */
+	if (hid_ms[type] != 0 || (type != HAKIOS_SENSOR_LIGHT && type != HAKIOS_SENSOR_PROXIMITY)) {
+		return hid_ms[type];
+	}
+#endif
+	return usual_ms[type];
+}
+
+/* the shorter of what the HID services and what a program wants */
 static uint32_t
 period_of(uint32_t type)
 {
-	const uint32_t asked = asked_ms[type];
+	uint32_t program = asked_ms[type];              /* 0 is HAKIOS_SENSOR_RATE_OFF */
 	if (mode < 3) {
 		return usual_ms[type];
 	}
-	if (asked != HAKIOS_SENSOR_RATE_BOOT) {
-		return asked;                   /* 0 is HAKIOS_SENSOR_RATE_OFF */
+	if (program == HAKIOS_SENSOR_RATE_BOOT) {
+		/* one that has the device open and says nothing else is the one that works out the screen's rotation */
+		program = hakios_sensor_feed_open() && type == HAKIOS_SENSOR_ACCEL ? usual_ms[type] : 0;
 	}
-	/* a program that has the device open and says nothing else is the one that works out the screen's rotation */
-	return (hakios_sensor_feed_tapped() && (hid_mask & hid_bit[type])) || (hakios_sensor_feed_open() && type == HAKIOS_SENSOR_ACCEL) ?
-	       usual_ms[type] : 0;
+	const uint32_t hid = hid_period(type);
+	return program != 0 && (hid == 0 || program < hid) ? program : hid;
 }
 
 static void
@@ -242,6 +271,9 @@ service(void *arg __unused, wait_result_t result __unused)
 	if (why == NULL && mode >= 2) {
 		if (mode >= 3) {
 			hakios_sensor_feed_make_device(&source);
+#ifdef HAKIOS_SENSOR_HID_RATES
+			hakios_sensors_hid_rates(take_hid_rate);
+#endif
 		}
 		say("lga_sensors: the samples go to %s\n", mode >= 3 ? "iOS" : "the log only");
 		watch();
