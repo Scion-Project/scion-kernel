@@ -32,3 +32,14 @@ driver LGA_USB
 	help    the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked
 	help    of its CPM and the USB 2.0 PHY, a device only, high speed (lga_usb=0..5, 5 by default; needs lga_cpm=3).
 	help    Not run on a phone
+
+driver LGA_USBC
+	file    bsd/dev/hakios.lga_usbc.c
+	default n
+	requires LGA_USB LGA_SPMI LGA_I2C LGA_GPIO LGA_CPM
+	help    the Pixel 10's USB-C connector, through the port controller in its MAX77779 (lga_spmi=2): which side the plug is
+	help    in, attached or not, the current offered, faults and signs of water, and whether the way of D+ and D- is open;
+	help    the USB link told when the cable goes and comes, the battery's driver what is on it. lga_usbc=1 a look; 2 those
+	help    two told (the default); 3 the D+/D- switch closed when found open; 4 the port made a sink when it shows none;
+	help    5 its interrupt used. 3 to 5 write to the port controller and need lga_spmi=3; no charger limit, no USB-PD,
+	help    no power out. Not run on a phone

@@ -41,8 +41,8 @@ struct hakios_usb_glue {
 	/* the way back to the loader: the PHY into reset and isolated again (the link already stopped). Must not sleep: the
 	 * other processors are stopped */
 	void            (*phy_off)(void);
-	/* the phone's USB-C switch, NULL when this kernel drives none: a line of the console for it ("" its state), and the
-	 * switch closed again */
+	/* the phone's USB-C switch, NULL when this kernel drives none: a line of the console for it ("" its state); and a cable
+	 * is in and no host talks, so that the switch is closed again if it can be */
 	void            (*cable_console)(const char *arg);
 	void            (*cable_close)(void);
 };
