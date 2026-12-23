@@ -12,11 +12,9 @@
  * 50-xpc-disable.sh). While it is off no text is taken from the daemon, which keeps them: handed over they would be lost.
  */
 #import "phone_lib.h"
+#include "phone_ios.h"
 #include <unistd.h>
 
-#ifndef BLASTDOOR                               /* (a test on a Mac has its own) */
-#define BLASTDOOR "/System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/XPCServices/MessagesBlastDoorService.xpc"
-#endif
 #define ONE_NUMBER      '-'                     /* the style of a chat with one other */
 #define NOT_DELIVERED   4u
 
@@ -166,7 +164,7 @@ line(char *text)
 	if (strcmp(p[0], "M") == 0 && n == 5) {
 		static bool said;
 
-		if (access(BLASTDOOR, F_OK) != 0) {
+		if (access(PHONE_BLASTDOOR, F_OK) != 0) {
 			if (!said) {
 				ph_say("a text waits: MessagesBlastDoorService is switched off on this root, so Messages cannot take it");
 			}

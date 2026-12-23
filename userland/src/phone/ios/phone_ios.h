@@ -7,6 +7,10 @@
 #define PHONE_SOCKET            "/var/run/scion-phoned.sock"
 #endif
 
+#ifndef PHONE_BLASTDOOR                                         /* reads every text for Messages; this root has it switched off */
+#define PHONE_BLASTDOOR         "/System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/XPCServices/MessagesBlastDoorService.xpc"
+#endif
+
 /* notify(3) names whose state says how things are: read with notify_get_state(), posted at each change */
 #define PHONE_NOTE_CALLS        "org.scion.phone.calls"         /* the bits below; 0: no call that needs sound */
 #define PHONE_NOTE_TALKS        1u                              /* a call is up: speech both ways */

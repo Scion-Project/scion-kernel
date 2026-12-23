@@ -11,7 +11,7 @@ tmp=$(mktemp -d /tmp/phone-ios.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 for t in calls:callservicesd texts:imagent; do
 	clang -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-objc-method-access -fobjc-arc -fsanitize=address,undefined \
-		-fno-sanitize-recover=undefined -DPHONE_SOCKET="\"$tmp/s\"" -DBLASTDOOR="\"$tmp/b\"" -I $S -framework Foundation \
+		-fno-sanitize-recover=undefined -DPHONE_SOCKET="\"$tmp/s\"" -DPHONE_BLASTDOOR="\"$tmp/b\"" -I $S -framework Foundation \
 		-o "$tmp/${t#*:}" "tools/phone/ios/${t%:*}_lib_test.m" $S/phone_lib.m $S/calls_provider.m $S/calls_screen.m $S/texts.m
 	"$tmp/${t#*:}"
 done

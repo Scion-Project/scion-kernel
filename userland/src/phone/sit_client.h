@@ -11,7 +11,7 @@
  * after it is done all the same: no data does not mean no calls.
  *
  * WHAT IS NEVER DONE. A question whose answer is lost is not asked again if it costs something or can happen twice: a PIN, a
- * call, a text. No emergency number is dialled. Only what sit_may_ask() names is asked.
+ * call, a text. No number that phone_is_emergency() knows is dialled. Only what sit_may_ask() names is asked.
  */
 #ifndef SCION_SIT_CLIENT_H
 #define SCION_SIT_CLIENT_H

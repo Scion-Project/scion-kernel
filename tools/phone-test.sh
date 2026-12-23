@@ -51,7 +51,14 @@ PY
 	fi
 }
 
-mistake sit phone.h '"112", "911", "999"' '"911", "999"' 'an emergency number that is dialled'
+mistake sit phone.h 'strlen(number) <= 3' 'strlen(number) <= 2' 'an emergency number that is dialled'
+mistake sit phone.h '"1122", ' '' 'a longer emergency number that is dialled'
+mistake service phone_service.c '&& !s->warned' '&& false' 'nothing said of emergency calls before somebody needs one'
+mistake service phone_texts.c '	if (phone_is_emergency(number)) {' '	if (false) {' 'a text to an emergency number'
+mistake service phone_texts.c '		make_room(s);' '' 'parts without an end that shut out every text'
+mistake service phone_texts.c 'w->id < oldest->id' 'w->id > oldest->id' 'the newest part given up in place of the oldest'
+mistake service phone_texts.c '!s->said_waiting &&' '' 'a window about waiting texts again and again'
+mistake service phone_texts.c '|| !phones_anybody(s, PHONE_FOR_TEXTS)' '' 'a text nobody takes, and the user not told'
 mistake sit phone.h 'number[n] == 0 && n >= 1 && n <= 20' 'n >= 1 && n <= 20' 'an order to the network (*21*...) dialled as a number'
 mistake sit sit_wire.h 'length > n ||' 'false ||' 'a message believed when it says it is longer than it is'
 mistake sit sit_wire.h '(a->n < 15u + 63u * a->m[14])' 'false' 'a list of the card that ends too early'
@@ -117,9 +124,12 @@ mistake service phone_texts.c ' && ends_alike(t->number, in->from)' '' 'a report
 mistake service phone_texts.c 's->sending[i].client = PHONE_CLIENTS; ' ';' 'a result told to a program that did not ask'
 mistake service phone_store.c 'fd, pdu, n) == (ssize_t)n' 'fd, pdu, n - 1) == (ssize_t)n - 1' 'a text kept without its last byte'
 mistake service phone_store.c '0600)) < 0' '0644)) < 0' 'texts every program can read'
-mistake service phone_store.c 's->last = id > s->last ? id : s->last;' ';' 'a text written over another after a start'
+mistake service phone_store.c 's->last = id > s->last ? id : s->last;' '(void)id;' 'a text written over another after a start'
+mistake service phone_store.c 'given > s->last ? given : s->last;' 's->last;' 'an old number for a new text, which Messages then takes for the old one'
+mistake service phone_store.c 'given == LOST ? s->last + LOST :' 'given == LOST ? s->last :' 'numbers from 1 again after the note of them was damaged'
+mistake service phone_store.c '!s->ready || id == 0' 'id == 0' 'a text acknowledged that went into a folder that was refused'
 mistake service phone_store.c 'O_RDONLY | O_CLOEXEC | O_NOFOLLOW' 'O_RDONLY | O_CLOEXEC' 'a link followed out of the folder'
-mistake service phone_store.c '(void)unlinkat(dirfd(d), e->d_name, 0);' ';' 'half a file left for ever'
+mistake service phone_store.c '(void)unlinkat(dirfd(d), UNFINISHED, 0);' ';' 'half a file left after a crash'
 mistake loop phone_loop.c '	*end = 0;' '	*end = 0; if (used < 6) { break; }' 'a short line that waits for the next one'
 mistake loop phone_loop.c 'n == 0 || (errno' '(errno' 'a line without an end'
 mistake loop phone_loop.c 'c->out_n += n + 1;

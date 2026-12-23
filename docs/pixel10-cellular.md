@@ -5,8 +5,10 @@ carries its channels (docs/pixel10-modem.md, with that driver). This page is abo
 with the modem, and how iOS gets its calls, texts, signal bars and data. **None of it has been run on a Pixel 10, and nothing here
 has spoken to a real modem or network.** What is tested is tested on a computer, against a made-up modem.
 
-**Emergency calls do not work, and the user is told so at once.** See below; it is the first thing to settle before anybody
-relies on this phone.
+**Emergency calls and emergency texts do not work.** The phone says so in a window as soon as its radio is on, and again when
+somebody tries. See below; it is the first thing to settle before anybody relies on this phone.
+
+**A text that comes cannot be read in Messages yet.** It is kept, and a window says that it is there. See [Texts](#texts).
 
 ## The decision: the small route first
 
@@ -94,15 +96,19 @@ The kernel's device is to have a list of its own.
 An emergency call is not an ordinary call with a short number: it has its own category, may use another network than the SIM's, and
 its own IMS registration. None of that could be tried here, because a test would be a real call. So:
 
-- 112, 911 and the other numbers of 3GPP TS 22.101 (999, 000, 08, 110, 118, 119) are **not dialled** by this software. The attempt ends
-  at once, not after a silence, and the user has to be told in words: **"Emergency calls do not work on this phone yet. Use another
-  phone."** The daemon shows that window itself, and the library in `callservicesd` tells iOS that this source of calls has no
-  emergency calls.
-- With no service, a locked SIM or no SIM it is the same: iOS's lock screen offers "Emergency", and it leads nowhere.
-- The user has to know this **before** he needs it: whoever installs this must be told, not only whoever dials.
-- 118 is directory enquiries in some countries. It cannot be called then. A number too many on the list is the smaller mistake.
-- The other emergency numbers of a country, which the network or the SIM names, are not known to this software. **They would be dialled as
-  ordinary calls**, and may or may not arrive.
+- **No number of up to three digits is dialled**, in any country: 112, 911, 999 and the like, but also 100, 113, 144, 190. Nor are the longer
+  ones that Google's libphonenumber has for a country: 1022, 1122, 1220, 1298, 1444, 1669, 1730, 2611, 9999, 10111, 10177, 90000. The attempt
+  ends at once, not after a silence, and the daemon shows a window: **"Emergency calls and emergency texts do not work on this phone
+  yet. Use another phone."** A text to such a number is not sent either, with the same window.
+- The same window comes **before anybody needs it**: once after each start of the daemon, as soon as the radio is on. If it cannot be
+  shown yet, it is tried again until it can.
+- The library in `callservicesd` tells iOS that this source of calls has no emergency calls. With no service, a locked SIM or no SIM iOS's
+  lock screen still offers "Emergency", and it leads nowhere.
+- What else has a short number cannot be called then: directory enquiries, many a voice mail. A number too many is the smaller mistake.
+- **Not known here, and dialled as ordinary calls, which may or may not arrive**: Gabon's 13xx, the six-digit numbers of police stations in
+  Eritrea, Micronesia and Niger, and whatever the network or the SIM names beyond this.
+- **Only `scion-phoned` looks at the number.** The kernel's `/dev/scion-modem` refuses a call *marked* as an emergency call, but not one to
+  such a number; root alone can open it.
 
 Making them work is a decision of its own for the project's owner: first with a network operator's test equipment, never against the live
 service.
@@ -111,10 +117,13 @@ service.
 
 What comes is written to the phone's storage **before** the network is told that this phone has it. If it cannot be written, or came
 cut short, the network is told so and sends it again later. iMessage's process gets it from there, whenever it runs.
-A long text whose parts do not all come within twelve hours is shown with "(...)" where one is missing. 64 parts can wait; then the
-network keeps the rest. A text the user sends is shown as "Not Delivered" also when it is not known whether it went.
+Each text has a number of its own, never given twice, also after a new start: Messages goes on while the daemon starts anew, and tells by the
+number what it has already. A long text whose parts do not all come within twelve hours is shown with "(...)" where one is missing. 64
+parts can wait; then the oldest unfinished text is shown as it is, and the network keeps the new one until there is room. If the folder
+cannot be used, no text is taken and the network keeps them all. A text the user sends is shown as "Not Delivered" also when it is not known whether it went.
 
-**Messages does not get them yet on this root.** `imagent` has every text read by `MessagesBlastDoorService`, and
+**Messages does not show them yet on this root.** A window says so when a text has waited three minutes, and so does
+`scion-phoned state`. `imagent` has every text read by `MessagesBlastDoorService`, and
 `tools/ios27/fullroot/steps.d/50-xpc-disable.sh` switches that off because it crashed in a loop. Handed over without it a text would be lost, so the
 library takes none while it is off: they stay in the daemon's folder. The reason for the crash has to go first. Another port tells
 that service that it is sandboxed when it is not; that weakens what protects Messages from a harmful text, and is not done here.
@@ -178,7 +187,10 @@ tool. The daemon's log has no numbers, texts or PINs.
 - Is a delivery report's number at byte 12 of the answer to a sent text?
 - Do CallKit's and `imagent`'s classes take what the library gives them? Another port says that they did on the same iOS; the Phone app
   and Messages may still want to hear from CommCenter first that there is a SIM.
-- Is the window for the PIN shown over the lock screen? `scion-phoned pin` is the way if not.
+- `imagent` says that it is done with a text through a block. Is the text on its storage then, or was it only tried? If only tried, a text can
+  be lost there, because the daemon forgets it at that word.
+- Are the windows (no emergency calls, texts that wait, the PIN) shown at all, also over the lock screen? For the PIN `scion-phoned pin` is
+  the way if not; **for the emergency calls there is no other way, so nobody may use this as his only phone before that was seen.**
 - The modem restarts by itself after some requests of its on another channel stay unanswered: how long does it wait?
 
 ## Not done
@@ -197,4 +209,4 @@ century. The daemon: between made-up programs and a made-up modem, its texts in 
 ## Sources
 
 omamobile-modem-sit (github.com/omamobile/omamobile, MIT, Copyright (c) 2026 Derek Ross): layouts and the order of the start. Google's published kernel for the
-Pixel 10 (GPL-2.0), for facts. ios-hyper (APSL-2.0): the ways into `callservicesd`, the call's screen and `imagent`. 3GPP TS 23.040, 23.038, 22.101. [`NOTICE`](../NOTICE) has the credits.
+Pixel 10 (GPL-2.0), for facts. ios-hyper (APSL-2.0): the ways into `callservicesd`, the call's screen and `imagent`. 3GPP TS 23.040, 23.038, 22.101. libphonenumber's `ShortNumberMetadata.xml` (Apache-2.0), for facts: countries' emergency numbers. [`NOTICE`](../NOTICE) has the credits.

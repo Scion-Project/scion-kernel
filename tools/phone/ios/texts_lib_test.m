@@ -95,7 +95,7 @@ main(void)
 
 		told = [NSMutableString string];
 		session = [[SMSServiceSession alloc] init];
-		unlink(BLASTDOOR);
+		unlink(PHONE_BLASTDOOR);
 		turn(0.3);
 		(void)send_one(@"a", @"x", @"+3531", '-');
 		CHECK(was(@"Apple's;"));                        /* no daemon ever: not ours */
@@ -107,7 +107,7 @@ main(void)
 		/* a text while Messages cannot take one: kept, not said to be taken */
 		say("M 5 1790000000 2b33353331 48c3a9\n");
 		CHECK(was(@"") && [heard() isEqual:@""]);
-		close(open(BLASTDOOR, O_CREAT | O_WRONLY, 0600));
+		close(open(PHONE_BLASTDOOR, O_CREAT | O_WRONLY, 0600));
 		slow = true;
 		say("M 5 1790000000 2b33353331 48c3a9\n");
 		CHECK(was(@"+3531 Hé 1790000000;") && [heard() isEqual:@""]);  /* only when the session is done with it */

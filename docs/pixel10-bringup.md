@@ -604,7 +604,7 @@ is hot the largest cores are left idle and iOS is told; at the stock limit the p
 ## Calls, texts and mobile data
 
 [pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
-the modem and the texts' coding are written and tested against a made-up modem; the daemon, iOS's side and the kernel's device are written and compile, none has run on a phone. No emergency calls.
+the modem and the texts' coding are written and tested against a made-up modem; the daemon, iOS's side and the kernel's device are written and compile, none has run on a phone. No emergency calls or texts, and Messages does not show the texts that come yet; both are said in a window.
 
 ## The speakers and microphones
 

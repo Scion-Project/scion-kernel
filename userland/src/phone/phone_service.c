@@ -127,6 +127,10 @@ from_modem_state(void *arg, const struct phone_state *p)
 
 	state_line(s, line, sizeof(line));
 	phones_tell(s, PHONE_FOR_CALLS | PHONE_FOR_TEXTS | PHONE_FOR_TOOL, line);
+	if (p->power == PHONE_RADIO_ON && !s->warned) {
+		s->warned = true;                       /* (from here on it looks like a telephone) */
+		s->host.notice(s->host.arg, PHONE_SAY_NO_EMERGENCY, 0);
+	}
 	if (p->sim == PHONE_SIM_PIN && (s->was_sim != PHONE_SIM_PIN || p->pin_tries < s->was_tries)) {
 		s->host.notice(s->host.arg, s->was_sim == PHONE_SIM_PIN ? PHONE_SAY_PIN_WRONG : PHONE_SAY_PIN, p->pin_tries);
 	} else if (p->sim == PHONE_SIM_PUK && s->was_sim != PHONE_SIM_PUK) {

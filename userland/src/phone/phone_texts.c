@@ -5,6 +5,7 @@
 
 #define PARTS_WAIT_S    (12 * 3600)             /* a long text whose other parts do not come: what there is, is shown */
 #define SEND_WAIT_MS    (5u * 60u * 1000u)      /* no service: a text waits so long and has failed then */
+#define UNSEEN_MS       180000u                 /* a text nobody has taken: the user is told that there is one */
 #define UNREADABLE      "(A message came that this phone cannot read.)"
 
 /* ---- what comes ---- */
@@ -32,9 +33,9 @@ add_text(char *out, uint32_t at, uint32_t room, const char *text)
 	return at;
 }
 
-/* the text that part `w` belongs to: handed over if it is all there, or has waited long enough */
+/* the text that part `w` belongs to: handed over if it is all there, or has waited long enough, or `as_it_is` */
 static void
-hand_over(struct phone_service *s, struct phone_waiting *w)
+hand_over(struct phone_service *s, struct phone_waiting *w, bool as_it_is)
 {
 	struct phone_waiting *of[256] = { NULL };
 	struct sms_in first, in;
@@ -61,7 +62,7 @@ hand_over(struct phone_service *s, struct phone_waiting *w)
 		id = o->id < id ? o->id : id;
 		oldest = o->arrived < oldest ? o->arrived : oldest;
 	}
-	if (have < first.parts && (s->wall == 0 || s->wall - oldest < PARTS_WAIT_S)) {
+	if (have < first.parts && !as_it_is && (s->wall == 0 || s->wall - oldest < PARTS_WAIT_S)) {
 		return;
 	}
 	s->text[0] = 0;
@@ -89,7 +90,7 @@ hand_over_all(struct phone_service *s)
 {
 	for (uint32_t i = 0; phones_anybody(s, PHONE_FOR_TEXTS) && i < PHONE_WAITING; i++) {
 		if (s->waiting[i].id != 0 && s->waiting[i].group == 0) {
-			hand_over(s, &s->waiting[i]);
+			hand_over(s, &s->waiting[i], false);
 		}
 	}
 }
@@ -123,6 +124,41 @@ free_place(struct phone_service *s, uint32_t n)
 		}
 	}
 	return NULL;
+}
+
+/*
+ * Every place is taken. Parts whose others do not come hold theirs for half a day, and anybody can send such parts: the oldest text of
+ * that kind is shown as it is, so that its place is free when the network says the new one again.
+ */
+static void
+make_room(struct phone_service *s)
+{
+	struct phone_waiting *oldest = NULL;
+
+	for (uint32_t i = 0; phones_anybody(s, PHONE_FOR_TEXTS) && i < PHONE_WAITING; i++) {
+		struct phone_waiting *w = &s->waiting[i];
+
+		oldest = w->group == 0 && (oldest == NULL || w->id < oldest->id) ? w : oldest;
+	}
+	if (oldest != NULL) {
+		hand_over(s, oldest, true);
+	}
+}
+
+/* Messages takes no texts, or does not run: the user has to know that there is one he cannot see. Once */
+static void
+say_waiting(struct phone_service *s)
+{
+	bool waits = false;
+
+	for (uint32_t i = 0; i < PHONE_WAITING; i++) {
+		waits = waits || (s->waiting[i].id != 0 && (s->waiting[i].group != 0 || !phones_anybody(s, PHONE_FOR_TEXTS)));
+	}
+	s->waits = !waits ? 0 : s->waits != 0 ? s->waits : s->now;
+	if (waits && !s->said_waiting && s->now - s->waits >= UNSEEN_MS) {
+		s->said_waiting = true;
+		s->host.notice(s->host.arg, PHONE_SAY_TEXTS_WAIT, 0);
+	}
 }
 
 void
@@ -207,6 +243,7 @@ phones_text_came(void *arg, const uint8_t *pdu, uint32_t n)
 	}
 	if ((w = free_place(s, n)) == NULL) {
 		phones_say(s, "%u texts wait and nobody takes them: no more until then", PHONE_WAITING);
+		make_room(s);
 		return false;
 	}
 	if ((id = s->host.keep(s->host.arg, pdu, n)) == 0) {
@@ -217,7 +254,7 @@ phones_text_came(void *arg, const uint8_t *pdu, uint32_t n)
 	memcpy(w->pdu, pdu, n);
 	s->taken[s->taken_at++ % 16] = look;
 	if (phones_anybody(s, PHONE_FOR_TEXTS)) {
-		hand_over(s, w);
+		hand_over(s, w, false);
 	}
 	return true;
 }
@@ -242,6 +279,11 @@ phones_text_to_send(struct phone_service *s, uint32_t client, uint32_t tag, cons
 
 	for (uint32_t i = 0; i < PHONE_SENDING && t == NULL; i++) {
 		t = s->sending[i].order == 0 ? &s->sending[i] : NULL;
+	}
+	if (phone_is_emergency(number)) {
+		s->host.notice(s->host.arg, PHONE_SAY_NO_EMERGENCY, 0);
+		result(s, client, tag, "no", 0);
+		return;
 	}
 	if (t == NULL || !phone_number_ok(number) || !phones_unhex(t->text, sizeof(t->text), hex) || (t->parts = (uint8_t)sms_parts(t->text)) == 0) {
 		result(s, client, tag, "no", 0);
@@ -319,6 +361,7 @@ phones_texts_tick(struct phone_service *s)
 {
 	struct phone_sending *next = NULL;
 
+	say_waiting(s);
 	if (s->now >= s->next_look) {                   /* (parts that have waited long enough) */
 		s->next_look = s->now + 60000;
 		hand_over_all(s);

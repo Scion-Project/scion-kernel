@@ -32,7 +32,8 @@ static uint32_t wanted;                         /* a bit for each notice */
 static int tries;
 static char pin[16];
 
-static void
+/* false: there is nobody yet who could show it */
+static bool
 show(const char *title, const char *text, bool ask)
 {
 	CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -41,6 +42,7 @@ show(const char *title, const char *text, bool ask)
 	window_t n;
 	CFOptionFlags answer = 0;
 	SInt32 error = 0;
+	bool shown;
 
 	CFDictionarySetValue(d, key_title, t);
 	CFDictionarySetValue(d, key_text, m);
@@ -50,9 +52,8 @@ show(const char *title, const char *text, bool ask)
 		CFDictionarySetValue(d, key_fields, CFSTR("PIN"));
 	}
 	n = window_make(NULL, 0, PLAIN_LEVEL | (ask ? FIRST_FIELD_SECRET : 0), &error, d);
-	if (n == NULL || error != 0) {
-		phone_ask_log("a window for the user COULD NOT BE SHOWN");
-	} else if (window_answer(n, 0, &answer) == 0 && ask && (answer & WHICH_BUTTON) == 0) {
+	shown = n != NULL && error == 0;
+	if (shown && window_answer(n, 0, &answer) == 0 && ask && (answer & WHICH_BUTTON) == 0) {
 		CFStringRef typed = window_value(n, key_values, 0);
 		char digits[16] = "";
 
@@ -70,22 +71,26 @@ show(const char *title, const char *text, bool ask)
 	CFRelease(m);
 	CFRelease(t);
 	CFRelease(d);
+	return shown;
 }
 
 static void *
 windows(void *arg)
 {
+	bool said = false;
+
 	(void)arg;
 	for (;;) {
 		char text[200], left[40] = "";
 		uint32_t what = 0;
+		bool shown;
 
 		pthread_mutex_lock(&lock);
 		while (wanted == 0) {
 			pthread_cond_wait(&some, &lock);
 		}
 		/* what is about somebody's safety first */
-		for (what = PHONE_SAY_NO_EMERGENCY; (wanted & 1u << what) == 0; what = (what + 1) % (PHONE_SAY_RADIO_OFF + 1)) {
+		for (what = PHONE_SAY_NO_EMERGENCY; (wanted & 1u << what) == 0; what = (what + 1) % PHONE_SAYS) {
 		}
 		wanted &= ~(1u << what);
 		if (tries >= 0) {
@@ -94,19 +99,33 @@ windows(void *arg)
 		pthread_mutex_unlock(&lock);
 		switch (what) {
 		case PHONE_SAY_NO_EMERGENCY:
-			show("No emergency calls", "Emergency calls do not work on this phone yet. Use another phone.", false);
+			shown = show("No emergency calls", "Emergency calls and emergency texts do not work on this phone yet. Use another phone.\n\n"
+			    "Numbers of up to three digits are never called.", false);
 			break;
 		case PHONE_SAY_PIN:
 		case PHONE_SAY_PIN_WRONG:
 			snprintf(text, sizeof(text), "%sThe SIM card is locked.%s", what == PHONE_SAY_PIN_WRONG ? "That PIN was wrong. " : "", left);
-			show("Enter SIM PIN", text, true);
+			shown = show("Enter SIM PIN", text, true);
 			break;
 		case PHONE_SAY_PUK:
-			show("SIM card blocked", "The PIN was wrong too often. The card needs its PUK, which this phone cannot take: unlock it in another phone.", false);
+			shown = show("SIM card blocked", "The PIN was wrong too often. The card needs its PUK, which this phone cannot take: unlock it in another phone.", false);
+			break;
+		case PHONE_SAY_TEXTS_WAIT:
+			shown = show("Text messages are waiting", "Messages has not taken a text that came. It is kept on this phone, but you cannot read it yet.", false);
 			break;
 		default:
-			show("Mobile network off", "A call could not be ended, so the radio was switched off. Restart the phone to use it again.", false);
+			shown = show("Mobile network off", "A call could not be ended, so the radio was switched off. Restart the phone to use it again.", false);
 			break;
+		}
+		if (!shown) {
+			if (!said) {
+				phone_ask_log("a window for the user cannot be shown yet: tried again until it can");
+			}
+			said = true;
+			pthread_mutex_lock(&lock);
+			wanted |= 1u << what;
+			pthread_mutex_unlock(&lock);
+			sleep(5);
 		}
 	}
 	return NULL;

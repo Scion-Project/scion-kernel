@@ -31,7 +31,8 @@
 enum { PHONE_FOR_CALLS = 1, PHONE_FOR_TEXTS = 2, PHONE_FOR_TOOL = 4 };
 
 /* what the user has to be told, by the daemon itself: no program of iOS's knows of it */
-enum phone_notice { PHONE_SAY_PIN, PHONE_SAY_PIN_WRONG, PHONE_SAY_PUK, PHONE_SAY_NO_EMERGENCY, PHONE_SAY_RADIO_OFF };
+enum phone_notice { PHONE_SAY_PIN, PHONE_SAY_PIN_WRONG, PHONE_SAY_PUK, PHONE_SAY_NO_EMERGENCY, PHONE_SAY_RADIO_OFF,
+	PHONE_SAY_TEXTS_WAIT, PHONE_SAYS };
 
 struct phone_service_host {
 	void *arg;
@@ -76,6 +77,9 @@ struct phone_service {
 	int64_t wall;                           /* seconds since 1970, 0 not known */
 	uint8_t may[PHONE_CLIENTS], is[PHONE_CLIENTS];
 	uint8_t pin_from;                       /* the client that gave the PIN, + 1 */
+	bool warned;                            /* that there are no emergency calls: said once, before anybody needs one */
+	bool said_waiting;
+	uint64_t waits;                         /* since when there is a text nobody takes, 0: none */
 	uint8_t was_sim;
 	int8_t was_tries;
 	uint64_t alone;                         /* since when a call has nobody who can end it, 0: not so */

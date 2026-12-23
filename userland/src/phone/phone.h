@@ -120,16 +120,20 @@ phone_number_ok(const char *number)
 }
 
 /*
- * An emergency number: 112 and 911 everywhere, and those 3GPP TS 22.101 (10.1.1) lists for a phone without a card, which are the
- * real ones where they are used. Some are other services elsewhere (118); those cannot be called then. See the design page for why
- * nothing is dialled.
+ * A number that may be an emergency number somewhere: every one of up to three digits, and the longer ones Google's libphonenumber
+ * has for a country (ShortNumberMetadata.xml, Apache-2.0, read for facts; not Gabon's 13xx, nor the six-digit ones of police
+ * stations in Eritrea, Micronesia and Niger). Which country this is, is not looked at: some of these are other services elsewhere,
+ * and those cannot be reached then. That is the smaller mistake. See the design page for why nothing is dialled.
  */
 static inline bool
 phone_is_emergency(const char *number)
 {
-	static const char *const list[] = { "112", "911", "999", "000", "08", "110", "118", "119" };
+	static const char *const list[] = { "1022", "1122", "1220", "1298", "1444", "1669", "1730", "2611", "9999", "10111", "10177", "90000" };
 
 	number += number[0] == '+';
+	if (strlen(number) <= 3) {
+		return phone_number_ok(number);
+	}
 	for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
 		if (strcmp(number, list[i]) == 0) {
 			return true;

@@ -134,7 +134,7 @@ files(void)
 	unsigned n = 0;
 
 	while ((e = readdir(d)) != NULL) {
-		n += e->d_name[0] != '.';
+		n += e->d_name[0] != '.' && strcmp(e->d_name, "last") != 0;
 	}
 	closedir(d);
 	return n;
@@ -257,6 +257,24 @@ test_who(void)
 	says(1, "T 1 55");
 	says(1, "U 2");
 	CHECK(modem.asked[0] == 0);
+}
+
+/* what does not work is said before anybody needs it, once */
+static void
+test_warned(void)
+{
+	start();
+	modem.s.power = PHONE_RADIO_OFF;
+	up.state(up.arg, &modem.s);
+	CHECK(host.notices == 0);
+	modem.s.power = PHONE_RADIO_ON;
+	up.state(up.arg, &modem.s);
+	CHECK(host.notices == 1 && host.notice == PHONE_SAY_NO_EMERGENCY);
+	modem.s.power = PHONE_NO_MODEM;
+	up.state(up.arg, &modem.s);
+	modem.s.power = PHONE_RADIO_ON;
+	up.state(up.arg, &modem.s);
+	CHECK(host.notices == 1);
 }
 
 static void
@@ -447,6 +465,129 @@ test_texts_in(void)
 	CHECK(strstr(host.log, "1234") == NULL && strstr(host.log, "hello") == NULL);
 }
 
+/* the number of the only text that was handed over */
+static uint32_t
+number_heard(void)
+{
+	const char *m = strstr(heard[1], "M ");
+
+	CHECK(m != NULL && strstr(m + 1, "\nM ") == NULL);
+	return (uint32_t)strtoul(m + 2, NULL, 10);
+}
+
+/* Messages goes on while the daemon starts anew, and knows by its number what it was given: a new text never has an old one's */
+static void
+test_numbers(void)
+{
+	uint32_t before = 0;
+	char line[300];
+	FILE *f;
+
+	for (unsigned i = 0; i < 4; i++) {
+		uint32_t id;
+
+		start();
+		comes(1, PHONE_FOR_TEXTS, "H texts");
+		quiet();
+		snprintf(line, sizeof(line), "0000048121430000629022214365000161%s", "");
+		line[31] = (char)('1' + i);
+		CHECK(text_in(line));
+		id = number_heard();
+		CHECK(id > before);
+		before = id;
+		snprintf(line, sizeof(line), "K %u", id);
+		says(1, line);
+		CHECK(files() == 0);
+		if (i == 2) {                           /* the note of the highest one is damaged: far over it, not from 1 */
+			snprintf(line, sizeof(line), "%s/last", dir);
+			f = fopen(line, "w");
+			CHECK(f != NULL && fputs("00", f) >= 0 && fclose(f) == 0);
+		}
+	}
+	/* the folder cannot be used: nothing is kept, so nothing is acknowledged */
+	snprintf(line, sizeof(line), "%s-link", dir);
+	CHECK(symlink(dir, line) == 0);
+	CHECK(!phone_store_open(&store, line) && !text_in(HELLO) && files() == 0 && strstr(host.log, "COULD NOT BE KEPT") != NULL);
+	CHECK(!phone_store_drop(&store, before));
+}
+
+/* parts that never become a text do not shut out the others */
+static void
+test_flood(void)
+{
+	char hex[100], line[40];
+
+	start();
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	for (unsigned i = 0; i < PHONE_WAITING; i++) {
+		snprintf(hex, sizeof(hex), "0040048121430008629022214365000a050003%02x030100410042", i);
+		CHECK(text_in(hex));
+	}
+	quiet();
+	CHECK(!text_in(HELLO) && files() == PHONE_WAITING);
+	snprintf(line, sizeof(line), "K %u", number_heard());
+	says(1, line);
+	quiet();
+	CHECK(text_in(HELLO) && files() == PHONE_WAITING && strstr(heard[1], " 68656c6c6f") != NULL);
+	(void)number_heard();
+	/* nobody there who could be shown one: refused, and nothing thrown away */
+	phone_service_gone(&service, 1, now);
+	quiet();
+	CHECK(!text_in("000004812143000062902221436500" "0161") && files() == PHONE_WAITING);
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	now += 13 * 3600000;
+	tick(61000);
+	for (char *m = strstr(heard[1], "M "); m != NULL; m = strstr(m + 1, "\nM ")) {
+		snprintf(line, sizeof(line), "K %u", (unsigned)atoi(m[0] == 'M' ? m + 2 : m + 3));
+		says(1, line);
+	}
+	CHECK(files() == 0);
+}
+
+/* a text nobody takes: the user is told that there is one, once, and not for one that is taken */
+static void
+test_unseen(void)
+{
+	start();
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	quiet();
+	CHECK(text_in(HELLO));
+	tick(170000);
+	CHECK(host.notices == 0);
+	tick(20000);
+	CHECK(host.notices == 1 && host.notice == PHONE_SAY_TEXTS_WAIT);
+	tick(400000);
+	CHECK(host.notices == 1);
+	start();                                        /* (nobody there at all) */
+	tick(190000);
+	CHECK(host.notices == 1 && host.notice == PHONE_SAY_TEXTS_WAIT);
+	start();
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	quiet();
+	phone_service_gone(&service, 1, now);
+	comes(1, PHONE_FOR_TEXTS, "H texts");
+	{
+		char line[40];
+
+		snprintf(line, sizeof(line), "K %u", number_heard());
+		says(1, line);
+	}
+	/* one part of three, and Messages is there: that is not yet a text */
+	CHECK(files() == 0 && text_in(PART1));
+	tick(400000);
+	CHECK(host.notices == 0);
+	now += 13 * 3600000;
+	quiet();
+	tick(61000);
+	{
+		char line[40];
+
+		snprintf(line, sizeof(line), "K %u", number_heard());
+		says(1, line);
+	}
+	CHECK(files() == 0);
+}
+
 static void
 report(uint8_t reference, const char *to, uint8_t status)
 {
@@ -543,6 +684,13 @@ test_texts_out(void)
 	says(1, "X 5 5550100 -");
 	says(1, "X 6 5550100 ff");
 	CHECK(strcmp(heard[1], "R 1 no 0\nR 2 no 0\nR 3 no 0\nR 4 no 0\nR 5 no 0\nR 6 no 0\n") == 0);
+	/* nor to an emergency number: said in a window */
+	quiet();
+	CHECK(host.notices == 0);
+	says(1, "X 11 112 6869");
+	says(1, "X 12 +190 6869");
+	tick(1000);
+	CHECK(strcmp(heard[1], "R 11 no 0\nR 12 no 0\n") == 0 && host.notices == 2 && host.notice == PHONE_SAY_NO_EMERGENCY && modem.sends == 7);
 	quiet();
 	for (unsigned i = 0; i < 9; i++) {
 		says(1, "X 20 5550100 6869");
@@ -575,7 +723,7 @@ test_store(void)
 	snprintf(path, sizeof(path), "%s/%010u.pdu", dir, id);
 	CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
 	/* half a file from a crash, somebody's notes, a file too long, a link: none is a text */
-	snprintf(path, sizeof(path), "%s/%010u.new", dir, id + 1);
+	snprintf(path, sizeof(path), "%s/unfinished", dir);
 	f = fopen(path, "w");
 	CHECK(f != NULL && fclose(f) == 0);
 	snprintf(path, sizeof(path), "%s/notes.pdu", dir);
@@ -594,6 +742,8 @@ test_store(void)
 		CHECK(symlink(small, path) == 0);
 	}
 	CHECK(phone_store_open(&store, dir) && store.last == id + 6);
+	snprintf(path, sizeof(path), "%s/unfinished", dir);
+	CHECK(stat(path, &st) != 0);
 	CHECK(phone_store_next(&store, 0, b, &n, &t) == id && n == 3);
 	n = sizeof(b);
 	CHECK(phone_store_next(&store, id, b, &n, &t) == 0);
@@ -611,9 +761,13 @@ main(int argc, char **argv)
 		heard[i] = calloc(1, 1 << 20);
 	}
 	test_who();
+	test_warned();
 	test_calls();
 	test_pin();
 	test_texts_in();
+	test_numbers();
+	test_flood();
+	test_unseen();
 	test_texts_out();
 	test_store();
 	for (uint32_t i = 0; i < PHONE_CLIENTS; i++) {

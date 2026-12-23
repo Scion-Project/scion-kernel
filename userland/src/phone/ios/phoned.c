@@ -235,6 +235,8 @@ print_state(const char *line)
 	static const char *const reg[] = { "none", "looking for one", "refused", "home", "roaming" };
 	static const char *const tech[] = { "", "2G", "3G", "LTE", "5G" };
 	unsigned v[4], voice, sms, data;
+	const char *texts = access(PHONE_BLASTDOOR, F_OK) == 0 ? "possible" :
+	    "possible, but Messages CANNOT SHOW what comes (MessagesBlastDoorService is switched off)";
 	int bars, dbm, pin, puk;
 
 	if (sscanf(line, "S %u %u %u %u %d %d %d %d %u %u %u", &v[0], &v[1], &v[2], &v[3], &bars, &dbm, &pin, &puk, &voice, &sms, &data) != 11 ||
@@ -247,7 +249,7 @@ print_state(const char *line)
 		printf(" (tries left: %d)", v[1] == PHONE_SIM_PIN ? pin : puk);
 	}
 	printf("\nnetwork: %s %s, %d bars, %d dBm\ncalls:   %s\ntexts:   %s\ndata:    %s\n", reg[v[2]], tech[v[3]], bars, dbm,
-	    voice ? "possible (NOT emergency calls)" : "not now", sms ? "possible" : "not now", data ? "up" : "not up");
+	    voice ? "possible (NO EMERGENCY CALLS)" : "not now", sms ? texts : "not now", data ? "up" : "not up");
 }
 
 static int
