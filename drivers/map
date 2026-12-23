@@ -186,6 +186,8 @@ display/sweetfb iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetbl_policy.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_format.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_attach.h
+display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_use.h
+display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_extend.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_raster.h
 display/panel/s6e3ha8 bsd/dev/hakios.s6e3ha8_star2.h
 display/panel iokit/Kernel/hakios.backlight.cpp
