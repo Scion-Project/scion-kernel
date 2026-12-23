@@ -75,6 +75,33 @@ usb_acm_release_log(void)
 	hold_log_until = 0;
 }
 
+/* The disk's endpoints in a kernel without hakios.usb_disk.c (the Galaxy S9's): there are none. */
+__attribute__((weak)) bool
+usb_disk_on(void)
+{
+	return false;
+}
+
+__attribute__((weak)) void
+usb_disk_up(void)
+{
+}
+
+__attribute__((weak)) void
+usb_disk_down(void)
+{
+}
+
+__attribute__((weak)) void
+usb_disk_pump(void)
+{
+}
+
+__attribute__((weak)) void
+usb_disk_complete(__unused int p)
+{
+}
+
 #define BULK_EPS                ((1u << PEP_OUT) | (1u << PEP_IN) | (1u << PEP_NOTIFY))
 
 void
