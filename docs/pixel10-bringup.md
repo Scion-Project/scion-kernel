@@ -504,8 +504,9 @@ vendor partition are the owner's files, not ours to publish).
 The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
 **Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
 and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
-port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
-mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up. The order is not quite that of
+mainline Linux's two drivers (`dwc3-google.c`, `phy-google-usb.c`): it has the two changes Omamobile's kernel (GPL-2.0, read for
+the fact) needed on a Pixel 10 Pro Fold: the PHY's clocks run before its registers are written, and VBUS is reported after its reset.
 
 `lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
 where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
