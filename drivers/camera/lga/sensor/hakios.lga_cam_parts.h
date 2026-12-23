@@ -17,9 +17,8 @@
  * select its public register page (0xfcfc) and start its firmware (0x6010), and then it needs its time.
  *
  * Sources: the phone's stock device tree, Google's factory image CP3A.261005.005 (the lwis sensor nodes: buses, addresses, reset
- * pads, clocks, supplies, the order and delays, the two first words of the front and the main sensor; the telephoto's
- * node has none, and gets the front's here because it is the same sensor). The sensors' names, their numbers and where
- * they are read: read from the phone's own camera library by a separate reader, who wrote the facts down; nobody who
+ * pads, clocks, supplies, the order and delays, the two first words of the front and the main sensor). The sensors' names, their numbers and where
+ * they are read, and that the telephoto takes the front's first words: read from the phone's own camera library by a separate reader, who wrote the facts down; nobody who
  * wrote this file has opened it. Not yet run on a phone.
  */
 #ifndef _HAKIOS_LGA_CAM_PARTS_H_

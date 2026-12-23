@@ -65,8 +65,7 @@ when the run before said what it should.
 - Does the CPM let this kernel set the cameras' pads and LDO 22 of the second chip?
 - Does the clock block drive a sensor's clock pad by itself? The stock tree also asks for the pad's own output enable, and for a drive strength;
   here the pad is only handed over.
-- Do the 3J1 of the telephoto and the main sensor over plain I2C take the two words that start the front's? The stock phone runs the main one's bus as
-  I3C; its tree keeps settings for I2C, and those are used here.
+- Does the main sensor answer over plain I2C? The stock phone runs its bus as I3C; its tree keeps settings for I2C, and those are used here.
 
 ## What is next
 
