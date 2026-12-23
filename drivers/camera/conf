@@ -26,6 +26,12 @@ driver LGA_FLASH
 	help    /dev/hakios-torch, lga_flash_ma an LED at full level, 100 at most, lga_flash_max_s at a time). Torch mode
 	help    only: never the flash mode. Needs lga_i2c=3. Not run on a phone
 
+driver CAMERA_CORE
+	file    bsd/dev/hakios.camera_ring.c
+	file    bsd/dev/hakios.camera_node.c
+	help    what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of
+	help    frames behind it (hakios.camera_core.h). Does nothing by itself: a phone's own driver (EXYNOS_CAMERA) fills it
+
 driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera.c
 	file    bsd/dev/hakios.exynos_camera_pmic.c
@@ -54,7 +60,7 @@ driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera_star2_rear.c
 	file    bsd/dev/hakios.exynos_camera_star2_tele.c
 	file    bsd/dev/hakios.exynos_camera_star2_lens.c
-	requires EXYNOS_HSI2C
+	requires EXYNOS_HSI2C CAMERA_CORE
 	default n
 	help    the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and
 	help    MCLK, its model ID over I2C; the ISPPRE domain, CSIS1, its D-PHY and VC0's WDMA; one frame of the CSIS's test
