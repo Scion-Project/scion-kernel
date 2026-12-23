@@ -105,6 +105,8 @@ cent of a core if the CPM answers at once.
 - It does not shut the phone down either. A believed reading at the limit also needs **one other zone of the chip at 45 °C or
   more**: the zones are one piece of silicon, so one at 115 beside nine cool ones is a broken sensor. The level stays 3 and the log says
   so. If no other zone can be read, the one is believed.
+- **The battery follows that rule too, and Android's does not**: one that gets hot by itself in a cool phone, the chip under 45 °C, holds
+  level 3 at 60 °C and does not shut the phone down.
 - **One broken thermistor** neither shuts the phone down nor hides that it is hot. 45 °C is no test there, as a chip at work is always
   that warm. So, all three numbers our own choice:
   - soc_therm shuts the phone down only if a zone of the chip, which is what heats it, is at most 20 °C cooler than it.
@@ -179,14 +181,13 @@ For daily use on iOS 27 step 3 is the least, as the surface's limit is the one t
 
 | | What |
 |---|---|
-| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, fourteen boots, one of them with 40 to 103 °C in two seconds and on; 101 planted mistakes, all caught |
+| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, fourteen boots, one of them with 40 to 103 °C in two seconds and on; 102 planted mistakes, all caught |
 | `tools/lga-cpm-test.sh` | the questions and the stock settings against a model of the CPM, also with its own notices in between; 74 mistakes in all, all caught |
 | `tools/thermal-gov-test.sh` | the S9's governor does to the letter what it did before the split: three hashes over runs of its output, taken from the old code |
-| QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. With no CPM there: every sensor missing, level 2, three cores left idle, the line a second with every core 98 to 100 % idle, the system goes on. **With the CPM's answers replaced by a made-up heating chip (a throwaway change, not in the repository)**: levels 1, 2, 3 and their cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI. That second run was made with the first, slower version; the cut-off at 120 °C was run by the test above only |
+| QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. With no CPM there: every sensor missing, level 2, three cores left idle, the line a second with every core 98 to 100 % idle, the system goes on. **With the sensors' answers replaced by made-up ones (a throwaway change, not in the repository)**, four runs. The first, with an older and slower version: levels 1, 2, 3 and their cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI. With this version: *a chip that heats 20 °C a second from 90 °C on*: the levels at 85, 96 and 103 °C, 1, 3 and 6 cores idle, then "FAR TOO HOT: BIG at 126.0 C" and off by PSCI at once (the emulator is slow, so its readings came further apart than on a phone). *A board that heats 1 °C a second, the chip at 58*: the skin's levels at 43.3, 46.3 and 52.2 °C, the shutdown in order begun at 59.6 °C. It ended in a panic there, not in a power-off, because the test program in place of launchd does not live through the signal. *One thermistor stuck at 100 °C, the rest of the board at 32 and the chip at 40*: level 3 for three minutes, "not believed" in the log, and the phone stayed on. These runs also showed the kernel's console cutting a line off at 255 characters: the list of every sensor is now two lines |
 
 QEMU had a small test program in place of iOS, and `thermald` was not in it. The model of the CPM was written from the same description as
-the code: **what both have wrong, no test here can show.** The QEMU runs were before the surface's temperature was added: that part, and the
-shutdown limits of the surface and the battery, have only run in the test on a computer.
+the code: **what both have wrong, no test here can show.** The battery's shutdown has only run in the test on a computer.
 
 ## What only a phone can answer
 

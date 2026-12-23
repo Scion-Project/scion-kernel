@@ -53,7 +53,7 @@ say(const char *fmt, ...)
 	va_start(ap, fmt);
 	int len = vsnprintf(said + n, sizeof(said) - n, fmt, ap);
 	va_end(ap);
-	cut = cut || len >= 600 || n + (size_t)len >= sizeof(said);
+	cut = cut || len > 255 /* what the kernel's console shows of a line */ || n + (size_t)len >= sizeof(said);
 	return 0;
 }
 
@@ -216,7 +216,8 @@ one_look(void)
 	battery_c = -273;
 	seconds(50);
 	CHECK(asked == 18 && told_ntc == 0 && told_stock == 0 && next_ms == 0, "every sensor asked once, nothing told");
-	CHECK(strstr(said, "BIG=120.0 BIG_MID=40.0 ") && strstr(said, "AUR=? ") && strstr(said, " soc_therm=35.0 battery=? skin=35.4"), "all of them in the log");
+	CHECK(strstr(said, "BIG=120.0 BIG_MID=40.0 ") && strstr(said, "AUR=? ") && strstr(said, "AOC=40.0\nlga_thermal: the board: rfpa=35.0 ") &&
+	    strstr(said, " soc_therm=35.0 battery=? skin=35.4\n"), "all of them in the log");
 	CHECK(strstr(said, "AUR: that part of the chip is off") && strstr(said, "battery: its gauge says nothing"), "and why one has nothing");
 	CHECK(masks == 0 && reboots == 0 && halts == 0 && ask_int(test_ask_thermal_running) == 0, "nothing done, nothing published");
 }
