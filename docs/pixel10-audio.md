@@ -202,7 +202,7 @@ Android can also power each microphone by itself (203); whether the firmware has
 2. **Two supplies.** Android turns on the sensors' 1.8 V and 3.3 V before it loads. Both were off at the start on the 10 Pro. This project does
    not write to a rail without the owner's word, so a load has to wait for that.
 3. **What it takes over.** Once it runs, the pads of the touch screen and of the sensors are the AoC's (source: its device tree node and pin tables), and
-   a touch driver of ours would lose its bus or have to ask for it.
+   a touch driver of ours would lose its bus or have to ask for it. The sensors' driver (`lga_sensors=`, [pixel10-sensors.md](pixel10-sensors.md)) stops by itself when it sees that.
 4. **The file has to be there.** 24.8 MB is a lot for a boot image; it would be read from the root file system at `/fw/`, as the GPU's file is.
 5. **Protection of the speakers** stays what it is above: the limits are in the amplifiers and hold whatever the AoC sends.
 

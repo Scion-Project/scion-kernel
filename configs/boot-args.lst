@@ -466,6 +466,14 @@ lga_pcie_port	k
 lga_restart	k
 lga_restart_after	k
 lga_restart_panic	k
+lga_sensors	k
+lga_sensors_axes	k
+lga_sensors_chips	k
+lga_sensors_mag_axes	k
+lga_sensors_ms	k
+lga_sensors_power	k
+lga_sensors_trace	k
+lga_sensors_vsync	k
 lga_spi	k
 lga_spmi	k
 lga_touch	k
