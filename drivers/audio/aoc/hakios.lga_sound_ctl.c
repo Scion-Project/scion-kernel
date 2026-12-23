@@ -4,10 +4,10 @@
  * What the commands are: hakios.aoc_sound_cmd.h.
  */
 #include <stdint.h>
+#include <kern/clock.h>
 #include <mach/mach_time.h>
 #include <machine/atomic.h>
 #include <sys/hakios.log.h>
-#include <sys/hakios.xnu.h>
 #include "hakios.lga_sound_internal.h"
 
 #define SEND_MS         500u

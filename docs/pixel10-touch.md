@@ -47,9 +47,21 @@ The bus is wired to both the main CPU and the always-on core (AoC), and only one
   the AoC restarted, by messages to a service on the AoC (at most 500 ms for an answer).
 - **In this kernel nothing runs on the AoC unless `lga_aoc=4` or `5` starts it** ([pixel10-aoc.md](pixel10-aoc.md)), so nobody can take the
   bus and nobody could answer. The driver switches the serial block and the three pads to SPI and uses them.
-- **With the AoC's firmware running** it may take the pads. The driver looks at the data
-  pad's function every 256 reads and after every failed read. When it is no longer SPI's, all fingers are lifted and the
-  driver stops for good. Sharing the bus means writing the messages above; they are not written yet.
+- **With the AoC's firmware running** (`lga_aoc=5`) the driver asks for the bus each time the firmware comes up and each time it says it
+  was reset (`drivers/input/touch/hakios.lga_touch_bus.c`): eight bytes, an answer within 500 ms, three tries. It never gives the bus away, so
+  the AoC never reads the touch screen here.
+- **The pads decide, not the answer.** A pad's function lets one side drive it and not the other. The driver looks at the data pad's function every
+  256 reads and after every failed read. On SPI's, it reads, whatever the AoC said. On another one, all fingers are lifted, nothing is
+  sent, and the AoC is asked every 500 ms; the pads are put back on SPI only after it said yes.
+
+`tools/lga-touch-test.sh` plays all of this against a made-up core: 16 scenarios, and 30 mistakes each caught. In the log:
+
+| It says | It means |
+|---|---|
+| `the bus is the main CPU's` | asked and given |
+| `the bus is the main CPU's by its pads, though ...` | refused, or no answer; touch works on |
+| `the data pad is not on SPI: every finger lifted ...` | the AoC has the bus. Said once; asked twice a second until it gives it |
+| `the bus is not shared: ...` | the AoC is not started by this kernel, so there is nobody to ask |
 
 ## Why it is polled
 

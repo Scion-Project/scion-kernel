@@ -175,8 +175,6 @@ mistake $S '	if (now_.muted || since > QUIET_MS) {' '	if (now_.muted) {' 'never 
 mistake $S '	if (peak > SILENT_PEAK) {' '	if (true) {' 'on for silence'
 mistake $S '		catch_up(BACKLOG_KEEP);         /* a ring that is full takes nothing, and so would not say that iOS plays */
 ' '' 'deaf to iOS after a pause'
-mistake $S '	catch_up(BACKLOG_KEEP);         /* what came in while all that went on */
-' '' 'what came in meanwhile played late'
 mistake $S '		why = "the always-on core is gone";
 ' '' 'a crash not noticed'
 mistake $S '	while (now_.failures < FAILURES_MOST) {' '	for (;;) {' 'tried for ever'

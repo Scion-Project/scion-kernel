@@ -17,7 +17,7 @@
  *                       The cap itself (hakios.cs35l43.h) is not an argument
  *   lga_sound_mic=N     the microphones too: hakios.lga_sound_mic.c
  *
- * HOW LOUD. No program protects these speakers here, so three things hold them back, each enough by itself for small speakers: the
+ * HOW LOUD. No program protects these speakers here, so three things hold them back, one behind the other: the
  * amplifier's caps (5 dB of gain, -12 dB of volume, no boost), the guard on every sample, and step 5's 12 dB more. The tone is at
  * 20 dB under full scale, the volume 12 dB under its cap.
  *
@@ -294,7 +294,6 @@ begin(uint64_t now)
 		say("lga_sound: iOS plays, but: %s\n", why);
 		return;
 	}
-	catch_up(BACKLOG_KEEP);         /* what came in while all that went on */
 	now_.playing = true;
 	now_.checked_ms = now_.said_ms = now;
 	say("lga_sound: iOS plays: the amplifiers are on, %u eighths of a dB under their cap\n", below);

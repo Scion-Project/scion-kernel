@@ -75,9 +75,9 @@ notice each other: both would drive the same wires.
 `hakios_lga_aoc_about()` says whether it runs, or was told to start and has not been taken down for certain; a driver that uses one of
 these pads itself asks it first. **Do not give `lga_aoc=4` or `5` together with an argument that has the sensors read over the pads.**
 
-The touch screen's bus is handed over by messages on a service of the firmware's, `com.google.tbn_service`. Until that is written the touch driver
-([pixel10-touch.md](pixel10-touch.md)) does what it did: it looks whose the bus is, by the function its data pad is on, and stops when it is not the main
-CPU's. So with `lga_aoc=4` touch may stop; that costs the touch screen until the next boot, nothing else.
+The touch screen's bus is handed over by messages on a service of the firmware's, `com.google.tbn_service`. The touch driver asks for it
+each time the firmware comes up ([pixel10-touch.md](pixel10-touch.md)), which needs `lga_aoc=5`. With `lga_aoc=4` nobody can ask: should the firmware
+take the pads, touch stops until they are back or the phone starts again, and nothing else is lost.
 
 ## How it starts
 
