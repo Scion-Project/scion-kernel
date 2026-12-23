@@ -112,6 +112,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **16** run 4's arguments with `lga_cam_factory=1` | for each camera `white under three lights: believable; the shading: believable, as brightness` (or `as a gain`: just as good) | `never written` for all four: the place is wrong. `its checksum does not fit`, front only and the shading only: what the sum covers was guessed wrongly. For the main camera both orders of its bytes were tried. Whatever is not believable is not used |
 | **17** run 15 with `lga_cam_factory=2`: each camera held close before an evenly lit white wall or a sheet of paper, moved a little every second, ten seconds; then the grey card again | `the gn8's factory measurements: its lights taken, its shading taken`, then once per camera `raw frames have 1.0 of the module's shading, after ... views: corrected`; the wall as bright in the corners as in the middle | about `0.0` and `not corrected any more`: the raw frames come corrected from the sensor already, or the grid is something else. Between `0.3` and `0.7`: something in between; send the line. No such line: every view was too bright, too dark or the same. Corners that get worse on one side: the grid is turned or mirrored; send a picture of the wall. `too far from the model's`: the module's lights and the published matrices disagree by more than a quarter |
 | **18** run 10 in the main camera: from a bright window to a dark corner and back, then the same with each camera | the picture gets to a usable brightness in about a second each time, both ways, and stays there; the Camera app's log line shows gains up to 44x on the main camera, 11x on the ultra-wide, 14x on the other two before the frames get longer | stays dark or bright: the exposure asked for never came back in the frames; send the log. Pumps up and down: the frames say an exposure they were not taken with (it counts on what was asked being seen three frames later) |
+| **19** run 10 in the main camera, a minute, then a photograph; the same with `cam_fast=0`; then both again with `lga_cam_full=1` | the picture looks the same both ways but for less noise and no jagged edges; every ten seconds or so the log says `300 pictures, ...: ... ms each`, under 20, and `made a second`, 30 for each kind of picture the app asked for; the photograph's `made of every pixel in ... ms` is several times less than with `cam_fast=0` (which has only that line). With `lga_cam_full=1` still 30 a second and the phone no hotter: then whole pictures can be the default | another colour or brightness than with `cam_fast=0`: send both pictures. Slower than the Mac's numbers below by more than five times: the frame's memory is slow to read, not the arithmetic |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -184,6 +185,41 @@ eighth of it), how far the white balance may go, and the scale of the lux index.
 in the phone's own camera library; which of the two is which is a guess. The usual limits, those of the Galaxy S9, would not have done here: this driver's sensors
 take a gain in steps, and give 299 where 300 was asked, for which the loop would have waited for ever; and the main camera takes no exposure under 16 lines. A
 camera's first picture starts with the white balance of a light of 5000 K, and one that is switched to with that of the camera before.
+
+**From raw samples to a picture.** On the processor, and by one of two ways: `userland/src/camera_isp.c`, the Galaxy S9's, one pixel at a time; or
+`userland/src/camera_fast.c`, the same steps eight pixels at a time (NEON), each picture in eight pieces over the cores. The second also averages the cells it
+does not need instead of leaving them out, which makes a small picture less noisy. `cam_fast=1`, the default, is the second for sensors that say their number (this
+phone's); `cam_fast=0` the first for all; `cam_fast=2` the second for all. Its pictures are held to a plain one worked out in floating point: two levels at
+most from it (`tools/camera-fast-test.sh`).
+
+Measured on a **Mac mini (M1), not the phone**, with a made-up frame, while other work ran on the machine (`tools/camera-fast-test.sh bench`); milliseconds a picture over
+all cores, the median and the best. Thirty pictures a second leave 33.
+
+| Frame to picture | `camera_fast.c` | `camera_isp.c` |
+|---|---|---|
+| 4000 x 3000 to 1920 x 1440 | 11.3, 5.0 | 28.2, 14.3 |
+| 4000 x 3000 to 3840 x 2160 | 17.0, 10.3 | 29.8, 23.3 |
+| 4000 x 3000 to a photograph of 4032 x 3024 | 21.1, 15.9 | 189.3, 156.7 |
+| 2000 x 1500 to 1920 x 1440 | 7.7, 3.8 | 13.2, 9.3 |
+
+On one core the first line's best is 10.5. The Pixel's cores are slower and iOS wants two pictures of most frames, so whole pictures stay behind
+`lga_cam_full=1` until run 19 has been seen. The BGRA pictures some apps ask for are still made by `camera_isp.c`.
+
+**The same on the graphics chip.** Not yet: the project's own Metal driver for it runs compute kernels on a host only, and on the phone it is off. When it does run
+there, this is the place and the shape:
+
+- *Where*: `render()` in `camera_device.c`, before the picture is cut into eight pieces for the cores. The chip makes a whole picture or says no, and then the cores
+  make it. `isp_draw` (`camera_isp.h`) is the call's shape, with `first_row` 0 and `end_row` the height. Not from `isp->fast`: that is called once for each piece.
+- *In, the frame*: ten-bit samples, four in five bytes, `stride` bytes a line. Today they are read behind a short header into ordinary memory; a buffer
+  the chip takes without a copy has to start on a page of 16 KB and be whole pages, so the samples need a start of their own.
+- *In, the numbers*, one small buffer a picture: the part shown (`isp_part()`), turned or not, the order of the colours, the black level; white balance, digital
+  gain and the cut at the least-gained colour's white; the matrix, nine numbers; the shading, 3 x 13 x 17; the range. The curve is `isp->gamma`, 4096 bytes that never change.
+- *Out*: Y, then Cb and Cr, as plain buffers. The picture's own planes can be given to the chip as they are if their lines are a multiple of 256 bytes long;
+  otherwise into memory of its own and copied. A kernel that writes to textures of one and two bytes a pixel has no test in the driver yet; one that writes to buffers has.
+- *The steps* are those at the head of `camera_fast.h`, and its test says what the picture has to be: any other way can be put in place of
+  `isp_fast_nv12` there and has to stay within the same two levels.
+- *Is it worth it*: only if the processor's way costs too much heat or misses frames in run 19. The frame has to be copied or shared, and the chip woken, thirty
+  times a second; what is gained is the cores' time.
 
 ## What is next
 

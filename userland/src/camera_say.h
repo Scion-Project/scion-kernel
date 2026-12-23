@@ -10,6 +10,11 @@
 void hakios_camera_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void hakios_camera_say_value(const char *what, CFStringRef key, CFTypeRef value);
 void hakios_camera_say_once(const char *what, CFStringRef key, CFTypeRef value);
+/*
+ * a picture took this long to make, in mach_absolute_time()'s units: said of each photograph, and of the moving ones once in
+ * 300 with their mean, the longest and how many were made a second (the outputs' together)
+ */
+void hakios_camera_took(const char *name, uint32_t width, uint32_t height, uint64_t took, bool still);
 
 /* the trace: 0 off (the default); else every call said (camera_say.c) */
 extern int hakios_camera_trace;

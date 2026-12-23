@@ -1048,14 +1048,8 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	uint64_t began = mach_absolute_time();
 
 	dispatch_apply_f(job.pieces, dispatch_get_global_queue(qos, 0), &job, render_piece);
-	if (job.still) {
-		static mach_timebase_info_data_t tb;
-
-		if (tb.denom == 0) {
-			mach_timebase_info(&tb);
-		}
-		say("%s: %ux%u made of every pixel in %.0f ms", out->name, width, height,
-		    (double)(mach_absolute_time() - began) * tb.numer / tb.denom / 1e6);
+	if (job.still || isp->fast != NULL) {
+		hakios_camera_took(out->name, width, height, mach_absolute_time() - began, job.still);
 	}
 #ifdef HAKIOS_CAMERA_N104
 	if (draw != pb) {

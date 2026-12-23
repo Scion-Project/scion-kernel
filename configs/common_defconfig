@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1233 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1234 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -2497,7 +2497,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (389)
+# User space (390)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2703,6 +2703,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by camera_colour.c (user space)
 # CONFIG_CAM_COLOUR_ANY is not set
+
+# camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any
+# CONFIG_CAM_FAST is not set
 
 # read by inject_media.c (user space)
 # CONFIG_CAM_FRONT_AF is not set

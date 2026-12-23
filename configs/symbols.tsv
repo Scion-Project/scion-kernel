@@ -163,6 +163,7 @@ CAM_COLOUR	arg	cam_colour	User space	u	camera_tuning.c
 CAM_COLOUR_ANY	arg	cam_colour_any	User space	u	camera_colour.c	
 CAM_FAKE	arg	cam_fake	Cameras	k	hakios.camera.c	
 CAM_FAKE_FPS	arg	cam_fake_fps	Cameras	k	hakios.camera.c	
+CAM_FAST	arg	cam_fast	User space	u	camera_tuning.c	camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any
 CAM_FRAMES	arg	cam_frames	Cameras	k	hakios.camera.c	
 CAM_FRONT_AF	arg	cam_front_af	User space	u	inject_media.c	
 CAM_FUSION	arg	cam_fusion	User space	u	camera_stills.c	

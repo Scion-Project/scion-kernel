@@ -230,8 +230,8 @@ isp_measure(const struct isp *isp, const struct hakios_camera_frame *f, const ui
 }
 
 /* the part of the sensor's cells the picture shows: its middle, in the picture's proportions, 1/zoom of it each way */
-static void
-crop(const struct isp *isp, const struct hakios_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
+void
+isp_part(const struct isp *isp, const struct hakios_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
     uint32_t *cw, uint32_t *ch)
 {
 	uint32_t w = f->width / 2, h = f->height / 2;
@@ -372,7 +372,7 @@ render_line(const struct isp *isp, const struct hakios_camera_frame *f, const ui
 	int r, b;
 	struct pipe p;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	cell_places(f->bayer, &r, &b);
 	pipe_init(isp, &p);
 	if (isp->turned) {
@@ -541,7 +541,7 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 	struct pipe p;
 	int32_t m[3][3], wb[3], clip;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if ((cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2) {
 		return false;
 	}
@@ -888,7 +888,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 	struct pipe p;
 	int32_t m[3][3], wb[3], clip;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if (!(cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2 || cells_w > 8192) {
 		return false;
 	}
@@ -988,7 +988,7 @@ render_nv12_magnified(const struct isp *isp, const struct hakios_camera_frame *f
 	int r, b;
 	struct pipe p;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if (!(cw < width && ch < height) || cells_w < 2 || cells_h < 2) {
 		return false;
 	}
@@ -1105,7 +1105,8 @@ isp_render_nv12(const struct isp *isp, const struct hakios_camera_frame *f, cons
 {
 	uint8_t line[2][3 * 8192];
 
-	if (width > 8192) {
+	if (width > 8192 || (isp->fast != NULL &&
+	    isp->fast(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range))) {
 		return;
 	}
 	if (getenv("HAKIOS_ISP_SLOW") == NULL &&
@@ -1281,6 +1282,9 @@ isp_render_still_nv12(const struct isp *isp, const struct hakios_camera_frame *f
 	static __thread uint32_t have_fw, have_width;
 	int32_t cached[2] = { -1, -1 };
 
+	if (isp->fast != NULL && isp->fast(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range)) {
+		return;
+	}
 	if (fw > have_fw) {
 		for (int i = 0; i < 3; i++) {
 			free(lines[i]);
@@ -1302,7 +1306,7 @@ isp_render_still_nv12(const struct isp *isp, const struct hakios_camera_frame *f
 	if (lines[2] == NULL || rows[1] == NULL || out[1] == NULL) {
 		return;
 	}
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	cfa(f->bayer, colour);
 	pipe_init(isp, &p);
 	float sx_step = 2.0f * cw / width, sy_step = 2.0f * ch / height;

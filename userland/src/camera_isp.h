@@ -83,6 +83,11 @@ struct isp_loops {
 };
 extern const struct isp_loops isp_loops_usual;
 
+struct isp;
+/* isp_render_nv12() and isp_render_still_nv12() another way: false, nothing drawn, when it cannot */
+typedef bool isp_draw(const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, uint8_t *y, size_t y_stride, uint8_t *uv,
+    size_t uv_stride, uint32_t width, uint32_t height, uint32_t first_row, uint32_t end_row, bool video_range);
+
 struct isp {
 	float           wb[3];          /* the white balance's gains, green 1 */
 	float           digital;        /* more gain, for what AE cannot reach with the sensor's */
@@ -98,6 +103,7 @@ struct isp {
 	const struct isp_loops *loops;  /* the sensor's own limits, or NULL */
 	uint32_t        max_frame_lines;        /* the longest frame AE may ask for (0: twice the shortest) */
 	struct isp_tuning *tuning;              /* isp_load_tuning()'s, or none */
+	isp_draw        *fast;          /* the pictures made by this where it can (camera_fast.h), or NULL */
 };
 
 void isp_init(struct isp *isp);
@@ -150,6 +156,9 @@ void isp_render_full_nv12(const struct isp *isp, const struct hakios_camera_fram
  * the frame is too dark or clipped for it. min_ratio: the darkest point's level over the brightest's.
  */
 bool isp_lsc_from_flat(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, float *min_ratio);
+/* the part of the sensor's 2x2 cells a picture of this size shows: from x0, y0, cw wide and ch high */
+void isp_part(const struct isp *isp, const struct hakios_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
+    uint32_t *cw, uint32_t *ch);
 void isp_set_ccm(struct isp *isp, const float m[9]);
 /* the tuning in PATH (tools/camtuning.py's) in place of the one there was: false, and none, if it is not one */
 bool isp_load_tuning(struct isp *isp, const char *path);

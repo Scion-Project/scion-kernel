@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "camera_factory.h"
+#include "camera_fast.h"
 #include "camera_say.h"
 #include "camera_sensor.h"
 #include "camera_tuning.h"
@@ -187,6 +188,10 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 void
 camera_load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
 {
+	/* cam_fast=0: camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any */
+	const long fast = scion_boot_arg_number("cam_fast", 1);
+
+	isp->fast = fast == 2 || (fast == 1 && f->reserved[CAMERA_MODEL] != 0) ? isp_fast_nv12 : NULL;
 	if (f->reserved[CAMERA_MODEL] != 0) {
 		load_modelled(isp, f);
 	} else {
