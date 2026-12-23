@@ -151,8 +151,8 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
 | Lock Screen | drawn: the iPhone 14 Pro's wallpaper, the date, battery and home bar; a swipe up opens it |
 | Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
-| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank, the status bar shows no time |
-| Settings, Phone, Clock | open by touch; the glass tab bar of Phone and Clock is torn |
+| Home Screen | drawn with its wallpaper and its icons, answers touch, the time in the status bar; the widgets at the top stay blank on a new root, on a started one Calendar draws |
+| Settings, Phone, Clock | open by touch, with whole tab bars; the dock on Home is solid white, as long as the CPU draws |
 | Search | opens from the Home Screen in about 40 seconds, its keyboard types. iOS locks itself after 30 seconds without a touch and QEMU then keeps the last picture: touch the screen now and then before calling it hung |
 | a second start | the Lock Screen after about 5 minutes instead of 22, the Home Screen after 7 instead of 36: a new root registers its apps and draws their icons once |
 | App Store | opens and stays at "Loading": QEMU's phone has no network |
@@ -232,6 +232,22 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 | `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
 | `95-video`, `97-hevc-enc` | the S9's codec; the Pixel's decodes nothing yet |
 | `98-gnss` | the S9's receiver |
+
+### A root that was already started
+
+The first start of a root makes everything a start needs: LaunchServices' database, the data containers, hundreds of files of posters and what
+the Home Screen draws once. [`tools/ios27/pixel/warm-root.sh`](../../tools/ios27/pixel/warm-root.sh) `COLD.img OUT.img KERNEL` lets QEMU do it: it
+starts a clone of `build-root.sh`'s image with the disk writable, swipes up until Home is there, looks at a copy of the disk every five
+minutes until the names under the icons and the posters are there and hardly grow, ends the run, and cleans and checks what came out.
+
+`warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the temporary files (`99-var-temp`),
+MobileGestalt's answers about the hardware, the list of network interfaces, the random numbers' seed, and **the keychain**: its items are wrapped with a key made from
+the storage chip's serial number ([KEYSTORE.md](KEYSTORE.md)), QEMU's disk has another one, so the phone could open none of them; securityd
+makes a new one. It removes files only, so every owner stays as iOS set it.
+
+Measured on 24 December in QEMU (eight cores on the mini), from the start to Home with its wallpaper and all its icons: about 16 minutes
+for the image `build-root.sh` had just made, about 6 for the same one after `warm-root.sh`. Making it took 48 minutes: the last 800 poster files came
+after the first half hour, long after Home looked finished, so do not lower `WARM_LABELS` to end the run sooner.
 
 ## First test (for the owner)
 
