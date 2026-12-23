@@ -5,7 +5,8 @@
 # sanitizers; then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
 # Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
-# usage: pvr-metal/tests/pvr-nir-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa)
+# usage: pvr-metal/tests/pvr-nir-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa;
+#                                                   PVR_ONCE=1: without the mistakes)
 set -e
 cd "$(dirname "$0")/.."
 OUT=${MESA_OUT:-$(cd .. && pwd)/mali-metal/out/mesa}
@@ -66,6 +67,8 @@ checked = ["-O1", "-g", "-Werror"] + sanitizers
 link(build(tmp + "/checked", checked), tmp + "/test", checked)
 if run(tmp + "/test", 400):
     sys.exit("pvr-nir-test: failed")
+if os.environ.get("PVR_ONCE"):
+    sys.exit(0)
 
 # file, text as it is, text with the mistake, what it is
 mistakes = [
@@ -120,6 +123,11 @@ mistakes = [
     ("nir/pvr_nir_subgroup.c", "nir_uge(b, s->lane, turn)", "nir_ult(b, turn, s->lane)", "a scan without the instance itself"),
     ("nir/pvr_nir_subgroup.c", "turn), cluster)", "turn), 2 * cluster)", "a quad of eight"),
     ("nir/pvr_nir_subgroup.c", "nir_uge_imm(&s->b, next, s->width)", "nir_uge_imm(&s->b, next, s->width - 1u)", "the last of a SIMD-group has no turn"),
+    ("nir/pvr_nir_subgroup.c", "nir_iand(&s->b, s->seen, is) : is", "is : is", "fragments nobody sees have a vote"),
+    ("nir/pvr_nir_subgroup.c", "value = nir_bcsel(b, s->seen, value, none);", ";", "... and are added up"),
+    ("nir/pvr_nir_subgroup.c", "nir_intrinsic_cluster_size(in) == PVR_QUAD)", "false)", "a quad without those that are only there for it"),
+    ("nir/pvr_nir_subgroup.c", "nir->info.stage != MESA_SHADER_COMPUTE || ", "", "one instance in a task of vertices"),
+    ("graphics/pvr_stage.c", "\tNIR_PASS(_, nir, pvr_nir_lower_simd);\n", "", "SIMD-groups in kernels only"),
     ("nir/pvr_nir_intrinsic.c", "	pvr_ir_put(&c->ir, pvr_make_move(shared, PVR_ZERO));\n", "", "nobody's word is what was there before"),
     ("nir/pvr_nir_intrinsic.c", "? PVR_IF_SET : PVR_IF_CLEAR;", "? PVR_IF_CLEAR : PVR_IF_SET;", "the word of one that was not asked"),
     ("back/pvr_waits.c", "bank == PVR_BANK_CHAIN;", "bank != PVR_BANK_TEMP;", "another instance's word without a wait"),
@@ -168,6 +176,10 @@ mistakes = [
     ("graphics/pvr_fragment_kill.c", "nir_lower_helper_writes, true", "nir_lower_helper_writes, false", "neighbours that load less"),
     ("graphics/pvr_fragment_lower.c", "program->stores && !program->early", "false", "the core is not told how deep a fragment is that stores"),
     ("graphics/pvr_fragment_inputs.c", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_SMOOTH", "everything over w"),
+    ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, texel, nir_imm_int(b, -1))", "texel", "what is behind a texture buffer"),
+    ("nir/pvr_nir_lower_texture.c", "nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW)", "nir_imm_int(b, 0)", "a texture buffer of one row"),
+    ("graphics/pvr_fragment_inputs.c", "nir_channel(b, apart, 0), nir_channel(b, slope, 2)", "nir_channel(b, apart, 0), nir_channel(b, slope, 1)", "beside the middle by the wrong slope"),
+    ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, w, apart))) : is;", "return is;", "beside the middle, and still over w"),
     ("graphics/pvr_fragment_inputs.c", "of = nir_f2f32(b, of);", "of = nir_f2f32(b, nir_fneg(b, of));", "a half's slope the other way"),
     ("graphics/pvr_fragment_inputs.c", "+ nir_intrinsic_component(in);\n\tnir_def *is;", ";\n\tnir_def *is;", "always the first parts of an input"),
     ("graphics/pvr_select_fragment.c", "PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE", "PVR_PERSPECTIVE_NONE : PVR_PERSPECTIVE_NONE", "nothing over w"),

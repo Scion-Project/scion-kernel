@@ -93,6 +93,41 @@ fragment_inputs(void)
 	test_check(!run.program.fragment.gives_result, "fragment: nothing to say", 1, 0);
 }
 
+/* an input worked out at a place the shader counts out from the middle of the pixel */
+static void
+fragment_beside(void)
+{
+	nir_builder b = test_stage(MESA_SHADER_FRAGMENT, "fragment: inputs beside the middle");
+	struct run_area area;
+	const struct pvr_fragment_state state = fragment_raw(2, &area, 0);
+	nir_variable *smooth = test_in(&b, VAR(2), glsl_vec4_type(), INTERP_MODE_SMOOTH), *linear = test_in(&b, VAR(5), glsl_vec4_type(), INTERP_MODE_NOPERSPECTIVE);
+	nir_def *at = nir_f2u32(&b, nir_load_frag_coord(&b)), *apart;
+	float *places = (float *)run.buffer[1];
+
+	at = nir_iadd(&b, nir_imul_imm(&b, nir_channel(&b, at, 1), WIDTH), nir_channel(&b, at, 0));
+	apart = test_load(&b, 2, 32, 1, nir_imul_imm(&b, at, 8));
+	fragment_give(&b, 0, nir_interp_deref_at_offset(&b, 4, 32, &nir_build_deref_var(&b, smooth)->def, apart));
+	fragment_give(&b, 1, nir_interp_deref_at_offset(&b, 4, 32, &nir_build_deref_var(&b, linear)->def, apart));
+	for (unsigned i = 0; i < 2 * PIXELS; i++) {
+		places[i] = (float)(test_random() % 16) / 16.0f - 0.5f;
+	}
+	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
+		return;
+	}
+	for (unsigned i = 0; i < PIXELS; i++) {
+		double x = i % WIDTH + 0.5 + (double)places[2 * i], y = i / WIDTH + 0.5 + (double)places[2 * i + 1];
+		double over = test_linear((const float[3]){ 1.0f / triangle.w[0], 1.0f / triangle.w[1], 1.0f / triangle.w[2] }, x, y);
+
+		for (unsigned k = 0; k < 4; k++) {
+			const float *v = triangle.value[VAR(2)][k];
+			double want = test_linear((const float[3]){ v[0] / triangle.w[0], v[1] / triangle.w[1], v[2] / triangle.w[2] }, x, y) / over;
+
+			test_near(fragment_word(&area, i, 0, k), want, 1e-5, "fragment: smooth, beside the middle");
+			test_near(fragment_word(&area, i, 1, k), test_linear(triangle.value[VAR(5)][k], x, y), 1e-5, "fragment: linear, beside the middle");
+		}
+	}
+}
+
 /* what the core knows of them: both sides, some of the pixels, a layer */
 static void
 fragment_known(bool back)
@@ -318,6 +353,7 @@ void
 test_fragment(void)
 {
 	fragment_inputs();
+	fragment_beside();
 	fragment_known(false);
 	fragment_known(true);
 	fragment_slopes();
