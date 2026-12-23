@@ -13,12 +13,12 @@ trap 'rm -rf "$tmp"' EXIT
 build() {       # build <sms|sit> <sources> <output> [more flags]
 	case $1 in
 	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
-	sit) files="tools/phone/sit_test.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c" ;;
+	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c" ;;
 	esac
 	# shellcheck disable=SC2086
 	cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
 }
-for t in sms sit; do
+[ -n "$ONLY" ] || for t in sms sit; do
 	build $t "$src" "$tmp/$t"
 	"$tmp/$t"
 done
