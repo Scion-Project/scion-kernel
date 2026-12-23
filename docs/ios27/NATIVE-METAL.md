@@ -453,11 +453,11 @@ makes it at the first render pass) is in METAL-MEMORY.md.
   framebuffer emitter PanVK's JM path uses (`pan_emit_fb_desc`), so the descriptors are the ones PanVK already sends the G72.
 - `src/fake_gpu.c`: a GPU address space on the host, laid out by the kernel driver's own allocator
   (`drivers/gpu/mali/hakios.mali_va.h`); submissions are recorded, not run.
-- `src/objects.c`: the bridge's `nmb_*` ABI as `mmd_*`, with what M1 needs: device, buffers (also over caller memory, the IOSurface
+- `native-metal/src/` (shared with other GPUs' drivers): the bridge's `nmb_*` ABI as `mmd_*`, with what M1 needs: device, buffers (also over caller memory, the IOSurface
   path), textures (also over a buffer), uploads and read-backs, samplers, the built-in library, render pipelines, queues, command
   buffers with a completion thread, render encoders, vertex buffers, fragment textures and samplers, viewport, scissor,
   non-indexed draws: 48 of the ABI's 139 calls.
-- `tools/gen-stubs.py`: from `NativeMetalObjects.h`, at build time, the `mmd_*` declarations (so a definition whose type differs
+- `native-metal/tools/gen-stubs.py`: from `NativeMetalObjects.h`, at build time, the `mmd_*` declarations (so a definition whose type differs
   from its `nmb_*` does not compile), a stub for each of the other 91 calls that refuses with `mali-metal: not supported: <name>`,
   and the ABI table. A call added to the bridge becomes a refusal by itself.
 - `src/shaders.c`: the M0 vertex and fragment shaders built with `nir_builder` and compiled for the G72 by Mesa's compiler. These are

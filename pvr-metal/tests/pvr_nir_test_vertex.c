@@ -229,6 +229,8 @@ vertex_order(void)
 		return;
 	}
 	test_check(run.program.vertex.n_outputs == ARRAY_SIZE(want), "vertex: outputs", run.program.vertex.n_outputs, ARRAY_SIZE(want));
+	test_check(run.program.vertex.gives_size && run.program.vertex.gives_layer && run.program.vertex.gives_viewport, "vertex: what it gives besides", 0, 1);
+	test_check(run.program.vertex.clips == 0x1f, "vertex: its clip distances", run.program.vertex.clips, 0x1f);
 	for (unsigned i = 0; i < ARRAY_SIZE(want); i++) {
 		const struct pvr_output *got = &run.program.vertex.output[i];
 
@@ -248,6 +250,52 @@ vertex_order(void)
 		test_check(vertex_result(i, VARYING_SLOT_VIEWPORT)[0] == n + 8, "vertex: viewport", vertex_result(i, VARYING_SLOT_VIEWPORT)[0], n + 8);
 		for (unsigned k = 0; k < 5; k++) {
 			test_near(vertex_result(i, k < 4 ? VARYING_SLOT_CLIP_DIST0 : VARYING_SLOT_CLIP_DIST1)[k % 4], v + 10.0 * k, 0, "vertex: a clip distance");
+		}
+	}
+}
+
+/* with a fragment shader behind it: the words that one reads and no others, by how they are worked out */
+static void
+vertex_linked(void)
+{
+	static const struct pvr_fragment_program to = { .n_inputs = 9, .input = {
+		{ PVR_INPUT_OVER_W, 0, 1, 0 }, { PVR_INPUT_SMOOTH, VARYING_SLOT_VAR0 + 3, 2, 1 }, { PVR_INPUT_SMOOTH, VARYING_SLOT_VAR0 + 4, 1, 3 },
+		{ PVR_INPUT_LINEAR, VARYING_SLOT_VAR0 + 1, 3, 4 }, { PVR_INPUT_FLAT, VARYING_SLOT_VAR0 + 2, 4, 7 },
+		{ PVR_INPUT_FLAT, VARYING_SLOT_VAR0 + 7, 1, 11 }, { PVR_INPUT_POINT, VARYING_SLOT_PNTC, 2, 12 },
+		{ PVR_INPUT_PRIMITIVE, VARYING_SLOT_PRIMITIVE_ID, 1, 14 }, { PVR_INPUT_DEPTH, 0, 1, 15 } } };
+	static const struct pvr_output want[] = { { VARYING_SLOT_POS, 4, 0 }, { VARYING_SLOT_VAR0 + 3, 2, 4 }, { VARYING_SLOT_VAR0 + 4, 1, 6 },
+		{ VARYING_SLOT_VAR0 + 2, 4, 7 }, { VARYING_SLOT_VAR0 + 7, 1, 11 }, { VARYING_SLOT_VAR0 + 1, 3, 12 }, { VARYING_SLOT_PSIZ, 1, 15 } };
+	const struct pvr_vertex_state state = { .fragment = &to };
+	nir_builder b = test_stage(MESA_SHADER_VERTEX, "vertex: linked");
+	nir_def *f = nir_u2f32(&b, nir_load_vertex_id(&b));
+	const struct pvr_vertex_program *v = &run.program.vertex;
+
+	test_give(&b, VARYING_SLOT_PSIZ, f, GLSL_TYPE_FLOAT);
+	for (unsigned slot = 0; slot < 7; slot++) {
+		nir_def *base = nir_fadd_imm(&b, f, 100.0 * slot);
+
+		test_give(&b, VARYING_SLOT_VAR0 + slot, nir_vec4(&b, base, nir_fadd_imm(&b, base, 0.25), nir_fadd_imm(&b, base, 0.5),
+		    nir_fadd_imm(&b, base, 0.75)), GLSL_TYPE_FLOAT);
+	}
+	test_give(&b, VARYING_SLOT_POS, nir_vec4(&b, f, f, f, f), GLSL_TYPE_FLOAT);
+	if (!test_vertices(&b, &state, &run, draw, results)) {
+		return;
+	}
+	test_check(v->n_outputs == ARRAY_SIZE(want), "linked: outputs", v->n_outputs, ARRAY_SIZE(want));
+	for (unsigned i = 0; i < ARRAY_SIZE(want); i++) {
+		test_check(memcmp(&v->output[i], &want[i], sizeof(want[i])) == 0, "linked: an output's place", v->output[i].slot, want[i].slot);
+	}
+	test_check(v->smooth == 3 && v->flat == 5 && v->linear == 3, "linked: how many of each kind", v->smooth, 3);
+	test_check(v->gives_size && !v->gives_layer && !v->gives_viewport && v->clips == 0, "linked: what follows", v->gives_size, 1);
+	for (unsigned i = 0; i < ALL; i++) {
+		for (unsigned k = 1; k < ARRAY_SIZE(want) - 1; k++) {
+			unsigned slot = want[k].slot - VARYING_SLOT_VAR0;
+
+			for (unsigned part = 0; part < want[k].parts; part++) {
+				double is = slot == 7 ? 0.0 : (double)(FIRST + i % VERTICES) + 100.0 * slot + 0.25 * part;
+
+				test_near(vertex_result(i, want[k].slot)[part], is, 0, "linked: a word");
+			}
 		}
 	}
 }
@@ -285,4 +333,5 @@ test_vertex(void)
 	vertex_attribute_parts();
 	vertex_numbers();
 	vertex_order();
+	vertex_linked();
 }

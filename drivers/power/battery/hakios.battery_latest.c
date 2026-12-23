@@ -92,6 +92,16 @@ hakios_battery_latest(struct hakios_battery_shown *out)
 	}
 	return have;
 }
+
+/* for the temperature drivers, as in hakios.battery.c: whole degrees; -273 without a report of the last two minutes. (Here, as
+ * only this tree has no other: the others take it from hakios.battery.c or hakios.stubs.c.) */
+int
+hakios_battery_temperature(void)
+{
+	struct hakios_battery_shown s;
+
+	return hakios_battery_latest(&s) ? s.temperature_centi / 100 : -273;
+}
 #endif /* HAVE_SHOWN */
 
 SYSCTL_DECL(_kern_hakios);

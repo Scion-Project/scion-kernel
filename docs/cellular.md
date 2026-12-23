@@ -67,6 +67,9 @@ take any that differ from boot-args `soc_*` (`hakios.mpss.c` `soc_override()`, `
 `devices/<name>/soc.args`. For the first phone every generated value equals the default, so it
 needs no arguments.
 
+The two Samsung modems have drivers of their own, on a shared part (`drivers/modem/sipc`): the Galaxy S9's (`drivers/modem/shannon`, `cp=`) and the
+Pixel 10's (`drivers/modem/s5400`, `s5400=`, [pixel10-modem.md](pixel10-modem.md)).
+
 ## Not yet
 
 - Registration reaches full LTE service, but the data session is still refused until the packet

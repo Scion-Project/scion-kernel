@@ -88,13 +88,9 @@ sipc_q_put(const struct sipc_q *q, const uint8_t *data, uint32_t n, void (*sync)
 	return true;
 }
 
-/*
- * The reader's side: how many bytes were there, and the first n of them into out if there were that many. Then the
- * tail is moved past those n, or with `all` past everything that was there (a boot loader says one thing at a time).
- * 0, with nothing taken, if the words are out of range or fewer than n bytes are there.
- */
+/* the reader's look: the first n bytes into out, nothing taken. How many bytes are there; 0 as for sipc_q_get() */
 static inline uint32_t
-sipc_q_get(const struct sipc_q *q, uint8_t *out, uint32_t n, bool all)
+sipc_q_peek(const struct sipc_q *q, uint8_t *out, uint32_t n)
 {
 	uint32_t head, tail, have;
 	if (!sipc_q_words(q, &head, &tail) || (have = sipc_q_used(q, head, tail)) < n || n == 0) {
@@ -103,7 +99,21 @@ sipc_q_get(const struct sipc_q *q, uint8_t *out, uint32_t n, bool all)
 	for (uint32_t i = 0; i < n; i++) {
 		out[i] = *(const volatile uint8_t *)(q->mem + q->buf + (tail + i) % q->size);
 	}
-	sipc_mem_wr32(q->mem, q->tail, all ? head : (tail + n) % q->size);
+	return have;
+}
+
+/*
+ * The reader's side: how many bytes were there, and the first n of them into out if there were that many. Then the
+ * tail is moved past those n, or with `all` past everything that was there (a boot loader says one thing at a time).
+ * 0, with nothing taken, if the words are out of range or fewer than n bytes are there.
+ */
+static inline uint32_t
+sipc_q_get(const struct sipc_q *q, uint8_t *out, uint32_t n, bool all)
+{
+	uint32_t tail = sipc_mem_rd32(q->mem, q->tail), have = sipc_q_peek(q, out, n);
+	if (have != 0) {
+		sipc_mem_wr32(q->mem, q->tail, (tail + (all ? have : n)) % q->size);
+	}
 	return have;
 }
 

@@ -115,7 +115,7 @@ static uint32_t
 run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 {
 	uint64_t address = s->kind == PVR_SHARED_GROUP_MEMORY ? RUN_GROUP_ADDRESS : s->kind == PVR_SHARED_SCRATCH ? RUN_SCRATCH_ADDRESS :
-	    s->kind == PVR_SHARED_TABLES ? RUN_TABLES_ADDRESS : RUN_ADDRESS(s->index);
+	    s->kind == PVR_SHARED_TABLES ? RUN_TABLES_ADDRESS : RUN_ADDRESS(s->index % RUN_BUFFERS);
 	uint32_t bits;
 
 	switch (s->kind) {
