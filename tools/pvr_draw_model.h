@@ -23,7 +23,7 @@ static struct {
 	uint32_t taken[DRAW_TAKEN];             /* page numbers in use, and whose */
 	uint32_t of[DRAW_TAKEN], n_taken;
 	uint32_t shift;
-	uint32_t last_free;                     /* the word and value of the last geometry job */
+	uint32_t last_free, last_id;            /* the last geometry job's word, and its context's number */
 	uint32_t orders[4096], n_orders;        /* 1: sorted, 2: coloured, 3: part of it coloured; << 28 | the job's number */
 } draw;
 
@@ -239,10 +239,11 @@ draw_sort(uint32_t cx, uint32_t body, uint32_t size)
 		draw_check_list(cx, own, true);
 		draw_check_list(cx, every, draw.n_taken == 0);
 		DRAW_WRONG(own == every || m(own + 0x18) != m(own + 0x20) || m(target + 0x6c) & 4);
-		DRAW_WRONG(m(word) != m(body + 0xa4) || (m(word) & 1) || draw.last_free == word);
+		DRAW_WRONG(m(word) != m(body + 0xa4) || (m(word) & 1) || (draw.last_free == word && draw.last_id == m(cx + 0x6c)));
 		DRAW_WRONG(draw_walk(cx, m64(body + 0x10), false, NULL) == 0 || draw_walk(cx, m64(body + 0x48), false, NULL) == 0 || draw_walk(cx, m64(body + 0x50), false, NULL) == 0);
 		DRAW_WRONG(draw_walk(cx, m64(cx + 0xf0), false, NULL) == 0 || draw_walk(cx, m64(cx + 0xf8), false, NULL) == 0 || m(cx + 0x48) != 0xffffffff);
 		draw.last_free = word;
+		draw.last_id = m(cx + 0x6c);
 	}
 	for (;;) {
 		draw.need -= draw_take(cx, every, draw.need);

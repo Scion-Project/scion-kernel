@@ -26,23 +26,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hakios.pvr_fwif_71_render.h"
-#include "hakios.pvr_vm.h"
+#include "hakios.pvr_pages.h"
 
 #define PVR_FREELIST_BLOCKS     64u             /* times a list can get memory */
-
-/* memory of the kernel's, in 4 KiB pages, the first and every fourth after it at a multiple of 16 KiB with the next three
- * behind it. It comes with nothing of it left in the CPU's caches */
-struct pvr_pages {
-	void *owner;
-	uint32_t pages;
-};
-
-struct pvr_pages_io {
-	bool (*take)(void *ctx, struct pvr_pages *p, uint32_t pages);   /* false: p->pages is 0. Zeros if true */
-	uint64_t (*address)(void *ctx, const struct pvr_pages *p, uint32_t page);       /* in memory, as the GPU reaches it */
-	void (*give)(void *ctx, struct pvr_pages *p);
-	void *ctx;
-};
 
 /* how large a list is. All in pages, and multiples of 32: then what is used starts on a line of the GPU's cache */
 struct pvr_freelist_size {

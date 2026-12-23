@@ -70,7 +70,6 @@
 #define PVR71_CLEAN_TARGET      1u
 #define PVR71_CLEAN_TARGET_LAST 2u              /* ... and its own list */
 #define PVR71_CLEAN_LIST        3u
-#define PVR71_RTN_BUSY          0x2u            /* beside "executed": not yet, ask again */
 #define PVR71_CMD_LIST_GROWN    0x2abc006cu     /* the list, how many pages came, how many there are, how many are ready */
 #define PVR71_CMD_LISTS_REBUILT 0x2abc006du     /* how many, a word, and their 64-bit ids */
 #define PVR71_LIST_FAILED       0x80000000u     /* in an id's upper half: that one was not */

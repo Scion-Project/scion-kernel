@@ -159,6 +159,12 @@ test_pixels(void)
 		CHECK(memcmp(&mem[(ring + at) / 4], a1, 16) == 0 && memcmp(&mem[(ring + at + 16) / 4], body, 592) == 0); at += 16 + 592;
 		CHECK(memcmp(&mem[(ring + at) / 4], a2, sizeof(a2)) == 0 && at + sizeof(a2) == (uint32_t)end);
 		CHECK(pvr_queue_keep(&c, &t, end) == 1 && c.sent == 1 && c.ring.written == (uint32_t)end);
+		/* room for all of it but the last sixteen bytes */
+		mem[(c.ring.ctl + 4) / 4] = 2 * (uint32_t)end;
+		CHECK(pvr_queue_stage(&c, &t, kick) == PVR_QUEUE_FULL);
+		mem[(c.ring.ctl + 4) / 4] = 2 * (uint32_t)end + 16;
+		CHECK(pvr_queue_stage(&c, &t, kick) == 2 * end);
+		mem[(c.ring.ctl + 4) / 4] = 0;
 		/* without the second word at the end one fence more makes it whole */
 		struct pvr_task u = t;
 		u.also.word = 0;

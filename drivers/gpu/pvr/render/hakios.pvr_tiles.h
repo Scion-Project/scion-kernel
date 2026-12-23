@@ -103,19 +103,6 @@ pvr_tiles_fit(const struct pvr_tiles *t, uint32_t side, uint32_t samples_log2)
 	return t->phase == PVR_TILES_OPEN && t->side >= side && t->samples_log2 >= samples_log2;
 }
 
-/* memory of the kernel's put behind an address */
-static inline int
-pvr_tiles_back(struct pvr_vm *vm, const struct pvr_buffer *b, const struct pvr_pages_io *io, const struct pvr_pages *p, uint32_t first,
-    bool read_only)
-{
-	int why = PVR_MMU_OK;
-
-	for (uint64_t off = 0; off < b->range.size && why == PVR_MMU_OK; off += 4u * PVR_POOL_PAGE) {
-		why = pvr_vm_back(vm, b, off, io->address(io->ctx, p, first + (uint32_t)(off / PVR_POOL_PAGE)), 4u * PVR_POOL_PAGE, read_only);
-	}
-	return why;
-}
-
 static inline void
 pvr_tiles_target(const struct pvr_tiles *t, uint32_t half, uint32_t everyone)
 {
@@ -143,7 +130,7 @@ pvr_tiles_open(struct pvr_tiles *t, struct pvr_vm *vm, const struct pvr_pages_io
 	static const struct pvr_freelist_size own = { .most = 96, .first = 96 };
 	struct pvr_pool *const pool = vm->mmu.pool;
 	const uint32_t bytes = 2u * pvr_tiles_regions(side, samples_log2) + pvr_tiles_ends(side, samples_log2);
-	const uint32_t pages = ((bytes + 0x3fffu) & ~0x3fffu) / PVR_POOL_PAGE;
+	const uint32_t pages = (bytes + PVR_PAGES_BYTES - 1) / PVR_PAGES_BYTES * PVR_PAGES_TOGETHER;
 	int why;
 
 	__builtin_memset(t, 0, sizeof(*t));
@@ -165,7 +152,7 @@ pvr_tiles_open(struct pvr_tiles *t, struct pvr_vm *vm, const struct pvr_pages_io
 	    (why = pvr_vm_reserve(vm, &t->keeps_at, PVR_HEAP_KEEPS, PVR_TILES_KEEPS_PAGES * PVR_POOL_PAGE, 0)) != PVR_MMU_OK ||
 	    (why = pvr_vm_back(vm, &t->keeps_at, 0, vm->mmu.reserved_pa + t->keeps, PVR_TILES_KEEPS_PAGES * PVR_POOL_PAGE, false)) != PVR_MMU_OK ||
 	    (why = pvr_vm_reserve(vm, &t->memory_at, PVR_HEAP_GENERAL, pages * PVR_POOL_PAGE, 0)) != PVR_MMU_OK ||
-	    (why = pvr_tiles_back(vm, &t->memory_at, io, &t->memory, 0, false)) != PVR_MMU_OK) {
+	    (why = pvr_pages_map(vm, &t->memory_at, io, &t->memory, 0, false)) != PVR_MMU_OK) {
 		return why;
 	}
 	for (uint32_t i = 0; i < PVR_TILES_HALVES; i++) {

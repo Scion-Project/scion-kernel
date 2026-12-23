@@ -367,8 +367,10 @@ test_places(void)
 	for (int i = 0; i < 10 && pvr_draw_tidy(&d, &share); i++) { run(); settle(); }
 	CHECK(!pvr_draw_tidy(&d, &share) && fw.n_cleaned == 2 && send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == 0 && n == 8);
 	(void)end(true);
-	/* the largest there is */
+	/* the largest there is, and its memory behind its addresses */
 	opened();
+	CHECK(pvr_draw_place(&d, &share, 8192, 8192, 3, &u) == 0 && u->memory.pages * 4096ull == u->memory_at.range.size);
+	for (uint32_t i = 0; i < u->memory.pages; i += 3) CHECK(draw_walk(d.geometry.context, u->memory_at.range.va + i * 4096ull, false, NULL) == address(NULL, &u->memory, i));
 	CHECK(send(8192, 8192, 3, false, NO_WAITS, NO_WAITS, &n) == 0);
 	run();
 	CHECK(draw.coloured == 1);
@@ -551,7 +553,10 @@ test_end(void)
 	{
 		struct pvr_let_go go = { 0, false };
 		CHECK(pvr_let_go(&go, &io, &share, 1, d.tiles[5].block, flush) == PVR_LET_GO_LATER && go.asked);
-		mem[(share.kccb_rtn + go.slot * 4) / 4] = 5;
+		n = go.slot;
+		mem[(share.kccb_rtn + n * 4) / 4] = 3;  /* busy: asked again */
+		CHECK(pvr_let_go(&go, &io, &share, 1, d.tiles[5].block, flush) == PVR_LET_GO_LATER && go.asked && go.slot != n);
+		mem[(share.kccb_rtn + go.slot * 4) / 4] = 4;
 		CHECK(pvr_let_go(&go, &io, &share, 1, d.tiles[5].block, flush) == PVR_LET_GO_NEVER);
 	}
 	(void)end(true);
@@ -569,7 +574,7 @@ test_sizes(void)
 	uint32_t block;
 	for (unsigned i = 0; i < sizeof(size) / sizeof(size[0]); i++) CHECK(pvr_freelist_size_valid(&size[i].s) == size[i].ok);
 	CHECK(pvr_tiles_side(1, 1) == 4 && pvr_tiles_side(128, 129) == 8 && pvr_tiles_side(8192, 1) == 256 && pvr_tiles_side(1080, 2424) == 128);
-	CHECK(pvr_tiles_regions(128, 0) == 0x20000 && pvr_tiles_ends(128, 0) == 0x40000 && pvr_tiles_ends(256, 3) == 0x800000 && pvr_tiles_regions(4, 0) == 0x1000);
+	CHECK(pvr_tiles_regions(128, 0) == 0x20000 && pvr_tiles_ends(128, 0) == 0x40000 && pvr_tiles_ends(256, 3) == 0x800000 && pvr_tiles_regions(4, 0) == 0x1000 && pvr_tiles_regions(128, 2) == 0x80000);
 	fresh();
 	block = pvr_pool_take(&pool, 1);
 	CHECK(pvr_freelist_open(&l, &vm, &pages, block, &size[0].s, 0) == PVR_MMU_BAD && pvr_freelist_open(&l, &vm, &pages, block, &size[0].s, 1ull << 63) == PVR_MMU_BAD);

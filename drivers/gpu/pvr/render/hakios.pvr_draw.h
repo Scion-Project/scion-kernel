@@ -34,7 +34,6 @@
 #define PVR_DRAW_LIST           0x800u
 
 /* 16 KiB each of the kernel's memory, in this order: */
-#define PVR_DRAW_PIECE_PAGES    4u
 #define PVR_DRAW_PIXEL_STATE    0x2000u         /* in the second, behind the tiler's */
 enum pvr_draw_piece { PVR_DRAW_LISTS_STATE, PVR_DRAW_STATE, PVR_DRAW_ZEROS, PVR_DRAW_PIECES };
 
@@ -94,13 +93,13 @@ pvr_draw_memory(struct pvr_draw *d)
 	static const enum pvr_heap_kind heap[PVR_DRAW_PIECES] = { PVR_HEAP_LISTS, PVR_HEAP_GENERAL, PVR_HEAP_GENERAL };
 	int why = PVR_MMU_OK;
 
-	if (!d->io->take(d->io->ctx, &d->memory, PVR_DRAW_PIECES * PVR_DRAW_PIECE_PAGES)) {
+	if (!d->io->take(d->io->ctx, &d->memory, PVR_DRAW_PIECES * PVR_PAGES_TOGETHER)) {
 		return PVR_MMU_FULL;
 	}
 	for (uint32_t i = 0; i < PVR_DRAW_PIECES && why == PVR_MMU_OK; i++) {
-		why = pvr_vm_reserve(d->vm, &d->piece[i], heap[i], PVR_DRAW_PIECE_PAGES * PVR_POOL_PAGE, 0);
+		why = pvr_vm_reserve(d->vm, &d->piece[i], heap[i], PVR_PAGES_BYTES, 0);
 		if (why == PVR_MMU_OK) {
-			why = pvr_tiles_back(d->vm, &d->piece[i], d->io, &d->memory, i * PVR_DRAW_PIECE_PAGES, i == PVR_DRAW_ZEROS);
+			why = pvr_pages_map(d->vm, &d->piece[i], d->io, &d->memory, i * PVR_PAGES_TOGETHER, i == PVR_DRAW_ZEROS);
 		}
 	}
 	return why;

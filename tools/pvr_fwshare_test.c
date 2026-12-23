@@ -274,7 +274,7 @@ main(void)
 	CHECK(pvr_kccb_consumed(&io, &s, 1) && !pvr_kccb_consumed(&io, &s, 2));
 	fw_take(&s, 1, 0x1u | PVR71_RTN_POLL_FAILURE);
 	CHECK(pvr_kccb_consumed(&io, &s, 2) && pvr_kccb_result(&io, &s, 2) == -1);
-	mem[(s.kccb_rtn + 8) / 4] = PVR71_RTN_CLEANUP_BUSY;
+	mem[(s.kccb_rtn + 8) / 4] = PVR71_RTN_BUSY;
 	CHECK(pvr_kccb_result(&io, &s, 2) == -1);
 	mem[(s.kccb_rtn + 8) / 4] = 0x8u;
 	CHECK(pvr_kccb_result(&io, &s, 2) == -1 && pvr_kccb_result(&io, &s, 1024) == -1);

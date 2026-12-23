@@ -104,7 +104,7 @@
 #define PVR71_CMD_HEALTH        0x2abc006fu     /* "are you there": consumed, and marked executed */
 #define PVR71_CMD_STATEFLAGS    0x2abc00ceu     /* with no flags to change: executed, changing nothing */
 #define PVR71_RTN_EXECUTED      0x1u
-#define PVR71_RTN_CLEANUP_BUSY  0x2u
+#define PVR71_RTN_BUSY          0x2u            /* beside "executed": not yet, ask again */
 #define PVR71_RTN_POLL_FAILURE  0x4u
 
 /* the sizes and offsets the firmware checks its own against before it will start, in its order */

@@ -98,7 +98,7 @@ P=pvr_tiles
 mistake $P '	while (side < most) {' '	while (side * 2 < most) {' 'half as large as the picture'
 mistake $P '((side * side) << samples_log2) * 8u' '(side * side) * 8u' 'regions for one sample'
 mistake $P 't->side >= side && t->samples_log2 >= samples_log2;' 't->side >= side;' 'a place for fewer samples taken'
-mistake $P 'first + (uint32_t)(off / PVR_POOL_PAGE)' 'first' 'the same memory behind every address'
+mistake pvr_pages 'first + (uint32_t)(off / PVR_POOL_PAGE)' 'first' 'the same memory behind every address'
 mistake $P 't->keeps_at.range.va + half * PVR_TILES_USED_BYTES' 't->keeps_at.range.va' 'one list of used pages for both halves'
 mistake $P 'state = PVR_TILES_STATES + half * PVR71_TS_BYTES;' 'state = PVR_TILES_STATES;' 'one state for both halves'
 mistake $P '	pvr_lists_add(lists, &t->own);
@@ -119,7 +119,7 @@ mistake $P ' || !pvr_vm_gone(t->vm, &t->memory_at) ||' ' || (pvr_vm_gone(t->vm, 
 mistake $P '		(void)pvr_pool_give(pool, t->keeps, PVR_TILES_KEEPS_PAGES);' '		;' 'the core'\''s part lost'
 D=pvr_draw
 mistake $D 'q->context + PVR71_CX_DEADLINE, PVR71_CX_NO_DEADLINE);' 'q->context + PVR71_CX_DEADLINE, 0);' 'a deadline of nothing'
-mistake $D 'i * PVR_DRAW_PIECE_PAGES, i == PVR_DRAW_ZEROS);' 'i * PVR_DRAW_PIECE_PAGES, false);' 'zeros a shader can write to'
+mistake $D 'i * PVR_PAGES_TOGETHER, i == PVR_DRAW_ZEROS);' 'i * PVR_PAGES_TOGETHER, false);' 'zeros a shader can write to'
 mistake $D 'range.va + PVR_DRAW_PIXEL_STATE);' 'range.va);' 'two states in one place'
 mistake $D 'if (rests && (idle == NULL || t->side < idle->side)) {' 'if (rests) {' 'not the smallest that will do'
 mistake $D '(int32_t)(t->used - busy->used) < 0' '(int32_t)(t->used - busy->used) > 0' 'the one that waits longest'
