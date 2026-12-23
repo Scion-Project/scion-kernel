@@ -12,6 +12,7 @@
 
 #include "hakios.pvr_user.h"
 #include "mm_gpu.h"
+#include "pvr_shares.h"
 
 #define PVR_HAZARDS_JOBS          16u     /* of each queue are remembered; an older one that is not through is in everybody's way */
 #define PVR_HAZARDS_RANGES        48u     /* of each job; one that uses more is in everybody's way too */
@@ -41,12 +42,13 @@ struct pvr_hazards {
 	pthread_mutex_t lock;
 	struct pvr_past past[PVR_USER_QUEUES][PVR_HAZARDS_JOBS];  /* job n is at n % PVR_HAZARDS_JOBS */
 	uint64_t last[PVR_USER_QUEUES];
+	struct pvr_share share[PVR_SHARES];
 };
 
 void pvr_hazards_begin(struct pvr_hazards *hazards);
 void pvr_hazards_end(struct pvr_hazards *hazards);
-/* Before a job goes to the kernel: what it waits for is put into it. over: the last job of each queue that is through.
- * Until pvr_hazards_behind() no other job can be submitted */
+/* Before a job goes to the kernel: what it waits for is put into it, and how much scratch it gives an instance. over: the
+ * last job of each queue that is through. Until pvr_hazards_behind() no other job can be submitted */
 void pvr_hazards_before(struct pvr_hazards *hazards, struct pvr_work *work, const uint64_t over[PVR_USER_QUEUES]);
 /* ... and when it has its number; 0: the kernel did not take it. last: the newest job of each queue then */
 void pvr_hazards_behind(struct pvr_hazards *hazards, const struct pvr_work *work, uint64_t number, uint64_t last[PVR_USER_QUEUES]);

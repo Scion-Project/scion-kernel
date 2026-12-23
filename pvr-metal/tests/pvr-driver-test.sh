@@ -170,6 +170,11 @@ mistake("gpu/pvr_hazards.c", "r->gpu < past->range[k].to &&", "r->gpu <= past->r
 mistake("gpu/pvr_hazards.c", "return place > over ? PVR_USER_JOB(queue, place) : 0;", "return 0;", "a job so long ago that it is forgotten")
 mistake("gpu/pvr_hazards.c", "\t\thazards->last[work->job.queue] = place;\n", "", "nobody waits for anything")
 mistake("gpu/pvr_hazards.c", "over[PVR_USER_COMPUTE], &work->uses);", "over[PVR_USER_COMPUTE], &work->early);", "a texture pixels need before a kernel has made it")
+mistake("gpu/pvr_shares.c", "\t*each = share->each;\n", "", "jobs side by side with shares of different sizes")
+mistake("gpu/pvr_shares.c", "\t\tshare->old = share->last;\n", "", "more scratch while others still have less")
+mistake("gpu/pvr_shares.c", "if (share->old > over) {", "if (share->old >= over) {", "a wait for what is through")
+mistake("gpu/pvr_shares.c", "&job->pass.fragment_scratch, job->queue, over[job->queue], &job->pixels);", "&job->pass.fragment_scratch, job->queue, over[job->queue], &job->vertices);", "vertices that wait for pixels")
+mistake("gpu/pvr_shares.c", "= job->grid.scratch != 0 ? place :", "= 1 ? place :", "a job without scratch waited for")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

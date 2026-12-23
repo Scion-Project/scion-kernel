@@ -286,6 +286,60 @@ test_long_ago(struct scene *s)
 	s->gpu.fake->slow = false;
 }
 
+/* -- scratch -- */
+
+/* a job with nothing but scratch: what it is told, and what it waits for in its first half and its second */
+static struct pvr_user_job
+order_scratch(struct pvr_hazards *hazards, enum pvr_user_queue queue, uint32_t vertices, uint32_t fragments, uint64_t over)
+{
+	struct pvr_work work = { .job = { .queue = queue } };
+	const uint64_t through[PVR_USER_QUEUES] = { over, over };
+	uint64_t last[PVR_USER_QUEUES];
+
+	if (queue == PVR_USER_COMPUTE) {
+		work.job.grid.scratch = vertices;
+	} else {
+		work.job.pass.vertex_scratch = vertices;
+		work.job.pass.fragment_scratch = fragments;
+	}
+	pvr_hazards_before(hazards, &work, through);
+	pvr_hazards_behind(hazards, &work, PVR_USER_JOB(queue, hazards->last[queue] + 1), last);
+	return work.job;
+}
+
+/* all jobs that can run at once have the same size, or shares would lie on top of each other */
+static void
+test_scratch(void)
+{
+	const uint64_t second = PVR_USER_JOB(PVR_USER_COMPUTE, 2), picture = PVR_USER_JOB(PVR_USER_PICTURES, 3);
+	struct pvr_hazards hazards;
+	struct pvr_user_job job;
+
+	pvr_hazards_begin(&hazards);
+	order_scratch(&hazards, PVR_USER_COMPUTE, 592, 0, 0);
+	job = order_scratch(&hazards, PVR_USER_COMPUTE, 592, 0, 0);
+	test_check(job.grid.scratch == 592 && job.vertices.job[0] == 0, "two that have as much scratch", job.grid.scratch);
+	job = order_scratch(&hazards, PVR_USER_COMPUTE, 0, 0, 0);
+	test_check(job.grid.scratch == 0 && job.vertices.job[0] == 0, "one without scratch", job.grid.scratch);
+	job = order_scratch(&hazards, PVR_USER_COMPUTE, 1024, 0, 0);
+	test_check(job.grid.scratch == 1024 && job.vertices.job[0] == second, "one that needs more waits for those with less", job.grid.scratch);
+	job = order_scratch(&hazards, PVR_USER_COMPUTE, 592, 0, 1);
+	test_check(job.grid.scratch == 1024 && job.vertices.job[0] == second, "... and so do those behind it, with as much as that", job.grid.scratch);
+	job = order_scratch(&hazards, PVR_USER_COMPUTE, 1024, 0, 2);
+	test_check(job.grid.scratch == 1024 && job.vertices.job[0] == 0, "... until they are through", job.grid.scratch);
+
+	order_scratch(&hazards, PVR_USER_PICTURES, 0, 592, 0);
+	order_scratch(&hazards, PVR_USER_PICTURES, 592, 0, 0);
+	order_scratch(&hazards, PVR_USER_PICTURES, 592, 592, 0);
+	job = order_scratch(&hazards, PVR_USER_PICTURES, 592, 800, 0);
+	test_check(job.pass.vertex_scratch == 592 && job.vertices.job[0] == 0, "vertices that have as much", job.pass.vertex_scratch);
+	test_check(job.pass.fragment_scratch == 800 && job.pixels.job[0] == picture, "pixels that have more", job.pass.fragment_scratch);
+	job = order_scratch(&hazards, PVR_USER_PICTURES, 608, 0, 0);
+	test_check(job.pass.vertex_scratch == 608 && job.vertices.job[0] == PVR_USER_JOB(PVR_USER_PICTURES, 4), "vertices that have more", job.pass.vertex_scratch);
+	test_check(job.pass.fragment_scratch == 0 && job.pixels.job[0] == 0, "... and pixels without", job.pass.fragment_scratch);
+	pvr_hazards_end(&hazards);
+}
+
 /* -- used again -- */
 
 /* something like a home screen: some passes with some draws each, one of them into tiles only, and a kernel */
@@ -441,6 +495,7 @@ test_passes_in_order(void)
 	test_one_line(&s);
 	test_failure(&s);
 	test_long_ago(&s);
+	test_scratch();
 	test_frames(&s);
 	test_code_stays(&s);
 	test_not_yet(&s);

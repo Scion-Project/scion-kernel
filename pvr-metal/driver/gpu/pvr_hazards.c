@@ -76,6 +76,7 @@ pvr_hazards_before(struct pvr_hazards *hazards, struct pvr_work *work, const uin
 	if (picture) {
 		job->pixels.job[0] = pvr_hazards_newest(hazards, PVR_USER_COMPUTE, over[PVR_USER_COMPUTE], &work->uses);
 	}
+	pvr_shares_before(hazards->share, job, over);
 }
 
 void
@@ -96,6 +97,7 @@ pvr_hazards_behind(struct pvr_hazards *hazards, const struct pvr_work *work, uin
 			past->range[i].written = uses->range[i].written;
 		}
 		hazards->last[work->job.queue] = place;
+		pvr_shares_behind(hazards->share, &work->job, place);
 	}
 	memcpy(last, hazards->last, sizeof(hazards->last));
 	pthread_mutex_unlock(&hazards->lock);
