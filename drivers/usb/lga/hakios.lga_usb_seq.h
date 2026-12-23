@@ -8,16 +8,18 @@
  *   lga_usb_power_on()  the subsystem and the port's two power domains on, the glue's registers out of reset, the
  *                       controller told to run without SuperSpeed, its clocks on, its resets released. After it the
  *                       DWC3's registers can be read. Doing it again on a port that is up changes nothing
- *   lga_usb_phy_on()    the USB 2.0 PHY stopped if it ran, its PLL set, VBUS reported as there, its clock on, its reset
- *                       released, enabled. The PHY's tuning fields stay as the boot loader (or the reset) left them
+ *   lga_usb_phy_on()    the USB 2.0 PHY stopped if it ran, its clock on, its PLL set, its reset released, VBUS reported as
+ *                       there, enabled. The PHY's tuning fields stay as the boot loader (or the reset) left them
  *   lga_usb_phy_stop()  the PHY disabled: one register, nothing asked of the CPM, for the way back to the loader
  *
  * High speed only. SuperSpeed's PHY needs Google's firmware in its RAM, which is theirs and not in this repository; its
  * clock, its reset and its registers are not touched here. Neither are the port's supplies, the repeater between
  * the PHY and the connector, the USB-C port controller and the charger: a computer gives the power, never this phone.
  *
- * Sources: hakios.lga_usb_port.h. The order is that of mainline's two drivers on a port without its SuperSpeed PHY. Not
- * run on a phone.
+ * Sources: hakios.lga_usb_port.h. The order is that of mainline's two drivers on a port without its SuperSpeed PHY, as a
+ * port of mainline Linux had to change it for this chip (Omamobile's kernel, GPL-2.0, read for the fact: the PHY's clocks
+ * run before its registers are written, VBUS is reported after its reset). Its authors run it on a Pixel 10 Pro Fold. Not
+ * run on a phone here.
  */
 #ifndef _HAKIOS_LGA_USB_SEQ_H_
 #define _HAKIOS_LGA_USB_SEQ_H_
@@ -104,25 +106,21 @@ lga_usb_phy_on(const struct lga_usb_hw *hw, const struct lga_usb_port *p)
 	lga_usb_phy_stop(hw);
 	why = hw->reset(hw->ctx, p->lpcm, p->rst_phy, false);
 	if (why == NULL) {
-		why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
+		why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, true);
 	}
 	if (why != NULL) {
 		return why;
 	}
 	lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG21, LGA_USB_CFG21_TX_DIG_BYPASS | LGA_USB_CFG21_REF_SEL_MASK, 0);
 	lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG19, LGA_USB_CFG19_FB_DIV_MASK, LGA_USB_CFG19_FB_DIV(LGA_USB_PLL_FB_DIV));
+	why = hw->reset(hw->ctx, p->lpcm, p->rst_phy, true);
+	if (why != NULL) {
+		(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
+		return why;
+	}
 	lga_usb_change(hw, LGA_USB_DP, LGA_USB_DP_PHY_CFG1, 0, LGA_USB_DP_VBUSVALID);
-	why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, true);
-	if (why == NULL) {
-		why = hw->reset(hw->ctx, p->lpcm, p->rst_phy, true);
-		if (why != NULL) {
-			(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
-		}
-	}
-	if (why == NULL) {
-		lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG21, 0, LGA_USB_CFG21_ENABLE);
-	}
-	return why;
+	lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG21, 0, LGA_USB_CFG21_ENABLE);
+	return NULL;
 }
 
 /* what the port's registers say, for the log; reads only, after lga_usb_power_on() */
