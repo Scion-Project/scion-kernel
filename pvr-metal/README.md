@@ -27,7 +27,9 @@ Nothing here has run on a phone.
 `NATIVE_DRIVER=pvr tools/ios27/metal/mk-bundle27.sh` makes the Metal bundle of a Pixel 10: Apple's frontend and
 `libpvr_metal.dylib` (`tools/ios27/metal2/mk-pvr-metal.sh`: this, native-metal and Mesa's NIR). Without that switch the bundle is
 the Galaxy S9's, and there is no other way in. There is no driver to fall back to: a process that is not listed in
-`/var/local/mtl2-native`, or whose driver is refused, has no Metal device.
+`/var/local/mtl2-native`, or whose driver is refused, has no Metal device. The bundle needs neither metal2vulkan nor a Vulkan driver.
+A Pixel's root has Apple's own programs, which load arm64e only: `SCION_ARCH=arm64e SCION_PAGE_SIZE=16384` before that call
+makes the bundle and the driver in it so, signed in pages of 16 KiB. Without them both are arm64.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
 `sh pvr-metal/tests/pvr-sim-test.sh` the simulator and `sh pvr-metal/tests/pvr-stream-test.sh` pictures and compute, on any machine with a C compiler and Python.

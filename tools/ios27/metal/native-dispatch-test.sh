@@ -164,6 +164,8 @@ int main(int argc, char **argv)
    if (d)
       nmb_device_name(d, name, sizeof(name));
    printf("DEVICE %s native=%d\n", d ? name : "(none)", nmd_native());
+   if (!d)
+      printf("WHY %s\n", nmb_last_error());
    for (int i = 2; i < argc; i++) {
       /* calls mali-metal refuses: nmb_compute_pipeline_new (a generated stub), then nmb_buffer_new */
       if (!strcmp(argv[i], "compute"))
@@ -623,6 +625,18 @@ n=$((n+1)); grep -q '^DEVICE bridge native=0' "$out" || { echo "FAIL: twin: with
 cp "$T/dispatchtest.keep" "$T/dispatchtest"; rmm "$MARK"
 MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-A run "$LOADER" cb1 kill; MTL2_NATIVE_STRIKES=1 MTL2_NATIVE_BOOT_ID=boot-B run "$LOADER"
 check "and the real one, with one strike, does not mark a reboot" "$out" '^DEVICE mali-metal native=1'
+rmm "$MARK"
+
+# a bundle without metal2vulkan (NATIVE_DRIVER=pvr): the same switch over gen-no-bridge.py's functions
+python3 "$SB/tools/ios27/metal/gen-no-bridge.py" "$H" "$T/nobridge.c" 2>/dev/null
+$CC -std=c11 -Wall -Werror -Wno-unknown-pragmas -I"$T/gen" -I"$(dirname "$H")" -DNMD_VAR="\"$T/var\"" -DNMD_LIBRARY_NAME='"libmali_metal.so"' \
+	-o "$T/dispatchtest" "$T/main.c" "$T/gen/NativeMetalDispatch.c" "$T/nobridge.c" $LDX
+echo "SpringBoard" > "$T/var/mtl2-native"; run "$LOADER"
+check "no metal2vulkan, not listed: no device, said why" "$out" '^DEVICE \(none\) native=0' 'this bundle has no metal2vulkan'
+echo "dispatchtest" > "$T/var/mtl2-native"; run "$LOADER" cb1
+check "no metal2vulkan, listed: the native driver" "$out" '^DEVICE mali-metal native=1' '!has no metal2vulkan'
+rmm "$MARK"; FAKE_NO_GPU=1 run "$LOADER"
+check "no metal2vulkan, the driver refuses the device: no device" "$out" '^DEVICE \(none\) native=0' 'mali-metal refused the device'
 rmm "$MARK"
 [ $bad -eq 0 ] || { echo "native-dispatch-test: FAILED"; exit 1; }
 echo "native-dispatch-test: $n cases: the switch picks per process at device open, a refusal or a failed command buffer is marked at once, three crashes or kills in a row in one boot are, a reboot never is; a marked process's next launch is metal2vulkan's"
