@@ -69,7 +69,7 @@ stream_start(void)
 
 	phy_setup();
 	say("exynos_camera: 5: CSIS1 reset and set up again; the ring filled; VC0's WDMA on, its eight frame pointers on "
-	    "the ring's %u slots\n", RING_SLOTS);
+	    "the ring's %u slots\n", CAM_RING_SLOTS);
 	if (!link_setup()) {
 		return false;
 	}
@@ -79,7 +79,7 @@ stream_start(void)
 	ring_checks = 0;
 	wr(wdma, DMA_CTRL, rd(wdma, DMA_CTRL) & ~DMA_FRAMEPTR_MASK);
 	for (uint32_t i = 0; i < 8; i++) {
-		wr(wdma, DMA_ADDR(i), (uint32_t)(buffer_pa + (uint64_t)(i % RING_SLOTS) * SLOT_BYTES));
+		wr(wdma, DMA_ADDR(i), (uint32_t)(buffer_pa + (uint64_t)(i % CAM_RING_SLOTS) * SLOT_BYTES));
 	}
 	wr(wdma, VCMN + VCMN_INT_SRC, rd(wdma, VCMN + VCMN_INT_SRC));
 	dma_on = true;
@@ -242,17 +242,12 @@ all_down(void)
 		buffer_busy = true;
 	}
 }
-#define STREAM_IDLE_MS          2000                    /* a stream goes down this long after the last read */
 
 /* a stream is wanted: always (cam_s9_always), for a camshot, or by a reader that has read lately */
 static bool
 stream_wanted(void)
 {
-	uint64_t idle;
-
-	nanoseconds_to_absolutetime(STREAM_IDLE_MS * NSEC_PER_MSEC, &idle);
-	return __atomic_load_n(&shot_asked, __ATOMIC_ACQUIRE) || (!stream_failed && (cam_always ||
-	       (cam_open && mach_absolute_time() - __atomic_load_n(&last_read, __ATOMIC_ACQUIRE) < idle)));
+	return __atomic_load_n(&shot_asked, __ATOMIC_ACQUIRE) || (cam_always && !hakios_camera_ring.failed) || cam_ring_wanted();
 }
 
 /* one stream: the camera up, the frames coming until nobody wants them, everything down again; false if it failed */
@@ -261,24 +256,24 @@ stream_session(void)
 {
 	uint64_t start, until, wait, log_at, ten, frm_base, frm_last = 0, frm_now;
 	uint64_t log_frames = 0, seen = 0, lost = 0, next_meter = 4;
-	uint32_t timeouts = 0;
+	uint32_t timeouts = 0, l, a;
 	struct meter m = { { 0, 0, 0 }, 0, 0 };
 	static uint64_t numbered;       /* the frames of the earlier streams: the numbers go on */
 	bool ok = false;
 	int slot;
 
-	/* the path the reader asked for (no reader holds a slot between sessions: stream_newest_slot is -1) */
-	lck_mtx_lock(&s9cam_lock);
+	/* the path the reader asked for (no reader holds a slot between sessions: hakios_camera_ring.newest_slot is -1) */
+	lck_mtx_lock(&hakios_camera_lock);
 	cur = asked_sensor == 1 && cam_rear && !rear_broken ? &paths[REAR] :
 	    asked_sensor == TELE_SENSOR && cam_tele && !tele_broken ? &paths[TELE] : &paths[FRONT];
-	lck_mtx_unlock(&s9cam_lock);
-	if ((uint64_t)RING_SLOTS * SLOT_BYTES + SLOT_BYTES > MEM_BYTES) {
+	lck_mtx_unlock(&hakios_camera_lock);
+	if ((uint64_t)CAM_RING_SLOTS * SLOT_BYTES + SLOT_BYTES > MEM_BYTES) {
 		say("exynos_camera: 7: %s: its ring (%u x %u bytes) and still do not fit the camera's %u bytes\n", cur->name,
-		    RING_SLOTS, SLOT_BYTES, MEM_BYTES);
+		    CAM_RING_SLOTS, SLOT_BYTES, MEM_BYTES);
 		return false;
 	}
 	say("exynos_camera: 7: THE STREAM: %s up, %u x %u RAW10 at 30 frames a second into the ring (%u slots of %u MB at "
-	    "%#llx), the auto-exposure %s\n", cur->name, FRAME_W, FRAME_H, RING_SLOTS, SLOT_BYTES >> 20, MEM_PA,
+	    "%#llx), the auto-exposure %s\n", cur->name, FRAME_W, FRAME_H, CAM_RING_SLOTS, SLOT_BYTES >> 20, MEM_PA,
 	    cam_ae ? "on" : "off");
 	ae_lines = 0;
 	ae_again = 0x20;
@@ -297,9 +292,7 @@ stream_session(void)
 	nanoseconds_to_absolutetime(300 * NSEC_PER_MSEC, &wait);
 	nanoseconds_to_absolutetime(10 * NSEC_PER_SEC, &ten);
 	log_at += ten;
-	lck_mtx_lock(&s9cam_lock);
-	stream_running = true;
-	lck_mtx_unlock(&s9cam_lock);
+	cam_ring_begin();
 	while (!shots_closed && stream_wanted()) {
 		if (__atomic_load_n(&asked_sensor, __ATOMIC_ACQUIRE) != cur->sensor) {
 			say("exynos_camera: 7: the reader asks for the other camera: this stream ends, the next is that one's\n");
@@ -326,26 +319,18 @@ stream_session(void)
 		if (seen == 2 || seen == 30 || seen % 300 == 0) {
 			raw_look(slot, frm_now);
 		}
-		lck_mtx_lock(&s9cam_lock);
-		slot_info[slot].sequence = numbered + frm_now;
-		slot_info[slot].time = mach_absolute_time();
-		slot_info[slot].lines = ae_lines;
-		slot_info[slot].again = ae_again;
-		slot_info[slot].dgain = ae_dgain;
-		stream_newest = numbered + frm_now;
-		stream_newest_slot = slot;
-		if (manual_pending) {
-			uint32_t l = manual_lines, a = manual_again;
-
-			manual_pending = false;
-			lck_mtx_unlock(&s9cam_lock);
+		lck_mtx_lock(&hakios_camera_lock);
+		cam_ring_publish(slot, &(struct cam_shot){ .sequence = numbered + frm_now, .time = mach_absolute_time(),
+		    .lines = ae_lines, .again = ae_again, .dgain = ae_dgain });
+		if (cam_ring_manual(&l, &a)) {
+			lck_mtx_unlock(&hakios_camera_lock);
 			l = l < 2 ? 2 : (l > MODE_LINES - MODE_MARGIN ? MODE_LINES - MODE_MARGIN : l);
 			a = a < again_min ? again_min : (a > again_max ? again_max : a);
 			(void)exposure_put(l, a, 0x100);
 		} else {
-			lck_mtx_unlock(&s9cam_lock);
+			lck_mtx_unlock(&hakios_camera_lock);
 		}
-		wakeup(&stream_newest);
+		cam_ring_wake();
 		if (af_ok && af_pending != ~0u) {
 			uint32_t to = af_pending;
 
@@ -354,11 +339,10 @@ stream_session(void)
 				af_at = to;
 			}
 		}
-		if (manual && mach_absolute_time() > manual_until) {
-			manual = false;         /* the reader that asked has gone quiet: the kernel's own exposure again */
+		if (cam_ring_manual_over()) {   /* (the kernel's own exposure again) */
 			say("exynos_camera: 7: no exposure asked for two seconds: the auto-exposure again\n");
 		}
-		if (cam_ae && !manual && frm_now >= next_meter) {
+		if (cam_ae && !hakios_camera_ring.manual && frm_now >= next_meter) {
 			meter(buffer + (uint64_t)slot * SLOT_BYTES, &m);
 			next_meter = frm_now + (ae_step(&m, true) ? 6 : 3);
 		}
@@ -387,7 +371,7 @@ stream_session(void)
 			say("exynos_camera: 7: the stream: frame %llu after %llu ms, %llu.%02llu frames a second over the last ten "
 			    "seconds; %llu seen, %llu lost (the thread busy), %u with the WDMA's FIFO error; exposure %u lines, gain "
 			    "%#x, digital %#x%s; green %u (aim %u); CSIS INT_SRC0 %#x SRC1 %#x\n", frm_now, ms, frames / 10,
-			    frames * 10 % 100, seen, lost, dma_errors, ae_lines, ae_again, ae_dgain, manual ? " (asked)" : "",
+			    frames * 10 % 100, seen, lost, dma_errors, ae_lines, ae_again, ae_dgain, hakios_camera_ring.manual ? " (asked)" : "",
 			    m.mean[1], AE_AIM, rd(csis, CSIS_INT_SRC0), rd(csis, CSIS_INT_SRC1));
 			log_frames = frm_now;
 			log_at += ten;
@@ -402,45 +386,33 @@ stream_session(void)
 down:
 	af_down();
 	all_down();
-	lck_mtx_lock(&s9cam_lock);
-	stream_running = false;
-	stream_newest_slot = -1;        /* (the ring's frames are old by the next stream) */
-	while (stream_readers != 0) {
-		struct timespec ts = { 0, 10 * NSEC_PER_MSEC };
-
-		(void)msleep(&stream_readers, &s9cam_lock, PZERO, "hakios-camera", &ts);
-	}
-	lck_mtx_unlock(&s9cam_lock);
+	lck_mtx_lock(&hakios_camera_lock);
+	cam_ring_end();
+	lck_mtx_unlock(&hakios_camera_lock);
 	return ok;
 }
 
-/* the thread's wait for a stream to be wanted: a read wakes it, a camshot (or the run's end) is seen within 50 ms */
-static void
-stream_wait(void)
+/* what ends the thread's wait: a stream wanted (a read is seen at once, a camshot within 50 ms), or the run's end */
+static bool
+stream_wake(void)
 {
-	lck_mtx_lock(&s9cam_lock);
-	while (!shots_closed && !stream_wanted()) {
-		struct timespec ts = { 0, 50 * NSEC_PER_MSEC };
-
-		(void)msleep(&last_read, &s9cam_lock, PZERO, "hakios-camera-idle", &ts);
-	}
-	lck_mtx_unlock(&s9cam_lock);
+	return shots_closed || stream_wanted();
 }
 
 /* the streams, one after another as they are wanted, until the run ends; readers get EIO from one that failed */
 void
 stream_loop(void)
 {
-	for (stream_wait(); !shots_closed; stream_wait()) {
+	for (cam_ring_wait(stream_wake); !shots_closed; cam_ring_wait(stream_wake)) {
 		if (stream_session()) {
 			continue;
 		}
 		if (cur == &paths[REAR]) {
 			/* the rear camera failed: not again this run; the front camera stays usable (the readers are not failed) */
-			lck_mtx_lock(&s9cam_lock);
+			lck_mtx_lock(&hakios_camera_lock);
 			rear_broken = true;
 			asked_sensor = 2;
-			lck_mtx_unlock(&s9cam_lock);
+			lck_mtx_unlock(&hakios_camera_lock);
 			say("exynos_camera: 7: THE REAR CAMERA'S STREAM FAILED (the lines above): the front camera's frames only for "
 			    "the rest of this run\n");
 			cur = &paths[FRONT];
@@ -451,30 +423,24 @@ stream_loop(void)
 			 * the telephoto failed: not again this run; the wide camera's frames in its place where there are some (user
 			 * space sees kern.hakios.camera_tele = 0 and asks for them itself), else the front's
 			 */
-			lck_mtx_lock(&s9cam_lock);
+			lck_mtx_lock(&hakios_camera_lock);
 			tele_broken = true;
 			tele_state = 0;
 			asked_sensor = cam_rear && !rear_broken ? 1 : 2;
-			lck_mtx_unlock(&s9cam_lock);
+			lck_mtx_unlock(&hakios_camera_lock);
 			say("exynos_camera: 7: THE TELEPHOTO'S STREAM FAILED (the lines above): not tried again this run "
 			    "(kern.hakios.camera_tele = 0); the %s camera's frames instead\n", asked_sensor == 1 ? "wide" : "front");
 			cur = &paths[FRONT];
 			continue;
 		}
-		lck_mtx_lock(&s9cam_lock);
-		stream_failed = true;
-		lck_mtx_unlock(&s9cam_lock);
-		wakeup(&stream_newest);
+		cam_ring_fail();
 		if (__atomic_load_n(&shot_asked, __ATOMIC_ACQUIRE)) {
 			shot_failed("the stream did not come up (the lines above)");
 			__atomic_store_n(&shot_asked, 0, __ATOMIC_RELEASE);
 			__atomic_store_n(&shot_ready, 1, __ATOMIC_RELEASE);
 		}
 	}
-	lck_mtx_lock(&s9cam_lock);
-	stream_failed = true;
-	lck_mtx_unlock(&s9cam_lock);
-	wakeup(&stream_newest);
+	cam_ring_fail();
 	__atomic_store_n(&stream_done, 1, __ATOMIC_RELEASE);
 }
 

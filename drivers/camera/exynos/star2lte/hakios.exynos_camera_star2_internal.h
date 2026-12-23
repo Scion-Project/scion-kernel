@@ -30,8 +30,9 @@
  *                                          marked broken, the front instead), everything down
  *   hakios.exynos_camera_star2_shot.c      camshot (the front camera): a frame demosaiced into a picture (black
  *                                          level, balance, saturation, gamma) and handed to the USB console
- *   hakios.exynos_camera_star2_dev.c       /dev/hakios-camera (open, close, read: the newest frame of the path;
- *                                          write: the commands, the camera asked for)
+ *   hakios.exynos_camera_star2_dev.c       what /dev/hakios-camera asks of this phone: the path's newest frame, the
+ *                                          camera asked for. The node itself and the ring are every phone's:
+ *                                          drivers/camera/core/
  *   hakios.exynos_camera_star2_mode.c      what the setfiles made at build time are used for, the one file that
  *                                          includes them (hakios.s5k2l3_setfiles.h, hakios.s5k3m3_setfiles.h): the
  *                                          paths' table (front, rear, tele: CSIS, D-PHY, WDMA, lanes, mode, bus,
@@ -48,6 +49,8 @@
  */
 #ifndef HAKIOS_EXYNOS_CAMERA_STAR2_INTERNAL_H
 #define HAKIOS_EXYNOS_CAMERA_STAR2_INTERNAL_H
+
+#include "hakios.camera_core.h"
 
 #define S9PCAM_SYM_STR2(x)	#x
 #define S9PCAM_SYM_STR(x)	S9PCAM_SYM_STR2(x)
@@ -167,9 +170,8 @@ enum { FRONT, REAR, TELE, NPATHS };
  */
 #define MEM_PA                  EXYNOS9810_MEM_CAMERA_PA
 #define MEM_BYTES               ((uint32_t)EXYNOS9810_MEM_SIZE(CAMERA))
-#define RING_SLOTS              4
 #define SLOT_BYTES              (cur->slot_bytes) /* a raw frame's place: 3264 x 1224 in 4 MB front, 4032 x 1512 in 6 MB rear */
-#define STILL_OFF               (RING_SLOTS * SLOT_BYTES)       /* camshot's copy of a frame of the stream */
+#define STILL_OFF               (CAM_RING_SLOTS * SLOT_BYTES)       /* camshot's copy of a frame of the stream */
 #define MODE_LINES      (cur->mode_lines) /* 0x0340 as the mode table leaves it (3H1 0x04F2, 2L3 0x9F00) */
 #define MODE_MARGIN     (cur->margin)   /* SENSOR_3H1_ / SENSOR_2L3_COARSE_INTEGRATION_TIME_MAX_MARGIN */
 #define GPC0                    0x060           /* PERIC1: the rear sensor's bus, gpc0-0 SCL, gpc0-1 SDA */
@@ -201,10 +203,6 @@ struct meter {
 	uint32_t mean[3];       /* R, G, B less the black level */
 	uint32_t clipped;       /* per mille of the green samples */
 	uint32_t cells;
-};
-struct slot_info {
-	uint64_t sequence, time;
-	uint32_t lines, again, dgain;
 };
 
 /* the state one file keeps and others read or write (each defined in the file named) */
@@ -320,22 +318,8 @@ extern bool shots_enabled S9PCAM_SYM(shots_enabled);
 /* hakios.exynos_camera_star2_shot.c */
 extern uint32_t cam_sat S9PCAM_SYM(cam_sat);
 /* hakios.exynos_camera_star2_dev.c */
-extern lck_mtx_t s9cam_lock S9PCAM_SYM(s9cam_lock);
-extern struct slot_info slot_info[RING_SLOTS] S9PCAM_SYM(slot_info);
-extern uint64_t stream_newest S9PCAM_SYM(stream_newest);
-extern int32_t stream_newest_slot S9PCAM_SYM(stream_newest_slot);
-extern bool stream_running S9PCAM_SYM(stream_running);
-extern bool stream_failed S9PCAM_SYM(stream_failed);
 extern uint32_t asked_sensor S9PCAM_SYM(asked_sensor);
-extern uint32_t manual_lines S9PCAM_SYM(manual_lines);
-extern uint32_t manual_again S9PCAM_SYM(manual_again);
-extern bool manual S9PCAM_SYM(manual);
-extern bool manual_pending S9PCAM_SYM(manual_pending);
-extern uint64_t manual_until S9PCAM_SYM(manual_until);
-extern uint32_t stream_readers S9PCAM_SYM(stream_readers);
 extern uint32_t cam_always S9PCAM_SYM(cam_always);
-extern volatile bool cam_open S9PCAM_SYM(cam_open);
-extern uint64_t last_read S9PCAM_SYM(last_read);
 
 /* the functions one file calls in another */
 /* hakios.exynos_camera_star2.c */
