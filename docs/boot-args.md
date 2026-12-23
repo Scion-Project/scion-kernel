@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1113 arguments**: 1001 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1115 arguments**: 1002 read by the kernel, 24 by the loader, 114 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -205,7 +205,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_watch` | K | `hakios.wifi.c` | `CONFIG_WIFI_WATCH` |  |
 | `wifi_wide` | K | `lx_80211.c` | `CONFIG_WIFI_WIDE` | implied by wifi=1 |
 
-## Cellular (62)
+## Cellular (63)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -260,6 +260,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `s5400_route` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_ROUTE` |  |
 | `s5400_sim` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_SIM` |  |
 | `s5400_sleep` | K | `hakios.s5400_link.c` | `CONFIG_S5400_SLEEP` |  |
+| `s5400_user` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_USER` |  |
 | `soc_cmd_db` | K | `hakios.mpss.c` | `CONFIG_SOC_CMD_DB` |  |
 | `soc_gsi_base` | K | `hakios.ipa.c` | `CONFIG_SOC_GSI_BASE` |  |
 | `soc_imem` | K | `hakios.mpss.c` | `CONFIG_SOC_IMEM` |  |
@@ -814,7 +815,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (387)
+## User space (388)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -878,6 +879,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cam_af_win` | K | `hakios.ak737x.c` | `CONFIG_CAM_AF_WIN` |  |
 | `cam_af_x` | K | `hakios.ak737x.c` | `CONFIG_CAM_AF_X` |  |
 | `cam_af_y` | K | `hakios.ak737x.c` | `CONFIG_CAM_AF_Y` |  |
+| `cam_colour` | U | `camera_tuning.c` | `CONFIG_CAM_COLOUR` |  |
 | `cam_colour_any` | U | `camera_colour.c` | `CONFIG_CAM_COLOUR_ANY` |  |
 | `cam_front_af` | U | `inject_media.c` | `CONFIG_CAM_FRONT_AF` |  |
 | `cam_fusion` | U | `camera_stills.c` | `CONFIG_CAM_FUSION` |  |
