@@ -18,7 +18,7 @@ static struct {
 	bool (*is_page)(uint64_t pa);           /* memory the kernel gave for this */
 	uint32_t want;                          /* pages the next picture's triangles need */
 	uint32_t need;                          /* ... and the one that is being sorted still does */
-	uint32_t asked;                         /* the list a request is out for */
+	uint32_t asked, asks;                   /* the list a request is out for, and the context that needs it */
 	bool refused;                           /* its answer was that there are no more */
 	uint32_t taken[DRAW_TAKEN];             /* page numbers in use, and whose */
 	uint32_t of[DRAW_TAKEN], n_taken;
@@ -142,6 +142,7 @@ draw_ask(uint32_t cx, uint32_t list)
 	mem[(list + 0x34) / 4] = 0;
 	mem[(list + 0x30) / 4] = 1;
 	draw.asked = list;
+	draw.asks = cx;
 	draw.grown++;
 	DRAW_WRONG(!fw_say(draw.share, say, 4));
 }
@@ -161,7 +162,7 @@ draw_answer(uint32_t cmd)
 	if (list == 0) return false;
 	draw.refused = m(cmd + 12) == 0;
 	{
-		const uint32_t cx = fw.context[0], state = draw_unit(cx, m64(list + 8)), more = m(cmd + 12) - m(cmd + 20);
+		const uint32_t cx = draw.asks, state = draw_unit(cx, m64(list + 8)), more = m(cmd + 12) - m(cmd + 20);
 		uint64_t base = m64(state) - 4ull * more;
 		mem[state / 4] = (uint32_t)base;
 		mem[state / 4 + 1] = (uint32_t)(base >> 32);
@@ -241,7 +242,7 @@ draw_sort(uint32_t cx, uint32_t body, uint32_t size)
 		DRAW_WRONG(own == every || m(own + 0x18) != m(own + 0x20) || m(target + 0x6c) & 4);
 		DRAW_WRONG(m(word) != m(body + 0xa4) || (m(word) & 1) || (draw.last_free == word && draw.last_id == m(cx + 0x6c)));
 		DRAW_WRONG(draw_walk(cx, m64(body + 0x10), false, NULL) == 0 || draw_walk(cx, m64(body + 0x48), false, NULL) == 0 || draw_walk(cx, m64(body + 0x50), false, NULL) == 0);
-		DRAW_WRONG(draw_walk(cx, m64(cx + 0xf0), false, NULL) == 0 || draw_walk(cx, m64(cx + 0xf8), false, NULL) == 0 || m(cx + 0x48) != 0xffffffff);
+		DRAW_WRONG(draw_walk(cx, m64(cx + 0xf0), false, NULL) == 0 || draw_walk(cx, m64(cx + 0xf8), false, NULL) == 0 || m(cx + 0x48) != 5000);
 		draw.last_free = word;
 		draw.last_id = m(cx + 0x6c);
 	}

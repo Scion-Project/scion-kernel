@@ -381,13 +381,30 @@ pvr_client_look(struct pvr_client *c, const struct pvr_share *s)
 	pvr_client_memory_look(c);
 }
 
-/* the firmware reset a context: `id`, or everyone's. guilty: because of what it did. Was it one of this connection's */
+/* a context's number is one of its queues' */
 static inline bool
-pvr_client_kill(struct pvr_client *c, bool everyone, uint32_t id, bool guilty)
+pvr_client_draws(const struct pvr_client *c, uint32_t id)
 {
-	const bool draw = c->draw.phase != PVR_DRAW_NONE && (everyone || id == c->draw.geometry.id || id == c->draw.fragment.id);
-	const bool compute = c->compute.phase != PVR_COMPUTE_NONE && (everyone || id == c->compute.queue.id);
+	return c->draw.phase != PVR_DRAW_NONE && (id == c->draw.geometry.id || id == c->draw.fragment.id);
+}
 
+static inline bool
+pvr_client_computes(const struct pvr_client *c, uint32_t id)
+{
+	return c->compute.phase != PVR_COMPUTE_NONE && id == c->compute.queue.id;
+}
+
+/*
+ * The firmware reset a context: `id`, or everyone's. culprit: whose job was the reason, or 0. Was it one of this
+ * connection's
+ */
+static inline bool
+pvr_client_kill(struct pvr_client *c, bool everyone, uint32_t id, uint32_t culprit)
+{
+	const bool draw = c->draw.phase != PVR_DRAW_NONE && (everyone || pvr_client_draws(c, id));
+	const bool compute = c->compute.phase != PVR_COMPUTE_NONE && (everyone || pvr_client_computes(c, id));
+
+	c->hangs += pvr_client_draws(c, culprit) || pvr_client_computes(c, culprit);
 	if (draw) {
 		(void)pvr_draw_kill(&c->draw);
 		pvr_line_done(&c->line[PVR_USER_PICTURES], c->draw.fragment.done);
@@ -398,7 +415,6 @@ pvr_client_kill(struct pvr_client *c, bool everyone, uint32_t id, bool guilty)
 		pvr_line_done(&c->line[PVR_USER_COMPUTE], c->compute.over);
 		pvr_line_fail(&c->line[PVR_USER_COMPUTE]);
 	}
-	c->hangs += (draw || compute) && !everyone && guilty;
 	return draw || compute;
 }
 

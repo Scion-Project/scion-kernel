@@ -65,4 +65,14 @@ pvr_fwmsg_reason(uint32_t reason)
 	}
 }
 
+/* the context whose own job a reset is because of; 0: nobody's, or no reset */
+static inline uint32_t
+pvr_fwmsg_culprit(const struct pvr_fwmsg *m)
+{
+	const uint32_t reason = pvr_fwmsg_field(m, PVR71_MR_REASON);
+
+	return pvr_fwmsg_field(m, PVR71_CMD_TYPE) == PVR71_MSG_RESET && (reason == 1 || reason == 3 || reason == 24 || reason == 25) ?
+	    pvr_fwmsg_field(m, PVR71_MR_CONTEXT) : 0;
+}
+
 #endif /* _HAKIOS_PVR_FWMSG_H_ */

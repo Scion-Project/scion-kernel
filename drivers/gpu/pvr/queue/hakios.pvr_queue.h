@@ -30,6 +30,8 @@
 #define PVR_QUEUE_PAGES         4u              /* pvr_queue_open()'s: context; ring control and the jobs' words; ring (2) */
 #define PVR_QUEUE_WORDS         0x800u          /* in the ring control's page */
 #define PVR_QUEUE_STATE         0x100u          /* ... and what the firmware keeps of an engine's interrupted job */
+#define PVR_QUEUE_DEADLINE_MS   5000u           /* for a shader that never ends. The vendor's programs ask for no limit, the
+                                                 * open driver for 30 s; what a phone shows is long over in this */
 
 enum {
 	PVR_QUEUE_BAD = -1,     /* a job that is not whole, or waits for one that was never sent */
@@ -107,6 +109,7 @@ pvr_queue_open_at(struct pvr_queue *q, struct pvr_pool *pool, uint32_t context, 
 	pvr_share_w64(io, cx + PVR71_CX_RING_VA, PVR71_RAW_HEAP_VA + ring);
 	if (engine != PVR71_ENGINE_NONE) {
 		io->wr32(io->ctx, cx + PVR71_CX_STATE, PVR71_VA_UNCACHED | (ctl + PVR_QUEUE_STATE));
+		io->wr32(io->ctx, cx + PVR71_CX_DEADLINE, PVR_QUEUE_DEADLINE_MS);
 	}
 	io->wr32(io->ctx, cx + PVR71_CX_FLAGS, PVR71_CX_FLAGS_STOCK);
 	io->wr32(io->ctx, cx + PVR71_CX_MEMCTX, PVR71_VA_UNCACHED | memctx);

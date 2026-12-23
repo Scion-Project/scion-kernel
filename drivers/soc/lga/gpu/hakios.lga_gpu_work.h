@@ -9,6 +9,7 @@
  *   lga_gpu_work_queues()    two queues, and jobs that wait for each other across them
  *   lga_gpu_work_restart()   the firmware stopped and started again, the address space kept, new queues, jobs again
  *   lga_gpu_work_listen()    the firmware's messages read and acted on. In every wait here, and before every send
+ *   struct lga_gpu_guests    who else has contexts in the firmware (hakios.lga_gpu_clients.h), told of every reset
  *
  * The jobs are empty ones: the firmware reads them, waits at their fences and writes their numbers, and the GPU's
  * engines do nothing. They show that work is taken, ordered and said to be done. The first that makes the GPU itself
@@ -22,6 +23,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hakios.lga_gpu_boot.h"
+#include "hakios.pvr_lists.h"
 #include "hakios.pvr_queue.h"
 #include "hakios.pvr_recovery.h"
 #include "hakios.pvr_vm.h"
@@ -43,6 +45,15 @@ struct lga_gpu_work_hw {
 	void (*heard)(void *ctx, const struct pvr_fwmsg *m);    /* said in the log */
 };
 
+/* both under the lock that is around everything here, or NULL */
+struct lga_gpu_guests {
+	/* the context `id` was reset, or all were. culprit: the one whose job was the reason, or 0 */
+	void (*reset)(void *ctx, bool everyone, uint32_t id, uint32_t culprit);
+	/* behind a reset of everyone: the firmware is a new one that knows no context */
+	void (*restarted)(void *ctx);
+	void *ctx;
+};
+
 struct lga_gpu_work {
 	const struct lga_gpu_work_hw *hw;
 	struct lga_gpu_boot_state *boot;
@@ -51,6 +62,9 @@ struct lga_gpu_work {
 	struct pvr_vm vm;
 	struct pvr_queue queue[LGA_GPU_QUEUES];
 	struct pvr_recovery recovery;
+	struct pvr_lists lists;                 /* of free pages for triangles, everybody's */
+	struct lga_gpu_guests guests;
+	uint32_t culprit;                       /* the context whose job the reset under way is because of, or 0 */
 	uint64_t ranges[PVR_MMU_RANGES];
 	bool guarded;                           /* the firmware takes a second catalogue */
 	uint32_t heard, failed;                 /* messages, and jobs given up on */
@@ -73,6 +87,10 @@ lga_gpu_work_kill(struct lga_gpu_work *w, bool everyone, uint32_t id)
 			w->failed += pvr_queue_kill(&w->queue[i]);
 		}
 	}
+	if (w->guests.reset != NULL) {
+		w->guests.reset(w->guests.ctx, everyone, id, w->culprit);
+	}
+	w->culprit = 0;
 	w->hw->boot->flush(w->hw->boot->share.ctx);
 }
 
@@ -94,6 +112,9 @@ lga_gpu_work_again(struct lga_gpu_work *w, bool answers)
 		return false;
 	}
 	pvr_forget_power_lost(&w->forget);
+	if (w->guests.restarted != NULL) {
+		w->guests.restarted(w->guests.ctx);
+	}
 	hw->flush(hw->share.ctx);
 	return true;
 }
@@ -145,6 +166,17 @@ lga_gpu_work_listen(struct lga_gpu_work *w)
 			break;
 		}
 		w->heard++;
+		w->culprit = pvr_fwmsg_culprit(&m);
+		switch (pvr_lists_message(&w->lists, io, &w->boot->share, &m, w->hw->boot->flush)) {
+		case PVR_LISTS_ANSWERED:
+			w->hw->boot->ring(io->ctx);
+			continue;
+		case PVR_LISTS_LOST:
+			lga_gpu_work_act(w, pvr_recovery_restart(&w->recovery));
+			continue;
+		case PVR_LISTS_NOT_MINE:
+			break;
+		}
 		w->hw->heard(io->ctx, &m);
 		lga_gpu_work_act(w, pvr_recovery_message(&w->recovery, &m, w->hw->now_ms(io->ctx)));
 	}

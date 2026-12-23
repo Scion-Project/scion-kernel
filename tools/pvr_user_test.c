@@ -5,7 +5,6 @@
  * tools/pvr-user-test.sh builds and runs it, and again against the headers with one mistake in each.
  */
 #include "pvr_draw_model.h"
-#include "hakios.pvr_client.h"
 
 static int checks, failed;
 #define CHECK(x) do { checks++; if (!(x)) { failed++; if (failed < 20) printf("pvr_user_test: FAILED line %d: %s\n", __LINE__, #x); } } while (0)
@@ -21,77 +20,10 @@ static struct pvr_lists lists;
 static uint32_t ids, shift;
 static uint64_t ranges[4];
 
-/* -- the kernel's memory, as in tools/pvr_render_test.c but simpler: every piece somewhere else -- */
-static uint32_t pages_out, page_next;
-static bool no_pages;
-
-static bool
-take(void *ctx, struct pvr_pages *p, uint32_t pages)
-{
-	(void)ctx;
-	CHECK(p->pages == 0 && pages != 0 && pages % 4 == 0);
-	if (no_pages) return false;
-	*p = (struct pvr_pages){ (void *)(uintptr_t)(page_next + 4), pages };
-	page_next += pages + 4;
-	pages_out += pages;
-	return true;
-}
-
-static uint64_t
-address(void *ctx, const struct pvr_pages *p, uint32_t page)
-{
-	(void)ctx;
-	CHECK(page < p->pages);
-	return 0x880000000ull + ((uint64_t)(uintptr_t)p->owner + page) * 4096;
-}
-
-static void
-give(void *ctx, struct pvr_pages *p)
-{
-	(void)ctx;
-	pages_out -= p->pages;
-	*p = (struct pvr_pages){ NULL, 0 };
-}
-
-static bool is_page(uint64_t pa) { return pa >= 0x880000000ull && pa < 0x880000000ull + ((uint64_t)page_next + 4) * 4096; }
-static const struct pvr_pages_io pages = { take, address, give, NULL };
-
-/* -- programs' memory -- */
-struct piece { uint64_t pa, size, run; bool out; uint32_t back; };
-static struct piece piece[16];
-static uint32_t pieces_back;
-
-static uint64_t
-where(void *ctx, void *owner, uint64_t off, uint64_t *len)
-{
-	const struct piece *p = owner;
-	(void)ctx;
-	CHECK(off < p->size && p->out);
-	*len = p->run - off % p->run;
-	return p->pa + off / p->run * (p->run + 0x100000) + off % p->run;
-}
+#include "pvr_program_model.h"
 
 static struct pvr_client c[3];
 static struct pvr_client_memory memory[3][PVR_CLIENT_MEMORIES];
-
-static void
-back(void *ctx, void *owner)
-{
-	struct piece *p = owner;
-	(void)ctx;
-	CHECK(p->out);
-	p->out = false;
-	p->back++;
-	pieces_back++;
-}
-static const struct pvr_client_io client_io = { where, back, NULL };
-
-static struct piece *
-a_piece(uint32_t i, uint64_t size, uint64_t run)
-{
-	piece[i] = (struct piece){ 0x900000000ull + ((uint64_t)i << 28), size, run, true, 0 };
-	return &piece[i];
-}
 
 /* -- one step of the kernel's loop -- */
 static void
@@ -166,37 +98,6 @@ all_gone(void)
 	for (int i = 0; i < 16; i++) CHECK(!piece[i].out);
 }
 
-static struct pvr_user_job
-a_picture(uint32_t width, uint32_t height)
-{
-	struct pvr_user_job j;
-	memset(&j, 0, sizeof(j));
-	j.queue = PVR_USER_PICTURES;
-	j.size = sizeof(j);
-	j.pass.width = width; j.pass.height = height; j.pass.pixel_words = 1;
-	j.pass.root = PVR_HEAP_GENERAL_BASE + 0x4000;
-	j.pass.end.images = 1; j.pass.spill.images = 2;
-	{
-		const struct pvr_store s = { .va = PVR_HEAP_GENERAL_BASE + 0x10000, .pack = PVR_PACK_8_8_8_8, .normalised = true, .halves = true, .swizzle = { 2, 1, 0, 3 }, .srgb = 1, .stride = (width + 15) & ~15u };
-		const struct pvr_store t = { .va = PVR_HEAP_GENERAL_BASE + 0x20000, .pack = PVR_PACK_32, .swizzle = { 0, 5, 5, 5 }, .width = 8192, .height = 8192 };
-		pvr_target_image(j.pass.end.image[0], &s, width, height);
-		pvr_target_image(j.pass.spill.image[0], &s, width, height);
-		pvr_target_image(j.pass.spill.image[1], &t, width, height);
-	}
-	return j;
-}
-
-static struct pvr_user_job
-a_grid(void)
-{
-	struct pvr_user_job j;
-	memset(&j, 0, sizeof(j));
-	j.queue = PVR_USER_COMPUTE;
-	j.size = sizeof(j);
-	j.grid.list = PVR_HEAP_GENERAL_BASE + 0x20;
-	return j;
-}
-
 /* sent as the kernel sends: again after a step, for as long as it says later */
 static int
 submit(int i, struct pvr_user_job *j)
@@ -211,21 +112,6 @@ submit(int i, struct pvr_user_job *j)
 		fw_run(&share);
 	}
 	return why;
-}
-
-/* -- a compute "core": it only looks at what the kernel put in -- */
-static uint32_t grids;
-static bool
-core_grid(uint32_t cx, uint32_t body, uint32_t size)
-{
-	const uint64_t stack = m64(body + 0x20), borders = m64(body + 8) << 2, state = m64(body + 0x30);
-	uint64_t entry = 0;
-	CHECK(size == 128 && (stack & 0xff) == 0 && m64(body + 0x18) != 0 && m64(body + 0x10) == m64(body + 8));
-	CHECK(draw_walk(cx, stack, false, NULL) != 0 && draw_walk(cx, stack + 0x7ff, false, NULL) != 0 && draw_walk(cx, state + 0x3ff, false, NULL) != 0);
-	CHECK(state >= stack + 0x800 || state + 0x400 <= stack);
-	CHECK(draw_walk(cx, borders, false, &entry) != 0 && (entry >> 1 & 1) != 0);     /* read only */
-	grids++;
-	return true;
 }
 
 /* what a program says of a picture against what the kernel makes of it, and everything that is refused */
@@ -477,8 +363,8 @@ test_hang(void)
 	step(); step();
 	CHECK(fw.hung && pvr_client_job(&c[1], P(1)) == PVR_USER_DONE);
 	/* somebody else's number, then its own */
-	CHECK(!pvr_client_kill(&c[1], false, first, true) && c[1].hangs == 0 && !pvr_client_kill(&c[0], false, 999, true) && c[0].hangs == 0 && !c[0].draw.fragment.dead);
-	CHECK(pvr_client_kill(&c[0], false, first, true) && c[0].hangs == 1);
+	CHECK(!pvr_client_kill(&c[1], false, first, first) && c[1].hangs == 0 && !pvr_client_kill(&c[0], false, 999, 999) && c[0].hangs == 0 && !c[0].draw.fragment.dead);
+	CHECK(pvr_client_kill(&c[0], false, first, first) && c[0].hangs == 1);
 	CHECK(pvr_client_job(&c[0], P(1)) == PVR_USER_DONE && pvr_client_job(&c[0], P(2)) == PVR_USER_FAILED && pvr_client_job(&c[0], P(3)) == PVR_USER_FAILED && c[0].line[0].failed == 2);
 	flush(NULL);
 	/* the picture is over, its memory is not free: the firmware still has it */
@@ -503,7 +389,7 @@ test_hang(void)
 	fw.hang_job = c[0].compute.queue.id << 16 | 3;
 	CHECK(submit(0, &k) == 0 && submit(0, &k) == 0);
 	step();
-	CHECK(pvr_client_kill(&c[0], false, c[0].compute.queue.id, false) && c[0].hangs == 1);
+	CHECK(pvr_client_kill(&c[0], false, c[0].compute.queue.id, 0) && c[0].hangs == 1);
 	CHECK(pvr_client_job(&c[0], G(3)) == PVR_USER_FAILED && pvr_client_job(&c[0], G(4)) == PVR_USER_FAILED && c[0].line[1].failed == 2 && c[0].draw.phase == PVR_DRAW_OPEN && !c[0].draw.fragment.dead);
 	fw.hang_job = 0;
 	CHECK(submit(0, &k) == 0 && k.number == G(5));
@@ -513,10 +399,10 @@ test_hang(void)
 	fw.hold_write_back = true;
 	CHECK(submit(0, &k) == 0 && k.number == G(6));
 	step(); step();
-	CHECK(pvr_client_kill(&c[0], true, 0, true) && c[0].hangs == 1 && pvr_client_job(&c[0], G(6)) == PVR_USER_FAILED);
+	CHECK(pvr_client_kill(&c[0], true, 0, c[0].compute.queue.id) && c[0].hangs == 2 && pvr_client_job(&c[0], G(6)) == PVR_USER_FAILED);
 	fw.hold_write_back = false;
 	/* a restart: everybody's, and the new firmware is asked nothing about the old one's */
-	CHECK(pvr_client_kill(&c[1], true, 0, true) && c[1].hangs == 0);
+	CHECK(pvr_client_kill(&c[1], true, 0, c[0].compute.queue.id) && c[1].hangs == 0);
 	pvr_forget_power_lost(&forget); flush(NULL);
 	fw.n_contexts = 0; mem[(share.kccb_ctl + 4) / 4] = m(share.kccb_ctl);
 	pvr_client_restarted(&c[0]); pvr_client_restarted(&c[1]);
@@ -528,17 +414,17 @@ test_hang(void)
 	CHECK(pvr_client_job(&c[0], P(5)) == PVR_USER_DONE && pvr_client_job(&c[1], P(2)) == PVR_USER_DONE);
 	/* a firmware that never lets go */
 	fw.stubborn = true;
-	CHECK(pvr_client_kill(&c[0], false, c[0].draw.geometry.id, true) && c[0].hangs == 2);
+	CHECK(pvr_client_kill(&c[0], false, c[0].draw.geometry.id, c[0].draw.geometry.id) && c[0].hangs == 3);
 	for (int i = 0; i < 10; i++) step();
 	CHECK(c[0].draw.phase > PVR_DRAW_OPEN && pvr_client_busy(&c[0]) && !c[0].stuck);
 	fw.stubborn = false;
 	/* the sixteenth hang is the last */
 	while (c[0].hangs < 16) {
 		CHECK(submit(0, &j) == 0);
-		CHECK(pvr_client_kill(&c[0], false, c[0].draw.fragment.id, true));
+		CHECK(pvr_client_kill(&c[0], false, c[0].draw.fragment.id, c[0].draw.fragment.id));
 	}
 	CHECK(submit(0, &j) == PVR_CLIENT_ENDED && submit(0, &k) == PVR_CLIENT_ENDED && submit(1, &j) == 0);
-	CHECK(pvr_client_job(&c[0], P(5)) == PVR_USER_DONE && pvr_client_job(&c[0], P(2)) == PVR_USER_FAILED && pvr_client_job(&c[0], P(19)) == PVR_USER_FAILED);
+	CHECK(pvr_client_job(&c[0], P(5)) == PVR_USER_DONE && pvr_client_job(&c[0], P(2)) == PVR_USER_FAILED && pvr_client_job(&c[0], P(18)) == PVR_USER_FAILED);
 	(void)end(0); (void)end(1);
 	all_gone();
 }
@@ -574,7 +460,7 @@ test_end(void)
 		CHECK(submit(0, &j) == 0 && submit(0, &k) == 0);
 		pvr_client_end(&c[0]);
 		if (restart) step();
-		(void)pvr_client_kill(&c[0], true, 0, false);
+		(void)pvr_client_kill(&c[0], true, 0, 0);
 		flush(NULL);
 		if (restart) {
 			pvr_forget_power_lost(&forget); flush(NULL);
@@ -610,7 +496,7 @@ test_any(void)
 		CHECK(j.number == PVR_USER_JOB(q, c[0].line[q].sent));
 		if (rand() % 40 == 0 && c[0].hangs < 14) {
 			struct pvr_queue *u = rand() % 2 && c[0].compute.phase == PVR_COMPUTE_OPEN ? &c[0].compute.queue : &c[0].draw.fragment;
-			if (c[0].draw.phase == PVR_DRAW_OPEN || u != &c[0].draw.fragment) { CHECK(pvr_client_kill(&c[0], false, u->id, true)); flush(NULL); }
+			if (c[0].draw.phase == PVR_DRAW_OPEN || u != &c[0].draw.fragment) { CHECK(pvr_client_kill(&c[0], false, u->id, u->id)); flush(NULL); }
 		}
 		if (rand() % 3 == 0) step();
 		for (int i = 0; i < 2; i++) { CHECK(c[0].line[i].over >= over[i] && c[0].line[i].over <= c[0].line[i].sent && c[0].line[i].gone <= c[0].line[i].over); over[i] = c[0].line[i].over; }

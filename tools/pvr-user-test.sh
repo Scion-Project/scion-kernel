@@ -151,7 +151,8 @@ mistake pvr_client '		pvr_line_fail(&c->line[PVR_USER_PICTURES]);
 mistake pvr_client '		pvr_line_done(&c->line[PVR_USER_COMPUTE], c->compute.over);
 		pvr_line_fail' '		pvr_line_done(&c->line[PVR_USER_COMPUTE], c->compute.queue.done);
 		pvr_line_fail' 'a grid done whose memory was not written back'
-mistake pvr_client ' && !everyone && guilty;' ';' 'blamed for what others did'
+mistake pvr_client 'pvr_client_draws(c, culprit) || pvr_client_computes(c, culprit);' 'culprit != 0;' 'blamed for what others did'
+mistake pvr_client 'pvr_client_draws(c, culprit) || pvr_client_computes(c, culprit);' 'pvr_client_draws(c, culprit);' 'grids that hang not counted'
 mistake pvr_client '	pvr_draw_leave(&c->draw, false);
 	if (c->compute' '	pvr_draw_leave(&c->draw, true);
 	if (c->compute' 'a new firmware asked about old pictures'

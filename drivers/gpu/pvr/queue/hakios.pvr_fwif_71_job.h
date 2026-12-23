@@ -25,6 +25,7 @@
 #define PVR71_CX_STATE          0x10u           /* 16 bytes for a job of an engine that is interrupted */
 #define PVR71_CX_FLAGS          0x24u
 #define PVR71_CX_FLAGS_STOCK    0x2u            /* "has a deferral count" */
+#define PVR71_CX_DEADLINE       0x48u           /* ms a job may take before the firmware resets the core for it */
 #define PVR71_CX_WAITS_ON       0x60u           /* the fence it last found closed: an address and a value */
 #define PVR71_CX_MEMCTX         0x68u
 #define PVR71_CX_ID             0x6cu

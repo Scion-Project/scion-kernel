@@ -16,8 +16,6 @@
 /* the two contexts that draw are one block: the firmware goes from one to the other by the distance */
 #define PVR71_RC_GEOMETRY       0x0u
 #define PVR71_RC_FRAGMENT       PVR71_SZ_CONTEXT
-#define PVR71_CX_DEADLINE       0x48u           /* ms a job may take; a drawing context has none */
-#define PVR71_CX_NO_DEADLINE    0xffffffffu
 #define PVR71_CX_LISTS_STATE    0xf0u           /* geometry, 64-bit: where an interrupted job's lists are kept */
 #define PVR71_CX_TILER_STATE    0xf8u           /* ... and the tiler's part */
 #define PVR71_CX_PIXEL_STATE    0xf0u           /* fragment */

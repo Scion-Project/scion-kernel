@@ -192,7 +192,7 @@ test_open(void)
 	opened();
 	g = d.geometry.context; p = d.fragment.context;
 	CHECK(p == g + 0x1e0 && (g & 0xfff) == 0 && m(g + 0xe0) == 2 && m(p + 0xe0) == 3 && m(g + 0x6c) == 40 && m(p + 0x6c) == 41);
-	CHECK(m(g + 0x48) == 0xffffffff && m(p + 0x48) == 0xffffffff && f(g + 0x68) == vm.memctx && f(p + 0x68) == vm.memctx);
+	CHECK(m(g + 0x48) == 5000 && m(p + 0x48) == 5000 && f(g + 0x68) == vm.memctx && f(p + 0x68) == vm.memctx);
 	CHECK(m64(g + 0xf0) >> 32 == 0xeb && m64(g + 0xf8) >> 32 == 0xb8 && m64(p + 0xf0) == m64(g + 0xf8) + 0x2000);
 	CHECK(m(m(p) - 0x40000000u + 12) == 0x7fff && m(m(g) - 0x40000000u + 12) == 0x1fff);
 	CHECK(pvr_mmu_walk(&vm.mmu, m64(g + 0xf0), shift) != 0 && pvr_mmu_walk(&vm.mmu, m64(p + 0xf0) + 0x1fff, shift) != 0);
@@ -263,6 +263,10 @@ test_no_room(void)
 		why = pvr_draw_place(&d, &share, 100, 100, 0, &place);
 		CHECK(why == 0 || (why == PVR_DRAW_NO_ROOM && place == NULL));
 		CHECK((place != NULL) == (most == enough + 24 + 1));    /* 96 pages, and less than 16 KiB for tiles */
+		if (place == NULL) {                    /* what there was memory for is given back, the rest goes on */
+			for (int i = 0; i < 4; i++) { (void)pvr_draw_tidy(&d, &share); settle(); }
+			CHECK(!pvr_draw_tidy(&d, &share) && groups_out == enough && d.tiles[PVR_DRAW_TILES - 1].phase == PVR_TILES_NONE);
+		}
 		(void)end(true);
 	}
 	/* the reserved range's pages */
@@ -366,6 +370,20 @@ test_places(void)
 	CHECK(send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == PVR_DRAW_LATER && pvr_draw_tidy(&d, &share));
 	for (int i = 0; i < 10 && pvr_draw_tidy(&d, &share); i++) { run(); settle(); }
 	CHECK(!pvr_draw_tidy(&d, &share) && fw.n_cleaned == 2 && send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == 0 && n == 8);
+	(void)end(true);
+	/* of two that rest the smaller, wherever it is. The halves have regions of their own, before the ends they share */
+	opened();
+	CHECK(send(200, 200, 0, false, NO_WAITS, NO_WAITS, &n) == 0 && pvr_draw_place(&d, &share, 100, 100, 0, &t[0]) == 0 && t[0]->side == 4);
+	run();
+	CHECK(pvr_draw_place(&d, &share, 1, 1, 0, &u) == 0 && u == t[0] && pvr_draw_place(&d, &share, 200, 1, 0, &t[1]) == 0 && t[1]->side == 8 && t[1]->used == 1);
+	for (int i = 0; i < 2; i++) {
+		const struct pvr_tiles_turn one = pvr_tiles_turn(t[i]);
+		struct pvr_tiles_turn two;
+		pvr_tiles_taken(t[i], t[i]->used);
+		two = pvr_tiles_turn(t[i]);
+		CHECK(one.regions + two.regions == 2 * t[i]->memory_at.range.va + 0x1000 && one.regions != two.regions);
+		CHECK(m64(one.target + 0x98) == t[i]->memory_at.range.va + 0x2000 && m64(two.target + 0x98) == m64(one.target + 0x98));
+	}
 	(void)end(true);
 	/* the largest there is, and its memory behind its addresses */
 	opened();
@@ -496,6 +514,20 @@ test_messages(void)
 	(void)end(true);
 }
 
+/* done, "not yet", and an answer that is neither */
+static void
+test_let_go(void)
+{
+	static const struct { uint32_t answer; int is; } said[] = { { 1, PVR_LET_GO_DONE }, { 3, PVR_LET_GO_LATER }, { 5, PVR_LET_GO_NEVER }, { 2, PVR_LET_GO_NEVER }, { 0, PVR_LET_GO_LATER } };
+	fresh();
+	for (uint32_t i = 0; i < 5; i++) {
+		struct pvr_let_go g = { 0, false };
+		CHECK(pvr_let_go(&g, &io, &share, 0, 0x100000, flush) == PVR_LET_GO_LATER && g.asked);
+		mem[(share.kccb_rtn + g.slot * 4) / 4] = said[i].answer;
+		CHECK(pvr_let_go(&g, &io, &share, 0, 0x100000, flush) == said[i].is && g.asked == (said[i].is == PVR_LET_GO_LATER));
+	}
+}
+
 static void
 test_end(void)
 {
@@ -599,7 +631,8 @@ main(void)
 		test_full();
 		test_grow();
 		test_messages();
-		test_end();
+		test_let_go();
+	test_end();
 		test_sizes();
 		test_pictures();
 	}

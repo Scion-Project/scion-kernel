@@ -78,13 +78,8 @@ static inline int
 pvr_draw_context(struct pvr_draw *d, struct pvr_queue *q, uint32_t context, uint32_t bytes, uint32_t engine, uint32_t id,
     const char *name)
 {
-	const struct pvr_share_io *io = d->vm->mmu.pool->io;
-
-	if (pvr_queue_open_at(q, d->vm->mmu.pool, d->block + context, bytes, d->vm->memctx, engine, id, name, d->vm->mmu.flush) != 0) {
-		return PVR_MMU_FULL;
-	}
-	io->wr32(io->ctx, q->context + PVR71_CX_DEADLINE, PVR71_CX_NO_DEADLINE);
-	return PVR_MMU_OK;
+	return pvr_queue_open_at(q, d->vm->mmu.pool, d->block + context, bytes, d->vm->memctx, engine, id, name, d->vm->mmu.flush) == 0 ?
+	    PVR_MMU_OK : PVR_MMU_FULL;
 }
 
 static inline int
