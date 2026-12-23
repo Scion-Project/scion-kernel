@@ -113,6 +113,13 @@ driver LGA_RESTART
 	help    run that ends by itself (lga_restart_after=N seconds). lga_restart=0 turns it off. Nothing is written anywhere.
 	help    Not run on a phone
 
+driver LGA_WDT
+	file    bsd/dev/hakios.lga_wdt.c
+	default n
+	help    the Pixel 10's hardware watchdog, so that a kernel that hangs restarts the phone by itself: lga_wdt=N arms it
+	help    for N seconds (10 to 100) and a timer feeds it; lga_wdt_test=1 leaves it unfed, to see the restart come.
+	help    Nothing is touched without lga_wdt=. Not run on a phone
+
 driver LGA_I2C
 	file    bsd/dev/hakios.lga_i2c.c
 	requires LGA_CPM LGA_GPIO

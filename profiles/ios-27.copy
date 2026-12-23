@@ -293,6 +293,8 @@ drivers/soc/lga/i2c/hakios.lga_i2c.h bsd/dev/hakios.lga_i2c.h
 # (the zone's writer, for pexpert/arm/pe_serial.c's "sweet-ramlog")
 drivers/soc/lga/restart/hakios.lga_restart.c bsd/dev/hakios.lga_restart.c optional scion_frankel
 drivers/soc/lga/restart/hakios.lga_restart.h bsd/dev/hakios.lga_restart.h
+drivers/soc/lga/watchdog/hakios.lga_wdt.c bsd/dev/hakios.lga_wdt.c optional scion_frankel
+drivers/soc/lga/watchdog/hakios.google_wdt.h bsd/dev/hakios.google_wdt.h
 drivers/soc/pstore/hakios.pstore_ram.h pexpert/arm/hakios.pstore_ram.h
 drivers/soc/i2c/hakios.dw_i2c.h bsd/dev/hakios.dw_i2c.h
 drivers/soc/i2c/hakios.dw_i2c_regs.h bsd/dev/hakios.dw_i2c_regs.h

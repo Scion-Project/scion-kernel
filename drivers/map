@@ -436,6 +436,8 @@ soc/lga/i2c bsd/dev/hakios.lga_i2c.c
 soc/lga/i2c bsd/dev/hakios.lga_i2c.h
 soc/lga/restart bsd/dev/hakios.lga_restart.c
 soc/lga/restart bsd/dev/hakios.lga_restart.h
+soc/lga/watchdog bsd/dev/hakios.google_wdt.h
+soc/lga/watchdog bsd/dev/hakios.lga_wdt.c
 soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
