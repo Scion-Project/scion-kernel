@@ -426,6 +426,7 @@ LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsyst
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
 LGA_CAM	arg	lga_cam	User space	k	hakios.lga_camera.c	
+LGA_CAM_FACTORY	arg	lga_cam_factory	User space	k	hakios.lga_cam_factory.c	(also without the argument) no message to a module's memory for this
 LGA_CAM_FULL	arg	lga_cam_full	User space	k	hakios.lga_cam_live.c	
 LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
 LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through

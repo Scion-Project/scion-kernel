@@ -443,6 +443,7 @@ lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
 lga_cam	k
+lga_cam_factory	k
 lga_cam_full	k
 lga_cam_power	k
 lga_cam_smmu	k

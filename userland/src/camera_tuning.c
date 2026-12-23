@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "camera_factory.h"
 #include "camera_say.h"
 #include "camera_sensor.h"
 #include "camera_tuning.h"
@@ -95,6 +96,52 @@ load_numbered(struct isp *isp, uint32_t sensor)
 	}
 }
 
+/* what the raw frames say of each camera's shading: for as long as the program runs, whichever stream they were for */
+static struct camera_shading shadings[5];
+
+/* the module's own lights and shading, where the kernel has them: which of them were taken is said, none of the numbers */
+static void
+load_factory(struct isp *isp, const struct camera_sensor *s, const struct hakios_camera_frame *f)
+{
+	struct camera_factory c;
+	unsigned taken = 0;
+
+	if (camera_factory_read(f, &c)) {
+		taken = camera_factory_tune(isp->tuning, &c, f);
+		say("the %s's factory measurements: its lights %s, its shading %s", s->name, taken & 1 ? "taken" : c.white_good ?
+		    "too far from the model's, not taken" : "none", taken & 2 ? "taken" : c.grid_is ? "not taken" : "none");
+	}
+	if ((taken & 2) != 0 && shadings[s->sensor].judged && shadings[s->sensor].sum / shadings[s->sensor].weight < CAMERA_SHADING_LEAST) {
+		isp->tuning->lsc.lights = 0;            /* (known from before) */
+	}
+}
+
+static void
+check_shading(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw)
+{
+	const struct camera_sensor *s = camera_sensor_find(f);
+	float part;
+
+	/* four times a second: a view that is no other than the last does not count anyway */
+	if (s == NULL || shadings[s->sensor].frames++ % 8 != 0 || !camera_shading_see(&shadings[s->sensor], isp->tuning, f, raw) ||
+	    !camera_shading_judge(&shadings[s->sensor], &part)) {
+		return;
+	}
+	say("the %s's raw frames have %.2f of the module's shading, after %u views: %s", s->name, part, shadings[s->sensor].views,
+	    part < CAMERA_SHADING_LEAST ? "not corrected any more" : "corrected");
+	if (part < CAMERA_SHADING_LEAST) {
+		isp->tuning->lsc.lights = 0;
+		isp->lsc.on = false;
+	}
+}
+
+void
+camera_tune(struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, float lux, float cct)
+{
+	check_shading(isp, f, raw);
+	isp_tune(isp, lux, cct);
+}
+
 /*
  * A sensor that says its number: its own file (tools/camtuning-dng.py makes one from a DNG of the same phone), else its row of
  * the table. cam_colour= says otherwise: 0 no colour matrix, as before the table; 2 the guess that is no sensor's own.
@@ -112,10 +159,12 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 		if (isp_load_tuning(isp, path)) {
 			say("the %s's colour tuning from %s: %u colour matrices' lights, %u lens shadings'", s->name, path,
 			    isp->tuning->ccm.lights, isp->tuning->lsc.lights);
+			load_factory(isp, s, f);
 			return;
 		}
 		if ((isp->tuning = camera_sensor_tuning(s)) != NULL) {
 			say("the %s's colours from its published matrices (no %s), not measured on this phone", s->name, path);
+			load_factory(isp, s, f);
 			return;
 		}
 	}

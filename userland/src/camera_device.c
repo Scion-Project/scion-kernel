@@ -1638,7 +1638,7 @@ worker_settings(struct work *w, const struct hakios_camera_frame *f, const uint8
 	 */
 	w->lux = w->lux < 0 ? camera_lux_index(isp, f) : w->lux * 0.9f + camera_lux_index(isp, f) * 0.1f;
 	w->cct = w->cct < 0 ? camera_colour_temperature(isp) : w->cct * 0.97f + camera_colour_temperature(isp) * 0.03f;
-	isp_tune(isp, w->lux, w->cct);
+	camera_tune(isp, f, raw, w->lux, w->cct);
 	/* the telephoto's frames are already closer than the wide camera's by its lens's zoom; (the stand-in's frames: the same part of the scene as
 	 * the telephoto's would be) */
 	camera_frame_zoom(s->zoom, w->on_tele, w->want != s->camera->sensor, tele_lens(), tele_lens(), MAX_ZOOM,
