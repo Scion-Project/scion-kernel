@@ -5,13 +5,13 @@
 # origin/main) and in the working tree, compared line by line. A difference fails (it prints the first lines of each), unless
 # CAMSEQ_EXPECT_CHANGE=1: a pull request that changes the camera's behaviour on purpose says so (CI: the label
 # "camera behaviour change") and its traces' differences are its evidence. Each scenario of the working tree is also run twice:
-# the harness must be deterministic. And no scenario may write to a module's EEPROM (its calibration). An arm64 host only (the driver's inline assembly runs natively); elsewhere it says so and
-# passes.
+# the harness must be deterministic. And no scenario may write to a module's EEPROM (its calibration). An arm64 host only (the driver's inline assembly runs natively), or one with
+# an emulator (CAMSEQ_RUN, seq.sh); elsewhere it says so and passes.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-case $(uname -m) in
-arm64 | aarch64) ;;
+case ${CAMSEQ_RUN:+emulated}$(uname -m) in
+arm64 | aarch64 | emulated*) ;;
 *)
 	echo "camera-seq: skipped: this is $(uname -m), and the harness runs the driver natively on arm64"
 	exit 0
