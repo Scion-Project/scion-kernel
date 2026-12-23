@@ -17,6 +17,7 @@ enum pvr_start { PVR_START_WHATEVER, PVR_START_IMAGE, PVR_START_CLEAR };
 struct pvr_target_place {
 	uint64_t address;
 	uint32_t stride;                /* pixels a row, for images in rows; 0: in the core's order */
+	uint32_t width, height;         /* the level's, when it is larger than the picture; 0: they are the same */
 };
 
 struct pvr_picture_target {
@@ -52,6 +53,7 @@ struct pvr_picture_state {
 	struct pvr_picture_plane depth, stencil;
 	uint64_t depth_address, stencil_address;        /* memory again, whether stored or not */
 	uint32_t depth_bytes;
+	uint32_t depth_width, depth_height;             /* as struct pvr_target_place's */
 	float clear_depth;
 	uint8_t clear_stencil;
 };

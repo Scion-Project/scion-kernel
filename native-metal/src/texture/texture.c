@@ -2,6 +2,7 @@
 /* Textures with memory of their own. */
 #include "device/device.h"
 #include "held/held.h"
+#include "mm_texels.h"
 
 /* Textures: 2D, or 1D (a row: height 1; QuartzCore's lookup tables, N5), one sample, uncompressed one-plane colour
  * formats, linear; levels where the driver allocates the memory (the glass backdrop's 5-level target), one level over a
@@ -170,8 +171,9 @@ mo_texture_bytes(NmbDevice *d, const struct NmbTextureDescriptor *desc)
    if (desc->type == 4 /* MTLTextureType2DMultisample */)
       return mm_image_size_msaa(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
                                 (unsigned)desc->samples);
-   if (desc->levels > 1)
-      return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, (unsigned)desc->levels);
+   if (desc->levels > 1 || !mm_image_in_rows(desc->format, 1))
+      return mm_image_size(desc->format, (uint32_t)desc->width, (uint32_t)desc->height,
+                           desc->levels > 1 ? (unsigned)desc->levels : 1);
    return pitch * ((desc->height + bh - 1) / bh); /* rows of blocks */
 }
 
