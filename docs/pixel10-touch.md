@@ -54,7 +54,7 @@ The bus is wired to both the main CPU and the always-on core (AoC), and only one
   256 reads and after every failed read. On SPI's, it reads, whatever the AoC said. On another one, all fingers are lifted, nothing is
   sent, and the AoC is asked every 500 ms; the pads are put back on SPI only after it said yes.
 
-`tools/lga-touch-test.sh` plays all of this against a made-up core: 16 scenarios, and 30 mistakes each caught. In the log:
+`tools/lga-touch-test.sh` plays all of this against a made-up core: 16 scenarios, and 31 mistakes each caught. In the log:
 
 | It says | It means |
 |---|---|

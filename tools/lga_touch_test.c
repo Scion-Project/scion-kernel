@@ -402,7 +402,7 @@ static void at_last(void)
 {
 	CHECK(back == 1 && reads_last_second > 200 && downs == 2 && ups == 2);
 	CHECK(said("every finger lifted") == 1);
-	CHECK(said("error -16") >= 1);
+	CHECK(said("error -16") == 1);
 }
 
 /* refused, but the pads are SPI's: the reading goes on, and the core is not pestered */

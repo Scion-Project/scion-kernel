@@ -77,6 +77,7 @@ mistake $B 'return os_atomic_xchg(&settle, 0, acquire) != 0;' 'return settle != 
 mistake $B '++last_id' 'last_id' 'every question the same id'
 mistake $B 'for (; now < end; now = now_ms()) {' 'if (now < end) {' 'the first message taken for the answer or none'
 mistake $B '		if (why == NULL || said == TBN_NO) {' '		if (why == NULL) {' 'asked three times after a no'
+mistake $B '			if (error != last_error) {' '			if (true) {' 'a no said twice a second'
 mistake $B '#define TRIES           3u' '#define TRIES           1u' 'asked once'
 mistake $B '#define ANSWER_MS       500u' '#define ANSWER_MS       5000u' 'five seconds for an answer'
 mistake $B '	if (port == NULL) {

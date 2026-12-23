@@ -467,7 +467,7 @@ jobs:
         run: sh tools/cs35l43-test.sh
       - name: The FT3683U touch chip as the Pixel 10's (hakios.ft3683u.h, hakios.ft3683u_touch.h) against a model that counts anything but a read, with bad checksums, silence and reports that make no sense, fingers followed through both report formats, and forty-two mistakes each caught (sanitizers)
         run: sh tools/ft3683u-test.sh
-      - name: The Pixel 10's touch driver and its question to the always-on core about the bus (hakios.lga_touch.c, hakios.lga_touch_bus.c, hakios.tbn_msg.h) as they are, against a core that gives the bus, keeps it, takes it, is silent and starts again, and thirty mistakes each caught (sanitizers)
+      - name: The Pixel 10's touch driver and its question to the always-on core about the bus (hakios.lga_touch.c, hakios.lga_touch_bus.c, hakios.tbn_msg.h) as they are, against a core that gives the bus, keeps it, takes it, is silent and starts again, and thirty-one mistakes each caught (sanitizers)
         run: sh tools/lga-touch-test.sh
       - name: The last battery report kept for the ios-27 tree's power source on the Pixel 10 (hakios.battery_latest.h) - what can be a battery, when it goes stale, the units, charging against full - and thirty mistakes each caught (sanitizers)
         run: sh tools/battery-latest-test.sh

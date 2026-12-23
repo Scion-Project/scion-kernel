@@ -23,6 +23,7 @@
 static struct lga_aoc_port *port;
 static uint32_t settle, news;           /* the bus is to be asked for; something came in. Both set on the AoC driver's thread */
 static uint32_t last_id;
+static int32_t last_error;              /* so that a no is said once, however often it is asked */
 
 static void
 online(__unused void *ctx, bool on)
@@ -92,10 +93,14 @@ ask_once(enum tbn_said *said)
 		}
 		*said = n == 0 ? TBN_OTHER : tbn_said(in, n, last_id, &error);
 		if (*said == TBN_YES) {
+			last_error = 0;
 			return NULL;
 		}
 		if (*said == TBN_NO) {
-			say("lga_touch: the always-on core keeps the touch screen's bus, error %d\n", error);
+			if (error != last_error) {
+				say("lga_touch: the always-on core keeps the touch screen's bus, error %d\n", error);
+			}
+			last_error = error;
 			return "the always-on core does not give the bus";
 		}
 		/* a reset said now is from before the question's answer: the answer still counts */
