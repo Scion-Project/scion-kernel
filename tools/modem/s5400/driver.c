@@ -71,6 +71,9 @@ block_wiped(void)
 	return !s5400_given(shared + 0x82c, S5400_HANDOVER_SIZE);
 }
 
+/* a run whose failed checks are in the totals. Not 1: a sanitizer that ends a run says 1, and that is in no total */
+#define COUNTED 7
+
 /* one run in a process of its own; `look` is what is asked of it at its end */
 static void
 run(struct setting s, void (*look)(bool ended))
@@ -90,12 +93,12 @@ run(struct setting s, void (*look)(bool ended))
 		totals[0] += checks;
 		totals[1] += failed;
 		fflush(stdout);
-		_exit(failed != 0);
+		_exit(failed != 0 ? COUNTED : 0);
 	}
 	int status;
 
 	(void)wait(&status);
-	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 1)) {
+	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != COUNTED)) {
 		printf("%s: the run itself broke\n", s.name);
 		totals[1]++;
 	} else if (WEXITSTATUS(status) != 0) {

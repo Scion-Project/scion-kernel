@@ -361,7 +361,7 @@ jobs:
           sh tools/modem/f2fsro-test.sh
       - name: The Pixel 10's modem as plain C (drivers/modem/s5400's headers, hakios.sit.h, hakios.pktproc.h) - its image's table and download, the block it is handed, its radio's row, its file requests, telephony, the GPS chip's firmware, the link's sleep, frames and packet rings, what a program may ask and what waits for it - and seventy mistakes each caught (sanitizers)
         run: sh tools/modem/s5400-codec-test.sh
-      - name: The Pixel 10's modem driver, whole, on a made-up phone with a made-up modem - every step and refusal, crashes, a modem that writes anything; no power or radio without leave, no partition written, nothing of the owner's in the log; a program that has the telephone through /dev/scion-modem - and sixty-four mistakes each caught (sanitizers)
+      - name: The Pixel 10's modem driver, whole, on a made-up phone with a made-up modem - every step and refusal, crashes, a modem that writes anything; no power or radio without leave, no partition written, nothing of the owner's in the log; a program that has the telephone through /dev/scion-modem - and sixty-three mistakes each caught (sanitizers)
         run: |
           [ -f /usr/include/zlib.h ] || { sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev; }
           sh tools/modem/s5400-test.sh

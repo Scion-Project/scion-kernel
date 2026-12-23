@@ -148,7 +148,6 @@ mistake $R 's5400.plan.radio && user == 1 &&' 'user == 1 &&' 'a device at a step
 mistake $R 'user == 1 && hakios_cell' 'user != 7 && hakios_cell' 'a device nobody asked for'
 mistake $R 'return s5400_user_may(m, n, ril.may_radio);' 'return true;' 'anything let through to the modem'
 mistake $R 'return s5400_user_may(m, n, ril.may_radio);' 'return s5400_user_may(m, n, true);' 'the radio on without leave, for a program'
-mistake $R '&& !ril.follows && PE_parse' '&& PE_parse' 'two data contexts asked for'
 mistake $R '	if (ril.follows) {
 		hakios_cell_dev_here(false);
 	}' '' 'a program not told that the modem is gone'

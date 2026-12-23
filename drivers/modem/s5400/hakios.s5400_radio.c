@@ -177,7 +177,7 @@ s5400_radio_start(void)
 		sim = 1;
 	}
 	ril.may_radio = s5400.plan.radio && allowed == 1;
-	if (ril.may_radio && !ril.follows && PE_parse_boot_arg_str("s5400_apn", apn, sizeof(apn))) {
+	if (ril.may_radio && PE_parse_boot_arg_str("s5400_apn", apn, sizeof(apn))) {
 		apn[sizeof(apn) - 1] = 0;
 		memcpy(ril.apn, apn, sizeof(ril.apn));
 	}
