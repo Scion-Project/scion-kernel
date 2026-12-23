@@ -470,6 +470,8 @@ jobs:
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
       - name: The USB gadget's CDC-ACM descriptors and control requests (hakios.usb_acm.h) hold together (sanitizers)
         run: sh tools/usb-acm-test.sh
+      - name: The root whose writes stay in memory (hakios.overlay.h) against a plain copy of the disk, and the disk on the USB cable (hakios.usb_disk.h, tools/usb-disk.py) with its answers lost, cut, late and broken - planted mistakes caught (sanitizers)
+        run: sh tools/overlay-test.sh && bash tools/usb-disk-test.sh
       - name: How each SoC sets its DWC3 up as a USB device (hakios.dwc3_tune.h) - the Galaxy S9's registers get what they got before the table, the Tensor G5's the values of its 19.2 MHz clock, never a USB host; twenty-one mistakes each caught (sanitizers)
         run: sh tools/dwc3-tune-test.sh
       - name: The Galaxy S9's flashlight (hakios.s2mpb02_flash.h) writes only the S2MPB02's torch bits, never the cameras' supplies, the flash current or more than 60 mA, and goes dark on time and when hot (sanitizers)

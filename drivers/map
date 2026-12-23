@@ -71,6 +71,9 @@ virtio   bsd/dev/hakios.virtio_input.c
 
 storage/ufs/disk bsd/dev/hakios.ufs.c
 storage/ufs/host bsd/dev/hakios.ufshc.c
+storage/overlay bsd/dev/hakios.overlay_dev.c
+storage/overlay bsd/dev/hakios.overlay_dev.h
+storage/overlay bsd/dev/hakios.overlay.h
 storage/ufs/disk bsd/dev/hakios.ufs_check.c
 storage/ufs/disk bsd/dev/hakios.ufs_data.c
 storage/ufs/disk bsd/dev/hakios.ufs_dev.c
@@ -595,6 +598,9 @@ usb/function bsd/dev/hakios.usb_swipe.c
 usb/function bsd/dev/hakios.usb_function.h
 usb/function bsd/dev/hakios.usb_peers.h
 usb/function bsd/dev/hakios.usb_acm.h
+usb/function bsd/dev/hakios.usb_disk.c
+usb/function bsd/dev/hakios.usb_disk.h
+usb/function bsd/dev/hakios.usb_disk_dev.h
 usb/exynos   bsd/dev/hakios.exynos_usb.c
 usb/exynos   bsd/dev/hakios.exynos_usb_tune.h
 usb/lga      bsd/dev/hakios.lga_usb.c

@@ -13,6 +13,10 @@
  * Linux binds cdc_acm to it (/dev/ttyACM0), macOS AppleUSBCDCACM (/dev/cu.usbmodem*), Windows 10 and later
  * usbser.sys. Protocol 0 (no AT commands) keeps modem managers from talking to it as a modem.
  *
+ * With disk set (usb_disk=1) the device has a third interface, of the vendor's class, for the disk a computer serves over the cable
+ * (hakios.usb_disk.h): bulk OUT 0x03 and bulk IN 0x83. Then the class is each interface's, the serial port's two are bound together by an
+ * interface association, and the product number is another one, so that no host takes the one device for the other.
+ *
  * The identity is pid.codes' test VID/PID (0x1209/0x0001): for development only, never to be shipped.
  *
  * Sources: the USB 2.0 specification, chapter 9 (requests, descriptors); the USB CDC 1.2 and PSTN 1.2
@@ -33,13 +37,17 @@
 
 #define USBACM_VID              0x1209  /* pid.codes */
 #define USBACM_PID              0x0001  /* pid.codes' test PID: development only */
+#define USBACM_PID_DISK         0x0002  /* with the disk */
 #define USBACM_EP0_MPS          64
 #define USBACM_EP_OUT           0x01
 #define USBACM_EP_IN            0x81
 #define USBACM_EP_NOTIFY        0x82
+#define USBACM_EP_DISK_OUT      0x03
+#define USBACM_EP_DISK_IN       0x83
 #define USBACM_HS_BULK          512
 #define USBACM_FS_BULK          64
 #define USBACM_CONFIG_LEN       67
+#define USBACM_DISK_LEN         (8 + 9 + 7 + 7)
 #define USBACM_STRINGS          5
 
 /* what the controller is to do with a setup packet */
@@ -74,7 +82,8 @@ struct usbacm {
 	uint8_t         config;
 	uint16_t        lines;          /* DTR bit 0, RTS bit 1 */
 	uint8_t         line_coding[7]; /* dwDTERate (LE), bCharFormat, bParityType, bDataBits */
-	uint8_t         halted;         /* bit 0: 0x01, bit 1: 0x81, bit 2: 0x82 */
+	uint8_t         halted;         /* bit 0: 0x01, bit 1: 0x81, bit 2: 0x82, bit 3: 0x03, bit 4: 0x83 */
+	bool            disk;           /* the third interface: set after usbacm_init(), before the link is up */
 	uint8_t         out_request;    /* the request whose OUT data stage is under way, 0 if none */
 	const char      *strings[USBACM_STRINGS];      /* 1-4 used; ASCII */
 	uint8_t         buf[256];       /* answers are built here */
@@ -131,6 +140,29 @@ usbacm_config_desc(uint8_t *out, bool high_speed, uint8_t type)
 	return sizeof(d);
 }
 
+/* the same with the disk's interface: USBACM_CONFIG_LEN + USBACM_DISK_LEN bytes */
+static inline size_t
+usbacm_config_desc_disk(uint8_t *out, bool high_speed, uint8_t type)
+{
+	uint16_t bulk = high_speed ? USBACM_HS_BULK : USBACM_FS_BULK;
+	const uint8_t iad[8] = { 8, 11, 0, 2, 0x02, 0x02, 0x00, 0 };    /* interfaces 0 and 1 are one function: CDC, ACM */
+	const uint8_t disk[USBACM_DISK_LEN - 8] = {
+		9, 4, 2, 0, 2, 0xff, 0x53, 0x01, 0,                     /* interface 2: the vendor's own */
+		7, 5, USBACM_EP_DISK_OUT, 2, (uint8_t)(bulk & 0xff), (uint8_t)(bulk >> 8), 0,
+		7, 5, USBACM_EP_DISK_IN, 2, (uint8_t)(bulk & 0xff), (uint8_t)(bulk >> 8), 0,
+	};
+	uint8_t acm[USBACM_CONFIG_LEN];
+
+	(void)usbacm_config_desc(acm, high_speed, type);
+	acm[2] = USBACM_CONFIG_LEN + USBACM_DISK_LEN;
+	acm[4] = 3;
+	memcpy(out, acm, 9);
+	memcpy(out + 9, iad, sizeof(iad));
+	memcpy(out + 9 + sizeof(iad), acm + 9, sizeof(acm) - 9);
+	memcpy(out + sizeof(iad) + sizeof(acm), disk, sizeof(disk));
+	return USBACM_CONFIG_LEN + USBACM_DISK_LEN;
+}
+
 /* a string descriptor of ASCII text (UTF-16LE), at most cap bytes; its length */
 static inline size_t
 usbacm_string_desc(uint8_t *out, size_t cap, const char *ascii)
@@ -149,7 +181,17 @@ usbacm_string_desc(uint8_t *out, size_t cap, const char *ascii)
 static inline uint8_t
 usbacm_ep_bit(uint8_t ep)
 {
-	return ep == USBACM_EP_OUT ? 1 : ep == USBACM_EP_IN ? 2 : ep == USBACM_EP_NOTIFY ? 4 : 0;
+	return ep == USBACM_EP_OUT ? 1 : ep == USBACM_EP_IN ? 2 : ep == USBACM_EP_NOTIFY ? 4 :
+	       ep == USBACM_EP_DISK_OUT ? 8 : ep == USBACM_EP_DISK_IN ? 16 : 0;
+}
+
+/* an endpoint the device has as it is */
+static inline uint8_t
+usbacm_has_ep(const struct usbacm *s, uint8_t ep)
+{
+	uint8_t bit = usbacm_ep_bit(ep);
+
+	return bit >= 8 && !s->disk ? 0 : bit;
 }
 
 static inline void
@@ -188,11 +230,11 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			if (recipient == 0) {
 				s->buf[0] = 1;  /* self-powered */
 			} else if (recipient == 1) {
-				if (s->config == 0 || index > 1) {
+				if (s->config == 0 || index > (s->disk ? 2 : 1)) {
 					break;
 				}
 			} else if (recipient == 2) {
-				uint8_t bit = usbacm_ep_bit((uint8_t)index);
+				uint8_t bit = usbacm_has_ep(s, (uint8_t)index);
 
 				if ((index & 0x7f) != 0 && (bit == 0 || s->config == 0)) {
 					break;
@@ -211,7 +253,7 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			if (recipient == 0 && value == 1) {     /* DEVICE_REMOTE_WAKEUP: not offered, accepted as no-op */
 				r->action = USBACM_STATUS;
 			} else if (recipient == 2 && value == 0) {  /* ENDPOINT_HALT */
-				uint8_t bit = usbacm_ep_bit((uint8_t)index);
+				uint8_t bit = usbacm_has_ep(s, (uint8_t)index);
 
 				if ((index & 0x7f) == 0) {
 					r->action = USBACM_STATUS;      /* ep0's halt clears itself */
@@ -249,7 +291,15 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			}
 			switch (dtype) {
 			case 1:
-				usbacm_in(r, usbacm_device_desc, sizeof(usbacm_device_desc), length);
+				memcpy(s->buf, usbacm_device_desc, sizeof(usbacm_device_desc));
+				if (s->disk) {
+					s->buf[4] = 0xef;       /* the class is each interface's, with associations */
+					s->buf[5] = 0x02;
+					s->buf[6] = 0x01;
+					s->buf[10] = USBACM_PID_DISK & 0xff;
+					s->buf[11] = USBACM_PID_DISK >> 8;
+				}
+				usbacm_in(r, s->buf, sizeof(usbacm_device_desc), length);
 				break;
 			case 2:
 			case 7:
@@ -257,7 +307,7 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 					break;
 				}
 				/* 7, other speed: the configuration at the speed this is not running at */
-				n = usbacm_config_desc(s->buf, dtype == 2 ? s->high_speed : !s->high_speed, dtype);
+				n = (s->disk ? usbacm_config_desc_disk : usbacm_config_desc)(s->buf, dtype == 2 ? s->high_speed : !s->high_speed, dtype);
 				usbacm_in(r, s->buf, n, length);
 				break;
 			case 3:
@@ -270,7 +320,13 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 				break;
 			case 6:
 				/* a high-speed capable device answers it at either speed */
-				usbacm_in(r, usbacm_qualifier_desc, sizeof(usbacm_qualifier_desc), length);
+				memcpy(s->buf, usbacm_qualifier_desc, sizeof(usbacm_qualifier_desc));
+				if (s->disk) {
+					s->buf[4] = 0xef;
+					s->buf[5] = 0x02;
+					s->buf[6] = 0x01;
+				}
+				usbacm_in(r, s->buf, sizeof(usbacm_qualifier_desc), length);
 				break;
 			default:                        /* BOS (15) and the rest: not had */
 				break;
@@ -295,14 +351,14 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			r->action = USBACM_STATUS;
 			break;
 		case 0x0a:                      /* GET_INTERFACE */
-			if (!in || recipient != 1 || s->config == 0 || index > 1 || length < 1) {
+			if (!in || recipient != 1 || s->config == 0 || index > (s->disk ? 2 : 1) || length < 1) {
 				break;
 			}
 			s->buf[0] = 0;
 			usbacm_in(r, s->buf, 1, length);
 			break;
 		case 0x0b:                      /* SET_INTERFACE: alternate 0 only */
-			if (in || recipient != 1 || s->config == 0 || index > 1 || value != 0 || length != 0) {
+			if (in || recipient != 1 || s->config == 0 || index > (s->disk ? 2 : 1) || value != 0 || length != 0) {
 				break;
 			}
 			r->action = USBACM_STATUS;
