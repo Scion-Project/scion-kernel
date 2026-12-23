@@ -20,6 +20,10 @@ it. With both on the root, the kernel (`hakios.bcm4361_bt.c`, xnu-12377) waits u
 Wi-Fi to read the module from the chip's OTP and takes that module's patch; `bt_module=` names it outright. Written on 17
 November and not yet run on a phone. Where the three jobs were before the first run is kept in `/usr/local/share/scion/audio-bt-jobs.plist` for `undo`.
 
+The Pixel 10 has a step of its own, `steps.d/92-bt.sh`, off unless `ENABLE_BT=1`: the same two scripts with `BT_ONLY=1`, which leaves out the
+S9's sound, patches and `N104AP` scripts and takes `D73AP`'s. `BT_SOUND=1` adds audiomxd and `/System/Library/Audio`.
+`bt-step-test.sh` runs it on a made-up root ([pixel10-bluetooth.md](../../../docs/pixel10-bluetooth.md)). Not run on a phone.
+
 What the step does:
 - `/System/Library/Audio` from the user's own IPSW if the root lacks it (stage-ios-root.sh leaves it out; it has the
   HAL plug-ins, among them Apple's `BTAudioHALPlugin.driver` for A2DP/HFP, the tunings and the UI sounds).

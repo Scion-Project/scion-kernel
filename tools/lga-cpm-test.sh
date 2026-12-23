@@ -3,8 +3,10 @@
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
 # clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it,
-# hakios.cpm_rail_on.h the few supplies ever turned on; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
-# under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
+# hakios.cpm_rail_on.h the few supplies ever turned on, hakios.cpm_cam.h the cameras' pads, supply and clocks,
+# hakios.cpm_thermal.h temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings,
+# hakios.cpm_speed.h the speed tables; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on
+# this machine: tools/lga_cpm_test.c built against them under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.
@@ -52,6 +54,7 @@ mistake hakios.cpm_call.h '	mba_q_restart(&c->resp);
 	c->seq = CPM_SEQ_FIRST;' '	c->seq = CPM_SEQ_FIRST;' 'the response slots not counted from 0 after a start'
 mistake hakios.cpm_call.h 'c->token = (uint8_t)((c->token + 1) % CPM_TOKENS);' '(void)c;' 'the same token for every request'
 mistake hakios.cpm_ops.h 'running ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, CPM_CLK_GATE, polls' 'running ? CPM_CLK_PREPARE : CPM_CLK_UNPREPARE, 0, polls' 'a clock switched without saying which of its gates'
+mistake hakios.cpm_ops.h 'CPM_LPCM_SET_LEVEL, lpcm, level' 'CPM_LPCM_SET_LEVEL, level, lpcm' 'a block and its level swapped'
 mistake hakios.cpm_ops.h 'CPM_LPCM_SET_PD, group, id, on ? 1 : 0' 'CPM_LPCM_SET_PD, id, group, on ? 1 : 0' 'a power domain and its subsystem swapped'
 mistake hakios.cpm_ops.h 'if (r[1] != (on ? CPM_LPB_PWRUP_STARTED : CPM_LPB_PWRDN_STARTED)) {' 'if (0) {' 'a failed power switch waited for'
 mistake hakios.cpm_ops.h 'return "the CPM started switching the subsystem and never reported the end";' 'return NULL;' 'a power-up whose end never came counted as done'
@@ -91,4 +94,51 @@ mistake $T '#define CPM_PMIC_RAIL_SWITCH    2' '#define CPM_PMIC_RAIL_SWITCH    
 mistake $T '| rail, 1, 0 };' '| rail, 0, 0 };' 'turned off'
 mistake $T '		why = cpm_pmic_status(r[0] >> 24);' '		(void)r;' 'a refusal taken for done'
 mistake $T 'return why != NULL || on ? why :' 'return true ? why :' 'a supply that stays off taken for on'
+mistake hakios.cpm_cam.h 'pad == CPM_CAM_PAD_BUCK;' 'pad == 10 || pad == CPM_CAM_PAD_BUCK;' "a pad that is not the cameras'"
+mistake hakios.cpm_cam.h 'why = cpm_cam_set(c, CPM_PMIC_PAD, CPM_CAM_PAD_DIRECTION, pad, 1, polls);' 'why = NULL;' 'the level of an input set'
+mistake hakios.cpm_cam.h 'if (why == NULL && (!is.output || is.high != high)) {' 'if (0) {' 'a pad that did not move not noticed'
+mistake hakios.cpm_cam.h 'selector != CPM_PMIC_LDO1S_STEP' 'selector == 0' "another supply set, its number three off"
+mistake hakios.cpm_cam.h '#define CPM_CAM_IO_SELECTOR     65' '#define CPM_CAM_IO_SELECTOR     75' 'the interface supply at 1.95 V'
+mistake hakios.cpm_cam.h 'return "the cameras'"'"' interface supply is on at another voltage: left alone";' ';' 'its voltage changed while it is on'
+mistake hakios.cpm_cam.h 'why = "the cameras'"'"' interface supply did not take 1.85 V: not switched on";' '' 'switched on at a voltage it did not take'
+mistake hakios.cpm_cam.h '#define CPM_CAM_MCLK_HZ         24576000u' '#define CPM_CAM_MCLK_HZ         24000000u' "the sensors' clock at the usual rate, not this phone's"
+mistake hakios.cpm_cam.h 'case 6: id = 0x2c; break;' 'case 6: id = 0x2b; break;' "the telephoto's clock the one before it"
+T=hakios.cpm_thermal.h
+S=hakios.cpm_thermal_set.h
+mistake $T '#define CPM_SVC_THERMAL                 0x15' '#define CPM_SVC_THERMAL                 0x16' 'temperatures asked of another service'
+mistake $T '#define CPM_THERMAL_NTC_READ            9' '#define CPM_THERMAL_NTC_READ            16' "a thermistor's average read"
+mistake $T '(uint32_t)which << 16 | (uint32_t)what << 8 | cmd' '(uint32_t)which << 8 | (uint32_t)what << 16 | cmd' 'the zone where the parameter is'
+mistake $T 'switch ((int8_t)(word >> 24)) {' 'switch ((int8_t)(word >> 8)) {' 'the status looked for in another byte'
+mistake hakios.cpm_call.h 'c->caps += (msg[1] & 0xff) == CPM_THERMAL_NOTICE_CPU;' 'c->caps++;' 'every notice taken for one about the CPU'
+mistake hakios.cpm_call.h '		if (cpm_thermal_notice(c, msg)) {
+			continue;
+		}' '' 'notices kept in the place of the end of a power-up'
+mistake hakios.cpm_call.h '|| CPM_HDR_DST(msg[0]) != CPM_AP_THERMAL) {' ') {' 'the end of a power-up taken for a notice'
+mistake hakios.cpm_call.h '		if (cpm_thermal_notice(c, msg)) {
+			continue;               /*' '		if (0) {
+			continue;               /*' 'a caller kept waiting for as long as there are notices'
+mistake $T 'why == cpm_thermal_is_off || why == cpm_thermal_not_ready ||' 'why == cpm_thermal_is_off ||' 'an idle GPU taken for a broken sensor'
+mistake $T 'why = cpm_thermal_status(r[0]);' '(void)cpm_thermal_status;' 'a refusal taken for a temperature'
+mistake $T '*value = (uint16_t)r[1];' '*value = (uint16_t)(r[1] >> 16);' 'the other half of the word'
+mistake $T 'zone < CPM_THERMAL_ZONES ?' 'zone <= CPM_THERMAL_ZONES ?' 'a zone there is not'
+mistake $T 'ntc < CPM_THERMAL_NTCS ?' 'ntc <= CPM_THERMAL_NTCS ?' 'a thermistor there is not'
+mistake $S 'return why != NULL ? why : cpm_thermal_status(r[0]);' 'return why;' 'refused settings taken for taken'
+mistake $S 'for (unsigned i = 0; why == NULL && i <' 'for (unsigned i = 0; i <' 'going on after a refusal'
+mistake $S '#define CPM_THERMAL_NTC_ENABLE          8' '#define CPM_THERMAL_NTC_ENABLE          7' "the sensors' own switch"
+mistake $S '#define CPM_THERMAL_SET_TRIP_TEMP       3' '#define CPM_THERMAL_SET_TRIP_TEMP       2' 'a made-up temperature set'
+mistake $S 'CPM_THERMAL_EARLY_K_P = 4,' 'CPM_THERMAL_EARLY_K_P = 3,' 'the gain in the wrong parameter'
+mistake $S '(uint32_t)v[6] << 16 | (uint32_t)v[7] << 24, polls);' '(uint32_t)v[7] << 16 | (uint32_t)v[6] << 24, polls);' 'two trips swapped'
+mistake $S 'CPM_THERMAL_SET_TRIP_HYST, zone, s->hyst_c' 'CPM_THERMAL_SET_TRIP_HYST, zone, s->trip_c' 'the trips as their hysteresis'
+mistake hakios.cpm_thermal_stock.h '{ 20, 80, 85, 95, 97, 107, 102, 115 }' '{ 20, 80, 85, 95, 97, 107, 102, 120 }' 'the last trip of the big core raised'
+mistake hakios.cpm_thermal_stock.h '{ "BIG", 5, PI_ALL,' '{ "BIG", 5, PI_ALL | 0x04,' 'a table asked for that nobody gave'
+V=hakios.cpm_speed.h
+mistake $V '(uint32_t)step << 24 | (uint32_t)domain << 16' '(uint32_t)domain << 24 | (uint32_t)step << 16' 'the domain where the step is'
+mistake $V '(uint16_t)(word & 0x3fff)' '(uint16_t)(word & 0x7fff)' 'the usable bit taken for speed'
+mistake $V '(word >> 14 & 1) != 0' '(word >> 30 & 1) != 0' 'a speed that is fused off taken for usable'
+mistake $V 'i + 1 < t->steps' 'i < t->steps' 'a step past the end of the table'
+mistake $V 't->step[i] = cpm_speed_step_of(r[1]);' 't->step[i] = cpm_speed_step_of(r[2]);' 'every speed in its neighbour'"'"'s place'
+mistake $V 'domains = r[0] & 0xff;' 'domains = r[1] & 0xff;' 'the count looked for in another word'
+mistake $V 't[i].steps == 0 || t[i].steps > CPM_SPEED_STEPS' 't[i].steps == 0 || t[i].steps > CPM_SPEED_STEPS + 1' 'more steps than there is room for'
+mistake $V 'domains == 0 || domains > CPM_SPEED_DOMAINS' 'domains > CPM_SPEED_DOMAINS' 'no clock domain at all believed'
+mistake $V '		t[i].found = false;' '		(void)t;' 'a table of an earlier answer taken for one that is there'
 echo "lga-cpm-test: $n mistakes, all caught"

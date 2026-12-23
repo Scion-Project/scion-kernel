@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "hakios.lga_pcie_smmu.h"
 #include "hakios.pci_cfg.h"
 
 struct hakios_lga_pcie_endpoint {
@@ -23,6 +24,7 @@ struct hakios_lga_pcie_want {
 	bool mastering;                         /* step 5: the endpoint may read and write memory at once; false: its driver says when */
 	const void *phy_table;                  /* the phone's own laguna_pcie_phy_fw.bin, or NULL: the PHY's ROM alone */
 	size_t phy_table_length;
+	uint8_t speed;                          /* the generation the link is trained to at most, or 0: the port's own (hakios.lga_pcie_ports.h) */
 };
 
 /*
@@ -33,6 +35,9 @@ const char *hakios_lga_pcie_bring_up(unsigned port, const struct hakios_lga_pcie
 
 /* mastering off, the link stopped, PERST# low, the endpoint's power off, the port's resets held and its domain off */
 void hakios_lga_pcie_down(unsigned port);
+
+/* what the SMMU in front of the ports does with a chip's reads and writes now, read and said as `who`'s; it is never written */
+enum lga_pcie_smmu hakios_lga_pcie_smmu(const char *who, const char *when);
 
 /* false until the port's endpoint is there with memory decoding on */
 bool hakios_lga_pcie_endpoint(unsigned port, struct hakios_lga_pcie_endpoint *ep);

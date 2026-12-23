@@ -16,6 +16,10 @@
 #                         and of mobile's preferences. bluetoothd takes the S9's BCM4361 for a controller with Apple's scan core
 #                         and LP core; at a scan's start it asks the LP core's statistics (0xFE3B), which this chip refuses,
 #                         and restarts (reason 701) every 30 s. With the overrides it stays up (phone 1, 17 November)
+#   BT_ONLY=1             Bluetooth without the S9's sound (the Pixel 10, steps.d/92-bt.sh): no HakiosAudio.driver, no patch (its
+#                         kernel reads the phone's own), and audiomxd and System/Library/Audio left as they are, unless
+#   BT_SOUND=1            ... with it: audiomxd's job and System/Library/Audio too, for sound to headphones, which
+#                         audiomxd's BTAudioHALPlugin gives to bluetoothd
 #   undo                  everything this step put on the root taken off, the three launchd jobs back where they were
 #                         (edit-launchd-audio-bt.py keeps that in /usr/local/share/scion/audio-bt-jobs.plist), BlueTool's
 #                         scripts the root had before put back (kept as NAME.scion-orig)
@@ -25,7 +29,7 @@ R=$1; H=$(cd "$(dirname "$0")" && pwd); SK=$(cd "$H/../../.." && pwd); F=${FILES
 A=$R/System/Library/Audio; E=$R/private/etc/bluetool; B=$R/private/var/hakios/bt
 if [[ ${2:-} == undo ]]; then
 	/usr/bin/python3 "$H/edit-launchd-audio-bt.py" "$R" --undo
-	rm -rf "$A/Plug-Ins/HAL/HakiosAudio.driver"
+	[[ ${BT_ONLY:-0} == 1 ]] || rm -rf "$A/Plug-Ins/HAL/HakiosAudio.driver"
 	rm -f "$R/usr/libexec/hakios-inject" "$R/usr/lib/hakios.bluetool.dylib" "$R/usr/lib/hakios.bluetoothd.dylib"
 	for s in "$H"/bluetool/*.script; do
 		n=$(basename "$s")
@@ -46,7 +50,8 @@ if [[ ${2:-} == undo ]]; then
 	exit 0
 fi
 [[ ${AUDIO_BT:-0} == 1 ]] || { echo "60-audio-bt: AUDIO_BT not set: nothing done"; exit 0; }
-for f in HakiosAudio.driver/HakiosAudio hakios-inject hakios.bluetool.dylib hakios.bluetoothd.dylib; do
+ONLY=${BT_ONLY:-0}; SOUND=1; [[ $ONLY == 0 ]] || SOUND=${BT_SOUND:-0}
+for f in $([[ $ONLY == 1 ]] || echo HakiosAudio.driver/HakiosAudio) hakios-inject hakios.bluetool.dylib hakios.bluetoothd.dylib; do
 	[[ -f $F/$f ]] || { echo "60-audio-bt: no $F/$f (tools/ios27/audio-bt/build.sh)" >&2; exit 1; }
 done
 HCDS=()
@@ -65,13 +70,13 @@ if [[ -n ${HCD:-} ]]; then
 			{ echo "60-audio-bt: $h is not one of the patches $SUMS names (by name and sha256)" >&2; exit 1; }
 	done
 fi
-if [[ ! -d $A/Plug-Ins/HAL/BTAudioHALPlugin.driver ]]; then
+if [[ $SOUND == 1 && ! -d $A/Plug-Ins/HAL/BTAudioHALPlugin.driver ]]; then
 	[[ -n ${OS_MNT:-} && -d $OS_MNT/System/Library/Audio ]] || { echo "60-audio-bt: $A missing and no OS_MNT" >&2; exit 1; }
 	[[ -d $A ]] || { mkdir -p "$A"; : > "$A/.scion-from-ipsw"; }
 	/usr/bin/rsync -aH "$OS_MNT/System/Library/Audio/" "$A/"
 	echo "60-audio-bt: System/Library/Audio from the IPSW ($(du -sh "$A" | cut -f1))"
 fi
-rm -rf "$A/Plug-Ins/HAL/HakiosAudio.driver"; cp -R "$F/HakiosAudio.driver" "$A/Plug-Ins/HAL/"
+if [[ $ONLY == 0 ]]; then rm -rf "$A/Plug-Ins/HAL/HakiosAudio.driver"; cp -R "$F/HakiosAudio.driver" "$A/Plug-Ins/HAL/"; fi
 install -m 755 "$F/hakios-inject" "$R/usr/libexec/hakios-inject"
 install -m 755 "$F/hakios.bluetool.dylib" "$F/hakios.bluetoothd.dylib" "$R/usr/lib/"
 mkdir -p "$E"
@@ -98,10 +103,10 @@ if [[ ${#HCDS[@]} -gt 0 ]]; then
 		cmp -s "$src" "$B/$h" || install -m 644 "$src" "$B/$h"
 	done
 	echo "60-audio-bt: $(for src in "${HCDS[@]}"; do basename "$src"; done | tr '\n' ' ')in /private/var/hakios/bt"
-else
+elif [[ $ONLY == 0 ]]; then
 	echo "60-audio-bt: no HCD given: bt=6 will find no patch (put the phone's own .hcd in /private/var/hakios/bt/)"
 fi
 [[ ${BT_NO_SCAN_CORE:-1} == 0 ]] || /usr/bin/python3 "$H/bt-prefs.py" "$R"
 [[ ${AUDIO_BT_LOG:-0} == 1 ]] && { mkdir -p "$R/private/var/local/oslog"; chmod 777 "$R/private/var/local/oslog"; }
-/usr/bin/python3 "$H/edit-launchd-audio-bt.py" "$R" ${OS_MNT:+"$OS_MNT/System/Library/xpc/launchd.plist"}
+/usr/bin/python3 "$H/edit-launchd-audio-bt.py" "$R" ${OS_MNT:+"$OS_MNT/System/Library/xpc/launchd.plist"} $([[ $SOUND == 1 ]] || echo --no-sound)
 echo "60-audio-bt: done"

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1088 arguments**: 976 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1117 arguments**: 1005 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -205,7 +205,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_watch` | K | `hakios.wifi.c` | `CONFIG_WIFI_WATCH` |  |
 | `wifi_wide` | K | `lx_80211.c` | `CONFIG_WIFI_WIDE` | implied by wifi=1 |
 
-## Cellular (53)
+## Cellular (62)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -251,6 +251,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `modem_step` | K | `hakios.mpss.c` | `CONFIG_MODEM_STEP` |  |
 | `modem_wait` | K | `hakios.mpss.c` | `CONFIG_MODEM_WAIT` |  |
 | `modem_wda_off` | K | `hakios.mpss.c` | `CONFIG_MODEM_WDA_OFF` |  |
+| `s5400` | K | `hakios.s5400.c` | `CONFIG_S5400` |  |
+| `s5400_apn` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_APN` |  |
+| `s5400_hwid` | K | `hakios.s5400_files.c` | `CONFIG_S5400_HWID` |  |
+| `s5400_kb` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_KB` |  |
+| `s5400_power` | K | `hakios.s5400.c` | `CONFIG_S5400_POWER` |  |
+| `s5400_radio` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_RADIO` |  |
+| `s5400_route` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_ROUTE` |  |
+| `s5400_sim` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_SIM` |  |
+| `s5400_sleep` | K | `hakios.s5400_link.c` | `CONFIG_S5400_SLEEP` |  |
 | `soc_cmd_db` | K | `hakios.mpss.c` | `CONFIG_SOC_CMD_DB` |  |
 | `soc_gsi_base` | K | `hakios.ipa.c` | `CONFIG_SOC_GSI_BASE` |  |
 | `soc_imem` | K | `hakios.mpss.c` | `CONFIG_SOC_IMEM` |  |
@@ -557,7 +566,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
-## Chip, thermal and PMIC (23)
+## Chip, thermal and PMIC (32)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -565,6 +574,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_aoc` | K | `hakios.lga_aoc.c`, `hakios.lga_gsa.c` | `CONFIG_LGA_AOC` |  |
 | `lga_aoc_power` | K | `hakios.lga_aoc.c` | `CONFIG_LGA_AOC_POWER` |  |
 | `lga_aoc_restart` | K | `hakios.lga_aoc.c` | `CONFIG_LGA_AOC_RESTART` |  |
+| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_cpufreq.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cpufreq` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ` |  |
+| `lga_cpufreq_log` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_LOG` |  |
+| `lga_cpufreq_max` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_MAX` |  |
+| `lga_thermal` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL` |  |
+| `lga_thermal_cut` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_CUT` |  |
+| `lga_thermal_park` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_PARK` |  |
+| `lga_thermal_stop` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_STOP` |  |
+| `lga_thermal_watch` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_WATCH` |  |
 | `pmic` | K | `hakios.pmic.c` | `CONFIG_PMIC` |  |
 | `pmic_list` | K | `hakios.pmic.c` | `CONFIG_PMIC_LIST` |  |
 | `shutdown_watch` | K | `hakios.exynos_poweroff.c` | `CONFIG_SHUTDOWN_WATCH` |  |
@@ -585,7 +603,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (179)
+## CPU, memory and boot (180)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -632,6 +650,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ids-compat` | K | `(patch)` | `CONFIG_IDS_COMPAT` |  |
 | `ios-auth-compat` | K | `(patch)` | `CONFIG_IOS_AUTH_COMPAT` |  |
 | `ktrace-bg` | K | `(patch)` | `CONFIG_KTRACE_BG` |  |
+| `lga_suspend` | K | `hakios.lga_suspend.c` | `CONFIG_LGA_SUSPEND` |  |
 | `loader_platform` | KLU | `(patch)`, `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `lowmem` | K | `(patch)` | `CONFIG_LOWMEM` |  |
@@ -799,7 +818,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (377)
+## User space (387)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -835,12 +854,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `bt_module` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_MODULE` |  |
 | `bt_otp_wait` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_OTP_WAIT` |  |
 | `bt_scan` | K | `hakios.bcm_bt.c` | `CONFIG_BT_SCAN` |  |
+| `bt_sco` | K | `hakios.bcm_bt.c` | `CONFIG_BT_SCO` |  |
 | `bt_trace` | K | `hakios.bcm_bt_trace.c` | `CONFIG_BT_TRACE` |  |
 | `bt_tty` | K | `hakios.bcm_bt.c` | `CONFIG_BT_TTY` |  |
 | `bt_uart_mhz` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_UART_MHZ` |  |
 | `bt_vendor` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VENDOR` |  |
 | `bt_vendor_part` | K | `hakios.bcm4361_bt.c` | `CONFIG_BT_VENDOR_PART` |  |
-| `bt_vsc` | K | `hakios.bcm_bt_kctl.c` | `CONFIG_BT_VSC` |  |
+| `bt_vsc` | K | `hakios.bcm_bt_host.c`, `hakios.bcm_bt_kctl.c` | `CONFIG_BT_VSC` |  |
 | `bt_vsc_ok` | K | `hakios.bcm_bt_kctl.c` | `CONFIG_BT_VSC_OK` |  |
 | `bus_log` | K | `hakios.exynos_acpm.c` | `CONFIG_BUS_LOG` |  |
 | `bus_mask` | K | `hakios.exynos_acpm.c` | `CONFIG_BUS_MASK` |  |
@@ -978,7 +998,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_bt` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT` |  |
 | `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
 | `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |
-| `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cam` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAM` |  |
+| `lga_cam_full` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_FULL` |  |
+| `lga_cam_power` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CAM_POWER` |  |
+| `lga_cam_smmu` | K | `hakios.lga_cam_fe.c` | `CONFIG_LGA_CAM_SMMU` |  |
+| `lga_cam_tele` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_TELE` |  |
+| `lga_cam_test` | K | `hakios.lga_cam_capture.c` | `CONFIG_LGA_CAM_TEST` |  |
+| `lga_camera` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAMERA` |  |
 | `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
@@ -991,6 +1017,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_gsa` | K | `hakios.lga_gsa.c` | `CONFIG_LGA_GSA` |  |
 | `lga_i2c` | K | `hakios.lga_i2c.c` | `CONFIG_LGA_I2C` |  |
 | `lga_kick` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_KICK` |  |
+| `lga_lens` | K | `hakios.lga_cam_lens.c` | `CONFIG_LGA_LENS` |  |
 | `lga_panel` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL` |  |
 | `lga_panel_brightness` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_BRIGHTNESS` |  |
 | `lga_panel_dsi` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_DSI` |  |
@@ -1014,6 +1041,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
 | `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
 | `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |
+| `lga_wdt` | K | `hakios.lga_wdt.c` | `CONFIG_LGA_WDT` |  |
+| `lga_wdt_test` | K | `hakios.lga_wdt.c` | `CONFIG_LGA_WDT_TEST` |  |
 | `lga_wifi` | K | `hakios.lga_bt.c`, `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI` |  |
 | `lga_wifi_coherent` | K | `hakios.lga_wifi.c` | `CONFIG_LGA_WIFI_COHERENT` |  |
 | `lga_wifi_phy` | K | `hakios.lga_wifi_phone.c` | `CONFIG_LGA_WIFI_PHY` |  |
@@ -1097,7 +1126,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweet_amfi_debug` | K | `sweet_amfi.c` | `CONFIG_SWEET_AMFI_DEBUG` |  |
 | `sweetafc` | K | `starlte_charger.c` | `CONFIG_SWEETAFC` |  |
 | `sweetbattery` | K | `SweetBattery.cpp` | `CONFIG_SWEETBATTERY` |  |
-| `sweetc2` | K | `sweet_c2.c` | `CONFIG_SWEETC2` |  |
+| `sweetc2` | K | `hakios.lga_idle_guard.c`, `sweet_c2.c` | `CONFIG_SWEETC2` |  |
 | `sweetc2cpu` | K | `sweet_c2.c` | `CONFIG_SWEETC2CPU` |  |
 | `sweetc2delay` | K | `sweet_c2.c` | `CONFIG_SWEETC2DELAY` |  |
 | `sweetc2dry` | K | `sweet_c2.c` | `CONFIG_SWEETC2DRY` |  |

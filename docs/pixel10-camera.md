@@ -1,0 +1,148 @@
+# The Pixel 10's cameras
+
+**Where it is: the four cameras can be powered up, asked who they are, their raw frames stored and described in the log, and given to iOS
+through `/dev/hakios-camera`, one camera at a time. Three of them focus, with an argument of its own.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
+camera shares is in [camera-core.md](camera-core.md), and the flashlight is `drivers/camera/flash/`.
+
+## What is there
+
+| | main | ultra-wide | telephoto | front |
+|---|---|---|---|---|
+| Sensor | Samsung GN8 | Sony IMX712 | Samsung 3J1 | Samsung 3J1 |
+| I2C bus, address | 1, 0x10 | 13, 0x1a | 3, 0x10 | 8, 0x10 |
+| Its number | 0x08e8 at 0x0000 | 0x07, 0x12 at 0x0016 | 0x30a1 at 0x0000 | 0x30a1 at 0x0000 |
+| Clock, 24.576 MHz | MCLK2, LSIO_S pad 1 | MCLK1, pad 0 | MCLK6, pad 5 | MCLK3, pad 2 |
+| Reset | LSIO_S pad 13 | LSIO_E pad 10 | LSIO_S pad 21 | LSIO_E pad 6 |
+| Its own supplies | LDO 1 (2.9 V), LDO 4 (2.9 V), pads 2 and 5 of the main power chip | LDO 2 (2.85 V), LDO 6 (1.2 V) | LDOs 3 (2.85 V), 4 (2.9 V), 5 (3.0 V), 7 (1.1 V) | switches 1 and 2 |
+
+The LDOs and the two switches are those of an SLG51002 (I2C bus 7, 0x75), which the main power chip's pad 8 lets run. In front of it are an
+RT6160 at 3.2 V (0x77, pad 9) and a 1.35 V converter (pad 15). LDO 22 of the second power-management chip, 1.85 V, feeds every sensor's
+interface and the pull-ups of the four buses. The front and the telephoto camera share one CSI-2 port behind a switch (LSIO_S pad 10), so they
+can never run together, and as the same sensor they give the same number.
+
+**Sources.** The buses, pads, clocks, supplies, voltages, the order and the waits: the phone's own stock device tree (Google's factory
+image CP3A.261005.005). The power chips' and the CPM's registers and messages: facts from Google's and Linux's GPL-2.0 drivers, no
+code. The sensors' names, their numbers and where those are read: read from the phone's own camera library, by a separate reader who
+wrote the facts down; nobody who wrote the driver has opened it.
+
+## From a sensor to memory
+
+No firmware takes part. The front end of the picture path ("ISP FE", `0x0f000000`) holds the links' PHYs and hosts, a receiver, and a memory
+writer for each of the receiver's streams; the processor writes all of its registers. Everything behind it (the picture processors Google's own
+camera uses) stays off: iOS wants raw frames.
+
+| | main | ultra-wide | telephoto | front |
+|---|---|---|---|---|
+| Picture, 30 a second, raw 10 | 4000 x 3000 | 4208 x 3120 | 3976 x 2736 | 3840 x 2736 |
+| Link | 1: C-PHY, 3 trios, 2740 Msym/s | 4: D-PHY, 4 lanes, 1106 Mb/s | 6: D-PHY, 4 lanes, 1665 Mb/s | 6, the same port |
+| Settings from the phone's `/vendor` | 5397, and 392 for its mode | none | 371 | 364 |
+
+A sample takes 16 bits in memory. The long lists of settings are not in this repository: the driver finds them in the phone's own
+`/vendor/apex/com.google.pixel.camera.hal.apex` by how they begin, and takes a list only if it also ends where it should
+(`sensor/hakios.lga_cam_table.h`). The root has to be on the phone's own storage for that. The ultra-wide needs none.
+
+**Sources.** The front end's place, power and SMMU: the stock device tree and Google's GPL-2.0 kernel (facts, no code). Its registers, the PHYs'
+settings and the sensors' modes: read from the phone's own camera library by the same separate reader. The SMMU's registers: Arm's
+published architecture. That the links are 1, 4 and 6 is the reader's inference from the ports' letters; the log says whether the lanes agree.
+
+## From memory to iOS
+
+With `lga_camera=8` the driver is the back end of the shared camera core ([camera-core.md](camera-core.md)), and iOS's capture stack reads
+`/dev/hakios-camera` as on the Galaxy S9. It sets exposure and gain by what it sees, and does white balance and the picture itself.
+
+- **Nothing is powered until something reads**, and two seconds after the last read everything is off again. Another camera asked for: the one that
+  runs goes down first, then the other comes up. Only one ever has power.
+- **A frame is a copy.** The receiver writes into three places of its own; each finished picture is made a frame in ordinary memory, so nothing a program
+  does can meet the hardware's writes.
+- **Half size, by default:** each sample the mean of four of its colour: 2000 x 1500 main, 2104 x 1560 ultra-wide, 1988 x 1368 telephoto, 1920 x 1368 front.
+  That is what iOS's side works through in time on the S9 (2016 x 1512). `lga_cam_full=1` gives the whole pictures, up to 4032 x 3024, for a photograph's sake.
+- **The colours' order is asked of the sensor.** No source here has it. A camera's first stream begins with the sensor's own flat colours for a moment; their
+  places say which is which, and the log says so once per camera.
+- **Focus is iOS's side's**, by contrast, as on the S9; with `lga_lens=2` the driver puts the lens where the search asks, between the two ends the module's
+  factory measured. Without it the frames say that there is no lens to move. The ultra-wide has none.
+- The black level is 64 of 1023, from the phone's own tuning files (by the separate reader). Shading at the corners is not corrected yet.
+
+## The arguments
+
+| Argument | What |
+|---|---|
+| `lga_camera=1` | a look, reading only, through the power-management processor: the state of the two groups of serial blocks, the cameras' five pads and their interface supply |
+| `lga_camera=2` | the supplies all cameras share switched on; the power chips' numbers and the limits the SLG51002 holds for each LDO; off again. No sensor has power |
+| `lga_camera=3` | ... then one camera powered up, its number read, powered down: `lga_cam=0` main, `1` ultra-wide (the default), `2` telephoto, `3` front |
+| `lga_camera=4` | ... all four, one after another |
+| `lga_camera=5` | no camera and none of its supplies: the front end powered up through the power-management processor and reset; the state of its SMMU said; off again |
+| `lga_camera=6` | ... and its own picture generator run, 4208 x 3120 in four flat colours, stored in memory and checked |
+| `lga_camera=7` | one camera (`lga_cam=`) powered up, its number read, eight frames stored, the last one described, powered down |
+| `lga_camera=8` | all four cameras behind `/dev/hakios-camera` |
+| `lga_lens=1` | with any step that switches a camera on: its lens chip asked, the module's two end positions and where the lens is said. Nothing is told to move |
+| `lga_lens=2` | ... and the lens driven: steps 3 and 4 send it to the closest and back, step 7 takes its frames at infinity, step 8 puts it where iOS's search wants it. The main camera's stabiliser holds its lens in the middle, without correcting |
+| `lga_cam_full=1` | with step 8: whole pictures instead of half-size ones |
+| `lga_cam_tele=N` | with step 8: how much closer the telephoto's picture is than the main camera's, in hundredths. Without it 447, from the makers' fields of view |
+| `lga_cam_test=1` | with step 7: the sensor's own flat colours in place of what the lens sees. They tell the order of its colours: red `768`, the green on red's lines `512`, the other green `384`, blue `256` |
+| `lga_cam_smmu=1` | with steps 5 to 7: if the front end's SMMU refuses everything after power-up, one bit of it is changed so that addresses pass. Without this argument such a run ends |
+| **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4, 7 and 8 stop without it |
+
+All need `lga_cpm=3`; steps 2, 3, 4, 7 and 8 also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
+the drivers; iOS 27's kernel for this phone always has it.
+
+## The first runs, one image each
+
+**Runs 2, 3, 4 and 7 to 13 switch supplies nobody has switched from this kernel before: only with the phone's owner there and agreeing.** Runs 5 and 6 touch
+no camera, and do not depend on 2 to 4. Go on only when the run before said what it should.
+
+| Run | What the log should say | What it tells, if not |
+|---|---|---|
+| **1** `lga_cpm=3 lga_camera=1` | five pads, each `driven, low` (or `an input`); `the interface supply is off` | a pad that is high or a supply that is on: something of the boot loader's uses it. Stop, and send the log |
+| **2** `lga_cpm=3 lga_gpio=2 lga_i2c=3 lga_cam_power=1 lga_camera=2` | `the power chip's number is b13103, the converter's` a number that starts with `a`; seven LDOs, each `wanted` value between its two limits | `the CPM does not allow this kernel that of the PMIC`: this way is closed. `not numbered as this kernel numbers them`: LDO 22 has another number, and nothing was written. `afda01`: the early revision, which this driver leaves alone. A wanted voltage outside the limits: the tree and the chip disagree, and that camera is not to be powered |
+| **3** the same with `lga_camera=3` | `ultra-wide (Sony IMX712), bus 13 at 1a: number 712, expected 712: it is there` | `a line of the bus is low`: the interface supply or the pads' settings. `a camera supply did not come up`: that LDO. No answer with all of that good: the clock's pad (below) |
+| **4** the same with `lga_camera=4` | the same line for all four, and `step 4 is over` | which camera, and at which step it stopped |
+| **5** `lga_cpm=3 lga_camera=5` | `the front end's SMMU lets addresses through`, `the front end is on and reset` | `the CPM ...`: its subsystem or a domain is not this kernel's to switch. A reset that does not finish: a clock is missing. `refuses everything`: repeat with `lga_cam_smmu=1` |
+| **6** the same with `lga_camera=6` | `generated: 8 frames`, `0 lost`, both error words 0; which ten bits of a sample are used; whether its writes are seen through the caches; `the four colours asked for, in every line` | `no frame arrived`: the generator or the writer is set up wrongly, before any sensor is in question. `lines not written`: the writes do not reach memory |
+| **7** run 3's arguments with `lga_camera=7` | `link 4: lanes at rest`, `8 frames`, four rows of least, most and mean, and a map of 8 x 6 patches that gets darker where a hand covers the lens | `NOT AT REST`: another link number, or the sensor does not drive its lanes. At rest but no frame: the PHYs' settings |
+| **8** the same with `lga_cam_test=1` | four flat values | which of the four places is red: the order of the colours |
+| **9** run 7 with `lga_cam=2`, `3`, then `0` | first `settings are at` a place in the package, then as run 7 | `are not in the phone's camera package`: Android's update moved or changed them; the log and its version are needed |
+| **10** run 3's arguments with `lga_camera=8`, then the Camera app: the back camera, the front one, back again | `/dev/hakios-camera is there`; at the app's start `its flat colours are` four numbers and `order` 0 to 3; when it closes, how many frames and how many were lost | `NOT KNOWN`: the sensor changes its test colours; the four numbers say how. Many `lost`: the copy or the reader is too slow. A picture with wrong colours but an order: the log's four numbers. `stopped:` the step that failed |
+| **11** run 4's arguments with `lga_lens=1` | for the main, the telephoto and the front camera six numbers of four digits, `a travel`, and three positions | `are not believable`: the six numbers say why (all `ffff`: nothing there; the main's are tried with the bytes of a word both ways). `does not get ready`: the wait, or another chip |
+| **12** the same with `lga_lens=2`, in a quiet room | for each `driven`, then `sent to` the closest and back to infinity, `it follows`; a soft sound at most | `did not go where it was sent`: the measured position is in other numbers than the target, or the servo is not on; the lens is let go. The front's position is only said: compare its two |
+| **13** run 10 with `lga_lens=2`: the back camera at something 20 cm away, then at the window; a tap on something near | sharp in under a second, both ways | always sharpest at the far end: infinity and the closest are the wrong way round. Sharp in the middle only: the stabiliser does not hold the lens in its middle |
+| **14** run 10 with iOS's camera library of this version: the back camera, pinched slowly from 1x to 6x; then an app that lets one choose the lens | the picture changes to the telephoto's at about 4.5x and stays the same size; the app lists an ultra-wide camera, and its picture is wide | a jump in size at the change: say `lga_cam_tele=` 447 times the size after over the size before. No ultra-wide in the list: its line `the device made` in the log |
+
+`NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
+
+## What it will not do
+
+- **Give a supply another voltage.** Each has one, checked against the stock tree's in the code that writes it; the power chip's own limits are read
+  first, and an LDO they do not allow stays off. A supply that is found on at another voltage is left alone.
+- **Write any other register of the power chips**, or switch the SLG51002's LDO 8, which nothing on this phone is on.
+- **Stay on after a failure.** Whatever fails, what is on goes off, in the stock order, and the run ends.
+- **Write a calibration memory.** Of the modules' factory memories only the twelve bytes with the two ends of the lens's travel are read, and only with
+  `lga_lens=`. A lens chip is sent only what `lga_lens_may()` allows, register by register: not the registers its own permanent settings are changed with.
+- **Send a lens past the two ends its module's factory measured**, or drive one whose ends are not believable or that does not follow.
+- **Write outside the front end's own blocks that are named in `frontend/hakios.lga_fe.h`**, or give its writer an address that is not one of this
+  driver's own pieces of memory. That memory is never given back, and a front end whose writer did not stop keeps its power.
+- **Send a sensor a list of settings that does not begin and end as it should.** Then nothing at all is sent.
+
+## What only a phone can answer
+
+- Does the CPM let this kernel set the cameras' pads and LDO 22 of the second chip?
+- Does the clock block drive a sensor's clock pad by itself? The stock tree also asks for the pad's own output enable, and for a drive strength;
+  here the pad is only handed over.
+- Does the main sensor answer over plain I2C? The stock phone runs its bus as I3C; its tree keeps settings for I2C, and those are used here.
+
+- Is the front end's SMMU open after power-up, and are its writes seen through the caches? (runs 5 and 6)
+- Are the ten bits of a sample the low or the high ones, and which of the four places is which colour? (runs 6 and 8)
+- Does the copy of a picture keep up with 30 frames a second, and iOS's side with four cameras' sizes? (run 10)
+- In which order does the main lens chip give its bytes, and does its module's travel fit in 12 bits? (run 11)
+- Does the front's lens take 14 bits? Its two ends say so when one is above 4095. (run 11)
+- Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
+
+## iOS's side
+
+`userland/src/camera_device.c` offers iOS what the kernel says there is: the back camera (which changes to the telephoto by itself, as far in as the kernel's
+`kern.hakios.camera_tele_zoom` says), the front, the telephoto and, with `kern.hakios.camera_ultrawide`, the ultra-wide as cameras of their own. Their formats are
+those of the iPhone the system is for (`tools/ios27/camera/camera_formats.c`; `docs/ios27/CAMERA.md`).
+
+## What is next
+
+The Camera app's 0.5x: iOS has it only on a camera made of several (`Back Triple Camera`), whose streams have to run at the same time and in step; this
+driver runs one sensor at a time. Then shading, the colours' own tables, the flash with a photograph, the stabilisers.

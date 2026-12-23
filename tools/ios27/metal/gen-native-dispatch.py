@@ -93,7 +93,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location(
-    "gen_stubs", os.path.join(here, "..", "..", "..", "mali-metal", "tools", "gen-stubs.py"))
+    "gen_stubs", os.path.join(here, "..", "..", "..", "native-metal", "tools", "gen-stubs.py"))
 gen_stubs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen_stubs)
 

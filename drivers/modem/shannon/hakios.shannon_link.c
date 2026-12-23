@@ -66,7 +66,7 @@ write_rings(void)
 			ipc_wr16(d + 2, 0);
 			ipc_wr16(d + 4, (uint16_t)dir);
 			ipc_wr16(d + 6, 1);
-			ipc_wr32(d + 8, MSG_VALID | MSG_DATA);
+			ipc_wr32(d + 8, SIPC_CTL_VALID | SIPC_CTL_RAW);
 			ipc_wr16(d + 12, r->len);
 			ipc_wr16(d + 14, (uint16_t)i);
 			ipc_wr16(d + 16, r->size);
@@ -101,7 +101,7 @@ ring_send(uint32_t i, const uint8_t *frame, uint32_t n, bool tell, uint32_t tag)
 	ipc_wr16(r->wp, (uint16_t)((wp + 1) % r->len));
 	__builtin_arm_dsb(0xf);
 	if (tell) {
-		send_msg(MSG_VALID | MSG_DATA);
+		send_msg(SIPC_CTL_VALID | SIPC_CTL_RAW);
 	}
 	return true;
 }

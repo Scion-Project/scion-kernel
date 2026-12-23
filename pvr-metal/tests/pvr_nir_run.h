@@ -12,7 +12,9 @@
 #define RUN_BYTES       16384u          /* of each buffer */
 #define RUN_GROUP_SLOTS 256u
 #define RUN_TEXTURES    4u              /* and as many samplers */
+#ifndef RUN_TEXELS
 #define RUN_TEXELS      131072u         /* bytes of each */
+#endif
 
 struct run {
 	uint8_t buffer[RUN_BUFFERS][RUN_BYTES];

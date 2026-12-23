@@ -200,11 +200,42 @@ hakios_lga_pcie_endpoint(unsigned nr, struct hakios_lga_pcie_endpoint *ep)
 	return true;
 }
 
+enum lga_pcie_smmu
+hakios_lga_pcie_smmu(const char *who, const char *when)
+{
+	static const char *const does[] = {
+		[LGA_PCIE_SMMU_BYPASS] = "everything passes through it as it is",
+		[LGA_PCIE_SMMU_REFUSES] = "IT REFUSES what it does not translate",
+		[LGA_PCIE_SMMU_TRANSLATES] = "IT TRANSLATES",
+		[LGA_PCIE_SMMU_CHANGING] = "IT IS BEING CHANGED",
+	};
+	static vm_offset_t smmu;
+	uint32_t cr0, ack, gbpa;
+	enum lga_pcie_smmu state;
+
+	lck_mtx_lock(&pcie_lock);
+	if (smmu == 0) {
+		smmu = ml_io_map(LGA_PCIE_SMMU_PA, LGA_PCIE_SMMU_SIZE);
+	}
+	lck_mtx_unlock(&pcie_lock);
+	if (smmu == 0) {
+		say("%s: the port's SMMU cannot be mapped\n", who);
+		return LGA_PCIE_SMMU_CHANGING;
+	}
+	cr0 = *(volatile uint32_t *)(smmu + LGA_PCIE_SMMU_CR0);
+	ack = *(volatile uint32_t *)(smmu + LGA_PCIE_SMMU_CR0ACK);
+	gbpa = *(volatile uint32_t *)(smmu + LGA_PCIE_SMMU_GBPA);
+	state = lga_pcie_smmu_does(cr0, ack, gbpa);
+	say("%s: %s: the port's SMMU: CR0 %x (acknowledged %x), GBPA %x: %s\n", who, when, cr0, ack, gbpa, does[state]);
+	return state;
+}
+
 /* step 4: NULL with the link up */
 static const char *
-link(struct port *p)
+link(struct port *p, uint8_t speed)
 {
 	uint8_t ltssm = 0;
+	p->core.max_speed = lga_pcie_speed(p->facts, speed);
 	if (!dwc_rc_setup(&p->core)) {
 		return "the core is not a PCIe root port as this kernel knows one";
 	}
@@ -311,7 +342,7 @@ up(struct port *p, const struct hakios_lga_pcie_want *want)
 		}
 	}
 	if (why == NULL && want->step >= 4) {
-		why = link(p);
+		why = link(p, want->speed);
 	}
 	if (why == NULL && want->step >= 5) {
 		why = find(p, want->mastering);

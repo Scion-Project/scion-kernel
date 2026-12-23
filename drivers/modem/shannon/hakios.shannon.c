@@ -176,6 +176,7 @@
 #include <sys/systm.h>
 #include <sys/hakios.xnu.h>
 #include <net/kpi_interface.h>
+#include "hakios.cell_info.h"
 #include "hakios.shannon_internal.h"
 
 struct shannon_state cp;
@@ -186,19 +187,19 @@ struct shannon_state cp;
 static bool
 handle_msg(uint16_t v)
 {
-	if (!(v & MSG_VALID)) {
+	if (!(v & SIPC_CTL_VALID)) {
 		say("cp: the CP raised its message interrupt with %#x in its word (not a valid message)\n", v);
 		return true;
 	}
-	if (v & MSG_CMD) {
+	if (v & SIPC_CTL_COMMAND) {
 		switch (v & 0x3f) {
-		case CMD_INIT_START:
+		case SIPC_CMD_INIT_START:
 			say("cp: the CP says INIT_START (it runs its main program)\n");
 			write_rings();
-			send_msg(MSG_VALID | MSG_CMD | CMD_PIF_INIT_DONE);
+			send_msg(SIPC_CTL_VALID | SIPC_CTL_COMMAND | SIPC_CMD_PIF_INIT_DONE);
 			say("cp: told the CP PIF_INIT_DONE\n");
 			break;
-		case CMD_PHONE_START:
+		case SIPC_CMD_PHONE_START:
 			cp.phone_starts++;
 			if (!cp.up) {
 				/* the link's words as Samsung's kernel sets them when the CP reports itself started */
@@ -226,7 +227,7 @@ handle_msg(uint16_t v)
 			if (cp.link && !cp.link_acked) {
 				/* it has not taken INIT_END yet (it looks at the message word about every 100 ms): told again, as
 				 * Samsung's kernel does on every repeated PHONE_START */
-				send_msg(MSG_VALID | MSG_CMD | CMD_INIT_END);
+				send_msg(SIPC_CTL_VALID | SIPC_CTL_COMMAND | SIPC_CMD_INIT_END);
 			}
 			if (!cp.link && cp.stage >= 4 && !cp.nv_loaded) {
 				if (cp.phone_starts == 1) {
@@ -242,15 +243,15 @@ handle_msg(uint16_t v)
 				/* first, so that it is the first thing the CP finds when its stack starts: the radio off. It waits in
 				 * the ring; then INIT_END */
 				(void)fmt_send(0x01, 0x07, 0x01, lpm, sizeof(lpm));
-				send_msg(MSG_VALID | MSG_CMD | CMD_INIT_END);
+				send_msg(SIPC_CTL_VALID | SIPC_CTL_COMMAND | SIPC_CMD_INIT_END);
 				cp.init_end_ms = cp.lpm_sent_ms = now_ms();
 				say("cp: \"LOW POWER MODE\" (the radio off) put in the ring for the CP, the first thing it will find; "
 				    "then told the CP INIT_END\n");
 			}
 			break;
-		case CMD_CRASH_RESET:
-		case CMD_CRASH_EXIT:
-			say("cp: THE CP SAYS IT CRASHED (%s)\n", (v & 0x3f) == CMD_CRASH_RESET ? "CRASH_RESET" : "CRASH_EXIT");
+		case SIPC_CMD_CRASH_RESET:
+		case SIPC_CMD_CRASH_EXIT:
+			say("cp: THE CP SAYS IT CRASHED (%s)\n", (v & 0x3f) == SIPC_CMD_CRASH_RESET ? "CRASH_RESET" : "CRASH_EXIT");
 			/* its reason, if it left text at the place Samsung's kernel reads one (the IPC memory's 2 KB at 2048 -
 			 * the old layout - or 63488): printable text only */
 			print_text("text at the IPC memory's 0x800:", cp.ipc + 0x800 + 4, 64);
@@ -261,7 +262,7 @@ handle_msg(uint16_t v)
 			break;
 		}
 	}
-	if (cp.up && (v & MSG_DATA || !(v & MSG_CMD))) {
+	if (cp.up && (v & SIPC_CTL_RAW || !(v & SIPC_CTL_COMMAND))) {
 		rings_receive();
 	}
 	return true;
@@ -507,7 +508,7 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 		if (cp.link_acked && now_ms() >= kick && ipc_rd16(cp.ul[1].rp) != ipc_rd16(cp.ul[1].wp)) {
 			/* what we sent is still in the ring: the CP is told again that there is data (it may not have been
 			 * listening yet when it was first told) */
-			send_msg(MSG_VALID | MSG_DATA);
+			send_msg(SIPC_CTL_VALID | SIPC_CTL_RAW);
 			kick = now_ms() + 200;
 		}
 		if (cp.link_acked && cp.phone_state != 1 && !cp.normal_asked && now_ms() - cp.lpm_sent_ms > 5000) {
@@ -689,6 +690,8 @@ hakios_shannon_init(void)
 	PE_parse_boot_argn("cp_route", &cp.route_on, sizeof(cp.route_on));
 	cp.if_kb = 2048;
 	PE_parse_boot_argn("cp_if_kb", &cp.if_kb, sizeof(cp.if_kb));
+	pdp.budget_kb = cp.if_kb;
+	hakios_cell_info_from(cell_view);
 	PE_parse_boot_argn("cp_vss", &cp.vss_on, sizeof(cp.vss_on));
 	PE_parse_boot_argn("cp_rev", &cp.rev, sizeof(cp.rev));
 	PE_parse_boot_argn("cp_ds", &cp.ds, sizeof(cp.ds));

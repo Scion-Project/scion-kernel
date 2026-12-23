@@ -145,6 +145,19 @@ hakios_vendor_file(struct hakios_vendor *v, const char *path, uint64_t most, con
 	return 0;
 }
 
+int
+hakios_vendor_part(struct hakios_vendor *v, const char *path, uint64_t at, void *dst, uint32_t length, uint64_t *size)
+{
+	uint8_t inode[256];
+	int error = ext4ro_find(&v->fs, path, inode);
+
+	if (error == 0) {
+		*size = ext4ro_size(inode);
+		error = length == 0 ? 0 : ext4ro_read_at(&v->fs, inode, at, dst, length);
+	}
+	return error;
+}
+
 void
 hakios_vendor_close(struct hakios_vendor *v)
 {

@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 D=drivers/bluetooth/bcm
-FILES="$D/hakios.bcm_link.h $D/hakios.bcm_hci.h $D/hakios.bcm_bt.h $D/hakios.bcm_bt_internal.h $D/hakios.bcm_bt.c $D/hakios.bcm_bt_scan.c"
+FILES="$D/hakios.bcm_link.h $D/hakios.bcm_sco.h $D/hakios.bcm_hci.h $D/hakios.bcm_bt.h $D/hakios.bcm_bt_internal.h $D/hakios.bcm_bt.c $D/hakios.bcm_bt_scan.c"
 # the kernel's headers those files name: empty, for the test has the few functions itself
 for h in kern/thread.h libkern/libkern.h libkern/OSAtomic.h mach/mach_types.h pexpert/pexpert.h sys/hakios.input.h sys/hakios.log.h \
     sys/hakios.xnu.h sys/systm.h sys/kernel_types.h; do
