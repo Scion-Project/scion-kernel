@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1207 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1208 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -157,7 +157,7 @@ CONFIG_HAKIOS_QMI=y
 # the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1, the SIM and the ... [hakios.mpss.c, hakios.cell.c, hakios.nas.c, hakios.ipa.c; requires CONFIG_HAKIOS_QMI, CONFIG_HAKIOS_UFS]
 CONFIG_HAKIOS_MODEM=y
 
-# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c]
+# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c, hakios.cell_dev.c]
 CONFIG_HAKIOS_CELL=y
 
 # the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
@@ -1886,7 +1886,7 @@ CONFIG_WIFI=y
 # CONFIG_WIFI_WIDE is not set
 
 #
-# Cellular (62)
+# Cellular (63)
 #
 
 # the modem beside the system: its firmware, file systems, IPA, SIM, NAS [needs fw-modem/ from the phone] [requires CONFIG_UFS=2]
@@ -2041,6 +2041,9 @@ CONFIG_MODEM_AGAIN=y
 
 # the link goes down while the modem's line is low, as on Android
 # CONFIG_S5400_SLEEP is not set
+
+# with s5400=8: the telephone is a program's (scion-phoned, docs/pixel10-cellular.md), through /dev/scion-modem
+# CONFIG_S5400_USER is not set
 
 # read by hakios.mpss.c (kernel)
 # CONFIG_SOC_CMD_DB is not set
