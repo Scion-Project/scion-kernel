@@ -593,7 +593,10 @@ daemon are written and host-tested; the chip's firmware comes through the modem,
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
-microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+microphones, belong to the AoC, which runs only Google's signed firmware.
+
+[pixel10-aoc.md](pixel10-aoc.md): that core. The kernel can load the phone's own firmware for it from its vendor partition, have the phone's security processor check it, start it
+and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
 ## The touch screen
 

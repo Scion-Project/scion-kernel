@@ -115,6 +115,11 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- The Pixel 10's always-on core (drivers/soc/lga/aoc/, drivers/soc/lga/gsa/hakios.gsa_aoc.h, docs/pixel10-aoc.md): the name of the
+  trusted service that starts it, its messages, that the security processor takes the stock firmware from a kernel other than Android's,
+  and where such a start stopped are findings of the same port on a Pixel 10 Pro (MIT, Anders Madsen; the files are named in the page). The
+  order of the start, the parameters, the queues and rings, the mailboxes and the crash dump are facts from Google's modules
+  aoc, aoc_ipc and gsa (GPL-2.0 or Apache-2.0). No code of either and nothing of the firmware is here.
 - Facts, not code, for the Pixel 10's video codec (drivers/media/wave6/, drivers/media/lga/): register addresses, the order
   of the power-down check, the firmware's place and the two requests to its secure service from Google's codec3p driver
   (GPL-2.0; github.com/azagramac/pixel10-kernel-aosp 6f689be7fa23 and github.com/GrapheneOS/kernel_pixel a2ac95efc0e9); the meaning of the fields, the
