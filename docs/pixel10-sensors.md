@@ -70,7 +70,7 @@ Sound needs the AoC (`lga_aoc=4` and up), and **the AoC's firmware takes the sen
 | `drivers/input/sensors/lga/hakios.lga_sensor_wires.c` | the Pixel's three pairs of pads as buses |
 | `drivers/input/sensors/lga/hakios.lga_sensors.c` | what is on this phone, the arguments, the steps, the thread |
 | `drivers/soc/i2c/hakios.soft_i2c.h` | I2C made in software, for any phone |
-| `drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h` | the two supplies |
+| `drivers/soc/lga/cpm/hakios.cpm_rail_on.h` | the two supplies (and the USB repeater's two) |
 
 ### Samples
 
@@ -202,9 +202,10 @@ likely for the TMD3743, which has no public data sheet.
 
 - **Calibration.** Each phone has its own matrices in its persist partition. Android's default ones are near the identity (below 1 % for the IMU, 10 % between two of
   the magnetometer's axes); in which frame they apply is not known, so none is applied.
-- **The proximity sensor when nobody asks.** With `shub_hid=0x20` its infrared light pulses ten times a second as long as the service exists: the fork's
-  HID services do not tell the driver at what rate iOS wants samples. Handing `ReportInterval` on to the source (`hakios_sensor_source.rate`) would end that, and save the
-  light sensor's reads with the screen dark. It is a change of the fork, `SweetHIDSensors.cpp`.
+- **The proximity sensor when nobody asks.** With `shub_hid=0x20` its infrared light pulses ten times a second as long as the service exists. The fork's
+  HID services say how often iOS wants each sensor (`hakios_sensors_hid_rates()`, in a tree that has `HAKIOS_SENSOR_HID_RATES`): the accelerometer,
+  gyroscope, magnetometer and barometer then rest until asked and are read at the rate asked. Light and proximity are read before that too, because
+  iOS is not known to ask for them that way. If a run with `shub_hid=0xfb` shows that it does (`is told "ReportInterval"`), they can rest too.
 - **The display off.** The S9's driver learns that the screen is dark and slows down; the Pixel's display driver in the iOS 27 tree has no such question yet.
 - **Sleep of the whole phone.** There is none yet on this phone. While the kernel's threads stand still no chip is read; the ones that were measuring go on by themselves.
 - The display's own light taken off; samples of 0.3 ms above a brightness of 791; 120 pictures a second with `lga_sensors_vsync=1`.

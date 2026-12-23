@@ -490,22 +490,22 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 | Step | What | State |
 |---|---|---|
 | 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/i2c/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
-| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | next |
-| 3 | The front camera's supplies in the stock tree's order, its clock and reset, its ID over I2C bus 8; everything off again | planned; the first rail writes, so with the owner present |
-| 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |
-| 5 | The ISP, or raw frames demosaiced on the CPU as the S9's first frames were, then iOS's capture interface | research |
+| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | written, tested on a computer, not run on a phone: `lga_camera=2`, [pixel10-camera.md](pixel10-camera.md) |
+| 3 | Each camera's supplies in the stock tree's order, its clock and reset, its ID over its own I2C bus; everything off again | written, tested on a computer, not run on a phone: `lga_camera=3` and `4`; the first rail writes, so with the owner present |
+| 4 | CSI-2 receive: raw frames of each sensor into memory, and of the receiver's own test picture | written, tested on a computer, not run on a phone: `lga_camera=5` to `7` |
+| 5 | The frames given to iOS's capture stack, which makes the picture itself, as on the S9 | written, tested on a computer in parts, not run on a phone: `lga_camera=8` |
 
-Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
-exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
-vendor partition are the owner's files, not ours to publish).
+Step 4 needed what only Google's camera HAL holds. A separate reader wrote the facts down; the long sensor tables stay on the
+phone's own vendor partition, where the driver reads them at run time.
 
 ## USB: the phone as a device (`lga_usb=`)
 
 The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
 **Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
 and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
-port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
-mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up. The order is not quite that of
+mainline Linux's two drivers (`dwc3-google.c`, `phy-google-usb.c`): it has the two changes Omamobile's kernel (GPL-2.0, read for
+the fact) needed on a Pixel 10 Pro Fold: the PHY's clocks run before its registers are written, and VBUS is reported after its reset.
 
 `lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
 where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
@@ -520,17 +520,17 @@ even read them. A first run on a phone, one step at a time:
 
 What only a phone can answer:
 
-- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11, on three PMIC rails) and the USB-C controller's
-  own switch. The boot loader uses both for fastboot; whether it leaves them on is unknown. This kernel writes neither: a
-  rail, or the USB-C controller's `USBSW_CTRL`, would be a decision for the phone's owner first.
+- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11) and a switch in the USB-C port controller. After
+  `fastboot boot` both should be on, after a start from flash the repeater's 3.3 V should be off. `lga_usbc=`
+  ([pixel10-usbc.md](pixel10-usbc.md)) says in the log which, and can turn it on.
 - **Does the SMMU let the controller at its memory?** It is given a MiB of the boot loader's own reservation, which worked
   on a Pixel 10 Pro (NOTICE). The driver says what the SMMU does and writes nothing to it.
 - **Does the port run without SuperSpeed** after a boot loader that may have used it? SuperSpeed itself needs Google's
   firmware for its PHY, which is not ours to carry.
-- **An unplugged cable** is not noticed as such: nothing here reads the USB-C controller.
 
-The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
-the boot loader left them.
+An unplugged cable is noticed where the USB-C driver runs (`lga_spmi=2`); without it the link rests until the computer is back.
+
+The phone is only ever the device: no host mode, no power out. The charger and the gauge stay as the boot loader left them.
 
 ## The keys (`lga_keys=`)
 
@@ -585,15 +585,28 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 [pixel10-bluetooth.md](pixel10-bluetooth.md): the other half of the same chip, on a serial port of the main processor (`lga_bt=1` to `7`, off by default; from 4 on also
 `lga_bt_power=1`, because it sets two pads of the main power chip). Written, built and host-tested, not run on a phone.
 
+## The modem
+
+[pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+
 ## GPS
 
 [pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
-daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
+daemon are written and host-tested; the chip's firmware comes through the modem (`s5400=7`, [pixel10-modem.md](pixel10-modem.md)), not run on a phone either.
+
+## Temperatures
+
+[pixel10-thermal.md](pixel10-thermal.md): the sensors belong to the CPM, which is asked four to ten times a second (`lga_thermal=1` to `4`, off by default; needs `lga_cpm=3`). When it
+is hot the largest cores are left idle and iOS is told; at the stock limit the phone shuts down. Written and host-tested, not run on a phone.
 
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
-microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+microphones, belong to the AoC, which runs only Google's signed firmware.
+
+[pixel10-aoc.md](pixel10-aoc.md): that core. The kernel can load the phone's own firmware for it from its vendor partition, have the phone's security processor check it, start it
+and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
 ## The touch screen
 

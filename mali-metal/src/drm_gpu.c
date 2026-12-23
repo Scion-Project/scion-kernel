@@ -70,7 +70,7 @@ struct mm_drm_gpu {
    /* The buffer list and the sync objects: buffers come and go on the encoding threads while the completion
     * threads submit. */
    pthread_mutex_t lock;
-   struct mm_drm_stats stats;
+   struct mm_gpu_stats stats;
 };
 
 static uint64_t
@@ -568,7 +568,7 @@ mm_drm_gpu_open(void)
 }
 
 void
-mm_drm_gpu_stats(struct mm_gpu *gpu, struct mm_drm_stats *out)
+mm_gpu_get_stats(struct mm_gpu *gpu, struct mm_gpu_stats *out)
 {
    struct mm_drm_gpu *g = gpu->impl;
    pthread_mutex_lock(&g->lock);

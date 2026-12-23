@@ -518,6 +518,19 @@ test_stops(void)
 	put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
 	end(2);
 	stops("nobody waited for");
+	/* a store waits by itself: what is behind it has not */
+	for (uint32_t wait = 0; wait < 2; wait++) {
+		start(1, ones);
+		put_with(pvr_make_move(temp(1), temp(0)), PVR_ISSUE_SYNC0, 0, 0);
+		put_with(pvr_make_store(1, temp(1), shared(0), PVR_NOWHERE), PVR_ISSUE_FINE2, 0, 1);
+		put_with(pvr_make_move(temp(2), temp(1)), 0, 1u << (PVR_ISSUE_FINE2 - PVR_ISSUE_FINE0), wait);
+		end(0);
+		if (wait == 0) {
+			CHECK(!run() && sim.wrong != NULL && strstr(sim.wrong, "before its result was waited for") != NULL);
+		} else {
+			CHECK(run());
+		}
+	}
 	/* a store looks at its registers when it gets to them */
 	start(1, ones);
 	put(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE));
@@ -794,10 +807,10 @@ test_constants(void)
 	value = 42;
 	CHECK(!pvr_constant(PVR_CONSTANTS, 0, &value) && !pvr_constant(2, UINT32_MAX, &value) && value == 42);
 	CHECK(pvr_constant(2, 0x1f00, &value) && (value & 0x1f00) == 0x1c00);
-	CHECK(!pvr_constant_find(0x12345678, &index));
+	CHECK(!pvr_constant_find(0x12345678, &index) && !pvr_constant_find(0x10000, &index));
 	for (uint32_t i = 0; i < PVR_CONSTANTS; i++) {
 		/* no number twice */
-		CHECK(!pvr_constant(i, UINT32_MAX, &value) || (pvr_constant_find(value, &index) && index == i));
+		CHECK(i == PVR_CONSTANT_STOPS || !pvr_constant(i, UINT32_MAX, &value) || (pvr_constant_find(value, &index) && index == i));
 	}
 }
 

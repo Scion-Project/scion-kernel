@@ -51,7 +51,7 @@ data_received(uint8_t ch, const uint8_t *p, uint32_t n)
 		return;
 	}
 	if (pdp.ifp != NULL && cp.have4 && memcmp(p + 16, cp.ip4, 4) == 0) {
-		pdp_input(p, total);            /* cp_if=1: to the stack (and still looked at below, for stage 7's own) */
+		hakios_cell_pdp_input(&pdp, p, total);            /* cp_if=1: to the stack (and still looked at below, for stage 7's own) */
 	}
 	if (!cp.have4 || memcmp(p + 16, cp.ip4, 4) != 0 || (p[6] & 0x3f) != 0 || p[7] != 0) {
 		cp.data_other++;                /* not to our address, or a fragment */
@@ -252,9 +252,11 @@ data_stage(void)
 			if ((pdp.ifp == NULL || !pdp.addressed || (cp.route_on && !pdp.routed && now - cp.data_ms < 60000)) &&
 			    now - cp.data_ms >= 1000 && now >= next_try) {
 				next_try = now + 5000;
-				pdp_attach();
+				if (!hakios_cell_pdp_attach(&pdp, cp.ip4, cp.route_on != 0)) {
+					cp.if_on = 0;
+				}
 			}
-			pdp_drain();
+			hakios_cell_pdp_drain(&pdp);
 			if (next_say == 0) {
 				next_say = now + 60000;
 			} else if (now >= next_say) {

@@ -57,4 +57,11 @@ static const struct lga_pcie_port lga_pcie_ports[LGA_PCIE_PORTS] = {
 	  LGA_GPIO_HSIOS, 0x0b, 0x0d, 200000, 18000, 1, 2, true, 0x49 },
 };
 
+/* the generation a link is trained to at most: the one asked for (the modem's boot ROM only knows the first), never above the port's */
+static inline uint8_t
+lga_pcie_speed(const struct lga_pcie_port *p, uint8_t asked)
+{
+	return asked == 0 || asked > p->max_speed ? p->max_speed : asked;
+}
+
 #endif /* _HAKIOS_LGA_PCIE_PORTS_H_ */

@@ -25,7 +25,7 @@
 #include <mach/mach.h>
 #endif
 
-#include "conv.h"
+#include "held/conv.h"
 #include "mm_private.h"
 #include "mmt_tables.h"
 
@@ -48,380 +48,6 @@
 #include "util/xxhash.h"
 #include "model/pan_model.h"
 
-/* ---- errors -------------------------------------------------------------------------------------------------- */
-
-static _Thread_local char mm_error[256];
-
-const char *
-mm_last_error(void)
-{
-   return mm_error;
-}
-
-static _Thread_local const char *mm_call;
-static void (*mm_refusal)(const char *call, const char *reason);
-
-void
-mm_set_refusal_hook(void (*hook)(const char *call, const char *reason))
-{
-   mm_refusal = hook;
-}
-
-static void (*mm_log_hook)(const char *line);
-
-void
-mm_set_log_hook(void (*hook)(const char *line))
-{
-   mm_log_hook = hook;
-}
-
-static FILE *mm_vfile; /* MM_LOG_FILE (mm_switches_init) */
-
-void
-mm_log(const char *fmt, ...)
-{
-   char line[512];
-   va_list ap;
-   va_start(ap, fmt);
-   vsnprintf(line, sizeof(line), fmt, ap);
-   va_end(ap);
-   void (*hook)(const char *) = mm_log_hook;
-   if (hook)
-      hook(line);
-   if (mm_vfile) /* MM_LOG_FILE: a copy, whether or not a hook took it */
-      fprintf(mm_vfile, "%s\n", line);
-   else if (!hook)
-      fprintf(stderr, "%s\n", line);
-}
-
-void
-mm_set_call(const char *call)
-{
-   mm_call = call;
-}
-
-void
-mm_refuse_now(const char *call, const char *reason)
-{
-   void (*hook)(const char *, const char *) = mm_refusal;
-   if (hook)
-      hook(call, reason);
-}
-
-void
-mm_set_error(const char *fmt, ...)
-{
-   va_list ap;
-   va_start(ap, fmt);
-   vsnprintf(mm_error, sizeof(mm_error), fmt, ap);
-   va_end(ap);
-   /* A refusal (something this driver does not do, as opposed to a failure such as running out of memory): the
-    * frontend's hook logs it once and keeps the process on metal2vulkan from its next launch (NATIVE-METAL.md, §7). */
-   static const char refused[] = "mali-metal: not supported";
-   if (mm_refusal && !strncmp(mm_error, refused, sizeof(refused) - 1))
-      mm_refusal(mm_call, mm_error);
-   mm_call = NULL;
-}
-
-int mm_verbose;
-
-void (*mm_cache_clean_hook)(const void *cpu, uint64_t size);
-
-void
-mm_cache_clean_invalidate(const void *cpu, uint64_t size)
-{
-   if (mm_cache_clean_hook) {
-      mm_cache_clean_hook(cpu, size);
-      return;
-   }
-#if defined(__aarch64__)
-   /* From EL0. On iOS 27 it is not trapped: N1e measured 128 KiB in 13 us, about 10 GB/s (iOS 16.5's kernel trapped it,
-    * about 0.67 us a 64-byte line, docs/metal.md). What keeps it cheap is syncing only a pass's ranges (mm_pass_uses). */
-   uintptr_t a = (uintptr_t)cpu & ~(uintptr_t)63;
-   const uintptr_t end = (uintptr_t)cpu + size;
-   for (; a < end; a += 64)
-      __asm__ volatile("dc civac, %0" ::"r"(a) : "memory");
-   __asm__ volatile("dsb sy" ::: "memory");
-#else
-   (void)cpu;
-   (void)size;
-#endif
-}
-
-/*
- * GPU fault hunt (10 December, faults A-D on both phones): the pass's job descriptors are written through a
- * write-combined (Normal non-cacheable) mapping, and the pass goes to the GPU from another thread (the queue's submit
- * thread) after a mutex: that orders the writes for the other processors (DMB ISH), not for the GPU, which is outside
- * the inner shareable domain; the kernel's barriers run on the submitting processor, not on this one. A DSB SY here,
- * on the processor that wrote them, has every write out of its write buffers before the pass leaves it: at a pass's
- * end and at the commit. MM_NO_PASS_DSB=1 leaves it out (A/B runs: mmtest stress).
- */
-void
-mm_pass_barrier(void)
-{
-#if defined(__aarch64__)
-   static int off = -1;
-   int v = __atomic_load_n(&off, __ATOMIC_RELAXED);
-   if (v < 0) {
-      const char *e = getenv("MM_NO_PASS_DSB");
-      v = e && e[0] && e[0] != '0';
-      __atomic_store_n(&off, v, __ATOMIC_RELAXED);
-   }
-   if (!v)
-      __asm__ volatile("dsb sy" ::: "memory");
-#endif
-}
-
-unsigned mm_write_barrier_mutation;
-uint64_t mm_write_barriers;
-
-/* P8: the same after memory the GPU reads was written off the encoding thread: code, texture descriptors, pipeline
- * state (the pipeline threads), XR conversions (the completion thread), buffer and texture uploads (any thread). */
-void
-mm_write_barrier(void)
-{
-   if (mm_write_barrier_mutation)
-      return;
-   __atomic_fetch_add(&mm_write_barriers, 1, __ATOMIC_RELAXED);
-   mm_pass_barrier();
-}
-
-/* N10.2: the mapping at A, up to END: *next is where the next look starts (the mapping's end, or the next mapping's
- * start when A is in a hole); the bytes from A the processors may read there, 0 in a hole or an unreadable mapping.
- * backboardd took SIGSEGV in DC CIVAC over an imported buffer of 1.13 MiB whose owner had unmapped it (80 KiB of
- * something else was mapped at its address by then): a length is never trusted beyond what is mapped. */
-static uint64_t
-mm_readable_run(uintptr_t a, uintptr_t end, uintptr_t *next)
-{
-#if defined(__APPLE__)
-   vm_address_t r = (vm_address_t)a;
-   vm_size_t rs = 0;
-   vm_region_basic_info_data_64_t info;
-   mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
-   mach_port_t obj = MACH_PORT_NULL;
-   if (vm_region_64(mach_task_self(), &r, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &cnt, &obj) !=
-       KERN_SUCCESS) {
-      *next = end; /* nothing mapped at or after a */
-      return 0;
-   }
-   if (obj != MACH_PORT_NULL)
-      mach_port_deallocate(mach_task_self(), obj);
-   if ((uintptr_t)r > a) {
-      *next = (uintptr_t)r < end ? (uintptr_t)r : end;
-      return 0;
-   }
-   const uintptr_t re = (uintptr_t)r + rs;
-   *next = re > a && re < end ? re : end;
-   return (info.protection & VM_PROT_READ) ? *next - a : 0;
-#elif defined(__linux__)
-   FILE *m = fopen("/proc/self/maps", "r");
-   char line[512];
-   *next = end;
-   if (!m)
-      return end - a; /* no way to tell: as before */
-   uint64_t run = 0;
-   while (fgets(line, sizeof(line), m)) {
-      unsigned long lo, hi;
-      char perms[8];
-      if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3 || hi <= a)
-         continue;
-      if (lo > a) {
-         *next = lo < end ? lo : end;
-         break;
-      }
-      *next = hi < end ? hi : end;
-      run = perms[0] == 'r' ? *next - a : 0;
-      break;
-   }
-   fclose(m);
-   return run;
-#else
-   *next = end;
-   return end - a;
-#endif
-}
-
-uint64_t
-mm_readable_bytes(const void *cpu, uint64_t size)
-{
-   const uintptr_t a = (uintptr_t)cpu;
-   const uintptr_t end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size;
-   uint64_t total = 0;
-   for (uintptr_t at = a; at < end;) {
-      uintptr_t next = end;
-      const uint64_t run = mm_readable_run(at, end, &next);
-      if (!run)
-         break;
-      total += run;
-      at += run;
-   }
-   return total;
-}
-
-static uint64_t
-mm_fnv1a(uint64_t h, const void *data, size_t len)
-{
-   const uint8_t *p = data;
-   for (size_t i = 0; i < len; i++) {
-      h ^= p[i];
-      h *= 1099511628211ull;
-   }
-   return h;
-}
-
-/* N13: the identity of the memory under [a, end) as the regions that map it say, for the import cache (drm_bo_import):
- * runs of one VM object at consecutive offsets and one protection, each hashed as (object, offset at the run's start,
- * protection, length). Not the regions' bounds (a neighbour's mprotect splits a region without changing a page under
- * it), and not the object's reference or share counts: another process mapping the surface, or this one taking another
- * view of it, changes those every frame and made the cache miss (PR 531's key). Another object, another offset into it
- * (a remap), another protection or a hole changes the tag; a hole or an unreadable run gives 0, never a hit. */
-struct mm_tag_acc {
-   uint64_t h, at, end;
-   uint64_t object, next, prot, start, len;
-   bool run, bad;
-};
-
-static void
-mm_tag_flush(struct mm_tag_acc *t)
-{
-   if (!t->run)
-      return;
-   const uint64_t rec[4] = {t->object, t->start, t->prot, t->len};
-   t->h = mm_fnv1a(t->h, rec, sizeof(rec));
-   t->run = false;
-}
-
-static void
-mm_tag_add(struct mm_tag_acc *t, const struct mm_map_rec *r)
-{
-   if (t->bad || t->at >= t->end || r->hi <= t->at)
-      return;
-   if (r->lo > t->at || !(r->prot & 1 /* readable */)) {
-      t->bad = true;
-      return;
-   }
-   const uint64_t e = r->hi < t->end ? r->hi : t->end;
-   const uint64_t off = r->offset + (t->at - r->lo);
-   if (t->run && t->object == r->object && t->next == off && t->prot == r->prot) {
-      t->len += e - t->at;
-      t->next += e - t->at;
-   } else {
-      mm_tag_flush(t);
-      *t = (struct mm_tag_acc){.h = t->h, .at = t->at, .end = t->end, .object = r->object, .next = off + (e - t->at),
-                               .prot = r->prot, .start = off, .len = e - t->at, .run = true};
-   }
-   t->at = e;
-}
-
-static uint64_t
-mm_tag_finish(struct mm_tag_acc *t)
-{
-   if (t->bad || t->at < t->end)
-      return 0;
-   mm_tag_flush(t);
-   return t->h ? t->h : 1;
-}
-
-uint64_t
-mm_mapping_tag_of(const struct mm_map_rec *recs, unsigned n, const void *cpu, uint64_t size)
-{
-   if (!cpu || !size)
-      return 0;
-   const uintptr_t a = (uintptr_t)cpu;
-   struct mm_tag_acc t = {.h = 14695981039346656037ull, .at = a,
-                          .end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size};
-   for (unsigned i = 0; i < n; i++)
-      mm_tag_add(&t, &recs[i]);
-   return mm_tag_finish(&t);
-}
-
-uint64_t
-mm_mapping_tag(const void *cpu, uint64_t size)
-{
-   if (!cpu || !size)
-      return 0;
-   const uintptr_t a = (uintptr_t)cpu;
-   struct mm_tag_acc t = {.h = 14695981039346656037ull, .at = a,
-                          .end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size};
-#if defined(__APPLE__)
-   while (t.at < t.end && !t.bad) {
-      vm_address_t r = (vm_address_t)t.at;
-      vm_size_t rs = 0;
-      vm_region_basic_info_data_64_t basic;
-      mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
-      mach_port_t obj = MACH_PORT_NULL;
-      if (vm_region_64(mach_task_self(), &r, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&basic, &cnt, &obj) !=
-          KERN_SUCCESS)
-         return 0;
-      if (obj != MACH_PORT_NULL)
-         mach_port_deallocate(mach_task_self(), obj);
-      if (!rs)
-         return 0;
-      vm_address_t er = r;
-      vm_size_t ers = 0;
-      vm_region_top_info_data_t top = {0};
-      mach_msg_type_number_t ecnt = VM_REGION_TOP_INFO_COUNT;
-      mach_port_t eobj = MACH_PORT_NULL;
-      if (vm_region_64(mach_task_self(), &er, &ers, VM_REGION_TOP_INFO, (vm_region_info_t)&top, &ecnt, &eobj) !=
-          KERN_SUCCESS || er != r)
-         return 0;
-      if (eobj != MACH_PORT_NULL)
-         mach_port_deallocate(mach_task_self(), eobj);
-      const struct mm_map_rec rec = {.lo = (uint64_t)r, .hi = (uint64_t)r + rs, .object = (uint64_t)top.obj_id,
-                                     .offset = (uint64_t)basic.offset, .refs = (uint64_t)top.ref_count,
-                                     .share = (uint32_t)top.share_mode,
-                                     .prot = (uint32_t)(((basic.protection & VM_PROT_READ) ? 1u : 0u) |
-                                                        ((basic.protection & VM_PROT_WRITE) ? 2u : 0u) |
-                                                        ((basic.protection & VM_PROT_EXECUTE) ? 4u : 0u))};
-      const uint64_t before = t.at;
-      mm_tag_add(&t, &rec);
-      if (t.at == before)
-         return 0;
-   }
-#elif defined(__linux__)
-   FILE *m = fopen("/proc/self/maps", "r");
-   if (!m)
-      return 1;
-   char line[512];
-   while (t.at < t.end && !t.bad && fgets(line, sizeof(line), m)) {
-      unsigned long lo = 0, hi = 0, off = 0, ino = 0;
-      char perms[8] = "", dev[32] = "";
-      if (sscanf(line, "%lx-%lx %7s %lx %31s %lu", &lo, &hi, perms, &off, dev, &ino) < 5 || hi <= t.at)
-         continue;
-      /* the object: a file's device and inode; anonymous memory 0 (its offset is its address) */
-      const uint64_t object = ino ? mm_fnv1a(mm_fnv1a(14695981039346656037ull, dev, strlen(dev)), &ino, sizeof(ino))
-                                  : 0;
-      const struct mm_map_rec rec = {.lo = lo, .hi = hi, .object = object, .offset = off,
-                                     .prot = (uint32_t)((perms[0] == 'r' ? 1u : 0u) | (perms[1] == 'w' ? 2u : 0u) |
-                                                        (perms[2] == 'x' ? 4u : 0u) | (perms[3] == 's' ? 8u : 0u))};
-      mm_tag_add(&t, &rec);
-   }
-   fclose(m);
-#endif
-   return mm_tag_finish(&t);
-}
-
-uint64_t
-mm_cache_clean_invalidate_mapped(const void *cpu, uint64_t size, uint64_t *skipped)
-{
-   const uintptr_t a = (uintptr_t)cpu;
-   const uintptr_t end = size > UINTPTR_MAX - a ? UINTPTR_MAX : a + size;
-   uint64_t done = 0;
-   for (uintptr_t at = a; at < end;) {
-      uintptr_t next = end;
-      const uint64_t run = mm_readable_run(at, end, &next);
-      if (run)
-         mm_cache_clean_invalidate((const void *)at, run);
-      done += run;
-      if (next <= at)
-         break;
-      at = next;
-   }
-   if (skipped)
-      *skipped = (uint64_t)(end - a) - done;
-   return done;
-}
-
 /* ---- the pool Mesa's pan_pool_alloc_* draw from ------------------------------------------------------------------ */
 
 void
@@ -443,319 +69,6 @@ mm_pool_init_locked(struct mm_pool *pool, struct mm_gpu *gpu, size_t slab, bool 
    mm_pool_init(pool, gpu, slab, exec, name);
    pthread_mutex_init(&pool->lock, NULL);
    pool->locked = true;
-}
-
-/* ---- the device's cache of pass buffers (N11) ------------------------------------------------------------------- */
-
-#define MM_BO_CACHE_LIMIT (32ull << 20) /* bytes kept: a frame's passes on the phone use well under 4 MiB */
-
-static void
-mm_bo_cache_init(struct mm_bo_cache *c, struct mm_gpu *gpu)
-{
-   memset(c, 0, sizeof(*c));
-   pthread_mutex_init(&c->lock, NULL);
-   c->gpu = gpu;
-   c->limit = MM_BO_CACHE_LIMIT;
-}
-
-unsigned mm_cache_mutation; /* 1: the ownership checks off (the twin of P3's); 2: passes leak their buffers (the leak test's) */
-
-static unsigned
-mm_owned_slot(const struct mm_bo_cache *c, uint64_t gpu)
-{
-   uint64_t h = gpu * 0x9e3779b97f4a7c15ull;
-   return (unsigned)(h >> 32) & (c->owned_cap - 1);
-}
-
-/* c->lock held. False: a live pass owns it already. */
-static bool
-mm_owned_add(struct mm_bo_cache *c, uint64_t gpu)
-{
-   if (!gpu)
-      return true;
-   if (2 * (c->owned_n + 1) > c->owned_cap) {
-      const unsigned cap = c->owned_cap ? 2 * c->owned_cap : 256;
-      uint64_t *t = calloc(cap, sizeof(*t));
-      if (!t)
-         return true; /* not followed: no refusal */
-      uint64_t *old = c->owned;
-      const unsigned old_cap = c->owned_cap;
-      c->owned = t;
-      c->owned_cap = cap;
-      for (unsigned i = 0; i < old_cap; i++) {
-         if (!old[i])
-            continue;
-         unsigned j = mm_owned_slot(c, old[i]);
-         while (t[j])
-            j = (j + 1) & (cap - 1);
-         t[j] = old[i];
-      }
-      free(old);
-   }
-   unsigned i = mm_owned_slot(c, gpu);
-   while (c->owned[i]) {
-      if (c->owned[i] == gpu)
-         return false;
-      i = (i + 1) & (c->owned_cap - 1);
-   }
-   c->owned[i] = gpu;
-   c->owned_n++;
-   return true;
-}
-
-/* c->lock held: backward-shift deletion */
-static void
-mm_owned_remove(struct mm_bo_cache *c, uint64_t gpu)
-{
-   if (!gpu || !c->owned_cap)
-      return;
-   const unsigned mask = c->owned_cap - 1;
-   unsigned i = mm_owned_slot(c, gpu);
-   while (c->owned[i] && c->owned[i] != gpu)
-      i = (i + 1) & mask;
-   if (!c->owned[i])
-      return;
-   c->owned[i] = 0;
-   c->owned_n--;
-   for (unsigned j = (i + 1) & mask; c->owned[j]; j = (j + 1) & mask) {
-      const unsigned want = mm_owned_slot(c, c->owned[j]);
-      /* move j back to i when its home is not in (i, j] cyclically */
-      if ((j > i && (want <= i || want > j)) || (j < i && (want <= i && want > j))) {
-         c->owned[i] = c->owned[j];
-         c->owned[j] = 0;
-         i = j;
-      }
-   }
-}
-
-static void
-mm_bo_cache_finish(struct mm_bo_cache *c)
-{
-   for (unsigned i = 0; i < c->n; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &c->bos[i]);
-   free(c->bos);
-   c->bos = NULL;
-   c->n = c->cap = 0;
-   c->bytes = 0;
-   free(c->owned);
-   c->owned = NULL;
-   c->owned_n = c->owned_cap = 0;
-   pthread_mutex_destroy(&c->lock);
-}
-
-/* A cached buffer of at least `size` bytes and at most twice that (the smallest such), or false. */
-static bool
-mm_bo_cache_take(struct mm_bo_cache *c, uint64_t size, bool exec, struct mm_bo *out)
-{
-   pthread_mutex_lock(&c->lock);
-   int best = -1;
-   for (unsigned i = 0; i < c->n; i++) {
-      const struct mm_bo *b = &c->bos[i];
-      if (b->size >= size && b->size <= 2 * size && b->exec == exec && (best < 0 || b->size < c->bos[best].size))
-         best = i;
-   }
-   while (best >= 0) {
-      *out = c->bos[best];
-      c->bytes -= out->size;
-      memmove(&c->bos[best], &c->bos[best + 1], (c->n - best - 1) * sizeof(*c->bos));
-      c->n--;
-      if (mm_cache_mutation || mm_owned_add(c, out->gpu)) {
-         c->reuses++;
-         break;
-      }
-      /* a live pass owns it: not ours to hand out (nor to free); dropped, and the search goes on */
-      c->double_owned++;
-      mm_log("mali-metal: pass cache: buffer 0x%llx (%llu bytes) is a live pass's already: not handed out again "
-             "(%llu times)", (unsigned long long)out->gpu, (unsigned long long)out->size,
-             (unsigned long long)c->double_owned);
-      best = -1;
-      for (unsigned i = 0; i < c->n; i++) {
-         const struct mm_bo *b = &c->bos[i];
-         if (b->size >= size && b->size <= 2 * size && b->exec == exec && (best < 0 || b->size < c->bos[best].size))
-            best = i;
-      }
-   }
-   pthread_mutex_unlock(&c->lock);
-   return best >= 0;
-}
-
-/* A new buffer a pass owns (c->lock taken here). */
-static void
-mm_bo_cache_own_new(struct mm_bo_cache *c, const struct mm_bo *bo)
-{
-   pthread_mutex_lock(&c->lock);
-   if (!mm_owned_add(c, bo->gpu) && !mm_cache_mutation) {
-      c->double_owned++;
-      mm_log("mali-metal: pass cache: a new buffer at 0x%llx is a live pass's already (%llu times)",
-             (unsigned long long)bo->gpu, (unsigned long long)c->double_owned);
-   }
-   pthread_mutex_unlock(&c->lock);
-}
-
-/* A pass's buffer goes: no longer owned (c->lock taken here). */
-static void
-mm_bo_cache_disown(struct mm_bo_cache *c, uint64_t gpu)
-{
-   pthread_mutex_lock(&c->lock);
-   mm_owned_remove(c, gpu);
-   pthread_mutex_unlock(&c->lock);
-}
-
-/* Keeps BO for a later pass; past the limit, the oldest go back to the kernel. */
-static void
-mm_bo_cache_put(struct mm_bo_cache *c, struct mm_bo *bo)
-{
-   pthread_mutex_lock(&c->lock);
-   bool kept = false;
-   if (!mm_cache_mutation) {
-      bool twice = false;
-      for (unsigned i = 0; i < c->n && !twice; i++)
-         twice = c->bos[i].gpu == bo->gpu;
-      if (twice) { /* in the cache already: a second put would hand it to two passes */
-         c->double_put++;
-         pthread_mutex_unlock(&c->lock);
-         mm_log("mali-metal: pass cache: buffer 0x%llx put back twice: the second refused (%llu times)",
-                (unsigned long long)bo->gpu, (unsigned long long)c->double_put);
-         memset(bo, 0, sizeof(*bo));
-         return;
-      }
-   }
-   if (bo->size <= c->limit) {
-      if (c->n == c->cap) {
-         const unsigned cap = c->cap ? 2 * c->cap : 32;
-         struct mm_bo *bos = realloc(c->bos, cap * sizeof(*bos));
-         if (bos) {
-            c->bos = bos;
-            c->cap = cap;
-         }
-      }
-      if (c->n < c->cap) {
-         c->bos[c->n++] = *bo;
-         c->bytes += bo->size;
-         kept = true;
-      }
-   }
-   unsigned drop = 0;
-   while (drop < c->n && c->bytes > c->limit)
-      c->bytes -= c->bos[drop++].size;
-   struct mm_bo trimmed[64];
-   unsigned nt = 0;
-   for (unsigned i = 0; i < drop; i++) {
-      if (nt == ARRAY_SIZE(trimmed)) {
-         c->gpu->ops->bo_free(c->gpu->impl, &c->bos[i]); /* rare: freed under the lock */
-         continue;
-      }
-      trimmed[nt++] = c->bos[i];
-   }
-   memmove(c->bos, c->bos + drop, (c->n - drop) * sizeof(*c->bos));
-   c->n -= drop;
-   c->trims += drop;
-   pthread_mutex_unlock(&c->lock);
-   for (unsigned i = 0; i < nt; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &trimmed[i]);
-   if (!kept)
-      c->gpu->ops->bo_free(c->gpu->impl, bo);
-}
-
-void
-mm_device_bo_cache_refusals(struct mm_device *dev, uint64_t *double_owned, uint64_t *double_put)
-{
-   struct mm_bo_cache *c = &dev->bo_cache;
-   pthread_mutex_lock(&c->lock);
-   if (double_owned)
-      *double_owned = c->double_owned;
-   if (double_put)
-      *double_put = c->double_put;
-   pthread_mutex_unlock(&c->lock);
-}
-
-/* P8: gives back the oldest buffers until at most `keep` bytes stay (0: all) */
-uint64_t
-mm_device_bo_cache_trim_to(struct mm_device *dev, uint64_t keep, unsigned *count)
-{
-   struct mm_bo_cache *c = &dev->bo_cache;
-   pthread_mutex_lock(&c->lock);
-   unsigned n = 0;
-   uint64_t bytes = 0;
-   while (n < c->n && c->bytes - bytes > keep)
-      bytes += c->bos[n++].size;
-   struct mm_bo *gone = n ? malloc(n * sizeof(*gone)) : NULL;
-   if (n && !gone) {
-      pthread_mutex_unlock(&c->lock);
-      if (count)
-         *count = 0;
-      return 0;
-   }
-   if (n) {
-      memcpy(gone, c->bos, n * sizeof(*gone));
-      memmove(c->bos, c->bos + n, (c->n - n) * sizeof(*c->bos));
-   }
-   c->n -= n;
-   c->bytes -= bytes;
-   c->trims += n;
-   if (!c->n) {
-      free(c->bos);
-      c->bos = NULL;
-      c->cap = 0;
-   }
-   pthread_mutex_unlock(&c->lock);
-   for (unsigned i = 0; i < n; i++)
-      c->gpu->ops->bo_free(c->gpu->impl, &gone[i]);
-   free(gone);
-   if (count)
-      *count = n;
-   return bytes;
-}
-
-uint64_t
-mm_device_bo_cache_trim(struct mm_device *dev, unsigned *count)
-{
-   return mm_device_bo_cache_trim_to(dev, 0, count);
-}
-
-void
-mm_device_bo_cache_put_test(struct mm_device *dev, struct mm_bo *bo)
-{
-   mm_bo_cache_put(&dev->bo_cache, bo);
-}
-
-bool
-mm_device_bo_cache_take_test(struct mm_device *dev, uint64_t size, struct mm_bo *out)
-{
-   return mm_bo_cache_take(&dev->bo_cache, size, false, out);
-}
-
-void
-mm_device_bo_cache_disown_test(struct mm_device *dev, uint64_t gpu)
-{
-   mm_bo_cache_disown(&dev->bo_cache, gpu);
-}
-
-void
-mm_device_bo_cache_stats(struct mm_device *dev, struct mm_bo_cache_stats *out)
-{
-   struct mm_bo_cache *c = &dev->bo_cache;
-   pthread_mutex_lock(&c->lock);
-   *out = (struct mm_bo_cache_stats){c->creates, c->reuses, c->trims, c->bytes, c->n};
-   pthread_mutex_unlock(&c->lock);
-}
-
-void
-mm_device_bo_cache_limit(struct mm_device *dev, uint64_t limit)
-{
-   struct mm_bo_cache *c = &dev->bo_cache;
-   pthread_mutex_lock(&c->lock);
-   c->limit = limit;
-   /* what is over the new limit goes back now */
-   while (c->n && c->bytes > c->limit) {
-      struct mm_bo b = c->bos[0];
-      memmove(c->bos, c->bos + 1, (c->n - 1) * sizeof(*c->bos));
-      c->n--;
-      c->bytes -= b.size;
-      c->trims++;
-      c->gpu->ops->bo_free(c->gpu->impl, &b);
-   }
-   pthread_mutex_unlock(&c->lock);
 }
 
 static void
@@ -929,15 +242,12 @@ PAN_POOL_ALLOCATOR(struct mm_pool, mm_pool_alloc)
  * (tools/ios27/gpu/starlte-g72-tri.c, HEAP_BYTES) and what the hierarchy mask is chosen against. */
 #define MM_TILER_HEAP_BYTES (16u << 20)
 
+/* N10: the switches for experiments on a phone (mtl2-env lines, read at device open; none set changes nothing) */
+struct mm_switches mm_sw;
+
 /* N10: the switches for experiments on a phone (mtl2-env lines, read at device open; none set changes nothing), and
  * where MM_VERBOSE's lines go: MM_LOG_FILE, up to MM_LOG_MAX_MB (16), else standard error (/dev/null in backboardd). */
 struct mm_switches mm_sw;
-
-FILE *
-mm_verbose_out(void)
-{
-   return mm_vfile ? mm_vfile : stderr;
-}
 
 uint32_t
 mm_switch_pass_limit(void)
@@ -951,46 +261,11 @@ mm_switch_hang_reports(void)
    return mm_sw.hang_reports ? mm_sw.hang_reports : 1;
 }
 
-/* After a pass's verbose lines: past the cap the file stops growing and MM_VERBOSE turns off. */
-void
-mm_verbose_check(void)
-{
-   if (mm_vfile && mm_verbose && ftell(mm_vfile) > (long)mm_sw.log_max_bytes) {
-      mm_verbose = 0;
-      mm_log("mali-metal: switch: MM_LOG_FILE reached MM_LOG_MAX_MB (%u MiB): verbose lines stop",
-             (unsigned)(mm_sw.log_max_bytes >> 20));
-   }
-}
-
-unsigned
-mm_env_uint(const char *name, unsigned dflt, unsigned max)
-{
-   const char *v = getenv(name);
-   if (!v || !*v)
-      return dflt;
-   char *end;
-   const unsigned long n = strtoul(v, &end, 10);
-   return *end || n > max ? dflt : (unsigned)n;
-}
-
 static void
 mm_switches_init(void)
 {
-   if (mm_vfile)
-      fclose(mm_vfile);
-   mm_vfile = NULL;
+   mm_log_open();
    memset(&mm_sw, 0, sizeof(mm_sw));
-   if (getenv("MM_VERBOSE") && getenv("MM_VERBOSE")[0] == '1')
-      mm_verbose = 1;
-   mm_sw.log_max_bytes = (uint64_t)mm_env_uint("MM_LOG_MAX_MB", 16, 4096) << 20;
-   const char *file = getenv("MM_LOG_FILE");
-   if (file && *file) { /* MM_VERBOSE's lines, if it is on, and the report of a hung job (mm_log) */
-      mm_vfile = fopen(file, "a");
-      if (mm_vfile)
-         setvbuf(mm_vfile, NULL, _IOLBF, 0);
-      mm_log("mali-metal: switch: mali-metal's lines (the hang report, MM_VERBOSE's) also to %s%s%s", file, mm_vfile ? "" : ": cannot open it: ",
-             mm_vfile ? "" : strerror(errno));
-   }
    const char *skip = getenv("MM_SKIP_PIPELINES");
    if (skip && *skip)
       snprintf(mm_sw.skip_pipelines, sizeof(mm_sw.skip_pipelines), "%s", skip);
@@ -1281,8 +556,8 @@ void
 mm_device_shader_stats(const struct mm_device *dev, unsigned *compiles, unsigned *hits, unsigned *stores)
 {
    *compiles = dev->air_compiles;
-   *hits = dev->cache_hits;
-   *stores = dev->cache_stores;
+   *hits = dev->cache.hits;
+   *stores = dev->cache.stores;
 }
 
 void
@@ -1312,6 +587,12 @@ mm_device_destroy(struct mm_device *dev)
    if (dev->sample_positions.size)
       dev->gpu->ops->bo_free(dev->gpu->impl, &dev->sample_positions);
    free(dev);
+}
+
+struct mm_bo_cache *
+mm_device_bo_cache(struct mm_device *dev)
+{
+   return &dev->bo_cache;
 }
 
 struct mm_gpu *
@@ -1398,7 +679,6 @@ mm_image_layout(struct pan_image *image, struct pan_image_plane *plane, enum pip
    plane->layout.array_stride_B = surface;
    return true;
 }
-
 
 /* What a texture size query reads for a bound texture (MM_KT_TEXTURES): the view's level 0 width and height, its depth
  * (3D) or layer count, and its level count -- the fields PanVK's v6 load_tex_size and load_tex_levels decode from the
@@ -1856,7 +1136,7 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
 
 unsigned mm_swizzle_mutation;
 
-/* Metal's swizzle (mali_metal.h): Panfrost's sampled texture descriptor reads the view's channels so, composed with the
+/* Metal's swizzle (mm_image.h): Panfrost's sampled texture descriptor reads the view's channels so, composed with the
  * format's own (GENX(pan_sampled_texture_emit)). The descriptor is packed again into a new payload; the old one stays in
  * the pool, as a pass may still read it, so only a change costs one (a texture's swizzle is set once, when it is made). */
 bool
@@ -1952,56 +1232,6 @@ mm_image_level(const struct mm_image *img, unsigned level, uint32_t *width, uint
       *offset = slice->offset_B;
    if (row_pitch)
       *row_pitch = slice->tiled_or_linear.row_stride_B;
-}
-
-/* generateMipmapsForTexture: on the CPU, for every colour format Metal lets it filter (and so lets it mipmap): each
- * row of two source rows unpacked to floats by Mesa's util_format (sRGB to linear light, packed and float formats
- * as the GPU's sampler reads them), the 2x2 mean, packed back (clamped and rounded as util_format packs). Pure
- * integer, depth/stencil, compressed and multi-plane formats are not filterable: false. */
-bool
-mm_mipmap_format_ok(uint64_t mtl_format)
-{
-   struct mmt_pixel_format_info fi;
-   if (mtl_format > UINT32_MAX || !mmt_pixel_format((uint32_t)mtl_format, &fi) || !fi.supported ||
-       fi.block_w != 1 || fi.block_h != 1 || fi.planes != 1 || fi.depth_stencil || !fi.linear_filter ||
-       !fi.render_target)
-      return false;
-   const enum pipe_format pf = mm_pipe_format(mtl_format);
-   if (pf == PIPE_FORMAT_NONE || util_format_is_pure_integer(pf) || util_format_is_depth_or_stencil(pf) ||
-       util_format_is_compressed(pf) || util_format_get_blocksize(pf) != fi.bytes_per_block)
-      return false;
-   const struct util_format_unpack_description *u = util_format_unpack_description(pf);
-   const struct util_format_pack_description *k = util_format_pack_description(pf);
-   return u && u->unpack_rgba && k && k->pack_rgba_float;
-}
-
-/* Level `to` (dw x dh, pitch dp) from the level above it (sw x sh, pitch sp): the mean of each 2x2 block, a 1-texel
- * edge (an odd or 1 size) clamped, as mo_mipmap_level's 8-bit path. */
-bool
-mm_mipmap_level_cpu(uint64_t mtl_format, const uint8_t *src, uint32_t sw, uint32_t sh, uint32_t sp, uint8_t *dst,
-                    uint32_t dw, uint32_t dh, uint32_t dp)
-{
-   if (!mm_mipmap_format_ok(mtl_format) || !sw || !sh || !dw || !dh)
-      return false;
-   const enum pipe_format pf = mm_pipe_format(mtl_format);
-
-   float *r0 = malloc(sizeof(float) * 4 * ((size_t)sw * 2 + dw));
-   if (!r0)
-      return false;
-   float *r1 = r0 + 4 * (size_t)sw, *o = r1 + 4 * (size_t)sw;
-   for (uint32_t y = 0; y < dh; y++) {
-      const uint32_t y0 = y * 2 < sh ? y * 2 : sh - 1, y1 = y * 2 + 1 < sh ? y * 2 + 1 : y0;
-      util_format_unpack_rgba(pf, r0, src + (uint64_t)y0 * sp, sw);
-      util_format_unpack_rgba(pf, r1, src + (uint64_t)y1 * sp, sw);
-      for (uint32_t x = 0; x < dw; x++) {
-         const uint32_t x0 = x * 2 < sw ? x * 2 : sw - 1, x1 = x * 2 + 1 < sw ? x * 2 + 1 : x0;
-         for (unsigned c = 0; c < 4; c++)
-            o[4 * x + c] = (r0[4 * x0 + c] + r0[4 * x1 + c] + r1[4 * x0 + c] + r1[4 * x1 + c]) * 0.25f;
-      }
-      util_format_pack_rgba(pf, dst + (uint64_t)y * dp, o, dw);
-   }
-   free(r0);
-   return true;
 }
 
 uint64_t
@@ -2377,9 +1607,9 @@ mm_zs_resolve(const struct mm_draw_zs *zs, bool has_z, bool has_s, struct mm_zs_
    r->front.mask = r->back.mask = r->mask_front = r->mask_back = 0xFF;
    if (!zs || !zs->set)
       return;
-   struct mali_multisample_misc_packed msp = {.opaque = {zs->multisample_misc}};
-   struct mali_stencil_mask_misc_packed smp = {.opaque = {zs->stencil_mask_misc}};
-   struct mali_stencil_packed fp = {.opaque = {zs->stencil_front}}, bp = {.opaque = {zs->stencil_back}};
+   struct mali_multisample_misc_packed msp = {.opaque = {zs->state.multisample_misc}};
+   struct mali_stencil_mask_misc_packed smp = {.opaque = {zs->state.stencil_mask_misc}};
+   struct mali_stencil_packed fp = {.opaque = {zs->state.stencil_front}}, bp = {.opaque = {zs->state.stencil_back}};
    pan_unpack(&msp, MULTISAMPLE_MISC, ms);
    pan_unpack(&smp, STENCIL_MASK_MISC, sm);
    if (has_z) {
@@ -2762,124 +1992,21 @@ mm_pipeline_vs_counts(const struct mm_pipeline *p, uint32_t *vs_textures, uint32
       *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_TEXTURES);
 }
 
-/* ---- the render pass ------------------------------------------------------------------------------------------- */
-
-/* A range the pass reads or writes, once: a range that overlaps or touches one already listed widens it (their union
- * is contiguous, so it covers nothing the pass does not use), a written one marks it written. The list grows: before
- * N10.2 a pass of more than 128 ranges synced every imported buffer of the process instead, whatever its owner had
- * done with it (N10.1's SIGSEGV: one its owner had unmapped). Out of memory, *all as before (each walk is clamped to
- * the mapping, mm_cache_clean_invalidate_mapped). */
-static int
-mm_cmp_range(const void *a, const void *b)
-{
-   const struct mm_range *ra = a, *rb = b;
-   return ra->gpu < rb->gpu ? -1 : ra->gpu > rb->gpu ? 1 : 0;
-}
-
-const char *const mm_use_kind_names[MM_USE_KINDS] = {"target", "texture", "index buffer", "vertex buffer",
-                                                     "vertex constant buffer", "fragment constant buffer",
-                                                     "vertex device buffer", "fragment device buffer",
-                                                     "compute buffer"};
-
-/* P8: a merged range is named for the largest single use in it */
-void
-mm_range_take_why(struct mm_range *into, const struct mm_range *from)
-{
-   if (from->big > into->big) {
-      into->big = from->big;
-      into->kind = from->kind;
-      into->slot = from->slot;
-   }
-}
-
-static void
-mm_pass_uses_finalize(struct mm_pass *pass)
-{
-   if (!pass->uses_dirty || pass->nr_uses <= 1) {
-      pass->uses_dirty = false;
-      return;
-   }
-   qsort(pass->uses, pass->nr_uses, sizeof(*pass->uses), mm_cmp_range);
-   unsigned merged = 0;
-   for (unsigned i = 0; i < pass->nr_uses; i++) {
-      const struct mm_range r = pass->uses[i];
-      if (merged && r.gpu <= pass->uses[merged - 1].gpu + pass->uses[merged - 1].size) {
-         const uint64_t hi_prev = pass->uses[merged - 1].gpu + pass->uses[merged - 1].size;
-         const uint64_t hi_cur = r.gpu + r.size;
-         if (hi_cur > hi_prev)
-            pass->uses[merged - 1].size = hi_cur - pass->uses[merged - 1].gpu;
-         pass->uses[merged - 1].written |= r.written;
-         mm_range_take_why(&pass->uses[merged - 1], &r);
-      } else {
-         pass->uses[merged++] = r;
-      }
-   }
-   pass->nr_uses = merged;
-   pass->uses_dirty = false;
-}
-
-static void
-mm_pass_use(struct mm_pass *pass, uint64_t gpu, uint64_t size, bool written, unsigned kind, unsigned slot)
-{
-   const struct mm_range me = {.gpu = gpu, .size = size, .written = written, .kind = (uint8_t)kind,
-                               .slot = (uint8_t)slot, .big = size};
-   if (!gpu || !size || size > UINT64_MAX - gpu)
-      return;
-   if (pass->nr_uses) {
-      if (pass->nr_uses <= 16 && !pass->uses_dirty) {
-         for (unsigned i = 0; i < pass->nr_uses; i++) {
-            struct mm_range *u = &pass->uses[i];
-            if (gpu <= u->gpu + u->size && u->gpu <= gpu + size) {
-               const uint64_t lo = MIN2(u->gpu, gpu), hi = MAX2(u->gpu + u->size, gpu + size);
-               u->gpu = lo;
-               u->size = hi - lo;
-               u->written |= written;
-               mm_range_take_why(u, &me);
-               return;
-            }
-         }
-      } else {
-         struct mm_range *last = &pass->uses[pass->nr_uses - 1];
-         if (gpu <= last->gpu + last->size && last->gpu <= gpu + size) {
-            const uint64_t lo = MIN2(last->gpu, gpu), hi = MAX2(last->gpu + last->size, gpu + size);
-            last->gpu = lo;
-            last->size = hi - lo;
-            last->written |= written;
-            mm_range_take_why(last, &me);
-            return;
-         }
-      }
-   }
-   if (pass->nr_uses == pass->cap_uses) {
-      const unsigned cap = pass->cap_uses ? 2 * pass->cap_uses : 32;
-      struct mm_range *grown = realloc(pass->uses, cap * sizeof(*grown));
-      if (!grown) {
-         pass->uses_all = true;
-         return;
-      }
-      pass->uses = grown;
-      pass->cap_uses = cap;
-   }
-   pass->uses[pass->nr_uses++] = me;
-   if (pass->nr_uses > 16)
-      pass->uses_dirty = true;
-}
-
 /* The whole of an image's memory (every level; a view's image is its texture's). */
 static void
 mm_pass_use_image(struct mm_pass *pass, const struct mm_image *img, bool written, unsigned kind, unsigned slot)
 {
    if (img && !img->memoryless)
-      mm_pass_use(pass, img->plane.base, img->plane.layout.data_size_B, written, kind, slot);
+      mm_uses_add(&pass->uses, img->plane.base, img->plane.layout.data_size_B, written, kind, slot);
 }
 
 unsigned
 mm_pass_uses(const struct mm_pass *pass, const struct mm_range **ranges, bool *all)
 {
-   mm_pass_uses_finalize((struct mm_pass *)pass);
-   *ranges = pass->uses;
-   *all = pass->uses_all;
-   return pass->nr_uses;
+   mm_uses_merge(&((struct mm_pass *)pass)->uses);
+   *ranges = pass->uses.ranges;
+   *all = pass->uses.all;
+   return pass->uses.nr;
 }
 
 /* MM_MSAA: a colour attachment of a pass of four samples. The multisampled image is the tile buffer's alone (a
@@ -3873,7 +3000,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
    for (unsigned i = 0; i < d->texture_count; i++)
       mm_pass_use_image(pass, d->textures[i], false, MM_USE_TEXTURE, i);
    if (d->index_size)
-      mm_pass_use(pass, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false, MM_USE_INDEX, 0);
+      mm_uses_add(&pass->uses, d->index_gpu, (uint64_t)d->vertex_count * d->index_size, false, MM_USE_INDEX, 0);
    for (unsigned b = 0; b < p->attribute_buffer_count; b++) {
       if (d->vertex_bytes[b] || mm_sync_mutation == 2)
          continue;
@@ -3889,7 +3016,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
          hi = MIN2(hi, end ? stride * (first + range - 1) + end : 0);
       }
       if (lo < hi)
-         mm_pass_use(pass, d->vertex_buffers[b] + lo, hi - lo, false, MM_USE_VERTEX, b);
+         mm_uses_add(&pass->uses, d->vertex_buffers[b] + lo, hi - lo, false, MM_USE_VERTEX, b);
    }
    for (unsigned s = 0; s < 2; s++) {
       const struct mm_shader *sh = s ? &p->fs : &p->vs;
@@ -3908,7 +3035,7 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
             size = size > lo ? size - lo : 0;
          }
          if (size)
-            mm_pass_use(pass, d->buffers[s][i].gpu + lo, size, sh->info.writes_global && device,
+            mm_uses_add(&pass->uses, d->buffers[s][i].gpu + lo, size, sh->info.writes_global && device,
                         device ? (s ? MM_USE_FS_DEVICE : MM_USE_VS_DEVICE) : (s ? MM_USE_FS_CONSTANT : MM_USE_VS_CONSTANT),
                         i);
       }
@@ -3964,7 +3091,7 @@ mm_pass_end(struct mm_pass *pass, uint64_t *vtc_jc, uint64_t *frag_jc)
       return false;
    }
    pass->ended = true;
-   mm_pass_uses_finalize(pass);
+   mm_uses_merge(&pass->uses);
    mm_pass_fold_stats(pass);
    if (pass->compute) { /* dispatches only: their chain, and no fragment job */
       *vtc_jc = pass->vtc_jc.first_job;
@@ -4433,7 +3560,7 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
       mm_pass_use_image(pass, d->textures[i], true, MM_USE_TEXTURE, i);
    for (unsigned i = 0; i < MM_MAX_BUFFERS; i++) {
       if (d->buffers[i].size && d->buffers[i].gpu)
-         mm_pass_use(pass, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1, MM_USE_COMPUTE, i);
+         mm_uses_add(&pass->uses, d->buffers[i].gpu, d->buffers[i].size, (k->device_buffers >> i) & 1, MM_USE_COMPUTE, i);
    }
    return true;
 }
@@ -4483,7 +3610,7 @@ mm_pass_destroy_done(struct mm_pass *pass, bool gpu_done)
       mm_device_heap_drop(pass->dev, used);
    free(pass->expect);
    free(pass->notes);
-   free(pass->uses);
+   free(pass->uses.ranges);
    free(pass);
 }
 
@@ -4889,7 +4016,7 @@ mm_pass_why_not_continue(const struct mm_pass *pass, const struct mm_pass *next)
       if (next->target_base[rt] && next->target_load[rt] == MM_LOAD_CLEAR)
          return (next->target_memoryless & BITFIELD_BIT(rt)) ? "memoryless cleared" : "clear";
    }
-   if (pass->uses_all || next->uses_all)
+   if (pass->uses.all || next->uses.all)
       return "uses";
    return NULL;
 }
@@ -4908,22 +4035,6 @@ mm_pass_describe_targets(const struct mm_pass *pass, char *out, size_t size)
 }
 
 bool
-mm_pass_uses_conflict(const struct mm_pass *a, const struct mm_pass *b)
-{
-   const struct mm_range *ra, *rb;
-   bool all_a, all_b;
-   const unsigned na = mm_pass_uses(a, &ra, &all_a), nb = mm_pass_uses(b, &rb, &all_b);
-   if (all_a || all_b)
-      return true;
-   /* not sorted: a pass of up to 16 ranges keeps them in the order they came (mm_pass_use); a few dozen each */
-   for (unsigned i = 0; i < na; i++)
-      for (unsigned j = 0; j < nb; j++)
-         if ((ra[i].written || rb[j].written) && ra[i].gpu < rb[j].gpu + rb[j].size && rb[j].gpu < ra[i].gpu + ra[i].size)
-            return true;
-   return false;
-}
-
-bool
 mm_pass_continue(struct mm_pass *pass, struct mm_pass *next)
 {
    if (mm_pass_why_not_continue(pass, next)) {
@@ -4935,7 +4046,7 @@ mm_pass_continue(struct mm_pass *pass, struct mm_pass *next)
    bool all;
    const unsigned n = mm_pass_uses(next, &r, &all);
    for (unsigned i = 0; i < n; i++)
-      mm_pass_use(pass, r[i].gpu, r[i].size, r[i].written, r[i].kind, r[i].slot);
+      mm_uses_add(&pass->uses, r[i].gpu, r[i].size, r[i].written, r[i].kind, r[i].slot);
    /* PASS's own load (its first draws come first), NEXT's store (what is kept at the end of both) */
    pass->load = pass->load0;
    memcpy(pass->load_images, pass->load_images0, sizeof(pass->load_images));

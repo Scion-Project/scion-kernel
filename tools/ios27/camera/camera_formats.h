@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* camera_formats.c: the formats the S9's streams offer on iOS 27, as N104/AVCaptureSession.plist's stream formats */
+/* camera_formats.c: the formats the streams offer on iOS 27, as the stream formats of the identity's AVCaptureSession.plist */
 #ifndef SCIONCAM_FORMATS_H
 #define SCIONCAM_FORMATS_H
 
@@ -10,8 +10,8 @@
 /* camera_device.c's format(): a stream format of that sensor size, frames a second and field of view */
 typedef CFDictionaryRef (*scioncam_format_fn)(int sensor_width, int sensor_height, int max_fps, bool binned, double fov);
 
-/* the SupportedFormatsArray of the stream of the kernel's SENSOR (1 the back camera, 2 the front one); NULL for another */
-CFArrayRef scioncam_n104_formats(uint32_t sensor, const char *camera, double fov, scioncam_format_fn make);
+/* the SupportedFormatsArray of the stream of the kernel's SENSOR (1 the back camera, 2 the front one, 3 the ultra-wide, 4 the telephoto); NULL for another */
+CFArrayRef scioncam_formats(uint32_t sensor, const char *camera, double fov, scioncam_format_fn make);
 
 /* camera_tenbit.c: the still image output's 10-bit ('xf20') pool: an 8-bit 420f buffer of pb's size to draw into (NULL:
    none), and the picture widened from it into pb (both locked) */

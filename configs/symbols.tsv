@@ -417,10 +417,20 @@ KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
+LGA_AOC	arg	lga_aoc	Chip, thermal and PMIC	k	hakios.lga_aoc.c,hakios.lga_gsa.c	a look, reading only: does its part of the chip have power, are the sensors' supplies on, its registers
+LGA_AOC_POWER	arg	lga_aoc_power	Chip, thermal and PMIC	k	hakios.lga_aoc.c	the sensors' two supplies may be switched on, at the voltages they are set to (hakios.lga_cpm.h)
+LGA_AOC_RESTART	arg	lga_aoc_restart	Chip, thermal and PMIC	k	hakios.lga_aoc.c	started again after a crash, at most N times; 0, the default: it stays off until the next boot
 LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsystem and the chip's two power lines, read
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
-LGA_CPM	arg	lga_cpm	User space	k	hakios.lga_cpm.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+LGA_CAM	arg	lga_cam	User space	k	hakios.lga_camera.c	
+LGA_CAM_FULL	arg	lga_cam_full	User space	k	hakios.lga_cam_live.c	
+LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
+LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through
+LGA_CAM_TELE	arg	lga_cam_tele	User space	k	hakios.lga_cam_live.c	
+LGA_CAM_TEST	arg	lga_cam_test	User space	k	hakios.lga_cam_capture.c	the sensor's own flat colours, to learn the order of its colours
+LGA_CAMERA	arg	lga_camera	User space	k	hakios.lga_camera.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
+LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
@@ -439,6 +449,7 @@ LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
 LGA_KEYS	arg	lga_keys	Touch and buttons	k	hakios.lga_keys.c	off, as any number not here: no pad read
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+LGA_LENS	arg	lga_lens	User space	k	hakios.lga_cam_lens.c	(also without the argument) no message to a lens chip or to a module's factory memory
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)
@@ -459,9 +470,15 @@ LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so man
 LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	one look: every sensor and what the CPM answers, in the log
+LGA_THERMAL_CUT	arg	lga_thermal_cut	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
+LGA_THERMAL_PARK	arg	lga_thermal_park	Chip, thermal and PMIC	k	hakios.lga_thermal.c	leave every core in use, whatever the temperature
+LGA_THERMAL_STOP	arg	lga_thermal_stop	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
+LGA_THERMAL_WATCH	arg	lga_thermal_watch	Chip, thermal and PMIC	k	hakios.lga_thermal.c	with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
 LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
+LGA_USBC	arg	lga_usbc	USB	k	hakios.lga_usbc.c	a look: the port read and every change said
 LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
 LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_bt.c,hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
@@ -635,6 +652,15 @@ ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root vo
 ROOTRW	arg	rootrw	Storage and APFS	k	(patch),hakios.ufs_dev.c	
 RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c,starlte_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 RTC_PMIC_SET	arg	rtc_pmic_set	CPU, memory and boot	k	(patch)	
+S5400	arg	s5400	Cellular	k	hakios.s5400.c	a look: the power states of the parts its lines are in, and what it says on its lines
+S5400_APN	arg	s5400_apn	Cellular	k	hakios.s5400_radio.c	a data context with this access point, at home only
+S5400_HWID	arg	s5400_hwid	Cellular	k	hakios.s5400_files.c	the phone's hardware number (ro.boot.cdt_hwid: which parts it has, the same for every phone of a build)
+S5400_KB	arg	s5400_kb	Cellular	k	hakios.s5400_radio.c	kilobytes both ways for this boot, 2048 without it: the owner pays for them
+S5400_POWER	arg	s5400_power	Cellular	k	hakios.s5400.c	without it steps 3 to 8 end where 2 does: they switch the modem on
+S5400_RADIO	arg	s5400_radio	Cellular	k	hakios.s5400_radio.c	with s5400=8: the radio may be switched on
+S5400_ROUTE	arg	s5400_route	Cellular	k	hakios.s5400_radio.c	a default route through it, if there is none
+S5400_SIM	arg	s5400_sim	Cellular	k	hakios.s5400_radio.c	the second half's SIM, on a Pixel the eSIM (1, or nothing: the tray's)
+S5400_SLEEP	arg	s5400_sleep	Cellular	k	hakios.s5400_link.c	the link goes down while the modem's line is low, as on Android
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_IPCLK	arg	s6sy761_ipclk	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c	

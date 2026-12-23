@@ -23,5 +23,11 @@ const char *hakios_lga_gpio_pull(enum lga_gpio_bank bank, uint32_t pad, uint8_t 
 const char *hakios_lga_gpio_function(enum lga_gpio_bank bank, uint32_t pad, uint32_t function);
 /* a pad lets its level in, for the block that has it or for a read (its input enable: the same bit on every controller here) */
 const char *hakios_lga_gpio_input(enum lga_gpio_bank bank, uint32_t pad);
+/* a plain pad's interrupt, up while the pad is low: on; what was caught cleared, once its chip is served (not from the
+ * interrupt's handler: it takes a lock); off. Which GIC line it is, is the caller's to know (the device tree's
+ * irq-pad-mapping) */
+const char *hakios_lga_gpio_low_irq(enum lga_gpio_bank bank, uint32_t pad);
+const char *hakios_lga_gpio_irq_done(enum lga_gpio_bank bank, uint32_t pad);
+const char *hakios_lga_gpio_no_irq(enum lga_gpio_bank bank, uint32_t pad);
 
 #endif /* _HAKIOS_LGA_GPIO_H_ */

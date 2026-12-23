@@ -353,8 +353,18 @@ jobs:
         run: sh tools/modem/shannon-test.sh
       - name: The Galaxy S9's modem driver's codecs - the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 13 wrong copies of them that must fail
         run: sh tools/modem/shannon-codec-test.sh
-      - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and sixteen mistakes each caught (sanitizers)
+      - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and eighteen mistakes each caught (sanitizers)
         run: sh tools/modem/sipc-test.sh
+      - name: The readers a modem driver takes the phone's own files with, ext4 (hakios.ext4ro.h) and f2fs (hakios.f2fsro.h) - images their own tools made, whole, cut and bent, one that was not closed refused, nothing that writes - and seventeen mistakes each caught (sanitizers)
+        run: |
+          sh tools/modem/ext4ro-test.sh
+          sh tools/modem/f2fsro-test.sh
+      - name: The Pixel 10's modem as plain C (drivers/modem/s5400's headers, hakios.sit.h, hakios.pktproc.h) - its image's table and download, the block it is handed, its radio's row, its file requests, telephony, the GPS chip's firmware, the link's sleep, frames and packet rings - and fifty-one mistakes each caught (sanitizers)
+        run: sh tools/modem/s5400-codec-test.sh
+      - name: The Pixel 10's modem driver, whole, on a made-up phone with a made-up modem - every step and refusal, crashes, a modem that writes anything; no power or radio without leave, no partition written, nothing of the owner's in the log - and forty-five mistakes each caught (sanitizers)
+        run: |
+          [ -f /usr/include/zlib.h ] || { sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev; }
+          sh tools/modem/s5400-test.sh
       - name: "The stepped drivers' switch (hakios.bringup_arg.h): mali=on, shub=on and their _stop=N, every old number (mali=9, shub=6) what it was; nine broken variants must fail (sanitizers)"
         run: sh tools/bringup-arg-test.sh
       - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)
@@ -409,7 +419,7 @@ jobs:
         run: sh tools/amp-policy-test.sh
       - name: Memory below an address for the Galaxy S9's 32-bit DMA engines (hakios.lowmem.h), the scan over the RAM beside the page array, which requests only it can serve, and the ceiling check after an allocation with phone 2's cases; fourteen broken variants must fail (sanitizers)
         run: sh tools/lowmem-test.sh
-      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails and rejects absurd readings (sanitizers)
+      - name: The Galaxy S9's thermal governor (hakios.thermal_gov.h) trips, holds with hysteresis, releases as it cools, fails safe to the capped state when the sensor fails, rejects absurd readings and does to the letter what it did before it shared its ladder with the Pixel 10 (sanitizers)
         run: sh tools/thermal-gov-test.sh
       - name: Quieter diagnostics while the Galaxy S9's screen is off (hakios.quiet_diag.h), the UFS log written less often but never a line lost, the governor's lines never more often than today; seven broken variants must fail (sanitizers)
         run: sh tools/quiet-diag-test.sh
@@ -419,7 +429,7 @@ jobs:
         run: sh tools/max77705-haptic-test.sh
       - name: What iOS asks of a vibration motor and what the motor is asked in turn (hakios.haptic_request.h, the Galaxy S9's and the Pixel 10's) - strength within its floor and cap, a run cut and rested as long - and twenty-four mistakes each caught (sanitizers)
         run: sh tools/haptic-request-test.sh
-      - name: The CS40L27 as the Pixel 10's vibration motor's driver (hakios.cs40l27.h) against a model of the chip that hibernates and forgets, every register tried against the list of writes ever made (no calibration, no one-time memory, no firmware), the bus failing at every message, and fifty-eight mistakes each caught (sanitizers)
+      - name: The CS40L27 as the Pixel 10's vibration motor's driver (hakios.cs40l27.h) against a model of the chip that hibernates and forgets, every register tried against the list of writes ever made (no calibration, no one-time memory, no firmware), the bus failing at every message, and sixty-seven mistakes each caught (sanitizers)
         run: sh tools/cs40l27-test.sh
       - name: The S9's /product/haptics (adt-haptics-node.py) is the donor's as it is, and only with haptics= on the line
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
@@ -437,20 +447,26 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_sensor_rail.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and thirty-five mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and seventy-four mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
-      - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h) against a model of it, no command but three and no key slot but one
+      - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h, hakios.gsa_aoc.h) against a model of it, no command but four, no key slot but one and no memory but the always-on core's, and fifty-six mistakes each caught
         run: sh tools/lga-gsa-test.sh
-      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h, hakios.lga_pcie_phy_table.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and forty-four mistakes each caught (sanitizers)
+      - name: The Pixel 10's always-on core (drivers/soc/lga/aoc/) as it is, on real threads, against a made-up phone whose firmware answers, is silent, talks nonsense and crashes, and seventy-eight mistakes each caught (sanitizers, threads too)
+        run: sh tools/lga-aoc-test.sh
+      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h, hakios.lga_pcie_phy_table.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and forty-five mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
       - name: The Pixel 10's radio as brcmfmac takes it (hakios.bcm4383.h, wifi/lx/brcmfmac/lx_tcm_window.h, hakios.mac_scrub.h), its memory's window against a model of the bridge, and eighteen mistakes each caught (sanitizers)
         run: sh tools/bcm4383-test.sh
       - name: A file's bytes out of a logical partition of Android's super (hakios.lpro.h) and a property out of the boot loader's device tree (hakios.fdt_ro.h), sound and spoilt, and thirty-one mistakes each caught (sanitizers)
         run: sh tools/android-super-test.sh
-      - name: The Pixel 10's Wi-Fi steps, its IOMMU's state (hakios.lga_wifi_plan.h), its address and its slot (hakios.lga_abl_text.h), and forty-five mistakes each caught (sanitizers)
+      - name: The Pixel 10's Wi-Fi steps, its IOMMU's state (hakios.lga_pcie_smmu.h), its address and its slot (hakios.lga_abl_text.h), and forty-five mistakes each caught (sanitizers)
         run: sh tools/lga-wifi-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usb-test.sh
+      - name: A USB-C port's rules (drivers/usb/typec/core) and the standard port controller's registers (tcpci) with a made-up cable, both ways round, pulled, turned, shaken and half dead, and thirty-nine mistakes each caught (sanitizers)
+        run: sh tools/typec-port-test.sh
+      - name: The Pixel 10's USB-C driver as it stands on a made-up phone, cable, computer and charger - every register and value tried against its list of writes, plugs, re-plugs, glitches, cold boots, a stuck interrupt, a dead bus - and sixty-five mistakes each caught (sanitizers)
+        run: sh tools/lga-usbc-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
       - name: The Pixel 10's GNSS chip on the wire (hakios.kepler_link.h) - its two lines, both directions, the byte order, a chip that never answers, a bus that reads nothing - against a made-up chip, and twenty-four mistakes each caught (sanitizers)
@@ -465,11 +481,19 @@ jobs:
         run: sh tools/camera-core-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/lm3644-test.sh
+      - name: The Pixel 10's four cameras powered up, asked who they are and powered down (hakios.slg51002.h, hakios.rt6160.h, hakios.lga_cam_rails.h, hakios.lga_cam_parts.h, hakios.lga_cam_seq.h) against a model of their power chips, pads and sensors, every step failed in turn, and thirty-one mistakes each caught (sanitizers)
+        run: sh tools/lga-cam-test.sh
+      - name: Raw frames of the Pixel 10's cameras into memory (hakios.lga_cam_shoot.h, hakios.lga_fe.h, hakios.lga_fe_stream.h, hakios.lga_fe_ring.h, hakios.lga_fe_smmu.h, hakios.lga_fe_judge.h, hakios.lga_cam_phy.h, hakios.lga_cam_link.h, hakios.lga_cam_mode.h, hakios.lga_cam_run.h, hakios.lga_cam_table.h, hakios.lga_cam_search.h) against a model of the front end, the links, the four sensors and the phone's camera package, each message failed in turn, and 72 mistakes each caught (sanitizers)
+        run: sh tools/lga-cam-raw-test.sh
+      - name: The Pixel 10's camera pictures made the frames iOS reads (hakios.lga_cam_view.h), sizes, half-size frames against plain sums, the order of the colours, the exposure a frame has; and thirteen mistakes each caught (sanitizers)
+        run: sh tools/lga-cam-live-test.sh
+      - name: The Pixel 10's three lens chips (hakios.lga_lens.h) against a model of them, each message failing in turn, twenty-one mistakes each caught (sanitizers)
+        run: sh tools/lga-lens-test.sh
       - name: The CS35L43 speaker amplifier as the Pixel 10's (hakios.cs35l43.h) against a model that works out how loud the chip could be after every message, every gain, volume and block setting tried against the caps, and fifty-three mistakes each caught (sanitizers)
         run: sh tools/cs35l43-test.sh
       - name: The FT3683U touch chip as the Pixel 10's (hakios.ft3683u.h, hakios.ft3683u_touch.h) against a model that counts anything but a read, with bad checksums, silence and reports that make no sense, fingers followed through both report formats, and forty-two mistakes each caught (sanitizers)
         run: sh tools/ft3683u-test.sh
-      - name: The last battery report kept for the ios-27 tree's power source on the Pixel 10 (hakios.battery_latest.h) - what can be a battery, when it goes stale, the units, charging against full - and thirty mistakes each caught (sanitizers)
+      - name: The last battery report kept for the ios-27 tree's power source on the Pixel 10 (hakios.battery_latest.h) - what can be a battery, when it goes stale, the units, charging against full, what is on the USB port - and thirty-four mistakes each caught (sanitizers)
         run: sh tools/battery-latest-test.sh
       - name: The kernel's console in a ramoops zone (hakios.pstore_ram.h), read back the way Linux reads it after every byte, the header checked after every single store, what the shim left kept, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/pstore-ram-test.sh
@@ -479,7 +503,7 @@ jobs:
         run: sh tools/key-state-test.sh
       - name: The Pixel 10's power and volume keys (hakios.lga_keys.h) against a made-up pin controller - alone, together, held at the start, stuck, noisy, on a pad that changes or a controller that goes away, never a register written - and forty mistakes each caught (sanitizers)
         run: sh tools/lga-keys-test.sh
-      - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not a read, and twenty-seven mistakes each caught (sanitizers)
+      - name: SmartDV's SPMI master as this kernel drives it (hakios.smartdv_spmi.h, hakios.smartdv_spmi_write.h) against a model of the block that ends a command late, never, or with each error, and counts any command that is not the one asked for, and thirty-four mistakes each caught (sanitizers)
         run: sh tools/smartdv-spmi-test.sh
       - name: The Pixel 10's GPU from off to a powered, clocked, identified PowerVR core and back (hakios.lga_gpu_seq.h, hakios.pvr_core.h) against a model that counts any access while the subsystem is off, the core touched behind a closed gate or without a valid clock, the messages of its service in Trusty (hakios.lga_gpu_ta.h), and thirty-four mistakes each caught (sanitizers)
         run: sh tools/lga-gpu-test.sh
@@ -513,6 +537,8 @@ jobs:
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
+      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the shutdown at the stock limit, the cut-off over it and neither on a broken sensor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and eighty-three mistakes each caught (sanitizers)
+        run: sh tools/lga-thermal-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
       - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)

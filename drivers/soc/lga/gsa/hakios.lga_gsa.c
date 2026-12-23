@@ -13,7 +13,10 @@
  *   lga_gsa=1   a look, reading only: the version, the size, what is waiting, whether the SMMU lets a buffer through
  *   lga_gsa=2   ... and one key made and thrown away, to see that the GSA answers. Nothing is stored and no slot is used
  *   lga_gsa=3   ... and the flash's encryption may ask it (hakios.lga_gsa.h)
- * Nothing is touched without lga_gsa=. ON A PHONE 2 AND 3 ARE FOR ITS OWNER TO APPROVE FIRST. Nothing is sent when the
+ * and, for the driver of the always-on core (drivers/soc/lga/aoc), its firmware is checked with lga_aoc=4 or more, whatever
+ * lga_gsa= says; no key is made for that.
+ * Nothing is touched without one of the two, nor off the phone (hakios.lga_board.h): reading the block where there is none
+ * is an external abort, a panic. ON A PHONE 2 AND 3 ARE FOR ITS OWNER TO APPROVE FIRST. Nothing is sent when the
  * version is not 2, the block does not hold 16 words, or the SMMU does anything. No key's bytes are ever logged.
  *
  * Compiled against stand-ins of the kernel's headers only; not run on a phone.
@@ -34,6 +37,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.gsa_call.h"
+#include "hakios.lga_board.h"
 #include "hakios.lga_gsa.h"
 
 #define LGA_GSA_GLOBAL_PA       0x0E000000ULL
@@ -55,7 +59,7 @@ static struct gsa_client client;
 static vm_offset_t global_va, box_va, smmu_va;
 static thread_call_t start_call;
 static uint32_t mode;
-static bool started, ready;
+static bool started, taken, ready;      /* looked at; the mailbox is this kernel's; ... and keys may be asked for */
 
 static uint32_t
 blk_rd(void *ctx, uint32_t off)
@@ -83,6 +87,8 @@ buffer_sync(void *ctx __unused, void *buffer, uint32_t size, bool wrote __unused
 	FlushPoC_DcacheRegion((vm_offset_t)buffer, size);
 }
 
+static bool map(void);
+static bool take(void);
 static bool begin(void);
 static bool look(void);
 
@@ -92,8 +98,32 @@ start_locked(void)
 {
 	if (!started) {
 		started = true;
-		ready = look() && mode >= 2 && begin();
+		ready = map() && look() && mode >= 2 && take() && begin();
 	}
+}
+
+const char *
+hakios_lga_gsa_load_aoc(uint32_t header_at, uint32_t header_size, uint32_t body_size, uint32_t room)
+{
+	const struct gsa_aoc image = { header_at, header_size, body_size, room };
+	uint32_t step = 0;
+	const char *why = NULL;
+
+	if (!PE_parse_boot_argn("lga_aoc", &step, sizeof(step)) || step < 4) {
+		return "lga_aoc=4 is not on the command line";
+	}
+	lck_mtx_lock(&gsa_lock);
+	if (mode != 0) {
+		start_locked();
+	}
+	if (!taken && !(map() && look() && take())) {
+		why = "the security processor's mailbox is not started";
+	}
+	if (why == NULL) {
+		why = gsa_aoc_load(&client, &image, GSA_POLLS);
+	}
+	lck_mtx_unlock(&gsa_lock);
+	return why;
 }
 
 static const char *
@@ -176,12 +206,29 @@ look(void)
 	return why == NULL;
 }
 
-/* lga_gsa=2: the buffer, the mailbox taken over, one key made and thrown away */
 static bool
-begin(void)
+map(void)
 {
-	static uint8_t key[GSA_BUFFER];
-	uint32_t length = 0;
+	if (!lga_board_is_phone()) {
+		say("lga_gsa: this is not the phone: nothing is touched\n");
+		return false;
+	}
+	if (smmu_va == 0) {
+		global_va = ml_io_map((vm_offset_t)LGA_GSA_GLOBAL_PA, LGA_GSA_GLOBAL_SIZE);
+		box_va = ml_io_map((vm_offset_t)LGA_GSA_BOX_PA, LGA_GSA_BOX_SIZE);
+		smmu_va = ml_io_map((vm_offset_t)LGA_GSA_SMMU_PA, LGA_GSA_SMMU_SIZE);
+	}
+	if (global_va == 0 || box_va == 0 || smmu_va == 0) {
+		say("lga_gsa: no mapping of the mailbox\n");
+		return false;
+	}
+	return true;
+}
+
+/* the buffer, and the mailbox taken over: once */
+static bool
+take(void)
+{
 	vm_offset_t va = 0;
 	const char *why;
 
@@ -195,9 +242,21 @@ begin(void)
 		.buffer = (uint8_t *)va, .buffer_pa = kvtophys(va), .sync = buffer_sync, .wait_us = wait_us,
 	};
 	why = gsa_start(&client);
-	if (why == NULL) {
-		why = gsa_key_make(&client, key, sizeof(key), &length, GSA_POLLS);
+	if (why != NULL) {
+		say("lga_gsa: %s; nothing is sent\n", why);
 	}
+	taken = why == NULL;
+	return taken;
+}
+
+/* lga_gsa=2: one key made and thrown away */
+static bool
+begin(void)
+{
+	static uint8_t key[GSA_BUFFER];
+	uint32_t length = 0;
+	const char *why = gsa_key_make(&client, key, sizeof(key), &length, GSA_POLLS);
+
 	memset_s(key, sizeof(key), 0, sizeof(key));
 	if (why != NULL) {
 		say("lga_gsa: a key made as a test: %s; nothing more is sent\n", why);
@@ -222,12 +281,9 @@ lga_gsa_init(void)
 	if (!PE_parse_boot_argn("lga_gsa", &mode, sizeof(mode)) || mode == 0) {
 		return;
 	}
-	global_va = ml_io_map((vm_offset_t)LGA_GSA_GLOBAL_PA, LGA_GSA_GLOBAL_SIZE);
-	box_va = ml_io_map((vm_offset_t)LGA_GSA_BOX_PA, LGA_GSA_BOX_SIZE);
-	smmu_va = ml_io_map((vm_offset_t)LGA_GSA_SMMU_PA, LGA_GSA_SMMU_SIZE);
 	start_call = thread_call_allocate(start, NULL);
-	if (global_va == 0 || box_va == 0 || smmu_va == 0 || start_call == NULL) {
-		say("lga_gsa: no mapping of the mailbox, or no call to start from: nothing started\n");
+	if (start_call == NULL) {
+		say("lga_gsa: no call to start from: nothing started\n");
 		mode = 0;
 		return;
 	}

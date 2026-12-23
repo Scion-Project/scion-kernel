@@ -2,7 +2,7 @@
 /*
  * hakios.shannon_internal.h: what the files of the Galaxy S9's modem driver (drivers/modem/shannon/) share and nothing
  * else includes: the driver's state as one struct (cp; the one thread of hakios.shannon.c is its only writer but for
- * the sysctls that read it), pdp_ip0's queue (pdp; its lock is hakios.shannon_pdp.c's), the IPC memory's accessors, and
+ * the sysctls that read it), its use of pdp_ip0 (pdp: hakios.cell_pdp.h), the IPC memory's accessors, and
  * the functions one file calls in another. hakios.shannon.c's head comment says what the driver does.
  *
  * Included after the kernel's headers (it names vm_offset_t and ifnet_t, and includes none of them).
@@ -12,7 +12,9 @@
 #ifndef HAKIOS_SHANNON_INTERNAL_H
 #define HAKIOS_SHANNON_INTERNAL_H
 
+#include "hakios.cell_pdp.h"
 #include "hakios.shannon_hw.h"
+#include "hakios.sipc_ctl.h"
 #include "hakios.shannon_sipc.h"
 #include "hakios.shannon_toc.h"
 #include "hakios.shannon_inet.h"
@@ -140,21 +142,8 @@ ipc_wr16(uint32_t off, uint16_t v)
 #define DATA_MAX                2048u
 #define PING_ID                 0x5339u
 
-/* cp_if=1: pdp_ip0 */
-#define PDP_QUEUE               64u
-#define PDP_MTU                 1400u
-
-/* up: packets the stack gave pdp_ip0, waiting for the modem's thread to put them in the data ring */
-struct shannon_pdp {
-	ifnet_t ifp;
-	uint16_t head, tail;
-	uint16_t len[PDP_QUEUE];
-	uint8_t pkt[PDP_QUEUE][DATA_MAX];
-	uint64_t in, in_bytes, out, out_bytes, dropped_in, dropped_out;
-	bool addressed, routed, capped;
-};
-
-extern struct shannon_pdp pdp SHANNON_SYM(pdp);
+/* cp_if=1: the data context as pdp_ip0 */
+extern struct cell_pdp pdp SHANNON_SYM(pdp);
 
 /* hakios.shannon_ctl.c */
 void set_state(uint32_t s) SHANNON_SYM(set_state);
@@ -193,10 +182,9 @@ void fmt_received(const uint8_t *m, uint32_t n) SHANNON_SYM(fmt_received);
 void rfs_continued(const uint8_t *m, uint32_t n) SHANNON_SYM(rfs_continued);
 void rfs_received(const uint8_t *m, uint32_t n) SHANNON_SYM(rfs_received);
 
-/* hakios.shannon_pdp.c */
-void pdp_drain(void) SHANNON_SYM(pdp_drain);
-void pdp_input(const uint8_t *p, uint32_t n) SHANNON_SYM(pdp_input);
-void pdp_attach(void) SHANNON_SYM(pdp_attach);
+/* hakios.shannon_sysctl.c */
+struct cell_view;
+void cell_view(struct cell_view *v) SHANNON_SYM(cell_view);
 
 /* hakios.shannon_data.c */
 void data_received(uint8_t ch, const uint8_t *p, uint32_t n) SHANNON_SYM(data_received);
