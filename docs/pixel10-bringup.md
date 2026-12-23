@@ -593,7 +593,7 @@ daemon are written and host-tested; the chip's firmware comes through the modem,
 ## Calls, texts and mobile data
 
 [pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
-the modem and the texts' coding are written and tested against a made-up modem; the daemon and iOS's side are not written yet. No emergency calls.
+the modem and the texts' coding are written and tested against a made-up modem; the daemon, iOS's side and the kernel's device are written and compile, none has run on a phone. No emergency calls.
 
 ## The speakers and microphones
 

@@ -50,7 +50,7 @@ callservicesd   imagent          SpringBoard        configd
 | `userland/src/phone/ios/phoned.c`, `phone_ask.c` | what of the daemon is iOS's own: the files, who is at the other end, the windows for the user | compiles with Apple's SDK; **never run** |
 | `userland/src/phone/ios/calls_provider.m`, `texts.m`, `calls_screen.m` (`/usr/lib/ph.dylib`) | iOS's side of the calls, the texts and the loudspeaker button | compiles; calls and texts tested on a Mac against stand-ins for iOS's classes. The button is not tested |
 | `tools/ios27/phone/`, `tools/ios27/fullroot/steps.d/93-phone.sh` | building and installing them, off by default | the installing tried on a made-up root |
-| `/dev/scion-modem` | the kernel's side | not written yet |
+| `/dev/scion-modem` | the kernel's side, with `s5400_user=1` (`drivers/modem/sipc/hakios.cell_dev.c`, in the pull request on top of the modem driver's) | written; compiles; host test with the whole driver. What this client asks is what the kernel lets through: 32 kinds, compared by running this client's test through the kernel's list |
 
 The client has no clock, no thread and no file: it is given each message, the time and what the user wants, and says what to send.
 That is why it can be tested without a phone.
@@ -152,7 +152,7 @@ How the audio side learns of it, both with `notify(3)` (names and bits: `userlan
 ## Switches
 
 Three, and all are off: `ENABLE_PHONE=1` for the root's build (then `make-boot-image.sh` puts the library into the boot line), the file
-`/private/var/local/scion-phone.conf` on the phone, and the kernel's own. An example of the file is put beside it. The radio, calls,
+`/private/var/local/scion-phone.conf` on the phone, and the kernel's `s5400=8 s5400_power=1 s5400_user=1` (with `s5400_radio=1` for the radio). An example of the file is put beside it. The radio, calls,
 IMS, data abroad and 5G are each a line of their own there. The access point's name has to be given: there is no list of operators
 yet. On a phone, as root: `scion-phoned state`, `scion-phoned pin`, `scion-phoned radio off`.
 

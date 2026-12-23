@@ -34,6 +34,7 @@
 
 #define CONFIG  "/private/var/local/scion-phone.conf"
 #define DEVICE  "/dev/scion-modem"
+#define DEVICE_SECONDS  30
 #define TEXTS   "/private/var/db/scion-phoned"
 #define LOG     "/private/var/log/scion-phoned.log"
 
@@ -184,7 +185,11 @@ daemon_main(void)
 	if (!configuration(&cfg)) {
 		return 0;
 	}
-	if ((fd = open(DEVICE, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0) {
+	/* (the kernel makes it a few seconds after its start, perhaps after this program's) */
+	for (uint32_t i = 0; (fd = open(DEVICE, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0 && errno == ENOENT && i < DEVICE_SECONDS; i++) {
+		sleep(1);
+	}
+	if (fd < 0) {
 		int e = errno;
 
 		phone_ask_log(e == ENOENT || e == ENXIO ? "this boot has no " DEVICE ": nothing to do" : DEVICE " cannot be opened");
