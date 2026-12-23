@@ -665,6 +665,7 @@ S5400_RADIO	arg	s5400_radio	Cellular	k	hakios.s5400_radio.c	with s5400=8: the ra
 S5400_ROUTE	arg	s5400_route	Cellular	k	hakios.s5400_radio.c	a default route through it, if there is none
 S5400_SIM	arg	s5400_sim	Cellular	k	hakios.s5400_radio.c	the second half's SIM, on a Pixel the eSIM (1, or nothing: the tray's)
 S5400_SLEEP	arg	s5400_sleep	Cellular	k	hakios.s5400_link.c	the link goes down while the modem's line is low, as on Android
+S5400_USER	arg	s5400_user	Cellular	k	hakios.s5400_radio.c	with s5400=8: the telephone is a program's (scion-phoned, docs/pixel10-cellular.md), through /dev/scion-modem
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_IPCLK	arg	s6sy761_ipclk	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c	

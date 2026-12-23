@@ -14,7 +14,7 @@
  *   s5400=8   ... the telephone: SIM, network, signal, a data context (hakios.s5400_radio.c)
  *   s5400_power=1   without it steps 3 to 8 end where 2 does: they switch the modem on
  *   s5400_radio=1   without it step 8 is step 7: the radio may transmit
- *   others: hakios.s5400_radio.c (s5400_sim, s5400_apn, s5400_kb, s5400_route), hakios.s5400_link.c (s5400_sleep),
+ *   others: hakios.s5400_radio.c (s5400_sim, s5400_apn, s5400_kb, s5400_route, s5400_user), hakios.s5400_link.c (s5400_sleep),
  *   hakios.s5400_files.c (s5400_hwid)
  * Off by default. It needs lga_cpm=3 and lga_gpio=2, and the phone's storage. Its PCIe port it asks for itself (not lga_pcie=).
  *
@@ -123,6 +123,7 @@ run(void)
 		say("s5400: this is not the phone: nothing is done\n");
 		return;
 	}
+	s5400_radio_device();
 	s5400_look();
 	s5400.state = 1;
 	if (s5400.plan.files) {

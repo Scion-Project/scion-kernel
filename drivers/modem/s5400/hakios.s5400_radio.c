@@ -9,8 +9,11 @@
  *   s5400_apn=NAME     a data context with this access point, at home only. Nothing: none is asked for
  *   s5400_kb=N         kilobytes both ways for this boot, 2048 without it: the owner pays for them
  *   s5400_route=1      a default route through it, if there is none
+ *   s5400_user=1       with s5400=8: the telephone is a program's (scion-phoned, docs/pixel10-cellular.md), through /dev/scion-modem
+ *                      (hakios.cell_dev.h). This then asks nothing but the version, says "radio off" without s5400_radio=1, and
+ *                      follows the state from what it hears. s5400_apn is not used: the program asks for the context
  *
- * Texts and calls are not taken, and NO EMERGENCY CALL can be made. Of what the modem says about the subscriber nothing is
+ * Texts and calls are not taken here, and NO EMERGENCY CALL can be made. Of what the modem says about the subscriber nothing is
  * kept and nothing is logged: states, numbers of states, the software's version.
  */
 #include <kern/clock.h>
@@ -19,11 +22,13 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include <sys/systm.h>
+#include "hakios.cell_dev.h"
 #include "hakios.cell_info.h"
 #include "hakios.cell_pdp.h"
 #include "hakios.pktproc.h"
 #include "hakios.s5400_internal.h"
 #include "hakios.s5400_ril.h"
+#include "hakios.s5400_user.h"
 #include "hakios.sipc_ctl.h"
 
 #define BUDGET_KB               2048u
@@ -47,7 +52,7 @@ static bool has_down, has_up;
 static struct s5400_ril ril;
 static uint32_t sim, route, said;               /* said: `moves` when the state was last logged */
 static uint64_t next_attach;
-static uint8_t question[S5400_RIL_MOST];
+static uint8_t question[S5400_USER_MOST];
 static bool kept;                               /* `question` has one that did not go out yet */
 static uint32_t kept_length;
 
@@ -107,12 +112,50 @@ s5400_packets_take(void)
 	return any;
 }
 
+/* ---- a program's ---- */
+
+static bool
+user_may(const uint8_t *m, uint32_t n)
+{
+	return s5400_user_may(m, n, ril.may_radio);
+}
+
+void
+s5400_radio_device(void)
+{
+	uint32_t user = 0;
+
+	PE_parse_boot_argn("s5400_user", &user, sizeof(user));
+	ril.follows = s5400.plan.radio && user == 1 && hakios_cell_dev_make("s5400", user_may);
+}
+
+/* what the modem says, given on; that it starts, or starts over, is said as the device says it, in its place */
+static void
+give_on(const uint8_t *m, uint32_t n)
+{
+	uint32_t length = n < 8 ? 0 : (uint32_t)(m[4] | m[5] << 8), what = n < 8 ? 0 : (uint32_t)(m[2] | m[3] << 8);
+	bool by_itself = length >= 8 && length <= n && m[0] == S5400_RIL_SAID;
+	bool answer = length >= 12 && length <= n && m[0] == S5400_RIL_ANSWERED;
+
+	if (by_itself && what == RIL_READY) {
+		hakios_cell_dev_here(true);
+	} else if (by_itself && (what == RIL_RESET || what == RIL_RESTART)) {
+		hakios_cell_dev_here(false);
+	} else if (by_itself || (answer && s5400_ril_word(m + 6) >= S5400_RIL_THEIRS)) {
+		hakios_cell_dev_heard(m, length);
+	}
+}
+
 /* ---- the conversation ---- */
 
 void
 s5400_radio_stop(void)
 {
 	s5400_ril_restart(&ril);
+	if (ril.follows) {
+		hakios_cell_dev_here(false);
+	}
+	bzero(question, sizeof(question));
 	hakios_cell_pdp_detach(&pdp);
 	kept = false;
 	next_attach = 0;
@@ -140,7 +183,7 @@ s5400_radio_start(void)
 	}
 	s5400_radio_stop();
 	say("s5400: the radio %s, the SIM of half %u%s\n", ril.may_radio ? "MAY TRANSMIT" : "stays off", sim,
-	    ril.apn[0] != 0 ? ", a data context" : "");
+	    ril.follows ? ", asked by a program" : ril.apn[0] != 0 ? ", a data context" : "");
 }
 
 uint8_t
@@ -167,6 +210,9 @@ s5400_radio_heard(const uint8_t *data, uint32_t n)
 	bool was_ready = ril.ready;
 	uint32_t before[7] = { ril.ready, ril.radio, ril.sim, ril.registered, ril.tech, ril.context, ril.refused };
 
+	if (ril.follows) {
+		give_on(data, n);
+	}
 	if (!s5400_ril_heard(&ril, data, n, s5400_ms())) {
 		return;
 	}
@@ -204,10 +250,14 @@ s5400_radio_says(uint64_t now)
 
 	if (!kept) {
 		kept_length = s5400_ril_say(&ril, now, question);
+		if (kept_length == 0 && ril.follows) {
+			kept_length = hakios_cell_dev_next(question, sizeof(question));
+		}
 		kept = kept_length != 0;
 	}
 	if (kept && s5400_send(s5400_radio_channel(), question, kept_length)) {
 		kept = false;
+		bzero(question, sizeof(question));      /* (a program's may have a number, a text or a PIN in it) */
 		interface(now);
 		return true;
 	}

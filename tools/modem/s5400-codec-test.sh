@@ -19,7 +19,7 @@ mkdir "$tmp/right"
 cp drivers/modem/sipc/*.h drivers/modem/s5400/*.h "$tmp/right/"
 ASAN_OPTIONS=detect_leaks=0
 export ASAN_OPTIONS
-for part in queues files start talk; do
+for part in queues files start talk user; do
 	build $part "$tmp/right" "$tmp/$part"
 	"$tmp/$part"
 done
@@ -108,10 +108,41 @@ mistake start hakios.s5400_row.h 'if (right == 3 && table != 0) {' 'if (table !=
 mistake talk hakios.s5400_ril.h '(say[i].want == S5400_WANT_RADIO && !r->may_radio)' 'false' 'the radio on without leave'
 mistake talk hakios.s5400_ril.h 'r->sim == S5400_SIM_READY && r->registered == 1 &&' 'r->sim == S5400_SIM_READY && s5400_ril_is_registered(r) &&' 'data asked for abroad'
 mistake talk hakios.s5400_ril.h 'r->tries < S5400_RIL_TRIES &&' '' 'a context asked for without end'
-mistake talk hakios.s5400_ril.h 's5400_ril_word(m + 6) != r->token' 'false' "another question's answer taken"
+mistake talk hakios.s5400_ril.h 's5400_ril_word(m + 6) == r->token' 'true' "another question's answer taken"
 mistake talk hakios.s5400_ril.h 'at + 4 <= n)' 'true)' 'a level read past the message'
 mistake talk hakios.s5400_ril.h '15 + 63 * i + 2 <= n;' 'true;' 'a card with more applications than the message has'
 mistake talk hakios.s5400_ril.h 'r->registered = m[12] >= 10 ? (uint8_t)(m[12] - 10) : m[12];' 'r->registered = m[12];' 'a state this does not know'
+
+# a program's: what it may ask, what waits, what is followed
+U=hakios.s5400_user.h
+T=hakios.cell_talk.h
+mistake user $U '0x0200, 0x0201, ' '0x0200, 0x0201, 0x0203, ' 'a question about the card that is not on the list'
+mistake user $U 'if (may[i] == what) {' 'if (may[i] >> 8 == what >> 8) {' 'a whole group of questions let through'
+mistake user $U '(to == 2 && may_radio)' 'to == 2' 'the radio on without leave, asked by a program'
+mistake user $U 'm[n - 1] == 0 && m[n - 2] == 0 &&' '' "an emergency call's radio"
+mistake user $U 's5400_ril_word(m + 6) < S5400_RIL_THEIRS' 'false' "a program with the driver's numbers"
+mistake user $U '(uint32_t)(m[4] | m[5] << 8) != n ||' '' 'a question longer than it is'
+mistake user $U 'n < 12 || ' '' 'a question without a head'
+mistake user $T 'r->bytes[(r->head + i) % r->size] = 0;' ';' 'what was read left in memory'
+mistake user $T 'r->bytes[(at + 2 + i) % r->size] = m[i];' 'r->bytes[at % r->size + 2 + i] = m[i];' "past the ring's end"
+mistake user $T 'n + 2 > r->size - r->used' 'n > r->size - r->used' 'a message over the one before it'
+mistake user $T 'n > CELL_TALK_MOST) {
+		t->lost++;' 'n > 2 * CELL_TALK_MOST) {
+		t->lost++;' 'a message longer than its reader has room for'
+mistake user $T '		cell_talk_mark(t);
+		(void)cell_ring_put(&t->from, m, n);' '		(void)cell_ring_put(&t->from, m, n);' 'a gap nobody is told of'
+mistake user $T 't->here = here;
+	cell_ring_drop(&t->to, t->to.used);' 't->here = here;' 'questions for the last modem asked of the next'
+mistake user $T '	if (t->open) {
+		return false;' '	if (false) {
+		return false;' 'two programs at once'
+mistake user $T '	cell_ring_drop(&t->from, t->from.used);
+	cell_ring_drop(&t->to, t->to.used);
+	t->open = false;' '	t->open = false;' "one program's messages left for the next"
+mistake user hakios.s5400_ril.h '(r->follows && (say[i].want' '(false && (say[i].want' 'two that ask at once'
+mistake user hakios.s5400_ril.h '!r->follows || s5400_ril_word(m + 6) < S5400_RIL_THEIRS' '!r->follows' "a stray answer taken for a program's"
+mistake user hakios.s5400_ril.h 'r->waiting = ours ? 0 : r->waiting;' 'r->waiting = 0;' "a program's answer taken for the driver's"
+mistake user hakios.s5400_ril.h '.follows = r->follows, ' '' 'the program forgotten when the modem starts anew'
 
 # the GPS chip, the link
 mistake talk hakios.s5400_gnss.h 's5400_gnss_word(out + 10, g->image);' 's5400_gnss_word(out + 6, g->image);' "the image's size where its place belongs"

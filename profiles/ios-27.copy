@@ -144,6 +144,9 @@ drivers/modem/sipc/hakios.cell_pdp.c bsd/dev/hakios.cell_pdp.c optional scion_ge
 drivers/modem/sipc/hakios.cell_pdp.h bsd/dev/hakios.cell_pdp.h
 drivers/modem/sipc/hakios.cell_info.c bsd/dev/hakios.cell_info.c optional scion_generic_arm64
 drivers/modem/sipc/hakios.cell_info.h bsd/dev/hakios.cell_info.h
+drivers/modem/sipc/hakios.cell_dev.c bsd/dev/hakios.cell_dev.c optional scion_frankel
+drivers/modem/sipc/hakios.cell_dev.h bsd/dev/hakios.cell_dev.h
+drivers/modem/sipc/hakios.cell_talk.h bsd/dev/hakios.cell_talk.h
 drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
 drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h
@@ -559,6 +562,7 @@ drivers/modem/s5400/hakios.s5400_board.h bsd/dev/hakios.s5400_board.h
 drivers/modem/s5400/hakios.s5400_row.h bsd/dev/hakios.s5400_row.h
 drivers/modem/s5400/hakios.s5400_rfs.h bsd/dev/hakios.s5400_rfs.h
 drivers/modem/s5400/hakios.s5400_ril.h bsd/dev/hakios.s5400_ril.h
+drivers/modem/s5400/hakios.s5400_user.h bsd/dev/hakios.s5400_user.h
 drivers/modem/s5400/hakios.s5400_gnss.h bsd/dev/hakios.s5400_gnss.h
 drivers/modem/s5400/hakios.s5400_wake.h bsd/dev/hakios.s5400_wake.h
 drivers/modem/s5400/hakios.s5400_internal.h bsd/dev/hakios.s5400_internal.h
